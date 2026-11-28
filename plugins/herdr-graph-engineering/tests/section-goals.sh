@@ -60,6 +60,8 @@ log2="$(hbq .log runs)"
 check "a second run makes a second log" "2" "$(find "$O_DIR/gates/runs" -name 'tests.*.log' | wc -l | tr -d ' ')"
 check "the first run's log keeps its failure" "FAIL two" "$(cat "$log1")"
 check "the second run's ref is its log" "$log2" "$(olf .nodes.tests.ref runs)"
+rg() { yq -o=json '.goals' "$O_DIR/runs.yaml" | jq -r "$1"; }
+check "each tests goal points to its own run's log" "$log1 $log2" "$(rg '[.[] | select(.node == "tests") | .ref] | join(" ")')"
 
 # a finished run nobody recorded: --wait and --collect take the log from the heartbeat
 unrecorded() { # lane, run id
@@ -467,4 +469,4 @@ check "the README explains phase goals" "## Phase goals" "$(cat "$PLUGIN/README.
 
 rm -rf "$O_TMP"
 unset XDG_CONFIG_HOME
-unset -f og onew olf hbq gatelane gaterun unrecorded ol onode gq ghash bad mnew hnew st_adopt sj sg line pp pn pframe gl flat click rowof
+unset -f og onew olf hbq gatelane gaterun unrecorded rg ol onode gq ghash bad mnew hnew st_adopt sj sg line pp pn pframe gl flat click rowof
