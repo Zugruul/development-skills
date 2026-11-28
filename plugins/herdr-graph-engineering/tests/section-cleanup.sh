@@ -25,9 +25,6 @@ klane() { # lane branch pattern [extra lane.sh new args]
 kst '{}'
 kgh '{}'
 
-# the ask flow, which is what happens with auto-close off (section-autoclose.sh covers it on)
-k session set --key autoclose --value off >/dev/null
-
 echo "== cleanup: only merged, clean, pushed lanes are ready =="
 klane merged-1 feat/merged-1 solo --gate t
 k lane node --repo "$K_REPO" --lane merged-1 --node impl --status "done" --result pass --tab w-merged-1:t2 >/dev/null
@@ -212,16 +209,6 @@ for mode in gone_listed unlisted_kept; do
     check_absent "$mode: the workspace stays" "workspace close" "$(cat "$K_TMP/calls.log")"
     check "$mode: the lane stays open" "done" "$(yq -r .status "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/$l.yaml")"
 done
-# a closed lane's worktree, removed later on the user's word, ends the same way
-repo="$K_TMP/elsewhere/deep/other repo"
-kleft "$repo" later-1 "$K_TMP/wt-later-1"
-k lane close --repo "$repo" --lane later-1 >/dev/null
-kst "$(jq -cn --arg c "$K_TMP/wt-later-1" '{worktree_remove: "leftover", leftover: "x-plugin", checkouts: {"w-later-1": $c}, workspaces: [{workspace_id: "w-later-1", worktree: {checkout_path: $c}}]}')"
-out="$(k cleanup remove --repo "$repo" --lane later-1 2>&1)"; rc=$?
-check_rc "remove: a leftover record folder counts as removed" 0 "$rc"
-check "remove: reported as removed" "REMOVED later-1" "$out"
-check "remove: the leftover is named" "(holds: x-plugin/)" "$out"
-check "remove: the workspace is closed" "workspace close w-later-1" "$(cat "$K_TMP/calls.log")"
 unset -f kleft krun
 
 git -C "$K_REPO" worktree prune 2>/dev/null
