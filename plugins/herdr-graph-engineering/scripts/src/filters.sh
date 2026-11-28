@@ -312,7 +312,7 @@ sheet_key() { # esc|char, the byte
     fi
     if [ -z "$PREFIX" ]; then
         case "$k" in
-            R) reset_filters; NOTE="reset: every lane shows" ;;
+            R) reset_filters ;;
             S | P | T | G) PREFIX="$k" SHEET_FOLLOW="$k" ;;
             *) NOTE="$k: not a filter key" ;;
         esac

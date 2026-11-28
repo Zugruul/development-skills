@@ -172,7 +172,7 @@ filters_change() { # the new view
 }
 
 reset_filters() {
-    PEEK=0
+    PEEK=0 NOTE="reset: every lane shows" # the sheet's hint; opening the sheet clears it
     filters_change "$FILTER_DEFAULT"
 }
 
