@@ -450,6 +450,42 @@ auto_close() { # file, lane
     printf 'AUTOCLOSED %s (%s%s%s%s)\n' "$l" "$AUTOWHY" "${WT:+; worktree $WT kept}" "${keep:+; workspace kept: $keep}" "${open_extra:+; open: $open_extra}"
 }
 
+# Where the lane's own repository records its linked worktree: sets ADMIN (the record folder) and
+# COMMON (the git common dir). Read before a removal, while the checkout still exists.
+record_of() { # checkout
+    ADMIN="" COMMON=""
+    [ -n "$1" ] && [ -d "$1" ] && is_linked "$1" || return 0
+    ADMIN="$(git -C "$1" rev-parse --path-format=absolute --git-dir)"
+    COMMON="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)"
+}
+
+# After a failed removal (record_of ran before it): true when the checkout is gone and git no longer
+# lists it. Git may then be unable to delete its record folder because another tool keeps files in it.
+removed_anyway() { # checkout
+    local list
+    [ -n "$ADMIN" ] && [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+    list="$(git --git-dir="$COMMON" worktree list --porcelain 2>/dev/null)" || return 1
+    ! grep -qxF -- "worktree $1" <<<"$list"
+}
+
+# Finishes such a removal: names the record folder that is left, never deleting it, and closes the
+# workspace that herdr left open.
+after_leftover() { # workspace or empty
+    local out
+    # shellcheck disable=SC2012  # names are only shown; find -printf is not portable to macOS
+    if [ -d "$ADMIN" ]; then
+        printf 'LEFTOVER %s (holds: %s) git could not delete this record folder; nothing in it was deleted. To tidy it, after you check it: rm -r -- %q\n' \
+            "$ADMIN" "$(LC_ALL=C ls -Ap "$ADMIN" | awk '{printf "%s%s", s, $0; s = ", "}')" "$ADMIN"
+    fi
+    [ -n "$1" ] || return 0
+    if ! out="$(herdr workspace close "$1" 2>&1)"; then
+        case "$out" in
+            *workspace_not_found*) ;;
+            *) printf 'WORKSPACE NOT CLOSED %s: %s\n' "$1" "$out" ;;
+        esac
+    fi
+}
+
 # A closed lane's worktree, on the user's word. The branch is always kept.
 remove_closed() { # lane
     local f="$dir/closed/$1.yaml" br other why wsid out
@@ -470,10 +506,15 @@ remove_closed() { # lane
     [ -z "$LOST" ] || [ "$lose" -eq 1 ] || die "NOT REMOVED: $1: ignored files would be deleted: $LOST. Ask the user, then cleanup.sh remove --lane $1 --lose-ignored" 6
     # a workspace still open on the checkout goes with it, through herdr
     wsid="$(herdr workspace list 2>/dev/null | jq -r --arg w "$WT" '[.result.workspaces[]? | select(.worktree.checkout_path == $w) | .workspace_id][0] // empty' 2>/dev/null)"
+    record_of "$WT"
     if [ -n "$wsid" ]; then
-        out="$(herdr worktree remove --workspace "$wsid" 2>&1)" || die "NOT REMOVED: $1: herdr worktree remove --workspace $wsid failed: $out" 1
-    else
-        out="$(git -C "$repo" worktree remove "$WT" 2>&1)" || die "NOT REMOVED: $1: git worktree remove $WT failed: $out" 1
+        if ! out="$(herdr worktree remove --workspace "$wsid" 2>&1)"; then
+            removed_anyway "$WT" || die "NOT REMOVED: $1: herdr worktree remove --workspace $wsid failed: $out" 1
+            after_leftover "$wsid"
+        fi
+    elif ! out="$(git -C "$repo" worktree remove "$WT" 2>&1)"; then
+        removed_anyway "$WT" || die "NOT REMOVED: $1: git worktree remove $WT failed: $out" 1
+        after_leftover ""
     fi
     printf 'REMOVED %s (worktree %s removed, branch %s kept)\n' "$1" "$WT" "$br"
 }
@@ -583,8 +624,12 @@ remove_worktree() { # file, lane
         die "NOT READY: an agent of lane $2 is still active:
 $(printf '%s\n' "$tabs" | grep -E '^KEEP [^ ]+ \((running|blocked|agent is )')" 6
     fi
-    out="$(herdr worktree remove --workspace "$ws" 2>&1)" || die "WORKTREE NOT REMOVED: herdr worktree remove --workspace $ws failed: $out
+    record_of "$WT"
+    if ! out="$(herdr worktree remove --workspace "$ws" 2>&1)"; then
+        removed_anyway "$WT" || die "WORKTREE NOT REMOVED: herdr worktree remove --workspace $ws failed: $out
 The lane stays open; tell the user."
+        after_leftover "$ws"
+    fi
 }
 
 afk_wait() { die "AFK WAIT $lane: $1" 6; }
