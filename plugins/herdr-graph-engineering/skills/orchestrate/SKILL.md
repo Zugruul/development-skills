@@ -90,6 +90,20 @@ Ideas can arrive at any time, also while lanes run. Several ideas in one message
 
 ## 3. Run what is ready
 
+**Phase goals.** Each piece of work on a node has one goal, which `lane.sh` keeps with its result and evidence (`.goals`; the panel shows the current one). A `--goal` is one sentence that says what is true when the work ends, in the user's words (for a retry, name what failed; never only the lane's idea). Record it with every call that opens one:
+
+| Moment | Call (`lane.sh node --lane L --node N --status running ...`, plus `--repo R`) |
+| --- | --- |
+| Node start | `--goal "<goal>" --output <output_path>` |
+| The brief file is written after that call | `--brief <brief path>` (it updates the open goal) |
+| Retry follow-up (after `lane.sh retry`) | `--goal "<what to fix, naming what failed>" --output <new output_path>` |
+| A review's finding forwarded to the owner lane | `--goal "<goal>" --why finding --from <summary path or URL> --output <new output_path>` |
+| The user adds scope | `--goal "<goal>" --why user --output <new output_path>` |
+| Run again after `done` | `--goal "<goal>" --output <new output_path>` |
+| A nudge ("print your RESULT line") | no goal change |
+
+Each goal has its own report: `output_path` = a file in your scratch directory named `<lane>-<node>-<UTC time, YYYYMMDDTHHMMSS>.md` (the brief file takes the same time), a new one for every call that opens a goal, also when the run id stays; give the agent the new path and the run id in that follow-up. A gate, a `pr` node, a human question and an adopted agent get a default goal from the scripts, so you pass none. `NO GOAL <node>: pass --goal` means an agent got a default: pass `--goal`.
+
 For each lane, `ready.sh --lane L --repo R` prints `READY <node> <agent|gate|human> ...` lines, and `SKIP <node> (...)` for a node whose `when` does not hold: record that with `lane.sh node --lane L --node N --status skipped` and run `ready.sh` again. For each ready node:
 
 - **agent node**
@@ -100,8 +114,8 @@ For each lane, `ready.sh --lane L --repo R` prints `READY <node> <agent|gate|hum
      - Then `kind.sh --role <role> --repo <repo> --kind <kind>` (with the same `--not`) for the `ARGS` line. On `SAME-KIND`, note in the lane that the review is same-model. On `GUARD brief` (every `read` role), note the checkout's `git rev-parse HEAD` and `git status --porcelain` before starting: no kind runs in a CLI read-only mode, because those modes stop the role writing its report outside the checkout or running tests; the role's read-only rules and your check in section 4 are the guard.
   2. Open a tab in the lane's workspace labelled with the node name: `herdr tab create --workspace <id> --cwd <worktree> --label <node> --no-focus`. From its output take the root pane id (`.result.root_pane.pane_id`): the agent starts there. Then read the tab id, which differs from the pane id: `herdr pane get <its root pane id>` at `.result.pane.tab_id`. The tab id is what step 5 records and how the tab is closed later.
   3. Start the agent with the `herdr:agent` skill: name `<kind>-<lane>-<node>` cut to 32 characters, the kind chosen in step 1, and the `ARGS` line after `--`. Expect a startup dialog (section 4).
-  4. Record it first, so it has a run id: `lane.sh node --lane L --node N --status running --agent <agent name> --tab <its tab id> --output <output_path> --repo R`. It prints `RUN <id>`.
-  5. Brief it once, in the shape of `../../references/brief-format.md` (a recommended template, not a strict schema): the role file's body with `{node}` and `{output_path}` filled (`output_path` = a file in your scratch directory named `<lane>-<node>.md`, and `{run}` = that run id, in every follow-up of the same run too), then a `## Brief` section: the checkout, the branch and its base commit, and where the relevant code lives; the goal from the node's `brief` in the lane file; the numbered asks; the user's constraints (and to stop and ask if a premise turns out false); the exact gate command; practical notes. Add the references from the nodes it needs as inputs (paths and commit ids, never pasted transcripts). The role-specific parts below come after `## Brief`.
+  4. Record it first, so it has a run id: `lane.sh node --lane L --node N --status running --agent <agent name> --tab <its tab id> --goal "<goal>" --output <output_path> --repo R` (see "Phase goals" above). It prints `RUN <id>`.
+  5. Brief it once, in the shape of `../../references/brief-format.md` (a recommended template, not a strict schema): the role file's body with `{node}` and `{output_path}` filled (the `output_path` of this goal (above), and `{run}` = that run id, in every follow-up of the same run too), then a `## Brief` section: the checkout, the branch and its base commit, and where the relevant code lives; the goal: first the sentence passed as `--goal`, then what the node's `brief` in the lane file adds; the numbered asks; the user's constraints (and to stop and ask if a premise turns out false); the exact gate command; practical notes. Add the references from the nodes it needs as inputs (paths and commit ids, never pasted transcripts). The role-specific parts below come after `## Brief`.
      - `pr-reviewer`: also paste `../../references/review-brief.md` (the template filled in, the three steps, the proof standard, the shared-checkout rules, the draft and comment formats), and the repository's rule files by path.
      - `reviewer` (a second opinion): also give the base ref, so it reviews exactly the lane's change.
      - `planner`: also paste two shipped patterns as examples.
@@ -159,9 +173,9 @@ The panel and `status.sh` show all of these under NEEDS YOU, so the user may see
   - `write` access: the branch has new commits and the checkout is clean (`git -C <worktree> status --porcelain`).
   - `read` access, and the `poster` role: the checkout is unchanged (the same `HEAD` and `git status --porcelain` as noted before the start). Any change fails the node: tell the user.
   - a file reference: the file exists.
-  Record it: `lane.sh node --lane L --node N --status done --result pass --ref <commit or path>`, or `--status failed --result fail`. No RESULT line: read more of the screen; if it is still missing, ask the agent with `herdr:prompt`.
+  Record it: `lane.sh node --lane L --node N --status done --result pass --ref <commit or path>`, or `--status failed --result fail --ref <report>` (leave `--ref` out when the report does not exist). No RESULT line: read more of the screen; if it is still missing, ask the agent with `herdr:prompt`.
 - **A node failed** (an agent or a gate), or a `reviewer` asked for `changes`: `lane.sh retry --lane L --node N`.
-  - `RETRY <lane> <target> n/max`: prompt the target's agent again (it keeps its context) with what failed (the gate's last output lines, the exact error, or the reviewer's findings file), as a short follow-up per "Follow-ups and retries" in `../../references/brief-format.md`, and mark it running.
+  - `RETRY <lane> <target> n/max`: prompt the target's agent again (it keeps its context) with what failed (the gate's last output lines, the exact error, or the reviewer's findings file), as a short follow-up per "Follow-ups and retries" in `../../references/brief-format.md`, and mark it running with `--goal "<what to fix, naming what failed>" --output <new output_path>`.
   - `RETRY LIMIT` (exit 7) or no retry edge: the lane needs the user; the question is already in the lane file. Notify and ask.
 
 ### Closing finished tabs
@@ -203,7 +217,7 @@ The output keeps one shape: per pull request, the replies, then **one `COMMENT` 
 6. **Summary.** Write it in the format of `../../references/review-summary.md` exactly (commit checked, who covered what, how verified, whether tests ran; the count line; the numbered table linking each inline comment; "Worth a look", "Checked and found correct", one "Prompt for AI Agents" block). Put it into the review's body: `jq -n --rawfile body <summary> '{body: $body}' > <body.json>` then `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/reviews/<review id> --input <body.json>`. With no new findings, post one `COMMENT` review whose body is the summary instead. Then check the review's body equals the summary file and its state is still `COMMENTED`.
 7. Report the verified links, the poster's deviations, the leads that were not real, and the proposed follow-ups.
 8. **Close, and forward.** A review lane does not wait for the reviewed pull request to merge: it is ready to close as soon as every `post` node is done (or the user said no at `approve`, so nothing is posted) or its findings were forwarded. Run the cleanup check (section 6) right after recording the posts or the `approve` no; the lane goes to DONE and the check asks the close question there. When it also prints `FORWARD <lane> <pr url> <owner repo> <owner lane> <agent|-> <node|->` (from `review-owner.sh --pr <url>`: the open lane whose branch is the pull request's head branch, in any repository with lanes, and its implementer when live), ask the user first, once per line: "Send the N findings of review <lane> to <owner lane>/<agent>?" (N from the summary's count line).
-   - **Yes**: send that agent, with the `herdr:prompt` skill, the summary's "Prompt for AI Agents" block exactly as the summary holds it (with the link to the posted review, if any). Then reopen the owner's node in the owner's repository: `lane.sh node --lane <owner lane> --node <node> --status running --agent <agent> --note "findings of review <lane> forwarded" --repo <owner repo>` (and `lane.sh set --key status --value open` there if that lane was done), and record it on the review lane: `lane.sh set --lane <lane> --key forwarded --value <owner lane>/<agent>`. Follow the owner's agent as any running node (section 4).
+   - **Yes**: send that agent, with the `herdr:prompt` skill, the summary's "Prompt for AI Agents" block exactly as the summary holds it (with the link to the posted review, if any). Then reopen the owner's node in the owner's repository: `lane.sh node --lane <owner lane> --node <node> --status running --agent <agent> --goal "<goal>" --why finding --from <summary path or URL> --output <new output_path> --note "findings of review <lane> forwarded" --repo <owner repo>` (and `lane.sh set --key status --value open` there if that lane was done), and record it on the review lane: `lane.sh set --lane <lane> --key forwarded --value <owner lane>/<agent>`. Follow the owner's agent as any running node (section 4).
    - **No**: `lane.sh set --lane <lane> --key forwarded --value declined`.
    - Agent `-` (the owner's implementer is not running): say so, and ask whether to start one on that node with the block as its brief, or not to forward.
    A lane with `forwarded` set is never offered again; a forwarded lane is ready to close even before it posted. Then ask the close question as for any `CLEANUP` lane.
@@ -329,7 +343,7 @@ This chat will be compacted. Anything you would need afterwards that Herdr, git 
 | AFK, auto-merge and auto-update | only their skills (`session.sh afk`, `automerge`, `autoupdate`); what you decided: `decide.sh` |
 | A user decision about the whole session; a scratch file or pull request not tied to a lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
 | A done criterion beyond the pattern's ("done = merged to main and this window runs the new plugin version": reinstall, restart the panel, confirm) | `lane.sh done-extra --lane L --text "<criterion>"`; once checked: `lane.sh done-extra --lane L --met <n>`. A lane is done only when these are met too |
-| A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"` |
+| A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; a new piece of work also opens a goal ("Phase goals" in section 3) |
 
 Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key: the scripts refuse text that looks like one; write where it lives (an environment variable's name, a file path) instead. `session.sh show` prints the file.
 
