@@ -33,6 +33,8 @@ Auto-merge is **off by default**, and a new orchestrator session starts off. **O
 
 Only `bash "../../scripts/merge.sh" check|run --lane L --repo R [--method squash|merge|rebase]` merges; never run `gh pr merge` yourself. It merges only when, all together: auto-merge is on for the lane; the pull request is the lane's recorded one; it is no review lane; no question is open; every node passed (or was skipped, never a gate or a review), with at least one gate; each gate and review passed on the pull request's head commit; the checkout is clean and pushed; no changes requested or required review missing; no conflict; every CI check passed. It marks a draft ready first, because GitHub merges no draft, and merges only that commit. It never approves, force-pushes, uses `--admin` or `--auto`, or deletes a branch. Pick `--method` as the repository's history does (default `squash`).
 
+Right before `merge.sh run`, run `bash "../../scripts/bump-at-merge.sh" --repo <worktree>` and push the lane branch: versions are set only then. After the gate, `merge.sh` accepts only commits that change version lines and clean merges of the pull request's base; any other commit needs the gate again.
+
 It applies whether the user is present or AFK. Every merge is recorded for the user like any AFK decision (`decide.sh digest`): show it in your next report. `NOT MERGEABLE` names what is missing: wait or fix it; never work around it. `MERGE FAILED`: tell the user, and try nothing else.
 
 With auto-merge off, a merge always waits for the user, and the orchestrator does not merge even on their yes: they merge, or they turn auto-merge on.

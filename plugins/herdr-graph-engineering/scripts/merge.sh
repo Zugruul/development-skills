@@ -10,7 +10,8 @@
 #   auto-merge is on for the lane (session.sh automerge; off by default); the pull request is
 #   recorded (lane.sh set --key pr, or a pr node); not a review lane; no open question; every
 #   node done with a pass, or skipped (a gate or a review is never skipped), with at least one
-#   gate; each gate and review passed on the pull request's head; a {human:} done check is met
+#   gate; each gate and review passed on the pull request's head (after it, only version-line
+#   commits and clean merges of the base, as bump-at-merge.sh makes); a {human:} done check is met
 #   (the lane is done); the pull request is open, from the lane's branch, at the checkout's head,
 #   the checkout clean; no changes requested or review required; no conflict; every CI check
 #   passed.
@@ -25,6 +26,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/bumponly.sh
+. "$HERE/src/bumponly.sh"
 
 USAGE="merge.sh check|run --lane L [--repo DIR] [--session S] [--method squash|merge|rebase]"
 cmd="${1:-}"
@@ -74,16 +77,22 @@ fi
 wt="$(git -C "$repo" worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
 head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$branch")" || no "branch $branch is not in $repo"
 [ -z "$wt" ] || [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || no "the checkout has uncommitted changes ($wt)"
-stale="$(jq -r --arg h "$head" '. as $l | [.nodes | to_entries[] | .key as $n | .value as $s | $l.graph[$n] as $g
-    | select($s.status == "done" and (($g.gate // "") != "" or (($g.agent // "") | test("review"))))
-    | select(($s.head // "") != $h) | $n] | join(", ")' <<<"$l")"
-[ -z "$stale" ] || no "$stale passed on an older commit than the branch head ${head:0:7}"
-
-pj="$(cd "$repo" && "$GH" pr view "$url" --json state,url,number,headRefOid,headRefName,isDraft,reviewDecision,mergeable,statusCheckRollup 2>/dev/null)" ||
+pj="$(cd "$repo" && "$GH" pr view "$url" --json state,url,number,headRefOid,headRefName,baseRefName,isDraft,reviewDecision,mergeable,statusCheckRollup 2>/dev/null)" ||
     no "gh could not read $url"
 [ "$(jq -r .state <<<"$pj")" = OPEN ] || no "the pull request is $(jq -r .state <<<"$pj")"
 [ "$(jq -r .headRefName <<<"$pj")" = "$branch" ] || no "the pull request's head branch is not the lane's branch $branch"
 [ "$(jq -r .headRefOid <<<"$pj")" = "$head" ] || no "the pull request's head $(jq -r '.headRefOid[0:7]' <<<"$pj") is not the checked branch head ${head:0:7}: push it, or run the gate again"
+stale="$(jq -r --arg h "$head" '. as $l | [.nodes | to_entries[] | .key as $n | .value as $s | $l.graph[$n] as $g
+    | select($s.status == "done" and (($g.gate // "") != "" or (($g.agent // "") | test("review"))))
+    | select(($s.head // "") != $h) | $n] | join(", ")' <<<"$l")"
+base="$(jq -r '.baseRefName // "main"' <<<"$pj")"
+git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$base" >/dev/null && base="origin/$base"
+old=""
+for n in ${stale//,/ }; do
+    # the one thing allowed after a pass: what bump-at-merge.sh adds
+    only_bump_since "$repo" "$(jq -r --arg n "$n" '.nodes[$n].head // ""' <<<"$l")" "$head" "$base" || old="${old:+$old, }$n"
+done
+[ -z "$old" ] || no "$old passed on an older commit than the branch head ${head:0:7}"
 case "$(jq -r '.reviewDecision // ""' <<<"$pj")" in CHANGES_REQUESTED | REVIEW_REQUIRED) no "the pull request's review is $(jq -r .reviewDecision <<<"$pj")" ;; esac
 case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE) ;; CONFLICTING) no "the pull request has a conflict" ;; *) no "GitHub has not said yet whether it can merge; try again later" ;; esac
 checks="$(jq -r '[(.statusCheckRollup // [])[] | select(if has("conclusion") or has("status")

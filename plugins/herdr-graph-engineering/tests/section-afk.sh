@@ -123,6 +123,13 @@ git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t commit -q --allow-empty -m
 agh "$(apr m 1 OPEN)"
 check "commits after the gate passed block it" "passed on an older commit" "$(a merge run --lane m --repo "$A_REPO" 2>&1)"
 anodes m
+mkdir -p "$A_TMP/wt-m/plugins/p" && echo 'version = "0.1.0"' >"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"
+git -C "$A_TMP/wt-m" add -A && git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t commit -q -m manifest
+anodes m
+echo 'version = "0.2.0"' >"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"
+git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t commit -q -am bump
+agh "$(apr m 1 OPEN)"
+check "a version-only commit after the gate does not block it" "MERGE READY m" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
 a lane ask --repo "$A_REPO" --lane m --text "still open?" >/dev/null
 agh "$(apr m 1 OPEN)"
 check "an open question blocks it" "open question" "$(a merge run --lane m --repo "$A_REPO" 2>&1)"
