@@ -19,6 +19,40 @@ GOAL_READ_JQ='
     def newest: sort_by(.ended, .id) | last;
     def last_result($n): [result_goals[] | select(.node == $n)] | newest;'
 
+# The one goal a lane shows, from the lane itself: the open goal of the first running or
+# blocked node in graph order, else an answered human node's goal (not yet recorded), with how
+# many more are open. A human node whose goal is its open question shows none (the question
+# does). With no open goal, an old one with its result, first match: a failed node's (or one
+# that asks for changes, or a retry limit's), the one a pending retry came from, the lane's last
+# one when it did not pass. Never an invented goal.
+GOAL_VIEW_JQ='
+    def goal_summary:
+        . as $l
+        | def of($state; $g; $more; $answered):
+              {state: $state, node: $g.node, text: $g.text, started: $g.started, result: ($g.result // ""),
+               retry: ($g.retry // 0), max: ([$l.graph[] | select(.retry.to == $g.node) | .retry.max] | max // 0),
+               more: $more, answered: $answered};
+          ($l.graph | keys_unsorted) as $order
+        | def human($n): $l.graph[$n].human != null;
+          def asking($n): human($n) and any($l.questions[]?; .answer == null and .node == $n);
+          [$order[] as $n | goals[] | select(.node == $n and .ended == null)] as $open
+        | if ($open | length) > 0 then
+              ([$open[] | select($l.nodes[.node].status | IN("running", "blocked"))]
+               + [$open[] | select(human(.node) and $l.nodes[.node].status == "waiting")]
+               | map(select(asking(.node) | not))) as $c
+              | if ($c | length) == 0 then null
+                else of("current"; $c[0]; ($c | length) - 1; human($c[0].node) and $l.nodes[$c[0].node].status == "waiting") end
+          else
+              # a node blocked after a failure is the retry limit: its question opened no goal
+              ([$order[] as $n | $l.nodes[$n] as $s | (last_result($n) // empty)
+                | select($s.status == "failed" or ($s.status == "done" and $s.result == "changes")
+                    or ($s.status == "blocked" and (.result | IN("fail", "changes"))))] | newest) as $f
+              | ([$order[] as $n | $l.nodes[$n].retry_from.node // empty | . as $from | $l | last_result($from) // empty] | newest) as $r
+              | ([[result_goals[]] | newest | select(. != null and (.result | IN("fail", "changes", "stopped")))][0]) as $w
+              | ($f // $r // $w) as $g
+              | if $g == null then null else of("last"; $g; 0; false) end
+          end;'
+
 # One line of 160 characters at most.
 GOAL_CLEAN_JQ='def clean: gsub("[[:cntrl:]]+"; " ") | if length > 160 then .[0:159] + "…" else . end;'
 

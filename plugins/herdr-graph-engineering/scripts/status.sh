@@ -11,6 +11,9 @@
 #            closed lanes too (section "closed", with when they closed and the repository read)
 #   --tokens write each live node agent's step into Herdr's sidebar (pane tokens $lane, $node,
 #            $step), so a sidebar row layout can show it; display only, lost on a Herdr restart
+# Each lane carries "goal", one small summary of its current or last phase goal, or null
+# (src/goals.sh goal_summary; none for a done or closed lane). The goals themselves are only in
+# the lane file.
 # Live facts, not only the lane file: a node recorded running whose agent is blocked, gone
 # (not in `herdr agent list`), or finished (idle or done, with the RESULT line drift.sh read
 # from its screen and cached in <lane folder>/live.json) puts its lane under NEEDS YOU with a
@@ -33,6 +36,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/merged.sh"
 # shellcheck source=src/gatefile.sh
 . "$HERE/src/gatefile.sh"
+# shellcheck source=src/goals.sh
+. "$HERE/src/goals.sh"
 
 mode="text" repos=""
 while [ $# -gt 0 ]; do
@@ -103,7 +108,7 @@ done <<EOF2
 $repos
 EOF2
 
-view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" "$MERGED_JQ$LANE_TYPE_JQ"'
+view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" "$MERGED_JQ$LANE_TYPE_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ"'
     def pad2: tostring | if length < 2 then "0" + . else . end;
     def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
              else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -221,7 +226,9 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
          section: (if $l.status == "closed" then "closed"
                    elif $asked or ($asks | length) > 0 or ($real | length) > 0 or ($finished | not) and ($merge_att | length) > 0
                        or any($nodes[]; .status == "blocked") then "needs"
-                   elif $finished then "done" else "working" end)})' <<<"$lanes")"
+                   elif $finished then "done" else "working" end)}
+      # only a small summary of one goal: the history stays in the lane file
+      | .goal = (if .section == "done" or .section == "closed" then null else ($l | goal_summary) end))' <<<"$lanes")"
 # what was left unhandled after both reminders (notify.sh's events) marks its lane
 manual="$(cat "$(session_dir)"/*.events.json 2>/dev/null |
     jq -cs --argjson now "$(date +%s)" '[.[] | .open? // {} | .[] | select(.manual and ((.reason // "") | startswith("cleanup-") | not)) | {repo, lane, what: "\(if .node != "" then .node + " " else "" end)\(.reason)"}] | unique' 2>/dev/null)" || manual='[]'
@@ -256,7 +263,12 @@ text)
                   elif .status == "running" then "⟳" elif .status == "failed" then "✗"
                   elif .status == "blocked" then "?" elif .status == "skipped" then "–" else "·" end;
         def chain: [.nodes[] | "\(.node) \(mark)" + (if .max > 0 and .retries > 0 then " retry \(.retries)/\(.max)" else "" end)] | join(" → ");
-        def row: "  \(.lane)  \(.pattern)  \(chain)"
+        def goalline: if .goal == null then ""
+            elif .goal.state == "current" then "\n    goal: \(.goal.node): \(.goal.text)"
+                + (if .goal.answered then " (answered, not yet recorded)" else "" end)
+                + (if .goal.more > 0 then " (+\(.goal.more) more)" else "" end)
+            else "\n    last goal \(.goal.node): \(.goal.text) · \(.goal.result)" end;
+        def row: "  \(.lane)  \(.pattern)  \(chain)" + goalline
                  + (if .question != "" then "\n    ? \(.question)" else "" end)
                  + (.attention | map("\n    ! \(.)") | join(""))
                  + (if .cleanup != "" and .cleanup != "declined" then "\n    cleanup: \(.cleanup)" else "" end)
