@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016  # single quotes: jq text
+# shellcheck disable=SC2016,SC2030,SC2031  # single quotes: jq text; one render without a renderer in a subshell
 # section-graphview.sh -- sourced by run-tests.sh; do not run standalone.
 # The graph of the detail view: the lane data it needs, the step 1 list (every name and edge),
 # the shape check, the Mermaid text, the rows under the graph and the box renderer, against

@@ -37,7 +37,7 @@ style_json() { # the styles as one JSON object, for jq --argjson c
           head: {needs: $needs, working: $working, done: $hdone, closed: $hclosed}}'
 }
 
-# A node's mark and its colour, the same in the panel and the detail popup (jq, needs $c).
+# A node's mark and its colour in the panel's list and info tab (jq, needs $c).
 # shellcheck disable=SC2016
 STYLE_JQ_MARK='
     def mark: if .status == "done" and .result == "changes" then "✗" elif .status == "done" then "✓"

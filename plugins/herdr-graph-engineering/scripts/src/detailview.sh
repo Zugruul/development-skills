@@ -14,6 +14,8 @@
 
 # shellcheck source=graphview.sh
 . "$(dirname "${BASH_SOURCE[0]}")/graphview.sh"
+# shellcheck source=doctext.sh
+. "$(dirname "${BASH_SOURCE[0]}")/doctext.sh"
 
 DV_MIN_H=10
 V_OPEN=0 V_ROOT="" V_LANE="" V_JSON="" V_TYPE="" V_SECTION="" V_TAB=graph V_STEP=0 V_OFF=""
@@ -43,6 +45,7 @@ view_take() { # lane JSON: the open lane as just read; everything drawn from it 
 
 view_open() { # lane JSON
     view_take "$1"
+    V_FILE=0
     V_OPEN=1 V_TAB=graph V_STEP=0 V_X=0 V_Y=0 V_SCROLL=0 V_PLACE=keep V_DRAG=0
     V_ROOT="$(jq -r .root <<<"$1")" V_LANE="$(jq -r .lane <<<"$1")"
     DC_LANE="" ARMED=""
@@ -73,6 +76,44 @@ view_after_refresh() {
     view_take "$l"
 }
 
+# The report tab's files (view_files): F_NODE, F_REF (as recorded) and F_PATH (absolute).
+V_FILE=0 F_NODE=() F_REF=() F_PATH=()
+view_files() { # the files the lane's nodes name: existing ones, newest first, then missing ones
+    local node ref path i j
+    F_NODE=() F_REF=() F_PATH=()
+    while IFS=$'\037' read -r node ref; do
+        [ -n "$ref" ] || continue
+        path="$(view_path "$ref")"
+        for ((i = 0; i < ${#F_PATH[@]}; i++)); do
+            [ "${F_PATH[$i]}" != "$path" ] || continue 2
+        done
+        # before the first one that is missing, or not newer (equal times: the later node first)
+        j=0
+        while [ "$j" -lt "${#F_PATH[@]}" ]; do
+            if [ -e "$path" ]; then
+                [ -e "${F_PATH[$j]}" ] && [ "${F_PATH[$j]}" -nt "$path" ] || break
+            fi
+            j=$((j + 1))
+        done
+        F_NODE=(${F_NODE[@]+"${F_NODE[@]:0:$j}"} "$node" ${F_NODE[@]+"${F_NODE[@]:$j}"})
+        F_REF=(${F_REF[@]+"${F_REF[@]:0:$j}"} "$ref" ${F_REF[@]+"${F_REF[@]:$j}"})
+        F_PATH=(${F_PATH[@]+"${F_PATH[@]:0:$j}"} "$path" ${F_PATH[@]+"${F_PATH[@]:$j}"})
+    done < <(jq -r '.nodes[] | .node as $n | (.ref, .output) | strings
+        | gsub("[\u0000-\u001f\u007f-\u009f]"; "")
+        | select(test("\\.(md|markdown|txt)$"; "i") and (test("^[a-z][a-z0-9+.-]*://"; "i") | not))
+        | "\($n)\u001f\(.)"' <<<"$V_JSON")
+    [ "$V_FILE" -lt "${#F_PATH[@]}" ] || V_FILE=0
+}
+
+# shellcheck disable=SC2088  # a written ~/ is text here, expanded by hand
+view_path() { # a recorded or written path -> absolute; a relative one starts at the repository
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        '~/'*) printf '%s\n' "$HOME/${1#??}" ;;
+        *) printf '%s\n' "$V_ROOT/$1" ;;
+    esac
+}
+
 # The footer's buttons of the shown tab: DV_LEFT, a JSON array of [id, label], and
 # DV_LEFTW, their width in columns.
 view_buttons() {
@@ -80,6 +121,20 @@ view_buttons() {
     case "$V_TAB" in
         graph)
             [ -n "$V_OFF" ] || DV_LEFT='[["zo","[−]"],["zi","[+]"],["fit","[fit]"]]' DV_LEFTW=13 ;;
+        report)
+            local n=${#F_PATH[@]} next label items="" w=0
+            if [ "$n" -gt 1 ]; then
+                next=$(((V_FILE + 1) % n + 1))
+                label="[next $next/$n]"
+                items="[\"next\",\"$label\"]" w=${#label}
+            fi
+            if [ "$n" -gt 0 ] && [ -e "${F_PATH[$V_FILE]}" ]; then
+                if [ -n "$items" ]; then items="$items," w=$((w + 1)); fi
+                items="${items}[\"open\",\"[open]\"]" w=$((w + 6))
+            fi
+            DV_LEFT="[$items]" DV_LEFTW=$w ;;
+        info)
+            [ "$(jq -r '.question // ""' <<<"$V_JSON")" = "" ] || DV_LEFT='[["answer","[answer]"]]' DV_LEFTW=8 ;;
     esac
 }
 
@@ -107,7 +162,9 @@ off_text() { # reason -> OFF_LONG, OFF_SHORT
     esac
 }
 
-view_static() { # sets V_OFF: why boxes cannot be shown ("" when they can)
+view_static() { # what the footer needs: V_OFF, why boxes cannot be shown ("" when they can),
+    # and the report tab's files
+    [ "$V_TAB" != report ] || view_files
     if gv_static "$V_JSON"; then V_OFF=""; else V_OFF="$GV_WHY"; fi
 }
 
@@ -140,32 +197,20 @@ view_content() {
             fi
             local rows
             if [ "$V_STEP" -ge 2 ]; then rows="$GV_ROWS"; else rows="$(gv_list <<<"$V_JSON" | jq -cs .)"; fi
-            V_CONTENT="$(jq -cn --argjson g "$rows" --arg u "$(gv_under <<<"$V_JSON")" --argjson w $((V_W - 2)) "$DV_WRAP_JQ"'
+            V_CONTENT="$(jq -cn --argjson g "$rows" --arg u "$(gv_under <<<"$V_JSON")" --argjson w $((V_W - 2)) "$DOC_WRAP_JQ"'
                 {g: ($g | map(map([.[0], .[1], ""]))),
                  u: [$u | split("\n")[] | select(. != "") | words("grey"; "") | wrap($w)[]]}
                 | if (.u | length) > 0 then .u |= [[]] + . else . end')" ;;
-        *) V_CONTENT='{"g":[],"u":[]}' ;;
+        report)
+            if [ "${#F_PATH[@]}" -eq 0 ]; then
+                V_CONTENT="$(doc_note "No report or plan file yet." $((V_W - 2)))"
+            else
+                V_CONTENT="$(doc_report "${F_NODE[$V_FILE]}" "${F_REF[$V_FILE]}" "${F_PATH[$V_FILE]}" "$((V_FILE + 1))/${#F_PATH[@]}" $((V_W - 2)))"
+            fi ;;
+        info) V_CONTENT="$(doc_info "$V_JSON" $((V_W - 2)))" ;;
     esac
     V_CKEY="$key"
 }
-
-# Words and wrapping: a word is {t, s, l: link, g: no space before it}; a row is an array
-# of [text, style, link].
-# shellcheck disable=SC2016
-DV_WRAP_JQ='
-    def words($s; $l): [splits(" +") | select(. != "") | {t: ., s: $s, l: $l, g: false}];
-    def wrap($n):
-        reduce .[] as $x ({rows: [], len: 0};
-            ($x.t | length) as $k
-            | (if $x.g or .len == 0 then 0 else 1 end) as $sp
-            | if (.rows | length) > 0 and .len + $sp + $k <= $n then
-                (.rows[-1][-1] // ["", "", ""]) as $p
-                | .rows[-1] += (if $sp == 1 then [[" ", $x.s, (if $p[2] == $x.l then $x.l else "" end)]] else [] end) + [[$x.t, $x.s, $x.l]]
-                | .len += $sp + $k
-              else reduce (range(0; ([$k, 1] | max); ([$n, 1] | max))) as $i (.;
-                    ($x.t[$i:$i + ([$n, 1] | max)]) as $c | .rows += [[[$c, $x.s, $x.l]]] | .len = ($c | length))
-              end)
-        | .rows;'
 
 # The frame: every row of the view, from V_CONTENT. Output lines:
 #   M <x> <y> <graph width> <graph height>    the position, limited to the content
@@ -353,6 +398,42 @@ view_fit() {
     V_X=0 V_Y=0 V_CKEY=""
 }
 
+# A click on a link in the view. Its text came from a file or the lane, so it is not
+# trusted: only http(s) goes to the browser, and a local target must be a regular file that
+# is not a symbolic link, a program or a launcher. Then it opens as a file click in the list
+# does, and the status says what opened.
+view_open_link() { # target
+    local t="$1" path
+    case "$t" in
+        http://* | https://*)
+            browse "$t"
+            MSG="${MSG:-opened $t}"
+            return 0 ;;
+    esac
+    path="$(view_path "$t")"
+    # a path the repository has not may be relative to the report that names it
+    if [ ! -e "$path" ] && [ "$V_TAB" = report ] && [ "${#F_PATH[@]}" -gt 0 ] && [ -e "${F_PATH[$V_FILE]%/*}/$t" ]; then
+        path="${F_PATH[$V_FILE]%/*}/$t"
+    fi
+    [ -e "$path" ] || { MSG="no such file: $t"; return 0; }
+    if [ -L "$path" ] || [ ! -f "$path" ]; then MSG="not opened: not a regular file: $t"; return 0; fi
+    if is_launcher "$path"; then MSG="not opened: a program or launcher: $t"; return 0; fi
+    open_ref "$path" "$V_JSON"
+    MSG="${MSG:-opened $t}"
+}
+
+# A file the system's opener would run rather than show.
+is_launcher() { # path
+    local name="${1##*/}"
+    case "$(printf '%s' "$name" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
+        *.command | *.tool | *.terminal | *.workflow | *.scpt | *.applescript | *.app | *.desktop | *.appimage | *.jar | \
+            *.exe | *.com | *.bat | *.cmd | *.ps1 | *.msi | *.scr | *.hta | *.vbs | *.vbe | *.wsf | *.lnk | *.url | *.webloc | *.reg) return 0 ;;
+        *.*) return 1 ;;
+    esac
+    # no extension: macOS opens an executable in a terminal, which runs it
+    [ -z "${VISUAL:-}${EDITOR:-}" ] && [ -x "$1" ]
+}
+
 view_click() {
     local id=""
     PREV="" ARMED=""
@@ -371,6 +452,10 @@ view_click() {
         zo) view_step $((V_STEP - 1)) ;;
         fit) view_fit ;;
         interval) interval="$(next_interval "$interval")" ;;
+        next) V_FILE=$(((V_FILE + 1) % ${#F_PATH[@]})) V_SCROLL=0 V_CKEY="" ;;
+        open) open_ref "${F_PATH[$V_FILE]}" "$V_JSON" ;;
+        answer) open_popup answer "$V_JSON" ;;
+        ref.*) view_open_link "${V_REFS[${id#ref.}]}" ;;
         refresh) refresh_view; view_after_refresh ;;
         "") # a press on the graph starts a drag
             if [ "$V_TAB" = graph ] && [ "$CLICK_ROW" -ge 4 ] && [ "$CLICK_ROW" -le $((3 + V_BH)) ]; then

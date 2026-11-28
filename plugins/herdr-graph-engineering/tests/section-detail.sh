@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016  # single quotes: jq text and literal file content
+# shellcheck disable=SC2016,SC2015,SC2001  # single quotes: jq text and literal file content; "a && echo x || echo y"; sed over lines
 # section-detail.sh -- sourced by run-tests.sh; do not run standalone.
 # The panel's in-panel detail view: input rules, [detail] and [close], the graph, report and
 # info tabs, sizes, pan and zoom, clickable files and links, "since last look" and the timer.
@@ -49,9 +49,9 @@ printf '%b' 'when: x\nnodes:\n  impl: {human: q}\n  tests: {human: q, needs: [im
 printf '%b' 'when: x\nnodes:\n  api: {human: q}\n  schema: {human: q}\n  client: {human: q, needs: [api]}\n  cli: {human: q, needs: [api, schema]}\ndone: [report]\n' >"$D_TMP/split.yaml"
 for l in big sm split; do dg lane new --repo "$D_REPO" --lane "$l" --pattern-file "$D_TMP/$(case "$l" in sm) echo small ;; *) echo "$l" ;; esac).yaml" --idea "$l idea" >/dev/null 2>&1; done
 dnode() { dg lane node --repo "$D_REPO" --lane "$1" --node "$2" --status "$3" ${4:+--result "$4"} >/dev/null 2>&1; }
-dnode big plan done pass
+dnode big plan "done" pass
 dnode big docs running
-dnode sm impl done pass
+dnode sm impl "done" pass
 dnode sm tests running
 
 # the display index of a lane, in the list's order
@@ -252,7 +252,7 @@ check "clicks in the view, [close] too, never mark the list as seen" "Since last
 BIG="$(didx big)" SMALL="$(didx sm)" SPLIT="$(didx split)"
 dreset
 open="$(dbutton 48 18 "$SMALL")"
-out="$({ printf '%s' "$open"; sleep 1; dnode sm tests done pass; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
+out="$({ printf '%s' "$open"; sleep 1; dnode sm tests "done" pass; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
 check "a refresh draws the new state" "[✓ tests]" "$out"
 check "one render for the state change" "renders=2" "renders=$(dcalls)"
 : >"$D_TMP/calls.log"
@@ -290,9 +290,9 @@ The **intro** has `code words` and a line that is long enough to wrap in a narro
 
 > a quoted line
 
-| Option | Memory |
-|---|---|
-| Stream | 40 MB |
+| Option | Memory | A note on the choice |
+|---|---|---|
+| Stream | 40 MB | uses little memory |
 
 ```sh
 line one of the code, which is much too long to fit in any pane of this test run
@@ -323,7 +323,7 @@ MD
 printf 'plan text\n' >"$D_TMP/plan.txt"
 touch -t 202601010000 "$D_TMP/plan.txt"
 for l in rep none odd; do dg lane new --repo "$D_REPO" --lane "$l" --pattern-file "$D_TMP/small.yaml" --idea "$l idea" >/dev/null 2>&1; done
-dg lane node --repo "$D_REPO" --lane rep --node impl --status done --result pass --ref docs/report.md >/dev/null
+dg lane node --repo "$D_REPO" --lane rep --node impl --status "done" --result pass --ref docs/report.md >/dev/null
 dg lane node --repo "$D_REPO" --lane rep --node tests --status running --output "$D_TMP/plan.txt" --ref https://github.com/o/r/pull/5 >/dev/null
 dg lane node --repo "$D_REPO" --lane rep --node review --status waiting --ref docs/gone.md >/dev/null
 # rview LANE WIDTH HEIGHT TAB [INPUT...]: the lane's view with TAB open
@@ -352,7 +352,7 @@ check "the first section" " First section" "$out"
 check "a list keeps its marker and indents the rows that wrap" "1" "$(grep -A1 '^ • a list item' <<<"$out" | tail -1 | grep -c '^   [^ ]')"
 check "a numbered item" " 1. a numbered item" "$out"
 check "a quote" " │ a quoted line" "$out"
-check "a table that fits keeps its columns" " Stream  40 MB" "$out"
+check "a table that fits keeps its columns" " Stream  40 MB   uses little memory" "$out"
 check "code is cut, not wrapped" "…" "$(grep 'line one of the code' <<<"$out")"
 check "at most 8 lines of code" "… 2 more code lines" "$out"
 check_absent "the ninth is gone" " l9" "$out"
@@ -361,7 +361,7 @@ check_absent "the summary ends before the second section" "SECRET-BODY" "$out"
 check "then the other sections" " Other sections:" "$out"
 check "with their headings" "   Second section" "$out"
 check "subsections indented" "     A subsection" "$out"
-check "a table that does not fit: an item a row" "• Option: Stream · Memory:" "$(rview rep 14 60 report | tr -d '\n' | sed 's/   */ /g')$(rview rep 28 60 report | grep -A0 'Stream')"
+check "a table that does not fit: one wrapped item for each row" "• Option: Stream · Memory:" "$(rview rep 30 70 report)"
 out="$(rview rep 48 60 report "$(dat "$(rview rep 48 60 report)" "[next 2/3]")")"
 check "[next] shows the next file, the older one" " tests: $D_TMP/plan.txt" "$(tr -d '\n' <<<"$out" | sed 's/  */ /g')"
 check "its text" " plan text" "$out"
@@ -383,23 +383,23 @@ check "down scrolls one row" "rows 2-13 of " "$(rview rep 48 18 report '\033[B')
 check "up comes back" "rows 1-12 of " "$(rview rep 48 18 report '\033[B\033[A\033[A')"
 check "the wheel scrolls three rows" "rows 4-15 of " "$(rview rep 48 18 report '\033[<65;5;5M')"
 { printf '# Long\n\n'; for i in $(seq 1 60); do printf -- '- item %s\n' "$i"; done; } >"$D_REPO/docs/long.md"
-dg lane node --repo "$D_REPO" --lane none --node impl --status done --ref docs/long.md >/dev/null
+dg lane node --repo "$D_REPO" --lane none --node impl --status "done" --ref docs/long.md >/dev/null
 check "the summary stops at 40 rows" "more rows: [open]" "$(rview none 48 80 report)"
 
 echo "== detail: a report file is not trusted =="
 printf '# T\n\nred \033[31mtext\033[0m bell\a rtl\xe2\x80\xaeevil zero\xe2\x80\x8bwidth c1\xc2\x9bx wide \xe6\xbc\xa2\xf0\x9f\x98\x80 end\ttab\n' >"$D_REPO/docs/evil.md"
-dg lane node --repo "$D_REPO" --lane odd --node impl --status done --ref docs/evil.md >/dev/null
+dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/evil.md >/dev/null
 out="$(rview odd 80 20 report)"
 check "no control, direction or zero-width characters reach the terminal; wide ones become boxes" "red [31mtext[0m bell rtlevil zerowidth c1x wide □□ end tab" "$(tr -s ' ' <<<"$out")"
 check "no escape byte at all" "0" "$(grep -c "$(printf '\033')" <<<"$out")"
 ln -sf "$D_REPO/README.md" "$D_REPO/docs/link.md"
-dg lane node --repo "$D_REPO" --lane odd --node impl --status done --ref docs/link.md >/dev/null
+dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/link.md >/dev/null
 check "a symbolic link is not read" "Cannot show this file: not a regular file" "$(rview odd 80 20 report)"
 mkdir -p "$D_REPO/docs/dir.md"
-dg lane node --repo "$D_REPO" --lane odd --node impl --status done --ref docs/dir.md >/dev/null
+dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/dir.md >/dev/null
 check "a directory is not read" "Cannot show this file: not a regular file" "$(rview odd 80 20 report)"
 { printf '# Big\n\n'; head -c 300000 /dev/zero | tr '\0' 'a' | fold -w 100; printf '\n## B\n\n## LAST-HEADING\n'; } >"$D_REPO/docs/big.md"
-dg lane node --repo "$D_REPO" --lane odd --node impl --status done --ref docs/big.md >/dev/null
+dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/big.md >/dev/null
 out="$(rview odd 80 70 report)"
 check "only the first 256 KiB are read, and the view says so" "Only the first 256 KiB are shown." "$out"
 check_absent "nothing after them" "LAST-HEADING" "$out"
@@ -449,21 +449,22 @@ check "the long path takes more than one row" "wrapped" "$(grep -qF "$long" <<<"
 : >"$D_TMP/opener.log"
 rview rep 28 24 report "$(dat "$f" "too.md")" >/dev/null; sleep 0.3
 check "a click on its last row opens the whole path" "$D_REPO/$long" "$(cat "$D_TMP/opener.log")"
-check "--rowmap names each link's columns" "V@ref.0=2-" "$(dg panel --frame --width 28 --height 24 --view rep --feed --rowmap <<<"")$(printf '%b' "$(dat "$(dg panel --frame --width 28 --height 24 --view rep)" "[report]")" | dg panel --frame --width 28 --height 24 --view rep --feed --rowmap)"
+check "--rowmap names each link's columns, on every row of a wrapped one" "rows=3" "rows=$(printf '%b' "$(dat "$(dg panel --frame --width 28 --height 24 --view rep)" "[report]")" | dg panel --frame --width 28 --height 24 --view rep --feed --rowmap | grep -cE '^[0-9]+ V@ref\.1=[0-9]+-[0-9]+$')"
 
 echo "== detail: the info tab =="
 dg lane new --repo "$D_REPO" --lane inf --pattern-file "$D_TMP/big.yaml" --idea "$(printf 'ship the \033[31mexport; see docs/other.md \xe2\x80\xaenow')" --gate "npm test" >/dev/null 2>&1
 dg lane set --repo "$D_REPO" --lane inf --key branch --value feat/inf >/dev/null
 dg lane set --repo "$D_REPO" --lane inf --key owner --value graph >/dev/null
-dg lane node --repo "$D_REPO" --lane inf --node plan --status done --result pass --ref docs/other.md >/dev/null
+dg lane node --repo "$D_REPO" --lane inf --node tests --status failed --result fail >/dev/null
+check "the fixture retries tests" "RETRY inf impl 1/3" "$(dg lane retry --repo "$D_REPO" --lane inf --node tests 2>&1)"
+dg lane node --repo "$D_REPO" --lane inf --node plan --status "done" --result pass --ref docs/other.md >/dev/null
 dg lane node --repo "$D_REPO" --lane inf --node impl --status running --ref https://github.com/o/r/pull/12 >/dev/null
-dg lane retry --repo "$D_REPO" --lane inf --node tests >/dev/null 2>&1 || true
 for i in $(seq 1 12); do dg lane node --repo "$D_REPO" --lane inf --node docs --status running --note "step-$i" >/dev/null; done
 dg lane ask --repo "$D_REPO" --lane inf --node impl --text "Stream or batch?" >/dev/null
 printf '{"lanes":{"inf":[{"number":12,"state":"OPEN","isDraft":true,"reviewDecision":"","url":"https://github.com/o/r/pull/12","title":"t"}]}}' >"$D_REPO/.git/herdr-graph/prs.json"
-out="$(rview inf 60 70 info)"
+out="$(rview inf 70 70 info)"
 check "the info tab is open" "‹info›" "$out"
-for want in "type    custom" "status  open · NEEDS YOU" "idea    ship the [31mexport; see docs/other.md now" "branch  feat/inf" "gate    npm test" "plan ✓  done pass  docs/other.md" "impl ⟳  running  https://github.com/o/r/pull/12" "? Stream or batch?" "● #12 draft  https://github.com/o/r/pull/12" "history" "step-12"; do
+for want in "type    custom" "status  open · NEEDS YOU" "idea    ship the [31mexport; see docs/other.md now" "branch  feat/inf" "gate    npm test" "plan ✓  done pass  docs/other.md" "impl ?  blocked  retries 1  https://github.com/o/r/pull/12" "? Stream or batch?" "● #12 draft  https://github.com/o/r/pull/12" "history" "step-12"; do
     check "info: $want" "$want" "$(sed 's/^ //' <<<"$out")"
 done
 check_absent "info: only the last 10 history lines" "step-1 " "$(sed 's/$/ /' <<<"$out")"
