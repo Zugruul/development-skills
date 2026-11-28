@@ -266,5 +266,223 @@ open="$(dbutton 48 18 "$SMALL")"
 out="$({ printf '%s' "$open"; sleep 1; rm "$D_REPO/.git/herdr-graph/sm.yaml"; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
 check "a lane that is gone closes the view and says so" "lane sm is gone" "$out"
 check "back on the list" "NEEDS YOU" "$out"
+
+echo "== detail: the report tab =="
+mkdir -p "$D_REPO/docs" "$D_REPO/src"
+printf 'x\n' >"$D_REPO/src/main.sh"
+printf 'x\n' >"$D_REPO/docs/other.md"
+printf 'x\n' >"$D_REPO/docs/sibling.md"
+printf 'x\n' >"$D_REPO/README.md"
+printf 'x\n' >"$D_REPO/tool.command"
+cat >"$D_REPO/docs/report.md" <<'MD'
+---
+title: hidden front matter
+---
+<!-- a hidden comment -->
+# The report
+
+The **intro** has `code words` and a line that is long enough to wrap in a narrow pane.
+
+## First section
+
+- a list item that is also long enough to wrap onto a second row of the pane
+1. a numbered item
+
+> a quoted line
+
+| Option | Memory |
+|---|---|
+| Stream | 40 MB |
+
+```sh
+line one of the code, which is much too long to fit in any pane of this test run
+l2
+l3
+l4
+l5
+l6
+l7
+l8
+l9
+l10
+```
+
+```mermaid
+flowchart LR
+  a --> b
+```
+
+## Second section
+
+SECRET-BODY is not part of the summary.
+
+### A subsection
+
+## Third section
+MD
+printf 'plan text\n' >"$D_TMP/plan.txt"
+touch -t 202601010000 "$D_TMP/plan.txt"
+for l in rep none odd; do dg lane new --repo "$D_REPO" --lane "$l" --pattern-file "$D_TMP/small.yaml" --idea "$l idea" >/dev/null 2>&1; done
+dg lane node --repo "$D_REPO" --lane rep --node impl --status done --result pass --ref docs/report.md >/dev/null
+dg lane node --repo "$D_REPO" --lane rep --node tests --status running --output "$D_TMP/plan.txt" --ref https://github.com/o/r/pull/5 >/dev/null
+dg lane node --repo "$D_REPO" --lane rep --node review --status waiting --ref docs/gone.md >/dev/null
+# rview LANE WIDTH HEIGHT TAB [INPUT...]: the lane's view with TAB open
+rview() {
+    local l="$1" w="$2" h="$3" tab="$4" f x
+    shift 4
+    f="$(dg panel --frame --width "$w" --height "$h" --view "$l")"
+    f="$(dat "$f" "[$tab]")"
+    { printf '%b' "$f"; for x in "$@"; do printf '%b' "$x"; done; } | dg panel --frame --width "$w" --height "$h" --view "$l" --feed
+}
+# rclick LANE WIDTH HEIGHT TAB TEXT [nth]: click TEXT in that tab
+rclick() {
+    local l="$1" w="$2" h="$3" tab="$4" f
+    f="$(rview "$l" "$w" "$h" "$tab")"
+    rview "$l" "$w" "$h" "$tab" "$(dat "$f" "$5" "${6:-1}")"
+}
+out="$(rview rep 48 60 report)"
+check "the report tab is open" "‹report›" "$out"
+check "the newest file first, with its node and the count" " impl: docs/report.md (1/3)" "$out"
+check "buttons for the next file and to open it" "[next 2/3] [open]" "$out"
+check_absent "front matter is skipped" "hidden front matter" "$out"
+check_absent "comments are skipped" "hidden comment" "$out"
+check "headings without #" " The report" "$out"
+check "bold and backticks are removed" " The intro has code words and a line" "$out"
+check "the first section" " First section" "$out"
+check "a list keeps its marker and indents the rows that wrap" "1" "$(grep -A1 '^ • a list item' <<<"$out" | tail -1 | grep -c '^   [^ ]')"
+check "a numbered item" " 1. a numbered item" "$out"
+check "a quote" " │ a quoted line" "$out"
+check "a table that fits keeps its columns" " Stream  40 MB" "$out"
+check "code is cut, not wrapped" "…" "$(grep 'line one of the code' <<<"$out")"
+check "at most 8 lines of code" "… 2 more code lines" "$out"
+check_absent "the ninth is gone" " l9" "$out"
+check "a Mermaid block is not drawn" "[mermaid block, 2 lines: not drawn]" "$out"
+check_absent "the summary ends before the second section" "SECRET-BODY" "$out"
+check "then the other sections" " Other sections:" "$out"
+check "with their headings" "   Second section" "$out"
+check "subsections indented" "     A subsection" "$out"
+check "a table that does not fit: an item a row" "• Option: Stream · Memory:" "$(rview rep 14 60 report | tr -d '\n' | sed 's/   */ /g')$(rview rep 28 60 report | grep -A0 'Stream')"
+out="$(rview rep 48 60 report "$(dat "$(rview rep 48 60 report)" "[next 2/3]")")"
+check "[next] shows the next file, the older one" " tests: $D_TMP/plan.txt" "$(tr -d '\n' <<<"$out" | sed 's/  */ /g')"
+check "its text" " plan text" "$out"
+out="$(rview rep 48 60 report "$(dat "$(rview rep 48 60 report)" "[next 2/3]")" "$(dat "$out" "[next 3/3]")")"
+check "a missing file comes last, and the view says it is gone" "The file is gone: docs/gone.md" "$out"
+check "and offers no [open] for it" "no-open" "$(grep -qF '[open]' <<<"$out" && echo open || echo no-open)"
+: >"$D_TMP/opener.log"
+rclick rep 48 60 report "[open]" >/dev/null; sleep 0.3
+check "[open] opens the file as a file click does" "$D_REPO/docs/report.md" "$(cat "$D_TMP/opener.log")"
+check "a lane with no file says so" "No report or plan file yet." "$(rview none 48 20 report)"
+for w in 28 30 40 48; do
+    out="$(rview rep "$w" 18 report)"
+    check "report at $w columns: every row fits" "18 fits" "$(wc -l <<<"$out" | tr -d ' ') $([ "$(dwidest "$out")" -le "$w" ] && echo fits || echo "wide $(dwidest "$out")")"
+done
+check "at 28 columns the footer takes two rows" "[next 2/3] [open]" "$(rview rep 28 18 report | tail -2 | head -1)"
+top="$(rview rep 48 18 report)"
+check "the status counts the rows" "rows 1-12 of " "$top"
+check "down scrolls one row" "rows 2-13 of " "$(rview rep 48 18 report '\033[B')"
+check "up comes back" "rows 1-12 of " "$(rview rep 48 18 report '\033[B\033[A\033[A')"
+check "the wheel scrolls three rows" "rows 4-15 of " "$(rview rep 48 18 report '\033[<65;5;5M')"
+{ printf '# Long\n\n'; for i in $(seq 1 60); do printf -- '- item %s\n' "$i"; done; } >"$D_REPO/docs/long.md"
+dg lane node --repo "$D_REPO" --lane none --node impl --status done --ref docs/long.md >/dev/null
+check "the summary stops at 40 rows" "more rows: [open]" "$(rview none 48 80 report)"
+
+echo "== detail: a report file is not trusted =="
+printf '# T\n\nred \033[31mtext\033[0m bell\a rtl\xe2\x80\xaeevil zero\xe2\x80\x8bwidth c1\xc2\x9bx wide \xe6\xbc\xa2\xf0\x9f\x98\x80 end\ttab\n' >"$D_REPO/docs/evil.md"
+dg lane node --repo "$D_REPO" --lane odd --node impl --status done --ref docs/evil.md >/dev/null
+out="$(rview odd 80 20 report)"
+check "no control, direction or zero-width characters reach the terminal; wide ones become boxes" "red [31mtext[0m bell rtlevil zerowidth c1x wide □□ end tab" "$(tr -s ' ' <<<"$out")"
+check "no escape byte at all" "0" "$(grep -c "$(printf '\033')" <<<"$out")"
+ln -sf "$D_REPO/README.md" "$D_REPO/docs/link.md"
+dg lane node --repo "$D_REPO" --lane odd --node impl --status done --ref docs/link.md >/dev/null
+check "a symbolic link is not read" "Cannot show this file: not a regular file" "$(rview odd 80 20 report)"
+mkdir -p "$D_REPO/docs/dir.md"
+dg lane node --repo "$D_REPO" --lane odd --node impl --status done --ref docs/dir.md >/dev/null
+check "a directory is not read" "Cannot show this file: not a regular file" "$(rview odd 80 20 report)"
+{ printf '# Big\n\n'; head -c 300000 /dev/zero | tr '\0' 'a' | fold -w 100; printf '\n## B\n\n## LAST-HEADING\n'; } >"$D_REPO/docs/big.md"
+dg lane node --repo "$D_REPO" --lane odd --node impl --status done --ref docs/big.md >/dev/null
+out="$(rview odd 80 70 report)"
+check "only the first 256 KiB are read, and the view says so" "Only the first 256 KiB are shown." "$out"
+check_absent "nothing after them" "LAST-HEADING" "$out"
+
+echo "== detail: every file path and link is clickable =="
+cat >"$D_REPO/docs/report.md" <<'MD'
+# Links
+
+See `src/main.sh` and [the other doc](docs/other.md), PR https://github.com/o/r/pull/7.
+Also README.md:12 and sibling.md (beside this report).
+Not links: and/or e.g. Node.js /herdr:afk javascript:alert(1)
+A [web page](https://example.com/page) and [bad](javascript:alert(1)) text.
+Missing: docs/nothing-here.md
+Danger: [run me](./tool.command)
+
+```
+cat src/main.sh
+```
+MD
+clicked() { # log, TEXT [nth] -> what that click opened
+    : >"$D_TMP/opener.log"; : >"$D_TMP/browser.log"
+    rclick rep 60 40 report "$2" "${3:-1}" >"$D_TMP/clicked.out"
+    sleep 0.3
+    cat "$D_TMP/$1.log"
+}
+check "a path in backticks opens in your editor" "$D_REPO/src/main.sh" "$(clicked opener "src/main.sh")"
+check "a Markdown link shows its text and opens its target" "$D_REPO/docs/other.md" "$(clicked opener "the other doc")"
+check "and says what it opened" "opened docs/other.md" "$(cat "$D_TMP/clicked.out")"
+check "a pull request link opens in the browser, without the full stop" "https://github.com/o/r/pull/7" "$(clicked browser "https://github.com/o/r/pull/7")"
+check "exactly" "https://github.com/o/r/pull/7=" "$(cat "$D_TMP/browser.log")="
+check "a bare file name, its line number left out" "$D_REPO/README.md" "$(clicked opener "README.md:12")"
+check "a path the repository has not: the report's own folder" "$D_REPO/docs/sibling.md" "$(clicked opener "sibling.md")"
+check "a Markdown link to a web page" "https://example.com/page" "$(clicked browser "web page")"
+check "a path inside a code block" "$D_REPO/src/main.sh" "$(clicked opener "cat src/main.sh" 1 >/dev/null; : >"$D_TMP/opener.log"; f="$(rview rep 60 40 report)"; row="$(grep -n 'cat src/main.sh' <<<"$f" | cut -d: -f1)"; col="$(jq -Rr 'split("src/main.sh")[0] | length + 2' <<<"$(sed -n "${row}p" <<<"$f")")"; rview rep 60 40 report "$(printf '\\033[<0;%s;%sM' "$col" "$row")" >/dev/null; sleep 0.3; cat "$D_TMP/opener.log")"
+for t in "and/or" "e.g." "Node.js" "/herdr:afk" "javascript:alert(1)" "bad"; do
+    check "not a link: $t" "nothing=" "nothing=$(clicked opener "$t")$(cat "$D_TMP/browser.log")"
+done
+check "a path that does not exist says so" "no such file: " "$(clicked opener "docs/nothing-here.md" >/dev/null; cat "$D_TMP/clicked.out")"
+check "a link from a file never starts a program or launcher" "nothing=" "nothing=$(clicked opener "run me")"
+check "and says why" "not opened: a program or launcher" "$(cat "$D_TMP/clicked.out")"
+# a long path wraps over rows; every row opens it
+long="docs/a-very-long-folder-name/with-a-very-long-file-name-too.md"
+mkdir -p "$D_REPO/${long%/*}" && printf 'x\n' >"$D_REPO/$long"
+printf '# W\n\n%s\n' "$long" >"$D_REPO/docs/report.md"
+f="$(rview rep 28 24 report)"
+check "the long path takes more than one row" "wrapped" "$(grep -qF "$long" <<<"$f" && echo whole || echo wrapped)"
+: >"$D_TMP/opener.log"
+rview rep 28 24 report "$(dat "$f" "too.md")" >/dev/null; sleep 0.3
+check "a click on its last row opens the whole path" "$D_REPO/$long" "$(cat "$D_TMP/opener.log")"
+check "--rowmap names each link's columns" "V@ref.0=2-" "$(dg panel --frame --width 28 --height 24 --view rep --feed --rowmap <<<"")$(printf '%b' "$(dat "$(dg panel --frame --width 28 --height 24 --view rep)" "[report]")" | dg panel --frame --width 28 --height 24 --view rep --feed --rowmap)"
+
+echo "== detail: the info tab =="
+dg lane new --repo "$D_REPO" --lane inf --pattern-file "$D_TMP/big.yaml" --idea "$(printf 'ship the \033[31mexport; see docs/other.md \xe2\x80\xaenow')" --gate "npm test" >/dev/null 2>&1
+dg lane set --repo "$D_REPO" --lane inf --key branch --value feat/inf >/dev/null
+dg lane set --repo "$D_REPO" --lane inf --key owner --value graph >/dev/null
+dg lane node --repo "$D_REPO" --lane inf --node plan --status done --result pass --ref docs/other.md >/dev/null
+dg lane node --repo "$D_REPO" --lane inf --node impl --status running --ref https://github.com/o/r/pull/12 >/dev/null
+dg lane retry --repo "$D_REPO" --lane inf --node tests >/dev/null 2>&1 || true
+for i in $(seq 1 12); do dg lane node --repo "$D_REPO" --lane inf --node docs --status running --note "step-$i" >/dev/null; done
+dg lane ask --repo "$D_REPO" --lane inf --node impl --text "Stream or batch?" >/dev/null
+printf '{"lanes":{"inf":[{"number":12,"state":"OPEN","isDraft":true,"reviewDecision":"","url":"https://github.com/o/r/pull/12","title":"t"}]}}' >"$D_REPO/.git/herdr-graph/prs.json"
+out="$(rview inf 60 70 info)"
+check "the info tab is open" "‹info›" "$out"
+for want in "type    custom" "status  open · NEEDS YOU" "idea    ship the [31mexport; see docs/other.md now" "branch  feat/inf" "gate    npm test" "plan ✓  done pass  docs/other.md" "impl ⟳  running  https://github.com/o/r/pull/12" "? Stream or batch?" "● #12 draft  https://github.com/o/r/pull/12" "history" "step-12"; do
+    check "info: $want" "$want" "$(sed 's/^ //' <<<"$out")"
+done
+check_absent "info: only the last 10 history lines" "step-1 " "$(sed 's/$/ /' <<<"$out")"
+check "info: lane strings are cleaned" "0" "$(grep -c "$(printf '\033')\|$(printf '\xe2\x80\xae')" <<<"$out")"
+check "info: [answer] while the lane asks" "[answer]" "$(tail -1 <<<"$out")"
+pst() { printf '{}' >"$D_TMP/state.json"; : >"$D_TMP/calls.log"; }
+pst
+rclick inf 60 70 info "[answer]" >/dev/null
+check "info: [answer] opens the answer popup for the lane" "GRAPH_LANE=inf" "$(cat "$D_TMP/calls.log")"
+: >"$D_TMP/opener.log"; rclick inf 60 70 info "docs/other.md" 2 >/dev/null; sleep 0.3
+check "info: a node's file opens" "$D_REPO/docs/other.md" "$(cat "$D_TMP/opener.log")"
+: >"$D_TMP/browser.log"; rclick inf 60 70 info "https://github.com/o/r/pull/12" 2 >/dev/null; sleep 0.3
+check "info: a pull request link opens" "https://github.com/o/r/pull/12" "$(cat "$D_TMP/browser.log")"
+check "the used retries show once, on the target" "retries 1" "$(grep -E '^ impl ' <<<"$out")"
+for w in 28 48; do
+    out="$(rview inf "$w" 18 info)"
+    check "info at $w columns: every row fits" "18 fits" "$(wc -l <<<"$out" | tr -d ' ') $([ "$(dwidest "$out")" -le "$w" ] && echo fits || echo "wide $(dwidest "$out")")"
+done
+check "the title of a lane that asks" "inf · custom · NEEDS YOU" "$out"
+check "the old detail popup is gone from popup.sh" "usage: popup.sh answer|viewer" "$(bash "$PLUGIN/scripts/popup.sh" detail 2>&1)"
 export GRAPH_MERMAID_BIN=/nonexistent
 rm -rf "$D_TMP"
