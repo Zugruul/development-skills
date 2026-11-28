@@ -196,3 +196,11 @@ lane_repos() {
 looks_secret() { # text -> 0 when it looks like a token, key or password
     printf '%s' "$1" | grep -qiE 'gh[pousr]_[A-Za-z0-9]{16,}|github_pat_|(^|[^a-z])sk-[A-Za-z0-9_-]{16,}|xox[abprs]-|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|bearer [A-Za-z0-9._~+/=-]{16,}|(password|passwd|secret|token|api[_-]?key)[[:space:]]*[=:][[:space:]]*[^[:space:]]+'
 }
+
+# What still keeps a lane from done, one text each: every unmet extra done criterion and every
+# open question of the user's (the cleanup and merged-early questions are not conditions).
+# shellcheck disable=SC2016,SC2034
+HELD_JQ='
+    def unmet_extra: [(.done_extra // [])[] | select(.met != true) | "unmet extra done: \(.text)"];
+    def open_conditions: unmet_extra + [(.questions // [])[] | select(.answer == null and .kind != "cleanup" and .kind != "merged-early"
+        and (.kind != null or (.text | startswith("Cleanup ") | not))) | "open question \(.id): \(.text)"];'

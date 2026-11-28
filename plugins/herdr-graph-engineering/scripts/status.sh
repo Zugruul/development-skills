@@ -191,9 +191,12 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
            elif .kind == "gate-stalled" then "\($n): no gate output for \(.ref)"
            else "\($n): \($ag) stopped without a RESULT line" end]
          ) as $real
-      | ($l.status == "done" or ($l.status == "open" and $merged != null and ($unfinished | length) == 0)) as $finished
+      # merged with every node done, but an extra done criterion is unmet: not done yet
+      | ($l.status == "open" and $merged != null and ($unfinished | length) == 0
+          and any(($l.done_extra // [])[]; .met != true)) as $held
+      | ($l.status == "done" or ($l.status == "open" and $merged != null and ($unfinished | length) == 0 and ($held | not))) as $finished
       | ((($l.cleanup // "") as $cu
-            | if $merged == null then []
+            | if $merged == null or $held then []
               elif $cu == "confirmed" then ["PR #\($merged.number) merged, cleanup confirmed: cleanup.sh run"]
               elif $cu == "ready" then ["PR #\($merged.number) merged, waiting for cleanup confirmation"]
               elif ($cu | startswith("blocked: ")) then ["PR #\($merged.number) merged, cleanup \($cu)"]
@@ -214,7 +217,7 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
          root: $l.root, status: ($l.status // ""), history: ($l.history // [] | length),
          recorded_pr: ([$l.pr // empty | select(. != "")] + [$l.nodes[]?.ref // empty | select(test("^https?://[^ ]+/pull/[0-9]+$"))] | .[0] // ""),
          questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null)}],
-         open_criteria: [($l.done_extra // [])[] | select(.met != true) | .text | select($finished or $l.status == "closed")],
+         open_criteria: [($l.done_extra // [])[] | select(.met != true) | .text | select($finished or $held or $l.status == "closed")],
          closed: ([($l.history // [])[] | select(endswith(" lane closed"))][-1] // "" | split(" ")[0]),
          nodes: $nodes, last: ($l.history[-1] // ""),
          section: (if $l.status == "closed" then "closed"

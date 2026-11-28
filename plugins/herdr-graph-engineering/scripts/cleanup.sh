@@ -298,12 +298,11 @@ side_merges() { # file, lane
 # A finished lane goes to DONE: its status is recorded done, and it stays open there until the
 # user says to clean it up. Finished: a review lane with its posts done (or none to make), or a
 # lane whose recorded pull request is merged with every node done or skipped. An unmet extra done
-# criterion does not hold it: it stays listed as open.
+# criterion or an open question of the user's holds it open (lane.sh refuses done).
 settle() { # file, lane
     local f="$1"
     [ "$(yq -r '.status' "$f")" = open ] && [ "$(yq -r '.cleanup // ""' "$f")" != declined ] || return 0
-    ! read_json "$f" | jq -e 'any((.questions // [])[]; .answer == null and .kind != "cleanup" and .kind != "merged-early"
-        and (.kind != null or (.text | startswith("Cleanup ") | not)))' >/dev/null || return 0
+    read_json "$f" | jq -e "$HELD_JQ"' open_conditions == []' >/dev/null || return 0
     lane_kind "$f"
     if [ "$KIND" = review ]; then
         [ -n "$(review_finished "$f")" ] || return 0
@@ -320,6 +319,18 @@ settle() { # file, lane
     lane_sh set --lane "$2" --key status --value "done" || exit 1
 }
 
+# Whether a lane that is otherwise finished (every node done or skipped, its own pull request
+# merged, or a finished review) stays open for an unmet extra done criterion. Sets HELD.
+held_back() { # file
+    [ "$(yq -r '.status' "$1")" = open ] && [ "$(yq -r '.cleanup // ""' "$1")" != declined ] || return 1
+    HELD="$(read_json "$1" | jq -r "$HELD_JQ"' unmet_extra | join("; ")')"
+    [ -n "$HELD" ] || return 1
+    lane_kind "$1"
+    if [ "$KIND" = review ]; then [ -n "$(review_finished "$1")" ]; return; fi
+    [ -n "$PR" ] && read_json "$1" | jq -e 'all(.nodes[]; .status == "done" or .status == "skipped")' >/dev/null &&
+        [ "$(pr_view "$PR" | jq -r '.state // ""')" = MERGED ]
+}
+
 # Whether what the user was shown still holds: the same pull request, head and checkout.
 offer_holds() { # file (after judge)
     local head="$PRHEAD"
@@ -333,6 +344,7 @@ check_lane() { # file
     local f="$1" l was ws br q fw o p ol oa code lost
     l="$(yq -r '.lane' "$f")"
     settle "$f" "$l"
+    if held_back "$f"; then withdraw "$f" "$l"; withdraw_early "$f" "$l"; printf 'HELD %s (%s)\n' "$l" "$HELD"; return 0; fi
     candidate "$f" || { early_check "$f" "$l"; return 0; }
     was="$(yq -r '.cleanup // ""' "$f")"
     [ "$was" != declined ] || { printf 'DECLINED %s (the user kept it)\n' "$l"; return 0; }
