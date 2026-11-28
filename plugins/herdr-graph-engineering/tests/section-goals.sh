@@ -100,6 +100,209 @@ check "21 runs leave 20 logs" "20" "$(find "$O_DIR/gates/many" -name 'tests.*.lo
 check "the oldest one is gone" "no" "$([ -f "$O_DIR/gates/many/tests.101.log" ] && echo yes || echo no)"
 check "the newer one stays" "yes" "$([ -f "$O_DIR/gates/many/tests.102.log" ] && echo yes || echo no)"
 
+echo "== goals: one open goal for each node, closed with its result =="
+ol() { og lane "$@" --repo "$O_REPO"; }
+onode() { ol node --lane "$1" --node "$2" --status "$3" "${@:4}"; }
+# the goals of a node, then one jq program over them
+gq() { yq -o=json '.' "$O_DIR/$1.yaml" | jq -r --arg n "$2" "[(.goals // [])[] | select(.node == \$n)] | $3"; }
+ghash() { cksum <"$1" | tr -s ' ' | sed 's/^ //; s/ $//'; }
+
+onew probe
+printf 'report one\n' >"$O_TMP/r1.md"
+onode probe impl running --goal "Add the limiter" --output "$O_TMP/r1.md" --brief "$O_TMP/b1.md" >/dev/null
+check "running opens a goal with its text, source and why" "1 impl given start open" "$(gq probe impl '.[0] | "\(.id) \(.node) \(.source) \(.why) \(if .ended == null then "open" else "closed" end)"')"
+check "with its output and brief and a start time" "$O_TMP/r1.md $O_TMP/b1.md true" "$(gq probe impl '.[0] | "\(.output) \(.brief) \(.started != null)"')"
+check "and the run that works on it" "$(olf .nodes.impl.run probe)" "$(gq probe impl '.[0].run')"
+onode probe impl running >/dev/null
+check "running again without --goal keeps the open goal" "1 $(olf .nodes.impl.run probe)" "$(gq probe impl '"\(length) \(.[-1].run)"')"
+onode probe impl running --goal "Add the limiter" >/dev/null
+check "the same text makes no new entry" "1" "$(gq probe impl length)"
+onode probe impl running --brief "$O_TMP/b2.md" >/dev/null
+check "--brief alone updates the open goal" "$O_TMP/b2.md" "$(gq probe impl '.[0].brief')"
+ol step --lane probe --node impl --name red --result pass >/dev/null
+onode probe impl "done" --result pass --ref aaa111 >/dev/null
+check "done closes it with the call's result and ref" "pass aaa111 true" "$(gq probe impl '.[0] | "\(.result) \(.ref) \(.ended != null)"')"
+check "with the steps of the run" "red" "$(gq probe impl '.[0].steps[0].name')"
+check "and the checksum of its report" "$(ghash "$O_TMP/r1.md")" "$(gq probe impl '.[0].output_sum')"
+onode probe impl "done" --result pass --ref bbb222 >/dev/null
+check "a second done adds no entry and keeps the first ref" "1 aaa111" "$(gq probe impl '"\(length) \(.[0].ref)"')"
+onode probe tests running >/dev/null
+printf 'FAIL x\n' >"$O_TMP/log1"
+onode probe tests failed --result fail --exit 1 --ref "$O_TMP/log1" >/dev/null
+check "a gate gets the default goal" "Gate passes: npm test|default" "$(gq probe tests '.[0] | "\(.text)|\(.source)"')"
+check "closed with the log, its checksum and the exit code" "fail $O_TMP/log1 1" "$(gq probe tests '.[0] | "\(.result) \(.ref) \(.exit)"')"
+check "the checksum of the ref is kept" "$(ghash "$O_TMP/log1")" "$(gq probe tests '.[0].ref_sum')"
+ol retry --lane probe --node tests >/dev/null
+check "retry keeps the failed node and its evidence for the target" "tests $O_TMP/log1" "$(olf '.nodes.impl.retry_from | .node + " " + .ref' probe)"
+out="$(onode probe impl running 2>&1)"
+check "after a retry the target warns that no goal was given" "NO GOAL impl: pass --goal" "$out"
+check "the old goal keeps its result and ref" "pass aaa111" "$(gq probe impl '.[0] | "\(.result) \(.ref)"')"
+check "the new one says what to fix and why" "Fix what tests reported|retry-default|retry|tests|1" "$(gq probe impl '.[1] | "\(.text)|\(.source)|\(.why)|\(.after)|\(.retry)"')"
+check "its from is the failed goal's evidence" "tests $O_TMP/log1 $(ghash "$O_TMP/log1")" "$(gq probe impl '.[1].from | "\(.node) \(.ref) \(.sum)"')"
+check "with an empty ref" "[]" "[$(gq probe impl '.[1].ref')]"
+check "retry_from is gone" "null" "$(olf .nodes.impl.retry_from probe)"
+onode probe impl running --goal "Fix the 2 failing tests" >/dev/null
+check "a new goal text replaces the open one" "replaced follow-up" "$(gq probe impl '"\(.[1].result) \(.[2].why)"')"
+check "no goal text is ever in the history" "0" "$(olf '[.history[] | select(test("limiter|failing tests|Fix what"))] | length' probe)"
+
+echo "== goals: how a goal closes =="
+onew life pair
+onode life impl running --goal "one" >/dev/null
+onode life impl blocked >/dev/null
+check "blocked keeps the goal open" "true" "$(gq life impl '.[0].ended == null')"
+onode life impl waiting >/dev/null
+check "waiting closes it as stopped" "stopped" "$(gq life impl '.[0].result')"
+onode life impl "done" >/dev/null
+check "done with no open goal after a stop adds one closed entry" "2 pass rerun true" "$(gq life impl '"\(length) \(.[1].result) \(.[1].why) \(.[1].started == null)"')"
+onode life tests failed >/dev/null
+check "failed with no result and no goal adds a fail entry" "fail default" "$(gq life tests '.[0] | "\(.result) \(.source)"')"
+onode life tests failed --exit 3 >/dev/null
+check "a second failed updates only what the call gives" "1 fail 3" "$(gq life tests '"\(length) \(.[0].result) \(.[0].exit)"')"
+onode life tests failed --ref "$O_TMP/log1" >/dev/null
+check "and fills an empty ref" "$O_TMP/log1" "$(gq life tests '.[0].ref')"
+onode life review skipped >/dev/null
+check "skipped adds no entry" "0" "$(gq life review length)"
+onode life review running --goal "look" >/dev/null
+onode life review skipped >/dev/null
+check "skipped closes an open one" "true" "$(gq life review '.[0].ended != null')"
+
+onew asks pair
+out="$(ol ask --lane asks --node impl --kind agent --text "which lib?" 2>&1)"
+check "an agent question opens no goal" "0" "$(gq asks impl length)"
+onode asks impl running --goal "g" >/dev/null
+ol ask --lane asks --node impl --kind agent --text "which lib?" >/dev/null
+ol ask --lane asks --kind human --text "free question" >/dev/null
+check "and keeps an open one" "true" "$(gq asks impl '(length == 1) and .[0].ended == null')"
+ol answer --lane asks --id 3 --text yes >/dev/null
+ol answer --lane asks --id 2 --text y >/dev/null
+ol answer --lane asks --id 1 --text y >/dev/null
+check "an answer that leaves the agent node waiting closes its goal as stopped" "stopped" "$(gq asks impl '.[0].result')"
+printf 'when: "x"\nnodes:\n  approve: {human: "OK?"}\ndone: [report]\n' >"$O_TMP/human.yaml"
+hnew() { og lane new --repo "$O_REPO" --lane "$1" --pattern-file "$O_TMP/human.yaml" --idea x >/dev/null; }
+hnew hum
+ask_out="$(ol ask --lane hum --node approve --kind human --text "Approve the plan?" 2>&1)"
+check "a human question opens the human goal" "Approve the plan?|default|true|1" "$(gq hum approve '"\(.[0].text)|\(.[0].source)|\(.[0].started != null)|\(length)"')"
+ol answer --lane hum --text yes >/dev/null
+check "the answer keeps it open" "true" "$(gq hum approve '.[0].ended == null')"
+ol withdraw --lane hum --kind cleanup >/dev/null
+check "withdraw changes no goal" "true" "$(gq hum approve '(length == 1) and .[0].ended == null')"
+onode hum approve "done" --result pass >/dev/null
+check "yes: exactly one approve entry, with its start" "1 pass true" "$(gq hum approve '"\(length) \(.[0].result) \(.[0].started != null)"')"
+hnew hum2
+ol ask --lane hum2 --node approve --kind human --text "Approve?" >/dev/null
+ol answer --lane hum2 --text no >/dev/null
+onode hum2 approve failed --result fail >/dev/null
+check "no: exactly one entry, result fail" "1 fail" "$(gq hum2 approve '"\(length) \(.[0].result)"')"
+
+onew gone pair
+onode gone impl running --goal "keep me" >/dev/null
+start="$(gq gone impl '.[0].started')"
+ol close --lane gone >/dev/null
+check "close closes the open goals and marks them" "closed true" "$(yq -o=json '.' "$O_DIR/closed/gone.yaml" | jq -r '.goals[0] | "\(.result) \(.closed_with_lane)"')"
+ol restore --lane gone >/dev/null
+check "restore opens exactly those again, with the same start" "true  $start null" "$(gq gone impl '.[0] | "\(.ended == null) \(.result) \(.started) \(.closed_with_lane)"')"
+
+echo "== goals: why, and the options =="
+onew why pair
+onode why impl running --goal a --why user >/dev/null
+check "--why is kept" "user" "$(gq why impl '.[0].why')"
+onode why impl running --goal b --why finding --from https://example.org/review >/dev/null
+check "a URL is a from with no checksum and no node" "finding https://example.org/review||" "$(gq why impl '.[1] | "\(.why) \(.from.ref)|\(.from.sum)|\(.from.node)"')"
+onode why impl "done" >/dev/null
+onode why impl running --goal c >/dev/null
+check "run again after done: rerun" "rerun" "$(gq why impl '.[2].why')"
+bad() { out="$("$@" 2>&1)"; echo "$?"; }
+sum="$(cksum <"$O_DIR/why.yaml")"
+check "--goal with done is refused" "2" "$(bad onode why impl "done" --goal x)"
+check "--why without --goal is refused" "2" "$(bad onode why impl running --why user)"
+check "--why must be a known word" "2" "$(bad onode why impl running --goal x --why retry)"
+check "--brief with waiting is refused" "2" "$(bad onode why impl waiting --brief /x)"
+long="$(head -c 161 /dev/zero | tr '\0' y)"
+check "a goal over 160 characters is refused" "2" "$(bad onode why impl running --goal "$long")"
+check "a goal of two lines is refused" "2" "$(bad onode why impl running --goal "$(printf 'a\nb')")"
+check "a goal with a secret is refused" "2" "$(bad onode why impl running --goal "use token=abc")"
+check "a --from over 1024 characters is refused" "2" "$(bad onode why impl running --from "$(head -c 1025 /dev/zero | tr '\0' y)")"
+check "a --from with a secret is refused" "2" "$(bad onode why impl running --from "password=hunter2")"
+check "a refused call changes nothing" "$sum" "$(cksum <"$O_DIR/why.yaml")"
+check "a 400-character --from works" "0" "$(bad onode why impl running --from "/$(head -c 400 /dev/zero | tr '\0' p)")"
+check "--output stays valid with every status" "0" "$(bad onode why impl blocked --output /tmp/o.md)"
+
+echo "== goals: default texts never fail a call =="
+cat >"$O_TMP/multi.yaml" <<'YAML'
+when: "x"
+nodes:
+  impl: {agent: implementer, brief: "{idea}"}
+  tests: {gate: "{gate}", needs: [impl], retry: {to: impl, max: 2}}
+  ok: {human: "Ship it?", needs: [tests]}
+  pr: {pr: draft, needs: [ok]}
+done: [{gate: tests}]
+YAML
+mnew() { og lane new --repo "$O_REPO" --lane "$1" --pattern-file "$O_TMP/multi.yaml" --idea "$2" --gate "$3" >/dev/null; }
+mnew dflt "$(printf 'first line\nsecond %s' "$(head -c 500 /dev/zero | tr '\0' z)")" "$(printf 'echo one\necho %s' "$(head -c 500 /dev/zero | tr '\0' q)")"
+out="$(onode dflt impl running 2>&1)"
+check "a long multi-line brief becomes one line of 160 characters" "160 false" "$(gq dflt impl '.[0].text | "\(length) \(test("\n"))"')"
+check "it warns for a pattern default" "NO GOAL impl: pass --goal" "$out"
+onode dflt tests running >/dev/null
+check "a long gate command is cut too" "160 true" "$(gq dflt tests '.[0].text | "\(length) \(startswith("Gate passes: echo one echo"))"')"
+onode dflt pr "done" >/dev/null
+check "a pr node says what the pull request holds" "The draft pull request holds this branch" "$(gq dflt pr '.[0].text')"
+mnew secret "the token: abc123 idea" "deploy token=abc123"
+out="$(onode secret impl running 2>&1)"; rc=$?
+check_rc "a secret in the source never fails the call" 0 "$rc"
+onode secret tests running >/dev/null
+check "and is not shown" "Gate passes: (command not shown)|Do the impl node" "$(gq secret tests '.[0].text')|$(gq secret impl '.[0].text')"
+check_absent "nor stored in a goal" "abc123" "$(yq -o=json '.goals' "$O_DIR/secret.yaml")"
+
+echo "== goals: retry =="
+onew rt pair
+onode rt impl "done" --ref a1 >/dev/null
+onode rt tests failed --ref "$O_TMP/log1" >/dev/null
+ol retry --lane rt --node tests >/dev/null
+onode rt impl "done" >/dev/null
+onode rt tests failed >/dev/null
+ol retry --lane rt --node tests >/dev/null
+check "a failure with no ref does not reuse an older ref" "[]" "[$(olf '.nodes.impl.retry_from.ref' rt)]"
+onode rt impl running --from /path/summary.md >/dev/null
+check "--from without --goal keeps the default and the failed node" "Fix what tests reported|tests||/path/summary.md" "$(gq rt impl '.[-1] | "\(.text)|\(.after)|\(.from.node)|\(.from.ref)"')"
+printf 'the report\n' >"$O_TMP/report.md"
+onew rt2 pair
+onode rt2 impl "done" >/dev/null
+onode rt2 tests "done" >/dev/null
+onode rt2 review running --goal "review" --output "$O_TMP/report.md" >/dev/null
+onode rt2 review "done" --result changes >/dev/null
+ol retry --lane rt2 --node review >/dev/null
+check "with no ref, retry uses the report" "$O_TMP/report.md $(ghash "$O_TMP/report.md")" "$(olf '.nodes.impl.retry_from | .ref + " " + .sum' rt2)"
+onode rt2 impl running --goal "fix" --from "$O_TMP/report.md" >/dev/null
+check "--from equal to retry_from keeps its node" "review" "$(gq rt2 impl '.[-1].from.node')"
+onew rt3 pair
+onode rt3 impl "done" >/dev/null
+onode rt3 tests failed >/dev/null
+onode rt3 review running --goal r >/dev/null
+ol retry --lane rt3 --node tests >/dev/null
+check "a running node that needs the target is reset" "reset" "$(gq rt3 review '.[0].result')"
+check "and the failed goal keeps its result" "fail" "$(gq rt3 tests '.[0].result')"
+onode rt3 impl "done" >/dev/null
+check "recording the target drops a pending retry_from, and keeps after in the added entry" "null tests" "$(olf .nodes.impl.retry_from rt3) $(gq rt3 impl '.[-1].after')"
+onew rt4 pair
+for i in 1 2 3; do onode rt4 impl "done" >/dev/null; onode rt4 tests failed >/dev/null; ol retry --lane rt4 --node tests >/dev/null; done
+onode rt4 impl "done" >/dev/null; onode rt4 tests failed >/dev/null
+before="$(yq -o=json '.goals' "$O_DIR/rt4.yaml")"
+ol retry --lane rt4 --node tests >/dev/null 2>&1; rc=$?
+check_rc "the limit refuses the retry" 7 "$rc"
+check "and changes no goal and sets no retry_from" "same null" "$([ "$before" = "$(yq -o=json '.goals' "$O_DIR/rt4.yaml")" ] && echo same) $(olf .nodes.impl.retry_from rt4)"
+
+echo "== goals: one report for each goal =="
+onew rep pair
+printf 'one\n' >"$O_TMP/o1.md"
+onode rep impl running --goal first --output "$O_TMP/o1.md" >/dev/null
+onode rep impl running --goal second >/dev/null
+check "a new goal does not take an older goal's report" "$O_TMP/o1.md|" "$(gq rep impl '"\(.[0].output)|\(.[1].output)"')"
+check "a replaced goal keeps its own report and checksum" "replaced $(ghash "$O_TMP/o1.md")" "$(gq rep impl '"\(.[0].result) \(.[0].output_sum)"')"
+onode rep impl running --output "$O_TMP/o2.md" >/dev/null
+printf 'two\n' >"$O_TMP/o2.md"
+onode rep impl failed >/dev/null
+check "--output on a kept goal updates it; a failure keeps its report" "$O_TMP/o2.md $(ghash "$O_TMP/o2.md")" "$(gq rep impl '"\(.[1].output) \(.[1].output_sum)"')"
+
 rm -rf "$O_TMP"
 unset XDG_CONFIG_HOME
-unset -f og onew olf hbq gatelane gaterun unrecorded
+unset -f og onew olf hbq gatelane gaterun unrecorded ol onode gq ghash bad mnew hnew
