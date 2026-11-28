@@ -49,11 +49,56 @@ FILTER_JQ='
              | [$v[] | select(.section == $id and matches($f))]
              | (if $id == "closed" then sort_by([.closed, .lane]) | reverse | if $all == 1 then . else .[:5] end else . end)
              | .[] | . + {group: .section}];
+    def view_name: {any: "any", has: "has PRs", state: "filter by PR", none: "has NO PRs"}[.];
+    def active_groups: [(.hidden.sections | length) > 0, .pr != "any", (.hidden.patterns | length) > 0, (.hidden.repos | length) > 0]
+        | map(select(.)) | length;
+    def NO_PR_DATA: "no lane has PR data (none, or not fetched yet)";
     # a lane in element ids and selections: its repository root (no / | @ or \u001f left) and name
     def eid: "L\(.root | @uri)@\(.lane)";'
 
+# A row of the footer or the sheet: segments {t: text, s: style, id: what a click on it
+# presses}. row_out prints "entry|line": the row cut to the pane (trailing spaces are not
+# measured), and entry the kind, then @id=from-to;... with each id'"'"'s columns.
+# The jq text needs --argjson c, the styles.
+# shellcheck disable=SC2016
+ROW_JQ='
+    def seg($t; $s; $id): {t: $t, s: $s, id: $id};
+    def wrap($n): if $n < 8 or length <= $n then [.] else
+        reduce (split(" ")[] | if length > $n then ([range(0; length; $n) as $i | .[$i:$i + $n]] | .[]) else . end) as $x
+          ([]; if length > 0 and ((.[-1] + " " + $x) | length) <= $n then .[-1] += " " + $x else . + [$x] end) end;
+    def row_len: map(.t | length) | add // 0;
+    def fit($w): until(length == 0 or (.[-1].t | test("^ *$") | not); .[:-1])
+        | (if length > 0 then .[-1].t |= sub(" +$"; "") else . end)
+        | if row_len <= $w - 1 then . else
+            reduce .[] as $x ({left: ([0, $w - 2] | max), out: [], cut: false};
+                if .cut then .
+                elif ($x.t | length) <= .left then .left -= ($x.t | length) | .out += [$x]
+                else .out += [$x | .t = $x.t[:.left] + "…"] | .cut = true end) | .out
+          end;
+    def row_map: reduce .[] as $x ({at: 1, m: []};
+          (.at) as $a | ($a + ($x.t | length)) as $next
+          | (if $x.id == "" or $next == $a then .
+             elif (.m | length) > 0 and .m[-1].id == $x.id then .m[-1].to = $next - 1
+             else .m += [{id: $x.id, from: $a, to: ($next - 1)}] end)
+          | .at = $next)
+        | .m | map("\(.id)=\(.from)-\(.to)") | join(";");
+    def paint: map(if .s == "" or .t == "" then .t else "\(.s)\(.t)\($c.unbold)\($c.fg)" end) | add // "";
+    def row_out($kind; $w): fit($w) | row_map as $m
+        | "\($kind)\(if $m == "" then "" else "@\($m)" end)|\(paint)";'
+
 filters_file() {
     printf '%s/herdr-graph/panel-filters.json\n' "${XDG_STATE_HOME:-$HOME/.local/state}"
+}
+
+# Write the view: a temporary file of its own, then a rename, so two panels never share one.
+filters_save() {
+    local file tmp
+    file="$(filters_file)"
+    if mkdir -p "${file%/*}" 2>/dev/null && tmp="$(mktemp "$file.XXXXXX" 2>/dev/null)"; then
+        if printf '%s\n' "$FILTER" >"$tmp" 2>/dev/null && mv "$tmp" "$file" 2>/dev/null; then return 0; fi
+        rm -f "$tmp"
+    fi
+    MSG="could not save the filters"
 }
 
 # Read the saved view. A file that fails any check gives the full default view, says so,

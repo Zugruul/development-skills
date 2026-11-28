@@ -35,7 +35,7 @@ theads() { grep -E '^ (‼ )?[A-Z][A-Z ,]+ \(' <<<"$1" | sed 's/ *\[.*//; s/^ //
 WEB="/work/web-app" BIL="/work/billing-api" INF="/work/infra"
 sample() {
     {
-        tl done d-one solo "$WEB"
+        tl "done" d-one solo "$WEB"
         tl working w-one solo "$BIL" "$(tpr 1 OPEN true "")"
         tl merging m-one pair "$BIL" "$(tpr 2 OPEN false APPROVED)"
         tl needs n-one fast "$WEB" "$(tpr 3 OPEN false CHANGES_REQUESTED)"
@@ -284,7 +284,7 @@ check "the group is above the entry" "1" "$([ "$(trow 'n-hidden' "$out")" -lt "$
 rm -rf "$T_STATE/herdr-graph/sessions"
 
 echo "== filters: since last look keeps what you did not see =="
-{ tl done X solo "$INF"; tl working y solo "$WEB"; tl working z solo "$BIL"; } | tview
+{ tl "done" X solo "$INF"; tl working y solo "$WEB"; tl working z solo "$BIL"; } | tview
 tsave any '[]' '[]' '[]' "[\"$INF\"]"
 out="$(frame --seen '{"X":"working","y":"working","z":"working"}')"
 blank=2
