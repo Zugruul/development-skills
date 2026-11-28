@@ -33,8 +33,18 @@ afk_line() { # session -> one line for people
         "AFK on, tiers \(.tiers | map(tostring) | join(",")), lanes \(if (.lanes | length) == 0 then "all" else .lanes | join(",") end), queued ideas \(if .queued then "yes" else "no" end), worktree removal \(if .cleanup then "yes" else "no" end), until \(if (.until // "") == "" then "you return" else .until end) (since \(.since))" end'
 }
 
-# The session whose toggles hold for a lane: the one given, else the one whose orchestrator owns
-# the lane (the panel's sweep runs outside that chat), else this chat's.
+# "on (lane|repository|session)", "off (...)" or "off": the narrowest setting wins.
+automerge_state() { # session, repo root, lane
+    local entry root="$2"
+    entry="$(repo_entry "$2" 2>/dev/null)" && root="${entry#*$'\t'}"
+    session_json "$1" | jq -r --arg r "$root" --arg l "$3" '(.automerge // {}) as $a
+        | if $l != "" and ($a.lanes[$r + "|" + $l] // "") != "" then "\($a.lanes[$r + "|" + $l]) (lane)"
+          elif ($a.repos[$r] // "") != "" then "\($a.repos[$r]) (repository)"
+          elif ($a.session // "") == "on" then "on (session)"
+          else "off" end'
+}
+
+# The session whose toggles govern a lane: the one given, else its owner's, else the default.
 lane_session() { # session or "", lane owner
     local f name
     [ -z "$1" ] || { printf '%s\n' "$1"; return 0; }
@@ -46,18 +56,12 @@ lane_session() { # session or "", lane owner
     default_session
 }
 
-# Finished lanes close by themselves unless the session turned it off (session.sh set --key autoclose).
-autoclose_on() { # session
-    [ "$(session_json "$1" | jq -r '.autoclose // "on"')" != off ]
-}
-
-# "on (lane|repository|session)", "off (...)" or "off": the narrowest setting wins.
-automerge_state() { # session, repo root, lane
+# auto-update, the same shape without lanes: "on (repository|session)", "off (repository)" or "off".
+autoupdate_state() { # session, repo root or ""
     local entry root="$2"
-    entry="$(repo_entry "$2" 2>/dev/null)" && root="${entry#*$'\t'}"
-    session_json "$1" | jq -r --arg r "$root" --arg l "$3" '(.automerge // {}) as $a
-        | if $l != "" and ($a.lanes[$r + "|" + $l] // "") != "" then "\($a.lanes[$r + "|" + $l]) (lane)"
-          elif ($a.repos[$r] // "") != "" then "\($a.repos[$r]) (repository)"
+    [ -z "$2" ] || ! entry="$(repo_entry "$2" 2>/dev/null)" || root="${entry#*$'\t'}"
+    session_json "$1" | jq -r --arg r "$root" '(.autoupdate // {}) as $a
+        | if ($a.repos[$r] // "") != "" then "\($a.repos[$r]) (repository)"
           elif ($a.session // "") == "on" then "on (session)"
           else "off" end'
 }
