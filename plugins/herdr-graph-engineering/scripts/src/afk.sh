@@ -61,3 +61,13 @@ automerge_state() { # session, repo root, lane
           elif ($a.session // "") == "on" then "on (session)"
           else "off" end'
 }
+
+# auto-update, the same shape without lanes: "on (repository|session)", "off (repository)" or "off".
+autoupdate_state() { # session, repo root or ""
+    local entry root="$2"
+    [ -z "$2" ] || ! entry="$(repo_entry "$2" 2>/dev/null)" || root="${entry#*$'\t'}"
+    session_json "$1" | jq -r --arg r "$root" '(.autoupdate // {}) as $a
+        | if ($a.repos[$r] // "") != "" then "\($a.repos[$r]) (repository)"
+          elif ($a.session // "") == "on" then "on (session)"
+          else "off" end'
+}

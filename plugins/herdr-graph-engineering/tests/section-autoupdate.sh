@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016  # single quotes: literal text of the stubs
+# section-autoupdate.sh -- sourced by run-tests.sh; do not run standalone.
+# auto-update: off by default; when on, a merge in the marketplace's repository fast-forwards a
+# clean main checkout and updates each client. claude, codex and herdr are stubs; git is real, on
+# throwaway repositories; every client config folder is inside the temporary folder.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+echo "== auto-update =="
+
+U_TMP="$(cd "$(mktemp -d)" && pwd -P)"
+U_BIN="$U_TMP/bin" U_REPO="$U_TMP/mkt" U_UP="$U_TMP/o/mkt.git" U_DEV="$U_TMP/dev"
+mkdir -p "$U_BIN" "$U_TMP/home" "$U_TMP/o"
+export XDG_CONFIG_HOME="$U_TMP/config"
+ug() { git -C "$1" -c user.name=t -c user.email=t@t "${@:2}"; }
+uver() { # checkout, version: the one plugin "demo" and the installer at that version
+    mkdir -p "$1/.claude-plugin" "$1/plugins/demo/.claude-plugin" "$1/plugins/demo/.codex-plugin" "$1/plugins/demo/skills/hello"
+    printf '{"name":"mk","plugins":[{"name":"demo","source":"./plugins/demo","version":"%s"}]}\n' "$2" >"$1/.claude-plugin/marketplace.json"
+    printf '{"name":"demo","version":"%s"}\n' "$2" | tee "$1/plugins/demo/.claude-plugin/plugin.json" >"$1/plugins/demo/.codex-plugin/plugin.json"
+    printf 'id = "demo.graph"\nversion = "%s"\n' "$2" >"$1/plugins/demo/herdr-plugin.toml"
+    printf -- '---\nname: hello\ndescription: hi\n---\n' >"$1/plugins/demo/skills/hello/SKILL.md"
+    cp "$PLUGIN/../../install-skills.sh" "$1/install-skills.sh"
+}
+git init -q --bare -b main "$U_UP"
+git init -q -b main "$U_DEV" && uver "$U_DEV" 1.0.0 && ug "$U_DEV" add -A && ug "$U_DEV" commit -qm one
+ug "$U_DEV" remote add origin "$U_UP" && ug "$U_DEV" push -q origin main
+git clone -q "$U_UP" "$U_REPO"
+urelease() { uver "$U_DEV" "$1"; ug "$U_DEV" commit -qam "v$1"; ug "$U_DEV" push -q origin main; }
+
+# The clients: each keeps its installed version in a file and logs every call.
+cat >"$U_BIN/claude" <<'STUB'
+#!/usr/bin/env bash
+d="$U_STUB"; echo "claude $*" >>"$d/log"
+cat_ver() { jq -r '.plugins[0].version' "$U_STUB_MKT/.claude-plugin/marketplace.json"; }
+case "$*" in
+"plugin marketplace list --json") jq -cn --arg p "$U_STUB_MKT" '[{name: "mk", source: "directory", path: $p, installLocation: $p}]' ;;
+"plugin list --json") jq -cn --arg v "$(cat "$d/claude.ver")" '[{id: "demo@mk", version: $v, scope: "user"}, {id: "other@else", version: "1", scope: "user"}]' ;;
+"plugin marketplace update mk") ;;
+"plugin update demo@mk --scope user") [ ! -f "$d/claude-fail" ] || { echo boom >&2; exit 1; }; cat_ver >"$d/claude.ver" ;;
+*) exit 1 ;;
+esac
+STUB
+cat >"$U_BIN/codex" <<'STUB'
+#!/usr/bin/env bash
+d="$U_STUB"; echo "codex $*" >>"$d/log"
+case "$*" in
+"plugin marketplace list --json") jq -cn --arg p "$U_STUB_MKT" '{marketplaces: [{name: "mk", root: $p, marketplaceSource: {sourceType: "local", source: $p}}]}' ;;
+"plugin list --json") jq -cn --arg v "$(cat "$d/codex.ver")" '{installed: [{pluginId: "demo@mk", name: "demo", marketplaceName: "mk", version: $v}]}' ;;
+"plugin add demo@mk") jq -r .version "$U_STUB_MKT/plugins/demo/.codex-plugin/plugin.json" >"$d/codex.ver" ;;
+*) exit 1 ;;
+esac
+STUB
+cat >"$U_BIN/herdr" <<'STUB'
+#!/usr/bin/env bash
+d="$U_STUB"; echo "herdr $*" >>"$d/log"
+case "$*" in
+"plugin list --json") jq -cn --arg v "$(cat "$d/herdr.ver")" '{result: {plugins: [{plugin_id: "demo.graph", version: $v, source: {kind: "github", owner: "o", repo: "mkt"}}]}}' ;;
+"plugin update demo.graph --yes")
+    if [ -f "$d/herdr-flaky" ]; then rm "$d/herdr-flaky"; echo "fetch failed" >&2; exit 1; fi
+    git -C "$U_STUB_UP" show main:plugins/demo/herdr-plugin.toml | sed -n 's/^version = "\(.*\)"/\1/p' >"$d/herdr.ver" ;;
+"plugin action invoke toggle --plugin demo.graph") ;;
+"notification show"*) echo '{"result":{"shown":true}}' ;;
+*) echo '{"result":{}}' ;;
+esac
+STUB
+chmod +x "$U_BIN"/*
+for c in claude codex herdr; do echo 1.0.0 >"$U_TMP/$c.ver"; done
+u() { # script args...: with every client folder in the temporary folder
+    local s="$1"; shift
+    (cd "$U_TMP" && PATH="$U_BIN:$FIX/stub-gh:$PATH" U_STUB="$U_TMP" U_STUB_MKT="$U_REPO" U_STUB_UP="$U_UP" GH_STUB_DIR="$U_TMP" \
+        HOME="$U_TMP/home" CLAUDE_CONFIG_DIR="$U_TMP/home/.claude" CODEX_HOME="$U_TMP/home/.codex" OPENCODE_CONFIG_DIR="$U_TMP/home/oc" \
+        HERDR_PANE_ID="" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@")
+}
+ulog() { cat "$U_TMP/log" 2>/dev/null; }
+HOME="$U_TMP/home" OPENCODE_CONFIG_DIR="$U_TMP/home/oc" bash "$U_REPO/install-skills.sh" opencode --global >/dev/null
+
+echo "-- the toggle"
+check "off by default" "AUTOUPDATE off" "$(u session autoupdate status)"
+urelease 1.1.0
+: >"$U_TMP/log"
+u self-update merged --repo "$U_REPO" --pr https://github.com/o/mkt/pull/1 >/dev/null
+check_absent "off: a merge calls no client" "plugin" "$(ulog)"
+check "on for one repository" "AUTOUPDATE on for $U_REPO" "$(u session autoupdate on --repo "$U_REPO")"
+check "its status" "AUTOUPDATE on (repository)" "$(u session autoupdate status --repo "$U_REPO")"
+check "another repository stays off" "AUTOUPDATE off" "$(u session autoupdate status --repo "$U_DEV")"
+u session autoupdate off >/dev/null
+check "a plain off turns every one off" "AUTOUPDATE off" "$(u session autoupdate status --repo "$U_REPO")"
+u session autoupdate on >/dev/null
+check "on for the session" "AUTOUPDATE on (session)" "$(u session autoupdate status --repo "$U_REPO")"
+
+echo "-- one run updates every client"
+out="$(u self-update run --repo "$U_REPO" 2>&1)"; rc=$?
+check_rc "run: exit 0" 0 "$rc"
+check "the clean main checkout is fast-forwarded" "UPDATED checkout $U_REPO demo 1.0.0 -> 1.1.0" "$out"
+for c in claude codex herdr; do check "$c: reports the version change" "UPDATED $c " "$out"; check "$c: has the new version" "1.1.0" "$(cat "$U_TMP/$c.ver")"; done
+check "claude: refreshes the marketplace" "claude plugin marketplace update mk" "$(ulog)"
+check_absent "claude: another marketplace's plugin is left alone" "other@else" "$(ulog)"
+check_absent "codex: a local marketplace is not upgraded" "marketplace upgrade" "$(ulog)"
+check "opencode: its installer ran again" "OK opencode install-skills.sh" "$out"
+check "the graph panel restarts by two toggles" "2" "$(grep -c 'herdr plugin action invoke toggle --plugin demo.graph' "$U_TMP/log")"
+check "says a restart is needed" "RESTART:" "$out"
+
+echo "-- twice is safe"
+: >"$U_TMP/log"
+out="$(u self-update run --repo "$U_REPO" 2>&1)"
+check "nothing changed: says so" "NOTHING TO UPDATE" "$out"
+check_absent "no restart" "RESTART:" "$out"
+check_absent "claude is not asked to update" "claude plugin update" "$(ulog)"
+check_absent "codex is not asked to add" "codex plugin add" "$(ulog)"
+check_absent "no panel restart" "action invoke" "$(ulog)"
+
+echo "-- other work is never touched"
+urelease 1.2.0
+echo mine >"$U_REPO/notes.txt"
+: >"$U_TMP/log"
+head_before="$(git -C "$U_REPO" rev-parse HEAD)"
+out="$(u self-update run --repo "$U_REPO" 2>&1)"
+check "a dirty checkout is skipped" "SKIP checkout $U_REPO: it has uncommitted or untracked files" "$out"
+check "its commit is unchanged" "$head_before" "$(git -C "$U_REPO" rev-parse HEAD)"
+check "its file is still there" "mine" "$(cat "$U_REPO/notes.txt")"
+check_absent "claude does not install from that folder" "claude plugin update" "$(ulog)"
+check_absent "codex does not install from that folder" "codex plugin add" "$(ulog)"
+check "herdr installs from GitHub, so it still updates" "UPDATED herdr demo.graph 1.1.0 -> 1.2.0" "$out"
+rm "$U_REPO/notes.txt"
+ug "$U_REPO" checkout -q -b feat/mine
+check "another branch is skipped" "SKIP checkout $U_REPO: it is on feat/mine, not main" "$(u self-update run --repo "$U_REPO" 2>&1)"
+ug "$U_REPO" checkout -q main
+
+echo "-- a fetch error in herdr is retried once; a failure is said"
+echo 1.1.0 >"$U_TMP/herdr.ver"; touch "$U_TMP/herdr-flaky" "$U_TMP/claude-fail"
+out="$(u self-update run --repo "$U_REPO" 2>&1)"; rc=$?
+check "herdr: the second try works" "UPDATED herdr demo.graph 1.1.0 -> 1.2.0" "$out"
+check "claude: the failure is said" "FAILED claude plugin update demo@mk: boom" "$out"
+check_rc "a failure: exit 1" 1 "$rc"
+rm "$U_TMP/claude-fail"
+
+echo "-- only the marketplace's repository counts"
+git init -q -b main "$U_TMP/else" && ug "$U_TMP/else" commit -q --allow-empty -m init
+: >"$U_TMP/log"
+out="$(u self-update run --repo "$U_TMP/else" 2>&1)"; rc=$?
+check_rc "run elsewhere: exit 6" 6 "$rc"
+mkdir -p "$U_TMP/else/.claude-plugin" && cp "$U_REPO/.claude-plugin/marketplace.json" "$U_TMP/else/.claude-plugin/"
+check "the same marketplace name in another repository is not enough" "NOT A MARKETPLACE SOURCE" "$(u self-update run --repo "$U_TMP/else" 2>&1)"
+check_absent "nothing is updated" "plugin update" "$(ulog)"
+
+echo "-- the merge hooks"
+urelease 1.3.0
+git -C "$U_REPO" worktree add -q -b feat/x "$U_TMP/wt-x" main
+u lane new --repo "$U_REPO" --lane x --pattern solo --idea x --gate true --branch feat/x --workspace w-x >/dev/null
+for n in impl tests; do u lane node --repo "$U_REPO" --lane x --node "$n" --status "done" --result pass >/dev/null; done
+u lane set --repo "$U_REPO" --lane x --key pr --value https://github.com/o/mkt/pull/7 >/dev/null
+jq -cn --arg h "$(git -C "$U_TMP/wt-x" rev-parse HEAD)" '{"https://github.com/o/mkt/pull/7": {number: 7, url: "https://github.com/o/mkt/pull/7", state: "MERGED", headRefName: "feat/x", headRefOid: $h, createdAt: "2999-01-01T00:00:00Z"}}' >"$U_TMP/gh.json"
+u session set --key autoclose --value off >/dev/null
+out="$(u cleanup check --repo "$U_REPO" --lane x 2>&1)"
+check "cleanup check, a merge done elsewhere: updates" "UPDATED claude demo@mk" "$out"
+: >"$U_TMP/log"
+out="$(u cleanup check --repo "$U_REPO" --lane x 2>&1)"
+check_absent "the same pull request updates only once" "claude plugin" "$(ulog)"
+u session set --key pane --value w1:p1 >/dev/null
+HERDR_GRAPH_NO_SIGNAL=1 u notify reconcile --session graph >/dev/null 2>&1
+check "the watcher has an event for the kept report" "plugins/- self-updated" "$(u notify list --session graph)"
+check "the report is kept until it is read" "UPDATED claude demo@mk" "$(u self-update report)"
+check_absent "then it is gone" "UPDATED" "$(u self-update report)"
+check "merge.sh calls it after a merge" 'self-update.sh" merged --shown' "$(sed -n '/pr merge "\$url"/,$p' "$PLUGIN/scripts/merge.sh")"
+u self-update merged --shown --repo "$U_REPO" --pr https://github.com/o/mkt/pull/8 >/dev/null
+urelease 1.4.0
+out="$(u self-update merged --shown --repo "$U_REPO" --pr https://github.com/o/mkt/pull/9)"
+check "merge.sh's call prints the report" "UPDATED claude demo@mk" "$out"
+check_absent "and leaves none to read" "UPDATED" "$(u self-update report)"
+HERDR_GRAPH_NO_SIGNAL=1 u notify reconcile --session graph >/dev/null 2>&1
+check_absent "a read report ends the event" "self-updated" "$(u notify list --session graph)"
+
+check "the skill sets only this toggle" "session.sh\" autoupdate on" "$(cat "$PLUGIN/skills/auto-update/SKILL.md" 2>/dev/null)"
+rm -rf "$U_TMP"

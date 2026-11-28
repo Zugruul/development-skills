@@ -59,6 +59,7 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 | `concurrency` | Judgement for many lanes at once: lanes that edit the same files, folding an ask into a running lane, merge order, merging `origin/main` in, version bumps across parallel pull requests, one writer per checkout, a cap only when you ask for one. Guidance only, no state |
 | `afk` | `on`, `off` or `status`: while on, the orchestrator decides the safe things itself, records each, and shows the list when you return. Only this command sets it |
 | `auto-merge` | `on` or `off`, for the session, one repository or one lane: while on, the orchestrator may merge a lane's pull request after its gate and reviews pass. Off by default |
+| `auto-update` | `on`, `off` or `status`, for the session or one repository: while on, a merge in the repository the installed plugins come from updates them at once. Off by default |
 | `feedback-loop` | Turns the feedback loop on or off for the session (off by default): before a lane is cleaned up, the orchestrator and the lane's agents note how the whole flow could have been better; and how the repository's documentation could have helped more; general lessons, never task details, become improvement pull requests to this plugin or to that documentation |
 
 ## Concepts
@@ -121,7 +122,7 @@ A new agent often stops before its brief: folder trust, imports of instruction f
 
 ```text
 lane.sh new|show|list|node|step|reject|tab-closed|restore-note|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|close|clear|restore   the only writer of lane files
-session.sh set|add|del|show|find|afk|automerge         the only writer of the orchestrator's session file (decide.sh writes its decisions)
+session.sh set|add|del|show|find|afk|automerge|autoupdate  the only writer of the orchestrator's session file (decide.sh writes its decisions)
 start.sh [--scratch DIR]                                the orchestrator's first command: its session file
 notify.sh reconcile|take|push|signal|tick|sweep|list|gate   what wakes the orchestrator, once, and the push fallback
 await.sh [--session S] [--hook [--client claude|opencode]]
@@ -131,6 +132,7 @@ signal.sh herdr                                         the Herdr plugin's event
 adopt.sh --agent A --idea T --access read|write         watch an agent started outside the graph
 decide.sh add|list|digest|seen                          decisions made without you, and the list you see
 merge.sh check|run --lane L                             the only way the orchestrator merges (auto-merge on)
+self-update.sh run|merged --pr URL|report               update the installed plugins from their marketplace repository (auto-update)
 resume.sh [--fetch] [--out FILE]                        everything the orchestrator needs after a compaction, one block
 autocompact.sh [print|check] [--pct N] [--write]          compact the orchestrator at 40% of its context: how, per client; is it on
 ready.sh --lane L                                       which nodes can start now
@@ -246,6 +248,23 @@ Each decision is recorded **before** it is acted on (`decide.sh`, which refuses 
 ## Auto-merge
 
 `/herdr-graph-engineering:auto-merge on|off`, for the session, a repository or a lane (the narrowest setting wins; plain `off` turns every one off). Off by default; a new session starts off. Only `merge.sh` merges: the lane's recorded pull request, never a review lane's; no open question; every node passed, with at least one gate; the gate and each review passed on the pull request's head commit; the checkout clean and pushed; no requested changes or missing required review; no conflict; every CI check passed. It **marks a draft ready first** (GitHub merges no draft), merges only that commit (`--match-head-commit`), never uses `--admin` or `--auto`, never deletes a branch, and records the merge for you like an AFK decision.
+
+## Auto-update
+
+`/herdr-graph-engineering:auto-update on|off|status`, for the session or one repository. Off by default; a new session starts off. It is stored in the session file with the other toggles.
+
+While it is on, a merged pull request of a lane runs `self-update.sh` once, when the repository is the source of an installed marketplace (the same git folder, or the same origin `owner/name`; the marketplace name alone is not enough). `merge.sh` runs it after its merge and prints the report. `cleanup.sh check` runs it for a merge done elsewhere; from the sweep, the report is also a Herdr notification and a `plugins/- self-updated` event (`self-update.sh report`). A merge with no lane is not seen: `self-update.sh run --repo DIR` updates by hand. A run with nothing to do changes nothing. A failed update is tried again by later checks, three times in all.
+
+A local checkout that a client reads is fast-forwarded to `origin/main` only when it is on `main` with no uncommitted or untracked file. Else it is skipped, and nothing installs from it.
+
+| Client | How it is updated | How it was checked |
+| --- | --- | --- |
+| Claude Code | `claude plugin marketplace update M`, then `claude plugin update P@M --scope S` for each plugin behind. It never passes `--yes` | Stub test. Claude Code with an isolated `CLAUDE_CONFIG_DIR` and a local marketplace: the commands and their output. A GitHub marketplace: not run |
+| Codex | A Git marketplace: `codex plugin marketplace upgrade M`. Then `codex plugin add P@M` for each plugin behind | Stub test. Codex with an isolated `CODEX_HOME` and a local marketplace: `add` again installs the new version. A Git marketplace: not run |
+| OpenCode | Its links follow the fast-forwarded checkout; `install-skills.sh opencode --global` runs again for new skills and plugins. A project install (without `--global`): run the installer again by hand | The real installer on a throwaway checkout and config folder. OpenCode itself: not run |
+| Herdr | A GitHub install: `herdr plugin update ID --yes`, tried twice. A linked plugin follows its checkout. When the graph plugin's version changed, its panel is toggled twice | Stub test. Herdr 0.9.5 with isolated folders: `plugin list --json` for a linked plugin. A GitHub install: not run |
+
+The report names each version change. After a change, restart the orchestrator chat to load new skills and hooks (Claude Code can use `/reload-plugins`; Codex asks you to trust changed hooks).
 
 ## Adopting an agent
 

@@ -237,12 +237,16 @@ scan() { # session, full
         merges="$(sweep_facts "$s" "$view")"
         view="$(owned_view "$name")"
     fi
+    # a self-update report nobody read yet (self-update.sh report) is an event
+    local updates
+    updates="$(jq -c 'if (.report // "") == "" then [] else [{repo: .lane_repo, lane: "plugins", node: "", reason: "self-updated", run: "", rev: 0, ref: .stamp, deliver: true}] end' \
+        "$(session_dir)/$s.selfupdate.json" 2>/dev/null)" || updates=""
     index_panes "$view"
     now="$(clock)"
     state_lock "$s" || return 0
     before="$(state_read "$s")"
     # shellcheck disable=SC2046
-    added="$(jq -c --argjson now "$now" --argjson view "$view" --argjson merges "${merges:-null}" --argjson rearm "$REARM" \
+    added="$(jq -c --argjson now "$now" --argjson view "$view" --argjson merges "${merges:-null}" --argjson updates "${updates:-[]}" --argjson rearm "$REARM" \
         --argjson r1 "$REMIND_1" --argjson r2 "$REMIND_2" "
         def conditions: \$view | $CONDITIONS_JQ;
         $ACK_JQ"'
@@ -254,7 +258,7 @@ scan() { # session, full
         | .sent |= with_entries(select((.value.fp // "") as $f | $ended | index($f) == null))
         | . as $st
         # a merge-ready event is only recomputed by the sweep; between sweeps it stays while its lane is not written
-        | (conditions + (if $merges != null then $merges
+        | (conditions + $updates + (if $merges != null then $merges
               else [$st.open[] | select(.reason == "merge-ready") | . as $e
                     | select(any($view[]; .root == $e.repo and .lane == $e.lane and .history == $e.lane_history))
                     | {repo, lane, node, reason, run: "", rev: 0, ref, deliver: true, lane_history}] end)) as $c
