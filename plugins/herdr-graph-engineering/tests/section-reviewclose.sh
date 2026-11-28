@@ -21,9 +21,6 @@ rlf() { local f; f="$(git -C "$RA" rev-parse --path-format=absolute --git-common
 U9="https://github.com/o/r/pull/9" U10="https://github.com/o/r/pull/10" U12="https://github.com/o/r/pull/12"
 printf '{"%s": {"number": 9, "url": "%s", "headRefName": "feat/x", "state": "OPEN"}, "%s": {"number": 12, "url": "%s", "headRefName": "feat/other", "state": "OPEN"}}' \
     "$U9" "$U9" "$U12" "$U12" >"$R_TMP/gh.json"
-# the ask flow, which is what happens with auto-close off (section-autoclose.sh covers it on)
-rk session set --key autoclose --value off >/dev/null
-
 # a review lane on its own clean worktree, still open
 rlane() { # lane, pr number, lane.sh new args...
     local l="$1" n="$2"
@@ -65,7 +62,7 @@ q="$(rlf '.question' rev-9)"
 check "the close question asks to send the findings first" "Send the findings of review rev-9 on $U9 to own-x/claude-own-x-impl" "$q"
 check "and still asks to close the lane" "close the lane?" "$q"
 check "the user is notified" "notification show rev-9 needs you" "$(cat "$R_TMP/calls.log")"
-check "the lane is under NEEDS YOU" "NEEDS YOU" "$(rk status --text --repo "$RA")"
+check "the lane is in DONE with the question" "DONE (1)" "$(rk status --text --repo "$RA")"
 out="$(rk cleanup check --repo "$RA" 2>&1)"
 check "the close question is not asked twice" "PENDING rev-9" "$out"
 check "the forward offer stays until it is decided" "FORWARD rev-9 $U9" "$out"
