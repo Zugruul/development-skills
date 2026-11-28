@@ -14,6 +14,11 @@
 #   (the lane is done); the pull request is open, from the lane's branch, at the checkout's head,
 #   the checkout clean; no changes requested or review required; no conflict; every CI check
 #   passed.
+# --method: squash by default; for an atomic lane (stored pattern atomic) rebase, and it checks,
+# before anything changes: for rebase, (1) the repository permits it, (2) <base>..<head> holds no
+# merge commit, (3) GitHub says rebaseable; with no --method, (4) no lane note accept-broken names
+# a commit of <base>..<head>. One message names all that fail and what each other method does. It
+# never changes the method by itself.
 # A draft is marked ready first, since GitHub merges no draft. Never --admin, --auto or
 # --delete-branch; never approves; never pushes. The merge is recorded for the user like any AFK
 # decision (decide.sh), whether or not AFK is on.
@@ -29,18 +34,18 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 USAGE="merge.sh check|run --lane L [--repo DIR] [--session S] [--method squash|merge|rebase]"
 cmd="${1:-}"
 case "$cmd" in check | run) shift ;; *) usage "$USAGE" ;; esac
-repo="$(pwd)" lane="" session="" method=squash
+repo="$(pwd)" lane="" session="" method="" given=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
-        --method) need_value "$1" $#; method="$2"; shift 2 ;;
+        --method) need_value "$1" $#; method="$2" given=1; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
 [ -n "$lane" ] || usage "$USAGE"
-case "$method" in squash | merge | rebase) ;; *) die "--method must be squash, merge or rebase" 2 ;; esac
+case "${given:+x}$method" in '' | xsquash | xmerge | xrebase) ;; *) die "--method must be squash, merge or rebase" 2 ;; esac
 require_tools jq yq git
 GH="${GRAPH_GH:-gh}"
 command -v "$GH" >/dev/null 2>&1 || die "NOT MERGEABLE: $lane: gh is not installed" 6
@@ -59,7 +64,12 @@ url="$(jq -r '. as $l | if (.pr // "") != "" then .pr else ([.graph | to_entries
 [ -n "$url" ] || no "no pull request is recorded (lane.sh set --key pr)"
 [ -n "$branch" ] || no "no branch is recorded"
 case "$branch" in look/pr-*) no "a review lane never merges" ;; esac
-[ "$(jq -r '.pattern' <<<"$l")" != review ] || no "a review lane never merges"
+pattern="$(jq -r '.pattern' <<<"$l")"
+[ "$pattern" != review ] || no "a review lane never merges"
+if [ -z "$method" ]; then
+    method=squash
+    [ "$pattern" != atomic ] || method=rebase
+fi
 [ "$(jq -r '.status' <<<"$l")" != closed ] || no "the lane is closed"
 jq -e '(.question // "") == ""' >/dev/null <<<"$l" || no "the lane has an open question"
 bad="$(jq -r '. as $l | [.nodes | to_entries[] | .key as $n | .value as $s | $l.graph[$n] as $g
@@ -90,6 +100,54 @@ checks="$(jq -r '[(.statusCheckRollup // [])[] | select(if has("conclusion") or 
         then (.status != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS", "NEUTRAL", "SKIPPED") | not))
         else (.state != "SUCCESS") end) | .name // .context // "check"] | join(", ")' <<<"$pj")"
 [ -z "$checks" ] || no "CI checks not passed: $checks"
+
+# An atomic lane: a squash loses its commits, and a rebase can put a broken one on main unasked.
+atomic_checks() {
+    local range slug number answer shas broken="" a c why="" also="" names
+    range="$(jq -r '.inputs.base // ""' <<<"$l")"
+    [ -n "$range" ] || no "the lane has no base input: its commits cannot be checked"
+    shas="$(git -C "$repo" rev-list "$range..$head" 2>/dev/null)" || no "git cannot list $range..${head:0:7}: fetch the base"
+    for a in $(jq -r '.notes[]?.text | capture("^accept-broken (?<s>[0-9a-f]{7,40}):") | .s' <<<"$l"); do
+        for c in $shas; do
+            case "$c" in "$a"*) case " $broken " in *" ${c:0:7} "*) ;; *) broken="${broken:+$broken }${c:0:7}" ;; esac ;; esac
+        done
+    done
+    if [ "$method" = rebase ]; then
+        slug="$(jq -r '.url // ""' <<<"$pj" | sed -nE 's#^https?://[^/]+/([^/]+/[^/]+)/pull/[0-9]+.*#\1#p')"
+        number="$(jq -r '.number // ""' <<<"$pj")"
+        [ -n "$slug" ] && [ -n "$number" ] || no "gh gave no pull request URL and number"
+        if answer="$(cd "$repo" && "$GH" api "repos/$slug" --jq .allow_rebase_merge 2>/dev/null)"; then
+            [ "$answer" = true ] || why="the repository does not permit rebase"
+        else
+            why="gh could not say whether the repository permits rebase"
+        fi
+        c="$(git -C "$repo" rev-list --merges "$range..$head")" || no "git cannot list the merge commits of $range..${head:0:7}"
+        [ -z "$c" ] || why="${why:+$why; }the branch has merge commits"
+        if answer="$(cd "$repo" && "$GH" api "repos/$slug/pulls/$number" --jq .rebaseable 2>/dev/null)"; then
+            case "$answer" in
+                true) ;;
+                false) why="${why:+$why; }GitHub says rebaseable is false" ;;
+                *) why="${why:+$why; }GitHub has not said yet whether it is rebaseable: try later" ;;
+            esac
+        else
+            why="${why:+$why; }gh could not say whether the pull request is rebaseable"
+        fi
+    fi
+    names="${broken// /, }"
+    if [ -n "$why" ]; then
+        [ -z "$broken" ] || also="; commit $names fails alone"
+        no "rebase is not possible: $why$also. Ask the user, then pass --method:
+  --method merge: each commit and a merge commit go on main, also the empty commit and the branch's merge commits${broken:+; the broken commit $names too}
+  --method squash: one commit goes on main; the atomic commits are lost${broken:+; the broken commit $names is not a separate commit on main}"
+    fi
+    if [ -z "$given" ] && [ -n "$broken" ]; then
+        no "commit $names fails alone (accept-broken). Ask the user, then pass --method:
+  --method rebase: Each commit. The broken one is a separate commit that fails alone.
+  --method squash: One commit. The broken commit is not a separate commit on main. The atomic commits are lost.
+  --method merge: Each commit, the broken one too, and a merge commit."
+    fi
+}
+[ "$pattern" != atomic ] || atomic_checks
 
 if [ "$cmd" = check ]; then
     printf 'MERGE READY %s %s %s\n' "$lane" "$url" "$head"

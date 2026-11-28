@@ -44,7 +44,9 @@
 #   lane.sh done-extra --lane L (--text T | --met N)   a done criterion the user added beyond the pattern's
 #                                                 (for example "merged and the new plugin version runs");
 #                                                 --met N marks the Nth one met
-#   lane.sh set --lane L --key owner|workspace|branch|gate|status|pr|cleanup|forwarded --value V
+#   lane.sh set --lane L --key owner|workspace|branch|gate|status|pr|cleanup|forwarded|quick --value V
+#                                                 quick (atomic lanes): the input .inputs.quick, the
+#                                                 per-commit command, only after the user approved it
 #                                                 pr: the lane's pull request; cleanup: ready or blocked: REASON
 #                                                 (written by cleanup.sh), confirmed or declined (the user's
 #                                                 answer; confirmed only after ready); forwarded (a review
@@ -378,7 +380,8 @@ done-extra)
     fi ;;
 set)
     need_lane
-    case "$key" in owner | workspace | branch | gate | status | pr | cleanup | cleanup_code | merged_early | protocol_sent | forwarded) ;; *) die "--key must be owner, workspace, branch, gate, status, pr, cleanup or forwarded" 2 ;; esac
+    case "$key" in owner | workspace | branch | gate | status | pr | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick) ;; *) die "--key must be owner, workspace, branch, gate, status, pr, cleanup, forwarded or quick" 2 ;; esac
+    [ "$key" != quick ] || [ -n "$value" ] || die "quick needs a command, or none" 2
     [ "$key" != forwarded ] || case "$value" in declined | ?*/?*) ;; *) die "forwarded must be LANE/AGENT or declined" 2 ;; esac
     [ "$key" != cleanup ] || case "$value" in '' | ready | confirmed | declined | "blocked: "?* | "afk-approved: "?*) ;; *) die "cleanup must be ready, confirmed, declined or blocked: REASON" 2 ;; esac
     # a yes only answers a cleanup question that was asked
@@ -387,7 +390,7 @@ set)
         [ "$was" = ready ] || [ "$was" = confirmed ] || die "NOT ASKED: lane $lane has no cleanup question to confirm (cleanup is '$was')" 6
     fi
     [ "$key" != status ] || case "$value" in open | done) ;; *) die "status must be open or done (use close to close)" 2 ;; esac
-    update '.[$k] = $v | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
+    update '(if $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
 close)
     need_lane
     update '.status = "closed"' "lane closed"

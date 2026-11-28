@@ -298,7 +298,7 @@ at_refused "GitHub says not rebaseable" ma "rebaseable is false"
 at_gh ma true null
 at_refused "GitHub does not know yet" ma "try later"
 rm "$AT_TMP/gh-api.json"
-at_refused "gh cannot answer" ma "does not permit rebase"
+at_refused "gh cannot answer" ma "gh could not say whether the repository permits rebase"
 
 at_mlane mm atomic
 echo n >"$AT_REPO/n" && git -C "$AT_REPO" add n && git -C "$AT_REPO" commit -qm "feat: moved main"
