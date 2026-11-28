@@ -191,6 +191,16 @@ check "pan renders nothing" "renders=1" "$(dreset; dview 48 18 "$BIG" '+' "$RT$R
 vert="$(dview 48 10 "$BIG" "$DN")"
 check "down scrolls the list 2 rows" "╰─│─⟳           docs" "$(drow "$vert" 4)"
 
+dreset
+panned="$(dview 48 18 "$BIG" '+' "$many")"
+tabs="$(dat "$panned" "[info]")" back="$(dat "$panned" "[graph]" 2>/dev/null || dat "$panned" "‹graph›")"
+check "a visit to another tab keeps the graph's step and position" "$(drow "$panned" 4)" "$(drow "$(dview 48 18 "$BIG" '+' "$many" "$tabs" "$back")" 4)"
+
+echo "== detail: lane strings in the title are cleaned =="
+printf 'lane: rtl\npattern: "a\\u202eb\\u200bc"\npattern_from: user\nstatus: open\nrepo: repo\nidea: i\ngraph:\n  one: {human: q}\nnodes:\n  one: {status: waiting, retries: 0}\nhistory: []\n' >"$D_REPO/.git/herdr-graph/rtl.yaml"
+check "no direction or zero-width character in the title" " rtl · custom: abc · WORKING" "$(drow "$(dg panel --frame --width 60 --height 18 --view rtl)" 1)"
+rm "$D_REPO/.git/herdr-graph/rtl.yaml"
+
 echo "== detail: every row fits, at every size =="
 for w in 28 30 40 48; do
     for h in 10 18; do
@@ -230,6 +240,12 @@ check "Esc + arrow: the arrow arrives in the list" "every 10s" "$(dview 48 18 "$
 check "Esc then +: the + is not lost and does nothing in the list" "every 10s" "$(dview 48 18 "$BIG" '\033+' "$mk")"
 check "Enter and letters do nothing in the view" "‹graph›" "$(dview 48 18 "$BIG" '\nqxr ')"
 check "the interval button works in the view" "[◷ 10s]" "$(dview 48 18 "$BIG" "$(dat "$list" "[↻]" | sed 's/;/;/')" "$(dat "$list" "[◷ 5s]")")"
+
+echo "== detail: the renderer's cache =="
+mkdir -p "$D_TMP/tmpdir"
+dreset
+TMPDIR="$D_TMP/tmpdir" dview 48 18 "$SMALL" '+' >/dev/null
+check "the panel removes its render cache when it ends" "left=0 rendered" "left=$(find "$D_TMP/tmpdir" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ') $([ "$(dcalls)" -ge 1 ] && echo rendered)"
 
 echo "== detail: mouse mode =="
 export GRAPH_PANEL_TTY="$D_TMP/tty"

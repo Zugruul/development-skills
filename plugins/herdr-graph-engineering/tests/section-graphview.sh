@@ -134,6 +134,7 @@ check "the version is read once" "versions=1" "versions=$(grep -c '^version$' "$
 vwhy() { # mode, lane -> the reason
     vreset "$1"
     if gv_render "$(vlane "${2:-panel-mermaid-view}")" 2; then echo ok; else echo "$GV_WHY"; fi
+    gv_cleanup # often run in $(...), whose cache no one else would remove
 }
 check "an error exit" "error" "$(vwhy exit1)"
 check "output that is not JSON" "error" "$(vwhy badjson)"
