@@ -520,4 +520,10 @@ check_absent "y was seen at Shift+F" "y →" "$out"
 tsave any '[]' '[]' '[]' "[\"$INF\"]"
 check_absent "the next Shift+F marks it" "Since last look" "$(printf 'FRFF' | frame --feed --seen "$old")"
 
+echo "== filters: a filter change reads nothing again =="
+sample; tnofile
+printf '#!/usr/bin/env bash\necho read >>"%s/reads"\ncat "$FAKE_VIEW"\n' "$T_TMP" >"$T_TMP/sc/status.sh"
+printf 'FSWSDPRG1R' | frame --feed >/dev/null
+check "the lanes are read once, at the start" "1" "$(wc -l <"$T_TMP/reads" | tr -d ' ')"
+
 rm -rf "$T_TMP"
