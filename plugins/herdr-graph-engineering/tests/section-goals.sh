@@ -40,6 +40,7 @@ check "and records the event of the other lane" "small" "$(og notify list --sess
 
 echo "== goals: each gate run keeps its own log =="
 FAKE="$O_TMP/fake.sh"
+# shellcheck disable=SC2016  # the text is the fake script's own
 printf '#!/usr/bin/env bash\ncase "$(cat "%s")" in pass) echo "ok   one"; exit 0 ;; *) echo "FAIL two"; exit 1 ;; esac\n' "$O_TMP/mode" >"$FAKE"
 printf '{"pane_exec":true}' >"$O_TMP/state.json"
 hbq() { jq -r "$1" "$O_DIR/gates/$2/tests.json"; }
@@ -180,7 +181,7 @@ check "an answer that leaves the agent node waiting closes its goal as stopped" 
 printf 'when: "x"\nnodes:\n  approve: {human: "OK?"}\ndone: [report]\n' >"$O_TMP/human.yaml"
 hnew() { og lane new --repo "$O_REPO" --lane "$1" --pattern-file "$O_TMP/human.yaml" --idea x >/dev/null; }
 hnew hum
-ask_out="$(ol ask --lane hum --node approve --kind human --text "Approve the plan?" 2>&1)"
+ol ask --lane hum --node approve --kind human --text "Approve the plan?" >/dev/null
 check "a human question opens the human goal" "Approve the plan?|default|true|1" "$(gq hum approve '"\(.[0].text)|\(.[0].source)|\(.[0].started != null)|\(length)"')"
 ol answer --lane hum --text yes >/dev/null
 check "the answer keeps it open" "true" "$(gq hum approve '.[0].ended == null')"
@@ -253,6 +254,18 @@ onode secret tests running >/dev/null
 check "and is not shown" "Gate passes: (command not shown)|Do the impl node" "$(gq secret tests '.[0].text')|$(gq secret impl '.[0].text')"
 check_absent "nor stored in a goal" "abc123" "$(yq -o=json '.goals' "$O_DIR/secret.yaml")"
 
+echo "== goals: adopt keeps working =="
+st_adopt() { jq -cn --arg d "$O_REPO" '{agents: {a: {name: "claude-x", pane_id: "w1:p9", agent: "claude", agent_status: "working", state_change_seq: 1, cwd: $d, foreground_cwd: $d, screen: ""}}}' >"$O_TMP/state.json"; }
+st_adopt
+for n in 1 2; do
+    idea="$(printf 'line one\nline two')"; [ "$n" = 1 ] || idea="use token: abc to deploy"
+    out="$(og adopt --repo "$O_REPO" --lane "adopted-$n" --idea "$idea" --agent claude-x --access read 2>&1)"; rc=$?
+    check_rc "adopt.sh with a hard idea $n exits 0" 0 "$rc"
+    check "and work is running with one goal" "running 1" "$(olf .nodes.work.status "adopted-$n") $(gq "adopted-$n" work length)"
+    og lane close --repo "$O_REPO" --lane "adopted-$n" >/dev/null
+done
+printf '{}' >"$O_TMP/state.json"
+
 echo "== goals: retry =="
 onew rt pair
 onode rt impl "done" --ref a1 >/dev/null
@@ -305,4 +318,4 @@ check "--output on a kept goal updates it; a failure keeps its report" "$O_TMP/o
 
 rm -rf "$O_TMP"
 unset XDG_CONFIG_HOME
-unset -f og onew olf hbq gatelane gaterun unrecorded ol onode gq ghash bad mnew hnew
+unset -f og onew olf hbq gatelane gaterun unrecorded ol onode gq ghash bad mnew hnew st_adopt
