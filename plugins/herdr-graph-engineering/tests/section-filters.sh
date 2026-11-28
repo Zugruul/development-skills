@@ -520,6 +520,13 @@ check_absent "y was seen at Shift+F" "y →" "$out"
 tsave any '[]' '[]' '[]' "[\"$INF\"]"
 check_absent "the next Shift+F marks it" "Since last look" "$(printf 'FRFF' | frame --feed --seen "$old")"
 
+echo "== filters: a click on [reset] says so in an open sheet =="
+sample; tsave has
+out="$(keys 'F')"
+r="$(trow '[reset]' "$out")" c="$(tcol '[reset]' "$(grep -F '[reset]' <<<"$out")")"
+tsave has
+check "the sheet's hint" "reset: every lane shows" "$({ printf 'F'; click "$c" "$r"; } | frame --feed)"
+
 echo "== filters: a filter change reads nothing again =="
 sample; tnofile
 # shellcheck disable=SC2016  # $FAKE_VIEW belongs to the written script
