@@ -12,7 +12,8 @@
 #       what the pane runs (typed there by the first form); not for people
 # Why a script: `herdr pane run` only queues text and returns no exit code. The pane runs
 # `gate.sh --exec`, which runs the command with no pager and no terminal on stdin (PAGER and
-# GIT_PAGER are cat, stdin is /dev/null), copies its output to a log, keeps a heartbeat
+# GIT_PAGER are cat, stdin is /dev/null), copies its output to the run's own log
+# (<node>.<run>.log; a start keeps the newest 20 of a node), keeps a heartbeat
 # (src/gatefile.sh: pid, start, counts, last line, exit, what it changed in the checkout) and
 # records the result with lane.sh itself, so a caller that is interrupted loses nothing. The
 # tab still prints `GATE <node> <run> EXIT=<n>`.
@@ -59,7 +60,8 @@ file="$(lane_file "$repo" "$lane")"
 cmd="$(yq -r ".graph[\"$node\"].gate // \"\"" "$file")"
 [ -n "$cmd" ] || die "NOT A GATE: $node in lane $lane" 6
 gdir="$(gate_dir "$repo" "$lane")"
-hbf="$gdir/$node.json" log="$gdir/$node.log"
+hbf="$gdir/$node.json" log=""
+run_log() { printf '%s/%s.%s.log\n' "$gdir" "$node" "$1"; }
 at="--repo $(printf '%q' "$repo") --lane $lane --node $node"
 
 hb_set() { # jq program, jq args...: rewrite the heartbeat
@@ -73,7 +75,7 @@ trimmed() { sed -E 's/^[[:space:]]+//'; }
 
 # Record a finished run once: the node must still be running; returns 3 while it runs.
 record_run() {
-    local f code note changed st ran
+    local f code note changed st ran ref
     lock_in "$gdir"
     f="$(gate_facts "$hbf")" || { unlock; return 3; }
     [ "$(jq -r '.finished' <<<"$f")" = true ] || { unlock; return 3; }
@@ -82,14 +84,16 @@ record_run() {
         if [ "$st" = running ]; then
             code="$(jq -r '.exit' <<<"$f")"
             ran="$(jq -r '.head // ""' <<<"$f")"
+            # the log of the run that finished, as its heartbeat names it
+            ref="$(jq -r '.log // ""' <<<"$f")"
             changed="$(jq -r '.changed // [] | .[]' <<<"$f" | trimmed | paste -sd ',' - | sed 's/,/, /g')"
             note="${changed:+checkout changed by the gate: $changed}"
             if [ "$code" = 0 ]; then
                 bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$node" --status "done" --result pass --exit 0 ${ran:+--head "$ran"} \
-                    --ref "$log" ${note:+--note "$note"} >/dev/null || { unlock; return 1; }
+                    ${ref:+--ref "$ref"} ${note:+--note "$note"} >/dev/null || { unlock; return 1; }
             else
                 bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$node" --status failed --result fail --exit "$code" \
-                    --ref "$log" ${note:+--note "$note"} >/dev/null || { unlock; return 1; }
+                    ${ref:+--ref "$ref"} ${note:+--note "$note"} >/dev/null || { unlock; return 1; }
             fi
         fi
         hb_set '.recorded = true' || { unlock; return 1; }
@@ -159,6 +163,7 @@ exec)
     [ "$(jq -r '.run // ""' "$hbf" 2>/dev/null)" = "$run" ] || die "STALE RUN: $run is not the current run of $node in lane $lane" 6
     snap() { git status --porcelain=v1 --untracked-files=all 2>/dev/null | LC_ALL=C sort; }
     before="$(snap)"
+    log="$(run_log "$run")"
     # shellcheck disable=SC2016  # $p and $d are jq variables
     hb_set '. + {pid: $p, dir: $d, head: $h}' --argjson p "$$" --arg d "$(pwd)" --arg h "$(git rev-parse HEAD 2>/dev/null)" || die "could not write $hbf"
     interrupted=0
@@ -184,7 +189,11 @@ start)
     run="$(date +%s)$$"
     bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$node" --status running --note "run $run" >/dev/null || exit 1
     mkdir -p "$gdir" || die "could not create $gdir"
+    log="$(run_log "$run")"
     : >"$log"
+    # keep the newest 20 logs of this node; a goal whose log is gone says so
+    # shellcheck disable=SC2012  # the names are the node and a run number
+    ls -t "$gdir/$node".[0-9]*.log 2>/dev/null | tail -n +21 | while IFS= read -r old; do rm -f "$old"; done
     jq -cn --arg l "$lane" --arg n "$node" --arg r "$run" --arg p "$pane" --arg log "$log" --argjson t "$(date +%s)" \
         '{lane: $l, node: $n, run: $r, pane: $p, pid: null, dir: "", log: $log, started: $t, finished: false,
           exit: null, ok: 0, fail: 0, failed: [], last: "", changed: [], recorded: false}' >"$hbf.tmp" && mv "$hbf.tmp" "$hbf"
@@ -222,13 +231,17 @@ collect)
         [ -z "$f" ] || lost "$f"
         die "NO EXIT LINE: pane $pane shows no GATE $node ${run:-<run>} EXIT=<n> line" 6
     fi
+    # the run's log is the evidence, when the run is known and its log is there
+    ref=""
+    if [ -n "$f" ]; then ref="$(jq -r '.log // ""' <<<"$f")"; elif [ -n "$run" ]; then ref="$(run_log "$run")"; fi
+    [ -n "$ref" ] && [ -f "$ref" ] || ref=""
     st="$(yq -r ".nodes[\"$node\"].status // \"\"" "$file")"
     [ "$st" = running ] || die "NOT RUNNING: $node in lane $lane is $st; nothing to record" 6
     if [ "$code" = 0 ]; then
-        bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$node" --status "done" --result pass --exit 0 --note "read from pane $pane" >/dev/null || exit 1
+        bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$node" --status "done" --result pass --exit 0 ${ref:+--ref "$ref"} --note "read from pane $pane" >/dev/null || exit 1
         printf 'GATE PASS %s EXIT=0 (read from pane %s)\n' "$node" "$pane"
     else
-        bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$node" --status failed --result fail --exit "$code" --note "read from pane $pane" >/dev/null || exit 1
+        bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$node" --status failed --result fail --exit "$code" ${ref:+--ref "$ref"} --note "read from pane $pane" >/dev/null || exit 1
         printf 'GATE FAIL %s EXIT=%s (read from pane %s)\n' "$node" "$code" "$pane"
     fi ;;
 esac
