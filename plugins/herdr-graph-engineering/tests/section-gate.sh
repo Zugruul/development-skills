@@ -80,6 +80,7 @@ check "the gate runs with PAGER and GIT_PAGER set to cat" "PAGER=cat GIT_PAGER=c
 check "and stdin is not a terminal" "stdin-not-tty" "$(cat "$T_DIR/gates/quiet/tests.log")"
 
 echo "== gate: the command knows its lane, node and scripts =="
+# shellcheck disable=SC2016  # the gate's shell expands them
 gt lane new --repo "$T_REPO" --lane vars --pattern solo --idea x --gate 'echo "S=$GRAPH_SCRIPTS L=$GRAPH_LANE R=$GRAPH_REPO N=$GRAPH_NODE"' >/dev/null
 gt lane node --repo "$T_REPO" --lane vars --node impl --status "done" --result pass >/dev/null
 gt gate --repo "$T_REPO" --lane vars --node tests --pane w1:p9 --timeout 10 >/dev/null

@@ -76,7 +76,9 @@ for c in $list; do
         echo "ACCEPTED-BROKEN $s"
         continue
     fi
-    git -C "$wt" checkout -qf --detach "$c" && git -C "$wt" clean -qfdx || die "could not check out $s in $wt"
+    if ! git -C "$wt" checkout -qf --detach "$c" || ! git -C "$wt" clean -qfdx; then
+        die "could not check out $s in $wt"
+    fi
     if (cd "$wt" && bash -c "$quick" </dev/null >/dev/null 2>&1); then
         echo "ok $s"
     else

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # single quotes: literal skill and role text
 # section-lint.sh -- sourced by run-tests.sh; do not run standalone.
 # Static contracts: frontmatter, no Python, every referenced script exists, every shipped
 # pattern and role is valid, the plugin stands on herdr alone, and the skills keep the rules.
