@@ -51,7 +51,7 @@ check "a skipped node shows ○: – would read as a line" "$V_WANT" "$(vlist "$
 check "one node" "⟳ investigate" "$(vlist "$(vlane why-slow)")"
 check "two nodes that share one need" "4" "$(vlist "$(vlane sdk-split)" | grep -c .)"
 check "each part of a list row has a style: lines grey, the mark by state" '["running","⟳"]' \
-    "$(gv_list <<<"$(vlane why-slow)" | jq -c '.[0][] | select(.[0] == "⟳") | [.[1], .[0]]')"
+    "$(gv_list <<<"$(vlane why-slow)" | jq -c '.[] | select(.[0] == "⟳") | [.[1], .[0]]')"
 check "an unknown state: the waiting mark" "· x" "$(vlist '{"nodes":[{"node":"x","status":"paused","needs":[]}]}')"
 
 # rebuild the needs of every node from the drawn text alone
