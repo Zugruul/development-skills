@@ -38,6 +38,68 @@ check_rc "the notify.sh event pass takes a large view" 0 "$rc"
 check_absent "with no argument error in it" "Argument list too long" "$out"
 check "and records the event of the other lane" "small" "$(og notify list --session graph 2>&1)"
 
+echo "== goals: each gate run keeps its own log =="
+FAKE="$O_TMP/fake.sh"
+printf '#!/usr/bin/env bash\ncase "$(cat "%s")" in pass) echo "ok   one"; exit 0 ;; *) echo "FAIL two"; exit 1 ;; esac\n' "$O_TMP/mode" >"$FAKE"
+printf '{"pane_exec":true}' >"$O_TMP/state.json"
+hbq() { jq -r "$1" "$O_DIR/gates/$2/tests.json"; }
+gatelane() { onew "$1" solo x "bash $FAKE"; og lane node --repo "$O_REPO" --lane "$1" --node impl --status "done" --result pass >/dev/null; }
+gaterun() { printf '%s' "$2" >"$O_TMP/mode"; og gate --repo "$O_REPO" --lane "$1" --node tests --pane "w1:$1" --timeout 20; }
+gatelane runs
+out1="$(gaterun runs fail)"
+log1="$(hbq .log runs)" ref1="$(olf .nodes.tests.ref runs)"
+check "the recorded ref is the run's own log" "$log1" "$ref1"
+check "the log is named after the run" "gates/runs/tests.$(hbq .run runs).log" "$log1"
+check "gate.sh prints it" "log: $log1" "$out1"
+og lane retry --repo "$O_REPO" --lane runs --node tests >/dev/null
+og lane node --repo "$O_REPO" --lane runs --node impl --status "done" --result pass >/dev/null
+sleep 1
+gaterun runs pass >/dev/null
+log2="$(hbq .log runs)"
+check "a second run makes a second log" "2" "$(find "$O_DIR/gates/runs" -name 'tests.*.log' | wc -l | tr -d ' ')"
+check "the first run's log keeps its failure" "FAIL two" "$(cat "$log1")"
+check "the second run's ref is its log" "$log2" "$(olf .nodes.tests.ref runs)"
+
+# a finished run nobody recorded: --wait and --collect take the log from the heartbeat
+unrecorded() { # lane, run id
+    gatelane "$1"
+    og lane node --repo "$O_REPO" --lane "$1" --node tests --status running --note "run $2" >/dev/null
+    mkdir -p "$O_DIR/gates/$1"
+    printf 'ok   one\n' >"$O_DIR/gates/$1/tests.$2.log"
+    jq -cn --arg l "$1" --arg r "$2" --arg log "$O_DIR/gates/$1/tests.$2.log" --arg dir "$O_REPO" \
+        '{lane: $l, node: "tests", run: $r, pane: "w1:p7", pid: 999999, dir: $dir, log: $log, started: 1, ended: 5,
+          finished: true, exit: 0, ok: 1, fail: 0, failed: [], last: "ok   one", changed: [], recorded: false}' >"$O_DIR/gates/$1/tests.json"
+}
+for m in wait collect; do
+    unrecorded "late-$m" 4242
+    og gate --repo "$O_REPO" --lane "late-$m" --node tests "--$m" --timeout 5 >/dev/null
+    check "--$m records the heartbeat's log" "gates/late-$m/tests.4242.log" "$(olf .nodes.tests.ref "late-$m")"
+    check "and that file exists" "yes" "$([ -f "$(olf .nodes.tests.ref "late-$m")" ] && echo yes || echo no)"
+done
+
+# the pane's EXIT line, with no usable heartbeat
+gatelane pane1
+og lane node --repo "$O_REPO" --lane pane1 --node tests --status running --note "run 7" >/dev/null
+mkdir -p "$O_DIR/gates/pane1"; printf 'FAIL x\n' >"$O_DIR/gates/pane1/tests.7.log"
+printf '{"panes":{"w1:p8":{"lines":["GATE tests 7 EXIT=2"]}}}' >"$O_TMP/state.json"
+og gate --repo "$O_REPO" --lane pane1 --node tests --collect --pane w1:p8 >/dev/null
+check "a pane read with a known run and its log records that log" "gates/pane1/tests.7.log" "$(olf .nodes.tests.ref pane1)"
+gatelane pane2
+og lane node --repo "$O_REPO" --lane pane2 --node tests --status running --note "run 8" >/dev/null
+printf '{"panes":{"w1:p8":{"lines":["GATE tests 8 EXIT=0"]}}}' >"$O_TMP/state.json"
+og gate --repo "$O_REPO" --lane pane2 --node tests --collect --pane w1:p8 >/dev/null
+check "without a log the ref stays empty" "[]" "[$(olf '.nodes.tests.ref // ""' pane2)]"
+printf '{"pane_exec":true}' >"$O_TMP/state.json"
+
+# only the newest 20 logs of a node are kept
+gatelane many
+mkdir -p "$O_DIR/gates/many"
+for i in $(seq 101 120); do printf 'old\n' >"$O_DIR/gates/many/tests.$i.log"; touch -t "2020010100$(printf %02d $((i - 100)))" "$O_DIR/gates/many/tests.$i.log"; done
+gaterun many pass >/dev/null
+check "21 runs leave 20 logs" "20" "$(find "$O_DIR/gates/many" -name 'tests.*.log' | wc -l | tr -d ' ')"
+check "the oldest one is gone" "no" "$([ -f "$O_DIR/gates/many/tests.101.log" ] && echo yes || echo no)"
+check "the newer one stays" "yes" "$([ -f "$O_DIR/gates/many/tests.102.log" ] && echo yes || echo no)"
+
 rm -rf "$O_TMP"
 unset XDG_CONFIG_HOME
-unset -f og onew olf
+unset -f og onew olf hbq gatelane gaterun unrecorded
