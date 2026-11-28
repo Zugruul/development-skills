@@ -19,20 +19,21 @@
 #   panel.sh --reset-view          what the live panel does once at start: clear a sidebar
 #                                  filter an older version of the panel may have left (tests)
 #
-# Click first: the panel acts on mouse clicks and the mouse wheel. The only keys are the
-# arrows, and only once a click selected an element (a lane's first line, one of its lines,
+# Click first: the panel acts on mouse clicks and the mouse wheel. Its keys are Shift+F (the
+# filter sheet, below) and the arrows, the arrows only once a click selected an element (a lane's first line, one of its lines,
 # a pull request, a file reference, the CLOSED header, "… n more"): Up and Down move the
 # selection one element at a time, scrolling so it stays visible; Left folds the selected
 # element's lane (or shows the first closed lanes again), Right unfolds it (or shows them all).
-# The selected element's rows start with › in the padding column. Every other keystroke is
-# read and ignored (no key quits, presses or disarms anything). The wheel scrolls the lanes
-# three lines a notch; below the last line there is room of 30% of the visible height. The
+# The selected element's rows start with › in the padding column. While the filter sheet is
+# closed, every other keystroke is read and ignored (no key quits, presses or disarms
+# anything). The wheel scrolls the lanes (or the sheet under the pointer) three lines a notch; below the last line there is room of 30% of the visible height. The
 # one other input is panel-action.sh refresh, which sends the private sequence ESC [ 99 ~
 # (no key sends it).
 # Layout: no title (Herdr's pane border shows "Graph"), one column of padding each side; the
 # lanes from the first line, each starting with its chevron and its lines hanging under it,
-# NEEDS YOU, WORKING, DONE, CLOSED; a thin divider; the footer pinned to the pane's bottom, its
-# last line ending with the [◷ 5s] and [↻] buttons. The size is read from the terminal on
+# NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, any state the panel does not know, DONE,
+# CLOSED (one list, src/filters.sh); a thin divider; the footer pinned to the pane's bottom,
+# its last line ending with the [filters], [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
 # A lane's first line ends with its buttons, right-aligned: [detail] (the selected lane only),
 # [answer] (a lane that asks something), [restore] (the selected closed lane only), [x] (a
@@ -67,6 +68,10 @@
 # the panel finishing the first) jumps to its agent. A click on a pull request opens it in
 # the browser; on a file reference (any of its wrapped rows) opens it (open_ref); on a button
 # presses it.
+# Filters: [filters] or Shift+F opens a sheet above the footer, with chips for state, pull
+# requests, lane type and repository, two-key chords while it is open, and a saved file
+# (src/filters.sh). A filtered footer row counts the hidden lanes ([reset]), and a red row
+# shows the hidden lanes that need the user. The README's "Filters" has the rules.
 # Pull requests: each lane's, from prs.sh's cache (its branch's, and those it mentions),
 # coloured by state; the live panel refreshes the cache in the background.
 # Colour: plain ANSI SGR (src/style.sh); none when NO_COLOR is set.
@@ -391,7 +396,7 @@ body() { # selected index, width
 # not fit). entry is F, or F@id=from-to;... with the columns of what a click presses.
 # shellcheck disable=SC2016
 bottom() { # width, interval
-    list_jq -r --argjson w "$1" --argjson c "$STYLE" --arg msg "${MSG:-}" \
+    list_jq -r --argjson w "$1" --argjson c "$STYLE" --argjson open "$SHEET" --arg msg "${MSG:-}" \
         --arg upd "updated $UPDATED" --arg every "every $(label_of "$2")" --arg iv "$(label_of "$2")" \
         "$STYLE_JQ_PR$FILTER_JQ$ROW_JQ"'
         ($w - 2) as $max
@@ -424,7 +429,7 @@ bottom() { # width, interval
           (if $f.pr != "any" and (any(.[]; (.prs // []) | length > 0) | not)
            then NO_PR_DATA | wrap($max)[] | [seg(" "; ""; ""), seg(.; $c.yellow; "")] | out else empty end),
           ( (if $n > 0 then "[filters \($n)]" else "[filters]" end) as $fl
-            | [seg($fl; (if $n > 0 then $c.yellow else $c.grey end); "filters"), seg(" "; ""; ""),
+            | [seg($fl; (if $open == 1 then $c.bold elif $n > 0 then $c.yellow else $c.grey end); "filters"), seg(" "; ""; ""),
                seg("[◷ \($iv)]"; $c.grey; "interval"), seg(" "; ""; ""), seg("[↻]"; $c.grey; "refresh")] as $btns
             | ($btns | map(.t | length) | add) as $bn
             | reduce ($upd, $every) as $p ([];
