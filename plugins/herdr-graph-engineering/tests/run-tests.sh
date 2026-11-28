@@ -15,6 +15,8 @@ fails=0
 # Plugin state (the panel-action pane records) never reaches the real home folder.
 TEST_STATE="$(mktemp -d)"
 export XDG_STATE_HOME="$TEST_STATE"
+# No real termaid in the suite: only a section that points at its stub renders boxes.
+export GRAPH_MERMAID_BIN=/nonexistent
 
 # shellcheck source=plugins/herdr-graph-engineering/tests/_lib.sh
 source "$HERE/_lib.sh"
