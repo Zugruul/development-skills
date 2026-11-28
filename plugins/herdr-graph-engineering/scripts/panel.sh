@@ -66,6 +66,11 @@
 # presses it.
 # Pull requests: each lane's, from prs.sh's cache (its branch's, and those it mentions),
 # coloured by state; the live panel refreshes the cache in the background.
+# Goal line (src/goalline.sh): an unfolded lane's first child line is its current phase goal, or
+# an old one with its result when none is open; a folded lane shows it, on one row, only while it
+# is the selected lane (the selection is on one of its lines). Its element id is fixed
+# (L<lane>/goal), so a goal that comes or goes moves no other line's id; when it goes while
+# selected, the lane's first line is selected.
 # Colour: plain ANSI SGR (src/style.sh); none when NO_COLOR is set.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -73,6 +78,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
+# shellcheck source=src/goalline.sh
+. "$HERE/src/goalline.sh"
 
 PANEL_TITLE="herdr-graph-panel"
 CYCLE="5 10 15 30 60 300"
@@ -192,7 +199,7 @@ buttons() { # width, interval, row
 # shellcheck disable=SC2016
 body() { # selected index, width
     jq -r --argjson sel "$1" --argjson w "$2" --argjson c "$STYLE" --arg folded "$FOLDED" --argjson seen "$SEEN" \
-        --arg armed "$ARMED" --argjson all "$ALLCLOSED" --argjson orch "$ORCH" \
+        --arg curid "$CURID" --arg armed "$ARMED" --argjson all "$ALLCLOSED" --argjson orch "$ORCH" \
         "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$ORDER_JQ$REVIEW_JQ"'
         def plain: gsub("\u001b\\[[0-9;]*[A-Za-z]"; "");
         def chain: [.nodes[] | "\(.node) \(markcolour)\(mark)"
@@ -222,6 +229,7 @@ body() { # selected index, width
         def wrap($n): if $n < 8 or length <= $n then [.] else
             reduce (split(" ")[] | if length > $n then ([range(0; length; $n) as $i | .[$i:$i + $n]] | .[]) else . end) as $x
               ([]; if length > 0 and ((.[-1] + " " + $x) | length) <= $n then .[-1] += " " + $x else . + [$x] end) end;
+        '"$GOAL_LINE_JQ"'
         # one child line of a lane: {k: kind suffix, l: [styled lines]}
         def styled($s; $n): wrap($n) | map("\($s)\(.)\($c.fg)");
         def prs:
@@ -243,7 +251,10 @@ body() { # selected index, width
                else ($head | withbuttons($bl)) | .l |= " \(.)" | withmap("L\($name)\u001f\($i)h") end),
               # a done criterion left open shows even while the lane is folded
               ( ([(.open_criteria // [])[] | {k: "", l: ("open: \(.)" | styled($c.grey; $n))}]) as $open
-              | (if isfolded then $open else
+              # a folded lane shows its goal only while it is the selected one
+              | (if .goal == null or (isfolded and (($curid == "L\($name)" or ($curid | startswith("L\($name)/"))) | not)) then []
+                 else [{k: "", goal: true, l: goalline(if isfolded then 1 else 2 end; $n)}] end) as $goal
+              | $goal + (if isfolded then $open else
                  [ {k: "", l: [chain]},
                    (if .question != "" then {k: "", l: ("? \(.question)" | styled($c.red; $n))} else empty end),
                    (.attention // [] | .[] | {k: "", l: ("! \(.)" | styled($c.red; $n))}),
@@ -253,10 +264,12 @@ body() { # selected index, width
                    (if (.last // "") != "" then {k: "", l: ("last: \(.last)" | styled($c.grey; $n))} else empty end),
                    prs ]
                  end)
-                 | length as $m | to_entries[] | .key as $j | .value as $v
+                 | . as $rows | length as $m | to_entries[] | .key as $j | .value as $v
+                 # the goal line has a fixed id and is not counted in the others'"'"'
+                 | ($j - ([$rows[:$j][] | select(.goal)] | length)) as $num
                  | (if $j == $m - 1 then ["└ ", "  "] else ["├ ", "│ "] end) as $tw
                  | $v.l | to_entries[]
-                 | "\(if .key == 0 then "L\($name)/\($j)\u001f" else "" end)\($i)\($v.k)| \($c.grey)  \(if .key == 0 then $tw[0] else $tw[1] end)\($c.fg)\(.value)");
+                 | "\(if .key == 0 then "L\($name)/\(if $v.goal then "goal" else $num end)\u001f" else "" end)\($i)\($v.k)| \($c.grey)  \(if .key == 0 then $tw[0] else $tw[1] end)\($c.fg)\(.value)");
         # an orchestrator entry: its name and [done], what to do, one clickable line per prompt
         def needhead($n): "-1| \($c.head.needs)NEEDS YOU (\($n))\($c.reset)";
         def orchentry:
@@ -407,6 +420,13 @@ find_cursor() {
     for ((i = 0; i < n; i++)); do
         if [ "${TOPEL[$i]}" = "$CURID" ]; then CUR="$i"; return 0; fi
     done
+    # a goal line that is gone: the lane's first line, above it
+    case "$CURID" in
+        L*/goal)
+            for ((i = 0; i < n; i++)); do
+                if [ "${TOPEL[$i]}" = "${CURID%/goal}" ]; then CUR="$i" CURID="${TOPEL[$i]}"; return 0; fi
+            done ;;
+    esac
     [ "$CUR" -lt "$n" ] || CUR=$((n - 1))
     while [ "$CUR" -ge 0 ] && [ -z "${TOPEL[$CUR]:-}" ]; do CUR=$((CUR - 1)); done
     if [ "$CUR" -ge 0 ]; then CURID="${TOPEL[$CUR]}"; else CURID=""; fi

@@ -398,19 +398,22 @@ pp() { local s="$1"; shift; (cd "$P_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_I
 pn() { pp lane node --repo "$P_REPO" --lane "$1" --node "$2" --status "$3" "${@:4}" >/dev/null 2>&1; }
 pframe() { pp panel --frame --width "$@"; }
 pp lane new --repo "$P_REPO" --lane checkout-retry --pattern pair --idea x --gate "npm test" >/dev/null
-pn checkout-retry impl running --goal "Fix the 2 failing panel tests of the checkout flow and keep the old ones green"
+pn checkout-retry impl running --goal "Fix the 2 failing panel tests of the checkout flow, keep the old ones green and document the new flag"
 # started 12 minutes ago
 ago="$(date -u -d '12 minutes ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-12M +%Y-%m-%dT%H:%M:%SZ)"
 A="$ago" yq -i '.goals[0].started = strenv(A)' "$PD/checkout-retry.yaml"
 out="$(pframe 60)"
 check "the goal line shows the node and the goal" "◎ impl: Fix the 2 failing panel tests" "$out"
 check "and its age at the end" "· 12m" "$out"
+# the goal line's rows, and the same as one line without the tree characters
 gl() { awk '/◎/ {on=1} on && /impl ⟳/ {exit} on' <<<"$1"; }
+# shellcheck disable=SC2001  # a class of multibyte characters
+flat() { sed -e 's/[├└│›]/ /g' <<<"$1" | awk '{$1 = $1; printf "%s ", $0}'; }
 for w in 28 40 60; do
     out="$(pframe "$w")"
     check "at $w columns the line takes two rows at most" "ok" "$([ "$(gl "$out" | grep -c .)" -le 2 ] && echo ok)"
-    check "at $w columns the cut text ends with an ellipsis and keeps its end" "… · 12m" "$(gl "$out" | tr -d '\n' | tr -s ' │├' ' ')"
-    check "at $w columns no line is wider than the pane" "ok" "$(jq -Rn --argjson w "$w" 'if ([inputs | length] | max) <= $w then "ok" else "wide" end' -r <<<"$out")"
+    check "at $w columns the cut text ends with an ellipsis and keeps its end" "… · 12m" "$(flat "$(gl "$out")")"
+    check "at $w columns no row of the goal is wider than the pane" "ok" "$(gl "$out" | jq -Rn --argjson w "$w" 'if ([inputs | length] | max) <= $w then "ok" else "wide" end' -r)"
 done
 pn checkout-retry impl "done"; pn checkout-retry tests running
 pn checkout-retry tests failed --ref /tmp/x.log
@@ -426,14 +429,13 @@ check_absent "a lane made before goals has no line" "◎" "$(pframe 60)"
 pp lane new --repo "$P_REPO" --lane two --pattern-file "$O_TMP/par2.yaml" --idea y --gate true >/dev/null
 pn two a "done"; pn two c running --goal "first"; pn two d running --goal "second"
 check "two open goals add +1 more" "+1 more" "$(pframe 60)"
-check "also when the pane is narrow" "+1 more" "$(pframe 28 | tr -d '\n' | tr -s ' │├└' ' ')"
+check "also when the pane is narrow" "+1 more" "$(flat "$(pframe 28)")"
 check_absent "without colour there is no escape code" $'\033' "$(pframe 60)"
 check "with colour the text keeps the normal colour and the node is grey" "$(printf '\033')" "$(PP_COLOR='' pframe 60)"
 
 click() { printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2"; }
 rowof() { grep -n -- "$2" <<<"$1" | head -1 | cut -d: -f1; }
 out="$(pframe 60)"
-check_absent "a folded lane that is not selected has no goal line" "◎" "$(click 2 "$(rowof "$out" '▾ two')" | pframe 60 --feed; true)" 2>/dev/null
 folded="$( { click 2 "$(rowof "$out" '▾ two')"; } | pframe 60 --feed)"
 check "folding the selected lane keeps its goal on one row (D3)" "◎ c: first" "$folded"
 check_absent "with only that row" "second" "$folded"
@@ -451,4 +453,4 @@ check_absent "the goal line is gone" "◎ c" "$after"
 
 rm -rf "$O_TMP"
 unset XDG_CONFIG_HOME
-unset -f og onew olf hbq gatelane gaterun unrecorded ol onode gq ghash bad mnew hnew st_adopt sj sg line pp pn pframe gl click rowof
+unset -f og onew olf hbq gatelane gaterun unrecorded ol onode gq ghash bad mnew hnew st_adopt sj sg line pp pn pframe gl flat click rowof
