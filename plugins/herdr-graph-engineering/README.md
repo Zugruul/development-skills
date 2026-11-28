@@ -39,6 +39,8 @@ Claude Code and Codex run `hooks/hooks.json`. OpenCode runs no command hooks, so
 
 Without the OpenCode plugin, an OpenCode agent still works: its result file and its screen report (as for any client without hooks), the Herdr plugin wakes an orchestrator when it can read its input box and otherwise notifies you, and `resume.sh` is run by hand. The push types only into an input box it can recognise by its `❯` or `›` prompt; it was not checked against OpenCode's screen, so count on the plugin to wake an OpenCode orchestrator.
 
+**`atomic` lanes** are YAML, bash and skill text, the same for all three clients. The implementer's `git push` runs under each client's own permission mode, which can stop it: the lane then waits on that question. Tested with local repositories, a stub `herdr` and a stub `gh` only: **not run** with a real Claude Code, Codex or OpenCode agent (it needs a test repository on GitHub that its owner approves), and not against GitHub itself, a fork included.
+
 For Herdr to read an agent's state natively, also run `herdr integration install <kind>` once for each client.
 
 **Tested** (2026-11, isolated config folders, a local mock model, a stub `herdr`): Claude Code 2.1.332: lane claim from `Stop`. Codex 0.165.0: the hooks loaded, lane claim, the unasked-question block. OpenCode 1.19.4: lane, question and permission claims, the unasked-question block, the waiter, the AFK reminder and the resume block. Not run with a real client: Codex's question, permission and compaction hooks (loaded, documented), and OpenCode's `session.error` (tested with a fake client). The plugin targets OpenCode 1.x; the plugin API that OpenCode's newer documentation describes is not tested.
@@ -80,6 +82,7 @@ Shipped patterns:
 | `pair` | the same, then a read-only reviewer of another kind; `changes` sends the work back to the implementer (up to 2) |
 | `fast` | urgent fixes, only when you ask (fast, urgent, hotfix, pull request ASAP): the smallest fix with a focused test → the draft pull request opens at once (`pr` node) → tests gate; a failure goes back to the implementer (up to 3) and the fix is pushed to the same pull request |
 | `preview` | user-facing changes you want to see first: a read-only plan with an HTML preview → adversarial review (`changes` goes back to the plan, up to 3) → you approve → implementer → tests gate (retry up to 3) → draft pull request |
+| `atomic` | a change you follow commit by commit: an empty commit opens the draft pull request → `atomic-implementer` commits one complete change at a time, checks it and pushes it → the pull request is updated → a quick command passes at each commit alone (`commits`, no retry) → tests gate → review rounds, one commit per finding (gate failures and reviews share 6 retries). Only your answer to the lane type question starts it. See "Atomic lanes" |
 | `improve` | the feedback loop's improvement lanes only: implementer → tests gate → a read-only reviewer of another kind that checks existing expertise is preserved; `changes` sends the work back (up to 2) |
 | `investigate` | a read-only investigator writes a report |
 | `review` | a pull request reviewer drafts → you approve → a poster posts one grouped `COMMENT` review whose body is the summary, verified |
@@ -98,6 +101,27 @@ done:
   - gate: tests
   - draft-pr
 ```
+
+## Atomic lanes
+
+**The push right.** An `atomic` lane makes an empty commit, pushes it and opens a draft pull request before any work. The body contains your idea words. Then the agent pushes after each commit, **before** the gate and the review, so CI and all readers of the repository can see that code. In every other pattern only the orchestrator pushes. The orchestrator shows this, with the push remote, its URL, the branch, the base and the quick command, in the lane type question of each such lane. The limits on the agent's push (its one push command, no force, no push to the default branch) are role text, **not a technical guard**: protect your default branch. A pushed secret stays pushed: revoke it.
+
+**Pushed commits never change.** Two scripts check the main rules; "one complete change" stays the reviewer's judgement.
+
+- `commit-check.sh`: the quick command passes at each commit alone, in a temporary worktree (`quick=none` turns it off, and the checks are then only the agent's claim). The agent runs it on one commit before each push; the `commits` gate runs it on all of them. `commits` has no retry edge: you choose to run it again, change the command (`lane.sh set --key quick`), accept the broken commit, or stop.
+- `findings-check.sh`: each review fix is one commit for one finding (trailer `Review-Finding: R1-F2`). The agent runs it before each push; the orchestrator runs the full check before it records the fix round. `merge.sh` does not enforce it.
+
+A finding about a pushed commit itself is a history note: it never sends the lane back.
+
+**Merging.** A squash loses the atomic commits. With auto-merge off (the default) you merge on GitHub and choose the method; the pull request body says which:
+
+| Your button | Result on main |
+| --- | --- |
+| Rebase and merge | each atomic commit, with new ids; GitHub drops the empty commit |
+| Squash and merge | one commit; the atomic commits are lost |
+| Create a merge commit | each commit and a merge commit (that it keeps the empty commit too is not verified) |
+
+So an `atomic` lane merges main into its branch only on a conflict, when branch protection requires a current branch, when the change needs the new main, or when you ask. The cost: its gate and review can run on an older base. A stopped lane leaves a draft pull request and a remote branch; the orchestrator asks before it closes the pull request and never deletes the branch.
 
 ## Agent kinds
 
@@ -132,6 +156,8 @@ signal.sh herdr                                         the Herdr plugin's event
 adopt.sh --agent A --idea T --access read|write         watch an agent started outside the graph
 decide.sh add|list|digest|seen                          decisions made without you, and the list you see
 merge.sh check|run --lane L                             the only way the orchestrator merges (auto-merge on)
+commit-check.sh [--lane L --repo R] [--commit SHA]      atomic: the quick command passes at each commit alone (no --commit: the commits gate)
+findings-check.sh --commit SHA --open IDS | --lane L --repo R --require IDS   atomic: one review finding, one commit
 self-update.sh run|merged --pr URL|report               update the installed plugins from their marketplace repository (auto-update)
 resume.sh [--fetch] [--out FILE]                        everything the orchestrator needs after a compaction, one block
 autocompact.sh [print|check] [--pct N] [--write]          compact the orchestrator at 40% of its context: how, per client; is it on
@@ -171,6 +197,7 @@ A gate node's command runs in its own tab through `gate.sh --exec`, not typed ba
 - **It records itself.** The tab's process records `pass` or `fail` with `lane.sh` when the command ends, so an orchestrator that is interrupted, or whose background call ended, loses nothing. `gate.sh --wait` blocks until it finishes (exit 5 on its timeout: still running, wait again); `gate.sh --collect` records a run after the fact, from its heartbeat or else the `GATE <node> <run> EXIT=<n>` line in the tab.
 - **It shows that it is alive.** A heartbeat, `<git common dir>/herdr-graph/gates/<lane>/<node>.json`, and the output log next to it hold the start time, the process id, the exit code and the counts. The panel and `status.sh` show a running gate as `tests: running 12m 04s · 340 ok · 2 FAIL · last: <its last output line>`. A gate whose process is gone without an `EXIT` line, whose output stopped for `HERDR_GRAPH_GATE_STALL` minutes (default 10), or that finished without a record goes under NEEDS YOU, and `drift.sh` prints the command that fixes it.
 - **Nothing interactive.** The command runs with `PAGER=cat`, `GIT_PAGER=cat`, `MANPAGER=cat`, `GIT_TERMINAL_PROMPT=0` and stdin from `/dev/null`, so a `git grep` cannot stop in `less`. It runs in `bash -c` in the tab's directory, not in your interactive shell.
+- **It knows its lane.** The command sees `GRAPH_SCRIPTS` (this plugin's `scripts/`), `GRAPH_LANE`, `GRAPH_REPO` and `GRAPH_NODE`; `atomic`'s `commits` gate uses them.
 - **It reports what it changed.** `git status` before and after: a gate that changes the checkout (a fixture's file mode, a generated file) says so in its result (`GATE CHECKOUT CHANGED tests: M path | restore: git -C DIR checkout -- path`) and in the lane record, and `cleanup.sh` names it when a dirty checkout blocks a cleanup.
 - **It names its failures.** Lines starting `FAIL` or `not ok` are counted and kept in the heartbeat (`failed`), so a gate on a repository whose base already fails can be compared with the base's failures.
 
@@ -247,7 +274,7 @@ Each decision is recorded **before** it is acted on (`decide.sh`, which refuses 
 
 ## Auto-merge
 
-`/herdr-graph-engineering:auto-merge on|off`, for the session, a repository or a lane (the narrowest setting wins; plain `off` turns every one off). Off by default; a new session starts off. Only `merge.sh` merges: the lane's recorded pull request, never a review lane's; no open question; every node passed, with at least one gate; the gate and each review passed on the pull request's head commit; the checkout clean and pushed; no requested changes or missing required review; no conflict; every CI check passed. It **marks a draft ready first** (GitHub merges no draft), merges only that commit (`--match-head-commit`), never uses `--admin` or `--auto`, never deletes a branch, and records the merge for you like an AFK decision.
+`/herdr-graph-engineering:auto-merge on|off`, for the session, a repository or a lane (the narrowest setting wins; plain `off` turns every one off). Off by default; a new session starts off. Only `merge.sh` merges: the lane's recorded pull request, never a review lane's; no open question; every node passed, with at least one gate; the gate and each review passed on the pull request's head commit; the checkout clean and pushed; no requested changes or missing required review; no conflict; every CI check passed. It **marks a draft ready first** (GitHub merges no draft), merges only that commit (`--match-head-commit`), never uses `--admin` or `--auto`, never deletes a branch, and records the merge for you like an AFK decision. The method is `squash` unless `--method` says otherwise. For an `atomic` lane it is `rebase`, and before anything changes `merge.sh` stops when the repository does not permit rebase, the branch has a merge commit or GitHub does not say it is rebaseable, and, with no `--method`, when you accepted a broken commit. It never changes the method by itself: it says what each method does, and you choose.
 
 ## Auto-update
 
@@ -286,7 +313,7 @@ The sweep runs `cleanup.sh check`, as does the orchestrator before every report.
 
 ## What the orchestrator may do alone
 
-Start agents and gates, retry within a pattern's limit, commit, push the lane branch, open a **draft** pull request. It asks before marking a pull request ready, posting anywhere, or touching anything outside the lane. It never merges unless auto-merge is on for the lane (then only through `merge.sh`), and never approves, force-pushes or deletes a branch.
+Start agents and gates, retry within a pattern's limit, commit, push the lane branch, open a **draft** pull request (an `atomic` lane's empty commit and the agent's pushes only after your answer to its lane type question). It asks before marking a pull request ready, posting anywhere, or touching anything outside the lane. It never merges unless auto-merge is on for the lane (then only through `merge.sh`), and never approves, force-pushes or deletes a branch.
 
 ## The Herdr panel
 

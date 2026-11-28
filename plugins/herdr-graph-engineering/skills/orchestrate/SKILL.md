@@ -82,10 +82,11 @@ Run `bash "../../scripts/status.sh" --text`. For every open lane whose `owner` i
 Ideas can arrive at any time, also while lanes run. Several ideas in one message are several lanes.
 
 1. **Route it** with `../../references/router.md`: repository, pattern, lane name, gate command, branch. Validate the pattern: `check-pattern.sh --name <pattern> --repo <repo>`.
-2. **Offer the lane type**: after routing, always ask the user to choose the lane type with AskUserQuestion, one question per lane. Every fitting pattern is an option, with its graph as the option's `preview` (nodes, `needs`, retries); put the recommended one first with its reason. When you propose a hand-written graph, it is one more option labelled `custom`, and its `preview` shows that graph. Only a pattern shipped in the plugin's `patterns/` is labelled with its bare name (`check-pattern.sh` prints `(plugin)`). Label every other option (a hand-written graph, a pattern file, a user or repository pattern) `custom` or `custom: <name you suggest>`; the lane then shows as that everywhere. To keep a suggested name, start the lane with `--pattern <name> --pattern-file <file>`. Never start a hand-written graph without that choice. `fast` can be an option; recommend it only as the router allows. With more options than the dialog takes, keep the recommended one and `custom`, and name the rest in the question. Where the question tool has no `preview`, write each graph in the text before the question. A standing approval never skips the lane type question. When the choice changes the pattern, validate it (`check-pattern.sh`).
+2. **Offer the lane type**: after routing, always ask the user to choose the lane type with AskUserQuestion, one question per lane. Every fitting pattern is an option, with its graph as the option's `preview` (nodes, `needs`, retries); put the recommended one first with its reason. When `atomic` fits and is not recommended, it is second. When it is recommended, it is only first. `atomic` fits an idea that changes files and is not in this list: `atomic` is **never** offered for `improve`, `adopt`, `investigate`, `plan`, `review` or a review stack. Then come the other fitting patterns; `custom` takes a place only when you propose a hand-written graph, and it is last. When you propose a hand-written graph, it is one more option labelled `custom`, and its `preview` shows that graph. Only a pattern shipped in the plugin's `patterns/` is labelled with its bare name (`check-pattern.sh` prints `(plugin)`). Label every other option (a hand-written graph, a pattern file, a user or repository pattern) `custom` or `custom: <name you suggest>`; the lane then shows as that everywhere. To keep a suggested name, start the lane with `--pattern <name> --pattern-file <file>`. Never start a hand-written graph without that choice. `fast` can be an option; recommend it only as the router allows. When the question tool has an option limit (four in AskUserQuestion), keep the recommended one, `atomic`, and `custom` if there is one, and name the rest in the question. Without such a limit, also without a question tool, show each fitting pattern, in this order. When `atomic` is an option, first read "The atomic lane": its push text belongs to this question. Where the question tool has no `preview`, write each graph in the text before the question. A standing approval never skips the lane type question. When the choice changes the pattern, validate it (`check-pattern.sh`).
 3. **Ask once for everything new** in one question: per lane its name, pattern, repository, branch and base (ref and commit), worktree path and gate command. Offer a **standing approval** for further worktrees in this session; with it, later lanes skip this question unless something is unusual (a new repository, a gate command the user has not seen). There is no lane or agent limit by default: every idea starts as its own lane. For judgement on lanes that touch the same files, merge order, version bumps across parallel pull requests, or a cap the user asks for, use the `herdr-graph-engineering:concurrency` skill.
 4. **Create the lane**: make its checkout with the `herdr:worktree` skill (`herdr worktree create`, label = lane name). That is what links the workspace to the repository in Herdr, and what lets cleanup remove it with `herdr worktree remove`. Never make a lane's checkout with `git clone` or `git worktree add` plus `herdr workspace create`: such a workspace has no link to the repository. A standalone clone is only for when the user asks for one; its lanes still show, through the registry `lane.sh new` writes, but `cleanup.sh run` cannot remove it with `herdr worktree remove`. Then run
    `lane.sh new --repo <primary checkout> --lane <lane> --pattern <p> --idea "<the user's words>" --gate "<approved command>" --branch <branch> --workspace <workspace id> --owner <your name>`.
+   An `atomic` lane adds `--input quick="<approved command>" --input base=<ref> --input remote=<push remote>`.
    A review passes `--input pr=<url>`. A review stack or an approved custom graph passes `--pattern-file <file>` instead of `--pattern`. With a suggested name, it passes both: `--pattern <name> --pattern-file <file>`.
 
 ## 3. Run what is ready
@@ -109,7 +110,15 @@ For each lane, `ready.sh --lane L --repo R` prints `READY <node> <agent|gate|hum
   - `GATE PASS|FAIL <node> EXIT=<n> (<elapsed>, <n> ok, <n> FAIL, log: <path>)`;
   - `GATE FAILED TESTS <node>: ...`: the lines starting `FAIL` or `not ok`; give them to the implementer on a retry. A repository whose base already fails (known failures on main): compare these names with the same gate's failures on the base before calling the change red, and say which failures are new;
   - `GATE CHECKOUT CHANGED <node>: ... | restore: git -C <dir> checkout -- <paths>`: the gate itself changed the checkout (a file mode, a generated file). Restore it with the printed command before the lane's checks or cleanup, and say so in the report; `cleanup.sh` names these changes when a dirty checkout blocks it.
-- **pr node** (`pr: draft`, used by `fast` to open the pull request before the gate): push the lane branch; if it has no open pull request, open a **draft** one whose body is the lane report so far (idea, what changed, "checks still running"); otherwise the node simply pushes to the pull request that is already open. Record `lane.sh node --lane L --node N --status done --result pass --ref <pull request url>`. A retry to the implementer runs it again, so each fix reaches the same pull request. A pr node runs in no tab of its own, so it has no tab to close.
+- **pr node** (`pr: draft`, used by `fast` to open the pull request before the gate, and twice by `atomic`):
+  1. **Empty commit, only at a start node.** Only for a `pr` node with **no agent node before it** in its `needs` chain: when the branch has no commit beyond the base, make one with `git commit --allow-empty`, its message by the repository's rules. Never make a second one.
+  2. For each other `pr` node, a branch with no commit beyond the base is a **failure**: make no empty commit, so an implementer that made nothing stays visible.
+  3. Push the lane branch (an `atomic` lane: to its push remote, `.inputs.remote`, as `git push <remote> HEAD:refs/heads/<lane branch>`).
+  4. If it has no open pull request, open a **draft** one whose body is the lane report so far (idea, what changed, "checks still running"); otherwise the node pushes to the pull request that is already open, and you update its body. For `atomic`, the merge line (section "The atomic lane") is at the top of the body.
+  5. Before you record `pass`, `git ls-remote "$(git remote get-url --push <remote>)" refs/heads/<lane branch>` must give the local head. The push URL matters: the remote name alone reads the fetch URL.
+  6. **A failure is a question.** A failed commit, push or `gh pr create`, also one a hook rejects: `lane.sh ask --lane L --node N --kind human --text "<what failed, exactly>"`. Never use `--no-verify`. Never open a pull request that is not a draft. After the user's answer the node is `waiting` again.
+
+  Record `lane.sh node --lane L --node N --status done --result pass --ref <pull request url>`. A retry to the implementer runs it again, so each fix reaches the same pull request. A pr node runs in no tab of its own and has no running agent: it goes from `waiting` to `done`, and is `blocked` only for a question. It has no tab to close.
 - **human node**: `lane.sh ask --lane L --node N --kind human --text "<question>"` (it prints `QUESTION <id>`), notify (`herdr notification show "<lane> needs you" --body "<question>" --sound request`), and put it to the user at once (section "When an event arrives") with what they need to decide (for a review: the counts by severity, the findings' titles, the draft paths). Then `lane.sh answer --lane L --id <id> --text "<answer>"` and record the node: yes is `--status done --result pass`, no is `--status done --result fail` (the nodes that need a yes are then skipped).
 
 ## 4. Listen and check
@@ -162,7 +171,7 @@ The panel and `status.sh` show all of these under NEEDS YOU, so the user may see
   Record it: `lane.sh node --lane L --node N --status done --result pass --ref <commit or path>`, or `--status failed --result fail`. No RESULT line: read more of the screen; if it is still missing, ask the agent with `herdr:prompt`.
 - **A node failed** (an agent or a gate), or a `reviewer` asked for `changes`: `lane.sh retry --lane L --node N`.
   - `RETRY <lane> <target> n/max`: prompt the target's agent again (it keeps its context) with what failed (the gate's last output lines, the exact error, or the reviewer's findings file), as a short follow-up per "Follow-ups and retries" in `../../references/brief-format.md`, and mark it running.
-  - `RETRY LIMIT` (exit 7) or no retry edge: the lane needs the user; the question is already in the lane file. Notify and ask.
+  - `RETRY LIMIT` or `NO RETRY` (both exit 7): the lane needs the user. With `RETRY LIMIT`, the question is in the lane file. With `NO RETRY`, there is none: run `lane.sh ask --lane L --node N --text "<what failed, and the choices>"`. Notify and ask. Running the node again is one of the choices when its failure can pass on a second try (a gate: "run the gate again"); after the answer, record it `--status waiting`.
 
 ### Closing finished tabs
 
@@ -190,6 +199,101 @@ After recording a lane done, also run the cleanup check of section 6.
 Notify once: `herdr notification show "<lane> done" --body "<one line>"`.
 
 You may commit, push the lane branch and open a draft pull request without asking. **Ask before** marking a pull request ready, posting to a pull request or issue, or anything outside the lane's checkout. **Never** merge unless auto-merge is on for that lane, and then only with `bash "../../scripts/merge.sh" run --lane L --repo R` (the `auto-merge` skill; it also marks the draft ready). **Never** approve, force-push or delete a branch.
+
+## The atomic lane (`atomic`)
+
+The graph: `open` (an empty commit and a draft pull request, before any code) → `impl` (role `atomic-implementer`: it commits, checks and pushes each commit) → `publish` (a `pr` node: the remote head is the local head; update the body) → `commits` (the quick command at each commit alone) → `tests` (the approved gate on the head) → `review`. `changes` from the review and a failing `tests` go back to `impl`; the two share one budget of 6, and at the limit the user is asked. The pull request stays a draft.
+
+### The offer
+
+Show this text in the lane type question for **each** `atomic` lane, exactly, in the preview of the `atomic` option (without a preview, write it before the question), with the push remote, its URL (`git remote get-url --push <remote>`, with any user name or token removed), the lane branch, the base and the quick command:
+
+> This lane makes an empty commit, pushes it and opens a draft pull request before any work. The body contains your idea words. Then the agent pushes after each commit, **before** the gate and the review. CI and all readers of the repository can see that code. Merge method: rebase.
+
+- With `quick=none`, add: "Per-commit checks are only the agent's claim."
+- When the repository does not permit rebase (`gh api repos/<owner>/<repo> --jq .allow_rebase_merge`), the offer says so, with the two choices left (`merge`, `squash`).
+- The push rules are role text, not a technical guard: when you cannot confirm that the default branch is protected, say so in the offer.
+- This question always comes, also with a standing approval. An `atomic` lane starts only from the user's answer to the lane type question. A standing approval or AFK never selects it for them. The lane approval, when it comes, shows the same text again, with the gate and the pull request body.
+- The push remote: `../../references/router.md`, "The push remote". Ask when it is not clear, or differs from the remote of the base.
+
+### The implementer's brief
+
+Write these commands into its `## Brief`, with real values (`<scripts>` is this plugin's scripts folder as an absolute path, `<repo>` the primary checkout), and give it the exact push remote and lane branch. They only read the lane file; it runs them in the lane checkout:
+
+```bash
+bash <scripts>/commit-check.sh --lane <lane> --repo <repo> --commit HEAD   # after each commit, before its push
+bash <scripts>/findings-check.sh --commit HEAD --open "<open ids>"             # a fix round: a fix commit
+bash <scripts>/findings-check.sh --commit HEAD --open "<open ids>" --gate-fix  # a fix round: a gate fix
+```
+
+Open ids are this round's ids that have no commit yet, without waived and duplicate ids. Before the first review there is no trailer check.
+
+### The `commits` gate
+
+`commit-check.sh` runs the lane's quick command (`.inputs.quick`) at every commit of `<base>..HEAD` in a temporary worktree. With `quick=none` it prints `PER-COMMIT CHECK OFF` and passes: the pull request body and the report say that the check was off, and the reviewer runs a quick command for each commit in its own temporary worktree (`git worktree add --detach`), or says that it did not. It never checks out a commit in the lane checkout. It checks no merge commit, and each commit on its old base only.
+
+`commits` has **no retry edge**: a new commit cannot repair a pushed commit. When it fails, `lane.sh retry --node commits` prints `NO RETRY`: ask, with these four choices. The lane never rewrites history; only the user can, outside the lane.
+
+- **Run the gate again** (a network or tool failure): after `lane.sh answer`, record the node `--status waiting`.
+- **The quick command is wrong**: the user approves a new one; `lane.sh set --lane L --key quick --value "<command>"` (only after that approval), send the new command to the implementer, and run the gate again.
+- **Accept the broken commit**: `lane.sh note --lane L --text "accept-broken <sha>: <the user's words>"`, then run the gate again. This changes the merge.
+- **Stop the lane**.
+
+### Review rounds
+
+The reviewer runs after `impl` and both gates passed: `kind.sh --role reviewer --not <the implementer's kind>`, the user picks the kind as usual. The same kind only when no other is available; the report then says `same-model`. Rounds go on until `pass`, within the retry budget.
+
+| Finding class | Meaning | Verdict | Where it goes |
+| --- | --- | --- | --- |
+| Fix | a new commit can repair it, minor ones too | `changes` | one commit for each |
+| History | about a pushed commit itself: not one complete change, a bad message, it fails alone | never `changes` alone | "History notes" in the pull request body and the lane report |
+| Waived | a fix finding the user rejects | never `changes` | `lane.sh note --lane L --text "waive <id>: <the user's words>"` |
+
+- With only history notes, the verdict is `pass`. Repairing one means a person rewrites history: ask only whether they want that. The lane does not do it; a squash merge is the other choice.
+- When the implementer disagrees with a finding, it asks. The user answers **fix** or **waive**; record their words.
+- Duplicates: `lane.sh note --lane L --text "duplicate R1-F3=R1-F1"`. The commit uses `R1-F1`; `R1-F3` gets none.
+- When the user waives every finding of a round, `impl` ends with no new commit and the "new commits" check does not apply. The other nodes run again, and the reviewer gets the waived list.
+- A fix that is not complete gets a **new** id in the next round (`R2-F1`) that names the old one, so no id needs two commits.
+- First brief: say `round 1`; record the node `running` with `--agent` and `--output <lane>-review-r1.md`.
+- Each later round: the same agent while it is live. **First** record `lane.sh node --lane L --node review --status running --agent <name> --output <lane>-review-r<n>.md` (that makes the new run id), then send the run id, the round number, the new output path, the old findings, the waived ids, the duplicate map, the accepted commits and the last reviewed head. A gone agent: start one with the same data. Each later review brief lists the waived ids.
+- Record a `changes` verdict as `--status done --result changes` (it stores `.nodes.review.head`), then `lane.sh retry --lane L --node review` (the head is kept).
+
+### Before you record `impl` after a review
+
+In a fix round, and again after each gate retry until the next review, run this in the lane checkout before you record `impl` as done:
+
+```bash
+bash "../../scripts/findings-check.sh" --lane L --repo R --require "<ids>" [--gate-fix <sha>]...
+```
+
+`<ids>` are the fix ids of the last review. You confirm each gate fix yourself: give `--gate-fix <sha>` only after you matched the commit to a failed gate log; the implementer's own flag counts for nothing here. `merge.sh` does not run this check. When a pushed commit has a bad trailer, no new commit can pass it: ask. On the user's yes, `lane.sh note --lane L --text "accept-trailer <sha>: <the user's words>"` (the check then skips that commit and counts its ids as covered; the quick check still runs for it, and the merge does not change). A missing id needs a new commit.
+
+### The merge line
+
+At the top of the pull request body, in the ready question and in the done report:
+
+> **Merge with "Rebase and merge". "Squash and merge" loses the atomic commits.**
+
+| Condition | The line says instead |
+| --- | --- |
+| The branch has a merge commit | "This branch has merge commits. 'Create a merge commit' keeps each commit, and also puts the empty commit and the merge commits on main. 'Squash and merge' leaves one commit." |
+| The repository does not permit rebase | the same two choices, with the reason |
+| There is an `accept-broken` note | "Commit `<sha>` fails alone. 'Rebase and merge' and 'Create a merge commit' put it on main. 'Squash and merge' does not, but it loses the atomic commits." |
+
+The `accept-broken` line replaces the others and recommends nothing: the user decides. With a merge commit or no rebase too, it also says that "Rebase and merge" is not possible. An `accept-trailer` note never changes the line. With auto-merge off, the user merges on GitHub and picks the method; a yes only makes the draft ready. With auto-merge on, see the `herdr-graph-engineering:auto-merge` skill. At lane done with auto-merge on, run `merge.sh check` and ask when it stops for the method.
+
+### Main merged after the nodes passed
+
+Merge main into an `atomic` lane only as the `herdr-graph-engineering:concurrency` skill allows. The head then changed, so `merge.sh` refuses: the gates and the review passed on an older head.
+
+1. Merge `<base>` in the lane checkout. For a conflict, send the implementer a follow-up that tells it to merge `<base>`; run the gates after it.
+2. If the lane status is `done`: `lane.sh set --lane L --key status --value open` (without it, `ready.sh` says `NOTHING READY (lane is done)`).
+3. Record `publish`, `commits`, `tests` and `review` as `waiting`. These records use no retry budget.
+4. Run the nodes again. A closed agent tab needs a new agent, with the waived ids, the accepted commits and the last reviewed head.
+
+### A stopped lane
+
+It leaves an empty or partial draft pull request and a remote branch. Ask before you close its pull request. Never delete the branch.
 
 ## Reviews (`review` and stack lanes)
 
