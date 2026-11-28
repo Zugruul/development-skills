@@ -811,54 +811,69 @@ act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
     [ "$sel" -lt "$(lane_count)" ] || sel=0
 }
 
-# Waits up to $1 seconds for input; sets KEY (click, wheelup, wheeldown, up, down, left,
-# right, refresh, or the key that was pressed, which act ignores; empty on a timeout or an
-# ignored sequence) and CLICK_ROW/CLICK_COL. Returns nonzero at the end of the input (--feed).
+# Waits up to $1 seconds for input; sets KEY and returns nonzero only at the end of the
+# input (--feed) or on a timeout. KEY: click, drag, release, wheelup, wheeldown (with
+# CLICK_ROW/CLICK_COL), up, down, left, right, refresh, esc, char (the byte in CHAR; empty:
+# Enter), or empty (a sequence the panel ignores, or one that stopped half way). A byte that
+# follows ESC and starts no sequence is not lost: KEY is esc (ESC_KEPT=1) and the byte is
+# the next call's first. Every other sequence is read to its final byte, so no part of it
+# can act as a key.
+PENDING="" HAS_PENDING=0 ESC_KEPT=0 CHAR=""
 read_key() {
-    local c rest="" rc
-    KEY=""
-    IFS= read -rsn1 -t "$1" c
-    rc=$?
-    [ "$rc" -eq 0 ] || return "$rc"
+    local LC_ALL=C c rest="" rc end="" b xy
+    KEY="" ESC_KEPT=0 CHAR=""
+    if [ "$HAS_PENDING" -eq 1 ]; then
+        c="$PENDING" HAS_PENDING=0
+    else
+        IFS= read -rsn1 -t "$1" c
+        rc=$?
+        [ "$rc" -eq 0 ] || return "$rc"
+    fi
+    if [ "$c" != $'\033' ]; then
+        KEY=char CHAR="$c"
+        return 0
+    fi
+    IFS= read -rsn1 -t 1 c || { KEY=esc; return 0; }
     case "$c" in
-        $'\033')
-            IFS= read -rsn1 -t 1 c || { KEY=esc; return 0; }
-            case "$c" in
-                "[") ;;
-                O) # an arrow in the terminal's application cursor mode: ESC O A
-                    IFS= read -rsn1 -t 1 c || return 0
-                    case "$c" in A) KEY=up ;; B) KEY=down ;; C) KEY=right ;; D) KEY=left ;; esac
-                    return 0 ;;
-                *) return 0 ;;
-            esac
+        "[") ;;
+        O) # an arrow in the terminal's application cursor mode: ESC O A
             IFS= read -rsn1 -t 1 c || return 0
-            case "$c" in
-                A) KEY=up ;;
-                B) KEY=down ;;
-                C) KEY=right ;;
-                D) KEY=left ;;
-                "<") # SGR mouse: button;col;row then M (press) or m (release); 64/65 the wheel
-                    while IFS= read -rsn1 -t 1 c; do
-                        case "$c" in M | m) break ;; *) rest="$rest$c" ;; esac
-                    done
-                    if [ "$c" = M ]; then
-                        case "${rest%%;*}" in
-                            0)
-                                CLICK_COL="$(cut -d';' -f2 <<<"$rest")" CLICK_ROW="$(cut -d';' -f3 <<<"$rest")"
-                                KEY=click ;;
-                            64) KEY=wheelup ;;
-                            65) KEY=wheeldown ;;
-                        esac
-                    fi ;;
-                [0-9]) # ESC [ n ~ : ESC [ 99 ~ is panel-action.sh refresh; other keys are ignored
-                    rest="$c"
-                    while IFS= read -rsn1 -t 1 c; do
-                        case "$c" in [0-9]) rest="$rest$c" ;; *) break ;; esac
-                    done
-                    [ "$rest$c" = "99~" ] && KEY=refresh ;;
-                *) KEY=key ;;
-            esac ;;
-        *) KEY=key ;;
+            case "$c" in A) KEY=up ;; B) KEY=down ;; C) KEY=right ;; D) KEY=left ;; esac
+            return 0 ;;
+        *)
+            PENDING="$c" HAS_PENDING=1 ESC_KEPT=1 KEY=esc
+            return 0 ;;
+    esac
+    IFS= read -rsn1 -t 1 c || return 0
+    if [ "$c" = "<" ]; then # SGR mouse: button;col;row then M (press, drag) or m (release)
+        while IFS= read -rsn1 -t 1 c; do
+            case "$c" in M | m) end="$c"; break ;; *) rest="$rest$c" ;; esac
+        done
+        [ -n "$end" ] || return 0
+        b="${rest%%;*}" xy="${rest#*;}"
+        CLICK_COL="${xy%%;*}" CLICK_ROW="${xy##*;}"
+        case "$CLICK_COL$CLICK_ROW" in "" | *[!0-9]*) CLICK_COL=0 CLICK_ROW=0; return 0 ;; esac
+        case "$end$b" in
+            M0) KEY=click ;;
+            M32) KEY=drag ;; # a move with the left button held (mode 1002)
+            m0) KEY=release ;;
+            M64) KEY=wheelup ;;
+            M65) KEY=wheeldown ;;
+        esac
+        return 0
+    fi
+    # parameter and intermediate bytes, up to the final byte (@ to ~)
+    while :; do
+        case "$c" in [@-~]) break ;; esac
+        rest="$rest$c"
+        IFS= read -rsn1 -t 1 c || return 0
+    done
+    case "$rest$c" in
+        A) KEY=up ;;
+        B) KEY=down ;;
+        C) KEY=right ;;
+        D) KEY=left ;;
+        "99~") KEY=refresh ;; # panel-action.sh refresh; no key sends it
     esac
 }
 
@@ -898,7 +913,7 @@ case "${1:-}" in
     if [ "$feed" -eq 1 ]; then
         frame "$w" "$interval" "$sel" "$height" >/dev/null
         while read_key 5; do
-            [ -n "$KEY" ] || continue
+            case "$KEY" in "" | release | drag) continue ;; esac
             act "$KEY"
             frame "$w" "$interval" "$sel" "$height" >/dev/null
             clicked_done
