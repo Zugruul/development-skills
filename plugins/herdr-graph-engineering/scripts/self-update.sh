@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# self-update.sh -- update the installed plugins after a merge in the repository they come from.
+# Usage:
+#   self-update.sh run    [--repo DIR]                       update every client now
+#   self-update.sh merged --pr URL [--repo DIR] [--session S] [--shown]
+#                                      (merge.sh and cleanup.sh) only while auto-update is on for the
+#                                      repository, once per pull request. The report is printed and,
+#                                      without --shown, kept for the watcher's self-updated event
+#   self-update.sh report [--session S]                      print the kept report, once
+# The marketplace is the one named by the repository's marketplace.json, and a client's (or herdr's)
+# copy of it counts only when its source is this repository (same git folder, or the same origin
+# owner/name). A local checkout a client reads from is fast-forwarded only when it is on main and
+# clean; else it is skipped and nothing installs from it. A run that has nothing to do changes
+# nothing. A client that is not installed is passed over.
+# Exit codes: 0 ok, 1 a step failed, 2 usage, 6 the repository is no installed marketplace's source.
+# shellcheck disable=SC2016
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=src/common.sh
+. "$HERE/src/common.sh"
+# shellcheck source=src/afk.sh
+. "$HERE/src/afk.sh"
+
+USAGE="self-update.sh run|merged --pr URL|report [--repo DIR] [--session S] [--shown]"
+cmd="${1:-}"
+case "$cmd" in run | merged | report) shift ;; *) usage "$USAGE" ;; esac
+repo="$(pwd)" session="" pr="" shown=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+        --session) need_value "$1" $#; session="$2"; shift 2 ;;
+        --pr) need_value "$1" $#; pr="$2"; shift 2 ;;
+        --shown) shown=1; shift ;;
+        *) usage "$USAGE" ;;
+    esac
+done
+require_tools jq yq git
+session="${session:-$(default_session)}"
+state_dir="$(session_dir)"
+state="$state_dir/$session.selfupdate.json"
+
+state_json() { jq -c 'objects' "$state" 2>/dev/null || echo '{}'; }
+state_change() { # jq program, jq args...
+    local prog="$1" out
+    shift
+    out="$(state_json)"
+    mkdir -p "$state_dir"
+    jq -c "$@" "$prog" <<<"${out:-{\}}" >"$state.tmp" && mv "$state.tmp" "$state"
+}
+
+if [ "$cmd" = report ]; then
+    out="$(state_json | jq -r '.report // ""')"
+    [ -z "$out" ] || { printf '%s\n' "$out"; state_change 'del(.report, .stamp, .lane_repo)'; }
+    exit 0
+fi
+
+entry="$(repo_entry "$repo")" || die "$repo is not in a git repository" 2
+REPO_COMMON="${entry%%$'\t'*}" repo="${entry#*$'\t'}"
+
+if [ "$cmd" = merged ]; then
+    [ -n "$pr" ] || usage "$USAGE"
+    case "$(autoupdate_state "$session" "$repo")" in "on "*) ;; *) exit 0 ;; esac
+    # handled once; a failed update is tried again by later sweeps, three times in all
+    ! state_json | jq -e --arg u "$pr" '(.tries[$u] // 0) >= 3' >/dev/null || exit 0
+fi
+
+# owner/name of a remote URL or path, lowercase
+slug_of() { # url
+    printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -e 's#/*$##' -e 's#\.git$##' -e 's#:#/#g' | awk -F/ 'NF >= 2 {print $(NF-1) "/" $NF}'
+}
+REPO_SLUG="$(slug_of "$(git -C "$repo" remote get-url origin 2>/dev/null)")"
+same_slug() { [ -n "$REPO_SLUG" ] && [ "$(slug_of "$1")" = "$REPO_SLUG" ]; }
+same_checkout() { # folder -> 0 when it is a checkout of this repository
+    local e
+    e="$(repo_entry "$1" 2>/dev/null)" || return 1
+    [ "${e%%$'\t'*}" = "$REPO_COMMON" ] || same_slug "$(git -C "$1" remote get-url origin 2>/dev/null)"
+}
+top_of() { git -C "$1" rev-parse --show-toplevel 2>/dev/null; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+mkt="$(jq -r '.name // ""' "$repo/.claude-plugin/marketplace.json" 2>/dev/null || true)"
+[ -n "$mkt" ] || mkt="$(jq -r '.name // ""' "$repo/.agents/plugins/marketplace.json" 2>/dev/null || true)"
+[ -n "$mkt" ] || { [ "$cmd" = merged ] && exit 0; die "NOT A MARKETPLACE SOURCE: $repo has no marketplace.json" 6; }
+
+# 1. What each client has, read BEFORE any checkout moves: a client that reads a folder shows the new
+# version at once. *_dir: the local checkout it reads from ("-": the client fetches by itself).
+claude_dir="" claude_root="" claude_had='[]' codex_dir="" codex_root="" codex_git=0 codex_had='[]' herdr_had='[]' links="" checkouts=""
+claude_list() { claude plugin list --json 2>/dev/null | jq -c --arg m "@$mkt" '[.[] | select(.id | endswith($m))]'; }
+codex_list() { codex plugin list --json 2>/dev/null | jq -c --arg m "$mkt" '[.installed[]? | select(.marketplaceName == $m) | {id: .pluginId, name, version}]'; }
+ids="$(sed -n 's/^id *= *"\(.*\)"/\1/p' "$repo"/plugins/*/herdr-plugin.toml 2>/dev/null | jq -Rsc 'split("\n") | map(select(. != ""))')"
+herdr_list() {
+    herdr plugin list --json 2>/dev/null | jq -c --argjson ids "${ids:-[]}" \
+        '[.result.plugins[]? | select(.plugin_id as $i | $ids | index($i)) | {id: .plugin_id, version, kind: .source.kind, root: (.plugin_root // ""), source}]'
+}
+
+if have claude; then
+    m="$(claude plugin marketplace list --json 2>/dev/null | jq -c --arg m "$mkt" '[.[] | select(.name == $m)][0] // empty')"
+    if [ -n "$m" ]; then
+        claude_root="$(jq -r '.installLocation // .path // ""' <<<"$m")"
+        if [ "$(jq -r .source <<<"$m")" = directory ]; then
+            d="$(top_of "$(jq -r '.path // ""' <<<"$m")")"
+            [ -z "$d" ] || ! same_checkout "$d" || claude_dir="$d"
+        else
+            u="$(jq -r '.repo // .url // ""' <<<"$m")"
+            ! same_slug "$u" || claude_dir="-"
+        fi
+        [ -z "$claude_dir" ] || claude_had="$(claude_list)"
+    fi
+fi
+if have codex; then
+    m="$(codex plugin marketplace list --json 2>/dev/null | jq -c --arg m "$mkt" '[.marketplaces[]? | select(.name == $m)][0] // empty')"
+    if [ -n "$m" ]; then
+        codex_root="$(jq -r '.root // ""' <<<"$m")"
+        if [ "$(jq -r '.marketplaceSource.sourceType // ""' <<<"$m")" = git ]; then
+            ! same_slug "$(jq -r '.marketplaceSource.source' <<<"$m")" || { codex_dir="-" codex_git=1; }
+        else
+            d="$(top_of "$codex_root")"
+            [ -z "$d" ] || ! same_checkout "$d" || codex_dir="$d"
+        fi
+        [ -z "$codex_dir" ] || codex_had="$(codex_list)"
+    fi
+fi
+if have herdr; then
+    all="$(herdr_list)"
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        if [ "$(jq -r .kind <<<"$p")" = local ]; then
+            d="$(top_of "$(jq -r .root <<<"$p")")"
+            if [ -z "$d" ] || ! same_checkout "$d"; then continue; fi
+        else
+            # from GitHub: its source must name this repository, in one string or as owner and repo
+            jq -e --arg s "$REPO_SLUG" '$s != "" and ([.source | .. | strings | ascii_downcase] as $v
+                | any($v[]; contains($s)) or all($s | split("/")[]; . as $part | $v | index($part) != null))' >/dev/null <<<"$p" || continue
+            d="-"
+        fi
+        herdr_had="$(jq -c --argjson p "$p" --arg d "$d" '. + [$p + {dir: $d}]' <<<"$herdr_had")"
+    done < <(jq -c '.[]?' <<<"${all:-[]}")
+fi
+# install-skills.sh installs: links into a checkout, which are live; new skills need it run again
+for pair in "claude|${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "codex|$HOME/.agents" \
+    "opencode|${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}"; do
+    for l in "${pair#*|}"/skills/* "${pair#*|}"/plugins/*.js; do
+        [ -L "$l" ] || continue
+        to="$(readlink "$l")"
+        case "$to" in /*) ;; *) to="$(dirname "$l")/$to" ;; esac
+        [ -d "$to" ] || to="$(dirname "$to")"
+        d="$(top_of "$to")"
+        if [ -z "$d" ] || [ ! -f "$d/install-skills.sh" ] || ! same_checkout "$d"; then continue; fi
+        links="$links${pair%%|*}|$d
+"
+        break
+    done
+done
+
+checkouts="$({
+    printf '%s\n%s\n' "$claude_dir" "$codex_dir"
+    jq -r '.[].dir' <<<"$herdr_had"
+    printf '%s' "$links" | cut -d'|' -f2-
+} | awk '$0 != "" && $0 != "-" && !seen[$0]++')"
+if [ -z "$checkouts$claude_dir$codex_dir$links" ] && [ "$herdr_had" = '[]' ]; then
+    [ "$cmd" = merged ] && exit 0
+    die "NOT A MARKETPLACE SOURCE: no client has the marketplace $mkt from $repo" 6
+fi
+lock_in "$state_dir/selfupdate"
+
+report="" failed=0 changed=0 skipped=""
+say() { report="$report${report:+
+}$1"; }
+fail() { say "FAILED $1: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-300)"; failed=1; }
+updated() { say "UPDATED $1 $2 $3 -> $4"; changed=1; }
+skip() { skipped="$skipped|$1|"; say "SKIP checkout $1: $2"; }
+usable() { case "$skipped" in *"|$1|"*) return 1 ;; esac; }
+versions() { # checkout -> "plugin version" lines
+    local f
+    for f in "$1"/plugins/*/.claude-plugin/plugin.json; do
+        [ -f "$f" ] && jq -r '"\(.name) \(.version)"' "$f"
+    done
+}
+
+# 2. fast-forward each clean checkout on main; never anything else
+while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    br="$(git -C "$d" symbolic-ref --short -q HEAD || echo 'no branch')"
+    [ "$br" = main ] || { skip "$d" "it is on $br, not main"; continue; }
+    [ -z "$(git -C "$d" status --porcelain 2>/dev/null)" ] || { skip "$d" "it has uncommitted or untracked files"; continue; }
+    out="$(git -C "$d" fetch -q origin main 2>&1)" || { fail "fetch in $d" "$out"; skipped="$skipped|$d|"; continue; }
+    old="$(git -C "$d" rev-parse HEAD)" was="$(versions "$d")"
+    out="$(git -C "$d" merge -q --ff-only FETCH_HEAD 2>&1)" || { skip "$d" "main cannot be fast-forwarded to origin/main"; continue; }
+    [ "$(git -C "$d" rev-parse HEAD)" != "$old" ] || continue
+    changed=1
+    say "CHECKOUT $d fast-forwarded to $(git -C "$d" rev-parse --short HEAD)"
+    while read -r name v; do
+        o="$(awk -v n="$name" '$1 == n {print $2}' <<<"$was")"
+        [ "$o" = "$v" ] || updated "checkout $d" "$name" "${o:-new}" "$v"
+    done < <(versions "$d")
+done <<<"$checkouts"
+
+report_changes() { # client, list before, list after
+    local id old new
+    while IFS=$'\t' read -r id old new; do
+        [ -n "$id" ] && updated "$1" "$id" "$old" "$new"
+    done < <(jq -r --argjson a "${3:-[]}" '.[] | . as $b | $a[] | select(.id == $b.id and .version != $b.version) | [.id, $b.version, .version] | @tsv' <<<"${2:-[]}")
+}
+
+# 3. Claude Code: refresh the marketplace, then update each installed plugin behind its catalog
+if [ -n "$claude_dir" ] && usable "$claude_dir"; then
+    if out="$(claude plugin marketplace update "$mkt" 2>&1)"; then
+        while IFS=$'\t' read -r id v scope; do
+            name="${id%@*}"
+            new="$(jq -r --arg n "$name" '.plugins[] | select(.name == $n) | .version // ""' "$claude_root/.claude-plugin/marketplace.json" 2>/dev/null)"
+            [ -n "$new" ] && [ "$new" != "$v" ] || continue
+            out="$(claude plugin update "$id" --scope "$scope" 2>&1)" || fail "claude plugin update $id" "$out"
+        done < <(jq -r '.[] | [.id, .version, (.scope // "user")] | @tsv' <<<"$claude_had")
+        report_changes claude "$claude_had" "$(claude_list)"
+    else
+        fail "claude plugin marketplace update $mkt" "$out"
+    fi
+fi
+# Codex: refresh a git marketplace (a local one has nothing to refresh); "plugin add" again installs
+if [ -n "$codex_dir" ] && usable "$codex_dir"; then
+    ok=1
+    [ "$codex_git" -eq 0 ] || out="$(codex plugin marketplace upgrade "$mkt" 2>&1)" || { ok=0; fail "codex plugin marketplace upgrade $mkt" "$out"; }
+    if [ "$ok" -eq 1 ]; then
+        while IFS=$'\t' read -r id name v; do
+            [ -n "$id" ] || continue
+            new="$(jq -r '.version // ""' "$codex_root/plugins/$name/.codex-plugin/plugin.json" 2>/dev/null)"
+            [ -n "$new" ] && [ "$new" != "$v" ] || continue
+            out="$(codex plugin add "$id" 2>&1)" || fail "codex plugin add $id" "$out"
+        done < <(jq -r '.[] | [.id, .name, .version] | @tsv' <<<"$codex_had")
+        report_changes codex "$codex_had" "$(codex_list)"
+    fi
+fi
+# herdr: one from GitHub is updated (it skips an unchanged commit); a linked one follows its checkout
+while IFS=$'\t' read -r id kind; do
+    [ -n "$id" ] && [ "$kind" != local ] || continue
+    out="$(herdr plugin update "$id" --yes 2>&1)" || out="$(herdr plugin update "$id" --yes 2>&1)" || fail "herdr plugin update $id" "$out"
+done < <(jq -r '.[] | [.id, .kind] | @tsv' <<<"$herdr_had")
+if [ "$herdr_had" != '[]' ]; then
+    after="$(herdr_list)"
+    report_changes herdr "$herdr_had" "$after"
+    # a changed graph plugin: two toggles restart its panel and leave it open or closed as it was
+    while IFS= read -r id; do
+        [ -n "$id" ] || continue
+        for _ in 1 2; do
+            out="$(herdr plugin action invoke toggle --plugin "$id" 2>&1)" || { fail "restart of the panel of $id" "$out"; break; }
+        done
+    done < <(jq -r --argjson a "${after:-[]}" '.[] | . as $b | select(.id | endswith(".graph")) | $a[] | select(.id == $b.id and .version != $b.version) | .id' <<<"$herdr_had")
+fi
+# install-skills.sh installs (OpenCode's way): run the installer again for new skills and plugins
+while IFS='|' read -r client d; do
+    if [ -z "$client" ] || ! usable "$d"; then continue; fi
+    if out="$(bash "$d/install-skills.sh" "$client" --global 2>&1)"; then
+        [ "$changed" -eq 0 ] || say "OK $client install-skills.sh (links into $d)"
+    else
+        fail "$client install-skills.sh" "$out"
+    fi
+done <<<"$links"
+
+if [ "$changed" -eq 1 ]; then
+    say "RESTART: start a new orchestrator chat to load new skills and hooks (Claude Code can use /reload-plugins; Codex also asks you to trust changed hooks)."
+fi
+notable=1
+if [ -z "$report" ]; then report="NOTHING TO UPDATE (marketplace $mkt)" notable=0; fi
+printf '%s\n' "$report"
+
+if [ "$cmd" = merged ]; then
+    n=3
+    [ "$failed" -eq 0 ] || n=1
+    state_change '.tries[$u] = ((.tries[$u] // 0) + $n)' --arg u "$pr" --argjson n "$n"
+    if [ "$shown" -eq 0 ] && [ "$notable" -eq 1 ]; then
+        state_change '.report = ([.report // empty, $r] | join("\n")) | .stamp = $now | .lane_repo = $repo' \
+            --arg r "$report" --arg now "$(now)" --arg repo "$repo"
+        ! have herdr || herdr notification show "Plugins self-update" --body "$report" >/dev/null 2>&1 || true
+    fi
+fi
+unlock
+exit "$failed"

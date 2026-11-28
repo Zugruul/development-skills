@@ -22,6 +22,10 @@
 #                                         auto-merge (off by default; only the auto-merge skill sets it), for
 #                                         the session, one repository or one lane; the narrowest wins. A plain
 #                                         "off" turns every one off
+#   session.sh autoupdate on|off|status [--repo DIR]
+#                                         auto-update (off by default; only the auto-update skill sets it), for
+#                                         the session or one repository (self-update.sh); a plain "off" turns
+#                                         every one off
 #   session.sh add --list standing|queued|renames|notes|files --text T [--lane L] [--repo DIR] [--ref PATH]
 #                                         queued needs --lane; --ref is its prepared brief
 #   session.sh add --list needs --text "<what the user must do>" [--prompt "<exact text>"]...
@@ -44,7 +48,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="session.sh set|add|del|show|path|find|afk|automerge [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|show|path|find|afk|automerge|autoupdate [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until=""
@@ -77,7 +81,7 @@ while [ $# -gt 0 ]; do
 done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
-case "$cmd" in afk | automerge) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;; *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;; esac
+case "$cmd" in afk | automerge | autoupdate) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;; *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;; esac
 require_tools jq yq
 [ "$(slug "$session")" = "$session" ] || die "SESSION NAME: '$session' must be a lowercase slug, for example $(slug "$session")" 2
 dir="$(session_dir)"
@@ -189,6 +193,27 @@ automerge)
                     (($a.lanes // {}) | to_entries[] | "  lane \(.key | split("|") | "\(.[1]) of \(.[0])"): \(.value)")'
             fi ;;
         *) usage "session.sh automerge on|off|status [--repo DIR [--lane L]]" ;;
+    esac ;;
+autoupdate)
+    root=""
+    if [ -n "$repo" ]; then
+        entry="$(repo_entry "$repo")" || die "$repo is not in a git repository" 2
+        root="${entry#*$'\t'}"
+    fi
+    case "$sub" in
+        on | off)
+            if [ -n "$root" ]; then
+                update '.autoupdate.repos[$r] = $v' --arg r "$root" --arg v "$sub"
+            elif [ "$sub" = off ]; then
+                update '.autoupdate = {session: "off", repos: {}}'
+            else
+                update '.autoupdate.session = "on"'
+            fi
+            printf 'AUTOUPDATE %s for %s\n' "$sub" "${root:-this session}" ;;
+        status)
+            printf 'AUTOUPDATE %s\n' "$(autoupdate_state "$session" "$root")"
+            [ -n "$root" ] || session_json "$session" | jq -r '((.autoupdate.repos // {}) | to_entries[] | "  repository \(.key): \(.value)")' ;;
+        *) usage "session.sh autoupdate on|off|status [--repo DIR]" ;;
     esac ;;
 find)
     [ -n "$pane" ] || usage "session.sh find --pane P"

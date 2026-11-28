@@ -78,6 +78,10 @@ Add `plugins/herdr-simple-orchestrate/scripts/*.sh plugins/herdr-simple-orchestr
 
 A change under `archived/` follows [`archived/AGENTS.md`](archived/AGENTS.md).
 
+## Updating yourself
+
+When you orchestrate work on this repository, update yourself as changes land: ask the user to run `/herdr-graph-engineering:auto-update on` for this repository. Only that command turns it on.
+
 ## Releases
 
 On a push to `main`, `.github/workflows/semver.yml` and `changelog.yml` run scripts of the archived `spec-workflow`: a `feat`, `fix`, `perf`, `refactor` or breaking commit that did not change spec-workflow's version bumps it (whichever plugin the commit touched), and `CHANGELOG.md` is regenerated with those versions as its headings.
