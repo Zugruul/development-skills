@@ -9,7 +9,8 @@
 #                                  each lane's section at the last look ({"lane":"working"});
 #                                  --feed first runs stdin (SGR mouse bytes, keys) through the
 #                                  same input loop as the live panel; --height draws a pane of
-#                                  H rows as the live panel does (scrolled, the footer last)
+#                                  H rows as the live panel does (scrolled, the footer last);
+#                                  --view opens that lane's detail view first (tests)
 #   panel.sh --next-interval S     the interval after S in the cycle (tests)
 #   panel.sh --buttons [--width N] [--interval S] [--rows R]
 #                                  the bottom line's button columns and row (tests)
@@ -76,6 +77,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
+# shellcheck source=src/detailview.sh
+. "$HERE/src/detailview.sh"
 
 PANEL_TITLE="herdr-graph-panel"
 CYCLE="5 10 15 30 60 300"
@@ -453,6 +456,11 @@ line_out() { # line index -> the line as drawn: the selected element's rows star
 
 frame() { # width, interval, selected, height (0: every line, unscrolled): one frame as text, the footer on its last lines
     local h="${4:-0}" r room
+    if [ "$V_OPEN" -eq 1 ]; then
+        [ "$h" -gt 0 ] || h=24
+        view_frame "$1" "$h"
+        return 0
+    fi
     layout "$1" "$2" "$3"
     if [ "$h" -eq 0 ]; then
         SCROLL=0
@@ -801,7 +809,7 @@ act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
                     lane="$(lane_at "$idx")"
                     case "$hit" in
                         fold) toggle_fold "$(jq -r '.lane' <<<"$lane")" ;;
-                        detail) open_popup detail "$lane" ;;
+                        detail) view_open "$lane" ;;
                         answer) open_popup answer "$lane" ;;
                         x | restore) press "$hit|$(jq -r '"\(.root)|\(.lane)"' <<<"$lane")" "$lane" ;;
                     esac
@@ -818,7 +826,7 @@ act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
 # follows ESC and starts no sequence is not lost: KEY is esc (ESC_KEPT=1) and the byte is
 # the next call's first. Every other sequence is read to its final byte, so no part of it
 # can act as a key.
-PENDING="" HAS_PENDING=0 ESC_KEPT=0 CHAR=""
+PENDING="" HAS_PENDING=0 ESC_KEPT=0 CHAR="" CLICK_ROW=0 CLICK_COL=0
 read_key() {
     local LC_ALL=C c rest="" rc end="" b xy
     KEY="" ESC_KEPT=0 CHAR=""
@@ -877,6 +885,47 @@ read_key() {
     esac
 }
 
+# One input, for the live loop and --feed. While the view is open it takes every input and
+# nothing marks the list as seen, so "since last look" keeps what you did not see. An Esc
+# that closed the view with a byte already waiting drops a click right after it: it was
+# aimed at the view, and the list may have a [x] there.
+DROP_CLICK=0
+look_and_act() { # KEY
+    if [ "$DROP_CLICK" -eq 1 ]; then
+        DROP_CLICK=0
+        [ "$1" != click ] || return 0
+    fi
+    if [ "$V_OPEN" -eq 1 ]; then
+        view_key "$1"
+        if [ "$1" = esc ] && [ "$ESC_KEPT" -eq 1 ] && [ "$V_OPEN" -eq 0 ]; then DROP_CLICK=1; fi
+    else
+        [ "$1" != click ] || mark_seen
+        act "$1"
+    fi
+}
+
+# Does the loop act on this input? The list takes clicks, the wheel, the arrows and the
+# refresh sequence; every other key is read and ignored. The view also takes drags, Esc
+# and characters.
+wanted() { # KEY
+    case "$1" in
+        click | refresh | wheelup | wheeldown | up | down | left | right) return 0 ;;
+        drag | release | esc | char) [ "$V_OPEN" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
+        *) return 1 ;;
+    esac
+}
+
+# The automatic refresh, checked after every input, so a stream of them cannot stop it. It
+# waits while a drag is held and moved within the last second: a read would block the drag.
+LAST_READ=0 EVENT_AT=0
+tick() { # -> true when it read the lanes again
+    [ $((SECONDS - LAST_READ)) -ge "$interval" ] || return 1
+    if [ "$V_DRAG" -eq 1 ] && [ $((SECONDS - EVENT_AT)) -le 1 ]; then return 1; fi
+    refresh_view
+    view_after_refresh
+    LAST_READ=$SECONDS
+}
+
 case "${1:-}" in
 --next-interval) next_interval "${2:?}"; exit 0 ;;
 --reset-view) reset_view; exit 0 ;;
@@ -896,7 +945,7 @@ case "${1:-}" in
     exit 0 ;;
 --frame)
     shift
-    w=48 interval="$(configured_interval)" sel=0 feed=0 rowmap=0 height=0 MSG=""
+    w=48 interval="$(configured_interval)" sel=0 feed=0 rowmap=0 height=0 view="" MSG=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --width) w="$2"; shift 2 ;;
@@ -904,20 +953,38 @@ case "${1:-}" in
             --selected) sel="$2"; shift 2 ;;
             --seen) SEEN="$2"; shift 2 ;;
             --feed) feed=1; shift ;;
+            --view) view="$2"; shift 2 ;;
             --rowmap) rowmap=1; shift ;;
             --height) height="$2"; shift 2 ;;
-            *) usage "panel.sh --frame [--width N] [--interval S] [--selected I] [--seen JSON] [--feed] [--height H] [--rowmap]" ;;
+            *) usage "panel.sh --frame [--width N] [--interval S] [--selected I] [--seen JSON] [--feed] [--height H] [--rowmap] [--view LANE]" ;;
         esac
     done
+    trap gv_cleanup EXIT
     refresh_view
+    LAST_READ=$SECONDS
+    if [ -n "$view" ]; then
+        l="$(jq -c --arg l "$view" 'first(.[] | select(.lane == $l)) // empty' <<<"$VIEW")"
+        [ -n "$l" ] || die "no lane $view"
+        view_open "$l"
+    fi
     if [ "$feed" -eq 1 ]; then
         frame "$w" "$interval" "$sel" "$height" >/dev/null
         while read_key 5; do
-            case "$KEY" in "" | release | drag) continue ;; esac
-            act "$KEY"
+            if wanted "$KEY"; then
+                look_and_act "$KEY"
+                tick
+            else
+                tick || continue
+            fi
             frame "$w" "$interval" "$sel" "$height" >/dev/null
             clicked_done
         done
+    fi
+    if [ "$rowmap" -eq 1 ] && [ "$V_OPEN" -eq 1 ]; then
+        [ "$height" -gt 0 ] || height=24
+        view_build "$w" "$height"
+        for r in "${!VMAPS[@]}"; do printf '%s V@%s\n' $((r + 1)) "${VMAPS[$r]}"; done
+        exit 0
     fi
     if [ "$rowmap" -eq 1 ]; then
         layout "$w" "$interval" "$sel"
@@ -942,7 +1009,8 @@ sel=0 MSG=""
 reset_view
 old_stty="$(stty -g 2>/dev/null)"
 restore() {
-    printf '\033[?1000l\033[?1006l\033[?25h\033[?1049l'
+    printf '\033[?1002l\033[?1000l\033[?1006l\033[?25h\033[?1049l'
+    gv_cleanup
     [ -n "$old_stty" ] && stty "$old_stty" 2>/dev/null
 }
 trap 'restore; exit 0' EXIT INT TERM HUP
@@ -962,6 +1030,14 @@ draw() {
     local w h r
     term_size
     w="$TERM_COLS" h="$TERM_ROWS"
+    if [ "$V_OPEN" -eq 1 ]; then
+        view_build "$w" "$h"
+        MSG=""
+        printf '\033[H\033[2J'
+        printf '%s' "${VROWS[0]:-}"
+        for ((r = 1; r < ${#VROWS[@]}; r++)); do printf '\n%s' "${VROWS[$r]}"; done
+        return 0
+    fi
     layout "$w" "$interval" "$sel"
     MSG=""
     scroll_view "$w" $((h - ${#BOTTOM[@]}))
@@ -988,31 +1064,32 @@ draw() {
 RESIZED=0
 trap 'RESIZED=1' WINCH
 
+LIVE=1
 refresh_view
 mark_seen
-last=$SECONDS
+LAST_READ=$SECONDS
 draw
+DIRTY=0
 while :; do
-    wait_s=$((interval - (SECONDS - last)))
+    # a burst of drag reports is drawn once, when no more input waits (bash 4 can ask;
+    # bash 3.2 draws each one)
+    if [ "$DIRTY" -eq 1 ] && ! { [ "$KEY" = drag ] && [ "${BASH_VERSINFO[0]}" -ge 4 ] && { [ "$HAS_PENDING" -eq 1 ] || read -t 0; }; }; then
+        draw
+        clicked_done
+        DIRTY=0
+    fi
+    wait_s=$((interval - (SECONDS - LAST_READ)))
     [ "$wait_s" -ge 1 ] || wait_s=1
     read_key "$wait_s"
     if [ "$RESIZED" -eq 1 ]; then
         RESIZED=0
         draw
     fi
-    case "$KEY" in
-        click | refresh | wheelup | wheeldown | up | down | left | right) ;;
-        *) # a timeout or a keystroke (ignored): only the timer
-            if [ $((SECONDS - last)) -ge "$interval" ]; then
-                refresh_view
-                last=$SECONDS
-                draw
-            fi
-            continue ;;
-    esac
-    [ "$KEY" != click ] || mark_seen
-    act "$KEY"
-    [ "$KEY" = refresh ] && last=$SECONDS
-    draw
-    clicked_done
+    if wanted "$KEY"; then
+        EVENT_AT=$SECONDS
+        look_and_act "$KEY"
+        [ "$KEY" != refresh ] || LAST_READ=$SECONDS
+        DIRTY=1
+    fi
+    ! tick || DIRTY=1
 done

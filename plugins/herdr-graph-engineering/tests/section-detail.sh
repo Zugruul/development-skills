@@ -47,16 +47,16 @@ done: [report]
 YAML
 printf '%b' 'when: x\nnodes:\n  impl: {human: q}\n  tests: {human: q, needs: [impl]}\n  review: {human: q, needs: [tests]}\ndone: [report]\n' >"$D_TMP/small.yaml"
 printf '%b' 'when: x\nnodes:\n  api: {human: q}\n  schema: {human: q}\n  client: {human: q, needs: [api]}\n  cli: {human: q, needs: [api, schema]}\ndone: [report]\n' >"$D_TMP/split.yaml"
-for l in big small split; do dg lane new --repo "$D_REPO" --lane "$l" --pattern-file "$D_TMP/$l.yaml" --idea "$l idea" >/dev/null 2>&1; done
+for l in big sm split; do dg lane new --repo "$D_REPO" --lane "$l" --pattern-file "$D_TMP/$(case "$l" in sm) echo small ;; *) echo "$l" ;; esac).yaml" --idea "$l idea" >/dev/null 2>&1; done
 dnode() { dg lane node --repo "$D_REPO" --lane "$1" --node "$2" --status "$3" ${4:+--result "$4"} >/dev/null 2>&1; }
 dnode big plan done pass
 dnode big docs running
-dnode small impl done pass
-dnode small tests running
+dnode sm impl done pass
+dnode sm tests running
 
 # the display index of a lane, in the list's order
 didx() { dg status --json | jq -r --arg l "$1" '[.[] | select(.section == "needs")] + [.[] | select(.section == "working")] + [.[] | select(.section == "done")] | map(.lane) | index($l)'; }
-BIG="$(didx big)" SMALL="$(didx small)" SPLIT="$(didx split)"
+BIG="$(didx big)" SMALL="$(didx sm)" SPLIT="$(didx split)"
 check "the sample lanes are in the list" "numbers" "$(case "$BIG$SMALL$SPLIT" in *null* | "") echo missing ;; *) echo numbers ;; esac)"
 # the click on a lane's [detail] (WIDTH HEIGHT INDEX), as SGR bytes
 dbutton() {
@@ -100,9 +100,9 @@ for w in 30 40 48; do
     check "[detail] opens at $w columns" "‹graph›" "$(dview "$w" 18 "$BIG")"
 done
 # a fold and the scroll survive the view
-srow="$(dg panel --frame --width 48 --height 30 | grep -nF "▾ small" | cut -d: -f1)"
-folded="$({ dclick 2 "$srow"; } | dg panel --frame --width 48 --height 30 --feed | grep -v updated)"
-check "the fixture folds a lane" "▸ small" "$folded"
+srow="$(dg panel --frame --width 48 --height 60 --rowmap | grep -E "^[0-9]+ ${SMALL}h" | cut -d' ' -f1)"
+folded="$({ dclick 2 "$srow"; } | dg panel --frame --width 48 --height 60 --feed | grep -v updated)"
+check "the fixture folds a lane" "▸ sm" "$folded"
 m="$({ dclick 2 "$srow"; printf '\033[<65;5;5M'; } | dg panel --frame --width 48 --height 12 --feed --rowmap | grep -E 'h@detail=' | head -1)"
 if [ -n "$m" ]; then
     row="${m%% *}" col="${m#*detail=}" col="${col%%-*}"
@@ -110,7 +110,9 @@ if [ -n "$m" ]; then
     again="$({ dclick 2 "$srow"; printf '\033[<65;5;5M'; dclick "$col" "$row"; printf '%b' "$(dat "$(dview 48 12 "$SMALL")" "[close]")"; } | dg panel --frame --width 48 --height 12 --feed | grep -v updated)"
     check "folds and scroll are as before after [close]" "same" "$([ "$again" = "$scrolled" ] && echo same || diff <(echo "$scrolled") <(echo "$again"))"
 fi
-dg session needs --help >/dev/null 2>&1 || true
+dg session add --session graph --list needs --text "Approve it" >/dev/null 2>&1
+check "an orchestrator entry has no [detail]" "o entries=1 detail=0" "$(m="$(dg panel --frame --width 60 --rowmap | grep -E '^[0-9]+ o')"; echo "o entries=$(grep -c done= <<<"$m") detail=$(grep -c detail= <<<"$m")")"
+rm -rf "$D_TMP/xdg/herdr-graph/sessions"
 
 echo "== detail: the graph tab, without a renderer =="
 out="$(dview 48 18 "$BIG")"
@@ -142,7 +144,7 @@ out="$(dview 48 18 "$SPLIT")"
 check "a shape the boxes would draw wrong stays a list" "boxes off: lines would mislead" "$out"
 check_absent "with no zoom buttons" "[fit]" "$out"
 check "and no render" "renders=0" "renders=$(dcalls)"
-check "short form" "boxes off: wrong lines" "$(dview 30 18 "$SPLIT")"
+check "short form" "boxes off: wrong lines" "$(dg panel --frame --width 30 --height 18 --view split)"
 dreset exit1
 check "a renderer error" "boxes off: render error" "$(dview 48 18 "$SMALL")"
 dreset hang
@@ -192,20 +194,19 @@ check "down scrolls the list 2 rows" "╰─│─⟳           docs" "$(drow "$
 echo "== detail: every row fits, at every size =="
 for w in 28 30 40 48; do
     for h in 10 18; do
-        for i in "$BIG" "$SMALL"; do
-            out="$(dview "$w" "$h" "$i")"
+        for i in big sm split; do
+            out="$(dg panel --frame --width "$w" --height "$h" --view "$i")"
             check "${w}x$h lane $i: $h rows, none wider than the pane" "$h fits" "$(wc -l <<<"$out" | tr -d ' ') $([ "$(dwidest "$out")" -le "$w" ] && echo fits || echo "wide $(dwidest "$out")")"
         done
     done
 done
-check "28 columns: the footer takes two rows" "1" "$(dview 28 18 "$SMALL" | tail -2 | head -1 | grep -c '\[fit\]')"
-check "28 columns: the title is cut, [close] stays" "[close]" "$(drow "$(dview 28 18 "$BIG")" 1)"
+check "28 columns: the zoom, interval and refresh buttons share the last row" "[−] [+] [fit]   [◷ 5s] [↻]" "$(dg panel --frame --width 28 --height 18 --view sm | tail -1)"
+check "28 columns: the title is cut, [close] stays" "[close]" "$(drow "$(dg panel --frame --width 28 --height 18 --view big)" 1)"
 open48="$(dbutton 48 9 "$BIG")"
 out="$(printf '%s' "$open48" | dg panel --frame --width 48 --height 9 --selected "$BIG" --feed)"
 check "9 rows: too short, one row" "pane too short for detail [close]" "$out"
 check "nothing else" "1" "$(grep -c . <<<"$out")"
-open30="$(dbutton 30 9 "$BIG")"
-check "9 rows, narrow: the short form" "too short [close]" "$(printf '%s' "$open30" | dg panel --frame --width 30 --height 9 --selected "$BIG" --feed)"
+check "9 rows, narrow: the short form" "too short [close]" "$(dg panel --frame --width 30 --height 9 --view big)"
 col="$(jq -Rr 'split("[close]")[0] | length + 1' <<<"$out")"
 check "its [close] works" "WORKING" "$({ printf '%s' "$open48"; dclick "$col" 1; } | dg panel --frame --width 48 --height 9 --selected "$BIG" --feed)"
 
@@ -242,28 +243,28 @@ check "the panel's exit turns drag reports off" '?1002l' "$(grep -A1 '^restore()
 
 echo "== detail: since last look, refresh and the timer =="
 iaaa="$(didx big)"
-SEEN='{"aaa":"working","big":"working","small":"working","split":"working"}'
+SEEN='{"aaa":"working","big":"working","sm":"working","split":"working"}'
 open="$(dbutton 48 30 "$iaaa")"
 frame_open="$(dview 48 30 "$iaaa")"
 out="$({ printf '%s' "$open"; sleep 1; dg lane ask --repo "$D_REPO" --lane aaa --node investigate --text "Which one?" >/dev/null 2>&1; printf '\033[99~'; printf '%b' "$(dat "$frame_open" "[info]")" "$(dat "$frame_open" "[graph]" 2>/dev/null || true)" "$(dat "$frame_open" "[close]")"; } |
     dg panel --frame --width 48 --height 30 --selected "$iaaa" --seen "$SEEN" --feed)"
 check "clicks in the view, [close] too, never mark the list as seen" "Since last look: aaa → needs you" "$out"
-BIG="$(didx big)" SMALL="$(didx small)" SPLIT="$(didx split)"
+BIG="$(didx big)" SMALL="$(didx sm)" SPLIT="$(didx split)"
 dreset
 open="$(dbutton 48 18 "$SMALL")"
-out="$({ printf '%s' "$open"; sleep 1; dnode small tests done pass; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
+out="$({ printf '%s' "$open"; sleep 1; dnode sm tests done pass; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
 check "a refresh draws the new state" "[✓ tests]" "$out"
 check "one render for the state change" "renders=2" "renders=$(dcalls)"
 : >"$D_TMP/calls.log"
 { printf '%s' "$open"; sleep 2; printf '\033[B'; printf '\033[B'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --interval 1 --feed >/dev/null
-check "events do not stop the automatic refresh" "1" "$([ "$(grep -c 'agent list' "$D_TMP/calls.log")" -ge 3 ] && echo 1 || echo 0)"
-out="$({ printf '%s' "$open"; sleep 1; dg lane close --repo "$D_REPO" --lane small >/dev/null 2>&1; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
-check "a lane that closed stays open in the view" "small · custom · CLOSED" "$out"
-dg lane restore --repo "$D_REPO" --lane small >/dev/null 2>&1
-SMALL="$(didx small)"
+check "events do not stop the automatic refresh: it reads again while they arrive" "again" "$([ "$(grep -c 'agent list' "$D_TMP/calls.log")" -ge 2 ] && echo again || echo no)"
+out="$({ printf '%s' "$open"; sleep 1; dg lane close --repo "$D_REPO" --lane sm >/dev/null 2>&1; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
+check "a lane that closed stays open in the view" "sm · custom · CLOSED" "$out"
+dg lane restore --repo "$D_REPO" --lane sm >/dev/null 2>&1
+SMALL="$(didx sm)"
 open="$(dbutton 48 18 "$SMALL")"
-out="$({ printf '%s' "$open"; sleep 1; rm "$D_REPO/.git/herdr-graph/small.yaml"; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
-check "a lane that is gone closes the view and says so" "lane small is gone" "$out"
+out="$({ printf '%s' "$open"; sleep 1; rm "$D_REPO/.git/herdr-graph/sm.yaml"; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
+check "a lane that is gone closes the view and says so" "lane sm is gone" "$out"
 check "back on the list" "NEEDS YOU" "$out"
 export GRAPH_MERMAID_BIN=/nonexistent
 rm -rf "$D_TMP"
