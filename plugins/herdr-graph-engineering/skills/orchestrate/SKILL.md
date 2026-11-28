@@ -40,6 +40,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | `adopt.sh --agent A --idea T --access read\|write` | watch an agent that was started outside the graph, as a one-node lane |
 | `decide.sh add / digest / seen` | what you decided without the user (AFK, auto-merge) |
 | `merge.sh check / run --lane L --repo R` | the only way you ever merge, and only while auto-merge is on for the lane |
+| `self-update.sh run / report` | update the installed plugins; with auto-update on, merges run it by themselves (the `auto-update` skill) |
 | `ready.sh --lane L --repo R` | which nodes can start now |
 | `kind.sh --role R [--not KIND] [--without KIND] --list / --kind K / --remember K` | the installed kinds for a role (recommended first), the arguments for the chosen one, the session's standing choice |
 | `gate.sh --lane L --node N --pane P --repo R --detach` | start a gate command in a visible tab; the tab records its own result, with no pager and no terminal on stdin |
@@ -144,6 +145,7 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | `cleanup-confirmed` | The user said yes and it has not run: `cleanup.sh run` |
 | `retry-limit` | Ask the user what now |
 | `merge-ready` | Auto-merge is on and the checks hold: `merge.sh run` (the `auto-merge` skill) |
+| `self-updated` | `self-update.sh report`: show the user its lines, and say when a restart of this chat is needed |
 | `(reminder N)` | Still unhandled: handle it now, or `ack` what stays as it is. After two reminders the panel marks the lane "needs manual intervention" |
 
 The panel and `status.sh` show all of these under NEEDS YOU, so the user may see them first.
@@ -324,7 +326,7 @@ This chat will be compacted. Anything you would need afterwards that Herdr, git 
 | A standing kind for a role, or a standing answer to a startup dialog (folder trust, monorepo imports, opencode folder access "Allow always") | A standing kind choice stays with `kind.sh --remember` in `<scratch>/graph-kinds`, and dialog answers in `<scratch>/graph-dialogs`, as sections 3 and 4 say; `resume.sh` prints both from the session's `scratch` |
 | A lane queued at the agent limit, with its prepared brief | `session.sh add --list queued --lane <lane> --repo <repo> --ref <brief file> --text "<idea>"`; when it starts: `session.sh del --list queued --lane <lane>` |
 | A lane renamed | `session.sh add --list renames --lane <new> --text "<old> renamed to <new>"` |
-| AFK and auto-merge | only their skills (`session.sh afk`, `session.sh automerge`); what you decided: `decide.sh` |
+| AFK, auto-merge and auto-update | only their skills (`session.sh afk`, `automerge`, `autoupdate`); what you decided: `decide.sh` |
 | A user decision about the whole session; a scratch file or pull request not tied to a lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
 | A done criterion beyond the pattern's ("done = merged to main and this window runs the new plugin version": reinstall, restart the panel, confirm) | `lane.sh done-extra --lane L --text "<criterion>"`; once checked: `lane.sh done-extra --lane L --met <n>`. A lane is done only when these are met too |
 | A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"` |
