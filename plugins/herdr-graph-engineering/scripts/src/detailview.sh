@@ -219,7 +219,6 @@ view_content() {
 # (separated by the unit separator)
 # shellcheck disable=SC2016
 DV_DRAW_JQ='
-    def plain_text: tostring | gsub("[\u0000-\u001f\u007f-\u009f]"; " ");
     def part($t; $s): {t: $t, s: $s, id: ""};
     def btn($id; $t; $s): {t: $t, s: $s, id: $id};
     def width: map(.t | length) | add // 0;
@@ -275,7 +274,7 @@ DV_DRAW_JQ='
         | [part(" "; "")] + map(. as $s | {t: $s[0], s: $s[1], id: (if $s[2] != "" then "ref.\(. as $_ | $refs | index($s[2]))" else "" end)});
     # title: lane, type and section, cut so [close] always shows
       ($section | if . == "needs" then "NEEDS YOU" else ascii_upcase end) as $sec
-    | ("\($lane | plain_text) · \($type | plain_text) · \($sec)" | cut($w - 10)) as $title
+    | ("\($lane | oneline) · \($type | oneline) · \($sec)" | cut($w - 10)) as $title
     | def tabpart($name):
         if $tab == $name then (if $c.bold == "" then btn("tab.\($name)"; "‹\($name)›"; "") else btn("tab.\($name)"; "[\($name)]"; "active") end)
         else btn("tab.\($name)"; "[\($name)]"; "grey") end;
@@ -286,7 +285,7 @@ DV_DRAW_JQ='
          | [(if $more != "" then "\($long) · pan \($more)" else empty end), $long, $short]
        elif $total == 0 then [$long, $short]
        else ["rows \($y + 1)-\([$y + $bh, $total] | min) of \($total)"] end) as $st
-    | (if $msg != "" then ($msg | plain_text | cut($vw))
+    | (if $msg != "" then ($msg | oneline | cut($vw))
        else ([$st[] | select(. != "" and length <= $vw)] | .[0]) // ($st[-1] | cut($vw)) end) as $status
     | ($right | map(.[1] | length) | add + ($right | length) - 1) as $rn
     | def buttons: . as $b | [range(0; $b | length) as $i | (if $i > 0 then part(" "; "") else empty end), btn($b[$i][0]; $b[$i][1]; "grey")];
@@ -343,9 +342,8 @@ view_build() { # width, height
     [ "$V_TAB" = graph ] || scroll="$V_SCROLL"
     while IFS=$'\037' read -r tag a b c d; do
         case "$tag" in
-            M)
-                V_X="$a" V_GW="$c" V_GH="$d"
-                if [ "$V_TAB" = graph ]; then V_Y="$b"; else V_SCROLL="$b"; fi ;;
+            M) # the other tabs scroll only: the graph keeps its position for the way back
+                if [ "$V_TAB" = graph ]; then V_X="$a" V_Y="$b" V_GW="$c" V_GH="$d"; else V_SCROLL="$b"; fi ;;
             R) V_REFS+=("$a") ;;
             V) VMAPS+=("$a") VROWS+=("$b") ;;
         esac
@@ -354,7 +352,7 @@ view_build() { # width, height
         --argjson px "$V_PX" --argjson py "$V_PY" --arg tab "$V_TAB" \
         --arg lane "$V_LANE" --arg type "$V_TYPE" --arg section "$V_SECTION" \
         --arg long "$long" --arg short "$short" --arg msg "${MSG:-}" --argjson left "$DV_LEFT" \
-        --arg iv "[◷ $label]" '["interval", $iv] as $i | [$i, ["refresh", "[↻]"]] as $right | '"$DV_DRAW_JQ" <<<"$V_CONTENT")
+        --arg iv "[◷ $label]" "$DOC_CLEAN_JQ"' ["interval", $iv] as $i | [$i, ["refresh", "[↻]"]] as $right | '"$DV_DRAW_JQ" <<<"$V_CONTENT")
     V_PLACE=keep V_FOCUS=""
 }
 
