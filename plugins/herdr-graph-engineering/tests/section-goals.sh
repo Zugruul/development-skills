@@ -451,6 +451,20 @@ pn two c "done"; pn two d "done"
 after="$( { click 8 "$row"; printf '\033[99~'; } | pframe 60 --feed)"
 check_absent "the goal line is gone" "◎ c" "$after"
 
+echo "== goals: the skill and the docs record them =="
+sk="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "a node start records its goal and its own output file" '--status running --agent <agent name> --tab <its tab id> --goal "<goal>" --output <output_path>' "$sk"
+check "with one output file for each goal" '<lane>-<node>-<UTC time, YYYYMMDDTHHMMSS>.md' "$sk"
+check "the goal says what is true when the work ends" "one sentence that says what is true when the work ends" "$sk"
+check "a retry opens a new goal" '--goal "<what to fix, naming what failed>" --output <new output_path>' "$sk"
+check "a forwarded finding says why and where it came from" '--why finding --from <summary path or URL>' "$sk"
+check "scope the user adds says so" '--why user' "$sk"
+check "a failed agent keeps its report as the ref" '--status failed --result fail --ref <report>' "$sk"
+check "a nudge changes no goal" "A nudge" "$sk"
+check "the brief uses the same sentence" "the sentence passed as" "$(cat "$PLUGIN/references/brief-format.md")"
+check "the report format names the goal line" "goal:" "$(cat "$PLUGIN/references/report.md")"
+check "the README explains phase goals" "## Phase goals" "$(cat "$PLUGIN/README.md")"
+
 rm -rf "$O_TMP"
 unset XDG_CONFIG_HOME
 unset -f og onew olf hbq gatelane gaterun unrecorded ol onode gq ghash bad mnew hnew st_adopt sj sg line pp pn pframe gl flat click rowof
