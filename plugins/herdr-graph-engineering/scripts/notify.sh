@@ -22,7 +22,12 @@
 #   notify.sh prompt --session S --id N --index I
 #                                      the panel's click: clear the orchestrator's input box and type
 #                                      prompt I (from 0) of its needs entry N, without Enter
-#                                      (src/events.sh type_prompt; exit 1: nothing typed, and why)
+#                                      (src/events.sh click_prompt; exit 1: nothing typed, and why;
+#                                      while the orchestrator works the click waits, and a click
+#                                      on the waiting prompt cancels it)
+#   notify.sh prompt --session S --retry  the panel's poll: type the waiting prompt once the
+#                                      orchestrator is idle (src/events.sh retry_prompt; exit 1:
+#                                      nothing changed)
 #   notify.sh ack --session S --lane L [--node N] [--reason R] [--note T]
 #                                      mark the lane's matching open events handled (--node -: the
 #                                      lane's own): no reminder and no second message until the
@@ -61,11 +66,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate [options] (see the header of notify.sh)"
 cmd="${1:-}"
 case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate) shift ;; *) usage "$USAGE" ;; esac
-session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index=""
+session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
         --full) full=1; shift ;;
+        --retry) retry=1; shift ;;
         --delay) need_value "$1" $#; delay="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
@@ -101,9 +107,14 @@ tick)
 sweep) for s in $(sessions); do reconcile "$s" 1; push "$s"; done ;;
 list) [ -n "$session" ] || usage "$USAGE"; list_events "$session" ;;
 prompt)
+    if [ "$retry" -eq 1 ]; then
+        [ -n "$session" ] || usage "notify.sh prompt --session S --retry"
+        retry_prompt "$session"
+        exit
+    fi
     case "$id/$index" in /* | */ | *[!0-9/]*) usage "notify.sh prompt --session S --id N --index I" ;; esac
     [ -n "$session" ] || usage "notify.sh prompt --session S --id N --index I"
-    type_prompt "$session" "$id" "$index" ;;
+    click_prompt "$session" "$id" "$index" ;;
 ack)
     if [ -z "$session" ] || [ -z "$lane" ]; then usage "notify.sh ack --session S --lane L [--node N] [--reason R] [--note T]"; fi
     ! looks_secret "$note" || die "SECRET: that looks like a token, key or password; it is never stored" 2
