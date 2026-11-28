@@ -15,7 +15,7 @@ if [ -n "${NO_COLOR:-}" ]; then
     S_BOLD="" S_UNBOLD="" S_FG="" S_RESET="" S_EOL=""
     S_GREY="" S_RED="" S_YELLOW="" S_GREEN="" S_BLUE="" S_PURPLE="" S_SELBG="" S_SELMARK=" ◂"
     S_H_NEEDS="" S_H_WORKING="" S_H_DONE="" S_H_CLOSED=""
-    S_H_PLANNING="" S_H_REVIEWING="" S_H_MERGING="" S_H_OTHER=""
+    S_H_PLANNING="" S_H_REVIEWING="" S_H_MERGING="" S_H_OTHER="" S_SHEETBG=""
 else
     _e=$'\033'
     S_BOLD="${_e}[1m" S_UNBOLD="${_e}[22m" S_FG="${_e}[39m" S_RESET="${_e}[0m" S_EOL="${_e}[K"
@@ -25,6 +25,7 @@ else
     S_H_NEEDS="$S_BOLD$S_RED" S_H_WORKING="$S_BOLD$S_YELLOW" S_H_DONE="$S_BOLD$S_GREEN" S_H_CLOSED="$S_BOLD$S_GREY"
     S_H_PLANNING="$S_BOLD${_e}[38;2;57;197;207m" S_H_REVIEWING="$S_BOLD$S_BLUE" S_H_MERGING="$S_BOLD$S_PURPLE"
     S_H_OTHER="$S_BOLD" # a section the panel does not know: bold, the normal text colour
+    S_SHEETBG="${_e}[48;2;28;33;40m" # the filter sheet
     unset _e
 fi
 

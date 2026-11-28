@@ -144,10 +144,11 @@ out="$(click 2 3 | pg panel --frame --width 40 --feed)"
 check "a click on a lane's chain line does not fold it" " ▾ why-slow  investigate ◂" "$out"
 out="$(click 2 1 | pg panel --frame --width 40 --feed)"
 check "a click on a section header changes nothing" "? Staging or production?" "$out"
-# click only: no keystroke acts (the old keys, arrows, enter, space, escape, q)
+# click first: no keystroke acts but Shift+F (section-filters.sh): the old keys, arrows,
+# enter, space, escape, q
 before="$(pg panel --frame --width 40 | grep -v "updated ")"
 pst '{"agents":{"a":{"name":"inv-why","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"blocked"}}}'
-out="$(printf ' \n\033[B\033[Agadxrtfn?FXRoq\033' | pg panel --frame --width 40 --feed)"
+out="$(printf ' \n\033[B\033[Agadxrtfn?XRoq\033' | pg panel --frame --width 40 --feed)"
 check "keystrokes change nothing (q does not quit, nothing folds, moves or cycles)" "1" "$([ "$before" = "$(grep -v "updated " <<<"$out")" ] && echo 1 || echo 0)"
 check_absent "no key opens a popup, jumps or filters" "plugin pane open" "$(cat "$P_TMP/calls.log")"
 check_absent "no agent is focused by a key" "agent focus" "$(cat "$P_TMP/calls.log")"

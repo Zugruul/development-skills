@@ -468,6 +468,12 @@ layout() { # width, interval, selected
         l=$((${#BOTTOM[@]} - PANE_H))
         BOTTOM=("${BOTTOM[@]:$l}") BOTTOMMAP=("${BOTTOMMAP[@]:$l}")
     fi
+    sheet_layout "$1" "${#BOTTOM[@]}"
+}
+
+list_room() { # the pane's rows -> LIST_ROOM, the rows above the sheet and the footer
+    LIST_ROOM=$(($1 - ${#SHEET_ROWS[@]} - ${#BOTTOM[@]}))
+    [ "$LIST_ROOM" -ge 0 ] || LIST_ROOM=0
 }
 
 rows_of() { # line index, width (0: one row per line) -> ROWS, the rows the line takes (no subshell:
@@ -499,10 +505,11 @@ place() { # width (0: one row per line), rows available (-1: all)
 }
 
 # The click map of every screen row: the list's rows (place), blank rows up to the list's
-# room, then the footer's entries.
+# room, then the sheet's entries and the footer's.
 screen_map() { # the list's rows (-1: as many as it has)
     local r
     while [ "${#ROWMAP[@]}" -lt "$1" ]; do ROWMAP+=("-1") ROWLINE+=("-1"); done
+    for ((r = 0; r < ${#SHEET_ROWS[@]}; r++)); do ROWMAP+=("${SHEET_MAPS[$r]}") ROWLINE+=("-1"); done
     for ((r = 0; r < ${#BOTTOM[@]}; r++)); do ROWMAP+=("${BOTTOMMAP[$r]}") ROWLINE+=("-1"); done
 }
 
@@ -590,7 +597,7 @@ frame() { # width, interval, selected, height (0: every line, unscrolled): one f
         screen_map -1
         room="${#TOP[@]}"
     else
-        room=$((h - ${#BOTTOM[@]}))
+        list_room "$h"; room="$LIST_ROOM"
         scroll_view "$1" "$room"
         place "$1" "$room"
         screen_map "$room"
@@ -603,6 +610,7 @@ frame() { # width, interval, selected, height (0: every line, unscrolled): one f
         for ((i = 0; i < SHOWN; i++)); do rows_of $((SCROLL + i)) "$1"; used=$((used + ROWS)); done
         for ((r = used; r < room; r++)); do printf '\n'; done
     fi
+    for ((r = 0; r < ${#SHEET_ROWS[@]}; r++)); do printf '%s\n' "${SHEET_ROWS[$r]}"; done
     printf '%s\n' "${BOTTOM[@]}"
 }
 
@@ -872,40 +880,112 @@ arrow() { # up | down | left | right
     esac
 }
 
+toggle_sheet() { # what a click on [filters] and Shift+F do
+    ARMED="" MSG="" DC_LANE=""
+    if [ "$SHEET" -eq 1 ]; then close_sheet; else open_sheet; fi
+}
+
 click_footer() { # the id under the click, or nothing
     DC_LANE=""
     case "$1" in
+        filters) toggle_sheet ;;
         interval) interval="$(next_interval "$interval")" ;;
         refresh) refresh_view ;;
         reset) reset_filters ;;
-        peek) toggle_peek ;;
+        peek) [ "$SHEET" -eq 0 ] || close_sheet
+              toggle_peek ;;
     esac
 }
 
-# One input, for the live loop and --feed: a click records what the list showed before it
-# acts ("since last look").
-look_and_act() { # KEY
-    [ "$1" != click ] || mark_seen
-    act "$1"
+click_sheet() { # the id under the click, or nothing
+    DC_LANE=""
+    case "$1" in
+        close) close_sheet ;;
+        chip.*) chip_click "${1#chip.}" ;;
+    esac
 }
 
-act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
-    local lane k idx rest map hit line
+wheel() { # rows: the sheet when the pointer is on it, else the list
+    local k=""
+    [ "$CLICK_ROW" -lt 1 ] || [ "$CLICK_ROW" -gt "${#ROWMAP[@]}" ] || k="${ROWMAP[$((CLICK_ROW - 1))]}"
+    case "$k" in
+        S*) SHEET_SCROLL=$((SHEET_SCROLL + $1)) ;; # sheet_layout keeps it in range
+        *) SCROLL=$((SCROLL + $1)); [ "$SCROLL" -ge 0 ] || SCROLL=0 ;; # the next view keeps it in range
+    esac
+}
+
+# One input, for the live loop and --feed: a click or Shift+F records what the list showed
+# before it acts ("since last look"); a chord does not. An Esc that closed the sheet with a
+# byte already waiting drops a click right after it: it was aimed at the sheet, and the
+# list may have a [x] there.
+DROP_CLICK=0
+look_and_act() { # KEY
+    local was="$SHEET"
+    if [ "$DROP_CLICK" -eq 1 ]; then
+        DROP_CLICK=0
+        [ "$1" != click ] || return 0
+    fi
+    if [ "$1" = click ] || { [ "$1" = char ] && [ "$CHAR" = F ]; }; then mark_seen; fi
+    act "$1"
+    if [ "$1" = esc ] && [ "$ESC_KEPT" -eq 1 ] && [ "$was" -eq 1 ] && [ "$SHEET" -eq 0 ]; then DROP_CLICK=1; fi
+}
+
+# Does the loop act on this input? Clicks, the wheel, the arrows and the refresh sequence;
+# while the sheet is open also Esc and the other keys, and closed only Shift+F (a capital F).
+wanted() { # KEY
+    case "$1" in
+        click | refresh | wheelup | wheeldown | up | down | left | right) return 0 ;;
+        char) [ "$SHEET" -eq 1 ] || [ "$CHAR" = F ] || [ "$DROP_CLICK" -eq 1 ] ;;
+        esc) [ "$SHEET" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
+        *) return 1 ;;
+    esac
+}
+
+# The automatic refresh, checked after every input, so a stream of them cannot stop it.
+LAST_READ=0
+tick() { # -> true when it read the lanes again
+    [ $((SECONDS - LAST_READ)) -ge "$interval" ] || return 1
+    refresh_view
+    LAST_READ=$SECONDS
+}
+
+act() { # key: click, wheel, the arrows, Shift+F and the sheet's keys (and refresh, from panel-action.sh)
+    local k
     case "$1" in
         refresh) refresh_view; return 0 ;;
-        wheelup) SCROLL=$((SCROLL - 3)); [ "$SCROLL" -ge 0 ] || SCROLL=0; return 0 ;;
-        wheeldown) SCROLL=$((SCROLL + 3)); return 0 ;; # the next view keeps it in range
-        up | down | left | right) arrow "$1"; return 0 ;;
+        wheelup) wheel -3; return 0 ;;
+        wheeldown) wheel 3; return 0 ;;
+        up | down | left | right)
+            if [ "$SHEET" -eq 0 ]; then arrow "$1"
+            elif [ "$1" = up ]; then SHEET_SCROLL=$((SHEET_SCROLL - 1))
+            elif [ "$1" = down ]; then SHEET_SCROLL=$((SHEET_SCROLL + 1)); fi
+            return 0 ;;
+        char)
+            # closed, only Shift+F acts
+            if [ "$CHAR" = F ]; then toggle_sheet; elif [ "$SHEET" -eq 1 ]; then sheet_key char "$CHAR"; fi
+            return 0 ;;
+        esc) [ "$SHEET" -eq 0 ] || sheet_key esc ""
+             return 0 ;;
         click) ;;
         *) return 0 ;;
     esac
-    # any click puts an armed button back; press arms it again
-    PREV="$ARMED" ARMED=""
+    # any click puts an armed button back (press arms it again) and ends a bound T
+    PREV="$ARMED" ARMED="" TFOR=""
     k=""
     [ "$CLICK_ROW" -lt 1 ] || [ "$CLICK_ROW" -gt "${#ROWMAP[@]}" ] || k="${ROWMAP[$((CLICK_ROW - 1))]}"
     case "$k" in
         "") ;;
         F*) click_footer "$(button_at "${k#*@}" "$CLICK_COL")" ;;
+        S*) click_sheet "$(button_at "${k#*@}" "$CLICK_COL")" ;;
+        *) if [ "$SHEET" -eq 1 ]; then close_sheet # a click on the list only closes the sheet
+           else click_list "$k"; fi ;;
+    esac
+    [ "$sel" -lt "$(lane_count)" ] || sel=0
+}
+
+click_list() { # the row's entry
+    local lane k="$1" idx rest map hit line
+    case "$k" in
         -1@*) DC_LANE=""
               [ "$(button_at "${k#*@}" "$CLICK_COL")" != reset ] || reset_filters ;;
         *)
@@ -944,57 +1024,69 @@ act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
                 fi ;;
         esac ;;
     esac
-    [ "$sel" -lt "$(lane_count)" ] || sel=0
 }
 
-# Waits up to $1 seconds for input; sets KEY (click, wheelup, wheeldown, up, down, left,
-# right, refresh, or the key that was pressed, which act ignores; empty on a timeout or an
-# ignored sequence) and CLICK_ROW/CLICK_COL. Returns nonzero at the end of the input (--feed).
+# Waits up to $1 seconds for input; sets KEY and returns nonzero only at the end of the
+# input (--feed) or on a timeout. KEY: click, wheelup, wheeldown (with CLICK_ROW and
+# CLICK_COL), up, down, left, right, refresh, esc, char (the byte in CHAR; empty: Enter), or
+# empty (a sequence the panel ignores, or one that stopped half way). A byte that follows
+# ESC and starts no sequence is not lost: KEY is esc (ESC_KEPT=1) and the byte is the next
+# call's first. Every other sequence is read to its final byte, so no part of it can act as
+# a key.
+PENDING="" HAS_PENDING=0 ESC_KEPT=0 CHAR="" CLICK_ROW=0 CLICK_COL=0
 read_key() {
-    local c rest="" rc
-    KEY=""
-    IFS= read -rsn1 -t "$1" c
-    rc=$?
-    [ "$rc" -eq 0 ] || return "$rc"
+    local LC_ALL=C c rest="" rc end="" b xy
+    KEY="" ESC_KEPT=0 CHAR=""
+    if [ "$HAS_PENDING" -eq 1 ]; then
+        c="$PENDING" HAS_PENDING=0
+    else
+        IFS= read -rsn1 -t "$1" c
+        rc=$?
+        [ "$rc" -eq 0 ] || return "$rc"
+    fi
+    if [ "$c" != $'\033' ]; then
+        KEY=char CHAR="$c"
+        return 0
+    fi
+    IFS= read -rsn1 -t 1 c || { KEY=esc; return 0; }
     case "$c" in
-        $'\033')
-            IFS= read -rsn1 -t 1 c || { KEY=esc; return 0; }
-            case "$c" in
-                "[") ;;
-                O) # an arrow in the terminal's application cursor mode: ESC O A
-                    IFS= read -rsn1 -t 1 c || return 0
-                    case "$c" in A) KEY=up ;; B) KEY=down ;; C) KEY=right ;; D) KEY=left ;; esac
-                    return 0 ;;
-                *) return 0 ;;
-            esac
+        "[") ;;
+        O) # an arrow in the terminal's application cursor mode: ESC O A
             IFS= read -rsn1 -t 1 c || return 0
-            case "$c" in
-                A) KEY=up ;;
-                B) KEY=down ;;
-                C) KEY=right ;;
-                D) KEY=left ;;
-                "<") # SGR mouse: button;col;row then M (press) or m (release); 64/65 the wheel
-                    while IFS= read -rsn1 -t 1 c; do
-                        case "$c" in M | m) break ;; *) rest="$rest$c" ;; esac
-                    done
-                    if [ "$c" = M ]; then
-                        case "${rest%%;*}" in
-                            0)
-                                CLICK_COL="$(cut -d';' -f2 <<<"$rest")" CLICK_ROW="$(cut -d';' -f3 <<<"$rest")"
-                                KEY=click ;;
-                            64) KEY=wheelup ;;
-                            65) KEY=wheeldown ;;
-                        esac
-                    fi ;;
-                [0-9]) # ESC [ n ~ : ESC [ 99 ~ is panel-action.sh refresh; other keys are ignored
-                    rest="$c"
-                    while IFS= read -rsn1 -t 1 c; do
-                        case "$c" in [0-9]) rest="$rest$c" ;; *) break ;; esac
-                    done
-                    [ "$rest$c" = "99~" ] && KEY=refresh ;;
-                *) KEY=key ;;
-            esac ;;
-        *) KEY=key ;;
+            case "$c" in A) KEY=up ;; B) KEY=down ;; C) KEY=right ;; D) KEY=left ;; esac
+            return 0 ;;
+        *)
+            PENDING="$c" HAS_PENDING=1 ESC_KEPT=1 KEY=esc
+            return 0 ;;
+    esac
+    IFS= read -rsn1 -t 1 c || return 0
+    if [ "$c" = "<" ]; then # SGR mouse: button;col;row then M (press) or m (release); 64/65 the wheel
+        while IFS= read -rsn1 -t 1 c; do
+            case "$c" in M | m) end="$c"; break ;; *) rest="$rest$c" ;; esac
+        done
+        [ -n "$end" ] || return 0
+        b="${rest%%;*}" xy="${rest#*;}"
+        CLICK_COL="${xy%%;*}" CLICK_ROW="${xy##*;}"
+        case "$CLICK_COL$CLICK_ROW" in "" | *[!0-9]*) CLICK_COL=0 CLICK_ROW=0; return 0 ;; esac
+        case "$end$b" in
+            M0) KEY=click ;;
+            M64) KEY=wheelup ;;
+            M65) KEY=wheeldown ;;
+        esac
+        return 0
+    fi
+    # parameter and intermediate bytes, up to the final byte (@ to ~)
+    while :; do
+        case "$c" in [@-~]) break ;; esac
+        rest="$rest$c"
+        IFS= read -rsn1 -t 1 c || return 0
+    done
+    case "$rest$c" in
+        A) KEY=up ;;
+        B) KEY=down ;;
+        C) KEY=right ;;
+        D) KEY=left ;;
+        "99~") KEY=refresh ;; # panel-action.sh refresh; no key sends it
     esac
 }
 
@@ -1033,12 +1125,17 @@ case "${1:-}" in
     done
     filters_load
     refresh_view
+    LAST_READ=$SECONDS
     [ "$SEEN" != "{}" ] || mark_seen
     if [ "$feed" -eq 1 ]; then
         frame "$w" "$interval" "$sel" "$height" >/dev/null
         while read_key 5; do
-            [ -n "$KEY" ] || continue
-            look_and_act "$KEY"
+            if wanted "$KEY"; then
+                look_and_act "$KEY"
+                tick
+            else
+                tick || continue
+            fi
             frame "$w" "$interval" "$sel" "$height" >/dev/null
             clicked_done
         done
@@ -1047,7 +1144,7 @@ case "${1:-}" in
         PANE_H="$height"
         layout "$w" "$interval" "$sel"
         room=-1
-        if [ "$height" -gt 0 ]; then room=$((height - ${#BOTTOM[@]})); scroll_view "$w" "$room"; fi
+        if [ "$height" -gt 0 ]; then list_room "$height"; room="$LIST_ROOM"; scroll_view "$w" "$room"; fi
         place "$w" "$room"
         screen_map "$room"
         for r in "${!ROWMAP[@]}"; do printf '%s %s\n' $((r + 1)) "${ROWMAP[$r]}"; done
@@ -1092,9 +1189,10 @@ draw() {
     PANE_H="$h"
     layout "$w" "$interval" "$sel"
     MSG=""
-    scroll_view "$w" $((h - ${#BOTTOM[@]}))
-    place "$w" $((h - ${#BOTTOM[@]}))
-    screen_map $((h - ${#BOTTOM[@]}))
+    list_room "$h"
+    scroll_view "$w" "$LIST_ROOM"
+    place "$w" "$LIST_ROOM"
+    screen_map "$LIST_ROOM"
     printf '\033[H\033[2J'
     r=0
     while [ "$r" -lt "$SHOWN" ]; do
@@ -1102,8 +1200,10 @@ draw() {
         printf "\n"
         r=$((r + 1))
     done
-    # The bottom block on the pane's last rows; no newline after the last, so nothing scrolls.
-    printf '\033[%s;1H' $((h - ${#BOTTOM[@]} + 1))
+    # The sheet and the bottom block on the pane's last rows; no newline after the last, so
+    # nothing scrolls.
+    printf '\033[%s;1H' $((h - ${#SHEET_ROWS[@]} - ${#BOTTOM[@]} + 1))
+    for ((r = 0; r < ${#SHEET_ROWS[@]}; r++)); do printf '%s\n' "${SHEET_ROWS[$r]}"; done
     r=0
     while [ "$r" -lt "${#BOTTOM[@]}" ]; do
         [ "$r" -eq 0 ] || printf '\n'
@@ -1118,28 +1218,23 @@ trap 'RESIZED=1' WINCH
 
 refresh_view
 mark_seen
-last=$SECONDS
+LAST_READ=$SECONDS
 draw
 while :; do
-    wait_s=$((interval - (SECONDS - last)))
+    wait_s=$((interval - (SECONDS - LAST_READ)))
     [ "$wait_s" -ge 1 ] || wait_s=1
     read_key "$wait_s"
     if [ "$RESIZED" -eq 1 ]; then
         RESIZED=0
         draw
     fi
-    case "$KEY" in
-        click | refresh | wheelup | wheeldown | up | down | left | right) ;;
-        *) # a timeout or a keystroke (ignored): only the timer
-            if [ $((SECONDS - last)) -ge "$interval" ]; then
-                refresh_view
-                last=$SECONDS
-                draw
-            fi
-            continue ;;
-    esac
-    look_and_act "$KEY"
-    [ "$KEY" = refresh ] && last=$SECONDS
-    draw
-    clicked_done
+    if wanted "$KEY"; then
+        look_and_act "$KEY"
+        [ "$KEY" != refresh ] || LAST_READ=$SECONDS
+        tick
+        draw
+        clicked_done
+    elif tick; then
+        draw
+    fi
 done

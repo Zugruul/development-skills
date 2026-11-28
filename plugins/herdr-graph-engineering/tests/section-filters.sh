@@ -385,8 +385,9 @@ out="$(keys 'FS')"
 check "a pending letter shows in the hint" "S … then N P W V M D C · T all on/off" "$out"
 check "a bound T too" "T: all types on/off · other keys as usual" "$(keys 'FTT')"
 check "P pending outside filter by PR names the next view" "P … then R next: has PRs" "$(keys 'FP')"
+tnofile
 out="$(keys 'FPRPR')"
-check "filter by PR shows the PR state chips" "O ✓ open 3" "$out"
+check "filter by PR shows the PR state chips" "O ✓ open 2" "$out"
 check "and the view" "R ✓ filter by PR" "$out"
 { tl working a solo "$WEB"; } | tview
 check "no PR data shows under the PRs group" "no lane has PR data" "$(sed -n '/Filters/,/ G repo/p' <<<"$(keys 'F')")"
@@ -419,7 +420,8 @@ check_absent "with the sheet open, a prompt click types nothing" "send-" "$(cat 
 rm -rf "$T_STATE/herdr-graph/sessions"
 
 echo "== filters: the sheet fits the pane =="
-sample; tnofile
+# no long pull request line: a wrapped line is two pane rows but one line of --frame text
+sample; jq 'map(.prs = [])' "$T_TMP/view.json" >"$T_TMP/v2" && mv "$T_TMP/v2" "$T_TMP/view.json"; tnofile
 sheetfits=1
 for w in 28 40 48; do
     B="$(foot "$(ft --frame --width "$w")" | wc -l | tr -d ' ')"
@@ -460,9 +462,9 @@ for w in 28 30 40 48 56; do
     out="$(printf 'F' | ft --frame --width "$w" --feed)"
     sheet="$(sed -n '/Filters/,/┄/p' <<<"$out")"
     check "at $w columns the sheet fits" "1" "$([ "$(widest "$sheet")" -le $((w - 1)) ] && echo 1)"
-    check "each chip keeps its count" "14" "$(grep -oE '[✓·] [^✓·]*[^ ] [0-9]+( |$)' <<<"$(grep -v 'R [✓·]' <<<"$sheet" | sed '1d;$d')" | wc -l | tr -d ' ')"
+    check "each chip keeps its count" "17" "$(grep -oE '[✓·] [^✓·]*[^ ] [0-9]+( |$)' <<<"$(grep -v 'R [✓·]' <<<"$sheet" | sed '1d;$d')" | wc -l | tr -d ' ')"
 done
-check "at 28 columns only a name that does not fit is cut, its count stays" "custom: spi… 1" "$(printf 'F' | ft --frame --width 28 --feed)"
+check "at 28 columns only a name that does not fit is cut, its count stays" "custom: sp… 1" "$(printf 'F' | ft --frame --width 28 --feed)"
 check "one cut name only" "1" "$(printf 'F' | ft --frame --width 28 --feed | sed -n '/Filters/,/┄/p' | grep -c '…')"
 check "at 40 columns nothing is cut" "0" "$(printf 'F' | ft --frame --width 40 --feed | sed -n '/Filters/,/┄/p' | grep -c '…')"
 
