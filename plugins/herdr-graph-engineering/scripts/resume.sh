@@ -151,6 +151,7 @@ def next:
       elif .finished then
         if (openprs | length) > 0 then "ask the user to merge #\(openprs[0].number)" + (if openprs[0].isDraft then " (it is a draft: ask before marking it ready)" else "" end)
         elif ($unmet | length) > 0 then "finish extra done: \($unmet | join("; "))"
+        elif .disposed != true then "ask the user to dispose of the agent; on their yes: dispose.sh --lane \(.lane) --repo \(.root) --yes (auto-done on: cleanup.sh check does it)"
         elif (.cleanup // "") == "confirmed" then "cleanup.sh run --lane \(.lane) --repo \(.root) (the user said yes)"
         elif (.cleanup // "") == "declined" then "nothing: the user declined cleanup"
         elif (.cleanup // "") == "ready" then "ask the user to confirm cleanup (cleanup.sh check already asked; their yes or no is not recorded yet)"
@@ -210,7 +211,9 @@ render() {
     jq -r '(.queued // []) | if length == 0 then "  (none)" else .[] | "  #\(.id) \(.lane)" + (if .repo then " (repo \(.repo))" else "" end) + (if .ref then " brief \(.ref)" else "" end) + ": \(.text)" end' <<<"$sess"
     if [ -n "$name" ]; then
         afk_line "$name"
-        printf 'AUTOMERGE %s\n' "$(jq -r '(.automerge // {}) as $a | "session \($a.session // "" | if . == "" then "off" else . end)" + ([($a.repos // {}) | to_entries[] | ", repository \(.key) \(.value)"] + [($a.lanes // {}) | to_entries[] | ", lane \(.key) \(.value)"] | join(""))' <<<"$sess")"
+        for t in automerge autodone autoclose; do
+            printf '%s %s\n' "${t^^}" "$(jq -r --arg k "$t" '(.[$k] // {}) as $a | "session \($a.session // "" | if . == "" then "off" else . end)" + ([($a.repos // {}) | to_entries[] | ", repository \(.key) \(.value)"] + [($a.lanes // {}) | to_entries[] | ", lane \(.key) \(.value)"] | join(""))' <<<"$sess")"
+        done
         n="$(jq '[(.decisions // [])[] | select(.seen != true)] | length' <<<"$sess")"
         [ "$n" -eq 0 ] || echo "DECIDED AND NOT SHOWN: $n (decide.sh digest, then decide.sh seen)"
     fi
