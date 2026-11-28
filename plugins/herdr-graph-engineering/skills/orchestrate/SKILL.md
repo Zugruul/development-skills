@@ -47,7 +47,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | `gate.sh --wait --lane L --node N --repo R [--timeout S]` | block until that gate finishes and print its result (exit 5: still running, wait again; exit 4: its process is gone) |
 | `gate.sh --collect --lane L --node N --repo R [--pane P]` | record a finished gate after the fact, from its heartbeat or else the tab's `EXIT` line |
 | `autocompact.sh check` / `print [--write]` | is this chat set to compact at 40%; how to set it per client (writes only with `--write`, after the user says yes) |
-| `status.sh --text` | the picture of every lane, for reports; it also reads the live agents, so a lane whose agent finished, asks, is blocked or is gone shows under NEEDS YOU before you record anything |
+| `status.sh --text` | the picture of every lane, for reports; it also reads the live agents, so a lane whose agent finished, is blocked or is gone shows an attention line (and one that asks or is blocked shows under NEEDS YOU) before you record anything |
 | `drift.sh --repo R` | every place the lane files and the live agents disagree, one `DRIFT` line each with the `lane.sh` command that would fix it, or `NO DRIFT`; it never writes a lane file |
 | `check-pattern.sh --name P --repo R` | validate a pattern |
 | `make-review-stack.sh --pr URL --pr URL ... --out FILE` | the graph for reviewing related pull requests together |
@@ -130,7 +130,7 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | Event reason, `DRIFT` line | What to do |
 | --- | --- |
 | `question` | Read the questions (the ref is often a file; with `ask-hook` it holds the exact text and options). Record with the printed `lane.sh ask`, ask the user |
-| `finished-pass`, `finished-fail` | Check as under "An agent settled"; the printed command is what to record **after** the check, never on the agent's word |
+| `finished-pass`, `finished-changes`, `finished-fail` | Check as under "An agent settled"; the printed command is what to record **after** the check, never on the agent's word |
 | `step-fail`, `step-question` | A step of a node that goes on. Check it, record it with the printed `lane.sh step`, ask if it asks |
 | `blocked` | Read its screen and treat it as "An agent is blocked" |
 | `agent-failed` | The agent's own error (rate limit, login): read its screen, tell the user |
@@ -148,7 +148,7 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | `self-updated` | `self-update.sh report`: show the user its lines, and say when a restart of this chat is needed |
 | `(reminder N)` | Still unhandled: handle it now, or `ack` what stays as it is. After two reminders the panel marks the lane "needs manual intervention" |
 
-The panel and `status.sh` show all of these under NEEDS YOU, so the user may see them first.
+The panel and `status.sh` show each as an attention line (`!`). Only a question or a dialog moves a lane to NEEDS YOU.
 
 **Question dialogs.** Record each question first (`lane.sh ask` prints `QUESTION <id>`; scripts record their own), then `lane.sh asked --lane L --id <id>` right before the dialog (the Stop hook will not let a turn end with an unasked one). One question per decision; several lanes may share one dialog (1 to 4 questions, 2 to 4 options each; more: several dialogs, blocking work first), except cleanup (section 6). Each question stands alone: lane, node, what happened, the evidence you checked, and what is only claimed; the recommended option first, with why. Quote an agent's question and options exactly; never merge approvals into "approve all"; with more than 4 options, show them all and let "Other" take the rest. Never leave a decision in prose or at the end of a report. A lane keeps every open question: answer each with `lane.sh answer --lane L --id <id> --text "<their answer>"`; a node whose agent is still live goes back to `running`, so never start a second agent on it. **Without a question tool** (Codex by default), end your turn with a numbered block, one decision each, options lettered, the recommended first, "reply like `1a 2c`", send `herdr notification show`, and do nothing that depends on the answer.
 

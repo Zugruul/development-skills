@@ -107,7 +107,7 @@ check "and says how to keep waiting" "GATE TIMEOUT tests" "$out"
 
 echo "== gate: a gate whose output stopped =="
 touch -t 202001010000 "$T_DIR/gates/slow/tests.log"
-check "no output for longer than the limit needs the user" "needs" "$(gt status --json --repo "$T_REPO" | jq -r '.[] | select(.lane == "slow") | .section')"
+check "no output for longer than the limit is the orchestrator's, not the user's" "working" "$(gt status --json --repo "$T_REPO" | jq -r '.[] | select(.lane == "slow") | .section')"
 check "it says how long it has been quiet" "tests: no gate output for" "$(gt status --json --repo "$T_REPO" | jq -r '.[] | select(.lane == "slow") | .attention | join(" ")')"
 check "drift.sh flags it with what to look at" "DRIFT slow/tests gate-stalled: no output for" "$(gt drift --repo "$T_REPO")"
 check "the limit is configurable" "working" "$(HERDR_GRAPH_GATE_STALL=99999999 gt status --json --repo "$T_REPO" | jq -r '.[] | select(.lane == "slow") | .section')"

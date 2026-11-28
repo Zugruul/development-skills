@@ -46,7 +46,7 @@ check "the lane records the pending cleanup" "ready" "$(klf '.cleanup' merged-1)
 check "the user is notified" "notification show merged-1 needs you" "$(cat "$K_TMP/calls.log")"
 check_absent "check never removes a worktree" "worktree remove" "$(cat "$K_TMP/calls.log")"
 check_absent "check never closes a tab" "tab close" "$(cat "$K_TMP/calls.log")"
-check "the lane is under NEEDS YOU" "NEEDS YOU" "$(k status --text --repo "$K_REPO")"
+check_absent "cleanup readiness is no NEEDS YOU" "needs" "$(k status --json --repo "$K_REPO" | jq -r '.[] | select(.lane == "merged-1") | .section')"
 check "status --text shows the pending cleanup" "cleanup: ready" "$(k status --text --repo "$K_REPO" | grep -A3 'merged-1')"
 check "status --json carries it for the panel" "ready" "$(k status --json --repo "$K_REPO" | jq -r '.[] | select(.lane == "merged-1") | .cleanup')"
 kst '{}'

@@ -28,7 +28,7 @@
 # (no key sends it).
 # Layout: no title (Herdr's pane border shows "Graph"), one column of padding each side; the
 # lanes from the first line, each starting with its chevron and its lines hanging under it,
-# NEEDS YOU, WORKING, DONE, CLOSED; a thin divider; the footer pinned to the pane's bottom, its
+# NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, DONE, CLOSED; a thin divider; the footer pinned to the pane's bottom, its
 # last line ending with the [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
 # A lane's first line ends with its buttons, right-aligned: [detail] (the selected lane only),
@@ -130,13 +130,12 @@ refresh_view() {
 SEEN="{}"
 mark_seen() { SEEN="$(jq -c 'map({(.lane): .section}) | add // {}' <<<"$VIEW")"; }
 
-# The display order: NEEDS YOU, WORKING, DONE, then CLOSED newest first, the first five
+# The display order: NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, DONE, then CLOSED newest first, the first five
 # unless ALLCLOSED (a click on "… n more"). body, lane_at and lane_count share it.
 ALLCLOSED=0
 # shellcheck disable=SC2016
 ORDER_JQ='
-    def ordered($all): [.[] | select(.section == "needs")] + [.[] | select(.section == "working")]
-        + [.[] | select(.section == "done")]
+    def ordered($all): [("needs", "planning", "working", "reviewing", "merging", "done") as $s | .[] | select(.section == $s)]
         + ([.[] | select(.section == "closed")] | sort_by([.closed, .lane]) | reverse
            | if $all == 1 then . else .[:5] end);'
 
@@ -198,7 +197,8 @@ body() { # selected index, width
         def chain: [.nodes[] | "\(.node) \(markcolour)\(mark)"
                      + (if .max > 0 and .retries > 0 then " \(.retries)/\(.max)" else "" end) + $c.fg]
                    | join(" \($c.grey)→\($c.fg) ");
-        def title: {"needs": "NEEDS YOU", "working": "WORKING", "done": "DONE", "closed": "CLOSED"}[.];
+        def title: {"needs": "NEEDS YOU", "planning": "PLANNING", "working": "WORKING", "reviewing": "REVIEWING",
+                    "merging": "MERGING", "done": "DONE", "closed": "CLOSED"}[.];
         def isfolded: .lane as $n | ($folded | contains("|\($n)|")) != (.section == "closed");
         # a button: {id, key (armed as [confirm]; "" never), label, green} -> + {t: styled, n: columns}
         def button: . + (if .key != "" and $armed == .key
@@ -217,7 +217,7 @@ body() { # selected index, width
                    m: (reduce $b[] as $x ({at: (2 + $n + $pad), m: []};
                          .m += ["\($x.id)=\(.at)-\(.at + $x.n - 1)"] | .at += $x.n + 1) | .m | join(";"))} end;
         def withmap($k): if .m == "" then "\($k)|\(.l)" else "\($k)@\(.m)|\(.l)" end;
-        def hasx: .section == "done" or .section == "closed";
+        def hasx: .finished == true or .section == "done" or .section == "closed";
         # plain text -> lines of at most $n columns, broken at spaces, long words cut
         def wrap($n): if $n < 8 or length <= $n then [.] else
             reduce (split(" ")[] | if length > $n then ([range(0; length; $n) as $i | .[$i:$i + $n]] | .[]) else . end) as $x
@@ -584,7 +584,8 @@ close_lane() { # lane JSON
         closed)
             bash "$HERE/lane.sh" clear --repo "$root" --lane "$name" >/dev/null 2>&1 || MSG="could not clear $name"
             refresh_view ;;
-        done)
+        *)
+            [ "$(jq -r '.finished // false' <<<"$1")" = true ] || return 0
             if [ -z "$owner" ]; then
                 MSG="no orchestrator owns $name; close it in its chat"
             elif herdr agent prompt "$owner" "Clean up lane $name ($root): the user pressed close on it in the graph panel. Offer your cleanup step as usual: confirm with the user, remove its worktree (never --force), then lane.sh close." >/dev/null 2>&1; then
