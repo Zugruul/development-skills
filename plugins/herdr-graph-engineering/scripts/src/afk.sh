@@ -44,6 +44,18 @@ automerge_state() { # session, repo root, lane
           else "off" end'
 }
 
+# The session whose toggles govern a lane: the one given, else its owner's, else the default.
+lane_session() { # session or "", lane owner
+    local f name
+    [ -z "$1" ] || { printf '%s\n' "$1"; return 0; }
+    for f in "$(session_dir)"/*.yaml; do
+        [ -n "$2" ] && [ -f "$f" ] || continue
+        name="$(basename "$f" .yaml)"
+        [ "$(session_json "$name" | jq -r --arg s "$name" 'if (.orchestrator // "") != "" then .orchestrator else $s end')" != "$2" ] || { printf '%s\n' "$name"; return 0; }
+    done
+    default_session
+}
+
 # auto-update, the same shape without lanes: "on (repository|session)", "off (repository)" or "off".
 autoupdate_state() { # session, repo root or ""
     local entry root="$2"
