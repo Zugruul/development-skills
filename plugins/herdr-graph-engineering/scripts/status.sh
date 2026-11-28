@@ -96,7 +96,8 @@ while IFS= read -r r; do
     done
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
-        lanes="$(jq -c --argjson l "$(read_json "$f")" --argjson p "$prs" --argjson v "$live" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '. + [$l + {prs: ($p[$l.lane] // []), livecache: $v, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), root: $r}]' <<<"$lanes")"
+        # a whole lane can be larger than one argument may be: it goes through a file
+        lanes="$(jq -c --slurpfile lf <(read_json "$f") --argjson p "$prs" --argjson v "$live" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '$lf[0] as $l | . + [$l + {prs: ($p[$l.lane] // []), livecache: $v, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), root: $r}]' <<<"$lanes")"
     done
 done <<EOF2
 $repos

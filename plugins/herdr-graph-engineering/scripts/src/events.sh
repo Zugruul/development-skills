@@ -101,8 +101,8 @@ sweep_facts() { # session, owned lanes view
         [ -n "$lane" ] || continue
         case "$(automerge_state "$s" "$root" "$lane")" in "on "*) ;; *) continue ;; esac
         out="$(bash "$HERE/merge.sh" check --repo "$root" --lane "$lane" --session "$s" 2>/dev/null)" || continue
-        ready="$(jq -c --arg r "$root" --arg l "$lane" --arg h "${out##* }" --argjson v "$2" \
-            '. + [{repo: $r, lane: $l, node: "", reason: "merge-ready", run: "", rev: 0, ref: $h, deliver: true,
+        ready="$(jq -c --arg r "$root" --arg l "$lane" --arg h "${out##* }" --slurpfile vf <(printf '%s' "$2") \
+            '$vf[0] as $v | . + [{repo: $r, lane: $l, node: "", reason: "merge-ready", run: "", rev: 0, ref: $h, deliver: true,
                    lane_history: ([$v[] | select(.root == $r and .lane == $l) | .history][0])}]' <<<"$ready")"
     done < <(jq -r '.[] | select(.section != "closed" and .recorded_pr != "" and all(.nodes[]; .status == "done" or .status == "skipped")) | [.root, .lane] | @tsv' <<<"$2")
     printf '%s\n' "$ready"
@@ -245,9 +245,10 @@ scan() { # session, full
     state_lock "$s" || return 0
     before="$(state_read "$s")"
     # shellcheck disable=SC2046
-    added="$(jq -c --argjson now "$now" --argjson view "$view" --argjson merges "${merges:-null}" --argjson updates "${updates:-[]}" --argjson rearm "$REARM" \
+    added="$(jq -c --argjson now "$now" --slurpfile viewfile <(printf '%s' "$view") --argjson merges "${merges:-null}" --argjson updates "${updates:-[]}" --argjson rearm "$REARM" \
         --argjson r1 "$REMIND_1" --argjson r2 "$REMIND_2" "
-        def conditions: \$view | $CONDITIONS_JQ;
+        \$viewfile[0] as \$view
+        | def conditions: \$view | $CONDITIONS_JQ;
         $ACK_JQ"'
         def key: [.repo, .lane, .node, .reason, .run, (.rev | tostring), .ref] | join("|");
         # an acknowledgement ends with a status change; its record in sent goes with it
@@ -316,7 +317,7 @@ index_panes() { # owned lanes view
     list="$(herdr agent list 2>/dev/null)" || return 0
     while IFS=$'\t' read -r pane root lane node agent; do
         [ -n "$pane" ] && pane_lane_set "$pane" "$root" "$lane" "$node" "$agent"
-    done < <(jq -r --argjson v "$1" '(reduce .result.agents[]? as $a ({}; .[$a.name // ""] = ($a.pane_id // ""))) as $p
+    done < <(jq -r --slurpfile vf <(printf '%s' "$1") '$vf[0] as $v | (reduce .result.agents[]? as $a ({}; .[$a.name // ""] = ($a.pane_id // ""))) as $p
         | $v[] | .root as $r | .lane as $l | .nodes[] | select(.agent != "" and (.status == "running" or .status == "blocked") and ($p[.agent] // "") != "")
         | [$p[.agent], $r, $l, .node, .agent] | @tsv' <<<"$list" 2>/dev/null)
 }
