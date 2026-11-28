@@ -69,6 +69,18 @@ check "with both on it goes to CLOSED" "CLEANED c under auto-close" "$out"
 check_absent "never forced" "--force" "$(cat "$X_TMP/calls.log")"
 check "CLOSED" "closed" "$(xsec c)"
 check "logged" "cleanup-remove c" "$(x decide list --session graph)"
+echo "== restore: CLOSED to DONE, with the worktree and the agent =="
+git -C "$X_REPO" worktree remove "$X_TMP/wt-c"
+printf '{}' >"$X_TMP/state.json"; : >"$X_TMP/calls.log"
+out="$(x restore --repo "$X_REPO" --lane c 2>&1)"
+check "the worktree is made again from the kept branch" "worktree create --cwd $X_REPO --branch feat/c --path $X_TMP/wt-c" "$(cat "$X_TMP/calls.log")"
+check "it is on that branch" "feat/c" "$(git -C "$X_TMP/wt-c" branch --show-current)"
+check "the agent resumes its recorded session" "agent start claude-c --kind claude --pane w-new1:p1 -- --resume sess-c" "$(cat "$X_TMP/calls.log")"
+check "and says so" "AGENT claude-c (claude, session sess-c)" "$out"
+check "DONE" "done" "$(xsec c)"
+x cleanup check --repo "$X_REPO" --lane c >/dev/null 2>&1
+check "auto-close does not take it again" "done" "$(xsec c)"
+
 x session autoclose off >/dev/null
 check "off for everything" "AUTOCLOSE off" "$(x session autoclose status)"
 for s in auto-done auto-close; do check "skill $s" "name: $s" "$(cat "$PLUGIN/skills/$s/SKILL.md")"; done

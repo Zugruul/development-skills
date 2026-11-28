@@ -237,7 +237,7 @@ The question being asked is not a yes. Only on the user's yes: record it, `lane.
 
 For a `BLOCKED` lane, relay the user's decision; the next check asks again only for a new kind of reason or a new head. Under AFK with worktree removal in its scope, the `afk` skill's `cleanup.sh run --afk` applies.
 
-The graph panel's `[x]` on a DONE lane sends you "Clean up lane L": treat it as the user asking for this cleanup: run `cleanup.sh check --lane L --repo R` and still confirm before `cleanup.sh run`. `lane.sh clear --lane L` only moves a closed lane's file to `closed/cleared/` (the panel's `[x]` on a CLOSED lane, `[clear all reviews]` and `[clear all]`). `lane.sh restore --lane L` moves a closed lane's file back with its last status (the panel's `[restore]`); it brings back the record only, so if the user wants to work on it again, recreate the worktree and agents as for a new lane.
+The graph panel's `[x]` on a DONE lane sends you "Clean up lane L": treat it as the user asking for this cleanup: run `cleanup.sh check --lane L --repo R` and still confirm before `cleanup.sh run`. `lane.sh clear --lane L` only moves a closed lane's file to `closed/cleared/` (the panel's `[x]` on a CLOSED lane, `[clear all reviews]` and `[clear all]`). `restore.sh --lane L --repo R` (the panel's `[restore]`) brings a closed lane back to DONE: its record with its last status, its worktree from the kept branch, and its agent, resumed from the recorded kind and session id. The restored lane is kept (`cleanup=declined`; `cleanup.sh reopen` takes that back). On `AGENT NOT RESTORED`, tell the user the reason it prints.
 
 ## Adopting an agent
 

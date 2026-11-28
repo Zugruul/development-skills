@@ -596,13 +596,17 @@ close_lane() { # lane JSON
     esac
 }
 
-# The [restore] of a closed lane, confirmed: lane.sh restore brings its record back with its
-# last status. The record only: no worktree or branch is made.
+# The [restore] of a closed lane, confirmed: restore.sh brings back its record with its last
+# status, its worktree from the kept branch and its agent from the recorded session.
 restore_lane() { # lane JSON
     local name root out
     name="$(jq -r '.lane' <<<"$1")" root="$(jq -r '.root' <<<"$1")"
-    if out="$(bash "$HERE/lane.sh" restore --repo "$root" --lane "$name" 2>&1)"; then
-        MSG="restored $name (the record only: no worktree or branch)"
+    if out="$(bash "$HERE/restore.sh" --repo "$root" --lane "$name" 2>&1)"; then
+        case "$out" in
+            *"RECORD ONLY: "*) MSG="restored $name (the record only: ${out##*RECORD ONLY: })" ;;
+            *"AGENT NOT RESTORED: "*) MSG="restored $name, but not its agent: ${out##*AGENT NOT RESTORED: }" ;;
+            *) MSG="restored $name with its worktree and agent" ;;
+        esac
     else
         MSG="could not restore $name: ${out#*: }"
     fi
