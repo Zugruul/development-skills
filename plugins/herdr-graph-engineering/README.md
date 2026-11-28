@@ -42,13 +42,15 @@ Closing by itself is the same bash for all three clients. The session id comes f
 
 Without the OpenCode plugin, an OpenCode agent still works: its result file and its screen report (as for any client without hooks), the Herdr plugin wakes an orchestrator when it can read its input box and otherwise notifies you, and `resume.sh` is run by hand. The push types only into an input box it can recognise by its `❯` or `›` prompt; it was not checked against OpenCode's screen, so count on the plugin to wake an OpenCode orchestrator.
 
+The Herdr panel, its [detail view](#the-detail-view) included, is a Herdr pane run by the same bash for all three clients: it reads lane files and never talks to a client. The hermetic tests cover it; no run with a real client was made, because no client takes part.
+
 For Herdr to read an agent's state natively, also run `herdr integration install <kind>` once for each client.
 
 **Tested** (2026-11, isolated config folders, a local mock model, a stub `herdr`): Claude Code 2.1.332: lane claim from `Stop`. Codex 0.165.0: the hooks loaded, lane claim, the unasked-question block. OpenCode 1.19.4: lane, question and permission claims, the unasked-question block, the waiter, the AFK reminder and the resume block. Not run with a real client: Codex's question, permission and compaction hooks (loaded, documented), and OpenCode's `session.error` (tested with a fake client). The plugin targets OpenCode 1.x; the plugin API that OpenCode's newer documentation describes is not tested.
 
 ## Requirements
 
-The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `bash` 3.2 or later (macOS default; WSL on Windows), `jq`, `yq` ([mikefarah/yq](https://github.com/mikefarah/yq) v4) and `git`; `gh` for pull requests. No Python. (The OpenCode plugin is JavaScript that only calls the bash scripts; its tests need `node`.)
+The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `bash` 3.2 or later (macOS default; WSL on Windows), `jq`, `yq` ([mikefarah/yq](https://github.com/mikefarah/yq) v4) and `git`; `gh` for pull requests; optionally `termaid` 0.14.1 for the boxes of the [detail view](#the-detail-view). No Python in the plugin's scripts. (The OpenCode plugin is JavaScript that only calls the bash scripts; its tests need `node`.)
 
 ## Skills
 
@@ -299,7 +301,7 @@ bash scripts/install-keys.sh --write   # appends it (backup first), checks it wi
 herdr server reload-config             # load it without restarting
 ```
 
-It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.toggle`. Running it again changes nothing when the toggle is already bound (to any key); it refuses when `prefix+alt+g` is taken by something else. Alt chords depend on your terminal (it must send Alt as Meta). The panel itself takes no hotkeys: it is driven by clicks, and the arrow keys only move a selection a click made.
+It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.toggle`. Running it again changes nothing when the toggle is already bound (to any key); it refuses when `prefix+alt+g` is taken by something else. Alt chords depend on your terminal (it must send Alt as Meta). The list takes no hotkeys: it is driven by clicks, and the arrow keys only move a selection a click made. Only the [detail view](#the-detail-view) takes a few keys.
 
 ```text
  NEEDS YOU (1)
@@ -353,11 +355,11 @@ It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.to
 - Pull requests: each lane lists the pull requests of its branch, in every state, and every GitHub pull request it mentions (idea, question, references, history), so a review lane lists the pull request it reviews. Coloured by state: draft grey, open blue, approved green, changes requested amber, merged purple, closed red. Click one to open it in the browser. `scripts/prs.sh fetch` asks `gh` and caches the answer next to the lane files; the panel starts it in the background at most once a minute and draws from the cache, so a render never waits on the network. Without `gh` the list stays empty.
 - Colour: plain ANSI 24-bit, the same in the panel and its popups: section headers bold red / amber / green / grey (CLOSED), `[confirm]` red (green for `[restore]`), lane names bold, patterns, references, `last:` lines and the footer grey, node marks coloured by state, the selected lane's first line on a subtle background. `NO_COLOR` turns it off (the selected lane is then marked `◂`).
 - Click first: the panel acts on mouse clicks and the mouse wheel. Herdr passes mouse reports (the wheel too) to the panel because the panel asks for them, so it needs Herdr's `ui.mouse_capture`. Toggling the panel itself is a Herdr action (below), outside the pane.
-- Arrows, after a click: once a click selected an element (a lane's first line, one of its lines, a pull request, a file reference, the CLOSED header, `… n more`), Up and Down move the selection one element at a time and scroll so it stays in sight; Left folds the selected element's lane (the selection goes to its first line) and Right unfolds it; on `… n more`, Right shows every closed lane. A selected lane's first line shows `◂` and the selection background; any other selected element starts with `›`. No other key does anything (none quits, presses or disarms a button), and before a click the arrows do nothing.
+- Arrows, after a click: once a click selected an element (a lane's first line, one of its lines, a pull request, a file reference, the CLOSED header, `… n more`), Up and Down move the selection one element at a time and scroll so it stays in sight; Left folds the selected element's lane (the selection goes to its first line) and Right unfolds it; on `… n more`, Right shows every closed lane. A selected lane's first line shows `◂` and the selection background; any other selected element starts with `›`. In the list, no other key does anything (none quits, presses or disarms a button), and before a click the arrows do nothing.
 - Scrolling: the mouse wheel scrolls the lanes three lines a notch, the footer stays put. Below the last line there is blank room of 30% of the visible height, so the last lane need not sit on the bottom edge.
 - A click on a lane selects it; a click on its chevron also folds or unfolds it; a double click on any of its lines (two clicks within 400 ms of the panel finishing the first) jumps to its agent, the blocked one first. A click on a pull request opens it in the browser; a click on any row of a file reference opens the file: a URL or an `.html` file in the browser, any other file in your editor (`$VISUAL`, else `$EDITOR`, else `open` on macOS or `xdg-open` on Linux). A terminal editor (vim, nvim, nano, micro, helix, `emacs -nw`, ...) cannot run inside the panel, so it opens in a new Herdr tab in the panel's workspace, which closes when the editor exits; set `GRAPH_EDITOR_TERMINAL=yes` or `no` when the guess is wrong. A GUI editor just starts.
-- Buttons on a lane's first line, right-aligned: `[detail]` (the selected lane: its detail popup), `[answer]` (a lane that asks something: the answer popup; the answer goes to the orchestrator chat, which relays it), `[restore]` (the selected closed lane), `[x]` (a DONE or CLOSED lane). When they do not all fit the pane, they drop from the left (none in a pane too narrow for one).
-- "Since last look" lists the lanes that moved section since your last click.
+- Buttons on a lane's first line, right-aligned: `[detail]` (the selected lane: its [detail view](#the-detail-view), in the panel), `[answer]` (a lane that asks something: the answer popup; the answer goes to the orchestrator chat, which relays it), `[restore]` (the selected closed lane), `[x]` (a DONE or CLOSED lane). When they do not all fit the pane, they drop from the left (none in a pane too narrow for one).
+- "Since last look" lists the lanes that moved section since your last click in the list. Clicks in the detail view do not count.
 - CLOSED: the closed lanes of every repository the panel shows, newest first, folded (unfold one to see its pull requests in their final state); five, then `… n more` (click it to show all). A DONE or CLOSED lane ends with `[x]`, the CLOSED header with `[clear all]`, and left of it `[clear all reviews]` while a closed review lane exists. A review lane is one whose recorded pattern is `review` or `review-stack`; with no pattern or a custom one (a review stack started from `--pattern-file`), one on a `look/pr-<n>` branch. When the two buttons do not fit the pane's width, only `[clear all]` shows. `[x]`, `[restore]`, `[clear all reviews]` and `[clear all]` ask first: the first click turns the button into `[confirm]`, a second click on it acts, a click anywhere else puts it back. `[x]` on a DONE lane asks the lane's orchestrator to clean it up, which confirms with you before it removes the worktree; the panel removes nothing itself. `[x]` on a CLOSED lane first removes its worktree (`cleanup.sh remove`; while it cannot go, the entry stays and the panel says why). Then it, `[clear all reviews]` (closed review lanes only) and `[clear all]` (every closed lane) run `lane.sh clear`; the two bulk buttons remove no worktree. `lane.sh clear` moves the lane file from `closed/` to `closed/cleared/` (kept, no longer shown). `[restore]` (on the selected closed lane; its `[confirm]` is green) runs `lane.sh restore`, which moves the lane file back to the open lanes with its last status (a done lane comes back DONE) and records it in the lane's history; it refuses when an open lane has that name. Restoring brings back the record only: no worktree, branch or agent is recreated. A CLOSED lane lists its open done criteria (`open: ...`, also while folded), and a lane that closed by itself shows its `resume:` commands. A closed lane's pull requests are fetched until they are merged or closed.
 - Actions to bind in your Herdr config (`[[keys.command]] type = "plugin_action"`): `herdr-graph-engineering.graph.toggle` (`install-keys.sh` binds it to PREFIX then Alt+G), `.refresh`, `.next-needs-me`.
 - Toggle finds the panel by the pane it opened (kept in the plugin state folder, `$HERDR_PLUGIN_STATE_DIR`), as well as by its terminal title, so a panel that is still starting or lost its title is closed rather than doubled; a panel closed by hand is forgotten and the next toggle opens a new one. Toggles run one at a time, so two quick presses never open two panels in a tab. When the panel does not open, Herdr shows a notification.
@@ -365,6 +367,49 @@ It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.to
 - After a Herdr restart it reopens next to the orchestrator and rewrites the sidebar tokens; a lane whose worktree you remove by hand is closed.
 - It only reads, except a click on an orchestrator prompt line (types in the orchestrator's input box), its `[done]` (`session.sh del`), `[x]` on a closed lane (`cleanup.sh remove`, then `lane.sh clear`), `[clear all reviews]` and `[clear all]` (`lane.sh clear`), and `[restore]`, which goes through `lane.sh restore`. Lane files are still written only by `lane.sh`, answers still go through the orchestrator, and the only thing it stores is the pane id of the panel it opened.
 - It never filters Herdr's sidebar (older versions did, with `f`, `n` and `F`); at start it clears a filter such a version may have left, through `nc -U` when `nc` is there. `.refresh` reaches open panels as the private sequence `ESC [ 99 ~`, which no key sends.
+
+### The detail view
+
+`[detail]` on the selected lane replaces the list with that lane, in the same pane. `[close]` or Esc brings the list back with the same selection, folds and scroll. It has three tabs:
+
+| Tab | What it shows |
+| --- | --- |
+| `graph` | The lane's graph. Under it: each `when` condition (`if pass: review, post`) and each retry edge (`↺ review→impl changes, max 2`). A node shows how often it was retried (`↺2`) |
+| `report` | A summary of the lane's report or plan: the `.md`, `.markdown` and `.txt` files its nodes name as reference or output, newest first, missing ones last. `[next 2/3]` shows the next one, `[open]` opens it in your editor |
+| `info` | Type, status, idea, branch, gate, each node with result, retries and reference, the open question (`[answer]`), the lane's pull requests and the last 10 history lines |
+
+**Graph steps.** A terminal cannot scale text, so zoom has three steps:
+
+1. **List** (always works): one node a row. A node is its mark in the left columns; a line starts at a mark and runs down to each node that needs it, joining it with `├ ╰ ┼ ┴ ┤ ╯`. `│` and `─` only pass. A skipped node shows `○`.
+2. **Boxes**, drawn by [termaid](https://github.com/fasouto/termaid) from Mermaid text.
+3. **Boxes with details**: each node's state and condition.
+
+The view starts with the boxes when all of them fit, else with the list. `[+]` and `[−]` (keys `+`, `=`, `-`, or the wheel) change the step, `[fit]` (key `0`) takes the largest step that fits. Drag with the mouse, or use the arrows, to pan. From the list to boxes that do not fit, the view centres on the first blocked, failed, running or waiting node.
+
+**Boxes are optional.** Install the renderer yourself; the panel installs nothing:
+
+```bash
+uv tool install termaid==0.14.1
+```
+
+`termaid` is a Python program (3.9 or later). It is not a plugin script, and everything but steps 2 and 3 works without it. The status line says why boxes are off:
+
+| Status | Cause |
+| --- | --- |
+| `boxes off: lines would mislead` | The graph fails the shape check: for any two nodes, the sets of nodes that need them must be equal or have nothing in common. In other shapes, the joined lines of the boxes show needs that do not exist. All shipped patterns pass |
+| `boxes off: no termaid` | Not on the `PATH` (`GRAPH_MERMAID_BIN` names another one) |
+| `boxes off: timed out` | A call took more than 2 s |
+| `boxes off: render error` | An error or bad output, a version that is not tested, more than 30 nodes, or too much text (8 KiB in, 256 KiB out) |
+
+The panel accepts only the versions whose layout passed an edge test (now `0.14.1`). Before you add one to `GV_TESTED` in `scripts/src/graphview.sh`, check every drawn edge of the real renderer's output against the graph: the plugin's tests use a stub. Pan and scroll never render; a text that failed is not tried again while the panel runs.
+
+**Links.** Every file path and web link in the report and info tabs is clickable, also on each row of one that wraps. A web link opens in the browser; a file opens as a file click in the list does. A relative path starts at the lane's repository, else at the report's folder; a `:line` at the end is left out. The status line says what opened.
+
+**Report files are not trusted.** The panel reads only a regular file that is not a symbolic link, at most 256 KiB, removes control, direction and zero-width characters, shows wide characters as `□`, and runs, follows and fetches nothing. A click on a link from a file or lane text never opens a symbolic link, a folder, a program or a launcher (`.command`, `.desktop`, `.app`, `.exe`, `.ps1` and the like). The summary follows fixed rules, with no model: the title and everything up to the second `##` heading (at most 40 rows), then the other headings; code is cut at 8 lines, a table that does not fit becomes one item a row, and a Mermaid block is not drawn.
+
+**Size.** Each row of the view is one screen row, from 28 columns up. Below 10 rows it shows only `pane too short for detail [close]`. A resize keeps the tab, the step and the position.
+
+**Terminal.** While the view is open, the panel also asks for drag reports (mode 1002) and takes `+ = - 0`, the arrows and Esc; it turns them off on close. Esc shows its effect up to 1 s late. No key is lost: a byte that follows Esc still arrives, except that a click which was already waiting when Esc closed the view is dropped, because it was aimed at the view. Not checked in a real Herdr pane: focus, drag and the width of the line characters in your terminal and font.
 
 ## Feedback loop
 

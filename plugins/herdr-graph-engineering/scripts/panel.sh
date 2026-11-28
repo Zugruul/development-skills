@@ -17,8 +17,8 @@
 #   panel.sh --reset-view          what the live panel does once at start: clear a sidebar
 #                                  filter an older version of the panel may have left (tests)
 #
-# Click first: the panel acts on mouse clicks and the mouse wheel. The only keys are the
-# arrows, and only once a click selected an element (a lane's first line, one of its lines,
+# Click first: the panel acts on mouse clicks and the mouse wheel. In the list the only keys
+# are the arrows, and only once a click selected an element (a lane's first line, one of its lines,
 # a pull request, a file reference, the CLOSED header, "… n more"): Up and Down move the
 # selection one element at a time, scrolling so it stays visible; Left folds the selected
 # element's lane (or shows the first closed lanes again), Right unfolds it (or shows them all).
@@ -32,6 +32,9 @@
 # NEEDS YOU, WORKING, DONE, CLOSED; a thin divider; the footer pinned to the pane's bottom, its
 # last line ending with the [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
+# [detail] opens the lane's detail view in this pane (src/detailview.sh): the graph, the
+# report's summary and the lane's facts, with [close]; there + = - 0, the arrows, Esc and a
+# drag act too.
 # A lane's first line ends with its buttons, right-aligned: [detail] (the selected lane only),
 # [answer] (a lane that asks something), [restore] (the selected closed lane only), [x] (a
 # DONE or CLOSED lane). When they do not all fit, they drop from the left. [x], [restore],
