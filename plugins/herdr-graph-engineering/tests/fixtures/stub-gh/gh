@@ -3,6 +3,8 @@
 # $GH_STUB_DIR/gh-fail makes every call fail.
 #   pr list --head B   answers from $GH_STUB_DIR/head-<B, / as _>.json (else [])
 #   pr ready|merge REF change that entry of gh.json
+#   api PATH --jq .F   answers field F of $GH_STUB_DIR/gh-api.json {"<path>": {...}}; a null prints
+#                      an empty line, as gh does (it fails without the path)
 #   pr view REF        answers from $GH_STUB_DIR/gh.json {"<number, url or branch>": {...}} when it
 #                      has REF, else from $GH_STUB_DIR/pr-<number>.json (else it fails)
 set -u
@@ -18,6 +20,9 @@ case "${1:-} ${2:-}" in
     done
     f="$d/head-$(printf '%s' "$b" | tr / _).json"
     if [ -f "$f" ]; then cat "$f"; else echo '[]'; fi ;;
+"api "*)
+    [ "${3:-}" = --jq ] && [ -f "$d/gh-api.json" ] && jq -e --arg p "$2" 'has($p)' "$d/gh-api.json" >/dev/null || exit 1
+    jq -r --arg p "$2" ".[\$p] | ${4} | if . == null then \"\" else . end" "$d/gh-api.json" ;;
 "pr view")
     pr=""
     [ -f "$d/gh.json" ] && pr="$(jq -c --arg r "${3:-}" '.[$r] // empty' "$d/gh.json" 2>/dev/null)"
