@@ -526,4 +526,14 @@ printf '#!/usr/bin/env bash\necho read >>"%s/reads"\ncat "$FAKE_VIEW"\n' "$T_TMP
 printf 'FSWSDPRG1R' | frame --feed >/dev/null
 check "the lanes are read once, at the start" "1" "$(wc -l <"$T_TMP/reads" | tr -d ' ')"
 
+echo "== filters: colour =="
+ftc() { (cd "$T_TMP" && env -u HERDR_PANE_ID -u NO_COLOR PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$T_TMP" XDG_CONFIG_HOME="$T_TMP/config" XDG_STATE_HOME="$T_STATE" FAKE_VIEW="$T_TMP/view.json" bash "$T_TMP/sc/panel.sh" --frame --width 60 "$@"); }
+sample; tnofile
+AMB="${E}[38;2;210;153;34m"
+check "[filters] is bold while the sheet is open" "${E}[1m[filters]" "$(printf 'F' | ftc --feed | tail -1)"
+check "the sheet has its own background" "${E}[48;2;28;33;40m" "$(printf 'F' | ftc --feed)"
+check "a pending letter's keys turn amber" "${E}[1m${AMB}N" "$(printf 'FS' | ftc --feed)"
+tsave any '["needs"]'
+check "[filters N] is amber with a filter" "${AMB}[filters 1]" "$(ftc | tail -1)"
+
 rm -rf "$T_TMP"
