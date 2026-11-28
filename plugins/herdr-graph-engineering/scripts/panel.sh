@@ -73,6 +73,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
+# shellcheck source=src/filters.sh
+. "$HERE/src/filters.sh"
 
 PANEL_TITLE="herdr-graph-panel"
 CYCLE="5 10 15 30 60 300"
@@ -116,29 +118,49 @@ orch_needs() {
         read_json "$f" | jq -c --arg s "$(basename "$f" .yaml)" '(.needs // [])[] | {session: $s, id, text, prompts: (.prompts // [])}'
     done 2>/dev/null | jq -cs '.'
 }
-UPDATED=""
+UPDATED="" VIEW_READ=0
 refresh_view() {
+    local key=""
+    [ "$VIEW_READ" -eq 0 ] || key="$(sel_key)"
     fetch_prs
     VIEW="$(bash "$HERE/status.sh" --json 2>/dev/null)" || VIEW="[]"
     [ -n "$VIEW" ] || VIEW="[]"
     ORCH="$(orch_needs)"
     [ -n "$ORCH" ] || ORCH="[]"
     UPDATED="$(date +%H:%M:%S)"
+    VIEW_READ=1
+    reselect "$key"
 }
 
 # Each lane's section when the user last looked (the last key or click), for "Since last look".
 SEEN="{}"
 mark_seen() { SEEN="$(jq -c 'map({(.lane): .section}) | add // {}' <<<"$VIEW")"; }
 
-# The display order: NEEDS YOU, WORKING, DONE, then CLOSED newest first, the first five
-# unless ALLCLOSED (a click on "… n more"). body, lane_at and lane_count share it.
+# CLOSED shows its newest five unless ALLCLOSED (a click on "… n more").
 ALLCLOSED=0
-# shellcheck disable=SC2016
-ORDER_JQ='
-    def ordered($all): [.[] | select(.section == "needs")] + [.[] | select(.section == "working")]
-        + [.[] | select(.section == "done")]
-        + ([.[] | select(.section == "closed")] | sort_by([.closed, .lane]) | reverse
-           | if $all == 1 then . else .[:5] end);'
+
+# jq over the view, with what the display list needs: ordered($all; $f; $peek) is the list
+# that body, lane_at, lane_count and the selection share (src/filters.sh).
+list_jq() { # jq options and program
+    jq --argjson all "$ALLCLOSED" --argjson f "$FILTER" --argjson peek "$PEEK" "$@" <<<"$VIEW"
+}
+
+# The selected lane by identity (its repository root and name): two repositories may use
+# one lane name, and a filter or a refresh moves the lanes.
+sel_key() { # -> the selected lane's id, or nothing
+    [ "${sel:--1}" -ge 0 ] || return 0
+    list_jq -r --argjson i "$sel" "$STYLE_JQ_PR$FILTER_JQ"' ordered($all; $f; $peek)[$i] // empty | eid'
+}
+
+# After the list changed: the same lane is selected again. When it is no longer shown,
+# nothing is selected, and neither is the element of it the arrows were on.
+reselect() { # the lane's id before the change
+    [ -n "$1" ] || return 0
+    sel="$(list_jq --arg k "$1" "$STYLE_JQ_PR$FILTER_JQ"' [ordered($all; $f; $peek)[] | eid] | index($k) // -1')"
+    [ "$sel" -ge 0 ] && return 0
+    DC_LANE=""
+    case "$CURID" in "$1" | "$1"/*) CUR=-1 CURID="" ;; esac
+}
 
 # A review lane, for [clear all reviews]: the recorded pattern when it says (review,
 # review-stack, or another pattern: not a review); with no pattern or a custom one, its
@@ -180,9 +202,10 @@ buttons() { # width, interval, row
 }
 
 # The lanes, one "kind|element|width|line" per line. element names the selectable element a
-# line starts (L<lane> on a lane's first line, L<lane>/<n> on the first row of its n-th line,
-# c, m), empty on a further row of the same element and on lines of no element; it names the
-# element by lane, so a selection survives a refresh that moves lanes. kind is the lane's display index, with an h
+# line starts (L<R>@<lane> on a lane's first line, L<R>@<lane>/<n> on the first row of its
+# n-th line, R its repository root as a URI component; c, m), empty on a further row of the
+# same element and on lines of no element; it names the element by repository and lane, so a
+# selection survives a refresh that moves lanes. kind is the lane's display index, with an h
 # on the lane's first line (the one with the fold chevron), u<URL> on a pull request's line,
 # f<ref> on every row of a file reference; c on the CLOSED header, m on its "… n more" line;
 # or -1 for lines of no lane (other section headers, blanks, hints). An h or c line with
@@ -192,13 +215,12 @@ buttons() { # width, interval, row
 # shellcheck disable=SC2016
 body() { # selected index, width
     jq -r --argjson sel "$1" --argjson w "$2" --argjson c "$STYLE" --arg folded "$FOLDED" --argjson seen "$SEEN" \
-        --arg armed "$ARMED" --argjson all "$ALLCLOSED" --argjson orch "$ORCH" \
-        "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$ORDER_JQ$REVIEW_JQ"'
+        --arg armed "$ARMED" --argjson all "$ALLCLOSED" --argjson orch "$ORCH" --argjson f "$FILTER" --argjson peek "$PEEK" \
+        "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$FILTER_JQ$REVIEW_JQ"'
         def plain: gsub("\u001b\\[[0-9;]*[A-Za-z]"; "");
         def chain: [.nodes[] | "\(.node) \(markcolour)\(mark)"
                      + (if .max > 0 and .retries > 0 then " \(.retries)/\(.max)" else "" end) + $c.fg]
                    | join(" \($c.grey)→\($c.fg) ");
-        def title: {"needs": "NEEDS YOU", "working": "WORKING", "done": "DONE", "closed": "CLOSED"}[.];
         def isfolded: .lane as $n | ($folded | contains("|\($n)|")) != (.section == "closed");
         # a button: {id, key (armed as [confirm]; "" never), label, green} -> + {t: styled, n: columns}
         def button: . + (if .key != "" and $armed == .key
@@ -224,13 +246,17 @@ body() { # selected index, width
               ([]; if length > 0 and ((.[-1] + " " + $x) | length) <= $n then .[-1] += " " + $x else . + [$x] end) end;
         # one child line of a lane: {k: kind suffix, l: [styled lines]}
         def styled($s; $n): wrap($n) | map("\($s)\(.)\($c.fg)");
+        # in filter by PR, the lines of unticked states are hidden, except in the peek group
         def prs:
-            (.prs // []) as $p
+            (.prs // []) as $all_prs
+            | (if $f.pr == "state" and .group != "peek" then [$all_prs[] | select(pr_shown($f))] else $all_prs end) as $p
+            | (($all_prs | length) - ($p | length)) as $gone
             | ([$p[] | "● #\(.number) \(prword)" | length] | max // 0) as $hw
-            | $p[] | "● #\(.number) \(prword)" as $h
-            | {k: "u\(.url)", l: ["\(prcolour)\($h)\($c.fg)\(" " * ($hw - ($h | length) + 2))\($c.grey)\(.url)\($c.fg)"]};
+            | ($p[] | "● #\(.number) \(prword)" as $h
+               | {k: "u\(.url)", l: ["\(prcolour)\($h)\($c.fg)\(" " * ($hw - ($h | length) + 2))\($c.grey)\(.url)\($c.fg)"]}),
+              (if $gone > 0 then {k: "", l: ["\($c.grey)+\($gone) PR\(if $gone > 1 then "s" else "" end) hidden by the filter\($c.fg)"]} else empty end);
         def lane($i):
-            ($w - 8) as $n | .lane as $name
+            ($w - 8) as $n | eid as $name
             | (if isfolded then "▸" else "▾" end) as $icon
             | "\($icon) \($c.bold)\(.lane)\($c.unbold)  \($c.grey)\(.pattern)\($c.fg)" as $head
             | [ (if $i == $sel then {id: "detail", key: "", label: "[detail]"} else empty end),
@@ -239,8 +265,8 @@ body() { # selected index, width
                  then {id: "restore", key: "restore|\(.root)|\(.lane)", label: "[restore]", green: true} else empty end),
                 (if hasx then {id: "x", key: "x|\(.root)|\(.lane)", label: "[x]"} else empty end) ] as $bl
             | (if $i == $sel then
-                 ("\($head)\($c.selmark)" | withbuttons($bl)) | .l |= "\($c.selbg) \(.)\($c.eol)\($c.reset)" | withmap("L\($name)\u001f\($i)h")
-               else ($head | withbuttons($bl)) | .l |= " \(.)" | withmap("L\($name)\u001f\($i)h") end),
+                 ("\($head)\($c.selmark)" | withbuttons($bl)) | .l |= "\($c.selbg) \(.)\($c.eol)\($c.reset)" | withmap("\($name)\u001f\($i)h")
+               else ($head | withbuttons($bl)) | .l |= " \(.)" | withmap("\($name)\u001f\($i)h") end),
               # a done criterion left open shows even while the lane is folded
               ( ([(.open_criteria // [])[] | {k: "", l: ("open: \(.)" | styled($c.grey; $n))}]) as $open
               | (if isfolded then $open else
@@ -256,7 +282,7 @@ body() { # selected index, width
                  | length as $m | to_entries[] | .key as $j | .value as $v
                  | (if $j == $m - 1 then ["└ ", "  "] else ["├ ", "│ "] end) as $tw
                  | $v.l | to_entries[]
-                 | "\(if .key == 0 then "L\($name)/\($j)\u001f" else "" end)\($i)\($v.k)| \($c.grey)  \(if .key == 0 then $tw[0] else $tw[1] end)\($c.fg)\(.value)");
+                 | "\(if .key == 0 then "\($name)/\($j)\u001f" else "" end)\($i)\($v.k)| \($c.grey)  \(if .key == 0 then $tw[0] else $tw[1] end)\($c.fg)\(.value)");
         # an orchestrator entry: its name and [done], what to do, one clickable line per prompt
         def needhead($n): "-1| \($c.head.needs)NEEDS YOU (\($n))\($c.reset)";
         def orchentry:
@@ -269,38 +295,52 @@ body() { # selected index, width
               (.prompts | to_entries[] | .key as $n
                | .value | wrap($w - 6) | to_entries[]
                | "\(if .key == 0 then "p\($k):\($n)\u001f" else "" end)p\($k):\($n)|   \(if .key == 0 then "▶ " else "  " end)\(.value)");
-        ([.[] | select(.section == "closed")] | length) as $nclosed
+        length as $total
+        | ([.[] | select(.section == "closed")] | length) as $nclosed
+        | ([.[] | select(.section == "closed" and matches($f))] | length) as $vclosed
         | ([.[] | select(.section == "closed" and isreview)] | length) as $nreviews
-        | ordered($all) as $l
-        | ([$l[] | select(.section == "needs")] | length) as $nneeds
+        | ordered($all; $f; $peek) as $l
+        | ([$l[] | select(.group == "peek")] | length) as $npeek
+        | ([$l[] | select(.group == "needs")] | length) as $nneeds
         | ($orch | length) as $norch
-        | ( if $norch == 0 then empty else needhead($nneeds + $norch), ($orch[] | orchentry),
-              (if ($l | length) > 0 and $nneeds == 0 then "-1|" else empty end) end ),
-          ( if ($l | length) == 0 then
-              (if $norch > 0 then empty else "-1| No lanes yet.", "-1| \($c.grey)Give the orchestrator an idea.\($c.fg)" end)
-            else
-              ( range(0; $l | length) as $i | $l[$i] as $x
-                | (if $i == 0 or $l[$i - 1].section != $x.section then
-                     (if $i == 0 then empty else "-1|" end),
-                     (if $x.section == "needs" and $norch > 0 then empty
-                      elif $x.section == "closed" then
-                        # [clear all reviews] only while a closed review lane exists
-                        "\($c.head.closed)CLOSED (\($nclosed))\($c.reset)"
-                        | withbuttons([ (if $nreviews > 0 then {id: "reviews", key: "reviews", label: "[clear all reviews]"} else empty end),
-                                        {id: "all", key: "all", label: "[clear all]"} ])
-                        | .l |= " \(.)" | withmap("c\u001fc")
-                      else
-                        "-1| \($c.head[$x.section])\($x.section | title) (\([$l[] | select(.section == $x.section)] | length))\($c.reset)"
-                      end)
-                   else empty end),
-                  ($x | lane($i)) ),
-              ( ($nclosed - ([$l[] | select(.section == "closed")] | length)) as $more
-                | if $more > 0 then "m\u001fm|   \($c.grey)… \($more) more\($c.fg)" else empty end ),
-              ( if ($seen | length) == 0 then empty else
-                  [$l[] | select($seen[.lane] != .section) | "\(.lane) → \(.section | title | ascii_downcase)"]
-                  | if length == 0 then empty
-                    else "-1|", ("Since last look: \(join(", "))" | wrap($w - 2) | .[] | "-1| \($c.grey)\(.)\($c.fg)") end
-                end )
+        # the hidden lanes that need the user, then the orchestrator entries, then the rest
+        | ( if $npeek == 0 then empty else "-1| \($c.head.needs)‼ HIDDEN, NEED YOU (\($npeek))\($c.reset)",
+              (range(0; $npeek) as $i | $l[$i] | lane($i)) end ),
+          ( if $norch == 0 then empty else
+              (if $npeek > 0 then "-1|" else empty end),
+              needhead($nneeds + $norch), ($orch[] | orchentry),
+              (if ($l | length) > $npeek and $nneeds == 0 then "-1|" else empty end) end ),
+          ( range($npeek; $l | length) as $i | $l[$i] as $x
+            | (if $i == $npeek or $l[$i - 1].group != $x.group then
+                 (if $x.group == "needs" and $norch > 0 then empty
+                  else
+                    (if $i > $npeek or ($npeek > 0 and $norch == 0) then "-1|" else empty end),
+                    (if $x.group == "closed" then
+                       # no bulk button while the filter hides a closed lane: it would clear it too;
+                       # [clear all reviews] only while a closed review lane exists
+                       "\($c.head.closed)CLOSED (\($vclosed)\(if $vclosed < $nclosed then " of \($nclosed)" else "" end))\($c.reset)"
+                       | withbuttons(if $vclosed < $nclosed then [] else
+                           [ (if $nreviews > 0 then {id: "reviews", key: "reviews", label: "[clear all reviews]"} else empty end),
+                             {id: "all", key: "all", label: "[clear all]"} ] end)
+                       | .l |= " \(.)" | withmap("c\u001fc")
+                     else
+                       "-1| \($c.head[$x.group] // $c.head.other)\($x.group | title_of) (\([$l[] | select(.group == $x.group)] | length))\($c.reset)"
+                     end)
+                  end)
+               else empty end),
+              ($x | lane($i)) ),
+          ( if ($l | length) == $npeek and $total > 0 then
+              (if $npeek > 0 or $norch > 0 then "-1|" else empty end),
+              "-1| No lanes match.", "-1@reset=2-16| \($c.grey)[reset filters]\($c.fg)"
+            elif $total == 0 and $norch == 0 then
+              "-1| No lanes yet.", "-1| \($c.grey)Give the orchestrator an idea.\($c.fg)"
+            else empty end ),
+          ( ($vclosed - ([$l[] | select(.group == "closed")] | length)) as $more
+            | if $more > 0 then "m\u001fm|   \($c.grey)… \($more) more\($c.fg)" else empty end ),
+          ( if ($seen | length) == 0 then empty else
+              [$l[] | select($seen[.lane] != .section) | "\(.lane) → \(.section | if . == "needs" then "needs you" else title_of | ascii_downcase end)"]
+              | if length == 0 then empty
+                else "-1|", ("Since last look: \(join(", "))" | wrap($w - 2) | .[] | "-1| \($c.grey)\(.)\($c.fg)") end
             end )
         | capture("^((?<e>[^\u001f|]*)\u001f)?(?<k>[^|]*)\\|(?<l>.*)$"; "s") | "\(.k)|\(.e // "")|\(.l | plain | length)|\(.l)"' <<<"$VIEW"
 }
@@ -321,11 +361,12 @@ bottom() { # width, interval
         | " \($c.grey)\("─" * $max)\($c.fg)", (.[] | " \($c.grey)\(.)\($c.fg)")'
 }
 
-lane_count() { jq --argjson all "$ALLCLOSED" "$ORDER_JQ"' ordered($all) | length' <<<"$VIEW"; }
+lane_count() { list_jq "$STYLE_JQ_PR$FILTER_JQ"' ordered($all; $f; $peek) | length'; }
 
 # The lane at a display index, in the same order as body().
 lane_at() { # index -> one line of JSON
-    jq -c --argjson i "$1" --argjson all "$ALLCLOSED" "$ORDER_JQ"' ordered($all)[$i] // empty' <<<"$VIEW"
+    [ "$1" -ge 0 ] || return 0 # jq would take -1 as the last lane
+    list_jq -c --argjson i "$1" "$STYLE_JQ_PR$FILTER_JQ"' ordered($all; $f; $peek)[$i] // empty'
 }
 
 # layout fills TOP (the lane lines), TOPKIND and TOPWIDTH (each line's kind and width,
@@ -612,6 +653,8 @@ restore_lane() { # lane JSON
 # lane), confirmed. Open lanes, worktrees and branches are never touched.
 clear_closed() { # all | reviews
     local root name
+    # never a lane the filter hides: a refresh may have hidden one since the first click
+    list_jq -e "$STYLE_JQ_PR$FILTER_JQ"' all(.[] | select(.section == "closed"); matches($f))' >/dev/null || return 0
     while IFS="$(printf '\t')" read -r root name; do
         [ -n "$name" ] || continue
         bash "$HERE/lane.sh" clear --repo "$root" --lane "$name" >/dev/null 2>&1 || MSG="could not clear $name"
@@ -726,7 +769,7 @@ arrow() { # up | down | left | right
             case "$1:$(fold_state "$lane")" in
                 left:unfolded)
                     toggle_fold "$(jq -r '.lane' <<<"$lane")"
-                    CURID="L$(jq -r '.lane' <<<"$lane")" ;;
+                    CURID="$(jq -r "$STYLE_JQ_PR$FILTER_JQ"' eid' <<<"$lane")" ;;
                 right:folded) toggle_fold "$(jq -r '.lane' <<<"$lane")" ;;
             esac ;;
     esac
@@ -872,6 +915,7 @@ case "${1:-}" in
             *) usage "panel.sh --frame [--width N] [--interval S] [--selected I] [--seen JSON] [--feed] [--height H] [--rowmap]" ;;
         esac
     done
+    filters_load
     refresh_view
     if [ "$feed" -eq 1 ]; then
         frame "$w" "$interval" "$sel" "$height" >/dev/null
@@ -903,6 +947,7 @@ FETCH_PRS=1
 interval="$(configured_interval)"
 sel=0 MSG=""
 reset_view
+filters_load
 old_stty="$(stty -g 2>/dev/null)"
 restore() {
     printf '\033[?1000l\033[?1006l\033[?25h\033[?1049l'
