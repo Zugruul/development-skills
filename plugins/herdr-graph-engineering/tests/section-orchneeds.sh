@@ -66,10 +66,47 @@ check "the panel says it is there" "press Enter there" "$out"
 nstate "done" opencode
 nclick 8 "$row" | ng panel --frame --width 60 --feed >/dev/null
 check "OpenCode: the same keys and text" "w1:p1 text /reload-plugins" "$(nsent | tail -1)"
-check "the second line sends the second prompt" "w1:p1 text go on with the lanes" "$(nstate idle codex; nclick 8 "$(nrow '▶ go on' "$frame")" | ng panel --frame --width 60 --feed >/dev/null; nsent | tail -1)"
+check "the second line sends the second prompt" "w1:p1 text go on with the lanes" "$(nstate idle codex; nclick 8 "$(nrow '▶ go on' "$(ng panel --frame --width 60)")" | ng panel --frame --width 60 --feed >/dev/null; nsent | tail -1)"
+
+echo "== orchestrator needs: a busy orchestrator, the click waits =="
+nretry() { printf '\033[99~' | ng panel --frame --width 60 --feed; }
+nstate working
+frame_h="$(ng panel --frame --width 60 --height 30)"
+out="$(nclick 8 "$(nrow '▶ /reload-plugins' "$frame_h")" | ng panel --frame --width 60 --height 30 --feed)"
+check "working, with lanes and a pane height: nothing is sent yet" "0" "$(nsent | grep -c .)"
+check "the line says it waits" "waiting: the orchestrator is busy" "$(grep -A1 -F '▶ /reload-plugins' <<<"$out")"
+check "the selected prompt line has its own cursor" "┃  ▶ /reload-plugins" "$out"
+check_absent "never two arrows" "› " "$out"
+check "a refresh while still working keeps it" "waiting: the orchestrator is busy" "$(nretry)"
+check "and sends nothing" "0" "$(nsent | grep -c .)"
+nstate blocked
+check "blocked keeps it waiting too" "waiting: the orchestrator is busy" "$(nretry)"
+nstate idle
+out="$(nretry)"
+check "idle: cleared first" "w1:p1 keys ctrl+e ctrl+u" "$(nsent | head -1)"
+check "then the text" "w1:p1 text /reload-plugins" "$(nsent | tail -1)"
+check "the line says it is inserted" "inserted: press Enter in the orchestrator" "$(grep -A1 -F '▶ /reload-plugins' <<<"$out")"
+nretry >/dev/null
+check "it is typed once only" "1" "$(nsent | grep -c ' text ')"
+nstate working
+check_absent "the next turn drops the inserted note" "inserted:" "$(nretry)"
+nstate working
+nclick 8 "$row" | ng panel --frame --width 60 --feed >/dev/null
+out="$(nclick 8 "$row" | ng panel --frame --width 60 --feed)"
+check_absent "a second click cancels the wait" "waiting: the orchestrator" "$out"
+check "and says so" "cancelled" "$out"
+nstate idle
+nretry >/dev/null
+check "a cancelled prompt is never typed" "0" "$(nsent | grep -c .)"
+nstate working
+nclick 8 "$row" | ng panel --frame --width 60 --feed >/dev/null
+nstate idle claude w2:p2
+out="$(nretry)"
+check "the pane changed while waiting: nothing is sent" "0" "$(nsent | grep -c .)"
+check_absent "and the wait is dropped" "waiting: the orchestrator" "$out"
 
 echo "== orchestrator needs: when nothing may be typed =="
-for st in working blocked unknown; do
+for st in blocked unknown; do
     nstate "$st"
     out="$(nclick 8 "$row" | ng panel --frame --width 60 --feed)"
     check "$st: nothing is sent" "0" "$(nsent | grep -c .)"
