@@ -433,7 +433,7 @@ pn two a "done"; pn two c running --goal "first"; pn two d running --goal "secon
 check "two open goals add +1 more" "+1 more" "$(pframe 60)"
 check "also when the pane is narrow" "+1 more" "$(flat "$(pframe 28)")"
 check_absent "without colour there is no escape code" $'\033' "$(pframe 60)"
-check "with colour the text keeps the normal colour and the node is grey" "$(printf '\033')" "$(PP_COLOR='' pframe 60)"
+check "with colour: a yellow mark, a grey node, the text in the normal colour" "$(printf '\033[38;2;210;153;34m\342\227\216\033[39m\033[38;2;139;148;158m c: \033[39mfirst')" "$(PP_COLOR='' pframe 60)"
 
 click() { printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2"; }
 rowof() { grep -n -- "$2" <<<"$1" | head -1 | cut -d: -f1; }
