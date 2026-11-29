@@ -273,7 +273,7 @@ DV_DRAW_JQ='
         (if $i < $gh then ($content.g[$i] | slice($x; $vw)) elif $i < $total then $content.u[$i - $gh] else [] end)
         | [part(" "; "")] + map(. as $s | {t: $s[0], s: $s[1], id: (if $s[2] != "" then "ref.\(. as $_ | $refs | index($s[2]))" else "" end)});
     # title: lane, type and section, cut so [close] always shows
-      ($section | if . == "needs" then "NEEDS YOU" else ascii_upcase end) as $sec
+      ($section | secname) as $sec
     | ("\($lane | oneline) · \($type | oneline) · \($sec)" | cut($w - 10)) as $title
     | def tabpart($name):
         if $tab == $name then (if $c.bold == "" then btn("tab.\($name)"; "‹\($name)›"; "") else btn("tab.\($name)"; "[\($name)]"; "active") end)
@@ -352,7 +352,7 @@ view_build() { # width, height
         --argjson px "$V_PX" --argjson py "$V_PY" --arg tab "$V_TAB" \
         --arg lane "$V_LANE" --arg type "$V_TYPE" --arg section "$V_SECTION" \
         --arg long "$long" --arg short "$short" --arg msg "${MSG:-}" --argjson left "$DV_LEFT" \
-        --arg iv "[◷ $label]" "$DOC_CLEAN_JQ"' ["interval", $iv] as $i | [$i, ["refresh", "[↻]"]] as $right | '"$DV_DRAW_JQ" <<<"$V_CONTENT")
+        --arg iv "[◷ $label]" "$DOC_CLEAN_JQ""$DOC_SECTION_JQ"' ["interval", $iv] as $i | [$i, ["refresh", "[↻]"]] as $right | '"$DV_DRAW_JQ" <<<"$V_CONTENT")
     V_PLACE=keep V_FOCUS=""
 }
 
