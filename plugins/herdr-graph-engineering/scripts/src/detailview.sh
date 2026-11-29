@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # src/detailview.sh -- sourced by panel.sh; not run by itself.
-# The in-panel detail view of one lane, which [detail] opens: the tabs graph, report and
-# info. It draws in the panel's pane in place of the list; [close] and Esc go back. It uses
+# The in-panel detail view of one lane, which [detail] opens: the tabs graph, goals, report
+# and info. It draws in the panel's pane in place of the list; [close] and Esc go back. It uses
 # panel.sh's VIEW, STYLE, MSG, interval, sel, CLICK_ROW/CLICK_COL and its button actions.
 #
 # Every row of the view is one screen row. Rows are built as parts {t: text, s: style,
@@ -39,14 +39,119 @@ view_lane() { # -> the open lane's JSON from VIEW, or nothing
 }
 
 view_take() { # lane JSON: the open lane as just read; everything drawn from it is built again
-    V_JSON="$1" V_CKEY=""
+    V_JSON="$1" V_CKEY="" V_GOALS=""
     IFS=$'\037' read -r V_TYPE V_SECTION <<<"$(jq -r '"\(.pattern // "")\u001f\(.section // "")"' <<<"$1")"
 }
 
-view_open() { # lane JSON
+# The goals tab: its data, from the one lane file (closed/ for a closed lane), read when the
+# tab is first drawn after a read of the lanes; the cursor (a goal's id), what the user
+# opened or folded, and the follow flag, which asks the next draw to show the cursor's entry.
+# Only a key that moves the cursor, opens or folds, and opening the tab set it: a scroll, a
+# click and a refresh never do.
+V_GOALS="" V_GCUR="" V_GSET='{}' V_FOLLOW=0
+V_EID=() V_EOPEN=() V_EFIRST=() V_ELAST=()
+
+view_goals_load() {
+    local dir sub=""
+    [ "$V_SECTION" != closed ] || sub=closed/
+    dir="$(lane_dir "$V_ROOT" 2>/dev/null)" || return 1
+    [ -f "$dir/$sub$V_LANE.yaml" ] || return 1
+    # a lane can be larger than one argument may be: it goes through a pipe
+    V_GOALS="$(read_json "$dir/$sub$V_LANE.yaml" | jq -c '{goals: (.goals // []),
+        human: [(.graph // {}) | to_entries[] | select(.value.human != null) | .key],
+        asking: [(.questions // [])[] | select(.answer == null) | .node // empty]}')"
+}
+
+# {"<path>": {there, sum}} of each file an open entry names; a sum only for a regular file
+view_goal_facts() {
+    local p path sum there
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        path="$(view_path "$p")" sum="" there=false
+        [ ! -e "$path" ] || there=true
+        if [ -f "$path" ] && [ -r "$path" ]; then sum="$(cksum <"$path" | awk '{print $1 " " $2}')"; fi
+        jq -cn --arg p "$p" --argjson t "$there" --arg s "$sum" '{($p): {there: $t, sum: $s}}'
+    done < <(doc_goal_paths "$V_GOALS" "$V_GSET") | jq -sc 'add // {}'
+}
+
+view_goals_content() {
+    local id open first last
+    V_EID=() V_EOPEN=() V_EFIRST=() V_ELAST=()
+    if [ -z "$V_GOALS" ] && ! view_goals_load; then
+        V_GOALS=""
+        V_CONTENT="$(doc_note "Cannot read the lane's goals." $((V_W - 2)))"
+        V_CONTENT="$(jq -c '.u |= map([[" ", "grey", ""]] + .)' <<<"$V_CONTENT")"
+        return 0
+    fi
+    V_CONTENT="$(doc_goals "$V_JSON" "$V_GOALS" "$(view_goal_facts)" "$V_GSET" "$V_GCUR" $((V_W - 1)))"
+    V_GCUR="$(jq -r '.cur // ""' <<<"$V_CONTENT")"
+    while read -r id open first last; do
+        V_EID+=("$id") V_EOPEN+=("$open") V_EFIRST+=("$first") V_ELAST+=("$last")
+    done < <(jq -r '.e[]? | "\(.id) \(.open) \(.first) \(.last)"' <<<"$V_CONTENT")
+}
+
+view_goal_at() { # -> GAT, the cursor's place in the entries, or fails
+    local i
+    for ((i = 0; i < ${#V_EID[@]}; i++)); do
+        if [ "${V_EID[$i]}" = "$V_GCUR" ]; then GAT="$i"; return 0; fi
+    done
+    return 1
+}
+
+view_goal_set() { # true | false: the cursor's entry open or folded
+    [ -n "$V_GCUR" ] || return 0
+    V_GSET="$(jq -c --arg i "$V_GCUR" --argjson v "$1" '.[$i] = $v' <<<"$V_GSET")"
+}
+
+view_goal_toggle() {
+    view_goal_at || return 0
+    if [ "${V_EOPEN[$GAT]}" = true ]; then view_goal_set false; else view_goal_set true; fi
+}
+
+# Up or down: while a part of the cursor's open entry shows and it goes on past that edge,
+# the view scrolls three rows through it; else the cursor moves, and the view follows it.
+view_goal_move() { # -1 | 1
+    local first last bottom
+    view_goal_at || return 0
+    first="${V_EFIRST[$GAT]}" last="${V_ELAST[$GAT]}" bottom=$((V_SCROLL + V_BH - 1))
+    if [ "${V_EOPEN[$GAT]}" = true ] && [ "$first" -le "$bottom" ] && [ "$last" -ge "$V_SCROLL" ]; then
+        if { [ "$1" -gt 0 ] && [ "$last" -gt "$bottom" ]; } || { [ "$1" -lt 0 ] && [ "$first" -lt "$V_SCROLL" ]; }; then
+            view_scroll $((3 * $1))
+            return 0
+        fi
+    fi
+    GAT=$((GAT + $1))
+    if [ "$GAT" -ge 0 ] && [ "$GAT" -lt "${#V_EID[@]}" ]; then V_GCUR="${V_EID[$GAT]}"; fi
+    V_FOLLOW=1
+}
+
+view_goal_key() { # KEY, on the goals tab
+    case "$1" in
+        up) view_goal_move -1 ;;
+        down) view_goal_move 1 ;;
+        wheelup) view_scroll -3 ;;
+        wheeldown) view_scroll 3 ;;
+        right) view_goal_set true; V_FOLLOW=1 ;;
+        left) view_goal_set false; V_FOLLOW=1 ;;
+        char)
+            case "$CHAR" in
+                "") view_goal_toggle; V_FOLLOW=1 ;;
+                G) V_FOLLOW=1 ;;
+            esac ;;
+    esac
+}
+
+view_tab() { # name
+    V_TAB="$1" V_SCROLL=0 V_CKEY=""
+    [ "$1" != goals ] || V_FOLLOW=1
+}
+
+view_open() { # lane JSON [tab: graph]
     view_take "$1"
     V_FILE=0
     V_OPEN=1 V_TAB=graph V_STEP=0 V_X=0 V_Y=0 V_SCROLL=0 V_PLACE=keep V_DRAG=0
+    V_GCUR="" V_GSET='{}' V_FOLLOW=0
+    [ "${2:-graph}" = graph ] || view_tab "$2"
     V_ROOT="$(jq -r .root <<<"$1")" V_LANE="$(jq -r .lane <<<"$1")"
     DC_LANE="" ARMED=""
     tty_mode "$DV_DRAG_ON"
@@ -208,8 +313,14 @@ view_content() {
                 V_CONTENT="$(doc_report "${F_NODE[$V_FILE]}" "${F_REF[$V_FILE]}" "${F_PATH[$V_FILE]}" "$((V_FILE + 1))/${#F_PATH[@]}" $((V_W - 2)))"
             fi ;;
         info) V_CONTENT="$(doc_info "$V_JSON" $((V_W - 2)))" ;;
+        goals) view_goals_content; key="$(view_ckey)" ;;
     esac
     V_CKEY="$key"
+}
+
+# what V_CONTENT was built from
+view_ckey() {
+    if [ "$V_TAB" = goals ]; then printf '%s\n' "goals|$V_W|$V_GCUR|$V_GSET"; else printf '%s\n' "$V_TAB|$V_STEP|$V_W"; fi
 }
 
 # The frame: every row of the view, from V_CONTENT. Output lines:
@@ -256,7 +367,9 @@ DV_DRAW_JQ='
     . as $content
     | ($content.g | map(map(.[0] | length) | add // 0) | max // 0) as $gw
     | ($content.g | length) as $gh
-    | ([$content.g[], $content.u[] | .[] | .[2] | select(. != "")] | reduce .[] as $l ([]; if index($l) then . else . + [$l] end)) as $refs
+    # a goals header names a target, not a link
+    | def goaltarget: $tab == "goals" and test("^goal:[0-9]+$");
+    ([$content.g[], $content.u[] | .[] | .[2] | select(. != "" and (goaltarget | not))] | reduce .[] as $l ([]; if index($l) then . else . + [$l] end)) as $refs
     | ($w - 2) as $vw
     | ($gh + ($content.u | length)) as $total
     # where the graph is: as it was, centred on the node that needs a look, or on the same spot
@@ -266,24 +379,37 @@ DV_DRAW_JQ='
            | [(($row[0:$i] | map(.[0] | length) | add // 0) + (($row[$i][0] | length) / 2 | floor)), $r]] | .[0]) as $at
          | (if $at != null then $at else [($px * $gw / 1000 | floor), ($py * $gh / 1000 | floor)] end) as $mid
          | [$mid[0] - ($vw / 2 | floor), $mid[1] - ($bh / 2 | floor)] end) as $want
+    # follow the goals cursor: its header in sight, with as much of the entry as fits; the
+    # first entry keeps the heading above it
+    | ([$content.e // [] | .[] | select(.id == $cursor)][0]) as $ce
+    | (if $follow and $tab == "goals" and $ce != null then
+         (if $ce.first <= $want[1] then (if $ce.first == 1 then 0 else $ce.first end)
+          elif $ce.last >= $want[1] + $bh then [$ce.first, $ce.last - $bh + 1] | min
+          else $want[1] end) as $wy | [$want[0], $wy]
+       else $want end) as $want
     | ([[$want[0], $gw - $vw] | min, 0] | max) as $x
     | ([[$want[1], $total - $bh] | min, 0] | max) as $y
     | (if $tab == "graph" then $x else 0 end) as $x
     | def row($i):
         (if $i < $gh then ($content.g[$i] | slice($x; $vw)) elif $i < $total then $content.u[$i - $gh] else [] end)
-        | [part(" "; "")] + map(. as $s | {t: $s[0], s: $s[1], id: (if $s[2] != "" then "ref.\(. as $_ | $refs | index($s[2]))" else "" end)});
+        # (the goals tab draws its own first column, the cursor'"'"'s)
+        | (if $tab == "goals" then [] else [part(" "; "")] end)
+          + map(. as $s | {t: $s[0], s: $s[1], id: (if $s[2] == "" then "" elif ($s[2] | goaltarget) then $s[2]
+                else "ref.\(. as $_ | $refs | index($s[2]))" end)});
     # title: lane, type and section, cut so [close] always shows
       ($section | if . == "needs" then "NEEDS YOU" else ascii_upcase end) as $sec
     | ("\($lane | oneline) · \($type | oneline) · \($sec)" | cut($w - 10)) as $title
+    # four tabs need 32 columns: below that, short names
     | def tabpart($name):
-        if $tab == $name then (if $c.bold == "" then btn("tab.\($name)"; "‹\($name)›"; "") else btn("tab.\($name)"; "[\($name)]"; "active") end)
-        else btn("tab.\($name)"; "[\($name)]"; "grey") end;
+        (if $w >= 32 then $name else {graph: "grf", goals: "gls", report: "rpt", info: "inf"}[$name] end) as $label
+        | if $tab == $name then (if $c.bold == "" then btn("tab.\($name)"; "‹\($label)›"; "") else btn("tab.\($name)"; "[\($label)]"; "active") end)
+        else btn("tab.\($name)"; "[\($label)]"; "grey") end;
       # status: a message, else the tab'"'"'s long text (with the directions left to pan), else its short one
       (if $tab == "graph" then
          ([(if $x > 0 then "←" else empty end), (if $x < $gw - $vw then "→" else empty end),
            (if $y > 0 then "↑" else empty end), (if $y < $total - $bh then "↓" else empty end)] | join("")) as $more
          | [(if $more != "" then "\($long) · pan \($more)" else empty end), $long, $short]
-       elif $total == 0 then [$long, $short]
+       elif $total == 0 or ($tab == "goals" and $total <= $bh) then [$long, $short]
        else ["rows \($y + 1)-\([$y + $bh, $total] | min) of \($total)"] end) as $st
     | (if $msg != "" then ($msg | oneline | cut($vw))
        else ([$st[] | select(. != "" and length <= $vw)] | .[0]) // ($st[-1] | cut($vw)) end) as $status
@@ -294,7 +420,7 @@ DV_DRAW_JQ='
        else
          [[part(" "; "")] + ($left | buttons) | . + [pad($w - 1 - width - $rn)] + ($right | buttons)] end) as $foot
     | [ [part(" "; ""), part($title; "bold")] | . + [pad($w - 8 - width), btn("close"; "[close]"; "grey")],
-        [part(" "; ""), tabpart("graph"), part(" "; ""), tabpart("report"), part(" "; ""), tabpart("info")],
+        [part(" "; ""), tabpart("graph"), part(" "; ""), tabpart("goals"), part(" "; ""), tabpart("report"), part(" "; ""), tabpart("info")],
         [part(" "; ""), part("─" * $vw; "grey")],
         (range(0; $bh) as $i | row($y + $i)),
         [part(" "; ""), part("─" * $vw; "grey")],
@@ -317,7 +443,7 @@ view_build() { # width, height
         VMAPS=("close=$((${#short} + 2))-$((${#short} + 8))")
         return 0
     fi
-    if [ "$V_CKEY" != "$V_TAB|$V_STEP|$V_W" ]; then
+    if [ "$V_CKEY" != "$(view_ckey)" ]; then
         if [ "$V_TAB" = graph ] && [ "$V_STEP" -eq 0 ]; then view_first; else view_static; fi
         view_body_rows
         view_content
@@ -337,6 +463,7 @@ view_build() { # width, height
             esac
         fi
     fi
+    [ "$V_TAB" != goals ] || long="↑↓ move · Enter open · Esc close" short="Enter open"
     label="$(label_of "$interval")"
     scroll="$V_Y"
     [ "$V_TAB" = graph ] || scroll="$V_SCROLL"
@@ -350,10 +477,11 @@ view_build() { # width, height
     done < <(jq -r --argjson c "$STYLE" --argjson w "$V_W" --argjson bh "$V_BH" --argjson nf "$DV_NF" \
         --argjson x "$V_X" --argjson y "$scroll" --arg place "$V_PLACE" --arg focus "$V_FOCUS" \
         --argjson px "$V_PX" --argjson py "$V_PY" --arg tab "$V_TAB" \
+        --arg cursor "$V_GCUR" --argjson follow "$([ "$V_FOLLOW" -eq 1 ] && echo true || echo false)" \
         --arg lane "$V_LANE" --arg type "$V_TYPE" --arg section "$V_SECTION" \
         --arg long "$long" --arg short "$short" --arg msg "${MSG:-}" --argjson left "$DV_LEFT" \
         --arg iv "[◷ $label]" "$DOC_CLEAN_JQ"' ["interval", $iv] as $i | [$i, ["refresh", "[↻]"]] as $right | '"$DV_DRAW_JQ" <<<"$V_CONTENT")
-    V_PLACE=keep V_FOCUS=""
+    V_PLACE=keep V_FOCUS="" V_FOLLOW=0
 }
 
 view_frame() { # width, height: the view as text
@@ -445,7 +573,8 @@ view_click() {
     fi
     case "$id" in
         close) view_close ;;
-        tab.*) V_TAB="${id#tab.}" V_SCROLL=0 V_CKEY="" ;;
+        tab.*) view_tab "${id#tab.}" ;;
+        goal:*) V_GCUR="${id#goal:}"; view_goal_toggle ;;
         zi) view_step $((V_STEP + 1)) ;;
         zo) view_step $((V_STEP - 1)) ;;
         fit) view_fit ;;
@@ -462,7 +591,7 @@ view_click() {
     esac
 }
 
-view_scroll() { # rows: the text of the report and info tabs
+view_scroll() { # rows: the text of the goals, report and info tabs
     V_SCROLL=$((V_SCROLL + $1))
     [ "$V_SCROLL" -ge 0 ] || V_SCROLL=0
 }
@@ -477,6 +606,14 @@ view_key() { # KEY
         esc) view_close; return 0 ;;
     esac
     [ "$V_H" -ge "$DV_MIN_H" ] || return 0
+    if [ "$1" = char ] && [ "$CHAR" = G ] && [ "$V_TAB" != goals ]; then
+        view_tab goals
+        return 0
+    fi
+    if [ "$V_TAB" = goals ]; then
+        view_goal_key "$1"
+        return 0
+    fi
     if [ "$V_TAB" != graph ]; then
         case "$1" in
             up) view_scroll -1 ;;

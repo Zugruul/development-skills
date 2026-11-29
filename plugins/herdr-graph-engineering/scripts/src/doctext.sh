@@ -219,6 +219,144 @@ doc_report() { # node, recorded path, absolute path, "k/n", width
     fi
 }
 
+# The goals tab: the lane's goals (lane.sh's .goals, see src/goals.sh), the open ones under
+# "Now" in graph order, the others under "Past", newest end first. An entry is open (its
+# fields) or folded (its header and its sentence). An open goal starts open, a past one
+# folded; SET ({"<id>": bool}) holds what the user changed. The header row's third value is
+# "goal:<id>", a click target and no link: the link rules above never make that value.
+# shellcheck disable=SC2016
+DOC_GOAL_JQ='
+    def isopen($set): (.id | tostring) as $k | if $set | has($k) then $set[$k] else .ended == null end;
+    def isurl: test("^https?://[^\\s\"<>`]+$");
+    # a value that names a local file: an absolute path, else what the link rules take for one
+    def lpath: if . == "" or isurl then "" elif startswith("/") or startswith("~/") then . else target end;
+    def gsteps: [(.steps // [])[] | {name: (.name // ""), result: (.result // ""), ref: (.ref // "")}];'
+
+# The local paths an open entry names, one a line: those the tab checks.
+doc_goal_paths() { # goals JSON, SET
+    jq -r --argjson set "$2" "$DOC_CLEAN_JQ$DOC_LINK_JQ$DOC_GOAL_JQ"'
+        [.goals[] | select(isopen($set)) | (.from.ref // ""), (.ref // ""), (.output // ""), (.brief // ""), (gsteps[].ref)]
+        | map(select(. == oneline and lpath != "")) | unique[]' <<<"$1"
+}
+
+# Input on stdin: the view's lane, the goals file's part and the facts of the checked files
+# ({"<path>": {there, sum}}). Prints {g, u, e: [{id, open, first, last}], cur}.
+# shellcheck disable=SC2016
+DOC_GOALS_JQ='
+    def age: (. | floor) | if . < 0 then 0 else . end
+        | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m" else "\(. / 3600 | floor)h" end;
+    def clock: fromdateiso8601
+        | if strflocaltime("%Y-%m-%d") == (now | strflocaltime("%Y-%m-%d")) then strflocaltime("%H:%M")
+          else strflocaltime("%b %d %H:%M") end;
+    def cuttext($n): if length <= $n then . elif $n < 1 then "" else .[0:$n - 1] + "…" end;
+    .[0] as $lane | .[1] as $file | .[2] as $facts
+    | $file.goals as $all
+    | ($lane.nodes | map({(.node): .}) | add // {}) as $nodes
+    | ($lane.nodes | map(.node)) as $order
+    | ([$order[] as $n | $all[] | select(.node == $n and .ended == null)]) as $now
+    | ([$all[] | select(.ended != null)] | sort_by(.ended, .id) | reverse) as $past
+    | (($now + $past) | map(.id | tostring)) as $ids
+    | (if ($ids | index($cursor)) != null then $cursor else ($ids[0] // "") end) as $cur
+    | def human($n): ($file.human | index($n)) != null;
+      def asking($n): ($file.asking | index($n)) != null;
+      def state: if .ended != null then "closed" elif human(.node) and asking(.node) then "waiting"
+          elif human(.node) and ($nodes[.node].status // "") == "waiting" then "answered"
+          else ($nodes[.node].status // "running") end;
+      def gmark: if .ended == null then
+              (state | if . == "waiting" or . == "blocked" then ["?", "blocked"] elif . == "running" then ["⟳", "running"] else ["·", "grey"] end)
+          else (.result // "" | if . == "pass" then ["✓", "done"] elif . == "fail" or . == "changes" then ["✗", "failed"]
+              elif . == "replaced" then ["↷", "grey"] else ["·", "grey"] end) end;
+      # [the long right end of a header, the short one]
+      def ends: state as $s
+          | (if .started == null then "" else (now - (.started | fromdateiso8601) | age) end) as $a
+          | if .ended != null then
+                [(if .started == null then "ended \(.ended | clock)" else "\(.started | clock) → \(.ended | clock)" end) + " · \(.result)", (.result // "")]
+            elif $s == "waiting" then ["waiting for you · \($a)", $a]
+            elif $s == "answered" then ["answered, not yet recorded", "answered"]
+            else [$a, $a] end;
+      def row($t; $s): [[" " + $t, $s, ""]];
+      def note($t; $s): ([14, ([$w - ($t | length), 5] | max)] | min) as $in
+          | $t | words($s; "") | wrap($w - $in)[] | [[" " * $in, "grey", ""]] + .;
+      def lead($label): "     " + ($label + "         ")[0:9];
+      def field($label; $words): $words | hang(lead($label); "grey"; $w)[];
+      def plain($v): $v | oneline | words("plain"; "");
+      # a recorded value: a URL or a path is a link (view_open_link checks it), anything else text
+      def value($v): ($v | oneline) as $c
+          | if $c != $v then plain($v) elif ($c | isurl) then [word($c; "plain"; $c; 1)]
+            elif ($c | lpath) != "" then [word($c; "plain"; $c; 1)] else plain($c) end;
+      def gone($v): if $facts[$v] != null and ($facts[$v].there | not) then note("(no such file)"; "grey") else empty end;
+      def changed($v; $sum): if ($sum // "") != "" and ($facts[$v].sum // "") != "" and $facts[$v].sum != $sum
+          then note("file changed after this goal closed"; "red") else empty end;
+      def link($label; $before; $v; $sum): if ($v // "") == "" then empty else
+          field($label; $before + value($v)), gone($v), changed($v; $sum) end;
+      def why: .why as $y
+          | if $y == "retry" then
+                ($nodes[.node].max // 0) as $m
+                | "retry \(.retry)" + (if $m > 0 then "/\($m)" else "" end) + (if (.after // "") != "" then " after \(.after)" else "" end)
+            else {start: "node start", "follow-up": "follow-up", finding: "review finding", user: "you added scope", rerun: "run again"}[$y] // ($y // "") end;
+      def details:
+          . as $g | state as $s
+          | ($g.output // "") as $o
+          | field("why"; plain(why)),
+            link("from"; (if ($g.from.node // "") != "" and ($g.from.ref // "") != "" then plain($g.from.node) else [] end); ($g.from.ref // ""); $g.from.sum),
+            (if $g.started != null then field("started"; plain($g.started | clock)) else empty end),
+            (if $g.ended != null then field("finished"; plain($g.ended | clock)
+                + (if $g.started != null then plain("(\(($g.ended | fromdateiso8601) - ($g.started | fromdateiso8601) | age))") | .[0].sp = 2 else [] end)) else empty end),
+            field("result"; if $g.ended != null then plain($g.result // "") + (if $g.exit != null then plain("exit \($g.exit)") | .[0].sp = 2 else [] end)
+                else plain({waiting: "waiting for your answer", answered: "answered, not yet recorded"}[$s] // $s) end),
+            link("evidence"; []; $g.ref; (if $g.ended != null then $g.ref_sum else "" end)),
+            # the goal'"'"'s own report: once the file is there, or when the close stored its checksum
+            (if $o != "" and $o != ($g.ref // "") and ($facts[$o].there == true or ($g.ended != null and ($g.output_sum // "") != "")) then
+                link("report"; []; $o; (if $g.ended != null then $g.output_sum else "" end)),
+                (if $g.ended != null and ($g.output_sum // "") == "" then note("no checksum: the file did not exist when this goal closed"; "grey") else empty end)
+             else empty end),
+            link("brief"; []; $g.brief; ""),
+            ($g | gsteps | to_entries[]
+             | .value as $v | (if .key == 0 then "steps" else "" end) as $label
+             | field($label; plain($v.name) + plain(if $v.result == "pass" then "✓" else "✗" end)
+                 + (if $v.ref != "" then value($v.ref) else [] end)),
+               gone($v.ref));
+      def entry:
+          . as $g
+          | ($g.id | tostring) as $id
+          | ($g | isopen($set)) as $open
+          | ($g | gmark) as $m
+          | ($g | ends) as $e
+          | ([$all[] | select(.node == $g.node and .id <= $g.id)] | length) as $no
+          | ($g.node + " · goal \($no)" | oneline) as $left
+          | (if ($left | length) + ($e[0] | length) + 6 <= $w then $e[0] else $e[1] end) as $right
+          | ($left | cuttext($w - 6 - ($right | length))) as $left
+          | {id: $id, open: $open, rows: (
+              [ [[(if $id == $cur then "›" else " " end), "bold", ""], [(if $open then "▾ " else "▸ " end), "grey", ""],
+                 [$m[0] + " ", $m[1], ""], [$left, "bold", ""],
+                 [" " * ([$w - 5 - ($left | length) - ($right | length), 1] | max), "", ""], [$right, "grey", ""]]
+                | map(.[2] = "goal:\($id)") ]
+              + if $open then
+                    [($g.text | plain(.))[] | .] as $words
+                    | [($words | wrap($w - 5)[] | [["     ", "", ""]] + .),
+                       (if $g.source == "pattern" or $g.source == "retry-default" then
+                            ("(default text; no goal was given)" | words("grey"; "") | wrap($w - 5)[] | [["     ", "", ""]] + .) else empty end),
+                       ($g | details)]
+                else [row("    " + ($g.text | oneline | cuttext($w - 5)); "plain")] end)};
+      def block: reduce (.[] | entry) as $x (.;
+          .e += [{id: $x.id, open: $x.open, first: (.u | length), last: ((.u | length) + ($x.rows | length) - 1)}]
+          | .u += $x.rows);
+      def section($head; $list): . as $acc | reduce ($list[] | entry) as $x ($acc | .u += [row($head; "bold")];
+          .e += [{id: $x.id, open: $x.open, first: (.u | length), last: ((.u | length) + ($x.rows | length) - 1)}]
+          | .u += $x.rows);
+    {g: [], u: [], e: [], cur: $cur}
+    | if ($all | length) == 0 then
+          .u = [("No recorded goals. Recording starts at the lane'"'"'s next node update." | words("grey"; "") | wrap($w - 1)[] | [[" ", "grey", ""]] + .)]
+      else
+          (if ($now | length) > 0 then section("Now"; $now) else .u += [row("No current goal."; "grey")] end)
+          | if ($past | length) > 0 then .u += [[]] | section("Past (\($past | length)), newest first"; $past) else . end
+      end'
+
+doc_goals() { # lane JSON, goals JSON, facts JSON, SET, cursor id, width
+    printf '%s\n%s\n%s\n' "$1" "$2" "$3" | jq -s -c --argjson set "$4" --arg cursor "$5" --argjson w "$6" \
+        "$DOC_CLEAN_JQ$DOC_WRAP_JQ$DOC_LINK_JQ$DOC_GOAL_JQ$DOC_GOALS_JQ"
+}
+
 # The info tab: what the old detail popup showed, and the lane's pull requests.
 doc_info() { # lane JSON, width
     # shellcheck disable=SC2016
