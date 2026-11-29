@@ -225,7 +225,7 @@ check "28 columns: the title is cut, [close] stays" "[close]" "$(drow "$(dg pane
 open48="$(dbutton 48 9 "$BIG")"
 out="$(printf '%s' "$open48" | dg panel --frame --width 48 --height 9 --selected "$BIG" --feed)"
 check "9 rows: too short, one row" "pane too short for detail [close]" "$out"
-check "nothing else" "1" "$(grep -c . <<<"$out")"
+check "nothing else" "[1]" "[$(grep -c . <<<"$out")]"
 check "9 rows, narrow: the short form" "too short [close]" "$(dg panel --frame --width 30 --height 9 --view big)"
 col="$(jq -Rr 'split("[close]")[0] | length + 1' <<<"$out")"
 check "its [close] works" "WORKING" "$({ printf '%s' "$open48"; dclick "$col" 1; } | dg panel --frame --width 48 --height 9 --selected "$BIG" --feed)"
@@ -417,10 +417,22 @@ printf '# T\n\nred \033[31mtext\033[0m bell\a rtl\xe2\x80\xaeevil zero\xe2\x80\x
 dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/evil.md >/dev/null
 out="$(rview odd 80 20 report)"
 check "no control, direction or zero-width characters reach the terminal; wide ones become boxes" "red [31mtext[0m bell rtlevil zerowidth c1x wide □□ end tab" "$(tr -s ' ' <<<"$out")"
-check "no escape byte at all" "0" "$(grep -c "$(printf '\033')" <<<"$out")"
+check "no escape byte at all" "[0]" "[$(grep -c "$(printf '\033')" <<<"$out")]"
 ln -sf "$D_REPO/README.md" "$D_REPO/docs/link.md"
 dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/link.md >/dev/null
 check "a symbolic link is not read" "Cannot show this file: not a regular file" "$(rview odd 80 20 report)"
+check_absent "and offers no [open]" "[open]" "$(rview odd 80 20 report)"
+# a file that becomes a link after [open] was drawn: the click checks again
+printf 'plain\n' >"$D_REPO/docs/swap.md"
+dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/swap.md >/dev/null
+f="$(rview odd 80 20 report)"
+check "a regular file offers [open]" "[open]" "$f"
+tab="$(dat "$(dg panel --frame --width 80 --height 20 --view odd)" "[report]")" press="$(dat "$f" "[open]")"
+: >"$D_TMP/opener.log"; : >"$D_TMP/browser.log"
+out="$({ printf '%b' "$tab"; sleep 3; ln -sf "$D_REPO/README.md" "$D_REPO/docs/swap.md"; printf '%b' "$press"; } | dg panel --frame --width 80 --height 20 --view odd --feed)"
+sleep 0.3
+check "[open] on a symbolic link runs no opener" "[]" "[$(cat "$D_TMP/opener.log" "$D_TMP/browser.log")]"
+check "and says why" "not opened: not a regular file" "$out"
 mkdir -p "$D_REPO/docs/dir.md"
 dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/dir.md >/dev/null
 check "a directory is not read" "Cannot show this file: not a regular file" "$(rview odd 80 20 report)"
@@ -461,10 +473,10 @@ check "a path the repository has not: the report's own folder" "$D_REPO/docs/sib
 check "a Markdown link to a web page" "https://example.com/page" "$(clicked browser "web page")"
 check "a path inside a code block" "$D_REPO/src/main.sh" "$(clicked opener "cat src/main.sh" 1 >/dev/null; : >"$D_TMP/opener.log"; f="$(rview rep 60 40 report)"; row="$(grep -n 'cat src/main.sh' <<<"$f" | cut -d: -f1)"; col="$(jq -Rr 'split("src/main.sh")[0] | length + 2' <<<"$(sed -n "${row}p" <<<"$f")")"; rview rep 60 40 report "$(printf '\\033[<0;%s;%sM' "$col" "$row")" >/dev/null; sleep 0.3; cat "$D_TMP/opener.log")"
 for t in "and/or" "e.g." "Node.js" "/herdr:afk" "javascript:alert(1)" "bad"; do
-    check "not a link: $t" "nothing=" "nothing=$(clicked opener "$t")$(cat "$D_TMP/browser.log")"
+    check "not a link: $t" "[]" "[$(clicked opener "$t")$(cat "$D_TMP/browser.log")]"
 done
 check "a path that does not exist says so" "no such file: " "$(clicked opener "docs/nothing-here.md" >/dev/null; cat "$D_TMP/clicked.out")"
-check "a link from a file never starts a program or launcher" "nothing=" "nothing=$(clicked opener "run me")"
+check "a link from a file never starts a program or launcher" "[]" "[$(clicked opener "run me")]"
 check "and says why" "not opened: a program or launcher" "$(cat "$D_TMP/clicked.out")"
 # a long path wraps over rows; every row opens it
 long="docs/a-very-long-folder-name/with-a-very-long-file-name-too.md"
@@ -494,7 +506,7 @@ for want in "type    custom" "status  open · NEEDS YOU" "idea    ship the [31me
     check "info: $want" "$want" "$(sed 's/^ //' <<<"$out")"
 done
 check_absent "info: only the last 10 history lines" "step-1 " "$(sed 's/$/ /' <<<"$out")"
-check "info: lane strings are cleaned" "0" "$(grep -c "$(printf '\033')\|$(printf '\xe2\x80\xae')" <<<"$out")"
+check "info: lane strings are cleaned" "[0]" "[$(grep -c "$(printf '\033')\|$(printf '\xe2\x80\xae')" <<<"$out")]"
 check "info: [answer] while the lane asks" "[answer]" "$(tail -1 <<<"$out")"
 pst() { printf '{}' >"$D_TMP/state.json"; : >"$D_TMP/calls.log"; }
 pst
