@@ -31,6 +31,6 @@ Auto-close is **off by default**, and a new orchestrator session starts off. **O
 
 ## What on means
 
-`bash "../../scripts/cleanup.sh" check` then removes the worktree of a DONE lane (its agent disposed of) and closes the lane, only when every removal check of an AFK removal holds: a merged pull request lane, every node and extra criterion done, a clean and pushed checkout, no ignored file that is not build output, no other agent or lane in it, no open question. Never `--force`; the branch is kept; each removal is recorded for the user (`decide.sh digest`). Otherwise it prints `AUTOCLOSE WAIT` with the reason and asks the cleanup question as usual. `lane.sh restore` brings a closed lane back.
+`bash "../../scripts/cleanup.sh" check` then removes the worktree of a DONE lane (its agent disposed of) and closes the lane, only when every removal check of an AFK removal holds: a merged pull request lane, every node and extra criterion done, a clean and pushed checkout, no ignored file that is not build output, no other agent or lane in it, no open question. Never `--force`; the branch is kept; each removal is recorded for the user (`decide.sh digest`). Otherwise it prints `AUTOCLOSE WAIT` with the reason and asks the cleanup question as usual. `bash "../../scripts/restore.sh" --lane L --repo R` (the panel's `[restore]`) brings a closed lane back with its worktree and its agent.
 
 With auto-close off, a worktree is removed only on the user's yes (`cleanup.sh`).
