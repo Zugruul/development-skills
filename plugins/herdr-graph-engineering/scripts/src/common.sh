@@ -58,6 +58,15 @@ lane_file() { # repo dir, lane
 # <lock>.reap removes a stale lock. A waiter gives up after about 10 s on one holder; each new
 # holder starts the count again.
 LOCK_DIR=""
+# For diagnosis only: with HERDR_GRAPH_LOCK_TRACE=FILE, each lock event is a line appended to
+# FILE, so the line order is the event order. "acquired" is written after the lock is taken and
+# "releasing" and "removing-stale" before it is removed: two "acquired" lines for one folder
+# with neither between them are two holders. Builtins only, to change the timing little.
+lock_trace() { # event [detail]
+    [ -n "${HERDR_GRAPH_LOCK_TRACE:-}" ] || return 0
+    printf '%s pid=%s lock=%s%s\n' "$1" "$$" "$LOCK_DIR" "${2:+ $2}" 2>/dev/null >>"$HERDR_GRAPH_LOCK_TRACE" || true
+}
+
 lock() { # repo dir
     lock_in "$(lane_dir "$1")"
 }
@@ -72,7 +81,7 @@ lock_in() { # folder: take the lock folder inside it
             # Read the owner again: the first read may be old, and the lock a live process's
             # by now. A dead process cannot unlock, and no one else removes without the
             # guard, so a lock that still names it stays stale until we remove it.
-            [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" != "$pid" ] || rm -rf "$LOCK_DIR"
+            [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" != "$pid" ] || { lock_trace removing-stale "owner=$pid"; rm -rf "$LOCK_DIR"; }
             rmdir "$LOCK_DIR.reap"
             continue
         fi
@@ -85,10 +94,17 @@ lock_in() { # folder: take the lock folder inside it
         sleep 0.1
     done
     printf '%s\n' "$$" >"$LOCK_DIR/pid"
+    lock_trace acquired
     trap 'unlock' EXIT
 }
 
 unlock() {
+    local owner=""
+    if [ -n "$LOCK_DIR" ] && [ -n "${HERDR_GRAPH_LOCK_TRACE:-}" ]; then
+        # the pid the folder names now: another one means this release removes a lock not ours
+        { read -r owner <"$LOCK_DIR/pid"; } 2>/dev/null
+        lock_trace releasing "owner=${owner:-none}"
+    fi
     [ -n "$LOCK_DIR" ] && rm -rf "$LOCK_DIR"
     LOCK_DIR=""
 }
