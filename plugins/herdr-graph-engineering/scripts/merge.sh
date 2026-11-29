@@ -37,7 +37,9 @@
 # cleanup.sh check", whatever the nodes say. A gate that is ready and was never recorded gets
 # "start gate <node> (gate.sh --detach)" as its next action.
 # A draft is marked ready first, since GitHub merges no draft. Never --admin, --auto or
-# --delete-branch; never approves; never pushes. A CI job GitHub never started over billing is
+# --delete-branch; never approves. It pushes only in one case, and only in run: GitHub reports a
+# conflict that is in the version lines only, so it runs bump-at-merge.sh in the lane's
+# checkout and pushes the lane's branch (never forced); a later sweep merges. A CI job GitHub never started over billing is
 # reported in GitHub's words (from the check run's annotations). The merge is recorded for the user like any AFK
 # decision (decide.sh), whether or not AFK is on.
 # Exit codes: 0 ok, 1 error (gh refused), 2 usage, 6 not mergeable.
@@ -294,6 +296,24 @@ for name in $plugins; do
     version_above "$ours" "$theirs" || no "plugin $name is at $ours on the branch, not above $theirs on $base: the version is not set" \
         "run bash \"$HERE/bump-at-merge.sh\" --repo \"${wt:-<a checkout of $branch>}\" --base $base, then push" land
 done
+# A conflict in the version lines only needs no agent: bump-at-merge.sh resolves it, and refuses
+# any other conflict, leaving the branch as it was (then this returns). It can arise only where
+# the base moved a version. The new head is not merged here: CI has not run on it.
+rebump() {
+    local name fork moved="" out new
+    [ -n "$wt" ] && git -C "$repo" remote get-url origin >/dev/null 2>&1 || return 0
+    fork="$(git -C "$repo" merge-base "$base" "$head")" || return 0
+    for name in $plugins; do [ "$(version_in "$repo" "$base" "$name")" = "$(version_in "$repo" "$fork" "$name")" ] || moved=1; done
+    [ -n "$moved" ] || return 0
+    [ "$cmd" = run ] || no "the pull request has a conflict, and $base moved a version" "merge.sh sweep (it re-bumps by itself when only the version lines conflict)"
+    out="$(bash "$HERE/bump-at-merge.sh" --repo "$wt" --base "$base" 2>&1)" || return 0
+    [[ "$out" == *"BUMPED "* ]] || return 0
+    new="$(git -C "$wt" rev-parse --short=7 HEAD)"
+    git -C "$wt" push -q origin "HEAD:refs/heads/$branch" >/dev/null 2>&1 ||
+        no "only the version lines conflicted: re-bumped at $new, but the push failed" "push the branch, then sweep again" land
+    no "only the version lines conflicted: re-bumped and pushed $new" "sweep again once CI passes" land
+}
+[ "$(jq -r '.mergeable // ""' <<<"$pj")" != CONFLICTING ] || rebump
 case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE) ;; CONFLICTING) no "the pull request has a conflict" "merge $base into the branch, resolve, push" ;; *) no "GitHub has not said yet whether it can merge" "sweep again later" land ;; esac
 checks="$(jq -r '[(.statusCheckRollup // [])[] | select(if has("conclusion") or has("status")
         then (.status != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS", "NEUTRAL", "SKIPPED") | not))

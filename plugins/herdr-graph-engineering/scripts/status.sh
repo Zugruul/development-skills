@@ -212,6 +212,7 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
           | (if $bgkey != "" and ($l.busycache[$bgkey].busy // false) then null else $said end) as $drift
           | (($s.steps // []) | last) as $step
           | {node: $n, status: $st, result: ($s.result // ""), retries: ($s.retries // 0),
+             needs: ($g.needs // []), when: ($g.when // ""), retry: ($g.retry // null),
              agent: $ag, live: ($a.status // ""), seq: ($a.seq // null), drift: $drift, bgkey: $bgkey,
              run: ($s.run // ""), rev: ($s.rev // 0), output: ($s.output // ""), claim: $cl,
              max: ([$l.graph[] | select(.retry.to == $n) | .retry.max] | max // 0),
@@ -302,7 +303,7 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
          question_live: ($q == "" and ($asks | length) > 0), attention: $att,
          pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),
          workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""),
-         branch: ($l.branch // ""), prs: ($l.prs // []),
+         branch: ($l.branch // ""), gate: ($l.gate // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
          root: $l.root, status: ($l.status // ""), history: ($l.history // [] | length),
          recorded_pr: $pr, waiting_merge: $waits, next: $next,
          questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null)}],
