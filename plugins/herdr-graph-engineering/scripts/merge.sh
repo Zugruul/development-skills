@@ -26,14 +26,15 @@
 #   a {human:} done check is met
 #   (the lane is done); the pull request is open, from the lane's branch, at the checkout's head,
 #   the checkout clean; no changes requested or review required; no conflict; every CI check
-#   passed.
+#   passed (but see billing, below).
 # A merged pull request comes before every other condition: "the pull request is MERGED; next: run
 # cleanup.sh check", whatever the nodes say. A gate that is ready and was never recorded gets
 # "start gate <node> (gate.sh --detach)" as its next action.
 # A draft is marked ready first, since GitHub merges no draft. Never --admin, --auto or
-# --delete-branch; never approves; never pushes. A CI job GitHub never started over billing is
-# reported in GitHub's words (from the check run's annotations). The merge is recorded for the user like any AFK
-# decision (decide.sh), whether or not AFK is on.
+# --delete-branch; never approves; never pushes. A CI job GitHub never started over billing (the
+# check run's annotations say it) counts as skipped, not failed; the MERGE READY and MERGED lines
+# and the merge record name it. The merge is recorded for the user like any AFK decision
+# (decide.sh), whether or not AFK is on.
 # Exit codes: 0 ok, 1 error (gh refused), 2 usage, 6 not mergeable.
 # shellcheck disable=SC2016
 set -uo pipefail
@@ -115,6 +116,15 @@ verdict() { # ready true|false, reason, next action: kept for status.sh
 no() { # reason, next action
     verdict false "$1" "$2"
     die "NOT MERGEABLE: $lane: $1; next: $2" 6
+}
+
+# did GitHub never start this job over billing? Only when every annotation of the check run says
+# so: a job that ran and failed has others. An unreadable or empty answer is no.
+billing_not_started() { # owner/repo, check run id
+    local notes
+    notes="$(cd "$repo" && "$GH" api "repos/$1/check-runs/$2/annotations" 2>/dev/null </dev/null)" || return 1
+    jq -e --arg m "The job was not started because recent account payments have failed or your spending limit needs to be increased" \
+        'type == "array" and length > 0 and all(.[]; (.message // "") | startswith($m))' >/dev/null 2>&1 <<<"$notes"
 }
 
 command -v "$GH" >/dev/null 2>&1 || no "gh is not installed" "tell the user"
@@ -202,27 +212,34 @@ for name in $plugins; do
         "run bash \"$HERE/bump-at-merge.sh\" --repo \"${wt:-<a checkout of $branch>}\" --base $base, then push"
 done
 case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE) ;; CONFLICTING) no "the pull request has a conflict" "merge $base into the branch, resolve, push" ;; *) no "GitHub has not said yet whether it can merge" "sweep again later" ;; esac
-checks="$(jq -r '[(.statusCheckRollup // [])[] | select(if has("conclusion") or has("status")
+# one line per CI check that did not pass: its check run's id, when it is a failed job whose
+# annotations may say it never started (an Actions job's id is its check run's id), else "-"; name
+checks="$(jq -r '(.statusCheckRollup // [])[] | select(if has("conclusion") or has("status")
         then (.status != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS", "NEUTRAL", "SKIPPED") | not))
-        else (.state != "SUCCESS") end) | .name // .context // "check"] | join(", ")' <<<"$pj")"
-if [ -n "$checks" ]; then
-    # a job GitHub never started over billing is no failure of the branch's; an Actions job's id
-    # is its check run's id
-    billing="The job was not started because recent account payments have failed or your spending limit needs to be increased"
-    slug="$(jq -r '.url // "" | capture("^https?://[^/]+/(?<r>[^/]+/[^/]+)/pull/").r' <<<"$pj" 2>/dev/null)"
-    for id in $(jq -r '(.statusCheckRollup // [])[] | select(.conclusion == "FAILURE" or .conclusion == "STARTUP_FAILURE")
-            | .detailsUrl // "" | capture("/(job|runs)/(?<id>[0-9]+)/?$").id' <<<"$pj"); do
-        [ -n "$slug" ] || break
-        notes="$(cd "$repo" && "$GH" api "repos/$slug/check-runs/$id/annotations" 2>/dev/null)" || continue
-        ! jq -e --arg m "$billing" 'any(.[]?; (.message // "") | contains($m))' >/dev/null 2>&1 <<<"$notes" ||
-            no "$billing" "the user must fix GitHub billing"
-    done
-    no "CI checks not passed: $checks" "wait for CI, or fix the failing check and push"
+        else (.state != "SUCCESS") end)
+    | [(if .status == "COMPLETED" and ((.conclusion // "") | IN("FAILURE", "STARTUP_FAILURE"))
+          then [.detailsUrl // "" | capture("/(job|runs)/(?<id>[0-9]+)/?$").id][0] else null end // "-"),
+       .name // .context // "check"] | @tsv' <<<"$pj")"
+slug="$(jq -r '.url // "" | capture("^https?://[^/]+/(?<r>[^/]+/[^/]+)/pull/").r' <<<"$pj" 2>/dev/null)"
+failed="" billed=""
+while IFS=$'\t' read -r id name; do
+    [ -n "$id" ] || continue
+    if [ "$id" != - ] && [ -n "$slug" ] && billing_not_started "$slug" "$id"; then
+        billed="${billed:+$billed, }$name"
+    else
+        failed="${failed:+$failed, }$name"
+    fi
+done <<<"$checks"
+[ -z "$failed" ] || no "CI checks not passed: $failed" "wait for CI, or fix the failing check and push"
+skipped="" passed="every CI check passed"
+if [ -n "$billed" ]; then
+    skipped=" (CI skipped, not started for billing: $billed)"
+    passed="every CI check that ran passed; skipped, not started by GitHub for billing: $billed"
 fi
 
-verdict true "ready to merge" "merge.sh sweep"
+verdict true "ready to merge$skipped" "merge.sh sweep"
 if [ "$cmd" = check ]; then
-    printf 'MERGE READY %s %s %s\n' "$lane" "$url" "$head"
+    printf 'MERGE READY %s %s %s%s\n' "$lane" "$url" "$head" "$skipped"
     exit 0
 fi
 if [ "$(jq -r .isDraft <<<"$pj")" = true ]; then
@@ -234,11 +251,11 @@ Nothing else was tried; tell the user."; }
 merged_url="$url"
 verdict false "the pull request is MERGED" "run cleanup.sh check"
 bash "$HERE/decide.sh" add --by merge --session "$session" --class merge --lane "$lane" --repo "$repo" \
-    --what "merged $url ($method) at ${head:0:7}" --why "its gate and reviews hold for that commit, and every CI check passed" \
+    --what "merged $url ($method) at ${head:0:7}" --why "its gate and reviews hold for that commit, and $passed" \
     --source "auto-merge $state" --reversible partly --undo "revert the merge with a new pull request" >/dev/null ||
     echo "NOT RECORDED: tell the user $url was merged" >&2
 bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --text "auto-merged $url at ${head:0:7}" >/dev/null 2>&1 || true
-printf 'MERGED %s %s\n' "$lane" "$url"
+printf 'MERGED %s %s%s\n' "$lane" "$url" "$skipped"
 # the merge stands whatever the update does
 bash "$HERE/self-update.sh" merged --shown --repo "$repo" --session "$session" --pr "$url" ||
     echo "SELF-UPDATE FAILED: tell the user; self-update.sh run --repo $repo tries again" >&2
