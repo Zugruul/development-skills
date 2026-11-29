@@ -211,6 +211,8 @@ Notify once: `herdr notification show "<lane> done" --body "<one line>"`.
 
 You may commit, push the lane branch and open a draft pull request without asking. **Ask before** marking a pull request ready, posting to a pull request or issue, or anything outside the lane's checkout. **Never** merge unless auto-merge is on for that lane, and then only with `bash "../../scripts/merge.sh" run --lane L --repo R` (the `auto-merge` skill; it also marks the draft ready). **Never** approve, force-push or delete a branch.
 
+**Versions are set at merge time.** Lanes do not bump versions in their branches; say so in a brief when the repository asks for a bump. Right before a merge (yours, or when you tell the user it is ready), run `bash "../../scripts/bump-at-merge.sh" --repo <worktree>`, push, wait for CI, then merge; one pull request at a time (the `concurrency` skill).
+
 ## Reviews (`review` and stack lanes)
 
 The output keeps one shape: per pull request, the replies, then **one `COMMENT` review** holding every new inline finding, whose **body is the summary**. Never approve, request changes, merge, push or mark ready.

@@ -153,6 +153,13 @@ check "the panel shows the same reason" "waiting to merge: CI checks not passed"
 ag commit -q --allow-empty -m after-check
 check "an old verdict is not shown for a new head" "waiting to merge: new commits since the last check" "$(a status --text --repo "$A_REPO")"
 anodes m
+mkdir -p "$A_TMP/wt-m/plugins/p" && echo 'version = "0.1.0"' >"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"
+git -C "$A_TMP/wt-m" add -A && git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t commit -q -m manifest
+anodes m
+echo 'version = "0.2.0"' >"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"
+git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t commit -q -am bump
+agh "$(apr m 1 OPEN)"
+check "a version-only commit after the gate does not block it" "MERGE READY m" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
 a lane ask --repo "$A_REPO" --lane m --text "still open?" >/dev/null
 agh "$(apr m 1 OPEN)"
 check "an open question blocks it" "open question" "$(a merge run --lane m --repo "$A_REPO" 2>&1)"
@@ -173,6 +180,31 @@ check_absent "never approves" "pr review" "$log"
 check "the merge is reported" "MERGED m https://github.com/o/r/pull/1" "$out"
 check "and recorded like an AFK decision" "merge" "$(asj '[.decisions[] | .class] | last')"
 check "listed for the user" "pull/1" "$(a decide digest)"
+
+echo "== auto-merge: bump-at-merge.sh, then merge.sh run, in one go =="
+bman() { # checkout, version: the manifests of plugin demo
+    local d
+    for d in .claude-plugin .codex-plugin; do
+        mkdir -p "$1/plugins/demo/$d" && printf '{\n  "name": "demo",\n  "version": "%s"\n}\n' "$2" >"$1/plugins/demo/$d/plugin.json"
+    done
+}
+bcommit() { git -C "$1" add -A && git -C "$1" -c user.name=t -c user.email=t@t commit -q -m "$2"; }
+bman "$A_REPO" 0.3.0; bcommit "$A_REPO" demo
+alane b
+a lane set --repo "$A_REPO" --lane b --key pr --value https://github.com/o/r/pull/3 >/dev/null
+echo code >"$A_TMP/wt-b/plugins/demo/b.sh"; bcommit "$A_TMP/wt-b" "fix: b"
+anodes b
+gated="$(git -C "$A_TMP/wt-b" rev-parse HEAD)"
+# another pull request merges first and takes the next version
+bman "$A_REPO" 0.3.1; bcommit "$A_REPO" "fix: other"
+out="$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t bash "$PLUGIN/scripts/bump-at-merge.sh" --repo "$A_TMP/wt-b" 2>&1)"
+check "the bump merges the base and takes the next version" "BUMPED demo 0.3.2" "$out"
+a session automerge on --repo "$A_REPO" --lane b >/dev/null
+agh "$(apr b 3 OPEN)"
+out="$(a merge run --lane b --repo "$A_REPO" 2>&1)"; rc=$?
+check_rc "the bump commit does not make the pass stale: it merges" 0 "$rc"
+check "at the bumped head, with no new gate" "pr merge https://github.com/o/r/pull/3 --squash --match-head-commit $(git -C "$A_TMP/wt-b" rev-parse HEAD)" "$(cat "$A_TMP/gh.log")"
+check "while the pass is still the one from before the bump" "$gated" "$(al b '.nodes | to_entries | .[0].value.head')"
 
 echo "== afk cleanup: the nine checks =="
 a decide seen >/dev/null
@@ -237,4 +269,4 @@ a session afk off >/dev/null
 git -C "$A_REPO" worktree prune 2>/dev/null
 rm -rf "$A_TMP"
 export XDG_STATE_HOME="$A_STATE_OLD"; unset XDG_CONFIG_HOME
-unset -f ag ready a asj al agh ast dec alane anodes apr refused cgh cagents refuse_afk
+unset -f bman bcommit ag ready aasj al agh ast dec alane anodes apr refused cgh cagents refuse_afk

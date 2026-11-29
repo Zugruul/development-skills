@@ -12,6 +12,7 @@ Run `pwd` and read the repository's commit message rules. Go straight to the cod
 
 ## Boundaries
 - Work only in this checkout and on this branch. Do not push, open a pull request, merge or rebase onto anything; the orchestrator does that.
+- Do not bump versions in your branch, even where the repository asks for a bump: the orchestrator sets them once, at merge time.
 - The smallest fix that does what the brief asks. No refactors, no clean-ups, no unrelated changes. If the brief is too ambiguous to act on, ask.
 - Add a focused test or assertion for the fix, next to the existing tests. Run only that test, if it runs quickly; the full gate runs after the pull request is open. Commit the fix and its test together.
 - When the gate fails and you are sent back, fix exactly what it reports and commit again; the orchestrator pushes it to the same pull request.
