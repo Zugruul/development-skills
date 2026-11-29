@@ -54,24 +54,34 @@ lane_file() { # repo dir, lane
 }
 
 # A lock is a folder (mkdir is atomic everywhere) holding the owner's pid.
-# A lock whose process is gone is stale and is taken over.
+# A lock whose process is gone is stale and is taken over. Only the holder of the guard folder
+# <lock>.reap removes a stale lock. A waiter gives up after about 10 s on one holder; each new
+# holder starts the count again.
 LOCK_DIR=""
 lock() { # repo dir
     lock_in "$(lane_dir "$1")"
 }
 
 lock_in() { # folder: take the lock folder inside it
-    local dir="$1" tries=0 pid
+    local dir="$1" tries=0 pid seen="" hint=""
     mkdir -p "$dir"
     LOCK_DIR="$dir/.lock"
     while ! mkdir "$LOCK_DIR" 2>/dev/null; do
         pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
-        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-            rm -rf "$LOCK_DIR"
+        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && mkdir "$LOCK_DIR.reap" 2>/dev/null; then
+            # Read the owner again: the first read may be old, and the lock a live process's
+            # by now. A dead process cannot unlock, and no one else removes without the
+            # guard, so a lock that still names it stays stale until we remove it.
+            [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" != "$pid" ] || rm -rf "$LOCK_DIR"
+            rmdir "$LOCK_DIR.reap"
             continue
         fi
+        if [ -n "$pid" ] && [ "$pid" != "$seen" ]; then seen="$pid" tries=0; fi
         tries=$((tries + 1))
-        [ "$tries" -lt 100 ] || die "LOCKED: $LOCK_DIR is held by process ${pid:-?}"
+        if [ "$tries" -ge 100 ]; then
+            [ ! -d "$LOCK_DIR.reap" ] || hint="; if no script is running, remove the folder $LOCK_DIR.reap"
+            die "LOCKED: $LOCK_DIR is held by process ${pid:-?}$hint"
+        fi
         sleep 0.1
     done
     printf '%s\n' "$$" >"$LOCK_DIR/pid"

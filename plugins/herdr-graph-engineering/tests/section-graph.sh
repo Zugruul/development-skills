@@ -80,12 +80,34 @@ check "the answer is in the history" "answer: try once more" "$(lf '.history | j
 
 echo "== graph: lock =="
 g lane new --repo "$REPO" --lane busy --pattern investigate --idea "why" >/dev/null
-for i in $(seq 1 12); do g lane node --repo "$REPO" --lane busy --node investigate --status running --note "w$i" >/dev/null 2>&1 & done; wait
-check_rc "parallel writes lose nothing" 12 "$(lf '[.history[] | select(test(" w[0-9]+$"))] | length' busy)"
+for i in $(seq 1 12); do g lane node --repo "$REPO" --lane busy --node investigate --status running --note "w$i" >"$G_TMP/writer-$i.log" 2>&1 & done; wait
+wrote="$(lf '[.history[] | select(test(" w[0-9]+$"))] | length' busy)"
+check_rc "parallel writes lose nothing" 12 "$wrote"
+# the cause, when a write is lost: what each writer printed
+[ "$wrote" -eq 12 ] || for i in $(seq 1 12); do sed "s/^/     w$i: /" "$G_TMP/writer-$i.log"; done
 d="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
 mkdir "$d/.lock" && echo 999999 >"$d/.lock/pid"
 out="$(g lane node --repo "$REPO" --lane busy --node investigate --status "done" --result pass 2>&1)"; rc=$?
 check_rc "a stale lock of a dead process is taken over" 0 "$rc"
+# The race, forced: while the waiter asks whether the old holder (999999) lives, that holder
+# is gone and a live process (this one) holds the lock. kill and sleep are stand-ins.
+RACE="$G_TMP/race"; mkdir -p "$RACE/.lock"; echo 999999 >"$RACE/.lock/pid"
+out="$(bash -c '. "$1"; d="$2" live="$3"
+    kill() { [ "$2" != 999999 ] && { command kill "$@"; return; }; echo "$live" >"$d/.lock/pid"; return 1; }
+    sleep() { :; }
+    lock_in "$d"; echo TOOK' _ "$SC/src/common.sh" "$RACE" "$$" 2>&1)"; rc=$?
+check_rc "a waiter never takes the lock from a live holder" 1 "$rc"
+check "it waits for the new holder" "is held by process $$" "$out"
+check "the new holder's lock stays" "$$" "$(cat "$RACE/.lock/pid" 2>/dev/null)"
+# a queue that moves is no deadlock: the limit counts the wait on one holder
+sleep 60 & other=$!
+rm -rf "$RACE"; mkdir -p "$RACE/.lock"; echo "$$" >"$RACE/.lock/pid"
+out="$(bash -c '. "$1"; d="$2" a="$3" b="$4" n=0
+    sleep() { n=$((n + 1)); if [ "$n" -ge 240 ]; then rm -rf "$d/.lock"; elif [ $((n % 80)) -eq 0 ]; then
+        if [ $((n % 160)) -eq 0 ]; then echo "$a"; else echo "$b"; fi >"$d/.lock/pid"; fi; }
+    lock_in "$d"; echo TOOK' _ "$SC/src/common.sh" "$RACE" "$$" "$other" 2>&1)"
+command kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+check "a waiter outlasts a queue of holders longer than one limit" "TOOK" "$out"
 
 echo "== graph: kinds =="
 # A fake PATH: only the fake agents, jq, yq and the system tools. Real agent CLIs never leak in.
