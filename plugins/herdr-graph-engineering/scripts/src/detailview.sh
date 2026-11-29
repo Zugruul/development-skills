@@ -128,7 +128,7 @@ view_buttons() {
                 label="[next $next/$n]"
                 items="[\"next\",\"$label\"]" w=${#label}
             fi
-            if [ "$n" -gt 0 ] && [ -e "${F_PATH[$V_FILE]}" ]; then
+            if [ "$n" -gt 0 ] && [ -f "${F_PATH[$V_FILE]}" ] && [ ! -L "${F_PATH[$V_FILE]}" ]; then
                 if [ -n "$items" ]; then items="$items," w=$((w + 1)); fi
                 items="${items}[\"open\",\"[open]\"]" w=$((w + 6))
             fi
@@ -451,7 +451,7 @@ view_click() {
         fit) view_fit ;;
         interval) interval="$(next_interval "$interval")" ;;
         next) V_FILE=$(((V_FILE + 1) % ${#F_PATH[@]})) V_SCROLL=0 V_CKEY="" ;;
-        open) open_ref "${F_PATH[$V_FILE]}" "$V_JSON" ;;
+        open) view_open_link "${F_PATH[$V_FILE]}" ;; # checked again: the file may have changed
         answer) open_popup answer "$V_JSON" ;;
         ref.*) view_open_link "${V_REFS[${id#ref.}]}" ;;
         refresh) refresh_view; view_after_refresh ;;
