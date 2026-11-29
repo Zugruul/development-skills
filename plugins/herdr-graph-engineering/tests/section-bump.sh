@@ -40,6 +40,10 @@ check "after main moved, the next number comes from main" "BUMPED demo 0.4.1" "$
 check "on every manifest" "0.4.1 0.4.1 0.4.1 2.0.0 0.4.1 " "$(bversions)"
 check "with main merged in" "b.sh" "$(ls "$B_REPO/plugins/demo")"
 bonly "$gated"; check_rc "version commits and a clean merge of main are accepted" 0 $?
+# main already moved the version and is merged in before the bump: still one step past main
+bg checkout -q -b feat/c main~1 && echo c >"$B_REPO/plugins/demo/c.sh" && bg add -A && bg commit -q -m "fix: c" && bg merge -q --no-edit main
+check "a bump after merging a main that moved the version steps past it" "BUMPED demo 0.4.1" "$(bump)"
+bg checkout -q feat/a
 echo more >>"$B_REPO/plugins/demo/a.sh" && bg commit -q -am "fix: more"
 bonly "$gated"; check_rc "any other commit needs the gate again" 1 $?
 sed -i.bak 's/"name": "x"/"name": "y"/' "$B_REPO/.claude-plugin/marketplace.json" && rm "$B_REPO/.claude-plugin/marketplace.json.bak"
@@ -55,4 +59,27 @@ check "and says what to do" "does not merge cleanly" "$out"
 check "the branch is as it was" "$before $(printf '')" "$(bg rev-parse HEAD) $(bg status --porcelain)"
 echo x >"$B_REPO/dirty"
 check "a dirty checkout is refused" "uncommitted changes" "$(bump)"
+
+echo "== passes: base edits near the lane's lines =="
+B_REPO="$B_TMP/near"
+git init -q -b main "$B_REPO"
+bfile() { cat >"$B_REPO/f.txt"; bg add -A && bg commit -q -m "$1"; }
+seq 1 40 | bfile init
+bg checkout -q -b feat/n && seq 1 40 | sed 's/^10$/lane/' | bfile "fix: lane"
+gated="$(bg rev-parse HEAD)"
+bg checkout -q main && seq 1 40 | sed 's/^12$/base/' | bfile near
+bg checkout -q feat/n && bg merge -q --no-edit main
+check "the base's line is merged in" "base" "$(cat "$B_REPO/f.txt")"
+bonly "$gated"; check_rc "a clean base merge two lines away keeps the pass" 0 $?
+# the same lines without context, at another place: not the same change
+bg checkout -q -b feat/mv main && { seq 1 11; echo base; seq 13 20; echo added; seq 21 40; } | bfile "feat: add"
+gated="$(bg rev-parse HEAD)"
+{ seq 1 11; echo base; seq 13 30; echo added; seq 31 40; } | bfile "fix: move"
+bonly "$gated"; check_rc "a commit that moves the lane's lines needs the gate again" 1 $?
+# so does a merge of the base that was edited by hand
+bg checkout -q main && { seq 1 11; echo base; seq 13 37; echo late; seq 39 40; } | bfile late
+bg checkout -q feat/mv && bg reset -q --hard "$gated" && bg merge -q --no-commit main >/dev/null 2>&1
+{ seq 1 11; echo base; seq 13 30; echo added; seq 31 37; echo late; seq 39 40; } | bfile "merge main"
+bonly "$gated"; check_rc "a merge of the base that moves them needs the gate again" 1 $?
 rm -rf "$B_TMP"
+unset -f bfile

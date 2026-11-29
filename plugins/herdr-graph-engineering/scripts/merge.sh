@@ -19,6 +19,10 @@
 #   gate; each gate, and each review of the code (one that needs the last implementer node,
 #   directly or not; with no implementer node, every review), passed on the pull request's head,
 #   or on an older commit since which the lane's own diff is the same (src/owndiff.sh);
+#   no extra done criterion "ask <n>: ..." (a brief ask found missing) is unmet; other extra
+#   criteria may only be met after the merge, and do not block it; each plugins/<name> the
+#   branch changes has a version above the one on the base, fetched from origin just now
+#   (bump-at-merge.sh sets it; a bump another merge overtook is refused too);
 #   a {human:} done check is met
 #   (the lane is done); the pull request is open, from the lane's branch, at the checkout's head,
 #   the checkout clean; no changes requested or review required; no conflict; every CI check
@@ -27,7 +31,8 @@
 # cleanup.sh check", whatever the nodes say. A gate that is ready and was never recorded gets
 # "start gate <node> (gate.sh --detach)" as its next action.
 # A draft is marked ready first, since GitHub merges no draft. Never --admin, --auto or
-# --delete-branch; never approves; never pushes. The merge is recorded for the user like any AFK
+# --delete-branch; never approves; never pushes. A CI job GitHub never started over billing is
+# reported in GitHub's words (from the check run's annotations). The merge is recorded for the user like any AFK
 # decision (decide.sh), whether or not AFK is on.
 # Exit codes: 0 ok, 1 error (gh refused), 2 usage, 6 not mergeable.
 # shellcheck disable=SC2016
@@ -144,6 +149,9 @@ if [ -n "$bad" ]; then
     no "nodes not passed: $bad" "${todo:-finish or retry them}"
 fi
 jq -e 'any(.graph[]; .gate)' >/dev/null <<<"$l" || no "the lane's graph has no gate: nothing was verified" "the user merges"
+# "ask <n>: ..." is the form of a missing brief ask (orchestrate, "Check the brief before done")
+asks="$(jq -r '[(.done_extra // [])[] | select(.met != true) | .text | select(test("^\\s*ask\\s*#?[0-9]"; "i"))] | join("; ")' <<<"$l")" || die "could not read $file"
+[ -z "$asks" ] || no "an ask is not met: $asks" "send it to the implementer; once it is checked: lane.sh done-extra --met N"
 if jq -e '.status != "done" and any((.done // [])[]; type == "object" and .human)' >/dev/null <<<"$l"; then
     no "a done check that asks the user is not met" "ask the user"
 fi
@@ -160,6 +168,11 @@ esac
 [ "$(jq -r .headRefOid <<<"$pj")" = "$head" ] || no "the pull request's head $(jq -r '.headRefOid[0:7]' <<<"$pj") is not the checked branch head ${head:0:7}" "push the branch (or bring the checkout up to the pull request)"
 # a pass on an older commit holds while the lane's own diff is the same (src/owndiff.sh)
 base="$(jq -r 'if (.baseRefName // "") != "" then .baseRefName else "main" end' <<<"$pj")"
+if git -C "$repo" remote get-url origin >/dev/null 2>&1; then
+    # the versions and the lane's own diff are compared with the base as it is now
+    git -C "$repo" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null ||
+        no "could not fetch $base from origin" "sweep again later"
+fi
 ! git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$base" >/dev/null || base="origin/$base"
 stale="" todo=""
 while IFS=$'\t' read -r n kind passed; do
@@ -180,11 +193,32 @@ done <<<"$(jq -r '. as $l
     | [$n, (if ($g.gate // "") != "" then "gate" else "review" end), ($s.head // "-")] | @tsv' <<<"$l")"
 [ -z "$stale" ] || no "$stale passed on an older commit than the branch head ${head:0:7} and the lane's own diff against $base changed" "$todo"
 case "$(jq -r '.reviewDecision // ""' <<<"$pj")" in CHANGES_REQUESTED | REVIEW_REQUIRED) no "the pull request's review is $(jq -r .reviewDecision <<<"$pj")" "get the review the pull request asks for" ;; esac
+# a merge without a new version is never installed (self-update.sh compares versions)
+plugins="$(changed_plugins "$repo" "$base" "$head")" || no "the branch could not be compared with $base" "tell the user"
+for name in $plugins; do
+    theirs="$(version_in "$repo" "$base" "$name")"
+    ours="$(version_in "$repo" "$head" "$name")"
+    version_above "$ours" "$theirs" || no "plugin $name is at $ours on the branch, not above $theirs on $base: the version is not set" \
+        "run bash \"$HERE/bump-at-merge.sh\" --repo \"${wt:-<a checkout of $branch>}\" --base $base, then push"
+done
 case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE) ;; CONFLICTING) no "the pull request has a conflict" "merge $base into the branch, resolve, push" ;; *) no "GitHub has not said yet whether it can merge" "sweep again later" ;; esac
 checks="$(jq -r '[(.statusCheckRollup // [])[] | select(if has("conclusion") or has("status")
         then (.status != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS", "NEUTRAL", "SKIPPED") | not))
         else (.state != "SUCCESS") end) | .name // .context // "check"] | join(", ")' <<<"$pj")"
-[ -z "$checks" ] || no "CI checks not passed: $checks" "wait for CI, or fix the failing check and push"
+if [ -n "$checks" ]; then
+    # a job GitHub never started over billing is no failure of the branch's; an Actions job's id
+    # is its check run's id
+    billing="The job was not started because recent account payments have failed or your spending limit needs to be increased"
+    slug="$(jq -r '.url // "" | capture("^https?://[^/]+/(?<r>[^/]+/[^/]+)/pull/").r' <<<"$pj" 2>/dev/null)"
+    for id in $(jq -r '(.statusCheckRollup // [])[] | select(.conclusion == "FAILURE" or .conclusion == "STARTUP_FAILURE")
+            | .detailsUrl // "" | capture("/(job|runs)/(?<id>[0-9]+)/?$").id' <<<"$pj"); do
+        [ -n "$slug" ] || break
+        notes="$(cd "$repo" && "$GH" api "repos/$slug/check-runs/$id/annotations" 2>/dev/null)" || continue
+        ! jq -e --arg m "$billing" 'any(.[]?; (.message // "") | contains($m))' >/dev/null 2>&1 <<<"$notes" ||
+            no "$billing" "the user must fix GitHub billing"
+    done
+    no "CI checks not passed: $checks" "wait for CI, or fix the failing check and push"
+fi
 
 verdict true "ready to merge" "merge.sh sweep"
 if [ "$cmd" = check ]; then

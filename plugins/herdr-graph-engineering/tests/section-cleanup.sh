@@ -113,6 +113,28 @@ k lane set --repo "$K_REPO" --lane inv-1 --key status --value "done" >/dev/null
 out="$(k cleanup check --repo "$K_REPO" --lane inv-1 2>&1)"
 check "a done report lane with nothing unpushed is ready" "CLEANUP inv-1 (report lane is done" "$out"
 
+echo "== cleanup: run refuses an unmet extra done criterion =="
+klane rev-8 look/pr-8 review --input pr=https://github.com/o/r/pull/8
+kst '{}'
+k cleanup check --repo "$K_REPO" --lane rev-8 >/dev/null 2>&1
+k lane node --repo "$K_REPO" --lane rev-8 --node review --status "done" --result pass >/dev/null
+k lane node --repo "$K_REPO" --lane rev-8 --node approve --status "done" --result fail >/dev/null
+k lane node --repo "$K_REPO" --lane rev-8 --node post --status skipped >/dev/null
+k lane answer --repo "$K_REPO" --lane rev-8 --text yes >/dev/null
+k lane set --repo "$K_REPO" --lane rev-8 --key cleanup --value confirmed >/dev/null
+k lane done-extra --repo "$K_REPO" --lane rev-8 --text "the user read the draft" >/dev/null
+kst '{}'
+out="$(k cleanup run --repo "$K_REPO" --lane rev-8 2>&1)"; rc=$?
+check_rc "an open finished review lane with an unmet criterion is not removed" 6 "$rc"
+check "it names the criterion" "NOT READY: rev-8: unmet extra done: the user read the draft" "$out"
+check_absent "no worktree is removed" "worktree remove" "$(cat "$K_TMP/calls.log")"
+check "the lane stays open" "open" "$(klf '.status' rev-8)"
+
+echo "== cleanup: the orchestrator knows the leftover lines =="
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "orchestrate: the LEFTOVER line" '- `LEFTOVER <folder>' "$orch"
+check "orchestrate: the WORKSPACE NOT CLOSED line" '- `WORKSPACE NOT CLOSED <ws>' "$orch"
+
 echo "== cleanup: the user says no =="
 k lane answer --repo "$K_REPO" --lane inv-1 --text "no, keep it" >/dev/null
 k lane set --repo "$K_REPO" --lane inv-1 --key cleanup --value declined >/dev/null

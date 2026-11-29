@@ -22,6 +22,18 @@
 
 ### Chores
 - **release:** spec-workflow v0.114.2 (`dda28344`)
+- **release:** spec-workflow v0.114.2 (#639) (`c499f6b0`)
+  > * fix(herdr-graph-engineering): cleanup and close keep feedback, unmet asks and leftovers
+  > 
+  > - auto-done waits for the feedback loop before it closes a lane's agents;
+  >   dispose.sh --yes warns
+  > - cleanup.sh run refuses while an extra done criterion is unmet
+  > - an AFK or auto-close removal records LEFTOVER and WORKSPACE NOT CLOSED, and
+  >   the orchestrate skill says what to do with both lines
+  > - the removal record and the auto-close skill point to restore.sh
+  > - the README and the stub give the real cause of a leftover record folder
+  > 
+  > * chore(version): herdr-graph-engineering 0.41.2
 
 ## v0.114.1 — 2026-11-29
 
