@@ -2,8 +2,8 @@
 # section-restore-open.sh -- sourced by run-tests.sh; do not run standalone.
 # lane.sh restore and the panel's [restore] on the selected closed lane (green [confirm],
 # click only); a click on a file reference opens it (.html and URLs in the browser, other
-# files in $VISUAL / $EDITOR / the system opener, a terminal editor in a new Herdr tab); a
-# double click on a lane jumps to its agent.
+# files in $VISUAL / $EDITOR / the system opener, a terminal editor in a new Herdr tab); the
+# [go to] button of the selected lane focuses its agent (a double click does not).
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 O_TMP="$(mktemp -d)"
@@ -140,24 +140,27 @@ out="$(oclick 30 "$r" | ro panel --frame --width 48 --feed)"
 check "a missing file is reported" "no such file" "$out"
 : >"$MD"
 
-echo "== open: double click jumps =="
-ost '{"agents":{"a":{"name":"inv-md","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"working"}}}'
+echo "== open: [go to] on the selected lane =="
+agents='{"agents":{"a":{"name":"inv-md","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"working"}}}'
+ost "$agents"
 r="$(orow "md-lane  investigate")"
-oclick 30 "$r" | ro panel --frame --width 48 --feed >/dev/null
-check_absent "a single click on a lane does not jump" "agent focus" "$(cat "$O_TMP/calls.log")"
-ost '{"agents":{"a":{"name":"inv-md","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"working"}}}'
 { oclick 30 "$r"; oclick 30 "$r"; } | ro panel --frame --width 48 --feed >/dev/null
-check "a double click on a lane's first line jumps to its agent" "agent focus inv-md" "$(cat "$O_TMP/calls.log")"
-ost '{"agents":{"a":{"name":"inv-md","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"working"}}}'
+check_absent "a double click on a lane's first line does not jump" "agent focus" "$(cat "$O_TMP/calls.log")"
+ost "$agents"
 { oclick 20 $((r + 1)); oclick 20 $((r + 1)); } | ro panel --frame --width 48 --feed >/dev/null
-check "so does a double click on any other line of the lane" "agent focus inv-md" "$(cat "$O_TMP/calls.log")"
-ost '{"agents":{"a":{"name":"inv-md","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"working"}}}'
-{ oclick 30 "$r"; oclick 30 "$(orow "html-lane  investigate")"; } | ro panel --frame --width 48 --feed >/dev/null
-check_absent "two clicks on different lanes do not jump" "agent focus" "$(cat "$O_TMP/calls.log")"
-ost '{"agents":{"a":{"name":"inv-md","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"working"}}}'
-{ oclick 30 "$r"; sleep 2; oclick 30 "$r"; } | ro panel --frame --width 48 --feed >/dev/null
-check_absent "two clicks further apart than the window do not jump" "agent focus" "$(cat "$O_TMP/calls.log")"
-ost '{"agents":{"a":{"name":"inv-md","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"working"}}}'
-{ oclick 2 "$r"; oclick 2 "$r"; } | ro panel --frame --width 48 --feed >/dev/null
-check_absent "two clicks on the chevron fold twice, no jump" "agent focus" "$(cat "$O_TMP/calls.log")"
+check_absent "nor on any other line of the lane" "agent focus" "$(cat "$O_TMP/calls.log")"
+ost "$agents"
+# the display index of md-lane: its rank among the lane first lines
+idx=$(($(ro panel --frame --width 48 | head -n "$r" | grep -cE "^ [▸▾] ") - 1))
+out="$(ro panel --frame --width 48 --selected "$idx")"
+check "the selected lane with a live agent shows [go to] after [detail]" "1" "$(grep -cE "^ ▾ md-lane  investigate ◂ +\[detail\] \[go to\]" <<<"$out")"
+check "no other lane shows [go to]" "1" "$(grep -cF "[go to]" <<<"$out")"
+out="$(oclick 30 "$(orow "html-lane  investigate")" | ro panel --frame --width 48 --feed)"
+check_absent "an unselected lane with a live agent has no [go to]" "[go to]" "$out"
+check "a selected lane with no live agent has [detail] only" "1" "$(grep -cE "^ ▾ html-lane  investigate ◂ +\[detail\]" <<<"$out")"
+map="$(ro panel --frame --width 48 --selected "$idx" --rowmap | grep -m1 'goto=')"
+col="${map#*goto=}" col="${col%%-*}"
+: >"$O_TMP/calls.log"
+{ oclick 30 "$r"; oclick "${col:-1}" "$r"; } | ro panel --frame --width 48 --feed >/dev/null
+check "a click on [go to] focuses the lane's agent" "agent focus inv-md" "$(cat "$O_TMP/calls.log")"
 rm -rf "$O_TMP"

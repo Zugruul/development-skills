@@ -27,9 +27,10 @@ for k in id name version min_herdr_version; do
     check "manifest has $k" "ok" "$(jq -r --arg k "$k" 'if has($k) then "ok" else "missing" end' <<<"$mj")"
 done
 check "the panel is a split pane" "split" "$(jq -r '.panes[] | select(.id == "panel") | .placement' <<<"$mj")"
-for e in answer detail viewer; do
+for e in answer viewer; do
     check "the $e popup is a popup" "popup" "$(jq -r --arg e "$e" '.panes[] | select(.id == $e) | .placement' <<<"$mj")"
 done
+check "the popups: no detail popup, the view replaced it" "answer panel viewer" "$(jq -r '[.panes[].id] | sort | join(" ")' <<<"$mj")"
 check "the actions" "next-needs-me open-link refresh toggle" "$(jq -r '[.actions[].id] | sort | join(" ")' <<<"$mj")"
 check "restore runs at startup" "restore" "$(jq -r '.startup[0].command | join(" ")' <<<"$mj")"
 check "a removed worktree closes its lane" "worktree.removed" "$(jq -r '.events[0].on' <<<"$mj")"
@@ -71,13 +72,14 @@ check "a thin divider above the footer, inside the padding" " $(printf '─%.0s'
 check "the divider is exactly as wide as the pane minus padding" "39" "$(widest "$(grep "─" <<<"$out")")"
 check "the footer says when it read" " updated " "$out"
 check "the footer shows the interval" "every 5s" "$out"
-check "the footer is only when it read, the interval and the buttons" "1" "$(pg panel --frame --width 120 | grep -cE "^ updated [0-9:]+ · every 5s +\[◷ 5s\] \[↻\]$")"
+check "the footer is only when it read, the interval and the buttons" "1" "$(pg panel --frame --width 120 | grep -cE "^ updated [0-9:]+ · every 5s +\[filters\] \[◷ 5s\] \[↻\]$")"
 check_absent "the footer names no keys" "? keys" "$(pg panel --frame --width 120)"
 last="$(tail -1 <<<"$out")"
 check "the buttons end the bottom line" "[◷ 5s] [↻]" "$last"
 check "the buttons are on the bottom line only" "1" "$(grep -c "\[↻\]" <<<"$out")"
 check "the footer is the bottom block, the divider right above it" "─" "$(tail -n +"$(($(grep -n '^ updated ' <<<"$out" | cut -d: -f1) - 1))" <<<"$out" | head -1)"
 check "the button columns match the drawn bottom line" "IV 30-35 RF 37-39" "$(pg panel --buttons --width 40 --interval 5)"
+check "[filters] is left of the interval button" "FL 20-28" "$(pg panel --buttons --width 40 --interval 5)"
 check "the interval button starts where the click column says" "30" "$(col_of "[◷" "$last")"
 check "the refresh button starts where the click column says" "37" "$(col_of "[↻" "$last")"
 check "a wide pane keeps the footer on one line" "1" "$(pg panel --frame --width 120 | grep -c 'updated .*\[↻\]')"
@@ -92,7 +94,9 @@ narrow="$(pg panel --frame --width 30)"
 check "a narrow pane still keeps every line inside the padding" "1" "$([ "$(widest "$narrow")" -le 29 ] && echo 1 || echo 0)"
 qrow="$(grep -n "? Staging" <<<"$narrow" | head -1 | cut -d: -f1)"
 check "every row of a wrapped line belongs to its lane" "0" "$(awk -v r="$qrow" '$1 >= r && $1 <= r + 1 {print $2}' <<<"$map" | sort -u | tr '\n' ' ' | sed 's/ $//')"
-check "the rows stop above the footer when the pane is short" "1" "$(m="$(pg panel --frame --width 30 --rowmap --height 8)"; f="$(grep -c '─\|updated\|\[↻\]' <<<"$narrow")"; [ "$(wc -l <<<"$m")" -le $((8 - f)) ] && echo 1 || echo 0)"
+m="$(pg panel --frame --width 30 --rowmap --height 8)"
+check "the list rows stop above the footer when the pane is short" "ok" "$(awk '$2 ~ /^F/ { if (!f) f = $1; next } $2 !~ /^S/ && f { bad = 1 } END { print (f && !bad) ? "ok" : "bad" }' <<<"$m")"
+check "and the map has a row for each of the pane's rows" "8" "$(wc -l <<<"$m" | tr -d ' ')"
 check "since last look lists the lanes that moved" " Since last look: why-slow → needs you" "$(pg panel --frame --width 60 --seen '{"why-slow":"working","task-x":"working","task-y":"working"}')"
 check_absent "nothing moved, no since-last-look line" "Since last look" "$(pg panel --frame --width 40 --seen '{"why-slow":"needs","task-x":"working","task-y":"working"}')"
 
@@ -141,14 +145,15 @@ out="$(click 2 3 | pg panel --frame --width 40 --feed)"
 check "a click on a lane's chain line does not fold it" " ▾ why-slow  investigate ◂" "$out"
 out="$(click 2 1 | pg panel --frame --width 40 --feed)"
 check "a click on a section header changes nothing" "? Staging or production?" "$out"
-# click only: no keystroke acts (the old keys, arrows, enter, space, escape, q)
+# click first: no keystroke acts but Shift+F (section-filters.sh): the old keys, arrows,
+# enter, space, escape, q
 before="$(pg panel --frame --width 40 | grep -v "updated ")"
 pst '{"agents":{"a":{"name":"inv-why","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"blocked"}}}'
-out="$(printf ' \n\033[B\033[Agadxrtfn?FXRoq\033' | pg panel --frame --width 40 --feed)"
+out="$(printf ' \n\033[B\033[Agadxrtfn?XRoq\033' | pg panel --frame --width 40 --feed)"
 check "keystrokes change nothing (q does not quit, nothing folds, moves or cycles)" "1" "$([ "$before" = "$(grep -v "updated " <<<"$out")" ] && echo 1 || echo 0)"
 check_absent "no key opens a popup, jumps or filters" "plugin pane open" "$(cat "$P_TMP/calls.log")"
 check_absent "no agent is focused by a key" "agent focus" "$(cat "$P_TMP/calls.log")"
-# [answer] and [detail] open their popups on a click
+# [answer] opens its popup on a click; [detail] opens the view in the panel
 r2="$(pg panel --frame --width 60 --rowmap | sed -n 2p)"
 acol="${r2#*answer=}" acol="${acol%%-*}" dcol="${r2#*detail=}" dcol="${dcol%%-*}"
 pst '{}'
@@ -156,8 +161,9 @@ click "$acol" 2 | pg panel --frame --width 60 --feed >/dev/null
 check "a click on [answer] opens the answer popup" "answer" "$(sj '.opened[0].entrypoint')"
 check "for that lane" "GRAPH_LANE=why-slow" "$(cat "$P_TMP/calls.log")"
 pst '{}'
-click "$dcol" 2 | pg panel --frame --width 60 --feed >/dev/null
-check "a click on [detail] opens the detail popup" "detail" "$(sj '.opened[0].entrypoint')"
+out="$(click "$dcol" 2 | pg panel --frame --width 60 --height 20 --feed)"
+check "a click on [detail] opens the view in the panel" "‹graph›" "$out"
+check "and no popup" "null" "$(sj '.opened[0].entrypoint')"
 check "the row map says where each button was drawn" "1" "$(pg panel --frame --width 60 --rowmap | sed -n 2p | grep -cE "^2 0h@detail=[0-9]+-[0-9]+;answer=[0-9]+-[0-9]+$")"
 rows="$(pg panel --frame --width 40 | wc -l | tr -d ' ')"
 out="$(click 31 "$rows" | pg panel --frame --width 40 --interval 5 --feed)"
@@ -359,15 +365,6 @@ check "the popup shows the question" "Staging or production?" "$out"
 check "the answer goes to the orchestrator" "Sent to graph" "$out"
 check "the orchestrator gets lane, question and answer" 'agent prompt graph Answer for lane why-slow, to: "Staging or production?" -- staging' "$(cat "$P_TMP/calls.log")"
 echo "== panel: popup styling =="
-printf '#!/bin/sh\ncat\n' >"$P_TMP/pager" && chmod +x "$P_TMP/pager"
-out="$(GRAPH_LANE=why-slow GRAPH_REPO="$PREPO" PAGER="$P_TMP/pager" pgc popup detail 2>&1)"
-check "detail: the lane name is bold" "${E}[1mwhy-slow${E}[22m" "$out"
-check "detail: the pattern is grey" "${GRY} · investigate" "$out"
-check "detail: a running node is amber, like the panel" "${AMB}⟳${E}[39m" "$out"
-check "detail: the history heading is bold" "${E}[1mhistory${E}[22m" "$out"
-out="$(GRAPH_LANE=why-slow GRAPH_REPO="$PREPO" PAGER="$P_TMP/pager" pg popup detail 2>&1)"
-check "detail without colour still reads" "why-slow · investigate" "$out"
-check_absent "detail: NO_COLOR has no escape codes" "$E" "$out"
 out="$(printf '\n' | GRAPH_LANE=why-slow GRAPH_REPO="$PREPO" pgc popup answer 2>&1)"
 check "answer: the lane name is bold" "${E}[1mwhy-slow${E}[22m" "$out"
 check "answer: the question is red" "${RED}? Staging or production?${E}[39m" "$out"

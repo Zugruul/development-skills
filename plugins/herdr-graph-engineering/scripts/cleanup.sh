@@ -5,6 +5,8 @@
 #   cleanup.sh run --afk --lane L [--session S]  remove without asking, only when the AFK scope ticked
 #                                              worktree removal and all nine checks hold (afk_run below); recorded
 #                                              as a decision (decide.sh), never as the user's yes; else AFK WAIT
+#   cleanup.sh run --auto --lane L [--session S] the same removal while auto-close is on for a DONE lane (check does
+#                                              it by itself); else AUTOCLOSE WAIT
 #   cleanup.sh facts --lane L [--repo DIR]     what removing it takes and keeps, ignored files named (the preview
 #                                              of its question); reads only
 #   cleanup.sh reopen --lane L [--repo DIR]    take back a recorded no (cleanup=declined)
@@ -46,7 +48,8 @@
 # and the cleanup question asks to send the findings to that agent first.
 # With the feedback loop on (feedback.sh), a ready lane also prints FEEDBACK <lane> (...) until the
 # orchestrator wrote its feedback note for it, and run refuses (FEEDBACK DUE, exit 6) until then.
-# run refuses (exit 6) unless the lane is done or a finished review lane, the user's yes is recorded (cleanup=confirmed) and a fresh check
+# run refuses (exit 6) unless the lane is done or a finished review lane, the user's yes is recorded (cleanup=confirmed),
+# every extra done criterion is met and a fresh check
 # still finds the lane ready; only then does it close tabs or remove anything.
 # GRAPH_GH names the gh binary (default gh), as for prs.sh.
 # Prints CLEANED <lane> (...). Exit codes: 0 ok, 1 error, 2 usage, 6 not ready.
@@ -61,15 +64,16 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="cleanup.sh check [--lane L] [--repo DIR] | cleanup.sh run [--afk [--session S]]|facts|reopen --lane L [--repo DIR]"
+USAGE="cleanup.sh check [--lane L] [--repo DIR] | cleanup.sh run [--afk|--auto [--session S]]|facts|reopen --lane L [--repo DIR]"
 cmd="${1:-}"
 case "$cmd" in check | run | facts | reopen) shift ;; *) usage "$USAGE" ;; esac
-repo="" lane="" afk=0 session=""
+repo="" lane="" afk=0 auto=0 session=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --afk) afk=1; shift ;;
+        --auto) auto=1; shift ;;
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
@@ -243,7 +247,7 @@ withdraw() { # file, lane
     local was
     was="$(yq -r '.cleanup // ""' "$1")"
     case "$was" in
-        ready | confirmed | "blocked: "* | afk-approved*) ;;
+        ready | confirmed | "blocked: "* | afk-approved* | auto-approved*) ;;
         *) asking "$1" cleanup || return 0 ;;
     esac
     ! asking "$1" cleanup || lane_sh withdraw --lane "$2" --kind cleanup || exit 1
@@ -253,6 +257,45 @@ withdraw() { # file, lane
 
 withdraw_early() { # file, lane
     ! asking "$1" merged-early || { lane_sh withdraw --lane "$2" --kind merged-early && printf 'WITHDRAWN %s (merged early no longer holds)\n' "$2"; }
+}
+
+# Where the lane's own repository records its linked worktree: sets ADMIN (the record folder) and
+# COMMON (the git common dir). Read before a removal, while the checkout still exists.
+record_of() { # checkout
+    ADMIN="" COMMON=""
+    local own common
+    [ -n "$1" ] && [ -d "$1" ] || return 0
+    own="$(git -C "$1" rev-parse --path-format=absolute --git-dir)" common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)"
+    [ "$own" = "$common" ] || ADMIN="$own" COMMON="$common"
+}
+
+# After a failed removal (record_of ran before it): true when the checkout is gone and git no longer
+# lists it. Git may then be unable to delete its record folder because another tool keeps files in it.
+removed_anyway() { # checkout
+    local list
+    [ -n "$ADMIN" ] && [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+    list="$(git --git-dir="$COMMON" worktree list --porcelain 2>/dev/null)" || return 1
+    ! grep -qxF -- "worktree $1" <<<"$list"
+}
+
+# Finishes such a removal: names the record folder that is left, never deleting it, and closes the
+# workspace that herdr left open. Sets LEFTOVER_NOTE: what stays behind, for the record of a
+# removal the user did not watch.
+after_leftover() { # workspace
+    local out
+    # shellcheck disable=SC2012  # names are only shown; find -printf is not portable to macOS
+    if [ -d "$ADMIN" ]; then
+        printf 'LEFTOVER %s (holds: %s) git could not delete this record folder; cleanup deleted nothing in it. To tidy it, after you check it: rm -r -- %q\n' \
+            "$ADMIN" "$(LC_ALL=C ls -Ap "$ADMIN" | awk '{printf "%s%s", s, $0; s = ", "}')" "$ADMIN"
+        LEFTOVER_NOTE="; LEFTOVER $ADMIN"
+    fi
+    if ! out="$(herdr workspace close "$1" 2>&1)"; then
+        case "$out" in
+            *workspace_not_found*) ;;
+            *) printf 'WORKSPACE NOT CLOSED %s: %s\n' "$1" "$out"
+                LEFTOVER_NOTE="$LEFTOVER_NOTE; WORKSPACE NOT CLOSED $1" ;;
+        esac
+    fi
 }
 
 # A lane that is not up for cleanup but whose own pull request merged: its own question, never
@@ -298,12 +341,11 @@ side_merges() { # file, lane
 # A finished lane goes to DONE: its status is recorded done, and it stays open there until the
 # user says to clean it up. Finished: a review lane with its posts done (or none to make), or a
 # lane whose recorded pull request is merged with every node done or skipped. An unmet extra done
-# criterion does not hold it: it stays listed as open.
+# criterion or an open question of the user's holds it open (lane.sh refuses done).
 settle() { # file, lane
     local f="$1"
     [ "$(yq -r '.status' "$f")" = open ] && [ "$(yq -r '.cleanup // ""' "$f")" != declined ] || return 0
-    ! read_json "$f" | jq -e 'any((.questions // [])[]; .answer == null and .kind != "cleanup" and .kind != "merged-early"
-        and (.kind != null or (.text | startswith("Cleanup ") | not)))' >/dev/null || return 0
+    read_json "$f" | jq -e "$HELD_JQ"' open_conditions == []' >/dev/null || return 0
     lane_kind "$f"
     if [ "$KIND" = review ]; then
         [ -n "$(review_finished "$f")" ] || return 0
@@ -320,6 +362,18 @@ settle() { # file, lane
     lane_sh set --lane "$2" --key status --value "done" || exit 1
 }
 
+# Whether a lane that is otherwise finished (every node done or skipped, its own pull request
+# merged, or a finished review) stays open for an unmet extra done criterion. Sets HELD.
+held_back() { # file
+    [ "$(yq -r '.status' "$1")" = open ] && [ "$(yq -r '.cleanup // ""' "$1")" != declined ] || return 1
+    HELD="$(read_json "$1" | jq -r "$HELD_JQ"' unmet_extra | join("; ")')"
+    [ -n "$HELD" ] || return 1
+    lane_kind "$1"
+    if [ "$KIND" = review ]; then [ -n "$(review_finished "$1")" ]; return; fi
+    [ -n "$PR" ] && read_json "$1" | jq -e 'all(.nodes[]; .status == "done" or .status == "skipped")' >/dev/null &&
+        [ "$(pr_view "$PR" | jq -r '.state // ""')" = MERGED ]
+}
+
 # Whether what the user was shown still holds: the same pull request, head and checkout.
 offer_holds() { # file (after judge)
     local head="$PRHEAD"
@@ -333,6 +387,7 @@ check_lane() { # file
     local f="$1" l was ws br q fw o p ol oa code lost
     l="$(yq -r '.lane' "$f")"
     settle "$f" "$l"
+    if held_back "$f"; then withdraw "$f" "$l"; withdraw_early "$f" "$l"; printf 'HELD %s (%s)\n' "$l" "$HELD"; return 0; fi
     candidate "$f" || { early_check "$f" "$l"; return 0; }
     was="$(yq -r '.cleanup // ""' "$f")"
     [ "$was" != declined ] || { printf 'DECLINED %s (the user kept it)\n' "$l"; return 0; }
@@ -345,6 +400,10 @@ check_lane() { # file
             FORWARDS=""
             [ "$KIND" != review ] || forwards "$f" "$l"
             [ -z "$FORWARDS" ] || printf '%s\n' "$FORWARDS"
+            # auto-done and auto-close; findings still to forward wait for the user
+            if [ -z "$FORWARDS" ] && [ "$(yq -r '.status' "$f")" = "done" ]; then
+                ! auto_steps "$f" "$l" || return 0
+            fi
             case "$was" in
                 ready | confirmed) offer_holds "$f" || { withdraw "$f" "$l"; was=""; } ;;
             esac
@@ -395,6 +454,8 @@ FWD
 # Close the lane's tabs and remove its worktree, never with --force. Sets tabs, ws and br.
 remove_worktree() { # file, lane
     local out
+    # their kind and session id, before the tabs close: lane.sh restore brings them back with these
+    lane_sh agents --lane "$2" || true
     ws="$(yq -r '.workspace // ""' "$1")" br="$(yq -r '.branch // ""' "$1")"
     [ -n "$ws" ] || die "NOT READY: lane $2 has no workspace recorded; remove its worktree by hand" 6
     tabs="$(bash "$HERE/close-done.sh" --lane "$2" --repo "$repo")" || die "could not close the lane's tabs"
@@ -402,11 +463,42 @@ remove_worktree() { # file, lane
         die "NOT READY: an agent of lane $2 is still active:
 $(printf '%s\n' "$tabs" | grep -E '^KEEP [^ ]+ \((running|blocked|agent is )')" 6
     fi
-    out="$(herdr worktree remove --workspace "$ws" 2>&1)" || die "WORKTREE NOT REMOVED: herdr worktree remove --workspace $ws failed: $out
+    record_of "$WT"
+    LEFTOVER_NOTE=""
+    if ! out="$(herdr worktree remove --workspace "$ws" 2>&1)"; then
+        removed_anyway "$WT" || die "WORKTREE NOT REMOVED: herdr worktree remove --workspace $ws failed: $out
 The lane stays open; tell the user."
+        after_leftover "$ws"
+    fi
 }
 
-afk_wait() { die "AFK WAIT $lane: $1" 6; }
+WAIT_PREFIX="AFK WAIT"
+afk_wait() { die "$WAIT_PREFIX $lane: $1" 6; }
+
+lane_section() { # lane
+    bash "$HERE/status.sh" --json --repo "$repo" | jq -r --arg l "$1" --arg r "$repo" '[.[] | select(.lane == $l and .section != "closed")][0].section // ""'
+}
+
+# What the toggles allow once a done lane is ready: auto-done disposes of its agent, then
+# auto-close removes the worktree of a DONE lane. Succeeds only when the lane was removed.
+auto_steps() { # file, lane
+    local f="$1" l="$2" sn out
+    sn="$(lane_session "$session" "$(yq -r '.owner // ""' "$f")")"
+    case "$(toggle_state autodone "$sn" "$repo" "$l")" in
+        "on "*)
+            if [ "$(yq -r '.disposed.at // ""' "$f")" = "" ]; then
+                bash "$HERE/dispose.sh" --lane "$l" --repo "$repo" --session "$sn" 2>&1 || true
+            fi ;;
+    esac
+    case "$(toggle_state autoclose "$sn" "$repo" "$l")" in "on "*) ;; *) return 1 ;; esac
+    command -v herdr >/dev/null 2>&1 || return 1
+    if out="$(lane="$l" session="$sn" afk_run "$f" "$l" auto 2>&1)"; then
+        printf '%s\n' "$out"
+        return 0
+    fi
+    printf '%s\n' "$out"
+    return 1
+}
 
 # The agents Herdr shows in the checkout, or of this lane, that rule out a removal: any that is
 # working or blocked, and any in the folder that the lane does not record.
@@ -425,15 +517,25 @@ busy_agents() { # file, checkout
 }
 
 # An AFK removal: allowed only when every one of these nine holds; one failure and the lane waits.
-afk_run() { # file, lane
-    local f="$1" l="$2" session_name afk why other o id
+afk_run() { # file, lane, [auto]
+    local f="$1" l="$2" mode="${3:-afk}" session_name afk why other o id state source allowed
     [ -f "$f" ] || die "NO LANE: $l" 6
     session_name="${session:-$(default_session)}"
-    # 1. AFK is on, with worktree removal in its scope, for this lane
-    afk="$(afk_json "$session_name")"
-    [ "$(jq -r .state <<<"$afk")" = on ] || afk_wait "AFK is off"
-    [ "$(jq -r .cleanup <<<"$afk")" = true ] || afk_wait "worktree removal is not in the AFK scope"
-    jq -e --arg l "$l" '(.lanes | length) == 0 or (.lanes | index($l)) != null' >/dev/null <<<"$afk" || afk_wait "the lane is not in the AFK scope"
+    if [ "$mode" = auto ]; then
+        # 1. auto-close is on for this lane, and the lane is DONE: its agent is disposed of
+        WAIT_PREFIX="AUTOCLOSE WAIT"
+        state="$(toggle_state autoclose "$session_name" "$repo" "$l")"
+        case "$state" in "on "*) ;; *) afk_wait "auto-close is off for this lane ($state)" ;; esac
+        [ "$(lane_section "$l")" = "done" ] || afk_wait "the lane is not DONE (its agent is not disposed of, or it waits for you)"
+        source="auto-close $state" allowed="auto-close is on and every removal check held"
+    else
+        # 1. AFK is on, with worktree removal in its scope, for this lane
+        afk="$(afk_json "$session_name")"
+        [ "$(jq -r .state <<<"$afk")" = on ] || afk_wait "AFK is off"
+        [ "$(jq -r .cleanup <<<"$afk")" = true ] || afk_wait "worktree removal is not in the AFK scope"
+        jq -e --arg l "$l" '(.lanes | length) == 0 or (.lanes | index($l)) != null' >/dev/null <<<"$afk" || afk_wait "the lane is not in the AFK scope"
+        source="AFK scope ticked worktree removal" allowed="all nine AFK removal checks held"
+    fi
     # never alone: kept, blocked, dismissed or merged-early lanes, review and report lanes
     [ "$(yq -r '.cleanup // ""' "$f")" != declined ] || afk_wait "the user kept this lane"
     case "$(yq -r '.cleanup // ""' "$f")" in "blocked: "*) afk_wait "its cleanup is blocked" ;; esac
@@ -475,13 +577,13 @@ afk_run() { # file, lane
     withdraw "$f" "$l" >/dev/null
     remove_worktree "$f" "$l"
     id="$(bash "$HERE/decide.sh" add --by cleanup --session "$session_name" --class cleanup-remove --lane "$l" --repo "$repo" \
-        --what "removed the worktree $WT of merged lane $l" --why "all nine AFK removal checks held" --source "$PRURL merged; AFK scope ticked worktree removal" \
-        --reversible partly --undo "git worktree add $WT $br, then lane.sh restore --lane $l (agent tabs, chats and ignored build output do not come back)" | awk '/^DECIDED / {print $2}')"
+        --what "removed the worktree $WT of merged lane $l$LEFTOVER_NOTE" --why "$allowed" --source "$PRURL merged; $source" \
+        --reversible partly --undo "restore.sh --lane $l --repo $repo (makes the worktree again from the kept branch $br and resumes the last node's agent; ignored build output does not come back)" | awk '/^DECIDED / {print $2}')"
     [ -n "$id" ] || echo "NOT RECORDED: tell the user lane $l was removed under AFK" >&2
-    lane_sh set --lane "$l" --key cleanup --value "afk-approved: ${id:-?}" || exit 1
+    lane_sh set --lane "$l" --key cleanup --value "$([ "$mode" = auto ] && echo auto || echo afk)-approved: ${id:-?}" || exit 1
     lane_sh close --lane "$l" || exit 1
     printf '%s\n' "$tabs" | grep -E '^(CLOSE|GONE) ' || true
-    printf 'CLEANED %s under AFK (decision %s; worktree %s removed, lane closed, branch %s kept)\n' "$l" "${id:-?}" "$WT" "$br"
+    printf 'CLEANED %s under %s (decision %s; worktree %s removed, lane closed, branch %s kept)\n' "$l" "$([ "$mode" = auto ] && echo auto-close || echo AFK)" "${id:-?}" "$WT" "$br"
 }
 
 # A check of one lane, then auto-update for each merge it saw, done here or elsewhere
@@ -549,11 +651,14 @@ reopen)
     printf 'REOPENED %s (cleanup.sh check asks again)\n' "$lane" ;;
 run)
     [ "$afk" -eq 0 ] || { require_tools herdr; afk_run "$dir/$lane.yaml" "$lane"; exit 0; }
+    [ "$auto" -eq 0 ] || { require_tools herdr; afk_run "$dir/$lane.yaml" "$lane" auto; exit 0; }
     require_tools herdr
     f="$dir/$lane.yaml"
     [ -f "$f" ] || die "NO LANE: $lane" 6
     candidate "$f" || die "NOT READY: lane $lane is not done (nor a finished review lane)" 6
     [ "$(yq -r '.cleanup // ""' "$f")" = confirmed ] || die "NOT CONFIRMED: lane $lane: the user has not said yes to the cleanup (cleanup is '$(yq -r '.cleanup // ""' "$f")'). Ask, then record the yes: lane.sh set --key cleanup --value confirmed" 6
+    unmet="$(read_json "$f" | jq -r "$HELD_JQ"' unmet_extra | join("; ")')" || die "could not read $f"
+    [ -z "$unmet" ] || die "NOT READY: $lane: $unmet" 6
     if due="$(feedback_due "$lane")"; then die "FEEDBACK DUE: $due" 6; fi
     judge "$f"
     [ "$VERDICT" = READY ] || die "NOT READY: $lane: $WHY" 6

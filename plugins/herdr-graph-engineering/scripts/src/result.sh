@@ -2,6 +2,7 @@
 # src/result.sh -- sourced by the scripts one level up; not run by itself.
 # What an agent finished with, read strictly, as a claim: {kind: result|step|none, result, ref,
 # name, line}. A claim is never proof; the orchestrator checks the evidence before it records.
+# A result is pass, changes (a reviewer's verdict), fail or question.
 # Only a line that IS the protocol line counts: it starts with NODE (after spaces, a known
 # bullet, or one pair of backticks around the whole line), so a quote, an example in prose or
 # the brief's template never matches. Text after two or more spaces is screen decoration.
@@ -14,7 +15,7 @@ CLAIM_JQ='
         . as $raw
         | (sub("^\\s+"; "") | sub("^[⏺●•◦▪⬤]\\s*"; "") | sub("\\s+$"; "")
            | (if test("^`[^`]*`$") then .[1:-1] else . end) | sub("\\s{2,}.*$"; "")) as $l
-        | ( [$l | capture("^NODE " + $node + " RESULT: (?<result>pass|question)( (?<ref>[^\\s<>\"`]+))?$") | . + {kind: "result"}]
+        | ( [$l | capture("^NODE " + $node + " RESULT: (?<result>pass|changes|question)( (?<ref>[^\\s<>\"`]+))?$") | . + {kind: "result"}]
           + [$l | capture("^NODE " + $node + " RESULT: (?<result>fail)( (?<ref>[^<>\"`]+))?$") | . + {kind: "result"}]
           + [$l | capture("^NODE " + $node + " STEP: (?<name>[A-Za-z0-9_.-]+) (?<result>pass|fail|question)( (?<ref>[^\\s<>\"`]+))?$") | . + {kind: "step"}] )
         | if length == 0 then empty else (nothing + (.[0] | with_entries(.value //= "")) + {line: $l}) end;'
@@ -54,6 +55,20 @@ background_work() { # client kind, screen text -> 0 when it does
           else false end' >/dev/null 2>&1
 }
 
+# What one more look says about a finished agent with background work, from the verdict kept for
+# the same agent state and this reading: busy, clear or unknown (the screen could not be read).
+# One read is not enough to end a "busy": reads of an unchanged agent were seen to differ. It ends
+# when the screen read clear for <hold> seconds (a new turn is a new state, with no verdict yet).
+# An unknown reading with no "busy" before holds for as long at most.
+# -> {at, busy, seen: a busy reading was had, since: the first reading since then that was not}
+busy_verdict() { # previous verdict or "", reading, now, hold seconds
+    jq -cn --argjson p "${1:-null}" --arg r "$2" --argjson now "$3" --argjson hold "$4" '
+        if $r == "busy" then {at: $now, busy: true, seen: true, since: null}
+        elif ($p.seen // false) or $r == "unknown" then
+            ($p.since // $now) as $s | {at: $now, busy: ($now - $s < $hold), seen: ($p.seen // false), since: $s}
+        else {at: $now, busy: false, seen: false, since: null} end'
+}
+
 # Only the last non-empty line of an agent's final message (a Stop hook has it).
 last_line_claim() { # node, message
     printf '%s' "$2" | jq -Rsc --arg n "$1" "$CLAIM_JQ"' ([split("\n")[] | select(test("\\S"))] | last // "") as $l | [$l | lineclaim($n)] | .[0] // nothing'
@@ -65,7 +80,7 @@ file_claim() { # node, run, output path
     [ -n "$2" ] && [ -n "$3" ] && [ -f "$3.result.json" ] || return 0
     # stamp: when it was written, so a file written again is new evidence (mtime_of: src/gatefile.sh)
     jq -c --arg n "$1" --arg r "$2" --arg stamp "$(mtime_of "$3.result.json")" "$CLAIM_JQ"'
-        select(type == "object" and .node == $n and (.run | tostring) == $r and (.result | IN("pass", "fail", "question")))
+        select(type == "object" and .node == $n and (.run | tostring) == $r and (.result | IN("pass", "changes", "fail", "question")))
         | nothing + {stamp: $stamp, kind: (if .final == false then "step" else "result" end), result: .result,
                      ref: (.ref // "" | tostring), name: (.name // (if .final == false then "step" else "" end)),
                      line: (. | tojson)}' "$3.result.json" 2>/dev/null

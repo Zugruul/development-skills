@@ -106,7 +106,7 @@ vst "$(vagent idle 'NODE investigate RESULT: fail screen-ref')"
 out="$(vdrift)"
 check "the hook claim beats the file and the screen" "finished pass hook-ref" "$out"
 check "and says it came from the stop hook" "# source: stop-hook" "$out"
-check_absent "with a claim the screen is not read" "agent read" "$(cat "$V_TMP/calls.log")"
+check_absent "with a claim no result is read from the screen" "recent-unwrapped" "$(cat "$V_TMP/calls.log")"
 check "status.sh shows a claim without any screen read" "investigate finished: pass hook-ref" "$(vjson '.attention | join(" ")')"
 vst "$(vagent working)"
 check "a working agent has no finished claim" "working" "$(vjson .section)"
@@ -163,6 +163,7 @@ claim '{kind: "result", result: "pass", ref: "bad-ref"}'
 vs lane reject --repo "$V_REPO" --lane w --node investigate --ref bad-ref --text "no commit behind it" >/dev/null
 check "the rejection is kept" "no commit behind it" "$(vs lane show --repo "$V_REPO" --lane w --json | jq -r '.nodes.investigate.rejected[0].why')"
 check "a rejected claim is not reported again" "NO DRIFT" "$(vdrift)"
+vst "$(vagent idle)" # nothing in the background any more
 claim '{kind: "result", result: "pass", ref: "good-ref"}'
 check "a new ref reports, counting the rejected one" "after 1 rejected" "$(vdrift)"
 

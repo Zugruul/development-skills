@@ -2,37 +2,54 @@
 # shellcheck source-path=SCRIPTDIR
 # status.sh -- the picture of every lane, derived each time from the lane files and Herdr.
 # Reads only. Used by the display skill, the tab bar line and the graph panel.
+# Each lane's section: needs (NEEDS YOU: only while a decision waits that only the user can give,
+# that is an open question other than the cleanup one, a question its agent asks, or a dialog or
+# block on a node), else closed (its worktree was removed), done (finished and its agent disposed
+# of: recorded as disposed, or no agent of it is live), else merge (WAITING TO MERGE: not finished
+# and nothing is left but the merge, with merge.sh's reason), else its stage (src/stage.sh):
+# planning, working, reviewing or merging (working too while an unmet extra done criterion holds a
+# merged lane open; "held" then names the criteria, for notify.sh's event). A lane whose own pull request merged (prs.sh's cache, or merge.sh's last
+# verdict) is MERGED until it is DONE, whatever its node states. A gate merge.sh says to start is
+# shown as "next". Attention lines alone never move a lane to NEEDS YOU.
 # Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]...
 # Without --repo: every repository that may hold lanes (lane_repos in src/common.sh: Herdr's
 # workspaces and panes, lane.sh's registry and the current one). --repo: those, plus the current one.
-#   --text   NEEDS YOU / WORKING / DONE, one line per lane with its node chain (default)
+#   --text   NEEDS YOU / PLANNING / WORKING / REVIEWING / MERGING / WAITING TO MERGE / MERGED / DONE, one line per lane with
+#            its node chain, then the CLOSED lanes' names (default)
 #   --line   one short line for Herdr's tab bar
 #   --json   the same facts for a program, with each lane's pull requests from prs.sh's cache;
 #            closed lanes too (section "closed", with when they closed and the repository read)
 #   --tokens write each live node agent's step into Herdr's sidebar (pane tokens $lane, $node,
 #            $step), so a sidebar row layout can show it; display only, lost on a Herdr restart
+# A human question that AFK decides (src/afk.sh human_tiers) does not move its lane to NEEDS YOU:
+# its node shows as running and the lane keeps its stage, with an attention line.
 # Live facts, not only the lane file: a node recorded running whose agent is blocked, gone
 # (not in `herdr agent list`), or finished (idle or done, with the RESULT line drift.sh read
 # from its screen and cached in <lane folder>/live.json) puts its lane under NEEDS YOU with a
-# line in "attention" (a question becomes the lane's question, question_live true), and so
-# does a lane whose own pull request merged (prs.sh's cache) until its cleanup is confirmed
+# line in "attention" (only a question, which becomes the lane's question with question_live
+# true, or a blocked agent moves it to NEEDS YOU), and a line there too for a lane whose own pull request merged (prs.sh's cache) until its cleanup is confirmed
 # or declined. A cached read counts only while the agent is still in the state it was read
 # in (same status and state_change_seq). status.sh never reads a screen; drift.sh does.
 # A gate node recorded running carries its run's heartbeat (src/gatefile.sh) as "gate" and a
-# "progress" line (elapsed, ok/FAIL counts, last output line). It needs the user when the run
-# finished but was never recorded, its process is gone without an EXIT line, or its log has not
-# grown for HERDR_GRAPH_GATE_STALL minutes (default 10) while its process tree is idle (a quiet
+# "progress" line (elapsed, ok/FAIL counts, last output line). It gets an attention line when the
+# run finished but was never recorded, its process is gone without an EXIT line, or its log has not
+# grown for HERDR_GRAPH_GATE_STALL minutes (default 10), its last line is no lock wait
+# ("shared target: waiting for ..."), and its process tree is idle (a quiet
 # log makes this take one HERDR_GRAPH_CPU_SAMPLE, 1 s, per such gate).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/afk.sh
+. "$HERE/src/afk.sh"
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
 # shellcheck source=src/merged.sh
 . "$HERE/src/merged.sh"
 # shellcheck source=src/gatefile.sh
 . "$HERE/src/gatefile.sh"
+# shellcheck source=src/stage.sh
+. "$HERE/src/stage.sh"
 
 mode="text" repos=""
 while [ $# -gt 0 ]; do
@@ -77,6 +94,9 @@ while IFS= read -r r; do
     # what drift.sh last read from each finished agent's screen
     live="$(jq -c '.agents // {}' "$d/live.json" 2>/dev/null)" || live="{}"
     [ -n "$live" ] || live="{}"
+    # drift.sh's verdicts on finished agents with background work
+    bg="$(jq -c 'objects' "$d/busy.json" 2>/dev/null)" || bg="{}"
+    [ -n "$bg" ] || bg="{}"
     # each gate run's heartbeat with its live facts (src/gatefile.sh), by lane and node
     gates="{}"
     for g in "$d"/gates/*/*.json; do
@@ -96,13 +116,25 @@ while IFS= read -r r; do
     done
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
-        lanes="$(jq -c --argjson l "$(read_json "$f")" --argjson p "$prs" --argjson v "$live" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '. + [$l + {prs: ($p[$l.lane] // []), livecache: $v, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), root: $r}]' <<<"$lanes")"
+        lj="$(read_json "$f")"
+        # merge.sh's last verdict on the lane, and the branch head to tell whether it is current
+        mc=null bh=""
+        n="$(basename "$f" .yaml)"
+        if [ "${f%/*}" = "$d" ] && mc="$(jq -ce 'objects' "$d/merge/$n.json" 2>/dev/null)"; then
+            b="$(jq -r '.branch // ""' <<<"$lj")"
+            [ -z "$b" ] || bh="$(git -C "$r" rev-parse --verify -q "refs/heads/$b")"
+        else mc=null; fi
+        # the AFK tiers that decide this lane's human nodes, [] when none do
+        ht="[]"
+        [ "${f%/*}" != "$d" ] || ! jq -e 'any(.questions[]?; .answer == null and .kind == "human")' >/dev/null <<<"$lj" ||
+            ht="$(human_tiers "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")"
+        lanes="$(jq -c --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --argjson l "$lj" --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '. + [$l + {prs: ($p[$l.lane] // []), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r}]' <<<"$lanes")"
     done
 done <<EOF2
 $repos
 EOF2
 
-view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" "$MERGED_JQ$LANE_TYPE_JQ"'
+view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" "$MERGED_JQ$LANE_TYPE_JQ$STAGE_JQ$HUMAN_JQ"'
     def pad2: tostring | if length < 2 then "0" + . else . end;
     def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
              else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -120,20 +152,28 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
     ($agents | map({(.name): .}) | add // {}) as $live
     | map(. as $l
       | ($l.graph | keys_unsorted) as $order
+      # open human questions the orchestrator is deciding itself: they wait for nobody
+      | [($l.questions // [])[] | select(.answer == null and .kind == "human") | (.node // "") as $n
+          | select((afk_waits($l; $n) | not) and afk_decides($l.graph; $n; $l.human_tiers))] as $afk
+      | [$afk[].id] as $afkids
+      | [$afk[].node // empty] as $afknodes
       | [ $order[] as $n | $l.nodes[$n] as $s | $l.graph[$n] as $g
           | ($s.agent // "") as $ag | $live[$ag] as $a | ($l.livecache[$ag] // null) as $c
           # a gate run started by gate.sh: its heartbeat, while the node is recorded running
           | (if ($g.gate // "") != "" and $s.status == "running" then ($l.gates[$n] // null) else null end) as $gt
-          | (if $s.agent and ($a.status // "") == "blocked" then "blocked" else $s.status end) as $st
+          | (if $s.agent and ($a.status // "") == "blocked" then "blocked"
+             elif IN($n; $afknodes[]) then "running" else $s.status end) as $st
           # a hook claim counts only for the run it was made in
           | (($l.claims[$n] // null) | if . != null and ($s.run // "") != "" and (.run // "") == $s.run then . else null end) as $cl
           # what drift.sh read, while the agent is still in the state it was read in
           | (if $c != null and $c.status == ($a.status // "") and $c.seq == ($a.seq // null) and ($c.run // "") == ($s.run // "") then $c else null end) as $read
+          # a gate whose log says it waits for a lock (rpg tools) is waiting, not stalled
+          | ($gt != null and (($gt.last // "") | test("shared target: waiting for "))) as $locked
           # a running node whose agent is out of step with the lane file
           | (if $gt != null then
                  (if $gt.finished then (if ($gt.recorded // false) then null else {kind: "gate-unrecorded", ref: "EXIT=\($gt.exit)"} end)
                   elif $gt.alive == false then {kind: "gate-lost", ref: "\($gt.pid)"}
-                  elif ($gt.quiet // 0) >= $stall and ($gt.busy != true) then {kind: "gate-stalled", ref: "\($gt.quiet | dur) (last: \($gt.last))"}
+                  elif ($gt.quiet // 0) >= $stall and ($gt.busy != true) and ($locked | not) then {kind: "gate-stalled", ref: "\($gt.quiet | dur) (last: \($gt.last))"}
                   else null end)
              elif $s.status != "running" or $ag == "" or $have != 1 then null
              elif $a == null then (if ($cl.kind // "") == "result" then ($cl | drift_of) else {kind: "gone"} end)
@@ -153,35 +193,54 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
              elif (($found.source // "") | endswith("-hook")) then ($cl.at // "")
              else "" end) as $stamp
           | ([($s.rejected // [])[].ref]) as $rejected
-          | (if $found == null then null
+          # a question already answered after this evidence was written is not asked again
+          | (if ($found.kind // "") != "question" or $stamp == "" then false
+             else (($stamp | tonumber?) // ($stamp | fromdateiso8601?) // null) as $asked_at
+               | $asked_at != null and any(($l.questions // [])[]; .answer != null and .node == $n
+                     and ($found.ref // "") != "" and (.text | contains($found.ref))
+                     and ((.answered_at // "" | fromdateiso8601?) // 0) >= $asked_at)
+             end) as $answered
+          | (if $found == null or $answered then null
              elif ($found.ref // "") != "" and ($rejected | index($found.ref)) != null then null
-             else $found + {stamp: $stamp} + (if ($rejected | length) > 0 then {rejected: ($rejected | length)} else {} end) end) as $drift
+             else $found + {stamp: $stamp} + (if ($rejected | length) > 0 then {rejected: ($rejected | length)} else {} end) end) as $said
+          # finished while work of its own runs in the background (drift.sh judge_busy): not yet
+          | (if ($said.kind // "" | IN("pass", "fail", "changes")) and (($a.status // "") | IN("idle", "done"))
+             then "\($ag)|\($a.seq)|\($s.run // "")|\($said.ref)" else "" end) as $bgkey
+          | (if $bgkey != "" and ($l.busycache[$bgkey].busy // false) then null else $said end) as $drift
           | (($s.steps // []) | last) as $step
           | {node: $n, status: $st, result: ($s.result // ""), retries: ($s.retries // 0),
-             agent: $ag, live: ($a.status // ""), seq: ($a.seq // null), drift: $drift,
+             needs: ($g.needs // []), when: ($g.when // ""), retry: ($g.retry // null),
+             agent: $ag, live: ($a.status // ""), seq: ($a.seq // null), drift: $drift, bgkey: $bgkey,
              run: ($s.run // ""), rev: ($s.rev // 0), output: ($s.output // ""), claim: $cl,
              max: ([$l.graph[] | select(.retry.to == $n) | .retry.max] | max // 0),
              human: ($g.human // null), ref: ($s.ref // ""), gate: $gt,
              progress: (if $gt != null and ($gt.finished | not) then
                             "running \($gt.elapsed | dur) · \($gt.ok) ok · \($gt.fail) FAIL"
                             + (if ($gt.last // "") != "" then " · last: \($gt.last)" else "" end)
+                            + (if $locked then " · waiting for a lock" else "" end)
                             + (if $gt.busy == true then " · quiet \($gt.quiet | dur), using the CPU" else "" end)
                         elif $s.status == "running" and $step != null then
                             "step \($step.name) \($step.result)" + (if ($step.ref // "") != "" then " \($step.ref)" else "" end)
                         else "" end)} ] as $nodes
-      | ($l.question // "") as $q
+      | (if ($afk | length) == 0 then $l.question // ""
+         else [$l.questions[] | select(.answer == null and (IN(.id; $afkids[]) | not)) | .text] | join(" | ") end) as $q
       | [$nodes[] | select(.drift.kind == "question") | "\(.node) (\(.agent)) asks: \(.drift.ref)"] as $asks
       # the lane'"'"'s own merged pull request (src/merged.sh)
       | (if $l.status == "closed" or ($l.cleanup // "") == "declined" then null
-         else ($l | own_merged($l.prs // [])) end) as $own
+         # merge.sh saw it merged: counted also before prs.sh has read it
+         else ($l | own_merged(($l.prs // []) + (($l.mergecheck.merged // "") as $u | if $u == "" then []
+                   else [{state: "MERGED", url: $u, number: ($u | split("/") | last | tonumber? // 0), headRefName: ($l.branch // "")}] end))) end) as $own
       | ([$nodes[] | select(.status != "done" and .status != "skipped") | .node]) as $unfinished
       # a side pull request of an unfinished lane (none recorded) is only a note (cleanup.sh)
       | (if $l.status == "open" and ($unfinished | length) > 0 and ($l | own_urls | length) == 0 then null else $own end) as $found
       # an early merge the user already answered about stays quiet until the lane is done
       | (if $found != null and $l.status == "open" and ($l.merged_early // "") == $found.url then null else $found end) as $merged
+      # a declined cleanup quiets the lines about the merge; a finished lane stays merged
+      | ($merged != null or ($l.cleanup == "declined" and $l.status != "closed" and ($unfinished | length) == 0
+             and ($l | own_merged($l.prs // [])) != null)) as $is_merged
       | ([$nodes[] | .node as $n | .agent as $ag | .drift | select(. != null) |
            if .kind == "question" then (if $q != "" then "\($n) (\($ag)) asks: \(.ref)" else empty end)
-           elif .kind == "pass" or .kind == "fail" then "\($n) finished: \(.kind) \(.ref) (\($ag)); check and record"
+           elif .kind == "pass" or .kind == "fail" or .kind == "changes" then "\($n) finished: \(.kind) \(.ref) (\($ag)); check and record"
            elif .kind == "blocked" then "\($n): \($ag) is blocked, " + (if (.ref // "") != "" then "waiting for approval (\(.ref))" else "waiting for an answer on its screen" end)
            elif .kind == "agent-failed" then "\($n): \($ag) failed: \(.ref)"
            elif (.kind | startswith("step-")) then "\($n): step \(.ref) (\($ag))"
@@ -191,41 +250,72 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
            elif .kind == "gate-stalled" then "\($n): no gate output for \(.ref)"
            else "\($n): \($ag) stopped without a RESULT line" end]
          ) as $real
-      | ($l.status == "done" or ($l.status == "open" and $merged != null and ($unfinished | length) == 0)) as $finished
+      # merged with every node done, but an extra done criterion is unmet: not done yet
+      | ($l.status == "open" and $merged != null and ($unfinished | length) == 0
+          and any(($l.done_extra // [])[]; .met != true)) as $held
+      # the same, as the event for its owner says it: the open criteria ("" when not held). Also
+      # after an answered early merge, which keeps $held false
+      | (if $l.status == "open" and $own != null and ($unfinished | length) == 0
+         then [($l.done_extra // [])[] | select(.met != true) | .text] | join("; ") else "" end) as $held_for
+      | ($l.status == "done" or ($l.status == "open" and $merged != null and ($unfinished | length) == 0 and ($held | not))) as $finished
+      # DONE only once the agent is disposed of: recorded (dispose.sh), or none of the lane is live
+      | ([$l.nodes[]?.agent // empty | select(. != "")]) as $mine
+      | (($l.disposed // null) != null or ($mine | length) == 0 or ($have == 1 and all($mine[]; $live[.] == null))) as $disposed
       | ((($l.cleanup // "") as $cu
-            | if $merged == null then []
+            | if $held_for != "" then ["PR #\($own.number) merged, held: \($held_for)"]
+              elif $merged == null then []
               elif $cu == "confirmed" then ["PR #\($merged.number) merged, cleanup confirmed: cleanup.sh run"]
               elif $cu == "ready" then ["PR #\($merged.number) merged, waiting for cleanup confirmation"]
               elif ($cu | startswith("blocked: ")) then ["PR #\($merged.number) merged, cleanup \($cu)"]
               elif ($cu | startswith("afk-approved")) then ["PR #\($merged.number) merged, removal approved under AFK"]
               elif $l.status == "done" or ($unfinished | length) == 0 then ["PR #\($merged.number) merged, checking cleanup"]
-              else ["PR #\($merged.number) merged but the lane is unfinished (\($unfinished | join(", ")))"] end)) as $merge_att
-      | ($real + $merge_att) as $att
+              else ["PR #\($merged.number) merged but the lane is unfinished (\($unfinished | join(", "))); next: cleanup.sh check"] end)) as $merge_att
+      | ($real + $merge_att
+         + [$afk[] | "\(if (.node // "") != "" then .node else "done check" end): AFK decides this human node; nothing waits for you"]) as $att
       # an open question other than the cleanup one
       | (if ($l | has("questions")) then
-             any($l.questions[]; .answer == null and .kind != "cleanup" and (.kind != null or (.text | startswith("Cleanup ") | not)))
+             any($l.questions[]; .answer == null and (IN(.id; $afkids[]) | not) and .kind != "cleanup" and (.kind != null or (.text | startswith("Cleanup ") | not)))
          else $q != "" and ($q | startswith("Cleanup ") | not) end) as $asked
+      | (([$l.pr // empty | select(. != "")] + [$l.nodes[]?.ref // empty | select(test("^https?://[^ ]+/pull/[0-9]+$"))])[0] // "") as $pr
+      | (if $asked or ($asks | length) > 0 or any($nodes[]; .status == "blocked") then "needs"
+         elif $finished and $disposed then "done"
+         elif $held then "working"
+         elif $is_merged then "merged"
+         else ($l | (if $finished then .status = "done" else . end) | stage($nodes)) end) as $sec
+      # nothing is left but the merge: the reason is merge.sh'"'"'s own (its last check)
+      | (if $l.status != "closed" and $sec != "needs" and ($is_merged | not) and $pr != "" and ($nodes | length) > 0
+             and all($nodes[]; .status == "skipped" or .status == "done" and (.result == "" or .result == "pass"))
+             and ($l | lane_type) != "review" and $l.pattern != "review" and (($l.branch // "") | startswith("look/pr-") | not)
+             and all($l.prs[]?; .url != $pr or .state == "OPEN")
+         then $l.mergecheck as $m
+             | if $m == null then "not checked yet (merge.sh check)"
+               elif ($m.head // "") != $l.branch_head then "new commits since the last check (merge.sh check)"
+               else $m.reason end
+         else "" end) as $waits
+      # the gates merge.sh found ready at this head, while they still wait
+      | (if $l.status != "open" or $sec == "needs" or $is_merged or ($l.mergecheck.head // "") != $l.branch_head then ""
+         else [($l.mergecheck.start // [])[] | select($l.nodes[.].status == "waiting") | "start gate \(.) (gate.sh --detach)"] | join(", ") end) as $next
       | {lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
          question: (if $q != "" then $q else ($asks | join("; ")) end),
          question_live: ($q == "" and ($asks | length) > 0), attention: $att,
          pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),
          workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""),
-         branch: ($l.branch // ""), prs: ($l.prs // []),
+         branch: ($l.branch // ""), gate: ($l.gate // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
          root: $l.root, status: ($l.status // ""), history: ($l.history // [] | length),
-         recorded_pr: ([$l.pr // empty | select(. != "")] + [$l.nodes[]?.ref // empty | select(test("^https?://[^ ]+/pull/[0-9]+$"))] | .[0] // ""),
+         recorded_pr: $pr, waiting_merge: $waits, next: $next,
          questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null)}],
-         open_criteria: [($l.done_extra // [])[] | select(.met != true) | .text | select($finished or $l.status == "closed")],
+         open_criteria: [($l.done_extra // [])[] | select(.met != true) | .text | select($finished or $held or $l.status == "closed")],
          closed: ([($l.history // [])[] | select(endswith(" lane closed"))][-1] // "" | split(" ")[0]),
          nodes: $nodes, last: ($l.history[-1] // ""),
+         held: $held_for,
+         finished: $finished, disposed: ($disposed and ($finished or $l.status == "closed")),
          section: (if $l.status == "closed" then "closed"
-                   elif $asked or ($asks | length) > 0 or ($real | length) > 0 or ($finished | not) and ($merge_att | length) > 0
-                       or any($nodes[]; .status == "blocked") then "needs"
-                   elif $finished then "done" else "working" end)})' <<<"$lanes")"
+                   elif ($finished | not) and $waits != "" then "merge" else $sec end)})' <<<"$lanes")"
 # what was left unhandled after both reminders (notify.sh's events) marks its lane
 manual="$(cat "$(session_dir)"/*.events.json 2>/dev/null |
     jq -cs --argjson now "$(date +%s)" '[.[] | .open? // {} | .[] | select(.manual and ((.reason // "") | startswith("cleanup-") | not)) | {repo, lane, what: "\(if .node != "" then .node + " " else "" end)\(.reason)"}] | unique' 2>/dev/null)" || manual='[]'
 [ "${manual:-[]}" = '[]' ] || view="$(jq -c --argjson m "$manual" 'map(. as $l | [$m[] | select(.repo == $l.root and .lane == $l.lane) | .what] as $w
-    | if ($w | length) == 0 or $l.section == "closed" then . else .manual = true | .section = "needs" | .attention += ["‼ needs manual intervention: \($w | join(", ")) unhandled after two reminders"] end)' <<<"$view")"
+    | if ($w | length) == 0 or $l.section == "closed" then . else .manual = true | .attention += ["‼ needs manual intervention: \($w | join(", ")) unhandled after two reminders"] end)' <<<"$view")"
 
 # --text, --line and --tokens are about the open lanes only
 open_view="$(jq -c 'map(select(.section != "closed"))' <<<"$view")"
@@ -244,18 +334,23 @@ tokens)
         done ;;
 line)
     jq -r '
-        (map(select(.section == "needs"))) as $n | (map(select(.section == "working")) | length) as $w
+        (map(select(.section == "needs"))) as $n
+        | (map(select(.section | IN("planning", "working", "reviewing", "merging", "merged"))) | length) as $w
         | (map(select(.section == "done")) | length) as $d
+        | (map(select(.section == "merge")) | length) as $m
         | if length == 0 then "graph: no lanes"
           else [ (if ($n | length) > 0 then "🔴 \($n | length) \($n[0].lane)" else empty end),
-                 (if $w > 0 then "🟡 \($w)" else empty end), (if $d > 0 then "🟢 \($d)" else empty end) ] | join("  ") end' <<<"$open_view" ;;
+                 (if $w > 0 then "🟡 \($w)" else empty end), (if $m > 0 then "🔵 \($m)" else empty end),
+                 (if $d > 0 then "🟢 \($d)" else empty end) ] | join("  ") end' <<<"$open_view" ;;
 text)
-    jq -r "$STYLE_JQ_PR"'
+    jq -r --argjson closed "$(jq -c 'map(select(.section == "closed") | .lane)' <<<"$view")" "$STYLE_JQ_PR"'
         def mark: if .status == "done" and .result == "changes" then "✗" elif .status == "done" then "✓"
                   elif .status == "running" then "⟳" elif .status == "failed" then "✗"
                   elif .status == "blocked" then "?" elif .status == "skipped" then "–" else "·" end;
         def chain: [.nodes[] | "\(.node) \(mark)" + (if .max > 0 and .retries > 0 then " retry \(.retries)/\(.max)" else "" end)] | join(" → ");
         def row: "  \(.lane)  \(.pattern)  \(chain)"
+                 + (if .waiting_merge != "" then "\n    waiting to merge: \(.waiting_merge)" else "" end)
+                 + (if .next != "" then "\n    next: \(.next)" else "" end)
                  + (if .question != "" then "\n    ? \(.question)" else "" end)
                  + (.attention | map("\n    ! \(.)") | join(""))
                  + (if .cleanup != "" and .cleanup != "declined" then "\n    cleanup: \(.cleanup)" else "" end)
@@ -264,9 +359,10 @@ text)
                  + ([.nodes[] | select(.ref != "" and (.ref | test("/")))] | map("\n    \(.node): \(.ref)") | join(""))
                  + "\n    last: \(.last)"
                  + (.prs | map("\n    pr: #\(.number) \(prword) \(.url)") | join(""));
-        if length == 0 then "No lanes. Give the orchestrator an idea to start one." else
-        ([["needs", "NEEDS YOU"], ["working", "WORKING"], ["done", "DONE"]][] as [$k, $t]
+        (if length == 0 then "No lanes. Give the orchestrator an idea to start one." else
+        ([["needs", "NEEDS YOU"], ["planning", "PLANNING"], ["working", "WORKING"], ["reviewing", "REVIEWING"],
+          ["merging", "MERGING"], ["merge", "WAITING TO MERGE"], ["merged", "MERGED"], ["done", "DONE"]][] as [$k, $t]
          | [.[] | select(.section == $k)] | select(length > 0)
          | "\($t) (\(length))", (.[] | row))
-        end' <<<"$open_view" ;;
+        end), (if ($closed | length) > 0 then "CLOSED (\($closed | length))", "  \($closed | join(", "))" else empty end)' <<<"$open_view" ;;
 esac

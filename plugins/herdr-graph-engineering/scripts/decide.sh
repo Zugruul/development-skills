@@ -8,11 +8,15 @@
 #       record a decision made while AFK, BEFORE acting on it. Refuses (exit 6) while AFK is off,
 #       outside its scope, and every class that is not tier 1 or tier 2 (tier 3 always waits).
 #       tier 1: start-node retry record-result answer prompt-finish close-tab push-branch draft-pr
-#               start-queued              (answer needs --source: the user's words it follows from)
-#       tier 2: choice replace-agent rerun-gate   (needs --second-opinion: a file with the opinion
-#               of a fresh read-only agent of another kind that agrees)
-#       merge and cleanup-remove are recorded only by merge.sh and cleanup.sh (--by), which check
-#       their own conditions; a merge is recorded whether or not AFK is on.
+#               rerun-stale-gate (a pass merge.sh calls stale, the same approved command) start-queued
+#                           (answer needs --source: the user's words it follows from)
+#       tier 2: choice replace-agent rerun-gate human-node   (needs --second-opinion: a file with the
+#               opinion of a fresh read-only agent of another kind that agrees)
+#       no-post (tier 1) and human-node decide a human node (human-node without --node: a {human:}
+#               done check). Both need auto-merge on for the lane and --reversible yes; no-post is
+#               only for a node a poster needs, and human-node never is (posting is tier 3).
+#       merge, cleanup-remove and agent-dispose are recorded only by merge.sh, cleanup.sh and
+#       dispose.sh (--by), which check their own conditions; recorded whether or not AFK is on.
 #   decide.sh list [--unseen] [--json]     the decisions
 #   decide.sh digest                       the unseen ones as a table, then what waits for the user
 #   decide.sh seen                         mark them shown
@@ -75,11 +79,12 @@ add)
         ! looks_secret "$t" || die "SECRET: that looks like a token, key or password; it is never stored" 2
     done
     case "$class" in
-        start-node | retry | record-result | answer | prompt-finish | close-tab | push-branch | draft-pr | start-queued) need=1 ;;
-        choice | replace-agent | rerun-gate) need=2 ;;
-        merge | cleanup-remove)
+        start-node | retry | record-result | answer | prompt-finish | close-tab | push-branch | draft-pr | rerun-stale-gate | start-queued | no-post) need=1 ;;
+        choice | replace-agent | rerun-gate | human-node) need=2 ;;
+        merge | cleanup-remove | agent-dispose)
             want=merge
-            [ "$class" = merge ] || want=cleanup
+            [ "$class" != cleanup-remove ] || want=cleanup
+            [ "$class" != agent-dispose ] || want=dispose
             [ "$by" = "$want" ] || die "TIER 3: $class always waits for the user; only $want.sh does it, after its own checks" 6
             need=0 ;;
         *) die "TIER 3: $class always waits for the user, in every mode" 6 ;;
@@ -96,6 +101,19 @@ add)
     else
         tier="$class"
     fi
+    case "$class" in
+        no-post | human-node)
+            lfile="$(lane_file "$repo" "$lane")"
+            [ -f "$lfile" ] || die "NO LANE: $lane" 6
+            case "$(automerge_state "$session" "$repo" "$lane")" in on*) ;; *) die "NOT DECIDED: auto-merge is off for lane $lane; the human node waits for the user" 6 ;; esac
+            [ "$reversible" = yes ] || die "NOT DECIDED: a human node is decided only when the decision can be undone or does no harm; it waits for the user" 6
+            lj="$(read_json "$lfile")" || die "could not read $lfile"
+            [ -z "$node" ] || jq -e --arg n "$node" ".graph[\$n].human != null" >/dev/null <<<"$lj" || die "NOT DECIDED: $node is no human node of lane $lane" 6
+            posts=0
+            ! jq -e --arg n "$node" "$HUMAN_JQ"' posting(.graph; $n)' >/dev/null <<<"$lj" || posts=1
+            [ "$class" != human-node ] || [ "$posts" -eq 0 ] || die "TIER 3: a yes at $node posts; under AFK its only answer is not to post (--class no-post)" 6
+            [ "$class" != no-post ] || [ "$posts" -eq 1 ] || die "NOT DECIDED: no poster needs ${node:-a done check}; decide it with --class human-node" 6 ;;
+    esac
     entry="$(repo_entry "$repo")" && repo="${entry#*$'\t'}"
     update '.decisions = (.decisions // []) | .decisions += [{id: (([.decisions[].id] | max // 0) + 1), at: $now, tier: $tier, class: $c,
             lane: $l, repo: $r, node: $n, what: $w, why: $y, source: $src, second_opinion: $op, reversible: $rv, undo: $u, seen: false}]' \

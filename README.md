@@ -158,6 +158,8 @@ plugin**, `jq`, `yq` and `git`. See
 | `concurrency` | Guidance for running many lanes at once; no limit by default, a cap only when you ask |
 | `afk` | While on, the orchestrator decides the safe things itself, records each and shows the list when you return |
 | `auto-merge` | While on (off by default), the orchestrator may merge a lane's pull request after its gate and reviews pass |
+| `auto-done` | While on (off by default), a finished lane's agent is disposed of without asking |
+| `auto-close` | While on (off by default), a DONE lane's worktree is removed without asking |
 | `auto-update` | While on (off by default), a merge in the repository the installed plugins come from updates them at once |
 | `feedback-loop` | While on (off by default), lanes' lessons become improvement pull requests, never with task details |
 

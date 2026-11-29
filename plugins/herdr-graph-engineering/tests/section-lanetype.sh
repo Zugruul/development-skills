@@ -10,7 +10,6 @@ T_TMP="$(mktemp -d)"
 T_REPO="$T_TMP/repo"
 git init -q -b main "$T_REPO" && git -C "$T_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 printf '{}' >"$T_TMP/state.json"
-printf '#!/bin/sh\nexec cat\n' >"$T_TMP/pager" && chmod +x "$T_TMP/pager"
 tg() { local s="$1"; shift; (cd "$T_REPO" && XDG_CONFIG_HOME="$T_TMP/config" XDG_STATE_HOME="$T_TMP/xdg" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$T_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 T_G='when: x\nnodes:\n  a: {agent: investigator, brief: "{idea}"}\ndone: [report]\n'
 mkdir -p "$T_REPO/.herdr-graph/patterns" "$T_TMP/config/herdr-graph/patterns"
@@ -35,7 +34,7 @@ for pair in 't-hand|custom' 't-named|custom: ui-first' 't-repo|custom: team' 't-
     check "status --text: $l" "  $l  $want  " "$T_TEXT"
     check "resume block: $l" "$want  repo " "$(grep "^lane $l " <<<"$T_RESUME")"
     check "lane list: $l" "$l	open	$want" "$T_LIST"
-    check "lane popup: $l" "$l · $want · open" "$(GRAPH_LANE="$l" GRAPH_REPO="$T_REPO" PAGER="$T_TMP/pager" tg popup detail 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    check "detail view: $l" "$l · $want · WORKING" "$(NO_COLOR=1 tg panel --frame --width 60 --height 20 --view "$l" 2>&1)"
 done
 check "measure: the type" "custom: ui-first" "$(tg measure --repo "$T_REPO" 2>&1)"
 check "panel: the review rule reads the stored name" '.pattern_name == "review"' "$(cat "$PLUGIN/scripts/panel.sh")"

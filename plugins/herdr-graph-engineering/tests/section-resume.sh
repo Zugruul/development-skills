@@ -119,7 +119,7 @@ D1="$(git -C "$R_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-
 cat >"$D1/prs.json" <<'EOF'
 {"fetched": 1, "lanes": {
  "task-f": [{"number": 12, "url": "https://github.com/o/r/pull/12", "state": "OPEN", "isDraft": true, "reviewDecision": ""}],
- "task-g": [{"number": 13, "url": "https://github.com/o/r/pull/13", "state": "MERGED", "isDraft": false, "reviewDecision": ""}],
+ "task-g": [{"number": 13, "headRefName": "feat/task-g", "url": "https://github.com/o/r/pull/13", "state": "MERGED", "isDraft": false, "reviewDecision": ""}],
  "task-h": [{"number": 14, "url": "https://github.com/o/r/pull/14", "state": "MERGED", "isDraft": false, "reviewDecision": ""}]}}
 EOF
 # standing kind choices in kind.sh's own format, written by kind.sh itself (main's ask-agent-kind)
@@ -160,6 +160,11 @@ check "the pull request and its state" "#12 OPEN draft https://github.com/o/r/pu
 check "merged but an extra criterion is unmet: finish it" "next: finish extra done: plugin reinstalled and panel restarted" "$(lane_block task-g)"
 check "merged and nothing left: offer cleanup" "next: cleanup.sh check --lane task-h" "$(lane_block task-h)"
 check "a failed gate: retry it" "next: lane.sh retry --lane task-i --node tests" "$(lane_block task-i)"
+check "the auto toggles are in the picture" "AUTOCLOSE session off" "$out"
+for t in automerge:AUTOMERGE autodone:AUTODONE autoclose:AUTOCLOSE; do
+    check "session.sh ${t%:*} status names the toggle" "${t#*:} " "$(r session "${t%:*}" status 2>&1)"
+    check "session.sh ${t%:*} off names the toggle" "${t#*:} off for this session" "$(r session "${t%:*}" off 2>&1)"
+done
 check "running agents are counted, with no limit" "2 agents running" "$out"
 check "queued lanes with their brief" "panel-shortcut" "$(sed -n '/^QUEUED/,/^[A-Z]/p' <<<"$out")"
 check "the queued brief path" "$R_SCRATCH/panel-shortcut-brief.md" "$out"
@@ -188,6 +193,35 @@ check "a finished agent: check, then record" "next: claude-task-j-impl finished:
 check "an agent's question not yet recorded: record it, then ask" "next: record the agent's question (lane.sh ask --lane task-k --node impl), then ask the user: impl (claude-task-k-impl) asks: /tmp/k-questions.md" "$(lane_block task-k)"
 rst "$saved_state"
 for l in task-j task-k; do r lane close --repo "$R_REPO" --lane "$l" >/dev/null; done
+
+echo "== resume: an unmet extra criterion before the merge =="
+# wait-merge: pull request recorded and open. wait-pr: all nodes passed, no pull request yet.
+# wait-review: a finished review lane, which has no merge to wait for.
+for l in wait-merge wait-pr; do
+    r lane new --repo "$R_REPO" --lane "$l" --pattern solo --idea "idea $l" --gate t --branch "feat/$l" --owner graph >/dev/null
+    r lane node --repo "$R_REPO" --lane "$l" --node impl --status "done" --result pass >/dev/null
+    r lane node --repo "$R_REPO" --lane "$l" --node tests --status "done" --result pass --exit 0 >/dev/null
+    r lane done-extra --repo "$R_REPO" --lane "$l" --text "this window runs the new plugin version" >/dev/null
+done
+r lane set --repo "$R_REPO" --lane wait-merge --key pr --value "https://github.com/o/r/pull/21" >/dev/null
+r lane new --repo "$R_REPO" --lane wait-review --pattern review --input pr=1 --idea "review a pr" --owner graph >/dev/null
+for n in $(rlf '.graph | keys | .[]' "$R_REPO" wait-review); do
+    r lane node --repo "$R_REPO" --lane wait-review --node "$n" --status "done" --result pass >/dev/null
+done
+r lane done-extra --repo "$R_REPO" --lane wait-review --text "the author replied" >/dev/null
+saved_prs="$(cat "$D1/prs.json")"
+jq -c '.lanes["wait-merge"] = [{number: 21, url: "https://github.com/o/r/pull/21", state: "OPEN", isDraft: false, reviewDecision: ""}]' <<<"$saved_prs" >"$D1/prs.json"
+out="$(r resume --repo "$R_REPO" 2>&1)"
+check "an open pull request: the lane gets its merge step" "next: wait to merge: not checked yet (merge.sh check)" "$(lane_block wait-merge)"
+check_absent "a post-merge criterion is not asked for before the merge" "finish extra done" "$(lane_block wait-merge)"
+check "no pull request yet: open it" "next: open draft PR, then lane.sh set --lane wait-pr --key status --value done" "$(lane_block wait-pr)"
+check "the done step says what NOT DONE means" "NOT DONE is expected while an extra criterion is unmet" "$(lane_block wait-pr)"
+check_absent "a done step without an unmet criterion has no such text" "NOT DONE" "$(lane_block task-e)"
+check "a finished review lane: finish its extra criterion" "next: finish extra done: the author replied" "$(lane_block wait-review)"
+printf '%s\n' "$saved_prs" >"$D1/prs.json"
+for l in wait-merge wait-pr wait-review; do r lane close --repo "$R_REPO" --lane "$l" >/dev/null; done
+# shellcheck disable=SC2016  # literal backticks
+check "orchestrate: the draft-pr check says what follows NOT DONE" 'stays open on `NOT DONE`' "$(grep -F -- '- `draft-pr`:' "$PLUGIN/skills/orchestrate/SKILL.md")"
 
 # the cleanup state that cleanup.sh and the user record (lane.sh set --key cleanup)
 for l in task-j task-k task-l; do

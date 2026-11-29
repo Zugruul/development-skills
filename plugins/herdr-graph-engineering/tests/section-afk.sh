@@ -45,6 +45,7 @@ echo "== afk: tiers =="
 a session afk on >/dev/null
 dec() { a decide add --lane x --what "w" --why "because" --reversible no --undo none "$@" 2>&1; }
 check "tier 1 is recorded" "DECIDED 1" "$(dec --tier 1 --class retry)"
+check "so is the rerun of a stale gate" "rerun-stale-gate" "$(dec --tier 1 --class rerun-stale-gate)"
 for c in merge approve force-push mark-ready post-comment delete cleanup-remove clear secrets install spend adopt widen-scope something-else; do
     out="$(dec --tier 1 --class "$c")"; rc=$?
     check_rc "tier 3 is refused: $c" 6 "$rc"
@@ -111,6 +112,19 @@ check "unfinished nodes block it" "NOT MERGEABLE: m: nodes not passed" "$(a merg
 anodes m
 check "a done node records the head it was done on" "$(git -C "$A_TMP/wt-m" rev-parse HEAD)" "$(al m '.nodes | to_entries | .[0].value.head')"
 check "ready once everything passed" "MERGE READY m https://github.com/o/r/pull/1" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
+# a lane the brief check keeps open for a missing ask never merges; a post-merge criterion does not block
+a lane done-extra --repo "$A_REPO" --lane m --text "merged and the new plugin version runs" >/dev/null
+check "a criterion that is no ask does not block the merge" "MERGE READY m" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
+a lane done-extra --repo "$A_REPO" --lane m --text "ask 2: the README section is missing" >/dev/null
+agh "$(apr m 1 OPEN)"
+out="$(a merge run --lane m --repo "$A_REPO" 2>&1)"; rc=$?
+check_rc "a missing ask blocks the merge" 6 "$rc"
+check "and names it, with the next action" "NOT MERGEABLE: m: an ask is not met: ask 2: the README section is missing; next: send it to the implementer" "$out"
+check "the sweep waits for it" "WAIT m an ask is not met" "$(a merge sweep --repo "$A_REPO" 2>&1)"
+check_absent "a missing ask: nothing merged" "pr merge" "$(cat "$A_TMP/gh.log")"
+a lane done-extra --repo "$A_REPO" --lane m --met 2 >/dev/null
+check "a met ask no longer blocks" "MERGE READY m" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
+a lane done-extra --repo "$A_REPO" --lane m --met 1 >/dev/null
 refused() { # name, expected, extra jq
     agh "$(apr m 1 OPEN "$3")"; out="$(a merge run --lane m --repo "$A_REPO" 2>&1)"; check "$1" "$2" "$out"; check_absent "$1: nothing merged" "pr merge" "$(cat "$A_TMP/gh.log")"; }
 refused "a failing CI check blocks it" "checks" '.statusCheckRollup[0].conclusion = "FAILURE"'
@@ -119,10 +133,58 @@ refused "requested changes block it" "review" '.reviewDecision = "CHANGES_REQUES
 refused "a conflict blocks it" "conflict" '.mergeable = "CONFLICTING"'
 refused "a closed PR is not merged" "CLOSED" '.state = "CLOSED"'
 refused "another branch's PR is not merged" "branch" '.headRefName = "feat/else"'
-git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t commit -q --allow-empty -m later
-agh "$(apr m 1 OPEN)"
-check "commits after the gate passed block it" "passed on an older commit" "$(a merge run --lane m --repo "$A_REPO" 2>&1)"
+# a job GitHub never started over billing: say so, not "fix the failing check"
+billing="The job was not started because recent account payments have failed or your spending limit needs to be increased"
+bcheck='.statusCheckRollup[0] += {conclusion: "FAILURE", name: "build", detailsUrl: "https://github.com/o/r/actions/runs/7/job/42"}'
+printf '[{"annotation_level": "failure", "message": "%s. Please check the Billing & plans section in your settings"}]' "$billing" >"$A_TMP/annotations-42.json"
+refused "a job not started over billing blocks it, in those words" "NOT MERGEABLE: m: $billing; next: the user must fix GitHub billing" "$bcheck"
+check "read from the check run's annotations" "api repos/o/r/check-runs/42/annotations" "$(cat "$A_TMP/gh.log")"
+check_absent "not as a check to fix" "fix the failing check" "$out"
+check "merge check says it too" "$billing; next: the user must fix GitHub billing" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
+check "and the sweep" "WAIT m $billing; next: the user must fix GitHub billing" "$(a merge sweep --repo "$A_REPO" 2>&1)"
+echo '[{"message": "Process completed with exit code 1."}]' >"$A_TMP/annotations-42.json"
+refused "any other failure stays a failing check" "CI checks not passed: build; next: wait for CI, or fix the failing check and push" "$bcheck"
+rm "$A_TMP/annotations-42.json"
+ag() { git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t "$@"; }
+ready() { agh "$(apr m 1 OPEN)"; check "$1" "MERGE READY m" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"; }
+echo one >"$A_TMP/wt-m/own.txt"; mkdir -p "$A_TMP/wt-m/plugins/p"; printf 'name = "p"\nversion = "0.1.0"\n' >"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"
+ag add -A && ag commit -q -m own
 anodes m
+echo base >"$A_REPO/base.txt" && git -C "$A_REPO" add base.txt && git -C "$A_REPO" -c user.name=t -c user.email=t@t commit -q -m base
+ag merge -q --no-edit main
+ready "a head that only adds a merge of the base keeps the pass"
+sed -i.bak 's/0\.1\.0/0.2.0/' "$A_TMP/wt-m/plugins/p/herdr-plugin.toml" && rm "$A_TMP/wt-m/plugins/p/herdr-plugin.toml.bak"
+echo notes >"$A_TMP/wt-m/CHANGELOG.md"; ag add -A && ag commit -q -m bump
+ready "a version and changelog commit keeps the pass"
+echo 'name = "q"' >>"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"; ag commit -q -am manifest
+agh "$(apr m 1 OPEN)"
+check "another line in a version file makes it stale" "passed on an older commit" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
+anodes m
+echo two >>"$A_TMP/wt-m/own.txt"; ag commit -q -am code
+agh "$(apr m 1 OPEN)"
+out="$(a merge run --lane m --repo "$A_REPO" 2>&1)"
+check "commits after the gate passed block it" "passed on an older commit" "$out"
+gnode="$(al m '[.graph | to_entries | .[] | select(.value.gate) | .key] | .[0]')"
+check "and name the gate to rerun, on which commit" "rerun gate $gnode on $(ag rev-parse --short=7 HEAD)" "$out"
+check "the sweep says what the lane waits for" "WAIT m " "$(a merge sweep --repo "$A_REPO")"
+check "with the next action" "; next: rerun" "$(a merge sweep --repo "$A_REPO")"
+anodes m
+a lane set --repo "$A_REPO" --lane m --key status --value open >/dev/null
+agh "$(apr m 1 OPEN '.statusCheckRollup[0].conclusion = "FAILURE"')"
+a merge sweep --repo "$A_REPO" >/dev/null
+check "status shows a lane that waits only on its merge" "waiting to merge: CI checks not passed" "$(a status --text --repo "$A_REPO")"
+check "not as working" "WAITING TO MERGE (1)" "$(a status --text --repo "$A_REPO")"
+check "the panel shows the same reason" "waiting to merge: CI checks not passed" "$(a panel --frame --width 120 --interval 5 2>&1)"
+ag commit -q --allow-empty -m after-check
+check "an old verdict is not shown for a new head" "waiting to merge: new commits since the last check" "$(a status --text --repo "$A_REPO")"
+anodes m
+mkdir -p "$A_TMP/wt-m/plugins/p" && echo 'version = "0.1.0"' >"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"
+git -C "$A_TMP/wt-m" add -A && git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t commit -q -m manifest
+anodes m
+echo 'version = "0.2.0"' >"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"
+git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t commit -q -am bump
+agh "$(apr m 1 OPEN)"
+check "a version-only commit after the gate does not block it" "MERGE READY m" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
 a lane ask --repo "$A_REPO" --lane m --text "still open?" >/dev/null
 agh "$(apr m 1 OPEN)"
 check "an open question blocks it" "open question" "$(a merge run --lane m --repo "$A_REPO" 2>&1)"
@@ -131,8 +193,9 @@ echo x >"$A_TMP/wt-m/dirty"
 check "a dirty checkout blocks it" "uncommitted" "$(a merge run --lane m --repo "$A_REPO" 2>&1)"
 rm "$A_TMP/wt-m/dirty"
 agh "$(apr m 1 OPEN)"
-out="$(a merge run --lane m --repo "$A_REPO" 2>&1)"; rc=$?
-check_rc "everything passed: it merges" 0 "$rc"
+out="$(a merge sweep --repo "$A_REPO" 2>/dev/null)"; rc=$?
+check_rc "everything passed: the sweep merges" 0 "$rc"
+check "one line for the merged lane" "MERGED m https://github.com/o/r/pull/1" "$out"
 log="$(cat "$A_TMP/gh.log")"
 check "a draft is marked ready first" "pr ready https://github.com/o/r/pull/1" "$log"
 check "merged only at the checked head" "pr merge https://github.com/o/r/pull/1 --squash --match-head-commit $(git -C "$A_TMP/wt-m" rev-parse HEAD)" "$log"
@@ -142,6 +205,70 @@ check_absent "never approves" "pr review" "$log"
 check "the merge is reported" "MERGED m https://github.com/o/r/pull/1" "$out"
 check "and recorded like an AFK decision" "merge" "$(asj '[.decisions[] | .class] | last')"
 check "listed for the user" "pull/1" "$(a decide digest)"
+
+echo "== auto-merge: bump-at-merge.sh, then merge.sh run, in one go =="
+bman() { # checkout, version: the manifests of plugin demo
+    local d
+    for d in .claude-plugin .codex-plugin; do
+        mkdir -p "$1/plugins/demo/$d" && printf '{\n  "name": "demo",\n  "version": "%s"\n}\n' "$2" >"$1/plugins/demo/$d/plugin.json"
+    done
+}
+bcommit() { git -C "$1" add -A && git -C "$1" -c user.name=t -c user.email=t@t commit -q -m "$2"; }
+bman "$A_REPO" 0.3.0; bcommit "$A_REPO" demo
+alane b
+a lane set --repo "$A_REPO" --lane b --key pr --value https://github.com/o/r/pull/3 >/dev/null
+echo code >"$A_TMP/wt-b/plugins/demo/b.sh"; bcommit "$A_TMP/wt-b" "fix: b"
+anodes b
+gated="$(git -C "$A_TMP/wt-b" rev-parse HEAD)"
+# another pull request merges first and takes the next version
+bman "$A_REPO" 0.3.1; bcommit "$A_REPO" "fix: other"
+out="$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t bash "$PLUGIN/scripts/bump-at-merge.sh" --repo "$A_TMP/wt-b" 2>&1)"
+check "the bump merges the base and takes the next version" "BUMPED demo 0.3.2" "$out"
+a session automerge on --repo "$A_REPO" --lane b >/dev/null
+agh "$(apr b 3 OPEN)"
+out="$(a merge run --lane b --repo "$A_REPO" 2>&1)"; rc=$?
+check_rc "the bump commit does not make the pass stale: it merges" 0 "$rc"
+check "at the bumped head, with no new gate" "pr merge https://github.com/o/r/pull/3 --squash --match-head-commit $(git -C "$A_TMP/wt-b" rev-parse HEAD)" "$(cat "$A_TMP/gh.log")"
+check "while the pass is still the one from before the bump" "$gated" "$(al b '.nodes | to_entries | .[0].value.head')"
+
+echo "== auto-merge: a changed plugin needs a version above the current base's =="
+alane u
+a lane set --repo "$A_REPO" --lane u --key pr --value https://github.com/o/r/pull/5 >/dev/null
+echo code >"$A_TMP/wt-u/plugins/demo/u.sh"; bcommit "$A_TMP/wt-u" "feat: u"
+anodes u
+a session automerge on --repo "$A_REPO" --lane u >/dev/null
+ubump() { GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t bash "$PLUGIN/scripts/bump-at-merge.sh" --repo "$A_TMP/wt-u" "$@" 2>&1; }
+agh "$(apr u 5 OPEN)"
+out="$(a merge sweep --repo "$A_REPO" 2>&1)"
+check "the sweep refuses an unbumped lane" "WAIT u plugin demo is at 0.3.1 on the branch, not above 0.3.1 on main" "$out"
+check "the next action is the bump and a push" "bump-at-merge.sh\" --repo \"$A_TMP/wt-u\" --base main, then push" "$out"
+check_absent "unbumped: nothing merged" "pr merge https://github.com/o/r/pull/5" "$(cat "$A_TMP/gh.log")"
+check "the bump" "BUMPED demo 0.4.0" "$(ubump --base main)"
+agh "$(apr u 5 OPEN)"
+check "bumped: ready" "MERGE READY u" "$(a merge check --lane u --repo "$A_REPO" 2>&1)"
+# another pull request merges first with the same number: git merges that line cleanly
+bman "$A_REPO" 0.4.0; bcommit "$A_REPO" "feat: same number"
+out="$(a merge run --lane u --repo "$A_REPO" 2>&1)"
+check "a bump made before another merge is stale" "plugin demo is at 0.4.0 on the branch, not above 0.4.0 on main" "$out"
+check_absent "stale bump: nothing merged" "pr merge" "$(cat "$A_TMP/gh.log")"
+# versions compare as numbers
+bman "$A_REPO" 0.10.0; bcommit "$A_REPO" "feat: ten"
+check "0.4.0 is below 0.10.0" "not above 0.10.0 on main" "$(a merge check --lane u --repo "$A_REPO" 2>&1)"
+check "the redone bump" "BUMPED demo 0.11.0" "$(ubump --base main)"
+agh "$(apr u 5 OPEN)"
+check "ready again, with no new gate" "MERGE READY u" "$(a merge check --lane u --repo "$A_REPO" 2>&1)"
+# the base is the remote's current one, not the last fetched
+git clone -q --bare "$A_REPO" "$A_TMP/origin.git"
+git -C "$A_REPO" remote add origin "$A_TMP/origin.git"; git -C "$A_REPO" fetch -q origin
+git clone -q "$A_TMP/origin.git" "$A_TMP/other"
+bman "$A_TMP/other" 0.11.0; bcommit "$A_TMP/other" "feat: elsewhere"; git -C "$A_TMP/other" push -q origin main
+agh "$(apr u 5 OPEN)"
+check "a base that moved on the remote is fetched" "not above 0.11.0 on origin/main" "$(a merge run --lane u --repo "$A_REPO" 2>&1)"
+mv "$A_TMP/origin.git" "$A_TMP/origin.gone"
+check "no fetch, no merge" "could not fetch main from origin" "$(a merge run --lane u --repo "$A_REPO" 2>&1)"
+check_absent "remote base: nothing merged" "pr merge" "$(cat "$A_TMP/gh.log")"
+git -C "$A_REPO" remote remove origin
+check "run merges the redone bump" "MERGED u https://github.com/o/r/pull/5" "$(a merge run --lane u --repo "$A_REPO" 2>&1)"
 
 echo "== afk cleanup: the nine checks =="
 a decide seen >/dev/null
@@ -162,6 +289,7 @@ a session afk off >/dev/null; a session afk on --cleanup >/dev/null
 a lane done-extra --repo "$A_REPO" --lane c --text "plugin reinstalled" >/dev/null
 refuse_afk "2 an extra done criterion is unmet" "not done"
 a lane done-extra --repo "$A_REPO" --lane c --met 1 >/dev/null
+a lane set --repo "$A_REPO" --lane c --key status --value "done" >/dev/null
 a lane set --repo "$A_REPO" --lane c --key pr --value "" >/dev/null 2>&1 || yq -i '.pr = ""' "$A_REPO/.git/herdr-graph/c.yaml"
 refuse_afk "3 no recorded pull request" "no pull request is recorded"
 a lane set --repo "$A_REPO" --lane c --key pr --value https://github.com/o/r/pull/2 >/dev/null
@@ -199,10 +327,10 @@ check "recorded as AFK approval, not as the user's yes" "afk-approved" "$closed"
 check_absent "never as confirmed" "cleanup = confirmed" "$closed"
 check "the question it asked is withdrawn" "withdrawn: true" "$closed"
 check "listed as partly reversible" "partly" "$(a decide digest)"
-check "with how to undo it" "lane.sh restore" "$(a decide digest)"
+check "with how to undo it" "restore.sh --lane c" "$(a decide digest)"
 a session afk off >/dev/null
 
 git -C "$A_REPO" worktree prune 2>/dev/null
 rm -rf "$A_TMP"
 export XDG_STATE_HOME="$A_STATE_OLD"; unset XDG_CONFIG_HOME
-unset -f a asj al agh ast dec alane anodes apr refused cgh cagents refuse_afk
+unset -f ubump bman bcommit ag ready aasj al agh ast dec alane anodes apr refused cgh cagents refuse_afk

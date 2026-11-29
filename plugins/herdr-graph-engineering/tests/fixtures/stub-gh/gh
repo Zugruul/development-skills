@@ -5,6 +5,7 @@
 #   pr ready|merge REF change that entry of gh.json
 #   api PATH --jq .F   answers field F of $GH_STUB_DIR/gh-api.json {"<path>": {...}}; a null prints
 #                      an empty line, as gh does (it fails without the path)
+#   api .../check-runs/ID/annotations  answers from $GH_STUB_DIR/annotations-ID.json (else [])
 #   pr view REF        answers from $GH_STUB_DIR/gh.json {"<number, url or branch>": {...}} when it
 #                      has REF, else from $GH_STUB_DIR/pr-<number>.json (else it fails)
 set -u
@@ -19,6 +20,10 @@ case "${1:-} ${2:-}" in
         shift
     done
     f="$d/head-$(printf '%s' "$b" | tr / _).json"
+    if [ -f "$f" ]; then cat "$f"; else echo '[]'; fi ;;
+"api "*/annotations)
+    # $GH_STUB_DIR/annotations-<check run id>.json, else none
+    id="${2%/annotations}"; f="$d/annotations-${id##*/}.json"
     if [ -f "$f" ]; then cat "$f"; else echo '[]'; fi ;;
 "api "*)
     [ "${3:-}" = --jq ] && [ -f "$d/gh-api.json" ] && jq -e --arg p "$2" 'has($p)' "$d/gh-api.json" >/dev/null || exit 1

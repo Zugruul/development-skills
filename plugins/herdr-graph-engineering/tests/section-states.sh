@@ -43,17 +43,36 @@ urow() { grep -n -- "$1" <<<"$(u panel --frame --width 90)" | head -1 | cut -d: 
 uclick() { printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2"; }
 ust '{}'; ugh '{}'
 
-echo "== DONE: a merged, finished lane stays =="
+echo "== DONE: an unmet extra criterion or an open user question holds the lane =="
 ulane a 1
 umerged a 1
 u lane done-extra --repo "$U_REPO" --lane a --text "live check after a restart" >/dev/null
 ust "$(uag claude-a w-a claude idle sess-a | uagents)"
 jq -cn --argjson p "$(upr 1 feat/a MERGED)" '{fetched: 1, lanes: {a: [$p]}}' >"$U_DIR/prs.json"
-check "before any check it is in DONE, though a criterion is open" "done" "$(usec a)"
+check "an unmet criterion keeps it out of DONE" "working" "$(usec a)"
+out="$(u lane set --repo "$U_REPO" --lane a --key status --value "done" 2>&1)"; rc=$?
+check_rc "status done is refused" 6 "$rc"
+check "naming the criterion" "unmet extra done: live check after a restart" "$out"
+out="$(u cleanup check --repo "$U_REPO" --lane a 2>&1)"
+check "the check holds it" "HELD a" "$out"
+check_absent "with no merged-early question" "MERGED-EARLY" "$out"
+check "its status stays open" "open" "$(ul a .status)"
+check "the text status lists the criterion" "open: live check after a restart" "$(u status --text --repo "$U_REPO")"
+u lane done-extra --repo "$U_REPO" --lane a --met 1 >/dev/null
+u lane ask --repo "$U_REPO" --lane a --kind human --text "ship it?" >/dev/null
+check "an open user question refuses done too" "NOT DONE" "$(u lane set --repo "$U_REPO" --lane a --key status --value "done" 2>&1)"
+u lane answer --repo "$U_REPO" --lane a --text yes >/dev/null
+u lane set --repo "$U_REPO" --lane a --key status --value "done" >/dev/null
+u lane done-extra --repo "$U_REPO" --lane a --text "second check" >/dev/null
+check "a new criterion reopens a done lane" "open" "$(ul a .status)"
+u lane done-extra --repo "$U_REPO" --lane a --met 2 >/dev/null
+
+echo "== DONE: a merged, finished lane stays =="
+check "before any check, its agent live, it is MERGED, not DONE" "merged" "$(usec a)"
 out="$(u cleanup check --repo "$U_REPO" --lane a 2>&1)"
 check "the check asks the cleanup question" "CLEANUP a" "$out"
 check "its status is done" "done" "$(ul a .status)"
-check "it stays in DONE while the question is open" "done" "$(usec a)"
+check "the cleanup question never moves it" "merged" "$(usec a)"
 check "checked again it only waits" "PENDING a" "$(u cleanup check --repo "$U_REPO" --lane a 2>&1)"
 check "the lane stays open" "1" "$(isfile "$U_DIR/a.yaml")"
 check_absent "its workspace is not closed" "workspace close" "$(ucalls)"
@@ -61,24 +80,25 @@ check_absent "no tab is closed" "tab close" "$(ucalls)"
 check_absent "no worktree is removed" "worktree remove" "$(ucalls)"
 check "its agent is not hidden" "claude-a" "$(PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$U_TMP" herdr agent list)"
 frame="$(u panel --frame --width 90)"
-check "the panel shows DONE" "DONE" "$frame"
-check "with the open criterion" "open: live check after a restart" "$frame"
+check "the panel shows MERGED" "MERGED" "$frame"
 check_absent "nothing is under NEEDS YOU" "NEEDS YOU" "$frame"
 u session set --key orchestrator --value graph >/dev/null
 u notify reconcile --session graph >/dev/null 2>&1
 check "the orchestrator is still told" "cleanup-ready" "$(u notify list --session graph)"
 events="$XDG_STATE_HOME/herdr-graph/sessions/graph.events.json"
 jq '(.open // {})[] |= (.manual = true)' "$events" >"$events.tmp" && mv "$events.tmp" "$events"
-check "an unanswered cleanup question never moves it to NEEDS YOU" "done" "$(usec a)"
+check "an unhandled reminder never moves it to NEEDS YOU" "merged" "$(usec a)"
 echo x >"$U_TMP/wt-a/scratch.txt"
 check "a dirty checkout is reported" "BLOCKED a" "$(u cleanup check --repo "$U_REPO" --lane a 2>&1)"
-check "and the lane stays in DONE" "done" "$(usec a)"
+check "and the lane does not move" "merged" "$(usec a)"
 rm "$U_TMP/wt-a/scratch.txt"
 u cleanup check --repo "$U_REPO" --lane a >/dev/null 2>&1
 u lane ask --repo "$U_REPO" --lane a --kind agent --text "which name?" >/dev/null
 check "an agent's question still needs the user" "needs" "$(usec a)"
 u lane answer --repo "$U_REPO" --lane a --id "$(ul a '[.questions[] | select(.answer == null and .kind == "agent") | .id][0]')" --text either >/dev/null
-check "answered: back in DONE" "done" "$(usec a)"
+check "answered: back where it was" "merged" "$(usec a)"
+ust '{}'
+check "its agent gone: DONE" "done" "$(usec a)"
 
 echo "== DONE: the panel's [x] only asks the orchestrator =="
 ust "$(uag graph w-graph claude idle "" | uagents)"

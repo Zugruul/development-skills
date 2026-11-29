@@ -22,6 +22,10 @@
 #                                         auto-merge (off by default; only the auto-merge skill sets it), for
 #                                         the session, one repository or one lane; the narrowest wins. A plain
 #                                         "off" turns every one off
+#   session.sh autodone|autoclose on|off|status [--repo DIR [--lane L]]
+#                                         auto-done (a finished lane's agent is disposed of without asking) and
+#                                         auto-close (a DONE lane's worktree is removed without asking), both
+#                                         off by default; only their skills set them; scopes as automerge
 #   session.sh autoupdate on|off|status [--repo DIR]
 #                                         auto-update (off by default; only the auto-update skill sets it), for
 #                                         the session or one repository (self-update.sh); a plain "off" turns
@@ -48,7 +52,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="session.sh set|add|del|show|path|find|afk|automerge|autoupdate [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|show|path|find|afk|automerge|autodone|autoclose|autoupdate [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until=""
@@ -81,7 +85,7 @@ while [ $# -gt 0 ]; do
 done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
-case "$cmd" in afk | automerge | autoupdate) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;; *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;; esac
+case "$cmd" in afk | automerge | autodone | autoclose | autoupdate) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;; *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;; esac
 require_tools jq yq
 [ "$(slug "$session")" = "$session" ] || die "SESSION NAME: '$session' must be a lowercase slug, for example $(slug "$session")" 2
 dir="$(session_dir)"
@@ -168,7 +172,7 @@ afk)
         status) afk_line "$session" ;;
         *) usage "session.sh afk on|off|status" ;;
     esac ;;
-automerge)
+automerge | autodone | autoclose)
     root=""
     if [ -n "$repo" ] || [ -n "$lane" ]; then
         entry="$(repo_entry "${repo:-$(pwd)}")" || die "${repo:-$(pwd)} is not in a git repository" 2
@@ -177,22 +181,22 @@ automerge)
     case "$sub" in
         on | off)
             if [ -n "$lane" ]; then
-                update '.automerge.lanes[$r + "|" + $l] = $v' --arg r "$root" --arg l "$lane" --arg v "$sub"
+                update '.[$k].lanes[$r + "|" + $l] = $v' --arg k "$cmd" --arg r "$root" --arg l "$lane" --arg v "$sub"
             elif [ -n "$root" ]; then
-                update '.automerge.repos[$r] = $v' --arg r "$root" --arg v "$sub"
+                update '.[$k].repos[$r] = $v' --arg k "$cmd" --arg r "$root" --arg v "$sub"
             elif [ "$sub" = off ]; then
-                update '.automerge = {session: "off", repos: {}, lanes: {}}'
+                update '.[$k] = {session: "off", repos: {}, lanes: {}}' --arg k "$cmd"
             else
-                update '.automerge.session = "on"'
+                update '.[$k].session = "on"' --arg k "$cmd"
             fi
-            printf 'AUTOMERGE %s for %s\n' "$sub" "${lane:+lane $lane of }${root:-this session}" ;;
+            printf '%s %s for %s\n' "$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')" "$sub" "${lane:+lane $lane of }${root:-this session}" ;;
         status)
-            printf 'AUTOMERGE %s\n' "$(automerge_state "$session" "${root:-}" "$lane")"
+            printf '%s %s\n' "$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')" "$(toggle_state "$cmd" "$session" "${root:-}" "$lane")"
             if [ -z "$root" ]; then
-                session_json "$session" | jq -r '(.automerge // {}) as $a | (($a.repos // {}) | to_entries[] | "  repository \(.key): \(.value)"),
+                session_json "$session" | jq -r --arg k "$cmd" '(.[$k] // {}) as $a | (($a.repos // {}) | to_entries[] | "  repository \(.key): \(.value)"),
                     (($a.lanes // {}) | to_entries[] | "  lane \(.key | split("|") | "\(.[1]) of \(.[0])"): \(.value)")'
             fi ;;
-        *) usage "session.sh automerge on|off|status [--repo DIR [--lane L]]" ;;
+        *) usage "session.sh $cmd on|off|status [--repo DIR [--lane L]]" ;;
     esac ;;
 autoupdate)
     root=""

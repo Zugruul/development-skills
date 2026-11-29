@@ -33,15 +33,20 @@ afk_line() { # session -> one line for people
         "AFK on, tiers \(.tiers | map(tostring) | join(",")), lanes \(if (.lanes | length) == 0 then "all" else .lanes | join(",") end), queued ideas \(if .queued then "yes" else "no" end), worktree removal \(if .cleanup then "yes" else "no" end), until \(if (.until // "") == "" then "you return" else .until end) (since \(.since))" end'
 }
 
+# A toggle with a lane scope (automerge, autodone, autoclose):
 # "on (lane|repository|session)", "off (...)" or "off": the narrowest setting wins.
-automerge_state() { # session, repo root, lane
-    local entry root="$2"
-    entry="$(repo_entry "$2" 2>/dev/null)" && root="${entry#*$'\t'}"
-    session_json "$1" | jq -r --arg r "$root" --arg l "$3" '(.automerge // {}) as $a
+toggle_state() { # key, session, repo root, lane
+    local entry root="$3"
+    entry="$(repo_entry "$3" 2>/dev/null)" && root="${entry#*$'\t'}"
+    session_json "$2" | jq -r --arg k "$1" --arg r "$root" --arg l "$4" '(.[$k] // {}) as $a
         | if $l != "" and ($a.lanes[$r + "|" + $l] // "") != "" then "\($a.lanes[$r + "|" + $l]) (lane)"
           elif ($a.repos[$r] // "") != "" then "\($a.repos[$r]) (repository)"
           elif ($a.session // "") == "on" then "on (session)"
           else "off" end'
+}
+
+automerge_state() { # session, repo root, lane
+    toggle_state automerge "$@"
 }
 
 # The session whose toggles govern a lane: the one given, else its owner's, else the default.
@@ -65,3 +70,23 @@ autoupdate_state() { # session, repo root or ""
           elif ($a.session // "") == "on" then "on (session)"
           else "off" end'
 }
+
+# Human nodes under AFK and auto-merge (the afk skill states the rule; this is its only test in
+# code). human_tiers prints the AFK tiers that may decide a human node of the lane: [] while AFK
+# is off, auto-merge is off for the lane, or the lane is outside the AFK scope.
+human_tiers() { # session, repo root, lane
+    case "$(automerge_state "$@")" in on*) ;; *) echo '[]'; return 0 ;; esac
+    afk_json "$1" | jq -c --arg l "$3" 'if .state == "on" and ((.lanes | length) == 0 or (.lanes | index($l)) != null) then .tiers else [] end'
+}
+
+# posting: a poster node needs this node, directly or through others, so its yes would post (tier
+# 3): the only AFK answer is "do not post" (tier 1). Any other human node, and a done check (""),
+# takes a second opinion (tier 2). waits: its question was asked with --source afk-waits.
+# shellcheck disable=SC2016,SC2034
+HUMAN_JQ='
+    def posting($g; $n):
+        def up($m): ($g[$m].needs // [])[] | ., up(.);
+        any($g | to_entries[] | select(.value.agent == "poster") | up(.key); . == $n);
+    def afk_decides($g; $n; $tiers): ($tiers | index(if posting($g; $n) then 1 else 2 end)) != null;
+    def afk_waits($l; $n): any(($l.questions // [])[]; .answer == null and (.node // "") == $n and .source == "afk-waits");
+'
