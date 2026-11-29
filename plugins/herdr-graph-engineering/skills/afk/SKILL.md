@@ -30,7 +30,7 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 ## While AFK is on
 
 - **Record before you act**: `bash "../../scripts/decide.sh" add --tier N --class C --lane L [--node N] --what "..." --why "..." [--source "..."] [--second-opinion FILE] --reversible yes|no|partly --undo "..."`. If it refuses, the thing waits. Be honest about undo: a sent answer or a started agent cannot be unsent.
-- For anything that waits, **do not open a question dialog** (it would freeze every lane). Record the question (`lane.sh ask`), send `herdr notification show "<lane> needs you" --body "<question>" --sound request`, and keep the other lanes moving.
+- For anything that waits, **do not open a question dialog** (it would freeze every lane). First check "Human nodes while AFK and auto-merge are on". Record the question (`lane.sh ask`; a human node under that rule: with `--kind human --source afk-waits`), send `herdr notification show "<lane> needs you" --body "<question>" --sound request`, and keep the other lanes moving.
 
 | Tier 1: alone, recorded | Condition (class) |
 | --- | --- |
@@ -42,6 +42,7 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 | Close finished tabs | only what `close-done.sh` allows (`close-tab`) |
 | Rerun a gate that `merge.sh` calls stale; the same approved command only | auto-merge on for the lane (`rerun-stale-gate`) |
 | Push the lane branch; open or update a **draft** pull request | a plain push only (`push-branch`, `draft-pr`) |
+| Decline to post at a human node a poster needs; auto-merge on for the lane (below) | `no-post` |
 | Start a queued idea | only if the scope includes queued ideas and a standing worktree approval covers it (`start-queued`) |
 
 | Tier 2: only with a second opinion | Class |
@@ -49,10 +50,26 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 | A choice inside the lane checkout that the user's words do not settle and a commit can undo | `choice` |
 | Replace a failed or gone agent with another kind; never while the old one may still write | `replace-agent` |
 | Rerun a lost gate, or stop a stalled one; the same approved command only | `rerun-gate` |
+| Decide a human node that does not post; auto-merge on for the lane (below) | `human-node` |
 
 **The second opinion**: start a fresh read-only agent of another kind. Give it the question, the options and the sources, **not** your preference. Act only if it agrees with you, and save its answer to a file for `--second-opinion`. If you disagree, or no other kind is installed, it waits.
 
-**Tier 3 always waits**, whatever the scope: approve, request changes, mark ready, merge (the one exception is auto-merge, below), force-push; posting or editing anything on a pull request or issue, forwarding review findings, every `human` node and `{human:}` done check; deleting or removing a worktree, branch, file or lane (the one exception is the removal below), `lane.sh clear`, discarding changes; anything outside a lane checkout except your own state, scratch and the draft pull request above; secrets, logins, spending, installs, settings; a startup dialog or tool permission prompt with no matching standing answer, and any "always allow"; a new repository, an unseen gate command, running a planner's graph; going past a retry limit, dropping a check, widening scope or AFK's scope, changing a done criterion; adopting an agent; starting an improvement lane; `lane.sh dismiss`.
+**Tier 3 always waits**, whatever the scope: approve, request changes, mark ready, merge (the one exception is auto-merge, below), force-push; posting or editing anything on a pull request or issue, forwarding review findings, every `human` node and `{human:}` done check (the one exception is the next section, with auto-merge on); deleting or removing a worktree, branch, file or lane (the one exception is the removal below), `lane.sh clear`, discarding changes; anything outside a lane checkout except your own state, scratch and the draft pull request above; secrets, logins, spending, installs, settings; a startup dialog or tool permission prompt with no matching standing answer, and any "always allow"; a new repository, an unseen gate command, running a planner's graph; going past a retry limit, dropping a check, widening scope or AFK's scope, changing a done criterion; adopting an agent; starting an improvement lane; `lane.sh dismiss`.
+
+## Human nodes while AFK and auto-merge are on
+
+While AFK is on and auto-merge is on for the lane, **no human node and no `{human:}` done check makes a lane wait**. This is the whole rule; the other skills point here. `ready.sh` prints `AFK <node>: decide now, ...` for each node it covers. **Decide it at once**, in the same turn: open no dialog, send no "needs you" notification, and do not wait for the user.
+
+| Human node | Decision | Record before you act |
+| --- | --- | --- |
+| **Posting**: a `poster` needs it (a review or a review stack) | do not post; route each finding to a fix lane. Ask nobody, and take no second opinion | `decide.sh add --tier 1 --class no-post --lane L --node N --reversible yes ...` |
+| Any other node, or a `{human:}` done check (no `--node`), whose decision can be undone or does no harm | a second opinion, as below: give it the question, the options and the sources, never your preference | `decide.sh add --tier 2 --class human-node --lane L [--node N] --second-opinion FILE --reversible yes ...` |
+
+Then record the node: yes is `lane.sh node --lane L --node N --status done --result pass`, no is `--result fail`. A question already open on it: answer it with `lane.sh answer` first.
+
+- **Do not post**: record the node `--result fail`, so its posts are skipped. Send each finding to the agent that owns the reviewed pull request (`review-owner.sh --pr <url>`), as the orchestrate skill's "Reviews" step 8 does after a yes, without asking. With no live owner, start a fix lane with the findings file as its brief when the scope has queued ideas and a standing worktree approval covers it; else queue it (`session.sh add --list queued`). Record `forwarded` for what was sent. The review lane then finishes and its tabs close.
+- **It still waits** when the second opinion disagrees, no other kind is installed, the decision cannot be undone, it needs something that stays tier 3 (posting or editing anything on a pull request or issue is never decided this way), or tier 2 is outside the scope. Say so: `lane.sh ask --lane L --node N --kind human --source afk-waits --text "<question, and why it waits>"`. The lane then shows under NEEDS YOU. Until then, `status.sh` and the panel show it as moving.
+- `close-done.sh` closes the reviewer tabs as soon as each draft is recorded as a file (`--ref <path>`): the second opinion and the fix lane read the files.
 
 **Merged lanes.** Auto-merge is separate from AFK (the `auto-merge` skill): when it is on for a lane, `bash "../../scripts/merge.sh" run --lane L --repo R` merges after its own checks and records it; run its sweep as that skill says. When the scope has worktree removal and a cleanup question is waiting, `bash "../../scripts/cleanup.sh" run --afk --lane L --repo R` removes the worktree only if all of its nine checks hold, and records it; on `AFK WAIT` the lane waits for the user.
 
