@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # section-marketplaces.sh -- sourced by run-tests.sh; do not run standalone.
-# check-marketplaces.sh keeps every maintained plugin usable in Claude Code, Codex and
-# OpenCode; the archived marketplace is only checked for consistency.
+# check-marketplaces.sh keeps every plugin of the repository's one marketplace usable in
+# Claude Code, Codex and OpenCode.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash .github/tests/run-tests.sh" >&2; exit 2; }
 echo "== check-marketplaces.sh =="
 M_TMP="$(mktemp -d)"
@@ -43,13 +43,16 @@ breaks "hooks with nothing for OpenCode" "no OpenCode plugin" 'rm -r opencode'
 breaks "a README without the clients section" "no Clients section" 'echo "# x" >README.md'
 breaks "a clients section that leaves one out" "does not name OpenCode" 'printf "## Clients\n\nClaude Code and Codex.\n\n## More\n\nOpenCode\n" >README.md'
 
+# no root is exempt from the three-client checks, not even one named archived
 fixture "$M_TMP/archived"
 rm -r "$M_TMP/archived/plugins/x/opencode" "$M_TMP/archived/plugins/x/README.md"
 out="$(ck "$M_TMP/archived")"; rc=$?
-check_rc "the archived marketplace is only checked for consistency" 0 "$rc"
+check_rc "a root that drops OpenCode and its README fails" 1 "$rc"
 
 out="$(ck)"; rc=$?
 check_rc "this repository passes" 0 "$rc"
+check "with no argument it checks the repository root only" "checked .:" "$out"
+check "and no other root" "[]" "[$(grep '^checked' <<<"$out" | grep -v '^checked \.:')]"
 
 rm -rf "$M_TMP"
 unset -f fixture ck breaks
