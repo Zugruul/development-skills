@@ -96,7 +96,15 @@ while IFS= read -r r; do
     done
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
-        lanes="$(jq -c --argjson l "$(read_json "$f")" --argjson p "$prs" --argjson v "$live" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '. + [$l + {prs: ($p[$l.lane] // []), livecache: $v, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), root: $r}]' <<<"$lanes")"
+        lj="$(read_json "$f")"
+        # merge.sh's last verdict on the lane, and the branch head to tell whether it is current
+        mc=null bh=""
+        n="$(basename "$f" .yaml)"
+        if [ "${f%/*}" = "$d" ] && mc="$(jq -ce 'objects' "$d/merge/$n.json" 2>/dev/null)"; then
+            b="$(jq -r '.branch // ""' <<<"$lj")"
+            [ -z "$b" ] || bh="$(git -C "$r" rev-parse --verify -q "refs/heads/$b")"
+        else mc=null; fi
+        lanes="$(jq -c --argjson mc "$mc" --arg bh "$bh" --argjson l "$lj" --argjson p "$prs" --argjson v "$live" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '. + [$l + {prs: ($p[$l.lane] // []), livecache: $v, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, root: $r}]' <<<"$lanes")"
     done
 done <<EOF2
 $repos
@@ -208,6 +216,20 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
       | (if ($l | has("questions")) then
              any($l.questions[]; .answer == null and .kind != "cleanup" and (.kind != null or (.text | startswith("Cleanup ") | not)))
          else $q != "" and ($q | startswith("Cleanup ") | not) end) as $asked
+      | (([$l.pr // empty | select(. != "")] + [$l.nodes[]?.ref // empty | select(test("^https?://[^ ]+/pull/[0-9]+$"))])[0] // "") as $pr
+      | (if $asked or ($asks | length) > 0 or ($real | length) > 0 or ($finished | not) and ($merge_att | length) > 0
+             or any($nodes[]; .status == "blocked") then "needs"
+         elif $finished then "done" else "working" end) as $sec
+      # nothing is left but the merge: the reason is merge.sh'"'"'s own (its last check)
+      | (if $l.status != "closed" and $sec != "needs" and $merged == null and $pr != "" and ($nodes | length) > 0
+             and all($nodes[]; .status == "skipped" or .status == "done" and (.result == "" or .result == "pass"))
+             and ($l | lane_type) != "review" and $l.pattern != "review" and (($l.branch // "") | startswith("look/pr-") | not)
+             and all($l.prs[]?; .url != $pr or .state == "OPEN")
+         then $l.mergecheck as $m
+             | if $m == null then "not checked yet (merge.sh check)"
+               elif ($m.head // "") != $l.branch_head then "new commits since the last check (merge.sh check)"
+               else $m.reason end
+         else "" end) as $waits
       | {lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
          question: (if $q != "" then $q else ($asks | join("; ")) end),
          question_live: ($q == "" and ($asks | length) > 0), attention: $att,
@@ -215,15 +237,13 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
          workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""),
          branch: ($l.branch // ""), prs: ($l.prs // []),
          root: $l.root, status: ($l.status // ""), history: ($l.history // [] | length),
-         recorded_pr: ([$l.pr // empty | select(. != "")] + [$l.nodes[]?.ref // empty | select(test("^https?://[^ ]+/pull/[0-9]+$"))] | .[0] // ""),
+         recorded_pr: $pr, waiting_merge: $waits,
          questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null)}],
          open_criteria: [($l.done_extra // [])[] | select(.met != true) | .text | select($finished or $held or $l.status == "closed")],
          closed: ([($l.history // [])[] | select(endswith(" lane closed"))][-1] // "" | split(" ")[0]),
          nodes: $nodes, last: ($l.history[-1] // ""),
          section: (if $l.status == "closed" then "closed"
-                   elif $asked or ($asks | length) > 0 or ($real | length) > 0 or ($finished | not) and ($merge_att | length) > 0
-                       or any($nodes[]; .status == "blocked") then "needs"
-                   elif $finished then "done" else "working" end)})' <<<"$lanes")"
+                   elif $sec == "working" and $waits != "" then "merge" else $sec end)})' <<<"$lanes")"
 # what was left unhandled after both reminders (notify.sh's events) marks its lane
 manual="$(cat "$(session_dir)"/*.events.json 2>/dev/null |
     jq -cs --argjson now "$(date +%s)" '[.[] | .open? // {} | .[] | select(.manual and ((.reason // "") | startswith("cleanup-") | not)) | {repo, lane, what: "\(if .node != "" then .node + " " else "" end)\(.reason)"}] | unique' 2>/dev/null)" || manual='[]'
@@ -249,9 +269,11 @@ line)
     jq -r '
         (map(select(.section == "needs"))) as $n | (map(select(.section == "working")) | length) as $w
         | (map(select(.section == "done")) | length) as $d
+        | (map(select(.section == "merge")) | length) as $m
         | if length == 0 then "graph: no lanes"
           else [ (if ($n | length) > 0 then "🔴 \($n | length) \($n[0].lane)" else empty end),
-                 (if $w > 0 then "🟡 \($w)" else empty end), (if $d > 0 then "🟢 \($d)" else empty end) ] | join("  ") end' <<<"$open_view" ;;
+                 (if $w > 0 then "🟡 \($w)" else empty end), (if $m > 0 then "🔵 \($m)" else empty end),
+                 (if $d > 0 then "🟢 \($d)" else empty end) ] | join("  ") end' <<<"$open_view" ;;
 text)
     jq -r "$STYLE_JQ_PR"'
         def mark: if .status == "done" and .result == "changes" then "✗" elif .status == "done" then "✓"
@@ -259,6 +281,7 @@ text)
                   elif .status == "blocked" then "?" elif .status == "skipped" then "–" else "·" end;
         def chain: [.nodes[] | "\(.node) \(mark)" + (if .max > 0 and .retries > 0 then " retry \(.retries)/\(.max)" else "" end)] | join(" → ");
         def row: "  \(.lane)  \(.pattern)  \(chain)"
+                 + (if .waiting_merge != "" then "\n    waiting to merge: \(.waiting_merge)" else "" end)
                  + (if .question != "" then "\n    ? \(.question)" else "" end)
                  + (.attention | map("\n    ! \(.)") | join(""))
                  + (if .cleanup != "" and .cleanup != "declined" then "\n    cleanup: \(.cleanup)" else "" end)
@@ -268,7 +291,7 @@ text)
                  + "\n    last: \(.last)"
                  + (.prs | map("\n    pr: #\(.number) \(prword) \(.url)") | join(""));
         if length == 0 then "No lanes. Give the orchestrator an idea to start one." else
-        ([["needs", "NEEDS YOU"], ["working", "WORKING"], ["done", "DONE"]][] as [$k, $t]
+        ([["needs", "NEEDS YOU"], ["working", "WORKING"], ["merge", "WAITING TO MERGE"], ["done", "DONE"]][] as [$k, $t]
          | [.[] | select(.section == $k)] | select(length > 0)
          | "\($t) (\(length))", (.[] | row))
         end' <<<"$open_view" ;;

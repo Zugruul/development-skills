@@ -45,6 +45,7 @@ echo "== afk: tiers =="
 a session afk on >/dev/null
 dec() { a decide add --lane x --what "w" --why "because" --reversible no --undo none "$@" 2>&1; }
 check "tier 1 is recorded" "DECIDED 1" "$(dec --tier 1 --class retry)"
+check "so is the rerun of a stale gate" "rerun-stale-gate" "$(dec --tier 1 --class rerun-stale-gate)"
 for c in merge approve force-push mark-ready post-comment delete cleanup-remove clear secrets install spend adopt widen-scope something-else; do
     out="$(dec --tier 1 --class "$c")"; rc=$?
     check_rc "tier 3 is refused: $c" 6 "$rc"
@@ -119,9 +120,38 @@ refused "requested changes block it" "review" '.reviewDecision = "CHANGES_REQUES
 refused "a conflict blocks it" "conflict" '.mergeable = "CONFLICTING"'
 refused "a closed PR is not merged" "CLOSED" '.state = "CLOSED"'
 refused "another branch's PR is not merged" "branch" '.headRefName = "feat/else"'
-git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t commit -q --allow-empty -m later
+ag() { git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t "$@"; }
+ready() { agh "$(apr m 1 OPEN)"; check "$1" "MERGE READY m" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"; }
+echo one >"$A_TMP/wt-m/own.txt"; mkdir -p "$A_TMP/wt-m/plugins/p"; printf 'name = "p"\nversion = "0.1.0"\n' >"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"
+ag add -A && ag commit -q -m own
+anodes m
+echo base >"$A_REPO/base.txt" && git -C "$A_REPO" add base.txt && git -C "$A_REPO" -c user.name=t -c user.email=t@t commit -q -m base
+ag merge -q --no-edit main
+ready "a head that only adds a merge of the base keeps the pass"
+sed -i.bak 's/0\.1\.0/0.2.0/' "$A_TMP/wt-m/plugins/p/herdr-plugin.toml" && rm "$A_TMP/wt-m/plugins/p/herdr-plugin.toml.bak"
+echo notes >"$A_TMP/wt-m/CHANGELOG.md"; ag add -A && ag commit -q -m bump
+ready "a version and changelog commit keeps the pass"
+echo 'name = "q"' >>"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"; ag commit -q -am manifest
 agh "$(apr m 1 OPEN)"
-check "commits after the gate passed block it" "passed on an older commit" "$(a merge run --lane m --repo "$A_REPO" 2>&1)"
+check "another line in a version file makes it stale" "passed on an older commit" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
+anodes m
+echo two >>"$A_TMP/wt-m/own.txt"; ag commit -q -am code
+agh "$(apr m 1 OPEN)"
+out="$(a merge run --lane m --repo "$A_REPO" 2>&1)"
+check "commits after the gate passed block it" "passed on an older commit" "$out"
+gnode="$(al m '[.graph | to_entries | .[] | select(.value.gate) | .key] | .[0]')"
+check "and name the gate to rerun, on which commit" "rerun gate $gnode on $(ag rev-parse --short=7 HEAD)" "$out"
+check "the sweep says what the lane waits for" "WAIT m " "$(a merge sweep --repo "$A_REPO")"
+check "with the next action" "; next: rerun" "$(a merge sweep --repo "$A_REPO")"
+anodes m
+a lane set --repo "$A_REPO" --lane m --key status --value open >/dev/null
+agh "$(apr m 1 OPEN '.statusCheckRollup[0].conclusion = "FAILURE"')"
+a merge sweep --repo "$A_REPO" >/dev/null
+check "status shows a lane that waits only on its merge" "waiting to merge: CI checks not passed" "$(a status --text --repo "$A_REPO")"
+check "not as working" "WAITING TO MERGE (1)" "$(a status --text --repo "$A_REPO")"
+check "the panel shows the same reason" "waiting to merge: CI checks not passed" "$(a panel --frame --width 120 --interval 5 2>&1)"
+ag commit -q --allow-empty -m after-check
+check "an old verdict is not shown for a new head" "waiting to merge: new commits since the last check" "$(a status --text --repo "$A_REPO")"
 anodes m
 a lane ask --repo "$A_REPO" --lane m --text "still open?" >/dev/null
 agh "$(apr m 1 OPEN)"
@@ -131,8 +161,9 @@ echo x >"$A_TMP/wt-m/dirty"
 check "a dirty checkout blocks it" "uncommitted" "$(a merge run --lane m --repo "$A_REPO" 2>&1)"
 rm "$A_TMP/wt-m/dirty"
 agh "$(apr m 1 OPEN)"
-out="$(a merge run --lane m --repo "$A_REPO" 2>&1)"; rc=$?
-check_rc "everything passed: it merges" 0 "$rc"
+out="$(a merge sweep --repo "$A_REPO" 2>/dev/null)"; rc=$?
+check_rc "everything passed: the sweep merges" 0 "$rc"
+check "one line for the merged lane" "MERGED m https://github.com/o/r/pull/1" "$out"
 log="$(cat "$A_TMP/gh.log")"
 check "a draft is marked ready first" "pr ready https://github.com/o/r/pull/1" "$log"
 check "merged only at the checked head" "pr merge https://github.com/o/r/pull/1 --squash --match-head-commit $(git -C "$A_TMP/wt-m" rev-parse HEAD)" "$log"
@@ -206,4 +237,4 @@ a session afk off >/dev/null
 git -C "$A_REPO" worktree prune 2>/dev/null
 rm -rf "$A_TMP"
 export XDG_STATE_HOME="$A_STATE_OLD"; unset XDG_CONFIG_HOME
-unset -f a asj al agh ast dec alane anodes apr refused cgh cagents refuse_afk
+unset -f ag ready a asj al agh ast dec alane anodes apr refused cgh cagents refuse_afk
