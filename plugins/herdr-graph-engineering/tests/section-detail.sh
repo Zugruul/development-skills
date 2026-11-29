@@ -525,5 +525,54 @@ for w in 28 48; do
 done
 check "the title of a lane that asks" "inf · custom · NEEDS YOU" "$out"
 check "the old detail popup is gone from popup.sh" "usage: popup.sh answer|viewer" "$(bash "$PLUGIN/scripts/popup.sh" detail 2>&1)"
+
+echo "== detail: with the filters =="
+D_FILTERS="$D_TMP/xdg/herdr-graph/panel-filters.json"
+dfilters() { printf '{"version":1,"pr":"any","hidden":{"sections":%s,"prStates":[],"patterns":[],"repos":[]}}\n' "$1" >"$D_FILTERS"; }
+# dfeed [INPUT...]: the list after the inputs (printf %b). 120 columns: no line wraps, so a
+# text row of the frame is a screen row, as dat counts them.
+dfeed() { local x; { for x in "$@"; do printf '%b' "$x"; done; } | dg panel --frame --width 120 --height 80 --feed; }
+dfilters '[]'
+line="$(dat "$(dfeed)" "split  custom")"
+press="$(dat "$(dfeed "$line")" "[detail]")"
+check "the fixture: the picked lane's [detail] opens its view" "split · custom" "$(dfeed "$line" "$press")"
+# the sheet is open
+sheet="$(dfeed "$line" F)"
+check "the fixture: the sheet is open" "── Filters" "$sheet"
+under="$(dat "$sheet" "[detail]")"
+out="$(dfeed "$line" F "$under")"
+check_absent "[detail] with the sheet open opens no view" "‹graph›" "$out"
+check_absent "it only closes the sheet" "── Filters" "$out"
+check "a second click opens the view" "‹graph›" "$(dfeed "$line" F "$under" "$press")"
+view="$(dfeed "$line" "$press")"
+check_absent "Shift+F in the view opens no sheet, also not after [close]" "── Filters" "$(dfeed "$line" "$press" F "$(dat "$view" "[close]")")"
+# a lane of the hidden group that needs you
+dfilters '["needs"]'
+show="$(dat "$(dfeed)" "[show]")"
+row="$(dat "$(dfeed "$show")" "inf  custom")"
+press="$(dat "$(dfeed "$show" "$row")" "[detail]")"
+view="$(dfeed "$show" "$row" "$press")"
+check "[detail] in the hidden group opens the view" "inf · custom · NEEDS YOU" "$view"
+out="$(dfeed "$show" "$row" "$press" "$(dat "$view" "[close]")")"
+check "[close]: the hidden group still shows" "HIDDEN, NEED YOU" "$out"
+check "with the lane still selected" "inf  custom ◂" "$out"
+# a refresh hides the open lane: it starts to ask while its view is open
+# dasks LANE NODE [INPUT...]: open the lane's view, the lane asks, a refresh, then the input
+dasks() {
+    local lane="$1" node="$2" line press
+    shift 2
+    line="$(dat "$(dfeed)" "$lane  custom")"
+    press="$(dat "$(dfeed "$line")" "[detail]")"
+    { printf '%b' "$line" "$press"; sleep 3; dg lane ask --repo "$D_REPO" --lane "$lane" --node "$node" --text "Which way?" >/dev/null 2>&1
+      printf '\033[99~'; local x; for x in "$@"; do printf '%b' "$x"; done; } | dg panel --frame --width 120 --height 80 --feed
+}
+check "the view stays open on a lane a refresh hid" "big · custom · NEEDS YOU" "$(dasks big tests)"
+line="$(dat "$(dfeed)" "split  custom")"
+shut="$(dat "$(dfeed "$line" "$(dat "$(dfeed "$line")" "[detail]")")" "[close]")"
+out="$(dasks split api "$shut")"
+check "[close] then says why the lane is not there" "lane split is hidden by your filters" "$(tr '\n' ' ' <<<"$out" | tr -s ' ')"
+check_absent "nothing is selected" "◂" "$out"
+check_absent "so no lane shows [detail]" "[detail]" "$out"
+dfilters '[]'
 export GRAPH_MERMAID_BIN=/nonexistent
 rm -rf "$D_TMP"
