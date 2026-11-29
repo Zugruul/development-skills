@@ -40,6 +40,7 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 | Answer a lane agent's question | only when the answer follows directly from the user's recorded words (idea, note, answer) or a standing answer; quote them in `--source` (`answer`). No quote: it waits |
 | Prompt a stopped agent to finish | once per run (`prompt-finish`) |
 | Close finished tabs | only what `close-done.sh` allows (`close-tab`) |
+| Rerun a gate that `merge.sh` calls stale; the same approved command only | auto-merge on for the lane (`rerun-stale-gate`) |
 | Push the lane branch; open or update a **draft** pull request | a plain push only (`push-branch`, `draft-pr`) |
 | Start a queued idea | only if the scope includes queued ideas and a standing worktree approval covers it (`start-queued`) |
 
@@ -53,7 +54,7 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 
 **Tier 3 always waits**, whatever the scope: approve, request changes, mark ready, merge (the one exception is auto-merge, below), force-push; posting or editing anything on a pull request or issue, forwarding review findings, every `human` node and `{human:}` done check; deleting or removing a worktree, branch, file or lane (the one exception is the removal below), `lane.sh clear`, discarding changes; anything outside a lane checkout except your own state, scratch and the draft pull request above; secrets, logins, spending, installs, settings; a startup dialog or tool permission prompt with no matching standing answer, and any "always allow"; a new repository, an unseen gate command, running a planner's graph; going past a retry limit, dropping a check, widening scope or AFK's scope, changing a done criterion; adopting an agent; starting an improvement lane; `lane.sh dismiss`.
 
-**Merged lanes.** Auto-merge is separate from AFK (the `auto-merge` skill): when it is on for a lane, `bash "../../scripts/merge.sh" run --lane L --repo R` merges after its own checks and records it. When the scope has worktree removal and a cleanup question is waiting, `bash "../../scripts/cleanup.sh" run --afk --lane L --repo R` removes the worktree only if all of its nine checks hold, and records it; on `AFK WAIT` the lane waits for the user.
+**Merged lanes.** Auto-merge is separate from AFK (the `auto-merge` skill): when it is on for a lane, `bash "../../scripts/merge.sh" run --lane L --repo R` merges after its own checks and records it; run its sweep as that skill says. When the scope has worktree removal and a cleanup question is waiting, `bash "../../scripts/cleanup.sh" run --afk --lane L --repo R` removes the worktree only if all of its nine checks hold, and records it; on `AFK WAIT` the lane waits for the user.
 
 These are written rules: no hook blocks a command. Follow them exactly.
 
