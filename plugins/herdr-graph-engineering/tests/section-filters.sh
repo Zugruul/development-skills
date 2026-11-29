@@ -63,7 +63,7 @@ row="$(grep -n ' ▾ v-one ' <<<"$out" | cut -d: -f1)"
 click() { printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2"; }
 check "a click on a lane of an unknown state selects it" " ▾ v-one  solo ◂" "$(click 9 "$row" | frame --feed)"
 
-{ tl merging m-one pair /work/a; tl merge q-one pair /work/a; tl done d-one solo /work/a; } | tview
+{ tl merging m-one pair /work/a; tl merge q-one pair /work/a; tl "done" d-one solo /work/a; } | tview
 out="$(frame)"
 check "a lane that waits to merge has its own section, after MERGING" "MERGING (1);WAITING TO MERGE (1);DONE (1);" "$(theads "$out")"
 check "its chip has the letter A" "A ✓ waiting to merge 1" "$(printf F | ft --frame --width 60 --feed)"
