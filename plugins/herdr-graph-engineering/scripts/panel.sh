@@ -424,15 +424,27 @@ body() { # selected index, width
         | capture("^((?<e>[^\u001f|]*)\u001f)?(?<k>[^|]*)\\|(?<l>.*)$"; "s") | "\(.k)|\(.e // "")|\(.l | plain | length)|\(.l)"' <<<"$VIEW"
 }
 
+# The shortcut that toggles this panel, as install-keys.sh reads it from Herdr's config;
+# nothing when none is bound (or the config cannot be read). Read once, when the panel starts.
+KEY_HINT=""
+key_hint() {
+    local k
+    k="$(bash "$HERE/install-keys.sh" --check 2>/dev/null)"
+    case "$k" in "KEYS OK "* | "KEYS UNLABELED "*) ;; *) return 0 ;; esac
+    k="${k#KEYS * }" k="${k%% -> *}"
+    [ "$k" != "prefix+alt+g" ] || k="PREFIX Alt+G"
+    KEY_HINT="$k: toggle panel"
+}
+
 # The bottom block, one "entry|line" per screen row, each cut to the pane: a thin grey
 # divider, the message, the filtered count with [reset], the red line of the hidden lanes
-# that need the user, and the grey footer ("updated HH:MM:SS · every 5s") wrapped at its
-# " · " parts, its last line ending with the buttons (on a line of their own when they do
+# that need the user, and the grey footer ("updated HH:MM:SS · every 5s", then the panel's
+# shortcut when Herdr's config binds one, see key_hint) wrapped at its " · " parts, its last line ending with the buttons (on a line of their own when they do
 # not fit). entry is F, or F@id=from-to;... with the columns of what a click presses.
 # shellcheck disable=SC2016
 bottom() { # width, interval
     list_jq -r --argjson w "$1" --argjson c "$STYLE" --argjson open "$SHEET" --arg msg "${MSG:-}" \
-        --arg upd "updated $UPDATED" --arg every "every $(label_of "$2")" --arg iv "$(label_of "$2")" \
+        --arg key "$KEY_HINT" --arg upd "updated $UPDATED" --arg every "every $(label_of "$2")" --arg iv "$(label_of "$2")" \
         "$STYLE_JQ_PR$FILTER_JQ$ROW_JQ"'
         ($w - 2) as $max
         | def out: row_out("F"; $w);
@@ -467,7 +479,7 @@ bottom() { # width, interval
             | [seg($fl; (if $open == 1 then $c.bold elif $n > 0 then $c.yellow else $c.grey end); "filters"), seg(" "; ""; ""),
                seg("[◷ \($iv)]"; $c.grey; "interval"), seg(" "; ""; ""), seg("[↻]"; $c.grey; "refresh")] as $btns
             | ($btns | map(.t | length) | add) as $bn
-            | reduce ($upd, $every) as $p ([];
+            | reduce ($upd, $every, ($key | select(. != ""))) as $p ([];
                 if length > 0 and ((.[-1] + " · " + $p) | length) <= $max then .[-1] += " · " + $p else . + [$p] end)
             | (if (.[-1] | length) + 3 + $bn > $max then . + [""] else . end)
             | . as $lines | to_entries[]
@@ -1205,6 +1217,7 @@ case "${1:-}" in
     done
     trap gv_cleanup EXIT
     filters_load
+    key_hint
     refresh_view
     LAST_READ=$SECONDS
     [ "$SEEN" != "{}" ] || mark_seen
@@ -1255,6 +1268,7 @@ interval="$(configured_interval)"
 sel=0 MSG=""
 reset_view
 filters_load
+key_hint
 old_stty="$(stty -g 2>/dev/null)"
 restore() {
     printf '\033[?1002l\033[?1000l\033[?1006l\033[?25h\033[?1049l'

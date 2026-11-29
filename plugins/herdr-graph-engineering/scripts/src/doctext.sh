@@ -13,6 +13,8 @@
 # shellcheck disable=SC2034
 
 DOC_MAX=262144
+# the summary gets this many lines of the file, and this many tenths of a second
+DOC_MAX_LINES=2000 DOC_LIMIT=20
 
 # clean: a string that is safe to lay out and print. A newline stays.
 # shellcheck disable=SC2016
@@ -210,12 +212,33 @@ doc_report() { # node, recorded path, absolute path, "k/n", width
         jq -cn --arg node "$1" --arg ref "$2" --arg link "$link" --arg count "$4" --argjson w "$5" --arg why "$why" "$program"'
             {g: [], u: (head + [[]] + ($why | oneline | words("grey"; "") | wrap($w)))}'
     else
-        head -c "$DOC_MAX" "$3" | jq -R -s -c --arg node "$1" --arg ref "$2" --arg link "$link" --arg count "$4" --argjson w "$5" \
-            --argjson cut "$([ "$size" -gt "$DOC_MAX" ] && echo true || echo false)" "$program"'
-            def summary: '"$DOC_SUMMARY_JQ"';
-            . as $file | {g: [], u: (head + [[]]
-                + (if $cut then ("Only the first 256 KiB are shown." | words("red"; "") | wrap($w)) + [[]] else [] end)
-                + ($file | summary))}'
+        gv_cache
+        local note="" sum slow
+        head -c "$DOC_MAX" "$3" >"$GV_CACHE/doc.cap"
+        head -n "$DOC_MAX_LINES" "$GV_CACHE/doc.cap" >"$GV_CACHE/doc.in"
+        if [ "$(wc -c <"$GV_CACHE/doc.in")" -lt "$(wc -c <"$GV_CACHE/doc.cap")" ]; then
+            note="Only the first $DOC_MAX_LINES lines are shown."
+        elif [ "$size" -gt "$DOC_MAX" ]; then
+            note="Only the first 256 KiB are shown."
+        fi
+        # a text that was too slow is not tried again; a changed text has another sum
+        sum="$(cksum <"$GV_CACHE/doc.in")"
+        slow="$GV_CACHE/doc-slow-${sum%% *}-${sum##* }"
+        if [ ! -f "$slow" ]; then
+            run_limited "$DOC_LIMIT" "$GV_CACHE/doc.in" "$GV_CACHE/doc.out" \
+                jq -R -s -c --arg node "$1" --arg ref "$2" --arg link "$link" --arg count "$4" --argjson w "$5" --arg note "$note" "$program"'
+                def summary: '"$DOC_SUMMARY_JQ"';
+                . as $file | {g: [], u: (head + [[]]
+                    + (if $note != "" then ($note | words("red"; "") | wrap($w)) + [[]] else [] end)
+                    + ($file | summary))}'
+            case $? in
+                0) cat "$GV_CACHE/doc.out"; return 0 ;;
+                124) echo "The summary takes too long to build: [open] shows the file." >"$slow" ;;
+                *) echo "Cannot build a summary: [open] shows the file." >"$slow" ;;
+            esac
+        fi
+        jq -cn --arg node "$1" --arg ref "$2" --arg link "$link" --arg count "$4" --argjson w "$5" --arg why "$(cat "$slow")" "$program"'
+            {g: [], u: (head + [[]] + ($why | words("grey"; "") | wrap($w)))}'
     fi
 }
 

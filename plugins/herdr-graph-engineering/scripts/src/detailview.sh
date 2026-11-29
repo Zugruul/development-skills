@@ -316,6 +316,7 @@ view_content() {
             if [ "${#F_PATH[@]}" -eq 0 ]; then
                 V_CONTENT="$(doc_note "No report or plan file yet." $((V_W - 2)))"
             else
+                gv_cache # here, not in the subshell: it keeps what was too slow
                 V_CONTENT="$(doc_report "${F_NODE[$V_FILE]}" "${F_REF[$V_FILE]}" "${F_PATH[$V_FILE]}" "$((V_FILE + 1))/${#F_PATH[@]}" $((V_W - 2)))"
             fi ;;
         info) V_CONTENT="$(doc_info "$V_JSON" $((V_W - 2)))" ;;

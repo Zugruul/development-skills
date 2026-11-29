@@ -41,7 +41,7 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 | Prompt a stopped agent to finish | once per run (`prompt-finish`) |
 | Close finished tabs | only what `close-done.sh` allows (`close-tab`) |
 | Rerun a gate that `merge.sh` calls stale; the same approved command only | auto-merge on for the lane (`rerun-stale-gate`) |
-| Push the lane branch; open or update a **draft** pull request | a plain push only (`push-branch`, `draft-pr`) |
+| Push the lane branch; check and record the **draft** pull request the lane's implementer opened or updated | a plain push only (`push-branch`, `draft-pr`) |
 | Decline to post at a human node a poster needs; auto-merge on for the lane (below) | `no-post` |
 | Start a queued idea | only if the scope includes queued ideas and a standing worktree approval covers it (`start-queued`) |
 
