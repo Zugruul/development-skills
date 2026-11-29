@@ -44,7 +44,11 @@
 #   lane.sh done-extra --lane L (--text T | --met N)   a done criterion the user added beyond the pattern's
 #                                                 (for example "merged and the new plugin version runs");
 #                                                 --met N marks the Nth one met; a new one reopens a done lane
-#   lane.sh set --lane L --key owner|workspace|branch|gate|status|pr|cleanup|forwarded --value V
+#   lane.sh set --lane L --key owner|workspace|branch|gate|status|pr|priority|cleanup|forwarded --value V
+#                                                 priority: emergency, high, normal (default) or low, the
+#                                                 lane's place in the merge queue (src/queue.sh). .queued_at is
+#                                                 recorded once, at the first of: its implementer passed, its
+#                                                 pull request was recorded
 #                                                 pr: the lane's pull request; cleanup: ready or blocked: REASON
 #                                                 (written by cleanup.sh), confirmed or declined (the user's
 #                                                 answer; confirmed only after ready); forwarded (a review
@@ -262,6 +266,8 @@ node)
             + (if $ref != "" then {ref: $ref} else {} end)
             + (if $x != "" then {exit: ($x | tonumber)} else {} end)
             + (if $a != "" then {agent: $a} else {} end))
+        | (if $s == "done" and ($r | IN("", "pass")) and (.graph[$n] | .pr != null or .access == "write" or ((.agent // "") | test("implementer")))
+           then .queued_at //= $now else . end)
         | if $t != "" then .nodes[$n] |= (.tab = $t | del(.tab_closed)) else . end' "$msg" \
         --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head"
     record_agents
@@ -404,7 +410,8 @@ done-extra)
     fi ;;
 set)
     need_lane
-    case "$key" in owner | workspace | branch | gate | status | pr | cleanup | cleanup_code | merged_early | protocol_sent | forwarded) ;; *) die "--key must be owner, workspace, branch, gate, status, pr, cleanup or forwarded" 2 ;; esac
+    case "$key" in owner | workspace | branch | gate | status | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded) ;; *) die "--key must be owner, workspace, branch, gate, status, pr, priority, cleanup or forwarded" 2 ;; esac
+    [ "$key" != priority ] || case "$value" in emergency | high | normal | low) ;; *) die "priority must be emergency, high, normal or low" 2 ;; esac
     [ "$key" != forwarded ] || case "$value" in declined | ?*/?*) ;; *) die "forwarded must be LANE/AGENT or declined" 2 ;; esac
     [ "$key" != cleanup ] || case "$value" in '' | ready | confirmed | declined | "blocked: "?* | "afk-approved: "?* | "auto-approved: "?*) ;; *) die "cleanup must be ready, confirmed, declined or blocked: REASON" 2 ;; esac
     # a yes only answers a cleanup question that was asked
@@ -417,7 +424,7 @@ set)
         held="$(read_json "$file" | jq -r "$HELD_JQ"' open_conditions | join("; ")')" || die "could not read $file"
         [ -z "$held" ] || die "NOT DONE: lane $lane stays open: $held" 6
     fi
-    update '.[$k] = $v | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
+    update '.[$k] = $v | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
 agents)
     need_lane
     record_agents

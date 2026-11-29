@@ -10,7 +10,8 @@
 # planning, working, reviewing or merging (working too while an unmet extra done criterion holds a
 # merged lane open; "held" then names the criteria, for notify.sh's event). A lane whose own pull request merged (prs.sh's cache, or merge.sh's last
 # verdict) is MERGED until it is DONE, whatever its node states. A gate merge.sh says to start is
-# shown as "next". Attention lines alone never move a lane to NEEDS YOU.
+# shown as "next". Attention lines alone never move a lane to NEEDS YOU. A lane in its
+# repository's merge queue (src/queue.sh) shows its place: "queue 2/5" (.queue, else "").
 # Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]...
 # Without --repo: every repository that may hold lanes (lane_repos in src/common.sh: Herdr's
 # workspaces and panes, lane.sh's registry and the current one). --repo: those, plus the current one.
@@ -50,6 +51,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/gatefile.sh"
 # shellcheck source=src/stage.sh
 . "$HERE/src/stage.sh"
+# shellcheck source=src/queue.sh
+. "$HERE/src/queue.sh"
 
 mode="text" repos=""
 while [ $# -gt 0 ]; do
@@ -316,6 +319,11 @@ manual="$(cat "$(session_dir)"/*.events.json 2>/dev/null |
 [ "${manual:-[]}" = '[]' ] || view="$(jq -c --argjson m "$manual" 'map(. as $l | [$m[] | select(.repo == $l.root and .lane == $l.lane) | .what] as $w
     | if ($w | length) == 0 or $l.section == "closed" then . else .manual = true | .attention += ["‼ needs manual intervention: \($w | join(", ")) unhandled after two reminders"] end)' <<<"$view")"
 
+# each lane's place in its repository's merge queue
+places="$(queue_json "" "" <<<"$lanes")"
+view="$(jq -c --argjson q "${places:-[]}" 'map(. as $l | . + {queue: ([$q[] | select(.root == $l.root and .lane == $l.lane and $l.section != "closed")
+        | "queue \(.pos)/\(.of)"][0] // "")})' <<<"$view")"
+
 # --text, --line and --tokens are about the open lanes only
 open_view="$(jq -c 'map(select(.section != "closed"))' <<<"$view")"
 
@@ -348,6 +356,7 @@ text)
                   elif .status == "blocked" then "?" elif .status == "skipped" then "–" else "·" end;
         def chain: [.nodes[] | "\(.node) \(mark)" + (if .max > 0 and .retries > 0 then " retry \(.retries)/\(.max)" else "" end)] | join(" → ");
         def row: "  \(.lane)  \(.pattern)  \(chain)"
+                 + (if .queue != "" then "\n    \(.queue)" else "" end)
                  + (if .waiting_merge != "" then "\n    waiting to merge: \(.waiting_merge)" else "" end)
                  + (if .next != "" then "\n    next: \(.next)" else "" end)
                  + (if .question != "" then "\n    ? \(.question)" else "" end)
