@@ -1,16 +1,35 @@
 #!/usr/bin/env bash
-# src/owndiff.sh -- sourced by merge.sh; not run by itself.
+# src/owndiff.sh -- sourced by merge.sh and bump-at-merge.sh; not run by itself.
 # Whether a gate or review pass on one commit still holds for a later one: it does while the
 # lane's own diff against the base is the same on both. So merges of the base keep a pass, and
 # so do the version lines a bump script writes (bump-at-merge.sh) and changelog files.
+# Also the plugin versions of a commit, which both scripts read.
 
 VERSION_FILE_RE='^(\.claude-plugin/marketplace\.json|plugins/[^/]+/(\.claude-plugin/plugin\.json|\.codex-plugin/plugin\.json|herdr-plugin\.toml))$'
 VERSION_LINE_RE='^[+-][[:space:]]*"?version"?[[:space:]]*[:=][[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+",?[[:space:]]*$'
 CHANGELOG_RE='^(plugins/[^/]+/)?CHANGELOG\.md$'
 
+version_in() { # repo, commit, plugin
+    local v
+    v="$(git -C "$1" show "$2:plugins/$3/.claude-plugin/plugin.json" 2>/dev/null | jq -r '.version // empty')"
+    [ -n "$v" ] || v="$(git -C "$1" show "$2:plugins/$3/.codex-plugin/plugin.json" 2>/dev/null | jq -r '.version // empty')"
+    printf '%s' "$v"
+}
+
+# The plugins the branch changed (README.md and tests/ alone do not count), that the base
+# already versions (a new one keeps its own).
+changed_plugins() { # repo, base, head
+    local fork paths name
+    fork="$(git -C "$1" merge-base "$2" "$3")" || return 1
+    paths="$(git -C "$1" diff --name-only "$fork" "$3" -- plugins)" || return 1
+    while IFS= read -r name; do
+        if [ -n "$name" ] && [ -n "$(version_in "$1" "$2" "$name")" ] && [ -n "$(version_in "$1" "$3" "$name")" ]; then printf '%s\n' "$name"; fi
+    done <<<"$(awk -F/ 'NF > 2 && $3 != "tests" && !(NF == 3 && $3 == "README.md") { print $2 }' <<<"$paths" | sort -u)"
+}
+
 # The lane's own diff, comparable across base merges: blob ids and line numbers are left out;
 # a version file counts only by its other changed lines and its mode.
-own_diff() { # repo, base, commit
+own_diff() { # repo, base, commit, context lines of other files
     local repo="$1" fork files path body
     local opts=(--no-renames --no-ext-diff --no-textconv --no-color)
     fork="$(git -C "$repo" merge-base "$2" "$3")" || return 1
@@ -23,20 +42,54 @@ own_diff() { # repo, base, commit
             body="$(awk '/^diff / {head = 1} /^@@/ {head = 0; next} head && /^(old mode|new mode|new file|deleted file)/ {print} !head && /^[+-]/' <<<"$body" |
                 grep -vE "$VERSION_LINE_RE")"
         else
-            body="$(git -C "$repo" --literal-pathspecs diff "${opts[@]}" --binary --full-index "$fork" "$3" -- "$path")" || return 1
+            body="$(git -C "$repo" --literal-pathspecs diff "${opts[@]}" "-U$4" --binary --full-index "$fork" "$3" -- "$path")" || return 1
             body="$(sed -e '/^index /d' -e 's/^@@ .*/@@/' <<<"$body")"
         fi
         [ -z "$body" ] || printf '== %s\n%s\n' "$path" "$body"
     done <<<"$files"
 }
 
-# pass_holds REPO PASSED HEAD BASE
-pass_holds() {
+# Whether the commits since PASSED that the base does not have touch only version and changelog
+# files. A merge counts by what differs from git's own merge (--remerge-diff): nothing, when clean.
+only_base_since() { # repo, passed, head, base
+    local commits c parents files path
+    commits="$(git -C "$1" rev-list --parents "$2..$3" "^$4")" || return 1
+    while read -r c parents; do
+        [ -n "$c" ] || continue
+        [ "$(wc -w <<<"$parents")" -le 2 ] || return 1
+        files="$(git -C "$1" -c core.quotePath=false show --remerge-diff --no-renames --no-ext-diff --name-only --format= "$c")" || return 1
+        while IFS= read -r path; do
+            [ -z "$path" ] || [[ "$path" =~ $VERSION_FILE_RE ]] || [[ "$path" =~ $CHANGELOG_RE ]] || return 1
+        done <<<"$files"
+    done <<<"$commits"
+}
+
+same_own_diff() { # repo, passed, head, base, context lines
     local before after
+    before="$(own_diff "$1" "$4" "$2" "$5")" || return 1
+    after="$(own_diff "$1" "$4" "$3" "$5")" || return 1
+    [ "$before" = "$after" ]
+}
+
+# pass_holds REPO PASSED HEAD BASE
+# With context, a base edit next to the lane's lines changes the diff. Without it, moved lines
+# look the same; so context is dropped only while the lane itself changed no other file since.
+pass_holds() {
     [ -n "$2" ] || return 1
     git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null || return 1
     [ "$2" != "$3" ] || return 0
-    before="$(own_diff "$1" "$4" "$2")" || return 1
-    after="$(own_diff "$1" "$4" "$3")" || return 1
-    [ "$before" = "$after" ]
+    same_own_diff "$1" "$2" "$3" "$4" 3 && return 0
+    only_base_since "$1" "$2" "$3" "$4" && same_own_diff "$1" "$2" "$3" "$4" 0
+}
+
+# version_above A B: both x.y.z, and A is greater, number by number
+version_above() {
+    local re='^[0-9]+\.[0-9]+\.[0-9]+$' a b i
+    [[ "$1" =~ $re && "$2" =~ $re ]] || return 1
+    IFS=. read -r -a a <<<"$1"
+    IFS=. read -r -a b <<<"$2"
+    for i in 0 1 2; do
+        [ "$((10#${a[$i]}))" -eq "$((10#${b[$i]}))" ] || { [ "$((10#${a[$i]}))" -gt "$((10#${b[$i]}))" ]; return; }
+    done
+    return 1
 }

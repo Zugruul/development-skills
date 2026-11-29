@@ -179,15 +179,15 @@ It never closes a tab that was not recorded with `--tab`, a `running` or `blocke
 
 When `ready.sh` prints `ALL NODES DONE`, first check the brief (below), then run the lane's `done` checks from its lane file.
 
-**Check the brief before done.** Do this before you record a lane done, merge its pull request or close it.
+**Check the brief before done.** Do this before you record a lane done, merge its pull request or close it. With auto-merge on, do it before you run `merge.sh sweep` after the lane's last node result.
 
 1. List each numbered ask: the lane's brief, its idea, and each ask added later (lane notes). A brief without numbers: number its asks yourself.
 2. For each ask, find the evidence in `git log` and the diff, or in the report file. The agent's checklist and the pull request text are claims, not evidence.
 3. An ask with no evidence is missing. Then do one of these:
-   - Keep the lane open: `lane.sh done-extra --lane L --text "ask <n>: <what is missing>"`, and send it back to the implementer.
+   - Keep the lane open: `lane.sh done-extra --lane L --text "ask <n>: <what is missing>"`, and send it back to the implementer. Start the text with `ask <n>`: `merge.sh` refuses to merge while such a criterion is unmet.
    - Record the leftovers as a follow-up lane: start it, or queue it (`session.sh add --list queued`). Name it and the missing asks in a `lane.sh note`, in the pull request body and to the user. Never drop an ask without telling the user.
 
-A condition the user set for done ("done only after I check it live") goes into `lane.sh done-extra` **when they say it**. `lane.sh set --key status --value done` refuses (`NOT DONE`) while an extra criterion is unmet or a question of the user's is open. Mark a criterion met only after you checked it. Never mark one met, or answer a question, to get past the refusal.
+A condition the user set for done ("done only after I check it live") goes into `lane.sh done-extra` **when they say it**. Do not start its text with `ask <n>` if it can only be met after the merge. `lane.sh set --key status --value done` refuses (`NOT DONE`) while an extra criterion is unmet or a question of the user's is open. Mark a criterion met only after you checked it. Never mark one met, or answer a question, to get past the refusal.
 
 **Pull request title and body.** Write them from the branch, never from the brief. Before you open or update a pull request:
 
@@ -211,7 +211,7 @@ Notify once: `herdr notification show "<lane> done" --body "<one line>"`.
 
 You may commit, push the lane branch and open a draft pull request without asking. **Ask before** marking a pull request ready, posting to a pull request or issue, or anything outside the lane's checkout. **Never** merge unless auto-merge is on for that lane, and then only with `bash "../../scripts/merge.sh" run --lane L --repo R` (the `auto-merge` skill; it also marks the draft ready). **Never** approve, force-push or delete a branch.
 
-**Versions are set at merge time.** Lanes do not bump versions in their branches; say so in a brief when the repository asks for a bump. Right before a merge (yours, or when you tell the user it is ready), run `bash "../../scripts/bump-at-merge.sh" --repo <worktree>`, push, wait for CI, then merge; one pull request at a time (the `concurrency` skill).
+**Versions are set at merge time.** Lanes do not bump versions in their branches; say so in a brief when the repository asks for a bump. Right before a merge (yours, or when you tell the user it is ready), run `bash "../../scripts/bump-at-merge.sh" --repo <worktree>` (add `--base origin/<branch>` for a pull request that does not target the default branch), push, wait for CI, then merge; one pull request at a time (the `concurrency` skill). `merge.sh run` and `sweep` refuse a missing or stale version, and their `next:` action is this command and a push.
 
 ## Reviews (`review` and stack lanes)
 
