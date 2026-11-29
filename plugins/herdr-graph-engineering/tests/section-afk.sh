@@ -327,7 +327,7 @@ check "recorded as AFK approval, not as the user's yes" "afk-approved" "$closed"
 check_absent "never as confirmed" "cleanup = confirmed" "$closed"
 check "the question it asked is withdrawn" "withdrawn: true" "$closed"
 check "listed as partly reversible" "partly" "$(a decide digest)"
-check "with how to undo it" "lane.sh restore" "$(a decide digest)"
+check "with how to undo it" "restore.sh --lane c" "$(a decide digest)"
 a session afk off >/dev/null
 
 git -C "$A_REPO" worktree prune 2>/dev/null

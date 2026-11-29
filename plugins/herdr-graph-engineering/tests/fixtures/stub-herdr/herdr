@@ -173,7 +173,9 @@ case "$cmd" in
     "worktree remove")
         # state.worktree_remove = "fail" makes the removal fail, as for a dirty checkout. The other
         # failures act on the real checkout state.checkouts[<workspace>] and then report that git
-        # could not delete its record folder, where another plugin keeps the folder state.leftover:
+        # could not delete its record folder, which keeps the folder state.leftover. Real git deletes
+        # another tool's files there; it fails only when it cannot, as when a process writes into
+        # the folder during the removal. These modes imitate what such a failure leaves:
         #   leftover: checkout and git's own record files are gone; gone_listed: only the checkout
         #   is gone, git still lists it; unlisted_kept: git no longer lists it, the checkout stays.
         mode="$(st | jq -r '.worktree_remove // "ok"')"
