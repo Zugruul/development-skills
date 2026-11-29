@@ -10,7 +10,8 @@
 # one step: --level, else minor for a feat or breaking commit, else patch. It is set in both
 # plugin.json files, the marketplace entry and herdr-plugin.toml, where they exist, and
 # committed. When the base moved a version since the branch left it, the branch's version
-# lines are first put back and the base is merged in. Safe to run again: with nothing new it
+# lines are first put back and the base is merged in; so a conflict in the version lines only
+# resolves here. Without --level, a larger step the branch's earlier bump took is kept. Safe to run again: with nothing new it
 # says BUMP UNCHANGED and commits nothing. It never pushes. On a failure the branch is left
 # as it was.
 # Exit codes: 0 ok, 1 error, 2 usage, 6 refused (dirty checkout, conflict with the base).
@@ -82,6 +83,7 @@ if [ -z "$plugins" ]; then
     exit 0
 fi
 
+asked="$level"
 if [ -z "$level" ]; then
     level="patch"
     if git log --no-merges --format=%s "$tip..HEAD" | grep -qE '^(feat(\([^)]*\))?!?:|[a-z]+(\([^)]*\))?!:)'; then level=minor; fi
@@ -118,6 +120,15 @@ for name in $plugins; do
     IFS=. read -r major minor patch <<<"$(version_in "$repo" "$tip" "$name")"
     case "$major.$minor.$patch" in *[!0-9.]* | .* | *. | *..*) undo "BUMP REFUSED: $name: $base has no x.y.z version" ;; esac
     step="$level"
+    # no --level: a re-bump keeps a larger step that the branch's earlier bump took
+    if [ -z "$asked" ]; then
+        IFS=. read -r was_major was_minor _ <<<"$(version_in "$repo" "$fork" "$name")"
+        mine="$(version_in "$repo" "$start" "$name")"
+        if version_above "$mine" "$was_major.$was_minor.0"; then
+            if [ "${mine%%.*}" != "$was_major" ]; then step=major
+            elif [[ "$mine" != "$was_major.$was_minor."* ]] && [ "$step" = patch ]; then step=minor; fi
+        fi
+    fi
     # a breaking change takes a major step only once the plugin is past 0.x
     if [ "$step" = minor ] && [ "$major" -gt 0 ] && git log --no-merges --format=%s "$tip..HEAD" | grep -qE '^[a-z]+(\([^)]*\))?!:'; then step=major; fi
     case "$step" in

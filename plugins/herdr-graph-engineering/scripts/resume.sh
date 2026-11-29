@@ -121,7 +121,7 @@ def donecheck: if type == "string" then .
     elif .gate then "gate \(.gate)" elif .human then "human: \(.human)" else tostring end;
 def donenext($l):
     [ $l.done[] | if . == "draft-pr" then
-            (if ($l | openprs | length) > 0 then "push and update the draft PR #\(($l | openprs)[0].number)" else "open draft PR" end)
+            (if ($l | openprs | length) > 0 then "check and record the draft PR #\(($l | openprs)[0].number)" else "have the implementer open the draft PR, then check and record it" end)
         elif . == "report" then "show the user the report"
         elif . == "posted-review" then "verify the posted reviews"
         elif type == "object" and .human then "ask the user: \(.human)"
