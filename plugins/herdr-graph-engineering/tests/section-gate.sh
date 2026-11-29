@@ -79,6 +79,13 @@ gt gate --repo "$T_REPO" --lane quiet --node tests --pane w1:p4 --timeout 10 >/d
 check "the gate runs with PAGER and GIT_PAGER set to cat" "PAGER=cat GIT_PAGER=cat" "$(cat "$T_DIR/gates/quiet/tests.log")"
 check "and stdin is not a terminal" "stdin-not-tty" "$(cat "$T_DIR/gates/quiet/tests.log")"
 
+echo "== gate: the command knows its lane, node and scripts =="
+# shellcheck disable=SC2016  # the gate's shell expands them
+gt lane new --repo "$T_REPO" --lane vars --pattern solo --idea x --gate 'echo "S=$GRAPH_SCRIPTS L=$GRAPH_LANE R=$GRAPH_REPO N=$GRAPH_NODE"' >/dev/null
+gt lane node --repo "$T_REPO" --lane vars --node impl --status "done" --result pass >/dev/null
+gt gate --repo "$T_REPO" --lane vars --node tests --pane w1:p9 --timeout 10 >/dev/null
+check "the gate command sees the four GRAPH_ variables" "S=$PLUGIN/scripts L=vars R=$T_REPO N=tests" "$(cat "$T_DIR/gates/vars/tests.log")"
+
 echo "== gate: what the gate changed in the checkout =="
 tlane mode chmod
 out="$(gt gate --repo "$T_REPO" --lane mode --node tests --pane w1:p5 --timeout 10)"
