@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# section-stucklanes.sh -- sourced by run-tests.sh; do not run standalone.
+# A lane whose agent holds background work is working, never stopped; a lane that keeps going
+# back, or is long in flight, says it is stuck and why; the role rules that go with it.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+K_TMP="$(mktemp -d)"
+K_REPO="$K_TMP/repo"
+git init -q -b main "$K_REPO" && git -C "$K_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+K_CLOCK="$(date +%s)"
+kx() { local s="$1"; shift; (cd "$K_REPO" && env -u HERDR_PANE_ID -u HERDR_PLUGIN_ID -u HERDR_TAB_ID PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$K_TMP" GH_STUB_DIR="$K_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_CLOCK="$K_CLOCK" XDG_CONFIG_HOME="$K_TMP/config" bash "$PLUGIN/scripts/$s.sh" "$@"); }
+printf '{}' >"$K_TMP/gh.json"
+K_BUSY="$(cat "$FIX/screen-claude-held-commit.txt")"
+K_BLANK="$(sed -e 's/ · 1 shell still running//' -e 's/ · 1 shell · ↓ to manage//' "$FIX/screen-claude-held-commit.txt")"
+kagent() { # screen, seq
+    jq -cn --arg s "$1" --argjson q "$2" \
+        '{agents: {"claude-k": {name: "claude-k", pane_id: "w2:p1", agent: "claude", agent_status: "done", state_change_seq: $q, screen: $s}}}' >"$K_TMP/state.json"
+}
+klane() { kx status --json --repo "$K_REPO" | jq -r ".[] | select(.lane == \"k\") | $1"; }
+# status, the panel and drift.sh, after one drift read
+kall() {
+    local d
+    d="$(kx drift --repo "$K_REPO")"
+    K_OUT="drift: $d
+status: $(kx status --text --repo "$K_REPO")
+panel: $(kx panel --frame --width 160)"
+}
+kworking() { # name
+    check "$1: status says working" "impl: working: background shell" "$K_OUT"
+    check "$1: drift.sh says it too" "WORKING k/impl claude-k: working: background shell" "$K_OUT"
+    check "$1: the panel says it too" "working: background shell" "${K_OUT#*panel: }"
+    check_absent "$1: never stopped" "stopped" "$K_OUT"
+}
+
+kx lane new --repo "$K_REPO" --lane k --pattern solo --idea x --gate true >/dev/null
+kx lane node --repo "$K_REPO" --lane k --node impl --status running --agent claude-k >/dev/null
+
+echo "== stuck lanes: a held commit with a background shell is not stopped =="
+kagent "$K_BUSY" 5
+mkdir -p "$K_REPO/.git/herdr-graph/claims/k"
+jq -cn --arg r "$(kx lane show --repo "$K_REPO" --lane k --json | jq -r .nodes.impl.run)" \
+    '{kind: "none", result: "", ref: "", name: "", line: "", source: "stop-hook", run: $r, at: "2026-11-29T00:00:00Z"}' >"$K_REPO/.git/herdr-graph/claims/k/impl.json"
+check "before any screen read, nothing says stopped" "0" "$(klane '.attention | length')"
+kall; kworking "stop hook and a busy screen"
+rm "$K_REPO/.git/herdr-graph/claims/k/impl.json"
+kall; kworking "the screen alone"
+kagent "$K_BLANK" 5; K_CLOCK=$((K_CLOCK + 100)); kall; kworking "one odd read of the same turn"
+kagent "$K_BLANK" 6; K_CLOCK=$((K_CLOCK + 100)); kall
+check "a new turn with nothing running is stopped" "stopped: claude-k" "$K_OUT"
+check_absent "and no longer working in the background" "background shell" "$K_OUT"
+
+echo "== stuck lanes: back to impl 3 times, with the last cause =="
+kround() { # note for the new run
+    kx lane node --repo "$K_REPO" --lane k --node impl --status "done" --result pass >/dev/null
+    kx lane node --repo "$K_REPO" --lane k --node impl --status running ${1:+--note "$1"} >/dev/null
+}
+kagent "$K_BLANK" 7
+kx lane node --repo "$K_REPO" --lane k --node impl --status running --note "same run" >/dev/null
+kround ""; kround ""
+check "two rounds are not stuck" "[]" "[$(klane .stuck)]"
+kx lane node --repo "$K_REPO" --lane k --node impl --status "done" --result pass >/dev/null
+kx lane node --repo "$K_REPO" --lane k --node tests --status failed --result fail --exit 1 >/dev/null
+kx lane retry --repo "$K_REPO" --lane k --node tests >/dev/null
+kx lane node --repo "$K_REPO" --lane k --node impl --status running >/dev/null
+check "the third is, with the failure" "stuck: 3 rounds; last cause: tests failed fail EXIT=1" "$(klane .stuck)"
+kround "main conflicts in the panel files"
+check "a note of the new run is the cause" "stuck: 4 rounds; last cause: main conflicts in the panel files" "$(klane .stuck)"
+check "as an attention line" "! stuck: 4 rounds; last cause: main conflicts" "$(kx status --text --repo "$K_REPO")"
+check "and in drift.sh" "STUCK k: stuck: 4 rounds" "$(kx drift --repo "$K_REPO")"
+check "which moves no lane to NEEDS YOU" "working" "$(klane .section)"
+
+echo "== stuck lanes: 2 hours in flight =="
+kx lane new --repo "$K_REPO" --lane old --pattern solo --idea x --gate true >/dev/null
+kold() { kx status --json --repo "$K_REPO" | jq -r '.[] | select(.lane == "old") | "[\(.stuck)]"'; }
+K_CLOCK=$(($(date +%s) + 7100))
+check "under 2 hours: not stuck" "[]" "$(kold)"
+K_CLOCK=$((K_CLOCK + 200))
+check "over 2 hours: stuck" "[stuck: 0 rounds, 2h " "$(kold)"
+check "with no cause to name" "in flight; last cause: none recorded]" "$(kold)"
+
+echo "== stuck lanes: role and skill rules =="
+for r in implementer fast-implementer; do
+    check "$r: never hold a finished commit" "Never hold a finished commit" "$(cat "$PLUGIN/roles/$r.md")"
+    check "$r: only the brief's checks first" "run exactly those" "$(cat "$PLUGIN/roles/$r.md")"
+done
+for f in roles/reviewer.md roles/pr-reviewer.md references/review-brief.md; do
+    check "$f: a moved main is a note" "NOTE" "$(cat "$PLUGIN/$f")"
+    check "$f: a conflict or broken code is a finding" "is a finding" "$(grep NOTE -A1 "$PLUGIN/$f")"
+done
+check "the skill says what a stuck lane needs" "**Stuck lanes.**" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+
+rm -rf "$K_TMP"
+unset -f kx kagent klane kall kworking kround kold

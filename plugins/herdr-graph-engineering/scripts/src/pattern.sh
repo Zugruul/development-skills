@@ -21,7 +21,7 @@ PATTERN_JQ='
     (if ($v | type) != "object" then "node \($n): must be a map" else
       ([("agent", "gate", "human", "pr")] | map(select(. as $k | $v | has($k))) | length) as $types |
       (if $types != 1 then "node \($n): needs exactly one of agent, gate, human, pr" else empty end),
-      (if $v | has("pr") and $v.pr != "draft" then "node \($n): pr must be draft (the orchestrator only opens draft pull requests)" else empty end),
+      (if $v | has("pr") and $v.pr != "draft" then "node \($n): pr must be draft (only draft pull requests are opened, by the implementer of the lane)" else empty end),
       (if $v | has("access") and ($v | has("agent") | not) then "node \($n): access is only for agent nodes" else empty end),
       ($v | keys - ["agent", "gate", "human", "pr", "kind", "brief", "needs", "when", "retry", "access"] | .[] | "node \($n): unknown key \(.)"),
       (($v.needs // []) | if type != "array" then "node \($n): needs must be a list" else .[] | select(IN(names[]) | not) | "node \($n): needs unknown node \(.)" end),

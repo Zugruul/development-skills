@@ -438,11 +438,47 @@ check "and says why" "not opened: not a regular file" "$out"
 mkdir -p "$D_REPO/docs/dir.md"
 dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/dir.md >/dev/null
 check "a directory is not read" "Cannot show this file: not a regular file" "$(rview odd 80 20 report)"
-{ printf '# Big\n\n'; head -c 300000 /dev/zero | tr '\0' 'a' | fold -w 100; printf '\n## B\n\n## LAST-HEADING\n'; } >"$D_REPO/docs/big.md"
+{ printf '# Big\n\n'; head -c 300000 /dev/zero | tr '\0' 'a' | fold -w 200; printf '\n## B\n\n## LAST-HEADING\n'; } >"$D_REPO/docs/big.md"
 dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/big.md >/dev/null
 out="$(rview odd 80 70 report)"
 check "only the first 256 KiB are read, and the view says so" "Only the first 256 KiB are shown." "$out"
 check_absent "nothing after them" "LAST-HEADING" "$out"
+
+echo "== detail: a report cannot block the panel =="
+# jq, counted: one line in summaries for each build of a report summary
+mkdir -p "$D_TMP/jqcount"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *"def summary:"*) echo build >>"%s/summaries" ;; esac; done\nexec "%s" "$@"\n' "$D_TMP" "$(command -v jq)" >"$D_TMP/jqcount/jq"
+chmod +x "$D_TMP/jqcount/jq"
+dbuilds() { grep -c build "$D_TMP/summaries"; }
+# the report tab of lane odd with file docs/NAME, then the input: out, took (seconds)
+dslow() {
+    local name="$1" start tab
+    shift
+    dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref "docs/$name" >/dev/null
+    tab="$(dat "$(dg panel --frame --width 80 --height 20 --view odd)" "[report]")"
+    : >"$D_TMP/summaries"
+    start=$SECONDS
+    out="$({ printf '%b' "$tab"; local x; for x in "$@"; do printf '%b' "$x"; done; } | PATH="$D_TMP/jqcount:$PATH" dg panel --frame --width 80 --height 20 --view odd --feed)"
+    took=$((SECONDS - start))
+}
+dsoon() { [ "$took" -lt "$1" ] && echo soon || echo "took ${took}s"; }
+head -c 50000 /dev/zero | tr '\0' '\n' >"$D_REPO/docs/empty.md"
+dslow empty.md
+check "50,000 empty lines: only the first lines are summed up, and the view says so" "Only the first 2000 lines are shown." "$out"
+check "and the panel answers soon" "soon" "$(dsoon 20)"
+# one line of 256 KiB of words: within the line limit, and far over the time limit
+awk 'BEGIN { for (i = 0; i < 52000; i++) printf "word " }' >"$D_REPO/docs/slow.md"
+dslow slow.md '\033[99~' '\033[99~'
+check "a summary over the time limit gives a way to read the file" "The summary takes too long to build: [open] shows the file." "$out"
+check "[open] is still offered" "[open]" "$(tail -1 <<<"$out")"
+check "the panel answers soon" "soon" "$(dsoon 30)"
+check "two refreshes do not build it again" "builds=1" "builds=$(dbuilds)"
+dslow slow.md "$(dat "$out" "[close]")"
+check "[close] acts after it" "[detail]" "$out"
+printf '# Quick\n\nshort text\n' >"$D_REPO/docs/quick.md"
+dslow quick.md '\033[99~' '\033[99~'
+check "a quick summary is shown" "short text" "$out"
+check "and is built again after each refresh, as the file may have changed" "builds=3" "builds=$(dbuilds)"
 
 echo "== detail: every file path and link is clickable =="
 cat >"$D_REPO/docs/report.md" <<'MD'

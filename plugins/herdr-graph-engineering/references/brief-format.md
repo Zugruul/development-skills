@@ -11,6 +11,7 @@ How the graph orchestrator writes the first prompt of every agent node. It is a 
    - **Asks**: a numbered list of the concrete things to do, one per item, each checkable.
    - **Constraints from the user**: what they ruled in or out, in their words where possible. When the work rests on a premise (a tool supports something, a file exists, a behaviour is a bug), say what to do if it turns out false: stop and ask, with what was found.
    - **Gate**: the exact gate command the lane will run, so the agent runs the same one before it finishes.
+   - **Pull request**: for an `implementer` or `fast-implementer`, the section below.
    - **Notes**: small practical points that save a round trip (for example `GIT_PAGER=cat`, a slow test suite, that versions are set at merge time, where earlier similar changes are in `git log`).
 
 Optional sections, added only when they have content, under `## Brief` or as their own `##` heading after it:
@@ -43,6 +44,27 @@ Gate to pass before finishing:
 
 Notes: use GIT_PAGER=cat. Do not bump versions: they are set at merge time.
 ```
+
+## The pull request section
+
+The lane's implementer opens the lane's pull request, because it has the context for a proper title and body. The orchestrator never does; it checks and records. An `atomic` lane is the exception: the orchestrator does its pr nodes (the `orchestrate` skill, section 3), and its briefs have no `## Pull request` section. When the lane's pattern has a `pr` node or the `draft-pr` done check, paste the `## Pull request` section below into the brief of its `implementer` or `fast-implementer` node, with `<lane branch>` and `<base branch>` filled. This is the only place the rule is written. An improvement lane gets it later (the `orchestrate` skill, "Feedback loop").
+
+```markdown
+## Pull request
+You open this lane's draft pull request yourself. Do it after your commit, with a clean checkout, before your `RESULT` line.
+
+1. Push only your own branch: `git push -u origin HEAD:refs/heads/<lane branch>`. Never push another branch or the default branch, never force (no `--force`, `--force-with-lease` or `+`), never delete a branch. A rejected push: do not force it; ask.
+2. Follow the repository's conventions: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, the pull request template, the rules for commit and pull request titles, and whatever they ask a pull request to state.
+3. Write the title and body from the branch, never from this brief: read `git log <base branch>..HEAD`, `git diff --stat <base branch>...HEAD` and the diff. Name only what they contain. Under "Asked but not in this diff", list each ask the diff does not contain, a part-built one with its missing part, or write "none". Name the checks you ran and their results; while the lane's gate has not run, write "checks still running".
+4. Look first: `gh pr list --head <lane branch> --state open`. With none, `gh pr create --draft --base <base branch> --head <lane branch> --title "<title>" --body-file <file>`. With one, your push updated it: never open a second one.
+5. After every later push (a retry, a follow-up, a review fix), read the commits and the diff again, and update the title and body with `gh pr edit <url>` where they no longer match.
+6. Never mark it ready, merge it, approve it or comment on it.
+7. When the push or `gh` fails (`gh` missing or not logged in, no network, a sandbox that refuses): do not work around it, and never ask for, print or store a token. Say in this pane the command, its exact error and what the user must do, write the same to your output file, end with `RESULT: question <your output file>`, and wait. A dialog of your client that asks to allow the command is normal: wait for the answer.
+
+End with `NODE <node> RESULT: pass <last commit id> <pull request url>`, with `<last commit id> <pull request url>` as the `ref` of the result file.
+```
+
+**Access to `gh`, in Claude Code, Codex and OpenCode.** The graph gives an agent no credential. Each of the three runs `git` and `gh` as shell commands in its Herdr pane, with the user's own git credentials and `gh` login (`gh auth login`, or a `GH_TOKEN` the pane's environment already has). The client's permission rules still apply: Claude Code and OpenCode may ask before the command runs, and Codex's `workspace-write` sandbox blocks the network until the user approves the command or allows network access in their Codex configuration. The dialog is relayed like any other (the `orchestrate` skill, section 4). Where access still fails, step 7 applies: the agent says why, and the lane waits on that question.
 
 ## Sending
 

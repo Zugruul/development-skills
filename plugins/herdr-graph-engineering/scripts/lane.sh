@@ -16,6 +16,7 @@
 #   lane.sh list [--all]                          open lanes (--all: closed ones too)
 #   lane.sh node --lane L --node N --status waiting|running|done|failed|blocked|skipped
 #               [--result pass|changes|fail|question] [--ref X] [--exit N] [--agent NAME] [--tab TAB] [--note TEXT]
+#                                                 A pr node is done only with --ref <pull request URL>
 #                                                 A node recorded done keeps the lane branch's head (--head SHA: the
 #                                                 commit it really ran on, as gate.sh gives it)
 #                                                 --tab: the Herdr tab the node runs in (a new tab clears tab_closed)
@@ -44,7 +45,11 @@
 #   lane.sh done-extra --lane L (--text T | --met N)   a done criterion the user added beyond the pattern's
 #                                                 (for example "merged and the new plugin version runs");
 #                                                 --met N marks the Nth one met; a new one reopens a done lane
-#   lane.sh set --lane L --key owner|workspace|branch|gate|status|pr|cleanup|forwarded|quick --value V
+#   lane.sh set --lane L --key owner|workspace|branch|gate|status|pr|priority|cleanup|forwarded|quick --value V
+#                                                 priority: emergency, high, normal (default) or low, the
+#                                                 lane's place in the merge queue (src/queue.sh). .queued_at is
+#                                                 recorded once, at the first of: its implementer passed, its
+#                                                 pull request was recorded
 #                                                 quick (atomic lanes): the input .inputs.quick, the
 #                                                 per-commit command, only after the user approved it
 #                                                 pr: the lane's pull request; cleanup: ready or blocked: REASON
@@ -246,6 +251,10 @@ node)
     case "$result" in '' | pass | changes | fail | question) ;; *) die "--result must be pass, changes, fail or question" 2 ;; esac
     case "$exitc" in '' | *[!0-9]*) [ -z "$exitc" ] || die "--exit must be a number" 2 ;; esac
     yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
+    # the lane's implementer opens the pull request: a pr node records it, so it needs its URL
+    if [ "$status" = "done" ] && [ "$result" != fail ] && yq -e ".graph[\"$node\"] | has(\"pr\")" "$file" >/dev/null 2>&1; then
+        [[ "$ref" =~ ^https?://[^[:space:]]+$ ]] || die "NO PR URL: pr node $node is done only with --ref <the URL of the pull request the lane's implementer opened>; without one, send the implementer back" 6
+    fi
     node_head="$head"
     if [ -z "$node_head" ] && [ "$status" = "done" ]; then
         b="$(yq -r '.branch // ""' "$file")"
@@ -264,6 +273,8 @@ node)
             + (if $ref != "" then {ref: $ref} else {} end)
             + (if $x != "" then {exit: ($x | tonumber)} else {} end)
             + (if $a != "" then {agent: $a} else {} end))
+        | (if $s == "done" and ($r | IN("", "pass")) and (.graph[$n] | .pr != null or .access == "write" or ((.agent // "") | test("implementer")))
+           then .queued_at //= $now else . end)
         | if $t != "" then .nodes[$n] |= (.tab = $t | del(.tab_closed)) else . end' "$msg" \
         --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head"
     record_agents
@@ -406,7 +417,8 @@ done-extra)
     fi ;;
 set)
     need_lane
-    case "$key" in owner | workspace | branch | gate | status | pr | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick) ;; *) die "--key must be owner, workspace, branch, gate, status, pr, cleanup, forwarded or quick" 2 ;; esac
+    case "$key" in owner | workspace | branch | gate | status | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick) ;; *) die "--key must be owner, workspace, branch, gate, status, pr, priority, cleanup, forwarded or quick" 2 ;; esac
+    [ "$key" != priority ] || case "$value" in emergency | high | normal | low) ;; *) die "priority must be emergency, high, normal or low" 2 ;; esac
     [ "$key" != quick ] || [ -n "$value" ] || die "quick needs a command, or none" 2
     [ "$key" != forwarded ] || case "$value" in declined | ?*/?*) ;; *) die "forwarded must be LANE/AGENT or declined" 2 ;; esac
     [ "$key" != cleanup ] || case "$value" in '' | ready | confirmed | declined | "blocked: "?* | "afk-approved: "?* | "auto-approved: "?*) ;; *) die "cleanup must be ready, confirmed, declined or blocked: REASON" 2 ;; esac
@@ -420,7 +432,7 @@ set)
         held="$(read_json "$file" | jq -r "$HELD_JQ"' open_conditions | join("; ")')" || die "could not read $file"
         [ -z "$held" ] || die "NOT DONE: lane $lane stays open: $held" 6
     fi
-    update '(if $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
+    update '(if $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
 agents)
     need_lane
     record_agents

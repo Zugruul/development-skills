@@ -133,18 +133,42 @@ refused "requested changes block it" "review" '.reviewDecision = "CHANGES_REQUES
 refused "a conflict blocks it" "conflict" '.mergeable = "CONFLICTING"'
 refused "a closed PR is not merged" "CLOSED" '.state = "CLOSED"'
 refused "another branch's PR is not merged" "branch" '.headRefName = "feat/else"'
-# a job GitHub never started over billing: say so, not "fix the failing check"
+# a job GitHub never started over billing counts as skipped; any other check still counts
 billing="The job was not started because recent account payments have failed or your spending limit needs to be increased"
 bcheck='.statusCheckRollup[0] += {conclusion: "FAILURE", name: "build", detailsUrl: "https://github.com/o/r/actions/runs/7/job/42"}'
-printf '[{"annotation_level": "failure", "message": "%s. Please check the Billing & plans section in your settings"}]' "$billing" >"$A_TMP/annotations-42.json"
-refused "a job not started over billing blocks it, in those words" "NOT MERGEABLE: m: $billing; next: the user must fix GitHub billing" "$bcheck"
+lint='{__typename: "CheckRun", status: "COMPLETED", conclusion: "FAILURE", name: "lint", detailsUrl: "https://github.com/o/r/actions/runs/7/job/43"}'
+note() { printf '[{"annotation_level": "failure", "message": "%s"}]' "$2" >"$A_TMP/annotations-$1.json"; }
+note 42 "$billing. Please check the Billing & plans section in your settings"
+note 43 "Process completed with exit code 1."
+agh "$(apr m 1 OPEN "$bcheck")"
+check "a job not started over billing counts as skipped" "MERGE READY m" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
 check "read from the check run's annotations" "api repos/o/r/check-runs/42/annotations" "$(cat "$A_TMP/gh.log")"
-check_absent "not as a check to fix" "fix the failing check" "$out"
-check "merge check says it too" "$billing; next: the user must fix GitHub billing" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
-check "and the sweep" "WAIT m $billing; next: the user must fix GitHub billing" "$(a merge sweep --repo "$A_REPO" 2>&1)"
-echo '[{"message": "Process completed with exit code 1."}]' >"$A_TMP/annotations-42.json"
-refused "any other failure stays a failing check" "CI checks not passed: build; next: wait for CI, or fix the failing check and push" "$bcheck"
+check "merge check names the skipped check" "(CI skipped, not started for billing: build)" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
+refused "a check that ran and failed still refuses" "CI checks not passed: lint; next: wait for CI, or fix the failing check and push" "$bcheck | .statusCheckRollup += [$lint]"
+refused "a pending check still waits" "CI checks not passed: lint; next: wait for CI" "$bcheck | .statusCheckRollup += [$lint + {status: \"IN_PROGRESS\", conclusion: \"\"}]"
+refused "a cancelled check is not skipped" "CI checks not passed: build;" "$bcheck | .statusCheckRollup[0].conclusion = \"CANCELLED\""
+refused "billing does not lift another condition" "conflict" "$bcheck | .mergeable = \"CONFLICTING\""
+printf '[{"message": "%s."}, {"message": "Process completed with exit code 1."}]' "$billing" >"$A_TMP/annotations-42.json"
+refused "a job with any other annotation ran: it refuses" "CI checks not passed: build;" "$bcheck"
+note 42 "The job was not started because no runner was available."
+refused "another not-started reason is not skipped" "CI checks not passed: build;" "$bcheck"
+rm "$A_TMP/annotations-42.json" "$A_TMP/annotations-43.json"
+refused "a failure with no annotation refuses" "CI checks not passed: build;" "$bcheck"
+# the merge itself, on a lane of its own
+alane k
+a lane set --repo "$A_REPO" --lane k --key pr --value https://github.com/o/r/pull/6 >/dev/null
+anodes k
+a session automerge on --repo "$A_REPO" --lane k >/dev/null
+note 42 "$billing."
+agh "$(apr k 6 OPEN "$bcheck")"
+out="$(a merge sweep --repo "$A_REPO" 2>/dev/null)"
+check "the sweep merges it, and its line names the skipped check" "MERGED k https://github.com/o/r/pull/6 (CI skipped, not started for billing: build)" "$out"
+check "gh merged it" "pr merge https://github.com/o/r/pull/6" "$(cat "$A_TMP/gh.log")"
+check "the merge record names it" "every CI check that ran passed; skipped, not started by GitHub for billing: build" "$(asj '[.decisions[] | select(.class == "merge" and .lane == "k") | .why] | last')"
+rm "$A_REPO/.git/herdr-graph/k.yaml"  # the sweeps below count the lanes that wait
 rm "$A_TMP/annotations-42.json"
+a decide seen >/dev/null
+check "auto-merge skill: billing counts as skipped" "counts as skipped" "$(cat "$PLUGIN/skills/auto-merge/SKILL.md")"
 ag() { git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t "$@"; }
 ready() { agh "$(apr m 1 OPEN)"; check "$1" "MERGE READY m" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"; }
 echo one >"$A_TMP/wt-m/own.txt"; mkdir -p "$A_TMP/wt-m/plugins/p"; printf 'name = "p"\nversion = "0.1.0"\n' >"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"
@@ -333,4 +357,4 @@ a session afk off >/dev/null
 git -C "$A_REPO" worktree prune 2>/dev/null
 rm -rf "$A_TMP"
 export XDG_STATE_HOME="$A_STATE_OLD"; unset XDG_CONFIG_HOME
-unset -f ubump bman bcommit ag ready aasj al agh ast dec alane anodes apr refused cgh cagents refuse_afk
+unset -f note ubump bman bcommit ag ready aasj al agh ast dec alane anodes apr refused cgh cagents refuse_afk
