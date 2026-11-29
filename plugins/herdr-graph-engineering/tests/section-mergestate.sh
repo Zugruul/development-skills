@@ -19,7 +19,7 @@ mlane() { # lane pattern pr-number
     ms lane set --repo "$M_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$3" >/dev/null
     ms session automerge on --repo "$M_REPO" --lane "$1" --session graph >/dev/null
 }
-mnode() { local l="$1" st="$2" n; shift 2; for n in "$@"; do ms lane node --repo "$M_REPO" --lane "$l" --node "$n" --status "$st" --result pass >/dev/null; done; }
+mnode() { local l="$1" st="$2" n; shift 2; for n in "$@"; do ms lane node --repo "$M_REPO" --lane "$l" --node "$n" --status "$st" --result pass --ref "https://github.com/o/r/pull/node-$n" >/dev/null; done; }
 mpr() { # lane number state
     jq -cn --arg b "feat/$1" --arg u "https://github.com/o/r/pull/$2" --arg s "$3" --arg h "$(mg "$1" rev-parse HEAD)" --argjson n "$2" \
         '{($u): {number: $n, url: $u, state: $s, headRefName: $b, headRefOid: $h, isDraft: false, reviewDecision: "", mergeable: "MERGEABLE", createdAt: "2999-01-01T00:00:00Z", statusCheckRollup: []}}' >"$M_TMP/gh.json"
