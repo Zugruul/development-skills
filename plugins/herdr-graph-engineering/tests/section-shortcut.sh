@@ -90,7 +90,7 @@ check "a second --write changes nothing" "ALREADY BOUND prefix+alt+g" "$out"
 check "the file is unchanged" "same" "$(cmp -s "$CFG" "$K_TMP/once.toml" && echo same || echo differs)"
 check "no second backup" "1" "$(find "$K_TMP/herdr" -name 'config.toml.bak.*' | wc -l | tr -d ' ')"
 
-printf '[[keys.command]]\nkey = "prefix+t"\ntype = "plugin_action"\ncommand = "herdr-graph-engineering.graph.toggle"\n' >"$CFG"
+printf '[[keys.command]]\nkey = "prefix+t"\ntype = "plugin_action"\ncommand = "herdr-graph-engineering.graph.toggle"\ndescription = "my panel"\n' >"$CFG"
 cp "$CFG" "$K_TMP/orig.toml"
 out="$(kg install-keys --write 2>&1)"
 check "a toggle already bound to another key is reported" "ALREADY BOUND prefix+t" "$out"
@@ -116,4 +116,56 @@ kst '{}'
 kg install-keys --write >/dev/null 2>&1
 check_rc "an unreadable config is not touched" 1 "$?"
 check "README documents the shortcut" "install-keys.sh" "$(cat "$PLUGIN/README.md")"
+
+echo "== shortcut: --check, and the label Herdr lists =="
+rm -rf "$K_TMP/herdr" && mkdir -p "$K_TMP/herdr"
+kst '{}'
+out="$(kg install-keys --check 2>&1)"
+check_rc "--check fails without a config" 1 "$?"
+check "it reports a missing binding" "KEYS MISSING" "$out"
+check "and gives the command that adds it" "install-keys.sh --write" "$out"
+check "--check writes nothing" "no" "$([ -e "$CFG" ] && echo yes || echo no)"
+kg install-keys --write >/dev/null 2>&1
+check "the written binding carries the label Herdr lists" "Graph: toggle panel" "$(yq -p=toml -o=json '.' "$CFG" | jq -r '.keys.command[0].description')"
+out="$(kg install-keys --check 2>&1)"
+check_rc "--check passes on a labeled binding" 0 "$?"
+check "it names the key" "KEYS OK prefix+alt+g" "$out"
+
+printf '[[keys.command]]\nkey = "prefix+t"\ntype = "plugin_action"\ncommand = "herdr-graph-engineering.graph.toggle"\n\n[ui]\nmouse_capture = true\n' >"$CFG"
+cp "$CFG" "$K_TMP/orig.toml"
+out="$(kg install-keys --check 2>&1)"
+check_rc "--check fails on an unlabeled binding" 1 "$?"
+check "it reports it" "KEYS UNLABELED prefix+t" "$out"
+check "--check leaves it alone" "same" "$(cmp -s "$CFG" "$K_TMP/orig.toml" && echo same || echo differs)"
+check "without --write the label is only proposed" "KEYS UNLABELED" "$(kg install-keys 2>&1)"
+out="$(kg install-keys --write 2>&1)"
+check "--write labels it" "KEYS LABELED prefix+t" "$out"
+check "the label is on the binding, the key is kept" "prefix+t Graph: toggle panel true" "$(yq -p=toml -o=json '.' "$CFG" | jq -r '"\(.keys.command[0].key) \(.keys.command[0].description) \(.ui.mouse_capture)"')"
+check "then --check passes" "KEYS OK prefix+t" "$(kg install-keys --check 2>&1)"
+
+cp "$K_TMP/orig.toml" "$CFG"
+kst '{"config_check":"fail"}'
+out="$(kg install-keys --write 2>&1)"
+check_rc "a label that fails herdr config check is rolled back" 1 "$?"
+check "the unlabeled config is back" "same" "$(cmp -s "$CFG" "$K_TMP/orig.toml" && echo same || echo differs)"
+
+printf '[[keys.command]]\nkey = "prefix+t"\ntype = "plugin_action"\ncommand = "herdr-graph-engineering.graph.toggle"\ndescription = ""\n' >"$CFG"
+cp "$CFG" "$K_TMP/orig.toml"
+kst '{}'
+out="$(kg install-keys --write 2>&1)"
+check_rc "an empty description is not doubled" 1 "$?"
+check "it says to edit it by hand" "by hand" "$out"
+check "and changes nothing" "same" "$(cmp -s "$CFG" "$K_TMP/orig.toml" && echo same || echo differs)"
+
+echo "== shortcut: the panel footer names the key =="
+kst "{$ORCH}"
+rm -f "$CFG"
+check_absent "no binding, no key in the footer" "toggle panel" "$(kg panel --frame --width 120)"
+kg install-keys --write >/dev/null 2>&1
+check "the footer names the shortcut" "PREFIX Alt+G: toggle panel" "$(kg panel --frame --width 120)"
+check "also in a narrow pane" "PREFIX Alt+G: toggle panel" "$(kg panel --frame --width 40)"
+printf '[[keys.command]]\nkey = "prefix+t"\ntype = "plugin_action"\ncommand = "herdr-graph-engineering.graph.toggle"\n' >"$CFG"
+check "a different key is named as bound" "prefix+t: toggle panel" "$(kg panel --frame --width 120)"
+check "README documents --check" "install-keys.sh --check" "$(cat "$PLUGIN/README.md")"
+check "the orchestrate start check runs it" 'install-keys.sh" --check' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 rm -rf "$K_TMP"
