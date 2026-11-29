@@ -107,3 +107,6 @@ bash "$HERE/decide.sh" add --by merge --session "$session" --class merge --lane 
     echo "NOT RECORDED: tell the user $url was merged" >&2
 bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --text "auto-merged $url at ${head:0:7}" >/dev/null 2>&1 || true
 printf 'MERGED %s %s\n' "$lane" "$url"
+# the merge stands whatever the update does
+bash "$HERE/self-update.sh" merged --shown --repo "$repo" --session "$session" --pr "$url" ||
+    echo "SELF-UPDATE FAILED: tell the user; self-update.sh run --repo $repo tries again" >&2

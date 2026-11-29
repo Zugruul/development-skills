@@ -83,6 +83,7 @@ repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
 dir=""
 [ "$sweep" -eq 1 ] || dir="$(lane_dir "$repo")"
 GH="${GRAPH_GH:-gh}"
+SEEN_MERGED=""
 
 lane_sh() { bash "$HERE/lane.sh" "$@" --repo "$repo" >/dev/null; }
 
@@ -187,6 +188,7 @@ judge() {
         fi
         ! dismissed "$f" "$url" || { VERDICT=WAIT WHY="pull request $url was dismissed for this lane"; return; }
         [ "$state" = MERGED ] || { VERDICT=WAIT WHY="pull request $url is $state"; return; }
+        SEEN_MERGED="$SEEN_MERGED $url"
     fi
     [ -n "$br" ] || { VERDICT=BLOCKED CODE=no-branch WHY="no branch recorded, cannot find the checkout"; return; }
     WT="$(checkout_of "$br")"
@@ -303,6 +305,7 @@ early_check() { # file, lane
     pj="$(pr_view "$url")" || return 0
     [ "$(jq -r '.state // ""' <<<"$pj")" = MERGED ] || { withdraw_early "$f" "$l"; return 0; }
     url="$(jq -r '.url // ""' <<<"$pj")"
+    SEEN_MERGED="$SEEN_MERGED $url"
     [ "$(yq -r '.merged_early // ""' "$f")" != "$url" ] || return 0
     unfinished="$(read_json "$f" | jq -r '[.nodes | to_entries[] | select(.value.status != "done" and .value.status != "skipped") | .key] | join(", ")')"
     q="Merged early: pull request $url of lane $l merged, but the lane is unfinished (${unfinished:-its done checks}). Should I keep working, finish the lane, or dismiss this entry (it is not this lane's pull request)?"
@@ -319,6 +322,7 @@ side_merges() { # file, lane
     while IFS= read -r url; do
         [ -n "$url" ] || continue
         lane_sh note --lane "$2" --ref "$url" --text "side pull request $url merged on branch $br; it is not the lane's recorded pull request" || exit 1
+        SEEN_MERGED="$SEEN_MERGED $url"
         printf 'SIDE-MERGE %s (%s merged; not the recorded pull request, noted only)\n' "$2" "$url"
     done < <(read_json "$1" | jq -r --argjson p "$(jq -c --arg l "$2" '.lanes[$l] // []' "$dir/prs.json" 2>/dev/null || echo '[]')" --arg own "$PR" "$MERGED_JQ"'
         . as $l | [(.notes // [])[].ref // empty] as $noted | dismissed_urls as $gone
@@ -520,10 +524,22 @@ afk_run() { # file, lane
     printf 'CLEANED %s under AFK (decision %s; worktree %s removed, lane closed, branch %s kept)\n' "$l" "${id:-?}" "$WT" "$br"
 }
 
+# A check of one lane, then auto-update for each merge it saw, done here or elsewhere
+# (self-update.sh does nothing while it is off, and handles each pull request once).
+check_seen() { # file
+    local sn url
+    SEEN_MERGED=""
+    sn="$(lane_session "$session" "$(yq -r '.owner // ""' "$1")")"
+    check_lane "$1"
+    for url in $(tr ' ' '\n' <<<"$SEEN_MERGED" | sort -u); do
+        bash "$HERE/self-update.sh" merged --repo "$repo" --session "$sn" --pr "$url" || true
+    done
+}
+
 check_all() { # every lane of the repository in $repo, its lane folder in $dir
     local f
     for f in "$dir"/*.yaml; do
-        [ -f "$f" ] && check_lane "$f"
+        [ -f "$f" ] && check_seen "$f"
     done
     return 0
 }
@@ -558,7 +574,7 @@ REPOS
         exit "$rc"
     elif [ -n "$lane" ]; then
         [ -f "$dir/$lane.yaml" ] || die "NO LANE: $lane" 6
-        check_lane "$dir/$lane.yaml"
+        check_seen "$dir/$lane.yaml"
     else
         check_all
     fi ;;
