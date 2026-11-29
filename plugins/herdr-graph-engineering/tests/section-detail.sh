@@ -474,6 +474,15 @@ rview rep 28 24 report "$(dat "$f" "too.md")" >/dev/null; sleep 0.3
 check "a click on its last row opens the whole path" "$D_REPO/$long" "$(cat "$D_TMP/opener.log")"
 check "--rowmap names each link's columns, on every row of a wrapped one" "rows=3" "rows=$(printf '%b' "$(dat "$(dg panel --frame --width 28 --height 24 --view rep)" "[rpt]")" | dg panel --frame --width 28 --height 24 --view rep --feed --rowmap | grep -cE '^[0-9]+ V@ref\.1=[0-9]+-[0-9]+$')"
 
+echo "== detail: a lane that waits to merge has the list's section name =="
+dg lane new --repo "$D_REPO" --lane wtm --pattern-file "$D_TMP/small.yaml" --idea w >/dev/null 2>&1
+for n in impl tests review; do dg lane node --repo "$D_REPO" --lane wtm --node "$n" --status "done" --result pass >/dev/null 2>&1; done
+dg lane set --repo "$D_REPO" --lane wtm --key pr --value https://github.com/o/r/pull/9 >/dev/null
+check "the fixture waits to merge" "merge" "$(dg status --json | jq -r '.[] | select(.lane == "wtm") | .section')"
+check "the title names it as the list does" "wtm · custom · WAITING TO MERGE" "$(drow "$(dg panel --frame --width 60 --height 18 --view wtm)" 1)"
+check "so does the info tab" "open · WAITING TO MERGE" "$(rview wtm 70 40 info)"
+dg lane close --repo "$D_REPO" --lane wtm >/dev/null 2>&1
+
 echo "== detail: the info tab =="
 dg lane new --repo "$D_REPO" --lane inf --pattern-file "$D_TMP/big.yaml" --idea "$(printf 'ship the \033[31mexport; see docs/other.md \xe2\x80\xaenow')" --gate "npm test" >/dev/null 2>&1
 dg lane set --repo "$D_REPO" --lane inf --key branch --value feat/inf >/dev/null
