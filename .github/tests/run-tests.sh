@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2329  # the sourced section files call the helpers
-# run-tests.sh -- tests of the repository's own scripts: install-skills.sh and
-# .github/scripts/check-marketplaces.sh. Hermetic: temporary folders stand in for the
+# run-tests.sh -- tests of the repository's own scripts: install-skills.sh, the release
+# scripts and .github/scripts/check-marketplaces.sh. Hermetic: temporary folders stand in for the
 # project, the home folder and the client config folders; nothing real is touched.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

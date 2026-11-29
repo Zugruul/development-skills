@@ -7,12 +7,11 @@ This repo is [Zugruul/development-skills](https://github.com/Zugruul/development
 | Path | What is there |
 | --- | --- |
 | `plugins/<name>/` | The maintained plugins, listed by `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json` |
-| `archived/` | Archived plugins, a marketplace of their own. Read [`archived/AGENTS.md`](archived/AGENTS.md) before touching anything in it |
 | `docs/`, `SPEC*.md` | Specs, backlogs, design notes and history |
 | `install-skills.sh` | Links the maintained plugins' skills (and OpenCode plugins) into a client's folders: OpenCode's install, and a second way for Claude Code and Codex |
-| `.github/` | CI, the release workflows, `scripts/check-marketplaces.sh`, and `tests/` for it and `install-skills.sh` |
+| `.github/` | CI, the release workflows and their scripts (`scripts/semver.sh`, `scripts/changelog.sh`), `scripts/check-marketplaces.sh`, and `tests/` for these and `install-skills.sh` |
 
-Specs and history in `docs/` and `SPEC*.md` predate the archive: read a `plugins/<name>/` path of an archived plugin in them as `archived/plugins/<name>/`.
+Specs and history in `docs/` and `SPEC*.md` also name plugins that were removed: see [Archived plugins (removed)](#archived-plugins-removed).
 
 ## Plugins
 
@@ -22,8 +21,6 @@ Specs and history in `docs/` and `SPEC*.md` predate the archive: read a `plugins
 | [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md) | Graph engineering on `herdr`: one orchestrator chat, each idea a lane running a small graph from a pattern until its definition of done. | `herdr` plugin, `jq`, `yq`, `git`; `gh` for pull requests |
 | [`ui-design`](plugins/ui-design/README.md) | Mocks UI options before implementation and lets the human decide on a local hub; accessibility in both themes, test ids, i18n. No workflow, no knowledge of other plugins. | `bash`, `jq`, `git`, `socat` |
 | [`herdr-simple-orchestrate`](plugins/herdr-simple-orchestrate/README.md) | **Deprecated**: the old orchestrator role and multi-PR code review, moved out of `herdr`. Change it only to keep it working. | `herdr` plugin |
-
-Archived: `spec-workflow`, `remote-compute`, `peer-review`, `scaffold-project`, `herdr-development-skills`. No maintained plugin depends on one or reaches into `archived/`.
 
 ## Three clients: Claude Code, Codex and OpenCode
 
@@ -55,6 +52,7 @@ In a skill: say what to do without a client's tool, take `../../` paths from the
 - **Two manifests, same version.** `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`, with the same version, and an entry in both `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`. Bump the version when behaviour changes, once, at merge time: never in a lane or feature branch; right before the merge, run `bash plugins/herdr-graph-engineering/scripts/bump-at-merge.sh` in the branch's checkout (it sets both manifests, the marketplace entry and `herdr-plugin.toml`), then push.
 - **Skill descriptions** have no angle brackets (Codex rejects them) and name the triggers a user would type.
 - No AI attribution or `Co-Authored-By` lines in commits, pull requests or files.
+- **Fixes go on a branch.** Make every plugin fix on its own branch, in its own worktree, and merge it through a pull request. Never commit a fix on a `main` checkout that other agents or people share. This repository is public: commits, pull requests and files hold no local paths, session details, user names or private commit references.
 
 ## Validating a change
 
@@ -76,15 +74,28 @@ bash .github/scripts/check-marketplaces.sh
 
 Add `plugins/herdr-simple-orchestrate/scripts/*.sh plugins/herdr-simple-orchestrate/scripts/src/*.sh plugins/herdr-simple-orchestrate/tests/*.sh` to `shellcheck -x` when you change that plugin. `check-marketplaces.sh` also checks, for each maintained plugin: equal versions in both manifests, skill names and descriptions that all three clients accept, an OpenCode plugin beside any `hooks.json`, and a `## Clients` section in its README that names all three.
 
-A change under `archived/` follows [`archived/AGENTS.md`](archived/AGENTS.md).
-
 ## Updating yourself
 
 When you orchestrate work on this repository, update yourself as changes land: ask the user to run `/herdr-graph-engineering:auto-update on` for this repository. Only that command turns it on.
 
 ## Releases
 
-On a push to `main`, `.github/workflows/semver.yml` and `changelog.yml` run scripts of the archived `spec-workflow`: a `feat`, `fix`, `perf`, `refactor` or breaking commit that did not change spec-workflow's version bumps it (whichever plugin the commit touched), and `CHANGELOG.md` is regenerated with those versions as its headings.
+On a push to `main` two workflows run, for the plugins of the root marketplace only:
+
+1. `.github/workflows/semver.yml` runs `.github/scripts/semver.sh`. It calls `plugins/herdr-graph-engineering/scripts/bump-at-merge.sh --base HEAD^` with the same rule as the bump before a merge: a plugin counts when the head commit changed it (`README.md` and `tests/` alone do not count), and the step comes from the commit kind. A commit that already bumped gives `BUMP UNCHANGED` and no new commit. A commit that landed without its bump gets one, committed as `chore(release): <plugin> <version>` and pushed, never forced. It skips its own `chore(release)` commits.
+2. `.github/workflows/changelog.yml` runs after it and calls `.github/scripts/changelog.sh`. The script regenerates `CHANGELOG.md` in full from the history: one section per plugin, one heading per version from the version lines of its `plugin.json`, with the commits merged for that version. It copies the frozen history below the line `## Archived history (spec-workflow versions, frozen 2026-11-29)` as it is. The same history gives the same file, and it leaves out its own `chore(changelog)` commits, so its push changes nothing more.
+
+Run `bash .github/scripts/changelog.sh` to see the result locally. Never edit `CHANGELOG.md` above the frozen line by hand.
+
+## Archived plugins (removed)
+
+`spec-workflow`, `remote-compute`, `peer-review`, `scaffold-project` and `herdr-development-skills` were archived in `archived/`, with their own marketplace, `development-skills-archived`. They are removed from this repository. Their last version is in the parent of the commit that removed archived/. This command gives the removal commit: `git log -1 --format=%H --diff-filter=D -- archived/README.md`. Its parent, `<removal>^`, holds the last version. To read it, with `<hash>` that parent:
+
+- `git show <hash>:archived/README.md` shows one file.
+- `git checkout <hash> -- archived/` in a scratch branch restores the folder.
+- `git worktree add ../archived-ref <hash>` opens the whole tree beside this checkout.
+
+In `docs/` and `SPEC*.md`, read a `plugins/<name>/` path of one of these plugins as `archived/plugins/<name>/` in that commit.
 
 ## Adding a plugin
 

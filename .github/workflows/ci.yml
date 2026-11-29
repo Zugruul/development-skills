@@ -1,13 +1,5 @@
 name: ci
 
-# The archived plugins (archived/) are validated only: their manifests and
-# marketplace files are checked, their test suites are not run. To restore the
-# suites, add these to the `test` job (spec-workflow's suite takes about 25 min):
-#   - run: pip install --quiet pyyaml   # config loader + eval checks need it
-#   - run: for t in archived/plugins/*/tests/run-tests.sh; do bash "$t"; done
-#   - run: for c in archived/plugins/*/tests/check-evals.py; do python3 "$c"; done
-# and add archived/plugins/... to the shellcheck globs.
-
 on:
   push:
     branches: [main]
@@ -18,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # .github/tests checks the archive reference in AGENTS.md against the history
 
       - name: install shellcheck 0.11.0 (pinned — ubuntu-latest's apt version is older and produces false SC2218/SC2015 findings)
         run: |
@@ -54,8 +48,7 @@ jobs:
       - name: validate marketplace + plugin manifests
         run: |
           claude plugin validate .
-          claude plugin validate archived
-          for p in plugins/*/ archived/plugins/*/; do claude plugin validate "$p"; done
+          for p in plugins/*/; do claude plugin validate "$p"; done
 
   validate-codex:
     runs-on: ubuntu-latest
