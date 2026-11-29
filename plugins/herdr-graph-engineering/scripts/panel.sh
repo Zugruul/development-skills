@@ -33,6 +33,7 @@
 # last line ending with the [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
 # A lane's first line ends with its buttons, right-aligned: [detail] (the selected lane only),
+# [go to] (the selected lane only, while it has a live agent: focuses it),
 # [answer] (a lane that asks something), [restore] (the selected closed lane only), [x] (a
 # DONE or CLOSED lane). When they do not all fit, they drop from the left. [x], [restore],
 # [clear all reviews] and [clear all] ask first: the first click turns the button into
@@ -63,8 +64,7 @@
 # Mouse: the panel asks the terminal for SGR mouse reports (Herdr passes them to pane apps
 # that ask). A click on a lane selects it; a click on its fold chevron (▾ unfolded, ▸ folded)
 # also folds it to its first line or unfolds its chain, question, references, last line and
-# pull requests. A double click on a lane (two clicks on its rows within DOUBLE_CLICK_MS of
-# the panel finishing the first) jumps to its agent. A click on a pull request opens it in
+# pull requests. A click on a pull request opens it in
 # the browser; on a file reference (any of its wrapped rows) opens it (open_ref); on a button
 # presses it.
 # Pull requests: each lane's, from prs.sh's cache (its branch's, and those it mentions),
@@ -241,6 +241,8 @@ body() { # selected index, width
             | (if isfolded then "▸" else "▾" end) as $icon
             | "\($icon) \($c.bold)\(.lane)\($c.unbold)  \($c.grey)\(.pattern)\($c.fg)" as $head
             | [ (if $i == $sel then {id: "detail", key: "", label: "[detail]"} else empty end),
+                (if $i == $sel and any(.nodes[]; .agent != "" and .live != "")
+                 then {id: "goto", key: "", label: "[go to]"} else empty end),
                 (if .question != "" then {id: "answer", key: "", label: "[answer]"} else empty end),
                 (if .section == "closed" and $i == $sel
                  then {id: "restore", key: "restore|\(.root)|\(.lane)", label: "[restore]", green: true} else empty end),
@@ -686,34 +688,6 @@ press() { # key, lane JSON (for [x] and [restore])
     fi
 }
 
-# Milliseconds, for the double click: bash 5's EPOCHREALTIME, else perl, else whole seconds.
-now_ms() {
-    local t="${EPOCHREALTIME:-}"
-    if [ -n "$t" ]; then t="${t/[.,]/}"; printf '%s\n' $((10#$t / 1000)); return 0; fi
-    perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' 2>/dev/null || printf '%s000\n' "$(date +%s)"
-}
-
-# A double click: a plain click (not a button, chevron, pull request or file) on a lane, then
-# another on the same lane within DOUBLE_CLICK_MS of the panel finishing the first (the click
-# is stamped after the redraw, so a slow redraw does not eat the window).
-DOUBLE_CLICK_MS="${GRAPH_DOUBLE_CLICK_MS:-400}"
-DC_LANE="" DC_AT=0 DC_PENDING=0
-plain_click() { # display index
-    local now
-    sel="$1"
-    now="$(now_ms)"
-    if [ "$DC_LANE" = "$1" ] && [ $((now - DC_AT)) -le "$DOUBLE_CLICK_MS" ]; then
-        DC_LANE=""
-        jump "$(lane_at "$1")"
-    else
-        DC_LANE="$1" DC_PENDING=1
-    fi
-}
-clicked_done() { # after the redraw that follows a click
-    [ "$DC_PENDING" -eq 0 ] || DC_AT="$(now_ms)"
-    DC_PENDING=0
-}
-
 # The button of a lane's first line or the CLOSED header under a column, from the
 # "id=from-to;..." map body() drew; prints its id.
 button_at() { # map, column
@@ -738,7 +712,6 @@ fold_state() { # lane JSON -> folded or unfolded, as body() draws it
 arrow() { # up | down | left | right
     local i idx lane
     [ "$CUR" -ge 0 ] || return 0
-    DC_LANE=""
     case "$1" in
         up | down)
             i="$CUR"
@@ -781,10 +754,8 @@ act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
     PREV="$ARMED" ARMED=""
     if [ "$CLICK_ROW" -eq "$BTN_ROW" ] && [ "$CLICK_COL" -ge "$BTN_IV_FROM" ] && [ "$CLICK_COL" -le "$BTN_IV_TO" ]; then
         interval="$(next_interval "$interval")"
-        DC_LANE=""
     elif [ "$CLICK_ROW" -eq "$BTN_ROW" ] && [ "$CLICK_COL" -ge "$BTN_RF_FROM" ] && [ "$CLICK_COL" -le "$BTN_RF_TO" ]; then
         refresh_view
-        DC_LANE=""
     elif [ "$CLICK_ROW" -ge 1 ] && [ "$CLICK_ROW" -le "${#ROWMAP[@]}" ]; then
         k="${ROWMAP[$((CLICK_ROW - 1))]}"
         idx="${k%%[!0-9-]*}" rest="${k#"$idx"}" map="" hit=""
@@ -796,25 +767,23 @@ act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
         line="$(el_start "${ROWLINE[$((CLICK_ROW - 1))]}")"
         [ "$line" -lt 0 ] || { [ "$rest" = c ] && [ -n "$hit" ]; } || select_line "$line"
         case "$rest" in
-            o*) DC_LANE=""
-                rest="${rest#o}"
+            o*) rest="${rest#o}"
                 [ "$hit" != "done" ] || press "done|${rest%:*}|${rest##*:}" "" ;;
-            p*) DC_LANE=""
-                type_orch_prompt "${rest#p}" ;;
-            u*) sel="$idx" DC_LANE=""; browse "${rest#u}" ;;
-            f*) sel="$idx" DC_LANE=""; open_ref "${rest#f}" "$(lane_at "$idx")" ;;
-            c) DC_LANE=""
-               case "$hit" in all | reviews) press "$hit" "" ;; esac ;;
-            m) ALLCLOSED=1 DC_LANE="" ;;
+            p*) type_orch_prompt "${rest#p}" ;;
+            u*) sel="$idx"; browse "${rest#u}" ;;
+            f*) sel="$idx"; open_ref "${rest#f}" "$(lane_at "$idx")" ;;
+            c) case "$hit" in all | reviews) press "$hit" "" ;; esac ;;
+            m) ALLCLOSED=1 ;;
             h | "")
-                if [ "$idx" -lt 0 ]; then DC_LANE=""
-                elif [ -z "$hit" ]; then plain_click "$idx"
+                if [ "$idx" -lt 0 ]; then :
+                elif [ -z "$hit" ]; then sel="$idx"
                 else
-                    sel="$idx" DC_LANE=""
+                    sel="$idx"
                     lane="$(lane_at "$idx")"
                     case "$hit" in
                         fold) toggle_fold "$(jq -r '.lane' <<<"$lane")" ;;
                         detail) open_popup detail "$lane" ;;
+                        goto) jump "$lane" ;;
                         answer) open_popup answer "$lane" ;;
                         x | restore) press "$hit|$(jq -r '"\(.root)|\(.lane)"' <<<"$lane")" "$lane" ;;
                     esac
@@ -914,7 +883,6 @@ case "${1:-}" in
             [ -n "$KEY" ] || continue
             act "$KEY"
             frame "$w" "$interval" "$sel" "$height" >/dev/null
-            clicked_done
         done
     fi
     if [ "$rowmap" -eq 1 ]; then
@@ -1018,5 +986,4 @@ while :; do
     act "$KEY"
     [ "$KEY" = refresh ] && last=$SECONDS
     draw
-    clicked_done
 done
