@@ -15,6 +15,7 @@ if [ -n "${NO_COLOR:-}" ]; then
     S_BOLD="" S_UNBOLD="" S_FG="" S_RESET="" S_EOL=""
     S_GREY="" S_RED="" S_YELLOW="" S_GREEN="" S_BLUE="" S_PURPLE="" S_SELBG="" S_SELMARK=" ◂"
     S_H_NEEDS="" S_H_WORKING="" S_H_DONE="" S_H_CLOSED=""
+    S_H_OTHER="" S_SHEETBG=""
 else
     _e=$'\033'
     S_BOLD="${_e}[1m" S_UNBOLD="${_e}[22m" S_FG="${_e}[39m" S_RESET="${_e}[0m" S_EOL="${_e}[K"
@@ -22,6 +23,8 @@ else
     S_GREEN="${_e}[38;2;63;185;80m" S_BLUE="${_e}[38;2;88;166;255m" S_PURPLE="${_e}[38;2;163;113;247m"
     S_SELBG="${_e}[48;2;33;38;45m" S_SELMARK=""
     S_H_NEEDS="$S_BOLD$S_RED" S_H_WORKING="$S_BOLD$S_YELLOW" S_H_DONE="$S_BOLD$S_GREEN" S_H_CLOSED="$S_BOLD$S_GREY"
+    S_H_OTHER="$S_BOLD" # a section the panel does not know: bold, the normal text colour
+    S_SHEETBG="${_e}[48;2;28;33;40m" # the filter sheet
     unset _e
 fi
 
@@ -30,9 +33,11 @@ style_json() { # the styles as one JSON object, for jq --argjson c
         --arg eol "$S_EOL" --arg grey "$S_GREY" --arg red "$S_RED" \
         --arg yellow "$S_YELLOW" --arg green "$S_GREEN" --arg blue "$S_BLUE" --arg purple "$S_PURPLE" --arg selbg "$S_SELBG" --arg selmark "$S_SELMARK" \
         --arg needs "$S_H_NEEDS" --arg working "$S_H_WORKING" --arg hdone "$S_H_DONE" --arg hclosed "$S_H_CLOSED" \
+        --arg other "$S_H_OTHER" \
         '{bold: $bold, unbold: $unbold, fg: $fg, reset: $reset, eol: $eol, grey: $grey,
           red: $red, yellow: $yellow, green: $green, blue: $blue, purple: $purple, selbg: $selbg, selmark: $selmark,
-          head: {needs: $needs, planning: $working, working: $working, reviewing: $working, merging: $working, merge: $working, merged: $working, done: $hdone, closed: $hclosed}}'
+          head: {needs: $needs, planning: $working, working: $working, reviewing: $working, merging: $working, merge: $working, merged: $working,
+                 done: $hdone, closed: $hclosed, other: $other}}'
 }
 
 # A node's mark and its colour, the same in the panel and the detail popup (jq, needs $c).
