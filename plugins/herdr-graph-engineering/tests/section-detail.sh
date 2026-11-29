@@ -87,7 +87,7 @@ drow() { sed -n "$2p" <<<"$1"; } # frame, row
 out="$(dview 48 18 "$BIG")"
 check "the title: lane, type and section, [close] at the right end" "1" "$(drow "$out" 1 | grep -cE '^ big · custom · WORKING +\[close\]$')"
 check "[close] ends one column short of the edge" "47" "$(drow "$out" 1 | jq -Rr length)"
-check "the tabs, the graph active" " ‹graph› [report] [info]" "$(drow "$out" 2)"
+check "the tabs, the graph active" " ‹graph› [goals] [report] [info]" "$(drow "$out" 2)"
 check "a rule under the tabs" "───" "$(drow "$out" 3)"
 check "the view is exactly as high as the pane" "18" "$(wc -l <<<"$out" | tr -d ' ')"
 check "the footer keeps the interval and refresh buttons" "[◷ 5s] [↻]" "$(tail -1 <<<"$out")"
