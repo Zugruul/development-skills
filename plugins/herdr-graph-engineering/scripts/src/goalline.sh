@@ -38,6 +38,8 @@ GOAL_LINE_JQ='
               .at as $at | (($plain[$at:] | index($line)) // 0) as $skip | ($at + $skip) as $s | ($line | length) as $len
               | ([0, ([$len, $from - $s] | min)] | max) as $a | ([0, ([$len, $to - $s] | min)] | max) as $b
               | .out += [if $old then "\($c.grey)\($line)\($c.fg)"
-                         else "\($c.grey)\($line[:$a])\($c.fg)\($line[$a:$b])\($c.grey)\($line[$b:])\($c.fg)" end]
+                         # the mark that starts a current goal is yellow
+                         else (if $s == 0 and $a > 0 then "\($c.yellow)\($line[:1])\($c.fg)\($c.grey)\($line[1:$a])" else "\($c.grey)\($line[:$a])" end)
+                              + "\($c.fg)\($line[$a:$b])\($c.grey)\($line[$b:])\($c.fg)" end]
               | .at = $s + $len)
         | .out;'
