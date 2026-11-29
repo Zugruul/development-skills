@@ -19,7 +19,7 @@ mlane() { # lane pattern pr-number
     ms lane set --repo "$M_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$3" >/dev/null
     ms session automerge on --repo "$M_REPO" --lane "$1" --session graph >/dev/null
 }
-mnode() { local l="$1" st="$2" n; shift 2; for n in "$@"; do ms lane node --repo "$M_REPO" --lane "$l" --node "$n" --status "$st" --result pass >/dev/null; done; }
+mnode() { local l="$1" st="$2" n; shift 2; for n in "$@"; do ms lane node --repo "$M_REPO" --lane "$l" --node "$n" --status "$st" --result pass --ref "https://github.com/o/r/pull/node-$n" >/dev/null; done; }
 mpr() { # lane number state
     jq -cn --arg b "feat/$1" --arg u "https://github.com/o/r/pull/$2" --arg s "$3" --arg h "$(mg "$1" rev-parse HEAD)" --argjson n "$2" \
         '{($u): {number: $n, url: $u, state: $s, headRefName: $b, headRefOid: $h, isDraft: false, reviewDecision: "", mergeable: "MERGEABLE", createdAt: "2999-01-01T00:00:00Z", statusCheckRollup: []}}' >"$M_TMP/gh.json"
@@ -79,7 +79,57 @@ mnode cr "done" tests
 mpr cr 4 OPEN
 check "a code review still goes stale" "next: rerun review review on $(mg cr rev-parse --short=7 HEAD)" "$(mcheck cr)"
 
+echo "== merge state: a conflict in the version lines only needs no agent =="
+vman() { # checkout, version: the manifests of plugin demo
+    local d
+    for d in .claude-plugin .codex-plugin; do
+        mkdir -p "$1/plugins/demo/$d" && printf '{\n  "name": "demo",\n  "version": "%s"\n}\n' "$2" >"$1/plugins/demo/$d/plugin.json"
+    done
+}
+# merge.sh and bump-at-merge.sh commit with the identity of whoever runs them
+vid() { GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t "$@"; }
+vgit() { git -C "$M_REPO" -c user.name=t -c user.email=t@t "$@"; }
+vver() { git -C "$M_REPO" show "$1:plugins/demo/.codex-plugin/plugin.json" | jq -r .version; }
+vremote() { git -C "$M_TMP/origin.git" rev-parse "refs/heads/$1"; }
+vconflict() { jq -c '.[].mergeable = "CONFLICTING"' "$M_TMP/gh.json" >"$M_TMP/gh.new" && mv "$M_TMP/gh.new" "$M_TMP/gh.json"; }
+vman "$M_REPO" 0.3.0; echo base >"$M_REPO/plugins/demo/code.sh"; vgit add plugins && vgit commit -q -m demo
+git init -q --bare "$M_TMP/origin.git"; vgit remote add origin "$M_TMP/origin.git"; vgit push -q origin main
+vlane() { # lane, pr number, file, bump level
+    mlane "$1" fast "$2"
+    echo "$1" >"$M_TMP/wt-$1/plugins/demo/$3"; mg "$1" add -A; mg "$1" commit -q -m "fix: $1"
+    mnode "$1" "done" impl tests pr
+    vid bash "$PLUGIN/scripts/bump-at-merge.sh" --repo "$M_TMP/wt-$1" --level "$4" >/dev/null 2>&1
+    mg "$1" push -q origin "feat/$1"
+}
+vlane va 10 a.sh minor
+vlane vc 11 code.sh minor
+vlane vb 12 code.sh patch
+mpr vb 12 OPEN
+check "lane B merges with its own bump" "MERGED vb" "$(vid ms merge run --repo "$M_REPO" --lane vb --session graph 2>&1)"
+vgit merge -q --squash feat/vb && vgit commit -q -m "fix: vb" && vgit push -q origin main
+check "A is above main, and still conflicts with it" "0.4.0 0.3.1" "$(vver feat/va) $(vver main)"
+mpr va 10 OPEN; vconflict
+before="$(mg va rev-parse HEAD)"
+check "check sends no agent" "next: merge.sh sweep" "$(mcheck va)"
+check "check changes nothing" "$before" "$(mg va rev-parse HEAD)"
+out="$(vid ms merge run --repo "$M_REPO" --lane va --session graph 2>&1)"; rc=$?
+check "run re-bumps and pushes by itself" "only the version lines conflicted: re-bumped and pushed $(mg va rev-parse --short=7 HEAD); next: sweep again once CI passes" "$out"
+check_rc "it does not merge a head CI has not seen" 6 "$rc"
+check_absent "nothing merged yet" "pr merge https://github.com/o/r/pull/10" "$(cat "$M_TMP/gh.log")"
+check "the pushed head is the checkout's" "$(mg va rev-parse HEAD)" "$(vremote feat/va)"
+check "with main merged in" "code.sh" "$(git -C "$M_REPO" diff --name-only "$before" feat/va)"
+check_rc "main is in the branch" 0 "$(vgit merge-base --is-ancestor main feat/va; echo $?)"
+check "at a higher version that keeps the minor step" "0.4.0" "$(vver feat/va)"
+mpr va 10 OPEN
+check "then A merges, with no new gate" "MERGED va" "$(vid ms merge run --repo "$M_REPO" --lane va --session graph 2>&1)"
+# a real conflict still needs a hand
+mpr vc 11 OPEN; vconflict
+before="$(mg vc rev-parse HEAD)"
+out="$(vid ms merge run --repo "$M_REPO" --lane vc --session graph 2>&1)"
+check "a code conflict is refused" "the pull request has a conflict; next: merge origin/main into the branch, resolve, push" "$out"
+check "the branch, the checkout and origin are as they were" "$before $before []" "$(mg vc rev-parse HEAD) $(vremote feat/vc) [$(mg vc status --porcelain)]"
+
 git -C "$M_REPO" worktree prune 2>/dev/null
 rm -rf "$M_TMP"
 if [ -n "$M_CONFIG_OLD" ]; then export XDG_CONFIG_HOME="$M_CONFIG_OLD"; else unset XDG_CONFIG_HOME; fi
-unset -f ms mg mlane mnode mpr mcheck mrow
+unset -f ms mg mlane mnode mpr mcheck mrow vman vid vgit vver vremote vconflict vlane

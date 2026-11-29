@@ -11,7 +11,8 @@
 #                                  each lane's section at the last look ({"lane":"working"});
 #                                  --feed first runs stdin (SGR mouse bytes, keys) through the
 #                                  same input loop as the live panel; --height draws a pane of
-#                                  H rows as the live panel does (scrolled, the footer last)
+#                                  H rows as the live panel does (scrolled, the footer last);
+#                                  --view opens that lane's detail view first (tests)
 #   panel.sh --next-interval S     the interval after S in the cycle (tests)
 #   panel.sh --buttons [--width N] [--interval S] [--rows R] [--active N]
 #                                  the bottom line's button columns and row, with N filter
@@ -19,8 +20,8 @@
 #   panel.sh --reset-view          what the live panel does once at start: clear a sidebar
 #                                  filter an older version of the panel may have left (tests)
 #
-# Click first: the panel acts on mouse clicks and the mouse wheel. Its keys are Shift+F (the
-# filter sheet, below) and the arrows, the arrows only once a click selected an element (a lane's first line, one of its lines,
+# Click first: the panel acts on mouse clicks and the mouse wheel. In the list its keys are
+# Shift+F (the filter sheet, below) and the arrows, the arrows only once a click selected an element (a lane's first line, one of its lines,
 # a pull request, a file reference, the CLOSED header, "… n more"): Up and Down move the
 # selection one element at a time, scrolling so it stays visible; Left folds the selected
 # element's lane (or shows the first closed lanes again), Right unfolds it (or shows them all).
@@ -37,6 +38,9 @@
 # not know, DONE, CLOSED (one list, src/filters.sh); a thin divider; the footer pinned to the
 # pane's bottom, its last line ending with the [filters], [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
+# [detail] opens the lane's detail view in this pane (src/detailview.sh): the graph, the
+# report's summary and the lane's facts, with [close]; there + = - 0, the arrows, Esc and a
+# drag act too.
 # A lane's first line ends with its buttons, right-aligned: [detail] (the selected lane only),
 # [go to] (the selected lane only, while it has a live agent: focuses it),
 # [answer] (a lane that asks something), [restore] (the selected closed lane only), [x] (a
@@ -85,6 +89,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
+# shellcheck source=src/detailview.sh
+. "$HERE/src/detailview.sh"
 # shellcheck source=src/filters.sh
 . "$HERE/src/filters.sh"
 
@@ -622,6 +628,11 @@ line_out() { # line index -> the line as drawn: the selected element's rows star
 frame() { # width, interval, selected, height (0: every line, unscrolled): one frame as text, the footer on its last lines
     local h="${4:-0}" r room
     PANE_H="$h"
+    if [ "$V_OPEN" -eq 1 ]; then
+        [ "$h" -gt 0 ] || h=24
+        view_frame "$1" "$h"
+        return 0
+    fi
     layout "$1" "$2" "$3"
     if [ "$h" -eq 0 ]; then
         SCROLL=0
@@ -943,41 +954,6 @@ wheel() { # rows: the sheet when the pointer is on it, else the list
     esac
 }
 
-# One input, for the live loop and --feed: a click or Shift+F records what the list showed
-# before it acts ("since last look"); a chord does not. An Esc that closed the sheet with a
-# byte already waiting drops a click right after it: it was aimed at the sheet, and the
-# list may have a [x] there.
-DROP_CLICK=0
-look_and_act() { # KEY
-    local was="$SHEET"
-    if [ "$DROP_CLICK" -eq 1 ]; then
-        DROP_CLICK=0
-        [ "$1" != click ] || return 0
-    fi
-    if [ "$1" = click ] || { [ "$1" = char ] && [ "$CHAR" = F ]; }; then mark_seen; fi
-    act "$1"
-    if [ "$1" = esc ] && [ "$ESC_KEPT" -eq 1 ] && [ "$was" -eq 1 ] && [ "$SHEET" -eq 0 ]; then DROP_CLICK=1; fi
-}
-
-# Does the loop act on this input? Clicks, the wheel, the arrows and the refresh sequence;
-# while the sheet is open also Esc and the other keys, and closed only Shift+F (a capital F).
-wanted() { # KEY
-    case "$1" in
-        click | refresh | wheelup | wheeldown | up | down | left | right) return 0 ;;
-        char) [ "$SHEET" -eq 1 ] || [ "$CHAR" = F ] || [ "$DROP_CLICK" -eq 1 ] ;;
-        esc) [ "$SHEET" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
-        *) return 1 ;;
-    esac
-}
-
-# The automatic refresh, checked after every input, so a stream of them cannot stop it.
-LAST_READ=0
-tick() { # -> true when it read the lanes again
-    [ $((SECONDS - LAST_READ)) -ge "$interval" ] || return 1
-    refresh_view
-    LAST_READ=$SECONDS
-}
-
 act() { # key: click, wheel, the arrows, Shift+F and the sheet's keys (and refresh, from panel-action.sh)
     local k
     case "$1" in
@@ -1042,7 +1018,7 @@ click_list() { # the row's entry
                     lane="$(lane_at "$idx")"
                     case "$hit" in
                         fold) toggle_fold "$(jq -r '.lane' <<<"$lane")" ;;
-                        detail) open_popup detail "$lane" ;;
+                        detail) view_open "$lane" ;;
                         goto) jump "$lane" ;;
                         answer) open_popup answer "$lane" ;;
                         x | restore) press "$hit|$(jq -r '"\(.root)|\(.lane)"' <<<"$lane")" "$lane" ;;
@@ -1053,12 +1029,12 @@ click_list() { # the row's entry
 }
 
 # Waits up to $1 seconds for input; sets KEY and returns nonzero only at the end of the
-# input (--feed) or on a timeout. KEY: click, wheelup, wheeldown (with CLICK_ROW and
-# CLICK_COL), up, down, left, right, refresh, esc, char (the byte in CHAR; empty: Enter), or
-# empty (a sequence the panel ignores, or one that stopped half way). A byte that follows
-# ESC and starts no sequence is not lost: KEY is esc (ESC_KEPT=1) and the byte is the next
-# call's first. Every other sequence is read to its final byte, so no part of it can act as
-# a key.
+# input (--feed) or on a timeout. KEY: click, drag, release, wheelup, wheeldown (with
+# CLICK_ROW/CLICK_COL), up, down, left, right, refresh, esc, char (the byte in CHAR; empty:
+# Enter), or empty (a sequence the panel ignores, or one that stopped half way). A byte that
+# follows ESC and starts no sequence is not lost: KEY is esc (ESC_KEPT=1) and the byte is
+# the next call's first. Every other sequence is read to its final byte, so no part of it
+# can act as a key.
 PENDING="" HAS_PENDING=0 ESC_KEPT=0 CHAR="" CLICK_ROW=0 CLICK_COL=0
 read_key() {
     local LC_ALL=C c rest="" rc end="" b xy
@@ -1086,7 +1062,7 @@ read_key() {
             return 0 ;;
     esac
     IFS= read -rsn1 -t 1 c || return 0
-    if [ "$c" = "<" ]; then # SGR mouse: button;col;row then M (press) or m (release); 64/65 the wheel
+    if [ "$c" = "<" ]; then # SGR mouse: button;col;row then M (press, drag) or m (release)
         while IFS= read -rsn1 -t 1 c; do
             case "$c" in M | m) end="$c"; break ;; *) rest="$rest$c" ;; esac
         done
@@ -1096,6 +1072,8 @@ read_key() {
         case "$CLICK_COL$CLICK_ROW" in "" | *[!0-9]*) CLICK_COL=0 CLICK_ROW=0; return 0 ;; esac
         case "$end$b" in
             M0) KEY=click ;;
+            M32) KEY=drag ;; # a move with the left button held (mode 1002)
+            m0) KEY=release ;;
             M64) KEY=wheelup ;;
             M65) KEY=wheeldown ;;
         esac
@@ -1114,6 +1092,54 @@ read_key() {
         D) KEY=left ;;
         "99~") KEY=refresh ;; # panel-action.sh refresh; no key sends it
     esac
+}
+
+# One input, for the live loop and --feed. In the list a click or Shift+F records what it
+# showed before it acts ("since last look"); a chord does not. While the view is open it
+# takes every input and nothing marks the list as seen, so "since last look" keeps what you
+# did not see. The filter sheet and the view are never open together: a click on the list
+# only closes the sheet, and Shift+F is no key of the view. An Esc that closed the sheet or
+# the view with a byte already waiting drops a click right after it: it was aimed at what
+# closed, and the list may have a [x] there.
+DROP_CLICK=0
+look_and_act() { # KEY
+    local was="$SHEET"
+    if [ "$DROP_CLICK" -eq 1 ]; then
+        DROP_CLICK=0
+        [ "$1" != click ] || return 0
+    fi
+    if [ "$V_OPEN" -eq 1 ]; then
+        view_key "$1"
+        if [ "$1" = esc ] && [ "$ESC_KEPT" -eq 1 ] && [ "$V_OPEN" -eq 0 ]; then DROP_CLICK=1; fi
+        return 0
+    fi
+    if [ "$1" = click ] || { [ "$1" = char ] && [ "$CHAR" = F ]; }; then mark_seen; fi
+    act "$1"
+    if [ "$1" = esc ] && [ "$ESC_KEPT" -eq 1 ] && [ "$was" -eq 1 ] && [ "$SHEET" -eq 0 ]; then DROP_CLICK=1; fi
+}
+
+# Does the loop act on this input? Clicks, the wheel, the arrows and the refresh sequence;
+# while the sheet is open also Esc and the other keys, and with it closed only Shift+F (a
+# capital F). The view also takes drags, Esc and characters.
+wanted() { # KEY
+    case "$1" in
+        click | refresh | wheelup | wheeldown | up | down | left | right) return 0 ;;
+        drag | release) [ "$V_OPEN" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
+        char) [ "$V_OPEN" -eq 1 ] || [ "$SHEET" -eq 1 ] || [ "$CHAR" = F ] || [ "$DROP_CLICK" -eq 1 ] ;;
+        esc) [ "$V_OPEN" -eq 1 ] || [ "$SHEET" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
+        *) return 1 ;;
+    esac
+}
+
+# The automatic refresh, checked after every input, so a stream of them cannot stop it. It
+# waits while a drag is held and moved within the last second: a read would block the drag.
+LAST_READ=0 EVENT_AT=0
+tick() { # -> true when it read the lanes again
+    [ $((SECONDS - LAST_READ)) -ge "$interval" ] || return 1
+    if [ "$V_DRAG" -eq 1 ] && [ $((SECONDS - EVENT_AT)) -le 1 ]; then return 1; fi
+    refresh_view
+    view_after_refresh
+    LAST_READ=$SECONDS
 }
 
 case "${1:-}" in
@@ -1136,7 +1162,7 @@ case "${1:-}" in
     exit 0 ;;
 --frame)
     shift
-    w=48 interval="$(configured_interval)" sel=0 feed=0 rowmap=0 height=0 MSG=""
+    w=48 interval="$(configured_interval)" sel=0 feed=0 rowmap=0 height=0 view="" MSG=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --width) w="$2"; shift 2 ;;
@@ -1144,16 +1170,23 @@ case "${1:-}" in
             --selected) sel="$2"; shift 2 ;;
             --seen) SEEN="$2"; shift 2 ;;
             --feed) feed=1; shift ;;
+            --view) view="$2"; shift 2 ;;
             --rowmap) rowmap=1; shift ;;
             --height) height="$2"; shift 2 ;;
-            *) usage "panel.sh --frame [--width N] [--interval S] [--selected I] [--seen JSON] [--feed] [--height H] [--rowmap]" ;;
+            *) usage "panel.sh --frame [--width N] [--interval S] [--selected I] [--seen JSON] [--feed] [--height H] [--rowmap] [--view LANE]" ;;
         esac
     done
+    trap gv_cleanup EXIT
     filters_load
     key_hint
     refresh_view
     LAST_READ=$SECONDS
     [ "$SEEN" != "{}" ] || mark_seen
+    if [ -n "$view" ]; then
+        l="$(jq -c --arg l "$view" 'first(.[] | select(.lane == $l)) // empty' <<<"$VIEW")"
+        [ -n "$l" ] || die "no lane $view"
+        view_open "$l"
+    fi
     if [ "$feed" -eq 1 ]; then
         frame "$w" "$interval" "$sel" "$height" >/dev/null
         while read_key 5; do
@@ -1165,6 +1198,12 @@ case "${1:-}" in
             fi
             frame "$w" "$interval" "$sel" "$height" >/dev/null
         done
+    fi
+    if [ "$rowmap" -eq 1 ] && [ "$V_OPEN" -eq 1 ]; then
+        [ "$height" -gt 0 ] || height=24
+        view_build "$w" "$height"
+        for r in "${!VMAPS[@]}"; do printf '%s V@%s\n' $((r + 1)) "${VMAPS[$r]}"; done
+        exit 0
     fi
     if [ "$rowmap" -eq 1 ]; then
         PANE_H="$height"
@@ -1193,7 +1232,8 @@ filters_load
 key_hint
 old_stty="$(stty -g 2>/dev/null)"
 restore() {
-    printf '\033[?1000l\033[?1006l\033[?25h\033[?1049l'
+    printf '\033[?1002l\033[?1000l\033[?1006l\033[?25h\033[?1049l'
+    gv_cleanup
     [ -n "$old_stty" ] && stty "$old_stty" 2>/dev/null
 }
 trap 'restore; exit 0' EXIT INT TERM HUP
@@ -1213,6 +1253,14 @@ draw() {
     local w h r
     term_size
     w="$TERM_COLS" h="$TERM_ROWS"
+    if [ "$V_OPEN" -eq 1 ]; then
+        view_build "$w" "$h"
+        MSG=""
+        printf '\033[H\033[2J'
+        printf '%s' "${VROWS[0]:-}"
+        for ((r = 1; r < ${#VROWS[@]}; r++)); do printf '\n%s' "${VROWS[$r]}"; done
+        return 0
+    fi
     PANE_H="$h"
     layout "$w" "$interval" "$sel"
     MSG=""
@@ -1243,11 +1291,19 @@ draw() {
 RESIZED=0
 trap 'RESIZED=1' WINCH
 
+LIVE=1
 refresh_view
 mark_seen
 LAST_READ=$SECONDS polled=$SECONDS
 draw
+DIRTY=0
 while :; do
+    # a burst of drag reports is drawn once, when no more input waits (bash 4 can ask;
+    # bash 3.2 draws each one)
+    if [ "$DIRTY" -eq 1 ] && ! { [ "$KEY" = drag ] && [ "${BASH_VERSINFO[0]}" -ge 4 ] && { [ "$HAS_PENDING" -eq 1 ] || read -t 0; }; }; then
+        draw
+        DIRTY=0
+    fi
     wait_s=$((interval - (SECONDS - LAST_READ)))
     [ "$wait_s" -ge 1 ] || wait_s=1
     if [ "$wait_s" -gt "$PROMPT_POLL" ] && prompt_waits; then wait_s="$PROMPT_POLL"; fi
@@ -1257,19 +1313,15 @@ while :; do
         draw
     fi
     if wanted "$KEY"; then
+        EVENT_AT=$SECONDS
         look_and_act "$KEY"
         [ "$KEY" != refresh ] || LAST_READ=$SECONDS
-        tick
-        draw
-    else
-        # a timeout or an ignored keystroke: only the timer and a waiting prompt. Never
+        DIRTY=1
+    elif [ $((SECONDS - polled)) -ge "$PROMPT_POLL" ]; then
+        # a timeout or an ignored keystroke: a waiting prompt is looked at only now. Never
         # before a click is acted on: a redraw would move the rows under it.
-        redraw=0
-        if [ $((SECONDS - polled)) -ge "$PROMPT_POLL" ]; then
-            polled=$SECONDS
-            ! prompt_retry || redraw=1
-        fi
-        ! tick || redraw=1
-        [ "$redraw" -eq 0 ] || draw
+        polled=$SECONDS
+        ! prompt_retry || DIRTY=1
     fi
+    ! tick || DIRTY=1
 done

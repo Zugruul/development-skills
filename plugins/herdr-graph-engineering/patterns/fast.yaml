@@ -5,6 +5,7 @@ nodes:
     agent: fast-implementer
     access: write
     brief: "{idea}"
+  # the implementer pushes and opens the draft pull request; the orchestrator only checks and records it
   pr:
     pr: draft
     needs: [impl]
