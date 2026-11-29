@@ -12,7 +12,8 @@
 #       what the pane runs (typed there by the first form); not for people
 # Why a script: `herdr pane run` only queues text and returns no exit code. The pane runs
 # `gate.sh --exec`, which runs the command with no pager and no terminal on stdin (PAGER and
-# GIT_PAGER are cat, stdin is /dev/null), copies its output to the run's own log
+# GIT_PAGER are cat, stdin is /dev/null; GRAPH_SCRIPTS, GRAPH_LANE, GRAPH_REPO and GRAPH_NODE
+# name this plugin's scripts folder, the lane, its --repo and the node), copies its output to the run's own log
 # (<node>.<run>.log; a start keeps the newest 20 of a node), keeps a heartbeat
 # (src/gatefile.sh: pid, start, counts, last line, exit, what it changed in the checkout) and
 # records the result with lane.sh itself, so a caller that is interrupted loses nothing. The
@@ -169,6 +170,7 @@ exec)
     interrupted=0
     trap 'interrupted=1' INT TERM
     env PAGER=cat GIT_PAGER=cat MANPAGER=cat GIT_TERMINAL_PROMPT=0 DEBIAN_FRONTEND=noninteractive \
+        GRAPH_SCRIPTS="$HERE" GRAPH_LANE="$lane" GRAPH_REPO="$repo" GRAPH_NODE="$node" \
         bash -c "$cmd" </dev/null 2>&1 | tee -a "$log"
     code="${PIPESTATUS[0]}"
     trap - INT TERM

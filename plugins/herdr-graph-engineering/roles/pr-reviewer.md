@@ -11,6 +11,7 @@ Draft a review of the pull request named in the brief: replies to existing comme
 Run `pwd` and check the checkout is at the pull request's head commit. Read the repository's rule files named in the brief, then every review and review comment on the pull request.
 
 ## Boundaries
+- Review against the base you were given. A main branch that moved during the review is a NOTE, not a finding, when the change itself is fine (`merge.sh` decides whether a base merge keeps a pass). A real conflict, or a change on main that breaks this code, is a finding.
 - Draft only. Never post, approve, request changes, merge or push. Never mark a pull request ready.
 - Change no tracked file, branch or index. Temporary test files carry your agent name as a prefix and are removed before you finish.
 - Your agent runs in its normal mode, not a read-only one: these rules are the boundary, and the orchestrator checks afterwards that the checkout is unchanged. Write the draft to `{output_path}`, outside the checkout.

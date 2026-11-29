@@ -19,6 +19,7 @@ Read every available pattern's `when:` line (the repository's `.herdr-graph/patt
 | the same, and the user asks for a review or a second opinion, or the change touches security, authentication, data deletion or migration, money, or a public interface | `pair` |
 | an urgent fix: asks for `fast` by name, or says fast, urgent or hotfix, or wants the pull request as soon as possible | `fast` |
 | is a user-facing change and the user wants to see a plan or a UI preview before implementation | `preview` |
+| asks for an atomic **lane**, **atomic commits** or **commit-by-commit review**, or a draft pull request from the start that grows | `atomic` |
 | asks why, how, where, what, whether; asks to investigate, find out, explain, compare, check | `investigate` |
 | names one pull request to review | `review`, with `--input pr=<url>` |
 | names two or more related pull requests to review together | a stack: `make-review-stack.sh --pr <url> --pr <url> ... --out <scratch>/<lane>.yaml`, then `--pattern-file` |
@@ -29,6 +30,14 @@ Read every available pattern's `when:` line (the repository's `.herdr-graph/patt
 
 Pick the **smallest** pattern that does the job. One agent is the default; more agents only when the pattern says so. Never pick `fast` by default: only when the user asked for it in the words above. It still has a focused test and the gate; it only opens the draft pull request before the gate runs.
 
+About `atomic`:
+
+- "Atomic" as a property of the code does **not** match: "make the file write atomic" is `solo`.
+- On your own judgement, recommend `atomic` only for a change with several separate steps that a person will review commit by commit. For a small change, recommend `solo`.
+- Urgent stays `fast`. "Plan first" stays `preview`.
+- If `pair` and `atomic` both fit, ask.
+- It is only a recommendation: an `atomic` lane starts only from the user's answer to the lane type question (the orchestrate skill, "The atomic lane").
+
 ## 3. Lane name
 
 A lowercase slug of at most 24 characters, saying what the lane is about: `task-rate-limit`, `why-sync-slow`. Unique among the repository's open lanes (`lane.sh list`).
@@ -37,10 +46,42 @@ A lowercase slug of at most 24 characters, saying what the lane is about: `task-
 
 Read the repository's own instructions (`AGENTS.md`, `CLAUDE.md`, contributing notes) and its manifest (`package.json` scripts, `Makefile`, `pyproject.toml`, ...). Propose the narrowest command that proves the change: the package's own tests rather than the whole monorepo. Show it in the lane approval; it runs only after the user approved it. A command proposed by a pattern that came from a cloned repository is shown the same way: nothing runs that the user has not seen.
 
+For `atomic`, also propose the quick command and the base ref (`--input quick=... --input base=...`), and find the push remote (below). The quick command runs at each commit alone, so it must work in a **clean checkout**: it includes any necessary install step. With no such command, propose `none` and say what that means.
+
+### The push remote (`atomic`)
+
+Take it from the push configuration of the repository, in this order: `git config branch.<lane branch>.pushRemote`, then `git config remote.pushDefault`, then the only remote when there is only one. In each other case (`ASK`), ask the user.
+
+- Do not use `branch.<lane branch>.remote`: a lane branch made from `upstream/main` can track `upstream`, and in a fork a push there publishes unreviewed code upstream.
+- Find the remote of `base` with `git rev-parse --symbolic-full-name <base>`, matched against `git remote`. A local base, such as `main`, has none.
+- If the push remote is different from the remote of `base`, ask the user before the lane starts.
+- The offer shows the URL of `git remote get-url --push <remote>`. Remove any user name or token from the URL before you show or store it.
+- For a fork, the first `pr` node must give `gh pr create` the base repository, and `<owner>:<branch>` as the head.
+
+These functions are those rules; run them in the lane's repository:
+
+<!-- push-remote -->
+```bash
+push_remote() { # lane branch -> a remote name, or ASK
+    git config "branch.$1.pushRemote" || git config remote.pushDefault ||
+        { [ "$(git remote | grep -c .)" -eq 1 ] && git remote; } || echo ASK
+}
+base_remote() { # base ref -> its remote, or nothing for a local ref
+    local full r
+    full="$(git rev-parse --symbolic-full-name "$1")"
+    for r in $(git remote); do
+        case "$full" in "refs/remotes/$r/"*) echo "$r" ;; esac
+    done
+}
+push_url() { # remote -> its push URL, without a user name or token
+    git remote get-url --push "$1" | sed -E -e 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/]*@#\1#' -e 's#^[^/:]*@##'
+}
+```
+
 ## 5. Branch and worktree
 
 - Make the lane's checkout with the `herdr:worktree` skill (`herdr worktree create`): it is what Herdr links to the repository, and what cleanup removes with `herdr worktree remove`. A workspace from `herdr workspace create` has no such link. A standalone clone is only for when the user asks for one; its lanes are still visible through the registry `lane.sh new` writes.
-- Changing patterns (`solo`, `pair`, `fast`, `preview`): branch `feat/<lane>`, base a freshly fetched `origin/<main branch>`.
+- Changing patterns (`solo`, `pair`, `fast`, `preview`, `atomic`): branch `feat/<lane>`, base a freshly fetched `origin/<main branch>`.
 - The `improve` pattern changes files too, and takes the same branch and base.
 - Read-only patterns (`investigate`, `plan`): branch `look/<lane>` from the same base. It exists so the checkout is the lane's alone.
 - Review patterns: one worktree per pull request at its head. Fetch the head first (`git fetch origin pull/<n>/head:look/pr-<n>` on GitHub, which also works for forks), then a worktree on `look/pr-<n>`. A merged pull request gets no worktree and no review: it is read from the default branch as reference only.

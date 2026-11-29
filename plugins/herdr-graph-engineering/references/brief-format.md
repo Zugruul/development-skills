@@ -47,7 +47,7 @@ Notes: use GIT_PAGER=cat. Do not bump versions: they are set at merge time.
 
 ## The pull request section
 
-The lane's implementer opens the lane's pull request, because it has the context for a proper title and body. The orchestrator never does; it checks and records. When the lane's pattern has a `pr` node or the `draft-pr` done check, paste the `## Pull request` section below into the brief of its `implementer` or `fast-implementer` node, with `<lane branch>` and `<base branch>` filled. This is the only place the rule is written. An improvement lane gets it later (the `orchestrate` skill, "Feedback loop").
+The lane's implementer opens the lane's pull request, because it has the context for a proper title and body. The orchestrator never does; it checks and records. An `atomic` lane is the exception: the orchestrator does its pr nodes (the `orchestrate` skill, section 3), and its briefs have no `## Pull request` section. When the lane's pattern has a `pr` node or the `draft-pr` done check, paste the `## Pull request` section below into the brief of its `implementer` or `fast-implementer` node, with `<lane branch>` and `<base branch>` filled. This is the only place the rule is written. An improvement lane gets it later (the `orchestrate` skill, "Feedback loop").
 
 ```markdown
 ## Pull request

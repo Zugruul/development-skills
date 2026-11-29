@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # single quotes: literal skill and role text
 # section-lint.sh -- sourced by run-tests.sh; do not run standalone.
 # Static contracts: frontmatter, no Python, every referenced script exists, every shipped
 # pattern and role is valid, the plugin stands on herdr alone, and the skills keep the rules.
@@ -175,7 +176,7 @@ check "preview: review changes go back to the plan, a failing gate to impl" "pla
 check "preview: the user approves before implementation" "pass pass" "$(jq -r '"\(.nodes.approve.when) \(.nodes.impl.when)"' <<<"$vjson")"
 check "preview: done is the gate and the draft pull request" '[{"gate":"tests"},"draft-pr"]' "$(jq -c '.done' <<<"$vjson")"
 check "router: routes see-it-first UI work to preview" "| \`preview\` |" "$router"
-check "router: preview has a feat branch" "Changing patterns (\`solo\`, \`pair\`, \`fast\`, \`preview\`)" "$router"
+check "router: preview and atomic have a feat branch" "Changing patterns (\`solo\`, \`pair\`, \`fast\`, \`preview\`, \`atomic\`)" "$router"
 check "README: lists preview" "| \`preview\` |" "$(cat "$PLUGIN/README.md")"
 check "orchestrate: always asks for the lane type" "always ask the user to choose the lane type" "$orch"
 check "orchestrate: each option previews its graph" "its graph as the option's \`preview\` (nodes, \`needs\`, retries)" "$orch"
@@ -183,3 +184,77 @@ check "orchestrate: the recommended one is first, with its reason" "the recommen
 check "orchestrate: a hand-written graph is the custom option" "one more option labelled \`custom\`" "$orch"
 check "orchestrate: no hand-written graph without the choice" "Never start a hand-written graph without that choice" "$orch"
 check "orchestrate: a standing approval does not skip the lane type" "A standing approval never skips the lane type question" "$orch"
+
+echo "== lint: the atomic lane type =="
+# has NAME TEXT WANTED...: each wanted string is in the text
+has() {
+    local name="$1" text="$2" want
+    shift 2
+    for want in "$@"; do check "$name: $want" "$want" "$text"; done
+}
+has "router: the atomic row and its limits" "$router" \
+    "| asks for an atomic **lane**, **atomic commits** or **commit-by-commit review**, or a draft pull request from the start that grows | \`atomic\` |" \
+    '"Atomic" as a property of the code does **not** match' "make the file write atomic" \
+    "recommend \`atomic\` only for a change with several separate steps that a person will review commit by commit" \
+    "Urgent stays \`fast\`" "\"Plan first\" stays \`preview\`" "If \`pair\` and \`atomic\` both fit, ask" \
+    "propose the quick command and the base ref" "clean checkout"
+has "router: the push remote" "$router" \
+    "Do not use \`branch.<lane branch>.remote\`" "git rev-parse --symbolic-full-name <base>" \
+    "If the push remote is different from the remote of \`base\`, ask the user" "Remove any user name or token from the URL" \
+    "\`<owner>:<branch>\` as the head"
+has "orchestrate: the order of the lane type options" "$orch" \
+    "When \`atomic\` fits and is not recommended, it is second. When it is recommended, it is only first." \
+    "\`atomic\` is **never** offered for \`improve\`, \`adopt\`, \`investigate\`, \`plan\`, \`review\` or a review stack." \
+    "When the question tool has an option limit (four in AskUserQuestion), keep the recommended one, \`atomic\`, and \`custom\` if there is one, and name the rest in the question." \
+    "Without such a limit, also without a question tool, show each fitting pattern, in this order." \
+    "\`custom\` takes a place only when you propose a hand-written graph, and it is last."
+has "orchestrate: the atomic offer" "$orch" \
+    "in the lane type question for **each** \`atomic\` lane" \
+    "> This lane makes an empty commit, pushes it and opens a draft pull request before any work. The body contains your idea words. Then the agent pushes after each commit, **before** the gate and the review. CI and all readers of the repository can see that code. Merge method: rebase." \
+    "Per-commit checks are only the agent's claim." \
+    "An \`atomic\` lane starts only from the user's answer to the lane type question." \
+    "A standing approval or AFK never selects it" "git remote get-url --push <remote>" \
+    "cannot confirm that the default branch is protected" "does not permit rebase" \
+    "--input quick=\"<approved command>\" --input base=<ref> --input remote=<push remote>"
+has "orchestrate: the pr node" "$orch" \
+    "Only for a \`pr\` node with **no agent node before it** in its \`needs\` chain" "git commit --allow-empty" "Never make a second one" \
+    "a branch with no commit beyond the base is a **failure**" "update its body" \
+    'git ls-remote "$(git remote get-url --push <remote>)" refs/heads/<lane branch>' \
+    "**A failure is a question.**" "lane.sh ask --lane L --node N --kind human" "Never use \`--no-verify\`" "Never open a pull request that is not a draft"
+has "orchestrate: a node with no retry edge" "$orch" \
+    "With \`RETRY LIMIT\`, the question is in the lane file. With \`NO RETRY\`, there is none: run \`lane.sh ask --lane L --node N" \
+    "Run the gate again" "The quick command is wrong" "Accept the broken commit" "Stop the lane" "never rewrites history"
+check_absent "orchestrate: no retry edge no longer claims a question" "or no retry edge: the lane needs the user; the question is already in the lane file" "$orch"
+has "orchestrate: the implementer's commands" "$orch" \
+    "bash <scripts>/commit-check.sh --lane <lane> --repo <repo> --commit HEAD" \
+    'bash <scripts>/findings-check.sh --commit HEAD --open "<open ids>"' \
+    'bash <scripts>/findings-check.sh --commit HEAD --open "<open ids>" --gate-fix' \
+    'lane.sh set --lane L --key quick --value "<command>"' \
+    'findings-check.sh" --lane L --repo R --require "<ids>"' "matched the commit to a failed gate log" \
+    "accept-broken <sha>: <the user's words>" "accept-trailer <sha>: <the user's words>"
+has "orchestrate: review rounds and finding classes" "$orch" \
+    "kind.sh --role reviewer --not <the implementer's kind>" "same-model" "round 1" "<lane>-review-r<n>.md" \
+    "the waived ids, the duplicate map, the accepted commits and the last reviewed head" \
+    "waive <id>: <the user's words>" "duplicate R1-F3=R1-F1" "History notes" "gets a **new** id" \
+    "the \"new commits\" check does not apply"
+has "orchestrate: the merge line" "$orch" \
+    '**Merge with "Rebase and merge". "Squash and merge" loses the atomic commits.**' \
+    "This branch has merge commits." "fails alone. 'Rebase and merge' and 'Create a merge commit' put it on main."
+has "orchestrate: main merged after the nodes passed, and a stopped lane" "$orch" \
+    "lane.sh set --lane L --key status --value open" "Record \`publish\`, \`commits\`, \`tests\` and \`review\` as \`waiting\`" \
+    "run \`merge.sh check\`" "Ask before you close its pull request. Never delete the branch."
+am="$(cat "$PLUGIN/skills/auto-merge/SKILL.md")"
+has "auto-merge: atomic lanes" "$am" "an \`atomic\` lane the default is \`rebase\`" "never changes the method by itself" \
+    "pass \`--method\` for an \`atomic\` lane only after the user's answer" "For every other lane, pick \`--method\` as the repository's history does"
+has "concurrency: the atomic exception" "$conc" "Exception: an \`atomic\` lane" "GitHub reports a conflict" \
+    "branch protection requires a current branch" "the change needs the new main" "the user asks"
+ar="$(cat "$PLUGIN/roles/atomic-implementer.md")"
+has "atomic role" "$ar" 'The only push command is `git push <remote> HEAD:refs/heads/<lane branch>`' \
+    "No push when the current branch is not the lane branch, or when the target is the default branch of the push remote." \
+    "Never: force, a \`+\` refspec, \`--delete\`, a tag push, \`--no-verify\`, rebase, or a change to a pushed commit." \
+    "a follow-up that tells you to merge \`<base>\`" "Never print a secret" "If a secret was pushed, stop" "With doubt, ask. Do not push." \
+    "This is permitted only while the commit is not pushed."
+rme="$(cat "$PLUGIN/README.md")"
+has "README: atomic" "$rme" "| \`atomic\` |" "commit-check.sh" "findings-check.sh" "the agent pushes" "Rebase and merge"
+has "README: atomic per client" "$(sed -n '/^## Clients/,/^## Requirements/p' <<<"$rme")" "\`atomic\`" "not run"
+unset -f has

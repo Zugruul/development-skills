@@ -21,7 +21,8 @@ Hard rules
 - No personal data (names, emails, phone numbers) in anything you write or post.
 - No AI signature or attribution lines anywhere.
 - Never read secrets or credential files (environment files, package-manager or cloud credentials, key files, anything the repository's own rules mark as secret).
-- Read these rule files of the repository first and follow them: <the repository's rule files, by path, or "none found">
+- Review against the base named above. If the main branch moves during your review and the change itself is fine, say so as a NOTE (under "Checked and found correct"): it is not a finding and does not fail the review; merge.sh decides whether a base merge keeps a pass. A real conflict, or a change on main that breaks this code, is a finding.
+Read these rule files of the repository first and follow them: <the repository's rule files, by path, or "none found">
 
 Facts already confirmed (context, do not re-prove): <the user's words, or leave out>
 Leads to verify (claims, not facts): <the user's words, or leave out>
