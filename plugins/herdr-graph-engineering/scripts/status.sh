@@ -8,7 +8,7 @@
 # of: recorded as disposed, or no agent of it is live), else merge (WAITING TO MERGE: not finished
 # and nothing is left but the merge, with merge.sh's reason), else its stage (src/stage.sh):
 # planning, working, reviewing or merging (working too while an unmet extra done criterion holds a
-# merged lane open). A lane whose own pull request merged (prs.sh's cache, or merge.sh's last
+# merged lane open; "held" then names the criteria, for notify.sh's event). A lane whose own pull request merged (prs.sh's cache, or merge.sh's last
 # verdict) is MERGED until it is DONE, whatever its node states. A gate merge.sh says to start is
 # shown as "next". Attention lines alone never move a lane to NEEDS YOU.
 # Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]...
@@ -31,7 +31,8 @@
 # A gate node recorded running carries its run's heartbeat (src/gatefile.sh) as "gate" and a
 # "progress" line (elapsed, ok/FAIL counts, last output line). It gets an attention line when the
 # run finished but was never recorded, its process is gone without an EXIT line, or its log has not
-# grown for HERDR_GRAPH_GATE_STALL minutes (default 10) while its process tree is idle (a quiet
+# grown for HERDR_GRAPH_GATE_STALL minutes (default 10), its last line is no lock wait
+# ("shared target: waiting for ..."), and its process tree is idle (a quiet
 # log makes this take one HERDR_GRAPH_CPU_SAMPLE, 1 s, per such gate).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -149,11 +150,13 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
           | (($l.claims[$n] // null) | if . != null and ($s.run // "") != "" and (.run // "") == $s.run then . else null end) as $cl
           # what drift.sh read, while the agent is still in the state it was read in
           | (if $c != null and $c.status == ($a.status // "") and $c.seq == ($a.seq // null) and ($c.run // "") == ($s.run // "") then $c else null end) as $read
+          # a gate whose log says it waits for a lock (rpg tools) is waiting, not stalled
+          | ($gt != null and (($gt.last // "") | test("shared target: waiting for "))) as $locked
           # a running node whose agent is out of step with the lane file
           | (if $gt != null then
                  (if $gt.finished then (if ($gt.recorded // false) then null else {kind: "gate-unrecorded", ref: "EXIT=\($gt.exit)"} end)
                   elif $gt.alive == false then {kind: "gate-lost", ref: "\($gt.pid)"}
-                  elif ($gt.quiet // 0) >= $stall and ($gt.busy != true) then {kind: "gate-stalled", ref: "\($gt.quiet | dur) (last: \($gt.last))"}
+                  elif ($gt.quiet // 0) >= $stall and ($gt.busy != true) and ($locked | not) then {kind: "gate-stalled", ref: "\($gt.quiet | dur) (last: \($gt.last))"}
                   else null end)
              elif $s.status != "running" or $ag == "" or $have != 1 then null
              elif $a == null then (if ($cl.kind // "") == "result" then ($cl | drift_of) else {kind: "gone"} end)
@@ -192,6 +195,7 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
              progress: (if $gt != null and ($gt.finished | not) then
                             "running \($gt.elapsed | dur) · \($gt.ok) ok · \($gt.fail) FAIL"
                             + (if ($gt.last // "") != "" then " · last: \($gt.last)" else "" end)
+                            + (if $locked then " · waiting for a lock" else "" end)
                             + (if $gt.busy == true then " · quiet \($gt.quiet | dur), using the CPU" else "" end)
                         elif $s.status == "running" and $step != null then
                             "step \($step.name) \($step.result)" + (if ($step.ref // "") != "" then " \($step.ref)" else "" end)
@@ -226,12 +230,17 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
       # merged with every node done, but an extra done criterion is unmet: not done yet
       | ($l.status == "open" and $merged != null and ($unfinished | length) == 0
           and any(($l.done_extra // [])[]; .met != true)) as $held
+      # the same, as the event for its owner says it: the open criteria ("" when not held). Also
+      # after an answered early merge, which keeps $held false
+      | (if $l.status == "open" and $own != null and ($unfinished | length) == 0
+         then [($l.done_extra // [])[] | select(.met != true) | .text] | join("; ") else "" end) as $held_for
       | ($l.status == "done" or ($l.status == "open" and $merged != null and ($unfinished | length) == 0 and ($held | not))) as $finished
       # DONE only once the agent is disposed of: recorded (dispose.sh), or none of the lane is live
       | ([$l.nodes[]?.agent // empty | select(. != "")]) as $mine
       | (($l.disposed // null) != null or ($mine | length) == 0 or ($have == 1 and all($mine[]; $live[.] == null))) as $disposed
       | ((($l.cleanup // "") as $cu
-            | if $merged == null or $held then []
+            | if $held_for != "" then ["PR #\($own.number) merged, held: \($held_for)"]
+              elif $merged == null then []
               elif $cu == "confirmed" then ["PR #\($merged.number) merged, cleanup confirmed: cleanup.sh run"]
               elif $cu == "ready" then ["PR #\($merged.number) merged, waiting for cleanup confirmation"]
               elif ($cu | startswith("blocked: ")) then ["PR #\($merged.number) merged, cleanup \($cu)"]
@@ -274,6 +283,7 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
          open_criteria: [($l.done_extra // [])[] | select(.met != true) | .text | select($finished or $held or $l.status == "closed")],
          closed: ([($l.history // [])[] | select(endswith(" lane closed"))][-1] // "" | split(" ")[0]),
          nodes: $nodes, last: ($l.history[-1] // ""),
+         held: $held_for,
          finished: $finished, disposed: ($disposed and ($finished or $l.status == "closed")),
          section: (if $l.status == "closed" then "closed"
                    elif ($finished | not) and $waits != "" then "merge" else $sec end)})' <<<"$lanes")"
