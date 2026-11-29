@@ -41,7 +41,7 @@ out="$(ro lane restore --repo "$OR" --lane was-done)"
 check "restore moves a closed lane back to the open lanes" "RESTORED was-done done $OD/was-done.yaml" "$out"
 check "it is no longer in closed/" "0" "$(ohas "$OD/closed/was-done.yaml")"
 check "a done lane comes back done" "done" "$(yq -r .status "$OD/was-done.yaml")"
-check "the history records it" "lane restored (done)" "$(yq -r '.history[-1]' "$OD/was-done.yaml")"
+check "the history records it" "lane restored (done)" "$(yq -r '.history[]' "$OD/was-done.yaml")"
 ro lane new --repo "$OR" --lane was-open --pattern investigate --idea b >/dev/null
 ro lane close --repo "$OR" --lane was-open >/dev/null
 ro lane restore --repo "$OR" --lane was-open >/dev/null

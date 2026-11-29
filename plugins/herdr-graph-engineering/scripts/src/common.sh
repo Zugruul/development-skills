@@ -95,8 +95,11 @@ lock_in() { # folder: take the lock folder inside it
     done
     printf '%s\n' "$$" >"$LOCK_DIR/pid"
     lock_trace acquired
-    trap 'unlock' EXIT
+    trap 'unlock; exit_hook' EXIT
 }
+
+# What a script runs when it exits after it took a lock (lane.sh: a tick request). A no-op here.
+exit_hook() { :; }
 
 unlock() {
     local owner=""

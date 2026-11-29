@@ -74,6 +74,19 @@
 #   lane.sh clear --lane L                        a closed lane: move its file to closed/cleared/ (kept, off the panel)
 #   lane.sh restore --lane L                      a closed lane: move its file back to the open lanes with its last
 #                                                 status (open or done); the record only, never a worktree or branch
+#   lane.sh transition --lane L --to STATE --reason TEXT [--closed]
+#                                                 move the lane's state (src/state.sh table; only engine.sh calls it).
+#                                                 Refused (BAD MOVE, exit 6) when the table has no such move. Sets
+#                                                 state_since and appends "state A -> B: reason". --closed: a file in
+#                                                 closed/. Until readers read view.json, it also writes status
+#                                                 (done for done, open for an open state)
+#   lane.sh pause --lane L --value pause|resume [--text WHY]   the user's pause (engine.sh pause|resume):
+#                                                 a paused lane is shown, never advanced, never closed
+#   lane.sh migrate --lane L [--closed]           an old lane file without .state: map its fields once (status,
+#                                                 cleanup, node states) to state, paused and close permission. No gh,
+#                                                 no herdr. A second run changes nothing (MIGRATED NOTHING)
+# After every write, lane.sh runs `engine.sh tick --lane L --no-gh` (not while HERDR_GRAPH_IN_TICK=1:
+# the engine's own writes, which its running tick already reads).
 # Exit codes: 0 ok, 1 error, 2 usage, 6 invalid pattern or lane, 7 retry limit reached.
 # jq programs are single-quoted on purpose: $names in them are jq variables.
 # shellcheck disable=SC2016
@@ -87,14 +100,16 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/pattern.sh"
 # shellcheck source=src/goals.sh
 . "$HERE/src/goals.sh"
+# shellcheck source=src/state.sh
+. "$HERE/src/state.sh"
 
-USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore|pause|transition|migrate [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 repo="$(pwd)" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from=""
-result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null
+to="" closed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -136,6 +151,8 @@ while [ $# -gt 0 ]; do
         --undo) undo=1; shift ;;
         --adopted) adopted=true; shift ;;
         --baseline) need_value "$1" $#; baseline="$2"; shift 2 ;;
+        --to) need_value "$1" $#; to="$2"; shift 2 ;;
+        --closed) closed=1; shift ;;
         --json) as_json=1; shift ;;
         --all) all=1; shift ;;
         *) usage "$USAGE" ;;
@@ -148,8 +165,17 @@ dir="$(lane_dir "$repo")"
 need_lane() {
     [ -n "$lane" ] || usage "lane.sh $cmd --lane L ..."
     file="$dir/$lane.yaml"
+    [ "$closed" -eq 0 ] || file="$dir/closed/$lane.yaml"
     [ -f "$file" ] || die "NO LANE: $lane (no $file)" 6
 }
+
+# The engine reconciles the lane after a write (engine.sh tick), unless this write is its own.
+request_tick() {
+    [ -n "$lane" ] && [ -z "${HERDR_GRAPH_IN_TICK:-}" ] || return 0
+    bash "$HERE/engine.sh" tick --lane "$lane" --repo "$repo" --no-gh >/dev/null 2>&1 || true
+}
+# runs at the exit of a write command, whatever its exit code (src/common.sh calls it too)
+exit_hook() { request_tick; }
 
 # The open questions, kept in .questions; .question is their texts for every reader of one
 # line. A lane written before .questions keeps its one question as a legacy entry.
@@ -204,6 +230,11 @@ update() { # jq program, history text, extra jq args...
 }
 
 case "$cmd" in
+show | list | transition | migrate) exit_hook() { :; } ;;
+*) trap 'unlock; exit_hook' EXIT ;;
+esac
+
+case "$cmd" in
 new)
     if [ -z "$lane" ] || [ -z "$idea" ] || { [ -z "$pattern" ] && [ -z "$pattern_file" ]; }; then
         usage "lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT ..."
@@ -230,7 +261,7 @@ new)
     [ ! -e "$dir/$lane.yaml" ] || { unlock; die "LANE EXISTS: $lane ($dir/$lane.yaml); pick another name" 6; }
     jq -cn --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
-        --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --argjson adopted "$adopted" --argjson baseline "$baseline" '
+        --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --argjson adopted "$adopted" --argjson baseline "$baseline" "$STATE_JQ"'
         ($i + {idea: $idea, gate: $gate}) as $vals
         | def fill: if type == "string" then
               reduce ($vals | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value | gsub("\\\\"; "\\\\\\\\"))) else . end;
@@ -239,7 +270,10 @@ new)
          graph: ($p.nodes | map_values(walk(fill))), done: ($p.done // []),
          nodes: ($p.nodes | map_values({status: "waiting", retries: 0})),
          question: "", questions: [], history: ["\($now) lane created from pattern \($pattern) (\($from))"]}
-        + (if $adopted then {adopted: true} else {} end) + (if $baseline != null then {baseline: $baseline} else {} end)' | write_yaml "$dir/$lane.yaml"
+        + (if $adopted then {adopted: true} else {} end) + (if $baseline != null then {baseline: $baseline} else {} end)
+        # the first state: planning when the first node is a plan node, else working (src/state.sh)
+        | . + {state: (if (.graph | keys_unsorted[0]) as $f | $f != null and isplan($f) then "planning" else "working" end),
+               state_since: $now, state_reason: "lane created"}' | write_yaml "$dir/$lane.yaml"
     unlock
     register_repo "$repo"
     printf 'LANE %s %s\n' "$lane" "$dir/$lane.yaml" ;;
@@ -532,5 +566,39 @@ restore)
     unlock
     register_repo "$repo"
     printf 'RESTORED %s %s %s\n' "$lane" "$(jq -r .status <<<"$out")" "$file" ;;
+pause)
+    need_lane
+    case "$value" in
+    pause) update '.paused = {by: "user", text: (if $t == "" then "paused by the user" else $t end), at: $now}' "paused${text:+: $text}" --arg t "$text"; echo "PAUSED $lane" ;;
+    resume) update 'del(.paused)' "resumed" ; echo "RESUMED $lane" ;;
+    *) die "--value must be pause or resume" 2 ;;
+    esac ;;
+transition)
+    need_lane
+    [ -n "$to" ] && [ -n "$reason" ] || usage "lane.sh transition --lane L --to STATE --reason TEXT [--closed]"
+    case " $LANE_STATES " in *" $to "*) ;; *) die "--to must be one of: $LANE_STATES" 2 ;; esac
+    from="$(yq -r '.state // ""' "$file")"
+    [ -n "$from" ] || die "NOT MIGRATED: lane $lane has no state; engine.sh migrate first" 6
+    [ "$from" != "$to" ] || { printf 'SAME %s %s\n' "$lane" "$to"; exit 0; }
+    read_json "$file" | jq -e --arg a "$from" --arg b "$to" "$STATE_JQ"' allowed($a; $b)' >/dev/null ||
+        die "BAD MOVE: lane $lane cannot go from $from to $to" 6
+    update '.state = $to | .state_since = $now | .state_reason = $r
+        | if $to == "done" then .status = "done"
+          elif $to == "closed" then .status = "closed"
+          elif (.status // "open") != "closed" then .status = "open" else . end' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason"
+    printf 'STATE %s %s -> %s\n' "$lane" "$from" "$to" ;;
+migrate)
+    need_lane
+    if [ -n "$(yq -r '.state // ""' "$file")" ]; then printf 'MIGRATED NOTHING %s\n' "$lane"; exit 0; fi
+    # the old stage rule, copied once: status, cleanup and the node states only
+    update "$STATE_JQ"'
+        (if $closed == 1 or .status == "closed" then "closed" elif .status == "done" then "done"
+         else node_state | if . == "done" then "landable" else . end end) as $s
+        | .state = $s | .state_since = $now | .state_reason = "migrated"
+        | (if .cleanup == "confirmed" then .close_permission = {by: "migrated", text: "cleanup confirmed by the user", at: $now} else . end)
+        | (if .cleanup == "declined" then .paused = {by: "user", text: "kept by the user", at: $now} else . end)
+        | del(.merged_early)
+        | .history += ["\($now) state migrated: \(.status // "open") -> \($s)"]' "lane file migrated" --argjson closed "$closed"
+    printf 'MIGRATED %s %s\n' "$lane" "$(yq -r '.state' "$file")" ;;
 *) usage "$USAGE" ;;
 esac

@@ -56,6 +56,8 @@ check "it says the gate started, with its run id" "GATE STARTED tests RUN=" "$ou
 check "the node is running" "running" "$(tlf '.nodes.tests.status' alone)"
 until_lane alone '.nodes.tests.status == "done"'
 check "with nobody waiting the gate recorded its own pass" "done pass 0" "$(tlf '[.nodes.tests.status, .nodes.tests.result, .nodes.tests.exit] | join(" ")' alone)"
+# the gate marks its heartbeat recorded after lane.sh returns (lane.sh also runs the engine's tick)
+i=0; while [ "$i" -lt 50 ] && [ "$(hb '.recorded' alone)" != true ]; do sleep 0.2; i=$((i + 1)); done
 check "the heartbeat says it finished and was recorded" "true 0 true" "$(hb '[.finished, .exit, .recorded] | map(tostring) | join(" ")' alone)"
 check "with its counts" "2 0" "$(hb '"\(.ok) \(.fail)"' alone)"
 check "the record points to the run's log" "$(hb .log alone)" "$(tlf '.nodes.tests.ref' alone)"
@@ -92,7 +94,7 @@ out="$(gt gate --repo "$T_REPO" --lane mode --node tests --pane w1:p5 --timeout 
 check "the gate's result names the changed file" "GATE CHECKOUT CHANGED tests: M fixture.txt" "$out"
 check "with the command that restores it" "git -C $T_REPO checkout -- fixture.txt" "$out"
 check "the heartbeat keeps it" "M fixture.txt" "$(hb '.changed | join(" ")' mode)"
-check "and the lane's record says so" "checkout changed by the gate: M fixture.txt" "$(tlf '.history[-1]' mode)"
+check "and the lane's record says so" "checkout changed by the gate: M fixture.txt" "$(tlf '.history[]' mode)"
 git -C "$T_REPO" checkout -- fixture.txt
 
 echo "== gate: a running gate shows that it is alive =="
