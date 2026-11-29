@@ -29,7 +29,7 @@
 # (no key sends it).
 # Layout: no title (Herdr's pane border shows "Graph"), one column of padding each side; the
 # lanes from the first line, each starting with its chevron and its lines hanging under it,
-# NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, DONE, CLOSED; a thin divider; the footer pinned to the pane's bottom, its
+# NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, MERGED, DONE, CLOSED; a thin divider; the footer pinned to the pane's bottom, its
 # last line ending with the [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
 # A lane's first line ends with its buttons, right-aligned: [detail] (the selected lane only),
@@ -137,12 +137,12 @@ refresh_view() {
 SEEN="{}"
 mark_seen() { SEEN="$(jq -c 'map({(.lane): .section}) | add // {}' <<<"$VIEW")"; }
 
-# The display order: NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, DONE, then CLOSED newest first, the first five
+# The display order: NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, MERGED, DONE, then CLOSED newest first, the first five
 # unless ALLCLOSED (a click on "… n more"). body, lane_at and lane_count share it.
 ALLCLOSED=0
 # shellcheck disable=SC2016
 ORDER_JQ='
-    def ordered($all): [("needs", "planning", "working", "reviewing", "merging", "merge", "done") as $s | .[] | select(.section == $s)]
+    def ordered($all): [("needs", "planning", "working", "reviewing", "merging", "merge", "merged", "done") as $s | .[] | select(.section == $s)]
         + ([.[] | select(.section == "closed")] | sort_by([.closed, .lane]) | reverse
            | if $all == 1 then . else .[:5] end);'
 
@@ -205,7 +205,7 @@ body() { # selected index, width
                      + (if .max > 0 and .retries > 0 then " \(.retries)/\(.max)" else "" end) + $c.fg]
                    | join(" \($c.grey)→\($c.fg) ");
         def title: {"needs": "NEEDS YOU", "planning": "PLANNING", "working": "WORKING", "reviewing": "REVIEWING",
-                    "merging": "MERGING", "merge": "WAITING TO MERGE", "done": "DONE", "closed": "CLOSED"}[.];
+                    "merging": "MERGING", "merge": "WAITING TO MERGE", "merged": "MERGED", "done": "DONE", "closed": "CLOSED"}[.];
         def isfolded: .lane as $n | ($folded | contains("|\($n)|")) != (.section == "closed");
         # a button: {id, key (armed as [confirm]; "" never), label, green} -> + {t: styled, n: columns}
         def button: . + (if .key != "" and $armed == .key
@@ -255,6 +255,7 @@ body() { # selected index, width
               | (if isfolded then $open else
                  [ {k: "", l: [chain]},
                    (if (.waiting_merge // "") != "" then {k: "", l: ("waiting to merge: \(.waiting_merge)" | styled($c.grey; $n))} else empty end),
+                   (if (.next // "") != "" then {k: "", l: ("next: \(.next)" | styled($c.grey; $n))} else empty end),
                    (if .question != "" then {k: "", l: ("? \(.question)" | styled($c.red; $n))} else empty end),
                    (.attention // [] | .[] | {k: "", l: ("! \(.)" | styled($c.red; $n))}),
                    (.nodes[] | select((.progress // "") != "") | {k: "", l: ("\(.node): \(.progress)" | styled($c.grey; $n))}),

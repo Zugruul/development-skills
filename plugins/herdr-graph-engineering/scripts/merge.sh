@@ -16,11 +16,16 @@
 #   auto-merge is on for the lane (session.sh automerge; off by default); the pull request is
 #   recorded (lane.sh set --key pr, or a pr node); not a review lane; no open question; every
 #   node done with a pass, or skipped (a gate or a review is never skipped), with at least one
-#   gate; each gate and review passed on the pull request's head, or on an older commit since
-#   which the lane's own diff is the same (src/owndiff.sh); a {human:} done check is met
+#   gate; each gate, and each review of the code (one that needs the last implementer node,
+#   directly or not; with no implementer node, every review), passed on the pull request's head,
+#   or on an older commit since which the lane's own diff is the same (src/owndiff.sh);
+#   a {human:} done check is met
 #   (the lane is done); the pull request is open, from the lane's branch, at the checkout's head,
 #   the checkout clean; no changes requested or review required; no conflict; every CI check
 #   passed.
+# A merged pull request comes before every other condition: "the pull request is MERGED; next: run
+# cleanup.sh check", whatever the nodes say. A gate that is ready and was never recorded gets
+# "start gate <node> (gate.sh --detach)" as its next action.
 # A draft is marked ready first, since GitHub merges no draft. Never --admin, --auto or
 # --delete-branch; never approves; never pushes. The merge is recorded for the user like any AFK
 # decision (decide.sh), whether or not AFK is on.
@@ -91,13 +96,16 @@ file="$(lane_file "$repo" "$lane")"
 session="${session:-$(default_session)}"
 cache="$(lane_dir "$repo")/merge/$lane.json"
 branch=""
+# for status.sh: the lane's merged pull request, and the gates that are ready to start
+merged_url="" start="[]"
 
 verdict() { # ready true|false, reason, next action: kept for status.sh
     local h=""
     [ -z "$branch" ] || h="$(git -C "$repo" rev-parse --verify -q "refs/heads/$branch")"
     mkdir -p "${cache%/*}" 2>/dev/null &&
         jq -cn --argjson ok "$1" --arg r "$2" --arg n "$3" --arg h "$h" --arg at "$(now)" \
-            '{ready: $ok, reason: $r, next: $n, head: $h, at: $at}' >"$cache.$$" && mv "$cache.$$" "$cache"
+            --arg m "$merged_url" --argjson s "$start" \
+            '{ready: $ok, reason: $r, next: $n, head: $h, at: $at, merged: $m, start: $s}' >"$cache.$$" && mv "$cache.$$" "$cache"
 }
 no() { # reason, next action
     verdict false "$1" "$2"
@@ -107,10 +115,19 @@ no() { # reason, next action
 command -v "$GH" >/dev/null 2>&1 || no "gh is not installed" "tell the user"
 l="$(read_json "$file")" || die "could not read $file"
 branch="$(jq -r '.branch // ""' <<<"$l")"
+url="$(jq -r "$PR_JQ" <<<"$l")"
+pj=""
+if [ -n "$url" ] && [ "$(jq -r '.pattern' <<<"$l")" != review ] && [[ "$branch" != look/pr-* ]] && [ "$(jq -r '.status' <<<"$l")" != closed ]; then
+    pj="$(cd "$repo" && "$GH" pr view "$url" --json state,url,number,headRefOid,headRefName,baseRefName,isDraft,reviewDecision,mergeable,statusCheckRollup 2>/dev/null)" || pj=""
+    # merged is final: no node, setting or check changes what comes next
+    if jq -e --arg b "$branch" '.state == "MERGED" and ($b == "" or .headRefName == $b)' >/dev/null 2>&1 <<<"$pj"; then
+        merged_url="$url"
+        no "the pull request is MERGED" "run cleanup.sh check"
+    fi
+fi
 
 state="$(automerge_state "$session" "$repo" "$lane")"
 case "$state" in "on "*) ;; *) no "auto-merge is off for this lane ($state): the merge waits for the user" "the user merges, or turns auto-merge on" ;; esac
-url="$(jq -r "$PR_JQ" <<<"$l")"
 [ -n "$url" ] || no "no pull request is recorded" "record it: lane.sh set --key pr"
 [ -n "$branch" ] || no "no branch is recorded" "record it: lane.sh set --key branch"
 case "$branch" in look/pr-*) no "a review lane never merges" "nothing to merge" ;; esac
@@ -120,7 +137,12 @@ jq -e '(.question // "") == ""' >/dev/null <<<"$l" || no "the lane has an open q
 bad="$(jq -r '. as $l | [.nodes | to_entries[] | .key as $n | .value as $s | $l.graph[$n] as $g
     | select((($s.status == "done" and (($s.result // "pass") == "pass"))
               or ($s.status == "skipped" and ($g.gate // "") == "" and (($g.agent // "") | test("review") | not))) | not) | $n] | join(", ")' <<<"$l")"
-[ -z "$bad" ] || no "nodes not passed: $bad" "finish or retry them"
+if [ -n "$bad" ]; then
+    # a ready gate waits for nobody but the orchestrator (ready.sh says which are ready)
+    start="$(bash "$HERE/ready.sh" --repo "$repo" --lane "$lane" 2>/dev/null | awk '$1 == "READY" && $3 == "gate" {print $2}' | jq -Rcn '[inputs]')"
+    todo="$(jq -r 'map("start gate \(.) (gate.sh --detach)") | join(", ")' <<<"$start")"
+    no "nodes not passed: $bad" "${todo:-finish or retry them}"
+fi
 jq -e 'any(.graph[]; .gate)' >/dev/null <<<"$l" || no "the lane's graph has no gate: nothing was verified" "the user merges"
 if jq -e '.status != "done" and any((.done // [])[]; type == "object" and .human)' >/dev/null <<<"$l"; then
     no "a done check that asks the user is not met" "ask the user"
@@ -129,8 +151,7 @@ fi
 wt="$(git -C "$repo" worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
 head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$branch")" || no "branch $branch is not in $repo" "tell the user"
 [ -z "$wt" ] || [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || no "the checkout has uncommitted changes ($wt)" "commit them or restore them, then push"
-pj="$(cd "$repo" && "$GH" pr view "$url" --json state,url,number,headRefOid,headRefName,baseRefName,isDraft,reviewDecision,mergeable,statusCheckRollup 2>/dev/null)" ||
-    no "gh could not read $url" "sweep again later"
+[ -n "$pj" ] || no "gh could not read $url" "sweep again later"
 [ "$(jq -r .state <<<"$pj")" = OPEN ] || case "$(jq -r .state <<<"$pj")" in
     MERGED) no "the pull request is MERGED" "run cleanup.sh check" ;;
     *) no "the pull request is $(jq -r .state <<<"$pj")" "tell the user" ;;
@@ -146,8 +167,16 @@ while IFS=$'\t' read -r n kind passed; do
     ! pass_holds "$repo" "${passed#-}" "$head" "$base" || continue
     stale="${stale:+$stale, }$n"
     todo="${todo:+$todo, }rerun $kind $n on ${head:0:7}"
-done <<<"$(jq -r '. as $l | .nodes | to_entries[] | .key as $n | .value as $s | $l.graph[$n] as $g
-    | select($s.status == "done" and (($g.gate // "") != "" or (($g.agent // "") | test("review"))))
+# A review that does not need the last implementer node reviewed something else (a plan): its pass
+# does not hang on the head. A skipped implementer node changed nothing.
+done <<<"$(jq -r '. as $l
+    | def before($n): ($l.graph[$n].needs // [])[] | ., before(.);
+      [$l.graph | to_entries[] | select((.value.access == "write" or ((.value.agent // "") | test("implementer")))
+          and $l.nodes[.key].status != "skipped") | .key] as $impls
+    | ($impls - [$impls[] | before(.)]) as $last
+    | .nodes | to_entries[] | .key as $n | .value as $s | $l.graph[$n] as $g
+    | select($s.status == "done" and (($g.gate // "") != "" or (($g.agent // "") | test("review"))
+          and (($last | length) == 0 or any(before($n); IN($last[])))))
     | [$n, (if ($g.gate // "") != "" then "gate" else "review" end), ($s.head // "-")] | @tsv' <<<"$l")"
 [ -z "$stale" ] || no "$stale passed on an older commit than the branch head ${head:0:7} and the lane's own diff against $base changed" "$todo"
 case "$(jq -r '.reviewDecision // ""' <<<"$pj")" in CHANGES_REQUESTED | REVIEW_REQUIRED) no "the pull request's review is $(jq -r .reviewDecision <<<"$pj")" "get the review the pull request asks for" ;; esac
@@ -168,7 +197,8 @@ fi
 out="$(cd "$repo" && "$GH" pr merge "$url" "--$method" --match-head-commit "$head" 2>&1)" ||
     { verdict false "gh pr merge failed" "tell the user"; die "MERGE FAILED $lane: gh pr merge $url failed: $out
 Nothing else was tried; tell the user."; }
-rm -f "$cache"
+merged_url="$url"
+verdict false "the pull request is MERGED" "run cleanup.sh check"
 bash "$HERE/decide.sh" add --by merge --session "$session" --class merge --lane "$lane" --repo "$repo" \
     --what "merged $url ($method) at ${head:0:7}" --why "its gate and reviews hold for that commit, and every CI check passed" \
     --source "auto-merge $state" --reversible partly --undo "revert the merge with a new pull request" >/dev/null ||
