@@ -158,7 +158,7 @@ make-review-stack.sh --pr URL --pr URL ... --out FILE    the graph for reviewing
 review-owner.sh --pr URL                                the open lane (any repository) and live agent that own a reviewed pull request
 check.sh                                                inside Herdr?
 panel.sh / panel-action.sh / popup.sh                   the Herdr panel, its actions and popups
-install-keys.sh [--write]                               the Herdr shortcut for the panel: PREFIX then Alt+G
+install-keys.sh [--check | --write]                     the Herdr shortcut for the panel: PREFIX then Alt+G
 measure.sh [--json]                                     how the lanes went: outcome, minutes, retries, questions
 ```
 
@@ -310,11 +310,12 @@ Shortcut: PREFIX then Alt+G opens or closes the panel. Herdr plugins cannot decl
 
 ```bash
 bash scripts/install-keys.sh           # prints the binding and where it goes; changes nothing
-bash scripts/install-keys.sh --write   # appends it (backup first), checks it with herdr config check, rolls back if the check fails
+bash scripts/install-keys.sh --check   # changes nothing; exit 1 on KEYS MISSING or KEYS UNLABELED
+bash scripts/install-keys.sh --write   # appends it, or adds the missing description (backup first), checks it with herdr config check, rolls back if the check fails
 herdr server reload-config             # load it without restarting
 ```
 
-It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.toggle`. Running it again changes nothing when the toggle is already bound (to any key); it refuses when `prefix+alt+g` is taken by something else. Alt chords depend on your terminal (it must send Alt as Meta). The panel is driven by clicks. In the list its only keys are the arrows, which move a selection a click made, and `Shift+F`, which opens the [filters](#filters) (while they are open, they also take two-key chords). The [detail view](#the-detail-view) takes a few keys of its own.
+It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.toggle`, with the `description` `Graph: toggle panel`. Herdr's key help (PREFIX then `?`) lists the shortcut under that text only once the binding is in your config: installing the plugin does not add it. A binding with no `description` shows as `custom command`. While a key is bound, the panel footer names it (`PREFIX Alt+G: toggle panel`; read when the panel starts). The orchestrate skill runs `--check` at its start and offers `--write`, in Claude Code, Codex and OpenCode alike. Running `--write` again changes nothing when the toggle is already bound (to any key) with a description; it refuses when `prefix+alt+g` is taken by something else. Alt chords depend on your terminal (it must send Alt as Meta). The panel is driven by clicks. In the list its only keys are the arrows, which move a selection a click made, and `Shift+F`, which opens the [filters](#filters) (while they are open, they also take two-key chords). The [detail view](#the-detail-view) takes a few keys of its own.
 
 ```text
  NEEDS YOU (1)

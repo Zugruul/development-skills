@@ -22,6 +22,8 @@ export GRAPH_MERMAID_BIN=/nonexistent
 export PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
 mkdir -p "$HERDR_STUB_DIR"
 unset HERDR_SOCKET_PATH
+# nor the Herdr config of the user (the panel footer names the shortcut it binds)
+export HERDR_CONFIG_PATH="$TEST_STATE/herdr-config.toml"
 # nor the lanes of the checkout it is started in: status.sh and others also read the current
 # folder's repository
 cd "$TEST_STATE" || exit 1
