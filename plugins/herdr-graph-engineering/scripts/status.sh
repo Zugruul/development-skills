@@ -31,6 +31,13 @@
 # true, or a blocked agent moves it to NEEDS YOU), and a line there too for a lane whose own pull request merged (prs.sh's cache) until its cleanup is confirmed
 # or declined. A cached read counts only while the agent is still in the state it was read
 # in (same status and state_change_seq). status.sh never reads a screen; drift.sh does.
+# An agent that is idle or done with work of its own in the background is working, never
+# stopped or finished: its node has background true and the progress "working: background shell",
+# and no drift. This is the one source for --text, the panel, drift.sh and the events. A
+# "stopped" shows only after drift.sh judged it (<lane folder>/busy.json).
+# An open lane that went back to its implementer HERDR_GRAPH_STUCK_ROUNDS times (3), or is
+# HERDR_GRAPH_STUCK_AGE seconds old (7200) without landing, has "stuck": "stuck: N rounds;
+# last cause: ...", from its history, and the same attention line.
 # A gate node recorded running carries its run's heartbeat (src/gatefile.sh) as "gate" and a
 # "progress" line (elapsed, ok/FAIL counts, last output line). It gets an attention line when the
 # run finished but was never recorded, its process is gone without an EXIT line, or its log has not
@@ -83,6 +90,9 @@ fi
 
 stall="${HERDR_GRAPH_GATE_STALL:-10}"
 case "$stall" in '' | *[!0-9]*) stall=10 ;; esac
+stuck_rounds="${HERDR_GRAPH_STUCK_ROUNDS:-3}" stuck_age="${HERDR_GRAPH_STUCK_AGE:-7200}"
+case "$stuck_rounds" in '' | *[!0-9]*) stuck_rounds=3 ;; esac
+case "$stuck_age" in '' | *[!0-9]*) stuck_age=7200 ;; esac
 
 # one JSON object per lane, open or closed, each repository's lane folder read once
 lanes="[]" seen=""
@@ -137,7 +147,7 @@ done <<EOF2
 $repos
 EOF2
 
-view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" "$MERGED_JQ$LANE_TYPE_JQ$STAGE_JQ$HUMAN_JQ"'
+view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" "$MERGED_JQ$LANE_TYPE_JQ$STAGE_JQ$HUMAN_JQ"'
     def pad2: tostring | if length < 2 then "0" + . else . end;
     def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
              else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -152,6 +162,29 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
                {kind: "step-\(.result)", ref: ([.name, .result, .ref] | map(select((. // "") != "")) | join(" ")), name: .name, result: .result, stepref: (.ref // "")}
            else {kind: "stopped"} end)
         | if . == null then null else . + {source: ($o.source // "screen"), at: ($o.seen_at // $o.at // "")} end;
+    # how often a lane went back to node $n (run again after it ended), and the last reason
+    # its history gives: a failure, a review asking for changes, or the note of the new run
+    def rounds($n):
+        reduce ((.history // [])[] | sub("^\\S+ "; "")) as $h ({back: 0, ended: false, cause: ""};
+            if ($h | test("^\($n) running( |$)")) then
+                if .ended then .back += 1 | .ended = false
+                    | ([$h | capture(" - (?<t>.+)$").t][0]) as $note
+                    | if $note != null then .cause = $note else . end
+                else . end
+            else
+                (if ($h | test("^\\S+ (failed|done changes)( |$)|^\\S+ claim rejected: ")) then .cause = $h else . end)
+                | if ($h | test("^\($n) (done|failed)( |$)| failed, retry \($n) ")) then .ended = true else . end
+            end);
+    def stuck($l):
+        [ $l.graph | to_entries[] | (select((.value.agent // "") | IN("implementer", "fast-implementer")) | .key), (.value.retry.to // empty) ] | unique
+        | [ .[] | . as $n | ($l | rounds($n)) as $r | {back: ([$r.back, ($l.nodes[$n].retries // 0)] | max), cause: $r.cause} ]
+        | (max_by(.back) // {back: 0, cause: ""}) as $worst
+        | (($l.created // "" | fromdateiso8601?) // null) as $made
+        | (if $made == null then 0 else $clock - $made end) as $age
+        | if $worst.back < $stuck_rounds and $age < $stuck_age then ""
+          else "stuck: \($worst.back) round\(if $worst.back == 1 then "" else "s" end)"
+               + (if $age >= $stuck_age then ", \($age | dur) in flight" else "" end)
+               + "; last cause: \(if $worst.cause == "" then "none recorded" else $worst.cause | .[0:160] end)" end;
     ($agents | map({(.name): .}) | add // {}) as $live
     | map(. as $l
       | ($l.graph | keys_unsorted) as $order
@@ -207,13 +240,20 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
              elif ($found.ref // "") != "" and ($rejected | index($found.ref)) != null then null
              else $found + {stamp: $stamp} + (if ($rejected | length) > 0 then {rejected: ($rejected | length)} else {} end) end) as $said
           # finished while work of its own runs in the background (drift.sh judge_busy): not yet
-          | (if ($said.kind // "" | IN("pass", "fail", "changes")) and (($a.status // "") | IN("idle", "done"))
-             then "\($ag)|\($a.seq)|\($s.run // "")|\($said.ref)" else "" end) as $bgkey
-          | (if $bgkey != "" and ($l.busycache[$bgkey].busy // false) then null else $said end) as $drift
+          | (($a.status // "") | IN("idle", "done")) as $settled
+          | (if ($said.kind // "" | IN("pass", "fail", "changes", "stopped")) and $settled
+             then "\($ag)|\($a.seq)|\($s.run // "")|\($said.ref // "")" else "" end) as $bgkey
+          | (if $bgkey == "" then null else $l.busycache[$bgkey] end) as $verdict
+          # a "stopped" nobody judged yet is not said: its screen may show a background shell
+          | (if $bgkey != "" and (($verdict.busy // false) or ($said.kind == "stopped" and $verdict == null))
+             then null else $said end) as $drift
+          # seen: a screen did show the work (a failed read alone holds, but claims nothing)
+          | ($s.status == "running" and $settled and (($cl.kind // "") == "busy"
+             or (($verdict.busy // false) and ($verdict.seen // false)))) as $background
           | (($s.steps // []) | last) as $step
           | {node: $n, status: $st, result: ($s.result // ""), retries: ($s.retries // 0),
              needs: ($g.needs // []), when: ($g.when // ""), retry: ($g.retry // null),
-             agent: $ag, live: ($a.status // ""), seq: ($a.seq // null), drift: $drift, bgkey: $bgkey,
+             agent: $ag, live: ($a.status // ""), seq: ($a.seq // null), drift: $drift, bgkey: $bgkey, background: $background,
              run: ($s.run // ""), rev: ($s.rev // 0), output: ($s.output // ""), claim: $cl,
              max: ([$l.graph[] | select(.retry.to == $n) | .retry.max] | max // 0),
              human: ($g.human // null), ref: ($s.ref // ""), gate: $gt,
@@ -222,6 +262,7 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
                             + (if ($gt.last // "") != "" then " · last: \($gt.last)" else "" end)
                             + (if $locked then " · waiting for a lock" else "" end)
                             + (if $gt.busy == true then " · quiet \($gt.quiet | dur), using the CPU" else "" end)
+                        elif $background then "working: background shell"
                         elif $s.status == "running" and $step != null then
                             "step \($step.name) \($step.result)" + (if ($step.ref // "") != "" then " \($step.ref)" else "" end)
                         else "" end)} ] as $nodes
@@ -273,7 +314,8 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
               elif ($cu | startswith("afk-approved")) then ["PR #\($merged.number) merged, removal approved under AFK"]
               elif $l.status == "done" or ($unfinished | length) == 0 then ["PR #\($merged.number) merged, checking cleanup"]
               else ["PR #\($merged.number) merged but the lane is unfinished (\($unfinished | join(", "))); next: cleanup.sh check"] end)) as $merge_att
-      | ($real + $merge_att
+      | (if $l.status == "open" and ($is_merged | not) and ($finished | not) then stuck($l) else "" end) as $stuck
+      | ($real + $merge_att + [$stuck | select(. != "")]
          + [$afk[] | "\(if (.node // "") != "" then .node else "done check" end): AFK decides this human node; nothing waits for you"]) as $att
       # an open question other than the cleanup one
       | (if ($l | has("questions")) then
@@ -300,7 +342,7 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
          else [($l.mergecheck.start // [])[] | select($l.nodes[.].status == "waiting") | "start gate \(.) (gate.sh --detach)"] | join(", ") end) as $next
       | {lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
          question: (if $q != "" then $q else ($asks | join("; ")) end),
-         question_live: ($q == "" and ($asks | length) > 0), attention: $att,
+         question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
          pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),
          workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""),
          branch: ($l.branch // ""), gate: ($l.gate // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
