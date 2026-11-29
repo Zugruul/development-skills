@@ -2,12 +2,11 @@
 # shellcheck source-path=SCRIPTDIR
 # popup.sh -- the graph plugin's popups. Herdr starts it with HERDR_PLUGIN_ENTRYPOINT_ID:
 #   answer  show the lane's question; send your answer to the orchestrator chat, which relays it
-#   detail  the lane's idea, branch, node chain, retries, references and recent history
 #   viewer  a clicked report file or pull request, in a pager
 # The lane comes from GRAPH_LANE and GRAPH_REPO, the clicked address from GRAPH_URL.
 # Styled like the panel (src/style.sh): bold lane names and headings, red questions, grey
 # secondary text; no colour when NO_COLOR is set.
-# Usage outside Herdr: popup.sh answer|detail|viewer
+# Usage outside Herdr: popup.sh answer|viewer
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
@@ -49,21 +48,6 @@ answer)
     else
         pause "Could not reach $owner; answer in its chat. Press any key."
     fi ;;
-detail)
-    require_tools jq yq git
-    # shellcheck disable=SC2016
-    lane_json | jq -r --argjson c "$(style_json)" "$STYLE_JQ_MARK$LANE_TYPE_JQ"'
-        def field($k): "\($c.grey)\($k)\($c.fg)";
-        "\($c.bold)\(.lane)\($c.unbold)\($c.grey) · \(lane_type) · \(.status)\($c.fg)",
-        "\(field("idea"))    \(.idea)",
-        (if (.branch // "") != "" then "\(field("branch"))  \(.branch)" else empty end),
-        (if (.gate // "") != "" then "\(field("gate"))    \(.gate)" else empty end),
-        "",
-        (.nodes | to_entries[] | .key as $n | .value
-         | "  \($n) \(markcolour)\(mark)\($c.fg)\($c.grey)  \(.status)\(if .result then " " + .result else "" end)\(if (.retries // 0) > 0 then "  retries \(.retries)" else "" end)\(if .ref then "  " + .ref else "" end)\($c.fg)"),
-        (if (.question // "") != "" then "", "\($c.red)? \(.question)\($c.fg)" else empty end),
-        "", "\($c.bold)history\($c.unbold)", (.history[-10:][] | "  \($c.grey)\(.)\($c.fg)")' | ${PAGER:-less} -R
-    ;;
 viewer)
     url="${GRAPH_URL:-}"
     case "$url" in
@@ -78,5 +62,5 @@ viewer)
     else
         pause "Nothing to show for $url. Press any key."
     fi ;;
-*) usage "popup.sh answer|detail|viewer" ;;
+*) usage "popup.sh answer|viewer" ;;
 esac

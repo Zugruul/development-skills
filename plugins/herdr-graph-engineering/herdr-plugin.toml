@@ -4,7 +4,7 @@
 # or, from a checkout: herdr plugin link plugins/herdr-graph-engineering
 id = "herdr-graph-engineering.graph"
 name = "Graph"
-version = "0.41.5"
+version = "0.42.0"
 min_herdr_version = "0.9.5"
 description = "The graph engineering panel: lanes that need you, are working or are done, with refresh, an interval toggle, jump, answer and detail."
 platforms = ["linux", "macos"]
@@ -22,14 +22,6 @@ placement = "popup"
 width = "70%"
 height = 14
 command = ["bash", "scripts/popup.sh", "answer"]
-
-[[panes]]
-id = "detail"
-title = "Lane detail"
-placement = "popup"
-width = "80%"
-height = "70%"
-command = ["bash", "scripts/popup.sh", "detail"]
 
 [[panes]]
 id = "viewer"

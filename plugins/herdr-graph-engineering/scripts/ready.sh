@@ -10,10 +10,14 @@
 # `changes` counts like a failed one until it is retried.
 # Prints one line per ready node: READY <node> <agent|gate|human|pr> <role, command, question or draft>
 # or NOTHING READY (<why>), or ALL NODES DONE.
+# While AFK and auto-merge are on (src/afk.sh human_tiers), each human node that is ready, or
+# whose question is open, also gets "AFK <node>: decide now, do not wait: <how>".
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/afk.sh
+. "$HERE/src/afk.sh"
 
 repo="$(pwd)" lane=""
 while [ $# -gt 0 ]; do
@@ -28,7 +32,10 @@ require_tools jq yq git
 file="$(lane_file "$repo" "$lane")"
 [ -f "$file" ] || die "NO LANE: $lane" 6
 
-read_json "$file" | jq -r '
+lj="$(read_json "$file")" || die "could not read $file"
+tiers="$(human_tiers "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$repo" "$lane")"
+
+jq -r --argjson tiers "$tiers" "$HUMAN_JQ"'
     . as $l
     | ($l.nodes | to_entries | map(select(.value.status == "failed" or (.value.status == "done" and .value.result == "changes"))) | map(.key)) as $failed
     | ($l.nodes | to_entries | map(select(.value.status == "running")) | map(.key)) as $running
@@ -49,4 +56,15 @@ read_json "$file" | jq -r '
         | if length > 0 then .[]
           elif ($running | length) > 0 then "NOTHING READY (running: \($running | join(", ")))"
           else "NOTHING READY (no waiting node has its needs met)" end
-      end'
+      end,
+    # the human nodes the orchestrator decides itself, ready or already asked
+    (select($l.status == "open")
+     | $l.graph | to_entries[] | select(.value.human) | .key as $n
+     | select((($l.nodes[$n].status == "waiting" and ($l.question // "") == "" and ($failed | length) == 0
+                  and all((.value.needs // [])[]; $l.nodes[.].status == "done")
+                  and ((.value.when // null) as $w | $w == null or all((.value.needs // [])[]; $l.nodes[.].result == $w)))
+               or any(($l.questions // [])[]; .answer == null and .node == $n))
+             and (afk_waits($l; $n) | not) and afk_decides($l.graph; $n; $tiers))
+     | "AFK \($n): decide now, do not wait: "
+       + (if posting($l.graph; $n) then "do not post (decide.sh add --tier 1 --class no-post), record it done with result fail, route each finding to a fix lane"
+          else "second opinion (decide.sh add --tier 2 --class human-node --second-opinion FILE); if it disagrees or the yes cannot be undone: lane.sh ask --kind human --source afk-waits" end))' <<<"$lj"
