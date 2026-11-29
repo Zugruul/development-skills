@@ -259,7 +259,7 @@ body() { # selected index, width
               ( ([(.open_criteria // [])[] | {k: "", l: ("open: \(.)" | styled($c.grey; $n))}]) as $open
               # a folded lane shows its goal only while it is the selected one
               | (if .goal == null or (isfolded and (($curid == "L\($name)" or ($curid | startswith("L\($name)/"))) | not)) then []
-                 else [{k: "", goal: true, l: goalline(if isfolded then 1 else 2 end; $n)}] end) as $goal
+                 else [{k: "g", goal: true, l: goalline(if isfolded then 1 else 2 end; $n)}] end) as $goal
               | $goal + (if isfolded then $open else
                  [ {k: "", l: [chain]},
                    (if .question != "" then {k: "", l: ("? \(.question)" | styled($c.red; $n))} else empty end),
@@ -763,13 +763,29 @@ arrow() { # up | down | left | right
     esac
 }
 
-act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
+# Shift+G: the goals tab of the selected lane, the one the selected element belongs to. The
+# lane drawn as selected before any click does not count.
+selected_goals() {
+    local idx=""
+    case "$CURID" in
+        L*) [ "$CUR" -lt 0 ] || idx="${TOPKIND[$CUR]%%[!0-9-]*}" ;;
+    esac
+    if [ -z "$idx" ] || [ "$idx" -lt 0 ]; then
+        MSG="click a lane first"
+        return 0
+    fi
+    sel="$idx" DC_LANE=""
+    view_open "$(lane_at "$idx")" goals
+}
+
+act() { # key: click, wheel, the arrows, Shift+G (and refresh, from panel-action.sh)
     local lane k idx rest map hit line
     case "$1" in
         refresh) refresh_view; return 0 ;;
         wheelup) SCROLL=$((SCROLL - 3)); [ "$SCROLL" -ge 0 ] || SCROLL=0; return 0 ;;
         wheeldown) SCROLL=$((SCROLL + 3)); return 0 ;; # the next view keeps it in range
         up | down | left | right) arrow "$1"; return 0 ;;
+        char) [ "$CHAR" != G ] || selected_goals; return 0 ;;
         click) ;;
         *) return 0 ;;
     esac
@@ -797,6 +813,7 @@ act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
                 [ "$hit" != "done" ] || press "done|${rest%:*}|${rest##*:}" "" ;;
             p*) DC_LANE=""
                 type_orch_prompt "${rest#p}" ;;
+            g) sel="$idx" DC_LANE=""; view_open "$(lane_at "$idx")" goals ;;
             u*) sel="$idx" DC_LANE=""; browse "${rest#u}" ;;
             f*) sel="$idx" DC_LANE=""; open_ref "${rest#f}" "$(lane_at "$idx")" ;;
             c) DC_LANE=""
@@ -905,13 +922,14 @@ look_and_act() { # KEY
     fi
 }
 
-# Does the loop act on this input? The list takes clicks, the wheel, the arrows and the
-# refresh sequence; every other key is read and ignored. The view also takes drags, Esc
+# Does the loop act on this input? The list takes clicks, the wheel, the arrows, Shift+G and
+# the refresh sequence; every other key is read and ignored. The view also takes drags, Esc
 # and characters.
 wanted() { # KEY
     case "$1" in
         click | refresh | wheelup | wheeldown | up | down | left | right) return 0 ;;
-        drag | release | esc | char) [ "$V_OPEN" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
+        char) [ "$V_OPEN" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] || [ "$CHAR" = G ] ;;
+        drag | release | esc) [ "$V_OPEN" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
         *) return 1 ;;
     esac
 }

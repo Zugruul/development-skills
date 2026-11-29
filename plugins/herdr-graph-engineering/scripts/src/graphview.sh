@@ -94,7 +94,8 @@ GV_UNDER_JQ='
         if any(.[]; .[0] == $n.when) then map(if .[0] == $n.when then .[1] += [$n.node] else . end)
         else . + [[$n.when, [$n.node]]] end)
      | .[] | "if \(.[0]): \(.[1] | join(", "))"),
-    (.nodes[] | select(.retry != null) | "↺ \(.node)→\(.retry.to) \(if .retry.on then "\(.retry.on), " else "" end)max \(.retry.max)")
+    (.nodes[] | select(.retry != null) | "↺ \(.node)→\(.retry.to) \(if .retry.on then "\(.retry.on), " else "" end)max \(.retry.max)"),
+    (.goal | select(. != null) | if .state == "last" then "last goal: \(.text) · \(.result)" else "goal: \(.text)" end)
     | gsub("[\u0000-\u001f\u007f-\u009f]"; "")'
 
 gv_list() { jq -c "$GV_STATE_JQ$GV_LIST_JQ"; }                    # lane JSON -> a JSON row a line: [[text, style]]

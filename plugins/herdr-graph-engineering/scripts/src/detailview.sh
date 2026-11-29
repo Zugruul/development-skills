@@ -302,9 +302,9 @@ view_content() {
             fi
             local rows
             if [ "$V_STEP" -ge 2 ]; then rows="$GV_ROWS"; else rows="$(gv_list <<<"$V_JSON" | jq -cs .)"; fi
-            V_CONTENT="$(jq -cn --argjson g "$rows" --arg u "$(gv_under <<<"$V_JSON")" --argjson w $((V_W - 2)) "$DOC_WRAP_JQ"'
+            V_CONTENT="$(jq -cn --argjson g "$rows" --arg u "$(gv_under <<<"$V_JSON")" --argjson w $((V_W - 2)) "$DOC_CLEAN_JQ$DOC_WRAP_JQ"'
                 {g: ($g | map(map([.[0], .[1], ""]))),
-                 u: [$u | split("\n")[] | select(. != "") | words("grey"; "") | wrap($w)[]]}
+                 u: [$u | split("\n")[] | select(. != "") | oneline | words("grey"; "") | wrap($w)[]]}
                 | if (.u | length) > 0 then .u |= [[]] + . else . end')" ;;
         report)
             if [ "${#F_PATH[@]}" -eq 0 ]; then
