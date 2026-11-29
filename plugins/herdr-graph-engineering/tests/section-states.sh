@@ -43,12 +43,31 @@ urow() { grep -n -- "$1" <<<"$(u panel --frame --width 90)" | head -1 | cut -d: 
 uclick() { printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2"; }
 ust '{}'; ugh '{}'
 
-echo "== DONE: a merged, finished lane stays =="
+echo "== DONE: an unmet extra criterion or an open user question holds the lane =="
 ulane a 1
 umerged a 1
 u lane done-extra --repo "$U_REPO" --lane a --text "live check after a restart" >/dev/null
 ust "$(uag claude-a w-a claude idle sess-a | uagents)"
 jq -cn --argjson p "$(upr 1 feat/a MERGED)" '{fetched: 1, lanes: {a: [$p]}}' >"$U_DIR/prs.json"
+check "an unmet criterion keeps it out of DONE" "working" "$(usec a)"
+out="$(u lane set --repo "$U_REPO" --lane a --key status --value "done" 2>&1)"; rc=$?
+check_rc "status done is refused" 6 "$rc"
+check "naming the criterion" "unmet extra done: live check after a restart" "$out"
+out="$(u cleanup check --repo "$U_REPO" --lane a 2>&1)"
+check "the check holds it" "HELD a" "$out"
+check_absent "with no merged-early question" "MERGED-EARLY" "$out"
+check "its status stays open" "open" "$(ul a .status)"
+check "the text status lists the criterion" "open: live check after a restart" "$(u status --text --repo "$U_REPO")"
+u lane done-extra --repo "$U_REPO" --lane a --met 1 >/dev/null
+u lane ask --repo "$U_REPO" --lane a --kind human --text "ship it?" >/dev/null
+check "an open user question refuses done too" "NOT DONE" "$(u lane set --repo "$U_REPO" --lane a --key status --value "done" 2>&1)"
+u lane answer --repo "$U_REPO" --lane a --text yes >/dev/null
+u lane set --repo "$U_REPO" --lane a --key status --value "done" >/dev/null
+u lane done-extra --repo "$U_REPO" --lane a --text "second check" >/dev/null
+check "a new criterion reopens a done lane" "open" "$(ul a .status)"
+u lane done-extra --repo "$U_REPO" --lane a --met 2 >/dev/null
+
+echo "== DONE: a merged, finished lane stays =="
 check "before any check, its agent live, it is MERGING, not DONE" "merging" "$(usec a)"
 out="$(u cleanup check --repo "$U_REPO" --lane a 2>&1)"
 check "the check asks the cleanup question" "CLEANUP a" "$out"
@@ -62,7 +81,6 @@ check_absent "no worktree is removed" "worktree remove" "$(ucalls)"
 check "its agent is not hidden" "claude-a" "$(PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$U_TMP" herdr agent list)"
 frame="$(u panel --frame --width 90)"
 check "the panel shows MERGING" "MERGING" "$frame"
-check "with the open criterion" "open: live check after a restart" "$frame"
 check_absent "nothing is under NEEDS YOU" "NEEDS YOU" "$frame"
 u session set --key orchestrator --value graph >/dev/null
 u notify reconcile --session graph >/dev/null 2>&1

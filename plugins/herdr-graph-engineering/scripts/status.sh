@@ -7,7 +7,8 @@
 # block on a node), else closed (its worktree was removed), done (finished and its agent disposed
 # of: recorded as disposed, or no agent of it is live), else merge (WAITING TO MERGE: not finished
 # and nothing is left but the merge, with merge.sh's reason), else its stage (src/stage.sh):
-# planning, working, reviewing or merging. Attention lines alone never move a lane to NEEDS YOU.
+# planning, working, reviewing or merging (working too while an unmet extra done criterion holds a
+# merged lane open). Attention lines alone never move a lane to NEEDS YOU.
 # Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]...
 # Without --repo: every repository that may hold lanes (lane_repos in src/common.sh: Herdr's
 # workspaces and panes, lane.sh's registry and the current one). --repo: those, plus the current one.
@@ -215,12 +216,15 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
            elif .kind == "gate-stalled" then "\($n): no gate output for \(.ref)"
            else "\($n): \($ag) stopped without a RESULT line" end]
          ) as $real
-      | ($l.status == "done" or ($l.status == "open" and $merged != null and ($unfinished | length) == 0)) as $finished
+      # merged with every node done, but an extra done criterion is unmet: not done yet
+      | ($l.status == "open" and $merged != null and ($unfinished | length) == 0
+          and any(($l.done_extra // [])[]; .met != true)) as $held
+      | ($l.status == "done" or ($l.status == "open" and $merged != null and ($unfinished | length) == 0 and ($held | not))) as $finished
       # DONE only once the agent is disposed of: recorded (dispose.sh), or none of the lane is live
       | ([$l.nodes[]?.agent // empty | select(. != "")]) as $mine
       | (($l.disposed // null) != null or ($mine | length) == 0 or ($have == 1 and all($mine[]; $live[.] == null))) as $disposed
       | ((($l.cleanup // "") as $cu
-            | if $merged == null then []
+            | if $merged == null or $held then []
               elif $cu == "confirmed" then ["PR #\($merged.number) merged, cleanup confirmed: cleanup.sh run"]
               elif $cu == "ready" then ["PR #\($merged.number) merged, waiting for cleanup confirmation"]
               elif ($cu | startswith("blocked: ")) then ["PR #\($merged.number) merged, cleanup \($cu)"]
@@ -235,6 +239,7 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
       | (([$l.pr // empty | select(. != "")] + [$l.nodes[]?.ref // empty | select(test("^https?://[^ ]+/pull/[0-9]+$"))])[0] // "") as $pr
       | (if $asked or ($asks | length) > 0 or any($nodes[]; .status == "blocked") then "needs"
          elif $finished and $disposed then "done"
+         elif $held then "working"
          else ($l | (if $finished then .status = "done" else . end) | stage($nodes)) end) as $sec
       # nothing is left but the merge: the reason is merge.sh'"'"'s own (its last check)
       | (if $l.status != "closed" and $sec != "needs" and $merged == null and $pr != "" and ($nodes | length) > 0
@@ -255,7 +260,7 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
          root: $l.root, status: ($l.status // ""), history: ($l.history // [] | length),
          recorded_pr: $pr, waiting_merge: $waits,
          questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null)}],
-         open_criteria: [($l.done_extra // [])[] | select(.met != true) | .text | select($finished or $l.status == "closed")],
+         open_criteria: [($l.done_extra // [])[] | select(.met != true) | .text | select($finished or $held or $l.status == "closed")],
          closed: ([($l.history // [])[] | select(endswith(" lane closed"))][-1] // "" | split(" ")[0]),
          nodes: $nodes, last: ($l.history[-1] // ""),
          finished: $finished, disposed: ($disposed and ($finished or $l.status == "closed")),

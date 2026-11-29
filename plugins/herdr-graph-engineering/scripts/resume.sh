@@ -148,6 +148,8 @@ def next:
           elif .live == "working" then "wait: the watcher wakes you when \(.agent) changes"
           else "\(.agent) has settled (\(.live)): read its screen for NODE \(.node) RESULT, check it, record it" end ] | join("; ")
       elif ($failed | length) > 0 then [ $failed[] | "lane.sh retry --lane \($l.lane) --node \(.node)" ] | join("; ")
+      elif (.finished | not) and ($unmet | length) > 0 and all(.nodes[]; .status == "done" or .status == "skipped") then
+        "finish extra done: \($unmet | join("; ")), then lane.sh done-extra --lane \(.lane) --met N"
       elif .finished then
         if (openprs | length) > 0 then "ask the user to merge #\(openprs[0].number)" + (if openprs[0].isDraft then " (it is a draft: ask before marking it ready)" else "" end)
         elif ($unmet | length) > 0 then "finish extra done: \($unmet | join("; "))"

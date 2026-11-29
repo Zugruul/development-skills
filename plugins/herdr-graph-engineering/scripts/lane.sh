@@ -43,12 +43,14 @@
 #                                                 a node, scope the user added, the brief or a file path
 #   lane.sh done-extra --lane L (--text T | --met N)   a done criterion the user added beyond the pattern's
 #                                                 (for example "merged and the new plugin version runs");
-#                                                 --met N marks the Nth one met
+#                                                 --met N marks the Nth one met; a new one reopens a done lane
 #   lane.sh set --lane L --key owner|workspace|branch|gate|status|pr|cleanup|forwarded --value V
 #                                                 pr: the lane's pull request; cleanup: ready or blocked: REASON
 #                                                 (written by cleanup.sh), confirmed or declined (the user's
 #                                                 answer; confirmed only after ready); forwarded (a review
 #                                                 lane): OWNER-LANE/AGENT its findings were sent to, or declined
+#                                                 status done is refused (NOT DONE, exit 6) while an extra done
+#                                                 criterion is unmet or a question of the user's is open
 #   lane.sh agents --lane L                       record each live agent of the lane: its kind and session id
 #                                                 (also done whenever a node with an agent is recorded)
 #   lane.sh disposed --lane L --value user|auto    record the agents as disposed of (by dispose.sh; a node
@@ -396,7 +398,9 @@ done-extra)
     else
         [ -n "$text" ] || usage "lane.sh done-extra --lane L (--text T | --met N)"
         ! looks_secret "$text" || die "SECRET: that looks like a token, key or password; it is never stored" 2
-        update '.done_extra = ((.done_extra // []) + [{text: $t, met: false, at: $now}])' "extra done: $text" --arg t "$text"
+        # a lane recorded done is not done any more: it goes back to open
+        update '.done_extra = ((.done_extra // []) + [{text: $t, met: false, at: $now}])
+            | if .status == "done" then .status = "open" | .history += ["\($now) status = open"] else . end' "extra done: $text" --arg t "$text"
     fi ;;
 set)
     need_lane
@@ -409,6 +413,10 @@ set)
         [ "$was" = ready ] || [ "$was" = confirmed ] || die "NOT ASKED: lane $lane has no cleanup question to confirm (cleanup is '$was')" 6
     fi
     [ "$key" != status ] || case "$value" in open | done) ;; *) die "status must be open or done (use close to close)" 2 ;; esac
+    if [ "$key" = status ] && [ "$value" = "done" ]; then
+        held="$(read_json "$file" | jq -r "$HELD_JQ"' open_conditions | join("; ")')" || die "could not read $file"
+        [ -z "$held" ] || die "NOT DONE: lane $lane stays open: $held" 6
+    fi
     update '.[$k] = $v | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
 agents)
     need_lane
@@ -448,8 +456,9 @@ restore)
     [ -f "$src" ] || die "NOT CLOSED: $lane (no $src); only a closed lane is restored" 6
     lock "$repo"
     [ ! -e "$file" ] || { unlock; die "LANE EXISTS: $lane ($file) is open; close or rename it first" 6; }
-    out="$(read_json "$src" | jq -c --arg now "$(now)" '
-        ([(.history // [])[] | capture(" status = (?<s>open|done)$") | .s][-1] // "open") as $s
+    out="$(read_json "$src" | jq -c --arg now "$(now)" "$HELD_JQ"'
+        ([(.history // [])[] | capture(" status = (?<s>open|done)$") | .s][-1] // "open") as $last
+        | (if (unmet_extra | length) > 0 then "open" else $last end) as $s
         | .status = $s | .history += ["\($now) lane restored (\($s))"]')" || { unlock; die "could not read $src"; }
     printf '%s' "$out" | write_yaml "$file"
     rm -f "$src"
