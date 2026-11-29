@@ -3,6 +3,7 @@
 # $GH_STUB_DIR/gh-fail makes every call fail.
 #   pr list --head B   answers from $GH_STUB_DIR/head-<B, / as _>.json (else [])
 #   pr ready|merge REF change that entry of gh.json
+#   api .../check-runs/ID/annotations  answers from $GH_STUB_DIR/annotations-ID.json (else [])
 #   pr view REF        answers from $GH_STUB_DIR/gh.json {"<number, url or branch>": {...}} when it
 #                      has REF, else from $GH_STUB_DIR/pr-<number>.json (else it fails)
 set -u
@@ -31,5 +32,9 @@ case "${1:-} ${2:-}" in
     change='.isDraft = false'
     [ "$2" = ready ] || change='.state = "MERGED"'
     jq -c --arg r "$3" "if has(\$r) then .[\$r] |= ($change) else . end" "$d/gh.json" >"$d/gh.json.tmp" && mv "$d/gh.json.tmp" "$d/gh.json" ;;
+"api "*/annotations)
+    # $GH_STUB_DIR/annotations-<check run id>.json, else none
+    id="${2%/annotations}"; f="$d/annotations-${id##*/}.json"
+    if [ -f "$f" ]; then cat "$f"; else echo '[]'; fi ;;
 *) exit 1 ;;
 esac
