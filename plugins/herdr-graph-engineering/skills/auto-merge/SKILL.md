@@ -41,4 +41,6 @@ A CI job that GitHub never started over billing is reported in GitHub's words, w
 
 It applies whether the user is present or AFK. Every merge is recorded for the user like any AFK decision (`decide.sh digest`): show it in your next report. `NOT MERGEABLE` names what is missing: wait or fix it; never work around it. `MERGE FAILED`: tell the user, and try nothing else.
 
+With AFK also on, no human node makes a lane wait: decide each at once, as the `herdr-graph-engineering:afk` skill's "Human nodes while AFK and auto-merge are on" says.
+
 With auto-merge off, a merge always waits for the user, and the orchestrator does not merge even on their yes: they merge, or they turn auto-merge on.

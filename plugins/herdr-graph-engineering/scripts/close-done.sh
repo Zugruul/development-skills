@@ -13,7 +13,9 @@
 #   gate: closes once its result is recorded as passed; a failed gate stays until the retry runs.
 #   agent: closes once it is done with a passing result, unless a retry edge whose source has not
 #     passed can still reset it (the target or anything downstream of it), or a human node that
-#     follows it is not decided yet (the orchestrator may still ask it about its output).
+#     follows it is not decided yet (the orchestrator may still ask it about its output). While
+#     AFK and auto-merge are on (src/afk.sh human_tiers) that human node holds no tab whose
+#     output is recorded as a file (--ref /path): the file answers.
 # Prints one line per agent or gate node: CLOSE <node> <tab> (<why>), KEEP <node> (<why>),
 # GONE <node> <tab> (<why>) or CLOSED <node> <tab> (closed earlier). Closes with `herdr tab close`
 # and records each close with lane.sh tab-closed, unless --dry-run.
@@ -22,6 +24,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/afk.sh
+. "$HERE/src/afk.sh"
 
 USAGE="close-done.sh --lane L [--repo DIR] [--dry-run]"
 repo="$(pwd)" lane="" dry=0
@@ -51,7 +55,9 @@ for t in $(printf '%s' "$lj" | jq -r '[.nodes[] | select((.tab // "") != "" and 
     tabs="$(jq -cn --argjson m "$tabs" --arg t "$t" --argjson i "$info" '$m + {($t): $i}')"
 done
 
-decisions="$(printf '%s' "$lj" | jq -r --argjson tabs "$tabs" --argjson closed "$closed" '
+tiers="$(human_tiers "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$repo" "$lane")"
+
+decisions="$(printf '%s' "$lj" | jq -r --argjson tabs "$tabs" --argjson closed "$closed" --argjson tiers "$tiers" '
     . as $l | $l.graph as $g
     | def down($s): [$s] + ([$g | to_entries[] | select((.value.needs // []) | index($s)) | .key] | map(down(.)) | add // []);
       def up($n): [($g[$n].needs // [])[] as $m | $m, up($m)[]];
@@ -80,7 +86,8 @@ decisions="$(printf '%s' "$lj" | jq -r --argjson tabs "$tabs" --argjson closed "
           ([$g | to_entries[] | select(.value.retry) | select(passed(.key) | not)
             | select(.value.retry.to as $to | down($to) | index($n)) | "\(.key) can still retry \(.value.retry.to)"]) as $retry
           | ([$g | to_entries[] | select(.value.human) | select(decided(.key) | not)
-            | select(up(.key) | index($n)) | "\(.key) is not decided"]) as $human
+            | select(up(.key) | index($n)) | "\(.key) is not decided"]) as $held
+          | (if ($tiers | length) > 0 and (($s.ref // "") | startswith("/")) then [] else $held end) as $human
           | if ($retry | length) > 0 then "KEEP\t\($n)\t-\t(\($retry | join(", ")))"
             elif ($human | length) > 0 then "KEEP\t\($n)\t-\t(\($human | join(", ")): it may be asked about its output)"
             else "CLOSE\t\($n)\t\($t)\t(done, nothing can send work back)" end

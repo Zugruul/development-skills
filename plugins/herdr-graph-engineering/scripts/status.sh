@@ -21,6 +21,8 @@
 #            closed lanes too (section "closed", with when they closed and the repository read)
 #   --tokens write each live node agent's step into Herdr's sidebar (pane tokens $lane, $node,
 #            $step), so a sidebar row layout can show it; display only, lost on a Herdr restart
+# A human question that AFK decides (src/afk.sh human_tiers) does not move its lane to NEEDS YOU:
+# its node shows as running and the lane keeps its stage, with an attention line.
 # Live facts, not only the lane file: a node recorded running whose agent is blocked, gone
 # (not in `herdr agent list`), or finished (idle or done, with the RESULT line drift.sh read
 # from its screen and cached in <lane folder>/live.json) puts its lane under NEEDS YOU with a
@@ -38,6 +40,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/afk.sh
+. "$HERE/src/afk.sh"
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
 # shellcheck source=src/merged.sh
@@ -120,13 +124,17 @@ while IFS= read -r r; do
             b="$(jq -r '.branch // ""' <<<"$lj")"
             [ -z "$b" ] || bh="$(git -C "$r" rev-parse --verify -q "refs/heads/$b")"
         else mc=null; fi
-        lanes="$(jq -c --argjson mc "$mc" --arg bh "$bh" --argjson l "$lj" --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '. + [$l + {prs: ($p[$l.lane] // []), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, root: $r}]' <<<"$lanes")"
+        # the AFK tiers that decide this lane's human nodes, [] when none do
+        ht="[]"
+        [ "${f%/*}" != "$d" ] || ! jq -e 'any(.questions[]?; .answer == null and .kind == "human")' >/dev/null <<<"$lj" ||
+            ht="$(human_tiers "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")"
+        lanes="$(jq -c --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --argjson l "$lj" --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '. + [$l + {prs: ($p[$l.lane] // []), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r}]' <<<"$lanes")"
     done
 done <<EOF2
 $repos
 EOF2
 
-view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" "$MERGED_JQ$LANE_TYPE_JQ$STAGE_JQ"'
+view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" "$MERGED_JQ$LANE_TYPE_JQ$STAGE_JQ$HUMAN_JQ"'
     def pad2: tostring | if length < 2 then "0" + . else . end;
     def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
              else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -144,11 +152,17 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
     ($agents | map({(.name): .}) | add // {}) as $live
     | map(. as $l
       | ($l.graph | keys_unsorted) as $order
+      # open human questions the orchestrator is deciding itself: they wait for nobody
+      | [($l.questions // [])[] | select(.answer == null and .kind == "human") | (.node // "") as $n
+          | select((afk_waits($l; $n) | not) and afk_decides($l.graph; $n; $l.human_tiers))] as $afk
+      | [$afk[].id] as $afkids
+      | [$afk[].node // empty] as $afknodes
       | [ $order[] as $n | $l.nodes[$n] as $s | $l.graph[$n] as $g
           | ($s.agent // "") as $ag | $live[$ag] as $a | ($l.livecache[$ag] // null) as $c
           # a gate run started by gate.sh: its heartbeat, while the node is recorded running
           | (if ($g.gate // "") != "" and $s.status == "running" then ($l.gates[$n] // null) else null end) as $gt
-          | (if $s.agent and ($a.status // "") == "blocked" then "blocked" else $s.status end) as $st
+          | (if $s.agent and ($a.status // "") == "blocked" then "blocked"
+             elif IN($n; $afknodes[]) then "running" else $s.status end) as $st
           # a hook claim counts only for the run it was made in
           | (($l.claims[$n] // null) | if . != null and ($s.run // "") != "" and (.run // "") == $s.run then . else null end) as $cl
           # what drift.sh read, while the agent is still in the state it was read in
@@ -207,7 +221,8 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
                         elif $s.status == "running" and $step != null then
                             "step \($step.name) \($step.result)" + (if ($step.ref // "") != "" then " \($step.ref)" else "" end)
                         else "" end)} ] as $nodes
-      | ($l.question // "") as $q
+      | (if ($afk | length) == 0 then $l.question // ""
+         else [$l.questions[] | select(.answer == null and (IN(.id; $afkids[]) | not)) | .text] | join(" | ") end) as $q
       | [$nodes[] | select(.drift.kind == "question") | "\(.node) (\(.agent)) asks: \(.drift.ref)"] as $asks
       # the lane'"'"'s own merged pull request (src/merged.sh)
       | (if $l.status == "closed" or ($l.cleanup // "") == "declined" then null
@@ -254,10 +269,11 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
               elif ($cu | startswith("afk-approved")) then ["PR #\($merged.number) merged, removal approved under AFK"]
               elif $l.status == "done" or ($unfinished | length) == 0 then ["PR #\($merged.number) merged, checking cleanup"]
               else ["PR #\($merged.number) merged but the lane is unfinished (\($unfinished | join(", "))); next: cleanup.sh check"] end)) as $merge_att
-      | ($real + $merge_att) as $att
+      | ($real + $merge_att
+         + [$afk[] | "\(if (.node // "") != "" then .node else "done check" end): AFK decides this human node; nothing waits for you"]) as $att
       # an open question other than the cleanup one
       | (if ($l | has("questions")) then
-             any($l.questions[]; .answer == null and .kind != "cleanup" and (.kind != null or (.text | startswith("Cleanup ") | not)))
+             any($l.questions[]; .answer == null and (IN(.id; $afkids[]) | not) and .kind != "cleanup" and (.kind != null or (.text | startswith("Cleanup ") | not)))
          else $q != "" and ($q | startswith("Cleanup ") | not) end) as $asked
       | (([$l.pr // empty | select(. != "")] + [$l.nodes[]?.ref // empty | select(test("^https?://[^ ]+/pull/[0-9]+$"))])[0] // "") as $pr
       | (if $asked or ($asks | length) > 0 or any($nodes[]; .status == "blocked") then "needs"
