@@ -25,7 +25,7 @@ Spot it **before** starting a lane:
 
 ## Fold into a running lane, or start a new one
 
-- **Fold** when the ask changes the same behaviour the running lane is building, would touch the same lines, or would make the running lane's pull request wrong without it. Send it to the lane's implementer as a follow-up (with the `herdr:prompt` skill) and record it in the lane's report.
+- **Fold** when the ask changes the same behaviour the running lane is building, would touch the same lines, or would make the running lane's pull request wrong without it. Send it to the lane's implementer as a follow-up (its raw text, sent as the `orchestrate` skill sends a brief) and record it in the lane's report.
 - **New lane** when the ask is reviewable on its own, could ship without the running lane, or the running lane is already in its gate or review. A pull request should stay one idea.
 - Never fold into a lane whose pull request is already approved or under review; that invalidates the review.
 
