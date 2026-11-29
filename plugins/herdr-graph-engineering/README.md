@@ -284,6 +284,7 @@ The sweep runs `cleanup.sh check`, as does the orchestrator before every report.
 - **A yes covers what was shown.** If the pull request, head or checkout changed, `run` refuses and the question is asked again. A question that no longer holds is withdrawn.
 - **Merged early** (the pull request merged, the lane unfinished) is its own question: keep working, finish, or dismiss. Never "cleanup".
 - Nothing is removed until you say yes and it is recorded (`cleanup: confirmed`), except the AFK removal above. `cleanup.sh run` closes the tabs, removes the worktree with `herdr worktree remove` (never `--force`) and closes the lane. The branch is kept. A dirty or unpushed lane is never removed. A no is remembered (`cleanup.sh reopen` takes it back).
+- **A leftover record folder is not a failure.** Another tool (for example a Herdr plugin) may keep files in git's record folder, `<git common dir>/worktrees/<name>/`. Git then cannot delete that folder, and the removal reports an error. If the checkout is gone and git no longer lists the worktree, cleanup counts it as removed, in any repository and for any folder name. It closes the workspace and the lane, and prints one `LEFTOVER` line: the folder, what it holds and the `rm -r` command to tidy it. It never runs that command (`git worktree prune` is not run either). If the checkout still exists or git still lists it, the removal fails as before.
 
 ## What the orchestrator may do alone
 
