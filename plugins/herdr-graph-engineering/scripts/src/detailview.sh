@@ -53,7 +53,8 @@ view_open() { # lane JSON
 }
 
 # Back to the list, the lane selected again (the list may have moved while the view was
-# open); the cursor, the folds and the scroll are as they were.
+# open); the cursor, the folds and the scroll are as they were. A lane the list does not
+# show leaves nothing selected, and the filters get named when they are why.
 view_close() {
     local i
     V_OPEN=0 V_DRAG=0
@@ -62,6 +63,10 @@ view_close() {
     i="$(list_jq -r --arg r "$V_ROOT" --arg l "$V_LANE" \
         "$STYLE_JQ_PR$FILTER_JQ"' ordered($all; $f; $peek) | map(.root == $r and .lane == $l) | index(true) // -1')"
     sel="$i"
+    # shellcheck disable=SC2016  # $names are jq variables
+    if [ "$i" -lt 0 ] && view_lane | jq -e --argjson f "$FILTER" "$STYLE_JQ_PR$FILTER_JQ"' matches($f) | not' >/dev/null; then
+        MSG="lane $V_LANE is hidden by your filters"
+    fi
 }
 
 # After a new read of the lanes: the open lane again, or the view closes when it is gone.
