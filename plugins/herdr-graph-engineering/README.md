@@ -141,6 +141,7 @@ ready.sh --lane L                                       which nodes can start no
 kind.sh --role R [--not K] [--without K] --list|--kind K|--remember K   the installed kinds (recommended first), the chosen one's arguments, standing choices
 gate.sh --lane L --node N --pane P [--detach]           run a gate in a visible tab; the tab records its own result
 gate.sh --wait | --collect --lane L --node N            block until a gate finishes; record a finished one after the fact
+brief.sh send --agent A [--pane P] --file F [--steer]    send a brief or follow-up as the file's raw text, submitted once (never as a path to read)
 close-done.sh --lane L [--dry-run]                      close the tabs of finished agent and gate nodes (CLOSE/KEEP per node)
 restore.sh --lane L                                    a closed lane back: record, worktree from the kept branch, agent from its session id
 dispose.sh --lane L [--yes]                            dispose of a finished lane's agents (your yes, or auto-done): the lane shows DONE

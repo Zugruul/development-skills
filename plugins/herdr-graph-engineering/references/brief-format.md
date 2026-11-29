@@ -44,6 +44,22 @@ Gate to pass before finishing:
 Notes: use GIT_PAGER=cat. Bump the version per the repository's convention (see git log).
 ```
 
+## Sending
+
+**The file is the record; the agent gets the text.** This is the one rule for every brief and every follow-up or retry: write it to a file in your scratch directory, then send that file's raw text with the helper (path relative to a skill's `SKILL.md`):
+
+```bash
+bash "../../scripts/brief.sh" send --agent <agent name> [--pane <its pane>] --file <the file>
+```
+
+Never prompt an agent to read its brief from a file, also not when the text is long or a send failed: the helper sends any length byte for byte (one `herdr agent prompt`; above 100000 bytes, chunks as one bracketed paste) and submits it once. Paths *inside* the text (inputs, the output path) are fine. Only an answer to a dialog that blocks an agent goes through `herdr:prompt`.
+
+| It prints (exit) | Do |
+| --- | --- |
+| `SENT` (0) | Go on |
+| `NOT SENT` (1, 3 blocked, 4 working, 6 another pane) | Nothing reached the agent. Fix the cause, then send. A working agent: wait, or add `--steer` when the user wants to steer it now |
+| `UNCONFIRMED` or `PARTIAL` (5) | **Never send it again yet.** Read the screen: text unsent in the input box takes `herdr agent send-keys <agent> enter`; an agent working on it has it; a part of the text is cleared first; send again only when the screen shows no trace of it |
+
 ## Follow-ups and retries
 
 A follow-up prompt to a running agent (a retry after a failed gate, a reviewer's findings, the user's answer to a question, scope the user added) is short and uses the same parts it needs: what changed or failed (the gate's last lines, the exact error, the findings file path), the numbered asks, and the gate command again when it matters. Do not resend the role body: the agent keeps its context.
