@@ -58,9 +58,10 @@ view_close() {
     local i
     V_OPEN=0 V_DRAG=0
     tty_mode "$DV_DRAG_OFF"
-    i="$(jq -r --argjson all "$ALLCLOSED" --arg r "$V_ROOT" --arg l "$V_LANE" \
-        "$ORDER_JQ"' ordered($all) | map(.root == $r and .lane == $l) | index(true) // empty' <<<"$VIEW")"
-    [ -z "$i" ] || sel="$i"
+    # shellcheck disable=SC2016  # $names are jq variables
+    i="$(list_jq -r --arg r "$V_ROOT" --arg l "$V_LANE" \
+        "$STYLE_JQ_PR$FILTER_JQ"' ordered($all; $f; $peek) | map(.root == $r and .lane == $l) | index(true) // -1')"
+    sel="$i"
 }
 
 # After a new read of the lanes: the open lane again, or the view closes when it is gone.
@@ -273,7 +274,7 @@ DV_DRAW_JQ='
         (if $i < $gh then ($content.g[$i] | slice($x; $vw)) elif $i < $total then $content.u[$i - $gh] else [] end)
         | [part(" "; "")] + map(. as $s | {t: $s[0], s: $s[1], id: (if $s[2] != "" then "ref.\(. as $_ | $refs | index($s[2]))" else "" end)});
     # title: lane, type and section, cut so [close] always shows
-      ($section | secname) as $sec
+      ($section | title_of) as $sec
     | ("\($lane | oneline) · \($type | oneline) · \($sec)" | cut($w - 10)) as $title
     | def tabpart($name):
         if $tab == $name then (if $c.bold == "" then btn("tab.\($name)"; "‹\($name)›"; "") else btn("tab.\($name)"; "[\($name)]"; "active") end)
@@ -352,7 +353,7 @@ view_build() { # width, height
         --argjson px "$V_PX" --argjson py "$V_PY" --arg tab "$V_TAB" \
         --arg lane "$V_LANE" --arg type "$V_TYPE" --arg section "$V_SECTION" \
         --arg long "$long" --arg short "$short" --arg msg "${MSG:-}" --argjson left "$DV_LEFT" \
-        --arg iv "[◷ $label]" "$DOC_CLEAN_JQ""$DOC_SECTION_JQ"' ["interval", $iv] as $i | [$i, ["refresh", "[↻]"]] as $right | '"$DV_DRAW_JQ" <<<"$V_CONTENT")
+        --arg iv "[◷ $label]" "$DOC_CLEAN_JQ$STYLE_JQ_PR$FILTER_JQ"' ["interval", $iv] as $i | [$i, ["refresh", "[↻]"]] as $right | '"$DV_DRAW_JQ" <<<"$V_CONTENT")
     V_PLACE=keep V_FOCUS=""
 }
 

@@ -219,19 +219,16 @@ doc_report() { # node, recorded path, absolute path, "k/n", width
     fi
 }
 
-# A section's name, as the list's header names it (the view's title and info tab).
-DOC_SECTION_JQ='def secname: if . == "needs" then "NEEDS YOU" elif . == "merge" then "WAITING TO MERGE" else ascii_upcase end;'
-
 # The info tab: what the old detail popup showed, and the lane's pull requests.
 doc_info() { # lane JSON, width
     # shellcheck disable=SC2016
-    jq -c --argjson w "$2" "$DOC_CLEAN_JQ$DOC_WRAP_JQ$DOC_LINK_JQ$STYLE_JQ_MARK$STYLE_JQ_PR$DOC_SECTION_JQ"'
+    jq -c --argjson w "$2" "$DOC_CLEAN_JQ$DOC_WRAP_JQ$DOC_LINK_JQ$STYLE_JQ_MARK$STYLE_JQ_PR$FILTER_JQ"'
         def field($k; $v): ($v | oneline | autowords("plain")) | hang($k + " " * (8 - ($k | length)); "grey"; $w)[];
         def heading($t): [], textrow($t; "bold");
         def state: if .status == "done" and .result == "changes" then "changes" else .status end;
         {g: [], u: [
             field("type"; .pattern // ""),
-            field("status"; "\(.status // "") · \(.section | secname)"),
+            field("status"; "\(.status // "") · \(.section | title_of)"),
             field("idea"; .idea // ""),
             (if (.branch // "") != "" then field("branch"; .branch) else empty end),
             (if (.gate // "") != "" then field("gate"; .gate) else empty end),

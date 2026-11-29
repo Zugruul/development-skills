@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
+# jq programs are single-quoted on purpose: $names in them are jq variables.
+# shellcheck disable=SC2016
 # panel.sh -- the graph panel: a Herdr plugin pane next to the orchestrator.
 #
 # Usage (Herdr starts it as the plugin pane "panel"):
@@ -12,26 +14,29 @@
 #                                  H rows as the live panel does (scrolled, the footer last);
 #                                  --view opens that lane's detail view first (tests)
 #   panel.sh --next-interval S     the interval after S in the cycle (tests)
-#   panel.sh --buttons [--width N] [--interval S] [--rows R]
-#                                  the bottom line's button columns and row (tests)
+#   panel.sh --buttons [--width N] [--interval S] [--rows R] [--active N]
+#                                  the bottom line's button columns and row, with N filter
+#                                  groups active (tests)
 #   panel.sh --reset-view          what the live panel does once at start: clear a sidebar
 #                                  filter an older version of the panel may have left (tests)
 #
-# Click first: the panel acts on mouse clicks and the mouse wheel. In the list the only keys
-# are the arrows, and only once a click selected an element (a lane's first line, one of its lines,
+# Click first: the panel acts on mouse clicks and the mouse wheel. In the list its keys are
+# Shift+F (the filter sheet, below) and the arrows, the arrows only once a click selected an element (a lane's first line, one of its lines,
 # a pull request, a file reference, the CLOSED header, "… n more"): Up and Down move the
 # selection one element at a time, scrolling so it stays visible; Left folds the selected
 # element's lane (or shows the first closed lanes again), Right unfolds it (or shows them all).
 # The selected element's rows start with › in the padding column (a prompt line's with ┃,
-# so it never stands as a second arrow beside ▶). Every other keystroke is
-# read and ignored (no key quits, presses or disarms anything). The wheel scrolls the lanes
-# three lines a notch; below the last line there is room of 30% of the visible height. The
+# so it never stands as a second arrow beside ▶). While the filter sheet is closed, every
+# other keystroke is read and ignored (no key quits, presses or disarms anything). The
+# wheel scrolls the lanes (or the sheet under the pointer) three lines a notch; below the
+# last line there is room of 30% of the visible height. The
 # one other input is panel-action.sh refresh, which sends the private sequence ESC [ 99 ~
 # (no key sends it).
 # Layout: no title (Herdr's pane border shows "Graph"), one column of padding each side; the
 # lanes from the first line, each starting with its chevron and its lines hanging under it,
-# NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, DONE, CLOSED; a thin divider; the footer pinned to the pane's bottom, its
-# last line ending with the [◷ 5s] and [↻] buttons. The size is read from the terminal on
+# NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, any state the panel does
+# not know, DONE, CLOSED (one list, src/filters.sh); a thin divider; the footer pinned to the
+# pane's bottom, its last line ending with the [filters], [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
 # [detail] opens the lane's detail view in this pane (src/detailview.sh): the graph, the
 # report's summary and the lane's facts, with [close]; there + = - 0, the arrows, Esc and a
@@ -71,6 +76,10 @@
 # pull requests. A click on a pull request opens it in
 # the browser; on a file reference (any of its wrapped rows) opens it (open_ref); on a button
 # presses it.
+# Filters: [filters] or Shift+F opens a sheet above the footer, with chips for state, pull
+# requests, lane type and repository, two-key chords while it is open, and a saved file
+# (src/filters.sh). A filtered footer row counts the hidden lanes ([reset]), and a red row
+# shows the hidden lanes that need the user. The README's "Filters" has the rules.
 # Pull requests: each lane's, from prs.sh's cache (its branch's, and those it mentions),
 # coloured by state; the live panel refreshes the cache in the background.
 # Colour: plain ANSI SGR (src/style.sh); none when NO_COLOR is set.
@@ -82,6 +91,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/style.sh"
 # shellcheck source=src/detailview.sh
 . "$HERE/src/detailview.sh"
+# shellcheck source=src/filters.sh
+. "$HERE/src/filters.sh"
 
 PANEL_TITLE="herdr-graph-panel"
 CYCLE="5 10 15 30 60 300"
@@ -129,28 +140,80 @@ orch_needs() {
                mark: (if $m != null and $m.id == $e.id and $e.prompts[$m.n] == $m.text then $m else null end)}'
     done 2>/dev/null | jq -cs '.'
 }
-UPDATED=""
+UPDATED="" VIEW_READ=0
 refresh_view() {
+    local key=""
+    [ "$VIEW_READ" -eq 0 ] || key="$(sel_key)"
     fetch_prs
     VIEW="$(bash "$HERE/status.sh" --json 2>/dev/null)" || VIEW="[]"
     [ -n "$VIEW" ] || VIEW="[]"
     ORCH="$(orch_needs)"
     [ -n "$ORCH" ] || ORCH="[]"
     UPDATED="$(date +%H:%M:%S)"
+    VIEW_READ=1
+    reselect "$key"
 }
 
 # Each lane's section when the user last looked (the last key or click), for "Since last look".
 SEEN="{}"
-mark_seen() { SEEN="$(jq -c 'map({(.lane): .section}) | add // {}' <<<"$VIEW")"; }
+# Only the lanes the list shows are recorded; a hidden lane keeps its old value, so it is
+# listed once it shows again. With no old values yet, every lane is recorded.
+mark_seen() {
+    SEEN="$(list_jq -c --argjson seen "$SEEN" "$STYLE_JQ_PR$FILTER_JQ"'
+        (if $seen == {} then . else ordered(1; $f; $peek) end | map({(.lane): .section}) | add // {}) as $now | $seen + $now')"
+}
 
-# The display order: NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, DONE, then CLOSED newest first, the first five
-# unless ALLCLOSED (a click on "… n more"). body, lane_at and lane_count share it.
+# CLOSED shows its newest five unless ALLCLOSED (a click on "… n more").
 ALLCLOSED=0
-# shellcheck disable=SC2016
-ORDER_JQ='
-    def ordered($all): [("needs", "planning", "working", "reviewing", "merging", "merge", "done") as $s | .[] | select(.section == $s)]
-        + ([.[] | select(.section == "closed")] | sort_by([.closed, .lane]) | reverse
-           | if $all == 1 then . else .[:5] end);'
+
+# jq over the view, with what the display list needs: ordered($all; $f; $peek) is the list
+# that body, lane_at, lane_count and the selection share (src/filters.sh).
+list_jq() { # jq options and program
+    jq --argjson all "$ALLCLOSED" --argjson f "$FILTER" --argjson peek "$PEEK" "$@" <<<"$VIEW"
+}
+
+hidden_needs() { # -> how many lanes that need the user the filter hides
+    list_jq "$STYLE_JQ_PR$FILTER_JQ"' [.[] | select(.section == "needs" and (matches($f) | not))] | length'
+}
+
+# A new filter view: saved, no button stays armed, the list starts at the top.
+filters_change() { # the new view
+    local key
+    key="$(sel_key)"
+    FILTER="$1" ARMED="" SCROLL=0
+    filters_save
+    reselect "$key"
+}
+
+reset_filters() {
+    PEEK=0 NOTE="reset: every lane shows" # the sheet's hint; opening the sheet clears it
+    filters_change "$FILTER_DEFAULT"
+}
+
+toggle_peek() { # show or hide the hidden lanes that need the user; the filters stay
+    local key
+    key="$(sel_key)"
+    PEEK=$((1 - PEEK)) SCROLL=0
+    reselect "$key"
+}
+
+# The selected lane by identity (its repository root and name): two repositories may use
+# one lane name, and a filter or a refresh moves the lanes.
+sel_key() { # -> the selected lane's id, or nothing
+    [ "${sel:--1}" -ge 0 ] || return 0
+    list_jq -r --argjson i "$sel" "$STYLE_JQ_PR$FILTER_JQ"' ordered($all; $f; $peek)[$i] // empty | eid'
+}
+
+# After the list changed: the same lane is selected again. When it is no longer shown,
+# nothing is selected, and neither is the element of it the arrows were on.
+reselect() { # the lane's id before the change
+    # the group of hidden lanes ends when no hidden lane needs the user
+    if [ "$PEEK" -eq 1 ] && [ "$(hidden_needs)" -eq 0 ]; then PEEK=0; fi
+    [ -n "$1" ] || return 0
+    sel="$(list_jq --arg k "$1" "$STYLE_JQ_PR$FILTER_JQ"' [ordered($all; $f; $peek)[] | eid] | index($k) // -1')"
+    [ "$sel" -ge 0 ] && return 0
+    case "$CURID" in "$1" | "$1"/*) CUR=-1 CURID="" ;; esac
+}
 
 # A review lane, for [clear all reviews]: the recorded pattern when it says (review,
 # review-stack, or another pattern: not a review); with no pattern or a custom one, its
@@ -176,25 +239,30 @@ toggle_fold() { # lane name
     esac
 }
 
-# The click columns of the two buttons, which end the bottom line one column short of the
-# right edge. Their symbols are one column wide everywhere (no emoji), so the columns come
-# from the label's length: "[◷ 5s] [↻]" is label + 8 columns. BTN_ROW is the bottom row.
-BTN_IV_FROM=0 BTN_IV_TO=0 BTN_RF_FROM=0 BTN_RF_TO=0 BTN_ROW=0
-buttons() { # width, interval, row
-    local label
+# The columns of the footer's three buttons, which end the bottom line one column short of
+# the right edge. Their symbols are one column wide everywhere (no emoji), so the columns
+# come from the labels' lengths: "[filters] [◷ 5s] [↻]". Clicks use the drawn row map
+# (see bottom); these are for --buttons.
+BTN_IV_FROM=0 BTN_IV_TO=0 BTN_RF_FROM=0 BTN_RF_TO=0 BTN_ROW=0 BTN_FL_FROM=0 BTN_FL_TO=0
+buttons() { # width, interval, row, active filter groups
+    local label fl="[filters]"
     label="$(label_of "$2")"
+    [ "${4:-0}" -eq 0 ] || fl="[filters $4]"
     BTN_IV_FROM=$(($1 - ${#label} - 8))
     [ "$BTN_IV_FROM" -ge 1 ] || BTN_IV_FROM=1
     BTN_IV_TO=$((BTN_IV_FROM + ${#label} + 3))
     BTN_RF_FROM=$((BTN_IV_TO + 2))
     BTN_RF_TO=$((BTN_RF_FROM + 2))
+    BTN_FL_FROM=$((BTN_IV_FROM - 1 - ${#fl}))
+    BTN_FL_TO=$((BTN_IV_FROM - 2))
     BTN_ROW="$3"
 }
 
 # The lanes, one "kind|element|width|line" per line. element names the selectable element a
-# line starts (L<lane> on a lane's first line, L<lane>/<n> on the first row of its n-th line,
-# c, m), empty on a further row of the same element and on lines of no element; it names the
-# element by lane, so a selection survives a refresh that moves lanes. kind is the lane's display index, with an h
+# line starts (L<R>@<lane> on a lane's first line, L<R>@<lane>/<n> on the first row of its
+# n-th line, R its repository root as a URI component; c, m), empty on a further row of the
+# same element and on lines of no element; it names the element by repository and lane, so a
+# selection survives a refresh that moves lanes. kind is the lane's display index, with an h
 # on the lane's first line (the one with the fold chevron), u<URL> on a pull request's line,
 # f<ref> on every row of a file reference; c on the CLOSED header, m on its "… n more" line;
 # or -1 for lines of no lane (other section headers, blanks, hints). An h or c line with
@@ -204,14 +272,12 @@ buttons() { # width, interval, row
 # shellcheck disable=SC2016
 body() { # selected index, width
     jq -r --argjson sel "$1" --argjson w "$2" --argjson c "$STYLE" --arg folded "$FOLDED" --argjson seen "$SEEN" \
-        --arg armed "$ARMED" --argjson all "$ALLCLOSED" --argjson orch "$ORCH" \
-        "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$ORDER_JQ$REVIEW_JQ"'
+        --arg armed "$ARMED" --argjson all "$ALLCLOSED" --argjson orch "$ORCH" --argjson f "$FILTER" --argjson peek "$PEEK" \
+        "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$FILTER_JQ$REVIEW_JQ"'
         def plain: gsub("\u001b\\[[0-9;]*[A-Za-z]"; "");
         def chain: [.nodes[] | "\(.node) \(markcolour)\(mark)"
                      + (if .max > 0 and .retries > 0 then " \(.retries)/\(.max)" else "" end) + $c.fg]
                    | join(" \($c.grey)→\($c.fg) ");
-        def title: {"needs": "NEEDS YOU", "planning": "PLANNING", "working": "WORKING", "reviewing": "REVIEWING",
-                    "merging": "MERGING", "merge": "WAITING TO MERGE", "done": "DONE", "closed": "CLOSED"}[.];
         def isfolded: .lane as $n | ($folded | contains("|\($n)|")) != (.section == "closed");
         # a button: {id, key (armed as [confirm]; "" never), label, green} -> + {t: styled, n: columns}
         def button: . + (if .key != "" and $armed == .key
@@ -237,13 +303,17 @@ body() { # selected index, width
               ([]; if length > 0 and ((.[-1] + " " + $x) | length) <= $n then .[-1] += " " + $x else . + [$x] end) end;
         # one child line of a lane: {k: kind suffix, l: [styled lines]}
         def styled($s; $n): wrap($n) | map("\($s)\(.)\($c.fg)");
+        # in filter by PR, the lines of unticked states are hidden, except in the peek group
         def prs:
-            (.prs // []) as $p
+            (.prs // []) as $all_prs
+            | (if $f.pr == "state" and .group != "peek" then [$all_prs[] | select(pr_shown($f))] else $all_prs end) as $p
+            | (($all_prs | length) - ($p | length)) as $gone
             | ([$p[] | "● #\(.number) \(prword)" | length] | max // 0) as $hw
-            | $p[] | "● #\(.number) \(prword)" as $h
-            | {k: "u\(.url)", l: ["\(prcolour)\($h)\($c.fg)\(" " * ($hw - ($h | length) + 2))\($c.grey)\(.url)\($c.fg)"]};
+            | ($p[] | "● #\(.number) \(prword)" as $h
+               | {k: "u\(.url)", l: ["\(prcolour)\($h)\($c.fg)\(" " * ($hw - ($h | length) + 2))\($c.grey)\(.url)\($c.fg)"]}),
+              (if $gone > 0 then {k: "", l: ["\($c.grey)+\($gone) PR\(if $gone > 1 then "s" else "" end) hidden by the filter\($c.fg)"]} else empty end);
         def lane($i):
-            ($w - 8) as $n | .lane as $name
+            ($w - 8) as $n | eid as $name
             | (if isfolded then "▸" else "▾" end) as $icon
             | "\($icon) \($c.bold)\(.lane)\($c.unbold)  \($c.grey)\(.pattern)\($c.fg)" as $head
             | [ (if $i == $sel then {id: "detail", key: "", label: "[detail]"} else empty end),
@@ -254,8 +324,8 @@ body() { # selected index, width
                  then {id: "restore", key: "restore|\(.root)|\(.lane)", label: "[restore]", green: true} else empty end),
                 (if hasx then {id: "x", key: "x|\(.root)|\(.lane)", label: "[x]"} else empty end) ] as $bl
             | (if $i == $sel then
-                 ("\($head)\($c.selmark)" | withbuttons($bl)) | .l |= "\($c.selbg) \(.)\($c.eol)\($c.reset)" | withmap("L\($name)\u001f\($i)h")
-               else ($head | withbuttons($bl)) | .l |= " \(.)" | withmap("L\($name)\u001f\($i)h") end),
+                 ("\($head)\($c.selmark)" | withbuttons($bl)) | .l |= "\($c.selbg) \(.)\($c.eol)\($c.reset)" | withmap("\($name)\u001f\($i)h")
+               else ($head | withbuttons($bl)) | .l |= " \(.)" | withmap("\($name)\u001f\($i)h") end),
               # a done criterion left open shows even while the lane is folded
               ( ([(.open_criteria // [])[] | {k: "", l: ("open: \(.)" | styled($c.grey; $n))}]) as $open
               | (if isfolded then $open else
@@ -272,7 +342,7 @@ body() { # selected index, width
                  | length as $m | to_entries[] | .key as $j | .value as $v
                  | (if $j == $m - 1 then ["└ ", "  "] else ["├ ", "│ "] end) as $tw
                  | $v.l | to_entries[]
-                 | "\(if .key == 0 then "L\($name)/\($j)\u001f" else "" end)\($i)\($v.k)| \($c.grey)  \(if .key == 0 then $tw[0] else $tw[1] end)\($c.fg)\(.value)");
+                 | "\(if .key == 0 then "\($name)/\($j)\u001f" else "" end)\($i)\($v.k)| \($c.grey)  \(if .key == 0 then $tw[0] else $tw[1] end)\($c.fg)\(.value)");
         # an orchestrator entry: its name and [done], what to do, one clickable line per prompt
         def needhead($n): "-1| \($c.head.needs)NEEDS YOU (\($n))\($c.reset)";
         def orchentry:
@@ -288,71 +358,124 @@ body() { # selected index, width
                  (select($m != null and $m.n == $n)
                   | if $m.state == "waiting" then "waiting: the orchestrator is busy" else "inserted: press Enter in the orchestrator" end
                   | wrap($w - 6)[] | "p\($k):\($n)|     \($c.grey)\(.)\($c.fg)"));
-        ([.[] | select(.section == "closed")] | length) as $nclosed
+        length as $total
+        | ([.[] | select(.section == "closed")] | length) as $nclosed
+        | ([.[] | select(.section == "closed" and matches($f))] | length) as $vclosed
         | ([.[] | select(.section == "closed" and isreview)] | length) as $nreviews
-        | ordered($all) as $l
-        | ([$l[] | select(.section == "needs")] | length) as $nneeds
+        | ordered($all; $f; $peek) as $l
+        | ([$l[] | select(.group == "peek")] | length) as $npeek
+        | ([$l[] | select(.group == "needs")] | length) as $nneeds
         | ($orch | length) as $norch
-        | ( if $norch == 0 then empty else needhead($nneeds + $norch), ($orch[] | orchentry),
-              (if ($l | length) > 0 and $nneeds == 0 then "-1|" else empty end) end ),
-          ( if ($l | length) == 0 then
-              (if $norch > 0 then empty else "-1| No lanes yet.", "-1| \($c.grey)Give the orchestrator an idea.\($c.fg)" end)
-            else
-              ( range(0; $l | length) as $i | $l[$i] as $x
-                | (if $i == 0 or $l[$i - 1].section != $x.section then
-                     (if $i == 0 then empty else "-1|" end),
-                     (if $x.section == "needs" and $norch > 0 then empty
-                      elif $x.section == "closed" then
-                        # [clear all reviews] only while a closed review lane exists
-                        "\($c.head.closed)CLOSED (\($nclosed))\($c.reset)"
-                        | withbuttons([ (if $nreviews > 0 then {id: "reviews", key: "reviews", label: "[clear all reviews]"} else empty end),
-                                        {id: "all", key: "all", label: "[clear all]"} ])
-                        | .l |= " \(.)" | withmap("c\u001fc")
-                      else
-                        "-1| \($c.head[$x.section])\($x.section | title) (\([$l[] | select(.section == $x.section)] | length))\($c.reset)"
-                      end)
-                   else empty end),
-                  ($x | lane($i)) ),
-              ( ($nclosed - ([$l[] | select(.section == "closed")] | length)) as $more
-                | if $more > 0 then "m\u001fm|   \($c.grey)… \($more) more\($c.fg)" else empty end ),
-              ( if ($seen | length) == 0 then empty else
-                  [$l[] | select($seen[.lane] != .section) | "\(.lane) → \(.section | title | ascii_downcase)"]
-                  | if length == 0 then empty
-                    else "-1|", ("Since last look: \(join(", "))" | wrap($w - 2) | .[] | "-1| \($c.grey)\(.)\($c.fg)") end
-                end )
+        # the hidden lanes that need the user, then the orchestrator entries, then the rest
+        | ( if $npeek == 0 then empty else "-1| \($c.head.needs)‼ HIDDEN, NEED YOU (\($npeek))\($c.reset)",
+              (range(0; $npeek) as $i | $l[$i] | lane($i)) end ),
+          ( if $norch == 0 then empty else
+              (if $npeek > 0 then "-1|" else empty end),
+              needhead($nneeds + $norch), ($orch[] | orchentry),
+              (if ($l | length) > $npeek and $nneeds == 0 then "-1|" else empty end) end ),
+          ( range($npeek; $l | length) as $i | $l[$i] as $x
+            | (if $i == $npeek or $l[$i - 1].group != $x.group then
+                 (if $x.group == "needs" and $norch > 0 then empty
+                  else
+                    (if $i > $npeek or ($npeek > 0 and $norch == 0) then "-1|" else empty end),
+                    (if $x.group == "closed" then
+                       # no bulk button while the filter hides a closed lane: it would clear it too;
+                       # [clear all reviews] only while a closed review lane exists
+                       "\($c.head.closed)CLOSED (\($vclosed)\(if $vclosed < $nclosed then " of \($nclosed)" else "" end))\($c.reset)"
+                       | withbuttons(if $vclosed < $nclosed then [] else
+                           [ (if $nreviews > 0 then {id: "reviews", key: "reviews", label: "[clear all reviews]"} else empty end),
+                             {id: "all", key: "all", label: "[clear all]"} ] end)
+                       | .l |= " \(.)" | withmap("c\u001fc")
+                     else
+                       "-1| \($c.head[$x.group] // $c.head.other)\($x.group | title_of) (\([$l[] | select(.group == $x.group)] | length))\($c.reset)"
+                     end)
+                  end)
+               else empty end),
+              ($x | lane($i)) ),
+          ( if ($l | length) == $npeek and $total > 0 then
+              (if $npeek > 0 or $norch > 0 then "-1|" else empty end),
+              "-1| No lanes match.", "-1@reset=2-16| \($c.grey)[reset filters]\($c.fg)"
+            elif $total == 0 and $norch == 0 then
+              "-1| No lanes yet.", "-1| \($c.grey)Give the orchestrator an idea.\($c.fg)"
+            else empty end ),
+          ( ($vclosed - ([$l[] | select(.group == "closed")] | length)) as $more
+            | if $more > 0 then "m\u001fm|   \($c.grey)… \($more) more\($c.fg)" else empty end ),
+          ( if ($seen | length) == 0 then empty else
+              [$l[] | select($seen[.lane] != .section) | "\(.lane) → \(.section | if . == "needs" then "needs you" else title_of | ascii_downcase end)"]
+              | if length == 0 then empty
+                else "-1|", ("Since last look: \(join(", "))" | wrap($w - 2) | .[] | "-1| \($c.grey)\(.)\($c.fg)") end
             end )
         | capture("^((?<e>[^\u001f|]*)\u001f)?(?<k>[^|]*)\\|(?<l>.*)$"; "s") | "\(.k)|\(.e // "")|\(.l | plain | length)|\(.l)"' <<<"$VIEW"
 }
 
-# The bottom block: a thin grey divider and the grey footer ("updated HH:MM:SS · every 5s"),
-# inside the one-column padding, the footer wrapped at its " · " parts, its last line ending with the buttons (on a line
-# of their own when they do not fit), one column short of the right edge.
+# The bottom block, one "entry|line" per screen row, each cut to the pane: a thin grey
+# divider, the message, the filtered count with [reset], the red line of the hidden lanes
+# that need the user, and the grey footer ("updated HH:MM:SS · every 5s") wrapped at its
+# " · " parts, its last line ending with the buttons (on a line of their own when they do
+# not fit). entry is F, or F@id=from-to;... with the columns of what a click presses.
 # shellcheck disable=SC2016
 bottom() { # width, interval
-    jq -rn --argjson w "$1" --argjson c "$STYLE" --arg b "[◷ $(label_of "$2")] [↻]" \
-        --arg upd "updated $UPDATED" --arg every "every $(label_of "$2")" '
+    list_jq -r --argjson w "$1" --argjson c "$STYLE" --argjson open "$SHEET" --arg msg "${MSG:-}" \
+        --arg upd "updated $UPDATED" --arg every "every $(label_of "$2")" --arg iv "$(label_of "$2")" \
+        "$STYLE_JQ_PR$FILTER_JQ$ROW_JQ"'
         ($w - 2) as $max
-        | [$upd, $every]
-        | reduce .[] as $p ([];
-            if length > 0 and ((.[-1] + " · " + $p) | length) <= $max then .[-1] += " · " + $p else . + [$p] end)
-        | (if ((.[-1] | length) + 3 + ($b | length)) <= $max then .[-1] |= . + (" " * ($max - length - ($b | length))) + $b
-           else . + [(" " * ($max - ($b | length))) + $b] end)
-        | " \($c.grey)\("─" * $max)\($c.fg)", (.[] | " \($c.grey)\(.)\($c.fg)")'
+        | def out: row_out("F"; $w);
+          def right($left; $btn): [seg(" "; ""; ""), $left, seg(" " * ([1, $max - ($left.t | length) - ($btn.t | length)] | max); ""; ""), $btn];
+        length as $total
+        | ([.[] | select(matches($f) | not)] | length) as $hidden
+        | ([.[] | select(.section == "needs" and (matches($f) | not))] | length) as $needs
+        | ($f | active_groups) as $n
+        | ([seg(" "; ""; ""), seg("─" * $max; $c.grey; "")] | out),
+          (if $msg == "" then empty else $msg | wrap($max)[] | [seg(" "; ""; ""), seg(.; ""; "")] | out end),
+          (if $n == 0 then empty else
+             "filtered: \($hidden) of \($total) lanes hidden" as $long
+             | "\($hidden)/\($total) hidden" as $brief
+             | (if $f.pr == "any" then "" else " · \($f.pr | view_name)" end) as $tail
+             | def fits: length + 8 <= $max;
+               first((($long + $tail, $brief + $tail) | select(fits)), null) as $both
+             | (right(seg($both // (if $long | fits then $long else $brief end); $c.yellow; "");
+                      seg("[reset]"; $c.grey; "reset")) | out),
+               (if $tail != "" and $both == null then [seg(" "; ""; ""), seg("PRs: \($f.pr | view_name)"; $c.yellow; "")] | out else empty end),
+               (if $needs == 0 then empty else
+                  (if $peek == 1 then "[hide]" else "[show]" end) as $b
+                  | "‼ \($needs) hidden lane\(if $needs > 1 then "s need" else " needs" end) you" as $r
+                  | (if ($r | length) + ($b | length) + 1 > $max then "‼ \($needs) need you" else $r end) as $r
+                  | right(seg($r; $c.bold + $c.red; "peek"); seg($b; $c.bold + $c.red; "peek"))
+                  # the whole row presses it
+                  | map(.id = "peek") | out
+                end)
+           end),
+          (if $f.pr != "any" and (any(.[]; (.prs // []) | length > 0) | not)
+           then NO_PR_DATA | wrap($max)[] | [seg(" "; ""; ""), seg(.; $c.yellow; "")] | out else empty end),
+          ( (if $n > 0 then "[filters \($n)]" else "[filters]" end) as $fl
+            | [seg($fl; (if $open == 1 then $c.bold elif $n > 0 then $c.yellow else $c.grey end); "filters"), seg(" "; ""; ""),
+               seg("[◷ \($iv)]"; $c.grey; "interval"), seg(" "; ""; ""), seg("[↻]"; $c.grey; "refresh")] as $btns
+            | ($btns | map(.t | length) | add) as $bn
+            | reduce ($upd, $every) as $p ([];
+                if length > 0 and ((.[-1] + " · " + $p) | length) <= $max then .[-1] += " · " + $p else . + [$p] end)
+            | (if (.[-1] | length) + 3 + $bn > $max then . + [""] else . end)
+            | . as $lines | to_entries[]
+            | [seg(" "; ""; ""), seg(.value; $c.grey; "")]
+              + (if .key == ($lines | length) - 1
+                 then [seg(" " * ([0, $max - (.value | length) - $bn] | max); ""; "")] + $btns else [] end)
+            | out )'
 }
 
-lane_count() { jq --argjson all "$ALLCLOSED" "$ORDER_JQ"' ordered($all) | length' <<<"$VIEW"; }
+lane_count() { list_jq "$STYLE_JQ_PR$FILTER_JQ"' ordered($all; $f; $peek) | length'; }
 
 # The lane at a display index, in the same order as body().
 lane_at() { # index -> one line of JSON
-    jq -c --argjson i "$1" --argjson all "$ALLCLOSED" "$ORDER_JQ"' ordered($all)[$i] // empty' <<<"$VIEW"
+    [ "$1" -ge 0 ] || return 0 # jq would take -1 as the last lane
+    list_jq -c --argjson i "$1" "$STYLE_JQ_PR$FILTER_JQ"' ordered($all; $f; $peek)[$i] // empty'
 }
 
 # layout fills TOP (the lane lines), TOPKIND and TOPWIDTH (each line's kind and width,
 # see body) and BOTTOM (the divider and the footer).
-TOP=() TOPKIND=() TOPEL=() TOPWIDTH=() BOTTOM=()
+# PANE_H: the pane's rows (0: no limit); a pane lower than the footer keeps its last rows.
+TOP=() TOPKIND=() TOPEL=() TOPWIDTH=() BOTTOM=() BOTTOMMAP=() PANE_H=0
 layout() { # width, interval, selected
     local l rest
-    TOP=() TOPKIND=() TOPEL=() TOPWIDTH=() BOTTOM=()
+    TOP=() TOPKIND=() TOPEL=() TOPWIDTH=() BOTTOM=() BOTTOMMAP=()
     while IFS= read -r l; do
         TOPKIND+=("${l%%|*}")
         rest="${l#*|}"
@@ -361,8 +484,20 @@ layout() { # width, interval, selected
         TOPWIDTH+=("${rest%%|*}")
         TOP+=("${rest#*|}")
     done < <(body "$3" "$1")
-    while IFS= read -r l; do BOTTOM+=("$l"); done < <(bottom "$1" "$2")
-    [ -z "${MSG:-}" ] || BOTTOM=("${BOTTOM[0]}" " $MSG" "${BOTTOM[@]:1}")
+    while IFS= read -r l; do
+        BOTTOMMAP+=("${l%%|*}")
+        BOTTOM+=("${l#*|}")
+    done < <(bottom "$1" "$2")
+    if [ "$PANE_H" -gt 0 ] && [ "${#BOTTOM[@]}" -gt "$PANE_H" ]; then
+        l=$((${#BOTTOM[@]} - PANE_H))
+        BOTTOM=("${BOTTOM[@]:$l}") BOTTOMMAP=("${BOTTOMMAP[@]:$l}")
+    fi
+    sheet_layout "$1" "${#BOTTOM[@]}"
+}
+
+list_room() { # the pane's rows -> LIST_ROOM, the rows above the sheet and the footer
+    LIST_ROOM=$(($1 - ${#SHEET_ROWS[@]} - ${#BOTTOM[@]}))
+    [ "$LIST_ROOM" -ge 0 ] || LIST_ROOM=0
 }
 
 rows_of() { # line index, width (0: one row per line) -> ROWS, the rows the line takes (no subshell:
@@ -371,17 +506,17 @@ rows_of() { # line index, width (0: one row per line) -> ROWS, the rows the line
 }
 
 # place decides how many TOP lines, from line SCROLL on, fit in the rows above the bottom
-# block and maps every screen row to its line's kind (ROWMAP; the h only on a lane line's
-# first row) and its line (ROWLINE). With a width, a line takes as many rows as it wraps
+# block and maps each of their rows to its line's kind (ROWMAP; the h only on a lane line's
+# first row) and its line (ROWLINE); screen_map adds the rows below. With a width, a line takes as many rows as it wraps
 # into, as on the live pane; with width 0, one row per line (the text of --frame).
 ROWMAP=() ROWLINE=() SHOWN=0
-place() { # width (0: one row per line), rows available (0: all)
+place() { # width (0: one row per line), rows available (-1: all)
     local i="$SCROLL" n rows r more k idx
     ROWMAP=() ROWLINE=() SHOWN=0
     n=${#TOP[@]}
     while [ "$i" -lt "$n" ]; do
         rows_of "$i" "$1"; rows="$ROWS"
-        [ "$2" -eq 0 ] || [ $((${#ROWMAP[@]} + rows)) -le "$2" ] || break
+        [ "$2" -lt 0 ] || [ $((${#ROWMAP[@]} + rows)) -le "$2" ] || break
         ROWMAP+=("${TOPKIND[$i]}") ROWLINE+=("$i")
         r=1
         # the further rows of a lane's first line are no longer its chevron or its buttons
@@ -391,6 +526,15 @@ place() { # width (0: one row per line), rows available (0: all)
         i=$((i + 1))
     done
     SHOWN=$((i - SCROLL))
+}
+
+# The click map of every screen row: the list's rows (place), blank rows up to the list's
+# room, then the sheet's entries and the footer's.
+screen_map() { # the list's rows (-1: as many as it has)
+    local r
+    while [ "${#ROWMAP[@]}" -lt "$1" ]; do ROWMAP+=("-1") ROWLINE+=("-1"); done
+    for ((r = 0; r < ${#SHEET_ROWS[@]}; r++)); do ROWMAP+=("${SHEET_MAPS[$r]}") ROWLINE+=("-1"); done
+    for ((r = 0; r < ${#BOTTOM[@]}; r++)); do ROWMAP+=("${BOTTOMMAP[$r]}") ROWLINE+=("-1"); done
 }
 
 # The selection the arrows move: the element a click selected (CURID, see body), at line CUR
@@ -470,6 +614,7 @@ line_out() { # line index -> the line as drawn: the selected element's rows star
 
 frame() { # width, interval, selected, height (0: every line, unscrolled): one frame as text, the footer on its last lines
     local h="${4:-0}" r room
+    PANE_H="$h"
     if [ "$V_OPEN" -eq 1 ]; then
         [ "$h" -gt 0 ] || h=24
         view_frame "$1" "$h"
@@ -479,18 +624,24 @@ frame() { # width, interval, selected, height (0: every line, unscrolled): one f
     if [ "$h" -eq 0 ]; then
         SCROLL=0
         find_cursor
-        place 0 0
-        buttons "$1" "$2" $((${#TOP[@]} + ${#BOTTOM[@]}))
+        place 0 -1
+        screen_map -1
         room="${#TOP[@]}"
     else
-        room=$((h - ${#BOTTOM[@]}))
+        list_room "$h"; room="$LIST_ROOM"
         scroll_view "$1" "$room"
         place "$1" "$room"
-        buttons "$1" "$2" "$h"
+        screen_map "$room"
     fi
     for ((r = 0; r < SHOWN; r++)); do line_out $((SCROLL + r)); printf '\n'; done
     # a short pane: blank rows down to the bottom block, as the live pane leaves them
-    for ((r = ${#ROWMAP[@]}; r < room; r++)); do printf '\n'; done
+    r="$SHOWN"
+    if [ "$h" -gt 0 ]; then
+        local used=0 i
+        for ((i = 0; i < SHOWN; i++)); do rows_of $((SCROLL + i)) "$1"; used=$((used + ROWS)); done
+        for ((r = used; r < room; r++)); do printf '\n'; done
+    fi
+    for ((r = 0; r < ${#SHEET_ROWS[@]}; r++)); do printf '%s\n' "${SHEET_ROWS[$r]}"; done
     printf '%s\n' "${BOTTOM[@]}"
 }
 
@@ -643,6 +794,8 @@ restore_lane() { # lane JSON
 # lane), confirmed. Open lanes, worktrees and branches are never touched.
 clear_closed() { # all | reviews
     local root name
+    # never a lane the filter hides: a refresh may have hidden one since the first click
+    list_jq -e "$STYLE_JQ_PR$FILTER_JQ"' all(.[] | select(.section == "closed"); matches($f))' >/dev/null || return 0
     while IFS="$(printf '\t')" read -r root name; do
         [ -n "$name" ] || continue
         bash "$HERE/lane.sh" clear --repo "$root" --lane "$name" >/dev/null 2>&1 || MSG="could not clear $name"
@@ -750,37 +903,91 @@ arrow() { # up | down | left | right
             case "$1:$(fold_state "$lane")" in
                 left:unfolded)
                     toggle_fold "$(jq -r '.lane' <<<"$lane")"
-                    CURID="L$(jq -r '.lane' <<<"$lane")" ;;
+                    CURID="$(jq -r "$STYLE_JQ_PR$FILTER_JQ"' eid' <<<"$lane")" ;;
                 right:folded) toggle_fold "$(jq -r '.lane' <<<"$lane")" ;;
             esac ;;
     esac
 }
 
-act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
-    local lane k idx rest map hit line
+toggle_sheet() { # what a click on [filters] and Shift+F do
+    ARMED="" MSG=""
+    if [ "$SHEET" -eq 1 ]; then close_sheet; else open_sheet; fi
+}
+
+click_footer() { # the id under the click, or nothing
+    case "$1" in
+        filters) toggle_sheet ;;
+        interval) interval="$(next_interval "$interval")" ;;
+        refresh) refresh_view ;;
+        reset) reset_filters ;;
+        peek) [ "$SHEET" -eq 0 ] || close_sheet
+              toggle_peek ;;
+    esac
+}
+
+click_sheet() { # the id under the click, or nothing
+    case "$1" in
+        close) close_sheet ;;
+        chip.*) chip_click "${1#chip.}" ;;
+    esac
+}
+
+wheel() { # rows: the sheet when the pointer is on it, else the list
+    local k=""
+    [ "$CLICK_ROW" -lt 1 ] || [ "$CLICK_ROW" -gt "${#ROWMAP[@]}" ] || k="${ROWMAP[$((CLICK_ROW - 1))]}"
+    case "$k" in
+        S*) SHEET_SCROLL=$((SHEET_SCROLL + $1)) ;; # sheet_layout keeps it in range
+        *) SCROLL=$((SCROLL + $1)); [ "$SCROLL" -ge 0 ] || SCROLL=0 ;; # the next view keeps it in range
+    esac
+}
+
+act() { # key: click, wheel, the arrows, Shift+F and the sheet's keys (and refresh, from panel-action.sh)
+    local k
     case "$1" in
         refresh) prompt_retry; refresh_view; return 0 ;;
-        wheelup) SCROLL=$((SCROLL - 3)); [ "$SCROLL" -ge 0 ] || SCROLL=0; return 0 ;;
-        wheeldown) SCROLL=$((SCROLL + 3)); return 0 ;; # the next view keeps it in range
-        up | down | left | right) arrow "$1"; return 0 ;;
+        wheelup) wheel -3; return 0 ;;
+        wheeldown) wheel 3; return 0 ;;
+        up | down | left | right)
+            if [ "$SHEET" -eq 0 ]; then arrow "$1"
+            elif [ "$1" = up ]; then SHEET_SCROLL=$((SHEET_SCROLL - 1))
+            elif [ "$1" = down ]; then SHEET_SCROLL=$((SHEET_SCROLL + 1)); fi
+            return 0 ;;
+        char)
+            # closed, only Shift+F acts
+            if [ "$CHAR" = F ]; then toggle_sheet; elif [ "$SHEET" -eq 1 ]; then sheet_key char "$CHAR"; fi
+            return 0 ;;
+        esc) [ "$SHEET" -eq 0 ] || sheet_key esc ""
+             return 0 ;;
         click) ;;
         *) return 0 ;;
     esac
-    # any click puts an armed button back; press arms it again
-    PREV="$ARMED" ARMED=""
-    if [ "$CLICK_ROW" -eq "$BTN_ROW" ] && [ "$CLICK_COL" -ge "$BTN_IV_FROM" ] && [ "$CLICK_COL" -le "$BTN_IV_TO" ]; then
-        interval="$(next_interval "$interval")"
-    elif [ "$CLICK_ROW" -eq "$BTN_ROW" ] && [ "$CLICK_COL" -ge "$BTN_RF_FROM" ] && [ "$CLICK_COL" -le "$BTN_RF_TO" ]; then
-        refresh_view
-    elif [ "$CLICK_ROW" -ge 1 ] && [ "$CLICK_ROW" -le "${#ROWMAP[@]}" ]; then
-        k="${ROWMAP[$((CLICK_ROW - 1))]}"
+    # any click puts an armed button back (press arms it again) and ends a bound T
+    PREV="$ARMED" ARMED="" TFOR=""
+    k=""
+    [ "$CLICK_ROW" -lt 1 ] || [ "$CLICK_ROW" -gt "${#ROWMAP[@]}" ] || k="${ROWMAP[$((CLICK_ROW - 1))]}"
+    case "$k" in
+        "") ;;
+        F*) click_footer "$(button_at "${k#*@}" "$CLICK_COL")" ;;
+        S*) click_sheet "$(button_at "${k#*@}" "$CLICK_COL")" ;;
+        *) if [ "$SHEET" -eq 1 ]; then close_sheet # a click on the list only closes the sheet
+           else click_list "$k"; fi ;;
+    esac
+    [ "$sel" -lt "$(lane_count)" ] || sel=0
+}
+
+click_list() { # the row's entry
+    local lane k="$1" idx rest map hit line
+    case "$k" in
+        -1@*) [ "$(button_at "${k#*@}" "$CLICK_COL")" != reset ] || reset_filters ;;
+        *)
         idx="${k%%[!0-9-]*}" rest="${k#"$idx"}" map="" hit=""
         case "$rest" in h*@* | c@* | o*@*) map="${rest#*@}" rest="${rest%%@*}" ;; esac
         [ -z "$map" ] || hit="$(button_at "$map" "$CLICK_COL")"
         [ "$rest" = h ] && [ -z "$hit" ] && [ "$CLICK_COL" -ge 2 ] && [ "$CLICK_COL" -le 3 ] && hit="fold"
         # a click on an element selects it for the arrows (a press of a CLOSED header button is
         # only that press)
-        line="$(el_start "${ROWLINE[$((CLICK_ROW - 1))]}")"
+        line="${ROWLINE[$((CLICK_ROW - 1))]}"
+        [ "$line" -lt 0 ] || line="$(el_start "$line")"
         [ "$line" -lt 0 ] || { [ "$rest" = c ] && [ -n "$hit" ]; } || select_line "$line"
         case "$rest" in
             o*) rest="${rest#o}"
@@ -804,9 +1011,8 @@ act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
                         x | restore) press "$hit|$(jq -r '"\(.root)|\(.lane)"' <<<"$lane")" "$lane" ;;
                     esac
                 fi ;;
-        esac
-    fi
-    [ "$sel" -lt "$(lane_count)" ] || sel=0
+        esac ;;
+    esac
 }
 
 # Waits up to $1 seconds for input; sets KEY and returns nonzero only at the end of the
@@ -875,12 +1081,16 @@ read_key() {
     esac
 }
 
-# One input, for the live loop and --feed. While the view is open it takes every input and
-# nothing marks the list as seen, so "since last look" keeps what you did not see. An Esc
-# that closed the view with a byte already waiting drops a click right after it: it was
-# aimed at the view, and the list may have a [x] there.
+# One input, for the live loop and --feed. In the list a click or Shift+F records what it
+# showed before it acts ("since last look"); a chord does not. While the view is open it
+# takes every input and nothing marks the list as seen, so "since last look" keeps what you
+# did not see. The filter sheet and the view are never open together: a click on the list
+# only closes the sheet, and Shift+F is no key of the view. An Esc that closed the sheet or
+# the view with a byte already waiting drops a click right after it: it was aimed at what
+# closed, and the list may have a [x] there.
 DROP_CLICK=0
 look_and_act() { # KEY
+    local was="$SHEET"
     if [ "$DROP_CLICK" -eq 1 ]; then
         DROP_CLICK=0
         [ "$1" != click ] || return 0
@@ -888,19 +1098,22 @@ look_and_act() { # KEY
     if [ "$V_OPEN" -eq 1 ]; then
         view_key "$1"
         if [ "$1" = esc ] && [ "$ESC_KEPT" -eq 1 ] && [ "$V_OPEN" -eq 0 ]; then DROP_CLICK=1; fi
-    else
-        [ "$1" != click ] || mark_seen
-        act "$1"
+        return 0
     fi
+    if [ "$1" = click ] || { [ "$1" = char ] && [ "$CHAR" = F ]; }; then mark_seen; fi
+    act "$1"
+    if [ "$1" = esc ] && [ "$ESC_KEPT" -eq 1 ] && [ "$was" -eq 1 ] && [ "$SHEET" -eq 0 ]; then DROP_CLICK=1; fi
 }
 
-# Does the loop act on this input? The list takes clicks, the wheel, the arrows and the
-# refresh sequence; every other key is read and ignored. The view also takes drags, Esc
-# and characters.
+# Does the loop act on this input? Clicks, the wheel, the arrows and the refresh sequence;
+# while the sheet is open also Esc and the other keys, and with it closed only Shift+F (a
+# capital F). The view also takes drags, Esc and characters.
 wanted() { # KEY
     case "$1" in
         click | refresh | wheelup | wheeldown | up | down | left | right) return 0 ;;
-        drag | release | esc | char) [ "$V_OPEN" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
+        drag | release) [ "$V_OPEN" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
+        char) [ "$V_OPEN" -eq 1 ] || [ "$SHEET" -eq 1 ] || [ "$CHAR" = F ] || [ "$DROP_CLICK" -eq 1 ] ;;
+        esc) [ "$V_OPEN" -eq 1 ] || [ "$SHEET" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
         *) return 1 ;;
     esac
 }
@@ -921,17 +1134,18 @@ case "${1:-}" in
 --reset-view) reset_view; exit 0 ;;
 --buttons)
     shift
-    w=48 iv=5 rows=24
+    w=48 iv=5 rows=24 active=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --width) w="$2"; shift 2 ;;
             --interval) iv="$2"; shift 2 ;;
             --rows) rows="$2"; shift 2 ;;
-            *) usage "panel.sh --buttons [--width N] [--interval S] [--rows R]" ;;
+            --active) active="$2"; shift 2 ;;
+            *) usage "panel.sh --buttons [--width N] [--interval S] [--rows R] [--active N]" ;;
         esac
     done
-    buttons "$w" "$iv" "$rows"
-    printf 'IV %s-%s RF %s-%s ROW %s\n' "$BTN_IV_FROM" "$BTN_IV_TO" "$BTN_RF_FROM" "$BTN_RF_TO" "$BTN_ROW"
+    buttons "$w" "$iv" "$rows" "$active"
+    printf 'IV %s-%s RF %s-%s ROW %s FL %s-%s\n' "$BTN_IV_FROM" "$BTN_IV_TO" "$BTN_RF_FROM" "$BTN_RF_TO" "$BTN_ROW" "$BTN_FL_FROM" "$BTN_FL_TO"
     exit 0 ;;
 --frame)
     shift
@@ -950,8 +1164,10 @@ case "${1:-}" in
         esac
     done
     trap gv_cleanup EXIT
+    filters_load
     refresh_view
     LAST_READ=$SECONDS
+    [ "$SEEN" != "{}" ] || mark_seen
     if [ -n "$view" ]; then
         l="$(jq -c --arg l "$view" 'first(.[] | select(.lane == $l)) // empty' <<<"$VIEW")"
         [ -n "$l" ] || die "no lane $view"
@@ -976,10 +1192,12 @@ case "${1:-}" in
         exit 0
     fi
     if [ "$rowmap" -eq 1 ]; then
+        PANE_H="$height"
         layout "$w" "$interval" "$sel"
-        room=0
-        if [ "$height" -gt 0 ]; then room=$((height - ${#BOTTOM[@]})); scroll_view "$w" "$room"; fi
+        room=-1
+        if [ "$height" -gt 0 ]; then list_room "$height"; room="$LIST_ROOM"; scroll_view "$w" "$room"; fi
         place "$w" "$room"
+        screen_map "$room"
         for r in "${!ROWMAP[@]}"; do printf '%s %s\n' $((r + 1)) "${ROWMAP[$r]}"; done
         exit 0
     fi
@@ -996,6 +1214,7 @@ FETCH_PRS=1
 interval="$(configured_interval)"
 sel=0 MSG=""
 reset_view
+filters_load
 old_stty="$(stty -g 2>/dev/null)"
 restore() {
     printf '\033[?1002l\033[?1000l\033[?1006l\033[?25h\033[?1049l'
@@ -1027,11 +1246,13 @@ draw() {
         for ((r = 1; r < ${#VROWS[@]}; r++)); do printf '\n%s' "${VROWS[$r]}"; done
         return 0
     fi
+    PANE_H="$h"
     layout "$w" "$interval" "$sel"
     MSG=""
-    scroll_view "$w" $((h - ${#BOTTOM[@]}))
-    place "$w" $((h - ${#BOTTOM[@]}))
-    buttons "$w" "$interval" "$h"
+    list_room "$h"
+    scroll_view "$w" "$LIST_ROOM"
+    place "$w" "$LIST_ROOM"
+    screen_map "$LIST_ROOM"
     printf '\033[H\033[2J'
     r=0
     while [ "$r" -lt "$SHOWN" ]; do
@@ -1039,8 +1260,10 @@ draw() {
         printf "\n"
         r=$((r + 1))
     done
-    # The bottom block on the pane's last rows; no newline after the last, so nothing scrolls.
-    printf '\033[%s;1H' $((h - ${#BOTTOM[@]} + 1))
+    # The sheet and the bottom block on the pane's last rows; no newline after the last, so
+    # nothing scrolls.
+    printf '\033[%s;1H' $((h - ${#SHEET_ROWS[@]} - ${#BOTTOM[@]} + 1))
+    for ((r = 0; r < ${#SHEET_ROWS[@]}; r++)); do printf '%s\n' "${SHEET_ROWS[$r]}"; done
     r=0
     while [ "$r" -lt "${#BOTTOM[@]}" ]; do
         [ "$r" -eq 0 ] || printf '\n'
