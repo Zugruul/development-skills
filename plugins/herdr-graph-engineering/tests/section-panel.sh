@@ -27,9 +27,10 @@ for k in id name version min_herdr_version; do
     check "manifest has $k" "ok" "$(jq -r --arg k "$k" 'if has($k) then "ok" else "missing" end' <<<"$mj")"
 done
 check "the panel is a split pane" "split" "$(jq -r '.panes[] | select(.id == "panel") | .placement' <<<"$mj")"
-for e in answer detail viewer; do
+for e in answer viewer; do
     check "the $e popup is a popup" "popup" "$(jq -r --arg e "$e" '.panes[] | select(.id == $e) | .placement' <<<"$mj")"
 done
+check "the popups: no detail popup, the view replaced it" "answer panel viewer" "$(jq -r '[.panes[].id] | sort | join(" ")' <<<"$mj")"
 check "the actions" "next-needs-me open-link refresh toggle" "$(jq -r '[.actions[].id] | sort | join(" ")' <<<"$mj")"
 check "restore runs at startup" "restore" "$(jq -r '.startup[0].command | join(" ")' <<<"$mj")"
 check "a removed worktree closes its lane" "worktree.removed" "$(jq -r '.events[0].on' <<<"$mj")"
@@ -148,7 +149,7 @@ out="$(printf ' \n\033[B\033[Agadxrtfn?FXRoq\033' | pg panel --frame --width 40 
 check "keystrokes change nothing (q does not quit, nothing folds, moves or cycles)" "1" "$([ "$before" = "$(grep -v "updated " <<<"$out")" ] && echo 1 || echo 0)"
 check_absent "no key opens a popup, jumps or filters" "plugin pane open" "$(cat "$P_TMP/calls.log")"
 check_absent "no agent is focused by a key" "agent focus" "$(cat "$P_TMP/calls.log")"
-# [answer] and [detail] open their popups on a click
+# [answer] opens its popup on a click; [detail] opens the view in the panel
 r2="$(pg panel --frame --width 60 --rowmap | sed -n 2p)"
 acol="${r2#*answer=}" acol="${acol%%-*}" dcol="${r2#*detail=}" dcol="${dcol%%-*}"
 pst '{}'
@@ -156,8 +157,9 @@ click "$acol" 2 | pg panel --frame --width 60 --feed >/dev/null
 check "a click on [answer] opens the answer popup" "answer" "$(sj '.opened[0].entrypoint')"
 check "for that lane" "GRAPH_LANE=why-slow" "$(cat "$P_TMP/calls.log")"
 pst '{}'
-click "$dcol" 2 | pg panel --frame --width 60 --feed >/dev/null
-check "a click on [detail] opens the detail popup" "detail" "$(sj '.opened[0].entrypoint')"
+out="$(click "$dcol" 2 | pg panel --frame --width 60 --height 20 --feed)"
+check "a click on [detail] opens the view in the panel" "‹graph›" "$out"
+check "and no popup" "null" "$(sj '.opened[0].entrypoint')"
 check "the row map says where each button was drawn" "1" "$(pg panel --frame --width 60 --rowmap | sed -n 2p | grep -cE "^2 0h@detail=[0-9]+-[0-9]+;answer=[0-9]+-[0-9]+$")"
 rows="$(pg panel --frame --width 40 | wc -l | tr -d ' ')"
 out="$(click 31 "$rows" | pg panel --frame --width 40 --interval 5 --feed)"
@@ -359,15 +361,6 @@ check "the popup shows the question" "Staging or production?" "$out"
 check "the answer goes to the orchestrator" "Sent to graph" "$out"
 check "the orchestrator gets lane, question and answer" 'agent prompt graph Answer for lane why-slow, to: "Staging or production?" -- staging' "$(cat "$P_TMP/calls.log")"
 echo "== panel: popup styling =="
-printf '#!/bin/sh\ncat\n' >"$P_TMP/pager" && chmod +x "$P_TMP/pager"
-out="$(GRAPH_LANE=why-slow GRAPH_REPO="$PREPO" PAGER="$P_TMP/pager" pgc popup detail 2>&1)"
-check "detail: the lane name is bold" "${E}[1mwhy-slow${E}[22m" "$out"
-check "detail: the pattern is grey" "${GRY} · investigate" "$out"
-check "detail: a running node is amber, like the panel" "${AMB}⟳${E}[39m" "$out"
-check "detail: the history heading is bold" "${E}[1mhistory${E}[22m" "$out"
-out="$(GRAPH_LANE=why-slow GRAPH_REPO="$PREPO" PAGER="$P_TMP/pager" pg popup detail 2>&1)"
-check "detail without colour still reads" "why-slow · investigate" "$out"
-check_absent "detail: NO_COLOR has no escape codes" "$E" "$out"
 out="$(printf '\n' | GRAPH_LANE=why-slow GRAPH_REPO="$PREPO" pgc popup answer 2>&1)"
 check "answer: the lane name is bold" "${E}[1mwhy-slow${E}[22m" "$out"
 check "answer: the question is red" "${RED}? Staging or production?${E}[39m" "$out"

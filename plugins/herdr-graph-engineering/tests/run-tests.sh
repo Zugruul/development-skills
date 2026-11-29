@@ -15,6 +15,8 @@ fails=0
 # Plugin state (the panel-action pane records) never reaches the real home folder.
 TEST_STATE="$(mktemp -d)"
 export XDG_STATE_HOME="$TEST_STATE"
+# No real termaid in the suite: only a section that points at its stub renders boxes.
+export GRAPH_MERMAID_BIN=/nonexistent
 
 # no call, from any section, may reach a real herdr: the stub is first on PATH
 export PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
