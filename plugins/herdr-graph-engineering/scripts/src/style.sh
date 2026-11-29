@@ -32,7 +32,7 @@ style_json() { # the styles as one JSON object, for jq --argjson c
         --arg needs "$S_H_NEEDS" --arg working "$S_H_WORKING" --arg hdone "$S_H_DONE" --arg hclosed "$S_H_CLOSED" \
         '{bold: $bold, unbold: $unbold, fg: $fg, reset: $reset, eol: $eol, grey: $grey,
           red: $red, yellow: $yellow, green: $green, blue: $blue, purple: $purple, selbg: $selbg, selmark: $selmark,
-          head: {needs: $needs, working: $working, done: $hdone, closed: $hclosed}}'
+          head: {needs: $needs, working: $working, merge: $working, done: $hdone, closed: $hclosed}}'
 }
 
 # A node's mark and its colour, the same in the panel and the detail popup (jq, needs $c).
