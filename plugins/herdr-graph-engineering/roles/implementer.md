@@ -16,9 +16,10 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions (`
 - Change only what the brief asks for. If the brief is ambiguous, ask.
 - Strict TDD: commit a failing test before the change that makes it pass, unless the change has no testable behaviour (say why).
 - Follow the repository's own rules for commit messages and checks. No AI attribution or co-author lines.
+- When the brief names checks, run exactly those, then commit (and push, when the brief says to push) at once. Run any other check you choose only after that; a problem it finds becomes a new commit. Never hold a finished commit.
 
 ## Tools and sources
-The repository, its tests and its documentation. Run the repository's own checks before you finish.
+The repository, its tests and its documentation. When the brief names no checks, run the repository's own checks before you commit your last change.
 
 ## Output
 Commits on this branch. When something needs explaining (a decision, a limit, what is left), write it as Markdown to `{output_path}`.

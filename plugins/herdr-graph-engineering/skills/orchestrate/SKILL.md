@@ -136,7 +136,7 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | `blocked` | Read its screen and treat it as "An agent is blocked" |
 | `agent-failed` | The agent's own error (rate limit, login): read its screen, tell the user |
 | `gone` | The agent left Herdr. Tell the user; record `--status waiting` to start it again only if they agree |
-| `stopped` | Idle with no result and no background work on its status line (Claude Code and Codex; for another client its screen may show some). Read its screen; prompt it to finish, or record what it did. Waiting on purpose: `ack` |
+| `stopped` | Idle with no result and no background work on its status line (Claude Code and Codex; for another client its screen may show some; with background work `status.sh` says `working: background shell`). Read its screen; prompt it to finish, or record what it did. Waiting on purpose: `ack` |
 | `gate-pass`, `gate-fail` | A gate recorded itself: go on from `ready.sh` |
 | `gate-unrecorded` | Run the printed `gate.sh --collect` |
 | `gate-lost` | Read its tab with the printed `herdr pane read`; if it shows the `EXIT` line, `gate.sh --collect`; else tell the user and record `--status waiting` |
@@ -148,6 +148,8 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | `merge-ready` | Auto-merge is on and the checks hold: `merge.sh run` (the `auto-merge` skill) |
 | `self-updated` | `self-update.sh report`: show the user its lines, and say when a restart of this chat is needed |
 | `(reminder N)` | Still unhandled: handle it now, or `ack` what stays as it is. After two reminders the panel marks the lane "needs manual intervention" |
+
+**Stuck lanes.** `status.sh`, the panel and `drift.sh` (`STUCK`) say `stuck: N rounds; last cause: ...` for an open lane that went back to its implementer 3 times, or is 2 hours old without landing. No event announces it: run `drift.sh` on every look, and for each such lane find why, act on the cause and tell the user in your next report. When you send a node back for a cause no record shows (a conflict, CI), name it: `lane.sh node ... --status running --note "<cause>"`.
 
 The panel and `status.sh` show each as an attention line (`!`). Only a question or a dialog moves a lane to NEEDS YOU.
 
