@@ -5,6 +5,8 @@
 #   cleanup.sh run --afk --lane L [--session S]  remove without asking, only when the AFK scope ticked
 #                                              worktree removal and all nine checks hold (afk_run below); recorded
 #                                              as a decision (decide.sh), never as the user's yes; else AFK WAIT
+#   cleanup.sh run --auto --lane L [--session S] the same removal while auto-close is on for a DONE lane (check does
+#                                              it by itself); else AUTOCLOSE WAIT
 #   cleanup.sh facts --lane L [--repo DIR]     what removing it takes and keeps, ignored files named (the preview
 #                                              of its question); reads only
 #   cleanup.sh reopen --lane L [--repo DIR]    take back a recorded no (cleanup=declined)
@@ -61,15 +63,16 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="cleanup.sh check [--lane L] [--repo DIR] | cleanup.sh run [--afk [--session S]]|facts|reopen --lane L [--repo DIR]"
+USAGE="cleanup.sh check [--lane L] [--repo DIR] | cleanup.sh run [--afk|--auto [--session S]]|facts|reopen --lane L [--repo DIR]"
 cmd="${1:-}"
 case "$cmd" in check | run | facts | reopen) shift ;; *) usage "$USAGE" ;; esac
-repo="" lane="" afk=0 session=""
+repo="" lane="" afk=0 auto=0 session=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --afk) afk=1; shift ;;
+        --auto) auto=1; shift ;;
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
@@ -243,7 +246,7 @@ withdraw() { # file, lane
     local was
     was="$(yq -r '.cleanup // ""' "$1")"
     case "$was" in
-        ready | confirmed | "blocked: "* | afk-approved*) ;;
+        ready | confirmed | "blocked: "* | afk-approved* | auto-approved*) ;;
         *) asking "$1" cleanup || return 0 ;;
     esac
     ! asking "$1" cleanup || lane_sh withdraw --lane "$2" --kind cleanup || exit 1
@@ -393,6 +396,10 @@ check_lane() { # file
             FORWARDS=""
             [ "$KIND" != review ] || forwards "$f" "$l"
             [ -z "$FORWARDS" ] || printf '%s\n' "$FORWARDS"
+            # auto-done and auto-close; findings still to forward wait for the user
+            if [ -z "$FORWARDS" ] && [ "$(yq -r '.status' "$f")" = "done" ]; then
+                ! auto_steps "$f" "$l" || return 0
+            fi
             case "$was" in
                 ready | confirmed) offer_holds "$f" || { withdraw "$f" "$l"; was=""; } ;;
             esac
@@ -443,6 +450,8 @@ FWD
 # Close the lane's tabs and remove its worktree, never with --force. Sets tabs, ws and br.
 remove_worktree() { # file, lane
     local out
+    # their kind and session id, before the tabs close: lane.sh restore brings them back with these
+    lane_sh agents --lane "$2" || true
     ws="$(yq -r '.workspace // ""' "$1")" br="$(yq -r '.branch // ""' "$1")"
     [ -n "$ws" ] || die "NOT READY: lane $2 has no workspace recorded; remove its worktree by hand" 6
     tabs="$(bash "$HERE/close-done.sh" --lane "$2" --repo "$repo")" || die "could not close the lane's tabs"
@@ -458,7 +467,33 @@ The lane stays open; tell the user."
     fi
 }
 
-afk_wait() { die "AFK WAIT $lane: $1" 6; }
+WAIT_PREFIX="AFK WAIT"
+afk_wait() { die "$WAIT_PREFIX $lane: $1" 6; }
+
+lane_section() { # lane
+    bash "$HERE/status.sh" --json --repo "$repo" | jq -r --arg l "$1" --arg r "$repo" '[.[] | select(.lane == $l and .section != "closed")][0].section // ""'
+}
+
+# What the toggles allow once a done lane is ready: auto-done disposes of its agent, then
+# auto-close removes the worktree of a DONE lane. Succeeds only when the lane was removed.
+auto_steps() { # file, lane
+    local f="$1" l="$2" sn out
+    sn="$(lane_session "$session" "$(yq -r '.owner // ""' "$f")")"
+    case "$(toggle_state autodone "$sn" "$repo" "$l")" in
+        "on "*)
+            if [ "$(yq -r '.disposed.at // ""' "$f")" = "" ]; then
+                bash "$HERE/dispose.sh" --lane "$l" --repo "$repo" --session "$sn" 2>&1 || true
+            fi ;;
+    esac
+    case "$(toggle_state autoclose "$sn" "$repo" "$l")" in "on "*) ;; *) return 1 ;; esac
+    command -v herdr >/dev/null 2>&1 || return 1
+    if out="$(lane="$l" session="$sn" afk_run "$f" "$l" auto 2>&1)"; then
+        printf '%s\n' "$out"
+        return 0
+    fi
+    printf '%s\n' "$out"
+    return 1
+}
 
 # The agents Herdr shows in the checkout, or of this lane, that rule out a removal: any that is
 # working or blocked, and any in the folder that the lane does not record.
@@ -477,15 +512,25 @@ busy_agents() { # file, checkout
 }
 
 # An AFK removal: allowed only when every one of these nine holds; one failure and the lane waits.
-afk_run() { # file, lane
-    local f="$1" l="$2" session_name afk why other o id
+afk_run() { # file, lane, [auto]
+    local f="$1" l="$2" mode="${3:-afk}" session_name afk why other o id state source allowed
     [ -f "$f" ] || die "NO LANE: $l" 6
     session_name="${session:-$(default_session)}"
-    # 1. AFK is on, with worktree removal in its scope, for this lane
-    afk="$(afk_json "$session_name")"
-    [ "$(jq -r .state <<<"$afk")" = on ] || afk_wait "AFK is off"
-    [ "$(jq -r .cleanup <<<"$afk")" = true ] || afk_wait "worktree removal is not in the AFK scope"
-    jq -e --arg l "$l" '(.lanes | length) == 0 or (.lanes | index($l)) != null' >/dev/null <<<"$afk" || afk_wait "the lane is not in the AFK scope"
+    if [ "$mode" = auto ]; then
+        # 1. auto-close is on for this lane, and the lane is DONE: its agent is disposed of
+        WAIT_PREFIX="AUTOCLOSE WAIT"
+        state="$(toggle_state autoclose "$session_name" "$repo" "$l")"
+        case "$state" in "on "*) ;; *) afk_wait "auto-close is off for this lane ($state)" ;; esac
+        [ "$(lane_section "$l")" = "done" ] || afk_wait "the lane is not DONE (its agent is not disposed of, or it waits for you)"
+        source="auto-close $state" allowed="auto-close is on and every removal check held"
+    else
+        # 1. AFK is on, with worktree removal in its scope, for this lane
+        afk="$(afk_json "$session_name")"
+        [ "$(jq -r .state <<<"$afk")" = on ] || afk_wait "AFK is off"
+        [ "$(jq -r .cleanup <<<"$afk")" = true ] || afk_wait "worktree removal is not in the AFK scope"
+        jq -e --arg l "$l" '(.lanes | length) == 0 or (.lanes | index($l)) != null' >/dev/null <<<"$afk" || afk_wait "the lane is not in the AFK scope"
+        source="AFK scope ticked worktree removal" allowed="all nine AFK removal checks held"
+    fi
     # never alone: kept, blocked, dismissed or merged-early lanes, review and report lanes
     [ "$(yq -r '.cleanup // ""' "$f")" != declined ] || afk_wait "the user kept this lane"
     case "$(yq -r '.cleanup // ""' "$f")" in "blocked: "*) afk_wait "its cleanup is blocked" ;; esac
@@ -527,13 +572,13 @@ afk_run() { # file, lane
     withdraw "$f" "$l" >/dev/null
     remove_worktree "$f" "$l"
     id="$(bash "$HERE/decide.sh" add --by cleanup --session "$session_name" --class cleanup-remove --lane "$l" --repo "$repo" \
-        --what "removed the worktree $WT of merged lane $l" --why "all nine AFK removal checks held" --source "$PRURL merged; AFK scope ticked worktree removal" \
+        --what "removed the worktree $WT of merged lane $l" --why "$allowed" --source "$PRURL merged; $source" \
         --reversible partly --undo "git worktree add $WT $br, then lane.sh restore --lane $l (agent tabs, chats and ignored build output do not come back)" | awk '/^DECIDED / {print $2}')"
     [ -n "$id" ] || echo "NOT RECORDED: tell the user lane $l was removed under AFK" >&2
-    lane_sh set --lane "$l" --key cleanup --value "afk-approved: ${id:-?}" || exit 1
+    lane_sh set --lane "$l" --key cleanup --value "$([ "$mode" = auto ] && echo auto || echo afk)-approved: ${id:-?}" || exit 1
     lane_sh close --lane "$l" || exit 1
     printf '%s\n' "$tabs" | grep -E '^(CLOSE|GONE) ' || true
-    printf 'CLEANED %s under AFK (decision %s; worktree %s removed, lane closed, branch %s kept)\n' "$l" "${id:-?}" "$WT" "$br"
+    printf 'CLEANED %s under %s (decision %s; worktree %s removed, lane closed, branch %s kept)\n' "$l" "$([ "$mode" = auto ] && echo auto-close || echo AFK)" "${id:-?}" "$WT" "$br"
 }
 
 # A check of one lane, then auto-update for each merge it saw, done here or elsewhere
@@ -601,6 +646,7 @@ reopen)
     printf 'REOPENED %s (cleanup.sh check asks again)\n' "$lane" ;;
 run)
     [ "$afk" -eq 0 ] || { require_tools herdr; afk_run "$dir/$lane.yaml" "$lane"; exit 0; }
+    [ "$auto" -eq 0 ] || { require_tools herdr; afk_run "$dir/$lane.yaml" "$lane" auto; exit 0; }
     require_tools herdr
     f="$dir/$lane.yaml"
     [ -f "$f" ] || die "NO LANE: $lane" 6

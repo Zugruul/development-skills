@@ -51,6 +51,10 @@
 #                                                 lane): OWNER-LANE/AGENT its findings were sent to, or declined
 #                                                 status done is refused (NOT DONE, exit 6) while an extra done
 #                                                 criterion is unmet or a question of the user's is open
+#   lane.sh agents --lane L                       record each live agent of the lane: its kind and session id
+#                                                 (also done whenever a node with an agent is recorded)
+#   lane.sh disposed --lane L --value user|auto    record the agents as disposed of (by dispose.sh; a node
+#                                                 that starts running again takes it back)
 #   lane.sh close --lane L                        move the file to closed/
 #   lane.sh clear --lane L                        a closed lane: move its file to closed/cleared/ (kept, off the panel)
 #   lane.sh restore --lane L                      a closed lane: move its file back to the open lanes with its last
@@ -67,7 +71,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/pattern.sh
 . "$HERE/src/pattern.sh"
 
-USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|close|clear|restore [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -149,6 +153,22 @@ live_agents() {
     command -v herdr >/dev/null 2>&1 && out="$(herdr agent list 2>/dev/null)" &&
         jq -ce '.result.agents | arrays | [.[] | .name // empty]' <<<"$out" 2>/dev/null && return 0
     echo '"unknown"'
+}
+
+# What brings an agent back later: for each live agent of the lane, its kind, session id and
+# folder, as Herdr shows them now. What was recorded before stays when Herdr no longer says it.
+record_agents() {
+    local list found
+    command -v herdr >/dev/null 2>&1 && list="$(herdr agent list 2>/dev/null)" || return 0
+    found="$(read_json "$file" | jq -c --argjson l "$list" '
+        . as $f | [(.nodes // {}) | to_entries[] | select((.value.agent // "") != "") | {node: .key, name: .value.agent}] as $mine
+        | reduce $mine[] as $m ({}; ([$l.result.agents[]? | select(.name == $m.name)][0]) as $a
+            | if $a == null then . else
+                ((($f.agents // {})[$m.name] // {}) + {node: $m.node}
+                 + ({kind: ($a.agent // ""), session: ($a.agent_session.value // ""), cwd: ($a.cwd // "")} | with_entries(select(.value != "")))) as $new
+                | if $new == ($f.agents // {})[$m.name] then . else .[$m.name] = $new end end)' 2>/dev/null)" || return 0
+    [ -n "$found" ] && [ "$found" != '{}' ] || return 0
+    update '.agents = ((.agents // {}) + $a)' "agents recorded: $(jq -r '[to_entries[] | "\(.key) \(.value.kind // "?") \(.value.session // "no session id")"] | join(", ")' <<<"$found")" --argjson a "$found"
 }
 
 # Apply a jq program to the lane under the lock, append one history line, write back.
@@ -233,6 +253,7 @@ node)
     update '(.nodes[$n]) as $old
         | (if $s == "running" and ($old.status != "running" or ($old.run // "") == "" or ($a != "" and $a != ($old.agent // "")))
            then .nodes[$n] |= (.run = $run | del(.steps)) else . end)
+        | (if $s == "running" then del(.disposed) else . end)
         | (if $o != "" then .nodes[$n].output = $o else . end)
         | (if $s == "done" and $head != "" then .nodes[$n].head = $head else . end)
         | .nodes[$n].rev = (($old.rev // 0) + 1)
@@ -243,6 +264,7 @@ node)
             + (if $a != "" then {agent: $a} else {} end))
         | if $t != "" then .nodes[$n] |= (.tab = $t | del(.tab_closed)) else . end' "$msg" \
         --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head"
+    record_agents
     if [ "$status" = running ]; then
         printf 'RUN %s\n' "$(yq -r ".nodes[\"$node\"].run" "$file")"
         # where this node's agent lives, so its hooks and Herdr events find the node (src/panes.sh)
@@ -384,7 +406,7 @@ set)
     need_lane
     case "$key" in owner | workspace | branch | gate | status | pr | cleanup | cleanup_code | merged_early | protocol_sent | forwarded) ;; *) die "--key must be owner, workspace, branch, gate, status, pr, cleanup or forwarded" 2 ;; esac
     [ "$key" != forwarded ] || case "$value" in declined | ?*/?*) ;; *) die "forwarded must be LANE/AGENT or declined" 2 ;; esac
-    [ "$key" != cleanup ] || case "$value" in '' | ready | confirmed | declined | "blocked: "?* | "afk-approved: "?*) ;; *) die "cleanup must be ready, confirmed, declined or blocked: REASON" 2 ;; esac
+    [ "$key" != cleanup ] || case "$value" in '' | ready | confirmed | declined | "blocked: "?* | "afk-approved: "?* | "auto-approved: "?*) ;; *) die "cleanup must be ready, confirmed, declined or blocked: REASON" 2 ;; esac
     # a yes only answers a cleanup question that was asked
     if [ "$key" = cleanup ] && [ "$value" = confirmed ]; then
         was="$(yq -r '.cleanup // ""' "$file")"
@@ -396,6 +418,14 @@ set)
         [ -z "$held" ] || die "NOT DONE: lane $lane stays open: $held" 6
     fi
     update '.[$k] = $v | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
+agents)
+    need_lane
+    record_agents
+    read_json "$file" | jq -r '(.agents // {}) | to_entries[] | "AGENT \(.key) \(.value.kind // "?") \(.value.session // "-")"' ;;
+disposed)
+    need_lane
+    case "$value" in user | auto) ;; *) die "--value must be user or auto" 2 ;; esac
+    update '.disposed = {by: $v, at: $now}' "agents disposed of ($value)" --arg v "$value" ;;
 close)
     need_lane
     update '.status = "closed"' "lane closed"

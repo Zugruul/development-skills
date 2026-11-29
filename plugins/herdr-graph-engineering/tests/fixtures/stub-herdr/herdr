@@ -145,6 +145,11 @@ case "$cmd" in
                 save "$(st | jq -c --arg p "${4:-}" '.closed += [$p] | .pane_list |= map(select(.pane_id != $p))')"
                 ok '{"type":"plugin_pane_closed"}' ;;
         esac ;;
+    "pane close")
+        # closes the pane with the agent in it. state.pane_close = "fail" refuses.
+        [ "$(st | jq -r '.pane_close // "ok"')" = ok ] || fail pane_close_failed "refused"
+        save "$(st | jq -c --arg p "${3:-}" '.panes_closed += [$p] | .agents |= with_entries(select(.value.pane_id != $p))')"
+        ok '{"type":"pane_closed"}' ;;
     "pane list") ok "$(st | jq -c '{panes: (.pane_list // [])}')" ;;
     "pane get")
         p="$(st | jq -c --arg p "$3" '[(.pane_list // [])[] | select(.pane_id == $p)][0] // {pane_id: $p, tab_id: "w1:t1"}')"

@@ -177,7 +177,7 @@ CONDITIONS_JQ='
     [ .[] | . as $l | {repo: .root, lane: .lane} as $at
       | ( (.nodes[] | select(.drift != null and .drift.kind != "step-pass")
              | $at + {node: .node, run: .run, rev: .rev, deliver: true, drift: true, stamp: (.drift.stamp // ""),
-                      reason: (.drift.kind | if . == "pass" then "finished-pass" elif . == "fail" then "finished-fail" else . end),
+                      reason: (.drift.kind | if . == "pass" then "finished-pass" elif . == "fail" then "finished-fail" elif . == "changes" then "finished-changes" else . end),
                       ref: (if .drift.kind == "gate-stalled" then "" else (.drift.ref // "") end)}),
           ( (.questions // [])[]
              | $at + {node: (.node // ""), run: "", rev: 0, ref: "q\(.id)"}
