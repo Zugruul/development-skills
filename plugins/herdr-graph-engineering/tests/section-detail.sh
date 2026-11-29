@@ -201,6 +201,16 @@ printf 'lane: rtl\npattern: "a\\u202eb\\u200bc"\npattern_from: user\nstatus: ope
 check "no direction or zero-width character in the title" " rtl · custom: abc · WORKING" "$(drow "$(dg panel --frame --width 60 --height 18 --view rtl)" 1)"
 rm "$D_REPO/.git/herdr-graph/rtl.yaml"
 
+echo "== detail: the view names a section as the list does =="
+dg lane new --repo "$D_REPO" --lane waits --pattern-file "$D_TMP/small.yaml" --idea "waits idea" >/dev/null 2>&1
+for n in impl tests review; do dnode waits "$n" "done" pass; done
+dg lane node --repo "$D_REPO" --lane waits --node review --status "done" --result pass --ref "https://github.com/o/r/pull/7" >/dev/null 2>&1
+check "the list files the lane under WAITING TO MERGE" "WAITING TO MERGE (1)" "$(dg panel --frame --width 60)"
+out="$(dg panel --frame --width 60 --height 24 --view waits)"
+check "the title uses the list's name" " waits · custom · WAITING TO MERGE" "$(drow "$out" 1)"
+check "the info tab too" "· WAITING TO MERGE" "$(printf '%b' "$(dat "$out" "[info]")" | dg panel --frame --width 60 --height 24 --view waits --feed | grep -F 'status')"
+rm "$D_REPO/.git/herdr-graph/waits.yaml"
+
 echo "== detail: every row fits, at every size =="
 for w in 28 30 40 48; do
     for h in 10 18; do
