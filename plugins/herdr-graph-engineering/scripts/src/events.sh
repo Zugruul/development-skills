@@ -88,13 +88,21 @@ sweep_due() { # session
     [ $(($(clock) - $(state_read "$1" | jq -r .swept_at))) -ge "$SWEEP" ]
 }
 
-# The sweep: what no event reports. Pull requests, merges (cleanup.sh check, which only asks),
-# and what auto-merge could merge now. Prints the merge-ready conditions as JSON.
+# The sweep: what no event reports. Pull requests, merges (cleanup.sh check: it asks, and while
+# auto-done or auto-close is on it may also dispose of a lane's agents and remove its worktree),
+# and what auto-merge could merge now. Prints the sweep's conditions as JSON: merge-ready, and
+# the check's CLEANED and LEFTOVER lines (report: said once, so open until acknowledged) and
+# FEEDBACK lines (until a later sweep no longer prints them).
 sweep_facts() { # session, owned lanes view
     local s="$1" root lane out ready='[]'
     while IFS=$'\t' read -r root lane; do
         [ -n "$lane" ] || continue
-        bash "$HERE/cleanup.sh" check --repo "$root" --lane "$lane" >/dev/null 2>&1
+        out="$(bash "$HERE/cleanup.sh" check --repo "$root" --lane "$lane" 2>/dev/null)"
+        ready="$(jq -c --arg r "$root" --arg l "$lane" --arg o "$out" '
+            {CLEANED: "cleanup-cleaned", LEFTOVER: "cleanup-leftover", FEEDBACK: "feedback-due"} as $reasons
+            | . + [$o | split("\n")[] | . as $line | $reasons[split(" ")[0] // ""] as $why | select($why != null)
+                   | {repo: $r, lane: $l, node: "", reason: $why, run: "", rev: 0, ref: $line, deliver: true}
+                     + (if $why == "feedback-due" then {} else {report: true} end)]' <<<"$ready")"
     done < <(jq -r '.[] | select(.section != "closed" and (.status == "done" or .cleanup != "" or .pr_merged != null or .recorded_pr != "" or .pattern_name == "review" or any(.prs[]; .state == "MERGED")
                     or any((.questions // [])[]; .kind == "merged-early"))) | [.root, .lane] | @tsv' <<<"$2")
     while IFS=$'\t' read -r root lane; do
@@ -184,6 +192,7 @@ CONDITIONS_JQ='
                + (if .asked_at == null and (.kind == "cleanup" or .kind == "merged-early" or .kind == "retry-limit") then
                       {deliver: true, reason: (if .kind == "cleanup" then (if ($l.cleanup | startswith("blocked")) then "cleanup-blocked" else "cleanup-ready" end) else .kind end)}
                   else {deliver: false, reason: "awaiting-user"} end)),
+          ( select((.held // "") != "") | $at + {node: "", run: "", rev: 0, ref: .held, reason: "held", deliver: true} ),
           ( select(.cleanup == "confirmed") | $at + {node: "", run: "", rev: 0, ref: "", reason: "cleanup-confirmed", deliver: true} ) ) ]'
 
 reconcile() { # session, full
@@ -218,6 +227,37 @@ owned_view() { # orchestrator name
     jq -c --arg o "$1" '[.[] | select(.owner == $o and .section != "closed")]' <<<"${v:-[]}"
 }
 
+# An agent whose turn ended while work of its own still runs in the background (its screen's
+# status line, src/result.sh) has not finished: its finished-* mismatch is no condition yet.
+# Each answer is reused for DRIFT_AGE seconds while the agent stays in the same state, like
+# drift.sh's screen reads.
+drop_busy_finishes() { # session, owned lanes view -> the view without them
+    local view="$2" cache old new='{}' list="" now root lane node agent key hit busy
+    cache="$(session_dir)/$1.background.json" now="$(date +%s)"
+    old="$(jq -c 'objects' "$cache" 2>/dev/null)" || old=""
+    [ -n "$old" ] || old='{}'
+    while IFS=$'\t' read -r root lane node agent key; do
+        [ -n "$key" ] || continue
+        hit="$(jq -c --arg k "$key" --argjson now "$now" --argjson age "$DRIFT_AGE" \
+            '.[$k] // empty | select($now - .at < $age)' <<<"$old")"
+        if [ -z "$hit" ]; then
+            [ -n "$list" ] || list="$(herdr agent list 2>/dev/null)" || list='{}'
+            busy=false
+            ! background_work "$(jq -r --arg n "$agent" '[.result.agents[]? | select(.name == $n) | .agent][0] // ""' <<<"$list" 2>/dev/null)" \
+                "$(orchestrator_screen "$agent")" || busy=true
+            hit="{\"at\":$now,\"busy\":$busy}"
+        fi
+        new="$(jq -c --arg k "$key" --argjson h "$hit" '.[$k] = $h' <<<"$new")"
+        [ "$(jq -r .busy <<<"$hit")" = true ] || continue
+        view="$(jq -c --arg r "$root" --arg l "$lane" --arg n "$node" \
+            'map(if .root == $r and .lane == $l then .nodes |= map(if .node == $n then .drift = null else . end) else . end)' <<<"$view")"
+    done < <(jq -r '.[] | .root as $r | .lane as $l | .nodes[]
+        | select((.drift.kind // "" | IN("pass", "fail", "changes")) and (.live | IN("idle", "done")))
+        | [$r, $l, .node, .agent, "\(.agent)|\(.seq)|\(.run)|\(.drift.ref)"] | @tsv' <<<"$view")
+    if [ "$new" != "$old" ]; then printf '%s\n' "$new" >"$cache"; fi
+    printf '%s\n' "$view"
+}
+
 scan() { # session, full
     local s="$1" full="$2" name view merges="" now before added roots
     name="$(orchestrator_name "$s")"
@@ -240,6 +280,7 @@ scan() { # session, full
     local updates
     updates="$(jq -c 'if (.report // "") == "" then [] else [{repo: .lane_repo, lane: "plugins", node: "", reason: "self-updated", run: "", rev: 0, ref: .stamp, deliver: true}] end' \
         "$(session_dir)/$s.selfupdate.json" 2>/dev/null)" || updates=""
+    view="$(drop_busy_finishes "$s" "$view")"
     index_panes "$view"
     now="$(clock)"
     state_lock "$s" || return 0
@@ -260,11 +301,13 @@ scan() { # session, full
         | (conditions + $updates + (if $merges != null then $merges
               else [$st.open[] | select(.reason == "merge-ready") | . as $e
                     | select(any($view[]; .root == $e.repo and .lane == $e.lane and .history == $e.lane_history))
-                    | {repo, lane, node, reason, run: "", rev: 0, ref, deliver: true, lane_history}] end)) as $c
+                    | {repo, lane, node, reason, run: "", rev: 0, ref, deliver: true, lane_history}]
+                 + [$st.open[] | select(.reason == "feedback-due") | {repo, lane, node, reason, run: "", rev: 0, ref, deliver: true}] end)) as $c
         | ($c | map(.fp = fp | {(key): .}) | add // {}) as $want
         # a gate that recorded itself stays until its lane is written again
-        | ($st.open | with_entries(select(.value.history != null
-              and (.value as $e | any($view[]; .root == $e.repo and .lane == $e.lane and .history == $e.history))))) as $gates
+        # so does a line the sweep said once, until acknowledged: its lane may be closed by now
+        | ($st.open | with_entries(select((.value.report == true and .value.acked != true) or (.value.history != null
+              and (.value as $e | any($view[]; .root == $e.repo and .lane == $e.lane and .history == $e.history)))))) as $gates
         | ($st.open | with_entries(select((.key | in($want) | not) and (.key | in($gates) | not)))) as $closed
         | .sent = ((.sent + ($closed | with_entries(.value = (.value + {closed_at: $now}))))
                    | to_entries | sort_by(.value.closed_at) | .[-200:] | from_entries)
@@ -393,7 +436,7 @@ orchestrator_ready() { # session -> READY_AGENT; says why not
     [ "$status" = working ] && return 3
     return 4
 }
-orchestrator_screen() { # agent name -> its visible screen, with styles
+orchestrator_screen() { # agent name (a lane's agent too) -> its visible screen, with styles
     local text
     text="$(herdr agent read "$1" --source visible --lines 40 --ansi 2>/dev/null)" || text=""
     if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$text"; then
@@ -404,11 +447,10 @@ orchestrator_screen() { # agent name -> its visible screen, with styles
 prompt_text() { # session, entry id, prompt number (from 0)
     session_json "$1" | jq -r --argjson id "$2" --argjson n "$3" '.needs // [] | .[] | select(.id == $id) | .prompts[$n] // empty'
 }
-type_prompt() { # session, entry id, prompt number (from 0)
-    local s="$1" text pane name kind i=0 cleared=0
-    text="$(prompt_text "$@")"
-    [ -n "$text" ] || { echo "not typed: that prompt is gone"; return 1; }
-    orchestrator_ready "$s" || return
+# Clears the ready orchestrator's input box. Sets CLEARED=1 when the box is recognisably empty.
+clear_box() { # session (after orchestrator_ready)
+    local s="$1" pane name kind i=0
+    CLEARED=0
     pane="$(jq -r .pane_id <<<"$READY_AGENT")" name="$(jq -r .name <<<"$READY_AGENT")" kind="$(jq -r '.agent // ""' <<<"$READY_AGENT")"
     while [ "$i" -lt "$CLEAR_ROUNDS" ]; do
         # checked before every keystroke: a turn may start, or the pane may change hands
@@ -418,20 +460,63 @@ type_prompt() { # session, entry id, prompt number (from 0)
         case "$kind" in
             claude | codex)
                 sleep "${HERDR_GRAPH_KEY_WAIT:-0.1}"
-                if box_empty "$(orchestrator_screen "$name")" "$kind"; then cleared=1; break; fi ;;
+                if box_empty "$(orchestrator_screen "$name")" "$kind"; then CLEARED=1; break; fi ;;
         esac
     done
-    case "$kind" in claude | codex) [ "$cleared" -eq 1 ] || { echo "not typed: the input box did not clear"; return 1; } ;; esac
+    case "$kind" in claude | codex) [ "$CLEARED" -eq 1 ] || { echo "not typed: the input box did not clear"; return 1; } ;; esac
+}
+type_prompt() { # session, entry id, prompt number (from 0)
+    local s="$1" text pane
+    text="$(prompt_text "$@")"
+    [ -n "$text" ] || { echo "not typed: that prompt is gone"; return 1; }
+    orchestrator_ready "$s" || return
+    clear_box "$s" || return
+    pane="$(jq -r .pane_id <<<"$READY_AGENT")"
     orchestrator_ready "$s" || return
     herdr pane send-text "$pane" "$text" >/dev/null 2>&1 || { echo "not typed: herdr could not send the text"; return 1; }
-    if [ "$cleared" -eq 1 ]; then echo "typed: press Enter there"; else echo "typed: check the box, then press Enter"; fi
+    if [ "$CLEARED" -eq 1 ]; then echo "typed: press Enter there"; else echo "typed: check the box, then press Enter"; fi
 }
 
-# <session>.prompt.json {id, n, text, state: waiting|inserted}: the one prompt line of the
+# <session>.prompt.json {id, n, text, state: waiting|inserted, since}: the one prompt line of the
 # session that waits for a busy orchestrator, or was typed. The panel shows it under the line.
+# A click waits PROMPT_WAIT seconds, never under AFK: later nobody may be at the screen. Typed
+# text left unsent that long (or under AFK) is removed before a push; the mark ends after
+# PROMPT_KEEP seconds. Text is only removed while the box still holds exactly the prompt.
+PROMPT_WAIT=60 PROMPT_KEEP=600
 prompt_file() { printf '%s/%s.prompt.json\n' "$(session_dir)" "$1"; }
 prompt_mark() { # session, entry id, prompt number, text, state
-    jq -cn --argjson id "$2" --argjson n "$3" --arg t "$4" --arg s "$5" '{id: $id, n: $n, text: $t, state: $s}' >"$(prompt_file "$1")"
+    jq -cn --argjson id "$2" --argjson n "$3" --arg t "$4" --arg s "$5" --argjson now "$(clock)" \
+        '{id: $id, n: $n, text: $t, state: $s, since: $now}' >"$(prompt_file "$1")"
+}
+prompt_age() { # mark file -> seconds since it was written
+    echo $(($(clock) - $(jq -r '.since // 0' "$1")))
+}
+afk_is_on() { [ "$(afk_json "$1" | jq -r .state)" = on ]; }
+
+# Whether the input box on this screen holds exactly this text and nothing else: Claude's has
+# its rule right under it, Codex's an empty line. Anything else may hold the user's own words.
+box_holds() { # screen text with ANSI styles, client kind, text
+    printf '%s' "$1" | jq -Rse --arg kind "$2" --arg t "$3" '
+        def plain: gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "") | gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)"; "") | gsub("\r"; "");
+        def trim: sub("^[\\s\u00a0]+"; "") | sub("[\\s\u00a0]+$"; "");
+        [split("\n")[] | plain] as $lines
+        | ([range(0; $lines | length) as $i | select($lines[$i] | test("^\\s*[❯›]")) | $i] | last) as $at
+        | $at != null and ($lines[$at] | sub("^\\s*[❯›]"; "") | trim) == ($t | trim)
+          and (($lines[$at + 1] // "") as $next
+               | if $kind == "claude" then $next | test("^[\\s╰─]*───")
+                 elif $kind == "codex" then ($next | trim) == "" else false end)' >/dev/null 2>&1
+}
+
+# Removes the plugin's own unsent prompt from the idle orchestrator's box, and its mark.
+# Fails, touching no key, when the orchestrator is not ready or the box holds anything else.
+drop_inserted() { # session
+    local f text
+    f="$(prompt_file "$1")"
+    text="$(jq -r 'select(.state == "inserted") | .text' "$f" 2>/dev/null)"
+    [ -n "$text" ] && orchestrator_ready "$1" >/dev/null || return 1
+    box_holds "$(orchestrator_screen "$(jq -r .name <<<"$READY_AGENT")")" "$(jq -r '.agent // ""' <<<"$READY_AGENT")" "$text" || return 1
+    clear_box "$1" >/dev/null || return 1
+    rm -f "$f"
 }
 
 # The click: types the prompt, or remembers it while the orchestrator works. A click on a
@@ -455,8 +540,9 @@ click_prompt() { # session, entry id, prompt number
     [ "$rc" -eq 0 ]
 }
 
-# The panel's poll: types a waiting prompt once the orchestrator is idle, and drops the
-# "inserted" mark once it works again. Exit 0 only when the mark changed.
+# The panel's poll: types a waiting prompt once the orchestrator is idle (or drops it: too
+# old, AFK on), and drops the "inserted" mark once it works again, is gone, or the mark is too
+# old. Exit 0 only when the mark changed.
 retry_prompt() { # session
     local f id n text state out rc
     f="$(prompt_file "$1")"
@@ -466,8 +552,21 @@ retry_prompt() { # session
     if [ "$(prompt_text "$1" "$id" "$n")" != "$text" ]; then rm -f "$f"; return 0; fi
     if [ "$state" != waiting ]; then
         orchestrator_ready "$1" >/dev/null
-        [ $? -eq 3 ] || return 1
+        case "$?" in
+            1 | 3) ;;
+            *)
+                [ "$(prompt_age "$f")" -ge "$PROMPT_KEEP" ] || return 1
+                ! drop_inserted "$1" || echo "removed the unsent prompt" ;;
+        esac
         rm -f "$f"
+        return 0
+    fi
+    out=""
+    if afk_is_on "$1"; then out="not typed: AFK is on"
+    elif [ "$(prompt_age "$f")" -gt "$PROMPT_WAIT" ]; then out="not typed: waited too long"; fi
+    if [ -n "$out" ]; then
+        rm -f "$f"
+        printf '%s\n' "$out"
         return 0
     fi
     out="$(type_prompt "$1" "$id" "$n")"
@@ -497,6 +596,12 @@ push() { # session
     status="$(jq -r '.agent_status // "unknown"' <<<"$agent")" name="$(jq -r .name <<<"$agent")"
     # blocked: a dialog is open; working: its turn end delivers (its idle event, or its waiter)
     case "$status" in idle | done) ;; *) return 0 ;; esac
+    # a prompt the panel typed that nobody sent must not block the events
+    local mark
+    mark="$(prompt_file "$s")"
+    if [ -f "$mark" ] && { afk_is_on "$s" || [ "$(prompt_age "$mark")" -ge "$PROMPT_WAIT" ]; } && drop_inserted "$s"; then
+        user_notify "$s" "graph removed an unsent prompt" "It was typed by a panel click and not sent; the events come first."
+    fi
     screen_text="$(orchestrator_screen "$name")"
     if ! box_empty "$screen_text" "$(jq -r '.agent // ""' <<<"$agent")"; then
         if [ "$(state_read "$s" | jq -r .draft_told)" != true ]; then
@@ -514,8 +619,8 @@ list_events() { # session
     state_read "$1" | jq -r --argjson now "$(clock)" '
         (if .notifications == "off" then "Herdr notifications are off: reminders do not reach you (set [notifications] in Herdr'"'"'s config)." else empty end),
         (if (.open | length) == 0 then "No open events." else
-           .open[] | "\(.lane)/\(if .node != "" then .node else "-" end) \(.reason)"
-             + (if (.ref // "") != "" then " \(.ref | gsub("[\r\n]+"; " ") | .[0:200])" else "" end)
+           .open[] | . as $e | "\(.lane)/\(if .node != "" then .node else "-" end) \(.reason)"
+             + (if (.ref // "") != "" then " \(.ref | gsub("[\r\n]+"; " ") | .[0:(if $e.report == true then 1000 else 200 end)])" else "" end)
              + (if .acked then " [acknowledged" + (if (.ack_note // "") != "" then ": \(.ack_note | gsub("[\r\n]+"; " "))" else "" end)
                 elif .delivered_at != null then " [delivered \($now - .delivered_at)s ago" elif .deliver then " [not delivered yet" else " [waits for the user, \($now - .first_seen)s" end)
              + (if .reminders > 0 then ", \(.reminders) reminders" else "" end) + (if .manual then ", needs manual intervention" else "" end) + "]" end)'
