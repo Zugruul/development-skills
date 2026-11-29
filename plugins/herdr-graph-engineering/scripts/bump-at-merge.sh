@@ -19,6 +19,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/owndiff.sh
+. "$HERE/src/owndiff.sh"
 
 USAGE="bump-at-merge.sh [--repo CHECKOUT] [--base REF] [--level patch|minor|major]"
 repo="$(pwd)" base="" level=""
@@ -47,13 +49,6 @@ fi
 tip="$(git rev-parse --verify -q "$base^{commit}")" || die "BUMP REFUSED: no such base: $base" 6
 fork="$(git merge-base "$tip" HEAD)" || die "BUMP REFUSED: no common history with $base" 6
 
-version_in() { # commit, plugin
-    local v
-    v="$(git show "$1:plugins/$2/.claude-plugin/plugin.json" 2>/dev/null | jq -r '.version // empty')"
-    [ -n "$v" ] || v="$(git show "$1:plugins/$2/.codex-plugin/plugin.json" 2>/dev/null | jq -r '.version // empty')"
-    printf '%s' "$v"
-}
-
 # rewrite FILE AWK-ARGS...: replace a file's content in place (its mode stays)
 rewrite() {
     local f="$1" out
@@ -81,11 +76,7 @@ set_version() { # plugin, version
     fi
 }
 
-# the plugins the branch changed, that the base already versions (a new one keeps its own)
-plugins=""
-for name in $(git diff --name-only "$fork" HEAD -- plugins | awk -F/ 'NF > 2 && $3 != "tests" && !(NF == 3 && $3 == "README.md") { print $2 }' | sort -u); do
-    [ -n "$(version_in "$tip" "$name")" ] && [ -n "$(version_in HEAD "$name")" ] && plugins="$plugins $name"
-done
+plugins="$(changed_plugins "$repo" "$tip" HEAD)" || die "BUMP REFUSED: could not compare the branch with $base" 6
 if [ -z "$plugins" ]; then
     echo "BUMP NOTHING: the branch changes no versioned plugin"
     exit 0
@@ -109,13 +100,13 @@ commit() { # message
 
 moved=""
 for name in $plugins; do
-    [ "$(version_in "$tip" "$name")" = "$(version_in "$fork" "$name")" ] || moved="$moved $name"
+    [ "$(version_in "$repo" "$tip" "$name")" = "$(version_in "$repo" "$fork" "$name")" ] || moved="$moved $name"
 done
 if [ -n "$moved" ]; then
     # the branch's own numbers would conflict with the base's: put them back, then merge
     for name in $moved; do
-        old="$(version_in "$fork" "$name")"
-        [ -z "$old" ] || [ "$(version_in HEAD "$name")" = "$old" ] || (set_version "$name" "$old") || undo "BUMP REFUSED: could not reset the version of $name"
+        old="$(version_in "$repo" "$fork" "$name")"
+        [ -z "$old" ] || [ "$(version_in "$repo" HEAD "$name")" = "$old" ] || (set_version "$name" "$old") || undo "BUMP REFUSED: could not reset the version of $name"
     done
     git add -u
     commit "chore(version): drop the branch's versions before merging $base"
@@ -124,7 +115,7 @@ fi
 
 done_list=""
 for name in $plugins; do
-    IFS=. read -r major minor patch <<<"$(version_in "$tip" "$name")"
+    IFS=. read -r major minor patch <<<"$(version_in "$repo" "$tip" "$name")"
     case "$major.$minor.$patch" in *[!0-9.]* | .* | *. | *..*) undo "BUMP REFUSED: $name: $base has no x.y.z version" ;; esac
     step="$level"
     # a breaking change takes a major step only once the plugin is past 0.x
