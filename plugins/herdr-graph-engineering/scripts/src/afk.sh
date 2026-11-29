@@ -33,15 +33,20 @@ afk_line() { # session -> one line for people
         "AFK on, tiers \(.tiers | map(tostring) | join(",")), lanes \(if (.lanes | length) == 0 then "all" else .lanes | join(",") end), queued ideas \(if .queued then "yes" else "no" end), worktree removal \(if .cleanup then "yes" else "no" end), until \(if (.until // "") == "" then "you return" else .until end) (since \(.since))" end'
 }
 
+# A toggle with a lane scope (automerge, autodone, autoclose):
 # "on (lane|repository|session)", "off (...)" or "off": the narrowest setting wins.
-automerge_state() { # session, repo root, lane
-    local entry root="$2"
-    entry="$(repo_entry "$2" 2>/dev/null)" && root="${entry#*$'\t'}"
-    session_json "$1" | jq -r --arg r "$root" --arg l "$3" '(.automerge // {}) as $a
+toggle_state() { # key, session, repo root, lane
+    local entry root="$3"
+    entry="$(repo_entry "$3" 2>/dev/null)" && root="${entry#*$'\t'}"
+    session_json "$2" | jq -r --arg k "$1" --arg r "$root" --arg l "$4" '(.[$k] // {}) as $a
         | if $l != "" and ($a.lanes[$r + "|" + $l] // "") != "" then "\($a.lanes[$r + "|" + $l]) (lane)"
           elif ($a.repos[$r] // "") != "" then "\($a.repos[$r]) (repository)"
           elif ($a.session // "") == "on" then "on (session)"
           else "off" end'
+}
+
+automerge_state() { # session, repo root, lane
+    toggle_state automerge "$@"
 }
 
 # The session whose toggles govern a lane: the one given, else its owner's, else the default.

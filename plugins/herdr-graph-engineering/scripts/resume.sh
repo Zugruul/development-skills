@@ -137,6 +137,7 @@ def next:
       elif .question != "" then "ask the user: \(.question | one) (answer with herdr:prompt when an agent asked, then lane.sh answer)"
       elif ($run | length) > 0 then
         [ $run[] | if .drift.kind == "pass" then "\(.agent) finished: pass \(.drift.ref): check it, then lane.sh node --lane \($l.lane) --node \(.node) --status done --result pass --ref \(.drift.ref)"
+          elif .drift.kind == "changes" then "\(.agent) finished: changes \(.drift.ref): read the findings, then lane.sh node --lane \($l.lane) --node \(.node) --status done --result changes --ref \(.drift.ref)"
           elif .drift.kind == "fail" then "\(.agent) finished: fail \(.drift.ref): check it, then lane.sh node --lane \($l.lane) --node \(.node) --status failed --result fail --ref \(.drift.ref)"
           elif .drift.kind == "agent-failed" then "\(.agent) failed (\(.drift.ref)): read its screen and tell the user"
           elif ((.drift.kind // "") | startswith("step-")) then "\(.agent) step \(.drift.ref): check it, then lane.sh step --lane \($l.lane) --node \(.node)"
@@ -147,9 +148,12 @@ def next:
           elif .live == "working" then "wait: the watcher wakes you when \(.agent) changes"
           else "\(.agent) has settled (\(.live)): read its screen for NODE \(.node) RESULT, check it, record it" end ] | join("; ")
       elif ($failed | length) > 0 then [ $failed[] | "lane.sh retry --lane \($l.lane) --node \(.node)" ] | join("; ")
-      elif .section == "done" then
+      elif (.finished | not) and ($unmet | length) > 0 and all(.nodes[]; .status == "done" or .status == "skipped") then
+        "finish extra done: \($unmet | join("; ")), then lane.sh done-extra --lane \(.lane) --met N"
+      elif .finished then
         if (openprs | length) > 0 then "ask the user to merge #\(openprs[0].number)" + (if openprs[0].isDraft then " (it is a draft: ask before marking it ready)" else "" end)
         elif ($unmet | length) > 0 then "finish extra done: \($unmet | join("; "))"
+        elif .disposed != true then "ask the user to dispose of the agent; on their yes: dispose.sh --lane \(.lane) --repo \(.root) --yes (auto-done on: cleanup.sh check does it)"
         elif (.cleanup // "") == "confirmed" then "cleanup.sh run --lane \(.lane) --repo \(.root) (the user said yes)"
         elif (.cleanup // "") == "declined" then "nothing: the user declined cleanup"
         elif (.cleanup // "") == "ready" then "ask the user to confirm cleanup (cleanup.sh check already asked; their yes or no is not recorded yet)"
@@ -209,7 +213,9 @@ render() {
     jq -r '(.queued // []) | if length == 0 then "  (none)" else .[] | "  #\(.id) \(.lane)" + (if .repo then " (repo \(.repo))" else "" end) + (if .ref then " brief \(.ref)" else "" end) + ": \(.text)" end' <<<"$sess"
     if [ -n "$name" ]; then
         afk_line "$name"
-        printf 'AUTOMERGE %s\n' "$(jq -r '(.automerge // {}) as $a | "session \($a.session // "" | if . == "" then "off" else . end)" + ([($a.repos // {}) | to_entries[] | ", repository \(.key) \(.value)"] + [($a.lanes // {}) | to_entries[] | ", lane \(.key) \(.value)"] | join(""))' <<<"$sess")"
+        for t in automerge autodone autoclose; do
+            printf '%s %s\n' "${t^^}" "$(jq -r --arg k "$t" '(.[$k] // {}) as $a | "session \($a.session // "" | if . == "" then "off" else . end)" + ([($a.repos // {}) | to_entries[] | ", repository \(.key) \(.value)"] + [($a.lanes // {}) | to_entries[] | ", lane \(.key) \(.value)"] | join(""))' <<<"$sess")"
+        done
         n="$(jq '[(.decisions // [])[] | select(.seen != true)] | length' <<<"$sess")"
         [ "$n" -eq 0 ] || echo "DECIDED AND NOT SHOWN: $n (decide.sh digest, then decide.sh seen)"
     fi

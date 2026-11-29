@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# brief.sh -- sends a brief or follow-up to an agent as its raw text. The file is the record;
+# the agent gets the file's bytes as its prompt, submitted once, never a path to read.
+# Usage: brief.sh send --agent A [--pane P] --file F [--steer]
+#   --pane P  the pane the agent must be in; nothing is sent when it is elsewhere
+#   --steer   send although the agent is working (the user wants to steer it now)
+# Measured with Herdr 0.9.5 on Linux, in an isolated server:
+#   - `agent prompt` delivers its argument byte for byte (newlines, quotes, a leading "-"),
+#     as a bracketed paste when the program asked for one, then one Enter;
+#   - 131071 bytes arrive whole; a longer argument never starts (Linux limits one argument);
+#   - `pane send-text` is literal and adds no paste markers; 400000 bytes sent in chunks between
+#     our own markers, then one Enter, arrived byte for byte.
+# So: up to HERDR_GRAPH_PROMPT_MAX bytes (100000) one `agent prompt`; above it, chunks as one
+# bracketed paste (every agent TUI asks for bracketed paste). Herdr passes ESC through, which
+# could end a paste early, so text with control characters (but tab, LF, CR) is refused.
+# "Arrived" means Herdr saw the agent start on it: no screen shows a long prompt whole.
+# Exit codes: 0 sent, 1 not sent (error), 2 usage, 3 blocked, 4 working (both: nothing sent),
+# 5 unconfirmed or partial (never send it again before reading the screen), 6 not in that pane.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=src/herdr.sh
+. "$HERE/src/herdr.sh"
+
+USAGE="brief.sh send --agent A [--pane P] --file F [--steer]"
+MAX="${HERDR_GRAPH_PROMPT_MAX:-100000}"
+CHUNK=30000 # characters: at most 120000 bytes of UTF-8, under the argument limit
+WAIT="${HERDR_GRAPH_BRIEF_WAIT:-30}" # seconds to see the agent start
+
+[ "${1:-}" = send ] || usage "$USAGE"
+shift
+agent="" want_pane="" file="" steer=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --agent) need_value "$1" $#; agent="$2"; shift 2 ;;
+        --pane) need_value "$1" $#; want_pane="$2"; shift 2 ;;
+        --file) need_value "$1" $#; file="$2"; shift 2 ;;
+        --steer) steer=1; shift ;;
+        *) usage "$USAGE" ;;
+    esac
+done
+[ -n "$agent" ] && [ -n "$file" ] || usage "$USAGE"
+for t in herdr jq; do command -v "$t" >/dev/null 2>&1 || die "MISSING TOOL: $t is not on PATH" 2; done
+[ -f "$file" ] && [ -r "$file" ] || die "NOT SENT: no readable file at $file" 1
+LC_ALL=C grep -q '[^[:space:]]' "$file" || die "NOT SENT: $file is empty" 1
+bytes="$(($(wc -c <"$file")))"
+[ "$(($(LC_ALL=C tr -d '\011\012\015' <"$file" | LC_ALL=C tr -dc '\000-\037\177' | wc -c)))" -eq 0 ] ||
+    die "NOT SENT: $file holds control characters (such as ESC, from colored output); remove them" 1
+# the x keeps the trailing newlines that $( ) would drop
+text="$(cat "$file"; printf x)"
+text="${text%x}"
+printf '%s' "$text" | cmp -s - "$file" || die "NOT SENT: $file could not be read byte for byte" 1
+
+agent_get "$agent" || die "NOT SENT: no agent $agent" 1
+status="$(af agent_status)" pane="$(af pane_id)" seq="$(af state_change_seq)"
+[ -z "$want_pane" ] || [ "$want_pane" = "$pane" ] || die "NOT SENT: agent $agent is in pane $pane, not $want_pane" 6
+[ "$status" != blocked ] || die "NOT SENT: $agent is blocked on a dialog; answer it first" 3
+[ "$status" != working ] || [ "$steer" -eq 1 ] || die "NOT SENT: $agent is working; wait for it, or add --steer if the user wants to steer it now" 4
+
+unconfirmed() { # why
+    printf 'UNCONFIRMED: %s. Do not send it again before reading the screen: text unsent in the input box takes "herdr agent send-keys %s enter"; an agent working on it has it.\n' "$1" "$agent"
+    screen "$agent" visible 40
+    printf '%s\n' "$SCREEN_TEXT"
+    exit 5
+}
+sent() { # how, what Herdr showed
+    printf 'SENT %s bytes of %s to %s (%s, 1 submit); %s\n' "$bytes" "$file" "$agent" "$1" "$2"
+    exit 0
+}
+
+if [ "$(printf '%s' "$text" | wc -c)" -le "$MAX" ]; then
+    if [ "$status" = working ]; then
+        herdr_call agent prompt "$agent" "$text"
+    else
+        # returns at the first state after Herdr saw the agent start, not at the end of the turn
+        herdr_call agent prompt "$agent" "$text" --wait --until working --until idle --until "done" --until blocked --timeout "$((WAIT * 1000))"
+    fi
+    if [ "$HC_RC" -ne 0 ]; then
+        case "$(err_code)" in
+            agent_blocked) die "NOT SENT: $agent is blocked on a dialog; answer it first" 3 ;;
+            agent_not_found | agent_not_ready) die "NOT SENT: $(err_text)" 1 ;;
+            *) unconfirmed "$(err_text)" ;;
+        esac
+    fi
+    [ "$status" != working ] || sent "agent prompt" "it was already working, so its start on this text is not confirmed"
+    sent "agent prompt" "it started on it"
+fi
+
+# jq cuts on characters; bytes it would change (not UTF-8) must be found before anything is sent
+jq -Rsj . "$file" | cmp -s - "$file" || die "NOT SENT: $file is not valid UTF-8" 1
+length="$(jq -Rs length "$file")"
+partial() {
+    herdr pane send-text "$pane" $'\033[201~' >/dev/null 2>&1
+    die "PARTIAL: herdr failed while sending: $(err_text). Nothing was submitted, but the input box of $agent may hold part of the text: read the screen and clear it before sending again." 5
+}
+herdr_call pane send-text "$pane" $'\033[200~'
+[ "$HC_RC" -eq 0 ] || partial
+at=0 chunks=0
+while [ "$at" -lt "$length" ]; do
+    part="$(jq -Rsj --argjson a "$at" --argjson n "$CHUNK" '.[$a:$a + $n]' "$file"; printf x)"
+    herdr_call pane send-text "$pane" "${part%x}"
+    [ "$HC_RC" -eq 0 ] || partial
+    at=$((at + CHUNK)) chunks=$((chunks + 1))
+done
+herdr_call pane send-text "$pane" $'\033[201~'
+[ "$HC_RC" -eq 0 ] || partial
+herdr_call pane send-keys "$pane" enter
+[ "$HC_RC" -eq 0 ] || unconfirmed "the Enter failed: $(err_text)"
+[ "$status" != working ] || sent "$chunks chunks in one paste" "it was already working, so its start on this text is not confirmed"
+end=$((SECONDS + WAIT))
+while :; do
+    agent_get "$agent" || unconfirmed "the agent left Herdr"
+    case "$(af agent_status)" in working | blocked) break ;; esac
+    [ "$(af state_change_seq)" = "$seq" ] || break
+    [ "$SECONDS" -lt "$end" ] || unconfirmed "no activity within ${WAIT}s of the Enter"
+    sleep "$INTERVAL"
+done
+sent "$chunks chunks in one paste" "it started on it"

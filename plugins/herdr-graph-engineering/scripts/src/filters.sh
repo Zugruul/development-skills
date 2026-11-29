@@ -25,6 +25,7 @@ FILTER_JQ='
         {id: "working", name: "working", title: "WORKING", key: "W"},
         {id: "reviewing", name: "reviewing", title: "REVIEWING", key: "V"},
         {id: "merging", name: "merging", title: "MERGING", key: "M"},
+        {id: "merge", name: "waiting to merge", title: "WAITING TO MERGE", key: ""},
         {id: "done", name: "done", title: "DONE", key: "D"},
         {id: "closed", name: "closed", title: "CLOSED", key: "C"}];
     def section_list($f): . as $v | known_sections as $k | [$k[].id] as $ids

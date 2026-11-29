@@ -98,7 +98,7 @@ check_absent "the unticked state's PR line is hidden" "● #12" "$out"
 check "and the lane says so" "+1 PR hidden by the filter" "$out"
 
 echo "== filters: nothing matches, no lanes =="
-sample; tsave any '["needs","planning","working","reviewing","merging","verifying","done","closed"]'
+sample; tsave any '["needs","planning","working","reviewing","merging","merge","verifying","done","closed"]'
 out="$(frame)"
 check "no matching lane says so" " No lanes match." "$out"
 check "with a reset" " [reset filters]" "$out"
@@ -115,7 +115,7 @@ check "with needs you unticked the entry stays, counted alone" "NEEDS YOU (1);PL
 check "and its prompt line" "▶ go on" "$out"
 sample; tnofile
 check "with the lane shown it counts both" "NEEDS YOU (2);PLANNING (1);" "$(theads "$(frame)")"
-sample; tsave any '["needs","planning","working","reviewing","merging","verifying","done","closed"]'
+sample; tsave any '["needs","planning","working","reviewing","merging","merge","verifying","done","closed"]'
 out="$(frame)"
 check "no matching lane: the entry, then the reset" "● orchestrator" "$out"
 check "and no lanes match" " No lanes match." "$out"
@@ -220,7 +220,7 @@ check "one entry per screen row" "20" "$(wc -l <<<"$map" | tr -d ' ')"
 check "footer rows say F, with the buttons' columns" "1" "$(tail -1 <<<"$map" | grep -cE '^20 F@filters=[0-9]+-[0-9]+;interval=[0-9]+-[0-9]+;refresh=[0-9]+-[0-9]+$')"
 check "the filtered row has its reset" "1" "$(grep -cE '^[0-9]+ F@reset=[0-9]+-[0-9]+$' <<<"$map")"
 check "list rows never start with S or F, and stop above the footer" "ok" "$(awk '$2 ~ /^F/ { f = 1; next } f { bad = 1 } END { print bad ? "bad" : "ok" }' <<<"$map")"
-sample; tsave any '["needs","planning","working","reviewing","merging","verifying","done","closed"]'
+sample; tsave any '["needs","planning","working","reviewing","merging","merge","verifying","done","closed"]'
 check "the reset of an empty list is on the map" "-1@reset=2-16" "$(ft --frame --width 60 --rowmap)"
 out="$(frame)"
 r="$(trow '[reset filters]' "$out")"
@@ -359,7 +359,7 @@ for g in S P G; do check "$g $g cancels" "none" "$(after "F$g${g}N")"; done
 check "A does nothing" "none" "$(after 'FAN')"
 check "T 1 unticks the first type" '["any",[],[],["custom: spike"],[]]' "$(after 'FT1')"
 check "G 1 unticks the first repository" '["any",[],[],[],["/work/billing-api"]]' "$(after 'FG1')"
-check "S T unticks every state" '["any",["needs","planning","working","reviewing","merging","verifying","done","closed"],[],[],[]]' "$(after 'FST')"
+check "S T unticks every state" '["any",["needs","planning","working","reviewing","merging","merge","verifying","done","closed"],[],[],[]]' "$(after 'FST')"
 check "T again ticks them all" '["any",[],[],[],[]]' "$(after 'FSTT')"
 check "from a mixed group, S T ticks all" '["any",[],[],[],[]]' "$(after 'FSNST')"
 check "T T unticks every type" '["any",[],[],["custom: spike","fast","pair","plan","review","solo"],[]]' "$(after 'FTT')"
@@ -462,10 +462,10 @@ for w in 28 30 40 48 56; do
     out="$(printf 'F' | ft --frame --width "$w" --feed)"
     sheet="$(sed -n '/Filters/,/┄/p' <<<"$out")"
     check "at $w columns the sheet fits" "1" "$([ "$(widest "$sheet")" -le $((w - 1)) ] && echo 1)"
-    check "each chip keeps its count" "17" "$(grep -oE '[✓·] [^✓·]*[^ ] [0-9]+( |$)' <<<"$(grep -v 'R [✓·]' <<<"$sheet" | sed '1d;$d')" | wc -l | tr -d ' ')"
+    check "each chip keeps its count" "18" "$(grep -oE '[✓·] [^✓·]*[^ ] [0-9]+( |$)' <<<"$(grep -v 'R [✓·]' <<<"$sheet" | sed '1d;$d')" | wc -l | tr -d ' ')"
 done
-check "at 28 columns only a name that does not fit is cut, its count stays" "custom: sp… 1" "$(printf 'F' | ft --frame --width 28 --feed)"
-check "one cut name only" "1" "$(printf 'F' | ft --frame --width 28 --feed | sed -n '/Filters/,/┄/p' | grep -c '…')"
+check "at 28 columns a name that does not fit is cut, its count stays" "custom: sp… 1" "$(printf 'F' | ft --frame --width 28 --feed)"
+check "only the two names that do not fit are cut" "2" "$(printf 'F' | ft --frame --width 28 --feed | sed -n '/Filters/,/┄/p' | grep -c '…')"
 check "at 40 columns nothing is cut" "0" "$(printf 'F' | ft --frame --width 40 --feed | sed -n '/Filters/,/┄/p' | grep -c '…')"
 
 echo "== filters: escape sequences =="
