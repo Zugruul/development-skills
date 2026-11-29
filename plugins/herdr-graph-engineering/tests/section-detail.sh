@@ -438,7 +438,7 @@ check "and says why" "not opened: not a regular file" "$out"
 mkdir -p "$D_REPO/docs/dir.md"
 dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/dir.md >/dev/null
 check "a directory is not read" "Cannot show this file: not a regular file" "$(rview odd 80 20 report)"
-{ printf '# Big\n\n'; head -c 300000 /dev/zero | tr '\0' 'a' | fold -w 100; printf '\n## B\n\n## LAST-HEADING\n'; } >"$D_REPO/docs/big.md"
+{ printf '# Big\n\n'; head -c 300000 /dev/zero | tr '\0' 'a' | fold -w 200; printf '\n## B\n\n## LAST-HEADING\n'; } >"$D_REPO/docs/big.md"
 dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/big.md >/dev/null
 out="$(rview odd 80 70 report)"
 check "only the first 256 KiB are read, and the view says so" "Only the first 256 KiB are shown." "$out"
