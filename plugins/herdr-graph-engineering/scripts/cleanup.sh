@@ -258,6 +258,42 @@ withdraw_early() { # file, lane
     ! asking "$1" merged-early || { lane_sh withdraw --lane "$2" --kind merged-early && printf 'WITHDRAWN %s (merged early no longer holds)\n' "$2"; }
 }
 
+# Where the lane's own repository records its linked worktree: sets ADMIN (the record folder) and
+# COMMON (the git common dir). Read before a removal, while the checkout still exists.
+record_of() { # checkout
+    ADMIN="" COMMON=""
+    local own common
+    [ -n "$1" ] && [ -d "$1" ] || return 0
+    own="$(git -C "$1" rev-parse --path-format=absolute --git-dir)" common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)"
+    [ "$own" = "$common" ] || ADMIN="$own" COMMON="$common"
+}
+
+# After a failed removal (record_of ran before it): true when the checkout is gone and git no longer
+# lists it. Git may then be unable to delete its record folder because another tool keeps files in it.
+removed_anyway() { # checkout
+    local list
+    [ -n "$ADMIN" ] && [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+    list="$(git --git-dir="$COMMON" worktree list --porcelain 2>/dev/null)" || return 1
+    ! grep -qxF -- "worktree $1" <<<"$list"
+}
+
+# Finishes such a removal: names the record folder that is left, never deleting it, and closes the
+# workspace that herdr left open.
+after_leftover() { # workspace
+    local out
+    # shellcheck disable=SC2012  # names are only shown; find -printf is not portable to macOS
+    if [ -d "$ADMIN" ]; then
+        printf 'LEFTOVER %s (holds: %s) git could not delete this record folder; nothing in it was deleted. To tidy it, after you check it: rm -r -- %q\n' \
+            "$ADMIN" "$(LC_ALL=C ls -Ap "$ADMIN" | awk '{printf "%s%s", s, $0; s = ", "}')" "$ADMIN"
+    fi
+    if ! out="$(herdr workspace close "$1" 2>&1)"; then
+        case "$out" in
+            *workspace_not_found*) ;;
+            *) printf 'WORKSPACE NOT CLOSED %s: %s\n' "$1" "$out" ;;
+        esac
+    fi
+}
+
 # A lane that is not up for cleanup but whose own pull request merged: its own question, never
 # "cleanup". Only a recorded pull request, or the cache's by the branch rule, then a fresh look.
 early_check() { # file, lane
@@ -423,8 +459,12 @@ remove_worktree() { # file, lane
         die "NOT READY: an agent of lane $2 is still active:
 $(printf '%s\n' "$tabs" | grep -E '^KEEP [^ ]+ \((running|blocked|agent is )')" 6
     fi
-    out="$(herdr worktree remove --workspace "$ws" 2>&1)" || die "WORKTREE NOT REMOVED: herdr worktree remove --workspace $ws failed: $out
+    record_of "$WT"
+    if ! out="$(herdr worktree remove --workspace "$ws" 2>&1)"; then
+        removed_anyway "$WT" || die "WORKTREE NOT REMOVED: herdr worktree remove --workspace $ws failed: $out
 The lane stays open; tell the user."
+        after_leftover "$ws"
+    fi
 }
 
 WAIT_PREFIX="AFK WAIT"
