@@ -21,14 +21,15 @@
 # a pull request, a file reference, the CLOSED header, "… n more"): Up and Down move the
 # selection one element at a time, scrolling so it stays visible; Left folds the selected
 # element's lane (or shows the first closed lanes again), Right unfolds it (or shows them all).
-# The selected element's rows start with › in the padding column. Every other keystroke is
+# The selected element's rows start with › in the padding column (a prompt line's with ┃,
+# so it never stands as a second arrow beside ▶). Every other keystroke is
 # read and ignored (no key quits, presses or disarms anything). The wheel scrolls the lanes
 # three lines a notch; below the last line there is room of 30% of the visible height. The
 # one other input is panel-action.sh refresh, which sends the private sequence ESC [ 99 ~
 # (no key sends it).
 # Layout: no title (Herdr's pane border shows "Graph"), one column of padding each side; the
 # lanes from the first line, each starting with its chevron and its lines hanging under it,
-# NEEDS YOU, WORKING, DONE, CLOSED; a thin divider; the footer pinned to the pane's bottom, its
+# NEEDS YOU, WORKING, WAITING TO MERGE, DONE, CLOSED; a thin divider; the footer pinned to the pane's bottom, its
 # last line ending with the [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
 # A lane's first line ends with its buttons, right-aligned: [detail] (the selected lane only),
@@ -51,7 +52,9 @@
 # At the top of NEEDS YOU: the orchestrators' own entries (session.sh add --list needs), each
 # "● orchestrator" with [done] (asks first: session.sh del), what the user must do, and one
 # "▶" line per prompt. A click on a prompt line runs notify.sh prompt: it clears the
-# orchestrator's input box and types the text there, without Enter.
+# orchestrator's input box and types the text there, without Enter. While the orchestrator
+# works, the line says it waits; the live panel looks every PROMPT_POLL seconds (and on a
+# refresh) and types it once the orchestrator is idle. A second click cancels.
 # It only reads: the lane files, the session files and Herdr, through status.sh. Every write still goes
 # through lane.sh and every answer through the orchestrator.
 # Refresh: automatic every interval; the interval cycles 5s, 10s, 15s, 30s, 1m, 5m with the
@@ -107,13 +110,17 @@ configured_interval() {
 
 VIEW="[]"
 # What the orchestrators themselves need from the user (session.sh add --list needs):
-# [{session, id, text, prompts}], drawn at the top of NEEDS YOU.
+# [{session, id, text, prompts, mark}], drawn at the top of NEEDS YOU. mark: {n, state} of
+# the entry's prompt that waits or was typed (<session>.prompt.json), or null.
 ORCH="[]"
 orch_needs() {
-    local f
+    local f mark
     for f in "$(session_dir)"/*.yaml; do
         [ -f "$f" ] || continue
-        read_json "$f" | jq -c --arg s "$(basename "$f" .yaml)" '(.needs // [])[] | {session: $s, id, text, prompts: (.prompts // [])}'
+        mark="$(jq -c 'objects' "${f%.yaml}.prompt.json" 2>/dev/null)"
+        read_json "$f" | jq -c --arg s "$(basename "$f" .yaml)" --argjson m "${mark:-null}" '(.needs // [])[] | . as $e
+            | {session: $s, id, text, prompts: (.prompts // []),
+               mark: (if $m != null and $m.id == $e.id and $e.prompts[$m.n] == $m.text then $m else null end)}'
     done 2>/dev/null | jq -cs '.'
 }
 UPDATED=""
@@ -130,13 +137,13 @@ refresh_view() {
 SEEN="{}"
 mark_seen() { SEEN="$(jq -c 'map({(.lane): .section}) | add // {}' <<<"$VIEW")"; }
 
-# The display order: NEEDS YOU, WORKING, DONE, then CLOSED newest first, the first five
+# The display order: NEEDS YOU, WORKING, WAITING TO MERGE, DONE, then CLOSED newest first, the first five
 # unless ALLCLOSED (a click on "… n more"). body, lane_at and lane_count share it.
 ALLCLOSED=0
 # shellcheck disable=SC2016
 ORDER_JQ='
     def ordered($all): [.[] | select(.section == "needs")] + [.[] | select(.section == "working")]
-        + [.[] | select(.section == "done")]
+        + [.[] | select(.section == "merge")] + [.[] | select(.section == "done")]
         + ([.[] | select(.section == "closed")] | sort_by([.closed, .lane]) | reverse
            | if $all == 1 then . else .[:5] end);'
 
@@ -198,7 +205,7 @@ body() { # selected index, width
         def chain: [.nodes[] | "\(.node) \(markcolour)\(mark)"
                      + (if .max > 0 and .retries > 0 then " \(.retries)/\(.max)" else "" end) + $c.fg]
                    | join(" \($c.grey)→\($c.fg) ");
-        def title: {"needs": "NEEDS YOU", "working": "WORKING", "done": "DONE", "closed": "CLOSED"}[.];
+        def title: {"needs": "NEEDS YOU", "working": "WORKING", "merge": "WAITING TO MERGE", "done": "DONE", "closed": "CLOSED"}[.];
         def isfolded: .lane as $n | ($folded | contains("|\($n)|")) != (.section == "closed");
         # a button: {id, key (armed as [confirm]; "" never), label, green} -> + {t: styled, n: columns}
         def button: . + (if .key != "" and $armed == .key
@@ -247,6 +254,7 @@ body() { # selected index, width
               ( ([(.open_criteria // [])[] | {k: "", l: ("open: \(.)" | styled($c.grey; $n))}]) as $open
               | (if isfolded then $open else
                  [ {k: "", l: [chain]},
+                   (if (.waiting_merge // "") != "" then {k: "", l: ("waiting to merge: \(.waiting_merge)" | styled($c.grey; $n))} else empty end),
                    (if .question != "" then {k: "", l: ("? \(.question)" | styled($c.red; $n))} else empty end),
                    (.attention // [] | .[] | {k: "", l: ("! \(.)" | styled($c.red; $n))}),
                    (.nodes[] | select((.progress // "") != "") | {k: "", l: ("\(.node): \(.progress)" | styled($c.grey; $n))}),
@@ -268,9 +276,12 @@ body() { # selected index, width
                | withbuttons([{id: "done", key: $done, label: "[done]"}])
                | .l |= " \(.)" | withmap("o\($k)\u001fo\($k)")),
               (.text | gsub("[\u0000-\u001f]+"; " ") | wrap($w - 4)[] | "-1|   \(.)"),
-              (.prompts | to_entries[] | .key as $n
-               | .value | wrap($w - 6) | to_entries[]
-               | "\(if .key == 0 then "p\($k):\($n)\u001f" else "" end)p\($k):\($n)|   \(if .key == 0 then "▶ " else "  " end)\(.value)");
+              (.mark as $m | .prompts | to_entries[] | .key as $n
+               | (.value | wrap($w - 6) | to_entries[]
+                  | "\(if .key == 0 then "p\($k):\($n)\u001f" else "" end)p\($k):\($n)|   \(if .key == 0 then "▶ " else "  " end)\(.value)"),
+                 (select($m != null and $m.n == $n)
+                  | if $m.state == "waiting" then "waiting: the orchestrator is busy" else "inserted: press Enter in the orchestrator" end
+                  | wrap($w - 6)[] | "p\($k):\($n)|     \($c.grey)\(.)\($c.fg)"));
         ([.[] | select(.section == "closed")] | length) as $nclosed
         | ([.[] | select(.section == "closed" and isreview)] | length) as $nreviews
         | ordered($all) as $l
@@ -443,9 +454,11 @@ scroll_view() { # width, room
 }
 
 line_out() { # line index -> the line as drawn: the selected element's rows start with ›, except
-    # a lane's first line, which shows its selection already (◂ and the background)
-    local l="${TOP[$1]}"
-    if [ "$CUR" -ge 0 ] && ! [[ "${TOPEL[$CUR]}" =~ ^L[^/]*$ ]] && [ "$1" -ge "$CUR" ] && el_end "$CUR" && [ "$1" -le "$EL_END" ]; then l="${l/ /›}"; fi
+    # a lane's first line, which shows its selection already (◂ and the background); a prompt
+    # line's start with ┃, which is no second arrow beside its ▶
+    local l="${TOP[$1]}" mark="›"
+    [ "$CUR" -lt 0 ] || case "${TOPKIND[$CUR]}" in p*) mark="┃" ;; esac
+    if [ "$CUR" -ge 0 ] && ! [[ "${TOPEL[$CUR]}" =~ ^L[^/]*$ ]] && [ "$1" -ge "$CUR" ] && el_end "$CUR" && [ "$1" -le "$EL_END" ]; then l="${l/ /$mark}"; fi
     printf '%s' "$l"
 }
 
@@ -628,6 +641,28 @@ type_orch_prompt() {
     local entry="${1%:*}" out
     out="$(bash "$HERE/notify.sh" prompt --session "${entry%:*}" --id "${entry##*:}" --index "${1##*:}" 2>&1)"
     MSG="${out##*$'\n'}"
+    ORCH="$(orch_needs)"
+}
+
+# Types a prompt that waits for its orchestrator (notify.sh prompt --retry). Exit 0 when a
+# prompt line changed, so it needs a redraw.
+PROMPT_POLL=2
+prompt_waits() { # whether any session has a waiting or typed prompt to watch
+    local f
+    for f in "$(session_dir)"/*.prompt.json; do [ ! -f "$f" ] || return 0; done
+    return 1
+}
+prompt_retry() {
+    local f out changed=1
+    for f in "$(session_dir)"/*.prompt.json; do
+        [ -f "$f" ] || continue
+        if out="$(bash "$HERE/notify.sh" prompt --session "$(basename "$f" .prompt.json)" --retry 2>&1)"; then
+            changed=0
+            [ -z "$out" ] || MSG="${out##*$'\n'}"
+        fi
+    done
+    [ "$changed" -ne 0 ] || ORCH="$(orch_needs)"
+    return "$changed"
 }
 
 # The confirmed [done] of an orchestrator entry (done|session|id): it leaves NEEDS YOU.
@@ -708,7 +743,7 @@ arrow() { # up | down | left | right
 act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
     local lane k idx rest map hit line
     case "$1" in
-        refresh) refresh_view; return 0 ;;
+        refresh) prompt_retry; refresh_view; return 0 ;;
         wheelup) SCROLL=$((SCROLL - 3)); [ "$SCROLL" -ge 0 ] || SCROLL=0; return 0 ;;
         wheeldown) SCROLL=$((SCROLL + 3)); return 0 ;; # the next view keeps it in range
         up | down | left | right) arrow "$1"; return 0 ;;
@@ -921,11 +956,12 @@ trap 'RESIZED=1' WINCH
 
 refresh_view
 mark_seen
-last=$SECONDS
+last=$SECONDS polled=$SECONDS
 draw
 while :; do
     wait_s=$((interval - (SECONDS - last)))
     [ "$wait_s" -ge 1 ] || wait_s=1
+    if [ "$wait_s" -gt "$PROMPT_POLL" ] && prompt_waits; then wait_s="$PROMPT_POLL"; fi
     read_key "$wait_s"
     if [ "$RESIZED" -eq 1 ]; then
         RESIZED=0
@@ -933,7 +969,12 @@ while :; do
     fi
     case "$KEY" in
         click | refresh | wheelup | wheeldown | up | down | left | right) ;;
-        *) # a timeout or a keystroke (ignored): only the timer
+        *) # a timeout or a keystroke (ignored): only the timer and a waiting prompt. Never
+            # before a click is acted on: a redraw would move the rows under it.
+            if [ $((SECONDS - polled)) -ge "$PROMPT_POLL" ]; then
+                polled=$SECONDS
+                ! prompt_retry || draw
+            fi
             if [ $((SECONDS - last)) -ge "$interval" ]; then
                 refresh_view
                 last=$SECONDS
