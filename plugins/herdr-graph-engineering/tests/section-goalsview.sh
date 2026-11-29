@@ -81,7 +81,7 @@ check "a narrow pane drops the times and keeps the result" "1" "$(grep -cE '^ �
 check "the status line names the keys" "↑↓ move · Enter open · Esc close" "$out"
 for w in 28 32 40 60; do
     f="$(gv flow "$w" 30)"
-    check "at $w columns every row fits" "ok" "$([ "$(vwidest "$f")" -le "$w" ] && echo ok || vwidest "$f")"
+    check "at $w columns every row fits" "ok" "$(if [ "$(vwidest "$f")" -le "$w" ]; then echo ok; else vwidest "$f"; fi)"
     check "at $w columns the view is as high as the pane" "30" "$(wc -l <<<"$f" | tr -d ' ')"
 done
 
