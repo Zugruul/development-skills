@@ -98,7 +98,8 @@ before="$(dg panel --frame --width 48 --height 18 --selected "$BIG" | dstill)"
 close="$(dat "$out" "[close]")"
 out="$(dview 48 18 "$BIG" "$close" | dstill)"
 check "[close] brings back the list with the same selection" "same" "$([ "$out" = "$before" ] && echo same || diff <(echo "$before") <(echo "$out"))"
-for w in 30 40 48; do
+check "[detail] opens at 30 columns, with the short tab names" "‹grf›" "$(dview 30 18 "$BIG")"
+for w in 40 48; do
     check "[detail] opens at $w columns" "‹graph›" "$(dview "$w" 18 "$BIG")"
 done
 # a fold and the scroll survive the view
@@ -349,7 +350,10 @@ rview() {
     local l="$1" w="$2" h="$3" tab="$4" f x
     shift 4
     f="$(dg panel --frame --width "$w" --height "$h" --view "$l")"
-    f="$(dat "$f" "[$tab]")"
+    local name="$tab"
+    # below 32 columns the tabs have short names
+    if [ "$w" -lt 32 ]; then case "$tab" in report) name=rpt ;; info) name=inf ;; esac; fi
+    f="$(dat "$f" "[$name]")"
     { printf '%b' "$f"; for x in "$@"; do printf '%b' "$x"; done; } | dg panel --frame --width "$w" --height "$h" --view "$l" --feed
 }
 # rclick LANE WIDTH HEIGHT TAB TEXT [nth]: click TEXT in that tab
@@ -467,7 +471,7 @@ check "the long path takes more than one row" "wrapped" "$(grep -qF "$long" <<<"
 : >"$D_TMP/opener.log"
 rview rep 28 24 report "$(dat "$f" "too.md")" >/dev/null; sleep 0.3
 check "a click on its last row opens the whole path" "$D_REPO/$long" "$(cat "$D_TMP/opener.log")"
-check "--rowmap names each link's columns, on every row of a wrapped one" "rows=3" "rows=$(printf '%b' "$(dat "$(dg panel --frame --width 28 --height 24 --view rep)" "[report]")" | dg panel --frame --width 28 --height 24 --view rep --feed --rowmap | grep -cE '^[0-9]+ V@ref\.1=[0-9]+-[0-9]+$')"
+check "--rowmap names each link's columns, on every row of a wrapped one" "rows=3" "rows=$(printf '%b' "$(dat "$(dg panel --frame --width 28 --height 24 --view rep)" "[rpt]")" | dg panel --frame --width 28 --height 24 --view rep --feed --rowmap | grep -cE '^[0-9]+ V@ref\.1=[0-9]+-[0-9]+$')"
 
 echo "== detail: the info tab =="
 dg lane new --repo "$D_REPO" --lane inf --pattern-file "$D_TMP/big.yaml" --idea "$(printf 'ship the \033[31mexport; see docs/other.md \xe2\x80\xaenow')" --gate "npm test" >/dev/null 2>&1

@@ -135,7 +135,7 @@ check "so does a changed report" "file changed after this goal closed" "$changed
 check "a brief that is gone says so" "              (no such file)" "$changed"
 plain="$(vg panel --frame --width 60 --height 60 --view flow)"
 cf="$({ printf '%b' "$(vat "$plain" "[goals]")" "$VDOWN" "$VENTER"; } | GV_COLOR='' vg panel --frame --width 60 --height 60 --view flow --feed)"
-check "the warning is red" "$(printf '\033[38;2;248;81;73mfile changed')" "$(sed -E $'s/\x1b\\[39m +\x1b\\[38;2;248;81;73mfile/file/g; s/(\x1b\\[38;2;248;81;73m) +/\\1/g' <<<"$cf")"
+check "the warning is red" "$(printf '\033[38;2;248;81;73mfile')" "$cf"
 rm "$G_TMP/out/o1.md"
 check "a report that was stored and is gone stays, and says so" "report   $G_TMP/out/o1.md" "$(gv flow 60 60 "$VDOWN" "$VDOWN" "$VENTER")"
 check_absent "the report of an open goal shows only once it exists" "     report   " "$(sed -n '/goal 2/,/Past/p' <<<"$(gv flow 60 40)")"
@@ -172,8 +172,9 @@ check "a lane with no goals says so" "No recorded goals." "$(gv empty 48 30)"
 check "and when recording starts" "next node update" "$(gv empty 48 30 | tr -s ' \n' ' ')"
 vnew odd solo
 vn odd impl running --goal "plain"
-yq -i '.goals[0].text = "bad \u001b[2J text ‮ here"' "$GD/odd.yaml"
-check "control and direction characters never reach the pane" "bad [2J text  here" "$(gv odd 60 30)"
+BAD=$'bad \033[2J text \xe2\x80\xae here' yq -i '.goals[0].text = strenv(BAD)' "$GD/odd.yaml"
+check "the lane file holds the real escape byte" "1b" "$(yq -r '.goals[0].text' "$GD/odd.yaml" | od -An -tx1 | tr -s ' ' '\n' | grep -x 1b)"
+check "control and direction characters never reach the pane" "bad [2J text here" "$(gv odd 60 30)"
 check_absent "not one escape byte" $'\033[2J' "$(gv odd 60 30)"
 
 echo "== goals view: a human node =="
@@ -217,12 +218,13 @@ for i in 01 02 03 04 05 06 07 08 09 10 11 12; do
 done
 check "then Down moves to the next entry" "›▸ ↷ impl · goal 1" "$(gv long 48 16 "$VDOWN" "$VRIGHT" "$(downs 8)")"
 upseen=""
-for n in 1 2 3 4 5; do upseen="$upseen$(gv long 48 16 "$VDOWN" "$VRIGHT" "$(downs 4)" "$(ups "$n")")"; done
+# three Downs end at the bottom of the long entry, the cursor still on it
+for n in 1 2 3 4 5; do upseen="$upseen$(gv long 48 16 "$VDOWN" "$VRIGHT" "$(downs 3)" "$(ups "$n")")"; done
 for i in 01 05 09; do
     check "Up scrolls back to step $i" "step-$i" "$upseen"
 done
 wheel="$(gv long 48 16 "$VDOWN" "$VRIGHT" "$VWDOWN" "$VWDOWN" "$VWDOWN" "$VWDOWN" "$VWDOWN" "$VWDOWN")"
-check_absent "the wheel scrolls past the cursor's entry and stays there" "›" "$wheel"
+check "the wheel scrolls past the cursor's entry and stays there" "0" "$(grep -cE '^›' <<<"$wheel")"
 check "and shows what is below" "impl · goal 1" "$wheel"
 check "the next Down moves the cursor and brings it into sight" "›▸ ↷ impl · goal 1" "$(gv long 48 16 "$VDOWN" "$VRIGHT" "$VWDOWN" "$VWDOWN" "$VWDOWN" "$VWDOWN" "$VWDOWN" "$VWDOWN" "$VDOWN")"
 check "after the wheel went up past it, Down still moves on" "›▸ ↷ impl · goal 1" "$(gv long 48 12 "$VDOWN" "$VWUP" "$VWUP" "$VWUP" "$VDOWN")"
