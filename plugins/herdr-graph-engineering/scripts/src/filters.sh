@@ -26,6 +26,7 @@ FILTER_JQ='
         {id: "reviewing", name: "reviewing", title: "REVIEWING", key: "V"},
         {id: "merging", name: "merging", title: "MERGING", key: "M"},
         {id: "merge", name: "waiting to merge", title: "WAITING TO MERGE", key: "A"},
+        {id: "merged", name: "merged", title: "MERGED", key: "E"},
         {id: "done", name: "done", title: "DONE", key: "D"},
         {id: "closed", name: "closed", title: "CLOSED", key: "C"}];
     def section_list($f): . as $v | known_sections as $k | [$k[].id] as $ids
@@ -165,9 +166,9 @@ SHEET_JQ='
       {S: "states", P: "PR states", T: "types", G: "repos"}[$tfor] as $what
     | (if $prefix != "" then
          (if $prefix == "P" then (if $f.pr == "state" then "R next · O D M C state · T all on/off" else "R next: \(next_view)" end)
-          elif $prefix == "S" then "N P W V M A D C · T all on/off" else "1-9 · T all on/off" end) as $keys
+          elif $prefix == "S" then "N P W V M A E D C · T all on/off" else "1-9 · T all on/off" end) as $keys
          | (if $prefix == "P" then (if $f.pr == "state" then "R ODMC T" else "R next" end)
-            elif $prefix == "S" then "N P W V M A D C T" else "1-9 T" end) as $few
+            elif $prefix == "S" then "N P W V M A E D C T" else "1-9 T" end) as $few
          | {long: [["\($prefix) … then \($keys)", $c.bold + $c.yellow], ["Esc cancels · ↑↓ scroll", $c.grey]],
             short: ["\($prefix)… \($few) · ↑↓", $c.bold + $c.yellow]}
        elif $tfor != "" then
