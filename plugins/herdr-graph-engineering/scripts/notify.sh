@@ -25,8 +25,13 @@
 #                                      (src/events.sh click_prompt; exit 1: nothing typed, and why;
 #                                      while the orchestrator works the click waits, and a click
 #                                      on the waiting prompt cancels it)
+#                                      A click waits 60 s at most, and never under AFK. A push
+#                                      first removes a typed prompt left unsent for 60 s (or
+#                                      under AFK), only while the box holds exactly that text
 #   notify.sh prompt --session S --retry  the panel's poll: type the waiting prompt once the
-#                                      orchestrator is idle (src/events.sh retry_prompt; exit 1:
+#                                      orchestrator is idle, or drop it (see above); drop the
+#                                      "inserted" mark when the orchestrator works or is gone,
+#                                      or after 10 minutes (src/events.sh retry_prompt; exit 1:
 #                                      nothing changed)
 #   notify.sh ack --session S --lane L [--node N] [--reason R] [--note T]
 #                                      mark the lane's matching open events handled (--node -: the
@@ -36,6 +41,14 @@
 #   notify.sh answered --repo R --lane L --node N  (lane.sh answer) the node's question is acknowledged
 #   notify.sh gate --repo R --lane L --node N     a gate that ran in its tab recorded itself: an event
 #                                      until the lane is written again
+# Reasons that need more than "look" (list shows the text with each):
+#   held              a merged lane stays open for the unmet extra done criteria named: meet
+#                     each, check it, lane.sh done-extra --met N; or ask the user
+#   cleanup-cleaned   the sweep's cleanup check removed the lane (auto-close or AFK): tell the user
+#   cleanup-leftover  git left a record folder behind: show the user the whole line; never delete
+#                     it unasked
+#   feedback-due      write the lane's feedback note (the orchestrate skill, "Feedback loop")
+# cleanup-cleaned and cleanup-leftover are said once: they stay until notify.sh ack.
 # State: <state>/herdr-graph/sessions/<session>.events.json {open, sent, swept_at, last_push,
 # notifications}. One event per key (repo, lane, node, reason, run, record count, ref). A key is
 # sent once; one that clears and comes back within a minute is not sent again. "stopped" must hold
