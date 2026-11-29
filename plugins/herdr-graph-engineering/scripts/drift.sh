@@ -29,6 +29,9 @@
 #    uses no CPU: a pager, a prompt?); and
 #      DRIFT <lane> pr-merged: PR #N merged | cleanup.sh check (or run, once confirmed)
 #    or NO DRIFT.
+#    A finished pass|changes|fail of an agent whose screen shows background work is no mismatch yet
+#    (judge_busy below; a "busy" ends after HERDR_GRAPH_BUSY_HOLD seconds, default 600, of clear
+#    reads, or with the agent's next turn).
 #   --quiet      refresh the cache, print nothing (the graph panel, in the background)
 #   --max-age S  leave a repository whose cache is younger than S seconds (default 0: always read)
 # Without --repo: the repositories status.sh reads (lane_repos in src/common.sh). Never fails its caller: without herdr nothing
@@ -109,6 +112,43 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
     return 0
 }
 
+# The one judge of "finished, but work of its own still runs in the background": every finished-*
+# mismatch of a settled agent, whatever its claim came from. status.sh drops the ones whose
+# verdict in <lane folder>/busy.json is busy, so the events, the panel, resume.sh and this script
+# agree. Verdicts are by agent state (status.sh's bgkey) and follow busy_verdict (src/result.sh).
+# A reading that is not busy after a busy one is kept in <lane folder>/busy-miss-<agent>.txt.
+judge_busy() { # lane folder, its finished nodes whose agents are idle or done (JSON)
+    local file="$1/busy.json" hold="${HERDR_GRAPH_BUSY_HOLD:-600}" now old new="{}" name key prev screen reading hit
+    now="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
+    old="$(jq -c 'objects' "$file" 2>/dev/null)" || old=""
+    [ -n "$old" ] || old="{}"
+    [ "$2" != "[]" ] || return 0
+    while IFS=$'\x1f' read -r name key; do
+        [ -n "$key" ] || continue
+        prev="$(jq -c --arg k "$key" '.[$k] // empty' <<<"$old")"
+        if [ -n "$prev" ] && [ "$max_age" -gt 0 ] && [ $((now - $(jq -r .at <<<"$prev"))) -lt "$max_age" ]; then
+            hit="$prev"
+        else
+            screen="$(screen_of "$name" visible 40)"
+            if [ -z "$screen" ]; then
+                reading=unknown
+            elif background_work "$(jq -r --arg n "$name" '[.result.agents[]? | select(.name == $n) | .agent][0] // ""' <<<"$AGENT_LIST")" "$screen"; then
+                reading=busy
+            else
+                reading=clear
+                if jq -e '.seen == true and .since == null' >/dev/null 2>&1 <<<"$prev"; then
+                    printf '%s\n' "$screen" >"$1/busy-miss-${name//[^A-Za-z0-9._-]/_}.txt"
+                fi
+            fi
+            hit="$(busy_verdict "$prev" "$reading" "$now" "$hold")"
+        fi
+        new="$(jq -c --arg k "$key" --argjson h "$hit" '.[$k] = $h' <<<"$new")"
+    done < <(jq -r '.[] | [.agent, .bgkey] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$2")
+    # a verdict not looked at this time stays for as long as it could still hold
+    jq -c --argjson new "$new" --argjson now "$now" --argjson h "$hold" 'with_entries(select($now - .value.at < $h)) + $new' <<<"$old" >"$file.$$" &&
+        mv "$file.$$" "$file"
+}
+
 v="$(view)"
 if command -v herdr >/dev/null 2>&1; then
     AGENT_LIST="$(herdr agent list 2>/dev/null)" || AGENT_LIST='{}'
@@ -118,6 +158,14 @@ if command -v herdr >/dev/null 2>&1; then
         [ -d "$d" ] || continue
         refresh "$root" "$d" "$(jq -c --arg r "$root" '[.[] | select(.root == $r and .section != "closed") | .nodes[]
             | select(.status == "running" and .agent != "" and (.live == "idle" or .live == "done"))]' <<<"$v")"
+    done < <(jq -r '[.[].root] | unique | .[]' <<<"$v")
+    v="$(view)"
+    while IFS="	" read -r root; do
+        [ -n "$root" ] || continue
+        d="$(lane_dir "$root" 2>/dev/null)" || continue
+        [ -d "$d" ] || continue
+        judge_busy "$d" "$(jq -c --arg r "$root" '[.[] | select(.root == $r and .section != "closed") | .nodes[]
+            | select(.bgkey != "" and (.live == "idle" or .live == "done"))]' <<<"$v")"
     done < <(jq -r '[.[].root] | unique | .[]' <<<"$v")
     v="$(view)"
 fi
