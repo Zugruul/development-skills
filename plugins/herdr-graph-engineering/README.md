@@ -386,7 +386,7 @@ It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.to
  ── Filters ───────────────────── 5 of 17 lanes [close]
  S state  N · needs you 2  P ✓ planning 1
           W ✓ working 3  V ✓ reviewing 1  M ✓ merging 1
-          D ✓ done 2  C ✓ closed 7
+          A ✓ waiting to merge 0  D ✓ done 2  C ✓ closed 7
  P PRs    R ✓ filter by PR
           O ✓ open 3  D ✓ draft 2  M · merged 5
           C ✓ closed 2
@@ -408,7 +408,7 @@ It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.to
 
   | Keys | What |
   | --- | --- |
-  | `S` then `N` `P` `W` `V` `M` `D` `C` | needs you, planning, working, reviewing, merging, done, closed |
+  | `S` then `N` `P` `W` `V` `M` `A` `D` `C` | needs you, planning, working, reviewing, merging, waiting to merge, done, closed |
   | `P R` | the next PR view |
   | `P` then `O` `D` `M` `C` | open, draft, merged, closed (in `filter by PR`) |
   | `T` then `1`-`9`, `G` then `1`-`9` | one lane type, one repository (more than nine: click) |
