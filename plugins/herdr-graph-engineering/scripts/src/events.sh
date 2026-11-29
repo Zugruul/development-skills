@@ -227,37 +227,6 @@ owned_view() { # orchestrator name
     jq -c --arg o "$1" '[.[] | select(.owner == $o and .section != "closed")]' <<<"${v:-[]}"
 }
 
-# An agent whose turn ended while work of its own still runs in the background (its screen's
-# status line, src/result.sh) has not finished: its finished-* mismatch is no condition yet.
-# Each answer is reused for DRIFT_AGE seconds while the agent stays in the same state, like
-# drift.sh's screen reads.
-drop_busy_finishes() { # session, owned lanes view -> the view without them
-    local view="$2" cache old new='{}' list="" now root lane node agent key hit busy
-    cache="$(session_dir)/$1.background.json" now="$(date +%s)"
-    old="$(jq -c 'objects' "$cache" 2>/dev/null)" || old=""
-    [ -n "$old" ] || old='{}'
-    while IFS=$'\t' read -r root lane node agent key; do
-        [ -n "$key" ] || continue
-        hit="$(jq -c --arg k "$key" --argjson now "$now" --argjson age "$DRIFT_AGE" \
-            '.[$k] // empty | select($now - .at < $age)' <<<"$old")"
-        if [ -z "$hit" ]; then
-            [ -n "$list" ] || list="$(herdr agent list 2>/dev/null)" || list='{}'
-            busy=false
-            ! background_work "$(jq -r --arg n "$agent" '[.result.agents[]? | select(.name == $n) | .agent][0] // ""' <<<"$list" 2>/dev/null)" \
-                "$(orchestrator_screen "$agent")" || busy=true
-            hit="{\"at\":$now,\"busy\":$busy}"
-        fi
-        new="$(jq -c --arg k "$key" --argjson h "$hit" '.[$k] = $h' <<<"$new")"
-        [ "$(jq -r .busy <<<"$hit")" = true ] || continue
-        view="$(jq -c --arg r "$root" --arg l "$lane" --arg n "$node" \
-            'map(if .root == $r and .lane == $l then .nodes |= map(if .node == $n then .drift = null else . end) else . end)' <<<"$view")"
-    done < <(jq -r '.[] | .root as $r | .lane as $l | .nodes[]
-        | select((.drift.kind // "" | IN("pass", "fail", "changes")) and (.live | IN("idle", "done")))
-        | [$r, $l, .node, .agent, "\(.agent)|\(.seq)|\(.run)|\(.drift.ref)"] | @tsv' <<<"$view")
-    if [ "$new" != "$old" ]; then printf '%s\n' "$new" >"$cache"; fi
-    printf '%s\n' "$view"
-}
-
 scan() { # session, full
     local s="$1" full="$2" name view merges="" now before added roots
     name="$(orchestrator_name "$s")"
@@ -280,7 +249,6 @@ scan() { # session, full
     local updates
     updates="$(jq -c 'if (.report // "") == "" then [] else [{repo: .lane_repo, lane: "plugins", node: "", reason: "self-updated", run: "", rev: 0, ref: .stamp, deliver: true}] end' \
         "$(session_dir)/$s.selfupdate.json" 2>/dev/null)" || updates=""
-    view="$(drop_busy_finishes "$s" "$view")"
     index_panes "$view"
     now="$(clock)"
     state_lock "$s" || return 0
@@ -436,7 +404,7 @@ orchestrator_ready() { # session -> READY_AGENT; says why not
     [ "$status" = working ] && return 3
     return 4
 }
-orchestrator_screen() { # agent name (a lane's agent too) -> its visible screen, with styles
+orchestrator_screen() { # agent name -> its visible screen, with styles
     local text
     text="$(herdr agent read "$1" --source visible --lines 40 --ansi 2>/dev/null)" || text=""
     if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$text"; then

@@ -90,6 +90,9 @@ while IFS= read -r r; do
     # what drift.sh last read from each finished agent's screen
     live="$(jq -c '.agents // {}' "$d/live.json" 2>/dev/null)" || live="{}"
     [ -n "$live" ] || live="{}"
+    # drift.sh's verdicts on finished agents with background work
+    bg="$(jq -c 'objects' "$d/busy.json" 2>/dev/null)" || bg="{}"
+    [ -n "$bg" ] || bg="{}"
     # each gate run's heartbeat with its live facts (src/gatefile.sh), by lane and node
     gates="{}"
     for g in "$d"/gates/*/*.json; do
@@ -117,7 +120,7 @@ while IFS= read -r r; do
             b="$(jq -r '.branch // ""' <<<"$lj")"
             [ -z "$b" ] || bh="$(git -C "$r" rev-parse --verify -q "refs/heads/$b")"
         else mc=null; fi
-        lanes="$(jq -c --argjson mc "$mc" --arg bh "$bh" --argjson l "$lj" --argjson p "$prs" --argjson v "$live" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '. + [$l + {prs: ($p[$l.lane] // []), livecache: $v, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, root: $r}]' <<<"$lanes")"
+        lanes="$(jq -c --argjson mc "$mc" --arg bh "$bh" --argjson l "$lj" --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '. + [$l + {prs: ($p[$l.lane] // []), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, root: $r}]' <<<"$lanes")"
     done
 done <<EOF2
 $repos
@@ -185,11 +188,15 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
              end) as $answered
           | (if $found == null or $answered then null
              elif ($found.ref // "") != "" and ($rejected | index($found.ref)) != null then null
-             else $found + {stamp: $stamp} + (if ($rejected | length) > 0 then {rejected: ($rejected | length)} else {} end) end) as $drift
+             else $found + {stamp: $stamp} + (if ($rejected | length) > 0 then {rejected: ($rejected | length)} else {} end) end) as $said
+          # finished while work of its own runs in the background (drift.sh judge_busy): not yet
+          | (if ($said.kind // "" | IN("pass", "fail", "changes")) and (($a.status // "") | IN("idle", "done"))
+             then "\($ag)|\($a.seq)|\($s.run // "")|\($said.ref)" else "" end) as $bgkey
+          | (if $bgkey != "" and ($l.busycache[$bgkey].busy // false) then null else $said end) as $drift
           | (($s.steps // []) | last) as $step
           | {node: $n, status: $st, result: ($s.result // ""), retries: ($s.retries // 0),
              needs: ($g.needs // []), when: ($g.when // ""), retry: ($g.retry // null),
-             agent: $ag, live: ($a.status // ""), seq: ($a.seq // null), drift: $drift,
+             agent: $ag, live: ($a.status // ""), seq: ($a.seq // null), drift: $drift, bgkey: $bgkey,
              run: ($s.run // ""), rev: ($s.rev // 0), output: ($s.output // ""), claim: $cl,
              max: ([$l.graph[] | select(.retry.to == $n) | .retry.max] | max // 0),
              human: ($g.human // null), ref: ($s.ref // ""), gate: $gt,

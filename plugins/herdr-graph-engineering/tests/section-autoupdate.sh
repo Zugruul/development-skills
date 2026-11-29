@@ -73,6 +73,8 @@ u() { # script args...: with every client folder in the temporary folder
 ulog() { cat "$U_TMP/log" 2>/dev/null; }
 HOME="$U_TMP/home" OPENCODE_CONFIG_DIR="$U_TMP/home/oc" bash "$U_REPO/install-skills.sh" opencode --global >/dev/null
 
+check "the skill says which hooks change without a restart" "its hook scripts run from that folder" "$(cat "$PLUGIN/skills/auto-update/SKILL.md")"
+
 echo "-- the toggle"
 check "off by default" "AUTOUPDATE off" "$(u session autoupdate status)"
 urelease 1.1.0
