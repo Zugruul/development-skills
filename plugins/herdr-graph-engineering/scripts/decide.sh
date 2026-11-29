@@ -8,7 +8,8 @@
 #       record a decision made while AFK, BEFORE acting on it. Refuses (exit 6) while AFK is off,
 #       outside its scope, and every class that is not tier 1 or tier 2 (tier 3 always waits).
 #       tier 1: start-node retry record-result answer prompt-finish close-tab push-branch draft-pr
-#               start-queued              (answer needs --source: the user's words it follows from)
+#               rerun-stale-gate (a pass merge.sh calls stale, the same approved command) start-queued
+#                           (answer needs --source: the user's words it follows from)
 #       tier 2: choice replace-agent rerun-gate   (needs --second-opinion: a file with the opinion
 #               of a fresh read-only agent of another kind that agrees)
 #       merge, cleanup-remove and agent-dispose are recorded only by merge.sh, cleanup.sh and
@@ -75,7 +76,7 @@ add)
         ! looks_secret "$t" || die "SECRET: that looks like a token, key or password; it is never stored" 2
     done
     case "$class" in
-        start-node | retry | record-result | answer | prompt-finish | close-tab | push-branch | draft-pr | start-queued) need=1 ;;
+        start-node | retry | record-result | answer | prompt-finish | close-tab | push-branch | draft-pr | rerun-stale-gate | start-queued) need=1 ;;
         choice | replace-agent | rerun-gate) need=2 ;;
         merge | cleanup-remove | agent-dispose)
             want=merge

@@ -14,7 +14,7 @@ WORKING (1)
 
 - Sections in this order, each with its count; empty ones are left out:
   - `NEEDS YOU`: only while a decision waits that only the user can give (an open question other than the cleanup one, a question an agent asks, a dialog or block on a node). A finished step, a `changes` verdict, a stopped or gone agent, a merged pull request, cleanup readiness and reminders are never enough.
-  - `PLANNING`: planning, and reviews and approval of the lane's own plan. `WORKING`: changing code. `REVIEWING`: review rounds, and review lanes. `MERGING`: a pr or merge step, a rebase, merge-back or conflict, a gate after review, and a finished lane whose agent is not disposed of.
+  - `PLANNING`: planning, and reviews and approval of the lane's own plan. `WORKING`: changing code. `REVIEWING`: review rounds, and review lanes. `MERGING`: a pr or merge step, a rebase, merge-back or conflict, a gate after review, and a finished lane whose agent is not disposed of. `WAITING TO MERGE`: an unfinished lane with nothing left but the merge, with `merge.sh`'s reason; it takes the place of its stage.
   - `DONE`: finished and its agent disposed of. `CLOSED` (names only): its worktree was removed.
 - One entry per lane: name, pattern, the node chain (`✓` done, `⟳` running, `✗` failed, `?` waiting on a person, `·` waiting), retries as `retry n/max`, the open question, file references, and the last history line.
 - Below the block, in prose: what changed since the last report, and for each `NEEDS YOU` lane the exact question and what the user can answer.
