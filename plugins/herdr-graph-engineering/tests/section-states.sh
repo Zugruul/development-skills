@@ -68,11 +68,11 @@ check "a new criterion reopens a done lane" "open" "$(ul a .status)"
 u lane done-extra --repo "$U_REPO" --lane a --met 2 >/dev/null
 
 echo "== DONE: a merged, finished lane stays =="
-check "before any check, its agent live, it is MERGING, not DONE" "merging" "$(usec a)"
+check "before any check, its agent live, it is MERGED, not DONE" "merged" "$(usec a)"
 out="$(u cleanup check --repo "$U_REPO" --lane a 2>&1)"
 check "the check asks the cleanup question" "CLEANUP a" "$out"
 check "its status is done" "done" "$(ul a .status)"
-check "the cleanup question never moves it" "merging" "$(usec a)"
+check "the cleanup question never moves it" "merged" "$(usec a)"
 check "checked again it only waits" "PENDING a" "$(u cleanup check --repo "$U_REPO" --lane a 2>&1)"
 check "the lane stays open" "1" "$(isfile "$U_DIR/a.yaml")"
 check_absent "its workspace is not closed" "workspace close" "$(ucalls)"
@@ -80,23 +80,23 @@ check_absent "no tab is closed" "tab close" "$(ucalls)"
 check_absent "no worktree is removed" "worktree remove" "$(ucalls)"
 check "its agent is not hidden" "claude-a" "$(PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$U_TMP" herdr agent list)"
 frame="$(u panel --frame --width 90)"
-check "the panel shows MERGING" "MERGING" "$frame"
+check "the panel shows MERGED" "MERGED" "$frame"
 check_absent "nothing is under NEEDS YOU" "NEEDS YOU" "$frame"
 u session set --key orchestrator --value graph >/dev/null
 u notify reconcile --session graph >/dev/null 2>&1
 check "the orchestrator is still told" "cleanup-ready" "$(u notify list --session graph)"
 events="$XDG_STATE_HOME/herdr-graph/sessions/graph.events.json"
 jq '(.open // {})[] |= (.manual = true)' "$events" >"$events.tmp" && mv "$events.tmp" "$events"
-check "an unhandled reminder never moves it to NEEDS YOU" "merging" "$(usec a)"
+check "an unhandled reminder never moves it to NEEDS YOU" "merged" "$(usec a)"
 echo x >"$U_TMP/wt-a/scratch.txt"
 check "a dirty checkout is reported" "BLOCKED a" "$(u cleanup check --repo "$U_REPO" --lane a 2>&1)"
-check "and the lane does not move" "merging" "$(usec a)"
+check "and the lane does not move" "merged" "$(usec a)"
 rm "$U_TMP/wt-a/scratch.txt"
 u cleanup check --repo "$U_REPO" --lane a >/dev/null 2>&1
 u lane ask --repo "$U_REPO" --lane a --kind agent --text "which name?" >/dev/null
 check "an agent's question still needs the user" "needs" "$(usec a)"
 u lane answer --repo "$U_REPO" --lane a --id "$(ul a '[.questions[] | select(.answer == null and .kind == "agent") | .id][0]')" --text either >/dev/null
-check "answered: back where it was" "merging" "$(usec a)"
+check "answered: back where it was" "merged" "$(usec a)"
 ust '{}'
 check "its agent gone: DONE" "done" "$(usec a)"
 

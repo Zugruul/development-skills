@@ -37,4 +37,4 @@ Auto-update is **off by default**, and a new orchestrator session starts off. **
 
 ## The report
 
-Show the user every `UPDATED`, `SKIP` and `FAILED` line. On `RESTART:`, say that this chat keeps the old skills and hooks until it restarts. Do not restart it yourself. On the watcher's `plugins/- self-updated` event (a merge seen by the sweep), run `bash "../../scripts/self-update.sh" report --session <session>`, which prints the kept report once. On `FAILED`, tell the user; try nothing else but `self-update.sh run`.
+Show the user every `UPDATED`, `SKIP` and `FAILED` line. On `RESTART:`, say that this chat keeps the old skills and hooks until it restarts (one exception, seen in Claude Code with a marketplace added from a local folder: its hook scripts run from that folder, so they change as soon as the folder does). Do not restart it yourself. On the watcher's `plugins/- self-updated` event (a merge seen by the sweep), run `bash "../../scripts/self-update.sh" report --session <session>`, which prints the kept report once. On `FAILED`, tell the user; try nothing else but `self-update.sh run`.

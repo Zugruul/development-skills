@@ -109,6 +109,23 @@ v2="$(jq -r .version "$PLUGIN/.codex-plugin/plugin.json")"
 check "claude and codex manifests carry the same version" "$v1" "$v2"
 check "the claude manifest requires herdr only" '["herdr"]' "$(jq -c .dependencies "$PLUGIN/.claude-plugin/plugin.json")"
 
+echo "== lint: bash 3.2 (the macOS default) =="
+# case change, @ operators, associative arrays, namerefs, mapfile, coproc, |& &>> ;& ;;&
+BASH4_RE='\$\{!?[A-Za-z_0-9]+(\[[^]]*\])?(\^|,|@[A-Za-z])|(^|[;&|({[:space:]])((declare|local|typeset|readonly)[[:space:]]+-[A-Za-z]*[Ang]|(mapfile|readarray|coproc)([[:space:]]|$)|shopt[[:space:]]+-s[[:space:]]+globstar)|(^|[^|\\])\|&([^&]|$)|&>>|;;?&[[:space:]]*(#.*)?$'
+bash4() { grep -nE "$BASH4_RE" "$@" | grep -vE '^([^:]*:)?[0-9]+:[[:space:]]*#'; }
+# shellcheck disable=SC2016  # literal shell text
+for s in 'echo "${cmd^^}"' 'echo "${t,,}"' 'echo "${t^}"' 'echo "${a[0],,}"' 'echo "${x@Q}"' 'declare -A m' '  local -n ref=x' \
+    'mapfile -t a <f' 'x | readarray a' 'coproc cat' 'shopt -s globstar' 'a |& b' 'a &>>log' '  x) y ;&' '  x) y ;;&'; do
+    check_rc "the bash 4 check refuses: $s" 0 "$(bash4 <<<"$s" >/dev/null; echo $?)"
+done
+# shellcheck disable=SC2016
+for s in 'echo "${a[@]}" "${x:-,}" "${x#,}" "${x//,/ }" "${!a[@]}"' 'declare -a a; local x=1' 'a 2>&1 || b &>/dev/null' "RE='!=|&&|\\|\\|'" '  x) y ;;' '# never ${x^^}'; do
+    check_rc "the bash 4 check allows: $s" 1 "$(bash4 <<<"$s" >/dev/null; echo $?)"
+done
+found="$(find "$PLUGIN/scripts" "$PLUGIN/tests/fixtures/stub-herdr" -type f \( -name '*.sh' -o -name herdr \) -print0 | while IFS= read -r -d '' f; do bash4 /dev/null "$f"; done)"
+check_rc "no bash-4-only syntax in the scripts" 0 "${#found}"
+[[ -n "$found" ]] && echo "     $found"
+
 echo "== lint: the fast pattern =="
 fast="$PLUGIN/patterns/fast.yaml"
 check "fast: shipped and valid" "PATTERN OK" "$(XDG_CONFIG_HOME=/nonexistent bash "$PLUGIN/scripts/check-pattern.sh" "$fast" 2>&1)"

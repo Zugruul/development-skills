@@ -12,6 +12,11 @@ git init -q -b main "$V_REPO" && git -C "$V_REPO" -c user.name=t -c user.email=t
 printf '{}' >"$V_TMP/state.json"
 vg() { local s="$1"; shift; (cd "$V_REPO" && env -u HERDR_PANE_ID XDG_CONFIG_HOME="$V_TMP/config" XDG_STATE_HOME="$V_TMP/xdg" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$V_TMP" HERDR_ENV=1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 
+echo "== detail graph: the stubs run from a fresh checkout =="
+# The mode git records, not the one on this disk: with core.filemode=false a chmod stays local,
+# and a fresh checkout then cannot run the stub. Outside a git checkout the list is empty.
+check "every stub is executable in git" "[]" "[$(git -C "$PLUGIN" ls-files -s -- 'tests/fixtures/stub-*' | awk '$1 != "100755" { print $4 }')]"
+
 echo "== detail graph: lane data =="
 printf '%b' 'when: x\nnodes:\n  impl: {agent: investigator, brief: "{idea}"}\n  review: {agent: investigator, brief: r, needs: [impl], when: pass, retry: {to: impl, max: 2, on: changes}}\n  tests: {gate: "true", needs: [review], retry: {to: impl, max: 3}}\ndone: [report]\n' >"$V_TMP/p.yaml"
 vg lane new --repo "$V_REPO" --lane data --pattern-file "$V_TMP/p.yaml" --idea "an idea" --gate "npm test" >/dev/null 2>&1

@@ -127,7 +127,10 @@ def donenext($l):
         elif . == "posted-review" then "verify the posted reviews"
         elif type == "object" and .human then "ask the user: \(.human)"
         else empty end ]
-    | (if length == 0 then "" else join(", ") + ", then " end) + "lane.sh set --lane \($l.lane) --key status --value done";
+    | (if length == 0 then "" else join(", ") + ", then " end) + "lane.sh set --lane \($l.lane) --key status --value done"
+      + (if any(($l.done_extra // [])[]; .met != true)
+         then " (NOT DONE is expected while an extra criterion is unmet: the lane stays open; one that can only be met after the merge waits until then)"
+         else "" end);
 def next:
     . as $l
     | [.nodes[] | select(.status == "running" or (.status == "blocked" and .agent != "" and .live == "blocked"))] as $run
@@ -149,7 +152,10 @@ def next:
           elif .live == "working" then "wait: the watcher wakes you when \(.agent) changes"
           else "\(.agent) has settled (\(.live)): read its screen for NODE \(.node) RESULT, check it, record it" end ] | join("; ")
       elif ($failed | length) > 0 then [ $failed[] | "lane.sh retry --lane \($l.lane) --node \(.node)" ] | join("; ")
-      elif (.finished | not) and ($unmet | length) > 0 and all(.nodes[]; .status == "done" or .status == "skipped") then
+      elif (.finished | not) and ($unmet | length) > 0 and .pr_merged == null and .waiting_merge != "" then
+        "wait to merge: \(.waiting_merge)"
+      elif (.finished | not) and ($unmet | length) > 0 and (.pr_merged != null or (.pattern | IN("review", "review-stack")))
+           and all(.nodes[]; .status == "done" or .status == "skipped") then
         "finish extra done: \($unmet | join("; ")), then lane.sh done-extra --lane \(.lane) --met N"
       elif .finished then
         if (openprs | length) > 0 then "ask the user to merge #\(openprs[0].number)" + (if openprs[0].isDraft then " (it is a draft: ask before marking it ready)" else "" end)
@@ -216,7 +222,7 @@ render() {
     if [ -n "$name" ]; then
         afk_line "$name"
         for t in automerge autodone autoclose; do
-            printf '%s %s\n' "${t^^}" "$(jq -r --arg k "$t" '(.[$k] // {}) as $a | "session \($a.session // "" | if . == "" then "off" else . end)" + ([($a.repos // {}) | to_entries[] | ", repository \(.key) \(.value)"] + [($a.lanes // {}) | to_entries[] | ", lane \(.key) \(.value)"] | join(""))' <<<"$sess")"
+            printf '%s %s\n' "$(printf '%s' "$t" | tr '[:lower:]' '[:upper:]')" "$(jq -r --arg k "$t" '(.[$k] // {}) as $a | "session \($a.session // "" | if . == "" then "off" else . end)" + ([($a.repos // {}) | to_entries[] | ", repository \(.key) \(.value)"] + [($a.lanes // {}) | to_entries[] | ", lane \(.key) \(.value)"] | join(""))' <<<"$sess")"
         done
         n="$(jq '[(.decisions // [])[] | select(.seen != true)] | length' <<<"$sess")"
         [ "$n" -eq 0 ] || echo "DECIDED AND NOT SHOWN: $n (decide.sh digest, then decide.sh seen)"

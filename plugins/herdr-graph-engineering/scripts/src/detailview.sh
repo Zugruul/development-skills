@@ -158,14 +158,20 @@ view_open() { # lane JSON [tab: graph]
 }
 
 # Back to the list, the lane selected again (the list may have moved while the view was
-# open); the cursor, the folds and the scroll are as they were.
+# open); the cursor, the folds and the scroll are as they were. A lane the list does not
+# show leaves nothing selected, and the filters get named when they are why.
 view_close() {
     local i
     V_OPEN=0 V_DRAG=0
     tty_mode "$DV_DRAG_OFF"
-    i="$(jq -r --argjson all "$ALLCLOSED" --arg r "$V_ROOT" --arg l "$V_LANE" \
-        "$ORDER_JQ"' ordered($all) | map(.root == $r and .lane == $l) | index(true) // empty' <<<"$VIEW")"
-    [ -z "$i" ] || sel="$i"
+    # shellcheck disable=SC2016  # $names are jq variables
+    i="$(list_jq -r --arg r "$V_ROOT" --arg l "$V_LANE" \
+        "$STYLE_JQ_PR$FILTER_JQ"' ordered($all; $f; $peek) | map(.root == $r and .lane == $l) | index(true) // -1')"
+    sel="$i"
+    # shellcheck disable=SC2016  # $names are jq variables
+    if [ "$i" -lt 0 ] && view_lane | jq -e --argjson f "$FILTER" "$STYLE_JQ_PR$FILTER_JQ"' matches($f) | not' >/dev/null; then
+        MSG="lane $V_LANE is hidden by your filters"
+    fi
 }
 
 # After a new read of the lanes: the open lane again, or the view closes when it is gone.
@@ -233,7 +239,7 @@ view_buttons() {
                 label="[next $next/$n]"
                 items="[\"next\",\"$label\"]" w=${#label}
             fi
-            if [ "$n" -gt 0 ] && [ -e "${F_PATH[$V_FILE]}" ]; then
+            if [ "$n" -gt 0 ] && [ -f "${F_PATH[$V_FILE]}" ] && [ ! -L "${F_PATH[$V_FILE]}" ]; then
                 if [ -n "$items" ]; then items="$items," w=$((w + 1)); fi
                 items="${items}[\"open\",\"[open]\"]" w=$((w + 6))
             fi
@@ -397,7 +403,7 @@ DV_DRAW_JQ='
           + map(. as $s | {t: $s[0], s: $s[1], id: (if $s[2] == "" then "" elif ($s[2] | goaltarget) then $s[2]
                 else "ref.\(. as $_ | $refs | index($s[2]))" end)});
     # title: lane, type and section, cut so [close] always shows
-      ($section | if . == "needs" then "NEEDS YOU" elif . == "merge" then "WAITING TO MERGE" else ascii_upcase end) as $sec
+      ($section | title_of) as $sec
     | ("\($lane | oneline) · \($type | oneline) · \($sec)" | cut($w - 10)) as $title
     # four tabs need 32 columns: below that, short names
     | def tabpart($name):
@@ -480,7 +486,7 @@ view_build() { # width, height
         --arg cursor "$V_GCUR" --argjson follow "$([ "$V_FOLLOW" -eq 1 ] && echo true || echo false)" \
         --arg lane "$V_LANE" --arg type "$V_TYPE" --arg section "$V_SECTION" \
         --arg long "$long" --arg short "$short" --arg msg "${MSG:-}" --argjson left "$DV_LEFT" \
-        --arg iv "[◷ $label]" "$DOC_CLEAN_JQ"' ["interval", $iv] as $i | [$i, ["refresh", "[↻]"]] as $right | '"$DV_DRAW_JQ" <<<"$V_CONTENT")
+        --arg iv "[◷ $label]" "$DOC_CLEAN_JQ$STYLE_JQ_PR$FILTER_JQ"' ["interval", $iv] as $i | [$i, ["refresh", "[↻]"]] as $right | '"$DV_DRAW_JQ" <<<"$V_CONTENT")
     V_PLACE=keep V_FOCUS="" V_FOLLOW=0
 }
 
@@ -580,7 +586,7 @@ view_click() {
         fit) view_fit ;;
         interval) interval="$(next_interval "$interval")" ;;
         next) V_FILE=$(((V_FILE + 1) % ${#F_PATH[@]})) V_SCROLL=0 V_CKEY="" ;;
-        open) open_ref "${F_PATH[$V_FILE]}" "$V_JSON" ;;
+        open) view_open_link "${F_PATH[$V_FILE]}" ;; # checked again: the file may have changed
         answer) open_popup answer "$V_JSON" ;;
         ref.*) view_open_link "${V_REFS[${id#ref.}]}" ;;
         refresh) refresh_view; view_after_refresh ;;
@@ -602,7 +608,7 @@ view_key() { # KEY
     case "$1" in
         click) view_click; return 0 ;;
         release) V_DRAG=0; return 0 ;;
-        refresh) prompt_retry; refresh_view; view_after_refresh; return 0 ;;
+        refresh) prompt_retry; refresh_view; view_after_refresh; return 0 ;; # the sequence, as in the list
         esc) view_close; return 0 ;;
     esac
     [ "$V_H" -ge "$DV_MIN_H" ] || return 0

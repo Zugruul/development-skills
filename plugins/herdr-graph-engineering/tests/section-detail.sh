@@ -205,6 +205,16 @@ printf 'lane: rtl\npattern: "a\\u202eb\\u200bc"\npattern_from: user\nstatus: ope
 check "no direction or zero-width character in the title" " rtl · custom: abc · WORKING" "$(drow "$(dg panel --frame --width 60 --height 18 --view rtl)" 1)"
 rm "$D_REPO/.git/herdr-graph/rtl.yaml"
 
+echo "== detail: the view names a section as the list does =="
+dg lane new --repo "$D_REPO" --lane waits --pattern-file "$D_TMP/small.yaml" --idea "waits idea" >/dev/null 2>&1
+for n in impl tests review; do dnode waits "$n" "done" pass; done
+dg lane node --repo "$D_REPO" --lane waits --node review --status "done" --result pass --ref "https://github.com/o/r/pull/7" >/dev/null 2>&1
+check "the list files the lane under WAITING TO MERGE" "WAITING TO MERGE (1)" "$(dg panel --frame --width 60)"
+out="$(dg panel --frame --width 60 --height 24 --view waits)"
+check "the title uses the list's name" " waits · custom · WAITING TO MERGE" "$(drow "$out" 1)"
+check "the info tab too" "· WAITING TO MERGE" "$(printf '%b' "$(dat "$out" "[info]")" | dg panel --frame --width 60 --height 24 --view waits --feed | grep -F 'status')"
+rm "$D_REPO/.git/herdr-graph/waits.yaml"
+
 echo "== detail: every row fits, at every size =="
 for w in 28 30 40 48; do
     for h in 10 18; do
@@ -219,10 +229,12 @@ check "28 columns: the title is cut, [close] stays" "[close]" "$(drow "$(dg pane
 open48="$(dbutton 48 9 "$BIG")"
 out="$(printf '%s' "$open48" | dg panel --frame --width 48 --height 9 --selected "$BIG" --feed)"
 check "9 rows: too short, one row" "pane too short for detail [close]" "$out"
-check "nothing else" "1" "$(grep -c . <<<"$out")"
+check "nothing else" "[1]" "[$(grep -c . <<<"$out")]"
 check "9 rows, narrow: the short form" "too short [close]" "$(dg panel --frame --width 30 --height 9 --view big)"
 col="$(jq -Rr 'split("[close]")[0] | length + 1' <<<"$out")"
-check "its [close] works" "PLANNING (1)" "$({ printf '%s' "$open48"; dclick "$col" 1; } | dg panel --frame --width 48 --height 9 --selected "$BIG" --feed)"
+out="$({ printf '%s' "$open48"; dclick "$col" 1; } | dg panel --frame --width 48 --height 9 --selected "$BIG" --feed)"
+check "its [close] works: the list is back, the lane selected" "big  custom ◂" "$out"
+check_absent "and the view is gone" "too short" "$out"
 
 echo "== detail: colour =="
 out="$(cd "$D_REPO" && printf '%s' "$(dbutton 48 18 "$SMALL")" | env -u NO_COLOR PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$D_TMP" XDG_CONFIG_HOME="$D_TMP/config" XDG_STATE_HOME="$D_TMP/xdg" TERMAID_STUB_DIR="$D_TMP/stub" bash "$PLUGIN/scripts/panel.sh" --frame --width 48 --height 18 --selected "$SMALL" --feed)"
@@ -414,10 +426,22 @@ printf '# T\n\nred \033[31mtext\033[0m bell\a rtl\xe2\x80\xaeevil zero\xe2\x80\x
 dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/evil.md >/dev/null
 out="$(rview odd 80 20 report)"
 check "no control, direction or zero-width characters reach the terminal; wide ones become boxes" "red [31mtext[0m bell rtlevil zerowidth c1x wide □□ end tab" "$(tr -s ' ' <<<"$out")"
-check "no escape byte at all" "0" "$(grep -c "$(printf '\033')" <<<"$out")"
+check "no escape byte at all" "[0]" "[$(grep -c "$(printf '\033')" <<<"$out")]"
 ln -sf "$D_REPO/README.md" "$D_REPO/docs/link.md"
 dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/link.md >/dev/null
 check "a symbolic link is not read" "Cannot show this file: not a regular file" "$(rview odd 80 20 report)"
+check_absent "and offers no [open]" "[open]" "$(rview odd 80 20 report)"
+# a file that becomes a link after [open] was drawn: the click checks again
+printf 'plain\n' >"$D_REPO/docs/swap.md"
+dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/swap.md >/dev/null
+f="$(rview odd 80 20 report)"
+check "a regular file offers [open]" "[open]" "$f"
+tab="$(dat "$(dg panel --frame --width 80 --height 20 --view odd)" "[report]")" press="$(dat "$f" "[open]")"
+: >"$D_TMP/opener.log"; : >"$D_TMP/browser.log"
+out="$({ printf '%b' "$tab"; sleep 3; ln -sf "$D_REPO/README.md" "$D_REPO/docs/swap.md"; printf '%b' "$press"; } | dg panel --frame --width 80 --height 20 --view odd --feed)"
+sleep 0.3
+check "[open] on a symbolic link runs no opener" "[]" "[$(cat "$D_TMP/opener.log" "$D_TMP/browser.log")]"
+check "and says why" "not opened: not a regular file" "$out"
 mkdir -p "$D_REPO/docs/dir.md"
 dg lane node --repo "$D_REPO" --lane odd --node impl --status "done" --ref docs/dir.md >/dev/null
 check "a directory is not read" "Cannot show this file: not a regular file" "$(rview odd 80 20 report)"
@@ -458,10 +482,10 @@ check "a path the repository has not: the report's own folder" "$D_REPO/docs/sib
 check "a Markdown link to a web page" "https://example.com/page" "$(clicked browser "web page")"
 check "a path inside a code block" "$D_REPO/src/main.sh" "$(clicked opener "cat src/main.sh" 1 >/dev/null; : >"$D_TMP/opener.log"; f="$(rview rep 60 40 report)"; row="$(grep -n 'cat src/main.sh' <<<"$f" | cut -d: -f1)"; col="$(jq -Rr 'split("src/main.sh")[0] | length + 2' <<<"$(sed -n "${row}p" <<<"$f")")"; rview rep 60 40 report "$(printf '\\033[<0;%s;%sM' "$col" "$row")" >/dev/null; sleep 0.3; cat "$D_TMP/opener.log")"
 for t in "and/or" "e.g." "Node.js" "/herdr:afk" "javascript:alert(1)" "bad"; do
-    check "not a link: $t" "nothing=" "nothing=$(clicked opener "$t")$(cat "$D_TMP/browser.log")"
+    check "not a link: $t" "[]" "[$(clicked opener "$t")$(cat "$D_TMP/browser.log")]"
 done
 check "a path that does not exist says so" "no such file: " "$(clicked opener "docs/nothing-here.md" >/dev/null; cat "$D_TMP/clicked.out")"
-check "a link from a file never starts a program or launcher" "nothing=" "nothing=$(clicked opener "run me")"
+check "a link from a file never starts a program or launcher" "[]" "[$(clicked opener "run me")]"
 check "and says why" "not opened: a program or launcher" "$(cat "$D_TMP/clicked.out")"
 # a long path wraps over rows; every row opens it
 long="docs/a-very-long-folder-name/with-a-very-long-file-name-too.md"
@@ -500,7 +524,7 @@ for want in "type    custom" "status  open · NEEDS YOU" "idea    ship the [31me
     check "info: $want" "$want" "$(sed 's/^ //' <<<"$out")"
 done
 check_absent "info: only the last 10 history lines" "step-1 " "$(sed 's/$/ /' <<<"$out")"
-check "info: lane strings are cleaned" "0" "$(grep -c "$(printf '\033')\|$(printf '\xe2\x80\xae')" <<<"$out")"
+check "info: lane strings are cleaned" "[0]" "[$(grep -c "$(printf '\033')\|$(printf '\xe2\x80\xae')" <<<"$out")]"
 check "info: [answer] while the lane asks" "[answer]" "$(tail -1 <<<"$out")"
 pst() { printf '{}' >"$D_TMP/state.json"; : >"$D_TMP/calls.log"; }
 pst
@@ -517,5 +541,54 @@ for w in 28 48; do
 done
 check "the title of a lane that asks" "inf · custom · NEEDS YOU" "$out"
 check "the old detail popup is gone from popup.sh" "usage: popup.sh answer|viewer" "$(bash "$PLUGIN/scripts/popup.sh" detail 2>&1)"
+
+echo "== detail: with the filters =="
+D_FILTERS="$D_TMP/xdg/herdr-graph/panel-filters.json"
+dfilters() { printf '{"version":1,"pr":"any","hidden":{"sections":%s,"prStates":[],"patterns":[],"repos":[]}}\n' "$1" >"$D_FILTERS"; }
+# dfeed [INPUT...]: the list after the inputs (printf %b). 120 columns: no line wraps, so a
+# text row of the frame is a screen row, as dat counts them.
+dfeed() { local x; { for x in "$@"; do printf '%b' "$x"; done; } | dg panel --frame --width 120 --height 80 --feed; }
+dfilters '[]'
+line="$(dat "$(dfeed)" "split  custom")"
+press="$(dat "$(dfeed "$line")" "[detail]")"
+check "the fixture: the picked lane's [detail] opens its view" "split · custom" "$(dfeed "$line" "$press")"
+# the sheet is open
+sheet="$(dfeed "$line" F)"
+check "the fixture: the sheet is open" "── Filters" "$sheet"
+under="$(dat "$sheet" "[detail]")"
+out="$(dfeed "$line" F "$under")"
+check_absent "[detail] with the sheet open opens no view" "‹graph›" "$out"
+check_absent "it only closes the sheet" "── Filters" "$out"
+check "a second click opens the view" "‹graph›" "$(dfeed "$line" F "$under" "$press")"
+view="$(dfeed "$line" "$press")"
+check_absent "Shift+F in the view opens no sheet, also not after [close]" "── Filters" "$(dfeed "$line" "$press" F "$(dat "$view" "[close]")")"
+# a lane of the hidden group that needs you
+dfilters '["needs"]'
+show="$(dat "$(dfeed)" "[show]")"
+row="$(dat "$(dfeed "$show")" "inf  custom")"
+press="$(dat "$(dfeed "$show" "$row")" "[detail]")"
+view="$(dfeed "$show" "$row" "$press")"
+check "[detail] in the hidden group opens the view" "inf · custom · NEEDS YOU" "$view"
+out="$(dfeed "$show" "$row" "$press" "$(dat "$view" "[close]")")"
+check "[close]: the hidden group still shows" "HIDDEN, NEED YOU" "$out"
+check "with the lane still selected" "inf  custom ◂" "$out"
+# a refresh hides the open lane: it starts to ask while its view is open
+# dasks LANE NODE [INPUT...]: open the lane's view, the lane asks, a refresh, then the input
+dasks() {
+    local lane="$1" node="$2" line press
+    shift 2
+    line="$(dat "$(dfeed)" "$lane  custom")"
+    press="$(dat "$(dfeed "$line")" "[detail]")"
+    { printf '%b' "$line" "$press"; sleep 3; dg lane ask --repo "$D_REPO" --lane "$lane" --node "$node" --text "Which way?" >/dev/null 2>&1
+      printf '\033[99~'; local x; for x in "$@"; do printf '%b' "$x"; done; } | dg panel --frame --width 120 --height 80 --feed
+}
+check "the view stays open on a lane a refresh hid" "big · custom · NEEDS YOU" "$(dasks big tests)"
+line="$(dat "$(dfeed)" "split  custom")"
+shut="$(dat "$(dfeed "$line" "$(dat "$(dfeed "$line")" "[detail]")")" "[close]")"
+out="$(dasks split api "$shut")"
+check "[close] then says why the lane is not there" "lane split is hidden by your filters" "$(tr '\n' ' ' <<<"$out" | tr -s ' ')"
+check_absent "nothing is selected" "◂" "$out"
+check_absent "so no lane shows [detail]" "[detail]" "$out"
+dfilters '[]'
 export GRAPH_MERMAID_BIN=/nonexistent
 rm -rf "$D_TMP"

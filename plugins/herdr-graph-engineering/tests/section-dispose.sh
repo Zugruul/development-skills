@@ -57,6 +57,27 @@ check "logged for the user" "agent-dispose b" "$(x decide list --session graph)"
 x lane node --repo "$X_REPO" --lane b --node impl --status running >/dev/null
 check "work again takes the disposal back" "null" "$(xl b .disposed)"
 
+echo "== dispose: auto-done waits for the feedback loop =="
+xlane d 4
+x session set --key feedback --value on >/dev/null
+x session autodone on --repo "$X_REPO" --lane d >/dev/null
+: >"$X_TMP/calls.log"
+out="$(x cleanup check --repo "$X_REPO" --lane d 2>&1)"
+check "the check asks for the feedback" "FEEDBACK d (" "$out"
+check "and says why the agent stays" "NOT DISPOSED: feedback due: FEEDBACK d" "$out"
+check_absent "nothing is disposed of" "DISPOSED d (" "$out"
+check_absent "no pane is closed" "pane close" "$(cat "$X_TMP/calls.log")"
+out="$(x dispose --repo "$X_REPO" --lane d 2>&1)"; rc=$?
+check_rc "dispose.sh alone refuses too" 6 "$rc"
+x feedback add --from orchestrator --lane d --text x >/dev/null
+check "after the note the check disposes of the agent" "DISPOSED d (claude-d; auto)" "$(x cleanup check --repo "$X_REPO" --lane d 2>&1)"
+xlane e 5
+x cleanup check --repo "$X_REPO" --lane e >/dev/null 2>&1
+out="$(x dispose --repo "$X_REPO" --lane e --yes 2>&1)"
+check "the user's yes still disposes" "DISPOSED e (claude-e; user)" "$out"
+check "with a warning that feedback is due" "WARNING: feedback due: FEEDBACK e" "$out"
+x session set --key feedback --value off >/dev/null
+
 echo "== dispose: DONE to CLOSED with auto-close =="
 xlane c 3
 x session autoclose on >/dev/null
@@ -69,6 +90,9 @@ check "with both on it goes to CLOSED" "CLEANED c under auto-close" "$out"
 check_absent "never forced" "--force" "$(cat "$X_TMP/calls.log")"
 check "CLOSED" "closed" "$(xsec c)"
 check "logged" "cleanup-remove c" "$(x decide list --session graph)"
+undo="$(x decide list --session graph --json | jq -r '[.[] | select(.class == "cleanup-remove" and .lane == "c")][0].undo')"
+check "the undo is restore.sh" "restore.sh --lane c --repo $X_REPO" "$undo"
+check_absent "not the record-only restore" "lane.sh restore" "$undo"
 echo "== restore: CLOSED to DONE, with the worktree and the agent =="
 git -C "$X_REPO" worktree remove "$X_TMP/wt-c"
 printf '{}' >"$X_TMP/state.json"; : >"$X_TMP/calls.log"
@@ -80,6 +104,21 @@ check "and says so" "AGENT claude-c (claude, session sess-c)" "$out"
 check "DONE" "done" "$(xsec c)"
 x cleanup check --repo "$X_REPO" --lane c >/dev/null 2>&1
 check "auto-close does not take it again" "done" "$(xsec c)"
+
+skill="$(cat "$PLUGIN/skills/auto-close/SKILL.md")"
+check "skill auto-close: restore.sh brings a lane back" 'restore.sh" --lane L --repo R' "$skill"
+check_absent "skill auto-close: not lane.sh restore" "lane.sh restore\` brings" "$skill"
+
+echo "== auto-close: what a removal leaves behind is in its record =="
+xlane f 6
+admin="$(git -C "$X_TMP/wt-f" rev-parse --path-format=absolute --git-dir)"
+printf '%s' "$(jq -c --arg c "$X_TMP/wt-f" '. + {worktree_remove: "leftover", workspace_close: "fail", checkouts: {"w-f": $c}}' "$X_TMP/state.json")" >"$X_TMP/state.json"
+out="$(x cleanup check --repo "$X_REPO" --lane f 2>&1)"
+check "the removal reports the leftover" "LEFTOVER $admin" "$out"
+check "and the open workspace" "WORKSPACE NOT CLOSED w-f:" "$out"
+what="$(x decide list --session graph --json | jq -r '[.[] | select(.class == "cleanup-remove" and .lane == "f")][0].what')"
+check "the record names the leftover folder" "LEFTOVER $admin" "$what"
+check "the record names the open workspace" "WORKSPACE NOT CLOSED w-f" "$what"
 
 x session autoclose off >/dev/null
 check "off for everything" "AUTOCLOSE off" "$(x session autoclose status)"

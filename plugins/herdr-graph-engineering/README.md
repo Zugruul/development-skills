@@ -54,7 +54,7 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 | Skill | Purpose |
 |---|---|
 | `orchestrate` | The one chat: route ideas into lanes, run each lane's graph, check evidence, retry within limits, relay questions, open a draft pull request when done |
-| `display` | Read-only picture of every lane: `NEEDS YOU`, `PLANNING`, `WORKING`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `DONE` and `CLOSED` (rules in `references/report.md`), each with its node chain, retries, open question and file references |
+| `display` | Read-only picture of every lane: `NEEDS YOU`, `PLANNING`, `WORKING`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED` (rules in `references/report.md`), each with its node chain, retries, open question and file references |
 | `concurrency` | Judgement for many lanes at once: lanes that edit the same files, folding an ask into a running lane, merge order, merging `origin/main` in, version bumps at merge time, one writer per checkout, a cap only when you ask for one. Guidance only, no state |
 | `afk` | `on`, `off` or `status`: while on, the orchestrator decides the safe things itself, records each, and shows the list when you return. Only this command sets it |
 | `auto-merge` | `on` or `off`, for the session, one repository or one lane: while on, the orchestrator may merge a lane's pull request after its gate and reviews pass. Off by default |
@@ -242,6 +242,7 @@ slow:   a full sweep every 300 s (the waiter; the panel while it is open; Herdr 
 - **The push** (the Herdr plugin; the only wake for Codex) types the message with `herdr agent prompt` only when no waiter is alive, the orchestrator's pane **and** name still match, it is idle or done, and its input box is recognisably empty (dim placeholder text counts as empty). On a draft, a dialog or an unknown screen it sends you a notification instead. At most one push a minute.
 - **The message is short and safe**: `graph: lane/node reason, lane/- reason (reminder 1)`. It carries the fixed prefix, lane and node names and reason codes, never any text of an agent. What to do with it is in the orchestrate skill, "When an event arrives". `hook.sh` knows the watcher's message by this whole shape (`EVENT_MESSAGE_RE`, `src/common.sh`), so your own words starting with `graph:` stay yours.
 - **Acknowledge**: `notify.sh ack --session S --lane L [--node N] [--reason R] [--note T]` marks an event handled: no reminder, no second message and no "manual intervention" mark until the lane's facts change (a new RESULT line, a new question, a new gate run, a status change). Writing the lane (a note, `node --status running`) is no change. `lane.sh answer` acknowledges the question it answers. An acknowledgement of evidence that carries no write time (a screen, Herdr's state) also ends when the agent is seen working again; a result file or hook claim written again is new by its time. So an agent that works and stops again between two looks, with the very same screen line, is not reported again.
+- **Finished waits for background work**: a `pass`, `fail` or `changes` claim of an agent whose screen shows background work is not said anywhere (no event; `drift.sh`, `status.sh`, the panel and `resume.sh` agree: `drift.sh` is the one judge, `<lane folder>/busy.json`). Single reads of an unchanged agent can differ, so after a busy read the same agent turn stays busy until its screen read clear for `HERDR_GRAPH_BUSY_HOLD` seconds (600); a new turn is judged at once. A failed screen read holds for that long at most. The first read that differs is kept in `<lane folder>/busy-miss-<agent>.txt`.
 - **Stopped means nothing runs**: an idle agent whose status line shows background work is not stopped. Claude Code: "N shell(s) still running", a shell, monitor or background task in the footer, "Waiting for N background agent". Codex: "N background terminal(s) running · /ps to view · /stop to close" ([`unified_exec_footer.rs`](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/unified_exec_footer.rs)). The Claude Code footer texts are from what its screen showed, not from its documentation. For OpenCode no status text for background work is known, so none is detected.
 - **An answered question is no question**: a screen's `RESULT: question` line followed by a newer prompt (a line starting `❯` or `›`, above the input box) counts no more. Other prompt styles (OpenCode) are not recognised; there `lane.sh answer` keeps it quiet.
 - **A quiet gate is stalled only when idle.** Past `--gate-stall` minutes without output, `status.sh` measures the CPU time of the gate's process tree for `HERDR_GRAPH_CPU_SAMPLE` seconds (1). At a tenth of a core or more it is still working, and its progress line says "using the CPU". It reads `/proc` (ended children count, so many short compiler runs do); without it (macOS) `ps`, which sees only live processes. Work outside the tree (a build daemon, a container, a remote runner) does not count.
@@ -305,7 +306,7 @@ The sweep runs `cleanup.sh check`, as does the orchestrator before every report.
 - **A yes covers what was shown.** If the pull request, head or checkout changed, `run` refuses and the question is asked again. A question that no longer holds is withdrawn.
 - **Merged early** (the pull request merged, the lane unfinished) is its own question: keep working, finish, or dismiss. Never "cleanup".
 - Nothing is removed until you say yes and it is recorded (`cleanup: confirmed`), except the AFK removal above. `cleanup.sh run` closes the tabs, removes the worktree with `herdr worktree remove` (never `--force`) and closes the lane. The branch is kept. A dirty or unpushed lane is never removed. A no is remembered (`cleanup.sh reopen` takes it back).
-- **A leftover record folder is not a failure.** Another tool (for example a Herdr plugin) may keep files in git's record folder, `<git common dir>/worktrees/<name>/`. Git then cannot delete that folder, and the removal reports an error. If the checkout is gone and git no longer lists the worktree, cleanup counts it as removed, in any repository and for any folder name. It closes the workspace and the lane, and prints one `LEFTOVER` line: the folder, what it holds and the `rm -r` command to tidy it. It never runs that command (`git worktree prune` is not run either). If the checkout still exists or git still lists it, the removal fails as before.
+- **A leftover record folder is not a failure.** Another tool (for example a Herdr plugin) may keep files in git's record folder, `<git common dir>/worktrees/<name>/`. A normal `git worktree remove` deletes that folder with those files in it. The removal reports an error only when git cannot delete the folder: a process writes into it during the removal, or a file in it cannot be deleted. Git may already have deleted a part of it. If the checkout is gone and git no longer lists the worktree, cleanup counts it as removed, in any repository and for any folder name. It closes the workspace and the lane, and prints one `LEFTOVER` line: the folder, what it holds and the `rm -r` command to tidy it. Cleanup never runs that command, and never runs `git worktree prune`. A later prune by you, `git gc` or another command may delete that folder with its contents. If the checkout still exists or git still lists it, the removal fails as before.
 
 ## What the orchestrator may do alone
 
@@ -327,7 +328,7 @@ bash scripts/install-keys.sh --write   # appends it (backup first), checks it wi
 herdr server reload-config             # load it without restarting
 ```
 
-It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.toggle`. Running it again changes nothing when the toggle is already bound (to any key); it refuses when `prefix+alt+g` is taken by something else. Alt chords depend on your terminal (it must send Alt as Meta). The list is driven by clicks. It takes the arrow keys, which only move a selection a click made, and `Shift+G`, which opens the goals of that lane. The [detail view](#the-detail-view) takes a few more keys.
+It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.toggle`. Running it again changes nothing when the toggle is already bound (to any key); it refuses when `prefix+alt+g` is taken by something else. Alt chords depend on your terminal (it must send Alt as Meta). The panel is driven by clicks. In the list its only keys are the arrows, which move a selection a click made, `Shift+G`, which opens the goals of the selected lane, and `Shift+F`, which opens the [filters](#filters) (while they are open, they also take two-key chords). The [detail view](#the-detail-view) takes a few keys of its own.
 
 ```text
  NEEDS YOU (1)
@@ -354,7 +355,7 @@ It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.to
 
  Since last look: investigate-sync → done
  ──────────────────────────────────────────────────────────
-  updated 10:42:07 · every 5s               [◷ 5s] [↻]
+  updated 10:42:07 · every 5s     [filters] [◷ 5s] [↻]
 ```
 
 - The orchestrator's own entry: what only you can do for it (a slash command such as `/reload-plugins` or `/compact`, a restart, a decision about the session) is recorded with `session.sh add --list needs --text ... [--prompt ...]` and shown at the top of NEEDS YOU:
@@ -376,12 +377,12 @@ It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.to
 
   Not run against the real clients: the tests use the stub herdr. Text below the cursor's line in a multi-line draft is not cleared: Claude Code and Codex then get nothing typed.
 - `/herdr-graph-engineering:display` opens or closes it. Without the Herdr plugin, `display` prints the same picture as text.
-- Refresh: automatic, every 5s by default (`refresh=10s` in `$(herdr plugin config-dir herdr-graph-engineering.graph)/config` changes the start); `[◷ 5s]` cycles 5s, 10s, 15s, 30s, 1m, 5m; `[↻]` refreshes now. No title of its own (Herdr's pane border shows "Graph"), one column of padding each side; a thin divider and the grey footer sit on the pane's bottom rows, the footer saying when it last read and ending with the two buttons. The size is read from the terminal on every draw and a resize redraws at once.
+- Refresh: automatic, every 5s by default (`refresh=10s` in `$(herdr plugin config-dir herdr-graph-engineering.graph)/config` changes the start); `[◷ 5s]` cycles 5s, 10s, 15s, 30s, 1m, 5m; `[↻]` refreshes now. No title of its own (Herdr's pane border shows "Graph"), one column of padding each side; a thin divider and the grey footer sit on the pane's bottom rows, the footer saying when it last read and ending with `[filters]`, `[◷ 5s]` and `[↻]`. The size is read from the terminal on every draw and a resize redraws at once.
 - Layout: each lane starts with its fold chevron (▾ unfolded, ▸ folded); its chain, question, references, last line and pull requests hang under it on ├ and └, and long lines wrap inside that.
 - Pull requests: each lane lists the pull requests of its branch, in every state, and every GitHub pull request it mentions (idea, question, references, history), so a review lane lists the pull request it reviews. Coloured by state: draft grey, open blue, approved green, changes requested amber, merged purple, closed red. Click one to open it in the browser. `scripts/prs.sh fetch` asks `gh` and caches the answer next to the lane files; the panel starts it in the background at most once a minute and draws from the cache, so a render never waits on the network. Without `gh` the list stays empty.
 - Colour: plain ANSI 24-bit, the same in the panel and its popups: section headers bold red / amber / green / grey (CLOSED), `[confirm]` red (green for `[restore]`), lane names bold, patterns, references, `last:` lines and the footer grey, node marks coloured by state, the selected lane's first line on a subtle background. `NO_COLOR` turns it off (the selected lane is then marked `◂`).
 - Click first: the panel acts on mouse clicks and the mouse wheel. Herdr passes mouse reports (the wheel too) to the panel because the panel asks for them, so it needs Herdr's `ui.mouse_capture`. Toggling the panel itself is a Herdr action (below), outside the pane.
-- Arrows, after a click: once a click selected an element (a lane's first line, one of its lines, a pull request, a file reference, the CLOSED header, `… n more`), Up and Down move the selection one element at a time and scroll so it stays in sight; Left folds the selected element's lane (the selection goes to its first line) and Right unfolds it; on `… n more`, Right shows every closed lane. A selected lane's first line shows `◂` and the selection background; any other selected element starts with `›`, except a prompt line, which starts with `┃` so that it never shows two arrows beside its `▶`. `Shift+G` opens the [goals tab](#the-goals-tab) of the lane the selection is in. In the list, no other key does anything (none quits, presses or disarms a button). Before a click the arrows do nothing, and `Shift+G` only says `click a lane first`.
+- Arrows, after a click: once a click selected an element (a lane's first line, one of its lines, a pull request, a file reference, the CLOSED header, `… n more`), Up and Down move the selection one element at a time and scroll so it stays in sight; Left folds the selected element's lane (the selection goes to its first line) and Right unfolds it; on `… n more`, Right shows every closed lane. A selected lane's first line shows `◂` and the selection background; any other selected element starts with `›`, except a prompt line, which starts with `┃` so that it never shows two arrows beside its `▶`. In the list, with the filter sheet closed, no other key than `Shift+F` and `Shift+G` does anything (none quits, presses or disarms a button). `Shift+G` opens the [goals tab](#the-goals-tab) of the lane the selection is in. Before a click the arrows do nothing, and `Shift+G` only says `click a lane first`. The selection stays on its lane (its repository and name) through a refresh or a filter change; when the lane is no longer shown, nothing is selected.
 - Scrolling: the mouse wheel scrolls the lanes three lines a notch, the footer stays put. Below the last line there is blank room of 30% of the visible height, so the last lane need not sit on the bottom edge.
 - A click on a goal line opens its lane's [goals tab](#the-goals-tab).
 - A click on a lane selects it; a click on its chevron also folds or unfolds it; `[go to]` on the selected lane focuses its agent, the blocked one first. A click on a pull request opens it in the browser; a click on any row of a file reference opens the file: a URL or an `.html` file in the browser, any other file in your editor (`$VISUAL`, else `$EDITOR`, else `open` on macOS or `xdg-open` on Linux). A terminal editor (vim, nvim, nano, micro, helix, `emacs -nw`, ...) cannot run inside the panel, so it opens in a new Herdr tab in the panel's workspace, which closes when the editor exits; set `GRAPH_EDITOR_TERMINAL=yes` or `no` when the guess is wrong. A GUI editor just starts.
@@ -392,7 +393,7 @@ It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.to
 - Toggle finds the panel by the pane it opened (kept in the plugin state folder, `$HERDR_PLUGIN_STATE_DIR`), as well as by its terminal title, so a panel that is still starting or lost its title is closed rather than doubled; a panel closed by hand is forgotten and the next toggle opens a new one. Toggles run one at a time, so two quick presses never open two panels in a tab. When the panel does not open, Herdr shows a notification.
 - Ctrl-click a `.md` report path or a GitHub pull request URL to open it in a popup.
 - After a Herdr restart it reopens next to the orchestrator and rewrites the sidebar tokens; a lane whose worktree you remove by hand is closed.
-- It only reads, except a click on an orchestrator prompt line (types in the orchestrator's input box), its `[done]` (`session.sh del`), `[x]`, `[clear all reviews]` and `[clear all]` on closed lanes, which go through `lane.sh clear`, and `[restore]`, which goes through `lane.sh restore`. Lane files are still written only by `lane.sh`, answers still go through the orchestrator, and the only thing it stores is the pane id of the panel it opened.
+- It only reads, except a click on an orchestrator prompt line (types in the orchestrator's input box), its `[done]` (`session.sh del`), `[x]`, `[clear all reviews]` and `[clear all]` on closed lanes, which go through `lane.sh clear`, and `[restore]`, which goes through `lane.sh restore`. Lane files are still written only by `lane.sh`, answers still go through the orchestrator, and it stores only the pane id of the panel it opened and your filters.
 - It never filters Herdr's sidebar (older versions did, with `f`, `n` and `F`); at start it clears a filter such a version may have left, through `nc -U` when `nc` is there. `.refresh` reaches open panels as the private sequence `ESC [ 99 ~`, which no key sends.
 
 ### The detail view
@@ -448,11 +449,63 @@ The panel accepts only the versions whose layout passed an edge test (now `0.14.
 
 **Links.** Every file path and web link in the goals, report and info tabs is clickable, also on each row of one that wraps. A web link opens in the browser; a file opens as a file click in the list does. A relative path starts at the lane's repository, else at the report's folder; a `:line` at the end is left out. The status line says what opened.
 
-**Report files are not trusted.** The panel reads only a regular file that is not a symbolic link, at most 256 KiB, removes control, direction and zero-width characters, shows wide characters as `□`, and runs, follows and fetches nothing. A click on a link from a file or lane text never opens a symbolic link, a folder, a program or a launcher (`.command`, `.desktop`, `.app`, `.exe`, `.ps1` and the like). The summary follows fixed rules, with no model: the title and everything up to the second `##` heading (at most 40 rows), then the other headings; code is cut at 8 lines, a table that does not fit becomes one item a row, and a Mermaid block is not drawn.
+**Report files are not trusted.** The panel reads only a regular file that is not a symbolic link, at most 256 KiB, removes control, direction and zero-width characters, shows wide characters as `□`, and runs, follows and fetches nothing. A click on a link from a file or lane text, or on the report's `[open]`, never opens a symbolic link, a folder, a program or a launcher (`.command`, `.desktop`, `.app`, `.exe`, `.ps1` and the like); the report offers `[open]` only for a regular file that is not a symbolic link, and the click checks again. The summary follows fixed rules, with no model: the title and everything up to the second `##` heading (at most 40 rows), then the other headings; code is cut at 8 lines, a table that does not fit becomes one item a row, and a Mermaid block is not drawn.
+
+**With the filters.** The [filter sheet](#filters) and the view are never open together. While the sheet is open, a click on the list, `[detail]` included, only closes the sheet; a second click opens the view. `Shift+F` does nothing in the view. `[detail]` works in the `‼ HIDDEN, NEED YOU` group too, and the group stays after `[close]`. When a refresh moves the open lane to where the filters hide it, the view stays open; `[close]` then selects nothing and says `lane <name> is hidden by your filters`.
 
 **Size.** Each row of the view is one screen row, from 28 columns up. Below 10 rows it shows only `pane too short for detail [close]`. A resize keeps the tab, the step and the position.
 
 **Terminal.** While the view is open, the panel also asks for drag reports (mode 1002) and takes `+ = - 0`, the arrows, Enter (goals tab), `Shift+G` and Esc; it turns them off on close. Esc shows its effect up to 1 s late. No key is lost: a byte that follows Esc still arrives, except that a click which was already waiting when Esc closed the view is dropped, because it was aimed at the view. Not checked in a real Herdr pane: focus, drag and the width of the line characters in your terminal and font.
+
+### Filters
+
+`[filters]` in the footer, or `Shift+F` while the panel pane has the focus, opens and closes a filter sheet. The panel draws it above the footer, and the list above it changes at once.
+
+```text
+ ── Filters ───────────────────── 5 of 17 lanes [close]
+ S state  N · needs you 2  P ✓ planning 1
+          W ✓ working 3  V ✓ reviewing 1  M ✓ merging 1
+          A ✓ waiting to merge 0  E ✓ merged 0  D ✓ done 2
+          C ✓ closed 7
+ P PRs    R ✓ filter by PR
+          O ✓ open 3  D ✓ draft 2  M · merged 5
+          C ✓ closed 2
+ T type   1 ✓ fast 2  2 ✓ investigate 4  3 ✓ pair 2
+ G repo   1 ✓ billing-api 5  2 ✓ infra 4  3 ✓ web-app 8
+ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
+ S P T G, then a key · T all on/off · R reset
+ P R next PR view · P M merged · ↑↓ · Shift+F/Esc close
+ ──────────────────────────────────────────────────────────
+ filtered: 12 of 17 lanes hidden · filter by PR   [reset]
+ ‼ 2 hidden lanes need you                         [show]
+ updated 08:26:49 · every 5s      [filters 2] [◷ 5s] [↻]
+```
+
+- **Groups:** state (each section, also one the panel does not know), PRs, lane type (as shown, so also `custom: <name>`) and repository. Values in one group combine with OR, the groups with AND. A chip's number counts every lane with that value. Click a chip, or use its two keys.
+- **Pull requests:** `P R` goes through `any` (no filter), `has PRs`, `filter by PR` and `has NO PRs`. Only `filter by PR` shows the state chips (open, which includes approved and changes requested; draft; merged; closed). It also hides the PR lines of unticked states (`+1 PR hidden by the filter`).
+- **Limit:** `status.sh` gives the same empty list for "no pull request" and "not fetched yet". So `has NO PRs` also passes a lane whose pull requests are not fetched yet. When no lane has any, the panel says `no lane has PR data (none, or not fetched yet)`.
+- **Keys, only while the sheet is open** (either case):
+
+  | Keys | What |
+  | --- | --- |
+  | `S` then `N` `P` `W` `V` `M` `A` `E` `D` `C` | needs you, planning, working, reviewing, merging, waiting to merge, merged, done, closed |
+  | `P R` | the next PR view |
+  | `P` then `O` `D` `M` `C` | open, draft, merged, closed (in `filter by PR`) |
+  | `T` then `1`-`9`, `G` then `1`-`9` | one lane type, one repository (more than nine: click) |
+  | a group letter, then `T` | all of that group on, or off when all are on. `T` alone then repeats it, also right after `P R` reaches `filter by PR`, until another key, a click or `Esc` |
+  | `R` | reset every filter (no undo) |
+  | `Esc` | cancel a pending letter or the repeating `T`, else close. It can act up to 1 s late |
+  | `Enter`, `Shift+F` | close |
+  | Up, Down, the wheel over the sheet | scroll the sheet |
+
+  There is no time limit for the second key. Type and repository numbers stay fixed only while the sheet is open, so read the number before you press it. Pasted text in an open sheet runs as keys. To see only one type: `T T`, `Esc`, then `T` and its number. A type that appears later still shows.
+- **Safety:** while the sheet is open, a click on the list only closes it. If `Esc` closed the sheet and a click was already waiting, that click is dropped. While the filter hides a closed lane, `[clear all]` and `[clear all reviews]` do not show. A filter change removes a `[confirm]`.
+- **Needs-you lanes:** when the filter hides one, a red footer row says so. A click on the row shows those lanes in a `‼ HIDDEN, NEED YOU` group at the top, with all their buttons, and leaves the filters as they are. The orchestrator's own entries are never hidden.
+- **Since last look** lists visible lanes only. A hidden lane keeps what you last saw of it, so a change shows once the lane does. A click or `Shift+F` counts as a look; a chord does not.
+- **Narrow and short panes:** every footer and sheet row is cut or wrapped to one pane row (28 columns or more). A tall sheet scrolls (`↕`) and jumps to the group whose letter you pressed. In a pane lower than the footer plus 5 rows, one row says `pane too short for filters [close]` and no key changes a filter.
+- **Saved:** `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-filters.json`, written after each change; only unticked values are stored, so a new type, repository or state shows. A file the panel cannot read gives every lane and a message, and is kept until you change a filter. With two panels, each keeps its own view and the last write wins at the next start.
+- Filters change this panel only: `display`, the tab bar, notifications and "next lane that needs me" do not change.
+- **Clients:** the filters are part of the Herdr pane program. They use no skill, hook or client API, so they are the same with Claude Code, Codex and OpenCode.
 
 ## Feedback loop
 
