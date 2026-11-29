@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # section-stages.sh -- sourced by run-tests.sh; do not run standalone.
-# One check per transition between PLANNING, WORKING, REVIEWING and MERGING, and one per false
+# One check per transition between PLANNING, WORKING, REVIEWING and LANDABLE, and one per false
 # alarm that must not reach NEEDS YOU (src/stage.sh, status.sh).
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
@@ -43,20 +43,20 @@ check "a retried step is not NEEDS YOU" "working" "$(gsec pa)"
 gnode pa impl "done" --result pass
 gnode pa tests "done" --result pass
 gnode pa review "done" --result pass
-check "REVIEWING to MERGING: reviews clean" "merging" "$(gsec pa)"
+check "REVIEWING to LANDABLE: reviews clean" "landable" "$(gsec pa)"
 gnew re pair
 gnode re impl running
 sg lane step --repo "$G_REPO" --lane re --node impl --name rebase --result pass >/dev/null
-check "WORKING to MERGING: a rebase" "merging" "$(gsec re)"
+check "a rebase step is still WORKING" "working" "$(gsec re)"
 gnew fa fast
 gnode fa impl "done" --result pass
-check "WORKING to MERGING: a pr node" "merging" "$(gsec fa)"
+check "a pr node still to record is WORKING" "working" "$(gsec fa)"
 gnew rv review
 check "a review lane is REVIEWING" "reviewing" "$(gsec rv)"
 gnode rv review "done" --result pass
 check "and stays REVIEWING at its approval" "reviewing" "$(gsec rv)"
 gnew pl plan
-check "the text has the sections" "PLANNING|WORKING|REVIEWING|MERGING" "$(sg status --text --repo "$G_REPO" | sed -n 's/^\([A-Z]*\) ([0-9]*)$/\1/p' | awk '{a[$0]=1} END {split("PLANNING WORKING REVIEWING MERGING", o, " "); for (i = 1; i <= 4; i++) if (a[o[i]]) printf "%s%s", (i > 1 ? "|" : ""), o[i]}')"
+check "the text has the sections" "PLANNING|WORKING|REVIEWING|LANDABLE" "$(sg status --text --repo "$G_REPO" | sed -n 's/^\([A-Z]*\) ([0-9]*)$/\1/p' | awk '{a[$0]=1} END {split("PLANNING WORKING REVIEWING LANDABLE", o, " "); for (i = 1; i <= 4; i++) if (a[o[i]]) printf "%s%s", (i > 1 ? "|" : ""), o[i]}')"
 
 echo "== stages: NEEDS YOU only for the user's decisions =="
 gnew q solo

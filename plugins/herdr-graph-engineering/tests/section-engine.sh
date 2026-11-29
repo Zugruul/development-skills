@@ -20,7 +20,7 @@ eold() {
           elif .section == "merging" then (if all(.nodes[]; .status == "done" or .status == "skipped") then "landable" else "working" end)
           else .section end'
 }
-eshown() { jq -r --arg l "$1" '.[] | select(.lane == $l) | .shown' "$E_DIR/view.json"; }
+eshown() { jq -r --arg l "$1" '.[] | select(.lane == $l) | .section' "$E_DIR/view.json"; }
 same() { # name lane: the stored state equals the old section
     check "$1: state equals the old section ($(eold "$2"))" "$(eold "$2")" "$(estate "$2")"
 }
@@ -148,7 +148,32 @@ mig migrate --repo "$M_REPO" >/dev/null 2>&1
 check "a second migrate changes nothing" "$before" "$(cat "$M_DIR"/*.yaml | cksum)"
 mig tick --repo "$M_REPO" >/dev/null 2>&1
 check "a bad file is shown as not migrated" "not migrated:" "$(jq -r '.[] | select(.lane == "o-bad") | .error' "$M_DIR/view.json")"
+check "status.sh shows it" "NOT MIGRATED" "$(cd "$M_REPO" && PATH="$E_TMP/failbin:$PATH" bash "$PLUGIN/scripts/status.sh" --text --cached --repo "$M_REPO")"
+check "migrate removed the old status key" "null" "$(yq -r '.status' "$M_DIR/o-work.yaml")"
+check "grep: no script writes the old status key" "" "$(grep -nE '\.status = \"(open|done|closed)\"' "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh)"
 check "the kept lane stays done and paused after ticks" "done paused" "$(mig tick --repo "$M_REPO" >/dev/null 2>&1; mst o-kept) $(jq -r '.[] | select(.lane == "o-kept") | if .paused != null then "paused" else "not paused" end' "$M_DIR/view.json")"
 check "grep: engine.sh migrate and lane.sh migrate call no gh or herdr" "" "$(sed -n '/^migrate)/,/;;$/p' "$PLUGIN/scripts/engine.sh" "$PLUGIN/scripts/lane.sh" | grep -E '\b(gh|herdr) ')"
 
 rm -rf "$E_TMP"
+
+echo "== engine: readers read view.json; panel speed =="
+P_REPO="$E_TMP/prepo"
+git init -q -b main "$P_REPO" && git -C "$P_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+P_DIR="$P_REPO/.git/herdr-graph"
+mkdir -p "$P_DIR"
+# 50 lanes written directly (as an old plugin left them), then one tick migrates and views them
+for i in $(seq 1 50); do
+    old "l$i" open "" "{\"impl\":$D,\"tests\":$W,\"review\":$W}" >"$P_DIR/l$i.yaml"
+done
+pv() { (cd "$P_REPO" && env -u HERDR_GRAPH_IN_TICK PATH="$FIX/stub-herdr:$E_TMP/failbin:$PATH" HERDR_STUB_DIR="$E_TMP" bash "$PLUGIN/scripts/$1.sh" "${@:2}"); }
+pv engine tick --repo "$P_REPO" >/dev/null 2>&1
+check "view.json holds the 50 lanes" "50" "$(jq length "$P_DIR/view.json")"
+: >"$E_TMP/mstub/calls.log"
+start="$(date +%s%N)"
+out="$(pv status --text --cached --repo "$P_REPO")"
+ms=$((($(date +%s%N) - start) / 1000000))
+check "a cached read shows every lane" "WORKING (50)" "$out"
+check "a cached read makes no gh call" "" "$(grep -c '/gh ' "$E_TMP/mstub/calls.log" | grep -v '^0$')"
+check "a cached read of 50 lanes takes under 300 ms (took $ms ms)" "yes" "$([ "$ms" -lt 300 ] && echo yes)"
+check "status.sh derives nothing: no stage, merged or section code" "" "$(grep -nE 'STAGE_JQ|MERGED_JQ|def stage|own_merged' "$PLUGIN/scripts/status.sh")"
+check "src/stage.sh and src/merged.sh are gone" "00" "$([ -e "$PLUGIN/scripts/src/stage.sh" ] && echo 1 || echo 0)$([ -e "$PLUGIN/scripts/src/merged.sh" ] && echo 1 || echo 0)"

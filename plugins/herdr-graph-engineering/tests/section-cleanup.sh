@@ -128,7 +128,7 @@ out="$(k cleanup run --repo "$K_REPO" --lane rev-8 2>&1)"; rc=$?
 check_rc "an open finished review lane with an unmet criterion is not removed" 6 "$rc"
 check "it names the criterion" "NOT READY: rev-8: unmet extra done: the user read the draft" "$out"
 check_absent "no worktree is removed" "worktree remove" "$(cat "$K_TMP/calls.log")"
-check "the lane stays open" "open" "$(klf '.status' rev-8)"
+check "the lane stays open" "open" "$(klf 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state' rev-8)"
 
 echo "== cleanup: the orchestrator knows the leftover lines =="
 orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
@@ -153,7 +153,7 @@ check_rc "a question asked is not a yes: run refuses" 6 "$rc"
 check "the refusal says the user has not confirmed" "NOT CONFIRMED" "$out"
 check_absent "without a yes no tab is closed" "tab close" "$(cat "$K_TMP/calls.log")"
 check_absent "without a yes no worktree is removed" "worktree remove" "$(cat "$K_TMP/calls.log")"
-check "without a yes the lane stays open" "done" "$(klf '.status' merged-1)"
+check "without a yes the lane stays open" "done" "$(klf 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state' merged-1)"
 out="$(k lane set --repo "$K_REPO" --lane dirty-1 --key cleanup --value confirmed 2>&1)"; rc=$?
 check_rc "only a lane asked about cleanup can be confirmed" 6 "$rc"
 k lane answer --repo "$K_REPO" --lane merged-1 --text "yes, clean it up" >/dev/null
@@ -165,7 +165,7 @@ out="$(k cleanup run --repo "$K_REPO" --lane merged-1 2>&1)"; rc=$?
 check_rc "a failed worktree removal stops the cleanup" 1 "$rc"
 check "the lane's agent tabs are closed first" "tab close w-merged-1:t2" "$(cat "$K_TMP/calls.log")"
 check "the lane's gate tabs are closed first" "tab close w-merged-1:t3" "$(cat "$K_TMP/calls.log")"
-check "the lane stays open after a failed removal" "done" "$(klf '.status' merged-1)"
+check "the lane stays open after a failed removal" "done" "$(klf 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state' merged-1)"
 check_absent "removal is never forced" "--force" "$(cat "$K_TMP/calls.log")"
 kst '{"tabs": {"w-merged-1:t2": {"tab_id": "w-merged-1:t2", "workspace_id": "w-merged-1", "number": 2, "agent_status": "idle"}, "w-merged-1:t3": {"tab_id": "w-merged-1:t3", "workspace_id": "w-merged-1", "number": 2, "agent_status": "idle"}}}'
 out="$(k cleanup run --repo "$K_REPO" --lane merged-1 2>&1)"; rc=$?
@@ -230,7 +230,7 @@ for mode in gone_listed unlisted_kept; do
     check "$mode: with the same message" "WORKTREE NOT REMOVED: herdr worktree remove --workspace w-$l failed:" "$out"
     check_absent "$mode: no leftover is claimed" "LEFTOVER" "$out"
     check_absent "$mode: the workspace stays" "workspace close" "$(cat "$K_TMP/calls.log")"
-    check "$mode: the lane stays open" "done" "$(yq -r .status "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/$l.yaml")"
+    check "$mode: the lane stays open" "done" "$(yq -r 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state' "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/$l.yaml")"
 done
 unset -f kleft krun
 

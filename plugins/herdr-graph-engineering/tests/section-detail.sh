@@ -55,7 +55,7 @@ dnode sm impl "done" pass
 dnode sm tests running
 
 # the display index of a lane, in the list's order
-didx() { dg status --json | jq -r --arg l "$1" '[("needs", "planning", "working", "reviewing", "merging", "merge", "done") as $s | .[] | select(.section == $s)] | map(.lane) | index($l)'; }
+didx() { dg status --json | jq -r --arg l "$1" '[("needs", "planning", "working", "reviewing", "landable", "paused", "done") as $s | .[] | select(.section == $s)] | map(.lane) | index($l)'; }
 BIG="$(didx big)" SMALL="$(didx sm)" SPLIT="$(didx split)"
 check "the sample lanes are in the list" "numbers" "$(case "$BIG$SMALL$SPLIT" in *null* | "") echo missing ;; *) echo numbers ;; esac)"
 # the click on a lane's [detail] (WIDTH HEIGHT INDEX), as SGR bytes
@@ -206,13 +206,15 @@ check "no direction or zero-width character in the title" " rtl · custom: abc �
 rm "$D_REPO/.git/herdr-graph/rtl.yaml"
 
 echo "== detail: the view names a section as the list does =="
-dg lane new --repo "$D_REPO" --lane waits --pattern-file "$D_TMP/small.yaml" --idea "waits idea" >/dev/null 2>&1
+# a finished lane whose definition ends with the merge (not a report): LANDABLE
+sed 's/^done: \[report\]$/done: [draft-pr]/' "$D_TMP/small.yaml" >"$D_TMP/small-pr.yaml"
+dg lane new --repo "$D_REPO" --lane waits --pattern-file "$D_TMP/small-pr.yaml" --idea "waits idea" >/dev/null 2>&1
 for n in impl tests review; do dnode waits "$n" "done" pass; done
 dg lane node --repo "$D_REPO" --lane waits --node review --status "done" --result pass --ref "https://github.com/o/r/pull/7" >/dev/null 2>&1
-check "the list files the lane under WAITING TO MERGE" "WAITING TO MERGE (1)" "$(dg panel --frame --width 60)"
+check "the list files the lane under LANDABLE" "LANDABLE (1)" "$(dg panel --frame --width 60)"
 out="$(dg panel --frame --width 60 --height 24 --view waits)"
-check "the title uses the list's name" " waits · custom · WAITING TO MERGE" "$(drow "$out" 1)"
-check "the info tab too" "· WAITING TO MERGE" "$(printf '%b' "$(dat "$out" "[info]")" | dg panel --frame --width 60 --height 24 --view waits --feed | grep -F 'status')"
+check "the title uses the list's name" " waits · custom · LANDABLE" "$(drow "$out" 1)"
+check "the info tab too" "· LANDABLE" "$(printf '%b' "$(dat "$out" "[info]")" | dg panel --frame --width 60 --height 24 --view waits --feed | grep -F 'status')"
 rm "$D_REPO/.git/herdr-graph/waits.yaml"
 
 echo "== detail: every row fits, at every size =="
@@ -535,12 +537,12 @@ check "a click on its last row opens the whole path" "$D_REPO/$long" "$(cat "$D_
 check "--rowmap names each link's columns, on every row of a wrapped one" "rows=3" "rows=$(printf '%b' "$(dat "$(dg panel --frame --width 28 --height 24 --view rep)" "[rpt]")" | dg panel --frame --width 28 --height 24 --view rep --feed --rowmap | grep -cE '^[0-9]+ V@ref\.1=[0-9]+-[0-9]+$')"
 
 echo "== detail: a lane that waits to merge has the list's section name =="
-dg lane new --repo "$D_REPO" --lane wtm --pattern-file "$D_TMP/small.yaml" --idea w >/dev/null 2>&1
+dg lane new --repo "$D_REPO" --lane wtm --pattern-file "$D_TMP/small-pr.yaml" --idea w >/dev/null 2>&1
 for n in impl tests review; do dg lane node --repo "$D_REPO" --lane wtm --node "$n" --status "done" --result pass >/dev/null 2>&1; done
 dg lane set --repo "$D_REPO" --lane wtm --key pr --value https://github.com/o/r/pull/9 >/dev/null
-check "the fixture waits to merge" "merge" "$(dg status --json | jq -r '.[] | select(.lane == "wtm") | .section')"
-check "the title names it as the list does" "wtm · custom · WAITING TO MERGE" "$(drow "$(dg panel --frame --width 60 --height 18 --view wtm)" 1)"
-check "so does the info tab" "open · WAITING TO MERGE" "$(rview wtm 70 40 info)"
+check "the fixture waits to merge" "landable" "$(dg status --json | jq -r '.[] | select(.lane == "wtm") | .section')"
+check "the title names it as the list does" "wtm · custom · LANDABLE" "$(drow "$(dg panel --frame --width 60 --height 18 --view wtm)" 1)"
+check "so does the info tab" "open · LANDABLE" "$(rview wtm 70 40 info)"
 dg lane close --repo "$D_REPO" --lane wtm >/dev/null 2>&1
 
 echo "== detail: the info tab =="

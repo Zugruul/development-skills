@@ -45,7 +45,7 @@ check "its agent gone: DONE" "done" "$(mrow md .section)"
 cp "$M_TMP/live.json" "$M_TMP/state.json"
 mnode md waiting tests
 check "with a node unfinished it is still MERGED" "the pull request is MERGED; next: run cleanup.sh check" "$(mcheck md)"
-check "in status too" "merged" "$(mrow md .section)"
+check "done is final: a node that waits again does not move it back" "done" "$(mrow md .section)"
 ms session automerge off --repo "$M_REPO" --lane md --session graph >/dev/null
 check "with auto-merge off too" "the pull request is MERGED" "$(mcheck md)"
 printf '{}' >"$M_TMP/state.json"

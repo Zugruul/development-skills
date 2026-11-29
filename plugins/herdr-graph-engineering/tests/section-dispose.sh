@@ -32,7 +32,7 @@ echo "== dispose: the agent's kind and session id are recorded when it starts ==
 xlane a 1
 check "kind and session id" "claude sess-a" "$(xl a '.agents["claude-a"] | .kind + " " + .session')"
 x cleanup check --repo "$X_REPO" --lane a >/dev/null 2>&1
-check "toggles are off by default: the lane waits in MERGING" "merging" "$(xsec a)"
+check "toggles are off by default: the lane waits, landable" "landable" "$(xsec a)"
 check "AUTODONE off" "AUTODONE off" "$(x session autodone status)"
 check "AUTOCLOSE off" "AUTOCLOSE off" "$(x session autoclose status)"
 out="$(x dispose --repo "$X_REPO" --lane a 2>&1)"; rc=$?

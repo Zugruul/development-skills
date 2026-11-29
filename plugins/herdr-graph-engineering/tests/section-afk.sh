@@ -197,7 +197,7 @@ a lane set --repo "$A_REPO" --lane m --key status --value open >/dev/null
 agh "$(apr m 1 OPEN '.statusCheckRollup[0].conclusion = "FAILURE"')"
 a merge sweep --repo "$A_REPO" >/dev/null
 check "status shows a lane that waits only on its merge" "waiting to merge: CI checks not passed" "$(a status --text --repo "$A_REPO")"
-check "not as working" "WAITING TO MERGE (1)" "$(a status --text --repo "$A_REPO")"
+check "not as working" "LANDABLE (1)" "$(a status --text --repo "$A_REPO")"
 check "the panel shows the same reason" "waiting to merge: CI checks not passed" "$(a panel --frame --width 120 --interval 5 2>&1)"
 ag commit -q --allow-empty -m after-check
 check "an old verdict is not shown for a new head" "waiting to merge: new commits since the last check" "$(a status --text --repo "$A_REPO")"

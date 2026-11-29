@@ -105,7 +105,7 @@ rk lane set --repo "$RA" --lane rev-11 --key cleanup --value confirmed >/dev/nul
 out="$(rk cleanup run --repo "$RA" --lane rev-11 2>&1)"; rc=$?
 check_rc "cleanup run accepts a finished review lane that is still open" 0 "$rc"
 check "its worktree is removed" "worktree remove --workspace w-rev-11" "$(cat "$R_TMP/calls.log")"
-check "and the lane is closed" "closed" "$(rlf '.status' rev-11)"
+check "and the lane is closed" "closed" "$(rlf 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state' rev-11)"
 rk lane new --repo "$RA" --lane solo-1 --pattern solo --idea x --gate t >/dev/null
 rk lane set --repo "$RA" --lane solo-1 --key cleanup --value "" >/dev/null
 out="$(rk cleanup run --repo "$RA" --lane solo-1 2>&1)"; rc=$?

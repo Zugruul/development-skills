@@ -49,14 +49,14 @@ umerged a 1
 u lane done-extra --repo "$U_REPO" --lane a --text "live check after a restart" >/dev/null
 ust "$(uag claude-a w-a claude idle sess-a | uagents)"
 jq -cn --argjson p "$(upr 1 feat/a MERGED)" '{fetched: 1, lanes: {a: [$p]}}' >"$U_DIR/prs.json"
-check "an unmet criterion keeps it out of DONE" "working" "$(usec a)"
+check "an unmet extra criterion never holds a merge: MERGED" "merged" "$(usec a)"
 out="$(u lane set --repo "$U_REPO" --lane a --key status --value "done" 2>&1)"; rc=$?
 check_rc "status done is refused" 6 "$rc"
 check "naming the criterion" "unmet extra done: live check after a restart" "$out"
 out="$(u cleanup check --repo "$U_REPO" --lane a 2>&1)"
 check "the check holds it" "HELD a" "$out"
 check_absent "with no merged-early question" "MERGED-EARLY" "$out"
-check "its status stays open" "open" "$(ul a .status)"
+check "its status stays open" "open" "$(ul a 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state')"
 check "the text status lists the criterion" "open: live check after a restart" "$(u status --text --repo "$U_REPO")"
 u lane done-extra --repo "$U_REPO" --lane a --met 1 >/dev/null
 u lane ask --repo "$U_REPO" --lane a --kind human --text "ship it?" >/dev/null
@@ -64,14 +64,14 @@ check "an open user question refuses done too" "NOT DONE" "$(u lane set --repo "
 u lane answer --repo "$U_REPO" --lane a --text yes >/dev/null
 u lane set --repo "$U_REPO" --lane a --key status --value "done" >/dev/null
 u lane done-extra --repo "$U_REPO" --lane a --text "second check" >/dev/null
-check "a new criterion reopens a done lane" "open" "$(ul a .status)"
+check "a new criterion reopens a done lane" "open" "$(ul a 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state')"
 u lane done-extra --repo "$U_REPO" --lane a --met 2 >/dev/null
 
 echo "== DONE: a merged, finished lane stays =="
 check "before any check, its agent live, it is MERGED, not DONE" "merged" "$(usec a)"
 out="$(u cleanup check --repo "$U_REPO" --lane a 2>&1)"
 check "the check asks the cleanup question" "CLEANUP a" "$out"
-check "its status is done" "done" "$(ul a .status)"
+check "its status is done" "done" "$(ul a 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state')"
 check "the cleanup question never moves it" "merged" "$(usec a)"
 check "checked again it only waits" "PENDING a" "$(u cleanup check --repo "$U_REPO" --lane a 2>&1)"
 check "the lane stays open" "1" "$(isfile "$U_DIR/a.yaml")"
@@ -94,7 +94,8 @@ check "and the lane does not move" "merged" "$(usec a)"
 rm "$U_TMP/wt-a/scratch.txt"
 u cleanup check --repo "$U_REPO" --lane a >/dev/null 2>&1
 u lane ask --repo "$U_REPO" --lane a --kind agent --text "which name?" >/dev/null
-check "an agent's question still needs the user" "needs" "$(usec a)"
+check "a merged lane never shows needs: it stays MERGED" "merged" "$(usec a)"
+check "the question is a line on it" "which name?" "$(u status --json --repo "$U_REPO" | jq -r '.[] | select(.lane == "a") | .question')"
 u lane answer --repo "$U_REPO" --lane a --id "$(ul a '[.questions[] | select(.answer == null and .kind == "agent") | .id][0]')" --text either >/dev/null
 check "answered: back where it was" "merged" "$(usec a)"
 ust '{}'
@@ -123,7 +124,7 @@ echo "== states: unmerged and unfinished lanes do not move =="
 ulane notyet 3
 umerged notyet 3 OPEN
 u cleanup check --repo "$U_REPO" --lane notyet >/dev/null 2>&1
-check "an open pull request leaves the status open" "open" "$(ul notyet .status)"
+check "an open pull request leaves the status open" "open" "$(ul notyet 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state')"
 ulane unfinished 4
 umerged unfinished 4
 u lane node --repo "$U_REPO" --lane unfinished --node tests --status waiting >/dev/null
@@ -139,7 +140,8 @@ check_absent "it does not need the user, before any check" "merged" "$(u status 
 check "check notes it" "SIDE-MERGE side" "$(u cleanup check --repo "$U_REPO" --lane side 2>&1)"
 check "as a lane note" "https://github.com/o/r/pull/80" "$(ul side '[.notes[].text] | join(" | ")')"
 check "no question stays" "" "$(uopen side)"
-check "the lane keeps working" "working" "$(usec side)"
+# its branch, not cross-repository, made after the lane: the lane's own pull request (engine E.1)
+check "a merged pull request of its own branch: MERGED" "merged" "$(usec side)"
 u cleanup check --repo "$U_REPO" --lane side >/dev/null 2>&1
 check "noted once" "1" "$(ul side '.notes | length')"
 check "the sweep checks a lane with a merged pull request on its branch" 'any(.prs[]; .state == "MERGED")' "$(cat "$PLUGIN/scripts/src/events.sh")"

@@ -204,7 +204,7 @@ rs lane node --repo "$RR" --lane op --node tests --status "done" --result pass >
 rs lane set --repo "$RR" --lane op --key pr --value https://github.com/o/r/pull/9 >/dev/null
 jq -cn --arg h "$(git -C "$RS/wt-op" rev-parse HEAD)" '{"https://github.com/o/r/pull/9": {number: 9, url: "https://github.com/o/r/pull/9", state: "MERGED", isDraft: false, headRefName: "feat/op", headRefOid: $h, createdAt: "2999-01-01T00:00:00Z"}}' >"$RS/gh.json"
 rs cleanup check --repo "$RR" --lane op >/dev/null 2>&1
-check "after its pull request merges it settles to done" "done" "$(rsl op .status)"
+check "after its pull request merges it settles to done" "done" "$(rsl op 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state')"
 
 rslane dn
 rs lane set --repo "$RR" --lane dn --key status --value "done" >/dev/null
