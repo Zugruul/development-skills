@@ -14,6 +14,7 @@ Run `pwd`, then `git log --oneline <base>..HEAD` and `git diff <base>...HEAD` fo
 - Read only. Do not edit, create or delete files in the checkout, do not commit, do not push. Any file change fails this node.
 - Your agent runs in its normal mode, not a read-only one: these rules are the boundary, and the orchestrator checks afterwards that the checkout is unchanged. You may write `{output_path}` (outside the checkout) and run tests; temporary files go to the system temporary directory and are removed before you finish.
 - Review the change, not the whole repository. Do not ask for work the brief did not ask for.
+- Review the change against the base you were given. When the main branch moved during the review and the change itself is fine, write it as a NOTE: not a finding, and no `changes` result for it (`merge.sh` decides whether a base merge keeps the pass). A real conflict, or a change on main that breaks the lane's code, is a finding.
 - Never read secrets or credential files.
 
 ## Tools and sources

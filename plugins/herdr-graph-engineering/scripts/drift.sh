@@ -15,8 +15,9 @@
 #    <lane folder>/live.json ({"fetched": epoch seconds, "agents": {name: {status, seq, run,
 #    kind, result, ref, line, source, seen_at}}}), which status.sh uses without
 #    reading screens. A question line with a newer prompt under it counts no more. An
-#    agent with no claim whose status line shows background work (shells, background terminals;
-#    its visible screen is read for this, also with a hook claim) is kind busy: not stopped. Each line ends with "# source: ..." naming where the claim is from.
+#    agent whose status line shows background work (shells, background terminals; its visible
+#    screen is read for this) is not stopped: see judge_busy below. Each line ends with
+#    "# source: ..." naming where the claim is from.
 # 2. Print every mismatch status.sh then derives, one line each:
 #      DRIFT <lane>/<node> <what>: <detail> | <suggested command>
 #    what: question, finished pass|changes|fail (verify before recording; never record pass on the
@@ -29,9 +30,11 @@
 #    uses no CPU: a pager, a prompt?); and
 #      DRIFT <lane> pr-merged: PR #N merged | cleanup.sh check (or run, once confirmed)
 #    or NO DRIFT.
-#    A finished pass|changes|fail of an agent whose screen shows background work is no mismatch yet
-#    (judge_busy below; a "busy" ends after HERDR_GRAPH_BUSY_HOLD seconds, default 600, of clear
-#    reads, or with the agent's next turn).
+#    A finished pass|changes|fail, or a stopped, of an agent whose screen shows background work
+#    is no mismatch yet (judge_busy below; a "busy" ends after HERDR_GRAPH_BUSY_HOLD seconds,
+#    default 600, of clear reads, or with the agent's next turn). Printed instead:
+#      WORKING <lane>/<node> <agent>: working: background shell
+#    and, for a stuck lane (status.sh):  STUCK <lane>: stuck: N rounds; last cause: ...
 #   --quiet      refresh the cache, print nothing (the graph panel, in the background)
 #   --max-age S  leave a repository whose cache is younger than S seconds (default 0: always read)
 # Without --repo: the repositories status.sh reads (lane_repos in src/common.sh). Never fails its caller: without herdr nothing
@@ -99,11 +102,6 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
                 found="$(screen_claim "$node" "$(screen_of "$name")")" source=screen
             fi
         fi
-        # idle while its own background work runs is not stopped (src/result.sh)
-        if [ "$(jq -r .kind <<<"$found")" = none ] &&
-            background_work "$(jq -r --arg n "$name" '[.result.agents[]? | select(.name == $n) | .agent][0] // ""' <<<"$AGENT_LIST")" "$(screen_of "$name" visible 40)"; then
-            found="$(jq -c '.kind = "busy"' <<<"$found")"
-        fi
         entries="$(jq -c --arg n "$name" --arg s "$status" --argjson q "$seq" --argjson f "$found" --arg src "$source" --arg run "$run" --arg at "$(now)" \
             '. + {($n): ($f + {status: $s, seq: $q, run: $run, source: $src, seen_at: $at})}' <<<"$entries")"
     done < <(jq -r '.[] | [.agent, .node, .live, (.seq | tojson), .run, .output, (.claim.kind // "")] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$3")
@@ -112,8 +110,8 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
     return 0
 }
 
-# The one judge of "finished, but work of its own still runs in the background": every finished-*
-# mismatch of a settled agent, whatever its claim came from. status.sh drops the ones whose
+# The one judge of "finished or stopped, but work of its own still runs in the background": every
+# finished-* and stopped mismatch of a settled agent, whatever its claim came from. status.sh drops the ones whose
 # verdict in <lane folder>/busy.json is busy, so the events, the panel, resume.sh and this script
 # agree. Verdicts are by agent state (status.sh's bgkey) and follow busy_verdict (src/result.sh).
 # A reading that is not busy after a busy one is kept in <lane folder>/busy-miss-<agent>.txt.
@@ -209,4 +207,7 @@ out="$(jq -r '
        | "DRIFT \(.lane) pr-merged: PR #\(.pr_merged.number) merged | "
          + if .cleanup == "confirmed" then "cleanup.sh run \($at)" else "cleanup.sh check \($at)" end)' <<<"$v")"
 if [ -n "$out" ]; then printf '%s\n' "$out"; else echo "NO DRIFT"; fi
+jq -r '.[] | select(.section != "closed") | .lane as $l
+    | (.nodes[] | select(.background) | "WORKING \($l)/\(.node) \(.agent): working: background shell"),
+      (select(.stuck != "") | "STUCK \($l): \(.stuck)")' <<<"$v"
 exit 0
