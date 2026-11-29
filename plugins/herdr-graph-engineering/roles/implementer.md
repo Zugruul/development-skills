@@ -12,6 +12,7 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions (`
 
 ## Boundaries
 - Work only in this checkout and on this branch. Do not push, open a pull request, merge or rebase onto anything; the orchestrator does that.
+- Do not bump versions in your branch, even where the repository asks for a bump: the orchestrator sets them once, at merge time.
 - Change only what the brief asks for. If the brief is ambiguous, ask.
 - Strict TDD: commit a failing test before the change that makes it pass, unless the change has no testable behaviour (say why).
 - Follow the repository's own rules for commit messages and checks. No AI attribution or co-author lines.

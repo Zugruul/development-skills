@@ -35,6 +35,8 @@ Only `bash "../../scripts/merge.sh" check|run --lane L --repo R [--method squash
 
 **Sweep, so a finished lane reaches MERGED by itself.** While auto-merge is on, run `bash "../../scripts/merge.sh" sweep --repo R` (each repository you run lanes in) after every event and every recorded node result. It runs the same checks, merges what passes and prints `MERGED <lane> <pr>` or `WAIT <lane> <reason>; next: <action>`. Do each `next:` action yourself when your permissions and, under AFK, its tiers allow it; else it waits for the user. A stale gate (`rerun gate N on <commit>`): start it again with `gate.sh` without asking; under AFK, first record it (`decide.sh add --tier 1 --class rerun-stale-gate`). A stale review: run the reviewer again on that commit. `status.sh` and the panel show such a lane as "waiting to merge: <reason>".
 
+Right before `merge.sh run`, run `bash "../../scripts/bump-at-merge.sh" --repo <worktree>` and push the lane branch: versions are set only then. That commit and its merge of the base keep the gate and review passes, because the lane's own diff stays the same.
+
 It applies whether the user is present or AFK. Every merge is recorded for the user like any AFK decision (`decide.sh digest`): show it in your next report. `NOT MERGEABLE` names what is missing: wait or fix it; never work around it. `MERGE FAILED`: tell the user, and try nothing else.
 
 With auto-merge off, a merge always waits for the user, and the orchestrator does not merge even on their yes: they merge, or they turn auto-merge on.
