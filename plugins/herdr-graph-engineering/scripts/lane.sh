@@ -51,12 +51,18 @@
 #                                                 a node, scope the user added, the brief or a file path
 #   lane.sh done-extra --lane L (--text T | --met N)   a done criterion the user added beyond the pattern's
 #                                                 (for example "merged and the new plugin version runs");
-#                                                 --met N marks the Nth one met
+#                                                 --met N marks the Nth one met; a new one reopens a done lane
 #   lane.sh set --lane L --key owner|workspace|branch|gate|status|pr|cleanup|forwarded --value V
 #                                                 pr: the lane's pull request; cleanup: ready or blocked: REASON
 #                                                 (written by cleanup.sh), confirmed or declined (the user's
 #                                                 answer; confirmed only after ready); forwarded (a review
 #                                                 lane): OWNER-LANE/AGENT its findings were sent to, or declined
+#                                                 status done is refused (NOT DONE, exit 6) while an extra done
+#                                                 criterion is unmet or a question of the user's is open
+#   lane.sh agents --lane L                       record each live agent of the lane: its kind and session id
+#                                                 (also done whenever a node with an agent is recorded)
+#   lane.sh disposed --lane L --value user|auto    record the agents as disposed of (by dispose.sh; a node
+#                                                 that starts running again takes it back)
 #   lane.sh close --lane L                        move the file to closed/
 #   lane.sh clear --lane L                        a closed lane: move its file to closed/cleared/ (kept, off the panel)
 #   lane.sh restore --lane L                      a closed lane: move its file back to the open lanes with its last
@@ -75,7 +81,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/goals.sh
 . "$HERE/src/goals.sh"
 
-USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|close|clear|restore [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -162,6 +168,22 @@ live_agents() {
     command -v herdr >/dev/null 2>&1 && out="$(herdr agent list 2>/dev/null)" &&
         jq -ce '.result.agents | arrays | [.[] | .name // empty]' <<<"$out" 2>/dev/null && return 0
     echo '"unknown"'
+}
+
+# What brings an agent back later: for each live agent of the lane, its kind, session id and
+# folder, as Herdr shows them now. What was recorded before stays when Herdr no longer says it.
+record_agents() {
+    local list found
+    command -v herdr >/dev/null 2>&1 && list="$(herdr agent list 2>/dev/null)" || return 0
+    found="$(read_json "$file" | jq -c --argjson l "$list" '
+        . as $f | [(.nodes // {}) | to_entries[] | select((.value.agent // "") != "") | {node: .key, name: .value.agent}] as $mine
+        | reduce $mine[] as $m ({}; ([$l.result.agents[]? | select(.name == $m.name)][0]) as $a
+            | if $a == null then . else
+                ((($f.agents // {})[$m.name] // {}) + {node: $m.node}
+                 + ({kind: ($a.agent // ""), session: ($a.agent_session.value // ""), cwd: ($a.cwd // "")} | with_entries(select(.value != "")))) as $new
+                | if $new == ($f.agents // {})[$m.name] then . else .[$m.name] = $new end end)' 2>/dev/null)" || return 0
+    [ -n "$found" ] && [ "$found" != '{}' ] || return 0
+    update '.agents = ((.agents // {}) + $a)' "agents recorded: $(jq -r '[to_entries[] | "\(.key) \(.value.kind // "?") \(.value.session // "no session id")"] | join(", ")' <<<"$found")" --argjson a "$found"
 }
 
 # Apply a jq program to the lane under the lock, append one history line, write back.
@@ -257,6 +279,7 @@ node)
     update "$GOAL_JQ"'(.nodes[$n]) as $old
         | (if $s == "running" and ($old.status != "running" or ($old.run // "") == "" or ($a != "" and $a != ($old.agent // "")))
            then .nodes[$n] |= (.run = $run | del(.steps)) else . end)
+        | (if $s == "running" then del(.disposed) else . end)
         | (if $o != "" then .nodes[$n].output = $o else . end)
         | (if $s == "done" and $head != "" then .nodes[$n].head = $head else . end)
         | .nodes[$n].rev = (($old.rev // 0) + 1)
@@ -269,6 +292,7 @@ node)
         | node_goals($n; $old; {goal: $goal, why: $why, brief: $brief, from: $from, output: $o, result: $r, ref: $ref, exit: $x}; $dflt; $sums)' "$msg" \
         --arg goal "$goal" --arg why "$why" --arg brief "$brief" --arg from "$from" --argjson dflt "$dflt" --argjson sums "$sums" \
         --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head"
+    record_agents
     # a goal this call opened from a default text that says nothing about the work
     n="$node" id="$last_id" yq -e '(.goals // [])[] | select(.node == strenv(n) and .id > env(id) and (.source == "pattern" or .source == "retry-default"))' "$file" >/dev/null 2>&1 &&
         printf 'NO GOAL %s: pass --goal\n' "$node" >&2
@@ -420,20 +444,34 @@ done-extra)
     else
         [ -n "$text" ] || usage "lane.sh done-extra --lane L (--text T | --met N)"
         ! looks_secret "$text" || die "SECRET: that looks like a token, key or password; it is never stored" 2
-        update '.done_extra = ((.done_extra // []) + [{text: $t, met: false, at: $now}])' "extra done: $text" --arg t "$text"
+        # a lane recorded done is not done any more: it goes back to open
+        update '.done_extra = ((.done_extra // []) + [{text: $t, met: false, at: $now}])
+            | if .status == "done" then .status = "open" | .history += ["\($now) status = open"] else . end' "extra done: $text" --arg t "$text"
     fi ;;
 set)
     need_lane
     case "$key" in owner | workspace | branch | gate | status | pr | cleanup | cleanup_code | merged_early | protocol_sent | forwarded) ;; *) die "--key must be owner, workspace, branch, gate, status, pr, cleanup or forwarded" 2 ;; esac
     [ "$key" != forwarded ] || case "$value" in declined | ?*/?*) ;; *) die "forwarded must be LANE/AGENT or declined" 2 ;; esac
-    [ "$key" != cleanup ] || case "$value" in '' | ready | confirmed | declined | "blocked: "?* | "afk-approved: "?*) ;; *) die "cleanup must be ready, confirmed, declined or blocked: REASON" 2 ;; esac
+    [ "$key" != cleanup ] || case "$value" in '' | ready | confirmed | declined | "blocked: "?* | "afk-approved: "?* | "auto-approved: "?*) ;; *) die "cleanup must be ready, confirmed, declined or blocked: REASON" 2 ;; esac
     # a yes only answers a cleanup question that was asked
     if [ "$key" = cleanup ] && [ "$value" = confirmed ]; then
         was="$(yq -r '.cleanup // ""' "$file")"
         [ "$was" = ready ] || [ "$was" = confirmed ] || die "NOT ASKED: lane $lane has no cleanup question to confirm (cleanup is '$was')" 6
     fi
     [ "$key" != status ] || case "$value" in open | done) ;; *) die "status must be open or done (use close to close)" 2 ;; esac
+    if [ "$key" = status ] && [ "$value" = "done" ]; then
+        held="$(read_json "$file" | jq -r "$HELD_JQ"' open_conditions | join("; ")')" || die "could not read $file"
+        [ -z "$held" ] || die "NOT DONE: lane $lane stays open: $held" 6
+    fi
     update '.[$k] = $v | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
+agents)
+    need_lane
+    record_agents
+    read_json "$file" | jq -r '(.agents // {}) | to_entries[] | "AGENT \(.key) \(.value.kind // "?") \(.value.session // "-")"' ;;
+disposed)
+    need_lane
+    case "$value" in user | auto) ;; *) die "--value must be user or auto" 2 ;; esac
+    update '.disposed = {by: $v, at: $now}' "agents disposed of ($value)" --arg v "$value" ;;
 close)
     need_lane
     update "$GOAL_JQ"'.status = "closed"
@@ -466,8 +504,9 @@ restore)
     [ -f "$src" ] || die "NOT CLOSED: $lane (no $src); only a closed lane is restored" 6
     lock "$repo"
     [ ! -e "$file" ] || { unlock; die "LANE EXISTS: $lane ($file) is open; close or rename it first" 6; }
-    out="$(read_json "$src" | jq -c --arg now "$(now)" '
-        ([(.history // [])[] | capture(" status = (?<s>open|done)$") | .s][-1] // "open") as $s
+    out="$(read_json "$src" | jq -c --arg now "$(now)" "$HELD_JQ"'
+        ([(.history // [])[] | capture(" status = (?<s>open|done)$") | .s][-1] // "open") as $last
+        | (if (unmet_extra | length) > 0 then "open" else $last end) as $s
         | .status = $s
         # the goals the close closed are open again
         | (if .goals == null then . else .goals |= map(if .closed_with_lane == true then

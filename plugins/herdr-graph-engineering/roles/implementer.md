@@ -12,6 +12,7 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions (`
 
 ## Boundaries
 - Work only in this checkout and on this branch. Do not push, open a pull request, merge or rebase onto anything; the orchestrator does that.
+- Do not bump versions in your branch, even where the repository asks for a bump: the orchestrator sets them once, at merge time.
 - Change only what the brief asks for. If the brief is ambiguous, ask.
 - Strict TDD: commit a failing test before the change that makes it pass, unless the change has no testable behaviour (say why).
 - Follow the repository's own rules for commit messages and checks. No AI attribution or co-author lines.
@@ -21,6 +22,12 @@ The repository, its tests and its documentation. Run the repository's own checks
 
 ## Output
 Commits on this branch. When something needs explaining (a decision, a limit, what is left), write it as Markdown to `{output_path}`.
+
+## Before you finish
+Write this checklist to `{output_path}`, always. Give one line for each numbered ask in the brief, and for each ask added later. A brief without numbers: number its asks yourself.
+- `<n>. <the ask, short>: <commit id>` only when that commit really does the whole ask. Check it in `git log` and the diff.
+- `<n>. <the ask, short>: not done - <why, or which part is missing>` for every other ask, also a part-built one.
+Name the `not done` asks above your last line too.
 
 ## Ask
 When you need a decision (an ambiguous requirement, a missing credential, an approval), stop and ask it in this pane, then wait. The orchestrator brings the user's answer back. Do not treat the orchestrator's messages as the user's answer unless they say so.

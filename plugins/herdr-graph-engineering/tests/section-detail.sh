@@ -55,7 +55,7 @@ dnode sm impl "done" pass
 dnode sm tests running
 
 # the display index of a lane, in the list's order
-didx() { dg status --json | jq -r --arg l "$1" '[.[] | select(.section == "needs")] + [.[] | select(.section == "working")] + [.[] | select(.section == "done")] | map(.lane) | index($l)'; }
+didx() { dg status --json | jq -r --arg l "$1" '[("needs", "planning", "working", "reviewing", "merging", "merge", "done") as $s | .[] | select(.section == $s)] | map(.lane) | index($l)'; }
 BIG="$(didx big)" SMALL="$(didx sm)" SPLIT="$(didx split)"
 check "the sample lanes are in the list" "numbers" "$(case "$BIG$SMALL$SPLIT" in *null* | "") echo missing ;; *) echo numbers ;; esac)"
 # the click on a lane's [detail] (WIDTH HEIGHT INDEX), as SGR bytes
@@ -85,7 +85,7 @@ dwidest() { jq -Rn '[inputs | length] | max' <<<"$1"; }
 drow() { sed -n "$2p" <<<"$1"; } # frame, row
 
 out="$(dview 48 18 "$BIG")"
-check "the title: lane, type and section, [close] at the right end" "1" "$(drow "$out" 1 | grep -cE '^ big · custom · WORKING +\[close\]$')"
+check "the title: lane, type and section, [close] at the right end" "1" "$(drow "$out" 1 | grep -cE '^ big · custom · PLANNING +\[close\]$')"
 check "[close] ends one column short of the edge" "47" "$(drow "$out" 1 | jq -Rr length)"
 check "the tabs, the graph active" " ‹graph› [goals] [report] [info]" "$(drow "$out" 2)"
 check "a rule under the tabs" "───" "$(drow "$out" 3)"
@@ -143,7 +143,8 @@ out="$(dview 48 18 "$BIG")"
 check "when they do not fit, the first view is the list" "step 1/3: list" "$out"
 check "after one render" "renders=1" "renders=$(dcalls)"
 dreset
-out="$(dview 48 18 "$SPLIT")"
+# (by name: the lane's row is below an 18-row list, so there is no [detail] to click)
+out="$(dg panel --frame --width 48 --height 18 --view split)"
 check "a shape the boxes would draw wrong stays a list" "boxes off: lines would mislead" "$out"
 check_absent "with no zoom buttons" "[fit]" "$out"
 check "and no render" "renders=0" "renders=$(dcalls)"
@@ -221,7 +222,7 @@ check "9 rows: too short, one row" "pane too short for detail [close]" "$out"
 check "nothing else" "1" "$(grep -c . <<<"$out")"
 check "9 rows, narrow: the short form" "too short [close]" "$(dg panel --frame --width 30 --height 9 --view big)"
 col="$(jq -Rr 'split("[close]")[0] | length + 1' <<<"$out")"
-check "its [close] works" "WORKING" "$({ printf '%s' "$open48"; dclick "$col" 1; } | dg panel --frame --width 48 --height 9 --selected "$BIG" --feed)"
+check "its [close] works" "PLANNING (1)" "$({ printf '%s' "$open48"; dclick "$col" 1; } | dg panel --frame --width 48 --height 9 --selected "$BIG" --feed)"
 
 echo "== detail: colour =="
 out="$(cd "$D_REPO" && printf '%s' "$(dbutton 48 18 "$SMALL")" | env -u NO_COLOR PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$D_TMP" XDG_CONFIG_HOME="$D_TMP/config" XDG_STATE_HOME="$D_TMP/xdg" TERMAID_STUB_DIR="$D_TMP/stub" bash "$PLUGIN/scripts/panel.sh" --frame --width 48 --height 18 --selected "$SMALL" --feed)"
@@ -284,7 +285,7 @@ SMALL="$(didx sm)"
 open="$(dbutton 48 18 "$SMALL")"
 out="$({ printf '%s' "$open"; sleep 1; rm "$D_REPO/.git/herdr-graph/sm.yaml"; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
 check "a lane that is gone closes the view and says so" "lane sm is gone" "$out"
-check "back on the list" "NEEDS YOU" "$out"
+check "back on the list" "▾ aaa  investigate" "$out"
 
 echo "== detail: the report tab =="
 mkdir -p "$D_REPO/docs" "$D_REPO/src"

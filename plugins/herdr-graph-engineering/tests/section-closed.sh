@@ -67,7 +67,8 @@ check "closed lanes are in --json, section closed" "old-a old-b" "$(jq -r '[.[] 
 check "from every repository" "$CB" "$(jq -r '.[] | select(.lane == "old-b") | .root' <<<"$js")"
 check "each lane says when it closed" "2026-11-21T10:00:00Z" "$(jq -r '.[] | select(.lane == "old-b") | .closed' <<<"$js")"
 check "open lanes keep their sections" "done working" "$(jq -r '[.[] | select(.section != "closed") | .section] | sort | join(" ")' <<<"$js")"
-check_absent "--text leaves closed lanes out" "old-a" "$(cg status --text)"
+check_absent "--text keeps closed lanes out of the open sections" "old-a" "$(cg status --text | sed '/^CLOSED/,$d')"
+check "and names them under CLOSED" "old-a" "$(cg status --text | sed -n '/^CLOSED/,$p')"
 check_absent "--line does not count them" "🟢 3" "$(cg status --line)"
 check "--line still counts the done lane" "🟢 1" "$(cg status --line)"
 

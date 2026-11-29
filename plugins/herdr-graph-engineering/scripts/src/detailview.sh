@@ -153,7 +153,7 @@ view_open() { # lane JSON [tab: graph]
     V_GCUR="" V_GSET='{}' V_FOLLOW=0
     [ "${2:-graph}" = graph ] || view_tab "$2"
     V_ROOT="$(jq -r .root <<<"$1")" V_LANE="$(jq -r .lane <<<"$1")"
-    DC_LANE="" ARMED=""
+    ARMED=""
     tty_mode "$DV_DRAG_ON"
 }
 

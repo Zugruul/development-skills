@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# bump-at-merge.sh -- give a lane's branch its plugin versions once, right before the merge.
+# Lanes never bump in their branches: parallel pull requests would fight over one line.
+# Usage:
+#   bump-at-merge.sh [--repo CHECKOUT] [--base REF] [--level patch|minor|major]
+# Run it in the lane's checkout (clean, on its branch). The base is origin/HEAD, else
+# origin/main, else main; a remote base is fetched first. For each plugins/<name> the branch
+# changed (README.md and tests/ alone do not count), the version is the base's version plus
+# one step: --level, else minor for a feat or breaking commit, else patch. It is set in both
+# plugin.json files, the marketplace entry and herdr-plugin.toml, where they exist, and
+# committed. When the base moved a version since the branch left it, the branch's version
+# lines are first put back and the base is merged in. Safe to run again: with nothing new it
+# says BUMP UNCHANGED and commits nothing. It never pushes. On a failure the branch is left
+# as it was.
+# Exit codes: 0 ok, 1 error, 2 usage, 6 refused (dirty checkout, conflict with the base).
+# shellcheck disable=SC2016
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=src/common.sh
+. "$HERE/src/common.sh"
+
+USAGE="bump-at-merge.sh [--repo CHECKOUT] [--base REF] [--level patch|minor|major]"
+repo="$(pwd)" base="" level=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+        --base) need_value "$1" $#; base="$2"; shift 2 ;;
+        --level) need_value "$1" $#; level="$2"; shift 2 ;;
+        *) usage "$USAGE" ;;
+    esac
+done
+case "$level" in "" | patch | minor | major) ;; *) die "--level must be patch, minor or major" 2 ;; esac
+require_tools jq git
+repo="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || die "not a git checkout" 2
+cd "$repo" || die "no such directory: $repo" 2
+git symbolic-ref -q HEAD >/dev/null || die "BUMP REFUSED: the checkout is on no branch" 6
+[ -z "$(git status --porcelain)" ] || die "BUMP REFUSED: the checkout has uncommitted changes" 6
+
+if [ -z "$base" ]; then
+    base="$(git symbolic-ref -q --short refs/remotes/origin/HEAD)" || base=origin/main
+    git rev-parse --verify -q "$base^{commit}" >/dev/null || base=main
+fi
+if git rev-parse --verify -q "refs/remotes/$base" >/dev/null; then
+    git fetch -q "${base%%/*}" "${base#*/}" || die "BUMP REFUSED: could not fetch $base" 6
+fi
+tip="$(git rev-parse --verify -q "$base^{commit}")" || die "BUMP REFUSED: no such base: $base" 6
+fork="$(git merge-base "$tip" HEAD)" || die "BUMP REFUSED: no common history with $base" 6
+
+version_in() { # commit, plugin
+    local v
+    v="$(git show "$1:plugins/$2/.claude-plugin/plugin.json" 2>/dev/null | jq -r '.version // empty')"
+    [ -n "$v" ] || v="$(git show "$1:plugins/$2/.codex-plugin/plugin.json" 2>/dev/null | jq -r '.version // empty')"
+    printf '%s' "$v"
+}
+
+# rewrite FILE AWK-ARGS...: replace a file's content in place (its mode stays)
+rewrite() {
+    local f="$1" out
+    shift
+    out="$(awk "$@" "$f" && printf x)" || die "could not rewrite $f"
+    printf '%s' "${out%x}" >"$f"
+}
+
+set_version() { # plugin, version
+    local f
+    for f in "plugins/$1/.claude-plugin/plugin.json" "plugins/$1/.codex-plugin/plugin.json"; do
+        [ -f "$f" ] || continue
+        rewrite "$f" -v v="$2" '!done && /^[[:space:]]*"version"[[:space:]]*:/ { sub(/:[[:space:]]*"[^"]*"/, ": \"" v "\""); done = 1 } { print }'
+        [ "$(jq -r .version "$f")" = "$2" ] || die "could not set the version in $f"
+    done
+    f="plugins/$1/herdr-plugin.toml"
+    if [ -f "$f" ]; then
+        rewrite "$f" -v v="$2" '!done && /^version[[:space:]]*=/ { $0 = "version = \"" v "\""; done = 1 } { print }'
+    fi
+    f=.claude-plugin/marketplace.json
+    if [ -f "$f" ] && jq -e --arg n "$1" 'any(.plugins[]?; .name == $n and has("version"))' "$f" >/dev/null; then
+        rewrite "$f" -v v="$2" -v n="\"$1\"" '/"name"[[:space:]]*:/ { on = index($0, n) > 0 }
+            on && /"version"[[:space:]]*:/ { sub(/"version"[[:space:]]*:[[:space:]]*"[^"]*"/, "\"version\": \"" v "\""); on = 0 } { print }'
+        [ "$(jq -r --arg n "$1" '.plugins[] | select(.name == $n) | .version' "$f")" = "$2" ] || die "could not set the version of $1 in $f"
+    fi
+}
+
+# the plugins the branch changed, that the base already versions (a new one keeps its own)
+plugins=""
+for name in $(git diff --name-only "$fork" HEAD -- plugins | awk -F/ 'NF > 2 && $3 != "tests" && !(NF == 3 && $3 == "README.md") { print $2 }' | sort -u); do
+    [ -n "$(version_in "$tip" "$name")" ] && [ -n "$(version_in HEAD "$name")" ] && plugins="$plugins $name"
+done
+if [ -z "$plugins" ]; then
+    echo "BUMP NOTHING: the branch changes no versioned plugin"
+    exit 0
+fi
+
+if [ -z "$level" ]; then
+    level="patch"
+    if git log --no-merges --format=%s "$tip..HEAD" | grep -qE '^(feat(\([^)]*\))?!?:|[a-z]+(\([^)]*\))?!:)'; then level=minor; fi
+fi
+
+start="$(git rev-parse HEAD)"
+undo() { # message: leave the branch as it was
+    git merge --abort >/dev/null 2>&1
+    git reset -q --hard "$start"
+    die "$1" 6
+}
+commit() { # message
+    git diff --cached --quiet && return 0
+    git commit -q -m "$1" || undo "BUMP REFUSED: git commit failed"
+}
+
+moved=""
+for name in $plugins; do
+    [ "$(version_in "$tip" "$name")" = "$(version_in "$fork" "$name")" ] || moved="$moved $name"
+done
+if [ -n "$moved" ]; then
+    # the branch's own numbers would conflict with the base's: put them back, then merge
+    for name in $moved; do
+        old="$(version_in "$fork" "$name")"
+        [ -z "$old" ] || [ "$(version_in HEAD "$name")" = "$old" ] || (set_version "$name" "$old") || undo "BUMP REFUSED: could not reset the version of $name"
+    done
+    git add -u
+    commit "chore(version): drop the branch's versions before merging $base"
+    git merge -q --no-edit "$tip" >/dev/null 2>&1 || undo "BUMP REFUSED: $base does not merge cleanly: merge it on the lane branch, run the gate, then run this again"
+fi
+
+done_list=""
+for name in $plugins; do
+    IFS=. read -r major minor patch <<<"$(version_in "$tip" "$name")"
+    case "$major.$minor.$patch" in *[!0-9.]* | .* | *. | *..*) undo "BUMP REFUSED: $name: $base has no x.y.z version" ;; esac
+    step="$level"
+    # a breaking change takes a major step only once the plugin is past 0.x
+    if [ "$step" = minor ] && [ "$major" -gt 0 ] && git log --no-merges --format=%s "$tip..HEAD" | grep -qE '^[a-z]+(\([^)]*\))?!:'; then step=major; fi
+    case "$step" in
+        major) next="$((major + 1)).0.0" ;;
+        minor) next="$major.$((minor + 1)).0" ;;
+        patch) next="$major.$minor.$((patch + 1))" ;;
+    esac
+    (set_version "$name" "$next") || undo "BUMP REFUSED: could not set the version of $name"
+    git add -u
+    done_list="$done_list $name $next,"
+done
+done_list="${done_list# }"
+done_list="${done_list%,}"
+if git diff --cached --quiet; then
+    echo "BUMP UNCHANGED $done_list"
+else
+    commit "chore(version): $done_list"
+    echo "BUMPED $done_list at $(git rev-parse --short HEAD): push the branch, then merge"
+fi
