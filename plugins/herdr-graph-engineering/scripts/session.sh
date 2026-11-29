@@ -189,9 +189,9 @@ automerge | autodone | autoclose)
             else
                 update '.[$k].session = "on"' --arg k "$cmd"
             fi
-            printf '%s %s for %s\n' "${cmd^^}" "$sub" "${lane:+lane $lane of }${root:-this session}" ;;
+            printf '%s %s for %s\n' "$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')" "$sub" "${lane:+lane $lane of }${root:-this session}" ;;
         status)
-            printf '%s %s\n' "${cmd^^}" "$(toggle_state "$cmd" "$session" "${root:-}" "$lane")"
+            printf '%s %s\n' "$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')" "$(toggle_state "$cmd" "$session" "${root:-}" "$lane")"
             if [ -z "$root" ]; then
                 session_json "$session" | jq -r --arg k "$cmd" '(.[$k] // {}) as $a | (($a.repos // {}) | to_entries[] | "  repository \(.key): \(.value)"),
                     (($a.lanes // {}) | to_entries[] | "  lane \(.key | split("|") | "\(.[1]) of \(.[0])"): \(.value)")'

@@ -38,7 +38,7 @@ style_json() { # the styles as one JSON object, for jq --argjson c
         --arg other "$S_H_OTHER" \
         '{bold: $bold, unbold: $unbold, fg: $fg, reset: $reset, eol: $eol, grey: $grey,
           red: $red, yellow: $yellow, green: $green, blue: $blue, purple: $purple, selbg: $selbg, selmark: $selmark, link: $link, unlink: $unlink,
-          head: {needs: $needs, planning: $working, working: $working, reviewing: $working, merging: $working, merge: $working,
+          head: {needs: $needs, planning: $working, working: $working, reviewing: $working, merging: $working, merge: $working, merged: $working,
                  done: $hdone, closed: $hclosed, other: $other}}'
 }
 

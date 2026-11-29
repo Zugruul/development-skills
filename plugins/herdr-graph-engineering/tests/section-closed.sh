@@ -170,4 +170,84 @@ check "[x] is grey" "${GRY}[x]" "$out"
 r="$(row_of "tinted  investigate")"
 out="$(click 46 "$r" | cgc panel --frame --width 48 --feed)"
 check "[confirm] is red" "${RED}[confirm]" "$out"
+echo "== closed: restore.sh =="
+RS="$C_TMP/rs" && mkdir -p "$RS"
+RR="$RS/repo"
+git init -q -b main "$RR" && git -C "$RR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+rs() { local s="$1"; shift; (cd "$RR" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$RS" GH_STUB_DIR="$RS" HERDR_ENV=1 NO_COLOR=1 XDG_CONFIG_HOME="$C_TMP/config" bash "$SC/$s.sh" "$@"); }
+rsl() { yq -r "$2" "$RR/.git/herdr-graph/$1.yaml"; }
+# a solo lane on its own worktree, its node impl running with a recorded agent
+rslane() { # lane
+    git -C "$RR" worktree add -q -b "feat/$1" "$RS/wt-$1" main
+    git -C "$RS/wt-$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
+    rs lane new --repo "$RR" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
+    jq -cn --arg l "$1" --arg c "$RS/wt-$1" '{agents: {a: {name: "claude-\($l)", pane_id: "w-\($l):p2", workspace_id: "w-\($l)", agent: "claude", agent_status: "idle", cwd: $c, agent_session: {kind: "id", value: "sess-\($l)"}}}}' >"$RS/state.json"
+    rs lane node --repo "$RR" --lane "$1" --node impl --status running --agent "claude-$1" >/dev/null
+}
+rsclose() { # lane: closed, its checkout removed
+    rs lane close --repo "$RR" --lane "$1" >/dev/null
+    git -C "$RR" worktree remove "$RS/wt-$1"
+}
+rsstate() { printf '%s' "$1" >"$RS/state.json"; : >"$RS/calls.log"; }
+
+rslane op
+rs lane set --repo "$RR" --lane op --key cleanup --value declined >/dev/null
+rsclose op
+rsstate '{"busy": 2}'
+out="$(rs restore --repo "$RR" --lane op 2>&1)"
+check "a lane closed while open comes back open" "RESTORED op open" "$out"
+check "a busy new pane is retried until the agent starts" "AGENT claude-op (claude, session sess-op)" "$out"
+check "three starts: two busy, one accepted" "3" "$(grep -c '^agent start claude-op ' "$RS/calls.log")"
+check "an open lane is not kept from settling" "cleanup=[]" "cleanup=[$(rsl op '.cleanup // ""')]"
+rs lane node --repo "$RR" --lane op --node impl --status "done" --result pass >/dev/null
+rs lane node --repo "$RR" --lane op --node tests --status "done" --result pass >/dev/null
+rs lane set --repo "$RR" --lane op --key pr --value https://github.com/o/r/pull/9 >/dev/null
+jq -cn --arg h "$(git -C "$RS/wt-op" rev-parse HEAD)" '{"https://github.com/o/r/pull/9": {number: 9, url: "https://github.com/o/r/pull/9", state: "MERGED", isDraft: false, headRefName: "feat/op", headRefOid: $h, createdAt: "2999-01-01T00:00:00Z"}}' >"$RS/gh.json"
+rs cleanup check --repo "$RR" --lane op >/dev/null 2>&1
+check "after its pull request merges it settles to done" "done" "$(rsl op .status)"
+
+rslane dn
+rs lane set --repo "$RR" --lane dn --key status --value "done" >/dev/null
+rsclose dn
+rsstate '{"busy": 99}'
+out="$(HERDR_GRAPH_RESTORE_WAIT=1 rs restore --repo "$RR" --lane dn 2>&1)"
+check "a lane restored as done is still kept" "declined" "$(rsl dn .cleanup)"
+check "a pane that stays busy ends at the time limit, with herdr's error" "AGENT NOT RESTORED: herdr agent start claude-dn failed" "$out"
+check "the error is named" "agent_pane_busy" "$out"
+
+# what cleanup leaves behind: a record folder with only another tool's files in it
+rslane lo
+LOA="$(git -C "$RS/wt-lo" rev-parse --path-format=absolute --git-dir)"
+rsclose lo
+mkdir -p "$LOA/reviewr/index-1"
+rsstate '{}'
+out="$(rs restore --repo "$RR" --lane lo 2>&1)"
+check "restore with a leftover record folder makes the worktree" "WORKTREE $RS/wt-lo w-new1" "$out"
+check "another tool's data in the leftover record folder is kept" "1" "$([ -d "$LOA/reviewr/index-1" ] && echo 1 || echo 0)"
+
+# a checkout deleted by hand: only the lane's own stale record goes, so the worktree is made again
+rslane hd
+rslane bystander
+BYA="$(git -C "$RS/wt-bystander" rev-parse --path-format=absolute --git-dir)"
+rs lane close --repo "$RR" --lane hd >/dev/null
+rm -rf "$RS/wt-hd" "$RS/wt-bystander"
+rsstate '{}'
+out="$(rs restore --repo "$RR" --lane hd 2>&1)"
+check "a checkout deleted by hand is made again" "WORKTREE $RS/wt-hd w-new1" "$out"
+check "another worktree's record is not pruned" "1" "$([ -f "$BYA/gitdir" ] && echo 1 || echo 0)"
+
+# the same, with another tool's files in the lane's own record: nothing is deleted
+rslane kp
+KPA="$(git -C "$RS/wt-kp" rev-parse --path-format=absolute --git-dir)"
+rs lane close --repo "$RR" --lane kp >/dev/null
+rm -rf "$RS/wt-kp"
+mkdir -p "$KPA/reviewr/index-1"
+rsstate '{}'
+out="$(rs restore --repo "$RR" --lane kp 2>&1)"; rc=$?
+check_rc "the lane's own record with foreign files stops the worktree" 1 "$rc"
+check "and is named" "LEFTOVER $KPA (holds: " "$out"
+check "with what it holds" "reviewr/" "$out"
+check "and is kept" "1" "$([ -d "$KPA/reviewr/index-1" ] && [ -f "$KPA/gitdir" ] && echo 1 || echo 0)"
+check_absent "no worktree is attempted" "worktree create" "$(cat "$RS/calls.log")"
+unset -f rs rsl rslane rsclose rsstate
 rm -rf "$C_TMP"

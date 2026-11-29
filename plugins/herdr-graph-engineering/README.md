@@ -54,7 +54,7 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 | Skill | Purpose |
 |---|---|
 | `orchestrate` | The one chat: route ideas into lanes, run each lane's graph, check evidence, retry within limits, relay questions, open a draft pull request when done |
-| `display` | Read-only picture of every lane: `NEEDS YOU`, `PLANNING`, `WORKING`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `DONE` and `CLOSED` (rules in `references/report.md`), each with its node chain, retries, open question and file references |
+| `display` | Read-only picture of every lane: `NEEDS YOU`, `PLANNING`, `WORKING`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED` (rules in `references/report.md`), each with its node chain, retries, open question and file references |
 | `concurrency` | Judgement for many lanes at once: lanes that edit the same files, folding an ask into a running lane, merge order, merging `origin/main` in, version bumps at merge time, one writer per checkout, a cap only when you ask for one. Guidance only, no state |
 | `afk` | `on`, `off` or `status`: while on, the orchestrator decides the safe things itself, records each, and shows the list when you return. Only this command sets it |
 | `auto-merge` | `on` or `off`, for the session, one repository or one lane: while on, the orchestrator may merge a lane's pull request after its gate and reviews pass. Off by default |
@@ -431,7 +431,8 @@ The panel accepts only the versions whose layout passed an edge test (now `0.14.
  ── Filters ───────────────────── 5 of 17 lanes [close]
  S state  N · needs you 2  P ✓ planning 1
           W ✓ working 3  V ✓ reviewing 1  M ✓ merging 1
-          A ✓ waiting to merge 0  D ✓ done 2  C ✓ closed 7
+          A ✓ waiting to merge 0  E ✓ merged 0  D ✓ done 2
+          C ✓ closed 7
  P PRs    R ✓ filter by PR
           O ✓ open 3  D ✓ draft 2  M · merged 5
           C ✓ closed 2
@@ -453,7 +454,7 @@ The panel accepts only the versions whose layout passed an edge test (now `0.14.
 
   | Keys | What |
   | --- | --- |
-  | `S` then `N` `P` `W` `V` `M` `A` `D` `C` | needs you, planning, working, reviewing, merging, waiting to merge, done, closed |
+  | `S` then `N` `P` `W` `V` `M` `A` `E` `D` `C` | needs you, planning, working, reviewing, merging, waiting to merge, merged, done, closed |
   | `P R` | the next PR view |
   | `P` then `O` `D` `M` `C` | open, draft, merged, closed (in `filter by PR`) |
   | `T` then `1`-`9`, `G` then `1`-`9` | one lane type, one repository (more than nine: click) |
