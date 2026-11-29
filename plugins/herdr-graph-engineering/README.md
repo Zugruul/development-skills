@@ -53,7 +53,7 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 
 | Skill | Purpose |
 |---|---|
-| `orchestrate` | The one chat: route ideas into lanes, run each lane's graph, check evidence, retry within limits, relay questions, open a draft pull request when done |
+| `orchestrate` | The one chat: route ideas into lanes, run each lane's graph, check evidence, retry within limits, relay questions, check and record the draft pull request the lane's implementer opens |
 | `display` | Read-only picture of every lane: `NEEDS YOU`, `PLANNING`, `WORKING`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED` (rules in `references/report.md`), each with its node chain, retries, open question and file references |
 | `concurrency` | Judgement for many lanes at once: lanes that edit the same files, folding an ask into a running lane, merge order, merging `origin/main` in, version bumps at merge time, one writer per checkout, a cap only when you ask for one. Guidance only, no state |
 | `afk` | `on`, `off` or `status`: while on, the orchestrator decides the safe things itself, records each, and shows the list when you return. Only this command sets it |
@@ -68,7 +68,7 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 | | |
 |---|---|
 | **Lane** | One idea. One Herdr workspace (labelled with the lane name), one branch. |
-| **Pattern** | A small YAML graph: `agent`, `gate`, `human` and `pr` (`pr: draft`: the orchestrator pushes the branch and opens or updates the draft pull request at that point) nodes; `needs`, `when` and `retry` (with a `max`) edges; `done` checks. Frozen: no other keys, no expressions. |
+| **Pattern** | A small YAML graph: `agent`, `gate`, `human` and `pr` (`pr: draft`: by that point the lane's implementer has pushed its branch and opened or updated the draft pull request; the orchestrator checks and records it) nodes; `needs`, `when` and `retry` (with a `max`) edges; `done` checks. Frozen: no other keys, no expressions. |
 | **Role** | The brief an agent node gets: Markdown with frontmatter (`name`, `description`, `kind` preference list, `access`). The orchestrator sends its body, then a `## Brief` section for the node (checkout and base, goal, numbered asks, your constraints, the exact gate command, notes), in the shape of [`references/brief-format.md`](references/brief-format.md): a recommended template, not a strict schema. |
 | **Lane file** | `<git common dir>/herdr-graph/<lane>.yaml`: only what Herdr and git cannot show (idea, graph copy, approved gate command, node results, retries, open question, owner, history). Written only by `lane.sh`, under a lock. |
 
@@ -246,7 +246,7 @@ Both parts must be installed and current: the client's plugin (hooks or OpenCode
 
 | | |
 |---|---|
-| Tier 1, alone | start a ready node, retry within limits, record a checked result, answer an agent only from your quoted words, prompt a stopped agent once, close finished tabs, push the lane branch and open or update a draft pull request, start a queued idea |
+| Tier 1, alone | start a ready node, retry within limits, record a checked result, answer an agent only from your quoted words, prompt a stopped agent once, close finished tabs, push the lane branch, check and record the implementer's draft pull request, start a queued idea |
 | Tier 2, only if a fresh read-only agent of another kind agrees | a choice a commit can undo, replacing a failed agent, rerunning or stopping a gate |
 | Tier 3, always waits | approve, mark ready or merge (except auto-merge), force-push, posting, deleting or removing (except the checked removal), `human` nodes, secrets, installs, permission prompts, new repositories or gate commands, going past a limit, adopting |
 
@@ -296,7 +296,7 @@ The sweep runs `cleanup.sh check`, as does the orchestrator before every report.
 
 ## What the orchestrator may do alone
 
-Start agents and gates, retry within a pattern's limit, commit, push the lane branch, open a **draft** pull request. It asks before marking a pull request ready, posting anywhere, or touching anything outside the lane. It never merges unless auto-merge is on for the lane (then only through `merge.sh`), and never approves, force-pushes or deletes a branch.
+Start agents and gates, retry within a pattern's limit, commit, push the lane branch. It never opens or edits a pull request: the lane's implementer pushes its own branch (never the default branch, never forced) and opens or updates the **draft** one, by the repository's conventions. In Claude Code, Codex and OpenCode alike, the agent uses your own git credentials and `gh` login in its pane, under that client's permission rules (Codex's `workspace-write` sandbox blocks the network until you approve the command or allow it in your configuration). Where the push or `gh` fails, the agent says why and the lane waits on that question ([references/brief-format.md](references/brief-format.md)). It asks before marking a pull request ready, posting anywhere, or touching anything outside the lane. It never merges unless auto-merge is on for the lane (then only through `merge.sh`), and never approves, force-pushes or deletes a branch.
 
 ## The Herdr panel
 
