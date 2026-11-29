@@ -33,7 +33,7 @@
 # (no key sends it).
 # Layout: no title (Herdr's pane border shows "Graph"), one column of padding each side; the
 # lanes from the first line, each starting with its chevron and its lines hanging under it,
-# NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, any state the panel does
+# NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, MERGED, any state the panel does
 # not know, DONE, CLOSED (one list, src/filters.sh); a thin divider; the footer pinned to the
 # pane's bottom, its last line ending with the [filters], [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
@@ -325,6 +325,7 @@ body() { # selected index, width
               | (if isfolded then $open else
                  [ {k: "", l: [chain]},
                    (if (.waiting_merge // "") != "" then {k: "", l: ("waiting to merge: \(.waiting_merge)" | styled($c.grey; $n))} else empty end),
+                   (if (.next // "") != "" then {k: "", l: ("next: \(.next)" | styled($c.grey; $n))} else empty end),
                    (if .question != "" then {k: "", l: ("? \(.question)" | styled($c.red; $n))} else empty end),
                    (.attention // [] | .[] | {k: "", l: ("! \(.)" | styled($c.red; $n))}),
                    (.nodes[] | select((.progress // "") != "") | {k: "", l: ("\(.node): \(.progress)" | styled($c.grey; $n))}),
