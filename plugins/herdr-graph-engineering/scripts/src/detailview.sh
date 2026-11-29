@@ -602,7 +602,7 @@ view_key() { # KEY
     case "$1" in
         click) view_click; return 0 ;;
         release) V_DRAG=0; return 0 ;;
-        refresh) refresh_view; view_after_refresh; return 0 ;;
+        refresh) prompt_retry; refresh_view; view_after_refresh; return 0 ;;
         esc) view_close; return 0 ;;
     esac
     [ "$V_H" -ge "$DV_MIN_H" ] || return 0
