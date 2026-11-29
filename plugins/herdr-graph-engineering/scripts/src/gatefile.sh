@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # src/gatefile.sh -- sourced after src/common.sh; not run by itself.
-# A gate run's heartbeat: <lane folder>/gates/<lane>/<node>.json, next to its output log
-# <node>.log. gate.sh writes it when it starts a run; `gate.sh --exec`, the process that runs
+# A gate run's heartbeat: <lane folder>/gates/<lane>/<node>.json, next to the output logs
+# <node>.<run>.log, one per run (its .log field names the run's). gate.sh writes it when it starts a run; `gate.sh --exec`, the process that runs
 # the command in the gate's tab, adds its pid and, at the end, the exit code, the ok/FAIL counts,
 # the failing test names and what the gate changed in the checkout. One file per node: a new run
 # replaces the last one. Fields:

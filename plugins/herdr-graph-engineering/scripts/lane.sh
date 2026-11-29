@@ -23,6 +23,14 @@
 #                                                 [--output PATH] the agent's output file; PATH.result.json is its result file.
 #                                                 A node that starts running (or gets another agent) gets a new run id,
 #                                                 printed as RUN <id>: claims and result files of another run are ignored
+#                                                 Phase goals (src/goals.sh): running opens the node's goal or keeps
+#                                                 the open one; done, failed and skipped close it with this call's
+#                                                 result, ref and exit; waiting closes it as stopped. With running only:
+#                                                 [--goal TEXT] one line, what is true when the work ends (without it a
+#                                                 default; NO GOAL warns), [--why follow-up|finding|user|rerun] (with
+#                                                 --goal), [--brief PATH], [--from PATH|URL] the evidence it answers.
+#                                                 A new goal text replaces the open goal. retry resets the open goals of
+#                                                 the nodes it resets; close and restore close and reopen them
 #   lane.sh step --lane L --node N --name S --result pass|fail [--ref X]   a step of a node done; it stays running
 #   lane.sh reject --lane L --node N --ref R --text WHY      a claimed result that did not hold: never reported again
 #   lane.sh tab-closed --lane L --node N          record that the node's tab was closed (by close-done.sh)
@@ -77,12 +85,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/panes.sh"
 # shellcheck source=src/pattern.sh
 . "$HERE/src/pattern.sh"
+# shellcheck source=src/goals.sh
+. "$HERE/src/goals.sh"
 
 USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 repo="$(pwd)" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
+goal="" why="" brief="" from=""
 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -114,6 +125,10 @@ while [ $# -gt 0 ]; do
         --kind) need_value "$1" $#; kind="$2"; shift 2 ;;
         --source) need_value "$1" $#; source="$2"; shift 2 ;;
         --output) need_value "$1" $#; output="$2"; shift 2 ;;
+        --goal) need_value "$1" $#; goal="$2"; shift 2 ;;
+        --why) need_value "$1" $#; why="$2"; shift 2 ;;
+        --brief) need_value "$1" $#; brief="$2"; shift 2 ;;
+        --from) need_value "$1" $#; from="$2"; shift 2 ;;
         --name) need_value "$1" $#; name="$2"; shift 2 ;;
         --reason) need_value "$1" $#; reason="$2"; shift 2 ;;
         --head) need_value "$1" $#; head="$2"; shift 2 ;;
@@ -255,13 +270,24 @@ node)
     if [ "$status" = "done" ] && [ "$result" != fail ] && yq -e ".graph[\"$node\"] | has(\"pr\")" "$file" >/dev/null 2>&1; then
         [[ "$ref" =~ ^https?://[^[:space:]]+$ ]] || die "NO PR URL: pr node $node is done only with --ref <the URL of the pull request the lane's implementer opened>; without one, send the implementer back" 6
     fi
+    if [ "$status" != running ] && [ -n "$goal$why$brief$from" ]; then
+        die "--goal, --why, --brief and --from go only with --status running" 2
+    fi
+    case "$why" in '' | follow-up | finding | user | rerun) ;; *) die "--why must be follow-up, finding, user or rerun" 2 ;; esac
+    [ -z "$why" ] || [ -n "$goal" ] || die "--why goes only with --goal" 2
+    [ -z "$goal" ] || goal_check --goal "$goal" 160
+    [ -z "$brief" ] || goal_check --brief "$brief" 1024
+    [ -z "$from" ] || goal_check --from "$from" 1024
+    dflt="$(goal_default "$file" "$node")"
+    sums="$(goal_sums "$file" "$ref" "$output" "$from")"
+    last_id="$(read_json "$file" | jq '[(.goals // [])[].id] | max // 0')"
     node_head="$head"
     if [ -z "$node_head" ] && [ "$status" = "done" ]; then
         b="$(yq -r '.branch // ""' "$file")"
         [ -z "$b" ] || node_head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$b")" || node_head=""
     fi
     msg="$node $status${result:+ $result}${exitc:+ EXIT=$exitc}${ref:+ $ref}${tab:+ tab $tab}${note:+ - $note}"
-    update '(.nodes[$n]) as $old
+    update "$GOAL_JQ"'(.nodes[$n]) as $old
         | (if $s == "running" and ($old.status != "running" or ($old.run // "") == "" or ($a != "" and $a != ($old.agent // "")))
            then .nodes[$n] |= (.run = $run | del(.steps)) else . end)
         | (if $s == "running" then del(.disposed) else . end)
@@ -275,9 +301,14 @@ node)
             + (if $a != "" then {agent: $a} else {} end))
         | (if $s == "done" and ($r | IN("", "pass")) and (.graph[$n] | .pr != null or .access == "write" or ((.agent // "") | test("implementer")))
            then .queued_at //= $now else . end)
-        | if $t != "" then .nodes[$n] |= (.tab = $t | del(.tab_closed)) else . end' "$msg" \
+        | if $t != "" then .nodes[$n] |= (.tab = $t | del(.tab_closed)) else . end
+        | node_goals($n; $old; {goal: $goal, why: $why, brief: $brief, from: $from, output: $o, result: $r, ref: $ref, exit: $x}; $dflt; $sums)' "$msg" \
+        --arg goal "$goal" --arg why "$why" --arg brief "$brief" --arg from "$from" --argjson dflt "$dflt" --argjson sums "$sums" \
         --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head"
     record_agents
+    # a goal this call opened from a default text that says nothing about the work
+    n="$node" id="$last_id" yq -e '(.goals // [])[] | select(.node == strenv(n) and .id > env(id) and (.source == "pattern" or .source == "retry-default"))' "$file" >/dev/null 2>&1 &&
+        printf 'NO GOAL %s: pass --goal\n' "$node" >&2
     if [ "$status" = running ]; then
         printf 'RUN %s\n' "$(yq -r ".nodes[\"$node\"].run" "$file")"
         # where this node's agent lives, so its hooks and Herdr events find the node (src/panes.sh)
@@ -322,20 +353,32 @@ retry)
         exit 7
     fi
     # reset the target and everything downstream of it, keep the counters
-    update '
+    update "$GOAL_JQ"'
         .graph as $g
         | def down($s): [$s] + ([$g | to_entries[] | select((.value.needs // []) | index($s)) | .key] | map(down(.)) | add // []);
         (down($to) | unique) as $reset
+        | retry_source($n) as $source
+        | reduce $reset[] as $r (.; close_open($r; "reset"; $sums))
+        | .nodes[$to].retry_from = $source
         | .nodes |= with_entries(if (.key | IN($reset[])) then .value.status = "waiting" | del(.value.result) | del(.value.exit) else . end)
         | .nodes[$to].retries += 1' \
-        "$node failed, retry $to $((done_retries + 1))/$max" --arg to "$to"
+        "$node failed, retry $to $((done_retries + 1))/$max" --arg to "$to" --arg n "$node" --argjson sums "$(goal_sums "$file")"
     printf 'RETRY %s %s %s/%s\n' "$lane" "$to" "$((done_retries + 1))" "$max" ;;
 ask)
     need_lane
     [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
     case "$kind" in '' | agent | human | cleanup | merged-early) ;; *) die "--kind must be agent, human, cleanup or merged-early" 2 ;; esac
-    update "$QJQ"' addq($q; $n; $k; $src; $now)' "question${node:+ from $node}: $text" \
-        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source"
+    # a human node's own question opens its goal; an agent's question or a retry limit opens none
+    hgoal=null
+    if [ "$kind" = human ] && [ -n "$node" ] && [ -n "$(NODE="$node" yq -r '.graph[strenv(NODE)].human // ""' "$file")" ]; then
+        shown="$text"
+        ! looks_secret "$shown" || shown="A question (text not shown)"
+        hgoal="$(printf '%s' "$shown" | jq -Rsc "$GOAL_CLEAN_JQ"' {text: clean, source: "default"}')"
+    fi
+    update "$QJQ$GOAL_JQ"' addq($q; $n; $k; $src; $now)
+        | if $h == null or open_at($n) != null then .
+          else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: $text" \
+        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
     printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
 asked)
     need_lane
@@ -355,7 +398,7 @@ answer)
         id="$open_ids"
     fi
     live="$(live_agents)"
-    update "$QJQ"'
+    update "$QJQ$GOAL_JQ"'
         def live($a): $a != "" and ($live == "unknown" or ($live | index($a)) != null);
         migrate
         | ($i | if . == "" then null else tonumber end) as $qid
@@ -368,8 +411,11 @@ answer)
             | 
               if .nodes[$n].status != "blocked" or any(openq[]; .node == $n) then .
               else .nodes[$n].status = (if live(.nodes[$n].agent // "") and (($q.was // "running") | IN("running", "blocked"))
-                                        then "running" else "waiting" end) end)
-        | sync' "answer: $text" --arg a "$text" --arg i "$id" --argjson live "$live"
+                                        then "running" else "waiting" end)
+                  # a human node keeps its goal until its result is recorded
+                  | if .nodes[$n].status == "waiting" and .graph[$n].human == null then close_open($n; "stopped"; $sums) else . end
+              end)
+        | sync' "answer: $text" --arg a "$text" --arg i "$id" --argjson live "$live" --argjson sums "$(goal_sums "$file")"
     # the claim that asked it is handled: the watcher does not send it again
     qnode="$(read_json "$file" | jq -r --arg i "$id" '[.questions[]? | select((.id | tostring) == $i) | .node // ""][0] // ""')"
     [ -z "$qnode" ] || bash "$HERE/notify.sh" answered --repo "$repo" --lane "$lane" --node "$qnode" >/dev/null 2>&1 || true ;;
@@ -443,7 +489,9 @@ disposed)
     update '.disposed = {by: $v, at: $now}' "agents disposed of ($value)" --arg v "$value" ;;
 close)
     need_lane
-    update '.status = "closed"' "lane closed"
+    update "$GOAL_JQ"'.status = "closed"
+        | reduce [goals[] | select(.ended == null) | .node][] as $n (.;
+              open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed" --argjson sums "$(goal_sums "$file")"
     mkdir -p "$dir/closed"
     lock "$repo"
     mv "$file" "$dir/closed/$lane.yaml"
@@ -474,7 +522,11 @@ restore)
     out="$(read_json "$src" | jq -c --arg now "$(now)" "$HELD_JQ"'
         ([(.history // [])[] | capture(" status = (?<s>open|done)$") | .s][-1] // "open") as $last
         | (if (unmet_extra | length) > 0 then "open" else $last end) as $s
-        | .status = $s | .history += ["\($now) lane restored (\($s))"]')" || { unlock; die "could not read $src"; }
+        | .status = $s
+        # the goals the close closed are open again
+        | (if .goals == null then . else .goals |= map(if .closed_with_lane == true then
+              (.ended = null | .result = "" | .ref = "" | .ref_sum = "" | .output_sum = "" | .exit = null | del(.closed_with_lane)) else . end) end)
+        | .history += ["\($now) lane restored (\($s))"]')" || { unlock; die "could not read $src"; }
     printf '%s' "$out" | write_yaml "$file"
     rm -f "$src"
     unlock

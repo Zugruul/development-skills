@@ -22,6 +22,9 @@
 #            closed lanes too (section "closed", with when they closed and the repository read)
 #   --tokens write each live node agent's step into Herdr's sidebar (pane tokens $lane, $node,
 #            $step), so a sidebar row layout can show it; display only, lost on a Herdr restart
+# Each lane carries "goal", one small summary of its current or last phase goal, or null
+# (src/goals.sh goal_summary; none for a done or closed lane). The goals themselves are only in
+# the lane file.
 # A human question that AFK decides (src/afk.sh human_tiers) does not move its lane to NEEDS YOU:
 # its node shows as running and the lane keeps its stage, with an attention line.
 # Live facts, not only the lane file: a node recorded running whose agent is blocked, gone
@@ -56,6 +59,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/merged.sh"
 # shellcheck source=src/gatefile.sh
 . "$HERE/src/gatefile.sh"
+# shellcheck source=src/goals.sh
+. "$HERE/src/goals.sh"
 # shellcheck source=src/stage.sh
 . "$HERE/src/stage.sh"
 # shellcheck source=src/queue.sh
@@ -129,6 +134,7 @@ while IFS= read -r r; do
     done
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
+        # a whole lane can be larger than one argument may be: it goes through a file
         lj="$(read_json "$f")"
         # merge.sh's last verdict on the lane, and the branch head to tell whether it is current
         mc=null bh=""
@@ -137,17 +143,18 @@ while IFS= read -r r; do
             b="$(jq -r '.branch // ""' <<<"$lj")"
             [ -z "$b" ] || bh="$(git -C "$r" rev-parse --verify -q "refs/heads/$b")"
         else mc=null; fi
+        # a whole lane can be larger than one argument may be: it goes through a file
         # the AFK tiers that decide this lane's human nodes, [] when none do
         ht="[]"
         [ "${f%/*}" != "$d" ] || ! jq -e 'any(.questions[]?; .answer == null and .kind == "human")' >/dev/null <<<"$lj" ||
             ht="$(human_tiers "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")"
-        lanes="$(jq -c --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --argjson l "$lj" --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '. + [$l + {prs: ($p[$l.lane] // []), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r}]' <<<"$lanes")"
+        lanes="$(jq -c --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --slurpfile lf <(printf '%s' "$lj") --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '$lf[0] as $l | . + [$l + {prs: ($p[$l.lane] // []), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r}]' <<<"$lanes")"
     done
 done <<EOF2
 $repos
 EOF2
 
-view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" "$MERGED_JQ$LANE_TYPE_JQ$STAGE_JQ$HUMAN_JQ"'
+view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" "$MERGED_JQ$LANE_TYPE_JQ$STAGE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ"'
     def pad2: tostring | if length < 2 then "0" + . else . end;
     def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
              else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -355,7 +362,9 @@ view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson
          held: $held_for,
          finished: $finished, disposed: ($disposed and ($finished or $l.status == "closed")),
          section: (if $l.status == "closed" then "closed"
-                   elif ($finished | not) and $waits != "" then "merge" else $sec end)})' <<<"$lanes")"
+                   elif ($finished | not) and $waits != "" then "merge" else $sec end)}
+      # only a small summary of one goal: the history stays in the lane file
+      | .goal = (if .section == "done" or .section == "closed" then null else ($l | goal_summary) end))' <<<"$lanes")"
 # what was left unhandled after both reminders (notify.sh's events) marks its lane
 manual="$(cat "$(session_dir)"/*.events.json 2>/dev/null |
     jq -cs --argjson now "$(date +%s)" '[.[] | .open? // {} | .[] | select(.manual and ((.reason // "") | startswith("cleanup-") | not)) | {repo, lane, what: "\(if .node != "" then .node + " " else "" end)\(.reason)"}] | unique' 2>/dev/null)" || manual='[]'
@@ -398,7 +407,12 @@ text)
                   elif .status == "running" then "⟳" elif .status == "failed" then "✗"
                   elif .status == "blocked" then "?" elif .status == "skipped" then "–" else "·" end;
         def chain: [.nodes[] | "\(.node) \(mark)" + (if .max > 0 and .retries > 0 then " retry \(.retries)/\(.max)" else "" end)] | join(" → ");
-        def row: "  \(.lane)  \(.pattern)  \(chain)"
+        def goalline: if .goal == null then ""
+            elif .goal.state == "current" then "\n    goal: \(.goal.node): \(.goal.text)"
+                + (if .goal.answered then " (answered, not yet recorded)" else "" end)
+                + (if .goal.more > 0 then " (+\(.goal.more) more)" else "" end)
+            else "\n    last goal \(.goal.node): \(.goal.text) · \(.goal.result)" end;
+        def row: "  \(.lane)  \(.pattern)  \(chain)" + goalline
                  + (if .queue != "" then "\n    \(.queue)" else "" end)
                  + (if .waiting_merge != "" then "\n    waiting to merge: \(.waiting_merge)" else "" end)
                  + (if .next != "" then "\n    next: \(.next)" else "" end)

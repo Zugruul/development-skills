@@ -58,7 +58,7 @@ until_lane alone '.nodes.tests.status == "done"'
 check "with nobody waiting the gate recorded its own pass" "done pass 0" "$(tlf '[.nodes.tests.status, .nodes.tests.result, .nodes.tests.exit] | join(" ")' alone)"
 check "the heartbeat says it finished and was recorded" "true 0 true" "$(hb '[.finished, .exit, .recorded] | map(tostring) | join(" ")' alone)"
 check "with its counts" "2 0" "$(hb '"\(.ok) \(.fail)"' alone)"
-check "the record points to the gate's log" "gates/alone/tests.log" "$(tlf '.nodes.tests.ref' alone)"
+check "the record points to the run's log" "$(hb .log alone)" "$(tlf '.nodes.tests.ref' alone)"
 check "the marker line is still printed in the tab" "GATE tests " "$(cat "$T_TMP/pane-w1_p2.out")"
 out="$(gt gate --repo "$T_REPO" --lane alone --node tests --wait)"
 check "--wait on a finished gate prints its result" "GATE PASS tests EXIT=0" "$out"
@@ -76,8 +76,8 @@ check "the failing names are kept for a later comparison" "3 three" "$(hb '.fail
 echo "== gate: no pager, no terminal on stdin =="
 tlane quiet env
 gt gate --repo "$T_REPO" --lane quiet --node tests --pane w1:p4 --timeout 10 >/dev/null
-check "the gate runs with PAGER and GIT_PAGER set to cat" "PAGER=cat GIT_PAGER=cat" "$(cat "$T_DIR/gates/quiet/tests.log")"
-check "and stdin is not a terminal" "stdin-not-tty" "$(cat "$T_DIR/gates/quiet/tests.log")"
+check "the gate runs with PAGER and GIT_PAGER set to cat" "PAGER=cat GIT_PAGER=cat" "$(cat "$(hb .log quiet)")"
+check "and stdin is not a terminal" "stdin-not-tty" "$(cat "$(hb .log quiet)")"
 
 echo "== gate: the command knows its lane, node and scripts =="
 # shellcheck disable=SC2016  # the gate's shell expands them
@@ -98,7 +98,7 @@ git -C "$T_REPO" checkout -- fixture.txt
 echo "== gate: a running gate shows that it is alive =="
 tlane slow hang 30
 gt gate --repo "$T_REPO" --lane slow --node tests --pane w1:p6 --detach >/dev/null
-i=0; while [ "$i" -lt 50 ] && ! grep -q "ok   start" "$T_DIR/gates/slow/tests.log" 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
+i=0; while [ "$i" -lt 50 ] && ! grep -q "ok   start" "$(hb .log slow)" 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
 node="$(gt status --json --repo "$T_REPO" | jq -c '.[] | select(.lane == "slow") | .nodes[] | select(.node == "tests")')"
 check "status carries the gate's live facts" "1" "$(jq -r '.gate.ok' <<<"$node")"
 check "its process is alive" "true" "$(jq -r '.gate.alive' <<<"$node")"
@@ -113,7 +113,7 @@ check_rc "--wait gives up after its timeout with exit 5" 5 "$rc"
 check "and says how to keep waiting" "GATE TIMEOUT tests" "$out"
 
 echo "== gate: a gate whose output stopped =="
-touch -t 202001010000 "$T_DIR/gates/slow/tests.log"
+touch -t 202001010000 "$(hb .log slow)"
 check "no output for longer than the limit is the orchestrator's, not the user's" "working" "$(gt status --json --repo "$T_REPO" | jq -r '.[] | select(.lane == "slow") | .section')"
 check "it says how long it has been quiet" "tests: no gate output for" "$(gt status --json --repo "$T_REPO" | jq -r '.[] | select(.lane == "slow") | .attention | join(" ")')"
 check "drift.sh flags it with what to look at" "DRIFT slow/tests gate-stalled: no output for" "$(gt drift --repo "$T_REPO")"
@@ -160,8 +160,8 @@ echo "== gate: a silent step that uses the CPU is not stalled =="
 for mode in spin churn; do
     tlane "$mode" "$mode" 120
     gt gate --repo "$T_REPO" --lane "$mode" --node tests --pane "w2:$mode" --detach >/dev/null
-    i=0; while [ "$i" -lt 50 ] && ! grep -q "ok   start" "$T_DIR/gates/$mode/tests.log" 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
-    touch -t 202001010000 "$T_DIR/gates/$mode/tests.log"
+    i=0; while [ "$i" -lt 50 ] && ! grep -q "ok   start" "$(hb .log "$mode")" 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
+    touch -t 202001010000 "$(hb .log "$mode")"
     check "$mode: silent but busy is still working" "working" "$(gt status --json --repo "$T_REPO" | jq -r ".[] | select(.lane == \"$mode\") | .section")"
     check_absent "$mode: drift.sh does not call it stalled" "$mode/tests gate-stalled" "$(gt drift --repo "$T_REPO")"
     check "$mode: the progress line says why it is quiet" "using the CPU" "$(gt status --json --repo "$T_REPO" | jq -r ".[] | select(.lane == \"$mode\") | .nodes[] | select(.node == \"tests\") | .progress")"

@@ -21,7 +21,7 @@
 #                                  filter an older version of the panel may have left (tests)
 #
 # Click first: the panel acts on mouse clicks and the mouse wheel. In the list its keys are
-# Shift+F (the filter sheet, below) and the arrows, the arrows only once a click selected an element (a lane's first line, one of its lines,
+# Shift+F (the filter sheet, below), Shift+G and the arrows, the arrows only once a click selected an element (a lane's first line, one of its lines,
 # a pull request, a file reference, the CLOSED header, "… n more"): Up and Down move the
 # selection one element at a time, scrolling so it stays visible; Left folds the selected
 # element's lane (or shows the first closed lanes again), Right unfolds it (or shows them all).
@@ -32,6 +32,8 @@
 # last line there is room of 30% of the visible height. The
 # one other input is panel-action.sh refresh, which sends the private sequence ESC [ 99 ~
 # (no key sends it).
+# Shift+G opens the goals tab of the lane the selected element belongs to ("click a lane
+# first" without one).
 # Layout: no title (Herdr's pane border shows "Graph"), one column of padding each side; the
 # lanes from the first line, each starting with its chevron and its lines hanging under it,
 # NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, MERGED, any state the panel does
@@ -39,8 +41,8 @@
 # pane's bottom, its last line ending with the [filters], [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
 # [detail] opens the lane's detail view in this pane (src/detailview.sh): the graph, the
-# report's summary and the lane's facts, with [close]; there + = - 0, the arrows, Esc and a
-# drag act too.
+# goals, the report's summary and the lane's facts, with [close]; there + = - 0, the arrows,
+# Enter, Shift+G, Esc and a drag act too. A click on a goal line opens it on the goals tab.
 # A lane's first line ends with its buttons, right-aligned: [detail] (the selected lane only),
 # [go to] (the selected lane only, while it has a live agent: focuses it),
 # [answer] (a lane that asks something), [restore] (the selected closed lane only), [x] (a
@@ -82,6 +84,11 @@
 # shows the hidden lanes that need the user. The README's "Filters" has the rules.
 # Pull requests: each lane's, from prs.sh's cache (its branch's, and those it mentions),
 # coloured by state; the live panel refreshes the cache in the background.
+# Goal line (src/goalline.sh): an unfolded lane's first child line is its current phase goal, or
+# an old one with its result when none is open; a folded lane shows it, on one row, only while it
+# is the selected lane (the selection is on one of its lines). Its element id is fixed
+# (L<lane>/goal), so a goal that comes or goes moves no other line's id; when it goes while
+# selected, the lane's first line is selected.
 # Colour: plain ANSI SGR (src/style.sh); none when NO_COLOR is set.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -89,6 +96,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
+# shellcheck source=src/goalline.sh
+. "$HERE/src/goalline.sh"
 # shellcheck source=src/detailview.sh
 . "$HERE/src/detailview.sh"
 # shellcheck source=src/filters.sh
@@ -272,7 +281,7 @@ buttons() { # width, interval, row, active filter groups
 # shellcheck disable=SC2016
 body() { # selected index, width
     jq -r --argjson sel "$1" --argjson w "$2" --argjson c "$STYLE" --arg folded "$FOLDED" --argjson seen "$SEEN" \
-        --arg armed "$ARMED" --argjson all "$ALLCLOSED" --argjson orch "$ORCH" --argjson f "$FILTER" --argjson peek "$PEEK" \
+        --arg curid "$CURID" --arg armed "$ARMED" --argjson all "$ALLCLOSED" --argjson orch "$ORCH" --argjson f "$FILTER" --argjson peek "$PEEK" \
         "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$FILTER_JQ$REVIEW_JQ"'
         def plain: gsub("\u001b\\[[0-9;]*[A-Za-z]"; "");
         def chain: [.nodes[] | "\(.node) \(markcolour)\(mark)"
@@ -301,6 +310,7 @@ body() { # selected index, width
         def wrap($n): if $n < 8 or length <= $n then [.] else
             reduce (split(" ")[] | if length > $n then ([range(0; length; $n) as $i | .[$i:$i + $n]] | .[]) else . end) as $x
               ([]; if length > 0 and ((.[-1] + " " + $x) | length) <= $n then .[-1] += " " + $x else . + [$x] end) end;
+        '"$GOAL_LINE_JQ"'
         # one child line of a lane: {k: kind suffix, l: [styled lines]}
         def styled($s; $n): wrap($n) | map("\($s)\(.)\($c.fg)");
         # in filter by PR, the lines of unticked states are hidden, except in the peek group
@@ -328,7 +338,10 @@ body() { # selected index, width
                else ($head | withbuttons($bl)) | .l |= " \(.)" | withmap("\($name)\u001f\($i)h") end),
               # a done criterion left open shows even while the lane is folded
               ( ([(.open_criteria // [])[] | {k: "", l: ("open: \(.)" | styled($c.grey; $n))}]) as $open
-              | (if isfolded then $open else
+              # a folded lane shows its goal only while it is the selected one
+              | (if .goal == null or (isfolded and (($curid == $name or ($curid | startswith("\($name)/"))) | not)) then []
+                 else [{k: "g", goal: true, l: goalline(if isfolded then 1 else 2 end; $n)}] end) as $goal
+              | $goal + (if isfolded then $open else
                  [ {k: "", l: [chain]},
                    (if (.queue // "") != "" then {k: "", l: (.queue | styled($c.grey; $n))} else empty end),
                    (if (.waiting_merge // "") != "" then {k: "", l: ("waiting to merge: \(.waiting_merge)" | styled($c.grey; $n))} else empty end),
@@ -341,10 +354,12 @@ body() { # selected index, width
                    (if (.last // "") != "" then {k: "", l: ("last: \(.last)" | styled($c.grey; $n))} else empty end),
                    prs ]
                  end)
-                 | length as $m | to_entries[] | .key as $j | .value as $v
+                 | . as $rows | length as $m | to_entries[] | .key as $j | .value as $v
+                 # the goal line has a fixed id and is not counted in the others'"'"'
+                 | ($j - ([$rows[:$j][] | select(.goal)] | length)) as $num
                  | (if $j == $m - 1 then ["└ ", "  "] else ["├ ", "│ "] end) as $tw
                  | $v.l | to_entries[]
-                 | "\(if .key == 0 then "\($name)/\($j)\u001f" else "" end)\($i)\($v.k)| \($c.grey)  \(if .key == 0 then $tw[0] else $tw[1] end)\($c.fg)\(.value)");
+                 | "\(if .key == 0 then "\($name)/\(if $v.goal then "goal" else $num end)\u001f" else "" end)\($i)\($v.k)| \($c.grey)  \(if .key == 0 then $tw[0] else $tw[1] end)\($c.fg)\(.value)");
         # an orchestrator entry: its name and [done], what to do, one clickable line per prompt
         def needhead($n): "-1| \($c.head.needs)NEEDS YOU (\($n))\($c.reset)";
         def orchentry:
@@ -584,6 +599,13 @@ find_cursor() {
     for ((i = 0; i < n; i++)); do
         if [ "${TOPEL[$i]}" = "$CURID" ]; then CUR="$i"; return 0; fi
     done
+    # a goal line that is gone: the lane's first line, above it
+    case "$CURID" in
+        L*/goal)
+            for ((i = 0; i < n; i++)); do
+                if [ "${TOPEL[$i]}" = "${CURID%/goal}" ]; then CUR="$i" CURID="${TOPEL[$i]}"; return 0; fi
+            done ;;
+    esac
     [ "$CUR" -lt "$n" ] || CUR=$((n - 1))
     while [ "$CUR" -ge 0 ] && [ -z "${TOPEL[$CUR]:-}" ]; do CUR=$((CUR - 1)); done
     if [ "$CUR" -ge 0 ]; then CURID="${TOPEL[$CUR]}"; else CURID=""; fi
@@ -923,6 +945,21 @@ arrow() { # up | down | left | right
     esac
 }
 
+# Shift+G: the goals tab of the selected lane, the one the selected element belongs to. The
+# lane drawn as selected before any click does not count.
+selected_goals() {
+    local idx=""
+    case "$CURID" in
+        L*) [ "$CUR" -lt 0 ] || idx="${TOPKIND[$CUR]%%[!0-9-]*}" ;;
+    esac
+    if [ -z "$idx" ] || [ "$idx" -lt 0 ]; then
+        MSG="click a lane first"
+        return 0
+    fi
+    sel="$idx"
+    view_open "$(lane_at "$idx")" goals
+}
+
 toggle_sheet() { # what a click on [filters] and Shift+F do
     ARMED="" MSG=""
     if [ "$SHEET" -eq 1 ]; then close_sheet; else open_sheet; fi
@@ -955,7 +992,7 @@ wheel() { # rows: the sheet when the pointer is on it, else the list
     esac
 }
 
-act() { # key: click, wheel, the arrows, Shift+F and the sheet's keys (and refresh, from panel-action.sh)
+act() { # key: click, wheel, the arrows, Shift+F, Shift+G and the sheet's keys (and refresh, from panel-action.sh)
     local k
     case "$1" in
         refresh) prompt_retry; refresh_view; return 0 ;;
@@ -967,8 +1004,9 @@ act() { # key: click, wheel, the arrows, Shift+F and the sheet's keys (and refre
             elif [ "$1" = down ]; then SHEET_SCROLL=$((SHEET_SCROLL + 1)); fi
             return 0 ;;
         char)
-            # closed, only Shift+F acts
-            if [ "$CHAR" = F ]; then toggle_sheet; elif [ "$SHEET" -eq 1 ]; then sheet_key char "$CHAR"; fi
+            # closed, only Shift+F and Shift+G act
+            if [ "$CHAR" = F ]; then toggle_sheet; elif [ "$SHEET" -eq 1 ]; then sheet_key char "$CHAR"
+            elif [ "$CHAR" = G ]; then selected_goals; fi
             return 0 ;;
         esc) [ "$SHEET" -eq 0 ] || sheet_key esc ""
              return 0 ;;
@@ -1007,6 +1045,7 @@ click_list() { # the row's entry
             o*) rest="${rest#o}"
                 [ "$hit" != "done" ] || press "done|${rest%:*}|${rest##*:}" "" ;;
             p*) type_orch_prompt "${rest#p}" ;;
+            g) sel="$idx"; view_open "$(lane_at "$idx")" goals ;;
             u*) sel="$idx"; browse "${rest#u}" ;;
             f*) sel="$idx"; open_ref "${rest#f}" "$(lane_at "$idx")" ;;
             c) case "$hit" in all | reviews) press "$hit" "" ;; esac ;;
@@ -1120,13 +1159,13 @@ look_and_act() { # KEY
 }
 
 # Does the loop act on this input? Clicks, the wheel, the arrows and the refresh sequence;
-# while the sheet is open also Esc and the other keys, and with it closed only Shift+F (a
-# capital F). The view also takes drags, Esc and characters.
+# while the sheet is open also Esc and the other keys, and with it closed only Shift+F and
+# Shift+G (capitals). The view also takes drags, Esc and characters.
 wanted() { # KEY
     case "$1" in
         click | refresh | wheelup | wheeldown | up | down | left | right) return 0 ;;
         drag | release) [ "$V_OPEN" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
-        char) [ "$V_OPEN" -eq 1 ] || [ "$SHEET" -eq 1 ] || [ "$CHAR" = F ] || [ "$DROP_CLICK" -eq 1 ] ;;
+        char) [ "$V_OPEN" -eq 1 ] || [ "$SHEET" -eq 1 ] || [ "$CHAR" = F ] || [ "$CHAR" = G ] || [ "$DROP_CLICK" -eq 1 ] ;;
         esc) [ "$V_OPEN" -eq 1 ] || [ "$SHEET" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
         *) return 1 ;;
     esac

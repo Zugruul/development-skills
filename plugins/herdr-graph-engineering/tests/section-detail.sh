@@ -87,16 +87,19 @@ drow() { sed -n "$2p" <<<"$1"; } # frame, row
 out="$(dview 48 18 "$BIG")"
 check "the title: lane, type and section, [close] at the right end" "1" "$(drow "$out" 1 | grep -cE '^ big · custom · PLANNING +\[close\]$')"
 check "[close] ends one column short of the edge" "47" "$(drow "$out" 1 | jq -Rr length)"
-check "the tabs, the graph active" " ‹graph› [report] [info]" "$(drow "$out" 2)"
+check "the tabs, the graph active" " ‹graph› [goals] [report] [info]" "$(drow "$out" 2)"
 check "a rule under the tabs" "───" "$(drow "$out" 3)"
 check "the view is exactly as high as the pane" "18" "$(wc -l <<<"$out" | tr -d ' ')"
 check "the footer keeps the interval and refresh buttons" "[◷ 5s] [↻]" "$(tail -1 <<<"$out")"
 check_absent "no popup opens" "plugin pane open" "$(cat "$D_TMP/calls.log")"
-before="$(dg panel --frame --width 48 --height 18 --selected "$BIG" | grep -v updated)"
+# a goal line's age moves between the two frames
+dstill() { grep -v updated | sed -E '/◎/s/ · [0-9]+[smhd]/ · Ns/'; }
+before="$(dg panel --frame --width 48 --height 18 --selected "$BIG" | dstill)"
 close="$(dat "$out" "[close]")"
-out="$(dview 48 18 "$BIG" "$close" | grep -v updated)"
+out="$(dview 48 18 "$BIG" "$close" | dstill)"
 check "[close] brings back the list with the same selection" "same" "$([ "$out" = "$before" ] && echo same || diff <(echo "$before") <(echo "$out"))"
-for w in 30 40 48; do
+check "[detail] opens at 30 columns, with the short tab names" "‹grf›" "$(dview 30 18 "$BIG")"
+for w in 40 48; do
     check "[detail] opens at $w columns" "‹graph›" "$(dview "$w" 18 "$BIG")"
 done
 # a fold and the scroll survive the view
@@ -140,7 +143,8 @@ out="$(dview 48 18 "$BIG")"
 check "when they do not fit, the first view is the list" "step 1/3: list" "$out"
 check "after one render" "renders=1" "renders=$(dcalls)"
 dreset
-out="$(dview 48 18 "$SPLIT")"
+# (by name: the lane's row is below an 18-row list, so there is no [detail] to click)
+out="$(dg panel --frame --width 48 --height 18 --view split)"
 check "a shape the boxes would draw wrong stays a list" "boxes off: lines would mislead" "$out"
 check_absent "with no zoom buttons" "[fit]" "$out"
 check "and no render" "renders=0" "renders=$(dcalls)"
@@ -293,7 +297,7 @@ SMALL="$(didx sm)"
 open="$(dbutton 48 18 "$SMALL")"
 out="$({ printf '%s' "$open"; sleep 1; rm "$D_REPO/.git/herdr-graph/sm.yaml"; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
 check "a lane that is gone closes the view and says so" "lane sm is gone" "$out"
-check "back on the list" "NEEDS YOU" "$out"
+check "back on the list" "▾ aaa  investigate" "$out"
 
 echo "== detail: the report tab =="
 mkdir -p "$D_REPO/docs" "$D_REPO/src"
@@ -359,7 +363,10 @@ rview() {
     local l="$1" w="$2" h="$3" tab="$4" f x
     shift 4
     f="$(dg panel --frame --width "$w" --height "$h" --view "$l")"
-    f="$(dat "$f" "[$tab]")"
+    local name="$tab"
+    # below 32 columns the tabs have short names
+    if [ "$w" -lt 32 ]; then case "$tab" in report) name=rpt ;; info) name=inf ;; esac; fi
+    f="$(dat "$f" "[$name]")"
     { printf '%b' "$f"; for x in "$@"; do printf '%b' "$x"; done; } | dg panel --frame --width "$w" --height "$h" --view "$l" --feed
 }
 # rclick LANE WIDTH HEIGHT TAB TEXT [nth]: click TEXT in that tab
@@ -525,7 +532,16 @@ check "the long path takes more than one row" "wrapped" "$(grep -qF "$long" <<<"
 : >"$D_TMP/opener.log"
 rview rep 28 24 report "$(dat "$f" "too.md")" >/dev/null; sleep 0.3
 check "a click on its last row opens the whole path" "$D_REPO/$long" "$(cat "$D_TMP/opener.log")"
-check "--rowmap names each link's columns, on every row of a wrapped one" "rows=3" "rows=$(printf '%b' "$(dat "$(dg panel --frame --width 28 --height 24 --view rep)" "[report]")" | dg panel --frame --width 28 --height 24 --view rep --feed --rowmap | grep -cE '^[0-9]+ V@ref\.1=[0-9]+-[0-9]+$')"
+check "--rowmap names each link's columns, on every row of a wrapped one" "rows=3" "rows=$(printf '%b' "$(dat "$(dg panel --frame --width 28 --height 24 --view rep)" "[rpt]")" | dg panel --frame --width 28 --height 24 --view rep --feed --rowmap | grep -cE '^[0-9]+ V@ref\.1=[0-9]+-[0-9]+$')"
+
+echo "== detail: a lane that waits to merge has the list's section name =="
+dg lane new --repo "$D_REPO" --lane wtm --pattern-file "$D_TMP/small.yaml" --idea w >/dev/null 2>&1
+for n in impl tests review; do dg lane node --repo "$D_REPO" --lane wtm --node "$n" --status "done" --result pass >/dev/null 2>&1; done
+dg lane set --repo "$D_REPO" --lane wtm --key pr --value https://github.com/o/r/pull/9 >/dev/null
+check "the fixture waits to merge" "merge" "$(dg status --json | jq -r '.[] | select(.lane == "wtm") | .section')"
+check "the title names it as the list does" "wtm · custom · WAITING TO MERGE" "$(drow "$(dg panel --frame --width 60 --height 18 --view wtm)" 1)"
+check "so does the info tab" "open · WAITING TO MERGE" "$(rview wtm 70 40 info)"
+dg lane close --repo "$D_REPO" --lane wtm >/dev/null 2>&1
 
 echo "== detail: the info tab =="
 dg lane new --repo "$D_REPO" --lane inf --pattern-file "$D_TMP/big.yaml" --idea "$(printf 'ship the \033[31mexport; see docs/other.md \xe2\x80\xaenow')" --gate "npm test" >/dev/null 2>&1

@@ -108,9 +108,10 @@ while IFS="$(printf '\t')" read -r root lane; do
     [ -n "$lane" ] || continue
     f="$(lane_file "$root" "$lane")"
     extra='{}'
-    [ -f "$f" ] && extra="$(read_json "$f" | jq -c '{cleanup: (.cleanup // ""), done: (.done // []), done_extra: (.done_extra // []), notes: (.notes // [])}')"
-    lanes="$(jq -c --argjson v "$view" --argjson e "$extra" --arg r "$root" --arg l "$lane" \
-        '. + [($v[] | select(.root == $r and .lane == $l)) + $e]' <<<"$lanes")"
+    [ -f "$f" ] && extra="$(read_json "$f" | jq -c '{cleanup: (.cleanup // ""), done: (.done // []), done_extra: (.done_extra // []), notes: (.notes // []), open_goals: [(.goals // [])[] | select(.ended == null) | {node, text}]}')"
+    # the view and one lane's notes can be larger than one argument may be: they go through files
+    lanes="$(jq -c --slurpfile v <(printf '%s' "$view") --slurpfile e <(printf '%s' "$extra") --arg r "$root" --arg l "$lane" \
+        '$e[0] as $e | $v[0] as $v | . + [($v[] | select(.root == $r and .lane == $l)) + $e]' <<<"$lanes")"
 done < <(jq -r '.[] | select(.section != "closed") | [.root, .lane] | @tsv' <<<"$view")
 
 # Per lane: the text block, and the next action (READY when ready.sh decides it).
@@ -174,6 +175,7 @@ def block:
                  + (if .max > 0 and .retries > 0 then " retry \(.retries)/\(.max)" else "" end)
                  + (if .ref != "" then " \(.ref)" else "" end)] | join(" → "))",
     (if any(.nodes[]; .agent != "") then "  agents: \([.nodes[] | select(.agent != "") | "\(.agent) (\(.node)) \(if .live == "" then "gone" else .live end)"] | join("; "))" else empty end),
+    ((.open_goals // [])[] | "  goal: \(.node) (open): \(.text | one)"),
     (if .question != "" then "  question: \(.question | one)" else empty end),
     ((.attention // [])[] | "  attention: \(. | one)"),
     (.prs[] | "  pr: #\(.number) \(.state)\(if .isDraft then " draft" else "" end) \(.url)"),

@@ -7,7 +7,7 @@ How the graph orchestrator writes the first prompt of every agent node. It is a 
 1. **The role file's body**, with its placeholders filled (`{node}`, `{output_path}`, and `{run}`, the run id `lane.sh node --status running` printed): Objective, Start, Boundaries, Tools and sources, Output, Ask, End. Paste it as it is; do not shorten or reword the role's rules.
 2. **`## Brief`**, written for this node:
    - **Where**: the checkout path, the branch and the base commit it starts from (`from origin/main <short sha>`), and where the relevant code lives (the plugin or package, the files or folders, the tests).
-   - **Goal**: one short paragraph saying what should be true when the node is done, in the user's terms. Start from the node's `brief` in the lane file.
+   - **Goal**: one short paragraph saying what should be true when the node is done, in the user's terms. Its first line is the sentence passed as `lane.sh node ... --goal`; then add what the node's `brief` in the lane file says.
    - **Asks**: a numbered list of the concrete things to do, one per item, each checkable.
    - **Constraints from the user**: what they ruled in or out, in their words where possible. When the work rests on a premise (a tool supports something, a file exists, a behaviour is a bug), say what to do if it turns out false: stop and ask, with what was found.
    - **Gate**: the exact gate command the lane will run, so the agent runs the same one before it finishes.
@@ -84,4 +84,4 @@ Never prompt an agent to read its brief from a file, also not when the text is l
 
 ## Follow-ups and retries
 
-A follow-up prompt to a running agent (a retry after a failed gate, a reviewer's findings, the user's answer to a question, scope the user added) is short and uses the same parts it needs: what changed or failed (the gate's last lines, the exact error, the findings file path), the numbered asks, and the gate command again when it matters. Do not resend the role body: the agent keeps its context.
+A follow-up prompt to a running agent (a retry after a failed gate, a reviewer's findings, the user's answer to a question, scope the user added) is short and uses the same parts it needs: what changed or failed (the gate's last lines, the exact error, the findings file path), the numbered asks, and the gate command again when it matters. Do not resend the role body: the agent keeps its context. A follow-up that is a new piece of work (a retry, a finding, added scope, a run after `done`) starts with its new goal sentence and gives the agent that goal's new report path and the run id.

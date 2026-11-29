@@ -104,6 +104,18 @@ nstate idle claude w2:p2
 out="$(nretry)"
 check "the pane changed while waiting: nothing is sent" "0" "$(nsent | grep -c .)"
 check_absent "and the wait is dropped" "waiting: the orchestrator" "$out"
+nstate working
+nclick 8 "$row" | ng panel --frame --width 60 --feed >/dev/null
+nstate idle
+printf '\033[99~' | ng panel --frame --width 60 --height 30 --view why-slow --feed >/dev/null
+check "a refresh with the detail view open types it too" "w1:p1 text /reload-plugins" "$(nsent | tail -1)"
+
+echo "== orchestrator needs: a waiting prompt and the detail view =="
+nstate working
+nclick 8 "$row" | ng panel --frame --width 60 --feed >/dev/null
+nstate idle
+printf '\033[99~' | (cd "$NREPO" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$N_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_KEY_WAIT=0 XDG_CONFIG_HOME="$N_TMP/config" bash "$NSC/panel.sh" --frame --width 60 --height 30 --view why-slow --feed) >/dev/null
+check "with the view open, a refresh types the waiting prompt" "w1:p1 text /reload-plugins" "$(nsent | tail -1)"
 
 echo "== orchestrator needs: a waiting prompt and the detail view =="
 nstate working

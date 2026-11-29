@@ -29,7 +29,7 @@ while IFS= read -r r; do
     d="$(lane_dir "$r" 2>/dev/null)" || continue
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
-        all="$(jq -c --argjson l "$(read_json "$f")" '. + [$l]' <<<"$all")"
+        all="$(jq -c --slurpfile l <(read_json "$f") '. + [$l[0]]' <<<"$all")"
     done
 done <<EOF2
 $repos
