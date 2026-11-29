@@ -330,6 +330,7 @@ body() { # selected index, width
               ( ([(.open_criteria // [])[] | {k: "", l: ("open: \(.)" | styled($c.grey; $n))}]) as $open
               | (if isfolded then $open else
                  [ {k: "", l: [chain]},
+                   (if (.queue // "") != "" then {k: "", l: (.queue | styled($c.grey; $n))} else empty end),
                    (if (.waiting_merge // "") != "" then {k: "", l: ("waiting to merge: \(.waiting_merge)" | styled($c.grey; $n))} else empty end),
                    (if (.next // "") != "" then {k: "", l: ("next: \(.next)" | styled($c.grey; $n))} else empty end),
                    (if .question != "" then {k: "", l: ("? \(.question)" | styled($c.red; $n))} else empty end),

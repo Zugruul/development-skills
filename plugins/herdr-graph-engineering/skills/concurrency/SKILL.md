@@ -31,7 +31,8 @@ Spot it **before** starting a lane:
 
 ## Merge order and merging main in
 
-- The orchestrator never merges a pull request; the user does. It can suggest an order: the smallest, least-conflicting change first; the one the others build on before them.
+- With auto-merge off, the orchestrator never merges a pull request; the user does. It can suggest an order: the queue's, else the smallest, least-conflicting change first and the one the others build on before them.
+- With auto-merge on, there is one merge queue per repository, and `merge.sh sweep` keeps it (the `auto-merge` skill): priority first (`emergency`, `high`, `normal`, `low`), then first in, first out. Its head is protected while its gate, review or CI can still land, so do not hold or order merges by hand. To change the order, set a lane's priority (`lane.sh set --key priority`), only on the user's word or for an urgent fix.
 - When `origin/main` moves while a lane is running, bring it in **before** that lane's gate and before its pull request is marked ready: `git fetch origin && git merge origin/main` on the lane branch, a merge commit, **never rebase** a branch that has a pull request or that other agents have seen. Resolve conflicts in the lane's checkout, then rerun the gate.
 - After one parallel pull request merges, every other lane that overlaps it merges `origin/main` again and reruns its gate.
 
