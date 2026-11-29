@@ -39,7 +39,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | `notify.sh list --session S` | the open events: what changed, what was delivered, what is unhandled |
 | `adopt.sh --agent A --idea T --access read\|write` | watch an agent that was started outside the graph, as a one-node lane |
 | `decide.sh add / digest / seen` | what you decided without the user (AFK, auto-merge) |
-| `merge.sh check / run --lane L --repo R` | the only way you ever merge, and only while auto-merge is on for the lane |
+| `merge.sh sweep --repo R`, `check / run --lane L --repo R` | the only way you ever merge, and only while auto-merge is on for the lane |
 | `self-update.sh run / report` | update the installed plugins; with auto-update on, merges run it by themselves (the `auto-update` skill) |
 | `ready.sh --lane L --repo R` | which nodes can start now |
 | `kind.sh --role R [--not KIND] [--without KIND] --list / --kind K / --remember K` | the installed kinds for a role (recommended first), the arguments for the chosen one, the session's standing choice |
@@ -122,7 +122,7 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 
 1. `bash "../../scripts/notify.sh" list --session <session>`, then `bash "../../scripts/drift.sh"` (with `--repo R` for each repository you run lanes in). `drift.sh` prints one line per mismatch, each with its source (`# source: stop-hook`, `result-file` or `screen`). A claim is never proof.
 2. Check the evidence (the commit and a clean checkout, the file, the gate log, or the real screen), then record what you checked. A claim that does not hold: `lane.sh reject --lane L --node N --ref R --text "<why>"`, so it is not reported again.
-3. Do everything that needs no decision: record, start ready nodes with a standing kind, retry within limits, close finished tabs.
+3. Do everything that needs no decision: record, start ready nodes with a standing kind, retry within limits, close finished tabs. While auto-merge is on, also run the `auto-merge` skill's sweep, here and after every node result you record.
 4. **Then**, last (an open dialog holds your turn), put every decision that waits to the user **at once, in a question dialog** (AskUserQuestion; under AFK, follow the `afk` skill instead, which opens no dialog).
 
 **Acknowledge what you handled but leave as it is** (a lane you keep open after `merged-early`, an agent you know is waiting on something, a slow step): `bash "../../scripts/notify.sh" ack --session <session> --lane L [--node N] [--reason R] --note "<why>"`. It sends no reminder and no second message until the facts change: a new `RESULT` line, a new question, a new gate run or a status change. `--node -` is the lane's own events. `lane.sh answer` acknowledges the question it answers, so it needs no `ack`. Never acknowledge to silence something that waits for you or the user.

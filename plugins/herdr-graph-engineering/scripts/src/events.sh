@@ -99,7 +99,7 @@ sweep_facts() { # session, owned lanes view
                     or any((.questions // [])[]; .kind == "merged-early"))) | [.root, .lane] | @tsv' <<<"$2")
     while IFS=$'\t' read -r root lane; do
         [ -n "$lane" ] || continue
-        case "$(automerge_state "$s" "$root" "$lane")" in "on "*) ;; *) continue ;; esac
+        # also with auto-merge off: the check keeps why the lane waits, for status.sh
         out="$(bash "$HERE/merge.sh" check --repo "$root" --lane "$lane" --session "$s" 2>/dev/null)" || continue
         ready="$(jq -c --arg r "$root" --arg l "$lane" --arg h "${out##* }" --argjson v "$2" \
             '. + [{repo: $r, lane: $l, node: "", reason: "merge-ready", run: "", rev: 0, ref: $h, deliver: true,

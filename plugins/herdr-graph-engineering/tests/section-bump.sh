@@ -14,7 +14,7 @@ bversions() {
         jq -r '.plugins[].version' .claude-plugin/marketplace.json && sed -n 's/^version = "\(.*\)"/\1/p' plugins/demo/herdr-plugin.toml) | tr '\n' ' '
 }
 bonly() { ( # shellcheck source=/dev/null
-    . "$PLUGIN/scripts/src/bumponly.sh" && only_bump_since "$B_REPO" "$1" "$(bg rev-parse HEAD)" main ); }
+    . "$PLUGIN/scripts/src/owndiff.sh" && pass_holds "$B_REPO" "$1" "$(bg rev-parse HEAD)" main ); }
 
 git init -q -b main "$B_REPO"
 mkdir -p "$B_REPO/.claude-plugin" "$B_REPO/plugins/demo/.claude-plugin" "$B_REPO/plugins/demo/.codex-plugin"
