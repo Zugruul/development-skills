@@ -10,16 +10,16 @@
 #    claim, in this order (src/result.sh): its hook's claim (scripts/hook.sh; the screen is then
 #    not read), its result file <output>.result.json of this run, then its screen (herdr agent
 #    read --source recent-unwrapped, so a long line is not wrapped), where only a line that is
-#    `NODE <node> RESULT: pass|fail|question <ref>` or `NODE <node> STEP: <name> <result> <ref>`
+#    `NODE <node> RESULT: pass|changes|fail|question <ref>` or `NODE <node> STEP: <name> <result> <ref>`
 #    counts, never a quote or an example. The reads are cached per repository in
 #    <lane folder>/live.json ({"fetched": epoch seconds, "agents": {name: {status, seq, run,
-#    kind, result, ref, line, source, seen_at}}}), which status.sh uses for the NEEDS YOU section
-#    without reading screens. A question line with a newer prompt under it counts no more. An
+#    kind, result, ref, line, source, seen_at}}}), which status.sh uses without
+#    reading screens. A question line with a newer prompt under it counts no more. An
 #    agent with no claim whose status line shows background work (shells, background terminals;
 #    its visible screen is read for this, also with a hook claim) is kind busy: not stopped. Each line ends with "# source: ..." naming where the claim is from.
 # 2. Print every mismatch status.sh then derives, one line each:
 #      DRIFT <lane>/<node> <what>: <detail> | <suggested command>
-#    what: question, finished pass|fail (verify before recording; never record pass on the
+#    what: question, finished pass|changes|fail (verify before recording; never record pass on the
 #    agent's word; a claim that does not hold: lane.sh reject), step-fail, step-question,
 #    agent-failed (the agent's own error), blocked, gone, stopped (idle without a RESULT line);
 #    for a gate node, from
@@ -136,6 +136,8 @@ out="$(jq -r '
                "finished pass \($d.ref): verify it, then | lane.sh node \($at) \($at2) --status done --result pass --ref \($d.ref | q)"
            elif $d.kind == "fail" then
                "finished fail \($d.ref): verify it, then | lane.sh node \($at) \($at2) --status failed --result fail --ref \($d.ref | q)"
+           elif $d.kind == "changes" then
+               "finished changes \($d.ref): read the findings, then | lane.sh node \($at) \($at2) --status done --result changes --ref \($d.ref | q)"
            elif $d.kind == "blocked" then
                "blocked: \($n.agent) " + (if ($d.ref // "") != "" then "waits for approval (\($d.ref))" else "waits on its screen" end)
                + " | herdr agent read \($n.agent) --source visible --lines 80, then lane.sh ask \($at) \($at2) --text QUESTION"

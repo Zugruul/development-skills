@@ -48,7 +48,7 @@ view_open() { # lane JSON
     V_FILE=0
     V_OPEN=1 V_TAB=graph V_STEP=0 V_X=0 V_Y=0 V_SCROLL=0 V_PLACE=keep V_DRAG=0
     V_ROOT="$(jq -r .root <<<"$1")" V_LANE="$(jq -r .lane <<<"$1")"
-    DC_LANE="" ARMED=""
+    ARMED=""
     tty_mode "$DV_DRAG_ON"
 }
 

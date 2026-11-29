@@ -55,7 +55,7 @@ dnode sm impl "done" pass
 dnode sm tests running
 
 # the display index of a lane, in the list's order
-didx() { dg status --json | jq -r --arg l "$1" '[.[] | select(.section == "needs")] + [.[] | select(.section == "working")] + [.[] | select(.section == "done")] | map(.lane) | index($l)'; }
+didx() { dg status --json | jq -r --arg l "$1" '[("needs", "planning", "working", "reviewing", "merging", "merge", "done") as $s | .[] | select(.section == $s)] | map(.lane) | index($l)'; }
 BIG="$(didx big)" SMALL="$(didx sm)" SPLIT="$(didx split)"
 check "the sample lanes are in the list" "numbers" "$(case "$BIG$SMALL$SPLIT" in *null* | "") echo missing ;; *) echo numbers ;; esac)"
 # the click on a lane's [detail] (WIDTH HEIGHT INDEX), as SGR bytes
@@ -85,7 +85,7 @@ dwidest() { jq -Rn '[inputs | length] | max' <<<"$1"; }
 drow() { sed -n "$2p" <<<"$1"; } # frame, row
 
 out="$(dview 48 18 "$BIG")"
-check "the title: lane, type and section, [close] at the right end" "1" "$(drow "$out" 1 | grep -cE '^ big · custom · WORKING +\[close\]$')"
+check "the title: lane, type and section, [close] at the right end" "1" "$(drow "$out" 1 | grep -cE '^ big · custom · PLANNING +\[close\]$')"
 check "[close] ends one column short of the edge" "47" "$(drow "$out" 1 | jq -Rr length)"
 check "the tabs, the graph active" " ‹graph› [report] [info]" "$(drow "$out" 2)"
 check "a rule under the tabs" "───" "$(drow "$out" 3)"

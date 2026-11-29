@@ -30,13 +30,14 @@
 # (no key sends it).
 # Layout: no title (Herdr's pane border shows "Graph"), one column of padding each side; the
 # lanes from the first line, each starting with its chevron and its lines hanging under it,
-# NEEDS YOU, WORKING, DONE, CLOSED; a thin divider; the footer pinned to the pane's bottom, its
+# NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, DONE, CLOSED; a thin divider; the footer pinned to the pane's bottom, its
 # last line ending with the [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
 # [detail] opens the lane's detail view in this pane (src/detailview.sh): the graph, the
 # report's summary and the lane's facts, with [close]; there + = - 0, the arrows, Esc and a
 # drag act too.
 # A lane's first line ends with its buttons, right-aligned: [detail] (the selected lane only),
+# [go to] (the selected lane only, while it has a live agent: focuses it),
 # [answer] (a lane that asks something), [restore] (the selected closed lane only), [x] (a
 # DONE or CLOSED lane). When they do not all fit, they drop from the left. [x], [restore],
 # [clear all reviews] and [clear all] ask first: the first click turns the button into
@@ -67,8 +68,7 @@
 # Mouse: the panel asks the terminal for SGR mouse reports (Herdr passes them to pane apps
 # that ask). A click on a lane selects it; a click on its fold chevron (▾ unfolded, ▸ folded)
 # also folds it to its first line or unfolds its chain, question, references, last line and
-# pull requests. A double click on a lane (two clicks on its rows within DOUBLE_CLICK_MS of
-# the panel finishing the first) jumps to its agent. A click on a pull request opens it in
+# pull requests. A click on a pull request opens it in
 # the browser; on a file reference (any of its wrapped rows) opens it (open_ref); on a button
 # presses it.
 # Pull requests: each lane's, from prs.sh's cache (its branch's, and those it mentions),
@@ -143,13 +143,12 @@ refresh_view() {
 SEEN="{}"
 mark_seen() { SEEN="$(jq -c 'map({(.lane): .section}) | add // {}' <<<"$VIEW")"; }
 
-# The display order: NEEDS YOU, WORKING, DONE, then CLOSED newest first, the first five
+# The display order: NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, DONE, then CLOSED newest first, the first five
 # unless ALLCLOSED (a click on "… n more"). body, lane_at and lane_count share it.
 ALLCLOSED=0
 # shellcheck disable=SC2016
 ORDER_JQ='
-    def ordered($all): [.[] | select(.section == "needs")] + [.[] | select(.section == "working")]
-        + [.[] | select(.section == "done")]
+    def ordered($all): [("needs", "planning", "working", "reviewing", "merging", "merge", "done") as $s | .[] | select(.section == $s)]
         + ([.[] | select(.section == "closed")] | sort_by([.closed, .lane]) | reverse
            | if $all == 1 then . else .[:5] end);'
 
@@ -211,7 +210,8 @@ body() { # selected index, width
         def chain: [.nodes[] | "\(.node) \(markcolour)\(mark)"
                      + (if .max > 0 and .retries > 0 then " \(.retries)/\(.max)" else "" end) + $c.fg]
                    | join(" \($c.grey)→\($c.fg) ");
-        def title: {"needs": "NEEDS YOU", "working": "WORKING", "done": "DONE", "closed": "CLOSED"}[.];
+        def title: {"needs": "NEEDS YOU", "planning": "PLANNING", "working": "WORKING", "reviewing": "REVIEWING",
+                    "merging": "MERGING", "merge": "WAITING TO MERGE", "done": "DONE", "closed": "CLOSED"}[.];
         def isfolded: .lane as $n | ($folded | contains("|\($n)|")) != (.section == "closed");
         # a button: {id, key (armed as [confirm]; "" never), label, green} -> + {t: styled, n: columns}
         def button: . + (if .key != "" and $armed == .key
@@ -230,7 +230,7 @@ body() { # selected index, width
                    m: (reduce $b[] as $x ({at: (2 + $n + $pad), m: []};
                          .m += ["\($x.id)=\(.at)-\(.at + $x.n - 1)"] | .at += $x.n + 1) | .m | join(";"))} end;
         def withmap($k): if .m == "" then "\($k)|\(.l)" else "\($k)@\(.m)|\(.l)" end;
-        def hasx: .section == "done" or .section == "closed";
+        def hasx: .finished == true or .section == "done" or .section == "closed";
         # plain text -> lines of at most $n columns, broken at spaces, long words cut
         def wrap($n): if $n < 8 or length <= $n then [.] else
             reduce (split(" ")[] | if length > $n then ([range(0; length; $n) as $i | .[$i:$i + $n]] | .[]) else . end) as $x
@@ -247,6 +247,8 @@ body() { # selected index, width
             | (if isfolded then "▸" else "▾" end) as $icon
             | "\($icon) \($c.bold)\(.lane)\($c.unbold)  \($c.grey)\(.pattern)\($c.fg)" as $head
             | [ (if $i == $sel then {id: "detail", key: "", label: "[detail]"} else empty end),
+                (if $i == $sel and any(.nodes[]; .agent != "" and .live != "")
+                 then {id: "goto", key: "", label: "[go to]"} else empty end),
                 (if .question != "" then {id: "answer", key: "", label: "[answer]"} else empty end),
                 (if .section == "closed" and $i == $sel
                  then {id: "restore", key: "restore|\(.root)|\(.lane)", label: "[restore]", green: true} else empty end),
@@ -258,6 +260,7 @@ body() { # selected index, width
               ( ([(.open_criteria // [])[] | {k: "", l: ("open: \(.)" | styled($c.grey; $n))}]) as $open
               | (if isfolded then $open else
                  [ {k: "", l: [chain]},
+                   (if (.waiting_merge // "") != "" then {k: "", l: ("waiting to merge: \(.waiting_merge)" | styled($c.grey; $n))} else empty end),
                    (if .question != "" then {k: "", l: ("? \(.question)" | styled($c.red; $n))} else empty end),
                    (.attention // [] | .[] | {k: "", l: ("! \(.)" | styled($c.red; $n))}),
                    (.nodes[] | select((.progress // "") != "") | {k: "", l: ("\(.node): \(.progress)" | styled($c.grey; $n))}),
@@ -607,7 +610,8 @@ close_lane() { # lane JSON
         closed)
             bash "$HERE/lane.sh" clear --repo "$root" --lane "$name" >/dev/null 2>&1 || MSG="could not clear $name"
             refresh_view ;;
-        done)
+        *)
+            [ "$(jq -r '.finished // false' <<<"$1")" = true ] || return 0
             if [ -z "$owner" ]; then
                 MSG="no orchestrator owns $name; close it in its chat"
             elif herdr agent prompt "$owner" "Clean up lane $name ($root): the user pressed close on it in the graph panel. Offer your cleanup step as usual: confirm with the user, remove its worktree (never --force), then lane.sh close." >/dev/null 2>&1; then
@@ -618,13 +622,17 @@ close_lane() { # lane JSON
     esac
 }
 
-# The [restore] of a closed lane, confirmed: lane.sh restore brings its record back with its
-# last status. The record only: no worktree or branch is made.
+# The [restore] of a closed lane, confirmed: restore.sh brings back its record with its last
+# status, its worktree from the kept branch and its agent from the recorded session.
 restore_lane() { # lane JSON
     local name root out
     name="$(jq -r '.lane' <<<"$1")" root="$(jq -r '.root' <<<"$1")"
-    if out="$(bash "$HERE/lane.sh" restore --repo "$root" --lane "$name" 2>&1)"; then
-        MSG="restored $name (the record only: no worktree or branch)"
+    if out="$(bash "$HERE/restore.sh" --repo "$root" --lane "$name" 2>&1)"; then
+        case "$out" in
+            *"RECORD ONLY: "*) MSG="restored $name (the record only: ${out##*RECORD ONLY: })" ;;
+            *"AGENT NOT RESTORED: "*) MSG="restored $name, but not its agent: ${out##*AGENT NOT RESTORED: }" ;;
+            *) MSG="restored $name with its worktree and agent" ;;
+        esac
     else
         MSG="could not restore $name: ${out#*: }"
     fi
@@ -696,34 +704,6 @@ press() { # key, lane JSON (for [x] and [restore])
     fi
 }
 
-# Milliseconds, for the double click: bash 5's EPOCHREALTIME, else perl, else whole seconds.
-now_ms() {
-    local t="${EPOCHREALTIME:-}"
-    if [ -n "$t" ]; then t="${t/[.,]/}"; printf '%s\n' $((10#$t / 1000)); return 0; fi
-    perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000' 2>/dev/null || printf '%s000\n' "$(date +%s)"
-}
-
-# A double click: a plain click (not a button, chevron, pull request or file) on a lane, then
-# another on the same lane within DOUBLE_CLICK_MS of the panel finishing the first (the click
-# is stamped after the redraw, so a slow redraw does not eat the window).
-DOUBLE_CLICK_MS="${GRAPH_DOUBLE_CLICK_MS:-400}"
-DC_LANE="" DC_AT=0 DC_PENDING=0
-plain_click() { # display index
-    local now
-    sel="$1"
-    now="$(now_ms)"
-    if [ "$DC_LANE" = "$1" ] && [ $((now - DC_AT)) -le "$DOUBLE_CLICK_MS" ]; then
-        DC_LANE=""
-        jump "$(lane_at "$1")"
-    else
-        DC_LANE="$1" DC_PENDING=1
-    fi
-}
-clicked_done() { # after the redraw that follows a click
-    [ "$DC_PENDING" -eq 0 ] || DC_AT="$(now_ms)"
-    DC_PENDING=0
-}
-
 # The button of a lane's first line or the CLOSED header under a column, from the
 # "id=from-to;..." map body() drew; prints its id.
 button_at() { # map, column
@@ -748,7 +728,6 @@ fold_state() { # lane JSON -> folded or unfolded, as body() draws it
 arrow() { # up | down | left | right
     local i idx lane
     [ "$CUR" -ge 0 ] || return 0
-    DC_LANE=""
     case "$1" in
         up | down)
             i="$CUR"
@@ -791,10 +770,8 @@ act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
     PREV="$ARMED" ARMED=""
     if [ "$CLICK_ROW" -eq "$BTN_ROW" ] && [ "$CLICK_COL" -ge "$BTN_IV_FROM" ] && [ "$CLICK_COL" -le "$BTN_IV_TO" ]; then
         interval="$(next_interval "$interval")"
-        DC_LANE=""
     elif [ "$CLICK_ROW" -eq "$BTN_ROW" ] && [ "$CLICK_COL" -ge "$BTN_RF_FROM" ] && [ "$CLICK_COL" -le "$BTN_RF_TO" ]; then
         refresh_view
-        DC_LANE=""
     elif [ "$CLICK_ROW" -ge 1 ] && [ "$CLICK_ROW" -le "${#ROWMAP[@]}" ]; then
         k="${ROWMAP[$((CLICK_ROW - 1))]}"
         idx="${k%%[!0-9-]*}" rest="${k#"$idx"}" map="" hit=""
@@ -806,25 +783,23 @@ act() { # key: click, wheel, the arrows (and refresh, from panel-action.sh)
         line="$(el_start "${ROWLINE[$((CLICK_ROW - 1))]}")"
         [ "$line" -lt 0 ] || { [ "$rest" = c ] && [ -n "$hit" ]; } || select_line "$line"
         case "$rest" in
-            o*) DC_LANE=""
-                rest="${rest#o}"
+            o*) rest="${rest#o}"
                 [ "$hit" != "done" ] || press "done|${rest%:*}|${rest##*:}" "" ;;
-            p*) DC_LANE=""
-                type_orch_prompt "${rest#p}" ;;
-            u*) sel="$idx" DC_LANE=""; browse "${rest#u}" ;;
-            f*) sel="$idx" DC_LANE=""; open_ref "${rest#f}" "$(lane_at "$idx")" ;;
-            c) DC_LANE=""
-               case "$hit" in all | reviews) press "$hit" "" ;; esac ;;
-            m) ALLCLOSED=1 DC_LANE="" ;;
+            p*) type_orch_prompt "${rest#p}" ;;
+            u*) sel="$idx"; browse "${rest#u}" ;;
+            f*) sel="$idx"; open_ref "${rest#f}" "$(lane_at "$idx")" ;;
+            c) case "$hit" in all | reviews) press "$hit" "" ;; esac ;;
+            m) ALLCLOSED=1 ;;
             h | "")
-                if [ "$idx" -lt 0 ]; then DC_LANE=""
-                elif [ -z "$hit" ]; then plain_click "$idx"
+                if [ "$idx" -lt 0 ]; then :
+                elif [ -z "$hit" ]; then sel="$idx"
                 else
-                    sel="$idx" DC_LANE=""
+                    sel="$idx"
                     lane="$(lane_at "$idx")"
                     case "$hit" in
                         fold) toggle_fold "$(jq -r '.lane' <<<"$lane")" ;;
                         detail) view_open "$lane" ;;
+                        goto) jump "$lane" ;;
                         answer) open_popup answer "$lane" ;;
                         x | restore) press "$hit|$(jq -r '"\(.root)|\(.lane)"' <<<"$lane")" "$lane" ;;
                     esac
@@ -992,7 +967,6 @@ case "${1:-}" in
                 tick || continue
             fi
             frame "$w" "$interval" "$sel" "$height" >/dev/null
-            clicked_done
         done
     fi
     if [ "$rowmap" -eq 1 ] && [ "$V_OPEN" -eq 1 ]; then
@@ -1090,7 +1064,6 @@ while :; do
     # bash 3.2 draws each one)
     if [ "$DIRTY" -eq 1 ] && ! { [ "$KEY" = drag ] && [ "${BASH_VERSINFO[0]}" -ge 4 ] && { [ "$HAS_PENDING" -eq 1 ] || read -t 0; }; }; then
         draw
-        clicked_done
         DIRTY=0
     fi
     wait_s=$((interval - (SECONDS - LAST_READ)))

@@ -22,6 +22,9 @@ export GRAPH_MERMAID_BIN=/nonexistent
 export PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
 mkdir -p "$HERDR_STUB_DIR"
 unset HERDR_SOCKET_PATH
+# nor the lanes of the checkout it is started in: status.sh and others also read the current
+# folder's repository
+cd "$TEST_STATE" || exit 1
 
 # shellcheck source=plugins/herdr-graph-engineering/tests/_lib.sh
 source "$HERE/_lib.sh"

@@ -46,7 +46,8 @@ check "the lane records the pending cleanup" "ready" "$(klf '.cleanup' merged-1)
 check "the user is notified" "notification show merged-1 needs you" "$(cat "$K_TMP/calls.log")"
 check_absent "check never removes a worktree" "worktree remove" "$(cat "$K_TMP/calls.log")"
 check_absent "check never closes a tab" "tab close" "$(cat "$K_TMP/calls.log")"
-check "the lane is under NEEDS YOU" "NEEDS YOU" "$(k status --text --repo "$K_REPO")"
+check_absent "cleanup readiness is no NEEDS YOU" "needs" "$(k status --json --repo "$K_REPO" | jq -r '.[] | select(.lane == "merged-1") | .section')"
+check "the cleanup question leaves the lane in DONE" "done" "$(k status --json --repo "$K_REPO" | jq -r '.[] | select(.lane == "merged-1") | .section')"
 check "status --text shows the pending cleanup" "cleanup: ready" "$(k status --text --repo "$K_REPO" | grep -A3 'merged-1')"
 check "status --json carries it for the panel" "ready" "$(k status --json --repo "$K_REPO" | jq -r '.[] | select(.lane == "merged-1") | .cleanup')"
 kst '{}'
@@ -161,6 +162,55 @@ check "orchestrate: checks for cleanup on every report" 'cleanup.sh" check' "$or
 check "orchestrate: cleans up only after the user confirms" 'cleanup.sh" run --lane L --repo R' "$orch"
 check "orchestrate: a no is recorded" "--key cleanup --value declined" "$orch"
 check "orchestrate: a yes is recorded before the run" "--key cleanup --value confirmed" "$orch"
+
+echo "== cleanup: git cannot delete its record because of another tool's folder, in any repository =="
+# two repositories in different places, one of them a standalone clone nested inside another;
+# the worktrees sit under unrelated roots
+git init -q -b main "$K_TMP/elsewhere/deep/other repo" && kc "$K_TMP/elsewhere/deep/other repo" init
+git clone -q "$K_REPO" "$K_TMP/elsewhere/deep/other repo/vendor/nested"
+# a done report lane, confirmed by the user, on its own worktree
+kleft() { # repo lane checkout
+    git -C "$1" worktree add -q -b "inv/$2" "$3" main
+    k lane new --repo "$1" --lane "$2" --pattern investigate --idea x --branch "inv/$2" --workspace "w-$2" >/dev/null
+    k lane set --repo "$1" --lane "$2" --key status --value "done" >/dev/null
+    k cleanup check --repo "$1" --lane "$2" >/dev/null 2>&1
+    k lane answer --repo "$1" --lane "$2" --text yes >/dev/null
+    k lane set --repo "$1" --lane "$2" --key cleanup --value confirmed >/dev/null
+}
+krun() { # repo lane checkout mode leftover
+    kst "$(jq -cn --arg w "w-$2" --arg c "$3" --arg m "$4" --arg l "$5" '{worktree_remove: $m, leftover: $l, checkouts: {($w): $c}}')"
+    out="$(k cleanup run --repo "$1" --lane "$2" 2>&1)"; rc=$?
+}
+n=0
+while IFS='|' read -r repo co other; do
+    n=$((n + 1)); l="left-$n" repo="$K_TMP/$repo" co="$K_TMP/$co"
+    kleft "$repo" "$l" "$co"
+    admin="$(git -C "$co" rev-parse --path-format=absolute --git-dir)"
+    krun "$repo" "$l" "$co" leftover "$other"
+    check_rc "$l: a leftover record folder counts as removed" 0 "$rc"
+    check "$l: the cleanup is reported" "CLEANED $l" "$out"
+    check "$l: one line names the leftover folder and what is in it" "LEFTOVER $admin (holds: $other/)" "$out"
+    check "$l: it gives the command to tidy it" "rm -r -- $(printf '%q' "$admin")" "$(grep '^LEFTOVER' <<<"$out")"
+    check "$l: the other tool's data is not deleted" "index-1" "$(ls "$admin/$other" 2>&1)"
+    check "$l: the workspace is closed" "workspace close w-$l" "$(cat "$K_TMP/calls.log")"
+    check "$l: the lane is closed" "$l	closed" "$(k lane list --all --repo "$repo")"
+    check_absent "$l: never with --force" "--force" "$(cat "$K_TMP/calls.log")"
+done <<'CASES'
+repo|wt-left-1|reviewr
+elsewhere/deep/other repo|some root/wt two|some-other-tool
+elsewhere/deep/other repo/vendor/nested|elsewhere/wt-three|.cache data
+CASES
+for mode in gone_listed unlisted_kept; do
+    l="kept-${mode%_*}" repo="$K_TMP/elsewhere/deep/other repo"
+    kleft "$repo" "$l" "$K_TMP/wt-$l"
+    krun "$repo" "$l" "$K_TMP/wt-$l" "$mode" reviewr
+    check_rc "$mode: the cleanup still fails" 1 "$rc"
+    check "$mode: with the same message" "WORKTREE NOT REMOVED: herdr worktree remove --workspace w-$l failed:" "$out"
+    check_absent "$mode: no leftover is claimed" "LEFTOVER" "$out"
+    check_absent "$mode: the workspace stays" "workspace close" "$(cat "$K_TMP/calls.log")"
+    check "$mode: the lane stays open" "done" "$(yq -r .status "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/$l.yaml")"
+done
+unset -f kleft krun
 
 git -C "$K_REPO" worktree prune 2>/dev/null
 rm -rf "$K_TMP"

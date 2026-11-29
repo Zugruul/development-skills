@@ -54,31 +54,57 @@ lane_file() { # repo dir, lane
 }
 
 # A lock is a folder (mkdir is atomic everywhere) holding the owner's pid.
-# A lock whose process is gone is stale and is taken over.
+# A lock whose process is gone is stale and is taken over. Only the holder of the guard folder
+# <lock>.reap removes a stale lock. A waiter gives up after about 10 s on one holder; each new
+# holder starts the count again.
 LOCK_DIR=""
+# For diagnosis only: with HERDR_GRAPH_LOCK_TRACE=FILE, each lock event is a line appended to
+# FILE, so the line order is the event order. "acquired" is written after the lock is taken and
+# "releasing" and "removing-stale" before it is removed: two "acquired" lines for one folder
+# with neither between them are two holders. Builtins only, to change the timing little.
+lock_trace() { # event [detail]
+    [ -n "${HERDR_GRAPH_LOCK_TRACE:-}" ] || return 0
+    printf '%s pid=%s lock=%s%s\n' "$1" "$$" "$LOCK_DIR" "${2:+ $2}" 2>/dev/null >>"$HERDR_GRAPH_LOCK_TRACE" || true
+}
+
 lock() { # repo dir
     lock_in "$(lane_dir "$1")"
 }
 
 lock_in() { # folder: take the lock folder inside it
-    local dir="$1" tries=0 pid
+    local dir="$1" tries=0 pid seen="" hint=""
     mkdir -p "$dir"
     LOCK_DIR="$dir/.lock"
     while ! mkdir "$LOCK_DIR" 2>/dev/null; do
         pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
-        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-            rm -rf "$LOCK_DIR"
+        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && mkdir "$LOCK_DIR.reap" 2>/dev/null; then
+            # Read the owner again: the first read may be old, and the lock a live process's
+            # by now. A dead process cannot unlock, and no one else removes without the
+            # guard, so a lock that still names it stays stale until we remove it.
+            [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" != "$pid" ] || { lock_trace removing-stale "owner=$pid"; rm -rf "$LOCK_DIR"; }
+            rmdir "$LOCK_DIR.reap"
             continue
         fi
+        if [ -n "$pid" ] && [ "$pid" != "$seen" ]; then seen="$pid" tries=0; fi
         tries=$((tries + 1))
-        [ "$tries" -lt 100 ] || die "LOCKED: $LOCK_DIR is held by process ${pid:-?}"
+        if [ "$tries" -ge 100 ]; then
+            [ ! -d "$LOCK_DIR.reap" ] || hint="; if no script is running, remove the folder $LOCK_DIR.reap"
+            die "LOCKED: $LOCK_DIR is held by process ${pid:-?}$hint"
+        fi
         sleep 0.1
     done
     printf '%s\n' "$$" >"$LOCK_DIR/pid"
+    lock_trace acquired
     trap 'unlock' EXIT
 }
 
 unlock() {
+    local owner=""
+    if [ -n "$LOCK_DIR" ] && [ -n "${HERDR_GRAPH_LOCK_TRACE:-}" ]; then
+        # the pid the folder names now: another one means this release removes a lock not ours
+        { read -r owner <"$LOCK_DIR/pid"; } 2>/dev/null
+        lock_trace releasing "owner=${owner:-none}"
+    fi
     [ -n "$LOCK_DIR" ] && rm -rf "$LOCK_DIR"
     LOCK_DIR=""
 }
@@ -196,3 +222,11 @@ lane_repos() {
 looks_secret() { # text -> 0 when it looks like a token, key or password
     printf '%s' "$1" | grep -qiE 'gh[pousr]_[A-Za-z0-9]{16,}|github_pat_|(^|[^a-z])sk-[A-Za-z0-9_-]{16,}|xox[abprs]-|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|bearer [A-Za-z0-9._~+/=-]{16,}|(password|passwd|secret|token|api[_-]?key)[[:space:]]*[=:][[:space:]]*[^[:space:]]+'
 }
+
+# What still keeps a lane from done, one text each: every unmet extra done criterion and every
+# open question of the user's (the cleanup and merged-early questions are not conditions).
+# shellcheck disable=SC2016,SC2034
+HELD_JQ='
+    def unmet_extra: [(.done_extra // [])[] | select(.met != true) | "unmet extra done: \(.text)"];
+    def open_conditions: unmet_extra + [(.questions // [])[] | select(.answer == null and .kind != "cleanup" and .kind != "merged-early"
+        and (.kind != null or (.text | startswith("Cleanup ") | not))) | "open question \(.id): \(.text)"];'
