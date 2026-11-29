@@ -57,6 +57,15 @@ out="$(bump)"; rc=$?
 check_rc "a conflict with main is refused" 6 "$rc"
 check "and says what to do" "does not merge cleanly" "$out"
 check "the branch is as it was" "$before $(printf '')" "$(bg rev-parse HEAD) $(bg status --porcelain)"
+# a re-bump keeps the step the branch's bump took
+bg checkout -q main && sed -i.bak 's/0\.4\.0/0.5.0/' "$B_REPO"/.claude-plugin/marketplace.json "$B_REPO"/plugins/demo/herdr-plugin.toml && rm "$B_REPO"/.claude-plugin/*.bak "$B_REPO"/plugins/demo/*.bak && bg commit -q -am "chore: the other manifests"
+bg checkout -q -b feat/k main && echo k >"$B_REPO/plugins/demo/k.sh" && bg add -A && bg commit -q -m "fix: k"
+check "a fix bumped as a minor step" "BUMPED demo 0.6.0" "$(bump --level minor)"
+bg checkout -q -b feat/l main && echo l >"$B_REPO/plugins/demo/l.sh" && bg add -A && bg commit -q -m "fix: l" && bump >/dev/null
+bg checkout -q main && bg merge -q --squash feat/l && bg commit -q -m "fix: l" && bg checkout -q feat/k
+check "the re-bump is a minor step again" "BUMPED demo 0.6.0" "$(bump)"
+check "an explicit level still wins" "BUMPED demo 0.5.2" "$(bump --level patch)"
+bg checkout -q feat/a
 echo x >"$B_REPO/dirty"
 check "a dirty checkout is refused" "uncommitted changes" "$(bump)"
 
