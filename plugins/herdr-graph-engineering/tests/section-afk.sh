@@ -225,6 +225,7 @@ a session afk off >/dev/null; a session afk on --cleanup >/dev/null
 a lane done-extra --repo "$A_REPO" --lane c --text "plugin reinstalled" >/dev/null
 refuse_afk "2 an extra done criterion is unmet" "not done"
 a lane done-extra --repo "$A_REPO" --lane c --met 1 >/dev/null
+a lane set --repo "$A_REPO" --lane c --key status --value "done" >/dev/null
 a lane set --repo "$A_REPO" --lane c --key pr --value "" >/dev/null 2>&1 || yq -i '.pr = ""' "$A_REPO/.git/herdr-graph/c.yaml"
 refuse_afk "3 no recorded pull request" "no pull request is recorded"
 a lane set --repo "$A_REPO" --lane c --key pr --value https://github.com/o/r/pull/2 >/dev/null

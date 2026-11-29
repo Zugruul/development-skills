@@ -140,6 +140,7 @@ ready.sh --lane L                                       which nodes can start no
 kind.sh --role R [--not K] [--without K] --list|--kind K|--remember K   the installed kinds (recommended first), the chosen one's arguments, standing choices
 gate.sh --lane L --node N --pane P [--detach]           run a gate in a visible tab; the tab records its own result
 gate.sh --wait | --collect --lane L --node N            block until a gate finishes; record a finished one after the fact
+brief.sh send --agent A [--pane P] --file F [--steer]    send a brief or follow-up as the file's raw text, submitted once (never as a path to read)
 close-done.sh --lane L [--dry-run]                      close the tabs of finished agent and gate nodes (CLOSE/KEEP per node)
 cleanup.sh check | run [--afk] | facts | reopen --lane L  find lanes ready for cleanup and ask (check without --repo: every repository); clean one up after your yes (--afk: nine checks)
 feedback.sh state|add|due|lesson|lessons|proposed|used|reopen|show|sanitize   the feedback loop: raw notes outside every repository; the sanitiser that refuses task details (--target plugin|repo keeps the plugin's lessons and a repository's documentation lessons apart; --strict for the latter)
@@ -275,7 +276,7 @@ Agents are adopted only when you ask: the ones you name, and for "all" the orche
 
 ## Cleanup after a lane
 
-**A merged, finished lane stays in DONE**, with its worktree and its agent. Nothing closes it by itself. It moves to CLOSED only on your yes to the cleanup question, which stays on the lane in DONE. An unmet extra done criterion does not hold the lane: it shows in DONE as open. A merged pull request on the lane's branch that is not its recorded one is only a lane note (`SIDE-MERGE`).
+**A merged, finished lane stays in DONE**, with its worktree and its agent. Nothing closes it by itself. It moves to CLOSED only on your yes to the cleanup question, which stays on the lane in DONE. An unmet extra done criterion holds the lane open, under WORKING (`cleanup.sh check` prints `HELD`). `lane.sh set --key status --value done` refuses while such a criterion is unmet or a question of yours is open. Before a lane is done, the orchestrator checks each numbered ask of its brief, and it writes pull request titles and bodies from the commits and the diff. A merged pull request on the lane's branch that is not its recorded one is only a lane note (`SIDE-MERGE`).
 
 The sweep runs `cleanup.sh check`, as does the orchestrator before every report. A done lane is ready when its own pull request is merged, its checkout is clean and nothing in it is unpushed; a report lane once nothing is unpushed; a review lane (pattern `review`, a review stack, or branch `look/pr-<n>`) once it posted, you decided not to post, or its findings were forwarded. When the reviewed pull request belongs to another open lane, the orchestrator first asks whether to send it the findings.
 
