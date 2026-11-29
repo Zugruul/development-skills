@@ -16,6 +16,7 @@
 #   lane.sh list [--all]                          open lanes (--all: closed ones too)
 #   lane.sh node --lane L --node N --status waiting|running|done|failed|blocked|skipped
 #               [--result pass|changes|fail|question] [--ref X] [--exit N] [--agent NAME] [--tab TAB] [--note TEXT]
+#                                                 A pr node is done only with --ref <pull request URL>
 #                                                 A node recorded done keeps the lane branch's head (--head SHA: the
 #                                                 commit it really ran on, as gate.sh gives it)
 #                                                 --tab: the Herdr tab the node runs in (a new tab clears tab_closed)
@@ -248,6 +249,10 @@ node)
     case "$result" in '' | pass | changes | fail | question) ;; *) die "--result must be pass, changes, fail or question" 2 ;; esac
     case "$exitc" in '' | *[!0-9]*) [ -z "$exitc" ] || die "--exit must be a number" 2 ;; esac
     yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
+    # the lane's implementer opens the pull request: a pr node records it, so it needs its URL
+    if [ "$status" = "done" ] && [ "$result" != fail ] && yq -e ".graph[\"$node\"] | has(\"pr\")" "$file" >/dev/null 2>&1; then
+        [[ "$ref" =~ ^https?://[^[:space:]]+$ ]] || die "NO PR URL: pr node $node is done only with --ref <the URL of the pull request the lane's implementer opened>; without one, send the implementer back" 6
+    fi
     node_head="$head"
     if [ -z "$node_head" ] && [ "$status" = "done" ]; then
         b="$(yq -r '.branch // ""' "$file")"

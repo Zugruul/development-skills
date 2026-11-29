@@ -53,7 +53,7 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 
 | Skill | Purpose |
 |---|---|
-| `orchestrate` | The one chat: route ideas into lanes, run each lane's graph, check evidence, retry within limits, relay questions, open a draft pull request when done |
+| `orchestrate` | The one chat: route ideas into lanes, run each lane's graph, check evidence, retry within limits, relay questions, check and record the draft pull request the lane's implementer opens |
 | `display` | Read-only picture of every lane: `NEEDS YOU`, `PLANNING`, `WORKING`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED` (rules in `references/report.md`), each with its node chain, retries, open question and file references |
 | `concurrency` | Judgement for many lanes at once: lanes that edit the same files, folding an ask into a running lane, merge order, merging `origin/main` in, version bumps at merge time, one writer per checkout, a cap only when you ask for one. Guidance only, no state |
 | `afk` | `on`, `off` or `status`: while on, the orchestrator decides the safe things itself, records each, and shows the list when you return. Only this command sets it |
@@ -68,7 +68,7 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 | | |
 |---|---|
 | **Lane** | One idea. One Herdr workspace (labelled with the lane name), one branch. |
-| **Pattern** | A small YAML graph: `agent`, `gate`, `human` and `pr` (`pr: draft`: the orchestrator pushes the branch and opens or updates the draft pull request at that point) nodes; `needs`, `when` and `retry` (with a `max`) edges; `done` checks. Frozen: no other keys, no expressions. |
+| **Pattern** | A small YAML graph: `agent`, `gate`, `human` and `pr` (`pr: draft`: by that point the lane's implementer has pushed its branch and opened or updated the draft pull request; the orchestrator checks and records it) nodes; `needs`, `when` and `retry` (with a `max`) edges; `done` checks. Frozen: no other keys, no expressions. |
 | **Role** | The brief an agent node gets: Markdown with frontmatter (`name`, `description`, `kind` preference list, `access`). The orchestrator sends its body, then a `## Brief` section for the node (checkout and base, goal, numbered asks, your constraints, the exact gate command, notes), in the shape of [`references/brief-format.md`](references/brief-format.md): a recommended template, not a strict schema. |
 | **Lane file** | `<git common dir>/herdr-graph/<lane>.yaml`: only what Herdr and git cannot show (idea, graph copy, approved gate command, node results, retries, open question, owner, history). Written only by `lane.sh`, under a lock. |
 
@@ -158,7 +158,7 @@ make-review-stack.sh --pr URL --pr URL ... --out FILE    the graph for reviewing
 review-owner.sh --pr URL                                the open lane (any repository) and live agent that own a reviewed pull request
 check.sh                                                inside Herdr?
 panel.sh / panel-action.sh / popup.sh                   the Herdr panel, its actions and popups
-install-keys.sh [--write]                               the Herdr shortcut for the panel: PREFIX then Alt+G
+install-keys.sh [--check | --write]                     the Herdr shortcut for the panel: PREFIX then Alt+G
 measure.sh [--json]                                     how the lanes went: outcome, minutes, retries, questions
 ```
 
@@ -246,7 +246,7 @@ Both parts must be installed and current: the client's plugin (hooks or OpenCode
 
 | | |
 |---|---|
-| Tier 1, alone | start a ready node, retry within limits, record a checked result, answer an agent only from your quoted words, prompt a stopped agent once, close finished tabs, push the lane branch and open or update a draft pull request, start a queued idea |
+| Tier 1, alone | start a ready node, retry within limits, record a checked result, answer an agent only from your quoted words, prompt a stopped agent once, close finished tabs, push the lane branch, check and record the implementer's draft pull request, start a queued idea |
 | Tier 2, only if a fresh read-only agent of another kind agrees | a choice a commit can undo, replacing a failed agent, rerunning or stopping a gate |
 | Tier 3, always waits | approve, mark ready or merge (except auto-merge), force-push, posting, deleting or removing (except the checked removal), `human` nodes, secrets, installs, permission prompts, new repositories or gate commands, going past a limit, adopting |
 
@@ -296,7 +296,7 @@ The sweep runs `cleanup.sh check`, as does the orchestrator before every report.
 
 ## What the orchestrator may do alone
 
-Start agents and gates, retry within a pattern's limit, commit, push the lane branch, open a **draft** pull request. It asks before marking a pull request ready, posting anywhere, or touching anything outside the lane. It never merges unless auto-merge is on for the lane (then only through `merge.sh`), and never approves, force-pushes or deletes a branch.
+Start agents and gates, retry within a pattern's limit, commit, push the lane branch. It never opens or edits a pull request: the lane's implementer pushes its own branch (never the default branch, never forced) and opens or updates the **draft** one, by the repository's conventions. In Claude Code, Codex and OpenCode alike, the agent uses your own git credentials and `gh` login in its pane, under that client's permission rules (Codex's `workspace-write` sandbox blocks the network until you approve the command or allow it in your configuration). Where the push or `gh` fails, the agent says why and the lane waits on that question ([references/brief-format.md](references/brief-format.md)). It asks before marking a pull request ready, posting anywhere, or touching anything outside the lane. It never merges unless auto-merge is on for the lane (then only through `merge.sh`), and never approves, force-pushes or deletes a branch.
 
 ## The Herdr panel
 
@@ -310,11 +310,12 @@ Shortcut: PREFIX then Alt+G opens or closes the panel. Herdr plugins cannot decl
 
 ```bash
 bash scripts/install-keys.sh           # prints the binding and where it goes; changes nothing
-bash scripts/install-keys.sh --write   # appends it (backup first), checks it with herdr config check, rolls back if the check fails
+bash scripts/install-keys.sh --check   # changes nothing; exit 1 on KEYS MISSING or KEYS UNLABELED
+bash scripts/install-keys.sh --write   # appends it, or adds the missing description (backup first), checks it with herdr config check, rolls back if the check fails
 herdr server reload-config             # load it without restarting
 ```
 
-It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.toggle`. Running it again changes nothing when the toggle is already bound (to any key); it refuses when `prefix+alt+g` is taken by something else. Alt chords depend on your terminal (it must send Alt as Meta). The panel is driven by clicks. In the list its only keys are the arrows, which move a selection a click made, and `Shift+F`, which opens the [filters](#filters) (while they are open, they also take two-key chords). The [detail view](#the-detail-view) takes a few keys of its own.
+It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.toggle`, with the `description` `Graph: toggle panel`. Herdr's key help (PREFIX then `?`) lists the shortcut under that text only once the binding is in your config: installing the plugin does not add it. A binding with no `description` shows as `custom command`. While a key is bound, the panel footer names it (`PREFIX Alt+G: toggle panel`; read when the panel starts). The orchestrate skill runs `--check` at its start and offers `--write`, in Claude Code, Codex and OpenCode alike. Running `--write` again changes nothing when the toggle is already bound (to any key) with a description; it refuses when `prefix+alt+g` is taken by something else. Alt chords depend on your terminal (it must send Alt as Meta). The panel is driven by clicks. In the list its only keys are the arrows, which move a selection a click made, and `Shift+F`, which opens the [filters](#filters) (while they are open, they also take two-key chords). The [detail view](#the-detail-view) takes a few keys of its own.
 
 ```text
  NEEDS YOU (1)
@@ -418,7 +419,7 @@ The panel accepts only the versions whose layout passed an edge test (now `0.14.
 
 **Links.** Every file path and web link in the report and info tabs is clickable, also on each row of one that wraps. A web link opens in the browser; a file opens as a file click in the list does. A relative path starts at the lane's repository, else at the report's folder; a `:line` at the end is left out. The status line says what opened.
 
-**Report files are not trusted.** The panel reads only a regular file that is not a symbolic link, at most 256 KiB, removes control, direction and zero-width characters, shows wide characters as `□`, and runs, follows and fetches nothing. A click on a link from a file or lane text, or on the report's `[open]`, never opens a symbolic link, a folder, a program or a launcher (`.command`, `.desktop`, `.app`, `.exe`, `.ps1` and the like); the report offers `[open]` only for a regular file that is not a symbolic link, and the click checks again. The summary follows fixed rules, with no model: the title and everything up to the second `##` heading (at most 40 rows), then the other headings; code is cut at 8 lines, a table that does not fit becomes one item a row, and a Mermaid block is not drawn.
+**Report files are not trusted.** The panel reads only a regular file that is not a symbolic link, at most 256 KiB (the summary gets its first 2000 lines and 2 s; past that it says so and `[open]` shows the file, and the same text is not tried again), removes control, direction and zero-width characters, shows wide characters as `□`, and runs, follows and fetches nothing. A click on a link from a file or lane text, or on the report's `[open]`, never opens a symbolic link, a folder, a program or a launcher (`.command`, `.desktop`, `.app`, `.exe`, `.ps1` and the like); the report offers `[open]` only for a regular file that is not a symbolic link, and the click checks again. The summary follows fixed rules, with no model: the title and everything up to the second `##` heading (at most 40 rows), then the other headings; code is cut at 8 lines, a table that does not fit becomes one item a row, and a Mermaid block is not drawn.
 
 **With the filters.** The [filter sheet](#filters) and the view are never open together. While the sheet is open, a click on the list, `[detail]` included, only closes the sheet; a second click opens the view. `Shift+F` does nothing in the view. `[detail]` works in the `‼ HIDDEN, NEED YOU` group too, and the group stays after `[close]`. When a refresh moves the open lane to where the filters hide it, the view stays open; `[close]` then selects nothing and says `lane <name> is hidden by your filters`.
 

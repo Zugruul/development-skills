@@ -19,7 +19,7 @@ qlane() { # lane pr-number queued_at
     T="$3" yq -i '.queued_at = strenv(T)' "$Q_REPO/.git/herdr-graph/$1.yaml"
     qs session automerge on --repo "$Q_REPO" --lane "$1" --session graph >/dev/null
 }
-qnode() { qs lane node --repo "$Q_REPO" --lane "$1" --node "$2" --status "$3" --result pass >/dev/null; }
+qnode() { qs lane node --repo "$Q_REPO" --lane "$1" --node "$2" --status "$3" --result pass --ref https://github.com/o/r/pull/1 >/dev/null; }
 qall() { qnode "$1" impl "done"; qnode "$1" pr "done"; qnode "$1" tests "done"; }
 qpr() { # lane number [checks]
     jq -c --arg b "feat/$1" --arg u "https://github.com/o/r/pull/$2" --arg h "$(qg "$1" rev-parse HEAD)" --argjson n "$2" --argjson c "${3:-[]}" \

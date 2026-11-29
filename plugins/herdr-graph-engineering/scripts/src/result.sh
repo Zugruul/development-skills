@@ -2,7 +2,8 @@
 # src/result.sh -- sourced by the scripts one level up; not run by itself.
 # What an agent finished with, read strictly, as a claim: {kind: result|step|none, result, ref,
 # name, line}. A claim is never proof; the orchestrator checks the evidence before it records.
-# A result is pass, changes (a reviewer's verdict), fail or question.
+# A result is pass, changes (a reviewer's verdict), fail or question. A pass may add the pull
+# request an implementer opened after its commit: ref is then "<commit> <url>".
 # Only a line that IS the protocol line counts: it starts with NODE (after spaces, a known
 # bullet, or one pair of backticks around the whole line), so a quote, an example in prose or
 # the brief's template never matches. Text after two or more spaces is screen decoration.
@@ -15,7 +16,8 @@ CLAIM_JQ='
         . as $raw
         | (sub("^\\s+"; "") | sub("^[⏺●•◦▪⬤]\\s*"; "") | sub("\\s+$"; "")
            | (if test("^`[^`]*`$") then .[1:-1] else . end) | sub("\\s{2,}.*$"; "")) as $l
-        | ( [$l | capture("^NODE " + $node + " RESULT: (?<result>pass|changes|question)( (?<ref>[^\\s<>\"`]+))?$") | . + {kind: "result"}]
+        | ( [$l | capture("^NODE " + $node + " RESULT: (?<result>pass)( (?<ref>[^\\s<>\"`]+( https?://[^\\s<>\"`]+)?))?$") | . + {kind: "result"}]
+          + [$l | capture("^NODE " + $node + " RESULT: (?<result>changes|question)( (?<ref>[^\\s<>\"`]+))?$") | . + {kind: "result"}]
           + [$l | capture("^NODE " + $node + " RESULT: (?<result>fail)( (?<ref>[^<>\"`]+))?$") | . + {kind: "result"}]
           + [$l | capture("^NODE " + $node + " STEP: (?<name>[A-Za-z0-9_.-]+) (?<result>pass|fail|question)( (?<ref>[^\\s<>\"`]+))?$") | . + {kind: "step"}] )
         | if length == 0 then empty else (nothing + (.[0] | with_entries(.value //= "")) + {line: $l}) end;'
