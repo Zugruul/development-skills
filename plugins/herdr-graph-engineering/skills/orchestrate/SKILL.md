@@ -199,7 +199,7 @@ A condition the user set for done ("done only after I check it live") goes into 
 The checks:
 
 - `{gate: <node>}`: that node's result is `pass`.
-- `draft-pr`: push the branch and open a **draft** pull request whose body is the lane report (idea, what changed, the checks and their results, what is left), written as "Pull request title and body" below says. When a `pr` node already opened it, push and update its title and body instead of opening another. Record it: `lane.sh set --key pr --value <its url>`. Then `lane.sh set --key status --value done`.
+- `draft-pr`: push the branch and open a **draft** pull request whose body is the lane report (idea, what changed, the checks and their results, what is left), written as "Pull request title and body" below says. When a `pr` node already opened it, push and update its title and body instead of opening another. Record it: `lane.sh set --key pr --value <its url>`. Then `lane.sh set --key status --value done`. For this and each check below, `NOT DONE` is expected while a condition of the user's is unmet: the lane stays open on `NOT DONE`. If the condition can only be met after the merge, go on to the merge (auto-merge or the user). Check the condition, then mark it met or record the answer. Then run the command again (after a merge, `cleanup.sh check` also records the lane done).
 - `report`: show the user the report file's answer in a few lines, with its path. Then `lane.sh set --key status --value done`.
 - `{human: <question>}`: ask the user (always theirs, also under AFK).
 - `posted-review`: section "Reviews" below passed for every pull request of the lane. Then `lane.sh set --key status --value done`.
