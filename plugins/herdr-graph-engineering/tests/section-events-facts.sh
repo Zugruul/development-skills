@@ -40,10 +40,10 @@ fx lane close --repo "$F_REPO" --lane lk >/dev/null
 echo "== events: an agent with background work has not finished =="
 fx lane new --repo "$F_REPO" --lane bg --pattern investigate --idea x --owner graph >/dev/null
 fx lane node --repo "$F_REPO" --lane bg --node investigate --status running --agent claude-bg >/dev/null
-fbg() { # screen lines above and below the input box
-    jq -cn --arg s "$(printf 'NODE investigate RESULT: pass abc1234\n%s\n────────────\n❯ \n────────────\n%s\n' "$1" "$2")" \
+fbg() { # screen lines above and below the input box, [the agent's turn]
+    jq -cn --argjson q "${3:-1}" --arg s "$(printf 'NODE investigate RESULT: pass abc1234\n%s\n────────────\n❯ \n────────────\n%s\n' "$1" "$2")" \
         '{agents: {graph: {name: "graph", pane_id: "w1:p1", agent: "claude", agent_status: "working"},
-            "claude-bg": {name: "claude-bg", pane_id: "w2:p1", agent: "claude", agent_status: "idle", screen: $s}}}' >"$F_TMP/state.json"
+            "claude-bg": {name: "claude-bg", pane_id: "w2:p1", agent: "claude", agent_status: "idle", state_change_seq: $q, screen: $s}}}' >"$F_TMP/state.json"
     fx notify reconcile --session graph >/dev/null 2>&1
 }
 fbg "✻ Brewed for 2m · 1 shell still running" ""
@@ -52,7 +52,7 @@ fbg "✻ Waiting on 1 shell" ""
 check_absent "waiting on a shell: none" "finished-pass" "$(flist)"
 fbg "✻ Waiting for 1 background agent to finish" ""
 check_absent "a background agent: none" "finished-pass" "$(flist)"
-fbg "" "  ? for shortcuts"
+fbg "" "  ? for shortcuts" 2 # the shell's end woke the agent: a new turn
 check "with nothing in the background it finished" "bg/investigate finished-pass" "$(flist)"
 fx lane close --repo "$F_REPO" --lane bg >/dev/null
 

@@ -1,0 +1,34 @@
+  Not verified: the full gate did not run.
+
+  NODE investigate RESULT: pass abc1234
+
+◯ Goal not yet met… continuing
+
+● Agent(Handle the pending rows)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+  I'm waiting for the helper. You don't need to do anything.
+
+✻ Waiting for 1 background agent to finish
+
+● Agent "Handle the pending rows" is waiting on its own background work · 10m 14s
+
+● The helper is waiting for one of its test runs to finish. I'm waiting for its report.
+
+✻ Baked for 11m 35s · done 6:04 AM
+
+● Agent "Handle the pending rows" is waiting on its own background work · 28m 48s
+
+● Agent "Handle the pending rows" is waiting on its own background work · 29m 35s
+
+※ recap: A helper is making the server handle unfinished moves, and next two reviewers check it.
+                                                                                                    ◎ /goal active (1d) · ✔ Update installed · Restart to update
+───────────────────────────────────────────────────────────────────────
+❯
+───────────────────────────────────────────────────────────────────────
+  dev@host:/work/repo | feat/branch | ue free | srv down | loop open
+  Sonnet 5.5 | ctx 34% | week 62% left pace +2 | resets Thu 16:00 | $1.00 1h00m
+  ⏵⏵ auto mode on · 1 shell, 1 monitor · ↓ to manage
+
+  ● main
+  ◯ general-purpose  waiting on 1 shell, 1 monitor · Handle the pending rows · since 6:23 AM
