@@ -63,6 +63,11 @@ row="$(grep -n ' ▾ v-one ' <<<"$out" | cut -d: -f1)"
 click() { printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2"; }
 check "a click on a lane of an unknown state selects it" " ▾ v-one  solo ◂" "$(click 9 "$row" | frame --feed)"
 
+{ tl merging m-one pair /work/a; tl merge q-one pair /work/a; tl done d-one solo /work/a; } | tview
+out="$(frame)"
+check "a lane that waits to merge has its own section, after MERGING" "MERGING (1);WAITING TO MERGE (1);DONE (1);" "$(theads "$out")"
+check "its chip has the letter A" "A ✓ waiting to merge 1" "$(printf F | ft --frame --width 60 --feed)"
+
 echo "== filters: the saved view hides lanes =="
 sample; tsave any '[]' '[]' '[]' "[\"$WEB\"]"
 out="$(frame)"
@@ -347,7 +352,7 @@ check "both" "two/app 1" "$out"
 
 echo "== filters: chords =="
 sample
-for pair in n:needs p:planning w:working v:reviewing m:merging d:done c:closed; do
+for pair in n:needs p:planning w:working v:reviewing m:merging a:merge d:done c:closed; do
     check "S ${pair%:*} unticks ${pair#*:}" "[\"any\",[\"${pair#*:}\"],[],[],[]]" "$(after "FS${pair%:*}")"
 done
 check "capitals work too" '["any",["needs"],[],[],[]]' "$(after 'FSN')"
@@ -382,7 +387,7 @@ check "and says what to do first" "first choose filter by PR: P R" "$(keys 'FPM'
 check "P T too" "none" "$(after 'FPT')"
 check "R resets" '["any",[],[],[],[]]' "$(after 'FSNPRR')"
 out="$(keys 'FS')"
-check "a pending letter shows in the hint" "S … then N P W V M D C · T all on/off" "$out"
+check "a pending letter shows in the hint" "S … then N P W V M A D C · T all on/off" "$out"
 check "a bound T too" "T: all types on/off · other keys as usual" "$(keys 'FTT')"
 check "P pending outside filter by PR names the next view" "P … then R next: has PRs" "$(keys 'FP')"
 tnofile
