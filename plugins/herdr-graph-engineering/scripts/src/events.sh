@@ -382,13 +382,17 @@ box_empty() { # screen text with ANSI styles, client kind
 # extra line. Never Ctrl+C or Esc: they can exit a client or interrupt a turn. Claude Code and
 # Codex must then show a recognisably empty box (box_empty), or nothing is typed; OpenCode's
 # box cannot be recognised, so it gets CLEAR_ROUNDS pairs and the user is told to check.
-# Prints one short line (the panel shows it); exit 0 only when the text was typed.
+# Prints one short line (the panel shows it); exit 0 only when the text was typed, 3 when the
+# orchestrator is working (click_prompt then remembers the click), 4 when it is blocked or unknown.
 CLEAR_ROUNDS=20
 orchestrator_ready() { # session -> READY_AGENT; says why not
     local status
     READY_AGENT="$(orchestrator_agent "$1")" || { echo "not typed: orchestrator not in its pane"; return 1; }
     status="$(jq -r '.agent_status // "unknown"' <<<"$READY_AGENT")"
-    case "$status" in idle | done) ;; *) echo "not typed: the orchestrator is $status"; return 1 ;; esac
+    case "$status" in idle | done) return 0 ;; esac
+    echo "not typed: the orchestrator is $status"
+    [ "$status" = working ] && return 3
+    return 4
 }
 orchestrator_screen() { # agent name -> its visible screen, with styles
     local text
@@ -398,15 +402,18 @@ orchestrator_screen() { # agent name -> its visible screen, with styles
     fi
     printf '%s' "$text"
 }
+prompt_text() { # session, entry id, prompt number (from 0)
+    session_json "$1" | jq -r --argjson id "$2" --argjson n "$3" '.needs // [] | .[] | select(.id == $id) | .prompts[$n] // empty'
+}
 type_prompt() { # session, entry id, prompt number (from 0)
     local s="$1" text pane name kind i=0 cleared=0
-    text="$(session_json "$s" | jq -r --argjson id "$2" --argjson n "$3" '.needs // [] | .[] | select(.id == $id) | .prompts[$n] // empty')"
+    text="$(prompt_text "$@")"
     [ -n "$text" ] || { echo "not typed: that prompt is gone"; return 1; }
-    orchestrator_ready "$s" || return 1
+    orchestrator_ready "$s" || return
     pane="$(jq -r .pane_id <<<"$READY_AGENT")" name="$(jq -r .name <<<"$READY_AGENT")" kind="$(jq -r '.agent // ""' <<<"$READY_AGENT")"
     while [ "$i" -lt "$CLEAR_ROUNDS" ]; do
         # checked before every keystroke: a turn may start, or the pane may change hands
-        [ "$i" -eq 0 ] || orchestrator_ready "$s" || return 1
+        [ "$i" -eq 0 ] || orchestrator_ready "$s" || return
         herdr pane send-keys "$pane" ctrl+e ctrl+u >/dev/null 2>&1 || { echo "not typed: herdr could not send keys"; return 1; }
         i=$((i + 1))
         case "$kind" in
@@ -416,9 +423,62 @@ type_prompt() { # session, entry id, prompt number (from 0)
         esac
     done
     case "$kind" in claude | codex) [ "$cleared" -eq 1 ] || { echo "not typed: the input box did not clear"; return 1; } ;; esac
-    orchestrator_ready "$s" || return 1
+    orchestrator_ready "$s" || return
     herdr pane send-text "$pane" "$text" >/dev/null 2>&1 || { echo "not typed: herdr could not send the text"; return 1; }
     if [ "$cleared" -eq 1 ]; then echo "typed: press Enter there"; else echo "typed: check the box, then press Enter"; fi
+}
+
+# <session>.prompt.json {id, n, text, state: waiting|inserted}: the one prompt line of the
+# session that waits for a busy orchestrator, or was typed. The panel shows it under the line.
+prompt_file() { printf '%s/%s.prompt.json\n' "$(session_dir)" "$1"; }
+prompt_mark() { # session, entry id, prompt number, text, state
+    jq -cn --argjson id "$2" --argjson n "$3" --arg t "$4" --arg s "$5" '{id: $id, n: $n, text: $t, state: $s}' >"$(prompt_file "$1")"
+}
+
+# The click: types the prompt, or remembers it while the orchestrator works. A click on a
+# waiting line cancels it.
+click_prompt() { # session, entry id, prompt number
+    local f text out rc
+    f="$(prompt_file "$1")" text="$(prompt_text "$@")"
+    if jq -e --argjson id "$2" --argjson n "$3" --arg t "$text" '.id == $id and .n == $n and .text == $t and .state == "waiting"' "$f" >/dev/null 2>&1; then
+        rm -f "$f"
+        echo "cancelled: it will not be typed"
+        return 0
+    fi
+    out="$(type_prompt "$@")"
+    rc=$?
+    case "$rc" in
+        0) prompt_mark "$@" "$text" inserted ;;
+        3) prompt_mark "$@" "$text" waiting; echo "waiting: the orchestrator is busy"; return 1 ;;
+        *) rm -f "$f" ;;
+    esac
+    printf '%s\n' "$out"
+    [ "$rc" -eq 0 ]
+}
+
+# The panel's poll: types a waiting prompt once the orchestrator is idle, and drops the
+# "inserted" mark once it works again. Exit 0 only when the mark changed.
+retry_prompt() { # session
+    local f id n text state out rc
+    f="$(prompt_file "$1")"
+    [ -f "$f" ] || return 1
+    id="$(jq -r .id "$f")" n="$(jq -r .n "$f")" text="$(jq -r .text "$f")" state="$(jq -r .state "$f")"
+    # the entry was removed or its id now names other text: never type something not clicked
+    if [ "$(prompt_text "$1" "$id" "$n")" != "$text" ]; then rm -f "$f"; return 0; fi
+    if [ "$state" != waiting ]; then
+        orchestrator_ready "$1" >/dev/null
+        [ $? -eq 3 ] || return 1
+        rm -f "$f"
+        return 0
+    fi
+    out="$(type_prompt "$1" "$id" "$n")"
+    rc=$?
+    case "$rc" in
+        0) prompt_mark "$1" "$id" "$n" "$text" inserted ;;
+        3 | 4) return 1 ;;
+        *) rm -f "$f" ;;
+    esac
+    printf '%s\n' "$out"
 }
 
 push() { # session
