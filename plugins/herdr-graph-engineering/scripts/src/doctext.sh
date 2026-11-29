@@ -364,7 +364,7 @@ doc_info() { # lane JSON, width
         def field($k; $v): ($v | oneline | autowords("plain")) | hang($k + " " * (8 - ($k | length)); "grey"; $w)[];
         def heading($t): [], textrow($t; "bold");
         def state: if .status == "done" and .result == "changes" then "changes" else .status end;
-        def secname: if . == "needs" then "NEEDS YOU" else ascii_upcase end;
+        def secname: if . == "needs" then "NEEDS YOU" elif . == "merge" then "WAITING TO MERGE" else ascii_upcase end;
         {g: [], u: [
             field("type"; .pattern // ""),
             field("status"; "\(.status // "") · \(.section | secname)"),

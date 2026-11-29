@@ -397,7 +397,7 @@ DV_DRAW_JQ='
           + map(. as $s | {t: $s[0], s: $s[1], id: (if $s[2] == "" then "" elif ($s[2] | goaltarget) then $s[2]
                 else "ref.\(. as $_ | $refs | index($s[2]))" end)});
     # title: lane, type and section, cut so [close] always shows
-      ($section | if . == "needs" then "NEEDS YOU" else ascii_upcase end) as $sec
+      ($section | if . == "needs" then "NEEDS YOU" elif . == "merge" then "WAITING TO MERGE" else ascii_upcase end) as $sec
     | ("\($lane | oneline) · \($type | oneline) · \($sec)" | cut($w - 10)) as $title
     # four tabs need 32 columns: below that, short names
     | def tabpart($name):
