@@ -109,7 +109,7 @@ For each lane, `ready.sh --lane L --repo R` prints `READY <node> <agent|gate|hum
   - `GATE PASS|FAIL <node> EXIT=<n> (<elapsed>, <n> ok, <n> FAIL, log: <path>)`;
   - `GATE FAILED TESTS <node>: ...`: the lines starting `FAIL` or `not ok`; give them to the implementer on a retry. A repository whose base already fails (known failures on main): compare these names with the same gate's failures on the base before calling the change red, and say which failures are new;
   - `GATE CHECKOUT CHANGED <node>: ... | restore: git -C <dir> checkout -- <paths>`: the gate itself changed the checkout (a file mode, a generated file). Restore it with the printed command before the lane's checks or cleanup, and say so in the report; `cleanup.sh` names these changes when a dirty checkout blocks it.
-- **pr node** (`pr: draft`, used by `fast` to open the pull request before the gate): push the lane branch; if it has no open pull request, open a **draft** one whose body is the lane report so far (idea, what changed, "checks still running"); otherwise the node simply pushes to the pull request that is already open. Record `lane.sh node --lane L --node N --status done --result pass --ref <pull request url>`. A retry to the implementer runs it again, so each fix reaches the same pull request. A pr node runs in no tab of its own, so it has no tab to close.
+- **pr node** (`pr: draft`, used by `fast` to open the pull request before the gate): push the lane branch; if it has no open pull request, open a **draft** one; otherwise the node simply pushes to the pull request that is already open and updates its body. Write the title and body as "Pull request title and body" (section 5) says, with "checks still running". Record `lane.sh node --lane L --node N --status done --result pass --ref <pull request url>`. A retry to the implementer runs it again, so each fix reaches the same pull request. A pr node runs in no tab of its own, so it has no tab to close.
 - **human node**: `lane.sh ask --lane L --node N --kind human --text "<question>"` (it prints `QUESTION <id>`), notify (`herdr notification show "<lane> needs you" --body "<question>" --sound request`), and put it to the user at once (section "When an event arrives") with what they need to decide (for a review: the counts by severity, the findings' titles, the draft paths). Then `lane.sh answer --lane L --id <id> --text "<answer>"` and record the node: yes is `--status done --result pass`, no is `--status done --result fail` (the nodes that need a yes are then skipped).
 
 ## 4. Listen and check
@@ -176,10 +176,29 @@ It never closes a tab that was not recorded with `--tab`, a `running` or `blocke
 
 ## 5. Done
 
-When `ready.sh` prints `ALL NODES DONE`, run the lane's `done` checks from its lane file:
+When `ready.sh` prints `ALL NODES DONE`, first check the brief (below), then run the lane's `done` checks from its lane file.
+
+**Check the brief before done.** Do this before you record a lane done, merge its pull request or close it.
+
+1. List each numbered ask: the lane's brief, its idea, and each ask added later (lane notes). A brief without numbers: number its asks yourself.
+2. For each ask, find the evidence in `git log` and the diff, or in the report file. The agent's checklist and the pull request text are claims, not evidence.
+3. An ask with no evidence is missing. Then do one of these:
+   - Keep the lane open: `lane.sh done-extra --lane L --text "ask <n>: <what is missing>"`, and send it back to the implementer.
+   - Record the leftovers as a follow-up lane: start it, or queue it (`session.sh add --list queued`). Name it and the missing asks in a `lane.sh note`, in the pull request body and to the user. Never drop an ask without telling the user.
+
+A condition the user set for done ("done only after I check it live") goes into `lane.sh done-extra` **when they say it**. `lane.sh set --key status --value done` refuses (`NOT DONE`) while an extra criterion is unmet or a question of the user's is open. Mark a criterion met only after you checked it. Never mark one met, or answer a question, to get past the refusal.
+
+**Pull request title and body.** Write them from the branch, never from the brief. Before you open or update a pull request:
+
+1. Read `git -C <worktree> log --format='%h %s%n%b' <base>..HEAD`, `git -C <worktree> diff --stat <base>...HEAD` and the diff itself.
+2. The title and "what changed" name only what those commits and that diff contain. A commit message is a claim too: check it against the diff.
+3. Under "Asked but not in this diff", list each numbered ask that the diff does not contain, or write "none". A part-built ask goes there with the missing part.
+4. After each later push, read them again and update the title and body.
+
+The checks:
 
 - `{gate: <node>}`: that node's result is `pass`.
-- `draft-pr`: push the branch and open a **draft** pull request whose body is the lane report (idea, what changed, the checks and their results, what is left). When a `pr` node already opened it, push and update its body instead of opening another. Record it: `lane.sh set --key pr --value <its url>`. Then `lane.sh set --key status --value done`.
+- `draft-pr`: push the branch and open a **draft** pull request whose body is the lane report (idea, what changed, the checks and their results, what is left), written as "Pull request title and body" below says. When a `pr` node already opened it, push and update its title and body instead of opening another. Record it: `lane.sh set --key pr --value <its url>`. Then `lane.sh set --key status --value done`.
 - `report`: show the user the report file's answer in a few lines, with its path. Then `lane.sh set --key status --value done`.
 - `{human: <question>}`: ask the user (always theirs, also under AFK).
 - `posted-review`: section "Reviews" below passed for every pull request of the lane. Then `lane.sh set --key status --value done`.
@@ -214,7 +233,7 @@ When the planner's lane is done, validate its file: `check-pattern.sh <file> --r
 
 ## 6. After a lane
 
-**A merged, finished lane stays in DONE**, with its worktree and its agent. Nothing closes it by itself: it moves to CLOSED only on the user's yes to the cleanup below. It is finished when its recorded pull request is merged and every node is `done` or `skipped` (a review lane: when its posts are done or there are none to make). `cleanup.sh check` then records its status `done`, also while an extra done criterion (`lane.sh done-extra`) is unmet: the criterion shows in DONE as open. Never hold the lane for it: check it later, and tell the user the result. The cleanup question does not move a lane out of DONE. A merged pull request on the lane's branch that is not its recorded one prints `SIDE-MERGE <lane> (...)`: it is only a lane note, with nothing to ask. If it is the lane's own pull request, record it with `lane.sh set --key pr`.
+**A merged, finished lane stays in DONE**, with its worktree and its agent. Nothing closes it by itself: it moves to CLOSED only on the user's yes to the cleanup below. It is finished when its recorded pull request is merged and every node is `done` or `skipped` (a review lane: when its posts are done or there are none to make). `cleanup.sh check` then records its status `done`. Check the brief (section 5) before that. While an extra done criterion (`lane.sh done-extra`) is unmet, the check prints `HELD <lane> (...)` and the lane stays open, under WORKING: meet it, check it, then `lane.sh done-extra --met <n>`. An open question of the user's also keeps it from done. The cleanup question does not move a lane out of DONE. A merged pull request on the lane's branch that is not its recorded one prints `SIDE-MERGE <lane> (...)`: it is only a lane note, with nothing to ask. If it is the lane's own pull request, record it with `lane.sh set --key pr`.
 
 Never leave noticing a merge to the user. The sweep runs the cleanup check and wakes you; also run `bash "../../scripts/cleanup.sh" check --repo R` before every report (section "Reports") and after recording a lane done. For each lane whose status is `done`, and each review lane that is finished while still open (Reviews, step 8), it prints:
 
@@ -224,6 +243,7 @@ Never leave noticing a merge to the user. The sweep runs the cleanup check and w
 - `WITHDRAWN <lane> (...)`: its question no longer holds and was removed; nothing to ask.
 - `FORWARD <lane> <pr url> <owner repo> <owner lane> <agent|-> <node|->`: before a review lane's `CLEANUP` or `PENDING` line, while its findings were neither forwarded nor declined: ask to forward them first (Reviews, step 8).
 - `PENDING`, `WAIT` (not merged yet), `DECLINED`: nothing to do.
+- `HELD <lane> (<unmet criteria>)`: finished, but an extra done criterion is unmet. It stays open; do what the criterion needs, or ask the user.
 - `FEEDBACK <lane> (...)`: the feedback loop is on and you have not written your feedback note for that lane. Collect it before `cleanup.sh run` (section "Feedback loop"); `run` refuses with `FEEDBACK DUE` until then.
 
 **Ask about cleanup one lane at a time.** For one lane, ask separate AskUserQuestion questions, one per topic, each with a `preview` from `bash "../../scripts/cleanup.sh" facts --lane L --repo R` (pull request, worktree, the branch that is kept, ignored files that would be deleted, safe build output, tabs). Then go to the next lane. Never one question for several lanes. Topics, only those that apply: forward the findings (a `FORWARD` line); the ignored files marked `LOST` (copy them somewhere first, or let them go); and remove it, with the options `Remove (recommended when all checks pass)`, `Not now`, `Keep this lane`, `This entry is wrong`.

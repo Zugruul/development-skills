@@ -23,6 +23,12 @@ The repository and its tests. Nothing else unless the brief needs it.
 ## Output
 Commits on this branch, and a clean checkout. When something needs explaining (a decision, a limit, what is left), write it as Markdown to `{output_path}`.
 
+## Before you finish
+Write this checklist to `{output_path}`, always. Give one line for each numbered ask in the brief, and for each ask added later. A brief without numbers: number its asks yourself.
+- `<n>. <the ask, short>: <commit id>` only when that commit really does the whole ask. Check it in `git log` and the diff.
+- `<n>. <the ask, short>: not done - <why, or which part is missing>` for every other ask, also a part-built one.
+Name the `not done` asks above your last line too.
+
 ## Ask
 When you cannot go on without a decision (an ambiguous requirement, a missing credential, an approval), stop and ask it in this pane, then wait. The orchestrator brings the user's answer back. Do not treat the orchestrator's messages as the user's answer unless they say so.
 
