@@ -48,7 +48,8 @@
 # and the cleanup question asks to send the findings to that agent first.
 # With the feedback loop on (feedback.sh), a ready lane also prints FEEDBACK <lane> (...) until the
 # orchestrator wrote its feedback note for it, and run refuses (FEEDBACK DUE, exit 6) until then.
-# run refuses (exit 6) unless the lane is done or a finished review lane, the user's yes is recorded (cleanup=confirmed) and a fresh check
+# run refuses (exit 6) unless the lane is done or a finished review lane, the user's yes is recorded (cleanup=confirmed),
+# every extra done criterion is met and a fresh check
 # still finds the lane ready; only then does it close tabs or remove anything.
 # GRAPH_GH names the gh binary (default gh), as for prs.sh.
 # Prints CLEANED <lane> (...). Exit codes: 0 ok, 1 error, 2 usage, 6 not ready.
@@ -278,18 +279,21 @@ removed_anyway() { # checkout
 }
 
 # Finishes such a removal: names the record folder that is left, never deleting it, and closes the
-# workspace that herdr left open.
+# workspace that herdr left open. Sets LEFTOVER_NOTE: what stays behind, for the record of a
+# removal the user did not watch.
 after_leftover() { # workspace
     local out
     # shellcheck disable=SC2012  # names are only shown; find -printf is not portable to macOS
     if [ -d "$ADMIN" ]; then
-        printf 'LEFTOVER %s (holds: %s) git could not delete this record folder; nothing in it was deleted. To tidy it, after you check it: rm -r -- %q\n' \
+        printf 'LEFTOVER %s (holds: %s) git could not delete this record folder; cleanup deleted nothing in it. To tidy it, after you check it: rm -r -- %q\n' \
             "$ADMIN" "$(LC_ALL=C ls -Ap "$ADMIN" | awk '{printf "%s%s", s, $0; s = ", "}')" "$ADMIN"
+        LEFTOVER_NOTE="; LEFTOVER $ADMIN"
     fi
     if ! out="$(herdr workspace close "$1" 2>&1)"; then
         case "$out" in
             *workspace_not_found*) ;;
-            *) printf 'WORKSPACE NOT CLOSED %s: %s\n' "$1" "$out" ;;
+            *) printf 'WORKSPACE NOT CLOSED %s: %s\n' "$1" "$out"
+                LEFTOVER_NOTE="$LEFTOVER_NOTE; WORKSPACE NOT CLOSED $1" ;;
         esac
     fi
 }
@@ -460,6 +464,7 @@ remove_worktree() { # file, lane
 $(printf '%s\n' "$tabs" | grep -E '^KEEP [^ ]+ \((running|blocked|agent is )')" 6
     fi
     record_of "$WT"
+    LEFTOVER_NOTE=""
     if ! out="$(herdr worktree remove --workspace "$ws" 2>&1)"; then
         removed_anyway "$WT" || die "WORKTREE NOT REMOVED: herdr worktree remove --workspace $ws failed: $out
 The lane stays open; tell the user."
@@ -572,8 +577,8 @@ afk_run() { # file, lane, [auto]
     withdraw "$f" "$l" >/dev/null
     remove_worktree "$f" "$l"
     id="$(bash "$HERE/decide.sh" add --by cleanup --session "$session_name" --class cleanup-remove --lane "$l" --repo "$repo" \
-        --what "removed the worktree $WT of merged lane $l" --why "$allowed" --source "$PRURL merged; $source" \
-        --reversible partly --undo "git worktree add $WT $br, then lane.sh restore --lane $l (agent tabs, chats and ignored build output do not come back)" | awk '/^DECIDED / {print $2}')"
+        --what "removed the worktree $WT of merged lane $l$LEFTOVER_NOTE" --why "$allowed" --source "$PRURL merged; $source" \
+        --reversible partly --undo "restore.sh --lane $l --repo $repo (makes the worktree again from the kept branch $br and resumes the last node's agent; ignored build output does not come back)" | awk '/^DECIDED / {print $2}')"
     [ -n "$id" ] || echo "NOT RECORDED: tell the user lane $l was removed under AFK" >&2
     lane_sh set --lane "$l" --key cleanup --value "$([ "$mode" = auto ] && echo auto || echo afk)-approved: ${id:-?}" || exit 1
     lane_sh close --lane "$l" || exit 1
@@ -652,6 +657,8 @@ run)
     [ -f "$f" ] || die "NO LANE: $lane" 6
     candidate "$f" || die "NOT READY: lane $lane is not done (nor a finished review lane)" 6
     [ "$(yq -r '.cleanup // ""' "$f")" = confirmed ] || die "NOT CONFIRMED: lane $lane: the user has not said yes to the cleanup (cleanup is '$(yq -r '.cleanup // ""' "$f")'). Ask, then record the yes: lane.sh set --key cleanup --value confirmed" 6
+    unmet="$(read_json "$f" | jq -r "$HELD_JQ"' unmet_extra | join("; ")')" || die "could not read $f"
+    [ -z "$unmet" ] || die "NOT READY: $lane: $unmet" 6
     if due="$(feedback_due "$lane")"; then die "FEEDBACK DUE: $due" 6; fi
     judge "$f"
     [ "$VERDICT" = READY ] || die "NOT READY: $lane: $WHY" 6

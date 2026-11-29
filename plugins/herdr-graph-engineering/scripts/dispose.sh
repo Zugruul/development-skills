@@ -6,6 +6,8 @@
 #           is on for the lane (session.sh autodone; off by default), and then only for a lane
 #           cleanup.sh finds ready (merged or posted, the checkout clean and pushed), never an
 #           adopted one; the disposal is recorded for the user (decide.sh).
+# With the feedback loop on, a gone agent gives no notes: while feedback.sh due names the lane,
+# auto-done refuses (NOT DISPOSED: feedback due) and --yes disposes with a WARNING on stderr.
 # The lane must be recorded done, with no agent of it working or blocked. First each live agent's
 # kind and session id are recorded (lane.sh agents: lane.sh restore brings it back with them), then
 # its pane is closed. Worktrees and branches are never touched.
@@ -36,14 +38,18 @@ file="$(lane_file "$repo" "$lane")"
 [ "$(yq -r '.status' "$file")" = "done" ] || die "NOT DISPOSED: lane $lane is not recorded done" 6
 
 by=user state=""
+session="$(lane_session "$session" "$(yq -r '.owner // ""' "$file")")"
+due="$(bash "$HERE/feedback.sh" due --lane "$lane" --session "$session" 2>/dev/null)" || due=""
 if [ "$yes" -eq 0 ]; then
     by=auto
-    session="$(lane_session "$session" "$(yq -r '.owner // ""' "$file")")"
     state="$(toggle_state autodone "$session" "$repo" "$lane")"
     case "$state" in "on "*) ;; *) die "NOT ALLOWED: auto-done is off for this lane ($state): ask the user, then pass --yes" 6 ;; esac
     [ "$(yq -r '.adopted // false' "$file")" != true ] || die "NOT ALLOWED: an adopted lane's agent is the user's" 6
     facts="$(bash "$HERE/cleanup.sh" facts --lane "$lane" --repo "$repo")" || die "could not check lane $lane"
     case "$facts" in "lane $lane: READY ("*) ;; *) die "NOT DISPOSED: $(head -1 <<<"$facts")" 6 ;; esac
+    [ -z "$due" ] || die "NOT DISPOSED: feedback due: $due" 6
+else
+    [ -z "$due" ] || echo "WARNING: feedback due: $due" >&2
 fi
 
 list="$(herdr agent list 2>/dev/null)" || die "NOT DISPOSED: herdr does not say which agents are live" 6
