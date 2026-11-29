@@ -444,14 +444,52 @@ check_absent "with only that row" "second" "$folded"
 other="$(rowof "$folded" 'old-lane')"
 check_absent "selecting another lane takes it away" "◎ c: first" "$( { click 2 "$(rowof "$out" '▾ two')"; click 8 "$other"; } | pframe 60 --feed)"
 
-# the goal line has a fixed id: it can go and come without moving the others
 out="$(pframe 60)"
 row="$(rowof "$out" '◎ c: first')"
-sel="$( { click 8 "$row"; } | pframe 60 --feed)"
-check "a click selects the goal line" "›" "$(grep '◎ c: first' <<<"$sel")"
-pn two c "done"; pn two d "done"
-after="$( { click 8 "$row"; printf '\033[99~'; } | pframe 60 --feed)"
-check_absent "the goal line is gone" "◎ c" "$after"
+lrow="$(rowof "$out" '▾ two')"
+gview="$( { click 8 "$row"; } | pframe 60 --feed)"
+check "a click on the goal line opens the goals tab" "‹goals›" "$gview"
+check "of its lane" "two · custom" "$gview"
+# the pause makes the lone Esc an Esc: no byte follows it
+back="$( { click 8 "$row"; printf '\033'; sleep 2; } | pframe 60 --feed)"
+check "closing it leaves the goal line selected" "›" "$(grep '◎ c: first' <<<"$back")"
+folded="$( { click 2 "$lrow"; } | pframe 60 --feed)"
+check "the goal line of a folded lane opens it too" "‹goals›" "$( { click 2 "$lrow"; click 8 "$(rowof "$folded" '◎ c: first')"; } | pframe 60 --feed)"
+
+out="$(printf 'G' | pframe 60 --feed)"
+check "Shift+G before any click only says to click a lane" "click a lane first" "$out"
+check_absent "and opens no view" "‹goals›" "$out"
+gview="$( { click 8 "$lrow"; printf 'G'; } | pframe 60 --feed)"
+check "after a click on a lane, Shift+G opens its goals tab" "‹goals›" "$gview"
+check "of that lane" "two · custom" "$gview"
+check "also with a line of the lane selected" "‹goals›" "$( { click 8 "$lrow"; printf '\033[BG'; } | pframe 60 --feed)"
+out="$( { click 8 "$lrow"; printf 'gxqF\n'; } | pframe 60 --feed)"
+check_absent "every other key in the list still does nothing" "‹" "$out"
+check "and the list stays" "WORKING (" "$out"
+
+# the goal line has a fixed id: it can go and come without moving the others
+pp lane new --repo "$P_REPO" --lane three --pattern-file "$O_TMP/par2.yaml" --idea y --gate true >/dev/null
+pn three a "done"; pn three c running --goal "third goal"
+out="$(pframe 60)"
+row="$(rowof "$out" '◎ c: third goal')"
+chain="$((row + 1))"
+sel="$( { click 8 "$chain"; sleep 1; pn three c "done"; printf '\033[99~'; } | pframe 60 --feed)"
+check_absent "the goal line goes after a refresh" "third goal" "$sel"
+check "a selected chain line keeps its selection" "1" "$(grep -cE '› *[├└] a ' <<<"$sel")"
+pn three d running --goal "fourth goal"
+out="$(pframe 60)"
+row="$(rowof "$out" '◎ d: fourth goal')"
+# the click opens the view and Esc closes it, the goal line selected; then the goal goes
+after="$( { click 8 "$row"; printf '\033'; sleep 2; pn three d "done"; printf '\033[99~'; printf '\033[B'; } | pframe 60 --feed)"
+check_absent "the selected goal line is gone" "fourth goal" "$after"
+check "the selection moved to the lane's first line: Down reaches the line under it" "1" "$(grep -cE '› *[├└] a ' <<<"$after")"
+
+echo "== goals: the graph tab's goal line =="
+check "the current goal under the graph" "goal: first" "$(pframe 60 --view two)"
+pp lane new --repo "$P_REPO" --lane failing --pattern pair --idea x --gate "npm test" >/dev/null
+pn failing impl "done"; pn failing tests running; pn failing tests failed
+check "after a failure, the last goal and its result" "last goal: Gate passes: npm test · fail" "$(pframe 60 --view failing)"
+check_absent "no goal, no line" "goal:" "$(pframe 60 --view old-lane)"
 
 echo "== goals: the skill and the docs record them =="
 sk="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
