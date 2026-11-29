@@ -164,7 +164,7 @@ A phase is a node of a lane's graph. A goal is one sentence for one piece of wor
 - **Close.** `done`, `failed` and `skipped` close it with that call's result, ref and exit code. `waiting` closes it as `stopped`. A human node keeps its goal from the question until its result. `retry` closes the open goals of the nodes it resets as `reset`, and gives the target the failed node's last evidence. `close` and `restore` close and reopen them.
 - **Evidence.** Each goal keeps its own report (`--output`, one file for each goal) and gate log. When it closes, `lane.sh` stores the `cksum` of each file, so a later change shows.
 - **Where it shows.** `status.sh --json` gives each lane only a small `goal` summary; the history stays in the lane file. `status.sh --text` prints a `goal:` line and `resume.sh` the open goals. In the panel, an unfolded lane starts with `◎ <node>: <goal> (retry 1/3) · 12m`, at most two rows, with `+N more` for other open goals. With none open after a failure, a request for changes or a stop, a grey `◎ last <node>: <goal> · <result>` shows. A folded lane shows its goal, on one row, only while it is selected.
-- **Not yet in the panel.** The goal history has no view of its own yet: a `goals` tab belongs in the panel's detail view. Read it with `lane.sh show --lane <lane> --json | jq .goals`.
+- **History.** The detail view's [`goals` tab](#the-goals-tab) shows the current and past goals of a lane. A click on the goal line opens it, and so does `Shift+G` on a selected lane. Without the panel (the same for all three clients), read it with `lane.sh show --lane <lane> --json | jq .goals`.
 - **Old lanes** have no recorded goals; recording starts at their next `lane.sh node` call.
 
 The scripts, the lane file and the skill text are the same for Claude Code, Codex and OpenCode; no hook or OpenCode plugin changes.
@@ -320,7 +320,7 @@ bash scripts/install-keys.sh --write   # appends it (backup first), checks it wi
 herdr server reload-config             # load it without restarting
 ```
 
-It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.toggle`. Running it again changes nothing when the toggle is already bound (to any key); it refuses when `prefix+alt+g` is taken by something else. Alt chords depend on your terminal (it must send Alt as Meta). The list takes no hotkeys: it is driven by clicks, and the arrow keys only move a selection a click made. Only the [detail view](#the-detail-view) takes a few keys.
+It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.toggle`. Running it again changes nothing when the toggle is already bound (to any key); it refuses when `prefix+alt+g` is taken by something else. Alt chords depend on your terminal (it must send Alt as Meta). The list is driven by clicks. It takes the arrow keys, which only move a selection a click made, and `Shift+G`, which opens the goals of that lane. The [detail view](#the-detail-view) takes a few more keys.
 
 ```text
  NEEDS YOU (1)
@@ -374,8 +374,9 @@ It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.to
 - Pull requests: each lane lists the pull requests of its branch, in every state, and every GitHub pull request it mentions (idea, question, references, history), so a review lane lists the pull request it reviews. Coloured by state: draft grey, open blue, approved green, changes requested amber, merged purple, closed red. Click one to open it in the browser. `scripts/prs.sh fetch` asks `gh` and caches the answer next to the lane files; the panel starts it in the background at most once a minute and draws from the cache, so a render never waits on the network. Without `gh` the list stays empty.
 - Colour: plain ANSI 24-bit, the same in the panel and its popups: section headers bold red / amber / green / grey (CLOSED), `[confirm]` red (green for `[restore]`), lane names bold, patterns, references, `last:` lines and the footer grey, node marks coloured by state, the selected lane's first line on a subtle background. `NO_COLOR` turns it off (the selected lane is then marked `◂`).
 - Click first: the panel acts on mouse clicks and the mouse wheel. Herdr passes mouse reports (the wheel too) to the panel because the panel asks for them, so it needs Herdr's `ui.mouse_capture`. Toggling the panel itself is a Herdr action (below), outside the pane.
-- Arrows, after a click: once a click selected an element (a lane's first line, one of its lines, a pull request, a file reference, the CLOSED header, `… n more`), Up and Down move the selection one element at a time and scroll so it stays in sight; Left folds the selected element's lane (the selection goes to its first line) and Right unfolds it; on `… n more`, Right shows every closed lane. A selected lane's first line shows `◂` and the selection background; any other selected element starts with `›`. In the list, no other key does anything (none quits, presses or disarms a button), and before a click the arrows do nothing.
+- Arrows, after a click: once a click selected an element (a lane's first line, one of its lines, a pull request, a file reference, the CLOSED header, `… n more`), Up and Down move the selection one element at a time and scroll so it stays in sight; Left folds the selected element's lane (the selection goes to its first line) and Right unfolds it; on `… n more`, Right shows every closed lane. A selected lane's first line shows `◂` and the selection background; any other selected element starts with `›`. `Shift+G` opens the [goals tab](#the-goals-tab) of the lane the selection is in. In the list, no other key does anything (none quits, presses or disarms a button). Before a click the arrows do nothing, and `Shift+G` only says `click a lane first`.
 - Scrolling: the mouse wheel scrolls the lanes three lines a notch, the footer stays put. Below the last line there is blank room of 30% of the visible height, so the last lane need not sit on the bottom edge.
+- A click on a goal line opens its lane's [goals tab](#the-goals-tab).
 - A click on a lane selects it; a click on its chevron also folds or unfolds it; a double click on any of its lines (two clicks within 400 ms of the panel finishing the first) jumps to its agent, the blocked one first. A click on a pull request opens it in the browser; a click on any row of a file reference opens the file: a URL or an `.html` file in the browser, any other file in your editor (`$VISUAL`, else `$EDITOR`, else `open` on macOS or `xdg-open` on Linux). A terminal editor (vim, nvim, nano, micro, helix, `emacs -nw`, ...) cannot run inside the panel, so it opens in a new Herdr tab in the panel's workspace, which closes when the editor exits; set `GRAPH_EDITOR_TERMINAL=yes` or `no` when the guess is wrong. A GUI editor just starts.
 - Buttons on a lane's first line, right-aligned: `[detail]` (the selected lane: its [detail view](#the-detail-view), in the panel), `[answer]` (a lane that asks something: the answer popup; the answer goes to the orchestrator chat, which relays it), `[restore]` (the selected closed lane), `[x]` (a DONE or CLOSED lane). When they do not all fit the pane, they drop from the left (none in a pane too narrow for one).
 - "Since last look" lists the lanes that moved section since your last click in the list. Clicks in the detail view do not count.
@@ -389,13 +390,29 @@ It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.to
 
 ### The detail view
 
-`[detail]` on the selected lane replaces the list with that lane, in the same pane. `[close]` or Esc brings the list back with the same selection, folds and scroll. It has three tabs:
+`[detail]` on the selected lane replaces the list with that lane, in the same pane. `[close]` or Esc brings the list back with the same selection, folds and scroll. It has four tabs (below 32 columns, their names are `grf`, `gls`, `rpt` and `inf`):
 
 | Tab | What it shows |
 | --- | --- |
-| `graph` | The lane's graph. Under it: each `when` condition (`if pass: review, post`) and each retry edge (`↺ review→impl changes, max 2`). A node shows how often it was retried (`↺2`) |
+| `graph` | The lane's graph. Under it: each `when` condition (`if pass: review, post`) and each retry edge (`↺ review→impl changes, max 2`). A node shows how often it was retried (`↺2`). A grey `goal:` or `last goal:` line shows the lane's [phase goal](#phase-goals) |
+| `goals` | The lane's current and past [phase goals](#phase-goals): see [the goals tab](#the-goals-tab) |
 | `report` | A summary of the lane's report or plan: the `.md`, `.markdown` and `.txt` files its nodes name as reference or output, newest first, missing ones last. `[next 2/3]` shows the next one, `[open]` opens it in your editor |
 | `info` | Type, status, idea, branch, gate, each node with result, retries and reference, the open question (`[answer]`), the lane's pull requests and the last 10 history lines |
+
+#### The goals tab
+
+`Now` lists the open goals. `Past` lists the others, the newest end first. Each entry has a header: its mark, node, goal number, times and result (a narrow pane drops the times). The goal number is the goal's place among the goals of its node. It does not count runs or retries. An open goal starts open, and a past goal starts folded to its header and its sentence.
+
+An open entry shows why the goal started, the evidence it answers (`from`), its start, finish and duration, its result and exit code, its evidence, report, brief and steps. A path or a web link is clickable, with the same safety checks as other links. A commit id is plain text. A file that is not there shows `(no such file)`. A file that differs from the checksum of its close shows a red `file changed after this goal closed`. A report that did not exist at the close has no checksum, and the tab says so. A default goal text says `(default text; no goal was given)`.
+
+| Action | Mouse | Keyboard |
+| --- | --- | --- |
+| Open the tab | Click the goal line, or the tab | `Shift+G` (in the list: click the lane first) |
+| Move between entries | — | Up and Down |
+| Open or fold an entry | Click its header | Enter; Right opens; Left folds |
+| Scroll | Wheel | Up and Down |
+
+Up and Down scroll three rows through an open entry that is longer than the pane. Else they move the cursor (`›`), and the view follows it. The wheel only scrolls. The tab reads one lane file, again after each refresh; a closed lane's file is in `closed/`.
 
 **Graph steps.** A terminal cannot scale text, so zoom has three steps:
 
@@ -422,13 +439,13 @@ uv tool install termaid==0.14.1
 
 The panel accepts only the versions whose layout passed an edge test (now `0.14.1`). Before you add one to `GV_TESTED` in `scripts/src/graphview.sh`, check every drawn edge of the real renderer's output against the graph: the plugin's tests use a stub. Pan and scroll never render; a text that failed is not tried again while the panel runs.
 
-**Links.** Every file path and web link in the report and info tabs is clickable, also on each row of one that wraps. A web link opens in the browser; a file opens as a file click in the list does. A relative path starts at the lane's repository, else at the report's folder; a `:line` at the end is left out. The status line says what opened.
+**Links.** Every file path and web link in the goals, report and info tabs is clickable, also on each row of one that wraps. A web link opens in the browser; a file opens as a file click in the list does. A relative path starts at the lane's repository, else at the report's folder; a `:line` at the end is left out. The status line says what opened.
 
 **Report files are not trusted.** The panel reads only a regular file that is not a symbolic link, at most 256 KiB, removes control, direction and zero-width characters, shows wide characters as `□`, and runs, follows and fetches nothing. A click on a link from a file or lane text never opens a symbolic link, a folder, a program or a launcher (`.command`, `.desktop`, `.app`, `.exe`, `.ps1` and the like). The summary follows fixed rules, with no model: the title and everything up to the second `##` heading (at most 40 rows), then the other headings; code is cut at 8 lines, a table that does not fit becomes one item a row, and a Mermaid block is not drawn.
 
 **Size.** Each row of the view is one screen row, from 28 columns up. Below 10 rows it shows only `pane too short for detail [close]`. A resize keeps the tab, the step and the position.
 
-**Terminal.** While the view is open, the panel also asks for drag reports (mode 1002) and takes `+ = - 0`, the arrows and Esc; it turns them off on close. Esc shows its effect up to 1 s late. No key is lost: a byte that follows Esc still arrives, except that a click which was already waiting when Esc closed the view is dropped, because it was aimed at the view. Not checked in a real Herdr pane: focus, drag and the width of the line characters in your terminal and font.
+**Terminal.** While the view is open, the panel also asks for drag reports (mode 1002) and takes `+ = - 0`, the arrows, Enter (goals tab), `Shift+G` and Esc; it turns them off on close. Esc shows its effect up to 1 s late. No key is lost: a byte that follows Esc still arrives, except that a click which was already waiting when Esc closed the view is dropped, because it was aimed at the view. Not checked in a real Herdr pane: focus, drag and the width of the line characters in your terminal and font.
 
 ## Feedback loop
 
