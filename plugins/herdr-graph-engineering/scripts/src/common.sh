@@ -233,3 +233,27 @@ HELD_JQ='
     def unmet_extra: [(.done_extra // [])[] | select(.met != true) | "unmet extra done: \(.text)"];
     def open_conditions: unmet_extra + [(.questions // [])[] | select(.answer == null and .kind != "cleanup" and .kind != "merged-early"
         and (.kind != null or (.text | startswith("Cleanup ") | not))) | "open question \(.id): \(.text)"];'
+
+# view_read: the view.json of each repository on stdin (one primary checkout per line), as one
+# JSON array; engine.sh tick writes the files (src/view.sh). A folder without one adds nothing.
+view_read() {
+    local r d seen=""
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        d="$(lane_dir "$r" 2>/dev/null)" || continue
+        case "$seen" in *"|$d|"*) continue ;; esac
+        seen="$seen|$d|"
+        cat "$d/view.json" 2>/dev/null || true
+    done | jq -cs 'map(arrays) | add // []' 2>/dev/null
+}
+
+# A lane's open, done or closed: closed and done from the engine's stored state (src/state.sh),
+# done also once it is recorded done (lane.sh set --key status --value done) while its agents
+# still wait to be released. A file not yet migrated has no state: it reads as open.
+# shellcheck disable=SC2016,SC2034
+LSTATUS_JQ='def lstatus: if .state == "closed" then "closed" elif .state == "done" or .recorded_done != null then "done" else "open" end;'
+lane_status() { # lane file -> open, done or closed
+    case "$(yq -r '.state // ""' "$1" 2>/dev/null)/$(yq -r '.recorded_done // ""' "$1" 2>/dev/null)" in
+        closed/*) echo closed ;; done/* | */?*) echo "done" ;; *) echo open ;;
+    esac
+}

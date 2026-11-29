@@ -62,7 +62,7 @@ fetch_repo() { # repo dir
         json="$(read_json "$f")" || continue
         lane="$(jq -r '.lane' <<<"$json")"
         # a closed lane whose known pull requests are all final is not asked again
-        if [ "$(jq -r '.status // ""' <<<"$json")" = closed ] &&
+        if { [ "${f%/*}" != "$d" ] || [ "$(jq -r '.state // ""' <<<"$json")" = closed ]; } &&
             jq -e --arg l "$lane" '.lanes | has($l) and all(.[$l][]; .state == "MERGED" or .state == "CLOSED")' >/dev/null 2>&1 <<<"$new"; then
             continue
         fi

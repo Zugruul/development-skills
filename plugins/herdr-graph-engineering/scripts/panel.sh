@@ -36,7 +36,7 @@
 # first" without one).
 # Layout: no title (Herdr's pane border shows "Graph"), one column of padding each side; the
 # lanes from the first line, each starting with its chevron and its lines hanging under it,
-# NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, MERGED, any state the panel does
+# NEEDS YOU, PAUSED, PLANNING, WORKING, REVIEWING, LANDABLE, MERGED, any state the panel does
 # not know, DONE, CLOSED (one list, src/filters.sh); a thin divider; the footer pinned to the
 # pane's bottom, its last line ending with the [filters], [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
@@ -154,6 +154,8 @@ refresh_view() {
     local key=""
     [ "$VIEW_READ" -eq 0 ] || key="$(sel_key)"
     fetch_prs
+    # a refresh asks the engine to bring view.json up to date (no gh), then reads it; a render
+    # only draws what was read
     VIEW="$(bash "$HERE/status.sh" --json 2>/dev/null)" || VIEW="[]"
     [ -n "$VIEW" ] || VIEW="[]"
     ORCH="$(orch_needs)"

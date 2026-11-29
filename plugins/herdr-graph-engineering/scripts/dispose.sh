@@ -35,7 +35,7 @@ require_tools jq yq git herdr
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
 file="$(lane_file "$repo" "$lane")"
 [ -f "$file" ] || die "NO LANE: $lane" 6
-[ "$(yq -r '.status' "$file")" = "done" ] || die "NOT DISPOSED: lane $lane is not recorded done" 6
+[ "$(lane_status "$file")" = "done" ] || die "NOT DISPOSED: lane $lane is not recorded done" 6
 
 by=user state=""
 session="$(lane_session "$session" "$(yq -r '.owner // ""' "$file")")"

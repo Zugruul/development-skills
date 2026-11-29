@@ -24,8 +24,8 @@ FILTER_JQ='
         {id: "planning", name: "planning", title: "PLANNING", key: "P"},
         {id: "working", name: "working", title: "WORKING", key: "W"},
         {id: "reviewing", name: "reviewing", title: "REVIEWING", key: "V"},
-        {id: "merging", name: "merging", title: "MERGING", key: "M"},
-        {id: "merge", name: "waiting to merge", title: "WAITING TO MERGE", key: "A"},
+        {id: "landable", name: "landable", title: "LANDABLE", key: "A"},
+        {id: "paused", name: "paused", title: "PAUSED", key: "U"},
         {id: "merged", name: "merged", title: "MERGED", key: "E"},
         {id: "done", name: "done", title: "DONE", key: "D"},
         {id: "closed", name: "closed", title: "CLOSED", key: "C"}];

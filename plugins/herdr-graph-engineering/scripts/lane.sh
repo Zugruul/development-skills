@@ -78,8 +78,7 @@
 #                                                 move the lane's state (src/state.sh table; only engine.sh calls it).
 #                                                 Refused (BAD MOVE, exit 6) when the table has no such move. Sets
 #                                                 state_since and appends "state A -> B: reason". --closed: a file in
-#                                                 closed/. Until readers read view.json, it also writes status
-#                                                 (done for done, open for an open state)
+#                                                 closed/.
 #   lane.sh pause --lane L --value pause|resume [--text WHY]   the user's pause (engine.sh pause|resume):
 #                                                 a paused lane is shown, never advanced, never closed
 #   lane.sh migrate --lane L [--closed]           an old lane file without .state: map its fields once (status,
@@ -265,7 +264,7 @@ new)
         ($i + {idea: $idea, gate: $gate}) as $vals
         | def fill: if type == "string" then
               reduce ($vals | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value | gsub("\\\\"; "\\\\\\\\"))) else . end;
-        {lane: $lane, repo: $repo, idea: $idea, status: "open", pattern: $pattern, pattern_from: $from,
+        {lane: $lane, repo: $repo, idea: $idea, pattern: $pattern, pattern_from: $from,
          gate: $gate, branch: $branch, workspace: $ws, owner: $owner, inputs: $i, created: $now,
          graph: ($p.nodes | map_values(walk(fill))), done: ($p.done // []),
          nodes: ($p.nodes | map_values({status: "waiting", retries: 0})),
@@ -284,7 +283,7 @@ list)
     [ -d "$dir" ] || exit 0
     for f in "$dir"/*.yaml; do
         [ -f "$f" ] || continue
-        st="$(yq -r '.status' "$f")"
+        st="$(lane_status "$f")"
         [ "$all" -eq 1 ] || [ "$st" != "closed" ] || continue
         printf '%s\t%s\t%s\n' "$(basename "$f" .yaml)" "$st" "$(read_json "$f" | jq -r "$LANE_TYPE_JQ lane_type")"
     done
@@ -493,7 +492,8 @@ done-extra)
         ! looks_secret "$text" || die "SECRET: that looks like a token, key or password; it is never stored" 2
         # a lane recorded done is not done any more: it goes back to open
         update '.done_extra = ((.done_extra // []) + [{text: $t, met: false, at: $now}])
-            | if .status == "done" then .status = "open" | .history += ["\($now) status = open"] else . end' "extra done: $text" --arg t "$text"
+            | if .state == "done" then .reopen = true | del(.recorded_done) | .history += ["\($now) reopened: a new extra done criterion"]
+              elif .recorded_done != null then del(.recorded_done) | .history += ["\($now) reopened: a new extra done criterion"] else . end' "extra done: $text" --arg t "$text"
     fi ;;
 set)
     need_lane
@@ -512,7 +512,9 @@ set)
         held="$(read_json "$file" | jq -r "$HELD_JQ"' open_conditions | join("; ")')" || die "could not read $file"
         [ -z "$held" ] || die "NOT DONE: lane $lane stays open: $held" 6
     fi
-    update '(if $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
+    # status is no key any more: done records the fact for the engine, open asks it to reopen
+    update '(if $k == "status" then (if $v == "done" then .recorded_done = $now else .reopen = true | del(.recorded_done) end)
+             elif $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
 agents)
     need_lane
     record_agents
@@ -523,8 +525,8 @@ disposed)
     update '.disposed = {by: $v, at: $now}' "agents disposed of ($value)" --arg v "$value" ;;
 close)
     need_lane
-    update "$GOAL_JQ"'.status = "closed"
-        | reduce [goals[] | select(.ended == null) | .node][] as $n (.;
+    update "$GOAL_JQ"'
+        reduce [goals[] | select(.ended == null) | .node][] as $n (.;
               open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed" --argjson sums "$(goal_sums "$file")"
     mkdir -p "$dir/closed"
     lock "$repo"
@@ -545,8 +547,10 @@ clear)
     unlock
     printf 'CLEARED %s %s\n' "$lane" "$dest" ;;
 restore)
-    # Only a closed lane, and only when no open lane has its name. Its last status comes from
-    # its history (status is only ever set by set, which records "status = open|done").
+    # Only a closed lane, and only when no open lane has its name. It comes back done when it
+    # was done before the close (its history: "state done -> closed"), else open, and the engine
+    # moves it (src/state.sh). A lane restored to done is also paused ("restored by the user"),
+    # so auto-close does not close it again; engine.sh resume lets it close.
     [ -n "$lane" ] || usage "lane.sh restore --lane L"
     [ "$(slug "$lane")" = "$lane" ] || die "LANE NAME: '$lane' is not a lane name" 2
     src="$dir/closed/$lane.yaml" file="$dir/$lane.yaml"
@@ -554,9 +558,10 @@ restore)
     lock "$repo"
     [ ! -e "$file" ] || { unlock; die "LANE EXISTS: $lane ($file) is open; close or rename it first" 6; }
     out="$(read_json "$src" | jq -c --arg now "$(now)" "$HELD_JQ"'
-        ([(.history // [])[] | capture(" status = (?<s>open|done)$") | .s][-1] // "open") as $last
-        | (if (unmet_extra | length) > 0 then "open" else $last end) as $s
-        | .status = $s
+        ([(.history // [])[] | capture(" state (?<s>[a-z]+) -> closed:") | .s][-1] // "") as $was
+        | (if ($was == "done" or .recorded_done != null) and (unmet_extra | length) == 0 then "done" else "open" end) as $s
+        | .restored = $s
+        | (if $s == "done" then .paused = {by: "user", text: "restored by the user", at: $now} else . end)
         # the goals the close closed are open again
         | (if .goals == null then . else .goals |= map(if .closed_with_lane == true then
               (.ended = null | .result = "" | .ref = "" | .ref_sum = "" | .output_sum = "" | .exit = null | del(.closed_with_lane)) else . end) end)
@@ -565,7 +570,7 @@ restore)
     rm -f "$src"
     unlock
     register_repo "$repo"
-    printf 'RESTORED %s %s %s\n' "$lane" "$(jq -r .status <<<"$out")" "$file" ;;
+    printf 'RESTORED %s %s %s\n' "$lane" "$(jq -r .restored <<<"$out")" "$file" ;;
 pause)
     need_lane
     case "$value" in
@@ -580,12 +585,12 @@ transition)
     from="$(yq -r '.state // ""' "$file")"
     [ -n "$from" ] || die "NOT MIGRATED: lane $lane has no state; engine.sh migrate first" 6
     [ "$from" != "$to" ] || { printf 'SAME %s %s\n' "$lane" "$to"; exit 0; }
-    read_json "$file" | jq -e --arg a "$from" --arg b "$to" "$STATE_JQ"' allowed($a; $b)' >/dev/null ||
+    # a file already in closed/ (lane.sh close) is closed whatever its state was
+    { [ "$closed" -eq 1 ] && [ "$to" = closed ]; } ||
+        read_json "$file" | jq -e --arg a "$from" --arg b "$to" "$STATE_JQ"' allowed($a; $b)' >/dev/null ||
         die "BAD MOVE: lane $lane cannot go from $from to $to" 6
     update '.state = $to | .state_since = $now | .state_reason = $r
-        | if $to == "done" then .status = "done"
-          elif $to == "closed" then .status = "closed"
-          elif (.status // "open") != "closed" then .status = "open" else . end' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason"
+        | del(.reopen, .restored, .status)' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason"
     printf 'STATE %s %s -> %s\n' "$lane" "$from" "$to" ;;
 migrate)
     need_lane
@@ -597,7 +602,7 @@ migrate)
         | .state = $s | .state_since = $now | .state_reason = "migrated"
         | (if .cleanup == "confirmed" then .close_permission = {by: "migrated", text: "cleanup confirmed by the user", at: $now} else . end)
         | (if .cleanup == "declined" then .paused = {by: "user", text: "kept by the user", at: $now} else . end)
-        | del(.merged_early)
+        | del(.merged_early, .status)
         | .history += ["\($now) state migrated: \(.status // "open") -> \($s)"]' "lane file migrated" --argjson closed "$closed"
     printf 'MIGRATED %s %s\n' "$lane" "$(yq -r '.state' "$file")" ;;
 *) usage "$USAGE" ;;

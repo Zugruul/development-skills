@@ -108,7 +108,7 @@ if [ "$cmd" = sweep ]; then
         queued=0
         case "$queue" in *" $lane "*) queued=1 left="${left#"$lane "}" ;; esac
         l="$(read_json "$f")" || { printf 'WAIT %s the lane file could not be read; next: tell the user\n' "$lane"; continue; }
-        jq -e '.status != "closed" and .pattern != "review" and ((.branch // "") | startswith("look/pr-") | not)' >/dev/null <<<"$l" || continue
+        jq -e '.state != "closed" and .pattern != "review" and ((.branch // "") | startswith("look/pr-") | not)' >/dev/null <<<"$l" || continue
         [ -n "$(jq -r "$PR_JQ" <<<"$l")" ] || continue
         # a queued lane was judged by its own orchestrator's toggles already
         [ "$queued" = 1 ] || case "$(automerge_state "$session" "$repo" "$lane")" in "on "*) ;; *) continue ;; esac
@@ -218,7 +218,7 @@ l="$(read_json "$file")" || die "could not read $file"
 branch="$(jq -r '.branch // ""' <<<"$l")"
 url="$(jq -r "$PR_JQ" <<<"$l")"
 pj=""
-if [ -n "$url" ] && [ "$(jq -r '.pattern' <<<"$l")" != review ] && [[ "$branch" != look/pr-* ]] && [ "$(jq -r '.status' <<<"$l")" != closed ]; then
+if [ -n "$url" ] && [ "$(jq -r '.pattern' <<<"$l")" != review ] && [[ "$branch" != look/pr-* ]] && [ "$(jq -r '.state' <<<"$l")" != closed ]; then
     pj="$(cd "$repo" && "$GH" pr view "$url" --json state,url,number,headRefOid,headRefName,baseRefName,isDraft,reviewDecision,mergeable,statusCheckRollup 2>/dev/null)" || pj=""
     # merged is final: no node, setting or check changes what comes next
     if jq -e --arg b "$branch" '.state == "MERGED" and ($b == "" or .headRefName == $b)' >/dev/null 2>&1 <<<"$pj"; then
@@ -233,7 +233,7 @@ case "$state" in "on "*) ;; *) no "auto-merge is off for this lane ($state): the
 [ -n "$branch" ] || no "no branch is recorded" "record it: lane.sh set --key branch"
 case "$branch" in look/pr-*) no "a review lane never merges" "nothing to merge" ;; esac
 [ "$(jq -r '.pattern' <<<"$l")" != review ] || no "a review lane never merges" "nothing to merge"
-[ "$(jq -r '.status' <<<"$l")" != closed ] || no "the lane is closed" "nothing to merge"
+[ "$(jq -r '.state' <<<"$l")" != closed ] || no "the lane is closed" "nothing to merge"
 jq -e '(.question // "") == ""' >/dev/null <<<"$l" || no "the lane has an open question" "ask the user"
 pattern="$(jq -r '.pattern' <<<"$l")"
 if [ -z "$method" ]; then
@@ -267,7 +267,7 @@ jq -e 'any(.graph[]; .gate)' >/dev/null <<<"$l" || no "the lane's graph has no g
 # "ask <n>: ..." is the form of a missing brief ask (orchestrate, "Check the brief before done")
 asks="$(jq -r '[(.done_extra // [])[] | select(.met != true) | .text | select(test("^\\s*ask\\s*#?[0-9]"; "i"))] | join("; ")' <<<"$l")" || die "could not read $file"
 [ -z "$asks" ] || no "an ask is not met: $asks" "send it to the implementer; once it is checked: lane.sh done-extra --met N"
-if jq -e '.status != "done" and any((.done // [])[]; type == "object" and .human)' >/dev/null <<<"$l"; then
+if jq -e '.state != "done" and any((.done // [])[]; type == "object" and .human)' >/dev/null <<<"$l"; then
     no "a done check that asks the user is not met" "ask the user"
 fi
 

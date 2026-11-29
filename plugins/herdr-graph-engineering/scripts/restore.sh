@@ -86,10 +86,10 @@ pane="$(jq -r '.result.root_pane.pane_id // ""' <<<"$out" 2>/dev/null)"
 [ -z "$ws" ] || lane_sh set --key workspace --value "$ws" || exit 1
 # only a lane restored as done is kept: a declined open lane would never settle to done
 keep=""
-[ "$(jq -r .status <<<"$lj")" != "done" ] || keep=declined
+[ "$(jq -r .state <<<"$lj")" != "done" ] || keep=declined
 lane_sh set --key cleanup --value "$keep" || exit 1
 # restored to DONE: no agent counts as undisposed until a node runs again
-if [ "$(jq -r .status <<<"$lj")" = "done" ] && [ "$(jq -r '.disposed.at // ""' <<<"$lj")" = "" ]; then
+if [ "$(jq -r .state <<<"$lj")" = "done" ] && [ "$(jq -r '.disposed.at // ""' <<<"$lj")" = "" ]; then
     lane_sh disposed --value user || exit 1
 fi
 printf 'WORKTREE %s %s\n' "$co" "${ws:-?}"

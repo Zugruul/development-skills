@@ -57,8 +57,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
-# shellcheck source=src/merged.sh
-. "$HERE/src/merged.sh"
+# shellcheck source=src/view.sh
+. "$HERE/src/view.sh"
 # shellcheck source=src/lost.sh
 . "$HERE/src/lost.sh"
 # shellcheck source=src/afk.sh
@@ -134,7 +134,7 @@ review_finished() { # file
 
 # Whether cleanup looks at the lane at all: it is done, or it is a finished review lane.
 candidate() { # file
-    [ "$(yq -r '.status' "$1")" = "done" ] && return 0
+    [ "$(lane_status "$1")" = "done" ] && return 0
     lane_kind "$1"
     [ "$KIND" = review ] && [ -n "$(review_finished "$1")" ]
 }
@@ -303,7 +303,7 @@ after_leftover() { # workspace
 early_check() { # file, lane
     local f="$1" l="$2" url pj q unfinished
     withdraw "$f" "$l"
-    if [ "$(yq -r '.status' "$f")" != open ] || [ "$(yq -r '.cleanup // ""' "$f")" = declined ]; then return 0; fi
+    if [ "$(lane_status "$f")" != open ] || [ "$(yq -r '.cleanup // ""' "$f")" = declined ]; then return 0; fi
     lane_kind "$f"
     url="$PR"
     side_merges "$f" "$l"
@@ -344,7 +344,7 @@ side_merges() { # file, lane
 # criterion or an open question of the user's holds it open (lane.sh refuses done).
 settle() { # file, lane
     local f="$1"
-    [ "$(yq -r '.status' "$f")" = open ] && [ "$(yq -r '.cleanup // ""' "$f")" != declined ] || return 0
+    [ "$(lane_status "$f")" = open ] && [ "$(yq -r '.cleanup // ""' "$f")" != declined ] || return 0
     read_json "$f" | jq -e "$HELD_JQ"' open_conditions == []' >/dev/null || return 0
     lane_kind "$f"
     if [ "$KIND" = review ]; then
@@ -365,7 +365,7 @@ settle() { # file, lane
 # Whether a lane that is otherwise finished (every node done or skipped, its own pull request
 # merged, or a finished review) stays open for an unmet extra done criterion. Sets HELD.
 held_back() { # file
-    [ "$(yq -r '.status' "$1")" = open ] && [ "$(yq -r '.cleanup // ""' "$1")" != declined ] || return 1
+    [ "$(lane_status "$1")" = open ] && [ "$(yq -r '.cleanup // ""' "$1")" != declined ] || return 1
     HELD="$(read_json "$1" | jq -r "$HELD_JQ"' unmet_extra | join("; ")')"
     [ -n "$HELD" ] || return 1
     lane_kind "$1"
@@ -401,7 +401,7 @@ check_lane() { # file
             [ "$KIND" != review ] || forwards "$f" "$l"
             [ -z "$FORWARDS" ] || printf '%s\n' "$FORWARDS"
             # auto-done and auto-close; findings still to forward wait for the user
-            if [ -z "$FORWARDS" ] && [ "$(yq -r '.status' "$f")" = "done" ]; then
+            if [ -z "$FORWARDS" ] && [ "$(lane_status "$f")" = "done" ]; then
                 ! auto_steps "$f" "$l" || return 0
             fi
             case "$was" in
@@ -543,7 +543,7 @@ afk_run() { # file, lane, [auto]
     ! asking "$f" merged-early || afk_wait "it was merged early"
     ! is_adopted "$f" || afk_wait "it is an adopted lane"
     # 2. done: every node done or skipped, and every extra done criterion met
-    read_json "$f" | jq -e '.status == "done" and all(.nodes[]; .status == "done" or .status == "skipped") and all((.done_extra // [])[]; .met == true)' >/dev/null ||
+    read_json "$f" | jq -e "$LSTATUS_JQ"' lstatus == "done" and all(.nodes[]; .status == "done" or .status == "skipped") and all((.done_extra // [])[]; .met == true)' >/dev/null ||
         afk_wait "the lane is not done (every node, and every extra done criterion)"
     # 3. a recorded pull request, which gh says is merged, from the lane's branch
     lane_kind "$f"

@@ -64,7 +64,7 @@ decisions="$(printf '%s' "$lj" | jq -r --argjson tabs "$tabs" --argjson closed "
       def st($n): $l.nodes[$n].status // "waiting";
       def passed($n): st($n) == "skipped" or (st($n) == "done" and ($l.nodes[$n].result // "pass") == "pass");
       def decided($n): st($n) == "done" or st($n) == "skipped";
-      (if $closed == 1 then "closed" elif $l.status != "open" then $l.status else "" end) as $over
+      (if $closed == 1 then "closed" elif ($l.state // "") | IN("done", "closed") then $l.state else "" end) as $over
     | $g | to_entries[] | select(.value.agent or .value.gate) | .key as $n | .value as $spec
     | ($l.nodes[$n] // {}) as $s | ($s.tab // "") as $t
     | if $t == "" then "KEEP\t\($n)\t-\t(no tab recorded)"

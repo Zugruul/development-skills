@@ -35,11 +35,11 @@ file="$(lane_file "$repo" "$lane")"
 lj="$(read_json "$file")" || die "could not read $file"
 tiers="$(human_tiers "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$repo" "$lane")"
 
-jq -r --argjson tiers "$tiers" "$HUMAN_JQ"'
+jq -r --argjson tiers "$tiers" "$LSTATUS_JQ$HUMAN_JQ"'
     . as $l
     | ($l.nodes | to_entries | map(select(.value.status == "failed" or (.value.status == "done" and .value.result == "changes"))) | map(.key)) as $failed
     | ($l.nodes | to_entries | map(select(.value.status == "running")) | map(.key)) as $running
-    | if $l.status != "open" then "NOTHING READY (lane is \($l.status))"
+    | if ($l | lstatus) != "open" then "NOTHING READY (lane is \($l | lstatus))"
       elif ($l.question // "") != "" then "NOTHING READY (open question: \($l.question))"
       elif ($failed | length) > 0 then "NOTHING READY (failed, not retried: \($failed | join(", ")))"
       elif all($l.nodes[]; .status == "done" or .status == "skipped") then "ALL NODES DONE"
@@ -58,7 +58,7 @@ jq -r --argjson tiers "$tiers" "$HUMAN_JQ"'
           else "NOTHING READY (no waiting node has its needs met)" end
       end,
     # the human nodes the orchestrator decides itself, ready or already asked
-    (select($l.status == "open")
+    (select(($l | lstatus) == "open")
      | $l.graph | to_entries[] | select(.value.human) | .key as $n
      | select((($l.nodes[$n].status == "waiting" and ($l.question // "") == "" and ($failed | length) == 0
                   and all((.value.needs // [])[]; $l.nodes[.].status == "done")

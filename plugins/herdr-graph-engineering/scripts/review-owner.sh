@@ -56,7 +56,7 @@ while IFS= read -r r; do
         [ -f "$f" ] || continue
         # shellcheck disable=SC2016  # $h, $live and $n are jq variables
         line="$(read_json "$f" | jq -r --arg h "$head" --argjson live "$live" '
-            select(.status != "closed" and (.branch // "") == $h)
+            select(.state != "closed" and (.branch // "") == $h)
             | ([.graph | to_entries[] | select(.value.agent and .value.access == "write") | .key][0] // "") as $n
             | ((.nodes[$n].agent // "") as $a | if $a != "" and ($live | index($a)) then $a else "-" end) as $agent
             | "\(.lane) \($agent) \(if $n == "" then "-" else $n end)"')" || continue
