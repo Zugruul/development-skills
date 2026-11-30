@@ -22,6 +22,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/goalline.sh
+. "$HERE/src/goalline.sh"
 
 USAGE="resume.sh [--session NAME] [--repo DIR]... [--fetch] [--out FILE] | --hook pre-compact|session-start"
 session="" repos="" fetch=0 out="" hook=""
@@ -117,7 +119,7 @@ while IFS="$(printf '\t')" read -r root lane; do
 done < <(jq -r '.[] | select(.section != "closed") | [.root, .lane] | @tsv' <<<"$view")
 
 # Per lane: the text block, and the next action (READY when ready.sh decides it).
-LANE_JQ='
+LANE_JQ="$RETRY_TEXT_JQ"'
 def one: gsub("[\r\n]+"; " ") | if length > 200 then .[0:200] + "..." else . end;
 def openprs: [.prs[] | select(.state == "OPEN")];
 def donecheck: if type == "string" then .
@@ -171,7 +173,7 @@ def block:
       + (if .workspace != "" then "  workspace \(.workspace)" else "" end) + (if .owner != "" then "  owner \(.owner)" else "" end),
     "  idea: \(.idea | one)",
     "  nodes: \([.nodes[] | "\(.node) \(.status)" + (if .result != "" then " \(.result)" else "" end)
-                 + (if .max > 0 and .retries > 0 then " retry \(.retries)/\(.max)" else "" end)
+                 + (retry_text(.retries; .max) | if . != "" then " " + . else "" end)
                  + (if .ref != "" then " \(.ref)" else "" end)] | join(" → "))",
     (if any(.nodes[]; .agent != "") then "  agents: \([.nodes[] | select(.agent != "") | "\(.agent) (\(.node)) \(if .live == "" then "gone" else .live end)"] | join("; "))" else empty end),
     ((.open_goals // [])[] | "  goal: \(.node) (open): \(.text | one)"),

@@ -68,7 +68,7 @@ echo "== merge state: a plan review does not hang on the head =="
 mlane pv preview 3
 mnode pv "done" plan review approve
 echo code >"$M_TMP/wt-pv/code.txt"; mg pv add -A; mg pv commit -q -m code
-mnode pv "done" impl tests
+mnode pv "done" impl impl-review tests
 mpr pv 3 OPEN
 check "ready after impl committed" "MERGE READY pv" "$(mcheck pv)"
 mlane cr pair 4

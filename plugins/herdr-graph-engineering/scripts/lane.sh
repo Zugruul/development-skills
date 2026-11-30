@@ -443,9 +443,10 @@ retry)
     [ "$nstatus" = failed ] || [ "$nresult" = changes ] || die "NOT FAILED: $node is $nstatus${nresult:+ ($nresult)}; only a failed node, or one that asks for changes, is retried" 6
     spec="$(yq -o=json ".graph[\"$node\"].retry // null" "$file")"
     [ "$spec" != "null" ] || die "NO RETRY: node $node has no retry edge; ask the user" 7
-    to="$(printf '%s' "$spec" | jq -r .to)" max="$(printf '%s' "$spec" | jq -r .max)"
+    to="$(printf '%s' "$spec" | jq -r .to)" max="$(printf '%s' "$spec" | jq -r '.max // ""')"
     done_retries="$(yq -r ".nodes[\"$to\"].retries // 0" "$file")"
-    if [ "$done_retries" -ge "$max" ]; then
+    # no default limit: only a max the pattern or lane set stops the retries (the retry clock asks)
+    if [ -n "$max" ] && [ "$done_retries" -ge "$max" ]; then
         update "$QJQ"' addq("Retry limit reached: \($to) was retried \($max) times and \($n) still fails. What now?"; $n; "retry-limit"; ""; $now)' \
             "$node failed, retry limit $max reached for $to" --arg n "$node" --arg to "$to" --argjson max "$max"
         printf 'RETRY LIMIT %s: %s retried %s/%s times; ask the user\n' "$lane" "$to" "$done_retries" "$max"
@@ -461,8 +462,8 @@ retry)
         | .nodes[$to].retry_from = $source
         | .nodes |= with_entries(if (.key | IN($reset[])) then .value.status = "waiting" | del(.value.result) | del(.value.exit) else . end)
         | .nodes[$to].retries += 1' \
-        "$node failed, retry $to $((done_retries + 1))/$max" --arg to "$to" --arg n "$node" --argjson sums "$(goal_sums "$file")"
-    printf 'RETRY %s %s %s/%s\n' "$lane" "$to" "$((done_retries + 1))" "$max" ;;
+        "$node failed, retry $to $((done_retries + 1))${max:+/$max}" --arg to "$to" --arg n "$node" --argjson sums "$(goal_sums "$file")"
+    printf 'RETRY %s %s %s%s\n' "$lane" "$to" "$((done_retries + 1))" "${max:+/$max}" ;;
 ask)
     need_lane
     [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"

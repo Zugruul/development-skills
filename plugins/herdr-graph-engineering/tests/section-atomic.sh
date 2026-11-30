@@ -65,22 +65,22 @@ done
 
 echo "== atomic: the loop and the shared retry budget =="
 at_done review changes
-at "a review that asks for changes retries impl" 0 "RETRY g impl 1/6" a_ lane retry --repo "$AT_REPO" --lane g --node review
+at "a review that asks for changes retries impl" 0 "RETRY g impl 1" a_ lane retry --repo "$AT_REPO" --lane g --node review
 check "after the retry only impl is ready" "READY impl agent atomic-implementer" "$(at_ready)"
 check_rc "and only impl" 1 "$(at_ready | grep -c .)"
 check "open stays done" "done" "$(at_lf g '.nodes.open.status')"
 at_fail() { a_ lane node --repo "$AT_REPO" --lane g --node "$1" --status failed --result fail --exit 1 >/dev/null; }
 for n in impl publish commits; do at_done "$n"; done
 at_fail tests
-at "one review retry and one gate retry share the count" 0 "RETRY g impl 2/6" a_ lane retry --repo "$AT_REPO" --lane g --node tests
+at "one review retry and one gate retry share the count" 0 "RETRY g impl 2" a_ lane retry --repo "$AT_REPO" --lane g --node tests
 for i in 3 4 5 6; do
     for n in impl publish commits; do at_done "$n"; done
     at_fail tests
-    at "retry $i of 6" 0 "RETRY g impl $i/6" a_ lane retry --repo "$AT_REPO" --lane g --node tests
+    at "retry $i" 0 "RETRY g impl $i" a_ lane retry --repo "$AT_REPO" --lane g --node tests
 done
 for n in impl publish commits; do at_done "$n"; done
 at_fail tests
-at "after 6 the user is asked" 7 "RETRY LIMIT g" a_ lane retry --repo "$AT_REPO" --lane g --node tests
+at "no limit (plan G.7): the 7th retry runs" 0 "RETRY g impl 7" a_ lane retry --repo "$AT_REPO" --lane g --node tests
 
 at_new nr "${AT_IN[@]}" >/dev/null 2>&1
 for n in open impl publish; do at_node_done nr "$n"; done

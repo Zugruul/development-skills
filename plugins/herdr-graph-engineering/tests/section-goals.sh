@@ -299,6 +299,7 @@ check "and the failed goal keeps its result" "fail" "$(gq rt3 tests '.[0].result
 onode rt3 impl "done" >/dev/null
 check "recording the target drops a pending retry_from, and keeps after in the added entry" "null tests" "$(olf .nodes.impl.retry_from rt3) $(gq rt3 impl '.[-1].after')"
 onew rt4 pair
+yq -i '.graph.tests.retry.max = 3' "$O_DIR/rt4.yaml"  # the lane sets a limit; no pattern does (G.7)
 for i in 1 2 3; do onode rt4 impl "done" >/dev/null; onode rt4 tests failed >/dev/null; ol retry --lane rt4 --node tests >/dev/null; done
 onode rt4 impl "done" >/dev/null; onode rt4 tests failed >/dev/null
 before="$(yq -o=json '.goals' "$O_DIR/rt4.yaml")"
@@ -326,7 +327,7 @@ onew v pair
 check "a lane made before goals has none" "null" "$(sg v)"
 onode v impl running --goal "Make it work" >/dev/null
 check "the current goal is the running node's" "current impl Make it work " "$(line v)"
-check "with its start, retry count, limit and no more" "true 0 3 0 false" "$(sg v | jq -r '"\(.started != null) \(.retry) \(.max) \(.more) \(.answered)"')"
+check "with its start, retry count, no limit and no more" "true 0 0 0 false" "$(sg v | jq -r '"\(.started != null) \(.retry) \(.max) \(.more) \(.answered)"')"
 check "the view carries no goal history" "false" "$(sj | jq 'any(.[]; has("goals"))')"
 check "nor a goal for each node" "false" "$(sj | jq 'any(.[].nodes[]; has("goal"))')"
 onode v impl "done" >/dev/null
@@ -423,7 +424,7 @@ out="$(pframe 60)"
 check "after a failure, the last goal and its result" "◎ last tests: Gate passes: npm test · fail" "$out"
 pp lane retry --repo "$P_REPO" --lane checkout-retry --node tests >/dev/null
 pn checkout-retry impl running --goal "Fix it"
-check "with the retry count" "(retry 1/3)" "$(pframe 60)"
+check "with the retry count" "(retry 1)" "$(pframe 60)"
 pn checkout-retry impl "done"; pn checkout-retry tests "done"
 check_absent "no line between two good steps" "◎" "$(pframe 60)"
 pp lane new --repo "$P_REPO" --lane old-lane --pattern investigate --idea y >/dev/null

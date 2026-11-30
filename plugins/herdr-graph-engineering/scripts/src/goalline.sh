@@ -8,8 +8,13 @@
 # jq programs are single-quoted on purpose: $names in them are jq variables.
 # shellcheck disable=SC2016,SC2034
 
+# retry_text(retries; max): "retry n/max" with a max, "retry n" without one, "" before a retry.
+# Every reader shows a retry count through it (plan G.7: no default limit).
+RETRY_TEXT_JQ='
+    def retry_text($r; $m): if ($r // 0) > 0 then "retry \($r)" + (if ($m // 0) > 0 then "/\($m)" else "" end) else "" end;'
+
 # Goes into panel.sh's body program, after its $c and its wrap($n).
-GOAL_LINE_JQ='
+GOAL_LINE_JQ="$RETRY_TEXT_JQ"'
     def goalage: (now - (fromdateiso8601) | floor) | if . < 0 then 0 else . end
         | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m" else "\(. / 3600 | floor)h" end;
     # input: a lane with a goal -> its styled rows, at most $rows of $n columns
@@ -18,7 +23,7 @@ GOAL_LINE_JQ='
         | ($g.state == "last") as $old
         | "◎ \(if $old then "last " else "" end)\($g.node): " as $head
         | def tail($retry; $age):
-              (if $retry and $g.retry > 0 and $g.max > 0 then " (retry \($g.retry)/\($g.max))" else "" end)
+              (if $retry and $g.retry > 0 then " (\(retry_text($g.retry; $g.max)))" else "" end)
               + (if $old then " · \($g.result)"
                  elif $g.answered then " · answered, not yet recorded"
                  elif $age and $g.started != null then " · \($g.started | goalage)" else "" end)

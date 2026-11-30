@@ -284,10 +284,10 @@ buttons() { # width, interval, row, active filter groups
 body() { # selected index, width
     jq -r --argjson sel "$1" --argjson w "$2" --argjson c "$STYLE" --arg folded "$FOLDED" --argjson seen "$SEEN" \
         --arg curid "$CURID" --arg armed "$ARMED" --argjson all "$ALLCLOSED" --argjson orch "$ORCH" --argjson f "$FILTER" --argjson peek "$PEEK" \
-        "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$FILTER_JQ$REVIEW_JQ"'
+        "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$FILTER_JQ$REVIEW_JQ$RETRY_TEXT_JQ"'
         def plain: gsub("\u001b\\[[0-9;]*[A-Za-z]"; "");
         def chain: [.nodes[] | "\(.node) \(markcolour)\(mark)"
-                     + (if .max > 0 and .retries > 0 then " \(.retries)/\(.max)" else "" end) + $c.fg]
+                     + (retry_text(.retries; .max) | if . != "" then " " + ltrimstr("retry ") else "" end) + $c.fg]
                    | join(" \($c.grey)→\($c.fg) ");
         def isfolded: .lane as $n | ($folded | contains("|\($n)|")) != (.section == "closed");
         # a button: {id, key (armed as [confirm]; "" never), label, green} -> + {t: styled, n: columns}

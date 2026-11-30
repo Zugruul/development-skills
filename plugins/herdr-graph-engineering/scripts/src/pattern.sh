@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # src/pattern.sh -- sourced after src/common.sh; not run by itself.
 # The pattern language, frozen: four node types (agent, gate, human, pr: draft) and three edge
-# kinds (needs, when, retry with max). No expressions.
+# kinds (needs, when, retry with an optional max; no default limit). No expressions.
 #   pattern_problems JSON REPO -> one problem per line on stdout, nothing when valid
 
 # shellcheck disable=SC2016  # $p and $n are jq variables
@@ -32,7 +32,7 @@ PATTERN_JQ='
       (if $v | has("retry") then
         ($v.retry | if type != "object" then "node \($n): retry must be a map" else
           (if (.to | IN(names[])) then empty else "node \($n): retry.to must name a node" end),
-          (if (.max | type) == "number" and .max >= 1 and .max <= 10 and (.max | floor) == .max then empty else "node \($n): retry needs max, a whole number from 1 to 10" end),
+          (if has("max") | not then empty elif (.max | type) == "number" and .max >= 1 and .max <= 10 and (.max | floor) == .max then empty else "node \($n): retry max, when set, is a whole number from 1 to 10" end),
           (if has("on") and (.on | IN("fail", "changes") | not) then "node \($n): retry.on must be fail or changes" else empty end),
           (keys - ["to", "max", "on"] | .[] | "node \($n): retry: unknown key \(.)")
         end)

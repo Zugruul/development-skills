@@ -23,6 +23,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
+# shellcheck source=src/goalline.sh
+. "$HERE/src/goalline.sh"
 
 mode="text" repos="" cached=0 nogh="" wait=--wait
 while [ $# -gt 0 ]; do
@@ -62,11 +64,11 @@ json) printf '%s\n' "$view" ;;
 tokens)
     command -v herdr >/dev/null 2>&1 || exit 0
     a="$(herdr agent list 2>/dev/null)" && agents="$(jq -ce '[.result.agents[] | {name: (.name // ""), pane: (.pane_id // "")}]' <<<"$a" 2>/dev/null)" || agents="[]"
-    jq -r --argjson agents "$agents" '
+    jq -r --argjson agents "$agents" "$RETRY_TEXT_JQ"'
         ($agents | map({(.name): .pane}) | add // {}) as $pane
         | .[] | .lane as $lane | (.nodes | map("\(.node) \(.status)") | join(" > ")) as $chain
         | .nodes[] | select(.agent != "" and ($pane[.agent] // "") != "")
-        | [$pane[.agent], $lane, .node, (if .max > 0 and .retries > 0 then "\(.status) \(.retries)/\(.max)" else .status end)] | @tsv' <<<"$open_view" |
+        | [$pane[.agent], $lane, .node, (if (.retries // 0) > 0 then "\(.status) \(retry_text(.retries; .max) | ltrimstr("retry "))" else .status end)] | @tsv' <<<"$open_view" |
         while IFS="$(printf '\t')" read -r pane lane node step; do
             herdr pane report-metadata "$pane" --source herdr-graph --token "lane=$lane" --token "node=$node" --token "step=$step" >/dev/null 2>&1 || true
         done ;;
@@ -81,11 +83,11 @@ line)
                  (if $w > 0 then "🟡 \($w)" else empty end), (if $m > 0 then "🔵 \($m)" else empty end),
                  (if $d > 0 then "🟢 \($d)" else empty end) ] | join("  ") end' <<<"$open_view" ;;
 text)
-    jq -r --argjson closed "$(jq -c 'map(select(.section == "closed") | .lane)' <<<"$view")" "$STYLE_JQ_PR"'
+    jq -r --argjson closed "$(jq -c 'map(select(.section == "closed") | .lane)' <<<"$view")" "$STYLE_JQ_PR$RETRY_TEXT_JQ"'
         def mark: if .status == "done" and .result == "changes" then "✗" elif .status == "done" then "✓"
                   elif .status == "running" then "⟳" elif .status == "failed" then "✗"
                   elif .status == "blocked" then "?" elif .status == "skipped" then "–" else "·" end;
-        def chain: [.nodes[] | "\(.node) \(mark)" + (if .max > 0 and .retries > 0 then " retry \(.retries)/\(.max)" else "" end)] | join(" → ");
+        def chain: [.nodes[] | "\(.node) \(mark)" + (retry_text(.retries; .max) | if . != "" then " " + . else "" end)] | join(" → ");
         def goalline: if .goal == null then ""
             elif .goal.state == "current" then "\n    goal: \(.goal.node): \(.goal.text)"
                 + (if .goal.answered then " (answered, not yet recorded)" else "" end)

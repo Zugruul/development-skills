@@ -28,7 +28,7 @@ yr lane new --repo "$Y_REPO" --lane m2 --pattern-file "$Y_TMP/two.yaml" --idea x
 yfail() { yr lane node --repo "$Y_REPO" --lane "$1" --node impl --status "done" --result pass >/dev/null 2>&1; yr lane node --repo "$Y_REPO" --lane "$1" --node tests --status failed --result fail --exit 1 >/dev/null 2>&1; yr lane retry --repo "$Y_REPO" --lane "$1" --node tests 2>&1; }
 yfail m2 >/dev/null; yfail m2 >/dev/null
 check "a max of 2 stops at 2 and asks" "RETRY LIMIT m2" "$(yfail m2)"
-for i in 1 2 3 4 5 6; do yfail p-solo >/dev/null; done
+for _ in 1 2 3 4 5 6; do yfail p-solo >/dev/null; done
 out="$(yfail p-solo)"
 check "without a max the 7th retry runs" "RETRY p-solo impl 7" "$out"
 check "with no limit question" "0" "$(yq -r '[.questions[] | select(.answer == null)] | length' "$Y_REPO/.git/herdr-graph/p-solo.yaml")"
@@ -42,9 +42,9 @@ echo "== retry: the preview pattern (G.5) =="
 pv="$PLUGIN/patterns/preview.yaml"
 check "plan, review, approve, impl, impl-review, tests" "plan review approve impl impl-review tests" "$(yq -r '.nodes | keys | join(" ")' "$pv")"
 check "approve retries the plan on changes" "plan changes" "$(yq -r '.nodes.approve.retry | "\(.to) \(.on)"' "$pv")"
-check "impl-review is an adversarial read-only review of impl" "reviewer read impl" "$(yq -r '.nodes."impl-review" | "\(.agent) \(.access) \(.needs | join(","))"' "$pv")"
+check "impl-review is an adversarial read-only review of impl" "reviewer read impl" "$(yq -o=json '.nodes."impl-review"' "$pv" | jq -r '"\(.agent) \(.access) \(.needs | join(","))"')"
 check "it retries impl on changes" "impl changes" "$(yq -r '.nodes."impl-review".retry | "\(.to) \(.on)"' "$pv")"
-check "tests need impl-review, when pass, retry impl on fail" "impl-review pass impl fail" "$(yq -r '.nodes.tests | "\(.needs | join(",")) \(.when) \(.retry.to) \(.retry.on)"' "$pv")"
+check "tests need impl-review, when pass, retry impl on fail" "impl-review pass impl fail" "$(yq -o=json '.nodes.tests' "$pv" | jq -r '"\(.needs | join(",")) \(.when) \(.retry.to) \(.retry.on)"')"
 check "it is a valid pattern" "PATTERN OK" "$(yr check-pattern --name preview --repo "$Y_REPO" 2>&1)"
 
 rm -rf "$Y_TMP"
