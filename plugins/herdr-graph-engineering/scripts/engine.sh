@@ -23,6 +23,8 @@
 #   engine.sh pause|resume --lane L [--repo DIR] [--text WHY]   set or clear the user's pause
 #   engine.sh loop [--ensure]          the timer (E.9): a tick every HERDR_GRAPH_TICK_EVERY s (60)
 #   engine.sh why --lane L [--repo DIR]   one line: shown, since, reason, what holds it
+#   engine.sh release --lane L [--repo DIR]   release every owned entry (the release step of close,
+#       in any state; lane.sh close runs it): refused while an entry is creating or unconfirmed
 #   engine.sh close --lane L [--repo DIR] [--yes] [--question ID]   DONE -> CLOSED (E.8), the only way:
 #       permission: --yes (the user said yes; --question names the question it answered) or auto-close
 #       on for the lane; never while paused. Preconditions: no owned entry `creating` or `unconfirmed`;
@@ -31,7 +33,10 @@
 #       (herdr tab close while the tab is in its workspace), workspace and worktree as one step (the
 #       absence rule, the identity check, then today's worktree checks; herdr worktree remove, never
 #       --force). Already absent counts only when a successful read proves it. A failed step keeps
-#       the lane DONE and says why. The branch and the pull request are never touched.
+#       the lane DONE and says why. The branch and the pull request are never touched. A done
+#       review lane prints FORWARD <lane> <pr url> <owner repo> <owner lane> <agent|-> <node|->
+#       (review-owner.sh) instead of the close question, and no close runs, until its findings were
+#       forwarded or declined (lane.sh set --key forwarded).
 # Facts read: the lane files, `herdr agent list` (src/view.sh), and with gh (not with --no-gh) the
 # lane's own pull request and the ones it mentions (E.1). Every write goes through
 # lane.sh with HERDR_GRAPH_IN_TICK=1, so the engine's own writes request no tick.
@@ -61,7 +66,7 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
 
-USAGE="engine.sh tick [--lane L] [--repo DIR]... [--no-gh] [--wait] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID]"
+USAGE="engine.sh release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -285,6 +290,23 @@ reason_for() {
 # E.7, E.8 What the engine does itself for a merged or done lane: a merged lane's agents are
 # released while auto-done is on (dispose.sh, which keeps its busy and feedback checks); a done lane
 # is closed while auto-close is on and it is not paused, else the user is asked once.
+# forwards LANE-JSON: one FORWARD line per reviewed pull request that an open lane owns, for a
+# done review lane whose findings were neither forwarded nor declined (review-owner.sh)
+forwards() {
+    local lj="$1" r p line
+    [ "$(jq -r '.pattern // ""' <<<"$lj")" = review ] || [ "$(jq -r '.pattern // ""' <<<"$lj")" = review-stack ] || return 0
+    [ -z "$(jq -r '.forwarded // ""' <<<"$lj")" ] || return 0
+    r="$(jq -r '.root // ""' <<<"$lj")"
+    [ -n "$r" ] || r="$(repo_list | head -1)"
+    jq -r '[(.inputs.pr // empty), (.graph[] | select(.agent == "poster") | .brief // "" | scan("https?://[^ ,]*[0-9]"))] | unique[]' <<<"$lj" |
+        while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            (cd "$r" 2>/dev/null && bash "$HERE/review-owner.sh" --pr "$p" 2>/dev/null) | while IFS= read -r line; do
+                case "$line" in "OWNER "*) printf 'FORWARD %s %s %s\n' "$(jq -r .lane <<<"$lj")" "$p" "${line#OWNER }" ;; esac
+            done
+        done
+}
+
 act() { # repo file
     local r="$1" f="$2" n lj st sess out
     lj="$(read_json "$f" 2>/dev/null)" || return 0
@@ -300,6 +322,8 @@ act() { # repo file
         esac ;;
     done)
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || return 0
+        out="$(forwards "$(jq -c --arg r "$r" '.root = $r' <<<"$lj")")"
+        if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
         case "$(toggle_state autoclose "$sess" "$r" "$n")" in
         "on "*)
             out="$(IN_ACT=1 lane="$n" repos="$r" yes=0 close_lane 2>&1)" && { printf 'DID %s %s under auto-close\n' "$n" "$out"; MOVED=1
@@ -467,43 +491,18 @@ worktree_kept() { # repo lane-json path -> a reason, or nothing
     [ -z "$other" ] || echo "lane $other records the same checkout"
 }
 
-close_lane() {
-    local r n f lj st url pst ent kind ws path tab out wl gl why fails="" e
-    r="$(repo_list | head -1)"
-    [ -n "$r" ] || die "no repository" 2
-    n="$lane" f="$(lane_file "$r" "$lane")"
-    [ -f "$f" ] || die "NO LANE: $lane" 6
+# unsure_entries LANE-JSON: the owned entries that block any release ("" when none)
+unsure_entries() {
+    jq -r '[(.owned // [])[] | select(.status | IN("creating", "unconfirmed"))
+        | if .status == "creating" then "creation not confirmed: \(.kind) started \(.at)" else "\(.kind) \(.name // .workspace // .tab // "?") not confirmed (old lane file, unconfirmed)" end] | join("; ")' <<<"$1"
+}
+
+# release_owned REPO LANE FILE: release every owned entry by its exact id, in order: agents, tabs,
+# workspace and worktree. Sets $fails ("" when every entry is released, not ours or found absent).
+release_owned() {
+    local r="$1" n="$2" f="$3" lj ent kind e out tab ws path wl gl listed inlist why
     lj="$(read_json "$f")"
-    st="$(jq -r '.state // ""' <<<"$lj")"
-    [ "$st" = "done" ] || die "NOT CLOSED: lane $n is $st; only a done lane closes" 6
-    [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $n is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
-    # permission, recorded
-    if [ "$yes" -eq 1 ]; then
-        lane_sh note --repo "$r" --lane "$n" --text "close: the user said yes${qid:+ (question $qid)}" >/dev/null
-    elif [ "$(jq -r '.close_permission.by // ""' <<<"$lj")" != "" ]; then
-        :
-    else
-        case "$(toggle_state autoclose "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")" in
-            "on "*) lane_sh note --repo "$r" --lane "$n" --text "close: auto-close on" >/dev/null ;;
-            *) die "NOT CLOSED: auto-close is off for lane $n; ask the user, then engine.sh close --yes" 6 ;;
-        esac
-    fi
-    # preconditions
-    why="$(jq -r '[(.owned // [])[] | select(.status | IN("creating", "unconfirmed"))
-        | if .status == "creating" then "creation not confirmed: \(.kind) started \(.at)" else "\(.kind) \(.name // .workspace // .tab // "?") not confirmed (old lane file)" end] | join("; ")' <<<"$lj")"
-    [ -z "$why" ] || die "NOT CLOSED: $why; ask the user" 6
-    url="$(jq -r "$PR_JQ" <<<"$lj")"
-    if [ -n "$url" ] || [ -n "$(jq -r '.facts.pr.url // ""' <<<"$lj")" ]; then
-        [ "$(jq -r '.facts.pr.state // ""' <<<"$lj")" = MERGED ] || { lane_sh facts --repo "$r" --lane "$n" --key pr --value '{"state":"UNKNOWN","error":"read again for the close"}' >/dev/null; own_pr "$r" "$f"; }
-        lj="$(read_json "$f")"
-        pst="$(jq -r '.facts.pr.state // ""' <<<"$lj")"
-        case "$pst" in
-            MERGED | CLOSED) ;;
-            OPEN) die "NOT CLOSED: PR #$(jq -r '.facts.pr.number' <<<"$lj") is open; close it on GitHub or merge it" 6 ;;
-            *) die "NOT CLOSED: PR facts unknown: $(jq -r '.facts.pr.error // "no read"' <<<"$lj")" 6 ;;
-        esac
-    fi
-    # release, in order: agents, tabs, workspace and worktree
+    fails=""
     while IFS=$'\t' read -r ent kind; do
         [ -n "$ent" ] || continue
         e="$(jq -c --argjson n "$ent" '.owned[] | select(.n == $n)' <<<"$(read_json "$f")")"
@@ -551,6 +550,48 @@ close_lane() {
             lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "worktree removed" >/dev/null ;;
         esac
     done < <(jq -r '[(.owned // [])[] | select(.status == "owned")] | sort_by({agent: 0, tab: 1, workspace: 2, worktree: 2}[.kind]) | .[] | [.n, .kind] | @tsv' <<<"$lj")
+}
+
+close_lane() {
+    local r n f lj st url pst ent kind ws path tab out wl gl why fails="" e
+    r="$(repo_list | head -1)"
+    [ -n "$r" ] || die "no repository" 2
+    n="$lane" f="$(lane_file "$r" "$lane")"
+    [ -f "$f" ] || die "NO LANE: $lane" 6
+    lj="$(read_json "$f")"
+    st="$(jq -r '.state // ""' <<<"$lj")"
+    [ "$st" = "done" ] || die "NOT CLOSED: lane $n is $st; only a done lane closes" 6
+    [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $n is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
+    # permission, recorded
+    if [ "$yes" -eq 1 ]; then
+        lane_sh note --repo "$r" --lane "$n" --text "close: the user said yes${qid:+ (question $qid)}" >/dev/null
+    elif [ "$(jq -r '.close_permission.by // ""' <<<"$lj")" != "" ]; then
+        :
+    else
+        case "$(toggle_state autoclose "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")" in
+            "on "*) lane_sh note --repo "$r" --lane "$n" --text "close: auto-close on" >/dev/null ;;
+            *) die "NOT CLOSED: auto-close is off for lane $n; ask the user, then engine.sh close --yes" 6 ;;
+        esac
+    fi
+    # preconditions
+    why="$(unsure_entries "$lj")"
+    [ -z "$why" ] || die "NOT CLOSED: $why; ask the user" 6
+    # a review lane offers its findings to the reviewed pull request's owner first
+    if [ -n "$(forwards "$lj")" ]; then
+        die "NOT CLOSED: the findings of review lane $n were neither forwarded nor declined; forward them (the FORWARD line of engine.sh tick) or lane.sh set --key forwarded --value declined" 6
+    fi
+    url="$(jq -r "$PR_JQ" <<<"$lj")"
+    if [ -n "$url" ] || [ -n "$(jq -r '.facts.pr.url // ""' <<<"$lj")" ]; then
+        [ "$(jq -r '.facts.pr.state // ""' <<<"$lj")" = MERGED ] || { lane_sh facts --repo "$r" --lane "$n" --key pr --value '{"state":"UNKNOWN","error":"read again for the close"}' >/dev/null; own_pr "$r" "$f"; }
+        lj="$(read_json "$f")"
+        pst="$(jq -r '.facts.pr.state // ""' <<<"$lj")"
+        case "$pst" in
+            MERGED | CLOSED) ;;
+            OPEN) die "NOT CLOSED: PR #$(jq -r '.facts.pr.number' <<<"$lj") is open; close it on GitHub or merge it" 6 ;;
+            *) die "NOT CLOSED: PR facts unknown: $(jq -r '.facts.pr.error // "no read"' <<<"$lj")" 6 ;;
+        esac
+    fi
+    release_owned "$r" "$n" "$f"
     if [ -n "$fails" ]; then
         lane_sh note --repo "$r" --lane "$n" --text "close failed: $fails" >/dev/null
         die "NOT CLOSED: close failed: $fails" 6
@@ -582,6 +623,21 @@ tick) tick ;;
 loop) loop "$([ "$text" = ensure ] && echo 1 || echo 0)" ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
 close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes]"; close_lane ;;
+release)
+    # every owned entry by its exact id, whatever the state (lane.sh close calls it)
+    [ -n "$lane" ] || usage "engine.sh release --lane L [--repo DIR]"
+    r="$(repo_list | head -1)"
+    [ -n "$r" ] || die "no repository" 2
+    f="$(lane_file "$r" "$lane")"
+    [ -f "$f" ] || die "NO LANE: $lane" 6
+    why="$(unsure_entries "$(read_json "$f")")"
+    [ -z "$why" ] || die "NOT RELEASED: $why; ask the user" 6
+    release_owned "$r" "$lane" "$f"
+    if [ -n "$fails" ]; then
+        lane_sh note --repo "$r" --lane "$lane" --text "release failed: $fails" >/dev/null
+        die "NOT RELEASED: $fails" 6
+    fi
+    printf 'RELEASED %s\n' "$lane" ;;
 migrate)
     while IFS= read -r r; do
         [ -n "$r" ] || continue

@@ -70,7 +70,8 @@
 #                                                 (also done whenever a node with an agent is recorded)
 #   lane.sh disposed --lane L --value user|auto    record the agents as disposed of (by dispose.sh; a node
 #                                                 that starts running again takes it back)
-#   lane.sh close --lane L                        move the file to closed/
+#   lane.sh close --lane L                        move the file to closed/, after engine.sh release of every
+#                                                 owned entry (refused when one fails or is not confirmed)
 #   lane.sh clear --lane L                        a closed lane: move its file to closed/cleared/ (kept, off the panel)
 #   lane.sh restore --lane L                      a closed lane: move its file back to the open lanes with its last
 #                                                 status (open or done); the record only, never a worktree or branch
@@ -562,12 +563,10 @@ disposed)
     update '.disposed = {by: $v, at: $now}' "agents disposed of ($value)" --arg v "$value" ;;
 close)
     need_lane
-    # engine.sh close releases every resource the lane created before it calls this. A direct close
-    # (a lane closed by hand) releases nothing: what is still owned is marked left, with a warning
-    held="$(read_json "$file" | jq -r '[(.owned // [])[] | select(.status | IN("owned", "creating", "unconfirmed")) | "\(.kind) \(.name // .tab // .workspace // .path // "?") (\(.status))"] | join(", ")')"
-    if [ -n "$held" ]; then
-        printf 'WARNING: lane %s closes with resources not released: %s (engine.sh close releases them)\n' "$lane" "$held" >&2
-        update '(.owned[] | select(.status | IN("owned", "creating", "unconfirmed"))) |= (.left = .status | .status = "left")' "closed with resources not released: $held"
+    # every resource the lane created is released first, by its exact id (engine.sh release; engine.sh
+    # close has already done it): a failed or unsure release refuses the close
+    if [ -n "$(read_json "$file" | jq -r '[(.owned // [])[] | select(.status | IN("owned", "creating", "unconfirmed"))] | .[0].n // ""')" ]; then
+        out="$(bash "$HERE/engine.sh" release --repo "$repo" --lane "$lane" 2>&1)" || die "NOT CLOSED: ${out#NOT RELEASED: }" 6
     fi
     update "$GOAL_JQ"'
         reduce [goals[] | select(.ended == null) | .node][] as $n (.;
