@@ -6,10 +6,12 @@
 #                      sees no pid file or a whole one) and returns 0: the caller runs the tick.
 #                      On failure the stale rule runs, and it returns 1.
 #   tick_run DIR       the holder, before it reads facts: removes the flag
-#   tick_wait DIR S    a reader (engine.sh tick --wait): waits up to S seconds for the lock
+#   tick_wait DIR S    a reader (engine.sh tick --wait): waits up to S seconds for the lock, with
+#                      a mark (.tick-waiter.<pid>) so the holder hands the lock over
 #   tick_finish DIR    the holder: releases the lock first (pid file, then the folder), then checks
 #                      the flag; flag present and the lock taken again: returns 0 (run once more),
-#                      else 1
+#                      else 1. While a live reader waits it returns 1: the reader runs next (its
+#                      tick_run covers the flag), so event requests never starve it
 # Why no event is lost: a caller writes the flag before it tries the lock, so either its mkdir
 # succeeds, or a holder has the lock after the flag exists and sees it after its rmdir (unless a
 # later run already removed it, and that run started after the event).
@@ -41,12 +43,24 @@ tick_request() { # dir
 # tick_wait DIR SECONDS: a reader that needs the current view waits for the holder (or the stale
 # rule) and takes the lock itself; 0 when it holds the lock, 1 after SECONDS.
 tick_wait() {
-    local d="$1" end=$((SECONDS + $2)) l
-    l="$(tick_lock_dir "$d")"
+    local d="$1" end=$((SECONDS + $2)) l mark rc=1
+    l="$(tick_lock_dir "$d")" mark="$1/.tick-waiter.${BASHPID:-$$}"
+    : >"$mark"
     while [ "$SECONDS" -lt "$end" ]; do
         sleep 0.1
-        tick_take "$d" && return 0
-        if lock_reap "$l"; then tick_take "$d" && return 0; fi
+        tick_take "$d" && { rc=0; break; }
+        if lock_reap "$l"; then tick_take "$d" && { rc=0; break; }; fi
+    done
+    rm -f "$mark"
+    return "$rc"
+}
+
+tick_waiter() { # dir: 0 when a live reader waits for the lock
+    local f
+    for f in "$1"/.tick-waiter.*; do
+        [ -e "$f" ] || continue
+        kill -0 "${f##*.}" 2>/dev/null && return 0
+        rm -f "$f"
     done
     return 1
 }
@@ -59,5 +73,6 @@ tick_finish() { # dir
     rm -f "$l/pid"
     rmdir "$l" 2>/dev/null
     [ -e "$d/.tick-again" ] || return 1
+    ! tick_waiter "$d" || return 1
     tick_take "$d"
 }

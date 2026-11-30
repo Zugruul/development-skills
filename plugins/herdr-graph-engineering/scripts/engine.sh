@@ -17,7 +17,9 @@
 #       Without --repo: every repository that may hold lanes (lane_repos), or the current one
 #       with --lane. While another tick holds a folder's lock, the request leaves the again flag
 #       for it and returns; with --wait (a reader that needs the current view) it waits up to
-#       HERDR_GRAPH_TICK_WAIT seconds (20) for the lock and runs the tick itself.
+#       HERDR_GRAPH_TICK_WAIT seconds (120) for the lock and runs the tick itself; the holder
+#       hands the lock to it at its end instead of running again. With HERDR_GRAPH_EVENT set (an
+#       event or the panel: signal.sh, notify.sh) --wait is ignored: an event never waits.
 #   engine.sh migrate [--repo DIR]...  map every lane file without .state, open and closed,
 #       once; no gh, no herdr call (lane.sh migrate)
 #   engine.sh pause|resume --lane L [--repo DIR] [--text WHY] [--until LANE|PR-URL]   set or clear the user's hold
@@ -483,7 +485,7 @@ tick() {
         [ -d "$d" ] || continue
         # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
         if ! tick_request "$d"; then
-            { [ "$wait" -eq 1 ] && tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-20}"; } || continue
+            { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ] && tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}"; } || continue
         fi
         while :; do
             tick_run "$d"
