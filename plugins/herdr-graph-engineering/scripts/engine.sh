@@ -124,7 +124,6 @@ $2"; shift 2 ;;
 done
 require_tools jq yq git
 export HERDR_GRAPH_IN_TICK=1
-PR_FIELDS="number,url,state,isDraft,reviewDecision,isCrossRepository,headRefName,headRefOid,baseRefName,mergedAt,createdAt"
 
 lane_sh() { bash "$HERE/lane.sh" "$@"; }
 
@@ -184,10 +183,10 @@ NO_FACTS="no GitHub facts yet: the fetcher has not read this repository (engine.
 # APPROVED, CHANGES_REQUESTED or DISMISSED one decides; an approval counts on the head, or on an
 # older commit when the lane's own diff is the same (src/owndiff.sh). A failed read is UNKNOWN.
 bot_facts() {
-    local r="$1" f="$2" pr="$3" bots nwo num out v head c base
+    local r="$1" f="$2" pr="$3" bots out v head c base
     bots="$(yq -o=json '.definition.bots // []' "$f" 2>/dev/null)"
     [ "$(jq 'length' <<<"$bots")" -gt 0 ] || return 0
-    num="$(jq -r .number <<<"$pr")" head="$(jq -r '.headRefOid // ""' <<<"$pr")"
+    head="$(jq -r '.headRefOid // ""' <<<"$pr")"
     base="origin/$(jq -r '.baseRefName // "main"' <<<"$pr")"
     git -C "$r" rev-parse --verify -q "$base" >/dev/null || base="${base#origin/}"
     # the cached reviews, in the REST shape the rules below read
