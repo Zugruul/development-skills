@@ -2,7 +2,8 @@
 # shellcheck source-path=SCRIPTDIR
 # popup.sh -- the graph plugin's popups. Herdr starts it with HERDR_PLUGIN_ENTRYPOINT_ID:
 #   answer  show the lane's question; send your answer to the orchestrator chat, which relays it
-#   viewer  a clicked report file or pull request, in a pager
+#   viewer  a clicked report file, in a pager; a clicked pull request: its cached GitHub facts
+#           (gh-facts.json, ghfacts.sh), and the URL opens in the browser. No gh call.
 # The lane comes from GRAPH_LANE and GRAPH_REPO, the clicked address from GRAPH_URL.
 # Styled like the panel (src/style.sh): bold lane names and headings, red questions, grey
 # secondary text; no colour when NO_COLOR is set.
@@ -11,14 +12,35 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
-# shellcheck source=src/gh.sh
-. "$HERE/src/gh.sh"
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
 
 mode="${1:-${HERDR_PLUGIN_ENTRYPOINT_ID:-}}"
 lane="${GRAPH_LANE:-}" repo="${GRAPH_REPO:-}"
 pause() { printf '\n%s%s%s' "$S_GREY" "${1:-Press any key to close.}" "$S_FG"; IFS= read -rsn1 _ || true; }
+
+# pr_facts URL: the cached facts of a pull request (gh-facts.json of GRAPH_REPO, else of every
+# repository that may hold lanes), or nothing
+pr_facts() {
+    local u="$1" r f
+    { [ -z "$repo" ] || printf '%s\n' "$repo"; lane_repos 2>/dev/null; } | awk 'NF && !seen[$0]++' | while IFS= read -r r; do
+        f="$(lane_dir "$r" 2>/dev/null)/gh-facts.json"
+        [ -f "$f" ] || continue
+        jq -ce --arg u "$u" '((.prs // {}) | to_entries | map(.value) | map(select(.url == $u)) | .[0]) // (.foreign // {})[$u]
+            | select(objects) | . + {fetched_at: $c.fetched_at, stale_since: $c.stale_since}' --argjson c "$(jq -c '{fetched_at, stale_since}' "$f")" "$f" 2>/dev/null && break
+    done
+}
+
+# open_url URL: the browser, in the background; 0 when an opener was found
+open_url() {
+    local o
+    for o in ${BROWSER:-} wslview xdg-open open; do
+        command -v "$o" >/dev/null 2>&1 || continue
+        ("$o" "$1" </dev/null >/dev/null 2>&1 &)
+        return 0
+    done
+    return 1
+}
 
 lane_json() {
     local f
@@ -60,7 +82,24 @@ viewer)
     if [ -n "$path" ] && [ -f "$path" ]; then
         ${PAGER:-less} -R "$path"
     elif printf '%s' "$url" | grep -Eq '^https://github\.com/[^/]+/[^/]+/pull/[0-9]+'; then
-        gh_call pr view "$url" --comments 2>&1 | ${PAGER:-less} -R
+        url="$(printf '%s' "$url" | grep -Eo '^https://github\.com/[^/]+/[^/]+/pull/[0-9]+')"
+        facts="$(pr_facts "$url")"
+        printf '\n  %s%s%s\n\n' "$S_BOLD" "$url" "$S_UNBOLD"
+        if [ -n "$facts" ]; then
+            jq -r '"  state     \(.state // "?")\(if .isDraft then " (draft)" else "" end)",
+                "  branch    \(.headRefName // "?") -> \(.baseRefName // "?")",
+                "  head      \(.headRefOid // "?" | .[0:12])",
+                "  review    \(if (.reviewDecision // "") == "" then "-" else .reviewDecision end)",
+                "  updated   \(.updatedAt // "?")",
+                (if (.reviews // []) | length > 0 then "  reviews" else empty end),
+                ((.reviews // [])[-10:][] | "    \(.state) \(.login) on \(.commit[0:12]) \(.submittedAt // "")"),
+                "",
+                "  facts from the cache, fetched \(.fetched_at // "?")\(if .stale_since then "; stale since \(.stale_since)" else "" end)"' <<<"$facts"
+        else
+            printf '  %sNo cached facts for this pull request yet.%s\n' "$S_GREY" "$S_FG"
+        fi
+        if open_url "$url"; then pause "Opened in the browser. Press any key to close."
+        else pause "No browser opener found (BROWSER, wslview, xdg-open, open). Press any key to close."; fi
     else
         pause "Nothing to show for $url. Press any key."
     fi ;;

@@ -5,7 +5,7 @@
 # decides a state move; lane.sh transition writes it (src/state.sh holds the table).
 #
 # Usage:
-#   engine.sh tick [--lane L] [--repo DIR]... [--no-gh] [--wait]
+#   engine.sh tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act]
 #       For each open lane (and each closed lane file not yet migrated): migrate a file without
 #       .state, then apply every move the facts prove (at most 6 per lane), then print one line:
 #         OK <lane> <shown>               nothing to do
@@ -25,6 +25,9 @@
 #       facts are marked unknown, so nothing moves on them. view.json entries carry .gh: the
 #       cache's {ok_at, fetched_at, stale_since, backoff_until, error}. --no-gh (and the event and
 #       panel paths, where src/gh.sh refuses gh) also skips the two gh actions: ready and land.
+#       Ready and land run only in the loop's own tick (engine.sh loop passes --act) or from a
+#       command that asks for them: --act (the orchestrator's tick, resume.sh --fetch) and
+#       engine.sh facts --refresh. Any other tick (lane.sh, status.sh, the events) skips them.
 #   engine.sh migrate [--repo DIR]...  map every lane file without .state, open and closed,
 #       once; no gh, no herdr call (lane.sh migrate)
 #   engine.sh pause|resume --lane L [--repo DIR] [--text WHY] [--until LANE|PR-URL]   set or clear the user's hold
@@ -95,11 +98,11 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
 
-USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID]"
+USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-lane="" huntil="" repos="" text="" no_gh=0 refresh=0 yes=0 qid="" wait=0 node="" kindopt=""
+lane="" huntil="" repos="" text="" no_gh=0 act=0 refresh=0 yes=0 qid="" wait=0 node="" kindopt=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
@@ -108,6 +111,7 @@ $2"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
         --until) need_value "$1" $#; huntil="$2"; shift 2 ;;
         --no-gh) no_gh=1; shift ;;
+        --act) act=1; shift ;;
         --refresh) refresh=1; shift ;;
         --wait) wait=1; shift ;;
         --node) need_value "$1" $#; node="$2"; shift 2 ;;
@@ -575,7 +579,7 @@ loop() {
         [ "$fails" -lt 3 ] || break
         # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
         env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch >/dev/null 2>&1
-        env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick >/dev/null 2>&1
+        env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act >/dev/null 2>&1
         if [ -z "$(view_read < <(lane_repos) | jq -r '.[] | select(.section != "closed") | .lane' 2>/dev/null)" ]; then
             idle=$((idle + 1))
         else idle=0; fi
@@ -589,7 +593,7 @@ loop() {
             waited="$(awk -v w="$waited" -v s="$step" 'BEGIN { print w + s }')"
             if [ -f "$(dirname "$pidf")/gh/refresh.request" ]; then
                 env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" refresh >/dev/null 2>&1
-                env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick >/dev/null 2>&1
+                env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act >/dev/null 2>&1
             fi
         done
     done
@@ -1006,6 +1010,8 @@ tick)
         gh_refuse_log "$why" "(engine.sh tick ran as --no-gh)"
         no_gh=1
     fi
+    # ready and land (gh pr ready, gh pr merge) only in the loop's tick or from a command (--act)
+    [ "$act" -eq 1 ] || no_gh=1
     tick ;;
 loop) loop "$([ "$text" = ensure ] && echo 1 || echo 0)" ;;
 facts)
@@ -1017,7 +1023,7 @@ facts)
         out="$(bash "$HERE/ghfacts.sh" refresh "${rargs[@]}" 2>&1)"; rc=$?
         [ -z "$out" ] || printf '%s\n' "$out"
         [ "$rc" -eq 0 ] || exit "$rc"
-        repos="$(repo_list)"
+        repos="$(repo_list)" act=1
         tick
     else
         bash "$HERE/ghfacts.sh" status

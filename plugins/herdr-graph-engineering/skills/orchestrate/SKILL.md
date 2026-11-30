@@ -88,7 +88,7 @@ Ideas can arrive at any time, also while lanes run. Several ideas in one message
 
 The engine moves every lane; you do what its lines name. After every event, every answer and every lane write (the timer also ticks each minute):
 
-1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come), starts what it can itself and prints one line per lane: `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`.
+1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come), starts what it can itself and prints one line per lane: `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`. This tick does not mark a draft ready or merge (no `gh`): the timer's tick does that each minute, or `engine.sh tick --act` and `engine.sh facts --refresh` now.
 2. Do every `DO` line, in order:
 
 | DO line | What you do |

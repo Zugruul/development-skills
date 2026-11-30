@@ -8,7 +8,7 @@
 #   ghfacts.sh fetch [--repo DIR]...     the timer's cycle (engine.sh loop): each repository whose
 #       cache is older than HERDR_GRAPH_GH_EVERY seconds (60, at least 30) and that has an open lane
 #       with a pull request or a branch gets ONE `gh api -i graphql` query. Nothing runs before
-#       backoff_until. Prints FETCHED <repo> | SKIP <repo> <why> | BACKOFF until <time> (exit 4) |
+#       backoff_until. Prints FETCHED <repo> | UNCHANGED <repo> (the ETag gate, below) | SKIP <repo> <why> | BACKOFF until <time> (exit 4) |
 #       BUSY (exit 5, another fetcher holds the lock) | FAILED <why> (exit 1).
 #   ghfacts.sh refresh [--repo DIR]...   a forced fetch now (engine.sh facts --refresh): at most once
 #       per 15 s per repository, never before backoff_until (BACKOFF until T, exit 4). Waits up to
@@ -25,7 +25,8 @@
 #        prs: {"<number>": {number url state isDraft mergedAt updatedAt headRefOid headRefName
 #              baseRefName isCrossRepository reviewDecision createdAt reviews: [{login type state
 #              commit submittedAt}]}},
-#        branches: {"<branch>": [numbers]}, foreign: {"<url>": {...same fields}}}
+#        branches: {"<branch>": [numbers]}, foreign: {"<url>": {...same fields}},
+#        etag: the ETag of the pull request list (the ETag gate), wants: {urls, branches} of the last query}
 #   ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/gh/status.json   per user:
 #       {ok_at, stale_since, backoff_until, error, fails, next_at}
 #   .../gh/fetch.lock (one fetcher at a time; the stale rule of lock_reap), .../gh/refresh.request
@@ -36,6 +37,12 @@
 # x-ratelimit-reset when x-ratelimit-remaining is 0, else 60 s doubled per failure, at most 15 min
 # for a rate-limit answer (403/429 or "rate limit" in the answer) and 10 min for any other error.
 # It never retries in the same cycle. A success clears stale_since.
+# ETag gate (fetch only, not refresh): before the GraphQL query, one conditional REST request
+# `GET repos/O/R/pulls?state=all&sort=updated&direction=desc&per_page=50` with If-None-Match and the
+# ETag stored in the cache (.etag). A 304 (no pull request of the repository changed: a push, a
+# review or a state change updates it) skips the query and only moves fetched_at: UNCHANGED <repo>.
+# The gate applies only while the wanted set (.wants) equals the one of the last query and no wanted
+# pull request is in another repository; else, or on any other answer, the query runs as before.
 # bash 3.2 (macOS), Linux and WSL.
 # shellcheck disable=SC2016
 set -uo pipefail
@@ -237,6 +244,25 @@ fetch_repo() {
     return 0
 }
 
+# unchanged REPO NWO WANTS: 0 when the ETag gate proves no pull request changed since the last query
+# (fetched_at moves, nothing else); 1 when the query must run (ETAG holds the new ETag, or empty)
+ETAG=""
+unchanged() {
+    local r="$1" nwo="$2" w="$3" c old out code args=(api -i)
+    ETAG=""
+    c="$(cache_read "$r")"
+    old="$(jq -r '.etag // ""' <<<"$c")"
+    [ -z "$old" ] || args+=(-H "If-None-Match: $old")
+    out="$(cd "$r" && HERDR_GRAPH_GH=fetch gh_call "${args[@]}" "repos/$nwo/pulls?state=all&sort=updated&direction=desc&per_page=50" 2>/dev/null)"
+    code="$(head -1 <<<"$out" | awk '/^HTTP/ {print $2}')"
+    ETAG="$(awk -F': *' '{sub(/\r$/, "")} /^$/ {exit} tolower($1) == "etag" {print $2; exit}' <<<"$out")"
+    [ "$code" = 304 ] || return 1
+    [ "$(jq -c '.wants // null' <<<"$c")" = "$(jq -c '.' <<<"$w")" ] || return 1
+    jq -e --arg nwo "$nwo" 'any(.urls[]; contains("github.com/" + $nwo + "/pull/") | not)' >/dev/null <<<"$w" && return 1
+    cache_write "$r" "$(jq -c --arg now "$(now)" '.fetched_at = $now | .ok_at = $now | .stale_since = null | .backoff_until = null | .error = null' <<<"$c")"
+    return 0
+}
+
 # cycle FORCE: one fetch cycle over the repositories
 cycle() {
     local force="$1" st now bu r nwo w c last gap done_repos=() rc=0
@@ -257,9 +283,11 @@ cycle() {
         nwo="$(nwo_of "$r")"
         [ -n "$nwo" ] || { printf 'SKIP %s not a GitHub repository\n' "$r"; continue; }
         done_repos+=("$r")
+        if [ "$force" -eq 0 ] && unchanged "$r" "$nwo" "$w"; then printf 'UNCHANGED %s %s\n' "$r" "$nwo"; continue; fi
         fetch_repo "$r" "$nwo" "$w"
         case $? in
-            0) printf 'FETCHED %s %s\n' "$r" "$nwo" ;;
+            0) cache_write "$r" "$(jq -c --arg e "$ETAG" --argjson w "$w" '.etag = (if $e == "" then .etag else $e end) | .wants = $w' <<<"$(cache_read "$r")")"
+               printf 'FETCHED %s %s\n' "$r" "$nwo" ;;
             2) printf 'FAILED %s\n' "$FAIL_MSG"; return 1 ;;
             *) fail_cycle "$FAIL_KIND" "$FAIL_HDR" "$FAIL_MSG" "${done_repos[@]}"; return 4 ;;
         esac
