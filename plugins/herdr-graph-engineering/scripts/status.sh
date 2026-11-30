@@ -11,9 +11,10 @@
 # Without --repo: every repository that may hold lanes (lane_repos in src/common.sh). --repo:
 # those, plus the current one. It first runs `engine.sh tick --no-gh` on them (while another tick
 # runs it waits for it, --no-wait not), so the file is current; --cached reads the files as they
-# are. It never calls gh by default: the pull request facts are the last ones the timer's tick
-# (engine.sh loop) read. --fetch runs the tick with gh, for the display skill only; on the event,
-# panel and hook paths src/gh.sh refuses gh even then. --no-gh is accepted and changes nothing.
+# are. It never calls gh by default: the pull request facts are the cache's (ghfacts.sh, filled by
+# the timer, engine.sh loop). --fetch first runs `ghfacts.sh fetch` (its own interval and backoff),
+# for the display skill only; on the event, panel and hook paths src/gh.sh refuses gh even then.
+# --no-gh is accepted and changes nothing.
 #   --text   one block per section, one line per lane with its node chain, then the CLOSED names
 #   --line   one short line for Herdr's tab bar
 #   --json   every lane, closed ones too, as view.json holds them
@@ -55,7 +56,8 @@ fi
 if [ "$cached" -eq 0 ]; then
     rargs=()
     while IFS= read -r r; do [ -z "$r" ] || rargs+=(--repo "$r"); done <<<"$repos"
-    [ ${#rargs[@]} -eq 0 ] || bash "$HERE/engine.sh" tick ${wait:+"$wait"} ${nogh:+"$nogh"} "${rargs[@]}" >/dev/null 2>&1 || true
+    [ ${#rargs[@]} -eq 0 ] || [ -n "$nogh" ] || bash "$HERE/ghfacts.sh" fetch "${rargs[@]}" >/dev/null 2>&1 || true
+    [ ${#rargs[@]} -eq 0 ] || bash "$HERE/engine.sh" tick ${wait:+"$wait"} --no-gh "${rargs[@]}" >/dev/null 2>&1 || true
 fi
 view="$(view_read <<<"$repos")"
 agents="[]"
