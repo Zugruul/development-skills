@@ -151,7 +151,7 @@ orch_needs() {
                mark: (if $m != null and $m.id == $e.id and $e.prompts[$m.n] == $m.text then $m else null end)}'
     done 2>/dev/null | jq -cs '.'
 }
-UPDATED="" VIEW_READ=0
+UPDATED="" VIEW_READ=0 GH_STALE=""
 refresh_view() {
     local key=""
     [ "$VIEW_READ" -eq 0 ] || key="$(sel_key)"
@@ -160,6 +160,8 @@ refresh_view() {
     # only draws what was read
     VIEW="$(bash "$HERE/status.sh" --json --no-gh --no-wait 2>/dev/null)" || VIEW="[]"
     [ -n "$VIEW" ] || VIEW="[]"
+    # the GitHub facts' stale line (ghfacts.sh status.json), or nothing; no gh call
+    GH_STALE="$(bash "$HERE/ghfacts.sh" stale-line 2>/dev/null)" || GH_STALE=""
     ORCH="$(orch_needs)"
     [ -n "$ORCH" ] || ORCH="[]"
     UPDATED="$(date +%H:%M:%S)"
@@ -450,6 +452,7 @@ key_hint() {
 bottom() { # width, interval
     list_jq -r --argjson w "$1" --argjson c "$STYLE" --argjson open "$SHEET" --arg msg "${MSG:-}" \
         --arg key "$KEY_HINT" --arg upd "updated $UPDATED" --arg every "every $(label_of "$2")" --arg iv "$(label_of "$2")" \
+        --arg ghstale "${GH_STALE:-}" \
         "$STYLE_JQ_PR$FILTER_JQ$ROW_JQ"'
         ($w - 2) as $max
         | def out: row_out("F"; $w);
@@ -459,6 +462,7 @@ bottom() { # width, interval
         | ([.[] | select(.section == "needs" and (matches($f) | not))] | length) as $needs
         | ($f | active_groups) as $n
         | ([seg(" "; ""; ""), seg("─" * $max; $c.grey; "")] | out),
+          (if $ghstale == "" then empty else $ghstale | wrap($max)[] | [seg(" "; ""; ""), seg(.; $c.yellow; "")] | out end),
           (if $msg == "" then empty else $msg | wrap($max)[] | [seg(" "; ""; ""), seg(.; ""; "")] | out end),
           (if $n == 0 then empty else
              "filtered: \($hidden) of \($total) lanes hidden" as $long

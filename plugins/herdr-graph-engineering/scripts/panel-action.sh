@@ -123,6 +123,8 @@ toggle)
         echo "PANEL OPEN"
     fi ;;
 refresh)
+    # and a GitHub facts refresh request: the loop fetches within 5 s (15 s gap, never in backoff)
+    bash "$HERE/ghfacts.sh" request >/dev/null 2>&1 || true
     for p in $(panels ""); do herdr pane send-text "$p" "$(printf '\033[99~')" >/dev/null 2>&1; done ;;
 next-needs-me)
     agent="$(bash "$HERE/status.sh" --json --no-gh | jq -r '[.[] | select(.section == "needs") | .nodes[] | select(.live == "blocked") | .agent][0] // empty')"
