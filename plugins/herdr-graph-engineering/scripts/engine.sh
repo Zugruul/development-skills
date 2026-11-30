@@ -483,7 +483,7 @@ worktree_kept() { # repo lane-json path -> a reason, or nothing
     if [ -n "$head" ] && git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null; then
         n="$(git -C "$wt" rev-list --count HEAD "^$head")"
     else
-        n="$(git -C "$wt" rev-list --count HEAD --not --exclude="refs/heads/$(jq -r '.branch // ""' <<<"$lj")" --branches --remotes 2>/dev/null || echo 0)"
+        n="$(git -C "$wt" rev-list --count HEAD --not --exclude="$(jq -r '.branch // ""' <<<"$lj")" --branches --remotes 2>/dev/null || echo 0)"
     fi
     [ "${n:-0}" -eq 0 ] || { echo "$n commit(s) not pushed"; return; }
     other="$(for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] || continue; [ "$(basename "$f" .yaml)" != "$(jq -r .lane <<<"$lj")" ] || continue
