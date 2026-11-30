@@ -34,10 +34,10 @@ echo "== lane types: the hard rules stay =="
 for r in improve adopt investigate plan review; do
     o="$(lt --recommend "$r")"
     check "recommended $r is first" "$r" "$(sed -n 1p <<<"$o" | cut -f1)"
-    check_absent "atomic is never offered with $r" "$(printf '\natomic\t')" "$(printf '\n%s' "$o")"
+    check "atomic is never offered with $r" "0" "$(cut -f1 <<<"$o" | grep -cx atomic)"
 done
 o="$(lt --recommend review --stack)"
-check_absent "atomic is never offered for a review stack" "$(printf '\natomic\t')" "$(printf '\n%s' "$o")"
+check "atomic is never offered for a review stack" "0" "$(cut -f1 <<<"$o" | grep -cx atomic)"
 o="$(lt --recommend atomic)"
 check "a recommended atomic is only first" "1" "$(cut -f1 <<<"$o" | grep -cx atomic)"
 check "and it is first" "atomic" "$(sed -n 1p <<<"$o" | cut -f1)"
