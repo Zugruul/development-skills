@@ -61,6 +61,10 @@ command = ["bash", "scripts/panel-action.sh", "restore"]
 [[startup]]
 command = ["bash", "scripts/notify.sh", "sweep"]
 
+# the engine's timer (engine.sh loop): one process per user, a tick every minute
+[[startup]]
+command = ["bash", "scripts/engine.sh", "loop", "--ensure"]
+
 [[events]]
 on = "worktree.removed"
 command = ["bash", "scripts/panel-action.sh", "worktree-removed"]

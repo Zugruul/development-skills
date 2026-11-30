@@ -74,7 +74,7 @@ i=0; while [ "$i" -lt 50 ] && [ ! -s "$L2_STATE/herdr-graph/loop.pid" ]; do slee
 check "a client's session-start hook starts it too" "started" "$([ -s "$L2_STATE/herdr-graph/loop.pid" ] && echo started)"
 printf '{"fail": true}' >"$K_TMP/state.json"
 kill "$(cat "$L2_STATE/herdr-graph/loop.pid" 2>/dev/null)" 2>/dev/null
-check "the waiter's full sweep is gone (the tick replaces it)" "0" "$(grep -c 'sweep_due\|reconcile "$session" 1' "$PLUGIN/scripts/await.sh")"
+check "the waiter's full sweep is gone (the tick replaces it)" "0" "$(grep -c -e sweep_due -e "reconcile \"\$session\" 1" "$PLUGIN/scripts/await.sh")"
 
 echo "== tick lock: a reader waits for a busy tick =="
 W_REPO="$K_TMP/repo"

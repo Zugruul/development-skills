@@ -50,6 +50,8 @@ if [ -n "$hook" ]; then
     cat >/dev/null 2>&1
     [ -n "${HERDR_PANE_ID:-}" ] || exit 0
     for t in jq yq git; do command -v "$t" >/dev/null 2>&1 || exit 0; done
+    # every client's session start keeps the engine's timer running (one process per user)
+    [ "$hook" != session-start ] || bash "$HERE/engine.sh" loop --ensure >/dev/null 2>&1
     if ! name="$(bash "$HERE/session.sh" find --pane "$HERDR_PANE_ID" 2>/dev/null)"; then
         # an orchestrator whose session file was never written still gets the picture
         [ "$hook" = session-start ] && command -v herdr >/dev/null 2>&1 &&
