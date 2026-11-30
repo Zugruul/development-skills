@@ -103,26 +103,29 @@ Verdict: <wrong | already fixed | changed by another pull request | contradictio
 Every new finding is one inline review comment on the pull request that should change:
 
 ```markdown
-_<mark> <Severity>_ | _<category>_
+**<mark> <Severity>: <one-line title that states the defect and its consequence>.** <what goes wrong, with a concrete example: the input or state, what happens, what should happen, with `file:line` evidence. For a cross-PR finding, a link to the other pull request and the exact line it conflicts with.> <how it was verified.>
 
-**<one-line title that states the defect and its consequence>**
-
-<a short explanation with a concrete example: the input or state, what happens, what should happen. For a cross-PR finding, a link to the other pull request and the exact line it conflicts with.>
-
-Verified by: <how>.
-
-<details>
-<summary>Prompt for AI Agents</summary>
-
-<a self-contained fix prompt: the file and lines, what to change, which test to add or update, and the repository's rule files to follow. A reader with no other context must be able to act on it.>
-
-</details>
+Fix: <a self-contained fix prompt: the file and lines, what to change, which test to add or update, and the repository's rule files to follow. A reader with no other context must be able to act on it.>
 ```
 
 - Severity marks: `🔴 Critical` (data loss, security, an outage), `🟠 Major` (wrong behaviour a user or another service will meet), `🟡 Minor` (a gap, a misleading test or document, a narrow case).
-- Category, a word or two: for example `bug`, `error handling`, `test gap`, `contract mismatch`, `performance`, `docs`, `generated file`.
+- Category, a word or two, for the draft only: for example `bug`, `error handling`, `test gap`, `contract mismatch`, `performance`, `docs`, `generated file`.
 - The fix prompt names what this repository requires (its rule files, its test and commit conventions) and nothing taken from another repository.
 - A reply to an existing comment is plain prose: the verdict, the evidence (file and line), nothing else.
+
+## Reply to a finding
+
+Whoever fixes or declines a posted finding replies in that inline comment's thread, so the reply sits under the review (for GitHub, `gh api repos/<owner>/<repo>/pulls/<n>/comments/<comment id>/replies -f body=...`); never as a new pull request comment or a new review. One reply per finding, after the fix is pushed:
+
+```markdown
+Fixed in <short sha, linked to the commit>. Agreed: <why the finding holds>. <what changed, and where>. <tests: which were written or updated first and failed; now N/N pass>.
+```
+
+A declined finding:
+
+```markdown
+Declined: <the reason, with evidence (file and line, a command and its output)>.
+```
 
 ## Posting
 

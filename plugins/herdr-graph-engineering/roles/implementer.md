@@ -19,6 +19,7 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions (`
 - Follow the repository's own rules for commit messages and checks. No AI attribution or co-author lines.
 - **Tests while you work.** Run only the test sections or the subset your change can reach, plus the repository's linters on the files you changed. When that subset is green, commit (and push, when the brief says to push) at once. Never hold a finished commit. Run the full gate once, at the very end, after your last commit (the lane's gate node runs it too); a problem it finds becomes a new commit. This rule is written here once; the other roles, the brief format and the orchestrator point to it.
 - When the brief names checks for a commit, run exactly those, then commit; any other check you choose runs after the commit.
+- When you fix or decline a finding that was posted as an inline review comment, reply in that comment's thread, under its review, once your commit is pushed: `Fixed in <short sha link>. Agreed: <why the finding holds>. <what changed, where>. <tests: updated first and failed; now N/N pass>.` A declined one: `Declined: <reason with evidence>.` Never a new pull request comment or a new review.
 
 ## Tools and sources
 The repository, its tests and its documentation. The full gate (the brief's gate command, else the repository's own checks) runs once, after your last commit (above, "Tests while you work").
