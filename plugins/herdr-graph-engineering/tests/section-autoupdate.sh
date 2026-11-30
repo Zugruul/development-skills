@@ -186,5 +186,23 @@ out="$(u engine tick --repo "$U_REPO" --lane y 2>&1)"
 check "on only in the owner's session: updates" "UPDATED claude demo@mk" "$out"
 check_absent "no missing function" "command not found" "$out"
 
+echo "-- a pr: draft lane, done with its PR open, updates when that PR merges later"
+git -C "$U_REPO" worktree add -q -b feat/z "$U_TMP/wt-z" main
+printf -- "- pr: draft\n" >"$U_TMP/draft.yaml"
+u lane new --repo "$U_REPO" --lane z --pattern solo --idea z --gate true --branch feat/z --workspace w-z --owner boss --definition "$U_TMP/draft.yaml" >/dev/null
+for n in impl tests; do u lane node --repo "$U_REPO" --lane z --node "$n" --status "done" --result pass >/dev/null 2>&1; done
+u lane set --repo "$U_REPO" --lane z --key pr --value https://github.com/o/mkt/pull/11 >/dev/null
+zpr() { jq -c --arg h "$(git -C "$U_TMP/wt-z" rev-parse HEAD)" --arg s "$1" --argjson d "$2" '{"https://github.com/o/mkt/pull/11": (.[] | .number = 11 | .url = "https://github.com/o/mkt/pull/11" | .headRefName = "feat/z" | .headRefOid = $h | .state = $s | .isDraft = $d)}' "$U_TMP/gh.json" >"$U_TMP/gh.tmp" && mv "$U_TMP/gh.tmp" "$U_TMP/gh.json"; }
+zpr OPEN true
+u engine tick --repo "$U_REPO" --lane z >/dev/null 2>&1
+check "the draft lane is done before the merge" "done" "$(yq -r .state "$U_REPO/.git/herdr-graph/z.yaml")"
+urelease 1.6.0
+zpr MERGED false
+out="$(u engine tick --repo "$U_REPO" --lane z 2>&1)"
+check "its PR merged later: updates" "UPDATED claude demo@mk" "$out"
+: >"$U_TMP/log"
+u engine tick --repo "$U_REPO" --lane z >/dev/null 2>&1
+check_absent "once" "claude plugin" "$(ulog)"
+
 check "the skill sets only this toggle" "session.sh\" setting" "$(cat "$PLUGIN/skills/settings/SKILL.md" 2>/dev/null)"
 rm -rf "$U_TMP"
