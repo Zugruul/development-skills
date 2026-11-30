@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.48.1 — 2026-11-30
+
+- fix(herdr-graph-engineering): the panel and its background path read view.json only and never run a tick (#662) (`736a0db6`)
+
 ### v0.48.0 — 2026-11-30
 
 - feat(herdr-graph-engineering): a merged lane with nothing planned after the merge closes by itself (#659) (`972e03c5`)
