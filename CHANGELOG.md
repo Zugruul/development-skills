@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.48.2 — 2026-11-30
+
+- fix(herdr-graph-engineering): the panel draws a wheel burst once and reuses its layout (#663) (`0d0cab9e`)
+
 ### v0.48.1 — 2026-11-30
 
 - fix(herdr-graph-engineering): the panel and its background path read view.json only and never run a tick (#662) (`736a0db6`)
