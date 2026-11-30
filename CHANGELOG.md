@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.48.4 — 2026-11-30
+
+- fix(herdr-graph-engineering): review comments, summaries and fix replies follow the posted format (#667) (`dd7c45b3`)
+
 ### v0.48.3 — 2026-11-30
 
 - fix(herdr-graph-engineering): the facts fetcher parenthesises the pull request jq, so it sees open lanes again (#666) (`f9798245`)
