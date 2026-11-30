@@ -45,6 +45,26 @@ check "its permission is recorded" "the user said yes" "$(yq -r '.close_permissi
 dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
 check "the tick then records it closed" "closed" "$(yq -r .state "$DC_DIR/closed/np.yaml")"
 
+echo "== directclose: a close permission holds for one close only =="
+dcdone rs
+check "a done lane closes with the user's yes" "CLOSED rs" "$(dc engine close --repo "$DC_REPO" --lane rs --yes 2>&1)"
+dc lane restore --repo "$DC_REPO" --lane rs >/dev/null 2>&1
+check "a restore takes the close permission back" "none" "$(yq -r '.close_permission // "none"' "$DC_DIR/rs.yaml")"
+dc engine resume --repo "$DC_REPO" --lane rs >/dev/null 2>&1
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+check "the restored lane is asked again" "Close lane rs?" "$(yq -r '[.questions[] | select(.kind == "close" and .answer == null) | .text] | join(" | ")' "$DC_DIR/rs.yaml")"
+out="$(dc engine close --repo "$DC_REPO" --lane rs 2>&1)"; rc=$?
+check_rc "engine.sh close without a new yes is refused" 6 "$rc"
+check "it asks for the yes" "ask the user" "$out"
+check "the restored lane stays open" "open" "$(dcopen rs)"
+dcdone ow
+dc lane own --repo "$DC_REPO" --lane ow --kind tab --intent >/dev/null
+# as engine.sh close calls it (the engine's mark set)
+out="$(cd "$DC_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$DC_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 \
+    bash "$PLUGIN/scripts/lane.sh" close --repo "$DC_REPO" --lane ow --permission "the user said yes" 2>&1)"; rc=$?
+check_rc "a close refused for an owned entry" 6 "$rc"
+check "records no close permission" "none" "$(yq -r '.close_permission // "none"' "$DC_DIR/ow.yaml")"
+
 echo "== directclose: the panel and the adopt recipe use engine.sh close =="
 dc lane set --repo "$DC_REPO" --lane wk --key workspace --value w9 >/dev/null
 printf '{"workspaces":[{"workspace_id":"w1","worktree":{"repo_root":"%s"}}]}' "$DC_REPO" >"$DC_TMP/state.json"
