@@ -150,11 +150,12 @@ git -C "$U_REPO" worktree add -q -b feat/x "$U_TMP/wt-x" main
 u lane new --repo "$U_REPO" --lane x --pattern solo --idea x --gate true --branch feat/x --workspace w-x >/dev/null
 for n in impl tests; do u lane node --repo "$U_REPO" --lane x --node "$n" --status "done" --result pass >/dev/null; done
 u lane set --repo "$U_REPO" --lane x --key pr --value https://github.com/o/mkt/pull/7 >/dev/null
+echo '{"nameWithOwner":"o/mkt"}' >"$U_TMP/repo.json"
 jq -cn --arg h "$(git -C "$U_TMP/wt-x" rev-parse HEAD)" '{"https://github.com/o/mkt/pull/7": {number: 7, url: "https://github.com/o/mkt/pull/7", state: "MERGED", headRefName: "feat/x", headRefOid: $h, createdAt: "2999-01-01T00:00:00Z"}}' >"$U_TMP/gh.json"
-out="$(u cleanup check --repo "$U_REPO" --lane x 2>&1)"
-check "cleanup check, a merge done elsewhere: updates" "UPDATED claude demo@mk" "$out"
+out="$(u engine tick --repo "$U_REPO" --lane x 2>&1)"
+check "engine tick, a merge done elsewhere: updates" "UPDATED claude demo@mk" "$out"
 : >"$U_TMP/log"
-out="$(u cleanup check --repo "$U_REPO" --lane x 2>&1)"
+out="$(u engine tick --repo "$U_REPO" --lane x 2>&1)"
 check_absent "the same pull request updates only once" "claude plugin" "$(ulog)"
 u session set --key pane --value w1:p1 >/dev/null
 HERDR_GRAPH_NO_SIGNAL=1 u notify reconcile --session graph >/dev/null 2>&1
@@ -174,11 +175,14 @@ echo "-- the sweep uses the toggle of the lane owner's session"
 u session autoupdate off >/dev/null
 u session set --session two --key orchestrator --value boss >/dev/null
 u session autoupdate on --session two >/dev/null
-u lane set --repo "$U_REPO" --lane x --key owner --value boss >/dev/null
-u lane set --repo "$U_REPO" --lane x --key pr --value https://github.com/o/mkt/pull/10 >/dev/null
-jq -c '{"https://github.com/o/mkt/pull/10": (.[] | .number = 10 | .url = "https://github.com/o/mkt/pull/10")}' "$U_TMP/gh.json" >"$U_TMP/gh.tmp" && mv "$U_TMP/gh.tmp" "$U_TMP/gh.json"
+# a merged lane is final, so the second merge is another lane's, owned by boss
+git -C "$U_REPO" worktree add -q -b feat/y "$U_TMP/wt-y" main
+u lane new --repo "$U_REPO" --lane y --pattern solo --idea y --gate true --branch feat/y --workspace w-y --owner boss >/dev/null
+for n in impl tests; do u lane node --repo "$U_REPO" --lane y --node "$n" --status "done" --result pass >/dev/null; done
+u lane set --repo "$U_REPO" --lane y --key pr --value https://github.com/o/mkt/pull/10 >/dev/null
+jq -c --arg h "$(git -C "$U_TMP/wt-y" rev-parse HEAD)" '{"https://github.com/o/mkt/pull/10": (.[] | .number = 10 | .url = "https://github.com/o/mkt/pull/10" | .headRefName = "feat/y" | .headRefOid = $h)}' "$U_TMP/gh.json" >"$U_TMP/gh.tmp" && mv "$U_TMP/gh.tmp" "$U_TMP/gh.json"
 urelease 1.5.0
-out="$(u cleanup check --repo "$U_REPO" --lane x 2>&1)"
+out="$(u engine tick --repo "$U_REPO" --lane y 2>&1)"
 check "on only in the owner's session: updates" "UPDATED claude demo@mk" "$out"
 check_absent "no missing function" "command not found" "$out"
 

@@ -67,5 +67,20 @@ check "a second --ensure starts no second process" "LOOP RUNNING" "$(lp)"
 printf '{"fail": true}' >"$K_TMP/state.json"
 kill "$(cat "$L_STATE/herdr-graph/loop.pid" 2>/dev/null)" 2>/dev/null
 
+echo "== tick lock: a reader waits for a busy tick =="
+W_REPO="$K_TMP/repo"
+git init -q -b main "$W_REPO" && git -C "$W_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+wr() { (cd "$W_REPO" && env -u HERDR_GRAPH_IN_TICK XDG_STATE_HOME="$K_TMP/wstate" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$K_TMP" bash "$PLUGIN/scripts/$1.sh" "${@:2}"); }
+printf '{}' >"$K_TMP/state.json"
+wr lane new --repo "$W_REPO" --lane w --pattern investigate --idea x >/dev/null 2>&1
+W_DIR="$W_REPO/.git/herdr-graph"
+# another tick holds the lock: a write's own tick is refused, so view.json is behind
+sleep 2 & holder=$!
+mkdir -p "$W_DIR/.tick"; echo "$holder" >"$W_DIR/.tick/pid"
+wr lane ask --repo "$W_REPO" --lane w --text "which one?" >/dev/null 2>&1
+check "while the lock is held the write's tick is refused" "0" "$(jq '[.[] | select(.lane == "w") | .questions[]] | length' "$W_DIR/view.json")"
+check "status.sh waits for the busy tick and reads the new question" "1" "$(wr status --json --no-gh | jq '[.[] | select(.lane == "w") | .questions[]] | length')"
+wait "$holder" 2>/dev/null
+
 rm -rf "$K_TMP"
-unset -f kl ticker lp
+unset -f kl ticker lp wr
