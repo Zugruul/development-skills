@@ -22,7 +22,7 @@ check_absent "a failed report is not done" "done" "$(rdl fl .state)"
 check "the lane waits at the failed node" "node investigate not passed" "$(rd engine why --repo "$RD_REPO" --lane fl)"
 echo "== reportdone: a failed agent node has a route =="
 check "an agent's fail is recorded as a failed node" "failed" "$(rdl fl '.nodes.investigate.status')"
-out="$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
+rd engine tick --repo "$RD_REPO" --no-gh >/dev/null 2>&1
 check "the same tick asks the user (no retry edge)" "failed" "$(rdl fl '[.questions[] | select(.answer == null) | .kind] | join(",")')"
 check "the question names the node" "investigate failed" "$(rdl fl '[.questions[] | select(.answer == null) | .text] | join(" | ")')"
 check "the lane needs the user" "investigate failed" "$(rdl fl .question)"

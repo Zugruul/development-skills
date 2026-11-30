@@ -37,7 +37,7 @@
 #   lane.sh reject --lane L --node N --ref R --text WHY      a claimed result that did not hold: never reported again
 #   lane.sh tab-closed --lane L --node N          record that the node's tab was closed (by close-done.sh)
 #   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit
-#   lane.sh ask --lane L --text Q [--node N] [--kind agent|human|cleanup|merged-early] [--source TEXT]
+#   lane.sh ask --lane L --text Q [--node N] [--kind agent|human|cleanup|merged-early|failed] [--source TEXT]
 #                                                 add an open question (a lane keeps every one); prints QUESTION <id>.
 #                                                 .question holds the open texts, joined with " | "
 #   lane.sh asked --lane L --id N                 record that the question was put to the user
@@ -359,6 +359,11 @@ node)
     case "$result" in '' | pass | changes | fail | question) ;; *) die "--result must be pass, changes, fail or question" 2 ;; esac
     case "$exitc" in '' | *[!0-9]*) [ -z "$exitc" ] || die "--exit must be a number" 2 ;; esac
     yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
+    # one rule for an agent's fail: a failed node, which lane.sh retry and the tick's route take up
+    # (a human node's fail is the user's no and stays done)
+    if [ "$status" = "done" ] && [ "$result" = fail ] && yq -e ".graph[\"$node\"].agent != null" "$file" >/dev/null 2>&1; then
+        status=failed
+    fi
     # the lane's implementer opens the pull request: a pr node records it, so it needs its URL
     if [ "$status" = "done" ] && [ "$result" != fail ] && yq -e ".graph[\"$node\"] | has(\"pr\")" "$file" >/dev/null 2>&1; then
         [[ "$ref" =~ ^https?://[^[:space:]]+$ ]] || die "NO PR URL: pr node $node is done only with --ref <the URL of the pull request the lane's implementer opened>; without one, send the implementer back" 6
@@ -476,7 +481,7 @@ retry)
 ask)
     need_lane
     [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
-    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, cleanup or merged-early" 2 ;; esac
+    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release | failed) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, failed, cleanup or merged-early" 2 ;; esac
     # a human node's own question opens its goal; an agent's question or a retry limit opens none
     hgoal=null
     if [ "$kind" = human ] && [ -n "$node" ] && [ -n "$(NODE="$node" yq -r '.graph[strenv(NODE)].human // ""' "$file")" ]; then
