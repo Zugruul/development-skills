@@ -5,7 +5,7 @@
 # decides a state move; lane.sh transition writes it (src/state.sh holds the table).
 #
 # Usage:
-#   engine.sh tick [--lane L] [--repo DIR]... [--no-gh] [--wait]
+#   engine.sh tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act]
 #       For each open lane (and each closed lane file not yet migrated): migrate a file without
 #       .state, then apply every move the facts prove (at most 6 per lane), then print one line:
 #         OK <lane> <shown>               nothing to do
@@ -17,13 +17,29 @@
 #       Without --repo: every repository that may hold lanes (lane_repos), or the current one
 #       with --lane. While another tick holds a folder's lock, the request leaves the again flag
 #       for it and returns; with --wait (a reader that needs the current view) it waits up to
-#       HERDR_GRAPH_TICK_WAIT seconds (20) for the lock and runs the tick itself.
+#       HERDR_GRAPH_TICK_WAIT seconds (120) for the lock and runs the tick itself; the holder
+#       hands the lock to it at its end instead of running again. With HERDR_GRAPH_EVENT set (an
+#       event or the panel: signal.sh, notify.sh) --wait is ignored: an event never waits.
+#       The pull request facts come from the cache <lane folder>/gh-facts.json (ghfacts.sh); the
+#       tick reads no pull request with gh. While the cache is stale (the fetcher backs off) the
+#       facts are marked unknown, so nothing moves on them. view.json entries carry .gh: the
+#       cache's {ok_at, fetched_at, stale_since, backoff_until, error}. --no-gh (and the event and
+#       panel paths, where src/gh.sh refuses gh) also skips the two gh actions: ready and land.
+#       Ready and land run only in the loop's own tick (engine.sh loop passes --act) or from a
+#       command that asks for them: --act (the orchestrator's tick, resume.sh --fetch) and
+#       engine.sh facts --refresh. Any other tick (lane.sh, status.sh, the events) skips them.
 #   engine.sh migrate [--repo DIR]...  map every lane file without .state, open and closed,
 #       once; no gh, no herdr call (lane.sh migrate)
 #   engine.sh pause|resume --lane L [--repo DIR] [--text WHY] [--until LANE|PR-URL]   set or clear the user's hold
 #       (PAUSED with its reason; --until: what releases it, then one question to the user; AFK and
 #       auto-merge never decide, answer or lift a hold)
-#   engine.sh loop [--ensure]          the timer (E.9): a tick every HERDR_GRAPH_TICK_EVERY s (60)
+#   engine.sh loop [--ensure]          the timer (E.9): a tick every HERDR_GRAPH_TICK_EVERY s (60);
+#       before each tick `ghfacts.sh fetch` (one batched GraphQL query per repository, at most every
+#       HERDR_GRAPH_GH_EVERY s, 60; backoff on failure); a refresh request is honoured within 5 s
+#   engine.sh facts [--refresh] [--repo DIR] [--lane L]   the GitHub facts cache: its status, or with
+#       --refresh a fetch now (ghfacts.sh refresh: 15 s gap per repository; during backoff it prints
+#       BACKOFF until T and exits 4) and then a tick. Call it after a RESULT, a push or a new pull
+#       request, and before asking the user to merge.
 #   engine.sh why --lane L [--repo DIR]   one line: shown, since, reason, what holds it
 #   engine.sh start --lane L --node N [--kind K] [--repo DIR]   start one agent node (E.5), the same code
 #       the tick runs for a ready node of a lane that owns its workspace: the claim (lane.sh claim),
@@ -49,8 +65,8 @@
 #       review lane prints FORWARD <lane> <pr url> <owner repo> <owner lane> <agent|-> <node|->
 #       (review-owner.sh) instead of the close question, and no close runs, until its findings were
 #       forwarded or declined (lane.sh set --key forwarded).
-# Facts read: the lane files, `herdr agent list` (src/view.sh), and with gh (not with --no-gh) the
-# lane's own pull request and the ones it mentions (E.1). Every write goes through
+# Facts read: the lane files, `herdr agent list` (src/view.sh), and the GitHub facts cache
+# (ghfacts.sh) for the lane's own pull request and the ones it mentions (E.1). Every write goes through
 # lane.sh with HERDR_GRAPH_IN_TICK=1, so the engine's own writes request no tick.
 # jq programs are single-quoted on purpose: $names in them are jq variables.
 # shellcheck disable=SC2016
@@ -59,6 +75,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/gh.sh
+. "$HERE/src/gh.sh"
 # shellcheck source=src/state.sh
 . "$HERE/src/state.sh"
 # shellcheck source=src/afk.sh
@@ -80,11 +98,11 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
 
-USAGE="engine.sh start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID]"
+USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-lane="" huntil="" repos="" text="" no_gh=0 yes=0 qid="" wait=0 node="" kindopt=""
+lane="" huntil="" repos="" text="" no_gh=0 act=0 refresh=0 yes=0 qid="" wait=0 node="" kindopt=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
@@ -93,6 +111,8 @@ $2"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
         --until) need_value "$1" $#; huntil="$2"; shift 2 ;;
         --no-gh) no_gh=1; shift ;;
+        --act) act=1; shift ;;
+        --refresh) refresh=1; shift ;;
         --wait) wait=1; shift ;;
         --node) need_value "$1" $#; node="$2"; shift 2 ;;
         --kind) need_value "$1" $#; kindopt="$2"; shift 2 ;;
@@ -104,7 +124,6 @@ $2"; shift 2 ;;
 done
 require_tools jq yq git
 export HERDR_GRAPH_IN_TICK=1
-GH="${GRAPH_GH:-gh}"
 PR_FIELDS="number,url,state,isDraft,reviewDecision,isCrossRepository,headRefName,headRefOid,baseRefName,mergedAt,createdAt"
 
 lane_sh() { bash "$HERE/lane.sh" "$@"; }
@@ -137,17 +156,29 @@ migrate_dir() {
     done
 }
 
-# E.1 The lane's own pull request, read for that lane only: the recorded one by number (gh pr
-# view), else its branch's (gh pr list --head <branch>), never a repository-wide list. Identity:
+# E.1 The lane's own pull request, read for that lane only from the facts cache: the recorded one
+# by number, else its branch's (the fetcher's pullRequests(headRefName:) read), never a repository-wide list. Identity:
 # the URL's owner/name is the checkout's, not cross-repository, the head is the lane branch, and
 # (branch reads) made at or after the lane. A failed read is UNKNOWN: {error}, no move from it.
 # MERGED is final (not read again); CLOSED is read again, with the --head read for a newer own
 # pull request. The pull requests the lane only mentions are read one by one, facts only.
-REPO_NWO=""
-repo_nwo() { # repo: owner/name, once per repository per tick
-    [ -n "$REPO_NWO" ] || REPO_NWO="$(cd "$1" && "$GH" repo view --json nameWithOwner 2>/dev/null | jq -r '.nameWithOwner // empty' 2>/dev/null)" || REPO_NWO=""
-    printf '%s' "$REPO_NWO"
+# The facts come from the cache <lane folder>/gh-facts.json that ghfacts.sh writes (one batched
+# GraphQL query per repository per cycle, from the timer); the tick itself never calls gh.
+# gh_cache_load REPO sets GH_CACHE; cache_pr URL prints the cached pull request (this repository's
+# by number, another's by URL) or nothing; cache_stale prints why the facts are stale, or nothing.
+GH_CACHE="{}"
+gh_cache_load() { # repo
+    GH_CACHE="$(jq -c 'objects' "$(lane_dir "$1")/gh-facts.json" 2>/dev/null)" || GH_CACHE="{}"
+    [ -n "$GH_CACHE" ] || GH_CACHE="{}"
 }
+cache_pr() { # url
+    jq -c --arg u "$1" '($u | capture("github\\.com/(?<o>[^/]+/[^/]+)/pull/(?<k>[0-9]+)")) as $m
+        | (if ($m.o | ascii_downcase) == ((.repo // "") | ascii_downcase) then (.prs // {})[$m.k] else (.foreign // {})[$u] end) // empty' <<<"$GH_CACHE" 2>/dev/null
+}
+cache_stale() {
+    jq -r 'if (.stale_since // null) != null then "GitHub facts stale since \(.stale_since)\(if .error then ": \(.error)" else "" end)" else empty end' <<<"$GH_CACHE" 2>/dev/null
+}
+NO_FACTS="no GitHub facts yet: the fetcher has not read this repository (engine.sh facts --refresh)"
 # bot_facts REPO FILE PR-JSON: the reviews of the lane's own pull request (F.5), one verdict per bot
 # of the definition into .facts.bots: only reviews of user.type Bot and login <bot>[bot]; the latest
 # APPROVED, CHANGES_REQUESTED or DISMISSED one decides; an approval counts on the head, or on an
@@ -156,16 +187,17 @@ bot_facts() {
     local r="$1" f="$2" pr="$3" bots nwo num out v head c base
     bots="$(yq -o=json '.definition.bots // []' "$f" 2>/dev/null)"
     [ "$(jq 'length' <<<"$bots")" -gt 0 ] || return 0
-    nwo="$(repo_nwo "$r")" num="$(jq -r .number <<<"$pr")" head="$(jq -r '.headRefOid // ""' <<<"$pr")"
+    num="$(jq -r .number <<<"$pr")" head="$(jq -r '.headRefOid // ""' <<<"$pr")"
     base="origin/$(jq -r '.baseRefName // "main"' <<<"$pr")"
     git -C "$r" rev-parse --verify -q "$base" >/dev/null || base="${base#origin/}"
-    if ! out="$(cd "$r" && "$GH" api "repos/$nwo/pulls/$num/reviews" --paginate 2>/dev/null)" || ! jq -e 'arrays' >/dev/null 2>&1 <<<"$out"; then
+    # the cached reviews, in the REST shape the rules below read
+    if ! out="$(jq -ce '.reviews | arrays | map({user: {login, type}, state, commit_id: .commit, submitted_at: .submittedAt})' <<<"$pr" 2>/dev/null)"; then
         v="$(jq -c '[.[] | {(.): {verdict: "UNKNOWN", reason: "the reviews could not be read"}}] | add' <<<"$bots")"
     else
         v="{}"
         for b in $(jq -r '.[]' <<<"$bots"); do
             last="$(jq -c --arg l "${b}[bot]" '[.[] | select(.user.type == "Bot" and .user.login == $l and (.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED")))]
-                | sort_by(.submitted_at // "", .id) | last // empty' <<<"$out")"
+                | sort_by(.submitted_at // "") | last // empty' <<<"$out")"
             if [ -z "$last" ]; then res='{"verdict": "WAIT", "reason": "no deciding review yet"}'
             else
                 case "$(jq -r .state <<<"$last")" in
@@ -189,17 +221,17 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
     n="$(jq -r .lane <<<"$lj")"
     [ "$(jq -r '.state // ""' <<<"$lj")" != closed ] || return 0
     [ "$(jq -r '.facts.pr.state // ""' <<<"$lj")" != MERGED ] || return 0
-    command -v "$GH" >/dev/null 2>&1 || { lane_sh facts --repo "$r" --lane "$n" --key pr --value '{"error":"gh is not installed"}' >/dev/null; return 0; }
     url="$(jq -r "$PR_JQ" <<<"$lj")" branch="$(jq -r '.branch // ""' <<<"$lj")" created="$(jq -r '.created // ""' <<<"$lj")"
-    nwo="$(repo_nwo "$r")"
-    [ -n "$nwo" ] || err="gh repo view failed"
+    nwo="$(jq -r '.repo // ""' <<<"$GH_CACHE")"
+    [ -n "$nwo" ] || err="$NO_FACTS"
     found=""
     if [ -z "$err" ] && [ -n "$url" ]; then
-        out="$(cd "$r" && "$GH" pr view "$url" --json "$PR_FIELDS" 2>&1)" && found="$(jq -ce 'objects' <<<"$out" 2>/dev/null)" || err="gh pr view $url: $(head -1 <<<"$out")"
+        found="$(cache_pr "$url")"
+        [ -n "$found" ] || err="no GitHub facts yet for $url (engine.sh facts --refresh)"
     fi
     if [ -z "$err" ] && [ -n "$branch" ] && { [ -z "$found" ] || [ "$(jq -r .state <<<"$found")" = CLOSED ]; }; then
         # the branch's own pull requests: same repository, made at or after the lane; the newest
-        if out="$(cd "$r" && "$GH" pr list --head "$branch" --state all --limit 20 --json "$PR_FIELDS" 2>&1)" && jq -e 'arrays' >/dev/null 2>&1 <<<"$out"; then
+        if out="$(jq -ce --arg b "$branch" '(.branches // {})[$b] | arrays | map(tostring) as $ks | [$ks[] as $k | (.prs // {})[$k] | objects]' <<<"$GH_CACHE" 2>/dev/null)"; then
             newer="$(jq -c --arg c "$created" --arg b "$branch" '[.[] | select((.isCrossRepository // false) | not) | select(.headRefName == $b)
                 | select((.createdAt // "") == "" or $c == "" or .createdAt >= $c)] | sort_by(.createdAt // "", .number) | last // empty' <<<"$out")"
             if [ -n "$newer" ] && { [ -z "$found" ] || [ "$(jq -r .url <<<"$newer")" != "$(jq -r .url <<<"$found")" ]; } &&
@@ -208,7 +240,7 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
                 lane_sh set --repo "$r" --lane "$n" --key pr --value "$(jq -r .url <<<"$found")" >/dev/null
             fi
         else
-            [ -n "$found" ] || err="gh pr list --head $branch: $(head -1 <<<"$out")"
+            [ -n "$found" ] || err="no GitHub facts yet for branch $branch (engine.sh facts --refresh)"
         fi
     fi
     if [ -z "$err" ] && [ -n "$found" ]; then
@@ -221,11 +253,13 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
             err="pull request $(jq -r .url <<<"$found") is not of branch $branch"
         fi
     fi
+    # stale facts (the fetcher backs off): shown, marked unknown, so nothing moves on them
+    [ -n "$err" ] || err="$(cache_stale)"
     if [ -n "$err" ]; then
         # the last known facts stay visible, marked unknown: nothing moves on them
-        lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c --arg e "$err" '(.facts.pr // {}) + {error: $e}' <<<"$lj")" >/dev/null
+        lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c --arg e "$err" --argjson c "${found:-null}" '($c // .facts.pr // {}) | del(.createdAt, .reviews, .updatedAt) + {error: $e}' <<<"$lj")" >/dev/null
     elif [ -n "$found" ]; then
-        lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c 'del(.createdAt)' <<<"$found")" >/dev/null
+        lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c 'del(.createdAt, .reviews, .updatedAt)' <<<"$found")" >/dev/null
         [ "$(jq -r .state <<<"$found")" = MERGED ] || bot_facts "$r" "$f" "$found"
     fi
     mentioned "$r" "$f"
@@ -244,8 +278,8 @@ mentioned() { # repo file: each pull request URL the lane holds that is not its 
         # a final one is not read again
         out="$(jq -c --arg u "$u" '[.[] | select(.url == $u and (.state == "MERGED" or .state == "CLOSED"))][0] // empty' <<<"$old")"
         if [ -z "$out" ]; then
-            out="$(cd "$r" && "$GH" pr view "$u" --json number,url,state,isDraft,reviewDecision,mergedAt 2>/dev/null)" && out="$(jq -ce 'objects | {number, url, state, isDraft, reviewDecision, mergedAt}' <<<"$out" 2>/dev/null)" ||
-                out="$(jq -c --arg u "$u" '([.[] | select(.url == $u)][0] // {url: $u, state: "UNKNOWN"}) + {error: "read failed"}' <<<"$old")"
+            out="$(cache_pr "$u")" && out="$(jq -ce 'objects | {number, url, state, isDraft, reviewDecision, mergedAt}' <<<"$out" 2>/dev/null)" ||
+                out="$(jq -c --arg u "$u" '([.[] | select(.url == $u)][0] // {url: $u, state: "UNKNOWN"}) + {error: "no GitHub facts yet"}' <<<"$old")"
         fi
         facts="$(jq -c --argjson o "$out" '. + [$o]' <<<"$facts")"
     done <<<"$urls"
@@ -456,7 +490,8 @@ write_view() {
         bad="$bad$e"$'\n'
     done
     tmp="$(mktemp "$d/view.json.XXXXXX")" || return 0
-    if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | jq -cs '.[0] + .[1:]' >"$tmp"; then mv "$tmp" "$d/view.json"; else rm -f "$tmp"; fi
+    if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | jq -cs --argjson g "$(jq -c '{ok_at, fetched_at, stale_since, backoff_until, error}' <<<"$GH_CACHE" 2>/dev/null || echo null)" \
+        '(.[0] + .[1:]) | map(. + {gh: $g})' >"$tmp"; then mv "$tmp" "$d/view.json"; else rm -f "$tmp"; fi
 }
 
 # the open lanes of a folder in queue order: priority, then queued_at (else created), then name
@@ -483,7 +518,7 @@ tick() {
         [ -d "$d" ] || continue
         # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
         if ! tick_request "$d"; then
-            { [ "$wait" -eq 1 ] && tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-20}"; } || continue
+            { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ] && tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}"; } || continue
         fi
         while :; do
             tick_run "$d"
@@ -498,12 +533,12 @@ tick_repo() { # repo dir
     {
         migrate_dir "$d" "$r" >/dev/null
         old_resources "$r" "$d"
-        MOVED=0 REPO_NWO=""
-        if [ "$no_gh" -eq 0 ]; then
-            while IFS= read -r f; do
-                [ -n "$f" ] && [ -f "$f" ] && own_pr "$r" "$f"
-            done < <(ordered "$d")
-        fi
+        MOVED=0
+        # the pull request facts from the cache (ghfacts.sh): no gh call, so every tick reads them
+        gh_cache_load "$r"
+        while IFS= read -r f; do
+            [ -n "$f" ] && [ -f "$f" ] && own_pr "$r" "$f"
+        done < <(ordered "$d")
         build "$r"
         while IFS= read -r f; do
             [ -n "$f" ] && [ -f "$f" ] || continue
@@ -526,13 +561,13 @@ tick_repo() { # repo dir
 # when `herdr agent list` fails 3 times in a row, or after 30 min with no open lane. --ensure
 # starts it only when its pid file names no live process.
 loop() {
-    local pidf every fails=0 idle=0 ensure="$1"
+    local pidf every fails=0 idle=0 ensure="$1" waited step
     pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
     mkdir -p "$(dirname "$pidf")"
     if [ "$ensure" = 1 ]; then
         p="$(cat "$pidf" 2>/dev/null)"
         if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "LOOP RUNNING $p"; return 0; fi
-        (env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" loop </dev/null >/dev/null 2>&1 &)
+        (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL bash "$HERE/engine.sh" loop </dev/null >/dev/null 2>&1 &)
         echo "LOOP STARTED"
         return 0
     fi
@@ -542,12 +577,25 @@ loop() {
     while :; do
         if herdr agent list >/dev/null 2>&1; then fails=0; else fails=$((fails + 1)); fi
         [ "$fails" -lt 3 ] || break
-        env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick >/dev/null 2>&1
+        # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
+        env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch >/dev/null 2>&1
+        env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act >/dev/null 2>&1
         if [ -z "$(view_read < <(lane_repos) | jq -r '.[] | select(.section != "closed") | .lane' 2>/dev/null)" ]; then
             idle=$((idle + 1))
         else idle=0; fi
         awk -v i="$idle" -v e="$every" 'BEGIN { exit !(i * e >= 1800) }' && break
-        sleep "$every"
+        # the wait in steps of at most 5 s: a refresh request (the panel's refresh key, ghfacts.sh
+        # request) is honoured at the next step, with ghfacts.sh's 15 s gap and its backoff
+        waited=0
+        while awk -v w="$waited" -v e="$every" 'BEGIN { exit !(w < e) }'; do
+            step="$(awk -v w="$waited" -v e="$every" 'BEGIN { s = e - w; print (s > 5 ? 5 : s) }')"
+            sleep "$step"
+            waited="$(awk -v w="$waited" -v s="$step" 'BEGIN { print w + s }')"
+            if [ -f "$(dirname "$pidf")/gh/refresh.request" ]; then
+                env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" refresh >/dev/null 2>&1
+                env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act >/dev/null 2>&1
+            fi
+        done
     done
     [ "$(cat "$pidf" 2>/dev/null)" != "$$" ] || rm -f "$pidf"
 }
@@ -810,8 +858,8 @@ hold_release() {
     if [ -n "$ul" ]; then
         xf="$d/$ul.yaml"; [ -f "$xf" ] || xf="$d/closed/$ul.yaml"
         [ -f "$xf" ] && [ "$(yq -r '.facts.pr.state // ""' "$xf")" = MERGED ] && met="lane $ul merged"
-    elif [ "$no_gh" -eq 0 ] && command -v "$GH" >/dev/null 2>&1; then
-        [ "$(cd "$r" && "$GH" pr view "$up" --json state 2>/dev/null | jq -r '.state // ""')" = MERGED ] && met="$up merged"
+    else
+        [ "$(cache_pr "$up" | jq -r '.state // ""')" = MERGED ] && met="$up merged"
     fi
     [ -n "$met" ] || return 0
     lane_sh ask --repo "$r" --lane "$n" --kind hold-release \
@@ -943,7 +991,8 @@ close_lane() {
     fi
     url="$(jq -r "$PR_JQ" <<<"$lj")"
     if [ -n "$url" ] || [ -n "$(jq -r '.facts.pr.url // ""' <<<"$lj")" ]; then
-        [ "$(jq -r '.facts.pr.state // ""' <<<"$lj")" = MERGED ] || { lane_sh facts --repo "$r" --lane "$n" --key pr --value '{"state":"UNKNOWN","error":"read again for the close"}' >/dev/null; own_pr "$r" "$f"; }
+        [ "$(jq -r '.facts.pr.state // ""' <<<"$lj")" = MERGED ] || { lane_sh facts --repo "$r" --lane "$n" --key pr --value '{"state":"UNKNOWN","error":"read again for the close"}' >/dev/null
+            bash "$HERE/ghfacts.sh" refresh --repo "$r" >/dev/null 2>&1; gh_cache_load "$r"; own_pr "$r" "$f"; }
         lj="$(read_json "$f")"
         pst="$(jq -r '.facts.pr.state // ""' <<<"$lj")"
         case "$pst" in
@@ -982,8 +1031,36 @@ why_lane() { # one line: shown, reason, next, since
 }
 
 case "$cmd" in
-tick) tick ;;
+tick)
+    # on the event, panel and hook paths gh is refused (src/gh.sh): the tick runs as --no-gh, so no
+    # refused call turns into a pull request error; the refusal is logged once
+    if [ "$no_gh" -eq 0 ] && why="$(gh_refused)"; then
+        gh_refuse_log "$why" "(engine.sh tick ran as --no-gh)"
+        no_gh=1
+    fi
+    # ready and land (gh pr ready, gh pr merge) only in the loop's tick or from a command (--act)
+    [ "$act" -eq 1 ] || no_gh=1
+    tick ;;
 loop) loop "$([ "$text" = ensure ] && echo 1 || echo 0)" ;;
+facts)
+    # the GitHub facts cache (ghfacts.sh). --refresh: fetch now (at most once per 15 s per
+    # repository, never during backoff: BACKOFF until T, exit 4), then tick those repositories
+    rargs=()
+    while IFS= read -r r; do [ -n "$r" ] && rargs+=(--repo "$r"); done < <(repo_list)
+    if [ "$refresh" -eq 1 ]; then
+        out="$(bash "$HERE/ghfacts.sh" refresh "${rargs[@]}" 2>&1)"; rc=$?
+        [ -z "$out" ] || printf '%s\n' "$out"
+        [ "$rc" -eq 0 ] || exit "$rc"
+        repos="$(repo_list)" act=1
+        tick
+    else
+        bash "$HERE/ghfacts.sh" status
+        while IFS= read -r r; do
+            [ -n "$r" ] || continue
+            jq -c --arg r "$r" '{repo: (.repo // $r), fetched_at, ok_at, stale_since, backoff_until, error, prs: ((.prs // {}) | length)}' \
+                "$(lane_dir "$r")/gh-facts.json" 2>/dev/null || printf '{"repo":"%s","error":"no cache yet"}\n' "$r"
+        done < <(repo_list)
+    fi ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
 close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes]"; close_lane ;;
 start)

@@ -75,6 +75,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/gatefile.sh"
 # shellcheck source=src/events.sh
 . "$HERE/src/events.sh"
+# shellcheck source=src/coalesce.sh
+. "$HERE/src/coalesce.sh"
+# every command here runs for an event or the panel: its ticks never wait for the tick lock
+# (engine.sh); a busy tick runs once more for them instead
+export HERDR_GRAPH_EVENT=1
 
 USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate [options] (see the header of notify.sh)"
 cmd="${1:-}"
@@ -106,17 +111,21 @@ pending) [ -n "$session" ] || usage "$USAGE"; pending "$session" ;;
 push) [ -n "$session" ] || usage "$USAGE"; push "$session" ;;
 signal)
     sleep "$delay"
-    for s in $(sessions); do reconcile "$s" 0; push "$s"; done ;;
+    signal_pass() { for s in $(sessions); do reconcile "$s" 0; push "$s"; done; }
+    coalesce notify-signal signal_pass ;;
 tick)
     # the panel calls this on every refresh: a screen read is reused for 10 s, never repeated sooner
     DRIFT_AGE=10
-    bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1
-    for s in $(sessions); do
-        # a gone orchestrator's open events are still brought up to date, so none sticks
-        orchestrator_agent "$s" >/dev/null || [ "$(state_read "$s" | jq '.open | length')" -gt 0 ] || continue
-        if sweep_due "$s"; then reconcile "$s" 1; else reconcile "$s" 0; fi
-        push "$s"
-    done ;;
+    panel_pass() {
+        bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1
+        for s in $(sessions); do
+            # a gone orchestrator's open events are still brought up to date, so none sticks
+            orchestrator_agent "$s" >/dev/null || [ "$(state_read "$s" | jq '.open | length')" -gt 0 ] || continue
+            if sweep_due "$s"; then reconcile "$s" 1; else reconcile "$s" 0; fi
+            push "$s"
+        done
+    }
+    coalesce notify-tick panel_pass ;;
 sweep) for s in $(sessions); do reconcile "$s" 1; push "$s"; done ;;
 list) [ -n "$session" ] || usage "$USAGE"; list_events "$session" ;;
 prompt)

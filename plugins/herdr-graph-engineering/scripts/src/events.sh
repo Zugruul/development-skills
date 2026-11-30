@@ -195,7 +195,7 @@ reconcile() { # session, full
 
 owned_view() { # orchestrator name
     local v
-    v="$(bash "$HERE/status.sh" --json 2>/dev/null)" || v='[]'
+    v="$(bash "$HERE/status.sh" --json --no-gh 2>/dev/null)" || v='[]'
     jq -c --arg o "$1" '[.[] | select(.owner == $o and .section != "closed")]' <<<"${v:-[]}"
 }
 
@@ -208,7 +208,7 @@ scan() { # session, full
         if [ -n "$roots" ]; then
             local args=()
             while IFS= read -r r; do args+=(--repo "$r"); done <<<"$roots"
-            bash "$HERE/engine.sh" tick "${args[@]}" >/dev/null 2>&1
+            bash "$HERE/engine.sh" tick --no-gh "${args[@]}" >/dev/null 2>&1
         fi
     fi
     bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1

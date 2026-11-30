@@ -37,7 +37,7 @@ echo "== graph: lane files =="
 out="$(g lane new --repo "$REPO" --lane task-x --pattern solo --idea "add a limiter" 2>&1)"; rc=$?
 check_rc "a gate pattern needs an approved gate command" 2 "$rc"
 check "the refusal says why" "MISSING GATE" "$out"
-out="$(g lane new --repo "$REPO" --lane "Task X" --pattern solo --idea i --gate t 2>&1)"; rc=$?
+out="$(g lane new --repo "$REPO" --lane "Task X" --pattern solo --idea i --gate true 2>&1)"; rc=$?
 check_rc "a lane name must be a slug" 2 "$rc"
 out="$(g lane new --repo "$REPO" --lane task-x --pattern solo --idea "add a limiter" --gate "npm test" --branch feat/task-x 2>&1)"; rc=$?
 # no shipped pattern sets a retry limit any more (plan G.7): this lane sets one, to test the limit
@@ -48,7 +48,7 @@ check "the graph is copied with the idea filled in" "add a limiter" "$(lf '.grap
 check "the gate placeholder is the approved command" "npm test" "$(lf '.graph.tests.gate' task-x)"
 check "every node starts waiting" "waiting waiting" "$(lf '[.nodes[].status] | join(" ")' task-x)"
 check_absent "the lane file is not in the working tree" "herdr-graph" "$(git -C "$REPO" status --porcelain)"
-out="$(g lane new --repo "$REPO" --lane task-x --pattern solo --idea again --gate t 2>&1)"; rc=$?
+out="$(g lane new --repo "$REPO" --lane task-x --pattern solo --idea again --gate true 2>&1)"; rc=$?
 check_rc "an existing lane is not overwritten" 6 "$rc"
 check "list shows the open lane" "task-x	open	solo" "$(g lane list --repo "$REPO")"
 

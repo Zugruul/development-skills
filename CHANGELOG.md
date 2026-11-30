@@ -57,6 +57,30 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.47.0 — 2026-11-30
+
+- feat(herdr-graph-engineering): popup without gh, ready and land only from the loop or commands, ETag gate (#658) (`96b0d58f`)
+
+### v0.46.0 — 2026-11-30
+
+- feat(herdr-graph-engineering): one GitHub facts fetcher and cache, ticks read the cache (#657) (`38bc2b51`)
+
+### v0.45.4 — 2026-11-30
+
+- fix(herdr-graph-engineering): refuse gh on event, panel and hook paths (#656) (`bc40811a`)
+
+### v0.45.3 — 2026-11-30
+
+- fix(herdr-graph-engineering): a finished lane whose gate cannot start says why (#655) (`11767bf6`)
+
+### v0.45.2 — 2026-11-30
+
+- fix(herdr-graph-engineering): clean shellcheck after #653 (#654) (`a5aabb47`)
+
+### v0.45.1 — 2026-11-30
+
+- fix(herdr-graph-engineering): coalesce event-driven ticks, no tick --wait per event (#653) (`7408ad05`)
+
 ### v0.45.0 — 2026-11-30
 
 - feat(herdr-graph-engineering): one engine, one stored lane state, simpler instructions (#651) (`4b48cde9`)

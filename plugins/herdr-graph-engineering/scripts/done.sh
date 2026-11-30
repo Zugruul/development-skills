@@ -13,6 +13,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/gh.sh
+. "$HERE/src/gh.sh"
 # shellcheck source=src/defn.sh
 . "$HERE/src/defn.sh"
 # shellcheck source=src/afk.sh
@@ -80,7 +82,7 @@ ready)
     if [ "$(yq -r '.definition_from // ""' "$f")" = team ]; then
         case "$(automerge_state "$sess" "$repo" "$lane")" in on*) ;; *) die "WAIT mark ready: waits for the user (a team definition acts only while auto-merge is on)" 6 ;; esac
     fi
-    (cd "$repo" && "${GRAPH_GH:-gh}" pr ready "$url") >/dev/null 2>&1 || die "NOT READY: gh pr ready $url failed" 1
+    (cd "$repo" && gh_call pr ready "$url") >/dev/null 2>&1 || die "NOT READY: gh pr ready $url failed" 1
     bash "$HERE/decide.sh" add --by engine --session "$sess" --class pr-ready --lane "$lane" --repo "$repo" \
         --what "marked $url ready" --why "the definition asks for pr: $(yq -r .definition.pr "$f"); its gates and reviews passed" \
         --source "definition ($(yq -r .definition_from "$f"))" --reversible yes --undo "gh pr ready --undo $url" >/dev/null 2>&1 || true

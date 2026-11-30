@@ -8,6 +8,8 @@
 # every session is reconciled. A closed pane never closes a lane.
 # The orchestrator turning idle delivers what waited, after a few seconds' grace
 # (HERDR_GRAPH_PUSH_GRACE, 5) so its own waiter can take it first.
+# A burst of events coalesces (src/coalesce.sh): one pass runs and one waits, every other event
+# leaves at once; on this path no engine.sh tick waits for the tick lock (HERDR_GRAPH_EVENT).
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "${1:-}" = herdr ] || { echo "usage: signal.sh herdr" >&2; exit 2; }
 state="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
@@ -23,21 +25,31 @@ fi
 # a plugin hook's PATH may not hold the herdr binary
 [ -z "${HERDR_BIN_PATH:-}" ] || command -v herdr >/dev/null 2>&1 || PATH="$PATH:$(dirname "$HERDR_BIN_PATH")"
 command -v jq >/dev/null 2>&1 || exit 0
+# shellcheck source=src/coalesce.sh
+. "$HERE/src/coalesce.sh"
+export HERDR_GRAPH_EVENT=1
+# shellcheck disable=SC2329  # coalesce calls it
+orch_flush() { # session
+    sleep "${HERDR_GRAPH_PUSH_GRACE:-5}"
+    bash "$HERE/notify.sh" reconcile --session "$1"
+    bash "$HERE/notify.sh" push --session "$1"
+}
+# shellcheck disable=SC2329  # coalesce calls it
+lanes_pass() {
+    bash "$HERE/notify.sh" signal
+    # "stopped" counts only after it held: look once more then
+    if [ -z "${HERDR_GRAPH_NO_SIGNAL:-}" ] && grep -qs '"reason":"stopped"[^}]*"delivered_at":null' "$state"/sessions/*.events.json; then
+        sleep $((${HERDR_GRAPH_STOP_HOLD:-30} + 1))
+        bash "$HERE/notify.sh" signal
+    fi
+}
 if [ -n "$pane" ] && [ -f "$state/panes/$key.orch" ]; then
     session="$(cat "$state/panes/$key.orch")"
     case "$ev" in
-        *'"agent_status":"idle"'* | *'"agent_status":"done"'*)
-            sleep "${HERDR_GRAPH_PUSH_GRACE:-5}"
-            bash "$HERE/notify.sh" reconcile --session "$session"
-            bash "$HERE/notify.sh" push --session "$session" ;;
-        *) bash "$HERE/notify.sh" reconcile --session "$session" ;;
+        *'"agent_status":"idle"'* | *'"agent_status":"done"'*) coalesce "flush-$session" orch_flush "$session" ;;
+        *) coalesce "look-$session" bash "$HERE/notify.sh" reconcile --session "$session" ;;
     esac
     exit 0
 fi
-bash "$HERE/notify.sh" signal
-# "stopped" counts only after it held: look once more then
-if [ -z "${HERDR_GRAPH_NO_SIGNAL:-}" ] && grep -qs '"reason":"stopped"[^}]*"delivered_at":null' "$state"/sessions/*.events.json; then
-    sleep $((${HERDR_GRAPH_STOP_HOLD:-30} + 1))
-    bash "$HERE/notify.sh" signal
-fi
+coalesce lanes lanes_pass
 exit 0
