@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.48.0 — 2026-11-30
+
+- feat(herdr-graph-engineering): a merged lane with nothing planned after the merge closes by itself (#659) (`972e03c5`)
+
 ### v0.47.0 — 2026-11-30
 
 - feat(herdr-graph-engineering): popup without gh, ready and land only from the loop or commands, ETag gate (#658) (`96b0d58f`)

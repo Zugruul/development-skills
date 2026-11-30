@@ -52,11 +52,18 @@
 #                                                 that pull request for that lane only; a later merge still reports
 #   lane.sh note --lane L --text T [--node N] [--ref X]   a lane fact the chat would lose: a follow-up sent to
 #                                                 a node, scope the user added, the brief or a file path
-#   lane.sh done-extra --lane L (--text T | --met N)   a done criterion the user added beyond the pattern's
+#   lane.sh done-extra --lane L (--text T [--after-merge] | --met N)   a done criterion the user added beyond the pattern's
 #                                                 (for example "merged and the new plugin version runs");
 #                                                 --met N marks the Nth one met; on a done lane a new one is a
-#                                                 follow-up at the merge (it never reopens the lane)
-#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick --value V [--gate-unchecked]
+#                                                 follow-up at the merge (it never reopens the lane).
+#                                                 --after-merge: work planned after the merge (close-on-merge
+#                                                 waits for it)
+#   lane.sh supersede --lane L --text BY          engine.sh close-on-merge, on a verified merge with nothing
+#                                                 planned after it: every unmet criterion (not after-merge)
+#                                                 gets .superseded {by, at}; its text stays, it is never met
+#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up --value V [--gate-unchecked]
+#                                                 follow_up: a follow-up lane queued after the merge (work
+#                                                 planned after it; "" clears it)
 #                                                 gate: checked like lane.sh new --gate; every gate node that holds the
 #                                                 old gate changes with it; refused (6) when gate nodes run their own command
 #                                                 priority: emergency, high, normal (default) or low, the
@@ -104,8 +111,8 @@
 #                                                 --id after it (owned), --failed when it failed. Prints ENTRY <n>.
 #                                                 --unconfirmed: an id from an old lane file (migrate), owned only
 #                                                 by the user's answer
-#   lane.sh settle --lane L                       engine.sh, on a verified merge: nodes not done become skipped by
-#                                                 merge, open questions are withdrawn (the close question
+#   lane.sh settle --lane L                       engine.sh, on a verified merge: nodes not done (but those marked
+#                                                 after_merge, planned after it) become skipped by merge, open questions are withdrawn (the close question
 #                                                 stays), unmet extras are follow-ups; records .settled
 #                                                 (the close question stays); records .settled, once per lane
 #   lane.sh facts --lane L --key pr|mentioned|follow-up --value JSON   facts the engine read (its own pull
@@ -137,13 +144,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore|own|facts|settle|pause|transition|migrate [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore|own|facts|settle|supersede|pause|transition|migrate [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from=""
-to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null
+to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -189,6 +196,7 @@ while [ $# -gt 0 ]; do
         --head) need_value "$1" $#; head="$2"; shift 2 ;;
         --path) need_value "$1" $#; path="$2"; shift 2 ;;
         --undo) undo=1; shift ;;
+        --after-merge) after_merge=true; shift ;;
         --adopted) adopted=true; shift ;;
         --baseline) need_value "$1" $#; baseline="$2"; shift 2 ;;
         --to) need_value "$1" $#; to="$2"; shift 2 ;;
@@ -620,14 +628,21 @@ done-extra)
         [ "$(yq -r ".done_extra // [] | length" "$file")" -ge "$met" ] || die "NO CRITERION $met in lane $lane" 6
         update '.done_extra[($m | tonumber) - 1].met = true' "extra done $met met" --arg m "$met"
     else
-        [ -n "$text" ] || usage "lane.sh done-extra --lane L (--text T | --met N)"
+        [ -n "$text" ] || usage "lane.sh done-extra --lane L (--text T [--after-merge] | --met N)"
         ! looks_secret "$text" || die "SECRET: that looks like a token, key or password; it is never stored" 2
-        update '.done_extra = ((.done_extra // []) + [{text: $t, met: false, at: $now}])' "extra done: $text" --arg t "$text"
+        update '.done_extra = ((.done_extra // []) + [{text: $t, met: false, at: $now} + (if $am == "true" then {after_merge: true} else {} end)])' \
+            "extra done: $text$([ "$after_merge" = false ] || echo " (after the merge)")" --arg t "$text" --arg am "$after_merge"
     fi ;;
+supersede)
+    # engine.sh close-on-merge: the user's merge replaces every unmet criterion; never recorded met
+    need_lane
+    [ -n "$text" ] || usage "lane.sh supersede --lane L --text BY"
+    update '.done_extra = [(.done_extra // [])[] | if .met != true and .superseded == null and .after_merge != true and ((.dropped // false) | not)
+        then .superseded = {by: $t, at: $now} else . end]' "criteria not met superseded by the $text" --arg t "$text" ;;
 set)
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick) ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded or quick" 2 ;; esac
+    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up) ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded, quick or follow_up" 2 ;; esac
     [ "$key" != priority ] || case "$value" in emergency | high | normal | low) ;; *) die "priority must be emergency, high, normal or low" 2 ;; esac
     [ "$key" != quick ] || [ -n "$value" ] || die "quick needs a command, or none" 2
     [ "$key" != forwarded ] || case "$value" in declined | ?*/?*) ;; *) die "forwarded must be LANE/AGENT or declined" 2 ;; esac
@@ -689,7 +704,7 @@ close)
     fi
     # the permission is recorded only now, every check passed, in the update before the move
     update "$GOAL_JQ"'
-        (if $p == "" then . else .close_permission = {by: (if $p == "auto-close on" then "auto-close" else "user" end), text: $p, at: $now} end)
+        (if $p == "" then . else .close_permission = {by: (if $p == "auto-close on" then "auto-close" elif ($p | startswith("close-on-merge")) then "close-on-merge" else "user" end), text: $p, at: $now} end)
         | reduce [goals[] | select(.ended == null) | .node][] as $n (.;
               open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed${permission:+ (close permission: $permission)}" --arg p "$permission" --argjson sums "$(goal_sums "$file")"
     mkdir -p "$dir/closed"
@@ -799,7 +814,8 @@ settle)
     need_lane
     update "$QJQ"'
         migrate
-        | .nodes |= with_entries(if (.value.status // "waiting") | IN("done", "skipped") then .
+        | .graph as $g
+        | .nodes |= with_entries(if ((.value.status // "waiting") | IN("done", "skipped")) or $g[.key].after_merge == true then .
                                  else .value.status = "skipped" | .value.by = "merge" end)
         | .settled = {pr: (.facts.pr.number // null), at: $now}
         | (.questions[] | select(.answer == null and .kind != "close")) |= (.answer = "(withdrawn: the PR merged)" | .withdrawn = true | .answered_at = $now)

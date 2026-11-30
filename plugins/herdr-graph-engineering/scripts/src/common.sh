@@ -261,7 +261,7 @@ looks_secret() { # text -> 0 when it looks like a token, key or password
 # open question of the user's (the cleanup and merged-early questions are not conditions).
 # shellcheck disable=SC2016,SC2034
 HELD_JQ='
-    def unmet_extra: [(.done_extra // [])[] | select(.met != true) | "unmet extra done: \(.text)"];
+    def unmet_extra: [(.done_extra // [])[] | select(.met != true and .superseded == null) | "unmet extra done: \(.text)"];
     def open_conditions: unmet_extra + [(.questions // [])[] | select(.answer == null and .kind != "cleanup" and .kind != "merged-early" and .kind != "close" and .kind != "advice"
         and (.kind != null or (.text | startswith("Cleanup ") | not))) | "open question \(.id): \(.text)"];'
 
