@@ -1239,7 +1239,7 @@ case "${1:-}" in
     exit 0 ;;
 --frame)
     shift
-    w=48 interval="$(configured_interval)" sel=0 feed=0 rowmap=0 height=0 view="" MSG=""
+    w=48 interval="$(configured_interval)" sel=0 feed=0 rowmap=0 height=0 view="" MSG="${GRAPH_PANEL_NOTE:-}"
     while [ $# -gt 0 ]; do
         case "$1" in
             --width) w="$2"; shift 2 ;;
@@ -1308,7 +1308,7 @@ esac
 require_tools jq yq git herdr
 FETCH_PRS=1
 interval="$(configured_interval)"
-sel=0 MSG=""
+sel=0 MSG="${GRAPH_PANEL_NOTE:-}" # the launcher's reason when the Ink panel did not start (panel-ink.sh)
 reset_view
 filters_load
 key_hint

@@ -1,0 +1,128 @@
+// Pure facts derived from one lane: marks, durations, chain text, PR labels.
+// No I/O and no React here, so each function has a plain unit test.
+
+import type {GraphNode, Lane, PullRequest, Section} from './types.js';
+
+export const SECTION_ORDER: readonly Section[] = [
+  'needs', 'paused', 'planning', 'working', 'reviewing', 'landable', 'merged', 'done', 'closed',
+];
+
+export const SECTION_TITLE: Readonly<Record<Section, string>> = {
+  needs: 'NEEDS YOU',
+  paused: 'PAUSED',
+  planning: 'PLANNING',
+  working: 'WORKING',
+  reviewing: 'REVIEWING',
+  landable: 'LANDABLE',
+  merged: 'MERGED',
+  done: 'DONE',
+  closed: 'CLOSED',
+};
+
+/** The mark of a node, the same set as the bash panel (src/graphview.sh). */
+export function nodeMark(n: GraphNode): string {
+  if (n.status === 'done' && n.result === 'changes') return '✗';
+  switch (n.status) {
+    case 'done': return '✓';
+    case 'running': return '⟳';
+    case 'failed': return '✗';
+    case 'blocked': return '?';
+    case 'skipped': return '–';
+    case 'waiting': return '·';
+  }
+}
+
+/** Minutes between two ISO times as "45m" or "2h 05m"; empty when unknown. */
+export function duration(fromIso: string | null | undefined, toIso: string): string {
+  if (!fromIso) return '';
+  const ms = Date.parse(toIso) - Date.parse(fromIso);
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
+}
+
+/** How long a node ran (ended) or runs (now). */
+export function nodeTime(n: GraphNode, now: string): string {
+  return duration(n.started_at, n.ended_at ?? now);
+}
+
+/** "impl ✓ 40m → tests ⟳ 45m 212/340 → review ·" */
+export function chainText(lane: Lane, now: string): string {
+  return lane.nodes
+    .map((n) => {
+      const parts = [n.node, nodeMark(n)];
+      const t = n.status === 'waiting' ? '' : nodeTime(n, now);
+      if (t) parts.push(t);
+      if (n.gate) parts.push(`${n.gate.passed}/${n.gate.total}`);
+      if (n.retries > 0) parts.push(`↺${n.retries}`);
+      return parts.join(' ');
+    })
+    .join(' → ');
+}
+
+export type PrTone = 'draft' | 'open' | 'approved' | 'changes' | 'merged' | 'closed' | 'unknown';
+
+/** The colour class of a pull request, as the bash panel colours it. */
+export function prTone(p: PullRequest): PrTone {
+  if (p.error && !p.state) return 'unknown';
+  if (p.state === 'MERGED') return 'merged';
+  if (p.state === 'CLOSED') return 'closed';
+  if (p.isDraft) return 'draft';
+  if (p.reviewDecision === 'APPROVED') return 'approved';
+  if (p.reviewDecision === 'CHANGES_REQUESTED') return 'changes';
+  return 'open';
+}
+
+/** "#820 draft · checks fail" */
+export function prLabel(p: PullRequest): string {
+  const tone = prTone(p);
+  const words: string[] = [`#${p.number}`, tone === 'changes' ? 'changes requested' : tone];
+  if (p.state === 'OPEN' && p.reviewDecision === 'REVIEW_REQUIRED') words.push('review required');
+  if (p.checks) words.push(`checks ${p.checks}`);
+  return words.join(' · ');
+}
+
+/** A gate bar of `width` cells: passed, failed, then still to run. */
+export function gateBar(passed: number, failed: number, total: number, width: number): {ok: string; bad: string; rest: string} {
+  if (total <= 0 || width <= 0) return {ok: '', bad: '', rest: ''};
+  const ok = Math.round((passed / total) * width);
+  const bad = Math.min(width - ok, failed > 0 ? Math.max(1, Math.round((failed / total) * width)) : 0);
+  return {ok: '█'.repeat(ok), bad: '█'.repeat(bad), rest: '░'.repeat(Math.max(0, width - ok - bad))};
+}
+
+/** A lane's identity across repositories: two repositories may share a lane name. */
+export function laneKey(l: Lane): string {
+  return `${l.root}#${l.lane}`;
+}
+
+/** The node that waits on the user, else the running one, else null. */
+export function focusNode(l: Lane): GraphNode | null {
+  return l.nodes.find((n) => n.status === 'blocked') ?? l.nodes.find((n) => n.status === 'running') ?? null;
+}
+
+/** Text after the ISO time of a "recent" line, and the time as HH:MM. */
+export function splitRecent(line: string): {time: string; text: string} {
+  const m = /^(\d{4}-\d\d-\d\dT(\d\d:\d\d):\d\dZ)\s+(.*)$/.exec(line);
+  return m ? {time: m[2] ?? '', text: m[3] ?? ''} : {time: '', text: line};
+}
+
+/** Words to lines of at most `width` columns; a long word is cut. */
+export function wrap(text: string, width: number): string[] {
+  if (width <= 1) return [text];
+  const lines: string[] = [];
+  let line = '';
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    let w = word;
+    while (w.length > width) {
+      if (line) { lines.push(line); line = ''; }
+      lines.push(w.slice(0, width));
+      w = w.slice(width);
+    }
+    if (!line) line = w;
+    else if (line.length + 1 + w.length <= width) line += ` ${w}`;
+    else { lines.push(line); line = w; }
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [''];
+}

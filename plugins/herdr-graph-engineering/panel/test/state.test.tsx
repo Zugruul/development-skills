@@ -1,0 +1,125 @@
+// update.ts, keys.ts and mouse.ts: intents in, state and effects out.
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import type {Key} from 'ink';
+import {laneKey} from '../src/model/derive.js';
+import {FIXTURE} from '../src/model/fixture.js';
+import {buildRows} from '../src/model/rows.js';
+import type {Lane} from '../src/model/types.js';
+import {keysToIntents, keyToIntent} from '../src/input/keys.js';
+import {mouseIntents} from '../src/input/mouse.js';
+import {createStore} from '../src/state/store.js';
+import {INITIAL, NO_EXTENT, scrolled, selectedLane, update, type Context, type PanelState} from '../src/state/update.js';
+
+function ctxFor(state: PanelState, height = 20): Context {
+  const rows = buildRows(FIXTURE, {flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: 60});
+  return {rows, lanes: new Map<string, Lane>(FIXTURE.lanes.map((l) => [laneKey(l), l])), listHeight: height, detail: NO_EXTENT, popup: NO_EXTENT};
+}
+
+function run(state: PanelState, ...intents: Parameters<typeof update>[1][]): PanelState {
+  return intents.reduce((s, i) => update(s, i, ctxFor(s))[0], state);
+}
+
+const NO_KEY = {} as Key;
+
+test('n jumps to the next lane that needs the user, and wraps', () => {
+  const a = run(INITIAL, {type: 'nextNeeds'});
+  assert.equal(selectedLane(a, ctxFor(a))?.lane, 'checkout-retry');
+  const b = run(a, {type: 'nextNeeds'});
+  assert.equal(selectedLane(b, ctxFor(b))?.lane, 'flaky-login-test');
+  const c = run(b, {type: 'nextNeeds'});
+  assert.equal(selectedLane(c, ctxFor(c))?.lane, 'checkout-retry', 'after the last one it starts again');
+});
+
+test('Enter on a lane opens its detail; Esc goes back with the same cursor', () => {
+  const a = run(INITIAL, {type: 'nextNeeds'}, {type: 'activate'});
+  assert.equal(a.mode, 'detail');
+  const b = run(a, {type: 'back'});
+  assert.equal(b.mode, 'list');
+  assert.equal(b.cursorId, a.cursorId);
+});
+
+test('answer: the popup takes text and sends it as an effect', () => {
+  let s = run(INITIAL, {type: 'nextNeeds'}, {type: 'answer'}, {type: 'text', text: 'retry'});
+  assert.equal(s.popup?.kind, 'answer');
+  const [next, effect] = update(s, {type: 'submit'}, ctxFor(s));
+  s = next;
+  assert.equal(s.popup, null);
+  assert.deepEqual(effect && effect.type === 'sendAnswer' ? [effect.lane.lane, effect.text] : null, ['checkout-retry', 'retry']);
+});
+
+test('x on an open lane only explains; on a closed lane it asks first', () => {
+  const open = run(INITIAL, {type: 'nextNeeds'}, {type: 'close'});
+  assert.equal(open.popup, null);
+  assert.match(open.message, /DONE or CLOSED/);
+  const closed = run(INITIAL, {type: 'edge', to: 'last'}, {type: 'move', delta: -1}, {type: 'close'});
+  assert.equal(closed.popup?.kind, 'confirm');
+});
+
+test('fold keeps the cursor on the lane head when its child row goes away', () => {
+  const a = run(INITIAL, {type: 'nextNeeds'}, {type: 'move', delta: 1});
+  assert.notEqual(a.cursorId, run(INITIAL, {type: 'nextNeeds'}).cursorId, 'the cursor moved to a child row');
+  const b = run(a, {type: 'fold', open: false});
+  assert.equal(b.cursorId, 'L/work/example-app#checkout-retry', 'the cursor is on the lane head');
+});
+
+test('the wheel scrolls three lines a notch and stops at the end room', () => {
+  const s = run(INITIAL, {type: 'wheel', lines: 2});
+  assert.equal(s.scroll, 6);
+  const far = run(INITIAL, {type: 'wheel', lines: 1000});
+  const ctx = ctxFor(far);
+  assert.equal(far.scroll, ctx.rows.length + Math.ceil(ctx.listHeight * 0.3) - ctx.listHeight);
+});
+
+test('keys: letters act in the list, but are text in a field', () => {
+  assert.deepEqual(keyToIntent('n', NO_KEY, 'list'), {type: 'nextNeeds'});
+  assert.deepEqual(keyToIntent('n', NO_KEY, 'text'), {type: 'text', text: 'n'});
+  assert.equal(keyToIntent('[<64;10;5M', NO_KEY, 'list'), null, 'a mouse report is not a key');
+});
+
+test('keys: Enter acts on a row in the list, and confirms in a popup or a field', () => {
+  const enter = {return: true} as Key;
+  assert.deepEqual(keyToIntent('\r', enter, 'list'), {type: 'activate'});
+  assert.deepEqual(keyToIntent('\r', enter, 'popup'), {type: 'submit'}, 'the confirm popup says Enter confirms');
+  assert.deepEqual(keyToIntent('\r', enter, 'text'), {type: 'submit'});
+});
+
+test('mouse: a burst of notches is one wheel intent; a press is a click on its line', () => {
+  const burst = '\x1b[<65;3;4M'.repeat(5) + '\x1b[<0;3;7M\x1b[<0;3;7m';
+  assert.deepEqual(mouseIntents(burst, 1), [{type: 'wheel', lines: 5}, {type: 'click', line: 6}]);
+});
+
+test('store: two intents before any render both apply, and the effect runs', async () => {
+  const ran: string[] = [];
+  const effects = {run: async (e: {type: string}) => { ran.push(e.type); return `did ${e.type}`; }};
+  const store = createStore(INITIAL, (st) => ctxFor(st), effects);
+  store.dispatch({type: 'nextNeeds'});
+  store.dispatch({type: 'openPr'});
+  await store.settled();
+  assert.deepEqual(ran, ['openUrl'], 'the second intent saw the first one\'s cursor');
+  assert.equal(store.getState().message, 'did openUrl', 'the effect result reached the state');
+});
+
+test('store: a failed effect reports its error in the message', async () => {
+  const store = createStore(INITIAL, (st) => ctxFor(st), {run: async () => { throw new Error('no herdr'); }});
+  store.dispatch({type: 'nextNeeds'});
+  store.dispatch({type: 'goTo'});
+  await store.settled();
+  assert.equal(store.getState().message, 'failed: no herdr');
+});
+
+test('keys: a burst "jjj" in one chunk is three moves in the list, and text in a field', () => {
+  assert.deepEqual(keysToIntents('jjj', NO_KEY, 'list'), [1, 1, 1].map((delta) => ({type: 'move', delta})));
+  assert.deepEqual(keysToIntents('jjj', NO_KEY, 'text'), [{type: 'text', text: 'jjj'}], 'a paste stays one text');
+});
+
+test('scrolled: lines, pages, wheel and edges stay inside the window (the indicator takes a row)', () => {
+  const ext = {total: 30, rows: 10}; // 9 content rows + indicator: the last first line is 21
+  assert.equal(scrolled(0, {type: 'move', delta: 1}, ext), 1);
+  assert.equal(scrolled(0, {type: 'page', direction: 1}, ext), 8);
+  assert.equal(scrolled(0, {type: 'wheel', lines: 2}, ext), 6);
+  assert.equal(scrolled(5, {type: 'edge', to: 'last'}, ext), 21);
+  assert.equal(scrolled(5, {type: 'move', delta: -9}, ext), 0);
+  assert.equal(scrolled(0, {type: 'move', delta: 1}, {total: 5, rows: 10}), 0, 'content that fits does not scroll');
+  assert.equal(scrolled(0, {type: 'answer'}, ext), null, 'other intents do not scroll');
+});

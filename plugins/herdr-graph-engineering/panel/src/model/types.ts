@@ -1,0 +1,114 @@
+// The data contract with the engine: one entry of <lane folder>/view.json, as
+// engine.sh write_view gives it (src/view.sh view_build). Only the fields the
+// panel reads are typed; the engine may add more, and the panel ignores them.
+
+/** The engine's shown state of a lane (src/state.sh), in display order. */
+export type Section =
+  | 'needs'
+  | 'paused'
+  | 'planning'
+  | 'working'
+  | 'reviewing'
+  | 'landable'
+  | 'merged'
+  | 'done'
+  | 'closed';
+
+export type NodeStatus = 'waiting' | 'running' | 'done' | 'failed' | 'blocked' | 'skipped';
+
+export interface GateProgress {
+  readonly passed: number;
+  readonly failed: number;
+  readonly total: number;
+  readonly section: string;
+}
+
+export interface GraphNode {
+  readonly node: string;
+  readonly status: NodeStatus;
+  readonly result: string;
+  readonly retries: number;
+  readonly needs: readonly string[];
+  readonly when: string;
+  readonly retry: { readonly to: string; readonly on: string } | null;
+  readonly agent: string;
+  readonly live: string;
+  readonly ref: string;
+  readonly human: string | null;
+  readonly gate: GateProgress | null;
+  readonly progress: string;
+  /** Mock-only for now: start and end times; the plan adds them to view.json. */
+  readonly started_at?: string | null;
+  readonly ended_at?: string | null;
+}
+
+export type PrState = 'OPEN' | 'MERGED' | 'CLOSED';
+
+export interface PullRequest {
+  readonly number: number;
+  readonly url: string;
+  readonly state: PrState;
+  readonly isDraft: boolean;
+  readonly reviewDecision: '' | 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED';
+  readonly mergedAt: string | null;
+  /** Mock-only for now: the CI roll-up the facts fetcher could add. */
+  readonly checks?: 'pass' | 'fail' | 'pending' | null;
+  readonly error?: string;
+}
+
+export interface Question {
+  readonly id: number;
+  readonly node: string;
+  readonly kind: string;
+  readonly asked_at: string | null;
+}
+
+export interface Goal {
+  readonly state: 'current' | 'last';
+  readonly node: string;
+  readonly text: string;
+}
+
+export interface Lane {
+  readonly lane: string;
+  readonly repo: string;
+  readonly root: string;
+  readonly pattern_name: string;
+  readonly section: Section;
+  readonly branch: string;
+  readonly idea: string;
+  readonly owner: string;
+  readonly question: string;
+  readonly question_live: boolean;
+  readonly questions: readonly Question[];
+  readonly attention: readonly string[];
+  readonly recent: readonly string[];
+  readonly prs: readonly PullRequest[];
+  readonly nodes: readonly GraphNode[];
+  readonly goal: Goal | null;
+  readonly state_since: string | null;
+  readonly closed: string | null;
+  readonly finished?: boolean;
+  readonly manual?: boolean;
+  readonly queue?: { readonly place: number; readonly of: number } | null;
+}
+
+/** What the orchestrators need from the user (session.sh add --list needs). */
+export interface OrchestratorNeed {
+  readonly session: string;
+  readonly id: number;
+  readonly text: string;
+  readonly prompts: readonly string[];
+}
+
+/** One read of every repository's view.json, plus the session needs. */
+export interface ViewSnapshot {
+  readonly lanes: readonly Lane[];
+  readonly needs: readonly OrchestratorNeed[];
+  /** When the engine wrote the newest view.json (ISO time). */
+  readonly writtenAt: string;
+  /** Mocked "now", so the fixture's durations stay stable in captures. */
+  readonly now: string;
+  /** Files that could not be read or parsed; their last good lanes stay. */
+  readonly problems?: readonly string[];
+}

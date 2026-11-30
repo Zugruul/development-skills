@@ -52,7 +52,8 @@ check "launcher: no node starts the bash panel with the reason" "bash-panel note
 
 check "plugin: the panel pane runs the launcher" 'command = ["bash", "scripts/panel-ink.sh"]' "$(cat "$PLUGIN/herdr-plugin.toml")"
 check "plugin: the Ink bundle is committed" "panel.mjs" "$(ls "$PLUGIN/panel/dist" 2>&1)"
-check "plugin: the bash panel shows the launcher's note" "GRAPH_PANEL_NOTE" "$(cat "$PLUGIN/scripts/panel.sh")"
+check "plugin: the bash panel shows the launcher's note in its footer" "note-from-launcher" \
+    "$(cd "$K_TMP" && GRAPH_PANEL_NOTE=note-from-launcher NO_COLOR=1 XDG_CONFIG_HOME="$K_TMP/empty" XDG_STATE_HOME="$K_TMP/no-state" bash "$PLUGIN/scripts/panel.sh" --frame --width 60 2>&1)"
 
 # The rest needs a real Node 20 or later
 if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' 2>/dev/null; then

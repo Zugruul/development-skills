@@ -1,0 +1,70 @@
+// Coloured text as lines that fit a width. Every scrollable view (the detail
+// tabs, the popups) is a list of these lines, so a view can show any window
+// of them and say how many there are: nothing the user must read is cut off.
+
+/** Colour names; ui/theme.ts maps them to terminal colours. */
+export type ColorName = 'fg' | 'grey' | 'dim' | 'red' | 'amber' | 'green' | 'blue' | 'purple' | 'cyan';
+
+export interface Seg {
+  readonly text: string;
+  readonly color?: ColorName;
+  readonly bold?: boolean;
+  readonly inverse?: boolean;
+}
+
+export type Line = readonly Seg[];
+
+export const seg = (text: string, color?: ColorName, bold = false): Seg => ({text, color, bold});
+
+/**
+ * Wraps segments into lines of at most `width` columns, by words, keeping each
+ * word's colour. Continuation lines start with `hang` spaces. A word longer
+ * than a line is cut into pieces; no text is ever dropped.
+ */
+export function fitSegs(segs: readonly Seg[], width: number, hang = 0): Line[] {
+  const w = Math.max(4, width);
+  const h = Math.min(hang, w - 2);
+  const lines: Seg[][] = [];
+  let line: Seg[] = [];
+  let used = 0;
+  let started = false; // whitespace before the first word is an indent, and is kept
+  const newLine = (): void => {
+    lines.push(line);
+    line = h ? [{text: ' '.repeat(h)}] : [];
+    used = h;
+  };
+  for (const s of segs) {
+    for (const token of s.text.split(/(\s+)/)) {
+      if (!token) continue;
+      if (/^\s+$/.test(token)) {
+        const keep = !started || used > (lines.length ? h : 0);
+        if (keep && used + token.length <= w) { line.push({...s, text: token}); used += token.length; }
+        continue;
+      }
+      started = true;
+      let word = token;
+      while (word.length > 0) {
+        const room = w - used;
+        if (word.length <= room) { line.push({...s, text: word}); used += word.length; word = ''; break; }
+        if (used > (lines.length ? h : 0)) { newLine(); continue; } // the word starts on the next line
+        line.push({...s, text: word.slice(0, room)}); // longer than a whole line: cut it
+        word = word.slice(room);
+        newLine();
+      }
+    }
+  }
+  if (line.length || !lines.length) lines.push(line);
+  // trailing spaces never count against the width
+  return lines.map((l) => trimEnd(l));
+}
+
+function trimEnd(l: readonly Seg[]): Line {
+  const out = [...l];
+  while (out.length && /^\s+$/.test(out[out.length - 1]?.text ?? '')) out.pop();
+  return out;
+}
+
+/** The plain text of a line (tests, widths). */
+export function lineText(l: Line): string {
+  return l.map((s) => s.text).join('');
+}

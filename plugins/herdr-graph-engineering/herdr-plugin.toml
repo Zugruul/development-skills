@@ -13,7 +13,7 @@ platforms = ["linux", "macos"]
 id = "panel"
 title = "Graph"
 placement = "split"
-command = ["bash", "scripts/panel.sh"]
+command = ["bash", "scripts/panel-ink.sh"]
 
 [[panes]]
 id = "answer"
