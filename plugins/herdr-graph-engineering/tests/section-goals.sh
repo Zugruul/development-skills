@@ -240,7 +240,7 @@ nodes:
   pr: {pr: draft, needs: [ok]}
 done: [{gate: tests}]
 YAML
-mnew() { og lane new --repo "$O_REPO" --lane "$1" --pattern-file "$O_TMP/multi.yaml" --idea "$2" --gate "$3" >/dev/null; }
+mnew() { og lane new --repo "$O_REPO" --lane "$1" --pattern-file "$O_TMP/multi.yaml" --idea "$2" --gate "$3" "${@:4}" >/dev/null; }
 mnew dflt "$(printf 'first line\nsecond %s' "$(head -c 500 /dev/zero | tr '\0' z)")" "$(printf 'echo one\necho %s' "$(head -c 500 /dev/zero | tr '\0' q)")"
 out="$(onode dflt impl running 2>&1)"
 check "a long multi-line brief becomes one line of 160 characters" "160 false" "$(gq dflt impl '.[0].text | "\(length) \(test("\n"))"')"
@@ -249,7 +249,7 @@ onode dflt tests running >/dev/null
 check "a long gate command is cut too" "160 true" "$(gq dflt tests '.[0].text | "\(length) \(startswith("Gate passes: echo one echo"))"')"
 onode dflt pr "done" --result pass --ref https://github.com/o/r/pull/1 >/dev/null
 check "a pr node says what the pull request holds" "The draft pull request holds this branch" "$(gq dflt pr '.[0].text')"
-mnew secret "the token: abc123 idea" "deploy token=abc123"
+mnew secret "the token: abc123 idea" "deploy token=abc123" --gate-unchecked  # the secret in the gate text is the point, not the command
 out="$(onode secret impl running 2>&1)"; rc=$?
 check_rc "a secret in the source never fails the call" 0 "$rc"
 onode secret tests running >/dev/null
