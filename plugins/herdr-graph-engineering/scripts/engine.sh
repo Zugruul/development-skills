@@ -19,6 +19,7 @@
 #   engine.sh migrate [--repo DIR]...  map every lane file without .state, open and closed,
 #       once; no gh, no herdr call (lane.sh migrate)
 #   engine.sh pause|resume --lane L [--repo DIR] [--text WHY]   set or clear the user's pause
+#   engine.sh loop [--ensure]          the timer (E.9): a tick every HERDR_GRAPH_TICK_EVERY s (60)
 #   engine.sh why --lane L [--repo DIR]   one line: shown, since, reason, what holds it
 #   engine.sh close --lane L [--repo DIR] [--yes] [--question ID]   DONE -> CLOSED (E.8), the only way:
 #       permission: --yes (the user said yes; --question names the question it answered) or auto-close
@@ -55,6 +56,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/done.sh"
 # shellcheck source=src/lost.sh
 . "$HERE/src/lost.sh"
+# shellcheck source=src/ticklock.sh
+. "$HERE/src/ticklock.sh"
 
 USAGE="engine.sh tick [--lane L] [--repo DIR]... [--no-gh] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID]"
 cmd="${1:-}"
@@ -68,6 +71,7 @@ while [ $# -gt 0 ]; do
 $2"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
         --no-gh) no_gh=1; shift ;;
+        --ensure) text=ensure; shift ;;
         --yes) yes=1; shift ;;
         --question) need_value "$1" $#; qid="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
@@ -359,11 +363,24 @@ build() { # repo: $VIEW for it
 }
 
 tick() {
-    local r d f
+    local r d
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
+        # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
+        tick_request "$d" || continue
+        while :; do
+            tick_run "$d"
+            tick_repo "$r" "$d"
+            tick_finish "$d" || break
+        done
+    done < <(repo_list)
+}
+
+tick_repo() { # repo dir
+    local r="$1" d="$2" f
+    {
         migrate_dir "$d" "$r" >/dev/null
         old_resources "$r" "$d"
         MOVED=0 REPO_NWO=""
@@ -386,7 +403,37 @@ tick() {
         done
         [ "$MOVED" -eq 0 ] || build "$r"
         write_view "$d" "$r"
-    done < <(repo_list)
+    }
+}
+
+# E.9 The timer, one process per user: a tick every HERDR_GRAPH_TICK_EVERY seconds (60). It ends
+# when `herdr agent list` fails 3 times in a row, or after 30 min with no open lane. --ensure
+# starts it only when its pid file names no live process.
+loop() {
+    local pidf every fails=0 idle=0 ensure="$1"
+    pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
+    mkdir -p "$(dirname "$pidf")"
+    if [ "$ensure" = 1 ]; then
+        p="$(cat "$pidf" 2>/dev/null)"
+        if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "LOOP RUNNING $p"; return 0; fi
+        (env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" loop </dev/null >/dev/null 2>&1 &)
+        echo "LOOP STARTED"
+        return 0
+    fi
+    printf '%s\n' "$$" >"$pidf"
+    every="${HERDR_GRAPH_TICK_EVERY:-60}"
+    case "$every" in '' | *[!0-9.]*) every=60 ;; esac
+    while :; do
+        if herdr agent list >/dev/null 2>&1; then fails=0; else fails=$((fails + 1)); fi
+        [ "$fails" -lt 3 ] || break
+        env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick >/dev/null 2>&1
+        if [ -z "$(view_read < <(lane_repos) | jq -r '.[] | select(.section != "closed") | .lane' 2>/dev/null)" ]; then
+            idle=$((idle + 1))
+        else idle=0; fi
+        awk -v i="$idle" -v e="$every" 'BEGIN { exit !(i * e >= 1800) }' && break
+        sleep "$every"
+    done
+    [ "$(cat "$pidf" 2>/dev/null)" != "$$" ] || rm -f "$pidf"
 }
 
 # ---- E.8 close -------------------------------------------------------------------------------
@@ -522,6 +569,7 @@ why_lane() { # one line: shown, reason, next, since
 
 case "$cmd" in
 tick) tick ;;
+loop) loop "$([ "$text" = ensure ] && echo 1 || echo 0)" ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
 close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes]"; close_lane ;;
 migrate)

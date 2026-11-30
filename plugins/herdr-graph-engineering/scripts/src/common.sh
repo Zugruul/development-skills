@@ -67,6 +67,29 @@ lock_trace() { # event [detail]
     printf '%s pid=%s lock=%s%s\n' "$1" "$$" "$LOCK_DIR" "${2:+ $2}" 2>/dev/null >>"$HERDR_GRAPH_LOCK_TRACE" || true
 }
 
+# lock_reap LOCK: remove LOCK when its holder is gone; 0 when it did. Its pid is not alive, or it
+# has no pid file and is older than 2 min (the holder died between mkdir and writing its pid).
+# Only the holder of the guard folder LOCK.reap removes: it reads the owner again first, since the
+# first read may be old and the lock a live process's by now.
+lock_reap() { # lock folder
+    local l="$1" pid
+    pid="$(cat "$l/pid" 2>/dev/null)"
+    if [ -n "$pid" ]; then
+        ! kill -0 "$pid" 2>/dev/null || return 1
+    else
+        [ -n "$(find "$l" -maxdepth 0 -mmin +2 2>/dev/null)" ] || return 1
+    fi
+    mkdir "$l.reap" 2>/dev/null || return 1
+    if [ "$(cat "$l/pid" 2>/dev/null)" = "$pid" ]; then
+        LOCK_DIR="${LOCK_DIR:-$l}" lock_trace removing-stale "owner=${pid:-none}"
+        rm -rf "$l"
+        rmdir "$l.reap"
+        return 0
+    fi
+    rmdir "$l.reap"
+    return 1
+}
+
 lock() { # repo dir
     lock_in "$(lane_dir "$1")"
 }
@@ -77,14 +100,7 @@ lock_in() { # folder: take the lock folder inside it
     LOCK_DIR="$dir/.lock"
     while ! mkdir "$LOCK_DIR" 2>/dev/null; do
         pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
-        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && mkdir "$LOCK_DIR.reap" 2>/dev/null; then
-            # Read the owner again: the first read may be old, and the lock a live process's
-            # by now. A dead process cannot unlock, and no one else removes without the
-            # guard, so a lock that still names it stays stale until we remove it.
-            [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" != "$pid" ] || { lock_trace removing-stale "owner=$pid"; rm -rf "$LOCK_DIR"; }
-            rmdir "$LOCK_DIR.reap"
-            continue
-        fi
+        lock_reap "$LOCK_DIR" && continue
         if [ -n "$pid" ] && [ "$pid" != "$seen" ]; then seen="$pid" tries=0; fi
         tries=$((tries + 1))
         if [ "$tries" -ge 100 ]; then
