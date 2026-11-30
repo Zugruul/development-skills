@@ -45,7 +45,10 @@ fi
 cmd="${1:-} ${2:-}"
 case "$cmd" in
     "agent list") ok "$(st | jq -c '{agents: [.agents[]]}')" ;;
-    "workspace list") ok "$(st | jq -c '{workspaces: (.workspaces // [])}')" ;;
+    "workspace list")
+        # state.workspace_list = "fail" refuses
+        [ "$(st | jq -r '.workspace_list // "ok"')" = ok ] || fail workspace_list_failed "refused"
+        ok "$(st | jq -c '{workspaces: (.workspaces // [])}')" ;;
     "workspace close")
         # Closes the workspace with every agent in it. state.workspace_close = "fail" refuses.
         [ "$(st | jq -r '.workspace_close // "ok"')" = ok ] || fail workspace_group_close_required "refused"

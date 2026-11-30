@@ -146,7 +146,49 @@ sum="$(cksum <"$W_DIR/closed/db.yaml")"
 ow engine tick --repo "$W_REPO" >/dev/null 2>&1; ow engine tick --repo "$W_REPO" >/dev/null 2>&1
 check "the closed lane file is unchanged" "$sum" "$(cksum <"$W_DIR/closed/db.yaml")"
 
+echo "== owned: test_crash_after_remove (E.8 step 3) =="
+wtl() { # lane: a done lane that owns a worktree entry {workspace w-<lane>, path wt-<lane>}
+    wdone "$1" --branch "feat/$1"
+    ow lane own --repo "$W_REPO" --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$W_TMP/wt-$1" >/dev/null
+}
+wtl cr
+wst '{"workspaces": []}'
+out="$(ow engine close --repo "$W_REPO" --lane cr --yes 2>&1)"
+check "removed before the crash: found absent, closed" "CLOSED cr" "$out"
+check "recorded as found absent" "found absent" "$(wl cr '.owned[] | select(.kind == "worktree") | .how')"
+check_absent "no second remove" "worktree remove" "$(cat "$W_TMP/calls.log")"
+wtl cg
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-cg" -b feat/cg-wt
+wst '{"workspaces": []}'
+out="$(ow engine close --repo "$W_REPO" --lane cg --yes 2>&1)"; rc=$?
+check_rc "workspace gone, worktree still listed: no close" 6 "$rc"
+check "and it says so" "still there without its workspace" "$out"
+check "nothing removed" "1" "$([ -d "$W_TMP/wt-cg" ] && echo 1 || echo 0)"
+wst '{"workspace_list": "fail"}'
+out="$(ow engine close --repo "$W_REPO" --lane cg --yes 2>&1)"
+check "a failed workspace list is UNKNOWN: no close" "READ FAILED" "$out"
+check "and nothing is recorded" "owned" "$(wl cg '.owned[] | select(.kind == "worktree") | .status')"
+
+echo "== owned: worktree safety (M9) =="
+wsafe() { # lane, then a command that makes the checkout unsafe
+    wtl "$1"
+    git -C "$W_REPO" worktree add -q "$W_TMP/wt-$1" -b "feat/$1"
+    wst "$(jq -cn --arg w "w-$1" --arg p "$W_TMP/wt-$1" '{workspaces: [{workspace_id: $w, worktree: {checkout_path: $p}}]}')"
+}
+wsafe sd; echo x >"$W_TMP/wt-sd/new.txt"; git -C "$W_TMP/wt-sd" add new.txt
+check "an uncommitted change: worktree kept" "worktree kept: the checkout has uncommitted changes" "$(ow engine close --repo "$W_REPO" --lane sd --yes 2>&1)"
+check "the lane stays done" "done" "$(wl sd .state)"
+wsafe si; printf 'secret.env\n' >"$W_TMP/wt-si/.gitignore"; git -C "$W_TMP/wt-si" add .gitignore; git -C "$W_TMP/wt-si" -c user.name=t -c user.email=t@t commit -qm ignore; echo k >"$W_TMP/wt-si/secret.env"
+check "an ignored file that is not build output: kept" "ignored files that are not build output" "$(ow engine close --repo "$W_REPO" --lane si --yes 2>&1)"
+wsafe su; git -C "$W_TMP/wt-su" -c user.name=t -c user.email=t@t commit -q --allow-empty -m local
+check "a commit pushed nowhere: kept" "not pushed" "$(ow engine close --repo "$W_REPO" --lane su --yes 2>&1)"
+n="$(wl su '.owned[] | select(.kind == "worktree") | .n')"
+ow lane own --repo "$W_REPO" --lane su --kind worktree --entry "$n" --transferred 7 >/dev/null
+check "the user's keep it: transferred, the lane closes" "CLOSED su" "$(ow engine close --repo "$W_REPO" --lane su --yes 2>&1)"
+check "nothing removed" "1" "$([ -d "$W_TMP/wt-su" ] && echo 1 || echo 0)"
+check "the branch is kept" "feat/su" "$(git -C "$W_REPO" branch --list feat/su | tr -d ' *+')"
+
 git -C "$W_REPO" worktree prune 2>/dev/null
 rm -rf "$W_TMP"
 unset XDG_CONFIG_HOME
-unset -f ow wl wst wpr wgh wdone dlane
+unset -f ow wl wst wpr wgh wdone dlane wtl wsafe
