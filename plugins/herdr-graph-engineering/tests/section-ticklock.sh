@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# section-ticklock.sh -- sourced by run-tests.sh; do not run standalone.
+# One tick at a time and no event lost (src/ticklock.sh, plan E.9): test_event_at_finish,
+# test_tick_lock_stale, and the timer's single process (engine.sh loop --ensure).
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+K_TMP="$(mktemp -d)"
+# the functions in a subshell of their own, as engine.sh uses them
+# shellcheck source=/dev/null
+kl() { (. "$PLUGIN/scripts/src/common.sh"; . "$PLUGIN/scripts/src/ticklock.sh"; "$@"); }
+
+echo "== tick lock: test_event_at_finish =="
+D="$K_TMP/d1"
+check "the first request takes the lock" "0" "$(kl tick_request "$D"; echo $?)"
+kl tick_run "$D"
+# a caller's request while the holder runs: the flag stays, the lock is not taken
+check "a request during the run does not take the lock" "1" "$(kl tick_request "$D"; echo $?)"
+check "finish sees the flag: the holder runs once more" "0" "$(kl tick_finish "$D"; echo $?)"
+kl tick_run "$D"
+check "with no new request, finish ends" "1" "$(kl tick_finish "$D"; echo $?)"
+check "the lock is free" "no" "$([ -d "$D/.tick" ] && echo yes || echo no)"
+# a request between the release and the flag check: the request takes the lock itself
+kl tick_request "$D" >/dev/null; kl tick_run "$D"
+rm -f "$D/.tick/pid"; rmdir "$D/.tick"
+check "a request after the release takes the lock itself" "0" "$(kl tick_request "$D"; echo $?)"
+kl tick_run "$D"; kl tick_finish "$D" >/dev/null
+# 200 detached requests during ticks: the last request is followed by a tick
+D2="$K_TMP/d2"
+mkdir -p "$D2"
+ticker() { # one engine-like caller: request, then ticks while the flag asks
+    # shellcheck source=/dev/null
+    (. "$PLUGIN/scripts/src/common.sh"; . "$PLUGIN/scripts/src/ticklock.sh"
+     tick_request "$D2" || exit 0
+     while :; do tick_run "$D2"; date +%s%N >>"$D2/ticks"; sleep 0.01; tick_finish "$D2" || break; done)
+}
+for i in $(seq 1 200); do ticker & done
+last_req="$(date +%s%N)"
+wait
+check "the last request is followed by a tick start" "yes" "$([ "$(tail -1 "$D2/ticks")" -ge "$last_req" ] 2>/dev/null && echo yes || echo no)"
+check "bursts coalesce: far fewer ticks than requests" "yes" "$([ "$(wc -l <"$D2/ticks")" -lt 200 ] && echo yes || echo no)"
+
+echo "== tick lock: test_tick_lock_stale =="
+D3="$K_TMP/d3"
+mkdir -p "$D3/.tick"; echo 999999 >"$D3/.tick/pid"
+check "a lock with a dead pid is taken over" "0" "$(kl tick_request "$D3"; echo $?)"
+kl tick_run "$D3"; kl tick_finish "$D3" >/dev/null
+sleep 30 & live=$!
+mkdir -p "$D3/.tick"; echo "$live" >"$D3/.tick/pid"
+check "a live holder: the request returns" "1" "$(kl tick_request "$D3"; echo $?)"
+check "and the loop log says who holds it" "tick lock held by $live" "$(cat "$D3/loop.log")"
+kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
+rm -rf "$D3/.tick"; mkdir -p "$D3/.tick"; touch -t "$(date -d '-3 min' +%Y%m%d%H%M.%S 2>/dev/null || date -v-3M +%Y%m%d%H%M.%S)" "$D3/.tick"
+check "a lock with no pid file, 3 min old, is taken over" "0" "$(kl tick_request "$D3"; echo $?)"
+kl tick_run "$D3"; kl tick_finish "$D3" >/dev/null
+mkdir -p "$D3/.tick"; touch -t "$(date -d '-10 sec' +%Y%m%d%H%M.%S 2>/dev/null || date -v-10S +%Y%m%d%H%M.%S)" "$D3/.tick"
+check "a lock with no pid file, 10 s old, is left alone" "1" "$(kl tick_request "$D3"; echo $?)"
+rm -rf "$D3/.tick"
+check "lock_in and the tick lock share lock_reap (written once)" "2" "$(grep -c 'lock_reap' "$PLUGIN/scripts/src/common.sh" "$PLUGIN/scripts/src/ticklock.sh" | awk -F: '{s += ($2 > 0)} END {print s}')"
+
+echo "== tick lock: the timer is one process =="
+L_STATE="$K_TMP/state"
+lp() { (env XDG_STATE_HOME="$L_STATE" HERDR_GRAPH_TICK_EVERY=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$K_TMP" bash "$PLUGIN/scripts/engine.sh" loop --ensure); }
+printf '{}' >"$K_TMP/state.json"
+check "--ensure starts the loop" "LOOP STARTED" "$(lp)"
+i=0; while [ "$i" -lt 50 ] && [ ! -s "$L_STATE/herdr-graph/loop.pid" ]; do sleep 0.1; i=$((i + 1)); done
+check "a second --ensure starts no second process" "LOOP RUNNING" "$(lp)"
+printf '{"fail": true}' >"$K_TMP/state.json"
+kill "$(cat "$L_STATE/herdr-graph/loop.pid" 2>/dev/null)" 2>/dev/null
+
+rm -rf "$K_TMP"
+unset -f kl ticker lp
