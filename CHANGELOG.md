@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.46.0 — 2026-11-30
+
+- feat(herdr-graph-engineering): one GitHub facts fetcher and cache, ticks read the cache (#657) (`38bc2b51`)
+
 ### v0.45.4 — 2026-11-30
 
 - fix(herdr-graph-engineering): refuse gh on event, panel and hook paths (#656) (`bc40811a`)
