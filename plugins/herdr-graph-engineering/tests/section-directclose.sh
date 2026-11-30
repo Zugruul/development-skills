@@ -65,6 +65,15 @@ out="$(cd "$DC_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_
 check_rc "a close refused for an owned entry" 6 "$rc"
 check "records no close permission" "none" "$(yq -r '.close_permission // "none"' "$DC_DIR/ow.yaml")"
 
+echo "== directclose: only engine.sh close moves the file =="
+dcdone px
+out="$(dc lane close --repo "$DC_REPO" --lane px --permission whatever 2>&1)"; rc=$?
+check_rc "lane.sh close with any --permission text, outside engine.sh close: refused" 6 "$rc"
+check "it names engine.sh close" "engine.sh close" "$out"
+check "the done lane stays open" "open" "$(dcopen px)"
+check "and records no close permission" "none" "$(yq -r '.close_permission // "none"' "$DC_DIR/px.yaml")"
+check "engine.sh close --yes still closes it" "CLOSED px" "$(dc engine close --repo "$DC_REPO" --lane px --yes 2>&1)"
+
 echo "== directclose: the panel and the adopt recipe use engine.sh close =="
 dc lane set --repo "$DC_REPO" --lane wk --key workspace --value w9 >/dev/null
 printf '{"workspaces":[{"workspace_id":"w1","worktree":{"repo_root":"%s"}}]}' "$DC_REPO" >"$DC_TMP/state.json"
