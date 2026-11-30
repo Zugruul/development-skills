@@ -74,6 +74,7 @@ sx engine tick --repo "$S_REPO" --wait >/dev/null 2>&1
 check "the --wait tick ran (it holds no lock afterwards)" "no" "$([ -d "$S_DIR/.tick" ] && [ "$(cat "$S_DIR/.tick/pid" 2>/dev/null)" = "" ] && echo yes || echo no)"
 check "the holder handed it the lock: no waiter mark is left" "0" "$(find "$S_DIR" -maxdepth 1 -name '.tick-waiter.*' | wc -l | tr -d ' ')"
 check "within the wait (30 s)" "yes" "$([ $((SECONDS - start)) -lt 30 ] && echo yes || echo no)"
+# shellcheck disable=SC2016  # the grep pattern is the literal source text tick_wait "$d"
 check "an event's tick never waits (engine.sh honours HERDR_GRAPH_EVENT)" 'HERDR_GRAPH_EVENT' "$(grep 'tick_wait "$d"' "$PLUGIN/scripts/engine.sh")"
 i=0; while [ "$i" -lt 300 ] && [ "$(alive engine.sh)" != 0 ]; do sleep 0.2; i=$((i + 1)); done
 
