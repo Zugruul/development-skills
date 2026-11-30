@@ -55,7 +55,7 @@
 #   lane.sh done-extra --lane L (--text T | --met N)   a done criterion the user added beyond the pattern's
 #                                                 (for example "merged and the new plugin version runs");
 #                                                 --met N marks the Nth one met; a new one reopens a done lane
-#   lane.sh set --lane L --key owner|workspace|branch|gate|status|pr|priority|cleanup|forwarded|quick --value V
+#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|status|pr|priority|cleanup|forwarded|quick --value V
 #                                                 priority: emergency, high, normal (default) or low, the
 #                                                 lane's place in the merge queue (src/queue.sh). .queued_at is
 #                                                 recorded once, at the first of: its implementer passed, its
@@ -72,6 +72,8 @@
 #                                                 (also done whenever a node with an agent is recorded)
 #   lane.sh disposed --lane L --value user|auto    record the agents as disposed of (by dispose.sh; a node
 #                                                 that starts running again takes it back)
+#   lane.sh claim --lane L --node N [--pid P]     a waiting node becomes starting (engine.sh start), else
+#                                                 STARTED (6); --release [--error T]: back to waiting
 #   lane.sh close --lane L                        move the file to closed/, after engine.sh release of every
 #                                                 owned entry (refused when one fails or is not confirmed)
 #   lane.sh clear --lane L                        a closed lane: move its file to closed/cleared/ (kept, off the panel)
@@ -126,7 +128,7 @@ USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-repo="$(pwd)" definition="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
+repo="$(pwd)" definition="" cpid="" crelease=0 cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from=""
 to="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null
 while [ $# -gt 0 ]; do
@@ -141,6 +143,9 @@ while [ $# -gt 0 ]; do
             inputs="$(jq -cn --argjson i "$inputs" --arg k "${2%%=*}" --arg v "${2#*=}" '$i + {($k): $v}')"; shift 2 ;;
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
         --definition) need_value "$1" $#; definition="$2"; shift 2 ;;
+        --pid) need_value "$1" $#; cpid="$2"; shift 2 ;;
+        --release) crelease=1; shift ;;
+        --error) need_value "$1" $#; cerror="$2"; shift 2 ;;
         --branch) need_value "$1" $#; branch="$2"; shift 2 ;;
         --workspace) need_value "$1" $#; workspace="$2"; shift 2 ;;
         --owner) need_value "$1" $#; owner="$2"; shift 2 ;;
@@ -548,7 +553,7 @@ done-extra)
     fi ;;
 set)
     need_lane
-    case "$key" in owner | workspace | branch | gate | status | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick) ;; *) die "--key must be owner, workspace, branch, gate, status, pr, priority, cleanup, forwarded or quick" 2 ;; esac
+    case "$key" in owner | workspace | branch | gate | gate_pane | status | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick) ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, status, pr, priority, cleanup, forwarded or quick" 2 ;; esac
     [ "$key" != priority ] || case "$value" in emergency | high | normal | low) ;; *) die "priority must be emergency, high, normal or low" 2 ;; esac
     [ "$key" != quick ] || [ -n "$value" ] || die "quick needs a command, or none" 2
     [ "$key" != forwarded ] || case "$value" in declined | ?*/?*) ;; *) die "forwarded must be LANE/AGENT or declined" 2 ;; esac
@@ -627,6 +632,26 @@ restore)
     unlock
     register_repo "$repo"
     printf 'RESTORED %s %s %s\n' "$lane" "$(jq -r .restored <<<"$out")" "$file" ;;
+claim)
+    # the one claim both starters honour (engine.sh start, from the tick or the chat): a waiting
+    # node becomes starting, in one locked update; any other status is refused
+    need_lane
+    [ -n "$node" ] || usage "lane.sh claim --lane L --node N [--pid P] | --release [--error T]"
+    yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
+    if [ "$crelease" -eq 1 ]; then
+        # back to waiting; with --error the tick leaves the node to the chat until its next start
+        update '(.nodes[$n] | select(.status == "starting")) |= (.status = "waiting" | del(.claim) | if $e != "" then .start_error = $e else del(.start_error) end)' \
+            "$node start released${cerror:+: $cerror}" --arg n "$node" --arg e "$cerror"
+        exit 0
+    fi
+    lock "$repo"
+    st="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].status // "waiting"')"
+    [ "$st" = waiting ] || { unlock; die "STARTED: $node ($st)" 6; }
+    out="$(read_json "$file" | jq -c --arg n "$node" --arg p "${cpid:-$PPID}" --arg now "$(now)" \
+        '.nodes[$n] |= (.status = "starting" | .claim = {pid: ($p | tonumber), at: $now} | del(.start_error)) | .history += ["\($now) \($n) starting"]')" || { unlock; die "could not update $file"; }
+    printf '%s' "$out" | write_yaml "$file"
+    unlock
+    printf 'CLAIMED %s %s\n' "$lane" "$node" ;;
 own)
     need_lane
     case "$kind" in agent | tab | workspace | worktree) ;; *) die "--kind must be agent, tab, workspace or worktree" 2 ;; esac

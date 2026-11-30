@@ -13,13 +13,14 @@ git init -q -b main "$E_REPO" && git -C "$E_REPO" -c user.name=t -c user.email=t
 E_DIR="$E_REPO/.git/herdr-graph"
 E_BIN="$E_TMP/bin" && mkdir -p "$E_BIN"
 for k in claude codex; do printf '#!/bin/sh\nexit 0\n' >"$E_BIN/$k"; chmod +x "$E_BIN/$k"; done
-es() { local s="$1"; shift; (cd "$E_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$E_TMP/config" PATH="$FIX/stub-herdr:$E_BIN:$PATH" HERDR_STUB_DIR="$E_TMP" HERDR_STUB_KINDS="claude codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_RESTORE_WAIT=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+es() { local s="$1"; shift; (cd "$E_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$E_TMP/config" PATH="$FIX/stub-herdr:$E_BIN:$PATH" HERDR_STUB_DIR="$E_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_RESTORE_WAIT=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 el() { yq -r "$2" "$E_DIR/$1.yaml"; }
 est() { printf '%s' "$1" >"$E_TMP/state.json"; : >"$E_TMP/calls.log"; }
 est '{}'
 elane() { # lane pattern [lane.sh new args]: a lane whose checkout the engine owns (workspace w-<lane>)
     es lane new --repo "$E_REPO" --lane "$1" --pattern "$2" --idea "build the $1 thing" --gate true --branch "feat/$1" "${@:3}" >/dev/null
-    es lane own --repo "$E_REPO" --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$E_REPO" >/dev/null
+    # recorded as the engine's own write: no tick starts the node before the test does
+    (cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$E_REPO" --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$E_REPO" >/dev/null)
 }
 
 echo "== start: test_engine_starts_agent (E.5, S3) =="
@@ -28,7 +29,7 @@ out="$(es engine start --repo "$E_REPO" --lane s1 --node impl 2>&1)"; rc=$?
 check_rc "engine.sh start starts the node" 0 "$rc"
 check "a tab in the lane's workspace" "tab create --workspace w-s1" "$(cat "$E_TMP/calls.log")"
 check "then the agent, of the kind kind.sh picks" "agent start claude-s1-impl --kind claude" "$(cat "$E_TMP/calls.log")"
-check "the tab and the agent are owned, each intent first" "own tab creating|own tab owned|own agent creating|own agent owned" "$(el s1 '[.history[] | capture("(?<o>own (tab|agent) (creating|owned))").o] | join("|")')"
+check "the tab and the agent are owned, each intent first" "own tab creating|own tab entry 2: created|own agent creating|own agent entry 3: created" "$(el s1 '[.history[] | capture("(?<o>own (tab|agent) (creating|entry [0-9]+: created))").o] | join("|")')"
 check "the agent entry has its pane" "claude-s1-impl w-s1:p12" "$(el s1 '.owned[] | select(.kind == "agent") | "\(.name) \(.pane)"')"
 check "the node runs with its agent, tab and kind" "running claude-s1-impl w-s1:t2 claude" "$(el s1 '.nodes.impl | "\(.status) \(.agent) \(.tab) \(.kind)"')"
 brief="$(jq -r '.agents["claude-s1-impl"].last_prompt' "$E_TMP/state.json")"
@@ -47,7 +48,7 @@ check_absent "the tick does not start it again while the DO line is open" "agent
 est '{}'
 check "the chat's run of the same command starts it" "STARTED s2 impl claude-s2-impl" "$(es engine start --repo "$E_REPO" --lane s2 --node impl 2>&1)"
 elane s3 solo
-check "cap reached: no start" "WAIT s3 agent cap 2 reached" "$(HERDR_GRAPH_CAP=2 es engine start --repo "$E_REPO" --lane s3 --node impl 2>&1)"
+check "cap reached: no start" "WAIT s3 agent cap 1 reached" "$(HERDR_GRAPH_CAP=1 es engine start --repo "$E_REPO" --lane s3 --node impl 2>&1)"
 
 echo "== start: the tick starts a ready agent node =="
 elane s4 solo
@@ -64,8 +65,10 @@ est '{"busy": 2}'
 check "two starts at once: one agent" "1" "$(grep -c 'agent start claude-c1-impl' "$E_TMP/calls.log" | awk '{print ($1 >= 1) ? 1 : 0}')"
 check "the other is refused" "STARTED: impl" "$(cat "$E_TMP/c1a" "$E_TMP/c1b")"
 elane c2 solo
-es lane claim --repo "$E_REPO" --lane c2 --node impl --pid 999999 >/dev/null
+sleep 30 & starter=$!
+es lane claim --repo "$E_REPO" --lane c2 --node impl --pid "$starter" >/dev/null
 check "ready.sh does not list a starting node" "NOTHING READY" "$(es ready --repo "$E_REPO" --lane c2)"
+kill "$starter" 2>/dev/null; wait "$starter" 2>/dev/null
 es engine tick --repo "$E_REPO" >/dev/null 2>&1
 check "a claim whose pid is dead is cleared by the next tick" "claude-c2-impl" "$(el c2 '.nodes.impl.agent // "none"')"
 elane c3 solo
@@ -82,8 +85,9 @@ es lane node --repo "$E_REPO" --lane g1 --node impl --status "done" --result pas
 out="$(es engine tick --repo "$E_REPO" 2>&1)"
 check "no gate pane: a DO line" "DO g1 gate tests" "$out"
 check_absent "and no gate.sh run" "gate.sh --exec" "$(cat "$E_TMP/calls.log")"
-es lane set --repo "$E_REPO" --lane g1 --key gate_pane --value w-g1:p5 >/dev/null
-: >"$E_TMP/calls.log"
+# written as the engine's own write, so no tick runs before the one below
+(cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" set --repo "$E_REPO" --lane g1 --key gate_pane --value w-g1:p5 >/dev/null)
+printf '{"pane_exec": false}' >"$E_TMP/state.json"; : >"$E_TMP/calls.log"
 out="$(es engine tick --repo "$E_REPO" 2>&1)"
 check "a recorded gate pane: the tick starts the gate" "DID g1 gate tests started" "$out"
 check "through gate.sh in that pane" "pane run w-g1:p5" "$(cat "$E_TMP/calls.log")"
@@ -100,7 +104,7 @@ YAML
 es lane new --repo "$E_REPO" --lane h1 --pattern-file "$E_TMP/hp.yaml" --idea x --gate true >/dev/null
 for n in impl tests; do es lane node --repo "$E_REPO" --lane h1 --node "$n" --status "done" --result pass >/dev/null 2>&1; done
 out="$(es engine tick --repo "$E_REPO" 2>&1)"
-check "AFK off: the question is asked" "Ship it?" "$(el h1 '[.questions[].text] | join(" ")')"
+check "AFK off: the chat asks the question" "DO h1 ask ok: Ship it?" "$out"
 es lane new --repo "$E_REPO" --lane h2 --pattern-file "$E_TMP/hp.yaml" --idea x --gate true >/dev/null
 es session afk on >/dev/null 2>&1; es session automerge on --repo "$E_REPO" --lane h2 >/dev/null 2>&1
 for n in impl tests; do es lane node --repo "$E_REPO" --lane h2 --node "$n" --status "done" --result pass >/dev/null 2>&1; done
