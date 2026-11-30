@@ -169,6 +169,44 @@ out="$(ow engine close --repo "$W_REPO" --lane cg --yes 2>&1)"
 check "a failed workspace list is UNKNOWN: no close" "READ FAILED" "$out"
 check "and nothing is recorded" "owned" "$(wl cg '.owned[] | select(.kind == "worktree") | .status')"
 
+echo "== owned: the workspace after the worktree removal (E.8 step 3) =="
+wrm() { # lane after-remove-json: a done lane whose real worktree herdr removes, then the state is after-remove
+    wtl "$1"
+    git -C "$W_REPO" worktree add -q "$W_TMP/wt-$1" -b "feat/$1-wt"
+    wst "$(jq -cn --arg w "w-$1" --arg p "$W_TMP/wt-$1" --arg r "$W_REPO" --argjson a "$2" '{workspaces: [{workspace_id: $w, worktree: {checkout_path: $p, repo_root: $r}}], after_remove: $a}')"
+}
+wleft() { jq -cn --arg w "w-$1" --arg p "${2:-$W_TMP/wt-$1}" '[{workspace_id: $w, worktree: {checkout_path: $p}}]'; }
+wrm rl '{"workspace_list": "fail"}'
+out="$(ow engine close --repo "$W_REPO" --lane rl --yes 2>&1)"; rc=$?
+check_rc "the list fails after the removal: no close" 6 "$rc"
+check "it says the read failed" "READ FAILED" "$out"
+check "the worktree is removed" "0" "$([ -d "$W_TMP/wt-rl" ] && echo 1 || echo 0)"
+check "the entry is not recorded released" "owned" "$(wl rl '.owned[] | select(.kind == "worktree") | .status')"
+check "the lane stays done" "done" "$(wl rl .state)"
+wst "$(jq -cn --argjson ws "$(wleft rl)" '{workspaces: $ws}')"
+out="$(ow engine close --repo "$W_REPO" --lane rl --yes 2>&1)"; rc=$?
+check_rc "the retry: closed" 0 "$rc"
+check "the workspace herdr left open is closed" "workspace close w-rl" "$(cat "$W_TMP/calls.log")"
+check_absent "no second removal" "worktree remove" "$(cat "$W_TMP/calls.log")"
+check "then the entry is released" "released" "$(wl rl '.owned[] | select(.kind == "worktree") | .status')"
+wrm rc "$(jq -cn --argjson ws "$(wleft rc)" '{workspaces: $ws, workspace_close: "fail"}')"
+out="$(ow engine close --repo "$W_REPO" --lane rc --yes 2>&1)"; rc=$?
+check_rc "the workspace close fails after the removal: no close" 6 "$rc"
+check "it says the close failed" "herdr workspace close failed" "$out"
+check "the entry is not recorded released" "owned" "$(wl rc '.owned[] | select(.kind == "worktree") | .status')"
+check "the lane stays done" "done" "$(wl rc .state)"
+wst "$(jq -cn --argjson ws "$(wleft rc)" '{workspaces: $ws}')"
+out="$(ow engine close --repo "$W_REPO" --lane rc --yes 2>&1)"; rc=$?
+check_rc "the retry closes it" 0 "$rc"
+check "with the workspace closed" "workspace close w-rc" "$(cat "$W_TMP/calls.log")"
+wrm rp "$(jq -cn --argjson ws "$(wleft rp /elsewhere)" '{workspaces: $ws}')"
+out="$(ow engine close --repo "$W_REPO" --lane rp --yes 2>&1)"; rc=$?
+check_rc "the workspace shows another checkout after the removal: no close" 6 "$rc"
+check "it says the workspace is not the lane's" "workspace w-rp is not the lane's any more" "$out"
+check_absent "and never closes it" "workspace close w-rp" "$(cat "$W_TMP/calls.log")"
+check "the entry is not recorded released" "owned" "$(wl rp '.owned[] | select(.kind == "worktree") | .status')"
+check "the lane stays done" "done" "$(wl rp .state)"
+
 echo "== owned: worktree safety (M9) =="
 wsafe() { # lane, then a command that makes the checkout unsafe
     wtl "$1"
@@ -191,4 +229,4 @@ check "the branch is kept" "feat/su" "$(git -C "$W_REPO" branch --list feat/su |
 git -C "$W_REPO" worktree prune 2>/dev/null
 rm -rf "$W_TMP"
 unset XDG_CONFIG_HOME
-unset -f ow wl wst wpr wgh wdone dlane wtl wsafe
+unset -f ow wl wst wpr wgh wdone dlane wtl wsafe wrm wleft

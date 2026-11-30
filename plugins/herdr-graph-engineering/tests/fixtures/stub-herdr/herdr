@@ -204,7 +204,10 @@ case "$cmd" in
         if [ -n "$root" ] && [ -d "$co" ]; then
             err="$(git -C "$root" worktree remove "$co" 2>&1)" || fail worktree_dirty "$err"
         fi
-        save "$(st | jq -c --arg w "$w" '.worktrees_removed += [$w] | .workspaces = [(.workspaces // [])[] | select(.workspace_id != $w)]')"
+        # state.after_remove: fields that replace the state once the removal succeeded (a workspace herdr
+        # left open, a list or a close that fails from then on)
+        save "$(st | jq -c --arg w "$w" '.worktrees_removed += [$w] | .workspaces = [(.workspaces // [])[] | select(.workspace_id != $w)]
+            | . + (.after_remove // {}) | del(.after_remove)')"
         ok '{"type":"worktree_removed"}' ;;
     "worktree open")
         # state.worktree_open = "fail" refuses. Opens workspace w-open<n> with one pane on --path.
