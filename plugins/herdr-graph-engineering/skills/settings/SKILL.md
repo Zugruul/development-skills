@@ -10,7 +10,7 @@ allowed-tools: Bash, AskUserQuestion
 
 Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: a setting name, `on`, `off`, `status` or `clear`, and a scope.
 
-Every setting is **off by default**, and a new orchestrator session starts off. **Only the user's command changes one**: never from other words, from AFK or from another setting.
+Every setting is **off by default**, except `close-on-merge`, which is on. A new orchestrator session starts with these defaults. **Only the user's command changes one**: never from other words, from AFK or from another setting.
 
 ## The table
 
@@ -20,6 +20,7 @@ Every setting is **off by default**, and a new orchestrator session starts off. 
 | `auto-merge` | on, off, status | off | session, repository, lane | no | lands a landable lane: bump, then `merge.sh` (the only merge path) |
 | `auto-done` | on, off, status | off | session, repository, lane | no | releases a merged lane's agents, then DONE |
 | `auto-close` | on, off, status | off | session, repository, lane | no | closes a DONE lane and releases what it created (`engine.sh close`) |
+| `close-on-merge` | on, off, status, clear | **on** (`HERDR_GRAPH_CLOSE_ON_MERGE=off` turns the default off) | session, repository, lane | no | a MERGED lane with no work planned after the merge: the PR read again, unmet criteria superseded by the merge (never met), its agents disposed of, DONE, then closed (`engine.sh`, `../../references/closing.md`) |
 | `auto-update` | on, off, status | off | session, repository | no | updates the installed plugins when a pull request merges in their repository |
 | `feedback` | on, off | off | session | no | collects notes on the flow before a lane is cleaned up |
 | `ignore-ci` | on, off, status, clear | off | session, repository, lane | yes | a GitHub check that did not pass counts as skipped (`src/ci.sh`); GitHub's own rules still apply |

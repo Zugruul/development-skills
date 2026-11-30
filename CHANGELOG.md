@@ -57,6 +57,30 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.48.4 — 2026-11-30
+
+- fix(herdr-graph-engineering): review comments, summaries and fix replies follow the posted format (#667) (`dd7c45b3`)
+
+### v0.48.3 — 2026-11-30
+
+- fix(herdr-graph-engineering): the facts fetcher parenthesises the pull request jq, so it sees open lanes again (#666) (`f9798245`)
+
+### v0.48.2 — 2026-11-30
+
+- fix(herdr-graph-engineering): the panel draws a wheel burst once and reuses its layout (#663) (`0d0cab9e`)
+
+### v0.48.1 — 2026-11-30
+
+- fix(herdr-graph-engineering): the panel and its background path read view.json only and never run a tick (#662) (`736a0db6`)
+
+### v0.48.0 — 2026-11-30
+
+- feat(herdr-graph-engineering): a merged lane with nothing planned after the merge closes by itself (#659) (`972e03c5`)
+
+### v0.47.0 — 2026-11-30
+
+- feat(herdr-graph-engineering): popup without gh, ready and land only from the loop or commands, ETag gate (#658) (`96b0d58f`)
+
 ### v0.46.0 — 2026-11-30
 
 - feat(herdr-graph-engineering): one GitHub facts fetcher and cache, ticks read the cache (#657) (`38bc2b51`)

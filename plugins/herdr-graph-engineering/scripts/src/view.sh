@@ -230,11 +230,11 @@ view_build() {
              ) as $real
           # merged with every node done, but an extra done criterion is unmet: not done yet
           | (($l | lstatus) == "open" and $merged != null and ($unfinished | length) == 0
-              and any(($l.done_extra // [])[]; .met != true)) as $held
+              and any(($l.done_extra // [])[]; .met != true and .superseded == null)) as $held
           # the same, as the event for its owner says it: the open criteria ("" when not held). Also
           # after an answered early merge, which keeps $held false
           | (if ($l | lstatus) == "open" and $own != null and ($unfinished | length) == 0
-             then [($l.done_extra // [])[] | select(.met != true) | .text] | join("; ") else "" end) as $held_for
+             then [($l.done_extra // [])[] | select(.met != true and .superseded == null) | .text] | join("; ") else "" end) as $held_for
           | (($l | lstatus) == "done" or (($l | lstatus) == "open" and $merged != null and ($unfinished | length) == 0 and ($held | not))) as $finished
           # DONE only once the agent is disposed of: recorded (dispose.sh), or none of the lane is live
           | ([$l.nodes[]?.agent // empty | select(. != "")]) as $mine
@@ -291,7 +291,7 @@ view_build() {
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              recorded_pr: $pr, waiting_merge: $waits, next: $next,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null)}],
-             open_criteria: [($l.done_extra // [])[] | select(.met != true) | .text | select($finished or $held or ($l | lstatus) == "closed")],
+             open_criteria: [($l.done_extra // [])[] | select(.met != true and .superseded == null) | .text | select($finished or $held or ($l | lstatus) == "closed")],
              closed: ([($l.history // [])[] | select(endswith(" lane closed"))][-1] // "" | split(" ")[0]),
              nodes: $nodes, last: ($l.history[-1] // ""),
              held: $held_for,

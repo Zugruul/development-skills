@@ -123,7 +123,9 @@ toggle)
         echo "PANEL OPEN"
     fi ;;
 refresh)
-    # and a GitHub facts refresh request: the loop fetches within 5 s (15 s gap, never in backoff)
+    # a refresh request for the loop: within 5 s it refreshes the GitHub facts (15 s gap, never in
+    # backoff) and runs a tick; the panel then reads view.json as it is (status.sh --cached) and
+    # never runs a tick itself
     bash "$HERE/ghfacts.sh" request >/dev/null 2>&1 || true
     for p in $(panels ""); do herdr pane send-text "$p" "$(printf '\033[99~')" >/dev/null 2>&1; done ;;
 next-needs-me)
