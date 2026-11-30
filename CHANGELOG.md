@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.47.0 — 2026-11-30
+
+- feat(herdr-graph-engineering): popup without gh, ready and land only from the loop or commands, ETag gate (#658) (`96b0d58f`)
+
 ### v0.46.0 — 2026-11-30
 
 - feat(herdr-graph-engineering): one GitHub facts fetcher and cache, ticks read the cache (#657) (`38bc2b51`)
