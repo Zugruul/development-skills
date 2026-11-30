@@ -19,12 +19,24 @@
 #   engine.sh migrate [--repo DIR]...  map every lane file without .state, open and closed,
 #       once; no gh, no herdr call (lane.sh migrate)
 #   engine.sh pause|resume --lane L [--repo DIR] [--text WHY]   set or clear the user's pause
-# Facts read: the lane files, `herdr agent list` and what prs.sh and merge.sh cached (src/view.sh). Every write goes through
+#   engine.sh why --lane L [--repo DIR]   one line: shown, since, reason, what holds it
+#   engine.sh close --lane L [--repo DIR] [--yes] [--question ID]   DONE -> CLOSED (E.8), the only way:
+#       permission: --yes (the user said yes; --question names the question it answered) or auto-close
+#       on for the lane; never while paused. Preconditions: no owned entry `creating` or `unconfirmed`;
+#       the lane's own pull request MERGED, CLOSED by the user, or none, read again now. Then it
+#       releases only the owned entries, each by its exact id: agents (dispose.sh --entry), tabs
+#       (herdr tab close while the tab is in its workspace), workspace and worktree as one step (the
+#       absence rule, the identity check, then today's worktree checks; herdr worktree remove, never
+#       --force). Already absent counts only when a successful read proves it. A failed step keeps
+#       the lane DONE and says why. The branch and the pull request are never touched.
+# Facts read: the lane files, `herdr agent list` (src/view.sh), and with gh (not with --no-gh) the
+# lane's own pull request and the ones it mentions (E.1). Every write goes through
 # lane.sh with HERDR_GRAPH_IN_TICK=1, so the engine's own writes request no tick.
 # jq programs are single-quoted on purpose: $names in them are jq variables.
 # shellcheck disable=SC2016
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
 # shellcheck source=src/state.sh
@@ -39,12 +51,16 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/queue.sh"
 # shellcheck source=src/view.sh
 . "$HERE/src/view.sh"
+# shellcheck source=src/done.sh
+. "$HERE/src/done.sh"
+# shellcheck source=src/lost.sh
+. "$HERE/src/lost.sh"
 
-USAGE="engine.sh tick [--lane L] [--repo DIR]... [--no-gh] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY]"
+USAGE="engine.sh tick [--lane L] [--repo DIR]... [--no-gh] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-lane="" repos="" text="" no_gh=0
+lane="" repos="" text="" no_gh=0 yes=0 qid=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
@@ -52,12 +68,15 @@ while [ $# -gt 0 ]; do
 $2"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
         --no-gh) no_gh=1; shift ;;
+        --yes) yes=1; shift ;;
+        --question) need_value "$1" $#; qid="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
 require_tools jq yq git
 export HERDR_GRAPH_IN_TICK=1
-[ "$no_gh" -eq 1 ] || true
+GH="${GRAPH_GH:-gh}"
+PR_FIELDS="number,url,state,isDraft,reviewDecision,isCrossRepository,headRefName,headRefOid,baseRefName,mergedAt,createdAt"
 
 lane_sh() { bash "$HERE/lane.sh" "$@"; }
 
@@ -88,6 +107,137 @@ migrate_dir() {
     done
 }
 
+# E.1 The lane's own pull request, read for that lane only: the recorded one by number (gh pr
+# view), else its branch's (gh pr list --head <branch>), never a repository-wide list. Identity:
+# the URL's owner/name is the checkout's, not cross-repository, the head is the lane branch, and
+# (branch reads) made at or after the lane. A failed read is UNKNOWN: {error}, no move from it.
+# MERGED is final (not read again); CLOSED is read again, with the --head read for a newer own
+# pull request. The pull requests the lane only mentions are read one by one, facts only.
+REPO_NWO=""
+repo_nwo() { # repo: owner/name, once per repository per tick
+    [ -n "$REPO_NWO" ] || REPO_NWO="$(cd "$1" && "$GH" repo view --json nameWithOwner 2>/dev/null | jq -r '.nameWithOwner // empty' 2>/dev/null)" || REPO_NWO=""
+    printf '%s' "$REPO_NWO"
+}
+own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own one is found)
+    local r="$1" f="$2" lj n url branch created out nwo found err=""
+    lj="$(read_json "$f")" || return 0
+    n="$(jq -r .lane <<<"$lj")"
+    [ "$(jq -r '.state // ""' <<<"$lj")" != closed ] || return 0
+    [ "$(jq -r '.facts.pr.state // ""' <<<"$lj")" != MERGED ] || return 0
+    command -v "$GH" >/dev/null 2>&1 || { lane_sh facts --repo "$r" --lane "$n" --key pr --value '{"error":"gh is not installed"}' >/dev/null; return 0; }
+    url="$(jq -r "$PR_JQ" <<<"$lj")" branch="$(jq -r '.branch // ""' <<<"$lj")" created="$(jq -r '.created // ""' <<<"$lj")"
+    nwo="$(repo_nwo "$r")"
+    [ -n "$nwo" ] || err="gh repo view failed"
+    found=""
+    if [ -z "$err" ] && [ -n "$url" ]; then
+        out="$(cd "$r" && "$GH" pr view "$url" --json "$PR_FIELDS" 2>&1)" && found="$(jq -ce 'objects' <<<"$out" 2>/dev/null)" || err="gh pr view $url: $(head -1 <<<"$out")"
+    fi
+    if [ -z "$err" ] && [ -n "$branch" ] && { [ -z "$found" ] || [ "$(jq -r .state <<<"$found")" = CLOSED ]; }; then
+        # the branch's own pull requests: same repository, made at or after the lane; the newest
+        if out="$(cd "$r" && "$GH" pr list --head "$branch" --state all --limit 20 --json "$PR_FIELDS" 2>&1)" && jq -e 'arrays' >/dev/null 2>&1 <<<"$out"; then
+            newer="$(jq -c --arg c "$created" --arg b "$branch" '[.[] | select((.isCrossRepository // false) | not) | select(.headRefName == $b)
+                | select((.createdAt // "") == "" or $c == "" or .createdAt >= $c)] | sort_by(.createdAt // "", .number) | last // empty' <<<"$out")"
+            if [ -n "$newer" ] && { [ -z "$found" ] || [ "$(jq -r .url <<<"$newer")" != "$(jq -r .url <<<"$found")" ]; } &&
+                { [ -z "$found" ] || [ "$(jq -r .state <<<"$newer")" != CLOSED ]; }; then
+                found="$newer"
+                lane_sh set --repo "$r" --lane "$n" --key pr --value "$(jq -r .url <<<"$found")" >/dev/null
+            fi
+        else
+            [ -n "$found" ] || err="gh pr list --head $branch: $(head -1 <<<"$out")"
+        fi
+    fi
+    if [ -z "$err" ] && [ -n "$found" ]; then
+        # identity: this repository, not a fork, the lane's branch
+        if [ "$(jq -r '.url | capture("github.com/(?<o>[^/]+/[^/]+)/pull/") | .o' <<<"$found" 2>/dev/null)" != "$nwo" ]; then
+            err="pull request $(jq -r .url <<<"$found") is not of $nwo"
+        elif [ "$(jq -r '.isCrossRepository // false' <<<"$found")" = true ]; then
+            err="pull request $(jq -r .url <<<"$found") is from a fork"
+        elif [ -n "$branch" ] && [ "$(jq -r '.headRefName // ""' <<<"$found")" != "$branch" ]; then
+            err="pull request $(jq -r .url <<<"$found") is not of branch $branch"
+        fi
+    fi
+    if [ -n "$err" ]; then
+        # the last known facts stay visible, marked unknown: nothing moves on them
+        lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c --arg e "$err" '(.facts.pr // {}) + {error: $e}' <<<"$lj")" >/dev/null
+    elif [ -n "$found" ]; then
+        lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c 'del(.createdAt)' <<<"$found")" >/dev/null
+    fi
+    mentioned "$r" "$f"
+}
+mentioned() { # repo file: each pull request URL the lane holds that is not its own, read by itself
+    local r="$1" f="$2" lj n own urls u out facts="[]" old
+    lj="$(read_json "$f")" || return 0
+    n="$(jq -r .lane <<<"$lj")"
+    own="$(jq -r '.facts.pr.url // ""' <<<"$lj")"
+    [ -n "$own" ] || own="$(jq -r "$PR_JQ" <<<"$lj")"
+    urls="$(jq -r --arg own "$own" '[.. | strings | scan("https?://github\\.com/[^/ ]+/[^/ ]+/pull/[0-9]+")] | unique | map(select(. != $own)) | .[]' <<<"$lj" 2>/dev/null)"
+    [ -n "$urls" ] || return 0
+    old="$(jq -c '.facts.mentioned // []' <<<"$lj")"
+    while IFS= read -r u; do
+        [ -n "$u" ] || continue
+        # a final one is not read again
+        out="$(jq -c --arg u "$u" '[.[] | select(.url == $u and (.state == "MERGED" or .state == "CLOSED"))][0] // empty' <<<"$old")"
+        if [ -z "$out" ]; then
+            out="$(cd "$r" && "$GH" pr view "$u" --json number,url,state,isDraft,reviewDecision,mergedAt 2>/dev/null)" && out="$(jq -ce 'objects | {number, url, state, isDraft, reviewDecision, mergedAt}' <<<"$out" 2>/dev/null)" ||
+                out="$(jq -c --arg u "$u" '([.[] | select(.url == $u)][0] // {url: $u, state: "UNKNOWN"}) + {error: "read failed"}' <<<"$old")"
+        fi
+        facts="$(jq -c --argjson o "$out" '. + [$o]' <<<"$facts")"
+    done <<<"$urls"
+    lane_sh facts --repo "$r" --lane "$n" --key mentioned --value "$facts" >/dev/null
+}
+
+# J.5 Old resources: the first tick that can read Herdr drops each unconfirmed entry a successful
+# read does not show, then asks ONE question listing every live old resource of every lane. Only the
+# user's answer owns, releases or leaves one alone; AFK does not answer it.
+old_resources() { # repo dir: the question, once
+    local r="$1" d="$2" al wl f n lj live lines="" ent kind
+    ls "$d"/*.yaml "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
+    grep -l 'status: unconfirmed' "$d"/*.yaml "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
+    command -v herdr >/dev/null 2>&1 || return 0
+    al="$(herdr agent list 2>/dev/null)" && jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al" || return 0
+    wl="$(herdr workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || return 0
+    for f in "$d"/*.yaml "$d"/closed/*.yaml; do
+        [ -f "$f" ] || continue
+        lj="$(read_json "$f" 2>/dev/null)" || continue
+        n="$(jq -r .lane <<<"$lj")"
+        c=""; [ "${f%/*}" = "$d" ] || c=--closed
+        while IFS=$'\t' read -r ent kind; do
+            [ -n "$ent" ] || continue
+            e="$(jq -c --argjson n "$ent" '.owned[] | select(.n == $n)' <<<"$lj")"
+            case "$kind" in
+            agent) live="$(jq -r --arg a "$(jq -r .name <<<"$e")" '[.result.agents[] | select(.name == $a) | "pane \(.pane_id // "?"), \(.agent // "?"), cwd \(.cwd // "?")"][0] // ""' <<<"$al")" ;;
+            workspace) live="$(jq -r --arg w "$(jq -r .workspace <<<"$e")" '[.result.workspaces[] | select(.workspace_id == $w) | "checkout \(.worktree.checkout_path // "?"), branch \(.worktree.branch // "?")"][0] // ""' <<<"$wl")" ;;
+            tab) live=""; out="$(herdr tab get "$(jq -r .tab <<<"$e")" 2>&1)" && live="workspace $(jq -r '.result.tab.workspace_id // "?"' <<<"$out" 2>/dev/null)"
+                 [ -n "$live" ] || grep -q tab_not_found <<<"$out" || continue ;;
+            esac
+            if [ -z "$live" ]; then
+                lane_sh own --repo "$r" --lane "$n" $c --kind "$kind" --entry "$ent" --released "not live after the migration" >/dev/null
+            else
+                lines="$lines- $n ($( [ -z "$c" ] && echo open || echo closed)) entry $ent: $kind $(jq -r '.name // .workspace // .tab' <<<"$e"): $live"$'\n'
+            fi
+        done < <(jq -r '(.owned // [])[] | select(.status == "unconfirmed") | [.n, .kind] | @tsv' <<<"$lj")
+    done
+    [ -n "$lines" ] || return 0
+    # one question: none while one is open
+    for f in "$d"/*.yaml; do
+        [ -f "$f" ] || continue
+        ! yq -e '(.questions // [])[] | select(.answer == null and .source == "old-resources")' "$f" >/dev/null 2>&1 || return 0
+    done
+    f="$(find "$d" -maxdepth 1 -name '*.yaml' | sort | head -1)"
+    [ -n "$f" ] || return 0
+    lane_sh ask --repo "$r" --lane "$(basename "$f" .yaml)" --kind human --source old-resources \
+        --text "Old lanes left these live resources. For each: release, keep as the lane's, or leave alone (lane.sh own --entry N --owned-by 'user answer' then engine.sh close or dispose.sh --entry N; or lane.sh own --entry N --not-ours):"$'\n'"$lines" >/dev/null
+}
+
+# E.2 On merged: the nodes not done become skipped by merge (a skip by the user keeps its words),
+# the open questions are withdrawn ("the PR merged"), and an unmet after-merge criterion or a merge
+# into another base becomes a follow-up note: evidence, never a block.
+settle_merged() { # repo file
+    local r="$1" f="$2" n
+    n="$(basename "$f" .yaml)"
+    lane_sh settle --repo "$r" --lane "$n" >/dev/null
+}
+
 # target LANE-JSON CLOSED VIEW-ENTRY: the state the facts prove now, or "" for no move
 #   the lane's own pull request merged (any open state)            -> merged
 #   merged, and the lane's agents released (no node state counts)  -> done
@@ -96,26 +246,60 @@ migrate_dir() {
 #   closed in the open folder (restored)                           -> done when restored done, else the facts
 #   else the state of the node facts (a finished report lane waits to be recorded done)
 target() {
-    jq -r --argjson closed "$2" --argjson v "${3:-null}" "$STATE_JQ"'
-        (.state // "") as $s
+    jq -r --argjson closed "$2" --argjson v "${3:-null}" "$STATE_JQ$DONE_JQ"'
+        (.state // "") as $s | def_end as $end
         | if $closed == 1 then "closed"
           elif $s == "done" then (if .reopen == true then node_state | if . == "done" then "working" else . end else "" end)
           elif $s == "closed" then (if .restored == "done" then "done" else node_state | if . == "done" then "landable" else . end end)
-          elif ($v.own_merged // null) != null and $s != "merged" then "merged"
+          elif settled and $s != "merged" then "merged"
           elif $s == "merged" then (if ($v.disposed // false) then "done" else "" end)
           elif .recorded_done != null and ($v.disposed // false) then "done"
-          else node_state | if . == "done" then "" else . end end' <<<"$1"
+          elif ($s | IN("working", "reviewing", "landable")) and complete then "done"
+          else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" else . end end' <<<"$1"
 }
 
 # reason_for LANE-JSON STATE VIEW-ENTRY: one line, the fact that proves the move
 reason_for() {
-    jq -r --arg to "$2" --argjson v "${3:-null}" "$STATE_JQ"'
-        if $to == "merged" then "PR #\($v.own_merged.number) merged"
+    jq -r --arg to "$2" --argjson v "${3:-null}" "$STATE_JQ$DONE_JQ"'
+        if $to == "merged" then "PR #\(.facts.pr.number) merged"
+        elif $to == "done" and complete then "the definition ends before the merge (pr: \(def_end)) and it is complete"
         elif .restored != null then "restored by the user"
         elif .recorded_done != null and $to == "done" then "recorded done"
         elif $to == "done" then "the lane is finished and its agents are released"
         else (current // "") as $c
             | if $c == "" then "every node finished" else "current node \($c)" end end' <<<"$1"
+}
+
+# E.7, E.8 What the engine does itself for a merged or done lane: a merged lane's agents are
+# released while auto-done is on (dispose.sh, which keeps its busy and feedback checks); a done lane
+# is closed while auto-close is on and it is not paused, else the user is asked once.
+act() { # repo file
+    local r="$1" f="$2" n lj st sess out
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    n="$(jq -r .lane <<<"$lj")" st="$(jq -r '.state // ""' <<<"$lj")"
+    sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
+    case "$st" in
+    merged)
+        case "$(toggle_state autodone "$sess" "$r" "$n")" in
+        "on "*)
+            out="$(bash "$HERDR_GRAPH_SCRIPTS/dispose.sh" --repo "$r" --lane "$n" 2>&1)" && { printf 'DID %s %s\n' "$n" "$out"; MOVED=1
+                lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "settled and its agents released (auto-done)" >/dev/null && act "$r" "$f"; } ||
+                printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")" ;;
+        esac ;;
+    done)
+        [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || return 0
+        case "$(toggle_state autoclose "$sess" "$r" "$n")" in
+        "on "*)
+            out="$(IN_ACT=1 lane="$n" repos="$r" yes=0 close_lane 2>&1)" && { printf 'DID %s %s under auto-close\n' "$n" "$out"; MOVED=1
+                bash "$HERE/decide.sh" add --by engine --session "$sess" --class lane-close --lane "$n" --repo "$r" \
+                    --what "closed lane $n, every resource it created released" --why "auto-close is on" --source "auto-close" \
+                    --reversible partly --undo "restore.sh --lane $n --repo $r" >/dev/null 2>&1 || true; } ||
+                printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")" ;;
+        *)
+            jq -e 'any((.questions // [])[]; .kind == "close")' >/dev/null <<<"$lj" ||
+                lane_sh ask --repo "$r" --lane "$n" --kind close --text "Close lane $n? Every resource it created is released (engine.sh close --yes); the branch is kept." >/dev/null ;;
+        esac ;;
+    esac
 }
 
 # reconcile REPO DIR FILE CLOSED: the moves for one lane, then its line. $VIEW holds the facts.
@@ -133,10 +317,12 @@ reconcile() {
         else
             lane_sh transition --repo "$r" --lane "$n" --to "$to" --reason "$(reason_for "$lj" "$to" "$ve")" >/dev/null || break
         fi
+        [ "$to" != merged ] || settle_merged "$r" "$f"
         did="$did${did:+, }$from -> $to"
         moves=$((moves + 1))
         MOVED=1
     done
+    [ "$c" -eq 1 ] || act "$r" "$f"
     if [ -n "$did" ]; then printf 'DID %s state %s\n' "$n" "$did"
     elif [ "$c" -eq 0 ]; then printf 'OK %s %s\n' "$n" "$(jq -r '.section // "?"' <<<"$ve")"; fi
 }
@@ -179,7 +365,13 @@ tick() {
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
         migrate_dir "$d" "$r" >/dev/null
-        MOVED=0
+        old_resources "$r" "$d"
+        MOVED=0 REPO_NWO=""
+        if [ "$no_gh" -eq 0 ]; then
+            while IFS= read -r f; do
+                [ -n "$f" ] && [ -f "$f" ] && own_pr "$r" "$f"
+            done < <(ordered "$d")
+        fi
         build "$r"
         while IFS= read -r f; do
             [ -n "$f" ] && [ -f "$f" ] || continue
@@ -197,8 +389,141 @@ tick() {
     done < <(repo_list)
 }
 
+# ---- E.8 close -------------------------------------------------------------------------------
+# the worktree checks of the old cleanup, kept: clean, no ignored file that is not build output,
+# nothing unpushed (a PR lane: nothing beyond the PR head), no other open lane records the path
+worktree_kept() { # repo lane-json path -> a reason, or nothing
+    local r="$1" lj="$2" wt="$3" head n other
+    [ -d "$wt" ] || return 0
+    [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || { echo "the checkout has uncommitted changes"; return; }
+    ignored_split "$wt"
+    [ -z "$LOST" ] || { echo "ignored files that are not build output: $LOST"; return; }
+    head="$(jq -r '.facts.pr.headRefOid // ""' <<<"$lj")"
+    if [ -n "$head" ] && git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null; then
+        n="$(git -C "$wt" rev-list --count HEAD "^$head")"
+    else
+        n="$(git -C "$wt" rev-list --count HEAD --not --exclude="refs/heads/$(jq -r '.branch // ""' <<<"$lj")" --branches --remotes 2>/dev/null || echo 0)"
+    fi
+    [ "${n:-0}" -eq 0 ] || { echo "$n commit(s) not pushed"; return; }
+    other="$(for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] || continue; [ "$(basename "$f" .yaml)" != "$(jq -r .lane <<<"$lj")" ] || continue
+        P="$wt" yq -e '(.owned // [])[] | select(.path == strenv(P) and .status == "owned")' "$f" >/dev/null 2>&1 && basename "$f" .yaml; done | head -1)"
+    [ -z "$other" ] || echo "lane $other records the same checkout"
+}
+
+close_lane() {
+    local r n f lj st url pst ent kind ws path tab out wl gl why fails="" e
+    r="$(repo_list | head -1)"
+    [ -n "$r" ] || die "no repository" 2
+    n="$lane" f="$(lane_file "$r" "$lane")"
+    [ -f "$f" ] || die "NO LANE: $lane" 6
+    lj="$(read_json "$f")"
+    st="$(jq -r '.state // ""' <<<"$lj")"
+    [ "$st" = "done" ] || die "NOT CLOSED: lane $n is $st; only a done lane closes" 6
+    [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $n is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
+    # permission, recorded
+    if [ "$yes" -eq 1 ]; then
+        lane_sh note --repo "$r" --lane "$n" --text "close: the user said yes${qid:+ (question $qid)}" >/dev/null
+    elif [ "$(jq -r '.close_permission.by // ""' <<<"$lj")" != "" ]; then
+        :
+    else
+        case "$(toggle_state autoclose "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")" in
+            "on "*) lane_sh note --repo "$r" --lane "$n" --text "close: auto-close on" >/dev/null ;;
+            *) die "NOT CLOSED: auto-close is off for lane $n; ask the user, then engine.sh close --yes" 6 ;;
+        esac
+    fi
+    # preconditions
+    why="$(jq -r '[(.owned // [])[] | select(.status | IN("creating", "unconfirmed"))
+        | if .status == "creating" then "creation not confirmed: \(.kind) started \(.at)" else "\(.kind) \(.name // .workspace // .tab // "?") not confirmed (old lane file)" end] | join("; ")' <<<"$lj")"
+    [ -z "$why" ] || die "NOT CLOSED: $why; ask the user" 6
+    url="$(jq -r "$PR_JQ" <<<"$lj")"
+    if [ -n "$url" ] || [ -n "$(jq -r '.facts.pr.url // ""' <<<"$lj")" ]; then
+        [ "$(jq -r '.facts.pr.state // ""' <<<"$lj")" = MERGED ] || { lane_sh facts --repo "$r" --lane "$n" --key pr --value '{"state":"UNKNOWN","error":"read again for the close"}' >/dev/null; own_pr "$r" "$f"; }
+        lj="$(read_json "$f")"
+        pst="$(jq -r '.facts.pr.state // ""' <<<"$lj")"
+        case "$pst" in
+            MERGED | CLOSED) ;;
+            OPEN) die "NOT CLOSED: PR #$(jq -r '.facts.pr.number' <<<"$lj") is open; close it on GitHub or merge it" 6 ;;
+            *) die "NOT CLOSED: PR facts unknown: $(jq -r '.facts.pr.error // "no read"' <<<"$lj")" 6 ;;
+        esac
+    fi
+    # release, in order: agents, tabs, workspace and worktree
+    while IFS=$'\t' read -r ent kind; do
+        [ -n "$ent" ] || continue
+        e="$(jq -c --argjson n "$ent" '.owned[] | select(.n == $n)' <<<"$(read_json "$f")")"
+        case "$kind" in
+        agent)
+            out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --entry "$ent" --yes 2>&1)" || fails="$fails${fails:+; }agent $(jq -r .name <<<"$e"): $out" ;;
+        tab)
+            tab="$(jq -r '.tab // .name // ""' <<<"$e")" ws="$(jq -r '.workspace // ""' <<<"$e")"
+            if out="$(herdr tab get "$tab" 2>&1)"; then
+                if [ -n "$ws" ] && [ "$(jq -r '.result.tab.workspace_id // ""' <<<"$out" 2>/dev/null)" != "$ws" ]; then
+                    lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$ent" --not-ours >/dev/null
+                elif herdr tab close "$tab" >/dev/null 2>&1; then
+                    lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$ent" --released "tab closed" >/dev/null
+                else fails="$fails${fails:+; }tab $tab: herdr tab close failed"; fi
+            elif grep -q tab_not_found <<<"$out"; then
+                lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$ent" --released "found absent" >/dev/null
+            else fails="$fails${fails:+; }tab $tab: $(head -1 <<<"$out")"; fi ;;
+        workspace | worktree)
+            ws="$(jq -r '.workspace // ""' <<<"$e")" path="$(jq -r '.path // ""' <<<"$e")"
+            if ! wl="$(herdr workspace list 2>/dev/null)" || ! jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl"; then
+                fails="$fails${fails:+; }workspace $ws: READ FAILED (herdr workspace list)"; continue
+            fi
+            listed="$(jq -c --arg w "$ws" '[.result.workspaces[] | select(.workspace_id == $w)][0] // empty' <<<"$wl")"
+            if [ "$kind" = workspace ] || [ -z "$path" ]; then
+                if [ -z "$listed" ]; then lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "found absent" >/dev/null
+                elif herdr workspace close "$ws" >/dev/null 2>&1; then lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "workspace closed" >/dev/null
+                else fails="$fails${fails:+; }workspace $ws: herdr workspace close failed"; fi
+                continue
+            fi
+            gl="$(git -C "$r" worktree list --porcelain 2>/dev/null)" || { fails="$fails${fails:+; }worktree $path: READ FAILED (git worktree list)"; continue; }
+            inlist=0; grep -qxF "worktree $path" <<<"$gl" && inlist=1
+            if [ -z "$listed" ] && [ "$inlist" -eq 0 ] && [ ! -e "$path" ]; then
+                lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "found absent" >/dev/null; continue
+            fi
+            if [ -z "$listed" ]; then fails="$fails${fails:+; }worktree $path is still there without its workspace"; continue; fi
+            if [ "$(jq -r '.worktree.checkout_path // .checkout_path // ""' <<<"$listed")" != "$path" ]; then
+                fails="$fails${fails:+; }workspace $ws is not the lane's any more"; continue
+            fi
+            why="$(worktree_kept "$r" "$lj" "$path")"
+            if [ -n "$why" ]; then fails="$fails${fails:+; }worktree kept: $why ($path)"; continue; fi
+            if ! out="$(herdr worktree remove --workspace "$ws" 2>&1)"; then fails="$fails${fails:+; }worktree $path: $(head -1 <<<"$out")"; continue; fi
+            wl="$(herdr workspace list 2>/dev/null)" &&
+                [ -n "$(jq -c --arg w "$ws" --arg p "$path" '.result.workspaces[] | select(.workspace_id == $w and ((.worktree.checkout_path // .checkout_path // "") == $p))' <<<"$wl" 2>/dev/null)" ] &&
+                herdr workspace close "$ws" >/dev/null 2>&1
+            lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "worktree removed" >/dev/null ;;
+        esac
+    done < <(jq -r '[(.owned // [])[] | select(.status == "owned")] | sort_by({agent: 0, tab: 1, workspace: 2, worktree: 2}[.kind]) | .[] | [.n, .kind] | @tsv' <<<"$lj")
+    if [ -n "$fails" ]; then
+        lane_sh note --repo "$r" --lane "$n" --text "close failed: $fails" >/dev/null
+        die "NOT CLOSED: close failed: $fails" 6
+    fi
+    bash "$HERE/lane.sh" close --repo "$r" --lane "$n" >/dev/null || die "NOT CLOSED: lane.sh close refused" 6
+    [ -n "${IN_ACT:-}" ] || { repos="$r"; tick >/dev/null; }
+    printf 'CLOSED %s\n' "$n"
+}
+
+why_lane() { # one line: shown, reason, next, since
+    local r f v
+    r="$(repo_list | head -1)"
+    f="$(lane_file "$r" "$lane")"
+    [ -f "$f" ] || f="$(lane_dir "$r")/closed/$lane.yaml"
+    [ -f "$f" ] || die "NO LANE: $lane" 6
+    v="$(jq -c --arg l "$lane" '[.[] | select(.lane == $l)][0] // {}' "$(lane_dir "$r")/view.json" 2>/dev/null)" || v="{}"
+    read_json "$f" | jq -r --argjson v "${v:-{\}}" "$STATE_JQ$DONE_JQ"'
+        "\(.lane): \($v.section // shown) since \(.state_since // "?"); \(.state_reason // "")"
+        + (if (.facts.pr.error // null) != null then "; PR facts unknown: \(.facts.pr.error)" else "" end)
+        + (if .state == "landable" or .state == "working" or .state == "reviewing" then
+              (landable_lines) as $u | if ($u | length) > 0 then "; before the merge: \($u | join(", "))" else "" end else "" end)
+        + (if (.paused // null) != null then "; paused: \(.paused.text)" else "" end)
+        + (if needs then "; needs you: \([open_user_qs[] | .text] | join(" | "))" else "" end)'
+    if [ -f "$(lane_dir "$r")/.tick/pid" ]; then printf 'tick lock held by %s since %s\n' "$(cat "$(lane_dir "$r")/.tick/pid")" "$(date -r "$(lane_dir "$r")/.tick" -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"; fi
+}
+
 case "$cmd" in
 tick) tick ;;
+why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
+close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes]"; close_lane ;;
 migrate)
     while IFS= read -r r; do
         [ -n "$r" ] || continue

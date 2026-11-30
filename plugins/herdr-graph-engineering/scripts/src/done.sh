@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# src/done.sh -- sourced by engine.sh and merge.sh; not run by itself.
+# The one evaluator of a lane's definition of done, three phases, fail closed (an unknown fact
+# never passes before a merge):
+#   landable   before a merge: every gate passed or skipped by the user; every review of the code
+#              passed (merge.sh also checks that the pass holds on the head, src/owndiff.sh);
+#              every "ask <n>:" extra and every before-merge custom criterion met; the lane's own
+#              pull request verified OPEN, with the definition's base
+#   complete   a definition that ends before the merge (pr: draft or pr: ready): landable, the
+#              pull request a draft (draft) or marked ready (ready), every custom criterion met,
+#              and no open question of the user's (the retry-clock advice is not one)
+#   settled    the lane's own pull request verified MERGED (engine.sh E.1). Nothing else: a merge
+#              into another base or an unmet after-merge criterion is a follow-up note
+# The facts come from the lane file: node states, done_extra, questions, and .facts.pr, which
+# only engine.sh writes (lane.sh facts) after its identity check.
+# The definition: .definition (copied at lane start), else the pattern's done list, where
+# draft-pr, a gate and no pr entry mean pr: merged.
+# shellcheck disable=SC2016,SC2034
+
+DONE_JQ='
+    def definition: (.definition // null) as $d
+        | if $d != null then $d
+          else {pr: "merged", base: ""} end;
+    def def_end: definition.pr // "merged";
+    def def_base: definition.base // "";
+    def is_gate($n): (.graph[$n].gate // "") != "";
+    def is_code_review($n): ((.graph[$n].agent // "") | test("review")) and (isplan($n) | not);
+    def node_ok($n): (.nodes[$n] // {}) as $s
+        | ($s.status == "done" and (($s.result // "pass") == "pass"))
+          or ($s.status == "skipped" and (($s.by // "") == "user"
+              or ((is_gate($n) | not) and (is_code_review($n) | not))));
+    def pr_fact: .facts.pr // null;
+    def pr_known: pr_fact != null and (pr_fact.error // null) == null and (pr_fact.state // "") != "";
+    def unmet_asks: [(.done_extra // [])[] | select(.met != true) | .text | select(test("^\\s*ask\\s*#?[0-9]"; "i"))];
+    def unmet_custom($before): [(.done_extra // [])[] | select(.met != true)
+        | select(if $before then ((.before_merge // false) or (.text | test("^\\s*ask\\s*#?[0-9]"; "i"))) else true end) | .text];
+    def landable_lines:
+        . as $l
+        | [ (.graph | keys_unsorted[] | . as $n | select(($l | node_ok($n)) | not)
+             | "node \($n) not passed (\(($l.nodes[$n].status // "waiting"))\(if ($l.nodes[$n].result // "") != "" then " " + $l.nodes[$n].result else "" end))"),
+            (unmet_custom(true)[] | "not met: \(.)"),
+            (if pr_known | not then "PR facts unknown\(if (pr_fact.error // null) != null then ": " + pr_fact.error else "" end)"
+             elif pr_fact.state != "OPEN" then "the pull request is \(pr_fact.state)"
+             elif def_base != "" and (pr_fact.baseRefName // "") != def_base then "the pull request goes into \(pr_fact.baseRefName), not \(def_base)"
+             else empty end) ];
+    def landable: (landable_lines | length) == 0;
+    def complete_lines:
+        landable_lines
+        + (if def_end == "draft" and pr_known and (pr_fact.isDraft | not) then ["the pull request is not a draft"]
+           elif def_end == "ready" and pr_known and (pr_fact.isDraft // true) then ["the pull request is not marked ready"]
+           else [] end)
+        + [unmet_custom(false)[] | "not met: \(.)"]
+        + [open_user_qs[] | "open question \(.id): \(.text)"];
+    def complete: (def_end == "draft" or def_end == "ready") and (complete_lines | length) == 0;
+    def settled: pr_known and pr_fact.state == "MERGED";'

@@ -88,23 +88,11 @@ sweep_due() { # session
     [ $(($(clock) - $(state_read "$1" | jq -r .swept_at))) -ge "$SWEEP" ]
 }
 
-# The sweep: what no event reports. Pull requests, merges (cleanup.sh check: it asks, and while
-# auto-done or auto-close is on it may also dispose of a lane's agents and remove its worktree),
-# and what auto-merge could merge now. Prints the sweep's conditions as JSON: merge-ready, and
-# the check's CLEANED and LEFTOVER lines (report: said once, so open until acknowledged) and
-# FEEDBACK lines (until a later sweep no longer prints them).
+# The sweep: what no event reports. Pull requests, merges (engine.sh tick settles them; while
+# auto-done or auto-close is on, engine.sh tick releases and closes), and what auto-merge could
+# merge now. Prints the sweep's conditions as JSON: merge-ready.
 sweep_facts() { # session, owned lanes view
     local s="$1" root lane out ready='[]'
-    while IFS=$'\t' read -r root lane; do
-        [ -n "$lane" ] || continue
-        out="$(bash "$HERE/cleanup.sh" check --repo "$root" --lane "$lane" 2>/dev/null)"
-        ready="$(jq -c --arg r "$root" --arg l "$lane" --arg o "$out" '
-            {CLEANED: "cleanup-cleaned", LEFTOVER: "cleanup-leftover", FEEDBACK: "feedback-due"} as $reasons
-            | . + [$o | split("\n")[] | . as $line | $reasons[split(" ")[0] // ""] as $why | select($why != null)
-                   | {repo: $r, lane: $l, node: "", reason: $why, run: "", rev: 0, ref: $line, deliver: true}
-                     + (if $why == "feedback-due" then {} else {report: true} end)]' <<<"$ready")"
-    done < <(jq -r '.[] | select(.section != "closed" and (.status == "done" or .cleanup != "" or .pr_merged != null or .recorded_pr != "" or .pattern_name == "review" or any(.prs[]; .state == "MERGED")
-                    or any((.questions // [])[]; .kind == "merged-early"))) | [.root, .lane] | @tsv' <<<"$2")
     while IFS=$'\t' read -r root lane; do
         [ -n "$lane" ] || continue
         # also with auto-merge off: the check keeps why the lane waits, for status.sh
@@ -236,7 +224,7 @@ scan() { # session, full
         if [ -n "$roots" ]; then
             local args=()
             while IFS= read -r r; do args+=(--repo "$r"); done <<<"$roots"
-            bash "$HERE/prs.sh" fetch --max-age 60 "${args[@]}" >/dev/null 2>&1
+            bash "$HERE/engine.sh" tick "${args[@]}" >/dev/null 2>&1
         fi
     fi
     bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1

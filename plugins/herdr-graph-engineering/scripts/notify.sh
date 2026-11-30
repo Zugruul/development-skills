@@ -5,7 +5,7 @@
 #   notify.sh reconcile [--session S] [--full]  look at the facts and update the session's events.
 #                                      An event only says "look": the lane files and live state are
 #                                      read again. --full (the sweep): also refresh pull requests,
-#                                      run cleanup.sh check where a lane may need it, and see what
+#                                      run engine.sh tick where a lane may need it, and see what
 #                                      auto-merge could merge. Without --session: every session.
 #   notify.sh take --session S         print what is pending as one message, mark it delivered
 #                                      (exit 1: nothing pending)

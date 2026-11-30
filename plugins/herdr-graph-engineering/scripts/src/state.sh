@@ -61,7 +61,7 @@ STATE_JQ='
          closed:    ["done", "planning", "working", "reviewing", "landable", "merged"]}
         | (.[$a] // []) | index($b) != null;
     def open_user_qs: [(.questions // [])[] | select(.answer == null
-        and ((.kind // "") | IN("cleanup", "merged-early", "advice") | not)
+        and ((.kind // "") | IN("cleanup", "merged-early", "advice", "close") | not)
         and (.kind != null or ((.text // "") | startswith("Cleanup ") | not)))];
     def needs: (open_user_qs | length) > 0;
     def shown: (.state // "working") as $s

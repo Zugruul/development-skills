@@ -24,7 +24,7 @@ queue_json() {
     done <<<"$(jq -r '.[] | ('"$PR_JQ"') as $u | select($u != "" and .state != "closed" and .pattern != "review"
             and ((.branch // "") | startswith("look/pr-") | not)
             and ((.state // "") | IN("merged", "done", "closed") | not)
-            and (.mergecheck.merged // "") == "" and (any(.prs[]?; .url == $u and .state == "MERGED") | not))
+            and (.facts.pr.state // "") != "MERGED")
         | [.root, .lane, "=\(.owner // "")"] | @tsv' <<<"$all")"
     jq -c --arg on "$on" '($on | split("\n")) as $on
         | [.[] | select("\(.root)|\(.lane)" | IN($on[]))] | group_by(.root)

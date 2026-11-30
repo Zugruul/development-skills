@@ -79,6 +79,21 @@
 #                                                 Refused (BAD MOVE, exit 6) when the table has no such move. Sets
 #                                                 state_since and appends "state A -> B: reason". --closed: a file in
 #                                                 closed/.
+#   lane.sh node ... --status skipped [--by user|merge|when] [--text WORDS]   who skipped it: a skip by the
+#                                                 user (with the user's words) counts as passed for every move and
+#                                                 for merge.sh; by merge: the lane's pull request merged first
+#   lane.sh own --lane L --kind agent|tab|workspace|worktree (--intent [--id ...] | --id ID [--pane P]
+#               [--workspace W] [--path DIR] | --entry N --failed TEXT | --entry N --released TEXT
+#               | --entry N --transferred QID | --entry N --owned-by TEXT [--id ...] | --entry N --not-ours)
+#                                                 the resources the lane created, by exact id (engine.sh close
+#                                                 releases only these). --intent before a create (status creating),
+#                                                 --id after it (owned), --failed when it failed. Prints ENTRY <n>.
+#                                                 --unconfirmed: an id from an old lane file (migrate), owned only
+#                                                 by the user's answer
+#   lane.sh settle --lane L                       engine.sh, on a verified merge: nodes not done become skipped by
+#                                                 merge, open questions are withdrawn, unmet extras are follow-ups
+#   lane.sh facts --lane L --key pr|mentioned|follow-up --value JSON   facts the engine read (its own pull
+#                                                 request, the pull requests the lane mentions); never a state
 #   lane.sh pause --lane L --value pause|resume [--text WHY]   the user's pause (engine.sh pause|resume):
 #                                                 a paused lane is shown, never advanced, never closed
 #   lane.sh migrate --lane L [--closed]           an old lane file without .state: map its fields once (status,
@@ -102,13 +117,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/state.sh
 . "$HERE/src/state.sh"
 
-USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore|pause|transition|migrate [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore|own|facts|settle|pause|transition|migrate [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 repo="$(pwd)" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from=""
-to="" closed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null
+to="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -151,6 +166,16 @@ while [ $# -gt 0 ]; do
         --adopted) adopted=true; shift ;;
         --baseline) need_value "$1" $#; baseline="$2"; shift 2 ;;
         --to) need_value "$1" $#; to="$2"; shift 2 ;;
+        --by) need_value "$1" $#; by="$2"; shift 2 ;;
+        --pane) need_value "$1" $#; pane="$2"; shift 2 ;;
+        --entry) need_value "$1" $#; entry="$2"; shift 2 ;;
+        --failed) need_value "$1" $#; failed="$2"; shift 2 ;;
+        --released) need_value "$1" $#; released="$2"; shift 2 ;;
+        --transferred) need_value "$1" $#; transferred="$2"; shift 2 ;;
+        --owned-by) need_value "$1" $#; ownedby="$2"; shift 2 ;;
+        --not-ours) notours=1; shift ;;
+        --intent) intent=1; shift ;;
+        --unconfirmed) unconfirmed=1; shift ;;
         --closed) closed=1; shift ;;
         --json) as_json=1; shift ;;
         --all) all=1; shift ;;
@@ -182,7 +207,8 @@ QJQ='
     def migrate: if has("questions") then . else
         .questions = (if (.question // "") != "" then [{id: 1, text: .question, legacy: true}] else [] end) end;
     def openq: [.questions[] | select(.answer == null)];
-    def sync: .question = ([openq[] | .text] | join(" | "));
+    # the close question and the retry-clock advice hold nothing: they are not in .question
+    def sync: .question = ([openq[] | select((.kind // "") | IN("close", "advice") | not) | .text] | join(" | "));
     def addq($text; $node; $kind; $source; $now):
         migrate
         | (if $node != "" then
@@ -307,6 +333,9 @@ node)
         die "--goal, --why, --brief and --from go only with --status running" 2
     fi
     case "$why" in '' | follow-up | finding | user | rerun) ;; *) die "--why must be follow-up, finding, user or rerun" 2 ;; esac
+    case "$by" in '' | user | merge | when) ;; *) die "--by must be user, merge or when" 2 ;; esac
+    [ -z "$by" ] || [ "$status" = skipped ] || die "--by goes only with --status skipped" 2
+    [ "$by" != user ] || [ -n "$text" ] || die "a skip by the user keeps the user's words: pass --text" 2
     [ -z "$why" ] || [ -n "$goal" ] || die "--why goes only with --goal" 2
     [ -z "$goal" ] || goal_check --goal "$goal" 160
     [ -z "$brief" ] || goal_check --brief "$brief" 1024
@@ -319,7 +348,7 @@ node)
         b="$(yq -r '.branch // ""' "$file")"
         [ -z "$b" ] || node_head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$b")" || node_head=""
     fi
-    msg="$node $status${result:+ $result}${exitc:+ EXIT=$exitc}${ref:+ $ref}${tab:+ tab $tab}${note:+ - $note}"
+    msg="$node $status${by:+ by $by}${result:+ $result}${exitc:+ EXIT=$exitc}${ref:+ $ref}${tab:+ tab $tab}${note:+ - $note}"
     update "$GOAL_JQ"'(.nodes[$n]) as $old
         | (if $s == "running" and ($old.status != "running" or ($old.run // "") == "" or ($a != "" and $a != ($old.agent // "")))
            then .nodes[$n] |= (.run = $run | del(.steps)) else . end)
@@ -327,17 +356,18 @@ node)
         | (if $o != "" then .nodes[$n].output = $o else . end)
         | (if $s == "done" and $head != "" then .nodes[$n].head = $head else . end)
         | .nodes[$n].rev = (($old.rev // 0) + 1)
-        | .nodes[$n] |= (. + {status: $s}
+        | .nodes[$n] |= (del(.by, .words) + {status: $s}
             + (if $r != "" then {result: $r} else {} end)
             + (if $ref != "" then {ref: $ref} else {} end)
             + (if $x != "" then {exit: ($x | tonumber)} else {} end)
-            + (if $a != "" then {agent: $a} else {} end))
+            + (if $a != "" then {agent: $a} else {} end)
+            + (if $s == "skipped" and $by != "" then {by: $by} + (if $words != "" then {words: $words} else {} end) else {} end))
         | (if $s == "done" and ($r | IN("", "pass")) and (.graph[$n] | .pr != null or .access == "write" or ((.agent // "") | test("implementer")))
            then .queued_at //= $now else . end)
         | if $t != "" then .nodes[$n] |= (.tab = $t | del(.tab_closed)) else . end
         | node_goals($n; $old; {goal: $goal, why: $why, brief: $brief, from: $from, output: $o, result: $r, ref: $ref, exit: $x}; $dflt; $sums)' "$msg" \
         --arg goal "$goal" --arg why "$why" --arg brief "$brief" --arg from "$from" --argjson dflt "$dflt" --argjson sums "$sums" \
-        --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head"
+        --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head" --arg by "$by" --arg words "$text"
     record_agents
     # a goal this call opened from a default text that says nothing about the work
     n="$node" id="$last_id" yq -e '(.goals // [])[] | select(.node == strenv(n) and .id > env(id) and (.source == "pattern" or .source == "retry-default"))' "$file" >/dev/null 2>&1 &&
@@ -349,6 +379,13 @@ node)
         if [ -n "$a" ] && command -v herdr >/dev/null 2>&1; then
             p="$(herdr agent get "$a" 2>/dev/null | jq -r '.result.agent.pane_id // ""' 2>/dev/null)"
             [ -z "$p" ] || pane_lane_set "$p" "$repo" "$lane" "$node" "$a"
+            # the agent the node started is the lane's own, by its name and pane (engine.sh close and
+            # dispose.sh release only owned entries); an adopted lane's agent is the user's
+            if [ -n "$p" ] && [ "$(yq -r '.adopted // false' "$file")" != true ] &&
+                ! A="$a" P="$p" yq -e '(.owned // [])[] | select(.kind == "agent" and .name == strenv(A) and .pane == strenv(P) and .status == "owned")' "$file" >/dev/null 2>&1; then
+                update '.owned = ((.owned // []) + [{n: (([(.owned // [])[].n] | max // 0) + 1), kind: "agent", status: "owned", at: $now, name: $a, pane: $p}])' \
+                    "own agent owned name=$a pane=$p" --arg a "$a" --arg p "$p"
+            fi
         fi
     fi ;;
 step)
@@ -400,7 +437,7 @@ retry)
 ask)
     need_lane
     [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
-    case "$kind" in '' | agent | human | cleanup | merged-early) ;; *) die "--kind must be agent, human, cleanup or merged-early" 2 ;; esac
+    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice) ;; *) die "--kind must be agent, human, close, advice, cleanup or merged-early" 2 ;; esac
     # a human node's own question opens its goal; an agent's question or a retry limit opens none
     hgoal=null
     if [ "$kind" = human ] && [ -n "$node" ] && [ -n "$(NODE="$node" yq -r '.graph[strenv(NODE)].human // ""' "$file")" ]; then
@@ -525,6 +562,13 @@ disposed)
     update '.disposed = {by: $v, at: $now}' "agents disposed of ($value)" --arg v "$value" ;;
 close)
     need_lane
+    # engine.sh close releases every resource the lane created before it calls this. A direct close
+    # (a lane closed by hand) releases nothing: what is still owned is marked left, with a warning
+    held="$(read_json "$file" | jq -r '[(.owned // [])[] | select(.status | IN("owned", "creating", "unconfirmed")) | "\(.kind) \(.name // .tab // .workspace // .path // "?") (\(.status))"] | join(", ")')"
+    if [ -n "$held" ]; then
+        printf 'WARNING: lane %s closes with resources not released: %s (engine.sh close releases them)\n' "$lane" "$held" >&2
+        update '(.owned[] | select(.status | IN("owned", "creating", "unconfirmed"))) |= (.left = .status | .status = "left")' "closed with resources not released: $held"
+    fi
     update "$GOAL_JQ"'
         reduce [goals[] | select(.ended == null) | .node][] as $n (.;
               open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed" --argjson sums "$(goal_sums "$file")"
@@ -571,6 +615,57 @@ restore)
     unlock
     register_repo "$repo"
     printf 'RESTORED %s %s %s\n' "$lane" "$(jq -r .restored <<<"$out")" "$file" ;;
+own)
+    need_lane
+    case "$kind" in agent | tab | workspace | worktree) ;; *) die "--kind must be agent, tab, workspace or worktree" 2 ;; esac
+    ids="$(jq -cn --arg a "$id" --arg p "$pane" --arg w "$workspace" --arg d "$path" '{name: $a, pane: $p, workspace: $w, path: $d} | with_entries(select(.value != ""))')"
+    if [ -z "$entry" ]; then
+        # a new entry: the intent before a create, the ids after it, or an old id (migrate)
+        st=owned
+        [ "$intent" -eq 0 ] || st=creating
+        [ "$unconfirmed" -eq 0 ] || st=unconfirmed
+        [ "$st" != owned ] || [ "$ids" != '{}' ] || die "an owned entry needs its ids (--id, --pane, --workspace, --path)" 2
+        update '.owned = ((.owned // []) + [{n: (([(.owned // [])[].n] | max // 0) + 1), kind: $k, status: $st, at: $now} + $ids])' \
+            "own $kind $st $(jq -r 'to_entries | map("\(.key)=\(.value)") | join(" ")' <<<"$ids")" --arg k "$kind" --arg st "$st" --argjson ids "$ids"
+        printf 'ENTRY %s\n' "$(yq -r '[.owned[].n] | max' "$file")"
+    else
+        case "$entry" in *[!0-9]* | '') die "--entry must be a number" 2 ;; esac
+        yq -e ".owned[] | select(.n == $entry)" "$file" >/dev/null 2>&1 || die "NO ENTRY: $entry in lane $lane" 6
+        if [ -n "$failed" ]; then new='{status: "failed", error: $t}' t="$failed"
+        elif [ -n "$released" ]; then new='{status: "released", released_at: $now, how: $t}' t="$released"
+        elif [ -n "$transferred" ]; then new='{status: "transferred", by: "user", question: $t}' t="$transferred"
+        elif [ "$notours" -eq 1 ]; then new='{status: "not-ours"}' t="not the lane's"
+        elif [ -n "$ownedby" ]; then new='({status: "owned", owned_by: $t} + $ids)' t="$ownedby"
+        elif [ "$ids" != '{}' ]; then new='({status: "owned"} + $ids)' t="created"
+        else usage "lane.sh own --lane L --kind K --entry N (--failed T | --released T | --transferred QID | --owned-by T | --not-ours | --id ...)"; fi
+        update '(.owned[] | select(.n == ($e | tonumber))) |= (. + '"$new"')' "own $kind entry $entry: $t" \
+            --arg e "$entry" --arg t "$t" --argjson ids "$ids"
+        printf 'ENTRY %s\n' "$entry"
+    fi ;;
+settle)
+    # engine.sh, when the lane's own pull request merged (E.2): in one update
+    need_lane
+    update "$QJQ"'
+        migrate
+        | .nodes |= with_entries(if (.value.status // "waiting") | IN("done", "skipped") then .
+                                 else .value.status = "skipped" | .value.by = "merge" end)
+        | (.questions[] | select(.answer == null)) |= (.answer = "(withdrawn: the PR merged)" | .withdrawn = true | .answered_at = $now)
+        | sync
+        | (.facts.pr.baseRefName // "") as $into | (.definition.base // "") as $want
+        | ([(.done_extra // [])[] | select(.met != true) | .text]
+           + (if $want != "" and $into != "" and $into != $want then ["merged into \($into), not \($want)"] else [] end)) as $fu
+        | .notes = ((.notes // []) + [$fu[] | {at: $now, text: "follow-up: \(.)"}])
+        | .facts["follow-up"] = [$fu[] | {text: .}]' "settled: the PR merged; nodes not done skipped by merge, open questions withdrawn" ;;
+facts)
+    need_lane
+    case "$key" in pr | mentioned | follow-up) ;; *) die "--key must be pr, mentioned or follow-up" 2 ;; esac
+    jq -e . >/dev/null 2>&1 <<<"$value" || die "--value must be JSON" 2
+    # the same facts again write nothing: a repeated read is no history line
+    same="$(read_json "$file" | jq --arg k "$key" --argjson v "$value" '(.facts // {})[$k] == $v')"
+    [ "$same" != true ] || exit 0
+    update '.facts[$k] = $v' "$(jq -r --arg k "$key" 'if $k == "pr" then "PR facts: " + (if .error then "unknown: \(.error)" else "#\(.number) \(.state)" end)
+        elif $k == "mentioned" then "mentioned PRs: " + (map("#\(.number // "?") \(.state // "unknown")") | join(", "))
+        else "follow-up: " + (map(.text) | join("; ")) end' <<<"$value")" --arg k "$key" --argjson v "$value" ;;
 pause)
     need_lane
     case "$value" in
@@ -603,6 +698,11 @@ migrate)
         | (if .cleanup == "confirmed" then .close_permission = {by: "migrated", text: "cleanup confirmed by the user", at: $now} else . end)
         | (if .cleanup == "declined" then .paused = {by: "user", text: "kept by the user", at: $now} else . end)
         | del(.merged_early, .status)
+        # J.5: each exact id the old file records, owned only by the user'"'"'s answer
+        | ([.workspace // empty | select(. != "") | {kind: "workspace", workspace: .}]
+           + [(.nodes // {})[] | .tab // empty | select(. != "") | {kind: "tab", tab: .}]
+           + ([(.nodes // {})[] | .agent // empty] + ((.agents // {}) | keys) | map(select(. != "")) | unique | map({kind: "agent", name: .}))) as $old
+        | .owned = ((.owned // []) + [$old | to_entries[] | .value + {n: (.key + 1), status: "unconfirmed", at: $now}])
         | .history += ["\($now) state migrated: \(.status // "open") -> \($s)"]' "lane file migrated" --argjson closed "$closed"
     printf 'MIGRATED %s %s\n' "$lane" "$(yq -r '.state' "$file")" ;;
 *) usage "$USAGE" ;;

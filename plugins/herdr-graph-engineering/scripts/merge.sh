@@ -21,7 +21,7 @@
 # the checkout and a fresh gh answer, and the merge is pinned to the checked commit:
 #   auto-merge is on for the lane (session.sh automerge; off by default); the pull request is
 #   recorded (lane.sh set --key pr, or a pr node); not a review lane; no open question; every
-#   node done with a pass, or skipped (a gate or a review is never skipped), with at least one
+#   node done with a pass, or skipped (a gate or a review only when the user skipped it: lane.sh node --status skipped --by user), with at least one
 #   gate; each gate, and each review of the code (one that needs the last implementer node,
 #   directly or not; with no implementer node, every review), passed on the pull request's head,
 #   or on an older commit since which the lane's own diff is the same (src/owndiff.sh);
@@ -39,7 +39,7 @@
 # a commit of <base>..<head>. One message names all that fail and what each other method does. It
 # never changes the method by itself.
 # A merged pull request comes before every other condition: "the pull request is MERGED; next: run
-# cleanup.sh check", whatever the nodes say. A gate that is ready and was never recorded gets
+# engine.sh tick settles it", whatever the nodes say. A gate that is ready and was never recorded gets
 # "start gate <node> (gate.sh --detach)" as its next action.
 # A draft is marked ready first, since GitHub merges no draft. Never --admin, --auto or
 # --delete-branch; never approves. It pushes only in one case, and only in run: GitHub reports a
@@ -223,7 +223,7 @@ if [ -n "$url" ] && [ "$(jq -r '.pattern' <<<"$l")" != review ] && [[ "$branch" 
     # merged is final: no node, setting or check changes what comes next
     if jq -e --arg b "$branch" '.state == "MERGED" and ($b == "" or .headRefName == $b)' >/dev/null 2>&1 <<<"$pj"; then
         merged_url="$url"
-        no "the pull request is MERGED" "run cleanup.sh check"
+        no "the pull request is MERGED" "engine.sh tick settles it"
     fi
 fi
 
@@ -242,7 +242,8 @@ if [ -z "$method" ]; then
 fi
 bad="$(jq -r '. as $l | [.nodes | to_entries[] | .key as $n | .value as $s | $l.graph[$n] as $g
     | select((($s.status == "done" and (($s.result // "pass") == "pass"))
-              or ($s.status == "skipped" and ($g.gate // "") == "" and (($g.agent // "") | test("review") | not))) | not) | $n] | join(", ")' <<<"$l")"
+              or ($s.status == "skipped" and (($s.by // "") == "user"
+                  or (($g.gate // "") == "" and (($g.agent // "") | test("review") | not))))) | not) | $n] | join(", ")' <<<"$l")"
 if [ -n "$bad" ]; then
     # a ready gate waits for nobody but the orchestrator (ready.sh says which are ready)
     start="$(bash "$HERE/ready.sh" --repo "$repo" --lane "$lane" 2>/dev/null | awk '$1 == "READY" && $3 == "gate" {print $2}' | jq -Rcn '[inputs]')"
@@ -276,7 +277,7 @@ head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$branch")" || no "branc
 [ -z "$wt" ] || [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || no "the checkout has uncommitted changes ($wt)" "commit them or restore them, then push"
 [ -n "$pj" ] || no "gh could not read $url" "sweep again later" land
 [ "$(jq -r .state <<<"$pj")" = OPEN ] || case "$(jq -r .state <<<"$pj")" in
-    MERGED) no "the pull request is MERGED" "run cleanup.sh check" ;;
+    MERGED) no "the pull request is MERGED" "engine.sh tick settles it" ;;
     *) no "the pull request is $(jq -r .state <<<"$pj")" "tell the user" ;;
 esac
 [ "$(jq -r .headRefName <<<"$pj")" = "$branch" ] || no "the pull request's head branch is not the lane's branch $branch" "record the lane's own pull request: lane.sh set --key pr"
@@ -425,12 +426,14 @@ out="$(cd "$repo" && "$GH" pr merge "$url" "--$method" --match-head-commit "$hea
     { hold=false skip="gh pr merge failed"; verdict false "gh pr merge failed" "tell the user"; die "MERGE FAILED $lane: gh pr merge $url failed: $out
 Nothing else was tried; tell the user."; }
 merged_url="$url" hold=false
-verdict false "the pull request is MERGED" "run cleanup.sh check"
+verdict false "the pull request is MERGED" "engine.sh tick settles it"
 bash "$HERE/decide.sh" add --by merge --session "$session" --class merge --lane "$lane" --repo "$repo" \
     --what "merged $url ($method) at ${head:0:7}" --why "its gate and reviews hold for that commit, and $passed" \
     --source "auto-merge $state" --reversible partly --undo "revert the merge with a new pull request" >/dev/null ||
     echo "NOT RECORDED: tell the user $url was merged" >&2
 bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --text "auto-merged $url at ${head:0:7}" >/dev/null 2>&1 || true
+# the engine reads the merged pull request and settles the lane (E.1, E.2)
+[ -n "${HERDR_GRAPH_IN_TICK:-}" ] || bash "$HERE/engine.sh" tick --repo "$repo" --lane "$lane" >/dev/null 2>&1 || true
 printf 'MERGED %s %s%s\n' "$lane" "$url" "$skipped"
 # the merge stands whatever the update does
 bash "$HERE/self-update.sh" merged --shown --repo "$repo" --session "$session" --pr "$url" ||

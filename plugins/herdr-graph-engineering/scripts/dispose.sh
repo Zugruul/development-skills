@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
-# dispose.sh -- dispose of a finished lane's agents: the step from MERGING (or REVIEWING) to DONE.
-# Usage: dispose.sh --lane L [--repo DIR] [--yes] [--session S]
-#   --yes   the user said yes to disposing of this lane's agents. Without it, only while auto-done
-#           is on for the lane (session.sh autodone; off by default), and then only for a lane
-#           cleanup.sh finds ready (merged or posted, the checkout clean and pushed), never an
-#           adopted one; the disposal is recorded for the user (decide.sh).
+# dispose.sh -- release a lane's agents: the step from MERGED (or a finished report lane) to DONE.
+# Usage: dispose.sh --lane L [--repo DIR] [--yes] [--session S] [--entry N]
+#   --yes    the user said yes to releasing this lane's agents. Without it, only while auto-done is
+#            on for the lane (session.sh autodone; off by default), only for a lane whose own pull
+#            request is verified merged (or a done report lane), never an adopted one; the release
+#            is recorded for the user (decide.sh).
+#   --entry N  release one owned agent entry (lane.sh own) in any lane state, closed included: the
+#            user's "release" answer to the old-resources question named it. Its busy check stays.
+# Which agents: only the lane's `owned` agent entries, each only while `herdr agent list` shows that
+# name in the recorded pane; an agent of that name in another pane is not the lane's and is left
+# alone. While an agent entry is `creating` or `unconfirmed`, nothing is released: the user is
+# asked about it first.
 # With the feedback loop on, a gone agent gives no notes: while feedback.sh due names the lane,
-# auto-done refuses (NOT DISPOSED: feedback due) and --yes disposes with a WARNING on stderr.
-# The lane must be recorded done, with no agent of it working or blocked. First each live agent's
-# kind and session id are recorded (lane.sh agents: lane.sh restore brings it back with them), then
-# its pane is closed. Worktrees and branches are never touched.
+# auto-done refuses (NOT DISPOSED: feedback due) and --yes releases with a WARNING on stderr.
+# No agent of the lane may be working or blocked (background work counts as working). First each
+# live agent's kind and session id are recorded (lane.sh agents), then its pane is closed, then
+# `herdr agent list` must show it gone. Worktrees and branches are never touched.
 # Prints DISPOSED <lane> (...). Exit codes: 0 ok, 1 error, 2 usage, 6 not allowed.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,14 +24,19 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/state.sh
+. "$HERE/src/state.sh"
+# shellcheck source=src/done.sh
+. "$HERE/src/done.sh"
 
-USAGE="dispose.sh --lane L [--repo DIR] [--yes] [--session S]"
-repo="$(pwd)" lane="" yes=0 session=""
+USAGE="dispose.sh --lane L [--repo DIR] [--yes] [--session S] [--entry N]"
+repo="$(pwd)" lane="" yes=0 session="" entry=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --yes) yes=1; shift ;;
+        --entry) need_value "$1" $#; entry="$2"; shift 2 ;;
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
@@ -34,8 +45,14 @@ done
 require_tools jq yq git herdr
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
 file="$(lane_file "$repo" "$lane")"
+[ -f "$file" ] || [ -z "$entry" ] || file="$(lane_dir "$repo")/closed/$lane.yaml"
 [ -f "$file" ] || die "NO LANE: $lane" 6
-[ "$(lane_status "$file")" = "done" ] || die "NOT DISPOSED: lane $lane is not recorded done" 6
+lst="$(yq -r '.state // ""' "$file")"
+if [ -z "$entry" ]; then
+    case "$lst" in merged | done) ;; *) [ "$(lane_status "$file")" = "done" ] || die "NOT DISPOSED: lane $lane is not merged or done ($lst)" 6 ;; esac
+    held="$(read_json "$file" | jq -r '[(.owned // [])[] | select(.kind == "agent" and (.status | IN("creating", "unconfirmed"))) | "\(.name // "?") (\(.status))"] | join(", ")')"
+    [ -z "$held" ] || die "NOT DISPOSED: agent entries not confirmed: $held; ask the user first" 6
+fi
 
 by=user state=""
 session="$(lane_session "$session" "$(yq -r '.owner // ""' "$file")")"
@@ -45,28 +62,43 @@ if [ "$yes" -eq 0 ]; then
     state="$(toggle_state autodone "$session" "$repo" "$lane")"
     case "$state" in "on "*) ;; *) die "NOT ALLOWED: auto-done is off for this lane ($state): ask the user, then pass --yes" 6 ;; esac
     [ "$(yq -r '.adopted // false' "$file")" != true ] || die "NOT ALLOWED: an adopted lane's agent is the user's" 6
-    facts="$(bash "$HERE/cleanup.sh" facts --lane "$lane" --repo "$repo")" || die "could not check lane $lane"
-    case "$facts" in "lane $lane: READY ("*) ;; *) die "NOT DISPOSED: $(head -1 <<<"$facts")" 6 ;; esac
+    [ -n "$entry" ] || read_json "$file" | jq -e "$STATE_JQ$DONE_JQ"' settled or report_lane or .recorded_done != null' >/dev/null ||
+        die "NOT DISPOSED: the lane's own pull request is not verified merged" 6
     [ -z "$due" ] || die "NOT DISPOSED: feedback due: $due" 6
 else
     [ -z "$due" ] || echo "WARNING: feedback due: $due" >&2
 fi
 
 list="$(herdr agent list 2>/dev/null)" || die "NOT DISPOSED: herdr does not say which agents are live" 6
-mine="$(read_json "$file" | jq -r --argjson l "$list" '[.nodes[].agent // empty] as $m
-    | $l.result.agents[] | select(.name as $n | $m | index($n) != null) | [.name, .pane_id // "", .agent_status // "unknown"] | @tsv')" ||
+# the owned agent entries, each live only in its recorded pane: [entry, name, pane, state]
+mine="$(read_json "$file" | jq -r --argjson l "$list" --arg e "$entry" '
+    [(.owned // [])[] | select(.kind == "agent" and .status == "owned") | select($e == "" or (.n | tostring) == $e)] as $own
+    | $own[] as $o | ($l.result.agents[] | select(.name == $o.name and (.pane_id // "") == ($o.pane // ""))) as $a
+    | [($o.n | tostring), $a.name, $a.pane_id, ($a.agent_status // "unknown")] | @tsv')" ||
     die "could not read the agents of lane $lane"
-busy="$(awk -F'\t' '$3 == "working" || $3 == "blocked" {print $1 " is " $3}' <<<"$mine" | paste -sd ',' -)"
+gone="$(read_json "$file" | jq -r --argjson l "$list" --arg e "$entry" '
+    [(.owned // [])[] | select(.kind == "agent" and .status == "owned") | select($e == "" or (.n | tostring) == $e)
+     | . as $o | select(any($l.result.agents[]; .name == $o.name and (.pane_id // "") == ($o.pane // "")) | not) | .n] | .[]')"
+busy="$(awk -F'\t' '$4 == "working" || $4 == "blocked" {print $2 " is " $4}' <<<"$mine" | paste -sd ',' -)"
 [ -z "$busy" ] || die "NOT DISPOSED: $busy" 6
 
-bash "$HERE/lane.sh" agents --repo "$repo" --lane "$lane" >/dev/null || die "could not record the agents of lane $lane"
+own_sh() { if [ -f "$(lane_file "$repo" "$lane")" ]; then bash "$HERE/lane.sh" own "$@" --repo "$repo" --lane "$lane"; else bash "$HERE/lane.sh" own "$@" --repo "$repo" --lane "$lane" --closed; fi; }
+[ ! -f "$(lane_file "$repo" "$lane")" ] || bash "$HERE/lane.sh" agents --repo "$repo" --lane "$lane" >/dev/null || die "could not record the agents of lane $lane"
+# an owned agent already gone (a successful list proves it) is released as found absent
+for n in $gone; do own_sh --kind agent --entry "$n" --released "found absent" >/dev/null || exit 1; done
 names=""
-while IFS=$'\t' read -r name pane _; do
+while IFS=$'\t' read -r n name pane _; do
     [ -n "$name" ] || continue
     [ -n "$pane" ] && [ "$pane" != "${HERDR_PANE_ID:-}" ] || die "NOT DISPOSED: no pane of its own to close for $name" 6
     herdr pane close "$pane" >/dev/null 2>&1 || die "NOT DISPOSED: herdr pane close $pane ($name) failed" 6
+    # checked: the agent is gone from that pane
+    after="$(herdr agent list 2>/dev/null)" || die "NOT DISPOSED: herdr does not say whether $name is gone" 6
+    ! jq -e --arg a "$name" --arg p "$pane" 'any(.result.agents[]; .name == $a and (.pane_id // "") == $p)' >/dev/null <<<"$after" ||
+        die "NOT DISPOSED: $name is still live in pane $pane" 6
+    own_sh --kind agent --entry "$n" --released "pane $pane closed" >/dev/null || exit 1
     names="$names${names:+, }$name"
 done <<<"$mine"
+if [ -n "$entry" ]; then printf 'DISPOSED %s entry %s (%s)\n' "$lane" "$entry" "${names:-found absent}"; exit 0; fi
 bash "$HERE/lane.sh" disposed --repo "$repo" --lane "$lane" --value "$by" >/dev/null || exit 1
 if [ "$by" = auto ]; then
     bash "$HERE/decide.sh" add --by dispose --session "$session" --class agent-dispose --lane "$lane" --repo "$repo" \

@@ -6,9 +6,10 @@
 #   2. The worktree: opened when the kept branch still has one, else made again from the kept
 #      branch (herdr worktree create, at its old path when known). It never runs git worktree
 #      prune: only git's record of this lane's missing checkout is removed, and not when it holds
-#      files git did not write. A lane restored as done is kept (cleanup=declined), so neither a
-#      sweep nor auto-close removes it again (cleanup.sh reopen). One restored as open goes on as
-#      any open lane (cleanup cleared).
+#      files git did not write. A lane restored as done is paused ("restored by the user"), so
+#      auto-close does not close it again until engine.sh resume. One restored as open goes on as
+#      any open lane.
+
 #   3. The agent: the last node's one, started from its recorded kind and session id
 #      (lane.sh agents) in the new workspace, resuming its chat. A new pane answers
 #      agent_pane_busy while its shell starts: retried every second, for up to
@@ -84,10 +85,8 @@ fi
 ws="$(jq -r '.result.workspace.workspace_id // ""' <<<"$out" 2>/dev/null)"
 pane="$(jq -r '.result.root_pane.pane_id // ""' <<<"$out" 2>/dev/null)"
 [ -z "$ws" ] || lane_sh set --key workspace --value "$ws" || exit 1
-# only a lane restored as done is kept: a declined open lane would never settle to done
-keep=""
-[ "$(jq -r .state <<<"$lj")" != "done" ] || keep=declined
-lane_sh set --key cleanup --value "$keep" || exit 1
+# a lane restored as done is paused by lane.sh restore ("restored by the user"): auto-close does not
+# close it again until engine.sh resume
 # restored to DONE: no agent counts as undisposed until a node runs again
 if [ "$(jq -r .state <<<"$lj")" = "done" ] && [ "$(jq -r '.disposed.at // ""' <<<"$lj")" = "" ]; then
     lane_sh disposed --value user || exit 1

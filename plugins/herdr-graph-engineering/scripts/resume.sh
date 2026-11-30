@@ -7,7 +7,7 @@
 # Lanes come from every repository that may hold lanes (lane_repos in src/common.sh), the --repo
 # ones and the repositories named in the session file. Per open lane: its nodes, its agents (live state from
 # `herdr agent list`, or gone; drift.sh --quiet first reads finished agents' RESULT lines, so a
-# node an agent finished or asked about before it was recorded shows that), the open question, pull requests (prs.sh's cache; --fetch refreshes
+# node an agent finished or asked about before it was recorded shows that), the open question, pull requests (the engine's facts; --fetch runs a tick with gh
 # it first), the done checks and the extra ones, its notes, and the next action. Then the session
 # file: queued lanes, standing answers (and the standing kind and dialog choices kept in the
 # scratch folder), renames, notes and files.
@@ -96,7 +96,7 @@ $repos
 EOF
 [ "${#rargs[@]}" -gt 0 ] || rargs=(--repo "$(pwd)")
 
-[ "$fetch" -eq 0 ] || bash "$HERE/prs.sh" fetch "${rargs[@]}" >/dev/null 2>&1
+[ "$fetch" -eq 0 ] || bash "$HERE/engine.sh" tick "${rargs[@]}" >/dev/null 2>&1
 # what finished agents printed as their RESULT line (drift.sh writes only its cache)
 command -v herdr >/dev/null 2>&1 && bash "$HERE/drift.sh" --quiet "${rargs[@]}" >/dev/null 2>&1
 view="$(bash "$HERE/status.sh" --json "${rargs[@]}" 2>/dev/null)" || view="[]"
@@ -160,12 +160,9 @@ def next:
       elif .finished then
         if (openprs | length) > 0 then "ask the user to merge #\(openprs[0].number)" + (if openprs[0].isDraft then " (it is a draft: ask before marking it ready)" else "" end)
         elif ($unmet | length) > 0 then "finish extra done: \($unmet | join("; "))"
-        elif .disposed != true then "ask the user to dispose of the agent; on their yes: dispose.sh --lane \(.lane) --repo \(.root) --yes (auto-done on: cleanup.sh check does it)"
-        elif (.cleanup // "") == "confirmed" then "cleanup.sh run --lane \(.lane) --repo \(.root) (the user said yes)"
-        elif (.cleanup // "") == "declined" then "nothing: the user declined cleanup"
-        elif (.cleanup // "") == "ready" then "ask the user to confirm cleanup (cleanup.sh check already asked; their yes or no is not recorded yet)"
-        elif (.cleanup // "") | startswith("blocked") then "cleanup \(.cleanup): relay it to the user"
-        else "cleanup.sh check --lane \(.lane) --repo \(.root) (offer cleanup)" end
+        elif .disposed != true then "ask the user to dispose of the agent; on their yes: dispose.sh --lane \(.lane) --repo \(.root) --yes (auto-done on: engine.sh tick does it)"
+        elif .section == "done" then "ask the user to close the lane; on their yes: engine.sh close --lane \(.lane) --repo \(.root) --yes (auto-close on: engine.sh tick does it)"
+        else "engine.sh why --lane \(.lane) --repo \(.root)" end
       else "READY" end;
 def block:
     "lane \(.lane)  [\(.section)]  \(.pattern)  repo \(.root)" + (if .branch != "" then "  branch \(.branch)" else "" end)
