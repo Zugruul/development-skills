@@ -10,10 +10,83 @@
 #   repo view          answers {"nameWithOwner": ...} from $GH_STUB_DIR/repo.json (else o/r)
 #   pr view REF        answers from $GH_STUB_DIR/gh.json {"<number, url or branch>": {...}} when it
 #                      has REF, else from $GH_STUB_DIR/pr-<number>.json (else it fails)
+#   api -i graphql -f query=Q  the fetcher's batched query (ghfacts.sh): each alias pN: pullRequest
+#                      (number: N) answers from gh.json (by URL) or pr-N.json, each bK:
+#                      pullRequests(headRefName: B) from head-<B>.json; the reviews from
+#                      reviews-N.json. $GH_STUB_DIR/gh-ratelimit: HTTP 403 "API rate limit already
+#                      exceeded", exit 1 (its content, when a number, is the retry-after header)
+#   api -i repos/O/R/pulls?...  the ETag gate: with $GH_STUB_DIR/etag, 304 when If-None-Match
+#                      equals it, else 200 with that ETag
 set -u
 d="${GH_STUB_DIR:?GH_STUB_DIR is not set}"
 printf '%s\n' "$*" >>"$d/gh.log"
 [ -f "$d/gh-fail" ] && exit 1
+if [ "${1:-} ${2:-}" = "api -i" ]; then
+    shift 2
+    inm="" q="" path=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -H) case "${2:-}" in "If-None-Match: "*) inm="${2#If-None-Match: }" ;; esac; shift 2 ;;
+            -f) q="${2#query=}"; shift 2 ;;
+            *) path="$1"; shift ;;
+        esac
+    done
+    if [ -f "$d/gh-ratelimit" ]; then
+        printf 'HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 1\r\n'
+        ra="$(cat "$d/gh-ratelimit")"
+        [ -z "$ra" ] || printf 'Retry-After: %s\r\n' "$ra"
+        printf '\r\n{"message":"API rate limit already exceeded for user ID 1."}\n'
+        echo "gh: API rate limit already exceeded for user ID 1. (HTTP 403)" >&2
+        exit 1
+    fi
+    if [ "$path" = graphql ]; then
+        # the base repository: r: repository(owner: "O", name: "R")
+        nwo="$(sed -nE 's/^query \{ r: repository\(owner: "([^"]+)", name: "([^"]+)"\).*/\1\/\2/p' <<<"$q")"
+        rev() { # N: the GraphQL review nodes of reviews-N.json
+            if [ -f "$d/reviews-$1.json" ]; then
+                jq -c '{nodes: [.[] | {author: {login: .user.login, __typename: (.user.type // "User")}, state, commit: {oid: .commit_id}, submittedAt: .submitted_at}]}' "$d/reviews-$1.json"
+            else echo '{"nodes":[]}'; fi
+        }
+        pr_of() { # URL N: the pull request node, or null
+            local p=""
+            [ -f "$d/gh.json" ] && p="$(jq -c --arg r "$1" --arg n "$2" '.[$r] // .[$n] // empty' "$d/gh.json" 2>/dev/null)"
+            [ -n "$p" ] || { [ -f "$d/pr-$2.json" ] && p="$(cat "$d/pr-$2.json")"; }
+            [ -n "$p" ] || { echo null; return; }
+            jq -c --argjson rv "$(rev "$2")" '. + {reviews: $rv}' <<<"$p"
+        }
+        data='{}' cur="r" curnwo="$nwo"
+        # walk the query's fields in order: fK: repository(...) switches the repository
+        while IFS= read -r tok; do
+            case "$tok" in
+                f*:repository*)
+                    cur="${tok%%:*}"
+                    curnwo="$(sed -nE 's/.*owner: "([^"]+)", name: "([^"]+)".*/\1\/\2/p' <<<"$tok")"
+                    data="$(jq -c --arg c "$cur" '.[$c] = {}' <<<"$data")" ;;
+                p*:pullRequest*)
+                    k="$(sed -nE 's/.*number: ([0-9]+).*/\1/p' <<<"$tok")"
+                    node="$(pr_of "https://github.com/$curnwo/pull/$k" "$k")"
+                    data="$(jq -c --arg c "$cur" --arg a "${tok%%:*}" --argjson v "$node" '.[$c][$a] = $v' <<<"$data")" ;;
+                b*:pullRequests*)
+                    b="$(sed -nE 's/.*headRefName: "([^"]+)".*/\1/p' <<<"$tok")"
+                    f="$d/head-$(printf '%s' "$b" | tr / _).json"
+                    ns='[]'
+                    [ -f "$f" ] && ns="$(jq -c '.[]' "$f" | while IFS= read -r p; do
+                        jq -c --argjson rv "$(rev "$(jq -r .number <<<"$p")")" '. + {reviews: $rv}' <<<"$p"; done | jq -cs '.')"
+                    data="$(jq -c --arg c "$cur" --arg a "${tok%%:*}" --argjson v "$ns" '.[$c][$a] = {nodes: $v}' <<<"$data")" ;;
+            esac
+        done < <(sed -E 's/ fragment F on PullRequest.*//; s/(^| )(r|f[0-9]+|p[0-9]+|b[0-9]+): /\n\2:/g' <<<"$q")
+        printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n'
+        jq -c '{data: .}' <<<"$data"
+        exit 0
+    fi
+    if [ -f "$d/etag" ]; then
+        e="$(cat "$d/etag")"
+        if [ -n "$inm" ] && [ "$inm" = "$e" ]; then printf 'HTTP/2.0 304 Not Modified\r\nEtag: %s\r\n\r\n' "$e"
+        else printf 'HTTP/2.0 200 OK\r\nEtag: %s\r\n\r\n[]\n' "$e"; fi
+        exit 0
+    fi
+    exit 1
+fi
 case "${1:-} ${2:-}" in
 "repo view")
     if [ -f "$d/repo.json" ]; then cat "$d/repo.json"; else echo '{"nameWithOwner":"o/r"}'; fi ;;
