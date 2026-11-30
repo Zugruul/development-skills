@@ -96,8 +96,9 @@ check "ci-local does not change ci_verdict" "CI checks not passed: lint" "$(qc m
 
 echo "== ci: the ignore-ci-gates skill =="
 sk="$PLUGIN/skills/ignore-ci-gates/SKILL.md"
-check "it exists and runs the one setting" 'session.sh" setting ignore-ci' "$(cat "$sk" 2>/dev/null)"
-check "it says GitHub's own rules still apply" "GitHub refuses the merge" "$(cat "$sk" 2>/dev/null)"
+check "it is an alias of the settings skill" "\`ignore-ci\`" "$(cat "$sk" 2>/dev/null)"
+check "which runs the one setting command" 'session.sh" setting' "$(cat "$PLUGIN/skills/settings/SKILL.md")"
+check "and says GitHub's own rules still apply" "GitHub refuses the merge" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 
 for w in "$Q_TMP"/wt-*; do git -C "$Q_REPO" worktree remove --force "$w" 2>/dev/null; done
 rm -rf "$Q_TMP"

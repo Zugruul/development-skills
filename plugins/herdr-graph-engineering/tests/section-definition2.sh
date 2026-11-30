@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # section-definition2.sh -- sourced by run-tests.sh; do not run standalone.
+# shellcheck disable=SC2016  # literal backticks of the settings table
 # The definition of done, complete (plan F.4-F.7; the reviewed plan's G.9, G.10): bot approval read
 # from the own PR's reviews (only the bot's verified account; the latest deciding review decides),
 # ready before bots, the session level, a team pr: ready only with auto-merge on, reapply by the

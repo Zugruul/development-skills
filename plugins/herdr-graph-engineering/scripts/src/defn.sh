@@ -2,6 +2,8 @@
 # src/defn.sh -- sourced by lane.sh and done.sh; not run by itself.
 # The definition of done, its levels and its fill (plan F.1, F.2; rules R1-R6):
 #   lane     lane.sh new --definition FILE|none (none: the pattern's own done, no level is read)
+#   session  <session folder>/<session>.done.yaml (this orchestrator session, every repository; a
+#            lane copies it at start, so the session's end changes no running lane)
 #   repo     <git common dir>/herdr-graph/done.yaml (private: never committed)
 #   team     <checkout>/.herdr-graph/done.yaml (the user commits it; the plugin only reads it)
 #   user     ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/done/default.yaml
@@ -24,6 +26,7 @@ defn_path() { # level repo -> the file of that level
         team) top="$(git -C "$2" rev-parse --show-toplevel 2>/dev/null)" || return 1
             printf '%s/.herdr-graph/done.yaml\n' "$top" ;;
         user) printf '%s/herdr-graph/done/default.yaml\n' "${XDG_CONFIG_HOME:-$HOME/.config}" ;;
+        session) printf '%s/%s.done.yaml\n' "$(session_dir)" "${HERDR_GRAPH_SESSION:-graph}" ;;
         *) return 1 ;;
     esac
 }
@@ -67,7 +70,7 @@ defn_read() {
 # defn_level REPO: "<level> <path>" of the first level whose file exists, else "pattern -"
 defn_level() {
     local lv p
-    for lv in repo team user; do
+    for lv in session repo team user; do
         p="$(defn_path "$lv" "$1")" || continue
         [ -e "$p" ] && { printf '%s %s\n' "$lv" "$p"; return 0; }
     done

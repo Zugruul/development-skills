@@ -37,8 +37,13 @@ DONE_JQ='
     def pr_fact: .facts.pr // null;
     def pr_known: pr_fact != null and (pr_fact.error // null) == null and (pr_fact.state // "") != "";
     def unmet_asks: [(.done_extra // [])[] | select(.met != true) | .text | select(test("^\\s*ask\\s*#?[0-9]"; "i"))];
-    def unmet_custom($before): [(.done_extra // [])[] | select(.met != true)
+    def unmet_custom($before): [(.done_extra // [])[] | select(.met != true and ((.dropped // false) | not))
         | select(if $before then ((.before_merge // false) or (.text | test("^\\s*ask\\s*#?[0-9]"; "i"))) else true end) | .text];
+    # a definition bot (F.5): MET only through an approving review of its own Bot account, read by
+    # engine.sh into .facts.bots; anything else holds the lane (UNKNOWN never passes)
+    def bot_lines: (.facts.bots // {}) as $b
+        | [(definition.bots // [])[] | . as $n | ($b[$n] // {verdict: "WAIT", reason: "not read yet"})
+           | select(.verdict != "MET") | "bot \($n): \(.verdict) \(.reason)"];
     def landable_lines:
         . as $l
         | [ (.graph | keys_unsorted[] | . as $n | select(($l | node_ok($n)) | not)
@@ -46,15 +51,18 @@ DONE_JQ='
                      else "\($n) run by the same kind (the definition asks for \($l.graph[$n].kind_rule))" end)
                else "node \($n) not passed (\(($l.nodes[$n].status // "waiting"))\(if ($l.nodes[$n].result // "") != "" then " " + $l.nodes[$n].result else "" end))" end),
             (unmet_custom(true)[] | "not met: \(.)"),
+            (bot_lines[]),
             (if pr_known | not then "PR facts unknown\(if (pr_fact.error // null) != null then ": " + pr_fact.error else "" end)"
              elif pr_fact.state != "OPEN" then "the pull request is \(pr_fact.state)"
              elif def_base != "" and (pr_fact.baseRefName // "") != def_base then "the pull request goes into \(pr_fact.baseRefName), not \(def_base)"
              else empty end) ];
     def landable: (landable_lines | length) == 0;
+    # before "ready before bots": every line of landable but the bots and the draft
+    def pre_ready: [landable_lines[] | select(startswith("bot ") | not)] | length == 0;
     def complete_lines:
         landable_lines
         + (if def_end == "draft" and pr_known and (pr_fact.isDraft | not) then ["the pull request is not a draft"]
-           elif def_end == "ready" and pr_known and (pr_fact.isDraft // true) then ["the pull request is not marked ready"]
+           elif def_end == "ready" and pr_known and (pr_fact.isDraft != false) then ["the pull request is not marked ready"]
            else [] end)
         + [unmet_custom(false)[] | "not met: \(.)"]
         + [open_user_qs[] | "open question \(.id): \(.text)"];

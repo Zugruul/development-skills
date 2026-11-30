@@ -25,7 +25,7 @@ Every setting is **off by default**, and a new orchestrator session starts off. 
 | `ignore-ci` | on, off, status, clear | off | session, repository, lane | yes | a GitHub check that did not pass counts as skipped (`src/ci.sh`); GitHub's own rules still apply |
 | `gate` | a command | none | repository file | yes | the gate the lane-type question proposes (and ci-local takes) |
 | `ci-local` | on, off, status, clear | off | session, repository, lane | no | a new lane takes the repository's `gate` without the question |
-| `done` | a definition (`done.sh set --level`) | the pattern's done | lane, repository, team, user | no | what counts as done (`src/defn.sh`); the first level found wins, whole |
+| `done` | a definition (`done.sh set --level`, the `definition-of-lane-done` skill): one `pr:` (draft, ready or merged, `base:` only with merged), `adversarial-review-clean`, `bot-approved` per bot, `custom` | the pattern's done | lane, session, repository, team, user (the first found wins, whole; copied at lane start) | no | what counts as done (`src/defn.sh`, `src/done.sh`); a team `pr: ready` acts only while auto-merge is on |
 | `stuck` | `HERDR_GRAPH_STUCK` state=seconds | planning 60, working 60, reviewing 45, landable 20, merged 5, done 10 min | user | no | recovery first, then one question; the retry clock's advice |
 | `cap` | `HERDR_GRAPH_CAP` number | none | user | no | the engine starts no agent past it |
 

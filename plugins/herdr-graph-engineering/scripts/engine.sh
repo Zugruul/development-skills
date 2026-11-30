@@ -75,6 +75,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/done.sh"
 # shellcheck source=src/lost.sh
 . "$HERE/src/lost.sh"
+# shellcheck source=src/owndiff.sh
+. "$HERE/src/owndiff.sh"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
 
@@ -145,6 +147,41 @@ repo_nwo() { # repo: owner/name, once per repository per tick
     [ -n "$REPO_NWO" ] || REPO_NWO="$(cd "$1" && "$GH" repo view --json nameWithOwner 2>/dev/null | jq -r '.nameWithOwner // empty' 2>/dev/null)" || REPO_NWO=""
     printf '%s' "$REPO_NWO"
 }
+# bot_facts REPO FILE PR-JSON: the reviews of the lane's own pull request (F.5), one verdict per bot
+# of the definition into .facts.bots: only reviews of user.type Bot and login <bot>[bot]; the latest
+# APPROVED, CHANGES_REQUESTED or DISMISSED one decides; an approval counts on the head, or on an
+# older commit when the lane's own diff is the same (src/owndiff.sh). A failed read is UNKNOWN.
+bot_facts() {
+    local r="$1" f="$2" pr="$3" bots nwo num out v head c base
+    bots="$(yq -o=json '.definition.bots // []' "$f" 2>/dev/null)"
+    [ "$(jq 'length' <<<"$bots")" -gt 0 ] || return 0
+    nwo="$(repo_nwo "$r")" num="$(jq -r .number <<<"$pr")" head="$(jq -r '.headRefOid // ""' <<<"$pr")"
+    base="origin/$(jq -r '.baseRefName // "main"' <<<"$pr")"
+    git -C "$r" rev-parse --verify -q "$base" >/dev/null || base="${base#origin/}"
+    if ! out="$(cd "$r" && "$GH" api "repos/$nwo/pulls/$num/reviews" --paginate 2>/dev/null)" || ! jq -e 'arrays' >/dev/null 2>&1 <<<"$out"; then
+        v="$(jq -c '[.[] | {(.): {verdict: "UNKNOWN", reason: "the reviews could not be read"}}] | add' <<<"$bots")"
+    else
+        v="{}"
+        for b in $(jq -r '.[]' <<<"$bots"); do
+            last="$(jq -c --arg l "${b}[bot]" '[.[] | select(.user.type == "Bot" and .user.login == $l and (.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED")))]
+                | sort_by(.submitted_at // "", .id) | last // empty' <<<"$out")"
+            if [ -z "$last" ]; then res='{"verdict": "WAIT", "reason": "no deciding review yet"}'
+            else
+                case "$(jq -r .state <<<"$last")" in
+                    CHANGES_REQUESTED) res='{"verdict": "NO", "reason": "changes requested"}' ;;
+                    DISMISSED) res='{"verdict": "WAIT", "reason": "its latest approval was dismissed"}' ;;
+                    APPROVED)
+                        c="$(jq -r '.commit_id // ""' <<<"$last")"
+                        if [ "$c" = "$head" ] || { [ -n "$c" ] && pass_holds "$r" "$c" "$head" "$base" 2>/dev/null; }; then res='{"verdict": "MET", "reason": "approved"}'
+                        else res='{"verdict": "WAIT", "reason": "approved an older commit; the change moved since"}'; fi ;;
+                esac
+            fi
+            v="$(jq -c --arg b "$b" --argjson x "$res" '.[$b] = $x' <<<"$v")"
+        done
+    fi
+    lane_sh facts --repo "$r" --lane "$(basename "$f" .yaml)" --key bots --value "$v" >/dev/null
+}
+
 own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own one is found)
     local r="$1" f="$2" lj n url branch created out nwo found err=""
     lj="$(read_json "$f")" || return 0
@@ -188,6 +225,7 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
         lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c --arg e "$err" '(.facts.pr // {}) + {error: $e}' <<<"$lj")" >/dev/null
     elif [ -n "$found" ]; then
         lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c 'del(.createdAt)' <<<"$found")" >/dev/null
+        [ "$(jq -r .state <<<"$found")" = MERGED ] || bot_facts "$r" "$f" "$found"
     fi
     mentioned "$r" "$f"
 }
@@ -331,6 +369,10 @@ act() { # repo file
     planning | working | reviewing | landable)
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
         start_ready "$r" "$f"
+        # ready before bots (F.5): a draft is marked ready once all but the bots holds
+        if [ "$no_gh" -eq 0 ] && jq -e "$STATE_JQ$DONE_JQ"' (def_end | IN("ready", "merged")) and pre_ready and (.facts.pr.isDraft // false)' >/dev/null <<<"$lj"; then
+            out="$(bash "$HERE/done.sh" ready --repo "$r" --lane "$n" 2>&1)" && printf 'DID %s %s\n' "$n" "$out" || printf 'WAIT %s %s\n' "$n" "${out#WAIT }"
+        fi
         # a landable lane stays landable until it merges or the user pauses it (E.6)
         if [ "$st" = landable ]; then
             case "$(toggle_state automerge "$sess" "$r" "$n")" in
@@ -875,11 +917,13 @@ why_lane() { # one line: shown, reason, next, since
     [ -f "$f" ] || f="$(lane_dir "$r")/closed/$lane.yaml"
     [ -f "$f" ] || die "NO LANE: $lane" 6
     v="$(jq -c --arg l "$lane" '[.[] | select(.lane == $l)][0] // {}' "$(lane_dir "$r")/view.json" 2>/dev/null)" || v="{}"
-    read_json "$f" | jq -r --argjson v "${v:-{\}}" "$STATE_JQ$DONE_JQ"'
+    read_json "$f" | jq -r --argjson v "${v:-{\}}" --arg am "$(toggle_state automerge "$(lane_session "" "$(yq -r '.owner // ""' "$f")")" "$r" "$lane")" "$STATE_JQ$DONE_JQ"'
         "\(.lane): \($v.section // shown) since \(.state_since // "?"); \(.state_reason // "")"
         + (if (.facts.pr.error // null) != null then "; PR facts unknown: \(.facts.pr.error)" else "" end)
         + (if .state == "landable" or .state == "working" or .state == "reviewing" then
               (landable_lines) as $u | if ($u | length) > 0 then "; before the merge: \($u | join(", "))" else "" end else "" end)
+        + (if (def_end | IN("ready", "merged")) and pre_ready and (.facts.pr.isDraft // false) and (.definition_from // "") == "team" and ($am | startswith("on") | not)
+           then "; mark ready: waits for the user" else "" end)
         + (if (.paused // null) != null then "; paused: \(.paused.text)" else "" end)
         + (if needs then "; needs you: \([open_user_qs[] | .text] | join(" | "))" else "" end)'
     if [ -f "$(lane_dir "$r")/.tick/pid" ]; then printf 'tick lock held by %s since %s\n' "$(cat "$(lane_dir "$r")/.tick/pid")" "$(date -r "$(lane_dir "$r")/.tick" -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"; fi

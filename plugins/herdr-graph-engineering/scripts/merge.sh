@@ -264,6 +264,9 @@ if [ -n "$bad" ]; then
 fi
 jq -e 'any(.graph[]; .gate)' >/dev/null <<<"$l" || no "the lane's graph has no gate: nothing was verified" "the user merges"
 # "ask <n>: ..." is the form of a missing brief ask (orchestrate, "Check the brief before done")
+# the definition's bots (engine.sh reads their reviews into .facts.bots; UNKNOWN never passes)
+bots="$(jq -r "$STATE_JQ$DONE_JQ"' bot_lines | join("; ")' <<<"$l")"
+[ -z "$bots" ] || no "a bot has not approved: $bots" "wait for the bot's review on the head"
 # and the definition's before-merge criteria
 asks="$(jq -r "$STATE_JQ$DONE_JQ"' unmet_custom(true) | join("; ")' <<<"$l")" || die "could not read $file"
 [ -z "$asks" ] || no "an ask is not met: $asks" "send it to the implementer; once it is checked: lane.sh done-extra --met N"

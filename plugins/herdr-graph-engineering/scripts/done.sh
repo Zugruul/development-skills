@@ -4,9 +4,9 @@
 # Usage:
 #   done.sh show [--repo DIR]                          the level in force, its file, the definition:
 #       DEFINITION <repo|team|user|pattern> <path|->, then the file's YAML (PROBLEM when broken)
-#   done.sh set --level repo|team|user --file F [--confirm] [--repo DIR]   validate, then write the
+#   done.sh set --level session|repo|team|user --file F [--confirm] [--repo DIR]   validate, then write the
 #       level's file (team: only with --confirm, after the user's second yes; the user commits it)
-#   done.sh clear --level repo|team|user [--repo DIR]  remove that level's file
+#   done.sh clear --level session|repo|team|user [--repo DIR]  remove that level's file
 # A lane copies the definition once, at lane.sh new (--definition FILE|none for the lane level).
 # Exit codes: 0 ok, 2 usage, 6 a PROBLEM (an invalid definition, or not a git repository).
 set -uo pipefail
@@ -15,23 +15,27 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/defn.sh
 . "$HERE/src/defn.sh"
+# shellcheck source=src/afk.sh
+. "$HERE/src/afk.sh"
 
-USAGE="done.sh show [--repo DIR] | set --level repo|team|user --file F [--confirm] [--repo DIR] | clear --level repo|team|user [--repo DIR]"
+USAGE="done.sh show [--repo DIR] | reapply --lane L [--file F] | ready --lane L | set --level session|repo|team|user --file F [--confirm] [--repo DIR] | clear --level session|repo|team|user [--repo DIR]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-repo="$(pwd)" level="" file="" confirm=0
+repo="$(pwd)" level="" file="" confirm=0 lane=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --level) need_value "$1" $#; level="$2"; shift 2 ;;
         --file) need_value "$1" $#; file="$2"; shift 2 ;;
         --confirm) confirm=1; shift ;;
+        --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
 require_tools jq yq git
 git -C "$repo" rev-parse --git-common-dir >/dev/null 2>&1 || die "PROBLEM repo $repo: not a git repository" 6
+repo="$(cd "$repo" && pwd)"
 
 case "$cmd" in
 show)
@@ -39,7 +43,7 @@ show)
     printf 'DEFINITION %s %s\n' "$lv" "$path"
     [ "$lv" = pattern ] || { d="$(defn_read "$lv" "$path")" || { printf '%s\n' "$d"; exit 6; }; yq -P '.' "$path"; } ;;
 set)
-    case "$level" in repo | team | user) ;; *) usage "$USAGE" ;; esac
+    case "$level" in session | repo | team | user) ;; *) usage "$USAGE" ;; esac
     [ -f "$file" ] || die "NO FILE: $file" 2
     [ "$level" != team ] || [ "$confirm" -eq 1 ] || die "the team level is committed for everyone: ask the user a second time, then pass --confirm" 2
     d="$(defn_read "$level" "$file")" || { case "$d" in *SECRET*) die "SECRET: a custom text looks like a token, key or password; it is never stored" 6 ;; esac; die "$d" 6; }
@@ -48,9 +52,38 @@ set)
     yq -P '.' <<<"$d" >"$path.$$" && mv "$path.$$" "$path"
     printf 'SET %s %s\n' "$level" "$path" ;;
 clear)
-    case "$level" in repo | team | user) ;; *) usage "$USAGE" ;; esac
+    case "$level" in session | repo | team | user) ;; *) usage "$USAGE" ;; esac
     path="$(defn_path "$level" "$repo")" || die "PROBLEM $level: no path" 6
     rm -f "$path"
     printf 'CLEARED %s %s\n' "$level" "$path" ;;
+reapply)
+    [ -n "$lane" ] || usage "$USAGE"
+    [ -z "${HERDR_GRAPH_IN_TICK:-}" ] || die "REFUSED: a definition is reapplied only by the user, never by the engine" 6
+    [ "$(afk_json "${HERDR_GRAPH_SESSION:-graph}" | jq -r .state)" != on ] || die "REFUSED: never under AFK; the user reapplies a definition" 6
+    f="$(lane_file "$repo" "$lane")"
+    [ -f "$f" ] || die "NO LANE: $lane" 6
+    st="$(yq -r '.state // ""' "$f")"
+    case "$st" in merged | done | closed) die "REFUSED: lane $lane is $st: settled is final" 6 ;; esac
+    pj="$(yq -o=json '.' "$f" | jq -c '{nodes: .graph, done: .done}')"
+    d="$(defn_resolve "$repo" "$file" "$pj")" || die "$d" 6
+    bash "$HERE/lane.sh" reapply --repo "$repo" --lane "$lane" --value "$d" >/dev/null || exit $?
+    printf 'REAPPLIED %s %s -> %s\n' "$lane" "$(yq -r '.definition_from // "pattern"' "$f")" "$(jq -r .from <<<"$d")" ;;
+ready)
+    [ -n "$lane" ] || usage "$USAGE"
+    f="$(lane_file "$repo" "$lane")"
+    [ -f "$f" ] || die "NO LANE: $lane" 6
+    url="$(yq -r '.facts.pr.url // ""' "$f")"
+    [ -n "$url" ] && [ "$(yq -r '.facts.pr.error // ""' "$f")" = "" ] && [ "$(yq -r '.facts.pr.state // ""' "$f")" = OPEN ] ||
+        die "NOT READY: the lane's own pull request is not verified open" 6
+    [ "$(yq -r '.facts.pr.isDraft // false' "$f")" = true ] || { echo "READY ALREADY $url"; exit 0; }
+    sess="$(lane_session "" "$(yq -r '.owner // ""' "$f")")"
+    if [ "$(yq -r '.definition_from // ""' "$f")" = team ]; then
+        case "$(automerge_state "$sess" "$repo" "$lane")" in on*) ;; *) die "WAIT mark ready: waits for the user (a team definition acts only while auto-merge is on)" 6 ;; esac
+    fi
+    (cd "$repo" && "${GRAPH_GH:-gh}" pr ready "$url") >/dev/null 2>&1 || die "NOT READY: gh pr ready $url failed" 1
+    bash "$HERE/decide.sh" add --by engine --session "$sess" --class pr-ready --lane "$lane" --repo "$repo" \
+        --what "marked $url ready" --why "the definition asks for pr: $(yq -r .definition.pr "$f"); its gates and reviews passed" \
+        --source "definition ($(yq -r .definition_from "$f"))" --reversible yes --undo "gh pr ready --undo $url" >/dev/null 2>&1 || true
+    echo "MARKED READY $url" ;;
 *) usage "$USAGE" ;;
 esac

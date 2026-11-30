@@ -645,6 +645,16 @@ restore)
     unlock
     register_repo "$repo"
     printf 'RESTORED %s %s %s\n' "$lane" "$(jq -r .restored <<<"$out")" "$file" ;;
+reapply)
+    # done.sh reapply (the user's): the new definition, its review node again, new custom criteria
+    need_lane
+    [ -n "$value" ] || usage "lane.sh reapply --lane L --value RESOLVED-JSON"
+    old="$(yq -r '.definition_from // "pattern"' "$file")"
+    update '(.definition.review.node // "") as $old
+        | (if $old != "" then del(.graph[$old]) | del(.nodes[$old]) else . end)
+        | .done_extra = [(.done_extra // [])[] | if .from == "definition" then .dropped = true else . end]
+        | del(.facts.bots)
+        | ($r) as $r | '"$DEFN_FILL_JQ" "definition reapplied: $old -> $(jq -r .from <<<"$value")" --argjson r "$value" ;;
 claim)
     # the one claim both starters honour (engine.sh start, from the tick or the chat): a waiting
     # node becomes starting, in one locked update; any other status is refused
@@ -708,7 +718,7 @@ settle)
         | .facts["follow-up"] = [$fu[] | {text: .}]' "settled: the PR merged; nodes not done skipped by merge, open questions withdrawn" ;;
 facts)
     need_lane
-    case "$key" in pr | mentioned | follow-up) ;; *) die "--key must be pr, mentioned or follow-up" 2 ;; esac
+    case "$key" in pr | mentioned | follow-up | bots) ;; *) die "--key must be pr, mentioned, follow-up or bots" 2 ;; esac
     jq -e . >/dev/null 2>&1 <<<"$value" || die "--value must be JSON" 2
     # the same facts again write nothing: a repeated read is no history line
     same="$(read_json "$file" | jq --arg k "$key" --argjson v "$value" '(.facts // {})[$k] == $v')"
