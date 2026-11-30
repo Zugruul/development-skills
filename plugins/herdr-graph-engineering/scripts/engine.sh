@@ -20,6 +20,9 @@
 #       HERDR_GRAPH_TICK_WAIT seconds (120) for the lock and runs the tick itself; the holder
 #       hands the lock to it at its end instead of running again. With HERDR_GRAPH_EVENT set (an
 #       event or the panel: signal.sh, notify.sh) --wait is ignored: an event never waits.
+#       With HERDR_GRAPH_EVENT or HERDR_GRAPH_PANEL set, gh is refused (src/gh.sh) and the tick
+#       runs as --no-gh. The timer (loop) starts without them: until the cache fetcher, it is the
+#       one tick that reads GitHub.
 #   engine.sh migrate [--repo DIR]...  map every lane file without .state, open and closed,
 #       once; no gh, no herdr call (lane.sh migrate)
 #   engine.sh pause|resume --lane L [--repo DIR] [--text WHY] [--until LANE|PR-URL]   set or clear the user's hold
@@ -61,6 +64,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/gh.sh
+. "$HERE/src/gh.sh"
 # shellcheck source=src/state.sh
 . "$HERE/src/state.sh"
 # shellcheck source=src/afk.sh
@@ -106,7 +111,6 @@ $2"; shift 2 ;;
 done
 require_tools jq yq git
 export HERDR_GRAPH_IN_TICK=1
-GH="${GRAPH_GH:-gh}"
 PR_FIELDS="number,url,state,isDraft,reviewDecision,isCrossRepository,headRefName,headRefOid,baseRefName,mergedAt,createdAt"
 
 lane_sh() { bash "$HERE/lane.sh" "$@"; }
@@ -145,10 +149,21 @@ migrate_dir() {
 # (branch reads) made at or after the lane. A failed read is UNKNOWN: {error}, no move from it.
 # MERGED is final (not read again); CLOSED is read again, with the --head read for a newer own
 # pull request. The pull requests the lane only mentions are read one by one, facts only.
-REPO_NWO=""
-repo_nwo() { # repo: owner/name, once per repository per tick
-    [ -n "$REPO_NWO" ] || REPO_NWO="$(cd "$1" && "$GH" repo view --json nameWithOwner 2>/dev/null | jq -r '.nameWithOwner // empty' 2>/dev/null)" || REPO_NWO=""
-    printf '%s' "$REPO_NWO"
+# repo_nwo REPO sets REPO_NWO (owner/name) and, when the read failed, REPO_NWO_ERR (gh's first
+# stderr line). It runs gh once per repository per process: call it directly, never in $(...),
+# where the cache would be lost with the subshell.
+REPO_NWO="" REPO_NWO_ERR="" REPO_NWO_DIR=""
+repo_nwo() { # repo
+    local out
+    [ "$REPO_NWO_DIR" != "$1" ] || return 0
+    REPO_NWO_DIR="$1" REPO_NWO="" REPO_NWO_ERR=""
+    if out="$(cd "$1" && gh_call repo view --json nameWithOwner 2>&1)"; then
+        REPO_NWO="$(jq -r '.nameWithOwner // empty' <<<"$out" 2>/dev/null)" || REPO_NWO=""
+        [ -n "$REPO_NWO" ] || REPO_NWO_ERR="no nameWithOwner in: $(head -1 <<<"$out")"
+    else
+        REPO_NWO_ERR="$(grep -v '^[[:space:]]*$' <<<"$out" | head -1)"
+        [ -n "$REPO_NWO_ERR" ] || REPO_NWO_ERR="no output"
+    fi
 }
 # bot_facts REPO FILE PR-JSON: the reviews of the lane's own pull request (F.5), one verdict per bot
 # of the definition into .facts.bots: only reviews of user.type Bot and login <bot>[bot]; the latest
@@ -158,10 +173,11 @@ bot_facts() {
     local r="$1" f="$2" pr="$3" bots nwo num out v head c base
     bots="$(yq -o=json '.definition.bots // []' "$f" 2>/dev/null)"
     [ "$(jq 'length' <<<"$bots")" -gt 0 ] || return 0
-    nwo="$(repo_nwo "$r")" num="$(jq -r .number <<<"$pr")" head="$(jq -r '.headRefOid // ""' <<<"$pr")"
+    repo_nwo "$r"
+    nwo="$REPO_NWO" num="$(jq -r .number <<<"$pr")" head="$(jq -r '.headRefOid // ""' <<<"$pr")"
     base="origin/$(jq -r '.baseRefName // "main"' <<<"$pr")"
     git -C "$r" rev-parse --verify -q "$base" >/dev/null || base="${base#origin/}"
-    if ! out="$(cd "$r" && "$GH" api "repos/$nwo/pulls/$num/reviews" --paginate 2>/dev/null)" || ! jq -e 'arrays' >/dev/null 2>&1 <<<"$out"; then
+    if ! out="$(cd "$r" && gh_call api "repos/$nwo/pulls/$num/reviews" --paginate 2>/dev/null)" || ! jq -e 'arrays' >/dev/null 2>&1 <<<"$out"; then
         v="$(jq -c '[.[] | {(.): {verdict: "UNKNOWN", reason: "the reviews could not be read"}}] | add' <<<"$bots")"
     else
         v="{}"
@@ -191,17 +207,18 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
     n="$(jq -r .lane <<<"$lj")"
     [ "$(jq -r '.state // ""' <<<"$lj")" != closed ] || return 0
     [ "$(jq -r '.facts.pr.state // ""' <<<"$lj")" != MERGED ] || return 0
-    command -v "$GH" >/dev/null 2>&1 || { lane_sh facts --repo "$r" --lane "$n" --key pr --value '{"error":"gh is not installed"}' >/dev/null; return 0; }
+    gh_installed || { lane_sh facts --repo "$r" --lane "$n" --key pr --value '{"error":"gh is not installed"}' >/dev/null; return 0; }
     url="$(jq -r "$PR_JQ" <<<"$lj")" branch="$(jq -r '.branch // ""' <<<"$lj")" created="$(jq -r '.created // ""' <<<"$lj")"
-    nwo="$(repo_nwo "$r")"
-    [ -n "$nwo" ] || err="gh repo view failed"
+    repo_nwo "$r"
+    nwo="$REPO_NWO"
+    [ -n "$nwo" ] || err="gh repo view failed: $REPO_NWO_ERR"
     found=""
     if [ -z "$err" ] && [ -n "$url" ]; then
-        out="$(cd "$r" && "$GH" pr view "$url" --json "$PR_FIELDS" 2>&1)" && found="$(jq -ce 'objects' <<<"$out" 2>/dev/null)" || err="gh pr view $url: $(head -1 <<<"$out")"
+        out="$(cd "$r" && gh_call pr view "$url" --json "$PR_FIELDS" 2>&1)" && found="$(jq -ce 'objects' <<<"$out" 2>/dev/null)" || err="gh pr view $url: $(head -1 <<<"$out")"
     fi
     if [ -z "$err" ] && [ -n "$branch" ] && { [ -z "$found" ] || [ "$(jq -r .state <<<"$found")" = CLOSED ]; }; then
         # the branch's own pull requests: same repository, made at or after the lane; the newest
-        if out="$(cd "$r" && "$GH" pr list --head "$branch" --state all --limit 20 --json "$PR_FIELDS" 2>&1)" && jq -e 'arrays' >/dev/null 2>&1 <<<"$out"; then
+        if out="$(cd "$r" && gh_call pr list --head "$branch" --state all --limit 20 --json "$PR_FIELDS" 2>&1)" && jq -e 'arrays' >/dev/null 2>&1 <<<"$out"; then
             newer="$(jq -c --arg c "$created" --arg b "$branch" '[.[] | select((.isCrossRepository // false) | not) | select(.headRefName == $b)
                 | select((.createdAt // "") == "" or $c == "" or .createdAt >= $c)] | sort_by(.createdAt // "", .number) | last // empty' <<<"$out")"
             if [ -n "$newer" ] && { [ -z "$found" ] || [ "$(jq -r .url <<<"$newer")" != "$(jq -r .url <<<"$found")" ]; } &&
@@ -246,7 +263,7 @@ mentioned() { # repo file: each pull request URL the lane holds that is not its 
         # a final one is not read again
         out="$(jq -c --arg u "$u" '[.[] | select(.url == $u and (.state == "MERGED" or .state == "CLOSED"))][0] // empty' <<<"$old")"
         if [ -z "$out" ]; then
-            out="$(cd "$r" && "$GH" pr view "$u" --json number,url,state,isDraft,reviewDecision,mergedAt 2>/dev/null)" && out="$(jq -ce 'objects | {number, url, state, isDraft, reviewDecision, mergedAt}' <<<"$out" 2>/dev/null)" ||
+            out="$(cd "$r" && gh_call pr view "$u" --json number,url,state,isDraft,reviewDecision,mergedAt 2>/dev/null)" && out="$(jq -ce 'objects | {number, url, state, isDraft, reviewDecision, mergedAt}' <<<"$out" 2>/dev/null)" ||
                 out="$(jq -c --arg u "$u" '([.[] | select(.url == $u)][0] // {url: $u, state: "UNKNOWN"}) + {error: "read failed"}' <<<"$old")"
         fi
         facts="$(jq -c --argjson o "$out" '. + [$o]' <<<"$facts")"
@@ -500,7 +517,7 @@ tick_repo() { # repo dir
     {
         migrate_dir "$d" "$r" >/dev/null
         old_resources "$r" "$d"
-        MOVED=0 REPO_NWO=""
+        MOVED=0 REPO_NWO_DIR=""
         if [ "$no_gh" -eq 0 ]; then
             while IFS= read -r f; do
                 [ -n "$f" ] && [ -f "$f" ] && own_pr "$r" "$f"
@@ -534,7 +551,7 @@ loop() {
     if [ "$ensure" = 1 ]; then
         p="$(cat "$pidf" 2>/dev/null)"
         if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "LOOP RUNNING $p"; return 0; fi
-        (env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" loop </dev/null >/dev/null 2>&1 &)
+        (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL bash "$HERE/engine.sh" loop </dev/null >/dev/null 2>&1 &)
         echo "LOOP STARTED"
         return 0
     fi
@@ -784,8 +801,8 @@ hold_release() {
     if [ -n "$ul" ]; then
         xf="$d/$ul.yaml"; [ -f "$xf" ] || xf="$d/closed/$ul.yaml"
         [ -f "$xf" ] && [ "$(yq -r '.facts.pr.state // ""' "$xf")" = MERGED ] && met="lane $ul merged"
-    elif [ "$no_gh" -eq 0 ] && command -v "$GH" >/dev/null 2>&1; then
-        [ "$(cd "$r" && "$GH" pr view "$up" --json state 2>/dev/null | jq -r '.state // ""')" = MERGED ] && met="$up merged"
+    elif [ "$no_gh" -eq 0 ] && gh_installed; then
+        [ "$(cd "$r" && gh_call pr view "$up" --json state 2>/dev/null | jq -r '.state // ""')" = MERGED ] && met="$up merged"
     fi
     [ -n "$met" ] || return 0
     lane_sh ask --repo "$r" --lane "$n" --kind hold-release \
@@ -956,7 +973,14 @@ why_lane() { # one line: shown, reason, next, since
 }
 
 case "$cmd" in
-tick) tick ;;
+tick)
+    # on the event, panel and hook paths gh is refused (src/gh.sh): the tick runs as --no-gh, so no
+    # refused call turns into a pull request error; the refusal is logged once
+    if [ "$no_gh" -eq 0 ] && why="$(gh_refused)"; then
+        gh_refuse_log "$why" "(engine.sh tick ran as --no-gh)"
+        no_gh=1
+    fi
+    tick ;;
 loop) loop "$([ "$text" = ensure ] && echo 1 || echo 0)" ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
 close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes]"; close_lane ;;

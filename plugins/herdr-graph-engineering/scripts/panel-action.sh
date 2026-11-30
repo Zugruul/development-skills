@@ -97,6 +97,9 @@ open_panel() { # target pane
     return 0
 }
 
+# the panel's actions never call gh (src/gh.sh refuses it on this path). Not worktree-removed: its
+# checked close (engine.sh close) reads the lane's pull request once, as the user's own action.
+[ "${1:-}" = worktree-removed ] || export HERDR_GRAPH_PANEL=1
 case "${1:-}" in
 toggle)
     # The tab this is about: the caller's, else the tab of the pane the panel would open next to.
@@ -122,7 +125,7 @@ toggle)
 refresh)
     for p in $(panels ""); do herdr pane send-text "$p" "$(printf '\033[99~')" >/dev/null 2>&1; done ;;
 next-needs-me)
-    agent="$(bash "$HERE/status.sh" --json | jq -r '[.[] | select(.section == "needs") | .nodes[] | select(.live == "blocked") | .agent][0] // empty')"
+    agent="$(bash "$HERE/status.sh" --json --no-gh | jq -r '[.[] | select(.section == "needs") | .nodes[] | select(.live == "blocked") | .agent][0] // empty')"
     if [ -n "$agent" ]; then
         herdr agent focus "$agent" >/dev/null 2>&1 && echo "FOCUSED $agent"
     elif orch="$(orchestrator_needing)" && [ -n "$orch" ]; then
@@ -143,7 +146,7 @@ restore)
         tab="$(herdr pane get "$target" 2>/dev/null | jq -r '.result.pane.tab_id // empty')"
         [ -n "$(panels "$tab")" ] || open_panel "$target"
     fi
-    bash "$HERE/status.sh" --tokens ;;
+    bash "$HERE/status.sh" --tokens --no-gh ;;
 worktree-removed)
     ev="${HERDR_PLUGIN_EVENT_JSON:-}"
     [ -n "$ev" ] || ev='{}'

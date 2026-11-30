@@ -7,11 +7,13 @@
 # question its agent asks or a blocked node), PAUSED (the user's order), PLANNING, WORKING,
 # REVIEWING, LANDABLE (every gate and review passed: the merge is next, with merge.sh's reason),
 # MERGED, DONE, CLOSED.
-# Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--no-gh] [--no-wait]
+# Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--fetch] [--no-gh] [--no-wait]
 # Without --repo: every repository that may hold lanes (lane_repos in src/common.sh). --repo:
-# those, plus the current one. It first runs `engine.sh tick` on them (with gh for each lane's own
-# pull request; --no-gh without; while another tick runs it waits for it, --no-wait not), so the
-# file is current; --cached reads the files as they are.
+# those, plus the current one. It first runs `engine.sh tick --no-gh` on them (while another tick
+# runs it waits for it, --no-wait not), so the file is current; --cached reads the files as they
+# are. It never calls gh by default: the pull request facts are the last ones the timer's tick
+# (engine.sh loop) read. --fetch runs the tick with gh, for the display skill only; on the event,
+# panel and hook paths src/gh.sh refuses gh even then. --no-gh is accepted and changes nothing.
 #   --text   one block per section, one line per lane with its node chain, then the CLOSED names
 #   --line   one short line for Herdr's tab bar
 #   --json   every lane, closed ones too, as view.json holds them
@@ -26,7 +28,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/goalline.sh
 . "$HERE/src/goalline.sh"
 
-mode="text" repos="" cached=0 nogh="" wait=--wait
+mode="text" repos="" cached=0 nogh=--no-gh wait=--wait
 while [ $# -gt 0 ]; do
     case "$1" in
         --text) mode=text; shift ;;
@@ -34,11 +36,12 @@ while [ $# -gt 0 ]; do
         --json) mode=json; shift ;;
         --tokens) mode=tokens; shift ;;
         --cached) cached=1; shift ;;
-        --no-gh) nogh=--no-gh; shift ;;
+        --no-gh) shift ;;
+        --fetch) nogh=""; shift ;;
         --no-wait) wait=""; shift ;;
         --repo) need_value "$1" $#; repos="$repos
 $2"; shift 2 ;;
-        *) usage "status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--no-gh] [--no-wait]" ;;
+        *) usage "status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--fetch] [--no-gh] [--no-wait]" ;;
     esac
 done
 require_tools jq yq git

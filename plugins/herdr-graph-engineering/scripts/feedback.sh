@@ -60,6 +60,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/gh.sh
+. "$HERE/src/gh.sh"
 
 USAGE="feedback.sh state|add|due|lesson|lessons|proposed|used|reopen|show|path|sanitize [--session NAME] [options] (see the header of feedback.sh)"
 args=() files=() repos=() denies=()
@@ -364,8 +366,8 @@ ids_json() { # list, flag name
 # pr_state URL -> OPEN, CLOSED or MERGED; 1 when gh cannot tell
 pr_state() {
     local s
-    command -v gh >/dev/null 2>&1 || return 1
-    s="$(gh pr view "$1" --json state 2>/dev/null | jq -r '.state // empty' 2>/dev/null)"
+    gh_installed || return 1
+    s="$(gh_call pr view "$1" --json state 2>/dev/null | jq -r '.state // empty' 2>/dev/null)"
     [ -n "$s" ] || return 1
     printf '%s\n' "$s"
 }

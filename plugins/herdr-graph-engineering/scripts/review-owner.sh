@@ -18,6 +18,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/gh.sh
+. "$HERE/src/gh.sh"
 
 USAGE="review-owner.sh --pr URL [--repo DIR]..."
 url="" repos=""
@@ -31,10 +33,9 @@ $2"; shift 2 ;;
 done
 [ -n "$url" ] || usage "$USAGE"
 require_tools jq yq git
-GH="${GRAPH_GH:-gh}"
 
-command -v "$GH" >/dev/null 2>&1 || { printf 'UNKNOWN %s (gh is not installed)\n' "$url"; exit 1; }
-pj="$("$GH" pr view "$url" --json number,url,headRefName 2>/dev/null)" || { printf 'UNKNOWN %s (gh could not read the pull request)\n' "$url"; exit 1; }
+gh_installed || { printf 'UNKNOWN %s (gh is not installed)\n' "$url"; exit 1; }
+pj="$(gh_call pr view "$url" --json number,url,headRefName 2>/dev/null)" || { printf 'UNKNOWN %s (gh could not read the pull request)\n' "$url"; exit 1; }
 head="$(jq -r '.headRefName // ""' <<<"$pj" 2>/dev/null)"
 [ -n "$head" ] || { printf 'UNKNOWN %s (no head branch in the answer)\n' "$url"; exit 1; }
 

@@ -11,6 +11,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/gh.sh
+. "$HERE/src/gh.sh"
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
 
@@ -58,7 +60,7 @@ viewer)
     if [ -n "$path" ] && [ -f "$path" ]; then
         ${PAGER:-less} -R "$path"
     elif printf '%s' "$url" | grep -Eq '^https://github\.com/[^/]+/[^/]+/pull/[0-9]+'; then
-        gh pr view "$url" --comments 2>&1 | ${PAGER:-less} -R
+        gh_call pr view "$url" --comments 2>&1 | ${PAGER:-less} -R
     else
         pause "Nothing to show for $url. Press any key."
     fi ;;
