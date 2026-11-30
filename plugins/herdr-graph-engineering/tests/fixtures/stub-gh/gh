@@ -6,6 +6,7 @@
 #   api PATH --jq .F   answers field F of $GH_STUB_DIR/gh-api.json {"<path>": {...}}; a null prints
 #                      an empty line, as gh does (it fails without the path)
 #   api .../check-runs/ID/annotations  answers from $GH_STUB_DIR/annotations-ID.json (else [])
+#   api .../pulls/N/reviews  answers from $GH_STUB_DIR/reviews-N.json (else []; reviews-fail fails)
 #   repo view          answers {"nameWithOwner": ...} from $GH_STUB_DIR/repo.json (else o/r)
 #   pr view REF        answers from $GH_STUB_DIR/gh.json {"<number, url or branch>": {...}} when it
 #                      has REF, else from $GH_STUB_DIR/pr-<number>.json (else it fails)
@@ -27,6 +28,11 @@ case "${1:-} ${2:-}" in
 "api "*/annotations)
     # $GH_STUB_DIR/annotations-<check run id>.json, else none
     id="${2%/annotations}"; f="$d/annotations-${id##*/}.json"
+    if [ -f "$f" ]; then cat "$f"; else echo '[]'; fi ;;
+"api "*/reviews)
+    # $GH_STUB_DIR/reviews-<pull number>.json, else none; $GH_STUB_DIR/reviews-fail fails the read
+    [ ! -f "$d/reviews-fail" ] || exit 1
+    n="${2%/reviews}"; f="$d/reviews-${n##*/}.json"
     if [ -f "$f" ]; then cat "$f"; else echo '[]'; fi ;;
 "api "*)
     [ "${3:-}" = --jq ] && [ -f "$d/gh-api.json" ] && jq -e --arg p "$2" 'has($p)' "$d/gh-api.json" >/dev/null || exit 1
