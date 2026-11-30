@@ -173,7 +173,6 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | `cleanup-ready`, `cleanup-blocked`, `merged-early` | Ask as section 6 says |
 | `cleanup-confirmed` | The user said yes and it has not run: `cleanup.sh run` |
 | `retry-limit` | Ask the user what now |
-| `merge-ready` | Auto-merge is on and the checks hold: `merge.sh run` (the `auto-merge` skill) |
 | `self-updated` | `self-update.sh report`: show the user its lines, and say when a restart of this chat is needed |
 | `(reminder N)` | Still unhandled: handle it now, or `ack` what stays as it is. After two reminders the panel marks the lane "needs manual intervention" |
 

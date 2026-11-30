@@ -327,7 +327,14 @@ act() { # repo file
     case "$st" in
     planning | working | reviewing | landable)
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || return 0
-        start_ready "$r" "$f" ;;
+        start_ready "$r" "$f"
+        # a landable lane stays landable until it merges or the user pauses it (E.6)
+        if [ "$st" = landable ]; then
+            case "$(toggle_state automerge "$sess" "$r" "$n")" in
+                "on "*) ;;
+                *) printf 'WAIT %s waits for the user to merge; next: the user merges, or turns auto-merge on\n' "$n" ;;
+            esac
+        fi ;;
     merged)
         case "$(toggle_state autodone "$sess" "$r" "$n")" in
         "on "*)
@@ -450,6 +457,7 @@ tick_repo() { # repo dir
             [ "$(yq -r '.state // ""' "$f" 2>/dev/null)" != closed ] || continue
             reconcile "$r" "$d" "$f" 1
         done
+        [ "$no_gh" -eq 1 ] || land "$r" "$d"
         [ "$MOVED" -eq 0 ] || build "$r"
         write_view "$d" "$r"
     }
@@ -601,6 +609,38 @@ start_ready() {
             else printf 'DO %s ask %s: %s\n' "$n" "$node" "$rest"; fi ;;
         esac
     done <<<"$readyout"
+}
+
+# ---- E.6 landing -----------------------------------------------------------------------------
+# land REPO DIR: the landable lanes with auto-merge on, in the merge queue's order (merge.sh sweep,
+# the only merge path): a version that is not above the base is bumped in the lane's worktree and
+# pushed (never forced), a conflict that is not in the version lines only goes back to the
+# implementer, everything else is merge.sh's own verdict.
+land() {
+    local r="$1" d="$2" f any=0 line ln wt out br
+    for f in "$d"/*.yaml; do
+        [ -f "$f" ] || continue
+        [ "$(yq -r '.state // ""' "$f")" = landable ] || continue
+        case "$(toggle_state automerge "$(lane_session "" "$(yq -r '.owner // ""' "$f")")" "$r" "$(basename "$f" .yaml)")" in "on "*) any=1 ;; esac
+    done
+    [ "$any" -eq 1 ] || return 0
+    while IFS= read -r line; do
+        ln="$(awk '{print $2}' <<<"$line")"
+        case "$line" in
+        MERGED\ *) printf 'DID %s merged %s\n' "$ln" "${line#MERGED "$ln" }"; MOVED=1 ;;
+        WAIT\ *"the version is not set"*)
+            br="$(yq -r '.branch // ""' "$d/$ln.yaml")"
+            wt="$(yq -r '[(.owned // [])[] | select(.kind == "worktree" and .status == "owned")][-1].path // ""' "$d/$ln.yaml")"
+            [ -n "$wt" ] || wt="$(git -C "$r" worktree list --porcelain | awk -v b="branch refs/heads/$br" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
+            if [ -z "$wt" ] || [ -z "$br" ]; then printf 'DO %s bump; why: no checkout of %s to bump in\n' "$ln" "${br:-its branch}"; continue; fi
+            if out="$(bash "$HERE/bump-at-merge.sh" --repo "$wt" 2>&1)" && git -C "$wt" push -q origin "HEAD:refs/heads/$br" 2>/dev/null; then
+                printf 'DID %s bump: %s, pushed\n' "$ln" "$(grep -m1 '^BUMP' <<<"$out")"; MOVED=1
+            else printf 'DO %s bump; why: %s\n' "$ln" "$(grep -m1 . <<<"$out")"; fi ;;
+        WAIT\ *conflict*)
+            printf 'DO %s start impl; why: %s; follow-up: merge origin/%s, resolve, push\n' "$ln" "${line#WAIT "$ln" }" "$(git -C "$r" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || echo main)" ;;
+        WAIT\ *) printf '%s\n' "$line" ;;
+        esac
+    done < <(bash "$HERE/merge.sh" sweep --repo "$r" 2>&1)
 }
 
 # ---- E.8 close -------------------------------------------------------------------------------
