@@ -8,7 +8,7 @@ V_TMP="$(mktemp -d)"
 V_R="$V_TMP/r"
 vg() { git -C "$V_R" -c user.name=t -c user.email=t@t "$@"; }
 git init -q -b main "$V_R"
-mkdir -p "$V_R/.github/scripts" "$V_R/.github/tests" "$V_R/plugins/p1/tests" "$V_R/plugins/p1/scripts" "$V_R/archived" "$V_TMP/bin"
+mkdir -p "$V_R/.github/scripts" "$V_R/.github/tests" "$V_R/plugins/p1/tests" "$V_R/plugins/p1/scripts" "$V_TMP/bin"
 cp "$REPO/.github/scripts/validate-changed.sh" "$V_R/.github/scripts/"
 # every command the script runs is a stub that logs its call
 printf '#!/bin/sh\necho "$0 $*" >>"%s/calls"\n' "$V_TMP" >"$V_R/.github/tests/run-tests.sh"
@@ -31,8 +31,6 @@ vchange gh .github/scripts/check-marketplaces.sh
 out="$(vrun)"
 check "a .github change: the repository's shellcheck line" "shellcheck -x .github/scripts/" "$(cat "$V_TMP/calls")"
 check_absent "and no plugin suite" "plugins/p1/tests" "$(cat "$V_TMP/calls")"
-vchange arch archived/x
-check "archived/: a skip" "SKIP archived/: follow archived/AGENTS.md" "$(vrun)"
 vg checkout -q -B t-none main
 out="$(vrun)"
 check "no change: only the always checks" "2" "$(wc -l <"$V_TMP/calls" | tr -d ' ')"

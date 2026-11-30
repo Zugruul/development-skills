@@ -5,8 +5,7 @@
 #   always: .github/tests/run-tests.sh and .github/scripts/check-marketplaces.sh;
 #   a path under .github/ or install-skills.sh: shellcheck of the repository's scripts;
 #   each plugins/<name>/ touched: its tests/run-tests.sh, its shellcheck line, and
-#   claude plugin validate when claude is installed (else a SKIP line);
-#   archived/: a SKIP line (archived/AGENTS.md has its own checks).
+#   claude plugin validate when claude is installed (else a SKIP line).
 # A missing shellcheck is a failure, not a skip. Prints "PASS <n> checks" at the end.
 set -uo pipefail
 base="${1:-origin/main}"
@@ -39,5 +38,4 @@ while IFS= read -r p; do
     if command -v claude >/dev/null 2>&1; then run claude plugin validate "plugins/$p"
     else echo "SKIP claude plugin validate: claude not installed"; fi
 done < <(sed -n 's|^plugins/\([^/]*\)/.*|\1|p' <<<"$paths" | sort -u)
-! grep -q '^archived/' <<<"$paths" || echo "SKIP archived/: follow archived/AGENTS.md"
 echo "PASS $n checks"
