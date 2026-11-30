@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # section-directclose.sh -- sourced by run-tests.sh; do not run standalone.
-# Only a checked close moves a lane file to closed/: lane.sh close refuses a lane that is not DONE,
+# Only a checked close moves a lane file to closed/: lane.sh close runs only inside engine.sh close
+# (its mark HERDR_GRAPH_ENGINE_CLOSE), and there it refuses a lane that is not DONE,
 # a paused lane, a lane without the close permission (the user's yes or auto-close), and a lane
 # whose own PR is open. The panel's worktree-removed action and the adopt recipe go through
 # engine.sh close.
@@ -20,7 +21,7 @@ dcdone() { # lane: a finished investigate lane, done by its report
 }
 dcclose() { # name lane expected-text [args]
     local out rc
-    out="$(dc lane close --repo "$DC_REPO" --lane "$2" "${@:4}" 2>&1)"; rc=$?
+    out="$(HERDR_GRAPH_ENGINE_CLOSE=1 dc lane close --repo "$DC_REPO" --lane "$2" "${@:4}" 2>&1)"; rc=$?
     check_rc "$1: refused" 6 "$rc"
     check "$1: says why" "$3" "$out"
     check "$1: the lane file stays open" "open" "$(dcopen "$2")"
@@ -39,7 +40,7 @@ dcclose "a paused lane" pz "paused" --permission "the user said yes"
 dcdone op
 yq -i '.pr = "https://github.com/o/r/pull/3" | .facts.pr = {"number": 3, "url": "https://github.com/o/r/pull/3", "state": "OPEN"}' "$DC_DIR/op.yaml"
 dcclose "a lane whose own PR is open" op "PR #3 is open" --permission "the user said yes"
-out="$(dc lane close --repo "$DC_REPO" --lane np --permission "the user said yes" 2>&1)"; rc=$?
+out="$(HERDR_GRAPH_ENGINE_CLOSE=1 dc lane close --repo "$DC_REPO" --lane np --permission "the user said yes" 2>&1)"; rc=$?
 check_rc "a done lane with the user's yes closes" 0 "$rc"
 check "its permission is recorded" "the user said yes" "$(yq -r '.close_permission.text' "$DC_DIR/closed/np.yaml")"
 dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
@@ -60,8 +61,7 @@ check "the restored lane stays open" "open" "$(dcopen rs)"
 dcdone ow
 dc lane own --repo "$DC_REPO" --lane ow --kind tab --intent >/dev/null
 # as engine.sh close calls it (the engine's mark set)
-out="$(cd "$DC_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$DC_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 \
-    bash "$PLUGIN/scripts/lane.sh" close --repo "$DC_REPO" --lane ow --permission "the user said yes" 2>&1)"; rc=$?
+out="$(HERDR_GRAPH_ENGINE_CLOSE=1 dc lane close --repo "$DC_REPO" --lane ow --permission "the user said yes" 2>&1)"; rc=$?
 check_rc "a close refused for an owned entry" 6 "$rc"
 check "records no close permission" "none" "$(yq -r '.close_permission // "none"' "$DC_DIR/ow.yaml")"
 

@@ -28,7 +28,7 @@ echo "== owned: a lane.sh close with the user's yes releases what the lane creat
 wdone dc
 ow lane own --repo "$W_REPO" --lane dc --kind tab --id t-dc --workspace w1 >/dev/null
 wst '{"tabs": {"t-dc": {"tab_id": "t-dc", "workspace_id": "w1"}}}'
-out="$(ow lane close --repo "$W_REPO" --lane dc --permission "the user said yes" 2>&1)"; rc=$?
+out="$(HERDR_GRAPH_ENGINE_CLOSE=1 ow lane close --repo "$W_REPO" --lane dc --permission "the user said yes" 2>&1)"; rc=$?
 check_rc "the direct close succeeds" 0 "$rc"
 check "its owned tab is closed" "tab close t-dc" "$(cat "$W_TMP/calls.log")"
 check "and recorded released" "released" "$(wl dc '.owned[0].status')"
@@ -36,7 +36,7 @@ check_absent "nothing is left unreleased" "left" "$(wl dc '[.owned[].status] | j
 wdone df
 ow lane own --repo "$W_REPO" --lane df --kind tab --id t-df --workspace w1 >/dev/null
 wst '{"tabs": {"t-df": {"tab_id": "t-df", "workspace_id": "w1"}}, "tab_close": "fail"}'
-out="$(ow lane close --repo "$W_REPO" --lane df --permission "the user said yes" 2>&1)"; rc=$?
+out="$(HERDR_GRAPH_ENGINE_CLOSE=1 ow lane close --repo "$W_REPO" --lane df --permission "the user said yes" 2>&1)"; rc=$?
 check_rc "a failed release refuses the direct close" 6 "$rc"
 check "and names the resource" "tab t-df" "$out"
 check "the lane stays open" "1" "$([ -f "$W_DIR/df.yaml" ] && echo 1 || echo 0)"
@@ -45,7 +45,7 @@ wdone du
 # a live old agent: the tick keeps its entry unconfirmed and asks the J.5 question
 wst '{"agents": {"a": {"name": "claude-old", "pane_id": "w9:p1", "agent": "claude", "agent_status": "idle", "cwd": "/x"}}}'
 ow lane own --repo "$W_REPO" --lane du --kind agent --id claude-old --unconfirmed >/dev/null
-out="$(ow lane close --repo "$W_REPO" --lane du --permission "the user said yes" 2>&1)"; rc=$?
+out="$(HERDR_GRAPH_ENGINE_CLOSE=1 ow lane close --repo "$W_REPO" --lane du --permission "the user said yes" 2>&1)"; rc=$?
 check_rc "an unconfirmed entry refuses the direct close" 6 "$rc"
 check "and says to ask the user" "ask the user" "$out"
 

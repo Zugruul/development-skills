@@ -75,7 +75,9 @@
 #                                                 that starts running again takes it back)
 #   lane.sh claim --lane L --node N [--pid P]     a waiting node becomes starting (engine.sh start), else
 #                                                 STARTED (6); --release [--error T]: back to waiting
-#   lane.sh close --lane L [--permission TEXT]    move the file to closed/ (engine.sh close calls it): only a
+#   lane.sh close --lane L [--permission TEXT]    move the file to closed/. Only inside engine.sh close (its mark
+#                                                 HERDR_GRAPH_ENGINE_CLOSE=1), which checks the permission and reads
+#                                                 the PR again; refused (exit 6) otherwise. Only a
 #                                                 DONE lane, not paused, with the close permission (TEXT: the
 #                                                 user's yes, recorded; or a recorded one; or auto-close on), its
 #                                                 own PR merged or closed; after engine.sh release of every owned
@@ -598,6 +600,9 @@ disposed)
     update '.disposed = {by: $v, at: $now}' "agents disposed of ($value)" --arg v "$value" ;;
 close)
     need_lane
+    # only engine.sh close calls it: the engine checks the permission (the user's yes, a recorded one or
+    # auto-close) and reads the PR again before it; a --permission text alone is no yes
+    [ -n "${HERDR_GRAPH_ENGINE_CLOSE:-}" ] || die "NOT CLOSED: only engine.sh close closes lane $lane: ask the user, then engine.sh close --lane $lane --yes (or auto-close)" 6
     # the checks of engine.sh close (E.8), here where the file moves: a DONE lane, not paused, with
     # the close permission (the user's yes, recorded, or auto-close on), and its own PR not open
     lj="$(read_json "$file")" || die "could not read $file"
