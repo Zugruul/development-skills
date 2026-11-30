@@ -187,6 +187,7 @@ guard.sh check --repo DIR --base REF [--allow FILE]     the preservation check: 
 status.sh [--text|--line|--json] [--fetch]              the picture of every lane (display, tab bar), lane files plus live agents; gh only with --fetch
 drift.sh [--repo R] [--quiet] [--gate-stall M]          where lane files, live agents and gates disagree, with the command to fix it
 check-pattern.sh (FILE | --name P)                      validate a pattern
+lane-types.sh --recommend P [--stack] [--custom N]      every lane type for the lane type question, ranked, recommended first
 make-review-stack.sh --pr URL --pr URL ... --out FILE    the graph for reviewing related pull requests
 review-owner.sh --pr URL                                the open lane (any repository) and live agent that own a reviewed pull request
 check.sh                                                inside Herdr?
