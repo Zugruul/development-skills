@@ -45,7 +45,7 @@
 #                                                 while only one is open). It acknowledges the node's question event
 #                                                 (notify.sh ack). A node blocked by it returns to running
 #                                                 while its agent is live (or liveness is unknown), else to waiting
-#   lane.sh withdraw --lane L --kind cleanup|merged-early    close that kind's open questions without an answer of
+#   lane.sh withdraw --lane L --kind cleanup|merged-early|advice    close that kind's open questions without an answer of
 #                                                 the user's (they no longer hold); node states are never changed
 #   lane.sh offer --lane L --ref PR-URL --head SHA --path DIR   what a cleanup question showed: a yes covers only it
 #   lane.sh dismiss --lane L --reason pr-merged --ref PR-URL (--text WHY | --undo)   hide one wrong merge entry:
@@ -456,7 +456,7 @@ retry)
 ask)
     need_lane
     [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
-    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice) ;; *) die "--kind must be agent, human, close, advice, cleanup or merged-early" 2 ;; esac
+    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck) ;; *) die "--kind must be agent, human, close, advice, stuck, cleanup or merged-early" 2 ;; esac
     # a human node's own question opens its goal; an agent's question or a retry limit opens none
     hgoal=null
     if [ "$kind" = human ] && [ -n "$node" ] && [ -n "$(NODE="$node" yq -r '.graph[strenv(NODE)].human // ""' "$file")" ]; then
@@ -510,7 +510,7 @@ answer)
     [ -z "$qnode" ] || bash "$HERE/notify.sh" answered --repo "$repo" --lane "$lane" --node "$qnode" >/dev/null 2>&1 || true ;;
 withdraw)
     need_lane
-    case "$kind" in cleanup | merged-early) ;; *) die "--kind must be cleanup or merged-early" 2 ;; esac
+    case "$kind" in cleanup | merged-early | advice) ;; *) die "--kind must be cleanup, merged-early or advice" 2 ;; esac
     # a question written before questions had kinds: a cleanup one by its first word
     update "$QJQ"' def is($k): .kind == $k or ($k == "cleanup" and .kind == null and (.text | startswith("Cleanup ")));
         migrate | (.questions[] | select(.answer == null and is($k))) |= (.answer = "(withdrawn)" | .withdrawn = true | .answered_at = $now) | sync' \

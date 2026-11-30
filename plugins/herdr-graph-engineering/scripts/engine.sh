@@ -331,11 +331,13 @@ act() { # repo file
         # a landable lane stays landable until it merges or the user pauses it (E.6)
         if [ "$st" = landable ]; then
             case "$(toggle_state automerge "$sess" "$r" "$n")" in
-                "on "*) ;;
-                *) printf 'WAIT %s waits for the user to merge; next: the user merges, or turns auto-merge on\n' "$n" ;;
+                "on "*) stuck "$r" "$f" "$st" ;;
+                *) printf 'WAIT %s waits for the user to merge; next: the user merges, or turns auto-merge on\n' "$n"
+                   lane_sh withdraw --repo "$r" --lane "$n" --kind advice >/dev/null 2>&1 ;;
             esac
-        fi ;;
+        else stuck "$r" "$f" "$st"; fi ;;
     merged)
+        [ "$(jq -r '.paused // null' <<<"$lj")" != null ] || stuck "$r" "$f" "$st"
         case "$(toggle_state autodone "$sess" "$r" "$n")" in
         "on "*)
             out="$(bash "$HERDR_GRAPH_SCRIPTS/dispose.sh" --repo "$r" --lane "$n" 2>&1)" && { printf 'DID %s %s\n' "$n" "$out"; MOVED=1
@@ -641,6 +643,68 @@ land() {
         WAIT\ *) printf '%s\n' "$line" ;;
         esac
     done < <(bash "$HERE/merge.sh" sweep --repo "$r" 2>&1)
+}
+
+# ---- E.10 stuck ------------------------------------------------------------------------------
+# stuck REPO FILE STATE: past the state's limit with no progress (no history line but the engine's
+# own stuck records), first the state's recovery action (a DO line, recorded "stuck: recovery"),
+# then, one more limit later, one question to the user. The retry clock: when a move back happened
+# since the clock started (lane start, or the user's last answer to its question) and the working
+# plus the reviewing limit passed (planning: the planning limit), one advice question that holds
+# nothing; it is withdrawn when the lane is landable, merged or done.
+# Limits: HERDR_GRAPH_STUCK="state=seconds,..." over the defaults in minutes: planning 60,
+# working 60, reviewing 45, landable 20 (auto-merge on only), merged 5, done 10.
+stuck() {
+    local r="$1" f="$2" st="$3" n lj lim plan
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    n="$(jq -r .lane <<<"$lj")"
+    lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600}
+        + ($e | split(",") | map(select(contains("=")) | split("=") | {(.[0]): (.[1] | tonumber)}) | add // {})')"
+    case "$st" in landable | merged | done) lane_sh withdraw --repo "$r" --lane "$n" --kind advice >/dev/null 2>&1 ;; esac
+    plan="$(jq -r --argjson lim "$lim" --arg st "$st" --argjson now "$(date +%s)" '
+        def ts: split(" ")[0] | (try fromdate catch null);
+        [(.history // [])[] | select(test(" stuck") | not) | ts | select(. != null)] as $prog
+        | ([$prog[], (.state_since // "" | try fromdate catch empty)] | max // $now) as $last
+        | ([(.history // [])[] | select(test("note: stuck: recovery")) | ts | select(. != null)] | max) as $rec
+        | ($lim[$st] // 0) as $l
+        | ([(.history // [])[] | select(test("note: stuck") | not)] | last // "" | sub("^[^ ]+ "; "")) as $cause
+        | (if $l > 0 and ($now - $last) > $l then
+             (if $rec == null or $rec < $last then "recover\t\(($now - $last) / 60 | floor) min\t\($cause)"
+              elif ($now - $rec) > $l and ([(.questions // [])[] | select(.kind == "stuck" and .answer == null)] | length) == 0 then "ask\t\(($now - $last) / 60 | floor) min\t\($cause)"
+              else empty end)
+           else empty end),
+          # the retry clock
+          ( ([(.history[0] // "" | ts), ((.questions // [])[] | select(.kind == "advice" and .answer != null) | (.answered_at // "") | try fromdate catch empty)] | map(select(. != null)) | max) as $start
+            | [(.history // [])[] | select(test(", retry ")) | select((ts // 0) >= $start)] as $back
+            | (if $st == "planning" then $lim.planning + $lim.reviewing else $lim.working + $lim.reviewing end) as $clock
+            | if ($st | IN("planning", "working", "reviewing")) and ($back | length) > 0 and ($now - $start) >= $clock
+                 and ([(.questions // [])[] | select(.kind == "advice" and .answer == null)] | length) == 0
+              then "advice\t\($back | length)\t\(($now - $start) / 60 | floor) min\t\($back[-1] | sub("^[^ ]+ "; ""))" else empty end )' <<<"$lj")"
+    local kind a b c action agent node
+    while IFS=$'\t' read -r kind a b c; do
+        case "$kind" in
+        recover)
+            node="$(jq -r '. as $l | [.graph | keys_unsorted[] | select(($l.nodes[.].status // "") == "running")][0] // ""' <<<"$lj")"
+            agent="$(jq -r --arg n "$node" '.nodes[$n].agent // ""' <<<"$lj")"
+            case "$st" in
+                planning | working | reviewing)
+                    if [ -n "$agent" ]; then action="ping $node $agent: push your finished commit, or say what blocks you"
+                    elif [ -n "$node" ]; then action="rerun $node"
+                    else action="start what is ready"; fi ;;
+                landable) action="merge-base: merge origin/<base> into the branch, push" ;;
+                merged) action="dispose: release the lane's agents" ;;
+                done) action="close: retry the release" ;;
+            esac
+            printf 'DO %s stuck in %s %s; %s; last: %s\n' "$n" "$st" "$a" "$action" "$b"
+            lane_sh note --repo "$r" --lane "$n" --text "stuck: recovery ($action)" >/dev/null ;;
+        ask)
+            lane_sh ask --repo "$r" --lane "$n" --kind stuck --text "stuck in $st $a: $b" >/dev/null 2>&1
+            printf 'ASK %s stuck in %s %s\n' "$n" "$st" "$a" ;;
+        advice)
+            lane_sh ask --repo "$r" --lane "$n" --kind advice --text "retried $a times in $b: $c" >/dev/null 2>&1
+            printf 'ASK %s retried %s times in %s\n' "$n" "$a" "$b" ;;
+        esac
+    done <<<"$plan"
 }
 
 # ---- E.8 close -------------------------------------------------------------------------------
