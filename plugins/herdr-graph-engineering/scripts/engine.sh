@@ -857,12 +857,23 @@ release_owned() {
             if [ "$(jq -r '.worktree.checkout_path // .checkout_path // ""' <<<"$listed")" != "$path" ]; then
                 fails="$fails${fails:+; }workspace $ws is not the lane's any more"; continue
             fi
-            why="$(worktree_kept "$r" "$lj" "$path")"
-            if [ -n "$why" ]; then fails="$fails${fails:+; }worktree kept: $why ($path)"; continue; fi
-            if ! out="$(herdr worktree remove --workspace "$ws" 2>&1)"; then fails="$fails${fails:+; }worktree $path: $(head -1 <<<"$out")"; continue; fi
-            wl="$(herdr workspace list 2>/dev/null)" &&
-                [ -n "$(jq -c --arg w "$ws" --arg p "$path" '.result.workspaces[] | select(.workspace_id == $w and ((.worktree.checkout_path // .checkout_path // "") == $p))' <<<"$wl" 2>/dev/null)" ] &&
-                herdr workspace close "$ws" >/dev/null 2>&1
+            # a retry after a removal whose workspace herdr left open: only that workspace is left
+            if [ "$inlist" -eq 1 ] || [ -e "$path" ]; then
+                why="$(worktree_kept "$r" "$lj" "$path")"
+                if [ -n "$why" ]; then fails="$fails${fails:+; }worktree kept: $why ($path)"; continue; fi
+                if ! out="$(herdr worktree remove --workspace "$ws" 2>&1)"; then fails="$fails${fails:+; }worktree $path: $(head -1 <<<"$out")"; continue; fi
+            fi
+            # released only when a successful read shows the workspace gone, or its close succeeds
+            if ! wl="$(herdr workspace list 2>/dev/null)" || ! jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl"; then
+                fails="$fails${fails:+; }worktree $path removed; workspace $ws: READ FAILED (herdr workspace list)"; continue
+            fi
+            listed="$(jq -c --arg w "$ws" '[.result.workspaces[] | select(.workspace_id == $w)][0] // empty' <<<"$wl")"
+            if [ -n "$listed" ]; then
+                if [ "$(jq -r '.worktree.checkout_path // .checkout_path // ""' <<<"$listed")" != "$path" ]; then
+                    fails="$fails${fails:+; }worktree $path removed; workspace $ws is not the lane's any more"; continue
+                fi
+                herdr workspace close "$ws" >/dev/null 2>&1 || { fails="$fails${fails:+; }worktree $path removed; workspace $ws: herdr workspace close failed"; continue; }
+            fi
             lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "worktree removed" >/dev/null ;;
         esac
     done < <(jq -r '[(.owned // [])[] | select(.status == "owned")] | sort_by({agent: 0, tab: 1, workspace: 2, worktree: 2}[.kind]) | .[] | [.n, .kind] | @tsv' <<<"$lj")
