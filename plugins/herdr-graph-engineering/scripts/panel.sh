@@ -156,7 +156,7 @@ refresh_view() {
     fetch_prs
     # a refresh asks the engine to bring view.json up to date (no gh), then reads it; a render
     # only draws what was read
-    VIEW="$(bash "$HERE/status.sh" --json --no-gh 2>/dev/null)" || VIEW="[]"
+    VIEW="$(bash "$HERE/status.sh" --json --no-gh --no-wait 2>/dev/null)" || VIEW="[]"
     [ -n "$VIEW" ] || VIEW="[]"
     ORCH="$(orch_needs)"
     [ -n "$ORCH" ] || ORCH="[]"

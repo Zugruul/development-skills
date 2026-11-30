@@ -6,6 +6,7 @@
 #                      sees no pid file or a whole one) and returns 0: the caller runs the tick.
 #                      On failure the stale rule runs, and it returns 1.
 #   tick_run DIR       the holder, before it reads facts: removes the flag
+#   tick_wait DIR S    a reader (engine.sh tick --wait): waits up to S seconds for the lock
 #   tick_finish DIR    the holder: releases the lock first (pid file, then the folder), then checks
 #                      the flag; flag present and the lock taken again: returns 0 (run once more),
 #                      else 1
@@ -34,6 +35,19 @@ tick_request() { # dir
     if lock_reap "$l"; then tick_take "$d" && return 0; fi
     pid="$(cat "$l/pid" 2>/dev/null)"
     printf '%s tick lock held by %s since %s\n' "$(now)" "${pid:-?}" "$(date -u -r "$l" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo '?')" >>"$d/loop.log" 2>/dev/null
+    return 1
+}
+
+# tick_wait DIR SECONDS: a reader that needs the current view waits for the holder (or the stale
+# rule) and takes the lock itself; 0 when it holds the lock, 1 after SECONDS.
+tick_wait() {
+    local d="$1" end=$((SECONDS + $2)) l
+    l="$(tick_lock_dir "$d")"
+    while [ "$SECONDS" -lt "$end" ]; do
+        sleep 0.1
+        tick_take "$d" && return 0
+        if lock_reap "$l"; then tick_take "$d" && return 0; fi
+    done
     return 1
 }
 

@@ -7,10 +7,11 @@
 # question its agent asks or a blocked node), PAUSED (the user's order), PLANNING, WORKING,
 # REVIEWING, LANDABLE (every gate and review passed: the merge is next, with merge.sh's reason),
 # MERGED, DONE, CLOSED.
-# Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--no-gh]
+# Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--no-gh] [--no-wait]
 # Without --repo: every repository that may hold lanes (lane_repos in src/common.sh). --repo:
 # those, plus the current one. It first runs `engine.sh tick` on them (with gh for each lane's own
-# pull request; --no-gh without), so the file is current; --cached reads the files as they are.
+# pull request; --no-gh without; while another tick runs it waits for it, --no-wait not), so the
+# file is current; --cached reads the files as they are.
 #   --text   one block per section, one line per lane with its node chain, then the CLOSED names
 #   --line   one short line for Herdr's tab bar
 #   --json   every lane, closed ones too, as view.json holds them
@@ -23,7 +24,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
 
-mode="text" repos="" cached=0 nogh=""
+mode="text" repos="" cached=0 nogh="" wait=--wait
 while [ $# -gt 0 ]; do
     case "$1" in
         --text) mode=text; shift ;;
@@ -32,9 +33,10 @@ while [ $# -gt 0 ]; do
         --tokens) mode=tokens; shift ;;
         --cached) cached=1; shift ;;
         --no-gh) nogh=--no-gh; shift ;;
+        --no-wait) wait=""; shift ;;
         --repo) need_value "$1" $#; repos="$repos
 $2"; shift 2 ;;
-        *) usage "status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--no-gh]" ;;
+        *) usage "status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--no-gh] [--no-wait]" ;;
     esac
 done
 require_tools jq yq git
@@ -48,7 +50,7 @@ fi
 if [ "$cached" -eq 0 ]; then
     rargs=()
     while IFS= read -r r; do [ -z "$r" ] || rargs+=(--repo "$r"); done <<<"$repos"
-    [ ${#rargs[@]} -eq 0 ] || bash "$HERE/engine.sh" tick ${nogh:+"$nogh"} "${rargs[@]}" >/dev/null 2>&1 || true
+    [ ${#rargs[@]} -eq 0 ] || bash "$HERE/engine.sh" tick ${wait:+"$wait"} ${nogh:+"$nogh"} "${rargs[@]}" >/dev/null 2>&1 || true
 fi
 view="$(view_read <<<"$repos")"
 agents="[]"

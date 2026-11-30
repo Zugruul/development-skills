@@ -5,7 +5,7 @@
 # decides a state move; lane.sh transition writes it (src/state.sh holds the table).
 #
 # Usage:
-#   engine.sh tick [--lane L] [--repo DIR]... [--no-gh]
+#   engine.sh tick [--lane L] [--repo DIR]... [--no-gh] [--wait]
 #       For each open lane (and each closed lane file not yet migrated): migrate a file without
 #       .state, then apply every move the facts prove (at most 6 per lane), then print one line:
 #         OK <lane> <shown>               nothing to do
@@ -15,7 +15,9 @@
 #       or closed, with its stored state and its shown section; the only file the readers read.
 #       A file it cannot parse is an entry {lane, root, section: "not migrated", error}.
 #       Without --repo: every repository that may hold lanes (lane_repos), or the current one
-#       with --lane.
+#       with --lane. While another tick holds a folder's lock, the request leaves the again flag
+#       for it and returns; with --wait (a reader that needs the current view) it waits up to
+#       HERDR_GRAPH_TICK_WAIT seconds (20) for the lock and runs the tick itself.
 #   engine.sh migrate [--repo DIR]...  map every lane file without .state, open and closed,
 #       once; no gh, no herdr call (lane.sh migrate)
 #   engine.sh pause|resume --lane L [--repo DIR] [--text WHY]   set or clear the user's pause
@@ -59,11 +61,11 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
 
-USAGE="engine.sh tick [--lane L] [--repo DIR]... [--no-gh] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID]"
+USAGE="engine.sh tick [--lane L] [--repo DIR]... [--no-gh] [--wait] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-lane="" repos="" text="" no_gh=0 yes=0 qid=""
+lane="" repos="" text="" no_gh=0 yes=0 qid="" wait=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
@@ -71,6 +73,7 @@ while [ $# -gt 0 ]; do
 $2"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
         --no-gh) no_gh=1; shift ;;
+        --wait) wait=1; shift ;;
         --ensure) text=ensure; shift ;;
         --yes) yes=1; shift ;;
         --question) need_value "$1" $#; qid="$2"; shift 2 ;;
@@ -236,10 +239,15 @@ old_resources() { # repo dir: the question, once
 # E.2 On merged: the nodes not done become skipped by merge (a skip by the user keeps its words),
 # the open questions are withdrawn ("the PR merged"), and an unmet after-merge criterion or a merge
 # into another base becomes a follow-up note: evidence, never a block.
-settle_merged() { # repo file
-    local r="$1" f="$2" n
+settle_merged() { # repo file: settle, then auto-update for a merge done here or elsewhere
+    local r="$1" f="$2" n url sn
     n="$(basename "$f" .yaml)"
     lane_sh settle --repo "$r" --lane "$n" >/dev/null
+    # self-update.sh does nothing while auto-update is off, and handles each pull request once
+    url="$(yq -r '.facts.pr.url // ""' "$f" 2>/dev/null)"
+    [ -n "$url" ] || return 0
+    sn="$(lane_session "" "$(yq -r '.owner // ""' "$f")")"
+    bash "$HERE/self-update.sh" merged --repo "$r" ${sn:+--session "$sn"} --pr "$url" || true
 }
 
 # target LANE-JSON CLOSED VIEW-ENTRY: the state the facts prove now, or "" for no move
@@ -369,7 +377,9 @@ tick() {
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
         # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
-        tick_request "$d" || continue
+        if ! tick_request "$d"; then
+            { [ "$wait" -eq 1 ] && tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-20}"; } || continue
+        fi
         while :; do
             tick_run "$d"
             tick_repo "$r" "$d"
