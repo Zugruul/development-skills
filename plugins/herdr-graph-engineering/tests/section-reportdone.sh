@@ -36,6 +36,17 @@ check "a failed node with a retry edge: the tick routes it to its retry" "DO sr 
 check "and asks nothing" "0" "$(rdl sr '[(.questions // [])[] | select(.kind == "failed")] | length')"
 check "lane.sh retry reruns it" "RETRY sr impl 1" "$(rd lane retry --repo "$RD_REPO" --lane sr --node tests 2>&1)"
 
+echo "== reportdone: an existing lane file with an agent node done (fail) is migrated once =="
+rd lane new --repo "$RD_REPO" --lane of --pattern investigate --idea x >/dev/null
+# the form the engine of PR #651 stored: an agent node done with result fail
+yq -i '.nodes.investigate.status = "done" | .nodes.investigate.result = "fail" | .nodes.investigate.ref = "report.md"' "$RD_DIR/of.yaml"
+rd engine tick --repo "$RD_REPO" --no-gh >/dev/null 2>&1
+check "the tick migrates it to a failed node" "failed" "$(rdl of '.nodes.investigate.status')"
+check "and keeps its result" "fail" "$(rdl of '.nodes.investigate.result')"
+check "the same tick asks the user (no retry edge)" "investigate failed" "$(rdl of .question)"
+check "the status shows the fail mark" "investigate ✗" "$(rd status --text --repo "$RD_REPO" 2>&1 | grep " of ")"
+check "lane.sh retry takes it up (no NOT FAILED)" "NO RETRY: node investigate" "$(rd lane retry --repo "$RD_REPO" --lane of --node investigate 2>&1)"
+
 rd lane new --repo "$RD_REPO" --lane nr --pattern investigate --idea x >/dev/null
 rdn nr investigate --status "done" --result pass
 check_absent "a pass without its report file is not done" "done" "$(rdl nr .state)"
