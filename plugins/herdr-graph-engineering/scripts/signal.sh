@@ -28,11 +28,13 @@ command -v jq >/dev/null 2>&1 || exit 0
 # shellcheck source=src/coalesce.sh
 . "$HERE/src/coalesce.sh"
 export HERDR_GRAPH_EVENT=1
+# shellcheck disable=SC2329  # coalesce calls it
 orch_flush() { # session
     sleep "${HERDR_GRAPH_PUSH_GRACE:-5}"
     bash "$HERE/notify.sh" reconcile --session "$1"
     bash "$HERE/notify.sh" push --session "$1"
 }
+# shellcheck disable=SC2329  # coalesce calls it
 lanes_pass() {
     bash "$HERE/notify.sh" signal
     # "stopped" counts only after it held: look once more then
