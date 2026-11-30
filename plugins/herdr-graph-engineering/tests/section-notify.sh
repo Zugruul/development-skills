@@ -239,22 +239,20 @@ nsm 'del(.agents.o)'; N_CLOCK=1010600; ns notify tick >/dev/null 2>&1
 check "what was handled closes, so no mark sticks" "0" "$(nev '[.open[] | select(.lane == "t")] | length')"
 nst "$(nstate)"
 
-echo "== notify: what auto-merge could merge =="
+echo "== notify: what auto-merge can merge, the engine merges (no merge-ready event) =="
 git -C "$N_REPO" worktree add -q -b feat/mr "$N_TMP/wt-mr" main
 git -C "$N_TMP/wt-mr" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
 ns lane new --repo "$N_REPO" --lane mr --pattern solo --idea x --gate true --branch feat/mr --owner graph >/dev/null
 ns lane set --repo "$N_REPO" --lane mr --key pr --value https://github.com/o/r/pull/8 >/dev/null
 for n in impl tests; do ns lane node --repo "$N_REPO" --lane mr --node "$n" --status "done" --result pass >/dev/null; done
-jq -cn --arg h "$(git -C "$N_TMP/wt-mr" rev-parse HEAD)" '{"https://github.com/o/r/pull/8": {number: 8, url: "https://github.com/o/r/pull/8", state: "OPEN", headRefName: "feat/mr", headRefOid: $h, isDraft: false, reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: []}}' >"$N_TMP/gh.json"
+jq -cn --arg h "$(git -C "$N_TMP/wt-mr" rev-parse HEAD)" '{"https://github.com/o/r/pull/8": {number: 8, url: "https://github.com/o/r/pull/8", state: "OPEN", isCrossRepository: false, headRefName: "feat/mr", headRefOid: $h, baseRefName: "main", isDraft: false, reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: [], createdAt: "2999-01-01T00:00:00Z"}}' >"$N_TMP/gh.json"
 N_CLOCK=1010700; ns notify reconcile --session graph --full >/dev/null 2>&1
-check_absent "auto-merge off: nothing to merge" "merge-ready" "$(ns notify list --session graph)"
+check_absent "auto-merge off: nothing merged" "pr merge" "$(cat "$N_TMP/gh.log" 2>/dev/null)"
 ns session automerge on --repo "$N_REPO" --lane mr >/dev/null
 ns notify reconcile --session graph --full >/dev/null 2>&1
-check "on: the sweep says it can merge" "mr/- merge-ready" "$(ns notify list --session graph)"
-nrec
-check "it stays between sweeps" "mr/- merge-ready" "$(ns notify list --session graph)"
-ns lane note --repo "$N_REPO" --lane mr --text "something happened" >/dev/null; nrec
-check_absent "and goes once the lane is written, until a sweep looks again" "merge-ready" "$(ns notify list --session graph)"
+check "on: the engine's tick merges it" "pr merge https://github.com/o/r/pull/8" "$(cat "$N_TMP/gh.log" 2>/dev/null)"
+check_absent "no merge-ready event is left for the chat" "merge-ready" "$(ns notify list --session graph)"
+check "the events code has no merge check of its own" "0" "$(grep -c 'merge.sh' "$PLUGIN/scripts/src/events.sh")"
 ns lane close --repo "$N_REPO" --lane mr >/dev/null
 ns lane close --repo "$N_REPO" --lane t >/dev/null
 
