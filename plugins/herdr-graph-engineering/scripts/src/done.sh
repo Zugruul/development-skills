@@ -11,6 +11,7 @@
 #              and no open question of the user's (the retry-clock advice is not one)
 #   settled    the lane's own pull request verified MERGED (engine.sh E.1). Nothing else: a merge
 #              into another base or an unmet after-merge criterion is a follow-up note
+#   after_merge_lines   the work planned after the merge (engine.sh close-on-merge waits for it)
 # The facts come from the lane file: node states, done_extra, questions, and .facts.pr, which
 # only engine.sh writes (lane.sh facts) after its identity check.
 # The definition: .definition (copied at lane start by lane.sh new, src/defn.sh), else pr: merged.
@@ -36,8 +37,8 @@ DONE_JQ='
               or ((is_gate($n) | not) and (is_code_review($n) | not))));
     def pr_fact: .facts.pr // null;
     def pr_known: pr_fact != null and (pr_fact.error // null) == null and (pr_fact.state // "") != "";
-    def unmet_asks: [(.done_extra // [])[] | select(.met != true) | .text | select(test("^\\s*ask\\s*#?[0-9]"; "i"))];
-    def unmet_custom($before): [(.done_extra // [])[] | select(.met != true and ((.dropped // false) | not))
+    def unmet_asks: [(.done_extra // [])[] | select(.met != true and .superseded == null) | .text | select(test("^\\s*ask\\s*#?[0-9]"; "i"))];
+    def unmet_custom($before): [(.done_extra // [])[] | select(.met != true and .superseded == null and ((.dropped // false) | not))
         | select(if $before then ((.before_merge // false) or (.text | test("^\\s*ask\\s*#?[0-9]"; "i"))) else true end) | .text];
     # a definition bot (F.5): MET only through an approving review of its own Bot account, read by
     # engine.sh into .facts.bots; anything else holds the lane (UNKNOWN never passes)
@@ -67,4 +68,11 @@ DONE_JQ='
         + [unmet_custom(false)[] | "not met: \(.)"]
         + [open_user_qs[] | "open question \(.id): \(.text)"];
     def complete: (def_end == "draft" or def_end == "ready") and (complete_lines | length) == 0;
-    def settled: pr_known and pr_fact.state == "MERGED";'
+    def settled: pr_known and pr_fact.state == "MERGED";
+    # the work planned after the merge (close-on-merge waits while there is any): a node marked
+    # after_merge that is not done, an unmet after-merge criterion, a queued follow-up lane
+    def after_merge_lines: . as $l
+        | [ (.graph | to_entries[] | select(.value.after_merge == true) | .key
+             | select((($l.nodes[.].status // "waiting") | IN("done", "skipped")) | not) | "node \(.)"),
+            ((.done_extra // [])[] | select(.after_merge == true and .met != true and .superseded == null and ((.dropped // false) | not)) | .text),
+            (.follow_up // "" | select(. != "") | "follow-up lane \(.)") ];'

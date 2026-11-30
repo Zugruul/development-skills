@@ -48,6 +48,9 @@ while IFS= read -r dir; do
     fi
     SUITE_PATH="$SUITE_PATH${SUITE_PATH:+:}$dir"
 done < <(printf '%s\n' "$PATH" | tr ':' '\n')
+# close-on-merge is on by default; the sections written before it expect a merged lane to wait for
+# its release and close: off here, on again in section-closeonmerge.sh
+export HERDR_GRAPH_CLOSE_ON_MERGE=off
 # No real termaid in the suite: only a section that points at its stub renders boxes.
 export GRAPH_MERMAID_BIN=/nonexistent
 

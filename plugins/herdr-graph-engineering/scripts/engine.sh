@@ -38,10 +38,12 @@
 #       a ready human node is DO <lane> second-opinion while AFK and auto-merge are on (M3), else
 #       DO <lane> ask <node>: <question>.
 #   engine.sh release --lane L [--repo DIR]   release every owned entry (the release step of close,
-#       in any state; lane.sh close runs it): refused while an entry is creating or unconfirmed
+#       in any state; lane.sh close runs it): refused while an entry is creating or unconfirmed (an
+#       unconfirmed one that a successful Herdr read shows gone is released first)
 #   engine.sh close --lane L [--repo DIR] [--yes] [--question ID]   DONE -> CLOSED (E.8), the only way:
-#       permission: --yes (the user said yes; --question names the question it answered) or auto-close
-#       on for the lane; never while paused. Preconditions: no owned entry `creating` or `unconfirmed`;
+#       permission: --yes (the user said yes; --question names the question it answered), auto-close
+#       on for the lane, or close-on-merge (below); never while paused. Preconditions: no owned entry
+#       `creating` or `unconfirmed` (an unconfirmed one a successful Herdr read shows gone is released);
 #       the lane's own pull request MERGED, CLOSED by the user, or none, read again now. Then it
 #       releases only the owned entries, each by its exact id: agents (dispose.sh --entry), tabs
 #       (herdr tab close while the tab is in its workspace), workspace and worktree as one step (the
@@ -51,6 +53,13 @@
 #       review lane prints FORWARD <lane> <pr url> <owner repo> <owner lane> <agent|-> <node|->
 #       (review-owner.sh) instead of the close question, and no close runs, until its findings were
 #       forwarded or declined (lane.sh set --key forwarded).
+#   Close on merge (the close-on-merge setting, on by default): a MERGED lane, not paused, whose own
+#       pull request a new read shows MERGED and with no work planned after the merge (a node marked
+#       after_merge not done, an after-merge criterion, a follow-up lane: src/done.sh after_merge_lines)
+#       has every unmet criterion superseded by the merge (lane.sh supersede, never met), its own agents
+#       disposed of (dispose.sh --close-on-merge), DONE, then the close above. A failed close keeps the
+#       lane DONE with one question (a dirty checkout: only its removal waits). Planned work: today's
+#       path, and the tick says what is planned.
 # Facts read: the lane files, `herdr agent list` (src/view.sh), and with gh (not with --no-gh) the
 # lane's own pull request and the ones it mentions (E.1). Every write goes through
 # lane.sh with HERDR_GRAPH_IN_TICK=1, so the engine's own writes request no tick.
@@ -367,6 +376,36 @@ forwards() {
         done
 }
 
+# close_on_merge REPO FILE SESSION: a MERGED lane under close-on-merge (on by default) with nothing
+# planned after the merge: the pull request read again, MERGED; every unmet criterion superseded by
+# the merge; the lane's own agents disposed of; DONE, then the done step closes it. Returns 1 when the
+# setting is off, work is planned (the tick says what) or gh is not read (--no-gh): today's path runs.
+close_on_merge() {
+    local r="$1" f="$2" sess="$3" lj n planned url out by num
+    lj="$(read_json "$f" 2>/dev/null)" || return 1
+    n="$(jq -r .lane <<<"$lj")"
+    case "$(closeonmerge_state "$sess" "$r" "$n")" in "on "*) ;; *) return 1 ;; esac
+    planned="$(jq -r "$STATE_JQ$DONE_JQ"' after_merge_lines | join("; ")' <<<"$lj")"
+    if [ -n "$planned" ]; then printf 'WAIT %s planned after the merge: %s\n' "$n" "$planned"; return 1; fi
+    [ "$no_gh" -eq 0 ] || return 1
+    url="$(jq -r '.facts.pr.url // ""' <<<"$lj")" num="$(jq -r '.facts.pr.number // "?"' <<<"$lj")"
+    [ -n "$url" ] || return 1
+    # the merge, read again now
+    if ! out="$(cd "$r" && "$GH" pr view "$url" --json state,mergedBy 2>/dev/null)" || [ "$(jq -r '.state // ""' <<<"$out" 2>/dev/null)" != MERGED ]; then
+        printf 'WAIT %s close-on-merge: PR #%s could not be read again as MERGED; next: the next tick\n' "$n" "$num"
+        return 0
+    fi
+    by="$(jq -r '.mergedBy.login // ""' <<<"$out")"
+    lane_sh supersede --repo "$r" --lane "$n" --text "merge of PR #$num${by:+ by $by}" >/dev/null
+    if ! out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --session "$sess" --close-on-merge 2>&1)"; then
+        printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")"
+        return 0
+    fi
+    printf 'DID %s %s\n' "$n" "$out"; MOVED=1
+    lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "PR #$num merged and nothing is planned after it (close-on-merge)" >/dev/null && act "$r" "$f"
+    return 0
+}
+
 act() { # repo file
     local r="$1" f="$2" n lj st sess out
     lj="$(read_json "$f" 2>/dev/null)" || return 0
@@ -390,6 +429,7 @@ act() { # repo file
         else stuck "$r" "$f" "$st"; fi ;;
     merged)
         [ "$(jq -r '.paused // null' <<<"$lj")" != null ] || stuck "$r" "$f" "$st"
+        [ "$(jq -r '.paused // null' <<<"$lj")" != null ] || ! close_on_merge "$r" "$f" "$sess" || return 0
         case "$(toggle_state autodone "$sess" "$r" "$n")" in
         "on "*)
             out="$(bash "$HERDR_GRAPH_SCRIPTS/dispose.sh" --repo "$r" --lane "$n" 2>&1)" && { printf 'DID %s %s\n' "$n" "$out"; MOVED=1
@@ -400,13 +440,25 @@ act() { # repo file
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || return 0
         out="$(forwards "$(jq -c --arg r "$r" '.root = $r' <<<"$lj")")"
         if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
-        case "$(toggle_state autoclose "$sess" "$r" "$n")" in
-        "on "*)
-            out="$(IN_ACT=1 lane="$n" repos="$r" yes=0 close_lane 2>&1)" && { printf 'DID %s %s under auto-close\n' "$n" "$out"; MOVED=1
+        local why=""
+        # close-on-merge: the merge was verified, nothing is planned after it
+        if jq -e "$STATE_JQ$DONE_JQ"' settled and (after_merge_lines | length) == 0' >/dev/null <<<"$lj"; then
+            case "$(closeonmerge_state "$sess" "$r" "$n")" in "on "*) why="close-on-merge" ;; esac
+        fi
+        [ -n "$why" ] || case "$(toggle_state autoclose "$sess" "$r" "$n")" in "on "*) why="auto-close" ;; esac
+        case "$why" in
+        ?*)
+            if out="$(IN_ACT=1 CLOSE_PERM="$why on" lane="$n" repos="$r" yes=0 close_lane 2>&1)"; then
+                printf 'DID %s %s under %s\n' "$n" "$out" "$why"; MOVED=1
                 bash "$HERE/decide.sh" add --by engine --session "$sess" --class lane-close --lane "$n" --repo "$r" \
-                    --what "closed lane $n, every resource it created released" --why "auto-close is on" --source "auto-close" \
-                    --reversible partly --undo "restore.sh --lane $n --repo $r" >/dev/null 2>&1 || true; } ||
-                printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")" ;;
+                    --what "closed lane $n, every resource it created released" --why "$why is on" --source "$why" \
+                    --reversible partly --undo "restore.sh --lane $n --repo $r" >/dev/null 2>&1 || true
+            else
+                printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")"
+                # close-on-merge: one question with the reason (a dirty checkout keeps only its removal)
+                [ "$why" != close-on-merge ] || jq -e 'any((.questions // [])[]; .kind == "close" and .answer == null)' >/dev/null <<<"$lj" ||
+                    lane_sh ask --repo "$r" --lane "$n" --kind close --text "Lane $n merged and nothing is planned after it, but its close stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Fix that, then engine.sh close --lane $n --yes; or keep the lane (engine.sh pause --lane $n)." >/dev/null
+            fi ;;
         *)
             jq -e 'any((.questions // [])[]; .kind == "close")' >/dev/null <<<"$lj" ||
                 lane_sh ask --repo "$r" --lane "$n" --kind close --text "Close lane $n? Every resource it created is released (engine.sh close --yes); the branch is kept." >/dev/null ;;
@@ -814,6 +866,36 @@ worktree_kept() { # repo lane-json path -> a reason, or nothing
     [ -z "$other" ] || echo "lane $other records the same checkout"
 }
 
+# release_gone REPO LANE FILE: each unconfirmed entry whose resource a successful Herdr read shows gone
+# is released (J.5, here before a release as well): an agent no `herdr agent list` row names, a
+# workspace (or worktree, with no checkout and no git record left) `herdr workspace list` does not
+# list, a tab `herdr tab get` does not find. A failed read releases nothing.
+release_gone() {
+    local r="$1" n="$2" f="$3" lj al="" wl="" ent kind e gone out path
+    lj="$(read_json "$f")" || return 0
+    jq -e 'any((.owned // [])[]; .status == "unconfirmed")' >/dev/null <<<"$lj" || return 0
+    al="$(herdr agent list 2>/dev/null)" && jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al" || al=""
+    wl="$(herdr workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || wl=""
+    while IFS=$'\t' read -r ent kind; do
+        [ -n "$ent" ] || continue
+        e="$(jq -c --argjson n "$ent" '.owned[] | select(.n == $n)' <<<"$lj")"
+        gone=0
+        case "$kind" in
+        agent) [ -z "$al" ] || jq -e --arg a "$(jq -r '.name // ""' <<<"$e")" 'any(.result.agents[]; .name == $a)' >/dev/null <<<"$al" || gone=1 ;;
+        workspace | worktree)
+            path="$(jq -r '.path // ""' <<<"$e")"
+            if [ -n "$wl" ] && ! jq -e --arg w "$(jq -r '.workspace // .name // ""' <<<"$e")" 'any(.result.workspaces[]; .workspace_id == $w)' >/dev/null <<<"$wl"; then
+                gone=1
+                if [ -n "$path" ]; then
+                    { [ ! -e "$path" ] && out="$(git -C "$r" worktree list --porcelain 2>/dev/null)" && ! grep -qxF "worktree $path" <<<"$out"; } || gone=0
+                fi
+            fi ;;
+        tab) out="$(herdr tab get "$(jq -r '.tab // .name // ""' <<<"$e")" 2>&1)" || ! grep -q tab_not_found <<<"$out" || gone=1 ;;
+        esac
+        [ "$gone" -eq 0 ] || lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "found absent before the release" >/dev/null
+    done < <(jq -r '(.owned // [])[] | select(.status == "unconfirmed") | [.n, .kind] | @tsv' <<<"$lj")
+}
+
 # unsure_entries LANE-JSON: the owned entries that block any release ("" when none)
 unsure_entries() {
     jq -r '[(.owned // [])[] | select(.status | IN("creating", "unconfirmed"))
@@ -902,6 +984,8 @@ close_lane() {
         lane_sh note --repo "$r" --lane "$n" --text "close: $perm" >/dev/null
     elif [ "$(jq -r '.close_permission.by // ""' <<<"$lj")" != "" ]; then
         :
+    elif [ "${CLOSE_PERM:-}" = "close-on-merge on" ]; then
+        perm="$CLOSE_PERM"; lane_sh note --repo "$r" --lane "$n" --text "close: close-on-merge on (the PR merged, nothing planned after it)" >/dev/null
     else
         case "$(toggle_state autoclose "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")" in
             "on "*) perm="auto-close on"; lane_sh note --repo "$r" --lane "$n" --text "close: auto-close on" >/dev/null ;;
@@ -909,6 +993,8 @@ close_lane() {
         esac
     fi
     # preconditions
+    release_gone "$r" "$n" "$f"
+    lj="$(read_json "$f")"
     why="$(unsure_entries "$lj")"
     [ -z "$why" ] || die "NOT CLOSED: $why; ask the user" 6
     # a review lane offers its findings to the reviewed pull request's owner first
@@ -973,6 +1059,7 @@ release)
     [ -n "$r" ] || die "no repository" 2
     f="$(lane_file "$r" "$lane")"
     [ -f "$f" ] || die "NO LANE: $lane" 6
+    release_gone "$r" "$lane" "$f"
     why="$(unsure_entries "$(read_json "$f")")"
     [ -z "$why" ] || die "NOT RELEASED: $why; ask the user" 6
     release_owned "$r" "$lane" "$f"

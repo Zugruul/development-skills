@@ -19,6 +19,8 @@ ml() { if [ -f "$M_DIR/$1.yaml" ]; then yq -r "$2" "$M_DIR/$1.yaml"; else yq -r 
 mpr() { # number branch state
     jq -cn --argjson n "$1" --arg b "$2" --arg s "$3" \
         '{number: $n, url: "https://github.com/o/r/pull/\($n)", state: $s, isDraft: false, isCrossRepository: false, headRefName: $b, headRefOid: "abc", baseRefName: "main", mergedAt: "", createdAt: "2999-01-01T00:00:00Z", mergedBy: {login: "leo"}}'; }
+# a lane.sh write with no tick of its own (its J.5 step would release a gone entry first)
+cmq() { (cd "$M_REPO" && env -u HERDR_PANE_ID XDG_CONFIG_HOME="$M_TMP/config" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$M_TMP" HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" "$@"); }
 mgh() { printf '%s' "$1" >"$M_TMP/gh.json"; }
 mst() { printf '%s' "$1" >"$M_TMP/state.json"; : >"$M_TMP/calls.log"; }
 printf '{}' >"$M_TMP/state.json"; mgh '{}'
@@ -95,20 +97,21 @@ check "a second tick asks nothing more" "1" "$(ml d '[.questions[] | select(.ans
 echo "== closeonmerge: unconfirmed entries whose resources are gone do not block a close =="
 cm lane new --repo "$M_REPO" --lane u --pattern investigate --idea x >/dev/null
 cm lane node --repo "$M_REPO" --lane u --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1
-cm lane own --repo "$M_REPO" --lane u --kind agent --id claude-old --unconfirmed >/dev/null
-cm lane own --repo "$M_REPO" --lane u --kind workspace --id w-old --workspace w-old --unconfirmed >/dev/null
 mst '{"agents": {}, "workspaces": []}'
+cmq own --repo "$M_REPO" --lane u --kind agent --id claude-old --unconfirmed >/dev/null
+cmq own --repo "$M_REPO" --lane u --kind workspace --id w-old --workspace w-old --unconfirmed >/dev/null
+check "the entries are unconfirmed before the close" "unconfirmed unconfirmed" "$(ml u '[.owned[].status] | join(" ")')"
 out="$(cm engine close --repo "$M_REPO" --lane u --yes 2>&1)"; rc=$?
 check_rc "gone unconfirmed entries: the close succeeds" 0 "$rc"
 check "the lane is closed" "CLOSED u" "$out"
 check "each gone entry is released" "released released" "$(ml u '[.owned[].status] | join(" ")')"
 cm lane new --repo "$M_REPO" --lane v --pattern investigate --idea x >/dev/null
 cm lane node --repo "$M_REPO" --lane v --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1
-cm lane own --repo "$M_REPO" --lane v --kind agent --id claude-live --unconfirmed >/dev/null
 mst '{"agents": {"a": {"name": "claude-live", "pane_id": "w9:p1", "agent": "claude", "agent_status": "idle", "cwd": "/x"}}, "workspaces": []}'
+cmq own --repo "$M_REPO" --lane v --kind agent --id claude-live --unconfirmed >/dev/null
 out="$(cm engine close --repo "$M_REPO" --lane v --yes 2>&1)"; rc=$?
 check_rc "a live unconfirmed entry still blocks the close" 6 "$rc"
 check "and says to ask the user" "ask the user" "$out"
 
 rm -rf "$M_TMP"
-unset -f cm ml mpr mgh mst mlane
+unset -f cm cmq ml mpr mgh mst mlane

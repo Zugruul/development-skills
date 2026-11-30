@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # dispose.sh -- release a lane's agents: the step from MERGED (or a finished report lane) to DONE.
-# Usage: dispose.sh --lane L [--repo DIR] [--yes] [--session S] [--entry N]
+# Usage: dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge] [--session S] [--entry N]
 #   --yes    the user said yes to releasing this lane's agents. Without it, only while auto-done is
 #            on for the lane (session.sh autodone; off by default), only for a lane whose own pull
 #            request is verified merged (or a done report lane), never an adopted one; the release
 #            is recorded for the user (decide.sh).
+#   --close-on-merge  engine.sh, while close-on-merge is on (on by default) and nothing is planned
+#            after the merge: the same checks as auto-done, with that setting as the permission.
 #   --entry N  release one owned agent entry (lane.sh own) in any lane state, closed included: the
 #            user's "release" answer to the old-resources question named it. Its busy check stays.
 # Which agents: only the lane's `owned` agent entries, each only while `herdr agent list` shows that
@@ -29,13 +31,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/done.sh
 . "$HERE/src/done.sh"
 
-USAGE="dispose.sh --lane L [--repo DIR] [--yes] [--session S] [--entry N]"
-repo="$(pwd)" lane="" yes=0 session="" entry=""
+USAGE="dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge] [--session S] [--entry N]"
+repo="$(pwd)" lane="" yes=0 session="" entry="" com=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --yes) yes=1; shift ;;
+        --close-on-merge) com=1; shift ;;
         --entry) need_value "$1" $#; entry="$2"; shift 2 ;;
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
@@ -59,8 +62,15 @@ session="$(lane_session "$session" "$(yq -r '.owner // ""' "$file")")"
 due="$(bash "$HERE/feedback.sh" due --lane "$lane" --session "$session" 2>/dev/null)" || due=""
 if [ "$yes" -eq 0 ]; then
     by=auto
-    state="$(toggle_state autodone "$session" "$repo" "$lane")"
-    case "$state" in "on "*) ;; *) die "NOT ALLOWED: auto-done is off for this lane ($state): ask the user, then pass --yes" 6 ;; esac
+    if [ "$com" -eq 1 ]; then
+        state="$(closeonmerge_state "$session" "$repo" "$lane")"
+        case "$state" in "on "*) ;; *) die "NOT ALLOWED: close-on-merge is off for this lane ($state): ask the user, then pass --yes" 6 ;; esac
+        state="close-on-merge $state"
+    else
+        state="$(toggle_state autodone "$session" "$repo" "$lane")"
+        case "$state" in "on "*) ;; *) die "NOT ALLOWED: auto-done is off for this lane ($state): ask the user, then pass --yes" 6 ;; esac
+        state="auto-done $state"
+    fi
     [ "$(yq -r '.adopted // false' "$file")" != true ] || die "NOT ALLOWED: an adopted lane's agent is the user's" 6
     [ -n "$entry" ] || read_json "$file" | jq -e "$STATE_JQ$DONE_JQ"' settled or report_lane' >/dev/null ||
         die "NOT DISPOSED: the lane's own pull request is not verified merged" 6
@@ -102,7 +112,7 @@ if [ -n "$entry" ]; then printf 'DISPOSED %s entry %s (%s)\n' "$lane" "$entry" "
 bash "$HERE/lane.sh" disposed --repo "$repo" --lane "$lane" --value "$by" >/dev/null || exit 1
 if [ "$by" = auto ]; then
     bash "$HERE/decide.sh" add --by dispose --session "$session" --class agent-dispose --lane "$lane" --repo "$repo" \
-        --what "disposed of the agents of lane $lane (${names:-none live})" --why "the lane is done and ready" --source "auto-done $state" \
+        --what "disposed of the agents of lane $lane (${names:-none live})" --why "the lane is done and ready" --source "$state" \
         --reversible partly --undo "start the agent again from its recorded kind and session id (lane.sh show --lane $lane)" >/dev/null ||
         echo "NOT RECORDED: tell the user the agents of lane $lane were disposed of" >&2
 fi
