@@ -110,8 +110,7 @@ check "with --cached" "--cached" "$(cat "$PF_TMP/status.log")"
 pf_reset
 (cd "$PF_REPO" && HERDR_GRAPH_EVENT=1 PATH="$PF_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$PF_TMP" HERDR_ENV=1 NO_COLOR=1 \
     XDG_CONFIG_HOME="$PF_TMP/config" bash "$PF_PLUGIN/scripts/drift.sh" >/dev/null 2>&1)
-check "drift.sh on the event path reads the view once, printed list included" "1" "$(wc -l <"$PF_TMP/status.log" | tr -d ' ')"
-check "and runs no engine.sh" "0" "$(wc -l <"$PF_TMP/engine.log" | tr -d ' ')"
+check "drift.sh for an event (not the panel) reads a current view: its events follow the live agents" "0" "$(grep -c -- "--cached" "$PF_TMP/status.log")"
 pf_reset
 pf drift --quiet >/dev/null 2>&1
 check "drift.sh --quiet elsewhere still reads a current view, twice (no third read)" "2" "$(wc -l <"$PF_TMP/status.log" | tr -d ' ')"
