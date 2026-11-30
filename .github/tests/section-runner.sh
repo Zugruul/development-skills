@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # section-runner.sh -- sourced by run-tests.sh; do not run standalone.
+# shellcheck disable=SC2016  # the section text expands in the copied suite
 # run-tests.sh itself: an assertion that cannot run (an undefined helper) fails the suite.
 echo "== runner =="
 R_TMP="$(mktemp -d)"

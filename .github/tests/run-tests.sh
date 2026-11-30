@@ -8,6 +8,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC2034  # REPO is used by the section-*.sh files
 REPO="$(cd "$HERE/../.." && pwd)"
 fails=0
+# a command that does not exist (an undefined assertion) is a failure, also inside $(...):
+# the log file counts the ones a subshell lost
+CNF_LOG="$(mktemp)"
+command_not_found_handle() {
+    echo "FAIL command not found: $1" >&2
+    echo "$1" >>"$CNF_LOG"
+    return 127
+}
 
 check() { # name  expected-substring  actual-output
     if grep -qF -- "$2" <<<"$3"; then
@@ -28,11 +36,22 @@ check_rc() { # name  expected-exit-code  actual-exit-code
     fi
 }
 
+check_absent() { # name  forbidden-substring  actual-output
+    if grep -qF -- "$2" <<<"$3"; then
+        echo "FAIL $1 — must NOT contain: $2"
+        fails=$((fails + 1))
+    else
+        echo "ok   $1"
+    fi
+}
+
 for section in "$HERE"/section-*.sh; do
     # shellcheck source=/dev/null
     source "$section"
 done
 
+fails=$((fails + $(wc -l <"$CNF_LOG" | tr -d " ")))
+rm -f "$CNF_LOG"
 echo "---"
 if [[ "$fails" -eq 0 ]]; then
     echo "ALL PASS"
