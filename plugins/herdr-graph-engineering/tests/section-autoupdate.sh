@@ -73,7 +73,7 @@ u() { # script args...: with every client folder in the temporary folder
 ulog() { cat "$U_TMP/log" 2>/dev/null; }
 HOME="$U_TMP/home" OPENCODE_CONFIG_DIR="$U_TMP/home/oc" bash "$U_REPO/install-skills.sh" opencode --global >/dev/null
 
-check "the skill says which hooks change without a restart" "its hook scripts run from that folder" "$(cat "$PLUGIN/skills/auto-update/SKILL.md")"
+check "the skill says which hooks change without a restart" "its hook scripts run from that folder" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 
 echo "-- the toggle"
 check "off by default" "AUTOUPDATE off" "$(u session autoupdate status)"
@@ -150,11 +150,12 @@ git -C "$U_REPO" worktree add -q -b feat/x "$U_TMP/wt-x" main
 u lane new --repo "$U_REPO" --lane x --pattern solo --idea x --gate true --branch feat/x --workspace w-x >/dev/null
 for n in impl tests; do u lane node --repo "$U_REPO" --lane x --node "$n" --status "done" --result pass >/dev/null; done
 u lane set --repo "$U_REPO" --lane x --key pr --value https://github.com/o/mkt/pull/7 >/dev/null
+echo '{"nameWithOwner":"o/mkt"}' >"$U_TMP/repo.json"
 jq -cn --arg h "$(git -C "$U_TMP/wt-x" rev-parse HEAD)" '{"https://github.com/o/mkt/pull/7": {number: 7, url: "https://github.com/o/mkt/pull/7", state: "MERGED", headRefName: "feat/x", headRefOid: $h, createdAt: "2999-01-01T00:00:00Z"}}' >"$U_TMP/gh.json"
-out="$(u cleanup check --repo "$U_REPO" --lane x 2>&1)"
-check "cleanup check, a merge done elsewhere: updates" "UPDATED claude demo@mk" "$out"
+out="$(u engine tick --repo "$U_REPO" --lane x 2>&1)"
+check "engine tick, a merge done elsewhere: updates" "UPDATED claude demo@mk" "$out"
 : >"$U_TMP/log"
-out="$(u cleanup check --repo "$U_REPO" --lane x 2>&1)"
+out="$(u engine tick --repo "$U_REPO" --lane x 2>&1)"
 check_absent "the same pull request updates only once" "claude plugin" "$(ulog)"
 u session set --key pane --value w1:p1 >/dev/null
 HERDR_GRAPH_NO_SIGNAL=1 u notify reconcile --session graph >/dev/null 2>&1
@@ -174,13 +175,34 @@ echo "-- the sweep uses the toggle of the lane owner's session"
 u session autoupdate off >/dev/null
 u session set --session two --key orchestrator --value boss >/dev/null
 u session autoupdate on --session two >/dev/null
-u lane set --repo "$U_REPO" --lane x --key owner --value boss >/dev/null
-u lane set --repo "$U_REPO" --lane x --key pr --value https://github.com/o/mkt/pull/10 >/dev/null
-jq -c '{"https://github.com/o/mkt/pull/10": (.[] | .number = 10 | .url = "https://github.com/o/mkt/pull/10")}' "$U_TMP/gh.json" >"$U_TMP/gh.tmp" && mv "$U_TMP/gh.tmp" "$U_TMP/gh.json"
+# a merged lane is final, so the second merge is another lane's, owned by boss
+git -C "$U_REPO" worktree add -q -b feat/y "$U_TMP/wt-y" main
+u lane new --repo "$U_REPO" --lane y --pattern solo --idea y --gate true --branch feat/y --workspace w-y --owner boss >/dev/null
+for n in impl tests; do u lane node --repo "$U_REPO" --lane y --node "$n" --status "done" --result pass >/dev/null; done
+u lane set --repo "$U_REPO" --lane y --key pr --value https://github.com/o/mkt/pull/10 >/dev/null
+jq -c --arg h "$(git -C "$U_TMP/wt-y" rev-parse HEAD)" '{"https://github.com/o/mkt/pull/10": (.[] | .number = 10 | .url = "https://github.com/o/mkt/pull/10" | .headRefName = "feat/y" | .headRefOid = $h)}' "$U_TMP/gh.json" >"$U_TMP/gh.tmp" && mv "$U_TMP/gh.tmp" "$U_TMP/gh.json"
 urelease 1.5.0
-out="$(u cleanup check --repo "$U_REPO" --lane x 2>&1)"
+out="$(u engine tick --repo "$U_REPO" --lane y 2>&1)"
 check "on only in the owner's session: updates" "UPDATED claude demo@mk" "$out"
 check_absent "no missing function" "command not found" "$out"
 
-check "the skill sets only this toggle" "session.sh\" autoupdate on" "$(cat "$PLUGIN/skills/auto-update/SKILL.md" 2>/dev/null)"
+echo "-- a pr: draft lane, done with its PR open, updates when that PR merges later"
+git -C "$U_REPO" worktree add -q -b feat/z "$U_TMP/wt-z" main
+printf -- "- pr: draft\n" >"$U_TMP/draft.yaml"
+u lane new --repo "$U_REPO" --lane z --pattern solo --idea z --gate true --branch feat/z --workspace w-z --owner boss --definition "$U_TMP/draft.yaml" >/dev/null
+for n in impl tests; do u lane node --repo "$U_REPO" --lane z --node "$n" --status "done" --result pass >/dev/null 2>&1; done
+u lane set --repo "$U_REPO" --lane z --key pr --value https://github.com/o/mkt/pull/11 >/dev/null
+zpr() { jq -c --arg h "$(git -C "$U_TMP/wt-z" rev-parse HEAD)" --arg s "$1" --argjson d "$2" '{"https://github.com/o/mkt/pull/11": (.[] | .number = 11 | .url = "https://github.com/o/mkt/pull/11" | .headRefName = "feat/z" | .headRefOid = $h | .state = $s | .isDraft = $d)}' "$U_TMP/gh.json" >"$U_TMP/gh.tmp" && mv "$U_TMP/gh.tmp" "$U_TMP/gh.json"; }
+zpr OPEN true
+u engine tick --repo "$U_REPO" --lane z >/dev/null 2>&1
+check "the draft lane is done before the merge" "done" "$(yq -r .state "$U_REPO/.git/herdr-graph/z.yaml")"
+urelease 1.6.0
+zpr MERGED false
+out="$(u engine tick --repo "$U_REPO" --lane z 2>&1)"
+check "its PR merged later: updates" "UPDATED claude demo@mk" "$out"
+: >"$U_TMP/log"
+u engine tick --repo "$U_REPO" --lane z >/dev/null 2>&1
+check_absent "once" "claude plugin" "$(ulog)"
+
+check "the skill sets only this toggle" "session.sh\" setting" "$(cat "$PLUGIN/skills/settings/SKILL.md" 2>/dev/null)"
 rm -rf "$U_TMP"

@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # check-marketplaces.sh [ROOT...] -- consistency of each marketplace root (a folder
 # holding .claude-plugin/marketplace.json and .agents/plugins/marketplace.json),
-# which `claude plugin validate` does not cover. Defaults to the repository root
-# and archived/. Reads files only; runs nothing from any plugin.
-# A maintained root (any not named archived) must also keep each plugin usable in
+# which `claude plugin validate` does not cover. Defaults to the repository root.
+# Reads files only; runs nothing from any plugin. Each plugin must also be usable in
 # Claude Code, Codex and OpenCode (AGENTS.md, "Three clients").
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-[ "$#" -gt 0 ] || set -- . archived
+[ "$#" -gt 0 ] || set -- .
 fails=0
 fail() { echo "FAIL $*"; fails=$((fails + 1)); }
 
@@ -30,7 +29,7 @@ three_clients() { # root, plugin name, plugin folder
     if [ -f "$dir/hooks/hooks.json" ] && ! ls "$dir"/opencode/*.js >/dev/null 2>&1; then
         fail "$root: $name: it has hooks and no OpenCode plugin (opencode/*.js) to do their work"
     fi
-    section="$(awk '/^## / { on = ($0 == "## Clients") } on' "$dir/README.md" 2>/dev/null)"
+    section="$(awk '/^## / { on = ($0 == "## Clients") } on' "$dir/README.md" 2>/dev/null)" || section=""
     if [ -z "$section" ]; then
         fail "$root: $name: README.md has no Clients section"
     else
@@ -64,7 +63,7 @@ for root in "$@"; do
         [ "$(jq -r '.version' "$dir/.claude-plugin/plugin.json")" = \
           "$(jq -r --arg n "$name" '.plugins[] | select(.name == $n) | .version' "$claude")" ] ||
             fail "$root: $name: plugin.json and the Claude marketplace entry differ in version"
-        [ "$(basename "$root")" = archived ] || three_clients "$root" "$name" "$dir"
+        three_clients "$root" "$name" "$dir"
     done
     echo "checked $root: $(wc -w <<<"$listed" | tr -d ' ') plugins"
 done

@@ -1,0 +1,65 @@
+# Done, closing and adopting
+
+<!-- Read by the orchestrator when the orchestrate skill (or a DO line) points here. Paths are relative to this file's skill: the scripts are in ../scripts/ seen from here, written ../../scripts/ as in the skills. -->
+
+## Done
+
+**Only the engine records done.** `engine.sh tick` moves a lane to DONE when the lane's definition of done holds. That definition is the one rule: the `done` row of the `settings` skill's table (evaluated by `src/done.sh`). No command records done by hand. `engine.sh why --lane L` says in one line what still holds a lane, and who acts.
+
+**Check the brief before done.** Do this when a lane's last node passed, before the engine can make it landable or done, and before any merge.
+
+1. List each numbered ask: the lane's brief, its idea, and each ask added later (lane notes). A brief without numbers: number its asks yourself.
+2. For each ask, find the evidence in `git log` and the diff, or in the report file. The agent's checklist and the pull request text are claims, not evidence.
+3. An ask with no evidence is missing. Then do one of these:
+   - Keep the lane open: `lane.sh done-extra --lane L --text "ask <n>: <what is missing>"`, and send it back to the implementer. Start the text with `ask <n>`: such an unmet criterion keeps the lane from landable and done, and `merge.sh` refuses to merge.
+   - Record the leftovers as a follow-up lane: start it, or queue it (`session.sh add --list queued`). Name it and the missing asks in a `lane.sh note` and to the user, and have the implementer name them in the pull request body. Never drop an ask without telling the user.
+
+A condition the user set for done ("done only after I check it live") goes into `lane.sh done-extra` **when they say it**. Do not start its text with `ask <n>` if it can only be met after the merge: at the merge it becomes a follow-up note, never a block. Mark a criterion met (`lane.sh done-extra --met <n>`) only after you checked it. Never mark one met, or answer a question, to get a lane to done.
+
+**You never open or edit a pull request**, except in an `atomic` lane (its pr nodes, running.md). The lane's implementer opens it and writes its title and body, because it has the context (`../../references/brief-format.md`, "The pull request section"). About to run `gh pr create`, or `gh pr edit` for a title or body? Stop: send the lane's implementer a follow-up instead. When its agent is gone or its tab is closed, start a new implementer in the lane (one writer at a time) and brief it with that section. When it ends with `question` because the push or `gh` failed, the lane waits: record the question with its exact reason and put it to the user (section 4). `merge.sh` merges only the lane's recorded pull request.
+
+**Check the title and body.** They are claims. Compare them with `git -C <worktree> log <base>..HEAD` and the diff: they name only what the branch contains, list each missing ask under "Asked but not in this diff", and follow the repository's conventions. Send what is wrong back to the implementer.
+
+What you do for each check of the pattern's done list; the engine does the rest:
+
+- `{gate: <node>}`: nothing; the engine reads the gate's result.
+- `draft-pr`: the lane's draft pull request, which its implementer opened. Check it as the **pr node** step says (section 3), and its title and body as above. Record it: `lane.sh set --key pr --value <its url>`. No pull request, or a branch head it does not have: send the implementer back.
+- `report`: show the user the report file's answer in a few lines, with its path.
+- `{human: <question>}`: ask the user (a `DO <lane> ask` line). While AFK and auto-merge are on for the lane, decide it at once instead, as the `settings` skill's `afk` section, "Human nodes while AFK and auto-merge are on" says.
+- `posted-review`: section "Reviews" below passed for every pull request of the lane.
+
+At lane done, run `close-done.sh --lane L --repo R`: every agent and gate tab of the lane closes (except one still `working` or `blocked`: run it again when that agent settles). Notify once: `herdr notification show "<lane> done" --body "<one line>"`.
+
+You may commit and push the lane branch without asking, and the lane's implementer opens its draft pull request without asking. **Ask before** marking a pull request ready, posting to a pull request or issue, or anything outside the lane's checkout. **Never** merge unless auto-merge is on for that lane, and then only with `bash "../../scripts/merge.sh" run --lane L --repo R` (the `settings` skill (`auto-merge`); it also marks the draft ready). **Never** approve, force-push or delete a branch.
+
+**Versions are set at merge time.** Lanes do not bump versions in their branches; say so in a brief when the repository asks for a bump. Right before a merge (yours, or when you tell the user it is ready), run `bash "../../scripts/bump-at-merge.sh" --repo <worktree>` (add `--base origin/<branch>` for a pull request that does not target the default branch), push, wait for CI, then merge; one pull request at a time (the `concurrency` skill). `merge.sh run` and `sweep` refuse a missing or stale version, and their `next:` action is this command and a push.
+
+## After a merge
+
+`engine.sh tick` reads the lane's own pull request and settles a verified merge once: the nodes not done are skipped by the merge, the open questions are withdrawn, and an unmet after-merge criterion becomes a follow-up note with a `DO <lane> follow-up` line. Then the lane moves to DONE once its agents are released: auto-done does it (the `settings` skill, `auto-done`), or ask the user once and on their yes run `dispose.sh --lane L --repo R --yes`. A gone agent gives no feedback: on a `FEEDBACK <lane>` line, collect it first (`dispose.sh` refuses auto-done with `NOT DISPOSED: feedback due`). A lane whose definition ends before the merge (`pr: draft` or `pr: ready`) is DONE with its pull request open; its later merge is settled the same way, once, and the lane stays DONE.
+
+## Close
+
+Only `engine.sh close --lane L --repo R [--yes]` closes a lane, and only a DONE one. While auto-close is on (the `settings` skill, `auto-close`) the tick closes it. While it is off the tick asks one question, "Close lane L?". The question being asked is not a yes. On the user's yes: `lane.sh answer --lane L --id <id> --text "<their answer>"`, then `engine.sh close --lane L --repo R --yes` at once. A `FORWARD` line comes first (Reviews, step 8): no close runs until the findings are forwarded or declined.
+
+The close releases only what the lane recorded at its creation, each by its exact id, and checks a worktree before it removes it (`herdr worktree remove`, never `--force`); the branch is always kept. On `NOT CLOSED: <reason>` the lane stays DONE: show the user the reason. For a kept worktree, the user's "keep it" is `lane.sh own --lane L --entry <n> --transferred <question id>`, then close again. A failed release is retried by the next tick.
+
+The graph panel's `[x]` on a DONE lane sends you "Clean up lane L": treat it as the user asking to close it, and still confirm before `engine.sh close --yes`. `lane.sh clear --lane L` only moves a closed lane's file to `closed/cleared/` (the panel's `[x]` on a CLOSED lane, `[clear all reviews]` and `[clear all]`). `restore.sh --lane L --repo R` (the panel's `[restore]`) brings a closed lane back: to DONE when it was done (paused, "restored by the user", so auto-close does not undo it; `engine.sh resume --lane L` lets it close), else to the state its facts prove; its worktree from the kept branch, and its agent, resumed from the recorded kind and session id. On `AGENT NOT RESTORED`, tell the user the reason it prints.
+
+
+## Adopting an agent
+
+Only when the user explicitly asks to take over or watch agents that run outside the graph (such as ones they started themselves). Never adopt an agent on your own, also under AFK, whatever `herdr agent list`, `drift.sh`, `resume.sh` or startup show. Adopt only the agents they name; for "all", show the list and get a yes. This is not the owner change of section 1, which takes over a lane that already exists. Take `name`, `agent_status` and `cwd` from `herdr agent list`; no name: `herdr agent rename <pane id> <name>`. A folder outside git cannot be adopted: say so. A lane name must also differ across repositories (the panel tracks lanes by name): one based on the agent name, cut to 24 characters, works. Adopting replaces sections 2 and 3: no new worktree, tab, agent or role brief.
+
+**Still at work** (working, blocked, or idle with work left): `bash "../../scripts/adopt.sh" --agent <name> --idea "<what it is doing>" --access read|write --lane L`. It refuses an agent a lane already records and a second writer in a checkout, makes a one-node lane (node `work`), records no tab, and sends the agent the result protocol once if it is not blocked (`PROTOCOL NOT SENT`: later, `adopt.sh --protocol --lane L`). Its cleanup closes the record only.
+
+**Already finished** (its whole assignment is done): use the `adopt` pattern, not `adopt.sh`, which sends the protocol to an idle or done agent. Check that no open lane records the agent (`status.sh --text`), check its evidence and send nothing. The repository `R` is the first entry of `git -C <cwd> worktree list --porcelain`. Then run together:
+
+```bash
+bash "../../scripts/lane.sh" new --repo R --lane L --pattern adopt --idea "<what it did>" --owner <your name>
+bash "../../scripts/lane.sh" set --repo R --lane L --key pr --value <url>   # only its own pull request, checked
+bash "../../scripts/lane.sh" node --repo R --lane L --node work --status done --result pass --ref <evidence> --agent <agent name>
+bash "../../scripts/engine.sh" close --repo R --lane L --yes   # the user asked to adopt it: that is the yes
+```
+
+The engine moves it to DONE once `work` passed with its evidence, and the close takes it to CLOSED at once (an open pull request of its own keeps it open: the close says so). Pass no `--branch`, `--workspace` or `--tab`: the graph did not create these, so it must never close or remove them. The pattern's question is for a lane left open: ask it before closing only when the user wants to look first. This replaces section 5 for such a lane. `lane.sh clear` takes it off CLOSED.

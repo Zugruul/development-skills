@@ -84,12 +84,12 @@ while IFS= read -r r; do
     seen="$seen|$d|"
     for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
-        hit="$(read_json "$f" | jq -r --arg a "$agent" 'select(.status != "closed" and any(.nodes[]; .agent == $a)) | .lane')"
+        hit="$(read_json "$f" | jq -r --arg a "$agent" 'select(.state != "closed" and any(.nodes[]; .agent == $a)) | .lane')"
         [ -z "$hit" ] || die "NOT ADOPTED: lane $hit already records agent $agent ($f)" 6
         # 3. never a second writer in a checkout
         [ "$access" = write ] || continue
         [ "$d" = "$(lane_dir "$wt")" ] || continue
-        other="$(read_json "$f" | jq -r --arg b "$branch" --arg w "$ws" '. as $l | select(.status != "closed" and (($b != "" and .branch == $b) or ($w != "" and .workspace == $w)))
+        other="$(read_json "$f" | jq -r --arg b "$branch" --arg w "$ws" '. as $l | select(.state != "closed" and (($b != "" and .branch == $b) or ($w != "" and .workspace == $w)))
             | [.nodes | to_entries[] | .key as $n | select((.value.status == "running" or .value.status == "blocked") and $l.graph[$n].access == "write") | "\(.value.agent // "a gate") (lane \($l.lane), node \($n))"][0] // empty')"
         [ -z "$other" ] || die "NOT ADOPTED: $other already writes in that checkout; adopt $agent with --access read, or wait" 6
     done

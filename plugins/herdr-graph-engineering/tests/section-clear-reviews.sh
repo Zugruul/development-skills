@@ -24,7 +24,7 @@ PR=https://github.com/o/r/pull
 
 echo "== clear reviews: no closed review lane, no button =="
 rg_ lane new --repo "$RA" --lane plain-gone --pattern investigate --idea a >/dev/null
-rg_ lane close --repo "$RA" --lane plain-gone >/dev/null
+lane_close_fixture rg_ "$RA" plain-gone >/dev/null
 rg_ lane new --repo "$RA" --lane rv-open --pattern review --idea "review 1" --input pr="$PR/1" >/dev/null
 out="$(rg_ panel --frame --width 48)"
 check "with no closed review lane the header has only [clear all]" "1" "$(grep -cE "^ CLOSED \(1\) +\[clear all\]$" <<<"$out")"
@@ -37,13 +37,13 @@ echo "== clear reviews: the button =="
 # in another repository; closed lanes that are not reviews: a custom pattern on a feature
 # branch, and a solo lane on a look/pr-<n> branch (the recorded pattern wins over the branch)
 rg_ lane new --repo "$RA" --lane rv-a --pattern review --idea "review 2" --input pr="$PR/2" >/dev/null
-rg_ lane close --repo "$RA" --lane rv-a >/dev/null
+lane_close_fixture rg_ "$RA" rv-a >/dev/null
 rg_ lane new --repo "$RB" --lane rv-stack --pattern-file "$PLUGIN/patterns/investigate.yaml" --idea stack --branch look/pr-7 >/dev/null
-rg_ lane close --repo "$RB" --lane rv-stack >/dev/null
+lane_close_fixture rg_ "$RB" rv-stack >/dev/null
 rg_ lane new --repo "$RA" --lane custom-gone --pattern-file "$PLUGIN/patterns/investigate.yaml" --idea c --branch feat/x >/dev/null
-rg_ lane close --repo "$RA" --lane custom-gone >/dev/null
+lane_close_fixture rg_ "$RA" custom-gone >/dev/null
 rg_ lane new --repo "$RA" --lane solo-gone --pattern solo --idea s --gate "npm test" --branch look/pr-9 >/dev/null
-rg_ lane close --repo "$RA" --lane solo-gone >/dev/null
+lane_close_fixture rg_ "$RA" solo-gone >/dev/null
 out="$(rg_ panel --frame --width 48)"
 check "the CLOSED header shows [clear all reviews] left of [clear all]" "1" "$(grep -cE "^ CLOSED \(5\) +\[clear all reviews\] \[clear all\]$" <<<"$out")"
 check "the header still ends one column short of the right edge" "47" "$(grep "CLOSED" <<<"$out" | jq -Rr 'length')"
@@ -80,7 +80,7 @@ check "the CLOSED count drops" "CLOSED (3)" "$out"
 check "the button goes with the last closed review lane" "1" "$(grep -cE "^ CLOSED \(3\) +\[clear all\]$" <<<"$out")"
 check_absent "the panel touches no worktree or branch" "worktree" "$(cat "$R_TMP/calls.log")"
 rg_ lane new --repo "$RA" --lane rv-c --pattern review --idea "review 3" --input pr="$PR/3" >/dev/null
-rg_ lane close --repo "$RA" --lane rv-c >/dev/null
+lane_close_fixture rg_ "$RA" rv-c >/dev/null
 out="$(printf 'RR' | rg_ panel --frame --width 48 --feed)"
 check "the old key R clears nothing" "1" "$(rhas "$RDA/closed/rv-c.yaml")"
 r="$(rrow "CLOSED (4)")"

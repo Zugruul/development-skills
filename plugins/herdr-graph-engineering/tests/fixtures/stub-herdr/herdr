@@ -6,6 +6,8 @@
 # Every call is appended to $HERDR_STUB_DIR/calls.log.
 set -uo pipefail
 d="${HERDR_STUB_DIR:?HERDR_STUB_DIR is not set}"
+# a stub whose state folder is gone fails, so a process that outlived its test stops at its next call
+[ -d "$d" ] || { echo "stub herdr: $d is gone" >&2; exit 1; }
 state="$d/state.json"
 [ -s "$state" ] || printf '{}' >"$state"
 printf '%s\n' "$*" >>"$d/calls.log"
@@ -45,7 +47,10 @@ fi
 cmd="${1:-} ${2:-}"
 case "$cmd" in
     "agent list") ok "$(st | jq -c '{agents: [.agents[]]}')" ;;
-    "workspace list") ok "$(st | jq -c '{workspaces: (.workspaces // [])}')" ;;
+    "workspace list")
+        # state.workspace_list = "fail" refuses
+        [ "$(st | jq -r '.workspace_list // "ok"')" = ok ] || fail workspace_list_failed "refused"
+        ok "$(st | jq -c '{workspaces: (.workspaces // [])}')" ;;
     "workspace close")
         # Closes the workspace with every agent in it. state.workspace_close = "fail" refuses.
         [ "$(st | jq -r '.workspace_close // "ok"')" = ok ] || fail workspace_group_close_required "refused"
@@ -91,6 +96,8 @@ case "$cmd" in
         # state.resume = "fail": a start that passes native arguments after -- (a resume) fails
         case " $* " in *" -- "*) [ "$(st | jq -r '.resume // "ok"')" = ok ] || fail agent_start_failed "no such session" ;; esac
         mode="$(st | jq -r '.start // "ok"')"
+        # state.start = "fail": the start fails
+        [ "$mode" != fail ] || fail agent_start_failed "refused"
         new="$(st | jq -c --arg n "$name" --arg p "$pane" --arg k "$kind" --arg m "$mode" '
             .agents[$n] = {name: $n, pane_id: $p, tab_id: (($p | split(":")[0]) + ":t1"),
                            workspace_id: ($p | split(":")[0]), agent: $k,
@@ -199,7 +206,10 @@ case "$cmd" in
         if [ -n "$root" ] && [ -d "$co" ]; then
             err="$(git -C "$root" worktree remove "$co" 2>&1)" || fail worktree_dirty "$err"
         fi
-        save "$(st | jq -c --arg w "$w" '.worktrees_removed += [$w] | .workspaces = [(.workspaces // [])[] | select(.workspace_id != $w)]')"
+        # state.after_remove: fields that replace the state once the removal succeeded (a workspace herdr
+        # left open, a list or a close that fails from then on)
+        save "$(st | jq -c --arg w "$w" '.worktrees_removed += [$w] | .workspaces = [(.workspaces // [])[] | select(.workspace_id != $w)]
+            | . + (.after_remove // {}) | del(.after_remove)')"
         ok '{"type":"worktree_removed"}' ;;
     "worktree open")
         # state.worktree_open = "fail" refuses. Opens workspace w-open<n> with one pane on --path.
@@ -240,6 +250,8 @@ case "$cmd" in
         [ -n "$t" ] || fail tab_not_found "tab ${3:-} not found"
         ok "$(jq -cn --argjson t "$t" '{type: "tab_info", tab: $t}')" ;;
     "tab close")
+        # state.tab_close = "fail" refuses
+        [ "$(st | jq -r '.tab_close // "ok"')" = ok ] || fail tab_close_failed "refused"
         st | jq -e --arg t "${3:-}" '(.tabs // {}) | has($t)' >/dev/null || fail tab_not_found "tab ${3:-} not found"
         save "$(st | jq -c --arg t "${3:-}" 'del(.tabs[$t]) | .tabs_closed += [$t]')"
         ok '{"type":"tab_closed"}' ;;

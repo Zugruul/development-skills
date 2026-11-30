@@ -11,18 +11,6 @@ Plugins that teach coding agents to work in [Herdr](https://herdr.dev) and to de
 | [`herdr-simple-orchestrate`](plugins/herdr-simple-orchestrate/README.md) | Deprecated: the old orchestrator role and multi-PR code review | `herdr` plugin |
 | [`ui-design`](plugins/ui-design/README.md) | Mock UI options and let the human decide | `bash`, `jq`, `git`, `socat` |
 
-### Archived plugins
-
-`spec-workflow`, `remote-compute`, `peer-review`, `scaffold-project` and `herdr-development-skills` are **archived**. They are no longer in this marketplace. They have their own marketplace in [`archived/`](archived/README.md), installed from a clone:
-
-```bash
-git clone https://github.com/Zugruul/development-skills.git
-claude plugin marketplace add ./development-skills/archived
-claude plugin install spec-workflow@development-skills-archived
-```
-
-**Had one of them installed from here?** This is a breaking change: once your copy of this marketplace updates, Claude Code can no longer load it. Follow [Moving an existing install](archived/README.md#moving-an-existing-install).
-
 ## Client support
 
 | Plugin | Claude Code | Codex | OpenCode |
@@ -215,8 +203,8 @@ bash plugins/herdr/tests/run-tests.sh                    # hermetic: runs agains
 bash plugins/herdr-graph-engineering/tests/run-tests.sh
 bash plugins/herdr-simple-orchestrate/tests/run-tests.sh
 bash plugins/ui-design/tests/run-tests.sh                # hermetic: stub socat, the hub handler driven on stdin
-bash .github/tests/run-tests.sh                          # install-skills.sh and check-marketplaces.sh
-bash .github/scripts/check-marketplaces.sh               # both marketplaces, root and archived
+bash .github/tests/run-tests.sh                          # install-skills.sh, check-marketplaces.sh and the release scripts
+bash .github/scripts/check-marketplaces.sh               # the marketplace: manifests, sources, the three clients
 ```
 
 To try your changes, point the marketplace at your clone instead. With a `directory` source, skill edits reach new sessions immediately (no version bump):

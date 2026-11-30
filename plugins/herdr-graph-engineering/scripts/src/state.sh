@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# src/state.sh -- sourced by the scripts one level up; not run by itself.
+# The lane states and the one transition table. engine.sh decides a move; lane.sh transition
+# checks it against this table and writes it. No other code writes .state.
+#   States: planning, working, reviewing, landable, merged, done, closed.
+#   paused: a stored user order (engine.sh pause|resume), not a state.
+#   needs:  derived, never stored: true while a question of the user's is open.
+#   shown:  closed > done > merged > needs > paused > state.
+# shellcheck disable=SC2016,SC2034
+
+LANE_STATES="planning working reviewing landable merged done closed"
+
+# STATE_JQ defines, for a lane file as `.`:
+#   isplan($n)       a plan or planner node, and the reviews and approvals of only that plan
+#   isreview($n)     a review node
+#   report_lane      a lane whose definition ends with a report or a posted review
+#   finished         every node done or skipped
+#   node_state       the state the node facts prove: planning, working, reviewing, landable or done
+#   allowed($a; $b)  the table (plan table D): may a lane move from $a to $b
+#   open_user_qs     the open questions of the user's (the retry-clock advice, cleanup and
+#                    merged-early questions hold nothing)
+#   needs            open_user_qs is not empty
+#   report_evidence  a report lane passed with its report file, or posted its reviews (or the user said no)
+#   report_done      a report lane whose check is met: the engine moves it to done
+#   shown            the state a reader shows
+STATE_JQ='
+    def deps($n): .graph[$n].needs // [];
+    def isplan($n): . as $l | ($n | test("^(re)?plan($|-)")) or $l.graph[$n].agent == "planner"
+        or (($l.graph[$n].agent == "reviewer" or $l.graph[$n].human != null)
+            and ($l | deps($n) | length) > 0 and all($l | deps($n)[]; . as $d | $l | isplan($d)));
+    def isreview($n): ((.graph[$n].agent // "") | IN("reviewer", "pr-reviewer"))
+        or (.graph[$n].agent != null and ($n | test("(^|-)review($|-|[0-9])")));
+    def review_lane: ((.pattern // "") | IN("review", "review-stack"))
+        or (((.pattern // "") | IN("", "custom")) and ((.branch // "") | test("^look/pr-[0-9]+$")));
+    # adopt: an already finished agent, its work node the evidence (closing.md, "Adopting an agent")
+    def report_lane: review_lane or any((.done // [])[]; . == "report" or . == "posted-review")
+        or (.pattern // "") == "adopt";
+    def over($n): (.nodes[$n].status // "waiting") | IN("done", "skipped");
+    def finished: . as $l | all(.graph | keys_unsorted[]; . as $n | $l | over($n));
+    def passed: all(.nodes[]; .status == "skipped" or (.status == "done" and ((.result // "") | IN("", "pass"))));
+    # the current node: the first running or blocked one, else where a failed node or one that
+    # asks for changes sends the work, else the first node ready to start
+    def current:
+        . as $l | (.graph | keys_unsorted) as $order
+        | ([$order[] | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))][0]) as $run
+        | ([$order[] | select(($l.nodes[.].status // "") == "failed"
+              or (($l.nodes[.].status // "") == "done" and $l.nodes[.].result == "changes")
+              or (($l.nodes[.].status // "") == "done" and $l.nodes[.].result == "fail" and $l.graph[.].agent != null))
+            | ($l.graph[.].retry.to // .)][0]) as $back
+        | ([$order[] | . as $n | select(($l | over($n) | not) and all($l | deps($n)[]; . as $d | $l | over($d)))][0]) as $ready
+        | $run // $back // $ready;
+    def stage_of($n): . as $l
+        | if ($l.graph[$n].human != null) and (($l | deps($n)) | length) > 0 then $l | stage_of(deps($n)[0])
+          elif isplan($n) then "planning" elif review_lane or isreview($n) then "reviewing" else "working" end;
+    def node_state:
+        current as $cur
+        | if $cur != null then stage_of($cur)
+          elif report_lane then "done"
+          else "landable" end;
+    # plan table D. done -> closed only through engine.sh close (lane.sh transition --closed, the
+    # file in closed/); closed -> a state only through a restore (.restored); done leaves by neither
+    # a fact nor a reopen
+    def allowed($a; $b): . as $l
+        | if $a == "closed" then
+              (if $l.restored == "done" then $b == "done"
+               elif $l.restored == "open" then ($b | IN("planning", "working", "reviewing", "landable"))
+               else false end)
+          else
+              ({planning:  ["working", "merged"],
+                working:   ["reviewing", "landable", "merged", "done"],
+                reviewing: ["working", "landable", "merged", "done"],
+                landable:  ["working", "merged", "done"],
+                merged:    ["done"]}[$a] // []) | index($b) != null
+                or ($a == "planning" and $b == "done" and ($l | report_lane))
+          end;
+    def open_user_qs: [(.questions // [])[] | select(.answer == null
+        and ((.kind // "") | IN("cleanup", "merged-early", "advice", "close") | not)
+        and (.kind != null or ((.text // "") | startswith("Cleanup ") | not)))];
+    def needs: (open_user_qs | length) > 0;
+    # the evidence of a report lane: every agent node passed (or was skipped); a posted-review lane:
+    # each post node passed with the posted review as its ref, or was skipped (the user said no at
+    # approve); else (report): the last agent node holds the report file as its ref
+    def report_evidence: . as $l
+        | [.graph | keys_unsorted[] | select($l.graph[.].agent != null)] as $agents
+        | ($agents | map(select($l.graph[.].agent != "poster"))) as $work
+        | all($work[]; ($l.nodes[.].status // "") == "skipped"
+              or (($l.nodes[.].status // "") == "done" and ($l.nodes[.].result // "") == "pass"))
+          and (if review_lane or any((.done // [])[]; . == "posted-review") then
+                  all($agents[] | select($l.graph[.].agent == "poster"); ($l.nodes[.].status // "") == "skipped"
+                      or (($l.nodes[.].status // "") == "done" and ($l.nodes[.].result // "") == "pass" and ($l.nodes[.].ref // "") != ""))
+               else ($work | length) > 0 and ($l.nodes[$work[-1]].ref // "") != "" end);
+    # the report or posted-review check of the definition of done: every node over, its evidence,
+    # nothing of the user open (a question of theirs, an unmet extra criterion)
+    def report_done: report_lane and current == null and (needs | not) and report_evidence
+        and ([(.done_extra // [])[] | select(.met != true and ((.dropped // false) | not))] | length) == 0;
+    def shown: (.state // "working") as $s
+        | if $s == "closed" or $s == "done" or $s == "merged" then $s
+          elif (.paused // null) != null then
+              (if any((.questions // [])[]; .kind == "hold-release" and .answer == null) then "needs" else "paused" end)
+          elif needs then "needs" else $s end;'

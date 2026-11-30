@@ -160,7 +160,8 @@ a lane set --repo "$A_REPO" --lane k --key pr --value https://github.com/o/r/pul
 anodes k
 a session automerge on --repo "$A_REPO" --lane k >/dev/null
 note 42 "$billing."
-agh "$(apr k 6 OPEN "$bcheck")"
+# the queue head m is read too (#647): its check failed, so it holds nobody back
+agh "$(jq -cs add <(apr m 1 OPEN '.statusCheckRollup[0].conclusion = "FAILURE"') <(apr k 6 OPEN "$bcheck"))"
 out="$(a merge sweep --repo "$A_REPO" 2>/dev/null)"
 check "the sweep merges it, and its line names the skipped check" "MERGED k https://github.com/o/r/pull/6 (CI skipped, not started for billing: build)" "$out"
 check "gh merged it" "pr merge https://github.com/o/r/pull/6" "$(cat "$A_TMP/gh.log")"
@@ -168,7 +169,7 @@ check "the merge record names it" "every CI check that ran passed; skipped, not 
 rm "$A_REPO/.git/herdr-graph/k.yaml"  # the sweeps below count the lanes that wait
 rm "$A_TMP/annotations-42.json"
 a decide seen >/dev/null
-check "auto-merge skill: billing counts as skipped" "counts as skipped" "$(cat "$PLUGIN/skills/auto-merge/SKILL.md")"
+check "auto-merge skill: billing counts as skipped" "counts as skipped" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 ag() { git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t "$@"; }
 ready() { agh "$(apr m 1 OPEN)"; check "$1" "MERGE READY m" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"; }
 echo one >"$A_TMP/wt-m/own.txt"; mkdir -p "$A_TMP/wt-m/plugins/p"; printf 'name = "p"\nversion = "0.1.0"\n' >"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"
@@ -193,11 +194,10 @@ check "and name the gate to rerun, on which commit" "rerun gate $gnode on $(ag r
 check "the sweep says what the lane waits for" "WAIT m " "$(a merge sweep --repo "$A_REPO")"
 check "with the next action" "; next: rerun" "$(a merge sweep --repo "$A_REPO")"
 anodes m
-a lane set --repo "$A_REPO" --lane m --key status --value open >/dev/null
 agh "$(apr m 1 OPEN '.statusCheckRollup[0].conclusion = "FAILURE"')"
 a merge sweep --repo "$A_REPO" >/dev/null
 check "status shows a lane that waits only on its merge" "waiting to merge: CI checks not passed" "$(a status --text --repo "$A_REPO")"
-check "not as working" "WAITING TO MERGE (1)" "$(a status --text --repo "$A_REPO")"
+check "not as working" "LANDABLE (1)" "$(a status --text --repo "$A_REPO")"
 check "the panel shows the same reason" "waiting to merge: CI checks not passed" "$(a panel --frame --width 120 --interval 5 2>&1)"
 ag commit -q --allow-empty -m after-check
 check "an old verdict is not shown for a new head" "waiting to merge: new commits since the last check" "$(a status --text --repo "$A_REPO")"
@@ -294,67 +294,9 @@ check_absent "remote base: nothing merged" "pr merge" "$(cat "$A_TMP/gh.log")"
 git -C "$A_REPO" remote remove origin
 check "run merges the redone bump" "MERGED u https://github.com/o/r/pull/5" "$(a merge run --lane u --repo "$A_REPO" 2>&1)"
 
-echo "== afk cleanup: the nine checks =="
-a decide seen >/dev/null
-alane c
-a lane set --repo "$A_REPO" --lane c --key pr --value https://github.com/o/r/pull/2 >/dev/null
-anodes c
-a lane set --repo "$A_REPO" --lane c --key status --value "done" >/dev/null
-cgh() { agh "$(apr c 2 MERGED "${1:-.}")"; }
-cagents() { ast "{\"agents\": {\"z\": {\"name\": \"$1\", \"agent_status\": \"$2\", \"cwd\": \"$A_TMP/wt-c\", \"pane_id\": \"w-c:p1\"}}}"; }
-cgh; ast '{}'
-refuse_afk() { # name expected
-    : >"$A_TMP/calls.log"; out="$(a cleanup run --afk --lane c --repo "$A_REPO" 2>&1)"; rc=$?
-    check_rc "$1: waits" 6 "$rc"; check "$1" "$2" "$out"; check_absent "$1: nothing removed" "worktree remove" "$(cat "$A_TMP/calls.log")"; }
-refuse_afk "1 AFK off" "AFK is off"
-a session afk on >/dev/null
-refuse_afk "1 AFK without the removal scope" "worktree removal is not in the AFK scope"
-a session afk off >/dev/null; a session afk on --cleanup >/dev/null
-a lane done-extra --repo "$A_REPO" --lane c --text "plugin reinstalled" >/dev/null
-refuse_afk "2 an extra done criterion is unmet" "not done"
-a lane done-extra --repo "$A_REPO" --lane c --met 1 >/dev/null
-a lane set --repo "$A_REPO" --lane c --key status --value "done" >/dev/null
-a lane set --repo "$A_REPO" --lane c --key pr --value "" >/dev/null 2>&1 || yq -i '.pr = ""' "$A_REPO/.git/herdr-graph/c.yaml"
-refuse_afk "3 no recorded pull request" "no pull request is recorded"
-a lane set --repo "$A_REPO" --lane c --key pr --value https://github.com/o/r/pull/2 >/dev/null
-cgh '.state = "OPEN"'; refuse_afk "3 gh does not say merged" "OPEN"
-cgh '.headRefName = "feat/else"'; refuse_afk "3 the PR is another branch's" "branch"
-cgh; echo x >"$A_TMP/wt-c/untracked"; refuse_afk "4 an untracked file" "uncommitted"
-rm "$A_TMP/wt-c/untracked"
-echo S >"$A_TMP/wt-c/.env"; refuse_afk "5 an ignored file that matters" ".env"
-rm "$A_TMP/wt-c/.env"; mkdir -p "$A_TMP/wt-c/build"; echo x >"$A_TMP/wt-c/build/o"
-cagents someone-else idle; refuse_afk "6 another agent uses the folder" "someone-else"
-al c '.nodes | keys' >/dev/null
-a lane node --repo "$A_REPO" --lane c --node "$(al c '.graph | keys | .[0]')" --status "done" --result pass --agent claude-c >/dev/null
-cagents claude-c working; refuse_afk "6 a working agent" "working"
-ast '{}'
-a lane ask --repo "$A_REPO" --lane c --text "one thing" >/dev/null
-refuse_afk "7 another open question" "open question"
-a lane answer --repo "$A_REPO" --lane c --text ok >/dev/null
-a lane set --repo "$A_REPO" --lane c --key cleanup --value declined >/dev/null
-refuse_afk "never a kept lane" "kept"
-a lane set --repo "$A_REPO" --lane c --key cleanup --value "" >/dev/null
-a lane dismiss --repo "$A_REPO" --lane c --reason pr-merged --ref https://github.com/o/r/pull/9 --text w >/dev/null
-refuse_afk "never a lane with a dismissed entry" "dismissed"
-a lane dismiss --repo "$A_REPO" --lane c --ref https://github.com/o/r/pull/9 --undo >/dev/null
-yq -i '.adopted = true' "$A_REPO/.git/herdr-graph/c.yaml"
-refuse_afk "8 an adopted lane" "adopted"
-yq -i 'del(.adopted)' "$A_REPO/.git/herdr-graph/c.yaml"
-cgh; a cleanup check --repo "$A_REPO" --lane c >/dev/null
-: >"$A_TMP/calls.log"
-out="$(a cleanup run --afk --lane c --repo "$A_REPO" 2>&1)"; rc=$?
-check_rc "all nine hold: removed" 0 "$rc"
-check "9 through herdr" "worktree remove --workspace w-c" "$(cat "$A_TMP/calls.log")"
-check_absent "9 never forced" "--force" "$(cat "$A_TMP/calls.log")"
-closed="$(cat "$A_REPO/.git/herdr-graph/closed/c.yaml")"
-check "recorded as AFK approval, not as the user's yes" "afk-approved" "$closed"
-check_absent "never as confirmed" "cleanup = confirmed" "$closed"
-check "the question it asked is withdrawn" "withdrawn: true" "$closed"
-check "listed as partly reversible" "partly" "$(a decide digest)"
-check "with how to undo it" "restore.sh --lane c" "$(a decide digest)"
-a session afk off >/dev/null
+echo "== afk: AFK never closes a lane by itself =="
+check "engine.sh close takes only auto-close or the user's yes" "auto-close on" "$(grep -o 'auto-close on' "$PLUGIN/scripts/engine.sh" | head -1)"
 
-git -C "$A_REPO" worktree prune 2>/dev/null
 rm -rf "$A_TMP"
 export XDG_STATE_HOME="$A_STATE_OLD"; unset XDG_CONFIG_HOME
-unset -f note ubump bman bcommit ag ready aasj al agh ast dec alane anodes apr refused cgh cagents refuse_afk
+unset -f note ubump bman bcommit ag ready aasj al agh ast dec alane anodes apr refused

@@ -11,7 +11,7 @@ git -C "$O_REPO" worktree add -q -b feat/hand "$O_TMP/wt-hand" main
 O_STATE_OLD="$XDG_STATE_HOME"; export XDG_STATE_HOME="$O_TMP/state" XDG_CONFIG_HOME="$O_TMP/config"
 os() { local s="$1"; shift; (cd "$O_TMP" && PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$O_TMP" GH_STUB_DIR="$O_TMP" HERDR_ENV=1 HERDR_PANE_ID="${O_PANE:-w1:p1}" NO_COLOR=1 HERDR_GRAPH_NO_SIGNAL=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 ost() { printf '%s' "$1" >"$O_TMP/state.json"; : >"$O_TMP/calls.log"; }
-ol() { yq -r "$2" "$O_REPO/.git/herdr-graph/$1.yaml"; }
+ol() { local f="$O_REPO/.git/herdr-graph/$1.yaml"; [ -f "$f" ] || f="$O_REPO/.git/herdr-graph/closed/$1.yaml"; yq -r "$2" "$f"; }
 oagent() { jq -cn --arg n "$1" --arg s "$2" --arg d "$3" --arg p "$4" '{name: $n, pane_id: $p, tab_id: ($p | split(":")[0] + ":t3"), workspace_id: ($p | split(":")[0]), agent: "claude", agent_status: $s, state_change_seq: 1, cwd: $d, foreground_cwd: $d}'; }
 oagents() { jq -cn --argjson o "$(oagent graph idle "$O_TMP" w1:p1)" --argjson h "$(oagent claude-hand "${1:-working}" "$O_TMP/wt-hand" w2:p1)" --argjson r "$(oagent claude-two idle "$O_TMP/wt-hand" w3:p1)" '{agents: {o: $o, h: $h, r: $r}}'; }
 
@@ -33,7 +33,7 @@ check "a pane named graph still gets the block" "RESUME" "$(jq -r .hookSpecificO
 check "which says why it has no session" "no session file for this pane" "$(jq -r .hookSpecificOutput.additionalContext <<<"$out")"
 check "another pane gets nothing" "[]" "[$(printf '{}' | O_PANE=w2:p1 os resume --hook session-start)]"
 check_absent "the agent limit of 3 is gone" "of 3 agents" "$(os resume)"
-check_absent "from the skill too" "fewer than 3" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check_absent "from the skill too" "fewer than 3" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
 echo "== adopt: each refusal =="
 os start --scratch "$O_TMP/scratch" >/dev/null
@@ -50,7 +50,7 @@ check "and says who writes there" "claude-two" "$out"
 out="$(ad --agent claude-two --idea x --access read)"; rc=$?
 check_rc "an agent a lane already records is not adopted twice" 6 "$rc"
 check "naming the lane" "busy" "$out"
-os lane close --repo "$O_REPO" --lane busy >/dev/null
+lane_close_fixture os "$O_REPO" busy >/dev/null
 
 echo "== adopt: a one-node lane =="
 : >"$O_TMP/calls.log"
@@ -69,7 +69,7 @@ check "and says it is not the user" "not the user" "$proto"
 check "echoed back, it is no result" "none" "$(bash -c '. "$1/scripts/src/result.sh"; screen_claim work "$2" | jq -r .kind' _ "$PLUGIN" "$proto")"
 check "close-done closes nothing of it" "[]" "[$(os close-done --repo "$O_REPO" --lane hand | grep '^CLOSE' || true)]"
 ost "$(oagents blocked)"
-os lane close --repo "$O_REPO" --lane hand >/dev/null
+lane_close_fixture os "$O_REPO" hand >/dev/null
 out="$(ad --agent claude-hand --idea x --access read --lane look)"
 check "a blocked agent is sent nothing" "PROTOCOL NOT SENT" "$out"
 check_absent "nothing typed into its dialog" "agent prompt" "$(cat "$O_TMP/calls.log")"
@@ -78,29 +78,26 @@ ost "$(oagents idle)"
 check "it can be sent later" "PROTOCOL SENT" "$(os adopt --protocol --repo "$O_REPO" --lane look)"
 check "but only once" "ALREADY SENT" "$(os adopt --protocol --repo "$O_REPO" --lane look)"
 
-echo "== adopt: cleanup closes the record only =="
+echo "== adopt: close closes the record only =="
 os lane node --repo "$O_REPO" --lane look --node work --status "done" --result pass >/dev/null
-os lane set --repo "$O_REPO" --lane look --key status --value "done" >/dev/null
-os cleanup check --repo "$O_REPO" --lane look >/dev/null
-check "the question says the checkout stays" "checkout is left as it is" "$(ol look .question)"
-os lane answer --repo "$O_REPO" --lane look --text yes >/dev/null
-os lane set --repo "$O_REPO" --lane look --key cleanup --value confirmed >/dev/null
+lane_done "$O_REPO/.git/herdr-graph/look.yaml"
 : >"$O_TMP/calls.log"
-out="$(os cleanup run --repo "$O_REPO" --lane look)"
-check "the record is closed" "CLEANED look" "$out"
+out="$(os engine close --repo "$O_REPO" --lane look --yes 2>&1)"
+check "the record is closed" "CLOSED look" "$out"
+check "an adopted lane owns nothing" "0" "$(ol look '[(.owned // [])[]] | length')"
 check_absent "no worktree is removed" "worktree remove" "$(cat "$O_TMP/calls.log")"
 check "the checkout is still there" "yes" "$([ -d "$O_TMP/wt-hand" ] && echo yes)"
 
 echo "== skills: the proactive rules =="
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
-afk="$(cat "$PLUGIN/skills/afk/SKILL.md" 2>/dev/null)"
-am="$(cat "$PLUGIN/skills/auto-merge/SKILL.md" 2>/dev/null)"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+afk="$(cat "$PLUGIN/skills/settings/SKILL.md" 2>/dev/null)"
+am="$(cat "$PLUGIN/skills/settings/SKILL.md" 2>/dev/null)"
 check "orchestrate: starts with start.sh" 'bash "../../scripts/start.sh"' "$orch"
 check "orchestrate: has the section events point to" "## When an event arrives" "$orch"
 check "orchestrate: asks at once, in a dialog, after recording it" "lane.sh asked" "$orch"
 check "orchestrate: never asks about AFK" "Never ask whether the user is AFK" "$orch"
-check "orchestrate: cleanup one lane at a time with previews" "one lane at a time" "$orch"
-check "orchestrate: previews from cleanup facts" "cleanup.sh\" facts" "$orch"
+check "orchestrate: the close question is one per lane" '"Close lane L?"' "$orch"
+check "orchestrate: the yes runs engine.sh close" "engine.sh close --lane L --repo R --yes" "$orch"
 check "orchestrate: merges only through merge.sh" 'merge.sh" run' "$orch"
 check "orchestrate: never approves or force-pushes" "**Never** approve, force-push" "$orch"
 check "orchestrate: adopts with adopt.sh" 'adopt.sh' "$orch"

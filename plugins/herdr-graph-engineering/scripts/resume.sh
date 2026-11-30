@@ -7,7 +7,7 @@
 # Lanes come from every repository that may hold lanes (lane_repos in src/common.sh), the --repo
 # ones and the repositories named in the session file. Per open lane: its nodes, its agents (live state from
 # `herdr agent list`, or gone; drift.sh --quiet first reads finished agents' RESULT lines, so a
-# node an agent finished or asked about before it was recorded shows that), the open question, pull requests (prs.sh's cache; --fetch refreshes
+# node an agent finished or asked about before it was recorded shows that), the open question, pull requests (the engine's facts; --fetch runs a tick with gh
 # it first), the done checks and the extra ones, its notes, and the next action. Then the session
 # file: queued lanes, standing answers (and the standing kind and dialog choices kept in the
 # scratch folder), renames, notes and files.
@@ -22,6 +22,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/goalline.sh
+. "$HERE/src/goalline.sh"
 
 USAGE="resume.sh [--session NAME] [--repo DIR]... [--fetch] [--out FILE] | --hook pre-compact|session-start"
 session="" repos="" fetch=0 out="" hook=""
@@ -50,6 +52,8 @@ if [ -n "$hook" ]; then
     cat >/dev/null 2>&1
     [ -n "${HERDR_PANE_ID:-}" ] || exit 0
     for t in jq yq git; do command -v "$t" >/dev/null 2>&1 || exit 0; done
+    # every client's session start keeps the engine's timer running (one process per user)
+    [ "$hook" != session-start ] || bash "$HERE/engine.sh" loop --ensure >/dev/null 2>&1
     if ! name="$(bash "$HERE/session.sh" find --pane "$HERDR_PANE_ID" 2>/dev/null)"; then
         # an orchestrator whose session file was never written still gets the picture
         [ "$hook" = session-start ] && command -v herdr >/dev/null 2>&1 &&
@@ -96,7 +100,7 @@ $repos
 EOF
 [ "${#rargs[@]}" -gt 0 ] || rargs=(--repo "$(pwd)")
 
-[ "$fetch" -eq 0 ] || bash "$HERE/prs.sh" fetch "${rargs[@]}" >/dev/null 2>&1
+[ "$fetch" -eq 0 ] || bash "$HERE/engine.sh" tick "${rargs[@]}" >/dev/null 2>&1
 # what finished agents printed as their RESULT line (drift.sh writes only its cache)
 command -v herdr >/dev/null 2>&1 && bash "$HERE/drift.sh" --quiet "${rargs[@]}" >/dev/null 2>&1
 view="$(bash "$HERE/status.sh" --json "${rargs[@]}" 2>/dev/null)" || view="[]"
@@ -115,7 +119,7 @@ while IFS="$(printf '\t')" read -r root lane; do
 done < <(jq -r '.[] | select(.section != "closed") | [.root, .lane] | @tsv' <<<"$view")
 
 # Per lane: the text block, and the next action (READY when ready.sh decides it).
-LANE_JQ='
+LANE_JQ="$RETRY_TEXT_JQ"'
 def one: gsub("[\r\n]+"; " ") | if length > 200 then .[0:200] + "..." else . end;
 def openprs: [.prs[] | select(.state == "OPEN")];
 def donecheck: if type == "string" then .
@@ -127,9 +131,9 @@ def donenext($l):
         elif . == "posted-review" then "verify the posted reviews"
         elif type == "object" and .human then "ask the user: \(.human)"
         else empty end ]
-    | (if length == 0 then "" else join(", ") + ", then " end) + "lane.sh set --lane \($l.lane) --key status --value done"
+    | (if length == 0 then "" else join(", ") + ", then " end) + "engine.sh tick (the engine records done from the definition of done)"
       + (if any(($l.done_extra // [])[]; .met != true)
-         then " (NOT DONE is expected while an extra criterion is unmet: the lane stays open; one that can only be met after the merge waits until then)"
+         then " (an unmet extra criterion keeps the lane open; one that can only be met after the merge becomes a follow-up)"
          else "" end);
 def next:
     . as $l
@@ -160,19 +164,16 @@ def next:
       elif .finished then
         if (openprs | length) > 0 then "ask the user to merge #\(openprs[0].number)" + (if openprs[0].isDraft then " (it is a draft: ask before marking it ready)" else "" end)
         elif ($unmet | length) > 0 then "finish extra done: \($unmet | join("; "))"
-        elif .disposed != true then "ask the user to dispose of the agent; on their yes: dispose.sh --lane \(.lane) --repo \(.root) --yes (auto-done on: cleanup.sh check does it)"
-        elif (.cleanup // "") == "confirmed" then "cleanup.sh run --lane \(.lane) --repo \(.root) (the user said yes)"
-        elif (.cleanup // "") == "declined" then "nothing: the user declined cleanup"
-        elif (.cleanup // "") == "ready" then "ask the user to confirm cleanup (cleanup.sh check already asked; their yes or no is not recorded yet)"
-        elif (.cleanup // "") | startswith("blocked") then "cleanup \(.cleanup): relay it to the user"
-        else "cleanup.sh check --lane \(.lane) --repo \(.root) (offer cleanup)" end
+        elif .disposed != true then "ask the user to dispose of the agent; on their yes: dispose.sh --lane \(.lane) --repo \(.root) --yes (auto-done on: engine.sh tick does it)"
+        elif .section == "done" then "ask the user to close the lane; on their yes: engine.sh close --lane \(.lane) --repo \(.root) --yes (auto-close on: engine.sh tick does it)"
+        else "engine.sh why --lane \(.lane) --repo \(.root)" end
       else "READY" end;
 def block:
     "lane \(.lane)  [\(.section)]  \(.pattern)  repo \(.root)" + (if .branch != "" then "  branch \(.branch)" else "" end)
       + (if .workspace != "" then "  workspace \(.workspace)" else "" end) + (if .owner != "" then "  owner \(.owner)" else "" end),
     "  idea: \(.idea | one)",
     "  nodes: \([.nodes[] | "\(.node) \(.status)" + (if .result != "" then " \(.result)" else "" end)
-                 + (if .max > 0 and .retries > 0 then " retry \(.retries)/\(.max)" else "" end)
+                 + (retry_text(.retries; .max) | if . != "" then " " + . else "" end)
                  + (if .ref != "" then " \(.ref)" else "" end)] | join(" → "))",
     (if any(.nodes[]; .agent != "") then "  agents: \([.nodes[] | select(.agent != "") | "\(.agent) (\(.node)) \(if .live == "" then "gone" else .live end)"] | join("; "))" else empty end),
     ((.open_goals // [])[] | "  goal: \(.node) (open): \(.text | one)"),
@@ -235,7 +236,7 @@ render() {
     jq -r '(.standing // []) | if length == 0 then "  (none)" else .[] | "  #\(.id) \(.text)" end' <<<"$sess"
     fbline="$(bash "$HERE/feedback.sh" state --session "${name:-graph}" 2>/dev/null | awk '{print $2}')"
     if [ "$fbline" = on ]; then
-        printf 'FEEDBACK LOOP: on (%s; feedback.sh show). Before each cleanup, collect feedback (cleanup.sh prints FEEDBACK lines).\n' "$(bash "$HERE/feedback.sh" show --json --session "${name:-graph}" 2>/dev/null | jq -r '[.lessons // [] | .[] | select(.used == null)] as $l | ([$l[] | select(.pr != null)] | length) as $w
+        printf 'FEEDBACK LOOP: on (%s; feedback.sh show). Before each cleanup, collect feedback (feedback.sh due prints FEEDBACK lines).\n' "$(bash "$HERE/feedback.sh" show --json --session "${name:-graph}" 2>/dev/null | jq -r '[.lessons // [] | .[] | select(.used == null)] as $l | ([$l[] | select(.pr != null)] | length) as $w
             | "\(.notes // [] | length) notes, \(($l | length) - $w) open lessons" + (if $w > 0 then ", \($w) in a pull request not yet merged: feedback.sh used --ref once it merged, reopen --ref if it closed" else "" end)')"
     else
         echo "FEEDBACK LOOP: off (herdr-graph-engineering:feedback-loop turns it on)"

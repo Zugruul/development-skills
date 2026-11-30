@@ -67,6 +67,29 @@ lock_trace() { # event [detail]
     printf '%s pid=%s lock=%s%s\n' "$1" "$$" "$LOCK_DIR" "${2:+ $2}" 2>/dev/null >>"$HERDR_GRAPH_LOCK_TRACE" || true
 }
 
+# lock_reap LOCK: remove LOCK when its holder is gone; 0 when it did. Its pid is not alive, or it
+# has no pid file and is older than 2 min (the holder died between mkdir and writing its pid).
+# Only the holder of the guard folder LOCK.reap removes: it reads the owner again first, since the
+# first read may be old and the lock a live process's by now.
+lock_reap() { # lock folder
+    local l="$1" pid
+    pid="$(cat "$l/pid" 2>/dev/null)"
+    if [ -n "$pid" ]; then
+        ! kill -0 "$pid" 2>/dev/null || return 1
+    else
+        [ -n "$(find "$l" -maxdepth 0 -mmin +2 2>/dev/null)" ] || return 1
+    fi
+    mkdir "$l.reap" 2>/dev/null || return 1
+    if [ "$(cat "$l/pid" 2>/dev/null)" = "$pid" ]; then
+        LOCK_DIR="${LOCK_DIR:-$l}" lock_trace removing-stale "owner=${pid:-none}"
+        rm -rf "$l"
+        rmdir "$l.reap"
+        return 0
+    fi
+    rmdir "$l.reap"
+    return 1
+}
+
 lock() { # repo dir
     lock_in "$(lane_dir "$1")"
 }
@@ -77,14 +100,7 @@ lock_in() { # folder: take the lock folder inside it
     LOCK_DIR="$dir/.lock"
     while ! mkdir "$LOCK_DIR" 2>/dev/null; do
         pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
-        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && mkdir "$LOCK_DIR.reap" 2>/dev/null; then
-            # Read the owner again: the first read may be old, and the lock a live process's
-            # by now. A dead process cannot unlock, and no one else removes without the
-            # guard, so a lock that still names it stays stale until we remove it.
-            [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" != "$pid" ] || { lock_trace removing-stale "owner=$pid"; rm -rf "$LOCK_DIR"; }
-            rmdir "$LOCK_DIR.reap"
-            continue
-        fi
+        lock_reap "$LOCK_DIR" && continue
         if [ -n "$pid" ] && [ "$pid" != "$seen" ]; then seen="$pid" tries=0; fi
         tries=$((tries + 1))
         if [ "$tries" -ge 100 ]; then
@@ -95,8 +111,11 @@ lock_in() { # folder: take the lock folder inside it
     done
     printf '%s\n' "$$" >"$LOCK_DIR/pid"
     lock_trace acquired
-    trap 'unlock' EXIT
+    trap 'unlock; exit_hook' EXIT
 }
+
+# What a script runs when it exits after it took a lock (lane.sh: a tick request). A no-op here.
+exit_hook() { :; }
 
 unlock() {
     local owner=""
@@ -219,6 +238,21 @@ lane_repos() {
 }
 
 # Text that looks like a credential is never written to a session or lane file.
+# The committed repository settings file (<checkout>/.herdr-graph/settings.yaml) may hold only keys
+# that start no action on the user's behalf. Every other key is ignored, and said.
+REPO_SETTING_KEYS="ignore-ci gate"
+repo_setting() { # name repo -> the value from the committed file, or nothing
+    local top f k
+    top="$(git -C "$2" rev-parse --show-toplevel 2>/dev/null)" || return 0
+    f="$top/.herdr-graph/settings.yaml"
+    [ -f "$f" ] || return 0
+    for k in $(yq -r 'keys | .[]' "$f" 2>/dev/null); do
+        case " $REPO_SETTING_KEYS " in *" $k "*) ;; *) printf 'ignored repository setting %s: set it with session.sh setting\n' "$k" >&2 ;; esac
+    done
+    case " $REPO_SETTING_KEYS " in *" $1 "*) ;; *) return 0 ;; esac
+    K="$1" yq -r '.[strenv(K)] // "" | tostring' "$f" 2>/dev/null | sed 's/^true$/on/; s/^false$/off/'
+}
+
 looks_secret() { # text -> 0 when it looks like a token, key or password
     printf '%s' "$1" | grep -qiE 'gh[pousr]_[A-Za-z0-9]{16,}|github_pat_|(^|[^a-z])sk-[A-Za-z0-9_-]{16,}|xox[abprs]-|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|bearer [A-Za-z0-9._~+/=-]{16,}|(password|passwd|secret|token|api[_-]?key)[[:space:]]*[=:][[:space:]]*[^[:space:]]+'
 }
@@ -228,5 +262,28 @@ looks_secret() { # text -> 0 when it looks like a token, key or password
 # shellcheck disable=SC2016,SC2034
 HELD_JQ='
     def unmet_extra: [(.done_extra // [])[] | select(.met != true) | "unmet extra done: \(.text)"];
-    def open_conditions: unmet_extra + [(.questions // [])[] | select(.answer == null and .kind != "cleanup" and .kind != "merged-early"
+    def open_conditions: unmet_extra + [(.questions // [])[] | select(.answer == null and .kind != "cleanup" and .kind != "merged-early" and .kind != "close" and .kind != "advice"
         and (.kind != null or (.text | startswith("Cleanup ") | not))) | "open question \(.id): \(.text)"];'
+
+# view_read: the view.json of each repository on stdin (one primary checkout per line), as one
+# JSON array; engine.sh tick writes the files (src/view.sh). A folder without one adds nothing.
+view_read() {
+    local r d seen=""
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        d="$(lane_dir "$r" 2>/dev/null)" || continue
+        case "$seen" in *"|$d|"*) continue ;; esac
+        seen="$seen|$d|"
+        cat "$d/view.json" 2>/dev/null || true
+    done | jq -cs 'map(arrays) | add // []' 2>/dev/null
+}
+
+# A lane's open, done or closed, from the engine's stored state (src/state.sh). A file not yet
+# migrated has no state: it reads as open.
+# shellcheck disable=SC2016,SC2034
+LSTATUS_JQ='def lstatus: if .state == "closed" then "closed" elif .state == "done" then "done" else "open" end;'
+lane_status() { # lane file -> open, done or closed
+    case "$(yq -r '.state // ""' "$1" 2>/dev/null)" in
+        closed) echo closed ;; done) echo "done" ;; *) echo open ;;
+    esac
+}

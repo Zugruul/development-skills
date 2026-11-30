@@ -55,7 +55,7 @@ dnode sm impl "done" pass
 dnode sm tests running
 
 # the display index of a lane, in the list's order
-didx() { dg status --json | jq -r --arg l "$1" '[("needs", "planning", "working", "reviewing", "merging", "merge", "done") as $s | .[] | select(.section == $s)] | map(.lane) | index($l)'; }
+didx() { dg status --json | jq -r --arg l "$1" '[("needs", "planning", "working", "reviewing", "landable", "paused", "done") as $s | .[] | select(.section == $s)] | map(.lane) | index($l)'; }
 BIG="$(didx big)" SMALL="$(didx sm)" SPLIT="$(didx split)"
 check "the sample lanes are in the list" "numbers" "$(case "$BIG$SMALL$SPLIT" in *null* | "") echo missing ;; *) echo numbers ;; esac)"
 # the click on a lane's [detail] (WIDTH HEIGHT INDEX), as SGR bytes
@@ -206,13 +206,15 @@ check "no direction or zero-width character in the title" " rtl · custom: abc �
 rm "$D_REPO/.git/herdr-graph/rtl.yaml"
 
 echo "== detail: the view names a section as the list does =="
-dg lane new --repo "$D_REPO" --lane waits --pattern-file "$D_TMP/small.yaml" --idea "waits idea" >/dev/null 2>&1
+# a finished lane whose definition ends with the merge (not a report): LANDABLE
+sed 's/^done: \[report\]$/done: [draft-pr]/' "$D_TMP/small.yaml" >"$D_TMP/small-pr.yaml"
+dg lane new --repo "$D_REPO" --lane waits --pattern-file "$D_TMP/small-pr.yaml" --idea "waits idea" >/dev/null 2>&1
 for n in impl tests review; do dnode waits "$n" "done" pass; done
 dg lane node --repo "$D_REPO" --lane waits --node review --status "done" --result pass --ref "https://github.com/o/r/pull/7" >/dev/null 2>&1
-check "the list files the lane under WAITING TO MERGE" "WAITING TO MERGE (1)" "$(dg panel --frame --width 60)"
+check "the list files the lane under LANDABLE" "LANDABLE (1)" "$(dg panel --frame --width 60)"
 out="$(dg panel --frame --width 60 --height 24 --view waits)"
-check "the title uses the list's name" " waits · custom · WAITING TO MERGE" "$(drow "$out" 1)"
-check "the info tab too" "· WAITING TO MERGE" "$(printf '%b' "$(dat "$out" "[info]")" | dg panel --frame --width 60 --height 24 --view waits --feed | grep -F 'status')"
+check "the title uses the list's name" " waits · custom · LANDABLE" "$(drow "$out" 1)"
+check "the info tab too" "· LANDABLE" "$(printf '%b' "$(dat "$out" "[info]")" | dg panel --frame --width 60 --height 24 --view waits --feed | grep -F 'status')"
 rm "$D_REPO/.git/herdr-graph/waits.yaml"
 
 echo "== detail: every row fits, at every size =="
@@ -281,6 +283,8 @@ frame_open="$(dview 48 30 "$iaaa")"
 out="$({ printf '%s' "$open"; sleep 1; dg lane ask --repo "$D_REPO" --lane aaa --node investigate --text "Which one?" >/dev/null 2>&1; printf '\033[99~'; printf '%b' "$(dat "$frame_open" "[info]")" "$(dat "$frame_open" "[graph]" 2>/dev/null || true)" "$(dat "$frame_open" "[close]")"; } |
     dg panel --frame --width 48 --height 30 --selected "$iaaa" --seen "$SEEN" --feed)"
 check "clicks in the view, [close] too, never mark the list as seen" "Since last look: aaa → needs you" "$out"
+# the answer moves aaa out of NEEDS YOU, so the lanes below keep their rows in the 18-row list
+dg lane answer --repo "$D_REPO" --lane aaa --text "that one" >/dev/null 2>&1
 BIG="$(didx big)" SMALL="$(didx sm)" SPLIT="$(didx split)"
 dreset
 open="$(dbutton 48 18 "$SMALL")"
@@ -290,7 +294,7 @@ check "one render for the state change" "renders=2" "renders=$(dcalls)"
 : >"$D_TMP/calls.log"
 { printf '%s' "$open"; sleep 2; printf '\033[B'; printf '\033[B'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --interval 1 --feed >/dev/null
 check "events do not stop the automatic refresh: it reads again while they arrive" "again" "$([ "$(grep -c 'agent list' "$D_TMP/calls.log")" -ge 2 ] && echo again || echo no)"
-out="$({ printf '%s' "$open"; sleep 1; dg lane close --repo "$D_REPO" --lane sm >/dev/null 2>&1; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
+out="$({ printf '%s' "$open"; sleep 1; lane_closed_file "$D_REPO" sm; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
 check "a lane that closed stays open in the view" "sm · custom · CLOSED" "$out"
 dg lane restore --repo "$D_REPO" --lane sm >/dev/null 2>&1
 SMALL="$(didx sm)"
@@ -535,13 +539,13 @@ check "a click on its last row opens the whole path" "$D_REPO/$long" "$(cat "$D_
 check "--rowmap names each link's columns, on every row of a wrapped one" "rows=3" "rows=$(printf '%b' "$(dat "$(dg panel --frame --width 28 --height 24 --view rep)" "[rpt]")" | dg panel --frame --width 28 --height 24 --view rep --feed --rowmap | grep -cE '^[0-9]+ V@ref\.1=[0-9]+-[0-9]+$')"
 
 echo "== detail: a lane that waits to merge has the list's section name =="
-dg lane new --repo "$D_REPO" --lane wtm --pattern-file "$D_TMP/small.yaml" --idea w >/dev/null 2>&1
+dg lane new --repo "$D_REPO" --lane wtm --pattern-file "$D_TMP/small-pr.yaml" --idea w >/dev/null 2>&1
 for n in impl tests review; do dg lane node --repo "$D_REPO" --lane wtm --node "$n" --status "done" --result pass >/dev/null 2>&1; done
 dg lane set --repo "$D_REPO" --lane wtm --key pr --value https://github.com/o/r/pull/9 >/dev/null
-check "the fixture waits to merge" "merge" "$(dg status --json | jq -r '.[] | select(.lane == "wtm") | .section')"
-check "the title names it as the list does" "wtm · custom · WAITING TO MERGE" "$(drow "$(dg panel --frame --width 60 --height 18 --view wtm)" 1)"
-check "so does the info tab" "open · WAITING TO MERGE" "$(rview wtm 70 40 info)"
-dg lane close --repo "$D_REPO" --lane wtm >/dev/null 2>&1
+check "the fixture waits to merge" "landable" "$(dg status --json | jq -r '.[] | select(.lane == "wtm") | .section')"
+check "the title names it as the list does" "wtm · custom · LANDABLE" "$(drow "$(dg panel --frame --width 60 --height 18 --view wtm)" 1)"
+check "so does the info tab" "open · LANDABLE" "$(rview wtm 70 40 info)"
+lane_close_fixture dg "$D_REPO" wtm >/dev/null 2>&1
 
 echo "== detail: the info tab =="
 dg lane new --repo "$D_REPO" --lane inf --pattern-file "$D_TMP/big.yaml" --idea "$(printf 'ship the \033[31mexport; see docs/other.md \xe2\x80\xaenow')" --gate "npm test" >/dev/null 2>&1
@@ -553,7 +557,7 @@ dg lane node --repo "$D_REPO" --lane inf --node plan --status "done" --result pa
 dg lane node --repo "$D_REPO" --lane inf --node impl --status running --ref https://github.com/o/r/pull/12 >/dev/null
 for i in $(seq 1 12); do dg lane node --repo "$D_REPO" --lane inf --node docs --status running --note "step-$i" >/dev/null; done
 dg lane ask --repo "$D_REPO" --lane inf --node impl --text "Stream or batch?" >/dev/null
-printf '{"lanes":{"inf":[{"number":12,"state":"OPEN","isDraft":true,"reviewDecision":"","url":"https://github.com/o/r/pull/12","title":"t"}]}}' >"$D_REPO/.git/herdr-graph/prs.json"
+dg lane facts --repo "$D_REPO" --lane inf --key pr --value '{"number":12,"state":"OPEN","isDraft":true,"reviewDecision":"","url":"https://github.com/o/r/pull/12"}' >/dev/null
 out="$(rview inf 70 70 info)"
 check "the info tab is open" "‹info›" "$out"
 for want in "type    custom" "status  open · NEEDS YOU" "idea    ship the [31mexport; see docs/other.md now" "branch  feat/inf" "gate    npm test" "plan ✓  done pass  docs/other.md" "impl ?  blocked  retries 1  https://github.com/o/r/pull/12" "? Stream or batch?" "● #12 draft  https://github.com/o/r/pull/12" "history" "step-12"; do

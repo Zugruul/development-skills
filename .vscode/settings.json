@@ -1,5 +1,0 @@
-{
-    "yaml.schemas": {
-        "https://raw.githubusercontent.com/Zugruul/development-skills/main/archived/plugins/spec-workflow/schemas/project-config.schema.json": "**/.neural-network/project.yaml"
-    }
-}

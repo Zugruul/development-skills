@@ -88,34 +88,6 @@ sweep_due() { # session
     [ $(($(clock) - $(state_read "$1" | jq -r .swept_at))) -ge "$SWEEP" ]
 }
 
-# The sweep: what no event reports. Pull requests, merges (cleanup.sh check: it asks, and while
-# auto-done or auto-close is on it may also dispose of a lane's agents and remove its worktree),
-# and what auto-merge could merge now. Prints the sweep's conditions as JSON: merge-ready, and
-# the check's CLEANED and LEFTOVER lines (report: said once, so open until acknowledged) and
-# FEEDBACK lines (until a later sweep no longer prints them).
-sweep_facts() { # session, owned lanes view
-    local s="$1" root lane out ready='[]'
-    while IFS=$'\t' read -r root lane; do
-        [ -n "$lane" ] || continue
-        out="$(bash "$HERE/cleanup.sh" check --repo "$root" --lane "$lane" 2>/dev/null)"
-        ready="$(jq -c --arg r "$root" --arg l "$lane" --arg o "$out" '
-            {CLEANED: "cleanup-cleaned", LEFTOVER: "cleanup-leftover", FEEDBACK: "feedback-due"} as $reasons
-            | . + [$o | split("\n")[] | . as $line | $reasons[split(" ")[0] // ""] as $why | select($why != null)
-                   | {repo: $r, lane: $l, node: "", reason: $why, run: "", rev: 0, ref: $line, deliver: true}
-                     + (if $why == "feedback-due" then {} else {report: true} end)]' <<<"$ready")"
-    done < <(jq -r '.[] | select(.section != "closed" and (.status == "done" or .cleanup != "" or .pr_merged != null or .recorded_pr != "" or .pattern_name == "review" or any(.prs[]; .state == "MERGED")
-                    or any((.questions // [])[]; .kind == "merged-early"))) | [.root, .lane] | @tsv' <<<"$2")
-    while IFS=$'\t' read -r root lane; do
-        [ -n "$lane" ] || continue
-        # also with auto-merge off: the check keeps why the lane waits, for status.sh
-        out="$(bash "$HERE/merge.sh" check --repo "$root" --lane "$lane" --session "$s" 2>/dev/null)" || continue
-        ready="$(jq -c --arg r "$root" --arg l "$lane" --arg h "${out##* }" --slurpfile vf <(printf '%s' "$2") \
-            '$vf[0] as $v | . + [{repo: $r, lane: $l, node: "", reason: "merge-ready", run: "", rev: 0, ref: $h, deliver: true,
-                   lane_history: ([$v[] | select(.root == $r and .lane == $l) | .history][0])}]' <<<"$ready")"
-    done < <(jq -r '.[] | select(.section != "closed" and .recorded_pr != "" and all(.nodes[]; .status == "done" or .status == "skipped")) | [.root, .lane] | @tsv' <<<"$2")
-    printf '%s\n' "$ready"
-}
-
 # Acknowledged events (notify.sh ack, lane.sh answer) are kept in .acks by their fact: what
 # happened, without the lane's record count, so writing the lane brings nothing back. A question
 # of the lane's is its id. A node's event is its run, its ref and its stamp: when the evidence
@@ -228,7 +200,7 @@ owned_view() { # orchestrator name
 }
 
 scan() { # session, full
-    local s="$1" full="$2" name view merges="" now before added roots
+    local s="$1" full="$2" name view now before added roots
     name="$(orchestrator_name "$s")"
     view="$(owned_view "$name")"
     if [ "$full" -eq 1 ]; then
@@ -236,15 +208,11 @@ scan() { # session, full
         if [ -n "$roots" ]; then
             local args=()
             while IFS= read -r r; do args+=(--repo "$r"); done <<<"$roots"
-            bash "$HERE/prs.sh" fetch --max-age 60 "${args[@]}" >/dev/null 2>&1
+            bash "$HERE/engine.sh" tick "${args[@]}" >/dev/null 2>&1
         fi
     fi
     bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1
     view="$(owned_view "$name")"
-    if [ "$full" -eq 1 ]; then
-        merges="$(sweep_facts "$s" "$view")"
-        view="$(owned_view "$name")"
-    fi
     # a self-update report nobody read yet (self-update.sh report) is an event
     local updates
     updates="$(jq -c 'if (.report // "") == "" then [] else [{repo: .lane_repo, lane: "plugins", node: "", reason: "self-updated", run: "", rev: 0, ref: .stamp, deliver: true}] end' \
@@ -254,7 +222,7 @@ scan() { # session, full
     state_lock "$s" || return 0
     before="$(state_read "$s")"
     # shellcheck disable=SC2046
-    added="$(jq -c --argjson now "$now" --slurpfile viewfile <(printf '%s' "$view") --argjson merges "${merges:-null}" --argjson updates "${updates:-[]}" --argjson rearm "$REARM" \
+    added="$(jq -c --argjson now "$now" --slurpfile viewfile <(printf '%s' "$view") --argjson full "$full" --argjson updates "${updates:-[]}" --argjson rearm "$REARM" \
         --argjson r1 "$REMIND_1" --argjson r2 "$REMIND_2" "
         \$viewfile[0] as \$view
         | def conditions: \$view | $CONDITIONS_JQ;
@@ -266,12 +234,9 @@ scan() { # session, full
         | .acks = $acks
         | .sent |= with_entries(select((.value.fp // "") as $f | $ended | index($f) == null))
         | . as $st
-        # a merge-ready event is only recomputed by the sweep; between sweeps it stays while its lane is not written
-        | (conditions + $updates + (if $merges != null then $merges
-              else [$st.open[] | select(.reason == "merge-ready") | . as $e
-                    | select(any($view[]; .root == $e.repo and .lane == $e.lane and .history == $e.lane_history))
-                    | {repo, lane, node, reason, run: "", rev: 0, ref, deliver: true, lane_history}]
-                 + [$st.open[] | select(.reason == "feedback-due") | {repo, lane, node, reason, run: "", rev: 0, ref, deliver: true}] end)) as $c
+        # a feedback-due event stays between full scans (the engine lands and settles lanes itself)
+        | (conditions + $updates + (if $full == 1 then []
+              else [$st.open[] | select(.reason == "feedback-due") | {repo, lane, node, reason, run: "", rev: 0, ref, deliver: true}] end)) as $c
         | ($c | map(.fp = fp | {(key): .}) | add // {}) as $want
         # a gate that recorded itself stays until its lane is written again
         # so does a line the sweep said once, until acknowledged: its lane may be closed by now
@@ -288,7 +253,7 @@ scan() { # session, full
                           elif ($sent[$k] | same($v)) and ($now - $sent[$k].closed_at) < $rearm then ($sent[$k] | del(.closed_at))
                           else $v + {key: $k, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false} end))))
         | .sent |= (. as $m | with_entries(select(.key | in($want) | not)))
-        | if $merges != null then .swept_at = $now else . end
+        | if $full == 1 then .swept_at = $now else . end
         | .open |= with_entries(.value |= (
               if $acks[.fp // .key] != null then
                   .acked = true | .ack_note = $acks[.fp // .key].note | .delivered_at //= $now

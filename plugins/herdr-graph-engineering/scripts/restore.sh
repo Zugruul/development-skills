@@ -6,13 +6,16 @@
 #   2. The worktree: opened when the kept branch still has one, else made again from the kept
 #      branch (herdr worktree create, at its old path when known). It never runs git worktree
 #      prune: only git's record of this lane's missing checkout is removed, and not when it holds
-#      files git did not write. A lane restored as done is kept (cleanup=declined), so neither a
-#      sweep nor auto-close removes it again (cleanup.sh reopen). One restored as open goes on as
-#      any open lane (cleanup cleared).
+#      files git did not write. A lane restored as done is paused ("restored by the user"), so
+#      auto-close does not close it again until engine.sh resume. One restored as open goes on as
+#      any open lane.
+
 #   3. The agent: the last node's one, started from its recorded kind and session id
 #      (lane.sh agents) in the new workspace, resuming its chat. A new pane answers
 #      agent_pane_busy while its shell starts: retried every second, for up to
 #      HERDR_GRAPH_RESTORE_WAIT seconds (default 30).
+# Each create (worktree, or the workspace of an opened one, and the agent) is recorded in the lane's
+# `owned` entries: the intent before the call, the ids after it (lane.sh own), so a close releases it.
 # A lane with no kept branch, or an adopted one, gets its record back only. Prints RESTORED,
 # WORKTREE <path> <workspace>, and AGENT <name> or AGENT NOT RESTORED: <why>.
 # Exit codes: 0 ok, 1 the worktree could not be made (the record is restored), 2 usage, 6 not closed.
@@ -68,28 +71,43 @@ drop_stale_record() { # checkout
     git -C "$repo" worktree remove "$1" 2>/dev/null
 }
 
+# Each create is recorded around its call (plan G.6): the intent first (an entry `creating`), then
+# the ids it returned (owned), or `failed` with its error. ENTRY holds the intent's entry number.
+intent() { # kind [lane.sh own args]
+    ENTRY="$(bash "$HERE/lane.sh" own --repo "$repo" --lane "$lane" --kind "$1" --intent "${@:2}" | awk '/^ENTRY / {print $2}')"
+    [ -n "$ENTRY" ] || die "the intent of a $1 create could not be recorded; nothing was created"
+}
+made() { lane_sh own --kind "$1" --entry "$ENTRY" "${@:2}"; }
+not_made() { lane_sh own --kind "$1" --entry "$ENTRY" --failed "$2"; }
+
 co="$(git -C "$repo" worktree list --porcelain | awk -v b="branch refs/heads/$br" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
 if [ -n "$co" ] && [ -d "$co" ]; then
-    out="$(herdr worktree open --cwd "$repo" --path "$co" --label "$lane" --no-focus 2>&1)" || die "WORKTREE NOT RESTORED: herdr worktree open $co failed: $out"
+    # the worktree exists already: only the workspace that open returns is the lane's
+    kind=workspace
+    intent workspace
+    out="$(herdr worktree open --cwd "$repo" --path "$co" --label "$lane" --no-focus 2>&1)" || { not_made workspace "$out"; die "WORKTREE NOT RESTORED: herdr worktree open $co failed: $out"; }
 else
     old="$(jq -r '.cleanup_offer.path // ([(.agents // {})[] | .cwd // empty] | last) // ""' <<<"$lj")"
     pathargs=()
     [ -z "$old" ] || pathargs=(--path "$old")
     drop_stale_record "$co"
     drop_stale_record "$old"
+    kind=worktree
+    intent worktree
     out="$(herdr worktree create --cwd "$repo" --branch "$br" ${pathargs[@]+"${pathargs[@]}"} --label "$lane" --no-focus 2>&1)" ||
-        die "WORKTREE NOT RESTORED: herdr worktree create for branch $br failed: $out"
+        { not_made worktree "$out"; die "WORKTREE NOT RESTORED: herdr worktree create for branch $br failed: $out"; }
     co="$(git -C "$repo" worktree list --porcelain | awk -v b="branch refs/heads/$br" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
 fi
 ws="$(jq -r '.result.workspace.workspace_id // ""' <<<"$out" 2>/dev/null)"
 pane="$(jq -r '.result.root_pane.pane_id // ""' <<<"$out" 2>/dev/null)"
+if [ -z "$ws" ]; then not_made "$kind" "herdr gave no workspace id: $out"
+elif [ "$kind" = worktree ]; then made worktree --workspace "$ws" --path "$co"
+else made workspace --workspace "$ws"; fi
 [ -z "$ws" ] || lane_sh set --key workspace --value "$ws" || exit 1
-# only a lane restored as done is kept: a declined open lane would never settle to done
-keep=""
-[ "$(jq -r .status <<<"$lj")" != "done" ] || keep=declined
-lane_sh set --key cleanup --value "$keep" || exit 1
+# a lane restored as done is paused by lane.sh restore ("restored by the user"): auto-close does not
+# close it again until engine.sh resume
 # restored to DONE: no agent counts as undisposed until a node runs again
-if [ "$(jq -r .status <<<"$lj")" = "done" ] && [ "$(jq -r '.disposed.at // ""' <<<"$lj")" = "" ]; then
+if [ "$(jq -r .state <<<"$lj")" = "done" ] && [ "$(jq -r '.disposed.at // ""' <<<"$lj")" = "" ]; then
     lane_sh disposed --value user || exit 1
 fi
 printf 'WORKTREE %s %s\n' "$co" "${ws:-?}"
@@ -111,10 +129,13 @@ esac
 wait_s="${HERDR_GRAPH_RESTORE_WAIT:-30}"
 case "$wait_s" in '' | *[!0-9]*) wait_s=30 ;; esac
 deadline=$((SECONDS + wait_s))
+intent agent --id "$name"
 until err="$(herdr agent start "$name" --kind "$kind" --pane "$pane" -- "${args[@]}" 2>&1 >/dev/null)"; do
     if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
+        not_made agent "$err"
         no_agent "herdr agent start $name failed (kind $kind, session id $sid; read pane $pane): $err"
     fi
     sleep 1
 done
+made agent --id "$name" --pane "$pane"
 printf 'AGENT %s (%s, session %s)\n' "$name" "$kind" "$sid"

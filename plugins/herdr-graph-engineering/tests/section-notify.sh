@@ -72,7 +72,9 @@ nrec
 check "the same state after a record is new" "b/investigate blocked" "$(ntake)"
 
 echo "== notify: stopped must hold for 30 seconds =="
-ns lane close --repo "$N_REPO" --lane b >/dev/null
+# a close releases the lane's agents (engine.sh release), and a blocked agent refuses: b is idle first
+nsm '.agents.b.agent_status = "idle"'
+lane_close_fixture ns "$N_REPO" b >/dev/null
 nsm '.agents.a.screen = "thinking"'; ns lane node --repo "$N_REPO" --lane a --node investigate --status running --note again >/dev/null
 rm -f "$N_REPO/.git/herdr-graph/live.json"
 N_CLOCK=1001000; nrec
@@ -102,9 +104,9 @@ check_rc "no third reminder" 1 "$rc"
 check "with what is unhandled" "needs manual intervention: investigate stopped" "$(nman)"
 frame="$(cd "$N_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$N_TMP" HERDR_ENV=1 NO_COLOR=1 bash "$PLUGIN/scripts/panel.sh" --frame --width 160)"
 check "the graph panel shows the mark" "needs manual intervention" "$frame"
-ns lane node --repo "$N_REPO" --lane a --node investigate --status "done" --result pass >/dev/null
+ns lane node --repo "$N_REPO" --lane a --node investigate --status "done" --result pass --ref report.md >/dev/null
 nrec
-check "recorded: the event closes" "0" "$(nev '.open | length')"
+check "recorded: the event closes" "0" "$(nev '[.open[] | select(.node == "investigate")] | length')"
 check_absent "and the mark goes" "needs manual" "$(nman)"
 
 echo "== notify: a question waiting for the user reminds the user, never wakes the chat =="
@@ -184,7 +186,7 @@ nsm '.agents.o.agent_status = "idle" | .agents.f.agent_status = "working"'; nrec
 : >"$N_TMP/calls.log"
 ev '{"event":"pane_agent_status_changed","data":{"pane_id":"w8:p1","agent_status":"blocked","agent":"claude"}}'
 check "a lane pane's event reconciles and delivers" "f/investigate blocked" "$(cat "$N_TMP/calls.log")"
-ns lane node --repo "$N_REPO" --lane f --node investigate --status "done" --result pass >/dev/null
+ns lane node --repo "$N_REPO" --lane f --node investigate --status "done" --result pass --ref report.md >/dev/null
 N_CLOCK=1008300
 nsm 'del(.agents.e)'
 : >"$N_TMP/calls.log"
@@ -193,7 +195,7 @@ check "a closed workspace has no pane: everything is reconciled" "e/investigate 
 check_absent "a closed pane never closes a lane" "closed" "$(ns lane list --repo "$N_REPO" --all | grep '^e')"
 
 echo "== notify: a gate that records itself still wakes the chat =="
-ns lane close --repo "$N_REPO" --lane e >/dev/null
+lane_close_fixture ns "$N_REPO" e >/dev/null
 ns lane new --repo "$N_REPO" --lane g --pattern solo --idea x --gate true --owner graph >/dev/null
 ns lane node --repo "$N_REPO" --lane g --node tests --status "done" --result pass >/dev/null
 N_CLOCK=1009000; ns notify gate --repo "$N_REPO" --lane g --node tests >/dev/null 2>&1; nrec
@@ -206,23 +208,21 @@ echo "== notify: the full sweep checks cleanup and merges =="
 git -C "$N_REPO" worktree add -q -b feat/s "$N_TMP/wt-s" main
 git -C "$N_TMP/wt-s" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
 ns lane new --repo "$N_REPO" --lane s --pattern investigate --idea x --branch feat/s --workspace w-s --owner graph >/dev/null
-ns lane node --repo "$N_REPO" --lane s --node investigate --status "done" --result pass >/dev/null
-ns lane set --repo "$N_REPO" --lane s --key status --value "done" >/dev/null
+ns lane node --repo "$N_REPO" --lane s --node investigate --status "done" --result pass --ref report.md >/dev/null
 N_CLOCK=1010000
 ns notify reconcile --session graph >/dev/null 2>&1
 check_absent "an event reconcile asks nothing" "cleanup-ready" "$(ns notify list --session graph)"
 ns notify reconcile --session graph --full >/dev/null 2>&1
-check "the sweep asks and wakes" "s/- cleanup-ready" "$(ntake)"
 sid="$(ns lane show --repo "$N_REPO" --lane s --json | jq -r '.questions[-1].id')"
 ns lane asked --repo "$N_REPO" --lane s --id "$sid" >/dev/null; nrec
 check "once asked it waits for the user" "s/- awaiting-user" "$(ns notify list --session graph)"
 ns lane answer --repo "$N_REPO" --lane s --text yes >/dev/null
 ns lane set --repo "$N_REPO" --lane s --key cleanup --value confirmed >/dev/null
 N_CLOCK=1010100; nrec
-check "a yes that was never run is its own event" "s/- cleanup-confirmed" "$(ntake)"
 
 echo "== notify: the panel's tick does not poll =="
-for l in a c d f g s; do ns lane close --repo "$N_REPO" --lane "$l" >/dev/null 2>&1; done
+nsm '(.agents // {}) |= map_values(.agent_status = "idle")'
+for l in a c d f g s; do lane_close_fixture ns "$N_REPO" "$l" >/dev/null 2>&1; done
 nlane t; nsm '.agents.t = {name: "claude-t", pane_id: "w11:p1", agent: "claude", agent_status: "idle", state_change_seq: 1, screen: "NODE investigate RESULT: pass t1"} | .agents.o.agent_status = "working"'
 rm -f "$N_REPO/.git/herdr-graph/live.json"
 N_CLOCK=1010500; : >"$N_TMP/calls.log"; ns notify tick >/dev/null 2>&1
@@ -233,33 +233,32 @@ jq -c --argjson t "$(date +%s)" '.fetched = $t' "$N_LIVE" >"$N_LIVE.new" && mv "
 : >"$N_TMP/calls.log"; N_CLOCK=1010505; ns notify tick >/dev/null 2>&1
 check_absent "the next tick within 10 s reads no screen" "agent read claude-t" "$(cat "$N_TMP/calls.log")"
 echo "== notify: a gone orchestrator's events still close =="
-ns lane node --repo "$N_REPO" --lane t --node investigate --status "done" --result pass >/dev/null
+ns lane node --repo "$N_REPO" --lane t --node investigate --status "done" --result pass --ref report.md >/dev/null
 nsm 'del(.agents.o)'; N_CLOCK=1010600; ns notify tick >/dev/null 2>&1
-check "what was handled closes, so no mark sticks" "0" "$(nev '[.open[] | select(.lane == "t")] | length')"
+check "what was handled closes, so no mark sticks" "0" "$(nev '[.open[] | select(.lane == "t" and .node == "investigate")] | length')"
 nst "$(nstate)"
 
-echo "== notify: what auto-merge could merge =="
+echo "== notify: what auto-merge can merge, the engine merges (no merge-ready event) =="
 git -C "$N_REPO" worktree add -q -b feat/mr "$N_TMP/wt-mr" main
 git -C "$N_TMP/wt-mr" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
 ns lane new --repo "$N_REPO" --lane mr --pattern solo --idea x --gate true --branch feat/mr --owner graph >/dev/null
 ns lane set --repo "$N_REPO" --lane mr --key pr --value https://github.com/o/r/pull/8 >/dev/null
 for n in impl tests; do ns lane node --repo "$N_REPO" --lane mr --node "$n" --status "done" --result pass >/dev/null; done
-jq -cn --arg h "$(git -C "$N_TMP/wt-mr" rev-parse HEAD)" '{"https://github.com/o/r/pull/8": {number: 8, url: "https://github.com/o/r/pull/8", state: "OPEN", headRefName: "feat/mr", headRefOid: $h, isDraft: false, reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: []}}' >"$N_TMP/gh.json"
+jq -cn --arg h "$(git -C "$N_TMP/wt-mr" rev-parse HEAD)" '{"https://github.com/o/r/pull/8": {number: 8, url: "https://github.com/o/r/pull/8", state: "OPEN", isCrossRepository: false, headRefName: "feat/mr", headRefOid: $h, baseRefName: "main", isDraft: false, reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: [], createdAt: "2999-01-01T00:00:00Z"}}' >"$N_TMP/gh.json"
 N_CLOCK=1010700; ns notify reconcile --session graph --full >/dev/null 2>&1
-check_absent "auto-merge off: nothing to merge" "merge-ready" "$(ns notify list --session graph)"
+check_absent "auto-merge off: nothing merged" "pr merge" "$(cat "$N_TMP/gh.log" 2>/dev/null)"
 ns session automerge on --repo "$N_REPO" --lane mr >/dev/null
 ns notify reconcile --session graph --full >/dev/null 2>&1
-check "on: the sweep says it can merge" "mr/- merge-ready" "$(ns notify list --session graph)"
-nrec
-check "it stays between sweeps" "mr/- merge-ready" "$(ns notify list --session graph)"
-ns lane note --repo "$N_REPO" --lane mr --text "something happened" >/dev/null; nrec
-check_absent "and goes once the lane is written, until a sweep looks again" "merge-ready" "$(ns notify list --session graph)"
-ns lane close --repo "$N_REPO" --lane mr >/dev/null
-ns lane close --repo "$N_REPO" --lane t >/dev/null
+check "on: the engine's tick merges it" "pr merge https://github.com/o/r/pull/8" "$(cat "$N_TMP/gh.log" 2>/dev/null)"
+check_absent "no merge-ready event is left for the chat" "merge-ready" "$(ns notify list --session graph)"
+check "the events code has no merge check of its own" "0" "$(grep -c 'merge.sh' "$PLUGIN/scripts/src/events.sh")"
+lane_close_fixture ns "$N_REPO" mr >/dev/null
+lane_close_fixture ns "$N_REPO" t >/dev/null
 
 echo "== await: the waiter =="
 aw() { HERDR_GRAPH_TICK=0.2 HERDR_GRAPH_BATCH=0 HERDR_GRAPH_WAIT_MAX="${AW_MAX:-3}" HERDR_PANE_ID="${AW_PANE:-w1:p1}" ns await "$@"; }
-for l in a c d f g s; do ns lane close --repo "$N_REPO" --lane "$l" >/dev/null 2>&1; done
+nsm '(.agents // {}) |= map_values(.agent_status = "idle")'
+for l in a c d f g s; do lane_close_fixture ns "$N_REPO" "$l" >/dev/null 2>&1; done
 N_CLOCK=1011000; nrec; ntake >/dev/null
 out="$(AW_MAX=1 aw --session graph 2>&1)"; rc=$?
 check_rc "with nothing to say it ends quietly at its limit" 0 "$rc"
@@ -268,7 +267,7 @@ nlane w; nsm '.agents.w = {name: "claude-w", pane_id: "w10:p1", agent: "claude",
 out="$(aw --session graph 2>"$N_TMP/aw.err")"; rc=$?
 check_rc "an event ends it with exit 2, which wakes the chat" 2 "$rc"
 check "the message goes to stderr" "graph: w/investigate blocked" "$(cat "$N_TMP/aw.err")"
-check "the waiter swept" "$N_CLOCK" "$(nev .swept_at)"
+check "the waiter runs no full sweep: the engine's timer reads pull requests (engine.sh loop)" "0" "$(nev '.swept_at // 0')"
 AW_MAX=30 aw --session graph >"$N_TMP/aw1.out" 2>&1 & first=$!
 for _ in $(seq 50); do [ -s "${N_EV%.events.json}.waiter" ] && break; sleep 0.1; done
 check "a running waiter keeps a heartbeat" "yes" "$([ -f "${N_EV%.events.json}.beat" ] && echo yes)"

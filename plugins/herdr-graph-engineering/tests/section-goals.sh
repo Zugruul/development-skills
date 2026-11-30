@@ -200,7 +200,7 @@ check "no: exactly one entry, result fail" "1 fail" "$(gq hum2 approve '"\(lengt
 onew gone pair
 onode gone impl running --goal "keep me" >/dev/null
 start="$(gq gone impl '.[0].started')"
-ol close --lane gone >/dev/null
+lane_close_fixture og "$O_REPO" gone >/dev/null
 check "close closes the open goals and marks them" "closed true" "$(yq -o=json '.' "$O_DIR/closed/gone.yaml" | jq -r '.goals[0] | "\(.result) \(.closed_with_lane)"')"
 ol restore --lane gone >/dev/null
 check "restore opens exactly those again, with the same start" "true  $start null" "$(gq gone impl '.[0] | "\(.ended == null) \(.result) \(.started) \(.closed_with_lane)"')"
@@ -247,7 +247,7 @@ check "a long multi-line brief becomes one line of 160 characters" "160 false" "
 check "it warns for a pattern default" "NO GOAL impl: pass --goal" "$out"
 onode dflt tests running >/dev/null
 check "a long gate command is cut too" "160 true" "$(gq dflt tests '.[0].text | "\(length) \(startswith("Gate passes: echo one echo"))"')"
-onode dflt pr "done" >/dev/null
+onode dflt pr "done" --result pass --ref https://github.com/o/r/pull/1 >/dev/null
 check "a pr node says what the pull request holds" "The draft pull request holds this branch" "$(gq dflt pr '.[0].text')"
 mnew secret "the token: abc123 idea" "deploy token=abc123"
 out="$(onode secret impl running 2>&1)"; rc=$?
@@ -264,7 +264,7 @@ for n in 1 2; do
     out="$(og adopt --repo "$O_REPO" --lane "adopted-$n" --idea "$idea" --agent claude-x --access read 2>&1)"; rc=$?
     check_rc "adopt.sh with a hard idea $n exits 0" 0 "$rc"
     check "and work is running with one goal" "running 1" "$(olf .nodes.work.status "adopted-$n") $(gq "adopted-$n" work length)"
-    og lane close --repo "$O_REPO" --lane "adopted-$n" >/dev/null
+    lane_close_fixture og "$O_REPO" "adopted-$n" >/dev/null
 done
 printf '{}' >"$O_TMP/state.json"
 
@@ -299,6 +299,7 @@ check "and the failed goal keeps its result" "fail" "$(gq rt3 tests '.[0].result
 onode rt3 impl "done" >/dev/null
 check "recording the target drops a pending retry_from, and keeps after in the added entry" "null tests" "$(olf .nodes.impl.retry_from rt3) $(gq rt3 impl '.[-1].after')"
 onew rt4 pair
+yq -i '.graph.tests.retry.max = 3' "$O_DIR/rt4.yaml"  # the lane sets a limit; no pattern does (G.7)
 for i in 1 2 3; do onode rt4 impl "done" >/dev/null; onode rt4 tests failed >/dev/null; ol retry --lane rt4 --node tests >/dev/null; done
 onode rt4 impl "done" >/dev/null; onode rt4 tests failed >/dev/null
 before="$(yq -o=json '.goals' "$O_DIR/rt4.yaml")"
@@ -326,7 +327,7 @@ onew v pair
 check "a lane made before goals has none" "null" "$(sg v)"
 onode v impl running --goal "Make it work" >/dev/null
 check "the current goal is the running node's" "current impl Make it work " "$(line v)"
-check "with its start, retry count, limit and no more" "true 0 3 0 false" "$(sg v | jq -r '"\(.started != null) \(.retry) \(.max) \(.more) \(.answered)"')"
+check "with its start, retry count, no limit and no more" "true 0 0 0 false" "$(sg v | jq -r '"\(.started != null) \(.retry) \(.max) \(.more) \(.answered)"')"
 check "the view carries no goal history" "false" "$(sj | jq 'any(.[]; has("goals"))')"
 check "nor a goal for each node" "false" "$(sj | jq 'any(.[].nodes[]; has("goal"))')"
 onode v impl "done" >/dev/null
@@ -381,9 +382,9 @@ check "a human node whose goal is the open question has no line" "null" "$(sg hq
 ol answer --lane hq --text yes >/dev/null
 check "answered, not yet recorded" "current approve true" "$(sg hq | jq -r '"\(.state) \(.node) \(.answered)"')"
 onode hq approve "done" >/dev/null
-ol set --lane hq --key status --value "done" >/dev/null
+lane_done "$O_DIR/hq.yaml"
 check "a done lane has no goal" "null" "$(sg hq)"
-ol close --lane hq >/dev/null
+lane_close_fixture og "$O_REPO" hq >/dev/null
 check "a closed one neither" "null" "$(sg hq)"
 
 out="$(og status --text --repo "$O_REPO")"
@@ -423,7 +424,7 @@ out="$(pframe 60)"
 check "after a failure, the last goal and its result" "◎ last tests: Gate passes: npm test · fail" "$out"
 pp lane retry --repo "$P_REPO" --lane checkout-retry --node tests >/dev/null
 pn checkout-retry impl running --goal "Fix it"
-check "with the retry count" "(retry 1/3)" "$(pframe 60)"
+check "with the retry count" "(retry 1)" "$(pframe 60)"
 pn checkout-retry impl "done"; pn checkout-retry tests "done"
 check_absent "no line between two good steps" "◎" "$(pframe 60)"
 pp lane new --repo "$P_REPO" --lane old-lane --pattern investigate --idea y >/dev/null
@@ -492,7 +493,7 @@ check "after a failure, the last goal and its result" "last goal: Gate passes: n
 check_absent "no goal, no line" "goal:" "$(pframe 60 --view old-lane)"
 
 echo "== goals: the skill and the docs record them =="
-sk="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+sk="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 check "a node start records its goal and its own output file" '--status running --agent <agent name> --tab <its tab id> --goal "<goal>" --output <output_path>' "$sk"
 check "with one output file for each goal" '<lane>-<node>-<UTC time, YYYYMMDDTHHMMSS>.md' "$sk"
 check "the goal says what is true when the work ends" "one sentence that says what is true when the work ends" "$sk"

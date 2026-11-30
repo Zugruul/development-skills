@@ -156,6 +156,6 @@ ng session add --list needs --text "Restart the chat" >/dev/null
 check "an entry with no prompt shows" "Restart the chat" "$(ng panel --frame --width 60)"
 ng session del --list needs --id 2 >/dev/null
 check_absent "session.sh del removes it" "Restart the chat" "$(ng panel --frame --width 60)"
-check "the orchestrate skill records such entries" "session.sh add --list needs" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "the orchestrate skill records such entries" "session.sh add --list needs" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
 rm -rf "$N_TMP"

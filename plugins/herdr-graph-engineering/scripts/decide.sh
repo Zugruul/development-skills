@@ -15,7 +15,7 @@
 #       no-post (tier 1) and human-node decide a human node (human-node without --node: a {human:}
 #               done check). Both need auto-merge on for the lane and --reversible yes; no-post is
 #               only for a node a poster needs, and human-node never is (posting is tier 3).
-#       merge, cleanup-remove and agent-dispose are recorded only by merge.sh, cleanup.sh and
+#       merge, lane-close and agent-dispose are recorded only by merge.sh, engine.sh (close) and
 #       dispose.sh (--by), which check their own conditions; recorded whether or not AFK is on.
 #   decide.sh list [--unseen] [--json]     the decisions
 #   decide.sh digest                       the unseen ones as a table, then what waits for the user
@@ -81,9 +81,9 @@ add)
     case "$class" in
         start-node | retry | record-result | answer | prompt-finish | close-tab | push-branch | draft-pr | rerun-stale-gate | start-queued | no-post) need=1 ;;
         choice | replace-agent | rerun-gate | human-node) need=2 ;;
-        merge | cleanup-remove | agent-dispose)
+        merge | lane-close | agent-dispose)
             want=merge
-            [ "$class" != cleanup-remove ] || want=cleanup
+            [ "$class" != lane-close ] || want=engine
             [ "$class" != agent-dispose ] || want=dispose
             [ "$by" = "$want" ] || die "TIER 3: $class always waits for the user; only $want.sh does it, after its own checks" 6
             need=0 ;;

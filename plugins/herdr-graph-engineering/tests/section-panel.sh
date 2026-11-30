@@ -244,34 +244,20 @@ f4="$( { click 2 3; printf '%s' "$DN"; wheel 65; wheel 64; printf '%s' "$UP"; } 
 check "an arrow or a wheel notch forks at most 20 processes, not one per line" "fast" "$([ $(((f4 - f0) / 4)) -le 20 ] && echo fast || echo "$(((f4 - f0) / 4)) per event")"
 
 echo "== panel: pull requests =="
-# prs.sh fetch asks gh (GRAPH_GH, here a stub) for each lane's pull requests: those of the
-# lane's branch, and every pull request URL the lane mentions. The cache sits next to the
-# lane files; the panel only reads it.
+# the engine reads each lane's own pull request and every one it mentions (engine.sh E.1) and keeps
+# them as facts in the lane file; the panel only reads view.json
 GHD="$P_TMP/gh" && mkdir -p "$GHD"
 pr() { jq -cn --argjson n "$1" --arg s "$2" --argjson d "$3" --arg r "$4" '{number: $n, url: "https://github.com/o/r/pull/\($n)", state: $s, isDraft: $d, reviewDecision: $r}'; }
-printf '[%s,%s,%s,%s,%s]' "$(pr 7 OPEN true "")" "$(pr 5 MERGED false APPROVED)" "$(pr 8 OPEN false APPROVED)" "$(pr 4 CLOSED false "")" "$(pr 6 OPEN false REVIEW_REQUIRED)" >"$GHD/head-feat_x.json"
-pr 9 OPEN false CHANGES_REQUESTED >"$GHD/pr-9.json"
 pg lane set --repo "$PREPO" --lane task-x --key branch --value feat/x >/dev/null
-pg lane node --repo "$PREPO" --lane task-y --node impl --status running --ref "https://github.com/o/r/pull/9#pullrequestreview-1" >/dev/null
-fetch() { (cd "$PREPO" && GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="$GHD" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" bash "$SC/prs.sh" fetch --repo "$PREPO" "$@"); }
-fetch >/dev/null
-check "fetch asks for the lane branch's pull requests, every state" "pr list --head feat/x --state all" "$(cat "$GHD/gh.log")"
-check "fetch asks for a pull request the lane mentions, without the fragment" "pr view https://github.com/o/r/pull/9 " "$(cat "$GHD/gh.log")"
-cache="$(cd "$PREPO" && git rev-parse --path-format=absolute --git-common-dir)/herdr-graph/prs.json"
-check "the cache holds each lane's pull requests" "5" "$(jq '.lanes["task-x"] | length' "$cache")"
-calls="$(wc -l <"$GHD/gh.log")"
-pg panel --frame --width 80 >/dev/null
-check "the panel's render never calls gh" "$calls" "$(wc -l <"$GHD/gh.log")"
-fetch --max-age 60 >/dev/null
-check "a fresh cache is not fetched again" "$calls" "$(wc -l <"$GHD/gh.log")"
-touch "$GHD/gh-fail"
-fetch --max-age 0 >/dev/null
-rm -f "$GHD/gh-fail"
-check "a failed fetch keeps the last known pull requests" "5" "$(jq '.lanes["task-x"] | length' "$cache")"
-check "no gh: fetch does nothing and fails nothing" "0" "$(cd "$PREPO" && GRAPH_GH="$P_TMP/no-gh" bash "$SC/prs.sh" fetch --repo "$PREPO" --max-age 0 >/dev/null 2>&1; echo $?)"
+pg lane facts --repo "$PREPO" --lane task-x --key pr --value "$(pr 8 OPEN false APPROVED)" >/dev/null
+pg lane facts --repo "$PREPO" --lane task-x --key mentioned --value "[$(pr 4 CLOSED false ""),$(pr 5 MERGED false APPROVED),$(pr 6 OPEN false REVIEW_REQUIRED),$(pr 7 OPEN true "")]" >/dev/null
+pg lane facts --repo "$PREPO" --lane task-y --key mentioned --value "[$(pr 9 OPEN false CHANGES_REQUESTED)]" >/dev/null
+: >"$GHD/gh.log"
+(cd "$PREPO" && GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="$GHD" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" XDG_CONFIG_HOME="$P_TMP/config" bash "$SC/panel.sh" --frame --width 80 >/dev/null)
+check "the panel's render never calls gh" "0" "$(wc -l <"$GHD/gh.log" | tr -d ' ')"
 out="$(pg panel --frame --width 80 --selected 1)"
-check "the pull requests hang under their lane, oldest first" "  ├ ● #4 closed " "$out"
-check "the newest is the lane's last line" "  └ ● #8 open · approved  https://github.com/o/r/pull/8" "$out"
+check "the mentioned pull requests hang under their lane" "  ├ ● #4 closed " "$out"
+check "the lane's own pull request is its last line" "  └ ● #8 open · approved  https://github.com/o/r/pull/8" "$out"
 check "a draft" "● #7 draft " "$out"
 check "an open one with no decision" "● #6 open " "$out"
 check "an approved one" "● #8 open · approved " "$out"
@@ -353,8 +339,14 @@ check "restore reopens the panel next to the orchestrator" "panel w1:p1" "$(sj '
 echo "== panel: a worktree removed by hand =="
 pg lane set --repo "$PREPO" --lane task-x --key workspace --value w7 >/dev/null
 pst "{\"workspaces\":[{\"workspace_id\":\"w1\",\"worktree\":{\"repo_root\":\"$PREPO\"}}]}"
-out="$(HERDR_PLUGIN_EVENT_JSON='{"workspace_id":"w7"}' pg panel-action worktree-removed)"
-check "the lane of the removed workspace is closed" "CLOSED task-x" "$out"
+out="$(HERDR_PLUGIN_EVENT_JSON='{"workspace_id":"w7"}' pg panel-action worktree-removed 2>&1)"
+check "an open lane of the removed workspace is not closed: the close is checked" "NOT CLOSED" "$out"
+# DONE, its PR merged, and the user's yes recorded earlier (the close question)
+pg lane facts --repo "$PREPO" --lane task-x --key pr --value "$(pr 8 MERGED false APPROVED)" >/dev/null
+lane_done "$(git -C "$PREPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/task-x.yaml"
+yq -i '.close_permission = {"by": "user", "text": "the user said yes", "at": "2026-01-01T00:00:00Z"}' "$(git -C "$PREPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/task-x.yaml"
+out="$(HERDR_PLUGIN_EVENT_JSON='{"workspace_id":"w7"}' pg panel-action worktree-removed 2>&1)"
+check "a DONE lane with the recorded yes is closed" "CLOSED task-x" "$out"
 check_absent "other lanes stay open" "CLOSED why-slow" "$out"
 
 echo "== panel: answer popup =="

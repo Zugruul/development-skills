@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# src/ticklock.sh -- sourced by engine.sh; not run by itself.
+# One tick at a time per lane folder, and no event lost (plan E.9). Three steps:
+#   tick_request DIR   a caller: write the `again` flag, then try to take the lock (mkdir). On
+#                      success it writes its pid through a temporary file renamed to `pid` (a reader
+#                      sees no pid file or a whole one) and returns 0: the caller runs the tick.
+#                      On failure the stale rule runs, and it returns 1.
+#   tick_run DIR       the holder, before it reads facts: removes the flag
+#   tick_wait DIR S    a reader (engine.sh tick --wait): waits up to S seconds for the lock
+#   tick_finish DIR    the holder: releases the lock first (pid file, then the folder), then checks
+#                      the flag; flag present and the lock taken again: returns 0 (run once more),
+#                      else 1
+# Why no event is lost: a caller writes the flag before it tries the lock, so either its mkdir
+# succeeds, or a holder has the lock after the flag exists and sees it after its rmdir (unless a
+# later run already removed it, and that run started after the event).
+# Stale rule (lock_reap in src/common.sh, the same code as lock_in): a lock whose pid is dead is
+# taken over; a lock folder with no pid file older than 2 min is stale (its holder died between
+# mkdir and the rename). A live holder is logged: "tick lock held by <pid> since <time>".
+
+tick_lock_dir() { printf '%s/.tick' "$1"; }
+
+tick_take() { # dir: mkdir the lock and write the pid; 0 on success
+    local l
+    l="$(tick_lock_dir "$1")"
+    mkdir "$l" 2>/dev/null || return 1
+    printf '%s\n' "$$" >"$l/pid.$$" && mv "$l/pid.$$" "$l/pid"
+}
+
+tick_request() { # dir
+    local d="$1" l pid
+    mkdir -p "$d"
+    : >"$d/.tick-again"
+    tick_take "$d" && return 0
+    l="$(tick_lock_dir "$d")"
+    if lock_reap "$l"; then tick_take "$d" && return 0; fi
+    pid="$(cat "$l/pid" 2>/dev/null)"
+    printf '%s tick lock held by %s since %s\n' "$(now)" "${pid:-?}" "$(date -u -r "$l" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo '?')" >>"$d/loop.log" 2>/dev/null
+    return 1
+}
+
+# tick_wait DIR SECONDS: a reader that needs the current view waits for the holder (or the stale
+# rule) and takes the lock itself; 0 when it holds the lock, 1 after SECONDS.
+tick_wait() {
+    local d="$1" end=$((SECONDS + $2)) l
+    l="$(tick_lock_dir "$d")"
+    while [ "$SECONDS" -lt "$end" ]; do
+        sleep 0.1
+        tick_take "$d" && return 0
+        if lock_reap "$l"; then tick_take "$d" && return 0; fi
+    done
+    return 1
+}
+
+tick_run() { rm -f "$1/.tick-again"; }
+
+tick_finish() { # dir
+    local d="$1" l
+    l="$(tick_lock_dir "$d")"
+    rm -f "$l/pid"
+    rmdir "$l" 2>/dev/null
+    [ -e "$d/.tick-again" ] || return 1
+    tick_take "$d"
+}

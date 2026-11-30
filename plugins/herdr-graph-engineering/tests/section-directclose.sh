@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# section-directclose.sh -- sourced by run-tests.sh; do not run standalone.
+# Only a checked close moves a lane file to closed/: lane.sh close refuses a lane that is not DONE,
+# a paused lane, a lane without the close permission (the user's yes or auto-close), and a lane
+# whose own PR is open. The panel's worktree-removed action and the adopt recipe go through
+# engine.sh close.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+DC_TMP="$(mktemp -d)"
+DC_REPO="$DC_TMP/repo"
+git init -q -b main "$DC_REPO" && git -C "$DC_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+DC_DIR="$DC_REPO/.git/herdr-graph"
+dc() { local s="$1"; shift; (cd "$DC_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$DC_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+dcopen() { [ -f "$DC_DIR/$1.yaml" ] && echo open || echo moved; }
+printf '{}' >"$DC_TMP/state.json"
+echo "the answer" >"$DC_TMP/report.md"
+dcdone() { # lane: a finished investigate lane, done by its report
+    dc lane new --repo "$DC_REPO" --lane "$1" --pattern investigate --idea x "${@:2}" >/dev/null
+    dc lane node --repo "$DC_REPO" --lane "$1" --node investigate --status "done" --result pass --ref "$DC_TMP/report.md" >/dev/null 2>&1
+}
+dcclose() { # name lane expected-text [args]
+    local out rc
+    out="$(dc lane close --repo "$DC_REPO" --lane "$2" "${@:4}" 2>&1)"; rc=$?
+    check_rc "$1: refused" 6 "$rc"
+    check "$1: says why" "$3" "$out"
+    check "$1: the lane file stays open" "open" "$(dcopen "$2")"
+}
+
+echo "== directclose: lane.sh close is checked =="
+dc lane new --repo "$DC_REPO" --lane wk --pattern solo --idea x --gate true --branch feat/wk >/dev/null
+dcclose "a working lane" wk "only a done lane closes"
+dcclose "a working lane, also with a permission" wk "only a done lane closes" --permission "the user said yes"
+dcdone np
+check "the report lane is done" "done" "$(yq -r .state "$DC_DIR/np.yaml")"
+dcclose "a done lane without the close permission" np "close permission"
+dcdone pz
+dc engine pause --repo "$DC_REPO" --lane pz >/dev/null 2>&1
+dcclose "a paused lane" pz "paused" --permission "the user said yes"
+dcdone op
+yq -i '.pr = "https://github.com/o/r/pull/3" | .facts.pr = {"number": 3, "url": "https://github.com/o/r/pull/3", "state": "OPEN"}' "$DC_DIR/op.yaml"
+dcclose "a lane whose own PR is open" op "PR #3 is open" --permission "the user said yes"
+out="$(dc lane close --repo "$DC_REPO" --lane np --permission "the user said yes" 2>&1)"; rc=$?
+check_rc "a done lane with the user's yes closes" 0 "$rc"
+check "its permission is recorded" "the user said yes" "$(yq -r '.close_permission.text' "$DC_DIR/closed/np.yaml")"
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+check "the tick then records it closed" "closed" "$(yq -r .state "$DC_DIR/closed/np.yaml")"
+
+echo "== directclose: the panel and the adopt recipe use engine.sh close =="
+dc lane set --repo "$DC_REPO" --lane wk --key workspace --value w9 >/dev/null
+printf '{"workspaces":[{"workspace_id":"w1","worktree":{"repo_root":"%s"}}]}' "$DC_REPO" >"$DC_TMP/state.json"
+HERDR_PLUGIN_EVENT_JSON='{"workspace_id":"w9"}' dc panel-action worktree-removed >/dev/null 2>&1
+check "a removed worktree does not close a working lane" "open" "$(dcopen wk)"
+check "the panel action calls engine.sh close" 'engine.sh" close' "$(sed -n '/^worktree-removed)/,/;;/p' "$PLUGIN/scripts/panel-action.sh")"
+check_absent "and never lane.sh close" 'lane.sh" close' "$(sed -n '/^worktree-removed)/,/;;/p' "$PLUGIN/scripts/panel-action.sh")"
+recipe="$(awk '/^## / {f = ($0 == "## Adopting an agent")} f' "$PLUGIN/references/closing.md")"
+check "the adopt recipe closes with engine.sh close" 'engine.sh" close' "$recipe"
+check_absent "and never with lane.sh close" 'lane.sh" close' "$recipe"
+dc lane new --repo "$DC_REPO" --lane ad --pattern adopt --idea "what it did" >/dev/null
+dc lane node --repo "$DC_REPO" --lane ad --node work --status "done" --result pass --ref "$DC_TMP/report.md" >/dev/null 2>&1
+check "a finished adopt lane is done" "done" "$(yq -r .state "$DC_DIR/ad.yaml")"
+check "and engine.sh close --yes closes it" "CLOSED ad" "$(dc engine close --repo "$DC_REPO" --lane ad --yes 2>&1)"
+
+rm -rf "$DC_TMP"
+unset -f dc dcopen dcdone dcclose

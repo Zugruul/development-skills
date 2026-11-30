@@ -36,7 +36,7 @@
 # first" without one).
 # Layout: no title (Herdr's pane border shows "Graph"), one column of padding each side; the
 # lanes from the first line, each starting with its chevron and its lines hanging under it,
-# NEEDS YOU, PLANNING, WORKING, REVIEWING, MERGING, WAITING TO MERGE, MERGED, any state the panel does
+# NEEDS YOU, PAUSED, PLANNING, WORKING, REVIEWING, LANDABLE, MERGED, any state the panel does
 # not know, DONE, CLOSED (one list, src/filters.sh); a thin divider; the footer pinned to the
 # pane's bottom, its last line ending with the [filters], [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
@@ -82,7 +82,7 @@
 # requests, lane type and repository, two-key chords while it is open, and a saved file
 # (src/filters.sh). A filtered footer row counts the hidden lanes ([reset]), and a red row
 # shows the hidden lanes that need the user. The README's "Filters" has the rules.
-# Pull requests: each lane's, from prs.sh's cache (its branch's, and those it mentions),
+# Pull requests: each lane's, as the engine last read them (its own, and those it mentions),
 # coloured by state; the live panel refreshes the cache in the background.
 # Goal line (src/goalline.sh): an unfolded lane's first child line is its current phase goal, or
 # an old one with its result when none is open; a folded lane shows it, on one row, only while it
@@ -154,7 +154,9 @@ refresh_view() {
     local key=""
     [ "$VIEW_READ" -eq 0 ] || key="$(sel_key)"
     fetch_prs
-    VIEW="$(bash "$HERE/status.sh" --json 2>/dev/null)" || VIEW="[]"
+    # a refresh asks the engine to bring view.json up to date (no gh), then reads it; a render
+    # only draws what was read
+    VIEW="$(bash "$HERE/status.sh" --json --no-gh --no-wait 2>/dev/null)" || VIEW="[]"
     [ -n "$VIEW" ] || VIEW="[]"
     ORCH="$(orch_needs)"
     [ -n "$ORCH" ] || ORCH="[]"
@@ -282,10 +284,10 @@ buttons() { # width, interval, row, active filter groups
 body() { # selected index, width
     jq -r --argjson sel "$1" --argjson w "$2" --argjson c "$STYLE" --arg folded "$FOLDED" --argjson seen "$SEEN" \
         --arg curid "$CURID" --arg armed "$ARMED" --argjson all "$ALLCLOSED" --argjson orch "$ORCH" --argjson f "$FILTER" --argjson peek "$PEEK" \
-        "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$FILTER_JQ$REVIEW_JQ"'
+        "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$FILTER_JQ$REVIEW_JQ$RETRY_TEXT_JQ"'
         def plain: gsub("\u001b\\[[0-9;]*[A-Za-z]"; "");
         def chain: [.nodes[] | "\(.node) \(markcolour)\(mark)"
-                     + (if .max > 0 and .retries > 0 then " \(.retries)/\(.max)" else "" end) + $c.fg]
+                     + (retry_text(.retries; .max) | if . != "" then " " + ltrimstr("retry ") else "" end) + $c.fg]
                    | join(" \($c.grey)→\($c.fg) ");
         def isfolded: .lane as $n | ($folded | contains("|\($n)|")) != (.section == "closed");
         # a button: {id, key (armed as [confirm]; "" never), label, green} -> + {t: styled, n: columns}
@@ -765,13 +767,18 @@ open_ref() { # reference, lane JSON
     esac
 }
 
-# The pull requests come from prs.sh's cache, the finished agents' RESULT lines from drift.sh's.
-# The live panel asks prs.sh to refresh its cache in the background at most once a minute, and
+# The pull requests come from the engine's facts, the finished agents' RESULT lines from drift.sh's.
+# The live panel asks the engine for one tick with gh in the background at most once a minute, and
 # drift.sh every 10 seconds; a render never waits on gh, the network or an agent's screen.
 FETCH_PRS=0
 fetch_prs() {
     [ "$FETCH_PRS" -eq 0 ] && return 0
-    (bash "$HERE/prs.sh" fetch --max-age 60 >/dev/null 2>&1 &)
+    local stamp
+    stamp="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panel-gh.stamp"
+    if [ -z "$(find "$stamp" -mmin -1 2>/dev/null)" ]; then
+        mkdir -p "$(dirname "$stamp")" 2>/dev/null && touch "$stamp" 2>/dev/null
+        (bash "$HERE/engine.sh" tick >/dev/null 2>&1 &)
+    fi
     # reads the finished agents (drift.sh), brings each orchestrator's events up to date and pushes
     # what no waiter took (notify.sh)
     (bash "$HERE/notify.sh" tick >/dev/null 2>&1 &)

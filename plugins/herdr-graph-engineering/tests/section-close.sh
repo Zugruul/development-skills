@@ -108,7 +108,7 @@ check "an agent Herdr shows working is never closed" "KEEP post (agent is workin
 cst "w2:t3" '.tabs["w2:t3"].agent_status = "blocked"'
 check "an agent Herdr shows blocked is never closed" "KEEP post (agent is blocked)" "$(cd_ --lane rev-1)"
 cst "w2:t3"
-c lane set --repo "$C_REPO" --lane rev-1 --key status --value "done" >/dev/null
+lane_done "$C_REPO/.git/herdr-graph/rev-1.yaml"
 out="$(cd_ --lane rev-1)"
 check "at lane done the poster closes" "CLOSE post w2:t3" "$out"
 check "the poster's tab is closed" "tab close w2:t3" "$(cat "$C_TMP/calls.log")"
@@ -118,9 +118,9 @@ c lane new --repo "$C_REPO" --lane solo-2 --pattern solo --idea x --gate t --wor
 cst "w2:t2"
 cnode --lane solo-2 --node impl --status "done" --result pass --tab w2:t2
 check "before lane done the implementer is kept" "KEEP impl" "$(cd_ --lane solo-2 --dry-run)"
-c lane set --repo "$C_REPO" --lane solo-2 --key status --value "done" >/dev/null
+lane_done "$C_REPO/.git/herdr-graph/solo-2.yaml"
 check "at lane done it closes" "CLOSE impl w2:t2 (lane is done)" "$(cd_ --lane solo-2 --dry-run)"
-c lane close --repo "$C_REPO" --lane solo-2 >/dev/null
+lane_close_fixture c "$C_REPO" solo-2 >/dev/null
 out="$(cd_ --lane solo-2)"
 check "a closed lane's tabs close too" "CLOSE impl w2:t2 (lane is closed)" "$out"
 check "the closed lane's tab is closed" "tab close w2:t2" "$(cat "$C_TMP/calls.log")"
@@ -133,18 +133,18 @@ pane="$(jq -r '.result.root_pane.pane_id' <<<"$created")"
 tab="$(c_herdr pane get "$pane" | jq -r '.result.pane.tab_id')"
 check_absent "in the fixture a tab id is not its pane id" "$pane" "$tab"
 cnode --lane ids-1 --node investigate --status running --agent claude-ids-1-investigate --tab "$tab"
-cnode --lane ids-1 --node investigate --status "done" --result pass
+cnode --lane ids-1 --node investigate --status "done" --result pass --ref report.md
 out="$(cd_ --lane ids-1)"
 check "the tab read through pane get is closed" "CLOSE investigate $tab" "$out"
 check_absent "it is not mistaken for a gone tab" "GONE" "$out"
 check "herdr closes that tab" "tab close $tab" "$(cat "$C_TMP/calls.log")"
 check "the stub no longer has it" "$tab" "$(jq -r '.tabs_closed | join(" ")' "$C_TMP/state.json")"
-check "orchestrate: reads the tab id through pane get" "herdr pane get <its root pane id>" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
-check "orchestrate: names the tab id field" ".result.pane.tab_id" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "orchestrate: reads the tab id through pane get" "herdr pane get <its root pane id>" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+check "orchestrate: names the tab id field" ".result.pane.tab_id" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
 echo "== close: what is never closed =="
 c lane new --repo "$C_REPO" --lane inv-1 --pattern investigate --idea x --workspace w2 >/dev/null
-cnode --lane inv-1 --node investigate --status "done" --result pass --tab w2:t1
+cnode --lane inv-1 --node investigate --status "done" --result pass --ref report.md --tab w2:t1
 cst "w2:t1" '.tabs["w2:t1"].number = 1'
 out="$(cd_ --lane inv-1)"
 check "the lane's first tab is never closed" "KEEP investigate (first tab of its workspace)" "$out"
@@ -168,7 +168,7 @@ out="$(cd_ 2>&1)"; rc=$?
 check_rc "--lane is required" 2 "$rc"
 
 echo "== close: the skill closes tabs at the right moments =="
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 check "orchestrate: records the tab of each agent node" "--tab <its tab id>" "$orch"
 check "orchestrate: runs close-done after each node record" "close-done.sh --lane L --repo R" "$orch"
 check "orchestrate: closes every agent tab at lane done" "at lane done" "$orch"

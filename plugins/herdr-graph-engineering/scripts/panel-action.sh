@@ -155,7 +155,8 @@ worktree-removed)
         bash "$HERE/lane.sh" list --repo "$r" 2>/dev/null | cut -f1 | while IFS= read -r lane; do
             [ -n "$lane" ] || continue
             [ "$(yq -r '.workspace // ""' "$(lane_file "$r" "$lane")")" = "$ws" ] || continue
-            bash "$HERE/lane.sh" close --repo "$r" --lane "$lane"
+            # the checked close: only a DONE lane with the close permission closes (engine.sh close)
+            bash "$HERE/engine.sh" close --repo "$r" --lane "$lane"
         done
     done ;;
 *) usage "panel-action.sh toggle|refresh|next-needs-me|open-link|restore|worktree-removed" ;;

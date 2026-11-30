@@ -71,7 +71,7 @@ kack --lane z >/dev/null
 ks lane node --repo "$K_REPO" --lane z --node investigate --status waiting >/dev/null; krec
 krecord z "again"
 check "recorded as waiting, then running: a new event" "z/investigate blocked" "$(kat 2001600)"
-ks lane close --repo "$K_REPO" --lane z >/dev/null; ks lane close --repo "$K_REPO" --lane a >/dev/null; krec
+lane_close_fixture ks "$K_REPO" z >/dev/null; lane_close_fixture ks "$K_REPO" a >/dev/null; krec
 
 echo "== ack: a stopped agent =="
 klane s; kagent s idle 'thinking'
@@ -85,7 +85,7 @@ kagent s working ''; krec
 kagent s idle 'thinking more'
 K_CLOCK=2002600; krec
 check "it worked and stopped again: a new event" "s/investigate stopped" "$(kat 2002640)"
-ks lane close --repo "$K_REPO" --lane s >/dev/null; krec
+lane_close_fixture ks "$K_REPO" s >/dev/null; krec
 
 echo "== ack: answering a question acknowledges it =="
 klane q "$K_TMP/q.md"
@@ -108,7 +108,7 @@ kagent q idle ''
 kquiet "the same old result file stays answered after the agent worked" 2003600
 qfile 202601010202
 check "a result file written again is a new question" "q/investigate question" "$(kat 2003700)"
-ks lane close --repo "$K_REPO" --lane q >/dev/null; krec
+lane_close_fixture ks "$K_REPO" q >/dev/null; krec
 
 echo "== ack: an answered question on the screen =="
 klane r
@@ -121,7 +121,7 @@ kquiet "answered before the agent was told: quiet" 2004100
 kagent r working ''; krec
 kagent r idle 'NODE investigate RESULT: question r.md'
 check "asked again after it worked: a new question" "r/investigate question" "$(kat 2004300)"
-ks lane close --repo "$K_REPO" --lane r >/dev/null; krec
+lane_close_fixture ks "$K_REPO" r >/dev/null; krec
 
 echo "== ack: a hook's question =="
 klane h
@@ -132,7 +132,7 @@ check "a hook question" "h/investigate question" "$(kat 2005000)"
 check "ack takes it" "ACKED h/investigate question" "$(kack --lane h)"
 hclaim 2026-11-26T11:00:00Z
 check "a later turn's question is new" "h/investigate question" "$(kat 2005200)"
-ks lane close --repo "$K_REPO" --lane h >/dev/null; krec
+lane_close_fixture ks "$K_REPO" h >/dev/null; krec
 
 echo "== ack: merged early, kept open =="
 klane m; kagent m working ''
@@ -145,7 +145,7 @@ kquiet "nor the second" 2007000
 ks lane withdraw --repo "$K_REPO" --lane m --kind merged-early >/dev/null; krec
 ks lane ask --repo "$K_REPO" --lane m --kind merged-early --text "PR 2 merged early. Keep the lane?" >/dev/null
 check "a new question is a new event" "m/- merged-early" "$(kat 2007100)"
-ks lane close --repo "$K_REPO" --lane m >/dev/null; krec
+lane_close_fixture ks "$K_REPO" m >/dev/null; krec
 
 echo "== ack: a stalled gate, until a new run =="
 ks lane new --repo "$K_REPO" --lane g --pattern solo --idea x --gate true --owner graph >/dev/null

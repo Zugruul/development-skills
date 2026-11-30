@@ -45,6 +45,17 @@ toggle_state() { # key, session, repo root, lane
           else "off" end'
 }
 
+# setting_state NAME SESSION REPO LANE: a session setting (toggle_state), and below every session
+# level the committed repository file for the keys it may hold (repo_setting)
+setting_state() {
+    local v
+    v="$(toggle_state "$1" "$2" "$3" "$4")"
+    if [ "$v" = off ] && [ -n "$3" ] && ! session_json "$2" | jq -e --arg k "$1" '(.[$k].session // "") == "off"' >/dev/null 2>&1; then
+        [ "$(repo_setting "$1" "$3" 2>/dev/null)" != on ] || v="on (repository file)"
+    fi
+    printf '%s\n' "$v"
+}
+
 automerge_state() { # session, repo root, lane
     toggle_state automerge "$@"
 }
@@ -73,9 +84,11 @@ autoupdate_state() { # session, repo root or ""
 
 # Human nodes under AFK and auto-merge (the afk skill states the rule; this is its only test in
 # code). human_tiers prints the AFK tiers that may decide a human node of the lane: [] while AFK
-# is off, auto-merge is off for the lane, or the lane is outside the AFK scope.
+# is off, auto-merge is off for the lane, the lane is outside the AFK scope, or the user holds the
+# lane (paused): AFK never decides, answers or releases a user hold.
 human_tiers() { # session, repo root, lane
     case "$(automerge_state "$@")" in on*) ;; *) echo '[]'; return 0 ;; esac
+    [ -z "$3" ] || [ "$(yq -r '.paused // null | tostring' "$(lane_file "$2" "$3")" 2>/dev/null)" = null ] || { echo '[]'; return 0; }
     afk_json "$1" | jq -c --arg l "$3" 'if .state == "on" and ((.lanes | length) == 0 or (.lanes | index($l)) != null) then .tiers else [] end'
 }
 

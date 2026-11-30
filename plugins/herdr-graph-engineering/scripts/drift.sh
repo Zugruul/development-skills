@@ -28,7 +28,6 @@
 #    --collect), gate-lost (its process is gone without an EXIT line), gate-stalled (no output
 #    for --gate-stall M minutes, default HERDR_GRAPH_GATE_STALL or 10, while its process tree
 #    uses no CPU: a pager, a prompt?); and
-#      DRIFT <lane> pr-merged: PR #N merged | cleanup.sh check (or run, once confirmed)
 #    or NO DRIFT.
 #    A finished pass|changes|fail, or a stopped, of an agent whose screen shows background work
 #    is no mismatch yet (judge_busy below; a "busy" ends after HERDR_GRAPH_BUSY_HOLD seconds,
@@ -202,10 +201,7 @@ out="$(jq -r '
                "gone: agent \($n.agent) is gone | lane.sh node \($at) \($at2) --status waiting (to start it again), or ask the user"
            else
                "stopped: \($n.agent) is idle without a RESULT line | herdr agent read \($n.agent) --source visible --lines 80, then prompt it to finish or record what it did"
-           end + ($d | src)),
-      (select(.pr_merged != null)
-       | "DRIFT \(.lane) pr-merged: PR #\(.pr_merged.number) merged | "
-         + if .cleanup == "confirmed" then "cleanup.sh run \($at)" else "cleanup.sh check \($at)" end)' <<<"$v")"
+           end + ($d | src))' <<<"$v")"
 if [ -n "$out" ]; then printf '%s\n' "$out"; else echo "NO DRIFT"; fi
 jq -r '.[] | select(.section != "closed") | .lane as $l
     | (.nodes[] | select(.background) | "WORKING \($l)/\(.node) \(.agent): working: background shell"),

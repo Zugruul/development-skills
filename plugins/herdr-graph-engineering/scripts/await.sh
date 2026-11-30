@@ -16,8 +16,8 @@
 #                      that no chat receives and keep the push away.
 # One waiter per session: a newer one takes over and the older ends quietly. While it waits it
 # costs no tokens. Hooks and Herdr events update the events; the waiter looks at them every
-# HERDR_GRAPH_TICK seconds (2) and runs the full sweep (notify.sh reconcile --full: pull
-# requests, gate heartbeats, lost events) when none ran for HERDR_GRAPH_SWEEP seconds (300).
+# HERDR_GRAPH_TICK seconds (2). It runs no full sweep: the engine's timer (engine.sh loop) reads
+# the pull requests and the gate heartbeats on every tick.
 # It ends quietly (exit 0) after HERDR_GRAPH_WAIT_MAX seconds (85800, under the hook's 86400:
 # Claude kills a hook at its timeout without a word); the push fallback then covers.
 # Exit codes: 2 an event (message on stderr), 0 nothing to say.
@@ -68,7 +68,7 @@ trap 'exit 0' INT TERM HUP
 tick="${HERDR_GRAPH_TICK:-2}" batch="${HERDR_GRAPH_BATCH:-5}" max="${HERDR_GRAPH_WAIT_MAX:-85800}"
 start="$(date +%s)"
 # a first look, for what changed during the turn
-if sweep_due "$session"; then reconcile "$session" 1 >/dev/null 2>&1; else reconcile "$session" 0 >/dev/null 2>&1; fi
+reconcile "$session" 0 >/dev/null 2>&1
 checked="$(date +%s)"
 while :; do
     [ "$(cat "$mine" 2>/dev/null)" = "$$" ] || exit 0
@@ -86,10 +86,7 @@ while :; do
     fi
     now="$(date +%s)"
     [ $((now - start)) -lt "$max" ] || exit 0
-    if sweep_due "$session"; then
-        reconcile "$session" 1 >/dev/null 2>&1
-        checked="$now"
-    elif [ $((now - checked)) -ge 60 ]; then
+    if [ $((now - checked)) -ge 60 ]; then
         # reminder times and a "stopped" that now has held need no lane read, but a fresh look is cheap once a minute
         reconcile "$session" 0 >/dev/null 2>&1
         checked="$now"

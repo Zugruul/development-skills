@@ -17,7 +17,7 @@ nodes:
   tests:
     gate: "{gate}"
     needs: [commits]
-    retry: { to: impl, max: 6, on: fail }
+    retry: { to: impl, on: fail }
   review:
     agent: reviewer
     access: read
@@ -28,7 +28,7 @@ nodes:
       Give each finding an id R<round>-F<n>. A fix finding is one that a new commit can repair: each one, also a minor one, makes the result changes.
       A history finding concerns a pushed commit itself (not one complete change, its message, it fails alone). List it under History notes. It never makes the result changes.
       Never report a waived finding again, also not under a new id.
-    retry: { to: impl, max: 6, on: changes }
+    retry: { to: impl, on: changes }
 done:
   - gate: commits
   - gate: tests

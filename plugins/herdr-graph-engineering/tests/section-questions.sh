@@ -94,6 +94,7 @@ check "and unblocks as before" "waiting" "$(ql h .nodes.impl.status)"
 
 echo "== questions: the retry limit adds a question and keeps others =="
 qs lane new --repo "$Q_REPO" --lane r --pattern solo --idea x --gate true >/dev/null
+yq -i '.graph.tests.retry.max = 3' "$(git -C "$Q_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/r.yaml"  # the lane sets the limit (G.7)
 qs lane ask --repo "$Q_REPO" --lane r --text "unrelated?" >/dev/null
 for _ in 1 2 3 4; do
     qs lane node --repo "$Q_REPO" --lane r --node tests --status failed >/dev/null

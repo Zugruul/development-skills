@@ -19,10 +19,10 @@ for p in solo investigate; do
     check "built-in pattern $p is valid" "PATTERN OK" "$(g check-pattern --name "$p" --repo "$REPO" 2>&1)"
 done
 BAD="$G_TMP/bad.yaml"
-printf 'when: x\nnodes:\n  a: {agent: implementer, needs: [b], brief: "{nope}"}\n  b: {gate: "x", needs: [a], retry: {to: a}}\n  c: {human: q, agent: ghost, colour: red}\ndone: [{gate: zz}, merge]\n' >"$BAD"
+printf 'when: x\nnodes:\n  a: {agent: implementer, needs: [b], brief: "{nope}"}\n  b: {gate: "x", needs: [a], retry: {to: a, max: 0}}\n  c: {human: q, agent: ghost, colour: red}\ndone: [{gate: zz}, merge]\n' >"$BAD"
 out="$(g check-pattern "$BAD" 2>&1)"; rc=$?
 check_rc "a broken pattern is refused" 6 "$rc"
-for p in "retry needs max" "needs exactly one of agent, gate, human" "unknown key colour" "form a cycle" "gate zz is not a node" "unknown check merge" "not declared in inputs: nope" "unknown role: ghost"; do
+for p in "retry max, when set, is a whole number from 1 to 10" "needs exactly one of agent, gate, human" "unknown key colour" "form a cycle" "gate zz is not a node" "unknown check merge" "not declared in inputs: nope" "unknown role: ghost"; do
     check "pattern problem found: $p" "$p" "$out"
 done
 printf 'when: x\nnodes: [1, 2]\n' >"$BAD"
@@ -40,6 +40,8 @@ check "the refusal says why" "MISSING GATE" "$out"
 out="$(g lane new --repo "$REPO" --lane "Task X" --pattern solo --idea i --gate t 2>&1)"; rc=$?
 check_rc "a lane name must be a slug" 2 "$rc"
 out="$(g lane new --repo "$REPO" --lane task-x --pattern solo --idea "add a limiter" --gate "npm test" --branch feat/task-x 2>&1)"; rc=$?
+# no shipped pattern sets a retry limit any more (plan G.7): this lane sets one, to test the limit
+yq -i '.graph.tests.retry.max = 3' "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/task-x.yaml"
 check_rc "a lane is created" 0 "$rc"
 check "the lane file lives in the git common dir" "/.git/herdr-graph/task-x.yaml" "$out"
 check "the graph is copied with the idea filled in" "add a limiter" "$(lf '.graph.impl.brief' task-x)"
@@ -118,7 +120,7 @@ else
 fi
 d="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
 mkdir "$d/.lock" && echo 999999 >"$d/.lock/pid"
-out="$(HERDR_GRAPH_LOCK_TRACE="$G_TMP/stale-trace.log" g lane node --repo "$REPO" --lane busy --node investigate --status "done" --result pass 2>&1)"; rc=$?
+out="$(HERDR_GRAPH_LOCK_TRACE="$G_TMP/stale-trace.log" g lane node --repo "$REPO" --lane busy --node investigate --status running --note stale 2>&1)"; rc=$?
 check_rc "a stale lock of a dead process is taken over" 0 "$rc"
 check "the lock trace has each event in order, with its owner" "removing-stale owner=999999 acquired releasing owner=self" \
     "$(awk '{ split($2, p, "="); o = $4; if (o == "owner=" p[2]) o = "owner=self"; printf "%s%s%s", (NR > 1 ? " " : ""), $1, (o == "" ? "" : " " o) }' "$G_TMP/stale-trace.log")"
@@ -247,7 +249,7 @@ g lane node --repo "$REPO" --lane pair-x --node review --status "done" --result 
 check "a review asking for changes blocks like a failure" "NOTHING READY (failed, not retried: review)" "$(g ready --repo "$REPO" --lane pair-x)"
 check "it shows as not passed in the picture" "review ✗" "$(g status --text --repo "$REPO" | grep -A0 'pair-x')"
 out="$(g lane retry --repo "$REPO" --lane pair-x --node review 2>&1)"
-check "changes send the work back to the implementer" "RETRY pair-x impl 1/2" "$out"
+check "changes send the work back to the implementer" "RETRY pair-x impl 1" "$out"
 check "impl, tests and review all run again" "waiting waiting waiting" "$(lf '[.nodes.impl.status, .nodes.tests.status, .nodes.review.status] | join(" ")' pair-x)"
 out="$(g lane new --repo "$REPO" --lane rev-1 --pattern review --idea "look at it" 2>&1)"; rc=$?
 check_rc "a review needs the pull request as input" 2 "$rc"
@@ -259,7 +261,7 @@ check "the human approval comes next" "READY approve human Post the review of ht
 g lane node --repo "$REPO" --lane rev-1 --node approve --status "done" --result fail >/dev/null
 check "a no skips the posting" "SKIP post (when pass does not hold)" "$(g ready --repo "$REPO" --lane rev-1)"
 g lane node --repo "$REPO" --lane rev-1 --node post --status skipped >/dev/null
-check "a skipped node counts as finished" "ALL NODES DONE" "$(g ready --repo "$REPO" --lane rev-1)"
+check "a skipped node counts as finished: the lane is done" "lane is done" "$(g ready --repo "$REPO" --lane rev-1)"
 check "a skipped node shows a dash" "post –" "$(g status --text --repo "$REPO" | grep 'rev-1')"
 STACK="$G_TMP/stack.yaml"
 check "a review stack becomes a pattern file" "PATTERN FILE" "$(g make-review-stack --pr https://github.com/o/r/pull/1 --pr https://github.com/o/r/pull/2 --out "$STACK")"
@@ -282,12 +284,12 @@ out="$(g status --text --repo "$REPO")"
 check "a lane with a question needs the user" "NEEDS YOU" "$out"
 check "the question is shown" "? Staging or production?" "$out"
 check "a running lane is working" "WORKING" "$out"
-check "the node chain with retries" "impl ✓ retry 1/3 → tests ⟳" "$(g status --text --repo "$REPO" | grep 'gated')"
+check "the node chain with retries" "impl ✓ retry 1 → tests ⟳" "$(g status --text --repo "$REPO" | grep 'gated')"
 check "the tab bar line counts and names the first lane that needs you" "🔴 1 busy" "$(g status --line --repo "$REPO")"
 st "{\"agents\":{\"a\":{\"name\":\"claude-gated-impl\",\"agent_status\":\"blocked\"}}}"
 g lane node --repo "$REPO" --lane gated --node impl --status running --agent claude-gated-impl >/dev/null
 check "a blocked agent puts its lane under NEEDS YOU" "gated" "$(g status --json --repo "$REPO" | jq -r '.[] | select(.section == "needs") | .lane')"
-g lane close --repo "$REPO" --lane busy >/dev/null
+lane_close_fixture g "$REPO" busy >/dev/null
 check_absent "a closed lane leaves the open sections" "busy" "$(g status --text --repo "$REPO" | sed '/^CLOSED/,$d')"
 check "a closed lane is kept in closed/" "busy	closed" "$(g lane list --all --repo "$REPO")"
 echo "== graph: measure =="

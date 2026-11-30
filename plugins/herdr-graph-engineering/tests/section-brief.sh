@@ -76,5 +76,5 @@ printf 'red \033[201~ text\n' >"$B_TMP/esc.md"
 b_nothing "text that would end the paste early" 1 --agent a --file "$B_TMP/esc.md"
 
 check "the brief format states the rule" "The file is the record; the agent gets the text." "$(cat "$PLUGIN/references/brief-format.md")"
-check "orchestrate sends briefs with the helper" 'sent with `brief.sh`' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "orchestrate sends briefs with the helper" 'sent with `brief.sh`' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 rm -rf "$B_TMP"

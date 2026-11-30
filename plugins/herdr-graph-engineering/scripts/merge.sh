@@ -21,7 +21,7 @@
 # the checkout and a fresh gh answer, and the merge is pinned to the checked commit:
 #   auto-merge is on for the lane (session.sh automerge; off by default); the pull request is
 #   recorded (lane.sh set --key pr, or a pr node); not a review lane; no open question; every
-#   node done with a pass, or skipped (a gate or a review is never skipped), with at least one
+#   node done with a pass, or skipped (a gate or a review only when the user skipped it: lane.sh node --status skipped --by user), with at least one
 #   gate; each gate, and each review of the code (one that needs the last implementer node,
 #   directly or not; with no implementer node, every review), passed on the pull request's head,
 #   or on an older commit since which the lane's own diff is the same (src/owndiff.sh);
@@ -39,7 +39,7 @@
 # a commit of <base>..<head>. One message names all that fail and what each other method does. It
 # never changes the method by itself.
 # A merged pull request comes before every other condition: "the pull request is MERGED; next: run
-# cleanup.sh check", whatever the nodes say. A gate that is ready and was never recorded gets
+# engine.sh tick settles it", whatever the nodes say. A gate that is ready and was never recorded gets
 # "start gate <node> (gate.sh --detach)" as its next action.
 # A draft is marked ready first, since GitHub merges no draft. Never --admin, --auto or
 # --delete-branch; never approves. It pushes only in one case, and only in run: GitHub reports a
@@ -58,6 +58,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/afk.sh"
 # shellcheck source=src/owndiff.sh
 . "$HERE/src/owndiff.sh"
+# shellcheck source=src/state.sh
+. "$HERE/src/state.sh"
+# shellcheck source=src/done.sh
+. "$HERE/src/done.sh"
+# shellcheck source=src/ci.sh
+. "$HERE/src/ci.sh"
 # shellcheck source=src/queue.sh
 . "$HERE/src/queue.sh"
 
@@ -108,7 +114,7 @@ if [ "$cmd" = sweep ]; then
         queued=0
         case "$queue" in *" $lane "*) queued=1 left="${left#"$lane "}" ;; esac
         l="$(read_json "$f")" || { printf 'WAIT %s the lane file could not be read; next: tell the user\n' "$lane"; continue; }
-        jq -e '.status != "closed" and .pattern != "review" and ((.branch // "") | startswith("look/pr-") | not)' >/dev/null <<<"$l" || continue
+        jq -e '.state != "closed" and .pattern != "review" and ((.branch // "") | startswith("look/pr-") | not)' >/dev/null <<<"$l" || continue
         [ -n "$(jq -r "$PR_JQ" <<<"$l")" ] || continue
         # a queued lane was judged by its own orchestrator's toggles already
         [ "$queued" = 1 ] || case "$(automerge_state "$session" "$repo" "$lane")" in "on "*) ;; *) continue ;; esac
@@ -204,26 +210,17 @@ no() { # reason, next action [land: the lane's round can still land]
     die "NOT MERGEABLE: $lane: $1; next: $2" 6
 }
 
-# did GitHub never start this job over billing? Only when every annotation of the check run says
-# so: a job that ran and failed has others. An unreadable or empty answer is no.
-billing_not_started() { # owner/repo, check run id
-    local notes
-    notes="$(cd "$repo" && "$GH" api "repos/$1/check-runs/$2/annotations" 2>/dev/null </dev/null)" || return 1
-    jq -e --arg m "The job was not started because recent account payments have failed or your spending limit needs to be increased" \
-        'type == "array" and length > 0 and all(.[]; (.message // "") | startswith($m))' >/dev/null 2>&1 <<<"$notes"
-}
-
 command -v "$GH" >/dev/null 2>&1 || no "gh is not installed" "tell the user"
 l="$(read_json "$file")" || die "could not read $file"
 branch="$(jq -r '.branch // ""' <<<"$l")"
 url="$(jq -r "$PR_JQ" <<<"$l")"
 pj=""
-if [ -n "$url" ] && [ "$(jq -r '.pattern' <<<"$l")" != review ] && [[ "$branch" != look/pr-* ]] && [ "$(jq -r '.status' <<<"$l")" != closed ]; then
+if [ -n "$url" ] && [ "$(jq -r '.pattern' <<<"$l")" != review ] && [[ "$branch" != look/pr-* ]] && [ "$(jq -r '.state' <<<"$l")" != closed ]; then
     pj="$(cd "$repo" && "$GH" pr view "$url" --json state,url,number,headRefOid,headRefName,baseRefName,isDraft,reviewDecision,mergeable,statusCheckRollup 2>/dev/null)" || pj=""
     # merged is final: no node, setting or check changes what comes next
     if jq -e --arg b "$branch" '.state == "MERGED" and ($b == "" or .headRefName == $b)' >/dev/null 2>&1 <<<"$pj"; then
         merged_url="$url"
-        no "the pull request is MERGED" "run cleanup.sh check"
+        no "the pull request is MERGED" "engine.sh tick settles it"
     fi
 fi
 
@@ -233,16 +230,18 @@ case "$state" in "on "*) ;; *) no "auto-merge is off for this lane ($state): the
 [ -n "$branch" ] || no "no branch is recorded" "record it: lane.sh set --key branch"
 case "$branch" in look/pr-*) no "a review lane never merges" "nothing to merge" ;; esac
 [ "$(jq -r '.pattern' <<<"$l")" != review ] || no "a review lane never merges" "nothing to merge"
-[ "$(jq -r '.status' <<<"$l")" != closed ] || no "the lane is closed" "nothing to merge"
+[ "$(jq -r '.state' <<<"$l")" != closed ] || no "the lane is closed" "nothing to merge"
 jq -e '(.question // "") == ""' >/dev/null <<<"$l" || no "the lane has an open question" "ask the user"
 pattern="$(jq -r '.pattern' <<<"$l")"
 if [ -z "$method" ]; then
     method=squash
     [ "$pattern" != atomic ] || method=rebase
 fi
-bad="$(jq -r '. as $l | [.nodes | to_entries[] | .key as $n | .value as $s | $l.graph[$n] as $g
-    | select((($s.status == "done" and (($s.result // "pass") == "pass"))
-              or ($s.status == "skipped" and ($g.gate // "") == "" and (($g.agent // "") | test("review") | not))) | not) | $n] | join(", ")' <<<"$l")"
+# the definition of done decides what a merge needs (src/done.sh, the one evaluator)
+case "$(jq -r "$STATE_JQ$DONE_JQ"' def_end' <<<"$l")" in
+    draft | ready) no "the definition ends before the merge (pr: $(jq -r "$STATE_JQ$DONE_JQ"' def_end' <<<"$l"))" "nothing to merge: the lane is done without it" ;;
+esac
+bad="$(jq -r "$STATE_JQ$DONE_JQ"'. as $l | [.graph | keys_unsorted[] | select(. as $n | $l | node_ok($n) | not)] | join(", ")' <<<"$l")"
 if [ -n "$bad" ]; then
     # a ready gate waits for nobody but the orchestrator (ready.sh says which are ready)
     start="$(bash "$HERE/ready.sh" --repo "$repo" --lane "$lane" 2>/dev/null | awk '$1 == "READY" && $3 == "gate" {print $2}' | jq -Rcn '[inputs]')"
@@ -265,9 +264,13 @@ if [ -n "$bad" ]; then
 fi
 jq -e 'any(.graph[]; .gate)' >/dev/null <<<"$l" || no "the lane's graph has no gate: nothing was verified" "the user merges"
 # "ask <n>: ..." is the form of a missing brief ask (orchestrate, "Check the brief before done")
-asks="$(jq -r '[(.done_extra // [])[] | select(.met != true) | .text | select(test("^\\s*ask\\s*#?[0-9]"; "i"))] | join("; ")' <<<"$l")" || die "could not read $file"
+# the definition's bots (engine.sh reads their reviews into .facts.bots; UNKNOWN never passes)
+bots="$(jq -r "$STATE_JQ$DONE_JQ"' bot_lines | join("; ")' <<<"$l")"
+[ -z "$bots" ] || no "a bot has not approved: $bots" "wait for the bot's review on the head"
+# and the definition's before-merge criteria
+asks="$(jq -r "$STATE_JQ$DONE_JQ"' unmet_custom(true) | join("; ")' <<<"$l")" || die "could not read $file"
 [ -z "$asks" ] || no "an ask is not met: $asks" "send it to the implementer; once it is checked: lane.sh done-extra --met N"
-if jq -e '.status != "done" and any((.done // [])[]; type == "object" and .human)' >/dev/null <<<"$l"; then
+if jq -e '.state != "done" and any((.done // [])[]; type == "object" and .human)' >/dev/null <<<"$l"; then
     no "a done check that asks the user is not met" "ask the user"
 fi
 
@@ -276,9 +279,11 @@ head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$branch")" || no "branc
 [ -z "$wt" ] || [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || no "the checkout has uncommitted changes ($wt)" "commit them or restore them, then push"
 [ -n "$pj" ] || no "gh could not read $url" "sweep again later" land
 [ "$(jq -r .state <<<"$pj")" = OPEN ] || case "$(jq -r .state <<<"$pj")" in
-    MERGED) no "the pull request is MERGED" "run cleanup.sh check" ;;
+    MERGED) no "the pull request is MERGED" "engine.sh tick settles it" ;;
     *) no "the pull request is $(jq -r .state <<<"$pj")" "tell the user" ;;
 esac
+want="$(jq -r "$STATE_JQ$DONE_JQ"' def_base' <<<"$l")"
+[ -z "$want" ] || [ "$(jq -r '.baseRefName // ""' <<<"$pj")" = "$want" ] || no "the pull request goes into $(jq -r '.baseRefName // "?"' <<<"$pj"), not $want (the definition's base)" "tell the user"
 [ "$(jq -r .headRefName <<<"$pj")" = "$branch" ] || no "the pull request's head branch is not the lane's branch $branch" "record the lane's own pull request: lane.sh set --key pr"
 [ "$(jq -r .headRefOid <<<"$pj")" = "$head" ] || no "the pull request's head $(jq -r '.headRefOid[0:7]' <<<"$pj") is not the checked branch head ${head:0:7}" "push the branch (or bring the checkout up to the pull request)" land
 # a pass on an older commit holds while the lane's own diff is the same (src/owndiff.sh)
@@ -335,33 +340,21 @@ rebump() {
 }
 [ "$(jq -r '.mergeable // ""' <<<"$pj")" != CONFLICTING ] || rebump
 case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE) ;; CONFLICTING) no "the pull request has a conflict" "merge $base into the branch, resolve, push" ;; *) no "GitHub has not said yet whether it can merge" "sweep again later" land ;; esac
-# one line per CI check that did not pass: its check run's id, when it is a failed job whose
-# annotations may say it never started (an Actions job's id is its check run's id), else "-"; "bad" when
-# it failed, "run" while it has no verdict yet; name
-checks="$(jq -r '(.statusCheckRollup // [])[] | select(if has("conclusion") or has("status")
-        then (.status != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS", "NEUTRAL", "SKIPPED") | not))
-        else (.state != "SUCCESS") end)
-    | [(if .status == "COMPLETED" and ((.conclusion // "") | IN("FAILURE", "STARTUP_FAILURE"))
-          then [.detailsUrl // "" | capture("/(job|runs)/(?<id>[0-9]+)/?$").id][0] else null end // "-"),
-       (if (.status == "COMPLETED") or ((.state // "") | IN("FAILURE", "ERROR")) then "bad" else "run" end),
-       .name // .context // "check"] | @tsv' <<<"$pj")"
-slug="$(jq -r '.url // "" | capture("^https?://[^/]+/(?<r>[^/]+/[^/]+)/pull/").r' <<<"$pj" 2>/dev/null)"
-failed="" billed="" land=land
-while IFS=$'\t' read -r id verdict_of name; do
-    [ -n "$id" ] || continue
-    if [ "$id" != - ] && [ -n "$slug" ] && billing_not_started "$slug" "$id"; then
-        billed="${billed:+$billed, }$name"
-    else
-        failed="${failed:+$failed, }$name"
-        [ "$verdict_of" = run ] || land=""
-    fi
-done <<<"$checks"
+# whether each GitHub check counts: billing and ignore-ci (src/ci.sh, the one place)
+ci_verdict "$pj" "$session" "$repo" "$lane"
+land=""
+[ "$CI_RUNNING" -eq 0 ] || land=land
 # checks that only still run can land; a failed one waits for a fix
-[ -z "$failed" ] || no "CI checks not passed: $failed" "wait for CI, or fix the failing check and push" "$land"
+[ -z "$CI_FAILED" ] || no "CI checks not passed: $CI_FAILED" "wait for CI, or fix the failing check and push" "$land"
 skipped="" passed="every CI check passed"
-if [ -n "$billed" ]; then
-    skipped=" (CI skipped, not started for billing: $billed)"
-    passed="every CI check that ran passed; skipped, not started by GitHub for billing: $billed"
+if [ -n "$CI_SKIPPED" ]; then
+    if [[ "$CI_SKIPPED" != *"(ignore-ci)"* ]]; then
+        skipped=" (CI skipped, not started for billing: $CI_BILLED)"
+        passed="every CI check that ran passed; skipped, not started by GitHub for billing: $CI_BILLED"
+    else
+        skipped=" (CI skipped: $CI_SKIPPED)"
+        passed="every CI check that counts passed; skipped: $CI_SKIPPED"
+    fi
 fi
 
 # An atomic lane: a squash loses its commits, and a rebase can put a broken one on main unasked.
@@ -421,16 +414,23 @@ fi
 if [ "$(jq -r .isDraft <<<"$pj")" = true ]; then
     (cd "$repo" && "$GH" pr ready "$url") >/dev/null 2>&1 || die "MERGE FAILED $lane: gh pr ready $url failed; tell the user"
 fi
-out="$(cd "$repo" && "$GH" pr merge "$url" "--$method" --match-head-commit "$head" 2>&1)" ||
-    { hold=false skip="gh pr merge failed"; verdict false "gh pr merge failed" "tell the user"; die "MERGE FAILED $lane: gh pr merge $url failed: $out
-Nothing else was tried; tell the user."; }
+if ! out="$(cd "$repo" && "$GH" pr merge "$url" "--$method" --match-head-commit "$head" 2>&1)"; then
+    # GitHub's own rules (a required check, a ruleset) are never bypassed: no --admin, a question
+    hold=false skip="GitHub refused the merge"
+    verdict false "GitHub refused: $(head -1 <<<"$out")" "the user changes the repository rule or lets the check run"
+    bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --kind human \
+        --text "GitHub refused to merge $url: $(head -1 <<<"$out"). Change the repository rule, or let the check run?" >/dev/null 2>&1 || true
+    die "MERGE FAILED $lane: GitHub refused: $(head -1 <<<"$out"); next: the user changes the repository rule or lets the check run (nothing else was tried; never --admin)" 6
+fi
 merged_url="$url" hold=false
-verdict false "the pull request is MERGED" "run cleanup.sh check"
+verdict false "the pull request is MERGED" "engine.sh tick settles it"
 bash "$HERE/decide.sh" add --by merge --session "$session" --class merge --lane "$lane" --repo "$repo" \
     --what "merged $url ($method) at ${head:0:7}" --why "its gate and reviews hold for that commit, and $passed" \
     --source "auto-merge $state" --reversible partly --undo "revert the merge with a new pull request" >/dev/null ||
     echo "NOT RECORDED: tell the user $url was merged" >&2
 bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --text "auto-merged $url at ${head:0:7}" >/dev/null 2>&1 || true
+# the engine reads the merged pull request and settles the lane (E.1, E.2)
+[ -n "${HERDR_GRAPH_IN_TICK:-}" ] || bash "$HERE/engine.sh" tick --repo "$repo" --lane "$lane" >/dev/null 2>&1 || true
 printf 'MERGED %s %s%s\n' "$lane" "$url" "$skipped"
 # the merge stands whatever the update does
 bash "$HERE/self-update.sh" merged --shown --repo "$repo" --session "$session" --pr "$url" ||

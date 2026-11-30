@@ -6,7 +6,7 @@
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 echo "== lint: frontmatter / scripts / patterns / roles / standalone =="
 
-for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-done auto-close auto-update; do
+for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-done auto-close auto-update ignore-ci-gates settings definition-of-lane-done; do
     f="$PLUGIN/skills/$skill/SKILL.md"
     head="$(sed -n '2,/^---$/p' "$f" 2>/dev/null)"
     check "$skill: frontmatter name matches its directory" "name: $skill" "$head"
@@ -15,8 +15,8 @@ for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-d
     check_absent "$skill: description has no angle brackets (Codex rejects them)" "<" "$desc"
     check_absent "$skill: description has no closing angle brackets" ">" "$desc"
 done
-check_rc "every skill directory is covered above" 9 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
-check "orchestrate: checks it is inside Herdr first" 'bash "../../scripts/check.sh"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check_rc "every skill directory is covered above" 12 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
+check "orchestrate: checks it is inside Herdr first" 'bash "../../scripts/check.sh"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
 py="$(find "$PLUGIN" -name '*.py' | sed "s#^$PLUGIN/##")"
 check_rc "no Python files in the plugin" 0 "${#py}"
@@ -37,7 +37,7 @@ for r in "$PLUGIN"/roles/*.md; do
     done
 done
 
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 for dep in worktree agent prompt listen; do
     check "orchestrate: uses the herdr $dep skill" "herdr:$dep" "$orch"
 done
@@ -157,7 +157,7 @@ check_absent "orchestrate: states no running-agent limit" "3 running agents" "$o
 check_absent "orchestrate: keeps no default queue" "wait in a queue" "$orch"
 check "orchestrate: no lane or agent limit by default" "no lane or agent limit by default" "$orch"
 check "orchestrate: points to the concurrency skill" "herdr-graph-engineering:concurrency" "$orch"
-conc="$(cat "$PLUGIN/skills/concurrency/SKILL.md" 2>/dev/null)"
+conc="$(cat "$PLUGIN/skills/concurrency/SKILL.md" "$PLUGIN/references/concurrency.md" 2>/dev/null)"
 check "concurrency: no limit by default" "no limit by default" "$conc"
 check "concurrency: a cap only on the user's request" "keep at most N agents" "$conc"
 check "concurrency: merges origin/main with a merge commit, never a rebase" "never rebase" "$conc"
@@ -171,8 +171,8 @@ echo "== lint: the preview pattern and the lane type choice =="
 preview="$PLUGIN/patterns/preview.yaml"
 check "preview: shipped and valid" "PATTERN OK" "$(XDG_CONFIG_HOME=/nonexistent bash "$PLUGIN/scripts/check-pattern.sh" "$preview" 2>&1)"
 vjson="$(yq -o=json '.' "$preview" 2>/dev/null)"
-check "preview: the graph, in order" "plan:investigator: review:reviewer:plan approve:human:review impl:implementer:approve tests:gate:impl" "$(jq -r '[.nodes | to_entries[] | "\(.key):\(.value | .agent // (if has("human") then "human" else "gate" end)):\(.value.needs // [] | join(","))"] | join(" ")' <<<"$vjson")"
-check "preview: review changes go back to the plan, a failing gate to impl" "plan 3 changes impl 3 fail" "$(jq -r '[.nodes.review.retry, .nodes.tests.retry | .to, .max, .on] | join(" ")' <<<"$vjson")"
+check "preview: the graph, in order" "plan:investigator: review:reviewer:plan approve:human:review impl:implementer:approve impl-review:reviewer:impl tests:gate:impl-review" "$(jq -r '[.nodes | to_entries[] | "\(.key):\(.value | .agent // (if has("human") then "human" else "gate" end)):\(.value.needs // [] | join(","))"] | join(" ")' <<<"$vjson")"
+check "preview: review changes go back to the plan, a failing gate to impl, no limit" "plan changes impl fail" "$(jq -r '[.nodes.review.retry, .nodes.tests.retry | .to, .on] | join(" ")' <<<"$vjson")"
 check "preview: the user approves before implementation" "pass pass" "$(jq -r '"\(.nodes.approve.when) \(.nodes.impl.when)"' <<<"$vjson")"
 check "preview: done is the gate and the draft pull request" '[{"gate":"tests"},"draft-pr"]' "$(jq -c '.done' <<<"$vjson")"
 check "router: routes see-it-first UI work to preview" "| \`preview\` |" "$router"
@@ -241,11 +241,11 @@ has "orchestrate: the merge line" "$orch" \
     '**Merge with "Rebase and merge". "Squash and merge" loses the atomic commits.**' \
     "This branch has merge commits." "fails alone. 'Rebase and merge' and 'Create a merge commit' put it on main."
 has "orchestrate: main merged after the nodes passed, and a stopped lane" "$orch" \
-    "lane.sh set --lane L --key status --value open" "Record \`publish\`, \`commits\`, \`tests\` and \`review\` as \`waiting\`" \
+    "A DONE lane takes no new work" "Record \`publish\`, \`commits\`, \`tests\` and \`review\` as \`waiting\`" \
     "run \`merge.sh check\`" "Ask before you close its pull request. Never delete the branch."
-am="$(cat "$PLUGIN/skills/auto-merge/SKILL.md")"
+am="$(cat "$PLUGIN/skills/settings/SKILL.md")"
 has "auto-merge: atomic lanes" "$am" "an \`atomic\` lane the default is \`rebase\`" "never changes the method by itself" \
-    "pass \`--method\` for an \`atomic\` lane only after the user's answer" "For every other lane, pick \`--method\` as the repository's history does"
+    "pass \`--method\` for an \`atomic\` lane only after the user's answer" "For every lane but an \`atomic\` one, pick \`--method\` as the repository's history does"
 has "concurrency: the atomic exception" "$conc" "Exception: an \`atomic\` lane" "GitHub reports a conflict" \
     "branch protection requires a current branch" "the change needs the new main" "the user asks"
 ar="$(cat "$PLUGIN/roles/atomic-implementer.md")"

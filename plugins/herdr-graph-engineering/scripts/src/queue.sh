@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # src/queue.sh -- sourced by merge.sh and status.sh, after src/common.sh and src/afk.sh.
 # One merge queue per repository: the open lanes, no review lane, with a pull request not seen
-# merged, and auto-merge on (a lane whose merge waits for the user holds no place). Order:
+# merged (the engine's state: not merged, done or closed), and auto-merge on (a lane whose merge waits for the user holds no place). Order:
 # priority (lane.sh set --key priority: emergency, high, normal, low), then the time the lane
 # entered the queue (.queued_at, recorded once by lane.sh; a lane without one: .created).
 
@@ -21,9 +21,10 @@ queue_json() {
         s="$1"
         { [ -n "$s" ] && { [ -z "$owner" ] || [ "$owner" = "$2" ]; }; } || s="$(lane_session "" "$owner")"
         case "$(automerge_state "$s" "$root" "$lane")" in "on "*) on="$on$root|$lane"$'\n' ;; esac
-    done <<<"$(jq -r '.[] | ('"$PR_JQ"') as $u | select($u != "" and .status != "closed" and .pattern != "review"
-            and ((.branch // "") | startswith("look/pr-") | not) and (.mergecheck.merged // "") == ""
-            and (any(.prs[]?; .url == $u and .state == "MERGED") | not))
+    done <<<"$(jq -r '.[] | ('"$PR_JQ"') as $u | select($u != "" and .state != "closed" and .pattern != "review"
+            and ((.branch // "") | startswith("look/pr-") | not)
+            and ((.state // "") | IN("merged", "done", "closed") | not)
+            and (.facts.pr.state // "") != "MERGED")
         | [.root, .lane, "=\(.owner // "")"] | @tsv' <<<"$all")"
     jq -c --arg on "$on" '($on | split("\n")) as $on
         | [.[] | select("\(.root)|\(.lane)" | IN($on[]))] | group_by(.root)

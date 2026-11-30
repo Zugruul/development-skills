@@ -1,11 +1,10 @@
 name: semver
 
-# #400: defense-in-depth semver bump. The local merge protocol (auto-review.md
-# §5) already amends the version bump into the squash commit itself; this job
-# only acts when a conventional bump-worthy commit lands on main WITHOUT its
-# version bump (e.g. a hotfix pushed outside the loop). Loop-safe twice over:
-# a commit that already touched plugin.json is skipped, and chore(release)
-# classifies as `none`.
+# The engine bumps a plugin's version before the merge (bump-at-merge.sh). This job only
+# fills a gap: a commit that lands on main without its bump (a merge outside the engine)
+# gets one, from the same script and the same rule (.github/scripts/semver.sh). A commit
+# that already bumped gives BUMP UNCHANGED, so the engine's merges get no second bump.
+# Loop-safe: semver.sh skips its own chore(release) commits and the changelog's commits.
 on:
   push:
     branches: [main]
@@ -18,16 +17,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
-      - name: bump if the head commit warrants one and didn't bring its own
+          fetch-depth: 0 # bump-at-merge.sh compares the head commit with its parent
+      - name: bump the plugins the head commit changed without a bump
         run: |
-          if git diff HEAD^ HEAD --name-only | grep -q "archived/plugins/spec-workflow/.claude-plugin/plugin.json"; then
-            echo "head commit already carries a version change — nothing to do"; exit 0
-          fi
-          NEW="$(bash archived/plugins/spec-workflow/scripts/semver.sh apply-head . spec-workflow)"
-          if [ "$NEW" = "none" ]; then echo "no bump warranted"; exit 0; fi
           git config user.name "semver-bot"
           git config user.email "semver-bot@users.noreply.github.com"
-          git add archived/.claude-plugin/marketplace.json archived/plugins/spec-workflow/.claude-plugin/plugin.json
-          git commit -m "chore(release): spec-workflow v${NEW}"
-          git push
+          before="$(git rev-parse HEAD)"
+          bash .github/scripts/semver.sh
+          if [ "$(git rev-parse HEAD)" = "$before" ]; then echo "no release commit"; exit 0; fi
+          git push origin HEAD:main # never forced: a moved main fails this run instead

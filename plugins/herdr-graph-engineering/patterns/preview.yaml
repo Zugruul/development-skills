@@ -1,4 +1,4 @@
-when: "A user-facing change the user wants to see first: plan and an HTML preview, adversarial review rounds on the plan, the user approves the preview, then implement."
+when: "A user-facing change the user wants to see first: plan and an HTML preview, adversarial review rounds on the plan, the user approves the preview, then implement with adversarial review rounds before the gate."
 inputs: [idea]
 nodes:
   plan:
@@ -10,21 +10,29 @@ nodes:
     access: read
     needs: [plan]
     brief: "Adversarial review of the plan and preview for: {idea}"
-    retry: { to: plan, max: 3, on: changes }
+    retry: { to: plan, on: changes }
   approve:
     human: "Approve the plan and the HTML preview?"
     needs: [review]
     when: pass
+    retry: { to: plan, on: changes }
   impl:
     agent: implementer
     access: write
     needs: [approve]
     when: pass
     brief: "Implement the approved plan: {idea}"
+  impl-review:
+    agent: reviewer
+    access: read
+    needs: [impl]
+    brief: "Adversarial review of the change for: {idea}. Report every real problem; pass only when none is left."
+    retry: { to: impl, on: changes }
   tests:
     gate: "{gate}"
-    needs: [impl]
-    retry: { to: impl, max: 3, on: fail }
+    needs: [impl-review]
+    when: pass
+    retry: { to: impl, on: fail }
 done:
   - gate: tests
   - draft-pr

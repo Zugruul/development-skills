@@ -87,7 +87,7 @@ for f in roles/reviewer.md roles/pr-reviewer.md references/review-brief.md; do
     check "$f: a moved main is a note" "NOTE" "$(cat "$PLUGIN/$f")"
     check "$f: a conflict or broken code is a finding" "is a finding" "$(grep NOTE -A1 "$PLUGIN/$f")"
 done
-check "the skill says what a stuck lane needs" "**Stuck lanes.**" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "the skill says what a stuck lane needs" "**Stuck lanes.**" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
 rm -rf "$K_TMP"
 unset -f kx kagent klane kall kworking kround kold

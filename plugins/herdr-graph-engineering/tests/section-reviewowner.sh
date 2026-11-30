@@ -38,7 +38,7 @@ check "the owner lane in another repository, with its live implementer" "OWNER $
 check_absent "the review lane is not its own owner" "review-pr-595" "$out"
 check "an explicit --repo is read too" "OWNER $OB close-finished" "$(og review-owner --pr "$URL" --repo "$OB" 2>&1)"
 
-og lane close --repo "$OB" --lane close-finished >/dev/null
+lane_close_fixture og "$OB" close-finished >/dev/null
 check "a closed lane owns nothing" "NONE $URL" "$(og review-owner --pr "$URL" 2>&1)"
 
 : >"$O_TMP/gh-fail"

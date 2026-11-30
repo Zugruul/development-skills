@@ -48,7 +48,12 @@ check_absent "and holds no copy of the quick command" "build.sh" "$(at_lf g '.gr
 check "the quick command is a lane input" "bash build.sh" "$(at_lf g '.inputs.quick')"
 check "lane list shows the bare name" "g	open	atomic" "$(a_ lane list --repo "$AT_REPO")"
 
-at_done() { a_ lane node --repo "$AT_REPO" --lane g --node "$1" --status "done" --result "${2:-pass}" >/dev/null; }
+at_node_done() { # lane, node, [result]: a pr node is done only with the URL of the implementer's pull request
+    local ref=()
+    [ "$(at_lf "$1" ".graph[\"$2\"] | has(\"pr\")")" != true ] || ref=(--ref https://github.com/o/r/pull/7)
+    a_ lane node --repo "$AT_REPO" --lane "$1" --node "$2" --status "done" --result "${3:-pass}" "${ref[@]}" >/dev/null
+}
+at_done() { at_node_done g "$1" "${2:-pass}"; }
 at_ready() { a_ ready --repo "$AT_REPO" --lane g; }
 check "at the start only the empty draft pull request is ready" "READY open pr draft" "$(at_ready)"
 check_rc "and nothing else" 1 "$(at_ready | grep -c .)"
@@ -60,25 +65,25 @@ done
 
 echo "== atomic: the loop and the shared retry budget =="
 at_done review changes
-at "a review that asks for changes retries impl" 0 "RETRY g impl 1/6" a_ lane retry --repo "$AT_REPO" --lane g --node review
+at "a review that asks for changes retries impl" 0 "RETRY g impl 1" a_ lane retry --repo "$AT_REPO" --lane g --node review
 check "after the retry only impl is ready" "READY impl agent atomic-implementer" "$(at_ready)"
 check_rc "and only impl" 1 "$(at_ready | grep -c .)"
 check "open stays done" "done" "$(at_lf g '.nodes.open.status')"
 at_fail() { a_ lane node --repo "$AT_REPO" --lane g --node "$1" --status failed --result fail --exit 1 >/dev/null; }
 for n in impl publish commits; do at_done "$n"; done
 at_fail tests
-at "one review retry and one gate retry share the count" 0 "RETRY g impl 2/6" a_ lane retry --repo "$AT_REPO" --lane g --node tests
+at "one review retry and one gate retry share the count" 0 "RETRY g impl 2" a_ lane retry --repo "$AT_REPO" --lane g --node tests
 for i in 3 4 5 6; do
     for n in impl publish commits; do at_done "$n"; done
     at_fail tests
-    at "retry $i of 6" 0 "RETRY g impl $i/6" a_ lane retry --repo "$AT_REPO" --lane g --node tests
+    at "retry $i" 0 "RETRY g impl $i" a_ lane retry --repo "$AT_REPO" --lane g --node tests
 done
 for n in impl publish commits; do at_done "$n"; done
 at_fail tests
-at "after 6 the user is asked" 7 "RETRY LIMIT g" a_ lane retry --repo "$AT_REPO" --lane g --node tests
+at "no limit (plan G.7): the 7th retry runs" 0 "RETRY g impl 7" a_ lane retry --repo "$AT_REPO" --lane g --node tests
 
 at_new nr "${AT_IN[@]}" >/dev/null 2>&1
-for n in open impl publish; do a_ lane node --repo "$AT_REPO" --lane nr --node "$n" --status "done" --result pass >/dev/null; done
+for n in open impl publish; do at_node_done nr "$n"; done
 a_ lane node --repo "$AT_REPO" --lane nr --node commits --status failed --result fail --exit 1 >/dev/null
 at "commits has no retry edge" 7 "NO RETRY: node commits" a_ lane retry --repo "$AT_REPO" --lane nr --node commits
 check "and NO RETRY adds no question" "0" "$(at_lf nr '.questions | length')"
@@ -244,7 +249,7 @@ at_mlane() { # lane, pattern: a lane whose every node passed on its head, with a
     git -C "$AT_TMP/wt-$l" commit -q --allow-empty -m "chore: open"
     echo "$l" >"$AT_TMP/wt-$l/$l" && git -C "$AT_TMP/wt-$l" add "$l" && git -C "$AT_TMP/wt-$l" commit -qm "feat: $l"
     a_ lane new --repo "$AT_REPO" --lane "$l" --pattern "$2" --idea x --gate true "${AT_IN[@]}" --branch "feat/$l" >/dev/null
-    for n in $(at_lf "$l" '.graph | keys | .[]'); do a_ lane node --repo "$AT_REPO" --lane "$l" --node "$n" --status "done" --result pass >/dev/null; done
+    for n in $(at_lf "$l" '.graph | keys | .[]'); do at_node_done "$l" "$n"; done
     a_ lane set --repo "$AT_REPO" --lane "$l" --key pr --value "$AT_PRURL" >/dev/null
     a_ session automerge on --repo "$AT_REPO" --lane "$l" >/dev/null
 }
@@ -303,7 +308,7 @@ at_refused "gh cannot answer" ma "gh could not say whether the repository permit
 at_mlane mm atomic
 echo n >"$AT_REPO/n" && git -C "$AT_REPO" add n && git -C "$AT_REPO" commit -qm "feat: moved main"
 git -C "$AT_TMP/wt-mm" merge -q --no-ff -m "Merge main" main
-for n in publish commits tests review impl open; do a_ lane node --repo "$AT_REPO" --lane mm --node "$n" --status "done" --result pass >/dev/null; done
+for n in publish commits tests review impl open; do at_node_done mm "$n"; done
 at_gh mm true true
 at_refused "a merge commit on the branch" mm "merge commits"
 check_absent "a merge commit: no automatic method change" "MERGED" "$AT_OUT"

@@ -30,3 +30,28 @@ check_absent() { # name  forbidden-substring  actual-output
         echo "ok   $1"
     fi
 }
+
+lane_done() { # lane-file: the lane DONE, as the engine records it once the definition of done holds
+    # (a test fixture: no command records done by hand)
+    yq -i '.state = "done" | .state_since = "2026-01-01T00:00:00Z" | .history += ["2026-01-01T00:00:00Z state " + (.state // "working") + " -> done: test fixture"]' "$1"
+}
+
+lane_close_fixture() { # runner repo lane: close a lane the checked way (a test fixture): DONE, not
+    # paused, its own PR not open, the user's yes. The runner is the section's script function.
+    local f
+    f="$(git -C "$2" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/$3.yaml"
+    if [ -f "$f" ]; then
+        [ "$(yq -r '.state // ""' "$f")" = "done" ] || lane_done "$f"
+        yq -i 'del(.paused) | (select((.pr // "") != "" and ((.facts.pr.state // "") | test("^(MERGED|CLOSED)$") | not)) | .facts.pr.state) = "CLOSED"' "$f"
+    fi
+    "$1" lane close --repo "$2" --lane "$3" --permission "test fixture"
+}
+
+lane_closed_file() { # repo lane: an old lane file closed while it was open (before only a DONE lane
+    # could close): moved to closed/ with its state, as old data
+    local d
+    d="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
+    mkdir -p "$d/closed"
+    yq -i '.history += ["2026-01-01T00:00:00Z state " + (.state // "working") + " -> closed: test fixture (old data)"] | .state = "closed"' "$d/$2.yaml"
+    mv "$d/$2.yaml" "$d/closed/$2.yaml"
+}

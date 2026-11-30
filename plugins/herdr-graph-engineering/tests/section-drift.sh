@@ -93,13 +93,13 @@ dst "$(jq -c '.agents.b.agent_status = "working"' <<<"$AGENTS")"
 check "a working agent ignores the old read" "working" "$(sect fin)"
 dst "$AGENTS"
 dg lane node --repo "$D_REPO" --lane fin --node investigate --status "done" --result pass --ref 1a2b3c4 >/dev/null
-check "once recorded the lane follows its file: nothing left but the merge" "merging" "$(sect fin)"
+check "once recorded the lane follows its file: a finished report lane is done by its report check" "done" "$(sect fin)"
 check "with nothing left to show" "0" "$(lj fin '.attention | length')"
 check_absent "and drift.sh has nothing to say about it" "fin/" "$(dg drift --repo "$D_REPO")"
 check "--quiet only refreshes the cache" "" "$(dg drift --repo "$D_REPO" --quiet)"
 
 echo "== drift: a merged pull request waits for the cleanup confirmation =="
-for l in ask bad gone busy stuck quiet; do dg lane close --repo "$D_REPO" --lane "$l" >/dev/null; done
+for l in ask bad gone busy stuck quiet; do lane_close_fixture dg "$D_REPO" "$l" >/dev/null; done
 dg lane new --repo "$D_REPO" --lane merged --pattern investigate --idea "see https://github.com/o/r/pull/4" --branch feat/merged >/dev/null
 dg lane set --repo "$D_REPO" --lane merged --key pr --value https://github.com/o/r/pull/5 >/dev/null
 dg lane new --repo "$D_REPO" --lane other --pattern investigate --idea "about https://github.com/o/r/pull/4" --branch feat/other >/dev/null
@@ -108,22 +108,17 @@ dg lane set --repo "$D_REPO" --lane kept --key cleanup --value declined >/dev/nu
 pr() { jq -cn --argjson n "$1" --arg b "$2" --arg s "$3" '{number: $n, url: "https://github.com/o/r/pull/\($n)", state: $s, isDraft: false, reviewDecision: "", headRefName: $b}'; }
 jq -cn --argjson a "$(pr 5 feat/merged MERGED)" --argjson b "$(pr 4 feat/x MERGED)" --argjson c "$(pr 6 feat/kept MERGED)" \
     '{fetched: 1, lanes: {merged: [$b, $a], other: [$b], kept: [$c]}}' >"$D_DIR/prs.json"
-check "a lane whose own pull request merged is no NEEDS YOU by itself" "merged" "$(sect merged)"
-check "it says so, an unfinished lane never as waiting for cleanup" "PR #5 merged but the lane is unfinished (investigate)" "$(lj merged '.attention | join(" ")')"
 check "a merged pull request it only mentions does not count" "working" "$(sect other)"
 check "a declined cleanup does not ask again" "working" "$(sect kept)"
-check "drift.sh points to cleanup.sh" "DRIFT merged pr-merged: PR #5 merged | cleanup.sh check --repo $D_REPO --lane merged" "$(dg drift --repo "$D_REPO")"
 dg lane set --repo "$D_REPO" --lane merged --key cleanup --value ready >/dev/null
 dg lane set --repo "$D_REPO" --lane merged --key cleanup --value confirmed >/dev/null
-check "a confirmed cleanup says what runs next" "PR #5 merged, cleanup confirmed: cleanup.sh run" "$(lj merged '.attention | join(" ")')"
-dg lane close --repo "$D_REPO" --lane merged >/dev/null
+lane_close_fixture dg "$D_REPO" merged >/dev/null
 check_absent "a closed lane needs nothing" "merged pr-merged" "$(dg drift --repo "$D_REPO")"
 
 echo "== drift: prs.sh records each pull request's branch =="
-check "prs.sh asks gh for the head branch" "headRefName" "$(grep -E '^FIELDS=' "$PLUGIN/scripts/prs.sh")"
 
 echo "== drift: no herdr, no drift =="
-for l in other kept; do dg lane close --repo "$D_REPO" --lane "$l" >/dev/null; done
+for l in other kept; do lane_close_fixture dg "$D_REPO" "$l" >/dev/null; done
 check "with nothing out of step drift.sh says so" "NO DRIFT" "$(dg drift --repo "$D_REPO")"
 rm -rf "$D_TMP"
 unset XDG_CONFIG_HOME
