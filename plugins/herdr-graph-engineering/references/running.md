@@ -1,0 +1,131 @@
+# Running nodes and events
+
+<!-- Read by the orchestrator when the orchestrate skill (or a DO line) points here. Paths are relative to this file's skill: the scripts are in ../scripts/ seen from here, written ../../scripts/ as in the skills. -->
+
+## Run what is ready
+
+**Phase goals.** Each piece of work on a node has one goal, which `lane.sh` keeps with its result and evidence (`.goals`; the panel shows the current one). A `--goal` is one sentence that says what is true when the work ends, in the user's words (for a retry, name what failed; never only the lane's idea). Record it with every call that opens one:
+
+| Moment | Call (`lane.sh node --lane L --node N --status running ...`, plus `--repo R`) |
+| --- | --- |
+| Node start | `--goal "<goal>" --output <output_path>` |
+| The brief file is written after that call | `--brief <brief path>` (it updates the open goal) |
+| Retry follow-up (after `lane.sh retry`) | `--goal "<what to fix, naming what failed>" --output <new output_path>` |
+| A review's finding forwarded to the owner lane | `--goal "<goal>" --why finding --from <summary path or URL> --output <new output_path>` |
+| The user adds scope | `--goal "<goal>" --why user --output <new output_path>` |
+| Run again after `done` | `--goal "<goal>" --output <new output_path>` |
+| A nudge ("print your RESULT line") | no goal change |
+
+Each goal has its own report: `output_path` = a file in your scratch directory named `<lane>-<node>-<UTC time, YYYYMMDDTHHMMSS>.md` (the brief file takes the same time), a new one for every call that opens a goal, also when the run id stays; give the agent the new path and the run id in that follow-up. A gate, a `pr` node, a human question and an adopted agent get a default goal from the scripts, so you pass none. `NO GOAL <node>: pass --goal` means an agent got a default: pass `--goal`.
+
+For each lane, `ready.sh --lane L --repo R` prints `READY <node> <agent|gate|human> ...` lines, and `SKIP <node> (...)` for a node whose `when` does not hold: record that with `lane.sh node --lane L --node N --status skipped` and run `ready.sh` again. For each ready node:
+
+- **agent node**
+  1. **Ask which kind runs it.** `kind.sh --role <role> --repo <repo> --session <scratch>/graph-kinds --list`; for a reviewing role add `--not <the implementer's kind>`. It prints the kinds actually installed (herdr's supported kinds whose executable is on PATH), one `CANDIDATE <kind> [recommended|same-kind]: <why>` line each, the recommended one first.
+     - A `STANDING <kind>` line: the user already chose that kind for this role in this session; use it without asking.
+     - Otherwise ask the user with AskUserQuestion: every candidate as an option, the recommended one first with its reason, plus an option "use it for every `<role>` from now on" (a **standing choice**). Never pick silently, and never offer fewer kinds than the list holds. `STANDING-UNAVAILABLE` means the standing kind is gone or is the implementer's kind: say so and ask.
+     - On a standing choice: `kind.sh --role <role> --session <scratch>/graph-kinds --remember <kind>`. "For reviews" covers both `reviewer` and `pr-reviewer`: remember it for each.
+     - Then `kind.sh --role <role> --repo <repo> --kind <kind>` (with the same `--not`) for the `ARGS` line. On `SAME-KIND`, note in the lane that the review is same-model. On `GUARD brief` (every `read` role), note the checkout's `git rev-parse HEAD` and `git status --porcelain` before starting: no kind runs in a CLI read-only mode, because those modes stop the role writing its report outside the checkout or running tests; the role's read-only rules and your check in section 4 are the guard.
+  2. Open a tab in the lane's workspace labelled with the node name, recorded around the call (`lane.sh own --lane L --kind tab --intent` first, then `lane.sh own --lane L --kind tab --entry <n> --id <its tab id> --workspace <id>`): `herdr tab create --workspace <id> --cwd <worktree> --label <node> --no-focus`. From its output take the root pane id (`.result.root_pane.pane_id`): the agent starts there. Then read the tab id, which differs from the pane id: `herdr pane get <its root pane id>` at `.result.pane.tab_id`. The tab id is what step 5 records and how the tab is closed later.
+  3. Start the agent with the `herdr:agent` skill: name `<kind>-<lane>-<node>` cut to 32 characters, the kind chosen in step 1, and the `ARGS` line after `--`. Expect a startup dialog (section 4).
+  4. Record it first, so it has a run id: `lane.sh node --lane L --node N --status running --agent <agent name> --tab <its tab id> --goal "<goal>" --output <output_path> --repo R` (see "Phase goals" above). It prints `RUN <id>`.
+  5. Brief it once, in the shape of `../../references/brief-format.md` (a recommended template, not a strict schema), written to a file and sent as its raw text ("Sending" there): the role file's body with `{node}` and `{output_path}` filled (the `output_path` of this goal (above), and `{run}` = that run id, in every follow-up of the same run too), then a `## Brief` section: the checkout, the branch and its base commit, and where the relevant code lives; the goal: first the sentence passed as `--goal`, then what the node's `brief` in the lane file adds; the numbered asks; the user's constraints (and to stop and ask if a premise turns out false); the exact gate command (run once at the end, the test rule of `../roles/implementer.md`); practical notes. Add the references from the nodes it needs as inputs (paths and commit ids, never pasted transcripts). The role-specific parts below come after `## Brief`.
+     - `pr-reviewer`: also paste `../../references/review-brief.md` (the template filled in, the three steps, the proof standard, the shared-checkout rules, the draft and comment formats), and the repository's rule files by path.
+     - `reviewer` (a second opinion): also give the base ref, so it reviews exactly the lane's change.
+     - `planner`: also paste two shipped patterns as examples.
+     - `implementer` and `fast-implementer`, in a lane with a `pr` node or the `draft-pr` check: paste the `## Pull request` section of `../../references/brief-format.md`, with the lane branch and base branch filled (an improvement lane: not yet, "Feedback loop").
+- **gate node**: a tab labelled with the node name (a gate that runs again after a retry reuses its tab while it is open, else gets a new one); its tab id is read the same way (`herdr pane get <its root pane id>`, `.result.pane.tab_id`). Record it with `lane.sh node --lane L --node N --status running --tab <its tab id> --repo R`, then start it with `gate.sh --lane L --node N --pane <its pane> --repo R --detach`. The tab runs the command through `gate.sh --exec`, which keeps a heartbeat (`<git common dir>/herdr-graph/gates/<lane>/<node>.json`) and the log of each run (`<node>.<run>.log` beside it; the heartbeat's `.log` names the current one, and the newest 20 of a node are kept) and records `pass` or `fail` with `lane.sh` itself when the command ends, so nothing is lost if you are interrupted or your call ends. To block on it, run `gate.sh --wait --lane L --node N --repo R --timeout 600` (portable bash; never `wait -n` or a guessed `herdr pane` command): `GATE TIMEOUT` (exit 5) means still running, so call `--wait` again; `GATE LOST` (exit 4) means its process is gone without an `EXIT` line (read the tab, then `--collect` or record `--status waiting` to run it again). The command runs with `PAGER=cat`, `GIT_PAGER=cat` and stdin from `/dev/null`, so a pager or a prompt cannot hold it. Its result lines:
+  - `GATE PASS|FAIL <node> EXIT=<n> (<elapsed>, <n> ok, <n> FAIL, log: <path>)`;
+  - `GATE FAILED TESTS <node>: ...`: the lines starting `FAIL` or `not ok`; give them to the implementer on a retry. A repository whose base already fails (known failures on main): compare these names with the same gate's failures on the base before calling the change red, and say which failures are new;
+  - `GATE CHECKOUT CHANGED <node>: ... | restore: git -C <dir> checkout -- <paths>`: the gate itself changed the checkout (a file mode, a generated file). Restore it with the printed command before the lane's checks or cleanup, and say so in the report; `cleanup.sh` names these changes when a dirty checkout blocks it.
+- **pr node** (`pr: draft`, used by `fast` to have the pull request open before the gate): the lane's implementer has pushed the lane branch and opened the draft, or pushed to the pull request that is already open, as its brief's `## Pull request` section says. Its result is `pass <commit> <pull request url>`. You check and record it, write nothing: `gh pr view <url> --json url,state,isDraft,headRefName,headRefOid,baseRefName` must show it open, a draft (or marked ready by the user), from the lane branch into the lane's base, at the head of `git -C <worktree> rev-parse HEAD`. Then `lane.sh node --lane L --node N --status done --result pass --ref <pull request url>` (refused without a URL) and `lane.sh set --lane L --key pr --value <pull request url>`. No URL, or a check that fails: send the implementer a follow-up with what failed. A retry to the implementer runs this node again: it pushes again, the same pull request updates, and you check it again. A pr node runs in no tab of its own, so it has no tab to close.
+- **pr node of an `atomic` lane** (`open` and `publish`): the exception to the node above. **You** do these steps, and its briefs have no `## Pull request` section.
+  1. **Empty commit, only at a start node.** Only for a `pr` node with **no agent node before it** in its `needs` chain: when the branch has no commit beyond the base, make one with `git commit --allow-empty`, its message by the repository's rules. Never make a second one.
+  2. For each other `pr` node, a branch with no commit beyond the base is a **failure**: make no empty commit, so an implementer that made nothing stays visible.
+  3. Push the lane branch (an `atomic` lane: to its push remote, `.inputs.remote`, as `git push <remote> HEAD:refs/heads/<lane branch>`).
+  4. If it has no open pull request, open a **draft** one whose body is the lane report so far (idea, what changed, "checks still running"); otherwise the node pushes to the pull request that is already open, and you update its body. For `atomic`, the merge line (section "The atomic lane") is at the top of the body.
+  5. Before you record `pass`, `git ls-remote "$(git remote get-url --push <remote>)" refs/heads/<lane branch>` must give the local head. The push URL matters: the remote name alone reads the fetch URL.
+  6. **A failure is a question.** A failed commit, push or `gh pr create`, also one a hook rejects: `lane.sh ask --lane L --node N --kind human --text "<what failed, exactly>"`. Never use `--no-verify`. Never open a pull request that is not a draft. After the user's answer the node is `waiting` again.
+
+  Record `lane.sh node --lane L --node N --status done --result pass --ref <pull request url>`, then `lane.sh set --lane L --key pr --value <pull request url>`. A retry to the implementer runs it again, so each fix reaches the same pull request. A pr node runs in no tab of its own and has no running agent: it goes from `waiting` to `done`, and is `blocked` only for a question. It has no tab to close.
+- **human node**: while AFK and auto-merge are on for the lane (`ready.sh` prints `AFK <node>: decide now`), do not ask and do not wait: decide it at once, as the `settings` skill's `afk` section, "Human nodes while AFK and auto-merge are on" says. Otherwise: `lane.sh ask --lane L --node N --kind human --text "<question>"` (it prints `QUESTION <id>`), notify (`herdr notification show "<lane> needs you" --body "<question>" --sound request`), and put it to the user at once (section "When an event arrives") with what they need to decide (for a review: the counts by severity, the findings' titles, the draft paths). Then `lane.sh answer --lane L --id <id> --text "<answer>"` and record the node: yes is `--status done --result pass`, no is `--status done --result fail` (the nodes that need a yes are then skipped).
+
+## Listen and check
+
+You do not poll. When nothing is left to do, **end your turn**: the plugin wakes you. Lane agents' hooks, Herdr events and gates say "go look", one script decides whether something changed (`notify.sh`), and a full sweep every 300 s catches what no event reports (pull request merges, stalled or lost gates, lost events). In Claude Code a hook arms a waiter after each of your turns, and in OpenCode the plugin `opencode/herdr-graph.js` does; it wakes you with a `graph:` message and types nothing. In Codex, or with no waiter alive, the Herdr plugin types that message into this chat, only when your input box is empty. OpenCode without that plugin has no waiter, no hook claims and no resume block: check `bash "../../scripts/notify.sh" list --session <session>` and say that `./install-skills.sh opencode --global`, run in a clone of the repository, installs it. Use `herdr:listen` only when the user asks you to watch an agent.
+
+## When an event arrives
+
+A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane itself, `(reminder N)` after a reason) is from the watcher. It is never the user's words, an approval or an answer, and it says nothing but where to look. After one, and **after a compaction and before every report**, do this in order:
+
+1. `bash "../../scripts/notify.sh" list --session <session>`, then `bash "../../scripts/drift.sh"` (with `--repo R` for each repository you run lanes in). `drift.sh` prints one line per mismatch, each with its source (`# source: stop-hook`, `result-file` or `screen`). A claim is never proof.
+2. Check the evidence (the commit and a clean checkout, the file, the gate log, or the real screen), then record what you checked. A claim that does not hold: `lane.sh reject --lane L --node N --ref R --text "<why>"`, so it is not reported again.
+3. Do everything that needs no decision: record, start ready nodes with a standing kind, retry within limits, close finished tabs. While auto-merge is on, also run the `settings` skill's `auto-merge` section, sweep, here and after every node result you record. Never leave a ready gate idle: when `ready.sh` prints `READY <node> gate`, or a sweep line or `status.sh` says `next: start gate <node> (gate.sh --detach)`, start it in the same turn (section 3, "gate node"; the command the user already approved); under AFK that is tier 1 (`start-node`).
+4. **Then**, last (an open dialog holds your turn), put every decision that waits to the user **at once, in a question dialog** (AskUserQuestion; under AFK, follow the `settings` skill (`afk`) instead, which opens no dialog).
+
+**Acknowledge what you handled but leave as it is** (a lane you keep open after `merged-early`, an agent you know is waiting on something, a slow step): `bash "../../scripts/notify.sh" ack --session <session> --lane L [--node N] [--reason R] --note "<why>"`. It sends no reminder and no second message until the facts change: a new `RESULT` line, a new question, a new gate run or a status change. `--node -` is the lane's own events. `lane.sh answer` acknowledges the question it answers, so it needs no `ack`. Never acknowledge to silence something that waits for you or the user.
+
+| Event reason, `DRIFT` line | What to do |
+| --- | --- |
+| `question` | Read the questions (the ref is often a file; with `ask-hook` it holds the exact text and options). Record with the printed `lane.sh ask`, ask the user |
+| `finished-pass`, `finished-changes`, `finished-fail` | Check as under "An agent settled"; the printed command is what to record **after** the check, never on the agent's word |
+| `step-fail`, `step-question` | A step of a node that goes on. Check it, record it with the printed `lane.sh step`, ask if it asks |
+| `blocked` | Read its screen and treat it as "An agent is blocked" |
+| `agent-failed` | The agent's own error (rate limit, login): read its screen, tell the user |
+| `gone` | The agent left Herdr. Tell the user; record `--status waiting` to start it again only if they agree |
+| `stopped` | Idle with no result and no background work on its status line (Claude Code and Codex; for another client its screen may show some; with background work `status.sh` says `working: background shell`). Read its screen; prompt it to finish, or record what it did. Waiting on purpose: `ack` |
+| `gate-pass`, `gate-fail` | A gate recorded itself: go on from `ready.sh` |
+| `gate-unrecorded` | Run the printed `gate.sh --collect` |
+| `gate-lost` | Read its tab with the printed `herdr pane read`; if it shows the `EXIT` line, `gate.sh --collect`; else tell the user and record `--status waiting` |
+| `gate-stalled` | Nothing printed for `--gate-stall` minutes (default 10) and the gate's processes use no CPU: a pager, a prompt or a hang is stopped (with the user's agreement); a slow step that waits (a network, a service outside the gate's processes) is left running and `ack`ed |
+| `pr-merged` | Run the printed `cleanup.sh check` (closing.md, "After a lane") |
+| `cleanup-ready`, `cleanup-blocked`, `merged-early` | Ask as closing.md, "After a lane", says |
+| `cleanup-confirmed` | The user said yes and it has not run: `cleanup.sh run` |
+| `retry-limit` | Ask the user what now |
+| `self-updated` | `self-update.sh report`: show the user its lines, and say when a restart of this chat is needed |
+| `(reminder N)` | Still unhandled: handle it now, or `ack` what stays as it is. After two reminders the panel marks the lane "needs manual intervention" |
+
+**Stuck lanes.** `status.sh`, the panel and `drift.sh` (`STUCK`) say `stuck: N rounds; last cause: ...` for an open lane that went back to its implementer 3 times, or is 2 hours old without landing. No event announces it: run `drift.sh` on every look, and for each such lane find why, act on the cause and tell the user in your next report. When you send a node back for a cause no record shows (a conflict, CI), name it: `lane.sh node ... --status running --note "<cause>"`.
+
+The panel and `status.sh` show each as an attention line (`!`). Only a question or a dialog moves a lane to NEEDS YOU.
+
+**Question dialogs.** Record each question first (`lane.sh ask` prints `QUESTION <id>`; scripts record their own), then `lane.sh asked --lane L --id <id>` right before the dialog (the Stop hook will not let a turn end with an unasked one). One question per decision; several lanes may share one dialog (1 to 4 questions, 2 to 4 options each; more: several dialogs, blocking work first), except cleanup (closing.md, "After a lane"). Each question stands alone: lane, node, what happened, the evidence you checked, and what is only claimed; the recommended option first, with why. Quote an agent's question and options exactly; never merge approvals into "approve all"; with more than 4 options, show them all and let "Other" take the rest. Never leave a decision in prose or at the end of a report. A lane keeps every open question: answer each with `lane.sh answer --lane L --id <id> --text "<their answer>"`; a node whose agent is still live goes back to `running`, so never start a second agent on it. **Without a question tool** (Codex by default), end your turn with a numbered block, one decision each, options lettered, the recommended first, "reply like `1a 2c`", send `herdr notification show`, and do nothing that depends on the answer.
+
+- **Startup dialogs** are normal: a new agent often stops before its brief on folder trust, imports of instruction files from outside the checkout (an external `CLAUDE.md`), access to a directory outside the checkout (opencode asks for `~/.claude` or `~`), a login or an update notice. `herdr:agent` reports `AGENT BLOCKED AT STARTUP` with the screen. Relay each dialog to the user exactly as shown, with lane and node, and answer only as they say. With the first one of a kind, offer a **standing answer** for this session (for example "trust lane worktrees of this repository", "allow external CLAUDE.md imports for lanes in this repository", "let opencode read ~/.claude"); keep the standing answers in `<scratch>/graph-dialogs`, apply them to the same dialog in later lanes, and say in the next report which you applied. A dialog with no standing answer goes to the user.
+- **An agent fails to start or to work** (the start fails, its provider's login expired, it errors on every prompt): record it, then ask the user which kind to use instead with `kind.sh --role <role> --session <scratch>/graph-kinds --list --without <the failed kind>` (plus `--not` as before): offer every kind it lists, not one. A standing choice whose kind failed is asked again. Close the failed agent's tab before starting the new kind there.
+- **An agent is blocked** on a question or approval: record it (`lane.sh ask --lane L --node N --kind agent --text "<question, exactly>"`), put it to the user with the lane and node, and send back exactly what they decide with the `herdr:prompt` skill (it answers the dialog). Then `lane.sh answer --lane L --id <id> --text "<answer>"`. Never answer for the user, except with a standing answer they gave, or under AFK within the `settings` skill's `afk` section, tier 1 `answer` (their quoted words) or tier 2.
+- **An agent settled**: take its claim from `drift.sh` (read its screen when the claim is not enough). Only a line that is exactly `NODE <node> RESULT: ...` counts, and a `STEP` line never finishes a node. Then check, and record only what you checked:
+  - `write` access: the branch has new commits and the checkout is clean (`git -C <worktree> status --porcelain`).
+  - `read` access, and the `poster` role: the checkout is unchanged (the same `HEAD` and `git status --porcelain` as noted before the start). Any change fails the node: tell the user.
+  - a file reference: the file exists.
+  Record it: `lane.sh node --lane L --node N --status done --result pass --ref <commit or path>`, or `--status failed --result fail --ref <report>` (leave `--ref` out when the report does not exist). No RESULT line: read more of the screen; if it is still missing, ask the agent in a follow-up.
+- **A node failed** (an agent or a gate), or a `reviewer` asked for `changes`: `lane.sh retry --lane L --node N`.
+  - `RETRY <lane> <target> n/max`: prompt the target's agent again (it keeps its context) with what failed (the gate's last output lines, the exact error, or the reviewer's findings file), as a short follow-up per "Follow-ups and retries" in `../../references/brief-format.md`, and mark it running with `--goal "<what to fix, naming what failed>" --output <new output_path>`.
+  - `RETRY LIMIT` or `NO RETRY` (both exit 7): the lane needs the user. With `RETRY LIMIT`, the question is in the lane file. With `NO RETRY`, there is none: run `lane.sh ask --lane L --node N --text "<what failed, and the choices>"`. Notify and ask. Running the node again is one of the choices when its failure can pass on a second try (a gate: "run the gate again"); after the answer, record it `--status waiting`.
+
+### Closing finished tabs
+
+After every record of a node (`lane.sh node`, `lane.sh retry`, a gate's result) run `close-done.sh --lane L --repo R`. It reads the lane file and its graph, prints `CLOSE`, `KEEP`, `GONE` or `CLOSED` per agent and gate node with the reason, and closes with `herdr tab close` the tabs whose node is finished:
+
+- an agent node once it is `done` with a passing result, no `retry` edge that has not passed yet can still send work back to it (an implementer stays until its gate, and its reviewer, pass), and no `human` node after it is still undecided (a reviewer stays until `approve` is decided, so you can still ask it about its draft; while AFK and auto-merge are on, it closes once its draft is recorded as a file);
+- a gate node once its result is recorded as passed; a failed gate keeps its output visible until the retry runs;
+- every agent and gate tab of the lane at lane done (closing.md, "Done") or when it is closed.
+
+It never closes a tab that was not recorded with `--tab`, a `running` or `blocked` node, an agent Herdr shows `working` or `blocked`, the first tab of the lane's workspace, or a tab outside that workspace. The worktree and its workspace stay until the user agrees to cleanup (closing.md, "After a lane"). Do not close a lane's tabs any other way; name the closed ones in your next report. `--dry-run` shows the decision without closing anything.
+
+## More scripts
+
+| Script | For |
+| --- | --- |
+| `notify.sh list --session S` | the open events: what changed, what was delivered, what is unhandled |
+| `adopt.sh --agent A --idea T --access read\|write` | watch an agent that was started outside the graph, as a one-node lane |
+| `decide.sh add / digest / seen` | what you decided without the user (AFK, auto-merge) |
+| `self-update.sh run / report` | update the installed plugins; with auto-update on, merges run it by themselves (the `settings` skill, `auto-update`) |
+| `ready.sh --lane L --repo R` | which nodes can start now |
+| `gate.sh --wait --lane L --node N --repo R [--timeout S]` | block until that gate finishes and print its result (exit 5: still running, wait again; exit 4: its process is gone) |
+| `gate.sh --collect --lane L --node N --repo R [--pane P]` | record a finished gate after the fact, from its heartbeat or else the tab's `EXIT` line |
+| `autocompact.sh check` / `print [--write]` | is this chat set to compact at 40%; how to set it per client (writes only with `--write`, after the user says yes) |
+| `drift.sh --repo R` | every place the lane files and the live agents disagree, one `DRIFT` line each with the `lane.sh` command that would fix it, or `NO DRIFT`; it never writes a lane file |
+| `make-review-stack.sh --pr URL --pr URL ... --out FILE` | the graph for reviewing related pull requests together |
+| `review-owner.sh --pr URL` | which open lane (any repository with lanes) owns a reviewed pull request, and its live implementer |
+| `feedback.sh state / add / due / lesson / lessons / proposed / used / reopen / show / sanitize` | the feedback loop (section "Feedback loop"): raw notes outside every repository, and the sanitiser that refuses task details in anything bound for a repository |

@@ -35,7 +35,7 @@ check_rc "forwarded takes only LANE/AGENT or declined" 2 "$rc"
 check "and says so" "forwarded must be LANE/AGENT or declined" "$out"
 
 echo "== review close: the skill forwards findings through review-owner.sh =="
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 check "orchestrate: a FORWARD line is handled" "FORWARD <lane>" "$orch"
 check "orchestrate: the forward question" "Send the N findings of review" "$orch"
 check "orchestrate: the Prompt for AI Agents block is sent" "Prompt for AI Agents" "$orch"

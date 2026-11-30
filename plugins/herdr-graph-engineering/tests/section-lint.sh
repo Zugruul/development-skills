@@ -16,7 +16,7 @@ for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-d
     check_absent "$skill: description has no closing angle brackets" ">" "$desc"
 done
 check_rc "every skill directory is covered above" 11 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
-check "orchestrate: checks it is inside Herdr first" 'bash "../../scripts/check.sh"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "orchestrate: checks it is inside Herdr first" 'bash "../../scripts/check.sh"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
 py="$(find "$PLUGIN" -name '*.py' | sed "s#^$PLUGIN/##")"
 check_rc "no Python files in the plugin" 0 "${#py}"
@@ -37,7 +37,7 @@ for r in "$PLUGIN"/roles/*.md; do
     done
 done
 
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 for dep in worktree agent prompt listen; do
     check "orchestrate: uses the herdr $dep skill" "herdr:$dep" "$orch"
 done
@@ -157,7 +157,7 @@ check_absent "orchestrate: states no running-agent limit" "3 running agents" "$o
 check_absent "orchestrate: keeps no default queue" "wait in a queue" "$orch"
 check "orchestrate: no lane or agent limit by default" "no lane or agent limit by default" "$orch"
 check "orchestrate: points to the concurrency skill" "herdr-graph-engineering:concurrency" "$orch"
-conc="$(cat "$PLUGIN/skills/concurrency/SKILL.md" 2>/dev/null)"
+conc="$(cat "$PLUGIN/skills/concurrency/SKILL.md" "$PLUGIN/references/concurrency.md" 2>/dev/null)"
 check "concurrency: no limit by default" "no limit by default" "$conc"
 check "concurrency: a cap only on the user's request" "keep at most N agents" "$conc"
 check "concurrency: merges origin/main with a merge commit, never a rebase" "never rebase" "$conc"

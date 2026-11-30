@@ -84,7 +84,7 @@ u lane node --repo "$U_REPO" --lane unfinished --node tests --status waiting >/d
 echo "== states: no automatic close is left =="
 check_rc "there is no autoclose on/off key" 2 "$(u session set --key autoclose --value on >/dev/null 2>&1; echo $?)"
 check_absent "no script closes a lane by itself" "auto_close" "$(cat "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh)"
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 check "orchestrate: a finished lane stays in DONE" "stays in DONE" "$orch"
 check "orchestrate: a side merge is a note" "SIDE-MERGE" "$orch"
 check_absent "orchestrate: no automatic close" "AUTOCLOSE" "$orch"

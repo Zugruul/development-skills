@@ -62,7 +62,7 @@ check "a running gate is not started again" "next: finish or retry them" "$(mche
 check "and status drops the action" "" "$(mrow gt .next)"
 check "auto-merge skill: start the ready gate" "start gate N (gate.sh --detach)" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 # shellcheck disable=SC2016
-check "orchestrate skill: under AFK tier 1" 'tier 1 (`start-node`)' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "orchestrate skill: under AFK tier 1" 'tier 1 (`start-node`)' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
 echo "== merge state: a plan review does not hang on the head =="
 mlane pv preview 3

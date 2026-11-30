@@ -33,7 +33,7 @@ check "a pane named graph still gets the block" "RESUME" "$(jq -r .hookSpecificO
 check "which says why it has no session" "no session file for this pane" "$(jq -r .hookSpecificOutput.additionalContext <<<"$out")"
 check "another pane gets nothing" "[]" "[$(printf '{}' | O_PANE=w2:p1 os resume --hook session-start)]"
 check_absent "the agent limit of 3 is gone" "of 3 agents" "$(os resume)"
-check_absent "from the skill too" "fewer than 3" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check_absent "from the skill too" "fewer than 3" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
 echo "== adopt: each refusal =="
 os start --scratch "$O_TMP/scratch" >/dev/null
@@ -89,7 +89,7 @@ check_absent "no worktree is removed" "worktree remove" "$(cat "$O_TMP/calls.log
 check "the checkout is still there" "yes" "$([ -d "$O_TMP/wt-hand" ] && echo yes)"
 
 echo "== skills: the proactive rules =="
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 afk="$(cat "$PLUGIN/skills/settings/SKILL.md" 2>/dev/null)"
 am="$(cat "$PLUGIN/skills/settings/SKILL.md" 2>/dev/null)"
 check "orchestrate: starts with start.sh" 'bash "../../scripts/start.sh"' "$orch"

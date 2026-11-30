@@ -17,10 +17,11 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions (`
 - Change only what the brief asks for. If the brief is ambiguous, ask.
 - Strict TDD: commit a failing test before the change that makes it pass, unless the change has no testable behaviour (say why).
 - Follow the repository's own rules for commit messages and checks. No AI attribution or co-author lines.
-- When the brief names checks, run exactly those, then commit (and push, when the brief says to push) at once. Run any other check you choose only after that; a problem it finds becomes a new commit. Never hold a finished commit.
+- **Tests while you work.** Run only the test sections or the subset your change can reach, plus the repository's linters on the files you changed. When that subset is green, commit (and push, when the brief says to push) at once. Never hold a finished commit. Run the full gate once, at the very end, after your last commit (the lane's gate node runs it too); a problem it finds becomes a new commit. This rule is written here once; the other roles, the brief format and the orchestrator point to it.
+- When the brief names checks for a commit, run exactly those, then commit; any other check you choose runs after the commit.
 
 ## Tools and sources
-The repository, its tests and its documentation. When the brief names no checks, run the repository's own checks before you commit your last change.
+The repository, its tests and its documentation. The full gate (the brief's gate command, else the repository's own checks) runs once, after your last commit (above, "Tests while you work").
 
 ## Output
 Commits on this branch. When something needs explaining (a decision, a limit, what is left), write it as Markdown to `{output_path}`.

@@ -139,8 +139,8 @@ check "the tab read through pane get is closed" "CLOSE investigate $tab" "$out"
 check_absent "it is not mistaken for a gone tab" "GONE" "$out"
 check "herdr closes that tab" "tab close $tab" "$(cat "$C_TMP/calls.log")"
 check "the stub no longer has it" "$tab" "$(jq -r '.tabs_closed | join(" ")' "$C_TMP/state.json")"
-check "orchestrate: reads the tab id through pane get" "herdr pane get <its root pane id>" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
-check "orchestrate: names the tab id field" ".result.pane.tab_id" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "orchestrate: reads the tab id through pane get" "herdr pane get <its root pane id>" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+check "orchestrate: names the tab id field" ".result.pane.tab_id" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
 echo "== close: what is never closed =="
 c lane new --repo "$C_REPO" --lane inv-1 --pattern investigate --idea x --workspace w2 >/dev/null
@@ -168,7 +168,7 @@ out="$(cd_ 2>&1)"; rc=$?
 check_rc "--lane is required" 2 "$rc"
 
 echo "== close: the skill closes tabs at the right moments =="
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 check "orchestrate: records the tab of each agent node" "--tab <its tab id>" "$orch"
 check "orchestrate: runs close-done after each node record" "close-done.sh --lane L --repo R" "$orch"
 check "orchestrate: closes every agent tab at lane done" "at lane done" "$orch"

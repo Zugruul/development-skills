@@ -217,7 +217,7 @@ check "a finished review lane: finish its extra criterion" "next: finish extra d
 printf '%s\n' "$saved_prs" >"$D1/prs.json"
 for l in wait-merge wait-pr wait-review; do r lane close --repo "$R_REPO" --lane "$l" >/dev/null; done
 # shellcheck disable=SC2016  # literal backticks
-check "orchestrate: the draft-pr check says what follows NOT DONE" 'stays open on `NOT DONE`' "$(grep -F -- '- `draft-pr`:' "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "orchestrate: the draft-pr check says what follows NOT DONE" 'stays open on `NOT DONE`' "$(grep -F -- '- `draft-pr`:' "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md "$PLUGIN"/references/*.md)"
 
 # the cleanup state that cleanup.sh and the user record (lane.sh set --key cleanup)
 for l in task-j task-k task-l; do
@@ -276,7 +276,7 @@ check "the session-start hook runs resume.sh" 'resume.sh" --hook session-start' 
 check "the hooks use the plugin root" '${CLAUDE_PLUGIN_ROOT}' "$(cat "$HJ" 2>&1)"
 
 echo "== resume: the skill and the docs =="
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 check "orchestrate: a section for after a compaction" "After a compaction (or a new session)" "$orch"
 check "orchestrate: runs resume first" 'bash "../../scripts/resume.sh"' "$orch"
 check "orchestrate: is woken instead of listening to every agent" "the plugin wakes you" "$orch"

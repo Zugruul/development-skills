@@ -10,7 +10,7 @@ How the graph orchestrator writes the first prompt of every agent node. It is a 
    - **Goal**: one short paragraph saying what should be true when the node is done, in the user's terms. Its first line is the sentence passed as `lane.sh node ... --goal`; then add what the node's `brief` in the lane file says.
    - **Asks**: a numbered list of the concrete things to do, one per item, each checkable.
    - **Constraints from the user**: what they ruled in or out, in their words where possible. When the work rests on a premise (a tool supports something, a file exists, a behaviour is a bug), say what to do if it turns out false: stop and ask, with what was found.
-   - **Gate**: the exact gate command the lane will run, so the agent runs the same one before it finishes.
+   - **Gate**: the exact gate command the lane will run; the agent runs it once, after its last commit, and only the affected tests before that (the test rule in `../roles/implementer.md`, "Tests while you work").
    - **Pull request**: for an `implementer` or `fast-implementer`, the section below.
    - **Notes**: small practical points that save a round trip (for example `GIT_PAGER=cat`, a slow test suite, that versions are set at merge time, where earlier similar changes are in `git log`).
 

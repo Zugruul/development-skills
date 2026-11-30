@@ -167,5 +167,5 @@ check "also in a narrow pane" "PREFIX Alt+G: toggle panel" "$(kg panel --frame -
 printf '[[keys.command]]\nkey = "prefix+t"\ntype = "plugin_action"\ncommand = "herdr-graph-engineering.graph.toggle"\n' >"$CFG"
 check "a different key is named as bound" "prefix+t: toggle panel" "$(kg panel --frame --width 120)"
 check "README documents --check" "install-keys.sh --check" "$(cat "$PLUGIN/README.md")"
-check "the orchestrate start check runs it" 'install-keys.sh" --check' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "the orchestrate start check runs it" 'install-keys.sh" --check' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 rm -rf "$K_TMP"

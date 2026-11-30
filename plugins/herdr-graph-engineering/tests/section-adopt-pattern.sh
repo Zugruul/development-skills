@@ -28,7 +28,7 @@ check "adopt: the pattern says it is only for a finished agent" "has already fin
 check "adopt: the pattern sends a running one to adopt.sh" "adopt.sh" "$(jq -r '.when' <<<"$pjson")"
 
 echo "== adopt pattern: one adoption section in the orchestrate skill =="
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 check_rc "skill: exactly one adoption section" 1 "$(grep -c '^## Adopting' <<<"$orch")"
 recipe="$(awk '/^## / {f = ($0 == "## Adopting an agent")} f' <<<"$orch")"
 check "skill: only on an explicit request" "Only when the user explicitly asks" "$recipe"

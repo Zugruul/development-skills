@@ -284,7 +284,7 @@ check "feedback-loop: stores the choice in the session" 'session.sh" set --key f
 check "feedback-loop: off by default" "off by default" "$fl"
 check "feedback-loop: asks with the question tool where there is one" "AskUserQuestion" "$fl"
 check_absent "feedback-loop: portable frontmatter, no allowed-tools" "allowed-tools" "$(sed -n '2,/^---$/p' "$PLUGIN/skills/feedback-loop/SKILL.md" 2>/dev/null)"
-orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 check "orchestrate: asks at session start" "herdr-graph-engineering:feedback-loop" "$orch"
 check "orchestrate: collects feedback before cleanup" 'feedback.sh" add' "$orch"
 check "orchestrate: lessons go through the sanitiser" 'feedback.sh" lesson' "$orch"

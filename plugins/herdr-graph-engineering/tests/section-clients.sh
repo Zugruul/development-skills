@@ -27,7 +27,7 @@ for f in "$PLUGIN"/skills/*/SKILL.md; do
     fi
 done
 
-C_ORCH="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+C_ORCH="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 check_absent "orchestrate: no compaction key that OpenCode 1.19.4 drops" "compaction.buffer" "$C_ORCH"
 check "orchestrate: the OpenCode plugin wakes the chat and brings the block back" "opencode/herdr-graph.js" "$C_ORCH"
 check_absent "orchestrate: Codex is not said to lack the compaction hooks" "in Claude Code the hooks bring the block back; elsewhere" "$C_ORCH"
