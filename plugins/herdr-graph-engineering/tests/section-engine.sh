@@ -88,7 +88,7 @@ check "restored: back to done" "done" "$(estate inv)"
 
 echo "== engine: lane.sh transition refuses a move the table has not =="
 out="$(en lane transition --repo "$E_REPO" --lane inv --to planning --reason test 2>&1)"; rc=$?
-check "lane.sh transition takes only engine moves too" "STATE inv done -> planning" "$out"
+check_rc "lane.sh transition refuses a move outside the engine" 6 "$rc"
 out="$(en lane transition --repo "$E_REPO" --lane pa --to closed --reason test 2>&1)"; rc=$?
 check_rc "landable to closed is refused" 6 "$rc"
 check "with the reason" "BAD MOVE" "$out"
