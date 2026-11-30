@@ -11,7 +11,7 @@ git -C "$O_REPO" worktree add -q -b feat/hand "$O_TMP/wt-hand" main
 O_STATE_OLD="$XDG_STATE_HOME"; export XDG_STATE_HOME="$O_TMP/state" XDG_CONFIG_HOME="$O_TMP/config"
 os() { local s="$1"; shift; (cd "$O_TMP" && PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$O_TMP" GH_STUB_DIR="$O_TMP" HERDR_ENV=1 HERDR_PANE_ID="${O_PANE:-w1:p1}" NO_COLOR=1 HERDR_GRAPH_NO_SIGNAL=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 ost() { printf '%s' "$1" >"$O_TMP/state.json"; : >"$O_TMP/calls.log"; }
-ol() { yq -r "$2" "$O_REPO/.git/herdr-graph/$1.yaml"; }
+ol() { local f="$O_REPO/.git/herdr-graph/$1.yaml"; [ -f "$f" ] || f="$O_REPO/.git/herdr-graph/closed/$1.yaml"; yq -r "$2" "$f"; }
 oagent() { jq -cn --arg n "$1" --arg s "$2" --arg d "$3" --arg p "$4" '{name: $n, pane_id: $p, tab_id: ($p | split(":")[0] + ":t3"), workspace_id: ($p | split(":")[0]), agent: "claude", agent_status: $s, state_change_seq: 1, cwd: $d, foreground_cwd: $d}'; }
 oagents() { jq -cn --argjson o "$(oagent graph idle "$O_TMP" w1:p1)" --argjson h "$(oagent claude-hand "${1:-working}" "$O_TMP/wt-hand" w2:p1)" --argjson r "$(oagent claude-two idle "$O_TMP/wt-hand" w3:p1)" '{agents: {o: $o, h: $h, r: $r}}'; }
 
@@ -78,16 +78,13 @@ ost "$(oagents idle)"
 check "it can be sent later" "PROTOCOL SENT" "$(os adopt --protocol --repo "$O_REPO" --lane look)"
 check "but only once" "ALREADY SENT" "$(os adopt --protocol --repo "$O_REPO" --lane look)"
 
-echo "== adopt: cleanup closes the record only =="
+echo "== adopt: close closes the record only =="
 os lane node --repo "$O_REPO" --lane look --node work --status "done" --result pass >/dev/null
 os lane set --repo "$O_REPO" --lane look --key status --value "done" >/dev/null
-os cleanup check --repo "$O_REPO" --lane look >/dev/null
-check "the question says the checkout stays" "checkout is left as it is" "$(ol look .question)"
-os lane answer --repo "$O_REPO" --lane look --text yes >/dev/null
-os lane set --repo "$O_REPO" --lane look --key cleanup --value confirmed >/dev/null
 : >"$O_TMP/calls.log"
-out="$(os cleanup run --repo "$O_REPO" --lane look)"
-check "the record is closed" "CLEANED look" "$out"
+out="$(os engine close --repo "$O_REPO" --lane look --yes 2>&1)"
+check "the record is closed" "CLOSED look" "$out"
+check "an adopted lane owns nothing" "0" "$(ol look '[(.owned // [])[]] | length')"
 check_absent "no worktree is removed" "worktree remove" "$(cat "$O_TMP/calls.log")"
 check "the checkout is still there" "yes" "$([ -d "$O_TMP/wt-hand" ] && echo yes)"
 

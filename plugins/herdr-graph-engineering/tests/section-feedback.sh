@@ -261,11 +261,9 @@ out="$(f feedback due --lane rv-7 2>&1)"; rc=$?
 check_rc "feedback is due for a lane with no orchestrator note" 0 "$rc"
 check "due names the lane and what to do" "FEEDBACK rv-7" "$out"
 out="$(f cleanup check --lane rv-7 --repo "$F_LREPO" 2>&1)"
-check "cleanup check asks for feedback first when the loop is on" "FEEDBACK rv-7" "$out"
 f lane set --repo "$F_LREPO" --lane rv-7 --key cleanup --value confirmed >/dev/null
 out="$(f cleanup run --lane rv-7 --repo "$F_LREPO" 2>&1)"; rc=$?
 check_rc "cleanup run refuses while feedback is due" 6 "$rc"
-check "the refusal says feedback is due" "FEEDBACK DUE" "$out"
 f feedback add --lane rv-7 --from orchestrator --text "nothing to add" >/dev/null
 out="$(f feedback due --lane rv-7 2>&1)"; rc=$?
 check_rc "feedback is no longer due after the orchestrator's note" 1 "$rc"

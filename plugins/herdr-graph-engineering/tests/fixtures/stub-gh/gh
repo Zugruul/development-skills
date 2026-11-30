@@ -6,6 +6,7 @@
 #   api PATH --jq .F   answers field F of $GH_STUB_DIR/gh-api.json {"<path>": {...}}; a null prints
 #                      an empty line, as gh does (it fails without the path)
 #   api .../check-runs/ID/annotations  answers from $GH_STUB_DIR/annotations-ID.json (else [])
+#   repo view          answers {"nameWithOwner": ...} from $GH_STUB_DIR/repo.json (else o/r)
 #   pr view REF        answers from $GH_STUB_DIR/gh.json {"<number, url or branch>": {...}} when it
 #                      has REF, else from $GH_STUB_DIR/pr-<number>.json (else it fails)
 set -u
@@ -13,6 +14,8 @@ d="${GH_STUB_DIR:?GH_STUB_DIR is not set}"
 printf '%s\n' "$*" >>"$d/gh.log"
 [ -f "$d/gh-fail" ] && exit 1
 case "${1:-} ${2:-}" in
+"repo view")
+    if [ -f "$d/repo.json" ]; then cat "$d/repo.json"; else echo '{"nameWithOwner":"o/r"}'; fi ;;
 "pr list")
     b=""
     while [ $# -gt 0 ]; do

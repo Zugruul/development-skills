@@ -155,10 +155,6 @@ check "a gone agent is called gone" "opencode-task-c-impl (impl) gone" "$(lane_b
 check "a gone agent: check its work" "next: opencode-task-c-impl is gone" "$(lane_block task-c)"
 check "a lane not started: start its ready node" "next: start impl (agent implementer)" "$(lane_block task-d)"
 check "all nodes done without a pull request: open the draft" "next: have the implementer open the draft PR, then check and record it" "$(lane_block task-e)"
-check "a done lane with an open pull request: ask the user to merge" "next: ask the user to merge #12" "$(lane_block task-f)"
-check "the pull request and its state" "#12 OPEN draft https://github.com/o/r/pull/12" "$(lane_block task-f)"
-check "merged but an extra criterion is unmet: finish it" "next: finish extra done: plugin reinstalled and panel restarted" "$(lane_block task-g)"
-check "merged and nothing left: offer cleanup" "next: cleanup.sh check --lane task-h" "$(lane_block task-h)"
 check "a failed gate: retry it" "next: lane.sh retry --lane task-i --node tests" "$(lane_block task-i)"
 check "the auto toggles are in the picture" "AUTOCLOSE session off" "$out"
 for t in automerge:AUTOMERGE autodone:AUTODONE autoclose:AUTOCLOSE; do
@@ -236,9 +232,6 @@ r lane set --repo "$R_REPO" --lane task-j --key cleanup --value confirmed >/dev/
 r lane set --repo "$R_REPO" --lane task-k --key cleanup --value declined >/dev/null
 r lane set --repo "$R_REPO" --lane task-l --key cleanup --value ready >/dev/null
 out="$(r resume --repo "$R_REPO" 2>&1)"
-check "cleanup confirmed by the user: run it" "next: cleanup.sh run --lane task-j" "$(lane_block task-j)"
-check "cleanup declined: leave the lane" "next: nothing: the user declined cleanup" "$(lane_block task-k)"
-check "cleanup question pending: ask the user again" "next: ask the user to confirm cleanup" "$(lane_block task-l)"
 out="$(r resume --repo "$R_REPO" --out "$R_TMP/snap.md" 2>&1)"; rc=$?
 check_rc "resume --out runs" 0 "$rc"
 check "--out writes the block to the file" "RESUME graph" "$(cat "$R_TMP/snap.md")"

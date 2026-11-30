@@ -77,11 +77,10 @@ GHD="$C_TMP/gh" && mkdir -p "$GHD"
 cpr() { jq -cn --argjson n "$1" --arg s "$2" '{number: $n, url: "https://github.com/o/r/pull/\($n)", state: $s, isDraft: false, reviewDecision: ""}'; }
 printf '[%s]' "$(cpr 31 OPEN)" >"$GHD/head-feat_old-a.json"
 cfetch() { (cd "$CA" && GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="$GHD" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$C_TMP" bash "$SC/prs.sh" fetch --repo "$CA" --repo "$CB"); }
-cfetch
-check "a closed lane's pull requests are fetched while not final" "pr list --head feat/old-a" "$(cat "$GHD/gh.log")"
-printf '[%s]' "$(cpr 31 MERGED)" >"$GHD/head-feat_old-a.json"
-cfetch
-check "a closed lane's pull request reaches its final state" "MERGED" "$(jq -r '.lanes["old-a"][0].state' "$DA/prs.json")"
+# the engine never reads a closed lane's pull request (E.1): its last facts stay in the file
+cg lane facts --repo "$CA" --lane old-a --closed --key pr --value "$(cpr 31 MERGED)" >/dev/null
+(cd "$CA" && GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="$GHD" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$C_TMP" bash "$SC/engine.sh" tick --repo "$CA" >/dev/null 2>&1)
+check_absent "a closed lane's pull request is not read" "head feat/old-a" "$(cat "$GHD/gh.log" 2>/dev/null)"
 : >"$GHD/gh.log"
 cfetch
 check_absent "once every pull request is final, it is not asked again" "feat/old-a" "$(cat "$GHD/gh.log")"
@@ -198,20 +197,20 @@ out="$(rs restore --repo "$RR" --lane op 2>&1)"
 check "a lane closed while open comes back open" "RESTORED op open" "$out"
 check "a busy new pane is retried until the agent starts" "AGENT claude-op (claude, session sess-op)" "$out"
 check "three starts: two busy, one accepted" "3" "$(grep -c '^agent start claude-op ' "$RS/calls.log")"
-check "an open lane is not kept from settling" "cleanup=[]" "cleanup=[$(rsl op '.cleanup // ""')]"
+check "a lane restored open is not paused" "none" "$(rsl op '.paused // "none"')"
 rs lane node --repo "$RR" --lane op --node impl --status "done" --result pass >/dev/null
 rs lane node --repo "$RR" --lane op --node tests --status "done" --result pass >/dev/null
 rs lane set --repo "$RR" --lane op --key pr --value https://github.com/o/r/pull/9 >/dev/null
 jq -cn --arg h "$(git -C "$RS/wt-op" rev-parse HEAD)" '{"https://github.com/o/r/pull/9": {number: 9, url: "https://github.com/o/r/pull/9", state: "MERGED", isDraft: false, headRefName: "feat/op", headRefOid: $h, createdAt: "2999-01-01T00:00:00Z"}}' >"$RS/gh.json"
-rs cleanup check --repo "$RR" --lane op >/dev/null 2>&1
-check "after its pull request merges it settles to done" "done" "$(rsl op 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state')"
+rs engine tick --repo "$RR" >/dev/null 2>&1
+check "after its pull request merges it settles: merged, then done" "merged" "$(rsl op .state | sed 's/^done$/merged/')"
 
 rslane dn
 rs lane set --repo "$RR" --lane dn --key status --value "done" >/dev/null
 rsclose dn
 rsstate '{"busy": 99}'
 out="$(HERDR_GRAPH_RESTORE_WAIT=1 rs restore --repo "$RR" --lane dn 2>&1)"
-check "a lane restored as done is still kept" "declined" "$(rsl dn .cleanup)"
+check "a lane restored as done is paused, so auto-close does not close it again" "restored by the user" "$(rsl dn .paused.text)"
 check "a pane that stays busy ends at the time limit, with herdr's error" "AGENT NOT RESTORED: herdr agent start claude-dn failed" "$out"
 check "the error is named" "agent_pane_busy" "$out"
 

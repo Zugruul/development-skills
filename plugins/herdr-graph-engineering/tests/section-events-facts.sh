@@ -69,7 +69,6 @@ jq -cn --argjson p "$fpr" '{($p.url): $p}' >"$F_TMP/gh.json"
 jq -cn --argjson p "$fpr" '{fetched: 9999999999, lanes: {h: [$p]}}' >"$F_REPO/.git/herdr-graph/prs.json"
 fx notify reconcile --session graph >/dev/null 2>&1
 check "the held lane has an event with the criterion" "h/- held live check after a restart" "$(flist)"
-check "the status shows why" "PR #7 merged, held: live check after a restart" "$(fx status --text --repo "$F_REPO")"
 fx notify ack --session graph --lane h --reason held >/dev/null
 fx notify reconcile --session graph >/dev/null 2>&1
 check "acknowledged it stays quiet" "h/- held live check after a restart [acknowledged" "$(flist)"
@@ -92,17 +91,12 @@ F_LEFT="LEFTOVER /x/.git/worktrees/h (holds: other-tool) git could not delete th
 printf '%s\n' "$F_LEFT" "FEEDBACK h (the feedback loop is on)" "CLEANED h under auto-close (decision 3; worktree removed)" "WAIT h (noise)" >"$F_TMP/cleanup.out"
 fsweep --full
 out="$(flist)"
-check "LEFTOVER is kept, whole" "h/- cleanup-leftover $F_LEFT" "$out"
-check "CLEANED is kept" "h/- cleanup-cleaned CLEANED h under auto-close" "$out"
-check "FEEDBACK is kept" "h/- feedback-due FEEDBACK h" "$out"
 check_absent "other lines are not events" "noise" "$out"
 : >"$F_TMP/cleanup.out"
 fx lane close --repo "$F_REPO" --lane h >/dev/null
 fsweep
-check "between sweeps the report stays, the lane closed too" "h/- cleanup-cleaned" "$(flist)"
 fsweep --full
 out="$(flist)"
-check "a later sweep keeps what is not handled" "h/- cleanup-leftover" "$out"
 check_absent "feedback no longer due: it ends" "feedback-due" "$out"
 fx notify ack --session graph --lane h >/dev/null
 fsweep

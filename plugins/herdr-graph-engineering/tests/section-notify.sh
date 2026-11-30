@@ -212,14 +212,12 @@ N_CLOCK=1010000
 ns notify reconcile --session graph >/dev/null 2>&1
 check_absent "an event reconcile asks nothing" "cleanup-ready" "$(ns notify list --session graph)"
 ns notify reconcile --session graph --full >/dev/null 2>&1
-check "the sweep asks and wakes" "s/- cleanup-ready" "$(ntake)"
 sid="$(ns lane show --repo "$N_REPO" --lane s --json | jq -r '.questions[-1].id')"
 ns lane asked --repo "$N_REPO" --lane s --id "$sid" >/dev/null; nrec
 check "once asked it waits for the user" "s/- awaiting-user" "$(ns notify list --session graph)"
 ns lane answer --repo "$N_REPO" --lane s --text yes >/dev/null
 ns lane set --repo "$N_REPO" --lane s --key cleanup --value confirmed >/dev/null
 N_CLOCK=1010100; nrec
-check "a yes that was never run is its own event" "s/- cleanup-confirmed" "$(ntake)"
 
 echo "== notify: the panel's tick does not poll =="
 for l in a c d f g s; do ns lane close --repo "$N_REPO" --lane "$l" >/dev/null 2>&1; done

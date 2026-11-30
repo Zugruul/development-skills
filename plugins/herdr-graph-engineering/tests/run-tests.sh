@@ -22,6 +22,10 @@ export GRAPH_MERMAID_BIN=/nonexistent
 export PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
 mkdir -p "$HERDR_STUB_DIR"
 unset HERDR_SOCKET_PATH
+# nor the real gh: the engine reads pull requests through GRAPH_GH; a section that wants gh
+# answers points it (or PATH) at the stub with its own GH_STUB_DIR
+export GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="${GH_STUB_DIR:-$TEST_STATE/gh-stub}"
+mkdir -p "$GH_STUB_DIR"
 # nor the Herdr config of the user (the panel footer names the shortcut it binds)
 export HERDR_CONFIG_PATH="$TEST_STATE/herdr-config.toml"
 # nor the lanes of the checkout it is started in: status.sh and others also read the current

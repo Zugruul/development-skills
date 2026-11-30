@@ -555,7 +555,7 @@ dg lane node --repo "$D_REPO" --lane inf --node plan --status "done" --result pa
 dg lane node --repo "$D_REPO" --lane inf --node impl --status running --ref https://github.com/o/r/pull/12 >/dev/null
 for i in $(seq 1 12); do dg lane node --repo "$D_REPO" --lane inf --node docs --status running --note "step-$i" >/dev/null; done
 dg lane ask --repo "$D_REPO" --lane inf --node impl --text "Stream or batch?" >/dev/null
-printf '{"lanes":{"inf":[{"number":12,"state":"OPEN","isDraft":true,"reviewDecision":"","url":"https://github.com/o/r/pull/12","title":"t"}]}}' >"$D_REPO/.git/herdr-graph/prs.json"
+dg lane facts --repo "$D_REPO" --lane inf --key pr --value '{"number":12,"state":"OPEN","isDraft":true,"reviewDecision":"","url":"https://github.com/o/r/pull/12"}' >/dev/null
 out="$(rview inf 70 70 info)"
 check "the info tab is open" "‹info›" "$out"
 for want in "type    custom" "status  open · NEEDS YOU" "idea    ship the [31mexport; see docs/other.md now" "branch  feat/inf" "gate    npm test" "plan ✓  done pass  docs/other.md" "impl ?  blocked  retries 1  https://github.com/o/r/pull/12" "? Stream or batch?" "● #12 draft  https://github.com/o/r/pull/12" "history" "step-12"; do

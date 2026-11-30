@@ -72,7 +72,7 @@ check "so does a gate that is next" "WAIT qa held for queue head qb" "$(qsweep)"
 echo "== merge queue: the head is skipped =="
 merged_in() { # the sweep's output with the head skipped; then qa is made open again
     # merged is final for the engine: the fixture puts qa back to working by hand first
-    qpr qa 11; rm -f "$Q_REPO/.git/herdr-graph/merge/qa.json"; yq -i '.state = "working"' "$Q_REPO/.git/herdr-graph/qa.yaml"; qsweep
+    qpr qa 11; rm -f "$Q_REPO/.git/herdr-graph/merge/qa.json"; yq -i '.state = "landable" | del(.facts) | del(.questions[] | select(.kind == "close")) | (.nodes[] | select(.by == "merge")) |= {"status": "done", "result": "pass", "retries": 0}' "$Q_REPO/.git/herdr-graph/qa.yaml"; qsweep
 }
 qpr qb 12; qnode qb impl running
 out="$(merged_in)"

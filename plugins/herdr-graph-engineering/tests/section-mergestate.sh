@@ -34,7 +34,7 @@ ms lane node --repo "$M_REPO" --lane md --node impl --status "done" --result pas
 printf '%s' '{"claude-md": {"name": "claude-md", "pane_id": "w-md:p1", "workspace_id": "w-md", "agent": "claude", "agent_status": "idle"}}' | jq -c '{agents: .}' >"$M_TMP/state.json"
 ms lane node --repo "$M_REPO" --lane md --node tests --status skipped >/dev/null
 mpr md 1 MERGED
-check "the sweep: merged, then cleanup check" "WAIT md the pull request is MERGED; next: run cleanup.sh check" "$(ms merge sweep --repo "$M_REPO" --session graph 2>&1)"
+check "the sweep: merged, then cleanup check" "WAIT md the pull request is MERGED; next: engine.sh tick settles it" "$(ms merge sweep --repo "$M_REPO" --session graph 2>&1)"
 check "status shows it MERGED, before prs.sh has read it" "merged" "$(mrow md .section)"
 check_absent "not as waiting to merge" "waiting to merge" "$(ms status --text --repo "$M_REPO")"
 check "the text has the section" "MERGED (1)" "$(ms status --text --repo "$M_REPO")"
@@ -44,7 +44,7 @@ printf '{}' >"$M_TMP/state.json"
 check "its agent gone: DONE" "done" "$(mrow md .section)"
 cp "$M_TMP/live.json" "$M_TMP/state.json"
 mnode md waiting tests
-check "with a node unfinished it is still MERGED" "the pull request is MERGED; next: run cleanup.sh check" "$(mcheck md)"
+check "with a node unfinished it is still MERGED" "the pull request is MERGED; next: engine.sh tick settles it" "$(mcheck md)"
 check "done is final: a node that waits again does not move it back" "done" "$(mrow md .section)"
 ms session automerge off --repo "$M_REPO" --lane md --session graph >/dev/null
 check "with auto-merge off too" "the pull request is MERGED" "$(mcheck md)"

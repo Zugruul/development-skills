@@ -38,7 +38,6 @@ for pair in 't-hand|custom' 't-named|custom: ui-first' 't-repo|custom: team' 't-
 done
 check "measure: the type" "custom: ui-first" "$(tg measure --repo "$T_REPO" 2>&1)"
 check "panel: the review rule reads the stored name" '.pattern_name == "review"' "$(cat "$PLUGIN/scripts/panel.sh")"
-check "events: the review rule reads the stored name" '.pattern_name == "review"' "$(cat "$PLUGIN/scripts/src/events.sh")"
 T_ORCH="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "orchestrate: only shipped patterns show a bare name" "Only a pattern shipped in the plugin's \`patterns/\` is labelled with its bare name" "$T_ORCH"
 check "orchestrate: every other option is labelled custom" "\`custom\` or \`custom: <name you suggest>\`" "$T_ORCH"

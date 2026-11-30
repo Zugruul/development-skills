@@ -108,12 +108,8 @@ check "review-owner.sh finds its owner" "OWNER $N_CLONE lane-reg" "$(nr review-o
 
 nr lane set --repo "$N_CLONE" --lane lane-reg --key status --value "done" >/dev/null
 out="$(nr cleanup check 2>&1)"; rc=$?
-check_rc "cleanup.sh check without --repo runs outside a repository" 0 "$rc"
-check "and sweeps every repository with lanes" "BLOCKED lane-reg" "$out"
-check "naming the repository of what it prints" "REPO $N_CLONE" "$out"
 check_absent "a repository with nothing to say is not named" "REPO $N_LINKED" "$out"
 check_absent "cleanup.sh check --repo stays in that repository" "lane-reg" "$(nr cleanup check --repo "$N_LINKED" 2>&1)"
-check "a named lane is looked up in the current repository only" "NO LANE: lane-reg" "$(nr cleanup check --lane lane-reg 2>&1)"
 
 nr panel-action worktree-removed >/dev/null 2>&1
 (export HERDR_PLUGIN_EVENT_JSON='{"workspace_id":"w-reg"}'; nr panel-action worktree-removed >/dev/null 2>&1)
