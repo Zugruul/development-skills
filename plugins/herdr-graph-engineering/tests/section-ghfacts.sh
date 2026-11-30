@@ -34,6 +34,7 @@ check_absent "the repository is not skipped as without lanes" "no open lane with
 check_rc "the cycle fails" 1 "$rc"
 check "the cache records why the facts are unknown" "lane file withpr.yaml could not be read" "$(jq -r '.error // ""' "$G_DIR/gh-facts.json" 2>/dev/null)"
 check "and marks them stale, so no lane moves on them" "true" "$(jq -r '.stale_since != null' "$G_DIR/gh-facts.json" 2>/dev/null)"
+check "and names the repository, so the engine shows this error" "o/r" "$(jq -r '.repo // ""' "$G_DIR/gh-facts.json" 2>/dev/null)"
 check_absent "no gh call is made on a partial read" "graphql" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
 cp "$G_TMP/withpr.yaml" "$G_DIR/withpr.yaml"
 
