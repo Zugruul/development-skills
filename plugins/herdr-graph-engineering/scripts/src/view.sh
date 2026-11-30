@@ -9,6 +9,8 @@
 # a lane: the facts (agents, gate heartbeats, hook claims, drift.sh's reads) only explain it.
 # The facts it reads: `herdr agent list` once, each lane file (its .facts: the engine's PR reads), live.json, busy.json,
 # gates/ and claims/, merge.sh's last verdicts and the session events.
+# A ready gate node of an open lane with no gate pane (lane.sh set --key gate_pane) gets a line in
+# "attention" too: the tick only prints a DO line for it, and a missed line left the lane WORKING.
 # A node recorded running whose agent is blocked, gone or finished gets a line in "attention"; a
 # running gate carries its heartbeat as "gate" and a "progress" line; an agent idle with work of its
 # own in the background is working (background true). "goal" is one small summary (src/goals.sh).
@@ -242,7 +244,15 @@ view_build() {
              elif ($l.state // "") == "merged" then ["PR #\($merged.number) merged; the engine releases its agents, then the lane is done"]
              else [] end) as $merge_att
           | (if ($l | lstatus) == "open" and ($is_merged | not) and ($finished | not) then stuck($l) else "" end) as $stuck
-          | ($real + $merge_att + [$stuck | select(. != "")]
+          # a ready gate with no gate pane: only a DO line of the tick would say it, so it is shown here
+          | (if ($l | lstatus) != "open" or ($l.paused // null) != null or $q != "" or ($l.gate_pane // "") != ""
+                or any($l.nodes[]; .status == "failed" or (.status == "done" and .result == "changes")) then []
+             else [ $order[] as $n | $l.graph[$n] as $g
+                    | select(($g.gate // "") != "" and $l.nodes[$n].status == "waiting")
+                    | select(all(($g.needs // [])[]; $l.nodes[.].status == "done"))
+                    | select(($g.when // null) as $w | $w == null or all(($g.needs // [])[]; $l.nodes[.].result == $w))
+                    | "gate \($n) ready but not started: open a gate tab (lane.sh set --key gate_pane --value PANE), then engine.sh tick starts it" ] end) as $gate_att
+          | ($real + $gate_att + $merge_att + [$stuck | select(. != "")]
              + [$afk[] | "\(if (.node // "") != "" then .node else "done check" end): AFK decides this human node; nothing waits for you"]) as $att
           # an open question other than the cleanup one
           | (if ($l | has("questions")) then
@@ -277,7 +287,7 @@ view_build() {
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
              pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),
              workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""),
-             branch: ($l.branch // ""), gate: ($l.gate // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
+             branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              recorded_pr: $pr, waiting_merge: $waits, next: $next,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null)}],

@@ -207,7 +207,10 @@ render() {
             ready="$(bash "$HERE/ready.sh" --lane "$(jq -r .lane <<<"$l")" --repo "$r" 2>&1)"
             case "$ready" in
                 "ALL NODES DONE"*) nx="$(jq -r "$LANE_JQ donenext(.)" <<<"$l")" ;;
-                *) nx="$(printf '%s\n' "$ready" | awk -v lane="$(jq -r .lane <<<"$l")" '
+                # a ready gate with no gate pane: the view's attention line says what to do
+                *) nx="$(printf '%s\n' "$ready" | awk -v lane="$(jq -r .lane <<<"$l")" -v gw="$(jq -r '[(.attention // [])[] | select(test("^gate [^ ]+ ready but not started"))] | join("; ")' <<<"$l")" '
+                        BEGIN {if (gw != "") {out = gw; sep = "; "}}
+                        /^READY / && $3 == "gate" && gw != "" {next}
                         /^READY / {n = $2; t = $3; $1 = $2 = $3 = ""; sub(/^ +/, ""); out = out sep "start " n " (" t " " $0 ")"; sep = "; "; next}
                         /^SKIP / {out = out sep "lane.sh node --lane " lane " --node " $2 " --status skipped"; sep = "; "; next}
                         {out = out sep tolower(substr($0, 1, 1)) substr($0, 2); sep = "; "}
