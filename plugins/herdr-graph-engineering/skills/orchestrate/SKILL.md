@@ -39,7 +39,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | `engine.sh tick / why --lane L / start --lane L --node N / close --lane L [--yes] / pause / resume / loop --ensure` | the one engine: it moves every lane and prints who acts (section 3) |
 | `engine.sh facts [--refresh] [--repo R] [--lane L]` | the GitHub pull request facts cache: its status, or a fetch now (section 3) |
 | `plan-view.sh question / open md\|html / answer / render` | the approval question and the plan's two views (section 3) |
-| `dispose.sh --lane L --repo R [--yes]` | dispose of a finished lane's agents: only on the user's yes (`--yes`), or while auto-done is on |
+| `dispose.sh --lane L --repo R [--yes]` | dispose of a finished lane's agents: only on the user's yes (`--yes`), while auto-done is on, or under close-on-merge (the engine's own call) |
 | `merge.sh sweep --repo R`, `check / run --lane L --repo R` | the only way you ever merge, and only while auto-merge is on for the lane |
 | `kind.sh --role R [--not KIND] [--without KIND] --list / --kind K / --remember K` | the installed kinds for a role (recommended first), the arguments for the chosen one, the session's standing choice |
 | `gate.sh --lane L --node N --pane P --repo R --detach` | start a gate command in a visible tab; the tab records its own result, with no pager and no terminal on stdin |
@@ -144,7 +144,7 @@ This chat will be compacted. Anything you would need afterwards that Herdr, git 
 | A lane renamed | `session.sh add --list renames --lane <new> --text "<old> renamed to <new>"` |
 | AFK, auto-merge and auto-update | only their skills (`session.sh afk`, `automerge`, `autoupdate`); what you decided: `decide.sh` |
 | A user decision about the whole session; a scratch file or pull request not tied to a lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
-| A done criterion beyond the pattern's ("done = merged to main and this window runs the new plugin version": reinstall, restart the panel, confirm) | `lane.sh done-extra --lane L --text "<criterion>"`; once checked: `lane.sh done-extra --lane L --met <n>`. A lane is done only when these are met too |
+| A done criterion beyond the pattern's ("done = merged to main and this window runs the new plugin version": reinstall, restart the panel, confirm) | `lane.sh done-extra --lane L --text "<criterion>"` (add `--after-merge` for work that can only happen after the merge); once checked: `lane.sh done-extra --lane L --met <n>`. A lane is done only when these are met too. A merge with nothing planned after it supersedes the unmet ones and closes the lane (close-on-merge, on by default: [closing](../../references/closing.md)) |
 | A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; a new piece of work also opens a goal ("Phase goals" in section 3) |
 
 Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key: the scripts refuse text that looks like one; write where it lives (an environment variable's name, a file path) instead. `session.sh show` prints the file.

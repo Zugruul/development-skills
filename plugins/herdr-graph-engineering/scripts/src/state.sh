@@ -92,7 +92,7 @@ STATE_JQ='
     # the report or posted-review check of the definition of done: every node over, its evidence,
     # nothing of the user open (a question of theirs, an unmet extra criterion)
     def report_done: report_lane and current == null and (needs | not) and report_evidence
-        and ([(.done_extra // [])[] | select(.met != true and ((.dropped // false) | not))] | length) == 0;
+        and ([(.done_extra // [])[] | select(.met != true and .superseded == null and ((.dropped // false) | not))] | length) == 0;
     def shown: (.state // "working") as $s
         | if $s == "closed" or $s == "done" or $s == "merged" then $s
           elif (.paused // null) != null then

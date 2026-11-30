@@ -26,9 +26,13 @@
 #                                         auto-done (a finished lane's agent is disposed of without asking) and
 #                                         auto-close (a DONE lane's worktree is removed without asking), both
 #                                         off by default; only their skills set them; scopes as automerge
+#   session.sh closeonmerge on|off|status|clear [--repo DIR [--lane L]]
+#                                         close-on-merge (a merged lane with nothing planned after the merge
+#                                         closes by itself): the one setting ON by default; scopes as
+#                                         automerge; HERDR_GRAPH_CLOSE_ON_MERGE=off turns the default off
 #   session.sh setting NAME on|off|status|clear [--repo DIR [--lane L]]
 #                                         the one command for every setting: afk, auto-merge, auto-done,
-#                                         auto-close, auto-update, feedback, ignore-ci, ci-local (the toggle
+#                                         auto-close, close-on-merge, auto-update, feedback, ignore-ci, ci-local (the toggle
 #                                         commands are its aliases). Below every session level, the committed
 #                                         <checkout>/.herdr-graph/settings.yaml gives ignore-ci (and gate);
 #                                         any other key there is ignored and said (repo_setting)
@@ -58,7 +62,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="session.sh set|add|del|show|path|find|setting|afk|automerge|autodone|autoclose|autoupdate|ignore-ci|ci-local [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|show|path|find|setting|afk|automerge|autodone|autoclose|closeonmerge|autoupdate|ignore-ci|ci-local [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until=""
@@ -92,7 +96,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    afk | automerge | autodone | autoclose | autoupdate | ignore-ci | ci-local) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    afk | automerge | autodone | autoclose | closeonmerge | autoupdate | ignore-ci | ci-local) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -189,13 +193,13 @@ setting)
     [ -z "$repo" ] || rest+=(--repo "$repo")
     [ -z "$lane" ] || rest+=(--lane "$lane")
     case "$name" in
-        auto-merge | auto-done | auto-close | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" "${rest[@]}" ;;
+        auto-merge | auto-done | auto-close | close-on-merge | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" "${rest[@]}" ;;
         afk) exec bash "$0" afk "$value" "${rest[@]}" ;;
         feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" "${rest[@]}" ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
         ignore-ci | ci-local) exec bash "$0" "$name" "$value" "${rest[@]}" ;;
-        *) usage "session.sh setting afk|auto-merge|auto-done|auto-close|auto-update|feedback|ignore-ci|ci-local on|off|status [--repo DIR [--lane L]]" ;;
+        *) usage "session.sh setting afk|auto-merge|auto-done|auto-close|close-on-merge|auto-update|feedback|ignore-ci|ci-local on|off|status [--repo DIR [--lane L]]" ;;
     esac ;;
-automerge | autodone | autoclose | ignore-ci | ci-local)
+automerge | autodone | autoclose | closeonmerge | ignore-ci | ci-local)
     root=""
     if [ -n "$repo" ] || [ -n "$lane" ]; then
         entry="$(repo_entry "${repo:-$(pwd)}")" || die "${repo:-$(pwd)} is not in a git repository" 2

@@ -132,14 +132,14 @@ def donenext($l):
         elif type == "object" and .human then "ask the user: \(.human)"
         else empty end ]
     | (if length == 0 then "" else join(", ") + ", then " end) + "engine.sh tick (the engine records done from the definition of done)"
-      + (if any(($l.done_extra // [])[]; .met != true)
+      + (if any(($l.done_extra // [])[]; .met != true and .superseded == null)
          then " (an unmet extra criterion keeps the lane open; one that can only be met after the merge becomes a follow-up)"
          else "" end);
 def next:
     . as $l
     | [.nodes[] | select(.status == "running" or (.status == "blocked" and .agent != "" and .live == "blocked"))] as $run
     | [.nodes[] | select(.status == "failed" or (.status == "done" and .result == "changes"))] as $failed
-    | [(.done_extra // [])[] | select(.met != true) | .text] as $unmet
+    | [(.done_extra // [])[] | select(.met != true and .superseded == null) | .text] as $unmet
     | ([.nodes[] | select(.drift.kind == "question")][0].node // "") as $asked
     | if .question_live == true then "record the agent'"'"'s question (lane.sh ask --lane \($l.lane) --node \($asked)), then ask the user: \(.question | one)"
       elif .question != "" then "ask the user: \(.question | one) (answer with herdr:prompt when an agent asked, then lane.sh answer)"
