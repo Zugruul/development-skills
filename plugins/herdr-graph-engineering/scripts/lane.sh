@@ -617,15 +617,16 @@ close)
             *) die "NOT CLOSED: PR facts unknown; engine.sh close reads them" 6 ;;
         esac
     fi
-    [ -z "$permission" ] || update '.close_permission = {by: (if $p == "auto-close on" then "auto-close" else "user" end), text: $p, at: $now}' "close permission: $permission" --arg p "$permission"
     # every resource the lane created is released first, by its exact id (engine.sh release; engine.sh
     # close has already done it): a failed or unsure release refuses the close
     if [ -n "$(read_json "$file" | jq -r '[(.owned // [])[] | select(.status | IN("owned", "creating", "unconfirmed"))] | .[0].n // ""')" ]; then
         out="$(bash "$HERE/engine.sh" release --repo "$repo" --lane "$lane" 2>&1)" || die "NOT CLOSED: ${out#NOT RELEASED: }" 6
     fi
+    # the permission is recorded only now, every check passed, in the update before the move
     update "$GOAL_JQ"'
-        reduce [goals[] | select(.ended == null) | .node][] as $n (.;
-              open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed" --argjson sums "$(goal_sums "$file")"
+        (if $p == "" then . else .close_permission = {by: (if $p == "auto-close on" then "auto-close" else "user" end), text: $p, at: $now} end)
+        | reduce [goals[] | select(.ended == null) | .node][] as $n (.;
+              open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed${permission:+ (close permission: $permission)}" --arg p "$permission" --argjson sums "$(goal_sums "$file")"
     mkdir -p "$dir/closed"
     lock "$repo"
     mv "$file" "$dir/closed/$lane.yaml"
@@ -659,6 +660,8 @@ restore)
         ([(.history // [])[] | capture(" state (?<s>[a-z]+) -> closed:") | .s][-1] // "") as $was
         | (if $was == "done" and (unmet_extra | length) == 0 then "done" else "open" end) as $s
         | .restored = $s
+        # a close permission held for that close only: a restored lane closes on a new yes
+        | del(.close_permission)
         | (if $s == "done" then .paused = {by: "user", text: "restored by the user", at: $now} else . end)
         # the goals the close closed are open again
         | (if .goals == null then . else .goals |= map(if .closed_with_lane == true then
