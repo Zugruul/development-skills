@@ -156,9 +156,9 @@ refresh_view() {
     local key=""
     [ "$VIEW_READ" -eq 0 ] || key="$(sel_key)"
     fetch_prs
-    # a refresh asks the engine to bring view.json up to date (no gh), then reads it; a render
-    # only draws what was read
-    VIEW="$(bash "$HERE/status.sh" --json --no-gh --no-wait 2>/dev/null)" || VIEW="[]"
+    # a refresh reads view.json as it is (--cached): the panel never runs or requests a tick; the
+    # loop (engine.sh loop) and the events keep view.json current. A render only draws what was read
+    VIEW="$(bash "$HERE/status.sh" --json --cached 2>/dev/null)" || VIEW="[]"
     [ -n "$VIEW" ] || VIEW="[]"
     # the GitHub facts' stale line (ghfacts.sh status.json), or nothing; no gh call
     GH_STALE="$(bash "$HERE/ghfacts.sh" stale-line 2>/dev/null)" || GH_STALE=""
@@ -776,6 +776,9 @@ open_ref() { # reference, lane JSON
 # The pull requests come from the engine's facts, the finished agents' RESULT lines from drift.sh's.
 # The panel never calls gh (HERDR_GRAPH_PANEL, src/gh.sh): the pull request facts are the ones the
 # timer's tick (engine.sh loop) read. A render never waits on gh, the network or an agent's screen.
+# request_tick: [↻] asks the loop for a tick (ghfacts.sh request: the loop honours it within 5 s
+# with a facts refresh and a tick) instead of running one in the panel's foreground
+request_tick() { bash "$HERE/ghfacts.sh" request >/dev/null 2>&1 || true; }
 FETCH_PRS=0
 fetch_prs() {
     [ "$FETCH_PRS" -eq 0 ] && return 0
@@ -976,7 +979,7 @@ click_footer() { # the id under the click, or nothing
     case "$1" in
         filters) toggle_sheet ;;
         interval) interval="$(next_interval "$interval")" ;;
-        refresh) refresh_view ;;
+        refresh) request_tick; refresh_view ;;
         reset) reset_filters ;;
         peek) [ "$SHEET" -eq 0 ] || close_sheet
               toggle_peek ;;

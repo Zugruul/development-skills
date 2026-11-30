@@ -195,7 +195,10 @@ reconcile() { # session, full
 
 owned_view() { # orchestrator name
     local v
-    v="$(bash "$HERE/status.sh" --json --no-gh 2>/dev/null)" || v='[]'
+    # on the panel and event paths view.json as it is (--cached): no tick is run or requested
+    local c=()
+    [ -z "${HERDR_GRAPH_PANEL:-}${HERDR_GRAPH_EVENT:-}" ] || c=(--cached)
+    v="$(bash "$HERE/status.sh" --json --no-gh ${c[@]+"${c[@]}"} 2>/dev/null)" || v='[]'
     jq -c --arg o "$1" '[.[] | select(.owner == $o and .section != "closed")]' <<<"${v:-[]}"
 }
 
@@ -203,7 +206,8 @@ scan() { # session, full
     local s="$1" full="$2" name view now before added roots
     name="$(orchestrator_name "$s")"
     view="$(owned_view "$name")"
-    if [ "$full" -eq 1 ]; then
+    # the panel's background path runs no tick (HERDR_GRAPH_PANEL): the loop keeps view.json current
+    if [ "$full" -eq 1 ] && [ -z "${HERDR_GRAPH_PANEL:-}" ]; then
         roots="$(jq -r '[.[].root] | unique | .[]' <<<"$view")"
         if [ -n "$roots" ]; then
             local args=()

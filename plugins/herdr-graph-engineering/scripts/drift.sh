@@ -60,7 +60,11 @@ while [ $# -gt 0 ]; do
 done
 require_tools jq yq git
 
-view() { bash "$HERE/status.sh" --json --no-gh ${args[@]+"${args[@]}"} 2>/dev/null || echo '[]'; }
+# On the panel and event paths (HERDR_GRAPH_PANEL, HERDR_GRAPH_EVENT) the view is view.json as it
+# is (status.sh --cached): no tick is run or requested there; the loop keeps view.json current.
+cached=()
+[ -z "${HERDR_GRAPH_PANEL:-}${HERDR_GRAPH_EVENT:-}" ] || cached=(--cached)
+view() { bash "$HERE/status.sh" --json --no-gh ${cached[@]+"${cached[@]}"} ${args[@]+"${args[@]}"} 2>/dev/null || echo '[]'; }
 
 # The text of `herdr agent read`: plain text, or the text field of a JSON answer.
 screen_of() { # agent [source] [lines]
@@ -156,7 +160,8 @@ if command -v herdr >/dev/null 2>&1; then
         refresh "$root" "$d" "$(jq -c --arg r "$root" '[.[] | select(.root == $r and .section != "closed") | .nodes[]
             | select(.status == "running" and .agent != "" and (.live == "idle" or .live == "done"))]' <<<"$v")"
     done < <(jq -r '[.[].root] | unique | .[]' <<<"$v")
-    v="$(view)"
+    # read again only where a read can change: a cached read is view.json as it was
+    [ ${#cached[@]} -gt 0 ] || v="$(view)"
     while IFS="	" read -r root; do
         [ -n "$root" ] || continue
         d="$(lane_dir "$root" 2>/dev/null)" || continue
@@ -164,7 +169,8 @@ if command -v herdr >/dev/null 2>&1; then
         judge_busy "$d" "$(jq -c --arg r "$root" '[.[] | select(.root == $r and .section != "closed") | .nodes[]
             | select(.bgkey != "" and (.live == "idle" or .live == "done"))]' <<<"$v")"
     done < <(jq -r '[.[].root] | unique | .[]' <<<"$v")
-    v="$(view)"
+    # the last read is for the printed list only: none with --quiet, and a cached read is unchanged
+    [ "$quiet" -eq 1 ] || [ ${#cached[@]} -gt 0 ] || v="$(view)"
 fi
 [ "$quiet" -eq 0 ] || exit 0
 
