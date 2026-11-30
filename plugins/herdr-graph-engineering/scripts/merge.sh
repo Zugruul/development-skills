@@ -54,6 +54,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/gh.sh
+. "$HERE/src/gh.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 # shellcheck source=src/owndiff.sh
@@ -83,7 +85,6 @@ done
 if [ "$cmd" = sweep ]; then [ -z "$lane" ] || usage "$USAGE"; else [ -n "$lane" ] || usage "$USAGE"; fi
 case "${given:+x}$method" in '' | xsquash | xmerge | xrebase) ;; *) die "--method must be squash, merge or rebase" 2 ;; esac
 require_tools jq yq git
-GH="${GRAPH_GH:-gh}"
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
 
 if [ "$cmd" = sweep ]; then
@@ -210,13 +211,13 @@ no() { # reason, next action [land: the lane's round can still land]
     die "NOT MERGEABLE: $lane: $1; next: $2" 6
 }
 
-command -v "$GH" >/dev/null 2>&1 || no "gh is not installed" "tell the user"
+gh_installed || no "gh is not installed" "tell the user"
 l="$(read_json "$file")" || die "could not read $file"
 branch="$(jq -r '.branch // ""' <<<"$l")"
 url="$(jq -r "$PR_JQ" <<<"$l")"
 pj=""
 if [ -n "$url" ] && [ "$(jq -r '.pattern' <<<"$l")" != review ] && [[ "$branch" != look/pr-* ]] && [ "$(jq -r '.state' <<<"$l")" != closed ]; then
-    pj="$(cd "$repo" && "$GH" pr view "$url" --json state,url,number,headRefOid,headRefName,baseRefName,isDraft,reviewDecision,mergeable,statusCheckRollup 2>/dev/null)" || pj=""
+    pj="$(cd "$repo" && gh_call pr view "$url" --json state,url,number,headRefOid,headRefName,baseRefName,isDraft,reviewDecision,mergeable,statusCheckRollup 2>/dev/null)" || pj=""
     # merged is final: no node, setting or check changes what comes next
     if jq -e --arg b "$branch" '.state == "MERGED" and ($b == "" or .headRefName == $b)' >/dev/null 2>&1 <<<"$pj"; then
         merged_url="$url"
@@ -372,14 +373,14 @@ atomic_checks() {
         slug="$(jq -r '.url // ""' <<<"$pj" | sed -nE 's#^https?://[^/]+/([^/]+/[^/]+)/pull/[0-9]+.*#\1#p')"
         number="$(jq -r '.number // ""' <<<"$pj")"
         [ -n "$slug" ] && [ -n "$number" ] || no "gh gave no pull request URL and number" "sweep again later" land
-        if answer="$(cd "$repo" && "$GH" api "repos/$slug" --jq .allow_rebase_merge 2>/dev/null)"; then
+        if answer="$(cd "$repo" && gh_call api "repos/$slug" --jq .allow_rebase_merge 2>/dev/null)"; then
             [ "$answer" = true ] || why="the repository does not permit rebase"
         else
             why="gh could not say whether the repository permits rebase"
         fi
         c="$(git -C "$repo" rev-list --merges "$range..$head")" || no "git cannot list the merge commits of $range..${head:0:7}" "tell the user"
         [ -z "$c" ] || why="${why:+$why; }the branch has merge commits"
-        if answer="$(cd "$repo" && "$GH" api "repos/$slug/pulls/$number" --jq .rebaseable 2>/dev/null)"; then
+        if answer="$(cd "$repo" && gh_call api "repos/$slug/pulls/$number" --jq .rebaseable 2>/dev/null)"; then
             case "$answer" in
                 true) ;;
                 false) why="${why:+$why; }GitHub says rebaseable is false" ;;
@@ -412,9 +413,9 @@ if [ "$cmd" = check ]; then
     exit 0
 fi
 if [ "$(jq -r .isDraft <<<"$pj")" = true ]; then
-    (cd "$repo" && "$GH" pr ready "$url") >/dev/null 2>&1 || die "MERGE FAILED $lane: gh pr ready $url failed; tell the user"
+    (cd "$repo" && gh_call pr ready "$url") >/dev/null 2>&1 || die "MERGE FAILED $lane: gh pr ready $url failed; tell the user"
 fi
-if ! out="$(cd "$repo" && "$GH" pr merge "$url" "--$method" --match-head-commit "$head" 2>&1)"; then
+if ! out="$(cd "$repo" && gh_call pr merge "$url" "--$method" --match-head-commit "$head" 2>&1)"; then
     # GitHub's own rules (a required check, a ruleset) are never bypassed: no --admin, a question
     hold=false skip="GitHub refused the merge"
     verdict false "GitHub refused: $(head -1 <<<"$out")" "the user changes the repository rule or lets the check run"

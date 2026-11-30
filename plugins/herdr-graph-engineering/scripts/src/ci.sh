@@ -7,8 +7,8 @@
 # that did not pass blocks the merge. The local gate stays the gate. It changes only this plugin's
 # merge check: a check GitHub itself requires (branch protection, a ruleset) still makes GitHub
 # refuse the merge, and merge.sh reports that.
-# Needs: $repo, $GH, and setting_state (src/afk.sh).
-# shellcheck disable=SC2154,SC2034  # $repo and $GH come from merge.sh; merge.sh reads the CI_ results
+# Needs: $repo, gh_call (src/gh.sh), and setting_state (src/afk.sh).
+# shellcheck disable=SC2154,SC2034  # $repo comes from merge.sh; merge.sh reads the CI_ results
 # Sets CI_FAILED (names that block), CI_RUNNING (1 when every blocking one still runs), CI_SKIPPED
 # (names with their reason, "lint (ignore-ci)" / "build (billing)") and CI_BILLED (names skipped for
 # billing).
@@ -17,7 +17,7 @@
 # so: a job that ran and failed has others. An unreadable or empty answer is no.
 billing_not_started() { # owner/repo, check run id
     local notes
-    notes="$(cd "$repo" && "$GH" api "repos/$1/check-runs/$2/annotations" 2>/dev/null </dev/null)" || return 1
+    notes="$(cd "$repo" && gh_call api "repos/$1/check-runs/$2/annotations" 2>/dev/null </dev/null)" || return 1
     jq -e --arg m "The job was not started because recent account payments have failed or your spending limit needs to be increased" \
         'type == "array" and length > 0 and all(.[]; (.message // "") | startswith($m))' >/dev/null 2>&1 <<<"$notes"
 }

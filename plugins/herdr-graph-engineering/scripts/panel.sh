@@ -94,6 +94,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# the panel never calls gh (src/gh.sh refuses it on this path)
+export HERDR_GRAPH_PANEL=1
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
 # shellcheck source=src/goalline.sh
@@ -768,17 +770,11 @@ open_ref() { # reference, lane JSON
 }
 
 # The pull requests come from the engine's facts, the finished agents' RESULT lines from drift.sh's.
-# The live panel asks the engine for one tick with gh in the background at most once a minute, and
-# drift.sh every 10 seconds; a render never waits on gh, the network or an agent's screen.
+# The panel never calls gh (HERDR_GRAPH_PANEL, src/gh.sh): the pull request facts are the ones the
+# timer's tick (engine.sh loop) read. A render never waits on gh, the network or an agent's screen.
 FETCH_PRS=0
 fetch_prs() {
     [ "$FETCH_PRS" -eq 0 ] && return 0
-    local stamp
-    stamp="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panel-gh.stamp"
-    if [ -z "$(find "$stamp" -mmin -1 2>/dev/null)" ]; then
-        mkdir -p "$(dirname "$stamp")" 2>/dev/null && touch "$stamp" 2>/dev/null
-        (bash "$HERE/engine.sh" tick >/dev/null 2>&1 &)
-    fi
     # reads the finished agents (drift.sh), brings each orchestrator's events up to date and pushes
     # what no waiter took (notify.sh)
     (bash "$HERE/notify.sh" tick >/dev/null 2>&1 &)

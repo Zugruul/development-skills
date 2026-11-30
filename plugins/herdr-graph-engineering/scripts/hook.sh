@@ -31,6 +31,8 @@ panes="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panes"
 HERE="$(cd "$HERE" 2>/dev/null && pwd)" || exit 0
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# a hook runs on every agent turn: it never calls gh (src/gh.sh refuses it on this path)
+export HERDR_GRAPH_PANEL=1
 # shellcheck source=src/result.sh
 . "$HERE/src/result.sh"
 # shellcheck source=src/afk.sh
@@ -91,7 +93,7 @@ lane_hook() {
 unasked() { # session
     local name
     name="$(session_json "$1" | jq -r --arg s "$1" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
-    bash "$HERE/status.sh" --json 2>/dev/null |
+    bash "$HERE/status.sh" --json --no-gh 2>/dev/null |
         jq -r --arg o "$name" '[.[] | select(.owner == $o and .section != "closed") | .lane as $l | (.questions // [])[] | select(.asked_at == null) | "\($l) #\(.id)"] | join(", ")'
 }
 

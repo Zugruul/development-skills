@@ -60,7 +60,7 @@ while [ $# -gt 0 ]; do
 done
 require_tools jq yq git
 
-view() { bash "$HERE/status.sh" --json ${args[@]+"${args[@]}"} 2>/dev/null || echo '[]'; }
+view() { bash "$HERE/status.sh" --json --no-gh ${args[@]+"${args[@]}"} 2>/dev/null || echo '[]'; }
 
 # The text of `herdr agent read`: plain text, or the text field of a JSON answer.
 screen_of() { # agent [source] [lines]
