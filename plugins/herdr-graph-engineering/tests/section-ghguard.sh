@@ -25,6 +25,7 @@ gclear() { : >"$G_GH/gh.log"; rm -f "$G_STATE/herdr-graph/gh-refused.log"; }
 # none of this section's scripts still running (a burst of events runs in the background)
 gidle() {
     local i=0
+    # shellcheck disable=SC2009  # pgrep -f cannot exclude the loop by its whole command line
     while [ "$i" -lt 300 ] && ps -ax -o command= 2>/dev/null | grep -F "$G_SCR/" | grep -vqF "engine.sh loop"; do sleep 0.2; i=$((i + 1)); done
 }
 
@@ -105,6 +106,7 @@ check "status --fetch runs the fetcher (its interval holds: no call)" "[0]" "[$(
 
 echo "== gh guard: test 4, gh_call refuses on the event and panel paths =="
 gclear
+# shellcheck disable=SC2016  # the script and its $1 are bash -c's own
 gcall() { (cd "$G_REPO" && XDG_STATE_HOME="$G_STATE" GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="$G_GH" "$@" bash -c '. "$1/src/gh.sh"; gh_call pr view 1 -f token=abc123' _ "$G_SCR" 2>&1); }
 out="$(gcall env HERDR_GRAPH_EVENT=1)"; rc=$?
 check_rc "HERDR_GRAPH_EVENT=1: exit 75" 75 "$rc"
@@ -121,6 +123,7 @@ check "no call reached gh" "[0]" "[$(glog | grep -c .)]"
 out="$(gcall env -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL)"; rc=$?
 check "elsewhere gh runs" "pr view 1" "$(glog)"
 # lint: no gh call outside src/gh.sh (comments and quoted messages aside)
+# shellcheck disable=SC2016  # literal patterns
 bad="$(cd "$PLUGIN/scripts" && grep -nE '"\$GH"|\$\{?GRAPH_GH' ./*.sh src/*.sh | grep -v '^src/gh.sh:' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')"
 bad="$bad$(cd "$PLUGIN/scripts" && grep -nE '(^|[;&|(`[:space:]])(command |exec )?gh[[:space:]]+(pr|api|repo|issue|run|auth|release|workflow|search)([[:space:]]|$)' ./*.sh src/*.sh \
     | grep -v '^src/gh.sh:' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | sed -E 's/"[^"]*"//g; s/'"'"'[^'"'"']*'"'"'//g' \

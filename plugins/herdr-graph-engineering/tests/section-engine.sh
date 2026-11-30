@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2030,SC2031  # each runner sets PATH for its own subshell only
 # section-engine.sh -- sourced by run-tests.sh; do not run standalone.
 # The stored lane state (src/state.sh, lane.sh transition) and the engine that writes it
 # (engine.sh tick, migrate, pause): one writer, the state the node facts prove, a one-way

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2030,SC2031  # each runner sets PATH for its own subshell only
 # section-settle.sh -- sourced by run-tests.sh; do not run standalone.
 # Settle and close (engine.sh E.1, E.2, E.7, E.8; src/done.sh; lane.sh own; J.5): a verified merge
 # of the lane's own pull request always reaches merged and done, only the lane's own pull requests
