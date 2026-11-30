@@ -113,7 +113,7 @@ r lane node --repo "$R_REPO" --lane task-i --node tests --status failed --result
 r lane node --repo "$R_REPO2" --lane task-e --node impl --status "done" --result pass >/dev/null
 r lane node --repo "$R_REPO2" --lane task-e --node tests --status "done" --result pass >/dev/null
 r lane done-extra --repo "$R_REPO" --lane task-g --text "plugin reinstalled and panel restarted" >/dev/null
-r lane new --repo "$R_REPO" --lane old-one --pattern solo --idea old --gate t >/dev/null
+r lane new --repo "$R_REPO" --lane old-one --pattern solo --idea old --gate true >/dev/null
 lane_close_fixture r "$R_REPO" old-one >/dev/null
 D1="$(git -C "$R_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
 cat >"$D1/prs.json" <<'EOF'
@@ -194,7 +194,7 @@ echo "== resume: an unmet extra criterion before the merge =="
 # wait-merge: pull request recorded and open. wait-pr: all nodes passed, no pull request yet.
 # wait-review: a finished review lane, which has no merge to wait for.
 for l in wait-merge wait-pr; do
-    r lane new --repo "$R_REPO" --lane "$l" --pattern solo --idea "idea $l" --gate t --branch "feat/$l" --owner graph >/dev/null
+    r lane new --repo "$R_REPO" --lane "$l" --pattern solo --idea "idea $l" --gate true --branch "feat/$l" --owner graph >/dev/null
     r lane node --repo "$R_REPO" --lane "$l" --node impl --status "done" --result pass >/dev/null
     r lane node --repo "$R_REPO" --lane "$l" --node tests --status "done" --result pass --exit 0 >/dev/null
     r lane done-extra --repo "$R_REPO" --lane "$l" --text "this window runs the new plugin version" >/dev/null
@@ -221,7 +221,7 @@ check "orchestrate: the draft-pr check sends a missing PR back" 'send the implem
 
 # the cleanup state that cleanup.sh and the user record (lane.sh set --key cleanup)
 for l in task-j task-k task-l; do
-    r lane new --repo "$R_REPO" --lane "$l" --pattern solo --idea "idea $l" --gate t --branch "feat/$l" --owner graph >/dev/null
+    r lane new --repo "$R_REPO" --lane "$l" --pattern solo --idea "idea $l" --gate true --branch "feat/$l" --owner graph >/dev/null
     r lane node --repo "$R_REPO" --lane "$l" --node impl --status "done" --result pass >/dev/null
     r lane node --repo "$R_REPO" --lane "$l" --node tests --status "done" --result pass >/dev/null
     lane_done "$R_REPO/.git/herdr-graph/$l.yaml"

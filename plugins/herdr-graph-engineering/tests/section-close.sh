@@ -114,7 +114,7 @@ check "at lane done the poster closes" "CLOSE post w2:t3" "$out"
 check "the poster's tab is closed" "tab close w2:t3" "$(cat "$C_TMP/calls.log")"
 
 echo "== close: lane done closes every agent tab it started =="
-c lane new --repo "$C_REPO" --lane solo-2 --pattern solo --idea x --gate t --workspace w2 >/dev/null
+c lane new --repo "$C_REPO" --lane solo-2 --pattern solo --idea x --gate true --workspace w2 >/dev/null
 cst "w2:t2"
 cnode --lane solo-2 --node impl --status "done" --result pass --tab w2:t2
 check "before lane done the implementer is kept" "KEEP impl" "$(cd_ --lane solo-2 --dry-run)"

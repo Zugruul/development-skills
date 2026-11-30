@@ -10,7 +10,7 @@
 # its lanes stay visible when no Herdr workspace or pane points to it.
 #
 # Usage (every command takes --repo DIR, default: the current directory):
-#   lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT [--input K=V]... [--gate CMD] [--branch B]
+#   lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT [--input K=V]... [--gate CMD] [--gate-unchecked] [--branch B]
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
 #               [--definition FILE|none]   the lane level of the definition of done (src/defn.sh); without it
 #               the first level found (repo, team, user) or the pattern's done; a broken level refuses (6)
@@ -56,7 +56,9 @@
 #                                                 (for example "merged and the new plugin version runs");
 #                                                 --met N marks the Nth one met; on a done lane a new one is a
 #                                                 follow-up at the merge (it never reopens the lane)
-#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick --value V
+#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick --value V [--gate-unchecked]
+#                                                 gate: checked like lane.sh new --gate; every gate node that holds the
+#                                                 old gate changes with it; refused (6) when gate nodes run their own command
 #                                                 priority: emergency, high, normal (default) or low, the
 #                                                 lane's place in the merge queue (src/queue.sh). .queued_at is
 #                                                 recorded once, at the first of: its implementer passed, its
@@ -137,7 +139,7 @@ USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-repo="$(pwd)" huntil="" definition="" cpid="" crelease=0 cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
+repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from=""
 to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null
 while [ $# -gt 0 ]; do
@@ -151,6 +153,7 @@ while [ $# -gt 0 ]; do
             case "$2" in *=*) ;; *) die "--input needs KEY=VALUE" 2 ;; esac
             inputs="$(jq -cn --argjson i "$inputs" --arg k "${2%%=*}" --arg v "${2#*=}" '$i + {($k): $v}')"; shift 2 ;;
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
+        --gate-unchecked) gate_unchecked=1; shift ;;
         --definition) need_value "$1" $#; definition="$2"; shift 2 ;;
         --pid) need_value "$1" $#; cpid="$2"; shift 2 ;;
         --release) crelease=1; shift ;;
@@ -267,6 +270,50 @@ record_agents() {
 }
 
 # Apply a jq program to the lane under the lock, append one history line, write back.
+# gate_missing CMD: the first word of each command of CMD (split at &&, ||, ;, | and newlines,
+# outside quotes; after (, {, ! and NAME=VALUE assignments) that is not found: not a command,
+# builtin or keyword on PATH, nor an executable path (relative to the repository). A word with a
+# $ or a backquote is not checked. Prints one "WORD (in: COMMAND)" line per missing word.
+gate_missing() {
+    local s="$1" i c q="" seg="" segs=() w words
+    for ((i = 0; i < ${#s}; i++)); do
+        c="${s:i:1}"
+        if [ -n "$q" ]; then
+            [ "$c" != "$q" ] || q=""
+            seg="$seg$c"; continue
+        fi
+        case "$c" in
+            "'" | '"') q="$c"; seg="$seg$c" ;;
+            ';' | '|' | '&' | $'\n') segs+=("$seg"); seg="" ;;
+            *) seg="$seg$c" ;;
+        esac
+    done
+    segs+=("$seg")
+    for seg in "${segs[@]}"; do
+        # the words, without what quotes hold (an assignment's quoted value stays one word)
+        words="$(printf '%s' "$seg" | sed -E "s/'[^']*'/Q/g; s/\"[^\"]*\"/Q/g")"
+        for w in $words; do
+            w="${w#"${w%%[!({!]*}"}"
+            [ -n "$w" ] || continue
+            case "$w" in [A-Za-z_]*=*) continue ;; esac
+            case "$w" in *'$'* | *'`'*) break ;; esac
+            case "$w" in
+                */*) [ -x "$w" ] || [ -x "$repo/$w" ] || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
+                *) command -v "$w" >/dev/null 2>&1 || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
+            esac
+            break
+        done
+    done
+}
+
+# check_gate CMD: dies when a command of the gate is not found, unless --gate-unchecked was given
+check_gate() {
+    local miss
+    [ -n "$1" ] && [ "$gate_unchecked" -eq 0 ] || return 0
+    miss="$(cd "$repo" 2>/dev/null && gate_missing "$1")"
+    [ -z "$miss" ] || die "$(printf 'GATE NOT FOUND: the gate must be a shell command; not found:\n%s\nfix the gate, or pass --gate-unchecked when it runs where these commands exist' "$(printf '%s\n' "$miss" | sed 's/^/  /')")" 2
+}
+
 update() { # jq program, history text, extra jq args...
     local prog="$1" msg="$2" out
     shift 2
@@ -312,6 +359,7 @@ new)
                die "MISSING GATE: this pattern runs the approved gate command; pass --gate CMD after the user approved it$rec" 2 ;;
         esac
     fi
+    check_gate "$gate"
     # the definition of done, resolved once at lane start (src/defn.sh): a broken level stops here
     [ -z "$definition" ] || [ "$definition" = none ] || [ -f "$definition" ] || die "NO FILE: --definition $definition" 2
     dres="$(defn_resolve "$repo" "$definition" "$pjson")" || die "$dres" 6
@@ -582,7 +630,19 @@ set)
         was="$(yq -r '.cleanup // ""' "$file")"
         [ "$was" = ready ] || [ "$was" = confirmed ] || die "NOT ASKED: lane $lane has no cleanup question to confirm (cleanup is '$was')" 6
     fi
-    update '(if $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
+    msg="$key = $value"
+    if [ "$key" = gate ]; then
+        # gate.sh runs each gate node's own copy (filled from {gate} at lane start): the nodes that
+        # hold the old gate change with it, never silently apart
+        check_gate "$value"
+        was="$(yq -r '.gate // ""' "$file")"
+        moved="$(read_json "$file" | jq -r --arg o "$was" '[.graph // {} | to_entries[] | select($o != "" and ((.value.gate // null) | type) == "string" and (.value.gate | contains($o))) | .key] | join(", ")')"
+        own="$(read_json "$file" | jq -r '[.graph // {} | to_entries[] | select((.value.gate // "") != "") | .key] | join(", ")')"
+        # a gate node with a command of its own (not from the lane's gate) would silently keep it
+        [ -n "$moved" ] || [ -z "$own" ] || die "NOT SET: gate node(s) $own run their own command, not the lane's gate '$was'; changing the lane's gate would not change what they run. Start a new lane (lane.sh new --gate CMD) to run another gate" 6
+        [ -z "$moved" ] || msg="$msg (gate nodes changed: $moved)"
+    fi
+    update '(if $k == "gate" and $o != "" then .graph |= map_values(if ((.gate // null) | type) == "string" and (.gate | contains($o)) then .gate |= (split($o) | join($v)) else . end) else . end) | (if $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$msg" --arg k "$key" --arg v "$value" --arg o "${was:-}" ;;
 agents)
     need_lane
     record_agents
