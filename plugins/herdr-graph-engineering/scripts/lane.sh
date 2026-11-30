@@ -522,10 +522,11 @@ answer)
 withdraw)
     need_lane
     case "$kind" in cleanup | merged-early | advice) ;; *) die "--kind must be cleanup, merged-early or advice" 2 ;; esac
+    # with --text, only the questions of that kind whose text holds it
     # a question written before questions had kinds: a cleanup one by its first word
-    update "$QJQ"' def is($k): .kind == $k or ($k == "cleanup" and .kind == null and (.text | startswith("Cleanup ")));
+    update "$QJQ"' def is($k): (.kind == $k or ($k == "cleanup" and .kind == null and (.text | startswith("Cleanup ")))) and ($t == "" or (.text | contains($t)));
         migrate | (.questions[] | select(.answer == null and is($k))) |= (.answer = "(withdrawn)" | .withdrawn = true | .answered_at = $now) | sync' \
-        "$kind question withdrawn" --arg k "$kind" ;;
+        "$kind question withdrawn" --arg k "$kind" --arg t "$text" ;;
 offer)
     need_lane
     [ -n "$head" ] && [ -n "$path" ] || usage "lane.sh offer --lane L --ref PR-URL --head SHA --path DIR"

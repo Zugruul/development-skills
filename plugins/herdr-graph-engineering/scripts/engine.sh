@@ -660,7 +660,12 @@ stuck() {
     n="$(jq -r .lane <<<"$lj")"
     lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600}
         + ($e | split(",") | map(select(contains("=")) | split("=") | {(.[0]): (.[1] | tonumber)}) | add // {})')"
-    case "$st" in landable | merged | done) lane_sh withdraw --repo "$r" --lane "$n" --kind advice >/dev/null 2>&1 ;; esac
+    case "$st" in
+        landable | merged | done) lane_sh withdraw --repo "$r" --lane "$n" --kind advice >/dev/null 2>&1 ;;
+        # the planning advice ends when the plan is approved (the lane left planning)
+        working | reviewing) ! jq -e '[(.questions // [])[] | select(.kind == "advice" and .answer == null and (.text | contains("(planning)")))] | length > 0' >/dev/null <<<"$lj" ||
+            lane_sh withdraw --repo "$r" --lane "$n" --kind advice --text "(planning)" >/dev/null 2>&1 ;;
+    esac
     plan="$(jq -r --argjson lim "$lim" --arg st "$st" --argjson now "$(date +%s)" '
         def ts: split(" ")[0] | (try fromdate catch null);
         [(.history // [])[] | select(test(" stuck") | not) | ts | select(. != null)] as $prog
@@ -679,7 +684,7 @@ stuck() {
             | (if $st == "planning" then $lim.planning + $lim.reviewing else $lim.working + $lim.reviewing end) as $clock
             | if ($st | IN("planning", "working", "reviewing")) and ($back | length) > 0 and ($now - $start) >= $clock
                  and ([(.questions // [])[] | select(.kind == "advice" and .answer == null)] | length) == 0
-              then "advice\t\($back | length)\t\(($now - $start) / 60 | floor) min\t\($back[-1] | sub("^[^ ]+ "; ""))" else empty end )' <<<"$lj")"
+              then "advice\t\($back | length)\t\(($now - $start) / 60 | floor) min\(if $st == "planning" then " (planning)" else "" end)\t\($back[-1] | sub("^[^ ]+ "; ""))" else empty end )' <<<"$lj")"
     local kind a b c action agent node
     while IFS=$'\t' read -r kind a b c; do
         case "$kind" in
