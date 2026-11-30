@@ -231,7 +231,7 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
     fi
     if [ -z "$err" ] && [ -n "$branch" ] && { [ -z "$found" ] || [ "$(jq -r .state <<<"$found")" = CLOSED ]; }; then
         # the branch's own pull requests: same repository, made at or after the lane; the newest
-        if out="$(jq -ce --arg b "$branch" '(.branches // {})[$b] | arrays | map(tostring) as $ks | [$ks[] as $k | (.prs // {})[$k] | objects]' <<<"$GH_CACHE" 2>/dev/null)"; then
+        if out="$(jq -ce --arg b "$branch" '. as $c | (.branches // {})[$b] | arrays | map(tostring) as $ks | [$ks[] as $k | ($c.prs // {})[$k] | objects]' <<<"$GH_CACHE" 2>/dev/null)"; then
             newer="$(jq -c --arg c "$created" --arg b "$branch" '[.[] | select((.isCrossRepository // false) | not) | select(.headRefName == $b)
                 | select((.createdAt // "") == "" or $c == "" or .createdAt >= $c)] | sort_by(.createdAt // "", .number) | last // empty' <<<"$out")"
             if [ -n "$newer" ] && { [ -z "$found" ] || [ "$(jq -r .url <<<"$newer")" != "$(jq -r .url <<<"$found")" ]; } &&
