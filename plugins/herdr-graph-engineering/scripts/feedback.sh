@@ -363,11 +363,18 @@ ids_json() { # list, flag name
     printf '%s\n' "$out"
 }
 
-# pr_state URL -> OPEN, CLOSED or MERGED; 1 when gh cannot tell
+# pr_state URL -> OPEN, CLOSED or MERGED; 1 when gh cannot tell (gh's message on stderr). A MERGED
+# in the facts cache of a repository with lanes is final; anything else is read with gh.
 pr_state() {
-    local s
+    local s="" r
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        s="$(gh_cache_pr "$r" "$1" | jq -r 'select(.state == "MERGED") | .state' 2>/dev/null)"
+        [ -z "$s" ] || { printf '%s\n' "$s"; return 0; }
+    done < <(lane_repos)
     gh_installed || return 1
-    s="$(gh_call pr view "$1" --json state 2>/dev/null | jq -r '.state // empty' 2>/dev/null)"
+    gh_read "$(pwd)" pr view "$1" --json state || { printf '%s\n' "$GH_ERR" >&2; return 1; }
+    s="$(jq -r '.state // empty' <<<"$GH_OUT" 2>/dev/null)"
     [ -n "$s" ] || return 1
     printf '%s\n' "$s"
 }

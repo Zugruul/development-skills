@@ -34,8 +34,22 @@ done
 [ -n "$url" ] || usage "$USAGE"
 require_tools jq yq git
 
-gh_installed || { printf 'UNKNOWN %s (gh is not installed)\n' "$url"; exit 1; }
-pj="$(gh_call pr view "$url" --json number,url,headRefName 2>/dev/null)" || { printf 'UNKNOWN %s (gh could not read the pull request)\n' "$url"; exit 1; }
+repos="$repos
+$(lane_repos)"
+# the facts cache of any repository with lanes (ghfacts.sh reads every pull request a lane names);
+# gh only when no cache has it, and never inside an engine tick
+pj=""
+while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    pj="$(gh_cache_pr "$r" "$url")"
+    [ -z "$pj" ] || break
+done <<<"$repos"
+if [ -z "$pj" ]; then
+    [ -z "${HERDR_GRAPH_IN_TICK:-}" ] || { printf 'UNKNOWN %s (no GitHub facts yet; the fetcher reads it)\n' "$url"; exit 1; }
+    gh_installed || { printf 'UNKNOWN %s (gh is not installed)\n' "$url"; exit 1; }
+    gh_read "$(pwd)" pr view "$url" --json number,url,headRefName || { printf 'UNKNOWN %s (gh could not read the pull request: %s)\n' "$url" "$GH_ERR"; exit 1; }
+    pj="$GH_OUT"
+fi
 head="$(jq -r '.headRefName // ""' <<<"$pj" 2>/dev/null)"
 [ -n "$head" ] || { printf 'UNKNOWN %s (no head branch in the answer)\n' "$url"; exit 1; }
 
@@ -44,8 +58,6 @@ if command -v herdr >/dev/null 2>&1; then
     live="$(herdr agent list 2>/dev/null | jq -c '[.result.agents[]?.name // empty]' 2>/dev/null)" || live="[]"
     [ -n "$live" ] || live="[]"
 fi
-repos="$repos
-$(lane_repos)"
 
 found=0 seen=""
 while IFS= read -r r; do

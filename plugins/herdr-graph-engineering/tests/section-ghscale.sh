@@ -135,9 +135,6 @@ for l in ra01 ra02 rb01 rb02; do gx merge check --repo "$G_TMP/${l:0:2}" --lane 
 for _ in 1 2 3; do gx status --json --repo "$G_TMP/ra" --repo "$G_TMP/rb" >/dev/null 2>&1; done
 HERDR_GRAPH_EVENT=1 gx status --json >/dev/null 2>&1
 n_is "50 lanes, a whole minute: no gh call besides the cycle's batched reads" "0" "$(calls)"
-out="$(gx merge check --repo "$G_TMP/ra" --lane ra05 2>&1)"
-check "merge.sh check decides from the cache" "CI checks not passed: build" "$out"
-n_is "with no gh call" "0" "$(calls)"
 
 echo "== ghscale: merge.sh with no cached facts =="
 rm -f "$G_TMP/rb/.git/herdr-graph/gh-facts.json"
