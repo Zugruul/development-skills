@@ -20,6 +20,22 @@ rd lane new --repo "$RD_REPO" --lane fl --pattern investigate --idea x >/dev/nul
 rdn fl investigate --status "done" --result fail --ref "$RD_TMP/report.md"
 check_absent "a failed report is not done" "done" "$(rdl fl .state)"
 check "the lane waits at the failed node" "node investigate not passed" "$(rd engine why --repo "$RD_REPO" --lane fl)"
+echo "== reportdone: a failed agent node has a route =="
+check "an agent's fail is recorded as a failed node" "failed" "$(rdl fl '.nodes.investigate.status')"
+out="$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
+check "the same tick asks the user (no retry edge)" "failed" "$(rdl fl '[.questions[] | select(.answer == null) | .kind] | join(",")')"
+check "the question names the node" "investigate failed" "$(rdl fl '[.questions[] | select(.answer == null) | .text] | join(" | ")')"
+check "the lane needs the user" "investigate failed" "$(rdl fl .question)"
+rd engine tick --repo "$RD_REPO" --no-gh >/dev/null 2>&1
+check "a second tick asks no second time" "1" "$(rdl fl '[.questions[] | select(.kind == "failed")] | length')"
+check "the status shows the fail mark" "investigate ✗" "$(rd status --text --repo "$RD_REPO" 2>&1)"
+rd lane new --repo "$RD_REPO" --lane sr --pattern solo --idea x --gate true --branch feat/sr >/dev/null
+rdn sr impl --status "done" --result pass
+rdn sr tests --status failed --result fail
+check "a failed node with a retry edge: the tick routes it to its retry" "DO sr retry tests: lane.sh retry --lane sr --node tests" "$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
+check "and asks nothing" "0" "$(rdl sr '[(.questions // [])[] | select(.kind == "failed")] | length')"
+check "lane.sh retry reruns it" "RETRY sr impl 1" "$(rd lane retry --repo "$RD_REPO" --lane sr --node tests 2>&1)"
+
 rd lane new --repo "$RD_REPO" --lane nr --pattern investigate --idea x >/dev/null
 rdn nr investigate --status "done" --result pass
 check_absent "a pass without its report file is not done" "done" "$(rdl nr .state)"
