@@ -71,11 +71,11 @@ check "its registry line is kept: a drive may only be away for a while" "1" "$(n
 echo "== repos: the registry =="
 # a lane from before the registry: only restore writes it here
 nr lane new --repo "$N_OLD" --lane lane-old --pattern investigate --idea x >/dev/null
-nr lane close --repo "$N_OLD" --lane lane-old >/dev/null
+lane_close_fixture nr "$N_OLD" lane-old >/dev/null
 rm -f "$N_REG"
 nr lane restore --repo "$N_OLD" --lane lane-old >/dev/null
 check "lane restore registers its repository" "1" "$(ncount "$N_OLD")"
-nr lane close --repo "$N_OLD" --lane lane-old >/dev/null
+lane_close_fixture nr "$N_OLD" lane-old >/dev/null
 nr lane restore --repo "$N_OLD" --lane lane-old >/dev/null
 check "a second restore adds no duplicate line" "1" "$(ncount "$N_OLD")"
 rm -f "$N_REG"
@@ -111,6 +111,8 @@ check_absent "a repository with nothing to say is not named" "REPO $N_LINKED" "$
 check_absent "cleanup.sh check --repo stays in that repository" "lane-reg" "$(nr cleanup check --repo "$N_LINKED" 2>&1)"
 
 nr panel-action worktree-removed >/dev/null 2>&1
+lane_done "$(git -C "$N_CLONE" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/lane-reg.yaml"
+nr session autoclose on --repo "$N_CLONE" --lane lane-reg >/dev/null 2>&1
 (export HERDR_PLUGIN_EVENT_JSON='{"workspace_id":"w-reg"}'; nr panel-action worktree-removed >/dev/null 2>&1)
 check "the worktree-removed hook closes its lane" "closed" "$(nr lane list --repo "$N_CLONE" --all)"
 rm -rf "$N_TMP"

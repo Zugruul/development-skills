@@ -80,7 +80,7 @@ en engine resume --repo "$E_REPO" --lane pa >/dev/null
 check "resumed" "landable" "$(eshown pa)"
 
 echo "== engine: closed and restored lanes =="
-en lane close --repo "$E_REPO" --lane inv >/dev/null
+lane_close_fixture en "$E_REPO" inv >/dev/null
 check "a closed lane file: closed" "closed" "$(yq -r '.state' "$E_DIR/closed/inv.yaml")"
 check "view.json keeps the closed lane" "closed" "$(eshown inv)"
 en lane restore --repo "$E_REPO" --lane inv >/dev/null

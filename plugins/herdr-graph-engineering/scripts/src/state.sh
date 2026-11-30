@@ -32,7 +32,9 @@ STATE_JQ='
         or (.graph[$n].agent != null and ($n | test("(^|-)review($|-|[0-9])")));
     def review_lane: ((.pattern // "") | IN("review", "review-stack"))
         or (((.pattern // "") | IN("", "custom")) and ((.branch // "") | test("^look/pr-[0-9]+$")));
-    def report_lane: review_lane or any((.done // [])[]; . == "report" or . == "posted-review");
+    # adopt: an already finished agent, its work node the evidence (closing.md, "Adopting an agent")
+    def report_lane: review_lane or any((.done // [])[]; . == "report" or . == "posted-review")
+        or (.pattern // "") == "adopt";
     def over($n): (.nodes[$n].status // "waiting") | IN("done", "skipped");
     def finished: . as $l | all(.graph | keys_unsorted[]; . as $n | $l | over($n));
     def passed: all(.nodes[]; .status == "skipped" or (.status == "done" and ((.result // "") | IN("", "pass"))));

@@ -24,11 +24,11 @@ wdone() { # lane: a finished investigate lane, done by its report check
     ow lane node --repo "$W_REPO" --lane "$1" --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1
 }
 
-echo "== owned: a direct lane.sh close releases what the lane created =="
+echo "== owned: a lane.sh close with the user's yes releases what the lane created =="
 wdone dc
 ow lane own --repo "$W_REPO" --lane dc --kind tab --id t-dc --workspace w1 >/dev/null
 wst '{"tabs": {"t-dc": {"tab_id": "t-dc", "workspace_id": "w1"}}}'
-out="$(ow lane close --repo "$W_REPO" --lane dc 2>&1)"; rc=$?
+out="$(ow lane close --repo "$W_REPO" --lane dc --permission "the user said yes" 2>&1)"; rc=$?
 check_rc "the direct close succeeds" 0 "$rc"
 check "its owned tab is closed" "tab close t-dc" "$(cat "$W_TMP/calls.log")"
 check "and recorded released" "released" "$(wl dc '.owned[0].status')"
@@ -36,7 +36,7 @@ check_absent "nothing is left unreleased" "left" "$(wl dc '[.owned[].status] | j
 wdone df
 ow lane own --repo "$W_REPO" --lane df --kind tab --id t-df --workspace w1 >/dev/null
 wst '{"tabs": {"t-df": {"tab_id": "t-df", "workspace_id": "w1"}}, "tab_close": "fail"}'
-out="$(ow lane close --repo "$W_REPO" --lane df 2>&1)"; rc=$?
+out="$(ow lane close --repo "$W_REPO" --lane df --permission "the user said yes" 2>&1)"; rc=$?
 check_rc "a failed release refuses the direct close" 6 "$rc"
 check "and names the resource" "tab t-df" "$out"
 check "the lane stays open" "1" "$([ -f "$W_DIR/df.yaml" ] && echo 1 || echo 0)"
@@ -45,7 +45,7 @@ wdone du
 # a live old agent: the tick keeps its entry unconfirmed and asks the J.5 question
 wst '{"agents": {"a": {"name": "claude-old", "pane_id": "w9:p1", "agent": "claude", "agent_status": "idle", "cwd": "/x"}}}'
 ow lane own --repo "$W_REPO" --lane du --kind agent --id claude-old --unconfirmed >/dev/null
-out="$(ow lane close --repo "$W_REPO" --lane du 2>&1)"; rc=$?
+out="$(ow lane close --repo "$W_REPO" --lane du --permission "the user said yes" 2>&1)"; rc=$?
 check_rc "an unconfirmed entry refuses the direct close" 6 "$rc"
 check "and says to ask the user" "ask the user" "$out"
 
@@ -55,25 +55,25 @@ ow lane new --repo "$W_REPO" --lane rs --pattern investigate --idea x --branch f
 ow lane node --repo "$W_REPO" --lane rs --node investigate --status running --agent claude-rs >/dev/null 2>&1
 yq -i '.agents."claude-rs" = {"node": "investigate", "kind": "claude", "session": "s-1", "cwd": "'"$W_TMP/wt-rs"'"}' "$W_DIR/rs.yaml"
 wst '{}'
-ow lane close --repo "$W_REPO" --lane rs >/dev/null 2>&1
+lane_close_fixture ow "$W_REPO" rs >/dev/null 2>&1
 out="$(ow restore --repo "$W_REPO" --lane rs 2>&1)"
 check "the worktree is made again" "WORKTREE $W_TMP/wt-rs w-new1" "$out"
 check "made: its workspace and worktree are owned together" "worktree owned w-new1 $W_TMP/wt-rs" "$(wl rs '.owned[] | select(.kind == "worktree") | [.kind, .status, .workspace, .path] | join(" ")')"
 check "the intent was written before the create" "own worktree creating" "$(wl rs '.history[]')"
 check "the restored agent is owned with its new pane" "agent owned claude-rs w-new1:p1" "$(wl rs '[.owned[] | select(.kind == "agent" and .status == "owned")][-1] | [.kind, .status, .name, .pane] | join(" ")')"
-ow lane close --repo "$W_REPO" --lane rs >/dev/null 2>&1
+lane_close_fixture ow "$W_REPO" rs >/dev/null 2>&1
 check "a close releases the restored agent and the made worktree" "released released" "$(wl rs '[.owned[] | select(.status != "left" and (.kind == "agent" or .kind == "worktree")) | .status] | .[-2:] | join(" ")')"
 git -C "$W_REPO" worktree add -q "$W_TMP/wt-ro" -b feat/ro 2>/dev/null
 ow lane new --repo "$W_REPO" --lane ro --pattern investigate --idea x --branch feat/ro >/dev/null
-ow lane close --repo "$W_REPO" --lane ro >/dev/null 2>&1
+lane_close_fixture ow "$W_REPO" ro >/dev/null 2>&1
 wst '{}'
 ow restore --repo "$W_REPO" --lane ro >/dev/null 2>&1
 check "opened, not made: only its workspace is owned" "workspace owned w-open1" "$(wl ro '[.owned[] | select(.kind == "workspace" or .kind == "worktree")] | .[] | [.kind, .status, .workspace] | join(" ")')"
-ow lane close --repo "$W_REPO" --lane ro >/dev/null 2>&1
+lane_close_fixture ow "$W_REPO" ro >/dev/null 2>&1
 check "its close keeps the user's worktree" "1" "$([ -d "$W_TMP/wt-ro" ] && echo 1 || echo 0)"
 git -C "$W_REPO" branch feat/rf
 ow lane new --repo "$W_REPO" --lane rf --pattern investigate --idea x --branch feat/rf >/dev/null
-ow lane close --repo "$W_REPO" --lane rf >/dev/null 2>&1
+lane_close_fixture ow "$W_REPO" rf >/dev/null 2>&1
 wst '{"worktree_create": "fail"}'
 ow restore --repo "$W_REPO" --lane rf >/dev/null 2>&1
 check "a failed create is recorded failed, nothing owned" "worktree failed" "$(wl rf '.owned[] | [.kind, .status] | join(" ")')"

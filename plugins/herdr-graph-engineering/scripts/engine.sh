@@ -885,7 +885,7 @@ release_owned() {
 }
 
 close_lane() {
-    local r n f lj st url pst ent kind ws path tab out wl gl why fails="" e
+    local r n f lj st url pst ent kind ws path tab out wl gl why fails="" e perm=""
     r="$(repo_list | head -1)"
     [ -n "$r" ] || die "no repository" 2
     n="$lane" f="$(lane_file "$r" "$lane")"
@@ -896,12 +896,13 @@ close_lane() {
     [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $n is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
     # permission, recorded
     if [ "$yes" -eq 1 ]; then
-        lane_sh note --repo "$r" --lane "$n" --text "close: the user said yes${qid:+ (question $qid)}" >/dev/null
+        perm="the user said yes${qid:+ (question $qid)}"
+        lane_sh note --repo "$r" --lane "$n" --text "close: $perm" >/dev/null
     elif [ "$(jq -r '.close_permission.by // ""' <<<"$lj")" != "" ]; then
         :
     else
         case "$(toggle_state autoclose "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")" in
-            "on "*) lane_sh note --repo "$r" --lane "$n" --text "close: auto-close on" >/dev/null ;;
+            "on "*) perm="auto-close on"; lane_sh note --repo "$r" --lane "$n" --text "close: auto-close on" >/dev/null ;;
             *) die "NOT CLOSED: auto-close is off for lane $n; ask the user, then engine.sh close --yes" 6 ;;
         esac
     fi
@@ -928,7 +929,7 @@ close_lane() {
         lane_sh note --repo "$r" --lane "$n" --text "close failed: $fails" >/dev/null
         die "NOT CLOSED: close failed: $fails" 6
     fi
-    bash "$HERE/lane.sh" close --repo "$r" --lane "$n" >/dev/null || die "NOT CLOSED: lane.sh close refused" 6
+    out="$(bash "$HERE/lane.sh" close --repo "$r" --lane "$n" ${perm:+--permission "$perm"} 2>&1)" || die "${out:-NOT CLOSED: lane.sh close refused}" 6
     [ -n "${IN_ACT:-}" ] || { repos="$r"; tick >/dev/null; }
     printf 'CLOSED %s\n' "$n"
 }

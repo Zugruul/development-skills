@@ -59,7 +59,7 @@ Only when the user explicitly asks to take over or watch agents that run outside
 bash "../../scripts/lane.sh" new --repo R --lane L --pattern adopt --idea "<what it did>" --owner <your name>
 bash "../../scripts/lane.sh" set --repo R --lane L --key pr --value <url>   # only its own pull request, checked
 bash "../../scripts/lane.sh" node --repo R --lane L --node work --status done --result pass --ref <evidence> --agent <agent name>
-bash "../../scripts/lane.sh" close --repo R --lane L
+bash "../../scripts/engine.sh" close --repo R --lane L --yes   # the user asked to adopt it: that is the yes
 ```
 
-It goes straight to CLOSED. Pass no `--branch`, `--workspace` or `--tab`: the graph did not create these, so it must never close or remove them. The pattern's question is for a lane left open: ask it before closing only when the user wants to look first. This replaces section 5 for such a lane: it is never DONE first, and never goes through `engine.sh close`. `lane.sh clear` takes it off CLOSED.
+The engine moves it to DONE once `work` passed with its evidence, and the close takes it to CLOSED at once (an open pull request of its own keeps it open: the close says so). Pass no `--branch`, `--workspace` or `--tab`: the graph did not create these, so it must never close or remove them. The pattern's question is for a lane left open: ask it before closing only when the user wants to look first. This replaces section 5 for such a lane. `lane.sh clear` takes it off CLOSED.

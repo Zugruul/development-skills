@@ -30,7 +30,7 @@ closed_at() { # repo dir, lane, time
 echo "== closed: lane.sh clear =="
 cg lane new --repo "$CA" --lane open-one --pattern investigate --idea a >/dev/null
 cg lane new --repo "$CA" --lane gone-one --pattern investigate --idea b >/dev/null
-cg lane close --repo "$CA" --lane gone-one >/dev/null
+lane_close_fixture cg "$CA" gone-one >/dev/null
 out="$(cg lane clear --repo "$CA" --lane open-one 2>&1)"; rc=$?
 check_rc "clear refuses an open lane" 6 "$rc"
 check "and says it is not closed" "NOT CLOSED: open-one" "$out"
@@ -44,7 +44,7 @@ check "it is no longer in closed/" "0" "$([ -f "$DA/closed/gone-one.yaml" ] && e
 check "the file is kept" "gone-one" "$(yq -r .lane "$DA/closed/cleared/gone-one.yaml")"
 check_absent "list --all no longer shows a cleared lane" "gone-one" "$(cg lane list --repo "$CA" --all)"
 cg lane new --repo "$CA" --lane gone-one --pattern investigate --idea c >/dev/null
-cg lane close --repo "$CA" --lane gone-one >/dev/null
+lane_close_fixture cg "$CA" gone-one >/dev/null
 out="$(cg lane clear --repo "$CA" --lane gone-one)"
 check "a second lane of the same name keeps the first one's file" "$DA/closed/cleared/gone-one.2.yaml" "$out"
 check "both are kept" "b c" "$(yq -r .idea "$DA/closed/cleared/gone-one.yaml") $(yq -r .idea "$DA/closed/cleared/gone-one.2.yaml")"
@@ -57,10 +57,10 @@ lane_done "$DA/shipped.yaml"
 cg lane set --repo "$CA" --lane shipped --key owner --value graph >/dev/null
 cg lane new --repo "$CA" --lane old-a --pattern investigate --idea e >/dev/null
 cg lane set --repo "$CA" --lane old-a --key branch --value feat/old-a >/dev/null
-cg lane close --repo "$CA" --lane old-a >/dev/null
+lane_close_fixture cg "$CA" old-a >/dev/null
 closed_at "$CA" old-a 2026-11-20T10:00:00Z
 cg lane new --repo "$CB" --lane old-b --pattern solo --idea f --gate "npm test" >/dev/null
-cg lane close --repo "$CB" --lane old-b >/dev/null
+lane_close_fixture cg "$CB" old-b >/dev/null
 closed_at "$CB" old-b 2026-11-21T10:00:00Z
 js="$(cg status --json)"
 check "closed lanes are in --json, section closed" "old-a old-b" "$(jq -r '[.[] | select(.section == "closed") | .lane] | sort | join(" ")' <<<"$js")"
@@ -139,7 +139,7 @@ check "a key does not put an armed button back either" "1" "$(grep -cE "^ ▸ ol
 # more than five closed lanes: five shown, then "… n more"
 for i in 1 2 3 4 5 6; do
     cg lane new --repo "$CA" --lane "c-$i" --pattern investigate --idea "c$i" >/dev/null
-    cg lane close --repo "$CA" --lane "c-$i" >/dev/null
+    lane_close_fixture cg "$CA" "c-$i" >/dev/null
     closed_at "$CA" "c-$i" "2026-11-2${i}T12:00:00Z"
 done
 out="$(cg panel --frame --width 48)"
@@ -161,7 +161,7 @@ check "open and done lanes stay" "1" "$([ -f "$DA/open-one.yaml" ] && [ -f "$DA/
 
 echo "== closed: colour =="
 cg lane new --repo "$CA" --lane tinted --pattern investigate --idea t >/dev/null
-cg lane close --repo "$CA" --lane tinted >/dev/null
+lane_close_fixture cg "$CA" tinted >/dev/null
 GRY=$'\033[38;2;139;148;158m' RED=$'\033[38;2;248;81;73m'
 out="$(cgc panel --frame --width 48)"
 check "CLOSED is a bold grey header" $' \033[1m'"${GRY}CLOSED (1)" "$out"
@@ -183,18 +183,18 @@ rslane() { # lane
     jq -cn --arg l "$1" --arg c "$RS/wt-$1" '{agents: {a: {name: "claude-\($l)", pane_id: "w-\($l):p2", workspace_id: "w-\($l)", agent: "claude", agent_status: "idle", cwd: $c, agent_session: {kind: "id", value: "sess-\($l)"}}}}' >"$RS/state.json"
     rs lane node --repo "$RR" --lane "$1" --node impl --status running --agent "claude-$1" >/dev/null
 }
-rsclose() { # lane: closed, its checkout removed
-    rs lane close --repo "$RR" --lane "$1" >/dev/null
+rsclose() { # lane [old]: closed (old: an old file closed while open), its checkout removed
+    if [ "${2:-}" = old ]; then lane_closed_file "$RR" "$1"; else lane_close_fixture rs "$RR" "$1" >/dev/null; fi
     git -C "$RR" worktree remove "$RS/wt-$1"
 }
 rsstate() { printf '%s' "$1" >"$RS/state.json"; : >"$RS/calls.log"; }
 
 rslane op
 rs lane set --repo "$RR" --lane op --key cleanup --value declined >/dev/null
-rsclose op
+rsclose op old
 rsstate '{"busy": 2}'
 out="$(rs restore --repo "$RR" --lane op 2>&1)"
-check "a lane closed while open comes back open" "RESTORED op open" "$out"
+check "an old lane closed while open comes back open" "RESTORED op open" "$out"
 check "a busy new pane is retried until the agent starts" "AGENT claude-op (claude, session sess-op)" "$out"
 check "three starts: two busy, one accepted" "3" "$(grep -c '^agent start claude-op ' "$RS/calls.log")"
 check "a lane restored open is not paused" "none" "$(rsl op '.paused // "none"')"
@@ -228,7 +228,7 @@ check "another tool's data in the leftover record folder is kept" "1" "$([ -d "$
 rslane hd
 rslane bystander
 BYA="$(git -C "$RS/wt-bystander" rev-parse --path-format=absolute --git-dir)"
-rs lane close --repo "$RR" --lane hd >/dev/null
+lane_close_fixture rs "$RR" hd >/dev/null
 rm -rf "$RS/wt-hd" "$RS/wt-bystander"
 rsstate '{}'
 out="$(rs restore --repo "$RR" --lane hd 2>&1)"
@@ -238,7 +238,7 @@ check "another worktree's record is not pruned" "1" "$([ -f "$BYA/gitdir" ] && e
 # the same, with another tool's files in the lane's own record: nothing is deleted
 rslane kp
 KPA="$(git -C "$RS/wt-kp" rev-parse --path-format=absolute --git-dir)"
-rs lane close --repo "$RR" --lane kp >/dev/null
+lane_close_fixture rs "$RR" kp >/dev/null
 rm -rf "$RS/wt-kp"
 mkdir -p "$KPA/reviewr/index-1"
 rsstate '{}'

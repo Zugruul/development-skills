@@ -148,7 +148,8 @@ check "a tab no longer live is dropped" "released" "$(yq -r '.owned[] | select(.
 check "nothing is released before the answer" "unconfirmed" "$(yq -r '.owned[] | select(.kind == "agent") | .status' "$O_REPO/.git/herdr-graph/o1.yaml")"
 ot engine tick --repo "$O_REPO" >/dev/null 2>&1
 check "a second tick asks nothing" "1" "$(yq -r '[.questions[] | select(.source == "old-resources")] | length' "$O_REPO/.git/herdr-graph/o1.yaml")"
-check "an unconfirmed entry blocks the close" "unconfirmed" "$(ot lane close --repo "$O_REPO" --lane o1 2>&1)"
+lane_done "$O_REPO/.git/herdr-graph/o1.yaml"
+check "an unconfirmed entry blocks the close" "unconfirmed" "$(ot lane close --repo "$O_REPO" --lane o1 --permission "the user said yes" 2>&1)"
 
 rm -rf "$S_TMP"
 unset XDG_CONFIG_HOME

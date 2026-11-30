@@ -120,7 +120,7 @@ cnode --lane solo-2 --node impl --status "done" --result pass --tab w2:t2
 check "before lane done the implementer is kept" "KEEP impl" "$(cd_ --lane solo-2 --dry-run)"
 lane_done "$C_REPO/.git/herdr-graph/solo-2.yaml"
 check "at lane done it closes" "CLOSE impl w2:t2 (lane is done)" "$(cd_ --lane solo-2 --dry-run)"
-c lane close --repo "$C_REPO" --lane solo-2 >/dev/null
+lane_close_fixture c "$C_REPO" solo-2 >/dev/null
 out="$(cd_ --lane solo-2)"
 check "a closed lane's tabs close too" "CLOSE impl w2:t2 (lane is closed)" "$out"
 check "the closed lane's tab is closed" "tab close w2:t2" "$(cat "$C_TMP/calls.log")"

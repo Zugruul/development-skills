@@ -50,7 +50,7 @@ check "and says who writes there" "claude-two" "$out"
 out="$(ad --agent claude-two --idea x --access read)"; rc=$?
 check_rc "an agent a lane already records is not adopted twice" 6 "$rc"
 check "naming the lane" "busy" "$out"
-os lane close --repo "$O_REPO" --lane busy >/dev/null
+lane_close_fixture os "$O_REPO" busy >/dev/null
 
 echo "== adopt: a one-node lane =="
 : >"$O_TMP/calls.log"
@@ -69,7 +69,7 @@ check "and says it is not the user" "not the user" "$proto"
 check "echoed back, it is no result" "none" "$(bash -c '. "$1/scripts/src/result.sh"; screen_claim work "$2" | jq -r .kind' _ "$PLUGIN" "$proto")"
 check "close-done closes nothing of it" "[]" "[$(os close-done --repo "$O_REPO" --lane hand | grep '^CLOSE' || true)]"
 ost "$(oagents blocked)"
-os lane close --repo "$O_REPO" --lane hand >/dev/null
+lane_close_fixture os "$O_REPO" hand >/dev/null
 out="$(ad --agent claude-hand --idea x --access read --lane look)"
 check "a blocked agent is sent nothing" "PROTOCOL NOT SENT" "$out"
 check_absent "nothing typed into its dialog" "agent prompt" "$(cat "$O_TMP/calls.log")"

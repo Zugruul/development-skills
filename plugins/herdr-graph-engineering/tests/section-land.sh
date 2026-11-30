@@ -41,7 +41,7 @@ out="$(ld engine tick --repo "$L_REPO" 2>&1)"
 check "landable" "landable" "$(ll off .state)"
 check "its line says the user merges" "WAIT off waits for the user to merge" "$out"
 check_absent "nothing is merged" "pr merge" "$(cat "$L_TMP/gh.log")"
-ld lane close --repo "$L_REPO" --lane off >/dev/null 2>&1
+lane_close_fixture ld "$L_REPO" off >/dev/null 2>&1
 
 echo "== land: a version not above the base is bumped by the engine, then merged (M6) =="
 llane on 6

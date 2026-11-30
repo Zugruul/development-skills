@@ -99,7 +99,7 @@ check_absent "and drift.sh has nothing to say about it" "fin/" "$(dg drift --rep
 check "--quiet only refreshes the cache" "" "$(dg drift --repo "$D_REPO" --quiet)"
 
 echo "== drift: a merged pull request waits for the cleanup confirmation =="
-for l in ask bad gone busy stuck quiet; do dg lane close --repo "$D_REPO" --lane "$l" >/dev/null; done
+for l in ask bad gone busy stuck quiet; do lane_close_fixture dg "$D_REPO" "$l" >/dev/null; done
 dg lane new --repo "$D_REPO" --lane merged --pattern investigate --idea "see https://github.com/o/r/pull/4" --branch feat/merged >/dev/null
 dg lane set --repo "$D_REPO" --lane merged --key pr --value https://github.com/o/r/pull/5 >/dev/null
 dg lane new --repo "$D_REPO" --lane other --pattern investigate --idea "about https://github.com/o/r/pull/4" --branch feat/other >/dev/null
@@ -112,13 +112,13 @@ check "a merged pull request it only mentions does not count" "working" "$(sect 
 check "a declined cleanup does not ask again" "working" "$(sect kept)"
 dg lane set --repo "$D_REPO" --lane merged --key cleanup --value ready >/dev/null
 dg lane set --repo "$D_REPO" --lane merged --key cleanup --value confirmed >/dev/null
-dg lane close --repo "$D_REPO" --lane merged >/dev/null
+lane_close_fixture dg "$D_REPO" merged >/dev/null
 check_absent "a closed lane needs nothing" "merged pr-merged" "$(dg drift --repo "$D_REPO")"
 
 echo "== drift: prs.sh records each pull request's branch =="
 
 echo "== drift: no herdr, no drift =="
-for l in other kept; do dg lane close --repo "$D_REPO" --lane "$l" >/dev/null; done
+for l in other kept; do lane_close_fixture dg "$D_REPO" "$l" >/dev/null; done
 check "with nothing out of step drift.sh says so" "NO DRIFT" "$(dg drift --repo "$D_REPO")"
 rm -rf "$D_TMP"
 unset XDG_CONFIG_HOME

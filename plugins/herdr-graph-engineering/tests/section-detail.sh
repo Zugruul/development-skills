@@ -294,7 +294,7 @@ check "one render for the state change" "renders=2" "renders=$(dcalls)"
 : >"$D_TMP/calls.log"
 { printf '%s' "$open"; sleep 2; printf '\033[B'; printf '\033[B'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --interval 1 --feed >/dev/null
 check "events do not stop the automatic refresh: it reads again while they arrive" "again" "$([ "$(grep -c 'agent list' "$D_TMP/calls.log")" -ge 2 ] && echo again || echo no)"
-out="$({ printf '%s' "$open"; sleep 1; dg lane close --repo "$D_REPO" --lane sm >/dev/null 2>&1; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
+out="$({ printf '%s' "$open"; sleep 1; lane_closed_file "$D_REPO" sm; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
 check "a lane that closed stays open in the view" "sm · custom · CLOSED" "$out"
 dg lane restore --repo "$D_REPO" --lane sm >/dev/null 2>&1
 SMALL="$(didx sm)"
@@ -545,7 +545,7 @@ dg lane set --repo "$D_REPO" --lane wtm --key pr --value https://github.com/o/r/
 check "the fixture waits to merge" "landable" "$(dg status --json | jq -r '.[] | select(.lane == "wtm") | .section')"
 check "the title names it as the list does" "wtm · custom · LANDABLE" "$(drow "$(dg panel --frame --width 60 --height 18 --view wtm)" 1)"
 check "so does the info tab" "open · LANDABLE" "$(rview wtm 70 40 info)"
-dg lane close --repo "$D_REPO" --lane wtm >/dev/null 2>&1
+lane_close_fixture dg "$D_REPO" wtm >/dev/null 2>&1
 
 echo "== detail: the info tab =="
 dg lane new --repo "$D_REPO" --lane inf --pattern-file "$D_TMP/big.yaml" --idea "$(printf 'ship the \033[31mexport; see docs/other.md \xe2\x80\xaenow')" --gate "npm test" >/dev/null 2>&1

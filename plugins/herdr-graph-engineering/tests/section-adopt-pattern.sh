@@ -3,7 +3,7 @@
 # The one adoption section of the orchestrate skill, and the adopt pattern for an agent that has
 # already finished (adopt.sh, tested in section-adopt.sh, is for one still at work). The finished
 # path runs through the shipped scripts: nothing is sent to the agent, nothing the graph did not
-# create is closed or removed, and the lane goes straight to CLOSED.
+# create is closed or removed, and the lane is done, then closed at once through engine.sh close.
 # shellcheck disable=SC2016  # the backticks are text in the skill and README
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
@@ -40,7 +40,7 @@ check "skill: a finished agent does not" 'not `adopt.sh`' "$recipe"
 check "skill: a finished agent is sent nothing" "send nothing" "$recipe"
 check "skill: the finished path uses the adopt pattern" "--pattern adopt " "$recipe"
 check "skill: the finished path records no branch, workspace or tab" 'Pass no `--branch`, `--workspace` or `--tab`' "$recipe"
-check "skill: the finished lane is closed, never done" 'it is never DONE first' "$recipe"
+check "skill: the finished lane is done, then closed with the yes" 'engine.sh" close --repo R --lane L --yes' "$recipe"
 check "skill: lane names differ across repositories" "across repositories" "$recipe"
 check_absent "skill: no second protocol for steps" "PROGRESS" "$recipe"
 check_absent "skill: no message sent by hand" "The graph orchestrator now tracks you" "$recipe"
@@ -57,11 +57,10 @@ check "readme: only on an explicit request" "only when you ask" "$rsec"
 check "readme: a finished agent is sent nothing" "sends it nothing" "$rsec"
 check_absent "readme: no running agent on the adopt pattern" "one \`work\` node on the running agent" "$rme"
 
-echo "== adopt pattern: an already finished agent goes straight to CLOSED =="
+echo "== adopt pattern: an already finished agent is done, then closed at once =="
 ag lane new --repo "$A_REPO" --lane fin-1 --pattern adopt --idea "already finished" --owner graph >/dev/null
-ag lane set --repo "$A_REPO" --lane fin-1 --key pr --value https://github.com/o/r/pull/6 >/dev/null
 ag lane node --repo "$A_REPO" --lane fin-1 --node work --status "done" --result pass --ref abc1234 --agent old-1 >/dev/null
-ag lane close --repo "$A_REPO" --lane fin-1 >/dev/null
+ag engine close --repo "$A_REPO" --lane fin-1 --yes >/dev/null
 check "new, node, close: under CLOSED" "closed" "$(sect fin-1)"
 check "it shows without a Herdr workspace for its repository" "fin-1" "$(ag status --json | jq -r '.[].lane')"
 check "its agent's tab is kept" "KEEP work (no tab recorded)" "$(ag close-done --repo "$A_REPO" --lane fin-1)"

@@ -339,8 +339,14 @@ check "restore reopens the panel next to the orchestrator" "panel w1:p1" "$(sj '
 echo "== panel: a worktree removed by hand =="
 pg lane set --repo "$PREPO" --lane task-x --key workspace --value w7 >/dev/null
 pst "{\"workspaces\":[{\"workspace_id\":\"w1\",\"worktree\":{\"repo_root\":\"$PREPO\"}}]}"
-out="$(HERDR_PLUGIN_EVENT_JSON='{"workspace_id":"w7"}' pg panel-action worktree-removed)"
-check "the lane of the removed workspace is closed" "CLOSED task-x" "$out"
+out="$(HERDR_PLUGIN_EVENT_JSON='{"workspace_id":"w7"}' pg panel-action worktree-removed 2>&1)"
+check "an open lane of the removed workspace is not closed: the close is checked" "NOT CLOSED" "$out"
+# DONE, its PR merged, and the user's yes recorded earlier (the close question)
+pg lane facts --repo "$PREPO" --lane task-x --key pr --value "$(pr 8 MERGED false APPROVED)" >/dev/null
+lane_done "$(git -C "$PREPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/task-x.yaml"
+yq -i '.close_permission = {"by": "user", "text": "the user said yes", "at": "2026-01-01T00:00:00Z"}' "$(git -C "$PREPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/task-x.yaml"
+out="$(HERDR_PLUGIN_EVENT_JSON='{"workspace_id":"w7"}' pg panel-action worktree-removed 2>&1)"
+check "a DONE lane with the recorded yes is closed" "CLOSED task-x" "$out"
 check_absent "other lanes stay open" "CLOSED why-slow" "$out"
 
 echo "== panel: answer popup =="

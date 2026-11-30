@@ -200,7 +200,7 @@ check "no: exactly one entry, result fail" "1 fail" "$(gq hum2 approve '"\(lengt
 onew gone pair
 onode gone impl running --goal "keep me" >/dev/null
 start="$(gq gone impl '.[0].started')"
-ol close --lane gone >/dev/null
+lane_close_fixture og "$O_REPO" gone >/dev/null
 check "close closes the open goals and marks them" "closed true" "$(yq -o=json '.' "$O_DIR/closed/gone.yaml" | jq -r '.goals[0] | "\(.result) \(.closed_with_lane)"')"
 ol restore --lane gone >/dev/null
 check "restore opens exactly those again, with the same start" "true  $start null" "$(gq gone impl '.[0] | "\(.ended == null) \(.result) \(.started) \(.closed_with_lane)"')"
@@ -264,7 +264,7 @@ for n in 1 2; do
     out="$(og adopt --repo "$O_REPO" --lane "adopted-$n" --idea "$idea" --agent claude-x --access read 2>&1)"; rc=$?
     check_rc "adopt.sh with a hard idea $n exits 0" 0 "$rc"
     check "and work is running with one goal" "running 1" "$(olf .nodes.work.status "adopted-$n") $(gq "adopted-$n" work length)"
-    og lane close --repo "$O_REPO" --lane "adopted-$n" >/dev/null
+    lane_close_fixture og "$O_REPO" "adopted-$n" >/dev/null
 done
 printf '{}' >"$O_TMP/state.json"
 
@@ -384,7 +384,7 @@ check "answered, not yet recorded" "current approve true" "$(sg hq | jq -r '"\(.
 onode hq approve "done" >/dev/null
 lane_done "$O_DIR/hq.yaml"
 check "a done lane has no goal" "null" "$(sg hq)"
-ol close --lane hq >/dev/null
+lane_close_fixture og "$O_REPO" hq >/dev/null
 check "a closed one neither" "null" "$(sg hq)"
 
 out="$(og status --text --repo "$O_REPO")"

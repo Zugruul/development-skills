@@ -239,7 +239,7 @@ tab="$(vat "$f" "[goals]")"
 out="$({ printf '%b' "$tab" "$VDOWN" "$VRIGHT"; sleep 3; vn flow impl running --goal "Added while open" --why user; printf '\033[99~'; } | vg panel --frame --width 48 --height 40 --view flow --feed)"
 check "a refresh reads the new goal" "Added while open" "$out"
 check "and keeps the cursor and the open entry" "›▾ ✗ tests · goal 1" "$out"
-vg lane close --repo "$G_REPO" --lane flow >/dev/null 2>&1
+lane_close_fixture vg "$G_REPO" flow >/dev/null 2>&1
 f="$(gv flow 60 40)"
 check "a closed lane's goals are read from closed/" "Past (4), newest first" "$f"
 check "a goal closed with the lane says so" "· closed" "$f"

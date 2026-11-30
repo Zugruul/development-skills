@@ -75,8 +75,11 @@
 #                                                 that starts running again takes it back)
 #   lane.sh claim --lane L --node N [--pid P]     a waiting node becomes starting (engine.sh start), else
 #                                                 STARTED (6); --release [--error T]: back to waiting
-#   lane.sh close --lane L                        move the file to closed/, after engine.sh release of every
-#                                                 owned entry (refused when one fails or is not confirmed)
+#   lane.sh close --lane L [--permission TEXT]    move the file to closed/ (engine.sh close calls it): only a
+#                                                 DONE lane, not paused, with the close permission (TEXT: the
+#                                                 user's yes, recorded; or a recorded one; or auto-close on), its
+#                                                 own PR merged or closed; after engine.sh release of every owned
+#                                                 entry (refused when one fails or is not confirmed)
 #   lane.sh clear --lane L                        a closed lane: move its file to closed/cleared/ (kept, off the panel)
 #   lane.sh restore --lane L                      a closed lane: move its file back to the open lanes with its last
 #                                                 status (open or done); the record only, never a worktree or branch
@@ -136,7 +139,7 @@ cmd="${1:-}"
 shift
 repo="$(pwd)" huntil="" definition="" cpid="" crelease=0 cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from=""
-to="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null
+to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -189,6 +192,7 @@ while [ $# -gt 0 ]; do
         --entry) need_value "$1" $#; entry="$2"; shift 2 ;;
         --failed) need_value "$1" $#; failed="$2"; shift 2 ;;
         --released) need_value "$1" $#; released="$2"; shift 2 ;;
+        --permission) need_value "$1" $#; permission="$2"; shift 2 ;;
         --transferred) need_value "$1" $#; transferred="$2"; shift 2 ;;
         --owned-by) need_value "$1" $#; ownedby="$2"; shift 2 ;;
         --not-ours) notours=1; shift ;;
@@ -589,6 +593,26 @@ disposed)
     update '.disposed = {by: $v, at: $now}' "agents disposed of ($value)" --arg v "$value" ;;
 close)
     need_lane
+    # the checks of engine.sh close (E.8), here where the file moves: a DONE lane, not paused, with
+    # the close permission (the user's yes, recorded, or auto-close on), and its own PR not open
+    lj="$(read_json "$file")" || die "could not read $file"
+    st="$(jq -r '.state // ""' <<<"$lj")"
+    [ "$st" = "done" ] || die "NOT CLOSED: lane $lane is ${st:-not migrated}; only a done lane closes (engine.sh close)" 6
+    [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $lane is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
+    if [ -z "$permission" ] && [ -z "$(jq -r '.close_permission.by // ""' <<<"$lj")" ]; then
+        case "$(toggle_state autoclose "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$repo" "$lane")" in
+            "on "*) permission="auto-close on" ;;
+            *) die "NOT CLOSED: lane $lane has no close permission: ask the user, then engine.sh close --yes (or auto-close)" 6 ;;
+        esac
+    fi
+    if [ -n "$(jq -r '(.pr // "") + (.facts.pr.url // "")' <<<"$lj")" ]; then
+        case "$(jq -r '.facts.pr.state // ""' <<<"$lj")" in
+            MERGED | CLOSED) ;;
+            OPEN) die "NOT CLOSED: PR #$(jq -r '.facts.pr.number // "?"' <<<"$lj") is open; close it on GitHub or merge it" 6 ;;
+            *) die "NOT CLOSED: PR facts unknown; engine.sh close reads them" 6 ;;
+        esac
+    fi
+    [ -z "$permission" ] || update '.close_permission = {by: (if $p == "auto-close on" then "auto-close" else "user" end), text: $p, at: $now}' "close permission: $permission" --arg p "$permission"
     # every resource the lane created is released first, by its exact id (engine.sh release; engine.sh
     # close has already done it): a failed or unsure release refuses the close
     if [ -n "$(read_json "$file" | jq -r '[(.owned // [])[] | select(.status | IN("owned", "creating", "unconfirmed"))] | .[0].n // ""')" ]; then

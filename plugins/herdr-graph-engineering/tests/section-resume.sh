@@ -114,7 +114,7 @@ r lane node --repo "$R_REPO2" --lane task-e --node impl --status "done" --result
 r lane node --repo "$R_REPO2" --lane task-e --node tests --status "done" --result pass >/dev/null
 r lane done-extra --repo "$R_REPO" --lane task-g --text "plugin reinstalled and panel restarted" >/dev/null
 r lane new --repo "$R_REPO" --lane old-one --pattern solo --idea old --gate t >/dev/null
-r lane close --repo "$R_REPO" --lane old-one >/dev/null
+lane_close_fixture r "$R_REPO" old-one >/dev/null
 D1="$(git -C "$R_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
 cat >"$D1/prs.json" <<'EOF'
 {"fetched": 1, "lanes": {
@@ -188,7 +188,7 @@ check "a finished agent is shown as such" "attention: impl finished: pass f00d12
 check "a finished agent: check, then record" "next: claude-task-j-impl finished: pass f00d123: check it, then lane.sh node --lane task-j --node impl --status done --result pass --ref f00d123" "$(lane_block task-j)"
 check "an agent's question not yet recorded: record it, then ask" "next: record the agent's question (lane.sh ask --lane task-k --node impl), then ask the user: impl (claude-task-k-impl) asks: /tmp/k-questions.md" "$(lane_block task-k)"
 rst "$saved_state"
-for l in task-j task-k; do r lane close --repo "$R_REPO" --lane "$l" >/dev/null; done
+for l in task-j task-k; do lane_close_fixture r "$R_REPO" "$l" >/dev/null; done
 
 echo "== resume: an unmet extra criterion before the merge =="
 # wait-merge: pull request recorded and open. wait-pr: all nodes passed, no pull request yet.
@@ -215,7 +215,7 @@ check "the done step says what an unmet criterion means" "an unmet extra criteri
 check_absent "a done step without an unmet criterion has no such text" "unmet extra criterion" "$(lane_block task-e)"
 check "a finished review lane: finish its extra criterion" "next: finish extra done: the author replied" "$(lane_block wait-review)"
 printf '%s\n' "$saved_prs" >"$D1/prs.json"
-for l in wait-merge wait-pr wait-review; do r lane close --repo "$R_REPO" --lane "$l" >/dev/null; done
+for l in wait-merge wait-pr wait-review; do lane_close_fixture r "$R_REPO" "$l" >/dev/null; done
 # shellcheck disable=SC2016  # literal backticks
 check "orchestrate: the draft-pr check sends a missing PR back" 'send the implementer back' "$(grep -F -- '- `draft-pr`:' "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md "$PLUGIN"/references/*.md)"
 

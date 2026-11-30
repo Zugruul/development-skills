@@ -74,7 +74,7 @@ check "the same state after a record is new" "b/investigate blocked" "$(ntake)"
 echo "== notify: stopped must hold for 30 seconds =="
 # a close releases the lane's agents (engine.sh release), and a blocked agent refuses: b is idle first
 nsm '.agents.b.agent_status = "idle"'
-ns lane close --repo "$N_REPO" --lane b >/dev/null
+lane_close_fixture ns "$N_REPO" b >/dev/null
 nsm '.agents.a.screen = "thinking"'; ns lane node --repo "$N_REPO" --lane a --node investigate --status running --note again >/dev/null
 rm -f "$N_REPO/.git/herdr-graph/live.json"
 N_CLOCK=1001000; nrec
@@ -195,7 +195,7 @@ check "a closed workspace has no pane: everything is reconciled" "e/investigate 
 check_absent "a closed pane never closes a lane" "closed" "$(ns lane list --repo "$N_REPO" --all | grep '^e')"
 
 echo "== notify: a gate that records itself still wakes the chat =="
-ns lane close --repo "$N_REPO" --lane e >/dev/null
+lane_close_fixture ns "$N_REPO" e >/dev/null
 ns lane new --repo "$N_REPO" --lane g --pattern solo --idea x --gate true --owner graph >/dev/null
 ns lane node --repo "$N_REPO" --lane g --node tests --status "done" --result pass >/dev/null
 N_CLOCK=1009000; ns notify gate --repo "$N_REPO" --lane g --node tests >/dev/null 2>&1; nrec
@@ -222,7 +222,7 @@ N_CLOCK=1010100; nrec
 
 echo "== notify: the panel's tick does not poll =="
 nsm '(.agents // {}) |= map_values(.agent_status = "idle")'
-for l in a c d f g s; do ns lane close --repo "$N_REPO" --lane "$l" >/dev/null 2>&1; done
+for l in a c d f g s; do lane_close_fixture ns "$N_REPO" "$l" >/dev/null 2>&1; done
 nlane t; nsm '.agents.t = {name: "claude-t", pane_id: "w11:p1", agent: "claude", agent_status: "idle", state_change_seq: 1, screen: "NODE investigate RESULT: pass t1"} | .agents.o.agent_status = "working"'
 rm -f "$N_REPO/.git/herdr-graph/live.json"
 N_CLOCK=1010500; : >"$N_TMP/calls.log"; ns notify tick >/dev/null 2>&1
@@ -252,13 +252,13 @@ ns notify reconcile --session graph --full >/dev/null 2>&1
 check "on: the engine's tick merges it" "pr merge https://github.com/o/r/pull/8" "$(cat "$N_TMP/gh.log" 2>/dev/null)"
 check_absent "no merge-ready event is left for the chat" "merge-ready" "$(ns notify list --session graph)"
 check "the events code has no merge check of its own" "0" "$(grep -c 'merge.sh' "$PLUGIN/scripts/src/events.sh")"
-ns lane close --repo "$N_REPO" --lane mr >/dev/null
-ns lane close --repo "$N_REPO" --lane t >/dev/null
+lane_close_fixture ns "$N_REPO" mr >/dev/null
+lane_close_fixture ns "$N_REPO" t >/dev/null
 
 echo "== await: the waiter =="
 aw() { HERDR_GRAPH_TICK=0.2 HERDR_GRAPH_BATCH=0 HERDR_GRAPH_WAIT_MAX="${AW_MAX:-3}" HERDR_PANE_ID="${AW_PANE:-w1:p1}" ns await "$@"; }
 nsm '(.agents // {}) |= map_values(.agent_status = "idle")'
-for l in a c d f g s; do ns lane close --repo "$N_REPO" --lane "$l" >/dev/null 2>&1; done
+for l in a c d f g s; do lane_close_fixture ns "$N_REPO" "$l" >/dev/null 2>&1; done
 N_CLOCK=1011000; nrec; ntake >/dev/null
 out="$(AW_MAX=1 aw --session graph 2>&1)"; rc=$?
 check_rc "with nothing to say it ends quietly at its limit" 0 "$rc"

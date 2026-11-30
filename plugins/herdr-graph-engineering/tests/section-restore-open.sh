@@ -36,20 +36,20 @@ ost '{}'
 echo "== restore: lane.sh restore =="
 ro lane new --repo "$OR" --lane was-done --pattern investigate --idea a >/dev/null
 lane_done "$OD/was-done.yaml"
-ro lane close --repo "$OR" --lane was-done >/dev/null
+lane_close_fixture ro "$OR" was-done >/dev/null
 out="$(ro lane restore --repo "$OR" --lane was-done)"
 check "restore moves a closed lane back to the open lanes" "RESTORED was-done done $OD/was-done.yaml" "$out"
 check "it is no longer in closed/" "0" "$(ohas "$OD/closed/was-done.yaml")"
 check "a done lane comes back done" "done" "$(yq -r 'with(select(.state != "done" and .state != "closed"); .state = "open") | .state' "$OD/was-done.yaml")"
 check "the history records it" "lane restored (done)" "$(yq -r '.history[]' "$OD/was-done.yaml")"
 ro lane new --repo "$OR" --lane was-open --pattern investigate --idea b >/dev/null
-ro lane close --repo "$OR" --lane was-open >/dev/null
+lane_closed_file "$OR" was-open  # old data: closed while open
 ro lane restore --repo "$OR" --lane was-open >/dev/null
-check "a lane closed while open comes back open" "open" "$(yq -r 'with(select(.state != "done" and .state != "closed"); .state = "open") | .state' "$OD/was-open.yaml")"
+check "an old lane closed while open comes back open" "open" "$(yq -r 'with(select(.state != "done" and .state != "closed"); .state = "open") | .state' "$OD/was-open.yaml")"
 out="$(ro lane restore --repo "$OR" --lane was-open 2>&1)"; rc=$?
 check_rc "restore refuses a lane that is not closed" 6 "$rc"
 check "and says so" "NOT CLOSED: was-open" "$out"
-ro lane close --repo "$OR" --lane was-open >/dev/null
+lane_close_fixture ro "$OR" was-open >/dev/null
 ro lane new --repo "$OR" --lane was-open --pattern investigate --idea c >/dev/null
 out="$(ro lane restore --repo "$OR" --lane was-open 2>&1)"; rc=$?
 check_rc "restore refuses when an open lane of that name exists" 6 "$rc"
@@ -60,9 +60,9 @@ check_rc "restore refuses a name that is not a slug" 2 "$(ro lane restore --repo
 check_absent "restore touches no worktree or branch" "worktree" "$(cat "$O_TMP/calls.log")"
 
 echo "== restore: the panel's [restore] =="
-ro lane close --repo "$OR" --lane was-done >/dev/null
+lane_close_fixture ro "$OR" was-done >/dev/null
 ro lane new --repo "$OR" --lane other-gone --pattern investigate --idea d >/dev/null
-ro lane close --repo "$OR" --lane other-gone >/dev/null
+lane_closed_file "$OR" other-gone  # old data: closed while open
 out="$(ro panel --frame --width 48)"
 check_absent "an unselected closed lane has no [restore]" "[restore]" "$out"
 sel="$(grep -n "^ ▸ was-done" <<<"$out" | cut -d: -f1)"
@@ -96,11 +96,11 @@ check "click only: a key neither arms nor restores" "0" "$(ohas "$OD/other-gone.
 check_absent "nothing armed" "[confirm]" "$out"
 out="$( { oclick 10 "$r"; oclick 38 "$r"; oclick 40 "$r"; } | ro panel --frame --width 48 --feed)"
 check "[restore] then [confirm] restores another closed lane" "1" "$(ohas "$OD/other-gone.yaml")"
-check "a lane closed while open comes back WORKING" "1" "$(grep -cE "^ WORKING \(2\)" <<<"$out")"
+check "an old lane closed while open comes back WORKING" "1" "$(grep -cE "^ WORKING \(2\)" <<<"$out")"
 check_absent "an open lane has no [restore]" "[restore]" "$(ro panel --frame --width 48 --selected 0)"
 
 echo "== open: file references =="
-for l in was-done other-gone was-open; do ro lane close --repo "$OR" --lane "$l" >/dev/null; ro lane clear --repo "$OR" --lane "$l" >/dev/null; done
+for l in was-done other-gone was-open; do lane_close_fixture ro "$OR" "$l" >/dev/null; ro lane clear --repo "$OR" --lane "$l" >/dev/null; done
 mkdir -p "$O_TMP/reports/a-long-directory-name-so-the-reference-wraps"
 MD="$O_TMP/reports/a-long-directory-name-so-the-reference-wraps/report.md"
 HT="$O_TMP/reports/page.html"

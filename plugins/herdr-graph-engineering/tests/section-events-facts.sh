@@ -35,7 +35,7 @@ fgate "compiling crate 3 of 9"
 fx notify reconcile --session graph >/dev/null 2>&1
 check "any other quiet last line still stalls" "lk/tests gate-stalled" "$(flist)"
 kill "$F_PID" 2>/dev/null; wait "$F_PID" 2>/dev/null
-fx lane close --repo "$F_REPO" --lane lk >/dev/null
+lane_close_fixture fx "$F_REPO" lk >/dev/null
 
 echo "== events: an agent with background work has not finished =="
 fx lane new --repo "$F_REPO" --lane bg --pattern investigate --idea x --owner graph >/dev/null
@@ -54,7 +54,7 @@ fbg "✻ Waiting for 1 background agent to finish" ""
 check_absent "a background agent: none" "finished-pass" "$(flist)"
 fbg "" "  ? for shortcuts" 2 # the shell's end woke the agent: a new turn
 check "with nothing in the background it finished" "bg/investigate finished-pass" "$(flist)"
-fx lane close --repo "$F_REPO" --lane bg >/dev/null
+lane_close_fixture fx "$F_REPO" bg >/dev/null
 
 echo "== events: a merged lane held by a criterion wakes the orchestrator =="
 git -C "$F_REPO" worktree add -q -b feat/h "$F_TMP/wt-h" main
@@ -93,7 +93,7 @@ fsweep --full
 out="$(flist)"
 check_absent "other lines are not events" "noise" "$out"
 : >"$F_TMP/cleanup.out"
-fx lane close --repo "$F_REPO" --lane h >/dev/null
+lane_close_fixture fx "$F_REPO" h >/dev/null
 fsweep
 fsweep --full
 out="$(flist)"

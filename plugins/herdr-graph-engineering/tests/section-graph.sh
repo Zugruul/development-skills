@@ -289,7 +289,7 @@ check "the tab bar line counts and names the first lane that needs you" "🔴 1 
 st "{\"agents\":{\"a\":{\"name\":\"claude-gated-impl\",\"agent_status\":\"blocked\"}}}"
 g lane node --repo "$REPO" --lane gated --node impl --status running --agent claude-gated-impl >/dev/null
 check "a blocked agent puts its lane under NEEDS YOU" "gated" "$(g status --json --repo "$REPO" | jq -r '.[] | select(.section == "needs") | .lane')"
-g lane close --repo "$REPO" --lane busy >/dev/null
+lane_close_fixture g "$REPO" busy >/dev/null
 check_absent "a closed lane leaves the open sections" "busy" "$(g status --text --repo "$REPO" | sed '/^CLOSED/,$d')"
 check "a closed lane is kept in closed/" "busy	closed" "$(g lane list --all --repo "$REPO")"
 echo "== graph: measure =="
