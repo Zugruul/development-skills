@@ -173,9 +173,13 @@ refresh_view() {
 SEEN="{}"
 # Only the lanes the list shows are recorded; a hidden lane keeps its old value, so it is
 # listed once it shows again. With no old values yet, every lane is recorded.
+# A second call with the same view, filters and SEEN gives the same SEEN, so it runs no jq.
+SEEN_KEY=""
 mark_seen() {
+    [ "$FILTER|$PEEK|$VIEW|$SEEN" != "$SEEN_KEY" ] || return 0
     SEEN="$(list_jq -c --argjson seen "$SEEN" "$STYLE_JQ_PR$FILTER_JQ"'
         (if $seen == {} then . else ordered(1; $f; $peek) end | map({(.lane): .section}) | add // {}) as $now | $seen + $now')"
+    SEEN_KEY="$FILTER|$PEEK|$VIEW|$SEEN"
 }
 
 # CLOSED shows its newest five unless ALLCLOSED (a click on "… n more").
@@ -500,6 +504,15 @@ bottom() { # width, interval
 
 lane_count() { list_jq "$STYLE_JQ_PR$FILTER_JQ"' ordered($all; $f; $peek) | length'; }
 
+# lane_count into LANE_COUNT, with no jq while the view and the list's filters stay the same
+# (no subshell: the next call reuses it).
+LANE_COUNT=0 LANE_COUNT_KEY=""
+lane_count_cached() {
+    [ "$ALLCLOSED|$FILTER|$PEEK|$VIEW" != "$LANE_COUNT_KEY" ] || return 0
+    LANE_COUNT="$(lane_count)"
+    LANE_COUNT_KEY="$ALLCLOSED|$FILTER|$PEEK|$VIEW"
+}
+
 # The lane at a display index, in the same order as body().
 lane_at() { # index -> one line of JSON
     [ "$1" -ge 0 ] || return 0 # jq would take -1 as the last lane
@@ -509,22 +522,35 @@ lane_at() { # index -> one line of JSON
 # layout fills TOP (the lane lines), TOPKIND and TOPWIDTH (each line's kind and width,
 # see body) and BOTTOM (the divider and the footer).
 # PANE_H: the pane's rows (0: no limit); a pane lower than the footer keeps its last rows.
+# body and bottom run again only when what they read changed (BODY_KEY, BOTTOM_KEY): a wheel
+# notch, or a redraw with nothing new, reuses the last lines and runs no jq.
 TOP=() TOPKIND=() TOPEL=() TOPWIDTH=() BOTTOM=() BOTTOMMAP=() PANE_H=0
+BODY_KEY="" BOTTOM_KEY="" BOTTOM_ALL=() BOTTOMMAP_ALL=()
 layout() { # width, interval, selected
-    local l rest
-    TOP=() TOPKIND=() TOPEL=() TOPWIDTH=() BOTTOM=() BOTTOMMAP=()
-    while IFS= read -r l; do
-        TOPKIND+=("${l%%|*}")
-        rest="${l#*|}"
-        TOPEL+=("${rest%%|*}")
-        rest="${rest#*|}"
-        TOPWIDTH+=("${rest%%|*}")
-        TOP+=("${rest#*|}")
-    done < <(body "$3" "$1")
-    while IFS= read -r l; do
-        BOTTOMMAP+=("${l%%|*}")
-        BOTTOM+=("${l#*|}")
-    done < <(bottom "$1" "$2")
+    local l rest key
+    key="$3|$1|$STYLE|$FOLDED|$SEEN|$CURID|$ARMED|$ALLCLOSED|$ORCH|$FILTER|$PEEK|$VIEW"
+    if [ "$key" != "$BODY_KEY" ]; then
+        TOP=() TOPKIND=() TOPEL=() TOPWIDTH=()
+        while IFS= read -r l; do
+            TOPKIND+=("${l%%|*}")
+            rest="${l#*|}"
+            TOPEL+=("${rest%%|*}")
+            rest="${rest#*|}"
+            TOPWIDTH+=("${rest%%|*}")
+            TOP+=("${rest#*|}")
+        done < <(body "$3" "$1")
+        BODY_KEY="$key"
+    fi
+    key="$1|$2|$STYLE|$SHEET|${MSG:-}|$KEY_HINT|$UPDATED|${GH_STALE:-}|$ALLCLOSED|$FILTER|$PEEK|$VIEW"
+    if [ "$key" != "$BOTTOM_KEY" ]; then
+        BOTTOM_ALL=() BOTTOMMAP_ALL=()
+        while IFS= read -r l; do
+            BOTTOMMAP_ALL+=("${l%%|*}")
+            BOTTOM_ALL+=("${l#*|}")
+        done < <(bottom "$1" "$2")
+        BOTTOM_KEY="$key"
+    fi
+    BOTTOM=(${BOTTOM_ALL[@]+"${BOTTOM_ALL[@]}"}) BOTTOMMAP=(${BOTTOMMAP_ALL[@]+"${BOTTOMMAP_ALL[@]}"})
     if [ "$PANE_H" -gt 0 ] && [ "${#BOTTOM[@]}" -gt "$PANE_H" ]; then
         l=$((${#BOTTOM[@]} - PANE_H))
         BOTTOM=("${BOTTOM[@]:$l}") BOTTOMMAP=("${BOTTOMMAP[@]:$l}")
@@ -912,7 +938,7 @@ button_at() { # map, column
 
 fold_state() { # lane JSON -> folded or unfolded, as body() draws it
     local name section toggled=0 closed=0
-    name="$(jq -r '.lane' <<<"$1")" section="$(jq -r '.section' <<<"$1")"
+    { IFS= read -r name; IFS= read -r section; } < <(jq -r '.lane, .section' <<<"$1")
     case "$FOLDED" in *"|$name|"*) toggled=1 ;; esac
     [ "$section" != closed ] || closed=1
     if [ "$toggled" -ne "$closed" ]; then echo folded; else echo unfolded; fi
@@ -1031,7 +1057,8 @@ act() { # key: click, wheel, the arrows, Shift+F, Shift+G and the sheet's keys (
         *) if [ "$SHEET" -eq 1 ]; then close_sheet # a click on the list only closes the sheet
            else click_list "$k"; fi ;;
     esac
-    [ "$sel" -lt "$(lane_count)" ] || sel=0
+    lane_count_cached
+    [ "$sel" -lt "$LANE_COUNT" ] || sel=0
 }
 
 click_list() { # the row's entry
@@ -1243,6 +1270,11 @@ case "${1:-}" in
             else
                 tick || continue
             fi
+            # a burst of wheel notches is drawn once, as in the live loop
+            case "$KEY" in
+                wheelup | wheeldown)
+                    [ "${BASH_VERSINFO[0]}" -lt 4 ] || ! { [ "$HAS_PENDING" -eq 1 ] || read -t 0; } || continue ;;
+            esac
             frame "$w" "$interval" "$sel" "$height" >/dev/null
         done
     fi
@@ -1345,9 +1377,9 @@ LAST_READ=$SECONDS polled=$SECONDS
 draw
 DIRTY=0
 while :; do
-    # a burst of drag reports is drawn once, when no more input waits (bash 4 can ask;
-    # bash 3.2 draws each one)
-    if [ "$DIRTY" -eq 1 ] && ! { [ "$KEY" = drag ] && [ "${BASH_VERSINFO[0]}" -ge 4 ] && { [ "$HAS_PENDING" -eq 1 ] || read -t 0; }; }; then
+    # a burst of drag reports or wheel notches is drawn once, when no more input waits (bash 4
+    # can ask; bash 3.2 draws each one). The wheel only moves SCROLL, so the notches add up.
+    if [ "$DIRTY" -eq 1 ] && ! { case "$KEY" in drag | wheelup | wheeldown) true ;; *) false ;; esac && [ "${BASH_VERSINFO[0]}" -ge 4 ] && { [ "$HAS_PENDING" -eq 1 ] || read -t 0; }; }; then
         draw
         DIRTY=0
     fi
