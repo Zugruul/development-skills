@@ -850,12 +850,19 @@ transition)
 migrate)
     need_lane
     if [ -n "$(yq -r '.state // ""' "$file")" ]; then
+        # an agent node stored done with result fail (PR #651): a failed node, as lane.sh node now stores it
+        if yq -e "$OLD_FAIL_YQ" "$file" >/dev/null 2>&1; then  # migrated once
+            update '.graph as $g | .nodes |= with_entries(if .value.status == "done" and .value.result == "fail" and ($g[.key].agent // null) != null then .value.status = "failed" else . end)' \
+                "migrated: an agent node done (fail) is a failed node"
+            mig=1
+        fi
         # the old status writer's keys, once: the engine proves done from the definition of done
         if yq -e 'has("recorded_done") or has("reopen")' "$file" >/dev/null 2>&1; then  # migrated once
             update 'del(.recorded_done, .reopen)' "migrated: recorded done dropped; the engine proves done from the definition of done"
             printf 'MIGRATED %s %s\n' "$lane" "$(yq -r '.state' "$file")"; exit 0
         fi
-        printf 'MIGRATED NOTHING %s\n' "$lane"; exit 0
+        if [ -n "${mig:-}" ]; then printf 'MIGRATED %s %s\n' "$lane" "$(yq -r '.state' "$file")"; else printf 'MIGRATED NOTHING %s\n' "$lane"; fi
+        exit 0
     fi
     # the old stage rule, copied once: status, cleanup and the node states only
     update "$STATE_JQ"'
