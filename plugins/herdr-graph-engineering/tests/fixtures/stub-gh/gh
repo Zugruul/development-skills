@@ -13,7 +13,7 @@
 #   api -i graphql -f query=Q  the fetcher's batched query (ghfacts.sh): each alias pN: pullRequest
 #                      (number: N) answers from gh.json (by URL) or pr-N.json, each bK:
 #                      pullRequests(headRefName: B) from head-<B>.json; the reviews from
-#                      reviews-N.json. $GH_STUB_DIR/gh-ratelimit: HTTP 403 "API rate limit already
+#                      reviews-N.json (reviews-fail fails the query). $GH_STUB_DIR/gh-ratelimit: HTTP 403 "API rate limit already
 #                      exceeded", exit 1 (its content, when a number, is the retry-after header)
 #   api -i repos/O/R/pulls?...  the ETag gate: with $GH_STUB_DIR/etag, 304 when If-None-Match
 #                      equals it, else 200 with that ETag
@@ -40,6 +40,8 @@ if [ "${1:-} ${2:-}" = "api -i" ]; then
         exit 1
     fi
     if [ "$path" = graphql ]; then
+        # $GH_STUB_DIR/reviews-fail fails the query, as the REST read of the reviews did
+        [ ! -f "$d/reviews-fail" ] || { printf 'HTTP/2.0 502 Bad Gateway\r\n\r\n{"message":"Server Error"}\n'; exit 1; }
         # the base repository: r: repository(owner: "O", name: "R")
         nwo="$(sed -nE 's/^query \{ r: repository\(owner: "([^"]+)", name: "([^"]+)"\).*/\1\/\2/p' <<<"$q")"
         rev() { # N: the GraphQL review nodes of reviews-N.json

@@ -10,7 +10,7 @@ F_TMP="$(mktemp -d)"
 F_REPO="$F_TMP/repo"
 git init -q -b main "$F_REPO" && git -C "$F_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 F_DIR="$F_REPO/.git/herdr-graph"
-fd() { local s="$1"; shift; (cd "$F_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$F_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$F_TMP" GH_STUB_DIR="$F_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+fd() { local s="$1"; shift; (cd "$F_REPO" && unset HERDR_PANE_ID HERDR_GRAPH_IN_TICK && export XDG_CONFIG_HOME="$F_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$F_TMP" GH_STUB_DIR="$F_TMP" NO_COLOR=1 && gh_run "$s" "$@"); }
 fl() { yq -r "$2" "$F_DIR/$1.yaml"; }
 printf '{}' >"$F_TMP/state.json"
 fdef() { printf '%s\n' "$2" >"$F_TMP/$1.yaml"; echo "$F_TMP/$1.yaml"; }
