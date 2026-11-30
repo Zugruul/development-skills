@@ -169,7 +169,7 @@ check "the merge record names it" "every CI check that ran passed; skipped, not 
 rm "$A_REPO/.git/herdr-graph/k.yaml"  # the sweeps below count the lanes that wait
 rm "$A_TMP/annotations-42.json"
 a decide seen >/dev/null
-check "auto-merge skill: billing counts as skipped" "counts as skipped" "$(cat "$PLUGIN/skills/auto-merge/SKILL.md")"
+check "auto-merge skill: billing counts as skipped" "counts as skipped" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 ag() { git -C "$A_TMP/wt-m" -c user.name=t -c user.email=t@t "$@"; }
 ready() { agh "$(apr m 1 OPEN)"; check "$1" "MERGE READY m" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"; }
 echo one >"$A_TMP/wt-m/own.txt"; mkdir -p "$A_TMP/wt-m/plugins/p"; printf 'name = "p"\nversion = "0.1.0"\n' >"$A_TMP/wt-m/plugins/p/herdr-plugin.toml"

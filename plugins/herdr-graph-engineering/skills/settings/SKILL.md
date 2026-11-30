@@ -1,0 +1,215 @@
+---
+name: settings
+description: Turns a graph engineering setting on or off, or shows it - afk, auto-merge, auto-done, auto-close, auto-update, feedback, ignore-ci, ci-local - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
+allowed-tools: Bash, AskUserQuestion
+---
+
+# Settings
+
+**Clients.** If this skill folder is a symlink (an install by the repository's `./install-skills.sh`), take `../../` from the folder it links to (`cd -P <this skill folder> && pwd` prints it). Only Claude Code fills in the argument placeholder: in a client that leaves that placeholder as it is, take the argument from the user's message. Where this skill says AskUserQuestion, use your client's question tool: AskUserQuestion in Claude Code, `question` in OpenCode, `request_user_input` in Codex when it is offered. Without a question tool (Codex by default), ask in plain text with lettered options, end your turn and wait.
+
+Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: a setting name, `on`, `off`, `status` or `clear`, and a scope.
+
+Every setting is **off by default**, and a new orchestrator session starts off. **Only the user's command changes one**: never from other words, from AFK or from another setting.
+
+## The table
+
+| name | values | default | scopes | repository file | what the engine does |
+| --- | --- | --- | --- | --- | --- |
+| `afk` | on, off, status (tiers 1 or 1,2; lanes; until) | off | session | no | decides the safe things itself and records each one; a human node under AFK with auto-merge gets a second opinion, never a wait |
+| `auto-merge` | on, off, status | off | session, repository, lane | no | lands a landable lane: bump, then `merge.sh` (the only merge path) |
+| `auto-done` | on, off, status | off | session, repository, lane | no | releases a merged lane's agents, then DONE |
+| `auto-close` | on, off, status | off | session, repository, lane | no | closes a DONE lane and releases what it created (`engine.sh close`) |
+| `auto-update` | on, off, status | off | session, repository | no | updates the installed plugins when a pull request merges in their repository |
+| `feedback` | on, off | off | session | no | collects notes on the flow before a lane is cleaned up |
+| `ignore-ci` | on, off, status, clear | off | session, repository, lane | yes | a GitHub check that did not pass counts as skipped (`src/ci.sh`); GitHub's own rules still apply |
+| `gate` | a command | none | repository file | yes | the gate the lane-type question proposes (and ci-local takes) |
+| `ci-local` | on, off, status, clear | off | session, repository, lane | no | a new lane takes the repository's `gate` without the question |
+| `done` | a definition (`done.sh set --level`) | the pattern's done | lane, repository, team, user | no | what counts as done (`src/defn.sh`); the first level found wins, whole |
+| `stuck` | `HERDR_GRAPH_STUCK` state=seconds | planning 60, working 60, reviewing 45, landable 20, merged 5, done 10 min | user | no | recovery first, then one question; the retry clock's advice |
+| `cap` | `HERDR_GRAPH_CAP` number | none | user | no | the engine starts no agent past it |
+
+The repository file is `<checkout>/.herdr-graph/settings.yaml`, committed by the user. It may hold only the keys marked yes (`REPO_SETTING_KEYS` in `src/common.sh`); any other key there is ignored and said. Every session setting wins over it.
+
+## Set it
+
+1. Read the argument: the name, `on`/`off`/`status`/`clear`, and a scope: `session`, `repo` (or a repository path), or `lane <name>`.
+2. If it lacks `on`/`off`, or `on` lacks a scope, ask with one AskUserQuestion dialog, recommended first, with a preview of the resulting setting (without a question tool, ask in plain text and wait). Question 1: "<name>?" with **Off** first, then **On**. Question 2: "For what?" with "One lane" (name them), "This repository", "This whole session". No answer means off. `status` asks nothing.
+3. Run `bash "../../scripts/session.sh" setting <name> <on|off|status|clear> [--repo <dir> [--lane <lane>]] --session <session>`. The session is what `bash "../../scripts/session.sh" find --pane "$HERDR_PANE_ID"` prints (nothing: `graph`). A narrower scope wins: off for one lane wins over on for its repository; a plain `off` turns every scope off.
+4. Say in one line what is on or off.
+
+## `afk`: AFK
+
+**Only this command turns AFK on or off.** Never ask whether the user is AFK. Never turn it on from their words ("I'm leaving"), from silence, or from a dialog that timed out: say the command instead. The one other way it goes off is their own "no" to "still away?" below.
+
+### The command
+
+| Argument | Run |
+| --- | --- |
+| `on` | `bash "../../scripts/session.sh" afk on --session <session>` |
+| `on` with words | add the matching flags: `tier1` → `--tiers 1`; `cleanup` → `--cleanup` (remove merged worktrees); `lanes=a,b` → `--lanes a,b`; `no-queued` → `--no-queued`; `until=2026-11-27T22:00:00Z` → `--until ...` |
+| `off` | `bash "../../scripts/session.sh" afk off --session <session>`, then "When the user is back" |
+| `status` or nothing | `bash "../../scripts/session.sh" afk status --session <session>` |
+
+The session is what `bash "../../scripts/session.sh" find --pane "$HERDR_PANE_ID"` prints (nothing: `graph`).
+
+The default scope: tiers 1 and 2, all lanes, queued ideas, **no** worktree removal, until the user returns. Worktree removal is on only when the user typed `cleanup`.
+
+After `on`, show the script's lines as they are, including that AFK cannot answer this chat's own permission prompts (one stops everything; never change permission settings for it). If `notify.sh list --session <session>` says Herdr notifications are off, say that too.
+
+### While AFK is on
+
+- **Record before you act**: `bash "../../scripts/decide.sh" add --tier N --class C --lane L [--node N] --what "..." --why "..." [--source "..."] [--second-opinion FILE] --reversible yes|no|partly --undo "..."`. If it refuses, the thing waits. Be honest about undo: a sent answer or a started agent cannot be unsent.
+- For anything that waits, **do not open a question dialog** (it would freeze every lane). First check "Human nodes while AFK and auto-merge are on". Record the question (`lane.sh ask`; a human node under that rule: with `--kind human --source afk-waits`), send `herdr notification show "<lane> needs you" --body "<question>" --sound request`, and keep the other lanes moving.
+
+| Tier 1: alone, recorded | Condition (class) |
+| --- | --- |
+| Start a ready node | a gate too (`gate.sh --detach`, the approved command), at once; for an agent the standing kind, else the recommended one; a review never by the implementer's kind. A new worktree only under a standing worktree approval (`start-node`) |
+| Retry | only through `lane.sh retry`, within its maximum (`retry`) |
+| Check and record a result | only after the evidence checks of the orchestrate skill pass (`record-result`) |
+| Answer a lane agent's question | only when the answer follows directly from the user's recorded words (idea, note, answer) or a standing answer; quote them in `--source` (`answer`). No quote: it waits |
+| Prompt a stopped agent to finish | once per run (`prompt-finish`) |
+| Close finished tabs | only what `close-done.sh` allows (`close-tab`) |
+| Rerun a gate that `merge.sh` calls stale; the same approved command only | auto-merge on for the lane (`rerun-stale-gate`) |
+| Push the lane branch; check and record the **draft** pull request the lane's implementer opened or updated | a plain push only (`push-branch`, `draft-pr`) |
+| Decline to post at a human node a poster needs; auto-merge on for the lane (below) | `no-post` |
+| Start a queued idea | only if the scope includes queued ideas and a standing worktree approval covers it (`start-queued`) |
+
+| Tier 2: only with a second opinion | Class |
+| --- | --- |
+| A choice inside the lane checkout that the user's words do not settle and a commit can undo | `choice` |
+| Replace a failed or gone agent with another kind; never while the old one may still write | `replace-agent` |
+| Rerun a lost gate, or stop a stalled one; the same approved command only | `rerun-gate` |
+| Decide a human node that does not post; auto-merge on for the lane (below) | `human-node` |
+
+**The second opinion**: start a fresh read-only agent of another kind. Give it the question, the options and the sources, **not** your preference. Act only if it agrees with you, and save its answer to a file for `--second-opinion`. If you disagree, or no other kind is installed, it waits.
+
+**Tier 3 always waits**, whatever the scope: approve, request changes, mark ready, merge (the one exception is auto-merge, below), force-push; posting or editing anything on a pull request or issue, forwarding review findings, every `human` node and `{human:}` done check (the one exception is the next section, with auto-merge on); deleting or removing a worktree, branch, file or lane (the one exception is the removal below), `lane.sh clear`, discarding changes; anything outside a lane checkout except your own state, scratch and the draft pull request above; secrets, logins, spending, installs, settings; a startup dialog or tool permission prompt with no matching standing answer, and any "always allow"; a new repository, an unseen gate command, running a planner's graph; going past a retry limit, dropping a check, widening scope or AFK's scope, changing a done criterion; adopting an agent; starting an improvement lane; `lane.sh dismiss`.
+
+### Human nodes while AFK and auto-merge are on
+
+While AFK is on and auto-merge is on for the lane, **no human node and no `{human:}` done check makes a lane wait**. This is the whole rule; the other skills point here. `ready.sh` prints `AFK <node>: decide now, ...` for each node it covers. **Decide it at once**, in the same turn: open no dialog, send no "needs you" notification, and do not wait for the user.
+
+| Human node | Decision | Record before you act |
+| --- | --- | --- |
+| **Posting**: a `poster` needs it (a review or a review stack) | do not post; route each finding to a fix lane. Ask nobody, and take no second opinion | `decide.sh add --tier 1 --class no-post --lane L --node N --reversible yes ...` |
+| Any other node, or a `{human:}` done check (no `--node`), whose decision can be undone or does no harm | a second opinion, as below: give it the question, the options and the sources, never your preference | `decide.sh add --tier 2 --class human-node --lane L [--node N] --second-opinion FILE --reversible yes ...` |
+
+Then record the node: yes is `lane.sh node --lane L --node N --status done --result pass`, no is `--result fail`. A question already open on it: answer it with `lane.sh answer` first.
+
+- **Do not post**: record the node `--result fail`, so its posts are skipped. Send each finding to the agent that owns the reviewed pull request (`review-owner.sh --pr <url>`), as the orchestrate skill's "Reviews" step 8 does after a yes, without asking. With no live owner, start a fix lane with the findings file as its brief when the scope has queued ideas and a standing worktree approval covers it; else queue it (`session.sh add --list queued`). Record `forwarded` for what was sent. The review lane then finishes and its tabs close.
+- **It still waits** when the second opinion disagrees, no other kind is installed, the decision cannot be undone, it needs something that stays tier 3 (posting or editing anything on a pull request or issue is never decided this way), or tier 2 is outside the scope. Say so: `lane.sh ask --lane L --node N --kind human --source afk-waits --text "<question, and why it waits>"`. The lane then shows under NEEDS YOU. Until then, `status.sh` and the panel show it as moving.
+- `close-done.sh` closes the reviewer tabs as soon as each draft is recorded as a file (`--ref <path>`): the second opinion and the fix lane read the files.
+
+**Merged lanes.** Auto-merge is separate from AFK (the `settings` skill, `auto-merge`): when it is on for a lane, `bash "../../scripts/merge.sh" run --lane L --repo R` merges after its own checks and records it; run its sweep as that skill says. When the scope has worktree removal and a cleanup question is waiting, `bash "../../scripts/cleanup.sh" run --afk --lane L --repo R` removes the worktree only if all of its nine checks hold, and records it; on `AFK WAIT` the lane waits for the user.
+
+These are written rules: no hook blocks a command. Follow them exactly.
+
+### When the user is back
+
+A message that is really theirs while AFK is on (the hook adds a reminder; the watcher's `graph:` messages, agents' output and other sessions never count; a panel answer is theirs):
+
+1. Show `bash "../../scripts/decide.sh" digest --session <session>` first, the table as it is.
+2. Ask "still away?" in one AskUserQuestion: "Yes, stay AFK" or "No, I'm back". Under yes, do what they asked and stay on.
+3. On no, or on `/herdr-graph-engineering:afk off`: `session.sh afk off`, show the digest if not shown, `decide.sh seen`, then ask what waited, as the orchestrate skill's "When an event arrives" says.
+
+## `auto-merge`: Auto-merge
+
+When you turn it on, also say what it allows, in these words: "I may merge this pull request after its gate and reviews pass. A draft pull request is marked ready first."
+
+Auto-merge is **off by default**, and a new orchestrator session starts off. **Only this command changes it.** Never turn it on from other words, from AFK, or because a lane is waiting to merge.
+
+
+### What on means
+
+Only `bash "../../scripts/merge.sh" check|run --lane L --repo R [--method squash|merge|rebase]` merges; never run `gh pr merge` yourself. It merges only when, all together: auto-merge is on for the lane; the pull request is the lane's recorded one; it is no review lane; no question is open; every node passed (or was skipped, never a gate or a review), with at least one gate; no extra done criterion written as a missing ask (`ask <n>: ...`) is unmet (other criteria, which may need the merge first, do not block it); each gate and each review of the code (one that needs the last implementer node; a plan review does not count here) passed on the pull request's head commit, or on an older one since which the lane's own diff is the same (only merges of the base, version lines and changelog files; base edits next to the lane's lines count as part of a merge that Git made cleanly, with no hand edit); each `plugins/<name>/` that the branch changes has a version above the one on the base, which it fetches from `origin` first; the checkout is clean and pushed; no changes requested or required review missing; no conflict; every CI check passed (one exception: billing, below). It marks a draft ready first, because GitHub merges no draft, and merges only that commit. It pushes only to re-bump a version conflict (below). It never approves, force-pushes, uses `--admin` or `--auto`, or deletes a branch. For every lane but an `atomic` one, pick `--method` as the repository's history does (default `squash`).
+
+**`atomic` lanes.** A squash loses their commits, so for an `atomic` lane the default is `rebase`, and `merge.sh` never changes the method by itself. Before it marks anything ready it checks, for `rebase`, that the repository permits it, that the branch has no merge commit and that GitHub says it is rebaseable; and with no `--method`, that no `accept-broken` note names a commit of the branch. Its `NOT MERGEABLE` message names what fails and what each remaining method does on main: put that to the user as it stands. You pass `--method` for an `atomic` lane only after the user's answer. The watcher sends `merge-ready` only when `check` passes, so it never wakes you for a method problem: at lane done, run `merge.sh check` yourself and ask when it stops for this reason.
+
+**Sweep, so a finished lane reaches MERGED by itself.** When a lane's last node passes, check its brief first (the `orchestrate` skill, "Check the brief before done"), and record each missing ask: the sweep merges at once. While auto-merge is on, run `bash "../../scripts/merge.sh" sweep --repo R` (each repository you run lanes in) after every event and every recorded node result. It runs the same checks, merges what passes and prints `MERGED <lane> <pr>` or `WAIT <lane> <reason>; next: <action>`. Do each `next:` action yourself when your permissions and, under AFK, its tiers allow it; else it waits for the user. A ready gate that never ran (`start gate N (gate.sh --detach)`): start it at once, as the `orchestrate` skill starts a gate node, ending with `gate.sh ... --detach`; under AFK this is tier 1 (`start-node`), so record it and do not wait for the user. A merged pull request (`the pull request is MERGED; next: run cleanup.sh check`): run that check, whatever the node states are. A stale gate (`rerun gate N on <commit>`): start it again with `gate.sh` without asking; under AFK, first record it (`decide.sh add --tier 1 --class rerun-stale-gate`). A stale review: run the reviewer again on that commit. Only a review that needs the last implementer node can be stale; a plan review never is. `status.sh` and the panel show such a lane as "waiting to merge: <reason>".
+
+**One merge queue per repository.** The sweep takes the lanes with a pull request and auto-merge on in queue order: priority first (`lane.sh set --lane L --key priority --value emergency|high|normal|low`, default `normal`), then first in, first out, by when the lane's implementer first passed or its pull request was first recorded. Set a priority only when the user asks for it, or for a fix they call urgent (`emergency`). Merge with the sweep: `merge.sh run` on one lane does not look at the queue, so use it only for the lane the sweep would merge. `status.sh` and the panel show each place as "queue 2/5".
+
+- **The head is protected.** While a gate, a review or CI of the head runs (or is the next step) on a commit that includes the base, a ready lane behind it prints `WAIT <lane> held for queue head <head>`. Do not merge it, by hand or with `merge.sh run`: moving the base would cost the head another round. Finish the head's round first.
+- **The head is skipped** while it waits on its implementer, a person or a fix (a failed node or check, a conflict, a head without the base), and after 45 minutes on one commit (`HERDR_GRAPH_QUEUE_HOLD`, in minutes). Its line says `head <lane> skipped: <why>`, and the next ready lane may merge.
+- **An emergency lane** goes first and is never held.
+
+**Versions are set only at merge time, and the sweep refuses a lane without one.** For a lane with no new version, or whose number another merge has reached or passed, the sweep and `merge.sh run` print `plugin <name> is at <v> on the branch, not above <v> on <base>`. The `next:` action is the `bump-at-merge.sh` command it prints, then a push of the lane branch. Its commit and its clean merge of the base keep the gate and review passes. A conflict is a separate case, which `merge.sh run` handles: see the `concurrency` skill, "Version bumps happen once, at merge time".
+
+**Billing.** A CI job that GitHub never started because of failed payments or the spending limit counts as skipped, not failed. Every annotation of its check run must say so. All the other conditions still hold, the local gate included. A check that ran and failed, a cancelled or pending check, and a job not started for another reason still block the merge. The `MERGE READY` and `MERGED` lines and the merge record name the skipped checks: include them in your report. Do not wait for CI on GitHub for them; if their result is needed, run them locally.
+
+It applies whether the user is present or AFK. Every merge is recorded for the user like any AFK decision (`decide.sh digest`): show it in your next report. `NOT MERGEABLE` names what is missing: wait or fix it; never work around it. `MERGE FAILED`: tell the user, and try nothing else.
+
+With AFK also on, no human node makes a lane wait: decide each at once, as the `herdr-graph-engineering:afk` skill's "Human nodes while AFK and auto-merge are on" says.
+
+With auto-merge off, a merge always waits for the user, and the orchestrator does not merge even on their yes: they merge, or they turn auto-merge on.
+
+## `auto-done`: Auto-done
+
+Auto-done is **off by default**, and a new orchestrator session starts off. **Only this command changes it.** Never turn it on from other words, from AFK or from another toggle.
+
+
+### What on means
+
+`bash "../../scripts/cleanup.sh" check` then runs `dispose.sh` for a lane that is recorded done and ready (its pull request merged or its review posted, the checkout clean and pushed). It records each agent's kind and session id, closes its pane and records the disposal for the user (`decide.sh digest`). It never disposes of a working or blocked agent, or an adopted one, and never removes a worktree (that is auto-close).
+
+With auto-done off, ask the user, and only on their yes run `bash "../../scripts/dispose.sh" --lane L --repo R --yes`.
+
+## `auto-close`: Auto-close
+
+Auto-close is **off by default**, and a new orchestrator session starts off. **Only this command changes it.** Never turn it on from other words, from AFK or from another toggle.
+
+
+### What on means
+
+`bash "../../scripts/cleanup.sh" check` then removes the worktree of a DONE lane (its agent disposed of) and closes the lane, only when every removal check of an AFK removal holds: a merged pull request lane, every node and extra criterion done, a clean and pushed checkout, no ignored file that is not build output, no other agent or lane in it, no open question. Never `--force`; the branch is kept; each removal is recorded for the user (`decide.sh digest`). Otherwise it prints `AUTOCLOSE WAIT` with the reason and asks the cleanup question as usual. `bash "../../scripts/restore.sh" --lane L --repo R` (the panel's `[restore]`) brings a closed lane back with its worktree and its agent.
+
+With auto-close off, a worktree is removed only on the user's yes (`cleanup.sh`).
+
+## `auto-update`: Auto-update
+
+Auto-update is **off by default**, and a new orchestrator session starts off. **Only this command changes it.**
+
+
+### What on means
+
+`merge.sh` (after its merge) and `cleanup.sh check` (a merge done elsewhere, also from the sweep) run `self-update.sh merged`, once per pull request. It does something only when the repository is the source of an installed marketplace. It sees only the pull requests of lanes. To update by hand, at any time: `bash "../../scripts/self-update.sh" run --repo <dir>` (safe to run twice).
+
+- A local checkout is fast-forwarded only when it is on `main` and clean. On `SKIP checkout`, tell the user why; never stash, commit, switch or reset there.
+- Claude Code: `claude plugin marketplace update`, then `claude plugin update` for each plugin behind. Codex: `codex plugin marketplace upgrade` (a Git marketplace), then `codex plugin add` for each plugin behind. Herdr: `herdr plugin update ID --yes`, tried twice, and the graph panel toggled twice when its plugin changed. OpenCode (and any `./install-skills.sh` install): the installer runs again.
+
+### The report
+
+Show the user every `UPDATED`, `SKIP` and `FAILED` line. On `RESTART:`, say that this chat keeps the old skills and hooks until it restarts (one exception, seen in Claude Code with a marketplace added from a local folder: its hook scripts run from that folder, so they change as soon as the folder does). Do not restart it yourself. On the watcher's `plugins/- self-updated` event (a merge seen by the sweep), run `bash "../../scripts/self-update.sh" report --session <session>`, which prints the kept report once. On `FAILED`, tell the user; try nothing else but `self-update.sh run`.
+
+## `feedback`: Feedback loop
+
+The feedback loop is **off by default**. The choice holds for one orchestrator session and is stored in that session's file (`session.sh`), so it survives a compaction; a new session starts off again.
+
+### Toggle it
+
+1. Find the session: `bash "../../scripts/session.sh" find --pane "$HERDR_PANE_ID"` prints its name (no output: use `graph`). Show the current state: `bash "../../scripts/feedback.sh" state --session <name>` prints `FEEDBACK on` or `FEEDBACK off`.
+2. If the user already said on or off (the argument `$ARGUMENTS`, or their message), use that. Otherwise ask once. With a question tool (AskUserQuestion in Claude Code, the question tool in OpenCode) ask "Turn the feedback loop on for this session?" with two options: **Off** first (the default: nothing is collected) and **On** (before each lane is cleaned up, its live agents and the orchestrator write how the whole flow, and the repository's documentation, could have been better; general lessons can later become pull requests to this plugin and to that documentation). Without a question tool (Codex), ask the same question in plain text and wait for the answer. No answer counts as off.
+3. Record it: `bash "../../scripts/session.sh" set --key feedback --value on --session <name>` (or `off`). With no session file yet this creates it; the orchestrator fills in its pane at its start.
+4. Say in one line what is now on or off.
+
+### What on means
+
+The `orchestrate` skill holds the steps (its section "Feedback loop"). In short:
+
+- **Before a lane is cleaned up**, `cleanup.sh` prints `FEEDBACK <lane>` and refuses `cleanup.sh run` until the orchestrator asked the lane's still-live agents how the whole flow (pattern, roles, briefs, gates, reviews, panel, scripts, orchestrator behaviour) could have been better, and wrote its own note: `feedback.sh add --from orchestrator --lane <lane> --text ...`.
+- **Two targets, kept apart**: notes and lessons about the plugin's flow (the default), and notes and lessons about the repository's documentation the lane worked in (`--target repo --repo R`: its agent instructions, READMEs and docs: missing or wrong guidance, rules agents tripped over, context that was hard to find, too much or too little to read, commands that did not work as documented). Each improvement lane gets only its own target's lessons.
+- **What helped is asked too**: which guidance helped or prevented a mistake. A note that someone read something and did not need it never becomes a deletion by itself.
+- **Raw notes stay outside every repository**, in the user's state folder (`feedback.sh path`). They may hold task details; they never leave that folder.
+- **Lessons** are general rules the orchestrator writes from the notes. `feedback.sh lesson` stores one only when the sanitiser finds no task detail in it: never a detail of a task (repository or service names, paths, branches, pull request or ticket numbers, links, commit ids, code, people, emails, secrets, the user's own words).
+- **Improvement lanes**: from time to time, or when the user asks, the orchestrator offers a lane whose brief is the open lessons of one target only. In the plugin's own repository it edits only the plugin's instructions, skills, roles, patterns and scripts. In a repository the lanes worked in it edits only that repository's documentation (`AGENTS.md`, `CLAUDE.md`, READMEs, docs), following that repository's own rules for pull requests. A repository lesson is held to a harder bar: it must help other tasks there, so it never names the task, ticket, pull request, branch, service-specific bug or data that produced it, and holds no identifiers or code.
+- **Keeping what is there**: improvement lanes add and extend. They run the `improve` pattern, whose second agent checks that existing expertise is preserved, and the orchestrator runs its own copy of the preservation check (`guard.sh`), which reports every instruction sentence removed, changed or moved; only the user's yes, per finding, allows one.
+- **Lessons keep their support**: each names the notes and lanes behind it, and counts as used only after its pull request merged.
+
+Turning it off stops collecting; notes and lessons already written stay in the state folder (`feedback.sh show`).
+
+## `ignore-ci`: Ignore CI
+
+The argument is `$ARGUMENTS`: `on`, `off` or `status`, and a scope: `repo` (or a repository path), `session`, or `lane <name>`. Without a scope, ask "For what?" with "One lane" first, then "This repository", "This whole session". Then run `bash "../../scripts/session.sh" setting ignore-ci <on|off|status> [--repo <dir> [--lane <lane>]]` and say in one line what is on.
+
+It changes only this plugin's merge check (`src/ci.sh`). A check that GitHub itself requires (branch protection or a ruleset) still applies: GitHub refuses the merge, and the lane asks you. A job GitHub never started over billing counts as skipped without this setting.

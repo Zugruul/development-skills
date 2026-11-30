@@ -73,7 +73,7 @@ u() { # script args...: with every client folder in the temporary folder
 ulog() { cat "$U_TMP/log" 2>/dev/null; }
 HOME="$U_TMP/home" OPENCODE_CONFIG_DIR="$U_TMP/home/oc" bash "$U_REPO/install-skills.sh" opencode --global >/dev/null
 
-check "the skill says which hooks change without a restart" "its hook scripts run from that folder" "$(cat "$PLUGIN/skills/auto-update/SKILL.md")"
+check "the skill says which hooks change without a restart" "its hook scripts run from that folder" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 
 echo "-- the toggle"
 check "off by default" "AUTOUPDATE off" "$(u session autoupdate status)"
@@ -186,5 +186,5 @@ out="$(u engine tick --repo "$U_REPO" --lane y 2>&1)"
 check "on only in the owner's session: updates" "UPDATED claude demo@mk" "$out"
 check_absent "no missing function" "command not found" "$out"
 
-check "the skill sets only this toggle" "session.sh\" autoupdate on" "$(cat "$PLUGIN/skills/auto-update/SKILL.md" 2>/dev/null)"
+check "the skill sets only this toggle" "session.sh\" setting" "$(cat "$PLUGIN/skills/settings/SKILL.md" 2>/dev/null)"
 rm -rf "$U_TMP"

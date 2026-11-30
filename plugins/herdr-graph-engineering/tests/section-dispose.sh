@@ -103,7 +103,7 @@ check "DONE" "done" "$(xsec c)"
 x cleanup check --repo "$X_REPO" --lane c >/dev/null 2>&1
 check "auto-close does not take it again" "done" "$(xsec c)"
 
-skill="$(cat "$PLUGIN/skills/auto-close/SKILL.md")"
+skill="$(cat "$PLUGIN/skills/settings/SKILL.md")"
 check "skill auto-close: restore.sh brings a lane back" 'restore.sh" --lane L --repo R' "$skill"
 check_absent "skill auto-close: not lane.sh restore" "lane.sh restore\` brings" "$skill"
 

@@ -90,8 +90,8 @@ check "the checkout is still there" "yes" "$([ -d "$O_TMP/wt-hand" ] && echo yes
 
 echo "== skills: the proactive rules =="
 orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
-afk="$(cat "$PLUGIN/skills/afk/SKILL.md" 2>/dev/null)"
-am="$(cat "$PLUGIN/skills/auto-merge/SKILL.md" 2>/dev/null)"
+afk="$(cat "$PLUGIN/skills/settings/SKILL.md" 2>/dev/null)"
+am="$(cat "$PLUGIN/skills/settings/SKILL.md" 2>/dev/null)"
 check "orchestrate: starts with start.sh" 'bash "../../scripts/start.sh"' "$orch"
 check "orchestrate: has the section events point to" "## When an event arrives" "$orch"
 check "orchestrate: asks at once, in a dialog, after recording it" "lane.sh asked" "$orch"

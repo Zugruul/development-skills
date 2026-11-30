@@ -278,8 +278,8 @@ f session set --key feedback --value on >/dev/null
 check "resume shows the loop on with its counts" "FEEDBACK LOOP: on" "$(f resume --session graph 2>&1)"
 
 echo "== feedback: the skill and the docs =="
-fl="$(cat "$PLUGIN/skills/feedback-loop/SKILL.md" 2>/dev/null)"
-check "feedback-loop: frontmatter names it" "name: feedback-loop" "$fl"
+fl="$(cat "$PLUGIN/skills/settings/SKILL.md" 2>/dev/null)"
+check "feedback-loop: frontmatter names it" "name: feedback-loop" "$(cat "$PLUGIN/skills/feedback-loop/SKILL.md")"
 check "feedback-loop: stores the choice in the session" 'session.sh" set --key feedback' "$fl"
 check "feedback-loop: off by default" "off by default" "$fl"
 check "feedback-loop: asks with the question tool where there is one" "AskUserQuestion" "$fl"

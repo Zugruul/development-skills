@@ -60,7 +60,7 @@ check "so does the panel" "next: start gate tests" "$(ms panel --frame --width 1
 ms lane node --repo "$M_REPO" --lane gt --node tests --status running >/dev/null
 check "a running gate is not started again" "next: finish or retry them" "$(mcheck gt)"
 check "and status drops the action" "" "$(mrow gt .next)"
-check "auto-merge skill: start the ready gate" "start gate N (gate.sh --detach)" "$(cat "$PLUGIN/skills/auto-merge/SKILL.md")"
+check "auto-merge skill: start the ready gate" "start gate N (gate.sh --detach)" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 # shellcheck disable=SC2016
 check "orchestrate skill: under AFK tier 1" 'tier 1 (`start-node`)' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 
