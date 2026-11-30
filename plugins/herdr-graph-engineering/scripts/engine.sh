@@ -672,16 +672,19 @@ start_ready() {
 }
 
 # fail_route REPO FILE: each failed node, and each done one that asks for changes, gets its route in
-# this tick: its retry edge (a DO line for lane.sh retry), else one question to the user per failure
-# (kind failed, its source the node and its revision, so a later tick does not ask again)
+# this tick: its retry edge (a DO line for lane.sh retry); else, for an agent node, one question to the
+# user per failure (kind failed, its source the node and its revision, so a later tick does not ask
+# again); else a DO ask line (a gate such as atomic's commits: its reference gives the choices)
 fail_route() {
-    local r="$1" f="$2" lj n node to rev ref
+    local r="$1" f="$2" lj n node to rev agent ref
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
-    while IFS=$'\x1f' read -r node to rev ref; do
+    while IFS=$'\x1f' read -r node to rev agent ref; do
         [ -n "$node" ] || continue
         if [ -n "$to" ]; then
             printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s)\n' "$n" "$node" "$n" "$node" "$to"
+        elif [ -z "$agent" ]; then
+            printf 'DO %s ask %s: it failed and has no retry edge; ask the user what now\n' "$n" "$node"
         else
             lane_sh ask --repo "$r" --lane "$n" --kind failed --source "$node:$rev" \
                 --text "$node failed${ref:+ ($ref)} and has no retry edge. What now: rerun it, skip it, or close the lane?" >/dev/null &&
@@ -692,7 +695,7 @@ fail_route() {
         | select($s.status == "failed" or ($s.status == "done" and $s.result == "changes"))
         | ($s.rev // 0 | tostring) as $rev
         | select(any(($l.questions // [])[]; .kind == "failed" and .source == "\($k):\($rev)") | not)
-        | [$k, ($l.graph[$k].retry.to // ""), $rev, ($s.ref // "")] | join("\u001f")' <<<"$lj")
+        | [$k, ($l.graph[$k].retry.to // ""), $rev, ($l.graph[$k].agent // ""), ($s.ref // "")] | join("\u001f")' <<<"$lj")
 }
 
 # ---- E.6 landing -----------------------------------------------------------------------------
