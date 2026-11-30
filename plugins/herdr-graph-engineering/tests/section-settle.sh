@@ -87,7 +87,7 @@ check "a skip by nobody named is refused by merge.sh" "nodes not passed: tests" 
 
 echo "== settle: close needs permission, never while paused (M12) =="
 st_ lane new --repo "$S_REPO" --lane inv --pattern investigate --idea x >/dev/null
-st_ lane node --repo "$S_REPO" --lane inv --node investigate --status "done" --result pass >/dev/null 2>&1
+st_ lane node --repo "$S_REPO" --lane inv --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1
 check "a finished report lane is done" "done" "$(sl inv .state)"
 out="$(st_ engine close --repo "$S_REPO" --lane inv 2>&1)"; rc=$?
 check_rc "auto-close off: no close" 6 "$rc"
@@ -108,7 +108,7 @@ check "the permission is recorded" "close: the user said yes" "$(sl inv '.histor
 
 echo "== settle: an open pull request keeps the lane open =="
 st_ lane new --repo "$S_REPO" --lane dr --pattern investigate --idea x --branch feat/dr >/dev/null
-st_ lane node --repo "$S_REPO" --lane dr --node investigate --status "done" --result pass >/dev/null 2>&1
+st_ lane node --repo "$S_REPO" --lane dr --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1
 st_ lane set --repo "$S_REPO" --lane dr --key pr --value https://github.com/o/r/pull/12 >/dev/null
 sgh "{\"https://github.com/o/r/pull/12\": $(spr 12 feat/dr OPEN)}"
 check "PR open: no close, the line names it" "PR #12 is open" "$(st_ engine close --repo "$S_REPO" --lane dr --yes 2>&1)"
@@ -119,7 +119,7 @@ check "the orchestrator never opens a PR (M5)" "" "$(grep -n 'gh pr create' "$PL
 
 echo "== settle: a failed release keeps the lane done =="
 st_ lane new --repo "$S_REPO" --lane tf --pattern investigate --idea x >/dev/null
-st_ lane node --repo "$S_REPO" --lane tf --node investigate --status "done" --result pass >/dev/null 2>&1
+st_ lane node --repo "$S_REPO" --lane tf --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1
 st_ lane own --repo "$S_REPO" --lane tf --kind tab --id t-tf --workspace w1 >/dev/null
 sagents '{"tabs": {"t-tf": {"tab_id": "t-tf", "workspace_id": "w2"}}}'
 st_ engine close --repo "$S_REPO" --lane tf --yes >/dev/null 2>&1

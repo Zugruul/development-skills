@@ -104,7 +104,7 @@ check_rc "no third reminder" 1 "$rc"
 check "with what is unhandled" "needs manual intervention: investigate stopped" "$(nman)"
 frame="$(cd "$N_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$N_TMP" HERDR_ENV=1 NO_COLOR=1 bash "$PLUGIN/scripts/panel.sh" --frame --width 160)"
 check "the graph panel shows the mark" "needs manual intervention" "$frame"
-ns lane node --repo "$N_REPO" --lane a --node investigate --status "done" --result pass >/dev/null
+ns lane node --repo "$N_REPO" --lane a --node investigate --status "done" --result pass --ref report.md >/dev/null
 nrec
 check "recorded: the event closes" "0" "$(nev '[.open[] | select(.node == "investigate")] | length')"
 check_absent "and the mark goes" "needs manual" "$(nman)"
@@ -186,7 +186,7 @@ nsm '.agents.o.agent_status = "idle" | .agents.f.agent_status = "working"'; nrec
 : >"$N_TMP/calls.log"
 ev '{"event":"pane_agent_status_changed","data":{"pane_id":"w8:p1","agent_status":"blocked","agent":"claude"}}'
 check "a lane pane's event reconciles and delivers" "f/investigate blocked" "$(cat "$N_TMP/calls.log")"
-ns lane node --repo "$N_REPO" --lane f --node investigate --status "done" --result pass >/dev/null
+ns lane node --repo "$N_REPO" --lane f --node investigate --status "done" --result pass --ref report.md >/dev/null
 N_CLOCK=1008300
 nsm 'del(.agents.e)'
 : >"$N_TMP/calls.log"
@@ -208,7 +208,7 @@ echo "== notify: the full sweep checks cleanup and merges =="
 git -C "$N_REPO" worktree add -q -b feat/s "$N_TMP/wt-s" main
 git -C "$N_TMP/wt-s" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
 ns lane new --repo "$N_REPO" --lane s --pattern investigate --idea x --branch feat/s --workspace w-s --owner graph >/dev/null
-ns lane node --repo "$N_REPO" --lane s --node investigate --status "done" --result pass >/dev/null
+ns lane node --repo "$N_REPO" --lane s --node investigate --status "done" --result pass --ref report.md >/dev/null
 N_CLOCK=1010000
 ns notify reconcile --session graph >/dev/null 2>&1
 check_absent "an event reconcile asks nothing" "cleanup-ready" "$(ns notify list --session graph)"
@@ -233,7 +233,7 @@ jq -c --argjson t "$(date +%s)" '.fetched = $t' "$N_LIVE" >"$N_LIVE.new" && mv "
 : >"$N_TMP/calls.log"; N_CLOCK=1010505; ns notify tick >/dev/null 2>&1
 check_absent "the next tick within 10 s reads no screen" "agent read claude-t" "$(cat "$N_TMP/calls.log")"
 echo "== notify: a gone orchestrator's events still close =="
-ns lane node --repo "$N_REPO" --lane t --node investigate --status "done" --result pass >/dev/null
+ns lane node --repo "$N_REPO" --lane t --node investigate --status "done" --result pass --ref report.md >/dev/null
 nsm 'del(.agents.o)'; N_CLOCK=1010600; ns notify tick >/dev/null 2>&1
 check "what was handled closes, so no mark sticks" "0" "$(nev '[.open[] | select(.lane == "t" and .node == "investigate")] | length')"
 nst "$(nstate)"

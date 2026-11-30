@@ -133,7 +133,7 @@ pane="$(jq -r '.result.root_pane.pane_id' <<<"$created")"
 tab="$(c_herdr pane get "$pane" | jq -r '.result.pane.tab_id')"
 check_absent "in the fixture a tab id is not its pane id" "$pane" "$tab"
 cnode --lane ids-1 --node investigate --status running --agent claude-ids-1-investigate --tab "$tab"
-cnode --lane ids-1 --node investigate --status "done" --result pass
+cnode --lane ids-1 --node investigate --status "done" --result pass --ref report.md
 out="$(cd_ --lane ids-1)"
 check "the tab read through pane get is closed" "CLOSE investigate $tab" "$out"
 check_absent "it is not mistaken for a gone tab" "GONE" "$out"
@@ -144,7 +144,7 @@ check "orchestrate: names the tab id field" ".result.pane.tab_id" "$(cat "$PLUGI
 
 echo "== close: what is never closed =="
 c lane new --repo "$C_REPO" --lane inv-1 --pattern investigate --idea x --workspace w2 >/dev/null
-cnode --lane inv-1 --node investigate --status "done" --result pass --tab w2:t1
+cnode --lane inv-1 --node investigate --status "done" --result pass --ref report.md --tab w2:t1
 cst "w2:t1" '.tabs["w2:t1"].number = 1'
 out="$(cd_ --lane inv-1)"
 check "the lane's first tab is never closed" "KEEP investigate (first tab of its workspace)" "$out"

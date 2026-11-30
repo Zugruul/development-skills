@@ -25,7 +25,7 @@ xpr() { # lane number: the lane's own open PR at its branch head
     jq --arg k "repos/o/r/pulls/$2" '.[$k] = {rebaseable: true}' "$X_TMP/gh-api.json" >"$X_TMP/gh-api.new" && mv "$X_TMP/gh-api.new" "$X_TMP/gh-api.json"
 }
 xdone() { # lane node [result]
-    local ref=()
+    local ref=(--ref "report-$2.md")
     [ "$(xl "$1" ".graph[\"$2\"] | has(\"pr\")")" != true ] || ref=(--ref "$(xl "$1" .pr)")
     xe lane node --repo "$X_REPO" --lane "$1" --node "$2" --status "done" --result "${3:-pass}" "${ref[@]}" >/dev/null 2>&1
 }

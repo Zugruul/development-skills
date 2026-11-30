@@ -72,7 +72,7 @@ for tool in request_user_input question; do
 done
 
 echo "== hooks: a pane whose node moved on records nothing =="
-hs lane node --repo "$H_REPO" --lane h --node investigate --status "done" --result pass >/dev/null
+hs lane node --repo "$H_REPO" --lane h --node investigate --status "done" --result pass --ref report.md >/dev/null
 # the finished report lane is done: its close question was put to the user
 hs lane asked --repo "$H_REPO" --lane h --id 1 >/dev/null
 rm -f "$H_CLAIM"

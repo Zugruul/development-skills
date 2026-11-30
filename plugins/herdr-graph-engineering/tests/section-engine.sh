@@ -61,7 +61,7 @@ en lane new --repo "$E_REPO" --lane rv --pattern review --idea x --input pr=http
 same "a review lane" rv
 enode rv review "done" --result pass; same "a review lane at its approval" rv
 en lane new --repo "$E_REPO" --lane inv --pattern investigate --idea x >/dev/null
-enode inv investigate "done" --result pass
+enode inv investigate "done" --result pass --ref report.md
 check "a finished report lane is done by its report check" "done" "$(estate inv)"
 same "a done report lane" inv
 

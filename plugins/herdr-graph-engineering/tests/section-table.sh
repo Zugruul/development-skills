@@ -39,7 +39,7 @@ tbmove "landable -> closed is not in the table" w closed 6 engine
 
 echo "== table: done -> closed only through engine.sh close =="
 tb lane new --repo "$TB_REPO" --lane d --pattern investigate --idea x >/dev/null
-tb lane node --repo "$TB_REPO" --lane d --node investigate --status "done" --result pass >/dev/null 2>&1
+tb lane node --repo "$TB_REPO" --lane d --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1
 check "a finished report lane is done" "done" "$(tbl d .state)"
 tbmove "a direct done -> closed is refused, also as the engine" d closed 6 engine
 check "the lane file stays open" "1" "$([ -f "$TB_DIR/d.yaml" ] && echo 1 || echo 0)"

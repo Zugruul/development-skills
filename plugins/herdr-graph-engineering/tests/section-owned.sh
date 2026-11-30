@@ -21,7 +21,7 @@ wgh() { printf '%s' "$1" >"$W_TMP/gh.json"; : >"$W_TMP/gh.log"; }
 wst '{}'; wgh '{}'
 wdone() { # lane: a finished investigate lane, done by its report check
     ow lane new --repo "$W_REPO" --lane "$1" --pattern investigate --idea x "${@:2}" >/dev/null
-    ow lane node --repo "$W_REPO" --lane "$1" --node investigate --status "done" --result pass >/dev/null 2>&1
+    ow lane node --repo "$W_REPO" --lane "$1" --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1
 }
 
 echo "== owned: a direct lane.sh close releases what the lane created =="
@@ -82,7 +82,7 @@ echo "== owned: a done review lane offers its findings to the owner first =="
 U9="https://github.com/o/r/pull/9"
 ow lane new --repo "$W_REPO" --lane fx --pattern solo --idea x --gate true --branch feat/x >/dev/null
 ow lane new --repo "$W_REPO" --lane rev --pattern review --idea "review 9" --input pr="$U9" >/dev/null
-for n in $(wl rev '.graph | keys | .[]'); do ow lane node --repo "$W_REPO" --lane rev --node "$n" --status "done" --result pass >/dev/null 2>&1; done
+for n in $(wl rev '.graph | keys | .[]'); do ow lane node --repo "$W_REPO" --lane rev --node "$n" --status "done" --result pass --ref "https://github.com/o/r/pull/9#review-$n" >/dev/null 2>&1; done
 wgh "{\"$U9\": $(wpr 9 feat/x OPEN)}"
 out="$(ow engine tick --repo "$W_REPO" 2>&1)"
 check "the tick prints the FORWARD line" "FORWARD rev $U9 $W_REPO fx" "$out"
