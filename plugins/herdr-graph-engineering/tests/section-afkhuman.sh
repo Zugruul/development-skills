@@ -99,7 +99,7 @@ check "the stack's approve is answered do not post" "AFK approve: decide now, do
 hnode --lane hstack --node approve --status "done" --result fail
 check "its posts are skipped" "SKIP post-1" "$(hready hstack)"
 hnode --lane hstack --node post-1 --status skipped; hnode --lane hstack --node post-2 --status skipped
-check "and the stack is done" "ALL NODES DONE" "$(hready hstack)"
+check "and the stack is done" "lane is done" "$(hready hstack)"
 
 echo "== afk human: the skills say it =="
 # the toggle skills are aliases of the settings skill; the orchestrate skill points to its references

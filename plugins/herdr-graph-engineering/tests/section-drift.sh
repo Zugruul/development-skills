@@ -93,7 +93,7 @@ dst "$(jq -c '.agents.b.agent_status = "working"' <<<"$AGENTS")"
 check "a working agent ignores the old read" "working" "$(sect fin)"
 dst "$AGENTS"
 dg lane node --repo "$D_REPO" --lane fin --node investigate --status "done" --result pass --ref 1a2b3c4 >/dev/null
-check "once recorded the lane follows its file: a finished report lane waits to be recorded done" "working" "$(sect fin)"
+check "once recorded the lane follows its file: a finished report lane is done by its report check" "done" "$(sect fin)"
 check "with nothing left to show" "0" "$(lj fin '.attention | length')"
 check_absent "and drift.sh has nothing to say about it" "fin/" "$(dg drift --repo "$D_REPO")"
 check "--quiet only refreshes the cache" "" "$(dg drift --repo "$D_REPO" --quiet)"

@@ -120,7 +120,7 @@ else
 fi
 d="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
 mkdir "$d/.lock" && echo 999999 >"$d/.lock/pid"
-out="$(HERDR_GRAPH_LOCK_TRACE="$G_TMP/stale-trace.log" g lane node --repo "$REPO" --lane busy --node investigate --status "done" --result pass 2>&1)"; rc=$?
+out="$(HERDR_GRAPH_LOCK_TRACE="$G_TMP/stale-trace.log" g lane node --repo "$REPO" --lane busy --node investigate --status running --note stale 2>&1)"; rc=$?
 check_rc "a stale lock of a dead process is taken over" 0 "$rc"
 check "the lock trace has each event in order, with its owner" "removing-stale owner=999999 acquired releasing owner=self" \
     "$(awk '{ split($2, p, "="); o = $4; if (o == "owner=" p[2]) o = "owner=self"; printf "%s%s%s", (NR > 1 ? " " : ""), $1, (o == "" ? "" : " " o) }' "$G_TMP/stale-trace.log")"
@@ -261,7 +261,7 @@ check "the human approval comes next" "READY approve human Post the review of ht
 g lane node --repo "$REPO" --lane rev-1 --node approve --status "done" --result fail >/dev/null
 check "a no skips the posting" "SKIP post (when pass does not hold)" "$(g ready --repo "$REPO" --lane rev-1)"
 g lane node --repo "$REPO" --lane rev-1 --node post --status skipped >/dev/null
-check "a skipped node counts as finished" "ALL NODES DONE" "$(g ready --repo "$REPO" --lane rev-1)"
+check "a skipped node counts as finished: the lane is done" "lane is done" "$(g ready --repo "$REPO" --lane rev-1)"
 check "a skipped node shows a dash" "post –" "$(g status --text --repo "$REPO" | grep 'rev-1')"
 STACK="$G_TMP/stack.yaml"
 check "a review stack becomes a pattern file" "PATTERN FILE" "$(g make-review-stack --pr https://github.com/o/r/pull/1 --pr https://github.com/o/r/pull/2 --out "$STACK")"
