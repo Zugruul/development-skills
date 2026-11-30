@@ -135,7 +135,7 @@ wants() {
     d="$(lane_dir "$1")"
     for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
-        yq -o=json '.' "$f" 2>/dev/null | jq -c "$PR_JQ"' as $url | select((.lane // "") != "" and (.state // "") != "closed")
+        yq -o=json '.' "$f" 2>/dev/null | jq -c "($PR_JQ)"' as $url | select((.lane // "") != "" and (.state // "") != "closed")
             | (.facts.pr.state // "") as $ps
             | ([(.facts.mentioned // [])[] | select(.state == "MERGED" or .state == "CLOSED") | .url]) as $final
             | (.facts.pr.url // $url) as $own
