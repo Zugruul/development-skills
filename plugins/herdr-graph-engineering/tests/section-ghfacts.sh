@@ -24,6 +24,19 @@ check "the query asks for the recorded pull request" "pullRequest(number: 7)" "$
 check "and for the branch of the lane without one" 'headRefName: "feat/onlybranch"' "$(cat "$G_TMP/gh.log" 2>/dev/null)"
 check_absent "a lane with a pull request does not ask for its branch" 'headRefName: "feat/withpr"' "$(cat "$G_TMP/gh.log" 2>/dev/null)"
 
+echo "== ghfacts: a lane file the fetcher cannot read is a visible failure, never 'no open lane' =="
+rm -rf "$G_TMP/state" "$G_TMP/gh.log" "$G_DIR/gh-facts.json"
+cp "$G_DIR/withpr.yaml" "$G_TMP/withpr.yaml"
+printf 'lane: [unclosed\n' >"$G_DIR/withpr.yaml"
+out="$(gf ghfacts fetch --repo "$G_REPO" 2>&1)"; rc=$?
+check "the cycle says it failed, naming the lane file" "FAILED $G_REPO lane file withpr.yaml could not be read" "$out"
+check_absent "the repository is not skipped as without lanes" "no open lane with a pull request or branch" "$out"
+check_rc "the cycle fails" 1 "$rc"
+check "the cache records why the facts are unknown" "lane file withpr.yaml could not be read" "$(jq -r '.error // ""' "$G_DIR/gh-facts.json" 2>/dev/null)"
+check "and marks them stale, so no lane moves on them" "true" "$(jq -r '.stale_since != null' "$G_DIR/gh-facts.json" 2>/dev/null)"
+check_absent "no gh call is made on a partial read" "graphql" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
+cp "$G_TMP/withpr.yaml" "$G_DIR/withpr.yaml"
+
 echo "== ghfacts: a jq filter variable spliced into a larger filter is parenthesised =="
 # PR_JQ ends in `if ... end`: jq 1.7 rejects `... end as $x` (#666). Every splice of it into a
 # larger program wraps it: ($PR_JQ) or ('"$PR_JQ"').
