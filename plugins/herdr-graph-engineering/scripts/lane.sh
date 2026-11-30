@@ -123,6 +123,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/state.sh"
 # shellcheck source=src/defn.sh
 . "$HERE/src/defn.sh"
+# shellcheck source=src/afk.sh
+. "$HERE/src/afk.sh"
 
 USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore|own|facts|settle|pause|transition|migrate [options] (see the header of lane.sh)"
 cmd="${1:-}"
@@ -291,7 +293,15 @@ new)
     missing="$(jq -rn --argjson p "$pjson" --argjson i "$inputs" '[($p.inputs // [])[] | . as $n | select($n != "idea" and ($i | has($n) | not))] | join(", ")')" || die "could not read the pattern's inputs"
     [ -z "$missing" ] || die "MISSING INPUT: $missing (pass --input KEY=VALUE)" 2
     if jq -en --argjson p "$pjson" 'any($p.nodes[]; (.gate // "") | test("\\{gate\\}"))' >/dev/null && [ -z "$gate" ]; then
-        die "MISSING GATE: this pattern runs the approved gate command; pass --gate CMD after the user approved it" 2
+        # ci-local (session.sh setting ci-local): the repository's gate, without the question
+        rgate="$(repo_setting gate "$repo" 2>/dev/null)"
+        case "$(setting_state ci-local "${HERDR_GRAPH_SESSION:-graph}" "$repo" "" 2>/dev/null)" in
+            on*) [ -n "$rgate" ] || die "MISSING GATE: ci-local on: no repository gate (.herdr-graph/settings.yaml has no gate); pass --gate CMD after the user approved it" 2
+                 gate="$rgate" ;;
+            *) rec=""
+               [ -z "$rgate" ] || rec=" (recommended: the repository's gate: $rgate)"
+               die "MISSING GATE: this pattern runs the approved gate command; pass --gate CMD after the user approved it$rec" 2 ;;
+        esac
     fi
     # the definition of done, resolved once at lane start (src/defn.sh): a broken level stops here
     [ -z "$definition" ] || [ "$definition" = none ] || [ -f "$definition" ] || die "NO FILE: --definition $definition" 2

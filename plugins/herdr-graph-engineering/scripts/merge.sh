@@ -62,6 +62,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/state.sh"
 # shellcheck source=src/done.sh
 . "$HERE/src/done.sh"
+# shellcheck source=src/ci.sh
+. "$HERE/src/ci.sh"
 # shellcheck source=src/queue.sh
 . "$HERE/src/queue.sh"
 
@@ -208,15 +210,6 @@ no() { # reason, next action [land: the lane's round can still land]
     die "NOT MERGEABLE: $lane: $1; next: $2" 6
 }
 
-# did GitHub never start this job over billing? Only when every annotation of the check run says
-# so: a job that ran and failed has others. An unreadable or empty answer is no.
-billing_not_started() { # owner/repo, check run id
-    local notes
-    notes="$(cd "$repo" && "$GH" api "repos/$1/check-runs/$2/annotations" 2>/dev/null </dev/null)" || return 1
-    jq -e --arg m "The job was not started because recent account payments have failed or your spending limit needs to be increased" \
-        'type == "array" and length > 0 and all(.[]; (.message // "") | startswith($m))' >/dev/null 2>&1 <<<"$notes"
-}
-
 command -v "$GH" >/dev/null 2>&1 || no "gh is not installed" "tell the user"
 l="$(read_json "$file")" || die "could not read $file"
 branch="$(jq -r '.branch // ""' <<<"$l")"
@@ -344,33 +337,21 @@ rebump() {
 }
 [ "$(jq -r '.mergeable // ""' <<<"$pj")" != CONFLICTING ] || rebump
 case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE) ;; CONFLICTING) no "the pull request has a conflict" "merge $base into the branch, resolve, push" ;; *) no "GitHub has not said yet whether it can merge" "sweep again later" land ;; esac
-# one line per CI check that did not pass: its check run's id, when it is a failed job whose
-# annotations may say it never started (an Actions job's id is its check run's id), else "-"; "bad" when
-# it failed, "run" while it has no verdict yet; name
-checks="$(jq -r '(.statusCheckRollup // [])[] | select(if has("conclusion") or has("status")
-        then (.status != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS", "NEUTRAL", "SKIPPED") | not))
-        else (.state != "SUCCESS") end)
-    | [(if .status == "COMPLETED" and ((.conclusion // "") | IN("FAILURE", "STARTUP_FAILURE"))
-          then [.detailsUrl // "" | capture("/(job|runs)/(?<id>[0-9]+)/?$").id][0] else null end // "-"),
-       (if (.status == "COMPLETED") or ((.state // "") | IN("FAILURE", "ERROR")) then "bad" else "run" end),
-       .name // .context // "check"] | @tsv' <<<"$pj")"
-slug="$(jq -r '.url // "" | capture("^https?://[^/]+/(?<r>[^/]+/[^/]+)/pull/").r' <<<"$pj" 2>/dev/null)"
-failed="" billed="" land=land
-while IFS=$'\t' read -r id verdict_of name; do
-    [ -n "$id" ] || continue
-    if [ "$id" != - ] && [ -n "$slug" ] && billing_not_started "$slug" "$id"; then
-        billed="${billed:+$billed, }$name"
-    else
-        failed="${failed:+$failed, }$name"
-        [ "$verdict_of" = run ] || land=""
-    fi
-done <<<"$checks"
+# whether each GitHub check counts: billing and ignore-ci (src/ci.sh, the one place)
+ci_verdict "$pj" "$session" "$repo" "$lane"
+land=""
+[ "$CI_RUNNING" -eq 0 ] || land=land
 # checks that only still run can land; a failed one waits for a fix
-[ -z "$failed" ] || no "CI checks not passed: $failed" "wait for CI, or fix the failing check and push" "$land"
+[ -z "$CI_FAILED" ] || no "CI checks not passed: $CI_FAILED" "wait for CI, or fix the failing check and push" "$land"
 skipped="" passed="every CI check passed"
-if [ -n "$billed" ]; then
-    skipped=" (CI skipped, not started for billing: $billed)"
-    passed="every CI check that ran passed; skipped, not started by GitHub for billing: $billed"
+if [ -n "$CI_SKIPPED" ]; then
+    if [[ "$CI_SKIPPED" != *"(ignore-ci)"* ]]; then
+        skipped=" (CI skipped, not started for billing: $CI_BILLED)"
+        passed="every CI check that ran passed; skipped, not started by GitHub for billing: $CI_BILLED"
+    else
+        skipped=" (CI skipped: $CI_SKIPPED)"
+        passed="every CI check that counts passed; skipped: $CI_SKIPPED"
+    fi
 fi
 
 # An atomic lane: a squash loses its commits, and a rebase can put a broken one on main unasked.
@@ -430,9 +411,14 @@ fi
 if [ "$(jq -r .isDraft <<<"$pj")" = true ]; then
     (cd "$repo" && "$GH" pr ready "$url") >/dev/null 2>&1 || die "MERGE FAILED $lane: gh pr ready $url failed; tell the user"
 fi
-out="$(cd "$repo" && "$GH" pr merge "$url" "--$method" --match-head-commit "$head" 2>&1)" ||
-    { hold=false skip="gh pr merge failed"; verdict false "gh pr merge failed" "tell the user"; die "MERGE FAILED $lane: gh pr merge $url failed: $out
-Nothing else was tried; tell the user."; }
+if ! out="$(cd "$repo" && "$GH" pr merge "$url" "--$method" --match-head-commit "$head" 2>&1)"; then
+    # GitHub's own rules (a required check, a ruleset) are never bypassed: no --admin, a question
+    hold=false skip="GitHub refused the merge"
+    verdict false "GitHub refused: $(head -1 <<<"$out")" "the user changes the repository rule or lets the check run"
+    bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --kind human \
+        --text "GitHub refused to merge $url: $(head -1 <<<"$out"). Change the repository rule, or let the check run?" >/dev/null 2>&1 || true
+    die "MERGE FAILED $lane: GitHub refused: $(head -1 <<<"$out"); next: the user changes the repository rule or lets the check run (nothing else was tried; never --admin)" 6
+fi
 merged_url="$url" hold=false
 verdict false "the pull request is MERGED" "engine.sh tick settles it"
 bash "$HERE/decide.sh" add --by merge --session "$session" --class merge --lane "$lane" --repo "$repo" \

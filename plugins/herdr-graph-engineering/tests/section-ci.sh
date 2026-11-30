@@ -33,15 +33,15 @@ qc session setting ignore-ci on --repo "$Q_REPO" --lane c >/dev/null
 out="$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 check "on for the lane: it merges" "MERGE READY c" "$out"
 check "and names the check as skipped" "(CI skipped: lint (ignore-ci))" "$out"
-qc session setting ignore-ci off --repo "$Q_REPO" --lane c >/dev/null
+qc session setting ignore-ci clear --repo "$Q_REPO" --lane c >/dev/null
 qc session setting ignore-ci on --repo "$Q_REPO" >/dev/null
 check "on for the repository" "MERGE READY c" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 check "the lane's off wins over the repository's on" "CI checks not passed: lint" "$(qc session setting ignore-ci off --repo "$Q_REPO" --lane c >/dev/null; qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 qc session setting ignore-ci clear --repo "$Q_REPO" --lane c >/dev/null 2>&1
-qc session setting ignore-ci off --repo "$Q_REPO" >/dev/null
+qc session setting ignore-ci clear --repo "$Q_REPO" >/dev/null
 qc session setting ignore-ci on >/dev/null
 check "on for the session" "MERGE READY c" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
-qc session setting ignore-ci off >/dev/null
+qc session setting ignore-ci clear >/dev/null
 check "ci_verdict is the one place: merge.sh reads no check itself" "0" "$(grep -c 'statusCheckRollup // \[\])\[\]' "$PLUGIN/scripts/merge.sh")"
 
 echo "== ci: test_repo_settings_allowlist (G.1) =="
@@ -90,6 +90,7 @@ printf 'ci-local: on\n' >"$Q_REPO/.herdr-graph/settings.yaml"
 qc session setting ci-local off --repo "$Q_REPO" >/dev/null
 check "ci-local in the committed file is ignored and said" "ignored repository setting ci-local" "$(qc session setting ci-local status --repo "$Q_REPO" 2>&1)"
 qc session setting ci-local on --repo "$Q_REPO" >/dev/null
+qc lane answer --repo "$Q_REPO" --lane c --text "it runs again" >/dev/null 2>&1
 qgh c "$LINT"
 check "ci-local does not change ci_verdict" "CI checks not passed: lint" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 

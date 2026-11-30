@@ -26,6 +26,12 @@
 #                                         auto-done (a finished lane's agent is disposed of without asking) and
 #                                         auto-close (a DONE lane's worktree is removed without asking), both
 #                                         off by default; only their skills set them; scopes as automerge
+#   session.sh setting NAME on|off|status|clear [--repo DIR [--lane L]]
+#                                         the one command for every setting: afk, auto-merge, auto-done,
+#                                         auto-close, auto-update, feedback, ignore-ci, ci-local (the toggle
+#                                         commands are its aliases). Below every session level, the committed
+#                                         <checkout>/.herdr-graph/settings.yaml gives ignore-ci (and gate);
+#                                         any other key there is ignored and said (repo_setting)
 #   session.sh autoupdate on|off|status [--repo DIR]
 #                                         auto-update (off by default; only the auto-update skill sets it), for
 #                                         the session or one repository (self-update.sh); a plain "off" turns
@@ -52,7 +58,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="session.sh set|add|del|show|path|find|afk|automerge|autodone|autoclose|autoupdate [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|show|path|find|setting|afk|automerge|autodone|autoclose|autoupdate|ignore-ci|ci-local [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until=""
@@ -85,7 +91,11 @@ while [ $# -gt 0 ]; do
 done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
-case "$cmd" in afk | automerge | autodone | autoclose | autoupdate) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;; *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;; esac
+case "$cmd" in
+    afk | automerge | autodone | autoclose | autoupdate | ignore-ci | ci-local) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
+    *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
+esac
 require_tools jq yq
 [ "$(slug "$session")" = "$session" ] || die "SESSION NAME: '$session' must be a lowercase slug, for example $(slug "$session")" 2
 dir="$(session_dir)"
@@ -172,13 +182,31 @@ afk)
         status) afk_line "$session" ;;
         *) usage "session.sh afk on|off|status" ;;
     esac ;;
-automerge | autodone | autoclose)
+setting)
+    # one command for every setting (plan G.1); the toggle commands stay as its aliases
+    name="${args[1]:-}" value="${args[2]:-}"
+    rest=(--session "$session")
+    [ -z "$repo" ] || rest+=(--repo "$repo")
+    [ -z "$lane" ] || rest+=(--lane "$lane")
+    case "$name" in
+        auto-merge | auto-done | auto-close | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" "${rest[@]}" ;;
+        afk) exec bash "$0" afk "$value" "${rest[@]}" ;;
+        feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" "${rest[@]}" ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
+        ignore-ci | ci-local) exec bash "$0" "$name" "$value" "${rest[@]}" ;;
+        *) usage "session.sh setting afk|auto-merge|auto-done|auto-close|auto-update|feedback|ignore-ci|ci-local on|off|status [--repo DIR [--lane L]]" ;;
+    esac ;;
+automerge | autodone | autoclose | ignore-ci | ci-local)
     root=""
     if [ -n "$repo" ] || [ -n "$lane" ]; then
         entry="$(repo_entry "${repo:-$(pwd)}")" || die "${repo:-$(pwd)} is not in a git repository" 2
         root="${entry#*$'\t'}"
     fi
     case "$sub" in
+        clear)
+            if [ -z "$root" ]; then update 'del(.[$k])' --arg k "$cmd"
+            elif [ -n "$lane" ]; then update 'del(.[$k].lanes[$r + "|" + $l])' --arg k "$cmd" --arg r "$root" --arg l "$lane"
+            else update 'del(.[$k].repos[$r])' --arg k "$cmd" --arg r "$root"; fi
+            printf '%s cleared for %s\n' "$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')" "${lane:+lane $lane of }${root:-this session}" ;;
         on | off)
             if [ -n "$lane" ]; then
                 update '.[$k].lanes[$r + "|" + $l] = $v' --arg k "$cmd" --arg r "$root" --arg l "$lane" --arg v "$sub"
@@ -191,7 +219,8 @@ automerge | autodone | autoclose)
             fi
             printf '%s %s for %s\n' "$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')" "$sub" "${lane:+lane $lane of }${root:-this session}" ;;
         status)
-            printf '%s %s\n' "$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')" "$(toggle_state "$cmd" "$session" "${root:-}" "$lane")"
+            [ -z "$root" ] || repo_setting "$cmd" "$root" >/dev/null
+            printf '%s %s\n' "$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')" "$(setting_state "$cmd" "$session" "${root:-}" "$lane")"
             if [ -z "$root" ]; then
                 session_json "$session" | jq -r --arg k "$cmd" '(.[$k] // {}) as $a | (($a.repos // {}) | to_entries[] | "  repository \(.key): \(.value)"),
                     (($a.lanes // {}) | to_entries[] | "  lane \(.key | split("|") | "\(.[1]) of \(.[0])"): \(.value)")'

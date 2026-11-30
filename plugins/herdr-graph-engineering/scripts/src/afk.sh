@@ -45,6 +45,17 @@ toggle_state() { # key, session, repo root, lane
           else "off" end'
 }
 
+# setting_state NAME SESSION REPO LANE: a session setting (toggle_state), and below every session
+# level the committed repository file for the keys it may hold (repo_setting)
+setting_state() {
+    local v
+    v="$(toggle_state "$1" "$2" "$3" "$4")"
+    if [ "$v" = off ] && [ -n "$3" ] && ! session_json "$2" | jq -e --arg k "$1" '(.[$k].session // "") == "off"' >/dev/null 2>&1; then
+        [ "$(repo_setting "$1" "$3" 2>/dev/null)" != on ] || v="on (repository file)"
+    fi
+    printf '%s\n' "$v"
+}
+
 automerge_state() { # session, repo root, lane
     toggle_state automerge "$@"
 }

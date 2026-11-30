@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # section-validate.sh -- sourced by run-tests.sh; do not run standalone.
+# shellcheck disable=SC2016  # the stub scripts expand their own $0 and $*
 # .github/scripts/validate-changed.sh: the checks AGENTS.md asks for, for the paths a branch
 # changed, in order, stopping at the first failure.
 echo "== validate-changed =="
@@ -17,7 +18,7 @@ printf '#!/bin/sh\n' >"$V_R/plugins/p1/scripts/a.sh"; printf '#!/bin/sh\n' >"$V_
 printf '#!/bin/sh\necho "shellcheck $*" >>"%s/calls"\n' "$V_TMP" >"$V_TMP/bin/shellcheck"; chmod +x "$V_TMP/bin/shellcheck"
 vg add -A && vg commit -qm init
 vrun() { : >"$V_TMP/calls"; (cd "$V_R" && PATH="$V_TMP/bin:/usr/bin:/bin" bash .github/scripts/validate-changed.sh main 2>&1); }
-vchange() { vg checkout -q -B "t-$1" main; echo x >>"$V_R/$2"; vg add -A; vg commit -qm "$1"; }
+vchange() { vg checkout -q -B "t-$1" main; echo "# $1" >>"$V_R/$2"; vg add -A; vg commit -qm "$1"; }
 vchange plugin plugins/p1/scripts/a.sh
 out="$(vrun)"; rc=$?
 check_rc "a plugin change passes" 0 "$rc"

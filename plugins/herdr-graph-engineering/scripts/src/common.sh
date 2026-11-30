@@ -238,6 +238,21 @@ lane_repos() {
 }
 
 # Text that looks like a credential is never written to a session or lane file.
+# The committed repository settings file (<checkout>/.herdr-graph/settings.yaml) may hold only keys
+# that start no action on the user's behalf. Every other key is ignored, and said.
+REPO_SETTING_KEYS="ignore-ci gate"
+repo_setting() { # name repo -> the value from the committed file, or nothing
+    local top f k
+    top="$(git -C "$2" rev-parse --show-toplevel 2>/dev/null)" || return 0
+    f="$top/.herdr-graph/settings.yaml"
+    [ -f "$f" ] || return 0
+    for k in $(yq -r 'keys | .[]' "$f" 2>/dev/null); do
+        case " $REPO_SETTING_KEYS " in *" $k "*) ;; *) printf 'ignored repository setting %s: set it with session.sh setting\n' "$k" >&2 ;; esac
+    done
+    case " $REPO_SETTING_KEYS " in *" $1 "*) ;; *) return 0 ;; esac
+    K="$1" yq -r '.[strenv(K)] // "" | tostring' "$f" 2>/dev/null | sed 's/^true$/on/; s/^false$/off/'
+}
+
 looks_secret() { # text -> 0 when it looks like a token, key or password
     printf '%s' "$1" | grep -qiE 'gh[pousr]_[A-Za-z0-9]{16,}|github_pat_|(^|[^a-z])sk-[A-Za-z0-9_-]{16,}|xox[abprs]-|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|bearer [A-Za-z0-9._~+/=-]{16,}|(password|passwd|secret|token|api[_-]?key)[[:space:]]*[=:][[:space:]]*[^[:space:]]+'
 }
