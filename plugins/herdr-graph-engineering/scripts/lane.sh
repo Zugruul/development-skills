@@ -54,8 +54,9 @@
 #                                                 a node, scope the user added, the brief or a file path
 #   lane.sh done-extra --lane L (--text T | --met N)   a done criterion the user added beyond the pattern's
 #                                                 (for example "merged and the new plugin version runs");
-#                                                 --met N marks the Nth one met; a new one reopens a done lane
-#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|status|pr|priority|cleanup|forwarded|quick --value V
+#                                                 --met N marks the Nth one met; on a done lane a new one is a
+#                                                 follow-up at the merge (it never reopens the lane)
+#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick --value V
 #                                                 priority: emergency, high, normal (default) or low, the
 #                                                 lane's place in the merge queue (src/queue.sh). .queued_at is
 #                                                 recorded once, at the first of: its implementer passed, its
@@ -65,9 +66,9 @@
 #                                                 pr: the lane's pull request; cleanup: ready or blocked: REASON
 #                                                 (written by cleanup.sh), confirmed or declined (the user's
 #                                                 answer; confirmed only after ready); forwarded (a review
-#                                                 lane): OWNER-LANE/AGENT its findings were sent to, or declined
-#                                                 status done is refused (NOT DONE, exit 6) while an extra done
-#                                                 criterion is unmet or a question of the user's is open
+#                                                 lane): OWNER-LANE/AGENT its findings were sent to, or declined.
+#                                                 status is no key: only the engine moves a lane to done, from
+#                                                 the definition of done (engine.sh why --lane L says what holds it)
 #   lane.sh agents --lane L                       record each live agent of the lane: its kind and session id
 #                                                 (also done whenever a node with an agent is recorded)
 #   lane.sh disposed --lane L --value user|auto    record the agents as disposed of (by dispose.sh; a node
@@ -561,14 +562,12 @@ done-extra)
     else
         [ -n "$text" ] || usage "lane.sh done-extra --lane L (--text T | --met N)"
         ! looks_secret "$text" || die "SECRET: that looks like a token, key or password; it is never stored" 2
-        # a lane recorded done is not done any more: it goes back to open
-        update '.done_extra = ((.done_extra // []) + [{text: $t, met: false, at: $now}])
-            | if .state == "done" then .reopen = true | del(.recorded_done) | .history += ["\($now) reopened: a new extra done criterion"]
-              elif .recorded_done != null then del(.recorded_done) | .history += ["\($now) reopened: a new extra done criterion"] else . end' "extra done: $text" --arg t "$text"
+        update '.done_extra = ((.done_extra // []) + [{text: $t, met: false, at: $now}])' "extra done: $text" --arg t "$text"
     fi ;;
 set)
     need_lane
-    case "$key" in owner | workspace | branch | gate | gate_pane | status | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick) ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, status, pr, priority, cleanup, forwarded or quick" 2 ;; esac
+    [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
+    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick) ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded or quick" 2 ;; esac
     [ "$key" != priority ] || case "$value" in emergency | high | normal | low) ;; *) die "priority must be emergency, high, normal or low" 2 ;; esac
     [ "$key" != quick ] || [ -n "$value" ] || die "quick needs a command, or none" 2
     [ "$key" != forwarded ] || case "$value" in declined | ?*/?*) ;; *) die "forwarded must be LANE/AGENT or declined" 2 ;; esac
@@ -578,14 +577,7 @@ set)
         was="$(yq -r '.cleanup // ""' "$file")"
         [ "$was" = ready ] || [ "$was" = confirmed ] || die "NOT ASKED: lane $lane has no cleanup question to confirm (cleanup is '$was')" 6
     fi
-    [ "$key" != status ] || case "$value" in open | done) ;; *) die "status must be open or done (use close to close)" 2 ;; esac
-    if [ "$key" = status ] && [ "$value" = "done" ]; then
-        held="$(read_json "$file" | jq -r "$HELD_JQ"' open_conditions | join("; ")')" || die "could not read $file"
-        [ -z "$held" ] || die "NOT DONE: lane $lane stays open: $held" 6
-    fi
-    # status is no key any more: done records the fact for the engine, open asks it to reopen
-    update '(if $k == "status" then (if $v == "done" then .recorded_done = $now else .reopen = true | del(.recorded_done) end)
-             elif $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
+    update '(if $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$key = $value" --arg k "$key" --arg v "$value" ;;
 agents)
     need_lane
     record_agents
@@ -635,7 +627,7 @@ restore)
     [ ! -e "$file" ] || { unlock; die "LANE EXISTS: $lane ($file) is open; close or rename it first" 6; }
     out="$(read_json "$src" | jq -c --arg now "$(now)" "$HELD_JQ"'
         ([(.history // [])[] | capture(" state (?<s>[a-z]+) -> closed:") | .s][-1] // "") as $was
-        | (if ($was == "done" or .recorded_done != null) and (unmet_extra | length) == 0 then "done" else "open" end) as $s
+        | (if $was == "done" and (unmet_extra | length) == 0 then "done" else "open" end) as $s
         | .restored = $s
         | (if $s == "done" then .paused = {by: "user", text: "restored by the user", at: $now} else . end)
         # the goals the close closed are open again
@@ -750,11 +742,18 @@ transition)
         read_json "$file" | jq -e --arg a "$from" --arg b "$to" "$STATE_JQ"' allowed($a; $b)' >/dev/null ||
         die "BAD MOVE: lane $lane cannot go from $from to $to" 6
     update '.state = $to | .state_since = $now | .state_reason = $r
-        | del(.reopen, .restored, .status)' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason"
+        | del(.restored, .status)' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason"
     printf 'STATE %s %s -> %s\n' "$lane" "$from" "$to" ;;
 migrate)
     need_lane
-    if [ -n "$(yq -r '.state // ""' "$file")" ]; then printf 'MIGRATED NOTHING %s\n' "$lane"; exit 0; fi
+    if [ -n "$(yq -r '.state // ""' "$file")" ]; then
+        # the old status writer's keys, once: the engine proves done from the definition of done
+        if yq -e 'has("recorded_done") or has("reopen")' "$file" >/dev/null 2>&1; then  # migrated once
+            update 'del(.recorded_done, .reopen)' "migrated: recorded done dropped; the engine proves done from the definition of done"
+            printf 'MIGRATED %s %s\n' "$lane" "$(yq -r '.state' "$file")"; exit 0
+        fi
+        printf 'MIGRATED NOTHING %s\n' "$lane"; exit 0
+    fi
     # the old stage rule, copied once: status, cleanup and the node states only
     update "$STATE_JQ"'
         (if $closed == 1 or .status == "closed" then "closed" elif .status == "done" then "done"

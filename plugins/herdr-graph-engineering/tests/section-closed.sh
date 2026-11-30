@@ -53,7 +53,7 @@ check_rc "clear without --lane is a usage error" 2 "$(cg lane clear --repo "$CA"
 echo "== closed: status.sh =="
 # repo A: open-one (working), shipped (done, owner graph), old-a (closed); repo B: old-b (closed)
 cg lane new --repo "$CA" --lane shipped --pattern investigate --idea d >/dev/null
-cg lane set --repo "$CA" --lane shipped --key status --value "done" >/dev/null
+lane_done "$DA/shipped.yaml"
 cg lane set --repo "$CA" --lane shipped --key owner --value graph >/dev/null
 cg lane new --repo "$CA" --lane old-a --pattern investigate --idea e >/dev/null
 cg lane set --repo "$CA" --lane old-a --key branch --value feat/old-a >/dev/null
@@ -206,7 +206,7 @@ rs engine tick --repo "$RR" >/dev/null 2>&1
 check "after its pull request merges it settles: merged, then done" "merged" "$(rsl op .state | sed 's/^done$/merged/')"
 
 rslane dn
-rs lane set --repo "$RR" --lane dn --key status --value "done" >/dev/null
+lane_done "$RR/.git/herdr-graph/dn.yaml"
 rsclose dn
 rsstate '{"busy": 99}'
 out="$(HERDR_GRAPH_RESTORE_WAIT=1 rs restore --repo "$RR" --lane dn 2>&1)"

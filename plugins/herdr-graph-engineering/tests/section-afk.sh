@@ -194,7 +194,6 @@ check "and name the gate to rerun, on which commit" "rerun gate $gnode on $(ag r
 check "the sweep says what the lane waits for" "WAIT m " "$(a merge sweep --repo "$A_REPO")"
 check "with the next action" "; next: rerun" "$(a merge sweep --repo "$A_REPO")"
 anodes m
-a lane set --repo "$A_REPO" --lane m --key status --value open >/dev/null
 agh "$(apr m 1 OPEN '.statusCheckRollup[0].conclusion = "FAILURE"')"
 a merge sweep --repo "$A_REPO" >/dev/null
 check "status shows a lane that waits only on its merge" "waiting to merge: CI checks not passed" "$(a status --text --repo "$A_REPO")"

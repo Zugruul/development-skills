@@ -129,7 +129,8 @@ migrate_dir() {
         [ -f "$f" ] || continue
         n="$(basename "$f" .yaml)"
         [ -z "$lane" ] || [ "$n" = "$lane" ] || continue
-        [ -z "$(yq -r '.state // ""' "$f" 2>/dev/null)" ] || continue
+        # no state yet, or the old status writer's keys (recorded_done, reopen): migrated once
+        [ -z "$(yq -r '.state // ""' "$f" 2>/dev/null)" ] || yq -e 'has("recorded_done") or has("reopen")' "$f" >/dev/null 2>&1 || continue  # migrated once
         yq -e '.' "$f" >/dev/null 2>&1 || continue
         if [ "${f%/*}" = "$d" ]; then lane_sh migrate --repo "$r" --lane "$n"
         else lane_sh migrate --repo "$r" --lane "$n" --closed; fi
@@ -311,19 +312,19 @@ settle_merged() { # repo file: settle, then auto-update for a merge done here or
 # target LANE-JSON CLOSED VIEW-ENTRY: the state the facts prove now, or "" for no move
 #   the lane's own pull request merged (any open state)            -> merged
 #   merged, and the lane's agents released (no node state counts)  -> done
-#   recorded done (lane.sh set --key status --value done), agents released -> done
-#   done, reopened (a new extra done criterion, set status open)   -> the state of the node facts
+#   a report lane whose report check is met (finished, nothing of the user's open) -> done
+#   done: no move (only engine.sh close leaves it; a later merge is settled in reconcile)
 #   closed in the open folder (restored)                           -> done when restored done, else the facts
-#   else the state of the node facts (a finished report lane waits to be recorded done)
+#   else the state of the node facts
 target() {
     jq -r --argjson closed "$2" --argjson v "${3:-null}" "$STATE_JQ$DONE_JQ"'
         (.state // "") as $s | def_end as $end
         | if $closed == 1 then "closed"
-          elif $s == "done" then (if .reopen == true then node_state | if . == "done" then "working" else . end else "" end)
+          elif $s == "done" then ""
           elif $s == "closed" then (if .restored == "done" then "done" else node_state | if . == "done" then "landable" else . end end)
           elif settled and $s != "merged" then "merged"
           elif $s == "merged" then (if ($v.disposed // false) then "done" else "" end)
-          elif .recorded_done != null and ($v.disposed // false) then "done"
+          elif report_done then "done"
           elif ($s | IN("working", "reviewing", "landable")) and complete then "done"
           else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" else . end end' <<<"$1"
 }
@@ -334,7 +335,7 @@ reason_for() {
         if $to == "merged" then "PR #\(.facts.pr.number) merged"
         elif $to == "done" and complete then "the definition ends before the merge (pr: \(def_end)) and it is complete"
         elif .restored != null then "restored by the user"
-        elif .recorded_done != null and $to == "done" then "recorded done"
+        elif $to == "done" and report_lane then "the report check is met (the definition of done)"
         elif $to == "done" then "the lane is finished and its agents are released"
         else (current // "") as $c
             | if $c == "" then "every node finished" else "current node \($c)" end end' <<<"$1"

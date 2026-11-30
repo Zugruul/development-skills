@@ -62,7 +62,7 @@ if [ "$yes" -eq 0 ]; then
     state="$(toggle_state autodone "$session" "$repo" "$lane")"
     case "$state" in "on "*) ;; *) die "NOT ALLOWED: auto-done is off for this lane ($state): ask the user, then pass --yes" 6 ;; esac
     [ "$(yq -r '.adopted // false' "$file")" != true ] || die "NOT ALLOWED: an adopted lane's agent is the user's" 6
-    [ -n "$entry" ] || read_json "$file" | jq -e "$STATE_JQ$DONE_JQ"' settled or report_lane or .recorded_done != null' >/dev/null ||
+    [ -n "$entry" ] || read_json "$file" | jq -e "$STATE_JQ$DONE_JQ"' settled or report_lane' >/dev/null ||
         die "NOT DISPOSED: the lane's own pull request is not verified merged" 6
     [ -z "$due" ] || die "NOT DISPOSED: feedback due: $due" 6
 else

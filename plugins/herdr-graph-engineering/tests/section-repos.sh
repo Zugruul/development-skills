@@ -106,7 +106,6 @@ check "prs.sh fetches its pull requests" "pr list --head feat/swept" "$(cat "$N_
 printf '{"number":7,"url":"https://github.com/o/r/pull/7","headRefName":"feat/swept","state":"OPEN"}' >"$N_TMP/pr-7.json"
 check "review-owner.sh finds its owner" "OWNER $N_CLONE lane-reg" "$(nr review-owner --pr https://github.com/o/r/pull/7 2>&1)"
 
-nr lane set --repo "$N_CLONE" --lane lane-reg --key status --value "done" >/dev/null
 out="$(nr cleanup check 2>&1)"; rc=$?
 check_absent "a repository with nothing to say is not named" "REPO $N_LINKED" "$out"
 check_absent "cleanup.sh check --repo stays in that repository" "lane-reg" "$(nr cleanup check --repo "$N_LINKED" 2>&1)"

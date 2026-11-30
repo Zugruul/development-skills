@@ -62,9 +62,7 @@ same "a review lane" rv
 enode rv review "done" --result pass; same "a review lane at its approval" rv
 en lane new --repo "$E_REPO" --lane inv --pattern investigate --idea x >/dev/null
 enode inv investigate "done" --result pass
-check "a finished report lane is not done before it is recorded done" "working" "$(estate inv)"
-en lane set --repo "$E_REPO" --lane inv --key status --value "done" >/dev/null
-check "recorded done: done" "done" "$(estate inv)"
+check "a finished report lane is done by its report check" "done" "$(estate inv)"
 same "a done report lane" inv
 
 echo "== engine: needs and paused are shown, not stored =="

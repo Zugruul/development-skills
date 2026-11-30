@@ -241,7 +241,7 @@ has "orchestrate: the merge line" "$orch" \
     '**Merge with "Rebase and merge". "Squash and merge" loses the atomic commits.**' \
     "This branch has merge commits." "fails alone. 'Rebase and merge' and 'Create a merge commit' put it on main."
 has "orchestrate: main merged after the nodes passed, and a stopped lane" "$orch" \
-    "lane.sh set --lane L --key status --value open" "Record \`publish\`, \`commits\`, \`tests\` and \`review\` as \`waiting\`" \
+    "A DONE lane takes no new work" "Record \`publish\`, \`commits\`, \`tests\` and \`review\` as \`waiting\`" \
     "run \`merge.sh check\`" "Ask before you close its pull request. Never delete the branch."
 am="$(cat "$PLUGIN/skills/settings/SKILL.md")"
 has "auto-merge: atomic lanes" "$am" "an \`atomic\` lane the default is \`rebase\`" "never changes the method by itself" \

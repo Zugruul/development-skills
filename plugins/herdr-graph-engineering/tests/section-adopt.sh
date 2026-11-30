@@ -80,7 +80,7 @@ check "but only once" "ALREADY SENT" "$(os adopt --protocol --repo "$O_REPO" --l
 
 echo "== adopt: close closes the record only =="
 os lane node --repo "$O_REPO" --lane look --node work --status "done" --result pass >/dev/null
-os lane set --repo "$O_REPO" --lane look --key status --value "done" >/dev/null
+lane_done "$O_REPO/.git/herdr-graph/look.yaml"
 : >"$O_TMP/calls.log"
 out="$(os engine close --repo "$O_REPO" --lane look --yes 2>&1)"
 check "the record is closed" "CLOSED look" "$out"
@@ -96,8 +96,8 @@ check "orchestrate: starts with start.sh" 'bash "../../scripts/start.sh"' "$orch
 check "orchestrate: has the section events point to" "## When an event arrives" "$orch"
 check "orchestrate: asks at once, in a dialog, after recording it" "lane.sh asked" "$orch"
 check "orchestrate: never asks about AFK" "Never ask whether the user is AFK" "$orch"
-check "orchestrate: cleanup one lane at a time with previews" "one lane at a time" "$orch"
-check "orchestrate: previews from cleanup facts" "cleanup.sh\" facts" "$orch"
+check "orchestrate: the close question is one per lane" '"Close lane L?"' "$orch"
+check "orchestrate: the yes runs engine.sh close" "engine.sh close --lane L --repo R --yes" "$orch"
 check "orchestrate: merges only through merge.sh" 'merge.sh" run' "$orch"
 check "orchestrate: never approves or force-pushes" "**Never** approve, force-push" "$orch"
 check "orchestrate: adopts with adopt.sh" 'adopt.sh' "$orch"

@@ -20,6 +20,7 @@ LANE_STATES="planning working reviewing landable merged done closed"
 #   open_user_qs     the open questions of the user's (the retry-clock advice, cleanup and
 #                    merged-early questions hold nothing)
 #   needs            open_user_qs is not empty
+#   report_done      a report lane whose check is met: the engine moves it to done
 #   shown            the state a reader shows
 STATE_JQ='
     def deps($n): .graph[$n].needs // [];
@@ -64,6 +65,10 @@ STATE_JQ='
         and ((.kind // "") | IN("cleanup", "merged-early", "advice", "close") | not)
         and (.kind != null or ((.text // "") | startswith("Cleanup ") | not)))];
     def needs: (open_user_qs | length) > 0;
+    # the report or posted-review check of the definition of done: every node over, nothing of the
+    # user open (a question of theirs, an unmet extra criterion)
+    def report_done: report_lane and current == null and (needs | not)
+        and ([(.done_extra // [])[] | select(.met != true and ((.dropped // false) | not))] | length) == 0;
     def shown: (.state // "working") as $s
         | if $s == "closed" or $s == "done" or $s == "merged" then $s
           elif (.paused // null) != null then

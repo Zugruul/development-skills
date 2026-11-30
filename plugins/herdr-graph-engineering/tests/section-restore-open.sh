@@ -35,17 +35,17 @@ ost '{}'
 
 echo "== restore: lane.sh restore =="
 ro lane new --repo "$OR" --lane was-done --pattern investigate --idea a >/dev/null
-ro lane set --repo "$OR" --lane was-done --key status --value "done" >/dev/null
+lane_done "$OD/was-done.yaml"
 ro lane close --repo "$OR" --lane was-done >/dev/null
 out="$(ro lane restore --repo "$OR" --lane was-done)"
 check "restore moves a closed lane back to the open lanes" "RESTORED was-done done $OD/was-done.yaml" "$out"
 check "it is no longer in closed/" "0" "$(ohas "$OD/closed/was-done.yaml")"
-check "a done lane comes back done" "done" "$(yq -r 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state' "$OD/was-done.yaml")"
+check "a done lane comes back done" "done" "$(yq -r 'with(select(.state != "done" and .state != "closed"); .state = "open") | .state' "$OD/was-done.yaml")"
 check "the history records it" "lane restored (done)" "$(yq -r '.history[]' "$OD/was-done.yaml")"
 ro lane new --repo "$OR" --lane was-open --pattern investigate --idea b >/dev/null
 ro lane close --repo "$OR" --lane was-open >/dev/null
 ro lane restore --repo "$OR" --lane was-open >/dev/null
-check "a lane closed while open comes back open" "open" "$(yq -r 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state' "$OD/was-open.yaml")"
+check "a lane closed while open comes back open" "open" "$(yq -r 'with(select(.state != "done" and .state != "closed"); .state = "open") | .state' "$OD/was-open.yaml")"
 out="$(ro lane restore --repo "$OR" --lane was-open 2>&1)"; rc=$?
 check_rc "restore refuses a lane that is not closed" 6 "$rc"
 check "and says so" "NOT CLOSED: was-open" "$out"

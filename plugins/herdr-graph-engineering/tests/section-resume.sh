@@ -107,7 +107,7 @@ for l in task-f task-g task-h task-i; do
 done
 for l in task-f task-g task-h; do
     r lane node --repo "$R_REPO" --lane "$l" --node tests --status "done" --result pass --exit 0 >/dev/null
-    r lane set --repo "$R_REPO" --lane "$l" --key status --value "done" >/dev/null
+    lane_done "$R_REPO/.git/herdr-graph/$l.yaml"
 done
 r lane node --repo "$R_REPO" --lane task-i --node tests --status failed --result fail --exit 1 >/dev/null
 r lane node --repo "$R_REPO2" --lane task-e --node impl --status "done" --result pass >/dev/null
@@ -210,21 +210,21 @@ jq -c '.lanes["wait-merge"] = [{number: 21, url: "https://github.com/o/r/pull/21
 out="$(r resume --repo "$R_REPO" 2>&1)"
 check "an open pull request: the lane gets its merge step" "next: wait to merge: not checked yet (merge.sh check)" "$(lane_block wait-merge)"
 check_absent "a post-merge criterion is not asked for before the merge" "finish extra done" "$(lane_block wait-merge)"
-check "no pull request yet: open it" "next: have the implementer open the draft PR, then check and record it, then lane.sh set --lane wait-pr --key status --value done" "$(lane_block wait-pr)"
-check "the done step says what NOT DONE means" "NOT DONE is expected while an extra criterion is unmet" "$(lane_block wait-pr)"
-check_absent "a done step without an unmet criterion has no such text" "NOT DONE" "$(lane_block task-e)"
+check "no pull request yet: open it" "next: have the implementer open the draft PR, then check and record it, then engine.sh tick (the engine records done from the definition of done)" "$(lane_block wait-pr)"
+check "the done step says what an unmet criterion means" "an unmet extra criterion keeps the lane open" "$(lane_block wait-pr)"
+check_absent "a done step without an unmet criterion has no such text" "unmet extra criterion" "$(lane_block task-e)"
 check "a finished review lane: finish its extra criterion" "next: finish extra done: the author replied" "$(lane_block wait-review)"
 printf '%s\n' "$saved_prs" >"$D1/prs.json"
 for l in wait-merge wait-pr wait-review; do r lane close --repo "$R_REPO" --lane "$l" >/dev/null; done
 # shellcheck disable=SC2016  # literal backticks
-check "orchestrate: the draft-pr check says what follows NOT DONE" 'stays open on `NOT DONE`' "$(grep -F -- '- `draft-pr`:' "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md "$PLUGIN"/references/*.md)"
+check "orchestrate: the draft-pr check sends a missing PR back" 'send the implementer back' "$(grep -F -- '- `draft-pr`:' "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md "$PLUGIN"/references/*.md)"
 
 # the cleanup state that cleanup.sh and the user record (lane.sh set --key cleanup)
 for l in task-j task-k task-l; do
     r lane new --repo "$R_REPO" --lane "$l" --pattern solo --idea "idea $l" --gate t --branch "feat/$l" --owner graph >/dev/null
     r lane node --repo "$R_REPO" --lane "$l" --node impl --status "done" --result pass >/dev/null
     r lane node --repo "$R_REPO" --lane "$l" --node tests --status "done" --result pass >/dev/null
-    r lane set --repo "$R_REPO" --lane "$l" --key status --value "done" >/dev/null
+    lane_done "$R_REPO/.git/herdr-graph/$l.yaml"
     r lane set --repo "$R_REPO" --lane "$l" --key pr --value "https://github.com/o/r/pull/14" >/dev/null
 done
 r lane set --repo "$R_REPO" --lane task-j --key cleanup --value ready >/dev/null

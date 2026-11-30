@@ -382,7 +382,7 @@ check "a human node whose goal is the open question has no line" "null" "$(sg hq
 ol answer --lane hq --text yes >/dev/null
 check "answered, not yet recorded" "current approve true" "$(sg hq | jq -r '"\(.state) \(.node) \(.answered)"')"
 onode hq approve "done" >/dev/null
-ol set --lane hq --key status --value "done" >/dev/null
+lane_done "$O_DIR/hq.yaml"
 check "a done lane has no goal" "null" "$(sg hq)"
 ol close --lane hq >/dev/null
 check "a closed one neither" "null" "$(sg hq)"

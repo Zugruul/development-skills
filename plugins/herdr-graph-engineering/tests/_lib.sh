@@ -30,3 +30,8 @@ check_absent() { # name  forbidden-substring  actual-output
         echo "ok   $1"
     fi
 }
+
+lane_done() { # lane-file: the lane DONE, as the engine records it once the definition of done holds
+    # (a test fixture: no command records done by hand)
+    yq -i '.state = "done" | .state_since = "2026-01-01T00:00:00Z" | .history += ["2026-01-01T00:00:00Z state " + (.state // "working") + " -> done: test fixture"]' "$1"
+}

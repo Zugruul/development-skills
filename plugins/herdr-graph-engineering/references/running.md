@@ -78,9 +78,9 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | `gate-unrecorded` | Run the printed `gate.sh --collect` |
 | `gate-lost` | Read its tab with the printed `herdr pane read`; if it shows the `EXIT` line, `gate.sh --collect`; else tell the user and record `--status waiting` |
 | `gate-stalled` | Nothing printed for `--gate-stall` minutes (default 10) and the gate's processes use no CPU: a pager, a prompt or a hang is stopped (with the user's agreement); a slow step that waits (a network, a service outside the gate's processes) is left running and `ack`ed |
-| `pr-merged` | Run the printed `cleanup.sh check` (closing.md, "After a lane") |
-| `cleanup-ready`, `cleanup-blocked`, `merged-early` | Ask as closing.md, "After a lane", says |
-| `cleanup-confirmed` | The user said yes and it has not run: `cleanup.sh run` |
+| `pr-merged` | Run `engine.sh tick`: it settles the merge (closing.md, "After a merge") |
+| `cleanup-ready`, `cleanup-blocked`, `merged-early` | Run `engine.sh why --lane L` and act as closing.md, "Close", says |
+| `cleanup-confirmed` | The user said yes and it has not run: `engine.sh close --lane L --repo R --yes` |
 | `retry-limit` | Ask the user what now |
 | `self-updated` | `self-update.sh report`: show the user its lines, and say when a restart of this chat is needed |
 | `(reminder N)` | Still unhandled: handle it now, or `ack` what stays as it is. After two reminders the panel marks the lane "needs manual intervention" |

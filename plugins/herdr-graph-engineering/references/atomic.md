@@ -89,7 +89,7 @@ The `accept-broken` line replaces the others and recommends nothing: the user de
 Merge main into an `atomic` lane only as the `herdr-graph-engineering:concurrency` skill allows. The head then changed, so `merge.sh` refuses: the gates and the review passed on an older head.
 
 1. Merge `<base>` in the lane checkout. For a conflict, send the implementer a follow-up that tells it to merge `<base>`; run the gates after it.
-2. If the lane status is `done`: `lane.sh set --lane L --key status --value open` (without it, `ready.sh` says `NOTHING READY (lane is done)`).
+2. Only an open lane takes this. A DONE lane takes no new work (the engine moves a lane out of DONE only by a restore): start a follow-up lane instead.
 3. Record `publish`, `commits`, `tests` and `review` as `waiting`. These records use no retry budget.
 4. Run the nodes again. A closed agent tab needs a new agent, with the waived ids, the accepted commits and the last reviewed head.
 

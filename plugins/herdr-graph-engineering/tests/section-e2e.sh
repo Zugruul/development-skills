@@ -87,7 +87,6 @@ echo "== e2e: investigate and plan: report, done, closed =="
 for p in investigate plan; do
     xe lane new --repo "$X_REPO" --lane "e-$p" --pattern "$p" --idea x >/dev/null
     for node in $(xl "e-$p" '.graph | keys | .[]'); do xdone "e-$p" "$node"; done
-    xe lane set --repo "$X_REPO" --lane "e-$p" --key status --value "done" >/dev/null
     seen="$(xrun "e-$p")"
     check "$p: done, then closed under auto-close" "closed" "$(xl "e-$p" .state)"
 done

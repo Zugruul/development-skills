@@ -42,7 +42,7 @@ urow() { grep -n -- "$1" <<<"$(u panel --frame --width 90)" | head -1 | cut -d: 
 uclick() { printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2"; }
 ust '{}'; ugh '{}'
 
-echo "== DONE: an unmet extra criterion or an open user question holds the lane =="
+echo "== DONE: only the engine records done; an unmet extra criterion never holds a merge =="
 ulane a 1
 umerged a 1
 u lane done-extra --repo "$U_REPO" --lane a --text "live check after a restart" >/dev/null
@@ -50,18 +50,14 @@ ust "$(uag claude-a w-a claude idle sess-a | uagents)"
 jq -cn --argjson p "$(upr 1 feat/a MERGED)" '{fetched: 1, lanes: {a: [$p]}}' >"$U_DIR/prs.json"
 check "an unmet extra criterion never holds a merge: MERGED" "merged" "$(usec a)"
 out="$(u lane set --repo "$U_REPO" --lane a --key status --value "done" 2>&1)"; rc=$?
-check_rc "status done is refused" 6 "$rc"
-check "naming the criterion" "unmet extra done: live check after a restart" "$out"
+check_rc "status done is refused: only the engine records done" 2 "$rc"
 check_absent "with no merged-early question" "MERGED-EARLY" "$out"
-check "its status stays open" "open" "$(ul a 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state')"
+check "the lane stays merged" "merged" "$(ul a .state)"
 check "the text status lists the criterion" "open: live check after a restart" "$(u status --text --repo "$U_REPO")"
 u lane done-extra --repo "$U_REPO" --lane a --met 1 >/dev/null
-u lane ask --repo "$U_REPO" --lane a --kind human --text "ship it?" >/dev/null
-check "an open user question refuses done too" "NOT DONE" "$(u lane set --repo "$U_REPO" --lane a --key status --value "done" 2>&1)"
-u lane answer --repo "$U_REPO" --lane a --text yes >/dev/null
-u lane set --repo "$U_REPO" --lane a --key status --value "done" >/dev/null
+lane_done "$U_DIR/a.yaml"
 u lane done-extra --repo "$U_REPO" --lane a --text "second check" >/dev/null
-check "a new criterion reopens a done lane" "open" "$(ul a 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state')"
+check "a new criterion never reopens a done lane" "done" "$(ul a .state)"
 u lane done-extra --repo "$U_REPO" --lane a --met 2 >/dev/null
 
 echo "== DONE: the panel's [x] only asks the orchestrator =="
@@ -76,7 +72,7 @@ echo "== states: unmerged and unfinished lanes do not move =="
 ulane notyet 3
 umerged notyet 3 OPEN
 u engine tick --repo "$U_REPO" >/dev/null 2>&1
-check "an open pull request leaves the status open" "open" "$(ul notyet 'with(select(.recorded_done != null and .state != "closed"); .state = "done") | with(select(.state != "done" and .state != "closed"); .state = "open") | .state')"
+check "an open pull request leaves the lane open" "landable" "$(ul notyet .state)"
 ulane unfinished 4
 umerged unfinished 4
 u lane node --repo "$U_REPO" --lane unfinished --node tests --status waiting >/dev/null
@@ -85,8 +81,8 @@ echo "== states: no automatic close is left =="
 check_rc "there is no autoclose on/off key" 2 "$(u session set --key autoclose --value on >/dev/null 2>&1; echo $?)"
 check_absent "no script closes a lane by itself" "auto_close" "$(cat "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh)"
 orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
-check "orchestrate: a finished lane stays in DONE" "stays in DONE" "$orch"
-check "orchestrate: a side merge is a note" "SIDE-MERGE" "$orch"
+check "orchestrate: a finished lane stays DONE" "the lane stays DONE" "$orch"
+check "orchestrate: only engine.sh close closes a lane" 'Only `engine.sh close' "$orch"
 check_absent "orchestrate: no automatic close" "AUTOCLOSE" "$orch"
 check_absent "README: no toggle for it" "--key autoclose" "$(cat "$PLUGIN/README.md")"
 

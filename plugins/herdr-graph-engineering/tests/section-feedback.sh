@@ -256,7 +256,7 @@ git init -q -b main "$F_LREPO" && git -C "$F_LREPO" -c user.name=t -c user.email
 git -C "$F_LREPO" worktree add -q -b look/pr-7 "$F_TMP/wt-rv" main
 f lane new --repo "$F_LREPO" --lane rv-7 --pattern review --input pr=https://github.com/o/r/pull/7 --idea x --branch look/pr-7 --workspace w-rv >/dev/null
 f lane set --repo "$F_LREPO" --lane rv-7 --key forwarded --value declined >/dev/null
-f lane set --repo "$F_LREPO" --lane rv-7 --key status --value "done" >/dev/null
+lane_done "$F_LREPO/.git/herdr-graph/rv-7.yaml"
 out="$(f feedback due --lane rv-7 2>&1)"; rc=$?
 check_rc "feedback is due for a lane with no orchestrator note" 0 "$rc"
 check "due names the lane and what to do" "FEEDBACK rv-7" "$out"
