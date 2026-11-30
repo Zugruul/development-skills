@@ -6,6 +6,8 @@
 # Every call is appended to $HERDR_STUB_DIR/calls.log.
 set -uo pipefail
 d="${HERDR_STUB_DIR:?HERDR_STUB_DIR is not set}"
+# a stub whose state folder is gone fails, so a process that outlived its test stops at its next call
+[ -d "$d" ] || { echo "stub herdr: $d is gone" >&2; exit 1; }
 state="$d/state.json"
 [ -s "$state" ] || printf '{}' >"$state"
 printf '%s\n' "$*" >>"$d/calls.log"

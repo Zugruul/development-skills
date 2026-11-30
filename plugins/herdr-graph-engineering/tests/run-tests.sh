@@ -15,11 +15,39 @@ fails=0
 # Nothing of the user's is read or changed: a scratch HOME and every XDG folder, removed on exit
 # (the user's patterns, roles, lane registry, sessions and plugin state stay out of reach).
 TEST_STATE="$(mktemp -d)"
-trap 'rm -rf "$TEST_STATE"' EXIT
+# every process the suite starts carries this mark; at exit the ones still alive (a timer loop, a
+# detached gate) are stopped, so none of them outlives the scratch it was given
+export HERDR_GRAPH_TEST_RUN="$TEST_STATE"
+# shellcheck disable=SC2329  # the EXIT trap calls it
+suite_exit() {
+    local f p
+    if [ -d /proc ]; then
+        for f in /proc/[0-9]*/environ; do
+            p="${f#/proc/}"; p="${p%/environ}"
+            [ "$p" != "$$" ] || continue
+            grep -qzxF "HERDR_GRAPH_TEST_RUN=$TEST_STATE" "$f" 2>/dev/null && kill "$p" 2>/dev/null
+        done
+    else
+        pkill -f "$TEST_STATE" 2>/dev/null
+    fi
+    rm -rf "$TEST_STATE"
+}
+trap suite_exit EXIT
 mkdir -p "$TEST_STATE/home" "$TEST_STATE/config" "$TEST_STATE/data" "$TEST_STATE/cache"
 export HOME="$TEST_STATE/home" XDG_CONFIG_HOME="$TEST_STATE/config" XDG_DATA_HOME="$TEST_STATE/data" \
     XDG_CACHE_HOME="$TEST_STATE/cache" XDG_STATE_HOME="$TEST_STATE"
-SUITE_PATH="$PATH"
+# no herdr of the user's is reachable, even when a stub folder is gone: each PATH folder that holds
+# a herdr is replaced by a scratch folder with the same tools but no herdr
+SUITE_PATH="" n=0
+while IFS= read -r dir; do
+    [ -n "$dir" ] || continue
+    if [ "$dir" != "$FIX/stub-herdr" ] && [ -e "$dir/herdr" ]; then
+        n=$((n + 1)); mkdir -p "$TEST_STATE/path-$n"
+        for t in "$dir"/*; do [ "${t##*/}" = herdr ] || ln -s "$t" "$TEST_STATE/path-$n/${t##*/}"; done
+        dir="$TEST_STATE/path-$n"
+    fi
+    SUITE_PATH="$SUITE_PATH${SUITE_PATH:+:}$dir"
+done < <(printf '%s\n' "$PATH" | tr ':' '\n')
 # No real termaid in the suite: only a section that points at its stub renders boxes.
 export GRAPH_MERMAID_BIN=/nonexistent
 
