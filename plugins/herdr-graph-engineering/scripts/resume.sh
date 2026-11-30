@@ -100,7 +100,7 @@ $repos
 EOF
 [ "${#rargs[@]}" -gt 0 ] || rargs=(--repo "$(pwd)")
 
-[ "$fetch" -eq 0 ] || bash "$HERE/engine.sh" tick "${rargs[@]}" >/dev/null 2>&1
+[ "$fetch" -eq 0 ] || bash "$HERE/engine.sh" tick --act "${rargs[@]}" >/dev/null 2>&1
 # what finished agents printed as their RESULT line (drift.sh writes only its cache)
 command -v herdr >/dev/null 2>&1 && bash "$HERE/drift.sh" --quiet "${rargs[@]}" >/dev/null 2>&1
 view="$(bash "$HERE/status.sh" --json "${rargs[@]}" 2>/dev/null)" || view="[]"

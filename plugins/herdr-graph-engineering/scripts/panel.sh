@@ -94,6 +94,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# the panel never calls gh (src/gh.sh refuses it on this path)
+export HERDR_GRAPH_PANEL=1
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
 # shellcheck source=src/goalline.sh
@@ -149,7 +151,7 @@ orch_needs() {
                mark: (if $m != null and $m.id == $e.id and $e.prompts[$m.n] == $m.text then $m else null end)}'
     done 2>/dev/null | jq -cs '.'
 }
-UPDATED="" VIEW_READ=0
+UPDATED="" VIEW_READ=0 GH_STALE=""
 refresh_view() {
     local key=""
     [ "$VIEW_READ" -eq 0 ] || key="$(sel_key)"
@@ -158,6 +160,8 @@ refresh_view() {
     # only draws what was read
     VIEW="$(bash "$HERE/status.sh" --json --no-gh --no-wait 2>/dev/null)" || VIEW="[]"
     [ -n "$VIEW" ] || VIEW="[]"
+    # the GitHub facts' stale line (ghfacts.sh status.json), or nothing; no gh call
+    GH_STALE="$(bash "$HERE/ghfacts.sh" stale-line 2>/dev/null)" || GH_STALE=""
     ORCH="$(orch_needs)"
     [ -n "$ORCH" ] || ORCH="[]"
     UPDATED="$(date +%H:%M:%S)"
@@ -448,6 +452,7 @@ key_hint() {
 bottom() { # width, interval
     list_jq -r --argjson w "$1" --argjson c "$STYLE" --argjson open "$SHEET" --arg msg "${MSG:-}" \
         --arg key "$KEY_HINT" --arg upd "updated $UPDATED" --arg every "every $(label_of "$2")" --arg iv "$(label_of "$2")" \
+        --arg ghstale "${GH_STALE:-}" \
         "$STYLE_JQ_PR$FILTER_JQ$ROW_JQ"'
         ($w - 2) as $max
         | def out: row_out("F"; $w);
@@ -457,6 +462,7 @@ bottom() { # width, interval
         | ([.[] | select(.section == "needs" and (matches($f) | not))] | length) as $needs
         | ($f | active_groups) as $n
         | ([seg(" "; ""; ""), seg("─" * $max; $c.grey; "")] | out),
+          (if $ghstale == "" then empty else $ghstale | wrap($max)[] | [seg(" "; ""; ""), seg(.; $c.yellow; "")] | out end),
           (if $msg == "" then empty else $msg | wrap($max)[] | [seg(" "; ""; ""), seg(.; ""; "")] | out end),
           (if $n == 0 then empty else
              "filtered: \($hidden) of \($total) lanes hidden" as $long
@@ -768,17 +774,11 @@ open_ref() { # reference, lane JSON
 }
 
 # The pull requests come from the engine's facts, the finished agents' RESULT lines from drift.sh's.
-# The live panel asks the engine for one tick with gh in the background at most once a minute, and
-# drift.sh every 10 seconds; a render never waits on gh, the network or an agent's screen.
+# The panel never calls gh (HERDR_GRAPH_PANEL, src/gh.sh): the pull request facts are the ones the
+# timer's tick (engine.sh loop) read. A render never waits on gh, the network or an agent's screen.
 FETCH_PRS=0
 fetch_prs() {
     [ "$FETCH_PRS" -eq 0 ] && return 0
-    local stamp
-    stamp="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panel-gh.stamp"
-    if [ -z "$(find "$stamp" -mmin -1 2>/dev/null)" ]; then
-        mkdir -p "$(dirname "$stamp")" 2>/dev/null && touch "$stamp" 2>/dev/null
-        (bash "$HERE/engine.sh" tick >/dev/null 2>&1 &)
-    fi
     # reads the finished agents (drift.sh), brings each orchestrator's events up to date and pushes
     # what no waiter took (notify.sh)
     (bash "$HERE/notify.sh" tick >/dev/null 2>&1 &)

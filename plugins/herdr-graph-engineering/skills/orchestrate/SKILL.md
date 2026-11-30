@@ -37,6 +37,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | `lane.sh new / node / step / reject / retry / ask / asked / answer / dismiss / set / close / clear / show / list` | every write to a lane file |
 | `start.sh [--scratch DIR]` | your session file: run it first |
 | `engine.sh tick / why --lane L / start --lane L --node N / close --lane L [--yes] / pause / resume / loop --ensure` | the one engine: it moves every lane and prints who acts (section 3) |
+| `engine.sh facts [--refresh] [--repo R] [--lane L]` | the GitHub pull request facts cache: its status, or a fetch now (section 3) |
 | `plan-view.sh question / open md\|html / answer / render` | the approval question and the plan's two views (section 3) |
 | `dispose.sh --lane L --repo R [--yes]` | dispose of a finished lane's agents: only on the user's yes (`--yes`), while auto-done is on, or under close-on-merge (the engine's own call) |
 | `merge.sh sweep --repo R`, `check / run --lane L --repo R` | the only way you ever merge, and only while auto-merge is on for the lane |
@@ -87,7 +88,7 @@ Ideas can arrive at any time, also while lanes run. Several ideas in one message
 
 The engine moves every lane; you do what its lines name. After every event, every answer and every lane write (the timer also ticks each minute):
 
-1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come), starts what it can itself and prints one line per lane: `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`.
+1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come), starts what it can itself and prints one line per lane: `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`. This tick does not mark a draft ready or merge (no `gh`): the timer's tick does that each minute, or `engine.sh tick --act` and `engine.sh facts --refresh` now.
 2. Do every `DO` line, in order:
 
 | DO line | What you do |
@@ -103,6 +104,8 @@ The engine moves every lane; you do what its lines name. After every event, ever
 
 3. Put every `ASK` line and every open question to the user at once (section "When you need the user yourself"); a `FORWARD` line first ([Reviews](../../references/reviews.md)).
 4. `engine.sh why --lane L` says in one line what a lane waits for and who acts.
+
+**GitHub facts.** No tick, event or panel refresh calls `gh`. One fetcher per user (`ghfacts.sh`, run by the engine's timer) sends one GraphQL query per repository at most every 60 s and writes `<git common dir>/herdr-graph/gh-facts.json`; the tick reads only that cache. Run `bash "../../scripts/engine.sh" facts --refresh` after an agent reports a RESULT, a push or a new pull request, and before you ask the user to merge: it fetches now (at most once per 15 s per repository) and ticks. It prints `BACKOFF until T` and exits 4 while GitHub limits the user: then wait for T; never loop on it. While the facts are stale, the panel shows `GitHub facts stale since T`, the facts are marked unknown and no lane moves on them.
 
 **No lane stays blocked.** Before you ask the user anything about a lane, remove the wait yourself when a safe action exists: re-run a stalled or lost gate, merge the base into a branch that fell behind, send a failure or a finding back to the lane's own agent, start what is ready, release what is finished. Ask only for what needs the user's decision, and say which action you already took.
 

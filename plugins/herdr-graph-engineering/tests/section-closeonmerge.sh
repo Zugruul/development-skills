@@ -21,7 +21,9 @@ mpr() { # number branch state
         '{number: $n, url: "https://github.com/o/r/pull/\($n)", state: $s, isDraft: false, isCrossRepository: false, headRefName: $b, headRefOid: "abc", baseRefName: "main", mergedAt: "", createdAt: "2999-01-01T00:00:00Z", mergedBy: {login: "leo"}}'; }
 # a lane.sh write with no tick of its own (its J.5 step would release a gone entry first)
 cmq() { (cd "$M_REPO" && env -u HERDR_PANE_ID XDG_CONFIG_HOME="$M_TMP/config" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$M_TMP" HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" "$@"); }
-mgh() { printf '%s' "$1" >"$M_TMP/gh.json"; }
+# the pull requests for gh (the re-read) and for the GitHub facts cache the tick reads (ghfacts.sh)
+mgh() { printf '%s' "$1" >"$M_TMP/gh.json"; mkdir -p "$M_DIR"
+    jq -c '{repo: "o/r", prs: (to_entries | map({key: (.value.number | tostring), value: .value}) | from_entries)}' <<<"$1" >"$M_DIR/gh-facts.json"; }
 mst() { printf '%s' "$1" >"$M_TMP/state.json"; : >"$M_TMP/calls.log"; }
 printf '{}' >"$M_TMP/state.json"; mgh '{}'
 mlane() { # lane pr-number: a pair lane with its pull request recorded, its implementer live in pane p-<lane>
@@ -36,7 +38,7 @@ echo "== closeonmerge: a merged lane with an unmet done criterion and nothing pl
 mlane a 21
 cm lane done-extra --repo "$M_REPO" --lane a --text "PR is opened and coderabbitai has approved it" >/dev/null
 mgh "{\"https://github.com/o/r/pull/21\": $(mpr 21 feat/a MERGED)}"
-cm engine tick --repo "$M_REPO" >/dev/null 2>&1
+cm engine tick --act --repo "$M_REPO" >/dev/null 2>&1
 check "the lane is closed" "closed" "$(ml a .state)"
 check "its file is in closed/" "1" "$([ -f "$M_DIR/closed/a.yaml" ] && echo 1 || echo 0)"
 check "the criterion is never recorded met" "false" "$(ml a '.done_extra[0].met')"
@@ -53,14 +55,14 @@ echo "== closeonmerge: lane.sh restore brings the closed lane back =="
 out="$(cm lane restore --repo "$M_REPO" --lane a 2>&1)"
 check "restored as done" "RESTORED a done" "$out"
 check "its file is open again" "1" "$([ -f "$M_DIR/a.yaml" ] && echo 1 || echo 0)"
-cm engine tick --repo "$M_REPO" >/dev/null 2>&1
+cm engine tick --act --repo "$M_REPO" >/dev/null 2>&1
 check "restored by the user: the engine does not close it again" "done" "$(ml a .state)"
 
 echo "== closeonmerge: a merged lane with work planned after the merge stays open =="
 mlane b 22
 cm lane done-extra --repo "$M_REPO" --lane b --text "the new version runs" --after-merge >/dev/null
 mgh "{\"https://github.com/o/r/pull/22\": $(mpr 22 feat/b MERGED)}"
-out="$(cm engine tick --repo "$M_REPO" 2>&1)"
+out="$(cm engine tick --act --repo "$M_REPO" 2>&1)"
 check "planned after the merge: it stays merged" "merged" "$(ml b .state)"
 check "the tick shows what is still planned" "planned after the merge: the new version runs" "$out"
 check "the planned criterion is not superseded" "null" "$(ml b '.done_extra[0].superseded')"
@@ -72,7 +74,7 @@ cm session setting close-on-merge off --repo "$M_REPO" --lane c >/dev/null
 check "the status says it" "CLOSEONMERGE off (lane)" "$(cm session setting close-on-merge status --repo "$M_REPO" --lane c)"
 check "on by default for another lane" "CLOSEONMERGE on (default)" "$(cm session setting close-on-merge status --repo "$M_REPO" --lane x)"
 mgh "{\"https://github.com/o/r/pull/23\": $(mpr 23 feat/c MERGED)}"
-cm engine tick --repo "$M_REPO" >/dev/null 2>&1
+cm engine tick --act --repo "$M_REPO" >/dev/null 2>&1
 check "off: the lane stays merged" "merged" "$(ml c .state)"
 
 echo "== closeonmerge: a dirty checkout blocks only the removal, with one question =="
@@ -84,14 +86,14 @@ echo dirty >"$DW/file.txt"
 mst "$(jq -cn --arg p "$DW" --arg r "$M_REPO" '{agents: {a: {name: "claude-d", pane_id: "p-d", agent: "claude", agent_status: "idle", cwd: $p}},
     workspaces: [{workspace_id: "w-d", worktree: {checkout_path: $p, repo_root: $r, branch: "feat/d"}}]}')"
 mgh "{\"https://github.com/o/r/pull/24\": $(mpr 24 feat/d MERGED)}"
-cm engine tick --repo "$M_REPO" >/dev/null 2>&1
+cm engine tick --act --repo "$M_REPO" >/dev/null 2>&1
 check "the lane stays done" "done" "$(ml d .state)"
 check "its agent was disposed of" "released" "$(ml d '.owned[] | select(.kind == "agent") | .status')"
 check "the worktree stays owned" "owned" "$(ml d '.owned[] | select(.kind == "worktree") | .status')"
 check "the checkout is kept" "1" "$([ -f "$DW/file.txt" ] && echo 1 || echo 0)"
 check_absent "never removed" "worktree remove" "$(cat "$M_TMP/calls.log")"
 check "one question names the reason" "uncommitted changes" "$(ml d '[.questions[] | select(.answer == null) | .text] | join(" | ")')"
-cm engine tick --repo "$M_REPO" >/dev/null 2>&1
+cm engine tick --act --repo "$M_REPO" >/dev/null 2>&1
 check "a second tick asks nothing more" "1" "$(ml d '[.questions[] | select(.answer == null)] | length')"
 
 echo "== closeonmerge: unconfirmed entries whose resources are gone do not block a close =="
