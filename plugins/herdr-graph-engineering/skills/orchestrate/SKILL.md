@@ -53,6 +53,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | `check-pattern.sh --name P --repo R` | validate a pattern |
 | `make-review-stack.sh --pr URL --pr URL ... --out FILE` | the graph for reviewing related pull requests together |
 | `review-owner.sh --pr URL` | which open lane (any repository with lanes) owns a reviewed pull request, and its live implementer |
+| `done.sh show / set --level repo\|team\|user --file F [--confirm] / clear` | the definition of done at its levels; a lane copies it once at `lane.sh new` (`--definition FILE\|none` for this lane only); a broken level refuses the lane |
 | `feedback.sh state / add / due / lesson / lessons / proposed / used / reopen / show / sanitize` | the feedback loop (section "Feedback loop"): raw notes outside every repository, and the sanitiser that refuses task details in anything bound for a repository |
 
 For every Herdr step use the `herdr` plugin's skills: `herdr:worktree`, `herdr:agent`, `herdr:prompt`, `herdr:listen`. Do not repeat what they do. One exception: a brief, follow-up or retry is sent with `brief.sh`, as "Sending" in `../../references/brief-format.md` says, wherever this skill says to prompt or send an agent something.

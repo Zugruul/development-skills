@@ -13,8 +13,7 @@
 #              into another base or an unmet after-merge criterion is a follow-up note
 # The facts come from the lane file: node states, done_extra, questions, and .facts.pr, which
 # only engine.sh writes (lane.sh facts) after its identity check.
-# The definition: .definition (copied at lane start), else the pattern's done list, where
-# draft-pr, a gate and no pr entry mean pr: merged.
+# The definition: .definition (copied at lane start by lane.sh new, src/defn.sh), else pr: merged.
 # shellcheck disable=SC2016,SC2034
 
 DONE_JQ='
@@ -25,8 +24,14 @@ DONE_JQ='
     def def_base: definition.base // "";
     def is_gate($n): (.graph[$n].gate // "") != "";
     def is_code_review($n): ((.graph[$n].agent // "") | test("review")) and (isplan($n) | not);
+    # a definition review with kind_rule "other" counts only when its kind differs from the kind of
+    # the node its retry goes to; a named rule only with that kind
+    def kind_ok($n): (.graph[$n].kind_rule // "") as $rule | (.nodes[$n].kind // "") as $k
+        | if $rule == "" then true
+          elif $rule == "other" then ((.nodes[.graph[$n].retry.to // ""].kind // "") as $t | $k != "" and $k != $t)
+          else $k == $rule end;
     def node_ok($n): (.nodes[$n] // {}) as $s
-        | ($s.status == "done" and (($s.result // "pass") == "pass"))
+        | ($s.status == "done" and (($s.result // "pass") == "pass") and kind_ok($n))
           or ($s.status == "skipped" and (($s.by // "") == "user"
               or ((is_gate($n) | not) and (is_code_review($n) | not))));
     def pr_fact: .facts.pr // null;
@@ -37,7 +42,9 @@ DONE_JQ='
     def landable_lines:
         . as $l
         | [ (.graph | keys_unsorted[] | . as $n | select(($l | node_ok($n)) | not)
-             | "node \($n) not passed (\(($l.nodes[$n].status // "waiting"))\(if ($l.nodes[$n].result // "") != "" then " " + $l.nodes[$n].result else "" end))"),
+             | if ($l.nodes[$n].status // "") == "done" and (($l.nodes[$n].result // "pass") == "pass") then (if ($l.nodes[$n].kind // "") == "" then "\($n): the kind it ran with is not recorded (the definition asks for \($l.graph[$n].kind_rule))"
+                     else "\($n) run by the same kind (the definition asks for \($l.graph[$n].kind_rule))" end)
+               else "node \($n) not passed (\(($l.nodes[$n].status // "waiting"))\(if ($l.nodes[$n].result // "") != "" then " " + $l.nodes[$n].result else "" end))" end),
             (unmet_custom(true)[] | "not met: \(.)"),
             (if pr_known | not then "PR facts unknown\(if (pr_fact.error // null) != null then ": " + pr_fact.error else "" end)"
              elif pr_fact.state != "OPEN" then "the pull request is \(pr_fact.state)"

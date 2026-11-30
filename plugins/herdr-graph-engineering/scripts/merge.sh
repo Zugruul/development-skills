@@ -58,6 +58,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/afk.sh"
 # shellcheck source=src/owndiff.sh
 . "$HERE/src/owndiff.sh"
+# shellcheck source=src/state.sh
+. "$HERE/src/state.sh"
+# shellcheck source=src/done.sh
+. "$HERE/src/done.sh"
 # shellcheck source=src/queue.sh
 . "$HERE/src/queue.sh"
 
@@ -240,10 +244,11 @@ if [ -z "$method" ]; then
     method=squash
     [ "$pattern" != atomic ] || method=rebase
 fi
-bad="$(jq -r '. as $l | [.nodes | to_entries[] | .key as $n | .value as $s | $l.graph[$n] as $g
-    | select((($s.status == "done" and (($s.result // "pass") == "pass"))
-              or ($s.status == "skipped" and (($s.by // "") == "user"
-                  or (($g.gate // "") == "" and (($g.agent // "") | test("review") | not))))) | not) | $n] | join(", ")' <<<"$l")"
+# the definition of done decides what a merge needs (src/done.sh, the one evaluator)
+case "$(jq -r "$STATE_JQ$DONE_JQ"' def_end' <<<"$l")" in
+    draft | ready) no "the definition ends before the merge (pr: $(jq -r "$STATE_JQ$DONE_JQ"' def_end' <<<"$l"))" "nothing to merge: the lane is done without it" ;;
+esac
+bad="$(jq -r "$STATE_JQ$DONE_JQ"'. as $l | [.graph | keys_unsorted[] | select(. as $n | $l | node_ok($n) | not)] | join(", ")' <<<"$l")"
 if [ -n "$bad" ]; then
     # a ready gate waits for nobody but the orchestrator (ready.sh says which are ready)
     start="$(bash "$HERE/ready.sh" --repo "$repo" --lane "$lane" 2>/dev/null | awk '$1 == "READY" && $3 == "gate" {print $2}' | jq -Rcn '[inputs]')"
@@ -266,7 +271,8 @@ if [ -n "$bad" ]; then
 fi
 jq -e 'any(.graph[]; .gate)' >/dev/null <<<"$l" || no "the lane's graph has no gate: nothing was verified" "the user merges"
 # "ask <n>: ..." is the form of a missing brief ask (orchestrate, "Check the brief before done")
-asks="$(jq -r '[(.done_extra // [])[] | select(.met != true) | .text | select(test("^\\s*ask\\s*#?[0-9]"; "i"))] | join("; ")' <<<"$l")" || die "could not read $file"
+# and the definition's before-merge criteria
+asks="$(jq -r "$STATE_JQ$DONE_JQ"' unmet_custom(true) | join("; ")' <<<"$l")" || die "could not read $file"
 [ -z "$asks" ] || no "an ask is not met: $asks" "send it to the implementer; once it is checked: lane.sh done-extra --met N"
 if jq -e '.state != "done" and any((.done // [])[]; type == "object" and .human)' >/dev/null <<<"$l"; then
     no "a done check that asks the user is not met" "ask the user"
@@ -280,6 +286,8 @@ head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$branch")" || no "branc
     MERGED) no "the pull request is MERGED" "engine.sh tick settles it" ;;
     *) no "the pull request is $(jq -r .state <<<"$pj")" "tell the user" ;;
 esac
+want="$(jq -r "$STATE_JQ$DONE_JQ"' def_base' <<<"$l")"
+[ -z "$want" ] || [ "$(jq -r '.baseRefName // ""' <<<"$pj")" = "$want" ] || no "the pull request goes into $(jq -r '.baseRefName // "?"' <<<"$pj"), not $want (the definition's base)" "tell the user"
 [ "$(jq -r .headRefName <<<"$pj")" = "$branch" ] || no "the pull request's head branch is not the lane's branch $branch" "record the lane's own pull request: lane.sh set --key pr"
 [ "$(jq -r .headRefOid <<<"$pj")" = "$head" ] || no "the pull request's head $(jq -r '.headRefOid[0:7]' <<<"$pj") is not the checked branch head ${head:0:7}" "push the branch (or bring the checkout up to the pull request)" land
 # a pass on an older commit holds while the lane's own diff is the same (src/owndiff.sh)

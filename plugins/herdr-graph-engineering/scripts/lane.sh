@@ -12,6 +12,8 @@
 # Usage (every command takes --repo DIR, default: the current directory):
 #   lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT [--input K=V]... [--gate CMD] [--branch B]
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
+#               [--definition FILE|none]   the lane level of the definition of done (src/defn.sh); without it
+#               the first level found (repo, team, user) or the pattern's done; a broken level refuses (6)
 #   lane.sh show --lane L [--json]
 #   lane.sh list [--all]                          open lanes (--all: closed ones too)
 #   lane.sh node --lane L --node N --status waiting|running|done|failed|blocked|skipped
@@ -117,12 +119,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/goals.sh"
 # shellcheck source=src/state.sh
 . "$HERE/src/state.sh"
+# shellcheck source=src/defn.sh
+. "$HERE/src/defn.sh"
 
 USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore|own|facts|settle|pause|transition|migrate [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-repo="$(pwd)" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
+repo="$(pwd)" definition="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from=""
 to="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null
 while [ $# -gt 0 ]; do
@@ -136,6 +140,7 @@ while [ $# -gt 0 ]; do
             case "$2" in *=*) ;; *) die "--input needs KEY=VALUE" 2 ;; esac
             inputs="$(jq -cn --argjson i "$inputs" --arg k "${2%%=*}" --arg v "${2#*=}" '$i + {($k): $v}')"; shift 2 ;;
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
+        --definition) need_value "$1" $#; definition="$2"; shift 2 ;;
         --branch) need_value "$1" $#; branch="$2"; shift 2 ;;
         --workspace) need_value "$1" $#; workspace="$2"; shift 2 ;;
         --owner) need_value "$1" $#; owner="$2"; shift 2 ;;
@@ -283,9 +288,12 @@ new)
     if jq -en --argjson p "$pjson" 'any($p.nodes[]; (.gate // "") | test("\\{gate\\}"))' >/dev/null && [ -z "$gate" ]; then
         die "MISSING GATE: this pattern runs the approved gate command; pass --gate CMD after the user approved it" 2
     fi
+    # the definition of done, resolved once at lane start (src/defn.sh): a broken level stops here
+    [ -z "$definition" ] || [ "$definition" = none ] || [ -f "$definition" ] || die "NO FILE: --definition $definition" 2
+    dres="$(defn_resolve "$repo" "$definition" "$pjson")" || die "$dres" 6
     lock "$repo"
     [ ! -e "$dir/$lane.yaml" ] || { unlock; die "LANE EXISTS: $lane ($dir/$lane.yaml); pick another name" 6; }
-    jq -cn --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
+    jq -cn --argjson r "$dres" --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
         --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --argjson adopted "$adopted" --argjson baseline "$baseline" "$STATE_JQ"'
         ($i + {idea: $idea, gate: $gate}) as $vals
@@ -299,7 +307,8 @@ new)
         + (if $adopted then {adopted: true} else {} end) + (if $baseline != null then {baseline: $baseline} else {} end)
         # the first state: planning when the first node is a plan node, else working (src/state.sh)
         | . + {state: (if (.graph | keys_unsorted[0]) as $f | $f != null and isplan($f) then "planning" else "working" end),
-               state_since: $now, state_reason: "lane created"}' | write_yaml "$dir/$lane.yaml"
+               state_since: $now, state_reason: "lane created"}
+        | '"$DEFN_FILL_JQ" | write_yaml "$dir/$lane.yaml"
     unlock
     register_repo "$repo"
     printf 'LANE %s %s\n' "$lane" "$dir/$lane.yaml" ;;
@@ -373,6 +382,10 @@ node)
     # a goal this call opened from a default text that says nothing about the work
     n="$node" id="$last_id" yq -e '(.goals // [])[] | select(.node == strenv(n) and .id > env(id) and (.source == "pattern" or .source == "retry-default"))' "$file" >/dev/null 2>&1 &&
         printf 'NO GOAL %s: pass --goal\n' "$node" >&2
+    # the kind the node's agent runs with: a definition's review counts only by its kind rule
+    if [ "$status" = running ] && [ -n "$kind" ]; then
+        update '.nodes[$n].kind = $k' "$node runs as $kind" --arg n "$node" --arg k "$kind"
+    fi
     if [ "$status" = running ]; then
         printf 'RUN %s\n' "$(yq -r ".nodes[\"$node\"].run" "$file")"
         # where this node's agent lives, so its hooks and Herdr events find the node (src/panes.sh)

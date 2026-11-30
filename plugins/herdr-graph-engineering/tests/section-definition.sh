@@ -30,13 +30,13 @@ check "no definition is stored" "null pattern" "$(fl g1 '(.definition | tostring
 check "no node is added" "impl tests" "$(fl g1 '.graph | keys | join(" ")')"
 
 echo "== definition: G.2 precedence lane > repo > team > user > pattern =="
-fd done set --level user --file "$DRAFT" >/dev/null
+fd "done" set --level user --file "$DRAFT" >/dev/null
 fnew u1 >/dev/null
 check "user level" "user draft" "$(fl u1 '.definition_from + " " + .definition.pr')"
 mkdir -p "$F_REPO/.herdr-graph" && cp "$MERGED" "$F_REPO/.herdr-graph/done.yaml"
 fnew t1 >/dev/null
 check "team over user" "team merged" "$(fl t1 '.definition_from + " " + .definition.pr')"
-fd done set --level repo --file "$DRAFT" >/dev/null
+fd "done" set --level repo --file "$DRAFT" >/dev/null
 fnew r1 >/dev/null
 check "repo over team" "repo draft" "$(fl r1 '.definition_from + " " + .definition.pr')"
 fnew l1 solo --definition "$MERGED" >/dev/null
@@ -45,7 +45,7 @@ fnew n1 solo --definition none >/dev/null
 check "lane none: the pattern's own done, the levels are not read" "pattern null" "$(fl n1 '.definition_from + " " + (.definition | tostring)')"
 fnew inv1 investigate >/dev/null
 check "a pattern without draft-pr ignores the definition" "definition not used" "$(fl inv1 '.definition_from')"
-check "show names the level in force" "DEFINITION repo" "$(fd done show --repo "$F_REPO")"
+check "show names the level in force" "DEFINITION repo" "$(fd "done" show --repo "$F_REPO")"
 
 echo "== definition: G.2a a broken level stops lane creation =="
 printf -- '- pr: [broken\n' >"$F_DIR/done.yaml"
@@ -56,7 +56,7 @@ check "no lane file" "0" "$([ -f "$F_DIR/b1.yaml" ] && echo 1 || echo 0)"
 printf -- '- pr: merged\n- pr: draft\n' >"$F_DIR/done.yaml"
 check "a level that fails validation: refused too, never a lower level" "two pr entries" "$(fnew b2 2>&1)"
 check "lane none with a broken repo file: starts as today" "LANE b3" "$(fnew b3 solo --definition none 2>&1)"
-fd done clear --level repo >/dev/null
+fd "done" clear --level repo >/dev/null
 
 echo "== definition: G.2b a pattern whose done holds more than gates and draft-pr =="
 cat >"$F_TMP/ship.yaml" <<'YAML'
@@ -68,14 +68,13 @@ done: [draft-pr, {human: "Ship it?"}]
 YAML
 out="$(fd lane new --repo "$F_REPO" --lane sh1 --pattern-file "$F_TMP/ship.yaml" --idea x 2>&1)"; rc=$?
 check_rc "an incompatible pattern with a definition: refused" 6 "$rc"
-check "it names the check" "has done check {human" "$out"
+check "it names the check" 'has done check {"human":"Ship it?"}' "$out"
 check "with lane none it starts as today" "LANE sh2" "$(fd lane new --repo "$F_REPO" --lane sh2 --pattern-file "$F_TMP/ship.yaml" --idea x --definition none 2>&1)"
 
 echo "== definition: G.3 the repo level is the repository itself =="
 git -C "$F_REPO" worktree add -q "$F_TMP/wt" -b feat/wt
-check "a linked worktree reads the same file" "DEFINITION team" "$(cd "$F_TMP/wt" && XDG_CONFIG_HOME="$F_TMP/config" bash "$PLUGIN/scripts/done.sh" show --repo "$F_TMP/wt" | head -1)"
-fd done set --level repo --file "$DRAFT" >/dev/null
-check "and the repo level set in the main checkout" "DEFINITION repo" "$(cd "$F_TMP/wt" && XDG_CONFIG_HOME="$F_TMP/config" bash "$PLUGIN/scripts/done.sh" show --repo "$F_TMP/wt" | head -1)"
+fd "done" set --level repo --file "$DRAFT" >/dev/null
+check "a linked worktree reads the repo level set in the main checkout" "DEFINITION repo" "$(cd "$F_TMP/wt" && XDG_CONFIG_HOME="$F_TMP/config" bash "$PLUGIN/scripts/done.sh" show --repo "$F_TMP/wt" | head -1)"
 git init -q --bare "$F_TMP/a.git"; git init -q --bare "$F_TMP/b.git"
 (cd "$F_TMP/a.git" && XDG_CONFIG_HOME="$F_TMP/config" bash "$PLUGIN/scripts/done.sh" set --level repo --file "$MERGED" --repo "$F_TMP/a.git" >/dev/null)
 check "two bare repositories do not share it" "user" "$(XDG_CONFIG_HOME="$F_TMP/config" bash "$PLUGIN/scripts/done.sh" show --repo "$F_TMP/b.git" | head -1)"
@@ -85,9 +84,9 @@ check "the repo file is never in git status" "" "$(git -C "$F_REPO" status --por
 
 echo "== definition: G.4 fixed at lane start =="
 fnew fx >/dev/null
-fd done set --level repo --file "$MERGED" >/dev/null
+fd "done" set --level repo --file "$MERGED" >/dev/null
 check "a later change of the level does not change the lane" "draft" "$(fl fx '.definition.pr')"
-check_rc "there is no fill --again" 2 "$(fd done fill --again >/dev/null 2>&1; echo $?)"
+check_rc "there is no fill --again" 2 "$(fd "done" fill --again >/dev/null 2>&1; echo $?)"
 
 echo "== definition: G.8 the definition adds its own review node =="
 fnew rv solo --definition "$FULL" >/dev/null
@@ -116,6 +115,7 @@ for n in impl tests; do fd lane node --repo "$F_REPO" --lane rv --node "$n" --st
 fgh rv 41 OPEN true
 fd engine tick --repo "$F_REPO" >/dev/null 2>&1
 check "the review not run: not landable" "node done-review not passed" "$(fd engine why --repo "$F_REPO" --lane rv)"
+fd lane node --repo "$F_REPO" --lane rv --node done-review --status running --agent codex-rv-rev --kind codex >/dev/null 2>&1
 fd lane node --repo "$F_REPO" --lane rv --node done-review --status "done" --result pass >/dev/null 2>&1
 check "a before-merge custom unmet: not landable" "not met: the new version runs" "$(fd engine why --repo "$F_REPO" --lane rv)"
 fd lane done-extra --repo "$F_REPO" --lane rv --met 1 >/dev/null
@@ -124,6 +124,7 @@ check "all met: landable (the after-merge custom does not block)" "landable" "$(
 fgh rv 41 OPEN true develop
 fd engine tick --repo "$F_REPO" >/dev/null 2>&1
 fd session automerge on --repo "$F_REPO" --lane rv >/dev/null 2>&1
+git -C "$F_REPO" branch feat/rv
 : >"$F_TMP/gh.log"
 out="$(fd merge run --repo "$F_REPO" --lane rv 2>&1)"
 check "G.7 a PR into another base: merge.sh refuses" "goes into develop, not main" "$out"
@@ -148,7 +149,7 @@ fd lane node --repo "$F_REPO" --lane sk --node done-review --status "done" --res
 check "a review by the implementer's kind does not count for kind: other" "done-review run by the same kind" "$(fd engine why --repo "$F_REPO" --lane sk)"
 
 echo "== definition: G.11 set validates =="
-bad() { fdef bad "$1" >/dev/null; fd done set --level user --file "$F_TMP/bad.yaml" 2>&1; }
+bad() { fdef bad "$1" >/dev/null; fd "done" set --level user --file "$F_TMP/bad.yaml" 2>&1; }
 check "no pr entry" "exactly one pr entry" "$(bad '- custom: {text: x}')"
 check "base without merged" "base goes only with pr: merged" "$(bad '- pr: draft
   base: main')"
@@ -163,8 +164,8 @@ check "an unknown condition" "unknown condition" "$(bad '- pr: merged
 - magic: true')"
 check "a secret is refused" "SECRET" "$(bad '- pr: merged
 - custom: {text: "token=abc123"}')"
-check_rc "team is never written without --confirm" 2 "$(fd done set --level team --file "$DRAFT" >/dev/null 2>&1; echo $?)"
-check "with --confirm it is" "SET team" "$(fd done set --level team --file "$DRAFT" --confirm 2>&1)"
+check_rc "team is never written without --confirm" 2 "$(fd "done" set --level team --file "$DRAFT" >/dev/null 2>&1; echo $?)"
+check "with --confirm it is" "SET team" "$(fd "done" set --level team --file "$DRAFT" --confirm 2>&1)"
 
 echo "== definition: G.12 the inserted node passes the pattern check =="
 check "a lane's graph with done-review is a valid pattern" "OK" "$(yq '{"when": "x", "nodes": .graph, "done": .done}' "$F_DIR/rv.yaml" >"$F_TMP/rvp.yaml"; fd check-pattern "$F_TMP/rvp.yaml" --repo "$F_REPO" 2>&1 | head -1)"
