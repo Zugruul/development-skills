@@ -318,15 +318,19 @@ settle_merged() { # repo file: settle, then auto-update for a merge done here or
 #   else the state of the node facts
 target() {
     jq -r --argjson closed "$2" --argjson v "${3:-null}" "$STATE_JQ$DONE_JQ"'
-        (.state // "") as $s | def_end as $end
-        | if $closed == 1 then "closed"
+        . as $l | (.state // "") as $s | def_end as $end
+        | (if $closed == 1 then "closed"
           elif $s == "done" then ""
           elif $s == "closed" then (if .restored == "done" then "done" else node_state | if . == "done" then "landable" else . end end)
           elif settled and $s != "merged" then "merged"
           elif $s == "merged" then (if ($v.disposed // false) then "done" else "" end)
           elif report_done then "done"
           elif ($s | IN("working", "reviewing", "landable")) and complete then "done"
-          else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" else . end end' <<<"$1"
+          else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" else . end end)
+        # a move the table has not goes through working when it can (landable -> working, then on),
+        # else it waits
+        | . as $t | if $t == "" or $t == $s or $closed == 1 or ($l | allowed($s; $t)) then $t
+          elif ($l | allowed($s; "working")) then "working" else "" end' <<<"$1"
 }
 
 # reason_for LANE-JSON STATE VIEW-ENTRY: one line, the fact that proves the move

@@ -81,10 +81,11 @@
 #   lane.sh restore --lane L                      a closed lane: move its file back to the open lanes with its last
 #                                                 status (open or done); the record only, never a worktree or branch
 #   lane.sh transition --lane L --to STATE --reason TEXT [--closed]
-#                                                 move the lane's state (src/state.sh table; only engine.sh calls it).
-#                                                 Refused (BAD MOVE, exit 6) when the table has no such move. Sets
-#                                                 state_since and appends "state A -> B: reason". --closed: a file in
-#                                                 closed/.
+#                                                 move the lane's state (src/state.sh, plan table D). Refused (BAD
+#                                                 MOVE, exit 6) outside the engine (no HERDR_GRAPH_IN_TICK), when the
+#                                                 table has no such move, for closed without --closed (a file in
+#                                                 closed/: engine.sh close), and from closed without a restore. Sets
+#                                                 state_since and appends "state A -> B: reason".
 #   lane.sh node ... --status skipped [--by user|merge|when] [--text WORDS]   who skipped it: a skip by the
 #                                                 user (with the user's words) counts as passed for every move and
 #                                                 for merge.sh; by merge: the lane's pull request merged first
@@ -737,10 +738,15 @@ transition)
     from="$(yq -r '.state // ""' "$file")"
     [ -n "$from" ] || die "NOT MIGRATED: lane $lane has no state; engine.sh migrate first" 6
     [ "$from" != "$to" ] || { printf 'SAME %s %s\n' "$lane" "$to"; exit 0; }
-    # a file already in closed/ (lane.sh close) is closed whatever its state was
-    { [ "$closed" -eq 1 ] && [ "$to" = closed ]; } ||
+    # only the engine moves a lane by facts: it calls this with HERDR_GRAPH_IN_TICK=1
+    [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "BAD MOVE: only engine.sh moves lane $lane (engine.sh tick, close, or restore.sh)" 6
+    # closed only for a file already in closed/ (engine.sh close, then lane.sh close), whatever its state was
+    if [ "$to" = closed ]; then
+        [ "$closed" -eq 1 ] || die "BAD MOVE: lane $lane closes only through engine.sh close" 6
+    else
         read_json "$file" | jq -e --arg a "$from" --arg b "$to" "$STATE_JQ"' allowed($a; $b)' >/dev/null ||
-        die "BAD MOVE: lane $lane cannot go from $from to $to" 6
+            die "BAD MOVE: lane $lane cannot go from $from to $to (plan table D)" 6
+    fi
     update '.state = $to | .state_since = $now | .state_reason = $r
         | del(.restored, .status)' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason"
     printf 'STATE %s %s -> %s\n' "$lane" "$from" "$to" ;;

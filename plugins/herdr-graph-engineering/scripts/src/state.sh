@@ -16,7 +16,7 @@ LANE_STATES="planning working reviewing landable merged done closed"
 #   report_lane      a lane whose definition ends with a report or a posted review
 #   finished         every node done or skipped
 #   node_state       the state the node facts prove: planning, working, reviewing, landable or done
-#   allowed($a; $b)  the table: may a lane move from $a to $b
+#   allowed($a; $b)  the table (plan table D): may a lane move from $a to $b
 #   open_user_qs     the open questions of the user's (the retry-clock advice, cleanup and
 #                    merged-early questions hold nothing)
 #   needs            open_user_qs is not empty
@@ -52,15 +52,22 @@ STATE_JQ='
         | if $cur != null then stage_of($cur)
           elif report_lane then "done"
           else "landable" end;
-    def allowed($a; $b):
-        {planning:  ["working", "reviewing", "landable", "merged", "done"],
-         working:   ["planning", "reviewing", "landable", "merged", "done"],
-         reviewing: ["planning", "working", "landable", "merged", "done"],
-         landable:  ["planning", "working", "reviewing", "merged", "done"],
-         merged:    ["done"],
-         done:      ["closed", "working", "reviewing", "planning", "landable", "merged"],
-         closed:    ["done", "planning", "working", "reviewing", "landable", "merged"]}
-        | (.[$a] // []) | index($b) != null;
+    # plan table D. done -> closed only through engine.sh close (lane.sh transition --closed, the
+    # file in closed/); closed -> a state only through a restore (.restored); done leaves by neither
+    # a fact nor a reopen
+    def allowed($a; $b): . as $l
+        | if $a == "closed" then
+              (if $l.restored == "done" then $b == "done"
+               elif $l.restored == "open" then ($b | IN("planning", "working", "reviewing", "landable"))
+               else false end)
+          else
+              ({planning:  ["working", "merged"],
+                working:   ["reviewing", "landable", "merged", "done"],
+                reviewing: ["working", "landable", "merged", "done"],
+                landable:  ["working", "merged", "done"],
+                merged:    ["done"]}[$a] // []) | index($b) != null
+                or ($a == "planning" and $b == "done" and ($l | report_lane))
+          end;
     def open_user_qs: [(.questions // [])[] | select(.answer == null
         and ((.kind // "") | IN("cleanup", "merged-early", "advice", "close") | not)
         and (.kind != null or ((.text // "") | startswith("Cleanup ") | not)))];
