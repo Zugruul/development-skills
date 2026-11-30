@@ -427,6 +427,13 @@ reconcile() {
         moves=$((moves + 1))
         MOVED=1
     done
+    # a pr: draft or pr: ready lane is DONE before its PR merges: a later merge settles it once (E.1, E.2)
+    if [ "$c" -eq 0 ] && read_json "$f" 2>/dev/null | jq -e "$STATE_JQ$DONE_JQ"' .state == "done" and settled and (.settled // null) == null
+            and ([(.history // [])[] | select(test("settled: the PR merged"))] | length) == 0' >/dev/null; then
+        settle_merged "$r" "$f"
+        did="$did${did:+, }settled: PR merged"
+        MOVED=1
+    fi
     [ "$c" -eq 1 ] || act "$r" "$f"
     if [ -n "$did" ]; then printf 'DID %s state %s\n' "$n" "$did"
     elif [ "$c" -eq 0 ]; then printf 'OK %s %s\n' "$n" "$(jq -r '.section // "?"' <<<"$ve")"; fi

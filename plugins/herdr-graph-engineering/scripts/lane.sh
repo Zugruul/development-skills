@@ -96,7 +96,9 @@
 #                                                 --unconfirmed: an id from an old lane file (migrate), owned only
 #                                                 by the user's answer
 #   lane.sh settle --lane L                       engine.sh, on a verified merge: nodes not done become skipped by
-#                                                 merge, open questions are withdrawn, unmet extras are follow-ups
+#                                                 merge, open questions are withdrawn (the close question
+#                                                 stays), unmet extras are follow-ups; records .settled
+#                                                 (the close question stays); records .settled, once per lane
 #   lane.sh facts --lane L --key pr|mentioned|follow-up --value JSON   facts the engine read (its own pull
 #                                                 request, the pull requests the lane mentions); never a state
 #   lane.sh pause --lane L --value pause|resume [--text WHY] [--until LANE|PR-URL]   the user's pause (engine.sh pause|resume):
@@ -709,7 +711,8 @@ settle)
         migrate
         | .nodes |= with_entries(if (.value.status // "waiting") | IN("done", "skipped") then .
                                  else .value.status = "skipped" | .value.by = "merge" end)
-        | (.questions[] | select(.answer == null)) |= (.answer = "(withdrawn: the PR merged)" | .withdrawn = true | .answered_at = $now)
+        | .settled = {pr: (.facts.pr.number // null), at: $now}
+        | (.questions[] | select(.answer == null and .kind != "close")) |= (.answer = "(withdrawn: the PR merged)" | .withdrawn = true | .answered_at = $now)
         | sync
         | (.facts.pr.baseRefName // "") as $into | (.definition.base // "") as $want
         | ([(.done_extra // [])[] | select(.met != true) | .text]
