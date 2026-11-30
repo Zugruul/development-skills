@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.45.3 — 2026-11-30
+
+- fix(herdr-graph-engineering): a finished lane whose gate cannot start says why (#655) (`11767bf6`)
+
 ### v0.45.2 — 2026-11-30
 
 - fix(herdr-graph-engineering): clean shellcheck after #653 (#654) (`a5aabb47`)
