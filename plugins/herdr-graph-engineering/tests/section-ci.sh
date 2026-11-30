@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# section-ci.sh -- sourced by run-tests.sh; do not run standalone.
+# CI (plan G.1, G.3; M13): src/ci.sh ci_verdict is the one place that decides whether a GitHub check
+# counts (billing, always; ignore-ci, by lane, session, repository or the committed repository
+# file); session.sh setting is the one store; the committed .herdr-graph/settings.yaml may hold only
+# ignore-ci and gate; GitHub refusing a merge is a question, never --admin; ci-local takes the
+# repository's gate. test_repo_settings_allowlist, test_ci_local_setting.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+Q_TMP="$(mktemp -d)"
+Q_REPO="$Q_TMP/repo"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+git init -q -b main "$Q_REPO" && git -C "$Q_REPO" commit -q --allow-empty -m init
+qc() { local s="$1"; shift; (cd "$Q_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$Q_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$Q_TMP" GH_STUB_DIR="$Q_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+printf '{}' >"$Q_TMP/state.json"
+qgh() { # lane checks-json: the lane's open PR at its branch head with these checks
+    jq -cn --arg h "$(git -C "$Q_TMP/wt-$1" rev-parse HEAD)" --arg b "feat/$1" --argjson c "$2" \
+        '{"https://github.com/o/r/pull/9": {number: 9, url: "https://github.com/o/r/pull/9", state: "OPEN", isDraft: false, isCrossRepository: false, headRefName: $b, headRefOid: $h, baseRefName: "main", reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: $c, createdAt: "2999-01-01T00:00:00Z"}}' >"$Q_TMP/gh.json"
+    : >"$Q_TMP/gh.log"
+}
+LINT='[{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE", "name": "lint", "detailsUrl": "https://github.com/o/r/actions/runs/7/job/43"}]'
+git -C "$Q_REPO" worktree add -q -b feat/c "$Q_TMP/wt-c" main
+git -C "$Q_TMP/wt-c" commit -q --allow-empty -m "docs: c"
+qc lane new --repo "$Q_REPO" --lane c --pattern solo --idea x --gate true --branch feat/c >/dev/null
+qc lane set --repo "$Q_REPO" --lane c --key pr --value https://github.com/o/r/pull/9 >/dev/null
+for n in impl tests review; do qc lane node --repo "$Q_REPO" --lane c --node "$n" --status "done" --result pass >/dev/null 2>&1; done
+qc session automerge on --repo "$Q_REPO" --lane c >/dev/null
+
+echo "== ci: ignore-ci (M13) =="
+qgh c "$LINT"
+check "off: a failed check refuses" "CI checks not passed: lint" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+qc session setting ignore-ci on --repo "$Q_REPO" --lane c >/dev/null
+out="$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+check "on for the lane: it merges" "MERGE READY c" "$out"
+check "and names the check as skipped" "(CI skipped: lint (ignore-ci))" "$out"
+qc session setting ignore-ci off --repo "$Q_REPO" --lane c >/dev/null
+qc session setting ignore-ci on --repo "$Q_REPO" >/dev/null
+check "on for the repository" "MERGE READY c" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+check "the lane's off wins over the repository's on" "CI checks not passed: lint" "$(qc session setting ignore-ci off --repo "$Q_REPO" --lane c >/dev/null; qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+qc session setting ignore-ci clear --repo "$Q_REPO" --lane c >/dev/null 2>&1
+qc session setting ignore-ci off --repo "$Q_REPO" >/dev/null
+qc session setting ignore-ci on >/dev/null
+check "on for the session" "MERGE READY c" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+qc session setting ignore-ci off >/dev/null
+check "ci_verdict is the one place: merge.sh reads no check itself" "0" "$(grep -c 'statusCheckRollup // \[\])\[\]' "$PLUGIN/scripts/merge.sh")"
+
+echo "== ci: test_repo_settings_allowlist (G.1) =="
+mkdir -p "$Q_REPO/.herdr-graph"
+printf 'ignore-ci: on\nauto-merge: on\nafk: on\nci-local: on\n' >"$Q_REPO/.herdr-graph/settings.yaml"
+out="$(qc session setting ignore-ci status --repo "$Q_REPO" 2>&1)"
+check "ignore-ci from the committed file" "IGNORE-CI on (repository file)" "$out"
+check "auto-merge in the file is ignored and said" "ignored repository setting auto-merge" "$out"
+check "afk too" "ignored repository setting afk" "$out"
+check "auto-merge stays off" "AUTOMERGE off" "$(qc session setting auto-merge status --repo "$Q_REPO" --lane x 2>/dev/null)"
+check "the committed default lets the lane merge" "MERGE READY c" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+check "the allowed keys are one list" "REPO_SETTING_KEYS=\"ignore-ci gate\"" "$(cat "$PLUGIN/scripts/src/common.sh")"
+
+echo "== ci: the setting command and the old toggles are one store (G.2) =="
+qc session setting auto-close on --repo "$Q_REPO" --lane c >/dev/null
+check "setting auto-close writes what autoclose reads" "AUTOCLOSE on (lane)" "$(qc session autoclose status --repo "$Q_REPO" --lane c)"
+check "a name it does not know is refused" "2" "$(qc session setting magic on >/dev/null 2>&1; echo $?)"
+
+echo "== ci: billing still counts as skipped with ignore-ci off =="
+rm -f "$Q_REPO/.herdr-graph/settings.yaml"
+printf '[{"message": "The job was not started because recent account payments have failed or your spending limit needs to be increased."}]' >"$Q_TMP/annotations-43.json"
+qgh c "$LINT"
+check "billing" "(CI skipped, not started for billing: lint)" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+rm -f "$Q_TMP/annotations-43.json"
+
+echo "== ci: GitHub refusing the merge =="
+qgh c '[]'
+touch "$Q_TMP/merge-fail"
+out="$(qc merge run --repo "$Q_REPO" --lane c 2>&1)"
+check "it says GitHub refused, with its message" "GitHub refused: merge refused" "$out"
+check "and what the user can do" "the user changes the repository rule or lets the check run" "$out"
+check "the lane asks the user" "GitHub refused" "$(yq -r '[.questions[] | select(.answer == null) | .text] | join(" ")' "$Q_REPO/.git/herdr-graph/c.yaml")"
+check_absent "never --admin" "--admin" "$(cat "$Q_TMP/gh.log")"
+rm -f "$Q_TMP/merge-fail"
+
+echo "== ci: test_ci_local_setting (G.3, S20) =="
+printf 'gate: bash build.sh\n' >"$Q_REPO/.herdr-graph/settings.yaml"
+out="$(qc lane new --repo "$Q_REPO" --lane l1 --pattern solo --idea x 2>&1)"
+check "ci-local off: the repository's gate is proposed" "the repository's gate: bash build.sh" "$out"
+qc session setting ci-local on --repo "$Q_REPO" >/dev/null
+qc lane new --repo "$Q_REPO" --lane l2 --pattern solo --idea x >/dev/null 2>&1
+check "ci-local on: the new lane takes it" "bash build.sh" "$(yq -r .gate "$Q_REPO/.git/herdr-graph/l2.yaml")"
+rm -f "$Q_REPO/.herdr-graph/settings.yaml"
+check "on with no repository gate: asked" "ci-local on: no repository gate" "$(qc lane new --repo "$Q_REPO" --lane l3 --pattern solo --idea x 2>&1)"
+printf 'ci-local: on\n' >"$Q_REPO/.herdr-graph/settings.yaml"
+qc session setting ci-local off --repo "$Q_REPO" >/dev/null
+check "ci-local in the committed file is ignored and said" "ignored repository setting ci-local" "$(qc session setting ci-local status --repo "$Q_REPO" 2>&1)"
+qc session setting ci-local on --repo "$Q_REPO" >/dev/null
+qgh c "$LINT"
+check "ci-local does not change ci_verdict" "CI checks not passed: lint" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+
+echo "== ci: the ignore-ci-gates skill =="
+sk="$PLUGIN/skills/ignore-ci-gates/SKILL.md"
+check "it exists and runs the one setting" 'session.sh" setting ignore-ci' "$(cat "$sk" 2>/dev/null)"
+check "it says GitHub's own rules still apply" "GitHub refuses the merge" "$(cat "$sk" 2>/dev/null)"
+
+for w in "$Q_TMP"/wt-*; do git -C "$Q_REPO" worktree remove --force "$w" 2>/dev/null; done
+rm -rf "$Q_TMP"
+unset GIT_CONFIG_GLOBAL GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+unset -f qc qgh
