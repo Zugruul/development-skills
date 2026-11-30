@@ -40,6 +40,7 @@ jq -r --argjson tiers "$tiers" "$LSTATUS_JQ$HUMAN_JQ"'
     | ($l.nodes | to_entries | map(select(.value.status == "failed" or (.value.status == "done" and .value.result == "changes"))) | map(.key)) as $failed
     | ($l.nodes | to_entries | map(select(.value.status == "running")) | map(.key)) as $running
     | if ($l | lstatus) != "open" then "NOTHING READY (lane is \($l | lstatus))"
+      elif ($l.paused // null) != null then "NOTHING READY (paused by the user: \($l.paused.text))"
       elif ($l.question // "") != "" then "NOTHING READY (open question: \($l.question))"
       elif ($failed | length) > 0 then "NOTHING READY (failed, not retried: \($failed | join(", ")))"
       elif all($l.nodes[]; .status == "done" or .status == "skipped") then "ALL NODES DONE"

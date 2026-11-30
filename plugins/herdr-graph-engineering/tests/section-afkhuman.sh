@@ -102,7 +102,8 @@ hnode --lane hstack --node post-1 --status skipped; hnode --lane hstack --node p
 check "and the stack is done" "ALL NODES DONE" "$(hready hstack)"
 
 echo "== afk human: the skills say it =="
-hskill() { cat "$PLUGIN/skills/$1/SKILL.md"; }
+# the toggle skills are aliases of the settings skill; the orchestrate skill points to its references
+hskill() { case "$1" in afk | auto-merge) cat "$PLUGIN/skills/settings/SKILL.md" ;; orchestrate) cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md ;; *) cat "$PLUGIN/skills/$1/SKILL.md" ;; esac; }
 check "afk: the rule, once" "## Human nodes while AFK and auto-merge are on" "$(hskill afk)"
 check "afk: at once" "Decide it at once" "$(hskill afk)"
 check "afk: no preference for the second opinion" "never your preference" "$(hskill afk)"

@@ -20,7 +20,9 @@
 #       HERDR_GRAPH_TICK_WAIT seconds (20) for the lock and runs the tick itself.
 #   engine.sh migrate [--repo DIR]...  map every lane file without .state, open and closed,
 #       once; no gh, no herdr call (lane.sh migrate)
-#   engine.sh pause|resume --lane L [--repo DIR] [--text WHY]   set or clear the user's pause
+#   engine.sh pause|resume --lane L [--repo DIR] [--text WHY] [--until LANE|PR-URL]   set or clear the user's hold
+#       (PAUSED with its reason; --until: what releases it, then one question to the user; AFK and
+#       auto-merge never decide, answer or lift a hold)
 #   engine.sh loop [--ensure]          the timer (E.9): a tick every HERDR_GRAPH_TICK_EVERY s (60)
 #   engine.sh why --lane L [--repo DIR]   one line: shown, since, reason, what holds it
 #   engine.sh start --lane L --node N [--kind K] [--repo DIR]   start one agent node (E.5), the same code
@@ -80,13 +82,14 @@ USAGE="engine.sh start --lane L --node N [--kind K] [--repo DIR] | release --lan
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-lane="" repos="" text="" no_gh=0 yes=0 qid="" wait=0 node="" kindopt=""
+lane="" huntil="" repos="" text="" no_gh=0 yes=0 qid="" wait=0 node="" kindopt=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repos="$repos
 $2"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
+        --until) need_value "$1" $#; huntil="$2"; shift 2 ;;
         --no-gh) no_gh=1; shift ;;
         --wait) wait=1; shift ;;
         --node) need_value "$1" $#; node="$2"; shift 2 ;;
@@ -326,7 +329,7 @@ act() { # repo file
     sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
     case "$st" in
     planning | working | reviewing | landable)
-        [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || return 0
+        [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
         start_ready "$r" "$f"
         # a landable lane stays landable until it merges or the user pauses it (E.6)
         if [ "$st" = landable ]; then
@@ -712,6 +715,28 @@ stuck() {
     done <<<"$plan"
 }
 
+# hold_release REPO DIR FILE: a user hold that names what releases it (a lane or a pull request
+# merged): once that holds, one question to the user to lift it. Nothing else lifts a hold; AFK and
+# auto-merge never do.
+hold_release() {
+    local r="$1" d="$2" f="$3" lj n ul up met="" xf
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    n="$(jq -r .lane <<<"$lj")"
+    ul="$(jq -r '.paused.until.lane // ""' <<<"$lj")" up="$(jq -r '.paused.until.pr // ""' <<<"$lj")"
+    [ -n "$ul$up" ] || return 0
+    ! jq -e 'any((.questions // [])[]; .kind == "hold-release" and .answer == null)' >/dev/null <<<"$lj" || return 0
+    if [ -n "$ul" ]; then
+        xf="$d/$ul.yaml"; [ -f "$xf" ] || xf="$d/closed/$ul.yaml"
+        [ -f "$xf" ] && [ "$(yq -r '.facts.pr.state // ""' "$xf")" = MERGED ] && met="lane $ul merged"
+    elif [ "$no_gh" -eq 0 ] && command -v "$GH" >/dev/null 2>&1; then
+        [ "$(cd "$r" && "$GH" pr view "$up" --json state 2>/dev/null | jq -r '.state // ""')" = MERGED ] && met="$up merged"
+    fi
+    [ -n "$met" ] || return 0
+    lane_sh ask --repo "$r" --lane "$n" --kind hold-release \
+        --text "The hold on lane $n (\"$(jq -r .paused.text <<<"$lj")\") can be lifted: $met. Resume it (engine.sh resume --lane $n)?" >/dev/null &&
+        printf 'ASK %s the hold can be lifted: %s\n' "$n" "$met"
+}
+
 # ---- E.8 close -------------------------------------------------------------------------------
 # the worktree checks of the old cleanup, kept: clean, no ignored file that is not build output,
 # nothing unpushed (a PR lane: nothing beyond the PR head), no other open lane records the path
@@ -897,7 +922,7 @@ pause | resume)
     [ -n "$lane" ] || usage "engine.sh $cmd --lane L [--repo DIR] [--text WHY]"
     r="$(repo_list | head -1)"
     [ -n "$r" ] || die "no repository" 2
-    lane_sh pause --repo "$r" --lane "$lane" --value "$cmd" ${text:+--text "$text"} || exit $?
+    lane_sh pause --repo "$r" --lane "$lane" --value "$cmd" ${text:+--text "$text"} ${huntil:+--until "$huntil"} || exit $?
     repos="$r"
     tick ;;
 *) usage "$USAGE" ;;

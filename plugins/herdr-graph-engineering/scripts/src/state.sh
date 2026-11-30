@@ -66,4 +66,6 @@ STATE_JQ='
     def needs: (open_user_qs | length) > 0;
     def shown: (.state // "working") as $s
         | if $s == "closed" or $s == "done" or $s == "merged" then $s
-          elif needs then "needs" elif (.paused // null) != null then "paused" else $s end;'
+          elif (.paused // null) != null then
+              (if any((.questions // [])[]; .kind == "hold-release" and .answer == null) then "needs" else "paused" end)
+          elif needs then "needs" else $s end;'

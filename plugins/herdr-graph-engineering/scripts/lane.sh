@@ -99,7 +99,7 @@
 #                                                 merge, open questions are withdrawn, unmet extras are follow-ups
 #   lane.sh facts --lane L --key pr|mentioned|follow-up --value JSON   facts the engine read (its own pull
 #                                                 request, the pull requests the lane mentions); never a state
-#   lane.sh pause --lane L --value pause|resume [--text WHY]   the user's pause (engine.sh pause|resume):
+#   lane.sh pause --lane L --value pause|resume [--text WHY] [--until LANE|PR-URL]   the user's pause (engine.sh pause|resume):
 #                                                 a paused lane is shown, never advanced, never closed
 #   lane.sh migrate --lane L [--closed]           an old lane file without .state: map its fields once (status,
 #                                                 cleanup, node states) to state, paused and close permission. No gh,
@@ -130,7 +130,7 @@ USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-repo="$(pwd)" definition="" cpid="" crelease=0 cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
+repo="$(pwd)" huntil="" definition="" cpid="" crelease=0 cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from=""
 to="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null
 while [ $# -gt 0 ]; do
@@ -160,6 +160,7 @@ while [ $# -gt 0 ]; do
         --tab) need_value "$1" $#; tab="$2"; shift 2 ;;
         --note) need_value "$1" $#; note="$2"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
+        --until) need_value "$1" $#; huntil="$2"; shift 2 ;;
         --key) need_value "$1" $#; key="$2"; shift 2 ;;
         --value) need_value "$1" $#; value="$2"; shift 2 ;;
         --met) need_value "$1" $#; met="$2"; shift 2 ;;
@@ -467,7 +468,7 @@ retry)
 ask)
     need_lane
     [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
-    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck) ;; *) die "--kind must be agent, human, close, advice, stuck, cleanup or merged-early" 2 ;; esac
+    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, cleanup or merged-early" 2 ;; esac
     # a human node's own question opens its goal; an agent's question or a retry limit opens none
     hgoal=null
     if [ "$kind" = human ] && [ -n "$node" ] && [ -n "$(NODE="$node" yq -r '.graph[strenv(NODE)].human // ""' "$file")" ]; then
@@ -718,7 +719,9 @@ facts)
 pause)
     need_lane
     case "$value" in
-    pause) update '.paused = {by: "user", text: (if $t == "" then "paused by the user" else $t end), at: $now}' "paused${text:+: $text}" --arg t "$text"; echo "PAUSED $lane" ;;
+    pause) update '.paused = ({by: "user", text: (if $t == "" then "paused by the user" else $t end), at: $now}
+                + (if $u == "" then {} elif ($u | test("^https?://")) then {until: {pr: $u}} else {until: {lane: $u}} end))' \
+               "paused${text:+: $text}${huntil:+ (until $huntil merges)}" --arg t "$text" --arg u "$huntil"; echo "PAUSED $lane" ;;
     resume) update 'del(.paused)' "resumed" ; echo "RESUMED $lane" ;;
     *) die "--value must be pause or resume" 2 ;;
     esac ;;

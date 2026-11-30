@@ -84,9 +84,11 @@ autoupdate_state() { # session, repo root or ""
 
 # Human nodes under AFK and auto-merge (the afk skill states the rule; this is its only test in
 # code). human_tiers prints the AFK tiers that may decide a human node of the lane: [] while AFK
-# is off, auto-merge is off for the lane, or the lane is outside the AFK scope.
+# is off, auto-merge is off for the lane, the lane is outside the AFK scope, or the user holds the
+# lane (paused): AFK never decides, answers or releases a user hold.
 human_tiers() { # session, repo root, lane
     case "$(automerge_state "$@")" in on*) ;; *) echo '[]'; return 0 ;; esac
+    [ -z "$3" ] || [ "$(yq -r '.paused // null | tostring' "$(lane_file "$2" "$3")" 2>/dev/null)" = null ] || { echo '[]'; return 0; }
     afk_json "$1" | jq -c --arg l "$3" 'if .state == "on" and ((.lanes | length) == 0 or (.lanes | index($l)) != null) then .tiers else [] end'
 }
 

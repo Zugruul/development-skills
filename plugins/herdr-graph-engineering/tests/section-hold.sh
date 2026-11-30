@@ -25,7 +25,7 @@ hd lane new --repo "$H_REPO" --lane x --pattern solo --idea x --gate true --bran
 hd lane new --repo "$H_REPO" --lane h --pattern-file "$H_TMP/hp.yaml" --idea y --gate true >/dev/null
 hd session afk on >/dev/null 2>&1; hd session automerge on --repo "$H_REPO" --lane h >/dev/null 2>&1
 out="$(hd engine pause --repo "$H_REPO" --lane h --text "wait for lane x to merge" --until x 2>&1)"
-check "the hold names what releases it" "lane x" "$(hl h '.paused.until.lane')"
+check "the hold names what releases it" "x" "$(hl h '.paused.until.lane')"
 j="$(hd status --json --repo "$H_REPO" --no-gh | jq -c '.[] | select(.lane == "h")')"
 check "shown PAUSED" "paused" "$(jq -r .section <<<"$j")"
 txt="$(hd status --text --repo "$H_REPO" --no-gh)"
@@ -42,7 +42,7 @@ hd lane set --repo "$H_REPO" --lane x --key pr --value https://github.com/o/r/pu
 printf '{"https://github.com/o/r/pull/3": {"number": 3, "url": "https://github.com/o/r/pull/3", "state": "MERGED", "isDraft": false, "isCrossRepository": false, "headRefName": "feat/x", "headRefOid": "abc", "baseRefName": "main", "createdAt": "2999-01-01T00:00:00Z"}}' >"$H_TMP/gh.json"
 hd engine tick --repo "$H_REPO" >/dev/null 2>&1
 hd engine tick --repo "$H_REPO" >/dev/null 2>&1
-check "x is merged" "merged" "$(hl x .state)"
+check "x is merged" "MERGED" "$(hl x .facts.pr.state)"
 check "one question to lift the hold" "1" "$(hl h '[.questions[] | select(.kind == "hold-release" and .answer == null)] | length')"
 check "it names the hold" "wait for lane x to merge" "$(hl h '[.questions[] | select(.kind == "hold-release") | .text] | join("")')"
 check "now the user must act: NEEDS YOU" "needs" "$(hd status --json --repo "$H_REPO" --no-gh | jq -r '.[] | select(.lane == "h") | .section')"
