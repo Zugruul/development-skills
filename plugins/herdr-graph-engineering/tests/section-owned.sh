@@ -11,7 +11,7 @@ W_REPO="$W_TMP/repo"
 git init -q -b main "$W_REPO" && git -C "$W_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 W_DIR="$W_REPO/.git/herdr-graph"
 export XDG_CONFIG_HOME="$W_TMP/config"
-ow() { local s="$1"; shift; (cd "$W_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$W_TMP" GH_STUB_DIR="$W_TMP" HERDR_GRAPH_RESTORE_WAIT=1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+ow() { local s="$1"; shift; (cd "$W_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$W_TMP" GH_STUB_DIR="$W_TMP" HERDR_GRAPH_RESTORE_WAIT=1 NO_COLOR=1 && gh_run "$s" "$@"); }
 wl() { if [ -f "$W_DIR/$1.yaml" ]; then yq -r "$2" "$W_DIR/$1.yaml"; else yq -r "$2" "$W_DIR/closed/$1.yaml"; fi; }
 wst() { printf '%s' "$1" >"$W_TMP/state.json"; : >"$W_TMP/calls.log"; }
 wpr() { # number branch state [draft]
@@ -133,6 +133,8 @@ ow lane new --repo "$W_REPO" --lane nw --pattern pair --idea x --gate true --bra
 ow lane set --repo "$W_REPO" --lane nw --key pr --value https://github.com/o/r/pull/31 >/dev/null
 wgh "{\"https://github.com/o/r/pull/31\": $(wpr 31 feat/nw CLOSED)}"
 printf '[%s]' "$(wpr 32 feat/nw OPEN)" >"$W_TMP/head-feat_nw.json"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+# the fetcher asks for the branch once the recorded PR is known CLOSED: the next cycle finds the newer one
 ow engine tick --repo "$W_REPO" >/dev/null 2>&1
 check "case c: recorded PR closed, a newer own PR on the branch becomes the recorded one" "https://github.com/o/r/pull/32" "$(wl nw .pr)"
 wgh "{\"https://github.com/o/r/pull/32\": $(wpr 32 feat/nw MERGED)}"
