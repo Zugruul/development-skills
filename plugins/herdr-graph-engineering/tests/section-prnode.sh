@@ -75,7 +75,7 @@ for r in implementer fast-implementer; do
     check_absent "$r: no orchestrator opens it" "the orchestrator does that" "$(grep -i 'pull request' <<<"$role")"
     check_absent "$r: no orchestrator pushes it" "the orchestrator pushes" "$role"
 done
-check "orchestrate: never opens or edits a pull request" "**You never open or edit a pull request.**" "$orch"
+check "orchestrate: never opens or edits a pull request" "**You never open or edit a pull request**, except in an \`atomic\` lane (its pr nodes, section 3)." "$orch"
 check "orchestrate: stops before gh pr create" 'About to run `gh pr create`' "$orch"
 check "orchestrate: pastes the section into the implementer's brief" 'paste the `## Pull request` section' "$orch"
 check "orchestrate: an improvement lane gets it only after its checks" 'leave the `## Pull request` section out of its first brief' "$orch"

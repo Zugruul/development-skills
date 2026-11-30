@@ -160,7 +160,8 @@ a lane set --repo "$A_REPO" --lane k --key pr --value https://github.com/o/r/pul
 anodes k
 a session automerge on --repo "$A_REPO" --lane k >/dev/null
 note 42 "$billing."
-agh "$(apr k 6 OPEN "$bcheck")"
+# the queue head m is read too (#647): its check failed, so it holds nobody back
+agh "$(jq -cs add <(apr m 1 OPEN '.statusCheckRollup[0].conclusion = "FAILURE"') <(apr k 6 OPEN "$bcheck"))"
 out="$(a merge sweep --repo "$A_REPO" 2>/dev/null)"
 check "the sweep merges it, and its line names the skipped check" "MERGED k https://github.com/o/r/pull/6 (CI skipped, not started for billing: build)" "$out"
 check "gh merged it" "pr merge https://github.com/o/r/pull/6" "$(cat "$A_TMP/gh.log")"

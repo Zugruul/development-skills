@@ -86,7 +86,7 @@ echo "== gate: the command knows its lane, node and scripts =="
 gt lane new --repo "$T_REPO" --lane vars --pattern solo --idea x --gate 'echo "S=$GRAPH_SCRIPTS L=$GRAPH_LANE R=$GRAPH_REPO N=$GRAPH_NODE"' >/dev/null
 gt lane node --repo "$T_REPO" --lane vars --node impl --status "done" --result pass >/dev/null
 gt gate --repo "$T_REPO" --lane vars --node tests --pane w1:p9 --timeout 10 >/dev/null
-check "the gate command sees the four GRAPH_ variables" "S=$PLUGIN/scripts L=vars R=$T_REPO N=tests" "$(cat "$T_DIR/gates/vars/tests.log")"
+check "the gate command sees the four GRAPH_ variables" "S=$PLUGIN/scripts L=vars R=$T_REPO N=tests" "$(cat "$T_DIR"/gates/vars/tests.[0-9]*.log)"
 
 echo "== gate: what the gate changed in the checkout =="
 tlane mode chmod

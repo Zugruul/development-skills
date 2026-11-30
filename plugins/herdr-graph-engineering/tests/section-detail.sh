@@ -283,6 +283,8 @@ frame_open="$(dview 48 30 "$iaaa")"
 out="$({ printf '%s' "$open"; sleep 1; dg lane ask --repo "$D_REPO" --lane aaa --node investigate --text "Which one?" >/dev/null 2>&1; printf '\033[99~'; printf '%b' "$(dat "$frame_open" "[info]")" "$(dat "$frame_open" "[graph]" 2>/dev/null || true)" "$(dat "$frame_open" "[close]")"; } |
     dg panel --frame --width 48 --height 30 --selected "$iaaa" --seen "$SEEN" --feed)"
 check "clicks in the view, [close] too, never mark the list as seen" "Since last look: aaa → needs you" "$out"
+# the answer moves aaa out of NEEDS YOU, so the lanes below keep their rows in the 18-row list
+dg lane answer --repo "$D_REPO" --lane aaa --text "that one" >/dev/null 2>&1
 BIG="$(didx big)" SMALL="$(didx sm)" SPLIT="$(didx split)"
 dreset
 open="$(dbutton 48 18 "$SMALL")"

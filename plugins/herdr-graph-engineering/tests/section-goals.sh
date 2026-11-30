@@ -247,7 +247,7 @@ check "a long multi-line brief becomes one line of 160 characters" "160 false" "
 check "it warns for a pattern default" "NO GOAL impl: pass --goal" "$out"
 onode dflt tests running >/dev/null
 check "a long gate command is cut too" "160 true" "$(gq dflt tests '.[0].text | "\(length) \(startswith("Gate passes: echo one echo"))"')"
-onode dflt pr "done" >/dev/null
+onode dflt pr "done" --result pass --ref https://github.com/o/r/pull/1 >/dev/null
 check "a pr node says what the pull request holds" "The draft pull request holds this branch" "$(gq dflt pr '.[0].text')"
 mnew secret "the token: abc123 idea" "deploy token=abc123"
 out="$(onode secret impl running 2>&1)"; rc=$?

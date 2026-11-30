@@ -245,7 +245,7 @@ has "orchestrate: main merged after the nodes passed, and a stopped lane" "$orch
     "run \`merge.sh check\`" "Ask before you close its pull request. Never delete the branch."
 am="$(cat "$PLUGIN/skills/auto-merge/SKILL.md")"
 has "auto-merge: atomic lanes" "$am" "an \`atomic\` lane the default is \`rebase\`" "never changes the method by itself" \
-    "pass \`--method\` for an \`atomic\` lane only after the user's answer" "For every other lane, pick \`--method\` as the repository's history does"
+    "pass \`--method\` for an \`atomic\` lane only after the user's answer" "For every lane but an \`atomic\` one, pick \`--method\` as the repository's history does"
 has "concurrency: the atomic exception" "$conc" "Exception: an \`atomic\` lane" "GitHub reports a conflict" \
     "branch protection requires a current branch" "the change needs the new main" "the user asks"
 ar="$(cat "$PLUGIN/roles/atomic-implementer.md")"
