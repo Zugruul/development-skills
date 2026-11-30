@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {Lane, Section} from '../model/types.js';
+import type {GhFacts, Lane, Section} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -27,6 +27,19 @@ export function parseView(text: string): Parsed {
     if (lane) lanes.push(lane); else skipped += 1;
   }
   return {lanes, skipped};
+}
+
+/** The `gh` block, or null when it is missing or not an object. */
+function toGhFacts(raw: unknown): GhFacts | null {
+  if (!isObject(raw)) return null;
+  const time = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+  return {
+    fetched_at: time(raw['fetched_at']),
+    ok_at: time(raw['ok_at']),
+    stale_since: time(raw['stale_since']),
+    backoff_until: time(raw['backoff_until']),
+    error: time(raw['error']),
+  };
 }
 
 function toLane(raw: unknown): Lane | null {
@@ -56,5 +69,6 @@ function toLane(raw: unknown): Lane | null {
     finished: raw['finished'] === true,
     manual: raw['manual'] === true,
     queue: null,
+    gh: toGhFacts(raw['gh']),
   };
 }

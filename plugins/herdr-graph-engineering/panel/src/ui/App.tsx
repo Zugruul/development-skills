@@ -5,6 +5,7 @@
 import {Box, useInput, useStdin, useStdout} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {laneKey} from '../model/derive.js';
+import {factsStatus} from '../model/facts.js';
 import {createRowsCache} from '../model/rows-cache.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {keysToIntents, type KeyMode} from '../input/keys.js';
@@ -104,6 +105,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const lane = selectedLane(state, ctx);
   const popupLane = state.popup && 'key' in state.popup ? lanes.get(state.popup.key) ?? null : null;
   const needCount = snap.lanes.filter((l) => l.section === 'needs').length + snap.needs.length;
+  const facts = useMemo(() => factsStatus(snap.lanes, snap.now), [snap.lanes, snap.now]);
 
   return (
     <Box flexDirection="column" width={size.columns} height={size.rows} paddingX={1}>
@@ -120,7 +122,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
         </Box>
       )}
       <Footer width={size.columns - 2} message={state.message} filter={state.filter} filterEditing={state.filterEditing}
-        writtenAt={snap.writtenAt} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
+        writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
         layoutMs={showTimings ? layoutMs : null} />
       {state.popup && <Popup popup={state.popup} lane={popupLane} columns={size.columns} listHeight={listHeight}
         alertsAll={alertsAll} message={state.message} />}

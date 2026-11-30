@@ -62,6 +62,7 @@ function lane(name: string, section: Lane['section'], extra: Partial<Lane> = {})
     goal: null,
     state_since: '2026-11-30T20:10:00Z',
     closed: null,
+    gh: {fetched_at: '2026-11-30T21:47:00Z', ok_at: '2026-11-30T21:47:00Z', stale_since: null, backoff_until: null, error: null},
     ...extra,
   };
 }

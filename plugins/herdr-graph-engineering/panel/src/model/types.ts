@@ -69,6 +69,15 @@ export interface Goal {
   readonly text: string;
 }
 
+/** The GitHub facts block of a view.json entry, copied from the facts cache (gh-facts.json). */
+export interface GhFacts {
+  readonly fetched_at: string | null;
+  readonly ok_at: string | null;
+  readonly stale_since: string | null;
+  readonly backoff_until: string | null;
+  readonly error: string | null;
+}
+
 export interface Lane {
   readonly lane: string;
   readonly repo: string;
@@ -91,6 +100,8 @@ export interface Lane {
   readonly finished?: boolean;
   readonly manual?: boolean;
   readonly queue?: { readonly place: number; readonly of: number } | null;
+  /** The facts cache state for this lane's repository; the panel never calls gh itself. */
+  readonly gh?: GhFacts | null;
 }
 
 /** What the orchestrators need from the user (session.sh add --list needs). */

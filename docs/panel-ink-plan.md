@@ -105,7 +105,7 @@ Packages are only in `panel/`: `ink@6.8.0`, `react@19.2.9`; dev: `esbuild@0.28.1
 | Activity tab: the lane's `recent` lines, newest first | What happened, without opening the lane file | Uses `recent` |
 | Info tab: state and how long, pattern, branch, repository, owner, PRs, idea | One place for the facts | None |
 | Quick keys: `n` next needs-you, `a` answer, `f` focus agent, `o` open PR, `x` close or clear, `/` filter, `?` help | Fewer clicks; the help is one key away | None |
-| Footer: "N need you", the view's write time, key hints, last frame time with `--timings` | You see that the data is fresh | None |
+| Footer: "N need you", the view's write time, the GitHub facts age ("facts 3m", from the facts cache), key hints, last frame time with `--timings` | You see that the data is fresh | None |
 | Scroll everywhere text can be long: the detail tabs, the answer popup, the help, and the `!` problems popup, with a "lines a–b of n" row | Nothing you must read is cut (revision 5) | None |
 
 Kept from today: section order and colours, NEEDS YOU with the orchestrator needs and `▶` prompt lines, CLOSED folded with "… n more", fold chevrons, the `herdr-graph-panel` title, `NO_COLOR` with `◂`.

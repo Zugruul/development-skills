@@ -8,6 +8,8 @@ interface Props {
   readonly filter: string;
   readonly filterEditing: boolean;
   readonly writtenAt: string;
+  /** factsStatus(): the GitHub facts age, from the facts cache through view.json. */
+  readonly facts: string;
   readonly needs: number;
   /** alertLines(): drawn on their own lines, never replaced by a message. */
   readonly alerts: readonly string[];
@@ -23,7 +25,7 @@ interface Props {
  * action's message); the status line, which always shows the need count and an
  * active filter. A message only ever takes the message line.
  */
-export const Footer = memo(function Footer({width, message, filter, filterEditing, writtenAt, needs, alerts, more, layoutMs}: Props) {
+export const Footer = memo(function Footer({width, message, filter, filterEditing, writtenAt, facts, needs, alerts, more, layoutMs}: Props) {
   const line2 = filterEditing ? `/ ${filter}▏  (Enter keeps it, Esc clears)` : message;
   const stamp = writtenAt.slice(11, 19);
   return (
@@ -36,6 +38,7 @@ export const Footer = memo(function Footer({width, message, filter, filterEditin
         {alerts.length > 0 || more ? <Text color={theme.red} bold>! all  </Text> : null}
         {filter && !filterEditing ? <Text color={theme.amber}>filter: {filter}  </Text> : null}
         <Text color={theme.grey}>view {stamp}</Text>
+        <Text color={theme.grey}> · {facts}</Text>
         {layoutMs !== null ? <Text color={theme.dim}> · layout {layoutMs.toFixed(1)} ms</Text> : null}
         <Text color={theme.dim}>  ? keys · n next · a answer · f focus · / filter</Text>
       </Text>
