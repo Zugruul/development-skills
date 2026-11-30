@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # section-browsercheck.sh -- sourced by run-tests.sh; do not run standalone.
 # The browser-check node: its role resolves through the lookup, the documented lane graph with a
-# browser-check node passes check-pattern.sh, and the router and the orchestrate skill name it.
+# browser-check node passes check-pattern.sh, and the router and the orchestrate references name it.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 echo "== browser-check: role, lane graph, docs =="
 
@@ -36,7 +36,8 @@ check "browser-check: a fail sends the lane back to the implementer" '"on": "fai
 # the docs say when to use it
 check "router: names the browser-check node" "browser-check" "$(cat "$PLUGIN/references/router.md")"
 check "router: points to the reference" "browser-check.md" "$(cat "$PLUGIN/references/router.md")"
-check "orchestrate: names the browser-check node" "browser-check" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "orchestrate: its routing step reaches the browser-check node" "router.md" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "orchestrate references: say how to add the node to a lane graph" "--pattern-file" "$(cat "$PLUGIN/references/browser-check.md")"
 check "readme: names the browser-checker role" "browser-checker" "$(cat "$PLUGIN/README.md")"
 
 rm -rf "$BC_TMP"

@@ -38,6 +38,12 @@ About `atomic`:
 - If `pair` and `atomic` both fit, ask.
 - It is only a recommendation: an `atomic` lane starts only from the user's answer to the lane type question (the orchestrate skill, "The atomic lane").
 
+About a browser check:
+
+- When the idea changes what a user sees or does in a browser (a server template or partial, a client script, event wiring, a DOM swap after a request, styles set by code, a timed effect), also offer the picked pattern with a `browser-check` node after its gate, as a `custom` option. Recommend it when the user asks to check the change in a browser.
+- The node uses the `browser-checker` role: the real template, client script and libraries in a real browser, with only the network layer stubbed. It is read-only and reports pass or fail with evidence.
+- No shipped pattern carries it, because `when:` cannot test which files a change touches. How to add it, the graph and its limits: `browser-check.md`.
+
 ## 3. Lane name
 
 A lowercase slug of at most 24 characters, saying what the lane is about: `task-rate-limit`, `why-sync-slow`. Unique among the repository's open lanes (`lane.sh list`).
