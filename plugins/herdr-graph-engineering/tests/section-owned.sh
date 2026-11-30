@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# section-owned.sh -- sourced by run-tests.sh; do not run standalone.
+# Owned resources (plan G.6, E.8) and the close: a direct lane.sh close releases what the lane
+# created or refuses; restore.sh records each create (intent, then ids); a done review lane offers
+# its findings to the reviewed PR's owner before it closes; a DONE lane keeps reading its open PR
+# (test_done_pr_refresh, test_pr_closed_not_final) and repeated ticks after CLOSED do nothing.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+W_TMP="$(mktemp -d)"
+W_REPO="$W_TMP/repo"
+git init -q -b main "$W_REPO" && git -C "$W_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+W_DIR="$W_REPO/.git/herdr-graph"
+export XDG_CONFIG_HOME="$W_TMP/config"
+ow() { local s="$1"; shift; (cd "$W_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$W_TMP" GH_STUB_DIR="$W_TMP" HERDR_GRAPH_RESTORE_WAIT=1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+wl() { if [ -f "$W_DIR/$1.yaml" ]; then yq -r "$2" "$W_DIR/$1.yaml"; else yq -r "$2" "$W_DIR/closed/$1.yaml"; fi; }
+wst() { printf '%s' "$1" >"$W_TMP/state.json"; : >"$W_TMP/calls.log"; }
+wpr() { # number branch state [draft]
+    jq -cn --argjson n "$1" --arg b "$2" --arg s "$3" --argjson d "${4:-false}" \
+        '{number: $n, url: "https://github.com/o/r/pull/\($n)", state: $s, isDraft: $d, isCrossRepository: false, headRefName: $b, headRefOid: "abc", baseRefName: "main", mergedAt: "", createdAt: "2999-01-01T00:00:00Z"}'; }
+wgh() { printf '%s' "$1" >"$W_TMP/gh.json"; : >"$W_TMP/gh.log"; }
+wst '{}'; wgh '{}'
+wdone() { # lane: a finished investigate lane, recorded done
+    ow lane new --repo "$W_REPO" --lane "$1" --pattern investigate --idea x "${@:2}" >/dev/null
+    ow lane node --repo "$W_REPO" --lane "$1" --node investigate --status "done" --result pass >/dev/null 2>&1
+    ow lane set --repo "$W_REPO" --lane "$1" --key status --value "done" >/dev/null
+}
+
+echo "== owned: a direct lane.sh close releases what the lane created =="
+wdone dc
+ow lane own --repo "$W_REPO" --lane dc --kind tab --id t-dc --workspace w1 >/dev/null
+wst '{"tabs": {"t-dc": {"tab_id": "t-dc", "workspace_id": "w1"}}}'
+out="$(ow lane close --repo "$W_REPO" --lane dc 2>&1)"; rc=$?
+check_rc "the direct close succeeds" 0 "$rc"
+check "its owned tab is closed" "tab close t-dc" "$(cat "$W_TMP/calls.log")"
+check "and recorded released" "released" "$(wl dc '.owned[0].status')"
+check_absent "nothing is left unreleased" "left" "$(wl dc '[.owned[].status] | join(" ")')"
+wdone df
+ow lane own --repo "$W_REPO" --lane df --kind tab --id t-df --workspace w1 >/dev/null
+wst '{"tabs": {"t-df": {"tab_id": "t-df", "workspace_id": "w1"}}, "tab_close": "fail"}'
+out="$(ow lane close --repo "$W_REPO" --lane df 2>&1)"; rc=$?
+check_rc "a failed release refuses the direct close" 6 "$rc"
+check "and names the resource" "tab t-df" "$out"
+check "the lane stays open" "1" "$([ -f "$W_DIR/df.yaml" ] && echo 1 || echo 0)"
+check "the entry stays owned" "owned" "$(wl df '.owned[0].status')"
+wdone du
+# a live old agent: the tick keeps its entry unconfirmed and asks the J.5 question
+wst '{"agents": {"a": {"name": "claude-old", "pane_id": "w9:p1", "agent": "claude", "agent_status": "idle", "cwd": "/x"}}}'
+ow lane own --repo "$W_REPO" --lane du --kind agent --id claude-old --unconfirmed >/dev/null
+out="$(ow lane close --repo "$W_REPO" --lane du 2>&1)"; rc=$?
+check_rc "an unconfirmed entry refuses the direct close" 6 "$rc"
+check "and says to ask the user" "ask the user" "$out"
+
+echo "== owned: restore.sh records each create, intent first (G.6) =="
+git -C "$W_REPO" branch feat/rs
+ow lane new --repo "$W_REPO" --lane rs --pattern investigate --idea x --branch feat/rs >/dev/null
+ow lane node --repo "$W_REPO" --lane rs --node investigate --status running --agent claude-rs >/dev/null 2>&1
+yq -i '.agents."claude-rs" = {"node": "investigate", "kind": "claude", "session": "s-1", "cwd": "'"$W_TMP/wt-rs"'"}' "$W_DIR/rs.yaml"
+wst '{}'
+ow lane close --repo "$W_REPO" --lane rs >/dev/null 2>&1
+out="$(ow restore --repo "$W_REPO" --lane rs 2>&1)"
+check "the worktree is made again" "WORKTREE $W_TMP/wt-rs w-new1" "$out"
+check "made: its workspace and worktree are owned together" "worktree owned w-new1 $W_TMP/wt-rs" "$(wl rs '.owned[] | select(.kind == "worktree") | [.kind, .status, .workspace, .path] | join(" ")')"
+check "the intent was written before the create" "own worktree creating" "$(wl rs '.history[]')"
+check "the restored agent is owned with its new pane" "agent owned claude-rs w-new1:p1" "$(wl rs '[.owned[] | select(.kind == "agent" and .status == "owned")][-1] | [.kind, .status, .name, .pane] | join(" ")')"
+ow lane close --repo "$W_REPO" --lane rs >/dev/null 2>&1
+check "a close releases the restored agent and the made worktree" "released released" "$(wl rs '[.owned[] | select(.status != "left" and (.kind == "agent" or .kind == "worktree")) | .status] | .[-2:] | join(" ")')"
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-ro" -b feat/ro 2>/dev/null
+ow lane new --repo "$W_REPO" --lane ro --pattern investigate --idea x --branch feat/ro >/dev/null
+ow lane close --repo "$W_REPO" --lane ro >/dev/null 2>&1
+wst '{}'
+ow restore --repo "$W_REPO" --lane ro >/dev/null 2>&1
+check "opened, not made: only its workspace is owned" "workspace owned w-open1" "$(wl ro '[.owned[] | select(.kind == "workspace" or .kind == "worktree")] | .[] | [.kind, .status, .workspace] | join(" ")')"
+ow lane close --repo "$W_REPO" --lane ro >/dev/null 2>&1
+check "its close keeps the user's worktree" "1" "$([ -d "$W_TMP/wt-ro" ] && echo 1 || echo 0)"
+git -C "$W_REPO" branch feat/rf
+ow lane new --repo "$W_REPO" --lane rf --pattern investigate --idea x --branch feat/rf >/dev/null
+ow lane close --repo "$W_REPO" --lane rf >/dev/null 2>&1
+wst '{"worktree_create": "fail"}'
+ow restore --repo "$W_REPO" --lane rf >/dev/null 2>&1
+check "a failed create is recorded failed, nothing owned" "worktree failed" "$(wl rf '.owned[] | [.kind, .status] | join(" ")')"
+
+echo "== owned: a done review lane offers its findings to the owner first =="
+U9="https://github.com/o/r/pull/9"
+ow lane new --repo "$W_REPO" --lane fx --pattern solo --idea x --gate true --branch feat/x >/dev/null
+ow lane new --repo "$W_REPO" --lane rev --pattern review --idea "review 9" --input pr="$U9" >/dev/null
+for n in $(wl rev '.graph | keys | .[]'); do ow lane node --repo "$W_REPO" --lane rev --node "$n" --status "done" --result pass >/dev/null 2>&1; done
+ow lane set --repo "$W_REPO" --lane rev --key status --value "done" >/dev/null
+wgh "{\"$U9\": $(wpr 9 feat/x OPEN)}"
+out="$(ow engine tick --repo "$W_REPO" 2>&1)"
+check "the tick prints the FORWARD line" "FORWARD rev $U9 $W_REPO fx" "$out"
+out="$(ow engine close --repo "$W_REPO" --lane rev --yes 2>&1)"; rc=$?
+check_rc "no close while the findings are neither forwarded nor declined" 6 "$rc"
+check "and it says why" "findings" "$out"
+ow lane set --repo "$W_REPO" --lane rev --key forwarded --value declined >/dev/null
+check "declined: the close goes on" "CLOSED rev" "$(ow engine close --repo "$W_REPO" --lane rev --yes 2>&1)"
+
+echo "== owned: test_done_pr_refresh (E.1, E.8) =="
+dlane() { # lane pr: a pr: draft lane, done with its draft open, close permission recorded
+    ow lane new --repo "$W_REPO" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" >/dev/null
+    yq -i '.definition = {"pr": "draft"}' "$W_DIR/$1.yaml"
+    ow lane set --repo "$W_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$2" >/dev/null
+    for n in impl tests; do ow lane node --repo "$W_REPO" --lane "$1" --node "$n" --status "done" --result pass >/dev/null 2>&1; done
+    ow session autoclose on --repo "$W_REPO" --lane "$1" >/dev/null 2>&1
+}
+dlane da 21
+wgh "{\"https://github.com/o/r/pull/21\": $(wpr 21 feat/da OPEN true)}"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+check "a pr: draft lane is done with its PR open" "done" "$(wl da .state)"
+check "an open PR keeps it from closing" "1" "$([ -f "$W_DIR/da.yaml" ] && echo 1 || echo 0)"
+wgh "{\"https://github.com/o/r/pull/21\": $(wpr 21 feat/da CLOSED true)}"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+check "case a: the PR closed on GitHub: the next tick closes the lane" "closed" "$(wl da .state)"
+: >"$W_TMP/gh.log"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+check "after the close no more gh reads for it" "" "$(grep 'pull/21' "$W_TMP/gh.log")"
+dlane db 22
+wgh "{\"https://github.com/o/r/pull/22\": $(wpr 22 feat/db OPEN true)}"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+wgh "{\"https://github.com/o/r/pull/22\": $(wpr 22 feat/db MERGED)}"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+check "case b: merged: recorded and closed" "closed MERGED" "$(wl db '.state + " " + .facts.pr.state')"
+dlane dc2 23
+wgh "{\"https://github.com/o/r/pull/23\": $(wpr 23 feat/dc2 OPEN true)}"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+touch "$W_TMP/gh-fail"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+rm -f "$W_TMP/gh-fail"
+check "case c: gh fails: PR facts unknown, the lane stays done" "done unknown" "$(wl dc2 '.state + " " + (if .facts.pr.error then "unknown" else "known" end)')"
+
+echo "== owned: test_pr_closed_not_final (E.1, E.8) =="
+wgh "{\"https://github.com/o/r/pull/23\": $(wpr 23 feat/dc2 OPEN true)}"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+check "case a: closed, then reopened: the line names the open PR" "PR #23 is open" "$(ow engine close --repo "$W_REPO" --lane dc2 --yes 2>&1)"
+ow lane new --repo "$W_REPO" --lane nw --pattern pair --idea x --gate true --branch feat/nw >/dev/null
+ow lane set --repo "$W_REPO" --lane nw --key pr --value https://github.com/o/r/pull/31 >/dev/null
+wgh "{\"https://github.com/o/r/pull/31\": $(wpr 31 feat/nw CLOSED)}"
+printf '[%s]' "$(wpr 32 feat/nw OPEN)" >"$W_TMP/head-feat_nw.json"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+check "case c: recorded PR closed, a newer own PR on the branch becomes the recorded one" "https://github.com/o/r/pull/32" "$(wl nw .pr)"
+wgh "{\"https://github.com/o/r/pull/32\": $(wpr 32 feat/nw MERGED)}"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+check "case b: that PR merged: merged" "merged" "$(wl nw .state)"
+
+echo "== owned: repeated ticks after CLOSED change nothing =="
+sum="$(cksum <"$W_DIR/closed/db.yaml")"
+ow engine tick --repo "$W_REPO" >/dev/null 2>&1; ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+check "the closed lane file is unchanged" "$sum" "$(cksum <"$W_DIR/closed/db.yaml")"
+
+git -C "$W_REPO" worktree prune 2>/dev/null
+rm -rf "$W_TMP"
+unset XDG_CONFIG_HOME
+unset -f ow wl wst wpr wgh wdone dlane

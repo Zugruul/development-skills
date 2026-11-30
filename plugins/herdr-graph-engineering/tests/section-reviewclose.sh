@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # section-reviewclose.sh -- sourced by run-tests.sh; do not run standalone.
 # A review lane is ready to close once it posted (or the user decided not to post) or its
-# findings were forwarded, without waiting for the reviewed pull request to merge; cleanup.sh
+# findings were forwarded, without waiting for the reviewed pull request to merge; engine.sh tick
 # offers to forward the findings to the agent that owns the reviewed pull request.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 

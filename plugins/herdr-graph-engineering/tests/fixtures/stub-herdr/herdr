@@ -240,6 +240,8 @@ case "$cmd" in
         [ -n "$t" ] || fail tab_not_found "tab ${3:-} not found"
         ok "$(jq -cn --argjson t "$t" '{type: "tab_info", tab: $t}')" ;;
     "tab close")
+        # state.tab_close = "fail" refuses
+        [ "$(st | jq -r '.tab_close // "ok"')" = ok ] || fail tab_close_failed "refused"
         st | jq -e --arg t "${3:-}" '(.tabs // {}) | has($t)' >/dev/null || fail tab_not_found "tab ${3:-} not found"
         save "$(st | jq -c --arg t "${3:-}" 'del(.tabs[$t]) | .tabs_closed += [$t]')"
         ok '{"type":"tab_closed"}' ;;
