@@ -268,7 +268,7 @@ nlane w; nsm '.agents.w = {name: "claude-w", pane_id: "w10:p1", agent: "claude",
 out="$(aw --session graph 2>"$N_TMP/aw.err")"; rc=$?
 check_rc "an event ends it with exit 2, which wakes the chat" 2 "$rc"
 check "the message goes to stderr" "graph: w/investigate blocked" "$(cat "$N_TMP/aw.err")"
-check "the waiter swept" "$N_CLOCK" "$(nev .swept_at)"
+check "the waiter runs no full sweep: the engine's timer reads pull requests (engine.sh loop)" "0" "$(nev '.swept_at // 0')"
 AW_MAX=30 aw --session graph >"$N_TMP/aw1.out" 2>&1 & first=$!
 for _ in $(seq 50); do [ -s "${N_EV%.events.json}.waiter" ] && break; sleep 0.1; done
 check "a running waiter keeps a heartbeat" "yes" "$([ -f "${N_EV%.events.json}.beat" ] && echo yes)"

@@ -66,6 +66,15 @@ i=0; while [ "$i" -lt 50 ] && [ ! -s "$L_STATE/herdr-graph/loop.pid" ]; do sleep
 check "a second --ensure starts no second process" "LOOP RUNNING" "$(lp)"
 printf '{"fail": true}' >"$K_TMP/state.json"
 kill "$(cat "$L_STATE/herdr-graph/loop.pid" 2>/dev/null)" 2>/dev/null
+check "Herdr starts the timer at its startup" 'command = ["bash", "scripts/engine.sh", "loop", "--ensure"]' "$(cat "$PLUGIN/herdr-plugin.toml")"
+L2_STATE="$K_TMP/state2"
+printf '{}' >"$K_TMP/state.json"
+(env XDG_STATE_HOME="$L2_STATE" HERDR_GRAPH_TICK_EVERY=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$K_TMP" HERDR_PANE_ID=w1:p1 bash "$PLUGIN/scripts/resume.sh" --hook session-start </dev/null >/dev/null 2>&1)
+i=0; while [ "$i" -lt 50 ] && [ ! -s "$L2_STATE/herdr-graph/loop.pid" ]; do sleep 0.1; i=$((i + 1)); done
+check "a client's session-start hook starts it too" "started" "$([ -s "$L2_STATE/herdr-graph/loop.pid" ] && echo started)"
+printf '{"fail": true}' >"$K_TMP/state.json"
+kill "$(cat "$L2_STATE/herdr-graph/loop.pid" 2>/dev/null)" 2>/dev/null
+check "the waiter's full sweep is gone (the tick replaces it)" "0" "$(grep -c 'sweep_due\|reconcile "$session" 1' "$PLUGIN/scripts/await.sh")"
 
 echo "== tick lock: a reader waits for a busy tick =="
 W_REPO="$K_TMP/repo"
