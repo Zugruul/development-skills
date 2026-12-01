@@ -216,6 +216,13 @@ check "an uncommitted change: worktree kept" "worktree kept: the checkout has un
 check "the lane stays done" "done" "$(wl sd .state)"
 wsafe si; printf 'secret.env\n' >"$W_TMP/wt-si/.gitignore"; git -C "$W_TMP/wt-si" add .gitignore; git -C "$W_TMP/wt-si" -c user.name=t -c user.email=t@t commit -qm ignore; echo k >"$W_TMP/wt-si/secret.env"
 check "an ignored file that is not build output: kept" "ignored files that are not build output" "$(ow engine close --repo "$W_REPO" --lane si --yes 2>&1)"
+wsafe sg; printf 'panel/dist-test/\ncoverage/\ntest-results/\n' >"$W_TMP/wt-sg/.gitignore"; mkdir -p "$W_TMP/wt-sg/panel"; echo {} >"$W_TMP/wt-sg/panel/package.json"; git -C "$W_TMP/wt-sg" add .gitignore panel/package.json; git -C "$W_TMP/wt-sg" -c user.name=t -c user.email=t@t commit -qm ignore
+git -C "$W_REPO" update-ref refs/remotes/origin/feat/sg "$(git -C "$W_TMP/wt-sg" rev-parse HEAD)"
+mkdir -p "$W_TMP/wt-sg/panel/dist-test" "$W_TMP/wt-sg/coverage" "$W_TMP/wt-sg/test-results"
+echo t >"$W_TMP/wt-sg/panel/dist-test/a.test.js"; echo c >"$W_TMP/wt-sg/coverage/lcov.info"; echo r >"$W_TMP/wt-sg/test-results/r.xml"
+out="$(ow engine close --repo "$W_REPO" --lane sg --yes 2>&1)"
+check "generated test output (panel/dist-test, coverage, test-results) is build output: the close goes on" "CLOSED sg" "$out"
+check_absent "it is not named as a lost file" "not build output" "$out"
 wsafe su; git -C "$W_TMP/wt-su" -c user.name=t -c user.email=t@t commit -q --allow-empty -m local
 check "a commit pushed nowhere: kept" "not pushed" "$(ow engine close --repo "$W_REPO" --lane su --yes 2>&1)"
 n="$(wl su '.owned[] | select(.kind == "worktree") | .n')"
