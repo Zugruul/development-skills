@@ -76,7 +76,29 @@ K_CLOCK=$(($(date +%s) + 7100))
 check "under 2 hours: not stuck" "[]" "$(kold)"
 K_CLOCK=$((K_CLOCK + 200))
 check "over 2 hours: stuck" "[stuck: 0 rounds, 2h " "$(kold)"
-check "with no cause to name" "in flight; last cause: none recorded]" "$(kold)"
+check "with no cause to name" "in flight; last cause: none recorded; waits on: no node runs]" "$(kold)"
+echo "== stuck lanes: 2 hours in flight, but the lane works =="
+# the time limit counts only while nothing works: a live working agent or a gate that makes progress
+kold_agent() { # status
+    jq -cn --arg s "$1" '{agents: {"claude-old": {name: "claude-old", pane_id: "w3:p1", agent: "claude", agent_status: $s, state_change_seq: 1, screen: ""}}}' >"$K_TMP/state.json"
+}
+kx lane node --repo "$K_REPO" --lane old --node impl --status running --agent claude-old >/dev/null 2>&1
+kold_agent working
+check "a working agent: not stuck" "[]" "$(kold)"
+kold_agent idle
+check "an idle agent past the limit: stuck" "[stuck: 0 rounds, 2h " "$(kold)"
+check "it says what the lane waits on" "waits on: impl (claude-old, idle)" "$(kold)"
+kx lane node --repo "$K_REPO" --lane old --node impl --status "done" --result pass >/dev/null 2>&1
+kx lane node --repo "$K_REPO" --lane old --node tests --status running >/dev/null 2>&1
+K_GD="$K_REPO/.git/herdr-graph/gates/old" && mkdir -p "$K_GD"
+sleep 60 & K_GPID=$!
+printf 'ok   one\n' >"$K_TMP/gate.log"
+jq -cn --argjson p "$K_GPID" --arg log "$K_TMP/gate.log" --argjson s "$(date +%s)" \
+    '{lane: "old", node: "tests", run: "r1", pid: $p, log: $log, started: $s, finished: false}' >"$K_GD/tests.json"
+check "a gate that makes progress: not stuck" "[]" "$(kold)"
+kill "$K_GPID" 2>/dev/null; wait "$K_GPID" 2>/dev/null
+rm -rf "$K_GD"
+check "a gate run that is gone: stuck again" "[stuck: 0 rounds, 2h " "$(kold)"
 
 echo "== stuck lanes: role and skill rules =="
 for r in implementer fast-implementer; do
