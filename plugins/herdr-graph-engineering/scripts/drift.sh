@@ -172,9 +172,8 @@ if command -v herdr >/dev/null 2>&1; then
         judge_busy "$d" "$(jq -c --arg r "$root" '[.[] | select(.root == $r and .section != "closed") | .nodes[]
             | select(.bgkey != "" and (.live == "idle" or .live == "done"))]' <<<"$v")"
     done < <(jq -r '[.[].root] | unique | .[]' <<<"$v")
-    # the last read rebuilds view.json with the busy verdicts (a stopped no one judged is not said);
-    # with --quiet only that (the event path), and a cached read is unchanged
-    [ ${#cached[@]} -gt 0 ] || v="$(view)"
+    # the last read is for the printed list only: none with --quiet, and a cached read is unchanged
+    [ "$quiet" -eq 1 ] || [ ${#cached[@]} -gt 0 ] || v="$(view)"
 fi
 [ "$quiet" -eq 0 ] || exit 0
 
