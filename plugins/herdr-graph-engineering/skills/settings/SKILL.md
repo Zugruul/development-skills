@@ -1,6 +1,6 @@
 ---
 name: settings
-description: Turns a graph engineering setting on or off, or shows it - afk, auto-merge, auto-done, auto-close, prune, auto-update, auto-compact, feedback, ignore-ci, ci-local - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
+description: Turns a graph engineering setting on or off, or shows it - afk, auto-ask, auto-merge, auto-done, auto-close, prune, auto-update, auto-compact, feedback, ignore-ci, ci-local - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
 allowed-tools: Bash, AskUserQuestion
 ---
 
@@ -10,13 +10,14 @@ allowed-tools: Bash, AskUserQuestion
 
 Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: a setting name, `on`, `off`, `status` or `clear`, and a scope.
 
-Every setting is **off by default**, except `close-on-merge` and `prune`, which are on. Settings are kept in the session file, so they persist across sessions and compactions; at session start and after a compaction the plugin prints every setting and its value (`resume.sh --settings` prints them at any time). **Only the user's command changes one**: never from other words, from AFK or from another setting.
+Every setting is **off by default**, except `auto-ask`, `close-on-merge` and `prune`, which are on. Settings are kept in the session file, so they persist across sessions and compactions; at session start and after a compaction the plugin prints every setting and its value (`resume.sh --settings` prints them at any time). **Only the user's command changes one**: never from other words, from AFK or from another setting.
 
 ## The table
 
 | name | values | default | scopes | repository file | what the engine does |
 | --- | --- | --- | --- | --- | --- |
 | `afk` | on, off, status (tiers 1 or 1,2; lanes; until) | off | session | no | decides the safe things itself and records each one; a human node under AFK with auto-merge gets a second opinion, never a wait |
+| `auto-ask` | on, off, status | **on** (`HERDR_GRAPH_AUTO_ASK=off` turns the default off) | session | no | while AFK is off, each new NEEDS YOU item (a lane question never put to the user, a session need) is a watcher event (`ask-user #N`, `ask-need #N`) that says to put it to the user at once in one AskUserQuestion dialog; with AFK on, the AFK rules decide (`../../references/auto-ask.md`) |
 | `auto-merge` | on, off, status | off | session, repository, lane | no | lands a landable lane: bump, then `merge.sh` (the only merge path); a hotfix lane lands without a gate pass or CI (`../../references/hotfix.md`) |
 | `merge` (a hotfix lane's input) | on, off | on | lane (`lane.sh new --input merge=off`) | no | the merge step of a hotfix lane: `on` merges it at once while auto-merge is on, then its `assert` node checks the fix on the base; `off` ends the lane at the open draft pull request |
 | `auto-done` | on, off, status | off | session, repository, lane | no | releases a merged lane's agents, then DONE |
@@ -117,6 +118,10 @@ A message that is really theirs while AFK is on (the hook adds a reminder; the w
 1. Show `bash "../../scripts/decide.sh" digest --session <session>` first, the table as it is.
 2. Ask "still away?" in one AskUserQuestion: "Yes, stay AFK" or "No, I'm back". Under yes, do what they asked and stay on.
 3. On no, or on `/herdr-graph-engineering:afk off`: `session.sh afk off`, show the digest if not shown, `decide.sh seen`, then ask what waited, as the orchestrate skill's "When an event arrives" says.
+
+## `auto-ask`: Auto-ask
+
+Auto-ask is **on by default**, for the session only: `bash "../../scripts/session.sh" setting auto-ask on|off|status --session <session>`. While AFK is off, each new NEEDS YOU item reaches the orchestrator as an event that names the item id, and the orchestrator puts it to the user at once: one dialog for the items that came together, up to 4 questions, 2-4 options with a preview each, recommended first. Off restores the earlier behaviour: an unasked question only waits under NEEDS YOU. With AFK on, nothing changes. The detail: `../../references/auto-ask.md`.
 
 ## `auto-merge`: Auto-merge
 
