@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # section-instructions.sh -- sourced by run-tests.sh; do not run standalone.
+# shellcheck disable=SC2016  # the backticks are text in the skill and the references
 # The instructions (plan C.10, G.8, H; required items 4 and 5): one short orchestrate skill that
 # runs the engine and does its lines; the approval options named once; the "no lane stays blocked"
 # duty; the test rule written once in the implementer role, the rest pointing to it; concurrency
