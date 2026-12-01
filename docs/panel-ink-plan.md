@@ -229,7 +229,7 @@ command = ["bash", "scripts/panel-ink.sh"]
 
 1. `GRAPH_PANEL` in the environment, when it is `ink` or `bash`.
 2. Else the last `panel=ink` or `panel=bash` line in `$HERDR_PLUGIN_CONFIG_DIR/config` (the file that holds `refresh=10s` today).
-3. Else the default: `bash` in PR 1 to PR 4; `ink` from PR 5.
+3. Else the default: `ink` (moved forward from PR 5 at the user's request, 2026-12-01; `panel=bash` opts out).
 
 When the choice is `ink`, the launcher checks `node --version` (20 or later) and that `panel/dist/panel.mjs` exists. Then it runs `exec node panel/dist/panel.mjs`. When a check fails, it runs `exec bash scripts/panel.sh` with `GRAPH_PANEL_NOTE` set to the reason, and the bash panel shows that reason once in its footer. When the choice is `bash`, it runs `exec bash scripts/panel.sh` and checks nothing.
 
