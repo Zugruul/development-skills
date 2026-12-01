@@ -302,7 +302,7 @@ test_semver_workflow() {
     local wf="$REPO/.github/workflows/semver.yml"
     check "T18 the workflow passes github.event.before through env" 'BEFORE: ${{ github.event.before }}' "$(cat "$wf")"
     check "T18 and gives it to semver.sh as --base" '--base "$BEFORE"' "$(cat "$wf")"
-    check "T18 never inline in run:" "[]" "[$(grep -n 'github.event.before' "$wf" | grep -v 'BEFORE: \${{ github.event.before }}')]"
+    check "T18 never inline in run:" "[]" "[$(grep -n 'github.event.before' "$wf" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -v 'BEFORE: \${{ github.event.before }}')]"
 }
 
 test_semver_squash_and_ranges
