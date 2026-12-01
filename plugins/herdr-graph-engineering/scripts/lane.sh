@@ -41,7 +41,8 @@
 #   lane.sh step --lane L --node N --name S --result pass|fail [--ref X]   a step of a node done; it stays running
 #   lane.sh reject --lane L --node N --ref R --text WHY      a claimed result that did not hold: never reported again
 #   lane.sh tab-closed --lane L --node N          record that the node's tab was closed (by close-done.sh)
-#   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit
+#   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit, or when
+#                                                  the edge's on (fail or changes) is not N's result
 #   lane.sh ask --lane L --text Q [--title T] [--node N] [--kind agent|human|cleanup|merged-early|failed] [--source TEXT]
 #                                                 add an open question (a lane keeps every one); prints QUESTION <id>.
 #                                                 .question holds the open texts, joined with " | "
@@ -634,6 +635,10 @@ retry)
     [ "$nstatus" = failed ] || [ "$nresult" = changes ] || die "NOT FAILED: $node is $nstatus${nresult:+ ($nresult)}; only a failed node, or one that asks for changes, is retried" 6
     spec="$(yq -o=json ".graph[\"$node\"].retry // null" "$file")"
     [ "$spec" != "null" ] || die "NO RETRY: node $node has no retry edge; ask the user" 7
+    # the edge is taken only for the result its on names (fail or changes); without on, for both
+    on="$(printf '%s' "$spec" | jq -r '.on // ""')" got=changes
+    [ "$nstatus" != failed ] || got=fail
+    [ -z "$on" ] || [ "$on" = "$got" ] || die "NO RETRY: node $node has no retry edge for a $got (its edge is on: $on); ask the user" 7
     to="$(printf '%s' "$spec" | jq -r .to)" max="$(printf '%s' "$spec" | jq -r '.max // ""')"
     done_retries="$(yq -r ".nodes[\"$to\"].retries // 0" "$file")"
     # no default limit: only a max the pattern or lane set stops the retries (the retry clock asks)

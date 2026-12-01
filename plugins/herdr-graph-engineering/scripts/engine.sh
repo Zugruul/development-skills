@@ -977,30 +977,37 @@ start_ready() {
 }
 
 # fail_route REPO FILE: each failed node, and each done one that asks for changes, gets its route in
-# this tick: its retry edge (a DO line for lane.sh retry); else, for an agent node, one question to the
+# this tick: its retry edge, when the edge's on (fail or changes) is absent or names the node's result
+# (a DO line for lane.sh retry); else, for an agent node, one question to the
 # user per failure (kind failed, its source the node and its revision, so a later tick does not ask
 # again); else a DO ask line (a gate such as atomic's commits: its reference gives the choices)
 fail_route() {
-    local r="$1" f="$2" lj n node to rev agent ref
+    local r="$1" f="$2" lj n node to rev agent ref other edge
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
-    while IFS=$'\x1f' read -r node to rev agent ref; do
+    while IFS=$'\x1f' read -r node to rev agent ref other; do
         [ -n "$node" ] || continue
+        edge="has no retry edge"
+        [ -z "$other" ] || edge="has no retry edge for this result (its edge is on: $other)"
         if [ -n "$to" ]; then
             printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s)\n' "$n" "$node" "$n" "$node" "$to"
         elif [ -z "$agent" ]; then
-            printf 'DO %s ask %s: it failed and has no retry edge; ask the user what now\n' "$n" "$node"
+            printf 'DO %s ask %s: it failed and %s; ask the user what now\n' "$n" "$node" "$edge"
         else
             lane_sh ask --repo "$r" --lane "$n" --kind failed --source "$node:$rev" \
-                --text "$node failed${ref:+ ($ref)} and has no retry edge. What now: rerun it, skip it, or close the lane?" >/dev/null &&
-                printf 'ASK %s %s failed, no retry edge\n' "$n" "$node"
+                --text "$node failed${ref:+ ($ref)} and $edge. What now: rerun it, skip it, or close the lane?" >/dev/null &&
+                printf 'ASK %s %s failed, %s\n' "$n" "$node" "${edge#has }"
         fi
     done < <(jq -r '. as $l | .graph | keys_unsorted[] | . as $k
         | ($l.nodes[$k] // {}) as $s
         | select($s.status == "failed" or ($s.status == "done" and $s.result == "changes"))
         | ($s.rev // 0 | tostring) as $rev
         | select(any(($l.questions // [])[]; .kind == "failed" and .source == "\($k):\($rev)") | not)
-        | [$k, ($l.graph[$k].retry.to // ""), $rev, ($l.graph[$k].agent // ""), ($s.ref // "")] | join("\u001f")' <<<"$lj")
+        | (if $s.status == "failed" then "fail" else "changes" end) as $got
+        | ($l.graph[$k].retry // {}) as $rt
+        | (if ($rt.on // $got) == $got then ($rt.to // "") else "" end) as $to
+        | (if ($rt.to // "") != "" and $to == "" then $rt.on else "" end) as $other
+        | [$k, $to, $rev, ($l.graph[$k].agent // ""), ($s.ref // ""), $other] | join("\u001f")' <<<"$lj")
 }
 
 # ---- E.6 landing -----------------------------------------------------------------------------
