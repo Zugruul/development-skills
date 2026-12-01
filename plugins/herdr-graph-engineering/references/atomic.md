@@ -13,7 +13,7 @@ Show this text in the lane type question for **each** `atomic` lane, exactly, in
 > This lane makes an empty commit, pushes it and opens a draft pull request before any work. The body contains your idea words. Then the agent pushes after each commit, **before** the gate and the review. CI and all readers of the repository can see that code. Merge method: rebase.
 
 - With `quick=none`, add: "Per-commit checks are only the agent's claim."
-- When the repository does not permit rebase (`gh api repos/<owner>/<repo> --jq .allow_rebase_merge`), the offer says so, with the two choices left (`merge`, `squash`).
+- When the repository does not permit rebase (`merge.sh check` says so: it reads `settings.rebaseMergeAllowed` from the facts cache, `gh-facts.json`; no `gh api` call of your own), the offer says so, with the two choices left (`merge`, `squash`).
 - The push rules are role text, not a technical guard: when you cannot confirm that the default branch is protected, say so in the offer.
 - This question always comes, also with a standing approval. An `atomic` lane starts only from the user's answer to the lane type question. A standing approval or AFK never selects it for them. The lane approval, when it comes, shows the same text again, with the gate and the pull request body.
 - The push remote: `../../references/router.md`, "The push remote". Ask when it is not clear, or differs from the remote of the base.
