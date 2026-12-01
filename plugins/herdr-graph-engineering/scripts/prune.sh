@@ -8,6 +8,9 @@
 # Kept, per lane: ONE finished agent, the one of the node that started last (the farthest node
 # reached: plan, review, impl, a retry of impl...), by the start of its node's last run; and, while
 # their work lasts, the agent of a node that is running, starting or blocked or has an open question.
+# Also kept: the agent of a node that a retry edge targets, while that edge can still fire (its node
+# has not passed, or a live edge can reset it); a review that can still ask for changes keeps the
+# implementer. A written feedback note does not end this: only the lane passing those nodes does.
 # Only for the newest owned entry of that name, and only while the
 # node's agent is still that name. An owned agent entry that names no node, and one reopen.sh
 # brought back (owned_by: reopened), is kept.
@@ -65,10 +68,18 @@ list="$(herdr agent list 2>/dev/null)" || die "NOT PRUNED: herdr does not say wh
 plan="$(jq -r --argjson l "$list" --arg self "${HERDR_PANE_ID:-}" '
     def runkey: (.run // "0-0") | split("-") | [(.[0] | tonumber? // 0), (.[1] | tonumber? // 0)];
     . as $f
-    | [(.nodes // {}) | to_entries[] | select((.value.agent // "") != "")
+    | def passed($k): ($f.nodes[$k] // {}) as $s | ($s.status == "skipped") or ($s.status == "done" and (($s.result // "") | IN("", "pass")));
+      def down($s): [$s] + ([($f.graph // {}) | to_entries[] | select((.value.needs // []) | index($s)) | .key] | map(down(.)) | add // []);
+    [(.nodes // {}) | to_entries[] | select((.value.agent // "") != "")
        | {node: .key, agent: .value.agent, status: (.value.status // ""), key: (.value | runkey)}] as $ns
+    # a retry edge can still fire while its node has not passed, or while that node can run again
+    # because a live edge resets it (it is downstream of a live edge target)
+    | [($f.graph // {}) | to_entries[] | select((.value.retry.to // "") != "") | {src: .key, to: .value.retry.to}] as $edges
+    | (reduce range(0; $edges | length) as $_ ([$edges[] | select(passed(.src) | not)];
+        . as $live | [$edges[] | . as $e | select((passed($e.src) | not) or any($live[]; (down(.to) | index($e.src)) != null))])) as $live
     | ([$ns[] | select(.status | IN("running", "starting", "blocked")) | .node]
        + [($f.questions // [])[] | select(.answer == null) | .node // empty]
+       + [$live[].to]
        + [($ns | max_by(.key) // empty) | .node]) as $keep
     | [($f.owned // [])[] | select(.kind == "agent")] as $all
     | $all[] | select(.status == "owned") as $o
