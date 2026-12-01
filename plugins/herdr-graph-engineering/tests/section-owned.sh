@@ -205,6 +205,39 @@ check_absent "and never closes it" "workspace close w-rp" "$(cat "$W_TMP/calls.l
 check "the entry is not recorded released" "owned" "$(wl rp '.owned[] | select(.kind == "worktree") | .status')"
 check "the lane stays done" "done" "$(wl rp .state)"
 
+echo "== owned: git cannot delete its record folder because another tool left a folder there =="
+wlo() { # lane mode: a done lane whose real worktree herdr removes, but git keeps .git/worktrees/<name>
+    wtl "$1"
+    git -C "$W_REPO" worktree add -q "$W_TMP/wt-$1" -b "feat/$1-wt"
+    wst "$(jq -cn --arg w "w-$1" --arg p "$W_TMP/wt-$1" --arg r "$W_REPO" --arg m "$2" \
+        '{workspaces: [{workspace_id: $w, worktree: {checkout_path: $p, repo_root: $r}}], checkouts: {($w): $p}, worktree_remove: $m}')"
+}
+wlo lo leftover
+out="$(ow engine close --repo "$W_REPO" --lane lo --yes 2>&1)"; rc=$?
+check_rc "the checkout is gone, only the record folder is left: the first close finishes" 0 "$rc"
+check "it says closed" "CLOSED lo" "$out"
+check "the checkout is gone" "0" "$([ -e "$W_TMP/wt-lo" ] && echo 1 || echo 0)"
+check "the other tool's folder is kept" "1" "$([ -d "$W_REPO/.git/worktrees/wt-lo/reviewr/index-1" ] && echo 1 || echo 0)"
+check "the workspace is closed" "workspace close w-lo" "$(cat "$W_TMP/calls.log")"
+check "the entry is released" "released" "$(wl lo '.owned[] | select(.kind == "worktree") | .status')"
+check "the kept record folder is noted" "git kept its record folder" "$(wl lo '.history | join("\n")')"
+wlo gl gone_listed
+out="$(ow engine close --repo "$W_REPO" --lane gl --yes 2>&1)"; rc=$?
+check_rc "the checkout is gone and git still lists it: the first close finishes" 0 "$rc"
+check "the other tool's folder is kept there too" "1" "$([ -d "$W_REPO/.git/worktrees/wt-gl/reviewr/index-1" ] && echo 1 || echo 0)"
+wtl g2
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-g2" -b feat/g2-wt
+rm -rf "${W_TMP:?}/wt-g2"
+wst "$(jq -cn --arg p "$W_TMP/wt-g2" '{workspaces: [{workspace_id: "w-g2", worktree: {checkout_path: $p}}]}')"
+out="$(ow engine close --repo "$W_REPO" --lane g2 --yes 2>&1)"
+check "a retry after such a removal: no second removal of a checkout that is gone" "CLOSED g2" "$out"
+check_absent "no worktree remove call" "worktree remove" "$(cat "$W_TMP/calls.log")"
+wlo uk unlisted_kept
+out="$(ow engine close --repo "$W_REPO" --lane uk --yes 2>&1)"; rc=$?
+check_rc "the checkout is still there after the failure: no close" 6 "$rc"
+check "it says the removal failed" "Directory not empty" "$out"
+check "the lane stays done" "done" "$(wl uk .state)"
+
 echo "== owned: worktree safety (M9) =="
 wsafe() { # lane, then a command that makes the checkout unsafe
     wtl "$1"
