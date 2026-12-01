@@ -10,7 +10,7 @@ U_REPO="$U_TMP/repo"
 git init -q -b main "$U_REPO" && git -C "$U_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 printf '.env\n' >>"$U_REPO/.git/info/exclude"
 export XDG_CONFIG_HOME="$U_TMP/config"
-u() { local s="$1"; shift; (cd "$U_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$U_TMP" GH_STUB_DIR="$U_TMP" HERDR_ENV=1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+u() { local s="$1"; shift; (cd "$U_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_PLUGIN_ID && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$U_TMP" GH_STUB_DIR="$U_TMP" HERDR_ENV=1 NO_COLOR=1 && gh_run "$s" "$@"); }
 U_DIR="$U_REPO/.git/herdr-graph"
 ulf() { if [ -f "$U_DIR/$1.yaml" ]; then printf '%s' "$U_DIR/$1.yaml"; else printf '%s' "$U_DIR/closed/$1.yaml"; fi; }
 ul() { yq -r "$2" "$(ulf "$1")"; }
@@ -47,7 +47,8 @@ ulane a 1
 umerged a 1
 u lane done-extra --repo "$U_REPO" --lane a --text "live check after a restart" >/dev/null
 ust "$(uag claude-a w-a claude idle sess-a | uagents)"
-jq -cn --argjson p "$(upr 1 feat/a MERGED)" '{fetched: 1, lanes: {a: [$p]}}' >"$U_DIR/prs.json"
+# the facts cache, as the timer's fetcher fills it (status reads only the cache)
+u ghfacts fetch --repo "$U_REPO" >/dev/null 2>&1
 check "an unmet extra criterion never holds a merge: MERGED" "merged" "$(usec a)"
 out="$(u lane set --repo "$U_REPO" --lane a --key status --value "done" 2>&1)"; rc=$?
 check_rc "status done is refused: only the engine records done" 2 "$rc"

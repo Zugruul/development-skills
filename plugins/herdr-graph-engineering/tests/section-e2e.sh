@@ -15,7 +15,7 @@ git clone -q "$X_TMP/origin.git" "$X_TMP/repo" 2>/dev/null
 X_REPO="$X_TMP/repo"
 git -C "$X_REPO" commit -q --allow-empty -m init && git -C "$X_REPO" push -q origin main 2>/dev/null
 X_DIR="$X_REPO/.git/herdr-graph"
-xe() { local s="$1"; shift; (cd "$X_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$X_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$X_TMP" GH_STUB_DIR="$X_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+xe() { local s="$1"; shift; (cd "$X_REPO" && unset HERDR_PANE_ID HERDR_GRAPH_IN_TICK && export XDG_CONFIG_HOME="$X_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$X_TMP" GH_STUB_DIR="$X_TMP" NO_COLOR=1 && gh_run "$s" "$@"); }
 xl() { if [ -f "$X_DIR/$1.yaml" ]; then yq -r "$2" "$X_DIR/$1.yaml"; else yq -r "$2" "$X_DIR/closed/$1.yaml"; fi; }
 xe session automerge on >/dev/null; xe session autodone on >/dev/null; xe session autoclose on >/dev/null
 printf '{"allow_rebase_merge": true}' | jq '{"repos/o/r": .}' >"$X_TMP/gh-api.json"
