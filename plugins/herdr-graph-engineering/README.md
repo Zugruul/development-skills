@@ -171,6 +171,7 @@ lane.sh new|show|list|node|step|reject|retry|ask|asked|answer|withdraw|offer|dis
 session.sh set|add|del|show|find|afk|automerge|autoupdate  the only writer of the orchestrator's session file (decide.sh writes its decisions)
 start.sh [--scratch DIR]                                the orchestrator's first command: its session file
 notify.sh reconcile|take|push|signal|tick|sweep|list|gate|promptwhat wakes the orchestrator, once, and the push fallback
+events.sh log|watch|hook add|list|remove|log [filters]   follow the events from outside: print, watch, or run a command for each match
 await.sh [--session S] [--hook [--client claude|opencode]]
                                                         the waiter: ends with the next event, which wakes the chat
 hook.sh stop|prompt|ask|ask-done|permission|stop-failure    the client hooks (and the OpenCode plugin's calls): observe lane agents, guard unasked questions
@@ -299,6 +300,17 @@ slow:   a full sweep every 300 s (the waiter; the panel while it is open; Herdr 
 **The lane hooks only observe.** The plugin's hooks load in every chat where the plugin is enabled. In a pane that is neither a lane agent's nor the orchestrator's they exit after one file test. In a lane pane they print nothing, decide nothing and always exit 0. No hook guards or blocks a command.
 
 Both parts must be installed and current: the client's plugin (hooks or OpenCode plugin, waiter) and the Herdr plugin (events, push, panel), which is installed and updated separately. Codex asks you to review and trust plugin hooks; until then only the sweep, result files and screens report for Codex agents.
+
+## Watching events from outside
+
+Any tool can follow the events of graph engineering with `events.sh`. It reads the event log; it starts no process that stays, and the engine does not know who watches.
+
+- **The event log**: every change of a session's events is one JSON line in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/events.jsonl`: `{at, time, session, kind, repo, lane, node, reason, run, ref, reminders, manual}`. The kinds are `opened`, `delivered`, `reminder`, `acked` and `closed`; the reasons are the codes of "Waking the orchestrator". `notify.sh` writes it under the session's state lock, one append per change. A line holds names, reason codes, the run and the ref, never an acknowledgement note or any text of an agent. Past 1 MB (`HERDR_GRAPH_EVENT_LOG_MAX`) the log moves to `events.jsonl.1` and starts again.
+- **Filters**, the same for every command, each a comma list (any of them), all together: `--session`, `--repo`, `--lane`, `--node` (`-`: a lane's own events), `--reason`, `--kind`.
+- **`events.sh log [filters] [--last N] [--json]`** prints the logged events that match, the oldest first. Exit 1: none matches.
+- **`events.sh watch [filters] [--from-start] [--count N] [--timeout S] [--json]`** prints each new event that matches, until Ctrl-C. `--count N` stops after N; `--timeout S` stops after S seconds, with exit 1 when fewer matched. It reads the log every second (`HERDR_GRAPH_WATCH_POLL`). Example: `events.sh watch --reason question,blocked` shows each lane that needs someone; `events.sh watch --lane L --kind opened --reason finished-pass --count 1 --timeout 3600` waits in a script for one lane to finish.
+- **`events.sh hook add --name NAME --command CMD [filters] [--timeout S]`** runs `CMD` for each new event that matches. `hook-run.sh` runs it detached (`nohup`, in the background), in its own process group, with `bash -c`. It gets the event's JSON line on stdin and in `HERDR_GRAPH_EVENT_JSON`, and its fields in `HERDR_GRAPH_EVENT_KIND`, `_SESSION`, `_REPO`, `_LANE`, `_NODE`, `_REASON`, `_RUN` and `_REF`. Its output goes nowhere. After `S` seconds (30) the group gets TERM, and KILL 2 s later. A hook that fails or hangs never holds the engine, a tick or the panel: nothing waits for it. Each failure (an exit code other than 0, or the timeout) is one line in `herdr-graph/hooks.log` (`events.sh hook log`, the last 500 kept). `hook list` and `hook remove --name NAME` manage the hooks (`herdr-graph/hooks/NAME.json`). The same name again replaces a hook. A command that looks like a token, key or password is refused. Example: `events.sh hook add --name desk --reason question --command 'notify-send "lane $HERDR_GRAPH_EVENT_LANE asks"'`.
+- **Clients**: the same for Claude Code, Codex and OpenCode. The log is written by `notify.sh`, whichever client runs the orchestrator; `events.sh` is plain bash and `jq`.
 
 ## AFK
 
