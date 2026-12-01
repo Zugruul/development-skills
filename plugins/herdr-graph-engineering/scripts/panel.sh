@@ -46,7 +46,10 @@
 # A lane's first line ends with its buttons, right-aligned: [detail] (the selected lane only),
 # [go to] (the selected lane only, while it has a live agent: focuses it),
 # [answer] (a lane that asks something), [restore] (the selected closed lane only), [x] (a
-# DONE or CLOSED lane). When they do not all fit, they drop from the left. [x], [restore],
+# DONE or CLOSED lane). When they do not all fit, they drop from the left. A NEEDS YOU lane shows each
+# recorded question as a title line ("? <title>", from lane.sh ask --title, else the first words of
+# its text) with [x] at its right end, its first line under it: [x] runs lane.sh withdraw --id N
+# --reason "dismissed by the user in the panel" in the background, at once (never an answer). [x], [restore],
 # [clear all reviews] and [clear all] ask first: the first click turns the button into
 # [confirm] (green for [restore], red for the others), a second click on it acts, any other
 # click puts it back.
@@ -61,7 +64,8 @@
 # done); never a worktree or a branch. A review lane: pattern review or review-stack; with
 # no pattern or a custom one (a review stack's --pattern-file), a look/pr-<n> branch.
 # At the top of NEEDS YOU: the orchestrators' own entries (session.sh add --list needs), each
-# "● orchestrator" with [done] (asks first: session.sh del), what the user must do, and one
+# "● <title>" (session.sh --title, else the first words of the text) with [x] (removes it at once:
+# session.sh del), what the user must do, and one
 # "▶" line per prompt. A click on a prompt line runs notify.sh prompt: it clears the
 # orchestrator's input box and types the text there, without Enter. While the orchestrator
 # works, the line says it waits; the live panel looks every PROMPT_POLL seconds (and on a
@@ -147,7 +151,7 @@ orch_needs() {
         [ -f "$f" ] || continue
         mark="$(jq -c 'objects' "${f%.yaml}.prompt.json" 2>/dev/null)"
         read_json "$f" | jq -c --arg s "$(basename "$f" .yaml)" --argjson m "${mark:-null}" '(.needs // [])[] | . as $e
-            | {session: $s, id, text, prompts: (.prompts // []),
+            | {session: $s, id, title: (.title // ""), text, prompts: (.prompts // []),
                mark: (if $m != null and $m.id == $e.id and $e.prompts[$m.n] == $m.text then $m else null end)}'
     done 2>/dev/null | jq -cs '.'
 }
@@ -292,7 +296,7 @@ buttons() { # width, interval, row, active filter groups
 body() { # selected index, width
     jq -r --argjson sel "$1" --argjson w "$2" --argjson c "$STYLE" --arg folded "$FOLDED" --argjson seen "$SEEN" \
         --arg curid "$CURID" --arg armed "$ARMED" --argjson all "$ALLCLOSED" --argjson orch "$ORCH" --argjson f "$FILTER" --argjson peek "$PEEK" \
-        "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$FILTER_JQ$REVIEW_JQ$RETRY_TEXT_JQ"'
+        "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$FILTER_JQ$REVIEW_JQ$RETRY_TEXT_JQ$TITLE_JQ"'
         def plain: gsub("\u001b\\[[0-9;]*[A-Za-z]"; "");
         def chain: [.nodes[] | "\(.node) \(markcolour)\(mark)"
                      + (retry_text(.retries; .max) | if . != "" then " " + ltrimstr("retry ") else "" end) + $c.fg]
@@ -315,6 +319,16 @@ body() { # selected index, width
                    m: (reduce $b[] as $x ({at: (2 + $n + $pad), m: []};
                          .m += ["\($x.id)=\(.at)-\(.at + $x.n - 1)"] | .at += $x.n + 1) | .m | join(";"))} end;
         def withmap($k): if .m == "" then "\($k)|\(.l)" else "\($k)@\(.m)|\(.l)" end;
+        # text cut to $n columns, ending with … when cut
+        def fitw($n): if length <= $n then . elif $n < 2 then .[:([$n, 0] | max)] else .[:$n - 1] + "…" end;
+        # the open questions for the user that a NEEDS YOU lane shows with a title and [x] (not the close
+        # question or the advice; an old view.json without their text keeps the one question line)
+        def asked: (.questions // [])[] | select(((.kind // "") | IN("close", "advice") | not) and (.text // "") != "");
+        # the title line of a question under its lane: 5 columns of tree before it, [x] ending one column short
+        # of the right edge; its click map: x=from-to
+        def qtitle($t): ("? \($t)" | fitw($w - 10)) as $s | ([1, $w - 9 - ($s | length)] | max) as $pad
+            | {k: "w\(.id)@x=\(5 + ($s | length) + $pad + 1)-\(5 + ($s | length) + $pad + 3)",
+               l: ["\($c.red)\($s)\($c.fg)\(" " * $pad)\($c.red)[x]\($c.fg)"]};
         def hasx: .finished == true or .section == "done" or .section == "closed";
         # plain text -> lines of at most $n columns, broken at spaces, long words cut
         def wrap($n): if $n < 8 or length <= $n then [.] else
@@ -356,7 +370,10 @@ body() { # selected index, width
                    (if (.queue // "") != "" then {k: "", l: (.queue | styled($c.grey; $n))} else empty end),
                    (if (.waiting_merge // "") != "" then {k: "", l: ("waiting to merge: \(.waiting_merge)" | styled($c.grey; $n))} else empty end),
                    (if (.next // "") != "" then {k: "", l: ("next: \(.next)" | styled($c.grey; $n))} else empty end),
-                   (if .question != "" then {k: "", l: ("? \(.question)" | styled($c.red; $n))} else empty end),
+                   (if .section == "needs" and ([asked] | length) > 0 then
+                      (asked | short_title(.title; .text) as $t | (.text | split("\n")[0]) as $first
+                       | qtitle($t), (if $first != "" and $first != $t then {k: "", l: ($first | styled($c.red; $n))} else empty end))
+                    elif .question != "" then {k: "", l: ("? \(.question)" | styled($c.red; $n))} else empty end),
                    (.attention // [] | .[] | {k: "", l: ("! \(.)" | styled($c.red; $n))}),
                    (.nodes[] | select((.progress // "") != "") | {k: "", l: ("\(.node): \(.progress)" | styled($c.grey; $n))}),
                    (.nodes[] | select(.ref != "" and (.ref | test("/"))) | {k: "f\(.ref)", l: ("\(.node): \(.ref)" | styled($c.grey; $n))}),
@@ -370,15 +387,17 @@ body() { # selected index, width
                  | (if $j == $m - 1 then ["└ ", "  "] else ["├ ", "│ "] end) as $tw
                  | $v.l | to_entries[]
                  | "\(if .key == 0 then "\($name)/\(if $v.goal then "goal" else $num end)\u001f" else "" end)\($i)\($v.k)| \($c.grey)  \(if .key == 0 then $tw[0] else $tw[1] end)\($c.fg)\(.value)");
-        # an orchestrator entry: its name and [done], what to do, one clickable line per prompt
         def needhead($n): "-1| \($c.head.needs)NEEDS YOU (\($n))\($c.reset)";
+        # an orchestrator entry: its title and [x] (removes it at once), what to do, one clickable line per prompt
         def orchentry:
-            "\(.session):\(.id)" as $k | "done|\(.session)|\(.id)" as $done
-            | ("\($c.red)●\($c.fg) \($c.bold)orchestrator\($c.unbold)"
-               + (if .session != "graph" then "  \($c.grey)\(.session)\($c.fg)" else "" end)
-               | withbuttons([{id: "done", key: $done, label: "[done]"}])
+            "\(.session):\(.id)" as $k | short_title(.title; .text) as $t
+            | (if .session != "graph" then "\(.session): " else "" end) as $sn
+            | (.text | gsub("[\u0000-\u001f]+"; " ")) as $detail
+            | ("● \($t)" | fitw($w - 6)) as $head
+            | ("\($c.red)●\($c.fg) \($c.bold)\($head[2:])\($c.unbold)"
+               | withbuttons([{id: "x", key: "", label: "[x]"}])
                | .l |= " \(.)" | withmap("o\($k)\u001fo\($k)")),
-              (.text | gsub("[\u0000-\u001f]+"; " ") | wrap($w - 4)[] | "-1|   \(.)"),
+              (if $sn == "" and $detail == $t then empty else "\($sn)\($detail)" | wrap($w - 4)[] | "-1|   \(.)" end),
               (.mark as $m | .prompts | to_entries[] | .key as $n
                | (.value | wrap($w - 6) | to_entries[]
                   | "\(if .key == 0 then "p\($k):\($n)\u001f" else "" end)p\($k):\($n)|   \(if .key == 0 then "▶ " else "  " end)\(.value)"),
@@ -930,11 +949,22 @@ prompt_retry() {
     return "$changed"
 }
 
-# The confirmed [done] of an orchestrator entry (done|session|id): it leaves NEEDS YOU.
-orch_done() {
-    local rest="${1#done|}"
-    bash "$HERE/session.sh" del --session "${rest%|*}" --list needs --id "${rest##*|}" >/dev/null 2>&1 || MSG="could not remove the entry"
+# The [x] of an orchestrator entry: it leaves NEEDS YOU at once (session.sh del).
+orch_dismiss() { # session, id
+    bash "$HERE/session.sh" del --session "$1" --list needs --id "$2" >/dev/null 2>&1 || MSG="could not remove the entry"
+    ORCH="$(orch_needs)"
     refresh_view
+}
+
+# The [x] of a lane question: lane.sh withdraw, with the reason recorded, never an answer. It runs in
+# the background (its engine tick may take a while): the panel draws on, and the next refresh shows it.
+DISMISS_REASON="dismissed by the user in the panel"
+question_dismiss() { # lane JSON, question id
+    local root name
+    { IFS= read -r root; IFS= read -r name; } < <(jq -r '.root, .lane' <<<"$1")
+    [ -n "$name" ] && [ -n "$2" ] || return 0
+    ( bash "$HERE/lane.sh" withdraw --repo "$root" --lane "$name" --id "$2" --reason "$DISMISS_REASON" >/dev/null 2>&1 & )
+    MSG="question $2 of $name withdrawn: $DISMISS_REASON"
 }
 
 # A press of a button that asks first ([x]: x|root|lane, [restore]: restore|root|lane,
@@ -944,7 +974,6 @@ press() { # key, lane JSON (for [x] and [restore])
     if [ "$PREV" = "$1" ]; then
         case "$1" in
             all | reviews) clear_closed "$1" ;;
-            done\|*) orch_done "$1" ;;
             restore\|*) restore_lane "$2" ;;
             *) close_lane "$2" ;;
         esac
@@ -1094,7 +1123,7 @@ click_list() { # the row's entry
         -1@*) [ "$(button_at "${k#*@}" "$CLICK_COL")" != reset ] || reset_filters ;;
         *)
         idx="${k%%[!0-9-]*}" rest="${k#"$idx"}" map="" hit=""
-        case "$rest" in h*@* | c@* | o*@*) map="${rest#*@}" rest="${rest%%@*}" ;; esac
+        case "$rest" in h*@* | c@* | o*@* | w*@*) map="${rest#*@}" rest="${rest%%@*}" ;; esac
         [ -z "$map" ] || hit="$(button_at "$map" "$CLICK_COL")"
         [ "$rest" = h ] && [ -z "$hit" ] && [ "$CLICK_COL" -ge 2 ] && [ "$CLICK_COL" -le 3 ] && hit="fold"
         # a click on an element selects it for the arrows (a press of a CLOSED header button is
@@ -1104,7 +1133,9 @@ click_list() { # the row's entry
         [ "$line" -lt 0 ] || { [ "$rest" = c ] && [ -n "$hit" ]; } || select_line "$line"
         case "$rest" in
             o*) rest="${rest#o}"
-                [ "$hit" != "done" ] || press "done|${rest%:*}|${rest##*:}" "" ;;
+                [ "$hit" != "x" ] || orch_dismiss "${rest%:*}" "${rest##*:}" ;;
+            w*) sel="$idx"
+                [ "$hit" != "x" ] || question_dismiss "$(lane_at "$idx")" "${rest#w}" ;;
             p*) type_orch_prompt "${rest#p}" ;;
             g) sel="$idx"; view_open "$(lane_at "$idx")" goals ;;
             u*) sel="$idx"; browse "${rest#u}" ;;
