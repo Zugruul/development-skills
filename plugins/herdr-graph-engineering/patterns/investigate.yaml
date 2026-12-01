@@ -1,3 +1,8 @@
+# The investigator writes its report to its output path and ends with its RESULT line. The engine
+# records a finished pass itself when that report file exists, and the lane moves to DONE (the
+# report check). It is never closed by itself, even with auto-close on: the user closes it. Each
+# line of the report's "## Action items" section becomes one item under NEEDS YOU, with the lane
+# and the report; the DONE lane shows "N action items open" until the user resolved them all.
 when: "Find out why something happens, or answer a question about the code. Changes nothing."
 inputs: [idea]
 nodes:

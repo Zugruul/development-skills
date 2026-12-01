@@ -101,11 +101,12 @@ The engine moves every lane; you do what its lines name. After every event, ever
 | `bump` | run the named `bump-at-merge.sh` in the lane's checkout and push |
 | `stuck in <state> ...; <action>` | do the recovery action it names |
 | `brief <node>` | send the named brief file with `brief.sh` |
+| `record <node> <result> <ref>` | check it and record it now (running.md, "An agent settled"); action items: closing.md |
 
 3. Put every `ASK` line and every open question to the user at once (section "When you need the user yourself"); a `FORWARD` line first ([Reviews](../../references/reviews.md)).
 4. `engine.sh why --lane L` says in one line what a lane waits for and who acts.
 
-**GitHub facts.** No tick, event or panel refresh calls `gh`: the tick reads only `<git common dir>/herdr-graph/gh-facts.json`, which the timer's fetcher (`ghfacts.sh`) fills with one GraphQL query per repository at most every 60 s while a wanted pull request is OPEN, else every 150 s (`HERDR_GRAPH_GH_IDLE_EVERY`). Run `bash "../../scripts/engine.sh" facts --refresh` after a RESULT, a push or a new pull request, and before you ask the user to merge: it fetches now (at most once per 15 s per repository) and ticks. `BACKOFF until T` (exit 4): GitHub limits the user; wait for T, never loop. No lane moves on stale facts.
+**GitHub facts.** No tick, event or panel refresh calls `gh`: the tick reads only `<git common dir>/herdr-graph/gh-facts.json`, which the timer's fetcher (`ghfacts.sh`) fills (README, "GitHub calls"). Run `bash "../../scripts/engine.sh" facts --refresh` after a RESULT, a push or a new pull request, and before you ask the user to merge: it fetches now (at most once per 15 s per repository) and ticks. `BACKOFF until T` (exit 4): GitHub limits the user; wait for T, never loop. No lane moves on stale facts.
 
 **No lane stays blocked.** Before you ask the user anything about a lane, remove the wait yourself when a safe action exists: re-run a stalled or lost gate, merge the base into a branch that fell behind, send a failure or a finding back to the lane's own agent, start what is ready, release what is finished. Ask only for what needs the user's decision, and say which action you already took.
 
@@ -115,7 +116,7 @@ Node kinds, gates, results, events and the tab rules: [Running nodes and events]
 
 ## Reports
 
-Report in the format of `../../references/report.md` (TL;DR first) after any lane changes section, when the user asks, and when you stop. For a running gate, report its progress line from `status.sh` (elapsed time, ok/FAIL counts, last output line), so the user can tell a long gate is alive; for a finished one, its failing tests and any checkout change it made. Run `drift.sh` (section 4) and the cleanup check (section 6) before each report, and record what they show, so no lane is reported as WORKING while its agent waits for the user or has finished, and a lane ready for cleanup stays in DONE with its cleanup question, which you ask the user. How the lanes went overall: `report.md`, "Measuring". After every lane change also run `bash "../../scripts/status.sh" --tokens` (it writes each lane agent's step into Herdr's sidebar), and `herdr plugin action invoke herdr-graph-engineering.graph.refresh` when the panel is installed.
+Report in the format of `../../references/report.md` (TL;DR first) after any lane changes section, when the user asks, and when you stop. For a running gate, report its progress line from `status.sh`; for a finished one, its failing tests and any checkout change it made. Run `drift.sh` (section 4) and the cleanup check (section 6) before each report, and record what they show: no lane is reported WORKING while its agent waits or has finished. How the lanes went overall: `report.md`, "Measuring". After every lane change also run `bash "../../scripts/status.sh" --tokens` (it writes each lane agent's step into Herdr's sidebar), and `herdr plugin action invoke herdr-graph-engineering.graph.refresh` when the panel is installed.
 
 Answers the user types in the panel's answer popup arrive here as a message starting `Answer for lane <lane>`: treat them exactly like an answer typed in this chat.
 
