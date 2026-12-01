@@ -538,7 +538,7 @@ write_view() {
         [ -f "$f" ] || continue
         yq -e '.' "$f" >/dev/null 2>&1 && continue
         e="$(jq -cn --arg l "$(basename "$f" .yaml)" --arg root "$r" --arg err "$(yq -e '.' "$f" 2>&1 >/dev/null | head -1)" \
-            '{lane: $l, root: $root, section: "not migrated", error: "not migrated: \($err)", nodes: [], attention: [], prs: []}')"
+            '{view_version: 1, lane: $l, root: $root, section: "not migrated", error: "not migrated: \($err)", nodes: [], attention: [], prs: []}')"
         bad="$bad$e"$'\n'
     done
     tmp="$(mktemp "$d/view.json.XXXXXX")" || return 0

@@ -132,7 +132,11 @@ view_build() {
               | select((afk_waits($l; $n) | not) and afk_decides($l.graph; $n; $l.human_tiers))] as $afk
           | [$afk[].id] as $afkids
           | [$afk[].node // empty] as $afknodes
+          # the run times of each node, from the history: the last "<node> running" line, and the end line after it
+          | [($l.history // [])[] | strings | capture("^(?<t>\\S+) (?<n>\\S+) (?<v>running|done|failed|skipped)( |$)")?] as $runs
           | [ $order[] as $n | $l.nodes[$n] as $s | $l.graph[$n] as $g
+              | (reduce ($runs[] | select(.n == $n)) as $r ({s: null, e: null};
+                    if $r.v == "running" then {s: $r.t, e: null} else .e = $r.t end)) as $times
               | ($s.agent // "") as $ag | $live[$ag] as $a | ($l.livecache[$ag] // null) as $c
               # a gate run started by gate.sh: its heartbeat, while the node is recorded running
               | (if ($g.gate // "") != "" and $s.status == "running" then ($l.gates[$n] // null) else null end) as $gt
@@ -196,6 +200,7 @@ view_build() {
                  run: ($s.run // ""), rev: ($s.rev // 0), output: ($s.output // ""), claim: $cl,
                  max: ([$l.graph[] | select(.retry.to == $n) | .retry.max] | max // 0),
                  human: ($g.human // null), ref: ($s.ref // ""), gate: $gt,
+                 started_at: $times.s, ended_at: (if ($s.status // "") | IN("done", "failed", "skipped") then $times.e else null end),
                  progress: (if $gt != null and ($gt.finished | not) then
                                 "running \($gt.elapsed | dur) · \($gt.ok) ok · \($gt.fail) FAIL"
                                 + (if ($gt.last // "") != "" then " · last: \($gt.last)" else "" end)
@@ -282,7 +287,7 @@ view_build() {
           # the gates merge.sh found ready at this head, while they still wait
           | (if ($l | lstatus) != "open" or $sec == "needs" or $is_merged or ($l.mergecheck.head // "") != $l.branch_head then ""
              else [($l.mergecheck.start // [])[] | select($l.nodes[.].status == "waiting") | "start gate \(.) (gate.sh --detach)"] | join(", ") end) as $next
-          | {lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
+          | {view_version: 1, lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
              question: (if $q != "" then $q else ($asks | join("; ")) end),
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
              pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),
