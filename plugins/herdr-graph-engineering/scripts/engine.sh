@@ -20,6 +20,10 @@
 #       HERDR_GRAPH_TICK_WAIT seconds (120) for the lock and runs the tick itself; the holder
 #       hands the lock to it at its end instead of running again. With HERDR_GRAPH_EVENT set (an
 #       event or the panel: signal.sh, notify.sh) --wait is ignored: an event never waits.
+#       A tick acts on lanes for at most HERDR_GRAPH_TICK_BUDGET seconds (60), so the lock stays
+#       short: past it the lanes left get WAIT <lane> tick budget of Ns spent, the again flag is set
+#       and the next run (after a waiting reader) takes only them (<lane folder>/.tick-next);
+#       view.json is written either way.
 #       The pull request facts come from the cache <lane folder>/gh-facts.json (ghfacts.sh); the
 #       tick reads no pull request with gh. While the cache is stale (the fetcher backs off) the
 #       facts are marked unknown, so nothing moves on them. view.json entries carry .gh: the
@@ -56,7 +60,14 @@
 #       DO <lane> ask <node>: <question>. A running node whose agent finished with a RESULT line
 #       (pass, changes, fail) is recorded by the tick when it is an investigator's or planner's pass
 #       and its report file exists (DID <lane> recorded <node> pass <report>; the report check then
-#       moves the lane to DONE), else DO <lane> record <node> <result> <ref>. On DONE, each line of
+#       moves the lane to DONE). An implementer's pass "<commit> <pull request url>" is recorded too
+#       when its evidence holds: the commit is the checkout's HEAD and origin/<branch>, the checkout
+#       is clean, and the URL is the lane's pull request (or, with none yet, a cached one of the lane
+#       branch); then the pr node that needs it, when its role opens the pull request, is recorded
+#       done with that URL (DID <lane> recorded pr pass <url>). Every one of these writes its history
+#       line and a decision (decide.sh, class auto-record), and wakes the orchestrator with one event
+#       (notify.sh recorded) after the tick. Any other finished RESULT, or a pass whose evidence
+#       fails, is DO <lane> record <node> <result> <ref> (an implementer's pass adds "; why: ..."). On DONE, each line of
 #       the investigator report's "## Action items" section becomes one session need (--lane, --ref
 #       the report), once (lane.sh set --key actions); view.json counts the open ones (action_items)
 #       and a DONE lane's attention says "N action items open".
@@ -556,7 +567,8 @@ act() { # repo file
     planning | working | reviewing | landable)
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
         # a finished agent's RESULT line is recorded here or named as a DO line, never left to sit
-        if auto_record "$r" "$f"; then act "$r" "$f"; return 0; fi
+        # past the tick budget the next run goes on (the again flag), so a lane that keeps moving ends
+        if auto_record "$r" "$f"; then if over_budget; then : >"$(lane_dir "$r")/.tick-again"; else act "$r" "$f"; fi; return 0; fi
         start_ready "$r" "$f"
         # prune: only the agents the lane still needs stay open (prune.sh; on by default)
         case "$(prune_state "$sess" "$r" "$n")" in
@@ -627,27 +639,47 @@ act() { # repo file
 # auto_record REPO FILE: a running node whose agent finished with a RESULT line (the view's drift:
 # pass, changes or fail; a question is shown under NEEDS YOU already) never sits. An investigator's
 # or planner's pass whose report file exists is recorded here (lane.sh node --status done --result
-# pass --ref REPORT); the report check then moves the lane to DONE, in this tick. Any other one is a
-# DO line: record <node> <result> <ref>. Returns 0 when it moved the lane, so act runs again.
+# pass --ref REPORT); the report check then moves the lane to DONE, in this tick. An implementer's
+# pass whose evidence holds (impl_evidence) is recorded too, and with it the pr node that needs it
+# when its role opens the pull request. Each one: a history line (lane.sh node --note), a decision
+# (decide.sh --class auto-record) and one event after the tick (RECORDED, tick_repo). Any other one
+# is a DO line: record <node> <result> <ref>. Returns 0 when it moved the lane, so act runs again.
 auto_record() {
-    local r="$1" f="$2" n lj ve node kind ref role moved=1 to
+    local r="$1" f="$2" n lj ve node kind ref role moved=1 to sess url why prn
     lj="$(read_json "$f" 2>/dev/null)" || return 1
     n="$(jq -r .lane <<<"$lj")"
+    sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
     ve="$(jq -c --arg l "$n" '[.[] | select(.lane == $l)][0] // {}' <<<"$VIEW")"
     while IFS=$'\t' read -r node kind ref role; do
         [ -n "$node" ] || continue
         # a ref relative to the checkout counts too
         [ -z "$ref" ] || [ "${ref#/}" != "$ref" ] || [ ! -f "$r/$ref" ] || ref="$r/$ref"
         if [ "$kind" = pass ] && { [ "$role" = investigator ] || [ "$role" = planner ]; } && [ -n "$ref" ] && [ -f "$ref" ] &&
-            lane_sh node --repo "$r" --lane "$n" --node "$node" --status "done" --result pass --ref "$ref" \
-                --note "recorded by the engine: its agent finished with its report" >/dev/null 2>&1; then
+            record_node "$r" "$n" "$sess" "$node" "$ref" "its agent finished with its report"; then
             printf 'DID %s recorded %s pass %s\n' "$n" "$node" "$ref"
             MOVED=1 moved=0
+        elif [ "$kind" = pass ] && [ "${role%implementer}" != "$role" ]; then
+            if url="$(impl_evidence "$r" "$lj" "$ref")" && record_node "$r" "$n" "$sess" "$node" "$ref" "its head is pushed, its checkout clean, its pull request the lane's"; then
+                printf 'DID %s recorded %s pass %s\n' "$n" "$node" "$ref"
+                MOVED=1 moved=0
+                # the pr node it opened the pull request for (fast, hotfix: the role's "## Pull request" section)
+                prn="$(jq -r --arg n "$node" '[.graph | to_entries[] | select(.value.pr != null and ((.value.needs // []) | index($n))) | .key][0] // ""' <<<"$lj")"
+                if [ -n "$prn" ] && [ "$(jq -r --arg p "$prn" '.nodes[$p].status // "waiting"' <<<"$lj")" != "done" ] &&
+                    grep -q '`## Pull request` section' "$HERE/../roles/$role.md" 2>/dev/null &&
+                    record_node "$r" "$n" "$sess" "$prn" "$url" "the $node agent pushed $(cut -d' ' -f1 <<<"$ref") and opened it"; then
+                    lane_sh set --repo "$r" --lane "$n" --key pr --value "$url" >/dev/null 2>&1
+                    printf 'DID %s recorded %s pass %s\n' "$n" "$prn" "$url"
+                fi
+            else
+                why="$url"
+                printf 'DO %s record %s %s %s; why: %s\n' "$n" "$node" "$kind" "${ref:--}" "${why:-recording it failed}"
+            fi
         else
             printf 'DO %s record %s %s %s\n' "$n" "$node" "$kind" "${ref:--}"
         fi
-    done < <(jq -r --argjson g "$(jq -c '.graph // {}' <<<"$lj")" '(.nodes // [])[]
-        | select(.status == "running" and ((.drift.kind // "") | IN("pass", "changes", "fail")))
+    # the lane file decides "still running": the view (VIEW) was built before this tick recorded anything
+    done < <(jq -r --argjson g "$(jq -c '.graph // {}' <<<"$lj")" --argjson s "$(jq -c '.nodes // {}' <<<"$lj")" '(.nodes // [])[]
+        | select(.status == "running" and ($s[.node].status // "") == "running" and ((.drift.kind // "") | IN("pass", "changes", "fail")))
         | [.node, .drift.kind, (.drift.ref // "" | gsub("[\t\n]"; " ")), ($g[.node].agent // "")] | @tsv' <<<"$ve")
     [ "$moved" -eq 0 ] || return 1
     lj="$(read_json "$f" 2>/dev/null)" || return 0
@@ -656,6 +688,50 @@ auto_record() {
     lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "$(reason_for "$lj" "done" "$ve")" >/dev/null &&
         printf 'DID %s state %s -> done\n' "$n" "$(jq -r '.state // ""' <<<"$lj")"
     return 0
+}
+
+# record_node REPO LANE SESSION NODE REF WHY: the engine records a node done with pass: its history
+# line, a decision (decide.sh --class auto-record, --by engine) and, once per lane and tick, one
+# event for the orchestrator after the tick (RECORDED). 1 when lane.sh refused it.
+record_node() {
+    local r="$1" n="$2" sess="$3" node="$4" ref="$5" why="$6"
+    lane_sh node --repo "$r" --lane "$n" --node "$node" --status "done" --result pass --ref "$ref" \
+        --note "recorded by the engine: $why" >/dev/null 2>&1 || return 1
+    bash "$HERE/decide.sh" add --by engine --session "$sess" --class auto-record --lane "$n" --repo "$r" --node "$node" \
+        --what "recorded $node pass $ref" --why "$why" --source "the agent's RESULT line" \
+        --reversible yes --undo "lane.sh node --repo $r --lane $n --node $node --status waiting" >/dev/null 2>&1 || true
+    case " ${RECORDED:-} " in *" $n:"*) ;; *) RECORDED="${RECORDED:-} $n:$node" ;; esac
+    return 0
+}
+
+# impl_evidence REPO LANE-JSON REF: an implementer's pass "<commit> <pull request url>" holds when
+# the commit is the lane checkout's HEAD and origin/<branch> (pushed), the checkout is clean, and the
+# URL is the lane's pull request, or, when the lane has none yet, a cached pull request (gh-facts)
+# of the lane branch from this repository. Prints the URL, else the reason it does not hold (exit 1).
+impl_evidence() {
+    local r="$1" lj="$2" ref="$3" head url branch co own pr
+    head="$(cut -d' ' -f1 <<<"$ref")" url="$(cut -s -d' ' -f2 <<<"$ref")"
+    [ -n "$head" ] && [ -n "$url" ] || { echo "no commit and pull request url in the RESULT line"; return 1; }
+    branch="$(jq -r '.branch // ""' <<<"$lj")"
+    [ -n "$branch" ] || { echo "the lane has no branch"; return 1; }
+    co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "")][-1].path // ""' <<<"$lj")"
+    [ -n "$co" ] || co="$(git -C "$r" worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$branch" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
+    [ -n "$co" ] && [ -d "$co" ] || { echo "no checkout of branch $branch"; return 1; }
+    head="$(git -C "$co" rev-parse --verify -q "$head^{commit}")" || { echo "commit $(cut -d' ' -f1 <<<"$ref") is not in the checkout"; return 1; }
+    [ "$(git -C "$co" rev-parse --verify -q HEAD)" = "$head" ] || { echo "commit ${head:0:12} is not the checkout's HEAD"; return 1; }
+    [ "$(git -C "$co" rev-parse --verify -q "refs/remotes/origin/$branch")" = "$head" ] || { echo "commit ${head:0:12} is not pushed: origin/$branch differs"; return 1; }
+    [ -z "$(git -C "$co" status --porcelain 2>/dev/null)" ] || { echo "the checkout has uncommitted changes"; return 1; }
+    own="$(jq -r "$PR_JQ" <<<"$lj")"
+    [ -n "$own" ] || own="$(jq -r '.facts.pr.url // ""' <<<"$lj")"
+    if [ -n "$own" ]; then
+        [ "$(tr '[:upper:]' '[:lower:]' <<<"$own")" = "$(tr '[:upper:]' '[:lower:]' <<<"$url")" ] || { echo "$url is not the lane's pull request $own"; return 1; }
+    else
+        pr="$(cache_pr "$url")"
+        [ -n "$pr" ] || { echo "no GitHub facts yet for $url"; return 1; }
+        jq -e --arg b "$branch" '.headRefName == $b and ((.isCrossRepository // false) | not)' >/dev/null <<<"$pr" ||
+            { echo "$url is not of branch $branch"; return 1; }
+    fi
+    printf '%s\n' "$url"
 }
 
 # report_actions REPORT: the "## Action items" section of a report (roles/investigator.md), one
@@ -809,23 +885,41 @@ tick() {
     done < <(repo_list)
 }
 
+# over_budget: 0 once this tick run has acted for HERDR_GRAPH_TICK_BUDGET seconds (60, at least 1)
+over_budget() { [ $((SECONDS - ${TICK_T0:-$SECONDS})) -ge "$(( ${HERDR_GRAPH_TICK_BUDGET:-60} > 0 ? ${HERDR_GRAPH_TICK_BUDGET:-60} : 1 ))" ]; }
+
 tick_repo() { # repo dir
-    local r="$1" d="$2" f
+    local r="$1" d="$2" f x lanes left="" acted=0
     {
         migrate_dir "$d" "$r" >/dev/null
         old_resources "$r" "$d"
-        MOVED=0
+        MOVED=0 RECORDED=""
         # the pull request facts from the cache (ghfacts.sh): no gh call, so every tick reads them
         gh_cache_load "$r"
         while IFS= read -r f; do
             [ -n "$f" ] && [ -f "$f" ] && own_pr "$r" "$f"
         done < <(ordered "$d")
         build "$r"
+        # a time budget per run: the next run, which the again flag starts, takes only the lanes it left
+        lanes="$(ordered "$d")"
+        if [ -s "$d/.tick-next" ]; then
+            lanes="$(grep -Fxf "$d/.tick-next" <<<"$lanes")" || lanes="$(ordered "$d")"
+        fi
+        rm -f "$d/.tick-next"
+        # at least one lane each run, so the runs always end
+        TICK_T0=$SECONDS acted=0
         while IFS= read -r f; do
             [ -n "$f" ] && [ -f "$f" ] || continue
             yq -e '.state' "$f" >/dev/null 2>&1 || continue
+            if [ "$acted" -gt 0 ] && over_budget; then left="$left$f"$'\n'; continue; fi
+            acted=1
             reconcile "$r" "$d" "$f" 0
-        done < <(ordered "$d")
+        done <<<"$lanes"
+        if [ -n "$left" ]; then
+            printf '%s' "$left" >"$d/.tick-next"
+            : >"$d/.tick-again"
+            while IFS= read -r f; do [ -z "$f" ] || printf 'WAIT %s tick budget of %ss spent; next: the next run\n' "$(basename "$f" .yaml)" "${HERDR_GRAPH_TICK_BUDGET:-60}"; done <<<"$left"
+        fi
         for f in "$d"/closed/*.yaml; do
             [ -f "$f" ] || continue
             [ -z "$lane" ] || [ "$(basename "$f" .yaml)" = "$lane" ] || continue
@@ -835,6 +929,9 @@ tick_repo() { # repo dir
         [ "$no_gh" -eq 1 ] || land "$r" "$d"
         [ "$MOVED" -eq 0 ] || build "$r"
         write_view "$d" "$r"
+        # one event for each lane the engine recorded a node of (auto_record), now that the lane files
+        # and view.json are written: the event holds until the lane is written again
+        for x in $RECORDED; do bash "$HERE/notify.sh" recorded --repo "$r" --lane "${x%%:*}" --node "${x#*:}" >/dev/null 2>&1 || true; done
     }
 }
 

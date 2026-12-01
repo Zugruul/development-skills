@@ -198,16 +198,18 @@ view_build() {
               | (if $found == null or $answered then null
                  elif ($found.ref // "") != "" and ($rejected | index($found.ref)) != null then null
                  else $found + {stamp: $stamp} + (if ($rejected | length) > 0 then {rejected: ($rejected | length)} else {} end) end) as $said
-              # finished while work of its own runs in the background (drift.sh judge_busy): not yet
+              # finished while work of its own runs in the background (drift.sh judge_busy): a RESULT line
+              # (pass, fail, changes) is said all the same, so it is recorded; a stopped is not yet
               | (($a.status // "") | IN("idle", "done")) as $settled
               | (if ($said.kind // "" | IN("pass", "fail", "changes", "stopped")) and $settled
                  then "\($ag)|\($a.seq)|\($s.run // "")|\($said.ref // "")" else "" end) as $bgkey
               | (if $bgkey == "" then null else $l.busycache[$bgkey] end) as $verdict
-              # a "stopped" nobody judged yet is not said: its screen may show a background shell
-              | (if $bgkey != "" and (($verdict.busy // false) or ($said.kind == "stopped" and $verdict == null))
+              # a "stopped" nobody judged yet is not said either: its screen may show a background shell
+              | (if $bgkey != "" and $said.kind == "stopped" and (($verdict.busy // false) or $verdict == null)
                  then null else $said end) as $drift
-              # seen: a screen did show the work (a failed read alone holds, but claims nothing)
-              | ($s.status == "running" and $settled and (($cl.kind // "") == "busy"
+              # seen: a screen did show the work (a failed read alone holds, but claims nothing); a RESULT
+              # line that is said wins: the node finished
+              | ($s.status == "running" and $settled and $drift == null and (($cl.kind // "") == "busy"
                  or (($verdict.busy // false) and ($verdict.seen // false)))) as $background
               | (($s.steps // []) | last) as $step
               | {node: $n, status: $st, result: ($s.result // ""), retries: ($s.retries // 0),
