@@ -56,6 +56,25 @@ out="$(bl compare --repo "$B_REPO" --ref main --cmd "other cmd" --log "$B_TMP/ga
 check_rc "no baseline for that commit and command: exit 3" 3 "$rc"
 check "it says how to make one" "NO BASELINE $B_SHA1: baseline.sh run --repo" "$out"
 
+echo "== baseline: no false all-clear =="
+out="$(bl compare --repo "$B_REPO" --ref main --cmd "$B_CMD" --log "$B_TMP/missing.log" 2>&1)"; rc=$?
+check_rc "a missing log: exit 1" 1 "$rc"
+check "it says the log cannot be read" "NO LOG: $B_TMP/missing.log" "$out"
+check_absent "and reports no comparison" "new FAIL" "$out"
+printf 'FAIL old one\n' >"$B_TMP/locked.log"; chmod 000 "$B_TMP/locked.log"
+if [ -r "$B_TMP/locked.log" ]; then echo "ok   an unreadable log (skipped: running as root)"; else
+    out="$(bl compare --repo "$B_REPO" --ref main --cmd "$B_CMD" --log "$B_TMP/locked.log" 2>&1)"; rc=$?
+    check_rc "an unreadable log: exit 1" 1 "$rc"
+    check "it says the log cannot be read" "NO LOG: $B_TMP/locked.log" "$out"
+fi
+chmod 600 "$B_TMP/locked.log"
+printf 'ok   fine\nsomething crashed\n' >"$B_TMP/crash.log"
+out="$(bl compare --repo "$B_REPO" --ref main --cmd "$B_CMD" --log "$B_TMP/crash.log" --exit 2 2>&1)"; rc=$?
+check_rc "a failed gate with no FAIL lines: exit 4" 4 "$rc"
+check "it says unknown and to read the log" "VS MAIN $B_SHA1: unknown (the gate failed, EXIT=2, with no FAIL line; read $B_TMP/crash.log)" "$out"
+check_absent "not 0 new FAIL" "0 new FAIL" "$out"
+check_rc "a passed gate with no FAIL lines: exit 0" 0 "$(bl compare --repo "$B_REPO" --ref main --cmd "$B_CMD" --log "$B_TMP/crash.log" --exit 0 >/dev/null 2>&1; echo $?)"
+check "gate.sh passes its exit code" '--exit "$code"' "$(cat "$PLUGIN/scripts/gate.sh")"
 echo "== baseline: the gate and the instructions use it =="
 check "gate.sh compares a failed run with main" "baseline.sh\" compare" "$(cat "$PLUGIN/scripts/gate.sh")"
 check "the implementer reuses the baseline" "baseline.sh" "$(cat "$PLUGIN/roles/implementer.md")"
