@@ -57,8 +57,13 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-01
+### v0.51.4 — 2026-12-01
 
+- fix(herdr-graph-engineering): the facts fetcher reports a lane file it cannot read; regression test for #666 (#670) (`fc9ce190`)
+
+### v0.51.3 — 2026-12-01
+
+- fix(herdr-graph-engineering): GitHub cost per repository, not per lane (#668) (`8fb6ff4f`)
 - test(herdr-graph-engineering): verify the panel performance fixes (#662, #663) (#664) (`fcdc0cdb`)
 
 ### v0.51.2 — 2026-12-01
