@@ -50,20 +50,21 @@ out="$(bc lane new --repo "$BC_REPO" --lane bcv0 --pattern-file "$BC_TMP/graph.y
 check_rc "video: a lane without the video inputs does not start" 2 "$rc"
 check "video: it names the missing inputs" "MISSING INPUT: record_video, video_post, video_host" "$out"
 bc lane new --repo "$BC_REPO" --lane bcv1 --pattern-file "$BC_TMP/graph.yaml" --idea x --gate true --workspace w \
-    --input record_video=off --input video_post=none --input video_host=none >/dev/null 2>&1
-check "video: the defaults reach the node brief" "record_video=off, video_post=none, video_host=none" \
+    --input record_video=off --input video_post=none --input video_host=release >/dev/null 2>&1
+check "video: the defaults reach the node brief" "record_video=off, video_post=none, video_host=release" \
     "$(yq '.graph["browser-check"].brief' "$BC_REPO/.git/herdr-graph/bcv1.yaml" 2>/dev/null)"
 ref_text="$(cat "$ref")"
-check "video: the reference starts a lane with every option off" "--input record_video=off --input video_post=none --input video_host=none" "$ref_text"
-for s in "branch" "release" "local" "No default host"; do
+check "video: the reference starts a lane with every option off" "--input record_video=off --input video_post=none --input video_host=release" "$ref_text"
+for s in "branch" "release" "local" "The default host is \`release\`"; do
     check "video: the reference names the host value '$s'" "$s" "$ref_text"
 done
 for s in "recordVideo" "record_video" "video_post" "video_host" "exactly \`on\`" "description" "comment" "both" \
-    "herdr-graph-media" "commit-tree" "gh release upload" "--draft" "no local path" "not posted: no video host" \
+    "herdr-graph-media" "commit-tree" "gh release upload" "--draft" "no local path" "\`none\` or empty: \`release\`" "not posted: unknown video host" \
     "not posted: no pull request" "gh pr edit" "gh pr comment" "Never post"; do
     check "video: the role covers '$s'" "$s" "$r"
 done
 check "video: the router names the video options" "record_video" "$(cat "$PLUGIN/references/router.md")"
+check "video: the router names the default host" "default \`release\`" "$(cat "$PLUGIN/references/router.md")"
 check "video: the readme names the video options" "record_video" "$(cat "$PLUGIN/README.md")"
 
 rm -rf "$BC_TMP"
