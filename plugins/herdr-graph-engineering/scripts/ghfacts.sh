@@ -7,7 +7,9 @@
 # Usage:
 #   ghfacts.sh fetch [--repo DIR]...     the timer's cycle (engine.sh loop): each repository whose
 #       cache is older than HERDR_GRAPH_GH_EVERY seconds (60, at least 30) and that has an open lane
-#       with a pull request or a branch gets ONE `gh api -i graphql` query. Nothing runs before
+#       with a pull request or a branch gets ONE `gh api -i graphql` query. A repository whose wanted
+#       pull requests are none OPEN (only branches waiting for one) waits HERDR_GRAPH_GH_IDLE_EVERY
+#       seconds instead (150, at least HERDR_GRAPH_GH_EVERY). Nothing runs before
 #       backoff_until. Prints FETCHED <repo> | UNCHANGED <repo> (the ETag gate, below) | SKIP <repo> <why> |
 #       FAILED <repo> lane file F could not be read: <error> (no query; the cache gets error and stale_since; exit 1) | BACKOFF until <time> (exit 4) |
 #       BUSY (exit 5, another fetcher holds the lock) | FAILED <why> (exit 1).
@@ -82,6 +84,11 @@ REQUEST="$GHDIR/refresh.request"
 EVERY="${HERDR_GRAPH_GH_EVERY:-60}"
 case "$EVERY" in '' | *[!0-9]*) EVERY=60 ;; esac
 [ "$EVERY" -ge 30 ] || EVERY=30
+# a repository whose wanted set has no OPEN pull request (only branches waiting for one): a longer
+# interval (150 s, 24 queries per hour, at least EVERY); a refresh still fetches at once (GAP)
+IDLE_EVERY="${HERDR_GRAPH_GH_IDLE_EVERY:-150}"
+case "$IDLE_EVERY" in "" | *[!0-9]*) IDLE_EVERY=150 ;; esac
+[ "$IDLE_EVERY" -ge "$EVERY" ] || IDLE_EVERY="$EVERY"
 GAP=15
 # the ETag gate (below): off unless HERDR_GRAPH_GH_ETAG=1
 ETAG_GATE=0
@@ -141,6 +148,8 @@ nwo_of() {
 
 # wants REPO: {urls: [...], branches: [...]}: what the open lanes of the repository need read now.
 # A recorded or mentioned pull request already known MERGED (or a final mentioned CLOSED) is left out.
+# The branch is wanted only for a lane that can open a pull request: a graph node with access write,
+# a pr node, or a done criterion draft-pr or pr. A read-only lane (investigate, plan) keeps its urls.
 # Only YAML objects are lane files (the repository's done.yaml, a list, lives here too). A lane
 # file that yq or jq cannot read is never left out silently: "lane file F could not be read:
 # <error>" on stderr and exit 1, after the other files (the cycle then marks the facts unknown).
@@ -154,11 +163,13 @@ wants() {
             | (.facts.pr.state // "") as $ps
             | ([(.facts.mentioned // [])[] | select(.state == "MERGED" or .state == "CLOSED") | .url]) as $final
             | (.facts.pr.url // $url) as $own
+            | (([(.graph // {}) | to_entries[] | select(.key == "pr" or (.value | objects | .access == "write" or (.pr // "") != ""))] | length > 0)
+               or any((.done // [])[]; . == "draft-pr" or . == "pr")) as $can_pr
             | {urls: ((if $own != "" and $ps != "MERGED" then [$own] else [] end)
                       + [.. | strings | scan("https?://github\\.com/[^/ ]+/[^/ ]+/pull/[0-9]+") | select(. != $own)]
                       + (if (.paused.until.pr // "") | test("/pull/[0-9]+") then [.paused.until.pr] else [] end)
                       | unique | map(select(. as $u | $final | index($u) | not))),
-               branches: (if (.branch // "") != "" and $ps != "MERGED" and ($own == "" or $ps == "CLOSED") then [.branch] else [] end)}' 2>>"$ef")"; then
+               branches: (if $can_pr and (.branch // "") != "" and $ps != "MERGED" and ($own == "" or $ps == "CLOSED") then [.branch] else [] end)}' 2>>"$ef")"; then
             printf 'lane file %s could not be read: %s\n' "${f##*/}" "$(tr '\n' ' ' <"$ef" | cut -c1-200)" >&2
             rc=1
             continue
@@ -336,6 +347,13 @@ cycle() {
         fi
         w="$(cat "$GHDIR/wants.$$")"; rm -f "$GHDIR/wants.$$"
         if [ "$(jq '(.urls | length) + (.branches | length)' <<<"$w")" -eq 0 ]; then printf 'SKIP %s no open lane with a pull request or branch\n' "$r"; continue; fi
+        # no wanted pull request OPEN (or not yet read): only branches waiting for one, IDLE_EVERY
+        if [ "$force" -eq 0 ] && [ $((now - last)) -lt "$IDLE_EVERY" ] && ! jq -e --argjson w "$w" '
+            (.prs // {}) as $p | (.foreign // {}) as $f | (.branches // {}) as $b
+            | any($w.urls[]; . as $u | (($f[$u] // ([$p[] | select(.url == $u)] | first)) // {state: "OPEN"}).state == "OPEN")
+              or any($w.branches[]; $b[.] == null or any($b[.][]; ($p[tostring].state // "") == "OPEN"))' >/dev/null <<<"$c"; then
+            printf 'SKIP %s fetched %ss ago, no open pull request (every %ss)\n' "$r" $((now - last)) "$IDLE_EVERY"; continue
+        fi
         nwo="$(nwo_of "$r")"
         [ -n "$nwo" ] || { printf 'SKIP %s not a GitHub repository\n' "$r"; continue; }
         done_repos+=("$r")
