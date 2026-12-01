@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.49.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): Ink side panel, PR 0 and PR 1 (mocked data, bash stays the default) (#669) (`a9a75d23`)
+
 ### v0.48.4 — 2026-11-30
 
 - fix(herdr-graph-engineering): review comments, summaries and fix replies follow the posted format (#667) (`dd7c45b3`)
