@@ -50,6 +50,31 @@ check "the chat's run of the same command starts it" "STARTED s2 impl claude-s2-
 elane s3 solo
 check "cap reached: no start" "WAIT s3 agent cap 1 reached" "$(HERDR_GRAPH_CAP=1 es engine start --repo "$E_REPO" --lane s3 --node impl 2>&1)"
 
+echo "== start: a node's brief names the files of the nodes it needs =="
+# a preview lane's review must read the plan, not search the checkout for it
+elane p1 preview
+mkdir -p "$E_DIR/reports"
+printf '# plan\n' >"$E_DIR/reports/p1-plan-20260101T000000.md"
+es lane node --repo "$E_REPO" --lane p1 --node plan --status running --agent claude-p1-plan >/dev/null
+es lane node --repo "$E_REPO" --lane p1 --node plan --status "done" --result pass --ref "$E_DIR/reports/p1-plan-20260101T000000.md" >/dev/null
+es engine start --repo "$E_REPO" --lane p1 --node review >/dev/null 2>&1
+brief="$(jq -r '.agents["claude-p1-review"].last_prompt' "$E_TMP/state.json")"
+check "the review brief has an inputs section" "## Inputs" "$brief"
+check "it names the plan node's file" "- plan: $E_DIR/reports/p1-plan-20260101T000000.md" "$brief"
+check "the inputs come before the brief text" "## Inputs" "$(sed -n '/^## Inputs/,/^## Brief/p' <<<"$brief")"
+# a need whose result names no file: its newest report in the lane's reports folder
+elane p2 preview
+printf '# old\n' >"$E_DIR/reports/p2-plan-20260101T000000.md"
+printf '# new\n' >"$E_DIR/reports/p2-plan-20260102T000000.md"
+printf 'brief\n' >"$E_DIR/reports/p2-plan-20260103T000000.brief.md"
+es lane node --repo "$E_REPO" --lane p2 --node plan --status running --agent claude-p2-plan >/dev/null
+es lane node --repo "$E_REPO" --lane p2 --node plan --status "done" --result pass >/dev/null
+es engine start --repo "$E_REPO" --lane p2 --node review >/dev/null 2>&1
+brief="$(jq -r '.agents["claude-p2-review"].last_prompt' "$E_TMP/state.json")"
+check "without a ref: the need's newest report" "- plan: $E_DIR/reports/p2-plan-20260102T000000.md" "$brief"
+# a node with no needs gets no inputs section
+check_absent "a node without needs: no inputs section" "## Inputs" "$(jq -r '.agents["claude-s1-impl"].last_prompt' "$E_TMP/state.json" 2>/dev/null)"
+
 echo "== start: the tick starts a ready agent node =="
 elane s4 solo
 es engine tick --repo "$E_REPO" >/dev/null 2>&1
