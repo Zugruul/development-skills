@@ -299,10 +299,11 @@ pg panel-action refresh >/dev/null
 check "refresh tells every panel to redraw, with the private sequence ESC [ 99 ~ (not a key)" '[{"pane":"w1:p5","text":"\u001b[99~"}]' "$(jq -c .sent "$P_TMP/state.json")"
 pst '{}'
 pg panel --frame --width 40 </dev/null >/dev/null
-reads="$(grep -c "agent list" "$P_TMP/calls.log")"
+reads="$(grep -c "workspace list" "$P_TMP/calls.log")"
 pst '{}'
 printf '\033[99~' | pg panel --frame --width 40 --feed >/dev/null
-check "the panel reads the lanes again on that sequence" "$((reads + 1))" "$(grep -c "agent list" "$P_TMP/calls.log")"
+# a refresh reads view.json as it is (status.sh --cached: no tick, so no agent list); it asks Herdr for the repositories once
+check "the panel reads the lanes again on that sequence" "$((reads + 1))" "$(grep -c "workspace list" "$P_TMP/calls.log")"
 pg lane node --repo "$PREPO" --lane why-slow --node investigate --status running --agent claude-why-slow-inv >/dev/null
 pst '{"agents":{"a":{"name":"claude-why-slow-inv","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"blocked"}}}'
 out="$(pg panel-action next-needs-me)"

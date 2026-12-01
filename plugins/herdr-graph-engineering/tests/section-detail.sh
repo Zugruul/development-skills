@@ -202,6 +202,8 @@ check "a visit to another tab keeps the graph's step and position" "$(drow "$pan
 
 echo "== detail: lane strings in the title are cleaned =="
 printf 'lane: rtl\npattern: "a\\u202eb\\u200bc"\npattern_from: user\nstatus: open\nrepo: repo\nidea: i\ngraph:\n  one: {human: q}\nnodes:\n  one: {status: waiting, retries: 0}\nhistory: []\n' >"$D_REPO/.git/herdr-graph/rtl.yaml"
+# the panel reads view.json as it is: the loop's tick (here status.sh) brings in a change made by hand
+dg status --json --repo "$D_REPO" >/dev/null
 check "no direction or zero-width character in the title" " rtl · custom: abc · WORKING" "$(drow "$(dg panel --frame --width 60 --height 18 --view rtl)" 1)"
 rm "$D_REPO/.git/herdr-graph/rtl.yaml"
 
@@ -293,13 +295,14 @@ check "a refresh draws the new state" "[✓ tests]" "$out"
 check "one render for the state change" "renders=2" "renders=$(dcalls)"
 : >"$D_TMP/calls.log"
 { printf '%s' "$open"; sleep 2; printf '\033[B'; printf '\033[B'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --interval 1 --feed >/dev/null
-check "events do not stop the automatic refresh: it reads again while they arrive" "again" "$([ "$(grep -c 'agent list' "$D_TMP/calls.log")" -ge 2 ] && echo again || echo no)"
-out="$({ printf '%s' "$open"; sleep 1; lane_closed_file "$D_REPO" sm; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
+# each refresh reads view.json (status.sh --cached), which asks Herdr for the repositories once
+check "events do not stop the automatic refresh: it reads again while they arrive" "again" "$([ "$(grep -c 'workspace list' "$D_TMP/calls.log")" -ge 2 ] && echo again || echo no)"
+out="$({ printf '%s' "$open"; sleep 1; lane_closed_file "$D_REPO" sm; dg status --json --repo "$D_REPO" >/dev/null; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
 check "a lane that closed stays open in the view" "sm · custom · CLOSED" "$out"
 dg lane restore --repo "$D_REPO" --lane sm >/dev/null 2>&1
 SMALL="$(didx sm)"
 open="$(dbutton 48 18 "$SMALL")"
-out="$({ printf '%s' "$open"; sleep 1; rm "$D_REPO/.git/herdr-graph/sm.yaml"; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
+out="$({ printf '%s' "$open"; sleep 1; rm "$D_REPO/.git/herdr-graph/sm.yaml"; dg status --json --repo "$D_REPO" >/dev/null; printf '\033[99~'; } | dg panel --frame --width 48 --height 18 --selected "$SMALL" --feed)"
 check "a lane that is gone closes the view and says so" "lane sm is gone" "$out"
 check "back on the list" "▾ aaa  investigate" "$out"
 

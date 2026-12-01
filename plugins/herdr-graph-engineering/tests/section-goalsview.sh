@@ -176,6 +176,8 @@ BAD=$'bad \033[2J text \xe2\x80\xae here' yq -i '.goals[0].text = strenv(BAD)' "
 check "the lane file holds the real escape byte" "1b" "$(yq -r '.goals[0].text' "$GD/odd.yaml" | od -An -tx1 | tr -s ' ' '\n' | grep -x 1b)"
 check "control and direction characters never reach the pane" "bad [2J text here" "$(gv odd 60 30)"
 check_absent "not one escape byte" $'\033[2J' "$(gv odd 60 30)"
+# the panel reads view.json as it is: the loop's tick (here status.sh) brings in a change made by hand
+vg status --json --repo "$G_REPO" >/dev/null
 g="$(vg panel --frame --width 60 --height 30 --view odd)"
 check "the graph tab's goal line is cleaned too" "goal: bad [2J text here" "$g"
 check_absent "with no direction character" $'\xe2\x80\xae' "$g"

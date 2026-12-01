@@ -205,8 +205,6 @@ has "router: the push remote" "$router" \
 has "orchestrate: the order of the lane type options" "$orch" \
     "When \`atomic\` fits and is not recommended, it is second. When it is recommended, it is only first." \
     "\`atomic\` is **never** offered for \`improve\`, \`adopt\`, \`investigate\`, \`plan\`, \`review\` or a review stack." \
-    "When the question tool has an option limit (four in AskUserQuestion), keep the recommended one, \`atomic\`, and \`custom\` if there is one, and name the rest in the question." \
-    "Without such a limit, also without a question tool, show each fitting pattern, in this order." \
     "\`custom\` takes a place only when you propose a hand-written graph, and it is last."
 has "orchestrate: the atomic offer" "$orch" \
     "in the lane type question for **each** \`atomic\` lane" \
