@@ -549,7 +549,7 @@ ask)
     fi
     update "$QJQ$GOAL_JQ"' addq($q; $n; $k; $src; $now)
         | if $h == null or open_at($n) != null then .
-          else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: $text" \
+          else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: ${text%%$'\n'*}" \
         --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
     printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
 asked)
