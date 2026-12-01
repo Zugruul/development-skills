@@ -57,6 +57,11 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.52.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): a plain-text ask of a settled agent shows NEEDS YOU (#672) (`2bae7c7c`)
+- test(herdr-graph-engineering): tests for the gh guard, facts cache and ETag gate (#661) (`f533af87`)
+
 ### v0.52.0 — 2026-12-01
 
 - feat(herdr-graph-engineering): TL;DR-first questions and reports (#673) (`3857cdca`)
