@@ -171,6 +171,26 @@ session_dir() {
     printf '%s/herdr-graph/sessions\n' "${XDG_STATE_HOME:-$HOME/.local/state}"
 }
 
+# The event log of every session, one JSON line per change of an event (src/events.sh writes it,
+# events.sh reads it): ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/events.jsonl. The older
+# lines are in events.jsonl.1.
+event_log_file() {
+    printf '%s/herdr-graph/events.jsonl\n' "${XDG_STATE_HOME:-$HOME/.local/state}"
+}
+# The registered event hooks, one <name>.json each (events.sh hook), and the log of their failures.
+event_hooks_dir() {
+    printf '%s/herdr-graph/hooks\n' "${XDG_STATE_HOME:-$HOME/.local/state}"
+}
+# The one filter of an event line, for events.sh watch and log and for the hooks: $f holds
+# session, repo, lane, node, reason, kind, each "" (any) or a comma list (any of them); node "-"
+# is a lane's own event.
+# shellcheck disable=SC2016
+EVENT_MATCH_JQ='
+    def any_of($list; $v): ($list // "") == "" or ($list | split(",") | index($v) != null);
+    def event_match($f): any_of($f.session; .session) and any_of($f.repo; .repo) and any_of($f.lane; .lane)
+        and any_of($f.node; if (.node // "") == "" then "-" else .node end)
+        and any_of($f.reason; .reason) and any_of($f.kind; .kind);'
+
 # The registry of repositories lane.sh made or restored a lane in, one primary checkout per
 # line, per user: ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/repos. Never inside a repository.
 repo_registry() {
@@ -286,6 +306,14 @@ view_read() {
 # shellcheck disable=SC2016
 OLD_FAIL_YQ='.graph as $g | [(.nodes // {}) | to_entries[] | select(.value.status == "done" and .value.result == "fail" and ($g[.key].agent // null) != null)] | length > 0'
 LSTATUS_JQ='def lstatus: if .state == "closed" then "closed" elif .state == "done" then "done" else "open" end;'
+# The short title of a NEEDS YOU entry (an orchestrator entry, a lane question): its own title,
+# else the first 5 words of its text's first line, with … when words were left out. The Ink panel
+# has the same rule (panel/src/model/derive.ts shortTitle).
+# shellcheck disable=SC2016
+TITLE_JQ='def short_title($title; $text):
+    if ($title // "") != "" then $title
+    else (($text // "") | split("\n")[0] | [splits("\\s+") | select(. != "")]) as $w
+        | ($w[:5] | join(" ")) + (if ($w | length) > 5 then "…" else "" end) end;'
 lane_status() { # lane file -> open, done or closed
     case "$(yq -r '.state // ""' "$1" 2>/dev/null)" in
         closed) echo closed ;; done) echo "done" ;; *) echo open ;;

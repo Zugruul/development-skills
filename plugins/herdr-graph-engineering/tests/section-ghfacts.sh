@@ -1,10 +1,159 @@
 #!/usr/bin/env bash
 # section-ghfacts.sh -- sourced by run-tests.sh; do not run standalone.
-# The facts fetcher (ghfacts.sh fetch) on real lane files and the real jq: an open lane's recorded
-# pull request and its branch go into the one GraphQL query, so its facts can be read. The stub gh
-# fails every call, so the cycle backs off after the query; gh.log holds what was asked.
+# The GitHub facts fetcher (ghfacts.sh): one batched GraphQL query per repository per interval, one
+# fetcher at a time, merged pull requests left out, backoff with a stale marker instead of retries,
+# the forced refresh's gap and backoff (engine.sh facts --refresh), and one repo view per repository.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
+K_TMP="$(mktemp -d)"
+K_STATE="$K_TMP/state"
+K_GH="$K_TMP/gh"
+mkdir -p "$K_GH"
+printf '{"agents":{}}' >"$K_TMP/state.json"
+# K_GHBIN: the gh the scripts call (the stub, or a slow one)
+K_GHBIN="$FIX/stub-gh/gh"
+kx() { local s="$1"; shift; (cd "$K_TMP" && env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL -u HERDR_PANE_ID \
+    XDG_STATE_HOME="$K_STATE" PATH="$FIX/stub-herdr:$PATH" GRAPH_GH="$K_GHBIN" HERDR_STUB_DIR="$K_TMP" GH_STUB_DIR="$K_GH" \
+    HERDR_GRAPH_NO_SIGNAL=1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+kq() { grep -c '^api -i graphql' "$K_GH/gh.log" 2>/dev/null; }      # the GraphQL queries so far
+kcalls() { grep -c . "$K_GH/gh.log" 2>/dev/null; }                   # every gh call so far
+kclear() { : >"$K_GH/gh.log"; }
+kcache() { printf '%s/.git/herdr-graph/gh-facts.json' "$K_TMP/$1"; }
+# kold REPO...: the cache's last fetch long ago (the interval has passed)
+kold() { local r; for r in "$@"; do [ -f "$(kcache "$r")" ] && jq '.fetched_at = "2000-01-01T00:00:00Z"' "$(kcache "$r")" >"$K_TMP/c.tmp" && mv "$K_TMP/c.tmp" "$(kcache "$r")"; done; }
+kst() { jq -r "$1" "$K_STATE/herdr-graph/gh/status.json" 2>/dev/null; }
+# klift: the backoff is over, in the fetcher's status and in the per-user gh budget (src/gh.sh)
+klift() {
+    jq '.backoff_until = "2000-01-01T00:00:00Z"' "$K_STATE/herdr-graph/gh/status.json" >"$K_TMP/s.tmp" && mv "$K_TMP/s.tmp" "$K_STATE/herdr-graph/gh/status.json"
+    rm -f "${K_STATE:?}/herdr-graph/gh/budget"
+}
+# krepo NAME ORIGIN LANES: a repository with LANES open lanes, each with its own pull request
+# (numbers from the name's base: a 1..8, b 11..18) and branch; the first through lane.sh (it
+# registers the repository), the others copies of its lane file
+krepo() {
+    local r="$K_TMP/$1" base i
+    base=0; [ "$1" = a ] || base=10
+    git init -q -b main "$r" && git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+    [ -z "$2" ] || git -C "$r" remote add origin "$2"
+    kx lane new --repo "$r" --lane x1 --pattern solo --idea x --gate true --branch "feat/$1-1" >/dev/null 2>&1
+    kx lane set --repo "$r" --lane x1 --key pr --value "https://github.com/o/$1/pull/$((base + 1))" >/dev/null 2>&1
+    for i in $(seq 2 "$3"); do
+        yq ".lane = \"x$i\" | .branch = \"feat/$1-$i\" | .pr = \"https://github.com/o/$1/pull/$((base + i))\"" "$r/.git/herdr-graph/x1.yaml" >"$r/.git/herdr-graph/x$i.yaml"
+    done
+}
+kpr() { # REPO NUMBER STATE: the pull request in gh.json
+    local j='{}'
+    [ -f "$K_GH/gh.json" ] && j="$(cat "$K_GH/gh.json")"
+    jq -c --arg u "https://github.com/o/$1/pull/$2" --argjson n "$2" --arg s "$3" --arg b "feat/$1-$(($2 % 10))" \
+        '.[$u] = {number: $n, url: $u, state: $s, isDraft: false, isCrossRepository: false, headRefName: $b, headRefOid: "abc", baseRefName: "main", createdAt: "2999-01-01T00:00:00Z"}' <<<"$j" >"$K_GH/gh.json"
+}
+krepo a https://github.com/o/a.git 8
+krepo b git@github.com:o/b.git 8
+for i in 1 2 3 4 5 6 7 8; do kpr a "$i" OPEN; kpr b $((10 + i)) OPEN; done
+
+echo "== gh facts: test 5, one batched query per repository per interval =="
+kclear
+out="$(kx ghfacts fetch 2>&1)"
+check "both repositories fetched" "FETCHED $K_TMP/b o/b" "$out"
+check "2 repositories x 8 lanes: exactly 2 GraphQL queries" "[2]" "[$(kq)]"
+check "each asks for its 8 pull requests in one query" "[8]" "[$(grep '^api -i graphql' "$K_GH/gh.log" | head -1 | grep -o 'pullRequest(number: ' | wc -l | tr -d ' ')]"
+check "the cache holds them" "[8]" "[$(jq '.prs | length' "$(kcache b)")]"
+check "no repo view: owner/name come from the origin URL" "[0]" "[$(grep -c '^repo view' "$K_GH/gh.log")]"
+kclear
+out="$(kx ghfacts fetch 2>&1)"
+check "a second cycle within the interval skips" "SKIP $K_TMP/a fetched" "$out"
+check "and makes no gh call at all" "[0]" "[$(kcalls)]"
+# two fetchers at once (a slow gh, so they overlap): one runs, the other leaves BUSY
+printf '#!/usr/bin/env bash\nsleep 1\nexec "%s" "$@"\n' "$FIX/stub-gh/gh" >"$K_TMP/slow-gh"; chmod +x "$K_TMP/slow-gh"
+K_GHBIN="$K_TMP/slow-gh"
+kold a b; kclear
+kx ghfacts fetch >"$K_TMP/f1" 2>&1 &
+p1=$!
+sleep 0.3
+kx ghfacts fetch >"$K_TMP/f2" 2>&1 &
+p2=$!
+wait "$p1" "$p2"
+K_GHBIN="$FIX/stub-gh/gh"
+check "two fetchers started together: one leaves BUSY" "BUSY" "$(cat "$K_TMP/f1" "$K_TMP/f2")"
+check "and only one cycle's queries ran" "[2]" "[$(kq)]"
+check "the lock is gone after it" "gone" "$([ -d "$K_STATE/herdr-graph/gh/fetch.lock" ] && echo there || echo gone)"
+# a merged pull request is not asked for again
+kpr a 1 MERGED
+kold a; kx ghfacts fetch --repo "$K_TMP/a" >/dev/null 2>&1
+kx engine tick --repo "$K_TMP/a" >/dev/null 2>&1
+check "the tick records the merge from the cache" "MERGED" "$(yq -r '.facts.pr.state' "$K_TMP/a/.git/herdr-graph/x1.yaml")"
+kold a; kclear
+kx ghfacts fetch --repo "$K_TMP/a" >/dev/null 2>&1
+check "the next query is sent" "[1]" "[$(kq)]"
+check_absent "without the merged pull request" "p1: pullRequest(number: 1)" "$(cat "$K_GH/gh.log")"
+check "with the open ones" "p2: pullRequest(number: 2)" "$(cat "$K_GH/gh.log")"
+
+echo "== gh facts: test 6, backoff with a stale marker instead of retries =="
+: >"$K_GH/gh-ratelimit"
+kold a b; kclear
+out="$(kx ghfacts fetch 2>&1)"; rc=$?
+check_rc "a rate-limit answer: exit 4" 4 "$rc"
+check "it backs off" "BACKOFF until" "$out"
+check "one gh call, no retry" "[1]" "[$(kcalls)]"
+check "stale_since is set" "Z" "$(kst '.stale_since // ""')"
+check "backoff_until is set" "Z" "$(kst '.backoff_until // ""')"
+check "the cache of the repository is marked stale too" "Z" "$(jq -r '.stale_since // ""' "$(kcache a)")"
+check "the last good facts stay in the cache" "[8]" "[$(jq '.prs | length' "$(kcache a)")]"
+kclear
+for i in 1 2 3; do kold a b; kx ghfacts fetch >/dev/null 2>&1; done
+check "three more cycles before backoff_until: no gh call" "[0]" "[$(kcalls)]"
+check "the panel says the facts are stale" "GitHub facts stale since" "$(kx panel --frame --width 120 2>&1)"
+kx engine tick --repo "$K_TMP/a" >/dev/null 2>&1
+check "a tick marks the lane's facts unknown, nothing moves on them" "GitHub facts stale since" "$(yq -r '.facts.pr.error // ""' "$K_TMP/a/.git/herdr-graph/x2.yaml")"
+rm -f "$K_GH/gh-ratelimit"
+klift
+kold a b; kclear
+out="$(kx ghfacts fetch 2>&1)"
+check "the time passed and the limit is gone: it fetches again" "FETCHED" "$out"
+check "one query per repository" "[2]" "[$(kq)]"
+check "stale_since is cleared" "[]" "[$(kst '.stale_since // ""')]"
+check "and in the cache" "[]" "[$(jq -r '.stale_since // ""' "$(kcache a)")]"
+check "the panel's stale line is gone" "[]" "[$(kx ghfacts stale-line 2>&1)]"
+printf '120' >"$K_GH/gh-ratelimit"
+kold a b
+now="$(date -u +%s)"
+kx ghfacts fetch >/dev/null 2>&1
+bu="$(jq -rn --arg t "$(kst .backoff_until)" '$t | fromdateiso8601' 2>/dev/null || echo 0)"
+check "retry-after: 120 gives backoff_until = now + 120" "yes" "$([ "$bu" -ge $((now + 118)) ] && [ "$bu" -le $((now + 125)) ] && echo yes || echo "no ($((bu - now)) s)")"
+rm -f "$K_GH/gh-ratelimit"
+
+echo "== gh facts: test 8, the forced refresh keeps its gap and the backoff =="
+kclear
+out="$(kx engine facts --refresh 2>&1)"; rc=$?
+check_rc "during backoff: exit 4" 4 "$rc"
+check "it says until when" "BACKOFF until" "$out"
+check "and makes no gh call" "[0]" "[$(kcalls)]"
+klift
+kold a b; kclear
+out="$(kx engine facts --refresh 2>&1)"; rc=$?
+check_rc "a forced refresh: exit 0" 0 "$rc"
+check "it fetches now" "FETCHED" "$out"
+out="$(kx engine facts --refresh 2>&1)"
+check "a second one within 15 s skips" "SKIP" "$out"
+check "two refreshes within 15 s: one fetch (one query per repository)" "[2]" "[$(kq)]"
+check "the refresh request file is honoured and removed" "gone" "$(kx ghfacts request >/dev/null; kx engine facts --refresh >/dev/null 2>&1; [ -f "$K_STATE/herdr-graph/gh/refresh.request" ] && echo there || echo gone)"
+
+echo "== gh facts: one repo view per repository (repo_nwo) =="
+krepo c "" 3
+kpr c 11 OPEN
+kclear
+kx ghfacts fetch --repo "$K_TMP/c" >/dev/null 2>&1
+check "no GitHub origin: one repo view for 3 lanes" "[1]" "[$(grep -c '^repo view' "$K_GH/gh.log")]"
+kold c
+kx ghfacts fetch --repo "$K_TMP/c" >/dev/null 2>&1
+kx engine tick --repo "$K_TMP/c" >/dev/null 2>&1
+check "the next cycle and the tick read it from the cache: still one" "[1]" "[$(grep -c '^repo view' "$K_GH/gh.log")]"
+
+unset -f kx kq kcalls kclear kcache kold kst krepo kpr
+rm -rf "$K_TMP"
+
+# The fetcher on real lane files and the real jq: an open lane's recorded pull request and its
+# branch go into the one GraphQL query, so its facts can be read; gh.log holds what was asked.
 G_TMP="$(mktemp -d)"
 G_REPO="$G_TMP/repo"
 git init -q -b main "$G_REPO" && git -C "$G_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
@@ -37,6 +186,40 @@ check "and marks them stale, so no lane moves on them" "true" "$(jq -r '.stale_s
 check "and names the repository, so the engine shows this error" "o/r" "$(jq -r '.repo // ""' "$G_DIR/gh-facts.json" 2>/dev/null)"
 check_absent "no gh call is made on a partial read" "graphql" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
 cp "$G_TMP/withpr.yaml" "$G_DIR/withpr.yaml"
+
+echo "== ghfacts: a review lane reads the pull request it reviews (input pr) =="
+U12="https://github.com/o/r/pull/12"
+gq new --repo "$G_REPO" --lane rv --pattern review --idea "review 12" --input pr="$U12" >/dev/null
+rm -f "$G_TMP/gh.log" "$G_DIR/gh-facts.json"
+gf ghfacts fetch --repo "$G_REPO" >/dev/null 2>&1
+check "the query asks for the reviewed pull request" "pullRequest(number: 12)" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
+# the engine before the first fetch: no facts yet, recorded on the lane
+gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
+check "before the cache: PR facts unknown" "no GitHub facts yet" "$(yq -r '.facts.pr.error // ""' "$G_DIR/rv.yaml")"
+# the fetcher read the reviewed PR (the cache as it writes it)
+jq -cn --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{schema: 1, repo: "o/r", fetched_at: $now, ok_at: $now, stale_since: null, error: null,
+    prs: {"12": {number: 12, url: "https://github.com/o/r/pull/12", state: "OPEN", isDraft: false, isCrossRepository: false, headRefName: "feat/x", headRefOid: "abc", baseRefName: "main", mergedAt: ""}},
+    branches: {}, foreign: {}}' >"$G_DIR/gh-facts.json"
+gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
+check "after the fetch: the review lane's PR facts are no longer unknown" "none" "$(yq -r '.facts.pr.error // "none"' "$G_DIR/rv.yaml")"
+check "the reviewed pull request is a fact on the lane" "12 OPEN" "$(yq -r '.facts.mentioned[] | select(.number == 12) | "\(.number) \(.state)"' "$G_DIR/rv.yaml")"
+check_absent "why says no unknown PR facts" "PR facts unknown" "$(gf engine why --repo "$G_REPO" --lane rv 2>&1)"
+
+echo "== ghfacts: each pull request shows once under a lane =="
+gq new --repo "$G_REPO" --lane dup --pattern pair --idea x --gate true --branch feat/dup >/dev/null
+gq set --repo "$G_REPO" --lane dup --key pr --value "https://github.com/o/r/pull/668" >/dev/null
+for t in "merged https://github.com/O/R/pull/668" "see https://github.com/o/r/pull/669" "again https://github.com/o/r/pull/669#discussion_r1" "https://github.com/O/r/pull/669 once more"; do
+    gq note --repo "$G_REPO" --lane dup --text "$t" >/dev/null
+done
+jq -cn --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{schema: 1, repo: "o/r", fetched_at: $now, ok_at: $now, stale_since: null, error: null,
+    prs: {"668": {number: 668, url: "https://github.com/o/r/pull/668", state: "MERGED", isDraft: false, isCrossRepository: false, headRefName: "feat/dup", headRefOid: "abc", baseRefName: "main", mergedAt: "x"},
+          "669": {number: 669, url: "https://github.com/o/r/pull/669", state: "MERGED", isDraft: false, isCrossRepository: false, headRefName: "feat/y", headRefOid: "abd", baseRefName: "main", mergedAt: "x"}},
+    branches: {}, foreign: {}}' >"$G_DIR/gh-facts.json"
+gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
+# recorded before the lane knew its own PR: the own PR is in .facts.mentioned too (a merged lane is read no more)
+gq facts --repo "$G_REPO" --lane dup --key mentioned --value '[{"number": 668, "url": "https://github.com/o/r/pull/668", "state": "MERGED"}, {"number": 669, "url": "https://github.com/o/r/pull/669", "state": "MERGED"}, {"number": 669, "url": "https://github.com/O/R/pull/669", "state": "MERGED"}]' >/dev/null
+gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
+check "view.json lists each pull request of the lane once" "count 2: 668 669" "$(jq -r '[.[] | select(.lane == "dup") | .prs[].number] | sort | map(tostring) | "count \(length): \(join(" "))"' "$G_DIR/view.json")"
 
 echo "== ghfacts: a jq filter variable spliced into a larger filter is parenthesised =="
 # PR_JQ ends in `if ... end`: jq 1.7 rejects `... end as $x` (#666). Every splice of it into a

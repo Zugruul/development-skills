@@ -26,6 +26,10 @@ export const mockEffects: Effects = {
       case 'openUrl': return `mock: open ${effect.url}`;
       case 'sendAnswer': return `mock: answer sent to ${effect.lane.owner} for ${effect.lane.lane}: "${effect.text}"`;
       case 'typePrompt': return `mock: typed "${effect.text}" in ${effect.session} (no Enter)`;
+      case 'dismiss':
+        return effect.target.kind === 'orch'
+          ? `mock: session.sh del --session ${effect.target.session} --list needs --id ${effect.target.id}`
+          : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
       case 'closeLane':
         return effect.lane.section === 'closed'
           ? `mock: lane.sh clear --lane ${effect.lane.lane}`
@@ -152,6 +156,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             `Clean up lane ${lane} (${root}): the user pressed close on it in the graph panel. Confirm with the user, then engine.sh close --lane ${lane} --repo ${root} --yes (it releases what the lane created; a worktree with changes stops the close).`]);
           return code === 0 ? `asked ${owner} to clean up ${lane}` : `could not reach ${owner}; close ${lane} in its chat`;
         }
+        case 'dismiss': return 'dismiss: not wired in the real panel yet';
         case 'refresh': {
           // the panel never calls gh: engine.sh facts --refresh fills the facts cache, then ticks
           const {code, out} = await script('engine.sh', ['facts', '--refresh']);
@@ -161,3 +166,6 @@ export function realEffects(opt: RealEffectsOptions): Effects {
     },
   };
 }
+/** The reason a lane question dismissed in the panel records (lane.sh withdraw --reason). */
+export const DISMISS_REASON = 'dismissed by the user in the panel';
+

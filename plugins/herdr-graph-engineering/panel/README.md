@@ -50,13 +50,17 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 | f | focus the lane agent |
 | o | open the pull request |
 | r | ask for new GitHub facts (`engine.sh facts --refresh`) |
-| x | close a DONE lane, clear a CLOSED lane (asks first; Enter or y confirms) |
+| x | NEEDS YOU title row: dismiss it at once · close a DONE lane, clear a CLOSED lane (asks first; Enter or y confirms) |
 | / | filter by name, repository, branch or pattern |
 | Esc | back, close a popup, clear the filter |
 | ? | key help |
 | ! | every problem and the last message, in full |
 | in the detail view and popups | ↑↓ j k PgUp PgDn g G and the wheel scroll |
-| wheel, click | scroll; click selects, a second click acts |
+| wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it |
+
+## NEEDS YOU
+
+Each entry starts with a title line of a few words and `[x]` at its right end; the detail stays below it. An orchestrator entry's title is its `--title` (`session.sh add --list needs`); a lane question's is its `--title` (`lane.sh ask`). An entry written without one shows the first 5 words of its text. A click on `[x]` (or `x` on the selected title) dismisses the entry: an orchestrator entry is removed (`session.sh del`); a lane question is withdrawn with the reason "dismissed by the user in the panel" (`lane.sh withdraw --id N --reason`), never answered as yes. Like every panel action here it is mocked for now (the footer names the command); the real actions come with the panel actions work. ↑ ↓ and j k move into and through the NEEDS YOU items; Enter on an orchestrator title types its first prompt, on a lane question opens the answer popup. A lane in NEEDS YOU with no recorded question (an agent that asks on its screen, a stuck lane) has no `[x]`: nothing is recorded to withdraw.
 
 ## Check
 
