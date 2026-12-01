@@ -15,6 +15,7 @@ Read the posting file. Check the pull request's head commit is still the reviewe
 - Never approve, request changes, merge, push, mark ready, or edit or delete an existing comment.
 - Post only what the file holds. Re-check each item against the code first; drop or reword what does not hold and report it.
 - No personal data and no AI attribution.
+- Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 
 ## Tools and sources
 `gh api` on the pull request's `reviews`, `comments` and comment `replies` endpoints.
@@ -26,6 +27,7 @@ Read the posting file. Check the pull request's head commit is still the reviewe
 
 ## Ask
 When something does not match the posting file or the head moved, stop and ask in this pane.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
 
 ## End
 Your last line, alone, exactly:

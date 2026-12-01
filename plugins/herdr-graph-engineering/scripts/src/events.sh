@@ -37,9 +37,10 @@ orchestrator_agent() { # session -> the agent's JSON
 }
 
 state_read() { # session
-    local s
+    local s def='{}'
+    # the default through a variable: bash 3.2 reads "${s:-{\}}" as {\}
     s="$(jq -c 'objects' "$(events_file "$1")" 2>/dev/null)" || s=""
-    jq -c '{open: {}, sent: {}, swept_at: 0, last_push: 0, notifications: "", gone_told: false, draft_told: false, acks: {}} + .' <<<"${s:-{\}}"
+    jq -c '{open: {}, sent: {}, swept_at: 0, last_push: 0, notifications: "", gone_told: false, draft_told: false, acks: {}} + .' <<<"${s:-$def}"
 }
 
 # Change the state under its lock: jq program (input: the state), extra jq args.
@@ -59,9 +60,59 @@ state_lock() { # session
 }
 state_unlock() { [ -n "$STATE_LOCK" ] && rm -rf "$STATE_LOCK"; STATE_LOCK=""; }
 state_write() { # session, state JSON
-    local f
+    local f old
     f="$(events_file "$1")"
-    printf '%s\n' "$2" >"$f.$$" && mv "$f.$$" "$f"
+    old="$(state_read "$1")"
+    printf '%s\n' "$2" >"$f.$$" && mv "$f.$$" "$f" || return 1
+    event_log "$1" "$old" "$2"
+}
+
+# The event log (event_log_file): what changed between two states of a session, one JSON line
+# per change, for anyone who watches (events.sh watch). Kinds: opened, delivered, reminder,
+# acked, closed. A line holds names, reason codes, the run and the ref, never a note or any text
+# of an agent. Written under the session's state lock; a line is one append. Past
+# HERDR_GRAPH_EVENT_LOG_MAX bytes (1048576) the log moves to events.jsonl.1 and starts again.
+# The log never stops an event: a failed write is ignored.
+EVENT_LOG_JQ='
+    def line($kind): {at: $now, time: ($now | todate), session: $s, kind: $kind,
+        repo: (.repo // ""), lane: (.lane // ""), node: (.node // ""), reason: (.reason // ""),
+        run: (.run // ""), ref: (.ref // ""), reminders: (.reminders // 0), manual: (.manual // false)};
+    ($old.open // {}) as $bo | ($new.open // {}) as $ao
+    | ($ao | to_entries[] | .key as $k | .value as $e | $bo[$k] as $o
+        | if $o == null then $e | line("opened")
+          else (if ($o.acked != true) and ($e.acked == true) then $e | line("acked") else empty end),
+               (if $o.delivered_at == null and $e.delivered_at != null and ($e.acked != true) then $e | line("delivered") else empty end),
+               (if ($e.reminders // 0) > ($o.reminders // 0) then $e | line("reminder") else empty end)
+          end),
+      ($bo | to_entries[] | select(.key | in($ao) | not) | .value | line("closed"))'
+event_log() { # session, old state JSON, new state JSON
+    local log lines max size
+    lines="$(jq -nc --arg s "$1" --argjson old "$2" --argjson new "$3" --argjson now "$(clock)" "$EVENT_LOG_JQ" 2>/dev/null)" || return 0
+    [ -n "$lines" ] || return 0
+    log="$(event_log_file)" max="${HERDR_GRAPH_EVENT_LOG_MAX:-1048576}"
+    mkdir -p "${log%/*}" 2>/dev/null || return 0
+    size="$(wc -c <"$log" 2>/dev/null | tr -d ' ')"
+    [ "${size:-0}" -lt "$max" ] || mv -f "$log" "$log.1" 2>/dev/null
+    printf '%s\n' "$lines" >>"$log" 2>/dev/null
+    event_hooks "$lines"
+    return 0
+}
+
+# The registered hooks (events.sh hook add) whose filter matches a line: each runs detached, in
+# its own hook-run.sh, which stops it after its timeout and logs a failure. Nothing here waits
+# for a hook.
+event_hooks() { # event JSON lines
+    local dir name line
+    dir="$(event_hooks_dir)"
+    set -- "$1" "$dir"/*.json
+    [ -f "${2:-}" ] || return 0
+    while IFS= read -r name && IFS= read -r line; do
+        [ -n "$name" ] || continue
+        nohup bash "$HERE/hook-run.sh" "$name" "$line" </dev/null >/dev/null 2>&1 &
+    done < <(jq -rn --rawfile lines <(printf '%s\n' "$1") "$EVENT_MATCH_JQ"'
+        [inputs | objects | select((.name // "") | test("^[A-Za-z0-9._-]+$"))] as $hooks
+        | $lines | split("\n")[] | select(. != "") | . as $raw | fromjson? | objects | . as $e
+        | $hooks[] | select(. as $h | $e | event_match($h.filter // {})) | .name, $raw' "${@:2}" 2>/dev/null)
 }
 state_change() { # session, jq program, jq args...
     local s="$1" prog="$2" out

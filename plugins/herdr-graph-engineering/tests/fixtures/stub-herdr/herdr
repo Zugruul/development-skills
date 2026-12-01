@@ -93,6 +93,8 @@ case "$cmd" in
             fail agent_pane_busy
         fi
         name="$3" pane="$(opt --pane "$@")" kind="$(opt --kind "$@")"
+        # state.unique_names = true: a name a live agent already has is refused, as Herdr does
+        [ "$(st | jq -r --arg n "$name" '(.unique_names // false) and ((.agents // {})[$n] != null)')" != true ] || fail agent_name_taken "agent name $name is taken"
         # state.resume = "fail": a start that passes native arguments after -- (a resume) fails
         case " $* " in *" -- "*) [ "$(st | jq -r '.resume // "ok"')" = ok ] || fail agent_start_failed "no such session" ;; esac
         mode="$(st | jq -r '.start // "ok"')"

@@ -1,6 +1,6 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
-import type {Row} from '../model/rows.js';
+import {DISMISS_MARK, type Row} from '../model/rows.js';
 import {LaneHead} from './LaneHead.js';
 import {SectionHeader} from './SectionHeader.js';
 import {prColor, theme} from './theme.js';
@@ -18,10 +18,8 @@ export const RowView = memo(function RowView({row, selected, width}: Props) {
     case 'gap': return <Text> </Text>;
     case 'header': return <SectionHeader section={row.section} title={row.title} count={row.count} />;
     case 'lane': return <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} />;
-    case 'orch':
-      return row.first
-        ? <Text><Text color={theme.red}>● </Text><Text bold>{row.session}</Text><Text color={theme.grey}>{row.text.slice(2 + row.session.length)}</Text></Text>
-        : <Text color={theme.grey}>  {row.text}</Text>;
+    case 'title': return <TitleRow row={row} selected={selected} width={width} />;
+    case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
     case 'more':
       return <Text color={selected ? theme.fg : theme.grey}>{cursor} … {row.hidden} more (Enter shows all)</Text>;
     default:
@@ -33,6 +31,23 @@ export const RowView = memo(function RowView({row, selected, width}: Props) {
       );
   }
 });
+
+/** A NEEDS YOU title: the mark and a few words, then [x] at the right end of the row. */
+function TitleRow({row, selected, width}: {readonly row: Extract<Row, {kind: 'title'}>; readonly selected: boolean; readonly width: number}) {
+  const orch = row.dismiss.kind === 'orch';
+  // an orchestrator title starts the line (its mark turns into the cursor); a question sits under its lane
+  const prefix = orch ? '' : `${selected ? '›' : ' '} │ `;
+  const text = orch && selected ? `›${row.text.slice(1)}` : row.text;
+  const pad = Math.max(1, width - prefix.length - text.length - DISMISS_MARK.length);
+  return (
+    <Box width={width} backgroundColor={selected ? theme.selectBg : undefined}>
+      <Text color={theme.dim}>{prefix}</Text>
+      <Text bold color={orch ? theme.fg : theme.red}>{text}</Text>
+      <Text>{' '.repeat(pad)}</Text>
+      <Text color={theme.red}>{DISMISS_MARK}</Text>
+    </Box>
+  );
+}
 
 function Leaf({row}: {readonly row: Row}) {
   switch (row.kind) {

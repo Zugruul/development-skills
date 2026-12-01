@@ -30,7 +30,7 @@ Leads to verify (claims, not facts): <the user's words, or leave out>
 <the three steps, the proof standard, the shared-checkout rules and the draft format from this file>
 
 Write your draft to <draft file path>. When it is complete, say so and stop.
-If you need a decision, stop and ask in your own pane; the orchestrator relays it to the user.
+If you need a decision, stop and ask in your own pane, on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`) and holds the whole ask; the orchestrator relays it to the user.
 ```
 
 ## The three steps

@@ -3,7 +3,7 @@
 // Effect value; the app runs it and reports the outcome with a message.
 
 import {laneKey} from '../model/derive.js';
-import {ID_SEP, isSelectable, rowLaneKey, type Row} from '../model/rows.js';
+import {DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import {tabAt, type PanelLayout} from '../model/layout.js';
 import {clampScroll as clampWindow} from '../model/scroll.js';
 import type {Lane} from '../model/types.js';
@@ -36,6 +36,8 @@ export type Effect =
   | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly text: string}
   | {readonly type: 'typePrompt'; readonly session: string; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
+  /** The [x] of a NEEDS YOU title: remove the orchestrator entry, or withdraw the lane question (never a yes). */
+  | {readonly type: 'dismiss'; readonly target: Dismiss; readonly lane?: Lane; readonly title: string}
   | {readonly type: 'refresh'};
 
 /** What update needs besides the state: the rows on screen and the list's height. */
@@ -147,6 +149,19 @@ function withFlip(flipped: ReadonlySet<string>, key: string): ReadonlySet<string
   return next;
 }
 
+/** The dismiss effect of a title row, or a message when its lane is gone. */
+function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>, ctx: Context): [PanelState, Effect | null] {
+  if (row.dismiss.kind === 'orch') return [state, {type: 'dismiss', target: row.dismiss, title: row.title}];
+  const lane = ctx.lanes.get(row.dismiss.key);
+  return lane ? [state, {type: 'dismiss', target: row.dismiss, lane, title: row.title}] : [{...state, message: 'that lane is gone'}, null];
+}
+
+/** Whether a screen column falls on the [x] at the right end of a list row. */
+function onDismiss(col: number, ctx: Context): boolean {
+  const w = ctx.layout.listWidth;
+  return col >= w - DISMISS_MARK.length && col < w;
+}
+
 /** One intent → the next state and, at most, one effect to run. */
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   const lane = selectedLane(state, ctx);
@@ -185,6 +200,13 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
         case 'prompt': return [state, {type: 'typePrompt', session: row.session, text: row.text}];
         case 'more': return [{...state, allClosed: true}, null];
         case 'question': return lane ? [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null] : [state, null];
+        case 'title': {
+          // a lane question opens the answer popup; an orchestrator entry types its first prompt
+          if (row.dismiss.kind === 'question') return lane ? [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null] : [state, null];
+          const {session, id} = row.dismiss;
+          const first = ctx.rows.find((r) => r.kind === 'prompt' && r.id === `O${session}:${id}:0`);
+          return first?.kind === 'prompt' ? [state, {type: 'typePrompt', session, text: first.text}] : [{...state, message: 'nothing to type here; x dismisses it'}, null];
+        }
         default: return [state, null];
       }
     }
@@ -218,6 +240,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     }
     case 'refresh': return [{...state, message: 'refresh requested'}, {type: 'refresh'}];
     case 'close':
+      if (row?.kind === 'title' && state.mode === 'list') return dismissOf(state, row, ctx);
       if (!lane || !(lane.section === 'done' || lane.section === 'closed')) {
         return [{...state, message: 'x closes a DONE or CLOSED lane'}, null];
       }
@@ -249,6 +272,9 @@ function click(state: PanelState, line: number, col: number, ctx: Context): [Pan
   const target = ctx.rows[idx];
   if (!target || !isSelectable(target)) return [state, null];
   const next = moveTo(state, ctx, idx);
+  // the [x] of a NEEDS YOU title dismisses that entry at once
+  if (target.kind === 'title' && state.mode === 'list' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
+  // A second click on the selected row acts on it, as Enter does.
   return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
 }
 

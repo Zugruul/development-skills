@@ -15,7 +15,7 @@ for r in "$N_LINKED" "$N_CLONE" "$N_OLD" "$N_GONE"; do
     git init -q -b main "$r" && git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 done
 # run from a folder that is in no repository, as a panel may
-nr() { local s="$1"; shift; (cd "$N_TMP/outside" && env -u HERDR_PANE_ID PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$N_TMP" GH_STUB_DIR="$N_TMP" GRAPH_GH="$FIX/stub-gh/gh" HERDR_ENV=1 NO_COLOR=1 XDG_STATE_HOME="$N_STATE" XDG_CONFIG_HOME="$N_TMP/config" bash "$PLUGIN/scripts/$s.sh" "$@"); }
+nr() { local s="$1"; shift; (cd "$N_TMP/outside" && unset HERDR_PANE_ID && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$N_TMP" GH_STUB_DIR="$N_TMP" GRAPH_GH="$FIX/stub-gh/gh" HERDR_ENV=1 NO_COLOR=1 XDG_STATE_HOME="$N_STATE" XDG_CONFIG_HOME="$N_TMP/config" && gh_run "$s" "$@"); }
 nst() { printf '%s' "$1" >"$N_TMP/state.json"; : >"$N_TMP/calls.log"; : >"$N_TMP/gh.log"; }
 nlanes() { nr status --json "$@" 2>&1 | jq -r '.[].lane' | sort | paste -sd' ' -; }
 ncount() { grep -cxF -- "$1" "$N_REG" 2>/dev/null; }
@@ -101,8 +101,8 @@ nr lane node --repo "$N_CLONE" --lane lane-reg --node investigate --status runni
 nst '{}'
 check "drift.sh sweeps it" "DRIFT lane-reg/investigate gone" "$(nr drift 2>&1)"
 check "resume.sh lists it" "lane lane-reg" "$(nr resume 2>&1)"
-nr prs fetch >/dev/null 2>&1
-check "prs.sh fetches its pull requests" "pr list --head feat/swept" "$(cat "$N_TMP/gh.log")"
+nr ghfacts fetch >/dev/null 2>&1
+check "the facts fetcher asks for its pull requests" 'headRefName: "feat/swept"' "$(cat "$N_TMP/gh.log")"
 printf '{"number":7,"url":"https://github.com/o/r/pull/7","headRefName":"feat/swept","state":"OPEN"}' >"$N_TMP/pr-7.json"
 check "review-owner.sh finds its owner" "OWNER $N_CLONE lane-reg" "$(nr review-owner --pr https://github.com/o/r/pull/7 2>&1)"
 

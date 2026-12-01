@@ -66,9 +66,9 @@ chmod +x "$U_BIN"/*
 for c in claude codex herdr; do echo 1.0.0 >"$U_TMP/$c.ver"; done
 u() { # script args...: with every client folder in the temporary folder
     local s="$1"; shift
-    (cd "$U_TMP" && PATH="$U_BIN:$FIX/stub-gh:$PATH" U_STUB="$U_TMP" U_STUB_MKT="$U_REPO" U_STUB_UP="$U_UP" GH_STUB_DIR="$U_TMP" \
+    (cd "$U_TMP" && export PATH="$U_BIN:$FIX/stub-gh:$PATH" U_STUB="$U_TMP" U_STUB_MKT="$U_REPO" U_STUB_UP="$U_UP" GH_STUB_DIR="$U_TMP" \
         HOME="$U_TMP/home" CLAUDE_CONFIG_DIR="$U_TMP/home/.claude" CODEX_HOME="$U_TMP/home/.codex" OPENCODE_CONFIG_DIR="$U_TMP/home/oc" \
-        HERDR_PANE_ID="" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@")
+        HERDR_PANE_ID="" NO_COLOR=1 && gh_run "$s" "$@")
 }
 ulog() { cat "$U_TMP/log" 2>/dev/null; }
 HOME="$U_TMP/home" OPENCODE_CONFIG_DIR="$U_TMP/home/oc" bash "$U_REPO/install-skills.sh" opencode --global >/dev/null
@@ -98,6 +98,9 @@ check "claude: refreshes the marketplace" "claude plugin marketplace update mk" 
 check_absent "claude: another marketplace's plugin is left alone" "other@else" "$(ulog)"
 check_absent "codex: a local marketplace is not upgraded" "marketplace upgrade" "$(ulog)"
 check "opencode: its installer ran again" "OK opencode install-skills.sh" "$out"
+check "a change asks the engine's loop to restart on the new code" "LOOP restart requested" "$out"
+check "the request is left for the loop" "present" "$([ -e "$XDG_STATE_HOME/herdr-graph/loop.restart" ] && echo present || echo absent)"
+rm -f "$XDG_STATE_HOME/herdr-graph/loop.restart"
 check "the graph panel restarts by two toggles" "2" "$(grep -c 'herdr plugin action invoke toggle --plugin demo.graph' "$U_TMP/log")"
 check "says a restart is needed" "RESTART:" "$out"
 
