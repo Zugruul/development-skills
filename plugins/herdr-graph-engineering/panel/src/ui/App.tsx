@@ -2,12 +2,14 @@
 // intents, and draws. Data arrives from the ViewSource; nothing here spawns
 // a process or reads a file in the render path.
 
-import {Box, useInput, useStdin, useStdout} from 'ink';
+import {Box, Text, useInput, useStdin, useStdout} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {laneKey} from '../model/derive.js';
 import {factsStatus} from '../model/facts.js';
+import {splitWidth} from '../model/layout.js';
 import {createRowsCache} from '../model/rows-cache.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
+import type {PanelLayout} from '../model/layout.js';
 import {keysToIntents, type KeyMode} from '../input/keys.js';
 import {MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
 import type {Effects} from '../source/effects.js';
@@ -15,11 +17,12 @@ import type {ViewSource} from '../source/view-source.js';
 import type {Intent} from '../state/intent.js';
 import {contextFor, type Inputs} from '../state/context.js';
 import {createStore} from '../state/store.js';
-import {cursorIndex, INITIAL, selectedLane, type Effect, type PanelState} from '../state/update.js';
+import {cursorIndex, INITIAL, listScroll, selectedLane, type Context, type Effect, type PanelState} from '../state/update.js';
 import {DetailView} from './DetailView.js';
 import {Footer} from './Footer.js';
 import {ListView} from './ListView.js';
 import {Popup} from './Popup.js';
+import {theme} from './theme.js';
 import {useTermSize, type Size} from './useTermSize.js';
 
 export interface AppProps {
@@ -33,21 +36,12 @@ export interface AppProps {
   readonly onEffect?: (effect: Effect) => void;
 }
 
-const WIDE_AT = 110;
-
-/** List and preview widths: a wide pane shows the selected lane beside the list. */
-export function splitWidth(columns: number): {list: number; preview: number} {
-  if (columns < WIDE_AT) return {list: columns - 2, preview: 0};
-  const list = Math.max(48, Math.floor(columns * 0.46));
-  return {list, preview: columns - list - 5};
-}
-
 export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect}: AppProps) {
   const size = useTermSize(fixedSize);
   const [snap, setSnap] = useState<ViewSnapshot>(() => source.current());
   useEffect(() => source.subscribe(setSnap), [source]);
 
-  const {list: listWidth, preview: previewWidth} = splitWidth(size.columns);
+  const listWidth = splitWidth(size.columns).list;
 
   // What the store needs on every intent, kept current without a render.
   const rowsFor = useMemo(() => createRowsCache(), []);
@@ -60,7 +54,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     [effects]); // eslint-disable-line react-hooks/exhaustive-deps -- one store for the app's life
   const state = useSyncExternalStore(store.subscribe, store.getState);
   const ctx = contextFor(state, inputs);
-  const {rows, listHeight, alerts, alertsAll} = ctx;
+  const {rows, listHeight, alerts, alertsAll, layout} = ctx;
 
   // --timings: input to React layout only. Ink writes the frame after this
   // and at most 60 times a second; bench/pty-bench.mjs measures to terminal output.
@@ -109,18 +103,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   return (
     <Box flexDirection="column" width={size.columns} height={size.rows} paddingX={1}>
-      {state.mode === 'detail' ? (
-        <DetailView lane={lane} tab={state.tab} now={snap.now} width={size.columns - 2} height={listHeight} preview={false} scroll={state.detailScroll} />
-      ) : (
-        <Box flexDirection="row" height={listHeight}>
-          <ListView rows={rows} scroll={state.scroll} height={listHeight} cursor={cursor} width={listWidth} />
-          {previewWidth > 0 && (
-            <Box marginLeft={1} paddingLeft={1} borderStyle="single" borderTop={false} borderBottom={false} borderRight={false} borderColor="gray">
-              <DetailView lane={lane} tab={state.tab} now={snap.now} width={previewWidth} height={listHeight} preview scroll={0} />
-            </Box>
-          )}
-        </Box>
-      )}
+      <ListArea state={state} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} />
       <Footer width={size.columns - 2} message={state.message} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
         layoutMs={showTimings ? layoutMs : null} />
@@ -129,3 +112,43 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     </Box>
   );
 }
+interface ListAreaProps {
+  readonly state: PanelState;
+  readonly rows: Context['rows'];
+  readonly cursor: number;
+  readonly scroll: number;
+  readonly lane: Lane | null;
+  readonly now: string;
+  readonly layout: PanelLayout;
+  readonly listHeight: number;
+}
+
+/**
+ * The list and the detail. A wide pane: side by side, the detail (or the
+ * preview) on the right. A narrow pane in the detail: the list on top, a
+ * divider, the detail below, so the lanes stay in view.
+ */
+function ListArea({state, rows, cursor, scroll, lane, now, layout, listHeight}: ListAreaProps) {
+  const d = layout.detail;
+  const open = state.mode === 'detail';
+  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} />;
+  const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} />;
+  if (d && d.left > 0) {
+    return (
+      <Box flexDirection="row" height={listHeight}>
+        {list}
+        <Box marginLeft={1} paddingLeft={1} borderStyle="single" borderTop={false} borderBottom={false} borderRight={false} borderColor="gray">
+          {detail}
+        </Box>
+      </Box>
+    );
+  }
+  return (
+    <Box flexDirection="column" height={listHeight}>
+      {list}
+      {d && layout.listRows > 0 && <Text color={theme.grey}>{'─'.repeat(d.width)}</Text>}
+      {detail}
+    </Box>
+  );
+}
+

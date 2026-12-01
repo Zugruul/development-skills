@@ -33,7 +33,7 @@ node dist/panel.mjs --probe    # prints time to first frame, then exits
 node dist/panel.mjs --exit-after 5000   # ends after 5 s
 ```
 
-Make the terminal at least 110 columns wide to see the list and the lane preview side by side.
+Make the terminal at least 110 columns wide to see the list and the lane preview side by side; the detail (Enter) opens in the preview's place. In a narrower pane, such as a side panel, the detail opens below the list: the list keeps about a third of the rows (at most 12), so the lanes stay in view. A click on a tab name (graph, goals, activity, info) shows that tab; a click on a list row shows that lane.
 Ctrl+C quits (in Herdr the panel closes with the pane).
 
 ## Keys
@@ -45,7 +45,7 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 | n | next lane that needs you |
 | Enter | lane: detail · PR row: open · prompt row: type it · question row: answer · "… more": show all |
 | ← → Space | fold, unfold, toggle |
-| Tab, [ ] | detail tabs: graph, goals, activity, info |
+| Tab, [ ], a click on the name | detail tabs: graph, goals, activity, info |
 | a | answer popup (type, Enter sends) |
 | f | focus the lane agent |
 | o | open the pull request |
