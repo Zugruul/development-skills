@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.60.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): force-close a lane from any state on the user's word (#691) (`1cb87cc2`)
+
 ### v0.59.1 — 2026-12-01
 
 - fix(herdr-graph-engineering): poll fewer branches, less often (#690) (`67a5270c`)
