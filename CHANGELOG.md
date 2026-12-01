@@ -57,6 +57,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-01
+
+- feat(herdr-graph-engineering): browser-check node and browser-checker role (#660) (`6531a933`)
+
+### v0.51.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): findings of the simplify review of #651 (#652) (`cb0f5377`)
+
 ### v0.51.0 — 2026-12-01
 
 - feat(herdr-graph-engineering): the Ink side panel is the default panel (#674) (`abf32ab4`)
