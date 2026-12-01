@@ -57,6 +57,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.56.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): queued lanes are graph lanes the engine starts (#683) (`39591537`)
+
+### v0.55.2 — 2026-12-01
+
+- fix(herdr-graph-engineering): Ink panel detail keeps the lane list, tabs switch on click (#679) (`ba1335e7`)
+
 ### v0.55.1 — 2026-12-01
 
 - fix(herdr-graph-engineering): Ink panel names each PR check instead of [object Object] (#687) (`a5319e02`)
