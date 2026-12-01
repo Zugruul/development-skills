@@ -15,6 +15,7 @@ Run `pwd`, read `git log --oneline -20` and the repository's own instructions. R
 - Your agent runs in its normal mode, not a read-only one: these rules are the boundary, and the orchestrator checks afterwards that the checkout is unchanged. You may write `{output_path}` (outside the checkout) and run tests; temporary files go to the system temporary directory and are removed before you finish.
 - Do not run commands that change state outside the checkout (deployments, writes to databases, cloud or ticket systems).
 - Never read secrets or credential files.
+- Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 
 ## Tools and sources
 Start wide, then narrow: the code, `git log` and `git blame`, tests, documentation, logs the brief points to. Say where each fact came from.
