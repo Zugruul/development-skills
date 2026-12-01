@@ -11,7 +11,7 @@ The human, not the agent, picks UI direction when iterative UI mode is ON. You m
 
 **Called by another skill?** Fine — that skill owns its own context (what the UI is for, where else to report, what happens after the pick). This skill only needs a **design id** (a short slug, e.g. `login-form` or the caller's own id), a **title**, and the requirements; it returns the human's decision. It posts nothing anywhere except the hub.
 
-**Delivery is the local decision hub ONLY — never a claude.ai Artifact.** Do not use the Artifact tool for options pages, even as a fallback, even if asked to "show" options: publish-to-artifact breaks the answer channel (`#send` can't POST back to the hub, so the selection never reaches the agent), renders inside a host page whose theming fights the template, and uploads the mockups to an external service. The one and only path is: write the page to `docs/ui-options/`, serve it with the hub (step 2), and give the human the `http://127.0.0.1:4747` hub URL. If the hub can't start, fix that (port in use → `$HUB start` is idempotent; socat missing → tell the human how to install it; report the error otherwise) — do not route around it with an artifact.
+**Delivery is the local decision hub ONLY — never a claude.ai Artifact.** Do not use the Artifact tool for options pages, even as a fallback, even if asked to "show" options: publish-to-artifact breaks the answer channel (`#send` can't POST back to the hub, so the selection never reaches the agent), renders inside a host page whose theming fights the template, and uploads the mockups to an external service. The one and only path is: write the page to `docs/ui-options/`, serve it with the hub (step 2), and give the human the `http://127.0.0.1:4747` hub URL. If the hub can't start, fix that (port in use → `$HUB start` is idempotent; no server to start (FAILED names socat) → tell the human how to install socat; report the error otherwise) — do not route around it with an artifact.
 
 ## Mode check (do this first)
 ```bash
@@ -39,7 +39,7 @@ If the human says they are going AFK, won't be watching, or sounds annoyed by UI
 6. The page is a file in the repository: commit it where the current work is committed, from `$ROOT`, not this skill's cwd (`git -C "$ROOT" add docs/ui-options/<design-id>.html && git -C "$ROOT" commit ...`), so the path in the commit matches where step 2 actually wrote the file.
 
 ## 2. Ask the human — decision hub
-The hub is one long-lived local page the human keeps open; cards appear there, answers come back automatically (no copy/paste). `HUB` = `bash "../../scripts/ui-hub.sh"`. It needs `socat` (macOS: `brew install socat`; Debian/Ubuntu/WSL: `apt-get install socat`) and `jq`.
+The hub is one long-lived local page the human keeps open; cards appear there, answers come back automatically (no copy/paste). `HUB` = `bash "../../scripts/ui-hub.sh"`. It needs `socat` (macOS: `brew install socat`; Debian/Ubuntu/WSL: `apt-get install socat`) and `jq`. Without socat, `$HUB start` falls back to a server in `node`, else `python3`, and prints which one runs.
 ```bash
 $HUB start                       # idempotent; prints RUNNING http://127.0.0.1:4747
 $HUB ask <design-id>-r1 "<design-id>: <short question>" "$ROOT/docs/ui-options/<design-id>.html"
