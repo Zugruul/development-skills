@@ -38,6 +38,12 @@ About `atomic`:
 - If `pair` and `atomic` both fit, ask.
 - It is only a recommendation: an `atomic` lane starts only from the user's answer to the lane type question (the orchestrate skill, "The atomic lane").
 
+About a browser check:
+
+- When the idea changes what a user sees or does in a browser (a server template or partial, a client script, event wiring, a DOM swap after a request, styles set by code, a timed effect), also offer the picked pattern with a `browser-check` node after its gate, as a `custom` option. Recommend it when the user asks to check the change in a browser.
+- The node uses the `browser-checker` role: the real template, client script and libraries in a real browser, with only the network layer stubbed. It is read-only and reports pass or fail with evidence.
+- No shipped pattern carries it, because `when:` cannot test which files a change touches. How to add it, the graph and its limits: `browser-check.md`.
+
 ## 3. Lane name
 
 A lowercase slug of at most 24 characters, saying what the lane is about: `task-rate-limit`, `why-sync-slow`. Unique among the repository's open lanes (`lane.sh list`).
@@ -86,3 +92,13 @@ push_url() { # remote -> its push URL, without a user name or token
 - Read-only patterns (`investigate`, `plan`): branch `look/<lane>` from the same base. It exists so the checkout is the lane's alone.
 - Review patterns: one worktree per pull request at its head. Fetch the head first (`git fetch origin pull/<n>/head:look/pr-<n>` on GitHub, which also works for forks), then a worktree on `look/pr-<n>`. A merged pull request gets no worktree and no review: it is read from the default branch as reference only.
 - Path: a worktree location rule counts only from that repository's own instructions (at its toplevel), otherwise Herdr's default. A rule from an enclosing repository, or from the orchestrator's own checkout, never applies to a nested standalone clone. The path must not fall inside another repository's working tree unless the target's own rule puts it there; `herdr:worktree` checks this.
+
+## 6. The lane type question
+
+`scripts/lane-types.sh --recommend <pattern> --repo <repo>` prints every lane type the lookup finds (repository, user and plugin patterns), ranked by fit, one line each: name, label, origin, reason (the pattern's `when:`). Add `--stack` for a review stack and `--custom <name>` when you propose a hand-written graph. Every lane type stays selectable: never drop one, also not at an option limit.
+
+- **Order.** Put the recommended one first with its reason. When `atomic` fits and is not recommended, it is second. When it is recommended, it is only first. `atomic` fits an idea that changes files and is not in this list: `atomic` is **never** offered for `improve`, `adopt`, `investigate`, `plan`, `review` or a review stack. Then come the other lane types in the script's order: the changing patterns, the repository and user patterns, the reading patterns, then `improve` and `adopt` (after a reading recommendation the reading patterns come first). `custom` takes a place only when you propose a hand-written graph, and it is last. `fast` can be an option; recommend it only as this router allows.
+- **Each option** carries its graph as the option's `preview` (nodes, `needs`, retries). Where the question tool has no `preview`, write each graph in the text before the question.
+- **Labels.** Only a pattern shipped in the plugin's `patterns/` is labelled with its bare name (`check-pattern.sh` prints `(plugin)`). Label every other option (a hand-written graph, a pattern file, a user or repository pattern) `custom` or `custom: <name you suggest>`; the lane then shows as that everywhere. To keep a suggested name, start the lane with `--pattern <name> --pattern-file <file>`. When you propose a hand-written graph, it is one more option labelled `custom`, and its `preview` shows that graph. Never start a hand-written graph without that choice.
+- **With an option limit** (four in AskUserQuestion), page through the list. Write the full ranked list in the question text, numbered, one line per type with its reason. Offer the first 3 types as options and a fourth option `More lane types`. When the user picks `More lane types`, ask again with the next 3 types and `More lane types`; the last page offers up to 4 types. A typed answer ("Other") with a name from the list also selects it. Why this shape: one question per page keeps the ranked order, shows every type in the text from the first page, and keeps every type one pick away. Several questions in one call do not fit: each one needs its own answer.
+- **Without such a limit**, also without a question tool, show every lane type, in this order.

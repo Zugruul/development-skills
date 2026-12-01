@@ -45,7 +45,7 @@ check "the criterion is never recorded met" "false" "$(ml a '.done_extra[0].met'
 check "it is superseded by the merge, with its text kept" "PR is opened and coderabbitai has approved it" "$(ml a '.done_extra[0] | select(.superseded != null) | .text')"
 check "who and when are recorded" "merge of PR #21 by leo" "$(ml a '.done_extra[0].superseded.by')"
 check "and when" "true" "$(ml a '.done_extra[0].superseded.at != null')"
-check "the PR state was read again" "pr view https://github.com/o/r/pull/21" "$(cat "$M_TMP/gh.log")"
+check_absent "the PR state comes from the facts cache, not a gh read" "pr view" "$(cat "$M_TMP/gh.log")"
 check "its own agent was disposed of" "pane close p-a" "$(cat "$M_TMP/calls.log")"
 check "its agent entry is released" "released" "$(ml a '.owned[] | select(.kind == "agent") | .status')"
 check "it went through DONE" "state merged -> done" "$(ml a '.history[]')"

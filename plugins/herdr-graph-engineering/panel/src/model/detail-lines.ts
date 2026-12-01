@@ -1,0 +1,112 @@
+// A detail tab as lines (model/lines.ts): every word of the lane's graph,
+// question, goal, activity and facts, wrapped to the width. DetailView shows
+// a window of them and scrolls; nothing is cut.
+
+import {duration, gateBar, nodeMark, nodeTime, prLabel, prTone, splitRecent} from './derive.js';
+import {fitSegs, seg, type Line, type Seg} from './lines.js';
+import {PR_COLOR, STATUS_COLOR} from './tones.js';
+import type {GraphNode, Lane} from './types.js';
+import type {DetailTab} from '../state/intent.js';
+
+/** Depth of each node from its needs, for the indent; a cycle is drawn flat. */
+export function depths(nodes: readonly GraphNode[]): Map<string, number> {
+  const d = new Map<string, number>();
+  const of = (n: GraphNode, seen: Set<string>): number => {
+    const known = d.get(n.node);
+    if (known !== undefined) return known;
+    if (seen.has(n.node)) return 0;
+    seen.add(n.node);
+    const parents = n.needs.map((p) => nodes.find((x) => x.node === p)).filter((x): x is GraphNode => Boolean(x));
+    const v = parents.length ? Math.max(...parents.map((p) => of(p, seen))) + 1 : 0;
+    d.set(n.node, v);
+    return v;
+  };
+  for (const n of nodes) of(n, new Set());
+  return d;
+}
+
+/** The tree indent of a node: 2 columns a level, at most a quarter of the width; deeper levels show ┄. */
+export function indentFor(depth: number, width: number): string {
+  const cap = Math.max(1, Math.floor(width / 8));
+  return depth <= cap ? '  '.repeat(depth) : `${'  '.repeat(cap - 1)}┄ `;
+}
+
+function nodeLines(n: GraphNode, depth: number, now: string, width: number): Line[] {
+  const pad = indentFor(depth, width);
+  const sub = pad + '    ';
+  const t = n.status === 'waiting' ? '' : nodeTime(n, now);
+  const head: Seg[] = [
+    seg(pad + (depth ? '└ ' : ''), 'dim'),
+    seg(`${nodeMark(n)} `, STATUS_COLOR[n.status]),
+    seg(n.node, undefined, true),
+    seg(`  ${n.status}${n.result ? `: ${n.result}` : ''}${t ? `  ${t}` : ''}${n.retries ? `  ↺${n.retries}` : ''}`, 'grey'),
+  ];
+  if (n.agent) head.push(seg(`  ${n.agent} (${n.live || 'gone'})`, 'dim'));
+  const out = fitSegs(head, width, sub.length);
+  if (n.gate) {
+    const bar = gateBar(n.gate.passed, n.gate.failed, n.gate.total, Math.min(20, Math.max(6, width - sub.length - 30)));
+    out.push(...fitSegs([
+      seg(sub), seg(bar.ok, 'green'), seg(bar.bad, 'red'), seg(bar.rest, 'dim'),
+      seg(` ${n.gate.passed} pass · ${n.gate.failed} fail · ${n.gate.total} total · ${n.gate.section}`, 'grey'),
+    ], width, sub.length));
+  }
+  if (n.retry) out.push(...fitSegs([seg(`${sub}↺ ${n.node}→${n.retry.to} on ${n.retry.on}`, 'dim')], width, sub.length));
+  if (n.when) out.push(...fitSegs([seg(`${sub}if ${n.when}`, 'dim')], width, sub.length));
+  if (n.progress) out.push(...fitSegs([seg(`${sub}${n.progress}`, 'grey')], width, sub.length));
+  if (n.ref) out.push(...fitSegs([seg(`${sub}${n.ref}`, 'blue')], width, sub.length));
+  return out;
+}
+
+/** The question in full, first, then the graph: the question is never below a long graph. */
+function graphLines(lane: Lane, now: string, width: number): Line[] {
+  const out: Line[] = [];
+  if (lane.question) {
+    out.push([seg(`Question${lane.question_live ? ' (live, a: answer)' : ''}`, 'red', true)]);
+    out.push(...fitSegs([seg(lane.question, 'red')], width));
+    out.push([]);
+  }
+  const d = depths(lane.nodes);
+  for (const n of lane.nodes) out.push(...nodeLines(n, d.get(n.node) ?? 0, now, width));
+  return out;
+}
+
+function goalsLines(lane: Lane, width: number): Line[] {
+  if (!lane.goal) return [[seg('No phase goal recorded.', 'grey')]];
+  return [
+    [seg(`◎ ${lane.goal.state === 'current' ? 'current' : 'last'} goal of ${lane.goal.node}`, 'cyan')],
+    ...fitSegs([seg(`  ${lane.goal.text}`)], width, 2),
+  ];
+}
+
+function activityLines(lane: Lane, width: number): Line[] {
+  if (!lane.recent.length) return [[seg('No activity recorded.', 'grey')]];
+  return [...lane.recent].reverse().flatMap((line) => {
+    const {time, text} = splitRecent(line);
+    return fitSegs([seg(`${time || '     '} `, 'dim'), seg(text)], width, 6);
+  });
+}
+
+function infoLines(lane: Lane, now: string, width: number): Line[] {
+  const fact = (k: string, v: string, color?: Parameters<typeof seg>[1]): Line[] =>
+    fitSegs([seg(k.padEnd(8), 'grey'), seg(v, color)], width, 8);
+  const out: Line[] = [
+    ...fact('state', `${lane.section} for ${duration(lane.state_since, now) || '?'}`),
+    ...fact('pattern', lane.pattern_name),
+    ...fact('branch', lane.branch),
+    ...fact('repo', lane.repo),
+    ...fact('owner', lane.owner),
+  ];
+  for (const p of lane.prs) out.push(...fact('PR', `${prLabel(p)}  ${p.url}${p.error ? `  (${p.error})` : ''}`, PR_COLOR[prTone(p)]));
+  for (const a of lane.attention) out.push(...fact('!', a, 'amber'));
+  out.push([], [seg('idea', 'grey')], ...fitSegs([seg(`  ${lane.idea}`)], width, 2));
+  return out;
+}
+
+export function detailLines(lane: Lane, tab: DetailTab, now: string, width: number): Line[] {
+  switch (tab) {
+    case 'graph': return graphLines(lane, now, width);
+    case 'goals': return goalsLines(lane, width);
+    case 'activity': return activityLines(lane, width);
+    case 'info': return infoLines(lane, now, width);
+  }
+}

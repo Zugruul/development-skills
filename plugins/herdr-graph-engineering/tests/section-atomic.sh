@@ -17,7 +17,7 @@ printf 'ignored.env\n' >"$AT_REPO/.gitignore"
 printf 'true\n' >"$AT_REPO/build.sh"
 git -C "$AT_REPO" add . && git -C "$AT_REPO" commit -qm init
 printf '{}' >"$AT_TMP/state.json"
-a_() { local s="$1"; shift; (cd "$AT_REPO" && PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$AT_TMP" GH_STUB_DIR="$AT_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+a_() { local s="$1"; shift; (cd "$AT_REPO" && { [ "$s" != merge ] || gh_stub_cache "$AT_REPO" "$AT_TMP"; } && PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$AT_TMP" GH_STUB_DIR="$AT_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 at_lf() { yq -r "$2" "$AT_REPO/.git/herdr-graph/$1.yaml"; }
 at() { # name, wanted exit code, wanted text, command...
     local name="$1" want="$2" text="$3" out rc
@@ -87,6 +87,8 @@ for n in open impl publish; do at_node_done nr "$n"; done
 a_ lane node --repo "$AT_REPO" --lane nr --node commits --status failed --result fail --exit 1 >/dev/null
 at "commits has no retry edge" 7 "NO RETRY: node commits" a_ lane retry --repo "$AT_REPO" --lane nr --node commits
 check "and NO RETRY adds no question" "0" "$(at_lf nr '.questions | length')"
+check "the tick routes it to the orchestrator, who asks with the four choices" "DO nr ask commits" "$(a_ engine tick --repo "$AT_REPO" --no-gh 2>&1)"
+check "and adds no question either" "0" "$(at_lf nr '.questions | length')"
 a_ lane ask --repo "$AT_REPO" --lane nr --node commits --text "what now?" >/dev/null
 a_ lane answer --repo "$AT_REPO" --lane nr --text "run the gate again" >/dev/null
 check "after ask and answer the gate is ready again" "READY commits gate" "$(a_ ready --repo "$AT_REPO" --lane nr)"

@@ -8,7 +8,8 @@
 #   ghfacts.sh fetch [--repo DIR]...     the timer's cycle (engine.sh loop): each repository whose
 #       cache is older than HERDR_GRAPH_GH_EVERY seconds (60, at least 30) and that has an open lane
 #       with a pull request or a branch gets ONE `gh api -i graphql` query. Nothing runs before
-#       backoff_until. Prints FETCHED <repo> | UNCHANGED <repo> (the ETag gate, below) | SKIP <repo> <why> | BACKOFF until <time> (exit 4) |
+#       backoff_until. Prints FETCHED <repo> | UNCHANGED <repo> (the ETag gate, below) | SKIP <repo> <why> |
+#       FAILED <repo> lane file F could not be read: <error> (no query; the cache gets error and stale_since; exit 1) | BACKOFF until <time> (exit 4) |
 #       BUSY (exit 5, another fetcher holds the lock) | FAILED <why> (exit 1).
 #   ghfacts.sh refresh [--repo DIR]...   a forced fetch now (engine.sh facts --refresh): at most once
 #       per 15 s per repository, never before backoff_until (BACKOFF until T, exit 4). Waits up to
@@ -23,8 +24,10 @@
 #   <git-common-dir>/herdr-graph/gh-facts.json   per repository (schema 1):
 #       {schema, repo, fetched_at, ok_at, stale_since, backoff_until, error,
 #        prs: {"<number>": {number url state isDraft mergedAt updatedAt headRefOid headRefName
-#              baseRefName isCrossRepository reviewDecision createdAt reviews: [{login type state
+#              baseRefName isCrossRepository reviewDecision createdAt mergeable mergedBy checkState
+#              checks: [gh pr view's statusCheckRollup shape] reviews: [{login type state
 #              commit submittedAt}]}},
+#        settings: {rebaseMergeAllowed},
 #        branches: {"<branch>": [numbers]}, foreign: {"<url>": {...same fields}},
 #        etag: the ETag of the pull request list (the ETag gate), wants: {urls, branches} of the last query}
 #   ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/gh/status.json   per user:
@@ -37,12 +40,17 @@
 # x-ratelimit-reset when x-ratelimit-remaining is 0, else 60 s doubled per failure, at most 15 min
 # for a rate-limit answer (403/429 or "rate limit" in the answer) and 10 min for any other error.
 # It never retries in the same cycle. A success clears stale_since.
-# ETag gate (fetch only, not refresh): before the GraphQL query, one conditional REST request
+# ETag gate (fetch only, not refresh; OFF unless HERDR_GRAPH_GH_ETAG=1): before the GraphQL query, one conditional REST request
 # `GET repos/O/R/pulls?state=all&sort=updated&direction=desc&per_page=50` with If-None-Match and the
 # ETag stored in the cache (.etag). A 304 (no pull request of the repository changed: a push, a
 # review or a state change updates it) skips the query and only moves fetched_at: UNCHANGED <repo>.
 # The gate applies only while the wanted set (.wants) equals the one of the last query and no wanted
 # pull request is in another repository; else, or on any other answer, the query runs as before.
+# Why off by default: a CI check that finishes, or GitHub working out mergeable, does not change the
+# pull request list, so a 304 would hide exactly the facts merge.sh decides on; and on a change it
+# costs two requests where the query alone costs one.
+# Every gh call goes through src/gh.sh: the per-user budget, and a backoff that a limited answer of
+# any call sets (a cycle before it prints BACKOFF and sends nothing).
 # bash 3.2 (macOS), Linux and WSL.
 # shellcheck disable=SC2016
 set -uo pipefail
@@ -75,6 +83,9 @@ EVERY="${HERDR_GRAPH_GH_EVERY:-60}"
 case "$EVERY" in '' | *[!0-9]*) EVERY=60 ;; esac
 [ "$EVERY" -ge 30 ] || EVERY=30
 GAP=15
+# the ETag gate (below): off unless HERDR_GRAPH_GH_ETAG=1
+ETAG_GATE=0
+[ "${HERDR_GRAPH_GH_ETAG:-0}" != 1 ] || ETAG_GATE=1
 
 epoch() { date -u +%s; }
 # iso_epoch ISO: seconds, or 0
@@ -124,18 +135,21 @@ nwo_of() {
     n="$(sed -nE 's#^(https?://|ssh://)?([^@/]*@)?github\.com[:/]([^/]+/[^/]+)$#\3#p' <<<"$u")"
     n="${n%.git}"
     [ -n "$n" ] || n="$(cache_read "$1" | jq -r '.repo // empty')"
-    [ -n "$n" ] || n="$(cd "$1" && gh_call repo view --json nameWithOwner 2>/dev/null | jq -r '.nameWithOwner // empty')"
+    [ -n "$n" ] || { gh_read "$1" repo view --json nameWithOwner && n="$(jq -r '.nameWithOwner // empty' <<<"$GH_OUT")"; }
     printf '%s' "$n"
 }
 
 # wants REPO: {urls: [...], branches: [...]}: what the open lanes of the repository need read now.
 # A recorded or mentioned pull request already known MERGED (or a final mentioned CLOSED) is left out.
+# A lane file that yq or jq cannot read is never left out silently: "lane file F could not be read:
+# <error>" on stderr and exit 1, after the other files (the cycle then marks the facts unknown).
 wants() {
-    local d f
+    local d f one ef all="" rc=0
     d="$(lane_dir "$1")"
+    ef="$(mktemp)" || return 1
     for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
-        yq -o=json '.' "$f" 2>/dev/null | jq -c "($PR_JQ)"' as $url | select((.lane // "") != "" and (.state // "") != "closed")
+        if ! one="$(yq -o=json '.' "$f" 2>"$ef" | jq -c "($PR_JQ)"' as $url | select((.lane // "") != "" and (.state // "") != "closed")
             | (.facts.pr.state // "") as $ps
             | ([(.facts.mentioned // [])[] | select(.state == "MERGED" or .state == "CLOSED") | .url]) as $final
             | (.facts.pr.url // $url) as $own
@@ -143,11 +157,19 @@ wants() {
                       + [.. | strings | scan("https?://github\\.com/[^/ ]+/[^/ ]+/pull/[0-9]+") | select(. != $own)]
                       + (if (.paused.until.pr // "") | test("/pull/[0-9]+") then [.paused.until.pr] else [] end)
                       | unique | map(select(. as $u | $final | index($u) | not))),
-               branches: (if (.branch // "") != "" and $ps != "MERGED" and ($own == "" or $ps == "CLOSED") then [.branch] else [] end)}' 2>/dev/null
-    done | jq -cs '{urls: ([.[].urls[]] | unique), branches: ([.[].branches[]] | unique)}'
+               branches: (if (.branch // "") != "" and $ps != "MERGED" and ($own == "" or $ps == "CLOSED") then [.branch] else [] end)}' 2>>"$ef")"; then
+            printf 'lane file %s could not be read: %s\n' "${f##*/}" "$(tr '\n' ' ' <"$ef" | cut -c1-200)" >&2
+            rc=1
+            continue
+        fi
+        all="$all$one"$'\n'
+    done
+    rm -f "$ef"
+    printf '%s' "$all" | jq -cs '{urls: ([.[].urls[]] | unique), branches: ([.[].branches[]] | unique)}' || rc=1
+    return "$rc"
 }
 
-FIELDS='number url state isDraft mergedAt updatedAt headRefOid headRefName baseRefName isCrossRepository reviewDecision createdAt reviews(last: 30) { nodes { author { login __typename } state commit { oid } submittedAt } }'
+FIELDS='number url state isDraft mergedAt updatedAt headRefOid headRefName baseRefName isCrossRepository reviewDecision createdAt mergeable mergedBy { login } reviews(last: 30) { nodes { author { login __typename } state commit { oid } submittedAt } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
 
 # query NWO WANTS: {query, branches: {alias: branch}}
 query_of() {
@@ -161,13 +183,17 @@ query_of() {
            + [$bs[] | "\(.a): pullRequests(headRefName: \(.b | tojson), states: [OPEN, CLOSED, MERGED], last: 5) { nodes { ...F } }"]) as $own
         | ([$ps[] | select("\(.o)/\(.n)" != $nwo)] | group_by("\(.o)/\(.n)") | to_entries
            | map("f\(.key): \(repo(.value[0].o; .value[0].n)) { \([.value[] | "p\(.k): pullRequest(number: \(.k)) { ...F }"] | join(" ")) }")) as $foreign
-        | {query: ("query { r: \(repo($o; $n)) { \($own | join(" ")) } \($foreign | join(" ")) } fragment F on PullRequest { \($fields) }"),
+        | {query: ("query { r: \(repo($o; $n)) { rebaseMergeAllowed \($own | join(" ")) } \($foreign | join(" ")) } fragment F on PullRequest { \($fields) }"),
            branches: ($bs | map({(.a): .b}) | add // {})}'
 }
 
 # norm: one pull request node in the cache's shape
 NORM='def norm: {number, url, state, isDraft, mergedAt, updatedAt, headRefOid, headRefName, baseRefName, isCrossRepository,
         reviewDecision: (.reviewDecision // ""), createdAt,
+        mergeable: (.mergeable // ""), mergedBy: (.mergedBy.login // ""),
+        checkState: ((.commits.nodes // [])[0].commit.statusCheckRollup.state // ""),
+        checks: [(.commits.nodes // [])[0].commit.statusCheckRollup.contexts.nodes[]? | if .__typename == "StatusContext"
+                 then {__typename, context, state, targetUrl} else {__typename: "CheckRun", name, status, conclusion, detailsUrl} end],
         reviews: [(.reviews.nodes // [])[] | (.author.__typename // "") as $typ | {login: (.author.login // "" | if . != "" and $typ == "Bot" and (endswith("[bot]") | not) then . + "[bot]" else . end),
                   type: (.author.__typename // ""), state, commit: (.commit.oid // ""), submittedAt}]};'
 
@@ -193,6 +219,8 @@ fail_cycle() {
     st="$(jq -c --arg now "$(epoch_iso "$now")" --arg until "$(epoch_iso "$until")" --arg e "$msg" --arg k "$kind" --argjson f "$fails" \
         '. + {stale_since: (.stale_since // $now), backoff_until: $until, next_at: $until, error: $e, kind: $k, fails: $f}' <<<"$st")"
     status_write "$st"
+    # every gh call of the user waits as long (src/gh.sh), not only the next cycle
+    gh_backoff_set "$until" "$kind: $msg" same
     for r in "$@"; do
         c="$(cache_read "$r")"
         cache_write "$r" "$(jq -c --argjson s "$st" '. + {schema: 1, stale_since: $s.stale_since, backoff_until: $s.backoff_until, error: $s.error}
@@ -208,6 +236,8 @@ fetch_repo() {
     q="$(query_of "$nwo" "$w")"
     out="$(cd "$r" && HERDR_GRAPH_GH=fetch gh_call api -i graphql -f query="$(jq -r .query <<<"$q")" 2>&1)"
     rc=$?
+    # the per-user budget or backoff of src/gh.sh: nothing was sent
+    if [ "$rc" -eq "$GH_DEFER_EXIT" ]; then FAIL_KIND=deferred FAIL_HDR="" FAIL_MSG="$(grep -m1 "GitHub calls wait" <<<"$out")"; return 3; fi
     hdr="$(awk '{sub(/\r$/, "")} /^$/ {exit} {print}' <<<"$out")"
     body="$(awk 'f {print} /^\r?$/ {f = 1}' <<<"$out")"
     jq -e 'objects' >/dev/null 2>&1 <<<"$body" || body="$(sed -n '/^{/,$p' <<<"$out")"
@@ -233,6 +263,7 @@ fetch_repo() {
         .schema = 1 | .repo = $nwo | .fetched_at = $now | .ok_at = $now | .stale_since = null | .backoff_until = null
         | .error = (if $e == "" then null else $e end)
         | .prs //= {} | .branches //= {} | .foreign //= {}
+        | .settings = {rebaseMergeAllowed: ($d.r.rebaseMergeAllowed // null)}
         | reduce ($d.r | to_entries[] | select(.key | startswith("p")) | .value | select(objects)) as $p (.; .prs[($p.number | tostring)] = ($p | norm))
         | reduce ($d.r | to_entries[] | select(.key | startswith("b"))) as $e (.;
             ([($e.value.nodes // [])[] | norm]) as $ns
@@ -253,7 +284,9 @@ unchanged() {
     c="$(cache_read "$r")"
     old="$(jq -r '.etag // ""' <<<"$c")"
     [ -z "$old" ] || args+=(-H "If-None-Match: $old")
-    out="$(cd "$r" && HERDR_GRAPH_GH=fetch gh_call "${args[@]}" "repos/$nwo/pulls?state=all&sort=updated&direction=desc&per_page=50" 2>/dev/null)"
+    # an error here only means the query runs; gh_read keeps its stderr in GH_ERR
+    HERDR_GRAPH_GH=fetch gh_read "$r" "${args[@]}" "repos/$nwo/pulls?state=all&sort=updated&direction=desc&per_page=50"
+    out="$GH_OUT"
     code="$(head -1 <<<"$out" | awk '/^HTTP/ {print $2}')"
     ETAG="$(awk -F': *' '{sub(/\r$/, "")} /^$/ {exit} tolower($1) == "etag" {print $2; exit}' <<<"$out")"
     [ "$code" = 304 ] || return 1
@@ -265,11 +298,14 @@ unchanged() {
 
 # cycle FORCE: one fetch cycle over the repositories
 cycle() {
-    local force="$1" st now bu r nwo w c last gap done_repos=() rc=0
+    local force="$1" st now bu gbu r nwo w c last gap done_repos=() rc=0
     gh_installed || { echo "FAILED gh is not installed"; return 1; }
     now="$(epoch)" st="$(status_read)"
     bu="$(iso_epoch "$(jq -r '.backoff_until // ""' <<<"$st")")"
-    if [ "$bu" -gt "$now" ]; then printf 'BACKOFF until %s\n' "$(jq -r .backoff_until <<<"$st")"; return 4; fi
+    # a backoff that a direct gh call set (src/gh.sh) stops the cycle too
+    gbu="$(gh_backoff_until)"
+    [ "$gbu" -le "$bu" ] || bu="$gbu"
+    if [ "$bu" -gt "$now" ]; then printf 'BACKOFF until %s\n' "$(epoch_iso "$bu")"; return 4; fi
     gap="$EVERY"; [ "$force" -eq 0 ] || gap="$GAP"
     while IFS= read -r r; do
         [ -n "$r" ] || continue
@@ -278,17 +314,29 @@ cycle() {
         c="$(cache_read "$r")"
         last="$(iso_epoch "$(jq -r '.fetched_at // ""' <<<"$c")")"
         if [ $((now - last)) -lt "$gap" ]; then printf 'SKIP %s fetched %ss ago\n' "$r" $((now - last)); continue; fi
-        w="$(wants "$r")"
+        # a lane file that cannot be read: FAILED, the facts marked unknown (stale, with why), no query
+        if ! w="$(wants "$r" 2>&1 >"$GHDIR/wants.$$")"; then
+            w="$(printf '%s' "$w" | tr '\n' ' ' | sed 's/ *$//' | cut -c1-300)"
+            # the repository too, so the engine shows this error, not "no GitHub facts yet"
+            nwo="$(nwo_of "$r")"
+            cache_write "$r" "$(jq -c --arg now "$(now)" --arg e "$w" --arg nwo "$nwo" '. + {schema: 1, stale_since: (.stale_since // $now), error: $e}
+                | (if $nwo != "" then .repo = $nwo else . end)
+                | .prs //= {} | .branches //= {} | .foreign //= {}' <<<"$c")"
+            printf 'FAILED %s %s\n' "$r" "$w"
+            rm -f "$GHDIR/wants.$$"; rc=1; continue
+        fi
+        w="$(cat "$GHDIR/wants.$$")"; rm -f "$GHDIR/wants.$$"
         if [ "$(jq '(.urls | length) + (.branches | length)' <<<"$w")" -eq 0 ]; then printf 'SKIP %s no open lane with a pull request or branch\n' "$r"; continue; fi
         nwo="$(nwo_of "$r")"
         [ -n "$nwo" ] || { printf 'SKIP %s not a GitHub repository\n' "$r"; continue; }
         done_repos+=("$r")
-        if [ "$force" -eq 0 ] && unchanged "$r" "$nwo" "$w"; then printf 'UNCHANGED %s %s\n' "$r" "$nwo"; continue; fi
+        if [ "$force" -eq 0 ] && [ "$ETAG_GATE" = 1 ] && unchanged "$r" "$nwo" "$w"; then printf 'UNCHANGED %s %s\n' "$r" "$nwo"; continue; fi
         fetch_repo "$r" "$nwo" "$w"
         case $? in
             0) cache_write "$r" "$(jq -c --arg e "$ETAG" --argjson w "$w" '.etag = (if $e == "" then .etag else $e end) | .wants = $w' <<<"$(cache_read "$r")")"
                printf 'FETCHED %s %s\n' "$r" "$nwo" ;;
             2) printf 'FAILED %s\n' "$FAIL_MSG"; return 1 ;;
+            3) printf 'BACKOFF %s\n' "$FAIL_MSG"; return 4 ;;
             *) fail_cycle "$FAIL_KIND" "$FAIL_HDR" "$FAIL_MSG" "${done_repos[@]}"; return 4 ;;
         esac
     done < <(repo_list)
@@ -319,7 +367,13 @@ status)
     status_read ;;
 stale-line)
     st="$(status_read)"
-    [ "$(jq -r '.stale_since // ""' <<<"$st")" != "" ] || exit 0
+    if [ "$(jq -r '.stale_since // ""' <<<"$st")" = "" ]; then
+        # a backoff that a direct gh call set (a merge, a ready): the cached facts age meanwhile
+        gh_budget_read
+        [ "$B_UNTIL" -gt "$(epoch)" ] || exit 0
+        jq -rn --argjson t "$B_UNTIL" --arg w "$B_WHY" '"GitHub facts stale: GitHub limited the calls (\($w)); next try \($t | localtime | strftime("%H:%M"))"'
+        exit 0
+    fi
     jq -r 'def hm: if . == null or . == "" then "?" else (fromdateiso8601 | localtime | strftime("%H:%M")) end;
         "GitHub facts stale since \(.stale_since | hm) (\(if .kind == "ratelimit" then "rate limited" else (.error // "error") end); next try \(.backoff_until | hm))"' <<<"$st" ;;
 *) usage "$USAGE" ;;

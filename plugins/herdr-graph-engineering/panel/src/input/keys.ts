@@ -1,0 +1,82 @@
+// Keys → intents. Pure: Ink's (input, key) pair in, one intent or null out.
+// The mode says who takes the keys: the list, a text field (filter, answer
+// draft), or a popup without a field (confirm, help).
+
+export type KeyMode = 'list' | 'text' | 'popup';
+
+import type {Key} from 'ink';
+import type {Intent} from '../state/intent.js';
+
+const MOUSE = /^\[<\d+;\d+;\d+[mM]/; // an SGR mouse report: input/mouse.ts reads it
+
+export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | null {
+  const typing = mode === 'text';
+  if (MOUSE.test(input)) return null;
+  if (key.escape) return {type: 'back'};
+  // Enter confirms in a field or a popup; in the list it acts on the row.
+  if (key.return) return mode === 'list' ? {type: 'activate'} : {type: 'submit'};
+  if (key.backspace || key.delete) return typing ? {type: 'erase'} : null;
+  if (key.upArrow) return {type: 'move', delta: -1};
+  if (key.downArrow) return {type: 'move', delta: 1};
+  if (key.pageUp) return {type: 'page', direction: -1};
+  if (key.pageDown) return {type: 'page', direction: 1};
+  if (key.tab) return {type: 'tab', delta: key.shift ? -1 : 1};
+  if (typing) return input && !key.ctrl && !key.meta ? {type: 'text', text: input} : null;
+  if (key.leftArrow) return {type: 'fold', open: false};
+  if (key.rightArrow) return {type: 'fold', open: true};
+  switch (input) {
+    case 'j': return {type: 'move', delta: 1};
+    case 'k': return {type: 'move', delta: -1};
+    case 'g': return {type: 'edge', to: 'first'};
+    case 'G': return {type: 'edge', to: 'last'};
+    case 'n': return {type: 'nextNeeds'};
+    case ' ': return {type: 'fold', open: null};
+    case 'a': return {type: 'answer'};
+    case 'f': return {type: 'goTo'};
+    case 'o': return {type: 'openPr'};
+    case 'r': return {type: 'refresh'};
+    case 'x': return {type: 'close'};
+    case 'y': return {type: 'submit'};
+    case '?': return {type: 'help'};
+    case '!': return {type: 'alerts'};
+    case '/': return {type: 'filterStart'};
+    case '[': return {type: 'tab', delta: -1};
+    case ']': return {type: 'tab', delta: 1};
+    default: return null;
+  }
+}
+
+/**
+ * Every intent in one input event. Ink hands a burst of plain keys that arrive
+ * in one stdin chunk ("jjj", a fast typist, a paste) as one string; outside a
+ * text field each character is its own key. In a field the string is text.
+ */
+export function keysToIntents(input: string, key: Key, mode: KeyMode): Intent[] {
+  const plain = !key.ctrl && !key.meta && !key.escape && !key.return && !key.tab;
+  if (mode !== 'text' && plain && input.length > 1 && !MOUSE.test(input)) {
+    return [...input].map((ch) => keyToIntent(ch, {} as Key, mode)).filter((i): i is Intent => i !== null);
+  }
+  const one = keyToIntent(input, key, mode);
+  return one ? [one] : [];
+}
+
+/** The key help, one source for the footer and the help popup. */
+export const KEY_HELP: readonly (readonly [string, string])[] = [
+  ['↑↓ j k', 'move'],
+  ['PgUp PgDn g G', 'page, first, last'],
+  ['n', 'next lane that needs you'],
+  ['Enter', 'detail · open PR · answer · type prompt'],
+  ['← → Space', 'fold, unfold, toggle'],
+  ['Tab [ ]', 'detail tabs'],
+  ['a', 'answer the question'],
+  ['f', 'focus the lane agent'],
+  ['o', 'open the pull request'],
+  ['r', 'refresh now'],
+  ['x', 'close a DONE / clear a CLOSED lane'],
+  ['/', 'filter by name'],
+  ['Esc', 'back, clear the filter'],
+  ['?', 'this help'],
+  ['!', 'every problem and the last message, in full'],
+  ['detail, popups', '↑↓ j k PgUp PgDn g G and the wheel scroll'],
+  ['wheel, click', 'scroll, select; click again acts'],
+];
