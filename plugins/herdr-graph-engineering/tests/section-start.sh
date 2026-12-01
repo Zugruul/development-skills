@@ -47,6 +47,16 @@ es engine tick --repo "$E_REPO" >/dev/null 2>&1
 check_absent "the tick does not start it again while the DO line is open" "agent start claude-s2" "$(cat "$E_TMP/calls.log")"
 est '{}'
 check "the chat's run of the same command starts it" "STARTED s2 impl claude-s2-impl" "$(es engine start --repo "$E_REPO" --lane s2 --node impl 2>&1)"
+echo "== start: the brief text is sent as it is (no printf format) =="
+es lane new --repo "$E_REPO" --lane s9 --pattern solo --idea 'Keep 50% complete, keep %s and % c, a back\slash and \n as text.' --gate true --branch feat/s9 >/dev/null
+(cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$E_REPO" --lane s9 --kind worktree --id x --workspace w-s9 --path "$E_REPO" >/dev/null)
+est '{}'
+es engine start --repo "$E_REPO" --lane s9 --node impl >/dev/null 2>&1
+s9f="$(ls "$E_DIR"/reports/s9-impl-*.brief.md 2>/dev/null | head -1)"
+check "the brief file has the task word for word" 'Keep 50% complete, keep %s and % c, a back\slash and \n as text.' "$(cat "$s9f" 2>/dev/null)"
+check_rc "the brief file has no NUL byte" 0 "$(tr -cd '\000' <"$s9f" 2>/dev/null | wc -c | tr -d ' ')"
+check "the sent brief has the task word for word" 'Keep 50% complete, keep %s and % c, a back\slash and \n as text.' "$(jq -r '.agents["claude-s9-impl"].last_prompt' "$E_TMP/state.json")"
+check "the sent brief ends with the brief section" "## Brief" "$(jq -r '.agents["claude-s9-impl"].last_prompt' "$E_TMP/state.json")"
 elane s3 solo
 check "cap reached: no start" "WAIT s3 agent cap 1 reached" "$(HERDR_GRAPH_CAP=1 es engine start --repo "$E_REPO" --lane s3 --node impl 2>&1)"
 
