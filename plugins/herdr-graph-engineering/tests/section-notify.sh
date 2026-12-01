@@ -305,6 +305,19 @@ check "and ends once the process that started it is gone" "gone" "$([ -n "$orpha
 [ -z "$orphan" ] || kill "$orphan" 2>/dev/null
 nsm '.agents.o.agent = "claude"'
 
+echo "== await: a scan another process holds does not hide an event =="
+# an older waiter still finishing its scan holds the scan lock: the new waiter's first look is only a
+# rescan request, so it must look again at its next tick, not after a minute
+nsm '.agents.w.agent_status = "blocked"'
+ns lane node --repo "$N_REPO" --lane w --node investigate --status running --note rearm-lock >/dev/null
+ns notify take --session graph >/dev/null 2>&1
+sleep 2 & holder=$!
+mkdir -p "${N_EV%.events.json}.scan" && printf '%s\n' "$holder" >"${N_EV%.events.json}.scan/pid"
+start=$(date +%s); out="$(AW_MAX=40 aw --session graph 2>&1)"; rc=$?
+check_rc "the waiter still ends with the event" 2 "$rc"
+check "well before the once-a-minute look" "yes" "$([ $(($(date +%s) - start)) -lt 20 ] && echo yes || echo "after $(($(date +%s) - start)) s")"
+wait "$holder" 2>/dev/null
+
 rm -rf "$N_TMP"
 export XDG_STATE_HOME="$N_STATE_OLD"; unset N_CLOCK
 unset -f ns nst nsm nev nrec ntake nagent nstate nlane nman push ev aw
