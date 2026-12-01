@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.52.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): TL;DR-first questions and reports (#673) (`3857cdca`)
+
 ### v0.51.4 — 2026-12-01
 
 - fix(herdr-graph-engineering): the facts fetcher reports a lane file it cannot read; regression test for #666 (#670) (`fc9ce190`)
