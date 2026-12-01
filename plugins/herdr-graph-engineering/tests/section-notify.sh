@@ -109,6 +109,17 @@ nrec
 check "recorded: the event closes" "0" "$(nev '[.open[] | select(.node == "investigate")] | length')"
 check_absent "and the mark goes" "needs manual" "$(nman)"
 
+echo "== notify: a paused lane sends no stopped event and no reminder =="
+ns lane new --repo "$N_REPO" --lane first --pattern investigate --idea x --owner graph >/dev/null
+nlane p
+nsm '.agents.p = {name: "claude-p", pane_id: "w5:p1", agent: "claude", agent_status: "idle", state_change_seq: 3, screen: "thinking"}'
+ns engine pause --repo "$N_REPO" --lane p --text "wait for lane first to merge" --until first >/dev/null 2>&1
+N_CLOCK=1003000; nrec; N_CLOCK=1003031; nrec; N_CLOCK=1003400; nrec; N_CLOCK=1004000; nrec
+check "no event for the paused lane" "0" "$(nev '[.open[] | select(.lane == "p")] | length')"
+ntake >/dev/null; rc=$?
+check_rc "nothing to deliver" 1 "$rc"
+check "it shows PAUSED with its reason, not manual intervention" "paused false" "$(ns status --json --repo "$N_REPO" | jq -r '.[] | select(.lane == "p") | "\(.section) \(.manual // false)"')"
+
 echo "== notify: a question waiting for the user reminds the user, never wakes the chat =="
 ns lane ask --repo "$N_REPO" --lane a --text "ship it?" >/dev/null
 N_CLOCK=1003000; nrec; ntake >/dev/null; rc=$?
