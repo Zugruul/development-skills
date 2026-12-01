@@ -292,7 +292,7 @@ mentioned() { # repo file: each pull request URL the lane holds that is not its 
     n="$(jq -r .lane <<<"$lj")"
     own="$(jq -r '.facts.pr.url // ""' <<<"$lj")"
     [ -n "$own" ] || own="$(jq -r "$PR_JQ" <<<"$lj")"
-    urls="$(jq -r --arg own "$own" '[.. | strings | scan("https?://github\\.com/[^/ ]+/[^/ ]+/pull/[0-9]+")] | unique | map(select(. != $own)) | .[]' <<<"$lj" 2>/dev/null)"
+    urls="$(jq -r --arg own "$own" '[.. | strings | scan("https?://github\\.com/[^/ ]+/[^/ ]+/pull/[0-9]+")] | unique_by(ascii_downcase) | map(select(ascii_downcase != ($own | ascii_downcase))) | .[]' <<<"$lj" 2>/dev/null)"
     [ -n "$urls" ] || return 0
     old="$(jq -c '.facts.mentioned // []' <<<"$lj")"
     while IFS= read -r u; do
