@@ -59,6 +59,11 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ### Unreleased — 2026-12-01
 
+- test(herdr-graph-engineering): verify the panel performance fixes (#662, #663) (#664) (`fcdc0cdb`)
+
+### v0.51.2 — 2026-12-01
+
+- fix(herdr-graph-engineering): the lane type question lists every lane type, ranked (#665) (`c6f04267`)
 - feat(herdr-graph-engineering): browser-check node and browser-checker role (#660) (`6531a933`)
 
 ### v0.51.1 — 2026-12-01
