@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.62.4 — 2026-12-01
+
+- fix(ui-design): hub fallback server without socat, orchestrator preflight for socat (#703) (`4731785d`)
+
 ### v0.62.3 — 2026-12-01
 
 - fix(herdr-graph-engineering): record finished investigations, action items to NEEDS YOU (#696) (`3bed6300`)
@@ -450,6 +454,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - refactor(herdr): pure herdr plugin, herdr-simple-orchestrate, new AGENTS.md #noclickup (#590) (`b16637a5`)
 
 ## ui-design
+
+### v0.2.1 — 2026-12-01
+
+- fix(ui-design): hub fallback server without socat, orchestrator preflight for socat (#703) (`4731785d`)
 
 ### v0.2.0 — 2026-11-27
 
