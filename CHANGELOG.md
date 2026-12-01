@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.59.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): remove the bash panel, keep the Ink panel only (#689) (`77be14cb`)
+
 ### v0.58.1 — 2026-12-01
 
 - fix(herdr-graph-engineering): main-green and stuck-lane fixes (includes #661, #678) (#686) (`75e8c2f9`)
