@@ -184,12 +184,43 @@ check "the tick asks, and does not start it" "DO ap ask review-post" "$(rp engin
 rp session afk off >/dev/null
 
 
+echo "== reviewposts: the threads of a pull request are read once, for every reviewer (F5b) =="
+RP_PR6="https://github.com/o/r/pull/6"
+printf '[{"id": 1, "state": "COMMENTED", "commit_id": "abc", "user": {"login": "bot"}, "body": "looks off"}]' >"$RP_TMP/reviews-5.json"
+echo '[]' >"$RP_TMP/reviews-6.json"
+jq -n '{"repos/o/r/pulls/5/comments": [{id: 3, path: "a.sh", line: 4, body: "nit", html_url: "u3"}], "repos/o/r/pulls/6/comments": []}' >"$RP_TMP/gh-api.json"
+: >"$RP_TMP/gh.log"
+out="$(rp pr-threads --pr "$RP_PR" --out "$RP_TMP/t5.json")"
+check "pr-threads.sh writes the file" "THREADS $RP_PR $RP_TMP/t5.json (1 reviews, 1 comments)" "$out"
+check "with the reviews" "looks off" "$(jq -r '.reviews[0].body' "$RP_TMP/t5.json")"
+check "and the review comments" "a.sh:4" "$(jq -r '.comments[0] | "\(.path):\(.line)"' "$RP_TMP/t5.json")"
+check "two reads" "2" "$(grep -c . "$RP_TMP/gh.log")"
+check "and no write" "0" "$(grep -cE -- '-X |--method|-f |--field' "$RP_TMP/gh.log")"
+rp make-review-stack --pr "$RP_PR" --pr "$RP_PR6" --out "$RP_TMP/stack.yaml" >/dev/null
+rp lane new --repo "$RP_REPO" --lane st --pattern-file "$RP_TMP/stack.yaml" --idea x --branch feat/rp >/dev/null
+yq -i '.owned = [{"n": 1, "kind": "workspace", "status": "owned", "workspace": "w2", "path": "'"$RP_REPO"'"}]' "$RP_DIR/st.yaml"
+: >"$RP_TMP/gh.log"
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+bf="$(find "$RP_DIR/reports" -name 'st-review-1-*.brief.md' | LC_ALL=C sort | tail -1)"
+check "a pr-reviewer brief names the threads file" "## Pull request threads" "$(cat "$bf" 2>/dev/null)"
+tf="$(sed -n "s|^- $RP_PR: ||p" "$bf" 2>/dev/null)"
+check "the file holds the pull request's reviews" "looks off" "$(jq -r '.reviews[0].body' "$tf" 2>/dev/null)"
+rpn --lane st --node review-1 --status "done" --result pass --ref "$RP_TMP/posting.md"
+rpn --lane st --node review-2 --status "done" --result pass --ref "$RP_TMP/posting.md"
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+bf="$(find "$RP_DIR/reports" -name 'st-cross-*.brief.md' | LC_ALL=C sort | tail -1)"
+check "the cross reviewer gets both files" "2" "$(grep -c "^- https://github.com/o/r/pull/[56]: " "$bf" 2>/dev/null)"
+check "each pull request's reviews are read once for the three reviewers" "1" "$(grep -c 'pulls/5/reviews' "$RP_TMP/gh.log")"
+check "and its comments once" "1" "$(grep -c 'pulls/5/comments' "$RP_TMP/gh.log")"
+
 echo "== reviewposts: the documents say it =="
 check "reviews.md: the section" "## Review rounds of a lane" "$(cat "$PLUGIN/references/reviews.md")"
 check "reviews.md: post-check.sh" "post-check.sh\" --lane" "$(cat "$PLUGIN/references/reviews.md")"
 check "running.md: the post step" "post step" "$(cat "$PLUGIN/references/running.md")"
 check "poster.md: the summary in the body" "review-summary.md" "$(cat "$PLUGIN/roles/poster.md")"
 check "reviewer.md: the posting file" "review-brief.md" "$(cat "$PLUGIN/roles/reviewer.md")"
+check "pr-reviewer.md: the threads file, not gh" "the threads file" "$(cat "$PLUGIN/roles/pr-reviewer.md")"
+check "reviews.md: pr-threads.sh" "pr-threads.sh" "$(cat "$PLUGIN/references/reviews.md")"
 check "pair.yaml: the comment" "Review rounds of a lane" "$(cat "$PLUGIN/patterns/pair.yaml")"
 
 export XDG_STATE_HOME="$RP_STATE_OLD"
