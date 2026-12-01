@@ -873,7 +873,7 @@ migrate)
             mig=1
         fi
         # the old status writer's keys, once: the engine proves done from the definition of done
-        if yq -e 'has("recorded_done") or has("reopen")' "$file" >/dev/null 2>&1; then  # migrated once
+        if yq -e "$OLD_KEYS_YQ" "$file" >/dev/null 2>&1; then  # migrated once
             update 'del(.recorded_done, .reopen)' "migrated: recorded done dropped; the engine proves done from the definition of done"
             printf 'MIGRATED %s %s\n' "$lane" "$(yq -r '.state' "$file")"; exit 0
         fi

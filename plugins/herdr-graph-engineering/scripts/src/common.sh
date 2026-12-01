@@ -311,6 +311,9 @@ view_read() {
 # migrate_dir and lane.sh migrate turn each such node into a failed one, once).
 # shellcheck disable=SC2016
 OLD_FAIL_YQ='.graph as $g | [(.nodes // {}) | to_entries[] | select(.value.status == "done" and .value.result == "fail" and ($g[.key].agent // null) != null)] | length > 0'
+# A lane file with the old status writer's keys (yq -e; read only by the migration: engine.sh
+# migrate_dir and lane.sh migrate drop them, once).
+OLD_KEYS_YQ='has("recorded_done") or has("reopen")'  # migration selector only
 LSTATUS_JQ='def lstatus: if .state == "closed" then "closed" elif .state == "done" then "done" else "open" end;'
 lane_status() { # lane file -> open, done or closed
     case "$(yq -r '.state // ""' "$1" 2>/dev/null)" in

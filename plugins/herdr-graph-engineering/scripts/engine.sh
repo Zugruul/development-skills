@@ -157,9 +157,9 @@ migrate_dir() {
         [ -f "$f" ] || continue
         n="$(basename "$f" .yaml)"
         [ -z "$lane" ] || [ "$n" = "$lane" ] || continue
-        # no state yet, the old status writer's keys (recorded_done, reopen), or an agent node stored
+        # no state yet, the old status writer's keys (OLD_KEYS_YQ), or an agent node stored
         # done with result fail in an open lane (PR #651): migrated once
-        [ -z "$(yq -r '.state // ""' "$f" 2>/dev/null)" ] || yq -e 'has("recorded_done") or has("reopen")' "$f" >/dev/null 2>&1 ||
+        [ -z "$(yq -r '.state // ""' "$f" 2>/dev/null)" ] || yq -e "$OLD_KEYS_YQ" "$f" >/dev/null 2>&1 ||
             { [ "${f%/*}" = "$d" ] && yq -e "$OLD_FAIL_YQ" "$f" >/dev/null 2>&1; } || continue  # migrated once
         yq -e '.' "$f" >/dev/null 2>&1 || continue
         if [ "${f%/*}" = "$d" ]; then lane_sh migrate --repo "$r" --lane "$n"
