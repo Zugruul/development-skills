@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.62.6 — 2026-12-01
+
+- fix(herdr-graph-engineering): orchestrate skill under 25 KB, asserter step line (#708) (`fc2223b2`)
+
 ### v0.62.5 — 2026-12-01
 
 - fix(herdr-graph-engineering): close a lane's empty Herdr workspace (#707) (`fb711815`)
