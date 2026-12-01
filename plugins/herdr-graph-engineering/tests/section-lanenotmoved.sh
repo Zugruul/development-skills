@@ -49,14 +49,14 @@ out="$(nm lane new --repo "$N_REPO" --lane r2 --pattern solo --idea x --gate "tr
 check_rc "a >&2 redirection passes" 0 "$rc"
 out="$(nm lane new --repo "$N_REPO" --lane r3 --pattern solo --idea x --gate "true &>/dev/null && true &>> log" 2>&1)"; rc=$?
 check_rc "&> and &>> redirections pass" 0 "$rc"
-out="$(nm lane new --repo "$N_REPO" --lane r4 --pattern solo --idea x --gate "> log 2> err true" 2>&1)"; rc=$?
+out="$(nm lane new --repo "$N_REPO" --lane r4 --pattern solo --idea x --gate "> log 2> err true >| log2" 2>&1)"; rc=$?
 check_rc "redirection words before the command are skipped" 0 "$rc"
 out="$(nm lane new --repo "$N_REPO" --lane r5 --pattern solo --idea x --gate "true 2>&1 | no-such-tool-xyz" 2>&1)"; rc=$?
 check_rc "the command after a redirection and a pipe is still checked" 2 "$rc"
 check "and named" "no-such-tool-xyz" "$out"
 out="$(nm lane new --repo "$N_REPO" --lane r6 --pattern solo --idea x --gate "PATH=/nonexistent true && git status" 2>&1)"; rc=$?
 check_rc "a PATH=... prefix applies only to its own command" 0 "$rc"
-check_absent "the later command is not named" "git" "$out"
+check_absent "the later command is not named" "GATE NOT FOUND" "$out"
 out="$(nm lane new --repo "$N_REPO" --lane p5 --pattern solo --idea x --gate "tests of the thing" --gate-unchecked 2>&1)"; rc=$?
 check_rc "--gate-unchecked keeps the gate as written" 0 "$rc"
 check "the unchecked gate is stored" "tests of the thing" "$(nl p5 .graph.tests.gate)"

@@ -302,12 +302,14 @@ record_agents() {
 
 # Apply a jq program to the lane under the lock, append one history line, write back.
 # gate_missing CMD: the first word of each command of CMD (split at &&, ||, ;, | and newlines,
-# outside quotes; after (, {, ! and NAME=VALUE assignments) that is not found: not a command,
-# builtin or keyword on PATH, nor an executable path (relative to the repository). A word with a
-# $ or a backquote is not checked. A PATH=... word (a statement or a prefix) sets the PATH the later
-# commands are looked up in. Prints one "WORD (in: COMMAND)" line per missing word.
+# outside quotes, never at the & or | of a redirection such as 2>&1, >&2, &> or >|; after (, {, ! and
+# NAME=VALUE assignments, and past redirection words such as > log or 2>err) that is not found: not
+# a command, builtin or keyword on PATH, nor an executable path (relative to the repository). A word
+# with a $ or a backquote is not checked. A PATH=... statement (alone in its command) sets the PATH
+# the later commands are looked up in; a PATH=... prefix applies to its own command only. Prints one
+# "WORD (in: COMMAND)" line per missing word.
 gate_missing() {
-    local s="$1" i c q="" seg="" segs=() w words v gpath="$PATH" unknown=0
+    local s="$1" i c q="" seg="" segs=() w words v gpath="$PATH" unknown=0 spath sunknown cmd skip
     for ((i = 0; i < ${#s}; i++)); do
         c="${s:i:1}"
         if [ -n "$q" ]; then
@@ -316,7 +318,16 @@ gate_missing() {
         fi
         case "$c" in
             "'" | '"') q="$c"; seg="$seg$c" ;;
-            ';' | '|' | '&' | $'\n') segs+=("$seg"); seg="" ;;
+            '&')
+                # the & of a redirection (2>&1, >&2, <&0, &>, &>>) belongs to its command
+                case "${seg#"${seg%?}"}" in '>' | '<') seg="$seg$c"; continue ;; esac
+                [ "${s:i+1:1}" != '>' ] || { seg="$seg$c"; continue; }
+                segs+=("$seg"); seg="" ;;
+            '|')
+                # the | of >| (a clobber redirection) belongs to its command
+                [ "${seg#"${seg%?}"}" != '>' ] || { seg="$seg$c"; continue; }
+                segs+=("$seg"); seg="" ;;
+            ';' | $'\n') segs+=("$seg"); seg="" ;;
             *) seg="$seg$c" ;;
         esac
     done
@@ -324,31 +335,41 @@ gate_missing() {
     for seg in "${segs[@]}"; do
         # the words, without what quotes hold (an assignment's quoted value stays one word)
         words="$(printf '%s' "$seg" | sed -E "s/'[^']*'/Q/g; s/\"[^\"]*\"/Q/g")"
+        spath="$gpath" sunknown="$unknown" cmd=0 skip=0
         for w in $words; do
+            [ "$skip" -eq 0 ] || { skip=0; continue; }
             w="${w#"${w%%[!({!]*}"}"
             [ -n "$w" ] || continue
+            # a redirection word: skipped, and its target too when it is the next word (> log)
+            if [[ "$w" =~ ^[0-9]*(\&?\>\>?|\<\<?\<?|\>\||\>\&|\<\&)(.*)$ ]]; then
+                [ -n "${BASH_REMATCH[2]}" ] || skip=1
+                continue
+            fi
             # PATH=...: the commands after it are looked up there ($HOME, $PATH and ~ expanded); a
-            # value with anything else to expand makes the rest of the gate unknown: not checked
+            # value with anything else to expand makes the rest unknown: not checked
             case "$w" in
                 PATH=*)
                     v="${w#PATH=}"
                     v="${v//\$\{HOME\}/$HOME}" v="${v//\$HOME/$HOME}"
-                    v="${v//\$\{PATH\}/$gpath}" v="${v//\$PATH/$gpath}"
+                    v="${v//\$\{PATH\}/$spath}" v="${v//\$PATH/$spath}"
                     case "$v" in "~"*) v="$HOME${v#\~}" ;; esac
                     v="${v//:~/:$HOME}"
-                    case "$v" in *'$'* | *'`'*) unknown=1 ;; esac
-                    case "${w#PATH=}" in *Q*) unknown=1 ;; esac
-                    gpath="$v"; continue ;;
+                    case "$v" in *'$'* | *'`'*) sunknown=1 ;; esac
+                    case "${w#PATH=}" in *Q*) sunknown=1 ;; esac
+                    spath="$v"; continue ;;
                 [A-Za-z_]*=*) continue ;;
             esac
-            [ "$unknown" -eq 0 ] || return 0
+            cmd=1
+            [ "$sunknown" -eq 0 ] || break
             case "$w" in *'$'* | *'`'*) break ;; esac
             case "$w" in
                 */*) [ -x "$w" ] || [ -x "$repo/$w" ] || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
-                *) (PATH="$gpath"; command -v "$w" >/dev/null 2>&1) || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
+                *) (PATH="$spath"; command -v "$w" >/dev/null 2>&1) || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
             esac
             break
         done
+        # no command in it: a statement, whose PATH (and unknown value) the later commands keep
+        [ "$cmd" -eq 1 ] || gpath="$spath" unknown="$sunknown"
     done
 }
 
