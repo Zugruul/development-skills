@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.62.3 — 2026-12-01
+
+- fix(herdr-graph-engineering): record finished investigations, action items to NEEDS YOU (#696) (`3bed6300`)
+
 ### v0.62.2 — 2026-12-01
 
 - fix(herdr-graph-engineering): panel PR references look and act like links (#702) (`6a0cb51d`)
