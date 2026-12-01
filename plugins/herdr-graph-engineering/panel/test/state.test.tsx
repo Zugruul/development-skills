@@ -166,3 +166,10 @@ test('wide pane: a click on a tab name of the preview opens the detail on that t
   assert.equal(next.mode, 'detail');
   assert.equal(next.tab, 'goals');
 });
+
+test('keys: Enter and Tab in one burst with letters keep their meaning', () => {
+  // a fast "n Enter" reaches Ink as one input "n\r": the Enter must still act
+  assert.deepEqual(keysToIntents('n\r', NO_KEY, 'list'), [{type: 'nextNeeds'}, {type: 'activate'}]);
+  assert.deepEqual(keysToIntents('j\t', NO_KEY, 'list'), [{type: 'move', delta: 1}, {type: 'tab', delta: 1}]);
+  assert.deepEqual(keysToIntents('y\r', NO_KEY, 'popup'), [{type: 'submit'}, {type: 'submit'}]);
+});
