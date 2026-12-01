@@ -650,6 +650,35 @@ tick_repo() { # repo dir
 # E.9 The timer, one process per user: a tick every HERDR_GRAPH_TICK_EVERY seconds (60). It ends
 # when `herdr agent list` fails 3 times in a row, or after 30 min with no open lane. --ensure
 # starts it only when its pid file names no live process.
+# newest_scripts: the scripts folder of the newest installed copy of this plugin beside this one (a
+# client's plugin cache keeps one folder per version), else this one (a checkout updated in place)
+newest_scripts() {
+    local name best="$HERE" bestv v d
+    name="$(jq -r '.name // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
+    bestv="$(jq -r '.version // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
+    [ -n "$name" ] || { printf '%s\n' "$HERE"; return; }
+    for d in "$HERE"/../../*/; do
+        d="${d%/}"
+        [ -f "$d/scripts/engine.sh" ] && [ "$(jq -r '.name // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)" = "$name" ] || continue
+        v="$(jq -r '.version // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)"
+        [ -n "$v" ] || continue
+        if [ "$(printf '%s\n%s\n' "$bestv" "$v" | sort -V | tail -1)" = "$v" ] && [ "$v" != "$bestv" ]; then
+            best="$(cd "$d/scripts" && pwd)" bestv="$v"
+        fi
+    done
+    printf '%s\n' "$best"
+}
+
+# loop_restart PIDFILE: self-update.sh asked for it (loop.restart): the loop hands over to the newest
+# installed copy (its own engine.sh loop --ensure) and ends, so a loop never keeps running old code
+loop_restart() {
+    local pidf="$1" s
+    rm -f "$(dirname "$pidf")/loop.restart"
+    s="$(newest_scripts)"
+    [ "$(cat "$pidf" 2>/dev/null)" != "$$" ] || rm -f "$pidf"
+    (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL bash "$s/engine.sh" loop </dev/null >/dev/null 2>&1 &)
+}
+
 loop() {
     local pidf every fails=0 idle=0 ensure="$1" waited step
     pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
@@ -662,6 +691,7 @@ loop() {
         return 0
     fi
     printf '%s\n' "$$" >"$pidf"
+    printf '%s\n' "$HERE" >"$(dirname "$pidf")/loop.code"
     every="${HERDR_GRAPH_TICK_EVERY:-60}"
     case "$every" in '' | *[!0-9.]*) every=60 ;; esac
     while :; do
@@ -681,6 +711,7 @@ loop() {
             step="$(awk -v w="$waited" -v e="$every" 'BEGIN { s = e - w; print (s > 5 ? 5 : s) }')"
             sleep "$step"
             waited="$(awk -v w="$waited" -v s="$step" 'BEGIN { print w + s }')"
+            if [ -f "$(dirname "$pidf")/loop.restart" ]; then loop_restart "$pidf"; return 0; fi
             if [ -f "$(dirname "$pidf")/gh/refresh.request" ]; then
                 env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" refresh >/dev/null 2>&1
                 env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act >/dev/null 2>&1

@@ -2,8 +2,8 @@
 # section-looprestart.sh -- sourced by run-tests.sh; do not run standalone.
 # The engine's timer (engine.sh loop) restarts on new code: self-update.sh leaves loop.restart after
 # a change, and the running loop then starts the newest installed copy of the plugin beside its own
-# (or its own folder, for a checkout that was updated in place) and ends. loop.pid names the
-# scripts folder the loop runs from: loop.code (loop.pid holds only the pid).
+# (or its own folder, for a checkout that was updated in place) and ends. loop.code names the
+# scripts folder the loop runs from (loop.pid holds only the pid).
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 echo "== looprestart: the loop restarts on the new code =="
 
