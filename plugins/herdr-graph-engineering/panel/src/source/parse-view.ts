@@ -11,9 +11,14 @@ const isObject = (v: unknown): v is Raw => typeof v === 'object' && v !== null &
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
 const arr = <T>(v: unknown): readonly T[] => (Array.isArray(v) ? (v as T[]) : []);
 
+/** The view.json format this panel reads (the engine's `view_version`). */
+export const VIEW_VERSION = 1;
+
 export interface Parsed {
   readonly lanes: readonly Lane[];
   readonly skipped: number;
+  /** The highest view_version above VIEW_VERSION, or null: the panel asks to update the plugin. */
+  readonly newer: number | null;
 }
 
 /** Throws only for text that is not JSON or not an array; the caller keeps the last good lanes. */
@@ -22,11 +27,14 @@ export function parseView(text: string): Parsed {
   if (!Array.isArray(data)) throw new Error('view.json is not an array');
   const lanes: Lane[] = [];
   let skipped = 0;
+  let newer: number | null = null;
   for (const raw of data) {
+    const version = isObject(raw) && typeof raw['view_version'] === 'number' ? Math.floor(raw['view_version']) : 0;
+    if (version > VIEW_VERSION && (newer === null || version > newer)) newer = version;
     const lane = toLane(raw);
     if (lane) lanes.push(lane); else skipped += 1;
   }
-  return {lanes, skipped};
+  return {lanes, skipped, newer};
 }
 
 /** The `gh` block, or null when it is missing or not an object. */

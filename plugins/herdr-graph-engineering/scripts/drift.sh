@@ -61,10 +61,8 @@ done
 require_tools jq yq git
 
 # On the panel path (HERDR_GRAPH_PANEL) the view is view.json as it is (status.sh --cached): no tick
-# is run or requested there; the loop keeps view.json current. On the event path (HERDR_GRAPH_EVENT
-# alone) each read rebuilds view.json (status.sh runs a tick that never waits), so the read after
-# the screens carries what they said (live.json) and an agent that finished, blocked or asks is
-# an event now, not at the loop's next tick.
+# is run or requested there; the loop keeps view.json current. An event (HERDR_GRAPH_EVENT alone:
+# notify.sh, signal.sh) reads a current view: its events follow the agents' live state.
 cached=()
 [ -z "${HERDR_GRAPH_PANEL:-}" ] || cached=(--cached)
 view() { bash "$HERE/status.sh" --json --no-gh ${cached[@]+"${cached[@]}"} ${args[@]+"${args[@]}"} 2>/dev/null || echo '[]'; }

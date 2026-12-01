@@ -1,6 +1,17 @@
 # Graph panel in Ink
 
-The new graph side panel (plan: `docs/panel-ink-plan.md` at the repository root). It needs Node 20 or later. It shows mocked data (`src/model/fixture.ts`), or one lane folder's `view.json` with `--view-dir`. It runs no plugin script, calls no Herdr command and calls no `gh`: GitHub facts come only from the facts cache through `view.json`, and `r` asks `engine.sh facts --refresh`.
+The new graph side panel (plan: `docs/panel-ink-plan.md` at the repository root). It needs Node 20 or later. It calls no `gh`: GitHub facts come only from the facts cache through `view.json`, and `r` asks `engine.sh facts --refresh`. Actions (focus, answer, close, open) are still mocked: they come in PR 3.
+
+It shows your real lanes (`src/source/live-source.ts`):
+
+| Data | Where from | When it is read |
+| --- | --- | --- |
+| Lanes | `view.json` of each lane folder; `scripts/panel-sources.sh` finds the folders (`lane_repos`) | the folders at the start and when the repository registry (`$XDG_STATE_HOME/herdr-graph/repos`) changes; each `view.json` when it changes (watch, and a `stat` every second) |
+| Orchestrator needs | `needs` of each session file (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`), through `yq -o=json` | once per changed session file |
+| GitHub stale line | the facts fetcher's `$XDG_STATE_HOME/herdr-graph/gh/status.json`, as `ghfacts.sh stale-line` words it; an alert line in the footer | when the file changes |
+| Durations | a clock that moves "now" every 30 s | no file, no spawn |
+
+While nothing changes it starts no process. A missing or bad `view.json` keeps its last good lanes, and an alert line says why. A `view.json` with a newer `view_version` than 1 asks you to update the plugin.
 
 The bash panel (`scripts/panel.sh`) stays the default. `scripts/panel-ink.sh` starts this panel only with `GRAPH_PANEL=ink` in the environment or a `panel=ink` line in the plugin config file (`$HERDR_PLUGIN_CONFIG_DIR/config`). Without Node 20 or without `dist/panel.mjs` it starts the bash panel and shows the reason in its footer.
 
@@ -12,11 +23,14 @@ The bash panel (`scripts/panel.sh`) stays the default. `scripts/panel-ink.sh` st
 cd plugins/herdr-graph-engineering/panel
 npm ci                         # packages only in this folder, never global
 npm start                      # builds dist/panel.mjs, then runs it in this terminal
-node dist/panel.mjs --live     # the mock engine moves a gate every 3 s
+node dist/panel.mjs            # your real lanes (what the launcher starts)
+node dist/panel.mjs --mock     # mocked data (src/model/fixture.ts)
+node dist/panel.mjs --live     # mocked data; the mock engine moves a gate every 3 s
 node dist/panel.mjs --big 8    # 136 lanes, for speed
 node dist/panel.mjs --timings  # the footer shows input to React layout (not terminal output)
-node dist/panel.mjs --view-dir DIR [--poll-only] [--poll-ms N]   # read DIR/view.json on change
+node dist/panel.mjs --view-dir DIR [--poll-only] [--poll-ms N]   # only DIR/view.json, no discovery
 node dist/panel.mjs --probe    # prints time to first frame, then exits
+node dist/panel.mjs --exit-after 5000   # ends after 5 s
 ```
 
 Make the terminal at least 110 columns wide to see the list and the lane preview side by side.
@@ -48,7 +62,8 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 
 ```bash
 npm run typecheck   # tsc --noEmit
-npm test            # node --test: model, state, store, input, render, FileSource, facts age
+npm test            # node --test: model, state, store, input, render, FileSource, LiveSource, facts age
 npm run build && node bench/pty-bench.mjs --rounds 40 > bench/results.json   # input and view.json change to terminal output, in a PTY
+node bench/pty-bench.mjs --files-only --rounds 10   # only the view.json rows (tests/section-panel-ink.sh checks their targets)
 FORCE_COLOR=3 npm run capture   # text captures in captures/
 ```

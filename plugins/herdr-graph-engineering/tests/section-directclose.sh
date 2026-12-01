@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # section-directclose.sh -- sourced by run-tests.sh; do not run standalone.
-# Only a checked close moves a lane file to closed/: lane.sh close refuses a lane that is not DONE,
+# Only a checked close moves a lane file to closed/: lane.sh close runs only inside engine.sh close
+# (its mark HERDR_GRAPH_ENGINE_CLOSE), and there it refuses a lane that is not DONE,
 # a paused lane, a lane without the close permission (the user's yes or auto-close), and a lane
 # whose own PR is open. The panel's worktree-removed action and the adopt recipe go through
 # engine.sh close.
@@ -20,7 +21,7 @@ dcdone() { # lane: a finished investigate lane, done by its report
 }
 dcclose() { # name lane expected-text [args]
     local out rc
-    out="$(dc lane close --repo "$DC_REPO" --lane "$2" "${@:4}" 2>&1)"; rc=$?
+    out="$(HERDR_GRAPH_ENGINE_CLOSE=1 dc lane close --repo "$DC_REPO" --lane "$2" "${@:4}" 2>&1)"; rc=$?
     check_rc "$1: refused" 6 "$rc"
     check "$1: says why" "$3" "$out"
     check "$1: the lane file stays open" "open" "$(dcopen "$2")"
@@ -39,11 +40,39 @@ dcclose "a paused lane" pz "paused" --permission "the user said yes"
 dcdone op
 yq -i '.pr = "https://github.com/o/r/pull/3" | .facts.pr = {"number": 3, "url": "https://github.com/o/r/pull/3", "state": "OPEN"}' "$DC_DIR/op.yaml"
 dcclose "a lane whose own PR is open" op "PR #3 is open" --permission "the user said yes"
-out="$(dc lane close --repo "$DC_REPO" --lane np --permission "the user said yes" 2>&1)"; rc=$?
+out="$(HERDR_GRAPH_ENGINE_CLOSE=1 dc lane close --repo "$DC_REPO" --lane np --permission "the user said yes" 2>&1)"; rc=$?
 check_rc "a done lane with the user's yes closes" 0 "$rc"
 check "its permission is recorded" "the user said yes" "$(yq -r '.close_permission.text' "$DC_DIR/closed/np.yaml")"
 dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
 check "the tick then records it closed" "closed" "$(yq -r .state "$DC_DIR/closed/np.yaml")"
+
+echo "== directclose: a close permission holds for one close only =="
+dcdone rs
+check "a done lane closes with the user's yes" "CLOSED rs" "$(dc engine close --repo "$DC_REPO" --lane rs --yes 2>&1)"
+dc lane restore --repo "$DC_REPO" --lane rs >/dev/null 2>&1
+check "a restore takes the close permission back" "none" "$(yq -r '.close_permission // "none"' "$DC_DIR/rs.yaml")"
+dc engine resume --repo "$DC_REPO" --lane rs >/dev/null 2>&1
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+check "the restored lane is asked again" "Close lane rs?" "$(yq -r '[.questions[] | select(.kind == "close" and .answer == null) | .text] | join(" | ")' "$DC_DIR/rs.yaml")"
+out="$(dc engine close --repo "$DC_REPO" --lane rs 2>&1)"; rc=$?
+check_rc "engine.sh close without a new yes is refused" 6 "$rc"
+check "it asks for the yes" "ask the user" "$out"
+check "the restored lane stays open" "open" "$(dcopen rs)"
+dcdone ow
+dc lane own --repo "$DC_REPO" --lane ow --kind tab --intent >/dev/null
+# as engine.sh close calls it (the engine's mark set)
+out="$(HERDR_GRAPH_ENGINE_CLOSE=1 dc lane close --repo "$DC_REPO" --lane ow --permission "the user said yes" 2>&1)"; rc=$?
+check_rc "a close refused for an owned entry" 6 "$rc"
+check "records no close permission" "none" "$(yq -r '.close_permission // "none"' "$DC_DIR/ow.yaml")"
+
+echo "== directclose: only engine.sh close moves the file =="
+dcdone px
+out="$(dc lane close --repo "$DC_REPO" --lane px --permission whatever 2>&1)"; rc=$?
+check_rc "lane.sh close with any --permission text, outside engine.sh close: refused" 6 "$rc"
+check "it names engine.sh close" "engine.sh close" "$out"
+check "the done lane stays open" "open" "$(dcopen px)"
+check "and records no close permission" "none" "$(yq -r '.close_permission // "none"' "$DC_DIR/px.yaml")"
+check "engine.sh close --yes still closes it" "CLOSED px" "$(dc engine close --repo "$DC_REPO" --lane px --yes 2>&1)"
 
 echo "== directclose: the panel and the adopt recipe use engine.sh close =="
 dc lane set --repo "$DC_REPO" --lane wk --key workspace --value w9 >/dev/null
@@ -55,6 +84,12 @@ check_absent "and never lane.sh close" 'lane.sh" close' "$(sed -n '/^worktree-re
 recipe="$(awk '/^## / {f = ($0 == "## Adopting an agent")} f' "$PLUGIN/references/closing.md")"
 check "the adopt recipe closes with engine.sh close" 'engine.sh" close' "$recipe"
 check_absent "and never with lane.sh close" 'lane.sh" close' "$recipe"
+xprompt="$(grep -n 'pressed close on it in the graph panel' "$PLUGIN/scripts/panel.sh")"
+# shellcheck disable=SC2016  # the prompt text as panel.sh holds it, its variables not expanded
+check "the panel's [x] prompt closes with engine.sh close --yes" 'engine.sh close --lane $name --repo $root --yes' "$xprompt"
+check_absent "and removes no worktree by hand" "remove its worktree" "$xprompt"
+check_absent "no prompt, skill or reference names lane.sh close" "lane.sh close" \
+    "$(cat "$PLUGIN/scripts/panel.sh" "$PLUGIN/scripts/panel-action.sh" "$PLUGIN"/skills/*/SKILL.md "$PLUGIN"/references/*.md | sed 's/lane\.sh" close/lane.sh close/g')"
 dc lane new --repo "$DC_REPO" --lane ad --pattern adopt --idea "what it did" >/dev/null
 dc lane node --repo "$DC_REPO" --lane ad --node work --status "done" --result pass --ref "$DC_TMP/report.md" >/dev/null 2>&1
 check "a finished adopt lane is done" "done" "$(yq -r .state "$DC_DIR/ad.yaml")"

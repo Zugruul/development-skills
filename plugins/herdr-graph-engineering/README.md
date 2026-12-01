@@ -72,6 +72,12 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 
 `scripts/engine.sh` moves every lane: one stored state per lane (planning, working, reviewing, landable, merged, done, closed), one writer, one tick that reads the facts (the lane's own pull request, Herdr, the gates), applies the moves they prove, starts ready agents and gates, lands what auto-merge may merge, settles merged lanes and closes them when auto-close is on (and, with close-on-merge, on by default, a merged lane with no work planned after the merge: its unmet done criteria are superseded by the merge, never met; `references/closing.md`), and prints one line per lane that names who acts. It runs after every event and on a one-minute timer (`engine.sh loop`, started by Herdr and by every client's session start). The readers (`status.sh`, the panel, `resume.sh`) read the `view.json` it writes. `engine.sh replaces` the scripts an orchestrator kept outside the repository to land, bump, merge or loop over lanes: none is needed.
 
+### GitHub calls
+
+GitHub's limits are per user, so the GitHub cost grows with repositories, not with lanes. One fetcher per user (`ghfacts.sh fetch`, from the timer) sends one batched GraphQL query per repository at most every `HERDR_GRAPH_GH_EVERY` seconds (60). It reads every pull request a lane names: state, head, draft, review decision, reviews, mergeable, the CI checks, who merged, and whether the repository permits rebase. It writes `<git-common-dir>/herdr-graph/gh-facts.json`. Ticks, events, the panel, `merge.sh check` and the merge sweep read only that cache. The only direct calls left are the writes (`gh pr ready`, `gh pr merge`), one fresh `gh pr view` of the one pull request right before `merge.sh run` merges it, and reads that never change and are kept in the cache (a failed check run's billing annotations; for an atomic lane, `rebaseable` once per head). The ETag request on the pull request list is off (`HERDR_GRAPH_GH_ETAG=1` turns it on): a finished CI check does not change that list, so a `304` would hide it.
+
+Every `gh` call goes through `scripts/src/gh.sh`: one rate budget per user (a lock and `~/.local/state/herdr-graph/gh/budget`), at most `HERDR_GRAPH_GH_BURST` calls at once (5) and `HERDR_GRAPH_GH_PER_MIN` a minute (20; `0` turns the rate off). A call with no token waits up to `HERDR_GRAPH_GH_WAIT` seconds (20) for the next one, else it does not run (exit 76, `GitHub calls wait: ...`). A rate-limit answer (HTTP 429, a primary or secondary limit, abuse detection) stops every call of the user until `Retry-After`, else `x-ratelimit-reset`, else 60 s doubled per limited answer, at most 15 min. Nothing retries in a loop. The panel shows `GitHub facts stale ...` meanwhile. Each stored error keeps gh's own message.
+
 Old plugin versions are sunset: update every client (auto-update does all four: Claude Code, Herdr, Codex and OpenCode); `engine.sh migrate` converts each old lane file once.
 
 ## Concepts
@@ -142,6 +148,8 @@ A role lists kinds in order of preference (`kind: [claude, codex, opencode]`). T
 
 Read roles (`investigator`, `reviewer`, `pr-reviewer`, `planner`) run in each kind's normal mode. The CLI read-only modes stop what these roles must do: write the report or draft to a file outside the checkout, and run the tests.
 
+The `browser-checker` role is a read role too. It checks a front-end change in a real browser with a throwaway harness: the page's real server template rendered with fixture data, its real client script and libraries, only the AJAX or `fetch` layer stubbed, served on 127.0.0.1 and driven with Playwright. The harness stays outside the checkout. A lane gets it as a `browser-check` node after the gate; no shipped pattern has one, because a pattern cannot test which files a change touches. The orchestrator adds the node to the lane's graph and offers it as `custom` (`references/browser-check.md`). It complements an end-to-end test, and it holds only while the stub answers like the real endpoint.
+
 | Kind | CLI read-only mode | Why it is not used |
 |---|---|---|
 | claude | `--disallowedTools Edit Write NotebookEdit` | blocks the Write tool, so the report could only be written through the shell. A path-scoped deny (`Edit(./**)`) needs shell quoting that the start path does not guarantee. |
@@ -189,6 +197,7 @@ guard.sh check --repo DIR --base REF [--allow FILE]     the preservation check: 
 status.sh [--text|--line|--json] [--fetch]              the picture of every lane (display, tab bar), lane files plus live agents; gh only with --fetch
 drift.sh [--repo R] [--quiet] [--gate-stall M]          where lane files, live agents and gates disagree, with the command to fix it
 check-pattern.sh (FILE | --name P)                      validate a pattern
+lane-types.sh --recommend P [--stack] [--custom N]      every lane type for the lane type question, ranked, recommended first
 make-review-stack.sh --pr URL --pr URL ... --out FILE    the graph for reviewing related pull requests
 review-owner.sh --pr URL                                the open lane (any repository) and live agent that own a reviewed pull request
 check.sh                                                inside Herdr?

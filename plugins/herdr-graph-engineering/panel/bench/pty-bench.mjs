@@ -2,7 +2,8 @@
 // `script` gives the panel a PTY; this process writes its stdin and timestamps
 // every chunk of its stdout. A latency is the time from the write (or the mv)
 // to the first output byte that answers it.
-// Run: node bench/pty-bench.mjs [--rounds N] > bench/results.json
+// Run: node bench/pty-bench.mjs [--rounds N] [--files-only] > bench/results.json
+// --files-only skips the input rows (tests/section-panel-ink.sh checks the view.json rows).
 import {spawn} from 'node:child_process';
 import {mkdtempSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -151,7 +152,7 @@ const result = {
   node: process.version,
   pane: '80 x 50',
   rounds: ROUNDS,
-  input_to_terminal_output_ms: await inputBench(),
+  ...(process.argv.includes('--files-only') ? {} : {input_to_terminal_output_ms: await inputBench()}),
   view_change_to_terminal_output_ms: {
     'watch (debounce 20 ms)': await fileBench('watch'),
     'poll only (every 1000 ms)': await fileBench('poll'),

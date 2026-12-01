@@ -27,8 +27,8 @@ chmod +x "$K_TMP/bin/node"
 # kl [env...]: run the launcher of the scratch plugin with the stub node first on PATH
 kl() { env -u GRAPH_PANEL -u GRAPH_PANEL_NOTE HERDR_PLUGIN_CONFIG_DIR="$K_TMP/cfg" PATH="$K_TMP/bin:$PATH" "$@" bash "$K_PLUG/scripts/panel-ink.sh" 2>&1; }
 
-check "launcher: no setting starts the bash panel" "bash-panel note=" "$(kl)"
-check_absent "launcher: no setting does not start Ink" "ink-panel" "$(kl)"
+check "launcher: no setting starts the Ink panel (the default)" "ink-panel" "$(kl)"
+check_absent "launcher: no setting does not start the bash panel" "bash-panel" "$(kl)"
 check "launcher: GRAPH_PANEL=ink starts the Ink panel" "ink-panel $K_PLUG/panel/dist/panel.mjs" "$(kl GRAPH_PANEL=ink)"
 printf 'refresh=10s\npanel=ink\n' >"$K_TMP/cfg/config"
 check "launcher: panel=ink in the config file starts the Ink panel" "ink-panel" "$(kl)"
@@ -55,6 +55,21 @@ check "plugin: the Ink bundle is committed" "panel.mjs" "$(ls "$PLUGIN/panel/dis
 check "plugin: the bash panel shows the launcher's note in its footer" "note-from-launcher" \
     "$(cd "$K_TMP" && GRAPH_PANEL_NOTE=note-from-launcher NO_COLOR=1 XDG_CONFIG_HOME="$K_TMP/empty" XDG_STATE_HOME="$K_TMP/no-state" bash "$PLUGIN/scripts/panel.sh" --frame --width 60 2>&1)"
 
+# panel-sources.sh: the lane folders of the repositories lane_repos finds (the Ink panel's discovery),
+# only those that have a lane folder; a scratch registry, the stub herdr, no live state
+K_SRC="$(cd -P "$K_TMP" && pwd)/src"
+mkdir -p "$K_SRC/hs"
+echo '{}' >"$K_SRC/hs/state.json"
+for r in with-lanes no-lanes; do
+    git init -q -b main "$K_SRC/$r" && git -C "$K_SRC/$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+done
+mkdir -p "$K_SRC/with-lanes/.git/herdr-graph" "$K_SRC/state/herdr-graph"
+printf '%s\n%s\n' "$K_SRC/with-lanes" "$K_SRC/no-lanes" >"$K_SRC/state/herdr-graph/repos"
+out="$(cd "$K_TMP" && XDG_STATE_HOME="$K_SRC/state" HERDR_STUB_DIR="$K_SRC/hs" bash "$PLUGIN/scripts/panel-sources.sh" 2>&1)"
+check "panel-sources: a repository with a lane folder gives its folder" "$K_SRC/with-lanes/.git/herdr-graph" "$out"
+check_absent "panel-sources: a repository without a lane folder is left out" "no-lanes" "$out"
+check_rc "panel-sources: one line per lane folder" 1 "$(printf '%s\n' "$out" | grep -c .)"
+
 # The rest needs a real Node 20 or later
 if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' 2>/dev/null; then
     echo "SKIP panel-ink: Node tests, bundle and gh checks need Node 20 or later on PATH"
@@ -65,8 +80,8 @@ else
     printf '#!/usr/bin/env bash\necho "$*" >>"%s/gh-calls"\n' "$K_TMP" >"$K_TMP/gh-bin/gh"
     chmod +x "$K_TMP/gh-bin/gh"
     : >"$K_TMP/gh-calls"
-    (cd "$K_TMP" && PATH="$K_TMP/gh-bin:$PATH" GRAPH_GH="$K_TMP/gh-bin/gh" node "$PLUGIN/panel/dist/panel.mjs" --dump-fixture "$K_TMP/view/view.json" >/dev/null 2>&1)
-    for args in "--probe" "--probe --view-dir $K_TMP/view"; do
+    (cd "$K_TMP" && PATH="$K_TMP/gh-bin:$PATH" GRAPH_GH="$K_TMP/gh-bin/gh" node "$PLUGIN/panel/dist/panel.mjs" --mock --dump-fixture "$K_TMP/view/view.json" >/dev/null 2>&1)
+    for args in "--probe --mock" "--probe --view-dir $K_TMP/view"; do
         # shellcheck disable=SC2086  # the arguments split on purpose
         (cd "$K_TMP" && PATH="$K_TMP/gh-bin:$PATH" GRAPH_GH="$K_TMP/gh-bin/gh" timeout 20 node "$PLUGIN/panel/dist/panel.mjs" $args --width 100 --height 40 </dev/null >"$K_TMP/out" 2>"$K_TMP/err")
         check "ink panel ($args): draws its first frame" "first frame" "$(cat "$K_TMP/err")"
@@ -76,6 +91,47 @@ else
     check_rc "ink panel: a run spawns no gh" 0 "$(wc -l <"$K_TMP/gh-calls" | tr -d ' ')"
     check_absent "ink panel: the source never names the gh CLI as a command" "spawn('gh'" "$(cat "$PLUGIN"/panel/src/*/*.ts "$PLUGIN"/panel/src/*.tsx 2>/dev/null)"
     check "ink panel: refresh asks the facts cache through the engine" "engine.sh facts --refresh" "$(cat "$PLUGIN/panel/src/source/effects.ts" 2>&1)"
+
+    # The real data path, as the launcher starts it (no flag): the lane folders from panel-sources.sh,
+    # the orchestrator needs from a session file, the GitHub stale line from status.json. Counting
+    # wrappers for jq, yq, git and herdr: the start may run them, an idle panel runs none.
+    K_ST="$K_SRC/state"
+    (cd "$K_TMP" && node "$PLUGIN/panel/dist/panel.mjs" --mock --dump-fixture "$K_SRC/with-lanes/.git/herdr-graph/view.json" >/dev/null 2>&1)
+    mkdir -p "$K_ST/herdr-graph/sessions" "$K_ST/herdr-graph/gh" "$K_TMP/count-bin"
+    printf 'needs:\n  - id: 1\n    text: pick-a-name-need\n    prompts: [use foo]\n' >"$K_ST/herdr-graph/sessions/orch-1.yaml"
+    printf '{"stale_since":"2026-12-01T01:02:00Z","backoff_until":"2026-12-01T01:17:00Z","kind":"ratelimit"}\n' >"$K_ST/herdr-graph/gh/status.json"
+    for t in jq yq git herdr; do
+        real="$(command -v "$t")"
+        printf '#!/usr/bin/env bash\necho "%s $*" >>"%s/spawns"\nexec "%s" "$@"\n' "$t" "$K_TMP" "$real" >"$K_TMP/count-bin/$t"
+        chmod +x "$K_TMP/count-bin/$t"
+    done
+    : >"$K_TMP/spawns"
+    (cd "$K_TMP" && PATH="$K_TMP/count-bin:$K_TMP/gh-bin:$PATH" XDG_STATE_HOME="$K_ST" HERDR_STUB_DIR="$K_SRC/hs" GRAPH_GH="$K_TMP/gh-bin/gh" \
+        timeout 20 node "$PLUGIN/panel/dist/panel.mjs" --exit-after 4500 --width 120 --height 50 </dev/null >"$K_TMP/real-out" 2>"$K_TMP/real-err") &
+    K_PID=$!
+    sleep 2.5
+    K_AT_IDLE="$(wc -l <"$K_TMP/spawns" | tr -d ' ')"
+    wait "$K_PID"
+    K_AT_END="$(wc -l <"$K_TMP/spawns" | tr -d ' ')"
+    check "ink panel (real data): draws a lane of the discovered lane folder" "checkout-retry" "$(cat "$K_TMP/real-out")"
+    check "ink panel (real data): draws the orchestrator need of the session file" "pick-a-name-need" "$(cat "$K_TMP/real-out")"
+    check "ink panel (real data): the GitHub stale line is an alert line" "GitHub facts stale since" "$(cat "$K_TMP/real-out")"
+    check_absent "ink panel (real data): no crash" "Error" "$(cat "$K_TMP/real-err")"
+    check "ink panel (real data): the start found the folders (it ran the tools)" "git" "$(cat "$K_TMP/spawns")"
+    check_rc "ink panel (real data): no jq, yq, git or herdr spawn while idle ($K_AT_IDLE at 2.5 s, $K_AT_END at the end)" "$K_AT_IDLE" "$K_AT_END"
+    check_rc "ink panel (real data): a run spawns no gh" 0 "$(wc -l <"$K_TMP/gh-calls" | tr -d ' ')"
+
+    # view.json mv to terminal output in a real PTY (bench/pty-bench.mjs), against the section 8
+    # targets: watch p95 <= 60 ms and max <= 250 ms; poll only max <= 1,100 ms; no round missed
+    if ! command -v script >/dev/null 2>&1; then
+        echo "SKIP panel-ink: the PTY bench needs script (util-linux or BSD)"
+    else
+        bench="$(cd "$PLUGIN/panel" && timeout 120 node bench/pty-bench.mjs --files-only --rounds 10 2>/dev/null)"
+        check "ink panel bench: watch, mv to output within p95 60 ms, max 250 ms" "watch ok" \
+            "$(jq -r '.view_change_to_terminal_output_ms["watch (debounce 20 ms)"] | if .missed == 0 and .p95 <= 60 and .max <= 250 then "watch ok" else "watch \(.)" end' <<<"$bench" 2>&1)"
+        check "ink panel bench: poll only, mv to output within 1,100 ms" "poll ok" \
+            "$(jq -r '.view_change_to_terminal_output_ms["poll only (every 1000 ms)"] | if .missed == 0 and .max <= 1100 then "poll ok" else "poll \(.)" end' <<<"$bench" 2>&1)"
+    fi
 
     if [ ! -d "$PLUGIN/panel/node_modules" ]; then
         echo "SKIP panel-ink: node --test and the bundle check need panel/node_modules (run npm ci in panel/)"
