@@ -22,6 +22,11 @@ kcache() { printf '%s/.git/herdr-graph/gh-facts.json' "$K_TMP/$1"; }
 # kold REPO...: the cache's last fetch long ago (the interval has passed)
 kold() { local r; for r in "$@"; do [ -f "$(kcache "$r")" ] && jq '.fetched_at = "2000-01-01T00:00:00Z"' "$(kcache "$r")" >"$K_TMP/c.tmp" && mv "$K_TMP/c.tmp" "$(kcache "$r")"; done; }
 kst() { jq -r "$1" "$K_STATE/herdr-graph/gh/status.json" 2>/dev/null; }
+# klift: the backoff is over, in the fetcher's status and in the per-user gh budget (src/gh.sh)
+klift() {
+    jq '.backoff_until = "2000-01-01T00:00:00Z"' "$K_STATE/herdr-graph/gh/status.json" >"$K_TMP/s.tmp" && mv "$K_TMP/s.tmp" "$K_STATE/herdr-graph/gh/status.json"
+    rm -f "${K_STATE:?}/herdr-graph/gh/budget"
+}
 # krepo NAME ORIGIN LANES: a repository with LANES open lanes, each with its own pull request
 # (numbers from the name's base: a 1..8, b 11..18) and branch; the first through lane.sh (it
 # registers the repository), the others copies of its lane file
@@ -101,7 +106,7 @@ check "the panel says the facts are stale" "GitHub facts stale since" "$(kx pane
 kx engine tick --repo "$K_TMP/a" >/dev/null 2>&1
 check "a tick marks the lane's facts unknown, nothing moves on them" "GitHub facts stale since" "$(yq -r '.facts.pr.error // ""' "$K_TMP/a/.git/herdr-graph/x2.yaml")"
 rm -f "$K_GH/gh-ratelimit"
-jq '.backoff_until = "2000-01-01T00:00:00Z"' "$K_STATE/herdr-graph/gh/status.json" >"$K_TMP/s.tmp" && mv "$K_TMP/s.tmp" "$K_STATE/herdr-graph/gh/status.json"
+klift
 kold a b; kclear
 out="$(kx ghfacts fetch 2>&1)"
 check "the time passed and the limit is gone: it fetches again" "FETCHED" "$out"
@@ -123,7 +128,7 @@ out="$(kx engine facts --refresh 2>&1)"; rc=$?
 check_rc "during backoff: exit 4" 4 "$rc"
 check "it says until when" "BACKOFF until" "$out"
 check "and makes no gh call" "[0]" "[$(kcalls)]"
-jq '.backoff_until = "2000-01-01T00:00:00Z"' "$K_STATE/herdr-graph/gh/status.json" >"$K_TMP/s.tmp" && mv "$K_TMP/s.tmp" "$K_STATE/herdr-graph/gh/status.json"
+klift
 kold a b; kclear
 out="$(kx engine facts --refresh 2>&1)"; rc=$?
 check_rc "a forced refresh: exit 0" 0 "$rc"
