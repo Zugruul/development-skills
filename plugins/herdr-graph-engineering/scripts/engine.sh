@@ -775,7 +775,7 @@ start_node() {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
             sed -e "s|{node}|$node|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g"
         brief_inputs "$r" "$n" "$node" "$lj"
-        printf '\n## Brief\n%s\n'"$(jq -r --arg n "$node" '.graph[$n].brief // ""' <<<"$lj")"
+        printf '\n## Brief\n%s\n' "$(jq -r --arg n "$node" '.graph[$n].brief // ""' <<<"$lj")"
     } >"$bf.brief.md"
     out="$(bash "$HERE/brief.sh" send --agent "$name" --pane "$pane" --file "$bf.brief.md" 2>&1)" ||
         { printf 'DO %s brief %s; why: brief.sh: %s (the agent runs; send %s.brief.md)\n' "$n" "$node" "$(head -1 <<<"$out")" "$bf"; return 1; }
