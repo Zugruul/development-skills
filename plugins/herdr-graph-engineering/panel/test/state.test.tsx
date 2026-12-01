@@ -9,11 +9,15 @@ import type {Lane} from '../src/model/types.js';
 import {keysToIntents, keyToIntent} from '../src/input/keys.js';
 import {mouseIntents} from '../src/input/mouse.js';
 import {createStore} from '../src/state/store.js';
-import {INITIAL, NO_EXTENT, scrolled, selectedLane, update, type Context, type PanelState} from '../src/state/update.js';
+import {panelLayout} from '../src/model/layout.js';
+import {INITIAL, listScroll, NO_EXTENT, scrolled, selectedLane, update, type Context, type PanelState} from '../src/state/update.js';
+
+const ctxForHeight = (state: PanelState, height: number): Context => ctxFor(state, height);
 
 function ctxFor(state: PanelState, height = 20): Context {
   const rows = buildRows(FIXTURE, {flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: 60});
-  return {rows, lanes: new Map<string, Lane>(FIXTURE.lanes.map((l) => [laneKey(l), l])), listHeight: height, detail: NO_EXTENT, popup: NO_EXTENT};
+  return {rows, lanes: new Map<string, Lane>(FIXTURE.lanes.map((l) => [laneKey(l), l])), listHeight: height, detail: NO_EXTENT, popup: NO_EXTENT,
+    layout: panelLayout(62, height, state.mode)};
 }
 
 function run(state: PanelState, ...intents: Parameters<typeof update>[1][]): PanelState {
@@ -86,7 +90,7 @@ test('keys: Enter acts on a row in the list, and confirms in a popup or a field'
 
 test('mouse: a burst of notches is one wheel intent; a press is a click on its line', () => {
   const burst = '\x1b[<65;3;4M'.repeat(5) + '\x1b[<0;3;7M\x1b[<0;3;7m';
-  assert.deepEqual(mouseIntents(burst, 1), [{type: 'wheel', lines: 5}, {type: 'click', line: 6, col: 3}]);
+  assert.deepEqual(mouseIntents(burst, 1), [{type: 'wheel', lines: 5}, {type: 'click', line: 6, col: 1}]);
 });
 
 test('store: two intents before any render both apply, and the effect runs', async () => {
@@ -122,4 +126,50 @@ test('scrolled: lines, pages, wheel and edges stay inside the window (the indica
   assert.equal(scrolled(5, {type: 'move', delta: -9}, ext), 0);
   assert.equal(scrolled(0, {type: 'move', delta: 1}, {total: 5, rows: 10}), 0, 'content that fits does not scroll');
   assert.equal(scrolled(0, {type: 'answer'}, ext), null, 'other intents do not scroll');
+});
+
+test('detail in a narrow pane: a click on a tab name switches the tab; on a list row it shows that lane', () => {
+  // a pane 40 rows high: the list keeps 12 rows above the detail
+  const ctxFor = (s: PanelState): Context => ctxForHeight(s, 40);
+  const run = (s: PanelState, ...intents: Parameters<typeof update>[1][]): PanelState => intents.reduce((st, i) => update(st, i, ctxFor(st))[0], s);
+  // checkout-retry folded, so flaky-login-test is the next row of the short list
+  const open = run(INITIAL, {type: 'nextNeeds'}, {type: 'fold', open: false}, {type: 'activate'});
+  const ctx = ctxFor(open);
+  const d = ctx.layout.detail;
+  assert.ok(d && ctx.layout.listRows > 0 && d.top > ctx.layout.listRows - 1, 'the list keeps rows above the detail');
+  // the tab bar is the detail's second line: " graph  goals  activity  info "
+  const goals = run(open, {type: 'click', line: d.top + 1, col: d.left + 9});
+  assert.equal(goals.mode, 'detail');
+  assert.equal(goals.tab, 'goals');
+  const info = run(goals, {type: 'click', line: d.top + 1, col: d.left + 27});
+  assert.equal(info.tab, 'info');
+  // a click on another lane's row in the list: the detail follows the cursor, on the same tab
+  const ctxInfo = ctxFor(info);
+  const flakyRow = ctxInfo.rows.findIndex((r) => r.kind === 'lane' && r.lane.lane === 'flaky-login-test');
+  const line = flakyRow - listScroll(info, ctxInfo);
+  assert.ok(line >= 0 && line < ctxInfo.layout.listRows, 'flaky-login-test is a visible list row');
+  const other = run(info, {type: 'click', line, col: 2});
+  assert.equal(other.mode, 'detail');
+  assert.equal(selectedLane(other, ctxFor(other))?.lane, 'flaky-login-test');
+  assert.equal(other.tab, 'info');
+  // a click in the detail body does nothing
+  assert.deepEqual(run(info, {type: 'click', line: d.top + 4, col: 3}), info);
+});
+
+test('wide pane: a click on a tab name of the preview opens the detail on that tab', () => {
+  const s = run(INITIAL, {type: 'nextNeeds'});
+  const layout = panelLayout(130, 20, 'list');
+  const d = layout.detail;
+  assert.ok(d && d.left > layout.listWidth, 'the preview is right of the list');
+  const ctx = {...ctxFor(s), layout};
+  const [next] = update(s, {type: 'click', line: d.top + 1, col: d.left + 9}, ctx);
+  assert.equal(next.mode, 'detail');
+  assert.equal(next.tab, 'goals');
+});
+
+test('keys: Enter and Tab in one burst with letters keep their meaning', () => {
+  // a fast "n Enter" reaches Ink as one input "n\r": the Enter must still act
+  assert.deepEqual(keysToIntents('n\r', NO_KEY, 'list'), [{type: 'nextNeeds'}, {type: 'activate'}]);
+  assert.deepEqual(keysToIntents('j\t', NO_KEY, 'list'), [{type: 'move', delta: 1}, {type: 'tab', delta: 1}]);
+  assert.deepEqual(keysToIntents('y\r', NO_KEY, 'popup'), [{type: 'submit'}, {type: 'submit'}]);
 });

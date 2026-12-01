@@ -10,7 +10,7 @@
     "build": "esbuild src/main.tsx --bundle --platform=node --format=esm --target=node20 --outfile=dist/panel.mjs --banner:js=\"import {createRequire as __cr} from 'module'; const require = __cr(import.meta.url);\" --define:process.env.NODE_ENV='\"production\"' --log-level=warning --alias:react-devtools-core=./src/stub-devtools.ts --minify",
     "start": "npm run build && node dist/panel.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build:test && node --test --test-timeout=60000 dist-test/*.test.mjs",
+    "test": "npm run build && npm run build:test && node --test --test-timeout=60000 dist-test/*.test.mjs",
     "build:test": "esbuild test/*.test.tsx --bundle --platform=node --format=esm --target=node20 --outdir=dist-test --out-extension:.js=.mjs --packages=external --log-level=warning",
     "capture": "esbuild test/capture.tsx --bundle --platform=node --format=esm --target=node20 --outfile=dist-test/capture.mjs --packages=external --log-level=warning && node dist-test/capture.mjs"
   },
