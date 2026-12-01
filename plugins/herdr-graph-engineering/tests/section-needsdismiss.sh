@@ -98,5 +98,36 @@ row="$(ndrow '● no title given here' "$(nd panel --frame --width 60)")"
 out="$(ndclick 30 "$row" | nd panel --frame --width 60 --feed)"
 check "a click on the title text dismisses nothing" "● no title given here" "$out"
 
+echo "== needs dismiss: the bash panel keys move into, through and out of NEEDS YOU =="
+nd session add --list needs --title "Restart the chat" --text "Restart it so the hooks load." --prompt "/restart" >/dev/null
+nd lane new --repo "$ND_REPO" --lane k --pattern solo --idea x --gate true --branch feat/k >/dev/null
+nd lane ask --repo "$ND_REPO" --lane k --node impl --kind agent --title "Pick a host?" --text "Which host, a or b?" >/dev/null
+nd lane new --repo "$ND_REPO" --lane zz-work --pattern solo --idea x --gate true --branch feat/zz >/dev/null
+nd engine tick --repo "$ND_REPO" --no-gh >/dev/null 2>&1
+DOWN=$'\033[B' UP=$'\033[A'
+ndkeys() { local s="" i; for ((i = 0; i < $2; i++)); do s="$s$1"; done; printf '%s%s' "$s" "${3:-}" | nd panel --frame --width 60 --feed; }
+ndmarked() { grep -F -- "$1" <<<"$2" | head -1 | grep -c '^[^ ]'; }
+out="$(ndkeys "$DOWN" 1)"
+check "with nothing selected, down selects the first NEEDS YOU item" "1" "$(ndmarked '● Restart the chat' "$out")"
+out="$(ndkeys "$UP" 1)"
+check_absent "with nothing selected, up selects the last item, not a NEEDS YOU one" "›● Restart the chat" "$out"
+q=0 wl=0
+for n in $(seq 1 14); do
+    out="$(ndkeys "$DOWN" "$n")"
+    [ "$q" -gt 0 ] || [ "$(ndmarked '? Pick a host?' "$out")" != 1 ] || q="$n"
+    [ "$wl" -gt 0 ] || ! grep -qE '^.▾ zz-work +solo ◂' <<<"$out" || wl="$n"
+done
+check "down walks into the lane question of NEEDS YOU" "1" "$([ "$q" -gt 1 ] && echo 1)"
+check "and on, out of NEEDS YOU, into the next section" "1" "$([ "$wl" -gt "$q" ] && echo 1)"
+out="$(printf '%s' "$(for ((i = 0; i < wl; i++)); do printf '%s' "$DOWN"; done; for ((i = 0; i < wl + 3; i++)); do printf '%s' "$UP"; done)" | nd panel --frame --width 60 --feed)"
+check "up walks back through NEEDS YOU to its first item" "1" "$(ndmarked '● Restart the chat' "$out")"
+
+echo "== needs dismiss: Enter acts on the selected NEEDS YOU item =="
+: >"$ND_TMP/calls.log"
+ndkeys "$DOWN" "$q" $'\r' >/dev/null
+check "Enter on a lane question opens its answer popup" "answer" "$(grep -F 'plugin pane open' "$ND_TMP/calls.log" | grep -o 'answer' | head -1)"
+out="$(ndkeys "$DOWN" 1 $'\r')"
+check "Enter on an orchestrator title types its first prompt (notify.sh prompt)" "1" "$(grep -qE 'typed|waiting' <<<"$out" && echo 1)"
+
 [ -n "$ND_TMP" ] && [ -d "$ND_TMP" ] && rm -rf "$ND_TMP"
-unset -f nd ndl ndv ndclick ndrow
+unset -f nd ndl ndv ndclick ndrow ndkeys ndmarked
