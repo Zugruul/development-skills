@@ -77,14 +77,17 @@ check "its kind and session id stay on the lane" "claude sess-claude-p-plan plan
 check "the finished reviewer too" "DID p pruned codex-p-review (node review)" "$out"
 check_absent "the implementer's pane stays" "pane close w-p:p3" "$(cat "$P_TMP/calls.log")"
 
-echo "== prune: the next node replaces the finished implementer =="
+echo "== prune: the next node replaces the finished implementer once no edge can send work back =="
 pagent claude-p-impl w-p:p3 idle
 pn node --lane p --node impl --status "done" --result pass
 pagent claude-p-impl-review w-p:p4 idle
 pn node --lane p --node impl-review --status running --agent claude-p-impl-review
 yq -i '.nodes["impl-review"].run = "400-1"' "$P_DIR/p.yaml"
+check "the implementer stays while impl-review can still ask for changes" "KEEP p claude-p-impl (node impl" "$(pr prune --repo "$P_REPO" --lane p --dry-run 2>&1)"
+pn node --lane p --node impl-review --status "done" --result pass
+pn node --lane p --node tests --status "done" --result pass
 out="$(pr prune --repo "$P_REPO" --lane p 2>&1)"
-check "the implementer goes once impl-review starts" "PRUNED p claude-p-impl (node impl)" "$out"
+check "the implementer goes once impl-review and the tests passed" "PRUNED p claude-p-impl (node impl)" "$out"
 check "with how to reopen it" "reopen.sh --lane p --agent claude-p-impl" "$out"
 check_absent "the current reviewer stays" "claude-p-impl-review" "$out"
 check "one agent of the lane is left live" "[claude-p-impl-review]" "$(jq -r '"[" + ([.agents[] | select(.workspace_id == "w-p") | .name] | join(" ")) + "]"' "$P_TMP/state.json")"
@@ -163,6 +166,29 @@ out="$(pr prune --repo "$P_REPO" --lane p 2>&1)"; rc=$?
 check_rc "prune.sh skips the lane" 0 "$rc"
 check_absent "and prints no NOT PRUNED" "NOT PRUNED" "$out"
 check "a dry run says why" "SKIP p: feedback due" "$(pr prune --repo "$P_REPO" --lane p --dry-run 2>&1)"
+pr session set --key feedback --value off >/dev/null
+
+
+echo "== prune: a retry target's agent stays while its edge can still fire =="
+pr lane new --repo "$P_REPO" --lane sd --pattern pair --idea "build sd" --gate true --branch feat/sd --owner graph >/dev/null
+pn own --lane sd --kind worktree --id x --workspace w-sd --path "$P_REPO"
+pagent claude-sd-impl w-sd:p1 idle
+pn node --lane sd --node impl --status running --agent claude-sd-impl
+pn node --lane sd --node impl --status "done" --result pass
+pn node --lane sd --node tests --status "done" --result pass
+pagent codex-sd-review w-sd:p2 idle
+pn node --lane sd --node review --status running --agent codex-sd-review
+yq -i '.nodes.impl.run = "100-1" | .nodes.review.run = "200-1"' "$P_DIR/sd.yaml"
+# the orchestrator writes the lane's feedback note while the lane is still reviewing
+pr session set --key feedback --value on >/dev/null
+pr feedback add --from orchestrator --lane sd --text "a note" >/dev/null
+check "the note is written: feedback is no longer due" "1" "$(pr feedback due --lane sd >/dev/null 2>&1; echo $?)"
+check "the implementer stays while the review can still ask for changes" "KEEP sd claude-sd-impl" "$(pr prune --repo "$P_REPO" --lane sd --dry-run 2>&1)"
+check_absent "the tick does not prune it" "pruned claude-sd-impl" "$(pr engine tick --repo "$P_REPO" --lane sd 2>&1)"
+check "its entry stays owned" "owned" "$(pl sd '[.owned[] | select(.kind == "agent" and .name == "claude-sd-impl")][-1].status')"
+pagent codex-sd-review w-sd:p2 idle
+pn node --lane sd --node review --status "done" --result pass
+check "once the review passed, no edge can send work back: it goes" "WOULD PRUNE sd claude-sd-impl" "$(pr prune --repo "$P_REPO" --lane sd --dry-run 2>&1)"
 pr session set --key feedback --value off >/dev/null
 
 echo "== dispose: --superseded is gone =="
