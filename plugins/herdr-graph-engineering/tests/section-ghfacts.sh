@@ -148,6 +148,41 @@ kx ghfacts fetch --repo "$K_TMP/c" >/dev/null 2>&1
 kx engine tick --repo "$K_TMP/c" >/dev/null 2>&1
 check "the next cycle and the tick read it from the cache: still one" "[1]" "[$(grep -c '^repo view' "$K_GH/gh.log")]"
 
+echo "== gh facts: branch-only wants wait HERDR_GRAPH_GH_IDLE_EVERY (150 s), an OPEN pull request 60 s =="
+# kago REPO SECONDS: the cache's last fetch SECONDS ago
+kago() { jq --arg t "$(jq -rn --argjson s $(($(date -u +%s) - $2)) '$s | todate')" '.fetched_at = $t' "$(kcache "$1")" >"$K_TMP/c.tmp" && mv "$K_TMP/c.tmp" "$(kcache "$1")"; }
+git init -q -b main "$K_TMP/d" && git -C "$K_TMP/d" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$K_TMP/d" remote add origin https://github.com/o/d.git
+kx lane new --repo "$K_TMP/d" --lane y1 --pattern solo --idea x --gate true --branch feat/d-1 >/dev/null 2>&1
+klift; kold d; kclear
+kx ghfacts fetch --repo "$K_TMP/d" >/dev/null 2>&1
+check "a branch never read is fetched at once" "[1]" "[$(kq)]"
+kago d 90; kclear
+out="$(kx ghfacts fetch --repo "$K_TMP/d" 2>&1)"
+check "branch only, no pull request, 90 s ago: skipped" "no open pull request (every 150s)" "$out"
+check "and no gh call" "[0]" "[$(kcalls)]"
+kago d 160
+out="$(kx ghfacts fetch --repo "$K_TMP/d" 2>&1)"
+check "160 s ago: fetched" "FETCHED $K_TMP/d" "$out"
+kago d 90; kclear
+out="$(HERDR_GRAPH_GH_IDLE_EVERY=80 kx ghfacts fetch --repo "$K_TMP/d" 2>&1)"
+check "HERDR_GRAPH_GH_IDLE_EVERY=80 sets the interval" "FETCHED $K_TMP/d" "$out"
+kago d 20; kclear
+out="$(kx engine facts --refresh --repo "$K_TMP/d" 2>&1)"
+check "a refresh still fetches at once (15 s gap)" "[1]" "[$(kq)]"
+kx lane set --repo "$K_TMP/d" --lane y1 --key pr --value "https://github.com/o/d/pull/31" >/dev/null 2>&1
+kpr d 31 OPEN
+kold d; kx ghfacts fetch --repo "$K_TMP/d" >/dev/null 2>&1
+kago d 90; kclear
+out="$(kx ghfacts fetch --repo "$K_TMP/d" 2>&1)"
+check "a wanted OPEN pull request, 90 s ago: fetched (60 s)" "FETCHED $K_TMP/d" "$out"
+kpr d 31 CLOSED
+kold d; kx ghfacts fetch --repo "$K_TMP/d" >/dev/null 2>&1
+kago d 90; kclear
+out="$(kx ghfacts fetch --repo "$K_TMP/d" 2>&1)"
+check "the pull request CLOSED, 90 s ago: skipped" "no open pull request" "$out"
+unset -f kago
+
 unset -f kx kq kcalls kclear kcache kold kst krepo kpr
 rm -rf "$K_TMP"
 
@@ -171,6 +206,16 @@ check_absent "the repository is not skipped as without lanes" "no open lane with
 check "the query asks for the recorded pull request" "pullRequest(number: 7)" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
 check "and for the branch of the lane without one" 'headRefName: "feat/onlybranch"' "$(cat "$G_TMP/gh.log" 2>/dev/null)"
 check_absent "a lane with a pull request does not ask for its branch" 'headRefName: "feat/withpr"' "$(cat "$G_TMP/gh.log" 2>/dev/null)"
+
+echo "== ghfacts: a read-only lane is not polled for its branch, only for the pull requests it names =="
+gq new --repo "$G_REPO" --lane inv --pattern investigate --idea "why https://github.com/o/r/pull/41" --branch chore/inv >/dev/null
+gq new --repo "$G_REPO" --lane fst --pattern fast --idea x --gate true --branch fix/fst >/dev/null
+rm -f "$G_TMP/gh.log" "$G_DIR/gh-facts.json"
+gf ghfacts fetch --repo "$G_REPO" >/dev/null 2>&1
+check_absent "an investigate lane's branch is not asked for" 'headRefName: "chore/inv"' "$(cat "$G_TMP/gh.log" 2>/dev/null)"
+check "its named pull request is" "pullRequest(number: 41)" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
+check "a fast lane's branch (a write node, a pr node, draft-pr) is" 'headRefName: "fix/fst"' "$(cat "$G_TMP/gh.log" 2>/dev/null)"
+rm -f "$G_DIR/inv.yaml" "$G_DIR/fst.yaml"
 
 echo "== ghfacts: a lane file the fetcher cannot read is a visible failure, never 'no open lane' =="
 rm -rf "$G_TMP/state" "$G_TMP/gh.log" "$G_DIR/gh-facts.json"
