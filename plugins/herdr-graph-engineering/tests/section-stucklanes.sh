@@ -113,7 +113,7 @@ check "the skill says what a stuck lane needs" "**Stuck lanes.**" "$(cat "$PLUGI
 
 echo "== stuck lanes: a review loop that does not converge says what to do =="
 kx lane new --repo "$K_REPO" --lane kp --pattern preview --idea x --gate true >/dev/null
-for i in 1 2 3; do
+for _ in 1 2 3; do
     kx lane node --repo "$K_REPO" --lane kp --node plan --status running --agent claude-kp-plan >/dev/null 2>&1
     kx lane node --repo "$K_REPO" --lane kp --node plan --status "done" --result pass >/dev/null 2>&1
     kx lane node --repo "$K_REPO" --lane kp --node review --status running --agent codex-kp-review >/dev/null 2>&1
