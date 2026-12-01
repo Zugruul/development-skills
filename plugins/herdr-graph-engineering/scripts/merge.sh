@@ -18,7 +18,11 @@
 # A refusal reads "NOT MERGEABLE: <lane>: <reason>; next: <action>". The last verdict of each
 # lane is kept in <lane folder>/merge/<lane>.json, which status.sh shows as "waiting to merge".
 # Why a script: a merge cannot be unsent, so every condition is checked here, from the lane file,
-# the checkout and a fresh gh answer, and the merge is pinned to the checked commit:
+# the checkout and the GitHub facts, and the merge is pinned to the checked commit. check and sweep
+# read the facts cache (ghfacts.sh: one batched query per repository per cycle) and call no gh;
+# run, once every condition holds on the cache, reads the one pull request again (src/gh.sh: the
+# user's budget and backoff), checks its facts again on that answer and keeps it in the cache;
+# the writes (pr ready, pr merge) follow. GitHub cost: O(repositories), plus each merge's read:
 #   auto-merge is on for the lane (session.sh automerge; off by default); the pull request is
 #   recorded (lane.sh set --key pr, or a pr node); not a review lane; no open question; every
 #   node done with a pass, or skipped (a gate or a review only when the user skipped it: lane.sh node --status skipped --by user), with at least one
@@ -211,13 +215,17 @@ no() { # reason, next action [land: the lane's round can still land]
     die "NOT MERGEABLE: $lane: $1; next: $2" 6
 }
 
-gh_installed || no "gh is not installed" "tell the user"
+[ "$cmd" != run ] || gh_installed || no "gh is not installed" "tell the user"
 l="$(read_json "$file")" || die "could not read $file"
 branch="$(jq -r '.branch // ""' <<<"$l")"
 url="$(jq -r "$PR_JQ" <<<"$l")"
-pj=""
+pj="" pj_why="no GitHub facts yet for $url; the timer's fetcher reads them (engine.sh facts --refresh)"
+PR_JSON="state,url,number,headRefOid,headRefName,baseRefName,isDraft,reviewDecision,mergeable,statusCheckRollup"
 if [ -n "$url" ] && [ "$(jq -r '.pattern' <<<"$l")" != review ] && [[ "$branch" != look/pr-* ]] && [ "$(jq -r '.state' <<<"$l")" != closed ]; then
-    pj="$(cd "$repo" && gh_call pr view "$url" --json state,url,number,headRefOid,headRefName,baseRefName,isDraft,reviewDecision,mergeable,statusCheckRollup 2>/dev/null)" || pj=""
+    # the facts cache (ghfacts.sh: one batched query per repository per cycle), in gh pr view's
+    # shape; no gh call here: run reads the one pull request again right before the merge
+    pj="$(gh_cache_pr "$repo" "$url" | jq -c 'objects | {state, url, number, headRefOid, headRefName, baseRefName, isDraft,
+        reviewDecision, mergeable: (.mergeable // ""), statusCheckRollup: (.checks // [])}' 2>/dev/null)" || pj=""
     # merged is final: no node, setting or check changes what comes next
     if jq -e --arg b "$branch" '.state == "MERGED" and ($b == "" or .headRefName == $b)' >/dev/null 2>&1 <<<"$pj"; then
         merged_url="$url"
@@ -278,15 +286,23 @@ fi
 wt="$(git -C "$repo" worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
 head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$branch")" || no "branch $branch is not in $repo" "tell the user"
 [ -z "$wt" ] || [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || no "the checkout has uncommitted changes ($wt)" "commit them or restore them, then push"
-[ -n "$pj" ] || no "gh could not read $url" "sweep again later" land
-[ "$(jq -r .state <<<"$pj")" = OPEN ] || case "$(jq -r .state <<<"$pj")" in
-    MERGED) no "the pull request is MERGED" "engine.sh tick settles it" ;;
-    *) no "the pull request is $(jq -r .state <<<"$pj")" "tell the user" ;;
-esac
-want="$(jq -r "$STATE_JQ$DONE_JQ"' def_base' <<<"$l")"
-[ -z "$want" ] || [ "$(jq -r '.baseRefName // ""' <<<"$pj")" = "$want" ] || no "the pull request goes into $(jq -r '.baseRefName // "?"' <<<"$pj"), not $want (the definition's base)" "tell the user"
-[ "$(jq -r .headRefName <<<"$pj")" = "$branch" ] || no "the pull request's head branch is not the lane's branch $branch" "record the lane's own pull request: lane.sh set --key pr"
-[ "$(jq -r .headRefOid <<<"$pj")" = "$head" ] || no "the pull request's head $(jq -r '.headRefOid[0:7]' <<<"$pj") is not the checked branch head ${head:0:7}" "push the branch (or bring the checkout up to the pull request)" land
+[ -n "$pj" ] || no "$pj_why" "sweep again later" land
+# the checks of the pull request's own facts: once on the cached facts, and in run once more on
+# the fresh read right before the merge
+pj_identity() {
+    [ "$(jq -r .state <<<"$pj")" = OPEN ] || case "$(jq -r .state <<<"$pj")" in
+        MERGED) merged_url="$url"; no "the pull request is MERGED" "engine.sh tick settles it" ;;
+        *) no "the pull request is $(jq -r .state <<<"$pj")" "tell the user" ;;
+    esac
+    want="$(jq -r "$STATE_JQ$DONE_JQ"' def_base' <<<"$l")"
+    [ -z "$want" ] || [ "$(jq -r '.baseRefName // ""' <<<"$pj")" = "$want" ] || no "the pull request goes into $(jq -r '.baseRefName // "?"' <<<"$pj"), not $want (the definition's base)" "tell the user"
+    [ "$(jq -r .headRefName <<<"$pj")" = "$branch" ] || no "the pull request's head branch is not the lane's branch $branch" "record the lane's own pull request: lane.sh set --key pr"
+    [ "$(jq -r .headRefOid <<<"$pj")" = "$head" ] || no "the pull request's head $(jq -r '.headRefOid[0:7]' <<<"$pj") is not the checked branch head ${head:0:7}" "push the branch (or bring the checkout up to the pull request)" land
+}
+pj_review() {
+    case "$(jq -r '.reviewDecision // ""' <<<"$pj")" in CHANGES_REQUESTED | REVIEW_REQUIRED) no "the pull request's review is $(jq -r .reviewDecision <<<"$pj")" "get the review the pull request asks for" ;; esac
+}
+pj_identity
 # a pass on an older commit holds while the lane's own diff is the same (src/owndiff.sh)
 base="$(jq -r 'if (.baseRefName // "") != "" then .baseRefName else "main" end' <<<"$pj")"
 if git -C "$repo" remote get-url origin >/dev/null 2>&1; then
@@ -313,7 +329,7 @@ done <<<"$(jq -r '. as $l
           and (($last | length) == 0 or any(before($n); IN($last[])))))
     | [$n, (if ($g.gate // "") != "" then "gate" else "review" end), ($s.head // "-")] | @tsv' <<<"$l")"
 [ -z "$stale" ] || no "$stale passed on an older commit than the branch head ${head:0:7} and the lane's own diff against $base changed" "$todo" land
-case "$(jq -r '.reviewDecision // ""' <<<"$pj")" in CHANGES_REQUESTED | REVIEW_REQUIRED) no "the pull request's review is $(jq -r .reviewDecision <<<"$pj")" "get the review the pull request asks for" ;; esac
+pj_review
 # a merge without a new version is never installed (self-update.sh compares versions)
 plugins="$(changed_plugins "$repo" "$base" "$head")" || no "the branch could not be compared with $base" "tell the user"
 for name in $plugins; do
@@ -339,24 +355,27 @@ rebump() {
         no "only the version lines conflicted: re-bumped at $new, but the push failed" "push the branch, then sweep again" land
     no "only the version lines conflicted: re-bumped and pushed $new" "sweep again once CI passes" land
 }
-[ "$(jq -r '.mergeable // ""' <<<"$pj")" != CONFLICTING ] || rebump
-case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE) ;; CONFLICTING) no "the pull request has a conflict" "merge $base into the branch, resolve, push" ;; *) no "GitHub has not said yet whether it can merge" "sweep again later" land ;; esac
-# whether each GitHub check counts: billing and ignore-ci (src/ci.sh, the one place)
-ci_verdict "$pj" "$session" "$repo" "$lane"
-land=""
-[ "$CI_RUNNING" -eq 0 ] || land=land
-# checks that only still run can land; a failed one waits for a fix
-[ -z "$CI_FAILED" ] || no "CI checks not passed: $CI_FAILED" "wait for CI, or fix the failing check and push" "$land"
-skipped="" passed="every CI check passed"
-if [ -n "$CI_SKIPPED" ]; then
-    if [[ "$CI_SKIPPED" != *"(ignore-ci)"* ]]; then
-        skipped=" (CI skipped, not started for billing: $CI_BILLED)"
-        passed="every CI check that ran passed; skipped, not started by GitHub for billing: $CI_BILLED"
-    else
-        skipped=" (CI skipped: $CI_SKIPPED)"
-        passed="every CI check that counts passed; skipped: $CI_SKIPPED"
+pj_merge() {
+    local land=""
+    [ "$(jq -r '.mergeable // ""' <<<"$pj")" != CONFLICTING ] || rebump
+    case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE) ;; CONFLICTING) no "the pull request has a conflict" "merge $base into the branch, resolve, push" ;; *) no "GitHub has not said yet whether it can merge" "sweep again later" land ;; esac
+    # whether each GitHub check counts: billing and ignore-ci (src/ci.sh, the one place)
+    ci_verdict "$pj" "$session" "$repo" "$lane"
+    [ "$CI_RUNNING" -eq 0 ] || land=land
+    # checks that only still run can land; a failed one waits for a fix
+    [ -z "$CI_FAILED" ] || no "CI checks not passed: $CI_FAILED" "wait for CI, or fix the failing check and push" "$land"
+    skipped="" passed="every CI check passed"
+    if [ -n "$CI_SKIPPED" ]; then
+        if [[ "$CI_SKIPPED" != *"(ignore-ci)"* ]]; then
+            skipped=" (CI skipped, not started for billing: $CI_BILLED)"
+            passed="every CI check that ran passed; skipped, not started by GitHub for billing: $CI_BILLED"
+        else
+            skipped=" (CI skipped: $CI_SKIPPED)"
+            passed="every CI check that counts passed; skipped: $CI_SKIPPED"
+        fi
     fi
-fi
+}
+pj_merge
 
 # An atomic lane: a squash loses its commits, and a rebase can put a broken one on main unasked.
 atomic_checks() {
@@ -373,22 +392,36 @@ atomic_checks() {
         slug="$(jq -r '.url // ""' <<<"$pj" | sed -nE 's#^https?://[^/]+/([^/]+/[^/]+)/pull/[0-9]+.*#\1#p')"
         number="$(jq -r '.number // ""' <<<"$pj")"
         [ -n "$slug" ] && [ -n "$number" ] || no "gh gave no pull request URL and number" "sweep again later" land
-        if answer="$(cd "$repo" && gh_call api "repos/$slug" --jq .allow_rebase_merge 2>/dev/null)"; then
-            [ "$answer" = true ] || why="the repository does not permit rebase"
-        else
-            why="gh could not say whether the repository permits rebase"
+        # the repository's setting from the facts cache (the batched query reads it); else one
+        # read, kept in the cache
+        answer="$(jq -r '.settings.rebaseMergeAllowed | if . == null then empty else tostring end' "$(gh_cache_file "$repo")" 2>/dev/null)"
+        if [ -z "$answer" ] && gh_read "$repo" api "repos/$slug" --jq .allow_rebase_merge; then
+            answer="$GH_OUT"
+            case "$answer" in true | false) gh_cache_update "$repo" --argjson a "$answer" '.settings.rebaseMergeAllowed = $a' ;; esac
         fi
+        case "$answer" in
+            true) ;;
+            false) why="the repository does not permit rebase" ;;
+            *) why="gh could not say whether the repository permits rebase: $GH_ERR" ;;
+        esac
         c="$(git -C "$repo" rev-list --merges "$range..$head")" || no "git cannot list the merge commits of $range..${head:0:7}" "tell the user"
         [ -z "$c" ] || why="${why:+$why; }the branch has merge commits"
-        if answer="$(cd "$repo" && gh_call api "repos/$slug/pulls/$number" --jq .rebaseable 2>/dev/null)"; then
-            case "$answer" in
-                true) ;;
-                false) why="${why:+$why; }GitHub says rebaseable is false" ;;
-                *) why="${why:+$why; }GitHub has not said yet whether it is rebaseable: try later" ;;
-            esac
-        else
-            why="${why:+$why; }gh could not say whether the pull request is rebaseable"
+        # GitHub's rebaseable, once per head (kept in the cached pull request with the head it is of)
+        answer="$(gh_cache_pr "$repo" "$url" | jq -r --arg h "$head" 'select(.rebaseableHead == $h) | .rebaseable | tostring' 2>/dev/null)"
+        if [ -z "$answer" ]; then
+            if gh_read "$repo" api "repos/$slug/pulls/$number" --jq .rebaseable; then
+                answer="$GH_OUT"
+                case "$answer" in true | false) gh_cache_patch "$repo" "$url" "$(jq -cn --argjson r "$answer" --arg h "$head" '{rebaseable: $r, rebaseableHead: $h}')" ;; esac
+            else
+                answer="error"
+            fi
         fi
+        case "$answer" in
+            true) ;;
+            false) why="${why:+$why; }GitHub says rebaseable is false" ;;
+            error) why="${why:+$why; }gh could not say whether the pull request is rebaseable: $GH_ERR" ;;
+            *) why="${why:+$why; }GitHub has not said yet whether it is rebaseable: try later" ;;
+        esac
     fi
     names="${broken// /, }"
     if [ -n "$why" ]; then
@@ -406,6 +439,19 @@ atomic_checks() {
 }
 [ "$pattern" != atomic ] || atomic_checks
 
+if [ "$cmd" = run ]; then
+    # the one fresh read of this one pull request right before the merge (src/gh.sh: the user's
+    # budget and backoff); it goes into the cache, so a check that fails on it is not read again
+    # before the next fetch
+    gh_read "$repo" pr view "$url" --json "$PR_JSON" || no "gh could not read $url: $GH_ERR" "sweep again later" land
+    jq -e 'objects' >/dev/null 2>&1 <<<"$GH_OUT" || no "gh gave no pull request for $url: $GH_ERR" "sweep again later" land
+    pj="$GH_OUT"
+    gh_cache_patch "$repo" "$url" "$(jq -c --arg now "$(now)" '{state, headRefOid, headRefName, baseRefName, isDraft, reviewDecision: (.reviewDecision // ""),
+        mergeable: (.mergeable // ""), checks: (.statusCheckRollup // []), fresh_at: $now}' <<<"$pj")"
+    pj_identity
+    pj_review
+    pj_merge
+fi
 can_land
 verdict true "ready to merge$skipped" "merge.sh sweep"
 if [ "$cmd" = check ]; then
@@ -413,7 +459,8 @@ if [ "$cmd" = check ]; then
     exit 0
 fi
 if [ "$(jq -r .isDraft <<<"$pj")" = true ]; then
-    (cd "$repo" && gh_call pr ready "$url") >/dev/null 2>&1 || die "MERGE FAILED $lane: gh pr ready $url failed; tell the user"
+    gh_read "$repo" pr ready "$url" || die "MERGE FAILED $lane: gh pr ready $url failed: $GH_ERR; tell the user"
+    gh_cache_patch "$repo" "$url" '{"isDraft": false}'
 fi
 if ! out="$(cd "$repo" && gh_call pr merge "$url" "--$method" --match-head-commit "$head" 2>&1)"; then
     # GitHub's own rules (a required check, a ruleset) are never bypassed: no --admin, a question
@@ -424,6 +471,8 @@ if ! out="$(cd "$repo" && gh_call pr merge "$url" "--$method" --match-head-commi
     die "MERGE FAILED $lane: GitHub refused: $(head -1 <<<"$out"); next: the user changes the repository rule or lets the check run (nothing else was tried; never --admin)" 6
 fi
 merged_url="$url" hold=false
+# the cache says MERGED at once: no sweep before the next fetch tries this one again
+gh_cache_patch "$repo" "$url" "$(jq -cn --arg now "$(now)" '{state: "MERGED", mergedAt: $now}')"
 verdict false "the pull request is MERGED" "engine.sh tick settles it"
 bash "$HERE/decide.sh" add --by merge --session "$session" --class merge --lane "$lane" --repo "$repo" \
     --what "merged $url ($method) at ${head:0:7}" --why "its gate and reviews hold for that commit, and $passed" \

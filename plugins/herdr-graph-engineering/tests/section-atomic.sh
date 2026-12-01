@@ -17,7 +17,7 @@ printf 'ignored.env\n' >"$AT_REPO/.gitignore"
 printf 'true\n' >"$AT_REPO/build.sh"
 git -C "$AT_REPO" add . && git -C "$AT_REPO" commit -qm init
 printf '{}' >"$AT_TMP/state.json"
-a_() { local s="$1"; shift; (cd "$AT_REPO" && PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$AT_TMP" GH_STUB_DIR="$AT_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+a_() { local s="$1"; shift; (cd "$AT_REPO" && { [ "$s" != merge ] || gh_stub_cache "$AT_REPO" "$AT_TMP"; } && PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$AT_TMP" GH_STUB_DIR="$AT_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 at_lf() { yq -r "$2" "$AT_REPO/.git/herdr-graph/$1.yaml"; }
 at() { # name, wanted exit code, wanted text, command...
     local name="$1" want="$2" text="$3" out rc

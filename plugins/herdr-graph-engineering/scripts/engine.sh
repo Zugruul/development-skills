@@ -411,7 +411,7 @@ forwards() {
 }
 
 # close_on_merge REPO FILE SESSION: a MERGED lane under close-on-merge (on by default) with nothing
-# planned after the merge: the pull request read again, MERGED; every unmet criterion superseded by
+# planned after the merge: the pull request MERGED in the facts cache (no gh call); every unmet criterion superseded by
 # the merge; the lane's own agents disposed of; DONE, then the done step closes it. Returns 1 when the
 # setting is off, work is planned (the tick says what) or gh is not read (--no-gh): today's path runs.
 close_on_merge() {
@@ -424,12 +424,14 @@ close_on_merge() {
     [ "$no_gh" -eq 0 ] || return 1
     url="$(jq -r '.facts.pr.url // ""' <<<"$lj")" num="$(jq -r '.facts.pr.number // "?"' <<<"$lj")"
     [ -n "$url" ] || return 1
-    # the merge, read again now
-    if ! out="$(cd "$r" && gh_call pr view "$url" --json state,mergedBy 2>/dev/null)" || [ "$(jq -r '.state // ""' <<<"$out" 2>/dev/null)" != MERGED ]; then
-        printf 'WAIT %s close-on-merge: PR #%s could not be read again as MERGED; next: the next tick\n' "$n" "$num"
+    # the merge, as the facts cache has it now (the batched query reads mergedBy; no gh call)
+    gh_cache_load "$r"
+    out="$(cache_pr "$url")"
+    if [ "$(jq -r '.state // ""' <<<"$out" 2>/dev/null)" != MERGED ]; then
+        printf 'WAIT %s close-on-merge: PR #%s is not MERGED in the GitHub facts yet; next: the next tick\n' "$n" "$num"
         return 0
     fi
-    by="$(jq -r '.mergedBy.login // ""' <<<"$out")"
+    by="$(jq -r '.mergedBy // "" | if type == "object" then .login // "" else . end' <<<"$out")"
     lane_sh supersede --repo "$r" --lane "$n" --text "merge of PR #$num${by:+ by $by}" >/dev/null
     if ! out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --session "$sess" --close-on-merge 2>&1)"; then
         printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")"

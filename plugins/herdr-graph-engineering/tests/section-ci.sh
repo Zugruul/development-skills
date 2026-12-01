@@ -11,7 +11,7 @@ Q_TMP="$(mktemp -d)"
 Q_REPO="$Q_TMP/repo"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 git init -q -b main "$Q_REPO" && git -C "$Q_REPO" commit -q --allow-empty -m init
-qc() { local s="$1"; shift; (cd "$Q_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$Q_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$Q_TMP" GH_STUB_DIR="$Q_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+qc() { local s="$1"; shift; (cd "$Q_REPO" && { [ "$s" != merge ] || gh_stub_cache "$Q_REPO" "$Q_TMP"; } && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$Q_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$Q_TMP" GH_STUB_DIR="$Q_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 printf '{}' >"$Q_TMP/state.json"
 qgh() { # lane checks-json: the lane's open PR at its branch head with these checks
     jq -cn --arg h "$(git -C "$Q_TMP/wt-$1" rev-parse HEAD)" --arg b "feat/$1" --argjson c "$2" \
