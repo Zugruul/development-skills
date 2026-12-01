@@ -72,7 +72,7 @@ run="$(yq -r '.nodes.impl.run' "$G_DIR/q.yaml")"
 gagent claude-q idle
 sg lane node --repo "$G_REPO" --lane q --node impl --status running --output "$G_TMP/out" >/dev/null
 printf '{"node":"impl","run":"%s","result":"question","ref":"/tmp/q.md","final":true}' "$run" >"$G_TMP/out.result.json"
-touch -d '2000-01-01' "$G_TMP/out.result.json"
+touch -t 200001010000 "$G_TMP/out.result.json"
 sg drift --repo "$G_REPO" --quiet
 check "an answered question is not raised again" "working" "$(gsec q)"
 rm "$G_TMP/out.result.json"
