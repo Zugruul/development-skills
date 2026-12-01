@@ -42,7 +42,7 @@ so I can push.
 $T_BOX")"
 check "a last line that is a question is an ask" "question|question|Both work. Should I keep the old API or remove it?" "$(tparse "⏺ Both work. Should I keep the old API or remove it?
 $T_BOX")"
-check "codex: a question at the end of the turn" "question|question|Should I also bump the lockfile?" "$(tparse '› Fix the build.
+check "codex: a question at the end of the turn" "question|question|Fixed the build. Should I also bump the lockfile?" "$(tparse '› Fix the build.
 
 • Fixed the build. Should I also bump the lockfile?
 
@@ -123,7 +123,7 @@ printf '%s' '{"hook_event_name":"Stop","last_assistant_message":"I could not con
     HERDR_PANE_ID=w1:p2 ts hook stop >/dev/null
 check "the stop hook keeps the ask as a question claim" "question NEED CALL: Call the vendor and confirm the rate. stop-hook" \
     "$(jq -r '"\(.kind) \(.ref) \(.source)"' "$T_DIR/claims/t/investigate.json" 2>/dev/null)"
-tstate done
+tstate "done"
 check "the lane needs the user" "needs" "$(tjson .section)"
 check "with the asked text" "investigate (claude-t) asks: NEED CALL: Call the vendor and confirm the rate." "$(tjson .question)"
 check "status.sh shows it under NEEDS YOU" "NEEDS YOU (1)" "$(ts status --text --repo "$T_REPO")"
@@ -134,7 +134,9 @@ check "a new turn ends the ask" "working" "$(tjson .section)"
 
 # no hook: the screen is read
 rm -f "$T_DIR/claims/t/investigate.json" "$T_DIR/live.json"
-tstate idle "⏺ Both work. Should I keep the old API or remove it?
+tstate idle "⏺ I checked both.
+
+⏺ Both work. Should I keep the old API or remove it?
 $T_BOX"
 ts drift --repo "$T_REPO" >/dev/null
 check "a screen ask shows NEEDS YOU" "needs" "$(tjson .section)"
