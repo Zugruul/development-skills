@@ -20,6 +20,8 @@ Read the repository's own instructions and the parts of the code the idea touche
 ## Output
 Write the pattern as YAML to `{output_path}`, then below it, as comments (`# ...`), one line per node saying why it is there.
 
+**On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
+
 ## Ask
 When the idea is unclear, stop and ask in this pane.
 Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.

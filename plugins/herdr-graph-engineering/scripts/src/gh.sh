@@ -157,6 +157,7 @@ gh_backoff_set() {
 # gh_backoff_until: the epoch before which no gh call runs, or 0; GH_BACKOFF_WHY its reason
 gh_backoff_until() {
     gh_budget_read
+    # shellcheck disable=SC2034  # read by the caller after the call
     GH_BACKOFF_WHY="$B_WHY"
     if [ "$B_UNTIL" -gt "$(date +%s)" ]; then printf '%s' "$B_UNTIL"; else printf 0; fi
 }
@@ -225,6 +226,7 @@ gh_read() {
     local dir="$1" ef
     shift
     ef="$(mktemp "${TMPDIR:-/tmp}/herdr-gh-read.XXXXXX" 2>/dev/null)" || ef=/dev/null
+    # shellcheck disable=SC2034  # GH_OUT is read by the scripts that source this file
     GH_OUT="$(cd "$dir" 2>/dev/null && gh_call "$@" 2>"$ef")"
     GH_RC=$?
     GH_ERR=""
@@ -255,6 +257,7 @@ gh_cache_update() {
 # gh_cache_patch REPO URL JSON: merge JSON into the cached pull request (a fresh read, a merge, a
 # ready), so the next check reads it from the cache and does not call gh again
 gh_cache_patch() {
+    # shellcheck disable=SC2016  # a jq program: $u and $m are jq variables
     gh_cache_update "$1" --arg u "$2" --argjson p "$3" '($u | capture("github\\.com/(?<o>[^/]+/[^/]+)/pull/(?<k>[0-9]+)")) as $m
         | if ($m.o | ascii_downcase) == ((.repo // "") | ascii_downcase) then .prs[$m.k] = ((.prs // {})[$m.k] // {}) + $p
           else .foreign[$u] = ((.foreign // {})[$u] // {}) + $p end'

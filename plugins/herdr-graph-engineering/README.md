@@ -37,7 +37,7 @@ Claude Code and Codex run `hooks/hooks.json`. OpenCode runs no command hooks, so
 | The orchestrator may not leave a question unasked; the AFK reminder | `Stop`, `UserPromptSubmit` hooks | the same hooks | `session.idle`, `chat.message` |
 | Waking the orchestrator | the waiter (`asyncRewake`) | **no waiter** (Codex ignores `asyncRewake`): the Herdr plugin's push | the waiter, run by the OpenCode plugin, which sends the message through OpenCode's API |
 | The resume block after a compaction | `PreCompact`, `SessionStart` hooks | the same hooks | the compaction events |
-| Asking you | `AskUserQuestion` | a numbered block that ends the turn | `question` |
+| Asking you (TL;DR first: a short question, the detail one step away) | `AskUserQuestion`, the detail in each option's preview | a numbered block that ends the turn, the detail in a details file it names | `question`, the detail in a details file it names |
 
 Without the OpenCode plugin, an OpenCode agent still works: its result file and its screen report (as for any client without hooks), the Herdr plugin wakes an orchestrator when it can read its input box and otherwise notifies you, and `resume.sh` is run by hand. The push types only into an input box it can recognise by its `❯` or `›` prompt; it was not checked against OpenCode's screen, so count on the plugin to wake an OpenCode orchestrator.
 
@@ -390,7 +390,7 @@ Agents are adopted only when you ask: the ones you name, and for "all" the orche
 
 The sweep runs `cleanup.sh check`, as does the orchestrator before every report. A done lane is ready when its own pull request is merged, its checkout is clean and nothing in it is unpushed; a report lane once nothing is unpushed; a review lane (pattern `review`, a review stack, or branch `look/pr-<n>`) once it posted, you decided not to post, or its findings were forwarded. When the reviewed pull request belongs to another open lane, the orchestrator first asks whether to send it the findings.
 
-- **Asked per lane.** One lane at a time, one question per topic, each with a preview (`cleanup.sh facts`): the pull request, the worktree, the kept branch, ignored files that would be lost, tabs. Remove, not now, keep, or "this entry is wrong".
+- **Asked per lane.** One lane at a time, one short question per topic (TL;DR first: what is released and that the branch stays), the detail in a preview or details file (`cleanup.sh facts`): the pull request, the worktree, the kept branch, ignored files that would be lost, tabs. Remove, not now, keep, or "this entry is wrong".
 - **Ignored files count.** Git calls a checkout clean while it holds a `.env`, and `herdr worktree remove` deletes it. Ignored files outside build folders are named in the question.
 - **A yes covers what was shown.** If the pull request, head or checkout changed, `run` refuses and the question is asked again. A question that no longer holds is withdrawn.
 - **Merged early** (the pull request merged, the lane unfinished) is its own question: keep working, finish, or dismiss. Never "cleanup".

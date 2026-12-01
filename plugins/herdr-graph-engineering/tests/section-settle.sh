@@ -117,7 +117,7 @@ sgh "{\"https://github.com/o/r/pull/12\": $(spr 12 feat/dr OPEN)}"
 # engine close fetches the facts first, at most once per 15 s and not in a backoff (the failed
 # read above set one): the last fetch and the backoff long ago
 sold() { jq '.fetched_at = "2000-01-01T00:00:00Z"' "$S_REPO/.git/herdr-graph/gh-facts.json" >"$S_TMP/c.tmp" && mv "$S_TMP/c.tmp" "$S_REPO/.git/herdr-graph/gh-facts.json"
-    rm -f "$XDG_STATE_HOME/herdr-graph/gh/status.json"; }
+    rm -f "$XDG_STATE_HOME/herdr-graph/gh/status.json" "$XDG_STATE_HOME/herdr-graph/gh/budget"; }  # the backoff lives in both (#668)
 sold
 check "PR open: no close, the line names it" "PR #12 is open" "$(st_ engine close --repo "$S_REPO" --lane dr --yes 2>&1)"
 sgh "{\"https://github.com/o/r/pull/12\": $(spr 12 feat/dr CLOSED)}"

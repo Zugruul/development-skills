@@ -169,9 +169,9 @@ migrate_dir() {
         [ -f "$f" ] || continue
         n="$(basename "$f" .yaml)"
         [ -z "$lane" ] || [ "$n" = "$lane" ] || continue
-        # no state yet, the old status writer's keys (recorded_done, reopen), or an agent node stored
+        # no state yet, the old status writer's keys (OLD_KEYS_YQ), or an agent node stored
         # done with result fail in an open lane (PR #651): migrated once
-        [ -z "$(yq -r '.state // ""' "$f" 2>/dev/null)" ] || yq -e 'has("recorded_done") or has("reopen")' "$f" >/dev/null 2>&1 ||
+        [ -z "$(yq -r '.state // ""' "$f" 2>/dev/null)" ] || yq -e "$OLD_KEYS_YQ" "$f" >/dev/null 2>&1 ||
             { [ "${f%/*}" = "$d" ] && yq -e "$OLD_FAIL_YQ" "$f" >/dev/null 2>&1; } || continue  # migrated once
         yq -e '.' "$f" >/dev/null 2>&1 || continue
         if [ "${f%/*}" = "$d" ]; then lane_sh migrate --repo "$r" --lane "$n"
@@ -239,7 +239,7 @@ bot_facts() {
 }
 
 own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own one is found)
-    local r="$1" f="$2" lj n url branch created out nwo found err=""
+    local r="$1" f="$2" lj n url branch created out nwo found err="" stale
     lj="$(read_json "$f")" || return 0
     n="$(jq -r .lane <<<"$lj")"
     [ "$(jq -r '.state // ""' <<<"$lj")" != closed ] || return 0
@@ -276,8 +276,10 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
             err="pull request $(jq -r .url <<<"$found") is not of branch $branch"
         fi
     fi
-    # stale facts (the fetcher backs off): shown, marked unknown, so nothing moves on them
-    [ -n "$err" ] || err="$(cache_stale)"
+    # stale facts (the fetcher backs off): shown, marked unknown, so nothing moves on them. Their
+    # error is the reason a pull request or branch has no facts yet, so it comes first
+    stale="$(cache_stale)"
+    case "$err" in "" | "no GitHub facts yet for "*) [ -z "$stale" ] || err="$stale" ;; esac
     if [ -n "$err" ]; then
         # the last known facts stay visible, marked unknown: nothing moves on them
         lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c --arg e "$err" --argjson c "${found:-null}" '($c // .facts.pr // {}) | del(.createdAt, .reviews, .updatedAt) + {error: $e}' <<<"$lj")" >/dev/null
@@ -809,6 +811,21 @@ loop() {
 # starting), the foreign-agent check, the kind (kind.sh), the cap, a tab and the agent (each
 # recorded around its create, G.6), the node running, then the brief as raw text (brief.sh).
 # Prints STARTED <lane> <node> <agent>, WAIT <lane> <why> (0) or DO <lane> start ... (1).
+# brief_inputs REPO LANE NODE LANE-JSON: an "## Inputs" section naming the file of each node this
+# node needs: the need's recorded ref when it is a file, else its newest report in the lane's
+# reports folder. A review of a plan reads the plan, and never searches the checkout for it.
+brief_inputs() {
+    local r="$1" n="$2" node="$3" lj="$4" need ref lines=""
+    for need in $(jq -r --arg n "$node" '.graph[$n].needs // [] | .[]' <<<"$lj"); do
+        ref="$(jq -r --arg d "$need" '.nodes[$d].ref // ""' <<<"$lj")"
+        if [ -z "$ref" ] || [ ! -f "$ref" ]; then
+            ref="$(find "$(lane_dir "$r")/reports" -maxdepth 1 -type f -name "$n-$need-*.md" ! -name '*.brief.md' 2>/dev/null | LC_ALL=C sort | tail -1)"
+        fi
+        [ -z "$ref" ] || lines="$lines- $need: $ref"$'\n'
+    done
+    [ -z "$lines" ] || printf '\n## Inputs\nRead these files first: the output of each node this one needs.\n%s' "$lines"
+}
+
 start_node() {
     local r="$1" n="$2" node="$3" want="${4:-}" f lj role ws co out kind args agents live cap name pane tab entry run brief bf err qb
     f="$(lane_file "$r" "$n")"
@@ -897,6 +914,7 @@ start_node() {
     {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
             sed -e "s|{node}|$node|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g"
+        brief_inputs "$r" "$n" "$node" "$lj"
         # a queued lane's prepared brief (lane.sh new --queued --brief) is the brief of its first agent node
         qb="$(jq -r --arg n "$node" 'if (.queue.brief // "") != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then .queue.brief else "" end' <<<"$lj")"
         if [ -n "$qb" ] && [ -f "$qb" ]; then printf '\n## Brief\n%s\n' "$(cat "$qb")"

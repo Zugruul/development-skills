@@ -186,6 +186,19 @@ check "and marks them stale, so no lane moves on them" "true" "$(jq -r '.stale_s
 check "and names the repository, so the engine shows this error" "o/r" "$(jq -r '.repo // ""' "$G_DIR/gh-facts.json" 2>/dev/null)"
 check_absent "no gh call is made on a partial read" "graphql" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
 cp "$G_TMP/withpr.yaml" "$G_DIR/withpr.yaml"
+# a lane with only a branch: the stale cache's error is the reason, not "no facts yet for the branch"
+gf engine tick --repo "$G_REPO" >/dev/null 2>&1
+check "a branch-only lane shows the stale facts' error" "GitHub facts stale since" "$(yq -r '.facts.pr.error // ""' "$G_DIR/onlybranch.yaml")"
+check_absent "not that the branch has no facts yet" "no GitHub facts yet for branch" "$(yq -r '.facts.pr.error // ""' "$G_DIR/onlybranch.yaml")"
+
+echo "== ghfacts: the repository's definition of done in the lane folder is no lane file =="
+# done.sh set --level repo writes <lane folder>/done.yaml, a list: the fetcher must not fail on it
+rm -rf "$G_TMP/state" "$G_TMP/gh.log" "$G_DIR/gh-facts.json"
+printf -- '- gate: tests\n- draft-pr\n' >"$G_DIR/done.yaml"
+out="$(gf ghfacts fetch --repo "$G_REPO" 2>&1)"
+check_absent "done.yaml is not read as a lane file" "lane file done.yaml could not be read" "$out"
+check "the query is still sent" "pullRequest(number: 7)" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
+rm -f "$G_DIR/done.yaml"
 
 echo "== ghfacts: a review lane reads the pull request it reviews (input pr) =="
 U12="https://github.com/o/r/pull/12"

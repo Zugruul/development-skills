@@ -92,6 +92,27 @@ out="$(N_STATE="$N_TMP/not-a-folder" nr lane new --repo "$N_OLD" --lane lane-nos
 check_rc "a registry that cannot be written does not fail lane new" 0 "$rc"
 check "it says so" "NOT REGISTERED" "$out"
 
+echo "== repos: a test fixture never reaches the user's registry =="
+# a fixture repository in the temp folder (mktemp) and a registry outside it: the user's registry
+# seen from a test that forgot its scratch state. The repository is not written, and a line that
+# is there already is not read
+N_TT="$N_TMP/tmpd" N_UREG="$N_TMP/user-state/herdr-graph/repos"
+mkdir -p "$N_TT"
+git init -q -b main "$N_TT/r" && git -C "$N_TT/r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+out="$(TMPDIR="$N_TT" N_STATE="$N_TMP/user-state" nr lane new --repo "$N_TT/r" --lane v1 --pattern investigate --idea x 2>&1)"; rc=$?
+check_rc "lane new on a temp-folder repository still works" 0 "$rc"
+check "it says the repository is not registered" "NOT REGISTERED: $N_TT/r is in the temp folder" "$out"
+check_rc "the registry outside the temp folder does not name it" 0 "$(grep -cxF -- "$N_TT/r" "$N_UREG" 2>/dev/null)"
+mkdir -p "$(dirname "$N_UREG")"; printf '%s\n' "$N_TT/r" >>"$N_UREG"
+nst '{}'
+check_absent "a temp-folder line already in such a registry is not swept" "v1" "$(TMPDIR="$N_TT" N_STATE="$N_TMP/user-state" nlanes)"
+check "the same registry in the temp folder still sweeps it" "v1" "$(TMPDIR="$N_TMP" N_STATE="$N_TMP/user-state" nlanes)"
+# a test run (HERDR_GRAPH_TEST_RUN, set by run-tests.sh) writes only a registry in the temp folder
+out="$(HERDR_GRAPH_TEST_RUN="$N_TMP" TMPDIR="$N_TT" N_STATE="$N_TMP/user-state" nr lane new --repo "$N_OLD" --lane lane-testrun --pattern investigate --idea x 2>&1)"
+check "a test run never writes a registry outside the temp folder" "NOT REGISTERED: a test run" "$out"
+check_rc "and the line is not there" 0 "$(grep -cxF -- "$N_OLD" "$N_UREG" 2>/dev/null)"
+rm -rf "$N_TT" "$N_TMP/user-state"
+
 echo "== repos: every sweep uses it =="
 rm -rf "$N_STATE" "$N_TMP"/par?
 rm -f "$N_CLONE/.git/herdr-graph/lane-side.yaml"

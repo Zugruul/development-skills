@@ -47,8 +47,43 @@ es engine tick --repo "$E_REPO" >/dev/null 2>&1
 check_absent "the tick does not start it again while the DO line is open" "agent start claude-s2" "$(cat "$E_TMP/calls.log")"
 est '{}'
 check "the chat's run of the same command starts it" "STARTED s2 impl claude-s2-impl" "$(es engine start --repo "$E_REPO" --lane s2 --node impl 2>&1)"
+echo "== start: the brief text is sent as it is (no printf format) =="
+es lane new --repo "$E_REPO" --lane s9 --pattern solo --idea 'Keep 50% complete, keep %s and % c, a back\slash and \n as text.' --gate true --branch feat/s9 >/dev/null
+(cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$E_REPO" --lane s9 --kind worktree --id x --workspace w-s9 --path "$E_REPO" >/dev/null)
+est '{}'
+es engine start --repo "$E_REPO" --lane s9 --node impl >/dev/null 2>&1
+s9f="$(find "$E_DIR/reports" -name 's9-impl-*.brief.md' 2>/dev/null | head -1)"
+check "the brief file has the task word for word" 'Keep 50% complete, keep %s and % c, a back\slash and \n as text.' "$(cat "$s9f" 2>/dev/null)"
+check_rc "the brief file has no NUL byte" 0 "$(tr -cd '\000' <"$s9f" 2>/dev/null | wc -c | tr -d ' ')"
+check "the sent brief has the task word for word" 'Keep 50% complete, keep %s and % c, a back\slash and \n as text.' "$(jq -r '.agents["claude-s9-impl"].last_prompt' "$E_TMP/state.json")"
+check "the sent brief ends with the brief section" "## Brief" "$(jq -r '.agents["claude-s9-impl"].last_prompt' "$E_TMP/state.json")"
 elane s3 solo
 check "cap reached: no start" "WAIT s3 agent cap 1 reached" "$(HERDR_GRAPH_CAP=1 es engine start --repo "$E_REPO" --lane s3 --node impl 2>&1)"
+
+echo "== start: a node's brief names the files of the nodes it needs =="
+# a preview lane's review must read the plan, not search the checkout for it
+elane p1 preview
+mkdir -p "$E_DIR/reports"
+printf '# plan\n' >"$E_DIR/reports/p1-plan-20260101T000000.md"
+es lane node --repo "$E_REPO" --lane p1 --node plan --status running --agent claude-p1-plan >/dev/null
+es lane node --repo "$E_REPO" --lane p1 --node plan --status "done" --result pass --ref "$E_DIR/reports/p1-plan-20260101T000000.md" >/dev/null
+es engine start --repo "$E_REPO" --lane p1 --node review >/dev/null 2>&1
+brief="$(jq -r --arg a "$(el p1 .nodes.review.agent)" '.agents[$a].last_prompt' "$E_TMP/state.json")"
+check "the review brief has an inputs section" "## Inputs" "$brief"
+check "it names the plan node's file" "- plan: $E_DIR/reports/p1-plan-20260101T000000.md" "$brief"
+check "the inputs come before the brief text" "## Inputs" "$(sed -n '/^## Inputs/,/^## Brief/p' <<<"$brief")"
+# a need whose result names no file: its newest report in the lane's reports folder
+elane p2 preview
+printf '# old\n' >"$E_DIR/reports/p2-plan-20260101T000000.md"
+printf '# new\n' >"$E_DIR/reports/p2-plan-20260102T000000.md"
+printf 'brief\n' >"$E_DIR/reports/p2-plan-20260103T000000.brief.md"
+es lane node --repo "$E_REPO" --lane p2 --node plan --status running --agent claude-p2-plan >/dev/null
+es lane node --repo "$E_REPO" --lane p2 --node plan --status "done" --result pass >/dev/null
+es engine start --repo "$E_REPO" --lane p2 --node review >/dev/null 2>&1
+brief="$(jq -r --arg a "$(el p2 .nodes.review.agent)" '.agents[$a].last_prompt' "$E_TMP/state.json")"
+check "without a ref: the need's newest report" "- plan: $E_DIR/reports/p2-plan-20260102T000000.md" "$brief"
+# a node with no needs gets no inputs section
+check_absent "a node without needs: no inputs section" "## Inputs" "$(jq -r '.agents["claude-s1-impl"].last_prompt' "$E_TMP/state.json" 2>/dev/null)"
 
 echo "== start: the tick starts a ready agent node =="
 elane s4 solo

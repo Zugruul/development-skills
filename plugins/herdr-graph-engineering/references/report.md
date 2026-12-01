@@ -1,6 +1,12 @@
 # Report
 
-Every time the orchestrator reports on the lanes (after a change, when the user asks, when it stops), it prints the output of `bash "<plugin>/scripts/status.sh" --text` unchanged inside one fenced code block, then at most a few lines of prose.
+Every time the orchestrator reports on the lanes (after a change, when the user asks, when it stops), the report starts with a **TL;DR of 1 to 3 lines**. It gives the state of **every open lane**, and whether anything needs the user. NEEDS YOU lanes are always named, each with its short question (`Needs you: <lane> — <short question>`), or the line says `Nothing needs you`. The other lanes are grouped by section, and **every group names its lanes** (`working: a, b, c, d · reviewing: e, f · done: g, h, i`); a count alone is not enough. CLOSED lanes are left out. A lane that changed since the last report is marked (`b: tests passed`).
+
+When the names do not fit in 3 lines, write each group as its count, its first lanes and "+N" (`working (12): a, b, c +9`). Then the `status.sh --text` block always follows in the same report: it lists every lane under its section, so the mapping stays one scroll away. The panel shows the same mapping.
+
+Example: `Needs you: cancel-thanks-resched — link the config repo? · working: ui-split, rate-limit (tests passed) · merged: auth-fix · done: a, b, c`.
+
+Under the TL;DR, write only what changes what the user would do; they can ask for more. The output of `bash "<plugin>/scripts/status.sh" --text` follows unchanged inside one fenced code block when a lane changed section, when the user asks for the picture, when the TL;DR uses "+N", or when you stop; otherwise leave it out and say "full picture: ask, or the panel".
 
 ```text
 NEEDS YOU (1)
@@ -18,5 +24,9 @@ WORKING (1)
   - `PLANNING`: planning, and reviews and approval of the lane's own plan. `WORKING`: changing code. `REVIEWING`: review rounds, and review lanes. `MERGING`: a pr or merge step, a rebase, merge-back or conflict, a gate after review, and a finished lane whose agent is not disposed of. `WAITING TO MERGE`: an unfinished lane with nothing left but the merge, with `merge.sh`'s reason; it takes the place of its stage. `MERGED`: the lane's own pull request merged, whatever its node states, until the lane is `DONE`.
   - `DONE`: finished and its agent disposed of. `CLOSED` (names only): its worktree was removed.
 - One entry per lane: name, pattern, the lane's goal (`goal: <node>: <text>`, or `last goal <node>: <text> · <result>` when none is open after a failure or a stop; none for a done lane), the node chain (`✓` done, `⟳` running, `✗` failed, `?` waiting on a person, `·` waiting), retries as `retry n/max`, the open question, file references, and the last history line.
-- Below the block, in prose: what changed since the last report, and for each `NEEDS YOU` lane the exact question and what the user can answer.
+- The exact question and its detail stay in the dialog and the details file (running.md, "Question dialogs"), not in the report.
 - Facts come from the lane files and Herdr. A lane is finished only after its done checks passed, never because an agent said so. Say "claimed" for anything you did not check.
+
+## Measuring
+
+When the user asks how the lanes went overall, run `bash "<plugin>/scripts/measure.sh" --repo <dir>` for each repository and print it in a code block: per lane the outcome, minutes, retries, questions and failures; totals per pattern. Point out what stands out (a pattern that always needs the user, retries that run out) and let the user decide what to change.

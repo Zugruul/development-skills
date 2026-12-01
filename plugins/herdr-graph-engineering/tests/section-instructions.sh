@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # single quotes: literal skill and role text
 # section-instructions.sh -- sourced by run-tests.sh; do not run standalone.
+# shellcheck disable=SC2016  # the backticks are text in the skill and the references
 # The instructions (plan C.10, G.8, H; required items 4 and 5): one short orchestrate skill that
 # runs the engine and does its lines; the approval options named once; the "no lane stays blocked"
 # duty; the test rule written once in the implementer role, the rest pointing to it; concurrency
@@ -55,7 +57,8 @@ check "a recorded question: first line, then detail" "the first line is the shor
 check "orchestrate points to the approval paragraph" '`running.md`, "The approval question"' "$(cat "$OR")"
 check "rule 4 is TL;DR first" "labelled with lane and node, TL;DR first" "$(cat "$OR")"
 check "the plain-text client note names the details file" "the detail in a details file" "$(cat "$OR")"
-check "the lane type question without preview uses the details file" "write each graph in the details file and name it in the question" "$(cat "$OR")"
+check "the lane type question without preview uses the details file" "write each graph in the details file and name it in the question" "$(cat "$PLUGIN/references/router.md")"
+check "each lane type option is one sentence" "Each option's description is one sentence: when this lane type fits" "$(cat "$PLUGIN/references/router.md")"
 check "reports are TL;DR first" "Report in the format of \`../../references/report.md\` (TL;DR first)" "$(cat "$OR")"
 RP="$(cat "$PLUGIN/references/report.md")"
 check "report.md: a TL;DR of 1 to 3 lines" "**TL;DR of 1 to 3 lines**" "$RP"

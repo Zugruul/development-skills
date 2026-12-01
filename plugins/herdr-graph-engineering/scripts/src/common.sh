@@ -214,12 +214,34 @@ repo_entry() { # dir
     printf '%s\t%s\n' "$common" "$root"
 }
 
+# A path in the temp folder (${TMPDIR:-/tmp}), where mktemp puts test fixtures; as written or
+# resolved (git names a macOS /var/folders repository by its /private/var/folders path).
+in_temp() { # path
+    local t="${TMPDIR:-/tmp}" r
+    t="${t%/}" r="$(cd "$t" 2>/dev/null && pwd -P)"
+    case "$1" in "$t"/*) return 0 ;; esac
+    [ -n "$r" ] && case "$1" in "$r"/*) return 0 ;; esac
+    return 1
+}
+
 # Add a repository to the registry, once. A registry that cannot be written never fails the
-# caller: the lane is already recorded.
+# caller: the lane is already recorded. A test fixture never reaches the user's registry: a
+# repository in the temp folder goes only into a registry in the temp folder, and a test run
+# (HERDR_GRAPH_TEST_RUN, set by run-tests.sh) writes only a registry in the temp folder.
 register_repo() { # repo dir
     local entry root file
     entry="$(repo_entry "$1")" || return 0
     root="${entry#*$'\t'}" file="$(repo_registry)"
+    if ! in_temp "$file"; then
+        if in_temp "$root"; then
+            printf 'NOT REGISTERED: %s is in the temp folder and %s is not; a test fixture never goes into the user'"'"'s registry\n' "$root" "$file" >&2
+            return 0
+        fi
+        if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ]; then
+            printf 'NOT REGISTERED: a test run (HERDR_GRAPH_TEST_RUN) writes no registry outside the temp folder: %s\n' "$file" >&2
+            return 0
+        fi
+    fi
     (
         mkdir -p "$(dirname "$file")" 2>/dev/null || exit 1
         lock_in "$(dirname "$file")"
@@ -233,18 +255,22 @@ register_repo() { # repo dir
 #   1. the repository root Herdr records for a worktree workspace;
 #   2. the folder of every pane: a plain workspace ("herdr workspace create --cwd") has no
 #      .worktree, and its workspace record has no folder of its own;
-#   3. the registry: a repository stays known after its workspaces close;
+#   3. the registry: a repository stays known after its workspaces close (a temp-folder line
+#      in a registry outside the temp folder is a leaked test fixture, and is skipped);
 #   4. the current folder.
 # A path that is gone or is no repository is skipped; the registry keeps it, since a drive may
 # only be away for a while.
 lane_repos() {
-    local dirs dir entry common seen=""
+    local dirs dir entry common seen="" reg
     dirs="$(
         if command -v herdr >/dev/null 2>&1; then
             herdr workspace list 2>/dev/null | jq -r '.result.workspaces[]?.worktree.repo_root // empty' 2>/dev/null
             herdr pane list 2>/dev/null | jq -r '.result.panes[]? | .cwd, .foreground_cwd | strings' 2>/dev/null
         fi
-        cat "$(repo_registry)" 2>/dev/null
+        # a temp-folder line in a registry outside the temp folder is a leaked test fixture
+        reg="$(repo_registry)"
+        if in_temp "$reg"; then cat "$reg" 2>/dev/null
+        else while IFS= read -r dir; do in_temp "$dir" || printf '%s\n' "$dir"; done <"$reg" 2>/dev/null; fi
         pwd
     )"
     # each folder once before asking git: many panes share one
@@ -305,6 +331,9 @@ view_read() {
 # migrate_dir and lane.sh migrate turn each such node into a failed one, once).
 # shellcheck disable=SC2016
 OLD_FAIL_YQ='.graph as $g | [(.nodes // {}) | to_entries[] | select(.value.status == "done" and .value.result == "fail" and ($g[.key].agent // null) != null)] | length > 0'
+# A lane file with the old status writer's keys (yq -e; read only by the migration: engine.sh
+# migrate_dir and lane.sh migrate drop them, once).
+OLD_KEYS_YQ='has("recorded_done") or has("reopen")'  # migration selector only
 LSTATUS_JQ='def lstatus: if .state == "closed" then "closed" elif .state == "done" then "done" else "open" end;'
 # The short title of a NEEDS YOU entry (an orchestrator entry, a lane question): its own title,
 # else the first 5 words of its text's first line, with … when words were left out. The Ink panel
@@ -312,7 +341,7 @@ LSTATUS_JQ='def lstatus: if .state == "closed" then "closed" elif .state == "don
 # shellcheck disable=SC2016
 TITLE_JQ='def short_title($title; $text):
     if ($title // "") != "" then $title
-    else (($text // "") | split("\n")[0] | [splits("\\s+") | select(. != "")]) as $w
+    else ((($text // "") | split("\n")[0]) // "" | [splits("\\s+") | select(. != "")]) as $w
         | ($w[:5] | join(" ")) + (if ($w | length) > 5 then "…" else "" end) end;'
 lane_status() { # lane file -> open, done or closed
     case "$(yq -r '.state // ""' "$1" 2>/dev/null)" in

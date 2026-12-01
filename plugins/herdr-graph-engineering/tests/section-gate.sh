@@ -98,7 +98,8 @@ check "and the lane's record says so" "checkout changed by the gate: M fixture.t
 git -C "$T_REPO" checkout -- fixture.txt
 
 echo "== gate: a running gate shows that it is alive =="
-tlane slow hang 30
+# the test kills this gate itself (below): the long sleep only keeps it alive on a loaded machine
+tlane slow hang 600
 gt gate --repo "$T_REPO" --lane slow --node tests --pane w1:p6 --detach >/dev/null
 i=0; while [ "$i" -lt 50 ] && ! grep -q "ok   start" "$(hb .log slow)" 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
 node="$(gt status --json --repo "$T_REPO" | jq -c '.[] | select(.lane == "slow") | .nodes[] | select(.node == "tests")')"

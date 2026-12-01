@@ -10,7 +10,7 @@ A_REPO="$A_TMP/repo"
 git init -q -b main "$A_REPO" && git -C "$A_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 printf '.env\nbuild/\n' >>"$A_REPO/.git/info/exclude"
 A_STATE_OLD="$XDG_STATE_HOME"; export XDG_STATE_HOME="$A_TMP/state" XDG_CONFIG_HOME="$A_TMP/config"
-a() { local s="$1"; shift; (cd "$A_REPO" && PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$A_TMP" GH_STUB_DIR="$A_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+a() { local s="$1"; shift; (cd "$A_REPO" && { [ "$s" != merge ] || gh_stub_cache "$A_REPO" "$A_TMP"; } && PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$A_TMP" GH_STUB_DIR="$A_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 asj() { a session show --json | jq -r "$1"; }
 al() { yq -r "$2" "$A_REPO/.git/herdr-graph/$1.yaml"; }
 agh() { printf '%s' "$1" >"$A_TMP/gh.json"; : >"$A_TMP/gh.log"; }

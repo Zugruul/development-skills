@@ -18,6 +18,7 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions (`
 - Strict TDD: commit a failing test before the change that makes it pass, unless the change has no testable behaviour (say why).
 - Follow the repository's own rules for commit messages and checks. No AI attribution or co-author lines.
 - **Tests while you work.** Run only the test sections or the subset your change can reach, plus the repository's linters on the files you changed. When that subset is green, commit (and push, when the brief says to push) at once. Never hold a finished commit. Run the full gate once, at the very end, after your last commit (the lane's gate node runs it too); a problem it finds becomes a new commit. This rule is written here once; the other roles, the brief format and the orchestrator point to it.
+- **Compare with main through the shared baseline.** To learn which failures main has too, never run the full suite on a clean main yourself: run this plugin's `baseline.sh compare --repo <checkout> --cmd "<gate command>" --log <your gate log> --exit <gate exit code>` (the brief or the gate's `GATE VS MAIN` line gives the path). It answers from one run per main commit that every lane shares. `--exit` is required. `unknown` (exit 4) means the gate failed with no FAIL line to compare: read the log. With `NO BASELINE`, run the `baseline.sh run ...` line it prints once: a run another lane started is waited for, never repeated.
 - When the brief names checks for a commit, run exactly those, then commit; any other check you choose runs after the commit.
 - When you fix or decline a finding that was posted as an inline review comment, reply in that comment's thread, under its review, once your commit is pushed: `Fixed in <short sha link>. Agreed: <why the finding holds>. <what changed, where>. <tests: updated first and failed; now N/N pass>.` A declined one: `Declined: <reason with evidence>.` Never a new pull request comment or a new review.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
@@ -27,6 +28,8 @@ The repository, its tests and its documentation. The full gate (the brief's gate
 
 ## Output
 Commits on this branch. When something needs explaining (a decision, a limit, what is left), write it as Markdown to `{output_path}`.
+
+**On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
 
 ## Before you finish
 Write this checklist to `{output_path}`, always. Give one line for each numbered ask in the brief, and for each ask added later. A brief without numbers: number its asks yourself.

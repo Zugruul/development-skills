@@ -375,7 +375,7 @@ body() { # selected index, width
                    (if (.waiting_merge // "") != "" then {k: "", l: ("waiting to merge: \(.waiting_merge)" | styled($c.grey; $n))} else empty end),
                    (if (.next // "") != "" then {k: "", l: ("next: \(.next)" | styled($c.grey; $n))} else empty end),
                    (if .section == "needs" and ([asked] | length) > 0 then
-                      (asked | short_title(.title; .text) as $t | (.text | split("\n")[0]) as $first
+                      (asked | short_title(.title; .text) as $t | ((.text // "" | tostring | split("\n")[0]) // "") as $first
                        | qtitle($t), (if $first != "" and $first != $t then {k: "", l: ($first | styled($c.red; $n))} else empty end))
                     elif .question != "" then {k: "", l: ("? \(.question)" | styled($c.red; $n))} else empty end),
                    (.attention // [] | .[] | {k: "", l: ("! \(.)" | styled($c.red; $n))}),
