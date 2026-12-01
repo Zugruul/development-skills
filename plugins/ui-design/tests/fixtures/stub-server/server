@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Stub node / python3 for the hermetic hub tests: the fallback server when socat
+# is missing. Called as
+#   node -e <code>      or      python3 -c <code>
+# with UI_HUB_LISTEN_PORT and UI_HUB_EXEC in the environment. It records its
+# flag and code in $STUB_SERVER_DIR/args, "binds" the port by creating
+# $STUB_SERVER_DIR/held-<port>, and stays alive until SIGTERM. When
+# $STUB_SERVER_REQUEST names a file, it runs the per-connection command once
+# with that file as the connection's input (as the real server does) and saves
+# what it wrote in $STUB_SERVER_DIR/response.
+set -u
+dir="${STUB_SERVER_DIR:?STUB_SERVER_DIR must be set}"
+port="${UI_HUB_LISTEN_PORT:?UI_HUB_LISTEN_PORT must be set}"
+printf '%s\n' "$@" >"$dir/args"
+held="$dir/held-$port"
+if ! mkdir "$held" 2>/dev/null; then
+    echo "hub server: listen EADDRINUSE 127.0.0.1:$port" >&2
+    exit 1
+fi
+trap 'rmdir "$held" 2>/dev/null; exit 143' TERM INT
+if [[ -n "${STUB_SERVER_REQUEST:-}" ]]; then
+    # shellcheck disable=SC2016  # expanded by /bin/sh, as the real server does
+    /bin/sh -c 'eval "$UI_HUB_EXEC"' <"$STUB_SERVER_REQUEST" >"$dir/response" 2>"$dir/response.err"
+fi
+while :; do sleep 1 & wait $!; done

@@ -14,6 +14,8 @@
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
 #               [--definition FILE|none]   the lane level of the definition of done (src/defn.sh); without it
 #               the first level found (repo, team, user) or the pattern's done; a broken level refuses (6)
+#               pattern hotfix: priority emergency, no review node, and the definition ends with the merge
+#               (pr: merged), or at the open pull request with --input merge=off (its after_merge nodes skipped)
 #               [--queued --after COND --branch B [--brief FILE] [--base REF] [--path DIR]]   a queued lane: state
 #               queued, kept as .queue {after, brief, base, path}. COND: now, user, slot, merged:LANE or
 #               done:LANE (src/startwhen.sh). The engine starts it when COND holds: it makes the worktree
@@ -490,21 +492,36 @@ new)
     # the definition of done, resolved once at lane start (src/defn.sh): a broken level stops here
     [ -z "$definition" ] || [ "$definition" = none ] || [ -f "$definition" ] || die "NO FILE: --definition $definition" 2
     dres="$(defn_resolve "$repo" "$definition" "$pjson")" || die "$dres" 6
+    # a hotfix lane (patterns/hotfix.yaml): no review node, and it ends with the merge, or with the
+    # open pull request when the input merge=off (its after_merge nodes are then skipped)
+    hmerge=""
+    if [ "$pattern" = hotfix ]; then
+        hmerge="$(jq -r '.merge // "on"' <<<"$inputs")"
+        case "$hmerge" in on | off) ;; *) die "--input merge must be on or off" 2 ;; esac
+        dres="$(jq -c --arg m "$hmerge" --arg base "$(defn_default_base "$repo")" '
+            (if $m == "off" then "draft" else "merged" end) as $pr
+            | .definition = ((.definition // {base: "", bots: [], custom: []}) + {pr: $pr, review: null}
+                | .base = (if $pr == "merged" then (if (.base // "") == "" then $base else .base end) else "" end))
+            | .from = "\(.from) (hotfix: pr \($pr), no review node)"' <<<"$dres")" || die "could not set the hotfix definition"
+    fi
     lock "$repo"
     [ ! -e "$dir/$lane.yaml" ] || { unlock; die "LANE EXISTS: $lane ($dir/$lane.yaml); pick another name" 6; }
     jq -cn --argjson r "$dres" --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
         --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --argjson adopted "$adopted" --argjson baseline "$baseline" \
-        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg base "$base" --arg qpath "$path" "$STATE_JQ"'
+        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" "$STATE_JQ"'
         ($i + {idea: $idea, gate: $gate}) as $vals
         | def fill: if type == "string" then
               reduce ($vals | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value)) else . end;
         {lane: $lane, repo: $repo, idea: $idea, pattern: $pattern, pattern_from: $from,
          gate: $gate, branch: $branch, workspace: $ws, owner: $owner, inputs: $i, created: $now,
          graph: ($p.nodes | map_values(walk(fill))), done: ($p.done // []),
-         nodes: ($p.nodes | map_values({status: "waiting", retries: 0})),
+         nodes: ($p.nodes | map_values({status: (if $hmerge == "off" and (.after_merge // false) == true then "skipped" else "waiting" end), retries: 0})),
          question: "", questions: [], history: ["\($now) lane created from pattern \($pattern) (\($from))"]}
         + (if $adopted then {adopted: true} else {} end) + (if $baseline != null then {baseline: $baseline} else {} end)
+        # a hotfix lane is never held in the merge queue (src/queue.sh)
+        + (if $pattern == "hotfix" then {priority: "emergency"} else {} end)
+        | (if $hmerge == "off" then .history += ["\($now) merge=off: the lane ends at the open pull request; \([.graph | to_entries[] | select(.value.after_merge == true) | .key] | join(", ")) skipped"] else . end)
         # the first state: planning when the first node is a plan node, else working (src/state.sh)
         | . + {state: (if (.graph | keys_unsorted[0]) as $f | $f != null and isplan($f) then "planning" else "working" end),
                state_since: $now, state_reason: "lane created"}
@@ -753,7 +770,7 @@ supersede)
 set)
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error) ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up or after" 2 ;; esac
+    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions) ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up or after" 2 ;; esac
     # after: a queued lane's start condition (src/startwhen.sh); a new one clears a failed start
     if [ "$key" = after ]; then
         start_cond_valid "$value" || die "after must be $START_CONDS (got: $value)" 2
@@ -768,6 +785,8 @@ set)
         update '.queue.error = $v' "queued lane not started: $value" --arg v "$value"
         exit 0
     fi
+    # actions: written by the engine once it added a DONE lane's action items to NEEDS YOU (their count)
+    [ "$key" != actions ] || case "$value" in '' | *[!0-9]*) die "actions must be a count" 2 ;; esac
     [ "$key" != priority ] || case "$value" in emergency | high | normal | low) ;; *) die "priority must be emergency, high, normal or low" 2 ;; esac
     [ "$key" != quick ] || [ -n "$value" ] || die "quick needs a command, or none" 2
     [ "$key" != forwarded ] || case "$value" in declined | ?*/?*) ;; *) die "forwarded must be LANE/AGENT or declined" 2 ;; esac

@@ -87,7 +87,7 @@ Old plugin versions are sunset: update every client (auto-update does all four: 
 | | |
 |---|---|
 | **Lane** | One idea. One Herdr workspace (labelled with the lane name), one branch. |
-| **Pattern** | A small YAML graph: `agent`, `gate`, `human` and `pr` (`pr: draft`: by that point the lane's implementer has pushed its branch and opened or updated the draft pull request; the orchestrator checks and records it) nodes; `needs`, `when` and `retry` (with a `max`, and an `on`: the result it is taken for, `fail` or `changes`; without `on`, both) edges; `done` checks. Frozen: no other keys, no expressions. |
+| **Pattern** | A small YAML graph: `agent`, `gate`, `human` and `pr` (`pr: draft`: by that point the lane's implementer has pushed its branch and opened or updated the draft pull request; the orchestrator checks and records it) nodes; `needs`, `when` and `retry` (with a `max`, and an `on`: the result it is taken for, `fail` or `changes`; without `on`, both) edges; `after_merge: true` on a node that runs only once the pull request merged (a node before the merge never needs one); `done` checks. Frozen: no other keys, no expressions. |
 | **Role** | The brief an agent node gets: Markdown with frontmatter (`name`, `description`, `kind` preference list, `access`). The orchestrator sends its body, then a `## Brief` section for the node (checkout and base, goal, numbered asks, your constraints, the exact gate command, notes), in the shape of [`references/brief-format.md`](references/brief-format.md): a recommended template, not a strict schema. |
 | **Lane file** | `<git common dir>/herdr-graph/<lane>.yaml`: only what Herdr and git cannot show (idea, graph copy, approved gate command, node results, retries, phase goals, open question, owner, history). Written only by `lane.sh`, under a lock. |
 
@@ -101,11 +101,12 @@ Shipped patterns:
 |---|---|
 | `solo` | implementer → tests gate (retry up to 3) → draft pull request |
 | `pair` | the same, then a read-only reviewer of another kind; `changes` sends the work back to the implementer (up to 2) |
-| `fast` | urgent fixes, only when you ask (fast, urgent, hotfix, pull request ASAP): the smallest fix with a focused test → the draft pull request opens at once (`pr` node) → tests gate; a failure goes back to the implementer (up to 3) and the fix is pushed to the same pull request |
+| `fast` | fast fixes, only when you ask (fast, pull request ASAP): the smallest fix with a focused test → the draft pull request opens at once (`pr` node) → tests gate; a failure goes back to the implementer (up to 3) and the fix is pushed to the same pull request |
+| `hotfix` | hotfixes, only when you ask (hotfix, urgent): `hotfix-implementer` makes the smallest fix with a focused test, reviews its own diff once (a checklist in its output) and opens the draft pull request (`pr` node). No gate, no review node. With auto-merge on, `merge.sh` merges it at once, without a gate pass or CI (the other merge conditions hold); then an `asserter` (an `after_merge` node) reruns the focused test on the base, and a fail asks you. `--input merge=off` ends the lane at the open pull request. Priority `emergency`: never held in the merge queue. See `references/hotfix.md` |
 | `preview` | user-facing changes you want to see first: a read-only plan with an HTML preview → adversarial review (`changes` goes back to the plan) → you approve (the approval question; "Request changes" goes back to the plan) → implementer → adversarial review of the change (`changes` goes back to the implementer) → tests gate → draft pull request. No retry limit: the retry clock asks you after its time |
 | `atomic` | a change you follow commit by commit: an empty commit opens the draft pull request → `atomic-implementer` commits one complete change at a time, checks it and pushes it → the pull request is updated → a quick command passes at each commit alone (`commits`, no retry) → tests gate → review rounds, one commit per finding (gate failures and reviews share 6 retries). Only your answer to the lane type question starts it. See "Atomic lanes" |
 | `improve` | the feedback loop's improvement lanes only: implementer → tests gate → a read-only reviewer of another kind that checks existing expertise is preserved; `changes` sends the work back (up to 2) |
-| `investigate` | a read-only investigator writes a report |
+| `investigate` | a read-only investigator writes a report; the engine records its finished pass when the report file exists, and the lane is DONE (never closed by itself, even with auto-close on). Each line of the report's `## Action items` section becomes one item under NEEDS YOU, with the lane and the report, to start, hand off or dismiss; the DONE lane shows `N action items open` until none is left |
 | `review` | a pull request reviewer drafts → you approve → a poster posts one grouped `COMMENT` review whose body is the summary, verified |
 | review stack | `make-review-stack.sh` writes the graph for related pull requests: one reviewer each in parallel → a cross-PR check → you approve → one poster each |
 | `plan` | a planner drafts a custom graph; you approve it before it runs |
@@ -199,7 +200,8 @@ A new agent often stops before its brief: folder trust, imports of instruction f
 ```text
 lane.sh new|show|list|node|step|reject|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|close|clear|restore   the only writer of lane files
 session.sh set|add|del|show|find|afk|automerge|autoupdate  the only writer of the orchestrator's session file (decide.sh writes its decisions)
-start.sh [--scratch DIR]                                the orchestrator's first command: its session file
+start.sh [--scratch DIR]                                the orchestrator's first command: its session file, then preflight.sh
+preflight.sh [--session S]                              the tools the installed plugins need (socat for ui-design): install without a prompt, else one NEEDS YOU item
 notify.sh reconcile|take|push|signal|tick|sweep|list|gate|promptwhat wakes the orchestrator, once, and the push fallback
 events.sh log|watch|hook add|list|remove|log [filters]   follow the events from outside: print, watch, or run a command for each match
 await.sh [--session S] [--hook [--client claude|opencode]]
@@ -231,6 +233,7 @@ guard.sh check --repo DIR --base REF [--allow FILE]     the preservation check: 
 status.sh [--text|--line|--json] [--fetch]              the picture of every lane (display, tab bar), lane files plus live agents; gh only with --fetch
 drift.sh [--repo R] [--quiet] [--gate-stall M]          where lane files, live agents and gates disagree, with the command to fix it
 check-pattern.sh (FILE | --name P)                      validate a pattern
+video-preflight.sh [--cli CMD]                          browser-check video: install Playwright's bundled ffmpeg, VIDEO READY or VIDEO UNAVAILABLE
 lane-types.sh --recommend P [--stack] [--custom N]      every lane type for the lane type question, ranked, recommended first
 make-review-stack.sh --pr URL --pr URL ... --out FILE    the graph for reviewing related pull requests
 review-owner.sh --pr URL                                the open lane (any repository) and live agent that own a reviewed pull request

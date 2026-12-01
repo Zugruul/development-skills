@@ -17,7 +17,8 @@ Every setting is **off by default**, except `close-on-merge` and `prune`, which 
 | name | values | default | scopes | repository file | what the engine does |
 | --- | --- | --- | --- | --- | --- |
 | `afk` | on, off, status (tiers 1 or 1,2; lanes; until) | off | session | no | decides the safe things itself and records each one; a human node under AFK with auto-merge gets a second opinion, never a wait |
-| `auto-merge` | on, off, status | off | session, repository, lane | no | lands a landable lane: bump, then `merge.sh` (the only merge path) |
+| `auto-merge` | on, off, status | off | session, repository, lane | no | lands a landable lane: bump, then `merge.sh` (the only merge path); a hotfix lane lands without a gate pass or CI (`../../references/hotfix.md`) |
+| `merge` (a hotfix lane's input) | on, off | on | lane (`lane.sh new --input merge=off`) | no | the merge step of a hotfix lane: `on` merges it at once while auto-merge is on, then its `assert` node checks the fix on the base; `off` ends the lane at the open draft pull request |
 | `auto-done` | on, off, status | off | session, repository, lane | no | releases a merged lane's agents, then DONE |
 | `auto-close` | on, off, status | off | session, repository, lane | no | closes a DONE lane and releases what it created (`engine.sh close`) |
 | `close-on-merge` | on, off, status, clear | **on** (`HERDR_GRAPH_CLOSE_ON_MERGE=off` turns the default off) | session, repository, lane | no | a MERGED lane with no work planned after the merge: the PR read again, unmet criteria superseded by the merge (never met), its agents disposed of, DONE, then closed (`engine.sh`, `../../references/closing.md`) |

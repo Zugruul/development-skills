@@ -21,7 +21,7 @@
 # shellcheck disable=SC2016,SC2154  # $repos is set by the caller
 
 view_build() {
-    local cf agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj f lj mc bh n b ht view manual places
+    local cf agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj f lj mc bh n b ht view manual places acts
     agents="[]" have_agents=0
     if command -v herdr >/dev/null 2>&1; then
         a="$(herdr agent list 2>/dev/null)" &&
@@ -332,6 +332,17 @@ view_build() {
         jq -cs --argjson now "$(date +%s)" '[.[] | .open? // {} | .[] | select(.manual and ((.reason // "") | startswith("cleanup-") | not)) | {repo, lane, what: "\(if .node != "" then .node + " " else "" end)\(.reason)"}] | unique' 2>/dev/null)" || manual='[]'
     [ "${manual:-[]}" = '[]' ] || view="$(jq -c --argjson m "$manual" 'map(. as $l | [$m[] | select(.repo == $l.root and .lane == $l.lane) | .what] as $w
         | if ($w | length) == 0 or $l.section == "closed" then . else .manual = true | .attention += ["‼ needs manual intervention: \($w | join(", ")) unhandled after two reminders"] end)' <<<"$view")"
+
+    # the action items of a lane's report the user has not resolved yet: the session needs the engine
+    # added for it (engine.sh action_items: --lane, --ref a report of the lane). A DONE lane says
+    # "N action items open" until all are resolved
+    acts="$(for f in "$(session_dir)"/*.yaml; do
+        [ -f "$f" ] && yq -o=json -I=0 '[.needs // [] | .[] | select(.lane != null and .ref != null) | {"lane": .lane, "repo": (.repo // ""), "ref": .ref}]' "$f" 2>/dev/null
+    done | jq -cs 'add // []' 2>/dev/null)" || acts='[]'
+    view="$(jq -c --argjson a "${acts:-[]}" 'map(. as $l | [$l.nodes[]?.ref | select(. != "")] as $refs
+        | ([$a[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root) and (.ref | IN($refs[])))] | length) as $k
+        | .action_items = $k
+        | if $k > 0 and $l.section == "done" then .attention += ["\($k) action item\(if $k == 1 then "" else "s" end) open"] else . end)' <<<"$view")"
 
     # each lane's place in its repository's merge queue
     places="$(queue_json "" "" <<<"$lanes")"

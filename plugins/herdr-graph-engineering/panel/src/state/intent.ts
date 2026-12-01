@@ -26,4 +26,5 @@ export type Intent =
   | {readonly type: 'erase'}
   | {readonly type: 'submit'}
   | {readonly type: 'wheel'; readonly lines: number}
-  | {readonly type: 'click'; readonly line: number; readonly col: number};
+  | {readonly type: 'click'; readonly line: number; readonly col: number}
+  | {readonly type: 'hover'; readonly line: number; readonly col: number};

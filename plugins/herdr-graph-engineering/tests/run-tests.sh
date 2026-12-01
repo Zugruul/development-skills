@@ -69,6 +69,9 @@ export GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="$TEST_STATE/gh-stub"
 mkdir -p "$GH_STUB_DIR"
 # nor the Herdr config of the user (the panel footer names the shortcut it binds)
 export HERDR_CONFIG_PATH="$TEST_STATE/herdr-config.toml"
+# start.sh runs preflight.sh: no real install from the suite, and socat counts as present
+# (section-preflight.sh sets its own stubs)
+export GRAPH_SOCAT=true GRAPH_BREW=/nonexistent/brew GRAPH_APT_GET=/nonexistent/apt-get GRAPH_SUDO=/nonexistent/sudo
 # nor the lanes of the checkout it is started in: status.sh and others also read the current
 # folder's repository
 cd "$TEST_STATE" || exit 1

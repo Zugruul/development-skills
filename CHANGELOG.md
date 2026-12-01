@@ -57,6 +57,26 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.62.4 — 2026-12-01
+
+- fix(ui-design): hub fallback server without socat, orchestrator preflight for socat (#703) (`4731785d`)
+
+### v0.62.3 — 2026-12-01
+
+- fix(herdr-graph-engineering): record finished investigations, action items to NEEDS YOU (#696) (`3bed6300`)
+
+### v0.62.2 — 2026-12-01
+
+- fix(herdr-graph-engineering): panel PR references look and act like links (#702) (`6a0cb51d`)
+
+### v0.62.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): browser-check video uses Playwright's bundled ffmpeg (#701) (`e7f38a99`)
+
+### v0.62.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): hotfix lane type (#700) (`c8365625`)
+
 ### v0.61.0 — 2026-12-01
 
 - fix(herdr-graph-engineering): main green, #668 tests, test loops, stuck causes 8, 10, 11 (#695) (`6e093b91`)
@@ -434,6 +454,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - refactor(herdr): pure herdr plugin, herdr-simple-orchestrate, new AGENTS.md #noclickup (#590) (`b16637a5`)
 
 ## ui-design
+
+### v0.2.1 — 2026-12-01
+
+- fix(ui-design): hub fallback server without socat, orchestrator preflight for socat (#703) (`4731785d`)
 
 ### v0.2.0 — 2026-11-27
 
