@@ -14,7 +14,7 @@ done
 cg() { local s="$1"; shift; (cd "$CA" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$C_TMP" HERDR_ENV=1 NO_COLOR=1 XDG_CONFIG_HOME="$C_TMP/config" bash "$SC/$s.sh" "$@"); }
 cst() { printf '%s' "$1" >"$C_TMP/state.json"; : >"$C_TMP/calls.log"; }
 dir_of() { printf '%s/herdr-graph' "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)"; }
-DA="$(dir_of "$CA")" DB="$(dir_of "$CB")"
+DA="$(dir_of "$CA")"
 # Both repositories have a workspace open in Herdr, so status.sh reads both.
 WS="{\"agents\":{\"g\":{\"name\":\"graph\",\"pane_id\":\"w1:p1\",\"agent_status\":\"idle\"}},\"workspaces\":[{\"workspace_id\":\"w1\",\"worktree\":{\"repo_root\":\"$CA\"}},{\"workspace_id\":\"w2\",\"worktree\":{\"repo_root\":\"$CB\"}}]}"
 cst "$WS"

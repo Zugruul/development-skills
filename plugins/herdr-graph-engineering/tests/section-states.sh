@@ -18,9 +18,6 @@ ust() { printf '%s' "$1" >"$U_TMP/state.json"; : >"$U_TMP/calls.log"; }
 ugh() { printf '%s' "$1" >"$U_TMP/gh.json"; }
 upr() { jq -cn --argjson n "$1" --arg b "$2" --arg s "$3" --arg h "${4:-}" '{number: $n, url: "https://github.com/o/r/pull/\($n)", state: $s, isDraft: false, reviewDecision: "", headRefName: $b, headRefOid: $h, createdAt: "2999-01-01T00:00:00Z"}'; }
 usec() { u status --json --repo "$U_REPO" | jq -r --arg l "$1" '.[] | select(.lane == $l) | .section'; }
-isfile() { [ -f "$1" ] && echo 1 || echo 0; }
-isdir() { [ -d "$1" ] && echo 1 || echo 0; }
-ucalls() { cat "$U_TMP/calls.log"; }
 # an agent as herdr lists it: name, workspace, kind, state, session id
 uag() { jq -cn --arg n "$1" --arg w "$2" --arg k "$3" --arg s "$4" --arg id "$5" --arg cwd "$U_TMP/wt-${2#w-}" \
     '{($n): ({name: $n, pane_id: "\($w):\($n)", workspace_id: $w, agent: $k, agent_status: $s, cwd: $cwd}
@@ -80,4 +77,4 @@ check_absent "README: no toggle for it" "--key autoclose" "$(cat "$PLUGIN/README
 git -C "$U_REPO" worktree prune 2>/dev/null
 rm -rf "$U_TMP"
 unset XDG_CONFIG_HOME
-unset -f u ulf ul ust ugh upr usec isfile isdir ucalls uag uagents ulane umerged urow uclick
+unset -f u ulf ul ust ugh upr usec uag uagents ulane umerged

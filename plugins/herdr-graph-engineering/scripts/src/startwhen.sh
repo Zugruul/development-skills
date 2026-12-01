@@ -10,6 +10,7 @@
 #   done:LANE    when lane LANE of the same repository is DONE or CLOSED
 # shellcheck disable=SC2016
 
+# shellcheck disable=SC2034  # used by lane.sh, which sources this file
 START_CONDS="now, user, slot, merged:LANE or done:LANE"
 
 # start_cond_valid COND: 0 when COND is a start condition
