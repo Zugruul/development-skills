@@ -457,7 +457,7 @@ node)
     # a report whose first line is "browser: <verdict> <n> screenshots" gives the node its summary (the panel)
     summary=""
     if [ -n "$ref" ] && [ -f "$ref" ]; then
-        summary="$(head -1 "$ref" | sed -nE 's/^browser: ((pass|fail|blocked|skipped)( [0-9]+ screenshots?)?)[[:space:]]*$/\1/p')"
+        summary="$(head -c 256 "$ref" | head -1 | sed -nE 's/^browser: ((pass|fail|blocked|skipped)( [0-9]+ screenshots?)?)[[:space:]]*$/\1/p')"
     fi
     msg="$node $status${by:+ by $by}${result:+ $result}${exitc:+ EXIT=$exitc}${ref:+ $ref}${tab:+ tab $tab}${note:+ - $note}"
     update "$GOAL_JQ"'(.nodes[$n]) as $old
