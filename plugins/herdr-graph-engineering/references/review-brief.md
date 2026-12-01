@@ -111,7 +111,7 @@ Fix: <a self-contained fix prompt: the file and lines, what to change, which tes
 - Severity marks: `🔴 Critical` (data loss, security, an outage), `🟠 Major` (wrong behaviour a user or another service will meet), `🟡 Minor` (a gap, a misleading test or document, a narrow case).
 - Category, a word or two, for the draft only: for example `bug`, `error handling`, `test gap`, `contract mismatch`, `performance`, `docs`, `generated file`.
 - The fix prompt names what this repository requires (its rule files, its test and commit conventions) and nothing taken from another repository.
-- A reply to an existing comment is plain prose: the verdict, the evidence (file and line), nothing else.
+- A reviewer's reply to another person's existing comment is plain prose: the verdict, the evidence (file and line), nothing else. A fixer replies in the format of "Reply to a finding" below.
 
 ## Reply to a finding
 

@@ -10,6 +10,7 @@
 //   permission.asked                  PermissionRequest               hook.sh permission
 //   session.error                     StopFailure                     hook.sh stop-failure
 //   experimental.session.compacting   PreCompact                      resume.sh --hook pre-compact
+//   session.created                   SessionStart (startup)          resume.sh --hook session-start
 //   session.compacted                 SessionStart (compact)          resume.sh --hook session-start
 //
 // The waiter (await.sh) runs beside the chat; when it ends with an event, the plugin sends the
@@ -138,13 +139,16 @@ export const HerdrGraphEngineering = async ({ client, directory }) => {
         await hook("permission", { session_id: id, tool_name: p.permission, tool_input: { command } })
         return
       }
+      case "session.created":
       case "session.compacted": {
-        if (await isSubagent(id)) return
+        // session.created carries the session as info; it has no sessionID
+        const sid = id ?? p.info?.id
+        if (!sid || (type === "session.created" ? Boolean(p.info?.parentID) : await isSubagent(sid))) return
         const out = parse((await run("resume.sh", ["--hook", "session-start"], {})).stdout)
         const text = out?.hookSpecificOutput?.additionalContext
         if (!text) return
         own.add(text)
-        await client.session.prompt(body(id, text, { noReply: true }))
+        await client.session.prompt(body(sid, text, { noReply: true }))
       }
     }
   }

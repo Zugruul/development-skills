@@ -56,9 +56,10 @@ write_file() { # path, text: temporary file, then rename
 settings_block() { # session
     local n
     echo "SETTINGS (/herdr-graph-engineering:settings; kept in the session file across sessions and compactions)"
-    for n in afk auto-merge auto-done auto-close close-on-merge auto-update ignore-ci ci-local; do
+    for n in afk auto-merge auto-done auto-close close-on-merge prune auto-update ignore-ci ci-local; do
         bash "$HERE/session.sh" setting "$n" status --session "$1" 2>/dev/null | sed 's/^/  /'
     done
+    bash "$HERE/autocompact.sh" status 2>/dev/null | sed 's/^/  /'
     bash "$HERE/feedback.sh" state --session "$1" 2>/dev/null | sed 's/^/  /'
 }
 
