@@ -79,8 +79,8 @@
 #       has every unmet criterion superseded by the merge (lane.sh supersede, never met), its own agents
 #       disposed of (dispose.sh --close-on-merge), DONE, then the close above. A failed close keeps the
 #       lane DONE with one question (a dirty checkout: only its removal waits). Planned work: today's
-#       path, and the tick says what is planned. The re-read is a gh call: only in a tick with gh
-#       actions (--act, the loop); any other tick leaves the lane to today's path.
+#       path, and the tick says what is planned. The merge is read from the GitHub facts cache (no gh call), so
+#       every tick does it, with or without --act: merged -> done -> closed in one pass when nothing blocks it.
 # Facts read: the lane files, `herdr agent list` (src/view.sh), and the GitHub facts cache
 # (ghfacts.sh) for the lane's own pull request and the ones it mentions (E.1). Every write goes through
 # lane.sh with HERDR_GRAPH_IN_TICK=1, so the engine's own writes request no tick.
@@ -428,7 +428,6 @@ close_on_merge() {
     case "$(closeonmerge_state "$sess" "$r" "$n")" in "on "*) ;; *) return 1 ;; esac
     planned="$(jq -r "$STATE_JQ$DONE_JQ"' after_merge_lines | join("; ")' <<<"$lj")"
     if [ -n "$planned" ]; then printf 'WAIT %s planned after the merge: %s\n' "$n" "$planned"; return 1; fi
-    [ "$no_gh" -eq 0 ] || return 1
     url="$(jq -r '.facts.pr.url // ""' <<<"$lj")" num="$(jq -r '.facts.pr.number // "?"' <<<"$lj")"
     [ -n "$url" ] || return 1
     # the merge, as the facts cache has it now (the batched query reads mergedBy; no gh call)
@@ -1136,7 +1135,7 @@ close_lane() {
     url="$(jq -r "$PR_JQ" <<<"$lj")"
     if [ "$abandon" -eq 0 ] && { [ -n "$url" ] || [ -n "$(jq -r '.facts.pr.url // ""' <<<"$lj")" ]; }; then
         [ "$(jq -r '.facts.pr.state // ""' <<<"$lj")" = MERGED ] || { lane_sh facts --repo "$r" --lane "$n" --key pr --value '{"state":"UNKNOWN","error":"read again for the close"}' >/dev/null
-            bash "$HERE/ghfacts.sh" refresh --repo "$r" >/dev/null 2>&1; gh_cache_load "$r"; own_pr "$r" "$f"; }
+            [ "$no_gh" -eq 1 ] || bash "$HERE/ghfacts.sh" refresh --repo "$r" >/dev/null 2>&1; gh_cache_load "$r"; own_pr "$r" "$f"; }
         lj="$(read_json "$f")"
         pst="$(jq -r '.facts.pr.state // ""' <<<"$lj")"
         case "$pst" in
