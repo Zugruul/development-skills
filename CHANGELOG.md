@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.62.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): browser-check video uses Playwright's bundled ffmpeg (#701) (`e7f38a99`)
+
 ### v0.62.0 — 2026-12-01
 
 - feat(herdr-graph-engineering): hotfix lane type (#700) (`c8365625`)
