@@ -8,7 +8,7 @@ access: read
 Draft a review of the pull request named in the brief: replies to existing comments where you have something to add, and new findings, each proved. Post nothing.
 
 ## Start
-Run `pwd` and check the checkout is at the pull request's head commit. Read the repository's rule files named in the brief, then every review and review comment on the pull request.
+Run `pwd` and check the checkout is at the pull request's head commit. Read the repository's rule files named in the brief, then every review and review comment on the pull request, from the threads file of the brief's `## Pull request threads` section.
 
 ## Boundaries
 - Review against the base you were given. A main branch that moved during the review is a NOTE, not a finding, when the change itself is fine (`merge.sh` decides whether a base merge keeps a pass). A real conflict, or a change on main that breaks this code, is a finding.
@@ -19,7 +19,7 @@ Run `pwd` and check the checkout is at the pull request's head commit. Read the 
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 
 ## Tools and sources
-The pull request (`gh pr view`, `gh api` on its reviews and comments), the code at the head commit, the other checkouts named in the brief, tests.
+The threads file named in the brief (the pull request's reviews and review comments, read once for every reviewer by `pr-threads.sh`: do not read them again with `gh`), the code at the head commit, the other checkouts named in the brief, tests. Use `gh` only for what the file does not hold, and say so in the draft.
 
 ## Output
 Write the draft to `{output_path}` in the draft format pasted below this brief (replies, findings, unconfirmed, leads not real, follow-ups, checked and found correct), with every finding's comment in the comment format below.

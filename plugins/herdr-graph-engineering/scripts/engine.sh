@@ -836,6 +836,32 @@ brief_inputs() {
     [ -z "$lines" ] || printf '\n## Inputs\nRead these files first: the output of each node this one needs.\n%s' "$lines"
 }
 
+# threads_inputs REPO LANE NODE LANE-JSON: for a reviewer of an open pull request, a "## Pull request
+# threads" section naming one file per pull request with its reviews and review comments
+# (pr-threads.sh). A pr-reviewer reviews the pull requests its brief names and the lane's input pr;
+# a reviewer, the lane's own open pull request. The file is read once per pull request and review
+# round of the lane (<lane folder>/threads/<lane>-<owner>-<repo>-<n>-<posts recorded>.json): every
+# other reviewer of that pull request in the round gets the same file and calls no gh for it (gh
+# usage audit, F5). A pull request that cannot be read is left out; the reviewer then reads it itself.
+threads_inputs() {
+    local r="$1" n="$2" node="$3" lj="$4" role p f lines=""
+    role="$(jq -r --arg n "$node" '.graph[$n].agent // ""' <<<"$lj")"
+    case "$role" in
+        pr-reviewer) p="$(jq -r --arg n "$node" '[(.inputs.pr // empty), (.graph[$n].brief // "" | scan("https://[^ ,]*/pull/[0-9]+"))] | unique[]' <<<"$lj")" ;;
+        reviewer) p="$(jq -r "$STATE_JQ"' select(pr_open) | lane_pr' <<<"$lj")" ;;
+        *) return 0 ;;
+    esac
+    local round
+    round="$(jq '[.nodes[]? | (.posts // [])[]] | length' <<<"$lj")"
+    for p in $p; do
+        [[ "$p" =~ ^https://[^/]+/([^/]+)/([^/]+)/pull/([0-9]+)$ ]] || continue
+        f="$(lane_dir "$r")/threads/$n-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}-$round.json"
+        [ -s "$f" ] || bash "$HERE/pr-threads.sh" --pr "$p" --out "$f" >/dev/null 2>&1 || continue
+        lines="$lines- $p: $f"$'\n'
+    done
+    [ -z "$lines" ] || printf '\n## Pull request threads\nThe reviews and review comments of each pull request, read once for every reviewer: read them here, not with gh.\n%s' "$lines"
+}
+
 # post_brief NODE LANE-JSON: for a post step (src/state.sh post_of), a "## Post" section: the lane's
 # pull request, the head the review ran on, the round, and the earlier rounds' posts (their threads
 # get the replies). Nothing for another node.
@@ -937,6 +963,7 @@ start_node() {
             sed -e "s|{node}|$node|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g"
         brief_inputs "$r" "$n" "$node" "$lj"
         post_brief "$node" "$lj"
+        threads_inputs "$r" "$n" "$node" "$lj"
         # a queued lane's prepared brief (lane.sh new --queued --brief) is the brief of its first agent node
         qb="$(jq -r --arg n "$node" 'if (.queue.brief // "") != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then .queue.brief else "" end' <<<"$lj")"
         if [ -n "$qb" ] && [ -f "$qb" ]; then printf '\n## Brief\n%s\n' "$(cat "$qb")"

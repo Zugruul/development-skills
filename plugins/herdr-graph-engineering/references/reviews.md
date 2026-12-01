@@ -30,6 +30,8 @@ The output keeps one shape: per pull request, the replies, then **one `COMMENT` 
    - Agent `-` (the owner's implementer is not running): say so, and ask whether to start one on that node with the block as its brief, or not to forward.
    A lane with `forwarded` set is never offered again; a forwarded lane is ready to close even before it posted. Then ask the close question as for any `CLEANUP` lane.
 
+**The threads, read once.** A reviewer never reads a pull request's reviews and review comments with its own `gh` calls. When the engine starts a `pr-reviewer`, or a `reviewer` of a lane with an open pull request, it runs `bash "../../scripts/pr-threads.sh" --pr <url> --out <file>` once per pull request and review round. It names each file in the brief's `## Pull request threads` section, and every other reviewer of that pull request in the round gets the same file. A start that cannot read them (gh refused or failed) leaves the section out, and that reviewer reads them itself.
+
 ## Review rounds of a lane
 
 Every code review round of a lane posts on the lane's own open pull request, with the same standards as a `review` lane: inline threads on line ranges, and one `COMMENT` review whose body is the summary. This covers the `review` node of `pair`, `atomic` and `improve`, the `impl-review` node of `preview`, and any custom graph built the same way. A `fast` lane has no review node, so it posts nothing.
