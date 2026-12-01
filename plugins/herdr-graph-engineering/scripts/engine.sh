@@ -227,7 +227,7 @@ bot_facts() {
 }
 
 own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own one is found)
-    local r="$1" f="$2" lj n url branch created out nwo found err=""
+    local r="$1" f="$2" lj n url branch created out nwo found err="" stale
     lj="$(read_json "$f")" || return 0
     n="$(jq -r .lane <<<"$lj")"
     [ "$(jq -r '.state // ""' <<<"$lj")" != closed ] || return 0
@@ -264,8 +264,10 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
             err="pull request $(jq -r .url <<<"$found") is not of branch $branch"
         fi
     fi
-    # stale facts (the fetcher backs off): shown, marked unknown, so nothing moves on them
-    [ -n "$err" ] || err="$(cache_stale)"
+    # stale facts (the fetcher backs off): shown, marked unknown, so nothing moves on them. Their
+    # error is the reason a pull request or branch has no facts yet, so it comes first
+    stale="$(cache_stale)"
+    case "$err" in "" | "no GitHub facts yet for "*) [ -z "$stale" ] || err="$stale" ;; esac
     if [ -n "$err" ]; then
         # the last known facts stay visible, marked unknown: nothing moves on them
         lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c --arg e "$err" --argjson c "${found:-null}" '($c // .facts.pr // {}) | del(.createdAt, .reviews, .updatedAt) + {error: $e}' <<<"$lj")" >/dev/null
