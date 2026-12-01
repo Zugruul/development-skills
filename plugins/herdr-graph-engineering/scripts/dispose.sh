@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # dispose.sh -- release a lane's agents: the step from MERGED (or a finished report lane) to DONE.
-# Usage: dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge] [--session S] [--entry N]
+# Usage: dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune | --superseded] [--session S] [--entry N]
 #   --yes    the user said yes to releasing this lane's agents. Without it, only while auto-done is
 #            on for the lane (session.sh autodone; off by default), only for a lane whose own pull
 #            request is verified merged (or a done report lane), never an adopted one; the release
 #            is recorded for the user (decide.sh).
 #   --close-on-merge  engine.sh, while close-on-merge is on (on by default) and nothing is planned
 #            after the merge: the same checks as auto-done, with that setting as the permission.
+#   --prune  prune.sh, with --entry: one superseded, finished agent of a running lane, while the prune
+#            setting is on (on by default); never an adopted lane's, never a working or blocked one.
+#   --superseded  engine.sh start, with --entry: the finished agent of a node that starts again holds
+#            the name the new one needs; the same checks as --prune, without the setting.
 #   --entry N  release one owned agent entry (lane.sh own) in any lane state, closed included: the
 #            user's "release" answer to the old-resources question named it. Its busy check stays.
 # Which agents: only the lane's `owned` agent entries, each only while `herdr agent list` shows that
@@ -31,20 +35,23 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/done.sh
 . "$HERE/src/done.sh"
 
-USAGE="dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge] [--session S] [--entry N]"
-repo="$(pwd)" lane="" yes=0 session="" entry="" com=0
+USAGE="dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune | --superseded] [--session S] [--entry N]"
+repo="$(pwd)" lane="" yes=0 session="" entry="" com=0 prune=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --yes) yes=1; shift ;;
         --close-on-merge) com=1; shift ;;
+        --prune) prune=prune; shift ;;
+        --superseded) prune=superseded; shift ;;
         --entry) need_value "$1" $#; entry="$2"; shift 2 ;;
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
 [ -n "$lane" ] || usage "$USAGE"
+[ -z "$prune" ] || { [ -n "$entry" ] && [ "$yes" -eq 0 ] && [ "$com" -eq 0 ]; } || usage "$USAGE"
 require_tools jq yq git herdr
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
 file="$(lane_file "$repo" "$lane")"
@@ -62,7 +69,13 @@ session="$(lane_session "$session" "$(yq -r '.owner // ""' "$file")")"
 due="$(bash "$HERE/feedback.sh" due --lane "$lane" --session "$session" 2>/dev/null)" || due=""
 if [ "$yes" -eq 0 ]; then
     by=auto
-    if [ "$com" -eq 1 ]; then
+    if [ "$prune" = superseded ]; then
+        state="superseded: its node starts again"
+    elif [ -n "$prune" ]; then
+        state="$(prune_state "$session" "$repo" "$lane")"
+        case "$state" in "on "*) ;; *) die "NOT ALLOWED: prune is off for this lane ($state)" 6 ;; esac
+        state="prune $state"
+    elif [ "$com" -eq 1 ]; then
         state="$(closeonmerge_state "$session" "$repo" "$lane")"
         case "$state" in "on "*) ;; *) die "NOT ALLOWED: close-on-merge is off for this lane ($state): ask the user, then pass --yes" 6 ;; esac
         state="close-on-merge $state"

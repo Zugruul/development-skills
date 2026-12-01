@@ -45,7 +45,10 @@
 #       the tick runs for a ready node of a lane that owns its workspace: the claim (lane.sh claim),
 #       no start while an agent the engine did not start works in the checkout, the kind
 #       (kind.sh), the cap (HERDR_GRAPH_CAP), a tab and the agent each recorded around its create,
-#       the node running, the brief as raw text. STARTED <lane> <node> <agent> | WAIT | DO (exit 1;
+#       the node running, the brief as raw text. A retry whose node's previous agent is still live and
+#       finished gives it the new brief in its pane; a working or blocked one is a WAIT. Each tick also prunes an open lane's finished, superseded agents
+#       (prune.sh, setting prune, on by default).
+#       STARTED <lane> <node> <agent> | WAIT | DO (exit 1;
 #       the tick does not start that node again until a start from the chat clears it)
 #       Each tick also, for an open lane that is not paused: a ready gate runs with gate.sh
 #       --detach when the lane has a gate pane (lane.sh set --key gate_pane), else DO <lane> gate;
@@ -531,6 +534,10 @@ act() { # repo file
     planning | working | reviewing | landable)
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
         start_ready "$r" "$f"
+        # prune: only the agents the lane still needs stay open (prune.sh; on by default)
+        case "$(prune_state "$sess" "$r" "$n")" in
+            "on "*) bash "$HERE/prune.sh" --repo "$r" --lane "$n" --session "$sess" 2>/dev/null | sed -n 's/^PRUNED \([^ ]*\) /DID \1 pruned /p; s/^NOT PRUNED \([^ ]*\) /WAIT \1 not pruned: /p' ;;
+        esac
         # ready before bots (F.5): a draft is marked ready once all but the bots holds
         if [ "$no_gh" -eq 0 ] && jq -e "$STATE_JQ$DONE_JQ"' (def_end | IN("ready", "merged")) and pre_ready and (.facts.pr.isDraft // false)' >/dev/null <<<"$lj"; then
             out="$(bash "$HERE/done.sh" ready --repo "$r" --lane "$n" 2>&1)" && printf 'DID %s %s\n' "$n" "$out" || printf 'WAIT %s %s\n' "$n" "${out#WAIT }"
@@ -843,12 +850,16 @@ start_node() {
     [ -n "$kind" ] || { fail_start "no agent kind can run $role"; return 1; }
     [ "$rule" != other ] || ! grep -q '^SAME-KIND' <<<"$out" || { fail_start "only the implementer's kind can run this review (the definition asks for another kind)"; return 1; }
     name="$(printf '%s-%s-%s' "$kind" "$n" "$node" | cut -c1-32)"
-    # a node that runs again (a retry): the lane's live agent of that name gets the new brief in its
-    # pane; Herdr refuses a second agent with the same name (agent_name_taken)
+    # a node that runs again (a retry): the lane's live, finished agent of that name gets the new brief
+    # in its pane (a working or blocked one is a WAIT); Herdr refuses a second agent with the same name (agent_name_taken)
     local mine
     mine="$(jq -r --arg a "$name" --argjson l "$lj" '[(.result.agents // .agents // [])[]? | select(.name == $a)
         | select(.pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and .status == "owned" and ((.pane // "") == "" or .pane == $p)))][0].pane_id // ""' <<<"$agents")"
     if [ -n "$mine" ]; then
+        # a working or blocked one keeps its turn: the retry waits
+        local ost
+        ost="$(jq -r --arg a "$name" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent_status // "unknown"' <<<"$agents")"
+        case "$ost" in idle | done) ;; *) release_claim; printf 'WAIT %s the previous agent %s is %s; next: the next tick\n' "$n" "$name" "$ost"; return 0 ;; esac
         pane="$mine"
         tab="$(herdr pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""')"
         [ -n "$tab" ] || tab="$(jq -r --arg n "$node" '.nodes[$n].tab // ""' <<<"$lj")"
