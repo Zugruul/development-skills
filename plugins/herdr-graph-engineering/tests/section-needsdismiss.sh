@@ -47,7 +47,7 @@ nd lane withdraw --repo "$ND_REPO" --lane q --id 1 --reason "dismissed by the us
 check "the question is withdrawn" "true" "$(ndl q '.questions[0].withdrawn')"
 check "with the reason recorded" "dismissed by the user in the panel" "$(ndl q '.questions[0].withdrawn_reason')"
 check "never answered as yes" "(withdrawn)" "$(ndl q '.questions[0].answer')"
-check "the other questions stay open" "null|null" "$(ndl q '[.questions[1].answer, .questions[2].answer] | join("|")')"
+check "the other questions stay open" "2" "$(ndl q "[.questions[] | select(.answer == null)] | length")"
 check "the node it blocked is no longer blocked" "1" "$([ "$(ndl q '.nodes.impl.status')" != blocked ] && echo 1)"
 check "the history says why" "dismissed by the user in the panel" "$(ndl q '.history | join("\n")')"
 nd lane withdraw --repo "$ND_REPO" --lane q --id 2 --reason "dismissed by the user in the panel" >/dev/null

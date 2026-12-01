@@ -86,7 +86,7 @@ view_build() {
         done
     done < <(printf '%s\n' "$repos")
 
-    view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" "$STATE_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ"'
+    view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" "$STATE_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -296,7 +296,8 @@ view_build() {
              branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              recorded_pr: $pr, waiting_merge: $waits, next: $next,
-             questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null)}],
+             questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null),
+                 title: short_title(.title; .text), text: (.text // "")}],
              open_criteria: [($l.done_extra // [])[] | select(.met != true and .superseded == null) | .text | select($finished or $held or ($l | lstatus) == "closed")],
              closed: ([($l.history // [])[] | select(endswith(" lane closed"))][-1] // "" | split(" ")[0]),
              nodes: $nodes, last: ($l.history[-1] // ""),

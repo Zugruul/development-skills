@@ -286,6 +286,14 @@ view_read() {
 # shellcheck disable=SC2016
 OLD_FAIL_YQ='.graph as $g | [(.nodes // {}) | to_entries[] | select(.value.status == "done" and .value.result == "fail" and ($g[.key].agent // null) != null)] | length > 0'
 LSTATUS_JQ='def lstatus: if .state == "closed" then "closed" elif .state == "done" then "done" else "open" end;'
+# The short title of a NEEDS YOU entry (an orchestrator entry, a lane question): its own title,
+# else the first 5 words of its text's first line, with … when words were left out. The Ink panel
+# has the same rule (panel/src/model/derive.ts shortTitle).
+# shellcheck disable=SC2016
+TITLE_JQ='def short_title($title; $text):
+    if ($title // "") != "" then $title
+    else (($text // "") | split("\n")[0] | [splits("\\s+") | select(. != "")]) as $w
+        | ($w[:5] | join(" ")) + (if ($w | length) > 5 then "…" else "" end) end;'
 lane_status() { # lane file -> open, done or closed
     case "$(yq -r '.state // ""' "$1" 2>/dev/null)" in
         closed) echo closed ;; done) echo "done" ;; *) echo open ;;
