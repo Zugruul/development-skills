@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.62.5 — 2026-12-01
+
+- fix(herdr-graph-engineering): close a lane's empty Herdr workspace (#707) (`fb711815`)
+
 ### v0.62.4 — 2026-12-01
 
 - fix(ui-design): hub fallback server without socat, orchestrator preflight for socat (#703) (`4731785d`)

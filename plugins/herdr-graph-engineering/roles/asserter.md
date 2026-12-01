@@ -28,4 +28,4 @@ Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`,
 Your last line, alone, exactly:
 `NODE {node} RESULT: <pass|fail|question> {output_path}`
 `pass` = the check passed on the base. `fail` = it failed there: the orchestrator asks the user what now. `question` = you are waiting for an answer.
-When the brief gives a run id, write `{output_path}.result.json` just before that last line: `{"node": "{node}", "run": "{run}", "result": "<pass|fail|question>", "ref": "{output_path}", "final": true}`.
+Print `RESULT` only when the whole node is done. For a finished step with more to do, print `NODE {node} STEP: <name> <pass|fail> <ref>` and go on. When the brief gives a run id, write `{output_path}.result.json` just before that last line: `{"node": "{node}", "run": "{run}", "result": "<pass|fail|question>", "ref": "{output_path}", "final": true}`.
