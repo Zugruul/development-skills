@@ -47,7 +47,6 @@ mv "$N_TMP/reg.saved" "$N_REG" 2>/dev/null
 nst '{}'
 check "the lanes still show after their workspaces closed (--json)" "lane-clone lane-linked lane-side" "$(nlanes)"
 check "and in --text" "lane-clone  investigate" "$(nr status --text 2>&1)"
-check "the panel shows them" "lane-clone" "$(nr panel --frame --width 60 --interval 5 2>&1)"
 
 # the same repository found every way at once
 nst "$(jq -cn --arg a "$N_LINKED" --arg c "$N_CLONE" --arg s "$N_TMP/side" '{workspaces: [{workspace_id: "w1", worktree: {repo_root: $a}}, {workspace_id: "w2"}],

@@ -3,7 +3,7 @@
 # Queued work is part of the graph: a queued lane is a lane file in state QUEUED with its brief and
 # a start condition (lane.sh new --queued --after COND). The engine starts it when the condition
 # holds: it makes the lane's worktree, moves the lane to its first state and starts the first node
-# with the prepared brief. The view, the bash panel and resume.sh show it; session.sh migrates the
+# with the prepared brief. The view and resume.sh show it; session.sh migrates the
 # old queued entries of a session file into queued lanes.
 # test_queued_new, test_queued_waits, test_queued_starts_after_merge, test_queued_user_slot,
 # test_queued_view_panel, test_queued_migrate.
@@ -126,9 +126,6 @@ check "the view shows the queued lane in section queued" '"section":"queued"' "$
 check "with its start condition" '"after":"merged:q1"' "$v"
 check "as words" '"text":"starts after lane q1 merges"' "$v"
 check "and its brief" "\"brief\":\"$Q_TMP/brief.md\"" "$v"
-panel="$(cd "$Q_REPO" && env NO_COLOR=1 COLUMNS=100 PATH="$FIX/stub-herdr:$Q_BIN:$PATH" HERDR_STUB_DIR="$Q_TMP" bash "$PLUGIN/scripts/panel.sh" --frame --width 100 2>&1)"
-check "the bash panel has a QUEUED section" "QUEUED (1)" "$panel"
-check "the lane line says what it waits for" "starts after lane q1 merges" "$panel"
 out="$(qs resume --session graph 2>&1)"
 check "resume.sh lists the queued lane with its condition" "q7: starts after lane q1 merges" "$out"
 

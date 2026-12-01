@@ -53,8 +53,6 @@ done < <(printf '%s\n' "$PATH" | tr ':' '\n')
 export HERDR_GRAPH_CLOSE_ON_MERGE=off
 # prune is on by default too; only section-prune.sh tests it
 export HERDR_GRAPH_PRUNE=off
-# No real termaid in the suite: only a section that points at its stub renders boxes.
-export GRAPH_MERMAID_BIN=/nonexistent
 
 # no call, from any section, may reach a real herdr: the stub is first on PATH
 export PATH="$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"

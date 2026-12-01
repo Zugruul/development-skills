@@ -6,7 +6,7 @@
 # The guard: gh_call refuses on the event, panel and hook paths, where a call costs the user's
 # GitHub rate limit once per Herdr event or panel refresh. These paths are marked by
 #   HERDR_GRAPH_EVENT=1  (signal.sh, notify.sh: one Herdr event or hook signal)
-#   HERDR_GRAPH_PANEL=1  (panel.sh, panel-action.sh, hook.sh)
+#   HERDR_GRAPH_PANEL=1  (panel-action.sh, hook.sh)
 # A refused call does not run gh. It exits 75 (EX_TEMPFAIL), prints "gh refused ..." on stderr and
 # writes one line to ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/gh-refused.log: the time, the
 # path, the caller (script:line function) and the gh arguments, with values that look secret masked.

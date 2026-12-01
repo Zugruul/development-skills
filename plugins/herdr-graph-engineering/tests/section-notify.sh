@@ -102,8 +102,6 @@ N_CLOCK=1002232; nrec
 ntake >/dev/null; rc=$?
 check_rc "no third reminder" 1 "$rc"
 check "with what is unhandled" "needs manual intervention: investigate stopped" "$(nman)"
-frame="$(cd "$N_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$N_TMP" HERDR_ENV=1 NO_COLOR=1 bash "$PLUGIN/scripts/panel.sh" --frame --width 160)"
-check "the graph panel shows the mark" "needs manual intervention" "$frame"
 ns lane node --repo "$N_REPO" --lane a --node investigate --status "done" --result pass --ref report.md >/dev/null
 nrec
 check "recorded: the event closes" "0" "$(nev '[.open[] | select(.node == "investigate")] | length')"

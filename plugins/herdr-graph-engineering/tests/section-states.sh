@@ -38,8 +38,6 @@ ulane() { # lane pr-number
 umerged() { # lane pr-number [state]
     ugh "{\"https://github.com/o/r/pull/$2\": $(upr "$2" "feat/$1" "${3:-MERGED}" "$(git -C "$U_TMP/wt-$1" rev-parse HEAD)")}"
 }
-urow() { grep -n -- "$1" <<<"$(u panel --frame --width 90)" | head -1 | cut -d: -f1; }
-uclick() { printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2"; }
 ust '{}'; ugh '{}'
 
 echo "== DONE: only the engine records done; an unmet extra criterion never holds a merge =="
@@ -60,14 +58,6 @@ lane_done "$U_DIR/a.yaml"
 u lane done-extra --repo "$U_REPO" --lane a --text "second check" >/dev/null
 check "a new criterion never reopens a done lane" "done" "$(ul a .state)"
 u lane done-extra --repo "$U_REPO" --lane a --met 2 >/dev/null
-
-echo "== DONE: the panel's [x] only asks the orchestrator =="
-ust "$(uag graph w-graph claude idle "" | uagents)"
-r="$(urow "a  solo")"
-{ uclick 88 "$r"; uclick 82 "$r"; } | u panel --frame --width 90 --feed >/dev/null
-check "the panel asks the owner" "agent prompt graph Clean up lane a" "$(ucalls)"
-check "and moves nothing" "1" "$(isfile "$U_DIR/a.yaml")"
-check "the worktree stays" "1" "$(isdir "$U_TMP/wt-a")"
 
 echo "== states: unmerged and unfinished lanes do not move =="
 ulane notyet 3

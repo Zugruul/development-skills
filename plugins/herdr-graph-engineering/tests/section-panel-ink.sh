@@ -1,59 +1,54 @@
 #!/usr/bin/env bash
 # section-panel-ink.sh -- the Ink side panel (panel/) and its launcher (scripts/panel-ink.sh).
 # Sourced by run-tests.sh (check/check_absent/check_rc, PLUGIN, FIX). The launcher runs with a stub
-# `node` and a stub bash panel in a scratch plugin folder. The Node tests and the bundle check need
-# Node 20 or later and panel/node_modules: without them they print SKIP with the reason (no network
-# here, so the suite never installs packages).
+# `node` in a scratch plugin folder. The Node tests and the bundle check need Node 20 or later and
+# panel/node_modules: without them they print SKIP with the reason (no network here, so the suite
+# never installs packages).
 
 echo "--- panel-ink"
 K_TMP="$(mktemp -d)"
 K_PLUG="$K_TMP/plug"
 mkdir -p "$K_PLUG/scripts" "$K_PLUG/panel/dist" "$K_TMP/bin" "$K_TMP/cfg"
 cp "$PLUGIN/scripts/panel-ink.sh" "$K_PLUG/scripts/" 2>/dev/null
-# the stub bash panel says which panel ran and the note it was given
-cat >"$K_PLUG/scripts/panel.sh" <<'EOF'
-#!/usr/bin/env bash
-echo "bash-panel note=${GRAPH_PANEL_NOTE:-}"
-EOF
 echo '// stub bundle' >"$K_PLUG/panel/dist/panel.mjs"
 # the stub node: its version comes from NODE_STUB_VERSION; a run says it is the Ink panel
-cat >"$K_TMP/bin/node" <<'EOF'
+cat >"$K_TMP/bin/node" <<'EON'
 #!/usr/bin/env bash
 if [ "${1:-}" = "--version" ]; then echo "${NODE_STUB_VERSION:-v20.11.0}"; exit 0; fi
 echo "ink-panel $*"
-EOF
+EON
 chmod +x "$K_TMP/bin/node"
 
-# kl [env...]: run the launcher of the scratch plugin with the stub node first on PATH
-kl() { env -u GRAPH_PANEL -u GRAPH_PANEL_NOTE HERDR_PLUGIN_CONFIG_DIR="$K_TMP/cfg" PATH="$K_TMP/bin:$PATH" "$@" bash "$K_PLUG/scripts/panel-ink.sh" 2>&1; }
+# kl [env...]: run the launcher of the scratch plugin with the stub node first on PATH; prints rc=N
+kl() { env HERDR_PLUGIN_CONFIG_DIR="$K_TMP/cfg" PATH="$K_TMP/bin:$PATH" "$@" bash "$K_PLUG/scripts/panel-ink.sh" 2>&1 </dev/null; echo "rc=$?"; }
 
-check "launcher: no setting starts the Ink panel (the default)" "ink-panel" "$(kl)"
-check_absent "launcher: no setting does not start the bash panel" "bash-panel" "$(kl)"
-check "launcher: GRAPH_PANEL=ink starts the Ink panel" "ink-panel $K_PLUG/panel/dist/panel.mjs" "$(kl GRAPH_PANEL=ink)"
-printf 'refresh=10s\npanel=ink\n' >"$K_TMP/cfg/config"
-check "launcher: panel=ink in the config file starts the Ink panel" "ink-panel" "$(kl)"
-check "launcher: GRAPH_PANEL=bash wins over panel=ink" "bash-panel note=" "$(kl GRAPH_PANEL=bash)"
-check "launcher: a GRAPH_PANEL that is not ink or bash is ignored" "ink-panel" "$(kl GRAPH_PANEL=fancy)"
-printf 'panel=ink\npanel=bash\n' >"$K_TMP/cfg/config"
-check "launcher: the last panel= line wins" "bash-panel note=" "$(kl)"
+check "launcher: starts the Ink panel" "ink-panel $K_PLUG/panel/dist/panel.mjs" "$(kl)"
+check_absent "launcher: there is no bash panel to start" "panel.sh" "$(cat "$PLUGIN/scripts/panel-ink.sh")"
+check_rc "launcher: the bash panel is removed" 1 "$([ -e "$PLUGIN/scripts/panel.sh" ] && echo 0 || echo 1)"
+printf 'panel=bash\n' >"$K_TMP/cfg/config"
+check "launcher: an old panel=bash line still starts the Ink panel" "ink-panel" "$(kl)"
+check "launcher: an old GRAPH_PANEL=bash still starts the Ink panel" "ink-panel" "$(kl GRAPH_PANEL=bash)"
 : >"$K_TMP/cfg/config"
-check "launcher: Node 18 starts the bash panel with the reason" "bash-panel note=Node 20 or later needed for the Ink panel (found v18.19.0)" "$(kl GRAPH_PANEL=ink NODE_STUB_VERSION=v18.19.0)"
-check "launcher: Node 22 starts the Ink panel" "ink-panel" "$(kl GRAPH_PANEL=ink NODE_STUB_VERSION=v22.1.0)"
+out="$(kl NODE_STUB_VERSION=v18.19.0)"
+check "launcher: Node 18 gives a clear error" "graph panel: Node 20 or later needed (found v18.19.0)" "$out"
+check "launcher: the error says how to fix it" "needs Node.js 20 or later on PATH" "$out"
+check "launcher: Node 18 exits 1" "rc=1" "$out"
+check_absent "launcher: Node 18 does not start the panel" "ink-panel" "$out"
+check "launcher: Node 22 starts the Ink panel" "ink-panel" "$(kl NODE_STUB_VERSION=v22.1.0)"
 mv "$K_PLUG/panel/dist/panel.mjs" "$K_TMP/panel.mjs.away"
-check "launcher: a missing bundle starts the bash panel with the reason" "bash-panel note=Ink panel bundle missing" "$(kl GRAPH_PANEL=ink)"
+check "launcher: a missing bundle gives a clear error" "graph panel: panel bundle missing" "$(kl)"
 mv "$K_TMP/panel.mjs.away" "$K_PLUG/panel/dist/panel.mjs"
 # no node at all: a PATH with bash and the tools, but no node
 mkdir -p "$K_TMP/nonode"
-for t in bash env dirname sed tail cat; do
+for t in bash env dirname; do
     p="$(command -v "$t")" && ln -sf "$p" "$K_TMP/nonode/$t"
 done
-check "launcher: no node starts the bash panel with the reason" "bash-panel note=Node 20 or later needed for the Ink panel (no node on PATH)" \
-    "$(env -u GRAPH_PANEL_NOTE GRAPH_PANEL=ink HERDR_PLUGIN_CONFIG_DIR="$K_TMP/cfg" PATH="$K_TMP/nonode" "$K_TMP/nonode/bash" "$K_PLUG/scripts/panel-ink.sh" 2>&1)"
+out="$(env PATH="$K_TMP/nonode" "$K_TMP/nonode/bash" "$K_PLUG/scripts/panel-ink.sh" 2>&1 </dev/null; echo "rc=$?")"
+check "launcher: no node gives a clear error" "graph panel: Node 20 or later needed (no node on PATH)" "$out"
+check "launcher: no node exits 1" "rc=1" "$out"
 
 check "plugin: the panel pane runs the launcher" 'command = ["bash", "scripts/panel-ink.sh"]' "$(cat "$PLUGIN/herdr-plugin.toml")"
 check "plugin: the Ink bundle is committed" "panel.mjs" "$(ls "$PLUGIN/panel/dist" 2>&1)"
-check "plugin: the bash panel shows the launcher's note in its footer" "note-from-launcher" \
-    "$(cd "$K_TMP" && GRAPH_PANEL_NOTE=note-from-launcher NO_COLOR=1 XDG_CONFIG_HOME="$K_TMP/empty" XDG_STATE_HOME="$K_TMP/no-state" bash "$PLUGIN/scripts/panel.sh" --frame --width 60 2>&1)"
 
 # panel-sources.sh: the lane folders of the repositories lane_repos finds (the Ink panel's discovery),
 # only those that have a lane folder; a scratch registry, the stub herdr, no live state

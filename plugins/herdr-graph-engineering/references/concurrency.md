@@ -9,7 +9,7 @@ The usual collision is not two agents in one checkout; it is several lanes on se
 Spot it **before** starting a lane:
 
 - For every open lane branch: `git diff --stat <base>...<branch>`. The files listed are the lane's footprint.
-- Read the new brief for the files it names or clearly implies (a panel change means `panel.sh` and `status.sh`; a new skill means `README.md`).
+- Read the new brief for the files it names or clearly implies (a panel change means `panel/src/` and `status.sh`; a new skill means `README.md`).
 - An overlap is not a reason to refuse. Decide, and say which, in the report: fold the ask into the running lane, start a new lane and note the expected conflict, or start it after the other lane's pull request merges.
 
 ## Fold into a running lane, or start a new one

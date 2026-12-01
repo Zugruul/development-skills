@@ -17,18 +17,16 @@ kagent() { # screen, seq
         '{agents: {"claude-k": {name: "claude-k", pane_id: "w2:p1", agent: "claude", agent_status: "done", state_change_seq: $q, screen: $s}}}' >"$K_TMP/state.json"
 }
 klane() { kx status --json --repo "$K_REPO" | jq -r ".[] | select(.lane == \"k\") | $1"; }
-# status, the panel and drift.sh, after one drift read
+# status and drift.sh, after one drift read
 kall() {
     local d
     d="$(kx drift --repo "$K_REPO")"
     K_OUT="drift: $d
-status: $(kx status --text --repo "$K_REPO")
-panel: $(kx panel --frame --width 160)"
+status: $(kx status --text --repo "$K_REPO")"
 }
 kworking() { # name
     check "$1: status says working" "impl: working: background shell" "$K_OUT"
     check "$1: drift.sh says it too" "WORKING k/impl claude-k: working: background shell" "$K_OUT"
-    check "$1: the panel says it too" "working: background shell" "${K_OUT#*panel: }"
     check_absent "$1: never stopped" "stopped" "$K_OUT"
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# src/goalline.sh -- sourced by panel.sh; not run by itself.
+# src/goalline.sh -- sourced by status.sh and resume.sh; not run by itself.
 # The panel's goal line of a lane, from status.sh's "goal" summary:
 #   ◎ impl: <text> (retry 1/3) · 12m +1 more        the current goal
 #   ◎ last tests: <text> · fail                     none is open: an old one, all grey
@@ -13,7 +13,7 @@
 RETRY_TEXT_JQ='
     def retry_text($r; $m): if ($r // 0) > 0 then "retry \($r)" + (if ($m // 0) > 0 then "/\($m)" else "" end) else "" end;'
 
-# Goes into panel.sh's body program, after its $c and its wrap($n).
+# Goes into a jq program that defines $c and wrap($n).
 GOAL_LINE_JQ="$RETRY_TEXT_JQ"'
     def goalage: (now - (fromdateiso8601) | floor) | if . < 0 then 0 else . end
         | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m" else "\(. / 3600 | floor)h" end;

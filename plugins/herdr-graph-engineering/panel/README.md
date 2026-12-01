@@ -1,6 +1,6 @@
 # Graph panel in Ink
 
-The new graph side panel (plan: `docs/panel-ink-plan.md` at the repository root). It needs Node 20 or later. It calls no `gh`: GitHub facts come only from the facts cache through `view.json`, and `r` asks `engine.sh facts --refresh`. Actions run the bash panel's commands (`src/source/effects.ts`): `f` runs `herdr agent focus`, `o` opens the browser (`GRAPH_BROWSER`, else `open` or `xdg-open`), the answer popup sends `herdr agent prompt` to the orchestrator, Enter on a prompt line runs `notify.sh prompt` (it types the text, you press Enter; a busy orchestrator waits, and the panel retries every 2 s), `x` runs `lane.sh clear` or asks the orchestrator to clean up; on a NEEDS YOU title it dismisses (`session.sh del`, or `lane.sh withdraw` in the background). Each command starts after the key's frame and never blocks a key; the footer shows its result. `--mock` only reports the commands.
+The graph side panel (plan: `docs/panel-ink-plan.md` at the repository root). It needs Node 20 or later. It calls no `gh`: GitHub facts come only from the facts cache through `view.json`, and `r` asks `engine.sh facts --refresh`. Actions run the plugin's commands (`src/source/effects.ts`): `f` runs `herdr agent focus`, `o` opens the browser (`GRAPH_BROWSER`, else `open` or `xdg-open`), the answer popup sends `herdr agent prompt` to the orchestrator, Enter on a prompt line runs `notify.sh prompt` (it types the text, you press Enter; a busy orchestrator waits, and the panel retries every 2 s), `x` runs `lane.sh clear` or asks the orchestrator to clean up; on a NEEDS YOU title it dismisses (`session.sh del`, or `lane.sh withdraw` in the background). Each command starts after the key's frame and never blocks a key; the footer shows its result. `--mock` only reports the commands.
 
 It shows your real lanes (`src/source/live-source.ts`):
 
@@ -13,7 +13,7 @@ It shows your real lanes (`src/source/live-source.ts`):
 
 While nothing changes it starts no process. A missing or bad `view.json` keeps its last good lanes, and an alert line says why. A `view.json` with a newer `view_version` than 1 asks you to update the plugin.
 
-The bash panel (`scripts/panel.sh`) stays the default. `scripts/panel-ink.sh` starts this panel only with `GRAPH_PANEL=ink` in the environment or a `panel=ink` line in the plugin config file (`$HERDR_PLUGIN_CONFIG_DIR/config`). Without Node 20 or without `dist/panel.mjs` it starts the bash panel and shows the reason in its footer.
+This is the only graph panel: the old bash panel is removed. `scripts/panel-ink.sh` starts it for the Herdr pane. Without Node 20 or without `dist/panel.mjs` the launcher prints a clear error that names what is missing and how to fix it, and exits 1.
 
 `dist/panel.mjs` is committed, so an install needs no `npm`. After a change in `src/`, run `npm run build` and commit the new bundle: `tests/section-panel-ink.sh` checks that the build gives the committed file byte for byte.
 

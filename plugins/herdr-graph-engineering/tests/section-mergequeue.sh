@@ -38,7 +38,6 @@ qs lane set --repo "$Q_REPO" --lane qb --key priority --value low >/dev/null
 check "priority first" "qa queue 1/3, qc queue 2/3, qb queue 3/3" "$(qplaces)"
 check "the sweep runs in that order" "qa qc qb" "$(qsweep | awk '{print $2}' | tr '\n' ' ')"
 check "status shows the place" "queue 1/3" "$(qs status --text --repo "$Q_REPO")"
-check "so does the panel" "queue 3/3" "$(qs panel --frame --width 120 --interval 5 2>&1)"
 qs lane set --repo "$Q_REPO" --lane qa --key priority --value urgent >/dev/null 2>&1
 check_rc "an unknown priority is refused" 2 $?
 qs session automerge off --repo "$Q_REPO" --lane qc --session graph >/dev/null

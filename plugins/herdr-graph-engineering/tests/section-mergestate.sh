@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # section-mergestate.sh -- sourced by run-tests.sh; do not run standalone.
-# merge.sh's verdict names the right next action, and status.sh and the panel show it: a merged
+# merge.sh's verdict names the right next action, and status.sh shows it: a merged
 # pull request whatever the nodes say, a plan review never stale, a ready gate to be started.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
@@ -40,7 +40,6 @@ check "the sweep: merged, then cleanup check" "WAIT md the pull request is MERGE
 check "status shows it MERGED, before prs.sh has read it" "merged" "$(mrow md .section)"
 check_absent "not as waiting to merge" "waiting to merge" "$(ms status --text --repo "$M_REPO")"
 check "the text has the section" "MERGED (1)" "$(ms status --text --repo "$M_REPO")"
-check "the panel has it" "MERGED (1)" "$(ms panel --frame --width 120 --interval 5 2>&1)"
 cp "$M_TMP/state.json" "$M_TMP/live.json"
 printf '{}' >"$M_TMP/state.json"
 check "its agent gone: DONE" "done" "$(mrow md .section)"
@@ -58,7 +57,6 @@ mnode gt "done" impl pr
 mpr gt 2 OPEN
 check "the next action starts it" "nodes not passed: tests; next: start gate tests (gate.sh --detach)" "$(mcheck gt)"
 check "status shows the action" "next: start gate tests (gate.sh --detach)" "$(ms status --text --repo "$M_REPO")"
-check "so does the panel" "next: start gate tests" "$(ms panel --frame --width 120 --interval 5 2>&1)"
 ms lane node --repo "$M_REPO" --lane gt --node tests --status running >/dev/null
 check "a running gate is not started again" "next: finish or retry them" "$(mcheck gt)"
 check "and status drops the action" "" "$(mrow gt .next)"
