@@ -41,6 +41,9 @@ export function createStore(
     running = running.then(() => done);
   };
 
+  // a line that comes later, without a key (a waiting prompt typed at last)
+  effects.listen?.((message) => set({...state, message}));
+
   return {
     getState: () => state,
     subscribe(listener) {
