@@ -5,6 +5,7 @@
 # A node is ready when it is waiting, every node it needs is done, and when it has a
 # `when`, every needed node's result equals it. Nothing is ready while the lane has an
 # open question or a failed node that was not retried.
+# A node marked after_merge is ready only once the lane is merged (before: NOTHING READY (after the merge: ...)).
 # A waiting node whose needs are done but whose `when` does not hold is printed as
 # SKIP <node> (record it with lane.sh node --status skipped). A done node whose result is
 # `changes` counts like a failed one until it is retried.
@@ -65,6 +66,7 @@ jq -r --argjson tiers "$tiers" --arg pafk "$pafk" "$STATE_JQ$LSTATUS_JQ$HUMAN_JQ
       else
         [ $l.graph | to_entries[] | .key as $n | .value as $g
           | select($l.nodes[$n].status == "waiting")
+          | select(($g.after_merge // false) != true or ($l.state // "") == "merged")
           | select(all(($g.needs // [])[]; $l.nodes[.].status == "done" or $l.nodes[.].status == "skipped"))
           | if any(($g.needs // [])[]; $l.nodes[.].status == "skipped") then "SKIP \($n) (a node it needs was skipped)"
             elif ($g.when // null) != null and any(($g.needs // [])[]; $l.nodes[.].result != $g.when) then "SKIP \($n) (when \($g.when) does not hold)"
@@ -74,6 +76,8 @@ jq -r --argjson tiers "$tiers" --arg pafk "$pafk" "$STATE_JQ$LSTATUS_JQ$HUMAN_JQ
             else "READY \($n) human \($g.human)" end ]
         | if length > 0 then .[]
           elif ($running | length) > 0 then "NOTHING READY (running: \($running | join(", ")))"
+          elif ($l.state // "") != "merged" and any($l.graph | to_entries[]; .value.after_merge == true and $l.nodes[.key].status == "waiting")
+          then "NOTHING READY (after the merge: \([$l.graph | to_entries[] | select(.value.after_merge == true and $l.nodes[.key].status == "waiting") | .key] | join(", ")))"
           else "NOTHING READY (no waiting node has its needs met)" end
       end,
     # the human nodes the orchestrator decides itself, ready or already asked

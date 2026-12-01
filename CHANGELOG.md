@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.62.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): hotfix lane type (#700) (`c8365625`)
+
 ### v0.61.0 — 2026-12-01
 
 - fix(herdr-graph-engineering): main green, #668 tests, test loops, stuck causes 8, 10, 11 (#695) (`6e093b91`)

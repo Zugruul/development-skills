@@ -50,6 +50,8 @@ STATE_JQ='
         and any(.graph | keys_unsorted[]; . as $p | ($l | post_of($p)) == $r
             and (($l.nodes[$p].status // "waiting") | IN("waiting", "starting", "running", "blocked")));
     def over($n): (.nodes[$n].status // "waiting") | IN("done", "skipped");
+    # a node marked after_merge waits for the merge: before it, it is no current node and no pass
+    def later($n): (.graph[$n].after_merge // false) == true and ((.state // "") | IN("merged", "done", "closed") | not);
     def finished: . as $l | all(.graph | keys_unsorted[]; . as $n | $l | over($n));
     def passed: all(.nodes[]; .status == "skipped" or (.status == "done" and ((.result // "") | IN("", "pass"))));
     # the current node: the first running or blocked one, else where a failed node or one that
@@ -61,7 +63,7 @@ STATE_JQ='
               or (($l.nodes[.].status // "") == "done" and $l.nodes[.].result == "changes" and (. as $k | $l | post_holds($k) | not))
               or (($l.nodes[.].status // "") == "done" and $l.nodes[.].result == "fail" and $l.graph[.].agent != null))
             | ($l.graph[.].retry.to // .)][0]) as $back
-        | ([$order[] | . as $n | select(($l | over($n) | not) and all($l | deps($n)[]; . as $d | $l | over($d)))][0]) as $ready
+        | ([$order[] | . as $n | select(($l | over($n) | not) and ($l | later($n) | not) and all($l | deps($n)[]; . as $d | $l | over($d)))][0]) as $ready
         | $run // $back // $ready;
     def stage_of($n): . as $l
         | if ($l.graph[$n].human != null) and (($l | deps($n)) | length) > 0 then $l | stage_of(deps($n)[0])

@@ -1,4 +1,4 @@
-when: "An urgent fix: the user says fast, urgent or hotfix, or wants the pull request as soon as possible. The smallest fix with a focused test; the draft pull request opens before the gate runs."
+when: "A fast fix: the user says fast, or wants the pull request as soon as possible, with the gate still run (a hotfix or an urgent fix that skips the gate is hotfix). The smallest fix with a focused test; the draft pull request opens before the gate runs."
 inputs: [idea]
 nodes:
   impl:
