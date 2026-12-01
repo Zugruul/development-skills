@@ -835,6 +835,21 @@ brief_inputs() {
     [ -z "$lines" ] || printf '\n## Inputs\nRead these files first: the output of each node this one needs.\n%s' "$lines"
 }
 
+# brief_pr NODE LANE-JSON ROLE-FILE: a "## Pull request" section when a pr node of the lane needs
+# this node and the role pushes only as that section says (fast: the implementer opens the draft
+# pull request, the pr node only checks it). Without it the agent never pushes and the pr node waits.
+brief_pr() {
+    local node="$1" lj="$2" rf="$3" prn branch
+    [ -n "$rf" ] && grep -q '`## Pull request` section' "$rf" 2>/dev/null || return 0
+    prn="$(jq -r --arg n "$node" '[.graph | to_entries[] | select(.value.pr != null and ((.value.needs // []) | index($n))) | .key][0] // ""' <<<"$lj")"
+    [ -n "$prn" ] || return 0
+    branch="$(jq -r '.branch // ""' <<<"$lj")"
+    printf '\n## Pull request\nYou open the draft pull request; the node %s only checks and records it.\n' "$prn"
+    printf '1. Push this branch: `git push -u origin HEAD%s`.\n' "${branch:+:refs/heads/$branch}"
+    printf '2. Open its draft pull request with `gh pr create --draft`, title and body by the repository'"'"'s rules. When one is open already, the push updates it.\n'
+    printf '3. End a `pass` with the pull request URL.\n'
+}
+
 start_node() {
     local r="$1" n="$2" node="$3" want="${4:-}" f lj role ws co out kind args agents live cap name pane tab entry run brief bf err qb
     f="$(lane_file "$r" "$n")"
@@ -924,6 +939,8 @@ start_node() {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
             sed -e "s|{node}|$node|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g"
         brief_inputs "$r" "$n" "$node" "$lj"
+        brief_pr "$node" "$lj" "$brief"
+        [ -z "${run:-}" ] || printf '\n## Run\nRun id: %s\n' "$run"
         # a queued lane's prepared brief (lane.sh new --queued --brief) is the brief of its first agent node
         qb="$(jq -r --arg n "$node" 'if (.queue.brief // "") != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then .queue.brief else "" end' <<<"$lj")"
         if [ -n "$qb" ] && [ -f "$qb" ]; then printf '\n## Brief\n%s\n' "$(cat "$qb")"
