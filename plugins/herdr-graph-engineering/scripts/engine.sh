@@ -1062,6 +1062,29 @@ land() {
 # nothing; it is withdrawn when the lane is landable, merged or done.
 # Limits: HERDR_GRAPH_STUCK="state=seconds,..." over the defaults in minutes: planning 60,
 # working 60, reviewing 45, landable 20 (auto-merge on only), merged 5, done 10.
+# A cause the engine knows, with a safe action toward the lane's result (steer), is no question:
+# its DO line comes again each limit. Unknown PR facts in landable or merged: refresh them (the
+# fetcher's error named); a failed gate whose failures are all on main's baseline (baseline.sh
+# compare): pause until the lane that fixes main merges. Only the other causes ask the user.
+steer() { # REPO LANE-JSON STATE: the safe action for a known cause, or nothing
+    local r="$1" lj="$2" st="$3" n e g gf log code dir cmd vs
+    n="$(jq -r .lane <<<"$lj")"
+    case "$st" in landable | merged)
+        e="$(jq -r '.facts.pr.error // ""' <<<"$lj")"
+        [ -z "$e" ] || { printf 'refresh the GitHub facts: engine.sh facts --refresh --lane %s (PR facts unknown: %s)' "$n" "$e"; return 0; } ;;
+    esac
+    for g in $(jq -r '. as $l | .graph | to_entries[] | select((.value.gate // null) != null and ($l.nodes[.key].status // "") == "failed") | .key' <<<"$lj"); do
+        gf="$(gate_dir "$r" "$n")/$g.json"
+        [ -f "$gf" ] || continue
+        log="$(jq -r '.log // ""' "$gf")" code="$(jq -r '.exit // ""' "$gf")" dir="$(jq -r '.dir // ""' "$gf")"
+        cmd="$(jq -r --arg g "$g" '.graph[$g].gate | strings' <<<"$lj")"
+        [ -f "$log" ] && [ -n "$code" ] && [ "$code" != 0 ] || continue
+        vs="$(bash "$HERE/baseline.sh" compare --repo "${dir:-$r}" ${cmd:+--cmd "$cmd"} --log "$log" --exit "$code" 2>/dev/null)" || continue
+        printf "pause until main is fixed: gate %s fails only on main's baseline (%s): engine.sh pause --lane %s --until <the lane that fixes main>" "$g" "$(tail -n 1 <<<"$vs")" "$n"
+        return 0
+    done
+}
+
 stuck() {
     local r="$1" f="$2" st="$3" n lj lim plan
     lj="$(read_json "$f" 2>/dev/null)" || return 0
@@ -1093,13 +1116,18 @@ stuck() {
             | if ($st | IN("planning", "working", "reviewing")) and ($back | length) > 0 and ($now - $start) >= $clock
                  and ([(.questions // [])[] | select(.kind == "advice" and .answer == null)] | length) == 0
               then "advice\t\($back | length)\t\(($now - $start) / 60 | floor) min\(if $st == "planning" then " (planning)" else "" end)\t\($back[-1] | sub("^[^ ]+ "; ""))" else empty end )' <<<"$lj")"
-    local kind a b c action agent node
+    local kind a b c action agent node steered
     while IFS=$'\t' read -r kind a b c; do
+        steered=""
+        case "$kind" in recover | ask) steered="$(steer "$r" "$lj" "$st")" ;; esac
+        # a known cause with a safe action: its DO line again, never a question
+        [ -z "$steered" ] || [ "$kind" != ask ] || kind=recover
         case "$kind" in
         recover)
             node="$(jq -r '. as $l | [.graph | keys_unsorted[] | select(($l.nodes[.].status // "") == "running")][0] // ""' <<<"$lj")"
             agent="$(jq -r --arg n "$node" '.nodes[$n].agent // ""' <<<"$lj")"
-            case "$st" in
+            case "${steered:+steer}$st" in
+                steer*) action="$steered" ;;
                 planning | working | reviewing)
                     if [ -n "$agent" ]; then action="ping $node $agent: push your finished commit, or say what blocks you"
                     elif [ -n "$node" ]; then action="rerun $node"
