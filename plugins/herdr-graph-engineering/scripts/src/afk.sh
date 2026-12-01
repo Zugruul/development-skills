@@ -50,6 +50,7 @@ toggle_state() { # key, session, repo root, lane
 setting_state() {
     local v
     [ "$1" != closeonmerge ] || { closeonmerge_state "$2" "$3" "$4"; return 0; }
+    [ "$1" != prune ] || { prune_state "$2" "$3" "$4"; return 0; }
     v="$(toggle_state "$1" "$2" "$3" "$4")"
     if [ "$v" = off ] && [ -n "$3" ] && ! session_json "$2" | jq -e --arg k "$1" '(.[$k].session // "") == "off"' >/dev/null 2>&1; then
         [ "$(repo_setting "$1" "$3" 2>/dev/null)" != on ] || v="on (repository file)"
@@ -65,6 +66,17 @@ closeonmerge_state() { # session, repo root, lane
     case "$v" in "on "* | "off "*) printf '%s\n' "$v"; return 0 ;; esac
     if session_json "$1" | jq -e '(.closeonmerge.session // "") == "off"' >/dev/null 2>&1; then echo "off (session)"
     elif [ "${HERDR_GRAPH_CLOSE_ON_MERGE:-}" = off ]; then echo "off (user)"
+    else echo "on (default)"; fi
+}
+
+# prune (a lane's superseded, finished agents are disposed of while it runs; prune.sh): on by
+# default like close-on-merge; HERDR_GRAPH_PRUNE=off turns the default off.
+prune_state() { # session, repo root, lane
+    local v
+    v="$(toggle_state prune "$1" "$2" "$3")"
+    case "$v" in "on "* | "off "*) printf '%s\n' "$v"; return 0 ;; esac
+    if session_json "$1" | jq -e '(.prune.session // "") == "off"' >/dev/null 2>&1; then echo "off (session)"
+    elif [ "${HERDR_GRAPH_PRUNE:-}" = off ]; then echo "off (user)"
     else echo "on (default)"; fi
 }
 

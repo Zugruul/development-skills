@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# prune.sh -- keep only the agents a running lane still needs: dispose of the superseded, finished ones.
+# Usage: prune.sh --lane L [--repo DIR] [--session S] [--dry-run]
+# The engine's tick runs it for each open lane that is not paused (planning, working, reviewing,
+# landable) while the prune setting is on for the lane (session.sh prune; ON by default;
+# HERDR_GRAPH_PRUNE=off turns the default off).
+# Kept, per lane: the agent of each node that is running, starting or blocked, or that has an open
+# question; the agent of the node that started last (the current node); the latest implementer (a
+# role holding "implementer"), and the latest reviewer (a role holding "reviewer"), each by the
+# start of its node's last run. Only for the newest owned entry of that name, and only while the
+# node's agent is still that name. An owned agent entry that names no node, and one reopen.sh
+# brought back (owned_by: reopened), is kept.
+# Every other owned agent entry that `herdr agent list` shows live in its recorded pane and idle or
+# done is disposed of with dispose.sh --prune --entry N: its kind and session id are recorded first
+# (lane.sh agents: .agents.<name> keeps node, kind, session and cwd), then its pane is closed. Its
+# tab, when the lane owns it, is closed and released too. Bring one back with reopen.sh.
+# Never: an adopted lane, another orchestrator's lane (its owner is not this session's
+# orchestrator), a closed lane, an agent that is working, blocked or of unknown state.
+# Prints PRUNED <lane> <agent> (node N) per agent, KEEP lines with --dry-run, and nothing when
+# nothing goes. Exit codes: 0 ok, 1 error, 2 usage, 6 not allowed.
+# shellcheck disable=SC2016
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=src/common.sh
+. "$HERE/src/common.sh"
+# shellcheck source=src/afk.sh
+. "$HERE/src/afk.sh"
+
+USAGE="prune.sh --lane L [--repo DIR] [--session S] [--dry-run]"
+repo="$(pwd)" lane="" session="" dry=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+        --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+        --session) need_value "$1" $#; session="$2"; shift 2 ;;
+        --dry-run) dry=1; shift ;;
+        *) usage "$USAGE" ;;
+    esac
+done
+[ -n "$lane" ] || usage "$USAGE"
+require_tools jq yq git herdr
+repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
+file="$(lane_file "$repo" "$lane")"
+[ -f "$file" ] || die "NO LANE: $lane (a closed lane is not pruned)" 6
+lj="$(read_json "$file")" || die "could not read $file"
+[ "$(jq -r '.adopted // false' <<<"$lj")" != true ] || die "NOT PRUNED: an adopted lane's agents are the user's" 6
+owner="$(jq -r '.owner // ""' <<<"$lj")"
+session="$(lane_session "$session" "$owner")"
+me="$(session_json "$session" | jq -r --arg s "$session" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
+[ -z "$owner" ] || [ "$owner" = "$me" ] || die "NOT PRUNED: lane $lane belongs to orchestrator $owner" 6
+state="$(prune_state "$session" "$repo" "$lane")"
+case "$state" in "on "*) ;; *) die "NOT PRUNED: prune is off for this lane ($state)" 6 ;; esac
+
+list="$(herdr agent list 2>/dev/null)" || die "NOT PRUNED: herdr does not say which agents are live" 6
+# [entry, name, node, verdict, agent status, tab]; verdict keep or go
+plan="$(jq -r --argjson l "$list" --arg self "${HERDR_PANE_ID:-}" '
+    def runkey: (.run // "0-0") | split("-") | [(.[0] | tonumber? // 0), (.[1] | tonumber? // 0)];
+    . as $f
+    | [(.nodes // {}) | to_entries[] | select((.value.agent // "") != "")
+       | {node: .key, agent: .value.agent, status: (.value.status // ""), key: (.value | runkey), role: ($f.graph[.key].agent // "")}] as $ns
+    | ([$ns[] | select(.status | IN("running", "starting", "blocked")) | .node]
+       + [($f.questions // [])[] | select(.answer == null) | .node // empty]
+       + [($ns | max_by(.key) // empty) | .node]
+       + [([$ns[] | select(.role | test("implementer"))] | max_by(.key) // empty) | .node]
+       + [([$ns[] | select(.role | test("reviewer"))] | max_by(.key) // empty) | .node]) as $keep
+    | [($f.owned // [])[] | select(.kind == "agent")] as $all
+    | $all[] | select(.status == "owned") as $o
+    | ([$ns[] | select(.agent == $o.name) | .node][0] // ($f.agents // {})[$o.name].node // "") as $node
+    | ([$l.result.agents[]? | select(.name == $o.name and (.pane_id // "") == ($o.pane // ""))][0]) as $a
+    | select($a != null)
+    | (if $node == "" then "keep"
+       elif ($o.pane // "") == $self or ($o.owned_by // "") == "reopened" then "keep"
+       elif (($keep | index($node)) != null) and ($f.nodes[$node].agent // "") == $o.name
+            and $o.n == ([$all[] | select(.name == $o.name) | .n] | max) then "keep"
+       elif ($a.agent_status // "unknown") | IN("idle", "done") then "go"
+       else "keep" end) as $v
+    | [($o.n | tostring), $o.name, (if $node == "" then "-" else $node end), $v, ($a.agent_status // "unknown"), ($a.tab_id // "")] | @tsv' <<<"$lj")" ||
+    die "could not read the agents of lane $lane"
+
+while IFS=$'\t' read -r n name node verdict ast tab; do
+    [ -n "$n" ] || continue
+    if [ "$verdict" = keep ]; then
+        [ "$dry" -eq 0 ] || printf 'KEEP %s %s (node %s, %s)\n' "$lane" "$name" "$node" "$ast"
+        continue
+    fi
+    if [ "$dry" -eq 1 ]; then printf 'WOULD PRUNE %s %s (node %s)\n' "$lane" "$name" "$node"; continue; fi
+    out="$(bash "$HERE/dispose.sh" --repo "$repo" --lane "$lane" --entry "$n" --prune --session "$session" 2>&1)" ||
+        { printf 'NOT PRUNED %s %s: %s\n' "$lane" "$name" "$(head -1 <<<"$out")"; continue; }
+    # its tab, when the lane owns it and no other agent of the lane is left in it
+    te="$(read_json "$file" | jq -r --arg t "$tab" '[(.owned // [])[] | select(.kind == "tab" and .status == "owned" and $t != "" and (.tab // .name // "") == $t) | .n][0] // empty')"
+    if [ -n "$te" ] && ! herdr agent list 2>/dev/null | jq -e --arg t "$tab" 'any(.result.agents[]?; (.tab_id // "") == $t)' >/dev/null; then
+        if tout="$(herdr tab get "$tab" 2>&1)"; then
+            herdr tab close "$tab" >/dev/null 2>&1 &&
+                bash "$HERE/lane.sh" own --repo "$repo" --lane "$lane" --kind tab --entry "$te" --released "tab closed (pruned $name)" >/dev/null
+        elif grep -q tab_not_found <<<"$tout"; then
+            bash "$HERE/lane.sh" own --repo "$repo" --lane "$lane" --kind tab --entry "$te" --released "found absent (pruned $name)" >/dev/null
+        fi
+    fi
+    printf 'PRUNED %s %s (node %s); reopen: reopen.sh --lane %s --agent %s\n' "$lane" "$name" "$node" "$lane" "$name"
+done <<<"$plan"
+exit 0
