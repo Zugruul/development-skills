@@ -34,6 +34,10 @@ echo "== ack: a session with no events file yet =="
 # its default state is {} on every bash, also macOS /bin/bash 3.2 (where "${s:-{\}}" gives {\})
 out="$(XDG_STATE_HOME="$K_TMP/fresh" bash -c 'HERE="$1/scripts"; . "$HERE/src/common.sh"; . "$HERE/src/afk.sh"; . "$HERE/src/panes.sh"; . "$HERE/src/events.sh"; state_read nosuch | jq -c "{swept_at, open}"' _ "$PLUGIN" 2>&1)"
 check "state_read gives the default state" '{"swept_at":0,"open":{}}' "$out"
+# no script takes a {} default that way: engine.sh why, merge.sh can_land, self-update.sh state_change
+# shellcheck disable=SC2016
+out="$(grep -rnF ':-{\}}' "$PLUGIN/scripts" | sed "s#^$PLUGIN/##")"
+check "no \${x:-{\\}} default left in the scripts" "[]" "[$out]"
 
 echo "== ack: an acknowledged event is quiet =="
 klane a; klane z
