@@ -1,0 +1,33 @@
+import {Box, Text} from 'ink';
+import {memo} from 'react';
+import type {Lane} from '../model/types.js';
+import {NO_COLOR, sectionColor, theme} from './theme.js';
+
+interface Props {
+  readonly lane: Lane;
+  readonly folded: boolean;
+  readonly selected: boolean;
+  readonly width: number;
+}
+
+/** A lane's first line: chevron, name, pattern, repository, and badges on the right. */
+export const LaneHead = memo(function LaneHead({lane, folded, selected, width}: Props) {
+  const badges: string[] = [];
+  if (lane.question_live) badges.push('asks');
+  if (lane.manual) badges.push('‼ manual');
+  if (lane.queue) badges.push(`queue ${lane.queue.place}/${lane.queue.of}`);
+  const repo = lane.repo.split('/').at(-1) ?? '';
+  const right = badges.join(' · ');
+  const left = `${folded ? '▸' : '▾'} ${lane.lane}  ${lane.pattern_name} · ${repo}`;
+  const pad = Math.max(1, width - left.length - right.length - (selected && NO_COLOR ? 2 : 0));
+  return (
+    <Box backgroundColor={selected ? theme.selectBg : undefined} width={width}>
+      <Text color={sectionColor[lane.section]}>{folded ? '▸' : '▾'} </Text>
+      <Text bold color={theme.fg}>{lane.lane}</Text>
+      <Text color={theme.grey}>  {lane.pattern_name} · {repo}</Text>
+      <Text>{' '.repeat(pad)}</Text>
+      <Text color={lane.manual ? theme.red : theme.amber}>{right}</Text>
+      {selected && NO_COLOR && <Text> ◂</Text>}
+    </Box>
+  );
+});

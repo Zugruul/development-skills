@@ -1,0 +1,74 @@
+// view.json text → checked lanes. JSON.parse gives unknown; each entry is
+// checked for the fields the panel needs, and optional ones get defaults.
+// A bad entry is skipped and counted, never thrown.
+
+import {SECTION_ORDER} from '../model/derive.js';
+import type {GhFacts, Lane, Section} from '../model/types.js';
+
+type Raw = Record<string, unknown>;
+
+const isObject = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
+const arr = <T>(v: unknown): readonly T[] => (Array.isArray(v) ? (v as T[]) : []);
+
+export interface Parsed {
+  readonly lanes: readonly Lane[];
+  readonly skipped: number;
+}
+
+/** Throws only for text that is not JSON or not an array; the caller keeps the last good lanes. */
+export function parseView(text: string): Parsed {
+  const data: unknown = JSON.parse(text);
+  if (!Array.isArray(data)) throw new Error('view.json is not an array');
+  const lanes: Lane[] = [];
+  let skipped = 0;
+  for (const raw of data) {
+    const lane = toLane(raw);
+    if (lane) lanes.push(lane); else skipped += 1;
+  }
+  return {lanes, skipped};
+}
+
+/** The `gh` block, or null when it is missing or not an object. */
+function toGhFacts(raw: unknown): GhFacts | null {
+  if (!isObject(raw)) return null;
+  const time = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+  return {
+    fetched_at: time(raw['fetched_at']),
+    ok_at: time(raw['ok_at']),
+    stale_since: time(raw['stale_since']),
+    backoff_until: time(raw['backoff_until']),
+    error: time(raw['error']),
+  };
+}
+
+function toLane(raw: unknown): Lane | null {
+  if (!isObject(raw) || typeof raw['lane'] !== 'string') return null;
+  const section = str(raw['section']) as Section;
+  if (!SECTION_ORDER.includes(section)) return null;
+  return {
+    lane: raw['lane'],
+    repo: str(raw['repo']),
+    root: str(raw['root'], str(raw['repo'])),
+    pattern_name: str(raw['pattern_name'], 'custom'),
+    section,
+    branch: str(raw['branch']),
+    idea: str(raw['idea']),
+    owner: str(raw['owner']),
+    question: str(raw['question']),
+    question_live: raw['question_live'] === true,
+    questions: arr(raw['questions']),
+    attention: arr<unknown>(raw['attention']).filter((a): a is string => typeof a === 'string'),
+    recent: arr<unknown>(raw['recent']).filter((a): a is string => typeof a === 'string'),
+    prs: arr<unknown>(raw['prs']).filter(isObject).filter((p) => typeof p['number'] === 'number') as unknown as Lane['prs'],
+    nodes: arr<unknown>(raw['nodes']).filter(isObject).filter((n) => typeof n['node'] === 'string')
+      .map((n) => ({retries: 0, needs: [], when: '', retry: null, agent: '', live: '', ref: '', human: null, gate: null, progress: '', result: '', ...n})) as unknown as Lane['nodes'],
+    goal: isObject(raw['goal']) ? (raw['goal'] as unknown as Lane['goal']) : null,
+    state_since: typeof raw['state_since'] === 'string' ? raw['state_since'] : null,
+    closed: typeof raw['closed'] === 'string' ? raw['closed'] : null,
+    finished: raw['finished'] === true,
+    manual: raw['manual'] === true,
+    queue: null,
+    gh: toGhFacts(raw['gh']),
+  };
+}

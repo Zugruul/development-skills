@@ -1,0 +1,189 @@
+// Mocked data shaped like view.json: open lanes in every section, two that need
+// the user, an orchestrator need, closed lanes, pull requests in every state.
+// Names and URLs are made up; nothing here comes from a real lane.
+
+import type {GraphNode, Lane, PullRequest, ViewSnapshot} from './types.js';
+
+const NOW = '2026-11-30T21:50:00Z';
+const REPO_A = '/work/example-app';
+const REPO_B = '/work/example-lib';
+
+function node(name: string, status: GraphNode['status'], extra: Partial<GraphNode> = {}): GraphNode {
+  return {
+    node: name,
+    status,
+    result: status === 'done' ? 'pass' : '',
+    retries: 0,
+    needs: [],
+    when: '',
+    retry: null,
+    agent: '',
+    live: '',
+    ref: '',
+    human: null,
+    gate: null,
+    progress: '',
+    started_at: null,
+    ended_at: null,
+    ...extra,
+  };
+}
+
+function pr(number: number, extra: Partial<PullRequest> = {}): PullRequest {
+  return {
+    number,
+    url: `https://github.com/example/app/pull/${number}`,
+    state: 'OPEN',
+    isDraft: false,
+    reviewDecision: '',
+    mergedAt: null,
+    checks: null,
+    ...extra,
+  };
+}
+
+function lane(name: string, section: Lane['section'], extra: Partial<Lane> = {}): Lane {
+  return {
+    lane: name,
+    repo: REPO_A,
+    root: REPO_A,
+    pattern_name: 'pair',
+    section,
+    branch: `feat/${name}`,
+    idea: `Mock idea for ${name}.`,
+    owner: 'graph',
+    question: '',
+    question_live: false,
+    questions: [],
+    attention: [],
+    recent: [],
+    prs: [],
+    nodes: [],
+    goal: null,
+    state_since: '2026-11-30T20:10:00Z',
+    closed: null,
+    gh: {fetched_at: '2026-11-30T21:47:00Z', ok_at: '2026-11-30T21:47:00Z', stale_since: null, backoff_until: null, error: null},
+    ...extra,
+  };
+}
+
+/** The standard chain impl → tests → review → land, with times. */
+function pairChain(at: 'impl' | 'tests' | 'review' | 'land' | 'all'): GraphNode[] {
+  const order = ['impl', 'tests', 'review', 'land'] as const;
+  const idx = at === 'all' ? order.length : order.indexOf(at);
+  const t = (h: number, m: number): string => `2026-11-30T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00Z`;
+  return order.map((n, i) => {
+    const needs = i === 0 ? [] : [order[i - 1] as string];
+    if (i < idx) return node(n, 'done', {needs, started_at: t(18 + i, 0), ended_at: t(18 + i, 40)});
+    if (i === idx) return node(n, 'running', {needs, started_at: t(21, 5), agent: `claude-x-${n}`, live: 'working'});
+    return node(n, 'waiting', {needs});
+  });
+}
+
+export const FIXTURE: ViewSnapshot = {
+  now: NOW,
+  writtenAt: '2026-11-30T21:49:52Z',
+  needs: [
+    {
+      session: 'graph',
+      id: 1,
+      text: 'Reload the plugins so the new version runs',
+      prompts: ['/reload-plugins'],
+    },
+  ],
+  lanes: [
+    lane('checkout-retry', 'needs', {
+      pattern_name: 'pair',
+      question:
+        'The payment gateway returns 409 on a retried capture. Retry with the same idempotency key (safe, slower), or fail the order and let the user retry (fast, more support tickets)?',
+      question_live: true,
+      questions: [{id: 1, node: 'impl', kind: 'decision', asked_at: '2026-11-30T21:31:00Z'}],
+      attention: ['question waits 19m'],
+      nodes: [
+        node('impl', 'blocked', {started_at: '2026-11-30T20:12:00Z', agent: 'claude-checkout-retry-impl', live: 'blocked', human: 'Retry or fail?'}),
+        node('tests', 'waiting', {needs: ['impl'], retry: {to: 'impl', on: 'fail'}}),
+        node('review', 'waiting', {needs: ['tests'], when: 'pass', retry: {to: 'impl', on: 'changes'}}),
+      ],
+      goal: {state: 'current', node: 'impl', text: 'Captures survive a gateway 409 without a double charge'},
+      prs: [pr(812, {isDraft: true, checks: 'pending'})],
+      recent: [
+        '2026-11-30T20:12:00Z impl started',
+        '2026-11-30T21:31:00Z question: retry or fail on 409',
+      ],
+    }),
+    lane('flaky-login-test', 'needs', {
+      pattern_name: 'solo',
+      repo: REPO_B,
+      root: REPO_B,
+      question: 'stuck in working 120 min: the agent stopped without a RESULT line',
+      attention: ['stuck: 0 rounds, 2h 3m in flight', '‼ needs manual intervention: awaiting-user unhandled after two reminders'],
+      manual: true,
+      nodes: [node('impl', 'running', {started_at: '2026-11-30T19:47:00Z', agent: 'codex-flaky-login', live: 'idle'})],
+      goal: {state: 'current', node: 'impl', text: 'The login test passes 50 runs in a row'},
+    }),
+    lane('dark-mode-tokens', 'paused', {
+      pattern_name: 'pair',
+      nodes: pairChain('tests').map((n) => (n.status === 'running' ? {...n, status: 'waiting', agent: '', live: ''} : n)),
+      attention: ['paused by the user 2026-11-30 19:02'],
+    }),
+    lane('search-index', 'planning', {
+      pattern_name: 'investigate',
+      nodes: [node('plan', 'running', {started_at: '2026-11-30T21:20:00Z', agent: 'claude-search-plan', live: 'working', progress: 'reading 14 files'})],
+      goal: {state: 'current', node: 'plan', text: 'A plan to cut index build time by half'},
+    }),
+    lane('rate-limit', 'working', {
+      pattern_name: 'pair',
+      nodes: pairChain('tests').map((n) =>
+        n.node === 'tests' ? {...n, gate: {passed: 212, failed: 3, total: 340, section: 'api'}, agent: '', live: ''} : n,
+      ),
+      prs: [pr(820, {isDraft: true, checks: 'fail'}), pr(818, {state: 'MERGED', mergedAt: '2026-11-29T10:00:00Z', checks: 'pass'})],
+      goal: {state: 'current', node: 'tests', text: 'The gate passes with the new limiter on'},
+      recent: ['2026-11-30T21:05:00Z tests started', '2026-11-30T21:40:00Z tests: 3 failing in api'],
+    }),
+    lane('cache-headers', 'working', {
+      pattern_name: 'solo',
+      repo: REPO_B,
+      root: REPO_B,
+      nodes: [node('impl', 'running', {started_at: '2026-11-30T21:38:00Z', agent: 'opencode-cache', live: 'working'})],
+      queue: {place: 2, of: 3},
+    }),
+    lane('review-pr-790', 'reviewing', {
+      pattern_name: 'review',
+      branch: 'look/pr-790',
+      nodes: pairChain('review'),
+      prs: [pr(790, {reviewDecision: 'REVIEW_REQUIRED', checks: 'pass'})],
+    }),
+    lane('i18n-dates', 'landable', {
+      pattern_name: 'pair',
+      nodes: pairChain('land').map((n) => (n.node === 'land' ? {...n, status: 'waiting', agent: '', live: ''} : n)),
+      prs: [pr(801, {reviewDecision: 'APPROVED', checks: 'pass'})],
+      attention: ['auto-merge off: waits for you'],
+    }),
+    lane('upload-limits', 'merged', {
+      nodes: pairChain('all'),
+      prs: [pr(795, {state: 'MERGED', mergedAt: '2026-11-30T17:00:00Z', reviewDecision: 'APPROVED', checks: 'pass'})],
+    }),
+    lane('sync-timeouts', 'done', {
+      pattern_name: 'investigate',
+      finished: true,
+      nodes: [node('investigate', 'done', {ref: 'reports/sync-timeouts.md', started_at: '2026-11-30T15:00:00Z', ended_at: '2026-11-30T15:48:00Z'})],
+    }),
+    ...['old-a', 'old-b', 'review-pr-700', 'old-c', 'old-d', 'old-e', 'old-f'].map((n, i) =>
+      lane(n, 'closed', {
+        pattern_name: n.startsWith('review') ? 'review' : 'pair',
+        closed: `2026-11-${String(29 - i).padStart(2, '0')}T10:00:00Z`,
+        nodes: pairChain('all'),
+        prs: [pr(700 + i, {state: i === 3 ? 'CLOSED' : 'MERGED', mergedAt: i === 3 ? null : '2026-11-28T10:00:00Z'})],
+      }),
+    ),
+  ],
+};
+
+/** A big fixture for timing: n copies of the open lanes, renamed. */
+export function bigFixture(copies: number): ViewSnapshot {
+  const lanes: Lane[] = [];
+  for (let c = 0; c < copies; c += 1) {
+    for (const l of FIXTURE.lanes) lanes.push({...l, lane: `${l.lane}-${c}`});
+  }
+  return {...FIXTURE, lanes};
+}

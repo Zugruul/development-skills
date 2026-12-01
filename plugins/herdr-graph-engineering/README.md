@@ -24,6 +24,8 @@ The orchestrator and every lane agent can each be Claude Code, Codex or OpenCode
 | Codex | `codex plugin marketplace add Zugruul/development-skills`, `codex plugin add herdr@development-skills` and `codex plugin add herdr-graph-engineering@development-skills` (Codex installs no dependency by itself). Then open `/hooks` and trust this plugin's hooks, and again after an update: until then none of them runs |
 | OpenCode | a clone, then `./install-skills.sh opencode --global`: the skills, and `opencode/herdr-graph.js` linked into OpenCode's plugin folder. Use `--global`: a lane agent works in a new worktree, which a project install does not reach |
 
+The graph side panel is a Herdr pane, the same for the three clients. The bash panel (`scripts/panel.sh`) is the default. The new Ink panel (`panel/`, mocked data for now) needs Node 20 or later and starts only with `GRAPH_PANEL=ink` or a `panel=ink` line in the plugin config file; without Node 20 the bash panel starts and names the reason in its footer. See `panel/README.md`.
+
 Claude Code and Codex run `hooks/hooks.json`. OpenCode runs no command hooks, so the OpenCode plugin turns its events into the same script calls:
 
 | What | Claude Code | Codex | OpenCode |

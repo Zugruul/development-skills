@@ -1,0 +1,28 @@
+// Things the user must see whatever else the footer says: a view file that is
+// missing or bad, and lanes that need the user but the filter hides. They get
+// their own footer lines, so no action message, filter text or popup can
+// cover them. Pure: the same snapshot and rows give the same alerts.
+
+import type {Row} from './rows.js';
+import type {ViewSnapshot} from './types.js';
+
+/** At most this many alert lines; more fold into the last one. */
+export const MAX_ALERT_LINES = 3;
+
+export function alertsFor(snap: ViewSnapshot, rows: readonly Row[]): string[] {
+  const alerts: string[] = [...(snap.problems ?? [])];
+  const shownNeeds = new Set(rows.flatMap((r) => (r.kind === 'lane' && r.lane.section === 'needs' ? [r.key] : [])));
+  const hiddenLanes = snap.lanes.filter((l) => l.section === 'needs' && !shownNeeds.has(`${l.root}#${l.lane}`)).length;
+  const shownOrch = new Set(rows.flatMap((r) => (r.kind === 'orch' && r.first ? [r.id] : [])));
+  const hiddenOrch = snap.needs.filter((n) => !shownOrch.has(`O${n.session}:${n.id}`)).length;
+  const hidden = hiddenLanes + hiddenOrch;
+  if (hidden > 0) alerts.push(`${hidden} that need you hidden by the filter (Esc clears it)`);
+  return alerts;
+}
+
+/** The alert lines to draw: all of them, or the first ones and "+ n more". */
+export function alertLines(alerts: readonly string[]): string[] {
+  if (alerts.length <= MAX_ALERT_LINES) return [...alerts];
+  const head = alerts.slice(0, MAX_ALERT_LINES - 1);
+  return [...head, `+ ${alerts.length - head.length} more problems`];
+}

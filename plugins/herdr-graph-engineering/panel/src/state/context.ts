@@ -1,0 +1,60 @@
+// Everything update() needs besides the state, from the state and the inputs
+// that do not live in it (snapshot, pane size). One function, used by the
+// store on each intent and by the render, so both see the same rows, alerts,
+// list height and scroll extents.
+
+import {alertLines, alertsFor} from '../model/alerts.js';
+import {detailLines} from '../model/detail-lines.js';
+import {detailBodyRows, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth} from '../model/layout.js';
+import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
+import type {Row} from '../model/rows.js';
+import type {Lane, ViewSnapshot} from '../model/types.js';
+import {NO_EXTENT, selectedLane, type Context, type Extent, type PanelState} from './update.js';
+
+export interface Inputs {
+  readonly snap: ViewSnapshot;
+  readonly lanes: ReadonlyMap<string, Lane>;
+  readonly columns: number;
+  readonly paneRows: number;
+  readonly listWidth: number;
+  readonly rowsFor: (key: {snap: ViewSnapshot; flipped: ReadonlySet<string>; allClosed: boolean; filter: string; width: number}) => readonly Row[];
+}
+
+export interface FullContext extends Context {
+  /** Every alert (the footer folds them; the "!" popup shows all). */
+  readonly alertsAll: readonly string[];
+  /** The footer's alert lines. */
+  readonly alerts: readonly string[];
+}
+
+/** Footer rows: divider, alert lines, message, status. */
+export function footerRows(alerts: readonly string[]): number {
+  return 3 + alerts.length;
+}
+
+export function contextFor(state: PanelState, inp: Inputs): FullContext {
+  const rows = inp.rowsFor({snap: inp.snap, flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth});
+  const alertsAll = alertsFor(inp.snap, rows);
+  const alerts = alertLines(alertsAll);
+  const listHeight = Math.max(3, inp.paneRows - footerRows(alerts));
+  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT};
+  const lane = selectedLane(state, base);
+  let detail: Extent = NO_EXTENT;
+  if (state.mode === 'detail' && lane) {
+    detail = {total: detailLines(lane, state.tab, inp.snap.now, inp.columns - 2).length, rows: detailBodyRows(listHeight)};
+  }
+  let popup: Extent = NO_EXTENT;
+  const p = state.popup;
+  const tw = popupTextWidth(inp.columns);
+  const inner = popupInnerRows(listHeight);
+  if (p?.kind === 'answer') {
+    const pl = inp.lanes.get(p.key);
+    popup = {total: pl ? answerLines(pl, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.answer};
+  } else if (p?.kind === 'help') {
+    popup = {total: helpLines(tw).length, rows: inner - POPUP_FIXED_ROWS.help};
+  } else if (p?.kind === 'alerts') {
+    popup = {total: alertsPopupLines(alertsAll, state.message, tw).length, rows: inner - POPUP_FIXED_ROWS.alerts};
+  }
+  return {...base, detail, popup, alertsAll, alerts};
+}
+
