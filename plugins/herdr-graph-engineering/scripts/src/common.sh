@@ -240,7 +240,7 @@ lane_repos() {
 # Text that looks like a credential is never written to a session or lane file.
 # The committed repository settings file (<checkout>/.herdr-graph/settings.yaml) may hold only keys
 # that start no action on the user's behalf. Every other key is ignored, and said.
-REPO_SETTING_KEYS="ignore-ci gate"
+REPO_SETTING_KEYS="ignore-ci gate browser-forbid"
 repo_setting() { # name repo -> the value from the committed file, or nothing
     local top f k
     top="$(git -C "$2" rev-parse --show-toplevel 2>/dev/null)" || return 0
@@ -251,6 +251,25 @@ repo_setting() { # name repo -> the value from the committed file, or nothing
     done
     case " $REPO_SETTING_KEYS " in *" $1 "*) ;; *) return 0 ;; esac
     K="$1" yq -r '.[strenv(K)] // "" | tostring' "$f" 2>/dev/null | sed 's/^true$/on/; s/^false$/off/'
+}
+
+# The browser check never opens a production site: browser-forbid, a repository setting, is a
+# list of host globs ("*.example.com", "app.example.org"), or one string of them separated by
+# spaces or commas. A restriction only: it starts nothing.
+url_host() { # url -> its host, lowercase, without user, port or path
+    printf '%s' "$1" | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://##; s#[/?\#].*$##; s#^.*@##; s#:[0-9]*$##' | tr '[:upper:]' '[:lower:]'
+}
+url_forbidden() { # url repo -> 0 (and the glob that matched on stdout) when its host is forbidden
+    local host g
+    host="$(url_host "$1")"
+    [ -n "$host" ] || return 1
+    while IFS= read -r g; do
+        [ -n "$g" ] || continue
+        g="$(printf '%s' "$g" | tr '[:upper:]' '[:lower:]')"
+        # shellcheck disable=SC2254  # the glob is meant
+        case "$host" in $g) printf 'host %s matches browser-forbid %s' "$host" "$g"; return 0 ;; esac
+    done < <(repo_setting browser-forbid "$2" 2>/dev/null | sed -E 's/^[[:space:]]*-[[:space:]]+//' | tr ', ' '\n' | tr -d '"'"'")
+    return 1
 }
 
 looks_secret() { # text -> 0 when it looks like a token, key or password

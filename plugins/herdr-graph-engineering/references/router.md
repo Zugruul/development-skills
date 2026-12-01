@@ -38,6 +38,12 @@ About `atomic`:
 - If `pair` and `atomic` both fit, ask.
 - It is only a recommendation: an `atomic` lane starts only from the user's answer to the lane type question (the orchestrate skill, "The atomic lane").
 
+About the browser check (the `browser` node; [Running nodes](running.md), "Browser check"):
+
+- Propose it only for a **user-facing change** (a page, a flow, a form, UI copy users see) or a lane that **targets a running environment** (the idea names a URL, staging, a preview environment). Otherwise do not mention it.
+- It exists in only `pair`, `preview` and `atomic`: never propose it for `solo`, `fast`, `investigate`, `review`, `improve`, `adopt` or `plan`. It never changes which pattern you recommend.
+- It runs only when the lane gets a `url`. Never guess a URL, and never propose a production one.
+
 ## 3. Lane name
 
 A lowercase slug of at most 24 characters, saying what the lane is about: `task-rate-limit`, `why-sync-slow`. Unique among the repository's open lanes (`lane.sh list`).

@@ -12,6 +12,10 @@
 # Usage (every command takes --repo DIR, default: the current directory):
 #   lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT [--input K=V]... [--gate CMD] [--gate-unchecked] [--branch B]
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
+#               [--not-production WORDS]   with a url input: the user's words, at lane approval, that the url is no
+#               production site (refused without them, 2); a url whose host is on the repository setting
+#               browser-forbid (.herdr-graph/settings.yaml, a list of globs) is refused always (6)
+#               Optional inputs (the pattern's optional list) may be left out; a brief then reads "none"
 #               [--definition FILE|none]   the lane level of the definition of done (src/defn.sh); without it
 #               the first level found (repo, team, user) or the pattern's done; a broken level refuses (6)
 #   lane.sh show --lane L [--json]
@@ -98,7 +102,7 @@
 #                                                 table has no such move, for closed without --closed (a file in
 #                                                 closed/: engine.sh close), and from closed without a restore. Sets
 #                                                 state_since and appends "state A -> B: reason".
-#   lane.sh node ... --status skipped [--by user|merge|when] [--text WORDS]   who skipped it: a skip by the
+#   lane.sh node ... --status skipped [--by user|merge|when|agent|blocked] [--text WORDS]   who skipped it: a skip by the
 #                                                 user (with the user's words) counts as passed for every move and
 #                                                 for merge.sh; by merge: the lane's pull request merged first
 #   lane.sh own --lane L --kind agent|tab|workspace|worktree (--intent [--id ...] | --id ID [--pane P]
@@ -148,7 +152,7 @@ cmd="${1:-}"
 shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from=""
-to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false
+to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false notprod=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -162,6 +166,7 @@ while [ $# -gt 0 ]; do
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
         --gate-unchecked) gate_unchecked=1; shift ;;
         --definition) need_value "$1" $#; definition="$2"; shift 2 ;;
+        --not-production) need_value "$1" $#; notprod="$2"; shift 2 ;;
         --pid) need_value "$1" $#; cpid="$2"; shift 2 ;;
         --release) crelease=1; shift ;;
         --error) need_value "$1" $#; cerror="$2"; shift 2 ;;
@@ -356,6 +361,14 @@ new)
     # every declared input must be given (idea is always given)
     missing="$(jq -rn --argjson p "$pjson" --argjson i "$inputs" '[($p.inputs // [])[] | . as $n | select($n != "idea" and ($i | has($n) | not))] | join(", ")')" || die "could not read the pattern's inputs"
     [ -z "$missing" ] || die "MISSING INPUT: $missing (pass --input KEY=VALUE)" 2
+    # the browser check's target: http(s) only, never a forbidden host, and only with the user's
+    # words that it is no production site
+    url_in="$(jq -r '.url // ""' <<<"$inputs")"
+    if [ -n "$url_in" ] && [ "$url_in" != none ]; then
+        [[ "$url_in" =~ ^https?://[^[:space:]/]+ ]] || die "BAD URL: --input url=$url_in is not an http(s) URL" 2
+        ! why_forbidden="$(url_forbidden "$url_in" "$repo")" || die "FORBIDDEN URL: $url_in: $why_forbidden (never a production site)" 6
+        [ -n "$notprod" ] || die "NOT CONFIRMED: a url input needs --not-production \"<the user's words>\": ask at lane approval that $url_in is no production site" 2
+    fi
     if jq -en --argjson p "$pjson" 'any($p.nodes[]; (.gate // "") | test("\\{gate\\}"))' >/dev/null && [ -z "$gate" ]; then
         # ci-local (session.sh setting ci-local): the repository's gate, without the question
         rgate="$(repo_setting gate "$repo" 2>/dev/null)"
@@ -375,8 +388,9 @@ new)
     [ ! -e "$dir/$lane.yaml" ] || { unlock; die "LANE EXISTS: $lane ($dir/$lane.yaml); pick another name" 6; }
     jq -cn --argjson r "$dres" --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
-        --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --argjson adopted "$adopted" --argjson baseline "$baseline" "$STATE_JQ"'
-        ($i + {idea: $idea, gate: $gate}) as $vals
+        --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --arg np "$notprod" --argjson adopted "$adopted" --argjson baseline "$baseline" "$STATE_JQ"'
+        (($p.optional // []) | map({(.): "none"}) | add // {}) as $unset
+        | ($unset + ($i | with_entries(select(.value != "" or ($unset | has(.key) | not)))) + {idea: $idea, gate: $gate}) as $vals
         | def fill: if type == "string" then
               reduce ($vals | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value | gsub("\\\\"; "\\\\\\\\"))) else . end;
         {lane: $lane, repo: $repo, idea: $idea, pattern: $pattern, pattern_from: $from,
@@ -384,6 +398,7 @@ new)
          graph: ($p.nodes | map_values(walk(fill))), done: ($p.done // []),
          nodes: ($p.nodes | map_values({status: "waiting", retries: 0})),
          question: "", questions: [], history: ["\($now) lane created from pattern \($pattern) (\($from))"]}
+        + (if $np != "" then {not_production: $np} else {} end)
         + (if $adopted then {adopted: true} else {} end) + (if $baseline != null then {baseline: $baseline} else {} end)
         # the first state: planning when the first node is a plan node, else working (src/state.sh)
         | . + {state: (if (.graph | keys_unsorted[0]) as $f | $f != null and isplan($f) then "planning" else "working" end),
@@ -423,9 +438,10 @@ node)
         die "--goal, --why, --brief and --from go only with --status running" 2
     fi
     case "$why" in '' | follow-up | finding | user | rerun) ;; *) die "--why must be follow-up, finding, user or rerun" 2 ;; esac
-    case "$by" in '' | user | merge | when) ;; *) die "--by must be user, merge or when" 2 ;; esac
+    case "$by" in '' | user | merge | when | agent | blocked) ;; *) die "--by must be user, merge, when, agent or blocked" 2 ;; esac
     [ -z "$by" ] || [ "$status" = skipped ] || die "--by goes only with --status skipped" 2
     [ "$by" != user ] || [ -n "$text" ] || die "a skip by the user keeps the user's words: pass --text" 2
+    case "$by" in agent | blocked) [ -n "$text" ] || die "a skip by $by keeps the reason: pass --text" 2 ;; esac
     [ -z "$why" ] || [ -n "$goal" ] || die "--why goes only with --goal" 2
     [ -z "$goal" ] || goal_check --goal "$goal" 160
     [ -z "$brief" ] || goal_check --brief "$brief" 1024
@@ -438,6 +454,11 @@ node)
         b="$(yq -r '.branch // ""' "$file")"
         [ -z "$b" ] || node_head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$b")" || node_head=""
     fi
+    # a report whose first line is "browser: <verdict> <n> screenshots" gives the node its summary (the panel)
+    summary=""
+    if [ -n "$ref" ] && [ -f "$ref" ]; then
+        summary="$(head -1 "$ref" | sed -nE 's/^browser: ((pass|fail|blocked|skipped)( [0-9]+ screenshots?)?)[[:space:]]*$/\1/p')"
+    fi
     msg="$node $status${by:+ by $by}${result:+ $result}${exitc:+ EXIT=$exitc}${ref:+ $ref}${tab:+ tab $tab}${note:+ - $note}"
     update "$GOAL_JQ"'(.nodes[$n]) as $old
         | (if $s == "running" and ($old.status != "running" or ($old.run // "") == "" or ($a != "" and $a != ($old.agent // "")))
@@ -446,6 +467,7 @@ node)
         | (if $o != "" then .nodes[$n].output = $o else . end)
         | (if $s == "done" and $head != "" then .nodes[$n].head = $head else . end)
         | .nodes[$n].rev = (($old.rev // 0) + 1)
+        | (if $sum != "" then .nodes[$n].summary = $sum elif $ref != "" then del(.nodes[$n].summary) else . end)
         | .nodes[$n] |= (del(.by, .words) + {status: $s}
             + (if $r != "" then {result: $r} else {} end)
             + (if $ref != "" then {ref: $ref} else {} end)
@@ -457,7 +479,7 @@ node)
         | if $t != "" then .nodes[$n] |= (.tab = $t | del(.tab_closed)) else . end
         | node_goals($n; $old; {goal: $goal, why: $why, brief: $brief, from: $from, output: $o, result: $r, ref: $ref, exit: $x}; $dflt; $sums)' "$msg" \
         --arg goal "$goal" --arg why "$why" --arg brief "$brief" --arg from "$from" --argjson dflt "$dflt" --argjson sums "$sums" \
-        --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head" --arg by "$by" --arg words "$text"
+        --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head" --arg by "$by" --arg words "$text" --arg sum "$summary"
     record_agents
     # a goal this call opened from a default text that says nothing about the work
     n="$node" id="$last_id" yq -e '(.goals // [])[] | select(.node == strenv(n) and .id > env(id) and (.source == "pattern" or .source == "retry-default"))' "$file" >/dev/null 2>&1 &&

@@ -8,6 +8,8 @@
 # A waiting node whose needs are done but whose `when` does not hold is printed as
 # SKIP <node> (record it with lane.sh node --status skipped). A done node whose result is
 # `changes` counts like a failed one until it is retried.
+# A waiting node with `input: X` whose needs are done while the lane has no input X (or "none")
+# is printed as SKIP <node> (input X not given): engine.sh records it as a skip by when.
 # Prints one line per ready node: READY <node> <agent|gate|human|pr> <role, command, question or draft>
 # or NOTHING READY (<why>), or ALL NODES DONE.
 # While AFK and auto-merge are on (src/afk.sh human_tiers), each human node that is ready, or
@@ -48,7 +50,8 @@ jq -r --argjson tiers "$tiers" "$LSTATUS_JQ$HUMAN_JQ"'
         [ $l.graph | to_entries[] | .key as $n | .value as $g
           | select($l.nodes[$n].status == "waiting")
           | select(all(($g.needs // [])[]; $l.nodes[.].status == "done" or $l.nodes[.].status == "skipped"))
-          | if any(($g.needs // [])[]; $l.nodes[.].status == "skipped") then "SKIP \($n) (a node it needs was skipped)"
+          | if ($g.input // null) != null and (($l.inputs[$g.input] // "") | IN("", "none")) then "SKIP \($n) (input \($g.input) not given)"
+            elif any(($g.needs // [])[]; $l.nodes[.].status == "skipped") then "SKIP \($n) (a node it needs was skipped)"
             elif ($g.when // null) != null and any(($g.needs // [])[]; $l.nodes[.].result != $g.when) then "SKIP \($n) (when \($g.when) does not hold)"
             elif $g.agent then "READY \($n) agent \($g.agent)"
             elif $g.gate then "READY \($n) gate \($g.gate)"
