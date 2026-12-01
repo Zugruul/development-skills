@@ -704,17 +704,20 @@ start_node() {
     [ -n "$role" ] || { echo "NOT STARTED: $node is not an agent node"; return 1; }
     # where the agent works: the workspace the lane owns (G.6); without one the chat starts it
     ws="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.workspace // "") != "")][-1].workspace // ""' <<<"$lj")"
-    co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree")][-1].path // ""' <<<"$lj")"
-    [ -n "$co" ] || co="$r"
+    co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "")][-1].path // ""' <<<"$lj")"
     [ -n "$ws" ] || { printf 'DO %s start %s %s; why: the lane owns no workspace\n' "$n" "$node" "$role"; return 1; }
+    # an older lane records no checkout path: Herdr's workspace names it; never the main checkout,
+    # where the orchestrator's own pane works. Unknown: the agents in the workspace's panes count
+    [ -n "$co" ] || co="$(herdr workspace list 2>/dev/null | jq -r --arg w "$ws" '[(.result.workspaces // [])[] | select(.workspace_id == $w) | .worktree.checkout_path // .checkout_path // empty][0] // ""' 2>/dev/null)"
     out="$(lane_sh claim --repo "$r" --lane "$n" --node "$node" --pid "$$" 2>&1)" || { printf '%s\n' "${out#*: }" | sed "s/^/STARTED: /;s/^STARTED: STARTED: /STARTED: /"; return 0; }
     fail_start() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --error "$1" >/dev/null; printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$role" "$1"; return 1; }
     release_claim() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release >/dev/null; }
     agents="$(herdr agent list 2>/dev/null)" || { release_claim; printf 'WAIT %s herdr agent list failed; next: the next tick\n' "$n"; return 0; }
     # an agent the engine did not start, working in this checkout: never a second writer
     if [ "$(jq -r '.adopted // false' <<<"$lj")" != true ]; then
-        live="$(jq -r --arg c "$co" --argjson l "$lj" '[(.result.agents // .agents // [])[]? | select(((.cwd // "") == $c) or ((.cwd // "") | startswith($c + "/")))
-            | select(.name as $a | .pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and .pane == $p and .status == "owned") | not)][0] // empty | "\(.name), pane \(.pane_id)"' <<<"$agents")"
+        live="$(jq -r --arg c "$co" --arg w "$ws" --argjson l "$lj" '[(.result.agents // .agents // [])[]?
+            | select(if $c != "" then ((.cwd // "") == $c) or ((.cwd // "") | startswith($c + "/")) else ((.pane_id // "") | startswith($w + ":")) end)
+            | select(.name as $a | .pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and ((.pane // "") == "" or .pane == $p) and .status == "owned") | not)][0] // empty | "\(.name), pane \(.pane_id)"' <<<"$agents")"
         [ -z "$live" ] || { release_claim; printf 'WAIT %s an agent not started by the engine works in the checkout (%s)\n' "$n" "$live"; return 0; }
     fi
     cap="${HERDR_GRAPH_CAP:-}"
@@ -736,7 +739,7 @@ start_node() {
     name="$(printf '%s-%s-%s' "$kind" "$n" "$node" | cut -c1-32)"
     # the tab, recorded around its create
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent | awk '/^ENTRY/ {print $2}')"
-    if ! out="$(herdr tab create --workspace "$ws" --cwd "$co" --label "$node" --no-focus 2>&1)"; then
+    if ! out="$(herdr tab create --workspace "$ws" ${co:+--cwd "$co"} --label "$node" --no-focus 2>&1)"; then
         lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$entry" --failed "$(head -1 <<<"$out")" >/dev/null
         fail_start "herdr tab create: $(head -1 <<<"$out")"; return 1
     fi
