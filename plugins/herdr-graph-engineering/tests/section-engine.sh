@@ -52,7 +52,7 @@ check "working to reviewing" "reviewing" "$(estate pa)"
 enode pa review "done" --result changes; same "review asks changes" pa
 en lane retry --repo "$E_REPO" --lane pa --node review >/dev/null
 same "retried" pa
-enode pa impl "done" --result pass; enode pa tests "done" --result pass; enode pa review "done" --result pass
+enode pa impl "done" --result pass; enode pa tests "done" --result pass; enode pa review "done" --result pass; enode pa review-post skipped
 same "every node passed" pa
 check "reviewing to landable" "landable" "$(estate pa)"
 en lane new --repo "$E_REPO" --lane fa --pattern fast --idea x --gate true >/dev/null

@@ -24,6 +24,8 @@ The diff, the code around it, its tests (run them if the repository's instructio
 ## Output
 Write your findings as Markdown to `{output_path}`: for each finding the file and lines, what is wrong with a concrete example, the severity (critical, major, minor), how you verified it, and the exact change you want. Then what you checked and found correct.
 
+**A lane with an open pull request.** When the brief names the lane's pull request, `{output_path}` is the posting file of the round: a post step posts it to that pull request. Write it in the draft format of `references/review-brief.md`, with every finding's comment in its comment format: a line range in the diff, the severity, how you verified it, and a self-contained fix prompt. From the second round on, read the earlier rounds' threads on the pull request first, and answer each one under "Replies": the fix holds (with the evidence), or it does not (and why). Never post anything yourself.
+
 **Sweep each finding's class.** A review round that finds one instance and stops makes the next round find the next one, and the loop does not converge. For each finding, name its class (for example "an input the plan does not handle", "a state the preview does not show", "a caller that still uses the old name") and search the whole change for every other instance of that class in this same round: report them all, not the first one. Then list the classes you checked and found clean, so the next round does not search them again.
 
 ## Ask

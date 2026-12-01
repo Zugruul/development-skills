@@ -826,6 +826,17 @@ brief_inputs() {
     [ -z "$lines" ] || printf '\n## Inputs\nRead these files first: the output of each node this one needs.\n%s' "$lines"
 }
 
+# post_brief NODE LANE-JSON: for a post step (src/state.sh post_of), a "## Post" section: the lane's
+# pull request, the head the review ran on, the round, and the earlier rounds' posts (their threads
+# get the replies). Nothing for another node.
+post_brief() {
+    jq -r --arg p "$1" "$STATE_JQ"'. as $l | post_of($p) as $r | select($r != null)
+        | (.nodes[$p].posts // []) as $old
+        | "\n## Post\nPull request: \(lane_pr)\nReviewed head: \(.nodes[$r].head // "unknown: read it from the review file")\nRound: \(($old | length) + 1)\nReview node: \($r)\n"
+          + (if ($old | length) == 0 then "Earlier rounds: none\n"
+             else "Earlier rounds (reply in their threads):\n" + ([$old[] | "- \(.review)" + ([(.urls // [])[] | "\n  - \(.)"] | join(""))] | join("\n")) + "\n" end)' <<<"$2"
+}
+
 start_node() {
     local r="$1" n="$2" node="$3" want="${4:-}" f lj role ws co out kind args agents live cap name pane tab entry run brief bf err qb
     f="$(lane_file "$r" "$n")"
@@ -915,6 +926,7 @@ start_node() {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
             sed -e "s|{node}|$node|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g"
         brief_inputs "$r" "$n" "$node" "$lj"
+        post_brief "$node" "$lj"
         # a queued lane's prepared brief (lane.sh new --queued --brief) is the brief of its first agent node
         qb="$(jq -r --arg n "$node" 'if (.queue.brief // "") != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then .queue.brief else "" end' <<<"$lj")"
         if [ -n "$qb" ] && [ -f "$qb" ]; then printf '\n## Brief\n%s\n' "$(cat "$qb")"
@@ -944,7 +956,12 @@ start_ready() {
         read -r _ node type rest <<<"$line"
         case "$type" in
         agent)
-            if [ -n "$(jq -r --arg n "$node" '.nodes[$n].start_error // ""' <<<"$lj")" ]; then
+            # a post step under AFK (ready.sh, src/afk.sh post_afk): never started by the tick
+            if grep -qx "$node" <<<"$afk"; then
+                if grep -q "^AFK $node: decide now, do not wait: do not post" <<<"$readyout"; then
+                    printf 'DO %s no-post %s; why: AFK and auto-merge are on: do not post (decide.sh add --tier 1 --class no-post), record it skipped, go on with the round\n' "$n" "$node"
+                else printf 'DO %s ask %s: posting waits for the user under AFK (tier 3); on a yes engine.sh start --lane %s --node %s\n' "$n" "$node" "$n" "$node"; fi
+            elif [ -n "$(jq -r --arg n "$node" '.nodes[$n].start_error // ""' <<<"$lj")" ]; then
                 printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$rest" "$(jq -r --arg n "$node" '.nodes[$n].start_error' <<<"$lj")"
             else
                 start_node "$r" "$n" "$node" && MOVED=1
@@ -967,7 +984,8 @@ start_ready() {
 # fail_route REPO FILE: each failed node, and each done one that asks for changes, gets its route in
 # this tick: its retry edge (a DO line for lane.sh retry); else, for an agent node, one question to the
 # user per failure (kind failed, its source the node and its revision, so a later tick does not ask
-# again); else a DO ask line (a gate such as atomic's commits: its reference gives the choices)
+# again); else a DO ask line (a gate such as atomic's commits: its reference gives the choices).
+# A review round that its post step has not posted yet gets no route: the post goes first.
 fail_route() {
     local r="$1" f="$2" lj n node to rev agent ref
     lj="$(read_json "$f" 2>/dev/null)" || return 0
@@ -983,9 +1001,9 @@ fail_route() {
                 --text "$node failed${ref:+ ($ref)} and has no retry edge. What now: rerun it, skip it, or close the lane?" >/dev/null &&
                 printf 'ASK %s %s failed, no retry edge\n' "$n" "$node"
         fi
-    done < <(jq -r '. as $l | .graph | keys_unsorted[] | . as $k
+    done < <(jq -r "$STATE_JQ"'. as $l | .graph | keys_unsorted[] | . as $k
         | ($l.nodes[$k] // {}) as $s
-        | select($s.status == "failed" or ($s.status == "done" and $s.result == "changes"))
+        | select($s.status == "failed" or ($s.status == "done" and $s.result == "changes" and ($l | post_holds($k) | not)))
         | ($s.rev // 0 | tostring) as $rev
         | select(any(($l.questions // [])[]; .kind == "failed" and .source == "\($k):\($rev)") | not)
         | [$k, ($l.graph[$k].retry.to // ""), $rev, ($l.graph[$k].agent // ""), ($s.ref // "")] | join("\u001f")' <<<"$lj")

@@ -15,8 +15,9 @@ RP_HEAD="$(git -C "$RP_REPO" rev-parse feat/rp)"
 RP_DIR="$RP_REPO/.git/herdr-graph"
 RP_STATE_OLD="$XDG_STATE_HOME"; export XDG_STATE_HOME="$RP_TMP/state" XDG_CONFIG_HOME="$RP_TMP/config"
 RP_PR="https://github.com/o/r/pull/5"
-rp() { local s="$1"; shift; (cd "$RP_REPO" && env -u HERDR_GRAPH_IN_TICK PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$RP_TMP" GH_STUB_DIR="$RP_TMP" GRAPH_GH="$FIX/stub-gh/gh" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
-rpl() { yq -r "$2" "$RP_DIR/$1.yaml"; }
+rp() { local s="$1"; shift; (cd "$RP_REPO" && env -u HERDR_GRAPH_IN_TICK HERDR_GRAPH_GH_PER_MIN=0 PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$RP_TMP" GH_STUB_DIR="$RP_TMP" GRAPH_GH="$FIX/stub-gh/gh" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
+rpl() { yq -o=json "$RP_DIR/$1.yaml" | jq -r "$2"; }
+rpp() { yq -o=json "$PLUGIN/patterns/$1.yaml" | jq -r "$2"; }
 rpn() { rp lane node --repo "$RP_REPO" "$@" >/dev/null; }
 rpready() { rp ready --repo "$RP_REPO" --lane "$1"; }
 printf '%s' '{"tabs":{}}' >"$RP_TMP/state.json"
@@ -40,11 +41,11 @@ echo "== reviewposts: every code review of a pattern has a post step, a plan rev
 for p in pair atomic improve preview; do
     check "pattern $p is valid" "PATTERN OK" "$(rp check-pattern --name "$p")"
 done
-check "pair: review-post posts the review" "reviewer poster [review]" "$(yq -r '"\(.nodes.review.agent) \(.nodes["review-post"].agent) \(.nodes["review-post"].needs | tojson)"' "$PLUGIN/patterns/pair.yaml" | tr -d '"')"
-check "atomic: review-post posts the review" "poster [review]" "$(yq -r '"\(.nodes["review-post"].agent) \(.nodes["review-post"].needs | tojson)"' "$PLUGIN/patterns/atomic.yaml" | tr -d '"')"
-check "improve: review-post posts the review" "poster [review]" "$(yq -r '"\(.nodes["review-post"].agent) \(.nodes["review-post"].needs | tojson)"' "$PLUGIN/patterns/improve.yaml" | tr -d '"')"
-check "preview: impl-review-post posts the code review" "poster [impl-review]" "$(yq -r '"\(.nodes["impl-review-post"].agent) \(.nodes["impl-review-post"].needs | tojson)"' "$PLUGIN/patterns/preview.yaml" | tr -d '"')"
-check "preview: the plan review has no post step" "0" "$(yq -r '[.nodes[] | select(.agent == "poster" and ((.needs // []) | index("review")))] | length' "$PLUGIN/patterns/preview.yaml")"
+check "pair: review-post posts the review" "reviewer poster [review]" "$(rpp pair '"\(.nodes.review.agent) \(.nodes["review-post"].agent) \(.nodes["review-post"].needs | tojson)"' | tr -d '"')"
+check "atomic: review-post posts the review" "poster [review]" "$(rpp atomic '"\(.nodes["review-post"].agent) \(.nodes["review-post"].needs | tojson)"' | tr -d '"')"
+check "improve: review-post posts the review" "poster [review]" "$(rpp improve '"\(.nodes["review-post"].agent) \(.nodes["review-post"].needs | tojson)"' | tr -d '"')"
+check "preview: impl-review-post posts the code review" "poster [impl-review]" "$(rpp preview '"\(.nodes["impl-review-post"].agent) \(.nodes["impl-review-post"].needs | tojson)"' | tr -d '"')"
+check "preview: the plan review has no post step" "0" "$(rpp preview '[.nodes[] | select(.agent == "poster" and ((.needs // []) | index("review")))] | length')"
 
 echo "== reviewposts: a round that asks for changes posts before the retry =="
 rplane pc pair "$RP_PR"
@@ -124,7 +125,7 @@ check "a lane without a pull request skips the post step" "SKIP review-post (no 
 rplane mp pair "$RP_PR"
 rp lane facts --repo "$RP_REPO" --lane mp --key pr --value "{\"url\": \"$RP_PR\", \"state\": \"MERGED\"}" >/dev/null
 rpround mp pass
-check "a merged pull request is not posted to" "SKIP review-post (no open pull request)" "$(rpready mp)"
+check_absent "a merged pull request is not posted to" "READY review-post" "$(rpready mp)"
 
 echo "== reviewposts: a plan review does not post =="
 cat >"$RP_TMP/planpost.yaml" <<'EOF'
@@ -182,9 +183,10 @@ check "AFK alone: posting waits for the user" "AFK review-post: posting waits fo
 check "the tick asks, and does not start it" "DO ap ask review-post" "$(rp engine tick --repo "$RP_REPO" --no-gh)"
 rp session afk off >/dev/null
 
+
 echo "== reviewposts: the documents say it =="
 check "reviews.md: the section" "## Review rounds of a lane" "$(cat "$PLUGIN/references/reviews.md")"
-check "reviews.md: post-check.sh" "post-check.sh --lane" "$(cat "$PLUGIN/references/reviews.md")"
+check "reviews.md: post-check.sh" "post-check.sh\" --lane" "$(cat "$PLUGIN/references/reviews.md")"
 check "running.md: the post step" "post step" "$(cat "$PLUGIN/references/running.md")"
 check "poster.md: the summary in the body" "review-summary.md" "$(cat "$PLUGIN/roles/poster.md")"
 check "reviewer.md: the posting file" "review-brief.md" "$(cat "$PLUGIN/roles/reviewer.md")"

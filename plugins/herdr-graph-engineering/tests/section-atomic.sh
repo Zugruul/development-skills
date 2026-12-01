@@ -51,6 +51,7 @@ check "lane list shows the bare name" "g	open	atomic" "$(a_ lane list --repo "$A
 at_node_done() { # lane, node, [result]: a pr node is done only with the URL of the implementer's pull request
     local ref=()
     [ "$(at_lf "$1" ".graph[\"$2\"] | has(\"pr\")")" != true ] || ref=(--ref https://github.com/o/r/pull/7)
+    fixture_posted "$AT_REPO/.git/herdr-graph/$1.yaml" "$2"
     a_ lane node --repo "$AT_REPO" --lane "$1" --node "$2" --status "done" --result "${3:-pass}" ${ref[@]+"${ref[@]}"} >/dev/null
 }
 at_done() { at_node_done g "$1" "${2:-pass}"; }

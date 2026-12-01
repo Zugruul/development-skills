@@ -43,6 +43,7 @@ check "a retried step is not NEEDS YOU" "working" "$(gsec pa)"
 gnode pa impl "done" --result pass
 gnode pa tests "done" --result pass
 gnode pa review "done" --result pass
+gnode pa review-post skipped
 check "REVIEWING to LANDABLE: reviews clean" "landable" "$(gsec pa)"
 gnew re pair
 gnode re impl running

@@ -5,6 +5,7 @@
 #   pr ready|merge REF change that entry of gh.json
 #   api PATH --jq .F   answers field F of $GH_STUB_DIR/gh-api.json {"<path>": {...}}; a null prints
 #                      an empty line, as gh does (it fails without the path)
+#   api PATH           (no --jq) answers the whole entry of gh-api.json as JSON (it fails without the path)
 #   api .../check-runs/ID/annotations  answers from $GH_STUB_DIR/annotations-ID.json (else [])
 #   api .../pulls/N/reviews  answers from $GH_STUB_DIR/reviews-N.json (else []; reviews-fail fails)
 #   repo view          answers {"nameWithOwner": ...} from $GH_STUB_DIR/repo.json (else o/r)
@@ -110,6 +111,11 @@ case "${1:-} ${2:-}" in
     n="${2%/reviews}"; f="$d/reviews-${n##*/}.json"
     if [ -f "$f" ]; then cat "$f"; else echo '[]'; fi ;;
 "api "*)
+    # without --jq: the whole entry of gh-api.json, as JSON (post-check.sh reads a review, its comments, a reply)
+    if [ "${3:-}" != --jq ]; then
+        [ -f "$d/gh-api.json" ] && jq -e --arg p "$2" 'has($p)' "$d/gh-api.json" >/dev/null || exit 1
+        jq -c --arg p "$2" '.[$p]' "$d/gh-api.json"; exit 0
+    fi
     [ "${3:-}" = --jq ] && [ -f "$d/gh-api.json" ] && jq -e --arg p "$2" 'has($p)' "$d/gh-api.json" >/dev/null || exit 1
     jq -r --arg p "$2" ".[\$p] | ${4} | if . == null then \"\" else . end" "$d/gh-api.json" ;;
 "pr view")

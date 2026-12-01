@@ -246,6 +246,8 @@ g lane node --repo "$REPO" --lane pair-x --node impl --status "done" --result pa
 g lane node --repo "$REPO" --lane pair-x --node tests --status "done" --result pass --exit 0 >/dev/null
 check "the second opinion runs after the gate passed" "READY review agent reviewer" "$(g ready --repo "$REPO" --lane pair-x)"
 g lane node --repo "$REPO" --lane pair-x --node review --status "done" --result changes --ref /tmp/f.md >/dev/null
+check "without a pull request its post step is skipped first" "SKIP review-post (no open pull request)" "$(g ready --repo "$REPO" --lane pair-x)"
+g lane node --repo "$REPO" --lane pair-x --node review-post --status skipped >/dev/null
 check "a review asking for changes blocks like a failure" "NOTHING READY (failed, not retried: review)" "$(g ready --repo "$REPO" --lane pair-x)"
 check "it shows as not passed in the picture" "review ✗" "$(g status --text --repo "$REPO" | grep -A0 'pair-x')"
 out="$(g lane retry --repo "$REPO" --lane pair-x --node review 2>&1)"

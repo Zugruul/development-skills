@@ -40,7 +40,7 @@ check "one retry_text for every reader" "def retry_text" "$(cat "$PLUGIN/scripts
 
 echo "== retry: the preview pattern (G.5) =="
 pv="$PLUGIN/patterns/preview.yaml"
-check "plan, review, approve, impl, impl-review, tests" "plan review approve impl impl-review tests" "$(yq -r '.nodes | keys | join(" ")' "$pv")"
+check "plan, review, approve, impl, impl-review, impl-review-post, tests" "plan review approve impl impl-review impl-review-post tests" "$(yq -r '.nodes | keys | join(" ")' "$pv")"
 check "approve retries the plan on changes" "plan changes" "$(yq -r '.nodes.approve.retry | "\(.to) \(.on)"' "$pv")"
 check "impl-review is an adversarial read-only review of impl" "reviewer read impl" "$(yq -o=json '.nodes."impl-review"' "$pv" | jq -r '"\(.agent) \(.access) \(.needs | join(","))"')"
 check "it retries impl on changes" "impl changes" "$(yq -r '.nodes."impl-review".retry | "\(.to) \(.on)"' "$pv")"

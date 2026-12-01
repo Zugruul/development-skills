@@ -35,6 +35,20 @@ STATE_JQ='
     # adopt: an already finished agent, its work node the evidence (closing.md, "Adopting an agent")
     def report_lane: review_lane or any((.done // [])[]; . == "report" or . == "posted-review")
         or (.pattern // "") == "adopt";
+    # a post step (references/reviews.md, "Review rounds of a lane"): a poster node that needs a
+    # reviewer node directly posts each round of that review to the open pull request of the lane.
+    # post_of: the review it posts, or null. post_holds($r): a round of $r that must be posted
+    # before anything goes on (its retry included): $r done with pass or changes, a post step of
+    # it not over, the pull request of the lane open, and $r no plan review. HUMAN_JQ post_step is the
+    # same test on a graph alone.
+    def post_of($p): . as $l | if ($l.graph[$p].agent // "") == "poster"
+        then [($l.graph[$p].needs // [])[] | select(($l.graph[.].agent // "") == "reviewer")][0] else null end;
+    def lane_pr: .pr // .facts.pr.url // "";
+    def pr_open: lane_pr != "" and ((.facts.pr.state // "OPEN") == "OPEN");
+    def round_done($r): (.nodes[$r].status // "") == "done" and ((.nodes[$r].result // "") | IN("", "pass", "changes"));
+    def post_holds($r): . as $l | round_done($r) and pr_open and (isplan($r) | not)
+        and any(.graph | keys_unsorted[]; . as $p | ($l | post_of($p)) == $r
+            and (($l.nodes[$p].status // "waiting") | IN("waiting", "starting", "running", "blocked")));
     def over($n): (.nodes[$n].status // "waiting") | IN("done", "skipped");
     def finished: . as $l | all(.graph | keys_unsorted[]; . as $n | $l | over($n));
     def passed: all(.nodes[]; .status == "skipped" or (.status == "done" and ((.result // "") | IN("", "pass"))));
@@ -44,7 +58,7 @@ STATE_JQ='
         . as $l | (.graph | keys_unsorted) as $order
         | ([$order[] | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))][0]) as $run
         | ([$order[] | select(($l.nodes[.].status // "") == "failed"
-              or (($l.nodes[.].status // "") == "done" and $l.nodes[.].result == "changes")
+              or (($l.nodes[.].status // "") == "done" and $l.nodes[.].result == "changes" and (. as $k | $l | post_holds($k) | not))
               or (($l.nodes[.].status // "") == "done" and $l.nodes[.].result == "fail" and $l.graph[.].agent != null))
             | ($l.graph[.].retry.to // .)][0]) as $back
         | ([$order[] | . as $n | select(($l | over($n) | not) and all($l | deps($n)[]; . as $d | $l | over($d)))][0]) as $ready
