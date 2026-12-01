@@ -6,6 +6,7 @@
 # compaction needs the session file; written by prose, it was skipped and the block never came.
 # Names this pane's agent graph (graph-2, ... when another agent has the name), then creates or
 # rebinds the session of that name: pane, agent name, scratch folder.
+# Then preflight.sh checks the tools the installed plugins need (socat for the ui-design hub).
 # Exit codes: 0 ok, 1 error, 2 usage, 6 not in a Herdr pane with an agent.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -43,4 +44,6 @@ set_key orchestrator "$name"
 printf 'STARTED %s (agent %s, pane %s)\n' "$session" "$name" "$HERDR_PANE_ID"
 afk_line "$session"
 bash "$HERE/session.sh" automerge status --session "$session"
+# the tools the installed plugins need (socat for the ui-design hub): never stops the start
+bash "$HERE/preflight.sh" --session "$session"
 echo "Next: resume.sh --session $session for every lane."
