@@ -1,0 +1,197 @@
+// NEEDS YOU entries: a short title line with [x] at its right end; a click on [x]
+// dismisses the entry (an orchestrator entry is removed, a lane question withdrawn).
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {render} from 'ink-testing-library';
+import {laneKey, shortTitle} from '../src/model/derive.js';
+import {FIXTURE} from '../src/model/fixture.js';
+import {buildRows, isSelectable, type Row} from '../src/model/rows.js';
+import type {Lane, ViewSnapshot} from '../src/model/types.js';
+import {mouseIntents} from '../src/input/mouse.js';
+import {mockEffects, DISMISS_REASON} from '../src/source/effects.js';
+import {sessionNeeds} from '../src/source/live-source.js';
+import {MockSource} from '../src/source/view-source.js';
+import {INITIAL, NO_EXTENT, update, type Context, type Effect} from '../src/state/update.js';
+import {App, splitWidth} from '../src/ui/App.js';
+
+const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
+const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+
+/** The fixture with titles: one orchestrator entry with a title, one without; lane questions with text. */
+const TITLED: ViewSnapshot = {
+  ...FIXTURE,
+  needs: [
+    {session: 'graph', id: 1, title: 'Reload the plugins', text: 'PR 671 and 674 merged. Run /reload-plugins so the new version runs in every pane.', prompts: ['/reload-plugins']},
+    {session: 'graph', id: 2, text: 'An old entry written before titles existed, a long paragraph that goes on', prompts: []},
+  ],
+  lanes: FIXTURE.lanes.map((l) => (l.lane !== 'checkout-retry' ? l : {
+    ...l,
+    question_live: false,
+    questions: [
+      {id: 1, node: 'impl', kind: 'agent', asked_at: null, title: 'Retry or fail on 409?', text: l.question},
+      {id: 2, node: '', kind: 'close', asked_at: null, title: 'Close lane?', text: 'Close lane checkout-retry?'},
+    ],
+  })),
+};
+
+const OPT = {flipped: new Set<string>(), allClosed: false, filter: '', width: 60};
+const titles = (rows: readonly Row[]): Extract<Row, {kind: 'title'}>[] => rows.filter((r): r is Extract<Row, {kind: 'title'}> => r.kind === 'title');
+
+test('shortTitle: the given title, else the first 5 words of the first line', () => {
+  assert.equal(shortTitle('Reload the plugins', 'whatever'), 'Reload the plugins');
+  assert.equal(shortTitle('', 'Retry the capture with the same key or fail\nmore'), 'Retry the capture with the…');
+  assert.equal(shortTitle(undefined, 'Staging or production?'), 'Staging or production?');
+});
+
+test('each NEEDS YOU entry starts with a title row that can be dismissed', () => {
+  const t = titles(buildRows(TITLED, OPT));
+  assert.deepEqual(t.map((r) => r.title), ['Reload the plugins', 'An old entry written before…', 'Retry or fail on 409?']);
+  assert.deepEqual(t.map((r) => r.dismiss), [
+    {kind: 'orch', session: 'graph', id: 1},
+    {kind: 'orch', session: 'graph', id: 2},
+    {kind: 'question', key: laneKey(TITLED.lanes[0] as Lane), id: 1},
+  ]);
+  assert.ok(t.every(isSelectable), 'a title row is a cursor stop');
+});
+
+test('the detail stays below the title: the orchestrator text and the question text', () => {
+  const rows = buildRows(TITLED, OPT);
+  const at = rows.findIndex((r) => r.kind === 'title' && r.title === 'Reload the plugins');
+  assert.match(JSON.stringify(rows[at + 1]), /PR 671 and 674 merged/);
+  assert.ok(rows.some((r) => r.kind === 'question' && r.text.includes('payment gateway')));
+});
+
+test('old entries without a title still render, with a title from their text', () => {
+  const t = titles(buildRows(FIXTURE, OPT));
+  assert.deepEqual(t.map((r) => r.title), ['Reload the plugins so the…', 'The payment gateway returns 409…']);
+});
+
+for (const columns of [40, 70, 130]) {
+  test(`at ${columns} columns the title line ends with [x] at the right edge of the list`, () => {
+    const app = render(<App source={new MockSource(TITLED)} effects={mockEffects} size={{columns, rows: 40}} mouse={false} />);
+    const lines = strip(app.lastFrame()).split('\n');
+    const {list} = splitWidth(columns);
+    for (const title of ['Reload the plugins', 'Retry or fail on 409?']) {
+      const line = lines.find((l) => l.includes(title));
+      assert.ok(line, `a line shows "${title}"`);
+      assert.equal(line.indexOf('[x]'), 1 + list - 3, `"${line}": [x] ends at column ${1 + list}`);
+    }
+    app.unmount();
+  });
+}
+
+test('a very narrow list cuts the title, never the [x]', () => {
+  const rows = buildRows(TITLED, {...OPT, width: 16});
+  const t = titles(rows)[0];
+  assert.ok(t && t.text.length <= 16 - 4, `"${t?.text}" leaves room for " [x]"`);
+  assert.match(t?.text ?? '', /…$/);
+});
+
+// update(): a click on the [x] cell of a title row dismisses that entry
+function ctxFor(width = 60): Context {
+  const rows = buildRows(TITLED, {...OPT, width});
+  return {rows, lanes: new Map(TITLED.lanes.map((l) => [laneKey(l), l])), listHeight: 40, detail: NO_EXTENT, popup: NO_EXTENT, listWidth: width, listLeft: 2};
+}
+function clickOn(title: string, col: (width: number) => number, width = 60): Effect | null {
+  const ctx = ctxFor(width);
+  const line = ctx.rows.findIndex((r) => r.kind === 'title' && r.title === title);
+  return update(INITIAL, {type: 'click', line, col: col(width)}, ctx)[1];
+}
+
+test('a click on [x] of an orchestrator entry asks to remove it', () => {
+  const e = clickOn('Reload the plugins', (w) => 2 + w - 2);
+  assert.deepEqual(e && e.type === 'dismiss' ? e.target : null, {kind: 'orch', session: 'graph', id: 1});
+});
+
+test('a click on [x] of a lane question asks to withdraw it', () => {
+  const e = clickOn('Retry or fail on 409?', (w) => 2 + w - 3);
+  assert.equal(e?.type, 'dismiss');
+  assert.equal(e?.type === 'dismiss' && e.target.kind === 'question' ? e.target.id : 0, 1);
+  assert.equal(e?.type === 'dismiss' ? e.lane?.lane : '', 'checkout-retry');
+});
+
+test('a click on the title text only selects it', () => {
+  assert.equal(clickOn('Reload the plugins', () => 4), null);
+});
+
+test('x on a selected title row dismisses it too', () => {
+  const ctx = ctxFor();
+  const id = ctx.rows.find((r) => r.kind === 'title' && r.title === 'Reload the plugins')?.id ?? null;
+  const [, e] = update({...INITIAL, cursorId: id}, {type: 'close'}, ctx);
+  assert.equal(e?.type, 'dismiss');
+});
+
+test('the mouse report carries the column', () => {
+  assert.deepEqual(mouseIntents('\x1b[<0;57;3M', 1), [{type: 'click', line: 2, col: 57}]);
+});
+
+// panel actions stay mocked here (the real ones are panel-ink PR 3): the mock names the path it would run
+test('the dismiss effect is mocked: it names session.sh del or lane.sh withdraw with the reason', async () => {
+  assert.match(await mockEffects.run({type: 'dismiss', target: {kind: 'orch', session: 'graph', id: 3}, title: 'Reload'}),
+    /^mock: session\.sh del --session graph --list needs --id 3$/);
+  const lane = TITLED.lanes[0] as Lane;
+  assert.match(await mockEffects.run({type: 'dismiss', target: {kind: 'question', key: laneKey(lane), id: 1}, lane, title: 'Retry'}),
+    /mock: lane\.sh withdraw --lane checkout-retry --id 1 --reason "dismissed by the user in the panel"/);
+  assert.equal(DISMISS_REASON, 'dismissed by the user in the panel');
+});
+
+// the keys: up/down (and j/k) move into, through and out of the NEEDS YOU items
+function walk(from: string | null, keys: readonly string[]): string[] {
+  let state = {...INITIAL, cursorId: from};
+  const seen: string[] = [];
+  for (const k of keys) {
+    const intent = k === 'up' ? {type: 'move' as const, delta: -1} : {type: 'move' as const, delta: 1};
+    state = update(state, intent, ctxFor())[0];
+    const row = ctxFor().rows.find((r) => r.id === state.cursorId);
+    seen.push(row ? `${row.kind}:${row.kind === 'title' ? row.title : row.kind === 'lane' ? row.lane.lane : row.kind === 'prompt' ? row.text : row.id}` : 'none');
+  }
+  return seen;
+}
+
+test('keys: from the first lane below NEEDS YOU, up walks every NEEDS YOU item to the top, down walks back', () => {
+  const below = ctxFor().rows.find((r) => r.kind === 'lane' && r.lane.section !== 'needs')?.id ?? null;
+  const up = walk(below, Array(30).fill('up'));
+  for (const item of ['title:Reload the plugins', 'prompt:/reload-plugins', 'title:An old entry written before…', 'lane:checkout-retry', 'title:Retry or fail on 409?', 'lane:flaky-login-test']) {
+    assert.ok(up.includes(item), `up reaches ${item}: ${up.join(' > ')}`);
+  }
+  assert.equal(up.at(-1), 'title:Reload the plugins', 'the first item stays the top');
+  const down = walk('O graph:1'.replace(' ', ''), Array(30).fill('down'));
+  assert.ok(down.includes('lane:flaky-login-test') && down.some((s) => s.startsWith('lane:') && !['lane:checkout-retry', 'lane:flaky-login-test'].includes(s)),
+    `down leaves NEEDS YOU into the next section: ${down.join(' > ')}`);
+});
+
+test('keys: with nothing selected, the first down selects the first NEEDS YOU item', () => {
+  assert.deepEqual(walk(null, ['down']), ['title:Reload the plugins']);
+});
+
+test('keys: j and k are the same moves as the arrows', async () => {
+  const {keyToIntent} = await import('../src/input/keys.js');
+  assert.deepEqual(keyToIntent('j', {} as never, 'list'), {type: 'move', delta: 1});
+  assert.deepEqual(keyToIntent('k', {} as never, 'list'), {type: 'move', delta: -1});
+});
+
+test('Enter acts on the selected NEEDS YOU item', () => {
+  const ctx = ctxFor();
+  const at = (title: string): string | null => ctx.rows.find((r) => r.kind === 'title' && r.title === title)?.id ?? null;
+  // an orchestrator title types its first prompt; without one it says how to dismiss it
+  assert.deepEqual(update({...INITIAL, cursorId: at('Reload the plugins')}, {type: 'activate'}, ctx)[1], {type: 'typePrompt', session: 'graph', text: '/reload-plugins'});
+  assert.match(update({...INITIAL, cursorId: at('An old entry written before…')}, {type: 'activate'}, ctx)[0].message, /x dismisses it/);
+  // a lane question opens the answer popup
+  assert.equal(update({...INITIAL, cursorId: at('Retry or fail on 409?')}, {type: 'activate'}, ctx)[0].popup?.kind, 'answer');
+});
+
+test('mounted: down then Enter on the first NEEDS YOU item runs its action', async () => {
+  const seen: Effect[] = [];
+  const app = render(<App source={new MockSource(TITLED)} effects={mockEffects} size={{columns: 70, rows: 40}} mouse={false} onEffect={(e) => seen.push(e)} />);
+  app.stdin.write('\x1b[B');
+  await tick();
+  app.stdin.write('\r');
+  await tick();
+  assert.deepEqual(seen.map((e) => e.type), ['typePrompt']);
+  app.unmount();
+});
+
+test('sessionNeeds keeps the title of an entry', () => {
+  const needs = sessionNeeds('graph', JSON.stringify({needs: [{id: 1, title: 'Reload', text: 't'}, {id: 2, text: 'old'}]}));
+  assert.deepEqual(needs.map((n) => n.title ?? null), ['Reload', null]);
+});

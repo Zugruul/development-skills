@@ -122,7 +122,7 @@ sample; tnofile
 check "with the lane shown it counts both" "NEEDS YOU (2);PLANNING (1);" "$(theads "$(frame)")"
 sample; tsave any '["needs","planning","working","reviewing","landable","paused","merged","verifying","done","closed"]'
 out="$(frame)"
-check "no matching lane: the entry, then the reset" "● orchestrator" "$out"
+check "no matching lane: the entry (its title), then the reset" "● Log in" "$out"
 check "and no lanes match" " No lanes match." "$out"
 rm -rf "$T_STATE/herdr-graph/sessions"
 
@@ -285,7 +285,7 @@ printf 'needs:\n  - id: 1\n    text: Log in\n    prompts: [go on]\n' >"$T_STATE/
 red="$(trow '[show]' "$(frame)")"
 out="$(click 3 "$red" | frame --feed)"
 check "with an orchestrator entry: its own count, and the group's" "‼ HIDDEN, NEED YOU (1);NEEDS YOU (2);WORKING (1);" "$(theads "$out")"
-check "the group is above the entry" "1" "$([ "$(trow 'n-hidden' "$out")" -lt "$(trow '● orchestrator' "$out")" ] && echo 1)"
+check "the group is above the entry" "1" "$([ "$(trow 'n-hidden' "$out")" -lt "$(trow '● Log in' "$out")" ] && echo 1)"
 rm -rf "$T_STATE/herdr-graph/sessions"
 
 echo "== filters: since last look keeps what you did not see =="

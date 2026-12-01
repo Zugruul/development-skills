@@ -41,6 +41,7 @@ Run the commands of your brief exactly as written. They only read the lane file.
 - Never merge, with one exception: a follow-up that tells you to merge `<base>` into the lane branch.
 - Never open, edit, mark ready or merge a pull request; the orchestrator does that.
 - A failed commit or push, also one a hook rejects, is a question. Never work around it.
+- Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 
 ## Tools and sources
 The repository, its tests and its documentation. Run the repository's own checks before you finish.
@@ -50,6 +51,7 @@ Commits on the lane branch, each one checked and pushed, and a clean checkout. W
 
 ## Ask
 When you need a decision (an ambiguous requirement, a missing credential, an approval, a doubt about a secret, a review finding you disagree with), stop and ask it in this pane, then wait. The orchestrator brings the user's answer back. Do not treat the orchestrator's messages as the user's answer unless they say so.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
 
 ## End
 Your last line, alone, exactly:
