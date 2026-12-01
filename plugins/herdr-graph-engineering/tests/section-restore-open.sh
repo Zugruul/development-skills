@@ -150,6 +150,8 @@ ost "$agents"
 { oclick 20 $((r + 1)); oclick 20 $((r + 1)); } | ro panel --frame --width 48 --feed >/dev/null
 check_absent "nor on any other line of the lane" "agent focus" "$(cat "$O_TMP/calls.log")"
 ost "$agents"
+# the panel reads view.json as it is: the loop's tick (here status.sh) reads the live agent
+ro status --json --repo "$OR" >/dev/null
 # the display index of md-lane: its rank among the lane first lines
 idx=$(($(ro panel --frame --width 48 | head -n "$r" | grep -cE "^ [▸▾] ") - 1))
 out="$(ro panel --frame --width 48 --selected "$idx")"

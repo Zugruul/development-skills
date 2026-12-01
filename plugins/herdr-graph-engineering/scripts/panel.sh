@@ -682,6 +682,30 @@ line_out() { # line index -> the line as drawn: the selected element's rows star
     printf '%s' "$l"
 }
 
+# remap: the row map of the next draw, with nothing printed. A wheel burst skips its draws; a click
+# read in the same burst must hit the rows the notches scrolled to. The layout is reused (no jq).
+remap() { # width, height (0: every line, unscrolled)
+    local h="$2"
+    if [ "$V_OPEN" -eq 1 ]; then
+        [ "$h" -gt 0 ] || h=24
+        view_build "$1" "$h"
+        return 0
+    fi
+    PANE_H="$h"
+    layout "$1" "$interval" "$sel"
+    if [ "$h" -eq 0 ]; then
+        SCROLL=0
+        find_cursor
+        place 0 -1
+        screen_map -1
+    else
+        list_room "$h"
+        scroll_view "$1" "$LIST_ROOM"
+        place "$1" "$LIST_ROOM"
+        screen_map "$LIST_ROOM"
+    fi
+}
+
 frame() { # width, interval, selected, height (0: every line, unscrolled): one frame as text, the footer on its last lines
     local h="${4:-0}" r room
     PANE_H="$h"
@@ -1276,7 +1300,7 @@ case "${1:-}" in
             # a burst of wheel notches is drawn once, as in the live loop
             case "$KEY" in
                 wheelup | wheeldown)
-                    [ "${BASH_VERSINFO[0]}" -lt 4 ] || ! { [ "$HAS_PENDING" -eq 1 ] || read -t 0; } || continue ;;
+                    [ "${BASH_VERSINFO[0]}" -lt 4 ] || ! { [ "$HAS_PENDING" -eq 1 ] || read -t 0; } || { remap "$w" "$height"; continue; } ;;
             esac
             frame "$w" "$interval" "$sel" "$height" >/dev/null
         done
@@ -1385,6 +1409,8 @@ while :; do
     if [ "$DIRTY" -eq 1 ] && ! { case "$KEY" in drag | wheelup | wheeldown) true ;; *) false ;; esac && [ "${BASH_VERSINFO[0]}" -ge 4 ] && { [ "$HAS_PENDING" -eq 1 ] || read -t 0; }; }; then
         draw
         DIRTY=0
+    elif [ "$DIRTY" -eq 1 ]; then
+        case "$KEY" in wheelup | wheeldown) remap "$TERM_COLS" "$TERM_ROWS" ;; esac
     fi
     wait_s=$((interval - (SECONDS - LAST_READ)))
     [ "$wait_s" -ge 1 ] || wait_s=1
