@@ -17,7 +17,9 @@
 # as it was. With --plugin NAME (once), only that plugin is bumped, and its step comes only from
 # the commits that change a path that counts for it: a feat of another plugin is not its step.
 # With --exclude REF (repeatable), the commits REF has are left out of the step too (semver.sh
-# passes the push base, which a merge after the base can bring in again).
+# passes the push base, which a merge after the base can bring in again). A merge's subject
+# counts for the step only when the merge changes something itself (own_paths), never when it
+# only brings in its parents' changes.
 # Exit codes: 0 ok, 1 error, 2 usage, 6 refused (dirty checkout, a git operation in progress,
 # conflict with the base).
 # shellcheck disable=SC2016
@@ -104,7 +106,17 @@ fi
 if [ -n "$only" ]; then
     subjects="$(plugin_subjects "$repo" "$tip" HEAD "$only" "${not[@]+"${not[@]}"}")" || die "BUMP REFUSED: could not read the commits of $only" 6
 else
-    subjects="$(git log --no-merges --format=%s "$tip..HEAD" "${nots[@]+"${nots[@]}"}" --)" || die "BUMP REFUSED: could not read the commits" 6
+    # a merge counts only by its own change (own_paths): a clean merge's subject is no step
+    list="$(git log --format='%H %s' "$tip..HEAD" "${nots[@]+"${nots[@]}"}" --)" || die "BUMP REFUSED: could not read the commits" 6
+    subjects=""
+    while read -r c s; do
+        [ -n "$c" ] || continue
+        if [ "$(git rev-list --parents -n 1 "$c" | wc -w)" -gt 2 ]; then
+            paths="$(own_paths "$repo" "$c")" || die "BUMP REFUSED: could not read the commits" 6
+            [ -n "$paths" ] || continue
+        fi
+        subjects="$subjects$s"$'\n'
+    done <<<"$list"
 fi
 asked="$level"
 if [ -z "$level" ]; then

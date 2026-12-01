@@ -218,7 +218,7 @@ test_semver_subjects_do_not_decide() {
     git -C "$f" merge -q --no-ff --no-commit side >/dev/null 2>&1
     echo 'echo merged' >>"$f/plugins/a/scripts/run.sh" && git -C "$f" add -A && git -C "$f" commit -q -m "feat: merge side"
     sv_semver "$f" --base "$b" >/dev/null
-    check "T22 a change made in the merge itself takes a patch step" "1.0.1" "$(sv_v "$f" a)"
+    check "T22 a change made in the merge itself is bumped, the merge's subject sets the step" "1.1.0" "$(sv_v "$f" a)"
 }
 
 test_semver_second_parent() {

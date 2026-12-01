@@ -13,9 +13,12 @@
 #   none): the plugin is bumped only when a commit after L that BASE does not have changes it
 #   (plugin_log), so a version an earlier commit set is kept (BUMP UNCHANGED), and a later
 #   change gets its own step; without L every change since BASE counts;
+# - a merge changes a plugin only by its own change (own_paths: what differs from every parent
+#   and from git's own merge), never by what it inherits: a clean merge changes nothing, an edit
+#   made in the merge after L is a later change, in every merge shape;
 # - the step comes from the subjects of the commits that change the plugin and that BASE does
-#   not have (bump-at-merge.sh --plugin --exclude BASE); without a feat or breaking subject it
-#   is patch.
+#   not have, such merges too (bump-at-merge.sh --plugin --exclude BASE); without a feat or
+#   breaking subject it is patch.
 # The bumps are one commit, "chore(release): <plugin> <version>[, ...]". This script never
 # pushes. It refuses a checkout with any change or a git operation in progress, and on a failure
 # after that it puts the checkout back as it found it (untracked files are named, never removed).

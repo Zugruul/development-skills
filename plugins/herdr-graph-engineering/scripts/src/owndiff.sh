@@ -34,18 +34,41 @@ changed_plugins() { # repo, base, head
     done <<<"$(counting_paths <<<"$paths" | cut -d/ -f2 | sort -u)"
 }
 
-# plugin_log REPO FROM HEAD PLUGIN [EXCLUDE...]: "<hash> <subject>" of the non-merge commits in
-# FROM..HEAD, less the commits each EXCLUDE has, that change a path that counts for PLUGIN
-# (counting_paths), newest first. semver.sh excludes the push base: a commit the base already
-# had is released, even when the merge that brought it sits after FROM.
+# own_paths REPO COMMIT [PATHSPEC...]: the paths COMMIT changes by itself, never what a merge only
+# inherits. A commit with one parent or none: its diff. A merge: the paths whose content differs
+# from every parent's (--cc); for two parents, also from git's own merge of them (--remerge-diff),
+# so neither a clean merge nor a conflict resolved to one side's content counts, while an edit
+# made in the merge does. An octopus has no conflicts (git makes none), so --cc alone.
+own_paths() {
+    local repo="$1" c="$2" n cc
+    shift 2
+    n="$(git -C "$repo" rev-list --parents -n 1 "$c" | wc -w)" || return 1
+    if [ "$n" -le 2 ]; then
+        git -C "$repo" -c core.quotePath=false diff-tree --root --no-commit-id --no-renames --name-only -r "$c" -- "$@"
+        return
+    fi
+    cc="$(git -C "$repo" -c core.quotePath=false show --cc --no-renames --no-ext-diff --name-only --format= "$c" -- "$@")" || return 1
+    if [ "$n" -gt 3 ] || [ -z "$cc" ]; then
+        [ -z "$cc" ] || printf '%s\n' "$cc"
+        return 0
+    fi
+    git -C "$repo" -c core.quotePath=false show --remerge-diff --no-renames --no-ext-diff --name-only --format= "$c" -- "$@" |
+        grep -xF -f <(printf '%s\n' "$cc") || [ "${PIPESTATUS[0]}" -eq 0 ]
+}
+
+# plugin_log REPO FROM HEAD PLUGIN [EXCLUDE...]: "<hash> <subject>" of the commits in FROM..HEAD,
+# less the commits each EXCLUDE has, whose own change (own_paths) touches a path that counts for
+# PLUGIN (counting_paths), newest first. A merge counts only by its own change, so a clean merge
+# never does. semver.sh excludes the push base: a commit the base already had is released, even
+# when the merge that brought it sits after FROM.
 plugin_log() {
     local repo="$1" plugin="$4" revs=("$2..$3") x list c s paths
     shift 4
     for x in "$@"; do revs+=("^$x"); done
-    list="$(git -C "$repo" log --no-merges --format='%H %s' "${revs[@]}" --)" || return 1
+    list="$(git -C "$repo" log --format='%H %s' "${revs[@]}" --)" || return 1
     while read -r c s; do
         [ -n "$c" ] || continue
-        paths="$(git -C "$repo" diff-tree --root --no-commit-id --name-only -r "$c" -- "plugins/$plugin")" || return 1
+        paths="$(own_paths "$repo" "$c" "plugins/$plugin")" || return 1
         [ -z "$(counting_paths <<<"$paths")" ] || printf '%s %s\n' "$c" "$s"
     done <<<"$list"
 }
