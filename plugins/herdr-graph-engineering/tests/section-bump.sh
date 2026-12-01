@@ -166,6 +166,24 @@ bmbump --plugin demo --exclude b8side --exclude main >/dev/null; check_rc "B8 --
 bm reset -q --hard HEAD^
 bmbump --plugin demo --exclude >/dev/null; check_rc "B8 --exclude without a value is a usage error" 2 $?
 bmbump --plugin demo --exclude nosuchref >/dev/null; check_rc "B8 an --exclude that is no commit is refused" 6 $?
+# B9: a merge's own change counts for the step, with or without --plugin; a clean merge does not
+bm checkout -q -b b9side main && bmcommit "docs: side" root.txt
+bm checkout -q -b b9 main && bmcommit "fix: demo" plugins/demo/x.sh
+bm merge -q --no-ff -m "feat: clean merge" b9side
+for args in "" "--plugin demo"; do
+    # shellcheck disable=SC2086
+    check "B9 a clean merge's subject does not set the step (${args:-no --plugin})" "BUMPED demo 1.0.1" "$(bmbump $args)"
+    bm reset -q --hard HEAD^
+done
+bm reset -q --hard HEAD^
+bm checkout -q b9side && bmcommit "docs: side 2" root.txt && bm checkout -q b9
+bm merge -q --no-ff --no-commit b9side >/dev/null 2>&1
+echo own >>"$B_MULTI/plugins/demo/x.sh" && bm add -A && bm commit -q -m "feat: merge with its own change"
+for args in "" "--plugin demo"; do
+    # shellcheck disable=SC2086
+    check "B9 a merge's own change sets the step (${args:-no --plugin})" "BUMPED demo 1.1.0" "$(bmbump $args)"
+    bm reset -q --hard HEAD^
+done
 
 rm -rf "$B_TMP"
 unset -f bfile bm bmbump bmv bmcommit

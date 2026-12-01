@@ -262,6 +262,76 @@ test_semver_second_parent() {
     check "T38 a change after that bump gets its own step" "chore(release): a 1.1.1" "$(sv_subject "$f")"
 }
 
+# sv_bumped DIR: a push base b, then a commit that bumps a to 1.0.1 (fix(a)); prints b. HEAD is
+# on main, and the branch "side" (a root file only) does not have the bump.
+sv_bumped() {
+    local f="$1" b
+    sv_fixture "$f"
+    b="$(sv_head "$f")"
+    sv_setv "$f" a 1.0.1 && sv_commit "$f" "fix(a): a" plugins/a/scripts/run.sh
+    printf '%s' "$b"
+}
+# sv_evil DIR SUBJECT BRANCH...: merge the branches with no commit, change plugin a in the merge
+# itself, commit it with SUBJECT
+sv_evil() {
+    local f="$1" s="$2"
+    shift 2
+    git -C "$f" merge -q --no-ff --no-commit "$@" >/dev/null 2>&1
+    echo "$s" >>"$f/plugins/a/scripts/run.sh"
+    git -C "$f" add -A && git -C "$f" commit -q -m "$s"
+}
+test_semver_merge_changes() {
+    # a merge's own change (not what it inherits) after a bump is a new change of the plugin
+    local f b out
+    f="$SV_TMP/t39" && b="$(sv_bumped "$f")"
+    sv_evil "$f" "Merge branch 'side'" side
+    out="$(sv_semver "$f" --base "$b")"
+    check "T39 a merge's own change after the bump (first parent) gets a step" "chore(release): a 1.0.2" "$(sv_subject "$f")"
+    check_absent "T39 not kept as unchanged" "BUMP UNCHANGED" "$out"
+
+    f="$SV_TMP/t40" && b="$(sv_bumped "$f")"
+    sv_evil "$f" "feat(a): merge side" side
+    sv_semver "$f" --base "$b" >/dev/null
+    check "T40 the subject of a merge with its own change sets the step" "chore(release): a 1.1.0" "$(sv_subject "$f")"
+
+    f="$SV_TMP/t41" && b="$(sv_bumped "$f")"
+    git -C "$f" checkout -q -b x && sv_evil "$f" "Merge branch 'side' into x" side
+    git -C "$f" checkout -q main && sv_commit "$f" "docs: root" notes.txt && git -C "$f" merge -q --no-ff --no-edit x
+    sv_semver "$f" --base "$b" >/dev/null
+    check "T41 a merge's own change reached through a second parent gets a step" "chore(release): a 1.0.2" "$(sv_subject "$f")"
+
+    f="$SV_TMP/t42" && b="$(sv_bumped "$f")"
+    git -C "$f" checkout -q -b side2 "$b" && sv_commit "$f" "docs: side2" side2.txt && git -C "$f" checkout -q main
+    sv_evil "$f" "Merge branches 'side' and 'side2'" side side2
+    check "T42 the merge is an octopus" "3" "$(git -C "$f" log -1 --format=%P | wc -w | tr -d ' ')"
+    sv_semver "$f" --base "$b" >/dev/null
+    check "T42 an octopus merge's own change gets a step" "chore(release): a 1.0.2" "$(sv_subject "$f")"
+
+    # criss-cross: p and q merge each other's first commit, then p merges q (two merge bases)
+    f="$SV_TMP/t43" && b="$(sv_bumped "$f")"
+    git -C "$f" checkout -q -b p && sv_commit "$f" "docs: p1" p.txt
+    git -C "$f" checkout -q -b q main && sv_commit "$f" "docs: q1" q.txt
+    git -C "$f" checkout -q p && git -C "$f" merge -q --no-edit q
+    git -C "$f" checkout -q q && git -C "$f" merge -q --no-edit p~1
+    sv_commit "$f" "docs: q2" q.txt
+    git -C "$f" checkout -q p && sv_evil "$f" "Merge branch 'q' into p" q
+    check "T43 the merge is criss-cross" "2" "$(git -C "$f" merge-base --all HEAD^1 HEAD^2 | wc -l | tr -d ' ')"
+    git -C "$f" checkout -q main && git -C "$f" merge -q --ff-only p
+    sv_semver "$f" --base "$b" >/dev/null
+    check "T43 a criss-cross merge's own change gets a step" "chore(release): a 1.0.2" "$(sv_subject "$f")"
+
+    # clean merges of every shape after the bump bring nothing of their own
+    f="$SV_TMP/t44" && b="$(sv_bumped "$f")"
+    git -C "$f" checkout -q -b side2 "$b" && sv_commit "$f" "docs: side2" side2.txt
+    git -C "$f" checkout -q -b side3 "$b" && sv_commit "$f" "docs: side3" side3.txt
+    git -C "$f" checkout -q -b x main && git -C "$f" merge -q --no-ff -m "feat(a): merge side3" side3
+    git -C "$f" checkout -q main && git -C "$f" merge -q --no-ff -m "feat(a): merge side" side
+    git -C "$f" merge -q --no-ff -m "feat(a): octopus" side2 x
+    out="$(sv_semver "$f" --base "$b")"
+    check "T44 clean merges after the bump do not bump again" "BUMP UNCHANGED a 1.0.1" "$out"
+    check "T44 no commit" "feat(a): octopus 1.0.1" "$(sv_subject "$f") $(sv_v "$f" a)"
+}
+
 test_semver_refuses_local_state() {
     local f out rc b head
     f="$SV_TMP/t23" && sv_fixture "$f" && b="$(sv_head "$f")" && sv_commit "$f" "fix(a): a" plugins/a/scripts/run.sh && head="$(sv_head "$f")"
@@ -350,11 +420,12 @@ test_semver_squash_and_ranges
 test_semver_bases
 test_semver_subjects_do_not_decide
 test_semver_second_parent
+test_semver_merge_changes
 test_semver_refuses_local_state
 test_semver_rolls_back
 test_semver_workflow
 rm -rf "${SV_TMP:?}"
-unset -f sv_fixture sv_setv sv_commit sv_semver sv_v sv_head sv_subject sv_state sv_stub \
+unset -f sv_fixture sv_setv sv_commit sv_semver sv_v sv_head sv_subject sv_state sv_stub sv_bumped sv_evil \
     test_semver_squash_and_ranges test_semver_bases test_semver_subjects_do_not_decide test_semver_second_parent \
-    test_semver_refuses_local_state test_semver_rolls_back test_semver_workflow
+    test_semver_merge_changes test_semver_refuses_local_state test_semver_rolls_back test_semver_workflow
 unset SV_TMP SV_BUMP SV_SEMVER SV_ZERO
