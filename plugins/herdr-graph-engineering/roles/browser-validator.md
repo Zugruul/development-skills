@@ -31,7 +31,13 @@ None of these: `blocked`, saying "no browser tool in this client".
 ## Steps
 1. The checklist: the flows from the checklist file, or, without one, the flows you derive from the lane's idea and its diff (the pages and forms it changes, the happy path and one error path each). Write the checklist at the top of the report.
 2. For each flow: open the start page, walk it, and after each step that changes the page take a screenshot to `{output_path}.d/<nn>-<flow>-<step>.png`. Record the console errors and the failed network requests (status 4xx or 5xx, or no answer) of the flow into `{output_path}.d/console.txt` and `{output_path}.d/network.txt`.
-3. A flow passes when every step does what the checklist and the idea say, with no console error and no failed request that the change caused.
+3. Act like a user: type into inputs, select, click; never call the page's functions directly. Check what a person would check by eye:
+   - no reload where none is meant: set a window marker (`window.__marker = 1`) before acting and confirm it survives;
+   - the right request: the method, URL and body the page sent, with exactly the changed fields;
+   - what the user sees: the new values, the swapped element, the classes and computed colours (`getComputedStyle`), the status text;
+   - nothing else changed: other parts of the page keep their state (an unsaved edit elsewhere is still there);
+   - timed effects (a highlight, a toast, a debounce): wait them out, confirm they are gone and the element works again.
+4. A flow passes when every step does what the checklist and the idea say, with no console error and no failed request that the change caused.
 
 ## Output
 Write the report as Markdown to `{output_path}`. Its first line, alone, is the summary the panel shows:
