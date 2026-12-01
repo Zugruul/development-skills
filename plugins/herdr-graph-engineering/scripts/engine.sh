@@ -388,7 +388,7 @@ settle_merged() { # repo file: settle, then auto-update for a merge done here or
 
 # target LANE-JSON CLOSED VIEW-ENTRY: the state the facts prove now, or "" for no move
 #   the lane's own pull request merged (any open state)            -> merged
-#   merged, and the lane's agents released (no node state counts)  -> done
+#   merged, and the lane's agents released (no node state counts but an after_merge node not over) -> done
 #   a report lane whose report check is met (finished, nothing of the user's open) -> done
 #   done: no move (only engine.sh close leaves it; a later merge is settled in reconcile)
 #   closed in the open folder (restored)                           -> done when restored done, else the facts
@@ -401,7 +401,7 @@ target() {
           elif $s == "queued" then ""
           elif $s == "closed" then (if .restored == "done" then "done" else node_state | if . == "done" then "landable" else . end end)
           elif settled and $s != "merged" then "merged"
-          elif $s == "merged" then (if ($v.disposed // false) then "done" else "" end)
+          elif $s == "merged" then (if ($v.disposed // false) and all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) != true or ($l | over($n))) then "done" else "" end)
           elif report_done then "done"
           elif ($s | IN("working", "reviewing", "landable")) and complete then "done"
           else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" else . end end)
@@ -539,7 +539,7 @@ start_queued() {
 }
 
 act() { # repo file
-    local r="$1" f="$2" n lj st sess out
+    local r="$1" f="$2" n lj st sess out pend
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")" st="$(jq -r '.state // ""' <<<"$lj")"
     sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
@@ -567,6 +567,14 @@ act() { # repo file
             esac
         else stuck "$r" "$f" "$st"; fi ;;
     merged)
+        # a node marked after_merge (hotfix's assert) runs first: started here, its fail asks the user
+        # (fail_route); no auto-done, close or stuck release while it is not over
+        pend="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.after_merge == true and (($l.nodes[.key].status // "waiting") | IN("done", "skipped") | not)) | .key] | join(", ")' <<<"$lj")"
+        if [ -n "$pend" ]; then
+            [ "$(jq -r '.paused // null' <<<"$lj")" != null ] || start_ready "$r" "$f"
+            printf 'WAIT %s after the merge: %s first\n' "$n" "$pend"
+            return 0
+        fi
         [ "$(jq -r '.paused // null' <<<"$lj")" != null ] || stuck "$r" "$f" "$st"
         [ "$(jq -r '.paused // null' <<<"$lj")" != null ] || ! close_on_merge "$r" "$f" "$sess" || return 0
         case "$(toggle_state autodone "$sess" "$r" "$n")" in

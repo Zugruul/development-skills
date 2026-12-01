@@ -14,6 +14,8 @@
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
 #               [--definition FILE|none]   the lane level of the definition of done (src/defn.sh); without it
 #               the first level found (repo, team, user) or the pattern's done; a broken level refuses (6)
+#               pattern hotfix: priority emergency, no review node, and the definition ends with the merge
+#               (pr: merged), or at the open pull request with --input merge=off (its after_merge nodes skipped)
 #               [--queued --after COND --branch B [--brief FILE] [--base REF] [--path DIR]]   a queued lane: state
 #               queued, kept as .queue {after, brief, base, path}. COND: now, user, slot, merged:LANE or
 #               done:LANE (src/startwhen.sh). The engine starts it when COND holds: it makes the worktree
@@ -468,21 +470,36 @@ new)
     # the definition of done, resolved once at lane start (src/defn.sh): a broken level stops here
     [ -z "$definition" ] || [ "$definition" = none ] || [ -f "$definition" ] || die "NO FILE: --definition $definition" 2
     dres="$(defn_resolve "$repo" "$definition" "$pjson")" || die "$dres" 6
+    # a hotfix lane (patterns/hotfix.yaml): no review node, and it ends with the merge, or with the
+    # open pull request when the input merge=off (its after_merge nodes are then skipped)
+    hmerge=""
+    if [ "$pattern" = hotfix ]; then
+        hmerge="$(jq -r '.merge // "on"' <<<"$inputs")"
+        case "$hmerge" in on | off) ;; *) die "--input merge must be on or off" 2 ;; esac
+        dres="$(jq -c --arg m "$hmerge" --arg base "$(defn_default_base "$repo")" '
+            (if $m == "off" then "draft" else "merged" end) as $pr
+            | .definition = ((.definition // {base: "", bots: [], custom: []}) + {pr: $pr, review: null}
+                | .base = (if $pr == "merged" then (if (.base // "") == "" then $base else .base end) else "" end))
+            | .from = "\(.from) (hotfix: pr \($pr), no review node)"' <<<"$dres")" || die "could not set the hotfix definition"
+    fi
     lock "$repo"
     [ ! -e "$dir/$lane.yaml" ] || { unlock; die "LANE EXISTS: $lane ($dir/$lane.yaml); pick another name" 6; }
     jq -cn --argjson r "$dres" --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
         --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --argjson adopted "$adopted" --argjson baseline "$baseline" \
-        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg base "$base" --arg qpath "$path" "$STATE_JQ"'
+        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" "$STATE_JQ"'
         ($i + {idea: $idea, gate: $gate}) as $vals
         | def fill: if type == "string" then
               reduce ($vals | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value)) else . end;
         {lane: $lane, repo: $repo, idea: $idea, pattern: $pattern, pattern_from: $from,
          gate: $gate, branch: $branch, workspace: $ws, owner: $owner, inputs: $i, created: $now,
          graph: ($p.nodes | map_values(walk(fill))), done: ($p.done // []),
-         nodes: ($p.nodes | map_values({status: "waiting", retries: 0})),
+         nodes: ($p.nodes | map_values({status: (if $hmerge == "off" and (.after_merge // false) == true then "skipped" else "waiting" end), retries: 0})),
          question: "", questions: [], history: ["\($now) lane created from pattern \($pattern) (\($from))"]}
         + (if $adopted then {adopted: true} else {} end) + (if $baseline != null then {baseline: $baseline} else {} end)
+        # a hotfix lane is never held in the merge queue (src/queue.sh)
+        + (if $pattern == "hotfix" then {priority: "emergency"} else {} end)
+        | (if $hmerge == "off" then .history += ["\($now) merge=off: the lane ends at the open pull request; \([.graph | to_entries[] | select(.value.after_merge == true) | .key] | join(", ")) skipped"] else . end)
         # the first state: planning when the first node is a plan node, else working (src/state.sh)
         | . + {state: (if (.graph | keys_unsorted[0]) as $f | $f != null and isplan($f) then "planning" else "working" end),
                state_since: $now, state_reason: "lane created"}

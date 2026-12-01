@@ -1,0 +1,20 @@
+when: "A hotfix: the user says hotfix or urgent, and wants it on main at once. The smallest fix with a focused test and one quick self-review, no gate and no review node; with auto-merge on it merges at once (input merge=off ends the lane at the open pull request), then the fix is asserted on the base."
+inputs: [idea]
+nodes:
+  impl:
+    agent: hotfix-implementer
+    access: write
+    brief: "{idea}"
+  # the implementer reviews its own diff, pushes and opens the draft pull request; no gate runs
+  pr:
+    pr: draft
+    needs: [impl]
+  # after the merge (merge.sh, auto-merge on): the fix is checked on the base; a fail asks the user
+  assert:
+    agent: asserter
+    access: read
+    needs: [pr]
+    after_merge: true
+    brief: "Check on the base branch that this hotfix holds, now that it is merged: rerun its focused test or the repro from the brief. The hotfix was: {idea}"
+done:
+  - draft-pr
