@@ -10,7 +10,7 @@ allowed-tools: Bash, AskUserQuestion
 
 Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: a setting name, `on`, `off`, `status` or `clear`, and a scope.
 
-Every setting is **off by default**, except `close-on-merge`, which is on. A new orchestrator session starts with these defaults. **Only the user's command changes one**: never from other words, from AFK or from another setting.
+Every setting is **off by default**, except `close-on-merge`, which is on. Settings are kept in the session file, so they persist across sessions and compactions; at session start and after a compaction the plugin prints every setting and its value (`resume.sh --settings` prints them at any time). **Only the user's command changes one**: never from other words, from AFK or from another setting.
 
 ## The table
 
@@ -118,7 +118,7 @@ A message that is really theirs while AFK is on (the hook adds a reminder; the w
 
 When you turn it on, also say what it allows, in these words: "I may merge this pull request after its gate and reviews pass. A draft pull request is marked ready first."
 
-Auto-merge is **off by default**, and a new orchestrator session starts off. **Only this command changes it.** Never turn it on from other words, from AFK, or because a lane is waiting to merge.
+Auto-merge is **off by default**. A setting persists across sessions and compactions. **Only this command changes it.** Never turn it on from other words, from AFK, or because a lane is waiting to merge.
 
 
 ### What on means
@@ -147,7 +147,7 @@ With auto-merge off, a merge always waits for the user, and the orchestrator doe
 
 ## `auto-done`: Auto-done
 
-Auto-done is **off by default**, and a new orchestrator session starts off. **Only this command changes it.** Never turn it on from other words, from AFK or from another toggle.
+Auto-done is **off by default**. A setting persists across sessions and compactions. **Only this command changes it.** Never turn it on from other words, from AFK or from another toggle.
 
 
 ### What on means
@@ -158,7 +158,7 @@ With auto-done off, ask the user, and only on their yes run `bash "../../scripts
 
 ## `auto-close`: Auto-close
 
-Auto-close is **off by default**, and a new orchestrator session starts off. **Only this command changes it.** Never turn it on from other words, from AFK or from another toggle.
+Auto-close is **off by default**. A setting persists across sessions and compactions. **Only this command changes it.** Never turn it on from other words, from AFK or from another toggle.
 
 
 ### What on means
@@ -169,7 +169,7 @@ With auto-close off, a lane closes only on the user's yes (`engine.sh close --ye
 
 ## `auto-update`: Auto-update
 
-Auto-update is **off by default**, and a new orchestrator session starts off. **Only this command changes it.**
+Auto-update is **off by default**. A setting persists across sessions and compactions. **Only this command changes it.**
 
 
 ### What on means
@@ -185,7 +185,7 @@ Show the user every `UPDATED`, `SKIP` and `FAILED` line. On `RESTART:`, say that
 
 ## `feedback`: Feedback loop
 
-The feedback loop is **off by default**. The choice holds for one orchestrator session and is stored in that session's file (`session.sh`), so it survives a compaction; a new session starts off again.
+The feedback loop is **off by default**. The choice is stored in the session file (`session.sh`), so it persists across sessions and compactions.
 
 ### Toggle it
 
