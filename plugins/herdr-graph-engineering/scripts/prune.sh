@@ -17,6 +17,8 @@
 # tab, when the lane owns it, is closed and released too. Bring one back with reopen.sh.
 # Never: an adopted lane, another orchestrator's lane (its owner is not this session's
 # orchestrator), a closed lane, an agent that is working, blocked or of unknown state.
+# While feedback.sh due names the lane (the feedback loop is on and its note is missing), the lane is
+# skipped: nothing is printed (SKIP <lane>: feedback due with --dry-run).
 # Prints PRUNED <lane> <agent> (node N) per agent, KEEP lines with --dry-run, and nothing when
 # nothing goes. Exit codes: 0 ok, 1 error, 2 usage, 6 not allowed.
 # shellcheck disable=SC2016
@@ -51,6 +53,12 @@ me="$(session_json "$session" | jq -r --arg s "$session" 'if (.orchestrator // "
 [ -z "$owner" ] || [ "$owner" = "$me" ] || die "NOT PRUNED: lane $lane belongs to orchestrator $owner" 6
 state="$(prune_state "$session" "$repo" "$lane")"
 case "$state" in "on "*) ;; *) die "NOT PRUNED: prune is off for this lane ($state)" 6 ;; esac
+# with the feedback loop on, the agents give their notes before any is disposed of (dispose.sh refuses
+# then): the lane is skipped, with no line per tick; a dry run says why
+if bash "$HERE/feedback.sh" due --lane "$lane" --session "$session" >/dev/null 2>&1; then
+    [ "$dry" -eq 0 ] || printf 'SKIP %s: feedback due\n' "$lane"
+    exit 0
+fi
 
 list="$(herdr agent list 2>/dev/null)" || die "NOT PRUNED: herdr does not say which agents are live" 6
 # [entry, name, node, verdict, agent status, tab]; verdict keep or go
