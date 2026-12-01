@@ -76,6 +76,10 @@
 #       checkout with changes, ignored files that are not build output or unpushed commits is never
 #       removed: the lane stays open and it says why); no PR read, no forward check; the branch and
 #       the pull request stay as they are.
+#   engine.sh done --lane L --yes --text WHY [--question ID]   an open lane (any state but done and
+#       closed, also paused) -> DONE, only on the user's word (--yes), for a lane whose definition of
+#       done can never be met (a plan-only lane whose pattern wants a draft pull request). Recorded on
+#       the lane (user_done, "done on the user's word while STATE: WHY"); the close is the usual one.
 #   Close on merge (the close-on-merge setting, on by default): a MERGED lane, not paused, whose own
 #       pull request a new read shows MERGED and with no work planned after the merge (a node marked
 #       after_merge not done, an after-merge criterion, a follow-up lane: src/done.sh after_merge_lines)
@@ -119,7 +123,7 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/startwhen.sh
 . "$HERE/src/startwhen.sh"
 
-USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]]"
+USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | done --lane L --yes --text WHY [--repo DIR] [--question ID] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -1384,6 +1388,23 @@ facts)
                 "$(lane_dir "$r")/gh-facts.json" 2>/dev/null || printf '{"repo":"%s","error":"no cache yet"}\n' "$r"
         done < <(repo_list)
     fi ;;
+done)
+    # the user marks a lane done: only on their word, with their reason
+    [ -n "$lane" ] || usage "engine.sh done --lane L --yes --text WHY [--repo DIR] [--question ID]"
+    r="$(repo_list | head -1)"
+    [ -n "$r" ] || die "no repository" 2
+    f="$(lane_file "$r" "$lane")"
+    [ -f "$f" ] || die "NO LANE: $lane (an open lane)" 6
+    st="$(yq -r '.state // ""' "$f")"
+    case "$st" in done) printf 'SAME %s done\n' "$lane"; exit 0 ;; "" | closed) die "NOT DONE: lane $lane is ${st:-not migrated}" 6 ;; esac
+    [ "$yes" -eq 1 ] || die "NOT DONE: lane $lane ($st) moves to done only on the user's word; ask the user, then engine.sh done --lane $lane --yes --text WHY" 6
+    [ -n "$text" ] || die "NOT DONE: say why the lane is done (--text WHY), in the user's words" 2
+    why="done on the user's word${qid:+ (question $qid)} while $st: $text"
+    lane_sh set --repo "$r" --lane "$lane" --key user_done --value "$why" >/dev/null || die "NOT DONE: the lane file could not be written" 1
+    out="$(lane_sh transition --repo "$r" --lane "$lane" --to "done" --reason "$why" 2>&1)" || die "${out:-NOT DONE: lane.sh transition refused}" 6
+    repos="$r"
+    tick >/dev/null
+    printf 'DONE %s (%s)\n' "$lane" "$why" ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
 close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes] [--abandon [--text WHY]]"; close_lane ;;
 start)
