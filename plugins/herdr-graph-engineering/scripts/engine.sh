@@ -492,6 +492,8 @@ act() { # repo file
             case "$(closeonmerge_state "$sess" "$r" "$n")" in "on "*) why="close-on-merge" ;; esac
         fi
         [ -n "$why" ] || case "$(toggle_state autoclose "$sess" "$r" "$n")" in "on "*) why="auto-close" ;; esac
+        # an investigate lane never closes by itself: its report and agent wait for the user's close
+        [ "$(jq -r '.pattern // ""' <<<"$lj")" != investigate ] || why=""
         case "$why" in
         ?*)
             if out="$(IN_ACT=1 CLOSE_PERM="$why on" lane="$n" repos="$r" yes=0 close_lane 2>&1)"; then
