@@ -79,6 +79,25 @@ check_absent "no agent started" "agent start" "$(cat "$E_TMP/calls.log")"
 check "the claim is cleared" "waiting" "$(el c3 .nodes.impl.status)"
 est '{}'
 
+echo "== start: a node that runs again reuses its agent =="
+elane r1 solo
+est '{"unique_names": true}'
+es engine start --repo "$E_REPO" --lane r1 --node impl >/dev/null 2>&1
+es lane node --repo "$E_REPO" --lane r1 --node impl --status "done" --result pass >/dev/null 2>&1
+es lane node --repo "$E_REPO" --lane r1 --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
+# the agent finished its first run: idle
+jq -c '.agents["claude-r1-impl"].agent_status = "idle"' "$E_TMP/state.json" >"$E_TMP/s.json" && mv "$E_TMP/s.json" "$E_TMP/state.json"
+: >"$E_TMP/calls.log"
+# the retry's write runs a tick, which starts impl again (else the chat's engine.sh start does)
+es lane retry --repo "$E_REPO" --lane r1 --node tests >/dev/null 2>&1
+es engine start --repo "$E_REPO" --lane r1 --node impl >/dev/null 2>&1
+check_absent "no second agent start (agent_name_taken)" "agent start claude-r1-impl" "$(cat "$E_TMP/calls.log")"
+check_absent "no new tab" "tab create" "$(cat "$E_TMP/calls.log")"
+check "the node runs with its agent again" "running claude-r1-impl" "$(el r1 '.nodes.impl | "\(.status) \(.agent)"')"
+check "the new brief is sent to the agent" "agent prompt claude-r1-impl" "$(cat "$E_TMP/calls.log")"
+check "one agent entry, still owned" "1" "$(el r1 '[.owned[] | select(.kind == "agent" and .status == "owned")] | length')"
+est '{}'
+
 echo "== start: an older lane without a recorded checkout path =="
 eown() { # lane kind workspace: an owned workspace entry without a path (the engine's own write)
     es lane new --repo "$E_REPO" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" >/dev/null
