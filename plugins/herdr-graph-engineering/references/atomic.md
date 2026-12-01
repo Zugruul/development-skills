@@ -8,7 +8,7 @@ The graph: `open` (an empty commit and a draft pull request, before any code) â†
 
 ### The offer
 
-Show this text in the lane type question for **each** `atomic` lane, exactly, in the preview of the `atomic` option (without a preview, write it before the question), with the push remote, its URL (`git remote get-url --push <remote>`, with any user name or token removed), the lane branch, the base and the quick command:
+Show this text in the lane type question for **each** `atomic` lane, exactly, in the preview of the `atomic` option (without a preview, in the details file the question names), with the push remote, its URL (`git remote get-url --push <remote>`, with any user name or token removed), the lane branch, the base and the quick command:
 
 > This lane makes an empty commit, pushes it and opens a draft pull request before any work. The body contains your idea words. Then the agent pushes after each commit, **before** the gate and the review. CI and all readers of the repository can see that code. Merge method: rebase.
 

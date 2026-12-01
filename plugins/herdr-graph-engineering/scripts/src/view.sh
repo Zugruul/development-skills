@@ -227,7 +227,7 @@ view_build() {
           # a recorded question shows its first line: the lines after it are its detail (TL;DR first)
           # ("" | split gives [], so an empty question stays "", never null)
           | (if ($afk | length) == 0 and ($quiet | length) == 0 and (($l.questions // []) | length) == 0 then (($l.question // "") | split("\n")[0]) // ""
-             else [($l.questions // [])[] | select(.answer == null and (IN(.id; $afkids[]) | not) and ((.kind // "") | IN("close", "advice") | not)) | (.text // "") | (split("\n")[0] // "")] | join(" | ") end) as $q
+             else [($l.questions // [])[] | select(.answer == null and (IN(.id; $afkids[]) | not) and ((.kind // "") | IN("close", "advice") | not)) | (.text // "" | tostring | split("\n")[0] // "")] | join(" | ") end) as $q
           | [$nodes[] | select(.drift.kind == "question") | "\(.node) (\(.agent)) asks: \(.drift.ref)"] as $asks
           # the lane'"'"'s own merged pull request (src/merged.sh)
           # the lane'"'"'s own pull request, as engine.sh last verified it (E.1): merged is final

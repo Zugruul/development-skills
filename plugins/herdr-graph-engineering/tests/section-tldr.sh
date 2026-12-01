@@ -58,5 +58,10 @@ check "the lane file keeps the whole text" "DETAILLINE" "$(tll q '.questions[0].
 check "the history keeps the first line" "question from impl: q / impl: link the config repo, which holds secrets?" "$(tll q '.history | join("\n")')"
 check_absent "and not the detail" "DETAILLINE" "$(tll q '.history | join("\n")')"
 
+echo "== tldr: a recorded question without text does not break the view =="
+yq -i '.questions += [{"id": 99, "kind": "agent", "node": "impl"}]' "$TL_DIR/q.yaml"
+st="$(tl status --text 2>/dev/null)"
+check "status still shows the other question" "? q / impl: link the config repo, which holds secrets?" "$st"
+
 [ -n "$TL_TMP" ] && [ -d "$TL_TMP" ] && rm -rf "$TL_TMP"
 unset -f tl tll

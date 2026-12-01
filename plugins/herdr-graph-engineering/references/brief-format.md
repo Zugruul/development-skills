@@ -45,6 +45,19 @@ Gate to pass before finishing:
 Notes: use GIT_PAGER=cat. Do not bump versions: they are set at merge time.
 ```
 
+## Plan files
+
+Put this in every brief of a node that writes `<lane>-plan-r<N>.md`. `plan-view.sh question` reads these sections for the approval question (running.md, "The approval question"); a plan without them still works, through its fallbacks.
+
+```markdown
+## TL;DR
+<1-3 lines: what the plan does>
+## Decisions
+- S<n> <topic>: a (recommended) … | b …
+## Risks
+- <secrets, pushes, deletions, migrations, anything that cannot be undone; or "none">
+```
+
 ## The pull request section
 
 The lane's implementer opens the lane's pull request, because it has the context for a proper title and body. The orchestrator never does; it checks and records. An `atomic` lane is the exception: the orchestrator does its pr nodes (the `orchestrate` skill, section 3), and its briefs have no `## Pull request` section. When the lane's pattern has a `pr` node or the `draft-pr` done check, paste the `## Pull request` section below into the brief of its `implementer` or `fast-implementer` node, with `<lane branch>`, `<base branch>` and `<open pull request>` filled (the lane's recorded pull request from its facts, which the facts cache fills; `none yet` before one exists). This is the only place the rule is written. An improvement lane gets it later (the `orchestrate` skill, "Feedback loop").
