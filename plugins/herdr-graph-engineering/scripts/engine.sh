@@ -1059,11 +1059,17 @@ release_owned() {
             if [ "$(jq -r '.worktree.checkout_path // .checkout_path // ""' <<<"$listed")" != "$path" ]; then
                 fails="$fails${fails:+; }workspace $ws is not the lane's any more"; continue
             fi
-            # a retry after a removal whose workspace herdr left open: only that workspace is left
-            if [ "$inlist" -eq 1 ] || [ -e "$path" ]; then
+            # a retry after a removal whose workspace herdr left open, or after one where git kept its
+            # record folder (only the git record is left, the checkout is gone): only that workspace is left
+            if [ -e "$path" ]; then
                 why="$(worktree_kept "$r" "$lj" "$path")"
                 if [ -n "$why" ]; then fails="$fails${fails:+; }worktree kept: $why ($path)"; continue; fi
-                if ! out="$(herdr worktree remove --workspace "$ws" 2>&1)"; then fails="$fails${fails:+; }worktree $path: $(head -1 <<<"$out")"; continue; fi
+                if ! out="$(herdr worktree remove --workspace "$ws" 2>&1)"; then
+                    if [ -e "$path" ]; then fails="$fails${fails:+; }worktree $path: $(head -1 <<<"$out")"; continue; fi
+                    # the checkout is gone; git could not delete .git/worktrees/<name> because another
+                    # tool left files there. Those files are not ours: the folder is left as it is
+                    lane_sh note --repo "$r" --lane "$n" --text "worktree $path removed; git kept its record folder: $(head -1 <<<"$out" | tr -d '\n' | cut -c1-200)" >/dev/null
+                fi
             fi
             # released only when a successful read shows the workspace gone, or its close succeeds
             if ! wl="$(herdr workspace list 2>/dev/null)" || ! jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl"; then
