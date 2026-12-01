@@ -38,6 +38,24 @@ check "and names the repository, so the engine shows this error" "o/r" "$(jq -r 
 check_absent "no gh call is made on a partial read" "graphql" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
 cp "$G_TMP/withpr.yaml" "$G_DIR/withpr.yaml"
 
+echo "== ghfacts: a review lane reads the pull request it reviews (input pr) =="
+U12="https://github.com/o/r/pull/12"
+gq new --repo "$G_REPO" --lane rv --pattern review --idea "review 12" --input pr="$U12" >/dev/null
+rm -f "$G_TMP/gh.log" "$G_DIR/gh-facts.json"
+gf ghfacts fetch --repo "$G_REPO" >/dev/null 2>&1
+check "the query asks for the reviewed pull request" "pullRequest(number: 12)" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
+# the engine before the first fetch: no facts yet, recorded on the lane
+gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
+check "before the cache: PR facts unknown" "no GitHub facts yet" "$(yq -r '.facts.pr.error // ""' "$G_DIR/rv.yaml")"
+# the fetcher read the reviewed PR (the cache as it writes it)
+jq -cn --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{schema: 1, repo: "o/r", fetched_at: $now, ok_at: $now, stale_since: null, error: null,
+    prs: {"12": {number: 12, url: "https://github.com/o/r/pull/12", state: "OPEN", isDraft: false, isCrossRepository: false, headRefName: "feat/x", headRefOid: "abc", baseRefName: "main", mergedAt: ""}},
+    branches: {}, foreign: {}}' >"$G_DIR/gh-facts.json"
+gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
+check "after the fetch: the review lane's PR facts are no longer unknown" "none" "$(yq -r '.facts.pr.error // "none"' "$G_DIR/rv.yaml")"
+check "the reviewed pull request is a fact on the lane" "12 OPEN" "$(yq -r '.facts.mentioned[] | select(.number == 12) | "\(.number) \(.state)"' "$G_DIR/rv.yaml")"
+check_absent "why says no unknown PR facts" "PR facts unknown" "$(gf engine why --repo "$G_REPO" --lane rv 2>&1)"
+
 echo "== ghfacts: a jq filter variable spliced into a larger filter is parenthesised =="
 # PR_JQ ends in `if ... end`: jq 1.7 rejects `... end as $x` (#666). Every splice of it into a
 # larger program wraps it: ($PR_JQ) or ('"$PR_JQ"').
