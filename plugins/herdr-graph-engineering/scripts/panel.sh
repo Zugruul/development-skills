@@ -36,7 +36,7 @@
 # first" without one).
 # Layout: no title (Herdr's pane border shows "Graph"), one column of padding each side; the
 # lanes from the first line, each starting with its chevron and its lines hanging under it,
-# NEEDS YOU, PAUSED, PLANNING, WORKING, REVIEWING, LANDABLE, MERGED, any state the panel does
+# NEEDS YOU, PAUSED, PLANNING, WORKING, REVIEWING, LANDABLE, QUEUED, MERGED, any state the panel does
 # not know, DONE, CLOSED (one list, src/filters.sh); a thin divider; the footer pinned to the
 # pane's bottom, its last line ending with the [filters], [◷ 5s] and [↻] buttons. The size is read from the terminal on
 # every draw, and a resize (SIGWINCH) redraws at once.
@@ -351,7 +351,9 @@ body() { # selected index, width
               # a folded lane shows its goal only while it is the selected one
               | (if .goal == null or (isfolded and (($curid == $name or ($curid | startswith("\($name)/"))) | not)) then []
                  else [{k: "g", goal: true, l: goalline(if isfolded then 1 else 2 end; $n)}] end) as $goal
-              | $goal + (if isfolded then $open else
+              # a queued lane says what it waits for, folded or not
+              | (if (.start // null) == null then [] else [{k: "", l: ("queued: \(.start.text)" + (if (.start.error // "") != "" then "; its start failed: \(.start.error)" else "" end) | styled($c.grey; $n))}] end) as $start
+              | $start + $goal + (if isfolded then $open else
                  [ {k: "", l: [chain]},
                    (if (.queue // "") != "" then {k: "", l: (.queue | styled($c.grey; $n))} else empty end),
                    (if (.waiting_merge // "") != "" then {k: "", l: ("waiting to merge: \(.waiting_merge)" | styled($c.grey; $n))} else empty end),

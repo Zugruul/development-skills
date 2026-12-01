@@ -14,6 +14,11 @@
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
 #               [--definition FILE|none]   the lane level of the definition of done (src/defn.sh); without it
 #               the first level found (repo, team, user) or the pattern's done; a broken level refuses (6)
+#               [--queued --after COND --branch B [--brief FILE] [--base REF] [--path DIR]]   a queued lane: state
+#               queued, kept as .queue {after, brief, base, path}. COND: now, user, slot, merged:LANE or
+#               done:LANE (src/startwhen.sh). The engine starts it when COND holds: it makes the worktree
+#               (herdr worktree create on B, from REF, at DIR), moves the lane to its first state and starts
+#               its first agent node with FILE as the brief. Queue a lane only after the user approved it
 #   lane.sh show --lane L [--json]
 #   lane.sh list [--all]                          open lanes (--all: closed ones too)
 #   lane.sh node --lane L --node N --status waiting|running|done|failed|blocked|skipped
@@ -61,7 +66,10 @@
 #   lane.sh supersede --lane L --text BY          engine.sh close-on-merge, on a verified merge with nothing
 #                                                 planned after it: every unmet criterion (not after-merge)
 #                                                 gets .superseded {by, at}; its text stays, it is never met
-#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up --value V [--gate-unchecked]
+#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after --value V [--gate-unchecked]
+#                                                 after: a queued lane's start condition (as --after); it
+#                                                 clears a failed start (.queue.error). The user's "start it
+#                                                 now": --key after --value now
 #                                                 follow_up: a follow-up lane queued after the merge (work
 #                                                 planned after it; "" clears it)
 #                                                 gate: checked like lane.sh new --gate; every gate node that holds the
@@ -143,6 +151,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/defn.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/startwhen.sh
+. "$HERE/src/startwhen.sh"
 
 USAGE="lane.sh new|show|list|node|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore|own|facts|settle|supersede|pause|transition|migrate [options] (see the header of lane.sh)"
 cmd="${1:-}"
@@ -150,7 +160,7 @@ cmd="${1:-}"
 shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from=""
-to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false
+to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" base=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -197,6 +207,9 @@ while [ $# -gt 0 ]; do
         --path) need_value "$1" $#; path="$2"; shift 2 ;;
         --undo) undo=1; shift ;;
         --after-merge) after_merge=true; shift ;;
+        --queued) queued=1; shift ;;
+        --after) need_value "$1" $#; after="$2"; shift 2 ;;
+        --base) need_value "$1" $#; base="$2"; shift 2 ;;
         --adopted) adopted=true; shift ;;
         --baseline) need_value "$1" $#; baseline="$2"; shift 2 ;;
         --to) need_value "$1" $#; to="$2"; shift 2 ;;
@@ -344,6 +357,17 @@ new)
         usage "lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT ..."
     fi
     [ "$(slug "$lane")" = "$lane" ] || die "LANE NAME: '$lane' must be a lowercase slug of at most 24 characters, for example $(slug "$lane")" 2
+    # a queued lane (state queued): its start condition, its branch, and its prepared brief when given
+    if [ "$queued" -eq 1 ]; then
+        [ -n "$after" ] || die "a queued lane needs --after COND ($START_CONDS)" 2
+        start_cond_valid "$after" || die "--after must be $START_CONDS (got: $after)" 2
+        [ -n "$branch" ] || die "a queued lane needs --branch B: the engine makes its worktree on it" 2
+        [ -z "$brief" ] || [ -f "$brief" ] || die "NO FILE: --brief $brief" 2
+        [ -z "$brief" ] || brief="$(cd "$(dirname "$brief")" && pwd)/$(basename "$brief")"
+        [ "$after" != "merged:$lane" ] && [ "$after" != "done:$lane" ] || die "a lane cannot wait for itself" 2
+    else
+        [ -z "$after$base" ] || die "--after and --base are only for a queued lane (--queued)" 2
+    fi
     if [ -n "$pattern_file" ]; then
         [ -f "$pattern_file" ] || die "NO PATTERN FILE: $pattern_file" 6
         pfile="$pattern_file" pwhere="custom"
@@ -377,7 +401,8 @@ new)
     [ ! -e "$dir/$lane.yaml" ] || { unlock; die "LANE EXISTS: $lane ($dir/$lane.yaml); pick another name" 6; }
     jq -cn --argjson r "$dres" --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
-        --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --argjson adopted "$adopted" --argjson baseline "$baseline" "$STATE_JQ"'
+        --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --argjson adopted "$adopted" --argjson baseline "$baseline" \
+        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg base "$base" --arg qpath "$path" "$STATE_JQ"'
         ($i + {idea: $idea, gate: $gate}) as $vals
         | def fill: if type == "string" then
               reduce ($vals | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value | gsub("\\\\"; "\\\\\\\\"))) else . end;
@@ -390,6 +415,14 @@ new)
         # the first state: planning when the first node is a plan node, else working (src/state.sh)
         | . + {state: (if (.graph | keys_unsorted[0]) as $f | $f != null and isplan($f) then "planning" else "working" end),
                state_since: $now, state_reason: "lane created"}
+        | if $queued == 1 then
+              .state = "queued" | .state_reason = "lane queued: \($after)"
+              | .queue = ({after: $after, since: $now}
+                  + (if $qbrief != "" then {brief: $qbrief} else {} end)
+                  + (if $base != "" then {base: $base} else {} end)
+                  + (if $qpath != "" then {path: $qpath} else {} end))
+              | .history += ["\($now) lane queued: starts when \($after)"]
+          else . end
         | '"$DEFN_FILL_JQ" | write_yaml "$dir/$lane.yaml"
     unlock
     register_repo "$repo"
@@ -642,7 +675,21 @@ supersede)
 set)
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up) ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded, quick or follow_up" 2 ;; esac
+    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error) ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up or after" 2 ;; esac
+    # after: a queued lane's start condition (src/startwhen.sh); a new one clears a failed start
+    if [ "$key" = after ]; then
+        start_cond_valid "$value" || die "after must be $START_CONDS (got: $value)" 2
+        [ "$(yq -r '.state // ""' "$file")" = queued ] || die "NOT QUEUED: lane $lane has started; after is only for a queued lane" 6
+        [ "$value" != "merged:$lane" ] && [ "$value" != "done:$lane" ] || die "a lane cannot wait for itself" 2
+        update '.queue.after = $v | del(.queue.error)' "start condition: $value" --arg v "$value"
+        printf 'AFTER %s %s\n' "$lane" "$value"
+        exit 0
+    fi
+    # queue_error: written by the engine when the start of a queued lane failed (its worktree)
+    if [ "$key" = queue_error ]; then
+        update '.queue.error = $v' "queued lane not started: $value" --arg v "$value"
+        exit 0
+    fi
     [ "$key" != priority ] || case "$value" in emergency | high | normal | low) ;; *) die "priority must be emergency, high, normal or low" 2 ;; esac
     [ "$key" != quick ] || [ -n "$value" ] || die "quick needs a command, or none" 2
     [ "$key" != forwarded ] || case "$value" in declined | ?*/?*) ;; *) die "forwarded must be LANE/AGENT or declined" 2 ;; esac

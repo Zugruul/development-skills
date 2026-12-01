@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# src/view.sh -- sourced by engine.sh (after src/common.sh, src/afk.sh, src/goals.sh, src/gatefile.sh,
+# src/view.sh -- sourced by engine.sh (after src/common.sh, src/afk.sh, src/goals.sh, src/gatefile.sh, src/startwhen.sh,
 # src/state.sh and src/queue.sh); not run by itself.
 # view_build: the picture of every lane of the repositories in $repos (one primary checkout per
 # line), as one JSON array on stdout, one object per lane, open or closed. engine.sh writes it to
@@ -17,6 +17,7 @@
 # An open lane that went back to its implementer HERDR_GRAPH_STUCK_ROUNDS times (3), or is
 # HERDR_GRAPH_STUCK_AGE seconds old (7200) without landing, has "stuck".
 # A lane in its repository's merge queue (src/queue.sh) shows its place: "queue 2/5".
+# A queued lane (state queued) has "start": its condition, the condition as words, its brief and a failed start.
 # shellcheck disable=SC2016,SC2154  # $repos is set by the caller
 
 view_build() {
@@ -86,7 +87,7 @@ view_build() {
         done
     done < <(printf '%s\n' "$repos")
 
-    view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" "$STATE_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ"'
+    view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" "$STATE_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ${START_TEXT_JQ:-def start_text: .;}"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -213,7 +214,7 @@ view_build() {
           # the close question and the retry-clock advice are not shown as the question of the lane
           | [($l.questions // [])[] | select(.answer == null and ((.kind // "") | IN("close", "advice")))] as $quiet
           # a recorded question shows its first line: the lines after it are its detail (TL;DR first)
-          | (if ($afk | length) == 0 and ($quiet | length) == 0 and (($l.questions // []) | length) == 0 then ($l.question // "") | split("\n")[0]
+          | (if ($afk | length) == 0 and ($quiet | length) == 0 and (($l.questions // []) | length) == 0 then (($l.question // "") | split("\n")[0] // "")
              else [($l.questions // [])[] | select(.answer == null and (IN(.id; $afkids[]) | not) and ((.kind // "") | IN("close", "advice") | not)) | .text | split("\n")[0]] | join(" | ") end) as $q
           | [$nodes[] | select(.drift.kind == "question") | "\(.node) (\(.agent)) asks: \(.drift.ref)"] as $asks
           # the lane'"'"'s own merged pull request (src/merged.sh)
@@ -304,6 +305,8 @@ view_build() {
              finished: $finished, disposed: ($disposed and ($finished or ($l | lstatus) == "closed")),
              state: ($l.state // ""), state_since: ($l.state_since // ""), state_reason: ($l.state_reason // ""),
              paused: ($l.paused // null), own_merged: (if $own != null then {number: $own.number, url: $own.url} else null end),
+             start: (if ($l.state // "") == "queued" then {after: ($l.queue.after // "user"), text: (($l.queue.after // "user") | start_text),
+                 brief: ($l.queue.brief // ""), error: ($l.queue.error // "")} else null end),
              section: $sec}
           # only a small summary of one goal: the history stays in the lane file
           | .goal = (if .section == "done" or .section == "closed" then null else ($l | goal_summary) end))' <<<"$lanes")"

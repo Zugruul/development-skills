@@ -32,7 +32,7 @@ test('the queued lane shows what it waits for, folded or not', () => {
     const rows = buildRows(snap, {flipped, allClosed: false, filter: '', width: 80});
     const header = rows.find((r) => r.kind === 'header');
     assert.ok(header && header.kind === 'header' && header.title === 'QUEUED' && header.count === 2);
-    const texts = rows.map((r) => ('text' in r ? r.text : '')).join('\n');
+    const texts = rows.map((r) => ('text' in r ? r.text : '')).join(' ');
     assert.match(texts, /queued: starts after lane auth merges/);
     assert.match(texts, /its start failed: herdr worktree create: refused/);
   }

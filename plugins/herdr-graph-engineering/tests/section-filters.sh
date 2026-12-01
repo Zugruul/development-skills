@@ -364,7 +364,7 @@ for g in S P G; do check "$g $g cancels" "none" "$(after "F$g${g}N")"; done
 check "A does nothing" "none" "$(after 'FAN')"
 check "T 1 unticks the first type" '["any",[],[],["custom: spike"],[]]' "$(after 'FT1')"
 check "G 1 unticks the first repository" '["any",[],[],[],["/work/billing-api"]]' "$(after 'FG1')"
-check "S T unticks every state" '["any",["needs","planning","working","reviewing","landable","paused","merged","verifying","done","closed"],[],[],[]]' "$(after 'FST')"
+check "S T unticks every state" '["any",["needs","planning","working","reviewing","landable","queued","paused","merged","verifying","done","closed"],[],[],[]]' "$(after 'FST')"
 check "T again ticks them all" '["any",[],[],[],[]]' "$(after 'FSTT')"
 check "from a mixed group, S T ticks all" '["any",[],[],[],[]]' "$(after 'FSNST')"
 check "T T unticks every type" '["any",[],[],["custom: spike","fast","pair","plan","review","solo"],[]]' "$(after 'FTT')"
@@ -467,7 +467,7 @@ for w in 28 30 40 48 56; do
     out="$(printf 'F' | ft --frame --width "$w" --feed)"
     sheet="$(sed -n '/Filters/,/┄/p' <<<"$out")"
     check "at $w columns the sheet fits" "1" "$([ "$(widest "$sheet")" -le $((w - 1)) ] && echo 1)"
-    check "each chip keeps its count" "19" "$(grep -oE '[✓·] [^✓·]*[^ ] [0-9]+( |$)' <<<"$(grep -v 'R [✓·]' <<<"$sheet" | sed '1d;$d')" | wc -l | tr -d ' ')"
+    check "each chip keeps its count" "20" "$(grep -oE '[✓·] [^✓·]*[^ ] [0-9]+( |$)' <<<"$(grep -v 'R [✓·]' <<<"$sheet" | sed '1d;$d')" | wc -l | tr -d ' ')"
 done
 check "at 28 columns a name that does not fit is cut, its count stays" "custom: sp… 1" "$(printf 'F' | ft --frame --width 28 --feed)"
 check "only the name that does not fit is cut (\"landable\" fits)" "1" "$(printf 'F' | ft --frame --width 28 --feed | sed -n '/Filters/,/┄/p' | grep -c '…')"

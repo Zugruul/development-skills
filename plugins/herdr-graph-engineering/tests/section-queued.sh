@@ -76,8 +76,8 @@ check_absent "a second tick makes no second worktree" "worktree create" "$(cat "
 
 echo "== queued: a failed worktree create =="
 qbranch feat/q3
-qs lane new --repo "$Q_REPO" --lane q3 --pattern solo --idea x --gate true --branch feat/q3 --queued --after now --path "$Q_TMP/wt-q3" >/dev/null 2>&1
 qst '{"worktree_create": "fail"}'
+qs lane new --repo "$Q_REPO" --lane q3 --pattern solo --idea x --gate true --branch feat/q3 --queued --after now --path "$Q_TMP/wt-q3" >/dev/null 2>&1
 out="$(qs engine tick --repo "$Q_REPO" 2>&1)"
 check "a failed create is a DO line for the chat" "DO q3 start-queued; why: herdr worktree create" "$out"
 check "the lane stays queued" "queued" "$(ql q3 .state)"
@@ -99,8 +99,8 @@ check "it stays queued" "queued" "$(ql q4 .state)"
 qs lane set --repo "$Q_REPO" --lane q4 --key after --value now >/dev/null 2>&1
 check "the user's start: after now, the lane starts" "working" "$(ql q4 .state)"
 qbranch feat/q5
-qs lane new --repo "$Q_REPO" --lane q5 --pattern solo --idea x --gate true --branch feat/q5 --queued --after slot --path "$Q_TMP/wt-q5" >/dev/null 2>&1
 qst "$(jq -cn '{agents: {x: {name: "busy", pane_id: "w9:p1", agent: "claude", agent_status: "working", cwd: "/elsewhere"}}}')"
+HERDR_GRAPH_CAP=1 qs lane new --repo "$Q_REPO" --lane q5 --pattern solo --idea x --gate true --branch feat/q5 --queued --after slot --path "$Q_TMP/wt-q5" >/dev/null 2>&1
 out="$(HERDR_GRAPH_CAP=1 qs engine tick --repo "$Q_REPO" 2>&1)"
 check "a slot lane waits while the agent cap is reached" "WAIT q5 queued: starts when an agent slot is free (cap 1, 1 running)" "$out"
 check "it stays queued" "queued" "$(ql q5 .state)"
@@ -150,7 +150,7 @@ queued:
 YAML
 out="$(qs resume --session graph 2>&1)"
 check "resume.sh names the entries still to migrate" "session.sh migrate-queued" "$out"
-out="$(qs session migrate-queued --pattern solo --gate true 2>&1)"; rc=$?
+out="$(HERDR_GRAPH_CAP=0 qs session migrate-queued --pattern solo --gate true 2>&1)"; rc=$?
 check_rc "migrate-queued exits 1 while an entry could not move" 1 "$rc"
 check "the entry with a lane and a repository becomes a queued lane" "MIGRATED #1 m1" "$out"
 check "its state is queued" "queued" "$(ql m1 .state)"

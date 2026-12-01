@@ -107,6 +107,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/owndiff.sh"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
+# shellcheck source=src/startwhen.sh
+. "$HERE/src/startwhen.sh"
 
 USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID]"
 cmd="${1:-}"
@@ -366,6 +368,7 @@ target() {
         . as $l | (.state // "") as $s | def_end as $end
         | (if $closed == 1 then "closed"
           elif $s == "done" then ""
+          elif $s == "queued" then ""
           elif $s == "closed" then (if .restored == "done" then "done" else node_state | if . == "done" then "landable" else . end end)
           elif settled and $s != "merged" then "merged"
           elif $s == "merged" then (if ($v.disposed // false) then "done" else "" end)
@@ -442,12 +445,79 @@ close_on_merge() {
     return 0
 }
 
+# start_queued REPO FILE: a queued lane (lane.sh new --queued) whose start condition holds
+# (src/startwhen.sh) gets its worktree, its workspace and its first state; act then starts its
+# first node (start_ready, with the prepared brief). The worktree is recorded around its create
+# (G.6), as restore.sh does: an existing checkout of the lane's branch is opened, else herdr
+# worktree create makes it on the branch (--base, --path from .queue). A failed create is kept as
+# .queue.error and printed as a DO line; the tick does not try again until a new start condition
+# (lane.sh set --key after) clears it. Returns 0 when the lane started, 1 when it waits.
+start_queued() {
+    local r="$1" f="$2" lj n cond err live chk why br co kind ent out ws first base qpath
+    local cargs=()
+    lj="$(read_json "$f" 2>/dev/null)" || return 1
+    n="$(jq -r .lane <<<"$lj")"
+    cond="$(jq -r '.queue.after // "user"' <<<"$lj")"
+    err="$(jq -r '.queue.error // ""' <<<"$lj")"
+    if [ -n "$err" ]; then
+        printf 'DO %s start-queued; why: %s (a new start condition, lane.sh set --key after, tries again)\n' "$n" "$err"
+        return 1
+    fi
+    live=""
+    if [ "$cond" = slot ] && [ -n "${HERDR_GRAPH_CAP:-}" ]; then
+        live="$(herdr agent list 2>/dev/null | jq -r '[(.result.agents // [])[]?] | length' 2>/dev/null)"
+    fi
+    chk="$(start_cond_check "$r" "$cond" "$live")"
+    case "$chk" in "met "*) why="${chk#met }" ;; *) printf 'WAIT %s queued: %s\n' "$n" "${chk#wait }"; return 1 ;; esac
+    command -v herdr >/dev/null 2>&1 || { printf 'WAIT %s queued: %s, but herdr is not available\n' "$n" "$why"; return 1; }
+    br="$(jq -r '.branch // ""' <<<"$lj")"
+    [ -n "$br" ] || { lane_sh set --repo "$r" --lane "$n" --key queue_error --value "the lane has no branch" >/dev/null; printf 'DO %s start-queued; why: the lane has no branch\n' "$n"; return 1; }
+    base="$(jq -r '.queue.base // ""' <<<"$lj")" qpath="$(jq -r '.queue.path // ""' <<<"$lj")"
+    co="$(git -C "$r" worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$br" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
+    if [ -n "$co" ] && [ -d "$co" ]; then
+        kind=workspace
+        ent="$(lane_sh own --repo "$r" --lane "$n" --kind workspace --intent | awk '/^ENTRY / {print $2}')"
+        out="$(herdr worktree open --cwd "$r" --path "$co" --label "$n" --no-focus 2>&1)" || err="herdr worktree open: $(head -1 <<<"$out")"
+    else
+        kind=worktree
+        cargs=(--cwd "$r" --branch "$br")
+        [ -z "$base" ] || cargs+=(--base "$base")
+        [ -z "$qpath" ] || cargs+=(--path "$qpath")
+        ent="$(lane_sh own --repo "$r" --lane "$n" --kind worktree --intent | awk '/^ENTRY / {print $2}')"
+        out="$(herdr worktree create "${cargs[@]}" --label "$n" --no-focus 2>&1)" || err="herdr worktree create: $(head -1 <<<"$out")"
+        co="$(git -C "$r" worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$br" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
+    fi
+    ws=""
+    [ -n "$err" ] || ws="$(jq -r '.result.workspace.workspace_id // ""' <<<"$out" 2>/dev/null)"
+    [ -n "$err" ] || [ -n "$ws" ] || err="herdr gave no workspace id: $(head -1 <<<"$out")"
+    if [ -n "$err" ]; then
+        [ -z "$ent" ] || lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --failed "$err" >/dev/null
+        lane_sh set --repo "$r" --lane "$n" --key queue_error --value "$err" >/dev/null
+        printf 'DO %s start-queued; why: %s\n' "$n" "$err"
+        return 1
+    fi
+    if [ "$kind" = worktree ]; then
+        lane_sh own --repo "$r" --lane "$n" --kind worktree --entry "$ent" --workspace "$ws" --path "$co" >/dev/null
+    else
+        lane_sh own --repo "$r" --lane "$n" --kind workspace --entry "$ent" --workspace "$ws" >/dev/null
+    fi
+    lane_sh set --repo "$r" --lane "$n" --key workspace --value "$ws" >/dev/null
+    first="$(jq -r "$STATE_JQ"' node_state | if IN("planning", "working", "reviewing") then . else "working" end' <<<"$lj")"
+    lane_sh transition --repo "$r" --lane "$n" --to "$first" --reason "start condition holds: $why" >/dev/null || return 1
+    printf 'DID %s queued lane started: %s\n' "$n" "$why"
+    MOVED=1
+    return 0
+}
+
 act() { # repo file
     local r="$1" f="$2" n lj st sess out
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")" st="$(jq -r '.state // ""' <<<"$lj")"
     sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
     case "$st" in
+    queued)
+        [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
+        start_queued "$r" "$f" && act "$r" "$f" ;;
     planning | working | reviewing | landable)
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
         start_ready "$r" "$f"
@@ -690,7 +760,7 @@ loop() {
 # recorded around its create, G.6), the node running, then the brief as raw text (brief.sh).
 # Prints STARTED <lane> <node> <agent>, WAIT <lane> <why> (0) or DO <lane> start ... (1).
 start_node() {
-    local r="$1" n="$2" node="$3" want="${4:-}" f lj role ws co out kind args agents live cap name pane tab entry run brief bf err
+    local r="$1" n="$2" node="$3" want="${4:-}" f lj role ws co out kind args agents live cap name pane tab entry run brief bf err qb
     f="$(lane_file "$r" "$n")"
     lj="$(read_json "$f")" || return 1
     role="$(jq -r --arg n "$node" '.graph[$n].agent // ""' <<<"$lj")"
@@ -757,7 +827,10 @@ start_node() {
     {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
             sed -e "s|{node}|$node|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g"
-        printf '\n## Brief\n%s\n' "$(jq -r --arg n "$node" '.graph[$n].brief // ""' <<<"$lj")"
+        # a queued lane's prepared brief (lane.sh new --queued --brief) is the brief of its first agent node
+        qb="$(jq -r --arg n "$node" 'if (.queue.brief // "") != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then .queue.brief else "" end' <<<"$lj")"
+        if [ -n "$qb" ] && [ -f "$qb" ]; then printf '\n## Brief\n%s\n' "$(cat "$qb")"
+        else printf '\n## Brief\n%s\n' "$(jq -r --arg n "$node" '.graph[$n].brief // ""' <<<"$lj")"; fi
     } >"$bf.brief.md"
     out="$(bash "$HERE/brief.sh" send --agent "$name" --pane "$pane" --file "$bf.brief.md" 2>&1)" ||
         { printf 'DO %s brief %s; why: brief.sh: %s (the agent runs; send %s.brief.md)\n' "$n" "$node" "$(head -1 <<<"$out")" "$bf"; return 1; }
@@ -1136,13 +1209,14 @@ why_lane() { # one line: shown, reason, next, since
     [ -f "$f" ] || f="$(lane_dir "$r")/closed/$lane.yaml"
     [ -f "$f" ] || die "NO LANE: $lane" 6
     v="$(jq -c --arg l "$lane" '[.[] | select(.lane == $l)][0] // {}' "$(lane_dir "$r")/view.json" 2>/dev/null)" || v="{}"
-    read_json "$f" | jq -r --argjson v "${v:-{\}}" --arg am "$(toggle_state automerge "$(lane_session "" "$(yq -r '.owner // ""' "$f")")" "$r" "$lane")" "$STATE_JQ$DONE_JQ"'
+    read_json "$f" | jq -r --argjson v "${v:-{\}}" --arg am "$(toggle_state automerge "$(lane_session "" "$(yq -r '.owner // ""' "$f")")" "$r" "$lane")" "$STATE_JQ$DONE_JQ$START_TEXT_JQ"'
         "\(.lane): \($v.section // shown) since \(.state_since // "?"); \(.state_reason // "")"
         + (if (.facts.pr.error // null) != null then "; PR facts unknown: \(.facts.pr.error)" else "" end)
         + (if .state == "landable" or .state == "working" or .state == "reviewing" then
               (landable_lines) as $u | if ($u | length) > 0 then "; before the merge: \($u | join(", "))" else "" end else "" end)
         + (if (def_end | IN("ready", "merged")) and pre_ready and (.facts.pr.isDraft // false) and (.definition_from // "") == "team" and ($am | startswith("on") | not)
            then "; mark ready: waits for the user" else "" end)
+        + (if .state == "queued" then "; \(.queue.after // "" | start_text)" + (if (.queue.error // "") != "" then "; its start failed: \(.queue.error)" else "" end) else "" end)
         + (if (.paused // null) != null then "; paused: \(.paused.text)" else "" end)
         + (if needs then "; needs you: \([open_user_qs[] | .text] | join(" | "))" else "" end)'
     if [ -f "$(lane_dir "$r")/.tick/pid" ]; then printf 'tick lock held by %s since %s\n' "$(cat "$(lane_dir "$r")/.tick/pid")" "$(date -r "$(lane_dir "$r")/.tick" -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"; fi

@@ -53,8 +53,13 @@ function matches(l: Lane, filter: string): boolean {
 function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   const key = laneKey(l);
   const rows: Row[] = [{kind: 'lane', id: `L${key}`, key, lane: l, folded}];
-  if (folded) return rows;
   const w = Math.max(10, width - INDENT);
+  // a queued lane says what it waits for, folded or not (as the bash panel)
+  if (l.start) {
+    const text = `queued: ${l.start.text}` + (l.start.error ? `; its start failed: ${l.start.error}` : '');
+    wrap(text, w - 2).forEach((piece, i) => rows.push({kind: 'last', id: `L${key}${ID_SEP}start${i ? `:${i}` : ''}`, key, text: piece, first: i === 0}));
+  }
+  if (folded) return rows;
   // Every text row wraps (continuations indented 2): the list never cuts a
   // goal, chain, question, note or last line. The first piece keeps the id.
   const wrapped = <K extends 'goal' | 'chain' | 'question' | 'attention' | 'last'>(kind: K, id: string, text: string): void => {
