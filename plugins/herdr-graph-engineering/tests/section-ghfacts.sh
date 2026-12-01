@@ -88,6 +88,23 @@ check "the next query is sent" "[1]" "[$(kq)]"
 check_absent "without the merged pull request" "p1: pullRequest(number: 1)" "$(cat "$K_GH/gh.log")"
 check "with the open ones" "p2: pullRequest(number: 2)" "$(cat "$K_GH/gh.log")"
 
+echo "== gh facts: the query asks for its rateLimit cost; status.json keeps it =="
+check "the query asks for rateLimit { cost remaining resetAt }" "rateLimit { cost remaining resetAt }" "$(grep '^api -i graphql' "$K_GH/gh.log" | tail -1)"
+check "status.json keeps the cost of the last query" "1 4999 2999-01-01T00:00:00Z" "$(kst '"\(.rate_limit.cost) \(.rate_limit.remaining) \(.rate_limit.resetAt)"')"
+check "and the time it was read" "ok" "$(kst 'if (.rate_limit.at // "") | test("^[0-9]{4}-") then "ok" else "missing" end')"
+
+echo "== gh facts: HERDR_GRAPH_GH_LOG=on logs one line per gh call (time, caller, first two args) =="
+K_CALLS="$K_STATE/herdr-graph/gh/calls.log"
+rm -f "$K_CALLS"
+kold a; kx ghfacts fetch --repo "$K_TMP/a" >/dev/null 2>&1
+check "the setting off (the default): no calls.log" "none" "$([ -e "$K_CALLS" ] && echo there || echo none)"
+kold a; kclear
+HERDR_GRAPH_GH_LOG=on kx ghfacts fetch --repo "$K_TMP/a" >/dev/null 2>&1
+check "on: one line per gh call" "[$(kcalls)]" "[$(grep -c . "$K_CALLS" 2>/dev/null)]"
+check "the line holds the time, the caller and the first two arguments" "ok" \
+    "$(awk -F'\t' 'NF == 3 && $1 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T/ && $2 ~ /^ghfacts\.sh:[0-9]+ fetch_repo$/ && $3 == "gh api -i" {print "ok"; exit}' "$K_CALLS")"
+check_absent "never the query text (the third argument on)" "graphql" "$(cat "$K_CALLS")"
+
 echo "== gh facts: test 6, backoff with a stale marker instead of retries =="
 : >"$K_GH/gh-ratelimit"
 kold a b; kclear

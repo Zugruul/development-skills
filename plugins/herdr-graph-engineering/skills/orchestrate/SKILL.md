@@ -36,7 +36,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | --- | --- |
 | `lane.sh new / node / step / reject / retry / ask / asked / answer / dismiss / set / close / clear / show / list` | every write to a lane file |
 | `start.sh [--scratch DIR]` | your session file: run it first |
-| `engine.sh tick / why --lane L / start --lane L --node N / close --lane L [--yes] / pause / resume / loop --ensure` | the one engine: it moves every lane and prints who acts (section 3) |
+| `engine.sh tick / why --lane L / start --lane L --node N / close --lane L [--yes] [--abandon or --force --yes --text WORDS] / pause / resume / loop --ensure` | the one engine: it moves every lane and prints who acts (section 3) |
 | `engine.sh facts [--refresh] [--repo R] [--lane L]` | the GitHub pull request facts cache: its status, or a fetch now (section 3) |
 | `plan-view.sh question / open md\|html / answer / render` | the approval question and the plan's two views (section 3) |
 | `dispose.sh --lane L --repo R [--yes]` | dispose of a finished lane's agents: only on the user's yes (`--yes`), while auto-done is on, or under close-on-merge (the engine's own call) |
@@ -111,7 +111,7 @@ The engine moves every lane; you do what its lines name. After every event, ever
 
 **The approval question.** A human node that approves a plan (it needs, directly or not, a node that the isplan rule of `src/state.sh` marks as a plan node) gets one question, built by `bash "../../scripts/plan-view.sh" question --lane L --dir <scratch>` from the newest plan revision (`<lane>-plan-r<N>.md`; the planner writes each revision once, with its "Changes since revision <n>" section). Options, recommended first: "Approve" (its preview lists the recommended decisions), "See visual plan (HTML)", "See Markdown plan", "Request changes"; without a retry edge on the node, leave the last option out. A view option runs `plan-view.sh open md|html` and asks the same question again; it is never an answer. Write the question and handle free text as `running.md`, "The approval question" says; without a question tool: `--plain`. Under AFK with auto-merge, a second opinion decides and its record links both views.
 
-Node kinds, gates, results, events and the tab rules: [Running nodes and events](../../references/running.md). Done, close, dispose and adopt: [Done, closing and adopting](../../references/closing.md). Atomic lanes: [The atomic lane](../../references/atomic.md). The feedback loop: [The feedback loop](../../references/feedback.md).
+Node kinds, gates, results, events and the tab rules: [Running nodes and events](../../references/running.md). Done, close, dispose and adopt: [Done, closing and adopting](../../references/closing.md). When the user asks to force-close a lane in any state: the `force-close-lane` skill (closing.md, "Force close"). Atomic lanes: [The atomic lane](../../references/atomic.md). The feedback loop: [The feedback loop](../../references/feedback.md).
 
 ## Reports
 
