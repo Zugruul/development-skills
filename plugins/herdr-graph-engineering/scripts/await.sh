@@ -57,11 +57,16 @@ require_tools jq yq git
 session="${session:-$(default_session)}"
 
 mine="$(session_dir)/$session.waiter" beat="$(session_dir)/$session.beat"
+rescan="$(session_dir)/$session.rescan" scanlock="$(session_dir)/$session.scan"
 mkdir -p "$(session_dir)"
 printf '%s' "$$" >"$mine"
 touch "$beat"
 orphaned() { [ -n "$parent" ] && ! kill -0 "$parent" 2>/dev/null; }
-bye() { [ "$(cat "$mine" 2>/dev/null)" != "$$" ] || rm -f "$mine" "$beat"; }
+# a waiter that ends during its own scan (a newer one took over) leaves no scan lock behind
+bye() {
+    [ "$(cat "$mine" 2>/dev/null)" != "$$" ] || rm -f "$mine" "$beat"
+    [ "$(cat "$scanlock/pid" 2>/dev/null)" != "$$" ] || rm -rf "$scanlock"
+}
 trap bye EXIT
 trap 'exit 0' INT TERM HUP
 
@@ -86,7 +91,8 @@ while :; do
     fi
     now="$(date +%s)"
     [ $((now - start)) -lt "$max" ] || exit 0
-    if [ $((now - checked)) -ge 60 ]; then
+    # a look that found another scan running left a rescan request: look again at the next tick
+    if [ -e "$rescan" ] || [ $((now - checked)) -ge 60 ]; then
         # reminder times and a "stopped" that now has held need no lane read, but a fresh look is cheap once a minute
         reconcile "$session" 0 >/dev/null 2>&1
         checked="$now"
