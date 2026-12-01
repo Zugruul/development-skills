@@ -263,6 +263,15 @@ check_rc "the session-start hook succeeds" 0 "$rc"
 check "it injects the picture as context" "SessionStart" "$(jq -r '.hookSpecificOutput.hookEventName' <<<"$out" 2>&1)"
 check "the context is the resume block" "RESUME graph" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$out" 2>&1)"
 check "the context points at the skill's resume section" "After a compaction" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$out" 2>&1)"
+check "it shows the user every setting and its value" "SETTINGS" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
+check "the settings message names auto-merge" "AUTOMERGE off" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
+check "the settings message names the feedback loop" "FEEDBACK off" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
+check "the context holds the settings too" "SETTINGS (/herdr-graph-engineering:settings" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$out" 2>&1)"
+r session setting auto-merge on >/dev/null 2>&1
+out="$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | r resume --hook session-start 2>&1)"
+check "a setting persists into the next session start" "AUTOMERGE on (session)" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
+check "resume.sh --settings prints only the settings" "AUTOMERGE on (session)" "$(r resume --settings 2>&1)"
+r session setting auto-merge off >/dev/null 2>&1
 out="$(printf '{}' | R_PANE=w5:p5 r resume --hook session-start 2>&1)"; rc=$?
 check_rc "session-start in another chat succeeds" 0 "$rc"
 check_rc "and injects nothing" 0 "${#out}"
@@ -271,7 +280,7 @@ check_rc "a hook never fails the chat, even without its tools" 0 "$rc"
 
 HJ="$PLUGIN/hooks/hooks.json"
 check "the plugin ships Claude Code hooks" "PreCompact" "$(jq -r '.hooks | keys | join(" ")' "$HJ" 2>&1)"
-check "the session-start hook fires after a compaction only" "compact" "$(jq -r '.hooks.SessionStart[0].matcher' "$HJ" 2>&1)"
+check "the session-start hook fires at startup, resume and after a compaction" "startup|resume|compact" "$(jq -r '.hooks.SessionStart[0].matcher' "$HJ" 2>&1)"
 check "the pre-compact hook runs resume.sh" 'resume.sh" --hook pre-compact' "$(jq -r '.hooks.PreCompact[0].hooks[0].command' "$HJ" 2>&1)"
 check "the session-start hook runs resume.sh" 'resume.sh" --hook session-start' "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$HJ" 2>&1)"
 # shellcheck disable=SC2016  # the literal variable name
