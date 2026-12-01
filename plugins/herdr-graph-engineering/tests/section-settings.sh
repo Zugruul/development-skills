@@ -14,7 +14,7 @@ for a in afk auto-merge auto-done auto-close auto-update feedback-loop ignore-ci
     check_absent "$a: it holds no rule (no section of its own)" "## " "$(cat "$f")"
 done
 check "no references/settings.md" "gone" "$([ -e "$PLUGIN/references/settings.md" ] || echo gone)"
-for row in afk auto-merge auto-done auto-close auto-update feedback ignore-ci ci-local "done" stuck cap; do
+for row in afk auto-merge auto-done auto-close auto-update auto-compact feedback ignore-ci ci-local "done" stuck cap; do
     check "the table has a row for $row" "| \`$row\` |" "$(cat "$ST")"
 done
 # the "repository file: yes" rows equal REPO_SETTING_KEYS (test 12, table check)
