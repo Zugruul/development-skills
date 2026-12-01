@@ -173,6 +173,19 @@ check "orchestrate: records the tab of each agent node" "--tab <its tab id>" "$o
 check "orchestrate: runs close-done after each node record" "close-done.sh --lane L --repo R" "$orch"
 check "orchestrate: closes every agent tab at lane done" "at lane done" "$orch"
 
+echo "== close: force close is a skill, on the user's explicit word only =="
+fcs="$(cat "$PLUGIN/skills/force-close-lane/SKILL.md")"
+check "force-close-lane: runs the force close" 'engine.sh" close --lane L --repo R --force --yes --text' "$fcs"
+check "force-close-lane: asks one confirm question first" "Confirm once, unless the user already said yes" "$fcs"
+check "force-close-lane: names what will be released" "what will be released" "$fcs"
+check "force-close-lane: keeps the branch" "never deletes a branch" "$fcs"
+check "force-close-lane: reports a kept checkout" "KEPT <path>: <why>" "$fcs"
+check "closing.md: documents force close" "### Force close" "$orch"
+check "closing.md: a dirty checkout stays and the close goes on" "prints \`KEPT <path>: <why>\`" "$orch"
+check "orchestrate: points to the force-close-lane skill" "the \`force-close-lane\` skill" "$orch"
+check "settings: no setting force-closes a lane" "No setting force-closes a lane" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
+check "README: lists force-close-lane" "| \`force-close-lane\` |" "$(cat "$PLUGIN/README.md")"
+
 rm -rf "$C_TMP"
 unset XDG_CONFIG_HOME
 unset -f c c_herdr cst clf cnode cd_

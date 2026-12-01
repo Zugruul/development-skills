@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # dispose.sh -- release a lane's agents: the step from MERGED (or a finished report lane) to DONE.
-# Usage: dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune | --superseded] [--session S] [--entry N]
+# Usage: dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune | --superseded] [--session S] [--entry N] [--force]
 #   --yes    the user said yes to releasing this lane's agents. Without it, only while auto-done is
 #            on for the lane (session.sh autodone; off by default), only for a lane whose own pull
 #            request is verified merged (or a done report lane), never an adopted one; the release
@@ -14,6 +14,8 @@
 #            the name the new one needs; the same checks as --prune, without the setting.
 #   --entry N  release one owned agent entry (lane.sh own) in any lane state, closed included: the
 #            user's "release" answer to the old-resources question named it. Its busy check stays.
+#   --force  with --yes and --entry: engine.sh close --force (the user's explicit word to force-close
+#            the lane): the busy check is skipped, a working or blocked agent is stopped and disposed of.
 # Which agents: only the lane's `owned` agent entries, each only while `herdr agent list` shows that
 # name in the recorded pane; an agent of that name in another pane is not the lane's and is left
 # alone. While an agent entry is `creating` or `unconfirmed`, nothing is released: the user is
@@ -35,8 +37,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/done.sh
 . "$HERE/src/done.sh"
 
-USAGE="dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune | --superseded] [--session S] [--entry N]"
-repo="$(pwd)" lane="" yes=0 session="" entry="" com=0 prune=""
+USAGE="dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune | --superseded] [--session S] [--entry N] [--force]"
+repo="$(pwd)" lane="" yes=0 session="" entry="" com=0 prune="" force=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -45,12 +47,14 @@ while [ $# -gt 0 ]; do
         --close-on-merge) com=1; shift ;;
         --prune) prune=prune; shift ;;
         --superseded) prune=superseded; shift ;;
+        --force) force=1; shift ;;
         --entry) need_value "$1" $#; entry="$2"; shift 2 ;;
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
 [ -n "$lane" ] || usage "$USAGE"
+[ "$force" -eq 0 ] || { [ "$yes" -eq 1 ] && [ -n "$entry" ]; } || usage "$USAGE"
 [ -z "$prune" ] || { [ -n "$entry" ] && [ "$yes" -eq 0 ] && [ "$com" -eq 0 ]; } || usage "$USAGE"
 require_tools jq yq git herdr
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
@@ -103,7 +107,7 @@ gone="$(read_json "$file" | jq -r --argjson l "$list" --arg e "$entry" '
     [(.owned // [])[] | select(.kind == "agent" and .status == "owned") | select($e == "" or (.n | tostring) == $e)
      | . as $o | select(any($l.result.agents[]; .name == $o.name and (.pane_id // "") == ($o.pane // "")) | not) | .n] | .[]')"
 busy="$(awk -F'\t' '$4 == "working" || $4 == "blocked" {print $2 " is " $4}' <<<"$mine" | paste -sd ',' -)"
-[ -z "$busy" ] || die "NOT DISPOSED: $busy" 6
+[ -z "$busy" ] || [ "$force" -eq 1 ] || die "NOT DISPOSED: $busy" 6
 
 own_sh() { if [ -f "$(lane_file "$repo" "$lane")" ]; then bash "$HERE/lane.sh" own "$@" --repo "$repo" --lane "$lane"; else bash "$HERE/lane.sh" own "$@" --repo "$repo" --lane "$lane" --closed; fi; }
 [ ! -f "$(lane_file "$repo" "$lane")" ] || bash "$HERE/lane.sh" agents --repo "$repo" --lane "$lane" >/dev/null || die "could not record the agents of lane $lane"

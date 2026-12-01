@@ -36,7 +36,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | --- | --- |
 | `lane.sh new / node / step / reject / retry / ask / asked / answer / dismiss / set / close / clear / show / list` | every write to a lane file |
 | `start.sh [--scratch DIR]` | your session file: run it first |
-| `engine.sh tick / why --lane L / start --lane L --node N / close --lane L [--yes] / pause / resume / loop --ensure` | the one engine: it moves every lane and prints who acts (section 3) |
+| `engine.sh tick / why --lane L / start --lane L --node N / close --lane L [--yes] [--abandon or --force --yes --text WORDS] / pause / resume / loop --ensure` | the one engine: it moves every lane and prints who acts (section 3) |
 | `engine.sh facts [--refresh] [--repo R] [--lane L]` | the GitHub pull request facts cache: its status, or a fetch now (section 3) |
 | `plan-view.sh question / open md\|html / answer / render` | the approval question and the plan's two views (section 3) |
 | `dispose.sh --lane L --repo R [--yes]` | dispose of a finished lane's agents: only on the user's yes (`--yes`), while auto-done is on, or under close-on-merge (the engine's own call) |
@@ -111,7 +111,7 @@ The engine moves every lane; you do what its lines name. After every event, ever
 
 **The approval question.** A human node that approves a plan (it needs, directly or not, a node that the isplan rule of `src/state.sh` marks as a plan node) gets one question, built by `bash "../../scripts/plan-view.sh" question --lane L --dir <scratch>` from the newest plan revision (`<lane>-plan-r<N>.md`; the planner writes each revision once, with its "Changes since revision <n>" section). Options, recommended first: "Approve" (its preview lists the recommended decisions), "See visual plan (HTML)", "See Markdown plan", "Request changes"; without a retry edge on the node, leave the last option out. A view option runs `plan-view.sh open md|html` and asks the same question again; it is never an answer. Write the question and handle free text as `running.md`, "The approval question" says; without a question tool: `--plain`. Under AFK with auto-merge, a second opinion decides and its record links both views.
 
-Node kinds, gates, results, events and the tab rules: [Running nodes and events](../../references/running.md). Done, close, dispose and adopt: [Done, closing and adopting](../../references/closing.md). Atomic lanes: [The atomic lane](../../references/atomic.md). The feedback loop: [The feedback loop](../../references/feedback.md).
+Node kinds, gates, results, events and the tab rules: [Running nodes and events](../../references/running.md). Done, close, dispose and adopt: [Done, closing and adopting](../../references/closing.md). When the user asks to force-close a lane in any state: the `force-close-lane` skill (closing.md, "Force close"). Atomic lanes: [The atomic lane](../../references/atomic.md). The feedback loop: [The feedback loop](../../references/feedback.md).
 
 ## Reports
 
@@ -143,7 +143,7 @@ This chat will be compacted. Anything you would need afterwards that Herdr, git 
 | A standing answer or approval that has no file of its own (new worktrees except a new repository or an unseen gate, an agent limit, how the user wants reports) | `bash "../../scripts/session.sh" add --list standing --text "<the answer, in the user's words>"` |
 | A standing kind for a role, or a standing answer to a startup dialog (folder trust, monorepo imports, opencode folder access "Allow always") | A standing kind choice stays with `kind.sh --remember` in `<scratch>/graph-kinds`, and dialog answers in `<scratch>/graph-dialogs`, as sections 3 and 4 say; `resume.sh` prints both from the session's `scratch` |
 | Work that waits (at the agent limit, after another lane merges, until the user says so), with its prepared brief | A queued lane, after the user approved it as any new lane: `lane.sh new --lane <lane> --pattern <p> --idea "<idea>" --gate "<gate>" --branch <branch> --queued --after slot\|merged:<lane>\|done:<lane>\|user\|now --brief <brief file>`. The engine makes its worktree and starts it when the condition holds (README, "Queued lanes"). Start a `user` lane: `lane.sh set --lane <lane> --key after --value now`. Old session entries: `session.sh migrate-queued` |
-| A lane renamed | `session.sh add --list renames --lane <new> --text "<old> renamed to <new>"` |
+| A lane renamed | `lane.sh rename --lane <old> --to <new>; session.sh add --list renames --lane <new> --text "<old> renamed to <new>"` |
 | AFK, auto-merge and auto-update | only their skills (`session.sh afk`, `automerge`, `autoupdate`); what you decided: `decide.sh` |
 | A user decision about the whole session; a scratch file or pull request not tied to a lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
 | A done criterion beyond the pattern's ("done = merged to main and this window runs the new plugin version": reinstall, restart the panel, confirm) | `lane.sh done-extra --lane L --text "<criterion>"` (add `--after-merge` for work that can only happen after the merge); once checked: `lane.sh done-extra --lane L --met <n>`. A lane is done only when these are met too. A merge with nothing planned after it supersedes the unmet ones and closes the lane (close-on-merge, on by default: [closing](../../references/closing.md)) |

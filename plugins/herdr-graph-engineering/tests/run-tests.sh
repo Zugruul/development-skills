@@ -33,6 +33,11 @@ suite_exit() {
     rm -rf "$TEST_STATE"
 }
 trap suite_exit EXIT
+# a signal (Ctrl-C, timeout's TERM, a closed terminal) exits through the EXIT trap too, so no loop
+# of this run outlives it; engine.sh loop also ends once this run's scratch folder is gone
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 mkdir -p "$TEST_STATE/home" "$TEST_STATE/config" "$TEST_STATE/data" "$TEST_STATE/cache"
 export HOME="$TEST_STATE/home" XDG_CONFIG_HOME="$TEST_STATE/config" XDG_DATA_HOME="$TEST_STATE/data" \
     XDG_CACHE_HOME="$TEST_STATE/cache" XDG_STATE_HOME="$TEST_STATE"

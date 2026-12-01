@@ -43,7 +43,7 @@ You may commit and push the lane branch without asking, and the lane's implement
 While close-on-merge is on (the `settings` skill, `close-on-merge`; **on by default**), a merged lane with no work planned after the merge closes by itself. The merge the user decided replaces every done criterion that is still unmet. Each tick, for a MERGED lane that is not paused:
 
 1. Work planned after the merge keeps today's path, and the tick prints `WAIT <lane> planned after the merge: <what>`. Planned work is a graph node marked `after_merge: true` that is not done, a criterion added with `lane.sh done-extra --text T --after-merge`, or a follow-up lane recorded with `lane.sh set --key follow_up --value <lane>` (`--value ""` clears it).
-2. With nothing planned, the engine reads the pull request again (a gh call: only in a tick with gh actions, the loop's or `engine.sh tick --act`). Only `MERGED` goes on.
+2. With nothing planned, the engine reads the pull request from the facts cache (`gh-facts.json`, filled by the timer's fetcher): no gh call of its own. Only `MERGED` goes on.
 3. Every unmet criterion gets `superseded: {by: "merge of PR #N by <login>", at}` (`lane.sh supersede`). Its text stays. It is never recorded as met.
 4. `dispose.sh --close-on-merge` disposes of the lane's own agents, with the same checks as auto-done (busy agent, feedback due, adopted lane).
 5. The lane moves to DONE, then the close below runs with the permission `close-on-merge on`.
@@ -52,11 +52,27 @@ A close that stops keeps the lane DONE with one question that says why. A dirty 
 
 ## Close
 
-Only `engine.sh close --lane L --repo R [--yes]` closes a lane, and only a DONE one (an unfinished one: `--abandon`, below). While auto-close is on (the `settings` skill, `auto-close`), or close-on-merge holds (above), the tick closes it. While it is off the tick asks one question, "Close lane L?". Ask it TL;DR first ("Question dialogs" in running.md): the first line of the recorded question is the question, and the resource list is the detail. Never drop 'all N resources' or 'the branch stays' from the question, and never drop a loss of build output. The question being asked is not a yes. On the user's yes: `lane.sh answer --lane L --id <id> --text "<their answer>"`, then `engine.sh close --lane L --repo R --yes` at once. A `FORWARD` line comes first (Reviews, step 8): no close runs until the findings are forwarded or declined.
+Only `engine.sh close --lane L --repo R [--yes]` closes a lane, and only a DONE one (an unfinished one: `--abandon` or `--force`, below). While auto-close is on (the `settings` skill, `auto-close`), or close-on-merge holds (above), the tick closes it. While it is off the tick asks one question, "Close lane L?". Ask it TL;DR first ("Question dialogs" in running.md): the first line of the recorded question is the question, and the resource list is the detail. Never drop 'all N resources' or 'the branch stays' from the question, and never drop a loss of build output. The question being asked is not a yes. On the user's yes: `lane.sh answer --lane L --id <id> --text "<their answer>"`, then `engine.sh close --lane L --repo R --yes` at once. A `FORWARD` line comes first (Reviews, step 8): no close runs until the findings are forwarded or declined.
 
 An investigate lane never closes by itself, even with auto-close on: it stays DONE until the user closes it (`engine.sh close --yes`), which also disposes of its agent.
 
 An unfinished lane (any open state, also paused) ends only when the user says so: record their words (`lane.sh answer` or `lane.sh note`), then `engine.sh close --lane L --repo R --abandon --yes --text "<why, in their words>"`. It releases the lane's owned resources like any close, never removes a checkout with changes (it stops and says why), keeps the branch and leaves the pull request as it is. Never move a lane file by hand.
+
+A lane whose definition of done can never be met (a plan-only lane whose pattern wants a draft pull request) moves to DONE only when the user says so: `engine.sh done --lane L --repo R --yes --text "<why, in their words>"`. It records their words on the lane (`user_done`); the close is then the usual one above. A lane gets a new name with `lane.sh rename --lane OLD --to NEW --repo R`: its file, its per-lane folders, its session settings and the other lanes that wait for it by name move with it; its agents, tabs, worktree and branch keep their names.
+
+### Force close
+
+The user may ask to force-close a lane from any state: queued, planning, working, reviewing, landable, merged, done, paused, with open questions or running agents. Only their explicit word does it, never AFK, a setting or your own choice. The `force-close-lane` skill (OpenCode names it `force-close-lane`) asks one confirm question: the lane name, its state and what will be released. Skip the question only when the user already said yes to this force close. Then run `engine.sh close --lane L --repo R --force --yes --text "<their words>"`. It:
+
+1. records the user's words as the close permission ("force-closed on the user's word while STATE: WORDS");
+2. disposes of the lane's agents, also working or blocked ones (`dispose.sh --entry N --yes --force`);
+3. closes its gate and agent tabs (its owned tab entries);
+4. leaves an entry `creating` or `unconfirmed` as it is and transfers it to the user;
+5. removes the worktree only when it is clean; a checkout with changes, ignored files that are not build output or unpushed commits stays, its entry is transferred to the user, and the close prints `KEPT <path>: <why>`;
+6. withdraws every open question;
+7. moves the lane to CLOSED and prints `CLOSED L (force-closed)`.
+
+It never force-pushes, never deletes a branch and never touches the pull request. A failed agent dispose, tab close or Herdr read stops it: `NOT CLOSED: <reason>`, the lane stays open. `restore.sh` brings a force-closed lane back.
 
 The close releases only what the lane recorded at its creation, each by its exact id, and checks a worktree before it removes it (`herdr worktree remove`, never `--force`); the branch is always kept. On `NOT CLOSED: <reason>` the lane stays DONE: show the user the reason. When the user answers the question "Lane L merged, but its close stopped": close it after the fix with `engine.sh close --lane L --yes`, or keep it with `engine.sh pause --lane L`. When they answer "Old lanes left live resources", per entry: release it (`lane.sh own --entry N --owned-by 'user answer'`, then `engine.sh close` or `dispose.sh --entry N`), keep it as the lane's, or leave it alone (`lane.sh own --entry N --not-ours`). For a kept worktree, the user's "keep it" is `lane.sh own --lane L --entry <n> --transferred <question id>`, then close again. A failed release is retried by the next tick. An `unconfirmed` entry (from an old lane file) whose resource a successful Herdr read shows gone is released before the close; a live one still needs the user's answer.
 
