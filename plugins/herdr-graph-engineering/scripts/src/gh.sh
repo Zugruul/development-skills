@@ -189,6 +189,26 @@ gh_after() {
     gh_backoff_set $((now + delay)) "${msg:-rate limited}"
 }
 
+# gh_call_log ARGS...: with HERDR_GRAPH_GH_LOG=on (off by default), one line per gh call that runs
+# in ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/gh/calls.log: the time, the caller (the first
+# frame outside this file: script:line function) and the first two gh arguments, tab-separated.
+# It counts the real calls; never fails its caller.
+gh_call_log() {
+    [ "${HERDR_GRAPH_GH_LOG:-off}" = on ] || return 0
+    local i=1 caller a args="gh"
+    while [ "$i" -lt "${#BASH_SOURCE[@]}" ] && [ "${BASH_SOURCE[$i]##*/}" = gh.sh ]; do i=$((i + 1)); done
+    caller="$(basename "${BASH_SOURCE[$i]:-${0:-?}}"):${BASH_LINENO[$((i - 1))]:-?} ${FUNCNAME[$i]:-main}"
+    for a in "${1:-}" "${2:-}"; do
+        case "$a" in
+            *[Tt][Oo][Kk][Ee][Nn]*=* | *[Ss][Ee][Cc][Rr][Ee][Tt]*=* | *[Pp][Aa][Ss][Ss]*=* | *[Aa]uthorization:*) a="${a%%[=:]*}=***" ;;
+            gh[pousr]_* | github_pat_*) a="***" ;;
+        esac
+        [ -z "$a" ] || args="$args ${a//[$'\t\r\n']/ }"
+    done
+    mkdir -p "$(gh_state_dir)" 2>/dev/null || return 0
+    printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$caller" "$args" >>"$(gh_state_dir)/calls.log" 2>/dev/null || true
+}
+
 # gh_call ARGS...: gh ARGS through the guard, the budget and the backoff (see above)
 gh_call() {
     local why of ef rc
@@ -202,6 +222,7 @@ gh_call() {
         printf 'GitHub calls wait: %s (gh %s)\n' "$GH_DEFER_WHY" "${1:-}${2:+ $2}" >&2
         return "$GH_DEFER_EXIT"
     fi
+    gh_call_log "$@"
     of="$(mktemp "${TMPDIR:-/tmp}/herdr-gh-out.XXXXXX" 2>/dev/null)" || of=""
     ef="$(mktemp "${TMPDIR:-/tmp}/herdr-gh-err.XXXXXX" 2>/dev/null)" || ef=""
     if [ -z "$of" ] || [ -z "$ef" ]; then
