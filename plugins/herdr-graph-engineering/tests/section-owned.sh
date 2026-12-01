@@ -224,6 +224,40 @@ check "the user's keep it: transferred, the lane closes" "CLOSED su" "$(ow engin
 check "nothing removed" "1" "$([ -d "$W_TMP/wt-su" ] && echo 1 || echo 0)"
 check "the branch is kept" "feat/su" "$(git -C "$W_REPO" branch --list feat/su | tr -d ' *+')"
 
+echo "== owned: an unfinished lane ends only on the user's word (close --abandon) =="
+git -C "$W_REPO" branch feat/ab
+ow lane new --repo "$W_REPO" --lane ab --pattern solo --idea x --gate true --branch feat/ab >/dev/null
+out="$(ow engine close --repo "$W_REPO" --lane ab --yes 2>&1)"
+check "a working lane: a plain close is refused" "only a done lane closes" "$out"
+check "the refusal names the way to end it" "--abandon" "$out"
+out="$(ow engine close --repo "$W_REPO" --lane ab --abandon 2>&1)"; rc=$?
+check_rc "--abandon without the user's yes is refused" 6 "$rc"
+check "it asks for the user's word" "ask the user" "$out"
+check "the lane stays open" "1" "$([ -f "$W_DIR/ab.yaml" ] && echo 1 || echo 0)"
+ow engine pause --repo "$W_REPO" --lane ab --text "obsolete" >/dev/null 2>&1
+ow lane own --repo "$W_REPO" --lane ab --kind tab --id t-ab --workspace w1 >/dev/null
+wst '{"tabs": {"t-ab": {"tab_id": "t-ab", "workspace_id": "w1"}}}'
+out="$(ow engine close --repo "$W_REPO" --lane ab --abandon --yes --text "obsolete after the new panel" 2>&1)"; rc=$?
+check_rc "a paused working lane ends with --abandon --yes" 0 "$rc"
+check "it says the lane was abandoned" "CLOSED ab (abandoned)" "$out"
+check "its owned tab is released" "tab close t-ab" "$(cat "$W_TMP/calls.log")"
+check "the user's word is recorded as the permission" "abandoned on the user's word" "$(wl ab '.close_permission.text')"
+check "with the reason" "obsolete after the new panel" "$(wl ab '.close_permission.text')"
+check "and as the user's" "user" "$(wl ab '.close_permission.by')"
+ow engine tick --repo "$W_REPO" --no-gh >/dev/null 2>&1
+check "the tick records it closed" "closed" "$(wl ab .state)"
+check "the branch stays" "feat/ab" "$(git -C "$W_REPO" branch --list feat/ab | tr -d ' *+')"
+ow lane new --repo "$W_REPO" --lane ad --pattern solo --idea x --gate true --branch feat/ad >/dev/null
+ow lane own --repo "$W_REPO" --lane ad --kind worktree --id x --workspace w-ad --path "$W_TMP/wt-ad" >/dev/null
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-ad" -b feat/ad
+wst "$(jq -cn --arg p "$W_TMP/wt-ad" '{workspaces: [{workspace_id: "w-ad", worktree: {checkout_path: $p}}]}')"
+echo x >"$W_TMP/wt-ad/new.txt"; git -C "$W_TMP/wt-ad" add new.txt
+out="$(ow engine close --repo "$W_REPO" --lane ad --abandon --yes 2>&1)"; rc=$?
+check_rc "--abandon never removes a checkout with changes" 6 "$rc"
+check "it says why" "worktree kept: the checkout has uncommitted changes" "$out"
+check "the checkout is still there" "1" "$([ -f "$W_TMP/wt-ad/new.txt" ] && echo 1 || echo 0)"
+check "the lane stays open" "1" "$([ -f "$W_DIR/ad.yaml" ] && echo 1 || echo 0)"
+
 git -C "$W_REPO" worktree prune 2>/dev/null
 rm -rf "$W_TMP"
 unset XDG_CONFIG_HOME
