@@ -249,7 +249,10 @@ N_CLOCK=1010700; ns notify reconcile --session graph --full >/dev/null 2>&1
 check_absent "auto-merge off: nothing merged" "pr merge" "$(cat "$N_TMP/gh.log" 2>/dev/null)"
 ns session automerge on --repo "$N_REPO" --lane mr >/dev/null
 ns notify reconcile --session graph --full >/dev/null 2>&1
-check "on: the engine's tick merges it" "pr merge https://github.com/o/r/pull/8" "$(cat "$N_TMP/gh.log" 2>/dev/null)"
+check_absent "on: an event never merges (no gh on the event path)" "pr merge" "$(cat "$N_TMP/gh.log" 2>/dev/null)"
+ns ghfacts fetch --repo "$N_REPO" >/dev/null 2>&1
+ns engine tick --act --repo "$N_REPO" >/dev/null 2>&1
+check "on: the timer's tick merges it" "pr merge https://github.com/o/r/pull/8" "$(cat "$N_TMP/gh.log" 2>/dev/null)"
 check_absent "no merge-ready event is left for the chat" "merge-ready" "$(ns notify list --session graph)"
 check "the events code has no merge check of its own" "0" "$(grep -c 'merge.sh' "$PLUGIN/scripts/src/events.sh")"
 lane_close_fixture ns "$N_REPO" mr >/dev/null

@@ -66,7 +66,8 @@ fx lane set --repo "$F_REPO" --lane h --key pr --value https://github.com/o/r/pu
 fx lane done-extra --repo "$F_REPO" --lane h --text "live check after a restart" >/dev/null
 fpr="$(jq -cn --arg h "$(git -C "$F_TMP/wt-h" rev-parse HEAD)" '{number: 7, url: "https://github.com/o/r/pull/7", state: "MERGED", isDraft: false, reviewDecision: "", headRefName: "feat/h", headRefOid: $h, createdAt: "2999-01-01T00:00:00Z"}')"
 jq -cn --argjson p "$fpr" '{($p.url): $p}' >"$F_TMP/gh.json"
-jq -cn --argjson p "$fpr" '{fetched: 9999999999, lanes: {h: [$p]}}' >"$F_REPO/.git/herdr-graph/prs.json"
+# the facts cache, as the timer's fetcher fills it (the events read only the cache)
+fx ghfacts fetch --repo "$F_REPO" >/dev/null 2>&1
 fx notify reconcile --session graph >/dev/null 2>&1
 check "the held lane has an event with the criterion" "h/- held live check after a restart" "$(flist)"
 fx notify ack --session graph --lane h --reason held >/dev/null

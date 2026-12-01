@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2030,SC2031  # each runner sets PATH for its own subshell only
 # section-engine.sh -- sourced by run-tests.sh; do not run standalone.
 # The stored lane state (src/state.sh, lane.sh transition) and the engine that writes it
 # (engine.sh tick, migrate, pause): one writer, the state the node facts prove, a one-way
@@ -10,7 +11,7 @@ E_REPO="$E_TMP/repo"
 git init -q -b main "$E_REPO" && git -C "$E_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 E_DIR="$E_REPO/.git/herdr-graph"
 mkdir -p "$E_TMP/gh"
-en() { local s="$1"; shift; (cd "$E_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$E_TMP" GH_STUB_DIR="$E_TMP/gh" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+en() { local s="$1"; shift; (cd "$E_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$E_TMP" GH_STUB_DIR="$E_TMP/gh" NO_COLOR=1 && gh_run "$s" "$@"); }
 estate() { yq -r '.state' "$E_DIR/$1.yaml"; }
 # the old section (status.sh), as the new states name it: MERGING and WAITING TO MERGE are a
 # landable lane when every node finished, else the lane works
