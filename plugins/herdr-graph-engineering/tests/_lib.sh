@@ -62,7 +62,8 @@ gh_fill() { # [repo]: the GitHub facts cache of the repository (else the current
     local f
     f="$(git -C "${1:-.}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/herdr-graph/gh-facts.json"
     [ ! -f "$f" ] || { jq '.fetched_at = null' "$f" >"$f.tmp" && mv "$f.tmp" "$f"; }
-    rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/gh/status.json"
+    # the backoff lives in status.json and in the gh budget file (#668)
+    rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/gh/status.json" "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/gh/budget"
     bash "$PLUGIN/scripts/ghfacts.sh" fetch >/dev/null 2>&1
 }
 
