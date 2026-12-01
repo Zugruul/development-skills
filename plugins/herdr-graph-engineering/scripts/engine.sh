@@ -67,6 +67,12 @@
 #       review lane prints FORWARD <lane> <pr url> <owner repo> <owner lane> <agent|-> <node|->
 #       (review-owner.sh) instead of the close question, and no close runs, until its findings were
 #       forwarded or declined (lane.sh set --key forwarded).
+#   engine.sh close --lane L --abandon --yes [--text WHY] [--question ID]   an unfinished lane (any open
+#       state, also paused) -> CLOSED, only on the user's word (--yes), recorded as its close permission
+#       ("abandoned on the user's word while STATE: WHY"). The same release of owned entries as above (a
+#       checkout with changes, ignored files that are not build output or unpushed commits is never
+#       removed: the lane stays open and it says why); no PR read, no forward check; the branch and
+#       the pull request stay as they are.
 #   Close on merge (the close-on-merge setting, on by default): a MERGED lane, not paused, whose own
 #       pull request a new read shows MERGED and with no work planned after the merge (a node marked
 #       after_merge not done, an after-merge criterion, a follow-up lane: src/done.sh after_merge_lines)
@@ -108,11 +114,11 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
 
-USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID]"
+USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-lane="" huntil="" repos="" text="" no_gh=0 act=0 refresh=0 yes=0 qid="" wait=0 node="" kindopt=""
+lane="" huntil="" repos="" text="" no_gh=0 act=0 refresh=0 yes=0 abandon=0 qid="" wait=0 node="" kindopt=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
@@ -128,6 +134,7 @@ $2"; shift 2 ;;
         --kind) need_value "$1" $#; kindopt="$2"; shift 2 ;;
         --ensure) text=ensure; shift ;;
         --yes) yes=1; shift ;;
+        --abandon) abandon=1; shift ;;
         --question) need_value "$1" $#; qid="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
@@ -1082,10 +1089,20 @@ close_lane() {
     [ -f "$f" ] || die "NO LANE: $lane" 6
     lj="$(read_json "$f")"
     st="$(jq -r '.state // ""' <<<"$lj")"
-    [ "$st" = "done" ] || die "NOT CLOSED: lane $n is $st; only a done lane closes" 6
-    [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $n is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
+    # --abandon: an unfinished (or paused) lane ends, only on the user's word, recorded; the same
+    # release of owned entries (a checkout with changes is never removed); the branch and the pull
+    # request stay as they are
+    if [ "$abandon" -eq 1 ]; then
+        [ "$yes" -eq 1 ] || die "NOT CLOSED: --abandon ends lane $n ($st) only on the user's word; ask the user, then engine.sh close --lane $n --abandon --yes [--text WHY]" 6
+    else
+        [ "$st" = "done" ] || die "NOT CLOSED: lane $n is $st; only a done lane closes (to end an unfinished lane on the user's word: engine.sh close --lane $n --abandon --yes --text WHY)" 6
+        [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $n is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
+    fi
     # permission, recorded
-    if [ "$yes" -eq 1 ]; then
+    if [ "$abandon" -eq 1 ]; then
+        perm="abandoned on the user's word${qid:+ (question $qid)} while $st${text:+: $text}"
+        lane_sh note --repo "$r" --lane "$n" --text "close: $perm" >/dev/null
+    elif [ "$yes" -eq 1 ]; then
         perm="the user said yes${qid:+ (question $qid)}"
         lane_sh note --repo "$r" --lane "$n" --text "close: $perm" >/dev/null
     elif [ "$(jq -r '.close_permission.by // ""' <<<"$lj")" != "" ]; then
@@ -1104,11 +1121,11 @@ close_lane() {
     why="$(unsure_entries "$lj")"
     [ -z "$why" ] || die "NOT CLOSED: $why; ask the user" 6
     # a review lane offers its findings to the reviewed pull request's owner first
-    if [ -n "$(forwards "$lj")" ]; then
+    if [ "$abandon" -eq 0 ] && [ -n "$(forwards "$lj")" ]; then
         die "NOT CLOSED: the findings of review lane $n were neither forwarded nor declined; forward them (the FORWARD line of engine.sh tick) or lane.sh set --key forwarded --value declined" 6
     fi
     url="$(jq -r "$PR_JQ" <<<"$lj")"
-    if [ -n "$url" ] || [ -n "$(jq -r '.facts.pr.url // ""' <<<"$lj")" ]; then
+    if [ "$abandon" -eq 0 ] && { [ -n "$url" ] || [ -n "$(jq -r '.facts.pr.url // ""' <<<"$lj")" ]; }; then
         [ "$(jq -r '.facts.pr.state // ""' <<<"$lj")" = MERGED ] || { lane_sh facts --repo "$r" --lane "$n" --key pr --value '{"state":"UNKNOWN","error":"read again for the close"}' >/dev/null
             bash "$HERE/ghfacts.sh" refresh --repo "$r" >/dev/null 2>&1; gh_cache_load "$r"; own_pr "$r" "$f"; }
         lj="$(read_json "$f")"
@@ -1124,9 +1141,9 @@ close_lane() {
         lane_sh note --repo "$r" --lane "$n" --text "close failed: $fails" >/dev/null
         die "NOT CLOSED: close failed: $fails" 6
     fi
-    out="$(HERDR_GRAPH_ENGINE_CLOSE=1 bash "$HERE/lane.sh" close --repo "$r" --lane "$n" ${perm:+--permission "$perm"} 2>&1)" || die "${out:-NOT CLOSED: lane.sh close refused}" 6
+    out="$(HERDR_GRAPH_ENGINE_CLOSE=1 HERDR_GRAPH_ENGINE_ABANDON="$([ "$abandon" -eq 1 ] && echo 1)" bash "$HERE/lane.sh" close --repo "$r" --lane "$n" ${perm:+--permission "$perm"} 2>&1)" || die "${out:-NOT CLOSED: lane.sh close refused}" 6
     [ -n "${IN_ACT:-}" ] || { repos="$r"; tick >/dev/null; }
-    printf 'CLOSED %s\n' "$n"
+    if [ "$abandon" -eq 1 ]; then printf 'CLOSED %s (abandoned)\n' "$n"; else printf 'CLOSED %s\n' "$n"; fi
 }
 
 why_lane() { # one line: shown, reason, next, since
@@ -1180,7 +1197,7 @@ facts)
         done < <(repo_list)
     fi ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
-close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes]"; close_lane ;;
+close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes] [--abandon [--text WHY]]"; close_lane ;;
 start)
     [ -n "$lane" ] && [ -n "$node" ] || usage "engine.sh start --lane L --node N [--kind K] [--repo DIR]"
     r="$(repo_list | head -1)"

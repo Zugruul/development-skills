@@ -682,15 +682,21 @@ close)
     # the close permission (the user's yes, recorded, or auto-close on), and its own PR not open
     lj="$(read_json "$file")" || die "could not read $file"
     st="$(jq -r '.state // ""' <<<"$lj")"
-    [ "$st" = "done" ] || die "NOT CLOSED: lane $lane is ${st:-not migrated}; only a done lane closes (engine.sh close)" 6
-    [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $lane is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
+    # engine.sh close --abandon (HERDR_GRAPH_ENGINE_ABANDON, the user's word as --permission): an
+    # unfinished or paused lane ends; its PR is not read and stays as it is
+    abandon="${HERDR_GRAPH_ENGINE_ABANDON:-}"
+    [ -z "$abandon" ] || [ -n "$permission" ] || die "NOT CLOSED: lane $lane is abandoned only on the user's word (engine.sh close --abandon --yes)" 6
+    if [ -z "$abandon" ]; then
+        [ "$st" = "done" ] || die "NOT CLOSED: lane $lane is ${st:-not migrated}; only a done lane closes (engine.sh close)" 6
+        [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $lane is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
+    fi
     if [ -z "$permission" ] && [ -z "$(jq -r '.close_permission.by // ""' <<<"$lj")" ]; then
         case "$(toggle_state autoclose "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$repo" "$lane")" in
             "on "*) permission="auto-close on" ;;
             *) die "NOT CLOSED: lane $lane has no close permission: ask the user, then engine.sh close --yes (or auto-close)" 6 ;;
         esac
     fi
-    if [ -n "$(jq -r '(.pr // "") + (.facts.pr.url // "")' <<<"$lj")" ]; then
+    if [ -z "$abandon" ] && [ -n "$(jq -r '(.pr // "") + (.facts.pr.url // "")' <<<"$lj")" ]; then
         case "$(jq -r '.facts.pr.state // ""' <<<"$lj")" in
             MERGED | CLOSED) ;;
             OPEN) die "NOT CLOSED: PR #$(jq -r '.facts.pr.number // "?"' <<<"$lj") is open; close it on GitHub or merge it" 6 ;;
