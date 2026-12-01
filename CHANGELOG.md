@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.57.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): print every setting at session start and after a compaction (#688) (`bf469439`)
+
 ### v0.56.0 — 2026-12-01
 
 - feat(herdr-graph-engineering): queued lanes are graph lanes the engine starts (#683) (`39591537`)
