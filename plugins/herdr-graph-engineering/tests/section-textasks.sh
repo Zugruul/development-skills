@@ -147,5 +147,26 @@ yq -i '.owner = "other-orch"' "$T_DIR/t.yaml"
 check "another orchestrator's lane shows NEEDS YOU too" "NEEDS YOU (1)" "$(ts status --text --repo "$T_REPO")"
 check "with the asked text" "asks: Both work. Should I keep the old API or remove it?" "$(ts status --text --repo "$T_REPO")"
 
+# a RESULT question line shows the NEED line above it, not only its report path
+rm -f "$T_DIR/live.json"
+tstate idle "⏺ I checked both.
+
+⏺ NEED DECISION: keep or drop the old flag?
+
+NODE investigate RESULT: question /tmp/q.md
+$T_BOX"
+check "a RESULT question shows the asked text" "asks: NEED DECISION: keep or drop the old flag?" "$(ts status --text --repo "$T_REPO")"
+check "drift.sh too" "claude-t asks: NEED DECISION: keep or drop the old flag?" "$(ts drift --repo "$T_REPO")"
+
+# shellcheck disable=SC2016  # backticks in the expected text are text
+{
+echo "== text asks: the briefs ask for a marker, the orchestrator records relayed asks =="
+for r in "$PLUGIN"/roles/*.md; do
+    check "role ${r##*/}: asks with a NEED line" 'starts `NEED <WHAT>:`' "$(awk '/^## Ask/{f=1; next} /^## /{f=0} f' "$r")"
+done
+check "the review brief asks with a NEED line" 'starts `NEED <WHAT>:`' "$(cat "$PLUGIN/references/review-brief.md")"
+check "the orchestrator records a relayed ask" 'session.sh add --list needs --text "<lane>/<node> (<agent>) asks: <the ask>"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+}
+
 rm -rf "$T_TMP"
 unset -f ts tparse task tmsg tstate tjson
