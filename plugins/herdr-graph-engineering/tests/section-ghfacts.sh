@@ -191,6 +191,15 @@ gf engine tick --repo "$G_REPO" >/dev/null 2>&1
 check "a branch-only lane shows the stale facts' error" "GitHub facts stale since" "$(yq -r '.facts.pr.error // ""' "$G_DIR/onlybranch.yaml")"
 check_absent "not that the branch has no facts yet" "no GitHub facts yet for branch" "$(yq -r '.facts.pr.error // ""' "$G_DIR/onlybranch.yaml")"
 
+echo "== ghfacts: the repository's definition of done in the lane folder is no lane file =="
+# done.sh set --level repo writes <lane folder>/done.yaml, a list: the fetcher must not fail on it
+rm -rf "$G_TMP/state" "$G_TMP/gh.log" "$G_DIR/gh-facts.json"
+printf -- '- gate: tests\n- draft-pr\n' >"$G_DIR/done.yaml"
+out="$(gf ghfacts fetch --repo "$G_REPO" 2>&1)"
+check_absent "done.yaml is not read as a lane file" "lane file done.yaml could not be read" "$out"
+check "the query is still sent" "pullRequest(number: 7)" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
+rm -f "$G_DIR/done.yaml"
+
 echo "== ghfacts: a jq filter variable spliced into a larger filter is parenthesised =="
 # PR_JQ ends in `if ... end`: jq 1.7 rejects `... end as $x` (#666). Every splice of it into a
 # larger program wraps it: ($PR_JQ) or ('"$PR_JQ"').
