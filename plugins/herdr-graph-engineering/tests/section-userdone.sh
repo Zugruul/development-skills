@@ -15,13 +15,13 @@ ul() { yq -r "$2" "$U_DIR/$1.yaml"; }
 
 echo "== userdone: the user marks a lane done (engine.sh done) =="
 us lane new --repo "$U_REPO" --lane u1 --pattern solo --idea "plan only" --gate true --branch feat/u1 >/dev/null
-out="$(us engine done --repo "$U_REPO" --lane u1 --text "plan only, no pull request" 2>&1)"; rc=$?
+out="$(us engine "done" --repo "$U_REPO" --lane u1 --text "plan only, no pull request" 2>&1)"; rc=$?
 check_rc "without --yes it is refused" 6 "$rc"
 check "and says it waits for the user's word" "only on the user's word" "$out"
 check "the lane is still working" "working" "$(ul u1 .state)"
-out="$(us engine done --repo "$U_REPO" --lane u1 --yes 2>&1)"; rc=$?
+out="$(us engine "done" --repo "$U_REPO" --lane u1 --yes 2>&1)"; rc=$?
 check_rc "without a reason it is refused" 2 "$rc"
-out="$(us engine done --repo "$U_REPO" --lane u1 --yes --text "plan only, no pull request" 2>&1)"; rc=$?
+out="$(us engine "done" --repo "$U_REPO" --lane u1 --yes --text "plan only, no pull request" 2>&1)"; rc=$?
 check_rc "with --yes and the reason it is done" 0 "$rc"
 check "it says so" "DONE u1 (done on the user's word while working: plan only, no pull request)" "$out"
 check "the lane is DONE" "done" "$(ul u1 .state)"
@@ -29,16 +29,16 @@ check "the reason is recorded" "done on the user's word while working: plan only
 check "and in the history" "state working -> done: done on the user's word" "$(ul u1 '.history | join("\n")')"
 us engine tick --repo "$U_REPO" >/dev/null 2>&1
 check "a tick keeps it DONE" "done" "$(ul u1 .state)"
-check "again: nothing to do" "SAME u1 done" "$(us engine done --repo "$U_REPO" --lane u1 --yes --text again 2>&1)"
+check "again: nothing to do" "SAME u1 done" "$(us engine "done" --repo "$U_REPO" --lane u1 --yes --text again 2>&1)"
 check "the usual close follows" "CLOSED u1" "$(us engine close --repo "$U_REPO" --lane u1 --yes 2>&1)"
 us lane new --repo "$U_REPO" --lane u2 --pattern solo --idea x --gate true >/dev/null
 us engine pause --repo "$U_REPO" --lane u2 --text hold >/dev/null 2>&1
-check "a paused lane can be done too" "DONE u2" "$(us engine done --repo "$U_REPO" --lane u2 --yes --text "not needed" 2>&1)"
+check "a paused lane can be done too" "DONE u2" "$(us engine "done" --repo "$U_REPO" --lane u2 --yes --text "not needed" 2>&1)"
 out="$(cd "$U_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" transition --repo "$U_REPO" --lane u2 --to working --reason x 2>&1)"; rc=$?
 check_rc "done does not go back by a move" 6 "$rc"
 out="$(us lane set --repo "$U_REPO" --lane u2 --key user_done --value x 2>&1)"; rc=$?
 check_rc "only engine.sh done records the user's word" 6 "$rc"
-out="$(us engine done --repo "$U_REPO" --lane nope --yes --text x 2>&1)"; rc=$?
+out="$(us engine "done" --repo "$U_REPO" --lane nope --yes --text x 2>&1)"; rc=$?
 check_rc "no such lane" 6 "$rc"
 
 echo "== userdone: lane.sh rename gives a lane a new name =="
