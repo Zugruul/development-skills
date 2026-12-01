@@ -39,10 +39,12 @@ check_rc "add appends a standing answer" 0 "$rc"
 check "add prints the item's id" "ADDED standing 1" "$out"
 r session add --list standing --text "opencode folder access: Allow always" >/dev/null
 check "both standing answers are kept" "2" "$(yq -r '.standing | length' "$SESS")"
-out="$(r session add --list queued --text "add the panel shortcut" 2>&1)"; rc=$?
-check_rc "a queued lane needs its lane name" 2 "$rc"
-r session add --list queued --lane panel-shortcut --repo "$R_REPO" --ref "$R_SCRATCH/panel-shortcut-brief.md" --text "add the panel shortcut" >/dev/null
-check "a queued lane keeps its brief path" "$R_SCRATCH/panel-shortcut-brief.md" "$(yq -r '.queued[0].ref' "$SESS")"
+out="$(r session add --list queued --lane panel-shortcut --text "add the panel shortcut" 2>&1)"; rc=$?
+check_rc "a queued lane is not a session entry" 2 "$rc"
+check "it is queued as a lane" "lane.sh new --queued" "$out"
+mkdir -p "$R_SCRATCH" && printf 'brief\n' >"$R_SCRATCH/panel-shortcut-brief.md"
+r lane new --repo "$R_REPO" --lane panel-shortcut --pattern solo --idea "add the panel shortcut" --gate true --branch feat/panel-shortcut --queued --after user --brief "$R_SCRATCH/panel-shortcut-brief.md" >/dev/null
+check "a queued lane keeps its brief path" "$R_SCRATCH/panel-shortcut-brief.md" "$(yq -r '.queue.brief' "$R_REPO/.git/herdr-graph/panel-shortcut.yaml")"
 r session add --list renames --text "lane kinds renamed to ask-agent-kind" >/dev/null
 r session add --list notes --text "the user decides merges; keep the 3-agent limit" >/dev/null
 r session add --list files --ref "$R_SCRATCH/rev-1-posting.md" --text "posting file for PR 41" >/dev/null
@@ -59,8 +61,8 @@ check_rc "del removes an item by id" 0 "$rc"
 check_absent "the item is gone" "temporary" "$(cat "$SESS")"
 out="$(r session del --list standing --id 999 2>&1)"; rc=$?
 check_rc "del of an unknown id is refused" 6 "$rc"
-r session add --list queued --lane gone-lane --text "x" >/dev/null
-r session del --list queued --lane gone-lane >/dev/null
+r session add --list notes --lane gone-lane --text "x" >/dev/null
+r session del --list notes --lane gone-lane >/dev/null
 check_absent "del --lane removes a lane's items" "gone-lane" "$(cat "$SESS")"
 check "find names the session of a pane" "graph" "$(r session find --pane w1:p1)"
 out="$(r session find --pane w9:p9 2>&1)"; rc=$?
@@ -261,6 +263,15 @@ check_rc "the session-start hook succeeds" 0 "$rc"
 check "it injects the picture as context" "SessionStart" "$(jq -r '.hookSpecificOutput.hookEventName' <<<"$out" 2>&1)"
 check "the context is the resume block" "RESUME graph" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$out" 2>&1)"
 check "the context points at the skill's resume section" "After a compaction" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$out" 2>&1)"
+check "it shows the user every setting and its value" "SETTINGS" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
+check "the settings message names auto-merge" "AUTOMERGE off" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
+check "the settings message names the feedback loop" "FEEDBACK off" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
+check "the context holds the settings too" "SETTINGS (/herdr-graph-engineering:settings" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$out" 2>&1)"
+r session setting auto-merge on >/dev/null 2>&1
+out="$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | r resume --hook session-start 2>&1)"
+check "a setting persists into the next session start" "AUTOMERGE on (session)" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
+check "resume.sh --settings prints only the settings" "AUTOMERGE on (session)" "$(r resume --settings 2>&1)"
+r session setting auto-merge off >/dev/null 2>&1
 out="$(printf '{}' | R_PANE=w5:p5 r resume --hook session-start 2>&1)"; rc=$?
 check_rc "session-start in another chat succeeds" 0 "$rc"
 check_rc "and injects nothing" 0 "${#out}"
@@ -269,7 +280,7 @@ check_rc "a hook never fails the chat, even without its tools" 0 "$rc"
 
 HJ="$PLUGIN/hooks/hooks.json"
 check "the plugin ships Claude Code hooks" "PreCompact" "$(jq -r '.hooks | keys | join(" ")' "$HJ" 2>&1)"
-check "the session-start hook fires after a compaction only" "compact" "$(jq -r '.hooks.SessionStart[0].matcher' "$HJ" 2>&1)"
+check "the session-start hook fires at startup, resume and after a compaction" "startup|resume|compact" "$(jq -r '.hooks.SessionStart[0].matcher' "$HJ" 2>&1)"
 check "the pre-compact hook runs resume.sh" 'resume.sh" --hook pre-compact' "$(jq -r '.hooks.PreCompact[0].hooks[0].command' "$HJ" 2>&1)"
 check "the session-start hook runs resume.sh" 'resume.sh" --hook session-start' "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$HJ" 2>&1)"
 # shellcheck disable=SC2016  # the literal variable name
@@ -282,7 +293,7 @@ check "orchestrate: runs resume first" 'bash "../../scripts/resume.sh"' "$orch"
 check "orchestrate: is woken instead of listening to every agent" "the plugin wakes you" "$orch"
 check "orchestrate: records its pane in the session" 'start.sh" --scratch' "$orch"
 check "orchestrate: keeps standing answers in the session file" "session.sh\" add --list standing" "$orch"
-check "orchestrate: queued lanes go in the session file" "add --list queued" "$orch"
+check "orchestrate: queued lanes are lanes" "--queued --after" "$orch"
 check "orchestrate: extra done criteria go in the lane file" "lane.sh done-extra" "$orch"
 check "orchestrate: follow-ups go in the lane file" "lane.sh note" "$orch"
 check "orchestrate: never stores secrets" "Never store a token" "$orch"

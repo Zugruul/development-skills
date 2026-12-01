@@ -21,6 +21,7 @@
 # Prints, for a finished run:
 #   GATE PASS|FAIL <node> EXIT=<n> (<elapsed>, <n> ok, <n> FAIL, log: <path>)
 #   GATE FAILED TESTS <node>: <names>                          (lines starting FAIL or not ok)
+#   GATE VS MAIN <node>: VS MAIN ... or NO BASELINE ...          (a failed run, baseline.sh compare)
 #   GATE CHECKOUT CHANGED <node>: <git status lines> | restore: git -C DIR checkout -- PATHS
 # GATE STARTED <node> RUN=<id> (--detach); GATE TIMEOUT <node> RUN=<id> (exit 5: still running,
 # wait again); GATE LOST <node> RUN=<id> (exit 4: its process is gone without an EXIT line).
@@ -111,6 +112,13 @@ print_result() { # facts JSON of a finished run
         "$(gate_dur "$(jq -r '.elapsed // 0' <<<"$f")")" "$(jq -r '.ok // 0' <<<"$f")" "$(jq -r '.fail // 0' <<<"$f")" "$(jq -r '.log // ""' <<<"$f")"
     names="$(jq -r '.failed // [] | .[:10] | join("; ")' <<<"$f")"
     [ -z "$names" ] || printf 'GATE FAILED TESTS %s: %s\n' "$node" "$names"
+    # a failed run against the shared baseline of its main commit (baseline.sh): only a read, it
+    # never runs the suite on main itself
+    if [ "$code" != 0 ] && [ -f "$(jq -r '.log // ""' <<<"$f")" ]; then
+        local vs vrc
+        vs="$(bash "$HERE/baseline.sh" compare --repo "$(jq -r --arg r "$repo" '.dir // $r' <<<"$f")" --cmd "$cmd" --log "$(jq -r '.log' <<<"$f")" --exit "$code" 2>/dev/null)"; vrc=$?
+        case "$vrc" in 0 | 1 | 3 | 4) printf 'GATE VS MAIN %s: %s\n' "$node" "$(tail -n 1 <<<"$vs")" ;; esac
+    fi
     changed="$(jq -r '.changed // [] | .[]' <<<"$f" | trimmed | paste -sd ',' - | sed 's/,/, /g')"
     if [ -n "$changed" ]; then
         dir="$(jq -r '.dir // ""' <<<"$f")"

@@ -25,6 +25,16 @@ test('prLabel names draft, review and checks', () => {
   assert.equal(prLabel(p), '#790 · open · review required · checks pass');
 });
 
+test('prLabel names each check of the facts cache list, not [object Object]', () => {
+  const [base] = FIXTURE.lanes.find((l) => l.lane === 'review-pr-790')?.prs ?? [];
+  assert.ok(base);
+  const p = {...base, state: 'MERGED' as const, checks: [
+    {__typename: 'CheckRun', name: 'tests', status: 'COMPLETED', conclusion: 'SUCCESS'},
+    {__typename: 'StatusContext', context: 'ci/lint', state: 'PENDING'},
+  ]};
+  assert.equal(prLabel(p), '#790 · merged · checks tests success, ci/lint pending');
+});
+
 test('gateBar fills width cells and shows a failure with at least one cell', () => {
   const b = gateBar(212, 3, 340, 20);
   assert.equal(b.ok.length + b.bad.length + b.rest.length, 20);

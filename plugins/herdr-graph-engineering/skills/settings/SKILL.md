@@ -1,6 +1,6 @@
 ---
 name: settings
-description: Turns a graph engineering setting on or off, or shows it - afk, auto-merge, auto-done, auto-close, auto-update, feedback, ignore-ci, ci-local - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
+description: Turns a graph engineering setting on or off, or shows it - afk, auto-merge, auto-done, auto-close, prune, auto-update, auto-compact, feedback, ignore-ci, ci-local - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
 allowed-tools: Bash, AskUserQuestion
 ---
 
@@ -10,7 +10,7 @@ allowed-tools: Bash, AskUserQuestion
 
 Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: a setting name, `on`, `off`, `status` or `clear`, and a scope.
 
-Every setting is **off by default**, except `close-on-merge`, which is on. A new orchestrator session starts with these defaults. **Only the user's command changes one**: never from other words, from AFK or from another setting.
+Every setting is **off by default**, except `close-on-merge` and `prune`, which are on. Settings are kept in the session file, so they persist across sessions and compactions; at session start and after a compaction the plugin prints every setting and its value (`resume.sh --settings` prints them at any time). **Only the user's command changes one**: never from other words, from AFK or from another setting.
 
 ## The table
 
@@ -21,7 +21,9 @@ Every setting is **off by default**, except `close-on-merge`, which is on. A new
 | `auto-done` | on, off, status | off | session, repository, lane | no | releases a merged lane's agents, then DONE |
 | `auto-close` | on, off, status | off | session, repository, lane | no | closes a DONE lane and releases what it created (`engine.sh close`) |
 | `close-on-merge` | on, off, status, clear | **on** (`HERDR_GRAPH_CLOSE_ON_MERGE=off` turns the default off) | session, repository, lane | no | a MERGED lane with no work planned after the merge: the PR read again, unmet criteria superseded by the merge (never met), its agents disposed of, DONE, then closed (`engine.sh`, `../../references/closing.md`) |
+| `prune` | on, off, status, clear | **on** (`HERDR_GRAPH_PRUNE=off` turns the default off) | session, repository, lane | no | a running lane keeps one finished agent, the one of the node that started last (the farthest node reached), plus any whose node still runs, is blocked or asks: every other finished agent of the lane is disposed of, its kind and session id recorded; `reopen.sh --lane L --agent NAME` brings one back (`prune.sh`). Never another orchestrator's lane, an adopted one, or a working or blocked agent |
 | `auto-update` | on, off, status | off | session, repository | no | updates the installed plugins when a pull request merges in their repository |
+| `auto-compact` | on [percentage], off, status | off; 40% recommended for the orchestrator | the folder the orchestrator starts in (its `.claude/settings.local.json`, never the global one) | no | nothing: the client compacts the orchestrator's chat by itself; set with the `auto-compact` skill (`autocompact.sh on|off|status`), not `session.sh`; lane agents keep the default |
 | `feedback` | on, off | off | session | no | collects notes on the flow before a lane is cleaned up |
 | `ignore-ci` | on, off, status, clear | off | session, repository, lane | yes | a GitHub check that did not pass counts as skipped (`src/ci.sh`); GitHub's own rules still apply |
 | `gate` | a command | none | repository file | yes | the gate the lane-type question proposes (and ci-local takes) |
@@ -74,7 +76,7 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 | Rerun a gate that `merge.sh` calls stale; the same approved command only | auto-merge on for the lane (`rerun-stale-gate`) |
 | Push the lane branch; check and record the **draft** pull request the lane's implementer opened or updated | a plain push only (`push-branch`, `draft-pr`) |
 | Decline to post at a human node a poster needs; auto-merge on for the lane (below) | `no-post` |
-| Start a queued idea | only if the scope includes queued ideas and a standing worktree approval covers it (`start-queued`) |
+| Start a queued idea: queue it as a lane (`lane.sh new ... --queued`), or start a queued `user` lane (`lane.sh set --lane L --key after --value now`). A queued lane whose start condition holds is started by the engine, not by you | only if the scope includes queued ideas and a standing worktree approval covers it (`start-queued`) |
 
 | Tier 2: only with a second opinion | Class |
 | --- | --- |
@@ -98,7 +100,7 @@ While AFK is on and auto-merge is on for the lane, **no human node and no `{huma
 
 Then record the node: yes is `lane.sh node --lane L --node N --status done --result pass`, no is `--result fail`. A question already open on it: answer it with `lane.sh answer` first.
 
-- **Do not post**: record the node `--result fail`, so its posts are skipped. Send each finding to the agent that owns the reviewed pull request (`review-owner.sh --pr <url>`), as the orchestrate skill's "Reviews" step 8 does after a yes, without asking. With no live owner, start a fix lane with the findings file as its brief when the scope has queued ideas and a standing worktree approval covers it; else queue it (`session.sh add --list queued`). Record `forwarded` for what was sent. The review lane then finishes and its tabs close.
+- **Do not post**: record the node `--result fail`, so its posts are skipped. Send each finding to the agent that owns the reviewed pull request (`review-owner.sh --pr <url>`), as the orchestrate skill's "Reviews" step 8 does after a yes, without asking. With no live owner, start a fix lane with the findings file as its brief when the scope has queued ideas and a standing worktree approval covers it; else queue it as a lane (`lane.sh new ... --queued --after user --brief <findings file>`). Record `forwarded` for what was sent. The review lane then finishes and its tabs close.
 - **It still waits** when the second opinion disagrees, no other kind is installed, the decision cannot be undone, it needs something that stays tier 3 (posting or editing anything on a pull request or issue is never decided this way), or tier 2 is outside the scope. Say so: `lane.sh ask --lane L --node N --kind human --source afk-waits --text "<question, and why it waits>"`. The lane then shows under NEEDS YOU. Until then, `status.sh` and the panel show it as moving.
 - `close-done.sh` closes the reviewer tabs as soon as each draft is recorded as a file (`--ref <path>`): the second opinion and the fix lane read the files.
 
@@ -118,7 +120,7 @@ A message that is really theirs while AFK is on (the hook adds a reminder; the w
 
 When you turn it on, also say what it allows, in these words: "I may merge this pull request after its gate and reviews pass. A draft pull request is marked ready first."
 
-Auto-merge is **off by default**, and a new orchestrator session starts off. **Only this command changes it.** Never turn it on from other words, from AFK, or because a lane is waiting to merge.
+Auto-merge is **off by default**. A setting persists across sessions and compactions. **Only this command changes it.** Never turn it on from other words, from AFK, or because a lane is waiting to merge.
 
 
 ### What on means
@@ -147,7 +149,7 @@ With auto-merge off, a merge always waits for the user, and the orchestrator doe
 
 ## `auto-done`: Auto-done
 
-Auto-done is **off by default**, and a new orchestrator session starts off. **Only this command changes it.** Never turn it on from other words, from AFK or from another toggle.
+Auto-done is **off by default**. A setting persists across sessions and compactions. **Only this command changes it.** Never turn it on from other words, from AFK or from another toggle.
 
 
 ### What on means
@@ -158,7 +160,7 @@ With auto-done off, ask the user, and only on their yes run `bash "../../scripts
 
 ## `auto-close`: Auto-close
 
-Auto-close is **off by default**, and a new orchestrator session starts off. **Only this command changes it.** Never turn it on from other words, from AFK or from another toggle.
+Auto-close is **off by default**. A setting persists across sessions and compactions. **Only this command changes it.** Never turn it on from other words, from AFK or from another toggle.
 
 
 ### What on means
@@ -167,9 +169,11 @@ Auto-close is **off by default**, and a new orchestrator session starts off. **O
 
 With auto-close off, a lane closes only on the user's yes (`engine.sh close --yes`).
 
+An investigate lane never closes by itself, even with auto-close on: it goes to DONE and waits for the user to close it and dispose of its agent (`engine.sh close --yes`), so its report and agent stay at hand for questions.
+
 ## `auto-update`: Auto-update
 
-Auto-update is **off by default**, and a new orchestrator session starts off. **Only this command changes it.**
+Auto-update is **off by default**. A setting persists across sessions and compactions. **Only this command changes it.**
 
 
 ### What on means
@@ -185,7 +189,7 @@ Show the user every `UPDATED`, `SKIP` and `FAILED` line. On `RESTART:`, say that
 
 ## `feedback`: Feedback loop
 
-The feedback loop is **off by default**. The choice holds for one orchestrator session and is stored in that session's file (`session.sh`), so it survives a compaction; a new session starts off again.
+The feedback loop is **off by default**. The choice is stored in the session file (`session.sh`), so it persists across sessions and compactions.
 
 ### Toggle it
 

@@ -42,11 +42,11 @@ state="$state_dir/$session.selfupdate.json"
 
 state_json() { jq -c 'objects' "$state" 2>/dev/null || echo '{}'; }
 state_change() { # jq program, jq args...
-    local prog="$1" out
+    local prog="$1" out def='{}'
     shift
     out="$(state_json)"
     mkdir -p "$state_dir"
-    jq -c "$@" "$prog" <<<"${out:-{\}}" >"$state.tmp" && mv "$state.tmp" "$state"
+    jq -c "$@" "$prog" <<<"${out:-$def}" >"$state.tmp" && mv "$state.tmp" "$state"
 }
 
 if [ "$cmd" = report ]; then
@@ -258,6 +258,9 @@ while IFS='|' read -r client d; do
 done <<<"$links"
 
 if [ "$changed" -eq 1 ]; then
+    # the engine's timer runs the code it started with: it hands over to the new copy at its next step
+    loopd="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
+    mkdir -p "$loopd" && : >"$loopd/loop.restart" && say "LOOP restart requested: the engine's timer restarts on the new code within 5 s"
     say "RESTART: start a new orchestrator chat to load new skills and hooks (Claude Code can use /reload-plugins; Codex also asks you to trust changed hooks)."
 fi
 notable=1

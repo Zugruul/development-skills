@@ -10,7 +10,7 @@ A_REPO="$A_TMP/repo"
 git init -q -b main "$A_REPO" && git -C "$A_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 printf '.env\nbuild/\n' >>"$A_REPO/.git/info/exclude"
 A_STATE_OLD="$XDG_STATE_HOME"; export XDG_STATE_HOME="$A_TMP/state" XDG_CONFIG_HOME="$A_TMP/config"
-a() { local s="$1"; shift; (cd "$A_REPO" && PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$A_TMP" GH_STUB_DIR="$A_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+a() { local s="$1"; shift; (cd "$A_REPO" && { [ "$s" != merge ] || gh_stub_cache "$A_REPO" "$A_TMP"; } && PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$A_TMP" GH_STUB_DIR="$A_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 asj() { a session show --json | jq -r "$1"; }
 al() { yq -r "$2" "$A_REPO/.git/herdr-graph/$1.yaml"; }
 agh() { printf '%s' "$1" >"$A_TMP/gh.json"; : >"$A_TMP/gh.log"; }
@@ -265,7 +265,8 @@ ubump() { GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMIT
 agh "$(apr u 5 OPEN)"
 out="$(a merge sweep --repo "$A_REPO" 2>&1)"
 check "the sweep refuses an unbumped lane" "WAIT u plugin demo is at 0.3.1 on the branch, not above 0.3.1 on main" "$out"
-check "the next action is the bump and a push" "bump-at-merge.sh\" --repo \"$A_TMP/wt-u\" --base main, then push" "$out"
+# the script prints the resolved path (macOS: /var is /private/var): compare resolved paths
+check "the next action is the bump and a push" "bump-at-merge.sh\" --repo \"$(cd "$A_TMP/wt-u" && pwd -P)\" --base main, then push" "$out"
 check_absent "unbumped: nothing merged" "pr merge https://github.com/o/r/pull/5" "$(cat "$A_TMP/gh.log")"
 check "the bump" "BUMPED demo 0.4.0" "$(ubump --base main)"
 agh "$(apr u 5 OPEN)"

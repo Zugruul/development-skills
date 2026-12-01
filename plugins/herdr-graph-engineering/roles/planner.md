@@ -15,12 +15,16 @@ Read the repository's own instructions and the parts of the code the idea touche
 - Your agent runs in its normal mode, not a read-only one: these rules are the boundary, and the orchestrator checks afterwards that the checkout is unchanged. You may write `{output_path}` (outside the checkout) and run tests; temporary files go to the system temporary directory and are removed before you finish.
 - Use only the pattern language: nodes with exactly one of `agent` (a role), `gate` (a command) or `human` (a question); edges `needs`, `when` (pass, changes, fail) and `retry` (`to`, `max` 1-10, `on`); `done` checks (`draft-pr`, `report`, `posted-review`, `{gate: node}`, `{human: question}`). No other keys.
 - Prefer one agent. Add an agent only when it does work the others cannot (a different area, a read-only second opinion). Every gate command must be one the repository already uses.
+- Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 
 ## Output
 Write the pattern as YAML to `{output_path}`, then below it, as comments (`# ...`), one line per node saying why it is there.
 
+**On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
+
 ## Ask
 When the idea is unclear, stop and ask in this pane.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
 
 ## End
 Your last line, alone, exactly:

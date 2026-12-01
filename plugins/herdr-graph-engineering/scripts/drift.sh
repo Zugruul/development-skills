@@ -11,7 +11,9 @@
 #    not read), its result file <output>.result.json of this run, then its screen (herdr agent
 #    read --source recent-unwrapped, so a long line is not wrapped), where only a line that is
 #    `NODE <node> RESULT: pass|changes|fail|question <ref>` or `NODE <node> STEP: <name> <result> <ref>`
-#    counts, never a quote or an example. The reads are cached per repository in
+#    counts, never a quote or an example; with none in its last turn, a turn (or final message)
+#    that ends asking in plain text (a `NEED <WHAT>:` line, a last line ending in "?";
+#    askof in src/result.sh) is a question with the asked text. The reads are cached per repository in
 #    <lane folder>/live.json ({"fetched": epoch seconds, "agents": {name: {status, seq, run,
 #    kind, result, ref, line, source, seen_at}}}), which status.sh uses without
 #    reading screens. A question line with a newer prompt under it counts no more. An
@@ -170,8 +172,9 @@ if command -v herdr >/dev/null 2>&1; then
         judge_busy "$d" "$(jq -c --arg r "$root" '[.[] | select(.root == $r and .section != "closed") | .nodes[]
             | select(.bgkey != "" and (.live == "idle" or .live == "done"))]' <<<"$v")"
     done < <(jq -r '[.[].root] | unique | .[]' <<<"$v")
-    # the last read is for the printed list only: none with --quiet, and a cached read is unchanged
-    [ "$quiet" -eq 1 ] || [ ${#cached[@]} -gt 0 ] || v="$(view)"
+    # the last read rebuilds view.json with the busy verdicts (a stopped no one judged is not said);
+    # with --quiet only that (the event path), and a cached read is unchanged
+    [ ${#cached[@]} -gt 0 ] || v="$(view)"
 fi
 [ "$quiet" -eq 0 ] || exit 0
 
@@ -183,7 +186,7 @@ out="$(jq -r '
     | (.nodes[] | select(.drift != null) | . as $n | .drift as $d | "--node \($n.node)" as $at2
        | "DRIFT \($l.lane)/\($n.node) "
          + if $d.kind == "question" then
-               "question: \($n.agent) asks: \($d.ref) | lane.sh ask \($at) \($at2) --text \("\($n.node) (\($n.agent)) asks: \($d.ref)" | q)"
+               "question: \($n.agent) asks: \($d.ask // $d.ref) | lane.sh ask \($at) \($at2) --text \("\($n.node) (\($n.agent)) asks: \($d.ask // $d.ref)" | q)"
            elif $d.kind == "pass" then
                "finished pass \($d.ref): verify it, then | lane.sh node \($at) \($at2) --status done --result pass --ref \($d.ref | q)"
            elif $d.kind == "fail" then

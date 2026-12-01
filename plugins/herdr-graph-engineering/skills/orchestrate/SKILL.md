@@ -51,18 +51,18 @@ For every Herdr step use the `herdr` plugin's skills: `herdr:worktree`, `herdr:a
 
 ## 1. Pick up where things are
 
-**After a compaction (or a new session)**, before anything else: run `bash "../../scripts/engine.sh" loop --ensure` (the engine's timer; one per user) and `bash "../../scripts/resume.sh"`. It prints one block, `RESUME` to `END RESUME`: every open lane of every repository with lanes (nodes, agents live or gone, what a finished agent printed as its RESULT line, open question, pull requests, done checks and the extra ones, notes) with its `next:` action (for a finished agent: check it, then the `lane.sh` command to record), then the queued lanes, standing answers, renames, notes and files of your session file. The hooks (Codex: once trusted with `/hooks`; OpenCode: `opencode/herdr-graph.js`) bring it after a compaction; with no block, run it yourself. Then:
+**After a compaction (or a new session)**, before anything else: run `bash "../../scripts/engine.sh" loop --ensure` (the engine's timer; one per user) and `bash "../../scripts/resume.sh"`. It prints one block, `RESUME` to `END RESUME`: every open lane of every repository with lanes (nodes, agents live or gone, what a finished agent printed as its RESULT line, open question, pull requests, done checks and the extra ones, notes) with its `next:` action (for a finished agent: check it, then the `lane.sh` command to record), then the queued lanes (state QUEUED, with their start conditions), standing answers, renames, notes and files of your session file. The hooks (Codex: once trusted with `/hooks`; OpenCode: `opencode/herdr-graph.js`) bring it after a compaction; with no block, run it yourself. Then:
 
-1. Trust the block over your summary: the files are the record. Use the standing answers in it as given by the user.
+1. Trust the block over your summary: the files are the record. Use the standing answers in it as given by the user. Show the user its `SETTINGS` lines as they are (every setting and its value).
 2. Do not start `herdr:listen` for the live agents: the plugin wakes you (running.md, "Listen and check"). `OPEN EVENTS` and each lane's `next:` say what is unhandled; an agent shown `gone` is not running.
-3. Take each lane's `next:` action, start queued lanes (unless the user set a cap), and do not send again a brief or follow-up that a lane note says was sent.
+3. Take each lane's `next:` action (a queued lane: the engine starts it when its start condition holds; its `next:` says what it waits for), and do not send again a brief or follow-up that a lane note says was sent.
 4. Then continue below (panel, owners, report).
 
 `start.sh` (above) records your pane, name and scratch folder in the session file. Keep the session and lane files current as section "Keep state outside the chat" says.
 
 **Never ask whether the user is AFK** and never ask about auto-merge at the start: both are off until the user runs `/herdr-graph-engineering:afk` or `/herdr-graph-engineering:auto-merge`.
 
-This chat compacts by itself at **40%** of its context: the state files, not the chat, carry the work. Check it once per session: `bash "../../scripts/autocompact.sh" check`. `AUTOCOMPACT ON` is enough. `AUTOCOMPACT OFF` (or `UNKNOWN` in Codex or OpenCode): run `bash "../../scripts/autocompact.sh" print` and offer the user, once, what it shows for this client: start the orchestrator again with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40`, or, with `--write`, the local settings of the folder the orchestrator starts in (Codex: `model_auto_compact_token_limit`; OpenCode: `compaction.reserved`). Run `--write` only after the user says yes; never write the global settings. Only the orchestrator: lane agents keep the default. Record the user's answer as a standing answer.
+**Auto-compact.** This chat should compact by itself at **40%** of its context, so the state files, not the chat, carry the work. Check it once per session: `bash "../../scripts/autocompact.sh" check`. `AUTOCOMPACT ON` is enough. On `OFF` (or `UNKNOWN` in Codex or OpenCode) ask once, TL;DR first, with AskUserQuestion: "Compact this chat at 40% of its context?", **Compact at 40% (Recommended)** first, then "Keep the default". On yes, do what the `herdr-graph-engineering:auto-compact` skill's `on 40` does (the local settings of the folder you start in, a backup first, never the global ones; lane agents keep the default). Record the answer as a standing answer (`session.sh add --list standing`). Do not ask it after a compaction, nor when a standing answer holds it. A compaction is followed by "After a compaction" above.
 
 Then ask once whether to turn the **feedback loop** on for this session, as the `herdr-graph-engineering:feedback-loop` skill does: **off by default** (Off is the first option; no answer is off), recorded with `bash "../../scripts/session.sh" set --key feedback --value on|off`. Do not ask when `bash "../../scripts/feedback.sh" state` already shows `on` (the user turned it on with that skill), nor after a compaction: the `RESUME` block's `FEEDBACK LOOP:` line holds the answer.
 
@@ -88,7 +88,7 @@ Ideas can arrive at any time, also while lanes run. Several ideas in one message
 
 The engine moves every lane; you do what its lines name. After every event, every answer and every lane write (the timer also ticks each minute):
 
-1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come), starts what it can itself and prints one line per lane: `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`. This tick does not mark a draft ready or merge (no `gh`): the timer's tick does that each minute, or `engine.sh tick --act` and `engine.sh facts --refresh` now.
+1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come), starts what it can itself and prints one line per lane: `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`. It never marks a draft ready or merges: the timer's tick does, or `engine.sh tick --act` now.
 2. Do every `DO` line, in order:
 
 | DO line | What you do |
@@ -105,7 +105,7 @@ The engine moves every lane; you do what its lines name. After every event, ever
 3. Put every `ASK` line and every open question to the user at once (section "When you need the user yourself"); a `FORWARD` line first ([Reviews](../../references/reviews.md)).
 4. `engine.sh why --lane L` says in one line what a lane waits for and who acts.
 
-**GitHub facts.** No tick, event or panel refresh calls `gh`. One fetcher per user (`ghfacts.sh`, run by the engine's timer) sends one GraphQL query per repository at most every 60 s and writes `<git common dir>/herdr-graph/gh-facts.json`; the tick reads only that cache. Run `bash "../../scripts/engine.sh" facts --refresh` after an agent reports a RESULT, a push or a new pull request, and before you ask the user to merge: it fetches now (at most once per 15 s per repository) and ticks. It prints `BACKOFF until T` and exits 4 while GitHub limits the user: then wait for T; never loop on it. Stale facts count as unknown: no lane moves on them.
+**GitHub facts.** No tick, event or panel refresh calls `gh`: the tick reads only `<git common dir>/herdr-graph/gh-facts.json`, which the timer's fetcher (`ghfacts.sh`) fills with one GraphQL query per repository at most every 60 s. Run `bash "../../scripts/engine.sh" facts --refresh` after a RESULT, a push or a new pull request, and before you ask the user to merge: it fetches now (at most once per 15 s per repository) and ticks. `BACKOFF until T` (exit 4): GitHub limits the user; wait for T, never loop. No lane moves on stale facts.
 
 **No lane stays blocked.** Before you ask the user anything about a lane, remove the wait yourself when a safe action exists: re-run a stalled or lost gate, merge the base into a branch that fell behind, send a failure or a finding back to the lane's own agent, start what is ready, release what is finished. Ask only for what needs the user's decision, and say which action you already took.
 
@@ -124,14 +124,14 @@ Answers the user types in the panel's answer popup arrive here as a message star
 You cannot type your own client's slash commands (`/reload-plugins`, `/compact`) or restart yourself, and a line in this chat is easy to miss. Whenever you need the user for such a thing, or for a decision that belongs to no lane, **record it as well as saying it**:
 
 ```bash
-bash "../../scripts/session.sh" add --list needs --text "Reload the plugins so the new version runs" --prompt "/reload-plugins"
+bash "../../scripts/session.sh" add --list needs --title "Reload the plugins" --text "Reload the plugins so the new version runs" --prompt "/reload-plugins"
 ```
 
 Say it TL;DR first: one line with what to do and why; the long reason goes in `--text` only if the user needs it to decide.
 
-It shows at the top of the panel's NEEDS YOU as `orchestrator`. Give one `--prompt` per text to enter, in order, as your client takes it (one line each, never starting with `-`); a click on it puts that text in your input box, while your `pane` is recorded (`session.sh set --key pane`) and you are idle or done. A lane's question stays on its lane (`lane.sh ask`), not here.
+It shows at the top of the panel's NEEDS YOU under its `--title`: a few words (one line) that say what to do; the `--text` stays below it as the detail (TL;DR first). Give one `--prompt` for each text the user has to enter, in order, exactly as your client takes it (one line each, never starting with `-`). A click on a prompt line clears your input box and puts that text there; the user presses Enter. It works only while this session's `pane` is recorded (`session.sh set --key pane`) and you are idle or done. A lane's question stays on its lane (`lane.sh ask`), not here.
 
-When the user did it, remove the entry at once: `session.sh del --list needs --id <n>` (`ADDED needs <n>` printed the number; `session.sh show` and `resume.sh` list the open ones). Check this before each report; the panel's `[done]` also removes it.
+When the user did it, remove the entry at once: `session.sh del --list needs --id <n>` (`ADDED needs <n>` printed the number; `session.sh show` and `resume.sh` list the open ones). Check this before each report. The user can also remove it with the panel's `[x]`.
 
 ## Keep state outside the chat
 
@@ -139,10 +139,10 @@ This chat will be compacted. Anything you would need afterwards that Herdr, git 
 
 | Fact | Write it with |
 | --- | --- |
-| Something **only the user** can do for you: a slash command (`/reload-plugins`, `/compact`; Codex and OpenCode have their own), a restart, a decision about the session | `session.sh add --list needs --text "<what to do, and why>" [--prompt "<exact text to type>"]...` (section "When you need the user yourself"); once done: `session.sh del --list needs --id <n>` |
+| Something **only the user** can do for you: a slash command (`/reload-plugins`, `/compact`; Codex and OpenCode have their own), a restart, a decision about the session | `session.sh add --list needs --title "<a few words>" --text "<what to do, and why>" [--prompt "<exact text to type>"]...` (section "When you need the user yourself"); once done: `session.sh del --list needs --id <n>` |
 | A standing answer or approval that has no file of its own (new worktrees except a new repository or an unseen gate, an agent limit, how the user wants reports) | `bash "../../scripts/session.sh" add --list standing --text "<the answer, in the user's words>"` |
 | A standing kind for a role, or a standing answer to a startup dialog (folder trust, monorepo imports, opencode folder access "Allow always") | A standing kind choice stays with `kind.sh --remember` in `<scratch>/graph-kinds`, and dialog answers in `<scratch>/graph-dialogs`, as sections 3 and 4 say; `resume.sh` prints both from the session's `scratch` |
-| A lane queued at the agent limit, with its prepared brief | `session.sh add --list queued --lane <lane> --repo <repo> --ref <brief file> --text "<idea>"`; when it starts: `session.sh del --list queued --lane <lane>` |
+| Work that waits (at the agent limit, after another lane merges, until the user says so), with its prepared brief | A queued lane, after the user approved it as any new lane: `lane.sh new --lane <lane> --pattern <p> --idea "<idea>" --gate "<gate>" --branch <branch> --queued --after slot\|merged:<lane>\|done:<lane>\|user\|now --brief <brief file>`. The engine makes its worktree and starts it when the condition holds (README, "Queued lanes"). Start a `user` lane: `lane.sh set --lane <lane> --key after --value now`. Old session entries: `session.sh migrate-queued` |
 | A lane renamed | `session.sh add --list renames --lane <new> --text "<old> renamed to <new>"` |
 | AFK, auto-merge and auto-update | only their skills (`session.sh afk`, `automerge`, `autoupdate`); what you decided: `decide.sh` |
 | A user decision about the whole session; a scratch file or pull request not tied to a lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
@@ -156,7 +156,7 @@ Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never sto
 1. Patterns and roles decide the shape; scripts decide what is ready and what was recorded; you route, start, check and relay.
 2. Never trust "done" from an agent: check the evidence, then record it.
 3. Retry only through `lane.sh retry`. At the limit, ask.
-4. Every question from an agent and every decision goes to the user at once, labelled with lane and node, TL;DR first (`running.md`, "Question dialogs"): a short question; the agent's exact words and what is checked or only claimed in the preview or details file. The only exceptions: a standing answer or approval they gave, and what the `settings` skill (`afk`) lets you decide while AFK is on, recorded with `decide.sh` before you act.
+4. Every question from an agent and every decision goes to the user at once, labelled with lane and node, TL;DR first (`running.md`, "Question dialogs"): a short question; the agent's exact words and what is checked or only claimed in the preview or details file. Record each ask you relay as you relay it, so it shows under NEEDS YOU even when your chat line is missed: `lane.sh ask --lane L --node N --text "<the ask>"` on a lane you own; for any other (an agent of a lane another orchestrator owns, an agent outside any lane) `session.sh add --list needs --text "<lane>/<node> (<agent>) asks: <the ask>"`, removed with `session.sh del --list needs --id <n>` once answered. An agent that settles asking in plain text (a `NEED <WHAT>:` line, or a last line that is a question) shows as `asks:` under NEEDS YOU in `status.sh` and the panel, also on another orchestrator's lane. The only exceptions: a standing answer or approval they gave, and what the `settings` skill (`afk`) lets you decide while AFK is on, recorded with `decide.sh` before you act.
 5. Every lane-file write goes through `lane.sh`. Never edit a lane file by hand, never let a lane's agent touch it.
 6. One writer per lane: never start two agents with write access in the same lane checkout.
 7. A lane never starts another lane.

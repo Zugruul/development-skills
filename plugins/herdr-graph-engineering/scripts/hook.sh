@@ -46,7 +46,8 @@ question_tool() { case "$(field '.tool_name // ""')" in AskUserQuestion | reques
 
 signal() { # repo, lane: look again, once herdr has caught up with the agent's state
     [ -z "${HERDR_GRAPH_NO_SIGNAL:-}" ] || return 0
-    (nohup bash "$HERE/notify.sh" signal --delay 5 >/dev/null 2>&1 </dev/null &)
+    # an event, not the panel: notify.sh rebuilds view.json from the agents' screens (drift.sh)
+    (nohup env -u HERDR_GRAPH_PANEL bash "$HERE/notify.sh" signal --delay 5 >/dev/null 2>&1 </dev/null &)
 }
 
 lane_hook() {
@@ -63,7 +64,7 @@ lane_hook() {
     jq -e . >/dev/null 2>&1 <<<"$input" || return 0
     case "$event" in
         stop)
-            claim="$(last_line_claim "$node" "$(field '.last_assistant_message // ""')")" || return 0
+            claim="$(message_claim "$node" "$(field '.last_assistant_message // ""')")" || return 0
             bg="$(field '((.background_tasks // []) | length) + ((.session_crons // []) | length)')"
             claim="$(jq -c --argjson bg "${bg:-0}" '.background = $bg | if .kind == "none" and $bg > 0 then .kind = "busy" else . end | .source = "stop-hook"' <<<"$claim")" ;;
         prompt) rm -f "$out"; signal; return 0 ;;

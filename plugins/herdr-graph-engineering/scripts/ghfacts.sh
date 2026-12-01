@@ -141,7 +141,8 @@ nwo_of() {
 
 # wants REPO: {urls: [...], branches: [...]}: what the open lanes of the repository need read now.
 # A recorded or mentioned pull request already known MERGED (or a final mentioned CLOSED) is left out.
-# A lane file that yq or jq cannot read is never left out silently: "lane file F could not be read:
+# Only YAML objects are lane files (the repository's done.yaml, a list, lives here too). A lane
+# file that yq or jq cannot read is never left out silently: "lane file F could not be read:
 # <error>" on stderr and exit 1, after the other files (the cycle then marks the facts unknown).
 wants() {
     local d f one ef all="" rc=0
@@ -149,7 +150,7 @@ wants() {
     ef="$(mktemp)" || return 1
     for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
-        if ! one="$(yq -o=json '.' "$f" 2>"$ef" | jq -c "($PR_JQ)"' as $url | select((.lane // "") != "" and (.state // "") != "closed")
+        if ! one="$(yq -o=json '.' "$f" 2>"$ef" | jq -c "objects | ($PR_JQ)"' as $url | select((.lane // "") != "" and (.state // "") != "closed")
             | (.facts.pr.state // "") as $ps
             | ([(.facts.mentioned // [])[] | select(.state == "MERGED" or .state == "CLOSED") | .url]) as $final
             | (.facts.pr.url // $url) as $own
@@ -276,7 +277,8 @@ fetch_repo() {
 }
 
 # unchanged REPO NWO WANTS: 0 when the ETag gate proves no pull request changed since the last query
-# (fetched_at moves, nothing else); 1 when the query must run (ETAG holds the new ETag, or empty)
+# (fetched_at moves, nothing else); 1 when the query must run (ETAG holds the new ETag, or empty);
+# 2 on a rate-limit answer (403/429): the cycle backs off without the query
 ETAG=""
 unchanged() {
     local r="$1" nwo="$2" w="$3" c old out code args=(api -i)
@@ -289,6 +291,13 @@ unchanged() {
     out="$GH_OUT"
     code="$(head -1 <<<"$out" | awk '/^HTTP/ {print $2}')"
     ETAG="$(awk -F': *' '{sub(/\r$/, "")} /^$/ {exit} tolower($1) == "etag" {print $2; exit}' <<<"$out")"
+    # a rate-limit answer stops the cycle here: the query is not sent (FAIL_KIND FAIL_HDR FAIL_MSG set)
+    if [ "$code" = 403 ] || [ "$code" = 429 ]; then
+        FAIL_KIND=ratelimit FAIL_HDR="$(awk '{sub(/\r$/, "")} /^$/ {exit} {print}' <<<"$out")"
+        FAIL_MSG="$(awk 'f {print} /^\r?$/ {f = 1}' <<<"$out" | jq -r '.message // empty' 2>/dev/null)"
+        [ -n "$FAIL_MSG" ] || FAIL_MSG="rate limited (HTTP $code)"
+        return 2
+    fi
     [ "$code" = 304 ] || return 1
     [ "$(jq -c '.wants // null' <<<"$c")" = "$(jq -c '.' <<<"$w")" ] || return 1
     jq -e --arg nwo "$nwo" 'any(.urls[]; contains("github.com/" + $nwo + "/pull/") | not)' >/dev/null <<<"$w" && return 1
@@ -330,7 +339,13 @@ cycle() {
         nwo="$(nwo_of "$r")"
         [ -n "$nwo" ] || { printf 'SKIP %s not a GitHub repository\n' "$r"; continue; }
         done_repos+=("$r")
-        if [ "$force" -eq 0 ] && [ "$ETAG_GATE" = 1 ] && unchanged "$r" "$nwo" "$w"; then printf 'UNCHANGED %s %s\n' "$r" "$nwo"; continue; fi
+        if [ "$force" -eq 0 ] && [ "$ETAG_GATE" = 1 ]; then
+            unchanged "$r" "$nwo" "$w"
+            case $? in
+                0) printf 'UNCHANGED %s %s\n' "$r" "$nwo"; continue ;;
+                2) fail_cycle "$FAIL_KIND" "$FAIL_HDR" "$FAIL_MSG" "${done_repos[@]}"; return 4 ;;
+            esac
+        fi
         fetch_repo "$r" "$nwo" "$w"
         case $? in
             0) cache_write "$r" "$(jq -c --arg e "$ETAG" --argjson w "$w" '.etag = (if $e == "" then .etag else $e end) | .wants = $w' <<<"$(cache_read "$r")")"

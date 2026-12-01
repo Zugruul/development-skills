@@ -30,6 +30,15 @@ kack() { ks notify ack --session graph "$@" 2>&1; }
 krecord() { ks lane node --repo "$K_REPO" --lane "$1" --node investigate --status running --note "$2" >/dev/null; }
 kquiet() { local out; out="$(kat "$2")"; check "$1" "[]" "[$out]"; }
 
+echo "== ack: a session with no events file yet =="
+# its default state is {} on every bash, also macOS /bin/bash 3.2 (where "${s:-{\}}" gives {\})
+out="$(XDG_STATE_HOME="$K_TMP/fresh" bash -c 'HERE="$1/scripts"; . "$HERE/src/common.sh"; . "$HERE/src/afk.sh"; . "$HERE/src/panes.sh"; . "$HERE/src/events.sh"; state_read nosuch | jq -c "{swept_at, open}"' _ "$PLUGIN" 2>&1)"
+check "state_read gives the default state" '{"swept_at":0,"open":{}}' "$out"
+# no script takes a {} default that way: engine.sh why, merge.sh can_land, self-update.sh state_change
+# shellcheck disable=SC2016
+out="$(grep -rnF ':-{\}}' "$PLUGIN/scripts" | grep -v "^[^:]*:[0-9]*: *#" | sed "s#^$PLUGIN/##")"
+check "no \${x:-{\\}} default left in the scripts" "[]" "[$out]"
+
 echo "== ack: an acknowledged event is quiet =="
 klane a; klane z
 kagent a idle 'NODE investigate RESULT: pass abc1111'; kagent z blocked ''
@@ -151,7 +160,7 @@ echo "== ack: a stalled gate, until a new run =="
 ks lane new --repo "$K_REPO" --lane g --pattern solo --idea x --gate true --owner graph >/dev/null
 ks lane node --repo "$K_REPO" --lane g --node impl --status "done" --result pass >/dev/null
 ks lane node --repo "$K_REPO" --lane g --node tests --status running >/dev/null
-sleep 60 >/dev/null 2>&1 & idle_pid=$!
+sleep 600 >/dev/null 2>&1 & idle_pid=$!
 mkdir -p "$K_DIR/gates/g"; echo "ok   one" >"$K_DIR/gates/g/tests.log"; touch -t 202001010000 "$K_DIR/gates/g/tests.log"
 kgate() { jq -cn --arg r "$1" --arg log "$K_DIR/gates/g/tests.log" --argjson p "$idle_pid" '{lane: "g", node: "tests", run: $r, pane: "w1:p2", pid: $p, log: $log, started: 1, finished: false}' >"$K_DIR/gates/g/tests.json"; }
 kgate 1

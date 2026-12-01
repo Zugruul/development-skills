@@ -15,7 +15,7 @@ for r in "$N_LINKED" "$N_CLONE" "$N_OLD" "$N_GONE"; do
     git init -q -b main "$r" && git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 done
 # run from a folder that is in no repository, as a panel may
-nr() { local s="$1"; shift; (cd "$N_TMP/outside" && env -u HERDR_PANE_ID PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$N_TMP" GH_STUB_DIR="$N_TMP" GRAPH_GH="$FIX/stub-gh/gh" HERDR_ENV=1 NO_COLOR=1 XDG_STATE_HOME="$N_STATE" XDG_CONFIG_HOME="$N_TMP/config" bash "$PLUGIN/scripts/$s.sh" "$@"); }
+nr() { local s="$1"; shift; (cd "$N_TMP/outside" && unset HERDR_PANE_ID && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$N_TMP" GH_STUB_DIR="$N_TMP" GRAPH_GH="$FIX/stub-gh/gh" HERDR_ENV=1 NO_COLOR=1 XDG_STATE_HOME="$N_STATE" XDG_CONFIG_HOME="$N_TMP/config" && gh_run "$s" "$@"); }
 nst() { printf '%s' "$1" >"$N_TMP/state.json"; : >"$N_TMP/calls.log"; : >"$N_TMP/gh.log"; }
 nlanes() { nr status --json "$@" 2>&1 | jq -r '.[].lane' | sort | paste -sd' ' -; }
 ncount() { grep -cxF -- "$1" "$N_REG" 2>/dev/null; }
@@ -92,6 +92,27 @@ out="$(N_STATE="$N_TMP/not-a-folder" nr lane new --repo "$N_OLD" --lane lane-nos
 check_rc "a registry that cannot be written does not fail lane new" 0 "$rc"
 check "it says so" "NOT REGISTERED" "$out"
 
+echo "== repos: a test fixture never reaches the user's registry =="
+# a fixture repository in the temp folder (mktemp) and a registry outside it: the user's registry
+# seen from a test that forgot its scratch state. The repository is not written, and a line that
+# is there already is not read
+N_TT="$N_TMP/tmpd" N_UREG="$N_TMP/user-state/herdr-graph/repos"
+mkdir -p "$N_TT"
+git init -q -b main "$N_TT/r" && git -C "$N_TT/r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+out="$(TMPDIR="$N_TT" N_STATE="$N_TMP/user-state" nr lane new --repo "$N_TT/r" --lane v1 --pattern investigate --idea x 2>&1)"; rc=$?
+check_rc "lane new on a temp-folder repository still works" 0 "$rc"
+check "it says the repository is not registered" "NOT REGISTERED: $N_TT/r is in the temp folder" "$out"
+check_rc "the registry outside the temp folder does not name it" 0 "$(grep -cxF -- "$N_TT/r" "$N_UREG" 2>/dev/null)"
+mkdir -p "$(dirname "$N_UREG")"; printf '%s\n' "$N_TT/r" >>"$N_UREG"
+nst '{}'
+check_absent "a temp-folder line already in such a registry is not swept" "v1" "$(TMPDIR="$N_TT" N_STATE="$N_TMP/user-state" nlanes)"
+check "the same registry in the temp folder still sweeps it" "v1" "$(TMPDIR="$N_TMP" N_STATE="$N_TMP/user-state" nlanes)"
+# a test run (HERDR_GRAPH_TEST_RUN, set by run-tests.sh) writes only a registry in the temp folder
+out="$(HERDR_GRAPH_TEST_RUN="$N_TMP" TMPDIR="$N_TT" N_STATE="$N_TMP/user-state" nr lane new --repo "$N_OLD" --lane lane-testrun --pattern investigate --idea x 2>&1)"
+check "a test run never writes a registry outside the temp folder" "NOT REGISTERED: a test run" "$out"
+check_rc "and the line is not there" 0 "$(grep -cxF -- "$N_OLD" "$N_UREG" 2>/dev/null)"
+rm -rf "$N_TT" "$N_TMP/user-state"
+
 echo "== repos: every sweep uses it =="
 rm -rf "$N_STATE" "$N_TMP"/par?
 rm -f "$N_CLONE/.git/herdr-graph/lane-side.yaml"
@@ -101,8 +122,8 @@ nr lane node --repo "$N_CLONE" --lane lane-reg --node investigate --status runni
 nst '{}'
 check "drift.sh sweeps it" "DRIFT lane-reg/investigate gone" "$(nr drift 2>&1)"
 check "resume.sh lists it" "lane lane-reg" "$(nr resume 2>&1)"
-nr prs fetch >/dev/null 2>&1
-check "prs.sh fetches its pull requests" "pr list --head feat/swept" "$(cat "$N_TMP/gh.log")"
+nr ghfacts fetch >/dev/null 2>&1
+check "the facts fetcher asks for its pull requests" 'headRefName: "feat/swept"' "$(cat "$N_TMP/gh.log")"
 printf '{"number":7,"url":"https://github.com/o/r/pull/7","headRefName":"feat/swept","state":"OPEN"}' >"$N_TMP/pr-7.json"
 check "review-owner.sh finds its owner" "OWNER $N_CLONE lane-reg" "$(nr review-owner --pr https://github.com/o/r/pull/7 2>&1)"
 

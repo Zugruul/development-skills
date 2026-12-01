@@ -76,7 +76,29 @@ K_CLOCK=$(($(date +%s) + 7100))
 check "under 2 hours: not stuck" "[]" "$(kold)"
 K_CLOCK=$((K_CLOCK + 200))
 check "over 2 hours: stuck" "[stuck: 0 rounds, 2h " "$(kold)"
-check "with no cause to name" "in flight; last cause: none recorded]" "$(kold)"
+check "with no cause to name" "in flight; last cause: none recorded; waits on: no node runs]" "$(kold)"
+echo "== stuck lanes: 2 hours in flight, but the lane works =="
+# the time limit counts only while nothing works: a live working agent or a gate that makes progress
+kold_agent() { # status
+    jq -cn --arg s "$1" '{agents: {"claude-old": {name: "claude-old", pane_id: "w3:p1", agent: "claude", agent_status: $s, state_change_seq: 1, screen: ""}}}' >"$K_TMP/state.json"
+}
+kx lane node --repo "$K_REPO" --lane old --node impl --status running --agent claude-old >/dev/null 2>&1
+kold_agent working
+check "a working agent: not stuck" "[]" "$(kold)"
+kold_agent idle
+check "an idle agent past the limit: stuck" "[stuck: 0 rounds, 2h " "$(kold)"
+check "it says what the lane waits on" "waits on: impl (claude-old, idle)" "$(kold)"
+kx lane node --repo "$K_REPO" --lane old --node impl --status "done" --result pass >/dev/null 2>&1
+kx lane node --repo "$K_REPO" --lane old --node tests --status running >/dev/null 2>&1
+K_GD="$K_REPO/.git/herdr-graph/gates/old" && mkdir -p "$K_GD"
+sleep 60 & K_GPID=$!
+printf 'ok   one\n' >"$K_TMP/gate.log"
+jq -cn --argjson p "$K_GPID" --arg log "$K_TMP/gate.log" --argjson s "$(date +%s)" \
+    '{lane: "old", node: "tests", run: "r1", pid: $p, log: $log, started: $s, finished: false}' >"$K_GD/tests.json"
+check "a gate that makes progress: not stuck" "[]" "$(kold)"
+kill "$K_GPID" 2>/dev/null; wait "$K_GPID" 2>/dev/null
+rm -rf "$K_GD"
+check "a gate run that is gone: stuck again" "[stuck: 0 rounds, 2h " "$(kold)"
 
 echo "== stuck lanes: role and skill rules =="
 for r in implementer fast-implementer; do
@@ -88,6 +110,32 @@ for f in roles/reviewer.md roles/pr-reviewer.md references/review-brief.md; do
     check "$f: a conflict or broken code is a finding" "is a finding" "$(grep NOTE -A1 "$PLUGIN/$f")"
 done
 check "the skill says what a stuck lane needs" "**Stuck lanes.**" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+
+echo "== stuck lanes: a review loop that does not converge says what to do =="
+kx lane new --repo "$K_REPO" --lane kp --pattern preview --idea x --gate true >/dev/null
+for _ in 1 2 3; do
+    kx lane node --repo "$K_REPO" --lane kp --node plan --status running --agent claude-kp-plan >/dev/null 2>&1
+    kx lane node --repo "$K_REPO" --lane kp --node plan --status "done" --result pass >/dev/null 2>&1
+    kx lane node --repo "$K_REPO" --lane kp --node review --status running --agent codex-kp-review >/dev/null 2>&1
+    kx lane node --repo "$K_REPO" --lane kp --node review --status "done" --result changes >/dev/null 2>&1
+done
+kx lane node --repo "$K_REPO" --lane kp --node plan --status running --agent claude-kp-plan >/dev/null 2>&1
+kps="$(kx status --json --repo "$K_REPO" | jq -r '.[] | select(.lane == "kp") | .stuck')"
+check "a plan review loop is stuck" "stuck: 3 rounds" "$kps"
+check "and says what to do: a full sweep by the reviewer" "do: ask review for one full sweep" "$kps"
+check "then the class fixed by the node it sends back" "then send plan back to fix each class" "$kps"
+check_absent "a loop no reviewer drives gets no review advice" "full sweep" "$(klane .stuck)"
+
+echo "== stuck lanes: review rounds converge (role rules) =="
+for r in reviewer pr-reviewer; do
+    check "$r: reports the whole class of each finding" "**Sweep each finding's class.**" "$(cat "$PLUGIN/roles/$r.md")"
+    check "$r: names the classes found clean" "classes you checked and found clean" "$(cat "$PLUGIN/roles/$r.md")"
+done
+for r in investigator planner implementer fast-implementer; do
+    check "$r: a retry fixes the class, not only the instance" "**On a retry, fix the class.**" "$(cat "$PLUGIN/roles/$r.md")"
+    check "$r: and lists what was swept" "list what you swept" "$(cat "$PLUGIN/roles/$r.md")"
+done
+check "running.md: a stuck review loop gets a full sweep" "ask the reviewer for one full sweep" "$(cat "$PLUGIN/references/running.md")"
 
 rm -rf "$K_TMP"
 unset -f kx kagent klane kall kworking kround kold

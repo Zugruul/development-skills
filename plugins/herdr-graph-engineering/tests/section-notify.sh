@@ -109,6 +109,17 @@ nrec
 check "recorded: the event closes" "0" "$(nev '[.open[] | select(.node == "investigate")] | length')"
 check_absent "and the mark goes" "needs manual" "$(nman)"
 
+echo "== notify: a paused lane sends no stopped event and no reminder =="
+ns lane new --repo "$N_REPO" --lane first --pattern investigate --idea x --owner graph >/dev/null
+nlane p
+nsm '.agents.p = {name: "claude-p", pane_id: "w5:p1", agent: "claude", agent_status: "idle", state_change_seq: 3, screen: "thinking"}'
+ns engine pause --repo "$N_REPO" --lane p --text "wait for lane first to merge" --until first >/dev/null 2>&1
+N_CLOCK=1003000; nrec; N_CLOCK=1003031; nrec; N_CLOCK=1003400; nrec; N_CLOCK=1004000; nrec
+check "no event for the paused lane" "0" "$(nev '[.open[] | select(.lane == "p")] | length')"
+ntake >/dev/null; rc=$?
+check_rc "nothing to deliver" 1 "$rc"
+check "it shows PAUSED with its reason, not manual intervention" "paused false" "$(ns status --json --repo "$N_REPO" | jq -r '.[] | select(.lane == "p") | "\(.section) \(.manual // false)"')"
+
 echo "== notify: a question waiting for the user reminds the user, never wakes the chat =="
 ns lane ask --repo "$N_REPO" --lane a --text "ship it?" >/dev/null
 N_CLOCK=1003000; nrec; ntake >/dev/null; rc=$?
@@ -249,7 +260,10 @@ N_CLOCK=1010700; ns notify reconcile --session graph --full >/dev/null 2>&1
 check_absent "auto-merge off: nothing merged" "pr merge" "$(cat "$N_TMP/gh.log" 2>/dev/null)"
 ns session automerge on --repo "$N_REPO" --lane mr >/dev/null
 ns notify reconcile --session graph --full >/dev/null 2>&1
-check "on: the engine's tick merges it" "pr merge https://github.com/o/r/pull/8" "$(cat "$N_TMP/gh.log" 2>/dev/null)"
+check_absent "on: an event never merges (no gh on the event path)" "pr merge" "$(cat "$N_TMP/gh.log" 2>/dev/null)"
+ns ghfacts fetch --repo "$N_REPO" >/dev/null 2>&1
+ns engine tick --act --repo "$N_REPO" >/dev/null 2>&1
+check "on: the timer's tick merges it" "pr merge https://github.com/o/r/pull/8" "$(cat "$N_TMP/gh.log" 2>/dev/null)"
 check_absent "no merge-ready event is left for the chat" "merge-ready" "$(ns notify list --session graph)"
 check "the events code has no merge check of its own" "0" "$(grep -c 'merge.sh' "$PLUGIN/scripts/src/events.sh")"
 lane_close_fixture ns "$N_REPO" mr >/dev/null
@@ -304,6 +318,19 @@ check "the OpenCode waiter had started" "yes" "$([ -n "$orphan" ] && echo yes ||
 check "and ends once the process that started it is gone" "gone" "$([ -n "$orphan" ] && kill -0 "$orphan" 2>/dev/null && echo alive || echo gone)"
 [ -z "$orphan" ] || kill "$orphan" 2>/dev/null
 nsm '.agents.o.agent = "claude"'
+
+echo "== await: a scan another process holds does not hide an event =="
+# an older waiter still finishing its scan holds the scan lock: the new waiter's first look is only a
+# rescan request, so it must look again at its next tick, not after a minute
+nsm '.agents.w.agent_status = "blocked"'
+ns lane node --repo "$N_REPO" --lane w --node investigate --status running --note rearm-lock >/dev/null
+ns notify take --session graph >/dev/null 2>&1
+sleep 2 & holder=$!
+mkdir -p "${N_EV%.events.json}.scan" && printf '%s\n' "$holder" >"${N_EV%.events.json}.scan/pid"
+start=$(date +%s); out="$(AW_MAX=40 aw --session graph 2>&1)"; rc=$?
+check_rc "the waiter still ends with the event" 2 "$rc"
+check "well before the once-a-minute look" "yes" "$([ $(($(date +%s) - start)) -lt 20 ] && echo yes || echo "after $(($(date +%s) - start)) s")"
+wait "$holder" 2>/dev/null
 
 rm -rf "$N_TMP"
 export XDG_STATE_HOME="$N_STATE_OLD"; unset N_CLOCK

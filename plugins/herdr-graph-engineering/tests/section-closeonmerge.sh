@@ -115,5 +115,18 @@ out="$(cm engine close --repo "$M_REPO" --lane v --yes 2>&1)"; rc=$?
 check_rc "a live unconfirmed entry still blocks the close" 6 "$rc"
 check "and says to ask the user" "ask the user" "$out"
 
+echo "== closeonmerge: merged -> done -> closed in one pass, in any tick =="
+mlane e 25
+mgh "{\"https://github.com/o/r/pull/25\": $(mpr 25 feat/e MERGED)}"
+out="$(cm engine tick --repo "$M_REPO" 2>&1)"
+check "a tick without --act (lane.sh, status) closes it in that tick: the merge is read from the facts cache" "closed" "$(ml e .state)"
+check "through merged and done" "state merged -> done" "$(ml e '.history | join("\n")')"
+check_absent "no gh call for it" "pr view" "$(cat "$M_TMP/gh.log" 2>/dev/null)"
+mlane g 26
+mgh "{\"https://github.com/o/r/pull/26\": $(mpr 26 feat/g MERGED)}"
+cm engine tick --act --repo "$M_REPO" >/dev/null 2>&1
+check "a loop tick: merged, released, done and closed in the same tick" "closed" "$(ml g .state)"
+check "its agent was released in that pass" "released" "$(ml g '.owned[] | select(.kind == "agent") | .status')"
+
 rm -rf "$M_TMP"
 unset -f cm cmq ml mpr mgh mst mlane

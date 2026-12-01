@@ -14,6 +14,8 @@ How the graph orchestrator writes the first prompt of every agent node. It is a 
    - **Pull request**: for an `implementer` or `fast-implementer`, the section below.
    - **Notes**: small practical points that save a round trip (for example `GIT_PAGER=cat`, a slow test suite, that versions are set at merge time, where earlier similar changes are in `git log`).
 
+Every brief carries the role's rule on deletions: guard every `rm` path, `rm -rf "${DIR:?}/x"` or a full literal path, never a bare variable that may be empty. A path built from an empty variable starts at the root, and the agent's client stops on a permission prompt for it.
+
 Optional sections, added only when they have content, under `## Brief` or as their own `##` heading after it:
 
 - **Inputs**: what earlier nodes produced (report or draft paths, commit ids), never pasted transcripts.

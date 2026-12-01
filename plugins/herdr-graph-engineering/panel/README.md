@@ -1,6 +1,6 @@
 # Graph panel in Ink
 
-The new graph side panel (plan: `docs/panel-ink-plan.md` at the repository root). It needs Node 20 or later. It calls no `gh`: GitHub facts come only from the facts cache through `view.json`, and `r` asks `engine.sh facts --refresh`. Actions (focus, answer, close, open) are still mocked: they come in PR 3.
+The new graph side panel (plan: `docs/panel-ink-plan.md` at the repository root). It needs Node 20 or later. It calls no `gh`: GitHub facts come only from the facts cache through `view.json`, and `r` asks `engine.sh facts --refresh`. Actions run the bash panel's commands (`src/source/effects.ts`): `f` runs `herdr agent focus`, `o` opens the browser (`GRAPH_BROWSER`, else `open` or `xdg-open`), the answer popup sends `herdr agent prompt` to the orchestrator, Enter on a prompt line runs `notify.sh prompt` (it types the text, you press Enter; a busy orchestrator waits, and the panel retries every 2 s), `x` runs `lane.sh clear` or asks the orchestrator to clean up; on a NEEDS YOU title it dismisses (`session.sh del`, or `lane.sh withdraw` in the background). Each command starts after the key's frame and never blocks a key; the footer shows its result. `--mock` only reports the commands.
 
 It shows your real lanes (`src/source/live-source.ts`):
 
@@ -33,7 +33,7 @@ node dist/panel.mjs --probe    # prints time to first frame, then exits
 node dist/panel.mjs --exit-after 5000   # ends after 5 s
 ```
 
-Make the terminal at least 110 columns wide to see the list and the lane preview side by side.
+Make the terminal at least 110 columns wide to see the list and the lane preview side by side; the detail (Enter) opens in the preview's place. In a narrower pane, such as a side panel, the detail opens below the list: the list keeps about a third of the rows (at most 12), so the lanes stay in view. A click on a tab name (graph, goals, activity, info) shows that tab; a click on a list row shows that lane.
 Ctrl+C quits (in Herdr the panel closes with the pane).
 
 ## Keys
@@ -45,18 +45,22 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 | n | next lane that needs you |
 | Enter | lane: detail · PR row: open · prompt row: type it · question row: answer · "… more": show all |
 | ← → Space | fold, unfold, toggle |
-| Tab, [ ] | detail tabs: graph, goals, activity, info |
+| Tab, [ ], a click on the name | detail tabs: graph, goals, activity, info |
 | a | answer popup (type, Enter sends) |
 | f | focus the lane agent |
 | o | open the pull request |
 | r | ask for new GitHub facts (`engine.sh facts --refresh`) |
-| x | close a DONE lane, clear a CLOSED lane (asks first; Enter or y confirms) |
+| x | NEEDS YOU title row: dismiss it at once · close a DONE lane, clear a CLOSED lane (asks first; Enter or y confirms) |
 | / | filter by name, repository, branch or pattern |
 | Esc | back, close a popup, clear the filter |
 | ? | key help |
 | ! | every problem and the last message, in full |
 | in the detail view and popups | ↑↓ j k PgUp PgDn g G and the wheel scroll |
-| wheel, click | scroll; click selects, a second click acts |
+| wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it |
+
+## NEEDS YOU
+
+Each entry starts with a title line of a few words and `[x]` at its right end; the detail stays below it. An orchestrator entry's title is its `--title` (`session.sh add --list needs`); a lane question's is its `--title` (`lane.sh ask`). An entry written without one shows the first 5 words of its text. A click on `[x]` (or `x` on the selected title) dismisses the entry: an orchestrator entry is removed (`session.sh del`); a lane question is withdrawn with the reason "dismissed by the user in the panel" (`lane.sh withdraw --id N --reason`), never answered as yes. Like every panel action here it is mocked for now (the footer names the command); the real actions come with the panel actions work. ↑ ↓ and j k move into and through the NEEDS YOU items; Enter on an orchestrator title types its first prompt, on a lane question opens the answer popup. A lane in NEEDS YOU with no recorded question (an agent that asks on its screen, a stuck lane) has no `[x]`: nothing is recorded to withdraw.
 
 ## Check
 

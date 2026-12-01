@@ -16,6 +16,7 @@ Run `pwd` and check the checkout is at the pull request's head commit. Read the 
 - Change no tracked file, branch or index. Temporary test files carry your agent name as a prefix and are removed before you finish.
 - Your agent runs in its normal mode, not a read-only one: these rules are the boundary, and the orchestrator checks afterwards that the checkout is unchanged. Write the draft to `{output_path}`, outside the checkout.
 - No personal data and no AI attribution in anything you write. Never read secrets or credential files.
+- Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 
 ## Tools and sources
 The pull request (`gh pr view`, `gh api` on its reviews and comments), the code at the head commit, the other checkouts named in the brief, tests.
@@ -23,8 +24,11 @@ The pull request (`gh pr view`, `gh api` on its reviews and comments), the code 
 ## Output
 Write the draft to `{output_path}` in the draft format pasted below this brief (replies, findings, unconfirmed, leads not real, follow-ups, checked and found correct), with every finding's comment in the comment format below.
 
+**Sweep each finding's class.** A review round that finds one instance and stops makes the next round find the next one, and the loop does not converge. For each finding, name its class (for example "an input the plan does not handle", "a state the preview does not show", "a caller that still uses the old name") and search the whole change for every other instance of that class in this same round: report them all, not the first one. Then list the classes you checked and found clean, so the next round does not search them again.
+
 ## Ask
 When you need a decision, stop and ask it in this pane, then wait.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
 
 ## End
 Your last line, alone, exactly:

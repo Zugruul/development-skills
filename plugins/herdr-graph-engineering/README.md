@@ -65,12 +65,13 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 | `auto-done` | `on` or `off`, for the session, one repository or one lane: while on, a finished, ready lane's agent is disposed of without asking (DONE). Off by default |
 | `auto-close` | `on` or `off`, for the session, one repository or one lane: while on, a DONE lane's worktree is removed without asking when every removal check holds (CLOSED). Off by default |
 | `auto-update` | `on`, `off` or `status`, for the session or one repository: while on, a merge in the repository the installed plugins come from updates them at once. Off by default |
+| `auto-compact` | `on [percentage]`, `off` or `status`: compacts the orchestrator's chat by itself at a share of its context, 40% recommended (the orchestrator asks once at its start). It writes only the local settings of the folder the orchestrator starts in, after a backup; lane agents keep the default. Off by default |
 | `ignore-ci-gates` | `on`, `off` or `status`, for the repositories, the session or one lane: while on, a failed or running GitHub CI check does not stop auto-merge (`src/ci.sh`); the local gate stays the gate, and a check GitHub itself requires still makes GitHub refuse the merge. A committed `.herdr-graph/settings.yaml` may set `ignore-ci` and `gate` for a repository; any other key there is ignored |
 | `feedback-loop` | Turns the feedback loop on or off for the session (off by default): before a lane is cleaned up, the orchestrator and the lane's agents note how the whole flow could have been better; and how the repository's documentation could have helped more; general lessons, never task details, become improvement pull requests to this plugin or to that documentation |
 
 ## The engine
 
-`scripts/engine.sh` moves every lane: one stored state per lane (planning, working, reviewing, landable, merged, done, closed), one writer, one tick that reads the facts (the lane's own pull request, Herdr, the gates), applies the moves they prove, starts ready agents and gates, lands what auto-merge may merge, settles merged lanes and closes them when auto-close is on (and, with close-on-merge, on by default, a merged lane with no work planned after the merge: its unmet done criteria are superseded by the merge, never met; `references/closing.md`), and prints one line per lane that names who acts. It runs after every event and on a one-minute timer (`engine.sh loop`, started by Herdr and by every client's session start). The readers (`status.sh`, the panel, `resume.sh`) read the `view.json` it writes. `engine.sh replaces` the scripts an orchestrator kept outside the repository to land, bump, merge or loop over lanes: none is needed.
+`scripts/engine.sh` moves every lane: one stored state per lane (queued, planning, working, reviewing, landable, merged, done, closed; a queued lane starts when its start condition holds, see "Queued lanes"), one writer, one tick that reads the facts (the lane's own pull request, Herdr, the gates), applies the moves they prove, starts ready agents and gates, prunes the finished agents a lane no longer needs (`prune.sh`, setting `prune`, on by default; `reopen.sh` brings one back), lands what auto-merge may merge, settles merged lanes and closes them when auto-close is on (and, with close-on-merge, on by default, a merged lane with no work planned after the merge: its unmet done criteria are superseded by the merge, never met; `references/closing.md`), and prints one line per lane that names who acts. It runs after every event and on a one-minute timer (`engine.sh loop`, started by Herdr and by every client's session start). After a self-update that changed a plugin, the timer hands over to the newest installed copy within 5 s, so it never keeps running old code. The readers (`status.sh`, the panel, `resume.sh`) read the `view.json` it writes. `engine.sh replaces` the scripts an orchestrator kept outside the repository to land, bump, merge or loop over lanes: none is needed.
 
 ### GitHub calls
 
@@ -121,6 +122,35 @@ done:
   - draft-pr
 ```
 
+## Queued lanes
+
+Queued work is a lane, not a note in the session file. A queued lane has the state `QUEUED`, its lane file, its pattern and graph, its prepared brief and a **start condition**. The engine starts it when the condition holds. Queue a lane only after the user approved it (name, pattern, repository, branch, gate), as for any new lane:
+
+```bash
+lane.sh new --lane export-csv --pattern solo --idea "add the CSV export" --gate "<approved gate>" \
+    --branch feat/export-csv --queued --after merged:auth-fix --brief <brief file> [--base origin/main] [--path DIR]
+```
+
+| Start condition | The engine starts the lane |
+|---|---|
+| `now` | at the next tick |
+| `user` | only when the user says so: `lane.sh set --lane L --key after --value now` |
+| `slot` | when an agent slot is free: no cap (`HERDR_GRAPH_CAP`), or fewer live agents than the cap |
+| `merged:LANE` | after lane `LANE` of the same repository merged |
+| `done:LANE` | after lane `LANE` of the same repository is DONE or CLOSED |
+
+When the condition holds and the lane is not paused, the tick:
+
+1. Makes the lane's worktree: `herdr worktree create` on its branch (with `--base` and `--path` when given), or `herdr worktree open` when the branch already has a checkout. The create is recorded around the call (`owned`), so a close releases it.
+2. Moves the lane from `queued` to its first state (`planning` or `working`), with the reason in its history.
+3. Starts its first agent node. The prepared brief is that node's brief.
+
+A failed worktree create keeps the lane QUEUED, keeps the error (`.queue.error`) and prints `DO <lane> start-queued; why: ...`. The tick does not try again until a new start condition (`lane.sh set --key after`) clears it. `engine.sh why --lane L` names the condition. `lane.sh set --key after --value COND` changes it while the lane is queued; a paused queued lane is never started.
+
+Both panels show a QUEUED section, and each queued lane shows `queued: <the condition, as words>` (and a failed start), folded or not. `resume.sh` lists the queued lanes with their conditions.
+
+**Migration.** `session.sh add --list queued` is refused. Queued entries of an older session file stay until `session.sh migrate-queued [--pattern P] [--gate CMD] [--after COND]` moves them: each entry with a lane name becomes a queued lane (`--after user` by default, so none starts by itself; set each lane's condition after, with `lane.sh set --key after`; pattern `solo` by default, branch `feat/<lane>`, the entry's text as idea and its brief file as brief) and leaves the session file. An entry without a lane name, or one whose `lane.sh new` fails, stays and is named (`NOT MIGRATED`, exit 1). `resume.sh` names the entries still to migrate. Run it after the user approved the pattern and the gate.
+
 ## Atomic lanes
 
 **The push right.** An `atomic` lane makes an empty commit, pushes it and opens a draft pull request before any work. The body contains your idea words. Then the agent pushes after each commit, **before** the gate and the review, so CI and all readers of the repository can see that code. In every other pattern only the orchestrator pushes. The orchestrator shows this, with the push remote, its URL, the branch, the base and the quick command, in the lane type question of each such lane. The limits on the agent's push (its one push command, no force, no push to the default branch) are role text, **not a technical guard**: protect your default branch. A pushed secret stays pushed: revoke it.
@@ -148,7 +178,7 @@ A role lists kinds in order of preference (`kind: [claude, codex, opencode]`). T
 
 Read roles (`investigator`, `reviewer`, `pr-reviewer`, `planner`) run in each kind's normal mode. The CLI read-only modes stop what these roles must do: write the report or draft to a file outside the checkout, and run the tests.
 
-The `browser-checker` role is a read role too. It checks a front-end change in a real browser with a throwaway harness: the page's real server template rendered with fixture data, its real client script and libraries, only the AJAX or `fetch` layer stubbed, served on 127.0.0.1 and driven with Playwright. The harness stays outside the checkout. A lane gets it as a `browser-check` node after the gate; no shipped pattern has one, because a pattern cannot test which files a change touches. The orchestrator adds the node to the lane's graph and offers it as `custom` (`references/browser-check.md`). It complements an end-to-end test, and it holds only while the stub answers like the real endpoint.
+The `browser-checker` role is a read role too. It checks a front-end change in a real browser with a throwaway harness: the page's real server template rendered with fixture data, its real client script and libraries, only the AJAX or `fetch` layer stubbed, served on 127.0.0.1 and driven with Playwright. The harness stays outside the checkout. A lane gets it as a `browser-check` node after the gate; no shipped pattern has one, because a pattern cannot test which files a change touches. The orchestrator adds the node to the lane's graph and offers it as `custom` (`references/browser-check.md`). It complements an end-to-end test, and it holds only while the stub answers like the real endpoint. Three lane inputs, all off by default, add a video: `record_video=on` records the Playwright run beside the report; `video_post` (`description`, `comment`, `both`) adds it to the lane's pull request; `video_host` (`branch`: the orphan branch `herdr-graph-media`; `release`: a draft release asset; `local`: no upload) says where it is put, default `release`. Nothing is posted unless `record_video=on` and `video_post` names a place, and no recorder outlives the node.
 
 | Kind | CLI read-only mode | Why it is not used |
 |---|---|---|
@@ -170,6 +200,7 @@ lane.sh new|show|list|node|step|reject|retry|ask|asked|answer|withdraw|offer|dis
 session.sh set|add|del|show|find|afk|automerge|autoupdate  the only writer of the orchestrator's session file (decide.sh writes its decisions)
 start.sh [--scratch DIR]                                the orchestrator's first command: its session file
 notify.sh reconcile|take|push|signal|tick|sweep|list|gate|promptwhat wakes the orchestrator, once, and the push fallback
+events.sh log|watch|hook add|list|remove|log [filters]   follow the events from outside: print, watch, or run a command for each match
 await.sh [--session S] [--hook [--client claude|opencode]]
                                                         the waiter: ends with the next event, which wakes the chat
 hook.sh stop|prompt|ask|ask-done|permission|stop-failure    the client hooks (and the OpenCode plugin's calls): observe lane agents, guard unasked questions
@@ -182,7 +213,7 @@ commit-check.sh [--lane L --repo R] [--commit SHA]      atomic: the quick comman
 findings-check.sh --commit SHA --open IDS | --lane L --repo R --require IDS   atomic: one review finding, one commit
 self-update.sh run|merged --pr URL|report               update the installed plugins from their marketplace repository (auto-update)
 resume.sh [--fetch] [--out FILE]                        everything the orchestrator needs after a compaction, one block
-autocompact.sh [print|check] [--pct N] [--write]          compact the orchestrator at 40% of its context: how, per client; is it on
+autocompact.sh [print|check|on|off|status] [--pct N] [--write]          compact the orchestrator at 40% of its context: how, per client; is it on
 ready.sh --lane L                                       which nodes can start now
 kind.sh --role R [--not K] [--without K] --list|--kind K|--remember K   the installed kinds (recommended first), the chosen one's arguments, standing choices
 gate.sh --lane L --node N --pane P [--detach]           run a gate in a visible tab; the tab records its own result
@@ -191,6 +222,8 @@ brief.sh send --agent A [--pane P] --file F [--steer]    send a brief or follow-
 close-done.sh --lane L [--dry-run]                      close the tabs of finished agent and gate nodes (CLOSE/KEEP per node)
 restore.sh --lane L                                    a closed lane back: record, worktree from the kept branch, agent from its session id
 dispose.sh --lane L [--yes]                            dispose of a finished lane's agents (your yes, or auto-done): the lane shows DONE
+prune.sh --lane L [--dry-run]                           keep only the agents a running lane needs (the tick runs it; setting prune, on)
+reopen.sh --lane L --agent NAME [--pane P]             bring back a pruned or disposed agent, resuming its chat, to ask it
 cleanup.sh check | run [--afk|--auto] | facts | reopen --lane L  find lanes ready for cleanup and ask (check without --repo: every repository); clean one up after your yes (--afk: nine checks)
 feedback.sh state|add|due|lesson|lessons|proposed|used|reopen|show|sanitize   the feedback loop: raw notes outside every repository; the sanitiser that refuses task details (--target plugin|repo keeps the plugin's lessons and a repository's documentation lessons apart; --strict for the latter)
 guard.sh check --repo DIR --base REF [--allow FILE]     the preservation check: every instruction sentence removed, changed or moved since the base, unless allowed with a reason
@@ -299,27 +332,38 @@ slow:   a full sweep every 300 s (the waiter; the panel while it is open; Herdr 
 
 Both parts must be installed and current: the client's plugin (hooks or OpenCode plugin, waiter) and the Herdr plugin (events, push, panel), which is installed and updated separately. Codex asks you to review and trust plugin hooks; until then only the sweep, result files and screens report for Codex agents.
 
+## Watching events from outside
+
+Any tool can follow the events of graph engineering with `events.sh`. It reads the event log; it starts no process that stays, and the engine does not know who watches.
+
+- **The event log**: every change of a session's events is one JSON line in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/events.jsonl`: `{at, time, session, kind, repo, lane, node, reason, run, ref, reminders, manual}`. The kinds are `opened`, `delivered`, `reminder`, `acked` and `closed`; the reasons are the codes of "Waking the orchestrator". `notify.sh` writes it under the session's state lock, one append per change. A line holds names, reason codes, the run and the ref, never an acknowledgement note or any text of an agent. Past 1 MB (`HERDR_GRAPH_EVENT_LOG_MAX`) the log moves to `events.jsonl.1` and starts again.
+- **Filters**, the same for every command, each a comma list (any of them), all together: `--session`, `--repo`, `--lane`, `--node` (`-`: a lane's own events), `--reason`, `--kind`.
+- **`events.sh log [filters] [--last N] [--json]`** prints the logged events that match, the oldest first. Exit 1: none matches.
+- **`events.sh watch [filters] [--from-start] [--count N] [--timeout S] [--json]`** prints each new event that matches, until Ctrl-C. `--count N` stops after N; `--timeout S` stops after S seconds, with exit 1 when fewer matched. It reads the log every second (`HERDR_GRAPH_WATCH_POLL`). Example: `events.sh watch --reason question,blocked` shows each lane that needs someone; `events.sh watch --lane L --kind opened --reason finished-pass --count 1 --timeout 3600` waits in a script for one lane to finish.
+- **`events.sh hook add --name NAME --command CMD [filters] [--timeout S]`** runs `CMD` for each new event that matches. `hook-run.sh` runs it detached (`nohup`, in the background), in its own process group, with `bash -c`. It gets the event's JSON line on stdin and in `HERDR_GRAPH_EVENT_JSON`, and its fields in `HERDR_GRAPH_EVENT_KIND`, `_SESSION`, `_REPO`, `_LANE`, `_NODE`, `_REASON`, `_RUN` and `_REF`. Its output goes nowhere. After `S` seconds (30) the group gets TERM, and KILL 2 s later. A hook that fails or hangs never holds the engine, a tick or the panel: nothing waits for it. Each failure (an exit code other than 0, or the timeout) is one line in `herdr-graph/hooks.log` (`events.sh hook log`, the last 500 kept). `hook list` and `hook remove --name NAME` manage the hooks (`herdr-graph/hooks/NAME.json`). The same name again replaces a hook. A command that looks like a token, key or password is refused. Example: `events.sh hook add --name desk --reason question --command 'notify-send "lane $HERDR_GRAPH_EVENT_LANE asks"'`.
+- **Clients**: the same for Claude Code, Codex and OpenCode. The log is written by `notify.sh`, whichever client runs the orchestrator; `events.sh` is plain bash and `jq`.
+
 ## AFK
 
 `/herdr-graph-engineering:afk on|off|status`. Off until that command turns it on; the orchestrator never asks. Default scope: tiers 1 and 2, all lanes, queued ideas (still only under a standing worktree approval), no worktree removal, until you return. `on cleanup` ticks worktree removal.
 
 | | |
 |---|---|
-| Tier 1, alone | start a ready node, retry within limits, record a checked result, answer an agent only from your quoted words, prompt a stopped agent once, close finished tabs, push the lane branch, check and record the implementer's draft pull request, start a queued idea |
+| Tier 1, alone | start a ready node, retry within limits, record a checked result, answer an agent only from your quoted words, prompt a stopped agent once, close finished tabs, push the lane branch, check and record the implementer's draft pull request, start a queued idea (queue it as a lane, or start a queued `user` lane; the engine starts the others by their start condition) |
 | Tier 2, only if a fresh read-only agent of another kind agrees | a choice a commit can undo, replacing a failed agent, rerunning or stopping a gate |
 | Tier 3, always waits | approve, mark ready or merge (except auto-merge), force-push, posting, deleting or removing (except the checked removal), `human` nodes, secrets, installs, permission prompts, new repositories or gate commands, going past a limit, adopting |
 
 Each decision is recorded **before** it is acted on (`decide.sh`, which refuses tier 3, a tier 2 without its second-opinion file and an answer without its source). While something waits no dialog is opened; the other lanes go on. When you send a message, you first see "Decided while you were away" (with what can and cannot be undone), then you are asked "still away?". AFK cannot answer the orchestrator's own permission prompts. These are written rules: no hook blocks a command.
 
-**AFK worktree removal** (`cleanup.sh run --afk`) happens only when all nine hold: AFK on with `cleanup`, for this lane; the lane done with every extra criterion; a recorded pull request that `gh` says is merged from the lane's branch; no changed or untracked file and no commit beyond its head; no ignored file except build output (`target/`, `node_modules/`, `build/`, plus the lines of `~/.config/herdr-graph/safe-to-lose`); no working or blocked agent and no other agent or lane in the folder; no other open question and feedback collected; a linked worktree, not a main checkout or an adopted one; `herdr worktree remove` without `--force`. It is never done for review or report lanes, or merged-early, blocked, kept or dismissed ones. It is recorded as partly reversible.
+**AFK worktree removal** (`cleanup.sh run --afk`) happens only when all nine hold: AFK on with `cleanup`, for this lane; the lane done with every extra criterion; a recorded pull request that `gh` says is merged from the lane's branch; no changed or untracked file and no commit beyond its head; no ignored file except build output (`target/`, `node_modules/`, `build/`, generated test output `dist-test/`, `coverage/`, `.nyc_output/`, `test-results/`, `playwright-report/`, plus the lines of `~/.config/herdr-graph/safe-to-lose`); no working or blocked agent and no other agent or lane in the folder; no other open question and feedback collected; a linked worktree, not a main checkout or an adopted one; `herdr worktree remove` without `--force`. It is never done for review or report lanes, or merged-early, blocked, kept or dismissed ones. It is recorded as partly reversible.
 
 ## Auto-merge
 
-`/herdr-graph-engineering:auto-merge on|off`, for the session, a repository or a lane (the narrowest setting wins; plain `off` turns every one off). Off by default; a new session starts off. Only `merge.sh` merges: the lane's recorded pull request, never a review lane's; no open question; every node passed, with at least one gate; the gate and each review passed on the pull request's head commit, or on an older one since which the lane's own diff is the same (only merges of the base, version lines and changelog files); the checkout clean and pushed; no requested changes or missing required review; no conflict; every CI check passed. It **marks a draft ready first** (GitHub merges no draft), merges only that commit (`--match-head-commit`), never uses `--admin` or `--auto`, never deletes a branch, and records the merge for you like an AFK decision. `merge.sh sweep` does this for every open lane with a pull request and auto-merge on, and says what each other one waits for (`WAIT <lane> <reason>; next: <action>`); a lane that waits only on its merge shows as "waiting to merge: <reason>". For an `atomic` lane it is `rebase`, and before anything changes `merge.sh` stops when the repository does not permit rebase, the branch has a merge commit or GitHub does not say it is rebaseable, and, with no `--method`, when you accepted a broken commit. It never changes the method by itself: it says what each method does, and you choose.
+`/herdr-graph-engineering:auto-merge on|off`, for the session, a repository or a lane (the narrowest setting wins; plain `off` turns every one off). Off by default; it persists across sessions and compactions. Only `merge.sh` merges: the lane's recorded pull request, never a review lane's; no open question; every node passed, with at least one gate; the gate and each review passed on the pull request's head commit, or on an older one since which the lane's own diff is the same (only merges of the base, version lines and changelog files); the checkout clean and pushed; no requested changes or missing required review; no conflict; every CI check passed. It **marks a draft ready first** (GitHub merges no draft), merges only that commit (`--match-head-commit`), never uses `--admin` or `--auto`, never deletes a branch, and records the merge for you like an AFK decision. `merge.sh sweep` does this for every open lane with a pull request and auto-merge on, and says what each other one waits for (`WAIT <lane> <reason>; next: <action>`); a lane that waits only on its merge shows as "waiting to merge: <reason>". For an `atomic` lane it is `rebase`, and before anything changes `merge.sh` stops when the repository does not permit rebase, the branch has a merge commit or GitHub does not say it is rebaseable, and, with no `--method`, when you accepted a broken commit. It never changes the method by itself: it says what each method does, and you choose.
 
 ## Auto-update
 
-`/herdr-graph-engineering:auto-update on|off|status`, for the session or one repository. Off by default; a new session starts off. It is stored in the session file with the other toggles.
+`/herdr-graph-engineering:auto-update on|off|status`, for the session or one repository. Off by default; it persists across sessions and compactions. It is stored in the session file with the other toggles.
 
 While it is on, a merged pull request of a lane runs `self-update.sh` once, when the repository is the source of an installed marketplace (the same git folder, or the same origin `owner/name`; the marketplace name alone is not enough). `merge.sh` runs it after its merge and prints the report. `cleanup.sh check` runs it for a merge done elsewhere; from the sweep, the report is also a Herdr notification and a `plugins/- self-updated` event (`self-update.sh report`). A merge with no lane is not seen: `self-update.sh run --repo DIR` updates by hand. A run with nothing to do changes nothing. A failed update is tried again by later checks, three times in all.
 
@@ -404,16 +448,18 @@ It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.to
   updated 10:42:07 · every 5s     [filters] [◷ 5s] [↻]
 ```
 
-- The orchestrator's own entry: what only you can do for it (a slash command such as `/reload-plugins` or `/compact`, a restart, a decision about the session) is recorded with `session.sh add --list needs --text ... [--prompt ...]` and shown at the top of NEEDS YOU:
+- The orchestrator's own entry: what only you can do for it (a slash command such as `/reload-plugins` or `/compact`, a restart, a decision about the session) is recorded with `session.sh add --list needs --title ... --text ... [--prompt ...]` and shown at the top of NEEDS YOU:
 
   ```text
    NEEDS YOU (1)
-   ● orchestrator                                      [done]
-     Reload the plugins so the new version runs
+   ● Reload the plugins                                [x]
+     PR 671 merged: reload so the new version runs
      ▶ /reload-plugins
   ```
 
-  A click on a `▶` line clears the orchestrator's input box and types that prompt there, **without Enter**: you press it. It types only into the session's recorded orchestrator pane, while the agent there is idle or done; While the orchestrator is working, the click is remembered instead: under the line the panel says `waiting: the orchestrator is busy`, and it types the prompt as soon as the orchestrator is idle (the live panel looks every 2 seconds, and on a refresh; a blocked orchestrator keeps it waiting). Click the line again to cancel. One prompt waits per session: a click on another replaces it. The wait is kept in `<session>.prompt.json`, so it is typed only while a panel runs, also one opened later; a draft you start while it waits is cleared with the box. After the text is typed, the line says `inserted: press Enter in the orchestrator` until the panel sees the orchestrator working again. In every other case the footer says `not typed:` and why. The entry leaves when the orchestrator removes it (`session.sh del --list needs --id N`), or with `[done]` (it asks first). The box is cleared with Ctrl+E and Ctrl+U only, repeated for further lines; never Ctrl+C or Esc, which can exit a client or interrupt a turn.
+  Every NEEDS YOU entry starts with a title line of a few words and `[x]` at its right end; the detail stays below it. The title is the entry's `--title` (`session.sh add --list needs`, `lane.sh ask`); an entry written without one shows the first 5 words of its text. A click on `[x]` dismisses the entry at once: an orchestrator entry is removed (`session.sh del`); a lane question is withdrawn with the reason "dismissed by the user in the panel" (`lane.sh withdraw --id N --reason`), never answered as yes, and the node it blocked goes on as after an answer. A lane in NEEDS YOU with no recorded question (an agent that asks on its screen, a stuck lane) has no `[x]`: nothing is recorded to withdraw. The Ink panel draws the same (`panel/README.md`).
+
+  A click on a `▶` line clears the orchestrator's input box and types that prompt there, **without Enter**: you press it. It types only into the session's recorded orchestrator pane, while the agent there is idle or done; While the orchestrator is working, the click is remembered instead: under the line the panel says `waiting: the orchestrator is busy`, and it types the prompt as soon as the orchestrator is idle (the live panel looks every 2 seconds, and on a refresh; a blocked orchestrator keeps it waiting). Click the line again to cancel. One prompt waits per session: a click on another replaces it. The wait is kept in `<session>.prompt.json`, so it is typed only while a panel runs, also one opened later; a draft you start while it waits is cleared with the box. After the text is typed, the line says `inserted: press Enter in the orchestrator` until the panel sees the orchestrator working again. In every other case the footer says `not typed:` and why. The entry leaves when the orchestrator removes it (`session.sh del --list needs --id N`), or at once with its `[x]`. The box is cleared with Ctrl+E and Ctrl+U only, repeated for further lines; never Ctrl+C or Esc, which can exit a client or interrupt a turn.
 
   | Client | Clearing | Check before typing |
   | --- | --- | --- |
@@ -439,7 +485,7 @@ It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.to
 - Toggle finds the panel by the pane it opened (kept in the plugin state folder, `$HERDR_PLUGIN_STATE_DIR`), as well as by its terminal title, so a panel that is still starting or lost its title is closed rather than doubled; a panel closed by hand is forgotten and the next toggle opens a new one. Toggles run one at a time, so two quick presses never open two panels in a tab. When the panel does not open, Herdr shows a notification.
 - Ctrl-click a `.md` report path or a GitHub pull request URL to open it in a popup.
 - After a Herdr restart it reopens next to the orchestrator and rewrites the sidebar tokens; a lane whose worktree you remove by hand is closed.
-- It only reads, except a click on an orchestrator prompt line (types in the orchestrator's input box), its `[done]` (`session.sh del`), `[x]`, `[clear all reviews]` and `[clear all]` on closed lanes, which go through `lane.sh clear`, and `[restore]`, which goes through `lane.sh restore`. Lane files are still written only by `lane.sh`, answers still go through the orchestrator, and it stores only the pane id of the panel it opened and your filters.
+- It only reads, except a click on an orchestrator prompt line (types in the orchestrator's input box), the `[x]` of a NEEDS YOU title (`session.sh del` for an orchestrator entry, `lane.sh withdraw` in the background for a lane question), `[x]`, `[clear all reviews]` and `[clear all]` on closed lanes, which go through `lane.sh clear`, and `[restore]`, which goes through `lane.sh restore`. Lane files are still written only by `lane.sh`, answers still go through the orchestrator, and it stores only the pane id of the panel it opened and your filters.
 - It never filters Herdr's sidebar (older versions did, with `f`, `n` and `F`); at start it clears a filter such a version may have left, through `nc -U` when `nc` is there. `.refresh` reaches open panels as the private sequence `ESC [ 99 ~`, which no key sends.
 
 ### The detail view
@@ -534,7 +580,7 @@ The panel accepts only the versions whose layout passed an edge test (now `0.14.
 
   | Keys | What |
   | --- | --- |
-  | `S` then `N` `P` `W` `V` `M` `A` `E` `D` `C` | needs you, planning, working, reviewing, merging, waiting to merge, merged, done, closed |
+  | `S` then `N` `P` `W` `V` `M` `A` `Q` `E` `D` `C` | needs you, planning, working, reviewing, merging, waiting to merge, queued, merged, done, closed |
   | `P R` | the next PR view |
   | `P` then `O` `D` `M` `C` | open, draft, merged, closed (in `filter by PR`) |
   | `T` then `1`-`9`, `G` then `1`-`9` | one lane type, one repository (more than nine: click) |
@@ -608,8 +654,8 @@ So the orchestrator also reads the improvement lane's diff for task details befo
 The orchestrator is one long chat. When the client compacts it, the conversation is summarised and details are lost, so nothing the orchestrator needs may live only in the chat:
 
 - **Lane facts** go in the lane file: `lane.sh note` (a follow-up sent to a node, scope you added, a brief or file path) and `lane.sh done-extra` (a done criterion beyond the pattern's, such as "merged to main and this window runs the new plugin version"; `--met N` marks it).
-- **Session facts** go in the session file, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/sessions/<name>.yaml`, written only by `session.sh`: the orchestrator's pane and scratch folder, your standing answers that have no file of their own (such as the worktree approval), queued lanes with their prepared brief, renames, notes and scratch files. One file per orchestrator and per user, because lanes span repositories. Text that looks like a token, key or password is refused.
-- **`resume.sh`** prints all of it in one block: every open lane of every repository with lanes (nodes, agents live or gone, what a finished agent printed as its RESULT line (it runs `drift.sh --quiet` first), open question, pull requests, done checks, notes) with its next action, then the queue, the standing answers, and the standing kind and dialog choices that `kind.sh --remember` and the orchestrator keep in `<scratch>/graph-kinds` and `<scratch>/graph-dialogs`, renames, notes and files. The orchestrate skill runs it first after a compaction or in a new session, then re-starts `herdr:listen` only where the user asked to watch an agent.
+- **Session facts** go in the session file, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/sessions/<name>.yaml`, written only by `session.sh`: the orchestrator's pane and scratch folder, your standing answers that have no file of their own (such as the worktree approval), renames, notes and scratch files (queued lanes are lanes: see "Queued lanes"). One file per orchestrator and per user, because lanes span repositories. Text that looks like a token, key or password is refused.
+- **`resume.sh`** prints all of it in one block: every open lane of every repository with lanes (nodes, agents live or gone, what a finished agent printed as its RESULT line (it runs `drift.sh --quiet` first), open question, pull requests, done checks, notes) with its next action, then the queued lanes with their start conditions, the standing answers, and the standing kind and dialog choices that `kind.sh --remember` and the orchestrator keep in `<scratch>/graph-kinds` and `<scratch>/graph-dialogs`, renames, notes and files. The orchestrate skill runs it first after a compaction or in a new session, then re-starts `herdr:listen` only where the user asked to watch an agent.
 
 `start.sh` is the orchestrator's first command, so the session file exists from the start; it also holds AFK, auto-merge and the recorded decisions, and `resume.sh` prints them with the open events.
 
@@ -631,7 +677,7 @@ The orchestrator compacts by itself at 40% of its context: early and often, so t
 | Codex | `model_auto_compact_token_limit` (a token count: 40% of the model's window, `--window`) | `codex -c model_auto_compact_token_limit=N` for the orchestrator only |
 | OpenCode | `compaction.reserved` (a token count kept free: 60% of the window, `--window`; OpenCode 1.19.4 has no share setting and uses it only for a model that declares an input limit) | the `opencode.json` of the folder the orchestrator starts in |
 
-The orchestrate skill runs `autocompact.sh check` at the start and offers the user the step once when it is off. Lane agents keep the default. In Claude Code the `PreCompact` hook has no matcher, so it runs on an automatic compaction as on `/compact`, and `SessionStart` with `compact` brings the block back either way.
+The orchestrate skill runs `autocompact.sh check` at the start; when it is not on, it asks once, "Compact at 40% (Recommended)" first, and records the answer as a standing answer (no question after a compaction). `/herdr-graph-engineering:auto-compact on [percentage]|off|status` (`autocompact.sh on|off|status --dir <folder>`) sets, removes or shows it at any time. Lane agents keep the default. In Claude Code the `PreCompact` hook has no matcher, so it runs on an automatic compaction as on `/compact`, and `SessionStart` with `compact` brings the block back either way.
 
 ## Tests
 

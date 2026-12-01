@@ -62,6 +62,7 @@ echo "== tldr: a recorded question without text does not break the view =="
 yq -i '.questions += [{"id": 99, "kind": "agent", "node": "impl"}]' "$TL_DIR/q.yaml"
 st="$(tl status --text 2>/dev/null)"
 check "status still shows the other question" "? q / impl: link the config repo, which holds secrets?" "$st"
+check "the panel still shows the other question" "link the config repo" "$(tl panel --frame --width 200 2>/dev/null)"
 
 [ -n "$TL_TMP" ] && [ -d "$TL_TMP" ] && rm -rf "$TL_TMP"
 unset -f tl tll

@@ -9,7 +9,7 @@ DM_TMP="$(mktemp -d)"
 DM_REPO="$DM_TMP/repo"
 git init -q -b main "$DM_REPO" && git -C "$DM_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 DM_DIR="$DM_REPO/.git/herdr-graph"
-dm() { local s="$1"; shift; (cd "$DM_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$DM_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$DM_TMP" GH_STUB_DIR="$DM_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+dm() { local s="$1"; shift; (cd "$DM_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK && export XDG_CONFIG_HOME="$DM_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$DM_TMP" GH_STUB_DIR="$DM_TMP" NO_COLOR=1 && gh_run "$s" "$@"); }
 dml() { yq -r "$2" "$DM_DIR/$1.yaml"; }
 printf '{}' >"$DM_TMP/state.json"
 dmdef() { printf '%s\n' "$2" >"$DM_TMP/$1.yaml"; echo "$DM_TMP/$1.yaml"; }
