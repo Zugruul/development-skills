@@ -55,5 +55,48 @@ nd lane withdraw --repo "$ND_REPO" --lane q --id 3 --reason "dismissed by the us
 nd engine tick --repo "$ND_REPO" --lane q --no-gh >/dev/null 2>&1
 check "with every question withdrawn the lane leaves NEEDS YOU" "1" "$([ "$(ndv q '.section')" != '"needs"' ] && echo 1)"
 
+echo "== needs dismiss: the bash panel draws a title line with [x] at its right end =="
+ndclick() { printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2"; }
+ndrow() { grep -nF -- "$1" <<<"$2" | head -1 | cut -d: -f1; }
+nd lane new --repo "$ND_REPO" --lane p --pattern solo --idea x --gate true --branch feat/p >/dev/null
+nd lane ask --repo "$ND_REPO" --lane p --node impl --kind agent --title "Pick a port?" --text "$(printf 'Which port does the dev server use, 3000 or 8080?\nDETAIL')" >/dev/null
+nd engine tick --repo "$ND_REPO" --lane p --no-gh >/dev/null 2>&1
+for w in 60 120; do
+    pf="$(nd panel --frame --width "$w")"
+    for t in "● Reload the plugins" "? Pick a port?"; do
+        line="$(grep -F -- "$t" <<<"$pf" | head -1)"
+        check "at $w columns \"$t\" ends with [x]" "[x]" "${line: -3}"
+        check "at $w columns the [x] of \"$t\" ends one column short of the right edge" "$((w - 1))" "${#line}"
+    done
+done
+pf="$(nd panel --frame --width 60)"
+check "the detail stays below the orchestrator title" "PR 671 and 674 merged." "$(sed -n "$(($(ndrow '● Reload the plugins' "$pf") + 1))p" <<<"$pf")"
+check "an old entry without a title: its first words are the title" "● no title given here" "$pf"
+check "the lane question's text stays below its title" "Which port does the dev server use" "$pf"
+check_absent "the orchestrator entry no longer has [done]" "[done]" "$pf"
+check_absent "nor the old name" "● orchestrator" "$pf"
+narrow="$(nd panel --frame --width 30)"
+line="$(grep -F -- "● Reload" <<<"$narrow" | head -1)"
+check "a narrow pane cuts the title, never the [x]" "[x]" "${line: -3}"
+
+echo "== needs dismiss: a click on [x] dismisses the entry at once =="
+row="$(ndrow '● Reload the plugins' "$pf")"
+out="$(ndclick 57 "$row" | nd panel --frame --width 60 --feed)"
+check_absent "no [confirm] step" "[confirm]" "$out"
+check_absent "the orchestrator entry is gone from the panel" "Reload the plugins" "$out"
+check "and from the session (session.sh del)" "0" "$(nd session show --json | jq '[.needs[] | select(.title == "Reload the plugins")] | length')"
+row="$(ndrow '? Pick a port?' "$pf")"
+# the rows above it moved: draw again, then click its [x]
+pf="$(nd panel --frame --width 60)"
+row="$(ndrow '? Pick a port?' "$pf")"
+ndclick 58 "$row" | nd panel --frame --width 60 --feed >/dev/null
+for _ in $(seq 1 50); do [ "$(ndl p '.questions[0].withdrawn')" = true ] && break; sleep 0.2; done
+check "the lane question is withdrawn (lane.sh withdraw)" "true" "$(ndl p '.questions[0].withdrawn')"
+check "with the panel's reason" "dismissed by the user in the panel" "$(ndl p '.questions[0].withdrawn_reason')"
+check "never answered as yes" "(withdrawn)" "$(ndl p '.questions[0].answer')"
+row="$(ndrow '● no title given here' "$(nd panel --frame --width 60)")"
+out="$(ndclick 30 "$row" | nd panel --frame --width 60 --feed)"
+check "a click on the title text dismisses nothing" "● no title given here" "$out"
+
 [ -n "$ND_TMP" ] && [ -d "$ND_TMP" ] && rm -rf "$ND_TMP"
-unset -f nd ndl ndv
+unset -f nd ndl ndv ndclick ndrow
