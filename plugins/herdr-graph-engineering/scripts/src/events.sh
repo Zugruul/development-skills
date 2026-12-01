@@ -59,9 +59,41 @@ state_lock() { # session
 }
 state_unlock() { [ -n "$STATE_LOCK" ] && rm -rf "$STATE_LOCK"; STATE_LOCK=""; }
 state_write() { # session, state JSON
-    local f
+    local f old
     f="$(events_file "$1")"
-    printf '%s\n' "$2" >"$f.$$" && mv "$f.$$" "$f"
+    old="$(state_read "$1")"
+    printf '%s\n' "$2" >"$f.$$" && mv "$f.$$" "$f" || return 1
+    event_log "$1" "$old" "$2"
+}
+
+# The event log (event_log_file): what changed between two states of a session, one JSON line
+# per change, for anyone who watches (events.sh watch). Kinds: opened, delivered, reminder,
+# acked, closed. A line holds names, reason codes, the run and the ref, never a note or any text
+# of an agent. Written under the session's state lock; a line is one append. Past
+# HERDR_GRAPH_EVENT_LOG_MAX bytes (1048576) the log moves to events.jsonl.1 and starts again.
+# The log never stops an event: a failed write is ignored.
+EVENT_LOG_JQ='
+    def line($kind): {at: $now, time: ($now | todate), session: $s, kind: $kind,
+        repo: (.repo // ""), lane: (.lane // ""), node: (.node // ""), reason: (.reason // ""),
+        run: (.run // ""), ref: (.ref // ""), reminders: (.reminders // 0), manual: (.manual // false)};
+    ($old.open // {}) as $bo | ($new.open // {}) as $ao
+    | ($ao | to_entries[] | .key as $k | .value as $e | $bo[$k] as $o
+        | if $o == null then $e | line("opened")
+          else (if ($o.acked != true) and ($e.acked == true) then $e | line("acked") else empty end),
+               (if $o.delivered_at == null and $e.delivered_at != null and ($e.acked != true) then $e | line("delivered") else empty end),
+               (if ($e.reminders // 0) > ($o.reminders // 0) then $e | line("reminder") else empty end)
+          end),
+      ($bo | to_entries[] | select(.key | in($ao) | not) | .value | line("closed"))'
+event_log() { # session, old state JSON, new state JSON
+    local log lines max size
+    lines="$(jq -nc --arg s "$1" --argjson old "$2" --argjson new "$3" --argjson now "$(clock)" "$EVENT_LOG_JQ" 2>/dev/null)" || return 0
+    [ -n "$lines" ] || return 0
+    log="$(event_log_file)" max="${HERDR_GRAPH_EVENT_LOG_MAX:-1048576}"
+    mkdir -p "${log%/*}" 2>/dev/null || return 0
+    size="$(wc -c <"$log" 2>/dev/null | tr -d ' ')"
+    [ "${size:-0}" -lt "$max" ] || mv -f "$log" "$log.1" 2>/dev/null
+    printf '%s\n' "$lines" >>"$log" 2>/dev/null
+    return 0
 }
 state_change() { # session, jq program, jq args...
     local s="$1" prog="$2" out

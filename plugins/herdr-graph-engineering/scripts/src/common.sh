@@ -171,6 +171,13 @@ session_dir() {
     printf '%s/herdr-graph/sessions\n' "${XDG_STATE_HOME:-$HOME/.local/state}"
 }
 
+# The event log of every session, one JSON line per change of an event (src/events.sh writes it,
+# events.sh reads it): ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/events.jsonl. The older
+# lines are in events.jsonl.1.
+event_log_file() {
+    printf '%s/herdr-graph/events.jsonl\n' "${XDG_STATE_HOME:-$HOME/.local/state}"
+}
+
 # The registry of repositories lane.sh made or restored a lane in, one primary checkout per
 # line, per user: ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/repos. Never inside a repository.
 repo_registry() {
