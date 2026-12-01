@@ -43,6 +43,7 @@ About a browser check:
 - When the idea changes what a user sees or does in a browser (a server template or partial, a client script, event wiring, a DOM swap after a request, styles set by code, a timed effect), also offer the picked pattern with a `browser-check` node after its gate, as a `custom` option. Recommend it when the user asks to check the change in a browser.
 - The node uses the `browser-checker` role: the real template, client script and libraries in a real browser, with only the network layer stubbed. It is read-only and reports pass or fail with evidence.
 - No shipped pattern carries it, because `when:` cannot test which files a change touches. How to add it, the graph and its limits: `browser-check.md`.
+- It has three video inputs, all off by default: `record_video` (`on` records the run), `video_post` (`description`, `comment` or `both` of the lane's pull request) and `video_host` (`branch`, `release` or `local`; no default). Start the lane with them off; set one only when the user asks. Never post a video without all three set: `browser-check.md`, "Video options".
 
 ## 3. Lane name
 
