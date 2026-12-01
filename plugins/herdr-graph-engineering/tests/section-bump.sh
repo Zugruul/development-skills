@@ -90,5 +90,72 @@ bg checkout -q main && { seq 1 11; echo base; seq 13 37; echo late; seq 39 40; }
 bg checkout -q feat/mv && bg reset -q --hard "$gated" && bg merge -q --no-commit main >/dev/null 2>&1
 { seq 1 11; echo base; seq 13 30; echo added; seq 31 37; echo late; seq 39 40; } | bfile "merge main"
 bonly "$gated"; check_rc "a merge of the base that moves them needs the gate again" 1 $?
+
+echo "== bump at merge: one plugin (--plugin), active git operations =="
+# two plugins, demo and other, at 1.0.0; each case starts a branch from main
+B_MULTI="$B_TMP/multi"
+bm() { git -C "$B_MULTI" -c user.name=t -c user.email=t@t "$@"; }
+bmbump() { GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t bash "$PLUGIN/scripts/bump-at-merge.sh" --repo "$B_MULTI" --base main "$@" 2>&1; }
+bmv() { jq -r .version "$B_MULTI/plugins/$1/.claude-plugin/plugin.json"; }
+bmcommit() { # subject, path... (each path gets a new line)
+    local s="$1" p
+    shift
+    for p in "$@"; do mkdir -p "$B_MULTI/$(dirname "$p")" && echo "$s" >>"$B_MULTI/$p"; done
+    bm add -A && bm commit -q -m "$s"
+}
+git init -q -b main "$B_MULTI"
+mkdir -p "$B_MULTI/.claude-plugin"
+printf '{\n  "name": "mkt",\n  "plugins": [\n    {\n      "name": "demo",\n      "version": "1.0.0"\n    },\n    {\n      "name": "other",\n      "version": "1.0.0"\n    }\n  ]\n}\n' >"$B_MULTI/.claude-plugin/marketplace.json"
+for p in demo other; do
+    for f in .claude-plugin .codex-plugin; do
+        mkdir -p "$B_MULTI/plugins/$p/$f"
+        printf '{\n    "name": "%s",\n    "version": "1.0.0"\n}\n' "$p" >"$B_MULTI/plugins/$p/$f/plugin.json"
+    done
+done
+bm add -A && bm commit -q -m init
+
+bm checkout -q -b b1 main && bmcommit "fix: both" plugins/demo/x.sh plugins/other/x.sh
+out="$(bmbump --plugin demo)"
+check "B1 --plugin bumps the named plugin only" "BUMPED demo 1.0.1" "$out"
+check_absent "B1 and names no other plugin" "other" "$out"
+check "B1 the other plugin keeps its version" "1.0.0" "$(bmv other)"
+bm checkout -q -b b2 main && bmcommit "fix: other" plugins/other/x.sh
+check "B2 --plugin with no change to it: BUMP NOTHING" "BUMP NOTHING" "$(bmbump --plugin demo)"
+bm checkout -q -b b3 main && bmcommit "feat: other" plugins/other/x.sh && bmcommit "fix: demo" plugins/demo/x.sh
+check "B3 a feat of another plugin does not raise the step" "BUMPED demo 1.0.1" "$(bmbump --plugin demo)"
+bm checkout -q -b b4 main && bmcommit "feat!: other" plugins/other/x.sh && bmcommit "fix: demo" plugins/demo/x.sh
+check "B4 a breaking change of another plugin does not raise the step" "BUMPED demo 1.0.1" "$(bmbump --plugin demo)"
+bm checkout -q -b b5 main && bmcommit "feat: docs" plugins/demo/README.md plugins/demo/tests/t.sh && bmcommit "fix: demo" plugins/demo/x.sh
+check "B5 a feat of README.md and tests/ alone does not raise the step" "BUMPED demo 1.0.1" "$(bmbump --plugin demo)"
+bm checkout -q -b b6 main && bmcommit "feat: other" plugins/other/x.sh && bmcommit "fix: demo" plugins/demo/x.sh
+check "B6 without --plugin the step stays global" "BUMPED demo 1.1.0, other 1.1.0" "$(bmbump)"
+bmbump --plugin demo --plugin other >/dev/null; check_rc "B6 --plugin given twice is a usage error" 2 $?
+# B7: an active operation with a clean status: a rebase stopped at edit, a merge with nothing staged
+bm checkout -q -b b7 main && bmcommit "fix: one" plugins/demo/x.sh && bmcommit "fix: two" plugins/demo/y.sh
+GIT_SEQUENCE_EDITOR="sed -i.bak 1s/^pick/edit/" bm rebase -q -i HEAD~1 >/dev/null 2>&1
+before="$(bm rev-parse HEAD)"
+for args in "" "--plugin demo"; do
+    # shellcheck disable=SC2086
+    out="$(bmbump $args)"; rc=$?
+    check_rc "B7 a rebase stopped at edit is refused (${args:-no --plugin})" 6 "$rc"
+    check "B7 the rebase is still there, HEAD unchanged (${args:-no --plugin})" "yes $before" \
+        "$([ -d "$B_MULTI/.git/rebase-merge" ] && echo yes) $(bm rev-parse HEAD)"
+done
+bm rebase --abort
+bm checkout -q -b b7side main && bmcommit "fix: side" plugins/other/z.sh
+bm checkout -q b7 && bm merge -q -s ours --no-commit b7side >/dev/null 2>&1
+check "B7 the merge leaves a clean status" "[]" "[$(bm status --porcelain)]"
+before="$(bm rev-parse HEAD)"
+for args in "" "--plugin demo"; do
+    # shellcheck disable=SC2086
+    out="$(bmbump $args)"; rc=$?
+    check_rc "B7 an active merge with a clean status is refused (${args:-no --plugin})" 6 "$rc"
+    check "B7 and says why (${args:-no --plugin})" "MERGE_HEAD" "$out"
+    check "B7 the merge is still there, HEAD unchanged (${args:-no --plugin})" "yes $before" \
+        "$([ -f "$B_MULTI/.git/MERGE_HEAD" ] && echo yes) $(bm rev-parse HEAD)"
+done
+bm merge --abort
+
 rm -rf "$B_TMP"
-unset -f bfile
+unset -f bfile bm bmbump bmv bmcommit
+unset B_MULTI
