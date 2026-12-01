@@ -17,7 +17,11 @@ export const ListView = memo(function ListView({rows, scroll, height, cursor, wi
   return (
     <Box flexDirection="column" height={height} overflow="hidden">
       {window.map((row, i) => (
-        <RowView key={row.id} row={row} selected={scroll + i === cursor} width={width} />
+        // one terminal line per row, as the row model counts them: a long row is cut, never wrapped
+        // into a second line that would push the rows under it out of place
+        <Box key={row.id} height={1} flexShrink={0} overflow="hidden">
+          <RowView row={row} selected={scroll + i === cursor} width={width} />
+        </Box>
       ))}
     </Box>
   );

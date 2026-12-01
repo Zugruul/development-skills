@@ -61,6 +61,10 @@ export interface Question {
   readonly node: string;
   readonly kind: string;
   readonly asked_at: string | null;
+  /** A few words for the NEEDS YOU title line (view.json: the question's title, else the first words of its text). */
+  readonly title?: string;
+  /** The whole question; its first line is the question, the lines after it its detail. */
+  readonly text?: string;
 }
 
 export interface Goal {
@@ -108,6 +112,8 @@ export interface Lane {
 export interface OrchestratorNeed {
   readonly session: string;
   readonly id: number;
+  /** A few words for the title line (session.sh add --list needs --title); missing in an old entry. */
+  readonly title?: string;
   readonly text: string;
   readonly prompts: readonly string[];
 }

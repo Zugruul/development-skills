@@ -126,3 +126,19 @@ export function wrap(text: string, width: number): string[] {
   if (line) lines.push(line);
   return lines.length ? lines : [''];
 }
+
+/** Words a NEEDS YOU title may hold when it comes from the text (src/common.sh TITLE_JQ, the same rule). */
+const TITLE_WORDS = 5;
+
+/** The short title of a NEEDS YOU entry: its own title, else the first words of its text's first line. */
+export function shortTitle(title: string | undefined, text: string): string {
+  if (title) return title;
+  const words = (text.split('\n')[0] ?? '').split(/\s+/).filter(Boolean);
+  return words.slice(0, TITLE_WORDS).join(' ') + (words.length > TITLE_WORDS ? '…' : '');
+}
+
+/** Text cut to `width` columns, ending with … when cut. */
+export function fit(text: string, width: number): string {
+  if (width <= 0) return '';
+  return text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}…`;
+}

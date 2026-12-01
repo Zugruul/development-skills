@@ -404,16 +404,18 @@ It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.to
   updated 10:42:07 · every 5s     [filters] [◷ 5s] [↻]
 ```
 
-- The orchestrator's own entry: what only you can do for it (a slash command such as `/reload-plugins` or `/compact`, a restart, a decision about the session) is recorded with `session.sh add --list needs --text ... [--prompt ...]` and shown at the top of NEEDS YOU:
+- The orchestrator's own entry: what only you can do for it (a slash command such as `/reload-plugins` or `/compact`, a restart, a decision about the session) is recorded with `session.sh add --list needs --title ... --text ... [--prompt ...]` and shown at the top of NEEDS YOU:
 
   ```text
    NEEDS YOU (1)
-   ● orchestrator                                      [done]
-     Reload the plugins so the new version runs
+   ● Reload the plugins                                [x]
+     PR 671 merged: reload so the new version runs
      ▶ /reload-plugins
   ```
 
-  A click on a `▶` line clears the orchestrator's input box and types that prompt there, **without Enter**: you press it. It types only into the session's recorded orchestrator pane, while the agent there is idle or done; While the orchestrator is working, the click is remembered instead: under the line the panel says `waiting: the orchestrator is busy`, and it types the prompt as soon as the orchestrator is idle (the live panel looks every 2 seconds, and on a refresh; a blocked orchestrator keeps it waiting). Click the line again to cancel. One prompt waits per session: a click on another replaces it. The wait is kept in `<session>.prompt.json`, so it is typed only while a panel runs, also one opened later; a draft you start while it waits is cleared with the box. After the text is typed, the line says `inserted: press Enter in the orchestrator` until the panel sees the orchestrator working again. In every other case the footer says `not typed:` and why. The entry leaves when the orchestrator removes it (`session.sh del --list needs --id N`), or with `[done]` (it asks first). The box is cleared with Ctrl+E and Ctrl+U only, repeated for further lines; never Ctrl+C or Esc, which can exit a client or interrupt a turn.
+  Every NEEDS YOU entry starts with a title line of a few words and `[x]` at its right end; the detail stays below it. The title is the entry's `--title` (`session.sh add --list needs`, `lane.sh ask`); an entry written without one shows the first 5 words of its text. A click on `[x]` dismisses the entry at once: an orchestrator entry is removed (`session.sh del`); a lane question is withdrawn with the reason "dismissed by the user in the panel" (`lane.sh withdraw --id N --reason`), never answered as yes, and the node it blocked goes on as after an answer. A lane in NEEDS YOU with no recorded question (an agent that asks on its screen, a stuck lane) has no `[x]`: nothing is recorded to withdraw. The Ink panel draws the same (`panel/README.md`).
+
+  A click on a `▶` line clears the orchestrator's input box and types that prompt there, **without Enter**: you press it. It types only into the session's recorded orchestrator pane, while the agent there is idle or done; While the orchestrator is working, the click is remembered instead: under the line the panel says `waiting: the orchestrator is busy`, and it types the prompt as soon as the orchestrator is idle (the live panel looks every 2 seconds, and on a refresh; a blocked orchestrator keeps it waiting). Click the line again to cancel. One prompt waits per session: a click on another replaces it. The wait is kept in `<session>.prompt.json`, so it is typed only while a panel runs, also one opened later; a draft you start while it waits is cleared with the box. After the text is typed, the line says `inserted: press Enter in the orchestrator` until the panel sees the orchestrator working again. In every other case the footer says `not typed:` and why. The entry leaves when the orchestrator removes it (`session.sh del --list needs --id N`), or at once with its `[x]`. The box is cleared with Ctrl+E and Ctrl+U only, repeated for further lines; never Ctrl+C or Esc, which can exit a client or interrupt a turn.
 
   | Client | Clearing | Check before typing |
   | --- | --- | --- |
@@ -439,7 +441,7 @@ It binds `prefix+alt+g` to the `plugin_action` `herdr-graph-engineering.graph.to
 - Toggle finds the panel by the pane it opened (kept in the plugin state folder, `$HERDR_PLUGIN_STATE_DIR`), as well as by its terminal title, so a panel that is still starting or lost its title is closed rather than doubled; a panel closed by hand is forgotten and the next toggle opens a new one. Toggles run one at a time, so two quick presses never open two panels in a tab. When the panel does not open, Herdr shows a notification.
 - Ctrl-click a `.md` report path or a GitHub pull request URL to open it in a popup.
 - After a Herdr restart it reopens next to the orchestrator and rewrites the sidebar tokens; a lane whose worktree you remove by hand is closed.
-- It only reads, except a click on an orchestrator prompt line (types in the orchestrator's input box), its `[done]` (`session.sh del`), `[x]`, `[clear all reviews]` and `[clear all]` on closed lanes, which go through `lane.sh clear`, and `[restore]`, which goes through `lane.sh restore`. Lane files are still written only by `lane.sh`, answers still go through the orchestrator, and it stores only the pane id of the panel it opened and your filters.
+- It only reads, except a click on an orchestrator prompt line (types in the orchestrator's input box), the `[x]` of a NEEDS YOU title (`session.sh del` for an orchestrator entry, `lane.sh withdraw` in the background for a lane question), `[x]`, `[clear all reviews]` and `[clear all]` on closed lanes, which go through `lane.sh clear`, and `[restore]`, which goes through `lane.sh restore`. Lane files are still written only by `lane.sh`, answers still go through the orchestrator, and it stores only the pane id of the panel it opened and your filters.
 - It never filters Herdr's sidebar (older versions did, with `f`, `n` and `F`); at start it clears a filter such a version may have left, through `nc -U` when `nc` is there. `.refresh` reaches open panels as the private sequence `ESC [ 99 ~`, which no key sends.
 
 ### The detail view
