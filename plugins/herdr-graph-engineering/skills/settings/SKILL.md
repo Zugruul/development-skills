@@ -31,6 +31,7 @@ Every setting is **off by default**, except `close-on-merge` and `prune`, which 
 | `done` | a definition (`done.sh set --level`, the `definition-of-lane-done` skill): one `pr:` (draft, ready or merged, `base:` only with merged), `adversarial-review-clean`, `bot-approved` per bot, `custom` | the pattern's done | lane, session, repository, team, user (the first found wins, whole; copied at lane start) | no | what counts as done (`src/defn.sh`, `src/done.sh`); a team `pr: ready` acts only while auto-merge is on |
 | `stuck` | `HERDR_GRAPH_STUCK` state=seconds | planning 60, working 60, reviewing 45, landable 20, merged 5, done 10 min | user | no | recovery first, then one question; the retry clock's advice |
 | `cap` | `HERDR_GRAPH_CAP` number | none | user | no | the engine starts no agent past it |
+| `gh-log` | `HERDR_GRAPH_GH_LOG=on` | off | user (the environment of the loop and the scripts) | no | one line per gh call that runs, in `~/.local/state/herdr-graph/gh/calls.log`: the time, the caller, the first two gh arguments (`src/gh.sh`); to count the real calls |
 
 The repository file is `<checkout>/.herdr-graph/settings.yaml`, committed by the user. It may hold only the keys marked yes (`REPO_SETTING_KEYS` in `src/common.sh`); any other key there is ignored and said. Every session setting wins over it.
 
