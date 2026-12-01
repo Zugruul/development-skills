@@ -8,7 +8,8 @@
 #   ghfacts.sh fetch [--repo DIR]...     the timer's cycle (engine.sh loop): each repository whose
 #       cache is older than HERDR_GRAPH_GH_EVERY seconds (60, at least 30) and that has an open lane
 #       with a pull request or a branch gets ONE `gh api -i graphql` query. Nothing runs before
-#       backoff_until. Prints FETCHED <repo> | UNCHANGED <repo> (the ETag gate, below) | SKIP <repo> <why> | BACKOFF until <time> (exit 4) |
+#       backoff_until. Prints FETCHED <repo> | UNCHANGED <repo> (the ETag gate, below) | SKIP <repo> <why> |
+#       FAILED <repo> lane file F could not be read: <error> (no query; the cache gets error and stale_since; exit 1) | BACKOFF until <time> (exit 4) |
 #       BUSY (exit 5, another fetcher holds the lock) | FAILED <why> (exit 1).
 #   ghfacts.sh refresh [--repo DIR]...   a forced fetch now (engine.sh facts --refresh): at most once
 #       per 15 s per repository, never before backoff_until (BACKOFF until T, exit 4). Waits up to
@@ -140,12 +141,15 @@ nwo_of() {
 
 # wants REPO: {urls: [...], branches: [...]}: what the open lanes of the repository need read now.
 # A recorded or mentioned pull request already known MERGED (or a final mentioned CLOSED) is left out.
+# A lane file that yq or jq cannot read is never left out silently: "lane file F could not be read:
+# <error>" on stderr and exit 1, after the other files (the cycle then marks the facts unknown).
 wants() {
-    local d f
+    local d f one ef all="" rc=0
     d="$(lane_dir "$1")"
+    ef="$(mktemp)" || return 1
     for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
-        yq -o=json '.' "$f" 2>/dev/null | jq -c "($PR_JQ)"' as $url | select((.lane // "") != "" and (.state // "") != "closed")
+        if ! one="$(yq -o=json '.' "$f" 2>"$ef" | jq -c "($PR_JQ)"' as $url | select((.lane // "") != "" and (.state // "") != "closed")
             | (.facts.pr.state // "") as $ps
             | ([(.facts.mentioned // [])[] | select(.state == "MERGED" or .state == "CLOSED") | .url]) as $final
             | (.facts.pr.url // $url) as $own
@@ -153,8 +157,16 @@ wants() {
                       + [.. | strings | scan("https?://github\\.com/[^/ ]+/[^/ ]+/pull/[0-9]+") | select(. != $own)]
                       + (if (.paused.until.pr // "") | test("/pull/[0-9]+") then [.paused.until.pr] else [] end)
                       | unique | map(select(. as $u | $final | index($u) | not))),
-               branches: (if (.branch // "") != "" and $ps != "MERGED" and ($own == "" or $ps == "CLOSED") then [.branch] else [] end)}' 2>/dev/null
-    done | jq -cs '{urls: ([.[].urls[]] | unique), branches: ([.[].branches[]] | unique)}'
+               branches: (if (.branch // "") != "" and $ps != "MERGED" and ($own == "" or $ps == "CLOSED") then [.branch] else [] end)}' 2>>"$ef")"; then
+            printf 'lane file %s could not be read: %s\n' "${f##*/}" "$(tr '\n' ' ' <"$ef" | cut -c1-200)" >&2
+            rc=1
+            continue
+        fi
+        all="$all$one"$'\n'
+    done
+    rm -f "$ef"
+    printf '%s' "$all" | jq -cs '{urls: ([.[].urls[]] | unique), branches: ([.[].branches[]] | unique)}' || rc=1
+    return "$rc"
 }
 
 FIELDS='number url state isDraft mergedAt updatedAt headRefOid headRefName baseRefName isCrossRepository reviewDecision createdAt mergeable mergedBy { login } reviews(last: 30) { nodes { author { login __typename } state commit { oid } submittedAt } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
@@ -302,7 +314,18 @@ cycle() {
         c="$(cache_read "$r")"
         last="$(iso_epoch "$(jq -r '.fetched_at // ""' <<<"$c")")"
         if [ $((now - last)) -lt "$gap" ]; then printf 'SKIP %s fetched %ss ago\n' "$r" $((now - last)); continue; fi
-        w="$(wants "$r")"
+        # a lane file that cannot be read: FAILED, the facts marked unknown (stale, with why), no query
+        if ! w="$(wants "$r" 2>&1 >"$GHDIR/wants.$$")"; then
+            w="$(printf '%s' "$w" | tr '\n' ' ' | sed 's/ *$//' | cut -c1-300)"
+            # the repository too, so the engine shows this error, not "no GitHub facts yet"
+            nwo="$(nwo_of "$r")"
+            cache_write "$r" "$(jq -c --arg now "$(now)" --arg e "$w" --arg nwo "$nwo" '. + {schema: 1, stale_since: (.stale_since // $now), error: $e}
+                | (if $nwo != "" then .repo = $nwo else . end)
+                | .prs //= {} | .branches //= {} | .foreign //= {}' <<<"$c")"
+            printf 'FAILED %s %s\n' "$r" "$w"
+            rm -f "$GHDIR/wants.$$"; rc=1; continue
+        fi
+        w="$(cat "$GHDIR/wants.$$")"; rm -f "$GHDIR/wants.$$"
         if [ "$(jq '(.urls | length) + (.branches | length)' <<<"$w")" -eq 0 ]; then printf 'SKIP %s no open lane with a pull request or branch\n' "$r"; continue; fi
         nwo="$(nwo_of "$r")"
         [ -n "$nwo" ] || { printf 'SKIP %s not a GitHub repository\n' "$r"; continue; }
