@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
-# events.sh -- read and watch the events of graph engineering, for anyone (a person, a script,
-# another tool). It reads the event log that notify.sh writes; it starts nothing and changes
-# nothing.
+# events.sh -- read, watch and hook the events of graph engineering, for anyone (a person, a
+# script, another tool). It reads the event log that notify.sh writes; log and watch change
+# nothing, and no command starts a process that stays.
 # Usage:
 #   events.sh log   [filters] [--last N] [--json]
 #                   print the logged events that match, the oldest first (exit 1: none matches)
@@ -11,6 +11,14 @@
 #                   --from-start: the logged ones first. --count N: stop after N (exit 0).
 #                   --timeout S: stop after S seconds (exit 1 when fewer than --count, or none,
 #                   matched)
+#   events.sh hook add --name NAME --command CMD [filters] [--timeout S]
+#                   run CMD for each new event that matches (hook-run.sh): detached, with the
+#                   event's JSON line on stdin and its fields in HERDR_GRAPH_EVENT_* variables,
+#                   stopped after S seconds (30). A failure is logged, never an error of the
+#                   engine. The same NAME again replaces the hook. NAME: letters, digits, . _ -
+#   events.sh hook list                 the hooks, one line each: NAME FILTERS -> CMD
+#   events.sh hook remove --name NAME   (exit 1: no such hook)
+#   events.sh hook log [--last N]       the hooks' failures (hooks.log)
 # Filters, each a comma list (any of them), all together:
 #   --session S  --repo R  --lane L  --node N  --reason R  --kind K
 #   kinds: opened, delivered, reminder, acked, closed
@@ -20,18 +28,19 @@
 # A line: <time> <session> <kind> <lane>/<node or -> <reason> [<ref>] [(reminder N)].
 # --json prints the log's JSON lines as they are: {at, time, session, kind, repo, lane, node,
 # reason, run, ref, reminders, manual}.
-# The log: ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/events.jsonl (older lines in
-# events.jsonl.1). watch reads it every HERDR_GRAPH_WATCH_POLL seconds (1).
+# Files, in ${XDG_STATE_HOME:-~/.local/state}/herdr-graph: events.jsonl (older lines in
+# events.jsonl.1), hooks/NAME.json, hooks.log. watch reads the log every HERDR_GRAPH_WATCH_POLL
+# seconds (1).
 # Exit codes: 0 ok, 1 nothing matched, 2 usage.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
 
-USAGE="events.sh log|watch [--session S] [--repo R] [--lane L] [--node N] [--reason R] [--kind K] [--json] [--last N] [--from-start] [--count N] [--timeout S] (see the header of events.sh)"
+USAGE="events.sh log|watch|hook [add|list|remove|log] [--session S] [--repo R] [--lane L] [--node N] [--reason R] [--kind K] [--json] [--last N] [--from-start] [--count N] [--timeout S] [--name NAME] [--command CMD] (see the header of events.sh)"
 cmd="${1:-}"
-case "$cmd" in log | watch) shift ;; *) usage "$USAGE" ;; esac
-session="" repo="" lane="" node="" reason="" kind="" json=0 last="" from_start=0 count="" timeout=""
+case "$cmd" in log | watch) shift ;; hook) sub="${2:-}"; case "$sub" in add | list | remove | log) shift 2 ;; *) usage "$USAGE" ;; esac ;; *) usage "$USAGE" ;; esac
+session="" repo="" lane="" node="" reason="" kind="" json=0 last="" from_start=0 count="" timeout="" name="" command=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -45,6 +54,8 @@ while [ $# -gt 0 ]; do
         --from-start) from_start=1; shift ;;
         --count) need_value "$1" $#; count="$2"; shift 2 ;;
         --timeout) need_value "$1" $#; timeout="$2"; shift 2 ;;
+        --name) need_value "$1" $#; name="$2"; shift 2 ;;
+        --command) need_value "$1" $#; command="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
@@ -54,27 +65,27 @@ done
 require_tools jq
 
 LOG="$(event_log_file)"
+HOOKS="$(event_hooks_dir)"
 POLL="${HERDR_GRAPH_WATCH_POLL:-1}"
+FILTER_JSON="$(jq -cn --arg session "$session" --arg repo "$repo" --arg lane "$lane" --arg node "$node" \
+    --arg reason "$reason" --arg kind "$kind" '{session: $session, repo: $repo, lane: $lane, node: $node, reason: $reason, kind: $kind} | with_entries(select(.value != ""))')"
 
 # the filter and the output, in one jq program over JSON lines; a line that is no JSON is skipped
 # shellcheck disable=SC2016
-FILTER='
-    def any_of($list; $v): $list == "" or ($list | split(",") | index($v) != null);
-    fromjson? | objects
-    | select(any_of($session; .session) and any_of($repo; .repo) and any_of($lane; .lane)
-             and ($node == "" or any_of($node; if (.node // "") == "" then "-" else .node end))
-             and any_of($reason; .reason) and any_of($kind; .kind))
+FORMAT='
+    fromjson? | objects | select(event_match($f))
     | if $json == 1 then tojson
       else "\(.time) \(.session) \(.kind) \(.lane)/\(if (.node // "") != "" then .node else "-" end) \(.reason)"
            + (if (.ref // "") != "" then " \(.ref)" else "" end)
            + (if .kind == "reminder" then " (reminder \(.reminders))" else "" end) end'
 
 matches() { # JSON lines on stdin -> the matching lines, formatted
-    jq -Rr --arg session "$session" --arg repo "$repo" --arg lane "$lane" --arg node "$node" \
-        --arg reason "$reason" --arg kind "$kind" --argjson json "$json" "$FILTER"
+    jq -Rr --argjson f "$FILTER_JSON" --argjson json "$json" "$EVENT_MATCH_JQ$FORMAT"
 }
 
 size_of() { wc -c <"$1" 2>/dev/null | tr -d ' '; }
+
+valid_name() { case "$1" in "" | *[!A-Za-z0-9._-]*) return 1 ;; esac; }
 
 case "$cmd" in
 log)
@@ -121,4 +132,28 @@ watch)
         fi
         sleep "$POLL"
     done ;;
+hook)
+    case "$sub" in
+    add)
+        valid_name "$name" || usage "events.sh hook add --name NAME (letters, digits, . _ -) --command CMD [filters] [--timeout S]"
+        [ -n "$command" ] || usage "events.sh hook add --name NAME --command CMD [filters] [--timeout S]"
+        ! looks_secret "$command" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+        mkdir -p "$HOOKS" || die "CANNOT WRITE $HOOKS" 1
+        jq -cn --arg name "$name" --arg command "$command" --argjson filter "$FILTER_JSON" --argjson timeout "${timeout:-30}" \
+            '{name: $name, command: $command, filter: $filter, timeout: $timeout}' >"$HOOKS/.$name.$$" &&
+            mv -f "$HOOKS/.$name.$$" "$HOOKS/$name.json" || die "CANNOT WRITE $HOOKS/$name.json" 1
+        printf 'HOOK %s\n' "$name" ;;
+    list)
+        set -- "$HOOKS"/*.json
+        [ -f "$1" ] || { echo "No hooks."; exit 1; }
+        jq -r '"\(.name) \(.filter // {} | to_entries | map("\(.key)=\(.value)") | join(" ") | if . == "" then "(every event)" else . end) timeout=\(.timeout // 30)s -> \(.command)"' "$@" ;;
+    remove)
+        valid_name "$name" || usage "events.sh hook remove --name NAME"
+        [ -f "$HOOKS/$name.json" ] || die "NO HOOK $name (events.sh hook list)" 1
+        rm -f "$HOOKS/$name.json"
+        printf 'REMOVED %s\n' "$name" ;;
+    log)
+        [ -s "${HOOKS%/*}/hooks.log" ] || exit 1
+        if [ -n "$last" ]; then tail -n "$last" "${HOOKS%/*}/hooks.log"; else cat "${HOOKS%/*}/hooks.log"; fi ;;
+    esac ;;
 esac

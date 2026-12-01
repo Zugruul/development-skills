@@ -177,6 +177,19 @@ session_dir() {
 event_log_file() {
     printf '%s/herdr-graph/events.jsonl\n' "${XDG_STATE_HOME:-$HOME/.local/state}"
 }
+# The registered event hooks, one <name>.json each (events.sh hook), and the log of their failures.
+event_hooks_dir() {
+    printf '%s/herdr-graph/hooks\n' "${XDG_STATE_HOME:-$HOME/.local/state}"
+}
+# The one filter of an event line, for events.sh watch and log and for the hooks: $f holds
+# session, repo, lane, node, reason, kind, each "" (any) or a comma list (any of them); node "-"
+# is a lane's own event.
+# shellcheck disable=SC2016
+EVENT_MATCH_JQ='
+    def any_of($list; $v): ($list // "") == "" or ($list | split(",") | index($v) != null);
+    def event_match($f): any_of($f.session; .session) and any_of($f.repo; .repo) and any_of($f.lane; .lane)
+        and any_of($f.node; if (.node // "") == "" then "-" else .node end)
+        and any_of($f.reason; .reason) and any_of($f.kind; .kind);'
 
 # The registry of repositories lane.sh made or restored a lane in, one primary checkout per
 # line, per user: ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/repos. Never inside a repository.

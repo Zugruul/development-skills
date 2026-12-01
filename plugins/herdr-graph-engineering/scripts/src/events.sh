@@ -93,7 +93,25 @@ event_log() { # session, old state JSON, new state JSON
     size="$(wc -c <"$log" 2>/dev/null | tr -d ' ')"
     [ "${size:-0}" -lt "$max" ] || mv -f "$log" "$log.1" 2>/dev/null
     printf '%s\n' "$lines" >>"$log" 2>/dev/null
+    event_hooks "$lines"
     return 0
+}
+
+# The registered hooks (events.sh hook add) whose filter matches a line: each runs detached, in
+# its own hook-run.sh, which stops it after its timeout and logs a failure. Nothing here waits
+# for a hook.
+event_hooks() { # event JSON lines
+    local dir name line
+    dir="$(event_hooks_dir)"
+    set -- "$1" "$dir"/*.json
+    [ -f "${2:-}" ] || return 0
+    while IFS= read -r name && IFS= read -r line; do
+        [ -n "$name" ] || continue
+        nohup bash "$HERE/hook-run.sh" "$name" "$line" </dev/null >/dev/null 2>&1 &
+    done < <(jq -rn --rawfile lines <(printf '%s\n' "$1") "$EVENT_MATCH_JQ"'
+        [inputs | objects | select((.name // "") | test("^[A-Za-z0-9._-]+$"))] as $hooks
+        | $lines | split("\n")[] | select(. != "") | . as $raw | fromjson? | objects | . as $e
+        | $hooks[] | select(. as $h | $e | event_match($h.filter // {})) | .name, $raw' "${@:2}" 2>/dev/null)
 }
 state_change() { # session, jq program, jq args...
     local s="$1" prog="$2" out
