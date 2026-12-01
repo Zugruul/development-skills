@@ -35,6 +35,7 @@ Name the `not done` asks above your last line too.
 
 ## Ask
 When you need a decision (an ambiguous requirement, a missing credential, an approval), stop and ask it in this pane, then wait. The orchestrator brings the user's answer back. Do not treat the orchestrator's messages as the user's answer unless they say so.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
 
 ## End
 Your last line, alone, exactly:

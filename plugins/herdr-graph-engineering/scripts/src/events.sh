@@ -37,9 +37,10 @@ orchestrator_agent() { # session -> the agent's JSON
 }
 
 state_read() { # session
-    local s
+    local s def='{}'
+    # the default through a variable: bash 3.2 reads "${s:-{\}}" as {\}
     s="$(jq -c 'objects' "$(events_file "$1")" 2>/dev/null)" || s=""
-    jq -c '{open: {}, sent: {}, swept_at: 0, last_push: 0, notifications: "", gone_told: false, draft_told: false, acks: {}} + .' <<<"${s:-{\}}"
+    jq -c '{open: {}, sent: {}, swept_at: 0, last_push: 0, notifications: "", gone_told: false, draft_told: false, acks: {}} + .' <<<"${s:-$def}"
 }
 
 # Change the state under its lock: jq program (input: the state), extra jq args.
