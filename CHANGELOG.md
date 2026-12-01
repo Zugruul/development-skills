@@ -57,8 +57,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-01
+### v0.53.1 — 2026-12-01
 
+- fix(herdr-graph-engineering): lane moving and orchestration bugs (#677) (`a1f96cbb`)
 - feat(herdr-graph-engineering): auto-compact skill and a 40% startup question (#676) (`8bd4fd0b`)
 
 ### v0.53.0 — 2026-12-01
