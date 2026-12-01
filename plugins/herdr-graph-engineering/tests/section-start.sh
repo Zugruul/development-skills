@@ -58,7 +58,7 @@ printf '# plan\n' >"$E_DIR/reports/p1-plan-20260101T000000.md"
 es lane node --repo "$E_REPO" --lane p1 --node plan --status running --agent claude-p1-plan >/dev/null
 es lane node --repo "$E_REPO" --lane p1 --node plan --status "done" --result pass --ref "$E_DIR/reports/p1-plan-20260101T000000.md" >/dev/null
 es engine start --repo "$E_REPO" --lane p1 --node review >/dev/null 2>&1
-brief="$(jq -r '.agents["claude-p1-review"].last_prompt' "$E_TMP/state.json")"
+brief="$(jq -r --arg a "$(el p1 .nodes.review.agent)" '.agents[$a].last_prompt' "$E_TMP/state.json")"
 check "the review brief has an inputs section" "## Inputs" "$brief"
 check "it names the plan node's file" "- plan: $E_DIR/reports/p1-plan-20260101T000000.md" "$brief"
 check "the inputs come before the brief text" "## Inputs" "$(sed -n '/^## Inputs/,/^## Brief/p' <<<"$brief")"
@@ -70,7 +70,7 @@ printf 'brief\n' >"$E_DIR/reports/p2-plan-20260103T000000.brief.md"
 es lane node --repo "$E_REPO" --lane p2 --node plan --status running --agent claude-p2-plan >/dev/null
 es lane node --repo "$E_REPO" --lane p2 --node plan --status "done" --result pass >/dev/null
 es engine start --repo "$E_REPO" --lane p2 --node review >/dev/null 2>&1
-brief="$(jq -r '.agents["claude-p2-review"].last_prompt' "$E_TMP/state.json")"
+brief="$(jq -r --arg a "$(el p2 .nodes.review.agent)" '.agents[$a].last_prompt' "$E_TMP/state.json")"
 check "without a ref: the need's newest report" "- plan: $E_DIR/reports/p2-plan-20260102T000000.md" "$brief"
 # a node with no needs gets no inputs section
 check_absent "a node without needs: no inputs section" "## Inputs" "$(jq -r '.agents["claude-s1-impl"].last_prompt' "$E_TMP/state.json" 2>/dev/null)"
