@@ -176,7 +176,7 @@ test('Enter acts on the selected NEEDS YOU item', () => {
   const ctx = ctxFor();
   const at = (title: string): string | null => ctx.rows.find((r) => r.kind === 'title' && r.title === title)?.id ?? null;
   // an orchestrator title types its first prompt; without one it says how to dismiss it
-  assert.deepEqual(update({...INITIAL, cursorId: at('Reload the plugins')}, {type: 'activate'}, ctx)[1], {type: 'typePrompt', session: 'graph', text: '/reload-plugins'});
+  assert.deepEqual(update({...INITIAL, cursorId: at('Reload the plugins')}, {type: 'activate'}, ctx)[1], {type: 'typePrompt', session: 'graph', entry: 1, index: 0, text: '/reload-plugins'});
   assert.match(update({...INITIAL, cursorId: at('An old entry written before…')}, {type: 'activate'}, ctx)[0].message, /x dismisses it/);
   // a lane question opens the answer popup
   assert.equal(update({...INITIAL, cursorId: at('Retry or fail on 409?')}, {type: 'activate'}, ctx)[0].popup?.kind, 'answer');
