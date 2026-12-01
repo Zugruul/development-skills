@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # section-closed.sh -- sourced by run-tests.sh; do not run standalone.
 # The CLOSED section: lane.sh clear (closed lanes only, moved to closed/cleared/), status.sh
-# --json with the closed lanes of every repository, prs.sh keeping a closed lane's pull
+# --json with the closed lanes of every repository, ghfacts.sh never asking for a closed lane's pull
 # requests until they are final, and the panel's CLOSED (y) section with its [x] and
 # [clear all] buttons, each turning into [confirm] on the first click.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
@@ -71,12 +71,13 @@ check_absent "--text keeps closed lanes out of the open sections" "old-a" "$(cg 
 check "and names them under CLOSED" "old-a" "$(cg status --text | sed -n '/^CLOSED/,$p')"
 check_absent "--line does not count them" "🟢 3" "$(cg status --line)"
 check "--line still counts the done lane" "🟢 1" "$(cg status --line)"
+check "a lane without a question has an empty question, not null" "ok" "$(cg status --json | jq -r '.[] | select(.lane == "open-one") | if .question == "" then "ok" else "got \(.question)" end')"
 
 echo "== closed: pull requests of closed lanes =="
 GHD="$C_TMP/gh" && mkdir -p "$GHD"
 cpr() { jq -cn --argjson n "$1" --arg s "$2" '{number: $n, url: "https://github.com/o/r/pull/\($n)", state: $s, isDraft: false, reviewDecision: ""}'; }
 printf '[%s]' "$(cpr 31 OPEN)" >"$GHD/head-feat_old-a.json"
-cfetch() { (cd "$CA" && GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="$GHD" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$C_TMP" bash "$SC/prs.sh" fetch --repo "$CA" --repo "$CB"); }
+cfetch() { (cd "$CA" && GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="$GHD" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$C_TMP" bash "$SC/ghfacts.sh" fetch --repo "$CA" --repo "$CB" >/dev/null 2>&1); }
 # the engine never reads a closed lane's pull request (E.1): its last facts stay in the file
 cg lane facts --repo "$CA" --lane old-a --closed --key pr --value "$(cpr 31 MERGED)" >/dev/null
 (cd "$CA" && GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="$GHD" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$C_TMP" bash "$SC/engine.sh" tick --repo "$CA" >/dev/null 2>&1)
