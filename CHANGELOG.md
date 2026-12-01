@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.51.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): the Ink side panel is the default panel (#674) (`abf32ab4`)
+
 ### v0.50.0 — 2026-12-01
 
 - feat(herdr-graph-engineering): Ink panel PR 2, real lanes from view.json (#671) (`0e0776c4`)
