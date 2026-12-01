@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.58.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): a running lane keeps one agent, older ones pruned and reopenable (#684) (`2e5c98e1`)
+
 ### v0.57.1 — 2026-12-01
 
 - fix(herdr-graph-engineering): an event rebuilds view.json from the agents' screens; bash 3.2 defaults and macOS tests (#685) (`a3f7e43d`)
