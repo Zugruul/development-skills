@@ -689,6 +689,21 @@ loop() {
 # starting), the foreign-agent check, the kind (kind.sh), the cap, a tab and the agent (each
 # recorded around its create, G.6), the node running, then the brief as raw text (brief.sh).
 # Prints STARTED <lane> <node> <agent>, WAIT <lane> <why> (0) or DO <lane> start ... (1).
+# brief_inputs REPO LANE NODE LANE-JSON: an "## Inputs" section naming the file of each node this
+# node needs: the need's recorded ref when it is a file, else its newest report in the lane's
+# reports folder. A review of a plan reads the plan, and never searches the checkout for it.
+brief_inputs() {
+    local r="$1" n="$2" node="$3" lj="$4" need ref lines=""
+    for need in $(jq -r --arg n "$node" '.graph[$n].needs // [] | .[]' <<<"$lj"); do
+        ref="$(jq -r --arg d "$need" '.nodes[$d].ref // ""' <<<"$lj")"
+        if [ -z "$ref" ] || [ ! -f "$ref" ]; then
+            ref="$(find "$(lane_dir "$r")/reports" -maxdepth 1 -type f -name "$n-$need-*.md" ! -name '*.brief.md' 2>/dev/null | LC_ALL=C sort | tail -1)"
+        fi
+        [ -z "$ref" ] || lines="$lines- $need: $ref"$'\n'
+    done
+    [ -z "$lines" ] || printf '\n## Inputs\nRead these files first: the output of each node this one needs.\n%s' "$lines"
+}
+
 start_node() {
     local r="$1" n="$2" node="$3" want="${4:-}" f lj role ws co out kind args agents live cap name pane tab entry run brief bf err
     f="$(lane_file "$r" "$n")"
@@ -757,7 +772,8 @@ start_node() {
     {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
             sed -e "s|{node}|$node|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g"
-        printf '\n## Brief\n%s\n' "$(jq -r --arg n "$node" '.graph[$n].brief // ""' <<<"$lj")"
+        brief_inputs "$r" "$n" "$node" "$lj"
+        printf '\n## Brief\n%s\n'"$(jq -r --arg n "$node" '.graph[$n].brief // ""' <<<"$lj")"
     } >"$bf.brief.md"
     out="$(bash "$HERE/brief.sh" send --agent "$name" --pane "$pane" --file "$bf.brief.md" 2>&1)" ||
         { printf 'DO %s brief %s; why: brief.sh: %s (the agent runs; send %s.brief.md)\n' "$n" "$node" "$(head -1 <<<"$out")" "$bf"; return 1; }
