@@ -143,6 +143,8 @@ for i in 1 2 3 4 5 6; do
     lane_close_fixture cg "$CA" "c-$i" >/dev/null
     closed_at "$CA" "c-$i" "2026-11-2${i}T12:00:00Z"
 done
+# the panel reads view.json as it is (--cached): the times written by hand above need a rebuild
+cg status --json >/dev/null 2>&1
 out="$(cg panel --frame --width 48)"
 check "five closed lanes show, newest first" "c-6 c-5 c-4 c-3 c-2" "$(grep -oE "^ ▸ (c-[0-9]|old-b)" <<<"$out" | sed 's/^ ▸ //' | tr '\n' ' ' | sed 's/ $//')"
 check "then the rest as … n more" "1" "$(grep -cx "   … 2 more" <<<"$out")"
