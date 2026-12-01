@@ -959,7 +959,7 @@ start_node() {
     brief="$(resolve roles "$role" "$r" 2>/dev/null | cut -f1)"
     {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
-            sed -e "s|{node}|$node|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g"
+            sed -e "s|{node}|$node|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$HERE|g"
         brief_inputs "$r" "$n" "$node" "$lj"
         brief_pr "$node" "$lj" "$brief"
         [ -z "${run:-}" ] || printf '\n## Run\nRun id: %s\n' "$run"
