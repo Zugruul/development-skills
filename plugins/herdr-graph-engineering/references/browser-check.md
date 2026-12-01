@@ -80,6 +80,8 @@ The default host is `release`: GitHub has no API to upload a video to a pull req
 
 The rules, which the role enforces:
 
+- Playwright records video only with its own bundled ffmpeg build, never a system ffmpeg. With `record_video=on`, the role first runs `scripts/video-preflight.sh` (passed to the role as `{scripts}`): it runs `playwright install ffmpeg` with the CLI of the installed Playwright version (`node_modules/.bin/playwright`, `playwright` or `npx --no-install playwright`) and checks that the binary exists. It prints `VIDEO READY <binary>`, or `VIDEO UNAVAILABLE: <reason>` (exit 3).
+- When ffmpeg cannot be installed, the report says `video unavailable: <reason>` once and the check goes on without video, with screenshots only at the method's checkpoints. The verdict does not change. The role never falls back to a screenshot loop.
 - A video is posted only when `record_video=on`, `video_post` names a place and `video_host` names a host (or is `none` or empty: `release`). A video is uploaded only when `record_video=on` and `video_post` names a place. For `record_video` and `video_post`, any value the table does not list counts as off.
 - A post needs the lane's pull request. Without one, the report says `not posted: no pull request`.
 - The recording ends with the browser context. No recorder, converter or server outlives the node.
