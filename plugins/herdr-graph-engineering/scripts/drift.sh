@@ -60,10 +60,13 @@ while [ $# -gt 0 ]; do
 done
 require_tools jq yq git
 
-# On the panel and event paths (HERDR_GRAPH_PANEL, HERDR_GRAPH_EVENT) the view is view.json as it
-# is (status.sh --cached): no tick is run or requested there; the loop keeps view.json current.
+# On the panel path (HERDR_GRAPH_PANEL) the view is view.json as it is (status.sh --cached): no tick
+# is run or requested there; the loop keeps view.json current. On the event path (HERDR_GRAPH_EVENT
+# alone) each read rebuilds view.json (status.sh runs a tick that never waits), so the read after
+# the screens carries what they said (live.json) and an agent that finished, blocked or asks is
+# an event now, not at the loop's next tick.
 cached=()
-[ -z "${HERDR_GRAPH_PANEL:-}${HERDR_GRAPH_EVENT:-}" ] || cached=(--cached)
+[ -z "${HERDR_GRAPH_PANEL:-}" ] || cached=(--cached)
 view() { bash "$HERE/status.sh" --json --no-gh ${cached[@]+"${cached[@]}"} ${args[@]+"${args[@]}"} 2>/dev/null || echo '[]'; }
 
 # The text of `herdr agent read`: plain text, or the text field of a JSON answer.
@@ -169,8 +172,9 @@ if command -v herdr >/dev/null 2>&1; then
         judge_busy "$d" "$(jq -c --arg r "$root" '[.[] | select(.root == $r and .section != "closed") | .nodes[]
             | select(.bgkey != "" and (.live == "idle" or .live == "done"))]' <<<"$v")"
     done < <(jq -r '[.[].root] | unique | .[]' <<<"$v")
-    # the last read is for the printed list only: none with --quiet, and a cached read is unchanged
-    [ "$quiet" -eq 1 ] || [ ${#cached[@]} -gt 0 ] || v="$(view)"
+    # the last read rebuilds view.json with the busy verdicts (a stopped no one judged is not said);
+    # with --quiet only that (the event path), and a cached read is unchanged
+    [ ${#cached[@]} -gt 0 ] || v="$(view)"
 fi
 [ "$quiet" -eq 0 ] || exit 0
 

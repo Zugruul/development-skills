@@ -46,7 +46,8 @@ question_tool() { case "$(field '.tool_name // ""')" in AskUserQuestion | reques
 
 signal() { # repo, lane: look again, once herdr has caught up with the agent's state
     [ -z "${HERDR_GRAPH_NO_SIGNAL:-}" ] || return 0
-    (nohup bash "$HERE/notify.sh" signal --delay 5 >/dev/null 2>&1 </dev/null &)
+    # an event, not the panel: notify.sh rebuilds view.json from the agents' screens (drift.sh)
+    (nohup env -u HERDR_GRAPH_PANEL bash "$HERE/notify.sh" signal --delay 5 >/dev/null 2>&1 </dev/null &)
 }
 
 lane_hook() {
