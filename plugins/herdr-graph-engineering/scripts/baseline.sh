@@ -11,7 +11,8 @@
 #       print the kept list's path; exit 3 when there is none
 #   baseline.sh compare [--repo DIR] [--ref REF] [--cmd CMD] --log LOG [--exit N]
 #       compare a gate log with the baseline of the branch's main commit (git merge-base HEAD REF);
-#       N is the gate's exit code: a failed gate whose log has no FAIL line is unknown, not clean
+#       N is the gate's exit code: a failed gate whose log has no FAIL line is unknown, not clean;
+#       without N, a log with no FAIL, ok or ALL PASS line (a crash before any test) is unknown
 # CMD defaults to the repository's gate setting (.herdr-graph/settings.yaml, key gate).
 # The lists live outside every repository, per user, by repository, commit and command:
 #   ${XDG_CACHE_HOME:-~/.cache}/herdr-graph/baselines/<repo key>/<commit>-<command key>.fails
@@ -23,6 +24,7 @@
 #   NEW FAIL <name>                                      (compare) failing here, not on main
 #   VS MAIN <commit>: <n> new FAIL, <n> also on main, <n> fixed (baseline: <file>)
 #   VS MAIN <commit>: unknown (the gate failed, EXIT=<n>, with no FAIL line; read <log>)
+#   VS MAIN <commit>: unknown (no FAIL, ok or ALL PASS line; read <log>)
 #   NO BASELINE <commit>: baseline.sh run --repo DIR --ref <commit> --cmd ...
 #   NO LOG: <log>                                        (compare) the log is missing or unreadable
 # Exit codes: 0 ok (compare: no new failure), 1 compare: new failures / error, 2 usage,
@@ -95,6 +97,11 @@ compare)
     mine="$(names "$log")" || die "NO LOG: $log (could not read it)" 1
     if [ -z "$mine" ] && [ -n "$gexit" ] && [ "$gexit" != 0 ]; then
         printf 'VS MAIN %s: unknown (the gate failed, EXIT=%s, with no FAIL line; read %s)\n' "$sha" "$gexit" "$log"
+        exit 4
+    fi
+    # without the exit code: a log that shows no test result at all is no clean comparison
+    if [ -z "$mine" ] && [ -z "$gexit" ] && ! gate_plain "$log" | grep -qE "$GATE_OK_RE|^ALL PASS"; then
+        printf 'VS MAIN %s: unknown (no FAIL, ok or ALL PASS line; read %s)\n' "$sha" "$log"
         exit 4
     fi
     new="$(LC_ALL=C comm -23 <(printf '%s\n' "$mine" | grep .) "$base.fails")"
