@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # section-prune.sh -- sourced by run-tests.sh; do not run standalone.
-# Prune (on by default): a running lane keeps only the agents it still needs (the current node's,
-# the latest implementer, the latest reviewer, a blocked or asking one); the others are disposed of
+# Prune (on by default): a running lane keeps one finished agent, the one of the farthest node reached
+# (the node that started last), and any whose node still runs, is blocked or asks; the others are disposed of
 # with their kind and session id recorded, and reopen.sh brings one back. A retry whose node's
 # previous agent still holds the name disposes of that finished agent before it starts.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
@@ -44,8 +44,8 @@ check "the agents are the lane's own" "claude-p-plan codex-p-review claude-p-imp
 check "PRUNE is on by default" "PRUNE on (default)" "$(pr session prune status)"
 out="$(pr prune --repo "$P_REPO" --lane p --dry-run 2>&1)"
 check "the approved plan's agent goes once impl runs" "WOULD PRUNE p claude-p-plan (node plan)" "$out"
-check "the latest reviewer stays" "KEEP p codex-p-review" "$out"
-check "the running implementer stays" "KEEP p claude-p-impl" "$out"
+check "and so does the finished reviewer: one agent per lane" "WOULD PRUNE p codex-p-review (node review)" "$out"
+check "the farthest node's agent stays" "KEEP p claude-p-impl" "$out"
 pagent claude-p-plan w-p:p1 working
 check "a working agent is never pruned" "KEEP p claude-p-plan (node plan, working)" "$(pr prune --repo "$P_REPO" --lane p --dry-run 2>&1)"
 pagent claude-p-plan w-p:p1 blocked
@@ -74,20 +74,20 @@ check "and its tab" "tab close w-p:t1" "$(cat "$P_TMP/calls.log")"
 check "the tab entry is released" "released" "$(pl p '.owned[] | select(.kind == "tab" and .name == "w-p:t1") | .status')"
 check "the agent entry is released" "released" "$(pl p '.owned[] | select(.kind == "agent" and .name == "claude-p-plan") | .status')"
 check "its kind and session id stay on the lane" "claude sess-claude-p-plan plan" "$(pl p '.agents["claude-p-plan"] | "\(.kind) \(.session) \(.node)"')"
-check_absent "the others' panes stay" "pane close w-p:p2" "$(cat "$P_TMP/calls.log")"
+check "the finished reviewer too" "DID p pruned codex-p-review (node review)" "$out"
 check_absent "the implementer's pane stays" "pane close w-p:p3" "$(cat "$P_TMP/calls.log")"
 
-echo "== prune: a new review round replaces the old reviewer =="
+echo "== prune: the next node replaces the finished implementer =="
 pagent claude-p-impl w-p:p3 idle
 pn node --lane p --node impl --status "done" --result pass
 pagent claude-p-impl-review w-p:p4 idle
 pn node --lane p --node impl-review --status running --agent claude-p-impl-review
 yq -i '.nodes["impl-review"].run = "400-1"' "$P_DIR/p.yaml"
 out="$(pr prune --repo "$P_REPO" --lane p 2>&1)"
-check "the earlier round's reviewer goes" "PRUNED p codex-p-review (node review)" "$out"
-check "with how to reopen it" "reopen.sh --lane p --agent codex-p-review" "$out"
-check_absent "the latest implementer stays, though finished" "claude-p-impl " "$out"
+check "the implementer goes once impl-review starts" "PRUNED p claude-p-impl (node impl)" "$out"
+check "with how to reopen it" "reopen.sh --lane p --agent claude-p-impl" "$out"
 check_absent "the current reviewer stays" "claude-p-impl-review" "$out"
+check "one agent of the lane is left live" "[claude-p-impl-review]" "$(jq -r '"[" + ([.agents[] | select(.workspace_id == "w-p") | .name] | join(" ")) + "]"' "$P_TMP/state.json")"
 
 echo "== reopen: a pruned agent comes back with its chat =="
 : >"$P_TMP/calls.log"

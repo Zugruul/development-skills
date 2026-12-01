@@ -5,10 +5,10 @@
 # The engine's tick runs it for each open lane that is not paused (planning, working, reviewing,
 # landable) while the prune setting is on for the lane (session.sh prune; ON by default;
 # HERDR_GRAPH_PRUNE=off turns the default off).
-# Kept, per lane: the agent of each node that is running, starting or blocked, or that has an open
-# question; the agent of the node that started last (the current node); the latest implementer (a
-# role holding "implementer"), and the latest reviewer (a role holding "reviewer"), each by the
-# start of its node's last run. Only for the newest owned entry of that name, and only while the
+# Kept, per lane: ONE finished agent, the one of the node that started last (the farthest node
+# reached: plan, review, impl, a retry of impl...), by the start of its node's last run; and, while
+# their work lasts, the agent of a node that is running, starting or blocked or has an open question.
+# Only for the newest owned entry of that name, and only while the
 # node's agent is still that name. An owned agent entry that names no node, and one reopen.sh
 # brought back (owned_by: reopened), is kept.
 # Every other owned agent entry that `herdr agent list` shows live in its recorded pane and idle or
@@ -58,12 +58,10 @@ plan="$(jq -r --argjson l "$list" --arg self "${HERDR_PANE_ID:-}" '
     def runkey: (.run // "0-0") | split("-") | [(.[0] | tonumber? // 0), (.[1] | tonumber? // 0)];
     . as $f
     | [(.nodes // {}) | to_entries[] | select((.value.agent // "") != "")
-       | {node: .key, agent: .value.agent, status: (.value.status // ""), key: (.value | runkey), role: ($f.graph[.key].agent // "")}] as $ns
+       | {node: .key, agent: .value.agent, status: (.value.status // ""), key: (.value | runkey)}] as $ns
     | ([$ns[] | select(.status | IN("running", "starting", "blocked")) | .node]
        + [($f.questions // [])[] | select(.answer == null) | .node // empty]
-       + [($ns | max_by(.key) // empty) | .node]
-       + [([$ns[] | select(.role | test("implementer"))] | max_by(.key) // empty) | .node]
-       + [([$ns[] | select(.role | test("reviewer"))] | max_by(.key) // empty) | .node]) as $keep
+       + [($ns | max_by(.key) // empty) | .node]) as $keep
     | [($f.owned // [])[] | select(.kind == "agent")] as $all
     | $all[] | select(.status == "owned") as $o
     | ([$ns[] | select(.agent == $o.name) | .node][0] // ($f.agents // {})[$o.name].node // "") as $node
