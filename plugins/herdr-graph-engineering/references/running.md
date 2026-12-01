@@ -142,6 +142,7 @@ It never closes a tab that was not recorded with `--tab`, a `running` or `blocke
 | Script | For |
 | --- | --- |
 | `notify.sh list --session S` | the open events: what changed, what was delivered, what is unhandled |
+| `preflight.sh [--session S]` | (start.sh runs it) the tools the installed plugins need: socat for the ui-design hub. A missing tool is installed only when nothing can prompt: `brew install socat` without sudo, apt-get as root, or `sudo -n apt-get install -y socat`. It never asks for a password and never runs an interactive sudo. Else it adds one NEEDS YOU item with the exact command (once), and the start goes on. Lines: `PREFLIGHT OK`, `PREFLIGHT INSTALLED`, `PREFLIGHT NEEDS YOU` |
 | `adopt.sh --agent A --idea T --access read\|write` | watch an agent that was started outside the graph, as a one-node lane |
 | `decide.sh add / digest / seen` | what you decided without the user (AFK, auto-merge) |
 | `self-update.sh run / report` | update the installed plugins; with auto-update on, merges run it by themselves (the `settings` skill, `auto-update`) |
