@@ -21,12 +21,14 @@
 #                                  filter an older version of the panel may have left (tests)
 #
 # Click first: the panel acts on mouse clicks and the mouse wheel. In the list its keys are
-# Shift+F (the filter sheet, below), Shift+G and the arrows, the arrows only once a click selected an element (a lane's first line, one of its lines,
-# a pull request, a file reference, the CLOSED header, "… n more"): Up and Down move the
+# Shift+F (the filter sheet, below), Shift+G, Enter and the arrows; an element is a lane's first line, one of its lines,
+# a pull request, a file reference, the CLOSED header, "… n more". Up and Down move the
 # selection one element at a time, scrolling so it stays visible; Left folds the selected
 # element's lane (or shows the first closed lanes again), Right unfolds it (or shows them all).
 # The selected element's rows start with › in the padding column (a prompt line's with ┃,
-# so it never stands as a second arrow beside ▶). While the filter sheet is closed, every
+# so it never stands as a second arrow beside ▶). With nothing selected, Down selects the first
+# element (the top of NEEDS YOU) and Up the last. Enter acts on the selected element as a click
+# would (enter_selected). While the filter sheet is closed, every
 # other keystroke is read and ignored (no key quits, presses or disarms anything). The
 # wheel scrolls the lanes (or the sheet under the pointer) three lines a notch; below the
 # last line there is room of 30% of the visible height. The
@@ -46,7 +48,10 @@
 # A lane's first line ends with its buttons, right-aligned: [detail] (the selected lane only),
 # [go to] (the selected lane only, while it has a live agent: focuses it),
 # [answer] (a lane that asks something), [restore] (the selected closed lane only), [x] (a
-# DONE or CLOSED lane). When they do not all fit, they drop from the left. [x], [restore],
+# DONE or CLOSED lane). When they do not all fit, they drop from the left. A NEEDS YOU lane shows each
+# recorded question as a title line ("? <title>", from lane.sh ask --title, else the first words of
+# its text) with [x] at its right end, its first line under it: [x] runs lane.sh withdraw --id N
+# --reason "dismissed by the user in the panel" in the background, at once (never an answer). [x], [restore],
 # [clear all reviews] and [clear all] ask first: the first click turns the button into
 # [confirm] (green for [restore], red for the others), a second click on it acts, any other
 # click puts it back.
@@ -61,7 +66,8 @@
 # done); never a worktree or a branch. A review lane: pattern review or review-stack; with
 # no pattern or a custom one (a review stack's --pattern-file), a look/pr-<n> branch.
 # At the top of NEEDS YOU: the orchestrators' own entries (session.sh add --list needs), each
-# "● orchestrator" with [done] (asks first: session.sh del), what the user must do, and one
+# "● <title>" (session.sh --title, else the first words of the text) with [x] (removes it at once:
+# session.sh del), what the user must do, and one
 # "▶" line per prompt. A click on a prompt line runs notify.sh prompt: it clears the
 # orchestrator's input box and types the text there, without Enter. While the orchestrator
 # works, the line says it waits; the live panel looks every PROMPT_POLL seconds (and on a
@@ -147,7 +153,7 @@ orch_needs() {
         [ -f "$f" ] || continue
         mark="$(jq -c 'objects' "${f%.yaml}.prompt.json" 2>/dev/null)"
         read_json "$f" | jq -c --arg s "$(basename "$f" .yaml)" --argjson m "${mark:-null}" '(.needs // [])[] | . as $e
-            | {session: $s, id, text, prompts: (.prompts // []),
+            | {session: $s, id, title: (.title // ""), text, prompts: (.prompts // []),
                mark: (if $m != null and $m.id == $e.id and $e.prompts[$m.n] == $m.text then $m else null end)}'
     done 2>/dev/null | jq -cs '.'
 }
@@ -292,7 +298,7 @@ buttons() { # width, interval, row, active filter groups
 body() { # selected index, width
     jq -r --argjson sel "$1" --argjson w "$2" --argjson c "$STYLE" --arg folded "$FOLDED" --argjson seen "$SEEN" \
         --arg curid "$CURID" --arg armed "$ARMED" --argjson all "$ALLCLOSED" --argjson orch "$ORCH" --argjson f "$FILTER" --argjson peek "$PEEK" \
-        "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$FILTER_JQ$REVIEW_JQ$RETRY_TEXT_JQ"'
+        "$STYLE_JQ_MARK$STYLE_JQ_PR$STYLE_JQ_PRCOLOUR$FILTER_JQ$REVIEW_JQ$RETRY_TEXT_JQ$TITLE_JQ"'
         def plain: gsub("\u001b\\[[0-9;]*[A-Za-z]"; "");
         def chain: [.nodes[] | "\(.node) \(markcolour)\(mark)"
                      + (retry_text(.retries; .max) | if . != "" then " " + ltrimstr("retry ") else "" end) + $c.fg]
@@ -315,6 +321,16 @@ body() { # selected index, width
                    m: (reduce $b[] as $x ({at: (2 + $n + $pad), m: []};
                          .m += ["\($x.id)=\(.at)-\(.at + $x.n - 1)"] | .at += $x.n + 1) | .m | join(";"))} end;
         def withmap($k): if .m == "" then "\($k)|\(.l)" else "\($k)@\(.m)|\(.l)" end;
+        # text cut to $n columns, ending with … when cut
+        def fitw($n): if length <= $n then . elif $n < 2 then .[:([$n, 0] | max)] else .[:$n - 1] + "…" end;
+        # the open questions for the user that a NEEDS YOU lane shows with a title and [x] (not the close
+        # question or the advice; an old view.json without their text keeps the one question line)
+        def asked: (.questions // [])[] | select(((.kind // "") | IN("close", "advice") | not) and (.text // "") != "");
+        # the title line of a question under its lane: 5 columns of tree before it, [x] ending one column short
+        # of the right edge; its click map: x=from-to
+        def qtitle($t): ("? \($t)" | fitw($w - 10)) as $s | ([1, $w - 9 - ($s | length)] | max) as $pad
+            | {k: "w\(.id)@x=\(5 + ($s | length) + $pad + 1)-\(5 + ($s | length) + $pad + 3)",
+               l: ["\($c.red)\($s)\($c.fg)\(" " * $pad)\($c.red)[x]\($c.fg)"]};
         def hasx: .finished == true or .section == "done" or .section == "closed";
         # plain text -> lines of at most $n columns, broken at spaces, long words cut
         def wrap($n): if $n < 8 or length <= $n then [.] else
@@ -356,7 +372,10 @@ body() { # selected index, width
                    (if (.queue // "") != "" then {k: "", l: (.queue | styled($c.grey; $n))} else empty end),
                    (if (.waiting_merge // "") != "" then {k: "", l: ("waiting to merge: \(.waiting_merge)" | styled($c.grey; $n))} else empty end),
                    (if (.next // "") != "" then {k: "", l: ("next: \(.next)" | styled($c.grey; $n))} else empty end),
-                   (if .question != "" then {k: "", l: ("? \(.question)" | styled($c.red; $n))} else empty end),
+                   (if .section == "needs" and ([asked] | length) > 0 then
+                      (asked | short_title(.title; .text) as $t | (.text | split("\n")[0]) as $first
+                       | qtitle($t), (if $first != "" and $first != $t then {k: "", l: ($first | styled($c.red; $n))} else empty end))
+                    elif .question != "" then {k: "", l: ("? \(.question)" | styled($c.red; $n))} else empty end),
                    (.attention // [] | .[] | {k: "", l: ("! \(.)" | styled($c.red; $n))}),
                    (.nodes[] | select((.progress // "") != "") | {k: "", l: ("\(.node): \(.progress)" | styled($c.grey; $n))}),
                    (.nodes[] | select(.ref != "" and (.ref | test("/"))) | {k: "f\(.ref)", l: ("\(.node): \(.ref)" | styled($c.grey; $n))}),
@@ -370,15 +389,17 @@ body() { # selected index, width
                  | (if $j == $m - 1 then ["└ ", "  "] else ["├ ", "│ "] end) as $tw
                  | $v.l | to_entries[]
                  | "\(if .key == 0 then "\($name)/\(if $v.goal then "goal" else $num end)\u001f" else "" end)\($i)\($v.k)| \($c.grey)  \(if .key == 0 then $tw[0] else $tw[1] end)\($c.fg)\(.value)");
-        # an orchestrator entry: its name and [done], what to do, one clickable line per prompt
         def needhead($n): "-1| \($c.head.needs)NEEDS YOU (\($n))\($c.reset)";
+        # an orchestrator entry: its title and [x] (removes it at once), what to do, one clickable line per prompt
         def orchentry:
-            "\(.session):\(.id)" as $k | "done|\(.session)|\(.id)" as $done
-            | ("\($c.red)●\($c.fg) \($c.bold)orchestrator\($c.unbold)"
-               + (if .session != "graph" then "  \($c.grey)\(.session)\($c.fg)" else "" end)
-               | withbuttons([{id: "done", key: $done, label: "[done]"}])
+            "\(.session):\(.id)" as $k | short_title(.title; .text) as $t
+            | (if .session != "graph" then "\(.session): " else "" end) as $sn
+            | (.text | gsub("[\u0000-\u001f]+"; " ")) as $detail
+            | ("● \($t)" | fitw($w - 6)) as $head
+            | ("\($c.red)●\($c.fg) \($c.bold)\($head[2:])\($c.unbold)"
+               | withbuttons([{id: "x", key: "", label: "[x]"}])
                | .l |= " \(.)" | withmap("o\($k)\u001fo\($k)")),
-              (.text | gsub("[\u0000-\u001f]+"; " ") | wrap($w - 4)[] | "-1|   \(.)"),
+              (if $sn == "" and $detail == $t then empty else "\($sn)\($detail)" | wrap($w - 4)[] | "-1|   \(.)" end),
               (.mark as $m | .prompts | to_entries[] | .key as $n
                | (.value | wrap($w - 6) | to_entries[]
                   | "\(if .key == 0 then "p\($k):\($n)\u001f" else "" end)p\($k):\($n)|   \(if .key == 0 then "▶ " else "  " end)\(.value)"),
@@ -930,11 +951,22 @@ prompt_retry() {
     return "$changed"
 }
 
-# The confirmed [done] of an orchestrator entry (done|session|id): it leaves NEEDS YOU.
-orch_done() {
-    local rest="${1#done|}"
-    bash "$HERE/session.sh" del --session "${rest%|*}" --list needs --id "${rest##*|}" >/dev/null 2>&1 || MSG="could not remove the entry"
+# The [x] of an orchestrator entry: it leaves NEEDS YOU at once (session.sh del).
+orch_dismiss() { # session, id
+    bash "$HERE/session.sh" del --session "$1" --list needs --id "$2" >/dev/null 2>&1 || MSG="could not remove the entry"
+    ORCH="$(orch_needs)"
     refresh_view
+}
+
+# The [x] of a lane question: lane.sh withdraw, with the reason recorded, never an answer. It runs in
+# the background (its engine tick may take a while): the panel draws on, and the next refresh shows it.
+DISMISS_REASON="dismissed by the user in the panel"
+question_dismiss() { # lane JSON, question id
+    local root name
+    { IFS= read -r root; IFS= read -r name; } < <(jq -r '.root, .lane' <<<"$1")
+    [ -n "$name" ] && [ -n "$2" ] || return 0
+    ( bash "$HERE/lane.sh" withdraw --repo "$root" --lane "$name" --id "$2" --reason "$DISMISS_REASON" >/dev/null 2>&1 & )
+    MSG="question $2 of $name withdrawn: $DISMISS_REASON"
 }
 
 # A press of a button that asks first ([x]: x|root|lane, [restore]: restore|root|lane,
@@ -944,7 +976,6 @@ press() { # key, lane JSON (for [x] and [restore])
     if [ "$PREV" = "$1" ]; then
         case "$1" in
             all | reviews) clear_closed "$1" ;;
-            done\|*) orch_done "$1" ;;
             restore\|*) restore_lane "$2" ;;
             *) close_lane "$2" ;;
         esac
@@ -976,10 +1007,12 @@ fold_state() { # lane JSON -> folded or unfolded, as body() draws it
 # closed lanes again on "… n more", right unfolds it or shows them all.
 arrow() { # up | down | left | right
     local i idx lane
-    [ "$CUR" -ge 0 ] || return 0
+    # with nothing selected, down starts at the first element and up at the last
+    [ "$CUR" -ge 0 ] || case "$1" in up | down) ;; *) return 0 ;; esac
     case "$1" in
         up | down)
             i="$CUR"
+            if [ "$CUR" -lt 0 ]; then if [ "$1" = down ]; then i=-1; else i="${#TOP[@]}"; fi; fi
             while :; do
                 if [ "$1" = up ]; then i=$((i - 1)); else i=$((i + 1)); fi
                 [ "$i" -ge 0 ] && [ "$i" -lt "${#TOP[@]}" ] || return 0
@@ -1066,7 +1099,8 @@ act() { # key: click, wheel, the arrows, Shift+F, Shift+G and the sheet's keys (
         char)
             # closed, only Shift+F and Shift+G act
             if [ "$CHAR" = F ]; then toggle_sheet; elif [ "$SHEET" -eq 1 ]; then sheet_key char "$CHAR"
-            elif [ "$CHAR" = G ]; then selected_goals; fi
+            elif [ "$CHAR" = G ]; then selected_goals
+            elif [ -z "$CHAR" ] || [ "$CHAR" = $'\r' ]; then enter_selected; fi
             return 0 ;;
         esc) [ "$SHEET" -eq 0 ] || sheet_key esc ""
              return 0 ;;
@@ -1088,13 +1122,35 @@ act() { # key: click, wheel, the arrows, Shift+F, Shift+G and the sheet's keys (
     [ "$sel" -lt "$LANE_COUNT" ] || sel=0
 }
 
+# Enter: acts on the selected element as a click on it would: an orchestrator title types its
+# first prompt, a prompt line types it, a lane question opens its answer popup, a pull request or
+# a file opens, a goal opens the goals tab, "… n more" shows them all, a lane opens its detail.
+enter_selected() {
+    local k idx rest
+    [ "$CUR" -ge 0 ] || return 0
+    k="${TOPKIND[$CUR]}" idx="${TOPKIND[$CUR]%%[!0-9-]*}"
+    rest="${k#"$idx"}" rest="${rest%%@*}"
+    case "$rest" in
+        o*) rest="${rest#o}"
+            if jq -e --arg s "${rest%:*}" --arg id "${rest##*:}" 'any(.[]; .session == $s and (.id | tostring) == $id and (.prompts | length) > 0)' <<<"$ORCH" >/dev/null 2>&1
+            then type_orch_prompt "$rest:0"; else MSG="nothing to type here; [x] dismisses it"; fi ;;
+        p*) type_orch_prompt "${rest#p}" ;;
+        w*) open_popup answer "$(lane_at "$idx")" ;;
+        g) view_open "$(lane_at "$idx")" goals ;;
+        u*) browse "${rest#u}" ;;
+        f*) open_ref "${rest#f}" "$(lane_at "$idx")" ;;
+        m) ALLCLOSED=1 ;;
+        *) [ -z "$idx" ] || [ "$idx" -lt 0 ] || view_open "$(lane_at "$idx")" ;;
+    esac
+}
+
 click_list() { # the row's entry
     local lane k="$1" idx rest map hit line
     case "$k" in
         -1@*) [ "$(button_at "${k#*@}" "$CLICK_COL")" != reset ] || reset_filters ;;
         *)
         idx="${k%%[!0-9-]*}" rest="${k#"$idx"}" map="" hit=""
-        case "$rest" in h*@* | c@* | o*@*) map="${rest#*@}" rest="${rest%%@*}" ;; esac
+        case "$rest" in h*@* | c@* | o*@* | w*@*) map="${rest#*@}" rest="${rest%%@*}" ;; esac
         [ -z "$map" ] || hit="$(button_at "$map" "$CLICK_COL")"
         [ "$rest" = h ] && [ -z "$hit" ] && [ "$CLICK_COL" -ge 2 ] && [ "$CLICK_COL" -le 3 ] && hit="fold"
         # a click on an element selects it for the arrows (a press of a CLOSED header button is
@@ -1104,7 +1160,9 @@ click_list() { # the row's entry
         [ "$line" -lt 0 ] || { [ "$rest" = c ] && [ -n "$hit" ]; } || select_line "$line"
         case "$rest" in
             o*) rest="${rest#o}"
-                [ "$hit" != "done" ] || press "done|${rest%:*}|${rest##*:}" "" ;;
+                [ "$hit" != "x" ] || orch_dismiss "${rest%:*}" "${rest##*:}" ;;
+            w*) sel="$idx"
+                [ "$hit" != "x" ] || question_dismiss "$(lane_at "$idx")" "${rest#w}" ;;
             p*) type_orch_prompt "${rest#p}" ;;
             g) sel="$idx"; view_open "$(lane_at "$idx")" goals ;;
             u*) sel="$idx"; browse "${rest#u}" ;;
@@ -1221,12 +1279,12 @@ look_and_act() { # KEY
 
 # Does the loop act on this input? Clicks, the wheel, the arrows and the refresh sequence;
 # while the sheet is open also Esc and the other keys, and with it closed only Shift+F and
-# Shift+G (capitals). The view also takes drags, Esc and characters.
+# Shift+G (capitals) and Enter. The view also takes drags, Esc and characters.
 wanted() { # KEY
     case "$1" in
         click | refresh | wheelup | wheeldown | up | down | left | right) return 0 ;;
         drag | release) [ "$V_OPEN" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
-        char) [ "$V_OPEN" -eq 1 ] || [ "$SHEET" -eq 1 ] || [ "$CHAR" = F ] || [ "$CHAR" = G ] || [ "$DROP_CLICK" -eq 1 ] ;;
+        char) [ "$V_OPEN" -eq 1 ] || [ "$SHEET" -eq 1 ] || [ "$CHAR" = F ] || [ "$CHAR" = G ] || [ -z "$CHAR" ] || [ "$CHAR" = $'\r' ] || [ "$DROP_CLICK" -eq 1 ] ;;
         esc) [ "$V_OPEN" -eq 1 ] || [ "$SHEET" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
         *) return 1 ;;
     esac

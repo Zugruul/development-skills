@@ -72,7 +72,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['f', 'focus the lane agent'],
   ['o', 'open the pull request'],
   ['r', 'refresh now'],
-  ['x', 'close a DONE / clear a CLOSED lane'],
+  ['x', 'dismiss a NEEDS YOU title · close a DONE / clear a CLOSED lane'],
   ['/', 'filter by name'],
   ['Esc', 'back, clear the filter'],
   ['?', 'this help'],

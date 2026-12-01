@@ -64,7 +64,7 @@ lane_hook() {
     jq -e . >/dev/null 2>&1 <<<"$input" || return 0
     case "$event" in
         stop)
-            claim="$(last_line_claim "$node" "$(field '.last_assistant_message // ""')")" || return 0
+            claim="$(message_claim "$node" "$(field '.last_assistant_message // ""')")" || return 0
             bg="$(field '((.background_tasks // []) | length) + ((.session_crons // []) | length)')"
             claim="$(jq -c --argjson bg "${bg:-0}" '.background = $bg | if .kind == "none" and $bg > 0 then .kind = "busy" else . end | .source = "stop-hook"' <<<"$claim")" ;;
         prompt) rm -f "$out"; signal; return 0 ;;
