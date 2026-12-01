@@ -116,8 +116,8 @@ print_result() { # facts JSON of a finished run
     # never runs the suite on main itself
     if [ "$code" != 0 ] && [ -f "$(jq -r '.log // ""' <<<"$f")" ]; then
         local vs vrc
-        vs="$(bash "$HERE/baseline.sh" compare --repo "$(jq -r --arg r "$repo" '.dir // $r' <<<"$f")" --cmd "$cmd" --log "$(jq -r '.log' <<<"$f")" 2>/dev/null)"; vrc=$?
-        case "$vrc" in 0 | 1 | 3) printf 'GATE VS MAIN %s: %s\n' "$node" "$(tail -n 1 <<<"$vs")" ;; esac
+        vs="$(bash "$HERE/baseline.sh" compare --repo "$(jq -r --arg r "$repo" '.dir // $r' <<<"$f")" --cmd "$cmd" --log "$(jq -r '.log' <<<"$f")" --exit "$code" 2>/dev/null)"; vrc=$?
+        case "$vrc" in 0 | 1 | 3 | 4) printf 'GATE VS MAIN %s: %s\n' "$node" "$(tail -n 1 <<<"$vs")" ;; esac
     fi
     changed="$(jq -r '.changed // [] | .[]' <<<"$f" | trimmed | paste -sd ',' - | sed 's/,/, /g')"
     if [ -n "$changed" ]; then
