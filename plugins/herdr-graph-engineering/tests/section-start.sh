@@ -52,7 +52,7 @@ es lane new --repo "$E_REPO" --lane s9 --pattern solo --idea 'Keep 50% complete,
 (cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$E_REPO" --lane s9 --kind worktree --id x --workspace w-s9 --path "$E_REPO" >/dev/null)
 est '{}'
 es engine start --repo "$E_REPO" --lane s9 --node impl >/dev/null 2>&1
-s9f="$(ls "$E_DIR"/reports/s9-impl-*.brief.md 2>/dev/null | head -1)"
+s9f="$(find "$E_DIR/reports" -name 's9-impl-*.brief.md' 2>/dev/null | head -1)"
 check "the brief file has the task word for word" 'Keep 50% complete, keep %s and % c, a back\slash and \n as text.' "$(cat "$s9f" 2>/dev/null)"
 check_rc "the brief file has no NUL byte" 0 "$(tr -cd '\000' <"$s9f" 2>/dev/null | wc -c | tr -d ' ')"
 check "the sent brief has the task word for word" 'Keep 50% complete, keep %s and % c, a back\slash and \n as text.' "$(jq -r '.agents["claude-s9-impl"].last_prompt' "$E_TMP/state.json")"
