@@ -45,7 +45,7 @@ const INDENT = 4;
 
 /** Whether a row is a place the cursor can stop on. */
 export function isSelectable(r: Row): boolean {
-  return r.kind === 'title' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || r.kind === 'question';
+  return r.kind === 'title' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
 }
 
 /** The lane key a row belongs to, or null for headers and gaps. */

@@ -183,8 +183,13 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
         case 'prompt': return [state, {type: 'typePrompt', session: row.session, text: row.text}];
         case 'more': return [{...state, allClosed: true}, null];
         case 'question': return lane ? [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null] : [state, null];
-        case 'title':
-          return row.dismiss.kind === 'question' && lane ? [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null] : [state, null];
+        case 'title': {
+          // a lane question opens the answer popup; an orchestrator entry types its first prompt
+          if (row.dismiss.kind === 'question') return lane ? [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null] : [state, null];
+          const {session, id} = row.dismiss;
+          const first = ctx.rows.find((r) => r.kind === 'prompt' && r.id === `O${session}:${id}:0`);
+          return first?.kind === 'prompt' ? [state, {type: 'typePrompt', session, text: first.text}] : [{...state, message: 'nothing to type here; x dismisses it'}, null];
+        }
         default: return [state, null];
       }
     }
