@@ -764,6 +764,13 @@ loop_restart() {
     (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL bash "$s/engine.sh" loop </dev/null >/dev/null 2>&1 &)
 }
 
+# loop_gone PIDFILE: a loop of a test run (HERDR_GRAPH_TEST_RUN, its scratch folder) whose scratch
+# or state folder is gone: the run ended without stopping it (a signal, a timeout), so it ends too
+loop_gone() {
+    [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] || return 1
+    [ ! -d "$HERDR_GRAPH_TEST_RUN" ] || [ ! -d "$(dirname "$1")" ]
+}
+
 loop() {
     local pidf every fails=0 idle=0 ensure="$1" waited step
     pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
@@ -780,6 +787,7 @@ loop() {
     every="${HERDR_GRAPH_TICK_EVERY:-60}"
     case "$every" in '' | *[!0-9.]*) every=60 ;; esac
     while :; do
+        ! loop_gone "$pidf" || return 0
         if herdr agent list >/dev/null 2>&1; then fails=0; else fails=$((fails + 1)); fi
         [ "$fails" -lt 3 ] || break
         # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
@@ -795,6 +803,7 @@ loop() {
         while awk -v w="$waited" -v e="$every" 'BEGIN { exit !(w < e) }'; do
             step="$(awk -v w="$waited" -v e="$every" 'BEGIN { s = e - w; print (s > 5 ? 5 : s) }')"
             sleep "$step"
+            ! loop_gone "$pidf" || return 0
             waited="$(awk -v w="$waited" -v s="$step" 'BEGIN { print w + s }')"
             if [ -f "$(dirname "$pidf")/loop.restart" ]; then loop_restart "$pidf"; return 0; fi
             if [ -f "$(dirname "$pidf")/gh/refresh.request" ]; then
