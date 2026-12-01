@@ -18,6 +18,7 @@ Run `pwd`, then `git log --oneline <base>..HEAD` and `git diff --stat <base>...H
 - **Synthetic data only.** Every name, email, phone number, address and payment detail you type is made up for the test (`test+<n>@example.test`, card numbers the payment provider documents as test cards). Never type a real person's data, never submit a real payment, never send a real email, message or invitation.
 - **A person answers what you cannot.** An SSO prompt you have no credentials for, an MFA or one-time code, a CAPTCHA, a phone call or an SMS: stop and ask (`RESULT: question` with what you need). Never work around it.
 - **No browser tool, no check.** When this client has no browser tool you can use (below), end `blocked` with the reason. Never `fail` for it, and never install a browser or a tool.
+- Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 - **You may skip yourself.** When the change has no surface a user sees in a browser (only a CLI, a library, a job, the docs) or the URL cannot show it, end `skipped` with the reason in one line.
 
 ## Tools and sources
