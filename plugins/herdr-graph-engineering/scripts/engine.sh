@@ -279,6 +279,10 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
     elif [ -n "$found" ]; then
         lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c 'del(.createdAt, .reviews, .updatedAt)' <<<"$found")" >/dev/null
         [ "$(jq -r .state <<<"$found")" = MERGED ] || bot_facts "$r" "$f" "$found"
+    elif [ -n "$(jq -r '.facts.pr.error // ""' <<<"$lj")" ]; then
+        # the facts are read and the lane has no pull request of its own (a review lane, whose
+        # reviewed PR is a mentioned one; a branch not pushed yet): an old error no longer holds
+        lane_sh facts --repo "$r" --lane "$n" --key pr --value '{}' >/dev/null
     fi
     mentioned "$r" "$f"
 }
@@ -1195,7 +1199,7 @@ why_lane() { # one line: shown, reason, next, since
     read_json "$f" | jq -r --argjson v "${v:-{\}}" --arg am "$(toggle_state automerge "$(lane_session "" "$(yq -r '.owner // ""' "$f")")" "$r" "$lane")" "$STATE_JQ$DONE_JQ"'
         "\(.lane): \($v.section // shown) since \(.state_since // "?"); \(.state_reason // "")"
         + (if (.facts.pr.error // null) != null then "; PR facts unknown: \(.facts.pr.error)" else "" end)
-        + (if .state == "landable" or .state == "working" or .state == "reviewing" then
+        + (if (.state == "landable" or .state == "working" or .state == "reviewing") and (report_lane | not) then
               (landable_lines) as $u | if ($u | length) > 0 then "; before the merge: \($u | join(", "))" else "" end else "" end)
         + (if (def_end | IN("ready", "merged")) and pre_ready and (.facts.pr.isDraft // false) and (.definition_from // "") == "team" and ($am | startswith("on") | not)
            then "; mark ready: waits for the user" else "" end)
