@@ -202,6 +202,8 @@ rs lane node --repo "$RR" --lane op --node impl --status "done" --result pass >/
 rs lane node --repo "$RR" --lane op --node tests --status "done" --result pass >/dev/null
 rs lane set --repo "$RR" --lane op --key pr --value https://github.com/o/r/pull/9 >/dev/null
 jq -cn --arg h "$(git -C "$RS/wt-op" rev-parse HEAD)" '{"https://github.com/o/r/pull/9": {number: 9, url: "https://github.com/o/r/pull/9", state: "MERGED", isDraft: false, headRefName: "feat/op", headRefOid: $h, createdAt: "2999-01-01T00:00:00Z"}}' >"$RS/gh.json"
+# the timer's fetcher reads it first: the tick reads only the facts cache
+rs ghfacts fetch --repo "$RR" >/dev/null 2>&1
 rs engine tick --repo "$RR" >/dev/null 2>&1
 check "after its pull request merges it settles: merged, then done" "merged" "$(rsl op .state | sed 's/^done$/merged/')"
 

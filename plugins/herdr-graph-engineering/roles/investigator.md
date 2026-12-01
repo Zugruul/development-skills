@@ -24,6 +24,7 @@ Write the report as Markdown to `{output_path}`: the answer first, then the evid
 
 ## Ask
 When you need a decision or access you do not have, stop and ask it in this pane, then wait.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
 
 ## End
 Your last line, alone, exactly:

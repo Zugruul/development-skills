@@ -88,7 +88,7 @@ Ideas can arrive at any time, also while lanes run. Several ideas in one message
 
 The engine moves every lane; you do what its lines name. After every event, every answer and every lane write (the timer also ticks each minute):
 
-1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come), starts what it can itself and prints one line per lane: `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`. This tick does not mark a draft ready or merge (no `gh`): the timer's tick does that each minute, or `engine.sh tick --act` and `engine.sh facts --refresh` now.
+1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come), starts what it can itself and prints one line per lane: `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`. It never marks a draft ready or merges: the timer's tick does, or `engine.sh tick --act` now.
 2. Do every `DO` line, in order:
 
 | DO line | What you do |
@@ -105,7 +105,7 @@ The engine moves every lane; you do what its lines name. After every event, ever
 3. Put every `ASK` line and every open question to the user at once (section "When you need the user yourself"); a `FORWARD` line first ([Reviews](../../references/reviews.md)).
 4. `engine.sh why --lane L` says in one line what a lane waits for and who acts.
 
-**GitHub facts.** No tick, event or panel refresh calls `gh`. One fetcher per user (`ghfacts.sh`, run by the engine's timer) sends one GraphQL query per repository at most every 60 s and writes `<git common dir>/herdr-graph/gh-facts.json`; the tick reads only that cache. Run `bash "../../scripts/engine.sh" facts --refresh` after an agent reports a RESULT, a push or a new pull request, and before you ask the user to merge: it fetches now (at most once per 15 s per repository) and ticks. It prints `BACKOFF until T` and exits 4 while GitHub limits the user: then wait for T; never loop on it. While the facts are stale, the panel shows `GitHub facts stale since T`, the facts are marked unknown and no lane moves on them.
+**GitHub facts.** No tick, event or panel refresh calls `gh`: the tick reads only `<git common dir>/herdr-graph/gh-facts.json`, which the timer's fetcher (`ghfacts.sh`) fills with one GraphQL query per repository at most every 60 s. Run `bash "../../scripts/engine.sh" facts --refresh` after a RESULT, a push or a new pull request, and before you ask the user to merge: it fetches now (at most once per 15 s per repository) and ticks. `BACKOFF until T` (exit 4): GitHub limits the user; wait for T, never loop. No lane moves on stale facts.
 
 **No lane stays blocked.** Before you ask the user anything about a lane, remove the wait yourself when a safe action exists: re-run a stalled or lost gate, merge the base into a branch that fell behind, send a failure or a finding back to the lane's own agent, start what is ready, release what is finished. Ask only for what needs the user's decision, and say which action you already took.
 
@@ -158,7 +158,7 @@ When the user asks how the lanes went overall, run `bash "../../scripts/measure.
 1. Patterns and roles decide the shape; scripts decide what is ready and what was recorded; you route, start, check and relay.
 2. Never trust "done" from an agent: check the evidence, then record it.
 3. Retry only through `lane.sh retry`. At the limit, ask.
-4. Every question from an agent and every decision goes to the user at once, quoted exactly, labelled with lane and node. The only exceptions: a standing answer or approval they gave, and what the `settings` skill (`afk`) lets you decide while AFK is on, recorded with `decide.sh` before you act.
+4. Every question from an agent and every decision goes to the user at once, quoted exactly, labelled with lane and node. Record each ask you relay as you relay it, so it shows under NEEDS YOU even when your chat line is missed: `lane.sh ask --lane L --node N --text "<the ask>"` on a lane you own; for any other (an agent of a lane another orchestrator owns, an agent outside any lane) `session.sh add --list needs --text "<lane>/<node> (<agent>) asks: <the ask>"`, removed with `session.sh del --list needs --id <n>` once answered. An agent that settles asking in plain text (a `NEED <WHAT>:` line, or a last line that is a question) shows as `asks:` under NEEDS YOU in `status.sh` and the panel, also on another orchestrator's lane. The only exceptions: a standing answer or approval they gave, and what the `settings` skill (`afk`) lets you decide while AFK is on, recorded with `decide.sh` before you act.
 5. Every lane-file write goes through `lane.sh`. Never edit a lane file by hand, never let a lane's agent touch it.
 6. One writer per lane: never start two agents with write access in the same lane checkout.
 7. A lane never starts another lane.

@@ -195,10 +195,10 @@ NO_FACTS="no GitHub facts yet: the fetcher has not read this repository (engine.
 # APPROVED, CHANGES_REQUESTED or DISMISSED one decides; an approval counts on the head, or on an
 # older commit when the lane's own diff is the same (src/owndiff.sh). A failed read is UNKNOWN.
 bot_facts() {
-    local r="$1" f="$2" pr="$3" bots nwo num out v head c base
+    local r="$1" f="$2" pr="$3" bots out v head c base
     bots="$(yq -o=json '.definition.bots // []' "$f" 2>/dev/null)"
     [ "$(jq 'length' <<<"$bots")" -gt 0 ] || return 0
-    num="$(jq -r .number <<<"$pr")" head="$(jq -r '.headRefOid // ""' <<<"$pr")"
+    head="$(jq -r '.headRefOid // ""' <<<"$pr")"
     base="origin/$(jq -r '.baseRefName // "main"' <<<"$pr")"
     git -C "$r" rev-parse --verify -q "$base" >/dev/null || base="${base#origin/}"
     # the cached reviews, in the REST shape the rules below read
@@ -242,7 +242,7 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
     fi
     if [ -z "$err" ] && [ -n "$branch" ] && { [ -z "$found" ] || [ "$(jq -r .state <<<"$found")" = CLOSED ]; }; then
         # the branch's own pull requests: same repository, made at or after the lane; the newest
-        if out="$(jq -ce --arg b "$branch" '(.branches // {})[$b] | arrays | map(tostring) as $ks | [$ks[] as $k | (.prs // {})[$k] | objects]' <<<"$GH_CACHE" 2>/dev/null)"; then
+        if out="$(jq -ce --arg b "$branch" '. as $c | (.branches // {})[$b] | arrays | map(tostring) as $ks | [$ks[] as $k | ($c.prs // {})[$k] | objects]' <<<"$GH_CACHE" 2>/dev/null)"; then
             newer="$(jq -c --arg c "$created" --arg b "$branch" '[.[] | select((.isCrossRepository // false) | not) | select(.headRefName == $b)
                 | select((.createdAt // "") == "" or $c == "" or .createdAt >= $c)] | sort_by(.createdAt // "", .number) | last // empty' <<<"$out")"
             if [ -n "$newer" ] && { [ -z "$found" ] || [ "$(jq -r .url <<<"$newer")" != "$(jq -r .url <<<"$found")" ]; } &&

@@ -26,6 +26,7 @@ Read the posting file. Check the pull request's head commit is still the reviewe
 
 ## Ask
 When something does not match the posting file or the head moved, stop and ask in this pane.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
 
 ## End
 Your last line, alone, exactly:
