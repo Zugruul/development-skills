@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2030,SC2031  # each runner sets PATH for its own subshell only
 # section-settle.sh -- sourced by run-tests.sh; do not run standalone.
 # Settle and close (engine.sh E.1, E.2, E.7, E.8; src/done.sh; lane.sh own; J.5): a verified merge
 # of the lane's own pull request always reaches merged and done, only the lane's own pull requests
@@ -11,7 +12,7 @@ S_REPO="$S_TMP/repo"
 git init -q -b main "$S_REPO" && git -C "$S_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 S_DIR="$S_REPO/.git/herdr-graph"
 export XDG_CONFIG_HOME="$S_TMP/config"
-st_() { local s="$1"; shift; (cd "$S_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$S_TMP" GH_STUB_DIR="$S_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+st_() { local s="$1"; shift; (cd "$S_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$S_TMP" GH_STUB_DIR="$S_TMP" NO_COLOR=1 && gh_run "$s" "$@"); }
 sl() { if [ -f "$S_DIR/$1.yaml" ]; then yq -r "$2" "$S_DIR/$1.yaml"; else yq -r "$2" "$S_DIR/closed/$1.yaml"; fi; }
 spr() { # number branch state [base] [draft]
     jq -cn --argjson n "$1" --arg b "$2" --arg s "$3" --arg base "${4:-main}" --argjson d "${5:-false}" \
@@ -53,9 +54,9 @@ st_ lane new --repo "$S_REPO" --lane b --pattern pair --idea "see https://github
 sgh "{\"https://github.com/o/r/pull/77\": $(spr 77 other MERGED), \"https://github.com/o/r/pull/78\": $(spr 78 other OPEN), \"https://github.com/o/r/pull/9\": $(spr 9 feat/b OPEN)}"
 printf '[%s]' "$(spr 9 feat/b OPEN)" >"$S_TMP/head-feat_b.json"
 st_ engine tick --repo "$S_REPO" >/dev/null
-check "its branch is read with --head" "pr list --head feat/b" "$(cat "$S_TMP/gh.log")"
+check "its branch is read by its head, in the batched query" 'headRefName: "feat/b"' "$(cat "$S_TMP/gh.log")"
 check_absent "never a list without --head" "pr list --state" "$(cat "$S_TMP/gh.log")"
-check "each mentioned PR is read by itself" "pr view https://github.com/o/r/pull/77" "$(cat "$S_TMP/gh.log")"
+check "each mentioned PR is read by its number" "p77: pullRequest(number: 77)" "$(cat "$S_TMP/gh.log")"
 check "a mentioned merged PR is a fact on the lane" "#77 MERGED" "$(sl b '[.facts.mentioned[] | "#\(.number) \(.state)"] | join(" ")')"
 check "and never moves it" "working" "$(sl b .state)"
 check "the branch's own PR is recorded" "https://github.com/o/r/pull/9" "$(sl b .pr)"
@@ -64,13 +65,15 @@ st_ engine tick --repo "$S_REPO" >/dev/null
 check_absent "a final mentioned PR is not read again" "pull/77" "$(cat "$S_TMP/gh.log")"
 touch "$S_TMP/gh-fail"
 st_ engine tick --repo "$S_REPO" >/dev/null
-check "a failed read is UNKNOWN, never not merged" "failed" "$(sl b '.facts.pr.error // "known"')"
+check "a failed read is UNKNOWN (stale facts), never not merged" "GitHub facts stale since" "$(sl b '.facts.pr.error // "known"')"
 check "and the state stays" "working" "$(sl b .state)"
 rm -f "$S_TMP/gh-fail"
-printf '{"nameWithOwner":"x/y"}' >"$S_TMP/repo.json"
-st_ engine tick --repo "$S_REPO" >/dev/null
+# the cache of repository x/y holds the recorded pull request of o/r (a tick that reads only the cache)
+SF="$S_REPO/.git/herdr-graph/gh-facts.json"
+jq '.repo = "x/y" | .foreign["https://github.com/o/r/pull/9"] = .prs["9"]' "$SF" >"$SF.tmp" && mv "$SF.tmp" "$SF"
+(cd "$S_REPO" && PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$S_TMP" GH_STUB_DIR="$S_TMP" bash "$PLUGIN/scripts/engine.sh" tick --repo "$S_REPO" >/dev/null 2>&1)
 check "a PR of another repository fails the identity check" "is not of x/y" "$(sl b '.facts.pr.error')"
-rm -f "$S_TMP/repo.json"
+jq '.repo = "o/r" | del(.foreign["https://github.com/o/r/pull/9"])' "$SF" >"$SF.tmp" && mv "$SF.tmp" "$SF"
 
 echo "== settle: a user-skipped gate counts (M8) =="
 out="$(st_ lane node --repo "$S_REPO" --lane b --node tests --status skipped --by user 2>&1)"; rc=$?
@@ -111,8 +114,14 @@ st_ lane new --repo "$S_REPO" --lane dr --pattern investigate --idea x --branch 
 st_ lane node --repo "$S_REPO" --lane dr --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1
 st_ lane set --repo "$S_REPO" --lane dr --key pr --value https://github.com/o/r/pull/12 >/dev/null
 sgh "{\"https://github.com/o/r/pull/12\": $(spr 12 feat/dr OPEN)}"
+# engine close fetches the facts first, at most once per 15 s and not in a backoff (the failed
+# read above set one): the last fetch and the backoff long ago
+sold() { jq '.fetched_at = "2000-01-01T00:00:00Z"' "$S_REPO/.git/herdr-graph/gh-facts.json" >"$S_TMP/c.tmp" && mv "$S_TMP/c.tmp" "$S_REPO/.git/herdr-graph/gh-facts.json"
+    rm -f "$XDG_STATE_HOME/herdr-graph/gh/status.json"; }
+sold
 check "PR open: no close, the line names it" "PR #12 is open" "$(st_ engine close --repo "$S_REPO" --lane dr --yes 2>&1)"
 sgh "{\"https://github.com/o/r/pull/12\": $(spr 12 feat/dr CLOSED)}"
+sold
 check "the user closed the PR on GitHub: closed" "CLOSED dr" "$(st_ engine close --repo "$S_REPO" --lane dr --yes 2>&1)"
 check "no branch is ever deleted" "" "$(grep -nE 'branch -[dD]|push [^|]*--delete' "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh)"
 check "the orchestrator never opens a PR (M5)" "" "$(grep -n 'gh pr create' "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh)"

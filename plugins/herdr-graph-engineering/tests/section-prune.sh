@@ -3,7 +3,7 @@
 # Prune (on by default): a running lane keeps one finished agent, the one of the farthest node reached
 # (the node that started last), and any whose node still runs, is blocked or asks; the others are disposed of
 # with their kind and session id recorded, and reopen.sh brings one back. A retry whose node's
-# previous agent still holds the name disposes of that finished agent before it starts.
+# previous agent still holds the name gives that finished agent the new brief; a working one waits.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 P_TMP="$(mktemp -d)"
@@ -115,8 +115,8 @@ jq '.agents["claude-r-impl"].agent_status = "idle"' "$P_TMP/state.json" >"$P_TMP
 out="$(pr engine start --repo "$P_REPO" --lane r --node impl 2>&1)"; rc=$?
 check_rc "the retry starts" 0 "$rc"
 check "with the same name, no agent_name_taken" "STARTED r impl claude-r-impl" "$out"
-check "the finished agent was disposed of first" "pane close w-r:p12" "$(cat "$P_TMP/calls.log")"
-check "before the new start" "pane close w-r:p12|agent start claude-r-impl" "$(grep -E '^(pane close|agent start)' "$P_TMP/calls.log" | paste -sd '|' -)"
-check "the old entry released, the new one owned" "released owned" "$(pl r '[.owned[] | select(.kind == "agent") | .status] | join(" ")')"
+check_absent "the finished agent is kept: no second start" "agent start claude-r-impl" "$(cat "$P_TMP/calls.log")"
+check "it gets the new brief" "agent prompt claude-r-impl" "$(cat "$P_TMP/calls.log")"
+check "its entry stays owned" "owned" "$(pl r '[.owned[] | select(.kind == "agent") | .status] | join(" ")')"
 
 rm -rf "$P_TMP"

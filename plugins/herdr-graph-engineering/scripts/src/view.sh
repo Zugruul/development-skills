@@ -82,18 +82,21 @@ view_build() {
             [ "${f%/*}" != "$d" ] || ! jq -e 'any(.questions[]?; .answer == null and .kind == "human")' >/dev/null <<<"$lj" ||
                 ht="$(human_tiers "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")"
             cf=0; [ "${f%/*}" = "$d" ] || cf=1
-            lanes="$(jq -c --argjson cf "$cf" --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --slurpfile lf <(printf '%s' "$lj") --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '$lf[0] as $l | . + [$l + {prs: ([($l.facts.mentioned // [])[] | select(.url != null)] + [$l.facts.pr // empty | select(.url != null)]), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r, closed_file: ($cf == 1)}]' <<<"$lanes")"
+            lanes="$(jq -c --argjson cf "$cf" --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --slurpfile lf <(printf '%s' "$lj") --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '$lf[0] as $l | . + [$l + {prs: (def k: .url | ascii_downcase | sub("^http:"; "https:");
+                [$l.facts.pr // empty | select(.url != null)] as $own
+                | ([($l.facts.mentioned // [])[] | select(.url != null)] | reduce .[] as $p ([];
+                    ($p | k) as $pk | if any(.[]; k == $pk) or any($own[]; k == $pk) then . else . + [$p] end)) + $own), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r, closed_file: ($cf == 1)}]' <<<"$lanes")"
         done
     done < <(printf '%s\n' "$repos")
 
-    view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" "$STATE_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ"'
+    view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" "$STATE_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
         # an observation (a hook claim, a result file or a screen line) as the mismatch it means
         def drift_of:
             . as $o | (.kind // (if (.result // "") != "" then "result" else "none" end)) as $k
-            | (if $k == "result" then {kind: .result, ref: (.ref // "")}
+            | (if $k == "result" then {kind: .result, ref: (.ref // "")} + (if (.ask // "") != "" then {ask: .ask} else {} end)
                elif $k == "question" then {kind: "question", ref: (.ref // "")}
                elif $k == "failure" then {kind: "agent-failed", ref: (.ref // "")}
                elif $k == "busy" then null
@@ -213,9 +216,10 @@ view_build() {
           # the close question and the retry-clock advice are not shown as the question of the lane
           | [($l.questions // [])[] | select(.answer == null and ((.kind // "") | IN("close", "advice")))] as $quiet
           # a recorded question shows its first line: the lines after it are its detail (TL;DR first)
-          | (if ($afk | length) == 0 and ($quiet | length) == 0 and (($l.questions // []) | length) == 0 then ($l.question // "") | split("\n")[0]
+          # (an empty question splits into no line: "" then, never null, which would print as "? null")
+          | (if ($afk | length) == 0 and ($quiet | length) == 0 and (($l.questions // []) | length) == 0 then (($l.question // "") | split("\n")[0] // "")
              else [($l.questions // [])[] | select(.answer == null and (IN(.id; $afkids[]) | not) and ((.kind // "") | IN("close", "advice") | not)) | .text | split("\n")[0]] | join(" | ") end) as $q
-          | [$nodes[] | select(.drift.kind == "question") | "\(.node) (\(.agent)) asks: \(.drift.ref)"] as $asks
+          | [$nodes[] | select(.drift.kind == "question") | "\(.node) (\(.agent)) asks: \(.drift.ask // .drift.ref)"] as $asks
           # the lane'"'"'s own merged pull request (src/merged.sh)
           # the lane'"'"'s own pull request, as engine.sh last verified it (E.1): merged is final
           | (if (($l.facts.pr.state // "") == "MERGED") then $l.facts.pr else null end) as $own
@@ -223,7 +227,7 @@ view_build() {
           | $own as $merged
           | ($merged != null) as $is_merged
           | ([$nodes[] | .node as $n | .agent as $ag | .drift | select(. != null) |
-               if .kind == "question" then (if $q != "" then "\($n) (\($ag)) asks: \(.ref)" else empty end)
+               if .kind == "question" then (if $q != "" then "\($n) (\($ag)) asks: \(.ask // .ref)" else empty end)
                elif .kind == "pass" or .kind == "fail" or .kind == "changes" then "\($n) finished: \(.kind) \(.ref) (\($ag)); check and record"
                elif .kind == "blocked" then "\($n): \($ag) is blocked, " + (if (.ref // "") != "" then "waiting for approval (\(.ref))" else "waiting for an answer on its screen" end)
                elif .kind == "agent-failed" then "\($n): \($ag) failed: \(.ref)"
@@ -296,7 +300,8 @@ view_build() {
              branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              recorded_pr: $pr, waiting_merge: $waits, next: $next,
-             questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null)}],
+             questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null),
+                 title: short_title(.title; .text), text: (.text // "")}],
              open_criteria: [($l.done_extra // [])[] | select(.met != true and .superseded == null) | .text | select($finished or $held or ($l | lstatus) == "closed")],
              closed: ([($l.history // [])[] | select(endswith(" lane closed"))][-1] // "" | split(" ")[0]),
              nodes: $nodes, last: ($l.history[-1] // ""),

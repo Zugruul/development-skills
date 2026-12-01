@@ -37,7 +37,7 @@ check_rc "--prompt is only for the needs list" 2 $?
 echo "== orchestrator needs: the panel =="
 out="$(ng panel --frame --width 60)"
 check "the entry is under NEEDS YOU, counted" " NEEDS YOU (1)" "$(sed -n 1p <<<"$out")"
-check "it is named orchestrator, with [done]" "1" "$(sed -n 2p <<<"$out" | grep -cE '^ ● orchestrator +\[done\]$')"
+check "its title is the first words of its text, with [x]" "1" "$(sed -n 2p <<<"$out" | grep -cE '^ ● Reload the plugins +\[x\]$')"
 check "with its description" "Reload the plugins" "$out"
 check "one line per prompt" "▶ /reload-plugins" "$out"
 check "the second prompt too" "▶ go on with the lanes" "$out"
@@ -48,7 +48,7 @@ ng lane ask --repo "$NREPO" --lane why-slow --node investigate --text "Staging o
 out="$(cd "$NREPO" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$N_TMP" NO_COLOR=1 XDG_CONFIG_HOME="$N_TMP/config" bash "$NSC/panel.sh" --frame --width 60)"
 check "with a lane that needs you: one header, counting both" "NEEDS YOU (2)" "$out"
 check "only one NEEDS YOU header" "1" "$(grep -c 'NEEDS YOU' <<<"$out")"
-check "the orchestrator comes first" "1" "$([ "$(nrow '● orchestrator' "$out")" -lt "$(nrow '▾ why-slow' "$out")" ] && echo 1)"
+check "the orchestrator comes first" "1" "$([ "$(nrow '● Reload the plugins' "$out")" -lt "$(nrow '▾ why-slow' "$out")" ] && echo 1)"
 
 echo "== orchestrator needs: a click on a prompt line =="
 frame="$(ng panel --frame --width 60)"
@@ -145,12 +145,10 @@ check "next-needs-me goes to the orchestrator when only it needs you" "FOCUSED g
 
 echo "== orchestrator needs: it leaves =="
 nstate idle
-drow="$(nrow '● orchestrator' "$frame")"
-dcol="$(jq -Rr 'split("[done]")[0] | length + 2' <<<"$(sed -n "${drow}p" <<<"$frame")")"
+drow="$(nrow '● Reload the plugins' "$frame")"
+dcol="$(jq -Rr 'split("[x]")[0] | length + 2' <<<"$(sed -n "${drow}p" <<<"$frame")")"
 out="$(nclick "$dcol" "$drow" | ng panel --frame --width 60 --feed)"
-check "[done] asks first" "[confirm]" "$out"
-out="$({ nclick "$dcol" "$drow"; nclick "$dcol" "$drow"; } | ng panel --frame --width 60 --feed)"
-check_absent "the confirmed [done] removes it" "orchestrator" "$out"
+check_absent "[x] removes it at once" "● Reload the plugins" "$out"
 check "from the session too" "0" "$(ng session show --json | jq '.needs | length')"
 ng session add --list needs --text "Restart the chat" >/dev/null
 check "an entry with no prompt shows" "Restart the chat" "$(ng panel --frame --width 60)"

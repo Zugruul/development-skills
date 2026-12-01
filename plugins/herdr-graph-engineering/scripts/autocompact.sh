@@ -3,11 +3,15 @@
 # autocompact.sh -- make the orchestrator's chat compact automatically at 40% of its context.
 # Usage: autocompact.sh [print] [--pct N] [--window TOKENS] [--dir DIR] [--write]
 #        autocompact.sh check [--pct N]
+#        autocompact.sh on [N] [--pct N] [--dir DIR] | off [--dir DIR] | status [--pct N] [--dir DIR]
 #   print (default)  how to turn it on for Claude Code, Codex and OpenCode; changes nothing
 #   --write          Claude Code only: set env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE in
 #                    DIR/.claude/settings.local.json (DIR: --dir, else the current folder), a
 #                    backup first; never the home folder (that would be the global settings)
 #   check            in the running chat: is Claude Code set to compact at N% or earlier
+#   on [N]           the same as print --write: N% (default 40) in DIR/.claude/settings.local.json
+#   off              remove the variable from that file, a backup first (no file, no variable: nothing)
+#   status           the running chat (check) and what that file holds; changes nothing, exit 0
 #   --pct N          the share of the context, 1 to 100, default 40
 #   --window TOKENS  Codex's context window, to turn the share into its token limit (default 400000)
 # Exit codes: 0 ok (check: on), 1 off, unknown or not written, 2 usage.
@@ -19,12 +23,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
 
-USAGE="autocompact.sh [print] [--pct N] [--window TOKENS] [--dir DIR] [--write] | check [--pct N]"
+USAGE="autocompact.sh [print] [--pct N] [--window TOKENS] [--dir DIR] [--write] | check [--pct N] | on [N] [--dir DIR] | off [--dir DIR] | status [--dir DIR]"
 VAR=CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
 cmd="" pct=40 window=400000 dir="" write=0
 while [ $# -gt 0 ]; do
     case "$1" in
-        print | check) [ -z "$cmd" ] || usage "$USAGE"; cmd="$1"; shift ;;
+        print | check | on | off | status) [ -z "$cmd" ] || usage "$USAGE"; cmd="$1"; shift ;;
+        [0-9]*) [ "$cmd" = on ] || usage "$USAGE"; pct="$1"; shift ;;
         --pct) need_value "$1" $#; pct="$2"; shift 2 ;;
         --window) need_value "$1" $#; window="$2"; shift 2 ;;
         --dir) need_value "$1" $#; dir="$2"; shift 2 ;;
@@ -37,26 +42,35 @@ case "$pct" in '' | *[!0-9]*) die "--pct must be a whole number from 1 to 100" 2
 [ "$pct" -ge 1 ] && [ "$pct" -le 100 ] || die "--pct must be a whole number from 1 to 100" 2
 case "$window" in '' | *[!0-9]*) die "--window must be a number of tokens" 2 ;; esac
 [ "$cmd" = print ] || [ "$write" -eq 0 ] || usage "$USAGE"
+# on is print --write
+if [ "$cmd" = on ]; then cmd=print write=1; fi
 
-if [ "$cmd" = check ]; then
+# check_chat: one line on the running chat; returns 0 when it compacts at $pct% or earlier
+check_chat() {
+    local v cur
     if [ -z "${CLAUDECODE:-}" ]; then
         echo "AUTOCOMPACT UNKNOWN: not a Claude Code chat. Codex and OpenCode: see bash $HERE/autocompact.sh print"
-        exit 1
+        return 1
     fi
     for v in DISABLE_AUTO_COMPACT DISABLE_COMPACT; do
         if [ -n "${!v:-}" ] && [ "${!v}" != 0 ] && [ "${!v}" != false ]; then
             echo "AUTOCOMPACT OFF: $v is set, so this chat never compacts by itself"
-            exit 1
+            return 1
         fi
     done
     cur="${!VAR:-}"
     case "$cur" in '' | *[!0-9.]*) cur="" ;; esac
     if [ -n "$cur" ] && awk -v c="$cur" -v p="$pct" 'BEGIN { exit !(c > 0 && c <= p) }'; then
         echo "AUTOCOMPACT ON $cur%: this chat compacts by itself at $cur% of its auto-compact window"
-        exit 0
+        return 0
     fi
     echo "AUTOCOMPACT OFF: ${cur:+$VAR is $cur, not $pct or lower; }this chat does not compact at $pct%. Start it with $VAR=$pct (bash $HERE/autocompact.sh print shows how)"
-    exit 1
+    return 1
+}
+
+if [ "$cmd" = check ]; then
+    check_chat
+    exit $?
 fi
 
 [ -n "$dir" ] || dir="$(pwd)"
@@ -64,15 +78,66 @@ fi
 dir="$(cd "$dir" && pwd)"
 settings="$dir/.claude/settings.local.json"
 
-if [ "$write" -eq 1 ]; then
-    require_tools jq
-    home="$(cd "$HOME" 2>/dev/null && pwd -P)"
-    [ "$(cd "$dir" && pwd -P)" != "$home" ] || die "refusing $settings: in the home folder this is the global Claude Code settings; pick the folder the orchestrator starts in (--dir), nothing was changed"
+# read_settings: the local settings file as one JSON object in $cur ({} when there is none)
+read_settings() {
     cur='{}'
     if [ -s "$settings" ]; then
         cur="$(jq -c . "$settings" 2>/dev/null)" && [ "$(jq -r type <<<"$cur")" = object ] ||
             die "cannot read $settings as a JSON object; fix it first, nothing was changed"
     fi
+}
+
+# backup: copy the settings file to a new $bak beside it (a second backup in the same second gets .2, .3, ...)
+backup() {
+    local n=1
+    bak="$settings.bak.$(date +%Y%m%d%H%M%S)"
+    while [ -e "$bak" ]; do n=$((n + 1)); bak="$settings.bak.$(date +%Y%m%d%H%M%S).$n"; done
+    cp -p "$settings" "$bak" || die "cannot back up $settings, nothing was changed"
+}
+
+# not_home: refuse the home folder, whose .claude holds the global Claude Code settings
+not_home() {
+    local home
+    home="$(cd "$HOME" 2>/dev/null && pwd -P)"
+    [ "$(cd "$dir" && pwd -P)" != "$home" ] || die "refusing $settings: in the home folder this is the global Claude Code settings; pick the folder the orchestrator starts in (--dir), nothing was changed"
+}
+
+if [ "$cmd" = status ]; then
+    require_tools jq
+    check_chat
+    read_settings
+    set_to="$(jq -r --arg v "$VAR" '.env[$v] // ""' <<<"$cur")"
+    if [ -n "$set_to" ]; then
+        echo "LOCAL SETTINGS $VAR=$set_to in $settings (Claude Code chats started in $dir, from their next start)"
+    else
+        echo "LOCAL SETTINGS not set in $settings"
+    fi
+    exit 0
+fi
+
+if [ "$cmd" = off ]; then
+    require_tools jq
+    not_home
+    read_settings
+    if [ "$(jq -r --arg v "$VAR" '.env | has($v)? // false' <<<"$cur")" != true ]; then
+        echo "ALREADY OFF: no $VAR in $settings"
+        exit 0
+    fi
+    backup
+    tmp="$(mktemp "$settings.XXXXXX")" || die "cannot write in $dir/.claude"
+    if ! { jq --arg v "$VAR" 'del(.env[$v]) | if .env == {} then del(.env) else . end' <<<"$cur" >"$tmp" && mv "$tmp" "$settings"; }; then
+        [ -n "$tmp" ] && rm -f -- "$tmp"
+        die "cannot write $settings"
+    fi
+    echo "SETTINGS REMOVED $VAR from $settings (backup: $bak)"
+    echo "Claude Code chats started in $dir use the default from their next start (restart the orchestrator there)."
+    exit 0
+fi
+
+if [ "$write" -eq 1 ]; then
+    require_tools jq
+    not_home
+    read_settings
     if [ "$(jq -r --arg v "$VAR" '.env[$v] // ""' <<<"$cur")" = "$pct" ]; then
         echo "ALREADY SET $VAR=$pct in $settings"
         exit 0
@@ -80,12 +145,11 @@ if [ "$write" -eq 1 ]; then
     mkdir -p "$dir/.claude" || die "cannot create $dir/.claude"
     bak=""
     if [ -e "$settings" ]; then
-        bak="$settings.bak.$(date +%Y%m%d%H%M%S)"
-        cp -p "$settings" "$bak" || die "cannot back up $settings, nothing was changed"
+        backup
     fi
     tmp="$(mktemp "$settings.XXXXXX")" || die "cannot write in $dir/.claude"
     if ! { jq --arg v "$VAR" --arg p "$pct" '.env = ((.env // {}) + {($v): $p})' <<<"$cur" >"$tmp" && mv "$tmp" "$settings"; }; then
-        rm -f "$tmp"
+        [ -n "$tmp" ] && rm -f -- "$tmp"
         die "cannot write $settings"
     fi
     echo "SETTINGS WRITTEN $VAR=$pct in $settings${bak:+ (backup: $bak)}"

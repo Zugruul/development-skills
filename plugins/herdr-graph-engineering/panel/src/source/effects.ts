@@ -19,6 +19,10 @@ export const mockEffects: Effects = {
       case 'openUrl': return `mock: open ${effect.url}`;
       case 'sendAnswer': return `mock: answer sent to ${effect.lane.owner} for ${effect.lane.lane}: "${effect.text}"`;
       case 'typePrompt': return `mock: typed "${effect.text}" in ${effect.session} (no Enter)`;
+      case 'dismiss':
+        return effect.target.kind === 'orch'
+          ? `mock: session.sh del --session ${effect.target.session} --list needs --id ${effect.target.id}`
+          : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
       case 'closeLane':
         return effect.lane.section === 'closed'
           ? `mock: lane.sh clear --lane ${effect.lane.lane}`
@@ -28,3 +32,7 @@ export const mockEffects: Effects = {
     }
   },
 };
+
+/** The reason a lane question dismissed in the panel records (lane.sh withdraw --reason). */
+export const DISMISS_REASON = 'dismissed by the user in the panel';
+

@@ -276,7 +276,8 @@ fetch_repo() {
 }
 
 # unchanged REPO NWO WANTS: 0 when the ETag gate proves no pull request changed since the last query
-# (fetched_at moves, nothing else); 1 when the query must run (ETAG holds the new ETag, or empty)
+# (fetched_at moves, nothing else); 1 when the query must run (ETAG holds the new ETag, or empty);
+# 2 on a rate-limit answer (403/429): the cycle backs off without the query
 ETAG=""
 unchanged() {
     local r="$1" nwo="$2" w="$3" c old out code args=(api -i)
@@ -289,6 +290,13 @@ unchanged() {
     out="$GH_OUT"
     code="$(head -1 <<<"$out" | awk '/^HTTP/ {print $2}')"
     ETAG="$(awk -F': *' '{sub(/\r$/, "")} /^$/ {exit} tolower($1) == "etag" {print $2; exit}' <<<"$out")"
+    # a rate-limit answer stops the cycle here: the query is not sent (FAIL_KIND FAIL_HDR FAIL_MSG set)
+    if [ "$code" = 403 ] || [ "$code" = 429 ]; then
+        FAIL_KIND=ratelimit FAIL_HDR="$(awk '{sub(/\r$/, "")} /^$/ {exit} {print}' <<<"$out")"
+        FAIL_MSG="$(awk 'f {print} /^\r?$/ {f = 1}' <<<"$out" | jq -r '.message // empty' 2>/dev/null)"
+        [ -n "$FAIL_MSG" ] || FAIL_MSG="rate limited (HTTP $code)"
+        return 2
+    fi
     [ "$code" = 304 ] || return 1
     [ "$(jq -c '.wants // null' <<<"$c")" = "$(jq -c '.' <<<"$w")" ] || return 1
     jq -e --arg nwo "$nwo" 'any(.urls[]; contains("github.com/" + $nwo + "/pull/") | not)' >/dev/null <<<"$w" && return 1
@@ -330,7 +338,13 @@ cycle() {
         nwo="$(nwo_of "$r")"
         [ -n "$nwo" ] || { printf 'SKIP %s not a GitHub repository\n' "$r"; continue; }
         done_repos+=("$r")
-        if [ "$force" -eq 0 ] && [ "$ETAG_GATE" = 1 ] && unchanged "$r" "$nwo" "$w"; then printf 'UNCHANGED %s %s\n' "$r" "$nwo"; continue; fi
+        if [ "$force" -eq 0 ] && [ "$ETAG_GATE" = 1 ]; then
+            unchanged "$r" "$nwo" "$w"
+            case $? in
+                0) printf 'UNCHANGED %s %s\n' "$r" "$nwo"; continue ;;
+                2) fail_cycle "$FAIL_KIND" "$FAIL_HDR" "$FAIL_MSG" "${done_repos[@]}"; return 4 ;;
+            esac
+        fi
         fetch_repo "$r" "$nwo" "$w"
         case $? in
             0) cache_write "$r" "$(jq -c --arg e "$ETAG" --argjson w "$w" '.etag = (if $e == "" then .etag else $e end) | .wants = $w' <<<"$(cache_read "$r")")"

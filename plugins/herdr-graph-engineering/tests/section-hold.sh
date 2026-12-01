@@ -8,7 +8,7 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 H_TMP="$(mktemp -d)"
 H_REPO="$H_TMP/repo"
 git init -q -b main "$H_REPO" && git -C "$H_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-hd() { local s="$1"; shift; (cd "$H_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$H_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$H_TMP" GH_STUB_DIR="$H_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+hd() { local s="$1"; shift; (cd "$H_REPO" && unset HERDR_PANE_ID HERDR_GRAPH_IN_TICK && export XDG_CONFIG_HOME="$H_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$H_TMP" GH_STUB_DIR="$H_TMP" NO_COLOR=1 && gh_run "$s" "$@"); }
 hl() { if [ -f "$H_REPO/.git/herdr-graph/$1.yaml" ]; then yq -r "$2" "$H_REPO/.git/herdr-graph/$1.yaml"; else yq -r "$2" "$H_REPO/.git/herdr-graph/closed/$1.yaml"; fi; }
 printf '{}' >"$H_TMP/state.json"; printf '{}' >"$H_TMP/gh.json"
 cat >"$H_TMP/hp.yaml" <<'YAML'

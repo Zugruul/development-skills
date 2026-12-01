@@ -46,10 +46,12 @@
 #                                         every one off
 #   session.sh add --list standing|queued|renames|notes|files --text T [--lane L] [--repo DIR] [--ref PATH]
 #                                         queued needs --lane; --ref is its prepared brief
-#   session.sh add --list needs --text "<what the user must do>" [--prompt "<exact text>"]...
+#   session.sh add --list needs --title "<a few words>" --text "<what the user must do>" [--prompt "<exact text>"]...
 #                                         the orchestrator itself needs the user (a slash command only
 #                                         the user can type, a restart, a decision): the graph panel shows
-#                                         it under NEEDS YOU, one line per prompt (notify.sh prompt).
+#                                         it under NEEDS YOU: the title (one line; without it, the first
+#                                         words of the text) with [x], which removes it (del), then the
+#                                         text and one line per prompt (notify.sh prompt).
 #                                         A prompt is one line and does not start with -
 #   session.sh del --list LIST (--id N | --lane L)
 #   session.sh show [--json]
@@ -69,7 +71,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 USAGE="session.sh set|add|del|show|path|find|setting|afk|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
-session="graph" key="" value="" list="" text="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until=""
+session="graph" key="" value="" list="" text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -77,6 +79,11 @@ while [ $# -gt 0 ]; do
         --value) need_value "$1" $#; value="$2"; shift 2 ;;
         --list) need_value "$1" $#; list="$2"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
+        --title) need_value "$1" $#
+            case "$2" in
+                *[[:cntrl:]]*) die "--title must be one line of text" 2 ;;
+            esac
+            title="$2"; shift 2 ;;
         --prompt) need_value "$1" $#
             case "$2" in
                 '' | -* | *[[:cntrl:]]*) die "--prompt must be one line of text that does not start with -: a newline would submit it" 2 ;;
@@ -146,7 +153,8 @@ add)
     [ -n "$text" ] || usage "session.sh add --list $list --text T [--lane L] [--repo DIR] [--ref PATH]"
     [ "$list" != queued ] || [ -n "$lane" ] || die "a queued lane needs --lane L (and --ref to its prepared brief)" 2
     [ "$list" = needs ] || [ "${#prompts[@]}" -eq 0 ] || die "--prompt is only for --list needs" 2
-    no_secret "$text" "$ref" ${prompts[@]+"${prompts[@]}"}
+    [ "$list" = needs ] || [ -z "$title" ] || die "--title is only for --list needs" 2
+    no_secret "$text" "$title" "$ref" ${prompts[@]+"${prompts[@]}"}
     pj='[]'
     [ "${#prompts[@]}" -eq 0 ] || pj="$(jq -cn '$ARGS.positional' --args -- "${prompts[@]}")"
     update '.next_id as $id | .next_id += 1
@@ -154,9 +162,10 @@ add)
                         + (if $lane != "" then {lane: $lane} else {} end)
                         + (if $repo != "" then {repo: $repo} else {} end)
                         + (if $ref != "" then {ref: $ref} else {} end)
-                        + (if ($ps | length) > 0 then {prompts: $ps} else {} end)]' \
+                        + (if ($ps | length) > 0 then {prompts: $ps} else {} end)
+                        + (if $ti != "" then {title: $ti} else {} end)]' \
         --argjson ps "$pj" \
-        --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
+        --arg ti "$title" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
     printf 'ADDED %s %s\n' "$list" "$(yq -r ".${list}[-1].id" "$file")" ;;
 del)
     need_list

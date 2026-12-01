@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # src/lost.sh -- sourced by the scripts one level up; not run by itself.
 # Removing a worktree deletes its ignored files too, and git calls such a checkout clean.
-# This splits them: build output that is safe to lose (target/, node_modules/, build/, plus the
-# names or globs, one per line, in ~/.config/herdr-graph/safe-to-lose; a trailing / means a
+# This splits them: build output that is safe to lose (target/, node_modules/, build/, and generated
+# test output: dist-test/ (the Ink panel's compiled tests), coverage/, .nyc_output/, test-results/,
+# playwright-report/; plus the names or globs, one per line, in ~/.config/herdr-graph/safe-to-lose; a trailing / means a
 # folder at any depth) and everything else.
 # The variables are read by the scripts that source this file.
 # shellcheck disable=SC2034
 
 safe_patterns() {
-    printf '%s\n' target/ node_modules/ build/
+    printf '%s\n' target/ node_modules/ build/ dist-test/ coverage/ .nyc_output/ test-results/ playwright-report/
     cat "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/safe-to-lose" 2>/dev/null
 }
 

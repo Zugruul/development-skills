@@ -13,7 +13,7 @@ B_REPO="$B_TMP/repo"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 git init -q -b main "$B_REPO" && git -C "$B_REPO" commit -q --allow-empty -m init
 B_DIR="$B_REPO/.git/herdr-graph"
-bd() { local s="$1"; shift; (cd "$B_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$B_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$B_TMP" GH_STUB_DIR="$B_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+bd() { local s="$1"; shift; (cd "$B_REPO" && unset HERDR_PANE_ID HERDR_GRAPH_IN_TICK && export XDG_CONFIG_HOME="$B_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$B_TMP" GH_STUB_DIR="$B_TMP" NO_COLOR=1 && gh_run "$s" "$@"); }
 bl() { yq -r "$2" "$B_DIR/$1.yaml"; }
 printf '{}' >"$B_TMP/state.json"
 bdef() { printf '%s\n' "$2" >"$B_TMP/$1.yaml"; echo "$B_TMP/$1.yaml"; }
@@ -42,7 +42,8 @@ bpr rb 5 true
 bd engine tick --repo "$B_REPO" >/dev/null 2>&1
 check "gates passed: the engine marks the draft ready first" "pr ready https://github.com/o/r/pull/5" "$(cat "$B_TMP/gh.log")"
 check "once" "1" "$(grep -c 'pr ready' "$B_TMP/gh.log")"
-check "the bot's reviews of the own PR are read" "api repos/o/r/pulls/5/reviews" "$(cat "$B_TMP/gh.log")"
+check "the bot's reviews of the own PR are read, in the batched query" "reviews(last: 30)" "$(cat "$B_TMP/gh.log")"
+check_absent "not one REST read per pull request" "pulls/5/reviews" "$(cat "$B_TMP/gh.log")"
 check "no review yet: not done, the bot waits" "bot rabbit: WAIT" "$(bwhy rb)"
 H="$(git -C "$B_TMP/wt-rb" rev-parse HEAD)"
 
@@ -63,7 +64,7 @@ check "a user account named like the bot is ignored" "bot rabbit: WAIT" "$(bwhy 
 brev 7 "[$(rv 'rabbit[bot]' Bot APPROVED "$H" 1), $(rv 'rabbit[bot]' Bot DISMISSED "$H" 2)]"
 check "a dismissed approval: WAIT, the older one never counts again" "bot rabbit: WAIT" "$(bwhy b3)"
 touch "$B_TMP/reviews-fail"
-check "an API error is UNKNOWN" "bot rabbit: UNKNOWN" "$(bwhy b3)"
+check "an API error: the facts are stale, unknown, nothing moves" "GitHub facts stale since" "$(bwhy b3)"
 rm -f "$B_TMP/reviews-fail"
 git -C "$B_TMP/wt-b3" commit -q --allow-empty -m "fix: more"; echo c >"$B_TMP/wt-b3/c"; git -C "$B_TMP/wt-b3" add c; git -C "$B_TMP/wt-b3" commit -qm "fix: c"
 bpr b3 7 false
