@@ -199,8 +199,8 @@ verdict() { # ready true|false, reason, next action: kept for status.sh
 }
 # a round can still land only on a head that includes the base as it is now
 can_land() {
-    local b h
-    b="$(jq -r 'if (.baseRefName // "") != "" then .baseRefName else "main" end' <<<"${pj:-{\}}" 2>/dev/null)"
+    local b h def='{}'
+    b="$(jq -r 'if (.baseRefName // "") != "" then .baseRefName else "main" end' <<<"${pj:-$def}" 2>/dev/null)"
     b="${b:-main}"
     h="$(git -C "$repo" rev-parse --verify -q "refs/heads/$branch")"
     if git -C "$repo" remote get-url origin >/dev/null 2>&1; then

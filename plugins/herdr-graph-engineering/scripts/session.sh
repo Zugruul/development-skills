@@ -4,7 +4,8 @@
 #
 # The session file holds what the orchestrator learned in its chat that is not about one lane
 # and that a compaction would lose: its pane and scratch folder, the user's standing answers,
-# lanes queued at the agent limit, renames, notes and scratch files worth finding again.
+# renames, notes and scratch files worth finding again. Queued lanes are lanes (lane.sh new --queued),
+# not session entries.
 # Facts about one lane go in its lane file instead (lane.sh note / done-extra).
 # One file per orchestrator, per user (it spans repositories):
 #   ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/sessions/<session>.yaml
@@ -44,8 +45,15 @@
 #                                         auto-update (off by default; only the auto-update skill sets it), for
 #                                         the session or one repository (self-update.sh); a plain "off" turns
 #                                         every one off
-#   session.sh add --list standing|queued|renames|notes|files --text T [--lane L] [--repo DIR] [--ref PATH]
-#                                         queued needs --lane; --ref is its prepared brief
+#   session.sh add --list standing|renames|notes|files --text T [--lane L] [--repo DIR] [--ref PATH]
+#                                         (--list queued is refused: queue a lane with lane.sh new --queued)
+#   session.sh migrate-queued [--pattern P] [--gate CMD] [--after COND]
+#                                         the queued entries of an older session file become queued lanes:
+#                                         lane.sh new --queued --after COND (user: none starts by itself), pattern P (solo), branch
+#                                         feat/<lane>, the entry's text as idea and its ref as brief. A
+#                                         moved entry leaves the file; one without a lane or whose lane.sh
+#                                         new fails stays (NOT MIGRATED, exit 1). Run it after the user
+#                                         approved the pattern and gate
 #   session.sh add --list needs --title "<a few words>" --text "<what the user must do>" [--prompt "<exact text>"]...
 #                                         the orchestrator itself needs the user (a slash command only
 #                                         the user can type, a restart, a decision): the graph panel shows
@@ -68,10 +76,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="session.sh set|add|del|show|path|find|setting|afk|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|show|path|find|migrate-queued|setting|afk|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until=""
+pattern="solo" gate="" mafter="user"
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -100,6 +109,9 @@ while [ $# -gt 0 ]; do
         --lanes) need_value "$1" $#; lanes="$2"; shift 2 ;;
         --no-queued) queued=false; shift ;;
         --until) need_value "$1" $#; until="$2"; shift 2 ;;
+        --pattern) need_value "$1" $#; pattern="$2"; shift 2 ;;
+        --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
+        --after) need_value "$1" $#; mafter="$2"; shift 2 ;;
         -*) usage "$USAGE" ;;
         *) args+=("$1"); shift ;;
     esac
@@ -151,7 +163,7 @@ set)
 add)
     need_list
     [ -n "$text" ] || usage "session.sh add --list $list --text T [--lane L] [--repo DIR] [--ref PATH]"
-    [ "$list" != queued ] || [ -n "$lane" ] || die "a queued lane needs --lane L (and --ref to its prepared brief)" 2
+    [ "$list" != queued ] || die "QUEUED LANES ARE LANES: queue it with lane.sh new --queued --after COND --lane L --pattern P --idea TEXT --branch B [--brief FILE] (the engine starts it when COND holds)" 2
     [ "$list" = needs ] || [ "${#prompts[@]}" -eq 0 ] || die "--prompt is only for --list needs" 2
     [ "$list" = needs ] || [ -z "$title" ] || die "--title is only for --list needs" 2
     no_secret "$text" "$title" "$ref" ${prompts[@]+"${prompts[@]}"}
@@ -181,6 +193,32 @@ del)
 show)
     [ -f "$file" ] || die "NO SESSION $session ($file)" 6
     if [ "$as_json" -eq 1 ]; then read_json "$file"; else cat "$file"; fi ;;
+migrate-queued)
+    # the queued entries of an older session file become queued lanes (lane.sh new --queued
+    # --after user by default: none starts before the user says so), each on branch feat/<lane>; a moved entry leaves
+    # the session file, one that cannot move stays and says why
+    [ -f "$file" ] || die "NO SESSION $session ($file)" 6
+    moved=0 left=0
+    while IFS=$'\037' read -r qid qlane qrepo qref qtext; do
+        [ -n "$qid" ] || continue
+        if [ -z "$qlane" ]; then
+            printf 'NOT MIGRATED #%s: no lane name; queue it with lane.sh new --queued, then session.sh del --list queued --id %s\n' "$qid" "$qid"
+            left=$((left + 1)); continue
+        fi
+        largs=(new --repo "${qrepo:-$(pwd)}" --lane "$qlane" --pattern "$pattern" --idea "$qtext" --branch "feat/$qlane" --queued --after "$mafter")
+        [ -z "$gate" ] || largs+=(--gate "$gate")
+        [ -z "$qref" ] || [ ! -f "$qref" ] || largs+=(--brief "$qref")
+        if out="$(bash "$HERE/lane.sh" "${largs[@]}" 2>&1)"; then
+            update '.queued |= map(select((.id | tostring) != $id))' --arg id "$qid"
+            printf 'MIGRATED #%s %s%s\n' "$qid" "$qlane" "$([ -z "$qref" ] || [ -f "$qref" ] || printf ' (its brief %s is gone)' "$qref")"
+            moved=$((moved + 1))
+        else
+            printf 'NOT MIGRATED #%s %s: %s\n' "$qid" "$qlane" "$(head -1 <<<"$out")"
+            left=$((left + 1))
+        fi
+    done < <(read_json "$file" | jq -r '(.queued // [])[] | [(.id | tostring), (.lane // ""), (.repo // ""), (.ref // ""), (.text // "" | gsub("[\n\t\u001f]"; " "))] | join("\u001f")')
+    printf 'MIGRATED %s\n' "$moved"
+    [ "$left" -eq 0 ] || exit 1 ;;
 path) printf '%s\n' "$file" ;;
 afk)
     case "$sub" in

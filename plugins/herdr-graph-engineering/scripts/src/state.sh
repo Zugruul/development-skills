@@ -2,13 +2,13 @@
 # src/state.sh -- sourced by the scripts one level up; not run by itself.
 # The lane states and the one transition table. engine.sh decides a move; lane.sh transition
 # checks it against this table and writes it. No other code writes .state.
-#   States: planning, working, reviewing, landable, merged, done, closed.
+#   States: queued, planning, working, reviewing, landable, merged, done, closed.
 #   paused: a stored user order (engine.sh pause|resume), not a state.
 #   needs:  derived, never stored: true while a question of the user's is open.
 #   shown:  closed > done > merged > needs > paused > state.
 # shellcheck disable=SC2016,SC2034
 
-LANE_STATES="planning working reviewing landable merged done closed"
+LANE_STATES="queued planning working reviewing landable merged done closed"
 
 # STATE_JQ defines, for a lane file as `.`:
 #   isplan($n)       a plan or planner node, and the reviews and approvals of only that plan
@@ -57,6 +57,7 @@ STATE_JQ='
         | if $cur != null then stage_of($cur)
           elif report_lane then "done"
           else "landable" end;
+    # queued -> the first state only through engine.sh start_queued (its start condition held)
     # plan table D. done -> closed only through engine.sh close (lane.sh transition --closed, the
     # file in closed/); closed -> a state only through a restore (.restored); done leaves by neither
     # a fact nor a reopen
@@ -66,7 +67,8 @@ STATE_JQ='
                elif $l.restored == "open" then ($b | IN("planning", "working", "reviewing", "landable"))
                else false end)
           else
-              ({planning:  ["working", "merged"],
+              ({queued:    ["planning", "working", "reviewing"],
+               planning:  ["working", "merged"],
                 working:   ["reviewing", "landable", "merged", "done"],
                 reviewing: ["working", "landable", "merged", "done"],
                 landable:  ["working", "merged", "done"],

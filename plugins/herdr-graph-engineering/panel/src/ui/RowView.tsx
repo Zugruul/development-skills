@@ -56,7 +56,7 @@ function Leaf({row}: {readonly row: Row}) {
     case 'question': return <Text color={theme.red} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'attention': return <Text color={theme.amber} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'pr': return <Text color={prColor[row.tone]} wrap="truncate-end">● {row.label}</Text>;
-    case 'prompt': return <Text color={theme.blue}>▶ {row.text}  <Text color={theme.dim}>(Enter types it, no Enter sent)</Text></Text>;
+    case 'prompt': return <Text color={theme.blue} wrap="truncate-end">▶ {row.text}  <Text color={theme.dim}>(Enter types it, no Enter sent)</Text></Text>;
     case 'last': return <Text color={theme.grey} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     default: return null;
   }

@@ -1,10 +1,10 @@
 // Pure facts derived from one lane: marks, durations, chain text, PR labels.
 // No I/O and no React here, so each function has a plain unit test.
 
-import type {GraphNode, Lane, PullRequest, Section} from './types.js';
+import type {Check, GraphNode, Lane, PullRequest, Section} from './types.js';
 
 export const SECTION_ORDER: readonly Section[] = [
-  'needs', 'paused', 'planning', 'working', 'reviewing', 'landable', 'merged', 'done', 'closed',
+  'needs', 'paused', 'planning', 'working', 'reviewing', 'landable', 'queued', 'merged', 'done', 'closed',
 ];
 
 export const SECTION_TITLE: Readonly<Record<Section, string>> = {
@@ -14,6 +14,7 @@ export const SECTION_TITLE: Readonly<Record<Section, string>> = {
   working: 'WORKING',
   reviewing: 'REVIEWING',
   landable: 'LANDABLE',
+  queued: 'QUEUED',
   merged: 'MERGED',
   done: 'DONE',
   closed: 'CLOSED',
@@ -74,12 +75,20 @@ export function prTone(p: PullRequest): PrTone {
   return 'open';
 }
 
+/** One check as "name state": a CheckRun's conclusion (else its status), a StatusContext's state. */
+export function checkText(c: Check): string {
+  const name = c.name ?? c.context ?? '?';
+  const state = (c.conclusion || c.status || c.state || '').toLowerCase();
+  return state ? `${name} ${state}` : name;
+}
+
 /** "#820 draft · checks fail" */
 export function prLabel(p: PullRequest): string {
   const tone = prTone(p);
   const words: string[] = [`#${p.number}`, tone === 'changes' ? 'changes requested' : tone];
   if (p.state === 'OPEN' && p.reviewDecision === 'REVIEW_REQUIRED') words.push('review required');
-  if (p.checks) words.push(`checks ${p.checks}`);
+  if (typeof p.checks === 'string') words.push(`checks ${p.checks}`);
+  else if (Array.isArray(p.checks) && p.checks.length) words.push(`checks ${p.checks.map(checkText).join(', ')}`);
   return words.join(' · ');
 }
 

@@ -8,12 +8,16 @@
 # ones and the repositories named in the session file. Per open lane: its nodes, its agents (live state from
 # `herdr agent list`, or gone; drift.sh --quiet first reads finished agents' RESULT lines, so a
 # node an agent finished or asked about before it was recorded shows that), the open question, pull requests (the engine's facts; --fetch runs a tick with gh
-# it first), the done checks and the extra ones, its notes, and the next action. Then the session
-# file: queued lanes, standing answers (and the standing kind and dialog choices kept in the
+# it first), the done checks and the extra ones, its notes, and the next action. Then the queued lanes
+# (state queued, with their start condition; old session entries not migrated yet). Then the session
+# file: standing answers (and the standing kind and dialog choices kept in the
 # scratch folder), renames, notes and files.
 # Without --session, the session is the one whose pane is $HERDR_PANE_ID (session.sh find).
 #   --hook pre-compact     write a fresh block to <session folder>/<session>.resume.md
 #   --hook session-start   the same, and print it as Claude Code additionalContext JSON
+#                          (at startup, resume and after a compaction), with the SETTINGS block as a
+#                          systemMessage, so the user sees every setting and its value
+#        resume.sh --settings [--session NAME]   only the SETTINGS block
 #   A hook does nothing outside the orchestrator's pane and never fails the chat.
 # shellcheck disable=SC2016
 set -uo pipefail
@@ -25,14 +29,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/goalline.sh
 . "$HERE/src/goalline.sh"
 
-USAGE="resume.sh [--session NAME] [--repo DIR]... [--fetch] [--out FILE] | --hook pre-compact|session-start"
-session="" repos="" fetch=0 out="" hook=""
+USAGE="resume.sh --settings [--session NAME] | [--session NAME] [--repo DIR]... [--fetch] [--out FILE] | --hook pre-compact|session-start"
+session="" repos="" fetch=0 out="" hook="" settings=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repos="$repos
 $2"; shift 2 ;;
         --fetch) fetch=1; shift ;;
+        --settings) settings=1; shift ;;
         --out) need_value "$1" $#; out="$2"; shift 2 ;;
         --hook) need_value "$1" $#; hook="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
@@ -45,6 +50,24 @@ write_file() { # path, text: temporary file, then rename
     tmp="$(mktemp "$1.XXXXXX" 2>/dev/null)" || return 1
     printf '%s\n' "$2" >"$tmp" && mv "$tmp" "$1"
 }
+
+# Every setting of /herdr-graph-engineering:settings and its value. They live in the session file,
+# so they persist across sessions and compactions.
+settings_block() { # session
+    local n
+    echo "SETTINGS (/herdr-graph-engineering:settings; kept in the session file across sessions and compactions)"
+    for n in afk auto-merge auto-done auto-close close-on-merge auto-update ignore-ci ci-local; do
+        bash "$HERE/session.sh" setting "$n" status --session "$1" 2>/dev/null | sed 's/^/  /'
+    done
+    bash "$HERE/feedback.sh" state --session "$1" 2>/dev/null | sed 's/^/  /'
+}
+
+if [ "$settings" -eq 1 ]; then
+    require_tools jq yq git
+    [ -z "$session" ] && [ -n "${HERDR_PANE_ID:-}" ] && session="$(bash "$HERE/session.sh" find --pane "$HERDR_PANE_ID" 2>/dev/null)"
+    settings_block "${session:-graph}"
+    exit 0
+fi
 
 if [ -n "$hook" ]; then
     # Claude Code hook: only in the orchestrator's pane, never an error.
@@ -61,7 +84,7 @@ if [ -n "$hook" ]; then
                 'any(.result.agents[]?; .pane_id == $p and ((.name // "") | test("^graph(-[0-9]+)?$")))' >/dev/null 2>&1 || exit 0
         text="NOTE: there is no session file for this pane ($HERDR_PANE_ID), so queued lanes and standing answers are unknown here. Run start.sh first.
 $(bash "$HERE/resume.sh" 2>/dev/null)"
-        jq -n --arg c "$text" '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
+        jq -n --arg c "$text" --arg m "$(settings_block graph)" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
         exit 0
     fi
     snap="$(session_dir)/$name.resume.md"
@@ -72,7 +95,7 @@ $(bash "$HERE/resume.sh" 2>/dev/null)"
         text="$(cat "$snap" 2>/dev/null)"
     fi
     [ "$hook" = session-start ] && [ -n "$text" ] &&
-        jq -n --arg c "$text" '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
+        jq -n --arg c "$text" --arg m "$(settings_block "$name")" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
     exit 0
 fi
 
@@ -141,7 +164,8 @@ def next:
     | [.nodes[] | select(.status == "failed" or (.status == "done" and .result == "changes"))] as $failed
     | [(.done_extra // [])[] | select(.met != true and .superseded == null) | .text] as $unmet
     | ([.nodes[] | select(.drift.kind == "question")][0].node // "") as $asked
-    | if .question_live == true then "record the agent'"'"'s question (lane.sh ask --lane \($l.lane) --node \($asked)), then ask the user: \(.question | one)"
+    | if (.start // null) != null then "queued: \(.start.text)" + (if (.start.error // "") != "" then "; its start failed: \(.start.error) (lane.sh set --lane \($l.lane) --key after --value now tries again)" else "; the engine starts it (the user starts it now: lane.sh set --lane \($l.lane) --key after --value now)" end)
+      elif .question_live == true then "record the agent'"'"'s question (lane.sh ask --lane \($l.lane) --node \($asked)), then ask the user: \(.question | one)"
       elif .question != "" then "ask the user: \(.question | one) (answer with herdr:prompt when an agent asked, then lane.sh answer)"
       elif ($run | length) > 0 then
         [ $run[] | if .drift.kind == "pass" then "\(.agent) finished: pass \(.drift.ref): check it, then lane.sh node --lane \($l.lane) --node \(.node) --status done --result pass --ref \(.drift.ref)"
@@ -196,6 +220,8 @@ render() {
     fi
     echo 'Do now: follow "After a compaction (or a new session)" in the orchestrate skill. The watcher wakes you on changes (do not poll or start listeners); take each lane'"'"'s next action. Briefs and follow-ups in the notes were already sent: do not send them again.'
     echo
+    settings_block "${name:-graph}"
+    echo
     printf 'LANES (%s open; %s agents running)\n' "$(jq 'length' <<<"$lanes")" "$running"
     n="$(jq 'length' <<<"$lanes")"
     for ((i = 0; i < n; i++)); do
@@ -221,8 +247,10 @@ render() {
     done
     [ "$n" -gt 0 ] || echo "  (no open lanes)"
     echo
-    echo "QUEUED (start them unless the user set a cap)"
-    jq -r '(.queued // []) | if length == 0 then "  (none)" else .[] | "  #\(.id) \(.lane)" + (if .repo then " (repo \(.repo))" else "" end) + (if .ref then " brief \(.ref)" else "" end) + ": \(.text)" end' <<<"$sess"
+    echo "QUEUED LANES (state queued: the engine starts each when its start condition holds)"
+    jq -r '[.[] | select((.start // null) != null)] | if length == 0 then "  (none)" else .[] | "  \(.lane): \(.start.text)" + (if .start.brief != "" then " brief \(.start.brief)" else "" end) + (if .start.error != "" then "; its start failed: \(.start.error)" else "" end) end' <<<"$lanes"
+    # entries of an older session file, from before queued lanes were lanes
+    jq -r '(.queued // []) | if length == 0 then empty else "  NOT MIGRATED: \(length) queued entr\(if length == 1 then "y" else "ies" end) in the session file; after the user approved their pattern and gate: session.sh migrate-queued --pattern P --gate CMD", (.[] | "    #\(.id) \(.lane // "(no lane)")" + (if .repo then " (repo \(.repo))" else "" end) + (if .ref then " brief \(.ref)" else "" end) + ": \(.text)") end' <<<"$sess"
     if [ -n "$name" ]; then
         afk_line "$name"
         for t in automerge autodone autoclose; do

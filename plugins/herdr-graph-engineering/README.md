@@ -71,7 +71,7 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 
 ## The engine
 
-`scripts/engine.sh` moves every lane: one stored state per lane (planning, working, reviewing, landable, merged, done, closed), one writer, one tick that reads the facts (the lane's own pull request, Herdr, the gates), applies the moves they prove, starts ready agents and gates, prunes the finished agents a lane no longer needs (`prune.sh`, setting `prune`, on by default; `reopen.sh` brings one back), lands what auto-merge may merge, settles merged lanes and closes them when auto-close is on (and, with close-on-merge, on by default, a merged lane with no work planned after the merge: its unmet done criteria are superseded by the merge, never met; `references/closing.md`), and prints one line per lane that names who acts. It runs after every event and on a one-minute timer (`engine.sh loop`, started by Herdr and by every client's session start). After a self-update that changed a plugin, the timer hands over to the newest installed copy within 5 s, so it never keeps running old code. The readers (`status.sh`, the panel, `resume.sh`) read the `view.json` it writes. `engine.sh replaces` the scripts an orchestrator kept outside the repository to land, bump, merge or loop over lanes: none is needed.
+`scripts/engine.sh` moves every lane: one stored state per lane (queued, planning, working, reviewing, landable, merged, done, closed; a queued lane starts when its start condition holds, see "Queued lanes"), one writer, one tick that reads the facts (the lane's own pull request, Herdr, the gates), applies the moves they prove, starts ready agents and gates, prunes the finished agents a lane no longer needs (`prune.sh`, setting `prune`, on by default; `reopen.sh` brings one back), lands what auto-merge may merge, settles merged lanes and closes them when auto-close is on (and, with close-on-merge, on by default, a merged lane with no work planned after the merge: its unmet done criteria are superseded by the merge, never met; `references/closing.md`), and prints one line per lane that names who acts. It runs after every event and on a one-minute timer (`engine.sh loop`, started by Herdr and by every client's session start). After a self-update that changed a plugin, the timer hands over to the newest installed copy within 5 s, so it never keeps running old code. The readers (`status.sh`, the panel, `resume.sh`) read the `view.json` it writes. `engine.sh replaces` the scripts an orchestrator kept outside the repository to land, bump, merge or loop over lanes: none is needed.
 
 ### GitHub calls
 
@@ -121,6 +121,35 @@ done:
   - gate: tests
   - draft-pr
 ```
+
+## Queued lanes
+
+Queued work is a lane, not a note in the session file. A queued lane has the state `QUEUED`, its lane file, its pattern and graph, its prepared brief and a **start condition**. The engine starts it when the condition holds. Queue a lane only after the user approved it (name, pattern, repository, branch, gate), as for any new lane:
+
+```bash
+lane.sh new --lane export-csv --pattern solo --idea "add the CSV export" --gate "<approved gate>" \
+    --branch feat/export-csv --queued --after merged:auth-fix --brief <brief file> [--base origin/main] [--path DIR]
+```
+
+| Start condition | The engine starts the lane |
+|---|---|
+| `now` | at the next tick |
+| `user` | only when the user says so: `lane.sh set --lane L --key after --value now` |
+| `slot` | when an agent slot is free: no cap (`HERDR_GRAPH_CAP`), or fewer live agents than the cap |
+| `merged:LANE` | after lane `LANE` of the same repository merged |
+| `done:LANE` | after lane `LANE` of the same repository is DONE or CLOSED |
+
+When the condition holds and the lane is not paused, the tick:
+
+1. Makes the lane's worktree: `herdr worktree create` on its branch (with `--base` and `--path` when given), or `herdr worktree open` when the branch already has a checkout. The create is recorded around the call (`owned`), so a close releases it.
+2. Moves the lane from `queued` to its first state (`planning` or `working`), with the reason in its history.
+3. Starts its first agent node. The prepared brief is that node's brief.
+
+A failed worktree create keeps the lane QUEUED, keeps the error (`.queue.error`) and prints `DO <lane> start-queued; why: ...`. The tick does not try again until a new start condition (`lane.sh set --key after`) clears it. `engine.sh why --lane L` names the condition. `lane.sh set --key after --value COND` changes it while the lane is queued; a paused queued lane is never started.
+
+Both panels show a QUEUED section, and each queued lane shows `queued: <the condition, as words>` (and a failed start), folded or not. `resume.sh` lists the queued lanes with their conditions.
+
+**Migration.** `session.sh add --list queued` is refused. Queued entries of an older session file stay until `session.sh migrate-queued [--pattern P] [--gate CMD] [--after COND]` moves them: each entry with a lane name becomes a queued lane (`--after user` by default, so none starts by itself; set each lane's condition after, with `lane.sh set --key after`; pattern `solo` by default, branch `feat/<lane>`, the entry's text as idea and its brief file as brief) and leaves the session file. An entry without a lane name, or one whose `lane.sh new` fails, stays and is named (`NOT MIGRATED`, exit 1). `resume.sh` names the entries still to migrate. Run it after the user approved the pattern and the gate.
 
 ## Atomic lanes
 
@@ -320,7 +349,7 @@ Any tool can follow the events of graph engineering with `events.sh`. It reads t
 
 | | |
 |---|---|
-| Tier 1, alone | start a ready node, retry within limits, record a checked result, answer an agent only from your quoted words, prompt a stopped agent once, close finished tabs, push the lane branch, check and record the implementer's draft pull request, start a queued idea |
+| Tier 1, alone | start a ready node, retry within limits, record a checked result, answer an agent only from your quoted words, prompt a stopped agent once, close finished tabs, push the lane branch, check and record the implementer's draft pull request, start a queued idea (queue it as a lane, or start a queued `user` lane; the engine starts the others by their start condition) |
 | Tier 2, only if a fresh read-only agent of another kind agrees | a choice a commit can undo, replacing a failed agent, rerunning or stopping a gate |
 | Tier 3, always waits | approve, mark ready or merge (except auto-merge), force-push, posting, deleting or removing (except the checked removal), `human` nodes, secrets, installs, permission prompts, new repositories or gate commands, going past a limit, adopting |
 
@@ -330,11 +359,11 @@ Each decision is recorded **before** it is acted on (`decide.sh`, which refuses 
 
 ## Auto-merge
 
-`/herdr-graph-engineering:auto-merge on|off`, for the session, a repository or a lane (the narrowest setting wins; plain `off` turns every one off). Off by default; a new session starts off. Only `merge.sh` merges: the lane's recorded pull request, never a review lane's; no open question; every node passed, with at least one gate; the gate and each review passed on the pull request's head commit, or on an older one since which the lane's own diff is the same (only merges of the base, version lines and changelog files); the checkout clean and pushed; no requested changes or missing required review; no conflict; every CI check passed. It **marks a draft ready first** (GitHub merges no draft), merges only that commit (`--match-head-commit`), never uses `--admin` or `--auto`, never deletes a branch, and records the merge for you like an AFK decision. `merge.sh sweep` does this for every open lane with a pull request and auto-merge on, and says what each other one waits for (`WAIT <lane> <reason>; next: <action>`); a lane that waits only on its merge shows as "waiting to merge: <reason>". For an `atomic` lane it is `rebase`, and before anything changes `merge.sh` stops when the repository does not permit rebase, the branch has a merge commit or GitHub does not say it is rebaseable, and, with no `--method`, when you accepted a broken commit. It never changes the method by itself: it says what each method does, and you choose.
+`/herdr-graph-engineering:auto-merge on|off`, for the session, a repository or a lane (the narrowest setting wins; plain `off` turns every one off). Off by default; it persists across sessions and compactions. Only `merge.sh` merges: the lane's recorded pull request, never a review lane's; no open question; every node passed, with at least one gate; the gate and each review passed on the pull request's head commit, or on an older one since which the lane's own diff is the same (only merges of the base, version lines and changelog files); the checkout clean and pushed; no requested changes or missing required review; no conflict; every CI check passed. It **marks a draft ready first** (GitHub merges no draft), merges only that commit (`--match-head-commit`), never uses `--admin` or `--auto`, never deletes a branch, and records the merge for you like an AFK decision. `merge.sh sweep` does this for every open lane with a pull request and auto-merge on, and says what each other one waits for (`WAIT <lane> <reason>; next: <action>`); a lane that waits only on its merge shows as "waiting to merge: <reason>". For an `atomic` lane it is `rebase`, and before anything changes `merge.sh` stops when the repository does not permit rebase, the branch has a merge commit or GitHub does not say it is rebaseable, and, with no `--method`, when you accepted a broken commit. It never changes the method by itself: it says what each method does, and you choose.
 
 ## Auto-update
 
-`/herdr-graph-engineering:auto-update on|off|status`, for the session or one repository. Off by default; a new session starts off. It is stored in the session file with the other toggles.
+`/herdr-graph-engineering:auto-update on|off|status`, for the session or one repository. Off by default; it persists across sessions and compactions. It is stored in the session file with the other toggles.
 
 While it is on, a merged pull request of a lane runs `self-update.sh` once, when the repository is the source of an installed marketplace (the same git folder, or the same origin `owner/name`; the marketplace name alone is not enough). `merge.sh` runs it after its merge and prints the report. `cleanup.sh check` runs it for a merge done elsewhere; from the sweep, the report is also a Herdr notification and a `plugins/- self-updated` event (`self-update.sh report`). A merge with no lane is not seen: `self-update.sh run --repo DIR` updates by hand. A run with nothing to do changes nothing. A failed update is tried again by later checks, three times in all.
 
@@ -551,7 +580,7 @@ The panel accepts only the versions whose layout passed an edge test (now `0.14.
 
   | Keys | What |
   | --- | --- |
-  | `S` then `N` `P` `W` `V` `M` `A` `E` `D` `C` | needs you, planning, working, reviewing, merging, waiting to merge, merged, done, closed |
+  | `S` then `N` `P` `W` `V` `M` `A` `Q` `E` `D` `C` | needs you, planning, working, reviewing, merging, waiting to merge, queued, merged, done, closed |
   | `P R` | the next PR view |
   | `P` then `O` `D` `M` `C` | open, draft, merged, closed (in `filter by PR`) |
   | `T` then `1`-`9`, `G` then `1`-`9` | one lane type, one repository (more than nine: click) |
@@ -625,8 +654,8 @@ So the orchestrator also reads the improvement lane's diff for task details befo
 The orchestrator is one long chat. When the client compacts it, the conversation is summarised and details are lost, so nothing the orchestrator needs may live only in the chat:
 
 - **Lane facts** go in the lane file: `lane.sh note` (a follow-up sent to a node, scope you added, a brief or file path) and `lane.sh done-extra` (a done criterion beyond the pattern's, such as "merged to main and this window runs the new plugin version"; `--met N` marks it).
-- **Session facts** go in the session file, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/sessions/<name>.yaml`, written only by `session.sh`: the orchestrator's pane and scratch folder, your standing answers that have no file of their own (such as the worktree approval), queued lanes with their prepared brief, renames, notes and scratch files. One file per orchestrator and per user, because lanes span repositories. Text that looks like a token, key or password is refused.
-- **`resume.sh`** prints all of it in one block: every open lane of every repository with lanes (nodes, agents live or gone, what a finished agent printed as its RESULT line (it runs `drift.sh --quiet` first), open question, pull requests, done checks, notes) with its next action, then the queue, the standing answers, and the standing kind and dialog choices that `kind.sh --remember` and the orchestrator keep in `<scratch>/graph-kinds` and `<scratch>/graph-dialogs`, renames, notes and files. The orchestrate skill runs it first after a compaction or in a new session, then re-starts `herdr:listen` only where the user asked to watch an agent.
+- **Session facts** go in the session file, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/sessions/<name>.yaml`, written only by `session.sh`: the orchestrator's pane and scratch folder, your standing answers that have no file of their own (such as the worktree approval), renames, notes and scratch files (queued lanes are lanes: see "Queued lanes"). One file per orchestrator and per user, because lanes span repositories. Text that looks like a token, key or password is refused.
+- **`resume.sh`** prints all of it in one block: every open lane of every repository with lanes (nodes, agents live or gone, what a finished agent printed as its RESULT line (it runs `drift.sh --quiet` first), open question, pull requests, done checks, notes) with its next action, then the queued lanes with their start conditions, the standing answers, and the standing kind and dialog choices that `kind.sh --remember` and the orchestrator keep in `<scratch>/graph-kinds` and `<scratch>/graph-dialogs`, renames, notes and files. The orchestrate skill runs it first after a compaction or in a new session, then re-starts `herdr:listen` only where the user asked to watch an agent.
 
 `start.sh` is the orchestrator's first command, so the session file exists from the start; it also holds AFK, auto-merge and the recorded decisions, and `resume.sh` prints them with the open events.
 

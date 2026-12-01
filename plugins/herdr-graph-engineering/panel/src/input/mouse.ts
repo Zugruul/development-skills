@@ -8,8 +8,11 @@ export const MOUSE_OFF = '\x1b[?1000l\x1b[?1006l';
 
 const REPORT = /\x1b?\[<(\d+);(\d+);(\d+)([mM])/g;
 
-/** Every intent in one chunk of stdin. `top` is the screen line of the list's first row (1-based); a click keeps its screen column (1-based). */
-export function mouseIntents(chunk: string, top: number): Intent[] {
+/**
+ * Every intent in one chunk of stdin. `top` is the screen line of the list's first
+ * row and `left` the screen column of its first cell (both 1-based).
+ */
+export function mouseIntents(chunk: string, top: number, left = 2): Intent[] {
   const out: Intent[] = [];
   let wheel = 0;
   for (const m of chunk.matchAll(REPORT)) {
@@ -19,7 +22,7 @@ export function mouseIntents(chunk: string, top: number): Intent[] {
     const press = m[4] === 'M';
     if (button === 64) wheel -= 1;
     else if (button === 65) wheel += 1;
-    else if (button === 0 && press) out.push({type: 'click', line: y - top, col: x});
+    else if (button === 0 && press) out.push({type: 'click', line: y - top, col: x - left});
   }
   // A burst of wheel notches in one chunk is one scroll: one render, not one per notch.
   if (wheel !== 0) out.unshift({type: 'wheel', lines: wheel});
