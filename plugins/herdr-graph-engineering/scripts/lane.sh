@@ -283,9 +283,10 @@ record_agents() {
 # gate_missing CMD: the first word of each command of CMD (split at &&, ||, ;, | and newlines,
 # outside quotes; after (, {, ! and NAME=VALUE assignments) that is not found: not a command,
 # builtin or keyword on PATH, nor an executable path (relative to the repository). A word with a
-# $ or a backquote is not checked. Prints one "WORD (in: COMMAND)" line per missing word.
+# $ or a backquote is not checked. A PATH=... word (a statement or a prefix) sets the PATH the later
+# commands are looked up in. Prints one "WORD (in: COMMAND)" line per missing word.
 gate_missing() {
-    local s="$1" i c q="" seg="" segs=() w words
+    local s="$1" i c q="" seg="" segs=() w words v gpath="$PATH" unknown=0
     for ((i = 0; i < ${#s}; i++)); do
         c="${s:i:1}"
         if [ -n "$q" ]; then
@@ -305,11 +306,25 @@ gate_missing() {
         for w in $words; do
             w="${w#"${w%%[!({!]*}"}"
             [ -n "$w" ] || continue
-            case "$w" in [A-Za-z_]*=*) continue ;; esac
+            # PATH=...: the commands after it are looked up there ($HOME, $PATH and ~ expanded); a
+            # value with anything else to expand makes the rest of the gate unknown: not checked
+            case "$w" in
+                PATH=*)
+                    v="${w#PATH=}"
+                    v="${v//\$\{HOME\}/$HOME}" v="${v//\$HOME/$HOME}"
+                    v="${v//\$\{PATH\}/$gpath}" v="${v//\$PATH/$gpath}"
+                    case "$v" in "~"*) v="$HOME${v#\~}" ;; esac
+                    v="${v//:~/:$HOME}"
+                    case "$v" in *'$'* | *'`'*) unknown=1 ;; esac
+                    case "${w#PATH=}" in *Q*) unknown=1 ;; esac
+                    gpath="$v"; continue ;;
+                [A-Za-z_]*=*) continue ;;
+            esac
+            [ "$unknown" -eq 0 ] || return 0
             case "$w" in *'$'* | *'`'*) break ;; esac
             case "$w" in
                 */*) [ -x "$w" ] || [ -x "$repo/$w" ] || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
-                *) command -v "$w" >/dev/null 2>&1 || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
+                *) (PATH="$gpath"; command -v "$w" >/dev/null 2>&1) || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
             esac
             break
         done
