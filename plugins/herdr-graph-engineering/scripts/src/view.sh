@@ -213,7 +213,7 @@ view_build() {
           # the close question and the retry-clock advice are not shown as the question of the lane
           | [($l.questions // [])[] | select(.answer == null and ((.kind // "") | IN("close", "advice")))] as $quiet
           # a recorded question shows its first line: the lines after it are its detail (TL;DR first)
-          | (if ($afk | length) == 0 and ($quiet | length) == 0 and (($l.questions // []) | length) == 0 then ($l.question // "") | split("\n")[0]
+          | (if ($afk | length) == 0 and ($quiet | length) == 0 and (($l.questions // []) | length) == 0 then (($l.question // "") | split("\n")[0] // "")
              else [($l.questions // [])[] | select(.answer == null and (IN(.id; $afkids[]) | not) and ((.kind // "") | IN("close", "advice") | not)) | .text | split("\n")[0]] | join(" | ") end) as $q
           | [$nodes[] | select(.drift.kind == "question") | "\(.node) (\(.agent)) asks: \(.drift.ask // .drift.ref)"] as $asks
           # the lane'"'"'s own merged pull request (src/merged.sh)
