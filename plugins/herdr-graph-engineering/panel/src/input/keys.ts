@@ -46,6 +46,13 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
   }
 }
 
+/** Control characters that can sit in a burst of plain keys, as the key Ink would report alone. */
+const BURST_KEY: Readonly<Record<string, Key>> = {
+  '\r': {return: true} as Key,
+  '\t': {tab: true} as Key,
+  '\x7f': {backspace: true} as Key,
+};
+
 /**
  * Every intent in one input event. Ink hands a burst of plain keys that arrive
  * in one stdin chunk ("jjj", a fast typist, a paste) as one string; outside a
@@ -54,7 +61,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
 export function keysToIntents(input: string, key: Key, mode: KeyMode): Intent[] {
   const plain = !key.ctrl && !key.meta && !key.escape && !key.return && !key.tab;
   if (mode !== 'text' && plain && input.length > 1 && !MOUSE.test(input)) {
-    return [...input].map((ch) => keyToIntent(ch, {} as Key, mode)).filter((i): i is Intent => i !== null);
+    return [...input].map((ch) => keyToIntent(ch, BURST_KEY[ch] ?? ({} as Key), mode)).filter((i): i is Intent => i !== null);
   }
   const one = keyToIntent(input, key, mode);
   return one ? [one] : [];
