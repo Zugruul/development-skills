@@ -4,7 +4,7 @@
 import type {Check, GraphNode, Lane, PullRequest, Section} from './types.js';
 
 export const SECTION_ORDER: readonly Section[] = [
-  'needs', 'paused', 'planning', 'working', 'reviewing', 'landable', 'merged', 'done', 'closed',
+  'needs', 'paused', 'planning', 'working', 'reviewing', 'landable', 'queued', 'merged', 'done', 'closed',
 ];
 
 export const SECTION_TITLE: Readonly<Record<Section, string>> = {
@@ -14,6 +14,7 @@ export const SECTION_TITLE: Readonly<Record<Section, string>> = {
   working: 'WORKING',
   reviewing: 'REVIEWING',
   landable: 'LANDABLE',
+  queued: 'QUEUED',
   merged: 'MERGED',
   done: 'DONE',
   closed: 'CLOSED',

@@ -10,6 +10,7 @@ export type Section =
   | 'working'
   | 'reviewing'
   | 'landable'
+  | 'queued'
   | 'merged'
   | 'done'
   | 'closed';
@@ -91,6 +92,14 @@ export interface GhFacts {
   readonly error: string | null;
 }
 
+/** The start condition of a queued lane (view.json .start). */
+export interface StartWhen {
+  readonly after: string;
+  readonly text: string;
+  readonly brief: string;
+  readonly error: string;
+}
+
 export interface Lane {
   readonly lane: string;
   readonly repo: string;
@@ -113,6 +122,8 @@ export interface Lane {
   readonly finished?: boolean;
   readonly manual?: boolean;
   readonly queue?: { readonly place: number; readonly of: number } | null;
+  /** A queued lane's start condition (lane.sh new --queued): its condition, as words, its brief, a failed start. */
+  readonly start?: StartWhen | null;
   /** The facts cache state for this lane's repository; the panel never calls gh itself. */
   readonly gh?: GhFacts | null;
 }

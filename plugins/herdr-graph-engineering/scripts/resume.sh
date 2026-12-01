@@ -8,8 +8,9 @@
 # ones and the repositories named in the session file. Per open lane: its nodes, its agents (live state from
 # `herdr agent list`, or gone; drift.sh --quiet first reads finished agents' RESULT lines, so a
 # node an agent finished or asked about before it was recorded shows that), the open question, pull requests (the engine's facts; --fetch runs a tick with gh
-# it first), the done checks and the extra ones, its notes, and the next action. Then the session
-# file: queued lanes, standing answers (and the standing kind and dialog choices kept in the
+# it first), the done checks and the extra ones, its notes, and the next action. Then the queued lanes
+# (state queued, with their start condition; old session entries not migrated yet). Then the session
+# file: standing answers (and the standing kind and dialog choices kept in the
 # scratch folder), renames, notes and files.
 # Without --session, the session is the one whose pane is $HERDR_PANE_ID (session.sh find).
 #   --hook pre-compact     write a fresh block to <session folder>/<session>.resume.md
@@ -141,7 +142,8 @@ def next:
     | [.nodes[] | select(.status == "failed" or (.status == "done" and .result == "changes"))] as $failed
     | [(.done_extra // [])[] | select(.met != true and .superseded == null) | .text] as $unmet
     | ([.nodes[] | select(.drift.kind == "question")][0].node // "") as $asked
-    | if .question_live == true then "record the agent'"'"'s question (lane.sh ask --lane \($l.lane) --node \($asked)), then ask the user: \(.question | one)"
+    | if (.start // null) != null then "queued: \(.start.text)" + (if (.start.error // "") != "" then "; its start failed: \(.start.error) (lane.sh set --lane \($l.lane) --key after --value now tries again)" else "; the engine starts it (the user starts it now: lane.sh set --lane \($l.lane) --key after --value now)" end)
+      elif .question_live == true then "record the agent'"'"'s question (lane.sh ask --lane \($l.lane) --node \($asked)), then ask the user: \(.question | one)"
       elif .question != "" then "ask the user: \(.question | one) (answer with herdr:prompt when an agent asked, then lane.sh answer)"
       elif ($run | length) > 0 then
         [ $run[] | if .drift.kind == "pass" then "\(.agent) finished: pass \(.drift.ref): check it, then lane.sh node --lane \($l.lane) --node \(.node) --status done --result pass --ref \(.drift.ref)"
@@ -221,8 +223,10 @@ render() {
     done
     [ "$n" -gt 0 ] || echo "  (no open lanes)"
     echo
-    echo "QUEUED (start them unless the user set a cap)"
-    jq -r '(.queued // []) | if length == 0 then "  (none)" else .[] | "  #\(.id) \(.lane)" + (if .repo then " (repo \(.repo))" else "" end) + (if .ref then " brief \(.ref)" else "" end) + ": \(.text)" end' <<<"$sess"
+    echo "QUEUED LANES (state queued: the engine starts each when its start condition holds)"
+    jq -r '[.[] | select((.start // null) != null)] | if length == 0 then "  (none)" else .[] | "  \(.lane): \(.start.text)" + (if .start.brief != "" then " brief \(.start.brief)" else "" end) + (if .start.error != "" then "; its start failed: \(.start.error)" else "" end) end' <<<"$lanes"
+    # entries of an older session file, from before queued lanes were lanes
+    jq -r '(.queued // []) | if length == 0 then empty else "  NOT MIGRATED: \(length) queued entr\(if length == 1 then "y" else "ies" end) in the session file; after the user approved their pattern and gate: session.sh migrate-queued --pattern P --gate CMD", (.[] | "    #\(.id) \(.lane // "(no lane)")" + (if .repo then " (repo \(.repo))" else "" end) + (if .ref then " brief \(.ref)" else "" end) + ": \(.text)") end' <<<"$sess"
     if [ -n "$name" ]; then
         afk_line "$name"
         for t in automerge autodone autoclose; do
