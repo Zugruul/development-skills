@@ -43,7 +43,7 @@ You may commit and push the lane branch without asking, and the lane's implement
 While close-on-merge is on (the `settings` skill, `close-on-merge`; **on by default**), a merged lane with no work planned after the merge closes by itself. The merge the user decided replaces every done criterion that is still unmet. Each tick, for a MERGED lane that is not paused:
 
 1. Work planned after the merge keeps today's path, and the tick prints `WAIT <lane> planned after the merge: <what>`. Planned work is a graph node marked `after_merge: true` that is not done, a criterion added with `lane.sh done-extra --text T --after-merge`, or a follow-up lane recorded with `lane.sh set --key follow_up --value <lane>` (`--value ""` clears it).
-2. With nothing planned, the engine reads the pull request again (a gh call: only in a tick with gh actions, the loop's or `engine.sh tick --act`). Only `MERGED` goes on.
+2. With nothing planned, the engine reads the pull request from the facts cache (`gh-facts.json`, filled by the timer's fetcher): no gh call of its own. Only `MERGED` goes on.
 3. Every unmet criterion gets `superseded: {by: "merge of PR #N by <login>", at}` (`lane.sh supersede`). Its text stays. It is never recorded as met.
 4. `dispose.sh --close-on-merge` disposes of the lane's own agents, with the same checks as auto-done (busy agent, feedback due, adopted lane).
 5. The lane moves to DONE, then the close below runs with the permission `close-on-merge on`.

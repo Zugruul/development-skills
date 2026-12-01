@@ -13,7 +13,7 @@
 #   api -i graphql -f query=Q  the fetcher's batched query (ghfacts.sh): each alias pN: pullRequest
 #                      (number: N) answers from gh.json (by URL) or pr-N.json, each bK:
 #                      pullRequests(headRefName: B) from head-<B>.json; the reviews from
-#                      reviews-N.json (reviews-fail fails the query). $GH_STUB_DIR/gh-ratelimit: HTTP 403 "API rate limit already
+#                      reviews-N.json (reviews-fail fails the query); rateLimit gets cost 1. $GH_STUB_DIR/gh-ratelimit: HTTP 403 "API rate limit already
 #                      exceeded", exit 1 (its content, when a number, is the retry-after header)
 #   api -i repos/O/R/pulls?...  the ETag gate: with $GH_STUB_DIR/etag, 304 when If-None-Match
 #                      equals it, else 200 with that ETag
@@ -77,6 +77,8 @@ if [ "${1:-} ${2:-}" = "api -i" ]; then
                     data="$(jq -c --arg c "$cur" --arg a "${tok%%:*}" --argjson v "$ns" '.[$c][$a] = {nodes: $v}' <<<"$data")" ;;
             esac
         done < <(sed -E 's/ fragment F on PullRequest.*//; s/(^| )(r|f[0-9]+|p[0-9]+|b[0-9]+): /\n\2:/g' <<<"$q")
+        # the query's rateLimit { cost remaining resetAt }: fixed values
+        case "$q" in *"rateLimit {"*) data="$(jq -c '.rateLimit = {cost: 1, remaining: 4999, resetAt: "2999-01-01T00:00:00Z"}' <<<"$data")" ;; esac
         printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n'
         jq -c '{data: .}' <<<"$data"
         exit 0

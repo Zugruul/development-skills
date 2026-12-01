@@ -57,6 +57,15 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.60.2 — 2026-12-01
+
+- fix(herdr-graph-engineering): show settings on OpenCode session start, add prune and auto-compact (#694) (`c052abbc`)
+- fix(herdr-graph-engineering): fewer agent gh calls, and a way to count them (#693) (`26fdc5ba`)
+
+### v0.60.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): limit the plain-prose reply rule to a reviewer's reply, check the reply formats (#667) (#692) (`40ebff36`)
+
 ### v0.60.0 — 2026-12-01
 
 - feat(herdr-graph-engineering): force-close a lane from any state on the user's word (#691) (`1cb87cc2`)
