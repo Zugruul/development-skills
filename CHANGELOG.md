@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.57.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): an event rebuilds view.json from the agents' screens; bash 3.2 defaults and macOS tests (#685) (`a3f7e43d`)
+
 ### v0.57.0 — 2026-12-01
 
 - feat(herdr-graph-engineering): print every setting at session start and after a compaction (#688) (`bf469439`)
