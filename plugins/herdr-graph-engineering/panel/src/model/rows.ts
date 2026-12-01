@@ -2,13 +2,22 @@
 // folds, filter and width give the same rows. The list view draws a window of
 // them, and a mouse click maps to a row by its screen line with no layout pass.
 
-import {chainText, focusNode, laneKey, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, splitRecent, wrap, type PrTone} from './derive.js';
+import {chainText, fit, focusNode, laneKey, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap, type PrTone} from './derive.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
+
+/** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane. */
+export type Dismiss =
+  | {readonly kind: 'orch'; readonly session: string; readonly id: number}
+  | {readonly kind: 'question'; readonly key: string; readonly id: number};
+
+/** The columns the [x] takes at the right end of a title row. */
+export const DISMISS_MARK = '[x]';
 
 export type Row =
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number}
-  | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string; readonly first: boolean}
-  | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly text: string}
+  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string}
+  | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string}
+  | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly kind: 'lane'; readonly id: string; readonly key: string; readonly lane: Lane; readonly folded: boolean}
   | {readonly kind: 'goal'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
   | {readonly kind: 'chain'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
@@ -36,12 +45,12 @@ const INDENT = 4;
 
 /** Whether a row is a place the cursor can stop on. */
 export function isSelectable(r: Row): boolean {
-  return r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || r.kind === 'question';
+  return r.kind === 'title' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
 }
 
 /** The lane key a row belongs to, or null for headers and gaps. */
 export function rowLaneKey(r: Row): string | null {
-  return 'key' in r ? r.key : null;
+  return ('key' in r && r.key) || null;
 }
 
 function matches(l: Lane, filter: string): boolean {
@@ -62,7 +71,15 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   };
   if (l.goal && l.section !== 'closed') wrapped('goal', `L${key}${ID_SEP}goal`, `◎ ${l.goal.node}: ${l.goal.text}`);
   if (l.nodes.length) wrapped('chain', `L${key}${ID_SEP}chain`, chainText(l, now));
-  if (l.question) wrapped('question', `L${key}${ID_SEP}q`, `? ${l.question}`);
+  const asked = l.section === 'needs' ? askedQuestions(l) : [];
+  for (const q of asked) {
+    // the title line with its [x] (the leaf prefix takes 4 columns, " [x]" 4 more), then the question below it
+    const title = shortTitle(q.title, q.text);
+    rows.push({kind: 'title', id: `L${key}${ID_SEP}t${q.id}`, key, title, text: fit(`? ${title}`, w - 4), dismiss: {kind: 'question', key, id: q.id}});
+    const first = q.text.split('\n')[0] ?? '';
+    if (first && first !== title) wrapped('question', `L${key}${ID_SEP}q${q.id}`, first);
+  }
+  if (!asked.length && l.question) wrapped('question', `L${key}${ID_SEP}q`, `? ${l.question}`);
   for (const [i, a] of l.attention.entries()) wrapped('attention', `L${key}${ID_SEP}a${i}`, a);
   const fn = focusNode(l);
   if (fn?.progress) wrapped('last', `L${key}${ID_SEP}progress`, `${fn.node}: ${fn.progress}`);
@@ -75,6 +92,16 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     wrapped('last', `L${key}${ID_SEP}last`, `last ${time}: ${text}`);
   }
   return rows;
+}
+
+/** The open questions of the user's a lane shows under NEEDS YOU, each with its text: an old view.json
+ * without the text gives the lane's one question line. The close question and the advice hold nothing. */
+function askedQuestions(l: Lane): {id: number; text: string; title?: string}[] {
+  const open = l.questions.filter((q) => !['close', 'advice'].includes(q.kind));
+  return open.flatMap((q) => {
+    const text = q.text ?? (open.length === 1 ? l.question : '');
+    return text ? [{id: q.id, text, ...(q.title ? {title: q.title} : {})}] : [];
+  });
 }
 
 /** Every row of the list, in display order. */
@@ -94,9 +121,14 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     if (rows.length) rows.push({kind: 'gap', id: `gap-${section}`});
     rows.push({kind: 'header', id: `H${section}`, section, title: SECTION_TITLE[section], count: lanes.length + needs.length});
     for (const n of needs) {
-      wrap(`● ${n.session}  ${n.text}`, opt.width - 2).forEach((text, i) =>
-        rows.push({kind: 'orch', id: i ? `O${n.session}:${n.id}~${i}` : `O${n.session}:${n.id}`, session: n.session, text, first: i === 0}));
-      n.prompts.forEach((p, i) => rows.push({kind: 'prompt', id: `O${n.session}:${n.id}:${i}`, session: n.session, text: p}));
+      // the title line with its [x] at the right end, then what the user must do
+      const title = shortTitle(n.title, n.text);
+      rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${title}`, opt.width - 4), dismiss: {kind: 'orch', session: n.session, id: n.id}});
+      const detail = n.session === 'graph' ? n.text : `${n.session}: ${n.text}`;
+      if (detail !== title) {
+        wrap(detail, opt.width - 2).forEach((text, i) => rows.push({kind: 'orch', id: `O${n.session}:${n.id}~${i}`, session: n.session, text}));
+      }
+      n.prompts.forEach((p, i) => rows.push({kind: 'prompt', id: `O${n.session}:${n.id}:${i}`, session: n.session, entry: n.id, index: i, text: p}));
     }
     const sorted = section === 'closed' ? [...lanes].sort((a, b) => (b.closed ?? '').localeCompare(a.closed ?? '')) : lanes;
     const shown = section === 'closed' && !opt.allClosed ? sorted.slice(0, CLOSED_SHOWN) : sorted;

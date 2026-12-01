@@ -114,7 +114,7 @@ if [ -n "$m" ]; then
     check "folds and scroll are as before after [close]" "same" "$([ "$again" = "$scrolled" ] && echo same || diff <(echo "$scrolled") <(echo "$again"))"
 fi
 dg session add --session graph --list needs --text "Approve it" >/dev/null 2>&1
-check "an orchestrator entry has no [detail]" "o entries=1 detail=0" "$(m="$(dg panel --frame --width 60 --rowmap | grep -E '^[0-9]+ o')"; echo "o entries=$(grep -c done= <<<"$m") detail=$(grep -c detail= <<<"$m")")"
+check "an orchestrator entry has no [detail]" "o entries=1 detail=0" "$(m="$(dg panel --frame --width 60 --rowmap | grep -E '^[0-9]+ o')"; echo "o entries=$(grep -c x= <<<"$m") detail=$(grep -c detail= <<<"$m")")"
 rm -rf "$D_TMP/xdg/herdr-graph/sessions"
 
 echo "== detail: the graph tab, without a renderer =="

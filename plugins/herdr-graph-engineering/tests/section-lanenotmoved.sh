@@ -31,6 +31,17 @@ check_rc "cd, env assignments and quoted text pass" 0 "$rc"
 mkdir -p "$N_REPO/scripts" && printf '#!/bin/sh\nexit 0\n' >"$N_REPO/scripts/check.sh" && chmod +x "$N_REPO/scripts/check.sh"
 out="$(nm lane new --repo "$N_REPO" --lane p4 --pattern solo --idea x --gate "./scripts/check.sh --all" 2>&1)"; rc=$?
 check_rc "a script of the repository passes" 0 "$rc"
+mkdir -p "$N_TMP/home/tools/bin" && printf '#!/bin/sh\nexit 0\n' >"$N_TMP/home/tools/bin/only-here-lint" && chmod +x "$N_TMP/home/tools/bin/only-here-lint"
+# shellcheck disable=SC2016  # the gate as the user writes it, its variables not expanded here
+out="$(HOME="$N_TMP/home" nm lane new --repo "$N_REPO" --lane p6 --pattern solo --idea x --gate 'PATH=$HOME/tools/bin:$PATH; true && only-here-lint --all' 2>&1)"; rc=$?
+check_rc "a PATH=... statement of the gate is honoured" 0 "$rc"
+# shellcheck disable=SC2016
+out="$(HOME="$N_TMP/home" nm lane new --repo "$N_REPO" --lane p7 --pattern solo --idea x --gate 'PATH=${HOME}/tools/bin:${PATH} only-here-lint' 2>&1)"; rc=$?
+check_rc "a PATH=... prefix of one command is honoured" 0 "$rc"
+# shellcheck disable=SC2016
+out="$(HOME="$N_TMP/home" nm lane new --repo "$N_REPO" --lane p8 --pattern solo --idea x --gate 'PATH=$HOME/nowhere:$PATH; only-here-lint' 2>&1)"; rc=$?
+check_rc "a PATH that does not hold the command still fails" 2 "$rc"
+check "and names it" "only-here-lint" "$out"
 out="$(nm lane new --repo "$N_REPO" --lane p5 --pattern solo --idea x --gate "tests of the thing" --gate-unchecked 2>&1)"; rc=$?
 check_rc "--gate-unchecked keeps the gate as written" 0 "$rc"
 check "the unchecked gate is stored" "tests of the thing" "$(nl p5 .graph.tests.gate)"

@@ -1,6 +1,6 @@
 ---
 name: settings
-description: Turns a graph engineering setting on or off, or shows it - afk, auto-merge, auto-done, auto-close, auto-update, feedback, ignore-ci, ci-local - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
+description: Turns a graph engineering setting on or off, or shows it - afk, auto-merge, auto-done, auto-close, auto-update, auto-compact, feedback, ignore-ci, ci-local - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
 allowed-tools: Bash, AskUserQuestion
 ---
 
@@ -22,6 +22,7 @@ Every setting is **off by default**, except `close-on-merge`, which is on. Setti
 | `auto-close` | on, off, status | off | session, repository, lane | no | closes a DONE lane and releases what it created (`engine.sh close`) |
 | `close-on-merge` | on, off, status, clear | **on** (`HERDR_GRAPH_CLOSE_ON_MERGE=off` turns the default off) | session, repository, lane | no | a MERGED lane with no work planned after the merge: the PR read again, unmet criteria superseded by the merge (never met), its agents disposed of, DONE, then closed (`engine.sh`, `../../references/closing.md`) |
 | `auto-update` | on, off, status | off | session, repository | no | updates the installed plugins when a pull request merges in their repository |
+| `auto-compact` | on [percentage], off, status | off; 40% recommended for the orchestrator | the folder the orchestrator starts in (its `.claude/settings.local.json`, never the global one) | no | nothing: the client compacts the orchestrator's chat by itself; set with the `auto-compact` skill (`autocompact.sh on|off|status`), not `session.sh`; lane agents keep the default |
 | `feedback` | on, off | off | session | no | collects notes on the flow before a lane is cleaned up |
 | `ignore-ci` | on, off, status, clear | off | session, repository, lane | yes | a GitHub check that did not pass counts as skipped (`src/ci.sh`); GitHub's own rules still apply |
 | `gate` | a command | none | repository file | yes | the gate the lane-type question proposes (and ci-local takes) |
@@ -166,6 +167,8 @@ Auto-close is **off by default**. A setting persists across sessions and compact
 `engine.sh tick` then runs `engine.sh close` for a DONE lane that is not paused: it releases what the lane created and closes it, with the close checks of the orchestrate skill's closing reference, "Close". Never `--force`; the branch is kept; each close is recorded for the user (`decide.sh digest`). A refused close keeps the lane DONE and names the reason. `bash "../../scripts/restore.sh" --lane L --repo R` (the panel's `[restore]`) brings a closed lane back with its worktree and its agent.
 
 With auto-close off, a lane closes only on the user's yes (`engine.sh close --yes`).
+
+An investigate lane never closes by itself, even with auto-close on: it goes to DONE and waits for the user to close it and dispose of its agent (`engine.sh close --yes`), so its report and agent stay at hand for questions.
 
 ## `auto-update`: Auto-update
 

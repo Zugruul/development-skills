@@ -77,4 +77,10 @@ b_nothing "text that would end the paste early" 1 --agent a --file "$B_TMP/esc.m
 
 check "the brief format states the rule" "The file is the record; the agent gets the text." "$(cat "$PLUGIN/references/brief-format.md")"
 check "orchestrate sends briefs with the helper" 'sent with `brief.sh`' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+# shellcheck disable=SC2016  # the rule as the files write it
+for rf in "$PLUGIN"/roles/*.md; do
+    check "role ${rf##*/}: every rm path is guarded (\${X:?} or a full path)" 'rm -rf "${DIR:?}/' "$(cat "$rf")"
+done
+# shellcheck disable=SC2016
+check "the brief format tells agents to guard every rm path" 'rm -rf "${DIR:?}/' "$(cat "$PLUGIN/references/brief-format.md")"
 rm -rf "$B_TMP"

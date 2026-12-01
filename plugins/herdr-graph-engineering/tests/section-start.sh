@@ -79,6 +79,53 @@ check_absent "no agent started" "agent start" "$(cat "$E_TMP/calls.log")"
 check "the claim is cleared" "waiting" "$(el c3 .nodes.impl.status)"
 est '{}'
 
+echo "== start: a node that runs again reuses its agent =="
+elane r1 solo
+est '{"unique_names": true}'
+es engine start --repo "$E_REPO" --lane r1 --node impl >/dev/null 2>&1
+es lane node --repo "$E_REPO" --lane r1 --node impl --status "done" --result pass >/dev/null 2>&1
+es lane node --repo "$E_REPO" --lane r1 --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
+# the agent finished its first run: idle
+jq -c '.agents["claude-r1-impl"].agent_status = "idle"' "$E_TMP/state.json" >"$E_TMP/s.json" && mv "$E_TMP/s.json" "$E_TMP/state.json"
+: >"$E_TMP/calls.log"
+# the retry's write runs a tick, which starts impl again (else the chat's engine.sh start does)
+es lane retry --repo "$E_REPO" --lane r1 --node tests >/dev/null 2>&1
+es engine start --repo "$E_REPO" --lane r1 --node impl >/dev/null 2>&1
+check_absent "no second agent start (agent_name_taken)" "agent start claude-r1-impl" "$(cat "$E_TMP/calls.log")"
+check_absent "no new tab" "tab create" "$(cat "$E_TMP/calls.log")"
+check "the node runs with its agent again" "running claude-r1-impl" "$(el r1 '.nodes.impl | "\(.status) \(.agent)"')"
+check "the new brief is sent to the agent" "agent prompt claude-r1-impl" "$(cat "$E_TMP/calls.log")"
+check "one agent entry, still owned" "1" "$(el r1 '[.owned[] | select(.kind == "agent" and .status == "owned")] | length')"
+est '{}'
+
+echo "== start: an older lane without a recorded checkout path =="
+eown() { # lane kind workspace: an owned workspace entry without a path (the engine's own write)
+    es lane new --repo "$E_REPO" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" >/dev/null
+    (cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$E_REPO" --lane "$1" --kind workspace --id x --workspace "w-$1" >/dev/null)
+}
+orch() { jq -cn --arg c "$E_REPO" --argjson ws "${1:-[]}" '{agents: {o: {name: "orchestrator", pane_id: "w1:p1", agent: "claude", agent_status: "working", cwd: $c}}, workspaces: $ws}'; }
+mkdir -p "$E_TMP/wt-o1"
+eown o1
+est "$(orch "$(jq -cn --arg p "$E_TMP/wt-o1" '[{workspace_id: "w-o1", worktree: {checkout_path: $p}}]')")"
+out="$(es engine start --repo "$E_REPO" --lane o1 --node impl 2>&1)"
+check "the orchestrator in the main checkout does not block a lane with no recorded path" "STARTED o1 impl" "$out"
+check "the checkout comes from Herdr's workspace" "tab create --workspace w-o1 --cwd $E_TMP/wt-o1" "$(cat "$E_TMP/calls.log")"
+eown o2
+est "$(orch)"
+out="$(es engine start --repo "$E_REPO" --lane o2 --node impl 2>&1)"
+check "no checkout known anywhere: the main checkout is not used, the start goes on" "STARTED o2 impl" "$out"
+check_absent "the tab is not opened in the main checkout" "--cwd $E_REPO " "$(cat "$E_TMP/calls.log") "
+eown o3
+est "$(jq -cn --arg c "$E_TMP/elsewhere" '{agents: {x: {name: "intruder", pane_id: "w-o3:p4", agent: "claude", agent_status: "working", cwd: $c}}, workspaces: []}')"
+out="$(es engine start --repo "$E_REPO" --lane o3 --node impl 2>&1)"
+check "no checkout known: an agent the engine did not start in the lane's workspace still blocks" "WAIT o3 an agent not started by the engine works in the checkout (intruder, pane w-o3:p4)" "$out"
+elane o4 solo
+(cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$E_REPO" --lane o4 --kind agent --id claude-o4-old >/dev/null)
+est "$(jq -cn --arg c "$E_REPO" '{agents: {x: {name: "claude-o4-old", pane_id: "w-o4:p3", agent: "claude", agent_status: "idle", cwd: $c}}}')"
+out="$(es engine start --repo "$E_REPO" --lane o4 --node impl 2>&1)"
+check "an owned agent entry without a pane is the lane's own: no block" "STARTED o4 impl" "$out"
+est '{}'
+
 echo "== start: test_gate_start_modes (E.5, S7) =="
 elane g1 solo
 es lane node --repo "$E_REPO" --lane g1 --node impl --status "done" --result pass >/dev/null 2>&1

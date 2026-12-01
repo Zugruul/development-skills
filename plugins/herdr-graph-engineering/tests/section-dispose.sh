@@ -8,7 +8,7 @@ X_TMP="$(mktemp -d)"
 X_REPO="$X_TMP/repo"
 git init -q -b main "$X_REPO" && git -C "$X_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 export XDG_CONFIG_HOME="$X_TMP/config"
-x() { local s="$1"; shift; (cd "$X_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$X_TMP" GH_STUB_DIR="$X_TMP" HERDR_ENV=1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+x() { local s="$1"; shift; (cd "$X_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_PLUGIN_ID && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$X_TMP" GH_STUB_DIR="$X_TMP" HERDR_ENV=1 NO_COLOR=1 && gh_run "$s" "$@"); }
 X_DIR="$X_REPO/.git/herdr-graph"
 xl() { local f="$X_DIR/$1.yaml"; [ -f "$f" ] || f="$X_DIR/closed/$1.yaml"; yq -r "$2" "$f"; }
 xsec() { x status --json --repo "$X_REPO" | jq -r --arg l "$1" '.[] | select(.lane == $l) | .section'; }

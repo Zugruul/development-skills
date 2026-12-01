@@ -55,3 +55,27 @@ lane_closed_file() { # repo lane: an old lane file closed while it was open (bef
     yq -i '.history += ["2026-01-01T00:00:00Z state " + (.state // "working") + " -> closed: test fixture (old data)"] | .state = "closed"' "$d/$2.yaml"
     mv "$d/$2.yaml" "$d/closed/$2.yaml"
 }
+
+gh_fill() { # [repo]: the GitHub facts cache of the repository (else the current folder's) filled now
+    # from the stub gh, as the timer's fetcher fills it (ghfacts.sh fetch; a test fixture): its
+    # interval and backoff cleared
+    local f
+    f="$(git -C "${1:-.}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/herdr-graph/gh-facts.json"
+    [ ! -f "$f" ] || { jq '.fetched_at = null' "$f" >"$f.tmp" && mv "$f.tmp" "$f"; }
+    rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/gh/status.json"
+    bash "$PLUGIN/scripts/ghfacts.sh" fetch >/dev/null 2>&1
+}
+
+gh_run() { # script args...: a plugin script, run as the section's runner runs it; an engine tick
+    # first gets the facts cache filled (gh_fill) and acts as the timer's tick does (--act)
+    local s="$1" a r=""
+    shift
+    if [ "$s" = engine ] && [ "${1:-}" = tick ]; then
+        for a in "$@"; do [ "$r" != next ] || r="$a"; [ "$a" != --repo ] || r=next; done
+        [ "$r" != next ] || r=""
+        gh_fill "$r"
+        shift
+        set -- tick --act "$@"
+    fi
+    bash "$PLUGIN/scripts/$s.sh" "$@"
+}
