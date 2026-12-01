@@ -45,7 +45,8 @@
 #       the tick runs for a ready node of a lane that owns its workspace: the claim (lane.sh claim),
 #       no start while an agent the engine did not start works in the checkout, the kind
 #       (kind.sh), the cap (HERDR_GRAPH_CAP), a tab and the agent each recorded around its create,
-#       the node running, the brief as raw text. A retry whose node's previous agent is still live and
+#       the node running, the brief as raw text. The agent name always ends with the node (agent_name, at
+#       most 32 characters). A retry whose node's previous agent (the name .nodes[N].agent) is still live and
 #       finished gives it the new brief in its pane; a working or blocked one is a WAIT. Each tick also prunes an open lane's finished, superseded agents
 #       (prune.sh, setting prune, on by default).
 #       STARTED <lane> <node> <agent> | WAIT | DO (exit 1;
@@ -757,7 +758,7 @@ newest_scripts() {
         [ -f "$d/scripts/engine.sh" ] && [ "$(jq -r '.name // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)" = "$name" ] || continue
         v="$(jq -r '.version // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)"
         [ -n "$v" ] || continue
-        if [ "$(printf '%s\n%s\n' "$bestv" "$v" | sort -V | tail -1)" = "$v" ] && [ "$v" != "$bestv" ]; then
+        if version_gt "$v" "$bestv"; then
             best="$(cd "$d/scripts" && pwd)" bestv="$v"
         fi
     done
@@ -876,11 +877,12 @@ start_node() {
     args="$(sed -n 's/^ARGS //p' <<<"$out" | head -1)"
     [ -n "$kind" ] || { fail_start "no agent kind can run $role"; return 1; }
     [ "$rule" != other ] || ! grep -q '^SAME-KIND' <<<"$out" || { fail_start "only the implementer's kind can run this review (the definition asks for another kind)"; return 1; }
-    name="$(printf '%s-%s-%s' "$kind" "$n" "$node" | cut -c1-32)"
+    name="$(agent_name "$kind" "$n" "$node")"
     # a node that runs again (a retry): the lane's live, finished agent of that name gets the new brief
     # in its pane (a working or blocked one is a WAIT); Herdr refuses a second agent with the same name (agent_name_taken)
+    # only the node's own previous agent: the lane owns it and the node ran with it last (.nodes[node].agent)
     local mine
-    mine="$(jq -r --arg a "$name" --argjson l "$lj" '[(.result.agents // .agents // [])[]? | select(.name == $a)
+    mine="$(jq -r --arg a "$name" --argjson l "$lj" --arg n "$node" '[(.result.agents // .agents // [])[]? | select(.name == $a) | select(($l.nodes[$n].agent // "") == $a)
         | select(.pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and .status == "owned" and ((.pane // "") == "" or .pane == $p)))][0].pane_id // ""' <<<"$agents")"
     if [ -n "$mine" ]; then
         # a working or blocked one keeps its turn: the retry waits
@@ -891,7 +893,7 @@ start_node() {
         tab="$(herdr pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""')"
         [ -n "$tab" ] || tab="$(jq -r --arg n "$node" '.nodes[$n].tab // ""' <<<"$lj")"
     elif jq -e --arg a "$name" 'any((.result.agents // .agents // [])[]?; .name == $a)' >/dev/null <<<"$agents"; then
-        fail_start "an agent named $name runs that this lane does not own"; return 1
+        fail_start "an agent named $name runs that is not this node's previous agent (the lane does not own it, or node $node did not run with it)"; return 1
     else
     # the tab, recorded around its create
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent | awk '/^ENTRY/ {print $2}')"
