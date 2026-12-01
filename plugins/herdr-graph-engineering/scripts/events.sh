@@ -139,9 +139,9 @@ hook)
         [ -n "$command" ] || usage "events.sh hook add --name NAME --command CMD [filters] [--timeout S]"
         ! looks_secret "$command" || die "SECRET: that looks like a token, key or password; it is never stored" 2
         mkdir -p "$HOOKS" || die "CANNOT WRITE $HOOKS" 1
-        jq -cn --arg name "$name" --arg command "$command" --argjson filter "$FILTER_JSON" --argjson timeout "${timeout:-30}" \
+        { jq -cn --arg name "$name" --arg command "$command" --argjson filter "$FILTER_JSON" --argjson timeout "${timeout:-30}" \
             '{name: $name, command: $command, filter: $filter, timeout: $timeout}' >"$HOOKS/.$name.$$" &&
-            mv -f "$HOOKS/.$name.$$" "$HOOKS/$name.json" || die "CANNOT WRITE $HOOKS/$name.json" 1
+            mv -f "$HOOKS/.$name.$$" "$HOOKS/$name.json"; } || die "CANNOT WRITE $HOOKS/$name.json" 1
         printf 'HOOK %s\n' "$name" ;;
     list)
         set -- "$HOOKS"/*.json
