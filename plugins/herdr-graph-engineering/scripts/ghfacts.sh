@@ -141,7 +141,8 @@ nwo_of() {
 
 # wants REPO: {urls: [...], branches: [...]}: what the open lanes of the repository need read now.
 # A recorded or mentioned pull request already known MERGED (or a final mentioned CLOSED) is left out.
-# A lane file that yq or jq cannot read is never left out silently: "lane file F could not be read:
+# Only YAML objects are lane files (the repository's done.yaml, a list, lives here too). A lane
+# file that yq or jq cannot read is never left out silently: "lane file F could not be read:
 # <error>" on stderr and exit 1, after the other files (the cycle then marks the facts unknown).
 wants() {
     local d f one ef all="" rc=0
@@ -149,7 +150,7 @@ wants() {
     ef="$(mktemp)" || return 1
     for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
-        if ! one="$(yq -o=json '.' "$f" 2>"$ef" | jq -c "($PR_JQ)"' as $url | select((.lane // "") != "" and (.state // "") != "closed")
+        if ! one="$(yq -o=json '.' "$f" 2>"$ef" | jq -c "objects | ($PR_JQ)"' as $url | select((.lane // "") != "" and (.state // "") != "closed")
             | (.facts.pr.state // "") as $ps
             | ([(.facts.mentioned // [])[] | select(.state == "MERGED" or .state == "CLOSED") | .url]) as $final
             | (.facts.pr.url // $url) as $own
