@@ -1,5 +1,5 @@
 // Things the user must see whatever else the footer says: a view file that is
-// missing or bad, and lanes that need the user but the filter hides. They get
+// missing or bad, the GitHub facts stale line, and lanes that need the user but the filter hides. They get
 // their own footer lines, so no action message, filter text or popup can
 // cover them. Pure: the same snapshot and rows give the same alerts.
 
@@ -11,6 +11,7 @@ export const MAX_ALERT_LINES = 3;
 
 export function alertsFor(snap: ViewSnapshot, rows: readonly Row[]): string[] {
   const alerts: string[] = [...(snap.problems ?? [])];
+  if (snap.ghStale) alerts.push(snap.ghStale);
   const shownNeeds = new Set(rows.flatMap((r) => (r.kind === 'lane' && r.lane.section === 'needs' ? [r.key] : [])));
   const hiddenLanes = snap.lanes.filter((l) => l.section === 'needs' && !shownNeeds.has(`${l.root}#${l.lane}`)).length;
   const shownOrch = new Set(rows.flatMap((r) => (r.kind === 'orch' && r.first ? [r.id] : [])));

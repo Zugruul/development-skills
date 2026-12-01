@@ -37,7 +37,7 @@ export interface GraphNode {
   readonly human: string | null;
   readonly gate: GateProgress | null;
   readonly progress: string;
-  /** Mock-only for now: start and end times; the plan adds them to view.json. */
+  /** When the node's last run started and ended (view.json, from the lane history); null when unknown. */
   readonly started_at?: string | null;
   readonly ended_at?: string | null;
 }
@@ -122,4 +122,6 @@ export interface ViewSnapshot {
   readonly now: string;
   /** Files that could not be read or parsed; their last good lanes stay. */
   readonly problems?: readonly string[];
+  /** "GitHub facts stale since ..." while the facts fetcher is stale, else empty or missing. */
+  readonly ghStale?: string;
 }
