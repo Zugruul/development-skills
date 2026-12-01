@@ -60,7 +60,8 @@ export function sessionNeeds(session: string, text: string): OrchestratorNeed[] 
   for (const n of raw) {
     if (!isObject(n) || typeof n['id'] !== 'number') continue;
     const prompts = Array.isArray(n['prompts']) ? n['prompts'].filter((p): p is string => typeof p === 'string') : [];
-    needs.push({session, id: n['id'], text: typeof n['text'] === 'string' ? n['text'] : '', prompts});
+    const title = typeof n['title'] === 'string' && n['title'] !== '' ? {title: n['title']} : {};
+    needs.push({session, id: n['id'], ...title, text: typeof n['text'] === 'string' ? n['text'] : '', prompts});
   }
   return needs;
 }

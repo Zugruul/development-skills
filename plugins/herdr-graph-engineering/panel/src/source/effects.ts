@@ -19,6 +19,10 @@ export const mockEffects: Effects = {
       case 'openUrl': return `mock: open ${effect.url}`;
       case 'sendAnswer': return `mock: answer sent to ${effect.lane.owner} for ${effect.lane.lane}: "${effect.text}"`;
       case 'typePrompt': return `mock: typed "${effect.text}" in ${effect.session} (no Enter)`;
+      case 'dismiss':
+        return effect.target.kind === 'orch'
+          ? `mock: session.sh del --session ${effect.target.session} --list needs --id ${effect.target.id}`
+          : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
       case 'closeLane':
         return effect.lane.section === 'closed'
           ? `mock: lane.sh clear --lane ${effect.lane.lane}`
@@ -28,3 +32,34 @@ export const mockEffects: Effects = {
     }
   },
 };
+
+/** The reason a lane question dismissed in the panel records (lane.sh withdraw --reason). */
+export const DISMISS_REASON = 'dismissed by the user in the panel';
+
+/** Runs `bash` with these arguments, no shell; resolves with stdout, rejects with the first stderr line. */
+export type RunBash = (cmd: 'bash', args: readonly string[]) => Promise<string>;
+
+/**
+ * The real effects the panel runs itself: the [x] of a NEEDS YOU title, through the plugin's own
+ * scripts (session.sh del, lane.sh withdraw). No gh call, never an answer. The store awaits the
+ * command outside the render path, so a slow script never blocks a frame. Every other effect
+ * goes to `rest` (the mock until those are wired).
+ */
+export function scriptEffects(scriptsDir: string, run: RunBash, rest: Effects = mockEffects): Effects {
+  const script = (name: string): string => `${scriptsDir.replace(/\/+$/, '')}/${name}`;
+  return {
+    async run(effect) {
+      if (effect.type !== 'dismiss') return rest.run(effect);
+      const t = effect.target;
+      const args = t.kind === 'orch'
+        ? [script('session.sh'), 'del', '--session', t.session, '--list', 'needs', '--id', String(t.id)]
+        : [script('lane.sh'), 'withdraw', '--repo', effect.lane?.root ?? '', '--lane', effect.lane?.lane ?? '', '--id', String(t.id), '--reason', DISMISS_REASON];
+      try {
+        await run('bash', args);
+        return `dismissed: ${effect.title}`;
+      } catch (err) {
+        return `could not dismiss "${effect.title}": ${err instanceof Error ? err.message : String(err)}`;
+      }
+    },
+  };
+}

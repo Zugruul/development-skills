@@ -14,7 +14,7 @@ export function alertsFor(snap: ViewSnapshot, rows: readonly Row[]): string[] {
   if (snap.ghStale) alerts.push(snap.ghStale);
   const shownNeeds = new Set(rows.flatMap((r) => (r.kind === 'lane' && r.lane.section === 'needs' ? [r.key] : [])));
   const hiddenLanes = snap.lanes.filter((l) => l.section === 'needs' && !shownNeeds.has(`${l.root}#${l.lane}`)).length;
-  const shownOrch = new Set(rows.flatMap((r) => (r.kind === 'orch' && r.first ? [r.id] : [])));
+  const shownOrch = new Set(rows.flatMap((r) => (r.kind === 'title' && r.dismiss.kind === 'orch' ? [r.id] : [])));
   const hiddenOrch = snap.needs.filter((n) => !shownOrch.has(`O${n.session}:${n.id}`)).length;
   const hidden = hiddenLanes + hiddenOrch;
   if (hidden > 0) alerts.push(`${hidden} that need you hidden by the filter (Esc clears it)`);

@@ -37,7 +37,8 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const alertsAll = alertsFor(inp.snap, rows);
   const alerts = alertLines(alertsAll);
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts));
-  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT};
+  // the list starts at screen column 2: the app's one column of padding
+  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, listWidth: inp.listWidth, listLeft: 2};
   const lane = selectedLane(state, base);
   let detail: Extent = NO_EXTENT;
   if (state.mode === 'detail' && lane) {

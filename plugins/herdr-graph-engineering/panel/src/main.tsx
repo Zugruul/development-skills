@@ -11,7 +11,7 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {bigFixture, FIXTURE} from './model/fixture.js';
-import {mockEffects} from './source/effects.js';
+import {mockEffects, scriptEffects} from './source/effects.js';
 import {FILE_SOURCE_DEFAULTS} from './source/file-source.js';
 import {LiveSource} from './source/live-source.js';
 import {MockSource, type ViewSource} from './source/view-source.js';
@@ -57,6 +57,9 @@ const source: ViewSource = mock
       watch: !has('--poll-only'),
       clockMs: 30_000,
     });
+// the [x] of a NEEDS YOU title runs the plugin's scripts; the mock shows what it would run
+const scriptsDir = fileURLToPath(new URL('../../scripts/', import.meta.url));
+const effects = mock ? mockEffects : scriptEffects(scriptsDir, run);
 const w = Number(flag('--width') ?? 0);
 const h = Number(flag('--height') ?? 0);
 
@@ -65,7 +68,7 @@ process.stdout.write('\x1b]0;herdr-graph-panel\x07'); // the title toggle and re
 const probe = process.argv.includes('--probe');
 let firstFrame = true;
 const app = render(
-  <App source={source} effects={mockEffects} size={w && h ? {columns: w, rows: h} : undefined}
+  <App source={source} effects={effects} size={w && h ? {columns: w, rows: h} : undefined}
     mouse={!process.argv.includes('--no-mouse')} showTimings={process.argv.includes('--timings')} />,
   {
     incrementalRendering: true,
