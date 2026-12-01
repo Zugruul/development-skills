@@ -57,6 +57,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-01
+
+- feat(herdr-graph-engineering): auto-compact skill and a 40% startup question (#676) (`8bd4fd0b`)
+
+### v0.53.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): NEEDS YOU entries have a short title and an [x] that dismisses them (#675) (`37d28ace`)
+
 ### v0.52.1 — 2026-12-01
 
 - fix(herdr-graph-engineering): a plain-text ask of a settled agent shows NEEDS YOU (#672) (`2bae7c7c`)
