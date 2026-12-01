@@ -281,6 +281,10 @@ view_read() {
 # A lane's open, done or closed, from the engine's stored state (src/state.sh). A file not yet
 # migrated has no state: it reads as open.
 # shellcheck disable=SC2016,SC2034
+# A lane file with an agent node stored done with result fail, the form of PR #651 (yq -e; engine.sh
+# migrate_dir and lane.sh migrate turn each such node into a failed one, once).
+# shellcheck disable=SC2016
+OLD_FAIL_YQ='.graph as $g | [(.nodes // {}) | to_entries[] | select(.value.status == "done" and .value.result == "fail" and ($g[.key].agent // null) != null)] | length > 0'
 LSTATUS_JQ='def lstatus: if .state == "closed" then "closed" elif .state == "done" then "done" else "open" end;'
 lane_status() { # lane file -> open, done or closed
     case "$(yq -r '.state // ""' "$1" 2>/dev/null)" in

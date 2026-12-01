@@ -682,6 +682,30 @@ line_out() { # line index -> the line as drawn: the selected element's rows star
     printf '%s' "$l"
 }
 
+# remap: the row map of the next draw, with nothing printed. A wheel burst skips its draws; a click
+# read in the same burst must hit the rows the notches scrolled to. The layout is reused (no jq).
+remap() { # width, height (0: every line, unscrolled)
+    local h="$2"
+    if [ "$V_OPEN" -eq 1 ]; then
+        [ "$h" -gt 0 ] || h=24
+        view_build "$1" "$h"
+        return 0
+    fi
+    PANE_H="$h"
+    layout "$1" "$interval" "$sel"
+    if [ "$h" -eq 0 ]; then
+        SCROLL=0
+        find_cursor
+        place 0 -1
+        screen_map -1
+    else
+        list_room "$h"
+        scroll_view "$1" "$LIST_ROOM"
+        place "$1" "$LIST_ROOM"
+        screen_map "$LIST_ROOM"
+    fi
+}
+
 frame() { # width, interval, selected, height (0: every line, unscrolled): one frame as text, the footer on its last lines
     local h="${4:-0}" r room
     PANE_H="$h"
@@ -837,7 +861,7 @@ close_lane() { # lane JSON
             [ "$(jq -r '.finished // false' <<<"$1")" = true ] || return 0
             if [ -z "$owner" ]; then
                 MSG="no orchestrator owns $name; close it in its chat"
-            elif herdr agent prompt "$owner" "Clean up lane $name ($root): the user pressed close on it in the graph panel. Offer your cleanup step as usual: confirm with the user, remove its worktree (never --force), then lane.sh close." >/dev/null 2>&1; then
+            elif herdr agent prompt "$owner" "Clean up lane $name ($root): the user pressed close on it in the graph panel. Confirm with the user, then engine.sh close --lane $name --repo $root --yes (it releases what the lane created; a worktree with changes stops the close)." >/dev/null 2>&1; then
                 MSG="asked $owner to clean up $name"
             else
                 MSG="could not reach $owner; close $name in its chat"
@@ -1239,7 +1263,7 @@ case "${1:-}" in
     exit 0 ;;
 --frame)
     shift
-    w=48 interval="$(configured_interval)" sel=0 feed=0 rowmap=0 height=0 view="" MSG=""
+    w=48 interval="$(configured_interval)" sel=0 feed=0 rowmap=0 height=0 view="" MSG="${GRAPH_PANEL_NOTE:-}"
     while [ $# -gt 0 ]; do
         case "$1" in
             --width) w="$2"; shift 2 ;;
@@ -1276,7 +1300,7 @@ case "${1:-}" in
             # a burst of wheel notches is drawn once, as in the live loop
             case "$KEY" in
                 wheelup | wheeldown)
-                    [ "${BASH_VERSINFO[0]}" -lt 4 ] || ! { [ "$HAS_PENDING" -eq 1 ] || read -t 0; } || continue ;;
+                    [ "${BASH_VERSINFO[0]}" -lt 4 ] || ! { [ "$HAS_PENDING" -eq 1 ] || read -t 0; } || { remap "$w" "$height"; continue; } ;;
             esac
             frame "$w" "$interval" "$sel" "$height" >/dev/null
         done
@@ -1308,7 +1332,7 @@ esac
 require_tools jq yq git herdr
 FETCH_PRS=1
 interval="$(configured_interval)"
-sel=0 MSG=""
+sel=0 MSG="${GRAPH_PANEL_NOTE:-}" # the launcher's reason when the Ink panel did not start (panel-ink.sh)
 reset_view
 filters_load
 key_hint
@@ -1385,6 +1409,8 @@ while :; do
     if [ "$DIRTY" -eq 1 ] && ! { case "$KEY" in drag | wheelup | wheeldown) true ;; *) false ;; esac && [ "${BASH_VERSINFO[0]}" -ge 4 ] && { [ "$HAS_PENDING" -eq 1 ] || read -t 0; }; }; then
         draw
         DIRTY=0
+    elif [ "$DIRTY" -eq 1 ]; then
+        case "$KEY" in wheelup | wheeldown) remap "$TERM_COLS" "$TERM_ROWS" ;; esac
     fi
     wait_s=$((interval - (SECONDS - LAST_READ)))
     [ "$wait_s" -ge 1 ] || wait_s=1

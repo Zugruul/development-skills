@@ -11,9 +11,27 @@
 # writes one line to ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/gh-refused.log: the time, the
 # path, the caller (script:line function) and the gh arguments, with values that look secret masked.
 # No other variable lifts the refusal on these paths.
+#
+# The budget: GitHub's limits are per user, so every gh call of every lane, repository, session
+# and process takes a token from ONE bucket per user, under a lock:
+#   ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/gh/budget       "tokens(milli) at backoff_until fails why"
+#   ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/gh/budget.lock  (mkdir; a dead holder's lock is removed)
+# The bucket holds at most HERDR_GRAPH_GH_BURST tokens (5) and refills HERDR_GRAPH_GH_PER_MIN per
+# minute (20; 0 turns the rate off, the backoff stays). A call with no token waits for the next one
+# when it comes within HERDR_GRAPH_GH_WAIT seconds (20), else it does not run.
+# The backoff: a call whose answer is a rate limit (HTTP 429, "rate limit", "secondary rate limit",
+# "abuse detection", "submitted too quickly", RATE_LIMITED) stops every gh call of the user until
+# Retry-After when the answer gives it, else x-ratelimit-reset when x-ratelimit-remaining is 0, else
+# 60 s doubled per limited answer in a row, at most 15 min. Nothing retries: the caller gets the
+# error, and the next call before that time does not run. A call that succeeds clears the count.
+# A call that does not run (budget or backoff) exits 76 and prints "GitHub calls wait: <why>" on stderr.
+# gh's stdout and stderr pass through unchanged; callers keep stderr in their stored error
+# (gh_read below), never in /dev/null.
 # bash 3.2 (macOS), Linux and WSL.
 
 GH_REFUSED_EXIT=75
+GH_DEFER_EXIT=76
+GH_DEFER_WHY=""
 
 # gh_refused: 0 (and the reason on stdout) when gh must not run here, else 1
 gh_refused() {
@@ -43,13 +61,201 @@ gh_refuse_log() {
 # gh_installed: 0 when the gh binary is on PATH
 gh_installed() { command -v "${GRAPH_GH:-gh}" >/dev/null 2>&1; }
 
-# gh_call ARGS...: gh ARGS, or exit 75 on a refused path (see above)
+gh_state_dir() { printf '%s/herdr-graph/gh' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
+gh_num() { case "${1:-}" in '' | *[!0-9-]* | -) printf '%s' "${2:-0}" ;; *) printf '%s' "$1" ;; esac; }
+gh_iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf '%s' "$1"; }
+
+# gh_budget_lock / gh_budget_unlock: the per-user lock around the budget file (5 s at most)
+gh_budget_lock() {
+    local dir l tries=0 pid
+    dir="$(gh_state_dir)"
+    l="$dir/budget.lock"
+    mkdir -p "$dir" 2>/dev/null || return 1
+    until mkdir "$l" 2>/dev/null; do
+        pid="$(cat "$l/pid" 2>/dev/null)"
+        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then rm -rf "${l:?}"; continue; fi
+        if [ -z "$pid" ] && [ -n "$(find "$l" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then rm -rf "${l:?}"; continue; fi
+        tries=$((tries + 1))
+        [ "$tries" -lt 50 ] || return 1
+        sleep 0.1
+    done
+    printf '%s\n' "$$" >"$l/pid"
+}
+gh_budget_unlock() { rm -rf "$(gh_state_dir)/budget.lock"; }
+
+# gh_budget_read: sets B_TOK B_AT B_UNTIL B_FAILS B_WHY from the budget file (a full bucket when none)
+gh_budget_read() {
+    local line burst
+    burst="$(gh_num "${HERDR_GRAPH_GH_BURST:-}" 5)"
+    [ "$burst" -ge 1 ] || burst=1
+    line="$(head -1 "$(gh_state_dir)/budget" 2>/dev/null)"
+    read -r B_TOK B_AT B_UNTIL B_FAILS B_WHY <<<"$line"
+    B_TOK="$(gh_num "${B_TOK:-}" $((burst * 1000)))" B_AT="$(gh_num "${B_AT:-}" "$(date +%s)")"
+    B_UNTIL="$(gh_num "${B_UNTIL:-}" 0)" B_FAILS="$(gh_num "${B_FAILS:-}" 0)" B_WHY="${B_WHY:-}"
+}
+gh_budget_write() {
+    local f
+    f="$(gh_state_dir)/budget"
+    printf '%s %s %s %s %s\n' "$B_TOK" "$B_AT" "$B_UNTIL" "$B_FAILS" "$B_WHY" >"$f.$$" 2>/dev/null && mv "$f.$$" "$f" 2>/dev/null
+}
+
+# gh_take: 0 when the call may run (after a short wait for the next token); 1 with GH_DEFER_WHY set
+gh_take() {
+    local now rate burst max cap wait
+    GH_DEFER_WHY=""
+    rate="$(gh_num "${HERDR_GRAPH_GH_PER_MIN:-}" 20)" burst="$(gh_num "${HERDR_GRAPH_GH_BURST:-}" 5)"
+    max="$(gh_num "${HERDR_GRAPH_GH_WAIT:-}" 20)"
+    [ "$burst" -ge 1 ] || burst=1
+    cap=$((burst * 1000))
+    # a state folder that cannot be written does not stop the user's command
+    gh_budget_lock || { mkdir -p "$(gh_state_dir)" 2>/dev/null && { GH_DEFER_WHY="the gh budget lock is busy"; return 1; }; return 0; }
+    gh_budget_read
+    now="$(date +%s)"
+    if [ "$B_UNTIL" -gt "$now" ]; then
+        gh_budget_unlock
+        GH_DEFER_WHY="GitHub limited the calls; next try at $(gh_iso "$B_UNTIL")${B_WHY:+ ($B_WHY)}"
+        return 1
+    fi
+    if [ "$rate" -le 0 ]; then gh_budget_unlock; return 0; fi
+    [ "$now" -le "$B_AT" ] || B_TOK=$((B_TOK + (now - B_AT) * rate * 1000 / 60))
+    [ "$B_TOK" -le "$cap" ] || B_TOK="$cap"
+    B_AT="$now"
+    if [ "$B_TOK" -ge 1000 ]; then
+        B_TOK=$((B_TOK - 1000))
+        gh_budget_write; gh_budget_unlock
+        return 0
+    fi
+    # the time until this call's token, ceiling; a token taken ahead (B_TOK below 0) queues the next
+    wait=$(((1000 - B_TOK) * 60 / (rate * 1000) + 1))
+    if [ "$wait" -gt "$max" ]; then
+        gh_budget_write; gh_budget_unlock
+        GH_DEFER_WHY="the gh budget is spent ($rate a minute, $burst at once); the next call in ${wait}s"
+        return 1
+    fi
+    B_TOK=$((B_TOK - 1000))
+    gh_budget_write; gh_budget_unlock
+    sleep "$wait"
+    return 0
+}
+
+# gh_limited TEXT: 0 when gh's answer is a rate limit (primary or secondary)
+gh_limited() {
+    printf '%s' "$1" | grep -qiE 'rate limit|abuse detection|submitted too quickly|HTTP 429|RATE_LIMITED|^HTTP/[0-9.]+ 429'
+}
+
+# gh_backoff_set UNTIL WHY [same]: no gh call of the user before UNTIL (epoch); a later time already
+# set stays; "same" does not count one more limited answer (the caller saw the one gh_call counted)
+gh_backoff_set() {
+    gh_budget_lock || return 0
+    gh_budget_read
+    [ "$1" -le "$B_UNTIL" ] || B_UNTIL="$1"
+    [ "${3:-}" = same ] || B_FAILS=$((B_FAILS + 1))
+    B_WHY="$(printf '%s' "$2" | tr '\r\n\t' '   ' | cut -c1-200)"
+    gh_budget_write; gh_budget_unlock
+}
+
+# gh_backoff_until: the epoch before which no gh call runs, or 0; GH_BACKOFF_WHY its reason
+gh_backoff_until() {
+    gh_budget_read
+    GH_BACKOFF_WHY="$B_WHY"
+    if [ "$B_UNTIL" -gt "$(date +%s)" ]; then printf '%s' "$B_UNTIL"; else printf 0; fi
+}
+
+# gh_after RC OUT-FILE ERR-FILE: the backoff after a limited answer; a success clears the count
+gh_after() {
+    local rc="$1" text hdr ra rem reset now delay c msg
+    if [ "$rc" -eq 0 ]; then
+        gh_budget_read
+        [ "$B_FAILS" -eq 0 ] || { gh_budget_lock && { gh_budget_read; B_FAILS=0 B_WHY=""; gh_budget_write; gh_budget_unlock; }; }
+        return 0
+    fi
+    text="$(head -c 4000 "$3" 2>/dev/null; head -c 4000 "$2" 2>/dev/null)"
+    gh_limited "$text" || return 0
+    hdr="$(tr -d '\r' <"$2" 2>/dev/null | awk '/^$/ {exit} {print}')"
+    ra="$(awk -F': *' 'tolower($1) == "retry-after" {print $2; exit}' <<<"$hdr")"
+    rem="$(awk -F': *' 'tolower($1) == "x-ratelimit-remaining" {print $2; exit}' <<<"$hdr")"
+    reset="$(awk -F': *' 'tolower($1) == "x-ratelimit-reset" {print $2; exit}' <<<"$hdr")"
+    now="$(date +%s)"
+    gh_budget_read
+    if [ -n "$ra" ] && [ -z "${ra//[0-9]/}" ]; then delay="$ra"
+    elif [ "$rem" = 0 ] && [ -n "$reset" ] && [ -z "${reset//[0-9]/}" ] && [ "$reset" -gt "$now" ]; then delay=$((reset - now))
+    else
+        delay=60 c=0
+        while [ "$c" -lt "$B_FAILS" ] && [ "$delay" -lt 900 ]; do delay=$((delay * 2)) c=$((c + 1)); done
+        [ "$delay" -le 900 ] || delay=900
+    fi
+    msg="$(grep -iE 'rate limit|abuse|too quickly|429' <<<"$text" | grep -viE '^(retry-after|x-ratelimit)' | head -1)"
+    gh_backoff_set $((now + delay)) "${msg:-rate limited}"
+}
+
+# gh_call ARGS...: gh ARGS through the guard, the budget and the backoff (see above)
 gh_call() {
-    local why
+    local why of ef rc
     if why="$(gh_refused)"; then
         gh_refuse_log "$why" "$@"
         printf 'gh refused on the %s: gh %s\n' "$why" "${1:-}${2:+ $2}" >&2
         return "$GH_REFUSED_EXIT"
     fi
-    "${GRAPH_GH:-gh}" "$@"
+    if ! gh_take; then
+        gh_refuse_log "waits: $GH_DEFER_WHY" "$@"
+        printf 'GitHub calls wait: %s (gh %s)\n' "$GH_DEFER_WHY" "${1:-}${2:+ $2}" >&2
+        return "$GH_DEFER_EXIT"
+    fi
+    of="$(mktemp "${TMPDIR:-/tmp}/herdr-gh-out.XXXXXX" 2>/dev/null)" || of=""
+    ef="$(mktemp "${TMPDIR:-/tmp}/herdr-gh-err.XXXXXX" 2>/dev/null)" || ef=""
+    if [ -z "$of" ] || [ -z "$ef" ]; then
+        [ -z "$of" ] || rm -f "$of"
+        [ -z "$ef" ] || rm -f "$ef"
+        "${GRAPH_GH:-gh}" "$@"
+        return
+    fi
+    "${GRAPH_GH:-gh}" "$@" >"$of" 2>"$ef"
+    rc=$?
+    cat "$of"
+    cat "$ef" >&2
+    gh_after "$rc" "$of" "$ef"
+    rm -f "$of" "$ef"
+    return "$rc"
+}
+
+# gh_read DIR ARGS...: gh ARGS in DIR; sets GH_OUT (stdout), GH_ERR (stderr, one line, for the stored
+# error) and GH_RC, and returns GH_RC. Not in a subshell: the caller reads the three.
+GH_OUT="" GH_ERR="" GH_RC=0
+gh_read() {
+    local dir="$1" ef
+    shift
+    ef="$(mktemp "${TMPDIR:-/tmp}/herdr-gh-read.XXXXXX" 2>/dev/null)" || ef=/dev/null
+    GH_OUT="$(cd "$dir" 2>/dev/null && gh_call "$@" 2>"$ef")"
+    GH_RC=$?
+    GH_ERR=""
+    [ "$ef" = /dev/null ] || { GH_ERR="$(grep -v '^[[:space:]]*$' "$ef" | tr '\r\n\t' '   ' | sed 's/  */ /g; s/ *$//' | cut -c1-300)"; rm -f "$ef"; }
+    [ -n "$GH_ERR" ] || [ "$GH_RC" -eq 0 ] || GH_ERR="gh exited $GH_RC"
+    return "$GH_RC"
+}
+
+# The facts cache of a repository (<lane folder>/gh-facts.json, written by ghfacts.sh). Needs
+# lane_dir (src/common.sh). A pull request of the repository is under .prs["<number>"], one of
+# another repository under .foreign["<url>"].
+gh_cache_file() { printf '%s/gh-facts.json' "$(lane_dir "$1")"; }
+# gh_cache_pr REPO URL: the cached pull request, or nothing
+gh_cache_pr() {
+    jq -c --arg u "$2" '($u | capture("github\\.com/(?<o>[^/]+/[^/]+)/pull/(?<k>[0-9]+)")) as $m
+        | (if ($m.o | ascii_downcase) == ((.repo // "") | ascii_downcase) then (.prs // {})[$m.k] else (.foreign // {})[$u] end) // empty' \
+        "$(gh_cache_file "$1")" 2>/dev/null
+}
+# gh_cache_update REPO JQ-ARGS...: change the cache file (a temporary file, then mv); none: nothing
+gh_cache_update() {
+    local f tmp
+    f="$(gh_cache_file "$1")"
+    shift
+    [ -f "$f" ] || return 0
+    tmp="$(mktemp "$f.XXXXXX" 2>/dev/null)" || return 0
+    if jq -c "$@" "$f" >"$tmp" 2>/dev/null; then mv "$tmp" "$f"; else rm -f "$tmp"; fi
+}
+# gh_cache_patch REPO URL JSON: merge JSON into the cached pull request (a fresh read, a merge, a
+# ready), so the next check reads it from the cache and does not call gh again
+gh_cache_patch() {
+    gh_cache_update "$1" --arg u "$2" --argjson p "$3" '($u | capture("github\\.com/(?<o>[^/]+/[^/]+)/pull/(?<k>[0-9]+)")) as $m
+        | if ($m.o | ascii_downcase) == ((.repo // "") | ascii_downcase) then .prs[$m.k] = ((.prs // {})[$m.k] // {}) + $p
+          else .foreign[$u] = ((.foreign // {})[$u] // {}) + $p end'
 }

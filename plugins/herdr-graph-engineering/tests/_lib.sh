@@ -44,7 +44,7 @@ lane_close_fixture() { # runner repo lane: close a lane the checked way (a test 
         [ "$(yq -r '.state // ""' "$f")" = "done" ] || lane_done "$f"
         yq -i 'del(.paused) | (select((.pr // "") != "" and ((.facts.pr.state // "") | test("^(MERGED|CLOSED)$") | not)) | .facts.pr.state) = "CLOSED"' "$f"
     fi
-    "$1" lane close --repo "$2" --lane "$3" --permission "test fixture"
+    HERDR_GRAPH_ENGINE_CLOSE=1 "$1" lane close --repo "$2" --lane "$3" --permission "test fixture"
 }
 
 lane_closed_file() { # repo lane: an old lane file closed while it was open (before only a DONE lane

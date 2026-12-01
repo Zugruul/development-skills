@@ -158,7 +158,7 @@ check "nothing is released before the answer" "unconfirmed" "$(yq -r '.owned[] |
 ot engine tick --repo "$O_REPO" >/dev/null 2>&1
 check "a second tick asks nothing" "1" "$(yq -r '[.questions[] | select(.source == "old-resources")] | length' "$O_REPO/.git/herdr-graph/o1.yaml")"
 lane_done "$O_REPO/.git/herdr-graph/o1.yaml"
-check "an unconfirmed entry blocks the close" "unconfirmed" "$(ot lane close --repo "$O_REPO" --lane o1 --permission "the user said yes" 2>&1)"
+check "an unconfirmed entry blocks the close" "unconfirmed" "$(HERDR_GRAPH_ENGINE_CLOSE=1 ot lane close --repo "$O_REPO" --lane o1 --permission "the user said yes" 2>&1)"
 
 rm -rf "$S_TMP"
 unset XDG_CONFIG_HOME

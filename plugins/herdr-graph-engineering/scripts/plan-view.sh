@@ -8,11 +8,14 @@
 #   plan-view.sh newest   --lane L --dir D               the newest revision's path
 #   plan-view.sh render   --lane L --dir D               write <lane>-plan-r<N>.html; print its path
 #   plan-view.sh question --lane L --dir D [--no-retry] [--plain]
-#       the question: the plan's first lines (3 to 5), "changed since the version you saw: ..." from its
-#       "## Changes since revision <n>" section, the open decisions (its "## Decisions" lines), then
-#       the options, recommended first: Approve | See visual plan (HTML) | See Markdown plan |
-#       Request changes (no Request changes when the approve node has no retry edge). --plain: the
-#       options lettered A-D with both absolute paths, for a client without a question tool.
+#       labelled lines for a TL;DR-first question: SUMMARY (the "## TL;DR" section, up to 3 lines; else
+#       the first plain line and SUMMARY FALLBACK; else SUMMARY MISSING), RISKS (the "## Risks" lines, or
+#       RISKS NOT LISTED), RISK HINT (a line outside "## Risks" with a risk word), CHANGED (from "## Changes
+#       since revision <n>"), PREVIEW Approve (the "## Decisions" lines), OPTIONS, recommended first:
+#       Approve | See visual plan (HTML) | See Markdown plan | Request changes (no Request changes when
+#       the approve node has no retry edge), and one OPTION line each with its one sentence. --plain:
+#       the options lettered A-D with both absolute paths and "Detail: <md>", for a client without a
+#       question tool.
 #   plan-view.sh open md|html --lane L --dir D          show one view, then ASK AGAIN (a view is never
 #       an answer): in Herdr a tab of the lane's workspace (a pager, or the system opener); without
 #       Herdr both absolute paths
@@ -87,16 +90,37 @@ newest) printf '%s\n' "$md" ;;
 render) render "$md" ;;
 question)
     [ -f "$html" ] || render "$md" >/dev/null
-    awk '/^#/ || /^```/ { if (/^```/) skip = !skip; next } !skip && NF { print; n++ } n == 5 { exit }' "$md" | head -5
+    # labelled lines; the orchestrator builds the short question from them (running.md, "The approval question")
+    summary="$(section "$md" '^## TL;DR' | sed 's/^[-*] *//' | head -3)"
+    if [ -n "$summary" ]; then
+        awk '{ print "SUMMARY " $0 }' <<<"$summary"
+    else
+        summary="$(awk '/^```/ { skip = !skip; next } skip { next }
+                        /^## / { sec = ($0 ~ /^## (Decisions|Changes since revision|Risks)/); next }
+                        /^#/ || sec || !NF { next } { print; exit }' "$md")"
+        if [ -n "$summary" ]; then printf 'SUMMARY %s\nSUMMARY FALLBACK\n' "$summary"; else echo "SUMMARY MISSING"; fi
+    fi
+    if grep -q '^## Risks' "$md"; then
+        section "$md" '^## Risks' | sed 's/^[-*] *//; s/^/RISKS /'
+    else echo "RISKS NOT LISTED"; fi
+    hints="$(awk '/^## / { risks = ($0 ~ /^## Risks/); next } /^#/ || risks || !NF { next }
+                  tolower($0) ~ /secret|token|password|credential|push|force|delete|drop|rm -rf|reset --hard|migration|irreversible|cannot be undone/' "$md")"
+    [ -z "$hints" ] || head -10 <<<"$hints" | sed 's/^/RISK HINT /'
+    [ "$(grep -c . <<<"$hints")" -le 10 ] || printf 'RISK HINT ... %s more lines name a risk word: read the plan\n' "$(($(grep -c . <<<"$hints") - 10))"
     changed="$(section "$md" '^## Changes since revision' | sed 's/^[-*] *//' | paste -sd ';' - | sed 's/;/; /g')"
-    [ -z "$changed" ] || printf 'changed since the version you saw: %s\n' "$changed"
-    section "$md" '^## Decisions' | sed 's/^[-*] *//'
+    [ -z "$changed" ] || printf 'CHANGED %s\n' "$changed"
     if [ "$plain" -eq 1 ]; then
         printf 'A. Approve (with every recommended decision)\nB. See visual plan (HTML): %s\nC. See Markdown plan: %s\n' "$html" "$md"
         [ "$noretry" -eq 1 ] || printf 'D. Request changes\n'
-        printf 'Or write a decision choice, for example "S4 b".\n'
-    elif [ "$noretry" -eq 1 ]; then echo "Approve | See visual plan (HTML) | See Markdown plan"
-    else echo "Approve | See visual plan (HTML) | See Markdown plan | Request changes"; fi ;;
+        printf 'Or write a decision choice, for example "S4 b".\nDetail: %s\n' "$md"
+    else
+        decisions="$(section "$md" '^## Decisions' | sed 's/^[-*] *//')"
+        if [ -n "$decisions" ]; then awk '{ print "PREVIEW Approve: " $0 }' <<<"$decisions"; else echo "PREVIEW Approve: (no open decisions)"; fi
+        if [ "$noretry" -eq 1 ]; then echo "OPTIONS Approve | See visual plan (HTML) | See Markdown plan"
+        else echo "OPTIONS Approve | See visual plan (HTML) | See Markdown plan | Request changes"; fi
+        printf 'OPTION Approve: the implementer starts with the recommended decisions.\nOPTION See visual plan (HTML): opens it, then asks again.\nOPTION See Markdown plan: opens it, then asks again.\n'
+        [ "$noretry" -eq 1 ] || echo "OPTION Request changes: the plan goes back to the planner."
+    fi ;;
 open)
     [ -f "$html" ] || render "$md" >/dev/null
     target="$md"; [ "$view" = md ] || target="$html"

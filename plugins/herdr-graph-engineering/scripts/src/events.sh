@@ -195,9 +195,10 @@ reconcile() { # session, full
 
 owned_view() { # orchestrator name
     local v
-    # on the panel and event paths view.json as it is (--cached): no tick is run or requested
+    # on the panel path view.json as it is (--cached): no tick is run or requested; an event reads
+    # a current view, so its events follow the agents' live state
     local c=()
-    [ -z "${HERDR_GRAPH_PANEL:-}${HERDR_GRAPH_EVENT:-}" ] || c=(--cached)
+    [ -z "${HERDR_GRAPH_PANEL:-}" ] || c=(--cached)
     v="$(bash "$HERE/status.sh" --json --no-gh ${c[@]+"${c[@]}"} 2>/dev/null)" || v='[]'
     jq -c --arg o "$1" '[.[] | select(.owner == $o and .section != "closed")]' <<<"${v:-[]}"
 }

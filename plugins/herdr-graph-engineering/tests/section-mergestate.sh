@@ -9,7 +9,7 @@ M_REPO="$M_TMP/repo"
 git init -q -b main "$M_REPO" && git -C "$M_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 printf '.env\n' >>"$M_REPO/.git/info/exclude"
 M_CONFIG_OLD="${XDG_CONFIG_HOME:-}"; export XDG_CONFIG_HOME="$M_TMP/config"
-ms() { local s="$1"; shift; (cd "$M_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_PLUGIN_ID && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$M_TMP" GH_STUB_DIR="$M_TMP" HERDR_ENV=1 NO_COLOR=1 && gh_run "$s" "$@"); }
+ms() { local s="$1"; shift; (cd "$M_REPO" && { [ "$s" != merge ] || gh_stub_cache "$M_REPO" "$M_TMP"; } && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_PLUGIN_ID && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$M_TMP" GH_STUB_DIR="$M_TMP" HERDR_ENV=1 NO_COLOR=1 && gh_run "$s" "$@"); }
 printf '{}' >"$M_TMP/state.json"
 mg() { git -C "$M_TMP/wt-$1" -c user.name=t -c user.email=t@t "${@:2}"; }
 mlane() { # lane pattern pr-number

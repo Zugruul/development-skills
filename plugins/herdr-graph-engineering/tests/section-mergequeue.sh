@@ -8,7 +8,7 @@ Q_TMP="$(mktemp -d)"
 Q_REPO="$Q_TMP/repo"
 git init -q -b main "$Q_REPO" && git -C "$Q_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 Q_CONFIG_OLD="${XDG_CONFIG_HOME:-}"; export XDG_CONFIG_HOME="$Q_TMP/config"
-qs() { local s="$1"; shift; (cd "$Q_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$Q_TMP" GH_STUB_DIR="$Q_TMP" HERDR_ENV=1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+qs() { local s="$1"; shift; (cd "$Q_REPO" && { [ "$s" != merge ] || gh_stub_cache "$Q_REPO" "$Q_TMP"; } && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$Q_TMP" GH_STUB_DIR="$Q_TMP" HERDR_ENV=1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 printf '{}' >"$Q_TMP/state.json"; printf '{}' >"$Q_TMP/gh.json"; : >"$Q_TMP/gh.log"
 qg() { git -C "$Q_TMP/wt-$1" -c user.name=t -c user.email=t@t "${@:2}"; }
 qlane() { # lane pr-number queued_at

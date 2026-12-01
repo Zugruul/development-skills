@@ -1,0 +1,275 @@
+// The panel's state and its one transition function. Pure: no I/O, no clock.
+// Side effects (focus an agent, open a URL, send an answer) come back as an
+// Effect value; the app runs it and reports the outcome with a message.
+
+import {laneKey} from '../model/derive.js';
+import {ID_SEP, isSelectable, rowLaneKey, type Row} from '../model/rows.js';
+import {clampScroll as clampWindow} from '../model/scroll.js';
+import type {Lane} from '../model/types.js';
+import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
+
+export type Popup =
+  | {readonly kind: 'answer'; readonly key: string; readonly draft: string; readonly scroll: number}
+  | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear'}
+  | {readonly kind: 'help'; readonly scroll: number}
+  | {readonly kind: 'alerts'; readonly scroll: number};
+
+export interface PanelState {
+  readonly flipped: ReadonlySet<string>;
+  readonly allClosed: boolean;
+  readonly filter: string;
+  readonly filterEditing: boolean;
+  readonly cursorId: string | null;
+  readonly scroll: number;
+  readonly mode: 'list' | 'detail';
+  readonly tab: DetailTab;
+  /** First line of the detail tab's body on screen. */
+  readonly detailScroll: number;
+  readonly popup: Popup | null;
+  readonly message: string;
+}
+
+export type Effect =
+  | {readonly type: 'focusAgent'; readonly lane: Lane}
+  | {readonly type: 'openUrl'; readonly url: string}
+  | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly text: string}
+  | {readonly type: 'typePrompt'; readonly session: string; readonly text: string}
+  | {readonly type: 'closeLane'; readonly lane: Lane}
+  | {readonly type: 'refresh'};
+
+/** What update needs besides the state: the rows on screen and the list's height. */
+export interface Context {
+  readonly rows: readonly Row[];
+  readonly lanes: ReadonlyMap<string, Lane>;
+  readonly listHeight: number;
+  /** Lines and rows of the scrollable views, from model/layout.ts and the line models. */
+  readonly detail: Extent;
+  readonly popup: Extent;
+}
+
+export interface Extent {
+  readonly total: number;
+  readonly rows: number;
+}
+
+export const NO_EXTENT: Extent = {total: 0, rows: 1};
+
+export const INITIAL: PanelState = {
+  flipped: new Set(),
+  allClosed: false,
+  filter: '',
+  filterEditing: false,
+  cursorId: null,
+  scroll: 0,
+  mode: 'list',
+  tab: 'graph',
+  detailScroll: 0,
+  popup: null,
+  message: '',
+};
+
+const WHEEL_STEP = 3;
+
+/** Where the cursor is in `rows`, following its lane when its row is gone. */
+export function cursorIndex(state: PanelState, rows: readonly Row[]): number {
+  if (state.cursorId === null) return -1;
+  const exact = rows.findIndex((r) => r.id === state.cursorId);
+  if (exact >= 0) return exact;
+  const laneId = state.cursorId.split(ID_SEP)[0];
+  return rows.findIndex((r) => r.id === laneId);
+}
+
+/** The lane the cursor is on, if any. */
+export function selectedLane(state: PanelState, ctx: Context): Lane | null {
+  const row = ctx.rows[cursorIndex(state, ctx.rows)];
+  const key = row ? rowLaneKey(row) : null;
+  return key ? ctx.lanes.get(key) ?? null : null;
+}
+
+function clampScroll(scroll: number, rows: number, height: number): number {
+  const room = Math.ceil(height * 0.3); // blank room under the last row, as today
+  return Math.max(0, Math.min(scroll, rows + room - height));
+}
+
+function keepVisible(scroll: number, index: number, height: number): number {
+  if (index < 0) return scroll;
+  if (index < scroll) return index;
+  if (index >= scroll + height) return index - height + 1;
+  return scroll;
+}
+
+function moveTo(state: PanelState, ctx: Context, index: number): PanelState {
+  const row = ctx.rows[index];
+  if (!row) return state;
+  const scroll = clampScroll(keepVisible(state.scroll, index, ctx.listHeight), ctx.rows.length, ctx.listHeight);
+  return {...state, cursorId: row.id, scroll, message: ''};
+}
+
+function step(state: PanelState, ctx: Context, delta: number): PanelState {
+  const from = cursorIndex(state, ctx.rows);
+  let i = from < 0 ? (delta > 0 ? -1 : ctx.rows.length) : from;
+  for (let left = Math.abs(delta); left > 0; ) {
+    i += Math.sign(delta);
+    const row = ctx.rows[i];
+    if (!row) break;
+    if (isSelectable(row)) {
+      left -= 1;
+      if (left === 0) return moveTo(state, ctx, i);
+    }
+  }
+  return state;
+}
+
+function withFlip(flipped: ReadonlySet<string>, key: string): ReadonlySet<string> {
+  const next = new Set(flipped);
+  if (next.has(key)) next.delete(key); else next.add(key);
+  return next;
+}
+
+/** One intent → the next state and, at most, one effect to run. */
+export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
+  const lane = selectedLane(state, ctx);
+  const row = ctx.rows[cursorIndex(state, ctx.rows)];
+
+  // A popup takes every intent first.
+  if (state.popup) return updatePopup(state, state.popup, intent, ctx);
+  if (state.filterEditing) return [updateFilter(state, intent), null];
+
+  if (intent.type === 'alerts') return [{...state, popup: {kind: 'alerts', scroll: 0}}, null];
+  if (state.mode === 'detail') {
+    const next = scrolled(state.detailScroll, intent, ctx.detail);
+    if (next !== null) return [{...state, detailScroll: next}, null];
+  }
+
+  switch (intent.type) {
+    case 'move': return [step(state, ctx, intent.delta), null];
+    case 'page': return [step(state, ctx, intent.direction * Math.max(1, ctx.listHeight - 2)), null];
+    case 'edge': {
+      const idx = intent.to === 'first' ? ctx.rows.findIndex(isSelectable) : ctx.rows.findLastIndex(isSelectable);
+      return [moveTo(state, ctx, idx), null];
+    }
+    case 'nextNeeds': {
+      const from = cursorIndex(state, ctx.rows);
+      const isNeed = (r: Row): boolean => r.kind === 'lane' && r.lane.section === 'needs';
+      let idx = ctx.rows.findIndex((r, i) => i > from && isNeed(r));
+      if (idx < 0) idx = ctx.rows.findIndex(isNeed);
+      return [idx < 0 ? {...state, message: 'nothing needs you'} : moveTo(state, ctx, idx), null];
+    }
+    case 'activate': {
+      if (!row) return [state, null];
+      if (state.mode === 'detail') return [state, null];
+      switch (row.kind) {
+        case 'lane': return [{...state, mode: 'detail', tab: 'graph', detailScroll: 0}, null];
+        case 'pr': return [state, {type: 'openUrl', url: row.url}];
+        case 'prompt': return [state, {type: 'typePrompt', session: row.session, text: row.text}];
+        case 'more': return [{...state, allClosed: true}, null];
+        case 'question': return lane ? [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null] : [state, null];
+        default: return [state, null];
+      }
+    }
+    case 'back':
+      if (state.mode === 'detail') return [{...state, mode: 'list'}, null];
+      if (state.filter) return [{...state, filter: '', scroll: 0, message: 'filter cleared'}, null];
+      return [{...state, message: ''}, null];
+    case 'fold': {
+      if (!lane || row?.kind === 'more') return [row?.kind === 'more' ? {...state, allClosed: intent.open !== false} : state, null];
+      const key = laneKey(lane);
+      const head = ctx.rows.find((r) => r.kind === 'lane' && r.key === key);
+      const folded = head?.kind === 'lane' && head.folded;
+      if (intent.open === true && !folded) return [state, null];
+      if (intent.open === false && folded) return [state, null];
+      return [{...state, flipped: withFlip(state.flipped, key), cursorId: `L${key}`}, null];
+    }
+    case 'tab': {
+      if (state.mode !== 'detail') return [state, null];
+      const i = DETAIL_TABS.indexOf(state.tab);
+      const next = DETAIL_TABS[(i + intent.delta + DETAIL_TABS.length) % DETAIL_TABS.length] ?? 'graph';
+      return [{...state, tab: next, detailScroll: 0}, null];
+    }
+    case 'answer':
+      if (!lane?.question) return [{...state, message: lane ? `${lane.lane} asks nothing` : 'select a lane first'}, null];
+      return [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null];
+    case 'goTo':
+      return lane ? [state, {type: 'focusAgent', lane}] : [{...state, message: 'select a lane first'}, null];
+    case 'openPr': {
+      const url = row?.kind === 'pr' ? row.url : lane?.prs[0]?.url;
+      return url ? [state, {type: 'openUrl', url}] : [{...state, message: 'no pull request here'}, null];
+    }
+    case 'refresh': return [{...state, message: 'refresh requested'}, {type: 'refresh'}];
+    case 'close':
+      if (!lane || !(lane.section === 'done' || lane.section === 'closed')) {
+        return [{...state, message: 'x closes a DONE or CLOSED lane'}, null];
+      }
+      return [{...state, popup: {kind: 'confirm', key: laneKey(lane), verb: lane.section === 'closed' ? 'clear' : 'close'}}, null];
+    case 'help': return [{...state, popup: {kind: 'help', scroll: 0}}, null];
+    case 'filterStart': return [{...state, filterEditing: true, message: ''}, null];
+    case 'wheel':
+      return [{...state, scroll: clampScroll(state.scroll + intent.lines * WHEEL_STEP, ctx.rows.length, ctx.listHeight)}, null];
+    case 'click': {
+      const idx = state.scroll + intent.line;
+      const target = ctx.rows[idx];
+      if (!target || !isSelectable(target)) return [state, null];
+      const next = moveTo(state, ctx, idx);
+      // A second click on the selected row acts on it, as Enter does.
+      return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
+    }
+    case 'text': case 'erase': case 'submit':
+      return [state, null];
+  }
+}
+
+/**
+ * The new first line of a scrollable view for a scroll intent, or null when the
+ * intent does not scroll. Up/Down: 1 line; PgUp/PgDn: a window less one line;
+ * the wheel: 3 lines a notch; g/G: top/bottom.
+ */
+export function scrolled(scroll: number, intent: Intent, ext: Extent): number | null {
+  const page = Math.max(1, ext.rows - 2);
+  let next: number;
+  switch (intent.type) {
+    case 'move': next = scroll + intent.delta; break;
+    case 'page': next = scroll + intent.direction * page; break;
+    case 'wheel': next = scroll + intent.lines * WHEEL_STEP; break;
+    case 'edge': next = intent.to === 'first' ? 0 : Number.MAX_SAFE_INTEGER; break;
+    default: return null;
+  }
+  return clampWindow(next, ext.total, ext.rows);
+}
+
+function updateFilter(state: PanelState, intent: Intent): PanelState {
+  switch (intent.type) {
+    case 'text': return {...state, filter: state.filter + intent.text, scroll: 0};
+    case 'erase': return {...state, filter: state.filter.slice(0, -1), scroll: 0};
+    case 'submit': return {...state, filterEditing: false};
+    case 'back': return {...state, filterEditing: false, filter: '', scroll: 0};
+    default: return state;
+  }
+}
+
+function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Context): [PanelState, Effect | null] {
+  const closed = {...state, popup: null};
+  if (intent.type === 'back') return [closed, null];
+  if (popup.kind !== 'confirm') {
+    const next = scrolled(popup.scroll, intent, ctx.popup);
+    if (next !== null) return [{...state, popup: {...popup, scroll: next}}, null];
+  }
+  switch (popup.kind) {
+    case 'help':
+      return [intent.type === 'help' || intent.type === 'submit' ? closed : state, null];
+    case 'alerts':
+      return [intent.type === 'alerts' || intent.type === 'submit' ? closed : state, null];
+    case 'confirm': {
+      if (intent.type !== 'submit' && intent.type !== 'close') return [state, null];
+      const lane = ctx.lanes.get(popup.key);
+      return lane ? [closed, {type: 'closeLane', lane}] : [closed, null];
+    }
+    case 'answer': {
+      if (intent.type === 'text') return [{...state, popup: {...popup, draft: popup.draft + intent.text}}, null];
+      if (intent.type === 'erase') return [{...state, popup: {...popup, draft: popup.draft.slice(0, -1)}}, null];
+      if (intent.type !== 'submit') return [state, null];
+      const lane = ctx.lanes.get(popup.key);
+      if (!lane || !popup.draft.trim()) return [{...state, message: 'type an answer first'}, null];
+      return [closed, {type: 'sendAnswer', lane, text: popup.draft.trim()}];
+    }
+  }
+}

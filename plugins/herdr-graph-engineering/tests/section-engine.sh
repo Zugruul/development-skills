@@ -96,6 +96,21 @@ check "with the reason" "BAD MOVE" "$out"
 out="$(en lane transition --repo "$E_REPO" --lane pa --to sleeping --reason test 2>&1)"; rc=$?
 check_rc "an unknown state is refused" 2 "$rc"
 
+echo "== engine: view.json has node times and its version (the Ink panel) =="
+en lane new --repo "$E_REPO" --lane tm --pattern pair --idea x --gate true >/dev/null
+enode tm impl running
+enode tm impl "done" --result pass
+enode tm tests running
+en engine tick --repo "$E_REPO" >/dev/null 2>&1
+tmnode() { jq -r --arg n "$1" '.[] | select(.lane == "tm") | .nodes[] | select(.node == $n) | "\(.started_at) \(.ended_at)"' "$E_DIR/view.json"; }
+impl_start="$(yq -r '[.history[] | select(test(" impl running( |$)"))][-1] | split(" ")[0]' "$E_DIR/tm.yaml")"
+impl_end="$(yq -r '[.history[] | select(test(" impl done( |$)"))][-1] | split(" ")[0]' "$E_DIR/tm.yaml")"
+check "a done node has the start and end times of its history" "$impl_start $impl_end" "$(tmnode impl)"
+check_absent "a done node's times are not null" "null" "$(tmnode impl)"
+check "a running node has its start time and no end time" "Z null" "$(tmnode tests)"
+check "a node that never ran has no times" "null null" "$(tmnode review)"
+check "every entry has view_version 1" "1" "$(jq -r '[.[] | .view_version] | unique | map(tostring) | join(",")' "$E_DIR/view.json")"
+
 echo "== engine: the tick orders lanes by priority, then FIFO =="
 en lane set --repo "$E_REPO" --lane fa --key priority --value emergency >/dev/null
 check "the emergency lane comes first" "fa" "$(en engine tick --repo "$E_REPO" | head -1 | awk '{print $2}')"

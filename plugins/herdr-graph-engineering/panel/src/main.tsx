@@ -1,0 +1,86 @@
+// Entry: node dist/panel.mjs [--mock] [--big N] [--live] [--timings] [--no-mouse] [--width W --height H]
+//        [--view-dir DIR]... [--poll-only] [--poll-ms N] [--dump-fixture FILE] [--probe] [--exit-after MS]
+// Real data by default (LiveSource): the lane folders from scripts/panel-sources.sh,
+// or the given --view-dir folders; the session needs; the GitHub stale line.
+// --mock (or --big, --live) shows the fixture instead.
+
+import {render} from 'ink';
+import {execFile} from 'node:child_process';
+import {writeFileSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {bigFixture, FIXTURE} from './model/fixture.js';
+import {mockEffects} from './source/effects.js';
+import {FILE_SOURCE_DEFAULTS} from './source/file-source.js';
+import {LiveSource} from './source/live-source.js';
+import {MockSource, type ViewSource} from './source/view-source.js';
+import {App} from './ui/App.js';
+
+function flag(name: string): string | undefined {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+const has = (name: string): boolean => process.argv.includes(name);
+
+/** Runs a command without a shell; resolves with its stdout. */
+function run(cmd: string, args: readonly string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, {maxBuffer: 16 * 1024 * 1024, timeout: 30_000}, (err, stdout, stderr) => {
+      if (err) reject(new Error(String(stderr).trim().split('\n')[0] || err.message));
+      else resolve(stdout);
+    });
+  });
+}
+
+const big = Number(flag('--big') ?? 0);
+const mock = has('--mock') || big > 0 || has('--live');
+const dump = flag('--dump-fixture');
+if (dump) {
+  writeFileSync(dump, JSON.stringify((big > 0 ? bigFixture(big) : FIXTURE).lanes));
+  process.exit(0);
+}
+const viewDirs = process.argv.flatMap((a, i) => (a === '--view-dir' && process.argv[i + 1] ? [process.argv[i + 1] as string] : []));
+const state = join(process.env['XDG_STATE_HOME'] || join(homedir(), '.local', 'state'), 'herdr-graph');
+const sourcesScript = fileURLToPath(new URL('../../scripts/panel-sources.sh', import.meta.url));
+const source: ViewSource = mock
+  ? new MockSource(big > 0 ? bigFixture(big) : FIXTURE, has('--live') ? 3000 : 0)
+  : new LiveSource({
+      ...(viewDirs.length ? {laneDirs: viewDirs} : {}),
+      discover: async () => (await run('bash', [sourcesScript])).split('\n').filter((l) => l !== ''),
+      registryPath: join(state, 'repos'),
+      sessionDir: join(state, 'sessions'),
+      ghStatusPath: join(state, 'gh', 'status.json'),
+      sessionToJson: (path) => run('yq', ['-o=json', '.', path]),
+      pollMs: Number(flag('--poll-ms') ?? FILE_SOURCE_DEFAULTS.pollMs),
+      debounceMs: FILE_SOURCE_DEFAULTS.debounceMs,
+      watch: !has('--poll-only'),
+      clockMs: 30_000,
+    });
+const w = Number(flag('--width') ?? 0);
+const h = Number(flag('--height') ?? 0);
+
+process.stdout.write('\x1b]0;herdr-graph-panel\x07'); // the title toggle and restore look for
+// --probe: print the time from process start to the first frame on stderr, then exit.
+const probe = process.argv.includes('--probe');
+let firstFrame = true;
+const app = render(
+  <App source={source} effects={mockEffects} size={w && h ? {columns: w, rows: h} : undefined}
+    mouse={!process.argv.includes('--no-mouse')} showTimings={process.argv.includes('--timings')} />,
+  {
+    incrementalRendering: true,
+    maxFps: 60,
+    patchConsole: false,
+    onRender: () => {
+      if (!probe || !firstFrame) return;
+      firstFrame = false;
+      process.stderr.write(`first frame ${(process.uptime() * 1000).toFixed(0)} ms\n`);
+      setImmediate(() => app.unmount());
+    },
+  },
+);
+// --exit-after MS: end after MS (the idle spawn test)
+const exitAfter = Number(flag('--exit-after') ?? 0);
+if (exitAfter > 0) setTimeout(() => app.unmount(), exitAfter);
+await app.waitUntilExit();
+process.exit(0);

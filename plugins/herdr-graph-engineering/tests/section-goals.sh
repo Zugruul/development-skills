@@ -405,6 +405,8 @@ pn checkout-retry impl running --goal "Fix the 2 failing panel tests of the chec
 # started 12 minutes ago
 ago="$(date -u -d '12 minutes ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-12M +%Y-%m-%dT%H:%M:%SZ)"
 A="$ago" yq -i '.goals[0].started = strenv(A)' "$PD/checkout-retry.yaml"
+# the panel reads view.json as it is: the loop's tick (here status.sh) brings in a change made by hand
+pp status --json --repo "$P_REPO" >/dev/null
 out="$(pframe 60)"
 check "the goal line shows the node and the goal" "◎ impl: Fix the 2 failing panel tests" "$out"
 check "and its age at the end" "· 12m" "$out"
