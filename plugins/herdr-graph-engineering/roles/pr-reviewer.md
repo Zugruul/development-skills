@@ -16,6 +16,7 @@ Run `pwd` and check the checkout is at the pull request's head commit. Read the 
 - Change no tracked file, branch or index. Temporary test files carry your agent name as a prefix and are removed before you finish.
 - Your agent runs in its normal mode, not a read-only one: these rules are the boundary, and the orchestrator checks afterwards that the checkout is unchanged. Write the draft to `{output_path}`, outside the checkout.
 - No personal data and no AI attribution in anything you write. Never read secrets or credential files.
+- Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 
 ## Tools and sources
 The pull request (`gh pr view`, `gh api` on its reviews and comments), the code at the head commit, the other checkouts named in the brief, tests.

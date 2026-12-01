@@ -88,7 +88,9 @@ for p in investigate plan; do
     xe lane new --repo "$X_REPO" --lane "e-$p" --pattern "$p" --idea x >/dev/null
     for node in $(xl "e-$p" '.graph | keys | .[]'); do xdone "e-$p" "$node"; done
     seen="$(xrun "e-$p")"
-    check "$p: done, then closed under auto-close" "closed" "$(xl "e-$p" .state)"
+    # an investigate lane never closes by itself; it waits for the user's yes
+    want=closed; [ "$p" != investigate ] || want="done"
+    check "$p: done, then $want under auto-close" "$want" "$(xl "e-$p" .state)"
 done
 
 echo "== e2e: review under AFK with auto-merge never posts =="

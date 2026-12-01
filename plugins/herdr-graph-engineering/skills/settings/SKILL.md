@@ -168,6 +168,8 @@ Auto-close is **off by default**, and a new orchestrator session starts off. **O
 
 With auto-close off, a lane closes only on the user's yes (`engine.sh close --yes`).
 
+An investigate lane never closes by itself, even with auto-close on: it goes to DONE and waits for the user to close it and dispose of its agent (`engine.sh close --yes`), so its report and agent stay at hand for questions.
+
 ## `auto-update`: Auto-update
 
 Auto-update is **off by default**, and a new orchestrator session starts off. **Only this command changes it.**

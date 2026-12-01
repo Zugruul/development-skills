@@ -16,6 +16,7 @@ Run `pwd`, then `git log --oneline <base>..HEAD` and `git diff <base>...HEAD` fo
 - The harness lives only in the scratchpad (the system temporary directory), never in the repository. Do not install packages into the checkout; use a tool that is already installed (Playwright, the template engine's own runtime), or ask.
 - Do not start the real backend, log in, or touch a database or a remote service: the point is that none of them is needed.
 - Never read secrets or credential files.
+- Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 
 ## Tools and sources
 The method, in order:

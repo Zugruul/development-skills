@@ -95,5 +95,18 @@ dc lane node --repo "$DC_REPO" --lane ad --node work --status "done" --result pa
 check "a finished adopt lane is done" "done" "$(yq -r .state "$DC_DIR/ad.yaml")"
 check "and engine.sh close --yes closes it" "CLOSED ad" "$(dc engine close --repo "$DC_REPO" --lane ad --yes 2>&1)"
 
+echo "== directclose: an investigate lane never closes by itself =="
+dcdone iv
+dc session autoclose on --repo "$DC_REPO" --lane iv >/dev/null 2>&1
+dc session autoclose on >/dev/null 2>&1
+out="$(dc engine tick --repo "$DC_REPO" --no-gh 2>&1)"
+check "auto-close on: the investigate lane stays done" "done" "$(yq -r .state "$DC_DIR/iv.yaml")"
+check "its file stays open" "open" "$(dcopen iv)"
+check "the user is asked to close it" "Close lane iv?" "$(yq -r '[.questions[] | select(.kind == "close" and .answer == null) | .text] | join(" | ")' "$DC_DIR/iv.yaml")"
+check "and the user's yes closes it" "CLOSED iv" "$(dc engine close --repo "$DC_REPO" --lane iv --yes 2>&1)"
+dc session autoclose off >/dev/null 2>&1
+check "the settings skill says so" "An investigate lane never closes by itself" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
+check "references/closing.md says so" "An investigate lane never closes by itself" "$(cat "$PLUGIN/references/closing.md")"
+
 rm -rf "$DC_TMP"
 unset -f dc dcopen dcdone dcclose

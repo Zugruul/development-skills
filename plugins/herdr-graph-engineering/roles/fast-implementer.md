@@ -20,6 +20,7 @@ Run `pwd` and read the repository's commit message rules. Go straight to the cod
 - When the gate fails and you are sent back, fix exactly what it reports and commit again; then push as the `## Pull request` section says, so it reaches the same pull request.
 - When the brief names checks, run exactly those (in place of the one-test rule above), then commit (and push, when the brief says to push) at once. Run any other check you choose only after that; a problem it finds becomes a new commit. Never hold a finished commit.
 - Follow the repository's commit message format. No AI attribution or co-author lines.
+- Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 
 ## Tools and sources
 The repository and its tests. Nothing else unless the brief needs it.
