@@ -24,6 +24,7 @@ billing_not_started() { # owner/repo, check run id
         notes="$GH_OUT"
         if jq -e --arg m "The job was not started because recent account payments have failed or your spending limit needs to be increased" \
             'type == "array" and length > 0 and all(.[]; (.message // "") | startswith($m))' >/dev/null 2>&1 <<<"$notes"; then v=true; else v=false; fi
+        # shellcheck disable=SC2016  # a jq program: $i and $v are jq variables
         gh_cache_update "$repo" --arg i "$2" --argjson v "$v" '.billing[$i] = $v'
     fi
     [ "$v" = true ]

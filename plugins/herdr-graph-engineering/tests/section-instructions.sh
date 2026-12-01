@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # single quotes: literal skill and role text
 # section-instructions.sh -- sourced by run-tests.sh; do not run standalone.
 # The instructions (plan C.10, G.8, H; required items 4 and 5): one short orchestrate skill that
 # runs the engine and does its lines; the approval options named once; the "no lane stays blocked"
