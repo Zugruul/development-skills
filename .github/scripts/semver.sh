@@ -8,11 +8,14 @@
 # unrelated to HEAD or not an ancestor of HEAD (a force push) is refused: nothing is committed.
 # Content decides, never a commit subject:
 # - a plugin counts when the range changed one of its paths (README.md and tests/ alone do not);
-# - L, the newest first-parent commit of the range that changed the plugin's version: the
-#   plugin is bumped only when L..HEAD (else BASE..HEAD) still changes it, so a version an
-#   earlier commit set is kept (BUMP UNCHANGED), and a later change gets its own step;
-# - the step comes from the subjects of the commits that change the plugin (bump-at-merge.sh
-#   --plugin); without a feat or breaking subject it is patch.
+# - L, the newest commit of the range that set the version HEAD has, different from every
+#   parent's and from BASE's (a merge that only inherits a version, also one from BASE, sets
+#   none): the plugin is bumped only when a commit after L that BASE does not have changes it
+#   (plugin_log), so a version an earlier commit set is kept (BUMP UNCHANGED), and a later
+#   change gets its own step; without L every change since BASE counts;
+# - the step comes from the subjects of the commits that change the plugin and that BASE does
+#   not have (bump-at-merge.sh --plugin --exclude BASE); without a feat or breaking subject it
+#   is patch.
 # The bumps are one commit, "chore(release): <plugin> <version>[, ...]". This script never
 # pushes. It refuses a checkout with any change or a git operation in progress, and on a failure
 # after that it puts the checkout back as it found it (untracked files are named, never removed).
@@ -97,22 +100,37 @@ if [ -z "$plugins" ]; then
     trap - EXIT
     exit 0
 fi
-commits="$(g rev-list --first-parent "$from..HEAD")" || die "SEMVER REFUSED: could not list $from..HEAD" 6
+commits="$(g rev-list --topo-order --parents "$from..HEAD")" || die "SEMVER REFUSED: could not list $from..HEAD" 6
 
 released=""
 for name in $plugins; do
-    # the newest first-parent commit that changed this plugin's version
-    pfrom="$from"
-    while IFS= read -r c; do
-        [ -n "$c" ] || continue
-        if [ "$(version_in "$repo" "$c" "$name")" != "$(version_in "$repo" "$c^1" "$name")" ]; then pfrom="$c"; break; fi
-    done <<<"$commits"
-    still="$(changed_plugins "$repo" "$pfrom" HEAD)" || die "SEMVER REFUSED: could not compare $pfrom with HEAD" 6
-    if ! grep -qxF -- "$name" <<<"$still"; then
-        echo "BUMP UNCHANGED $name $(version_in "$repo" HEAD "$name")"
-        continue
+    # The bumps the push brings: commits that set the version HEAD has, different from every
+    # parent's (a merge that only inherits a version brings none, even one from the push base).
+    # A version equal to the base's is no bump of this push. The newest such commit is the
+    # bump's base; the others, and the push base, are left out of what is still unreleased.
+    now="$(version_in "$repo" HEAD "$name")"
+    pfrom="$from" also=()
+    if [ "$now" != "$(version_in "$repo" "$from" "$name")" ]; then
+        while read -r c parents; do
+            [ -n "$c" ] && [ "$(version_in "$repo" "$c" "$name")" = "$now" ] || continue
+            new=1
+            for p in $parents; do
+                if [ "$(version_in "$repo" "$p" "$name")" = "$now" ]; then new=""; break; fi
+            done
+            [ -n "$new" ] || continue
+            if [ "$pfrom" = "$from" ]; then pfrom="$c"; else also+=("$c"); fi
+        done <<<"$commits"
     fi
-    rc=0; out="$(bash "$bump" --repo "$repo" --base "$pfrom" --plugin "$name")" || rc=$?
+    excl=(--exclude "$from")
+    for c in "${also[@]+"${also[@]}"}"; do excl+=(--exclude "$c"); done
+    if [ "$pfrom" != "$from" ]; then
+        rest="$(plugin_log "$repo" "$pfrom" HEAD "$name" "$from" "${also[@]+"${also[@]}"}")" || die "SEMVER REFUSED: could not read the commits of $name" 6
+        if [ -z "$rest" ]; then
+            echo "BUMP UNCHANGED $name $now"
+            continue
+        fi
+    fi
+    rc=0; out="$(bash "$bump" --repo "$repo" --base "$pfrom" --plugin "$name" "${excl[@]}")" || rc=$?
     printf '%s\n' "$out"
     [ "$rc" -eq 0 ] || exit "$rc"
     case "$out" in

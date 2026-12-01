@@ -34,17 +34,29 @@ changed_plugins() { # repo, base, head
     done <<<"$(counting_paths <<<"$paths" | cut -d/ -f2 | sort -u)"
 }
 
-# plugin_subjects REPO FROM HEAD PLUGIN: the subjects of the non-merge commits in FROM..HEAD that
-# change a path that counts for PLUGIN (counting_paths), newest first. The step of a one-plugin
-# bump comes from these alone: a feat of another plugin, or of README.md, is not this plugin's.
-plugin_subjects() {
-    local list c s paths
-    list="$(git -C "$1" log --no-merges --format='%H %s' "$2..$3")" || return 1
+# plugin_log REPO FROM HEAD PLUGIN [EXCLUDE...]: "<hash> <subject>" of the non-merge commits in
+# FROM..HEAD, less the commits each EXCLUDE has, that change a path that counts for PLUGIN
+# (counting_paths), newest first. semver.sh excludes the push base: a commit the base already
+# had is released, even when the merge that brought it sits after FROM.
+plugin_log() {
+    local repo="$1" plugin="$4" revs=("$2..$3") x list c s paths
+    shift 4
+    for x in "$@"; do revs+=("^$x"); done
+    list="$(git -C "$repo" log --no-merges --format='%H %s' "${revs[@]}" --)" || return 1
     while read -r c s; do
         [ -n "$c" ] || continue
-        paths="$(git -C "$1" diff-tree --root --no-commit-id --name-only -r "$c" -- "plugins/$4")" || return 1
-        [ -z "$(counting_paths <<<"$paths")" ] || printf '%s\n' "$s"
+        paths="$(git -C "$repo" diff-tree --root --no-commit-id --name-only -r "$c" -- "plugins/$plugin")" || return 1
+        [ -z "$(counting_paths <<<"$paths")" ] || printf '%s %s\n' "$c" "$s"
     done <<<"$list"
+}
+
+# plugin_subjects REPO FROM HEAD PLUGIN [EXCLUDE...]: the subjects of plugin_log, newest first.
+# The step of a one-plugin bump comes from these alone: a feat of another plugin, or of
+# README.md, is not this plugin's.
+plugin_subjects() {
+    local out
+    out="$(plugin_log "$@")" || return 1
+    [ -z "$out" ] || cut -d' ' -f2- <<<"$out"
 }
 
 # active_operation REPO: the names of the git operations in progress (a merge, a rebase, a

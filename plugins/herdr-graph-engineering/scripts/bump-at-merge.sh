@@ -4,6 +4,7 @@
 # Lanes never bump in their branches: parallel pull requests would fight over one line.
 # Usage:
 #   bump-at-merge.sh [--repo CHECKOUT] [--base REF] [--level patch|minor|major] [--plugin NAME]
+#                    [--exclude REF]...
 # Run it in the lane's checkout (clean, on its branch). The base is origin/HEAD, else
 # origin/main, else main; a remote base is fetched first. For each plugins/<name> the branch
 # changed (README.md and tests/ alone do not count), the version is the base's version plus
@@ -15,6 +16,8 @@
 # says BUMP UNCHANGED and commits nothing. It never pushes. On a failure the branch is left
 # as it was. With --plugin NAME (once), only that plugin is bumped, and its step comes only from
 # the commits that change a path that counts for it: a feat of another plugin is not its step.
+# With --exclude REF (repeatable), the commits REF has are left out of the step too (semver.sh
+# passes the push base, which a merge after the base can bring in again).
 # Exit codes: 0 ok, 1 error, 2 usage, 6 refused (dirty checkout, a git operation in progress,
 # conflict with the base).
 # shellcheck disable=SC2016
@@ -25,14 +28,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/owndiff.sh
 . "$HERE/src/owndiff.sh"
 
-USAGE="bump-at-merge.sh [--repo CHECKOUT] [--base REF] [--level patch|minor|major] [--plugin NAME]"
-repo="$(pwd)" base="" level="" only=""
+USAGE="bump-at-merge.sh [--repo CHECKOUT] [--base REF] [--level patch|minor|major] [--plugin NAME] [--exclude REF]..."
+repo="$(pwd)" base="" level="" only="" excludes=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --base) need_value "$1" $#; base="$2"; shift 2 ;;
         --level) need_value "$1" $#; level="$2"; shift 2 ;;
         --plugin) need_value "$1" $#; [ -z "$only" ] && [ -n "$2" ] || usage "$USAGE"; only="$2"; shift 2 ;;
+        --exclude) need_value "$1" $#; [ -n "$2" ] || usage "$USAGE"; excludes+=("$2"); shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
@@ -54,6 +58,11 @@ if git rev-parse --verify -q "refs/remotes/$base" >/dev/null; then
 fi
 tip="$(git rev-parse --verify -q "$base^{commit}")" || die "BUMP REFUSED: no such base: $base" 6
 fork="$(git merge-base "$tip" HEAD)" || die "BUMP REFUSED: no common history with $base" 6
+not=() nots=() # the excluded commits, and the same as ^commit for git log
+for x in "${excludes[@]+"${excludes[@]}"}"; do
+    c="$(git rev-parse --verify -q "$x^{commit}")" || die "BUMP REFUSED: --exclude is no commit: $x" 6
+    not+=("$c") nots+=("^$c")
+done
 
 # rewrite FILE AWK-ARGS...: replace a file's content in place (its mode stays)
 rewrite() {
@@ -93,9 +102,9 @@ fi
 
 # the subjects that set the step: every commit of the branch, or with --plugin only its own
 if [ -n "$only" ]; then
-    subjects="$(plugin_subjects "$repo" "$tip" HEAD "$only")" || die "BUMP REFUSED: could not read the commits of $only" 6
+    subjects="$(plugin_subjects "$repo" "$tip" HEAD "$only" "${not[@]+"${not[@]}"}")" || die "BUMP REFUSED: could not read the commits of $only" 6
 else
-    subjects="$(git log --no-merges --format=%s "$tip..HEAD")" || die "BUMP REFUSED: could not read the commits" 6
+    subjects="$(git log --no-merges --format=%s "$tip..HEAD" "${nots[@]+"${nots[@]}"}" --)" || die "BUMP REFUSED: could not read the commits" 6
 fi
 asked="$level"
 if [ -z "$level" ]; then
