@@ -57,6 +57,28 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.52.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): TL;DR-first questions and reports (#673) (`3857cdca`)
+
+### v0.51.4 — 2026-12-01
+
+- fix(herdr-graph-engineering): the facts fetcher reports a lane file it cannot read; regression test for #666 (#670) (`fc9ce190`)
+
+### v0.51.3 — 2026-12-01
+
+- fix(herdr-graph-engineering): GitHub cost per repository, not per lane (#668) (`8fb6ff4f`)
+- test(herdr-graph-engineering): verify the panel performance fixes (#662, #663) (#664) (`fcdc0cdb`)
+
+### v0.51.2 — 2026-12-01
+
+- fix(herdr-graph-engineering): the lane type question lists every lane type, ranked (#665) (`c6f04267`)
+- feat(herdr-graph-engineering): browser-check node and browser-checker role (#660) (`6531a933`)
+
+### v0.51.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): findings of the simplify review of #651 (#652) (`cb0f5377`)
+
 ### v0.51.0 — 2026-12-01
 
 - feat(herdr-graph-engineering): the Ink side panel is the default panel (#674) (`abf32ab4`)

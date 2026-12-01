@@ -37,7 +37,7 @@
 #   lane.sh reject --lane L --node N --ref R --text WHY      a claimed result that did not hold: never reported again
 #   lane.sh tab-closed --lane L --node N          record that the node's tab was closed (by close-done.sh)
 #   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit
-#   lane.sh ask --lane L --text Q [--node N] [--kind agent|human|cleanup|merged-early] [--source TEXT]
+#   lane.sh ask --lane L --text Q [--node N] [--kind agent|human|cleanup|merged-early|failed] [--source TEXT]
 #                                                 add an open question (a lane keeps every one); prints QUESTION <id>.
 #                                                 .question holds the open texts, joined with " | "
 #   lane.sh asked --lane L --id N                 record that the question was put to the user
@@ -84,7 +84,9 @@
 #                                                 that starts running again takes it back)
 #   lane.sh claim --lane L --node N [--pid P]     a waiting node becomes starting (engine.sh start), else
 #                                                 STARTED (6); --release [--error T]: back to waiting
-#   lane.sh close --lane L [--permission TEXT]    move the file to closed/ (engine.sh close calls it): only a
+#   lane.sh close --lane L [--permission TEXT]    move the file to closed/. Only inside engine.sh close (its mark
+#                                                 HERDR_GRAPH_ENGINE_CLOSE=1), which checks the permission and reads
+#                                                 the PR again; refused (exit 6) otherwise. Only a
 #                                                 DONE lane, not paused, with the close permission (TEXT: the
 #                                                 user's yes, recorded; or a recorded one; or auto-close on), its
 #                                                 own PR merged or closed; after engine.sh release of every owned
@@ -415,6 +417,11 @@ node)
     case "$result" in '' | pass | changes | fail | question) ;; *) die "--result must be pass, changes, fail or question" 2 ;; esac
     case "$exitc" in '' | *[!0-9]*) [ -z "$exitc" ] || die "--exit must be a number" 2 ;; esac
     yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
+    # one rule for an agent's fail: a failed node, which lane.sh retry and the tick's route take up
+    # (a human node's fail is the user's no and stays done)
+    if [ "$status" = "done" ] && [ "$result" = fail ] && yq -e ".graph[\"$node\"].agent != null" "$file" >/dev/null 2>&1; then
+        status=failed
+    fi
     # the lane's implementer opens the pull request: a pr node records it, so it needs its URL
     if [ "$status" = "done" ] && [ "$result" != fail ] && yq -e ".graph[\"$node\"] | has(\"pr\")" "$file" >/dev/null 2>&1; then
         [[ "$ref" =~ ^https?://[^[:space:]]+$ ]] || die "NO PR URL: pr node $node is done only with --ref <the URL of the pull request the lane's implementer opened>; without one, send the implementer back" 6
@@ -532,7 +539,7 @@ retry)
 ask)
     need_lane
     [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
-    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, cleanup or merged-early" 2 ;; esac
+    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release | failed) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, failed, cleanup or merged-early" 2 ;; esac
     # a human node's own question opens its goal; an agent's question or a retry limit opens none
     hgoal=null
     if [ "$kind" = human ] && [ -n "$node" ] && [ -n "$(NODE="$node" yq -r '.graph[strenv(NODE)].human // ""' "$file")" ]; then
@@ -542,7 +549,7 @@ ask)
     fi
     update "$QJQ$GOAL_JQ"' addq($q; $n; $k; $src; $now)
         | if $h == null or open_at($n) != null then .
-          else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: $text" \
+          else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: ${text%%$'\n'*}" \
         --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
     printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
 asked)
@@ -668,6 +675,9 @@ disposed)
     update '.disposed = {by: $v, at: $now}' "agents disposed of ($value)" --arg v "$value" ;;
 close)
     need_lane
+    # only engine.sh close calls it: the engine checks the permission (the user's yes, a recorded one or
+    # auto-close) and reads the PR again before it; a --permission text alone is no yes
+    [ -n "${HERDR_GRAPH_ENGINE_CLOSE:-}" ] || die "NOT CLOSED: only engine.sh close closes lane $lane: ask the user, then engine.sh close --lane $lane --yes (or auto-close)" 6
     # the checks of engine.sh close (E.8), here where the file moves: a DONE lane, not paused, with
     # the close permission (the user's yes, recorded, or auto-close on), and its own PR not open
     lj="$(read_json "$file")" || die "could not read $file"
@@ -687,15 +697,16 @@ close)
             *) die "NOT CLOSED: PR facts unknown; engine.sh close reads them" 6 ;;
         esac
     fi
-    [ -z "$permission" ] || update '.close_permission = {by: (if $p == "auto-close on" then "auto-close" elif ($p | startswith("close-on-merge")) then "close-on-merge" else "user" end), text: $p, at: $now}' "close permission: $permission" --arg p "$permission"
     # every resource the lane created is released first, by its exact id (engine.sh release; engine.sh
     # close has already done it): a failed or unsure release refuses the close
     if [ -n "$(read_json "$file" | jq -r '[(.owned // [])[] | select(.status | IN("owned", "creating", "unconfirmed"))] | .[0].n // ""')" ]; then
         out="$(bash "$HERE/engine.sh" release --repo "$repo" --lane "$lane" 2>&1)" || die "NOT CLOSED: ${out#NOT RELEASED: }" 6
     fi
+    # the permission is recorded only now, every check passed, in the update before the move
     update "$GOAL_JQ"'
-        reduce [goals[] | select(.ended == null) | .node][] as $n (.;
-              open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed" --argjson sums "$(goal_sums "$file")"
+        (if $p == "" then . else .close_permission = {by: (if $p == "auto-close on" then "auto-close" elif ($p | startswith("close-on-merge")) then "close-on-merge" else "user" end), text: $p, at: $now} end)
+        | reduce [goals[] | select(.ended == null) | .node][] as $n (.;
+              open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed${permission:+ (close permission: $permission)}" --arg p "$permission" --argjson sums "$(goal_sums "$file")"
     mkdir -p "$dir/closed"
     lock "$repo"
     mv "$file" "$dir/closed/$lane.yaml"
@@ -729,6 +740,8 @@ restore)
         ([(.history // [])[] | capture(" state (?<s>[a-z]+) -> closed:") | .s][-1] // "") as $was
         | (if $was == "done" and (unmet_extra | length) == 0 then "done" else "open" end) as $s
         | .restored = $s
+        # a close permission held for that close only: a restored lane closes on a new yes
+        | del(.close_permission)
         | (if $s == "done" then .paused = {by: "user", text: "restored by the user", at: $now} else . end)
         # the goals the close closed are open again
         | (if .goals == null then . else .goals |= map(if .closed_with_lane == true then
@@ -853,12 +866,19 @@ transition)
 migrate)
     need_lane
     if [ -n "$(yq -r '.state // ""' "$file")" ]; then
+        # an agent node stored done with result fail (PR #651): a failed node, as lane.sh node now stores it
+        if yq -e "$OLD_FAIL_YQ" "$file" >/dev/null 2>&1; then  # migrated once
+            update '.graph as $g | .nodes |= with_entries(if .value.status == "done" and .value.result == "fail" and ($g[.key].agent // null) != null then .value.status = "failed" else . end)' \
+                "migrated: an agent node done (fail) is a failed node"
+            mig=1
+        fi
         # the old status writer's keys, once: the engine proves done from the definition of done
         if yq -e 'has("recorded_done") or has("reopen")' "$file" >/dev/null 2>&1; then  # migrated once
             update 'del(.recorded_done, .reopen)' "migrated: recorded done dropped; the engine proves done from the definition of done"
             printf 'MIGRATED %s %s\n' "$lane" "$(yq -r '.state' "$file")"; exit 0
         fi
-        printf 'MIGRATED NOTHING %s\n' "$lane"; exit 0
+        if [ -n "${mig:-}" ]; then printf 'MIGRATED %s %s\n' "$lane" "$(yq -r '.state' "$file")"; else printf 'MIGRATED NOTHING %s\n' "$lane"; fi
+        exit 0
     fi
     # the old stage rule, copied once: status, cleanup and the node states only
     update "$STATE_JQ"'
