@@ -30,6 +30,7 @@ export const sectionColor: Readonly<Record<Section, string | undefined>> = {
   working: theme.amber,
   reviewing: theme.purple,
   landable: theme.green,
+  queued: theme.cyan,
   merged: theme.purple,
   done: theme.green,
   closed: theme.grey,

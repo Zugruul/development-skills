@@ -57,6 +57,26 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.57.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): print every setting at session start and after a compaction (#688) (`bf469439`)
+
+### v0.56.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): queued lanes are graph lanes the engine starts (#683) (`39591537`)
+
+### v0.55.2 — 2026-12-01
+
+- fix(herdr-graph-engineering): Ink panel detail keeps the lane list, tabs switch on click (#679) (`ba1335e7`)
+
+### v0.55.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): Ink panel names each PR check instead of [object Object] (#687) (`a5319e02`)
+
+### v0.55.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): Ink panel runs real actions instead of mocks (#680) (`842c219b`)
+
 ### v0.54.0 — 2026-12-01
 
 - feat(herdr-graph-engineering): browser-check video recording and PR posting, off by default (#682) (`9cca377d`)

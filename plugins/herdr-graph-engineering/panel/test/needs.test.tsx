@@ -12,7 +12,8 @@ import {mockEffects, DISMISS_REASON} from '../src/source/effects.js';
 import {sessionNeeds} from '../src/source/live-source.js';
 import {MockSource} from '../src/source/view-source.js';
 import {INITIAL, NO_EXTENT, update, type Context, type Effect} from '../src/state/update.js';
-import {App, splitWidth} from '../src/ui/App.js';
+import {splitWidth} from '../src/model/layout.js';
+import {App} from '../src/ui/App.js';
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
@@ -87,10 +88,11 @@ test('a very narrow list cuts the title, never the [x]', () => {
   assert.match(t?.text ?? '', /…$/);
 });
 
-// update(): a click on the [x] cell of a title row dismisses that entry
+// update(): a click on the [x] cell of a title row dismisses that entry (a click's column counts from the list's first cell)
 function ctxFor(width = 60): Context {
   const rows = buildRows(TITLED, {...OPT, width});
-  return {rows, lanes: new Map(TITLED.lanes.map((l) => [laneKey(l), l])), listHeight: 40, detail: NO_EXTENT, popup: NO_EXTENT, listWidth: width, listLeft: 2};
+  return {rows, lanes: new Map(TITLED.lanes.map((l) => [laneKey(l), l])), listHeight: 40, detail: NO_EXTENT, popup: NO_EXTENT,
+    layout: {listRows: 40, listWidth: width, detail: null}};
 }
 function clickOn(title: string, col: (width: number) => number, width = 60): Effect | null {
   const ctx = ctxFor(width);
@@ -99,19 +101,19 @@ function clickOn(title: string, col: (width: number) => number, width = 60): Eff
 }
 
 test('a click on [x] of an orchestrator entry asks to remove it', () => {
-  const e = clickOn('Reload the plugins', (w) => 2 + w - 2);
+  const e = clickOn('Reload the plugins', (w) => w - 2);
   assert.deepEqual(e && e.type === 'dismiss' ? e.target : null, {kind: 'orch', session: 'graph', id: 1});
 });
 
 test('a click on [x] of a lane question asks to withdraw it', () => {
-  const e = clickOn('Retry or fail on 409?', (w) => 2 + w - 3);
+  const e = clickOn('Retry or fail on 409?', (w) => w - 3);
   assert.equal(e?.type, 'dismiss');
   assert.equal(e?.type === 'dismiss' && e.target.kind === 'question' ? e.target.id : 0, 1);
   assert.equal(e?.type === 'dismiss' ? e.lane?.lane : '', 'checkout-retry');
 });
 
 test('a click on the title text only selects it', () => {
-  assert.equal(clickOn('Reload the plugins', () => 4), null);
+  assert.equal(clickOn('Reload the plugins', () => 2), null);
 });
 
 test('x on a selected title row dismisses it too', () => {
@@ -121,8 +123,8 @@ test('x on a selected title row dismisses it too', () => {
   assert.equal(e?.type, 'dismiss');
 });
 
-test('the mouse report carries the column', () => {
-  assert.deepEqual(mouseIntents('\x1b[<0;57;3M', 1), [{type: 'click', line: 2, col: 57}]);
+test('the mouse report carries the column, from the list\'s first cell (screen column 2)', () => {
+  assert.deepEqual(mouseIntents('\x1b[<0;57;3M', 1), [{type: 'click', line: 2, col: 55}]);
 });
 
 // panel actions stay mocked here (the real ones are panel-ink PR 3): the mock names the path it would run
@@ -174,7 +176,7 @@ test('Enter acts on the selected NEEDS YOU item', () => {
   const ctx = ctxFor();
   const at = (title: string): string | null => ctx.rows.find((r) => r.kind === 'title' && r.title === title)?.id ?? null;
   // an orchestrator title types its first prompt; without one it says how to dismiss it
-  assert.deepEqual(update({...INITIAL, cursorId: at('Reload the plugins')}, {type: 'activate'}, ctx)[1], {type: 'typePrompt', session: 'graph', text: '/reload-plugins'});
+  assert.deepEqual(update({...INITIAL, cursorId: at('Reload the plugins')}, {type: 'activate'}, ctx)[1], {type: 'typePrompt', session: 'graph', entry: 1, index: 0, text: '/reload-plugins'});
   assert.match(update({...INITIAL, cursorId: at('An old entry written before…')}, {type: 'activate'}, ctx)[0].message, /x dismisses it/);
   // a lane question opens the answer popup
   assert.equal(update({...INITIAL, cursorId: at('Retry or fail on 409?')}, {type: 'activate'}, ctx)[0].popup?.kind, 'answer');

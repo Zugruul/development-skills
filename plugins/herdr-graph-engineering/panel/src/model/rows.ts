@@ -17,7 +17,7 @@ export type Row =
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number}
   | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string}
   | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string}
-  | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly text: string}
+  | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly kind: 'lane'; readonly id: string; readonly key: string; readonly lane: Lane; readonly folded: boolean}
   | {readonly kind: 'goal'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
   | {readonly kind: 'chain'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
@@ -62,8 +62,13 @@ function matches(l: Lane, filter: string): boolean {
 function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   const key = laneKey(l);
   const rows: Row[] = [{kind: 'lane', id: `L${key}`, key, lane: l, folded}];
-  if (folded) return rows;
   const w = Math.max(10, width - INDENT);
+  // a queued lane says what it waits for, folded or not (as the bash panel)
+  if (l.start) {
+    const text = `queued: ${l.start.text}` + (l.start.error ? `; its start failed: ${l.start.error}` : '');
+    wrap(text, w - 2).forEach((piece, i) => rows.push({kind: 'last', id: `L${key}${ID_SEP}start${i ? `:${i}` : ''}`, key, text: piece, first: i === 0}));
+  }
+  if (folded) return rows;
   // Every text row wraps (continuations indented 2): the list never cuts a
   // goal, chain, question, note or last line. The first piece keeps the id.
   const wrapped = <K extends 'goal' | 'chain' | 'question' | 'attention' | 'last'>(kind: K, id: string, text: string): void => {
@@ -128,7 +133,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       if (detail !== title) {
         wrap(detail, opt.width - 2).forEach((text, i) => rows.push({kind: 'orch', id: `O${n.session}:${n.id}~${i}`, session: n.session, text}));
       }
-      n.prompts.forEach((p, i) => rows.push({kind: 'prompt', id: `O${n.session}:${n.id}:${i}`, session: n.session, text: p}));
+      n.prompts.forEach((p, i) => rows.push({kind: 'prompt', id: `O${n.session}:${n.id}:${i}`, session: n.session, entry: n.id, index: i, text: p}));
     }
     const sorted = section === 'closed' ? [...lanes].sort((a, b) => (b.closed ?? '').localeCompare(a.closed ?? '')) : lanes;
     const shown = section === 'closed' && !opt.allClosed ? sorted.slice(0, CLOSED_SHOWN) : sorted;
