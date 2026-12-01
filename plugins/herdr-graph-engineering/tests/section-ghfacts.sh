@@ -56,6 +56,22 @@ check "after the fetch: the review lane's PR facts are no longer unknown" "none"
 check "the reviewed pull request is a fact on the lane" "12 OPEN" "$(yq -r '.facts.mentioned[] | select(.number == 12) | "\(.number) \(.state)"' "$G_DIR/rv.yaml")"
 check_absent "why says no unknown PR facts" "PR facts unknown" "$(gf engine why --repo "$G_REPO" --lane rv 2>&1)"
 
+echo "== ghfacts: each pull request shows once under a lane =="
+gq new --repo "$G_REPO" --lane dup --pattern pair --idea x --gate true --branch feat/dup >/dev/null
+gq set --repo "$G_REPO" --lane dup --key pr --value "https://github.com/o/r/pull/668" >/dev/null
+for t in "merged https://github.com/O/R/pull/668" "see https://github.com/o/r/pull/669" "again https://github.com/o/r/pull/669#discussion_r1" "https://github.com/O/r/pull/669 once more"; do
+    gq note --repo "$G_REPO" --lane dup --text "$t" >/dev/null
+done
+jq -cn --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{schema: 1, repo: "o/r", fetched_at: $now, ok_at: $now, stale_since: null, error: null,
+    prs: {"668": {number: 668, url: "https://github.com/o/r/pull/668", state: "MERGED", isDraft: false, isCrossRepository: false, headRefName: "feat/dup", headRefOid: "abc", baseRefName: "main", mergedAt: "x"},
+          "669": {number: 669, url: "https://github.com/o/r/pull/669", state: "MERGED", isDraft: false, isCrossRepository: false, headRefName: "feat/y", headRefOid: "abd", baseRefName: "main", mergedAt: "x"}},
+    branches: {}, foreign: {}}' >"$G_DIR/gh-facts.json"
+gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
+# recorded before the lane knew its own PR: the own PR is in .facts.mentioned too (a merged lane is read no more)
+gq facts --repo "$G_REPO" --lane dup --key mentioned --value '[{"number": 668, "url": "https://github.com/o/r/pull/668", "state": "MERGED"}, {"number": 669, "url": "https://github.com/o/r/pull/669", "state": "MERGED"}, {"number": 669, "url": "https://github.com/O/R/pull/669", "state": "MERGED"}]' >/dev/null
+gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
+check "view.json lists each pull request of the lane once" "count 2: 668 669" "$(jq -r '[.[] | select(.lane == "dup") | .prs[].number] | sort | map(tostring) | "count \(length): \(join(" "))"' "$G_DIR/view.json")"
+
 echo "== ghfacts: a jq filter variable spliced into a larger filter is parenthesised =="
 # PR_JQ ends in `if ... end`: jq 1.7 rejects `... end as $x` (#666). Every splice of it into a
 # larger program wraps it: ($PR_JQ) or ('"$PR_JQ"').
