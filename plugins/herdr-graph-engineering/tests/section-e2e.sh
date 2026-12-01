@@ -27,7 +27,7 @@ xpr() { # lane number: the lane's own open PR at its branch head
 xdone() { # lane node [result]
     local ref=(--ref "report-$2.md")
     [ "$(xl "$1" ".graph[\"$2\"] | has(\"pr\")")" != true ] || ref=(--ref "$(xl "$1" .pr)")
-    xe lane node --repo "$X_REPO" --lane "$1" --node "$2" --status "done" --result "${3:-pass}" "${ref[@]}" >/dev/null 2>&1
+    xe lane node --repo "$X_REPO" --lane "$1" --node "$2" --status "done" --result "${3:-pass}" ${ref[@]+"${ref[@]}"} >/dev/null 2>&1
 }
 xrun() { # lane: tick until closed (at most 8), print the states seen
     local seen=""

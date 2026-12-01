@@ -42,11 +42,11 @@ state="$state_dir/$session.selfupdate.json"
 
 state_json() { jq -c 'objects' "$state" 2>/dev/null || echo '{}'; }
 state_change() { # jq program, jq args...
-    local prog="$1" out
+    local prog="$1" out def='{}'
     shift
     out="$(state_json)"
     mkdir -p "$state_dir"
-    jq -c "$@" "$prog" <<<"${out:-{\}}" >"$state.tmp" && mv "$state.tmp" "$state"
+    jq -c "$@" "$prog" <<<"${out:-$def}" >"$state.tmp" && mv "$state.tmp" "$state"
 }
 
 if [ "$cmd" = report ]; then
