@@ -167,7 +167,7 @@ Auto-close is **off by default**. A setting persists across sessions and compact
 
 `engine.sh tick` then runs `engine.sh close` for a DONE lane that is not paused: it releases what the lane created and closes it, with the close checks of the orchestrate skill's closing reference, "Close". Never `--force`; the branch is kept; each close is recorded for the user (`decide.sh digest`). A refused close keeps the lane DONE and names the reason. `bash "../../scripts/restore.sh" --lane L --repo R` (the panel's `[restore]`) brings a closed lane back with its worktree and its agent.
 
-With auto-close off, a lane closes only on the user's yes (`engine.sh close --yes`).
+With auto-close off, a lane closes only on the user's yes (`engine.sh close --yes`). No setting force-closes a lane: only the user's explicit word, through the `force-close-lane` skill (`engine.sh close --force --yes`).
 
 An investigate lane never closes by itself, even with auto-close on: it goes to DONE and waits for the user to close it and dispose of its agent (`engine.sh close --yes`), so its report and agent stay at hand for questions.
 
