@@ -8,7 +8,8 @@ import {after, test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {FIXTURE} from '../src/model/fixture.js';
 import type {Lane} from '../src/model/types.js';
-import {realEffects} from '../src/source/effects.js';
+import {laneKey} from '../src/model/derive.js';
+import {DISMISS_REASON, realEffects} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
 
@@ -30,6 +31,7 @@ function stub(path: string, name: string, body = ''): void {
 stub(join(bin, 'herdr'), 'herdr', `[ -z "\${HERDR_SLEEP:-}" ] || sleep "$HERDR_SLEEP"\n[ ! -f "${root}/herdr-fail" ]`);
 stub(join(bin, 'browser'), 'browser');
 stub(join(scripts, 'lane.sh'), 'lane.sh');
+stub(join(scripts, 'session.sh'), 'session.sh');
 stub(join(scripts, 'engine.sh'), 'engine.sh', `[ ! -f "${root}/backoff" ] || { echo "BACKOFF until 2026-12-01T06:00:00Z"; exit 4; }`);
 // notify.sh: a click prints notify-out and exits notify-rc; --retry types the waiting prompt and drops its mark
 stub(join(scripts, 'notify.sh'), 'notify.sh', [
@@ -165,4 +167,17 @@ test('Enter on a prompt row asks to type that prompt of that needs entry', async
   await sleep(10);
   assert.deepEqual(seen, [{type: 'typePrompt', session: 'graph', entry: 1, index: 0, text: '/reload-plugins'}]);
   app.unmount();
+});
+
+test('dismiss: session.sh del for an orchestrator entry; lane.sh withdraw for a lane question, in the background', async () => {
+  reset();
+  const orch = await fx.run({type: 'dismiss', target: {kind: 'orch', session: 'graph', id: 1}, title: 'Reload the plugins'});
+  assert.equal(orch, 'dismissed "Reload the plugins"');
+  assert.deepEqual(recorded(), ['session.sh del --session graph --list needs --id 1']);
+  reset();
+  const l = lane('checkout-retry');
+  const q = await fx.run({type: 'dismiss', target: {kind: 'question', key: laneKey(l), id: 1}, lane: l, title: 'Retry or fail?'});
+  assert.equal(q, `question 1 of checkout-retry withdrawn: ${DISMISS_REASON}`);
+  await until(() => recorded().length > 0);
+  assert.deepEqual(recorded(), [`lane.sh withdraw --repo /work/example-app --lane checkout-retry --id 1 --reason ${DISMISS_REASON}`]);
 });
