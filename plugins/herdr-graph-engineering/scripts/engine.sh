@@ -76,6 +76,15 @@
 #       checkout with changes, ignored files that are not build output or unpushed commits is never
 #       removed: the lane stays open and it says why); no PR read, no forward check; the branch and
 #       the pull request stay as they are.
+#   engine.sh close --lane L --force --yes [--text WORDS] [--question ID]   force close: any open lane
+#       (queued, planning, working, reviewing, landable, merged, done, paused, with open questions or
+#       running agents) -> CLOSED, only on the user's explicit word (--yes), recorded as its close
+#       permission ("force-closed on the user's word while STATE: WORDS"). As --abandon, and also: its
+#       agents are disposed of even while working or blocked (dispose.sh --force); its open questions are
+#       withdrawn; an entry `creating` or `unconfirmed` is left as it is and transferred to the user; a
+#       checkout with changes, ignored files that are not build output or unpushed commits is kept, its
+#       entry transferred to the user, and the close goes on: it prints KEPT <path>: <why>. The branch
+#       and the pull request stay as they are: never a force-push, never a branch deletion.
 #   Close on merge (the close-on-merge setting, on by default): a MERGED lane, not paused, whose own
 #       pull request a new read shows MERGED and with no work planned after the merge (a node marked
 #       after_merge not done, an after-merge criterion, a follow-up lane: src/done.sh after_merge_lines)
@@ -119,11 +128,11 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/startwhen.sh
 . "$HERE/src/startwhen.sh"
 
-USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]]"
+USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-lane="" huntil="" repos="" text="" no_gh=0 act=0 refresh=0 yes=0 abandon=0 qid="" wait=0 node="" kindopt=""
+lane="" huntil="" repos="" text="" no_gh=0 act=0 refresh=0 yes=0 abandon=0 force=0 fopt="" kept="" qid="" wait=0 node="" kindopt=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
@@ -140,6 +149,7 @@ $2"; shift 2 ;;
         --ensure) text=ensure; shift ;;
         --yes) yes=1; shift ;;
         --abandon) abandon=1; shift ;;
+        --force) force=1 abandon=1 fopt=--force; shift ;;
         --question) need_value "$1" $#; qid="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
@@ -1198,7 +1208,7 @@ release_owned() {
         e="$(jq -c --argjson n "$ent" '.owned[] | select(.n == $n)' <<<"$(read_json "$f")")"
         case "$kind" in
         agent)
-            out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --entry "$ent" --yes 2>&1)" || fails="$fails${fails:+; }agent $(jq -r .name <<<"$e"): $out" ;;
+            out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --entry "$ent" --yes ${fopt:+"$fopt"} 2>&1)" || fails="$fails${fails:+; }agent $(jq -r .name <<<"$e"): $out" ;;
         tab)
             tab="$(jq -r '.tab // .name // ""' <<<"$e")" ws="$(jq -r '.workspace // ""' <<<"$e")"
             if out="$(herdr tab get "$tab" 2>&1)"; then
@@ -1235,6 +1245,12 @@ release_owned() {
             # record folder (only the git record is left, the checkout is gone): only that workspace is left
             if [ -e "$path" ]; then
                 why="$(worktree_kept "$r" "$lj" "$path")"
+                if [ -n "$why" ] && [ "${force:-0}" -eq 1 ]; then
+                    # force close: the checkout stays, the user owns it now; the close goes on
+                    lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --transferred "force close: kept, $why" >/dev/null
+                    kept="$kept${kept:+
+}KEPT $path: $why"; continue
+                fi
                 if [ -n "$why" ]; then fails="$fails${fails:+; }worktree kept: $why ($path)"; continue; fi
                 if ! out="$(herdr worktree remove --workspace "$ws" 2>&1)"; then
                     if [ -e "$path" ]; then fails="$fails${fails:+; }worktree $path: $(head -1 <<<"$out")"; continue; fi
@@ -1271,13 +1287,17 @@ close_lane() {
     # release of owned entries (a checkout with changes is never removed); the branch and the pull
     # request stay as they are
     if [ "$abandon" -eq 1 ]; then
+        [ "$force" -eq 0 ] || [ "$yes" -eq 1 ] || die "NOT CLOSED: --force closes lane $n ($st) only on the user's explicit word; ask the user, then engine.sh close --lane $n --force --yes --text WORDS" 6
         [ "$yes" -eq 1 ] || die "NOT CLOSED: --abandon ends lane $n ($st) only on the user's word; ask the user, then engine.sh close --lane $n --abandon --yes [--text WHY]" 6
     else
         [ "$st" = "done" ] || die "NOT CLOSED: lane $n is $st; only a done lane closes (to end an unfinished lane on the user's word: engine.sh close --lane $n --abandon --yes --text WHY)" 6
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $n is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
     fi
     # permission, recorded
-    if [ "$abandon" -eq 1 ]; then
+    if [ "$force" -eq 1 ]; then
+        perm="force-closed on the user's word${qid:+ (question $qid)} while $st${text:+: $text}"
+        lane_sh note --repo "$r" --lane "$n" --text "close: $perm" >/dev/null
+    elif [ "$abandon" -eq 1 ]; then
         perm="abandoned on the user's word${qid:+ (question $qid)} while $st${text:+: $text}"
         lane_sh note --repo "$r" --lane "$n" --text "close: $perm" >/dev/null
     elif [ "$yes" -eq 1 ]; then
@@ -1297,6 +1317,15 @@ close_lane() {
     release_gone "$r" "$n" "$f"
     lj="$(read_json "$f")"
     why="$(unsure_entries "$lj")"
+    if [ -n "$why" ] && [ "$force" -eq 1 ]; then
+        # force close: an entry not confirmed is never touched; it is the user's now
+        while IFS=$'\t' read -r ent kind; do
+            [ -n "$ent" ] || continue
+            lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --transferred "force close: not confirmed, left as it is" >/dev/null
+        done < <(jq -r '(.owned // [])[] | select(.status | IN("creating", "unconfirmed")) | [.n, .kind] | @tsv' <<<"$lj")
+        kept="KEPT entries not confirmed (left as they are): $why"
+        lj="$(read_json "$f")" why=""
+    fi
     [ -z "$why" ] || die "NOT CLOSED: $why; ask the user" 6
     # a review lane offers its findings to the reviewed pull request's owner first
     if [ "$abandon" -eq 0 ] && [ -n "$(forwards "$lj")" ]; then
@@ -1319,9 +1348,18 @@ close_lane() {
         lane_sh note --repo "$r" --lane "$n" --text "close failed: $fails" >/dev/null
         die "NOT CLOSED: close failed: $fails" 6
     fi
+    # force close: every open question is withdrawn (the lane ends; nothing waits for an answer)
+    if [ "$force" -eq 1 ]; then
+        for e in $(jq -r '(.questions // [])[] | select(.answer == null) | .id' <<<"$(read_json "$f")"); do
+            lane_sh withdraw --repo "$r" --lane "$n" --id "$e" --reason "the lane was force-closed on the user's word" >/dev/null 2>&1 ||
+                die "NOT CLOSED: could not withdraw question $e of lane $n" 6
+        done
+    fi
     out="$(HERDR_GRAPH_ENGINE_CLOSE=1 HERDR_GRAPH_ENGINE_ABANDON="$([ "$abandon" -eq 1 ] && echo 1)" bash "$HERE/lane.sh" close --repo "$r" --lane "$n" ${perm:+--permission "$perm"} 2>&1)" || die "${out:-NOT CLOSED: lane.sh close refused}" 6
     [ -n "${IN_ACT:-}" ] || { repos="$r"; tick >/dev/null; }
-    if [ "$abandon" -eq 1 ]; then printf 'CLOSED %s (abandoned)\n' "$n"; else printf 'CLOSED %s\n' "$n"; fi
+    [ -z "$kept" ] || printf '%s\n' "$kept"
+    if [ "$force" -eq 1 ]; then printf 'CLOSED %s (force-closed)\n' "$n"
+    elif [ "$abandon" -eq 1 ]; then printf 'CLOSED %s (abandoned)\n' "$n"; else printf 'CLOSED %s\n' "$n"; fi
 }
 
 why_lane() { # one line: shown, reason, next, since
@@ -1377,7 +1415,7 @@ facts)
         done < <(repo_list)
     fi ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
-close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes] [--abandon [--text WHY]]"; close_lane ;;
+close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"; close_lane ;;
 start)
     [ -n "$lane" ] && [ -n "$node" ] || usage "engine.sh start --lane L --node N [--kind K] [--repo DIR]"
     r="$(repo_list | head -1)"

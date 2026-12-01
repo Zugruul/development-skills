@@ -31,6 +31,7 @@ Every setting is **off by default**, except `close-on-merge` and `prune`, which 
 | `done` | a definition (`done.sh set --level`, the `definition-of-lane-done` skill): one `pr:` (draft, ready or merged, `base:` only with merged), `adversarial-review-clean`, `bot-approved` per bot, `custom` | the pattern's done | lane, session, repository, team, user (the first found wins, whole; copied at lane start) | no | what counts as done (`src/defn.sh`, `src/done.sh`); a team `pr: ready` acts only while auto-merge is on |
 | `stuck` | `HERDR_GRAPH_STUCK` state=seconds | planning 60, working 60, reviewing 45, landable 20, merged 5, done 10 min | user | no | recovery first, then one question; the retry clock's advice |
 | `cap` | `HERDR_GRAPH_CAP` number | none | user | no | the engine starts no agent past it |
+| `gh-log` | `HERDR_GRAPH_GH_LOG=on` | off | user (the environment of the loop and the scripts) | no | one line per gh call that runs, in `~/.local/state/herdr-graph/gh/calls.log`: the time, the caller, the first two gh arguments (`src/gh.sh`); to count the real calls |
 
 The repository file is `<checkout>/.herdr-graph/settings.yaml`, committed by the user. It may hold only the keys marked yes (`REPO_SETTING_KEYS` in `src/common.sh`); any other key there is ignored and said. Every session setting wins over it.
 
@@ -167,7 +168,7 @@ Auto-close is **off by default**. A setting persists across sessions and compact
 
 `engine.sh tick` then runs `engine.sh close` for a DONE lane that is not paused: it releases what the lane created and closes it, with the close checks of the orchestrate skill's closing reference, "Close". Never `--force`; the branch is kept; each close is recorded for the user (`decide.sh digest`). A refused close keeps the lane DONE and names the reason. `bash "../../scripts/restore.sh" --lane L --repo R` (the panel's `[restore]`) brings a closed lane back with its worktree and its agent.
 
-With auto-close off, a lane closes only on the user's yes (`engine.sh close --yes`).
+With auto-close off, a lane closes only on the user's yes (`engine.sh close --yes`). No setting force-closes a lane: only the user's explicit word, through the `force-close-lane` skill (`engine.sh close --force --yes`).
 
 An investigate lane never closes by itself, even with auto-close on: it goes to DONE and waits for the user to close it and dispose of its agent (`engine.sh close --yes`), so its report and agent stay at hand for questions.
 

@@ -300,6 +300,57 @@ check "it says why" "worktree kept: the checkout has uncommitted changes" "$out"
 check "the checkout is still there" "1" "$([ -f "$W_TMP/wt-ad/new.txt" ] && echo 1 || echo 0)"
 check "the lane stays open" "1" "$([ -f "$W_DIR/ad.yaml" ] && echo 1 || echo 0)"
 
+echo "== owned: force close ends a lane from any state on the user's explicit word (close --force) =="
+ow lane new --repo "$W_REPO" --lane fc --pattern solo --idea x --gate true --branch feat/fc >/dev/null
+ow lane own --repo "$W_REPO" --lane fc --kind agent --id claude-fc-impl --pane w-fc:p2 >/dev/null
+ow lane own --repo "$W_REPO" --lane fc --kind tab --id t-fc --workspace w-fc >/dev/null
+ow lane own --repo "$W_REPO" --lane fc --kind tab --intent >/dev/null
+ow lane own --repo "$W_REPO" --lane fc --kind worktree --id x --workspace w-fc --path "$W_TMP/wt-fc" >/dev/null
+ow lane ask --repo "$W_REPO" --lane fc --text "which colour?" >/dev/null
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-fc" -b feat/fc
+echo x >"$W_TMP/wt-fc/new.txt"
+fcst() { wst "$(jq -cn --arg p "$W_TMP/wt-fc" '{agents: {a: {name: "claude-fc-impl", pane_id: "w-fc:p2", tab_id: "w-fc:t2", agent_status: "working"}},
+    tabs: {"t-fc": {tab_id: "t-fc", workspace_id: "w-fc"}}, workspaces: [{workspace_id: "w-fc", worktree: {checkout_path: $p}}]}')"; }
+fcst
+out="$(ow engine close --repo "$W_REPO" --lane fc --force 2>&1)"; rc=$?
+check_rc "--force without the user's yes is refused" 6 "$rc"
+check "it asks for the user's explicit word" "only on the user's explicit word" "$out"
+check "the lane stays open" "1" "$([ -f "$W_DIR/fc.yaml" ] && echo 1 || echo 0)"
+check_absent "nothing is released" "pane close" "$(cat "$W_TMP/calls.log")"
+out="$(ow engine close --repo "$W_REPO" --lane fc --abandon --yes 2>&1)"; rc=$?
+check_rc "--abandon still refuses a working agent and an entry not confirmed" 6 "$rc"
+fcst
+out="$(ow engine close --repo "$W_REPO" --lane fc --force --yes --text "stop it, we dropped this" 2>&1)"; rc=$?
+check_rc "a working lane with a working agent, a question and a dirty checkout: force-closed" 0 "$rc"
+check "it says the lane was force-closed" "CLOSED fc (force-closed)" "$out"
+check "the working agent's pane is closed" "pane close w-fc:p2" "$(cat "$W_TMP/calls.log")"
+check "the agent entry is released" "released" "$(wl fc '.owned[] | select(.kind == "agent") | .status')"
+check "its tab is closed" "tab close t-fc" "$(cat "$W_TMP/calls.log")"
+check "it says the checkout is kept, and why" "KEPT $W_TMP/wt-fc: the checkout has uncommitted changes" "$out"
+check "it says the entry not confirmed is left as it is" "KEPT entries not confirmed" "$out"
+check "the checkout with changes is still there" "1" "$([ -f "$W_TMP/wt-fc/new.txt" ] && echo 1 || echo 0)"
+check_absent "the checkout is never removed" "worktree remove" "$(cat "$W_TMP/calls.log")"
+check "the kept checkout is the user's now" "transferred" "$(wl fc '.owned[] | select(.kind == "worktree") | .status')"
+check "the open question is withdrawn" "true" "$(wl fc '[.questions[] | select(.answer == null)] | length == 0')"
+check "the user's words are recorded as the permission" "force-closed on the user's word while" "$(wl fc '.close_permission.text')"
+check "with their words" "stop it, we dropped this" "$(wl fc '.close_permission.text')"
+check "the branch is kept" "feat/fc" "$(git -C "$W_REPO" branch --list feat/fc | tr -d ' *+')"
+check "the lane file is in closed/" "1" "$([ -f "$W_DIR/closed/fc.yaml" ] && echo 1 || echo 0)"
+for fs in merged "done"; do
+    wdone "f$fs"
+    ow engine pause --repo "$W_REPO" --lane "f$fs" --text "hold" >/dev/null 2>&1
+    yq -i ".state = \"$fs\"" "$W_DIR/f$fs.yaml"
+    wst '{}'
+    out="$(ow engine close --repo "$W_REPO" --lane "f$fs" --force --yes 2>&1)"; rc=$?
+    check_rc "a paused $fs lane is force-closed too" 0 "$rc"
+    check "its permission names the state it was in" "while $fs" "$(wl "f$fs" '.close_permission.text')"
+done
+dsp="$(cat "$PLUGIN/scripts/dispose.sh")"
+out="$(ow dispose --repo "$W_REPO" --lane fc --force 2>&1)"; rc=$?
+check_rc "dispose.sh --force needs --yes and --entry" 2 "$rc"
+check "dispose.sh documents --force" "--force  with --yes and --entry" "$dsp"
+unset -f fcst
+
 git -C "$W_REPO" worktree prune 2>/dev/null
 rm -rf "$W_TMP"
 unset XDG_CONFIG_HOME

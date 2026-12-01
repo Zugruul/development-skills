@@ -33,7 +33,8 @@
 #        branches: {"<branch>": [numbers]}, foreign: {"<url>": {...same fields}},
 #        etag: the ETag of the pull request list (the ETag gate), wants: {urls, branches} of the last query}
 #   ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/gh/status.json   per user:
-#       {ok_at, stale_since, backoff_until, error, fails, next_at}
+#       {ok_at, stale_since, backoff_until, error, fails, next_at,
+#        rate_limit: {cost remaining resetAt at}: the query's own rateLimit field, from the last query}
 #   .../gh/fetch.lock (one fetcher at a time; the stale rule of lock_reap), .../gh/refresh.request
 # Pull requests of other repositories that a lane mentions go in the same query, as another
 # repository(...) field: still one request per repository per cycle.
@@ -195,7 +196,7 @@ query_of() {
            + [$bs[] | "\(.a): pullRequests(headRefName: \(.b | tojson), states: [OPEN, CLOSED, MERGED], last: 5) { nodes { ...F } }"]) as $own
         | ([$ps[] | select("\(.o)/\(.n)" != $nwo)] | group_by("\(.o)/\(.n)") | to_entries
            | map("f\(.key): \(repo(.value[0].o; .value[0].n)) { \([.value[] | "p\(.k): pullRequest(number: \(.k)) { ...F }"] | join(" ")) }")) as $foreign
-        | {query: ("query { r: \(repo($o; $n)) { rebaseMergeAllowed \($own | join(" ")) } \($foreign | join(" ")) } fragment F on PullRequest { \($fields) }"),
+        | {query: ("query { r: \(repo($o; $n)) { rebaseMergeAllowed \($own | join(" ")) } \($foreign | join(" ")) rateLimit { cost remaining resetAt } } fragment F on PullRequest { \($fields) }"),
            branches: ($bs | map({(.a): .b}) | add // {})}'
 }
 
@@ -284,6 +285,11 @@ fetch_repo() {
         | reduce ($d | to_entries[] | select(.key | startswith("f")) | .value | objects | to_entries[] | .value | select(objects)) as $p (.;
             .foreign[$p.url] = ($p | norm))' <<<"$c")" || { FAIL_KIND=error FAIL_HDR="" FAIL_MSG="the answer could not be read"; return 1; }
     cache_write "$r" "$c"
+    # the GraphQL points of this query (the last query's cost, kept per user)
+    if jq -e '.data.rateLimit | objects' >/dev/null 2>&1 <<<"$body"; then
+        status_write "$(jq -c --argjson l "$(jq -c '.data.rateLimit | {cost, remaining, resetAt}' <<<"$body")" --arg now "$now" \
+            '.rate_limit = ($l + {at: $now})' <<<"$(status_read)")"
+    fi
     return 0
 }
 
