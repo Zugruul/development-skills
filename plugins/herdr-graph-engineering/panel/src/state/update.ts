@@ -33,7 +33,8 @@ export type Effect =
   | {readonly type: 'focusAgent'; readonly lane: Lane}
   | {readonly type: 'openUrl'; readonly url: string}
   | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly text: string}
-  | {readonly type: 'typePrompt'; readonly session: string; readonly text: string}
+  /** Type prompt `index` of the orchestrator's needs entry `entry`, without Enter (notify.sh prompt). */
+  | {readonly type: 'typePrompt'; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
   /** The [x] of a NEEDS YOU title: remove the orchestrator entry, or withdraw the lane question (never a yes). */
   | {readonly type: 'dismiss'; readonly target: Dismiss; readonly lane?: Lane; readonly title: string}
@@ -180,7 +181,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       switch (row.kind) {
         case 'lane': return [{...state, mode: 'detail', tab: 'graph', detailScroll: 0}, null];
         case 'pr': return [state, {type: 'openUrl', url: row.url}];
-        case 'prompt': return [state, {type: 'typePrompt', session: row.session, text: row.text}];
+        case 'prompt': return [state, {type: 'typePrompt', session: row.session, entry: row.entry, index: row.index, text: row.text}];
         case 'more': return [{...state, allClosed: true}, null];
         case 'question': return lane ? [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null] : [state, null];
         case 'title': {
@@ -188,7 +189,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
           if (row.dismiss.kind === 'question') return lane ? [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null] : [state, null];
           const {session, id} = row.dismiss;
           const first = ctx.rows.find((r) => r.kind === 'prompt' && r.id === `O${session}:${id}:0`);
-          return first?.kind === 'prompt' ? [state, {type: 'typePrompt', session, text: first.text}] : [{...state, message: 'nothing to type here; x dismisses it'}, null];
+          return first?.kind === 'prompt' ? [state, {type: 'typePrompt', session, entry: id, index: 0, text: first.text}] : [{...state, message: 'nothing to type here; x dismisses it'}, null];
         }
         default: return [state, null];
       }

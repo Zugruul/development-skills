@@ -45,6 +45,15 @@ export interface GraphNode {
 
 export type PrState = 'OPEN' | 'MERGED' | 'CLOSED';
 
+/** One check of the facts cache: a CheckRun {name, status, conclusion} or a StatusContext {context, state}. */
+export interface Check {
+  readonly name?: string;
+  readonly context?: string;
+  readonly status?: string;
+  readonly conclusion?: string | null;
+  readonly state?: string;
+}
+
 export interface PullRequest {
   readonly number: number;
   readonly url: string;
@@ -52,8 +61,8 @@ export interface PullRequest {
   readonly isDraft: boolean;
   readonly reviewDecision: '' | 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED';
   readonly mergedAt: string | null;
-  /** Mock-only for now: the CI roll-up the facts fetcher could add. */
-  readonly checks?: 'pass' | 'fail' | 'pending' | null;
+  /** The mock's CI roll-up, or the facts cache's list of checks. */
+  readonly checks?: 'pass' | 'fail' | 'pending' | readonly Check[] | null;
   readonly error?: string;
 }
 
