@@ -335,7 +335,7 @@ old_resources() { # repo dir: the question, once
     f="$(find "$d" -maxdepth 1 -name '*.yaml' | sort | head -1)"
     [ -n "$f" ] || return 0
     lane_sh ask --repo "$r" --lane "$(basename "$f" .yaml)" --kind human --source old-resources \
-        --text "Old lanes left these live resources. For each: release, keep as the lane's, or leave alone (lane.sh own --entry N --owned-by 'user answer' then engine.sh close or dispose.sh --entry N; or lane.sh own --entry N --not-ours):"$'\n'"$lines" >/dev/null
+        --text "Old lanes left live resources. For each: release, keep as the lane's, or leave alone?"$'\n'"$lines" >/dev/null
 }
 
 # E.2 On merged: the nodes not done become skipped by merge (a skip by the user keeps its words),
@@ -489,13 +489,41 @@ act() { # repo file
                 printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")"
                 # close-on-merge: one question with the reason (a dirty checkout keeps only its removal)
                 [ "$why" != close-on-merge ] || jq -e 'any((.questions // [])[]; .kind == "close" and .answer == null)' >/dev/null <<<"$lj" ||
-                    lane_sh ask --repo "$r" --lane "$n" --kind close --text "Lane $n merged and nothing is planned after it, but its close stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Fix that, then engine.sh close --lane $n --yes; or keep the lane (engine.sh pause --lane $n)." >/dev/null
+                    lane_sh ask --repo "$r" --lane "$n" --kind close --text "Lane $n merged, but its close stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Close it after the fix, or keep it?" >/dev/null
             fi ;;
         *)
             jq -e 'any((.questions // [])[]; .kind == "close")' >/dev/null <<<"$lj" ||
-                lane_sh ask --repo "$r" --lane "$n" --kind close --text "Close lane $n? Every resource it created is released (engine.sh close --yes); the branch is kept." >/dev/null ;;
+                lane_sh ask --repo "$r" --lane "$n" --kind close --text "$(close_question "$lj")" >/dev/null ;;
         esac ;;
     esac
+}
+
+# close_question LANE-JSON: the close question, TL;DR first (references/running.md, "Question
+# dialogs"). The first line counts the owned resources by kind and names lost build output; the
+# lines after it are the detail: one line per entry, the kept branch, the build output.
+close_question() {
+    local lj="$1" n k sum wt detail
+    n="$(jq -r .lane <<<"$lj")"
+    k="$(jq '[(.owned // [])[] | select(.status == "owned")] | length' <<<"$lj")"
+    sum="$(jq -r '[(.owned // [])[] | select(.status == "owned")] as $o
+        | def c($k; $one; $many): ([$o[] | select(.kind == $k)] | length) as $x
+            | if $x == 0 then empty elif $x == 1 then "1 \($one)" else "\($x) \($many)" end;
+        [(if any($o[]; .kind == "worktree") then "workspace and worktree" else empty end),
+         c("workspace"; "workspace"; "workspaces"), c("tab"; "tab"; "tabs"), c("agent"; "agent"; "agents")] | join(", ")' <<<"$lj")"
+    wt="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree") | .path // empty][0] // ""' <<<"$lj")"
+    SAFE=""; [ -z "$wt" ] || [ ! -d "$wt" ] || ignored_split "$wt"
+    case "$k" in
+        0) printf 'Close lane %s? Nothing it owns is left to release; the branch stays.' "$n" ;;
+        1) printf 'Close lane %s? Its 1 resource is released (%s); the branch stays.' "$n" "$sum" ;;
+        *) printf 'Close lane %s? All %s resources it owns are released (%s); the branch stays.' "$n" "$k" "$sum" ;;
+    esac
+    [ -z "$SAFE" ] || printf ' Its build output is deleted.'
+    detail="$(jq -r '(.owned // [])[] | select(.status == "owned")
+        | "- \(.kind) \(.name // .workspace // .pane // "?"): \(.path // .pane // .workspace // "")"' <<<"$lj")"
+    printf '\n%s' "$detail"
+    printf '\n- branch %s: kept' "$(jq -r '.branch // "?"' <<<"$lj")"
+    [ -z "$SAFE" ] || printf '\n- build output: %s' "$SAFE"
+    printf '\n'
 }
 
 # reconcile REPO DIR FILE CLOSED: the moves for one lane, then its line. $VIEW holds the facts.
