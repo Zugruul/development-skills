@@ -8,7 +8,7 @@ import type {Lane, Section, ViewSnapshot} from './types.js';
 export type Row =
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number}
   | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string; readonly first: boolean}
-  | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly text: string}
+  | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly kind: 'lane'; readonly id: string; readonly key: string; readonly lane: Lane; readonly folded: boolean}
   | {readonly kind: 'goal'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
   | {readonly kind: 'chain'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
@@ -96,7 +96,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     for (const n of needs) {
       wrap(`● ${n.session}  ${n.text}`, opt.width - 2).forEach((text, i) =>
         rows.push({kind: 'orch', id: i ? `O${n.session}:${n.id}~${i}` : `O${n.session}:${n.id}`, session: n.session, text, first: i === 0}));
-      n.prompts.forEach((p, i) => rows.push({kind: 'prompt', id: `O${n.session}:${n.id}:${i}`, session: n.session, text: p}));
+      n.prompts.forEach((p, i) => rows.push({kind: 'prompt', id: `O${n.session}:${n.id}:${i}`, session: n.session, entry: n.id, index: i, text: p}));
     }
     const sorted = section === 'closed' ? [...lanes].sort((a, b) => (b.closed ?? '').localeCompare(a.closed ?? '')) : lanes;
     const shown = section === 'closed' && !opt.allClosed ? sorted.slice(0, CLOSED_SHOWN) : sorted;
