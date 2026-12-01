@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.59.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): poll fewer branches, less often (#690) (`67a5270c`)
+
 ### v0.59.0 — 2026-12-01
 
 - feat(herdr-graph-engineering): remove the bash panel, keep the Ink panel only (#689) (`77be14cb`)
