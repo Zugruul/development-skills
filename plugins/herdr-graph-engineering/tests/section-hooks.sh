@@ -132,6 +132,7 @@ echo "== hooks: the signal is not on the panel path =="
 # hook.sh runs on the panel path (no gh, no tick); the notify.sh signal it leaves behind must look
 # again with a tick, so it does not inherit HERDR_GRAPH_PANEL
 cp -R "$PLUGIN/scripts" "$H_TMP/scripts-copy"
+# shellcheck disable=SC2016  # the spy expands it when it runs
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${HERDR_GRAPH_PANEL:-unset}" >"%s/signal.env"\n' "$H_TMP" >"$H_TMP/scripts-copy/notify.sh"
 hs lane node --repo "$H_REPO" --lane h --node investigate --status running --agent claude-h >/dev/null 2>&1
 printf '{"prompt":"go on"}' | (cd "$H_TMP" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$H_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p2 bash "$H_TMP/scripts-copy/hook.sh" prompt >/dev/null 2>&1)
