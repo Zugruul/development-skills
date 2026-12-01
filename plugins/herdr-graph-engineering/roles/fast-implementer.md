@@ -27,6 +27,8 @@ The repository and its tests. Nothing else unless the brief needs it.
 ## Output
 Commits on this branch, and a clean checkout. When something needs explaining (a decision, a limit, what is left), write it as Markdown to `{output_path}`.
 
+**On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
+
 ## Before you finish
 Write this checklist to `{output_path}`, always. Give one line for each numbered ask in the brief, and for each ask added later. A brief without numbers: number its asks yourself.
 - `<n>. <the ask, short>: <commit id>` only when that commit really does the whole ask. Check it in `git log` and the diff.

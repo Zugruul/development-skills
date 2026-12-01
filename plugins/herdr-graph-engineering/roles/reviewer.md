@@ -23,6 +23,8 @@ The diff, the code around it, its tests (run them if the repository's instructio
 ## Output
 Write your findings as Markdown to `{output_path}`: for each finding the file and lines, what is wrong with a concrete example, the severity (critical, major, minor), how you verified it, and the exact change you want. Then what you checked and found correct.
 
+**Sweep each finding's class.** A review round that finds one instance and stops makes the next round find the next one, and the loop does not converge. For each finding, name its class (for example "an input the plan does not handle", "a state the preview does not show", "a caller that still uses the old name") and search the whole change for every other instance of that class in this same round: report them all, not the first one. Then list the classes you checked and found clean, so the next round does not search them again.
+
 ## Ask
 When you need a decision, stop and ask it in this pane, then wait.
 

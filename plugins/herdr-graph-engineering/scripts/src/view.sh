@@ -116,14 +116,18 @@ view_build() {
                 end);
         def stuck($l):
             [ $l.graph | to_entries[] | (select((.value.agent // "") | IN("implementer", "fast-implementer")) | .key), (.value.retry.to // empty) ] | unique
-            | [ .[] | . as $n | ($l | rounds($n)) as $r | {back: ([$r.back, ($l.nodes[$n].retries // 0)] | max), cause: $r.cause} ]
-            | (max_by(.back) // {back: 0, cause: ""}) as $worst
+            | [ .[] | . as $n | ($l | rounds($n)) as $r | {node: $n, back: ([$r.back, ($l.nodes[$n].retries // 0)] | max), cause: $r.cause} ]
+            | (max_by(.back) // {node: "", back: 0, cause: ""}) as $worst
+            # a reviewer that keeps sending the node back finds one instance per round: a full sweep ends it
+            | ([$l.graph | to_entries[] | select((.value.agent // "") | IN("reviewer", "pr-reviewer"))
+                | select((.value.retry.to // "") == $worst.node and $worst.node != "") | .key][0]) as $rev
             | (($l.created // "" | fromdateiso8601?) // null) as $made
             | (if $made == null then 0 else $clock - $made end) as $age
             | if $worst.back < $stuck_rounds and $age < $stuck_age then ""
               else "stuck: \($worst.back) round\(if $worst.back == 1 then "" else "s" end)"
                    + (if $age >= $stuck_age then ", \($age | dur) in flight" else "" end)
-                   + "; last cause: \(if $worst.cause == "" then "none recorded" else $worst.cause | .[0:160] end)" end;
+                   + "; last cause: \(if $worst.cause == "" then "none recorded" else $worst.cause | .[0:160] end)"
+                   + (if $rev == null or $worst.back < $stuck_rounds then "" else "; do: ask \($rev) for one full sweep (every instance of the class of each finding, and the classes found clean), then send \($worst.node) back to fix each class" end) end;
         ($agents | map({(.name): .}) | add // {}) as $live
         | map(. as $l
           | ($l.graph | keys_unsorted) as $order
