@@ -55,7 +55,14 @@ if [ "${1:-} ${2:-}" = "api -i" ]; then
             [ -f "$d/gh.json" ] && p="$(jq -c --arg r "$1" --arg n "$2" '.[$r] // .[$n] // empty' "$d/gh.json" 2>/dev/null)"
             [ -n "$p" ] || { [ -f "$d/pr-$2.json" ] && p="$(cat "$d/pr-$2.json")"; }
             [ -n "$p" ] || { echo null; return; }
-            jq -c --argjson rv "$(rev "$2")" '. + {reviews: $rv}' <<<"$p"
+            # a pull request in gh pr view's shape (statusCheckRollup a list, mergedBy a login) is
+            # answered in the GraphQL shape the batched query reads
+            jq -c --argjson rv "$(rev "$2")" '. + {reviews: $rv}
+                | if .commits == null and ((.statusCheckRollup | type) == "array") then
+                    .commits = {nodes: [{commit: {statusCheckRollup: {state: "", contexts: {nodes: [.statusCheckRollup[]
+                        | if has("context") then . + {__typename: "StatusContext"} else . + {__typename: "CheckRun"} end]}}}}]}
+                  else . end
+                | if (.mergedBy | type) == "string" then .mergedBy = (if .mergedBy == "" then null else {login: .mergedBy} end) else . end' <<<"$p"
         }
         data='{}' cur="r" curnwo="$nwo"
         # walk the query's fields in order: fK: repository(...) switches the repository

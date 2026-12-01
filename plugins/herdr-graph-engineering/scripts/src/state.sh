@@ -88,6 +88,8 @@ STATE_JQ='
                 landable:  ["working", "merged", "done"],
                 merged:    ["done"]}[$a] // []) | index($b) != null
                 or ($a == "planning" and $b == "done" and ($l | report_lane))
+                # engine.sh done: the user marked the lane done (user_done), from any open state
+                or ($b == "done" and ($l.user_done // "") != "" and ($a | IN("queued", "planning", "working", "reviewing", "landable", "merged")))
           end;
     def open_user_qs: [(.questions // [])[] | select(.answer == null
         and ((.kind // "") | IN("cleanup", "merged-early", "advice", "close") | not)

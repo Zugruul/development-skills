@@ -113,6 +113,12 @@
 #   lane.sh clear --lane L                        a closed lane: move its file to closed/cleared/ (kept, off the panel)
 #   lane.sh restore --lane L                      a closed lane: move its file back to the open lanes with its last
 #                                                 status (open or done); the record only, never a worktree or branch
+#   lane.sh rename --lane L --to NEW [--closed]    give a lane a new name (a lowercase slug no other lane, open
+#                                                 or closed, has): its file, .lane, its merge verdict, claims and
+#                                                 gate folders, its session settings, and the other lanes'
+#                                                 paused --until and queued --after that name it. Refused while a
+#                                                 node is starting. Agents, tabs, worktree and branch keep their
+#                                                 exact names (the lane owns them by id).
 #   lane.sh transition --lane L --to STATE --reason TEXT [--closed]
 #                                                 move the lane's state (src/state.sh, plan table D). Refused (BAD
 #                                                 MOVE, exit 6) outside the engine (no HERDR_GRAPH_IN_TICK), when the
@@ -165,7 +171,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/startwhen.sh
 . "$HERE/src/startwhen.sh"
 
-USAGE="lane.sh new|show|list|node|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore|own|facts|settle|supersede|pause|transition|migrate [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore|own|facts|settle|supersede|pause|transition|migrate [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -749,7 +755,7 @@ supersede)
 set)
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error) ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up or after" 2 ;; esac
+    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error) ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up or after" 2 ;; esac
     # after: a queued lane's start condition (src/startwhen.sh); a new one clears a failed start
     if [ "$key" = after ]; then
         start_cond_valid "$value" || die "after must be $START_CONDS (got: $value)" 2
@@ -839,6 +845,35 @@ close)
     mv "$file" "$dir/closed/$lane.yaml"
     unlock
     printf 'CLOSED %s %s\n' "$lane" "$dir/closed/$lane.yaml" ;;
+rename)
+    need_lane
+    [ -n "$to" ] || usage "lane.sh rename --lane L --to NEW [--closed]"
+    [ "$to" != "$lane" ] || { printf 'SAME %s\n' "$lane"; exit 0; }
+    [ "$(slug "$to")" = "$to" ] || die "LANE NAME: '$to' must be a lowercase slug of at most 24 characters, for example $(slug "$to")" 2
+    for f in "$dir/$to.yaml" "$dir/closed/$to.yaml" "$dir/closed/cleared/$to.yaml"; do
+        [ ! -e "$f" ] || die "NOT RENAMED: a lane named $to exists ($f)" 6
+    done
+    [ -z "$(read_json "$file" | jq -r '[(.nodes // {})[] | select(.status == "starting")] | .[0] // empty')" ] ||
+        die "NOT RENAMED: a node of lane $lane is starting; rename it after the start" 6
+    update '.lane = $n' "renamed from $lane to $to" --arg n "$to"
+    lock "$repo"
+    mv "$file" "${file%/*}/$to.yaml" || { unlock; die "NOT RENAMED: could not move $file" 1; }
+    [ ! -e "$dir/merge/$lane.json" ] || mv "$dir/merge/$lane.json" "$dir/merge/$to.json"
+    for sub in claims gates; do [ ! -d "$dir/$sub/$lane" ] || mv "$dir/$sub/$lane" "$dir/$sub/$to"; done
+    # the other lanes that wait for it by name
+    for f in "$dir"/*.yaml; do
+        [ -f "$f" ] && [ "$f" != "$dir/$to.yaml" ] || continue
+        out="$(read_json "$f" 2>/dev/null | jq -c --arg o "$lane" --arg n "$to" --arg now "$(now)" 'objects
+            | select((.paused.until.lane // "") == $o or ((.queue.after // "") | IN("merged:" + $o, "done:" + $o)))
+            | (if (.paused.until.lane // "") == $o then .paused.until.lane = $n else . end)
+            | (if ((.queue.after // "") | IN("merged:" + $o, "done:" + $o)) then .queue.after = ((.queue.after | split(":")[0]) + ":" + $n) else . end)
+            | .history += ["\($now) lane \($o) renamed to \($n)"]' 2>/dev/null)" || continue
+        [ -z "$out" ] || printf '%s' "$out" | write_yaml "$f"
+    done
+    unlock
+    # its settings in each session (keyed by repository and lane name): session.sh writes them
+    bash "$HERE/session.sh" rename-lane --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the session settings of %s were not moved\n' "$lane" >&2
+    printf 'RENAMED %s %s\n' "$lane" "$to" ;;
 clear)
     # Only a closed lane, never an open one: its file leaves closed/ for closed/cleared/.
     [ -n "$lane" ] || usage "lane.sh clear --lane L"
