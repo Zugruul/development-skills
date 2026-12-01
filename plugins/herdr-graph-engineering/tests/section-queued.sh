@@ -150,11 +150,11 @@ queued:
 YAML
 out="$(qs resume --session graph 2>&1)"
 check "resume.sh names the entries still to migrate" "session.sh migrate-queued" "$out"
-out="$(HERDR_GRAPH_CAP=0 qs session migrate-queued --pattern solo --gate true 2>&1)"; rc=$?
+out="$(qs session migrate-queued --pattern solo --gate true 2>&1)"; rc=$?
 check_rc "migrate-queued exits 1 while an entry could not move" 1 "$rc"
 check "the entry with a lane and a repository becomes a queued lane" "MIGRATED #1 m1" "$out"
 check "its state is queued" "queued" "$(ql m1 .state)"
-check "with its idea, its brief and the slot condition" "migrated idea|$Q_TMP/brief.md|slot" "$(ql m1 '[.idea, .queue.brief, .queue.after] | join("|")')"
+check "with its idea, its brief and the user condition (none starts by itself)" "migrated idea|$Q_TMP/brief.md|user" "$(ql m1 '[.idea, .queue.brief, .queue.after] | join("|")')"
 check "on the branch feat/<lane>" "feat/m1" "$(ql m1 .branch)"
 check "an entry without a lane stays, with why" "NOT MIGRATED #2: no lane name" "$out"
 check "an entry in no repository stays, with why" "NOT MIGRATED #3 m3:" "$out"
