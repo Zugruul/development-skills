@@ -109,8 +109,6 @@ check "and a progress line" "running" "$(jq -r '.progress' <<<"$node")"
 check "with the counts and the last output line" "1 ok · 0 FAIL · last: ok   start" "$(jq -r '.progress' <<<"$node")"
 check "a live gate is still working" "working" "$(gt status --json --repo "$T_REPO" | jq -r '.[] | select(.lane == "slow") | .section')"
 check "status --text shows it" "tests: running" "$(gt status --text --repo "$T_REPO")"
-frame="$(cd "$T_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$T_TMP" HERDR_ENV=1 NO_COLOR=1 bash "$PLUGIN/scripts/panel.sh" --frame --width 160)"
-check "the panel shows the progress under the lane" "tests: running" "$frame"
 out="$(gt gate --repo "$T_REPO" --lane slow --node tests --wait --timeout 1)"; rc=$?
 check_rc "--wait gives up after its timeout with exit 5" 5 "$rc"
 check "and says how to keep waiting" "GATE TIMEOUT tests" "$out"

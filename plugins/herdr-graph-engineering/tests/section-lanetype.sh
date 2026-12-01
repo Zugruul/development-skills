@@ -34,10 +34,8 @@ for pair in 't-hand|custom' 't-named|custom: ui-first' 't-repo|custom: team' 't-
     check "status --text: $l" "  $l  $want  " "$T_TEXT"
     check "resume block: $l" "$want  repo " "$(grep "^lane $l " <<<"$T_RESUME")"
     check "lane list: $l" "$l	open	$want" "$T_LIST"
-    check "detail view: $l" "$l · $want · WORKING" "$(NO_COLOR=1 tg panel --frame --width 60 --height 20 --view "$l" 2>&1)"
 done
 check "measure: the type" "custom: ui-first" "$(tg measure --repo "$T_REPO" 2>&1)"
-check "panel: the review rule reads the stored name" '.pattern_name == "review"' "$(cat "$PLUGIN/scripts/panel.sh")"
 T_ORCH="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 check "orchestrate: only shipped patterns show a bare name" "Only a pattern shipped in the plugin's \`patterns/\` is labelled with its bare name" "$T_ORCH"
 check "orchestrate: every other option is labelled custom" "\`custom\` or \`custom: <name you suggest>\`" "$T_ORCH"

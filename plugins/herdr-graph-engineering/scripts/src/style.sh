@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# src/style.sh -- sourced by panel.sh and popup.sh; not run by itself.
+# src/style.sh -- sourced by popup.sh; not run by itself.
 # The terminal styles of the panel and the popups, as plain ANSI SGR codes, so both look
 # the same: bold only for emphasis (section headers, lane names, the selected row), normal
 # weight for content, grey for secondary text (patterns, last lines, references, hints,

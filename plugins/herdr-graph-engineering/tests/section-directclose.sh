@@ -84,12 +84,12 @@ check_absent "and never lane.sh close" 'lane.sh" close' "$(sed -n '/^worktree-re
 recipe="$(awk '/^## / {f = ($0 == "## Adopting an agent")} f' "$PLUGIN/references/closing.md")"
 check "the adopt recipe closes with engine.sh close" 'engine.sh" close' "$recipe"
 check_absent "and never with lane.sh close" 'lane.sh" close' "$recipe"
-xprompt="$(grep -n 'pressed close on it in the graph panel' "$PLUGIN/scripts/panel.sh")"
-# shellcheck disable=SC2016  # the prompt text as panel.sh holds it, its variables not expanded
-check "the panel's [x] prompt closes with engine.sh close --yes" 'engine.sh close --lane $name --repo $root --yes' "$xprompt"
+xprompt="$(grep -n "pressed close on it in the graph panel" "$PLUGIN/panel/src/source/effects.ts")"
+# shellcheck disable=SC2016  # the prompt text as effects.ts holds it, its variables not expanded
+check "the panel's [x] prompt closes with engine.sh close --yes" 'engine.sh close --lane ${lane} --repo ${root} --yes' "$xprompt"
 check_absent "and removes no worktree by hand" "remove its worktree" "$xprompt"
 check_absent "no prompt, skill or reference names lane.sh close" "lane.sh close" \
-    "$(cat "$PLUGIN/scripts/panel.sh" "$PLUGIN/scripts/panel-action.sh" "$PLUGIN"/skills/*/SKILL.md "$PLUGIN"/references/*.md | sed 's/lane\.sh" close/lane.sh close/g')"
+    "$(cat "$PLUGIN/panel/src/source/effects.ts" "$PLUGIN/scripts/panel-action.sh" "$PLUGIN"/skills/*/SKILL.md "$PLUGIN"/references/*.md | sed 's/lane\.sh" close/lane.sh close/g')"
 dc lane new --repo "$DC_REPO" --lane ad --pattern adopt --idea "what it did" >/dev/null
 dc lane node --repo "$DC_REPO" --lane ad --node work --status "done" --result pass --ref "$DC_TMP/report.md" >/dev/null 2>&1
 check "a finished adopt lane is done" "done" "$(yq -r .state "$DC_DIR/ad.yaml")"

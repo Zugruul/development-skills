@@ -225,6 +225,8 @@ placement = "split"
 command = ["bash", "scripts/panel-ink.sh"]
 ```
 
+**Done (user, 2026-12-01): the bash panel is removed and the Ink panel is the only panel.** `scripts/panel-ink.sh` no longer chooses: it checks Node 20 and the bundle, runs `exec node panel/dist/panel.mjs`, and otherwise prints a clear error and exits 1. `GRAPH_PANEL` and `panel=` lines are ignored. The text below is the plan as it was.
+
 `scripts/panel-ink.sh` (small bash) chooses the panel with one precedence:
 
 1. `GRAPH_PANEL` in the environment, when it is `ink` or `bash`.
@@ -243,7 +245,7 @@ The popups `answer` and `viewer` stay `popup.sh` in PR 1 to PR 3. In the Ink pan
 | --- | --- | --- |
 | PR 1 to PR 4 | `bash` | `panel=ink` in the config file, or `GRAPH_PANEL=ink` |
 | PR 5 (after the parity list passes) | `ink` | `panel=bash`, or `GRAPH_PANEL=bash`; no Node 20: bash, with the reason in the footer |
-| PR 6 (one minor version after PR 5) | `ink` | decide: keep the bash panel as the no-Node fallback, or remove it with a README note |
+| PR 6 (one minor version after PR 5) | `ink` | done 2026-12-01: the bash panel is removed; no Node 20 gives a clear error |
 
 Parity list (all must pass before PR 5): filter chips and the saved filter file (`src/filters.sh`); "Since last look"; the report tab; goals click to the goals tab; `[restore]`; `[clear all]` and `[clear all reviews]`; the orchestrator needs from the session files with prompt typing and retry while the orchestrator works; clickable buttons on the lane line; the answer and viewer popups in the pane; the `herdr-graph-panel` title for `toggle` and `restore`; `ESC [ 99 ~`; `NO_COLOR`; and every behaviour that `section-panel.sh`, `section-detail.sh`, `section-filters.sh`, `section-goals.sh`, `section-goalsview.sh` and `section-restore-open.sh` check, ported to the Ink panel.
 
@@ -291,7 +293,7 @@ Each PR has its own lane, its hermetic tests, and the gate. No version bump in a
 | 3 | Effects: focus, open URL, answer through the orchestrator, type prompt, close/clear, restore; detached spawns, footer result | `bash` | stub `herdr` and stub `lane.sh` calls recorded; a slow stub (2 s) must not delay a key's output past 33 ms |
 | 4 | Parity list of section 12; README panel section rewritten | `bash` | the ported panel sections |
 | 5 | Default `ink`; CI `setup-node` 20 in the tests job | `ink` | the full gate, and the PTY bench in CI with wide bounds |
-| 6 (later) | Keep or remove the bash panel | `ink` | — |
+| 6 | Bash panel removed (2026-12-01) | `ink` | `tests/section-panel-ink.sh`: the launcher error without Node 20 |
 
 ## 15. Still unknown, and how to find out
 

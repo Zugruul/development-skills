@@ -102,7 +102,6 @@ check "the last good facts stay in the cache" "[8]" "[$(jq '.prs | length' "$(kc
 kclear
 for i in 1 2 3; do kold a b; kx ghfacts fetch >/dev/null 2>&1; done
 check "three more cycles before backoff_until: no gh call" "[0]" "[$(kcalls)]"
-check "the panel says the facts are stale" "GitHub facts stale since" "$(kx panel --frame --width 120 2>&1)"
 kx engine tick --repo "$K_TMP/a" >/dev/null 2>&1
 check "a tick marks the lane's facts unknown, nothing moves on them" "GitHub facts stale since" "$(yq -r '.facts.pr.error // ""' "$K_TMP/a/.git/herdr-graph/x2.yaml")"
 rm -f "$K_GH/gh-ratelimit"

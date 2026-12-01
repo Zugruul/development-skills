@@ -12,7 +12,7 @@
 # A panel is a pane whose terminal title is the panel's, or a pane this plugin opened as the
 # panel entrypoint (its pane id is kept in the plugin state folder, and forgotten once Herdr
 # no longer lists it). Herdr's pane records carry no plugin identity, and the title is only
-# set once panel.sh runs, so the title alone misses a panel that is starting or lost it.
+# set once the panel runs, so the title alone misses a panel that is starting or lost it.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh

@@ -83,8 +83,6 @@ txt="$(dg status --text --repo "$D_REPO")"
 check "status --text shows what needs the user" "! investigate finished: pass 1a2b3c4 (claude-fin); check and record" "$txt"
 check "status --text shows the agent's question" "? investigate (claude-ask) asks: /tmp/ask-questions.md" "$txt"
 check "the tab bar counts the question and the dialog only" "🔴 2" "$(dg status --line --repo "$D_REPO")"
-frame="$(cd "$D_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$D_TMP" HERDR_ENV=1 NO_COLOR=1 bash "$PLUGIN/scripts/panel.sh" --frame --width 160)"
-check "the panel shows it under NEEDS YOU" "investigate finished: pass 1a2b3c4 (claude-fin); check and record" "$frame"
 
 echo "== drift: a cached result is dropped once the agent moves on =="
 dst "$(jq -c '.agents.b.state_change_seq = 9' <<<"$AGENTS")"
