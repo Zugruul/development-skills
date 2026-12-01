@@ -67,14 +67,20 @@
 #       review lane prints FORWARD <lane> <pr url> <owner repo> <owner lane> <agent|-> <node|->
 #       (review-owner.sh) instead of the close question, and no close runs, until its findings were
 #       forwarded or declined (lane.sh set --key forwarded).
+#   engine.sh close --lane L --abandon --yes [--text WHY] [--question ID]   an unfinished lane (any open
+#       state, also paused) -> CLOSED, only on the user's word (--yes), recorded as its close permission
+#       ("abandoned on the user's word while STATE: WHY"). The same release of owned entries as above (a
+#       checkout with changes, ignored files that are not build output or unpushed commits is never
+#       removed: the lane stays open and it says why); no PR read, no forward check; the branch and
+#       the pull request stay as they are.
 #   Close on merge (the close-on-merge setting, on by default): a MERGED lane, not paused, whose own
 #       pull request a new read shows MERGED and with no work planned after the merge (a node marked
 #       after_merge not done, an after-merge criterion, a follow-up lane: src/done.sh after_merge_lines)
 #       has every unmet criterion superseded by the merge (lane.sh supersede, never met), its own agents
 #       disposed of (dispose.sh --close-on-merge), DONE, then the close above. A failed close keeps the
 #       lane DONE with one question (a dirty checkout: only its removal waits). Planned work: today's
-#       path, and the tick says what is planned. The re-read is a gh call: only in a tick with gh
-#       actions (--act, the loop); any other tick leaves the lane to today's path.
+#       path, and the tick says what is planned. The merge is read from the GitHub facts cache (no gh call), so
+#       every tick does it, with or without --act: merged -> done -> closed in one pass when nothing blocks it.
 # Facts read: the lane files, `herdr agent list` (src/view.sh), and the GitHub facts cache
 # (ghfacts.sh) for the lane's own pull request and the ones it mentions (E.1). Every write goes through
 # lane.sh with HERDR_GRAPH_IN_TICK=1, so the engine's own writes request no tick.
@@ -108,11 +114,11 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
 
-USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID]"
+USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-lane="" huntil="" repos="" text="" no_gh=0 act=0 refresh=0 yes=0 qid="" wait=0 node="" kindopt=""
+lane="" huntil="" repos="" text="" no_gh=0 act=0 refresh=0 yes=0 abandon=0 qid="" wait=0 node="" kindopt=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
@@ -128,6 +134,7 @@ $2"; shift 2 ;;
         --kind) need_value "$1" $#; kindopt="$2"; shift 2 ;;
         --ensure) text=ensure; shift ;;
         --yes) yes=1; shift ;;
+        --abandon) abandon=1; shift ;;
         --question) need_value "$1" $#; qid="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
@@ -274,6 +281,10 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
     elif [ -n "$found" ]; then
         lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c 'del(.createdAt, .reviews, .updatedAt)' <<<"$found")" >/dev/null
         [ "$(jq -r .state <<<"$found")" = MERGED ] || bot_facts "$r" "$f" "$found"
+    elif [ -n "$(jq -r '.facts.pr.error // ""' <<<"$lj")" ]; then
+        # the facts are read and the lane has no pull request of its own (a review lane, whose
+        # reviewed PR is a mentioned one; a branch not pushed yet): an old error no longer holds
+        lane_sh facts --repo "$r" --lane "$n" --key pr --value '{}' >/dev/null
     fi
     mentioned "$r" "$f"
 }
@@ -283,7 +294,7 @@ mentioned() { # repo file: each pull request URL the lane holds that is not its 
     n="$(jq -r .lane <<<"$lj")"
     own="$(jq -r '.facts.pr.url // ""' <<<"$lj")"
     [ -n "$own" ] || own="$(jq -r "$PR_JQ" <<<"$lj")"
-    urls="$(jq -r --arg own "$own" '[.. | strings | scan("https?://github\\.com/[^/ ]+/[^/ ]+/pull/[0-9]+")] | unique | map(select(. != $own)) | .[]' <<<"$lj" 2>/dev/null)"
+    urls="$(jq -r --arg own "$own" '[.. | strings | scan("https?://github\\.com/[^/ ]+/[^/ ]+/pull/[0-9]+")] | unique_by(ascii_downcase) | map(select(ascii_downcase != ($own | ascii_downcase))) | .[]' <<<"$lj" 2>/dev/null)"
     [ -n "$urls" ] || return 0
     old="$(jq -c '.facts.mentioned // []' <<<"$lj")"
     while IFS= read -r u; do
@@ -423,7 +434,6 @@ close_on_merge() {
     case "$(closeonmerge_state "$sess" "$r" "$n")" in "on "*) ;; *) return 1 ;; esac
     planned="$(jq -r "$STATE_JQ$DONE_JQ"' after_merge_lines | join("; ")' <<<"$lj")"
     if [ -n "$planned" ]; then printf 'WAIT %s planned after the merge: %s\n' "$n" "$planned"; return 1; fi
-    [ "$no_gh" -eq 0 ] || return 1
     url="$(jq -r '.facts.pr.url // ""' <<<"$lj")" num="$(jq -r '.facts.pr.number // "?"' <<<"$lj")"
     [ -n "$url" ] || return 1
     # the merge, as the facts cache has it now (the batched query reads mergedBy; no gh call)
@@ -484,6 +494,8 @@ act() { # repo file
             case "$(closeonmerge_state "$sess" "$r" "$n")" in "on "*) why="close-on-merge" ;; esac
         fi
         [ -n "$why" ] || case "$(toggle_state autoclose "$sess" "$r" "$n")" in "on "*) why="auto-close" ;; esac
+        # an investigate lane never closes by itself: its report and agent wait for the user's close
+        [ "$(jq -r '.pattern // ""' <<<"$lj")" != investigate ] || why=""
         case "$why" in
         ?*)
             if out="$(IN_ACT=1 CLOSE_PERM="$why on" lane="$n" repos="$r" yes=0 close_lane 2>&1)"; then
@@ -646,6 +658,35 @@ tick_repo() { # repo dir
 # E.9 The timer, one process per user: a tick every HERDR_GRAPH_TICK_EVERY seconds (60). It ends
 # when `herdr agent list` fails 3 times in a row, or after 30 min with no open lane. --ensure
 # starts it only when its pid file names no live process.
+# newest_scripts: the scripts folder of the newest installed copy of this plugin beside this one (a
+# client's plugin cache keeps one folder per version), else this one (a checkout updated in place)
+newest_scripts() {
+    local name best="$HERE" bestv v d
+    name="$(jq -r '.name // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
+    bestv="$(jq -r '.version // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
+    [ -n "$name" ] || { printf '%s\n' "$HERE"; return; }
+    for d in "$HERE"/../../*/; do
+        d="${d%/}"
+        [ -f "$d/scripts/engine.sh" ] && [ "$(jq -r '.name // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)" = "$name" ] || continue
+        v="$(jq -r '.version // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)"
+        [ -n "$v" ] || continue
+        if [ "$(printf '%s\n%s\n' "$bestv" "$v" | sort -V | tail -1)" = "$v" ] && [ "$v" != "$bestv" ]; then
+            best="$(cd "$d/scripts" && pwd)" bestv="$v"
+        fi
+    done
+    printf '%s\n' "$best"
+}
+
+# loop_restart PIDFILE: self-update.sh asked for it (loop.restart): the loop hands over to the newest
+# installed copy (its own engine.sh loop --ensure) and ends, so a loop never keeps running old code
+loop_restart() {
+    local pidf="$1" s
+    rm -f "$(dirname "$pidf")/loop.restart"
+    s="$(newest_scripts)"
+    [ "$(cat "$pidf" 2>/dev/null)" != "$$" ] || rm -f "$pidf"
+    (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL bash "$s/engine.sh" loop </dev/null >/dev/null 2>&1 &)
+}
+
 loop() {
     local pidf every fails=0 idle=0 ensure="$1" waited step
     pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
@@ -658,6 +699,7 @@ loop() {
         return 0
     fi
     printf '%s\n' "$$" >"$pidf"
+    printf '%s\n' "$HERE" >"$(dirname "$pidf")/loop.code"
     every="${HERDR_GRAPH_TICK_EVERY:-60}"
     case "$every" in '' | *[!0-9.]*) every=60 ;; esac
     while :; do
@@ -677,6 +719,7 @@ loop() {
             step="$(awk -v w="$waited" -v e="$every" 'BEGIN { s = e - w; print (s > 5 ? 5 : s) }')"
             sleep "$step"
             waited="$(awk -v w="$waited" -v s="$step" 'BEGIN { print w + s }')"
+            if [ -f "$(dirname "$pidf")/loop.restart" ]; then loop_restart "$pidf"; return 0; fi
             if [ -f "$(dirname "$pidf")/gh/refresh.request" ]; then
                 env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" refresh >/dev/null 2>&1
                 env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act >/dev/null 2>&1
@@ -714,17 +757,20 @@ start_node() {
     [ -n "$role" ] || { echo "NOT STARTED: $node is not an agent node"; return 1; }
     # where the agent works: the workspace the lane owns (G.6); without one the chat starts it
     ws="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.workspace // "") != "")][-1].workspace // ""' <<<"$lj")"
-    co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree")][-1].path // ""' <<<"$lj")"
-    [ -n "$co" ] || co="$r"
+    co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "")][-1].path // ""' <<<"$lj")"
     [ -n "$ws" ] || { printf 'DO %s start %s %s; why: the lane owns no workspace\n' "$n" "$node" "$role"; return 1; }
+    # an older lane records no checkout path: Herdr's workspace names it; never the main checkout,
+    # where the orchestrator's own pane works. Unknown: the agents in the workspace's panes count
+    [ -n "$co" ] || co="$(herdr workspace list 2>/dev/null | jq -r --arg w "$ws" '[(.result.workspaces // [])[] | select(.workspace_id == $w) | .worktree.checkout_path // .checkout_path // empty][0] // ""' 2>/dev/null)"
     out="$(lane_sh claim --repo "$r" --lane "$n" --node "$node" --pid "$$" 2>&1)" || { printf '%s\n' "${out#*: }" | sed "s/^/STARTED: /;s/^STARTED: STARTED: /STARTED: /"; return 0; }
     fail_start() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --error "$1" >/dev/null; printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$role" "$1"; return 1; }
     release_claim() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release >/dev/null; }
     agents="$(herdr agent list 2>/dev/null)" || { release_claim; printf 'WAIT %s herdr agent list failed; next: the next tick\n' "$n"; return 0; }
     # an agent the engine did not start, working in this checkout: never a second writer
     if [ "$(jq -r '.adopted // false' <<<"$lj")" != true ]; then
-        live="$(jq -r --arg c "$co" --argjson l "$lj" '[(.result.agents // .agents // [])[]? | select(((.cwd // "") == $c) or ((.cwd // "") | startswith($c + "/")))
-            | select(.name as $a | .pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and .pane == $p and .status == "owned") | not)][0] // empty | "\(.name), pane \(.pane_id)"' <<<"$agents")"
+        live="$(jq -r --arg c "$co" --arg w "$ws" --argjson l "$lj" '[(.result.agents // .agents // [])[]?
+            | select(if $c != "" then ((.cwd // "") == $c) or ((.cwd // "") | startswith($c + "/")) else ((.pane_id // "") | startswith($w + ":")) end)
+            | select(.name as $a | .pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and ((.pane // "") == "" or .pane == $p) and .status == "owned") | not)][0] // empty | "\(.name), pane \(.pane_id)"' <<<"$agents")"
         [ -z "$live" ] || { release_claim; printf 'WAIT %s an agent not started by the engine works in the checkout (%s)\n' "$n" "$live"; return 0; }
     fi
     cap="${HERDR_GRAPH_CAP:-}"
@@ -744,9 +790,21 @@ start_node() {
     [ -n "$kind" ] || { fail_start "no agent kind can run $role"; return 1; }
     [ "$rule" != other ] || ! grep -q '^SAME-KIND' <<<"$out" || { fail_start "only the implementer's kind can run this review (the definition asks for another kind)"; return 1; }
     name="$(printf '%s-%s-%s' "$kind" "$n" "$node" | cut -c1-32)"
+    # a node that runs again (a retry): the lane's live agent of that name gets the new brief in its
+    # pane; Herdr refuses a second agent with the same name (agent_name_taken)
+    local mine
+    mine="$(jq -r --arg a "$name" --argjson l "$lj" '[(.result.agents // .agents // [])[]? | select(.name == $a)
+        | select(.pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and .status == "owned" and ((.pane // "") == "" or .pane == $p)))][0].pane_id // ""' <<<"$agents")"
+    if [ -n "$mine" ]; then
+        pane="$mine"
+        tab="$(herdr pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""')"
+        [ -n "$tab" ] || tab="$(jq -r --arg n "$node" '.nodes[$n].tab // ""' <<<"$lj")"
+    elif jq -e --arg a "$name" 'any((.result.agents // .agents // [])[]?; .name == $a)' >/dev/null <<<"$agents"; then
+        fail_start "an agent named $name runs that this lane does not own"; return 1
+    else
     # the tab, recorded around its create
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent | awk '/^ENTRY/ {print $2}')"
-    if ! out="$(herdr tab create --workspace "$ws" --cwd "$co" --label "$node" --no-focus 2>&1)"; then
+    if ! out="$(herdr tab create --workspace "$ws" ${co:+--cwd "$co"} --label "$node" --no-focus 2>&1)"; then
         lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$entry" --failed "$(head -1 <<<"$out")" >/dev/null
         fail_start "herdr tab create: $(head -1 <<<"$out")"; return 1
     fi
@@ -766,6 +824,7 @@ start_node() {
         sleep 1
     done
     lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" >/dev/null
+    fi
     run="$(lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --agent "$name" --tab "$tab" --kind "$kind" 2>/dev/null | awk '/^RUN/ {print $2}')"
     # the brief: the role file's body, then the node's brief with its inputs filled (raw text)
     mkdir -p "$(lane_dir "$r")/reports"
@@ -1070,11 +1129,17 @@ release_owned() {
             if [ "$(jq -r '.worktree.checkout_path // .checkout_path // ""' <<<"$listed")" != "$path" ]; then
                 fails="$fails${fails:+; }workspace $ws is not the lane's any more"; continue
             fi
-            # a retry after a removal whose workspace herdr left open: only that workspace is left
-            if [ "$inlist" -eq 1 ] || [ -e "$path" ]; then
+            # a retry after a removal whose workspace herdr left open, or after one where git kept its
+            # record folder (only the git record is left, the checkout is gone): only that workspace is left
+            if [ -e "$path" ]; then
                 why="$(worktree_kept "$r" "$lj" "$path")"
                 if [ -n "$why" ]; then fails="$fails${fails:+; }worktree kept: $why ($path)"; continue; fi
-                if ! out="$(herdr worktree remove --workspace "$ws" 2>&1)"; then fails="$fails${fails:+; }worktree $path: $(head -1 <<<"$out")"; continue; fi
+                if ! out="$(herdr worktree remove --workspace "$ws" 2>&1)"; then
+                    if [ -e "$path" ]; then fails="$fails${fails:+; }worktree $path: $(head -1 <<<"$out")"; continue; fi
+                    # the checkout is gone; git could not delete .git/worktrees/<name> because another
+                    # tool left files there. Those files are not ours: the folder is left as it is
+                    lane_sh note --repo "$r" --lane "$n" --text "worktree $path removed; git kept its record folder: $(head -1 <<<"$out" | tr -d '\n' | cut -c1-200)" >/dev/null
+                fi
             fi
             # released only when a successful read shows the workspace gone, or its close succeeds
             if ! wl="$(herdr workspace list 2>/dev/null)" || ! jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl"; then
@@ -1100,10 +1165,20 @@ close_lane() {
     [ -f "$f" ] || die "NO LANE: $lane" 6
     lj="$(read_json "$f")"
     st="$(jq -r '.state // ""' <<<"$lj")"
-    [ "$st" = "done" ] || die "NOT CLOSED: lane $n is $st; only a done lane closes" 6
-    [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $n is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
+    # --abandon: an unfinished (or paused) lane ends, only on the user's word, recorded; the same
+    # release of owned entries (a checkout with changes is never removed); the branch and the pull
+    # request stay as they are
+    if [ "$abandon" -eq 1 ]; then
+        [ "$yes" -eq 1 ] || die "NOT CLOSED: --abandon ends lane $n ($st) only on the user's word; ask the user, then engine.sh close --lane $n --abandon --yes [--text WHY]" 6
+    else
+        [ "$st" = "done" ] || die "NOT CLOSED: lane $n is $st; only a done lane closes (to end an unfinished lane on the user's word: engine.sh close --lane $n --abandon --yes --text WHY)" 6
+        [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $n is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
+    fi
     # permission, recorded
-    if [ "$yes" -eq 1 ]; then
+    if [ "$abandon" -eq 1 ]; then
+        perm="abandoned on the user's word${qid:+ (question $qid)} while $st${text:+: $text}"
+        lane_sh note --repo "$r" --lane "$n" --text "close: $perm" >/dev/null
+    elif [ "$yes" -eq 1 ]; then
         perm="the user said yes${qid:+ (question $qid)}"
         lane_sh note --repo "$r" --lane "$n" --text "close: $perm" >/dev/null
     elif [ "$(jq -r '.close_permission.by // ""' <<<"$lj")" != "" ]; then
@@ -1122,13 +1197,13 @@ close_lane() {
     why="$(unsure_entries "$lj")"
     [ -z "$why" ] || die "NOT CLOSED: $why; ask the user" 6
     # a review lane offers its findings to the reviewed pull request's owner first
-    if [ -n "$(forwards "$lj")" ]; then
+    if [ "$abandon" -eq 0 ] && [ -n "$(forwards "$lj")" ]; then
         die "NOT CLOSED: the findings of review lane $n were neither forwarded nor declined; forward them (the FORWARD line of engine.sh tick) or lane.sh set --key forwarded --value declined" 6
     fi
     url="$(jq -r "$PR_JQ" <<<"$lj")"
-    if [ -n "$url" ] || [ -n "$(jq -r '.facts.pr.url // ""' <<<"$lj")" ]; then
+    if [ "$abandon" -eq 0 ] && { [ -n "$url" ] || [ -n "$(jq -r '.facts.pr.url // ""' <<<"$lj")" ]; }; then
         [ "$(jq -r '.facts.pr.state // ""' <<<"$lj")" = MERGED ] || { lane_sh facts --repo "$r" --lane "$n" --key pr --value '{"state":"UNKNOWN","error":"read again for the close"}' >/dev/null
-            bash "$HERE/ghfacts.sh" refresh --repo "$r" >/dev/null 2>&1; gh_cache_load "$r"; own_pr "$r" "$f"; }
+            [ "$no_gh" -eq 1 ] || bash "$HERE/ghfacts.sh" refresh --repo "$r" >/dev/null 2>&1; gh_cache_load "$r"; own_pr "$r" "$f"; }
         lj="$(read_json "$f")"
         pst="$(jq -r '.facts.pr.state // ""' <<<"$lj")"
         case "$pst" in
@@ -1142,9 +1217,9 @@ close_lane() {
         lane_sh note --repo "$r" --lane "$n" --text "close failed: $fails" >/dev/null
         die "NOT CLOSED: close failed: $fails" 6
     fi
-    out="$(HERDR_GRAPH_ENGINE_CLOSE=1 bash "$HERE/lane.sh" close --repo "$r" --lane "$n" ${perm:+--permission "$perm"} 2>&1)" || die "${out:-NOT CLOSED: lane.sh close refused}" 6
+    out="$(HERDR_GRAPH_ENGINE_CLOSE=1 HERDR_GRAPH_ENGINE_ABANDON="$([ "$abandon" -eq 1 ] && echo 1)" bash "$HERE/lane.sh" close --repo "$r" --lane "$n" ${perm:+--permission "$perm"} 2>&1)" || die "${out:-NOT CLOSED: lane.sh close refused}" 6
     [ -n "${IN_ACT:-}" ] || { repos="$r"; tick >/dev/null; }
-    printf 'CLOSED %s\n' "$n"
+    if [ "$abandon" -eq 1 ]; then printf 'CLOSED %s (abandoned)\n' "$n"; else printf 'CLOSED %s\n' "$n"; fi
 }
 
 why_lane() { # one line: shown, reason, next, since
@@ -1158,7 +1233,8 @@ why_lane() { # one line: shown, reason, next, since
         "\(.lane): \($v.section // shown) since \(.state_since // "?"); \(.state_reason // "")"
         + (if (.facts.pr.error // null) != null then "; PR facts unknown: \(.facts.pr.error)" else "" end)
         + (if .state == "landable" or .state == "working" or .state == "reviewing" then
-              (landable_lines) as $u | if ($u | length) > 0 then "; before the merge: \($u | join(", "))" else "" end else "" end)
+              # a report lane has no pull request of its own: no PR line
+              (report_lane) as $rl | (landable_lines | if $rl then map(select((startswith("PR facts unknown") or startswith("the pull request ")) | not)) else . end) as $u | if ($u | length) > 0 then "; before the merge: \($u | join(", "))" else "" end else "" end)
         + (if (def_end | IN("ready", "merged")) and pre_ready and (.facts.pr.isDraft // false) and (.definition_from // "") == "team" and ($am | startswith("on") | not)
            then "; mark ready: waits for the user" else "" end)
         + (if (.paused // null) != null then "; paused: \(.paused.text)" else "" end)
@@ -1198,7 +1274,7 @@ facts)
         done < <(repo_list)
     fi ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
-close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes]"; close_lane ;;
+close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes] [--abandon [--text WHY]]"; close_lane ;;
 start)
     [ -n "$lane" ] && [ -n "$node" ] || usage "engine.sh start --lane L --node N [--kind K] [--repo DIR]"
     r="$(repo_list | head -1)"

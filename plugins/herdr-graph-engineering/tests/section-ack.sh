@@ -30,6 +30,11 @@ kack() { ks notify ack --session graph "$@" 2>&1; }
 krecord() { ks lane node --repo "$K_REPO" --lane "$1" --node investigate --status running --note "$2" >/dev/null; }
 kquiet() { local out; out="$(kat "$2")"; check "$1" "[]" "[$out]"; }
 
+echo "== ack: a session with no events file yet =="
+# its default state is {} on every bash, also macOS /bin/bash 3.2 (where "${s:-{\}}" gives {\})
+out="$(XDG_STATE_HOME="$K_TMP/fresh" bash -c 'HERE="$1/scripts"; . "$HERE/src/common.sh"; . "$HERE/src/afk.sh"; . "$HERE/src/panes.sh"; . "$HERE/src/events.sh"; state_read nosuch | jq -c "{swept_at, open}"' _ "$PLUGIN" 2>&1)"
+check "state_read gives the default state" '{"swept_at":0,"open":{}}' "$out"
+
 echo "== ack: an acknowledged event is quiet =="
 klane a; klane z
 kagent a idle 'NODE investigate RESULT: pass abc1111'; kagent z blocked ''

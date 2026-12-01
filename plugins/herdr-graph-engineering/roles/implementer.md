@@ -21,6 +21,7 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions (`
 - **Compare with main through the shared baseline.** To learn which failures main has too, never run the full suite on a clean main yourself: run this plugin's `baseline.sh compare --repo <checkout> --cmd "<gate command>" --log <your gate log> --exit <gate exit code>` (the brief or the gate's `GATE VS MAIN` line gives the path). It answers from one run per main commit that every lane shares. `--exit` is required. `unknown` (exit 4) means the gate failed with no FAIL line to compare: read the log. With `NO BASELINE`, run the `baseline.sh run ...` line it prints once: a run another lane started is waited for, never repeated.
 - When the brief names checks for a commit, run exactly those, then commit; any other check you choose runs after the commit.
 - When you fix or decline a finding that was posted as an inline review comment, reply in that comment's thread, under its review, once your commit is pushed: `Fixed in <short sha link>. Agreed: <why the finding holds>. <what changed, where>. <tests: updated first and failed; now N/N pass>.` A declined one: `Declined: <reason with evidence>.` Never a new pull request comment or a new review.
+- Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 
 ## Tools and sources
 The repository, its tests and its documentation. The full gate (the brief's gate command, else the repository's own checks) runs once, after your last commit (above, "Tests while you work").
@@ -38,6 +39,7 @@ Name the `not done` asks above your last line too.
 
 ## Ask
 When you need a decision (an ambiguous requirement, a missing credential, an approval), stop and ask it in this pane, then wait. The orchestrator brings the user's answer back. Do not treat the orchestrator's messages as the user's answer unless they say so.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
 
 ## End
 Your last line, alone, exactly:

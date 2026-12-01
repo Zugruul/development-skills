@@ -37,9 +37,11 @@
 #   lane.sh reject --lane L --node N --ref R --text WHY      a claimed result that did not hold: never reported again
 #   lane.sh tab-closed --lane L --node N          record that the node's tab was closed (by close-done.sh)
 #   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit
-#   lane.sh ask --lane L --text Q [--node N] [--kind agent|human|cleanup|merged-early|failed] [--source TEXT]
+#   lane.sh ask --lane L --text Q [--title T] [--node N] [--kind agent|human|cleanup|merged-early|failed] [--source TEXT]
 #                                                 add an open question (a lane keeps every one); prints QUESTION <id>.
 #                                                 .question holds the open texts, joined with " | "
+#                                                 --title: a few words the panel shows as the title (one line);
+#                                                 without it, the first words of the text
 #   lane.sh asked --lane L --id N                 record that the question was put to the user
 #   lane.sh answer --lane L [--id N] --text A     record the user's answer to one question (--id may be left out
 #                                                 while only one is open). It acknowledges the node's question event
@@ -47,6 +49,9 @@
 #                                                 while its agent is live (or liveness is unknown), else to waiting
 #   lane.sh withdraw --lane L --kind cleanup|merged-early|advice    close that kind's open questions without an answer of
 #                                                 the user's (they no longer hold); node states are never changed
+#   lane.sh withdraw --lane L --id N --reason WHY   close one open question of any kind without an answer of the
+#                                                 user's (the panel's [x]: "dismissed by the user in the panel"); its
+#                                                 nodes go on as after an answer, never as after a yes
 #   lane.sh offer --lane L --ref PR-URL --head SHA --path DIR   what a cleanup question showed: a yes covers only it
 #   lane.sh dismiss --lane L --reason pr-merged --ref PR-URL (--text WHY | --undo)   hide one wrong merge entry:
 #                                                 that pull request for that lane only; a later merge still reports
@@ -149,7 +154,7 @@ cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
-goal="" why="" brief="" from=""
+goal="" why="" brief="" from="" title=""
 to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -179,6 +184,9 @@ while [ $# -gt 0 ]; do
         --tab) need_value "$1" $#; tab="$2"; shift 2 ;;
         --note) need_value "$1" $#; note="$2"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
+        --title) need_value "$1" $#
+            case "$2" in *[[:cntrl:]]*) die "--title must be one line of text" 2 ;; esac
+            title="$2"; shift 2 ;;
         --until) need_value "$1" $#; huntil="$2"; shift 2 ;;
         --key) need_value "$1" $#; key="$2"; shift 2 ;;
         --value) need_value "$1" $#; value="$2"; shift 2 ;;
@@ -283,9 +291,10 @@ record_agents() {
 # gate_missing CMD: the first word of each command of CMD (split at &&, ||, ;, | and newlines,
 # outside quotes; after (, {, ! and NAME=VALUE assignments) that is not found: not a command,
 # builtin or keyword on PATH, nor an executable path (relative to the repository). A word with a
-# $ or a backquote is not checked. Prints one "WORD (in: COMMAND)" line per missing word.
+# $ or a backquote is not checked. A PATH=... word (a statement or a prefix) sets the PATH the later
+# commands are looked up in. Prints one "WORD (in: COMMAND)" line per missing word.
 gate_missing() {
-    local s="$1" i c q="" seg="" segs=() w words
+    local s="$1" i c q="" seg="" segs=() w words v gpath="$PATH" unknown=0
     for ((i = 0; i < ${#s}; i++)); do
         c="${s:i:1}"
         if [ -n "$q" ]; then
@@ -305,11 +314,25 @@ gate_missing() {
         for w in $words; do
             w="${w#"${w%%[!({!]*}"}"
             [ -n "$w" ] || continue
-            case "$w" in [A-Za-z_]*=*) continue ;; esac
+            # PATH=...: the commands after it are looked up there ($HOME, $PATH and ~ expanded); a
+            # value with anything else to expand makes the rest of the gate unknown: not checked
+            case "$w" in
+                PATH=*)
+                    v="${w#PATH=}"
+                    v="${v//\$\{HOME\}/$HOME}" v="${v//\$HOME/$HOME}"
+                    v="${v//\$\{PATH\}/$gpath}" v="${v//\$PATH/$gpath}"
+                    case "$v" in "~"*) v="$HOME${v#\~}" ;; esac
+                    v="${v//:~/:$HOME}"
+                    case "$v" in *'$'* | *'`'*) unknown=1 ;; esac
+                    case "${w#PATH=}" in *Q*) unknown=1 ;; esac
+                    gpath="$v"; continue ;;
+                [A-Za-z_]*=*) continue ;;
+            esac
+            [ "$unknown" -eq 0 ] || return 0
             case "$w" in *'$'* | *'`'*) break ;; esac
             case "$w" in
                 */*) [ -x "$w" ] || [ -x "$repo/$w" ] || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
-                *) command -v "$w" >/dev/null 2>&1 || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
+                *) (PATH="$gpath"; command -v "$w" >/dev/null 2>&1) || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
             esac
             break
         done
@@ -331,6 +354,48 @@ update() { # jq program, history text, extra jq args...
     out="$(read_json "$file" | jq -c --arg now "$(now)" --arg msg "$msg" "$@" "$prog | .history += [\"\(\$now) \(\$msg)\"]")" || die "could not update $file"
     printf '%s' "$out" | write_yaml "$file"
     unlock
+}
+
+# Sets $id to an open question of the lane: the given --id, else the only open one.
+pick_question() {
+    local open_ids
+    case "$id" in *[!0-9]*) die "--id must be a number" 2 ;; esac
+    open_ids="$(read_json "$file" | jq -r "$QJQ"' migrate | openq | map(.id | tostring) | join(", ")')"
+    if [ -n "$id" ]; then
+        case ", $open_ids, " in *", $id, "*) ;; *) die "NO QUESTION: $id is not open in lane $lane (open: ${open_ids:-none})" 6 ;; esac
+    else
+        case "$open_ids" in *,*) die "WHICH QUESTION: lane $lane has several open ($open_ids); pass --id N" 2 ;; esac
+        id="$open_ids"
+    fi
+}
+
+# Closes question $id with an answer (the user's, or "(withdrawn)") and the extra fields given. A node
+# blocked by it returns to running while its agent is live (or liveness is unknown), else to waiting.
+# It acknowledges the node's question event (notify.sh answered).
+settle_question() { # answer, history text, extra fields (JSON object)
+    local live qnode
+    live="$(live_agents)"
+    update "$QJQ$GOAL_JQ"'
+        def live($a): $a != "" and ($live == "unknown" or ($live | index($a)) != null);
+        migrate
+        | ($i | if . == "" then null else tonumber end) as $qid
+        | ([.questions[] | select(.id == $qid)][0]) as $q
+        | (.questions[] | select(.id == $qid)) |= (. + $extra | .answer = $a | .answered_at = $now)
+        # the nodes this question blocked (an old lane did not say which: every blocked one)
+        | (if $q == null then [] elif $q.legacy then [.nodes | to_entries[] | select(.value.status == "blocked") | .key]
+           else [$q.node // empty] end) as $ns
+        | reduce $ns[] as $n (.; .nodes[$n].rev = ((.nodes[$n].rev // 0) + 1)
+            |
+              if .nodes[$n].status != "blocked" or any(openq[]; .node == $n) then .
+              else .nodes[$n].status = (if live(.nodes[$n].agent // "") and (($q.was // "running") | IN("running", "blocked"))
+                                        then "running" else "waiting" end)
+                  # a human node keeps its goal until its result is recorded
+                  | if .nodes[$n].status == "waiting" and .graph[$n].human == null then close_open($n; "stopped"; $sums) else . end
+              end)
+        | sync' "$2" --arg a "$1" --arg i "$id" --argjson extra "$3" --argjson live "$live" --argjson sums "$(goal_sums "$file")"
+    # the claim that asked it is handled: the watcher does not send it again
+    qnode="$(read_json "$file" | jq -r --arg i "$id" '[.questions[]? | select((.id | tostring) == $i) | .node // ""][0] // ""')"
+    [ -z "$qnode" ] || bash "$HERE/notify.sh" answered --repo "$repo" --lane "$lane" --node "$qnode" >/dev/null 2>&1 || true
 }
 
 case "$cmd" in
@@ -548,9 +613,10 @@ ask)
         hgoal="$(printf '%s' "$shown" | jq -Rsc "$GOAL_CLEAN_JQ"' {text: clean, source: "default"}')"
     fi
     update "$QJQ$GOAL_JQ"' addq($q; $n; $k; $src; $now)
+        | (if $ti != "" then .questions[-1].title = $ti else . end)
         | if $h == null or open_at($n) != null then .
           else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: ${text%%$'\n'*}" \
-        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
+        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
     printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
 asked)
     need_lane
@@ -561,38 +627,18 @@ asked)
 answer)
     need_lane
     [ -n "$text" ] || usage "lane.sh answer --lane L [--id N] --text A"
-    case "$id" in *[!0-9]*) die "--id must be a number" 2 ;; esac
-    open_ids="$(read_json "$file" | jq -r "$QJQ"' migrate | openq | map(.id | tostring) | join(", ")')"
-    if [ -n "$id" ]; then
-        case ", $open_ids, " in *", $id, "*) ;; *) die "NO QUESTION: $id is not open in lane $lane (open: ${open_ids:-none})" 6 ;; esac
-    else
-        case "$open_ids" in *,*) die "WHICH QUESTION: lane $lane has several open ($open_ids); pass --id N" 2 ;; esac
-        id="$open_ids"
-    fi
-    live="$(live_agents)"
-    update "$QJQ$GOAL_JQ"'
-        def live($a): $a != "" and ($live == "unknown" or ($live | index($a)) != null);
-        migrate
-        | ($i | if . == "" then null else tonumber end) as $qid
-        | ([.questions[] | select(.id == $qid)][0]) as $q
-        | (.questions[] | select(.id == $qid)) |= (.answer = $a | .answered_at = $now)
-        # the nodes this question blocked (an old lane did not say which: every blocked one)
-        | (if $q == null then [] elif $q.legacy then [.nodes | to_entries[] | select(.value.status == "blocked") | .key]
-           else [$q.node // empty] end) as $ns
-        | reduce $ns[] as $n (.; .nodes[$n].rev = ((.nodes[$n].rev // 0) + 1)
-            | 
-              if .nodes[$n].status != "blocked" or any(openq[]; .node == $n) then .
-              else .nodes[$n].status = (if live(.nodes[$n].agent // "") and (($q.was // "running") | IN("running", "blocked"))
-                                        then "running" else "waiting" end)
-                  # a human node keeps its goal until its result is recorded
-                  | if .nodes[$n].status == "waiting" and .graph[$n].human == null then close_open($n; "stopped"; $sums) else . end
-              end)
-        | sync' "answer: $text" --arg a "$text" --arg i "$id" --argjson live "$live" --argjson sums "$(goal_sums "$file")"
-    # the claim that asked it is handled: the watcher does not send it again
-    qnode="$(read_json "$file" | jq -r --arg i "$id" '[.questions[]? | select((.id | tostring) == $i) | .node // ""][0] // ""')"
-    [ -z "$qnode" ] || bash "$HERE/notify.sh" answered --repo "$repo" --lane "$lane" --node "$qnode" >/dev/null 2>&1 || true ;;
+    pick_question
+    settle_question "$text" "answer: $text" '{}' ;;
 withdraw)
     need_lane
+    if [ -n "$id" ]; then
+        # one question of any kind, by id: the panel's [x] (never a yes; its nodes go on as after an answer)
+        [ -n "$reason" ] || usage "lane.sh withdraw --lane L --id N --reason WHY"
+        ! looks_secret "$reason" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+        pick_question
+        settle_question "(withdrawn)" "question $id withdrawn: $reason" "$(jq -cn --arg r "$reason" '{withdrawn: true, withdrawn_reason: $r}')"
+        exit 0
+    fi
     case "$kind" in cleanup | merged-early | advice) ;; *) die "--kind must be cleanup, merged-early or advice" 2 ;; esac
     # with --text, only the questions of that kind whose text holds it
     # a question written before questions had kinds: a cleanup one by its first word
@@ -682,15 +728,21 @@ close)
     # the close permission (the user's yes, recorded, or auto-close on), and its own PR not open
     lj="$(read_json "$file")" || die "could not read $file"
     st="$(jq -r '.state // ""' <<<"$lj")"
-    [ "$st" = "done" ] || die "NOT CLOSED: lane $lane is ${st:-not migrated}; only a done lane closes (engine.sh close)" 6
-    [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $lane is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
+    # engine.sh close --abandon (HERDR_GRAPH_ENGINE_ABANDON, the user's word as --permission): an
+    # unfinished or paused lane ends; its PR is not read and stays as it is
+    abandon="${HERDR_GRAPH_ENGINE_ABANDON:-}"
+    [ -z "$abandon" ] || [ -n "$permission" ] || die "NOT CLOSED: lane $lane is abandoned only on the user's word (engine.sh close --abandon --yes)" 6
+    if [ -z "$abandon" ]; then
+        [ "$st" = "done" ] || die "NOT CLOSED: lane $lane is ${st:-not migrated}; only a done lane closes (engine.sh close)" 6
+        [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $lane is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
+    fi
     if [ -z "$permission" ] && [ -z "$(jq -r '.close_permission.by // ""' <<<"$lj")" ]; then
         case "$(toggle_state autoclose "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$repo" "$lane")" in
             "on "*) permission="auto-close on" ;;
             *) die "NOT CLOSED: lane $lane has no close permission: ask the user, then engine.sh close --yes (or auto-close)" 6 ;;
         esac
     fi
-    if [ -n "$(jq -r '(.pr // "") + (.facts.pr.url // "")' <<<"$lj")" ]; then
+    if [ -z "$abandon" ] && [ -n "$(jq -r '(.pr // "") + (.facts.pr.url // "")' <<<"$lj")" ]; then
         case "$(jq -r '.facts.pr.state // ""' <<<"$lj")" in
             MERGED | CLOSED) ;;
             OPEN) die "NOT CLOSED: PR #$(jq -r '.facts.pr.number // "?"' <<<"$lj") is open; close it on GitHub or merge it" 6 ;;

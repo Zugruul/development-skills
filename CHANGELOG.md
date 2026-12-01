@@ -57,6 +57,25 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.54.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): browser-check video recording and PR posting, off by default (#682) (`9cca377d`)
+- feat(herdr-graph-engineering): event log, events.sh watch and event hooks (#681) (`732311a7`)
+
+### v0.53.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): lane moving and orchestration bugs (#677) (`a1f96cbb`)
+- feat(herdr-graph-engineering): auto-compact skill and a 40% startup question (#676) (`8bd4fd0b`)
+
+### v0.53.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): NEEDS YOU entries have a short title and an [x] that dismisses them (#675) (`37d28ace`)
+
+### v0.52.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): a plain-text ask of a settled agent shows NEEDS YOU (#672) (`2bae7c7c`)
+- test(herdr-graph-engineering): tests for the gh guard, facts cache and ETag gate (#661) (`f533af87`)
+
 ### v0.52.0 — 2026-12-01
 
 - feat(herdr-graph-engineering): TL;DR-first questions and reports (#673) (`3857cdca`)

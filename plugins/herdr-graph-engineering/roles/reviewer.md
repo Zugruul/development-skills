@@ -16,6 +16,7 @@ Run `pwd`, then `git log --oneline <base>..HEAD` and `git diff <base>...HEAD` fo
 - Review the change, not the whole repository. Do not ask for work the brief did not ask for.
 - Review the change against the base you were given. When the main branch moved during the review and the change itself is fine, write it as a NOTE: not a finding, and no `changes` result for it (`merge.sh` decides whether a base merge keeps the pass). A real conflict, or a change on main that breaks the lane's code, is a finding.
 - Never read secrets or credential files.
+- Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 
 ## Tools and sources
 The diff, the code around it, its tests (run them if the repository's instructions say how, without installing anything), the repository's rules.
@@ -27,6 +28,7 @@ Write your findings as Markdown to `{output_path}`: for each finding the file an
 
 ## Ask
 When you need a decision, stop and ask it in this pane, then wait.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
 
 ## End
 Your last line, alone, exactly:

@@ -22,18 +22,77 @@ CLAIM_JQ='
           + [$l | capture("^NODE " + $node + " STEP: (?<name>[A-Za-z0-9_.-]+) (?<result>pass|fail|question)( (?<ref>[^\\s<>\"`]+))?$") | . + {kind: "step"}] )
         | if length == 0 then empty else (nothing + (.[0] | with_entries(.value //= "")) + {line: $l}) end;'
 
+# An ask in plain text: what an agent that settled without a question dialog or a RESULT line
+# asks the user. askof reads one turn (an array of lines: the screen's last turn, or a final
+# message) and gives {at, text} or null. Only the end of the turn counts:
+#   a marker line `NEED <WHAT>: ...`, `ASK: ...` or `QUESTION: ...` (upper case, at the start of
+#   the line, after a bullet) among its last 8 lines, with the lines of its paragraph under it;
+#   or its last line ending in "?", with its paragraph (4 lines at most), unless it is tool output.
+# A template (`NEED <WHAT>:`), a quote in prose and a question in the middle of the turn are none.
+ASK_JQ='
+    def ask_deco: test("^\\s*$") or test("───") or test("^\\s*[✻✽✶✳✢✦∗]\\s") or test("^\\s*[│╭╰]");
+    def ask_body: sub("^\\s+"; "") | sub("^[⏺●•◦▪⬤]\\s*"; "") | gsub("\\*\\*"; "") | sub("\\s+$"; "");
+    def ask_marker: ask_body | test("^(NEED|ASK|QUESTION)( [A-Z][A-Z0-9_-]*)*:\\s+\\S");
+    def ask_protocol: ask_body | sub("^`"; "") | test("^NODE \\S+ (RESULT|STEP):");
+    def ask_text: map(ask_body) | join(" ") | gsub("\\s+"; " ") | .[0:300];
+    def askof:
+        [.[] | gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "")] as $t
+        | [range(0; $t | length) | select($t[.] | ask_deco | not)] as $c
+        | if ($c | length) == 0 then null else
+            ([$c[-8:][] | select($t[.] | ask_marker)] | last) as $m
+            | if $m != null then
+                  ([range($m + 1; $t | length) | select(($t[.] | ask_deco) or ($t[.] | ask_protocol))] | first // ($t | length)) as $e
+                  | {at: $m, text: ($t[$m:$e] | ask_text)}
+              elif ($t[$c[-1]] | test("^\\s*⎿") | not) and ($t[$c[-1]] | ask_body | sub("[*_`)\\]]+$"; "") | test("\\?$")) then
+                  $c[-1] as $l
+                  | ([range($l - 1; ([$l - 4, -1] | max); -1) | select(($t[.] | ask_deco) or ($t[.] | test("^\\s*⎿")))] | first // ([$l - 4, -1] | max)) as $b
+                  | {at: $l, text: ($t[$b + 1:$l + 1] | ask_text)}
+              else null end
+          end;
+    def askclaim: nothing + {kind: "question", result: "question", ref: .text, ask: .text, line: ""};'
+
 # The last protocol line anywhere in a screen. A question line followed by a newer prompt (the
 # user's or the orchestrator's, "❯ text" or "› text") was already answered: it is nothing. The
 # last prompt on a screen is its input box (empty, a placeholder or a draft), never a newer one.
+# The last turn (after the newest prompt with text, from the first line the agent wrote there)
+# may end with an ask in plain text (askof): with no protocol line in that turn it is a question
+# claim {kind: question, ref: the asked text}; a RESULT question line of that turn carries it as
+# "ask". A turn with no line of the agent's (a brief echoed in the prompt) has no ask.
 screen_claim() { # node, text
-    printf '%s' "$2" | jq -Rsc --arg n "$1" "$CLAIM_JQ"'
+    printf '%s' "$2" | jq -Rsc --arg n "$1" "$CLAIM_JQ$ASK_JQ"'
+        def asked: test("^ ?[❯›][\\s ]+[^\\s ]");
         split("\n") as $lines
         | ([range(0; $lines | length) as $i | $lines[$i] | lineclaim($n) | {at: $i, claim: .}] | last) as $hit
         | [range(0; $lines | length) as $i | select($lines[$i] | test("^ ?[❯›]")) | $i] as $prompts
-        | if $hit == null then nothing
-          elif $hit.claim.result == "question"
-               and any($prompts[:-1][]; . > $hit.at and ($lines[.] | test("^ ?[❯›][\\s\u00a0]+[^\\s\u00a0]"))) then nothing
-          else $hit.claim end'
+        | ($prompts | last // ($lines | length)) as $box
+        | ([$prompts[:-1][] | select($lines[.] | asked)] | last) as $newest
+        | (if $newest == null then 0
+           else [range($newest + 1; $box) | select($lines[.] | test("^\\s*[⏺●•]"))] | first // $box end) as $start
+        | if $hit != null and $hit.at >= $start and $hit.at < $box then
+              (if $hit.claim.result == "question" then ($lines[$start:$hit.at] | askof) else null end) as $a
+              | $hit.claim + (if $a != null then {ask: $a.text} else {} end)
+          else
+              ($lines[$start:$box] | askof) as $a
+              | if $a != null then $a | askclaim
+                elif $hit == null then nothing
+                elif $hit.claim.result == "question"
+                     and any($prompts[:-1][]; . > $hit.at and ($lines[.] | asked)) then nothing
+                else $hit.claim end
+          end'
+}
+
+# What a final message (a Stop hook has it) claims: its last non-empty line when that is a
+# protocol line (a RESULT question line carries the ask above it as "ask"), else an ask in plain
+# text at its end (askof) as a question claim, else nothing.
+message_claim() { # node, message
+    printf '%s' "$2" | jq -Rsc --arg n "$1" "$CLAIM_JQ$ASK_JQ"'
+        split("\n") as $lines
+        | ([range(0; $lines | length) | select($lines[.] | test("\\S"))] | last) as $l
+        | (if $l == null then null else [$lines[$l] | lineclaim($n)] | .[0] end) as $hit
+        | if $hit != null then
+              (if $hit.result == "question" then ($lines[:$l] | askof) else null end) as $a
+              | $hit + (if $a != null then {ask: $a.text} else {} end)
+          else ($lines | askof) as $a | if $a != null then $a | askclaim else nothing end end'
 }
 
 # Whether an idle agent's screen says work of its own still runs in the background. Only the

@@ -86,7 +86,7 @@ test('keys: Enter acts on a row in the list, and confirms in a popup or a field'
 
 test('mouse: a burst of notches is one wheel intent; a press is a click on its line', () => {
   const burst = '\x1b[<65;3;4M'.repeat(5) + '\x1b[<0;3;7M\x1b[<0;3;7m';
-  assert.deepEqual(mouseIntents(burst, 1), [{type: 'wheel', lines: 5}, {type: 'click', line: 6}]);
+  assert.deepEqual(mouseIntents(burst, 1), [{type: 'wheel', lines: 5}, {type: 'click', line: 6, col: 3}]);
 });
 
 test('store: two intents before any render both apply, and the effect runs', async () => {

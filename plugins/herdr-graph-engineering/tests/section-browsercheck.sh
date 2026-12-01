@@ -40,4 +40,31 @@ check "orchestrate: its routing step reaches the browser-check node" "router.md"
 check "orchestrate references: say how to add the node to a lane graph" "--pattern-file" "$(cat "$PLUGIN/references/browser-check.md")"
 check "readme: names the browser-checker role" "browser-checker" "$(cat "$PLUGIN/README.md")"
 
+echo "== browser-check: video options =="
+# three inputs, all off by default: record_video, video_post, video_host
+check "video: the lane graph declares the three video inputs" '[idea, record_video, video_post, video_host]' "$(cat "$BC_TMP/graph.yaml")"
+for s in "record_video={record_video}" "video_post={video_post}" "video_host={video_host}"; do
+    check "video: the node brief carries '$s'" "$s" "$(yq '.nodes["browser-check"].brief' "$BC_TMP/graph.yaml" 2>/dev/null)"
+done
+out="$(bc lane new --repo "$BC_REPO" --lane bcv0 --pattern-file "$BC_TMP/graph.yaml" --idea x --gate true --workspace w 2>&1)"; rc=$?
+check_rc "video: a lane without the video inputs does not start" 2 "$rc"
+check "video: it names the missing inputs" "MISSING INPUT: record_video, video_post, video_host" "$out"
+bc lane new --repo "$BC_REPO" --lane bcv1 --pattern-file "$BC_TMP/graph.yaml" --idea x --gate true --workspace w \
+    --input record_video=off --input video_post=none --input video_host=release >/dev/null 2>&1
+check "video: the defaults reach the node brief" "record_video=off, video_post=none, video_host=release" \
+    "$(yq '.graph["browser-check"].brief' "$BC_REPO/.git/herdr-graph/bcv1.yaml" 2>/dev/null)"
+ref_text="$(cat "$ref")"
+check "video: the reference starts a lane with every option off" "--input record_video=off --input video_post=none --input video_host=release" "$ref_text"
+for s in "branch" "release" "local" "The default host is \`release\`"; do
+    check "video: the reference names the host value '$s'" "$s" "$ref_text"
+done
+for s in "recordVideo" "record_video" "video_post" "video_host" "exactly \`on\`" "description" "comment" "both" \
+    "herdr-graph-media" "commit-tree" "gh release upload" "--draft" "no local path" "\`none\` or empty: \`release\`" "not posted: unknown video host" \
+    "not posted: no pull request" "gh pr edit" "gh pr comment" "Never post"; do
+    check "video: the role covers '$s'" "$s" "$r"
+done
+check "video: the router names the video options" "record_video" "$(cat "$PLUGIN/references/router.md")"
+check "video: the router names the default host" "default \`release\`" "$(cat "$PLUGIN/references/router.md")"
+check "video: the readme names the video options" "record_video" "$(cat "$PLUGIN/README.md")"
+
 rm -rf "$BC_TMP"
