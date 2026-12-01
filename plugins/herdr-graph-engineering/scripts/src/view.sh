@@ -82,9 +82,10 @@ view_build() {
             [ "${f%/*}" != "$d" ] || ! jq -e 'any(.questions[]?; .answer == null and .kind == "human")' >/dev/null <<<"$lj" ||
                 ht="$(human_tiers "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")"
             cf=0; [ "${f%/*}" = "$d" ] || cf=1
-            lanes="$(jq -c --argjson cf "$cf" --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --slurpfile lf <(printf '%s' "$lj") --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '$lf[0] as $l | . + [$l + {prs: ([$l.facts.pr // empty | select(.url != null)] + [($l.facts.mentioned // [])[] | select(.url != null)]
-                | reduce .[] as $p ([]; ($p.url | ascii_downcase | sub("^http:"; "https:")) as $k
-                    | if any(.[]; (.url | ascii_downcase | sub("^http:"; "https:")) == $k) then . else . + [$p] end)), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r, closed_file: ($cf == 1)}]' <<<"$lanes")"
+            lanes="$(jq -c --argjson cf "$cf" --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --slurpfile lf <(printf '%s' "$lj") --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '$lf[0] as $l | . + [$l + {prs: (def k: .url | ascii_downcase | sub("^http:"; "https:");
+                [$l.facts.pr // empty | select(.url != null)] as $own
+                | ([($l.facts.mentioned // [])[] | select(.url != null)] | reduce .[] as $p ([];
+                    ($p | k) as $pk | if any(.[]; k == $pk) or any($own[]; k == $pk) then . else . + [$p] end)) + $own), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r, closed_file: ($cf == 1)}]' <<<"$lanes")"
         done
     done < <(printf '%s\n' "$repos")
 
