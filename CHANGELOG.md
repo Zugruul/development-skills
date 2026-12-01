@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.50.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): Ink panel PR 2, real lanes from view.json (#671) (`0e0776c4`)
+
 ### v0.49.0 — 2026-12-01
 
 - feat(herdr-graph-engineering): Ink side panel, PR 0 and PR 1 (mocked data, bash stays the default) (#669) (`a9a75d23`)
