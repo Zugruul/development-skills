@@ -53,7 +53,10 @@
 #       Each tick also, for an open lane that is not paused: a ready gate runs with gate.sh
 #       --detach when the lane has a gate pane (lane.sh set --key gate_pane), else DO <lane> gate;
 #       a ready human node is DO <lane> second-opinion while AFK and auto-merge are on (M3), else
-#       DO <lane> ask <node>: <question>.
+#       DO <lane> ask <node>: <question>. A node that runs only with an input the lane lacks
+#       (ready.sh SKIP <node> (input X not given)) is recorded skipped by when; a ready node with
+#       an input, in a lane with an env input, is DO <lane> await-env <node> until await-env.sh
+#       records its env step (the brief then names the environment's url).
 #   engine.sh release --lane L [--repo DIR]   release every owned entry (the release step of close,
 #       in any state; lane.sh close runs it): refused while an entry is creating or unconfirmed (an
 #       unconfirmed one that a successful Herdr read shows gone is released first)
@@ -929,10 +932,26 @@ start_node() {
         qb="$(jq -r --arg n "$node" 'if (.queue.brief // "") != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then .queue.brief else "" end' <<<"$lj")"
         if [ -n "$qb" ] && [ -f "$qb" ]; then printf '\n## Brief\n%s\n' "$(cat "$qb")"
         else printf '\n## Brief\n%s\n' "$(jq -r --arg n "$node" '.graph[$n].brief // ""' <<<"$lj")"; fi
+        # the environment await-env.sh found for the pull request head (read before the node ran:
+        # a new run clears its steps)
+        [ -z "$(env_url "$lj" "$node")" ] ||
+            printf '\nThe pull request head runs in its environment at %s: check there, not at the url above.\n' "$(env_url "$lj" "$node")"
     } >"$bf.brief.md"
     out="$(bash "$HERE/brief.sh" send --agent "$name" --pane "$pane" --file "$bf.brief.md" 2>&1)" ||
         { printf 'DO %s brief %s; why: brief.sh: %s (the agent runs; send %s.brief.md)\n' "$n" "$node" "$(head -1 <<<"$out")" "$bf"; return 1; }
     printf 'STARTED %s %s %s\n' "$n" "$node" "$name"
+}
+
+# env_waits LANE-JSON NODE: 0 while a node with an input waits for the pull request head's
+# environment: the lane has an env input and the node has no env step that passed (await-env.sh
+# records it; a new run of the node clears its steps, so a retry waits for the new head)
+env_waits() {
+    jq -e --arg n "$2" '(.graph[$n].input // null) != null and ((.inputs.env // "") | IN("", "none") | not)
+        and ([(.nodes[$n].steps // [])[] | select(.name == "env" and .result == "pass")] | length) == 0' <<<"$1" >/dev/null 2>&1
+}
+# env_url LANE-JSON NODE: the url of the environment await-env.sh found, or nothing
+env_url() {
+    jq -r --arg n "$2" '[(.nodes[$n].steps // [])[] | select(.name == "env" and .result == "pass") | .ref][-1] // ""' <<<"$1"
 }
 
 # start_ready REPO FILE: for an open lane, start what is ready (E.5) or print who must act
@@ -950,11 +969,21 @@ start_ready() {
     readyout="$(bash "$HERE/ready.sh" --repo "$r" --lane "$n" 2>/dev/null)"
     afk="$(sed -n 's/^AFK \([^:]*\):.*/\1/p' <<<"$readyout")"
     while IFS= read -r line; do
+        # a node that runs only with an input the lane does not have (the browser check without a
+        # url): skipped by when, at once, so it never holds the lane
+        if [[ "$line" =~ ^SKIP\ ([a-z][a-z0-9-]*)\ \(input\ ([a-z_]+)\ not\ given\)$ ]]; then
+            lane_sh node --repo "$r" --lane "$n" --node "${BASH_REMATCH[1]}" --status skipped --by when \
+                --text "input ${BASH_REMATCH[2]} not given" >/dev/null 2>&1 &&
+                { printf 'DID %s skipped %s: input %s not given\n' "$n" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; MOVED=1; }
+            continue
+        fi
         case "$line" in READY\ *) ;; *) continue ;; esac
         read -r _ node type rest <<<"$line"
         case "$type" in
         agent)
-            if [ -n "$(jq -r --arg n "$node" '.nodes[$n].start_error // ""' <<<"$lj")" ]; then
+            if env_waits "$lj" "$node"; then
+                printf 'DO %s await-env %s; why: the env input asks for the pull request head'"'"'s environment first (await-env.sh --lane %s --node %s)\n' "$n" "$node" "$n" "$node"
+            elif [ -n "$(jq -r --arg n "$node" '.nodes[$n].start_error // ""' <<<"$lj")" ]; then
                 printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$rest" "$(jq -r --arg n "$node" '.nodes[$n].start_error' <<<"$lj")"
             else
                 start_node "$r" "$n" "$node" && MOVED=1

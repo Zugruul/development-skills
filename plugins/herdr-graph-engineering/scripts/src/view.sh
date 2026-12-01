@@ -97,7 +97,7 @@ view_build() {
         # an observation (a hook claim, a result file or a screen line) as the mismatch it means
         def drift_of:
             . as $o | (.kind // (if (.result // "") != "" then "result" else "none" end)) as $k
-            | (if $k == "result" then {kind: .result, ref: (.ref // "")} + (if (.ask // "") != "" then {ask: .ask} else {} end)
+            | (if $k == "result" then {kind: (if .result | IN("blocked", "skipped") then "result-\(.result)" else .result end), ref: (.ref // "")} + (if (.ask // "") != "" then {ask: .ask} else {} end)
                elif $k == "question" then {kind: "question", ref: (.ref // "")}
                elif $k == "failure" then {kind: "agent-failed", ref: (.ref // "")}
                elif $k == "busy" then null
@@ -200,7 +200,7 @@ view_build() {
                  else $found + {stamp: $stamp} + (if ($rejected | length) > 0 then {rejected: ($rejected | length)} else {} end) end) as $said
               # finished while work of its own runs in the background (drift.sh judge_busy): not yet
               | (($a.status // "") | IN("idle", "done")) as $settled
-              | (if ($said.kind // "" | IN("pass", "fail", "changes", "stopped")) and $settled
+              | (if ($said.kind // "" | IN("pass", "fail", "changes", "result-blocked", "result-skipped", "stopped")) and $settled
                  then "\($ag)|\($a.seq)|\($s.run // "")|\($said.ref // "")" else "" end) as $bgkey
               | (if $bgkey == "" then null else $l.busycache[$bgkey] end) as $verdict
               # a "stopped" nobody judged yet is not said: its screen may show a background shell
@@ -215,7 +215,7 @@ view_build() {
                  agent: $ag, live: ($a.status // ""), seq: ($a.seq // null), drift: $drift, bgkey: $bgkey, background: $background,
                  run: ($s.run // ""), rev: ($s.rev // 0), output: ($s.output // ""), claim: $cl,
                  max: ([$l.graph[] | select(.retry.to == $n) | .retry.max] | max // 0),
-                 human: ($g.human // null), ref: ($s.ref // ""), gate: $gt,
+                 human: ($g.human // null), ref: ($s.ref // ""), summary: ($s.summary // ""), gate: $gt,
                  started_at: $times.s, ended_at: (if ($s.status // "") | IN("done", "failed", "skipped") then $times.e else null end),
                  progress: (if $gt != null and ($gt.finished | not) then
                                 "running \($gt.elapsed | dur) · \($gt.ok) ok · \($gt.fail) FAIL"

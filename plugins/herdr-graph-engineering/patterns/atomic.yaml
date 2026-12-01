@@ -1,5 +1,6 @@
 when: "A change the user wants to follow commit by commit: a draft pull request from the start, one complete change per commit, then review rounds with one commit per finding."
 inputs: [idea, quick, base, remote]
+optional: [url, creds, checklist, env]
 nodes:
   open:
     pr: draft
@@ -29,6 +30,14 @@ nodes:
       A history finding concerns a pushed commit itself (not one complete change, its message, it fails alone). List it under History notes. It never makes the result changes.
       Never report a waived finding again, also not under a new id.
     retry: { to: impl, on: changes }
+  browser:
+    agent: browser-validator
+    access: read
+    input: url
+    needs: [review]
+    when: pass
+    brief: "Check in a browser at {url} that the change works for a user: {idea}. Checklist: {checklist}. Credentials file: {creds}. Environment: {env}"
+    retry: { to: impl, on: fail, max: 2 }
 done:
   - gate: commits
   - gate: tests

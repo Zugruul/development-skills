@@ -45,6 +45,9 @@ Without the OpenCode plugin, an OpenCode agent still works: its result file and 
 
 The Herdr panel is a Herdr pane run by the same Node program for all three clients: it reads lane files and never talks to a client. The hermetic tests cover it; no run with a real client was made, because no client takes part.
 
+
+**The browser check** (`browser-validator`, section "Browser check") uses the browser tool of the client its agent runs in: Claude Code, the Playwright MCP tools, else Claude in Chrome; Codex, a Playwright MCP server in its `config.toml`; OpenCode, a Playwright MCP server in `opencode.json`; any client, a `playwright` command already installed. A client with no browser tool ends the check `blocked`, never `fail`, and the lane goes on; the orchestrator may offer to run it again with another kind. Tested with the hermetic suite only (role text, the node, the result words, the env wait with a stub `gh`): **not run** with a real client driving a real browser.
+
 For Herdr to read an agent's state natively, also run `herdr integration install <kind>` once for each client.
 
 **Tested** (2026-11, isolated config folders, a local mock model, a stub `herdr`): Claude Code 2.1.332: lane claim from `Stop`. Codex 0.165.0: the hooks loaded, lane claim, the unasked-question block. OpenCode 1.19.4: lane, question and permission claims, the unasked-question block, the waiter, the AFK reminder and the resume block. Not run with a real client: Codex's question, permission and compaction hooks (loaded, documented), and OpenCode's `session.error` (tested with a fake client). The plugin targets OpenCode 1.x; the plugin API that OpenCode's newer documentation describes is not tested.
@@ -172,6 +175,18 @@ A finding about a pushed commit itself is a history note: it never sends the lan
 | Create a merge commit | each commit and a merge commit (that it keeps the empty commit too is not verified) |
 
 So an `atomic` lane merges main into its branch only on a conflict, when branch protection requires a current branch, when the change needs the new main, or when you ask. The cost: its gate and review can run on an older base. A stopped lane leaves a draft pull request and a remote branch; the orchestrator asks before it closes the pull request and never deletes the branch.
+
+## Browser check
+
+An opt-in step in `pair`, `preview` and `atomic`: after the gate (and in `pair` and `atomic` after the review), a `browser` node runs the `browser-validator` role. It opens the lane's URL, walks the flows of a checklist (the `checklist` input, else flows it derives from the idea and the diff), saves screenshots and the console and network errors next to its report, and ends `pass`, `fail`, `blocked` or `skipped`.
+
+- **Only with a URL.** The patterns declare `optional: [url, creds, checklist, env]`, and the node has `input: url`. A lane without a `url` input skips the node by `when` at once (`ready.sh`: `SKIP browser (input url not given)`, recorded by the engine): it never holds a lane.
+- **Offered, never forced.** The router proposes it in the lane type question only for a user-facing change or a lane that targets a running environment.
+- **Never production.** `lane.sh new` refuses a URL whose host is on the repository setting `browser-forbid` (in `.herdr-graph/settings.yaml`, a list of host globs), and any URL without `--not-production "<your words>"`, asked at lane approval. The role also stops on a host that looks like production.
+- **Credentials** only from a file you name (`--input creds=<path outside the checkout>`): the lane keeps the path, the orchestrator never opens it, and the role never prints or stores its content. Test data is synthetic. An SSO prompt, a one-time code or a phone call is a question to you.
+- **Verdicts.** `fail` goes back to the implementer (`retry: { to: impl, on: fail, max: 2 }`). `blocked` (no browser tool in the client, an environment that is not up, a host that looks like production) and `skipped` (the validator found nothing for a browser to check, with its reason) are recorded as skips (`--by blocked`, `--by agent`) and never hold the lane.
+- **The pull request's environment.** With `--input env=deployment:<environment>` or `env=check:<check run name>`, the engine does not start the validator until `await-env.sh --lane L --node browser` saw the pull request head deployed (a GitHub deployment's `environment_url`, or a passed check run); the brief then names that URL. A failed or timed-out environment is a skip by `blocked`.
+- **On the panel.** The report's first line, `browser: <verdict> <n> screenshots`, becomes the node's summary under the detail view's graph; the report tab shows the report with a link to each screenshot.
 
 ## Agent kinds
 

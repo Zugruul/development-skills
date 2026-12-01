@@ -38,12 +38,18 @@ About `atomic`:
 - If `pair` and `atomic` both fit, ask.
 - It is only a recommendation: an `atomic` lane starts only from the user's answer to the lane type question (the orchestrate skill, "The atomic lane").
 
-About a browser check:
+About a browser check in a stubbed harness (the `browser-check` node, a custom graph):
 
 - When the idea changes what a user sees or does in a browser (a server template or partial, a client script, event wiring, a DOM swap after a request, styles set by code, a timed effect), also offer the picked pattern with a `browser-check` node after its gate, as a `custom` option. Recommend it when the user asks to check the change in a browser.
 - The node uses the `browser-checker` role: the real template, client script and libraries in a real browser, with only the network layer stubbed. It is read-only and reports pass or fail with evidence.
-- No shipped pattern carries it, because `when:` cannot test which files a change touches. How to add it, the graph and its limits: `browser-check.md`.
+- No shipped pattern carries this harness check (the `browser` node below checks a running environment instead), because `when:` cannot test which files a change touches. How to add it, the graph and its limits: `browser-check.md`.
 - It has three video inputs: `record_video` (`on` records the run), `video_post` (`description`, `comment` or `both` of the lane's pull request) and `video_host` (default `release`: a draft release asset; also `branch` or `local`). Start the lane with recording and posting off; set one only when the user asks. Never post a video unless `record_video=on` and `video_post` names a place: `browser-check.md`, "Video options".
+
+About the browser check of a running environment (the `browser` node, built into `pair`, `preview` and `atomic`; [Running nodes](running.md), "Browser check"):
+
+- Propose it only for a **user-facing change** (a page, a flow, a form, UI copy users see) or a lane that **targets a running environment** (the idea names a URL, staging, a preview environment). Otherwise do not mention it.
+- It exists in only `pair`, `preview` and `atomic`: never propose it for `solo`, `fast`, `investigate`, `review`, `improve`, `adopt` or `plan`. It never changes which pattern you recommend.
+- It runs only when the lane gets a `url`. Never guess a URL, and never propose a production one.
 
 ## 3. Lane name
 

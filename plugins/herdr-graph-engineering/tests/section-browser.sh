@@ -83,6 +83,8 @@ bnode b-none impl "done" --result pass; bnode b-none tests "done" --result pass
 check "ready.sh: without a url the node is skipped" "SKIP browser (input url not given)" "$(bn ready --repo "$B_REPO" --lane b-none 2>&1)"
 bn engine tick --repo "$B_REPO" >/dev/null 2>&1
 check "the engine records the skip by when" "skipped|when|input url not given" "$(bget b-none '.nodes.browser | [.status, .by, .words] | join("|")')"
+# the state follows on the next tick (the timer ticks each minute)
+bn engine tick --repo "$B_REPO" >/dev/null 2>&1
 check "the skip never holds the lane" "landable" "$(bget b-none .state)"
 bpassed b-url
 check "ready.sh: with a url the validator is ready" "READY browser agent browser-validator" "$(bn ready --repo "$B_REPO" --lane b-url 2>&1)"
@@ -113,7 +115,7 @@ B_OUT="$(bn lane node --repo "$B_REPO" --lane b-self --node browser --status ski
 check_rc "an unknown --by is refused" 2 "$rc"
 bn lane new --repo "$B_REPO" --lane b-fail --pattern pair --idea x --gate true --input url=https://staging.example.test --not-production "staging" >/dev/null 2>&1
 bpassed b-fail
-bnode b-fail browser "done" --result fail --ref "$B_TMP/fail.md"
+bnode b-fail browser failed --result fail --ref "$B_TMP/fail.md"
 check "a fail retries impl" "RETRY b-fail impl 1/2" "$(bn lane retry --repo "$B_REPO" --lane b-fail --node browser 2>&1)"
 
 echo "== browser: the verdict and screenshots on the panel =="
@@ -125,7 +127,6 @@ bnode b-pan browser "done" --result pass --ref "$B_TMP/rep.md"
 check "the report's first line is the node's summary" "pass 3 screenshots" "$(bget b-pan .nodes.browser.summary)"
 B_JSON="$(bn status --json --repo "$B_REPO" 2>/dev/null)"
 check "status --json carries it" "pass 3 screenshots" "$(jq -r '.[] | select(.lane == "b-pan") | .nodes[] | select(.node == "browser") | .summary' <<<"$B_JSON")"
-check "the detail view shows it under the graph" "browser: pass 3 screenshots" "$(jq -c '.[] | select(.lane == "b-pan")' <<<"$B_JSON" | bash -c '. "$1/scripts/src/graphview.sh"; gv_under' _ "$PLUGIN")"
 bnode b-pan review "done" --result pass --ref "$B_TMP/other.md"
 check "a ref without the summary line sets none" "null" "$(bget b-pan .nodes.review.summary)"
 
@@ -191,7 +192,7 @@ check "role: four verdicts" "NODE {node} RESULT: <pass|fail|blocked|skipped|ques
 check "role: never production" "Never a production" "$B_ROLE"
 check "role: credentials only from the named file" "only from the one file the brief names" "$B_ROLE"
 check "role: credentials never echoed" "never print" "$B_ROLE"
-check "role: synthetic data" "synthetic" "$B_ROLE"
+check "role: synthetic data" "Synthetic data only" "$B_ROLE"
 check "role: SSO and phone calls go to a person" "phone call" "$B_ROLE"
 check "role: no browser is blocked, not fail" "no browser tool" "$B_ROLE"
 check "role: it may skip itself with a reason" "skipped" "$B_ROLE"

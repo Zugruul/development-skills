@@ -2,7 +2,8 @@
 # src/result.sh -- sourced by the scripts one level up; not run by itself.
 # What an agent finished with, read strictly, as a claim: {kind: result|step|none, result, ref,
 # name, line}. A claim is never proof; the orchestrator checks the evidence before it records.
-# A result is pass, changes (a reviewer's verdict), fail or question. A pass may add the pull
+# A result is pass, changes (a reviewer's verdict), fail, question, or (the browser check)
+# blocked or skipped, which the orchestrator records as a skip (--by blocked, --by agent). A pass may add the pull
 # request an implementer opened after its commit: ref is then "<commit> <url>".
 # Only a line that IS the protocol line counts: it starts with NODE (after spaces, a known
 # bullet, or one pair of backticks around the whole line), so a quote, an example in prose or
@@ -17,7 +18,7 @@ CLAIM_JQ='
         | (sub("^\\s+"; "") | sub("^[⏺●•◦▪⬤]\\s*"; "") | sub("\\s+$"; "")
            | (if test("^`[^`]*`$") then .[1:-1] else . end) | sub("\\s{2,}.*$"; "")) as $l
         | ( [$l | capture("^NODE " + $node + " RESULT: (?<result>pass)( (?<ref>[^\\s<>\"`]+( https?://[^\\s<>\"`]+)?))?$") | . + {kind: "result"}]
-          + [$l | capture("^NODE " + $node + " RESULT: (?<result>changes|question)( (?<ref>[^\\s<>\"`]+))?$") | . + {kind: "result"}]
+          + [$l | capture("^NODE " + $node + " RESULT: (?<result>changes|question|blocked|skipped)( (?<ref>[^\\s<>\"`]+))?$") | . + {kind: "result"}]
           + [$l | capture("^NODE " + $node + " RESULT: (?<result>fail)( (?<ref>[^<>\"`]+))?$") | . + {kind: "result"}]
           + [$l | capture("^NODE " + $node + " STEP: (?<name>[A-Za-z0-9_.-]+) (?<result>pass|fail|question)( (?<ref>[^\\s<>\"`]+))?$") | . + {kind: "step"}] )
         | if length == 0 then empty else (nothing + (.[0] | with_entries(.value //= "")) + {line: $l}) end;'
@@ -141,7 +142,7 @@ file_claim() { # node, run, output path
     [ -n "$2" ] && [ -n "$3" ] && [ -f "$3.result.json" ] || return 0
     # stamp: when it was written, so a file written again is new evidence (mtime_of: src/gatefile.sh)
     jq -c --arg n "$1" --arg r "$2" --arg stamp "$(mtime_of "$3.result.json")" "$CLAIM_JQ"'
-        select(type == "object" and .node == $n and (.run | tostring) == $r and (.result | IN("pass", "changes", "fail", "question")))
+        select(type == "object" and .node == $n and (.run | tostring) == $r and (.result | IN("pass", "changes", "fail", "question", "blocked", "skipped")))
         | nothing + {stamp: $stamp, kind: (if .final == false then "step" else "result" end), result: .result,
                      ref: (.ref // "" | tostring), name: (.name // (if .final == false then "step" else "" end)),
                      line: (. | tojson)}' "$3.result.json" 2>/dev/null
