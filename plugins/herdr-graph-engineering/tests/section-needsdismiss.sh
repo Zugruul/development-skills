@@ -99,6 +99,8 @@ out="$(ndclick 30 "$row" | nd panel --frame --width 60 --feed)"
 check "a click on the title text dismisses nothing" "● no title given here" "$out"
 
 echo "== needs dismiss: the bash panel keys move into, through and out of NEEDS YOU =="
+# only this block's entry: the ones the blocks above left go
+for i in $(nd session show --json | jq -r '.needs[].id'); do nd session del --list needs --id "$i" >/dev/null; done
 nd session add --list needs --title "Restart the chat" --text "Restart it so the hooks load." --prompt "/restart" >/dev/null
 nd lane new --repo "$ND_REPO" --lane k --pattern solo --idea x --gate true --branch feat/k >/dev/null
 nd lane ask --repo "$ND_REPO" --lane k --node impl --kind agent --title "Pick a host?" --text "Which host, a or b?" >/dev/null

@@ -21,12 +21,14 @@
 #                                  filter an older version of the panel may have left (tests)
 #
 # Click first: the panel acts on mouse clicks and the mouse wheel. In the list its keys are
-# Shift+F (the filter sheet, below), Shift+G and the arrows, the arrows only once a click selected an element (a lane's first line, one of its lines,
-# a pull request, a file reference, the CLOSED header, "… n more"): Up and Down move the
+# Shift+F (the filter sheet, below), Shift+G, Enter and the arrows; an element is a lane's first line, one of its lines,
+# a pull request, a file reference, the CLOSED header, "… n more". Up and Down move the
 # selection one element at a time, scrolling so it stays visible; Left folds the selected
 # element's lane (or shows the first closed lanes again), Right unfolds it (or shows them all).
 # The selected element's rows start with › in the padding column (a prompt line's with ┃,
-# so it never stands as a second arrow beside ▶). While the filter sheet is closed, every
+# so it never stands as a second arrow beside ▶). With nothing selected, Down selects the first
+# element (the top of NEEDS YOU) and Up the last. Enter acts on the selected element as a click
+# would (enter_selected). While the filter sheet is closed, every
 # other keystroke is read and ignored (no key quits, presses or disarms anything). The
 # wheel scrolls the lanes (or the sheet under the pointer) three lines a notch; below the
 # last line there is room of 30% of the visible height. The
@@ -1005,10 +1007,12 @@ fold_state() { # lane JSON -> folded or unfolded, as body() draws it
 # closed lanes again on "… n more", right unfolds it or shows them all.
 arrow() { # up | down | left | right
     local i idx lane
-    [ "$CUR" -ge 0 ] || return 0
+    # with nothing selected, down starts at the first element and up at the last
+    [ "$CUR" -ge 0 ] || case "$1" in up | down) ;; *) return 0 ;; esac
     case "$1" in
         up | down)
             i="$CUR"
+            if [ "$CUR" -lt 0 ]; then if [ "$1" = down ]; then i=-1; else i="${#TOP[@]}"; fi; fi
             while :; do
                 if [ "$1" = up ]; then i=$((i - 1)); else i=$((i + 1)); fi
                 [ "$i" -ge 0 ] && [ "$i" -lt "${#TOP[@]}" ] || return 0
@@ -1095,7 +1099,8 @@ act() { # key: click, wheel, the arrows, Shift+F, Shift+G and the sheet's keys (
         char)
             # closed, only Shift+F and Shift+G act
             if [ "$CHAR" = F ]; then toggle_sheet; elif [ "$SHEET" -eq 1 ]; then sheet_key char "$CHAR"
-            elif [ "$CHAR" = G ]; then selected_goals; fi
+            elif [ "$CHAR" = G ]; then selected_goals
+            elif [ -z "$CHAR" ] || [ "$CHAR" = $'\r' ]; then enter_selected; fi
             return 0 ;;
         esc) [ "$SHEET" -eq 0 ] || sheet_key esc ""
              return 0 ;;
@@ -1115,6 +1120,28 @@ act() { # key: click, wheel, the arrows, Shift+F, Shift+G and the sheet's keys (
     esac
     lane_count_cached
     [ "$sel" -lt "$LANE_COUNT" ] || sel=0
+}
+
+# Enter: acts on the selected element as a click on it would: an orchestrator title types its
+# first prompt, a prompt line types it, a lane question opens its answer popup, a pull request or
+# a file opens, a goal opens the goals tab, "… n more" shows them all, a lane opens its detail.
+enter_selected() {
+    local k idx rest
+    [ "$CUR" -ge 0 ] || return 0
+    k="${TOPKIND[$CUR]}" idx="${TOPKIND[$CUR]%%[!0-9-]*}"
+    rest="${k#"$idx"}" rest="${rest%%@*}"
+    case "$rest" in
+        o*) rest="${rest#o}"
+            if jq -e --arg s "${rest%:*}" --arg id "${rest##*:}" 'any(.[]; .session == $s and (.id | tostring) == $id and (.prompts | length) > 0)' <<<"$ORCH" >/dev/null 2>&1
+            then type_orch_prompt "$rest:0"; else MSG="nothing to type here; [x] dismisses it"; fi ;;
+        p*) type_orch_prompt "${rest#p}" ;;
+        w*) open_popup answer "$(lane_at "$idx")" ;;
+        g) view_open "$(lane_at "$idx")" goals ;;
+        u*) browse "${rest#u}" ;;
+        f*) open_ref "${rest#f}" "$(lane_at "$idx")" ;;
+        m) ALLCLOSED=1 ;;
+        *) [ -z "$idx" ] || [ "$idx" -lt 0 ] || view_open "$(lane_at "$idx")" ;;
+    esac
 }
 
 click_list() { # the row's entry
@@ -1252,12 +1279,12 @@ look_and_act() { # KEY
 
 # Does the loop act on this input? Clicks, the wheel, the arrows and the refresh sequence;
 # while the sheet is open also Esc and the other keys, and with it closed only Shift+F and
-# Shift+G (capitals). The view also takes drags, Esc and characters.
+# Shift+G (capitals) and Enter. The view also takes drags, Esc and characters.
 wanted() { # KEY
     case "$1" in
         click | refresh | wheelup | wheeldown | up | down | left | right) return 0 ;;
         drag | release) [ "$V_OPEN" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
-        char) [ "$V_OPEN" -eq 1 ] || [ "$SHEET" -eq 1 ] || [ "$CHAR" = F ] || [ "$CHAR" = G ] || [ "$DROP_CLICK" -eq 1 ] ;;
+        char) [ "$V_OPEN" -eq 1 ] || [ "$SHEET" -eq 1 ] || [ "$CHAR" = F ] || [ "$CHAR" = G ] || [ -z "$CHAR" ] || [ "$CHAR" = $'\r' ] || [ "$DROP_CLICK" -eq 1 ] ;;
         esc) [ "$V_OPEN" -eq 1 ] || [ "$SHEET" -eq 1 ] || [ "$DROP_CLICK" -eq 1 ] ;;
         *) return 1 ;;
     esac
