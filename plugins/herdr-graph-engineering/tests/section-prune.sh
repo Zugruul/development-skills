@@ -119,4 +119,54 @@ check_absent "the finished agent is kept: no second start" "agent start claude-r
 check "it gets the new brief" "agent prompt claude-r-impl" "$(cat "$P_TMP/calls.log")"
 check "its entry stays owned" "owned" "$(pl r '[.owned[] | select(.kind == "agent") | .status] | join(" ")')"
 
+
+echo "== start: a long lane name keeps the node in each agent name =="
+LL=implement-the-login-form
+pr lane new --repo "$P_REPO" --lane "$LL" --pattern pair --idea "build l" --gate true --branch feat/l >/dev/null
+pn own --lane "$LL" --kind worktree --id x --workspace w-l --path "$P_REPO"
+out="$(pr engine start --repo "$P_REPO" --lane "$LL" --node impl 2>&1)"
+ln_impl="$(awk '/^STARTED/ {print $4}' <<<"$out")"
+check "the implementer's name ends with its node" "-impl" "${ln_impl: -5}"
+check "and fits in 32 characters" "yes" "$([ "${#ln_impl}" -le 32 ] && [ -n "$ln_impl" ] && echo yes || echo "no (${ln_impl})")"
+pn node --lane "$LL" --node impl --status "done" --result pass
+pn node --lane "$LL" --node tests --status "done" --result pass
+: >"$P_TMP/calls.log"
+out="$(pr engine start --repo "$P_REPO" --lane "$LL" --node review 2>&1)"
+ln_rev="$(awk '/^STARTED/ {print $4}' <<<"$out")"
+check "the reviewer's name ends with its node" "-review" "${ln_rev: -7}"
+check "the two names differ" "yes" "$([ -n "$ln_rev" ] && [ "$ln_rev" != "$ln_impl" ] && echo yes || echo "no ($ln_impl, $ln_rev)")"
+check "the reviewer is a new agent" "agent start $ln_rev" "$(cat "$P_TMP/calls.log")"
+check_absent "the implementer never gets the review brief" "agent prompt $ln_impl" "$(cat "$P_TMP/calls.log")"
+
+echo "== start: a retry reuses only the node's own previous agent =="
+pr lane new --repo "$P_REPO" --lane r3 --pattern solo --idea "build r3" --gate true --branch feat/r3 >/dev/null
+pn own --lane r3 --kind worktree --id x --workspace w-r3 --path "$P_REPO"
+pn own --lane r3 --kind tab --id w-r3:t1 --workspace w-r3
+# an owned agent with the node's name, but the node never ran with it
+pagent claude-r3-impl w-r3:p1 idle
+pn own --lane r3 --kind agent --id claude-r3-impl --pane w-r3:p1
+: >"$P_TMP/calls.log"
+out="$(pr engine start --repo "$P_REPO" --lane r3 --node impl 2>&1)"
+check_absent "an agent that is not the node's previous one gets no brief" "agent prompt claude-r3-impl" "$(cat "$P_TMP/calls.log")"
+check "the start says why" "is not this node's previous agent" "$out"
+
+echo "== prune: a lane whose feedback is due is skipped, without a line per tick =="
+pr session set --key feedback --value on >/dev/null
+# a superseded, finished agent the tick would prune
+pagent claude-p-old w-p:p9 idle
+pn own --lane p --kind agent --id claude-p-old --pane w-p:p9
+yq -i '.agents["claude-p-old"].node = "plan"' "$P_DIR/p.yaml"
+check "with feedback off it would go" "WOULD PRUNE p claude-p-old" "$(pr session set --key feedback --value off >/dev/null; pr prune --repo "$P_REPO" --lane p --dry-run 2>&1; pr session set --key feedback --value on >/dev/null)"
+out="$(pr engine tick --repo "$P_REPO" --lane p 2>&1)"
+check_absent "the tick prints no not-pruned line" "not pruned" "$out"
+out="$(pr prune --repo "$P_REPO" --lane p 2>&1)"; rc=$?
+check_rc "prune.sh skips the lane" 0 "$rc"
+check_absent "and prints no NOT PRUNED" "NOT PRUNED" "$out"
+check "a dry run says why" "SKIP p: feedback due" "$(pr prune --repo "$P_REPO" --lane p --dry-run 2>&1)"
+pr session set --key feedback --value off >/dev/null
+
+echo "== dispose: --superseded is gone =="
+out="$(pr dispose --repo "$P_REPO" --lane p --entry 1 --superseded 2>&1)"; rc=$?
+check_rc "dispose.sh --superseded is a usage error" 2 "$rc"
+
 rm -rf "$P_TMP"

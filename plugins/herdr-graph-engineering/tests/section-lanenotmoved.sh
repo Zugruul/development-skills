@@ -42,6 +42,21 @@ check_rc "a PATH=... prefix of one command is honoured" 0 "$rc"
 out="$(HOME="$N_TMP/home" nm lane new --repo "$N_REPO" --lane p8 --pattern solo --idea x --gate 'PATH=$HOME/nowhere:$PATH; only-here-lint' 2>&1)"; rc=$?
 check_rc "a PATH that does not hold the command still fails" 2 "$rc"
 check "and names it" "only-here-lint" "$out"
+out="$(nm lane new --repo "$N_REPO" --lane r1 --pattern solo --idea x --gate "true 2>&1 | cat" 2>&1)"; rc=$?
+check_rc "a 2>&1 redirection is no command separator" 0 "$rc"
+check_absent "no number is named as a command" "GATE NOT FOUND" "$out"
+out="$(nm lane new --repo "$N_REPO" --lane r2 --pattern solo --idea x --gate "true >&2" 2>&1)"; rc=$?
+check_rc "a >&2 redirection passes" 0 "$rc"
+out="$(nm lane new --repo "$N_REPO" --lane r3 --pattern solo --idea x --gate "true &>/dev/null && true &>> log" 2>&1)"; rc=$?
+check_rc "&> and &>> redirections pass" 0 "$rc"
+out="$(nm lane new --repo "$N_REPO" --lane r4 --pattern solo --idea x --gate "> log 2> err true" 2>&1)"; rc=$?
+check_rc "redirection words before the command are skipped" 0 "$rc"
+out="$(nm lane new --repo "$N_REPO" --lane r5 --pattern solo --idea x --gate "true 2>&1 | no-such-tool-xyz" 2>&1)"; rc=$?
+check_rc "the command after a redirection and a pipe is still checked" 2 "$rc"
+check "and named" "no-such-tool-xyz" "$out"
+out="$(nm lane new --repo "$N_REPO" --lane r6 --pattern solo --idea x --gate "PATH=/nonexistent true && git status" 2>&1)"; rc=$?
+check_rc "a PATH=... prefix applies only to its own command" 0 "$rc"
+check_absent "the later command is not named" "git" "$out"
 out="$(nm lane new --repo "$N_REPO" --lane p5 --pattern solo --idea x --gate "tests of the thing" --gate-unchecked 2>&1)"; rc=$?
 check_rc "--gate-unchecked keeps the gate as written" 0 "$rc"
 check "the unchecked gate is stored" "tests of the thing" "$(nl p5 .graph.tests.gate)"
