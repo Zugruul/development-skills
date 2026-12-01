@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.55.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): Ink panel runs real actions instead of mocks (#680) (`842c219b`)
+
 ### v0.54.0 — 2026-12-01
 
 - feat(herdr-graph-engineering): browser-check video recording and PR posting, off by default (#682) (`9cca377d`)
