@@ -27,8 +27,8 @@ chmod +x "$K_TMP/bin/node"
 # kl [env...]: run the launcher of the scratch plugin with the stub node first on PATH
 kl() { env -u GRAPH_PANEL -u GRAPH_PANEL_NOTE HERDR_PLUGIN_CONFIG_DIR="$K_TMP/cfg" PATH="$K_TMP/bin:$PATH" "$@" bash "$K_PLUG/scripts/panel-ink.sh" 2>&1; }
 
-check "launcher: no setting starts the bash panel" "bash-panel note=" "$(kl)"
-check_absent "launcher: no setting does not start Ink" "ink-panel" "$(kl)"
+check "launcher: no setting starts the Ink panel (the default)" "ink-panel" "$(kl)"
+check_absent "launcher: no setting does not start the bash panel" "bash-panel" "$(kl)"
 check "launcher: GRAPH_PANEL=ink starts the Ink panel" "ink-panel $K_PLUG/panel/dist/panel.mjs" "$(kl GRAPH_PANEL=ink)"
 printf 'refresh=10s\npanel=ink\n' >"$K_TMP/cfg/config"
 check "launcher: panel=ink in the config file starts the Ink panel" "ink-panel" "$(kl)"

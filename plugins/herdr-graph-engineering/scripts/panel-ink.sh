@@ -5,7 +5,7 @@
 # The choice, first match wins:
 #   1. GRAPH_PANEL in the environment, when it is "ink" or "bash"
 #   2. the last panel=ink or panel=bash line in $HERDR_PLUGIN_CONFIG_DIR/config
-#   3. the default: bash (the Ink panel reads the real lanes; its actions and parity work land later)
+#   3. the default: ink (user 2026-12-01: everyone who uses the skills gets the Ink panel by default)
 # For "ink" it checks that node is 20 or later and that the bundle exists. When a check fails it
 # starts the bash panel with GRAPH_PANEL_NOTE set to the reason; the bash panel shows it in its
 # footer. Plan: docs/panel-ink-plan.md, sections 11 and 12.
@@ -20,7 +20,7 @@ config="${HERDR_PLUGIN_CONFIG_DIR:-}/config"
 if [ -z "$choice" ] && [ -n "${HERDR_PLUGIN_CONFIG_DIR:-}" ] && [ -f "$config" ]; then
     choice="$(sed -n -E 's/^[[:space:]]*panel[[:space:]]*=[[:space:]]*(ink|bash)[[:space:]]*$/\1/p' "$config" | tail -n 1)"
 fi
-[ -n "$choice" ] || choice=bash
+[ -n "$choice" ] || choice=ink
 
 bash_panel() { # [note]: the bash panel, with the reason the Ink panel did not start
     if [ -n "${1:-}" ]; then export GRAPH_PANEL_NOTE="$1"; fi
