@@ -1070,13 +1070,13 @@ close_lane() {
 }
 
 why_lane() { # one line: shown, reason, next, since
-    local r f v
+    local r f v def='{}'
     r="$(repo_list | head -1)"
     f="$(lane_file "$r" "$lane")"
     [ -f "$f" ] || f="$(lane_dir "$r")/closed/$lane.yaml"
     [ -f "$f" ] || die "NO LANE: $lane" 6
     v="$(jq -c --arg l "$lane" '[.[] | select(.lane == $l)][0] // {}' "$(lane_dir "$r")/view.json" 2>/dev/null)" || v="{}"
-    read_json "$f" | jq -r --argjson v "${v:-{\}}" --arg am "$(toggle_state automerge "$(lane_session "" "$(yq -r '.owner // ""' "$f")")" "$r" "$lane")" "$STATE_JQ$DONE_JQ"'
+    read_json "$f" | jq -r --argjson v "${v:-$def}" --arg am "$(toggle_state automerge "$(lane_session "" "$(yq -r '.owner // ""' "$f")")" "$r" "$lane")" "$STATE_JQ$DONE_JQ"'
         "\(.lane): \($v.section // shown) since \(.state_since // "?"); \(.state_reason // "")"
         + (if (.facts.pr.error // null) != null then "; PR facts unknown: \(.facts.pr.error)" else "" end)
         + (if .state == "landable" or .state == "working" or .state == "reviewing" then
