@@ -43,9 +43,9 @@
 #                                         every one off
 #   session.sh add --list standing|renames|notes|files --text T [--lane L] [--repo DIR] [--ref PATH]
 #                                         (--list queued is refused: queue a lane with lane.sh new --queued)
-#   session.sh migrate-queued [--pattern P] [--gate CMD]
+#   session.sh migrate-queued [--pattern P] [--gate CMD] [--after COND]
 #                                         the queued entries of an older session file become queued lanes:
-#                                         lane.sh new --queued --after slot, pattern P (solo), branch
+#                                         lane.sh new --queued --after COND (user: none starts by itself), pattern P (solo), branch
 #                                         feat/<lane>, the entry's text as idea and its ref as brief. A
 #                                         moved entry leaves the file; one without a lane or whose lane.sh
 #                                         new fails stays (NOT MIGRATED, exit 1). Run it after the user
@@ -74,7 +74,7 @@ USAGE="session.sh set|add|del|show|path|find|migrate-queued|setting|afk|automerg
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until=""
-pattern="solo" gate=""
+pattern="solo" gate="" mafter="user"
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -100,6 +100,7 @@ while [ $# -gt 0 ]; do
         --until) need_value "$1" $#; until="$2"; shift 2 ;;
         --pattern) need_value "$1" $#; pattern="$2"; shift 2 ;;
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
+        --after) need_value "$1" $#; mafter="$2"; shift 2 ;;
         -*) usage "$USAGE" ;;
         *) args+=("$1"); shift ;;
     esac
@@ -181,7 +182,7 @@ show)
     if [ "$as_json" -eq 1 ]; then read_json "$file"; else cat "$file"; fi ;;
 migrate-queued)
     # the queued entries of an older session file become queued lanes (lane.sh new --queued
-    # --after slot: they waited for an agent slot), each on branch feat/<lane>; a moved entry leaves
+    # --after user by default: none starts before the user says so), each on branch feat/<lane>; a moved entry leaves
     # the session file, one that cannot move stays and says why
     [ -f "$file" ] || die "NO SESSION $session ($file)" 6
     moved=0 left=0
@@ -191,7 +192,7 @@ migrate-queued)
             printf 'NOT MIGRATED #%s: no lane name; queue it with lane.sh new --queued, then session.sh del --list queued --id %s\n' "$qid" "$qid"
             left=$((left + 1)); continue
         fi
-        largs=(new --repo "${qrepo:-$(pwd)}" --lane "$qlane" --pattern "$pattern" --idea "$qtext" --branch "feat/$qlane" --queued --after slot)
+        largs=(new --repo "${qrepo:-$(pwd)}" --lane "$qlane" --pattern "$pattern" --idea "$qtext" --branch "feat/$qlane" --queued --after "$mafter")
         [ -z "$gate" ] || largs+=(--gate "$gate")
         [ -z "$qref" ] || [ ! -f "$qref" ] || largs+=(--brief "$qref")
         if out="$(bash "$HERE/lane.sh" "${largs[@]}" 2>&1)"; then

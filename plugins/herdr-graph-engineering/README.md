@@ -148,7 +148,7 @@ A failed worktree create keeps the lane QUEUED, keeps the error (`.queue.error`)
 
 Both panels show a QUEUED section, and each queued lane shows `queued: <the condition, as words>` (and a failed start), folded or not. `resume.sh` lists the queued lanes with their conditions.
 
-**Migration.** `session.sh add --list queued` is refused. Queued entries of an older session file stay until `session.sh migrate-queued [--pattern P] [--gate CMD]` moves them: each entry with a lane name becomes a queued lane (`--after slot`, pattern `solo` by default, branch `feat/<lane>`, the entry's text as idea and its brief file as brief) and leaves the session file. An entry without a lane name, or one whose `lane.sh new` fails, stays and is named (`NOT MIGRATED`, exit 1). `resume.sh` names the entries still to migrate. Run it after the user approved the pattern and the gate.
+**Migration.** `session.sh add --list queued` is refused. Queued entries of an older session file stay until `session.sh migrate-queued [--pattern P] [--gate CMD] [--after COND]` moves them: each entry with a lane name becomes a queued lane (`--after user` by default, so none starts by itself; set each lane's condition after, with `lane.sh set --key after`; pattern `solo` by default, branch `feat/<lane>`, the entry's text as idea and its brief file as brief) and leaves the session file. An entry without a lane name, or one whose `lane.sh new` fails, stays and is named (`NOT MIGRATED`, exit 1). `resume.sh` names the entries still to migrate. Run it after the user approved the pattern and the gate.
 
 ## Atomic lanes
 
