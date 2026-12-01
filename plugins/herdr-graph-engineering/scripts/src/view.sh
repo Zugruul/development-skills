@@ -194,7 +194,7 @@ view_build() {
                  needs: ($g.needs // []), when: ($g.when // ""), retry: ($g.retry // null),
                  agent: $ag, live: ($a.status // ""), seq: ($a.seq // null), drift: $drift, bgkey: $bgkey, background: $background,
                  run: ($s.run // ""), rev: ($s.rev // 0), output: ($s.output // ""), claim: $cl,
-                 max: ([$l.graph[] | select(.retry.to == $n) | .retry.max] | max // 0),
+                 max: ([$l.graph[] | select(.retry.to == $n) | .retry.max] | if any(. == null) then 0 else (max // 0) end),
                  human: ($g.human // null), ref: ($s.ref // ""), summary: ($s.summary // ""), gate: $gt,
                  progress: (if $gt != null and ($gt.finished | not) then
                                 "running \($gt.elapsed | dur) · \($gt.ok) ok · \($gt.fail) FAIL"
