@@ -25,6 +25,7 @@ Write the draft to `{output_path}` in the draft format pasted below this brief (
 
 ## Ask
 When you need a decision, stop and ask it in this pane, then wait.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
 
 ## End
 Your last line, alone, exactly:

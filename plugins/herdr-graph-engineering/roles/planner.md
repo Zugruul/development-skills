@@ -21,6 +21,7 @@ Write the pattern as YAML to `{output_path}`, then below it, as comments (`# ...
 
 ## Ask
 When the idea is unclear, stop and ask in this pane.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
 
 ## End
 Your last line, alone, exactly:
