@@ -5,7 +5,7 @@
 
 import {alertLines, alertsFor} from '../model/alerts.js';
 import {detailLines} from '../model/detail-lines.js';
-import {detailBodyRows, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth} from '../model/layout.js';
+import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
 import type {Row} from '../model/rows.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
@@ -37,11 +37,13 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const alertsAll = alertsFor(inp.snap, rows);
   const alerts = alertLines(alertsAll);
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts));
-  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT};
+  const layout = panelLayout(inp.columns, listHeight, state.mode);
+  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout};
   const lane = selectedLane(state, base);
   let detail: Extent = NO_EXTENT;
-  if (state.mode === 'detail' && lane) {
-    detail = {total: detailLines(lane, state.tab, inp.snap.now, inp.columns - 2).length, rows: detailBodyRows(listHeight)};
+  if (state.mode === 'detail' && lane && layout.detail) {
+    const d = layout.detail;
+    detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width).length, rows: detailBodyRows(d.height)};
   }
   let popup: Extent = NO_EXTENT;
   const p = state.popup;

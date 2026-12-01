@@ -4,6 +4,7 @@
 
 import {laneKey} from '../model/derive.js';
 import {ID_SEP, isSelectable, rowLaneKey, type Row} from '../model/rows.js';
+import {tabAt, type PanelLayout} from '../model/layout.js';
 import {clampScroll as clampWindow} from '../model/scroll.js';
 import type {Lane} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
@@ -45,6 +46,8 @@ export interface Context {
   /** Lines and rows of the scrollable views, from model/layout.ts and the line models. */
   readonly detail: Extent;
   readonly popup: Extent;
+  /** Where the list and the detail are drawn (model/layout.ts): clicks and the list window follow it. */
+  readonly layout: PanelLayout;
 }
 
 export interface Extent {
@@ -98,11 +101,29 @@ function keepVisible(scroll: number, index: number, height: number): number {
   return scroll;
 }
 
+/**
+ * The list's first row on screen. In the list it is state.scroll (the wheel may
+ * leave the cursor off screen). Above an open detail the list is shorter, so
+ * it follows the cursor, which stays where it was on screen when it can.
+ */
+export function listScroll(state: PanelState, ctx: Context): number {
+  if (state.mode !== 'detail' || ctx.layout.listRows >= ctx.listHeight) return state.scroll;
+  const rows = Math.max(1, ctx.layout.listRows);
+  const cursor = cursorIndex(state, ctx.rows);
+  // the cursor a third down the short list: its lane, the rows under it and one or two above
+  const inView = cursor >= state.scroll && cursor < state.scroll + rows;
+  const top = cursor < 0 || inView ? state.scroll : cursor - Math.floor(rows / 3);
+  return Math.max(0, Math.min(top, ctx.rows.length - rows));
+}
+
 function moveTo(state: PanelState, ctx: Context, index: number): PanelState {
   const row = ctx.rows[index];
   if (!row) return state;
-  const scroll = clampScroll(keepVisible(state.scroll, index, ctx.listHeight), ctx.rows.length, ctx.listHeight);
-  return {...state, cursorId: row.id, scroll, message: ''};
+  const rows = Math.max(1, ctx.layout.listRows);
+  const scroll = clampScroll(keepVisible(listScroll(state, ctx), index, rows), ctx.rows.length, rows);
+  // A new lane in the detail starts at the top of its tab.
+  const detailScroll = row.id === state.cursorId ? state.detailScroll : 0;
+  return {...state, cursorId: row.id, scroll, detailScroll, message: ''};
 }
 
 function step(state: PanelState, ctx: Context, delta: number): PanelState {
@@ -205,17 +226,30 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'filterStart': return [{...state, filterEditing: true, message: ''}, null];
     case 'wheel':
       return [{...state, scroll: clampScroll(state.scroll + intent.lines * WHEEL_STEP, ctx.rows.length, ctx.listHeight)}, null];
-    case 'click': {
-      const idx = state.scroll + intent.line;
-      const target = ctx.rows[idx];
-      if (!target || !isSelectable(target)) return [state, null];
-      const next = moveTo(state, ctx, idx);
-      // A second click on the selected row acts on it, as Enter does.
-      return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
-    }
+    case 'click': return click(state, intent.line, intent.col, ctx);
     case 'text': case 'erase': case 'submit':
       return [state, null];
   }
+}
+
+/**
+ * A click: on a tab name it shows that tab (and opens the detail from the wide
+ * preview); on a list row it selects the row, and a second click acts on it,
+ * as Enter does; elsewhere in the detail it does nothing.
+ */
+function click(state: PanelState, line: number, col: number, ctx: Context): [PanelState, Effect | null] {
+  const {listRows, listWidth, detail: d} = ctx.layout;
+  if (d && line >= d.top && col >= d.left) {
+    const tab = line === d.top + 1 ? tabAt(col - d.left, d.width) : null;
+    if (!tab || (state.mode === 'detail' && tab === state.tab) || !selectedLane(state, ctx)) return [state, null];
+    return [{...state, mode: 'detail', tab, detailScroll: 0}, null];
+  }
+  if (line < 0 || line >= listRows || col >= listWidth) return [state, null];
+  const idx = listScroll(state, ctx) + line;
+  const target = ctx.rows[idx];
+  if (!target || !isSelectable(target)) return [state, null];
+  const next = moveTo(state, ctx, idx);
+  return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
 }
 
 /**

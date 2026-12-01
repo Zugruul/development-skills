@@ -81,7 +81,7 @@ test('mounted: the detail view scrolls a long graph to its last node; the questi
     agent: '', live: '', ref: '', human: null, gate: null, progress: '',
   }));
   const snap = withLane((l) => ({...l, question: LONG_Q, nodes}), {problems: [PROBLEM]});
-  const app = render(<App source={new MockSource(snap)} effects={{run: async () => 'ok'}} size={{columns: 64, rows: 20}} mouse={false} />);
+  const app = render(<App source={new MockSource(snap)} effects={{run: async () => 'ok'}} size={{columns: 64, rows: 30}} mouse={false} />);
   for (const k of ['n', '\r']) { app.stdin.write(k); await sleep(5); }
   let f = strip(app.lastFrame());
   assert.match(f, /Question \(live, a: answer\)/, 'the question opens the graph tab');

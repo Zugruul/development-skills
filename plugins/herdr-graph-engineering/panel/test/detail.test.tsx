@@ -31,11 +31,12 @@ test('side panel: the lane list stays on top with the detail open', async () => 
   const lines = await detailFrame();
   const tabs = lines.findIndex((l) => TABS.test(l));
   assert.ok(tabs > 0, `the detail has a tab bar:\n${lines.join('\n')}`);
-  assert.match(lines[0] ?? '', /NEEDS YOU/, 'the list starts at the top of the pane');
-  const above = lines.slice(0, tabs);
-  assert.ok(above.some((l) => /checkout-retry/.test(l)) && above.some((l) => /flaky-login-test/.test(l)),
-    `the selected lane and its neighbour are list rows above the detail:\n${lines.join('\n')}`);
-  assert.ok(lines.slice(tabs).some((l) => /Retry with the same idempotency key/.test(l)), 'the detail body shows the graph tab');
+  const divider = lines.findIndex((l) => /^ ─+$/.test(l));
+  assert.ok(divider > 0 && divider < tabs, 'a divider line parts the list from the detail');
+  const above = lines.slice(0, divider);
+  assert.ok(above.some((l) => /▾ checkout-retry/.test(l)) && above.some((l) => /reload-plugins/.test(l)),
+    `the selected lane and the row above it are list rows above the detail:\n${lines.join('\n')}`);
+  assert.ok(lines.slice(tabs).some((l) => /Question \(live, a: answer\)/.test(l)), 'the detail body shows the graph tab');
 });
 
 test('wide pane: the detail opens beside the list, which stays', async () => {
@@ -60,23 +61,36 @@ test('PTY: a click on a tab name shows that tab within 100 ms', {skip: !hasScrip
     while (!chunks.length) await sleep(10);
     while (performance.now() - (chunks.at(-1)?.[0] ?? 0) < ms) await sleep(10);
   };
-  const waitFor = async (t0: number, needle: string): Promise<number | null> => {
-    while (performance.now() < t0 + 1000) {
-      const hit = chunks.find(([t, d]) => t >= t0 && strip(d).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').includes(needle));
-      if (hit) return hit[0] - t0;
+  const waitFor = async (t0: number, needle: string, timeoutMs = 1000): Promise<number | null> => {
+    const end = performance.now() + timeoutMs;
+    while (performance.now() < end) {
+      // a frame comes in chunks of about 1 KB: search the text since t0, and time the chunk that completes the needle
+      let text = '';
+      for (const [t, d] of chunks) {
+        if (t < t0) continue;
+        text += strip(d).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+        if (text.includes(needle)) return t - t0;
+      }
       await sleep(1);
     }
     return null;
   };
   try {
-    await quietFor(400);
+    assert.notEqual(await waitFor(0, 'need you', 10_000), null, 'the first frame');
+    // keys only after the panel reads them: it asks for mouse reports once raw mode is on
+    for (const end = performance.now() + 10_000; !chunks.some(([, d]) => d.includes('\x1b[?1006h')) && performance.now() < end;) await sleep(10);
+    await quietFor(200);
+    const moved = performance.now();
     child.stdin.write('n');
+    while (!chunks.some(([t]) => t >= moved)) await sleep(5);
     await quietFor(150);
+    const opened = performance.now();
     child.stdin.write('\r');
+    assert.notEqual(await waitFor(opened, 'goals  activity'), null, 'Enter opened the detail');
     await quietFor(150);
     const times: (number | null)[] = [];
     for (let i = 0; i < 6; i += 1) {
-      const [name, needle] = i % 2 ? ['activity', 'retry or fail on 409'] : ['goals', 'Captures survive'];
+      const [name, needle] = i % 2 ? ['activity', '20:12 impl started'] : ['goals', 'current goal of impl'];
       await quietFor(80);
       const t0 = performance.now();
       child.stdin.write(`\x1b[<0;${at(name)};${y}M\x1b[<0;${at(name)};${y}m`);

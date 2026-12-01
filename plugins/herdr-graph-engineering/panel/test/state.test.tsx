@@ -12,6 +12,8 @@ import {createStore} from '../src/state/store.js';
 import {panelLayout} from '../src/model/layout.js';
 import {INITIAL, listScroll, NO_EXTENT, scrolled, selectedLane, update, type Context, type PanelState} from '../src/state/update.js';
 
+const ctxForHeight = (state: PanelState, height: number): Context => ctxFor(state, height);
+
 function ctxFor(state: PanelState, height = 20): Context {
   const rows = buildRows(FIXTURE, {flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: 60});
   return {rows, lanes: new Map<string, Lane>(FIXTURE.lanes.map((l) => [laneKey(l), l])), listHeight: height, detail: NO_EXTENT, popup: NO_EXTENT,
@@ -127,7 +129,11 @@ test('scrolled: lines, pages, wheel and edges stay inside the window (the indica
 });
 
 test('detail in a narrow pane: a click on a tab name switches the tab; on a list row it shows that lane', () => {
-  const open = run(INITIAL, {type: 'nextNeeds'}, {type: 'activate'});
+  // a pane 40 rows high: the list keeps 12 rows above the detail
+  const ctxFor = (s: PanelState): Context => ctxForHeight(s, 40);
+  const run = (s: PanelState, ...intents: Parameters<typeof update>[1][]): PanelState => intents.reduce((st, i) => update(st, i, ctxFor(st))[0], s);
+  // checkout-retry folded, so flaky-login-test is the next row of the short list
+  const open = run(INITIAL, {type: 'nextNeeds'}, {type: 'fold', open: false}, {type: 'activate'});
   const ctx = ctxFor(open);
   const d = ctx.layout.detail;
   assert.ok(d && ctx.layout.listRows > 0 && d.top > ctx.layout.listRows - 1, 'the list keeps rows above the detail');
