@@ -53,7 +53,13 @@
 #       Each tick also, for an open lane that is not paused: a ready gate runs with gate.sh
 #       --detach when the lane has a gate pane (lane.sh set --key gate_pane), else DO <lane> gate;
 #       a ready human node is DO <lane> second-opinion while AFK and auto-merge are on (M3), else
-#       DO <lane> ask <node>: <question>.
+#       DO <lane> ask <node>: <question>. A running node whose agent finished with a RESULT line
+#       (pass, changes, fail) is recorded by the tick when it is an investigator's or planner's pass
+#       and its report file exists (DID <lane> recorded <node> pass <report>; the report check then
+#       moves the lane to DONE), else DO <lane> record <node> <result> <ref>. On DONE, each line of
+#       the investigator report's "## Action items" section becomes one session need (--lane, --ref
+#       the report), once (lane.sh set --key actions); view.json counts the open ones (action_items)
+#       and a DONE lane's attention says "N action items open".
 #   engine.sh release --lane L [--repo DIR]   release every owned entry (the release step of close,
 #       in any state; lane.sh close runs it): refused while an entry is creating or unconfirmed (an
 #       unconfirmed one that a successful Herdr read shows gone is released first)
@@ -549,6 +555,8 @@ act() { # repo file
         start_queued "$r" "$f" && act "$r" "$f" ;;
     planning | working | reviewing | landable)
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
+        # a finished agent's RESULT line is recorded here or named as a DO line, never left to sit
+        if auto_record "$r" "$f"; then act "$r" "$f"; return 0; fi
         start_ready "$r" "$f"
         # prune: only the agents the lane still needs stay open (prune.sh; on by default)
         case "$(prune_state "$sess" "$r" "$n")" in
@@ -585,6 +593,7 @@ act() { # repo file
         esac ;;
     done)
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || return 0
+        action_items "$r" "$f" "$sess"
         out="$(forwards "$(jq -c --arg r "$r" '.root = $r' <<<"$lj")")"
         if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
         local why=""
@@ -613,6 +622,81 @@ act() { # repo file
                 lane_sh ask --repo "$r" --lane "$n" --kind close --text "$(close_question "$lj")" >/dev/null ;;
         esac ;;
     esac
+}
+
+# auto_record REPO FILE: a running node whose agent finished with a RESULT line (the view's drift:
+# pass, changes or fail; a question is shown under NEEDS YOU already) never sits. An investigator's
+# or planner's pass whose report file exists is recorded here (lane.sh node --status done --result
+# pass --ref REPORT); the report check then moves the lane to DONE, in this tick. Any other one is a
+# DO line: record <node> <result> <ref>. Returns 0 when it moved the lane, so act runs again.
+auto_record() {
+    local r="$1" f="$2" n lj ve node kind ref role moved=1 to
+    lj="$(read_json "$f" 2>/dev/null)" || return 1
+    n="$(jq -r .lane <<<"$lj")"
+    ve="$(jq -c --arg l "$n" '[.[] | select(.lane == $l)][0] // {}' <<<"$VIEW")"
+    while IFS=$'\t' read -r node kind ref role; do
+        [ -n "$node" ] || continue
+        # a ref relative to the checkout counts too
+        [ -z "$ref" ] || [ "${ref#/}" != "$ref" ] || [ ! -f "$r/$ref" ] || ref="$r/$ref"
+        if [ "$kind" = pass ] && { [ "$role" = investigator ] || [ "$role" = planner ]; } && [ -n "$ref" ] && [ -f "$ref" ] &&
+            lane_sh node --repo "$r" --lane "$n" --node "$node" --status "done" --result pass --ref "$ref" \
+                --note "recorded by the engine: its agent finished with its report" >/dev/null 2>&1; then
+            printf 'DID %s recorded %s pass %s\n' "$n" "$node" "$ref"
+            MOVED=1 moved=0
+        else
+            printf 'DO %s record %s %s %s\n' "$n" "$node" "$kind" "${ref:--}"
+        fi
+    done < <(jq -r --argjson g "$(jq -c '.graph // {}' <<<"$lj")" '(.nodes // [])[]
+        | select(.status == "running" and ((.drift.kind // "") | IN("pass", "changes", "fail")))
+        | [.node, .drift.kind, (.drift.ref // "" | gsub("[\t\n]"; " ")), ($g[.node].agent // "")] | @tsv' <<<"$ve")
+    [ "$moved" -eq 0 ] || return 1
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    to="$(target "$lj" 0 "$ve")"
+    [ "$to" = "done" ] || return 0
+    lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "$(reason_for "$lj" "done" "$ve")" >/dev/null &&
+        printf 'DID %s state %s -> done\n' "$n" "$(jq -r '.state // ""' <<<"$lj")"
+    return 0
+}
+
+# report_actions REPORT: the "## Action items" section of a report (roles/investigator.md), one
+# item per line "- KIND | TITLE | WHY | TARGET LANE or -", as KIND TAB TITLE TAB WHY TAB TARGET.
+# KIND is new-lane, add-to-lane, handoff-doc or other (an unknown kind, or a line with no fields, is
+# other); a line "- none" is no item.
+report_actions() {
+    awk '/^## Action items[[:space:]]*$/ { on = 1; next } on && /^#+ / { on = 0 } on && /^[-*] / { print }' "$1" 2>/dev/null |
+        sed 's/^[-*][[:space:]]*//' |
+        jq -Rr 'gsub("[\t\r]"; " ") | split(" | ") | map(gsub("^\\s+|\\s+$"; ""))
+            | select(.[0] != "" and (.[0] | ascii_downcase) != "none")
+            | (if length == 1 then ["other", .[0]] elif (.[0] | IN("new-lane", "add-to-lane", "handoff-doc", "other")) then . else ["other"] + .[1:] end) as $i
+            | select(($i[1] // "") != "")
+            | [$i[0], $i[1], ($i[2] // ""), ($i[3] // "" | if . == "-" then "" else . end)] | @tsv'
+}
+
+# action_items REPO FILE SESSION: once, on DONE, each action item of the lane's investigator report
+# (report_actions) becomes one need of the lane's session (session.sh add --list needs --lane L --ref
+# REPORT, with a prompt to act on it): the user starts, hands off or dismisses each from NEEDS YOU.
+# lane.sh set --key actions records how many were added, so a later tick adds none again.
+action_items() {
+    local r="$1" f="$2" sess="$3" lj n rep k=0 kind title why tl text prompt
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    [ "$(jq -r '.actions // ""' <<<"$lj")" = "" ] || return 0
+    n="$(jq -r .lane <<<"$lj")"
+    rep="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.agent == "investigator") | ($l.nodes[.key].ref // "") | select(. != "")] | last // ""' <<<"$lj")"
+    [ -n "$rep" ] && [ -f "$rep" ] || return 0
+    while IFS=$'\t' read -r kind title why tl; do
+        [ -n "$title" ] || continue
+        text="Action item of lane $n ($kind): $title.${why:+ Why: $why.}${tl:+ Target: lane $tl.} Report: $rep"
+        case "$kind" in
+            new-lane) prompt="Start a lane for action item: $title (report $rep)" ;;
+            add-to-lane) prompt="Add to lane ${tl:-?} the action item: $title (report $rep)" ;;
+            handoff-doc) prompt="Write a handoff document for action item: $title (report $rep)" ;;
+            *) prompt="Handle action item: $title (report $rep)" ;;
+        esac
+        bash "$HERE/session.sh" add --session "$sess" --list needs --title "$kind: ${title:0:80}" --text "$text" \
+            --lane "$n" --repo "$r" --ref "$rep" --prompt "$prompt" >/dev/null 2>&1 && k=$((k + 1))
+    done < <(report_actions "$rep")
+    lane_sh set --repo "$r" --lane "$n" --key actions --value "$k" >/dev/null 2>&1
+    [ "$k" -eq 0 ] || printf 'DID %s %s action item(s) added to NEEDS YOU\n' "$n" "$k"
 }
 
 # close_question LANE-JSON: the close question, TL;DR first (references/running.md, "Question

@@ -744,7 +744,7 @@ supersede)
 set)
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error) ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up or after" 2 ;; esac
+    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions) ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up or after" 2 ;; esac
     # after: a queued lane's start condition (src/startwhen.sh); a new one clears a failed start
     if [ "$key" = after ]; then
         start_cond_valid "$value" || die "after must be $START_CONDS (got: $value)" 2
@@ -759,6 +759,8 @@ set)
         update '.queue.error = $v' "queued lane not started: $value" --arg v "$value"
         exit 0
     fi
+    # actions: written by the engine once it added a DONE lane's action items to NEEDS YOU (their count)
+    [ "$key" != actions ] || case "$value" in '' | *[!0-9]*) die "actions must be a count" 2 ;; esac
     [ "$key" != priority ] || case "$value" in emergency | high | normal | low) ;; *) die "priority must be emergency, high, normal or low" 2 ;; esac
     [ "$key" != quick ] || [ -n "$value" ] || die "quick needs a command, or none" 2
     [ "$key" != forwarded ] || case "$value" in declined | ?*/?*) ;; *) die "forwarded must be LANE/AGENT or declined" 2 ;; esac
