@@ -147,6 +147,7 @@ export PATH="$FIX/stub-socat:$PATH"
 port=$((20000 + RANDOM % 20000))
 out="$(bash "$HUB" start --port "$port")"; rc=$?
 check "hub starts" "RUNNING http://127.0.0.1:$port" "$out"
+check "start says socat is the server" "SERVER socat" "$out"
 check_rc "start exits 0" 0 "$rc"
 # the stub is a bash script: give it time to record and "bind" under load
 for _ in $(seq 1 50); do [[ -d "$STUB_SOCAT_DIR/held-$port" ]] && break; sleep 0.1; done
@@ -189,10 +190,41 @@ check_rc "hub stop exits non-zero when target survives SIGTERM" 1 "$rc"
 kill -9 "$_ignore_pid" 2>/dev/null
 wait "$_ignore_pid" 2>/dev/null
 
-# Without socat, start says what is missing.
-out="$(UI_HUB_SOCAT=/nonexistent/socat bash "$HUB" start --port "$port" 2>&1)"; rc=$?
-check_rc "start without socat exits 1" 1 "$rc"
-check "start without socat names it" "socat" "$out"
+# Without socat, node or python3, start says what is missing.
+out="$(UI_HUB_SOCAT=/nonexistent/socat UI_HUB_NODE=/nonexistent/node UI_HUB_PYTHON=/nonexistent/python3 bash "$HUB" start --port "$port" 2>&1)"; rc=$?
+check_rc "start without socat, node or python3 exits 1" 1 "$rc"
+check "start without a server names socat" "socat" "$out"
+check "and the node fallback" "node" "$out"
+check "and the python3 fallback" "python3" "$out"
+
+# Without socat: the fallback server in node, else python3, with the same
+# handler contract and the 127.0.0.1-only bind, and start says which one runs.
+export STUB_SERVER_DIR="$_hubtmp/server"; mkdir -p "$STUB_SERVER_DIR"
+_srv="$FIX/stub-server/server"
+printf 'GET /api/state HTTP/1.1\r\nHost: x\r\n\r\n' >"$_hubtmp/req-fb"
+out="$(UI_HUB_SOCAT=/nonexistent/socat UI_HUB_NODE="$_srv" UI_HUB_PYTHON=/nonexistent/python3 STUB_SERVER_REQUEST="$_hubtmp/req-fb" \
+    bash "$HUB" start --port "$port" 2>&1)"; rc=$?
+check_rc "socat missing, node present: start exits 0" 0 "$rc"
+check "start says the node server runs" "SERVER node (socat is not installed)" "$out"
+check "and the hub runs" "RUNNING http://127.0.0.1:$port" "$out"
+args="$(cat "$STUB_SERVER_DIR/args" 2>/dev/null)"
+check "node runs the server code" "-e" "$args"
+check "the node server binds 127.0.0.1 only" "'127.0.0.1'" "$args"
+for _ in $(seq 1 30); do [[ -s "$STUB_SERVER_DIR/response" ]] && break; sleep 0.1; done
+check "the node server's per-connection command runs the handler" '"hubRev": "' "$(cat "$STUB_SERVER_DIR/response" 2>/dev/null)"
+check "stop stops the node server" "stopped" "$(bash "$HUB" stop)"
+rm -f "$STUB_SERVER_DIR/response"
+out="$(UI_HUB_SOCAT=/nonexistent/socat UI_HUB_NODE=/nonexistent/node UI_HUB_PYTHON="$_srv" STUB_SERVER_REQUEST="$_hubtmp/req-fb" \
+    bash "$HUB" start --port "$port" 2>&1)"; rc=$?
+check_rc "socat and node missing, python3 present: start exits 0" 0 "$rc"
+check "start says the python3 server runs" "SERVER python3 (socat is not installed)" "$out"
+args="$(cat "$STUB_SERVER_DIR/args" 2>/dev/null)"
+check "python3 runs the server code" "-c" "$args"
+check "the python3 server binds 127.0.0.1 only" "'127.0.0.1'" "$args"
+for _ in $(seq 1 30); do [[ -s "$STUB_SERVER_DIR/response" ]] && break; sleep 0.1; done
+check "the python3 server's per-connection command runs the handler" '"hubRev": "' "$(cat "$STUB_SERVER_DIR/response" 2>/dev/null)"
+bash "$HUB" stop >/dev/null
+unset STUB_SERVER_DIR
 
 # End to end through the listener's SYSTEM command, from a plugin path with
 # a space in it: the handler must still run and answer.

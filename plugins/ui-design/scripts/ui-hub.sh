@@ -25,7 +25,10 @@
 # The server is socat listening on 127.0.0.1 and forking scripts/src/hub-handler.sh
 # for each connection. socat is the one extra tool: bash cannot accept TCP
 # connections itself, and nc variants differ and serve one connection at a time.
-# $UI_HUB_SOCAT names another socat binary.
+# When socat is missing, start falls back to a small server in node, else in
+# python3, with the same handler contract and bind, and prints which one runs
+# (SERVER socat|node|python3). $UI_HUB_SOCAT, $UI_HUB_NODE and $UI_HUB_PYTHON
+# name other binaries.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=plugins/ui-design/scripts/src/repo-root.sh
@@ -42,6 +45,37 @@ INBOX="$S/inbox"; OUTBOX="$S/outbox"; ARCHIVE="$S/archive"; HTML="$S/html"
 PIDFILE="$S/pid"; PORTFILE="$S/port"
 DEFAULT_PORT="${UI_HUB_PORT:-4747}"
 SOCAT="${UI_HUB_SOCAT:-socat}"
+NODE="${UI_HUB_NODE:-node}"
+PYTHON="${UI_HUB_PYTHON:-python3}"
+
+# The fallback servers when socat is missing: the same contract as the socat
+# listener (127.0.0.1 only, one `eval $UI_HUB_EXEC` through /bin/sh per
+# connection, the connection on its stdin and stdout, closed when it exits).
+read -r -d '' NODE_SERVER <<'JS'
+const net = require('net'), { spawn } = require('child_process');
+const server = net.createServer((c) => {
+  const p = spawn('/bin/sh', ['-c', 'eval "$UI_HUB_EXEC"'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  c.on('error', () => p.kill());
+  p.stdin.on('error', () => {});
+  p.on('error', () => c.destroy());
+  c.pipe(p.stdin);
+  p.stdout.pipe(c);
+});
+server.on('error', (e) => { console.error('hub server: ' + e.message); process.exit(1); });
+server.listen(Number(process.env.UI_HUB_LISTEN_PORT), '127.0.0.1');
+process.on('SIGTERM', () => process.exit(0));
+JS
+read -r -d '' PYTHON_SERVER <<'PY'
+import os, socketserver, subprocess
+class Handler(socketserver.BaseRequestHandler):
+    def handle(self):
+        fd = self.request.fileno()
+        subprocess.call(['/bin/sh', '-c', 'eval "$UI_HUB_EXEC"'], stdin=fd, stdout=fd)
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+Server(('127.0.0.1', int(os.environ['UI_HUB_LISTEN_PORT'])), Handler).serve_forever()
+PY
 
 usage() {
     sed -n '9,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -84,8 +118,11 @@ case "$cmd" in
             exit 0
         fi
         port="$(port_of "$@")"
-        if ! command -v "$SOCAT" >/dev/null 2>&1; then
-            echo "FAILED to start on port $port -- socat is not installed (macOS: brew install socat; Debian/Ubuntu/WSL: apt-get install socat)"
+        if command -v "$SOCAT" >/dev/null 2>&1; then server=socat
+        elif command -v "$NODE" >/dev/null 2>&1; then server=node
+        elif command -v "$PYTHON" >/dev/null 2>&1; then server=python3
+        else
+            echo "FAILED to start on port $port -- socat is not installed, and no node or python3 for the fallback server (macOS: brew install socat; Debian/Ubuntu/WSL: apt-get install socat)"
             exit 1
         fi
         # The listener runs `eval $UI_HUB_EXEC` through /bin/sh for each
@@ -95,9 +132,21 @@ case "$cmd" in
         export UI_HUB_EXEC
         UI_HUB_STATE_DIR="$S"
         export UI_HUB_STATE_DIR
-        # shellcheck disable=SC2016  # $UI_HUB_EXEC is expanded by the listener's /bin/sh, not here
-        nohup "$SOCAT" "TCP-LISTEN:$port,bind=127.0.0.1,reuseaddr,fork" 'SYSTEM:eval $UI_HUB_EXEC' \
-            >>"$S/server.log" 2>&1 </dev/null &
+        UI_HUB_LISTEN_PORT="$port"
+        export UI_HUB_LISTEN_PORT
+        case "$server" in
+            socat)
+                echo "SERVER socat"
+                # shellcheck disable=SC2016  # $UI_HUB_EXEC is expanded by the listener's /bin/sh, not here
+                nohup "$SOCAT" "TCP-LISTEN:$port,bind=127.0.0.1,reuseaddr,fork" 'SYSTEM:eval $UI_HUB_EXEC' \
+                    >>"$S/server.log" 2>&1 </dev/null & ;;
+            node)
+                echo "SERVER node (socat is not installed)"
+                nohup "$NODE" -e "$NODE_SERVER" >>"$S/server.log" 2>&1 </dev/null & ;;
+            python3)
+                echo "SERVER python3 (socat is not installed)"
+                nohup "$PYTHON" -c "$PYTHON_SERVER" >>"$S/server.log" 2>&1 </dev/null & ;;
+        esac
         child=$!
         # A bind failure (the port is held — #55) ends socat within
         # milliseconds. Only a listener still alive after that window writes
