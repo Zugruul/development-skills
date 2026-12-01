@@ -45,7 +45,8 @@ check "--ensure sees the new loop running" "LOOP RUNNING $new_pid" "$(cd "$LR_RE
 
 echo "== looprestart: versions compare without sort -V =="
 check_absent "no script uses sort -V (old macOS sort lacks it)" "sort -V" "$(grep -rn 'sort -V' "$PLUGIN/scripts" 2>/dev/null)"
-vg() { (. "$PLUGIN/scripts/src/common.sh" && version_gt "$1" "$2" && echo newer || echo "not newer") 2>/dev/null; }
+vg() { ( # shellcheck source=/dev/null
+    . "$PLUGIN/scripts/src/common.sh" && version_gt "$1" "$2" && echo newer || echo "not newer") 2>/dev/null; }
 check "0.10.0 is newer than 0.9.0" "newer" "$(vg 0.10.0 0.9.0)"
 check "0.60.0 is newer than 0.59.1" "newer" "$(vg 0.60.0 0.59.1)"
 check "1.0.0 is newer than 0.99.9" "newer" "$(vg 1.0.0 0.99.9)"
