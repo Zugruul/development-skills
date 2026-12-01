@@ -93,7 +93,7 @@ view_build() {
         # an observation (a hook claim, a result file or a screen line) as the mismatch it means
         def drift_of:
             . as $o | (.kind // (if (.result // "") != "" then "result" else "none" end)) as $k
-            | (if $k == "result" then {kind: .result, ref: (.ref // "")}
+            | (if $k == "result" then {kind: .result, ref: (.ref // "")} + (if (.ask // "") != "" then {ask: .ask} else {} end)
                elif $k == "question" then {kind: "question", ref: (.ref // "")}
                elif $k == "failure" then {kind: "agent-failed", ref: (.ref // "")}
                elif $k == "busy" then null
@@ -209,7 +209,7 @@ view_build() {
           | [($l.questions // [])[] | select(.answer == null and ((.kind // "") | IN("close", "advice")))] as $quiet
           | (if ($afk | length) == 0 and ($quiet | length) == 0 then $l.question // ""
              else [$l.questions[] | select(.answer == null and (IN(.id; $afkids[]) | not) and ((.kind // "") | IN("close", "advice") | not)) | .text] | join(" | ") end) as $q
-          | [$nodes[] | select(.drift.kind == "question") | "\(.node) (\(.agent)) asks: \(.drift.ref)"] as $asks
+          | [$nodes[] | select(.drift.kind == "question") | "\(.node) (\(.agent)) asks: \(.drift.ask // .drift.ref)"] as $asks
           # the lane'"'"'s own merged pull request (src/merged.sh)
           # the lane'"'"'s own pull request, as engine.sh last verified it (E.1): merged is final
           | (if (($l.facts.pr.state // "") == "MERGED") then $l.facts.pr else null end) as $own
@@ -217,7 +217,7 @@ view_build() {
           | $own as $merged
           | ($merged != null) as $is_merged
           | ([$nodes[] | .node as $n | .agent as $ag | .drift | select(. != null) |
-               if .kind == "question" then (if $q != "" then "\($n) (\($ag)) asks: \(.ref)" else empty end)
+               if .kind == "question" then (if $q != "" then "\($n) (\($ag)) asks: \(.ask // .ref)" else empty end)
                elif .kind == "pass" or .kind == "fail" or .kind == "changes" then "\($n) finished: \(.kind) \(.ref) (\($ag)); check and record"
                elif .kind == "blocked" then "\($n): \($ag) is blocked, " + (if (.ref // "") != "" then "waiting for approval (\(.ref))" else "waiting for an answer on its screen" end)
                elif .kind == "agent-failed" then "\($n): \($ag) failed: \(.ref)"

@@ -155,8 +155,8 @@ tstate idle "⏺ I checked both.
 
 NODE investigate RESULT: question /tmp/q.md
 $T_BOX"
-check "a RESULT question shows the asked text" "asks: NEED DECISION: keep or drop the old flag?" "$(ts status --text --repo "$T_REPO")"
-check "drift.sh too" "claude-t asks: NEED DECISION: keep or drop the old flag?" "$(ts drift --repo "$T_REPO")"
+check "drift.sh shows the asked text" "claude-t asks: NEED DECISION: keep or drop the old flag?" "$(ts drift --repo "$T_REPO")"
+check "and status.sh too" "asks: NEED DECISION: keep or drop the old flag?" "$(ts status --text --repo "$T_REPO")"
 
 # shellcheck disable=SC2016  # backticks in the expected text are text
 {
