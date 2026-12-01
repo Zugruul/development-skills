@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# src/owndiff.sh -- sourced by merge.sh and bump-at-merge.sh; not run by itself.
+# src/owndiff.sh -- sourced by merge.sh, bump-at-merge.sh and the repository's semver.sh; not run
+# by itself.
 # Whether a gate or review pass on one commit still holds for a later one: it does while the
 # lane's own diff against the base is the same on both. So merges of the base keep a pass, and
 # so do the version lines a bump script writes (bump-at-merge.sh) and changelog files.
@@ -16,6 +17,12 @@ version_in() { # repo, commit, plugin
     printf '%s' "$v"
 }
 
+# counting_paths: the paths on stdin that count for their plugin: under plugins/<name>/, but not
+# plugins/<name>/README.md or plugins/<name>/tests/. One rule for every bump decision.
+counting_paths() {
+    awk -F/ '$1 == "plugins" && NF > 2 && $3 != "tests" && !(NF == 3 && $3 == "README.md")'
+}
+
 # The plugins the branch changed (README.md and tests/ alone do not count), that the base
 # already versions (a new one keeps its own).
 changed_plugins() { # repo, base, head
@@ -24,7 +31,33 @@ changed_plugins() { # repo, base, head
     paths="$(git -C "$1" diff --name-only "$fork" "$3" -- plugins)" || return 1
     while IFS= read -r name; do
         if [ -n "$name" ] && [ -n "$(version_in "$1" "$2" "$name")" ] && [ -n "$(version_in "$1" "$3" "$name")" ]; then printf '%s\n' "$name"; fi
-    done <<<"$(awk -F/ 'NF > 2 && $3 != "tests" && !(NF == 3 && $3 == "README.md") { print $2 }' <<<"$paths" | sort -u)"
+    done <<<"$(counting_paths <<<"$paths" | cut -d/ -f2 | sort -u)"
+}
+
+# plugin_subjects REPO FROM HEAD PLUGIN: the subjects of the non-merge commits in FROM..HEAD that
+# change a path that counts for PLUGIN (counting_paths), newest first. The step of a one-plugin
+# bump comes from these alone: a feat of another plugin, or of README.md, is not this plugin's.
+plugin_subjects() {
+    local list c s paths
+    list="$(git -C "$1" log --no-merges --format='%H %s' "$2..$3")" || return 1
+    while read -r c s; do
+        [ -n "$c" ] || continue
+        paths="$(git -C "$1" diff-tree --root --no-commit-id --name-only -r "$c" -- "plugins/$4")" || return 1
+        [ -z "$(counting_paths <<<"$paths")" ] || printf '%s\n' "$s"
+    done <<<"$list"
+}
+
+# active_operation REPO: the names of the git operations in progress (a merge, a rebase, a
+# cherry-pick, a revert, a bisect), space-separated; empty when none. A rebase stopped at "edit"
+# or a merge with nothing staged has a clean status, so a dirty check alone misses them.
+active_operation() {
+    local n p out=""
+    for n in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply BISECT_LOG; do
+        p="$(git -C "$1" rev-parse --git-path "$n")" || return 1
+        case "$p" in /*) ;; *) p="$1/$p" ;; esac
+        [ ! -e "$p" ] || out="$out $n"
+    done
+    printf '%s' "${out# }"
 }
 
 # The lane's own diff, comparable across base merges: blob ids and line numbers are left out;

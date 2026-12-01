@@ -3,7 +3,7 @@
 # bump-at-merge.sh -- give a lane's branch its plugin versions once, right before the merge.
 # Lanes never bump in their branches: parallel pull requests would fight over one line.
 # Usage:
-#   bump-at-merge.sh [--repo CHECKOUT] [--base REF] [--level patch|minor|major]
+#   bump-at-merge.sh [--repo CHECKOUT] [--base REF] [--level patch|minor|major] [--plugin NAME]
 # Run it in the lane's checkout (clean, on its branch). The base is origin/HEAD, else
 # origin/main, else main; a remote base is fetched first. For each plugins/<name> the branch
 # changed (README.md and tests/ alone do not count), the version is the base's version plus
@@ -13,8 +13,10 @@
 # lines are first put back and the base is merged in; so a conflict in the version lines only
 # resolves here. Without --level, a larger step the branch's earlier bump took is kept. Safe to run again: with nothing new it
 # says BUMP UNCHANGED and commits nothing. It never pushes. On a failure the branch is left
-# as it was.
-# Exit codes: 0 ok, 1 error, 2 usage, 6 refused (dirty checkout, conflict with the base).
+# as it was. With --plugin NAME (once), only that plugin is bumped, and its step comes only from
+# the commits that change a path that counts for it: a feat of another plugin is not its step.
+# Exit codes: 0 ok, 1 error, 2 usage, 6 refused (dirty checkout, a git operation in progress,
+# conflict with the base).
 # shellcheck disable=SC2016
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,13 +25,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/owndiff.sh
 . "$HERE/src/owndiff.sh"
 
-USAGE="bump-at-merge.sh [--repo CHECKOUT] [--base REF] [--level patch|minor|major]"
-repo="$(pwd)" base="" level=""
+USAGE="bump-at-merge.sh [--repo CHECKOUT] [--base REF] [--level patch|minor|major] [--plugin NAME]"
+repo="$(pwd)" base="" level="" only=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --base) need_value "$1" $#; base="$2"; shift 2 ;;
         --level) need_value "$1" $#; level="$2"; shift 2 ;;
+        --plugin) need_value "$1" $#; [ -z "$only" ] && [ -n "$2" ] || usage "$USAGE"; only="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
@@ -39,6 +42,8 @@ repo="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || die "not a git
 cd "$repo" || die "no such directory: $repo" 2
 git symbolic-ref -q HEAD >/dev/null || die "BUMP REFUSED: the checkout is on no branch" 6
 [ -z "$(git status --porcelain)" ] || die "BUMP REFUSED: the checkout has uncommitted changes" 6
+op="$(active_operation "$repo")" || die "BUMP REFUSED: could not read the git state" 6
+[ -z "$op" ] || die "BUMP REFUSED: a git operation is in progress ($op): finish or abort it first" 6
 
 if [ -z "$base" ]; then
     base="$(git symbolic-ref -q --short refs/remotes/origin/HEAD)" || base=origin/main
@@ -78,15 +83,24 @@ set_version() { # plugin, version
 }
 
 plugins="$(changed_plugins "$repo" "$tip" HEAD)" || die "BUMP REFUSED: could not compare the branch with $base" 6
+if [ -n "$only" ]; then
+    if grep -qxF -- "$only" <<<"$plugins"; then plugins="$only"; else plugins=""; fi
+fi
 if [ -z "$plugins" ]; then
     echo "BUMP NOTHING: the branch changes no versioned plugin"
     exit 0
 fi
 
+# the subjects that set the step: every commit of the branch, or with --plugin only its own
+if [ -n "$only" ]; then
+    subjects="$(plugin_subjects "$repo" "$tip" HEAD "$only")" || die "BUMP REFUSED: could not read the commits of $only" 6
+else
+    subjects="$(git log --no-merges --format=%s "$tip..HEAD")" || die "BUMP REFUSED: could not read the commits" 6
+fi
 asked="$level"
 if [ -z "$level" ]; then
     level="patch"
-    if git log --no-merges --format=%s "$tip..HEAD" | grep -qE '^(feat(\([^)]*\))?!?:|[a-z]+(\([^)]*\))?!:)'; then level=minor; fi
+    if grep -qE '^(feat(\([^)]*\))?!?:|[a-z]+(\([^)]*\))?!:)' <<<"$subjects"; then level=minor; fi
 fi
 
 start="$(git rev-parse HEAD)"
@@ -130,7 +144,7 @@ for name in $plugins; do
         fi
     fi
     # a breaking change takes a major step only once the plugin is past 0.x
-    if [ "$step" = minor ] && [ "$major" -gt 0 ] && git log --no-merges --format=%s "$tip..HEAD" | grep -qE '^[a-z]+(\([^)]*\))?!:'; then step=major; fi
+    if [ "$step" = minor ] && [ "$major" -gt 0 ] && grep -qE '^[a-z]+(\([^)]*\))?!:' <<<"$subjects"; then step=major; fi
     case "$step" in
         major) next="$((major + 1)).0.0" ;;
         minor) next="$major.$((minor + 1)).0" ;;
