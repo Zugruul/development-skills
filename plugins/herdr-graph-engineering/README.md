@@ -65,6 +65,7 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 | `auto-done` | `on` or `off`, for the session, one repository or one lane: while on, a finished, ready lane's agent is disposed of without asking (DONE). Off by default |
 | `auto-close` | `on` or `off`, for the session, one repository or one lane: while on, a DONE lane's worktree is removed without asking when every removal check holds (CLOSED). Off by default |
 | `auto-update` | `on`, `off` or `status`, for the session or one repository: while on, a merge in the repository the installed plugins come from updates them at once. Off by default |
+| `auto-compact` | `on [percentage]`, `off` or `status`: compacts the orchestrator's chat by itself at a share of its context, 40% recommended (the orchestrator asks once at its start). It writes only the local settings of the folder the orchestrator starts in, after a backup; lane agents keep the default. Off by default |
 | `ignore-ci-gates` | `on`, `off` or `status`, for the repositories, the session or one lane: while on, a failed or running GitHub CI check does not stop auto-merge (`src/ci.sh`); the local gate stays the gate, and a check GitHub itself requires still makes GitHub refuse the merge. A committed `.herdr-graph/settings.yaml` may set `ignore-ci` and `gate` for a repository; any other key there is ignored |
 | `feedback-loop` | Turns the feedback loop on or off for the session (off by default): before a lane is cleaned up, the orchestrator and the lane's agents note how the whole flow could have been better; and how the repository's documentation could have helped more; general lessons, never task details, become improvement pull requests to this plugin or to that documentation |
 
@@ -182,7 +183,7 @@ commit-check.sh [--lane L --repo R] [--commit SHA]      atomic: the quick comman
 findings-check.sh --commit SHA --open IDS | --lane L --repo R --require IDS   atomic: one review finding, one commit
 self-update.sh run|merged --pr URL|report               update the installed plugins from their marketplace repository (auto-update)
 resume.sh [--fetch] [--out FILE]                        everything the orchestrator needs after a compaction, one block
-autocompact.sh [print|check] [--pct N] [--write]          compact the orchestrator at 40% of its context: how, per client; is it on
+autocompact.sh [print|check|on|off|status] [--pct N] [--write]          compact the orchestrator at 40% of its context: how, per client; is it on
 ready.sh --lane L                                       which nodes can start now
 kind.sh --role R [--not K] [--without K] --list|--kind K|--remember K   the installed kinds (recommended first), the chosen one's arguments, standing choices
 gate.sh --lane L --node N --pane P [--detach]           run a gate in a visible tab; the tab records its own result
@@ -631,7 +632,7 @@ The orchestrator compacts by itself at 40% of its context: early and often, so t
 | Codex | `model_auto_compact_token_limit` (a token count: 40% of the model's window, `--window`) | `codex -c model_auto_compact_token_limit=N` for the orchestrator only |
 | OpenCode | `compaction.reserved` (a token count kept free: 60% of the window, `--window`; OpenCode 1.19.4 has no share setting and uses it only for a model that declares an input limit) | the `opencode.json` of the folder the orchestrator starts in |
 
-The orchestrate skill runs `autocompact.sh check` at the start and offers the user the step once when it is off. Lane agents keep the default. In Claude Code the `PreCompact` hook has no matcher, so it runs on an automatic compaction as on `/compact`, and `SessionStart` with `compact` brings the block back either way.
+The orchestrate skill runs `autocompact.sh check` at the start; when it is not on, it asks once, "Compact at 40% (Recommended)" first, and records the answer as a standing answer (no question after a compaction). `/herdr-graph-engineering:auto-compact on [percentage]|off|status` (`autocompact.sh on|off|status --dir <folder>`) sets, removes or shows it at any time. Lane agents keep the default. In Claude Code the `PreCompact` hook has no matcher, so it runs on an automatic compaction as on `/compact`, and `SessionStart` with `compact` brings the block back either way.
 
 ## Tests
 
