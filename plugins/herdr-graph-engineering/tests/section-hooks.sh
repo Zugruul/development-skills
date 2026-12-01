@@ -127,6 +127,17 @@ for ev in pane.agent_status_changed pane.closed pane.exited tab.closed workspace
     check "the plugin listens to $ev" "on = \"$ev\"" "$(cat "$PLUGIN/herdr-plugin.toml")"
 done
 
+
+echo "== hooks: the signal is not on the panel path =="
+# hook.sh runs on the panel path (no gh, no tick); the notify.sh signal it leaves behind must look
+# again with a tick, so it does not inherit HERDR_GRAPH_PANEL
+cp -R "$PLUGIN/scripts" "$H_TMP/scripts-copy"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${HERDR_GRAPH_PANEL:-unset}" >"%s/signal.env"\n' "$H_TMP" >"$H_TMP/scripts-copy/notify.sh"
+hs lane node --repo "$H_REPO" --lane h --node investigate --status running --agent claude-h >/dev/null 2>&1
+printf '{"prompt":"go on"}' | (cd "$H_TMP" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$H_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p2 bash "$H_TMP/scripts-copy/hook.sh" prompt >/dev/null 2>&1)
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$H_TMP/signal.env" ] && break; sleep 0.5; done
+check "the signal runs without HERDR_GRAPH_PANEL" "unset" "$(cat "$H_TMP/signal.env" 2>/dev/null)"
+
 rm -rf "$H_TMP"
 export XDG_STATE_HOME="$H_STATE_OLD"
 unset -f hs hook hc hcmd
