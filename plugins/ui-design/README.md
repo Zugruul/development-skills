@@ -38,11 +38,11 @@ The plugin has no hooks. A sandbox that turns the network off (Codex `workspace-
 | `scripts/ui-hub.sh start\|status\|stop\|ask\|answers\|wait` | The decision hub on `http://127.0.0.1:4747` (`--port`, or `$UI_HUB_PORT`). State is plain files under `.claude/ui-hub/` in the main checkout (or `$UI_HUB_STATE`). |
 | `scripts/design-registry.sh index\|find --tags\|pick` | Finds past designs by tag and records the final pick in the page's own `design-meta` block. |
 
-The hub server is [socat](http://www.dest-unreach.org/socat/) listening on 127.0.0.1 only and running `scripts/src/hub-handler.sh` for each connection. socat is the one extra dependency: bash cannot accept TCP connections itself, and the `nc` variants differ between systems and serve one connection at a time.
+The hub server is [socat](http://www.dest-unreach.org/socat/) listening on 127.0.0.1 only and running `scripts/src/hub-handler.sh` for each connection. socat is the one extra dependency: bash cannot accept TCP connections itself, and the `nc` variants differ between systems and serve one connection at a time. When socat is missing, `ui-hub.sh start` falls back to a small inline server in `node`, else in `python3`, with the same handler contract and the same 127.0.0.1-only bind. It prints which server runs: `SERVER socat`, `SERVER node (socat is not installed)` or `SERVER python3 (socat is not installed)`.
 
 ## Requirements
 
-`bash` 3.2 or later (the macOS default works; WSL on Windows), `jq`, `git`, `socat` for the hub, and a headless Chrome for the pre-serve accessibility gate. No Python.
+`bash` 3.2 or later (the macOS default works; WSL on Windows), `jq`, `git`, `socat` for the hub (else `node` or `python3` for the fallback server), and a headless Chrome for the pre-serve accessibility gate. No Python, except the inline fallback server in `ui-hub.sh` when socat and node are both missing.
 
 ## Files it writes in your repository
 
@@ -56,7 +56,7 @@ The hub server is [socat](http://www.dest-unreach.org/socat/) listening on 127.0
 
 ```bash
 bash plugins/ui-design/tests/run-tests.sh
-shellcheck -x plugins/ui-design/scripts/*.sh plugins/ui-design/scripts/src/*.sh plugins/ui-design/tests/*.sh plugins/ui-design/tests/fixtures/stub-socat/socat
+shellcheck -x plugins/ui-design/scripts/*.sh plugins/ui-design/scripts/src/*.sh plugins/ui-design/tests/*.sh plugins/ui-design/tests/fixtures/stub-socat/socat plugins/ui-design/tests/fixtures/stub-server/server
 ```
 
-Hermetic: the hub's request handler is driven with raw HTTP on stdin, and a stub `socat` stands in for the listener, so no port is bound and no network is used.
+Hermetic: the hub's request handler is driven with raw HTTP on stdin, and a stub `socat` stands in for the listener (a stub `server` for the node and python3 fallback), so no port is bound and no network is used.

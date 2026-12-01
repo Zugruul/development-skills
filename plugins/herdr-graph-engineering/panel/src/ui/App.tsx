@@ -131,7 +131,7 @@ interface ListAreaProps {
 function ListArea({state, rows, cursor, scroll, lane, now, layout, listHeight}: ListAreaProps) {
   const d = layout.detail;
   const open = state.mode === 'detail';
-  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} />;
+  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} hoverId={state.hoverId} />;
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} />;
   if (d && d.left > 0) {
     return (
