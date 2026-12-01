@@ -19,11 +19,12 @@ git -C "$TL_REPO" worktree add -q "$TL_TMP/wt" -b feat/own
 printf 'build/\n' >>"$TL_REPO/.git/info/exclude"
 mkdir -p "$TL_TMP/wt/build" && : >"$TL_TMP/wt/build/out.o"
 tl lane new --repo "$TL_REPO" --lane own --pattern solo --idea x --gate true --branch feat/own >/dev/null
+# the nodes are done before the lane owns a workspace, so no tick starts one
+for nd in impl tests; do tl lane node --repo "$TL_REPO" --lane own --node "$nd" --status "done" --result pass >/dev/null 2>&1; done
 tl lane own --repo "$TL_REPO" --lane own --kind worktree --workspace w-own --path "$TL_TMP/wt" >/dev/null
 tl lane own --repo "$TL_REPO" --lane own --kind tab --id t-impl --workspace w-own >/dev/null
 tl lane own --repo "$TL_REPO" --lane own --kind tab --id t-tests --workspace w-own >/dev/null
 tl lane own --repo "$TL_REPO" --lane own --kind agent --id claude-own-impl --pane w-own:p2 >/dev/null
-for nd in impl tests; do tl lane node --repo "$TL_REPO" --lane own --node "$nd" --status "done" --result pass >/dev/null 2>&1; done
 lane_done "$TL_DIR/own.yaml"
 tl engine tick --repo "$TL_REPO" --no-gh >/dev/null 2>&1
 cq="$(tll own '[.questions[] | select(.kind == "close") | .text] | join("")')"
@@ -54,6 +55,8 @@ pf="$(tl panel --frame --width 200 2>/dev/null)"
 check "the panel shows the first line" "link the config repo" "$pf"
 check_absent "and not the detail" "DETAILLINE" "$pf"
 check "the lane file keeps the whole text" "DETAILLINE" "$(tll q '.questions[0].text')"
+check "the history keeps the first line" "question from impl: q / impl: link the config repo, which holds secrets?" "$(tll q '.history | join("\n")')"
+check_absent "and not the detail" "DETAILLINE" "$(tll q '.history | join("\n")')"
 
 [ -n "$TL_TMP" ] && [ -d "$TL_TMP" ] && rm -rf "$TL_TMP"
 unset -f tl tll
