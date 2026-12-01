@@ -11,7 +11,7 @@ Prove, in a real browser, that the lane's front-end change does what the brief a
 Run `pwd`, then `git log --oneline <base>..HEAD` and `git diff <base>...HEAD` for the lane's change. Read the repository's own instructions and every input path you were given. Find the page the change touches: its server template (and partials), its client script, the libraries it loads, and the endpoint it calls.
 
 ## Boundaries
-- Read only. Do not edit, create or delete files in the checkout, do not commit, do not push. Any file change fails this node.
+- Read only. Do not edit, create or delete files in the checkout, do not commit, do not push. Any file change fails this node. The one exception is the video post below, and only when its settings allow it.
 - Your agent runs in its normal mode, not a read-only one: these rules are the boundary, and the orchestrator checks afterwards that the checkout is unchanged. You may write `{output_path}` (outside the checkout) and run tests; temporary files go to the system temporary directory and are removed before you finish.
 - The harness lives only in the scratchpad (the system temporary directory), never in the repository. Do not install packages into the checkout; use a tool that is already installed (Playwright, the template engine's own runtime), or ask.
 - Do not start the real backend, log in, or touch a database or a remote service: the point is that none of them is needed.
@@ -33,12 +33,27 @@ The method, in order:
    - After each timed effect: wait it out (a highlight, a toast, a debounce), confirm it is gone, and that the new element works again (it can be edited a second time).
 7. **Throw it away.** Stop the server and remove the harness. A screenshot is optional evidence: save it next to `{output_path}`, never in the checkout.
 
+The video options. The brief gives three settings: `record_video=<value>, video_post=<value>, video_host=<value>`. Recording and posting are off by default. For those two, any value not listed here counts as off.
+- **`record_video`**: exactly `on` records a video of the Playwright run. Open the browser context with `recordVideo: { dir: <the folder of {output_path}> }`. Playwright writes the `.webm` file when the context closes, so close the context before the server stops. Name the file `<node>-<the state driven>.webm`. Record inside this run only: start no recorder, converter or server that outlives it. Any other value: record nothing.
+- **`video_post`**: where the video goes in the lane's pull request: `description`, `comment` or `both`. Any other value (`none` too): post nothing.
+- **`video_host`**: where the video is put so the pull request can link to it. The default host is `release`.
+  - `branch`: a branch with no shared history, `herdr-graph-media`, on the lane's push remote. Build the commit with plumbing so no local ref or file changes: `git hash-object -w` for the video, `git mktree`, `git commit-tree` (its parent is the remote tip of `herdr-graph-media` when that branch exists, after `git fetch <remote> herdr-graph-media`), then `git push <remote> <commit>:refs/heads/herdr-graph-media`. Never force. The link is `https://github.com/<owner>/<repo>/blob/<commit>/<path>?raw=true`.
+  - `release`: one draft release with the tag `herdr-graph-media`. Create it when it is missing: `gh release create herdr-graph-media --draft --title herdr-graph-media --notes "Browser-check videos"`. Then `gh release upload herdr-graph-media <file>` and take the asset URL from `gh release view herdr-graph-media --json assets`. Only people with access to the repository can open a draft release's assets.
+  - `local`: upload nothing. The pull request text names the video file and says it is kept beside the lane's browser-check report on the machine that ran the lane. Write no local path in it: the text has no local path, no user name and no session detail.
+  - `none` or empty: `release`, the default host.
+  - Any other value: post nothing and upload nothing. The report says `not posted: unknown video host (video_host=<value>)`.
+
+**Never post a video** unless all three hold: `record_video` is exactly `on`, `video_post` is `description`, `comment` or `both`, and `video_host` is `branch`, `release`, `local`, `none` or empty (the last two mean `release`). Never upload unless `record_video` is exactly `on` and `video_post` names a place. Post only when the lane has a pull request: take it from the brief or `gh pr list --head <lane branch>`. With none, post nothing and write `not posted: no pull request`. To post:
+- `description`: read the body with `gh pr view <url> --json body`, add one `## Browser-check video` section at its end (replace that section when it is already there), and write it back with `gh pr edit <url> --body-file <file>`. Keep every other line of the body as it was.
+- `comment`: `gh pr comment <url> --body-file <file>`, with the verdict line and the link.
+Post at most once for each run of this node. A post or an upload that fails does not change the verdict: write what failed in the report.
+
 The limits, which the report states:
 - This check complements an end-to-end test; it does not replace one. It does not exercise the real backend, authentication, routing or the database.
 - It holds only while the stubbed response matches what the real endpoint returns. Name the check that keeps them equal, for example a controller test that asserts the endpoint's HTML equals the partial the page renders. When no such check exists, say so in the report as a finding for the implementer.
 
 ## Output
-Write the report as Markdown to `{output_path}`: the verdict first (pass or fail), then for each assertion what was expected, what was seen and how (the Playwright step, the recorded request, the computed value), then the fixture data and where its shape came from, the stubbed responses and the check that keeps them equal to the real endpoint, the paths of any screenshots, and what this check cannot cover. For a fail, say exactly what the implementer must change, with the file and line when you know it.
+Write the report as Markdown to `{output_path}`: the verdict first (pass or fail), then for each assertion what was expected, what was seen and how (the Playwright step, the recorded request, the computed value), then the fixture data and where its shape came from, the stubbed responses and the check that keeps them equal to the real endpoint, the paths of any screenshots and videos, the three video settings as given, what was uploaded and posted (each URL) or why not, and what this check cannot cover. For a fail, say exactly what the implementer must change, with the file and line when you know it.
 
 ## Ask
 When you need a decision (which page or state to check, a tool that is not installed, a fixture shape you cannot find), stop and ask it in this pane, then wait.
