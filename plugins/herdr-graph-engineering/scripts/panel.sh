@@ -837,7 +837,7 @@ close_lane() { # lane JSON
             [ "$(jq -r '.finished // false' <<<"$1")" = true ] || return 0
             if [ -z "$owner" ]; then
                 MSG="no orchestrator owns $name; close it in its chat"
-            elif herdr agent prompt "$owner" "Clean up lane $name ($root): the user pressed close on it in the graph panel. Offer your cleanup step as usual: confirm with the user, remove its worktree (never --force), then lane.sh close." >/dev/null 2>&1; then
+            elif herdr agent prompt "$owner" "Clean up lane $name ($root): the user pressed close on it in the graph panel. Confirm with the user, then engine.sh close --lane $name --repo $root --yes (it releases what the lane created; a worktree with changes stops the close)." >/dev/null 2>&1; then
                 MSG="asked $owner to clean up $name"
             else
                 MSG="could not reach $owner; close $name in its chat"

@@ -87,6 +87,8 @@ for n in open impl publish; do at_node_done nr "$n"; done
 a_ lane node --repo "$AT_REPO" --lane nr --node commits --status failed --result fail --exit 1 >/dev/null
 at "commits has no retry edge" 7 "NO RETRY: node commits" a_ lane retry --repo "$AT_REPO" --lane nr --node commits
 check "and NO RETRY adds no question" "0" "$(at_lf nr '.questions | length')"
+check "the tick routes it to the orchestrator, who asks with the four choices" "DO nr ask commits" "$(a_ engine tick --repo "$AT_REPO" --no-gh 2>&1)"
+check "and adds no question either" "0" "$(at_lf nr '.questions | length')"
 a_ lane ask --repo "$AT_REPO" --lane nr --node commits --text "what now?" >/dev/null
 a_ lane answer --repo "$AT_REPO" --lane nr --text "run the gate again" >/dev/null
 check "after ask and answer the gate is ready again" "READY commits gate" "$(a_ ready --repo "$AT_REPO" --lane nr)"

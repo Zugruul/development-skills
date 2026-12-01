@@ -157,8 +157,10 @@ migrate_dir() {
         [ -f "$f" ] || continue
         n="$(basename "$f" .yaml)"
         [ -z "$lane" ] || [ "$n" = "$lane" ] || continue
-        # no state yet, or the old status writer's keys (recorded_done, reopen): migrated once
-        [ -z "$(yq -r '.state // ""' "$f" 2>/dev/null)" ] || yq -e 'has("recorded_done") or has("reopen")' "$f" >/dev/null 2>&1 || continue  # migrated once
+        # no state yet, the old status writer's keys (recorded_done, reopen), or an agent node stored
+        # done with result fail in an open lane (PR #651): migrated once
+        [ -z "$(yq -r '.state // ""' "$f" 2>/dev/null)" ] || yq -e 'has("recorded_done") or has("reopen")' "$f" >/dev/null 2>&1 ||
+            { [ "${f%/*}" = "$d" ] && yq -e "$OLD_FAIL_YQ" "$f" >/dev/null 2>&1; } || continue  # migrated once
         yq -e '.' "$f" >/dev/null 2>&1 || continue
         if [ "${f%/*}" = "$d" ]; then lane_sh migrate --repo "$r" --lane "$n"
         else lane_sh migrate --repo "$r" --lane "$n" --closed; fi
@@ -768,6 +770,34 @@ start_ready() {
             else printf 'DO %s ask %s: %s\n' "$n" "$node" "$rest"; fi ;;
         esac
     done <<<"$readyout"
+    fail_route "$r" "$f"
+}
+
+# fail_route REPO FILE: each failed node, and each done one that asks for changes, gets its route in
+# this tick: its retry edge (a DO line for lane.sh retry); else, for an agent node, one question to the
+# user per failure (kind failed, its source the node and its revision, so a later tick does not ask
+# again); else a DO ask line (a gate such as atomic's commits: its reference gives the choices)
+fail_route() {
+    local r="$1" f="$2" lj n node to rev agent ref
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    n="$(jq -r .lane <<<"$lj")"
+    while IFS=$'\x1f' read -r node to rev agent ref; do
+        [ -n "$node" ] || continue
+        if [ -n "$to" ]; then
+            printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s)\n' "$n" "$node" "$n" "$node" "$to"
+        elif [ -z "$agent" ]; then
+            printf 'DO %s ask %s: it failed and has no retry edge; ask the user what now\n' "$n" "$node"
+        else
+            lane_sh ask --repo "$r" --lane "$n" --kind failed --source "$node:$rev" \
+                --text "$node failed${ref:+ ($ref)} and has no retry edge. What now: rerun it, skip it, or close the lane?" >/dev/null &&
+                printf 'ASK %s %s failed, no retry edge\n' "$n" "$node"
+        fi
+    done < <(jq -r '. as $l | .graph | keys_unsorted[] | . as $k
+        | ($l.nodes[$k] // {}) as $s
+        | select($s.status == "failed" or ($s.status == "done" and $s.result == "changes"))
+        | ($s.rev // 0 | tostring) as $rev
+        | select(any(($l.questions // [])[]; .kind == "failed" and .source == "\($k):\($rev)") | not)
+        | [$k, ($l.graph[$k].retry.to // ""), $rev, ($l.graph[$k].agent // ""), ($s.ref // "")] | join("\u001f")' <<<"$lj")
 }
 
 # ---- E.6 landing -----------------------------------------------------------------------------
@@ -1064,7 +1094,7 @@ close_lane() {
         lane_sh note --repo "$r" --lane "$n" --text "close failed: $fails" >/dev/null
         die "NOT CLOSED: close failed: $fails" 6
     fi
-    out="$(bash "$HERE/lane.sh" close --repo "$r" --lane "$n" ${perm:+--permission "$perm"} 2>&1)" || die "${out:-NOT CLOSED: lane.sh close refused}" 6
+    out="$(HERDR_GRAPH_ENGINE_CLOSE=1 bash "$HERE/lane.sh" close --repo "$r" --lane "$n" ${perm:+--permission "$perm"} 2>&1)" || die "${out:-NOT CLOSED: lane.sh close refused}" 6
     [ -n "${IN_ACT:-}" ] || { repos="$r"; tick >/dev/null; }
     printf 'CLOSED %s\n' "$n"
 }
