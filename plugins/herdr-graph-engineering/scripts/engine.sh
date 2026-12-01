@@ -748,6 +748,7 @@ tick_repo() { # repo dir
             [ "$(yq -r '.state // ""' "$f" 2>/dev/null)" != closed ] || continue
             reconcile "$r" "$d" "$f" 1
         done
+        sweep_spaces "$d"
         [ "$no_gh" -eq 1 ] || land "$r" "$d"
         [ "$MOVED" -eq 0 ] || build "$r"
         write_view "$d" "$r"
@@ -1209,6 +1210,72 @@ worktree_kept() { # repo lane-json path -> a reason, or nothing
     [ -z "$other" ] || echo "lane $other records the same checkout"
 }
 
+# space_kept LANE-JSON WORKSPACE: why the lane's workspace must stay open, or nothing when it may
+# close: an orchestrator's own workspace (a session's pane, or this process's), the main checkout's,
+# a live agent in it, or a tab the lane does not own (its tab entries, its nodes' tabs, its gate
+# pane's tab and the root tab created with the workspace are its own). A failed read keeps it.
+space_kept() {
+    local lj="$1" ws="$2" me="${HERDR_WORKSPACE_ID:-}" p sf al pl wl tabs foreign
+    [ -n "$ws" ] || { echo "no workspace id"; return; }
+    [ -n "$me" ] || { p="${HERDR_PANE_ID:-}"; me="${p%%:*}"; }
+    [ "$ws" != "$me" ] || { echo "the orchestrator's own workspace"; return; }
+    for sf in "$(session_dir)"/*.yaml; do
+        [ -f "$sf" ] || continue
+        p="$(yq -r '.pane // ""' "$sf" 2>/dev/null)"
+        [ -z "$p" ] || [ "${p%%:*}" != "$ws" ] || { echo "the orchestrator's own workspace"; return; }
+    done
+    wl="$(herdr workspace list 2>/dev/null)" || { echo "READ FAILED (herdr workspace list)"; return; }
+    [ "$(jq -r --arg w "$ws" '[(.result.workspaces // [])[] | select(.workspace_id == $w) | .worktree.is_linked_worktree][0] // true' <<<"$wl" 2>/dev/null)" != false ] ||
+        { echo "the main checkout's workspace"; return; }
+    if ! al="$(herdr agent list 2>/dev/null)" || ! jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al"; then echo "READ FAILED (herdr agent list)"; return; fi
+    p="$(jq -r --arg w "$ws" '[.result.agents[] | select((.workspace_id // "") == $w or ((.pane_id // "") | startswith($w + ":")))][0].name // empty' <<<"$al")"
+    [ -z "$p" ] || { echo "agent $p works in it"; return; }
+    if ! pl="$(herdr pane list 2>/dev/null)" || ! jq -e '.result.panes | arrays' >/dev/null 2>&1 <<<"$pl"; then echo "READ FAILED (herdr pane list)"; return; fi
+    tabs="$(jq -c --arg g "$(jq -r '.gate_pane // ""' <<<"$lj")" '[(.owned // [])[] | select(.kind == "tab") | .tab // .name // empty]
+        + [(.nodes // {})[] | .tab // empty] + [$g]' <<<"$lj")"
+    foreign="$(jq -r --arg w "$ws" --argjson t "$tabs" '[.result.panes[] | select((.workspace_id // "") == $w or ((.pane_id // "") | startswith($w + ":")))] as $ps
+        | ($t + [$ps[0].tab_id // empty] + [$ps[] | select(.pane_id as $p | $t | index($p)) | .tab_id]) as $own
+        | [$ps[] | .tab_id // empty | select(. as $x | $own | index($x) | not)] | unique | join(" ")' <<<"$pl")"
+    [ -z "$foreign" ] || echo "tab $foreign is not the lane's"
+}
+
+# space_close LANE-JSON WORKSPACE: closes the lane's workspace when space_kept allows it. Prints
+# "closed" or "kept: WHY"; fails, printing why, when a read or the close fails (nothing is released).
+space_close() {
+    local why
+    why="$(space_kept "$1" "$2")"
+    case "$why" in "") ;; "READ FAILED"*) printf "%s\n" "$why"; return 1 ;; *) printf "kept: %s\n" "$why"; return 0 ;; esac
+    herdr workspace close "$2" >/dev/null 2>&1 || { echo "herdr workspace close failed"; return 1; }
+    echo closed
+}
+
+# sweep_spaces DIR: a workspace a closed lane recorded (its workspace or worktree entry, owned
+# or released, never one handed to the user) that is still open and empty is closed (a lane closed
+# by hand, or a workspace kept open at the close). Never one an open lane owns.
+sweep_spaces() {
+    local d="$1" f o wl ws n out mine
+    command -v herdr >/dev/null 2>&1 || return 0
+    ls "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
+    wl="$(herdr workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || return 0
+    for f in "$d"/closed/*.yaml; do
+        [ -f "$f" ] || continue
+        n="$(basename "$f" .yaml)"
+        while IFS= read -r ws; do
+            [ -n "$ws" ] || continue
+            jq -e --arg w "$ws" 'any(.result.workspaces[]; .workspace_id == $w)' >/dev/null <<<"$wl" || continue
+            # an open lane that records it owns it
+            mine=0
+            for o in "$d"/*.yaml; do
+                [ -f "$o" ] || continue
+                W="$ws" yq -e '(.owned // [])[] | select((.kind == "workspace" or .kind == "worktree") and .workspace == strenv(W) and .status == "owned")' "$o" >/dev/null 2>&1 && { mine=1; break; }
+            done
+            [ "$mine" -eq 0 ] || continue
+            out="$(space_close "$(read_json "$f")" "$ws")" || { printf 'WAIT %s workspace %s left open: %s\n' "$n" "$ws" "$out"; continue; }
+            [ "$out" != closed ] || printf 'DID %s closed workspace %s left open by the closed lane\n' "$n" "$ws"
+        done < <(yq -r '[(.owned // [])[] | select((.kind == "workspace" or .kind == "worktree") and (.status == "owned" or .status == "released")) | .workspace // ""] | unique | .[]' "$f" 2>/dev/null)
+    done
+}
+
 # release_gone REPO LANE FILE: each unconfirmed entry whose resource a successful Herdr read shows gone
 # is released (J.5, here before a release as well): an agent no `herdr agent list` row names, a
 # workspace (or worktree, with no checkout and no git record left) `herdr workspace list` does not
@@ -1276,8 +1343,8 @@ release_owned() {
             listed="$(jq -c --arg w "$ws" '[.result.workspaces[] | select(.workspace_id == $w)][0] // empty' <<<"$wl")"
             if [ "$kind" = workspace ] || [ -z "$path" ]; then
                 if [ -z "$listed" ]; then lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "found absent" >/dev/null
-                elif herdr workspace close "$ws" >/dev/null 2>&1; then lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "workspace closed" >/dev/null
-                else fails="$fails${fails:+; }workspace $ws: herdr workspace close failed"; fi
+                elif out="$(space_close "$lj" "$ws")"; then lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "workspace ${out/kept:/kept open:}" >/dev/null
+                else fails="$fails${fails:+; }workspace $ws: $out"; fi
                 continue
             fi
             gl="$(git -C "$r" worktree list --porcelain 2>/dev/null)" || { fails="$fails${fails:+; }worktree $path: READ FAILED (git worktree list)"; continue; }
@@ -1316,7 +1383,8 @@ release_owned() {
                 if [ "$(jq -r '.worktree.checkout_path // .checkout_path // ""' <<<"$listed")" != "$path" ]; then
                     fails="$fails${fails:+; }worktree $path removed; workspace $ws is not the lane's any more"; continue
                 fi
-                herdr workspace close "$ws" >/dev/null 2>&1 || { fails="$fails${fails:+; }worktree $path removed; workspace $ws: herdr workspace close failed"; continue; }
+                out="$(space_close "$lj" "$ws")" || { fails="$fails${fails:+; }worktree $path removed; workspace $ws: $out"; continue; }
+                case "$out" in kept:*) lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "worktree removed; workspace ${out/kept:/kept open:}" >/dev/null; continue ;; esac
             fi
             lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "worktree removed" >/dev/null ;;
         esac
