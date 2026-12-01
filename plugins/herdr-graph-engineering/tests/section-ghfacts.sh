@@ -37,6 +37,10 @@ check "and marks them stale, so no lane moves on them" "true" "$(jq -r '.stale_s
 check "and names the repository, so the engine shows this error" "o/r" "$(jq -r '.repo // ""' "$G_DIR/gh-facts.json" 2>/dev/null)"
 check_absent "no gh call is made on a partial read" "graphql" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
 cp "$G_TMP/withpr.yaml" "$G_DIR/withpr.yaml"
+# a lane with only a branch: the stale cache's error is the reason, not "no facts yet for the branch"
+gf engine tick --repo "$G_REPO" >/dev/null 2>&1
+check "a branch-only lane shows the stale facts' error" "GitHub facts stale since" "$(yq -r '.facts.pr.error // ""' "$G_DIR/onlybranch.yaml")"
+check_absent "not that the branch has no facts yet" "no GitHub facts yet for branch" "$(yq -r '.facts.pr.error // ""' "$G_DIR/onlybranch.yaml")"
 
 echo "== ghfacts: a jq filter variable spliced into a larger filter is parenthesised =="
 # PR_JQ ends in `if ... end`: jq 1.7 rejects `... end as $x` (#666). Every splice of it into a
