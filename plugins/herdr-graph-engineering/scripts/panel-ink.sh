@@ -5,7 +5,7 @@
 # The choice, first match wins:
 #   1. GRAPH_PANEL in the environment, when it is "ink" or "bash"
 #   2. the last panel=ink or panel=bash line in $HERDR_PLUGIN_CONFIG_DIR/config
-#   3. the default: bash (the Ink panel shows mocked data until its parity work lands)
+#   3. the default: bash (the Ink panel reads the real lanes; its actions and parity work land later)
 # For "ink" it checks that node is 20 or later and that the bundle exists. When a check fails it
 # starts the bash panel with GRAPH_PANEL_NOTE set to the reason; the bash panel shows it in its
 # footer. Plan: docs/panel-ink-plan.md, sections 11 and 12.
