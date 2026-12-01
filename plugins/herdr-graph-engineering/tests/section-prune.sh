@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # section-prune.sh -- sourced by run-tests.sh; do not run standalone.
 # Prune (on by default): a running lane keeps one finished agent, the one of the farthest node reached
-# (the node that started last), and any whose node still runs, is blocked or asks; the others are disposed of
+# (the node that started last), any whose node still runs, is blocked or asks, and a retry target's while its edge can still fire; the others are disposed of
 # with their kind and session id recorded, and reopen.sh brings one back. A retry whose node's
 # previous agent still holds the name gives that finished agent the new brief; a working one waits.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
