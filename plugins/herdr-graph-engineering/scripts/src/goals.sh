@@ -30,7 +30,7 @@ GOAL_VIEW_JQ='
         . as $l
         | def of($state; $g; $more; $answered):
               {state: $state, node: $g.node, text: $g.text, started: $g.started, result: ($g.result // ""),
-               retry: ($g.retry // 0), max: ([$l.graph[] | select(.retry.to == $g.node) | .retry.max] | max // 0),
+               retry: ($g.retry // 0), max: ([$l.graph[] | select(.retry.to == $g.node) | .retry.max] | if any(. == null) then 0 else (max // 0) end),
                more: $more, answered: $answered};
           ($l.graph | keys_unsorted) as $order
         | def human($n): $l.graph[$n].human != null;
