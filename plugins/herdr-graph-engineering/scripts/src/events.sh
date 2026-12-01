@@ -155,7 +155,9 @@ answered_event() { # repo, lane, node
 # What the facts say needs the orchestrator or the user now, one object per condition.
 CONDITIONS_JQ='
     [ .[] | . as $l | {repo: .root, lane: .lane} as $at
-      | ( (.nodes[] | select(.drift != null and .drift.kind != "step-pass")
+      # a paused lane waits for its --until condition: no node of it is an event, and an open
+      # question of it only waits (no awaiting reminder)
+      | ( (.nodes[] | select($l.paused == null and .drift != null and .drift.kind != "step-pass")
              | $at + {node: .node, run: .run, rev: .rev, deliver: true, drift: true, stamp: (.drift.stamp // ""),
                       reason: (.drift.kind | if . == "pass" then "finished-pass" elif . == "fail" then "finished-fail" elif . == "changes" then "finished-changes" else . end),
                       ref: (if .drift.kind == "gate-stalled" then "" else (.drift.ref // "") end)}),
@@ -163,7 +165,8 @@ CONDITIONS_JQ='
              | $at + {node: (.node // ""), run: "", rev: 0, ref: "q\(.id)"}
                + (if .asked_at == null and (.kind == "cleanup" or .kind == "merged-early" or .kind == "retry-limit") then
                       {deliver: true, reason: (if .kind == "cleanup" then (if ($l.cleanup | startswith("blocked")) then "cleanup-blocked" else "cleanup-ready" end) else .kind end)}
-                  else {deliver: false, reason: "awaiting-user"} end)),
+                  else {deliver: false, reason: "awaiting-user"} end)
+             | select($l.paused == null or .deliver)),
           ( select((.held // "") != "") | $at + {node: "", run: "", rev: 0, ref: .held, reason: "held", deliver: true} ),
           ( select(.cleanup == "confirmed") | $at + {node: "", run: "", rev: 0, ref: "", reason: "cleanup-confirmed", deliver: true} ) ) ]'
 
