@@ -57,6 +57,11 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.54.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): browser-check video recording and PR posting, off by default (#682) (`9cca377d`)
+- feat(herdr-graph-engineering): event log, events.sh watch and event hooks (#681) (`732311a7`)
+
 ### v0.53.1 — 2026-12-01
 
 - fix(herdr-graph-engineering): lane moving and orchestration bugs (#677) (`a1f96cbb`)
