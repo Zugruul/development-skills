@@ -17,7 +17,7 @@ The pattern language has no condition on the files a change touches: `when:` onl
 1. Take the pattern the router picked (`solo`, `pair`, `preview`, `atomic`, `fast`).
 2. Add one `browser-check` node after the gate: `needs` the gate node, `when: pass`, `access: read`, and `retry: { to: impl, on: fail }` (the implementer's node in that pattern). Add the three video inputs to `inputs:` and the line `Video: record_video={record_video}, video_post={video_post}, video_host={video_host}.` to the node's brief ("Video options").
 3. Write the graph to `<scratch>/<lane>.yaml` and validate it: `check-pattern.sh <file> --repo <repo>`.
-4. Offer it in the lane type question as `custom: <pattern>-browser` (the orchestrate skill, "Offer the lane type"), with its graph as the preview. Start it with `lane.sh new --pattern <pattern>-browser --pattern-file <file> --input record_video=off --input video_post=none --input video_host=none`. Change a video input only when the user asks for it.
+4. Offer it in the lane type question as `custom: <pattern>-browser` (the orchestrate skill, "Offer the lane type"), with its graph as the preview. Start it with `lane.sh new --pattern <pattern>-browser --pattern-file <file> --input record_video=off --input video_post=none --input video_host=release`. Change a video input only when the user asks for it.
 
 In a pattern with a reviewer, put the node before the review (`review` then needs `browser-check`), so the reviewer reads the browser report too. A repository that wants the node on every lane copies such a graph into its own `.herdr-graph/patterns/`.
 
@@ -62,13 +62,13 @@ A Markdown report at the node's output path: pass or fail first, then each asser
 
 ## Video options
 
-Three lane inputs control a video of the browser run. All are off by default. The pattern language has no default values, so a lane graph with the node declares the three inputs, and `lane.sh new` refuses a lane that does not give them (`MISSING INPUT`). Pass the off values unless the user asks for more.
+Three lane inputs control a video of the browser run. Recording and posting are off by default; the host defaults to `release`. The pattern language has no default values, so a lane graph with the node declares the three inputs, and `lane.sh new` refuses a lane that does not give them (`MISSING INPUT`). Pass the default values unless the user asks for more.
 
-| Input | Off value | Other values | What it does |
+| Input | Default value | Other values | What it does |
 | --- | --- | --- | --- |
 | `record_video` | `off` | `on` | Records a `.webm` video of the Playwright run (`recordVideo`), saved beside the node's report, never in the checkout. |
 | `video_post` | `none` | `description`, `comment`, `both` | Adds the video to the lane's pull request: a `## Browser-check video` section at the end of the description, a comment, or both. Needs `record_video=on` and a host. |
-| `video_host` | `none` | `branch`, `release`, `local` | Where the video is put so the pull request can link to it. |
+| `video_host` | `release` (also for `none` or empty) | `branch`, `local` | Where the video is put so the pull request can link to it. Used only while `record_video=on` and `video_post` names a place. |
 
 The host values:
 
@@ -76,11 +76,11 @@ The host values:
 - `release`: an asset of one draft release, tag `herdr-graph-media` (`gh release upload`). Only people with access to the repository can open it.
 - `local`: no upload. The pull request text names the file and says it stays beside the report on the machine that ran the lane. Remote reviewers cannot see it.
 
-No default host: GitHub has no API to upload a video to a pull request, so every host is a choice for the user. While `video_host` is `none`, nothing is posted, and the report says `not posted: no video host set`.
+The default host is `release`: GitHub has no API to upload a video to a pull request, and a draft release asset is visible only to people with access to the repository. When `video_host` is `none` or empty, the role uses `release`. Any other value it does not know: nothing is uploaded or posted, and the report says `not posted: unknown video host`.
 
 The rules, which the role enforces:
 
-- A video is posted only when `record_video=on`, `video_post` names a place and `video_host` names a host. A video is uploaded only when `record_video=on` and `video_post` names a place. Any value the table does not list counts as off.
+- A video is posted only when `record_video=on`, `video_post` names a place and `video_host` names a host (or is `none` or empty: `release`). A video is uploaded only when `record_video=on` and `video_post` names a place. For `record_video` and `video_post`, any value the table does not list counts as off.
 - A post needs the lane's pull request. Without one, the report says `not posted: no pull request`.
 - The recording ends with the browser context. No recorder, converter or server outlives the node.
 - A post that fails does not change the verdict. The report says what failed.
