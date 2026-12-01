@@ -28,7 +28,7 @@ done
 require_tools yq
 resolve patterns "$rec" "$repo" >/dev/null || die "NO PATTERN: $rec (looked in the repository, ~/.config/herdr-graph and the plugin)" 6
 
-CHANGING="solo pair fast preview"
+CHANGING="solo pair fast hotfix preview"
 READING="investigate plan review"
 SPECIAL="improve adopt"
 in_list() { case " $2 " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }

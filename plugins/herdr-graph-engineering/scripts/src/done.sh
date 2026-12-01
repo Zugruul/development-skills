@@ -2,7 +2,7 @@
 # src/done.sh -- sourced by engine.sh and merge.sh; not run by itself.
 # The one evaluator of a lane's definition of done, three phases, fail closed (an unknown fact
 # never passes before a merge):
-#   landable   before a merge: every gate passed or skipped by the user; every review of the code
+#   landable   before a merge (a node marked after_merge left out): every gate passed or skipped by the user; every review of the code
 #              passed (merge.sh also checks that the pass holds on the head, src/owndiff.sh);
 #              every "ask <n>:" extra and every before-merge custom criterion met; the lane's own
 #              pull request verified OPEN, with the definition's base
@@ -47,7 +47,7 @@ DONE_JQ='
            | select(.verdict != "MET") | "bot \($n): \(.verdict) \(.reason)"];
     def landable_lines:
         . as $l
-        | [ (.graph | keys_unsorted[] | . as $n | select(($l | node_ok($n)) | not)
+        | [ (.graph | keys_unsorted[] | . as $n | select(($l.graph[$n].after_merge // false) != true) | select(($l | node_ok($n)) | not)
              | if ($l.nodes[$n].status // "") == "done" and (($l.nodes[$n].result // "pass") == "pass") then (if ($l.nodes[$n].kind // "") == "" then "\($n): the kind it ran with is not recorded (the definition asks for \($l.graph[$n].kind_rule))"
                      else "\($n) run by the same kind (the definition asks for \($l.graph[$n].kind_rule))" end)
                else "node \($n) not passed (\(($l.nodes[$n].status // "waiting"))\(if ($l.nodes[$n].result // "") != "" then " " + $l.nodes[$n].result else "" end))" end),

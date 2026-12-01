@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# section-hotfix.sh -- sourced by run-tests.sh; do not run standalone.
+# The hotfix lane type: one hotfix-implementer node (the smallest fix, a focused test, one quick
+# self-review, then the draft pull request), no gate node, no review node. With auto-merge on,
+# merge.sh merges it without a gate pass (hotfix lanes only; the other conditions stay); input
+# merge=off ends the lane at the open pull request. After the merge its assert node (after_merge)
+# checks the fix on the base; a failed assert asks the user. The lane has priority emergency.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+echo "== hotfix: the pattern and its after_merge nodes pass the pattern check =="
+check "the hotfix pattern is valid" "PATTERN OK" "$(bash "$PLUGIN/scripts/check-pattern.sh" --name hotfix 2>&1)"
+check "it has no gate node" "0" "$(yq '[.nodes[] | select(has("gate"))] | length' "$PLUGIN/patterns/hotfix.yaml")"
+check "and no review node" "0" "$(yq '[.nodes[] | select((.agent // "") | test("review"))] | length' "$PLUGIN/patterns/hotfix.yaml")"
+check "its assert node runs after the merge" "true" "$(yq '.nodes.assert.after_merge' "$PLUGIN/patterns/hotfix.yaml")"
+H_TMP="$(mktemp -d)"
+printf 'when: "x"\nnodes:\n  a:\n    agent: implementer\n    after_merge: yes-please\n    brief: "{idea}"\n' >"$H_TMP/p1.yaml"
+check "after_merge is true or false" "PROBLEM: node a: after_merge must be true or false" "$(bash "$PLUGIN/scripts/check-pattern.sh" "$H_TMP/p1.yaml" 2>&1)"
+printf 'when: "x"\nnodes:\n  a:\n    agent: implementer\n    after_merge: true\n    brief: "{idea}"\n  b:\n    agent: implementer\n    needs: [a]\n    brief: "{idea}"\n' >"$H_TMP/p2.yaml"
+check "a node before the merge cannot need one after it" "PROBLEM: node b: needs a, which runs after the merge; mark b after_merge too" "$(bash "$PLUGIN/scripts/check-pattern.sh" "$H_TMP/p2.yaml" 2>&1)"
+
+echo "== hotfix: the lane type question and the docs offer it =="
+check "lane-types: hotfix is a changing type, after fast" "fast hotfix" "$(bash "$PLUGIN/scripts/lane-types.sh" --recommend solo 2>&1 | cut -f1 | grep -xE 'fast|hotfix' | tr '\n' ' ' | sed 's/ $//')"
+check "lane-types: a recommended hotfix is first" "hotfix" "$(bash "$PLUGIN/scripts/lane-types.sh" --recommend hotfix 2>&1 | sed -n 1p | cut -f1)"
+check "router: hotfix or urgent routes to hotfix" "says hotfix or urgent | \`hotfix\`" "$(cat "$PLUGIN/references/router.md")"
+check "router: never by default" "Never pick \`hotfix\` by default" "$(cat "$PLUGIN/references/router.md")"
+check "router: points to the hotfix reference" "hotfix.md" "$(cat "$PLUGIN/references/router.md")"
+check "settings: the merge step is in the table" "| \`merge\` (a hotfix lane's input) |" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
+check "README: lists hotfix" "| \`hotfix\` |" "$(cat "$PLUGIN/README.md")"
+check "hotfix role: one quick self-review" "## Self-review (once, before the push)" "$(cat "$PLUGIN/roles/hotfix-implementer.md")"
+check "asserter: checks on the base, not in the lane's checkout" "temporary worktree of the base" "$(cat "$PLUGIN/roles/asserter.md")"
+
+export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+git init -q --bare -b main "$H_TMP/origin.git"
+git clone -q "$H_TMP/origin.git" "$H_TMP/repo" 2>/dev/null
+H_REPO="$H_TMP/repo"
+mkdir -p "$H_REPO/.claude-plugin" "$H_REPO/plugins/demo/.claude-plugin" "$H_REPO/plugins/demo/.codex-plugin"
+printf '{"name": "mkt", "plugins": [{"name": "demo", "version": "0.3.0"}]}\n' | jq . >"$H_REPO/.claude-plugin/marketplace.json"
+for f in .claude-plugin .codex-plugin; do printf '{"name": "demo", "version": "0.3.0"}\n' | jq . >"$H_REPO/plugins/demo/$f/plugin.json"; done
+git -C "$H_REPO" add -A && git -C "$H_REPO" commit -qm init && git -C "$H_REPO" push -q origin main 2>/dev/null
+git -C "$H_REPO" remote set-head origin main >/dev/null 2>&1
+H_DIR="$H_REPO/.git/herdr-graph"
+hd() { local s="$1"; shift; (cd "$H_REPO" && unset HERDR_PANE_ID HERDR_GRAPH_IN_TICK && export XDG_CONFIG_HOME="$H_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$H_TMP" GH_STUB_DIR="$H_TMP" NO_COLOR=1 && if [ "$s" = fill ]; then gh_fill "$H_REPO"; else gh_run "$s" "$@"; fi); }
+hl() { yq -r "$2" "$H_DIR/$1.yaml"; }
+printf '{}' >"$H_TMP/state.json"
+hpr() { # lane number draft ci: the stub answers the lane's open PR at the branch head as it is now
+    jq -cn --arg b "fix/$1" --argjson n "$2" --argjson d "$3" --arg c "$4" --arg h "$(git -C "$H_TMP/wt-$1" rev-parse HEAD)" \
+        '{("https://github.com/o/r/pull/\($n)"): {number: $n, url: "https://github.com/o/r/pull/\($n)", state: "OPEN", isDraft: $d, isCrossRepository: false, headRefName: $b, headRefOid: $h, baseRefName: "main", reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: [{__typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: $c}], createdAt: "2999-01-01T00:00:00Z"}}' >"$H_TMP/gh.json"
+}
+hlane() { # lane number [input] [nobump]: a hotfix lane, its fix pushed and bumped, impl and pr done
+    git -C "$H_REPO" worktree add -q -b "fix/$1" "$H_TMP/wt-$1" main
+    echo "$1" >"$H_TMP/wt-$1/plugins/demo/$1.sh" && git -C "$H_TMP/wt-$1" add -A && git -C "$H_TMP/wt-$1" commit -qm "fix: $1"
+    [ -n "${4:-}" ] || bash "$PLUGIN/scripts/bump-at-merge.sh" --repo "$H_TMP/wt-$1" >/dev/null 2>&1
+    git -C "$H_TMP/wt-$1" push -q origin "fix/$1" 2>/dev/null
+    hd lane new --repo "$H_REPO" --lane "$1" --pattern hotfix --idea x --branch "fix/$1" ${3:+--input "$3"} >/dev/null
+    (cd "$H_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$H_REPO" --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$H_TMP/wt-$1" >/dev/null)
+    hd lane node --repo "$H_REPO" --lane "$1" --node impl --status "done" --result pass >/dev/null 2>&1
+    hd lane node --repo "$H_REPO" --lane "$1" --node pr --status "done" --result pass --ref "https://github.com/o/r/pull/$2" >/dev/null 2>&1
+}
+
+echo "== hotfix: a lane starts with priority emergency and pr: merged =="
+hlane on 7
+check "priority emergency (never held in the merge queue)" "emergency" "$(hl on .priority)"
+check "its definition ends with the merge" "merged" "$(hl on .definition.pr)"
+check "no review node is added to it" "assert impl pr" "$(hl on '.graph | keys | sort | join(" ")')"
+check "the assert node does not start before the merge" "NOTHING READY (after the merge: assert)" "$(cd "$H_REPO" && bash "$PLUGIN/scripts/ready.sh" --repo "$H_REPO" --lane on 2>&1)"
+
+echo "== hotfix: auto-merge off: the lane waits for the user =="
+hpr on 7 false SUCCESS
+out="$(hd engine tick --repo "$H_REPO" 2>&1)"
+check "landable without a gate" "landable" "$(hl on .state)"
+check "its line says the user merges" "WAIT on waits for the user to merge" "$out"
+check_absent "nothing is merged" "pr merge" "$(cat "$H_TMP/gh.log" 2>/dev/null)"
+
+echo "== hotfix: auto-merge on: merged without a gate pass, also over a failed CI check =="
+hpr on 7 false FAILURE
+hd session automerge on --repo "$H_REPO" --lane on >/dev/null 2>&1
+: >"$H_TMP/gh.log"
+out="$(hd engine tick --repo "$H_REPO" 2>&1)"
+check "merge.sh merges it" "pr merge https://github.com/o/r/pull/7" "$(cat "$H_TMP/gh.log")"
+check "the line says so" "DID on merged" "$out"
+hd engine tick --repo "$H_REPO" >/dev/null 2>&1
+check "the lane is merged" "merged" "$(hl on .state)"
+check "the assert node is not skipped by the merge: the engine starts it" "running" "$(hl on .nodes.assert.status)"
+
+echo "== hotfix: a failed assert asks the user =="
+hd lane node --repo "$H_REPO" --lane on --node assert --status "done" --result fail --ref /tmp/assert.md >/dev/null 2>&1
+hd engine tick --repo "$H_REPO" >/dev/null 2>&1
+check "the user is asked" "assert failed" "$(hl on '[.questions[] | select(.kind == "failed" and .answer == null) | .text] | join(" ")')"
+check "one open question of kind failed" "1" "$(hl on '[.questions[] | select(.kind == "failed" and .answer == null)] | length')"
+check "the lane stays merged, not done" "merged" "$(hl on .state)"
+
+echo "== hotfix: the other merge conditions stay =="
+hlane cr 8
+hd session automerge on --repo "$H_REPO" --lane cr >/dev/null 2>&1
+hpr cr 8 false SUCCESS
+jq '.[].reviewDecision = "CHANGES_REQUESTED"' "$H_TMP/gh.json" >"$H_TMP/gh.tmp" && mv "$H_TMP/gh.tmp" "$H_TMP/gh.json"
+hd engine tick --repo "$H_REPO" >/dev/null 2>&1
+check "changes requested: not merged" "the pull request's review is CHANGES_REQUESTED" "$(hd merge check --repo "$H_REPO" --lane cr 2>&1)"
+hpr cr 8 false SUCCESS
+echo dirt >"$H_TMP/wt-cr/dirt"
+hd engine tick --repo "$H_REPO" >/dev/null 2>&1
+check "a dirty checkout: not merged" "the checkout has uncommitted changes" "$(hd merge check --repo "$H_REPO" --lane cr 2>&1)"
+rm -f "$H_TMP/wt-cr/dirt"
+hlane nv 10 "" nobump
+hd session automerge on --repo "$H_REPO" --lane nv >/dev/null 2>&1
+hpr nv 10 false SUCCESS
+hd fill
+check "a version not above the base: not merged" "the version is not set" "$(hd merge check --repo "$H_REPO" --lane nv 2>&1)"
+check_absent "a solo lane still needs a gate" "hotfix" "$(grep -n 'graph has no gate' "$PLUGIN/scripts/merge.sh" | grep -v 'hotfix')"
+
+echo "== hotfix: input merge=off ends the lane at the open pull request =="
+hlane off 9 merge=off
+check "its definition ends at the draft" "draft" "$(hl off .definition.pr)"
+hpr off 9 true SUCCESS
+hd session automerge on --repo "$H_REPO" --lane off >/dev/null 2>&1
+: >"$H_TMP/gh.log"
+hd engine tick --repo "$H_REPO" >/dev/null 2>&1
+check "merge.sh does not merge it" "the definition ends before the merge (pr: draft)" "$(hd merge check --repo "$H_REPO" --lane off 2>&1)"
+check_absent "nothing is merged" "pr merge" "$(cat "$H_TMP/gh.log")"
+check "the lane is done at the open pull request" "done" "$(hl off .state)"
+check "its assert node is skipped from the start" "skipped" "$(hl off .nodes.assert.status)"
+
+for w in "$H_TMP"/wt-*; do git -C "$H_REPO" worktree remove --force "$w" 2>/dev/null; done
+rm -rf "${H_TMP:?}"
+unset GIT_CONFIG_GLOBAL GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+unset -f hd hl hpr hlane
