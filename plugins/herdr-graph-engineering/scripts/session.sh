@@ -64,6 +64,8 @@
 #   session.sh del --list LIST (--id N | --lane L)
 #   session.sh show [--json]
 #   session.sh path                       the session file's path
+#   session.sh rename-lane --repo R --lane OLD --to NEW   in every session file: the lane's settings
+#                                         (keyed by repository and lane) move to its new name (lane.sh rename)
 #   session.sh find --pane P              the session whose pane is P (exit 1 when none)
 # Exit codes: 0 ok, 1 error or not found, 2 usage, 6 no session or no such item.
 # shellcheck disable=SC2016
@@ -76,11 +78,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="session.sh set|add|del|show|path|find|migrate-queued|setting|afk|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|show|path|find|rename-lane|migrate-queued|setting|afk|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until=""
-pattern="solo" gate="" mafter="user"
+pattern="solo" gate="" mafter="user" to=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -112,6 +114,7 @@ while [ $# -gt 0 ]; do
         --pattern) need_value "$1" $#; pattern="$2"; shift 2 ;;
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
         --after) need_value "$1" $#; mafter="$2"; shift 2 ;;
+        --to) need_value "$1" $#; to="$2"; shift 2 ;;
         -*) usage "$USAGE" ;;
         *) args+=("$1"); shift ;;
     esac
@@ -219,6 +222,18 @@ migrate-queued)
     done < <(read_json "$file" | jq -r '(.queued // [])[] | [(.id | tostring), (.lane // ""), (.repo // ""), (.ref // ""), (.text // "" | gsub("[\n\t\u001f]"; " "))] | join("\u001f")')
     printf 'MIGRATED %s\n' "$moved"
     [ "$left" -eq 0 ] || exit 1 ;;
+rename-lane)
+    [ -n "$repo" ] && [ -n "$lane" ] && [ -n "$to" ] || usage "session.sh rename-lane --repo R --lane OLD --to NEW"
+    entry="$(repo_entry "$repo")" || die "$repo is not in a git repository" 2
+    repo="${entry#*$'\t'}"
+    for file in "$dir"/*.yaml; do
+        [ -f "$file" ] || continue
+        session="$(basename "$file" .yaml)"
+        read_json "$file" 2>/dev/null | jq -e --arg o "$repo|$lane" '[.[]? | objects | (.lanes // {}) | objects | has($o)] | any' >/dev/null 2>&1 || continue
+        update 'map_values(if type == "object" and ((.lanes // null) | type) == "object" then .lanes |= with_entries(if .key == $o then .key = $n else . end) else . end)' \
+            --arg o "$repo|$lane" --arg n "$repo|$to"
+        printf 'RENAMED %s %s in session %s\n' "$lane" "$to" "$session"
+    done ;;
 path) printf '%s\n' "$file" ;;
 afk)
     case "$sub" in
