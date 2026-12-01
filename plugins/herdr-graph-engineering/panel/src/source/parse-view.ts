@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {GhFacts, Lane, Section} from '../model/types.js';
+import type {GhFacts, Lane, Section, StartWhen} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -50,6 +50,12 @@ function toGhFacts(raw: unknown): GhFacts | null {
   };
 }
 
+/** The start condition of a queued lane, or null. */
+function toStart(raw: unknown): StartWhen | null {
+  if (!isObject(raw)) return null;
+  return {after: str(raw['after']), text: str(raw['text']), brief: str(raw['brief']), error: str(raw['error'])};
+}
+
 function toLane(raw: unknown): Lane | null {
   if (!isObject(raw) || typeof raw['lane'] !== 'string') return null;
   const section = str(raw['section']) as Section;
@@ -77,6 +83,7 @@ function toLane(raw: unknown): Lane | null {
     finished: raw['finished'] === true,
     manual: raw['manual'] === true,
     queue: null,
+    start: toStart(raw['start']),
     gh: toGhFacts(raw['gh']),
   };
 }

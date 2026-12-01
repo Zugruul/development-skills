@@ -12,7 +12,7 @@
 2. For each ask, find the evidence in `git log` and the diff, or in the report file. The agent's checklist and the pull request text are claims, not evidence.
 3. An ask with no evidence is missing. Then do one of these:
    - Keep the lane open: `lane.sh done-extra --lane L --text "ask <n>: <what is missing>"`, and send it back to the implementer. Start the text with `ask <n>`: such an unmet criterion keeps the lane from landable and done, and `merge.sh` refuses to merge.
-   - Record the leftovers as a follow-up lane: start it, or queue it (`session.sh add --list queued`). Name it and the missing asks in a `lane.sh note` and to the user, and have the implementer name them in the pull request body. Never drop an ask without telling the user.
+   - Record the leftovers as a follow-up lane: start it, or queue it (`lane.sh new ... --queued --after merged:<this lane>`). Name it and the missing asks in a `lane.sh note` and to the user, and have the implementer name them in the pull request body. Never drop an ask without telling the user.
 
 A condition the user set for done ("done only after I check it live") goes into `lane.sh done-extra` **when they say it**. Do not start its text with `ask <n>` if it can only be met after the merge: at the merge it becomes a follow-up note, never a block. Mark a criterion met (`lane.sh done-extra --met <n>`) only after you checked it. Never mark one met, or answer a question, to get a lane to done.
 

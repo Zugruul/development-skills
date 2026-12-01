@@ -4,6 +4,7 @@
 
 import {laneKey} from '../model/derive.js';
 import {DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
+import {tabAt, type PanelLayout} from '../model/layout.js';
 import {clampScroll as clampWindow} from '../model/scroll.js';
 import type {Lane} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
@@ -33,7 +34,8 @@ export type Effect =
   | {readonly type: 'focusAgent'; readonly lane: Lane}
   | {readonly type: 'openUrl'; readonly url: string}
   | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly text: string}
-  | {readonly type: 'typePrompt'; readonly session: string; readonly text: string}
+  /** Type prompt `index` of the orchestrator's needs entry `entry`, without Enter (notify.sh prompt). */
+  | {readonly type: 'typePrompt'; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
   /** The [x] of a NEEDS YOU title: remove the orchestrator entry, or withdraw the lane question (never a yes). */
   | {readonly type: 'dismiss'; readonly target: Dismiss; readonly lane?: Lane; readonly title: string}
@@ -47,9 +49,8 @@ export interface Context {
   /** Lines and rows of the scrollable views, from model/layout.ts and the line models. */
   readonly detail: Extent;
   readonly popup: Extent;
-  /** The list's width and its first screen column (1-based): a click on the [x] cells of a title row dismisses it. */
-  readonly listWidth?: number;
-  readonly listLeft?: number;
+  /** Where the list and the detail are drawn (model/layout.ts): clicks and the list window follow it. */
+  readonly layout: PanelLayout;
 }
 
 export interface Extent {
@@ -103,11 +104,29 @@ function keepVisible(scroll: number, index: number, height: number): number {
   return scroll;
 }
 
+/**
+ * The list's first row on screen. In the list it is state.scroll (the wheel may
+ * leave the cursor off screen). Above an open detail the list is shorter, so
+ * it follows the cursor, which stays where it was on screen when it can.
+ */
+export function listScroll(state: PanelState, ctx: Context): number {
+  if (state.mode !== 'detail' || ctx.layout.listRows >= ctx.listHeight) return state.scroll;
+  const rows = Math.max(1, ctx.layout.listRows);
+  const cursor = cursorIndex(state, ctx.rows);
+  // the cursor a third down the short list: its lane, the rows under it and one or two above
+  const inView = cursor >= state.scroll && cursor < state.scroll + rows;
+  const top = cursor < 0 || inView ? state.scroll : cursor - Math.floor(rows / 3);
+  return Math.max(0, Math.min(top, ctx.rows.length - rows));
+}
+
 function moveTo(state: PanelState, ctx: Context, index: number): PanelState {
   const row = ctx.rows[index];
   if (!row) return state;
-  const scroll = clampScroll(keepVisible(state.scroll, index, ctx.listHeight), ctx.rows.length, ctx.listHeight);
-  return {...state, cursorId: row.id, scroll, message: ''};
+  const rows = Math.max(1, ctx.layout.listRows);
+  const scroll = clampScroll(keepVisible(listScroll(state, ctx), index, rows), ctx.rows.length, rows);
+  // A new lane in the detail starts at the top of its tab.
+  const detailScroll = row.id === state.cursorId ? state.detailScroll : 0;
+  return {...state, cursorId: row.id, scroll, detailScroll, message: ''};
 }
 
 function step(state: PanelState, ctx: Context, delta: number): PanelState {
@@ -139,10 +158,9 @@ function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>, ctx: C
 }
 
 /** Whether a screen column falls on the [x] at the right end of a list row. */
-function onDismiss(col: number | undefined, ctx: Context): boolean {
-  if (col === undefined || !ctx.listWidth) return false;
-  const x = col - (ctx.listLeft ?? 2);
-  return x >= ctx.listWidth - DISMISS_MARK.length && x < ctx.listWidth;
+function onDismiss(col: number, ctx: Context): boolean {
+  const w = ctx.layout.listWidth;
+  return col >= w - DISMISS_MARK.length && col < w;
 }
 
 /** One intent → the next state and, at most, one effect to run. */
@@ -180,7 +198,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       switch (row.kind) {
         case 'lane': return [{...state, mode: 'detail', tab: 'graph', detailScroll: 0}, null];
         case 'pr': return [state, {type: 'openUrl', url: row.url}];
-        case 'prompt': return [state, {type: 'typePrompt', session: row.session, text: row.text}];
+        case 'prompt': return [state, {type: 'typePrompt', session: row.session, entry: row.entry, index: row.index, text: row.text}];
         case 'more': return [{...state, allClosed: true}, null];
         case 'question': return lane ? [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null] : [state, null];
         case 'title': {
@@ -188,7 +206,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
           if (row.dismiss.kind === 'question') return lane ? [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null] : [state, null];
           const {session, id} = row.dismiss;
           const first = ctx.rows.find((r) => r.kind === 'prompt' && r.id === `O${session}:${id}:0`);
-          return first?.kind === 'prompt' ? [state, {type: 'typePrompt', session, text: first.text}] : [{...state, message: 'nothing to type here; x dismisses it'}, null];
+          return first?.kind === 'prompt' ? [state, {type: 'typePrompt', session, entry: id, index: 0, text: first.text}] : [{...state, message: 'nothing to type here; x dismisses it'}, null];
         }
         default: return [state, null];
       }
@@ -232,19 +250,33 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'filterStart': return [{...state, filterEditing: true, message: ''}, null];
     case 'wheel':
       return [{...state, scroll: clampScroll(state.scroll + intent.lines * WHEEL_STEP, ctx.rows.length, ctx.listHeight)}, null];
-    case 'click': {
-      const idx = state.scroll + intent.line;
-      const target = ctx.rows[idx];
-      if (!target || !isSelectable(target)) return [state, null];
-      const next = moveTo(state, ctx, idx);
-      // the [x] of a NEEDS YOU title dismisses that entry at once
-      if (target.kind === 'title' && state.mode === 'list' && onDismiss(intent.col, ctx)) return dismissOf(next, target, ctx);
-      // A second click on the selected row acts on it, as Enter does.
-      return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
-    }
+    case 'click': return click(state, intent.line, intent.col, ctx);
     case 'text': case 'erase': case 'submit':
       return [state, null];
   }
+}
+
+/**
+ * A click: on a tab name it shows that tab (and opens the detail from the wide
+ * preview); on a list row it selects the row, and a second click acts on it,
+ * as Enter does; elsewhere in the detail it does nothing.
+ */
+function click(state: PanelState, line: number, col: number, ctx: Context): [PanelState, Effect | null] {
+  const {listRows, listWidth, detail: d} = ctx.layout;
+  if (d && line >= d.top && col >= d.left) {
+    const tab = line === d.top + 1 ? tabAt(col - d.left, d.width) : null;
+    if (!tab || (state.mode === 'detail' && tab === state.tab) || !selectedLane(state, ctx)) return [state, null];
+    return [{...state, mode: 'detail', tab, detailScroll: 0}, null];
+  }
+  if (line < 0 || line >= listRows || col >= listWidth) return [state, null];
+  const idx = listScroll(state, ctx) + line;
+  const target = ctx.rows[idx];
+  if (!target || !isSelectable(target)) return [state, null];
+  const next = moveTo(state, ctx, idx);
+  // the [x] of a NEEDS YOU title dismisses that entry at once
+  if (target.kind === 'title' && state.mode === 'list' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
+  // A second click on the selected row acts on it, as Enter does.
+  return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
 }
 
 /**

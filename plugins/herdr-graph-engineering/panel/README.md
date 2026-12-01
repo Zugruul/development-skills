@@ -1,6 +1,6 @@
 # Graph panel in Ink
 
-The new graph side panel (plan: `docs/panel-ink-plan.md` at the repository root). It needs Node 20 or later. It calls no `gh`: GitHub facts come only from the facts cache through `view.json`, and `r` asks `engine.sh facts --refresh`. Actions (focus, answer, close, open) are still mocked: they come in PR 3.
+The new graph side panel (plan: `docs/panel-ink-plan.md` at the repository root). It needs Node 20 or later. It calls no `gh`: GitHub facts come only from the facts cache through `view.json`, and `r` asks `engine.sh facts --refresh`. Actions run the bash panel's commands (`src/source/effects.ts`): `f` runs `herdr agent focus`, `o` opens the browser (`GRAPH_BROWSER`, else `open` or `xdg-open`), the answer popup sends `herdr agent prompt` to the orchestrator, Enter on a prompt line runs `notify.sh prompt` (it types the text, you press Enter; a busy orchestrator waits, and the panel retries every 2 s), `x` runs `lane.sh clear` or asks the orchestrator to clean up; on a NEEDS YOU title it dismisses (`session.sh del`, or `lane.sh withdraw` in the background). Each command starts after the key's frame and never blocks a key; the footer shows its result. `--mock` only reports the commands.
 
 It shows your real lanes (`src/source/live-source.ts`):
 
@@ -33,7 +33,7 @@ node dist/panel.mjs --probe    # prints time to first frame, then exits
 node dist/panel.mjs --exit-after 5000   # ends after 5 s
 ```
 
-Make the terminal at least 110 columns wide to see the list and the lane preview side by side.
+Make the terminal at least 110 columns wide to see the list and the lane preview side by side; the detail (Enter) opens in the preview's place. In a narrower pane, such as a side panel, the detail opens below the list: the list keeps about a third of the rows (at most 12), so the lanes stay in view. A click on a tab name (graph, goals, activity, info) shows that tab; a click on a list row shows that lane.
 Ctrl+C quits (in Herdr the panel closes with the pane).
 
 ## Keys
@@ -45,7 +45,7 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 | n | next lane that needs you |
 | Enter | lane: detail · PR row: open · prompt row: type it · question row: answer · "… more": show all |
 | ← → Space | fold, unfold, toggle |
-| Tab, [ ] | detail tabs: graph, goals, activity, info |
+| Tab, [ ], a click on the name | detail tabs: graph, goals, activity, info |
 | a | answer popup (type, Enter sends) |
 | f | focus the lane agent |
 | o | open the pull request |

@@ -25,6 +25,7 @@ FILTER_JQ='
         {id: "working", name: "working", title: "WORKING", key: "W"},
         {id: "reviewing", name: "reviewing", title: "REVIEWING", key: "V"},
         {id: "landable", name: "landable", title: "LANDABLE", key: "A"},
+        {id: "queued", name: "queued", title: "QUEUED", key: "Q"},
         {id: "paused", name: "paused", title: "PAUSED", key: "U"},
         {id: "merged", name: "merged", title: "MERGED", key: "E"},
         {id: "done", name: "done", title: "DONE", key: "D"},

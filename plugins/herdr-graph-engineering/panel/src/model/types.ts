@@ -10,6 +10,7 @@ export type Section =
   | 'working'
   | 'reviewing'
   | 'landable'
+  | 'queued'
   | 'merged'
   | 'done'
   | 'closed';
@@ -44,6 +45,15 @@ export interface GraphNode {
 
 export type PrState = 'OPEN' | 'MERGED' | 'CLOSED';
 
+/** One check of the facts cache: a CheckRun {name, status, conclusion} or a StatusContext {context, state}. */
+export interface Check {
+  readonly name?: string;
+  readonly context?: string;
+  readonly status?: string;
+  readonly conclusion?: string | null;
+  readonly state?: string;
+}
+
 export interface PullRequest {
   readonly number: number;
   readonly url: string;
@@ -51,8 +61,8 @@ export interface PullRequest {
   readonly isDraft: boolean;
   readonly reviewDecision: '' | 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED';
   readonly mergedAt: string | null;
-  /** Mock-only for now: the CI roll-up the facts fetcher could add. */
-  readonly checks?: 'pass' | 'fail' | 'pending' | null;
+  /** The mock's CI roll-up, or the facts cache's list of checks. */
+  readonly checks?: 'pass' | 'fail' | 'pending' | readonly Check[] | null;
   readonly error?: string;
 }
 
@@ -82,6 +92,14 @@ export interface GhFacts {
   readonly error: string | null;
 }
 
+/** The start condition of a queued lane (view.json .start). */
+export interface StartWhen {
+  readonly after: string;
+  readonly text: string;
+  readonly brief: string;
+  readonly error: string;
+}
+
 export interface Lane {
   readonly lane: string;
   readonly repo: string;
@@ -104,6 +122,8 @@ export interface Lane {
   readonly finished?: boolean;
   readonly manual?: boolean;
   readonly queue?: { readonly place: number; readonly of: number } | null;
+  /** A queued lane's start condition (lane.sh new --queued): its condition, as words, its brief, a failed start. */
+  readonly start?: StartWhen | null;
   /** The facts cache state for this lane's repository; the panel never calls gh itself. */
   readonly gh?: GhFacts | null;
 }
