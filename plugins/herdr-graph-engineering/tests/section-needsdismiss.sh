@@ -131,5 +131,14 @@ check "Enter on a lane question opens its answer popup" "answer" "$(grep -F 'plu
 out="$(ndkeys "$DOWN" 1 $'\r')"
 check "Enter on an orchestrator title types its first prompt (notify.sh prompt)" "1" "$(grep -qE 'typed|waiting' <<<"$out" && echo 1)"
 
+echo "== needs dismiss: a lane with no question shows no question line (never \"? null\") =="
+nd lane new --repo "$ND_REPO" --lane no-q --pattern solo --idea x --gate "npm test" >/dev/null
+nd engine tick --repo "$ND_REPO" --lane no-q --no-gh >/dev/null 2>&1
+check "view.json: the question of a lane without one is empty, not null" '""' "$(ndv no-q '.question')"
+pf="$(nd panel --frame --width 60)"
+check_absent "the bash panel draws no null" "null" "$pf"
+check "the lane has no [answer]" "1" "$(grep -cE '^ ▾ no-q  solo *$' <<<"$pf")"
+check_absent "status draws no null" "null" "$(nd status --text 2>/dev/null)"
+
 [ -n "$ND_TMP" ] && [ -d "$ND_TMP" ] && rm -rf "$ND_TMP"
 unset -f nd ndl ndv ndclick ndrow ndkeys ndmarked
