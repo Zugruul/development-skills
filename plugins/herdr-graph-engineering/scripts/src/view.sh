@@ -114,7 +114,8 @@ view_build() {
                     (if ($h | test("^\\S+ (failed|done changes)( |$)|^\\S+ claim rejected: ")) then .cause = $h else . end)
                     | if ($h | test("^\($n) (done|failed)( |$)| failed, retry \($n) ")) then .ended = true else . end
                 end);
-        def stuck($l):
+        # $nodes: the shown nodes of the lane; the time limit counts only while none of them works
+        def stuck($l; $nodes):
             [ $l.graph | to_entries[] | (select((.value.agent // "") | IN("implementer", "fast-implementer")) | .key), (.value.retry.to // empty) ] | unique
             | [ .[] | . as $n | ($l | rounds($n)) as $r | {node: $n, back: ([$r.back, ($l.nodes[$n].retries // 0)] | max), cause: $r.cause} ]
             | (max_by(.back) // {node: "", back: 0, cause: ""}) as $worst
@@ -123,10 +124,17 @@ view_build() {
                 | select((.value.retry.to // "") == $worst.node and $worst.node != "") | .key][0]) as $rev
             | (($l.created // "" | fromdateiso8601?) // null) as $made
             | (if $made == null then 0 else $clock - $made end) as $age
-            | if $worst.back < $stuck_rounds and $age < $stuck_age then ""
+            # works: a live agent that is working, background work a screen showed, or a gate that runs
+            # and is not stalled or lost
+            | [$nodes[] | select(.status == "running" and (.live == "working" or .background
+                or (.gate != null and (.gate.finished | not) and ((.drift.kind // "") | IN("gate-stalled", "gate-lost") | not))))] as $working
+            | [$nodes[] | select(.status == "running" or .status == "blocked")
+                | "\(.node)" + (if .agent != "" then " (\(.agent), \(if .live == "" then "not live" else .live end))" elif .gate != null then " (gate)" else "" end)] as $waits
+            | if $worst.back < $stuck_rounds and ($age < $stuck_age or ($working | length) > 0) then ""
               else "stuck: \($worst.back) round\(if $worst.back == 1 then "" else "s" end)"
                    + (if $age >= $stuck_age then ", \($age | dur) in flight" else "" end)
                    + "; last cause: \(if $worst.cause == "" then "none recorded" else $worst.cause | .[0:160] end)"
+                   + (if $worst.back < $stuck_rounds then "; waits on: \(if ($waits | length) == 0 then "no node runs" else $waits | join(", ") end)" else "" end)
                    + (if $rev == null or $worst.back < $stuck_rounds then "" else "; do: ask \($rev) for one full sweep (every instance of the class of each finding, and the classes found clean), then send \($worst.node) back to fix each class" end) end;
         ($agents | map({(.name): .}) | add // {}) as $live
         | map(. as $l
@@ -253,7 +261,7 @@ view_build() {
              elif $merged == null then []
              elif ($l.state // "") == "merged" then ["PR #\($merged.number) merged; the engine releases its agents, then the lane is done"]
              else [] end) as $merge_att
-          | (if ($l | lstatus) == "open" and ($is_merged | not) and ($finished | not) then stuck($l) else "" end) as $stuck
+          | (if ($l | lstatus) == "open" and ($is_merged | not) and ($finished | not) then stuck($l; $nodes) else "" end) as $stuck
           # a ready gate with no gate pane: only a DO line of the tick would say it, so it is shown here
           | (if ($l | lstatus) != "open" or ($l.paused // null) != null or $q != "" or ($l.gate_pane // "") != ""
                 or any($l.nodes[]; .status == "failed" or (.status == "done" and .result == "changes")) then []
