@@ -58,6 +58,8 @@ An investigate lane never closes by itself, even with auto-close on: it stays DO
 
 An unfinished lane (any open state, also paused) ends only when the user says so: record their words (`lane.sh answer` or `lane.sh note`), then `engine.sh close --lane L --repo R --abandon --yes --text "<why, in their words>"`. It releases the lane's owned resources like any close, never removes a checkout with changes (it stops and says why), keeps the branch and leaves the pull request as it is. Never move a lane file by hand.
 
+A lane whose definition of done can never be met (a plan-only lane whose pattern wants a draft pull request) moves to DONE only when the user says so: `engine.sh done --lane L --repo R --yes --text "<why, in their words>"`. It records their words on the lane (`user_done`); the close is then the usual one above. A lane gets a new name with `lane.sh rename --lane OLD --to NEW --repo R`: its file, its per-lane folders, its session settings and the other lanes that wait for it by name move with it; its agents, tabs, worktree and branch keep their names.
+
 ### Force close
 
 The user may ask to force-close a lane from any state: queued, planning, working, reviewing, landable, merged, done, paused, with open questions or running agents. Only their explicit word does it, never AFK, a setting or your own choice. The `force-close-lane` skill (OpenCode names it `force-close-lane`) asks one confirm question: the lane name, its state and what will be released. Skip the question only when the user already said yes to this force close. Then run `engine.sh close --lane L --repo R --force --yes --text "<their words>"`. It:

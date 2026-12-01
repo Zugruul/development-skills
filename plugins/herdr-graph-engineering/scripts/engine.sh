@@ -77,6 +77,10 @@
 #       checkout with changes, ignored files that are not build output or unpushed commits is never
 #       removed: the lane stays open and it says why); no PR read, no forward check; the branch and
 #       the pull request stay as they are.
+#   engine.sh done --lane L --yes --text WHY [--question ID]   an open lane (any state but done and
+#       closed, also paused) -> DONE, only on the user's word (--yes), for a lane whose definition of
+#       done can never be met (a plan-only lane whose pattern wants a draft pull request). Recorded on
+#       the lane (user_done, "done on the user's word while STATE: WHY"); the close is the usual one.
 #   engine.sh close --lane L --force --yes [--text WORDS] [--question ID]   force close: any open lane
 #       (queued, planning, working, reviewing, landable, merged, done, paused, with open questions or
 #       running agents) -> CLOSED, only on the user's explicit word (--yes), recorded as its close
@@ -129,7 +133,7 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/startwhen.sh
 . "$HERE/src/startwhen.sh"
 
-USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"
+USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | done --lane L --yes --text WHY [--repo DIR] [--question ID] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -775,6 +779,13 @@ loop_restart() {
     (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL bash "$s/engine.sh" loop </dev/null >/dev/null 2>&1 &)
 }
 
+# loop_gone PIDFILE: a loop of a test run (HERDR_GRAPH_TEST_RUN, its scratch folder) whose scratch
+# or state folder is gone: the run ended without stopping it (a signal, a timeout), so it ends too
+loop_gone() {
+    [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] || return 1
+    [ ! -d "$HERDR_GRAPH_TEST_RUN" ] || [ ! -d "$(dirname "$1")" ]
+}
+
 loop() {
     local pidf every fails=0 idle=0 ensure="$1" waited step
     pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
@@ -791,6 +802,7 @@ loop() {
     every="${HERDR_GRAPH_TICK_EVERY:-60}"
     case "$every" in '' | *[!0-9.]*) every=60 ;; esac
     while :; do
+        ! loop_gone "$pidf" || return 0
         if herdr agent list >/dev/null 2>&1; then fails=0; else fails=$((fails + 1)); fi
         [ "$fails" -lt 3 ] || break
         # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
@@ -806,6 +818,7 @@ loop() {
         while awk -v w="$waited" -v e="$every" 'BEGIN { exit !(w < e) }'; do
             step="$(awk -v w="$waited" -v e="$every" 'BEGIN { s = e - w; print (s > 5 ? 5 : s) }')"
             sleep "$step"
+            ! loop_gone "$pidf" || return 0
             waited="$(awk -v w="$waited" -v s="$step" 'BEGIN { print w + s }')"
             if [ -f "$(dirname "$pidf")/loop.restart" ]; then loop_restart "$pidf"; return 0; fi
             if [ -f "$(dirname "$pidf")/gh/refresh.request" ]; then
@@ -835,6 +848,21 @@ brief_inputs() {
         [ -z "$ref" ] || lines="$lines- $need: $ref"$'\n'
     done
     [ -z "$lines" ] || printf '\n## Inputs\nRead these files first: the output of each node this one needs.\n%s' "$lines"
+}
+
+# brief_pr NODE LANE-JSON ROLE-FILE: a "## Pull request" section when a pr node of the lane needs
+# this node and the role pushes only as that section says (fast: the implementer opens the draft
+# pull request, the pr node only checks it). Without it the agent never pushes and the pr node waits.
+brief_pr() {
+    local node="$1" lj="$2" rf="$3" prn branch
+    [ -n "$rf" ] && grep -q '`## Pull request` section' "$rf" 2>/dev/null || return 0
+    prn="$(jq -r --arg n "$node" '[.graph | to_entries[] | select(.value.pr != null and ((.value.needs // []) | index($n))) | .key][0] // ""' <<<"$lj")"
+    [ -n "$prn" ] || return 0
+    branch="$(jq -r '.branch // ""' <<<"$lj")"
+    printf '\n## Pull request\nYou open the draft pull request; the node %s only checks and records it.\n' "$prn"
+    printf '1. Push this branch: `git push -u origin HEAD%s`.\n' "${branch:+:refs/heads/$branch}"
+    printf '2. Open its draft pull request with `gh pr create --draft`, title and body by the repository'"'"'s rules. When one is open already, the push updates it.\n'
+    printf '3. End a `pass` with the pull request URL.\n'
 }
 
 start_node() {
@@ -927,6 +955,8 @@ start_node() {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
             sed -e "s|{node}|$node|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g"
         brief_inputs "$r" "$n" "$node" "$lj"
+        brief_pr "$node" "$lj" "$brief"
+        [ -z "${run:-}" ] || printf '\n## Run\nRun id: %s\n' "$run"
         # a queued lane's prepared brief (lane.sh new --queued --brief) is the brief of its first agent node
         qb="$(jq -r --arg n "$node" 'if (.queue.brief // "") != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then .queue.brief else "" end' <<<"$lj")"
         if [ -n "$qb" ] && [ -f "$qb" ]; then printf '\n## Brief\n%s\n' "$(cat "$qb")"
@@ -1051,6 +1081,29 @@ land() {
 # nothing; it is withdrawn when the lane is landable, merged or done.
 # Limits: HERDR_GRAPH_STUCK="state=seconds,..." over the defaults in minutes: planning 60,
 # working 60, reviewing 45, landable 20 (auto-merge on only), merged 5, done 10.
+# A cause the engine knows, with a safe action toward the lane's result (steer), is no question:
+# its DO line comes again each limit. Unknown PR facts in landable or merged: refresh them (the
+# fetcher's error named); a failed gate whose failures are all on main's baseline (baseline.sh
+# compare): pause until the lane that fixes main merges. Only the other causes ask the user.
+steer() { # REPO LANE-JSON STATE: the safe action for a known cause, or nothing
+    local r="$1" lj="$2" st="$3" n e g gf log code dir cmd vs
+    n="$(jq -r .lane <<<"$lj")"
+    case "$st" in landable | merged)
+        e="$(jq -r '.facts.pr.error // ""' <<<"$lj")"
+        [ -z "$e" ] || { printf 'refresh the GitHub facts: engine.sh facts --refresh --lane %s (PR facts unknown: %s)' "$n" "$e"; return 0; } ;;
+    esac
+    for g in $(jq -r '. as $l | .graph | to_entries[] | select((.value.gate // null) != null and ($l.nodes[.key].status // "") == "failed") | .key' <<<"$lj"); do
+        gf="$(gate_dir "$r" "$n")/$g.json"
+        [ -f "$gf" ] || continue
+        log="$(jq -r '.log // ""' "$gf")" code="$(jq -r '.exit // ""' "$gf")" dir="$(jq -r '.dir // ""' "$gf")"
+        cmd="$(jq -r --arg g "$g" '.graph[$g].gate | strings' <<<"$lj")"
+        [ -f "$log" ] && [ -n "$code" ] && [ "$code" != 0 ] || continue
+        vs="$(bash "$HERE/baseline.sh" compare --repo "${dir:-$r}" ${cmd:+--cmd "$cmd"} --log "$log" --exit "$code" 2>/dev/null)" || continue
+        printf "pause until main is fixed: gate %s fails only on main's baseline (%s): engine.sh pause --lane %s --until <the lane that fixes main>" "$g" "$(tail -n 1 <<<"$vs")" "$n"
+        return 0
+    done
+}
+
 stuck() {
     local r="$1" f="$2" st="$3" n lj lim plan
     lj="$(read_json "$f" 2>/dev/null)" || return 0
@@ -1082,13 +1135,18 @@ stuck() {
             | if ($st | IN("planning", "working", "reviewing")) and ($back | length) > 0 and ($now - $start) >= $clock
                  and ([(.questions // [])[] | select(.kind == "advice" and .answer == null)] | length) == 0
               then "advice\t\($back | length)\t\(($now - $start) / 60 | floor) min\(if $st == "planning" then " (planning)" else "" end)\t\($back[-1] | sub("^[^ ]+ "; ""))" else empty end )' <<<"$lj")"
-    local kind a b c action agent node
+    local kind a b c action agent node steered
     while IFS=$'\t' read -r kind a b c; do
+        steered=""
+        case "$kind" in recover | ask) steered="$(steer "$r" "$lj" "$st")" ;; esac
+        # a known cause with a safe action: its DO line again, never a question
+        [ -z "$steered" ] || [ "$kind" != ask ] || kind=recover
         case "$kind" in
         recover)
             node="$(jq -r '. as $l | [.graph | keys_unsorted[] | select(($l.nodes[.].status // "") == "running")][0] // ""' <<<"$lj")"
             agent="$(jq -r --arg n "$node" '.nodes[$n].agent // ""' <<<"$lj")"
-            case "$st" in
+            case "${steered:+steer}$st" in
+                steer*) action="$steered" ;;
                 planning | working | reviewing)
                     if [ -n "$agent" ]; then action="ping $node $agent: push your finished commit, or say what blocks you"
                     elif [ -n "$node" ]; then action="rerun $node"
@@ -1405,6 +1463,23 @@ facts)
                 "$(lane_dir "$r")/gh-facts.json" 2>/dev/null || printf '{"repo":"%s","error":"no cache yet"}\n' "$r"
         done < <(repo_list)
     fi ;;
+done)
+    # the user marks a lane done: only on their word, with their reason
+    [ -n "$lane" ] || usage "engine.sh done --lane L --yes --text WHY [--repo DIR] [--question ID]"
+    r="$(repo_list | head -1)"
+    [ -n "$r" ] || die "no repository" 2
+    f="$(lane_file "$r" "$lane")"
+    [ -f "$f" ] || die "NO LANE: $lane (an open lane)" 6
+    st="$(yq -r '.state // ""' "$f")"
+    case "$st" in done) printf 'SAME %s done\n' "$lane"; exit 0 ;; "" | closed) die "NOT DONE: lane $lane is ${st:-not migrated}" 6 ;; esac
+    [ "$yes" -eq 1 ] || die "NOT DONE: lane $lane ($st) moves to done only on the user's word; ask the user, then engine.sh done --lane $lane --yes --text WHY" 6
+    [ -n "$text" ] || die "NOT DONE: say why the lane is done (--text WHY), in the user's words" 2
+    why="done on the user's word${qid:+ (question $qid)} while $st: $text"
+    lane_sh set --repo "$r" --lane "$lane" --key user_done --value "$why" >/dev/null || die "NOT DONE: the lane file could not be written" 1
+    out="$(lane_sh transition --repo "$r" --lane "$lane" --to "done" --reason "$why" 2>&1)" || die "${out:-NOT DONE: lane.sh transition refused}" 6
+    repos="$r"
+    tick >/dev/null
+    printf 'DONE %s (%s)\n' "$lane" "$why" ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
 close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"; close_lane ;;
 start)
