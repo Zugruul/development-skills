@@ -221,6 +221,47 @@ test_semver_subjects_do_not_decide() {
     check "T22 a change made in the merge itself takes a patch step" "1.0.1" "$(sv_v "$f" a)"
 }
 
+test_semver_second_parent() {
+    # the push base is the second parent of a merge: main moved, the branch merged main in, and
+    # main fast-forwards to that merge. A version the base already had is not a new bump.
+    local f out rc b head
+    f="$SV_TMP/t35" && sv_fixture "$f"
+    git -C "$f" checkout -q -b feat
+    sv_commit "$f" "feat(a): run more" plugins/a/scripts/more.sh
+    git -C "$f" checkout -q main && sv_setv "$f" a 1.0.1 && sv_commit "$f" "fix(a): a" plugins/a/scripts/run.sh && b="$(sv_head "$f")"
+    git -C "$f" checkout -q feat && git -C "$f" merge -q --no-edit main && git -C "$f" checkout -q main && git -C "$f" merge -q --ff-only feat
+    head="$(sv_head "$f")"
+    out="$(sv_semver "$f" --base "$b")"; rc=$?
+    check_rc "T35 a push whose base is a merge's second parent: succeeds" 0 "$rc"
+    check "T35 the feature gets its minor step on the base's version" "chore(release): a 1.1.0" "$(sv_subject "$f")"
+    check "T35 on top of the push" "$head 1.1.0" "$(git -C "$f" rev-parse HEAD^) $(sv_v "$f" a)"
+
+    f="$SV_TMP/t36" && sv_fixture "$f"
+    git -C "$f" checkout -q -b feat
+    sv_commit "$f" "feat(a): a" plugins/a/scripts/more.sh && sv_commit "$f" "fix(b): b" plugins/b/scripts/more.sh
+    git -C "$f" checkout -q main && sv_setv "$f" a 1.0.1 && sv_setv "$f" b 1.1.0
+    sv_commit "$f" "feat(b): base b" plugins/a/scripts/run.sh plugins/b/scripts/run.sh && b="$(sv_head "$f")"
+    git -C "$f" checkout -q feat && git -C "$f" merge -q --no-edit main && git -C "$f" checkout -q main && git -C "$f" merge -q --ff-only feat
+    sv_semver "$f" --base "$b" >/dev/null
+    check "T36 every plugin of such a push is bumped once" "chore(release): a 1.1.0, b 1.1.1" "$(sv_subject "$f")"
+    check "T36 a feat the base already had does not set the step" "1.1.0 1.1.1" "$(sv_v "$f" a) $(sv_v "$f" b)"
+
+    f="$SV_TMP/t37" && sv_fixture "$f"
+    git -C "$f" checkout -q -b feat && sv_setv "$f" a 1.1.0 && sv_commit "$f" "feat(a): a" plugins/a/scripts/more.sh
+    git -C "$f" checkout -q main && sv_setv "$f" a 1.0.1 && sv_setv "$f" b 1.0.1
+    sv_commit "$f" "fix: base a and b" plugins/a/scripts/run.sh plugins/b/scripts/run.sh && b="$(sv_head "$f")"
+    git -C "$f" checkout -q feat && git -C "$f" merge -q --no-edit -X ours main && git -C "$f" checkout -q main && git -C "$f" merge -q --ff-only feat
+    head="$(sv_head "$f")"
+    out="$(sv_semver "$f" --base "$b")"; rc=$?
+    check_rc "T37 such a push that brings its own bump: succeeds" 0 "$rc"
+    check "T37 a keeps the branch's bump" "BUMP UNCHANGED a 1.1.0" "$out"
+    check_absent "T37 b, changed only in the base, is not bumped" "b 1.0.2" "$out"
+    check "T37 no commit" "$head 1.1.0 1.0.1" "$(sv_head "$f") $(sv_v "$f" a) $(sv_v "$f" b)"
+    sv_commit "$f" "fix(a): later" plugins/a/scripts/run.sh
+    sv_semver "$f" --base "$b" >/dev/null
+    check "T38 a change after that bump gets its own step" "chore(release): a 1.1.1" "$(sv_subject "$f")"
+}
+
 test_semver_refuses_local_state() {
     local f out rc b head
     f="$SV_TMP/t23" && sv_fixture "$f" && b="$(sv_head "$f")" && sv_commit "$f" "fix(a): a" plugins/a/scripts/run.sh && head="$(sv_head "$f")"
@@ -308,11 +349,12 @@ test_semver_workflow() {
 test_semver_squash_and_ranges
 test_semver_bases
 test_semver_subjects_do_not_decide
+test_semver_second_parent
 test_semver_refuses_local_state
 test_semver_rolls_back
 test_semver_workflow
 rm -rf "${SV_TMP:?}"
 unset -f sv_fixture sv_setv sv_commit sv_semver sv_v sv_head sv_subject sv_state sv_stub \
-    test_semver_squash_and_ranges test_semver_bases test_semver_subjects_do_not_decide \
+    test_semver_squash_and_ranges test_semver_bases test_semver_subjects_do_not_decide test_semver_second_parent \
     test_semver_refuses_local_state test_semver_rolls_back test_semver_workflow
 unset SV_TMP SV_BUMP SV_SEMVER SV_ZERO

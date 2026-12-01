@@ -155,6 +155,17 @@ for args in "" "--plugin demo"; do
         "$([ -f "$B_MULTI/.git/MERGE_HEAD" ] && echo yes) $(bm rev-parse HEAD)"
 done
 bm merge --abort
+# B8: --exclude REF leaves the commits REF has out of the step (semver.sh: the push base)
+bm checkout -q -b b8side main && bmcommit "feat: side" plugins/demo/s.sh
+bm checkout -q -b b8 main && bmcommit "fix: demo" plugins/demo/x.sh && bm merge -q --no-edit b8side
+check "B8 without --exclude the merged feat sets the step" "BUMPED demo 1.1.0" "$(bmbump --plugin demo)"
+bm reset -q --hard HEAD^
+check "B8 --exclude leaves the commits of REF out of the step" "BUMPED demo 1.0.1" "$(bmbump --plugin demo --exclude b8side)"
+bm reset -q --hard HEAD^
+bmbump --plugin demo --exclude b8side --exclude main >/dev/null; check_rc "B8 --exclude can be given more than once" 0 $?
+bm reset -q --hard HEAD^
+bmbump --plugin demo --exclude >/dev/null; check_rc "B8 --exclude without a value is a usage error" 2 $?
+bmbump --plugin demo --exclude nosuchref >/dev/null; check_rc "B8 an --exclude that is no commit is refused" 6 $?
 
 rm -rf "$B_TMP"
 unset -f bfile bm bmbump bmv bmcommit
