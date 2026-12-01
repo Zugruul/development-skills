@@ -208,7 +208,7 @@ signal.sh herdr                                         the Herdr plugin's event
 adopt.sh --agent A --idea T --access read|write         watch an agent started outside the graph
 decide.sh add|list|digest|seen                          decisions made without you, and the list you see
 merge.sh check|run --lane L | sweep                     the only way the orchestrator merges (auto-merge on)
-bump-at-merge.sh [--repo CHECKOUT] [--base REF]          set plugin versions from the base, right before a merge
+bump-at-merge.sh [--repo CHECKOUT] [--base REF] [--plugin NAME]   set plugin versions from the base, right before a merge (--plugin: that one only)
 commit-check.sh [--lane L --repo R] [--commit SHA]      atomic: the quick command passes at each commit alone (no --commit: the commits gate)
 findings-check.sh --commit SHA --open IDS | --lane L --repo R --require IDS   atomic: one review finding, one commit
 self-update.sh run|merged --pr URL|report               update the installed plugins from their marketplace repository (auto-update)
