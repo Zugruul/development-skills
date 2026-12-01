@@ -127,6 +127,7 @@ judge_busy() { # lane folder, its finished nodes whose agents are idle or done (
     old="$(jq -c 'objects' "$file" 2>/dev/null)" || old=""
     [ -n "$old" ] || old="{}"
     [ "$2" != "[]" ] || return 0
+    judged=1
     while IFS=$'\x1f' read -r name key; do
         [ -n "$key" ] || continue
         prev="$(jq -c --arg k "$key" '.[$k] // empty' <<<"$old")"
@@ -153,7 +154,7 @@ judge_busy() { # lane folder, its finished nodes whose agents are idle or done (
         mv "$file.$$" "$file"
 }
 
-v="$(view)"
+v="$(view)" judged=0
 if command -v herdr >/dev/null 2>&1; then
     AGENT_LIST="$(herdr agent list 2>/dev/null)" || AGENT_LIST='{}'
     while IFS="	" read -r root; do
@@ -173,8 +174,8 @@ if command -v herdr >/dev/null 2>&1; then
             | select(.bgkey != "" and (.live == "idle" or .live == "done"))]' <<<"$v")"
     done < <(jq -r '[.[].root] | unique | .[]' <<<"$v")
     # the last read rebuilds view.json with the busy verdicts (a stopped no one judged is not said);
-    # with --quiet only that (the event path), and a cached read is unchanged
-    [ ${#cached[@]} -gt 0 ] || v="$(view)"
+    # with --quiet only that (the event path), and only when a verdict was judged; a cached read is unchanged
+    [ ${#cached[@]} -gt 0 ] || { [ "$quiet" -eq 1 ] && [ "$judged" -eq 0 ]; } || v="$(view)"
 fi
 [ "$quiet" -eq 0 ] || exit 0
 

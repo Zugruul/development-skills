@@ -85,6 +85,19 @@ check "without a ref: the need's newest report" "- plan: $E_DIR/reports/p2-plan-
 # a node with no needs gets no inputs section
 check_absent "a node without needs: no inputs section" "## Inputs" "$(jq -r '.agents["claude-s1-impl"].last_prompt' "$E_TMP/state.json" 2>/dev/null)"
 
+echo "== start: a fast lane's implementer brief says to push and open the draft pull request, with its run id =="
+elane f1 fast
+es engine start --repo "$E_REPO" --lane f1 --node impl >/dev/null 2>&1
+brief="$(jq -r '.agents["claude-f1-impl"].last_prompt' "$E_TMP/state.json" 2>/dev/null)"
+check "the fast brief has a pull request section" "## Pull request"$'\n'"You open the draft pull request" "$brief"
+check "it pushes the lane branch" 'git push -u origin HEAD:refs/heads/feat/f1' "$brief"
+check "and opens the draft pull request" "gh pr create --draft" "$brief"
+check "the brief gives the node's run id" "Run id: $(el f1 .nodes.impl.run)" "$brief"
+check "the run id is a real one" "true" "$(el f1 '(.nodes.impl.run // "") != ""')"
+check "the brief text stays last" "## Brief" "$(sed -n '/^## Pull request/,$p' <<<"$brief" | grep '^## ' | tail -1)"
+check_absent "a solo implementer (no pr node) gets no pull request section" "You open the draft pull request" "$(cat "$(find "$E_DIR/reports" -name 's1-impl-*.brief.md' | head -1)")"
+check "the solo brief gives its run id too" "Run id: " "$(cat "$(find "$E_DIR/reports" -name 's1-impl-*.brief.md' | head -1)")"
+
 echo "== start: the tick starts a ready agent node =="
 elane s4 solo
 es engine tick --repo "$E_REPO" >/dev/null 2>&1
