@@ -156,7 +156,19 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             `Clean up lane ${lane} (${root}): the user pressed close on it in the graph panel. Confirm with the user, then engine.sh close --lane ${lane} --repo ${root} --yes (it releases what the lane created; a worktree with changes stops the close).`]);
           return code === 0 ? `asked ${owner} to clean up ${lane}` : `could not reach ${owner}; close ${lane} in its chat`;
         }
-        case 'dismiss': return 'dismiss: not wired in the real panel yet';
+        case 'dismiss': {
+          const {target} = effect;
+          if (target.kind === 'orch') {
+            // the entry leaves NEEDS YOU at once
+            const {code} = await script('session.sh', ['del', '--session', target.session, '--list', 'needs', '--id', String(target.id)]);
+            return code === 0 ? `dismissed "${effect.title}"` : 'could not remove the entry';
+          }
+          // a withdraw ticks the engine, which may take a while: it runs in the background, as in the bash panel
+          const lane = effect.lane;
+          if (!lane) return 'that lane is gone';
+          detach('bash', [join(opt.scriptsDir, 'lane.sh'), 'withdraw', '--repo', lane.root, '--lane', lane.lane, '--id', String(target.id), '--reason', DISMISS_REASON]);
+          return `question ${target.id} of ${lane.lane} withdrawn: ${DISMISS_REASON}`;
+        }
         case 'refresh': {
           // the panel never calls gh: engine.sh facts --refresh fills the facts cache, then ticks
           const {code, out} = await script('engine.sh', ['facts', '--refresh']);
