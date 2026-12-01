@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.61.0 — 2026-12-01
+
+- fix(herdr-graph-engineering): main green, #668 tests, test loops, stuck causes 8, 10, 11 (#695) (`6e093b91`)
+
 ### v0.60.2 — 2026-12-01
 
 - fix(herdr-graph-engineering): show settings on OpenCode session start, add prune and auto-compact (#694) (`c052abbc`)
