@@ -89,19 +89,20 @@ Ideas can arrive at any time, also while lanes run. Several ideas in one message
 The engine moves every lane; you do what its lines name. After every event, every answer and every lane write (the timer also ticks each minute):
 
 1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come), starts what it can itself and prints one line per lane: `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`. It never marks a draft ready or merges: the timer's tick does, or `engine.sh tick --act` now.
-2. Do every `DO` line, in order:
+2. Do every `DO` line, in order. Each one also wakes you as an event (reason `do-<action>`), once per lane and action; it goes when the tick no longer says it:
 
 | DO line | What you do |
 | --- | --- |
 | `start <node> <role>; why: ...` | fix the cause, then `engine.sh start --lane L --node N [--kind K]` (the same code the tick runs) |
-| `gate <node>` | open a gate tab ([Running nodes](../../references/running.md)), `lane.sh set --key gate_pane`, the tick starts it |
+| `gate <node>; why: ...` | the engine opens the gate tab itself (a gate of `true` passes at once); this line names why it could not: fix that, or open a gate tab ([Running nodes](../../references/running.md)) and `lane.sh set --key gate_pane`, then the tick starts it |
+| `look; why: its tick step ...` | one lane's tick step failed or ran past its budget (`HERDR_GRAPH_LANE_BUDGET`, 45 s) and was stopped; the other lanes went on: `engine.sh why --lane L`, then act on what holds it |
 | `ask <node>: <question>` | the human node's question (below) |
 | `second-opinion <node>` | AFK with auto-merge: a second opinion decides (the `settings` skill, `afk`) |
 | `start impl; ... follow-up: merge origin/<base> ...` | send the implementer that follow-up (`brief.sh`) |
 | `bump` | run the named `bump-at-merge.sh` in the lane's checkout and push |
 | `stuck in <state> ...; <action>` | do the recovery action it names |
 | `brief <node>` | send the named brief file with `brief.sh` |
-| `record <node> <result> <ref>` | check it and record it now (running.md, "An agent settled"); action items: closing.md |
+| `record <node> <result> <ref>` | the engine records every agent node itself when its report file exists or the agent ran `report.sh`; what is left: check it and record it now (running.md, "An agent settled"); action items: closing.md |
 
 3. Put every `ASK` line and every open question to the user at once (section "When you need the user yourself"); a `FORWARD` line first ([Reviews](../../references/reviews.md)).
 4. `engine.sh why --lane L` says in one line what a lane waits for and who acts.

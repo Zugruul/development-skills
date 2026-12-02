@@ -2,7 +2,8 @@
 # section-start.sh -- sourced by run-tests.sh; do not run standalone.
 # The engine starts what is ready (plan E.5): engine.sh start for an agent node (one code path for
 # the tick and the chat: claim, kind, cap, the G.6 creates, the raw-text brief, the node running),
-# a gate through gate.sh --detach when the lane has a gate pane, a DO line otherwise, and under AFK
+# a gate of "true" passing at once, a gate through gate.sh --detach in its gate pane (opened by the
+# engine when the lane has none), and under AFK
 # with auto-merge a human node gets a second-opinion DO line instead of a wait.
 # test_engine_starts_agent, test_node_start_claim, test_gate_start_modes.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
@@ -176,16 +177,36 @@ est '{}'
 
 echo "== start: test_gate_start_modes (E.5, S7) =="
 elane g1 solo
-es lane node --repo "$E_REPO" --lane g1 --node impl --status "done" --result pass >/dev/null 2>&1
-out="$(es engine tick --repo "$E_REPO" 2>&1)"
-check "no gate pane: a DO line" "DO g1 gate tests" "$out"
-check_absent "and no gate.sh run" "gate.sh --exec" "$(cat "$E_TMP/calls.log")"
-# written as the engine's own write, so no tick runs before the one below
-(cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" set --repo "$E_REPO" --lane g1 --key gate_pane --value w-g1:p5 >/dev/null)
+(cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" node --repo "$E_REPO" --lane g1 --node impl --status "done" --result pass >/dev/null 2>&1)
+: >"$E_TMP/calls.log"
+out="$(es engine tick --repo "$E_REPO" --lane g1 2>&1)"
+check "a gate of true passes at once" "DID g1 gate tests passed at once (true)" "$out"
+check "it is recorded done, pass" "done pass" "$(el g1 '.nodes.tests | "\(.status) \(.result)"')"
+check_absent "with no tab" "tab create --workspace w-g1" "$(cat "$E_TMP/calls.log")"
+check_absent "and no DO line" "DO g1 gate" "$out"
+# a gate with a real command and no gate pane: the engine opens the gate tab itself
+es lane new --repo "$E_REPO" --lane g2 --pattern solo --idea x --gate "true && true" --branch feat/g2 >/dev/null
+(cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$E_REPO" --lane g2 --kind worktree --id x --workspace w-g2 --path "$E_REPO" >/dev/null)
+(cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" node --repo "$E_REPO" --lane g2 --node impl --status "done" --result pass >/dev/null 2>&1)
 printf '{"pane_exec": false}' >"$E_TMP/state.json"; : >"$E_TMP/calls.log"
-out="$(es engine tick --repo "$E_REPO" 2>&1)"
-check "a recorded gate pane: the tick starts the gate" "DID g1 gate tests started" "$out"
-check "through gate.sh in that pane" "pane run w-g1:p5" "$(cat "$E_TMP/calls.log")"
+out="$(es engine tick --repo "$E_REPO" --lane g2 2>&1)"
+check "no gate pane: the engine opens the gate tab in the lane's workspace" "tab create --workspace w-g2 --cwd $E_REPO --label gate tests" "$(cat "$E_TMP/calls.log")"
+check "the tab is the lane's, recorded around its create" "own tab creating|own tab entry 2: created" "$(el g2 '[.history[] | capture("(?<o>own tab (creating|entry [0-9]+: created))").o] | join("|")')"
+g2pane="$(el g2 '.gate_pane // ""')"
+check "its pane is kept as the lane's gate pane" "w-g2:" "$g2pane"
+check "the tick starts the gate" "DID g2 gate tests started" "$out"
+check "through gate.sh in that pane" "pane run $g2pane" "$(cat "$E_TMP/calls.log")"
+check_absent "no DO line" "DO g2 gate" "$out"
+# a recorded gate pane is used as it is
+es lane new --repo "$E_REPO" --lane g3 --pattern solo --idea x --gate "true && true" --branch feat/g3 >/dev/null
+(cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$E_REPO" --lane g3 --kind worktree --id x --workspace w-g3 --path "$E_REPO" >/dev/null)
+(cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" node --repo "$E_REPO" --lane g3 --node impl --status "done" --result pass >/dev/null 2>&1)
+(cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" set --repo "$E_REPO" --lane g3 --key gate_pane --value w-g3:p5 >/dev/null)
+printf '{"pane_exec": false}' >"$E_TMP/state.json"; : >"$E_TMP/calls.log"
+out="$(es engine tick --repo "$E_REPO" --lane g3 2>&1)"
+check "a recorded gate pane: the tick starts the gate" "DID g3 gate tests started" "$out"
+check "through gate.sh in that pane" "pane run w-g3:p5" "$(cat "$E_TMP/calls.log")"
+check_absent "no new tab" "tab create --workspace w-g3" "$(cat "$E_TMP/calls.log")"
 
 echo "== start: a human node under AFK with auto-merge (E.5, M3) =="
 cat >"$E_TMP/hp.yaml" <<'YAML'

@@ -232,6 +232,7 @@ feedback.sh state|add|due|lesson|lessons|proposed|used|reopen|show|sanitize   th
 guard.sh check --repo DIR --base REF [--allow FILE]     the preservation check: every instruction sentence removed, changed or moved since the base, unless allowed with a reason
 status.sh [--text|--line|--json] [--fetch]              the picture of every lane (display, tab bar), lane files plus live agents; gh only with --fetch
 drift.sh [--repo R] [--quiet] [--gate-stall M]          where lane files, live agents and gates disagree, with the command to fix it
+report.sh --lane L --node N --result R [--ref X] [--run ID]  an agent reports its own result (each role brief ends with it): recorded at once, the orchestrator woken
 check-pattern.sh (FILE | --name P)                      validate a pattern
 video-preflight.sh [--cli CMD]                          browser-check video: install Playwright's bundled ffmpeg, VIDEO READY or VIDEO UNAVAILABLE
 lane-types.sh --recommend P [--stack] [--custom N]      every lane type for the lane type question, ranked, recommended first
@@ -297,9 +298,10 @@ A lane file changes only when the orchestrator records a node. So the picture do
 
 What a finished agent claims is read in this order (`src/result.sh`):
 
-1. **Its client's hooks** (`hook.sh`, from the Claude Code and Codex hooks and the OpenCode plugin): the last non-empty line of the final message at turn end; the exact question and options of a question dialog; the tool of a permission request; the client's own error. With a hook claim the screen is not read. Background tasks or crons with no result mean "not finished". A new turn drops the old claim.
-2. **Its result file**, `<output file>.result.json`: `{node, run, result, ref, final}`. Each start of a node has a run id (`lane.sh node` prints `RUN <id>`); a file of another run or node is ignored.
-3. **Its screen**, strictly: only a line that *is* `NODE <node> RESULT: pass|fail|question <ref>` (after spaces or a known bullet) counts (a question only while no newer prompt follows it). Quotes, examples, the brief's template and text after two spaces do not.
+1. **Its own report** (`report.sh`, the last command of every role brief): the node, its run, its result and ref. It counts at once, also while the agent still works, and its tick records the node and wakes the orchestrator. The ways below stay the fallback.
+2. **Its client's hooks** (`hook.sh`, from the Claude Code and Codex hooks and the OpenCode plugin): the last non-empty line of the final message at turn end; the exact question and options of a question dialog; the tool of a permission request; the client's own error. With a hook claim the screen is not read. Background tasks or crons with no result mean "not finished". A new turn drops the old claim.
+3. **Its result file**, `<output file>.result.json`: `{node, run, result, ref, final}`. Each start of a node has a run id (`lane.sh node` prints `RUN <id>`); a file of another run or node is ignored.
+4. **Its screen**, strictly: only a line that *is* `NODE <node> RESULT: pass|fail|question <ref>` (after spaces or a known bullet) counts (a question only while no newer prompt follows it). Quotes, examples, the brief's template and text after two spaces do not.
 
 `NODE <node> STEP: <name> <pass|fail> <ref>` (or `"final": false`) is a step: it never finishes a node. Every claim shows its source (`# source: stop-hook`); a claim is never proof, and one that does not hold is rejected with `lane.sh reject`, after which that ref is not reported again.
 

@@ -20,7 +20,8 @@ ws session set --key pane --value w1:p1 >/dev/null
 ws session set --key orchestrator --value graph >/dev/null
 # shellcheck disable=SC2016
 wagent() { wsm --arg l "$1" --arg s "$2" --arg t "$3" '.agents[$l] = {name: "claude-\($l)", pane_id: "w2-\($l):p1", agent: "claude", agent_status: $s, state_change_seq: ((.agents[$l].state_change_seq // 0) + 1), screen: $t}'; }
-wlane() { ws lane new --repo "$W_REPO" --lane "$1" --pattern investigate --idea x --owner graph >/dev/null
+wlane() { # the new lane is the engine's own write: no tick before its node runs (no DO start event)
+    HERDR_GRAPH_IN_TICK=1 ws lane new --repo "$W_REPO" --lane "$1" --pattern investigate --idea x --owner graph >/dev/null
     ws lane node --repo "$W_REPO" --lane "$1" --node investigate --status running --agent "claude-$1" >/dev/null; }
 wat() { W_CLOCK="$1"; ws notify reconcile --session graph >/dev/null 2>&1; }
 

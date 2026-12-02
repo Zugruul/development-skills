@@ -109,6 +109,9 @@ check_absent "and the mark goes" "needs manual" "$(nman)"
 
 echo "== notify: a paused lane sends no stopped event and no reminder =="
 ns lane new --repo "$N_REPO" --lane first --pattern investigate --idea x --owner graph >/dev/null
+# lane first owns no workspace: its DO start line wakes the orchestrator once (notify.sh do); handled here
+ns engine tick --repo "$N_REPO" --lane first --wait >/dev/null 2>&1
+ns notify ack --session graph --lane first --note "only the hold of lane p waits on it" >/dev/null 2>&1
 nlane p
 nsm '.agents.p = {name: "claude-p", pane_id: "w5:p1", agent: "claude", agent_status: "idle", state_change_seq: 3, screen: "thinking"}'
 ns engine pause --repo "$N_REPO" --lane p --text "wait for lane first to merge" --until first >/dev/null 2>&1
