@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.63.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): close counts a commit unpushed only when off origin/<branch> and the PR head (#711) (`a608926a`)
+
 ### v0.63.0 — 2026-12-02
 
 - feat(herdr-graph-engineering): auto-ask setting puts new NEEDS YOU items to the user at once (#710) (`233d6494`)
