@@ -11,9 +11,7 @@
 # Without --repo: every repository that may hold lanes (lane_repos in src/common.sh). --repo:
 # those, plus the current one. It first runs `engine.sh tick --no-gh` on them (while another tick
 # runs --json and --tokens wait for it; --text and --line, or --no-wait, only ask for a tick and
-# read the files; --wait makes them wait too), so the file is current. --text and --line wait for
-# their own tick at most HERDR_GRAPH_STATUS_WAIT seconds (10), then read the files as they are while
-# the tick goes on; --cached reads the files as they
+# read the files; --wait makes them wait too), so the file is current; --cached reads the files as they
 # are. It never calls gh by default: the pull request facts are the cache's (ghfacts.sh, filled by
 # the timer, engine.sh loop). --fetch first runs `ghfacts.sh fetch` (its own interval and backoff),
 # for the display skill only; on the event, panel and hook paths src/gh.sh refuses gh even then.
@@ -65,18 +63,7 @@ if [ "$cached" -eq 0 ]; then
     rargs=()
     while IFS= read -r r; do [ -z "$r" ] || rargs+=(--repo "$r"); done <<<"$repos"
     [ ${#rargs[@]} -eq 0 ] || [ -n "$nogh" ] || bash "$HERE/ghfacts.sh" fetch "${rargs[@]}" >/dev/null 2>&1 || true
-    if [ ${#rargs[@]} -eq 0 ]; then :
-    elif [ "$waitset" -eq 0 ] && { [ "$mode" = text ] || [ "$mode" = line ]; }; then
-        # a person reading: the tick runs, and the reader waits for it at most HERDR_GRAPH_STATUS_WAIT
-        # seconds (10); then it reads the files as they are, and the tick goes on and writes them
-        bash "$HERE/engine.sh" tick --no-gh "${rargs[@]}" >/dev/null 2>&1 &
-        tpid=$! limit="${HERDR_GRAPH_STATUS_WAIT:-10}" n=0
-        case "$limit" in '' | *[!0-9]*) limit=10 ;; esac
-        while kill -0 "$tpid" 2>/dev/null && [ "$n" -lt $((limit * 10)) ]; do sleep 0.1; n=$((n + 1)); done
-        kill -0 "$tpid" 2>/dev/null || wait "$tpid" 2>/dev/null
-    else
-        bash "$HERE/engine.sh" tick ${wait:+"$wait"} --no-gh "${rargs[@]}" >/dev/null 2>&1 || true
-    fi
+    [ ${#rargs[@]} -eq 0 ] || bash "$HERE/engine.sh" tick ${wait:+"$wait"} --no-gh "${rargs[@]}" >/dev/null 2>&1 || true
 fi
 view="$(view_read <<<"$repos")"
 agents="[]"
