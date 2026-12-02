@@ -42,7 +42,8 @@ test('side panel: the lane list stays on top with the detail open', async () => 
 
 test('wide pane: the detail opens beside the list, which stays', async () => {
   const lines = await detailFrame(130, 30);
-  assert.match(lines[0] ?? '', /NEEDS YOU.*checkout-retry.*Esc: back/, `list and detail share the first row:\n${lines.join('\n')}`);
+  assert.match(lines[0] ?? '', /● \d+ needs/, 'the overview strip is the first line (m hides it)');
+  assert.match(lines[1] ?? '', /NEEDS YOU.*checkout-retry.*Esc: back/, `list and detail share the first row under the strip:\n${lines.join('\n')}`);
 });
 
 const hasScript = spawnSync('script', ['--version']).status === 0;
