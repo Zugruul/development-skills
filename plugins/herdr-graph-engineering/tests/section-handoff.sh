@@ -118,12 +118,27 @@ H_REP="$(hreport p3 review "finding: x is wrong")"
 : >"$H_TMP/calls.log"
 H_OUT="$(hs report --repo "$H_REPO" --lane p3 --node review --run "$(hl p3 .nodes.review.run)" --result changes --ref "$H_REP" 2>&1)"
 check "the changes are recorded" "review done changes $H_REP - recorded by the engine" "$(hl p3 '.history[]')"
-check "the retry is recorded" "review failed, retry impl 1" "$(hl p3 '.history[]')"
+# desync: a review that asked for changes did not fail; the history said "review failed, retry impl"
+check "the retry is recorded with what the review said" "review asked for changes, retry impl 1" "$(hl p3 '.history[]')"
+check_absent "a review that asked for changes is not written as failed" "review failed, retry" "$(hl p3 '.history[]')"
 check "the worker runs again when report.sh returns" "running claude-p3-impl" "$(hl p3 '.nodes.impl.status + " " + .nodes.impl.agent')"
 check_absent "with the same agent: no new agent" "agent start claude-p3-impl" "$(cat "$H_TMP/calls.log")"
 check "its new brief names the findings file" "## Findings"$'\n'"This run is a retry: node review asked for changes. Fix every finding in this file, then end as before: $H_REP" "$(jq -r '.agents["claude-p3-impl"].last_prompt' "$H_TMP/state.json")"
 check "impl runs again" "running 1" "$(hl p3 '.nodes.impl | "\(.status) \(.retries)"')"
 check "one event says changes" "p3/review recorded-changes" "$(hs notify list --session graph 2>&1)"
+
+echo "== handoff: the lane state reason follows the current node (desync) =="
+hlane rs solo "sleep 600"
+hs engine start --repo "$H_REPO" --lane rs --node impl >/dev/null 2>&1
+hs engine tick --repo "$H_REPO" --lane rs --wait >/dev/null 2>&1
+check "while impl runs, the reason names impl" "current node impl" "$(hl rs .state_reason)"
+hw node --lane rs --node impl --status "done" --result pass
+hw node --lane rs --node tests --status running
+hs engine tick --repo "$H_REPO" --lane rs --wait >/dev/null 2>&1
+check "once impl is done and the tests run, the reason names tests, in the same state" "working current node tests" "$(hl rs '"\(.state) \(.state_reason)"')"
+check "the reason change writes one history line" "1" "$(hl rs '[.history[] | select(test("reason: current node tests"))] | length')"
+hs engine tick --repo "$H_REPO" --lane rs --wait >/dev/null 2>&1
+check "and not again on the next tick" "1" "$(hl rs '[.history[] | select(test("reason: current node tests"))] | length')"
 
 echo "== handoff: a review never holds a lane forever: the round limit lands the change =="
 # every tick of this lane, also one a lane write starts in the background, sees the limit
