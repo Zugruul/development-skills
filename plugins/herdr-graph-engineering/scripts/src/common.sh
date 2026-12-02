@@ -74,8 +74,30 @@ version_gt() {
 # Shared by every worktree of the repository, never committed.
 lane_dir() { # repo dir
     local common
-    common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || die "$1 is not in a git repository"
+    common="$(git_common_dir "$1")" || die "$1 is not in a git repository"
     printf '%s/herdr-graph\n' "$common"
+}
+
+# A folder's git common dir, and repo_entry's answer, kept per process once memo_repo DIR asked for
+# them (in the caller's own shell: a command substitution keeps nothing). A tick asks for them many
+# times per lane; git answers the same while the common dir is there, so a kept answer is used only
+# while that folder exists.
+GIT_COMMON_MEMO="" REPO_ENTRY_MEMO=""
+git_common_dir() { # dir
+    local m
+    case "$GIT_COMMON_MEMO" in *$'\n'"$1"$'\t'*)
+        m="${GIT_COMMON_MEMO#*$'\n'"$1"$'\t'}"; m="${m%%$'\n'*}"
+        [ ! -d "$m" ] || { printf '%s\n' "$m"; return 0; } ;;
+    esac
+    git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null
+}
+memo_repo() { # dir: keep its git common dir and its repo_entry in this shell
+    local c e
+    case "$GIT_COMMON_MEMO" in *$'\n'"$1"$'\t'*) return 0 ;; esac
+    c="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+    GIT_COMMON_MEMO="$GIT_COMMON_MEMO"$'\n'"$1"$'\t'"$c"$'\n'
+    e="$(repo_entry "$1")" || return 0
+    REPO_ENTRY_MEMO="$REPO_ENTRY_MEMO"$'\n'"$1"$'\t'"$e"$'\n'
 }
 
 lane_file() { # repo dir, lane
@@ -169,8 +191,63 @@ write_yaml() { # path
     fi
 }
 
+# read_json YAML-PATH: the file as JSON on stdout (yq -o=json '.'), from a cache when the file's text
+# is the text the cache holds. A tick reads the same lane and session files many times; yq is the
+# costly process, and a cache hit starts none (the text is read with the read builtin). The text
+# decides, never a time stamp: a write in the same second, or of the same size, is a miss. The cache
+# is one file per folder and file name, "<text> NL RS NL <json>" (the whole text is compared, so a
+# text with that separator in it is no problem), under HERDR_GRAPH_JSON_CACHE, else
+# ${TMPDIR:-/tmp}/herdr-graph-json-<uid> (mode 700, used only when this user owns it). An entry is
+# written only after yq succeeded and the file still held the same text, through a rename. A file
+# larger than 64 KiB is always read by yq: bash's string work on it costs more than yq does.
+# A file that cannot be read, or that yq refuses, is yq's answer as before (its message, its exit).
+JSON_CACHE_RS=$'\n\036\n'
 read_json() { # yaml path -> JSON on stdout
-    yq -o=json '.' "$1"
+    local c k text="" again="" entry="" out rc LC_ALL=C
+    c="${HERDR_GRAPH_JSON_CACHE:-${TMPDIR:-/tmp}/herdr-graph-json-${UID:-0}}"
+    k="${1%/*}"; [ "$k" != "$1" ] || k=.
+    k="${k##*/}_${1##*/}"; k="${k//[^A-Za-z0-9._-]/_}"
+    if [ -f "$1" ] && [ -r "$1" ] && { [ -d "$c" ] || mkdir -m 700 "$c" 2>/dev/null; } && [ -O "$c" ]; then
+        # read stops at a NUL byte with status 0: such a file is never cached (its text would be cut).
+        # A text past 64 KiB is never cached either: bash's string work on it costs more than yq
+        ! IFS= read -r -d '' text <"$1" || text=""
+        [ "${#text}" -le 65536 ] || text=""
+        # substrings only: a pattern removal (%% or #*) is quadratic on a large lane file
+        if [ -n "$text" ] && [ -f "$c/$k" ]; then
+            IFS= read -r -d '' entry <"$c/$k"
+            if [ "${entry:0:${#text}}" = "$text" ] && [ "${entry:${#text}:${#JSON_CACHE_RS}}" = "$JSON_CACHE_RS" ]; then
+                printf '%s\n' "${entry:$((${#text} + ${#JSON_CACHE_RS}))}"
+                return 0
+            fi
+        fi
+    fi
+    out="$(yq -o=json '.' "$1")"; rc=$?
+    [ "$rc" -eq 0 ] || { [ -z "$out" ] || printf '%s\n' "$out"; return "$rc"; }
+    printf '%s\n' "$out"
+    [ -n "$text" ] || return 0
+    ! IFS= read -r -d '' again <"$1" 2>/dev/null || return 0
+    [ "$again" = "$text" ] || return 0
+    { printf '%s%s%s' "$text" "$JSON_CACHE_RS" "$out" >"$c/$k.$$" && mv -f "$c/$k.$$" "$c/$k"; } 2>/dev/null || rm -f "$c/$k.$$" 2>/dev/null
+    return 0
+}
+
+# Path pieces and JSON strings without a process (a tick does these for many files).
+path_base() { # path [suffix] -> its last part, without the suffix (basename)
+    local b="${1%/}"
+    b="${b##*/}"
+    [ -z "${2:-}" ] || [ "$b" = "$2" ] || b="${b%"$2"}"
+    printf '%s\n' "$b"
+}
+path_dir_name() { # path -> the last part of its folder (basename of dirname)
+    local p="${1%/}"
+    case "$p" in */*) p="${p%/*}" ;; *) p=. ;; esac
+    path_base "${p:-/}"
+}
+json_text() { # text -> a JSON string; jq for a text with a control character in it
+    local t="$1"
+    case "$t" in *[[:cntrl:]]*) jq -cn --arg t "$t" '$t'; return 0 ;; esac
+    t="${t//\\/\\\\}"; t="${t//\"/\\\"}"
+    printf '"%s"\n' "$t"
 }
 
 # A lane's shown type, from its lane file: only a pattern the plugin ships shows its bare
@@ -229,8 +306,12 @@ repo_registry() {
 # A folder's repository, as "<git common dir><TAB><primary checkout>". The primary checkout
 # outlives the repository's linked worktrees. Fails when the folder is in no repository.
 repo_entry() { # dir
-    local out common top="" root
+    local out common top="" root m
     [ -d "$1" ] || return 1
+    case "$REPO_ENTRY_MEMO" in *$'\n'"$1"$'\t'*)
+        m="${REPO_ENTRY_MEMO#*$'\n'"$1"$'\t'}"; m="${m%%$'\n'*}"
+        [ ! -d "${m%%$'\t'*}" ] || { printf '%s\n' "$m"; return 0; } ;;
+    esac
     # inside a .git folder --show-toplevel fails, after the common dir was printed
     out="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir --show-toplevel 2>/dev/null)"
     common="${out%%$'\n'*}"

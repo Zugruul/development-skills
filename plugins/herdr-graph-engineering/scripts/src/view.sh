@@ -20,8 +20,62 @@
 # A queued lane (state queued) has "start": its condition, the condition as words, its brief and a failed start.
 # shellcheck disable=SC2016,SC2154  # $repos is set by the caller
 
+# One lane's entry of the view, from its lane file $l plus the repository's facts: its pull requests
+# (its own and the ones it mentions, each once), the drift.sh caches, its gates and hook claims, and
+# the record's merge check, branch head, AFK tiers and closed flag.
+VIEW_LANE_JQ='map(.l as $l | .cf as $cf | .mc as $mc | .bh as $bh | .ht as $ht | $l + {prs: (def k: .url | ascii_downcase | sub("^http:"; "https:");
+    [$l.facts.pr // empty | select(.url != null)] as $own
+    | ([($l.facts.mentioned // [])[] | select(.url != null)] | reduce .[] as $p ([];
+        ($p | k) as $pk | if any(.[]; k == $pk) or any($own[]; k == $pk) then . else . + [$p] end)) + $own), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r, closed_file: ($cf == 1)})'
+
+# view_lane_facts FILE LANE-JSON: sets mc (merge.sh's last verdict, or null), bh (the branch head that
+# verdict is about), ht (the AFK tiers that decide the lane's human nodes) and cf (1 for closed/)
+# shellcheck disable=SC2034  # mc bh ht cf are read by the caller
+view_lane_facts() {
+    local f="$1" lj="$2" n b
+    # merge.sh's last verdict on the lane, and the branch head to tell whether it is current
+    mc=null bh=""
+    n="${f##*/}"; n="${n%.yaml}"
+    if [ "${f%/*}" = "$d" ] && mc="$(jq -ce 'objects' "$d/merge/$n.json" 2>/dev/null)"; then
+        b="$(jq -r '.branch // ""' <<<"$lj")"
+        [ -z "$b" ] || bh="$(git -C "$r" rev-parse --verify -q "refs/heads/$b")"
+    else mc=null; fi
+    # the AFK tiers that decide this lane's human nodes, [] when none do
+    ht="[]"
+    [ "${f%/*}" != "$d" ] || ! jq -e 'any(.questions[]?; .answer == null and .kind == "human")' >/dev/null <<<"$lj" ||
+        ht="$(human_tiers "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")"
+    cf=0; [ "${f%/*}" = "$d" ] || cf=1
+}
+
+# view_records: one JSON record {cf, mc, bh, ht, l} per readable lane file of folder $d (repository
+# $r), open ones first, for VIEW_LANE_JQ
+view_records() {
+    local f lj mc bh ht cf
+    for f in "$d"/*.yaml "$d"/closed/*.yaml; do
+        [ -f "$f" ] || continue
+        lj="$(read_json "$f" 2>/dev/null)" && [ -n "$lj" ] || continue
+        view_lane_facts "$f" "$lj"
+        printf '{"cf":%s,"mc":%s,"bh":"%s","ht":%s,"l":%s}\n' "$cf" "${mc:-null}" "$bh" "${ht:-[]}" "$lj"
+    done
+}
+
+# view_lanes_one_by_one: the same entries as one JSON array, one jq per lane (a lane file jq cannot
+# read in a stream)
+view_lanes_one_by_one() {
+    local f lj mc bh ht cf acc="[]"
+    for f in "$d"/*.yaml "$d"/closed/*.yaml; do
+        [ -f "$f" ] || continue
+        # a whole lane can be larger than one argument may be: it goes through a file
+        lj="$(read_json "$f" 2>/dev/null)" && [ -n "$lj" ] || continue
+        view_lane_facts "$f" "$lj"
+        acc="$(jq -c --argjson cf "$cf" --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --slurpfile lf <(printf '%s' "$lj") --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" \
+            '. + ([{cf: $cf, mc: $mc, bh: $bh, ht: $ht, l: $lf[0]}] | '"$VIEW_LANE_JQ"')' <<<"$acc")"
+    done
+    printf '%s\n' "$acc"
+}
+
 view_build() {
-    local cf agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj f lj mc bh n b ht view manual places acts
+    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts
     agents="[]" have_agents=0
     if command -v herdr >/dev/null 2>&1; then
         a="$(herdr agent list 2>/dev/null)" &&
@@ -50,44 +104,43 @@ view_build() {
         bg="$(jq -c 'objects' "$d/busy.json" 2>/dev/null)" || bg="{}"
         [ -n "$bg" ] || bg="{}"
         # each gate run's heartbeat with its live facts (src/gatefile.sh), by lane and node
-        gates="{}"
+        # (one record per gate file, one jq for them all at the end)
+        gates="{}" recs=""
         for g in "$d"/gates/*/*.json; do
             [ -f "$g" ] || continue
             gf="$(gate_facts "$g")" || continue
-            # a log that went quiet: the CPU says whether the run still works (src/gatefile.sh)
-            pid="$(jq -r --argjson s "$((stall * 60))" 'select(.alive == true and (.quiet // 0) >= $s) | .pid' <<<"$gf")"
+            # a log that went quiet: the CPU says whether the run still works (src/gatefile.sh);
+            # only a live run can be one (gate_facts writes "alive":true for it)
+            pid=""
+            case "$gf" in *'"alive":true'*) pid="$(jq -r --argjson s "$((stall * 60))" 'select(.alive == true and (.quiet // 0) >= $s) | .pid' <<<"$gf")" ;; esac
             if [ -n "$pid" ] && gate_busy "$pid"; then gf="$(jq -c '.busy = true' <<<"$gf")"; fi
-            gates="$(jq -c --arg l "$(basename "$(dirname "$g")")" --arg n "$(basename "$g" .json)" --argjson f "$gf" '.[$l][$n] = $f' <<<"$gates")"
+            recs="$recs{\"l\":$(json_text "$(path_dir_name "$g")"),\"n\":$(json_text "$(path_base "$g" .json)"),\"f\":$gf}"$'\n'
         done
-        # what each running node's agent claimed through its hooks (scripts/hook.sh), by lane and node
+        [ -z "$recs" ] || gates="$(printf '%s' "$recs" | jq -cn 'reduce inputs as $x ({}; .[$x.l][$x.n] = $x.f)')" || gates="{}"
+        # what each running node's agent claimed through its hooks (scripts/hook.sh), by lane and node:
+        # one jq for every claim file; a file jq cannot read, or one with more than one value, takes
+        # the old way, one file at a time
         claims="{}"
-        for g in "$d"/claims/*/*.json; do
-            [ -f "$g" ] || continue
-            cj="$(jq -ce 'objects' "$g" 2>/dev/null)" || continue
-            claims="$(jq -c --arg l "$(basename "$(dirname "$g")")" --arg n "$(basename "$g" .json)" --argjson c "$cj" '.[$l][$n] = $c' <<<"$claims")"
-        done
-        for f in "$d"/*.yaml "$d"/closed/*.yaml; do
-            [ -f "$f" ] || continue
-            # a whole lane can be larger than one argument may be: it goes through a file
-            lj="$(read_json "$f" 2>/dev/null)" && [ -n "$lj" ] || continue
-            # merge.sh's last verdict on the lane, and the branch head to tell whether it is current
-            mc=null bh=""
-            n="$(basename "$f" .yaml)"
-            if [ "${f%/*}" = "$d" ] && mc="$(jq -ce 'objects' "$d/merge/$n.json" 2>/dev/null)"; then
-                b="$(jq -r '.branch // ""' <<<"$lj")"
-                [ -z "$b" ] || bh="$(git -C "$r" rev-parse --verify -q "refs/heads/$b")"
-            else mc=null; fi
-            # a whole lane can be larger than one argument may be: it goes through a file
-            # the AFK tiers that decide this lane's human nodes, [] when none do
-            ht="[]"
-            [ "${f%/*}" != "$d" ] || ! jq -e 'any(.questions[]?; .answer == null and .kind == "human")' >/dev/null <<<"$lj" ||
-                ht="$(human_tiers "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")"
-            cf=0; [ "${f%/*}" = "$d" ] || cf=1
-            lanes="$(jq -c --argjson cf "$cf" --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --slurpfile lf <(printf '%s' "$lj") --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" '$lf[0] as $l | . + [$l + {prs: (def k: .url | ascii_downcase | sub("^http:"; "https:");
-                [$l.facts.pr // empty | select(.url != null)] as $own
-                | ([($l.facts.mentioned // [])[] | select(.url != null)] | reduce .[] as $p ([];
-                    ($p | k) as $pk | if any(.[]; k == $pk) or any($own[]; k == $pk) then . else . + [$p] end)) + $own), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r, closed_file: ($cf == 1)}]' <<<"$lanes")"
-        done
+        if ls "$d"/claims/*/*.json >/dev/null 2>&1; then
+            claims="$(jq -cn 'reduce inputs as $c ({s: {}, c: {}}; input_filename as $fn
+                | if .s[$fn] then error("two values in \($fn)") else .s[$fn] = true end
+                | if ($c | type) == "object" then ($fn | split("/")) as $p | .c[$p[-2]][$p[-1] | sub("\\.json$"; "")] = $c else . end) | .c' \
+                "$d"/claims/*/*.json 2>/dev/null)" && [ -n "$claims" ] || {
+                claims="{}"
+                for g in "$d"/claims/*/*.json; do
+                    [ -f "$g" ] || continue
+                    cj="$(jq -ce 'objects' "$g" 2>/dev/null)" || continue
+                    claims="$(jq -c --arg l "$(basename "$(dirname "$g")")" --arg n "$(basename "$g" .json)" --argjson c "$cj" '.[$l][$n] = $c' <<<"$claims")"
+                done
+            }
+        fi
+        # the repository's lanes: one record per lane file (src/view.sh view_records), and one jq that
+        # adds the repository's facts to them all; a jq per lane that re-read every lane before it
+        # was quadratic in a folder of many closed lanes. A stream jq cannot read (a lane file of two
+        # YAML documents) takes the old way, one lane at a time
+        rl="$(view_records | jq -cs --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" "$VIEW_LANE_JQ" 2>/dev/null)" &&
+            [ -n "$rl" ] || rl="$(view_lanes_one_by_one)"
+        lanes="$(printf '%s\n%s\n' "$lanes" "${rl:-[]}" | jq -cs 'add')"
     done < <(printf '%s\n' "$repos")
 
     view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" "$STATE_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}"'
