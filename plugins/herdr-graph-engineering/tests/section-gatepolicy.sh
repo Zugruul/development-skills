@@ -41,7 +41,7 @@ check "a preset for the session" "GATE-POLICY fast for this session" "$(gn setti
 check "a preset for the repository" "GATE-POLICY strict for $G_ROOT" "$(gc session setting gate-policy strict --repo "$G_REPO" 2>&1)"
 check "a preset for one lane type" "GATE-POLICY hotfix for lane type pair" "$(gn setting gate-policy hotfix --pattern pair 2>&1)"
 check "free text for one lane" "GATE-POLICY custom for lane panel-ux of $G_ROOT" "$(gc session setting gate-policy custom --text "only the panel tests, then CI on GitHub" --repo "$G_REPO" --lane panel-ux 2>&1)"
-check "an unknown preset is refused" "hotfix, fast, strict, ci-only or custom" "$(gn setting gate-policy speedy 2>&1)"
+check "an unknown preset is refused" "hotfix, fast, strict, ci-only, none or custom" "$(gn setting gate-policy speedy 2>&1)"
 check_rc "with a usage error" 2 "$(gn setting gate-policy speedy >/dev/null 2>&1; echo $?)"
 check "custom needs its text" "custom needs --text" "$(gn setting gate-policy custom 2>&1)"
 check "a secret in the text is refused" "SECRET" "$(gn setting gate-policy custom --text "token=abcdefghijklmnop1234" 2>&1)"
@@ -178,10 +178,10 @@ check "the status table names it" "nn          local: none" "$(gc session settin
 gc lane node --repo "$G_REPO" --lane nn --node impl --status "done" --result pass >/dev/null 2>&1
 out="$(gc engine tick --repo "$G_REPO" --lane nn 2>&1)"
 gl() { yq -r "$1" "$G_REPO/.git/herdr-graph/nn.yaml"; }
-check "the tests gate is skipped with the reason" "skipped setting gate-policy none" "$(gl '.nodes.tests | "\(.status) \(.by) \(.text)"')"
-check "the review node is skipped too" "skipped setting gate-policy none" "$(gl '.nodes.review | "\(.status) \(.by) \(.text)"')"
+check "the tests gate is skipped with the reason" "skipped setting gate-policy none" "$(gl '.nodes.tests | "\(.status) \(.by) \(.words)"')"
+check "the review node is skipped too" "skipped setting gate-policy none" "$(gl '.nodes.review | "\(.status) \(.by) \(.words)"')"
 check "its post step has nothing to post: skipped" "skipped" "$(gl '.nodes["review-post"].status')"
-check "the tick says it" "skipped (gate-policy none)" "$out"
+check "the history records each skip" "review skipped by setting" "$(gl '.history[]')"
 check_absent "no gate runs" "gate tests started" "$out"
 check_absent "no reviewer starts" "STARTED nn review" "$out"
 check "merge.sh counts those skips as passed" "" "$(gc merge check --repo "$G_REPO" --lane nn 2>&1 | grep 'nodes not passed: .*\(tests\|review\)')"
