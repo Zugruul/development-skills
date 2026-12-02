@@ -83,16 +83,27 @@ cat >"$HM_C/tests/section-loop.sh" <<'PROBE'
 (bash "$HM_TMP/fake/engine.sh" loop </dev/null >/dev/null 2>&1 & echo $! >"$HM_TMP/loop.pid")
 check "the loop runs" "yes" "$(sleep 0.3; kill -0 "$(cat "$HM_TMP/loop.pid")" 2>/dev/null && echo yes)"
 PROBE
-out="$(export HM_TMP; HERDR_GRAPH_TEST_PROC="$HM_TMP/no-proc" bash "$HM_C/tests/run-tests.sh" --timeout 5 --jobs 3 2>&1)"
+# a child that starts a process group of its own (as hook-run.sh does with set -m), and its own
+# child in that group, while the section hangs past its time limit
+cat >"$HM_C/tests/section-newgroup.sh" <<'PROBE'
+bash -c 'set -m; bash -c "sleep 3020 </dev/null >/dev/null 2>&1 & echo \$! >\"\$HM_TMP/newgroup-kid.pid\"; wait" </dev/null >/dev/null 2>&1 & echo $! >"$HM_TMP/newgroup.pid"; set +m; wait' </dev/null >/dev/null 2>&1 &
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$HM_TMP/newgroup-kid.pid" ] && break; sleep 0.2; done
+check "the child is in a process group of its own" "other" "$([ "$(ps -o pgid= -p "$(cat "$HM_TMP/newgroup.pid")" | tr -d ' ')" != "$$" ] && echo other)"
+sleep 60
+PROBE
+out="$(export HM_TMP; HERDR_GRAPH_TEST_PROC="$HM_TMP/no-proc" bash "$HM_C/tests/run-tests.sh" --timeout 5 --jobs 4 2>&1)"
 sleep 0.5
 hm_alive() { local p; p="$(cat "$HM_TMP/$1.pid" 2>/dev/null)"; [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "alive: $p" || echo gone; }
 check "no /proc: the section that exits passes" "SECTION detach" "$(grep '^SECTION detach' <<<"$out" | grep ' ok$')"
 check "no /proc: its detached child is stopped when it ends" "gone" "$(hm_alive detach)"
 check "no /proc: the hanging section times out" "FAIL hang: timed out after 5 s" "$out"
 check "no /proc: its detached child is stopped with it" "gone" "$(hm_alive hang)"
+check "no /proc: a child in a process group of its own times out with its section" "FAIL newgroup: timed out after 5 s" "$out"
+check "no /proc: that child is stopped" "gone" "$(hm_alive newgroup)"
+check "no /proc: and its own child in that group" "gone" "$(hm_alive newgroup-kid)"
 check "no /proc: the loop left running is a FAIL of the suite" "FAIL suite: an engine.sh loop of a test still runs after its section: $(cat "$HM_TMP/loop.pid" 2>/dev/null) " "$out"
 check "no /proc: and it is stopped" "gone" "$(hm_alive loop)"
-for f in detach hang loop; do p="$(cat "$HM_TMP/$f.pid" 2>/dev/null)"; [ -z "$p" ] || kill -9 "$p" 2>/dev/null; done
+for f in detach hang loop newgroup newgroup-kid; do p="$(cat "$HM_TMP/$f.pid" 2>/dev/null)"; [ -z "$p" ] || kill -9 "$p" 2>/dev/null; done
 
 rm -rf "$HM_TMP"
 unset -f hm_sum hm_alive
