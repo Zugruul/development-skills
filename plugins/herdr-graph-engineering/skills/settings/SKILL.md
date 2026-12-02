@@ -1,6 +1,6 @@
 ---
 name: settings
-description: Turns a graph engineering setting on or off, or shows it - afk, auto-merge, auto-done, auto-close, prune, auto-update, auto-compact, feedback, ignore-ci, ci-local - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
+description: Turns a graph engineering setting on or off, or shows it - afk, auto-ask, auto-merge, auto-done, auto-close, prune, auto-update, auto-compact, feedback, ignore-ci, ci-local - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
 allowed-tools: Bash, AskUserQuestion
 ---
 
@@ -10,14 +10,16 @@ allowed-tools: Bash, AskUserQuestion
 
 Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: a setting name, `on`, `off`, `status` or `clear`, and a scope.
 
-Every setting is **off by default**, except `close-on-merge` and `prune`, which are on. Settings are kept in the session file, so they persist across sessions and compactions; at session start and after a compaction the plugin prints every setting and its value (`resume.sh --settings` prints them at any time). **Only the user's command changes one**: never from other words, from AFK or from another setting.
+Every setting is **off by default**, except `auto-ask`, `close-on-merge` and `prune`, which are on. Settings are kept in the session file, so they persist across sessions and compactions; at session start and after a compaction the plugin prints every setting and its value (`resume.sh --settings` prints them at any time). **Only the user's command changes one**: never from other words, from AFK or from another setting.
 
 ## The table
 
 | name | values | default | scopes | repository file | what the engine does |
 | --- | --- | --- | --- | --- | --- |
 | `afk` | on, off, status (tiers 1 or 1,2; lanes; until) | off | session | no | decides the safe things itself and records each one; a human node under AFK with auto-merge gets a second opinion, never a wait |
-| `auto-merge` | on, off, status | off | session, repository, lane | no | lands a landable lane: bump, then `merge.sh` (the only merge path) |
+| `auto-ask` | on, off, status | **on** (`HERDR_GRAPH_AUTO_ASK=off` turns the default off) | session | no | while AFK is off, each new NEEDS YOU item (a lane question never put to the user, a session need) is a watcher event (`ask-user #N`, `ask-need #N`) that says to put it to the user at once in one AskUserQuestion dialog; with AFK on, the AFK rules decide (`../../references/auto-ask.md`) |
+| `auto-merge` | on, off, status | off | session, repository, lane | no | lands a landable lane: bump, then `merge.sh` (the only merge path); a hotfix lane lands without a gate pass or CI (`../../references/hotfix.md`) |
+| `merge` (a hotfix lane's input) | on, off | on | lane (`lane.sh new --input merge=off`) | no | the merge step of a hotfix lane: `on` merges it at once while auto-merge is on, then its `assert` node checks the fix on the base; `off` ends the lane at the open draft pull request |
 | `auto-done` | on, off, status | off | session, repository, lane | no | releases a merged lane's agents, then DONE |
 | `auto-close` | on, off, status | off | session, repository, lane | no | closes a DONE lane and releases what it created (`engine.sh close`) |
 | `close-on-merge` | on, off, status, clear | **on** (`HERDR_GRAPH_CLOSE_ON_MERGE=off` turns the default off) | session, repository, lane | no | a MERGED lane with no work planned after the merge: the PR read again, unmet criteria superseded by the merge (never met), its agents disposed of, DONE, then closed (`engine.sh`, `../../references/closing.md`) |
@@ -31,6 +33,7 @@ Every setting is **off by default**, except `close-on-merge` and `prune`, which 
 | `done` | a definition (`done.sh set --level`, the `definition-of-lane-done` skill): one `pr:` (draft, ready or merged, `base:` only with merged), `adversarial-review-clean`, `bot-approved` per bot, `custom` | the pattern's done | lane, session, repository, team, user (the first found wins, whole; copied at lane start) | no | what counts as done (`src/defn.sh`, `src/done.sh`); a team `pr: ready` acts only while auto-merge is on |
 | `stuck` | `HERDR_GRAPH_STUCK` state=seconds | planning 60, working 60, reviewing 45, landable 20, merged 5, done 10 min | user | no | recovery first, then one question; the retry clock's advice |
 | `cap` | `HERDR_GRAPH_CAP` number | none | user | no | the engine starts no agent past it |
+| `gh-log` | `HERDR_GRAPH_GH_LOG=on` | off | user (the environment of the loop and the scripts) | no | one line per gh call that runs, in `~/.local/state/herdr-graph/gh/calls.log`: the time, the caller, the first two gh arguments (`src/gh.sh`); to count the real calls |
 
 The repository file is `<checkout>/.herdr-graph/settings.yaml`, committed by the user. It may hold only the keys marked yes (`REPO_SETTING_KEYS` in `src/common.sh`); any other key there is ignored and said. Every session setting wins over it.
 
@@ -116,6 +119,10 @@ A message that is really theirs while AFK is on (the hook adds a reminder; the w
 2. Ask "still away?" in one AskUserQuestion: "Yes, stay AFK" or "No, I'm back". Under yes, do what they asked and stay on.
 3. On no, or on `/herdr-graph-engineering:afk off`: `session.sh afk off`, show the digest if not shown, `decide.sh seen`, then ask what waited, as the orchestrate skill's "When an event arrives" says.
 
+## `auto-ask`: Auto-ask
+
+Auto-ask is **on by default**, for the session only: `bash "../../scripts/session.sh" setting auto-ask on|off|status --session <session>`. While AFK is off, each new NEEDS YOU item reaches the orchestrator as an event that names the item id, and the orchestrator puts it to the user at once: one dialog for the items that came together, up to 4 questions, 2-4 options with a preview each, recommended first. Off restores the earlier behaviour: an unasked question only waits under NEEDS YOU. With AFK on, nothing changes. The detail: `../../references/auto-ask.md`.
+
 ## `auto-merge`: Auto-merge
 
 When you turn it on, also say what it allows, in these words: "I may merge this pull request after its gate and reviews pass. A draft pull request is marked ready first."
@@ -167,7 +174,7 @@ Auto-close is **off by default**. A setting persists across sessions and compact
 
 `engine.sh tick` then runs `engine.sh close` for a DONE lane that is not paused: it releases what the lane created and closes it, with the close checks of the orchestrate skill's closing reference, "Close". Never `--force`; the branch is kept; each close is recorded for the user (`decide.sh digest`). A refused close keeps the lane DONE and names the reason. `bash "../../scripts/restore.sh" --lane L --repo R` (the panel's `[restore]`) brings a closed lane back with its worktree and its agent.
 
-With auto-close off, a lane closes only on the user's yes (`engine.sh close --yes`).
+With auto-close off, a lane closes only on the user's yes (`engine.sh close --yes`). No setting force-closes a lane: only the user's explicit word, through the `force-close-lane` skill (`engine.sh close --force --yes`).
 
 An investigate lane never closes by itself, even with auto-close on: it goes to DONE and waits for the user to close it and dispose of its agent (`engine.sh close --yes`), so its report and agent stay at hand for questions.
 

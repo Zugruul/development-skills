@@ -127,3 +127,21 @@ HUMAN_JQ='
     def afk_decides($g; $n; $tiers): ($tiers | index(if posting($g; $n) then 1 else 2 end)) != null;
     def afk_waits($l; $n): any(($l.questions // [])[]; .answer == null and (.node // "") == $n and .source == "afk-waits");
 '
+
+# auto-ask (on by default; session scope only): while AFK is off, each new NEEDS YOU item reaches the
+# orchestrator as an event that says to put it to the user at once (references/auto-ask.md).
+# "on (session)" or "off (session)" from the user's command, "off (user)" from HERDR_GRAPH_AUTO_ASK=off,
+# else "on (default)".
+autoask_state() { # session
+    case "$(session_json "$1" | jq -r '.autoask // ""')" in
+        on) echo "on (session)" ;;
+        off) echo "off (session)" ;;
+        *) if [ "${HERDR_GRAPH_AUTO_ASK:-}" = off ]; then echo "off (user)"; else echo "on (default)"; fi ;;
+    esac
+}
+
+# Whether auto-ask acts now: it is on and AFK is off (with AFK on, the AFK rules decide).
+autoask_active() { # session
+    case "$(autoask_state "$1")" in on*) ;; *) return 1 ;; esac
+    [ "$(afk_json "$1" | jq -r .state)" != on ]
+}

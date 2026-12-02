@@ -266,6 +266,8 @@ check "the context points at the skill's resume section" "After a compaction" "$
 check "it shows the user every setting and its value" "SETTINGS" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
 check "the settings message names auto-merge" "AUTOMERGE off" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
 check "the settings message names the feedback loop" "FEEDBACK off" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
+check "the settings message names prune" "PRUNE " "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
+check "the settings message names auto-compact" "AUTOCOMPACT " "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
 check "the context holds the settings too" "SETTINGS (/herdr-graph-engineering:settings" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$out" 2>&1)"
 r session setting auto-merge on >/dev/null 2>&1
 out="$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | r resume --hook session-start 2>&1)"

@@ -45,6 +45,8 @@ export interface PanelState {
   readonly seen: ReadonlyMap<string, string> | null;
   /** NEEDS YOU items whose command exited 0, hidden until the engine agrees (model/addressed.ts). In memory only. */
   readonly addressed: Addressed;
+  /** The id of the PR row under the mouse pointer, or null. */
+  readonly hoverId: string | null;
 }
 
 export type Effect =
@@ -104,6 +106,7 @@ export const INITIAL: PanelState = {
   zoom: false,
   seen: null,
   addressed: new Map(),
+  hoverId: null,
 };
 
 /** The one thing an effect acts on: two effects with the same target never run at once. */
@@ -381,6 +384,10 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'wheel':
       return [{...state, scroll: clampScroll(state.scroll + intent.lines * WHEEL_STEP, ctx.rows.length, ctx.listHeight)}, null];
     case 'click': return click(state, intent.line, intent.col, ctx);
+    case 'hover': {
+      const hoverId = hoverAt(state, intent.line, intent.col, ctx);
+      return [hoverId === state.hoverId ? state : {...state, hoverId}, null];
+    }
     case 'text': case 'erase': case 'submit':
       return [state, null];
   }
@@ -422,6 +429,15 @@ function click(state: PanelState, line: number, col: number, ctx: Context): [Pan
   }
   // A second click on the selected row acts on it, as Enter does.
   return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
+}
+
+/** The id of the PR row at a list line and column, or null: the hover style shows on that row only. */
+function hoverAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
+  const {listTop, listRows, listWidth} = ctx.layout;
+  const at = line - listTop;
+  if (at < 0 || at >= listRows || col < 0 || col >= listWidth) return null;
+  const row = ctx.rows[listScroll(state, ctx) + at];
+  return row?.kind === 'pr' ? row.id : null;
 }
 
 /**

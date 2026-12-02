@@ -85,11 +85,11 @@ export function createStore(
       const ctx = contextOf(state);
       const [next, effect] = update(state, intent, ctx);
       // a key press or a click is a look: what is on screen now is seen (built once per lanes map)
-      if (intent.type !== 'wheel' && ctx.lanes !== seenOf) {
+      if (intent.type !== 'wheel' && intent.type !== 'hover' && ctx.lanes !== seenOf) {
         seenOf = ctx.lanes;
         seenMap = new Map([...ctx.lanes].map(([k, l]) => [k, laneSignature(l)]));
       }
-      set(intent.type === 'wheel' || next.seen === seenMap ? next : {...next, seen: seenMap});
+      set(intent.type === 'wheel' || intent.type === 'hover' || next.seen === seenMap ? next : {...next, seen: seenMap});
       if (effect) run(effect);
     },
     settled: () => running,

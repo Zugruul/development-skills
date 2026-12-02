@@ -17,7 +17,8 @@ Read every available pattern's `when:` line (the repository's `.herdr-graph/patt
 | asks to implement, add, fix, change, remove, refactor, update something | `solo` |
 | is an improvement lane the feedback loop offered and the user accepted (never an ordinary idea) | `improve` |
 | the same, and the user asks for a review or a second opinion, or the change touches security, authentication, data deletion or migration, money, or a public interface | `pair` |
-| an urgent fix: asks for `fast` by name, or says fast, urgent or hotfix, or wants the pull request as soon as possible | `fast` |
+| a fast fix: asks for `fast` by name, or says fast, or wants the pull request as soon as possible, with the gate still run | `fast` |
+| a hotfix: asks for `hotfix` by name, or says hotfix or urgent | `hotfix` (`--input merge=off` when the user wants no merge: the lane ends at the open pull request; details in `hotfix.md`) |
 | is a user-facing change and the user wants to see a plan or a UI preview before implementation | `preview` |
 | asks for an atomic **lane**, **atomic commits** or **commit-by-commit review**, or a draft pull request from the start that grows | `atomic` |
 | asks why, how, where, what, whether; asks to investigate, find out, explain, compare, check | `investigate` |
@@ -28,13 +29,13 @@ Read every available pattern's `when:` line (the repository's `.herdr-graph/patt
 | fits none, or would need steps no pattern has | `plan`: a planner drafts a custom graph; the user approves it before it runs |
 | fits two | ask the user, naming the candidates |
 
-Pick the **smallest** pattern that does the job. One agent is the default; more agents only when the pattern says so. Never pick `fast` by default: only when the user asked for it in the words above. It still has a focused test and the gate; it only opens the draft pull request before the gate runs.
+Pick the **smallest** pattern that does the job. One agent is the default; more agents only when the pattern says so. Never pick `fast` by default: only when the user asked for it in the words above. It still has a focused test and the gate; it only opens the draft pull request before the gate runs. Never pick `hotfix` by default either: only for the words above. It has no gate and no review node, and with auto-merge on it merges at once; when in doubt between `fast` and `hotfix`, ask.
 
 About `atomic`:
 
 - "Atomic" as a property of the code does **not** match: "make the file write atomic" is `solo`.
 - On your own judgement, recommend `atomic` only for a change with several separate steps that a person will review commit by commit. For a small change, recommend `solo`.
-- Urgent stays `fast`. "Plan first" stays `preview`.
+- Urgent stays `fast` or `hotfix` (hotfix and urgent: `hotfix`). "Plan first" stays `preview`.
 - If `pair` and `atomic` both fit, ask.
 - It is only a recommendation: an `atomic` lane starts only from the user's answer to the lane type question (the orchestrate skill, "The atomic lane").
 
@@ -88,7 +89,7 @@ push_url() { # remote -> its push URL, without a user name or token
 ## 5. Branch and worktree
 
 - Make the lane's checkout with the `herdr:worktree` skill (`herdr worktree create`): it is what Herdr links to the repository, and what cleanup removes with `herdr worktree remove`. A workspace from `herdr workspace create` has no such link. A standalone clone is only for when the user asks for one; its lanes are still visible through the registry `lane.sh new` writes.
-- Changing patterns (`solo`, `pair`, `fast`, `preview`, `atomic`): branch `feat/<lane>`, base a freshly fetched `origin/<main branch>`.
+- Changing patterns (`solo`, `pair`, `fast`, `preview`, `atomic`), and `hotfix`: branch `feat/<lane>`, base a freshly fetched `origin/<main branch>`.
 - The `improve` pattern changes files too, and takes the same branch and base.
 - Read-only patterns (`investigate`, `plan`): branch `look/<lane>` from the same base. It exists so the checkout is the lane's alone.
 - Review patterns: one worktree per pull request at its head. Fetch the head first (`git fetch origin pull/<n>/head:look/pr-<n>` on GitHub, which also works for forks), then a worktree on `look/pr-<n>`. A merged pull request gets no worktree and no review: it is read from the default branch as reference only.

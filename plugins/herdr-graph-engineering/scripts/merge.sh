@@ -37,6 +37,10 @@
 #   (the lane is done); the pull request is open, from the lane's branch, at the checkout's head,
 #   the checkout clean; no changes requested or review required; no conflict; every CI check
 #   passed (but see billing, below).
+# A hotfix lane (stored pattern hotfix): no gate is needed and CI is not waited for (its implementer
+# reviewed its own diff once); a node marked after_merge (its assert) is left out. Everything else
+# holds: the recorded pull request, a clean pushed checkout, the version above the base, no conflict,
+# no changes requested, GitHub's own rules.
 # --method: squash by default; for an atomic lane (stored pattern atomic) rebase, and it checks,
 # before anything changes: for rebase, (1) the repository permits it, (2) <base>..<head> holds no
 # merge commit, (3) GitHub says rebaseable; with no --method, (4) no lane note accept-broken names
@@ -250,7 +254,7 @@ fi
 case "$(jq -r "$STATE_JQ$DONE_JQ"' def_end' <<<"$l")" in
     draft | ready) no "the definition ends before the merge (pr: $(jq -r "$STATE_JQ$DONE_JQ"' def_end' <<<"$l"))" "nothing to merge: the lane is done without it" ;;
 esac
-bad="$(jq -r "$STATE_JQ$DONE_JQ"'. as $l | [.graph | keys_unsorted[] | select(. as $n | $l | node_ok($n) | not)] | join(", ")' <<<"$l")"
+bad="$(jq -r "$STATE_JQ$DONE_JQ"'. as $l | [.graph | keys_unsorted[] | select($l.graph[.].after_merge != true) | select(. as $n | $l | node_ok($n) | not)] | join(", ")' <<<"$l")"
 if [ -n "$bad" ]; then
     # a ready gate waits for nobody but the orchestrator (ready.sh says which are ready)
     start="$(bash "$HERE/ready.sh" --repo "$repo" --lane "$lane" 2>/dev/null | awk '$1 == "READY" && $3 == "gate" {print $2}' | jq -Rcn '[inputs]')"
@@ -271,7 +275,8 @@ if [ -n "$bad" ]; then
     [ -n "$skip" ] || land=land
     no "nodes not passed: $bad" "${todo:-finish or retry them}" "$land"
 fi
-jq -e 'any(.graph[]; .gate)' >/dev/null <<<"$l" || no "the lane's graph has no gate: nothing was verified" "the user merges"
+# a hotfix lane has no gate: its implementer's one self-review is its check (patterns/hotfix.yaml)
+[ "$pattern" = hotfix ] || jq -e 'any(.graph[]; .gate)' >/dev/null <<<"$l" || no "the lane's graph has no gate: nothing was verified" "the user merges"
 # "ask <n>: ..." is the form of a missing brief ask (orchestrate, "Check the brief before done")
 # the definition's bots (engine.sh reads their reviews into .facts.bots; UNKNOWN never passes)
 bots="$(jq -r "$STATE_JQ$DONE_JQ"' bot_lines | join("; ")' <<<"$l")"
@@ -361,6 +366,11 @@ pj_merge() {
     case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE) ;; CONFLICTING) no "the pull request has a conflict" "merge $base into the branch, resolve, push" ;; *) no "GitHub has not said yet whether it can merge" "sweep again later" land ;; esac
     # whether each GitHub check counts: billing and ignore-ci (src/ci.sh, the one place)
     ci_verdict "$pj" "$session" "$repo" "$lane"
+    # a hotfix lane does not wait for CI (it ignores the gates); GitHub's own required checks still hold
+    hotci=""
+    if [ "$pattern" = hotfix ] && [ -n "$CI_FAILED" ]; then
+        hotci="$CI_FAILED" CI_FAILED="" CI_RUNNING=0
+    fi
     [ "$CI_RUNNING" -eq 0 ] || land=land
     # checks that only still run can land; a failed one waits for a fix
     [ -z "$CI_FAILED" ] || no "CI checks not passed: $CI_FAILED" "wait for CI, or fix the failing check and push" "$land"
@@ -374,6 +384,7 @@ pj_merge() {
             passed="every CI check that counts passed; skipped: $CI_SKIPPED"
         fi
     fi
+    [ -z "$hotci" ] || { skipped="$skipped (CI not waited for, hotfix: $hotci)"; passed="it is a hotfix lane, which does not wait for CI (not passed: $hotci)"; }
 }
 pj_merge
 
@@ -475,7 +486,7 @@ merged_url="$url" hold=false
 gh_cache_patch "$repo" "$url" "$(jq -cn --arg now "$(now)" '{state: "MERGED", mergedAt: $now}')"
 verdict false "the pull request is MERGED" "engine.sh tick settles it"
 bash "$HERE/decide.sh" add --by merge --session "$session" --class merge --lane "$lane" --repo "$repo" \
-    --what "merged $url ($method) at ${head:0:7}" --why "its gate and reviews hold for that commit, and $passed" \
+    --what "merged $url ($method) at ${head:0:7}" --why "$(if [ "$pattern" = hotfix ]; then echo "it is a hotfix lane (no gate; its implementer reviewed its own diff)"; else echo "its gate and reviews hold for that commit"; fi), and $passed" \
     --source "auto-merge $state" --reversible partly --undo "revert the merge with a new pull request" >/dev/null ||
     echo "NOT RECORDED: tell the user $url was merged" >&2
 bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --text "auto-merged $url at ${head:0:7}" >/dev/null 2>&1 || true

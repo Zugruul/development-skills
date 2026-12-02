@@ -121,8 +121,11 @@ nr lane node --repo "$N_CLONE" --lane lane-reg --node investigate --status runni
 nst '{}'
 check "drift.sh sweeps it" "DRIFT lane-reg/investigate gone" "$(nr drift 2>&1)"
 check "resume.sh lists it" "lane lane-reg" "$(nr resume 2>&1)"
+# a read-only lane is asked only for the pull requests it names, not its branch (#690)
+nr lane set --repo "$N_CLONE" --lane lane-reg --key pr --value https://github.com/o/r/pull/7 >/dev/null
 nr ghfacts fetch >/dev/null 2>&1
-check "the facts fetcher asks for its pull requests" 'headRefName: "feat/swept"' "$(cat "$N_TMP/gh.log")"
+check "the facts fetcher asks for its pull requests" 'pullRequest(number: 7)' "$(cat "$N_TMP/gh.log")"
+nr lane set --repo "$N_CLONE" --lane lane-reg --key pr --value "" >/dev/null
 printf '{"number":7,"url":"https://github.com/o/r/pull/7","headRefName":"feat/swept","state":"OPEN"}' >"$N_TMP/pr-7.json"
 check "review-owner.sh finds its owner" "OWNER $N_CLONE lane-reg" "$(nr review-owner --pr https://github.com/o/r/pull/7 2>&1)"
 

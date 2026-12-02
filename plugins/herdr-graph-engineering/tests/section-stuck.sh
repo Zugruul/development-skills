@@ -32,6 +32,52 @@ ks engine pause --repo "$K_REPO" --lane ps >/dev/null 2>&1
 sleep 3
 check "a paused lane never escalates" "" "$(ks engine tick --repo "$K_REPO" 2>&1 | grep 'DO ps stuck')"
 
+echo "== stuck: a lane paused until another lane merges is not stuck =="
+ks lane new --repo "$K_REPO" --lane pu --pattern solo --idea x --gate true >/dev/null
+ks engine pause --repo "$K_REPO" --lane pu --until st >/dev/null 2>&1
+sleep 3
+out="$(ks engine tick --repo "$K_REPO" 2>&1)"
+check_absent "no recovery line" "pu stuck" "$out"
+check "no question" "0" "$(kl pu '[(.questions // [])[] | select(.kind == "stuck")] | length')"
+
+echo "== stuck: a known cause with a safe action is steered, never a question =="
+# landable under auto-merge with no GitHub facts: refresh them, again each limit
+ks lane new --repo "$K_REPO" --lane lf --pattern solo --idea x --gate true --branch feat/lf >/dev/null
+ks lane set --repo "$K_REPO" --lane lf --key pr --value https://github.com/o/r/pull/5 >/dev/null
+for nd in impl tests; do ks lane node --repo "$K_REPO" --lane lf --node "$nd" --status "done" --result pass >/dev/null 2>&1; done
+ks session automerge on --repo "$K_REPO" --lane lf --session graph >/dev/null
+ks engine tick --repo "$K_REPO" >/dev/null 2>&1
+check "the lane is landable" "landable" "$(kl lf .state)"
+sleep 3
+out="$(ks engine tick --repo "$K_REPO" 2>&1)"
+check "unknown PR facts: the action refreshes them" "DO lf stuck in landable" "$out"
+check "naming the command and the fetcher's error" "refresh the GitHub facts: engine.sh facts --refresh --lane lf (PR facts unknown: no GitHub facts yet" "$out"
+sleep 3
+out="$(ks engine tick --repo "$K_REPO" 2>&1)"
+check "one limit later: the action again" "refresh the GitHub facts" "$out"
+check_absent "not a question" "ASK lf" "$out"
+check "no stuck question on the lane" "0" "$(kl lf '[(.questions // [])[] | select(.kind == "stuck")] | length')"
+# a gate that fails only on main's baseline: pause until main is fixed
+printf 'echo "FAIL old thing"\nexit 1\n' >"$K_REPO/fail.sh"
+git -C "$K_REPO" add fail.sh && git -C "$K_REPO" -c user.name=t -c user.email=t@t commit -q -m fail
+ks baseline run --repo "$K_REPO" --ref main --cmd "bash fail.sh" >/dev/null 2>&1
+ks lane new --repo "$K_REPO" --lane bl --pattern solo --idea x --gate "bash fail.sh" >/dev/null
+ks lane node --repo "$K_REPO" --lane bl --node impl --status "done" --result pass >/dev/null 2>&1
+ks lane node --repo "$K_REPO" --lane bl --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
+mkdir -p "$K_DIR/gates/bl"
+printf 'FAIL old thing\n' >"$K_DIR/gates/bl/tests.1.log"
+jq -n --arg l "$K_DIR/gates/bl/tests.1.log" --arg d "$K_REPO" '{lane: "bl", node: "tests", run: "1", log: $l, dir: $d, exit: 1}' >"$K_DIR/gates/bl/tests.json"
+sleep 3
+out="$(ks engine tick --repo "$K_REPO" 2>&1)"
+check "a gate failing only on main's baseline: pause until main is fixed" "DO bl stuck in working" "$out"
+check "the action names the pause and the comparison" "pause until main is fixed: gate tests fails only on main's baseline (VS MAIN" "$out"
+sleep 3
+check_absent "never a question" "ASK bl" "$(ks engine tick --repo "$K_REPO" 2>&1)"
+# a new failure is no known cause: the usual recovery, then the user
+printf 'FAIL new thing\n' >"$K_DIR/gates/bl/tests.1.log"
+sleep 3
+check_absent "a failure not on main is not steered" "pause until main is fixed" "$(ks engine tick --repo "$K_REPO" 2>&1)"
+
 echo "== stuck: test_retry_loop_asks (the retry clock) =="
 ks lane new --repo "$K_REPO" --lane rl --pattern solo --idea x --gate true >/dev/null
 ks lane node --repo "$K_REPO" --lane rl --node impl --status "done" --result pass >/dev/null 2>&1

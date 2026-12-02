@@ -31,8 +31,8 @@
 #    for --gate-stall M minutes, default HERDR_GRAPH_GATE_STALL or 10, while its process tree
 #    uses no CPU: a pager, a prompt?); and
 #    or NO DRIFT.
-#    A finished pass|changes|fail, or a stopped, of an agent whose screen shows background work
-#    is no mismatch yet (judge_busy below; a "busy" ends after HERDR_GRAPH_BUSY_HOLD seconds,
+#    A stopped of an agent whose screen shows background work is no mismatch yet (a finished
+#    pass|changes|fail is one all the same: its RESULT line is said, so it is recorded) (judge_busy below; a "busy" ends after HERDR_GRAPH_BUSY_HOLD seconds,
 #    default 600, of clear reads, or with the agent's next turn). Printed instead:
 #      WORKING <lane>/<node> <agent>: working: background shell
 #    and, for a stuck lane (status.sh):  STUCK <lane>: stuck: N rounds; last cause: ...
@@ -117,8 +117,8 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
 }
 
 # The one judge of "finished or stopped, but work of its own still runs in the background": every
-# finished-* and stopped mismatch of a settled agent, whatever its claim came from. status.sh drops the ones whose
-# verdict in <lane folder>/busy.json is busy, so the events, the panel, resume.sh and this script
+# finished-* and stopped mismatch of a settled agent, whatever its claim came from. status.sh drops the stopped
+# ones whose verdict in <lane folder>/busy.json is busy (a RESULT line is never dropped), so the events, the panel, resume.sh and this script
 # agree. Verdicts are by agent state (status.sh's bgkey) and follow busy_verdict (src/result.sh).
 # A reading that is not busy after a busy one is kept in <lane folder>/busy-miss-<agent>.txt.
 judge_busy() { # lane folder, its finished nodes whose agents are idle or done (JSON)
@@ -127,6 +127,7 @@ judge_busy() { # lane folder, its finished nodes whose agents are idle or done (
     old="$(jq -c 'objects' "$file" 2>/dev/null)" || old=""
     [ -n "$old" ] || old="{}"
     [ "$2" != "[]" ] || return 0
+    judged=1
     while IFS=$'\x1f' read -r name key; do
         [ -n "$key" ] || continue
         prev="$(jq -c --arg k "$key" '.[$k] // empty' <<<"$old")"
@@ -153,7 +154,7 @@ judge_busy() { # lane folder, its finished nodes whose agents are idle or done (
         mv "$file.$$" "$file"
 }
 
-v="$(view)"
+v="$(view)" judged=0
 if command -v herdr >/dev/null 2>&1; then
     AGENT_LIST="$(herdr agent list 2>/dev/null)" || AGENT_LIST='{}'
     while IFS="	" read -r root; do
@@ -173,8 +174,8 @@ if command -v herdr >/dev/null 2>&1; then
             | select(.bgkey != "" and (.live == "idle" or .live == "done"))]' <<<"$v")"
     done < <(jq -r '[.[].root] | unique | .[]' <<<"$v")
     # the last read rebuilds view.json with the busy verdicts (a stopped no one judged is not said);
-    # with --quiet only that (the event path), and a cached read is unchanged
-    [ ${#cached[@]} -gt 0 ] || v="$(view)"
+    # with --quiet only that (the event path), and only when a verdict was judged; a cached read is unchanged
+    [ ${#cached[@]} -gt 0 ] || { [ "$quiet" -eq 1 ] && [ "$judged" -eq 0 ]; } || v="$(view)"
 fi
 [ "$quiet" -eq 0 ] || exit 0
 

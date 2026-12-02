@@ -34,4 +34,5 @@ export type Intent =
   /** A narrow pane: the detail takes the whole list area, or gives it back. */
   | {readonly type: 'zoom'}
   /** [start] on the selected NEEDS YOU item: hand it to its orchestrator. */
-  | {readonly type: 'start'};
+  | {readonly type: 'start'}
+  | {readonly type: 'hover'; readonly line: number; readonly col: number};

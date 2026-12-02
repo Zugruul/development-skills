@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # src/pattern.sh -- sourced after src/common.sh; not run by itself.
 # The pattern language, frozen: four node types (agent, gate, human, pr: draft) and three edge
-# kinds (needs, when, retry with an optional max; no default limit). No expressions.
+# kinds (needs, when, retry with an optional max; no default limit). No expressions. A node may be
+# marked after_merge: true: it starts only once the lane's pull request merged (hotfix's assert), and
+# a node before the merge never needs one after it.
 #   pattern_problems JSON REPO -> one problem per line on stdout, nothing when valid
 
 # shellcheck disable=SC2016  # $p and $n are jq variables
@@ -23,12 +25,15 @@ PATTERN_JQ='
       (if $types != 1 then "node \($n): needs exactly one of agent, gate, human, pr" else empty end),
       (if $v | has("pr") and $v.pr != "draft" then "node \($n): pr must be draft (only draft pull requests are opened, by the implementer of the lane)" else empty end),
       (if $v | has("access") and ($v | has("agent") | not) then "node \($n): access is only for agent nodes" else empty end),
-      ($v | keys - ["agent", "gate", "human", "pr", "kind", "kind_rule", "brief", "needs", "when", "retry", "access"] | .[] | "node \($n): unknown key \(.)"),
+      ($v | keys - ["agent", "gate", "human", "pr", "kind", "kind_rule", "brief", "needs", "when", "retry", "access", "after_merge"] | .[] | "node \($n): unknown key \(.)"),
       (if $v | has("kind_rule") then (if ($v.kind_rule | type) == "string" and ($v.kind_rule | test("^[a-z][a-z0-9-]*$")) then empty else "node \($n): kind_rule is other or a kind name" end) else empty end),
       (($v.needs // []) | if type != "array" then "node \($n): needs must be a list" else .[] | select(IN(names[]) | not) | "node \($n): needs unknown node \(.)" end),
       (if $v | has("when") then (if ($v.when | IN("pass", "changes", "fail")) then empty else "node \($n): when must be pass, changes or fail" end) else empty end),
       (if $v | has("when") and (($v.needs // []) | length) == 0 then "node \($n): when needs a needs list" else empty end),
       (if $v | has("access") and ($v.access | IN("read", "write") | not) then "node \($n): access must be read or write" else empty end),
+      (if $v | has("after_merge") and (($v.after_merge | type) != "boolean") then "node \($n): after_merge must be true or false" else empty end),
+      (if ($v.after_merge // false) != true then (($v.needs // []) | arrays | .[] | select((nodes[.] | objects | .after_merge) == true)
+         | "node \($n): needs \(.), which runs after the merge; mark \($n) after_merge too") else empty end),
       (if $v | has("retry") then
         ($v.retry | if type != "object" then "node \($n): retry must be a map" else
           (if (.to | IN(names[])) then empty else "node \($n): retry.to must name a node" end),

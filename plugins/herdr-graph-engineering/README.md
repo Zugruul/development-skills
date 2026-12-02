@@ -64,6 +64,7 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 | `auto-merge` | `on` or `off`, for the session, one repository or one lane: while on, the orchestrator may merge a lane's pull request after its gate and reviews pass. Off by default |
 | `auto-done` | `on` or `off`, for the session, one repository or one lane: while on, a finished, ready lane's agent is disposed of without asking (DONE). Off by default |
 | `auto-close` | `on` or `off`, for the session, one repository or one lane: while on, a DONE lane's worktree is removed without asking when every removal check holds (CLOSED). Off by default |
+| `force-close-lane` | Force-closes one lane from any state (also working, paused, with open questions or running agents), only on your explicit word, after one confirm question: its agents are disposed of (also working ones), its tabs closed, its open questions withdrawn, your words recorded, CLOSED (`engine.sh close --force --yes`). The branch and the pull request stay; a checkout with changes stays (`KEPT`). `references/closing.md`, "Force close" |
 | `auto-update` | `on`, `off` or `status`, for the session or one repository: while on, a merge in the repository the installed plugins come from updates them at once. Off by default |
 | `auto-compact` | `on [percentage]`, `off` or `status`: compacts the orchestrator's chat by itself at a share of its context, 40% recommended (the orchestrator asks once at its start). It writes only the local settings of the folder the orchestrator starts in, after a backup; lane agents keep the default. Off by default |
 | `ignore-ci-gates` | `on`, `off` or `status`, for the repositories, the session or one lane: while on, a failed or running GitHub CI check does not stop auto-merge (`src/ci.sh`); the local gate stays the gate, and a check GitHub itself requires still makes GitHub refuse the merge. A committed `.herdr-graph/settings.yaml` may set `ignore-ci` and `gate` for a repository; any other key there is ignored |
@@ -77,7 +78,7 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 
 GitHub's limits are per user, so the GitHub cost grows with repositories, not with lanes. One fetcher per user (`ghfacts.sh fetch`, from the timer) sends one batched GraphQL query per repository at most every `HERDR_GRAPH_GH_EVERY` seconds (60) while a wanted pull request is OPEN. A repository whose lanes only wait for a pull request on their branch is read every `HERDR_GRAPH_GH_IDLE_EVERY` seconds (150, 24 queries per hour); `engine.sh facts --refresh` still fetches at once (15 s gap). Only a lane that can open a pull request (a node with `access: write`, a `pr` node, or a done criterion `draft-pr` or `pr`) is read by its branch; a read-only lane (investigate, plan) is read only for the pull requests it names. It reads every pull request a lane names: state, head, draft, review decision, reviews, mergeable, the CI checks, who merged, and whether the repository permits rebase. It writes `<git-common-dir>/herdr-graph/gh-facts.json`. Ticks, events, the panel, `merge.sh check` and the merge sweep read only that cache. The only direct calls left are the writes (`gh pr ready`, `gh pr merge`), one fresh `gh pr view` of the one pull request right before `merge.sh run` merges it, and reads that never change and are kept in the cache (a failed check run's billing annotations; for an atomic lane, `rebaseable` once per head). The ETag request on the pull request list is off (`HERDR_GRAPH_GH_ETAG=1` turns it on): a finished CI check does not change that list, so a `304` would hide it.
 
-Every `gh` call goes through `scripts/src/gh.sh`: one rate budget per user (a lock and `~/.local/state/herdr-graph/gh/budget`), at most `HERDR_GRAPH_GH_BURST` calls at once (5) and `HERDR_GRAPH_GH_PER_MIN` a minute (20; `0` turns the rate off). A call with no token waits up to `HERDR_GRAPH_GH_WAIT` seconds (20) for the next one, else it does not run (exit 76, `GitHub calls wait: ...`). A rate-limit answer (HTTP 429, a primary or secondary limit, abuse detection) stops every call of the user until `Retry-After`, else `x-ratelimit-reset`, else 60 s doubled per limited answer, at most 15 min. Nothing retries in a loop. The panel shows `GitHub facts stale ...` meanwhile. Each stored error keeps gh's own message.
+Every `gh` call goes through `scripts/src/gh.sh`: one rate budget per user (a lock and `~/.local/state/herdr-graph/gh/budget`), at most `HERDR_GRAPH_GH_BURST` calls at once (5) and `HERDR_GRAPH_GH_PER_MIN` a minute (20; `0` turns the rate off). A call with no token waits up to `HERDR_GRAPH_GH_WAIT` seconds (20) for the next one, else it does not run (exit 76, `GitHub calls wait: ...`). A rate-limit answer (HTTP 429, a primary or secondary limit, abuse detection) stops every call of the user until `Retry-After`, else `x-ratelimit-reset`, else 60 s doubled per limited answer, at most 15 min. Nothing retries in a loop. The panel shows `GitHub facts stale ...` meanwhile. Each stored error keeps gh's own message. To count the calls, `HERDR_GRAPH_GH_LOG=on` (off by default) writes one line per call that runs to `~/.local/state/herdr-graph/gh/calls.log` (the time, the caller, the first two gh arguments); each fetch also stores its GraphQL cost (`rateLimit`) in `gh/status.json`, `.rate_limit`.
 
 Old plugin versions are sunset: update every client (auto-update does all four: Claude Code, Herdr, Codex and OpenCode); `engine.sh migrate` converts each old lane file once.
 
@@ -86,7 +87,7 @@ Old plugin versions are sunset: update every client (auto-update does all four: 
 | | |
 |---|---|
 | **Lane** | One idea. One Herdr workspace (labelled with the lane name), one branch. |
-| **Pattern** | A small YAML graph: `agent`, `gate`, `human` and `pr` (`pr: draft`: by that point the lane's implementer has pushed its branch and opened or updated the draft pull request; the orchestrator checks and records it) nodes; `needs`, `when` and `retry` (with a `max`) edges; `done` checks. Frozen: no other keys, no expressions. |
+| **Pattern** | A small YAML graph: `agent`, `gate`, `human` and `pr` (`pr: draft`: by that point the lane's implementer has pushed its branch and opened or updated the draft pull request; the orchestrator checks and records it) nodes; `needs`, `when` and `retry` (with a `max`) edges; `after_merge: true` on a node that runs only once the pull request merged (a node before the merge never needs one); `done` checks. Frozen: no other keys, no expressions. |
 | **Role** | The brief an agent node gets: Markdown with frontmatter (`name`, `description`, `kind` preference list, `access`). The orchestrator sends its body, then a `## Brief` section for the node (checkout and base, goal, numbered asks, your constraints, the exact gate command, notes), in the shape of [`references/brief-format.md`](references/brief-format.md): a recommended template, not a strict schema. |
 | **Lane file** | `<git common dir>/herdr-graph/<lane>.yaml`: only what Herdr and git cannot show (idea, graph copy, approved gate command, node results, retries, phase goals, open question, owner, history). Written only by `lane.sh`, under a lock. |
 
@@ -100,11 +101,12 @@ Shipped patterns:
 |---|---|
 | `solo` | implementer → tests gate (retry up to 3) → draft pull request |
 | `pair` | the same, then a read-only reviewer of another kind; `changes` sends the work back to the implementer (up to 2) |
-| `fast` | urgent fixes, only when you ask (fast, urgent, hotfix, pull request ASAP): the smallest fix with a focused test → the draft pull request opens at once (`pr` node) → tests gate; a failure goes back to the implementer (up to 3) and the fix is pushed to the same pull request |
+| `fast` | fast fixes, only when you ask (fast, pull request ASAP): the smallest fix with a focused test → the draft pull request opens at once (`pr` node) → tests gate; a failure goes back to the implementer (up to 3) and the fix is pushed to the same pull request |
+| `hotfix` | hotfixes, only when you ask (hotfix, urgent): `hotfix-implementer` makes the smallest fix with a focused test, reviews its own diff once (a checklist in its output) and opens the draft pull request (`pr` node). No gate, no review node. With auto-merge on, `merge.sh` merges it at once, without a gate pass or CI (the other merge conditions hold); then an `asserter` (an `after_merge` node) reruns the focused test on the base, and a fail asks you. `--input merge=off` ends the lane at the open pull request. Priority `emergency`: never held in the merge queue. See `references/hotfix.md` |
 | `preview` | user-facing changes you want to see first: a read-only plan with an HTML preview → adversarial review (`changes` goes back to the plan) → you approve (the approval question; "Request changes" goes back to the plan) → implementer → adversarial review of the change (`changes` goes back to the implementer) → tests gate → draft pull request. No retry limit: the retry clock asks you after its time |
 | `atomic` | a change you follow commit by commit: an empty commit opens the draft pull request → `atomic-implementer` commits one complete change at a time, checks it and pushes it → the pull request is updated → a quick command passes at each commit alone (`commits`, no retry) → tests gate → review rounds, one commit per finding (gate failures and reviews share 6 retries). Only your answer to the lane type question starts it. See "Atomic lanes" |
 | `improve` | the feedback loop's improvement lanes only: implementer → tests gate → a read-only reviewer of another kind that checks existing expertise is preserved; `changes` sends the work back (up to 2) |
-| `investigate` | a read-only investigator writes a report |
+| `investigate` | a read-only investigator writes a report; the engine records its finished pass when the report file exists, and the lane is DONE (never closed by itself, even with auto-close on). Each line of the report's `## Action items` section becomes one item under NEEDS YOU, with the lane and the report, to start, hand off or dismiss; the DONE lane shows `N action items open` until none is left |
 | `review` | a pull request reviewer drafts → you approve → a poster posts one grouped `COMMENT` review whose body is the summary, verified |
 | review stack | `make-review-stack.sh` writes the graph for related pull requests: one reviewer each in parallel → a cross-PR check → you approve → one poster each |
 | `plan` | a planner drafts a custom graph; you approve it before it runs |
@@ -198,7 +200,8 @@ A new agent often stops before its brief: folder trust, imports of instruction f
 ```text
 lane.sh new|show|list|node|step|reject|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|close|clear|restore   the only writer of lane files
 session.sh set|add|del|show|find|afk|automerge|autoupdate  the only writer of the orchestrator's session file (decide.sh writes its decisions)
-start.sh [--scratch DIR]                                the orchestrator's first command: its session file
+start.sh [--scratch DIR]                                the orchestrator's first command: its session file, then preflight.sh
+preflight.sh [--session S]                              the tools the installed plugins need (socat for ui-design): install without a prompt, else one NEEDS YOU item
 notify.sh reconcile|take|push|signal|tick|sweep|list|gate|promptwhat wakes the orchestrator, once, and the push fallback
 events.sh log|watch|hook add|list|remove|log [filters]   follow the events from outside: print, watch, or run a command for each match
 await.sh [--session S] [--hook [--client claude|opencode]]
@@ -208,7 +211,7 @@ signal.sh herdr                                         the Herdr plugin's event
 adopt.sh --agent A --idea T --access read|write         watch an agent started outside the graph
 decide.sh add|list|digest|seen                          decisions made without you, and the list you see
 merge.sh check|run --lane L | sweep                     the only way the orchestrator merges (auto-merge on)
-bump-at-merge.sh [--repo CHECKOUT] [--base REF]          set plugin versions from the base, right before a merge
+bump-at-merge.sh [--repo CHECKOUT] [--base REF] [--plugin NAME] [--exclude REF]   set plugin versions from the base, right before a merge (--plugin: that one only; --exclude: leave the commits REF has out of the step)
 commit-check.sh [--lane L --repo R] [--commit SHA]      atomic: the quick command passes at each commit alone (no --commit: the commits gate)
 findings-check.sh --commit SHA --open IDS | --lane L --repo R --require IDS   atomic: one review finding, one commit
 self-update.sh run|merged --pr URL|report               update the installed plugins from their marketplace repository (auto-update)
@@ -230,6 +233,7 @@ guard.sh check --repo DIR --base REF [--allow FILE]     the preservation check: 
 status.sh [--text|--line|--json] [--fetch]              the picture of every lane (display, tab bar), lane files plus live agents; gh only with --fetch
 drift.sh [--repo R] [--quiet] [--gate-stall M]          where lane files, live agents and gates disagree, with the command to fix it
 check-pattern.sh (FILE | --name P)                      validate a pattern
+video-preflight.sh [--cli CMD]                          browser-check video: install Playwright's bundled ffmpeg, VIDEO READY or VIDEO UNAVAILABLE
 lane-types.sh --recommend P [--stack] [--custom N]      every lane type for the lane type question, ranked, recommended first
 make-review-stack.sh --pr URL --pr URL ... --out FILE    the graph for reviewing related pull requests
 review-owner.sh --pr URL                                the open lane (any repository) and live agent that own a reviewed pull request
@@ -495,7 +499,7 @@ The orchestrator is one long chat. When the client compacts it, the conversation
 /compact Keep: that I am the graph orchestrator (herdr-graph-engineering:orchestrate), my session name, and every user decision not yet written with lane.sh or session.sh. Lane and session state is in the files: after compacting, run resume.sh and follow it.
 ```
 
-**OpenCode** does it through `opencode/herdr-graph.js`: `experimental.session.compacting` writes the snapshot, and after `session.compacted` the block goes back into the chat as a message that starts no turn. Where no hook or plugin runs, after a compaction or in a new session run `bash <plugin>/scripts/resume.sh` (or start the orchestrate skill again, which runs it first).
+**OpenCode** does it through `opencode/herdr-graph.js`: `experimental.session.compacting` writes the snapshot, and after `session.created` (a new orchestrator chat, not a subagent) and `session.compacted` the block, with every setting, goes back into the chat as a message that starts no turn. Where no hook or plugin runs, after a compaction or in a new session run `bash <plugin>/scripts/resume.sh` (or start the orchestrate skill again, which runs it first).
 
 ### Compacting at 40%
 

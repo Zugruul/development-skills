@@ -9,7 +9,7 @@ Plugins that teach coding agents to work in [Herdr](https://herdr.dev) and to de
 | [`herdr`](plugins/herdr/README.md) | Worktrees, agents, prompts, listening and status in Herdr | `herdr`, `bash`, `jq`, `git` |
 | [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md) | One orchestrator chat; each idea is a lane running a small graph to its definition of done | `herdr` plugin, `jq`, `yq`, `git` |
 | [`herdr-simple-orchestrate`](plugins/herdr-simple-orchestrate/README.md) | Deprecated: the old orchestrator role and multi-PR code review | `herdr` plugin |
-| [`ui-design`](plugins/ui-design/README.md) | Mock UI options and let the human decide | `bash`, `jq`, `git`, `socat` |
+| [`ui-design`](plugins/ui-design/README.md) | Mock UI options and let the human decide | `bash`, `jq`, `git`, `socat` (else `node` or `python3`) |
 
 ## Client support
 
@@ -148,6 +148,7 @@ plugin**, `jq`, `yq` and `git`. See
 | `auto-merge` | While on (off by default), the orchestrator may merge a lane's pull request after its gate and reviews pass |
 | `auto-done` | While on (off by default), a finished lane's agent is disposed of without asking |
 | `auto-close` | While on (off by default), a DONE lane's worktree is removed without asking |
+| `force-close-lane` | Force-closes one lane from any state on your explicit word; the branch and a checkout with changes stay |
 | `auto-update` | While on (off by default), a merge in the repository the installed plugins come from updates them at once |
 | `feedback-loop` | While on (off by default), lanes' lessons become improvement pull requests, never with task details |
 
@@ -184,7 +185,7 @@ elements, and the answer comes straight back. Every page passes an
 accessibility audit in both themes (WCAG contrast, real semantics, target size,
 input purpose, axe-core), carries a `data-testid` on every control, and is
 translated when asked. Standalone: no workflow, tracker or other plugin; other
-skills call it by name. Needs `bash`, `jq`, `git` and `socat`. See
+skills call it by name. Needs `bash`, `jq`, `git` and `socat` (else `node` or `python3` for the hub). See
 [ui-design](plugins/ui-design/README.md).
 
 | Skill | Purpose |

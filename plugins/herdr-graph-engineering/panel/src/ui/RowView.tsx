@@ -4,8 +4,9 @@ import {fit} from '../model/derive.js';
 import {DISMISS_MARK, START_MARK, type Row} from '../model/rows.js';
 import {LaneHead} from './LaneHead.js';
 import {StartButton} from './StartButton.js';
+import {PrLink} from './PrLink.js';
 import {SectionHeader} from './SectionHeader.js';
-import {prColor, theme} from './theme.js';
+import {theme} from './theme.js';
 
 /** The state of a row's action (the outcome rule): running, done (2 s), or failed with its error. */
 export interface RowMark {
@@ -22,10 +23,12 @@ interface Props {
   readonly changed?: boolean;
   /** The row's [start] button text with its mark, when it has one. */
   readonly start?: string | undefined;
+  /** The mouse pointer is on this row (a PR row shows its hover style). */
+  readonly hovered?: boolean;
 }
 
 /** One list line. A pure function of its row: React.memo skips unchanged rows. */
-export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start}: Props) {
+export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, hovered = false}: Props) {
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
@@ -39,7 +42,7 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
       return (
         <Box width={width}>
           <Box flexShrink={0}><Text color={theme.dim}>{cursor} │ </Text></Box>
-          <Leaf row={row} />
+          <Leaf row={row} hovered={hovered} />
         </Box>
       );
   }
@@ -78,13 +81,13 @@ export function dismissButton(mark: RowMark | undefined): string {
   return `[x ${mark.state === 'pending' ? '…' : mark.state === 'done' ? '✓' : '✗'}]`;
 }
 
-function Leaf({row}: {readonly row: Row}) {
+function Leaf({row, hovered}: {readonly row: Row; readonly hovered: boolean}) {
   switch (row.kind) {
     case 'goal': return <Text color={theme.cyan} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'chain': return <Text color={theme.fg} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'question': return <Text color={theme.red} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'attention': return <Text color={theme.amber} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
-    case 'pr': return <Text color={prColor[row.tone]} wrap="truncate-end">● {row.label}</Text>;
+    case 'pr': return <PrLink label={row.label} tone={row.tone} url={row.url} hovered={hovered} />;
     case 'prompt': return <Text color={theme.blue} wrap="truncate-end">▶ {row.text}  <Text color={theme.dim}>(Enter types it, no Enter sent)</Text></Text>;
     case 'last': return <Text color={theme.grey} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     default: return null;
