@@ -1,5 +1,6 @@
 when: "A user-facing change the user wants to see first: plan and an HTML preview, adversarial review rounds on the plan, the user approves the preview, then implement with adversarial review rounds before the gate."
 inputs: [idea]
+optional: [url, creds, checklist, env]
 nodes:
   plan:
     agent: investigator
@@ -33,6 +34,14 @@ nodes:
     needs: [impl-review]
     when: pass
     retry: { to: impl, on: fail }
+  browser:
+    agent: browser-validator
+    access: read
+    input: url
+    needs: [tests]
+    when: pass
+    brief: "Check in a browser at {url} that the change works for a user: {idea}. Checklist: {checklist}. Credentials file: {creds}. Environment: {env}"
+    retry: { to: impl, on: fail, max: 2 }
 done:
   - gate: tests
   - draft-pr
