@@ -351,9 +351,10 @@ gate_missing() {
             [ -n "$w" ] || continue
             # a redirection word: skipped, and its target too when it is the next word (> log). The
             # complete operator is matched first, longest first, so >| or <> is never read as > or <
-            # with the rest taken for an attached target
+            # with the rest taken for an attached target ('&>''>' is &>>, written in two parts so
+            # the bash 3.2 lint does not take this string for the bash 4 operator)
             rest="${w#"${w%%[!0-9]*}"}" isredir=0
-            for op in '&>>' '<<<' '<<-' '&>' '>>' '>|' '>&' '<&' '<>' '<<' '>' '<'; do
+            for op in '&>''>' '<<<' '<<-' '&>' '>>' '>|' '>&' '<&' '<>' '<<' '>' '<'; do
                 [ "${rest#"$op"}" != "$rest" ] || continue
                 isredir=1
                 [ -n "${rest#"$op"}" ] || skip=1
