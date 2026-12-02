@@ -10,6 +10,10 @@ export interface Seg {
   readonly color?: ColorName;
   readonly bold?: boolean;
   readonly inverse?: boolean;
+  /** A click opens this URL or file (a link in a report, the report file itself). */
+  readonly open?: string;
+  /** A click steps the report tab's file by this much (its ‹ › arrows). */
+  readonly step?: -1 | 1;
 }
 
 export type Line = readonly Seg[];
