@@ -209,12 +209,22 @@ export HOME="$TEST_STATE/home" XDG_CONFIG_HOME="$TEST_STATE/config" XDG_DATA_HOM
     XDG_CACHE_HOME="$TEST_STATE/cache" XDG_RUNTIME_DIR="$TEST_STATE/runtime" XDG_STATE_HOME="$TEST_STATE"
 # no herdr of the user's is reachable, even when a stub folder is gone: each PATH folder that holds
 # a herdr is replaced by a scratch folder with the same tools but no herdr
+# The agent CLIs a lane may start (kind.sh): the real ones are hidden like herdr, and fakes of
+# claude, codex and opencode stand in, so every machine (a CI runner has none) sees the same kinds.
+# A section that needs other kinds builds its own PATH.
+AGENT_CLIS=" claude codex opencode gemini pi "
 SUITE_PATH="" n=0
 while IFS= read -r dir; do
     [ -n "$dir" ] || continue
-    if [ "$dir" != "$FIX/stub-herdr" ] && [ -e "$dir/herdr" ]; then
+    hide=0
+    if [ "$dir" != "$FIX/stub-herdr" ] && [ -e "$dir/herdr" ]; then hide=1; fi
+    for k in $AGENT_CLIS; do [ ! -e "$dir/$k" ] || hide=1; done
+    if [ "$hide" -eq 1 ]; then
         n=$((n + 1)); mkdir -p "$TEST_STATE/path-$n"
-        for t in "$dir"/*; do [ "${t##*/}" = herdr ] || ln -s "$t" "$TEST_STATE/path-$n/${t##*/}"; done
+        for t in "$dir"/*; do
+            case "$AGENT_CLIS herdr " in *" ${t##*/} "*) continue ;; esac
+            ln -s "$t" "$TEST_STATE/path-$n/${t##*/}"
+        done
         dir="$TEST_STATE/path-$n"
     fi
     SUITE_PATH="$SUITE_PATH${SUITE_PATH:+:}$dir"
@@ -236,6 +246,9 @@ export HERDR_GRAPH_NO_LOOP_ENSURE=1
 export HERDR_GRAPH_LANE_BUDGET="${HERDR_GRAPH_LANE_BUDGET:-300}" HERDR_GRAPH_TICK_BUDGET="${HERDR_GRAPH_TICK_BUDGET:-300}"
 
 # no call, from any section, may reach a real herdr: the stub is first on PATH
+mkdir -p "$TEST_STATE/agents"
+for k in claude codex opencode; do printf '#!/bin/sh\nexit 0\n' >"$TEST_STATE/agents/$k"; chmod +x "$TEST_STATE/agents/$k"; done
+SUITE_PATH="$SUITE_PATH:$TEST_STATE/agents"
 export PATH="$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
 mkdir -p "$HERDR_STUB_DIR"
 unset HERDR_SOCKET_PATH
