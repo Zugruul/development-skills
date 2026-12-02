@@ -1309,6 +1309,14 @@ start_ready() {
                 { printf 'DID %s skipped %s: input %s not given\n' "$n" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; MOVED=1; }
             continue
         fi
+        # a post step with nothing to post to (no open pull request, a plan review): skipped by
+        # when at once, so it never holds the lane
+        if [[ "$line" =~ ^SKIP\ ([a-z][a-z0-9-]*)\ \((no\ open\ pull\ request|a\ plan\ review\ does\ not\ post)\)$ ]]; then
+            lane_sh node --repo "$r" --lane "$n" --node "${BASH_REMATCH[1]}" --status skipped --by when \
+                --text "${BASH_REMATCH[2]}" >/dev/null 2>&1 &&
+                { printf 'DID %s skipped %s: %s\n' "$n" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; MOVED=1; }
+            continue
+        fi
         # a post step on a moved head: the review runs again first (ready.sh)
         case "$line" in READY\ *) ;; HOLD\ *) printf 'DO %s %s\n' "$n" "$line"; continue ;; *) continue ;; esac
         read -r _ node type rest <<<"$line"

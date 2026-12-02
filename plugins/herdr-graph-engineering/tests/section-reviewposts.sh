@@ -280,6 +280,18 @@ echo "== reviewposts: no open pull request, no post =="
 rplane np pair
 rpround np pass
 check "a lane without a pull request skips the post step" "SKIP review-post (no open pull request)" "$(rpready np)"
+# the post step's skip never hides the other nodes the round made ready (the browser check)
+rplane nb pair
+rp lane set --repo "$RP_REPO" --lane nb --key pr --value "" >/dev/null
+(cd "$RP_REPO" && HERDR_GRAPH_IN_TICK=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$RP_TMP" bash "$PLUGIN/scripts/lane.sh" node --repo "$RP_REPO" --lane nb --node impl --status "done" --result pass >/dev/null 2>&1
+ HERDR_GRAPH_IN_TICK=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$RP_TMP" bash "$PLUGIN/scripts/lane.sh" node --repo "$RP_REPO" --lane nb --node tests --status "done" --result pass >/dev/null 2>&1
+ HERDR_GRAPH_IN_TICK=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$RP_TMP" bash "$PLUGIN/scripts/lane.sh" node --repo "$RP_REPO" --lane nb --node review --status "done" --result pass >/dev/null 2>&1)
+RP_OUT="$(rpready nb)"
+check "with the post step's skip, the next node shows too" "SKIP browser (input url not given)" "$RP_OUT"
+check "and the post step's skip" "SKIP review-post (no open pull request)" "$RP_OUT"
+rp engine tick --repo "$RP_REPO" >/dev/null
+check "the tick records the post step's skip by when" "skipped|when|no open pull request" "$(rpl nb '.nodes["review-post"] | [.status, .by, .words] | join("|")')"
+check "and the browser skip" "skipped|when" "$(rpl nb '.nodes.browser | [.status, .by] | join("|")')"
 rplane mp pair "$RP_PR"
 rp lane facts --repo "$RP_REPO" --lane mp --key pr --value "{\"url\": \"$RP_PR\", \"state\": \"MERGED\"}" >/dev/null
 rpround mp pass
