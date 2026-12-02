@@ -51,6 +51,32 @@ pyq; got="$(prj "$P_TMP/big.yaml" | jq -r '.idea | length')"
 check "a file past 64 KiB is read right" "70000" "$got"
 check "by yq each time (bash's string work on it costs more)" "1" "$(pyqn)"
 
+echo "== perf: read_json uses a cache folder only when it is private =="
+# prd FOLDER FILE: read_json with that cache folder, a umask that lets others read new files
+# shellcheck disable=SC2016  # the script of bash -c is single-quoted on purpose
+prd() { env HERDR_GRAPH_JSON_CACHE="$1" PATH="$P_TMP/shim:$PATH" bash -c 'umask 022; . "$1"; shift; read_json "$@"' _ "$PLUGIN/scripts/src/common.sh" "$2"; }
+printf 'lane: secret\nidea: private text\n' >"$P_TMP/priv.yaml"
+chmod 600 "$P_TMP/priv.yaml"
+pwant="$(yq -o=json '.' "$P_TMP/priv.yaml")"
+for pm in 755 777; do
+    mkdir -p "$P_TMP/jc$pm" && chmod "$pm" "$P_TMP/jc$pm"
+    prd "$P_TMP/jc$pm" "$P_TMP/priv.yaml" >/dev/null
+    pyq; got="$(prd "$P_TMP/jc$pm" "$P_TMP/priv.yaml")"
+    check_eq "an existing folder of mode $pm: the JSON is yq's" "$pwant" "$got"
+    check "an existing folder of mode $pm is not used: yq reads again" "1" "$(pyqn)"
+    check_eq "an existing folder of mode $pm gets no entry" "" "$(find "$P_TMP/jc$pm" -type f)"
+done
+prd "$P_TMP/jcnew" "$P_TMP/priv.yaml" >/dev/null
+check "a new cache folder is made private (mode 700)" "$P_TMP/jcnew" "$(find "$P_TMP/jcnew" -maxdepth 0 -perm 700)"
+check "its entry of a private file is the user's alone (mode 600), also with umask 022" "1" "$(find "$P_TMP/jcnew" -type f -perm 600 | grep -c .)"
+check_eq "and no entry of another mode" "" "$(find "$P_TMP/jcnew" -type f ! -perm 600)"
+pyq; got="$(prd "$P_TMP/jcnew" "$P_TMP/priv.yaml")"
+check_eq "a private folder is used: the same JSON" "$pwant" "$got"
+check "with no yq" "0" "$(pyqn)"
+mkdir -p "$P_TMP/jcreal" && chmod 700 "$P_TMP/jcreal" && ln -s "$P_TMP/jcreal" "$P_TMP/jclink"
+prd "$P_TMP/jclink" "$P_TMP/priv.yaml" >/dev/null
+check_eq "a cache folder that is a symbolic link is not used" "" "$(find "$P_TMP/jcreal" -type f)"
+
 echo "== perf: a tick reads each lane file once by yq =="
 P_FIX="$FIX"
 pg() { local s="$1"; shift; (cd "$P_TMP" && env PATH="$P_TMP/shim:$P_FIX/stub-herdr:$P_FIX/stub-gh:$PATH" HERDR_STUB_DIR="$P_TMP" GH_STUB_DIR="$P_TMP" HERDR_ENV=1 NO_COLOR=1 \
