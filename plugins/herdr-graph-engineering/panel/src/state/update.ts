@@ -186,9 +186,11 @@ function keepVisible(scroll: number, index: number, height: number): number {
  * The list's first row on screen. In the list it is state.scroll (the wheel may
  * leave the cursor off screen). Above an open detail the list is shorter, so
  * it follows the cursor, which stays where it was on screen when it can.
+ * Clamped to the rows of now: rows that shrank (a lane left, a group folded)
+ * never leave the list drawing from past its end.
  */
 export function listScroll(state: PanelState, ctx: Context): number {
-  if (state.mode !== 'detail' || ctx.layout.listRows >= ctx.listHeight) return state.scroll;
+  if (state.mode !== 'detail' || ctx.layout.listRows >= ctx.listHeight) return clampScroll(state.scroll, ctx.rows.length, Math.max(1, ctx.layout.listRows));
   const rows = Math.max(1, ctx.layout.listRows);
   const cursor = cursorIndex(state, ctx.rows);
   // the cursor a third down the short list: its lane, the rows under it and one or two above
@@ -408,8 +410,11 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return [{...state, popup: {kind: 'confirm', key: laneKey(lane), verb: lane.section === 'closed' ? 'clear' : 'close'}}, null];
     case 'help': return [{...state, popup: {kind: 'help', scroll: 0}}, null];
     case 'filterStart': return [{...state, filterEditing: true, message: ''}, null];
-    case 'wheel':
-      return [{...state, scroll: clampScroll(state.scroll + intent.lines * WHEEL_STEP, ctx.rows.length, ctx.listHeight)}, null];
+    case 'wheel': {
+      // from the offset on screen, so a stale offset past the end never comes back; no change, no redraw
+      const scroll = clampScroll(listScroll(state, ctx) + intent.lines * WHEEL_STEP, ctx.rows.length, ctx.listHeight);
+      return [scroll === state.scroll ? state : {...state, scroll}, null];
+    }
     case 'click': return click(state, intent.line, intent.col, ctx);
     case 'hover': {
       const hoverId = hoverAt(state, intent.line, intent.col, ctx);
