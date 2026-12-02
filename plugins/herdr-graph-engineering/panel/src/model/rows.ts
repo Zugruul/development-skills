@@ -12,6 +12,9 @@ export type Dismiss =
 
 /** The columns the [x] takes at the right end of a title row. */
 export const DISMISS_MARK = '[x]';
+/** "[start]" and its space, left of the [x] of every NEEDS YOU title. */
+export const START_MARK = '[start]';
+const START_ROOM = START_MARK.length + 1;
 
 export type Row =
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number}
@@ -81,7 +84,7 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   for (const q of asked) {
     // the title line with its [x] (the leaf prefix takes 4 columns, " [x]" 4 more), then the question below it
     const title = shortTitle(q.title, q.text);
-    rows.push({kind: 'title', id: `L${key}${ID_SEP}t${q.id}`, key, title, text: fit(`? ${title}`, w - 4), dismiss: {kind: 'question', key, id: q.id}});
+    rows.push({kind: 'title', id: `L${key}${ID_SEP}t${q.id}`, key, title, text: fit(`? ${title}`, w - 4 - START_ROOM), dismiss: {kind: 'question', key, id: q.id}});
     const first = q.text.split('\n')[0] ?? '';
     if (first && first !== title) {
       wrap(first, w - 2).forEach((piece, i) => rows.push({kind: 'question', id: `L${key}${ID_SEP}q${q.id}${i ? `:${i}` : ''}`, key, text: piece, first: i === 0, qid: q.id}));
@@ -132,7 +135,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     for (const n of needs) {
       // the title line with its [x] at the right end, then what the user must do
       const title = shortTitle(n.title, n.text);
-      rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${title}`, opt.width - 4), dismiss: {kind: 'orch', session: n.session, id: n.id}});
+      rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${title}`, opt.width - 4 - START_ROOM), dismiss: {kind: 'orch', session: n.session, id: n.id}});
       const detail = n.session === 'graph' ? n.text : `${n.session}: ${n.text}`;
       if (detail !== title) {
         wrap(detail, opt.width - 2).forEach((text, i) => rows.push({kind: 'orch', id: `O${n.session}:${n.id}~${i}`, session: n.session, text}));

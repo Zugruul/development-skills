@@ -5,6 +5,7 @@
 import {Box, Text, useInput, useStdin, useStdout} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {laneKey, laneSignatures} from '../model/derive.js';
+import {itemButtons, laneHeadStart} from '../model/targets.js';
 import {factsStatus} from '../model/facts.js';
 import {splitWidth} from '../model/layout.js';
 import {createRowsCache} from '../model/rows-cache.js';
@@ -127,6 +128,19 @@ function rowMarks(rows: Context['rows'], pending: PanelState['pending'], outcome
   return marks;
 }
 
+/** The [start] text of each row that has one (NEEDS YOU titles, NEEDS YOU lanes with no question), with its mark. */
+function startTexts(rows: Context['rows'], width: number, pending: PanelState['pending'], outcomes: PanelState['outcomes']): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  for (const r of rows) {
+    if (r.kind === 'title') out.set(r.id, itemButtons(r, pending, outcomes)[0]?.text ?? '');
+    else if (r.kind === 'lane') {
+      const s = laneHeadStart(r.lane, width, pending, outcomes);
+      if (s?.text) out.set(r.id, s.text);
+    }
+  }
+  return out;
+}
+
 interface ListAreaProps {
   readonly state: PanelState;
   readonly rows: Context['rows'];
@@ -147,7 +161,8 @@ function ListArea({state, rows, cursor, scroll, lane, now, layout, listHeight}: 
   const d = layout.detail;
   const open = state.mode === 'detail';
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
-  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} />;
+  const starts = useMemo(() => startTexts(rows, layout.listWidth, state.pending, state.outcomes), [rows, layout.listWidth, state.pending, state.outcomes]);
+  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} />;
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} />;
   if (d && d.left > 0) {

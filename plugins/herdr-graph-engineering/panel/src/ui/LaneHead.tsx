@@ -1,6 +1,7 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
 import type {Lane} from '../model/types.js';
+import {StartButton} from './StartButton.js';
 import {NO_COLOR, sectionColor, theme} from './theme.js';
 
 interface Props {
@@ -10,10 +11,12 @@ interface Props {
   readonly width: number;
   /** Changed since the last key press: • before the name. */
   readonly changed?: boolean;
+  /** [start] at the right end: a NEEDS YOU lane with no recorded question. */
+  readonly start?: string | undefined;
 }
 
 /** A lane's first line: chevron, name, pattern, repository, and badges on the right. */
-export const LaneHead = memo(function LaneHead({lane, folded, selected, width, changed = false}: Props) {
+export const LaneHead = memo(function LaneHead({lane, folded, selected, width, changed = false, start}: Props) {
   const badges: string[] = [];
   if (lane.question_live) badges.push('asks');
   if (lane.manual) badges.push('‼ manual');
@@ -21,7 +24,7 @@ export const LaneHead = memo(function LaneHead({lane, folded, selected, width, c
   const repo = lane.repo.split('/').at(-1) ?? '';
   const right = badges.join(' · ');
   const left = `${folded ? '▸' : '▾'} ${changed ? '• ' : ''}${lane.lane}  ${lane.pattern_name} · ${repo}`;
-  const tail = (right ? right.length + 1 : 0) + (selected && NO_COLOR ? 2 : 0);
+  const tail = (right ? right.length + 1 : 0) + (selected && NO_COLOR ? 2 : 0) + (start ? start.length + 1 : 0);
   const pad = Math.max(1, width - left.length - tail);
   // One line at any width: the name side is cut, the badges keep their place on the right.
   return (
@@ -38,6 +41,7 @@ export const LaneHead = memo(function LaneHead({lane, folded, selected, width, c
       <Box flexShrink={0}>
         <Text color={lane.manual ? theme.red : theme.amber}>{right ? ` ${right}` : ''}</Text>
         {selected && NO_COLOR && <Text> ◂</Text>}
+        {start ? <><Text> </Text><StartButton text={start} /></> : null}
       </Box>
     </Box>
   );

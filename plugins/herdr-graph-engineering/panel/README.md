@@ -50,6 +50,7 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 | f | focus the lane agent |
 | o | open the pull request |
 | r | ask the engine loop for new GitHub facts (`ghfacts.sh request`, within 5 s) |
+| s | `[start]` on a NEEDS YOU item (green, left of `[x]`; a NEEDS YOU lane with no recorded question has it on its head): sends the item to its orchestrator, which checks it is still open and asks you one question (`references/start-item.md`) |
 | z | narrow pane: the detail takes the whole pane; z or Esc gives the list back |
 | x | NEEDS YOU title row: dismiss it at once · close a DONE lane, clear a CLOSED lane (asks first; Enter or y confirms) |
 | / | filter by name, repository, branch or pattern |

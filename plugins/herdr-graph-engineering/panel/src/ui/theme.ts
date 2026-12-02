@@ -21,6 +21,9 @@ export const theme = {
   cyan: c('#56b6c2'),
   selectBg: c('#2c313a'),
   popupBg: c('#21252b'),
+  /** The filled [start] button. */
+  startBg: c('#98c379'),
+  startFg: c('#1e2127'),
 } as const;
 
 export const sectionColor: Readonly<Record<Section, string | undefined>> = {

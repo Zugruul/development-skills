@@ -1,8 +1,9 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
 import {fit} from '../model/derive.js';
-import {DISMISS_MARK, type Row} from '../model/rows.js';
+import {DISMISS_MARK, START_MARK, type Row} from '../model/rows.js';
 import {LaneHead} from './LaneHead.js';
+import {StartButton} from './StartButton.js';
 import {SectionHeader} from './SectionHeader.js';
 import {prColor, theme} from './theme.js';
 
@@ -19,16 +20,18 @@ interface Props {
   readonly mark?: RowMark | undefined;
   /** A lane head whose lane changed since the last key press. */
   readonly changed?: boolean;
+  /** The row's [start] button text with its mark, when it has one. */
+  readonly start?: string | undefined;
 }
 
 /** One list line. A pure function of its row: React.memo skips unchanged rows. */
-export const RowView = memo(function RowView({row, selected, width, mark, changed = false}: Props) {
+export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start}: Props) {
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
     case 'header': return <SectionHeader section={row.section} title={row.title} count={row.count} />;
-    case 'lane': return <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} />;
-    case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} />;
+    case 'lane': return <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} />;
+    case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
     case 'more':
       return <Text color={selected ? theme.fg : theme.grey}>{cursor} … {row.hidden} more (Enter shows all)</Text>;
@@ -43,24 +46,27 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
 });
 
 /** A NEEDS YOU title: the mark and a few words, then [x] at the right end of the row. */
-function TitleRow({row, selected, width, mark}: {readonly row: Extract<Row, {kind: 'title'}>; readonly selected: boolean; readonly width: number; readonly mark?: RowMark | undefined}) {
+function TitleRow({row, selected, width, mark, start}: {readonly row: Extract<Row, {kind: 'title'}>; readonly selected: boolean; readonly width: number; readonly mark?: RowMark | undefined; readonly start: string}) {
   const orch = row.dismiss.kind === 'orch';
   // an orchestrator title starts the line (its mark turns into the cursor); a question sits under its lane
   const prefix = orch ? '' : `${selected ? '›' : ' '} │ `;
   const button = dismissButton(mark);
-  const room = Math.max(1, width - prefix.length - button.length - 1);
+  const buttons = start.length + 1 + button.length;
+  const room = Math.max(1, width - prefix.length - buttons - 1);
   const title = orch && selected ? `›${row.text.slice(1)}` : row.text;
   // a failed action keeps the item, with its error on the row; the title is cut first
   const error = mark?.state === 'failed' && mark.error ? `  ${mark.error}` : '';
   const text = fit(title + error, room);
   const head = text.slice(0, Math.min(text.length, title.length));
-  const pad = Math.max(1, width - prefix.length - text.length - button.length);
+  const pad = Math.max(1, width - prefix.length - text.length - buttons);
   return (
     <Box width={width} backgroundColor={selected ? theme.selectBg : undefined}>
       <Text color={theme.dim}>{prefix}</Text>
       <Text bold color={orch ? theme.fg : theme.red}>{head}</Text>
       <Text color={theme.amber}>{text.slice(head.length)}</Text>
       <Text>{' '.repeat(pad)}</Text>
+      <StartButton text={start} />
+      <Text> </Text>
       <Text color={mark?.state === 'done' ? theme.green : theme.red}>{button}</Text>
     </Box>
   );

@@ -9,6 +9,7 @@ import type {Lane, ViewSnapshot} from './types.js';
 import {detailBodyRows, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
 import type {Extent, Popup} from '../state/update.js';
+import {DISMISS_MARK, START_MARK, type Row} from './rows.js';
 
 /** One clickable span of a pane line: columns from (inclusive) to (exclusive). */
 export interface Target {
@@ -302,4 +303,29 @@ export function footerChips(state: {readonly message: string; readonly filter: s
     x += p.text.length;
   }
   return out;
+}
+
+// ---- [start] on NEEDS YOU items ----
+
+/** The pending/outcome key of a title row's [start] (the same key as its startItem effect). */
+export function startTarget(row: Extract<Row, {kind: 'title'}>): string {
+  const d = row.dismiss;
+  return d.kind === 'orch' ? `start:session-need:${d.session}:${d.id}` : `start:lane-question:${d.key}:${d.id}`;
+}
+
+/** The key of a lane head's [start] (a lane in NEEDS YOU with no recorded question). */
+export function laneStartTarget(lane: Lane): string {
+  return `start:lane-needs:${lane.root}#${lane.lane}`;
+}
+
+/** The buttons at the right end of a NEEDS YOU title: [start] then [x]. */
+export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, outcomes: Outcomes): Button[] {
+  return [{text: marked(START_MARK.slice(1, -1), [startTarget(row)], pending, outcomes), intent: {type: 'start'}}, {text: DISMISS_MARK, intent: {type: 'close'}}];
+}
+
+/** A NEEDS YOU lane with no recorded question gets [start] at the right end of its head, or null. */
+export function laneHeadStart(lane: Lane, width: number, pending: Marks, outcomes: Outcomes): Target | null {
+  if (lane.section !== 'needs' || lane.questions.some(waitsForUser)) return null;
+  const text = marked(START_MARK.slice(1, -1), [laneStartTarget(lane)], pending, outcomes);
+  return {text, line: -1, from: width - text.length, to: width, intent: {type: 'start'}};
 }

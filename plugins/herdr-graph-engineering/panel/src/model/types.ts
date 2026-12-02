@@ -152,6 +152,11 @@ export interface OrchestratorNeed {
   readonly title?: string;
   readonly text: string;
   readonly prompts: readonly string[];
+  /** When it was added, its lane and repository (session.sh add --lane --repo), and the session's orchestrator. */
+  readonly at?: string;
+  readonly lane?: string;
+  readonly repo?: string;
+  readonly orchestrator?: string;
 }
 
 /** One read of every repository's view.json, plus the session needs. */

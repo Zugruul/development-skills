@@ -5,9 +5,10 @@
 import {laneKey, shortTitle, waitsForUser} from '../model/derive.js';
 import {DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
-import {popupClick, targetAt, type Target} from '../model/targets.js';
+import {itemButtons, laneHeadStart, popupClick, targetAt, type Target} from '../model/targets.js';
+import {itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {clampScroll as clampWindow} from '../model/scroll.js';
-import type {Lane} from '../model/types.js';
+import type {Lane, OrchestratorNeed} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 
 export type Popup =
@@ -53,7 +54,9 @@ export type Effect =
   | {readonly type: 'closeLane'; readonly lane: Lane}
   /** The [x] of a NEEDS YOU title: remove the orchestrator entry, or withdraw the lane question (never a yes). */
   | {readonly type: 'dismiss'; readonly target: Dismiss; readonly lane?: Lane; readonly title: string}
-  | {readonly type: 'refresh'};
+  | {readonly type: 'refresh'}
+  /** [start]: send the item to its orchestrator (owner), which checks it and asks the user one question. */
+  | {readonly type: 'startItem'; readonly item: StartItem; readonly owner: string; readonly message: string};
 
 /** What update needs besides the state: the rows on screen and the list's height. */
 export interface Context {
@@ -69,6 +72,9 @@ export interface Context {
   readonly columns?: number;
   /** The status line's chips with their columns (the pane's last line). */
   readonly chips?: readonly Target[];
+  /** The orchestrator needs, for [start] on a session need; and the snapshot's now. */
+  readonly needs?: readonly OrchestratorNeed[];
+  readonly now?: string;
 }
 
 export interface Extent {
@@ -106,6 +112,7 @@ export function effectTarget(e: Effect): string {
     case 'typePrompt': return `prompt:${e.session}:${e.entry}:${e.index}`;
     case 'closeLane': return `close:${laneKey(e.lane)}`;
     case 'refresh': return 'refresh';
+    case 'startItem': return e.item.kind === 'lane-needs' ? `start:lane-needs:${laneKey(e.item.lane)}` : `start:${itemKey(e.item)}`;
   }
 }
 
@@ -214,6 +221,31 @@ function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>, ctx: C
   return lane ? [state, {type: 'dismiss', target: row.dismiss, lane, title: row.title}] : [{...state, message: 'that lane is gone'}, null];
 }
 
+/** [start] on a row: the title's item, or a NEEDS YOU lane with no recorded question; else a hint. */
+function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
+  const now = ctx.now ?? new Date().toISOString();
+  const go = (item: StartItem, owner: string): [PanelState, Effect] => [state, {type: 'startItem', item, owner, message: startMessage(item, now)}];
+  if (row?.kind === 'title' && row.dismiss.kind === 'question') {
+    const l = ctx.lanes.get(row.dismiss.key);
+    const id = row.dismiss.id;
+    const q = l?.questions.find((x) => x.id === id);
+    if (!l || !q) return [{...state, message: 'that question is gone'}, null];
+    return go({kind: 'lane-question', id, lane: l, title: row.title, text: q.text ?? '', since: q.asked_at ?? null}, l.owner);
+  }
+  if (row?.kind === 'title' && row.dismiss.kind === 'orch') {
+    const {session, id} = row.dismiss;
+    const n = ctx.needs?.find((x) => x.session === session && x.id === id);
+    if (!n) return [{...state, message: 'that item is gone'}, null];
+    const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
+    return go({kind: 'session-need', id, session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
+      title: row.title, text: n.text, since: n.at ?? null}, n.orchestrator ?? session);
+  }
+  if (lane && laneHeadStart(lane, 0, state.pending, state.outcomes)) {
+    return go({kind: 'lane-needs', id: null, lane, title: lane.lane, text: lane.question, since: lane.state_since}, lane.owner);
+  }
+  return [{...state, message: 's starts a NEEDS YOU item'}, null];
+}
+
 /** Whether a screen column falls on the [x] at the right end of a list row. */
 function onDismiss(col: number, ctx: Context): boolean {
   const w = ctx.layout.listWidth;
@@ -302,6 +334,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (state.mode === 'detail') return [{...state, tab: intent.tab, detailScroll: intent.tab === state.tab ? state.detailScroll : 0}, null];
       return lane ? [{...state, mode: 'detail', tab: intent.tab, detailScroll: 0}, null] : [{...state, message: 'select a lane first'}, null];
     case 'open': return [state, {type: 'openUrl', url: intent.url}];
+    case 'start': return startOf(state, row, lane, ctx);
     case 'zoom':
       if (state.zoom) return [{...state, zoom: false}, null];
       if (state.mode !== 'detail' || !ctx.layout.detail || ctx.layout.detail.left > 0) return [{...state, message: 'z zooms the detail in a narrow pane'}, null];
@@ -369,8 +402,17 @@ function click(state: PanelState, line: number, col: number, ctx: Context): [Pan
   const target = ctx.rows[idx];
   if (!target || !isSelectable(target)) return [state, null];
   const next = moveTo(state, ctx, idx);
-  // the [x] of a NEEDS YOU title dismisses that entry at once
+  // the [x] of a NEEDS YOU title dismisses that entry at once; [start], left of it, starts it
   if (target.kind === 'title' && state.mode === 'list' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
+  if (target.kind === 'title') {
+    const len = itemButtons(target, state.pending, state.outcomes)[0]?.text.length ?? 0;
+    const end = listWidth - DISMISS_MARK.length - 1;
+    if (col >= end - len && col < end) return startOf(next, target, null, ctx);
+  }
+  if (target.kind === 'lane') {
+    const s = laneHeadStart(target.lane, listWidth, state.pending, state.outcomes);
+    if (s && col >= s.from && col < s.to) return startOf(next, target, target.lane, ctx);
+  }
   // A second click on the selected row acts on it, as Enter does.
   return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
 }

@@ -7,6 +7,7 @@ import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {focusTarget} from '../model/targets.js';
+import type {StartItem} from '../model/start-message.js';
 import type {Lane} from '../model/types.js';
 import type {Effect} from '../state/update.js';
 
@@ -52,7 +53,13 @@ function mockLine(effect: Effect): string {
           : `mock: asked ${effect.lane.owner} to clean up ${effect.lane.lane}`;
       // the panel never calls gh: new GitHub facts come from the facts cache, through the engine
       case 'refresh': return 'mock: ghfacts.sh request (the engine loop fetches and ticks; the panel calls no gh)';
+      case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
     }
+}
+
+/** The line when no orchestrator can take a [start]. */
+function noOwner(item: StartItem): string {
+  return `no orchestrator owns ${item.kind === 'session-need' ? item.session : item.lane.lane}; start it in its chat`;
 }
 
 /** The answer as the orchestrator gets it: lane, question id, node and title, and how to record it. The panel never writes the lane file. */
@@ -213,6 +220,12 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await script('lane.sh', ['withdraw', '--repo', lane.root, '--lane', lane.lane, '--id', String(target.id), '--reason', DISMISS_REASON]);
           return code === 0 ? ok(`question ${target.id} of ${lane.lane} withdrawn: ${DISMISS_REASON}`)
             : bad(`could not withdraw question ${target.id} (exit ${code})${tail(out)}`);
+        }
+        case 'startItem': {
+          // one message to the orchestrator; it checks the item and asks the user (references/start-item.md)
+          if (!effect.owner) return bad(noOwner(effect.item));
+          const {code} = await run('herdr', ['agent', 'prompt', effect.owner, effect.message]);
+          return code === 0 ? ok(`started "${effect.item.title}" with ${effect.owner}`) : bad(`could not reach ${effect.owner} (exit ${code}); start it in its chat`);
         }
         case 'refresh': {
           // the panel never calls gh and never ticks: it only asks the engine loop, which honours

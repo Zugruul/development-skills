@@ -72,7 +72,8 @@ for (const columns of [40, 70, 130]) {
     const app = render(<App source={new MockSource(TITLED)} effects={mockEffects} size={{columns, rows: 40}} mouse={false} />);
     const lines = strip(app.lastFrame()).split('\n');
     const {list} = splitWidth(columns);
-    for (const title of ['Reload the plugins', 'Retry or fail on 409?']) {
+    // [start] sits left of [x]: at 40 columns the titles are cut, never a button
+    for (const title of columns < 70 ? ['Reload the', 'Retry or fail'] : ['Reload the plugins', 'Retry or fail on 409?']) {
       const line = lines.find((l) => l.includes(title));
       assert.ok(line, `a line shows "${title}"`);
       assert.equal(line.indexOf('[x]'), 1 + list - 3, `"${line}": [x] ends at column ${1 + list}`);
