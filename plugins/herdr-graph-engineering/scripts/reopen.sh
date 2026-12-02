@@ -44,7 +44,7 @@ fi
 IFS=$'\t' read -r kind sid cwd <<<"$rec"
 [ -n "$kind" ] && [ -n "$sid" ] || die "NOTHING TO REOPEN: no kind and session id recorded for $name" 6
 case "$kind" in
-    claude) args=(--resume "$sid") ;;
+    claude) args=(--resume "$sid" --settings "$LANE_CLAUDE_SETTINGS") ;; # see src/common.sh
     codex) args=(resume "$sid") ;;
     opencode) args=(--session "$sid") ;;
     *) die "NOTHING TO REOPEN: no known way to resume a $kind agent (session id $sid)" 6 ;;
@@ -77,7 +77,7 @@ fi
 wait_s="${HERDR_GRAPH_START_WAIT:-30}"
 case "$wait_s" in '' | *[!0-9]*) wait_s=30 ;; esac
 deadline=$((SECONDS + wait_s))
-until err="$(herdr agent start "$name" --kind "$kind" --pane "$pane" -- "${args[@]}" 2>&1 >/dev/null)"; do
+until err="$(env -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE herdr agent start "$name" --kind "$kind" --pane "$pane" -- "${args[@]}" 2>&1 >/dev/null)"; do
     if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
         [ "$record" -eq 0 ] || own --kind agent --entry "$entry" --failed "$(head -1 <<<"$err")" >/dev/null
         die "NOT REOPENED: herdr agent start $name (kind $kind, session id $sid): $(head -1 <<<"$err")"

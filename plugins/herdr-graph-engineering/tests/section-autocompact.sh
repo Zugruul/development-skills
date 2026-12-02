@@ -174,6 +174,54 @@ check "on and off: nothing written in the home folder" "empty" "$(empty "$A_HOME
 out="$(ac bash "$AC" status --write 2>&1)"; rc=$?
 check_rc "--write belongs to print only" 2 "$rc"
 
+echo "== autocompact: never where lane agents start, and the override where every chat gets it =="
+mkdir -p "$A_HOME/.herdr/worktrees/repo/lane"
+out="$(ac bash "$AC" on --dir "$A_HOME/.herdr/worktrees/repo/lane" 2>&1)"; rc=$?
+check_rc "on: a lane worktree is refused" 1 "$rc"
+check "on: it says the lane agents start there" "in the Herdr worktrees" "$out"
+check "on: nothing written in the lane worktree" "empty" "$(empty "$A_HOME/.herdr/worktrees/repo/lane")"
+mkdir -p "$A_TMP/hroot/.herdr/worktrees"
+out="$(cd "$A_DIR" && env -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE HOME="$A_TMP/hroot" bash "$AC" on --dir "$A_TMP" 2>&1)"; rc=$?
+check_rc "on: a folder above the Herdr worktrees is refused" 1 "$rc"
+check "on: it says the folder holds them" "holds the Herdr worktrees" "$out"
+A_WR="$A_TMP/wrepo"
+git init -q -b main "$A_WR" && git -C "$A_WR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$A_WR" worktree add -q -b lane "$A_WR/.wt/lane" 2>/dev/null
+out="$(ac bash "$AC" on --dir "$A_WR" 2>&1)"; rc=$?
+check_rc "on: a folder above another worktree is refused" 1 "$rc"
+check "on: it names the worktree" "holds the worktree $(cd "$A_WR/.wt/lane" && pwd -P)" "$out"
+check "on: nothing written there" "no" "$([ -e "$A_WR/.claude" ] && echo yes || echo no)"
+A_OR="$A_TMP/orepo"
+git init -q -b main "$A_OR" && git -C "$A_OR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$A_OR" worktree add -q -b lane "$A_TMP/orepo-lane" 2>/dev/null
+out="$(ac bash "$AC" on --dir "$A_OR" 2>&1)"; rc=$?
+check_rc "on: the orchestrator's checkout, its worktrees elsewhere, is fine" 0 "$rc"
+check "on: the orchestrator still gets its 40%" "40" "$(jq -r '.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE' "$A_OR/.claude/settings.local.json" 2>&1)"
+check "on: the lane worktree gets nothing" "no" "$([ -e "$A_TMP/orepo-lane/.claude" ] && echo yes || echo no)"
+A_PROC="$A_TMP/proc"
+mkdir -p "$A_PROC/123" "$A_PROC/124"
+printf 'herdr' >"$A_PROC/123/comm"; printf 'herdr\0server\0' >"$A_PROC/123/cmdline"
+printf 'HOME=/h\0CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40\0' >"$A_PROC/123/environ"
+printf 'herdr' >"$A_PROC/124/comm"; printf 'herdr\0' >"$A_PROC/124/cmdline"
+printf 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=30\0' >"$A_PROC/124/environ"
+out="$(ac env HERDR_GRAPH_PROC="$A_PROC" bash "$AC" status --dir "$A_TMP/none" 2>&1)"; rc=$?
+check_rc "status with the override in Herdr: exit 0" 0 "$rc"
+check "status: the Herdr server's override" "HERDR ENV CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 in the Herdr server (pid 123)" "$out"
+check "status: the fix for Herdr" "herdr server stop" "$out"
+check_absent "status: only the server, not a client" "pid 124" "$out"
+check "status: no global override" "GLOBAL SETTINGS not set" "$out"
+rm -f "$A_PROC/123/environ"
+out="$(ac env HERDR_GRAPH_PROC="$A_PROC" bash "$AC" status --dir "$A_TMP/none" 2>&1)"
+check "status: no override in Herdr" "HERDR ENV not set" "$out"
+out="$(ac env HERDR_GRAPH_PROC="$A_TMP/no-proc" bash "$AC" status --dir "$A_TMP/none" 2>&1)"
+check "status: no /proc, it cannot tell" "HERDR ENV UNKNOWN" "$out"
+mkdir -p "$A_HOME/.claude"
+printf '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"40"}}\n' >"$A_HOME/.claude/settings.json"
+out="$(ac env HERDR_GRAPH_PROC="$A_PROC" bash "$AC" status --dir "$A_TMP/none" 2>&1)"
+check "status: the global override" "GLOBAL SETTINGS CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40" "$out"
+check "status: the fix for the global settings" "remove it from the env block there" "$out"
+check "status writes nothing in the global settings" '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"40"}}' "$(jq -c . "$A_HOME/.claude/settings.json")"
+
 echo "== autocompact: the auto-compact skill =="
 SK="$PLUGIN/skills/auto-compact/SKILL.md"
 sk="$(cat "$SK" 2>/dev/null)"

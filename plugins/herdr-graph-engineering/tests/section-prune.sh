@@ -107,10 +107,11 @@ pr prune --repo "$P_REPO" --lane p >/dev/null 2>&1
 
 echo "== reopen: a pruned agent comes back with its chat =="
 : >"$P_TMP/calls.log"
-out="$(pr reopen --repo "$P_REPO" --lane p --agent claude-p-plan 2>&1)"
+out="$(export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40; pr reopen --repo "$P_REPO" --lane p --agent claude-p-plan 2>&1)"
 check "reopened" "REOPENED p claude-p-plan (claude, session sess-claude-p-plan" "$out"
 check "in a new tab of the lane's workspace" "tab create --workspace w-p" "$(cat "$P_TMP/calls.log")"
-check "resuming its session" "agent start claude-p-plan --kind claude --pane w-p:p12 -- --resume sess-claude-p-plan" "$(cat "$P_TMP/calls.log")"
+check "resuming its session" "agent start claude-p-plan --kind claude --pane w-p:p12 -- --resume sess-claude-p-plan --settings {\"idleCompaction\":false,\"env\":{\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\":\"\"}}" "$(cat "$P_TMP/calls.log")"
+check_absent "an inherited override never reaches the reopened agent" "inherited CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" "$(cat "$P_TMP/calls.log")"
 check "recorded as the lane's, reopened" "owned reopened" "$(pl p '[.owned[] | select(.kind == "agent" and .name == "claude-p-plan")][-1] | "\(.status) \(.owned_by)"')"
 check "prune leaves a reopened agent alone" "KEEP p claude-p-plan" "$(pr prune --repo "$P_REPO" --lane p --dry-run 2>&1)"
 check "a live agent is not started twice" "ALREADY LIVE claude-p-plan" "$(pr reopen --repo "$P_REPO" --lane p --agent claude-p-plan 2>&1)"

@@ -11,6 +11,9 @@ d="${HERDR_STUB_DIR:?HERDR_STUB_DIR is not set}"
 state="$d/state.json"
 [ -s "$state" ] || printf '{}' >"$state"
 printf '%s\n' "$*" >>"$d/calls.log"
+# an agent start logs an autocompact override it inherits: none may reach a lane agent
+[ "${1:-} ${2:-}" != "agent start" ] || [ "${3:-}" = --help ] || [ -z "${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE+x}" ] ||
+    printf 'inherited CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=%s\n' "$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" >>"$d/calls.log"
 
 st() { jq -c '.agents //= {}' "$state"; }
 save() { # json
