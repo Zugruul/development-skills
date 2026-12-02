@@ -147,8 +147,18 @@ view_build() {
                    + (if $rev == null or $worst.back < $stuck_rounds then "" else "; do: ask \($rev) for one full sweep (every instance of the class of each finding, and the classes found clean), then send \($worst.node) back to fix each class" end) end;
         # the stats window (the panel time view and stats): local midnight and the start of the hour, as
         # the engine'"'"'s clock gives them, so the panel and the engine count over the same boundaries
-        ($clock | localtime) as $lt
-        | {day_start: ($clock - ($lt[3] * 3600 + $lt[4] * 60 + ($lt[5] | floor))), hour_start: ($clock - ($lt[4] * 60 + ($lt[5] | floor))), hours: 12} as $win
+        # midnight takes the offset that held at midnight (a clock change during the day moves it):
+        # the local date at 00:00 read as UTC, less the offset now, then less the offset at that
+        # instant; the candidate that reads 00:00 today wins, else (no 00:00 that day) the later one
+        # is the first instant of the day. The hour is the one the clock shows now: its 3600 s
+        # buckets keep the offset of now, also in the 30 minutes after a change of 30 minutes.
+        def offset_at: floor as $t | ($t | localtime | .[5] |= floor | mktime) - $t;
+        ($clock | localtime | .[5] |= floor) as $lt
+        | ([$lt[0], $lt[1], $lt[2], 0, 0, 0, 0, 0] | mktime) as $g
+        | ($g - ($clock | offset_at)) as $c1 | ($g - ($c1 | offset_at)) as $c2
+        | ([$c1, $c2] | map(select(localtime | .[0:5] == ($lt[0:3] + [0, 0]) and (.[5] | floor) == 0))
+           | if length > 0 then min else ([$c1, $c2] | max) end) as $midnight
+        | {day_start: $midnight, hour_start: ($clock - ($lt[4] * 60 + $lt[5])), hours: 12} as $win
         | ($win.hour_start - 11 * 3600) as $h0
         | def epoch: (tostring | fromdateiso8601?) // null;
         ($agents | map({(.name): .}) | add // {}) as $live
@@ -160,22 +170,30 @@ view_build() {
           | [$afk[].id] as $afkids
           | [$afk[].node // empty] as $afknodes
           # the run times of each node, from the history: the last "<node> running" line, and the end line after it
-          | [($l.history // [])[] | strings | capture("^(?<t>\\S+) (?<n>\\S+) (?<v>running|done|failed|skipped)(?: (?<r>\\S+))?( |$)")?] as $runs
-          # the runs started in each of the last 12 hours, over the whole history (one run: one "<node> running" line)
-          | ([$runs[] | select(.v == "running") | (.t | epoch) | select(. != null and . >= $h0 and . < $win.hour_start + 3600)
+          # every status line of a node of the graph; a "running" line starts a run only when the node
+          # was not running already (as lane.sh counts .runs): gate.sh start records running again for
+          # the run the orchestrator recorded with its tab
+          | (reduce ([($l.history // [])[] | strings
+                | capture("^(?<t>\\S+) (?<n>\\S+) (?<v>running|done|failed|skipped|waiting|blocked|starting)(?: (?<r>\\S+))?( |$)")?
+                | select($l.graph[.n] != null)][]) as $r ({last: {}, out: []};
+                .out += [$r + {new: ($r.v == "running" and .last[$r.n] != "running")}] | .last[$r.n] = $r.v)
+             | .out) as $runs
+          # the runs started in each of the last 12 hours, over the whole history
+          | ([$runs[] | select(.new) | (.t | epoch) | select(. != null and . >= $h0 and . < $win.hour_start + 3600)
               | ((. - $h0) / 3600 | floor)]) as $starts
           | [range(0; 12) as $i | [$starts[] | select(. == $i)] | length] as $hourly
           | [ $order[] as $n | $l.nodes[$n] as $s | $l.graph[$n] as $g
               | (reduce ($runs[] | select(.n == $n)) as $r ({s: null, e: null};
-                    if $r.v == "running" then {s: $r.t, e: null} else .e = $r.t end)) as $times
-              # every run of the node: a "<node> running" line and the end line after it; a run a new one
-              # replaced with no end line, or that ended with no record, is "unknown"
+                    if $r.new then {s: $r.t, e: null} elif ($r.v | IN("done", "failed", "skipped")) then .e = $r.t else . end)) as $times
+              # every run of the node: its first "<node> running" line and the end line after it; a run a
+              # new one replaced, or reset to waiting or starting, with no end line is "unknown"
               | (reduce ($runs[] | select(.n == $n)) as $r ([];
                     (length > 0 and .[-1].e == null and .[-1].result == "running") as $open
-                    | if $r.v == "running" then (if $open then .[-1].result = "unknown" else . end) + [{s: $r.t, e: null, result: "running"}]
-                      elif $open then .[-1].e = $r.t
-                          | .[-1].result = (if $r.v != "done" then $r.v elif ($r.r // "") | IN("pass", "fail", "changes") then $r.r else "done" end)
-                      else . end)
+                    | if $r.new then (if $open then .[-1].result = "unknown" else . end) + [{s: $r.t, e: null, result: "running"}]
+                      elif ($r.v | IN("running", "blocked")) or ($open | not) then .
+                      elif ($r.v | IN("waiting", "starting")) then .[-1].result = "unknown"
+                      else .[-1].e = $r.t
+                          | .[-1].result = (if $r.v != "done" then $r.v elif ($r.r // "") | IN("pass", "fail", "changes") then $r.r else "done" end) end)
                  | if length > 0 and .[-1].result == "running" and (($s.status // "") | IN("running", "blocked", "starting") | not)
                    then .[-1].result = "unknown" else . end) as $allruns
               | ($s.agent // "") as $ag | $live[$ag] as $a | ($l.livecache[$ag] // null) as $c
