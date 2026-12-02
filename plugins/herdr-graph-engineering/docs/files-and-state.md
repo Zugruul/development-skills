@@ -33,6 +33,7 @@ Make the checkout of a lane with the `herdr:worktree` skill (`herdr worktree cre
 The scripts read each lane file and session file as JSON (`read_json` in `scripts/src/common.sh`). One tick reads the same file many times, and yq is the costly step. Thus `read_json` keeps the JSON of each file in a cache:
 
 - The cache folder is `HERDR_GRAPH_JSON_CACHE`, else `${TMPDIR:-/tmp}/herdr-graph-json-<uid>`. A missing folder is made with mode 700. The scripts use the folder only when your user owns it, it is no symbolic link and its mode is 700; else every read goes to `yq`. Each entry has mode 600.
+- The folder holds a key: a random text in the file `.key`, mode 600, made once. Only your user can read it. Each entry holds the key, and a read uses only an entry that holds the key and that your user owns. Thus an entry that another user writes is never used, also when the folder's mode changes after the check or the folder is removed and made again.
 - Each entry holds the text of the file and the JSON that yq made from that text. A read whose text is the same as the entry's text uses the JSON and starts no process.
 - The text decides, never a time stamp. A changed file is read again, also when its size and its time are the same.
 - A file larger than 64 KiB is always read by yq, because bash's string work on it costs more.

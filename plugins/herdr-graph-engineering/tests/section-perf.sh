@@ -68,7 +68,8 @@ for pm in 755 777; do
 done
 prd "$P_TMP/jcnew" "$P_TMP/priv.yaml" >/dev/null
 check "a new cache folder is made private (mode 700)" "$P_TMP/jcnew" "$(find "$P_TMP/jcnew" -maxdepth 0 -perm 700)"
-check "its entry of a private file is the user's alone (mode 600), also with umask 022" "1" "$(find "$P_TMP/jcnew" -type f -perm 600 | grep -c .)"
+check "its entry of a private file is the user's alone (mode 600), also with umask 022" "1" "$(find "$P_TMP/jcnew" -type f ! -name .key -perm 600 | grep -c .)"
+check "its key is the user's alone (mode 600)" "1" "$(find "$P_TMP/jcnew" -type f -name .key -perm 600 | grep -c .)"
 check_eq "and no entry of another mode" "" "$(find "$P_TMP/jcnew" -type f ! -perm 600)"
 pyq; got="$(prd "$P_TMP/jcnew" "$P_TMP/priv.yaml")"
 check_eq "a private folder is used: the same JSON" "$pwant" "$got"

@@ -195,20 +195,26 @@ write_yaml() { # path
 # is the text the cache holds. A tick reads the same lane and session files many times; yq is the
 # costly process, and a cache hit starts none (the text is read with the read builtin). The text
 # decides, never a time stamp: a write in the same second, or of the same size, is a miss. The cache
-# is one file per folder and file name, "<text> NL RS NL <json>" (the whole text is compared, so a
-# text with that separator in it is no problem), under HERDR_GRAPH_JSON_CACHE, else
+# is one file per folder and file name, "<text> NL RS <key> NL <json>" (the whole text is compared, so
+# a text with that separator in it is no problem), under HERDR_GRAPH_JSON_CACHE, else
 # ${TMPDIR:-/tmp}/herdr-graph-json-<uid>. The folder is used only when it is private: this user
 # owns it, it is no symbolic link and its mode is 700 (json_cache_private). Else every read goes to
 # yq and nothing is written. An entry is written with mode 600 (umask 077), only after yq succeeded
-# and the file still held the same text, through a rename. A file
+# and the file still held the same text, through a new file (noclobber) and a rename.
+# The key (json_cache_key) is a random text in the folder's file .key, mode 600, made once: only
+# this user can read it, so only this user's processes can write an entry that holds it. An entry
+# without the key, or a file this user does not own, is a miss: a folder whose mode changes after
+# its check, or that is removed and made again, gives no forged entry (the key is in the memory of
+# the process, and an entry written by anyone else does not hold it). A file
 # larger than 64 KiB is always read by yq: bash's string work on it costs more than yq does.
 # A file that cannot be read, or that yq refuses, is yq's answer as before (its message, its exit).
-JSON_CACHE_RS=$'\n\036\n'
+JSON_CACHE_RS=$'\n\036'
+JSON_CACHE_KEY="" JSON_CACHE_KEY_DIR=""
 # json_cache_private FOLDER: 0 when the folder is private to this user; a missing one is made with
 # mode 700. The mode costs one ls, so a checked folder is kept in HERDR_GRAPH_JSON_CACHE_OK, which
-# common.sh sets once when it is sourced (exported: the scripts a tick starts check no more). Only
-# the owner can change the mode of a folder it owns, so the check stays true; owner and link are
-# checked on every call (builtins).
+# common.sh sets once when it is sourced (exported: the scripts a tick starts check no more). The
+# check keeps other users from reading the entries; the key, not this check, keeps their entries out.
+# Owner and link are checked on every call (builtins).
 json_cache_private() { # folder
     local m
     [ ! -L "$1" ] || return 1
@@ -226,21 +232,40 @@ json_cache_private() { # folder
     esac
     return 1
 }
+# json_cache_key FOLDER: sets JSON_CACHE_KEY to the folder's key (32 hex digits), made once with
+# noclobber (a file that is there already, also a symbolic link, is never written through). The key
+# is read only from a regular file this user owns, checked on the open file (/dev/fd/0), so a file
+# swapped in after a check is not read. 1, with no key, when there is none to trust.
+json_cache_key() { # folder
+    local f="$1/.key" key="" new
+    JSON_CACHE_KEY="" JSON_CACHE_KEY_DIR="$1"
+    if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+        new="$(od -An -tx1 -N16 /dev/urandom 2>/dev/null)" && new="${new//[!0-9a-f]/}"
+        [ "${#new}" -ne 32 ] || (umask 077 && set -C && printf '%s' "$new" >"$f") 2>/dev/null
+    fi
+    [ -f "$f" ] && [ ! -L "$f" ] || return 1
+    { [ -f /dev/fd/0 ] && [ -O /dev/fd/0 ] && IFS= read -r key; } <"$f" 2>/dev/null
+    case "$key" in *[!0-9a-f]*) return 1 ;; esac
+    [ "${#key}" -eq 32 ] || return 1
+    JSON_CACHE_KEY="$key"
+}
 read_json() { # yaml path -> JSON on stdout
-    local c k text="" again="" entry="" out rc LC_ALL=C
+    local c k rs text="" again="" entry="" out rc LC_ALL=C
     c="${HERDR_GRAPH_JSON_CACHE:-${TMPDIR:-/tmp}/herdr-graph-json-${UID:-0}}"
     k="${1%/*}"; [ "$k" != "$1" ] || k=.
     k="${k##*/}_${1##*/}"; k="${k//[^A-Za-z0-9._-]/_}"
-    if [ -f "$1" ] && [ -r "$1" ] && json_cache_private "$c"; then
+    if [ -f "$1" ] && [ -r "$1" ] && json_cache_private "$c" &&
+        { [ "$JSON_CACHE_KEY_DIR" = "$c" ] || json_cache_key "$c"; } && [ -n "$JSON_CACHE_KEY" ]; then
+        rs="$JSON_CACHE_RS$JSON_CACHE_KEY"$'\n'
         # read stops at a NUL byte with status 0: such a file is never cached (its text would be cut).
         # A text past 64 KiB is never cached either: bash's string work on it costs more than yq
         ! IFS= read -r -d '' text <"$1" || text=""
         [ "${#text}" -le 65536 ] || text=""
         # substrings only: a pattern removal (%% or #*) is quadratic on a large lane file
-        if [ -n "$text" ] && [ -f "$c/$k" ]; then
+        if [ -n "$text" ] && [ -f "$c/$k" ] && [ ! -L "$c/$k" ] && [ -O "$c/$k" ]; then
             IFS= read -r -d '' entry <"$c/$k"
-            if [ "${entry:0:${#text}}" = "$text" ] && [ "${entry:${#text}:${#JSON_CACHE_RS}}" = "$JSON_CACHE_RS" ]; then
-                printf '%s\n' "${entry:$((${#text} + ${#JSON_CACHE_RS}))}"
+            if [ "${entry:0:${#text}}" = "$text" ] && [ "${entry:${#text}:${#rs}}" = "$rs" ]; then
+                printf '%s\n' "${entry:$((${#text} + ${#rs}))}"
                 return 0
             fi
         fi
@@ -251,11 +276,14 @@ read_json() { # yaml path -> JSON on stdout
     [ -n "$text" ] || return 0
     ! IFS= read -r -d '' again <"$1" 2>/dev/null || return 0
     [ "$again" = "$text" ] || return 0
-    { (umask 077 && printf '%s%s%s' "$text" "$JSON_CACHE_RS" "$out" >"$c/$k.$$") && mv -f "$c/$k.$$" "$c/$k"; } 2>/dev/null || rm -f "$c/$k.$$" 2>/dev/null
+    { (umask 077 && set -C && printf '%s%s%s' "$text" "$rs" "$out" >"$c/$k.$$") && mv -f "$c/$k.$$" "$c/$k"; } 2>/dev/null || rm -f "$c/$k.$$" 2>/dev/null
     return 0
 }
-# Check the cache folder once per process tree (see json_cache_private), before any $(read_json).
-json_cache_private "${HERDR_GRAPH_JSON_CACHE:-${TMPDIR:-/tmp}/herdr-graph-json-${UID:-0}}" && export HERDR_GRAPH_JSON_CACHE_OK
+# Check the cache folder once per process tree (see json_cache_private), before any $(read_json),
+# and read its key into this process (a $(read_json) subshell would read it each time).
+json_cache_dir_="${HERDR_GRAPH_JSON_CACHE:-${TMPDIR:-/tmp}/herdr-graph-json-${UID:-0}}"
+! json_cache_private "$json_cache_dir_" || { export HERDR_GRAPH_JSON_CACHE_OK; json_cache_key "$json_cache_dir_" || :; }
+unset json_cache_dir_
 
 # Path pieces and JSON strings without a process (a tick does these for many files).
 path_base() { # path [suffix] -> its last part, without the suffix (basename)
