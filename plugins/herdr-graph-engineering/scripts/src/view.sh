@@ -314,7 +314,7 @@ view_build() {
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              recorded_pr: $pr, waiting_merge: $waits, next: $next,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null),
-                 title: short_title(.title; .text), text: (.text // "")}],
+                 title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[])}],
              open_criteria: [($l.done_extra // [])[] | select(.met != true and .superseded == null) | .text | select($finished or $held or ($l | lstatus) == "closed")],
              closed: ([($l.history // [])[] | select(endswith(" lane closed"))][-1] // "" | split(" ")[0]),
              nodes: $nodes, last: ($l.history[-1] // ""),

@@ -1,7 +1,7 @@
 // Pure facts derived from one lane: marks, durations, chain text, PR labels.
 // No I/O and no React here, so each function has a plain unit test.
 
-import type {Check, GateView, GraphNode, Lane, PullRequest, Section} from './types.js';
+import type {Check, GateView, GraphNode, Lane, PullRequest, Question, Section} from './types.js';
 
 export const SECTION_ORDER: readonly Section[] = [
   'needs', 'paused', 'planning', 'working', 'reviewing', 'landable', 'queued', 'merged', 'done', 'closed',
@@ -107,6 +107,14 @@ export function seconds(s: number | null): string {
   const m = Math.floor(s / 60);
   if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+/** Kinds of question that wait for nobody: the close question, the retry-clock advice, the cleanup question. */
+const QUIET_KINDS: readonly string[] = ['close', 'advice', 'cleanup'];
+
+/** Whether a question waits for the user: not decided by AFK, and not a quiet kind (the rule of src/view.sh). */
+export function waitsForUser(q: Question): boolean {
+  return q.afk !== true && !QUIET_KINDS.includes(q.kind);
 }
 
 /** A lane's identity across repositories: two repositories may share a lane name. */

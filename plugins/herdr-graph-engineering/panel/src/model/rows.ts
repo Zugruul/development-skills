@@ -2,7 +2,7 @@
 // folds, filter and width give the same rows. The list view draws a window of
 // them, and a mouse click maps to a row by its screen line with no layout pass.
 
-import {chainText, fit, focusNode, laneKey, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap, type PrTone} from './derive.js';
+import {chainText, fit, focusNode, laneKey, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, waitsForUser, wrap, type PrTone} from './derive.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
 
 /** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane. */
@@ -100,9 +100,10 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
 }
 
 /** The open questions of the user's a lane shows under NEEDS YOU, each with its text: an old view.json
- * without the text gives the lane's one question line. The close question and the advice hold nothing. */
+ * without the text gives the lane's one question line. A question AFK decides, the close question, the
+ * advice and the cleanup question wait for nobody (waitsForUser). */
 function askedQuestions(l: Lane): {id: number; text: string; title?: string}[] {
-  const open = l.questions.filter((q) => !['close', 'advice'].includes(q.kind));
+  const open = l.questions.filter(waitsForUser);
   return open.flatMap((q) => {
     const text = q.text ?? (open.length === 1 ? l.question : '');
     return text ? [{id: q.id, text, ...(q.title ? {title: q.title} : {})}] : [];

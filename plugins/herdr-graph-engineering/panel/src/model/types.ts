@@ -89,6 +89,8 @@ export interface Question {
   readonly title?: string;
   /** The whole question; its first line is the question, the lines after it its detail. */
   readonly text?: string;
+  /** AFK decides it (view.json): it waits for nobody. */
+  readonly afk?: boolean;
 }
 
 export interface Goal {
