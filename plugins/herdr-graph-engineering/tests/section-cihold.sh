@@ -29,7 +29,8 @@ clane() { # lane pattern pr-number
     cf lane new --repo "$C_REPO" --lane "$1" --pattern "$2" --idea x --gate true --branch "feat/$1" >/dev/null 2>&1
     cf lane set --repo "$C_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$3" >/dev/null
     for nd in $(yq -r '.graph | to_entries | .[] | select(.value.after_merge != true) | .key' "$C_DIR/$1.yaml"); do
-        cf lane node --repo "$C_REPO" --lane "$1" --node "$nd" --status "done" --result pass $([ "$nd" != pr ] || echo "--ref https://github.com/o/r/pull/$3") >/dev/null 2>&1
+        ref=(); [ "$nd" != pr ] || ref=(--ref "https://github.com/o/r/pull/$3")
+        cf lane node --repo "$C_REPO" --lane "$1" --node "$nd" --status "done" --result pass ${ref[@]+"${ref[@]}"} >/dev/null 2>&1
     done
 }
 
