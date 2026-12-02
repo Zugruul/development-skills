@@ -74,7 +74,7 @@ test('a wide pane shows the selected lane beside the list', async () => {
   app.unmount();
 });
 
-test('n, Enter, Tab: the detail view of the lane, on the goals tab', async () => {
+test('n, Enter, Tab: the detail view of the lane, on the report tab', async () => {
   const app = mount();
   app.stdin.write('n');
   await tick();
@@ -83,7 +83,7 @@ test('n, Enter, Tab: the detail view of the lane, on the goals tab', async () =>
   app.stdin.write('\t');
   await tick();
   const frame = strip(app.lastFrame());
-  assert.match(frame, /current goal of impl/);
+  assert.match(frame, /No report file/);
   app.unmount();
 });
 

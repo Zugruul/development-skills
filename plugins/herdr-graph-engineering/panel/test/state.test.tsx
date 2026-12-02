@@ -137,11 +137,11 @@ test('detail in a narrow pane: a click on a tab name switches the tab; on a list
   const ctx = ctxFor(open);
   const d = ctx.layout.detail;
   assert.ok(d && ctx.layout.listRows > 0 && d.top > ctx.layout.listRows - 1, 'the list keeps rows above the detail');
-  // the tab bar is the detail's second line: " graph  goals  activity  info "
-  const goals = run(open, {type: 'click', line: d.top + 1, col: d.left + 9});
+  // the tab bar is the detail's second line: " 1 graph●  2 report  3 act·2  4 info "
+  const goals = run(open, {type: 'click', line: d.top + 1, col: d.left + 12});
   assert.equal(goals.mode, 'detail');
-  assert.equal(goals.tab, 'goals');
-  const info = run(goals, {type: 'click', line: d.top + 1, col: d.left + 27});
+  assert.equal(goals.tab, 'report');
+  const info = run(goals, {type: 'click', line: d.top + 1, col: d.left + 31});
   assert.equal(info.tab, 'info');
   // a click on another lane's row in the list: the detail follows the cursor, on the same tab
   const ctxInfo = ctxFor(info);
@@ -162,9 +162,9 @@ test('wide pane: a click on a tab name of the preview opens the detail on that t
   const d = layout.detail;
   assert.ok(d && d.left > layout.listWidth, 'the preview is right of the list');
   const ctx = {...ctxFor(s), layout};
-  const [next] = update(s, {type: 'click', line: d.top + 1, col: d.left + 9}, ctx);
+  const [next] = update(s, {type: 'click', line: d.top + 1, col: d.left + 12}, ctx);
   assert.equal(next.mode, 'detail');
-  assert.equal(next.tab, 'goals');
+  assert.equal(next.tab, 'report');
 });
 
 test('keys: Enter and Tab in one burst with letters keep their meaning', () => {

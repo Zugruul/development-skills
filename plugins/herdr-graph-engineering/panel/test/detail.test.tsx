@@ -14,7 +14,7 @@ import {App} from '../src/ui/App.js';
 const quiet: Effects = {run: async () => OK};
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
-const TABS = /graph\s+goals\s+activity\s+info/;
+const TABS = /1 graph●?\s+2 report(·\d+)?\s+3 act(·\d+)?\s+4 info/;
 
 /** The frame of a side panel (40 x 30) after n, Enter: the detail of checkout-retry. */
 async function detailFrame(columns = 40, rows = 30): Promise<string[]> {
@@ -87,11 +87,11 @@ test('PTY: a click on a tab name shows that tab within 100 ms', {skip: !hasScrip
     await quietFor(150);
     const opened = performance.now();
     child.stdin.write('\r');
-    assert.notEqual(await waitFor(opened, 'goals  activity'), null, 'Enter opened the detail');
+    assert.notEqual(await waitFor(opened, '2 report'), null, 'Enter opened the detail');
     await quietFor(150);
     const times: (number | null)[] = [];
     for (let i = 0; i < 6; i += 1) {
-      const [name, needle] = i % 2 ? ['activity', '20:12 impl started'] : ['goals', 'current goal of impl'];
+      const [name, needle] = i % 2 ? ['act·', '20:12 impl started'] : ['report', 'No report file'];
       await quietFor(80);
       const t0 = performance.now();
       child.stdin.write(`\x1b[<0;${at(name)};${y}M\x1b[<0;${at(name)};${y}m`);
