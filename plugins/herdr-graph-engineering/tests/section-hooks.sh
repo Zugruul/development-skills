@@ -93,7 +93,9 @@ check "a second stop is let through" "[]" "[$(hook w1:p1 stop '{"stop_hook_activ
 hs session afk on >/dev/null
 check "under AFK a question waits without a dialog" "[]" "[$(hook w1:p1 stop '{"stop_hook_active":false}')]"
 out="$(hook w1:p1 prompt '{"prompt":"how is it going?"}')"
-check "a message while AFK reminds to show the list and ask" "still away" "$out"
+check "a message while AFK says to open no dialog" "Open no question dialog" "$out"
+check_absent "and never asks if the user is still away" "still away" "$out"
+check "it names the afk off command instead" "/herdr-graph-engineering:afk off" "$out"
 check "as added context" "UserPromptSubmit" "$(jq -r .hookSpecificOutput.hookEventName <<<"$out")"
 check "the watcher's own message is not the user" "[]" "[$(hook w1:p1 prompt '{"prompt":"graph: a/b blocked, c/- merged-early (reminder 1)"}')]"
 check "the user's own words that start the same way are the user's" "AFK is on" "$(hook w1:p1 prompt '{"prompt":"graph: show me the lanes"}')"

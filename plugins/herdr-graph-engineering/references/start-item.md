@@ -37,6 +37,8 @@ Ask with your client's question tool:
 | OpenCode | the `question` tool |
 | none | a numbered plain-text block: the question, then one numbered option per line |
 
+While AFK is on, ask nothing: the item stays under NEEDS YOU. Say in one line that `/herdr-graph-engineering:afk off` lets you put it to the user. The `settings` skill (`afk`) decides it.
+
 Label the question with lane and node, TL;DR first, as "Question dialogs" in `running.md` says. The options, recommended first: the possible solutions, each with a preview of what it does, and "It is done" when the item may already be resolved. Say what you checked and what is only claimed.
 
 ## 3. Act and record in the same step

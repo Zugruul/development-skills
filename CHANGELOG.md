@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.69.1 — 2026-12-02
+
+- fix(herdr-graph-engineering): AFK never asks "still away?" (#726) (`a43b0f10`)
+
 ### v0.69.0 — 2026-12-02
 
 - feat(herdr-graph-engineering): review rounds post on the lane's pull request (#698) (`09d310ba`)
