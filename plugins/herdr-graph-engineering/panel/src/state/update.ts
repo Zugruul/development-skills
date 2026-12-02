@@ -4,13 +4,13 @@
 
 import {laneKey} from '../model/derive.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
-import {DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
+import {CARET_COLS, DISMISS_MARK, groupButtons, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
 import {itemButtons, laneHeadStart, popupClick, targetAt, type Target} from '../model/targets.js';
 import {itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {clampScroll as clampWindow} from '../model/scroll.js';
-import type {Lane, OrchestratorNeed} from '../model/types.js';
+import type {Lane, OrchestratorNeed, Section} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 
 export type Popup =
@@ -231,6 +231,23 @@ function withFlip(flipped: ReadonlySet<string>, key: string): ReadonlySet<string
   return next;
 }
 
+/** Folds (open false) or unfolds every lane card of a section; a null section is the selected row's. */
+function foldGroup(state: PanelState, section: Section | null, open: boolean, ctx: Context): [PanelState, Effect | null] {
+  let target = section;
+  if (target === null) {
+    for (let i = cursorIndex(state, ctx.rows); i >= 0 && target === null; i--) {
+      const r = ctx.rows[i];
+      if (r?.kind === 'header') target = r.section;
+    }
+  }
+  if (target === null) return [state, null];
+  let flipped = state.flipped;
+  for (const r of ctx.rows) {
+    if (r.kind === 'lane' && r.lane.section === target && r.folded === open) flipped = withFlip(flipped, r.key);
+  }
+  return flipped === state.flipped ? [state, null] : [{...state, flipped}, null];
+}
+
 /** The dismiss effect of a title row, or a message when its lane is gone. */
 function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>, ctx: Context): [PanelState, Effect | null] {
   if (row.dismiss.kind === 'orch') return [state, {type: 'dismiss', target: row.dismiss, title: row.title}];
@@ -350,6 +367,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (intent.open === false && folded) return [state, null];
       return [{...state, flipped: withFlip(state.flipped, key), cursorId: `L${key}`}, null];
     }
+    case 'foldGroup': return foldGroup(state, intent.section, intent.open, ctx);
     case 'tabTo':
       if (state.mode === 'detail') return [{...state, tab: intent.tab, detailScroll: intent.tab === state.tab ? state.detailScroll : 0}, null];
       return lane ? [{...state, mode: 'detail', tab: intent.tab, detailScroll: 0}, null] : [{...state, message: 'select a lane first'}, null];
@@ -423,8 +441,15 @@ function click(state: PanelState, line: number, col: number, ctx: Context): [Pan
   if (row < 0 || row >= listRows || col >= listWidth) return [state, null];
   const idx = listScroll(state, ctx) + row;
   const target = ctx.rows[idx];
+  // a section header's [collapse] [expand] fold or unfold every lane card of that section
+  if (target?.kind === 'header') {
+    const b = groupButtons(target, listWidth).find((g) => col >= g.from && col < g.to);
+    return b ? foldGroup(state, target.section, b.open, ctx) : [state, null];
+  }
   if (!target || !isSelectable(target)) return [state, null];
   const next = moveTo(state, ctx, idx);
+  // the caret of a lane head folds or unfolds that lane
+  if (target.kind === 'lane' && col < CARET_COLS) return update(next, {type: 'fold', open: null}, ctx);
   // the [x] of a NEEDS YOU title dismisses that entry at once; [start], left of it, starts it
   if (target.kind === 'title' && state.mode === 'list' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
   if (target.kind === 'title') {
