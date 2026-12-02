@@ -86,4 +86,46 @@ tn lane ask --repo "$T_REPO" --lane nt --text "open one" >/dev/null
 tn engine tick --repo "$T_REPO" >/dev/null 2>&1
 check "the open question has at" "Z" "$(tview nt '.questions[0].at')"
 
+echo "== timestats: one run of a node is one run, also when its running record is written twice =="
+# the documented gate start: lane.sh node --status running --tab, then gate.sh start records running
+# again with its run number (the same run: lane.sh keeps .run and counts .runs once)
+tlane gs '.history += ["2026-06-15T13:00:00Z tests running tab t9", "2026-06-15T13:00:05Z tests running - run 17815284051234",
+    "2026-06-15T13:20:00Z tests done pass EXIT=0",
+    "2026-06-15T13:30:00Z impl running", "2026-06-15T13:35:00Z impl waiting", "2026-06-15T13:40:00Z impl running", "2026-06-15T13:45:00Z impl running - again",
+    "2026-06-15T13:50:00Z impl done pass"]'
+tn engine tick --repo "$T_REPO" >/dev/null 2>&1
+check_eq "the gate ran once: one run, from its first running record to its end" '1 [{"s":"2026-06-15T13:00:00Z","e":"2026-06-15T13:20:00Z","result":"pass"}]' \
+    "$(tview gs '.nodes[] | select(.node == "tests") | "\(.runs_total) \(.runs | tojson)"' | jq -r .)"
+check_eq "a run reset to waiting ends with no record; running after it is a new run, a second running record is not" \
+    '2 [{"s":"2026-06-15T13:40:00Z","e":"2026-06-15T13:50:00Z","result":"pass"},{"s":"2026-06-15T13:30:00Z","e":null,"result":"unknown"}]' \
+    "$(tview gs '.nodes[] | select(.node == "impl") | "\(.runs_total) \(.runs | tojson)"' | jq -r .)"
+check_eq "runs_hourly counts 3 starts at 13:00, not 5" "[0,0,0,0,0,0,0,0,0,0,3,0]" "$(tview gs .runs_hourly)"
+# the same sequence through lane.sh itself: its runs counter and the view agree
+tlane gl '.'
+tn lane node --repo "$T_REPO" --lane gl --node tests --status running --tab t1 >/dev/null 2>&1
+tn lane node --repo "$T_REPO" --lane gl --node tests --status running --note "run 42" >/dev/null 2>&1
+tn engine tick --repo "$T_REPO" >/dev/null 2>&1
+check_eq "lane.sh counts one run; the view too" "1 1" "$(yq -r '.nodes.tests.runs' "$T_DIR/gl.yaml") $(tview gl '.nodes[] | select(.node == "tests") | .runs_total')"
+
+echo "== timestats: local midnight and the hour on clock-change days =="
+# tz_window TZ CLOCK: the stats_window of a view the engine writes with that zone and clock
+tz_window() {
+    (cd "$T_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$T_TMP" GH_STUB_DIR="$T_TMP/gh" NO_COLOR=1 TZ="$1" HERDR_GRAPH_CLOCK="$2" && gh_run engine tick --repo "$T_REPO" >/dev/null 2>&1)
+    tview gs '.stats_window | "\(.day_start) \(.hour_start)"' | tr -d '"'
+}
+if [ -f /usr/share/zoneinfo/America/New_York ] && [ -f /usr/share/zoneinfo/Australia/Lord_Howe ]; then
+    # New York, 2026-03-08 (EST to EDT at 02:00): at 12:00 EDT midnight is 05:00Z, not 04:00Z
+    check_eq "spring forward: midnight at the offset of midnight" "1772946000 1772985600" "$(tz_window America/New_York 1772985600)"
+    # 03:30 EDT, the first hour after the change: the hour starts at 07:00Z
+    check_eq "spring forward: the hour after the change" "1772946000 1772953200" "$(tz_window America/New_York 1772955000)"
+    # New York, 2026-11-01 (EDT to EST at 02:00): at 11:00 EST midnight is 04:00Z, not 05:00Z
+    check_eq "fall back: midnight at the offset of midnight" "1793505600 1793548800" "$(tz_window America/New_York 1793548800)"
+    # Lord Howe, 2026-04-05 (+11 to +10:30 at 02:00): at 12:00 +10:30 midnight is 13:00Z the day before
+    check_eq "a 30 minute change: midnight at +11" "1775307600 1775352600" "$(tz_window Australia/Lord_Howe 1775352600)"
+    # 01:40 +10:30, ten minutes after the change: the hour the clock shows began at 01:00 +10:30 (14:30Z)
+    check_eq "a 30 minute change: the hour is the one the clock shows now" "1775307600 1775313000" "$(tz_window Australia/Lord_Howe 1775315400)"
+else
+    echo "SKIP the clock-change cases: no tz database"
+fi
+
 rm -rf "${T_TMP:?}"

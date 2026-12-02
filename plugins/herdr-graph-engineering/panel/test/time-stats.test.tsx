@@ -228,3 +228,55 @@ test('parse-view: bad runs and stats fields are dropped, never thrown', () => {
   assert.equal(lane.nodes[0]?.runs_total, undefined);
   assert.ok(FIXTURE.lanes.length > 0);
 });
+
+// review round 1: a run with no end record (result "unknown", e null) has an unknown end; only a
+// run that still runs reaches now
+test('time view: an unknown run a later run replaced does not reach now; its row says unknown, not a time', () => {
+  const lane = one(entry('rep', {section: 'done', nodes: [{node: 'impl', status: 'done', result: 'pass', retries: 1,
+    started_at: '2026-06-15T11:00:00Z', ended_at: '2026-06-15T12:00:00Z', runs_total: 2,
+    runs: [{s: '2026-06-15T11:00:00Z', e: '2026-06-15T12:00:00Z', result: 'pass'}, {s: '2026-06-15T10:00:00Z', e: null, result: 'unknown'}]}]}));
+  const lines = timeLines(lane, NOW, 100).map(lineText);
+  assert.match(lines[0] ?? '', /^span 2h 00m · from 10:00$/, 'the span ends at the last known end, 12:00, not now');
+  const impl = lines.find((l) => l.includes('impl')) ?? '';
+  assert.match(impl, /\? +█+/, 'the unknown run is one ? cell at its start, the pass run a bar after it');
+  assert.doesNotMatch(impl, /│/, 'a finished lane has no now mark');
+});
+
+test('time view: a finished lane whose last run has no end record: no growing span, the duration is unknown', () => {
+  const lane = one(entry('fin', {section: 'done', nodes: [
+    {node: 'impl', status: 'done', result: 'pass', started_at: '2026-06-15T10:00:00Z', ended_at: '2026-06-15T11:00:00Z', runs_total: 1,
+      runs: [{s: '2026-06-15T10:00:00Z', e: '2026-06-15T11:00:00Z', result: 'pass'}]},
+    {node: 'tests', status: 'done', result: 'pass', started_at: '2026-06-15T11:30:00Z', ended_at: null, runs_total: 1,
+      runs: [{s: '2026-06-15T11:30:00Z', e: null, result: 'unknown'}]}]}));
+  for (const now of [NOW, '2026-06-15T20:00:00Z']) {
+    const lines = timeLines(lane, now, 100).map(lineText);
+    assert.match(lines[0] ?? '', /^span 1h 30m · from 10:00$/, `the span stays 10:00 to 11:30 at ${now}`);
+    const tests = lines.find((l) => l.includes('tests')) ?? '';
+    assert.match(tests, /end unknown$/, 'its duration is unknown');
+    assert.doesNotMatch(tests, /\dh|\dm/, 'no duration to now');
+  }
+  // a run that still runs reaches now
+  const open = one(entry('run'));
+  assert.match(timeLines(open, NOW, 100).map(lineText).find((l) => /tests/.test(l)) ?? '', /1h 20m/);
+});
+
+test('stats popup: failed checks count every completed bad conclusion as ci.sh does; pending and good checks are not failed', () => {
+  const checks = [
+    {name: 'boot', status: 'COMPLETED', conclusion: 'STARTUP_FAILURE'},
+    {name: 'slow', status: 'COMPLETED', conclusion: 'TIMED_OUT'},
+    {name: 'stop', status: 'COMPLETED', conclusion: 'CANCELLED'},
+    {name: 'act', status: 'COMPLETED', conclusion: 'ACTION_REQUIRED'},
+    {name: 'ok', status: 'COMPLETED', conclusion: 'SUCCESS'},
+    {name: 'neutral', status: 'COMPLETED', conclusion: 'NEUTRAL'},
+    {name: 'skip', status: 'COMPLETED', conclusion: 'SKIPPED'},
+    {name: 'wait', status: 'IN_PROGRESS', conclusion: null},
+    {name: 'queued', status: 'QUEUED'},
+    {context: 'ci/ok', state: 'SUCCESS'},
+    {context: 'ci/pend', state: 'PENDING'},
+    {context: 'ci/err', state: 'ERROR'},
+  ];
+  const snap = snapOf([entry('c', {prs: [{number: 9, url: 'https://github.com/o/r/pull/9', state: 'OPEN', isDraft: false, reviewDecision: '', mergedAt: null, checks}]})]);
+  const t = text(statsLines(snap, 100));
+  assert.match(t, /failed checks\s+5/, 'startup failure, timeout, cancelled, action required and the error status');
+  assert.match(t, /3 pending checks not counted/, 'pending checks stay distinct');
+});
