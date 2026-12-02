@@ -632,9 +632,10 @@ list_events() { # session
 }
 
 # A gate that ran in its tab recorded its own result, so no lane/agent mismatch remains: an
-# event for the lane's owner, open until the lane is written again.
-gate_event() { # repo, lane, node
-    local f s owner entry root result history
+# event for the lane's owner, open until the lane is written again. Kind recorded: the engine
+# recorded a finished agent's RESULT itself (engine.sh auto_record), reason recorded-<result>.
+gate_event() { # repo, lane, node, [kind: gate (default) or recorded]
+    local f s owner entry root result history kind="${4:-gate}"
     f="$(lane_file "$1" "$2")"
     [ -f "$f" ] || return 0
     owner="$(yq -r '.owner // ""' "$f")" history="$(yq -r '.history | length' "$f")"
@@ -642,9 +643,9 @@ gate_event() { # repo, lane, node
     entry="$(repo_entry "$1")" && root="${entry#*$'\t'}"
     for s in $(sessions); do
         [ "$(orchestrator_name "$s")" = "$owner" ] || continue
-        state_change "$s" '.open[$k] = {key: $k, fp: $k, repo: $r, lane: $l, node: $n, reason: ("gate-" + $res), ref: "", run: "", rev: 0, history: $h,
+        state_change "$s" '.open[$k] = {key: $k, fp: $k, repo: $r, lane: $l, node: $n, reason: ($kind + "-" + $res), ref: "", run: "", rev: 0, history: $h,
                 deliver: true, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}' \
-            --arg k "${root:-$1}|$2|$3|gate|$history" --arg r "${root:-$1}" --arg l "$2" --arg n "$3" --arg res "$result" --argjson h "$history" --argjson now "$(clock)"
+            --arg k "${root:-$1}|$2|$3|$kind|$history" --arg kind "$kind" --arg r "${root:-$1}" --arg l "$2" --arg n "$3" --arg res "$result" --argjson h "$history" --argjson now "$(clock)"
         [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$s"
     done
 }
