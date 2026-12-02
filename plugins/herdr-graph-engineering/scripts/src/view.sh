@@ -10,7 +10,7 @@
 # The facts it reads: `herdr agent list` once, each lane file (its .facts: the engine's PR reads), live.json, busy.json,
 # gates/ and claims/, merge.sh's last verdicts and the session events.
 # A ready gate node of an open lane with no gate pane (lane.sh set --key gate_pane) gets a line in
-# "attention" too: the tick only prints a DO line for it, and a missed line left the lane WORKING.
+# "attention" too, until the tick opened its gate tab (or said in a DO line why it could not).
 # A node recorded running whose agent is blocked, gone or finished gets a line in "attention"; a
 # running gate carries its heartbeat as "gate" and a "progress" line; an agent idle with work of its
 # own in the background is working (background true). "goal" is one small summary (src/goals.sh).
@@ -171,6 +171,8 @@ view_build() {
                       elif ($gt.quiet // 0) >= $stall and ($gt.busy != true) and ($locked | not) then {kind: "gate-stalled", ref: "\($gt.quiet | dur) (last: \($gt.last))"}
                       else null end)
                  elif $s.status != "running" or $ag == "" or $have != 1 then null
+                 # the agent reported its result itself (report.sh): it counts at once, also while it works
+                 elif ($cl.source // "") == "report" and ($cl.kind // "") == "result" then ($cl | drift_of)
                  elif $a == null then (if ($cl.kind // "") == "result" then ($cl | drift_of) else {kind: "gone"} end)
                  elif $a.status == "blocked" then
                      (if ($cl.kind // "") == "question" then ($cl | drift_of)
@@ -185,7 +187,7 @@ view_build() {
               # when its evidence was written (a result file, a hook claim) or the gate run: "" for a screen
               | (if $found == null then "" elif $gt != null then ($gt.run // "" | tostring)
                  elif $found.source == "result-file" then ($read.stamp // "")
-                 elif (($found.source // "") | endswith("-hook")) then ($cl.at // "")
+                 elif (($found.source // "") | endswith("-hook") or . == "report") then ($cl.at // "")
                  else "" end) as $stamp
               | ([($s.rejected // [])[].ref]) as $rejected
               # a question already answered after this evidence was written is not asked again
@@ -269,14 +271,14 @@ view_build() {
              elif ($l.state // "") == "merged" then ["PR #\($merged.number) merged; the engine releases its agents, then the lane is done"]
              else [] end) as $merge_att
           | (if ($l | lstatus) == "open" and ($is_merged | not) and ($finished | not) then stuck($l; $nodes) else "" end) as $stuck
-          # a ready gate with no gate pane: only a DO line of the tick would say it, so it is shown here
+          # a ready gate with no gate pane: the tick opens its tab, and says in a DO line when it cannot
           | (if ($l | lstatus) != "open" or ($l.paused // null) != null or $q != "" or ($l.gate_pane // "") != ""
                 or any($l.nodes[]; .status == "failed" or (.status == "done" and .result == "changes")) then []
              else [ $order[] as $n | $l.graph[$n] as $g
                     | select(($g.gate // "") != "" and $l.nodes[$n].status == "waiting")
                     | select(all(($g.needs // [])[]; $l.nodes[.].status == "done"))
                     | select(($g.when // null) as $w | $w == null or all(($g.needs // [])[]; $l.nodes[.].result == $w))
-                    | "gate \($n) ready but not started: open a gate tab (lane.sh set --key gate_pane --value PANE), then engine.sh tick starts it" ] end) as $gate_att
+                    | "gate \($n) ready but not started: the next engine.sh tick opens its gate tab; when it cannot (its DO line says why), open one (lane.sh set --key gate_pane --value PANE)" ] end) as $gate_att
           | (if ($l | lstatus) == "open" and ($is_merged | not) and ($l | conflicting)
              then ["PR #\($l.facts.pr.number) conflicts with \($l.facts.pr.baseRefName // "main"): merge origin/\($l.facts.pr.baseRefName // "main") into the lane branch, push"] else [] end) as $conflict_att
           | [ $order[] as $n | select(($l | lstatus) == "open" and ($l.state // "") == "landable" and (($l.graph[$n].gate // null) | type) == "string"

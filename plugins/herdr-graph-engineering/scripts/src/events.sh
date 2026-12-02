@@ -654,12 +654,13 @@ feedback_event() { # repo, lane, due text
 # A gate that ran in its tab recorded its own result, so no lane/agent mismatch remains: an
 # event for the lane's owner, open until the lane is written again. Kind recorded: the engine
 # recorded a finished agent's RESULT itself (engine.sh auto_record), reason recorded-<result>.
-gate_event() { # repo, lane, node, [kind: gate (default) or recorded]
+gate_event() { # repo, lane, node, [kind: gate (default) or recorded], [result: else the node's]
     local f s owner entry root result history kind="${4:-gate}"
     f="$(lane_file "$1" "$2")"
     [ -f "$f" ] || return 0
     owner="$(yq -r '.owner // ""' "$f")" history="$(yq -r '.history | length' "$f")"
-    result="$(yq -r ".nodes[\"$3\"].result // \"fail\"" "$f")"
+    # a node that asked for changes is reset by its retry at once: the engine names the result it recorded
+    result="${5:-$(yq -r ".nodes[\"$3\"].result // \"fail\"" "$f")}"
     entry="$(repo_entry "$1")" && root="${entry#*$'\t'}"
     for s in $(sessions); do
         [ "$(orchestrator_name "$s")" = "$owner" ] || continue
@@ -667,5 +668,58 @@ gate_event() { # repo, lane, node, [kind: gate (default) or recorded]
                 deliver: true, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}' \
             --arg k "${root:-$1}|$2|$3|$kind|$history" --arg kind "$kind" --arg r "${root:-$1}" --arg l "$2" --arg n "$3" --arg res "$result" --argjson h "$history" --argjson now "$(clock)"
         [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$s"
+    done
+}
+
+# The DO lines of a tick (engine.sh tick_repo): one event per lane and action, so a DO line always
+# wakes the orchestrator. Stdin: lines LANE TAB ACTION (ACTION is the line after "DO <lane> ", without
+# its "; why: ..."); a line LANE TAB with no action says the lane was ticked. Reason do-<first word of
+# ACTION>, node its second word (else -); no text of the action is carried (it may hold an agent's
+# ref). A new action is delivered once (report: kept until acknowledged); an action said again keeps
+# its event, also one acknowledged (it stays in sent, so it is not delivered again); an action of a
+# ticked lane that the tick did not say again is dropped from open and sent, so its return is new.
+# No event for a record line (its finished-<result> event exists already), nor for a node that has
+# an open event of another kind: that one wakes the orchestrator already.
+do_events() { # repo
+    local in items owners s l o entry root added
+    in="$(cat)"
+    [ -n "$in" ] || return 0
+    entry="$(repo_entry "$1")" && root="${entry#*$'\t'}"
+    root="${root:-$1}"
+    owners="{}"
+    for l in $(printf '%s\n' "$in" | cut -f1 | sort -u); do
+        o="$(yq -r '.owner // ""' "$(lane_file "$1" "$l")" 2>/dev/null)"
+        owners="$(jq -c --arg l "$l" --arg o "$o" '.[$l] = $o' <<<"$owners")"
+    done
+    items="$(printf '%s\n' "$in" | jq -Rc --argjson ow "$owners" 'select(test("\t")) | split("\t")
+        | {lane: .[0], action: (.[1:] | join(" "))}
+        | . + {owner: ($ow[.lane] // ""), verb: ((.action | split(" "))[0] // "" | sub(":$"; "")),
+               node: ((.action | split(" "))[1] // "-" | sub(":$"; "") | if . == "" then "-" else . end)}' | jq -cs .)" || return 0
+    for s in $(sessions); do
+        o="$(orchestrator_name "$s")"
+        added="$(state_read "$s" | jq --arg o "$o" --arg r "$root" --argjson it "$items" '. as $st
+            | [$it[] | select(.owner == $o and .action != "" and .verb != "record") | . as $a
+               | select(any(($st.open // {})[]; .do != true and .repo == $r and .lane == $a.lane and (.node // "-") == $a.node) | not)
+               | ($r + "|" + .lane + "|do|" + .action)
+               | select(($st.open // {})[.] == null and ($st.sent // {})[.] == null)] | unique | length' 2>/dev/null)"
+        state_change "$s" '
+            [$it[] | select(.owner == $o)] as $mine
+            | ([$mine[].lane] | unique) as $ticked
+            | . as $st
+            # a record line has its finished-<result> event already; another open event of the node covers it too
+            | [$mine[] | select(.action != "" and .verb != "record") | . as $a
+               | select(any(($st.open // {})[]; .do != true and .repo == $r and .lane == $a.lane and (.node // "-") == $a.node) | not)
+               | . + {key: ($r + "|" + .lane + "|do|" + .action)}] as $acts
+            | [$acts[].key] as $keys
+            | def stale: .value.do == true and .value.repo == $r and (.value.lane | IN($ticked[])) and ((.key | IN($keys[])) | not);
+              .open = ((.open // {}) | with_entries(select(stale | not)))
+            | .sent = ((.sent // {}) | with_entries(select(stale | not)))
+            | reduce $acts[] as $a (.;
+                if .open[$a.key] != null or .sent[$a.key] != null then .
+                else .open[$a.key] = {key: $a.key, fp: $a.key, repo: $r, lane: $a.lane, node: $a.node, reason: ("do-" + $a.verb),
+                    ref: "", run: "", rev: 0, do: true, report: true, deliver: true, first_seen: $now, delivered_at: null,
+                    reminders: 0, due: false, notify_due: false, manual: false} end)' \
+            --arg o "$o" --arg r "$root" --argjson it "$items" --argjson now "$(clock)" || continue
+        [ "${added:-0}" -eq 0 ] || [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$s"
     done
 }

@@ -46,6 +46,11 @@
 #                                      lane is written again
 #   notify.sh feedback --repo R --lane L [--note DUE]  (engine.sh tick) auto-done is refused because
 #                                      feedback is due: one feedback-due event for the lane
+#   notify.sh do --repo R              (engine.sh tick) each DO line of the tick, as lines LANE TAB ACTION
+#                                      on stdin (ACTION without its "; why: ..."): one event per lane and
+#                                      action (reason do-<first word>), delivered once and kept while the
+#                                      tick says it again; a line LANE TAB with no action: the lane was
+#                                      ticked, so its do events the tick did not say again are dropped
 # Reasons that need more than "look" (list shows the text with each):
 #   held              a merged lane stays open for the unmet extra done criteria named: meet
 #                     each, check it, lane.sh done-extra --met N; or ask the user
@@ -88,9 +93,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # (engine.sh); a busy tick runs once more for them instead
 export HERDR_GRAPH_EVENT=1
 
-USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|feedback [options] (see the header of notify.sh)"
+USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|do|feedback [options] (see the header of notify.sh)"
 cmd="${1:-}"
-case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded | feedback) shift ;; *) usage "$USAGE" ;; esac
+case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded | do | feedback) shift ;; *) usage "$USAGE" ;; esac
 session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -157,7 +162,10 @@ gate)
     gate_event "$repo" "$lane" "$node" ;;
 recorded)
     if [ -z "$repo" ] || [ -z "$lane" ] || [ -z "$node" ]; then usage "notify.sh recorded --repo R --lane L --node N"; fi
-    gate_event "$repo" "$lane" "$node" recorded ;;
+    gate_event "$repo" "$lane" "$node" recorded "$reason" ;;
+do)
+    [ -n "$repo" ] || usage "notify.sh do --repo R (lines LANE TAB ACTION on stdin)"
+    do_events "$repo" ;;
 feedback)
     if [ -z "$repo" ] || [ -z "$lane" ]; then usage "notify.sh feedback --repo R --lane L [--note DUE]"; fi
     feedback_event "$repo" "$lane" "$note" ;;
