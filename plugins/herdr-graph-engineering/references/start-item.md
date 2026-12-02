@@ -12,10 +12,10 @@ Use cached reads only: `status.sh --cached --json` (in `../scripts/`), and `sess
 
 - The lane is CLOSED, DONE or MERGED, or its file is gone.
 - A `lane-question`: the question entry `id` is gone, answered or withdrawn.
-- A `session-need`: the session entry `id` is gone.
+- A `session-need`: the session entry `id` is gone, or what it asks is done (its lane closed or merged, its question answered).
 - A `lane-needs`: the lane left NEEDS YOU, or no node is blocked or asks any more.
 
-A stale item gets one line in this chat (what changed, and that nothing was asked), and nothing else.
+A stale item is cleared, with no question: `lane.sh withdraw --lane L --id N --reason "stale: <why>"` for a lane question, `session.sh del --list needs --id N` for a session need. Then say so in one line.
 
 ## 2. Ask the user one question
 
@@ -28,7 +28,7 @@ Ask with your client's question tool:
 | OpenCode | the `question` tool |
 | none | a numbered plain-text block: the question, then one numbered option per line |
 
-Label the question with lane and node, TL;DR first, as "Question dialogs" in `running.md` says. Recommend an option first when you can, and say what you checked and what is only claimed.
+Label the question with lane and node, TL;DR first, as "Question dialogs" in `running.md` says. The options, recommended first: the possible solutions, each with a preview of what it does, and "It is done" when the item may already be resolved. Say what you checked and what is only claimed.
 
 ## 3. Act and record in the same step
 
@@ -36,6 +36,8 @@ When the user answers, act on it and record it in the same step, before any othe
 
 - A `lane-question`: `lane.sh answer --lane L --id N --text "<the user's words>"`, then send the answer to the node's agent.
 - A `session-need`: do what it asks (or what the user decided), then `session.sh del --list needs --id N`.
-- A `lane-needs`: answer the blocked agent (`herdr:prompt`), then record a note: `lane.sh note --lane L --node N --text "<the answer>"`.
+- A `lane-needs`: answer the blocked agent (`herdr:prompt`), then record it: `lane.sh answer` when a question exists, else `lane.sh note --lane L --node N --text "<the answer>"`.
+
+"It is done" removes the item the same way. A failed action keeps the item; say why.
 
 The panel hides an item when this message is delivered, and shows it again with an amber line if it still waits after 10 minutes. Only the recorded answer or the removed entry takes it away for good.

@@ -323,9 +323,20 @@ export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, 
   return [{text: marked(START_MARK.slice(1, -1), [startTarget(row)], pending, outcomes), intent: {type: 'start'}}, {text: DISMISS_MARK, intent: {type: 'close'}}];
 }
 
-/** A NEEDS YOU lane with no recorded question gets [start] at the right end of its head, or null. */
+/** The badges at the right end of a lane head: "asks · ‼ manual · queue 2/3". */
+export function laneBadges(lane: Lane): string {
+  const badges: string[] = [];
+  if (lane.question_live) badges.push('asks');
+  if (lane.manual) badges.push('‼ manual');
+  if (lane.queue) badges.push(`queue ${lane.queue.place}/${lane.queue.of}`);
+  return badges.join(' · ');
+}
+
+/** A NEEDS YOU lane with no recorded question gets [start] left of its head's badges, or null. */
 export function laneHeadStart(lane: Lane, width: number, pending: Marks, outcomes: Outcomes): Target | null {
   if (lane.section !== 'needs' || lane.questions.some(waitsForUser)) return null;
   const text = marked(START_MARK.slice(1, -1), [laneStartTarget(lane)], pending, outcomes);
-  return {text, line: -1, from: width - text.length, to: width, intent: {type: 'start'}};
+  const badges = laneBadges(lane);
+  const to = width - (badges ? badges.length + 1 : 0);
+  return {text, line: -1, from: to - text.length, to, intent: {type: 'start'}};
 }
