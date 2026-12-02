@@ -35,22 +35,24 @@ check "a lane can turn it on again" "GATES on for lane gon" "$(ge session settin
 check "the lane scope wins" "GATES on (lane)" "$(ge session setting gates status --repo "$G_REPO" --lane gon)"
 check "resume.sh SETTINGS lists it" "GATES off" "$(ge resume --settings 2>/dev/null; ge session setting gates status --repo "$G_REPO")"
 check "resume.sh SETTINGS has a gates line" "GATES" "$(ge resume --settings 2>&1)"
+# shellcheck disable=SC2016  # the backticks are the table's own
 check "the settings skill's table has a gates row" '| `gates` |' "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 out="$(ge lane new --repo "$G_REPO" --lane gbad --pattern solo --idea x --gate true --branch feat/gbad 2>&1; ge lane node --repo "$G_REPO" --lane gbad --node tests --status skipped --by setting 2>&1)"
 check "a skip by the setting keeps its reason" "a skip by setting keeps the reason" "$out"
 
 echo "== gates off: the engine skips a ready gate; merge.sh merges and says (gates off) =="
-ge session automerge on >/dev/null
 glane goff 51
-ge lane node --repo "$G_REPO" --lane goff --node impl --status "done" --result pass --ref https://github.com/o/r/pull/51 >/dev/null 2>&1
-out="$(ge engine tick --repo "$G_REPO" 2>&1)"
+(cd "$G_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" node --repo "$G_REPO" --lane goff --node impl --status "done" --result pass --ref https://github.com/o/r/pull/51 >/dev/null 2>&1)
+out="$(ge engine tick --repo "$G_REPO" --lane goff 2>&1)"
 check "the tick says the gate is skipped" "DID goff gate tests skipped (gates off)" "$out"
 check "the gate node is skipped" "skipped" "$(gl goff .nodes.tests.status)"
 check "by the setting" "setting" "$(gl goff .nodes.tests.by)"
 check "with its reason" "gates off" "$(gl goff .nodes.tests.words)"
 check_absent "no gate tab is opened" "gate tests started" "$out"
 check "the view says it" "tests: gate skipped (gates off)" "$(jq -r '.[] | select(.lane == "goff") | .attention[]' "$G_DIR/view.json")"
+ge session automerge on >/dev/null
 out="$(ge merge run --repo "$G_REPO" --lane goff 2>&1)"
+ge session automerge off >/dev/null
 check "merge.sh merges" "MERGED goff https://github.com/o/r/pull/51" "$out"
 check "and says (gates off)" "(gates off)" "$out"
 check "the merge went through gh" "pr merge https://github.com/o/r/pull/51 --squash" "$(cat "$G_TMP/gh.log")"
@@ -61,7 +63,9 @@ glane gdirty 52
 ge lane node --repo "$G_REPO" --lane gdirty --node impl --status "done" --result pass --ref https://github.com/o/r/pull/52 >/dev/null 2>&1
 ge engine tick --repo "$G_REPO" >/dev/null 2>&1
 echo dirty >"$G_TMP/wt-gdirty/dirty.txt"
+ge session automerge on >/dev/null
 out="$(ge merge check --repo "$G_REPO" --lane gdirty 2>&1)"
+ge session automerge off >/dev/null
 check "a dirty checkout still blocks the merge" "uncommitted changes" "$out"
 rm -f "$G_TMP/wt-gdirty/dirty.txt"
 

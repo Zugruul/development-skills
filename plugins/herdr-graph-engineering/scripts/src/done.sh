@@ -2,7 +2,7 @@
 # src/done.sh -- sourced by engine.sh and merge.sh; not run by itself.
 # The one evaluator of a lane's definition of done, three phases, fail closed (an unknown fact
 # never passes before a merge):
-#   landable   before a merge (a node marked after_merge left out): every gate passed or skipped by the user; every review of the code
+#   landable   before a merge (a node marked after_merge left out): every gate passed, skipped by the user or by the gates setting; every review of the code
 #              passed (merge.sh also checks that the pass holds on the head, src/owndiff.sh);
 #              every "ask <n>:" extra and every before-merge custom criterion met; the lane's own
 #              pull request verified OPEN, with the definition's base
@@ -33,7 +33,7 @@ DONE_JQ='
           else $k == $rule end;
     def node_ok($n): (.nodes[$n] // {}) as $s
         | ($s.status == "done" and (($s.result // "pass") == "pass") and kind_ok($n))
-          or ($s.status == "skipped" and (($s.by // "") == "user"
+          or ($s.status == "skipped" and (($s.by // "") == "user" or (($s.by // "") == "setting" and is_gate($n))
               or ((is_gate($n) | not) and (is_code_review($n) | not))));
     def pr_fact: .facts.pr // null;
     def pr_known: pr_fact != null and (pr_fact.error // null) == null and (pr_fact.state // "") != "";

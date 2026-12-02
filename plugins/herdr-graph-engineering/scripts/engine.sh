@@ -64,7 +64,9 @@
 #       else disposed of (dispose.sh --superseded: never a working or blocked one, that is a WAIT)
 #       and a fresh one starts. A node that runs again after a retry gets a "## Findings" section
 #       naming the file of the node that asked for changes.
-#       Each tick also, for an open lane that is not paused: a ready gate of "true" (or empty) passes
+#       Each tick also, for an open lane that is not paused: while the gates setting is off
+#       for the lane (session.sh setting gates), a ready gate is recorded skipped by the setting, never
+#       started (DID <lane> gate <node> skipped (gates off)); else a ready gate of "true" (or empty) passes
 #       at once with no tab (DID <lane> gate <node> passed at once) and what it makes ready starts in
 #       the same tick; any other ready gate runs with gate.sh --detach in the lane's gate pane
 #       (lane.sh set --key gate_pane), which the engine opens itself when the lane has none (herdr tab
@@ -1619,6 +1621,15 @@ start_ready() {
                 start_node "$r" "$n" "$node" && MOVED=1
             fi ;;
         gate)
+            # the gates setting is off for the lane (src/afk.sh gates_state): skipped by the setting,
+            # never started; merge.sh counts that skip as passed and says "(gates off)"
+            if [ -z "${sess:-}" ]; then sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"; fi
+            case "$(gates_state "$sess" "$r" "$n")" in off*)
+                if lane_sh node --repo "$r" --lane "$n" --node "$node" --status skipped --by setting --text "gates off" >/dev/null 2>&1; then
+                    printf 'DID %s gate %s skipped (gates off)\n' "$n" "$node"; MOVED=1 again=1
+                else printf 'DO %s gate %s; why: recording the skip of gate %s (gates off) failed\n' "$n" "$node" "$node"; fi
+                continue ;;
+            esac
             # a gate of "true" (or empty) has nothing to run: it passes at once, with no tab
             case "$rest" in "" | true)
                 if lane_sh node --repo "$r" --lane "$n" --node "$node" --status "done" --result pass --exit 0 \
