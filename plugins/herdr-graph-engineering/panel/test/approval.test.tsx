@@ -3,7 +3,9 @@
 // gets answer buttons, each sending that question's id and one of its own options. The report tab's
 // banner shows only for a listed report file whose real path is the question's ref.
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {spawn, spawnSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -19,6 +21,7 @@ import type {GraphNode, Lane, Question, ViewSnapshot} from '../src/model/types.j
 import {realEffects} from '../src/source/effects.js';
 import {parseView} from '../src/source/parse-view.js';
 import {resolveRealPaths} from '../src/source/real-paths.js';
+import {Screen} from './vt.js';
 import type {Intent} from '../src/state/intent.js';
 import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/update.js';
 
@@ -217,4 +220,50 @@ test('mounted: the NEEDS YOU list shows the option buttons under question 7 only
   assert.match(f, /\[Approve\] \[Request changes\]/);
   assert.equal(f.split('[Approve]').length - 1, 1, 'only question 7 has the buttons');
   app.unmount();
+});
+
+const hasScript = spawnSync('script', ['--version'], {stdio: 'ignore'}).status === 0;
+const BUNDLE = fileURLToPath(new URL('../dist/panel.mjs', import.meta.url));
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+test('PTY: the option buttons and the report banner draw once each, with no ghost line and no full-screen clear', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
+  const COLS = 100;
+  const ROWS = 24;
+  const dir = mkdtempSync(join(tmpdir(), 'panel-approval-pty-'));
+  const md = join(dir, 'ap-plan-r1.md');
+  writeFileSync(md, '# plan\n');
+  const view = join(dir, 'view.json');
+  const onDisk = {...lane, root: dir, repo: dir, nodes: [{...planNode, ref: md}], questions: [{...other, ref: md}, {...approval, ref: md}]};
+  writeFileSync(view, JSON.stringify([onDisk]));
+  const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec node ${BUNDLE} --view-dir ${dir} --poll-ms 250`, '/dev/null'],
+    {stdio: ['pipe', 'pipe', 'ignore'], env: {...process.env, XDG_STATE_HOME: join(dir, 'state')}});
+  let out = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (d: string) => { out += d; });
+  const screenNow = (): string[] => { const s = new Screen(ROWS, COLS); s.write(out); return s.lines(); };
+  try {
+    await sleep(1500);
+    let now = screenNow();
+    assert.equal(now.filter((l) => l.includes('[Approve] [Request changes]')).length, 1, `the option buttons show once:\n${now.join('\n')}`);
+    child.stdin.write('n'); // the lane in NEEDS YOU
+    await sleep(300);
+    child.stdin.write('2'); // its report tab
+    await sleep(600);
+    const from = out.length;
+    const text = readFileSync(view, 'utf8');
+    for (let i = 0; i < 4; i++) { writeFileSync(view, text); await sleep(350); }
+    now = screenNow();
+    const shown = now.join('\n');
+    assert.equal(now.filter((l) => l.includes('Question 7 · Approve plan · waits for you')).length, 1, `the banner names question 7 once:\n${shown}`);
+    assert.equal(now.filter((l) => l.includes('[open HTML] [open MD]')).length, 1, `the banner buttons show once:\n${shown}`);
+    assert.ok(!now.some((l) => l.includes('Question 4 ·')), `question 4 has no banner:\n${shown}`);
+    const text2 = now.filter((l) => l.trim() !== '' && !/^[\s─│]*$/.test(l));
+    assert.equal(new Set(text2).size, text2.length, `no line twice:\n${shown}`);
+    assert.equal(out.slice(from).split('\x1b[2J').length - 1, 0, 'no full-screen clear after the first frame');
+  } finally {
+    child.stdin.write('\x03');
+    await sleep(100);
+    child.kill('SIGKILL');
+    rmSync(dir, {recursive: true, force: true});
+  }
 });

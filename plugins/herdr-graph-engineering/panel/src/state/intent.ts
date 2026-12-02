@@ -40,5 +40,10 @@ export type Intent =
   /** [start] on the selected NEEDS YOU item: hand it to its orchestrator. */
   | {readonly type: 'start'}
   | {readonly type: 'hover'; readonly line: number; readonly col: number}
+  /** An answer option of plan approval question `id` of lane `key` (model/approval.ts); file: the banner's
+   * plan file, which must still be that question's ref. */
+  | {readonly type: 'choose'; readonly key: string; readonly id: number; readonly label: string; readonly file?: string}
+  /** Open a plan's HTML or Markdown view (the banner's [open HTML] and [open MD]): never an answer. */
+  | {readonly type: 'openPlan'; readonly path: string; readonly view: 'html' | 'md'}
   /** Scroll an action bar too narrow for all its buttons (its ‹ › steps). */
   | {readonly type: 'actionStep'; readonly delta: number};

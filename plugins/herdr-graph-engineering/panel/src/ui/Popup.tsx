@@ -2,9 +2,10 @@ import {Box, Text} from 'ink';
 import {POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, popupWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
 import type {Lane} from '../model/types.js';
-import {confirmLines, popupButtons} from '../model/targets.js';
+import {confirmLines, popupButtons, popupChoices} from '../model/targets.js';
 import {questionTitle, type Popup as PopupState} from '../state/update.js';
 import {refKey} from '../model/requests.js';
+import {laneKey} from '../model/derive.js';
 import {LinesView} from './LinesView.js';
 import {theme} from './theme.js';
 
@@ -34,6 +35,8 @@ function Buttons({popup, note = ''}: {readonly popup: PopupState; readonly note?
 export function Popup({popup, lane, columns, listHeight, alertsAll, message}: Props) {
   const tw = popupTextWidth(columns);
   const inner = popupInnerRows(listHeight);
+  // a plan approval question's own options, above the draft (model/targets.ts popupBox tests clicks against them)
+  const choices = lane ? popupChoices(popup, new Map([[laneKey(lane), lane]])) : [];
   return (
     <Box position="absolute" marginLeft={2} marginTop={2} width={popupWidth(columns)} flexDirection="column"
       borderStyle="round" borderColor={theme.blue} backgroundColor={theme.popupBg} paddingX={1}>
@@ -72,10 +75,13 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message}: Pr
       {popup.kind === 'answer' && lane && (
         <>
           <Text bold wrap="truncate-end">Answer {lane.lane}</Text>
-          <LinesView lines={answerLines(lane, popup.ref, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.answer} keys={SCROLL_KEYS} />
+          <LinesView lines={answerLines(lane, popup.ref, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.answer - (choices.length ? 1 : 0)} keys={SCROLL_KEYS} />
           {popup.error
             ? <Text color={theme.red} wrap="truncate-end">✗ {popup.error}</Text>
             : <Text color={theme.grey}>Goes to {lane.owner}, which relays it.</Text>}
+          {choices.length > 0 && (
+            <Text wrap="truncate-end">{choices.map((b, i) => <Text key={i} color={theme.blue}>{i ? ' ' : ''}{b.text}</Text>)}</Text>
+          )}
           <Text wrap="truncate-start">› {popup.draft}<Text inverse> </Text></Text>
           <Buttons popup={popup} note={popup.sending ? 'sending … a failure brings it back' : ''} />
         </>

@@ -3,6 +3,7 @@
 // them, and a mouse click maps to a row by its screen line with no layout pass.
 
 import {chainText, fit, focusNode, laneKey, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap, type PrTone} from './derive.js';
+import {approvalOf} from './approval.js';
 import {laneReason, openRequests, refKey, requestLine, type RequestRef} from './requests.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
 
@@ -52,6 +53,8 @@ export type Row =
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean}
   /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
   | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef}
+  /** The answer options of a plan approval question (model/approval.ts), under its NEEDS YOU title: buttons only. */
+  | {readonly kind: 'choices'; readonly id: string; readonly key: string; readonly qid: number}
   | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string}
   | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly kind: 'lane'; readonly id: string; readonly key: string; readonly lane: Lane; readonly folded: boolean}
@@ -125,6 +128,8 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     }
     const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key, id: r.ref.id} : {kind: 'none', key};
     rows.push({kind: 'title', id: `L${key}${ID_SEP}t${rid}`, key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref});
+    // a plan approval question: its own options as buttons, right under its title
+    if (r.ref.kind === 'question' && approvalOf(l, r.ref.id)) rows.push({kind: 'choices', id: `L${key}${ID_SEP}c${rid}`, key, qid: r.ref.id});
     if (first && first !== r.title) wrap(first, w - 2).forEach((p, i) => rows.push(piece(p, i)));
   }
   const reason = laneReason(l);

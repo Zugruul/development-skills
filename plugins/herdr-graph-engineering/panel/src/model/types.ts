@@ -93,6 +93,14 @@ export interface Question {
   readonly afk?: boolean;
   /** The engine's one rule (view.json, waits_for_user in src/state.sh): it waits for the user. */
   readonly waits?: boolean;
+  /** "plan-approval": the plan approval question (lane.sh ask --purpose plan-approval); missing on any other. */
+  readonly purpose?: string;
+  /** view.json: true only while the question has that purpose and its node is still a plan approval node. */
+  readonly approval_ok?: boolean;
+  /** The file the question is about (lane.sh ask --ref): for the approval, the plan's Markdown file. */
+  readonly ref?: string;
+  /** Its answer options (lane.sh ask --option), in their order: the panel offers them as buttons. */
+  readonly options?: readonly string[];
 }
 
 /** A live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions. */

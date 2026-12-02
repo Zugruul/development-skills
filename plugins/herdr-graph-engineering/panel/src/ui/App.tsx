@@ -6,7 +6,8 @@ import {Box, Text, useInput, useStdin, useStdout} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {applyAddressed} from '../model/addressed.js';
 import {laneKey, laneSignatures} from '../model/derive.js';
-import {itemButtons, laneHeadStart} from '../model/targets.js';
+import {choiceRowButtons, itemButtons, laneHeadStart} from '../model/targets.js';
+import type {PlacedButton} from '../model/approval.js';
 import {factsStatus} from '../model/facts.js';
 import {frameRows, splitWidth} from '../model/layout.js';
 import {createRowsCache} from '../model/rows-cache.js';
@@ -16,6 +17,7 @@ import {keysToIntents, type KeyMode} from '../input/keys.js';
 import {MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
 import {createPointer, pointerEnabled, type Pointer} from '../input/pointer.js';
 import type {Effects} from '../source/effects.js';
+import {resolveRealPaths} from '../source/real-paths.js';
 import type {ViewSource} from '../source/view-source.js';
 import type {Intent} from '../state/intent.js';
 import {contextFor, type Inputs} from '../state/context.js';
@@ -45,6 +47,9 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const size = useTermSize(fixedSize);
   const [snap, setSnap] = useState<ViewSnapshot>(() => source.current());
   useEffect(() => source.subscribe((s) => { noteCause('snapshot'); setSnap(s); }), [source]);
+  // the approval banner's real paths: resolved once per new snapshot, after its render, never in the render path
+  const [real, setReal] = useState<ReadonlyMap<string, string>>(() => new Map());
+  useEffect(() => { setReal(resolveRealPaths(snap)); }, [snap]);
 
   const listWidth = splitWidth(size.columns).list;
   // never a frame as tall as the pane: Ink would clear the whole screen on each render (model/layout.ts)
@@ -54,7 +59,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   // What the store needs on every intent, kept current without a render.
   const rowsFor = useMemo(() => createRowsCache(), []);
   const lanes = useMemo(() => new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), [snap]);
-  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor};
+  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor, real};
   const live = useRef(inputs);
   live.current = inputs;
 
@@ -141,7 +146,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   return (
     <Box flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
-      <ListArea state={state} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} />
+      <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} />
       <Footer width={size.columns - 2} message={state.message} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
         layoutMs={showTimings ? layoutMs : null} />
@@ -177,8 +182,17 @@ function startTexts(rows: Context['rows'], width: number, pending: PanelState['p
   return out;
 }
 
+/** The option buttons of each NEEDS YOU choices row (a plan approval question), with their columns. */
+function choiceTexts(rows: Context['rows'], lanes: ReadonlyMap<string, Lane>, width: number, pending: PanelState['pending'], outcomes: PanelState['outcomes']): ReadonlyMap<string, readonly PlacedButton[]> {
+  const out = new Map<string, readonly PlacedButton[]>();
+  for (const r of rows) if (r.kind === 'choices') out.set(r.id, choiceRowButtons(lanes.get(r.key), r, width, pending, outcomes));
+  return out;
+}
+
 interface ListAreaProps {
   readonly state: PanelState;
+  readonly lanes: ReadonlyMap<string, Lane>;
+  readonly real: ReadonlyMap<string, string>;
   readonly rows: Context['rows'];
   readonly cursor: number;
   readonly scroll: number;
@@ -193,14 +207,15 @@ interface ListAreaProps {
  * preview) on the right. A narrow pane in the detail: the list on top, a
  * divider, the detail below, so the lanes stay in view.
  */
-function ListArea({state, rows, cursor, scroll, lane, now, layout, listHeight}: ListAreaProps) {
+function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, listHeight}: ListAreaProps) {
   const d = layout.detail;
   const open = state.mode === 'detail';
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
   const starts = useMemo(() => startTexts(rows, layout.listWidth, state.pending, state.outcomes), [rows, layout.listWidth, state.pending, state.outcomes]);
-  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} hoverId={state.hoverId} />;
+  const choices = useMemo(() => choiceTexts(rows, lanes, layout.listWidth, state.pending, state.outcomes), [rows, lanes, layout.listWidth, state.pending, state.outcomes]);
+  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} choices={choices} hoverId={state.hoverId} />;
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={open ? state.fileCursor : -1}
-    narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} />;
+    narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} real={real} />;
   if (d && d.left > 0) {
     return (
       <Box flexDirection="row" height={listHeight}>

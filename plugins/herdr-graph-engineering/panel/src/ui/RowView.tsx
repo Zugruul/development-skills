@@ -2,6 +2,7 @@ import {Box, Text} from 'ink';
 import {memo} from 'react';
 import {fit} from '../model/derive.js';
 import {DISMISS_MARK, START_MARK, type Row} from '../model/rows.js';
+import type {PlacedButton} from '../model/approval.js';
 import {LaneHead} from './LaneHead.js';
 import {StartButton} from './StartButton.js';
 import {PrLink} from './PrLink.js';
@@ -25,16 +26,19 @@ interface Props {
   readonly start?: string | undefined;
   /** The mouse pointer is on this row (a PR row shows its hover style). */
   readonly hovered?: boolean;
+  /** A choices row's option buttons, with their columns (model/targets.ts choiceRowButtons). */
+  readonly choices?: readonly PlacedButton[] | undefined;
 }
 
 /** One list line. A pure function of its row: React.memo skips unchanged rows. */
-export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, hovered = false}: Props) {
+export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, choices, hovered = false}: Props) {
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
     case 'header': return <SectionHeader row={row} width={width} />;
     case 'lane': return <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} />;
     case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} />;
+    case 'choices': return <ChoicesRow buttons={choices ?? []} width={width} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
     case 'more':
       return <Text color={selected ? theme.fg : theme.grey}>{cursor} … {row.hidden} more (Enter shows all)</Text>;
@@ -71,6 +75,26 @@ function TitleRow({row, selected, width, mark, start}: {readonly row: Extract<Ro
       <StartButton text={start} />
       <Text> </Text>
       <Text color={mark?.state === 'done' ? theme.green : theme.red}>{button}</Text>
+    </Box>
+  );
+}
+
+/** A plan approval question's option buttons under its title, at the columns a click is tested against. */
+function ChoicesRow({buttons, width}: {readonly buttons: readonly PlacedButton[]; readonly width: number}) {
+  const LEAD = '  │ ';
+  return (
+    <Box width={width}>
+      <Text color={theme.dim}>{LEAD}</Text>
+      {buttons.map((b, i) => {
+        // the gap before each button: from the lead, or from the end of the button before it
+        const gap = b.from - (i === 0 ? LEAD.length : (buttons[i - 1] as PlacedButton).to);
+        return (
+          <Text key={i}>
+            {' '.repeat(Math.max(0, gap))}
+            <Text color={b.text.includes('✗') ? theme.red : b.text.includes('✓') ? theme.green : theme.blue}>{b.text}</Text>
+          </Text>
+        );
+      })}
     </Box>
   );
 }

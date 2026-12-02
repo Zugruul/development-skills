@@ -27,6 +27,8 @@ interface Props {
   readonly actionOffset?: number;
   /** The report tab's selected file (-1: none, as in the preview). */
   readonly fileCursor?: number;
+  /** Real paths for the report tab's approval banner (source/real-paths.ts). */
+  readonly real?: ReadonlyMap<string, string>;
 }
 
 /** The tab bar, from the same segments a click is tested against (model/targets.ts). */
@@ -59,9 +61,11 @@ function ActionBar({lane, narrow, pending, outcomes, width, offset}: {readonly l
   );
 }
 
+const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
+
 /** One lane: header, tabs, a scrolling window of the tab's lines, and the action bar. */
-export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = -1}: Props) {
-  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor) : []), [lane, tab, now, width, fileCursor]);
+export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = -1, real = NO_REAL}: Props) {
+  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {real, pending, outcomes}) : []), [lane, tab, now, width, fileCursor, real, pending, outcomes]);
   if (!lane) return <Box width={width} height={height}><Text color={theme.grey}>Select a lane to see its detail.</Text></Box>;
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">

@@ -8,7 +8,7 @@ import {detailLines} from '../model/detail-lines.js';
 import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
 import type {Row} from '../model/rows.js';
-import {footerChips} from '../model/targets.js';
+import {footerChips, popupChoices} from '../model/targets.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {NO_EXTENT, selectedLane, type Context, type Extent, type PanelState} from './update.js';
 
@@ -19,6 +19,8 @@ export interface Inputs {
   readonly paneRows: number;
   readonly listWidth: number;
   readonly rowsFor: (key: {snap: ViewSnapshot; flipped: ReadonlySet<string>; allClosed: boolean; filter: string; width: number}) => readonly Row[];
+  /** Real paths for the approval banner (source/real-paths.ts), resolved once per snapshot. */
+  readonly real?: ReadonlyMap<string, string>;
 }
 
 export interface FullContext extends Context {
@@ -45,7 +47,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   let detail: Extent = NO_EXTENT;
   if (state.mode === 'detail' && lane && layout.detail) {
     const d = layout.detail;
-    detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width).length, rows: detailBodyRows(d.height)};
+    detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, -1, {real: inp.real ?? new Map<string, string>(), pending: state.pending, outcomes: state.outcomes}).length, rows: detailBodyRows(d.height)};
   }
   let popup: Extent = NO_EXTENT;
   const p = state.popup;
@@ -53,7 +55,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const inner = popupInnerRows(listHeight);
   if (p?.kind === 'answer') {
     const pl = inp.lanes.get(p.key);
-    popup = {total: pl ? answerLines(pl, p.ref, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.answer};
+    popup = {total: pl ? answerLines(pl, p.ref, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.answer - (popupChoices(p, inp.lanes).length ? 1 : 0)};
   } else if (p?.kind === 'help') {
     popup = {total: helpLines(tw).length, rows: inner - POPUP_FIXED_ROWS.help};
   } else if (p?.kind === 'alerts') {
@@ -61,6 +63,6 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   }
   const statusLine = inp.paneRows - 1;
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
-  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now};
+  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now, ...(inp.real ? {real: inp.real} : {})};
 }
 
