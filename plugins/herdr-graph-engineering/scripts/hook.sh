@@ -21,8 +21,8 @@
 #   stop    asks the client not to end the turn while a lane it owns has an open question never put
 #           to the user (lane.sh asked); once only, and never under AFK; with auto-ask on it names the
 #           AskUserQuestion form (references/auto-ask.md)
-#   prompt  under AFK, adds context to a message that is not the watcher's: show the decided list
-#           and ask "still away?"
+#   prompt  under AFK, adds context to a message that is not the watcher's: open no question dialog
+#           (never "still away?"), do what it asks, and name the afk off command
 HERE="${BASH_SOURCE[0]%/*}"
 [ -n "${HERDR_PANE_ID:-}" ] || exit 0
 key="${HERDR_PANE_ID//[^A-Za-z0-9]/_}"
@@ -118,7 +118,7 @@ orchestrator_hook() {
             [[ ! "$(field '.prompt // ""')" =~ $EVENT_MESSAGE_RE ]] || return 0
             [ "$(afk_json "$session" | jq -r .state)" = on ] || return 0
             jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
-                "herdr-graph: AFK is on. If this message is from the user (not the watcher, an agent or another session): show decide.sh digest first, then ask \"still away?\". Only their answer, or the afk off command, turns AFK off; then run decide.sh seen."}}' ;;
+                "herdr-graph: AFK is on. Open no question dialog: do what the message asks; a question waits under NEEDS YOU. If the message is from the user (not the watcher, an agent or another session), you may show decide.sh digest first, short. Only /herdr-graph-engineering:afk off turns AFK off: say that command in one line, never ask. After it, run decide.sh seen."}}' ;;
     esac
 }
 

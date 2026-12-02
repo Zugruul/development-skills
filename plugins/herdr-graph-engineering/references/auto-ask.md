@@ -2,7 +2,7 @@
 
 <!-- Read by the orchestrator when the orchestrate skill points here, or on an ask-user or ask-need event. Paths are written ../../scripts/ as in the skills. -->
 
-`auto-ask` is a session setting, **on by default** (`session.sh setting auto-ask on|off|status`; `HERDR_GRAPH_AUTO_ASK=off` turns the default off). It acts only while AFK is off. With AFK on, the AFK rules decide (the `settings` skill, `afk`). With auto-ask off, nothing here applies: an unasked question only waits under NEEDS YOU, as before.
+`auto-ask` is a session setting, **on by default** (`session.sh setting auto-ask on|off|status`; `HERDR_GRAPH_AUTO_ASK=off` turns the default off). It acts only while AFK is off. With AFK on, the AFK rules decide (the `settings` skill, `afk`): no dialog; the item waits under NEEDS YOU, with a Herdr notification. With auto-ask off, nothing here applies: an unasked question only waits under NEEDS YOU, as before.
 
 ## The events
 
