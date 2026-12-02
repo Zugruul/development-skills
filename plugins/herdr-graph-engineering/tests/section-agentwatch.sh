@@ -35,12 +35,17 @@ check "an agent that is no longer working read it: the steer is forgotten" "gone
 echo "== agentwatch: one tool call of 20 minutes is an event =="
 aagent working "$CALL"
 A_SKEW=0
-check_absent "a call seen for the first time: nothing" "long-call" "$(aw engine tick --repo "$A_REPO" --lane aw)"
-A_SKEW=1201
+: >"$A_TMP/calls.log"
+check_absent "an agent that just started working: nothing" "long-call" "$(aw engine tick --repo "$A_REPO" --lane aw)"
+check_absent "and its screen is not read" "agent read claude-aw-impl" "$(cat "$A_TMP/calls.log")"
+A_SKEW=301
+check_absent "5 minutes with no state change: the screen is read, the call's clock starts" "long-call" "$(aw engine tick --repo "$A_REPO" --lane aw)"
+check "it read the screen" "agent read claude-aw-impl" "$(cat "$A_TMP/calls.log")"
+A_SKEW=1502
 out="$(aw engine tick --repo "$A_REPO" --lane aw)"
 check "the same call 20 minutes later: one DO line" "DO aw long-call: claude-aw-impl (impl) runs one tool call for 20 min: Bash(bash tests/run-tests.sh)" "$out"
 aagent working $'⏺ Bash(bash tests/run-tests.sh)\n  ⎿  ok\n\n⏺ Read(README.md)\n  ⎿  Running…'
-A_SKEW=1300
+A_SKEW=1600
 check_absent "another call: its clock starts again" "long-call" "$(aw engine tick --repo "$A_REPO" --lane aw)"
 aagent working $'⏺ All done, I write the report now.\n\n✻ Working…'
 A_SKEW=4000
