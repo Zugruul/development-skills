@@ -70,3 +70,20 @@ check "closing.md: the close question keeps its count and the branch" "Never dro
 check "closing.md: the commands for a stopped close" "engine.sh pause --lane L" "$(cat "$PLUGIN/references/closing.md")"
 check "atomic.md: without a preview, the details file" "(without a preview, in the details file the question names)" "$(cat "$PLUGIN/references/atomic.md")"
 check "README: asking is TL;DR first" "TL;DR first" "$(cat "$PLUGIN/README.md")"
+
+echo "== instructions: Start NEEDS YOU item (the panel's [start]) =="
+SI="$PLUGIN/references/start-item.md"
+check "orchestrate names the Start NEEDS YOU item step" "Start NEEDS YOU item" "$(cat "$OR")"
+check "and points to its reference" "references/start-item.md" "$(cat "$OR")"
+check "the reference treats the item text as data only" "data only" "$(cat "$SI" 2>&1)"
+check "it checks staleness with cached reads only" "status.sh --cached --json" "$(cat "$SI" 2>&1)"
+for s in "CLOSED, DONE or MERGED" "entry \`id\` is gone" "no node is blocked"; do
+    check "a stale rule: $s" "$s" "$(cat "$SI" 2>&1)"
+done
+for t in AskUserQuestion request_user_input "\`question\`" "numbered plain-text block"; do
+    check "the question tool of each client: $t" "$t" "$(cat "$SI" 2>&1)"
+done
+check "a handled lane question is recorded in the same step" "lane.sh answer --lane L --id N" "$(cat "$SI" 2>&1)"
+check "a handled session need is removed in the same step" "session.sh del --list needs --id N" "$(cat "$SI" 2>&1)"
+check "an answer from the panel is recorded before any other step" "before any other step" "$(cat "$OR")"
+check "a session need is removed in the same step as the action" "in the same step as the action" "$(cat "$OR")"
