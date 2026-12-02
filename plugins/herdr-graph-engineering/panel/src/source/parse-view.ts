@@ -56,6 +56,12 @@ function toStart(raw: unknown): StartWhen | null {
   return {after: str(raw['after']), text: str(raw['text']), brief: str(raw['brief']), error: str(raw['error'])};
 }
 
+/** The engine's "queue 2/5" (src/view.sh queue_json) → {place, of}; anything else, also "", gives null. */
+function toQueue(raw: unknown): Lane['queue'] {
+  const m = typeof raw === 'string' ? /^queue (\d+)\/(\d+)$/.exec(raw) : null;
+  return m ? {place: Number(m[1]), of: Number(m[2])} : null;
+}
+
 const GATE_NAMES = 20;
 const GATE_NAME_LEN = 120;
 
@@ -105,7 +111,7 @@ function toLane(raw: unknown): Lane | null {
     closed: typeof raw['closed'] === 'string' ? raw['closed'] : null,
     finished: raw['finished'] === true,
     manual: raw['manual'] === true,
-    queue: null,
+    queue: toQueue(raw['queue']),
     start: toStart(raw['start']),
     gh: toGhFacts(raw['gh']),
   };
