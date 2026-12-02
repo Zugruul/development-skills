@@ -57,12 +57,16 @@ check "toggle closes the panel in this tab" "PANEL CLOSED" "$out"
 check "only this tab's panel is closed" '["w1:p5"]' "$(jq -c .closed "$P_TMP/state.json")"
 pst '{"pane_list":[{"pane_id":"w1:p5","tab_id":"w1:t1","terminal_title_stripped":"herdr-graph-panel"},{"pane_id":"w1:p2","tab_id":"w1:t1","terminal_title_stripped":"zsh"}]}'
 pg panel-action refresh >/dev/null
-check "refresh tells every panel to redraw, with the private sequence ESC [ 99 ~ (not a key)" '[{"pane":"w1:p5","text":"\u001b[99~"}]' "$(jq -c .sent "$P_TMP/state.json")"
+check "refresh sends no key to a panel pane (the Ink panel watches view.json)" "null" "$(jq -c .sent "$P_TMP/state.json")"
+check "refresh writes the request for the engine loop" "REQUESTED" "$(pg ghfacts request)"
 pg lane node --repo "$PREPO" --lane why-slow --node investigate --status running --agent claude-why-slow-inv >/dev/null
 pst '{"agents":{"a":{"name":"claude-why-slow-inv","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"blocked"}}}'
+# the engine loop writes view.json; next-needs-me reads it as it is
+pg engine tick --repo "$PREPO" --no-gh >/dev/null 2>&1
 out="$(pg panel-action next-needs-me)"
 check "next-needs-me focuses the blocked lane agent" "FOCUSED claude-why-slow-inv" "$out"
 pst '{"agents":{}}'
+pg engine tick --repo "$PREPO" --no-gh >/dev/null 2>&1
 check "next-needs-me says when nothing needs you" "NOTHING NEEDS YOU" "$(pg panel-action next-needs-me)"
 
 echo "== panel: sidebar tokens and restore =="
@@ -73,6 +77,27 @@ check "the tokens name lane, node and step" "--token lane=why-slow --token node=
 pst '{"agents":{"g":{"name":"graph","pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1","agent":"claude","agent_status":"idle"}},"pane_list":[{"pane_id":"w1:p1","tab_id":"w1:t1"}]}'
 pg panel-action restore >/dev/null
 check "restore reopens the panel next to the orchestrator" "panel w1:p1" "$(sj '"\(.opened[0].entrypoint) \(.opened[0].target)"')"
+
+echo "== panel: actions read the cached view, never run a tick =="
+# a copy of the scripts whose engine.sh marks every tick, then runs the real one
+P_SC="$P_TMP/scripts-copy"
+cp -R "$SC" "$P_SC"
+mv "$P_SC/engine.sh" "$P_SC/engine.real.sh"
+# shellcheck disable=SC2016  # the $ are for the copied engine.sh
+printf '#!/usr/bin/env bash\n[ "${1:-}" != tick ] || echo "tick $*" >>"%s/tick-mark"\nexec bash "$(dirname "$0")/engine.real.sh" "$@"\n' "$P_TMP" >"$P_SC/engine.sh"
+pgx() { local s="$1"; shift; (cd "$PREPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" HERDR_ENV=1 NO_COLOR=1 XDG_CONFIG_HOME="$P_TMP/config" bash "$P_SC/$s.sh" "$@"); }
+pst '{"agents":{"a":{"name":"claude-why-slow-inv","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"blocked"}}}'
+pgx engine tick --repo "$PREPO" --no-gh >/dev/null 2>&1
+rm -f "$P_TMP/tick-mark"
+out="$(pgx panel-action next-needs-me)"
+check "next-needs-me (cached view) focuses the blocked lane agent" "FOCUSED claude-why-slow-inv" "$out"
+check "next-needs-me runs no engine tick" "no tick" "$([ -s "$P_TMP/tick-mark" ] && echo ticked || echo "no tick")"
+pst '{"agents":{"g":{"name":"graph","pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1","agent":"claude","agent_status":"idle"}},"pane_list":[{"pane_id":"w1:p1","tab_id":"w1:t1"}]}'
+rm -f "$P_TMP/tick-mark"
+pgx panel-action restore >/dev/null
+check "restore runs no engine tick" "no tick" "$([ -s "$P_TMP/tick-mark" ] && echo ticked || echo "no tick")"
+check_rc "every status.sh call of panel-action.sh reads the cached view" 0 \
+    "$(grep -n 'status\.sh' "$SC/panel-action.sh" | grep -v '^[0-9]*: *#' | grep -cv -- '--cached')"
 
 echo "== panel: a worktree removed by hand =="
 pg lane set --repo "$PREPO" --lane task-x --key workspace --value w7 >/dev/null

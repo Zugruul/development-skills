@@ -111,9 +111,13 @@ STATE_JQ='
                 # engine.sh done: the user marked the lane done (user_done), from any open state
                 or ($b == "done" and ($l.user_done // "") != "" and ($a | IN("queued", "planning", "working", "reviewing", "landable", "merged")))
           end;
-    def open_user_qs: [(.questions // [])[] | select(.answer == null
+    # the one rule of a question that waits for the user (view.json questions[].waits, the panel,
+    # the NEEDS YOU section): open, not decided by AFK ($afk: ids), not a quiet kind (cleanup,
+    # merged-early, advice, close), not a cleanup question written before kinds existed
+    def waits_for_user($afk): .answer == null and (IN(.id; $afk[]) | not)
         and ((.kind // "") | IN("cleanup", "merged-early", "advice", "close") | not)
-        and (.kind != null or ((.text // "") | startswith("Cleanup ") | not)))];
+        and (.kind != null or ((.text // "") | startswith("Cleanup ") | not));
+    def open_user_qs: [(.questions // [])[] | select(waits_for_user([]))];
     def needs: (open_user_qs | length) > 0;
     # the evidence of a report lane: every agent node passed (or was skipped); a posted-review lane:
     # each post node passed with the posted review as its ref, or was skipped (the user said no at

@@ -57,6 +57,23 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.66.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): opt-in browser validator node in pair, preview and atomic (#706) (`002294c7`)
+
+### v0.65.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): panel UX PR 1 - fixes, click targets, buttons, tabs and [start] (#712) (`b34a09fd`)
+
+### v0.64.2 — 2026-12-02
+
+- fix(herdr-graph-engineering): tool output and a NEED line settled later in the turn are no ask (#704) (`0a7954e7`)
+- fix(herdr-graph-engineering): agent names keep the node, gate redirections, retry.on, prune while feedback is due (#697) (`eebacfb7`)
+
+### v0.64.1 — 2026-12-02
+
+- fix(herdr-graph-engineering): lane agents never compact while idle or at the orchestrator's share (#715) (`4cb0729d`)
+
 ### v0.64.0 — 2026-12-02
 
 - feat(herdr-graph-engineering): gate-policy setting and skill for local and remote gates (#714) (`b7b1b46f`)

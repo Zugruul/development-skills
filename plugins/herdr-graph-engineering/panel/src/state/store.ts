@@ -3,9 +3,17 @@
 // when several arrive before React renders. The effect update() returns is
 // run here, never inside a React state updater, so it cannot be lost.
 
+import {reconcile} from '../model/addressed.js';
+import {laneSignature} from '../model/derive.js';
+import type {ViewSnapshot} from '../model/types.js';
 import type {Effects} from '../source/effects.js';
 import type {Intent} from './intent.js';
-import {update, type Context, type Effect, type PanelState} from './update.js';
+import {effectTarget, settle, update, type Context, type Effect, type PanelState} from './update.js';
+
+export interface StoreOptions {
+  /** How long a ✓ mark stays (2 s). */
+  readonly markMs?: number;
+}
 
 export interface Store {
   getState(): PanelState;
@@ -13,6 +21,8 @@ export interface Store {
   dispatch(intent: Intent): void;
   /** Resolves when every effect started so far has reported (tests). */
   settled(): Promise<void>;
+  /** A new snapshot: drop the addressed entries the engine now agrees on. */
+  reconcile(snap: ViewSnapshot): void;
 }
 
 /** `contextOf` gives the rows and lanes for a state; it must be cheap (rowsFor caches). */
@@ -21,10 +31,13 @@ export function createStore(
   contextOf: (state: PanelState) => Context,
   effects: Effects,
   onEffect?: (effect: Effect) => void,
+  options: StoreOptions = {},
 ): Store {
   let state = initial;
   const listeners = new Set<() => void>();
   let running: Promise<void> = Promise.resolve();
+  let seenOf: Context['lanes'] | null = null;
+  let seenMap: ReadonlyMap<string, string> | null = initial.seen;
 
   const set = (next: PanelState): void => {
     if (next === state) return;
@@ -32,12 +45,30 @@ export function createStore(
     for (const l of listeners) l();
   };
 
+  /** Starts an effect unless one on the same target still runs; its target is pending until it exits. */
   const run = (effect: Effect): void => {
+    const key = effectTarget(effect);
+    if (state.pending.has(key)) { set({...state, message: 'already running'}); return; }
+    const outcomes = new Map(state.outcomes);
+    outcomes.delete(key);
+    set({...state, pending: new Map(state.pending).set(key, effect.type), outcomes});
     onEffect?.(effect);
     const done = effects
       .run(effect)
-      .catch((err: unknown) => `failed: ${err instanceof Error ? err.message : String(err)}`)
-      .then((message) => set({...state, message}));
+      .catch((err: unknown) => ({ok: false, message: `failed: ${err instanceof Error ? err.message : String(err)}`}))
+      .then((outcome) => {
+        set(settle(state, effect, outcome));
+        if (outcome.ok) {
+          // the ✓ mark goes after a while; a ✗ stays until the next action on the target
+          setTimeout(() => {
+            const o = state.outcomes.get(key);
+            if (!o?.ok) return;
+            const next = new Map(state.outcomes);
+            next.delete(key);
+            set({...state, outcomes: next});
+          }, options.markMs ?? 2000).unref?.();
+        }
+      });
     running = running.then(() => done);
   };
 
@@ -51,10 +82,20 @@ export function createStore(
       return () => listeners.delete(listener);
     },
     dispatch(intent) {
-      const [next, effect] = update(state, intent, contextOf(state));
-      set(next);
+      const ctx = contextOf(state);
+      const [next, effect] = update(state, intent, ctx);
+      // a key press or a click is a look: what is on screen now is seen (built once per lanes map)
+      if (intent.type !== 'wheel' && intent.type !== 'hover' && ctx.lanes !== seenOf) {
+        seenOf = ctx.lanes;
+        seenMap = new Map([...ctx.lanes].map(([k, l]) => [k, laneSignature(l)]));
+      }
+      set(intent.type === 'wheel' || intent.type === 'hover' || next.seen === seenMap ? next : {...next, seen: seenMap});
       if (effect) run(effect);
     },
     settled: () => running,
+    reconcile(snap) {
+      const kept = reconcile(state.addressed, snap);
+      if (kept !== state.addressed) set({...state, addressed: kept});
+    },
   };
 }

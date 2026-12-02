@@ -61,7 +61,9 @@ export function sessionNeeds(session: string, text: string): OrchestratorNeed[] 
     if (!isObject(n) || typeof n['id'] !== 'number') continue;
     const prompts = Array.isArray(n['prompts']) ? n['prompts'].filter((p): p is string => typeof p === 'string') : [];
     const title = typeof n['title'] === 'string' && n['title'] !== '' ? {title: n['title']} : {};
-    needs.push({session, id: n['id'], ...title, text: typeof n['text'] === 'string' ? n['text'] : '', prompts});
+    const str = (k: string, v: unknown): Record<string, string> => (typeof v === 'string' && v !== '' ? {[k]: v} : {});
+    needs.push({session, id: n['id'], ...title, text: typeof n['text'] === 'string' ? n['text'] : '', prompts,
+      ...str('at', n['at']), ...str('lane', n['lane']), ...str('repo', n['repo']), ...str('orchestrator', data['orchestrator'])});
   }
   return needs;
 }

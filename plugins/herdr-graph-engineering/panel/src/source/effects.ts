@@ -6,27 +6,46 @@
 import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
+import {focusTarget} from '../model/targets.js';
+import {shellWord, type StartItem} from '../model/start-message.js';
 import type {Lane} from '../model/types.js';
+import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 
+/** What an effect did: ok only when its command exited 0 (the outcome rule); the line for the footer. */
+export interface Outcome {
+  readonly ok: boolean;
+  readonly message: string;
+}
+
+const ok = (message: string): Outcome => ({ok: true, message});
+const bad = (message: string): Outcome => ({ok: false, message});
+
 export interface Effects {
-  /** Runs one effect; resolves with the line for the footer. */
-  run(effect: Effect): Promise<string>;
+  /** Runs one effect; resolves when its command exited, with its outcome. */
+  run(effect: Effect): Promise<Outcome>;
   /** Lines that come later, without a key (a waiting prompt typed at last); returns the unsubscribe. */
   listen?(report: (message: string) => void): () => void;
 }
 
 export const mockEffects: Effects = {
   async run(effect) {
+    const message = mockLine(effect);
+    return {ok: !message.startsWith('no '), message};
+  },
+};
+
+function mockLine(effect: Effect): string {
     switch (effect.type) {
       case 'focusAgent': {
         const agent = focusTarget(effect.lane);
         return agent ? `mock: herdr agent focus ${agent}` : `no live agent in ${effect.lane.lane}`;
       }
       case 'openUrl': return `mock: open ${effect.url}`;
-      case 'sendAnswer': return `mock: answer sent to ${effect.lane.owner} for ${effect.lane.lane}: "${effect.text}"`;
+      case 'sendAnswer': return `mock: herdr agent prompt ${effect.lane.owner} ${answerPrompt(effect.lane, effect.ref, effect.title, effect.text)}`;
       case 'typePrompt': return `mock: typed "${effect.text}" in ${effect.session} (no Enter)`;
       case 'dismiss':
+        if (effect.target.kind === 'none') return 'nothing to dismiss: a live ask has no [x]';
         return effect.target.kind === 'orch'
           ? `mock: session.sh del --session ${effect.target.session} --list needs --id ${effect.target.id}`
           : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
@@ -35,16 +54,27 @@ export const mockEffects: Effects = {
           ? `mock: lane.sh clear --lane ${effect.lane.lane}`
           : `mock: asked ${effect.lane.owner} to clean up ${effect.lane.lane}`;
       // the panel never calls gh: new GitHub facts come from the facts cache, through the engine
-      case 'refresh': return 'mock: engine.sh facts --refresh (the facts cache; the panel calls no gh)';
+      case 'refresh': return 'mock: ghfacts.sh request (the engine loop fetches and ticks; the panel calls no gh)';
+      case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
     }
-  },
-};
-
-/** The agent f focuses, as the bash panel picks it: the blocked one, else a running one, else any live one. */
-export function focusTarget(lane: Lane): string | undefined {
-  const live = lane.nodes.filter((n) => n.agent && n.live);
-  return (live.find((n) => n.live === 'blocked') ?? live.find((n) => n.status === 'running') ?? live[0])?.agent;
 }
+
+/** The line when no orchestrator can take a [start]. */
+function noOwner(item: StartItem): string {
+  return `no orchestrator owns ${item.kind === 'session-need' ? item.session : item.lane.lane}; start it in its chat`;
+}
+
+/** The answer as the orchestrator gets it: lane, question id, node and title, and how to record it. The panel never writes the lane file. */
+export function answerPrompt(lane: Lane, ref: RequestRef, title: string, text: string): string {
+  if (ref.kind === 'line') return `Answer for lane ${lane.lane}, to: "${lane.question}": ${text}`;
+  if (ref.kind === 'live') {
+    return `Answer for lane ${lane.lane}, to the live ask of node ${ref.node} (agent ${ref.agent}, "${title}"): ${text}. It is no recorded question: type it to agent ${ref.agent}, then note it with lane.sh note --repo ${shellWord(lane.root)} --lane ${lane.lane}.`;
+  }
+  const q = lane.questions.find((x) => x.id === ref.id);
+  return `Answer for lane ${lane.lane}, question ${ref.id} (node ${q?.node || '-'}, "${title}"): ${text}. Record it with lane.sh answer --repo ${shellWord(lane.root)} --lane ${lane.lane} --id ${ref.id}.`;
+}
+
+export {focusTarget};
 
 export interface RealEffectsOptions {
   /** The plugin's scripts/ folder (lane.sh, notify.sh, engine.sh). */
@@ -55,9 +85,11 @@ export interface RealEffectsOptions {
   /** How often a waiting prompt is retried (the bash panel: 2 s), and for how long (10 minutes). */
   readonly retryMs?: number;
   readonly retryForMs?: number;
+  /** How long an opener may run before it counts as started and is left detached (10 s). */
+  readonly openerWindowMs?: number;
 }
 
-interface Outcome {
+interface RunResult {
   readonly code: number;
   readonly out: string;
 }
@@ -66,6 +98,8 @@ const TIMEOUT_MS = 120_000;
 
 /** The last non-empty line of a command's output. */
 const lastLine = (s: string): string => s.trim().split('\n').at(-1)?.trim() ?? '';
+/** ": <last line>" of a failed command's output, or nothing. */
+const tail = (s: string): string => (lastLine(s) ? `: ${lastLine(s)}` : '');
 
 export function realEffects(opt: RealEffectsOptions): Effects {
   const env = opt.env ?? process.env;
@@ -73,7 +107,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
   const retrying = new Set<string>();
 
   /** Runs a command without a shell, after the current frame; resolves with its exit code and output. */
-  const run = (cmd: string, args: readonly string[]): Promise<Outcome> =>
+  const run = (cmd: string, args: readonly string[]): Promise<RunResult> =>
     new Promise((resolve) => {
       setTimeout(() => {
         let out = '';
@@ -85,16 +119,34 @@ export function realEffects(opt: RealEffectsOptions): Effects {
       }, 0);
     });
 
-  /** Starts a command that outlives the call (the browser); it never reports back. */
-  const detach = (cmd: string, args: readonly string[]): void => {
-    setTimeout(() => {
-      const child = spawn(cmd, args, {env, stdio: 'ignore', detached: true});
-      child.on('error', () => undefined);
-      child.unref();
-    }, 0);
-  };
+  /**
+   * Starts the opener (a browser may keep running): a spawn error or an exit other than 0
+   * within the window is a failure; exit 0 within it is done; still running after it is done,
+   * and it is left detached.
+   */
+  const open = (cmd: string, args: readonly string[]): Promise<{code: number | 'running'; out: string}> =>
+    new Promise((resolve) => {
+      setTimeout(() => {
+        let out = '';
+        let settled = false;
+        const finish = (r: {code: number | 'running'; out: string}): void => { if (!settled) { settled = true; resolve(r); } };
+        const child = spawn(cmd, args, {env, stdio: ['ignore', 'pipe', 'pipe'], detached: true});
+        child.stdout.on('data', (d: Buffer) => { out += d.toString(); });
+        child.stderr.on('data', (d: Buffer) => { out += d.toString(); });
+        child.on('error', (err) => finish({code: 127, out: (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'ENOENT' : err.message}));
+        child.on('close', (code) => finish({code: code ?? 1, out}));
+        const window = setTimeout(() => {
+          finish({code: 'running', out});
+          child.stdout.destroy();
+          child.stderr.destroy();
+          child.unref();
+        }, opt.openerWindowMs ?? 10_000);
+        window.unref();
+        child.on('close', () => clearTimeout(window));
+      }, 0);
+    });
 
-  const script = (name: string, args: readonly string[]): Promise<Outcome> => run('bash', [join(opt.scriptsDir, name), ...args]);
+  const script = (name: string, args: readonly string[]): Promise<RunResult> => run('bash', [join(opt.scriptsDir, name), ...args]);
 
   /** The bash panel's prompt poll: retry the waiting prompt while its mark is there. */
   const retryPrompt = (session: string): void => {
@@ -122,62 +174,78 @@ export function realEffects(opt: RealEffectsOptions): Effects {
       switch (effect.type) {
         case 'focusAgent': {
           const agent = focusTarget(effect.lane);
-          if (!agent) return `no live agent in ${effect.lane.lane}`;
+          if (!agent) return bad(`no live agent in ${effect.lane.lane}`);
           const {code} = await run('herdr', ['agent', 'focus', agent]);
-          return code === 0 ? `focused ${agent}` : `could not focus ${agent}`;
+          return code === 0 ? ok(`focused ${agent}`) : bad(`could not focus ${agent} (exit ${code})`);
         }
         case 'openUrl': {
           const browser = env['GRAPH_BROWSER'] || (process.platform === 'darwin' ? 'open' : 'xdg-open');
-          detach(browser, [effect.url]);
-          return `opened ${effect.url}`;
+          const {code, out} = await open(browser, [effect.url]);
+          if (code === 'running') return ok(`opened ${effect.url} (the opener still runs)`);
+          if (code === 0) return ok(`opened ${effect.url}`);
+          if (out === 'ENOENT') return bad(`could not open ${effect.url}: ${browser} not found; set GRAPH_BROWSER`);
+          return bad(`could not open ${effect.url}: ${browser} failed (exit ${code})${lastLine(out) ? `: ${lastLine(out)}` : ''}`);
         }
         case 'sendAnswer': {
-          const {lane, owner, question} = effect.lane;
-          if (!owner) return `no orchestrator owns ${lane}; answer in its chat`;
-          const {code} = await run('herdr', ['agent', 'prompt', owner, `Answer for lane ${lane}, to: "${question}" -- ${effect.text}`]);
-          return code === 0 ? `answer sent to ${owner} for ${lane}` : `could not reach ${owner}; answer in its chat`;
+          const {lane, owner} = effect.lane;
+          if (!owner) return bad(`no orchestrator owns ${lane}; answer in its chat`);
+          const {code} = await run('herdr', ['agent', 'prompt', owner, answerPrompt(effect.lane, effect.ref, effect.title, effect.text)]);
+          return code === 0 ? ok(`answer sent to ${owner} for ${lane}`) : bad(`could not reach ${owner} (exit ${code}); answer in its chat`);
         }
         case 'typePrompt': {
           // notify.sh types it in the orchestrator's input box, never with Enter, or says why not
           const {code, out} = await script('notify.sh', ['prompt', '--session', effect.session, '--id', String(effect.entry), '--index', String(effect.index)]);
           const line = lastLine(out);
           if (line.startsWith('waiting')) retryPrompt(effect.session);
-          return line || (code === 0 ? `typed "${effect.text}" in ${effect.session}` : `could not type in ${effect.session}`);
+          if (code === 0) return ok(line || `typed "${effect.text}" in ${effect.session}`);
+          return bad(line || `could not type in ${effect.session} (exit ${code})`);
         }
         case 'closeLane': {
           const {lane, root, owner} = effect.lane;
           if (effect.lane.section === 'closed') {
             const {code} = await script('lane.sh', ['clear', '--repo', root, '--lane', lane]);
-            return code === 0 ? `cleared ${lane}` : `could not clear ${lane}`;
+            return code === 0 ? ok(`cleared ${lane}`) : bad(`could not clear ${lane} (exit ${code})`);
           }
-          if (!effect.lane.finished) return `${lane} is still finishing; close it later`;
-          if (!owner) return `no orchestrator owns ${lane}; close it in its chat`;
+          if (!effect.lane.finished) return bad(`${lane} is still finishing; close it later`);
+          if (!owner) return bad(`no orchestrator owns ${lane}; close it in its chat`);
           const {code} = await run('herdr', ['agent', 'prompt', owner,
             `Clean up lane ${lane} (${root}): the user pressed close on it in the graph panel. Confirm with the user, then engine.sh close --lane ${lane} --repo ${root} --yes (it releases what the lane created; a worktree with changes stops the close).`]);
-          return code === 0 ? `asked ${owner} to clean up ${lane}` : `could not reach ${owner}; close ${lane} in its chat`;
+          return code === 0 ? ok(`asked ${owner} to clean up ${lane}`) : bad(`could not reach ${owner} (exit ${code}); close ${lane} in its chat`);
         }
         case 'dismiss': {
           const {target} = effect;
           if (target.kind === 'orch') {
             // the entry leaves NEEDS YOU at once
-            const {code} = await script('session.sh', ['del', '--session', target.session, '--list', 'needs', '--id', String(target.id)]);
-            return code === 0 ? `dismissed "${effect.title}"` : 'could not remove the entry';
+            const {code, out} = await script('session.sh', ['del', '--session', target.session, '--list', 'needs', '--id', String(target.id)]);
+            return code === 0 ? ok(`dismissed "${effect.title}"`) : bad(`could not remove "${effect.title}" (exit ${code})${tail(out)}`);
           }
-          // a withdraw ticks the engine, which may take a while: it runs in the background, as in the bash panel
+          if (target.kind === 'none') return bad('a live ask has no [x]: answer it or start it');
+          // awaited: the row shows [x …] until lane.sh (and its tick) exits; only exit 0 withdraws
           const lane = effect.lane;
-          if (!lane) return 'that lane is gone';
-          detach('bash', [join(opt.scriptsDir, 'lane.sh'), 'withdraw', '--repo', lane.root, '--lane', lane.lane, '--id', String(target.id), '--reason', DISMISS_REASON]);
-          return `question ${target.id} of ${lane.lane} withdrawn: ${DISMISS_REASON}`;
+          if (!lane) return bad('that lane is gone');
+          const {code, out} = await script('lane.sh', ['withdraw', '--repo', lane.root, '--lane', lane.lane, '--id', String(target.id), '--reason', DISMISS_REASON]);
+          return code === 0 ? ok(`question ${target.id} of ${lane.lane} withdrawn: ${DISMISS_REASON}`)
+            : bad(`could not withdraw question ${target.id} (exit ${code})${tail(out)}`);
+        }
+        case 'startItem': {
+          // one message to the orchestrator; it checks the item and asks the user (references/start-item.md)
+          if (!effect.owner) return bad(noOwner(effect.item));
+          const {code} = await run('herdr', ['agent', 'prompt', effect.owner, effect.message]);
+          return code === 0 ? ok(`started "${effect.item.title}" with ${effect.owner}`) : bad(`could not reach ${effect.owner} (exit ${code}); start it in its chat`);
         }
         case 'refresh': {
-          // the panel never calls gh: engine.sh facts --refresh fills the facts cache, then ticks
-          const {code, out} = await script('engine.sh', ['facts', '--refresh']);
-          return code === 0 ? 'GitHub facts refreshed' : lastLine(out) || `refresh failed (exit ${code})`;
+          // the panel never calls gh and never ticks: it only asks the engine loop, which honours
+          // the request within 5 s (ghfacts.sh request, as the Herdr "Graph: refresh" action)
+          const {code, out} = await script('ghfacts.sh', ['request']);
+          return code === 0 ? ok(REFRESH_REQUESTED) : bad(`could not request a refresh (exit ${code})${tail(out)}`);
         }
       }
     },
   };
 }
+/** The footer line of r: the request is written, the loop does the rest. */
+export const REFRESH_REQUESTED = 'refresh requested; the loop fetches within 5 s';
+
 /** The reason a lane question dismissed in the panel records (lane.sh withdraw --reason). */
 export const DISMISS_REASON = 'dismissed by the user in the panel';
 

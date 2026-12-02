@@ -8,6 +8,7 @@ import {detailLines} from '../model/detail-lines.js';
 import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
 import type {Row} from '../model/rows.js';
+import {footerChips} from '../model/targets.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {NO_EXTENT, selectedLane, type Context, type Extent, type PanelState} from './update.js';
 
@@ -21,6 +22,7 @@ export interface Inputs {
 }
 
 export interface FullContext extends Context {
+  readonly statusLine: number;
   /** Every alert (the footer folds them; the "!" popup shows all). */
   readonly alertsAll: readonly string[];
   /** The footer's alert lines. */
@@ -37,7 +39,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const alertsAll = alertsFor(inp.snap, rows);
   const alerts = alertLines(alertsAll);
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts));
-  const layout = panelLayout(inp.columns, listHeight, state.mode);
+  const layout = panelLayout(inp.columns, listHeight, state.mode, 0, state.zoom);
   const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout};
   const lane = selectedLane(state, base);
   let detail: Extent = NO_EXTENT;
@@ -51,12 +53,14 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const inner = popupInnerRows(listHeight);
   if (p?.kind === 'answer') {
     const pl = inp.lanes.get(p.key);
-    popup = {total: pl ? answerLines(pl, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.answer};
+    popup = {total: pl ? answerLines(pl, p.ref, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.answer};
   } else if (p?.kind === 'help') {
     popup = {total: helpLines(tw).length, rows: inner - POPUP_FIXED_ROWS.help};
   } else if (p?.kind === 'alerts') {
     popup = {total: alertsPopupLines(alertsAll, state.message, tw).length, rows: inner - POPUP_FIXED_ROWS.alerts};
   }
-  return {...base, detail, popup, alertsAll, alerts};
+  const statusLine = inp.paneRows - 1;
+  const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
+  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now};
 }
 

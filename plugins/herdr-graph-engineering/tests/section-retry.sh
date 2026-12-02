@@ -12,11 +12,12 @@ yr() { local s="$1"; shift; (cd "$Y_REPO" && env -u HERDR_PANE_ID XDG_CONFIG_HOM
 printf '{}' >"$Y_TMP/state.json"
 
 echo "== retry: test_retry_no_default_limit (G.7) =="
-check "no shipped pattern sets a retry max" "" "$(grep -ln 'max:' "$PLUGIN"/patterns/*.yaml)"
+# the one exception: the opt-in browser check stops after two rounds back to impl (the approved plan)
+check "no shipped pattern sets a retry max, but the browser check" "" "$(for f in "$PLUGIN"/patterns/*.yaml; do yq -r '[.nodes | to_entries[] | select(.key != "browser") | .value.retry.max // empty] | length' "$f" | grep -v '^0$'; done)"
 for p in solo fast pair improve preview atomic; do
     yr lane new --repo "$Y_REPO" --lane "p-$p" --pattern "$p" --idea x --gate true --input quick=true --input base=main --input remote=origin >/dev/null 2>&1
 done
-check "and no lane from them has one" "0" "$(cat "$Y_REPO"/.git/herdr-graph/p-*.yaml | grep -c 'max:')"
+check "and no lane from them has one, but the browser check" "0" "$(for f in "$Y_REPO"/.git/herdr-graph/p-*.yaml; do yq -r '[.graph | to_entries[] | select(.key != "browser") | .value.retry.max // empty] | length' "$f"; done | grep -vc '^0$')"
 cat >"$Y_TMP/two.yaml" <<'YAML'
 when: "x"
 nodes:

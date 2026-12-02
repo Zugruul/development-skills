@@ -134,7 +134,8 @@ export const FIXTURE: ViewSnapshot = {
     lane('rate-limit', 'working', {
       pattern_name: 'pair',
       nodes: pairChain('tests').map((n) =>
-        n.node === 'tests' ? {...n, gate: {passed: 212, failed: 3, total: 340, section: 'api'}, agent: '', live: ''} : n,
+        n.node === 'tests' ? {...n, gate: {ok: 212, fail: 3, elapsedS: 2700, finished: false, exit: null, last: 'test api::limits ... ok',
+          failedNames: ['api::burst', 'api::refill', 'api::headers'], busy: false}, agent: '', live: ''} : n,
       ),
       prs: [pr(820, {isDraft: true, checks: 'fail'}), pr(818, {state: 'MERGED', mergedAt: '2026-11-29T10:00:00Z', checks: 'pass'})],
       goal: {state: 'current', node: 'tests', text: 'The gate passes with the new limiter on'},

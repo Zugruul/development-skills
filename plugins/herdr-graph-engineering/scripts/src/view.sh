@@ -97,7 +97,7 @@ view_build() {
         # an observation (a hook claim, a result file or a screen line) as the mismatch it means
         def drift_of:
             . as $o | (.kind // (if (.result // "") != "" then "result" else "none" end)) as $k
-            | (if $k == "result" then {kind: .result, ref: (.ref // "")} + (if (.ask // "") != "" then {ask: .ask} else {} end)
+            | (if $k == "result" then {kind: (if .result | IN("blocked", "skipped") then "result-\(.result)" else .result end), ref: (.ref // "")} + (if (.ask // "") != "" then {ask: .ask} else {} end)
                elif $k == "question" then {kind: "question", ref: (.ref // "")}
                elif $k == "failure" then {kind: "agent-failed", ref: (.ref // "")}
                elif $k == "busy" then null
@@ -201,7 +201,7 @@ view_build() {
               # finished while work of its own runs in the background (drift.sh judge_busy): a RESULT line
               # (pass, fail, changes) is said all the same, so it is recorded; a stopped is not yet
               | (($a.status // "") | IN("idle", "done")) as $settled
-              | (if ($said.kind // "" | IN("pass", "fail", "changes", "stopped")) and $settled
+              | (if ($said.kind // "" | IN("pass", "fail", "changes", "result-blocked", "result-skipped", "stopped")) and $settled
                  then "\($ag)|\($a.seq)|\($s.run // "")|\($said.ref // "")" else "" end) as $bgkey
               | (if $bgkey == "" then null else $l.busycache[$bgkey] end) as $verdict
               # a "stopped" nobody judged yet is not said either: its screen may show a background shell
@@ -216,8 +216,8 @@ view_build() {
                  needs: ($g.needs // []), when: ($g.when // ""), retry: ($g.retry // null),
                  agent: $ag, live: ($a.status // ""), seq: ($a.seq // null), drift: $drift, bgkey: $bgkey, background: $background,
                  run: ($s.run // ""), rev: ($s.rev // 0), output: ($s.output // ""), claim: $cl,
-                 max: ([$l.graph[] | select(.retry.to == $n) | .retry.max] | max // 0),
-                 human: ($g.human // null), ref: ($s.ref // ""), gate: $gt,
+                 max: ([$l.graph[] | select(.retry.to == $n) | .retry.max] | if any(. == null) then 0 else (max // 0) end),
+                 human: ($g.human // null), ref: ($s.ref // ""), summary: ($s.summary // ""), gate: $gt,
                  started_at: $times.s, ended_at: (if ($s.status // "") | IN("done", "failed", "skipped") then $times.e else null end),
                  progress: (if $gt != null and ($gt.finished | not) then
                                 "running \($gt.elapsed | dur) · \($gt.ok) ok · \($gt.fail) FAIL"
@@ -279,9 +279,9 @@ view_build() {
                     | "gate \($n) ready but not started: open a gate tab (lane.sh set --key gate_pane --value PANE), then engine.sh tick starts it" ] end) as $gate_att
           | ($real + $gate_att + $merge_att + [$stuck | select(. != "")]
              + [$afk[] | "\(if (.node // "") != "" then .node else "done check" end): AFK decides this human node; nothing waits for you"]) as $att
-          # an open question other than the cleanup one
+          # an open question that waits for the user (waits_for_user, src/state.sh: the same rule as the panel)
           | (if ($l | has("questions")) then
-                 any($l.questions[]; .answer == null and (IN(.id; $afkids[]) | not) and .kind != "cleanup" and (.kind != null or (.text | startswith("Cleanup ") | not)))
+                 any($l.questions[]; waits_for_user($afkids))
              else $q != "" and ($q | startswith("Cleanup ") | not) end) as $asked
           | (([$l.pr // empty | select(. != "")] + [$l.nodes[]?.ref // empty | select(test("^https?://[^ ]+/pull/[0-9]+$"))])[0] // "") as $pr
           # the shown state: the stored state, with needs over an open state (src/state.sh); a live
@@ -294,6 +294,10 @@ view_build() {
              elif $st == "done" or $st == "merged" then $st
              elif $asked or ($asks | length) > 0 or any($nodes[]; .status == "blocked") then "needs"
              elif ($l.paused // null) != null then "paused" else $st end) as $sec
+          # the section without needs: where the lane goes once the user has answered (the panel
+          # moves an addressed lane there before the next tick)
+          | (if $l.closed_file or $st == "closed" then "closed" elif $st == "done" or $st == "merged" then $st
+             elif ($l.paused // null) != null then "paused" else $st end) as $base_sec
           # nothing is left but the merge: the reason is merge.sh'"'"'s own (its last check)
           | (if ($l | lstatus) != "closed" and $sec != "needs" and ($is_merged | not) and $pr != "" and ($nodes | length) > 0
                  and all($nodes[]; .status == "skipped" or .status == "done" and (.result == "" or .result == "pass"))
@@ -316,7 +320,9 @@ view_build() {
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              recorded_pr: $pr, waiting_merge: $waits, next: $next,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null),
-                 title: short_title(.title; .text), text: (.text // "")}],
+                 title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]), waits: waits_for_user($afkids)}],
+             # each live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions
+             asks: [$nodes[] | select(.drift.kind == "question") | {node, agent: (.agent // ""), text: (.drift.ask // .drift.ref // "")}],
              open_criteria: [($l.done_extra // [])[] | select(.met != true and .superseded == null) | .text | select($finished or $held or ($l | lstatus) == "closed")],
              closed: ([($l.history // [])[] | select(endswith(" lane closed"))][-1] // "" | split(" ")[0]),
              nodes: $nodes, last: ($l.history[-1] // ""),
@@ -326,7 +332,7 @@ view_build() {
              paused: ($l.paused // null), own_merged: (if $own != null then {number: $own.number, url: $own.url} else null end),
              start: (if ($l.state // "") == "queued" then {after: ($l.queue.after // "user"), text: (($l.queue.after // "user") | start_text),
                  brief: ($l.queue.brief // ""), error: ($l.queue.error // "")} else null end),
-             section: $sec}
+             section: $sec, base_section: $base_sec}
           # only a small summary of one goal: the history stays in the lane file
           | .goal = (if .section == "done" or .section == "closed" then null else ($l | goal_summary) end))' <<<"$lanes")"
     # what was left unhandled after both reminders (notify.sh's events) marks its lane

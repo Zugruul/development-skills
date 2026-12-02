@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # section-prune.sh -- sourced by run-tests.sh; do not run standalone.
 # Prune (on by default): a running lane keeps one finished agent, the one of the farthest node reached
-# (the node that started last), and any whose node still runs, is blocked or asks; the others are disposed of
+# (the node that started last), any whose node still runs, is blocked or asks, and a retry target's while its edge can still fire; the others are disposed of
 # with their kind and session id recorded, and reopen.sh brings one back. A retry whose node's
 # previous agent still holds the name gives that finished agent the new brief; a working one waits.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
@@ -107,10 +107,11 @@ pr prune --repo "$P_REPO" --lane p >/dev/null 2>&1
 
 echo "== reopen: a pruned agent comes back with its chat =="
 : >"$P_TMP/calls.log"
-out="$(pr reopen --repo "$P_REPO" --lane p --agent claude-p-plan 2>&1)"
+out="$(export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40; pr reopen --repo "$P_REPO" --lane p --agent claude-p-plan 2>&1)"
 check "reopened" "REOPENED p claude-p-plan (claude, session sess-claude-p-plan" "$out"
 check "in a new tab of the lane's workspace" "tab create --workspace w-p" "$(cat "$P_TMP/calls.log")"
-check "resuming its session" "agent start claude-p-plan --kind claude --pane w-p:p12 -- --resume sess-claude-p-plan" "$(cat "$P_TMP/calls.log")"
+check "resuming its session" "agent start claude-p-plan --kind claude --pane w-p:p12 -- --resume sess-claude-p-plan --settings {\"idleCompaction\":false,\"env\":{\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\":\"\"}}" "$(cat "$P_TMP/calls.log")"
+check_absent "an inherited override never reaches the reopened agent" "inherited CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" "$(cat "$P_TMP/calls.log")"
 check "recorded as the lane's, reopened" "owned reopened" "$(pl p '[.owned[] | select(.kind == "agent" and .name == "claude-p-plan")][-1] | "\(.status) \(.owned_by)"')"
 check "prune leaves a reopened agent alone" "KEEP p claude-p-plan" "$(pr prune --repo "$P_REPO" --lane p --dry-run 2>&1)"
 check "a live agent is not started twice" "ALREADY LIVE claude-p-plan" "$(pr reopen --repo "$P_REPO" --lane p --agent claude-p-plan 2>&1)"
@@ -135,6 +136,63 @@ check_absent "the finished agent is kept: no second start" "agent start claude-r
 check "it gets the new brief" "agent prompt claude-r-impl" "$(cat "$P_TMP/calls.log")"
 check "its entry stays owned" "owned" "$(pl r '[.owned[] | select(.kind == "agent") | .status] | join(" ")')"
 
+
+echo "== start: a long lane name keeps the node in each agent name =="
+LL=implement-the-login-form
+pr lane new --repo "$P_REPO" --lane "$LL" --pattern pair --idea "build l" --gate true --branch feat/l >/dev/null
+pn own --lane "$LL" --kind worktree --id x --workspace w-l --path "$P_REPO"
+out="$(pr engine start --repo "$P_REPO" --lane "$LL" --node impl 2>&1)"
+ln_impl="$(awk '/^STARTED/ {print $4}' <<<"$out")"
+check "the implementer's name ends with its node" "-impl" "${ln_impl: -5}"
+check "and fits in 32 characters" "yes" "$([ "${#ln_impl}" -le 32 ] && [ -n "$ln_impl" ] && echo yes || echo "no (${ln_impl})")"
+pn node --lane "$LL" --node impl --status "done" --result pass
+pn node --lane "$LL" --node tests --status "done" --result pass
+: >"$P_TMP/calls.log"
+out="$(pr engine start --repo "$P_REPO" --lane "$LL" --node review 2>&1)"
+ln_rev="$(awk '/^STARTED/ {print $4}' <<<"$out")"
+check "the reviewer's name ends with its node" "-review" "${ln_rev: -7}"
+check "the two names differ" "yes" "$([ -n "$ln_rev" ] && [ "$ln_rev" != "$ln_impl" ] && echo yes || echo "no ($ln_impl, $ln_rev)")"
+check "the reviewer is a new agent" "agent start $ln_rev" "$(cat "$P_TMP/calls.log")"
+check_absent "the implementer never gets the review brief" "agent prompt $ln_impl" "$(cat "$P_TMP/calls.log")"
+
+echo "== start: a retry reuses only the node's own previous agent =="
+pr lane new --repo "$P_REPO" --lane r3 --pattern solo --idea "build r3" --gate true --branch feat/r3 >/dev/null
+pn own --lane r3 --kind worktree --id x --workspace w-r3 --path "$P_REPO"
+pn own --lane r3 --kind tab --id w-r3:t1 --workspace w-r3
+# an owned agent with the node's name, but the node never ran with it
+pagent claude-r3-impl w-r3:p1 idle
+pn own --lane r3 --kind agent --id claude-r3-impl --pane w-r3:p1
+: >"$P_TMP/calls.log"
+out="$(pr engine start --repo "$P_REPO" --lane r3 --node impl 2>&1)"
+check_absent "an agent that is not the node's previous one gets no brief" "agent prompt claude-r3-impl" "$(cat "$P_TMP/calls.log")"
+check "the start says why" "is not this node's previous agent" "$out"
+
+
+echo "== prune: a retry target's agent stays while its edge can still fire =="
+pr lane new --repo "$P_REPO" --lane sd --pattern pair --idea "build sd" --gate true --branch feat/sd --owner graph >/dev/null
+pn own --lane sd --kind worktree --id x --workspace w-sd --path "$P_REPO"
+pagent claude-sd-impl w-sd:p1 idle
+pn node --lane sd --node impl --status running --agent claude-sd-impl
+pn node --lane sd --node impl --status "done" --result pass
+pn node --lane sd --node tests --status "done" --result pass
+pagent codex-sd-review w-sd:p2 idle
+pn node --lane sd --node review --status running --agent codex-sd-review
+yq -i '.nodes.impl.run = "100-1" | .nodes.review.run = "200-1"' "$P_DIR/sd.yaml"
+# the orchestrator writes the lane's feedback note while the lane is still reviewing
+pr session set --key feedback --value on >/dev/null
+pr feedback add --from orchestrator --lane sd --text "a note" >/dev/null
+check "the note is written: feedback is no longer due" "1" "$(pr feedback due --lane sd >/dev/null 2>&1; echo $?)"
+check "the implementer stays while the review can still ask for changes" "KEEP sd claude-sd-impl" "$(pr prune --repo "$P_REPO" --lane sd --dry-run 2>&1)"
+check_absent "the tick does not prune it" "pruned claude-sd-impl" "$(pr engine tick --repo "$P_REPO" --lane sd 2>&1)"
+check "its entry stays owned" "owned" "$(pl sd '[.owned[] | select(.kind == "agent" and .name == "claude-sd-impl")][-1].status')"
+pagent codex-sd-review w-sd:p2 idle
+pn node --lane sd --node review --status "done" --result pass
+check "once the review passed, no edge can send work back: it goes" "WOULD PRUNE sd claude-sd-impl" "$(pr prune --repo "$P_REPO" --lane sd --dry-run 2>&1)"
+pr session set --key feedback --value off >/dev/null
+
+echo "== dispose: --superseded is gone =="
+out="$(pr dispose --repo "$P_REPO" --lane p --entry 1 --superseded 2>&1)"; rc=$?
+check_rc "dispose.sh --superseded is a usage error" 2 "$rc"
 echo "== prune: a lane keeps one pair, the working agent and one reviewer =="
 pr lane new --repo "$P_REPO" --lane q --pattern preview --idea "build q" --gate true --branch feat/q --owner graph >/dev/null
 pn own --lane q --kind worktree --id x --workspace w-q --path "$P_REPO"

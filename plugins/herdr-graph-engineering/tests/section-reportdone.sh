@@ -36,6 +36,26 @@ check "a failed node with a retry edge: the tick routes it to its retry" "DO sr 
 check "and asks nothing" "0" "$(rdl sr '[(.questions // [])[] | select(.kind == "failed")] | length')"
 check "lane.sh retry reruns it" "RETRY sr impl 1" "$(rd lane retry --repo "$RD_REPO" --lane sr --node tests 2>&1)"
 
+
+echo "== reportdone: a retry edge is taken only for the result it names (retry.on) =="
+rd lane new --repo "$RD_REPO" --lane ro --pattern pair --idea x --gate true --branch feat/ro >/dev/null
+rdn ro impl --status "done" --result pass
+rdn ro tests --status "done" --result pass
+rdn ro review --status "done" --result fail
+check "the review failed" "failed" "$(rdl ro '.nodes.review.status')"
+out="$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
+check_absent "a fail on an on: changes edge is not routed to the retry" "DO ro retry review" "$out"
+check "the user is asked instead" "review failed" "$(rdl ro '[.questions[] | select(.answer == null) | .text] | join(" | ")')"
+out="$(rd lane retry --repo "$RD_REPO" --lane ro --node review 2>&1)"; rc=$?
+check_rc "lane.sh retry refuses it" 7 "$rc"
+check "and names the edge's result" "on: changes" "$out"
+rd lane new --repo "$RD_REPO" --lane rc --pattern pair --idea x --gate true --branch feat/rc >/dev/null
+rdn rc impl --status "done" --result pass
+rdn rc tests --status "done" --result pass
+rdn rc review --status "done" --result changes
+check "changes on an on: changes edge is routed to the retry" "DO rc retry review" "$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
+check "lane.sh retry reruns it" "RETRY rc impl 1" "$(rd lane retry --repo "$RD_REPO" --lane rc --node review 2>&1)"
+
 echo "== reportdone: an existing lane file with an agent node done (fail) is migrated once =="
 rd lane new --repo "$RD_REPO" --lane of --pattern investigate --idea x >/dev/null
 # the form the engine of PR #651 stored: an agent node done with result fail

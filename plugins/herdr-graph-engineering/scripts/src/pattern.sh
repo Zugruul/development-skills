@@ -1,22 +1,28 @@
 #!/usr/bin/env bash
 # src/pattern.sh -- sourced after src/common.sh; not run by itself.
 # The pattern language, frozen: four node types (agent, gate, human, pr: draft) and three edge
-# kinds (needs, when, retry with an optional max; no default limit). No expressions. A node may be
-# marked after_merge: true: it starts only once the lane's pull request merged (hotfix's assert), and
-# a node before the merge never needs one after it.
+# kinds (needs, when, retry with an optional max; no default limit). No expressions. One condition
+# on the lane, not on a result: top-level `optional` lists inputs a lane may leave out (an unset
+# one reads "none"), and a node with `input: <name>` runs only when the lane has that input
+# (ready.sh: SKIP <node> (input <name> not given); the engine records it as a skip by when). A node
+# may be marked after_merge: true: it starts only once the lane's pull request merged (hotfix's
+# assert), and a node before the merge never needs one after it.
 #   pattern_problems JSON REPO -> one problem per line on stdout, nothing when valid
 
 # shellcheck disable=SC2016  # $p and $n are jq variables
 # jq: every problem of a pattern, one string each. Roles are checked by the caller.
-# Inside: a cycle check over needs (Kahn), and every {placeholder} must be an input, idea, gate or output_path.
+# Inside: a cycle check over needs (Kahn), and every {placeholder} must be an input, an optional
+# input, idea, gate or output_path.
 PATTERN_JQ='
 . as $p
 | def nodes: ($p.nodes // {});
   def names: (nodes | if type == "object" then keys else [] end);
+  def declared: [($p.inputs, $p.optional) | arrays | .[] | strings] + ["idea"];
 [
   (if (.when | type) != "string" or (.when | length) == 0 then "when: required, one sentence saying when the router picks this pattern" else empty end),
   (if has("inputs") and ((.inputs | type) != "array" or any(.inputs[]; type != "string")) then "inputs: must be a list of names" else empty end),
-  (keys - ["when", "inputs", "nodes", "done"] | .[] | "unknown top-level key: \(.)"),
+  (if has("optional") and ((.optional | type) != "array" or any(.optional[]; type != "string")) then "optional: must be a list of names" else empty end),
+  (keys - ["when", "inputs", "optional", "nodes", "done"] | .[] | "unknown top-level key: \(.)"),
   (if (nodes | type) != "object" or (nodes | length) == 0 then "nodes: at least one node" else empty end),
   (nodes | to_entries[] | .key as $n | .value as $v |
     (if ($n | test("^[a-z][a-z0-9-]{0,15}$") | not) then "node \($n): name must match [a-z][a-z0-9-]{0,15}" else empty end),
@@ -25,7 +31,9 @@ PATTERN_JQ='
       (if $types != 1 then "node \($n): needs exactly one of agent, gate, human, pr" else empty end),
       (if $v | has("pr") and $v.pr != "draft" then "node \($n): pr must be draft (only draft pull requests are opened, by the implementer of the lane)" else empty end),
       (if $v | has("access") and ($v | has("agent") | not) then "node \($n): access is only for agent nodes" else empty end),
-      ($v | keys - ["agent", "gate", "human", "pr", "kind", "kind_rule", "brief", "needs", "when", "retry", "access", "after_merge"] | .[] | "node \($n): unknown key \(.)"),
+      ($v | keys - ["agent", "gate", "human", "pr", "kind", "kind_rule", "brief", "needs", "when", "retry", "access", "input", "after_merge"] | .[] | "node \($n): unknown key \(.)"),
+      (if $v | has("input") then (if ($v.input | type) == "string" and ($v.input | IN(declared[])) then empty
+        else "node \($n): input \($v.input | tostring) is not in inputs or optional" end) else empty end),
       (if $v | has("kind_rule") then (if ($v.kind_rule | type) == "string" and ($v.kind_rule | test("^[a-z][a-z0-9-]*$")) then empty else "node \($n): kind_rule is other or a kind name" end) else empty end),
       (($v.needs // []) | if type != "array" then "node \($n): needs must be a list" else .[] | select(IN(names[]) | not) | "node \($n): needs unknown node \(.)" end),
       (if $v | has("when") then (if ($v.when | IN("pass", "changes", "fail")) then empty else "node \($n): when must be pass, changes or fail" end) else empty end),
@@ -51,7 +59,7 @@ PATTERN_JQ='
      elif type == "object" and has("gate") then (if (.gate | IN(names[])) then empty else "done: gate \(.gate) is not a node" end)
      elif type == "object" and has("human") then empty
      else "done: each check is draft-pr, report, posted-review, {gate: node} or {human: question}" end),
-  (([$p | .. | strings | scan("\\{([a-z_]+)\\}") | .[0]] | unique - ((($p.inputs // []) | if type == "array" then . else [] end) + ["idea", "gate", "output_path"])) as $missing
+  (([$p | .. | strings | scan("\\{([a-z_]+)\\}") | .[0]] | unique - (declared + ["gate", "output_path"])) as $missing
    | if ($missing | length) > 0 then "placeholders not declared in inputs: \($missing | join(", "))" else empty end)
 ] | .[]'
 
