@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.67.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): merge.sh --bypass-checks on the user's explicit word (#719) (`61622337`)
+
 ### v0.66.1 — 2026-12-02
 
 - fix(herdr-graph-engineering): a waiting reader runs its tick once, so a session-start hook ends while requests keep coming (#717) (`1f123802`)

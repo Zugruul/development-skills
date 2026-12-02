@@ -15,6 +15,17 @@
 #       A head that waits on its implementer, the user or a fix, or whose branch head has held
 #       the queue HERDR_GRAPH_QUEUE_HOLD minutes (default 45), is skipped ("head <lane>
 #       skipped: <why>" on its line). A lane of priority emergency is never held.
+#   merge.sh run   --lane L --bypass-checks --text WORDS [--repo DIR] [--session S] [--method M]
+#   merge.sh sweep --lane L [--lane L2]... --bypass-checks --text WORDS [--repo DIR] [--session S]
+#       only on the user's explicit word ("merge now"; WORDS: their words). It skips the gate,
+#       review, CI, queue, auto-merge, question and definition checks. It still needs the lane's
+#       recorded pull request (open, from the lane's branch), a clean checkout whose head is pushed,
+#       and no conflict with the base (git merge-tree, and GitHub's mergeable); it still bumps the
+#       versions (bump-at-merge.sh in the lane's checkout, then a push, never forced) and waits
+#       until GitHub has the pushed head. Then as a verified merge: a draft is marked ready, the
+#       lane's method, --match-head-commit, the cache says MERGED, the lane gets the note "merged by
+#       the user's word, checks bypassed: WORDS", engine.sh tick settles it and writes the view.
+#       The sweep form runs the named lanes in queue order (priority, then .queued_at).
 # A refusal reads "NOT MERGEABLE: <lane>: <reason>; next: <action>". The last verdict of each
 # lane is kept in <lane folder>/merge/<lane>.json, which status.sh shows as "waiting to merge".
 # Why a script: a merge cannot be unsent, so every condition is checked here, from the lane file,
@@ -77,23 +88,58 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/queue.sh
 . "$HERE/src/queue.sh"
 
-USAGE="merge.sh check|run|sweep [--lane L] [--repo DIR] [--session S] [--method squash|merge|rebase]"
+USAGE="merge.sh check|run|sweep [--lane L] [--repo DIR] [--session S] [--method squash|merge|rebase] [--bypass-checks --text WORDS]"
 cmd="${1:-}"
 case "$cmd" in check | run | sweep) shift ;; *) usage "$USAGE" ;; esac
-repo="$(pwd)" lane="" session="" method="" given=""
+repo="$(pwd)" lane="" lanes="" session="" method="" given="" bypass="" text=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
-        --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+        --lane) need_value "$1" $#; lane="$2" lanes="$lanes $2"; shift 2 ;;
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
         --method) need_value "$1" $#; method="$2" given=1; shift 2 ;;
+        --bypass-checks) bypass=1; shift ;;
+        --text) need_value "$1" $#; text="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
-if [ "$cmd" = sweep ]; then [ -z "$lane" ] || usage "$USAGE"; else [ -n "$lane" ] || usage "$USAGE"; fi
+if [ -n "$bypass" ]; then
+    [ "$cmd" != check ] || die "--bypass-checks merges: use run or sweep" 2
+    [ -n "$text" ] || die "--bypass-checks needs --text: the user's own words that ask for the merge" 2
+    [ -n "$lane" ] || usage "$USAGE"
+    [ "$cmd" = sweep ] || [ "$lane" = "${lanes# }" ] || usage "$USAGE"
+elif [ -n "$text" ]; then
+    usage "$USAGE"
+elif [ "$cmd" = sweep ]; then [ -z "$lane" ] || usage "$USAGE"; else [ -n "$lane" ] || usage "$USAGE"; fi
 case "${given:+x}$method" in '' | xsquash | xmerge | xrebase) ;; *) die "--method must be squash, merge or rebase" 2 ;; esac
 require_tools jq yq git
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
+
+# the user's word for several lanes: each merged by run --bypass-checks, in queue order
+if [ "$cmd" = sweep ] && [ -n "$bypass" ]; then
+    d="$(lane_dir "$repo")" all="[]"
+    for lane in $lanes; do
+        if l="$(read_json "$d/$lane.yaml" 2>/dev/null)"; then
+            all="$(jq -c --argjson l "$l" --arg n "$lane" '. + [$l + {lane: $n}]' <<<"$all")"
+        else
+            printf 'WAIT %s no such lane; next: tell the user\n' "$lane"
+        fi
+    done
+    for lane in $(jq -r 'unique_by(.lane) | sort_by([({emergency: 0, high: 1, low: 3}[.priority // ""] // 2), (.queued_at // .created // ""), .lane]) | .[].lane' <<<"$all"); do
+        out="$(bash "$HERE/merge.sh" run --repo "$repo" --lane "$lane" ${session:+--session "$session"} ${given:+--method "$method"} --bypass-checks --text "$text" 2>&1)"
+        rc=$?
+        merged="$(grep -m1 "^MERGED $lane " <<<"$out")"
+        if [ -n "$merged" ]; then
+            printf '%s\n' "$merged"
+            grep -vxF -- "$merged" <<<"$out" >&2
+        elif [ "$rc" -eq 6 ] && [[ "$out" == *"NOT MERGEABLE: $lane: "* ]]; then
+            printf 'WAIT %s %s\n' "$lane" "$(tr '\n' ' ' <<<"${out#*"NOT MERGEABLE: $lane: "}" | sed 's/ *$//')"
+        else
+            printf 'WAIT %s %s; next: tell the user, and try nothing else\n' "$lane" "$(tr '\n' ' ' <<<"$out" | sed 's/ *$//')"
+        fi
+    done
+    exit 0
+fi
 
 if [ "$cmd" = sweep ]; then
     session="${session:-$(default_session)}"
@@ -235,6 +281,93 @@ if [ -n "$url" ] && [ "$(jq -r '.pattern' <<<"$l")" != review ] && [[ "$branch" 
         merged_url="$url"
         no "the pull request is MERGED" "engine.sh tick settles it"
     fi
+fi
+
+# The user's explicit word: only what keeps the merge itself sound is checked (see the header).
+if [ -n "$bypass" ]; then
+    [ -n "$url" ] || no "no pull request is recorded" "record it: lane.sh set --key pr"
+    [ -n "$branch" ] || no "no branch is recorded" "record it: lane.sh set --key branch"
+    case "$branch" in look/pr-*) no "a review lane never merges" "nothing to merge" ;; esac
+    [ "$(jq -r '.pattern' <<<"$l")" != review ] || no "a review lane never merges" "nothing to merge"
+    [ "$(jq -r '.state' <<<"$l")" != closed ] || no "the lane is closed" "nothing to merge"
+    pattern="$(jq -r '.pattern' <<<"$l")"
+    if [ -z "$method" ]; then
+        method=squash
+        [ "$pattern" != atomic ] || method=rebase
+    fi
+    wt="$(git -C "$repo" worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
+    head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$branch")" || no "branch $branch is not in $repo" "tell the user"
+    [ -n "$wt" ] || no "branch $branch has no checkout: the version bump needs one" "tell the user"
+    [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || no "the checkout has uncommitted changes ($wt)" "commit them or restore them, then push"
+    gh_read "$repo" pr view "$url" --json "$PR_JSON" || no "gh could not read $url: $GH_ERR" "try again later"
+    pj="$GH_OUT"
+    case "$(jq -r '.state // ""' <<<"$pj")" in
+        OPEN) ;;
+        MERGED) merged_url="$url"; no "the pull request is MERGED" "engine.sh tick settles it" ;;
+        *) no "the pull request is $(jq -r '.state // "unreadable"' <<<"$pj")" "tell the user" ;;
+    esac
+    [ "$(jq -r .headRefName <<<"$pj")" = "$branch" ] || no "the pull request's head branch is not the lane's branch $branch" "record the lane's own pull request: lane.sh set --key pr"
+    base="$(jq -r 'if (.baseRefName // "") != "" then .baseRefName else "main" end' <<<"$pj")"
+    if git -C "$repo" remote get-url origin >/dev/null 2>&1; then
+        git -C "$repo" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null || no "could not fetch $base from origin" "try again later"
+        git -C "$repo" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null || no "could not fetch $branch from origin" "push the branch"
+        [ "$(git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$branch")" = "$head" ] || no "the checkout's head ${head:0:7} is not pushed" "push the branch (never forced)"
+        base="origin/$base"
+    fi
+    # a conflict outside the version lines refuses before anything is pushed (bump-at-merge.sh
+    # resolves one in the version lines only)
+    clash="$(git -C "$repo" merge-tree --write-tree --name-only "$base" "$head" 2>/dev/null | sed -n '2,/^$/p' |
+        grep -vE '^$|^\.claude-plugin/marketplace\.json$|^plugins/[^/]+/(\.claude-plugin/plugin\.json|\.codex-plugin/plugin\.json|herdr-plugin\.toml)$' | tr '\n' ' ')"
+    [ -z "$clash" ] || no "the pull request has a conflict with $base (${clash% })" "merge $base into the branch, resolve, push"
+    # the version rule holds without the checks: bump-at-merge.sh, then a push (never forced)
+    plugins="$(changed_plugins "$repo" "$base" "$head")" || no "the branch could not be compared with $base" "tell the user"
+    for name in $plugins; do
+        version_above "$(version_in "$repo" "$head" "$name")" "$(version_in "$repo" "$base" "$name")" && continue
+        out="$(bash "$HERE/bump-at-merge.sh" --repo "$wt" --base "$base" 2>&1)" ||
+            no "the version bump refused: $(tail -1 <<<"$out")" "merge $base into the branch, resolve, push"
+        new="$(git -C "$wt" rev-parse HEAD)"
+        if [ "$new" != "$head" ]; then
+            git -C "$wt" push -q origin "HEAD:refs/heads/$branch" >/dev/null 2>&1 ||
+                no "bumped at ${new:0:7}, but the push failed" "push the branch (never forced), then run this again"
+            head="$new"
+        fi
+        break
+    done
+    # no conflict with the base (git 2.38 or later says it locally; GitHub's mergeable too)
+    git -C "$repo" merge-tree --write-tree "$base" "$head" >/dev/null 2>&1
+    [ $? -ne 1 ] || no "the pull request has a conflict with $base" "merge $base into the branch, resolve, push"
+    # GitHub reads a pushed head with a short delay
+    tries="${HERDR_GRAPH_BYPASS_TRIES:-10}"
+    while [ "$(jq -r .headRefOid <<<"$pj")" != "$head" ]; do
+        tries=$((tries - 1))
+        [ "$tries" -gt 0 ] || no "GitHub does not have the head ${head:0:7} yet" "run this again in a minute"
+        sleep 3
+        gh_read "$repo" pr view "$url" --json "$PR_JSON" || no "gh could not read $url: $GH_ERR" "try again later"
+        pj="$GH_OUT"
+    done
+    [ "$(jq -r '.mergeable // ""' <<<"$pj")" != CONFLICTING ] || no "the pull request has a conflict" "merge $base into the branch, resolve, push"
+    if [ "$(jq -r .isDraft <<<"$pj")" = true ]; then
+        gh_read "$repo" pr ready "$url" || die "MERGE FAILED $lane: gh pr ready $url failed: $GH_ERR; tell the user"
+    fi
+    # GitHub's own rules still hold: never --admin, --auto or --delete-branch
+    if ! out="$(cd "$repo" && gh_call pr merge "$url" "--$method" --match-head-commit "$head" 2>&1)"; then
+        verdict false "GitHub refused: $(head -1 <<<"$out")" "tell the user"
+        die "MERGE FAILED $lane: GitHub refused: $(head -1 <<<"$out"); next: tell the user (nothing else was tried; never --admin)" 6
+    fi
+    merged_url="$url" hold=false
+    gh_cache_patch "$repo" "$url" "$(jq -cn --arg now "$(now)" --arg h "$head" '{state: "MERGED", mergedAt: $now, headRefOid: $h, isDraft: false}')"
+    verdict false "the pull request is MERGED" "engine.sh tick settles it"
+    bash "$HERE/decide.sh" add --by merge --session "$session" --class merge --lane "$lane" --repo "$repo" \
+        --what "merged $url ($method) at ${head:0:7}, checks bypassed" --why "the user's explicit word" \
+        --source "the user: $text" --reversible partly --undo "revert the merge with a new pull request" >/dev/null ||
+        echo "NOT RECORDED: tell the user $url was merged" >&2
+    bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --text "merged by the user's word, checks bypassed: $text" >/dev/null 2>&1 || true
+    # the same settle step as a verified merge: the lane is merged at once, and the view is written
+    [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || bash "$HERE/engine.sh" tick --repo "$repo" --lane "$lane" >/dev/null 2>&1 || true
+    printf 'MERGED %s %s (checks bypassed by the user)\n' "$lane" "$url"
+    bash "$HERE/self-update.sh" merged --shown --repo "$repo" --session "$session" --pr "$url" ||
+        echo "SELF-UPDATE FAILED: tell the user; self-update.sh run --repo $repo tries again" >&2
+    exit 0
 fi
 
 state="$(automerge_state "$session" "$repo" "$lane")"
