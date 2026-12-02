@@ -7,6 +7,13 @@
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 INTERVAL="${HERDR_GRAPH_INTERVAL:-2}"
+# The settings a lane agent of kind claude starts and resumes with (claude --settings): no idle
+# compaction (it drops a brief sent while the agent is idle) and no autocompact override, whatever
+# the shell profile, the Herdr server or a settings file passes on. Flag settings win over the user's
+# and the project's settings, and a settings env wins over the inherited env; an empty value is no
+# override. Only the orchestrator compacts at its share (autocompact.sh). No space: a word split
+# (engine.sh) keeps it one argument.
+LANE_CLAUDE_SETTINGS='{"idleCompaction":false,"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":""}}'
 
 die() { # message [exit code]
     printf '%s\n' "$1" >&2
@@ -39,6 +46,28 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 slug() { # text -> lowercase kebab slug, at most 24 characters
     printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sed -e 's/[^a-z0-9][^a-z0-9]*/-/g' -e 's/^-*//' -e 's/-*$//' | cut -c1-24 | LC_ALL=C sed -e 's/-*$//'
+}
+
+# agent_name KIND LANE NODE -> the name of a node's agent, at most 32 characters (Herdr's limit), that
+# ends with the whole node (unless KIND and NODE alone pass 32): KIND-LANE-NODE when it fits, else the lane part is shortened and a short
+# hash of the whole lane name keeps two lanes with the same prefix apart (KIND-LANEPART-HASH-NODE)
+agent_name() {
+    local full="$1-$2-$3" h room lp
+    [ "${#full}" -gt 32 ] || { printf '%s\n' "$full"; return; }
+    h="$(printf '%s' "$2" | cksum | awk '{printf "%04x", $1 % 65536}')"
+    room=$((32 - ${#1} - ${#3} - 3 - ${#h}))
+    lp=""
+    [ "$room" -le 0 ] || lp="$(printf '%s' "$2" | cut -c1-"$room" | LC_ALL=C sed -e 's/-*$//')"
+    printf '%s\n' "$(printf '%s-%s%s-%s' "$1" "${lp:+$lp-}" "$h" "$3" | cut -c1-32)"
+}
+
+# version_gt A B: A is a newer dotted version than B (each part compared as a number; a missing part
+# counts as 0). No version sort flag: the sort of an old macOS lacks it.
+version_gt() {
+    awk -v a="$1" -v b="$2" 'BEGIN {
+        na = split(a, x, "."); nb = split(b, y, "."); n = (na > nb) ? na : nb
+        for (i = 1; i <= n; i++) { p = x[i] + 0; q = y[i] + 0; if (p > q) exit 0; if (p < q) exit 1 }
+        exit 1 }'
 }
 
 # The folder that holds a repository's lane files: <git common dir>/herdr-graph.
@@ -286,7 +315,7 @@ lane_repos() {
 # Text that looks like a credential is never written to a session or lane file.
 # The committed repository settings file (<checkout>/.herdr-graph/settings.yaml) may hold only keys
 # that start no action on the user's behalf. Every other key is ignored, and said.
-REPO_SETTING_KEYS="ignore-ci gate"
+REPO_SETTING_KEYS="ignore-ci gate gate-policy"
 repo_setting() { # name repo -> the value from the committed file, or nothing
     local top f k
     top="$(git -C "$2" rev-parse --show-toplevel 2>/dev/null)" || return 0

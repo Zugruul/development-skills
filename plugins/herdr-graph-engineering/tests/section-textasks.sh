@@ -77,6 +77,44 @@ check "a template marker is no ask" "none||" "$(tparse '⏺ The brief says: NEED
 check "tool output ending in a question mark is no ask" "none||" "$(tparse '⏺ Bash(grep -n foo)
   ⎿  what is foo?
 '"$T_BOX")"
+check "tool output over several lines ending in a question mark is no ask" "none||" "$(tparse '❯ run it
+
+⏺ Bash(grep -rn foo src)
+  ⎿  src/a.ts:1: first
+     src/b.ts:2: what is foo?
+'"$T_BOX")"
+check "a marker inside tool output is no ask" "none||" "$(tparse '❯ run it
+
+⏺ Bash(cat notes.txt)
+  ⎿  line one
+     NEED CALL: Call the vendor.
+'"$T_BOX")"
+check "codex: tool output is no ask" "none||" "$(tparse '› run it
+
+• Ran cat notes.txt
+  └ line one
+    Is this right?
+
+› Explain this codebase')"
+check "a question before a tool call that ends the turn is no ask" "none||" "$(tparse '❯ run it
+
+⏺ Should I run it? I will.
+
+⏺ Bash(make test)
+  ⎿  ok
+'"$T_BOX")"
+check "a NEED line settled later in the turn is no ask" "none||" "$(tparse '❯ push it
+
+⏺ NEED TOKEN: a token with repo scope.
+
+⏺ Found GH_TOKEN in the env after all. Pushed abc1234.
+'"$T_BOX")"
+check "a question after a settled NEED line is still an ask" "question|question|Found a token. Should I push now?" "$(tparse '❯ push it
+
+⏺ NEED TOKEN: a token with repo scope.
+
+⏺ Found a token. Should I push now?
+'"$T_BOX")"
 check "a RESULT line in the last turn wins" "result|pass|abc1234" "$(tparse "⏺ Should I have split it? No matter.
 
 NODE work RESULT: pass abc1234
@@ -104,6 +142,9 @@ check "a final question" "question|question|Done. Want me to also update the doc
 check "a RESULT line still wins" "result|pass|abc1234" "$(tmsg 'Done.
 
 NODE work RESULT: pass abc1234')"
+check "a NEED line settled later in the message is none" "none||" "$(tmsg 'NEED TOKEN: token please
+
+Actually found one; pushed abc.')"
 check "plain text is none" "none||" "$(tmsg 'Done.
 Next I will run the linter.')"
 }

@@ -47,7 +47,8 @@
 #   lane.sh step --lane L --node N --name S --result pass|fail [--ref X]   a step of a node done; it stays running
 #   lane.sh reject --lane L --node N --ref R --text WHY      a claimed result that did not hold: never reported again
 #   lane.sh tab-closed --lane L --node N          record that the node's tab was closed (by close-done.sh)
-#   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit
+#   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit, or when
+#                                                  the edge's on (fail or changes) is not N's result
 #   lane.sh ask --lane L --text Q [--title T] [--node N] [--kind agent|human|cleanup|merged-early|failed] [--source TEXT]
 #                                                 add an open question (a lane keeps every one); prints QUESTION <id>.
 #                                                 .question holds the open texts, joined with " | "
@@ -315,12 +316,14 @@ record_agents() {
 
 # Apply a jq program to the lane under the lock, append one history line, write back.
 # gate_missing CMD: the first word of each command of CMD (split at &&, ||, ;, | and newlines,
-# outside quotes; after (, {, ! and NAME=VALUE assignments) that is not found: not a command,
-# builtin or keyword on PATH, nor an executable path (relative to the repository). A word with a
-# $ or a backquote is not checked. A PATH=... word (a statement or a prefix) sets the PATH the later
-# commands are looked up in. Prints one "WORD (in: COMMAND)" line per missing word.
+# outside quotes, never at the & or | of a redirection such as 2>&1, >&2, &> or >|; after (, {, ! and
+# NAME=VALUE assignments, and past redirection words such as > log or 2>err) that is not found: not
+# a command, builtin or keyword on PATH, nor an executable path (relative to the repository). A word
+# with a $ or a backquote is not checked. A PATH=... statement (alone in its command) sets the PATH
+# the later commands are looked up in; a PATH=... prefix applies to its own command only. Prints one
+# "WORD (in: COMMAND)" line per missing word.
 gate_missing() {
-    local s="$1" i c q="" seg="" segs=() w words v gpath="$PATH" unknown=0
+    local s="$1" i c q="" seg="" segs=() w words v gpath="$PATH" unknown=0 spath sunknown cmd skip op rest isredir
     for ((i = 0; i < ${#s}; i++)); do
         c="${s:i:1}"
         if [ -n "$q" ]; then
@@ -329,7 +332,16 @@ gate_missing() {
         fi
         case "$c" in
             "'" | '"') q="$c"; seg="$seg$c" ;;
-            ';' | '|' | '&' | $'\n') segs+=("$seg"); seg="" ;;
+            '&')
+                # the & of a redirection (2>&1, >&2, <&0, &>, &>>) belongs to its command
+                case "${seg#"${seg%?}"}" in '>' | '<') seg="$seg$c"; continue ;; esac
+                [ "${s:i+1:1}" != '>' ] || { seg="$seg$c"; continue; }
+                segs+=("$seg"); seg="" ;;
+            '|')
+                # the | of >| (a clobber redirection) belongs to its command
+                [ "${seg#"${seg%?}"}" != '>' ] || { seg="$seg$c"; continue; }
+                segs+=("$seg"); seg="" ;;
+            ';' | $'\n') segs+=("$seg"); seg="" ;;
             *) seg="$seg$c" ;;
         esac
     done
@@ -337,31 +349,48 @@ gate_missing() {
     for seg in "${segs[@]}"; do
         # the words, without what quotes hold (an assignment's quoted value stays one word)
         words="$(printf '%s' "$seg" | sed -E "s/'[^']*'/Q/g; s/\"[^\"]*\"/Q/g")"
+        spath="$gpath" sunknown="$unknown" cmd=0 skip=0
         for w in $words; do
+            [ "$skip" -eq 0 ] || { skip=0; continue; }
             w="${w#"${w%%[!({!]*}"}"
             [ -n "$w" ] || continue
+            # a redirection word: skipped, and its target too when it is the next word (> log). The
+            # complete operator is matched first, longest first, so >| or <> is never read as > or <
+            # with the rest taken for an attached target ('&>''>' is &>>, written in two parts so
+            # the bash 3.2 lint does not take this string for the bash 4 operator)
+            rest="${w#"${w%%[!0-9]*}"}" isredir=0
+            for op in '&>''>' '<<<' '<<-' '&>' '>>' '>|' '>&' '<&' '<>' '<<' '>' '<'; do
+                [ "${rest#"$op"}" != "$rest" ] || continue
+                isredir=1
+                [ -n "${rest#"$op"}" ] || skip=1
+                break
+            done
+            [ "$isredir" -eq 0 ] || continue
             # PATH=...: the commands after it are looked up there ($HOME, $PATH and ~ expanded); a
-            # value with anything else to expand makes the rest of the gate unknown: not checked
+            # value with anything else to expand makes the rest unknown: not checked
             case "$w" in
                 PATH=*)
                     v="${w#PATH=}"
                     v="${v//\$\{HOME\}/$HOME}" v="${v//\$HOME/$HOME}"
-                    v="${v//\$\{PATH\}/$gpath}" v="${v//\$PATH/$gpath}"
+                    v="${v//\$\{PATH\}/$spath}" v="${v//\$PATH/$spath}"
                     case "$v" in "~"*) v="$HOME${v#\~}" ;; esac
                     v="${v//:~/:$HOME}"
-                    case "$v" in *'$'* | *'`'*) unknown=1 ;; esac
-                    case "${w#PATH=}" in *Q*) unknown=1 ;; esac
-                    gpath="$v"; continue ;;
+                    case "$v" in *'$'* | *'`'*) sunknown=1 ;; esac
+                    case "${w#PATH=}" in *Q*) sunknown=1 ;; esac
+                    spath="$v"; continue ;;
                 [A-Za-z_]*=*) continue ;;
             esac
-            [ "$unknown" -eq 0 ] || return 0
+            cmd=1
+            [ "$sunknown" -eq 0 ] || break
             case "$w" in *'$'* | *'`'*) break ;; esac
             case "$w" in
                 */*) [ -x "$w" ] || [ -x "$repo/$w" ] || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
-                *) (PATH="$gpath"; command -v "$w" >/dev/null 2>&1) || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
+                *) (PATH="$spath"; command -v "$w" >/dev/null 2>&1) || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
             esac
             break
         done
+        # no command in it: a statement, whose PATH (and unknown value) the later commands keep
+        [ "$cmd" -eq 1 ] || gpath="$spath" unknown="$sunknown"
     done
 }
 
@@ -463,7 +492,11 @@ new)
     if jq -en --argjson p "$pjson" 'any($p.nodes[]; (.gate // "") | test("\\{gate\\}"))' >/dev/null && [ -z "$gate" ]; then
         # ci-local (session.sh setting ci-local): the repository's gate, without the question
         rgate="$(repo_setting gate "$repo" 2>/dev/null)"
-        case "$(setting_state ci-local "${HERDR_GRAPH_SESSION:-graph}" "$repo" "" 2>/dev/null)" in
+        cil="$(setting_state ci-local "${HERDR_GRAPH_SESSION:-graph}" "$repo" "" 2>/dev/null)"
+        # no explicit ci-local value: a set gate-policy that asks for the full suite takes the
+        # repository's gate when there is one (src/gatepolicy.sh); else the question as before
+        [ "$cil" != off ] || [ -z "$rgate" ] || ! gp_takes_repo_gate "${HERDR_GRAPH_SESSION:-graph}" "$repo" "$pattern" || cil="on (gate-policy)"
+        case "$cil" in
             on*) [ -n "$rgate" ] || die "MISSING GATE: ci-local on: no repository gate (.herdr-graph/settings.yaml has no gate); pass --gate CMD after the user approved it" 2
                  gate="$rgate" ;;
             *) rec=""
@@ -693,6 +726,10 @@ retry)
     [ "$nstatus" = failed ] || [ "$nresult" = changes ] || die "NOT FAILED: $node is $nstatus${nresult:+ ($nresult)}; only a failed node, or one that asks for changes, is retried" 6
     spec="$(yq -o=json ".graph[\"$node\"].retry // null" "$file")"
     [ "$spec" != "null" ] || die "NO RETRY: node $node has no retry edge; ask the user" 7
+    # the edge is taken only for the result its on names (fail or changes); without on, for both
+    on="$(printf '%s' "$spec" | jq -r '.on // ""')" got=changes
+    [ "$nstatus" != failed ] || got=fail
+    [ -z "$on" ] || [ "$on" = "$got" ] || die "NO RETRY: node $node has no retry edge for a $got (its edge is on: $on); ask the user" 7
     to="$(printf '%s' "$spec" | jq -r .to)" max="$(printf '%s' "$spec" | jq -r '.max // ""')"
     done_retries="$(yq -r ".nodes[\"$to\"].retries // 0" "$file")"
     # no default limit: only a max the pattern or lane set stops the retries (the retry clock asks)

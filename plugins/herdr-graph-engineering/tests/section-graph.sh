@@ -164,6 +164,11 @@ check_absent "read-only opencode is not in its plan agent (it could not write it
 out="$(kind --role implementer)"
 check "a write role gets no read-only arguments" "ARGS " "$out"
 check_absent "a write role has no read guard line" "GUARD" "$out"
+check "a claude lane agent starts with idle compaction off" "ARGS --settings {\"idleCompaction\":false,\"env\":{\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\":\"\"}}" "$out"
+check "a claude lane agent clears any inherited autocompact override" "cleared" "$(sed -n 's/^ARGS --settings //p' <<<"$out" | jq -r 'if .env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE == "" then "cleared" else "kept" end')"
+check "an inherited override does not change the lane arguments" "$(grep '^ARGS' <<<"$out")" "$(CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 kind --role implementer | grep '^ARGS')"
+out="$(kind --role implementer --kind opencode)"
+check_absent "an opencode lane agent gets no claude settings" "idleCompaction" "$out"
 
 out="$(kind --role reviewer --not claude --list)"; rc=$?
 check_rc "the installed kinds are listed" 0 "$rc"
