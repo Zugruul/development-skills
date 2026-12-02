@@ -18,9 +18,38 @@ export const DISMISS_MARK = '[x]';
 /** "[start]" and its space, left of the [x] of every NEEDS YOU title. */
 export const START_MARK = '[start]';
 const START_ROOM = START_MARK.length + 1;
+/** The group labels at the right end of a section header. */
+export const COLLAPSE_MARK = '[collapse]';
+export const EXPAND_MARK = '[expand]';
+/** Columns a lane head's caret and its space take: a click there folds or unfolds the lane. */
+export const CARET_COLS = 2;
+
+/** The left text of a section header: "WORKING (2)", and CLOSED's hint. */
+export function headerLeft(row: Extract<Row, {kind: 'header'}>): string {
+  return `${row.title} (${row.count})${row.section === 'closed' ? '  x clears one' : ''}`;
+}
+
+/** The [collapse] [expand] labels of a header that show, with their columns; none when they do not fit. */
+export function groupButtons(row: Extract<Row, {kind: 'header'}>, width: number): {readonly open: boolean; readonly text: string; readonly from: number; readonly to: number}[] {
+  const marks = [...(row.collapse ? [{open: false, text: COLLAPSE_MARK}] : []), ...(row.expand ? [{open: true, text: EXPAND_MARK}] : [])];
+  const len = marks.reduce((n, m) => n + m.text.length, 0);
+  if (!len || headerLeft(row).length + 1 + len > width) return [];
+  let at = width - len;
+  return marks.map((m) => {
+    const from = at;
+    at += m.text.length;
+    return {...m, from, to: at};
+  });
+}
+
+/** Lanes of a section start folded: DONE and CLOSED. */
+export function defaultFolded(section: Section): boolean {
+  return section === 'closed' || section === 'done';
+}
 
 export type Row =
-  | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number}
+  /** collapse/expand: the group has an unfolded / a folded lane card, so its [collapse] / [expand] shows. */
+  | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean}
   /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
   | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef}
   | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string}
@@ -128,8 +157,12 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     const lanes = bySection.get(section) ?? [];
     const needs = section === 'needs' && !opt.filter ? snap.needs : [];
     if (!lanes.length && !needs.length) continue;
+    const sorted = section === 'closed' ? [...lanes].sort((a, b) => (b.closed ?? '').localeCompare(a.closed ?? '')) : lanes;
+    const shown = section === 'closed' && !opt.allClosed ? sorted.slice(0, CLOSED_SHOWN) : sorted;
+    const folds = shown.map((l) => (opt.flipped.has(laneKey(l)) ? !defaultFolded(section) : defaultFolded(section)));
     if (rows.length) rows.push({kind: 'gap', id: `gap-${section}`});
-    rows.push({kind: 'header', id: `H${section}`, section, title: SECTION_TITLE[section], count: lanes.length + needs.length});
+    rows.push({kind: 'header', id: `H${section}`, section, title: SECTION_TITLE[section], count: lanes.length + needs.length,
+      collapse: folds.some((f) => !f), expand: folds.some((f) => f)});
     for (const n of needs) {
       // the title line with its [x] at the right end, then what the user must do
       const title = shortTitle(n.title, n.text);
@@ -140,13 +173,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       }
       n.prompts.forEach((p, i) => rows.push({kind: 'prompt', id: `O${n.session}:${n.id}:${i}`, session: n.session, entry: n.id, index: i, text: p}));
     }
-    const sorted = section === 'closed' ? [...lanes].sort((a, b) => (b.closed ?? '').localeCompare(a.closed ?? '')) : lanes;
-    const shown = section === 'closed' && !opt.allClosed ? sorted.slice(0, CLOSED_SHOWN) : sorted;
-    for (const l of shown) {
-      const defaultFolded = section === 'closed' || section === 'done';
-      const folded = opt.flipped.has(laneKey(l)) ? !defaultFolded : defaultFolded;
-      rows.push(...laneRows(l, folded, opt.width, snap.now));
-    }
+    shown.forEach((l, i) => rows.push(...laneRows(l, folds[i] ?? defaultFolded(section), opt.width, snap.now)));
     if (shown.length < sorted.length) rows.push({kind: 'more', id: 'more-closed', hidden: sorted.length - shown.length});
   }
   return rows;

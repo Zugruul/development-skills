@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.69.2 — 2026-12-02
+
+- fix(herdr-graph-engineering): panel caret click folds a lane; [collapse][expand] per group (#728) (`38711400`)
+
 ### v0.69.1 — 2026-12-02
 
 - fix(herdr-graph-engineering): AFK never asks "still away?" (#726) (`a43b0f10`)
