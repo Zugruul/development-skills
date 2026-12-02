@@ -73,15 +73,9 @@ check_rc "past events are not replayed: timeout, exit 1" 1 "$rc"
 check "and nothing printed" "" "$(cat "$W_TMP/w0.out")"
 ws events watch --lane a --kind opened --from-start --count 2 --timeout 5 >"$W_TMP/w1.out"; rc=$?
 check_rc "--from-start replays them; --count stops it" 0 "$rc"
-check "exactly --count lines" "2" "$(wc -l <"$W_TMP/w1.out" | tr -d ' ')"
-# a loaded machine can add the engine's own "do-look" events for the lane (a tick step that failed;
-# see the pull request's known issues), one or more: they are not the two this replay is about, so
-# the two are read from the whole replay (it ends at its timeout) without them
-if grep -q ' do-look' "$W_TMP/w1.out"; then
-    ws events watch --lane a --kind opened --from-start --timeout 5 | grep -v ' do-look' >"$W_TMP/w1.out"
-fi
 check "the first" "opened a/investigate finished-pass abc1111" "$(cat "$W_TMP/w1.out")"
 check "the second" "opened a/investigate finished-pass abc2222" "$(cat "$W_TMP/w1.out")"
+check "exactly --count lines" "2" "$(wc -l <"$W_TMP/w1.out" | tr -d ' ')"
 ws events watch --lane b --reason blocked --count 1 --timeout 20 >"$W_TMP/w2.out" &
 wpid=$!
 sleep 1

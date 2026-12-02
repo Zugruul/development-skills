@@ -37,9 +37,7 @@ check "a finished agent is an event" "a investigate finished-pass" "$(nev '.open
 check "another orchestrator's lane is not mine" "[]" "[$(nev '[.open[] | select(.lane == "theirs") | .lane] | join(" ")')]"
 check "a working agent is none" "[]" "[$(nev '[.open[] | select(.lane == "b") | .reason] | join(" ")')]"
 nrec; nrec
-# (a loaded machine may add the engine's own "do-look" event: a tick step that failed, see the pull
-# request's known issues; it is not a key of these facts)
-check "the same facts give one key" "1" "$(nev '[.open[] | select(.reason != "do-look")] | length')"
+check "the same facts give one key" "1" "$(nev '.open | length')"
 ns notify reconcile --session graph >/dev/null 2>&1 & ns notify reconcile --session graph >/dev/null 2>&1; wait
 check "two parallel scans give one event" "1" "$(nev '.open | length')"
 check "the pane index knows the lane's pane" "investigate" "$(jq -r .node "$XDG_STATE_HOME/herdr-graph/panes/w2_p1.lane" 2>/dev/null)"
@@ -89,9 +87,8 @@ check "still stopped after 30 s" "a/investigate stopped" "$(ntake)"
 
 echo "== notify: reminders after 5 and 15 minutes, the second with the manual-intervention mark =="
 N_CLOCK=1001200; nrec
-# nothing but, on a loaded machine, the engine's own "do-look" event (a tick step that failed, see
-# the pull request's known issues)
-check "before 5 minutes nothing" "[]" "[$(ntake | grep -v ' do-look')]"
+ntake >/dev/null; rc=$?
+check_rc "before 5 minutes nothing" 1 "$rc"
 : >"$N_TMP/calls.log"
 N_CLOCK=1001332; nrec
 check "after 5 minutes: a reminder" "a/investigate stopped (reminder 1)" "$(ntake)"
@@ -169,7 +166,7 @@ nsm '.agents.o.screen = "────\n❯ \u001b[2mTry \"fix lint errors\"\u001
 out="$(push)"
 check "a dim placeholder is an empty box" "agent prompt graph graph: " "$out"
 check "the screen is read with its styles" "--ansi" "$out"
-check "pushed events are delivered" "1" "$(nev '[.open[] | select(.delivered_at != null and .reason != "do-look")] | length')"
+check "pushed events are delivered" "1" "$(nev '[.open[] | select(.delivered_at != null)] | length')"
 nlane d; nsm '.agents.d = {name: "claude-d", pane_id: "w5:p1", agent: "claude", agent_status: "blocked", state_change_seq: 1} | .agents.o.agent_status = "idle" | .agents.o.screen = "────\n❯ \n────"'
 N_CLOCK=1006030; nrec
 check_absent "at most one push a minute" "agent prompt" "$(push)"
