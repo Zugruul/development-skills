@@ -57,6 +57,11 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.64.2 — 2026-12-02
+
+- fix(herdr-graph-engineering): tool output and a NEED line settled later in the turn are no ask (#704) (`0a7954e7`)
+- fix(herdr-graph-engineering): agent names keep the node, gate redirections, retry.on, prune while feedback is due (#697) (`eebacfb7`)
+
 ### v0.64.1 — 2026-12-02
 
 - fix(herdr-graph-engineering): lane agents never compact while idle or at the orchestrator's share (#715) (`4cb0729d`)
