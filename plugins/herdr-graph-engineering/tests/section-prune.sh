@@ -67,7 +67,12 @@ yq -i '.owner = "graph"' "$P_DIR/p.yaml"
 check_absent "no pane was closed" "pane close" "$(cat "$P_TMP/calls.log")"
 
 echo "== prune: the tick disposes of the superseded agent, recoverably =="
+# the feedback loop is on and the lane has no note yet: the done plan and review still go
+pr session set --key feedback --value on >/dev/null
+check "feedback is due for the lane" "FEEDBACK p" "$(pr feedback due --lane p 2>&1)"
 out="$(pr engine tick --repo "$P_REPO" --lane p 2>&1)"
+check_absent "the feedback loop does not hold the prune" "feedback due" "$out"
+pr session set --key feedback --value off >/dev/null
 check "the tick prunes it" "DID p pruned claude-p-plan (node plan)" "$out"
 check "its pane is closed" "pane close w-p:p1" "$(cat "$P_TMP/calls.log")"
 check "and its tab" "tab close w-p:t1" "$(cat "$P_TMP/calls.log")"
@@ -91,6 +96,14 @@ check "the implementer goes once impl-review and the tests passed" "PRUNED p cla
 check "with how to reopen it" "reopen.sh --lane p --agent claude-p-impl" "$out"
 check_absent "the current reviewer stays" "claude-p-impl-review" "$out"
 check "one agent of the lane is left live" "[claude-p-impl-review]" "$(jq -r '"[" + ([.agents[] | select(.workspace_id == "w-p") | .name] | join(" ")) + "]"' "$P_TMP/state.json")"
+# one agent per node: an older agent of impl-review goes, the node's current one stays
+pagent claude-p-impl-review-old w-p:p5 idle
+pn own --lane p --kind agent --id claude-p-impl-review-old --pane w-p:p5
+yq -i '.agents["claude-p-impl-review-old"].node = "impl-review"' "$P_DIR/p.yaml"
+out="$(pr prune --repo "$P_REPO" --lane p --dry-run 2>&1)"
+check "an older agent of the same node goes" "WOULD PRUNE p claude-p-impl-review-old (node impl-review)" "$out"
+check "the node's newest agent stays" "KEEP p claude-p-impl-review (node impl-review" "$out"
+pr prune --repo "$P_REPO" --lane p >/dev/null 2>&1
 
 echo "== reopen: a pruned agent comes back with its chat =="
 : >"$P_TMP/calls.log"
@@ -153,21 +166,6 @@ out="$(pr engine start --repo "$P_REPO" --lane r3 --node impl 2>&1)"
 check_absent "an agent that is not the node's previous one gets no brief" "agent prompt claude-r3-impl" "$(cat "$P_TMP/calls.log")"
 check "the start says why" "is not this node's previous agent" "$out"
 
-echo "== prune: a lane whose feedback is due is skipped, without a line per tick =="
-pr session set --key feedback --value on >/dev/null
-# a superseded, finished agent the tick would prune
-pagent claude-p-old w-p:p9 idle
-pn own --lane p --kind agent --id claude-p-old --pane w-p:p9
-yq -i '.agents["claude-p-old"].node = "plan"' "$P_DIR/p.yaml"
-check "with feedback off it would go" "WOULD PRUNE p claude-p-old" "$(pr session set --key feedback --value off >/dev/null; pr prune --repo "$P_REPO" --lane p --dry-run 2>&1; pr session set --key feedback --value on >/dev/null)"
-out="$(pr engine tick --repo "$P_REPO" --lane p 2>&1)"
-check_absent "the tick prints no not-pruned line" "not pruned" "$out"
-out="$(pr prune --repo "$P_REPO" --lane p 2>&1)"; rc=$?
-check_rc "prune.sh skips the lane" 0 "$rc"
-check_absent "and prints no NOT PRUNED" "NOT PRUNED" "$out"
-check "a dry run says why" "SKIP p: feedback due" "$(pr prune --repo "$P_REPO" --lane p --dry-run 2>&1)"
-pr session set --key feedback --value off >/dev/null
-
 
 echo "== prune: a retry target's agent stays while its edge can still fire =="
 pr lane new --repo "$P_REPO" --lane sd --pattern pair --idea "build sd" --gate true --branch feat/sd --owner graph >/dev/null
@@ -194,5 +192,30 @@ pr session set --key feedback --value off >/dev/null
 echo "== dispose: --superseded is gone =="
 out="$(pr dispose --repo "$P_REPO" --lane p --entry 1 --superseded 2>&1)"; rc=$?
 check_rc "dispose.sh --superseded is a usage error" 2 "$rc"
+echo "== prune: a lane keeps one pair, the working agent and one reviewer =="
+pr lane new --repo "$P_REPO" --lane q --pattern preview --idea "build q" --gate true --branch feat/q --owner graph >/dev/null
+pn own --lane q --kind worktree --id x --workspace w-q --path "$P_REPO"
+for a in plan:claude-q-plan:1 review:codex-q-review:2 impl:claude-q-impl:3 impl-review:codex-q-impl-review:4; do
+    IFS=: read -r qn qa qp <<<"$a"
+    pagent "$qa" "w-q:p$qp" idle
+    pn node --lane q --node "$qn" --status running --agent "$qa"
+    pn node --lane q --node "$qn" --status "done" --result pass
+    [ "$qn" != review ] || pn node --lane q --node approve --status "done" --result pass
+done
+pn node --lane q --node impl-review --status running
+yq -i '.nodes.plan.run = "100-1" | .nodes.review.run = "200-1" | .nodes.impl.run = "300-1" | .nodes["impl-review"].run = "400-1"' "$P_DIR/q.yaml"
+out="$(pr prune --repo "$P_REPO" --lane q --dry-run 2>&1)"
+check "the approved planner goes" "WOULD PRUNE q claude-q-plan (node plan)" "$out"
+check "and the plan reviewer" "WOULD PRUNE q codex-q-review (node review)" "$out"
+check "the implementer stays" "KEEP q claude-q-impl (node impl" "$out"
+check "with its reviewer" "KEEP q codex-q-impl-review (node impl-review" "$out"
+check "only impl and impl-review stay" "2" "$(grep -c '^KEEP' <<<"$out")"
+# the review asks for changes: impl runs again, and the same reviewer stays to review the fix
+pn node --lane q --node impl-review --status "done" --result changes
+pn node --lane q --node impl --status running
+yq -i '.nodes.impl.run = "500-1"' "$P_DIR/q.yaml"
+out="$(pr prune --repo "$P_REPO" --lane q --dry-run 2>&1)"
+check "a retry of impl keeps its reviewer" "KEEP q codex-q-impl-review (node impl-review" "$out"
+check "still only the pair" "2" "$(grep -c '^KEEP' <<<"$out")"
 
 rm -rf "$P_TMP"

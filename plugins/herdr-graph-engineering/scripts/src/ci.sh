@@ -3,7 +3,9 @@
 # ci_verdict: the one place that decides whether a GitHub CI check of a pull request counts (plan
 # G.3, M13). A check that did not pass counts as skipped when (1) GitHub never started it over
 # billing (every annotation of its check run says so; automatic, always on), or (2) ignore-ci is on
-# for the lane (session.sh setting ignore-ci, or the committed repository file). Every other check
+# for the lane (session.sh setting ignore-ci, or the committed repository file), or (3) ignore-ci has
+# no explicit value and a set gate-policy's remote part does not wait for CI (gp_ci_ignored,
+# src/gatepolicy.sh; the reason is then "(gate-policy)"). Every other check
 # that did not pass blocks the merge. The local gate stays the gate. It changes only this plugin's
 # merge check: a check GitHub itself requires (branch protection, a ruleset) still makes GitHub
 # refuse the merge, and merge.sh reports that.
@@ -31,9 +33,13 @@ billing_not_started() { # owner/repo, check run id
 }
 
 ci_verdict() { # pr-json session repo-root lane
-    local pj="$1" slug checks id verdict_of name ignore=0
+    local pj="$1" slug checks id verdict_of name ignore=0 why=ignore-ci
     CI_FAILED="" CI_RUNNING=1 CI_SKIPPED="" CI_BILLED=""
-    case "$(setting_state ignore-ci "$2" "$3" "$4" 2>/dev/null)" in "on"*) ignore=1 ;; esac
+    case "$(setting_state ignore-ci "$2" "$3" "$4" 2>/dev/null)" in
+        "on"*) ignore=1 ;;
+        # no explicit ignore-ci value: a set gate-policy whose remote part does not wait for CI
+        off) ! gp_ci_ignored "$2" "$3" "$4" || { ignore=1 why=gate-policy; } ;;
+    esac
     # one line per check that did not pass: its check run's id when it is a failed job whose
     # annotations may say it never started (an Actions job's id is its check run's id), else "-";
     # "bad" when it failed, "run" while it has no verdict yet; its name
@@ -51,7 +57,7 @@ ci_verdict() { # pr-json session repo-root lane
             CI_BILLED="${CI_BILLED:+$CI_BILLED, }$name"
             CI_SKIPPED="${CI_SKIPPED:+$CI_SKIPPED, }$name (billing)"
         elif [ "$ignore" -eq 1 ]; then
-            CI_SKIPPED="${CI_SKIPPED:+$CI_SKIPPED, }$name (ignore-ci)"
+            CI_SKIPPED="${CI_SKIPPED:+$CI_SKIPPED, }$name ($why)"
         else
             CI_FAILED="${CI_FAILED:+$CI_FAILED, }$name"
             [ "$verdict_of" = run ] || CI_RUNNING=0
