@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # section-perf.sh -- sourced by run-tests.sh; do not run standalone.
 # The cost of a tick: read_json keeps each lane file's JSON by its text (a hit starts no yq, and any
-# change of the text is read again), a tick reads its lane files through it, and a notify.sh
-# reconcile runs no tick of its own after drift.sh's last read.
+# change of the text is read again), a tick reads its lane files through it, a notify.sh
+# reconcile runs no tick of its own after drift.sh's last read, and status.sh --text waits a bounded
+# time for its tick.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 P_TMP="$(mktemp -d)"
@@ -78,6 +79,29 @@ n="$(grep -c '^agent list' "$P_TMP/calls.log")"
 check "one reconcile lists the agents at most 13 times (17 with its two more ticks)" "few" "$([ "$n" -le 13 ] && echo few || echo "$n agent lists")"
 check "and it still records the finished agent's event" "a investigate finished-pass" \
     "$(jq -r '.open[] | "\(.lane) \(.node) \(.reason)"' "$XDG_STATE_HOME/herdr-graph/sessions/graph.events.json" 2>/dev/null)"
+
+echo "== perf: status.sh --text waits a bounded time for its tick (Addition 1, item 12) =="
+# a herdr that takes 4 s to list the agents makes a slow tick (the view lists them, so do other steps)
+mkdir -p "$P_TMP/slow"
+# shellcheck disable=SC2016  # $1 and $2 belong to the written script
+printf '#!/usr/bin/env bash
+[ ! -f "%s/slow.on" ] || [ "$1 $2" != "agent list" ] || sleep 4
+exec "%s/stub-herdr/herdr" "$@"
+' "$P_TMP" "$P_FIX" >"$P_TMP/slow/herdr"
+chmod +x "$P_TMP/slow/herdr"
+: >"$P_TMP/slow.on"
+t0=$SECONDS
+out="$(cd "$P_TMP" && env PATH="$P_TMP/slow:$P_FIX/stub-gh:$PATH" HERDR_STUB_DIR="$P_TMP" GH_STUB_DIR="$P_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_CLOCK=1000000 \
+    HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_STATUS_WAIT=1 bash "$PLUGIN/scripts/status.sh" --text --repo "$P_REPO" 2>&1)"
+el=$((SECONDS - t0))
+rm -f "$P_TMP/slow.on"
+check "it answers before the slow tick ends (in under 4 s)" "fast" "$([ "$el" -lt 4 ] && echo fast || echo "$el s")"
+check "with the lanes as view.json holds them" "investigate" "$out"
+# the tick goes on by itself; it ends before the folder is removed
+P_DIR="$(git -C "$P_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
+n=0; while [ -d "$P_DIR/.tick" ] && [ "$n" -lt 150 ]; do sleep 0.2; n=$((n + 1)); done
+out="$(pg status --text --repo "$P_REPO" 2>&1)"
+check "a fast tick is waited for, as before" "investigate" "$out"
 
 export XDG_STATE_HOME="$P_STATE_OLD"
 rm -rf "${P_TMP:?}"
