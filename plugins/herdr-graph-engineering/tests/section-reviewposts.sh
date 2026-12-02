@@ -217,10 +217,12 @@ rp lane facts --repo "$RP_REPO" --lane pc --key pr --value "{\"url\": \"$RP_PR\"
 check "a ready pull request made draft is refused" "POST BAD: the pull request's draft flag changed (was false)" "$(rpcheck --reply 7)"
 rp lane facts --repo "$RP_REPO" --lane pc --key pr --value "{\"url\": \"$RP_PR\", \"state\": \"OPEN\", \"isDraft\": true}" >/dev/null
 check_absent "nothing is recorded while it is bad" "pullrequestreview" "$(rpl pc '.nodes["review-post"].posted // "" | tostring')"
-# a good post, with another reviewer's earlier approval at the same head
-rpapi COMMENTED "$RP_HEAD" "$summary" . '. + [{id: 96, user: {login: "bot"}, state: "APPROVED", commit_id: $h, submitted_at: $old}, {id: 95, user: {login: "me"}, state: "APPROVED", commit_id: $h, submitted_at: $old}]'
+# a good post, with another reviewer's earlier approval at the same head;
+# and many earlier review rounds: the comments are over 128 KiB, more than one argument may be on Linux
+rpapi COMMENTED "$RP_HEAD" "$summary" '. + [range(300) | {id: (1000 + .), user: {login: "bot"}, path: "a.sh", line: 1, body: ("x" * 600), created_at: $old, pull_request_review_id: 1}]' '. + [{id: 96, user: {login: "bot"}, state: "APPROVED", commit_id: $h, submitted_at: $old}, {id: 95, user: {login: "me"}, state: "APPROVED", commit_id: $h, submitted_at: $old}]'
 : >"$RP_TMP/gh.log"
 out="$(rpcheck --reply 7)"
+check "the comments are over 128 KiB" "yes" "$([ "$(wc -c <"$RP_TMP/gh-api.json")" -gt 131072 ] && echo yes)"
 check "a good post passes" "POST OK pc review-post $RP_PR#pullrequestreview-99 (2 inline, 1 replies)" "$out"
 check_absent "the same account's approval from before the post is not this post's" "review 95" "$out"
 check "another reviewer's approval at the head is named, not refused" "NOTE: review 96 by bot at the reviewed head is APPROVED (not this post)" "$out"
