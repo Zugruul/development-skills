@@ -36,6 +36,18 @@ node dist/panel.mjs --exit-after 5000   # ends after 5 s
 Make the terminal at least 110 columns wide to see the list and the lane preview side by side; the detail (Enter) opens in the preview's place. In a narrower pane, such as a side panel, the detail opens below the list: the list keeps about a third of the rows (at most 12), so the lanes stay in view. A click on a tab name (graph, goals, activity, info) shows that tab; a click on a list row shows that lane. A click on a lane's caret (`▸` `▾`) folds or unfolds it. Each group header has `[collapse]` and `[expand]` at its right end (grey, italic): a click folds or unfolds every lane of that group. `[expand]` hides when all its lanes are open, `[collapse]` when all are folded; a group with no lane shows neither.
 Ctrl+C quits (in Herdr the panel closes with the pane).
 
+The panel draws one row less than the pane. Ink clears the whole screen on every render of a frame as tall as the terminal, which shows as a flash; a shorter frame is redrawn line by line, and a render that changes nothing writes nothing.
+
+Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends one line per render to `<file>`:
+
+```text
+2026-12-02T17:40:01.123Z cause=snapshot frame=19 rows=20 cleared=no
+```
+
+- `cause`: what asked for the render: `snapshot` (new lane or session data), `intent` (a key or a click), `hover` (the mouse moved over the panel), `resize`, or `timer` (no input before it, such as a mark that expires).
+- `frame` and `rows`: the frame height the panel gave Ink, and the pane rows. `frame` is always below `rows`.
+- `cleared`: `yes` when Ink cleared the whole screen for that render. It stays `no`: the frame is never as tall as the pane.
+
 ## Keys
 
 | Key | Action |
