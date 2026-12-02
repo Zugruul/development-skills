@@ -34,8 +34,8 @@ test('Enter on the title row of question 7, then "yes": the effect carries quest
   const ctx = ctxOf([two]);
   const start = {...INITIAL, cursorId: `L${laneKey(two)}${ID_SEP}t7`};
   const [s, e] = runAll(ctx, start, [{type: 'activate'}, {type: 'text', text: 'yes'}, {type: 'submit'}]);
-  assert.equal(s.popup?.kind === 'answer' ? s.popup.qid : null, 7);
-  assert.deepEqual(e?.type === 'sendAnswer' ? [e.qid, e.title, e.text] : null, [7, 'Retry or fail?', 'yes']);
+  assert.equal(s.popup?.kind === 'answer' && s.popup.ref.kind === 'question' ? s.popup.ref.id : null, 7);
+  assert.deepEqual(e?.type === 'sendAnswer' ? [e.ref.kind === 'question' ? e.ref.id : null, e.title, e.text] : null, [7, 'Retry or fail?', 'yes']);
 });
 
 test('a on a lane with two open questions opens a picker; Enter on the second answers question 7', () => {
@@ -43,26 +43,26 @@ test('a on a lane with two open questions opens a picker; Enter on the second an
   const [picker] = runAll(ctx, {...INITIAL, cursorId: `L${laneKey(two)}`}, [{type: 'answer'}]);
   assert.equal(picker.popup?.kind, 'pick');
   const [s] = runAll(ctx, picker, [{type: 'move', delta: 1}, {type: 'submit'}]);
-  assert.equal(s.popup?.kind === 'answer' ? s.popup.qid : null, 7);
+  assert.equal(s.popup?.kind === 'answer' && s.popup.ref.kind === 'question' ? s.popup.ref.id : null, 7);
 });
 
 test('a on a lane with one open question opens its draft at once', () => {
   const ctx = ctxOf([one]);
   const [s] = runAll(ctx, {...INITIAL, cursorId: `L${laneKey(one)}`}, [{type: 'answer'}]);
-  assert.equal(s.popup?.kind === 'answer' ? s.popup.qid : null, 9);
+  assert.equal(s.popup?.kind === 'answer' && s.popup.ref.kind === 'question' ? s.popup.ref.id : null, 9);
 });
 
 test('the prompt names the question id, its node and title, and how to record it', () => {
-  assert.equal(answerPrompt(two, 7, 'Retry or fail?', 'yes'),
+  assert.equal(answerPrompt(two, {kind: 'question', id: 7}, 'Retry or fail?', 'yes'),
     `Answer for lane ${two.lane}, question 7 (node impl, "Retry or fail?"): yes. Record it with lane.sh answer --repo ${two.root} --lane ${two.lane} --id 7.`);
-  assert.equal(answerPrompt({...two, questions: []}, null, '', 'yes'), `Answer for lane ${two.lane}, to: "${two.question}": yes`);
+  assert.equal(answerPrompt({...two, questions: []}, {kind: 'line'}, '', 'yes'), `Answer for lane ${two.lane}, to: "${two.question}": yes`);
 });
 
 test('the answer popup shows the chosen question in full, not the lane\'s joined text', () => {
-  const text = answerLines(two, 7, 60).map(lineText).join('\n');
+  const text = answerLines(two, {kind: 'question', id: 7}, 60).map(lineText).join('\n');
   assert.match(text, /Retry the capture or fail the order\?/);
   assert.doesNotMatch(text, /Which port/);
-  assert.match(answerLines(two, 4, 60).map(lineText).join('\n'), /Detail: 8080 or 9090\./);
+  assert.match(answerLines(two, {kind: 'question', id: 4}, 60).map(lineText).join('\n'), /Detail: 8080 or 9090\./);
 });
 
 test('mounted: a on a lane with two questions shows the picker with both titles', async () => {

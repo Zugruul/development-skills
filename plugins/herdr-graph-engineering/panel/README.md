@@ -50,7 +50,7 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 | f | focus the lane agent |
 | o | open the pull request |
 | r | ask the engine loop for new GitHub facts (`ghfacts.sh request`, within 5 s) |
-| s | `[start]` on a NEEDS YOU item (green, left of `[x]`; a NEEDS YOU lane with no recorded question has it on its head): sends the item to its orchestrator, which checks it is still open and asks you one question (`references/start-item.md`) |
+| s | `[start]` on a NEEDS YOU item (green, left of `[x]`; each open request of a lane has its own: every recorded question and every live ask of an agent, kept by its id or its node and agent; a NEEDS YOU lane with no open request has it on its head; a live ask has no `[x]`): sends the item to its orchestrator, which checks it is still open and asks you one question (`references/start-item.md`) |
 | z | narrow pane: the detail takes the whole pane; z or Esc gives the list back |
 | x | NEEDS YOU title row: dismiss it at once · close a DONE lane, clear a CLOSED lane (asks first; Enter or y confirms) |
 | / | filter by name, repository, branch or pattern |
@@ -58,7 +58,7 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 | ? | key help (the footer chips `[? keys] [/ filter] [n next]` and the popup buttons `[Enter yes] [Esc no]`, `[Enter send] [Esc cancel]` are clickable; a click outside help or the problems list closes it) |
 | ! | every problem and the last message, in full |
 | in the detail view and popups | ↑↓ j k PgUp PgDn g G and the wheel scroll |
-| wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it; the detail's last row holds the buttons that apply (`[a answer] [f focus] [o PR] [x close] [z zoom]`), each showing `…` while its command runs, then `✓` or `✗`; when they do not fit, each shows only its key (`[a] [f] [o] [x] [z]`), then the bare key with its mark (`a f… o x z`), so every action stays clickable |
+| wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it; the detail's last row holds the buttons that apply (`[a answer] [f focus] [o PR] [x close] [z zoom]`), each showing `…` while its command runs, then `✓` or `✗`; when they do not fit, each shows only its key (`[a] [f] [o] [x] [z]`), then the bare key with its mark (`a f… o x z`); when even that does not fit, the bar scrolls with `‹ ›` steps, so every action stays clickable |
 
 A lane whose section or last activity line changed since your last key press shows `•` before its name (kept in memory only).
 

@@ -2,7 +2,8 @@
 // Side effects (focus an agent, open a URL, send an answer) come back as an
 // Effect value; the app runs it and reports the outcome with a message.
 
-import {laneKey, liveAskLine, liveAsksShown, shortTitle, waitsForUser} from '../model/derive.js';
+import {laneKey} from '../model/derive.js';
+import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
 import {DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
 import {itemButtons, laneHeadStart, popupClick, targetAt, type Target} from '../model/targets.js';
@@ -14,10 +15,10 @@ import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 
 export type Popup =
   /** sending: its send runs (keys locked but Esc); error: the last send failed, the draft is kept. */
-  /** qid: the question answered (null only for an old view.json without questions: the lane's one question line). */
-  | {readonly kind: 'answer'; readonly key: string; readonly qid: number | null; readonly draft: string; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
-  /** Which open question a answers, when a lane has more than one. */
-  | {readonly kind: 'pick'; readonly key: string; readonly ids: readonly number[]; readonly cursor: number}
+  /** ref: the open request answered (model/requests.ts). */
+  | {readonly kind: 'answer'; readonly key: string; readonly ref: RequestRef; readonly draft: string; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
+  /** Which open request a answers, when a lane has more than one. */
+  | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly RequestRef[]; readonly cursor: number}
   | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear'}
   | {readonly kind: 'help'; readonly scroll: number}
   | {readonly kind: 'alerts'; readonly scroll: number};
@@ -47,13 +48,15 @@ export interface PanelState {
   readonly addressed: Addressed;
   /** The id of the PR row under the mouse pointer, or null. */
   readonly hoverId: string | null;
+  /** The first action of an action bar too narrow for all its buttons (model/targets.ts actionButtons). */
+  readonly actionOffset: number;
 }
 
 export type Effect =
   | {readonly type: 'focusAgent'; readonly lane: Lane}
   | {readonly type: 'openUrl'; readonly url: string}
-  /** The answer to question qid of the lane (Fix D: the orchestrator learns which question it answers). */
-  | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly qid: number | null; readonly title: string; readonly text: string}
+  /** The answer to one open request of the lane (Fix D: the orchestrator learns which request it answers). */
+  | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly ref: RequestRef; readonly title: string; readonly text: string}
   /** Type prompt `index` of the orchestrator's needs entry `entry`, without Enter (notify.sh prompt). */
   | {readonly type: 'typePrompt'; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
@@ -107,13 +110,14 @@ export const INITIAL: PanelState = {
   seen: null,
   addressed: new Map(),
   hoverId: null,
+  actionOffset: 0,
 };
 
 /** The one thing an effect acts on: two effects with the same target never run at once. */
 export function effectTarget(e: Effect): string {
   switch (e.type) {
-    case 'dismiss': return e.target.kind === 'orch' ? `need:${e.target.session}:${e.target.id}` : `question:${e.target.key}:${e.target.id}`;
-    case 'sendAnswer': return `answer:${laneKey(e.lane)}:${e.qid ?? '-'}`;
+    case 'dismiss': return dismissTarget(e.target);
+    case 'sendAnswer': return `answer:${laneKey(e.lane)}:${refKey(e.ref)}`;
     case 'focusAgent': return `focus:${laneKey(e.lane)}`;
     case 'openUrl': return `open:${e.url}`;
     case 'typePrompt': return `prompt:${e.session}:${e.entry}:${e.index}`;
@@ -125,7 +129,7 @@ export function effectTarget(e: Effect): string {
 
 /** The target of a NEEDS YOU title row's [x] (the same key as its dismiss effect). */
 export function dismissTarget(d: Dismiss): string {
-  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : `question:${d.key}:${d.id}`;
+  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : `none:${d.key}`;
 }
 
 /** The state once an effect has exited: only now may a popup close or an item change (the outcome rule). */
@@ -137,10 +141,10 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   let popup = state.popup;
   if (effect.type === 'sendAnswer') {
     const lk = laneKey(effect.lane);
-    const mine = popup?.kind === 'answer' && popup.key === lk;
+    const mine = popup?.kind === 'answer' && popup.key === lk && refKey(popup.ref) === refKey(effect.ref);
     if (outcome.ok) popup = mine ? null : popup;
     else if (mine && popup?.kind === 'answer') popup = {...popup, sending: false, error: outcome.message};
-    else if (!popup) popup = {kind: 'answer', key: lk, qid: effect.qid, draft: effect.text, scroll: 0, error: outcome.message};
+    else if (!popup) popup = {kind: 'answer', key: lk, ref: effect.ref, draft: effect.text, scroll: 0, error: outcome.message};
   }
   // only exit 0 addresses an item: it leaves NEEDS YOU at once (a failure keeps it, with its error)
   const item = outcome.ok ? addressedKey(effect) : null;
@@ -200,7 +204,10 @@ function moveTo(state: PanelState, ctx: Context, index: number): PanelState {
   const scroll = clampScroll(keepVisible(listScroll(state, ctx), index, rows), ctx.rows.length, rows);
   // A new lane in the detail starts at the top of its tab.
   const detailScroll = row.id === state.cursorId ? state.detailScroll : 0;
-  return {...state, cursorId: row.id, scroll, detailScroll, message: ''};
+  // another lane's action bar starts at its first action
+  const prev = state.cursorId === null ? null : state.cursorId.split(ID_SEP)[0];
+  const actionOffset = prev === `L${rowLaneKey(row) ?? ''}` ? state.actionOffset : 0;
+  return {...state, cursorId: row.id, scroll, detailScroll, message: '', actionOffset};
 }
 
 function step(state: PanelState, ctx: Context, delta: number): PanelState {
@@ -227,6 +234,7 @@ function withFlip(flipped: ReadonlySet<string>, key: string): ReadonlySet<string
 /** The dismiss effect of a title row, or a message when its lane is gone. */
 function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>, ctx: Context): [PanelState, Effect | null] {
   if (row.dismiss.kind === 'orch') return [state, {type: 'dismiss', target: row.dismiss, title: row.title}];
+  if (row.dismiss.kind === 'none') return [{...state, message: 'a live ask has no [x]: answer it (a) or start it (s); it clears when the agent moves on'}, null];
   const lane = ctx.lanes.get(row.dismiss.key);
   return lane ? [state, {type: 'dismiss', target: row.dismiss, lane, title: row.title}] : [{...state, message: 'that lane is gone'}, null];
 }
@@ -235,12 +243,13 @@ function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>, ctx: C
 function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
   const now = ctx.now ?? new Date().toISOString();
   const go = (item: StartItem, owner: string): [PanelState, Effect] => [state, {type: 'startItem', item, owner, message: startMessage(item, now)}];
-  if (row?.kind === 'title' && row.dismiss.kind === 'question') {
+  if (row?.kind === 'title' && row.dismiss.kind !== 'orch' && row.ref) {
     const l = ctx.lanes.get(row.dismiss.key);
-    const id = row.dismiss.id;
-    const q = l?.questions.find((x) => x.id === id);
-    if (!l || !q) return [{...state, message: 'that question is gone'}, null];
-    return go({kind: 'lane-question', id, lane: l, title: row.title, text: q.text ?? '', since: q.asked_at ?? null}, l.owner);
+    const r = l ? findRequest(l, row.ref) : undefined;
+    if (!l || !r) return [{...state, message: 'that request is gone'}, null];
+    if (r.ref.kind === 'question') return go({kind: 'lane-question', id: r.ref.id, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
+    if (r.ref.kind === 'live') return go({kind: 'live-ask', id: null, node: r.node, agent: r.agent, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
+    return go({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: r.text, since: l.state_since}, l.owner);
   }
   if (row?.kind === 'title' && row.dismiss.kind === 'orch') {
     const {session, id} = row.dismiss;
@@ -251,8 +260,8 @@ function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx
       title: row.title, text: n.text, since: n.at ?? null}, n.orchestrator ?? session);
   }
   if (lane && laneHeadStart(lane, 0, state.pending, state.outcomes)) {
-    const live = liveAsksShown(lane);
-    const text = live.length ? live.map(liveAskLine).join('\n') : lane.question;
+    // no open request: the lane's own reasons (a blocked node, manual, a note)
+    const text = [lane.question, ...lane.attention].filter(Boolean).join('\n');
     return go({kind: 'lane-needs', id: null, lane, title: lane.lane, text, since: lane.state_since}, lane.owner);
   }
   return [{...state, message: 's starts a NEEDS YOU item'}, null];
@@ -264,15 +273,14 @@ function onDismiss(col: number, ctx: Context): boolean {
   return col >= w - DISMISS_MARK.length && col < w;
 }
 
-/** The answer popup for question qid of a lane (null: an old view.json, the lane's one question line). */
-function answerPopup(state: PanelState, lane: Lane, qid: number | null): [PanelState, Effect | null] {
-  return [{...state, popup: {kind: 'answer', key: laneKey(lane), qid, draft: '', scroll: 0}}, null];
+/** The answer popup for one open request of a lane. */
+function answerPopup(state: PanelState, lane: Lane, ref: RequestRef): [PanelState, Effect | null] {
+  return [{...state, popup: {kind: 'answer', key: laneKey(lane), ref, draft: '', scroll: 0}}, null];
 }
 
-/** The title of question qid of a lane, for the answer prompt. */
-export function questionTitle(lane: Lane, qid: number | null): string {
-  const q = qid === null ? undefined : lane.questions.find((x) => x.id === qid);
-  return q ? shortTitle(q.title, q.text ?? '') : '';
+/** The title of an open request of a lane, for the picker and the answer prompt ('' when it is gone). */
+export function questionTitle(lane: Lane, ref: RequestRef): string {
+  return findRequest(lane, ref)?.title ?? '';
 }
 
 /** One intent → the next state and, at most, one effect to run. */
@@ -317,10 +325,10 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
         case 'pr': return [state, {type: 'openUrl', url: row.url}];
         case 'prompt': return [state, {type: 'typePrompt', session: row.session, entry: row.entry, index: row.index, text: row.text}];
         case 'more': return [{...state, allClosed: true}, null];
-        case 'question': return lane ? answerPopup(state, lane, row.qid ?? null) : [state, null];
+        case 'question': return lane && row.ref ? answerPopup(state, lane, row.ref) : [state, null];
         case 'title': {
-          // a lane question opens the answer popup; an orchestrator entry types its first prompt
-          if (row.dismiss.kind === 'question') return lane ? answerPopup(state, lane, row.dismiss.id) : [state, null];
+          // a lane request opens the answer popup; an orchestrator entry types its first prompt
+          if (row.dismiss.kind !== 'orch') return lane && row.ref ? answerPopup(state, lane, row.ref) : [state, null];
           const {session, id} = row.dismiss;
           const first = ctx.rows.find((r) => r.kind === 'prompt' && r.id === `O${session}:${id}:0`);
           return first?.kind === 'prompt' ? [state, {type: 'typePrompt', session, entry: id, index: 0, text: first.text}] : [{...state, message: 'nothing to type here; x dismisses it'}, null];
@@ -359,15 +367,14 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     }
     case 'answer': {
       if (!lane) return [{...state, message: 'select a lane first'}, null];
-      // a title or question row answers its own question; else the one that waits, or a picker
-      if (row?.kind === 'title' && row.dismiss.kind === 'question') return answerPopup(state, lane, row.dismiss.id);
-      if (row?.kind === 'question' && row.qid != null) return answerPopup(state, lane, row.qid);
-      const ids = lane.questions.filter(waitsForUser).map((q) => q.id);
-      if (ids.length > 1) return [{...state, popup: {kind: 'pick', key: laneKey(lane), ids, cursor: 0}}, null];
-      if (ids.length === 1) return answerPopup(state, lane, ids[0] ?? null);
-      if (!lane.question || lane.questions.length) return [{...state, message: `${lane.lane} asks nothing`}, null];
-      return answerPopup(state, lane, null);
+      // a title or question row answers its own request; else the only one, or a picker of all of them
+      if ((row?.kind === 'title' || row?.kind === 'question') && row.ref && rowLaneKey(row) === laneKey(lane)) return answerPopup(state, lane, row.ref);
+      const refs = openRequests(lane).map((r) => r.ref);
+      if (refs.length > 1) return [{...state, popup: {kind: 'pick', key: laneKey(lane), refs, cursor: 0}}, null];
+      if (refs[0]) return answerPopup(state, lane, refs[0]);
+      return [{...state, message: `${lane.lane} asks nothing`}, null];
     }
+    case 'actionStep': return [{...state, actionOffset: Math.max(0, state.actionOffset + intent.delta)}, null];
     case 'goTo':
       return lane ? [state, {type: 'focusAgent', lane}] : [{...state, message: 'select a lane first'}, null];
     case 'openPr': {
@@ -477,9 +484,10 @@ function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Conte
   if (popup.kind === 'answer' && popup.sending) return [state, null];
   if (popup.kind === 'pick') {
     const lane = ctx.lanes.get(popup.key);
-    if (intent.type === 'move') return [{...state, popup: {...popup, cursor: Math.max(0, Math.min(popup.ids.length - 1, popup.cursor + intent.delta))}}, null];
+    if (intent.type === 'move') return [{...state, popup: {...popup, cursor: Math.max(0, Math.min(popup.refs.length - 1, popup.cursor + intent.delta))}}, null];
     if (intent.type !== 'submit') return [state, null];
-    return lane ? answerPopup(closed, lane, popup.ids[popup.cursor] ?? null) : [closed, null];
+    const ref = popup.refs[popup.cursor];
+    return lane && ref ? answerPopup(closed, lane, ref) : [closed, null];
   }
   if (popup.kind !== 'confirm') {
     const next = scrolled(popup.scroll, intent, ctx.popup);
@@ -502,7 +510,7 @@ function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Conte
       const lane = ctx.lanes.get(popup.key);
       if (!lane || !popup.draft.trim()) return [{...state, message: 'type an answer first'}, null];
       // the popup stays open, locked, until the send exits: closed on exit 0, kept with its draft on a failure
-      return [{...state, popup: {...popup, sending: true, error: ''}}, {type: 'sendAnswer', lane, qid: popup.qid, title: questionTitle(lane, popup.qid), text: popup.draft.trim()}];
+      return [{...state, popup: {...popup, sending: true, error: ''}}, {type: 'sendAnswer', lane, ref: popup.ref, title: questionTitle(lane, popup.ref), text: popup.draft.trim()}];
     }
   }
 }

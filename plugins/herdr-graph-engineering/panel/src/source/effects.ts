@@ -9,6 +9,7 @@ import {join} from 'node:path';
 import {focusTarget} from '../model/targets.js';
 import {shellWord, type StartItem} from '../model/start-message.js';
 import type {Lane} from '../model/types.js';
+import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 
 /** What an effect did: ok only when its command exited 0 (the outcome rule); the line for the footer. */
@@ -41,9 +42,10 @@ function mockLine(effect: Effect): string {
         return agent ? `mock: herdr agent focus ${agent}` : `no live agent in ${effect.lane.lane}`;
       }
       case 'openUrl': return `mock: open ${effect.url}`;
-      case 'sendAnswer': return `mock: herdr agent prompt ${effect.lane.owner} ${answerPrompt(effect.lane, effect.qid, effect.title, effect.text)}`;
+      case 'sendAnswer': return `mock: herdr agent prompt ${effect.lane.owner} ${answerPrompt(effect.lane, effect.ref, effect.title, effect.text)}`;
       case 'typePrompt': return `mock: typed "${effect.text}" in ${effect.session} (no Enter)`;
       case 'dismiss':
+        if (effect.target.kind === 'none') return 'nothing to dismiss: a live ask has no [x]';
         return effect.target.kind === 'orch'
           ? `mock: session.sh del --session ${effect.target.session} --list needs --id ${effect.target.id}`
           : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
@@ -63,10 +65,13 @@ function noOwner(item: StartItem): string {
 }
 
 /** The answer as the orchestrator gets it: lane, question id, node and title, and how to record it. The panel never writes the lane file. */
-export function answerPrompt(lane: Lane, qid: number | null, title: string, text: string): string {
-  const q = qid === null ? undefined : lane.questions.find((x) => x.id === qid);
-  if (qid === null) return `Answer for lane ${lane.lane}, to: "${lane.question}": ${text}`;
-  return `Answer for lane ${lane.lane}, question ${qid} (node ${q?.node || '-'}, "${title}"): ${text}. Record it with lane.sh answer --repo ${shellWord(lane.root)} --lane ${lane.lane} --id ${qid}.`;
+export function answerPrompt(lane: Lane, ref: RequestRef, title: string, text: string): string {
+  if (ref.kind === 'line') return `Answer for lane ${lane.lane}, to: "${lane.question}": ${text}`;
+  if (ref.kind === 'live') {
+    return `Answer for lane ${lane.lane}, to the live ask of node ${ref.node} (agent ${ref.agent}, "${title}"): ${text}. It is no recorded question: type it to agent ${ref.agent}, then note it with lane.sh note --repo ${shellWord(lane.root)} --lane ${lane.lane}.`;
+  }
+  const q = lane.questions.find((x) => x.id === ref.id);
+  return `Answer for lane ${lane.lane}, question ${ref.id} (node ${q?.node || '-'}, "${title}"): ${text}. Record it with lane.sh answer --repo ${shellWord(lane.root)} --lane ${lane.lane} --id ${ref.id}.`;
 }
 
 export {focusTarget};
@@ -184,7 +189,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'sendAnswer': {
           const {lane, owner} = effect.lane;
           if (!owner) return bad(`no orchestrator owns ${lane}; answer in its chat`);
-          const {code} = await run('herdr', ['agent', 'prompt', owner, answerPrompt(effect.lane, effect.qid, effect.title, effect.text)]);
+          const {code} = await run('herdr', ['agent', 'prompt', owner, answerPrompt(effect.lane, effect.ref, effect.title, effect.text)]);
           return code === 0 ? ok(`answer sent to ${owner} for ${lane}`) : bad(`could not reach ${owner} (exit ${code}); answer in its chat`);
         }
         case 'typePrompt': {
@@ -214,6 +219,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             const {code, out} = await script('session.sh', ['del', '--session', target.session, '--list', 'needs', '--id', String(target.id)]);
             return code === 0 ? ok(`dismissed "${effect.title}"`) : bad(`could not remove "${effect.title}" (exit ${code})${tail(out)}`);
           }
+          if (target.kind === 'none') return bad('a live ask has no [x]: answer it or start it');
           // awaited: the row shows [x …] until lane.sh (and its tick) exits; only exit 0 withdraws
           const lane = effect.lane;
           if (!lane) return bad('that lane is gone');

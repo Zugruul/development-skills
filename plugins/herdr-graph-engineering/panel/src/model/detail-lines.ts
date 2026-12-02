@@ -2,7 +2,8 @@
 // question, goal, activity and facts, wrapped to the width. DetailView shows
 // a window of them and scrolls; nothing is cut.
 
-import {duration, fit, nodeMark, nodeTime, prLabel, prTone, seconds, splitRecent, liveAskLine, liveAsksShown} from './derive.js';
+import {duration, fit, nodeMark, nodeTime, prLabel, prTone, seconds, splitRecent} from './derive.js';
+import {hasLiveRequest, laneReason, openRequests, requestLine} from './requests.js';
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {PR_COLOR, STATUS_COLOR} from './tones.js';
 import type {GateView, GraphNode, Lane} from './types.js';
@@ -73,12 +74,19 @@ function nodeLines(n: GraphNode, depth: number, now: string, width: number): Lin
 function graphLines(lane: Lane, now: string, width: number): Line[] {
   const out: Line[] = [];
   if (lane.goal) out.push(...fitSegs([seg(`◎ ${lane.goal.node}: ${lane.goal.text}`, 'cyan')], width, 2), []);
-  if (lane.question) {
-    out.push([seg(`Question${lane.question_live ? ' (live, a: answer)' : ''}`, 'red', true)]);
-    const live = liveAsksShown(lane);
-    if (live.length) for (const a of live) out.push(...fitSegs([seg(liveAskLine(a), 'red')], width));
-    else out.push(...fitSegs([seg(lane.question, 'red')], width));
+  const requests = openRequests(lane);
+  if (requests.length) {
+    out.push([seg(`${requests.length > 1 ? `Questions (${requests.length})` : 'Question'}${hasLiveRequest(lane) ? ' (live, a: answer)' : ''}`, 'red', true)]);
+    for (const r of requests) {
+      // each request in full, with its identity: a live ask names its node and agent
+      const [first = '', ...rest] = (r.ref.kind === 'live' ? requestLine(r) : r.text).split('\n');
+      const lead = requests.length > 1 ? '? ' : '';
+      out.push(...fitSegs([seg(`${lead}${first}`, 'red')], width, lead.length));
+      for (const line of rest) out.push(...(line.trim() ? fitSegs([seg(`${' '.repeat(lead.length)}${line}`, 'grey')], width, lead.length) : [[]]));
+    }
     out.push([]);
+  } else if (laneReason(lane)) {
+    out.push([seg('Needs you', 'red', true)], ...fitSegs([seg(laneReason(lane), 'red')], width), []);
   }
   const d = depths(lane.nodes);
   for (const n of lane.nodes) out.push(...nodeLines(n, d.get(n.node) ?? 0, now, width));

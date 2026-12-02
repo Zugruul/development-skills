@@ -35,4 +35,6 @@ export type Intent =
   | {readonly type: 'zoom'}
   /** [start] on the selected NEEDS YOU item: hand it to its orchestrator. */
   | {readonly type: 'start'}
-  | {readonly type: 'hover'; readonly line: number; readonly col: number};
+  | {readonly type: 'hover'; readonly line: number; readonly col: number}
+  /** Scroll an action bar too narrow for all its buttons (its ‹ › steps). */
+  | {readonly type: 'actionStep'; readonly delta: number};

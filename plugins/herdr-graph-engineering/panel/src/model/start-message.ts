@@ -9,7 +9,9 @@ export type StartItem =
   | {readonly kind: 'lane-question'; readonly id: number; readonly lane: Lane; readonly title: string; readonly text: string; readonly since: string | null}
   | {readonly kind: 'session-need'; readonly id: number; readonly session: string; readonly lane?: Lane | null; readonly laneName?: string; readonly repo?: string;
       readonly title: string; readonly text: string; readonly since: string | null}
-  | {readonly kind: 'lane-needs'; readonly id: null; readonly lane: Lane; readonly title: string; readonly text: string; readonly since: string | null};
+  | {readonly kind: 'lane-needs'; readonly id: null; readonly lane: Lane; readonly title: string; readonly text: string; readonly since: string | null}
+  /** An agent's live ask (view.json asks[]): no id, its identity is its node and agent. */
+  | {readonly kind: 'live-ask'; readonly id: null; readonly node: string; readonly agent: string; readonly lane: Lane; readonly title: string; readonly text: string; readonly since: string | null};
 
 /** An item's identity: the same item gives the same key (the pending mark, the addressed map). */
 export function itemKey(item: StartItem): string {
@@ -17,6 +19,7 @@ export function itemKey(item: StartItem): string {
     case 'lane-question': return `lane-question:${item.lane.root}#${item.lane.lane}:${item.id}`;
     case 'session-need': return `session-need:${item.session}:${item.id}`;
     case 'lane-needs': return `lane-needs:${item.lane.root}#${item.lane.lane}:${askingNodes(item.lane).join(',')}`;
+    case 'live-ask': return `live-ask:${item.lane.root}#${item.lane.lane}:${item.node}:${item.agent}`;
   }
 }
 
@@ -64,6 +67,10 @@ function commands(item: StartItem): string[] {
   }
   const at = `--repo ${shellWord(item.lane.root)} --lane ${shellWord(item.lane.lane)}`;
   if (item.kind === 'lane-needs') return [`check: lane.sh item ${at}`, `record: lane.sh note ${at} --text "<the answer>"`, 'clear if stale: -'];
+  if (item.kind === 'live-ask') {
+    return [`check: drift.sh --repo ${shellWord(item.lane.root)}`, `relay: herdr agent prompt ${shellWord(item.agent)} "<the answer>"`,
+      `record: lane.sh note ${at} --node ${shellWord(item.node)} --text "<the answer>"`, 'clear if stale: -'];
+  }
   return [`check: lane.sh item ${at} --id ${item.id}`, `record: lane.sh answer ${at} --id ${item.id} --text "<the answer>"`,
     `clear if stale: lane.sh withdraw ${at} --id ${item.id} --reason "stale: <why>"`];
 }
@@ -86,7 +93,7 @@ export function startMessage(item: StartItem, now: string): string {
   const head = [
     'Start NEEDS YOU item v1',
     `item: ${item.kind}`,
-    `id: ${item.id ?? '-'}`,
+    `id: ${item.kind === 'live-ask' ? `node ${field(item.node)}, agent ${field(item.agent)}` : item.id ?? '-'}`,
     `lane: ${field(laneName)}${item.kind === 'session-need' ? `   session: ${field(item.session)}` : ''}`,
     `waiting since: ${since}`,
     `lane state: ${lane ? `${lane.section} since ${lane.state_since ?? '-'}; pattern ${field(lane.pattern_name)}; branch ${field(lane.branch)}` : '-'}`,

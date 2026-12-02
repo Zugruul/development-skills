@@ -2,7 +2,8 @@
 // tab's file lines, and (later) buttons. Pure: state and layout in, a target or null out.
 
 import {isAbsolute, join} from 'node:path';
-import {waitsForUser, wrap} from './derive.js';
+import {wrap} from './derive.js';
+import {hasLiveRequest, openRequests} from './requests.js';
 import {factsStatus} from './facts.js';
 import {windowFor} from './scroll.js';
 import type {Lane, ViewSnapshot} from './types.js';
@@ -41,10 +42,10 @@ function badge(lane: Lane | null, tab: DetailTab): string {
   return n > 0 ? `·${n}` : '';
 }
 
-/** Whether the lane holds an open question that waits for the user (the graph tab's dot). */
+/** Whether the lane holds an open request (model/requests.ts): the graph tab's dot, the a button. */
 export function asksUser(lane: Lane | null): boolean {
   if (!lane) return false;
-  return lane.questions.some(waitsForUser) || (lane.questions.length === 0 && lane.question !== '');
+  return openRequests(lane).length > 0;
 }
 
 const cells = (segs: readonly TabSegment[]): number => segs.reduce((n, s) => n + s.text.length, 0);
@@ -122,13 +123,28 @@ type ActionForm = 'long' | 'short' | 'tight';
 const barCells = (buttons: readonly Button[]): number => buttons.reduce((n, b) => n + b.text.length, 0) + Math.max(0, buttons.length - 1);
 
 /**
- * The buttons that apply to the lane, and only those (a button that does not apply is not drawn),
- * in the widest form that fits the width with its marks: "[f focus …]", then "[f …]", then "f…"
- * (the key and its mark: 5 actions take at most 14 columns, so every action stays clickable).
+ * The action bar as drawn on the detail's last row, from the real detail width: the buttons that
+ * apply to the lane, and only those, in the widest form that fits with every mark: "[f focus …]",
+ * then "[f …]", then the bare key and mark "f…". When even that does not fit, the bar scrolls: a
+ * window of buttons from `offset` with a "‹" (offset - 1) and "›" (offset + 1) step at its ends, so
+ * every action is reachable by click at any width.
  */
-export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, width = Number.MAX_SAFE_INTEGER): Button[] {
+export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, width = Number.MAX_SAFE_INTEGER, offset = 0): Button[] {
   const forms = (['long', 'short', 'tight'] as const).map((f) => actionList(lane, narrow, pending, outcomes, f));
-  return forms.find((b) => barCells(b) <= width) ?? (forms[2] as Button[]);
+  const fit = forms.find((b) => barCells(b) <= width);
+  if (fit) return fit;
+  const all = forms[2] as Button[];
+  const start = Math.max(0, Math.min(offset, all.length - 1));
+  const out: Button[] = [];
+  if (start > 0) out.push({text: '‹', intent: {type: 'actionStep', delta: -1}});
+  const room = (n: number): number => width - barCells([...out, ...all.slice(start, start + n)]);
+  let n = 0;
+  // as many buttons as fit, keeping a column and its space for "›" while more follow
+  while (start + n < all.length && room(n + 1) >= (start + n + 1 < all.length ? 2 : 0)) n += 1;
+  if (n === 0) n = 1;
+  out.push(...all.slice(start, start + n));
+  if (start + n < all.length) out.push({text: '›', intent: {type: 'actionStep', delta: 1}});
+  return out;
 }
 
 function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, form: ActionForm): Button[] {
@@ -166,6 +182,8 @@ export interface TargetState {
   readonly detailScroll: number;
   readonly pending?: Marks;
   readonly outcomes?: Outcomes;
+  /** The first action of a scrolled action bar (actionButtons). */
+  readonly actionOffset?: number;
 }
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
@@ -176,7 +194,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   if (!d || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
   if (line === d.top + d.height - 1 && ctx.lane) {
     let x = d.left;
-    for (const b of actionButtons(ctx.lane, d.left === 0, state.pending ?? NO_MARKS, state.outcomes ?? NO_MARKS, d.width)) {
+    for (const b of actionButtons(ctx.lane, d.left === 0, state.pending ?? NO_MARKS, state.outcomes ?? NO_MARKS, d.width, state.actionOffset ?? 0)) {
       if (col >= x && col < x + b.text.length) return {line, from: x, to: x + b.text.length, intent: b.intent};
       x += b.text.length + 1;
     }
@@ -257,7 +275,7 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
     case 'help': case 'alerts': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
     case 'confirm': content = 1 + confirmLines(p.verb, tw).length + 1; break;
     case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3; break;
-    case 'pick': content = 1 + p.ids.length + 1; break;
+    case 'pick': content = 1 + p.refs.length + 1; break;
   }
   return {top, left, width: popupWidth(columns), height: content + 2, textLeft: left + 2, buttonLine: top + content, buttons: popupButtons(p)};
 }
@@ -343,7 +361,11 @@ export function footerChips(state: {readonly message: string; readonly filter: s
 /** The pending/outcome key of a title row's [start] (the same key as its startItem effect). */
 export function startTarget(row: Extract<Row, {kind: 'title'}>): string {
   const d = row.dismiss;
-  return d.kind === 'orch' ? `start:session-need:${d.session}:${d.id}` : `start:lane-question:${d.key}:${d.id}`;
+  if (d.kind === 'orch') return `start:session-need:${d.session}:${d.id}`;
+  const r = row.ref;
+  if (r?.kind === 'live') return `start:live-ask:${d.key}:${r.node}:${r.agent}`;
+  if (d.kind === 'question') return `start:lane-question:${d.key}:${d.id}`;
+  return `start:lane-needs:${d.key}`;
 }
 
 /** The key of a lane head's [start] (a lane in NEEDS YOU with no recorded question). */
@@ -351,23 +373,24 @@ export function laneStartTarget(lane: Lane): string {
   return `start:lane-needs:${lane.root}#${lane.lane}`;
 }
 
-/** The buttons at the right end of a NEEDS YOU title: [start] then [x]. */
+/** The buttons at the right end of a NEEDS YOU title: [start], then [x] only where a command removes the item. */
 export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, outcomes: Outcomes): Button[] {
-  return [{text: markedLabel(START_MARK.slice(1, -1), [startTarget(row)], pending, outcomes), intent: {type: 'start'}}, {text: DISMISS_MARK, intent: {type: 'close'}}];
+  const start: Button = {text: markedLabel(START_MARK.slice(1, -1), [startTarget(row)], pending, outcomes), intent: {type: 'start'}};
+  return row.dismiss.kind === 'none' ? [start] : [start, {text: DISMISS_MARK, intent: {type: 'close'}}];
 }
 
 /** The badges at the right end of a lane head: "asks · ‼ manual · queue 2/3". */
 export function laneBadges(lane: Lane): string {
   const badges: string[] = [];
-  if (lane.question_live) badges.push('asks');
+  if (hasLiveRequest(lane)) badges.push('asks');
   if (lane.manual) badges.push('‼ manual');
   if (lane.queue) badges.push(`queue ${lane.queue.place}/${lane.queue.of}`);
   return badges.join(' · ');
 }
 
-/** A NEEDS YOU lane with no recorded question gets [start] left of its head's badges, or null. */
+/** A NEEDS YOU lane with no open request (its requests carry their own [start]) gets [start] left of its head's badges, or null. */
 export function laneHeadStart(lane: Lane, width: number, pending: Marks, outcomes: Outcomes): Target | null {
-  if (lane.section !== 'needs' || lane.questions.some(waitsForUser)) return null;
+  if (lane.section !== 'needs' || openRequests(lane).length > 0) return null;
   const text = markedLabel(START_MARK.slice(1, -1), [laneStartTarget(lane)], pending, outcomes);
   const badges = laneBadges(lane);
   const to = width - (badges ? badges.length + 1 : 0);

@@ -53,7 +53,7 @@ function TitleRow({row, selected, width, mark, start}: {readonly row: Extract<Ro
   const orch = row.dismiss.kind === 'orch';
   // an orchestrator title starts the line (its mark turns into the cursor); a question sits under its lane
   const prefix = orch ? '' : `${selected ? '›' : ' '} │ `;
-  const button = dismissButton(mark);
+  const button = row.dismiss.kind === 'none' ? ' '.repeat(DISMISS_MARK.length) : dismissButton(mark);
   const buttons = start.length + 1 + button.length;
   const room = Math.max(1, width - prefix.length - buttons - 1);
   const title = orch && selected ? `›${row.text.slice(1)}` : row.text;

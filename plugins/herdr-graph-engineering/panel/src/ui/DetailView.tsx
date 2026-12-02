@@ -23,6 +23,8 @@ interface Props {
   readonly narrow: boolean;
   readonly pending: PanelState['pending'];
   readonly outcomes: PanelState['outcomes'];
+  /** The first action of a scrolled action bar (state.actionOffset). */
+  readonly actionOffset?: number;
 }
 
 /** The tab bar, from the same segments a click is tested against (model/targets.ts). */
@@ -44,8 +46,8 @@ function Tabs({lane, tab, width}: {readonly lane: Lane; readonly tab: DetailTab;
 }
 
 /** The detail's last row: the buttons that apply to the lane, from the same model a click is tested against. */
-function ActionBar({lane, narrow, pending, outcomes, width}: {readonly lane: Lane; readonly narrow: boolean; readonly pending: PanelState['pending']; readonly outcomes: PanelState['outcomes']; readonly width: number}) {
-  const buttons = actionButtons(lane, narrow, pending, outcomes, width);
+function ActionBar({lane, narrow, pending, outcomes, width, offset}: {readonly lane: Lane; readonly narrow: boolean; readonly pending: PanelState['pending']; readonly outcomes: PanelState['outcomes']; readonly width: number; readonly offset: number}) {
+  const buttons = actionButtons(lane, narrow, pending, outcomes, width, offset);
   return (
     <Text wrap="truncate-end">
       {buttons.map((b, i) => (
@@ -56,7 +58,7 @@ function ActionBar({lane, narrow, pending, outcomes, width}: {readonly lane: Lan
 }
 
 /** One lane: header, tabs, a scrolling window of the tab's lines, and the action bar. */
-export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes}: Props) {
+export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0}: Props) {
   const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width) : []), [lane, tab, now, width]);
   if (!lane) return <Box width={width} height={height}><Text color={theme.grey}>Select a lane to see its detail.</Text></Box>;
   return (
@@ -70,7 +72,7 @@ export const DetailView = memo(function DetailView({lane, tab, now, width, heigh
         <LinesView lines={lines} scroll={scroll} rows={detailBodyRows(height)} keys={preview ? 'Enter: detail' : 'PgUp PgDn ↑↓ wheel'} />
       </Box>
       <Box flexGrow={1} />
-      <ActionBar lane={lane} narrow={narrow} pending={pending} outcomes={outcomes} width={width} />
+      <ActionBar lane={lane} narrow={narrow} pending={pending} outcomes={outcomes} width={width} offset={actionOffset} />
     </Box>
   );
 });

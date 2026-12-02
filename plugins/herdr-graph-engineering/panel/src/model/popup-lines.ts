@@ -4,13 +4,14 @@
 import {KEY_HELP} from '../input/keys.js';
 import {fitSegs, seg, type Line} from './lines.js';
 import type {Lane} from './types.js';
+import {findRequest, type RequestRef} from './requests.js';
 
-/** The question being answered, in full: question qid's own text (every line), else the lane's question line. */
-export function answerLines(lane: Lane, qid: number | null, width: number): Line[] {
-  const q = qid === null ? undefined : lane.questions.find((x) => x.id === qid);
-  const text = q?.text || q?.title || lane.question;
+/** The request being answered, in full (every line), with its identity on top. */
+export function answerLines(lane: Lane, ref: RequestRef, width: number): Line[] {
+  const r = findRequest(lane, ref);
+  const text = r?.text || r?.title || '';
   const [first = '', ...rest] = text.split('\n');
-  const head = q ? `question ${q.id}${q.node ? ` · ${q.node}` : ''}` : '';
+  const head = ref.kind === 'question' ? `question ${ref.id}${r?.node ? ` · ${r.node}` : ''}` : ref.kind === 'live' ? `live ask · ${ref.node} (${ref.agent})` : '';
   return [
     ...(head ? [[seg(head, 'grey')]] : []),
     ...fitSegs([seg(first, 'red')], width),

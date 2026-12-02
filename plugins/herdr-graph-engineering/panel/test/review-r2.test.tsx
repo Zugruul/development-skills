@@ -28,12 +28,13 @@ function shownSnap(l: Lane, map: Addressed): ViewSnapshot {
 function texts(snap: ViewSnapshot): string[] {
   return buildRows(snap, {flipped: new Set(), allClosed: false, filter: '', width: 118}).map((r) => ('text' in r ? r.text : 'title' in r ? r.title : ''));
 }
-function startText(snap: ViewSnapshot): string {
+/** [start] on the n-th request title of the lane (round 3: each request starts itself, never the lane head). */
+function startText(snap: ViewSnapshot, n = 0): string {
   const rows = buildRows(snap, {flipped: new Set(), allClosed: false, filter: '', width: 118});
   const ctx: Context = {rows, lanes: new Map(snap.lanes.map((l) => [laneKey(l), l])), listHeight: 40, detail: NO_EXTENT, popup: NO_EXTENT,
     layout: panelLayout(120, 40, 'list'), needs: snap.needs, now: snap.now};
-  const head = rows.find((r) => r.kind === 'lane');
-  const [, e] = update({...INITIAL, cursorId: head?.id ?? null}, {type: 'start'}, ctx);
+  const title = rows.filter((r) => r.kind === 'title')[n];
+  const [, e] = update({...INITIAL, cursorId: title?.id ?? null}, {type: 'start'}, ctx);
   assert.equal(e?.type, 'startItem');
   return e?.type === 'startItem' ? `${e.item.kind}\n${e.message}` : '';
 }
@@ -52,7 +53,7 @@ for (const node of ['impl', 'tests']) {
     assert.match(detail, /Which port\?/);
     assert.doesNotMatch(detail, /Retry\?/);
     const start = startText(snap);
-    assert.match(start, /^lane-needs\n/);
+    assert.match(start, /^live-ask\n/);
     assert.match(start, /<<<\n.*Which port\?\n>>>/s);
     assert.doesNotMatch(start, /Retry\?/);
   });
@@ -66,15 +67,17 @@ test('two recorded questions, one answered, and a live ask: the remaining questi
   assert.ok(!texts(shownSnap(l, sent(l, 7))).some((t) => t.includes('Retry?')));
 });
 
-test('two live asks: each shows on its own row, and both go into the start message', () => {
+test('two live asks: each shows on its own row, and each starts with only its own text', () => {
   const l = lane([q(7, 'Retry?')], [ask('impl', 'Which port?'), ask('tests', 'Which env?')]);
   const snap = shownSnap(l, sent(l, 7));
   const rows = texts(snap);
   assert.ok(rows.some((t) => t.includes('impl (claude-impl) asks: Which port?') && !t.includes('Which env?')), rows.join('\n'));
   assert.ok(rows.some((t) => t.includes('tests (claude-tests) asks: Which env?') && !t.includes('Which port?')), rows.join('\n'));
-  const start = startText(snap);
-  assert.match(start, /Which port\?/);
-  assert.match(start, /Which env\?/);
+  const [first, second] = [startText(snap, 0), startText(snap, 1)];
+  assert.match(first, /Which port\?/);
+  assert.doesNotMatch(first, /Which env\?/);
+  assert.match(second, /Which env\?/);
+  assert.doesNotMatch(second, /Which port\?/);
 });
 
 test('a view from the engine with live asks and no recorded question shows each ask on its own row', () => {

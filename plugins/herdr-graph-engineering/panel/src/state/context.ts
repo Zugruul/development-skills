@@ -53,7 +53,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const inner = popupInnerRows(listHeight);
   if (p?.kind === 'answer') {
     const pl = inp.lanes.get(p.key);
-    popup = {total: pl ? answerLines(pl, p.qid, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.answer};
+    popup = {total: pl ? answerLines(pl, p.ref, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.answer};
   } else if (p?.kind === 'help') {
     popup = {total: helpLines(tw).length, rows: inner - POPUP_FIXED_ROWS.help};
   } else if (p?.kind === 'alerts') {

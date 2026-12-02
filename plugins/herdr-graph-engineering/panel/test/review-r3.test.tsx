@@ -114,7 +114,7 @@ test('the action bar fits the real detail width from 8 to 120 pane columns with 
   const l: Lane = {...base, section: 'done', questions: [{id: 7, node: 'impl', kind: 'decision', asked_at: null, title: 'Q?', text: 'Q?'}], asks: [],
     prs: FIXTURE.lanes.flatMap((x) => x.prs).slice(0, 1)};
   const k = laneKey(l);
-  const pending = new Map([[`answer:${k}:question:7`, 'sendAnswer'], [`focus:${k}`, 'focusAgent']]);
+  const pending = new Map<string, Effect['type']>([[`answer:${k}:question:7`, 'sendAnswer'], [`focus:${k}`, 'focusAgent']]);
   const outcomes = new Map([[`open:${l.prs[0]?.url ?? ''}`, {ok: false, message: 'x'}], [`close:${k}`, {ok: true, message: 'y'}]]);
   const want = ['answer', 'goTo', 'openPr', 'close', 'zoom'];
   for (let columns = 8; columns <= 120; columns += 1) {

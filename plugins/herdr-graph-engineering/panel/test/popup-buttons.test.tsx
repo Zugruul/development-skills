@@ -51,7 +51,7 @@ test('confirm popup: [Enter yes] closes the lane, [Esc no] closes the popup', ()
 });
 
 test('answer popup: [Enter send] sends the draft, [Esc cancel] closes', () => {
-  const s: PanelState = {...INITIAL, popup: {kind: 'answer', key: laneKey(lane('checkout-retry')), qid: 1, draft: 'retry', scroll: 0}};
+  const s: PanelState = {...INITIAL, popup: {kind: 'answer', key: laneKey(lane('checkout-retry')), ref: {kind: 'question', id: 1}, draft: 'retry', scroll: 0}};
   assert.deepEqual(popupBox(s, ctxFor(s), COLS)?.buttons.map((b) => b.text), ['[Enter send]', '[Esc cancel]']);
   const [, effect] = update(s, {type: 'click', ...buttonAt(s, 'send')}, ctxFor(s));
   assert.equal(effect?.type, 'sendAnswer');

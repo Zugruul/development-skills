@@ -2,13 +2,16 @@
 // folds, filter and width give the same rows. The list view draws a window of
 // them, and a mouse click maps to a row by its screen line with no layout pass.
 
-import {chainText, fit, focusNode, laneKey, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, waitsForUser, wrap, type PrTone, liveAskLine, liveAsksShown} from './derive.js';
+import {chainText, fit, focusNode, laneKey, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap, type PrTone} from './derive.js';
+import {laneReason, openRequests, refKey, requestLine, type RequestRef} from './requests.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
 
-/** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane. */
+/** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane;
+ * 'none': a live ask (or an older view's question line) that no command removes, so it has no [x]. */
 export type Dismiss =
   | {readonly kind: 'orch'; readonly session: string; readonly id: number}
-  | {readonly kind: 'question'; readonly key: string; readonly id: number};
+  | {readonly kind: 'question'; readonly key: string; readonly id: number}
+  | {readonly kind: 'none'; readonly key: string};
 
 /** The columns the [x] takes at the right end of a title row. */
 export const DISMISS_MARK = '[x]';
@@ -18,14 +21,15 @@ const START_ROOM = START_MARK.length + 1;
 
 export type Row =
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number}
-  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string}
+  /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
+  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef}
   | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string}
   | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly kind: 'lane'; readonly id: string; readonly key: string; readonly lane: Lane; readonly folded: boolean}
   | {readonly kind: 'goal'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
   | {readonly kind: 'chain'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
-  /** qid: the open question this row shows (absent for an old view.json's one question line). */
-  | {readonly kind: 'question'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean; readonly qid?: number}
+  /** ref: the open request this row shows (model/requests.ts). */
+  | {readonly kind: 'question'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean; readonly ref?: RequestRef}
   | {readonly kind: 'attention'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
   | {readonly kind: 'pr'; readonly id: string; readonly key: string; readonly label: string; readonly tone: PrTone; readonly url: string}
   | {readonly kind: 'last'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
@@ -80,20 +84,22 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   };
   if (l.goal && l.section !== 'closed') wrapped('goal', `L${key}${ID_SEP}goal`, `◎ ${l.goal.node}: ${l.goal.text}`);
   if (l.nodes.length) wrapped('chain', `L${key}${ID_SEP}chain`, chainText(l, now));
-  const asked = l.section === 'needs' ? askedQuestions(l) : [];
-  for (const q of asked) {
-    // the title line with its [x] (the leaf prefix takes 4 columns, " [x]" 4 more), then the question below it
-    const title = shortTitle(q.title, q.text);
-    rows.push({kind: 'title', id: `L${key}${ID_SEP}t${q.id}`, key, title, text: fit(`? ${title}`, w - 4 - START_ROOM), dismiss: {kind: 'question', key, id: q.id}});
-    const first = q.text.split('\n')[0] ?? '';
-    if (first && first !== title) {
-      wrap(first, w - 2).forEach((piece, i) => rows.push({kind: 'question', id: `L${key}${ID_SEP}q${q.id}${i ? `:${i}` : ''}`, key, text: piece, first: i === 0, qid: q.id}));
+  // every open request (model/requests.ts) on its own rows, with its identity: under NEEDS YOU a
+  // title with [start] (and [x] where a command removes it), then its first line; elsewhere the line
+  for (const r of openRequests(l)) {
+    const rid = r.ref.kind === 'question' ? String(r.ref.id) : refKey(r.ref);
+    const first = requestLine(r);
+    const piece = (text: string, i: number): Row => ({kind: 'question', id: `L${key}${ID_SEP}q${rid}${i ? `:${i}` : ''}`, key, text, first: i === 0, ref: r.ref});
+    if (l.section !== 'needs') {
+      wrap(`? ${first}`, w - 2).forEach((p, i) => rows.push(piece(p, i)));
+      continue;
     }
+    const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key, id: r.ref.id} : {kind: 'none', key};
+    rows.push({kind: 'title', id: `L${key}${ID_SEP}t${rid}`, key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref});
+    if (first && first !== r.title) wrap(first, w - 2).forEach((p, i) => rows.push(piece(p, i)));
   }
-  // no recorded question waits: each live ask of an agent on its own row, else the lane's question line
-  const live = liveAsksShown(l);
-  if (!asked.length && live.length) live.forEach((a, i) => wrapped('question', `L${key}${ID_SEP}k${i}`, `? ${liveAskLine(a)}`));
-  else if (!asked.length && l.question) wrapped('question', `L${key}${ID_SEP}q`, `? ${l.question}`);
+  const reason = laneReason(l);
+  if (reason) wrapped('question', `L${key}${ID_SEP}q`, `? ${reason}`);
   for (const [i, a] of l.attention.entries()) wrapped('attention', `L${key}${ID_SEP}a${i}`, a);
   const fn = focusNode(l);
   if (fn?.progress) wrapped('last', `L${key}${ID_SEP}progress`, `${fn.node}: ${fn.progress}`);
@@ -106,17 +112,6 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     wrapped('last', `L${key}${ID_SEP}last`, `last ${time}: ${text}`);
   }
   return rows;
-}
-
-/** The open questions of the user's a lane shows under NEEDS YOU, each with its text: an old view.json
- * without the text gives the lane's one question line. A question AFK decides, the close question, the
- * advice and the cleanup question wait for nobody (waitsForUser). */
-function askedQuestions(l: Lane): {id: number; text: string; title?: string}[] {
-  const open = l.questions.filter(waitsForUser);
-  return open.flatMap((q) => {
-    const text = q.text ?? (open.length === 1 ? l.question : '');
-    return text ? [{id: q.id, text, ...(q.title ? {title: q.title} : {})}] : [];
-  });
 }
 
 /** Every row of the list, in display order. */

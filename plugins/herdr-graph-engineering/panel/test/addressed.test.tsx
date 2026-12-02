@@ -30,15 +30,15 @@ const sent = (key: string, at: number, how = 'answered'): Addressed => new Map([
 const lane = (snap: ViewSnapshot, name: string): Lane | undefined => snap.lanes.find((l) => l.lane === name);
 
 test('the key of what an effect addresses: an answer, a question [x], a need [x]; [start] addresses nothing', () => {
-  assert.equal(addressedKey({type: 'sendAnswer', lane: CR, qid: 7, title: 't', text: 'retry'}), qKey(7));
+  assert.equal(addressedKey({type: 'sendAnswer', lane: CR, ref: {kind: 'question', id: 7}, title: 't', text: 'retry'}), qKey(7));
   assert.equal(addressedKey({type: 'dismiss', target: {kind: 'question', key: K, id: 7}, lane: CR, title: 't'}), qKey(7));
   assert.equal(addressedKey({type: 'dismiss', target: {kind: 'orch', session: 'graph', id: 1}, title: 't'}), 'session-need:graph:1');
   assert.equal(addressedKey({type: 'startItem', item: {kind: 'session-need', id: 1, session: 'graph', title: 't', text: 't', since: null}, owner: 'o', message: 'm'}), null);
-  assert.equal(addressedKey({type: 'sendAnswer', lane: CR, qid: null, title: 't', text: 'x'}), null, 'an old view without question ids');
+  assert.equal(addressedKey({type: 'sendAnswer', lane: CR, ref: {kind: 'line'}, title: 't', text: 'x'}), null, 'an old view without question ids');
 });
 
 test('settle adds an entry only when the command exited 0', () => {
-  const e: Effect = {type: 'sendAnswer', lane: CR, qid: 7, title: 'Retry or fail?', text: 'retry'};
+  const e: Effect = {type: 'sendAnswer', lane: CR, ref: {kind: 'question', id: 7}, title: 'Retry or fail?', text: 'retry'};
   assert.ok(settle(INITIAL, e, {ok: true, message: 'sent'}, NOW).addressed.has(qKey(7)));
   assert.equal(settle(INITIAL, e, {ok: false, message: 'could not reach graph (exit 1)'}, NOW).addressed.size, 0);
   const start: Effect = {type: 'startItem', item: {kind: 'lane-question', id: 7, lane: CR, title: 't', text: 't', since: null}, owner: 'graph', message: 'm'};

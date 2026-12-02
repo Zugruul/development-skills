@@ -38,7 +38,7 @@ test('the start message names every command with its session or repository', () 
 });
 
 test('the answer prompt names the repository', () => {
-  assert.match(answerPrompt({...base, questions: [q(7, 'impl')]}, 7, 'Q7?', 'yes'), /lane\.sh answer --repo \/work\/example-app --lane checkout-retry --id 7\.$/);
+  assert.match(answerPrompt({...base, questions: [q(7, 'impl')]}, {kind: 'question', id: 7}, 'Q7?', 'yes'), /lane\.sh answer --repo \/work\/example-app --lane checkout-retry --id 7\.$/);
 });
 
 const NEEDS: OrchestratorNeed[] = [

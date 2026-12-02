@@ -122,16 +122,6 @@ export function waitsForUser(q: Question): boolean {
   return q.afk !== true && !QUIET_KINDS.includes(q.kind) && !(q.kind === '' && (q.text ?? '').startsWith('Cleanup '));
 }
 
-/** A live ask as the engine writes it in a lane's question line: "impl (claude-x) asks: Which port?". */
-export function liveAskLine(a: LiveAsk): string {
-  return `${a.node}${a.agent ? ` (${a.agent})` : ''} asks: ${a.text}`;
-}
-
-/** The live asks of a lane that has no recorded question waiting: they are its question. */
-export function liveAsksShown(l: Lane): readonly LiveAsk[] {
-  return l.questions.some(waitsForUser) ? [] : l.asks ?? [];
-}
-
 /** What "changed since the last look" compares: the lane's section and its last activity line. */
 export function laneSignature(l: Lane): string {
   return `${l.section}\u001f${l.recent.at(-1) ?? ''}`;

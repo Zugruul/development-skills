@@ -4,6 +4,7 @@ import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js'
 import type {Lane} from '../model/types.js';
 import {confirmLines, popupButtons} from '../model/targets.js';
 import {questionTitle, type Popup as PopupState} from '../state/update.js';
+import {refKey} from '../model/requests.js';
 import {LinesView} from './LinesView.js';
 import {theme} from './theme.js';
 
@@ -60,9 +61,9 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message}: Pr
       {popup.kind === 'pick' && lane && (
         <>
           <Text bold wrap="truncate-end">Which question of {lane.lane}?</Text>
-          {popup.ids.map((id, i) => (
-            <Text key={id} wrap="truncate-end" inverse={i === popup.cursor} color={i === popup.cursor ? undefined : theme.red}>
-              {i === popup.cursor ? '› ' : '  '}{id}: {questionTitle(lane, id)}
+          {popup.refs.map((ref, i) => (
+            <Text key={refKey(ref)} wrap="truncate-end" inverse={i === popup.cursor} color={i === popup.cursor ? undefined : theme.red}>
+              {i === popup.cursor ? '› ' : '  '}{ref.kind === 'question' ? `${ref.id}` : ref.kind === 'live' ? ref.node : '-'}: {questionTitle(lane, ref)}
             </Text>
           ))}
           <Buttons popup={popup} />
@@ -71,7 +72,7 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message}: Pr
       {popup.kind === 'answer' && lane && (
         <>
           <Text bold wrap="truncate-end">Answer {lane.lane}</Text>
-          <LinesView lines={answerLines(lane, popup.qid, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.answer} keys={SCROLL_KEYS} />
+          <LinesView lines={answerLines(lane, popup.ref, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.answer} keys={SCROLL_KEYS} />
           {popup.error
             ? <Text color={theme.red} wrap="truncate-end">✗ {popup.error}</Text>
             : <Text color={theme.grey}>Goes to {lane.owner}, which relays it.</Text>}
