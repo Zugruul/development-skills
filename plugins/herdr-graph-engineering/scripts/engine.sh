@@ -698,6 +698,9 @@ act() { # repo file
             out="$(bash "$HERDR_GRAPH_SCRIPTS/dispose.sh" --repo "$r" --lane "$n" 2>&1)" && { printf 'DID %s %s\n' "$n" "$out"; MOVED=1
                 lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "settled and its agents released (auto-done)" >/dev/null && act "$r" "$f"; } ||
                 dispose_held "$r" "$n" "$out" "auto-done releases them" ;;
+        # auto-done off: the lane waits for the user, and every tick says so (never unseen)
+        *) [ "$(jq -r '.paused // null' <<<"$lj")" != null ] ||
+               printf 'WAIT %s merged; its agents stay until the user marks it done; next: dispose.sh --repo %s --lane %s, or auto-done on\n' "$n" "$r" "$n" ;;
         esac ;;
     done)
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || return 0
