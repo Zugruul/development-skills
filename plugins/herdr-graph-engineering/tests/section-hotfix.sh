@@ -125,6 +125,22 @@ hd session automerge on --repo "$H_REPO" --lane nv >/dev/null 2>&1
 hpr nv 10 false SUCCESS
 hd fill
 check "a version not above the base: not merged" "the version is not set" "$(hd merge check --repo "$H_REPO" --lane nv 2>&1)"
+echo "== hotfix: merge.sh run sets the version itself, pushes, waits for GitHub's head, then merges =="
+: >"$H_TMP/gh.log"
+out="$(GH_STUB_ORIGIN="$H_TMP/origin.git" HERDR_GRAPH_MERGE_POLL=0 hd merge run --repo "$H_REPO" --lane nv 2>&1)"
+check "it merges in one command" "MERGED nv" "$out"
+check "the bump is pushed first" "0.3.1" "$(git --git-dir="$H_TMP/origin.git" show fix/nv:plugins/demo/.claude-plugin/plugin.json | jq -r .version)"
+check "and the merge is pinned to the pushed head" "--match-head-commit $(git --git-dir="$H_TMP/origin.git" rev-parse fix/nv)" "$(cat "$H_TMP/gh.log")"
+
+echo "== hotfix: a commit the lane never recorded is not merged =="
+hlane ur 11
+hd session automerge on --repo "$H_REPO" --lane ur >/dev/null 2>&1
+echo later >"$H_TMP/wt-ur/plugins/demo/later.sh" && git -C "$H_TMP/wt-ur" add -A && git -C "$H_TMP/wt-ur" commit -qm "fix: a follow-up nobody recorded"
+git -C "$H_TMP/wt-ur" push -q origin fix/ur 2>/dev/null
+hpr ur 11 false SUCCESS
+hd fill
+check "the implementer's record does not hold on the head" "impl passed on an older commit than the branch head" "$(hd merge check --repo "$H_REPO" --lane ur 2>&1)"
+
 check_absent "a solo lane still needs a gate" "hotfix" "$(grep -n 'graph has no gate' "$PLUGIN/scripts/merge.sh" | grep -v 'hotfix')"
 
 echo "== hotfix: input merge=off ends the lane at the open pull request =="
