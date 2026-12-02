@@ -116,7 +116,8 @@ check "the poster's tab is closed" "tab close w2:t3" "$(cat "$C_TMP/calls.log")"
 echo "== close: lane done closes every agent tab it started =="
 c lane new --repo "$C_REPO" --lane solo-2 --pattern solo --idea x --gate true --workspace w2 >/dev/null
 cst "w2:t2"
-cnode --lane solo-2 --node impl --status "done" --result pass --tab w2:t2
+# without the tick: a gate of true passes at once there (engine.sh, #716), and then nothing could send work back
+(export HERDR_GRAPH_IN_TICK=1; cnode --lane solo-2 --node impl --status "done" --result pass --tab w2:t2)
 check "before lane done the implementer is kept" "KEEP impl" "$(cd_ --lane solo-2 --dry-run)"
 lane_done "$C_REPO/.git/herdr-graph/solo-2.yaml"
 check "at lane done it closes" "CLOSE impl w2:t2 (lane is done)" "$(cd_ --lane solo-2 --dry-run)"
