@@ -19,9 +19,9 @@ export function popupInnerRows(listHeight: number): number {
 /** Rows a popup keeps for fixed lines (title, hints, the draft), by kind. */
 export const POPUP_FIXED_ROWS = {answer: 4, help: 2, alerts: 2} as const;
 
-/** Rows for a detail tab's body: header and tab bar take 2, one blank row. */
+/** Rows for a detail tab's body: header and tab bar take 2, one blank row, and the action bar the last row. */
 export function detailBodyRows(listHeight: number): number {
-  return Math.max(2, listHeight - 3);
+  return Math.max(2, listHeight - 4);
 }
 
 /** A pane this wide shows the selected lane beside the list. */
@@ -61,11 +61,12 @@ export function listRowsAboveDetail(listHeight: number): number {
  * the preview) on the right. A narrow pane in the detail: the list on top, a
  * divider line, the detail below, so the lanes stay in view.
  */
-export function panelLayout(columns: number, listHeight: number, mode: 'list' | 'detail', listTop = 0): PanelLayout {
+export function panelLayout(columns: number, listHeight: number, mode: 'list' | 'detail', listTop = 0, zoom = false): PanelLayout {
   const {list, preview} = splitWidth(columns);
   if (preview > 0) return {listTop, listRows: listHeight, listWidth: list, detail: {top: listTop, left: list + 3, width: preview, height: listHeight}};
   if (mode === 'list') return {listTop, listRows: listHeight, listWidth: list, detail: null};
-  const listRows = listRowsAboveDetail(listHeight);
+  // zoom (z): the detail takes the whole list area
+  const listRows = zoom ? 0 : listRowsAboveDetail(listHeight);
   const top = listRows > 0 ? listRows + 1 : 0;
   return {listTop, listRows, listWidth: list, detail: {top: listTop + top, left: 0, width: columns - 2, height: listHeight - top}};
 }

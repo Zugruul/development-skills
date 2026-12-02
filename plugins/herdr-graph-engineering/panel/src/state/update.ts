@@ -37,6 +37,8 @@ export interface PanelState {
   readonly pending: ReadonlyMap<string, Effect['type']>;
   /** The last outcome per target: a ✓ for 2 s, a ✗ with its error until the next action on it. */
   readonly outcomes: ReadonlyMap<string, {readonly ok: boolean; readonly message: string}>;
+  /** A narrow pane's detail takes the whole list area (z). */
+  readonly zoom: boolean;
 }
 
 export type Effect =
@@ -84,6 +86,7 @@ export const INITIAL: PanelState = {
   message: '',
   pending: new Map(),
   outcomes: new Map(),
+  zoom: false,
 };
 
 /** The one thing an effect acts on: two effects with the same target never run at once. */
@@ -270,6 +273,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       }
     }
     case 'back':
+      if (state.zoom) return [{...state, zoom: false}, null];
       if (state.mode === 'detail') return [{...state, mode: 'list'}, null];
       if (state.filter) return [{...state, filter: '', scroll: 0, message: 'filter cleared'}, null];
       return [{...state, message: ''}, null];
@@ -286,6 +290,10 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (state.mode === 'detail') return [{...state, tab: intent.tab, detailScroll: intent.tab === state.tab ? state.detailScroll : 0}, null];
       return lane ? [{...state, mode: 'detail', tab: intent.tab, detailScroll: 0}, null] : [{...state, message: 'select a lane first'}, null];
     case 'open': return [state, {type: 'openUrl', url: intent.url}];
+    case 'zoom':
+      if (state.zoom) return [{...state, zoom: false}, null];
+      if (state.mode !== 'detail' || !ctx.layout.detail || ctx.layout.detail.left > 0) return [{...state, message: 'z zooms the detail in a narrow pane'}, null];
+      return [{...state, zoom: true}, null];
     case 'tab': {
       if (state.mode !== 'detail') return [state, null];
       const i = DETAIL_TABS.indexOf(state.tab);

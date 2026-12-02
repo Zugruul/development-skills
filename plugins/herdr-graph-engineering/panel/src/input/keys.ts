@@ -36,6 +36,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 'o': return {type: 'openPr'};
     case 'r': return {type: 'refresh'};
     case 'x': return {type: 'close'};
+    case 'z': return {type: 'zoom'};
     case 'y': return {type: 'submit'};
     case '?': return {type: 'help'};
     case '!': return {type: 'alerts'};
@@ -91,6 +92,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['o', 'open the pull request'],
   ['r', 'refresh now'],
   ['x', 'dismiss a NEEDS YOU title · close a DONE / clear a CLOSED lane'],
+  ['z', 'narrow pane: the detail takes the whole pane, or gives the list back'],
   ['/', 'filter by name'],
   ['Esc', 'back, clear the filter'],
   ['?', 'this help'],

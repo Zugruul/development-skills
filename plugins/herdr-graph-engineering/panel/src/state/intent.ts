@@ -30,4 +30,6 @@ export type Intent =
   | {readonly type: 'wheel'; readonly lines: number}
   | {readonly type: 'click'; readonly line: number; readonly col: number}
   /** Open a URL or a file with the system opener (a click on a link or a report file). */
-  | {readonly type: 'open'; readonly url: string};
+  | {readonly type: 'open'; readonly url: string}
+  /** A narrow pane: the detail takes the whole list area, or gives it back. */
+  | {readonly type: 'zoom'};

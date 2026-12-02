@@ -83,11 +83,67 @@ export function reportFiles(lane: Lane): ReportFile[] {
 /** Lines of the report tab above its file list (the summary and a blank line). */
 export const REPORT_HEAD_LINES = 2;
 
-/** The target under a pane line and column, or null: a tab, a step arrow, a report file. */
-export function targetAt(state: {readonly mode: 'list' | 'detail'; readonly tab: DetailTab; readonly detailScroll: number},
-  ctx: {readonly layout: PanelLayout; readonly lane: Lane | null}, line: number, col: number): Target | null {
+/** A button of the detail's action bar, with its outcome mark, and what it does. */
+export interface Button {
+  readonly text: string;
+  readonly intent: Intent;
+}
+
+type Marks = ReadonlyMap<string, unknown>;
+type Outcomes = ReadonlyMap<string, {readonly ok: boolean}>;
+
+/** "[f focus]" with the state of its effect: "[f focus …]" while it runs, then ✓ (2 s) or ✗. */
+function marked(label: string, keys: readonly string[], pending: Marks, outcomes: Outcomes): string {
+  if (keys.some((k) => pending.has(k))) return `[${label} …]`;
+  const o = keys.map((k) => outcomes.get(k)).find(Boolean);
+  return o ? `[${label} ${o.ok ? '✓' : '✗'}]` : `[${label}]`;
+}
+
+/** The buttons that apply to the lane, and only those (a button that does not apply is not drawn). */
+export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes): Button[] {
+  const key = `${lane.root}#${lane.lane}`;
+  const out: Button[] = [];
+  if (asksUser(lane)) {
+    const answering = [...pending.keys(), ...outcomes.keys()].filter((k) => k.startsWith(`answer:${key}:`));
+    out.push({text: marked('a answer', answering, pending, outcomes), intent: {type: 'answer'}});
+  }
+  if (focusTarget(lane)) out.push({text: marked('f focus', [`focus:${key}`], pending, outcomes), intent: {type: 'goTo'}});
+  const pr = lane.prs[0];
+  if (pr) out.push({text: marked('o PR', [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}});
+  if (lane.section === 'done' || lane.section === 'closed') out.push({text: marked('x close', [`close:${key}`], pending, outcomes), intent: {type: 'close'}});
+  if (narrow) out.push({text: '[z zoom]', intent: {type: 'zoom'}});
+  return out;
+}
+
+/** The agent f focuses, as the bash panel picks it: the blocked one, else a running one, else any live one. */
+export function focusTarget(lane: Lane): string | undefined {
+  const live = lane.nodes.filter((n) => n.agent && n.live);
+  return (live.find((n) => n.live === 'blocked') ?? live.find((n) => n.status === 'running') ?? live[0])?.agent;
+}
+
+/** What targetAt reads of the state. */
+export interface TargetState {
+  readonly mode: 'list' | 'detail';
+  readonly tab: DetailTab;
+  readonly detailScroll: number;
+  readonly pending?: Marks;
+  readonly outcomes?: Outcomes;
+}
+
+const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
+
+/** The target under a pane line and column, or null: a tab, a step arrow, a report file, a button. */
+export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null}, line: number, col: number): Target | null {
   const d = ctx.layout.detail;
   if (!d || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
+  if (line === d.top + d.height - 1 && ctx.lane) {
+    let x = d.left;
+    for (const b of actionButtons(ctx.lane, d.left === 0, state.pending ?? NO_MARKS, state.outcomes ?? NO_MARKS)) {
+      if (col >= x && col < x + b.text.length) return {line, from: x, to: x + b.text.length, intent: b.intent};
+      x += b.text.length + 1;
+    }
+    return null;
+  }
   if (line === d.top + 1) {
     let x = d.left;
     for (const seg of tabSegments(ctx.lane, state.tab, d.width)) {

@@ -148,7 +148,8 @@ function ListArea({state, rows, cursor, scroll, lane, now, layout, listHeight}: 
   const open = state.mode === 'detail';
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
   const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} />;
-  const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} />;
+  const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0}
+    narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} />;
   if (d && d.left > 0) {
     return (
       <Box flexDirection="row" height={listHeight}>

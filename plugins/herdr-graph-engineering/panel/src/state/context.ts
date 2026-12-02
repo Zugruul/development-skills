@@ -37,7 +37,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const alertsAll = alertsFor(inp.snap, rows);
   const alerts = alertLines(alertsAll);
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts));
-  const layout = panelLayout(inp.columns, listHeight, state.mode);
+  const layout = panelLayout(inp.columns, listHeight, state.mode, 0, state.zoom);
   const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout};
   const lane = selectedLane(state, base);
   let detail: Extent = NO_EXTENT;

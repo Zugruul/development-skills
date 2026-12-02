@@ -6,6 +6,7 @@
 import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
+import {focusTarget} from '../model/targets.js';
 import type {Lane} from '../model/types.js';
 import type {Effect} from '../state/update.js';
 
@@ -61,11 +62,7 @@ export function answerPrompt(lane: Lane, qid: number | null, title: string, text
   return `Answer for lane ${lane.lane}, question ${qid} (node ${q?.node || '-'}, "${title}"): ${text}. Record it with lane.sh answer --lane ${lane.lane} --id ${qid}.`;
 }
 
-/** The agent f focuses, as the bash panel picks it: the blocked one, else a running one, else any live one. */
-export function focusTarget(lane: Lane): string | undefined {
-  const live = lane.nodes.filter((n) => n.agent && n.live);
-  return (live.find((n) => n.live === 'blocked') ?? live.find((n) => n.status === 'running') ?? live[0])?.agent;
-}
+export {focusTarget};
 
 export interface RealEffectsOptions {
   /** The plugin's scripts/ folder (lane.sh, notify.sh, engine.sh). */
