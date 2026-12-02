@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {GhFacts, Lane, Section, StartWhen} from '../model/types.js';
+import type {GateView, GhFacts, Lane, Section, StartWhen} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -56,6 +56,28 @@ function toStart(raw: unknown): StartWhen | null {
   return {after: str(raw['after']), text: str(raw['text']), brief: str(raw['brief']), error: str(raw['error'])};
 }
 
+const GATE_NAMES = 20;
+const GATE_NAME_LEN = 120;
+
+/** The engine's gate heartbeat → GateView; a non-object gives null, a bad field its empty value. */
+export function toGateView(raw: unknown): GateView | null {
+  if (!isObject(raw)) return null;
+  const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+  const elapsed = raw['elapsed'];
+  const exit = raw['exit'];
+  return {
+    ok: count(raw['ok']),
+    fail: count(raw['fail']),
+    elapsedS: typeof elapsed === 'number' && Number.isFinite(elapsed) && elapsed >= 0 ? Math.floor(elapsed) : null,
+    finished: raw['finished'] === true,
+    exit: typeof exit === 'number' && Number.isFinite(exit) ? exit : null,
+    last: str(raw['last']),
+    failedNames: arr<unknown>(raw['failed']).filter((n): n is string => typeof n === 'string')
+      .slice(0, GATE_NAMES).map((n) => n.slice(0, GATE_NAME_LEN)),
+    busy: raw['busy'] === true,
+  };
+}
+
 function toLane(raw: unknown): Lane | null {
   if (!isObject(raw) || typeof raw['lane'] !== 'string') return null;
   const section = str(raw['section']) as Section;
@@ -76,7 +98,8 @@ function toLane(raw: unknown): Lane | null {
     recent: arr<unknown>(raw['recent']).filter((a): a is string => typeof a === 'string'),
     prs: arr<unknown>(raw['prs']).filter(isObject).filter((p) => typeof p['number'] === 'number') as unknown as Lane['prs'],
     nodes: arr<unknown>(raw['nodes']).filter(isObject).filter((n) => typeof n['node'] === 'string')
-      .map((n) => ({retries: 0, needs: [], when: '', retry: null, agent: '', live: '', ref: '', human: null, gate: null, progress: '', result: '', ...n})) as unknown as Lane['nodes'],
+      .map((n) => ({retries: 0, needs: [], when: '', retry: null, agent: '', live: '', ref: '', human: null, progress: '', result: '', ...n,
+        gate: toGateView(n['gate'])})) as unknown as Lane['nodes'],
     goal: isObject(raw['goal']) ? (raw['goal'] as unknown as Lane['goal']) : null,
     state_since: typeof raw['state_since'] === 'string' ? raw['state_since'] : null,
     closed: typeof raw['closed'] === 'string' ? raw['closed'] : null,

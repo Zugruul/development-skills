@@ -1,7 +1,7 @@
 // Pure facts derived from one lane: marks, durations, chain text, PR labels.
 // No I/O and no React here, so each function has a plain unit test.
 
-import type {Check, GraphNode, Lane, PullRequest, Section} from './types.js';
+import type {Check, GateView, GraphNode, Lane, PullRequest, Section} from './types.js';
 
 export const SECTION_ORDER: readonly Section[] = [
   'needs', 'paused', 'planning', 'working', 'reviewing', 'landable', 'queued', 'merged', 'done', 'closed',
@@ -48,14 +48,14 @@ export function nodeTime(n: GraphNode, now: string): string {
   return duration(n.started_at, n.ended_at ?? now);
 }
 
-/** "impl ✓ 40m → tests ⟳ 45m 212/340 → review ·" */
+/** "impl ✓ 40m → tests ⟳ 45m 212✓ 3✗ → review ·" */
 export function chainText(lane: Lane, now: string): string {
   return lane.nodes
     .map((n) => {
       const parts = [n.node, nodeMark(n)];
       const t = n.status === 'waiting' ? '' : nodeTime(n, now);
       if (t) parts.push(t);
-      if (n.gate) parts.push(`${n.gate.passed}/${n.gate.total}`);
+      if (n.gate) parts.push(gateCounts(n.gate));
       if (n.retries > 0) parts.push(`↺${n.retries}`);
       return parts.join(' ');
     })
@@ -92,12 +92,21 @@ export function prLabel(p: PullRequest): string {
   return words.join(' · ');
 }
 
-/** A gate bar of `width` cells: passed, failed, then still to run. */
-export function gateBar(passed: number, failed: number, total: number, width: number): {ok: string; bad: string; rest: string} {
-  if (total <= 0 || width <= 0) return {ok: '', bad: '', rest: ''};
-  const ok = Math.round((passed / total) * width);
-  const bad = Math.min(width - ok, failed > 0 ? Math.max(1, Math.round((failed / total) * width)) : 0);
-  return {ok: '█'.repeat(ok), bad: '█'.repeat(bad), rest: '░'.repeat(Math.max(0, width - ok - bad))};
+/** A gate's counts for the chain: "12✓ 1✗", and "exit 1" when it finished with a failure. No total: the engine has none. */
+export function gateCounts(g: GateView): string {
+  const parts = [`${g.ok}✓`];
+  if (g.fail > 0) parts.push(`${g.fail}✗`);
+  if (g.finished && g.exit !== null && g.exit !== 0) parts.push(`exit ${g.exit}`);
+  return parts.join(' ');
+}
+
+/** Seconds as "3m 05s", "45s" or "1h 02m"; empty when unknown. */
+export function seconds(s: number | null): string {
+  if (s === null || s < 0) return '';
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
 
 /** A lane's identity across repositories: two repositories may share a lane name. */

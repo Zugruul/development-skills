@@ -17,11 +17,25 @@ export type Section =
 
 export type NodeStatus = 'waiting' | 'running' | 'done' | 'failed' | 'blocked' | 'skipped';
 
-export interface GateProgress {
-  readonly passed: number;
-  readonly failed: number;
-  readonly total: number;
-  readonly section: string;
+/**
+ * A gate run as the panel shows it, from the engine's heartbeat (scripts/gate.sh,
+ * src/gatefile.sh gate_facts): counts so far, no total. parse-view.ts toGateView
+ * is the only reader of the raw gate.
+ */
+export interface GateView {
+  readonly ok: number;
+  readonly fail: number;
+  /** Seconds the gate ran (or runs); null when unknown. */
+  readonly elapsedS: number | null;
+  readonly finished: boolean;
+  /** The gate command's exit code once finished, else null. */
+  readonly exit: number | null;
+  /** The last line of the gate log. */
+  readonly last: string;
+  /** The failing test names, at most 20. */
+  readonly failedNames: readonly string[];
+  /** The log is quiet but the gate uses the CPU. */
+  readonly busy: boolean;
 }
 
 export interface GraphNode {
@@ -36,7 +50,7 @@ export interface GraphNode {
   readonly live: string;
   readonly ref: string;
   readonly human: string | null;
-  readonly gate: GateProgress | null;
+  readonly gate: GateView | null;
   readonly progress: string;
   /** When the node's last run started and ended (view.json, from the lane history); null when unknown. */
   readonly started_at?: string | null;

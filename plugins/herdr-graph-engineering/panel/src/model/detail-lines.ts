@@ -2,10 +2,10 @@
 // question, goal, activity and facts, wrapped to the width. DetailView shows
 // a window of them and scrolls; nothing is cut.
 
-import {duration, gateBar, nodeMark, nodeTime, prLabel, prTone, splitRecent} from './derive.js';
+import {duration, nodeMark, nodeTime, prLabel, prTone, seconds, splitRecent} from './derive.js';
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {PR_COLOR, STATUS_COLOR} from './tones.js';
-import type {GraphNode, Lane} from './types.js';
+import type {GateView, GraphNode, Lane} from './types.js';
 import type {DetailTab} from '../state/intent.js';
 
 /** Depth of each node from its needs, for the indent; a cycle is drawn flat. */
@@ -31,6 +31,23 @@ export function indentFor(depth: number, width: number): string {
   return depth <= cap ? '  '.repeat(depth) : `${'  '.repeat(cap - 1)}┄ `;
 }
 
+const GATE_NAMES_SHOWN = 5;
+
+/** A gate: one line of counts, time and the last log line, then up to 5 failing names. No bar: the engine gives no total. */
+function gateLines(g: GateView, sub: string, width: number): Line[] {
+  const words = [`${g.ok} ok`, `${g.fail} fail`];
+  const t = seconds(g.elapsedS);
+  if (t) words.push(t);
+  if (g.finished && g.exit !== null) words.push(`exit ${g.exit}`);
+  if (g.busy) words.push('quiet, using the CPU');
+  if (g.last) words.push(`last: ${g.last}`);
+  const out = fitSegs([seg(sub), seg(words.join(' · '), g.fail > 0 ? 'amber' : 'grey')], width, sub.length);
+  for (const name of g.failedNames.slice(0, GATE_NAMES_SHOWN)) out.push(...fitSegs([seg(`${sub}✗ ${name}`, 'red')], width, sub.length + 2));
+  const more = g.failedNames.length - GATE_NAMES_SHOWN;
+  if (more > 0) out.push([seg(`${sub}… ${more} more`, 'dim')]);
+  return out;
+}
+
 function nodeLines(n: GraphNode, depth: number, now: string, width: number): Line[] {
   const pad = indentFor(depth, width);
   const sub = pad + '    ';
@@ -43,13 +60,7 @@ function nodeLines(n: GraphNode, depth: number, now: string, width: number): Lin
   ];
   if (n.agent) head.push(seg(`  ${n.agent} (${n.live || 'gone'})`, 'dim'));
   const out = fitSegs(head, width, sub.length);
-  if (n.gate) {
-    const bar = gateBar(n.gate.passed, n.gate.failed, n.gate.total, Math.min(20, Math.max(6, width - sub.length - 30)));
-    out.push(...fitSegs([
-      seg(sub), seg(bar.ok, 'green'), seg(bar.bad, 'red'), seg(bar.rest, 'dim'),
-      seg(` ${n.gate.passed} pass · ${n.gate.failed} fail · ${n.gate.total} total · ${n.gate.section}`, 'grey'),
-    ], width, sub.length));
-  }
+  if (n.gate) out.push(...gateLines(n.gate, sub, width));
   if (n.retry) out.push(...fitSegs([seg(`${sub}↺ ${n.node}→${n.retry.to} on ${n.retry.on}`, 'dim')], width, sub.length));
   if (n.when) out.push(...fitSegs([seg(`${sub}if ${n.when}`, 'dim')], width, sub.length));
   if (n.progress) out.push(...fitSegs([seg(`${sub}${n.progress}`, 'grey')], width, sub.length));
