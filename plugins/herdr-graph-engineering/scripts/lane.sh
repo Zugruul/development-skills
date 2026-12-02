@@ -318,7 +318,7 @@ record_agents() {
 # the later commands are looked up in; a PATH=... prefix applies to its own command only. Prints one
 # "WORD (in: COMMAND)" line per missing word.
 gate_missing() {
-    local s="$1" i c q="" seg="" segs=() w words v gpath="$PATH" unknown=0 spath sunknown cmd skip
+    local s="$1" i c q="" seg="" segs=() w words v gpath="$PATH" unknown=0 spath sunknown cmd skip op rest isredir
     for ((i = 0; i < ${#s}; i++)); do
         c="${s:i:1}"
         if [ -n "$q" ]; then
@@ -349,11 +349,17 @@ gate_missing() {
             [ "$skip" -eq 0 ] || { skip=0; continue; }
             w="${w#"${w%%[!({!]*}"}"
             [ -n "$w" ] || continue
-            # a redirection word: skipped, and its target too when it is the next word (> log)
-            if [[ "$w" =~ ^[0-9]*(\&?\>\>?|\<\<?\<?|\>\||\>\&|\<\&)(.*)$ ]]; then
-                [ -n "${BASH_REMATCH[2]}" ] || skip=1
-                continue
-            fi
+            # a redirection word: skipped, and its target too when it is the next word (> log). The
+            # complete operator is matched first, longest first, so >| or <> is never read as > or <
+            # with the rest taken for an attached target
+            rest="${w#"${w%%[!0-9]*}"}" isredir=0
+            for op in '&>>' '<<<' '<<-' '&>' '>>' '>|' '>&' '<&' '<>' '<<' '>' '<'; do
+                [ "${rest#"$op"}" != "$rest" ] || continue
+                isredir=1
+                [ -n "${rest#"$op"}" ] || skip=1
+                break
+            done
+            [ "$isredir" -eq 0 ] || continue
             # PATH=...: the commands after it are looked up there ($HOME, $PATH and ~ expanded); a
             # value with anything else to expand makes the rest unknown: not checked
             case "$w" in
