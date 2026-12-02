@@ -279,7 +279,8 @@ check "and the review's posting file" "review: $RP_TMP/posting.md" "$(cat "$bf" 
 echo "== reviewposts: no open pull request, no post =="
 rplane np pair
 rpround np pass
-check "a lane without a pull request skips the post step" "SKIP review-post (no open pull request)" "$(rpready np)"
+# the tick after the write records the skip at once (engine.sh, #698); case nb checks ready.sh's own line
+check "a lane without a pull request skips the post step" "skipped|when|no open pull request" "$(rpl np '.nodes["review-post"] | [.status, .by, .words] | join("|")')"
 # the post step's skip never hides the other nodes the round made ready (the browser check)
 rplane nb pair
 rp lane set --repo "$RP_REPO" --lane nb --key pr --value "" >/dev/null
@@ -320,9 +321,13 @@ done:
 EOF
 rp lane new --repo "$RP_REPO" --lane pp --pattern-file "$RP_TMP/planpost.yaml" --idea x --branch feat/rp >/dev/null
 rp lane set --repo "$RP_REPO" --lane pp --key pr --value "$RP_PR" >/dev/null
-rpn --lane pp --node plan --status "done" --result pass --ref "$RP_TMP/posting.md"
-rpn --lane pp --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
+# written without the tick (it records the skip at once, #698), so ready.sh's own line shows first
+for pp_node in plan review; do
+    (cd "$RP_REPO" && HERDR_GRAPH_IN_TICK=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$RP_TMP" bash "$PLUGIN/scripts/lane.sh" node --repo "$RP_REPO" --lane pp --node "$pp_node" --status "done" --result pass --ref "$RP_TMP/posting.md" >/dev/null 2>&1)
+done
 check "a plan review skips the post step" "SKIP review-post (a plan review does not post)" "$(rpready pp)"
+rp engine tick --repo "$RP_REPO" --lane pp --no-gh >/dev/null
+check "the tick records the plan review's skip by when" "skipped|when|a plan review does not post" "$(rpl pp '.nodes["review-post"] | [.status, .by, .words] | join("|")')"
 
 echo "== reviewposts: a review lane keeps its approve and poster =="
 rp lane new --repo "$RP_REPO" --lane rv --pattern review --idea x --input pr="$RP_PR" >/dev/null

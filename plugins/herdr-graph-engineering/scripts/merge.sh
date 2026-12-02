@@ -36,7 +36,8 @@
 # the writes (pr ready, pr merge) follow. GitHub cost: O(repositories), plus each merge's read:
 #   auto-merge is on for the lane (session.sh automerge; off by default); the pull request is
 #   recorded (lane.sh set --key pr, or a pr node); not a review lane; no open question; every
-#   node done with a pass, or skipped (a gate or a review only when the user skipped it: lane.sh node --status skipped --by user), with at least one
+#   node done with a pass, or skipped (a gate or a review only when the user skipped it: lane.sh node --status skipped --by user;
+#   a gate also when the engine skipped it while the gates setting is off, said as "(gates off)"), with at least one
 #   gate; each gate, and each review of the code (one that needs the last implementer node,
 #   directly or not; with no implementer node, every review), passed on the pull request's head,
 #   or on an older commit since which the lane's own diff is the same (src/owndiff.sh);
@@ -408,6 +409,9 @@ if [ -n "$bad" ]; then
     [ -n "$skip" ] || land=land
     no "nodes not passed: $bad" "${todo:-finish or retry them}" "$land"
 fi
+# a gate the engine skipped while the gates setting was off counts as passed: said as "(gates off)"
+gatesoff=""
+! jq -e 'any(.nodes | to_entries[]; .value.status == "skipped" and (.value.by // "") == "setting")' >/dev/null <<<"$l" || gatesoff=" (gates off)"
 # a hotfix lane has no gate: its implementer's one self-review is its check (patterns/hotfix.yaml)
 [ "$pattern" = hotfix ] || jq -e 'any(.graph[]; .gate)' >/dev/null <<<"$l" || no "the lane's graph has no gate: nothing was verified" "the user merges"
 # "ask <n>: ..." is the form of a missing brief ask (orchestrate, "Check the brief before done")
@@ -597,9 +601,9 @@ if [ "$cmd" = run ]; then
     pj_merge
 fi
 can_land
-verdict true "ready to merge$skipped" "merge.sh sweep"
+verdict true "ready to merge$skipped$gatesoff" "merge.sh sweep"
 if [ "$cmd" = check ]; then
-    printf 'MERGE READY %s %s %s%s\n' "$lane" "$url" "$head" "$skipped"
+    printf 'MERGE READY %s %s %s%s%s\n' "$lane" "$url" "$head" "$skipped" "$gatesoff"
     exit 0
 fi
 if [ "$(jq -r .isDraft <<<"$pj")" = true ]; then
@@ -619,13 +623,13 @@ merged_url="$url" hold=false
 gh_cache_patch "$repo" "$url" "$(jq -cn --arg now "$(now)" '{state: "MERGED", mergedAt: $now}')"
 verdict false "the pull request is MERGED" "engine.sh tick settles it"
 bash "$HERE/decide.sh" add --by merge --session "$session" --class merge --lane "$lane" --repo "$repo" \
-    --what "merged $url ($method) at ${head:0:7}" --why "$(if [ "$pattern" = hotfix ]; then echo "it is a hotfix lane (no gate; its implementer reviewed its own diff)"; else echo "its gate and reviews hold for that commit"; fi), and $passed" \
+    --what "merged $url ($method) at ${head:0:7}$gatesoff" --why "$(if [ "$pattern" = hotfix ]; then echo "it is a hotfix lane (no gate; its implementer reviewed its own diff)"; elif [ -n "$gatesoff" ]; then echo "its reviews hold for that commit and its gates were skipped while the gates setting is off"; else echo "its gate and reviews hold for that commit"; fi), and $passed" \
     --source "auto-merge $state" --reversible partly --undo "revert the merge with a new pull request" >/dev/null ||
     echo "NOT RECORDED: tell the user $url was merged" >&2
 bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --text "auto-merged $url at ${head:0:7}" >/dev/null 2>&1 || true
 # the engine reads the merged pull request and settles the lane (E.1, E.2)
 [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || bash "$HERE/engine.sh" tick --repo "$repo" --lane "$lane" >/dev/null 2>&1 || true
-printf 'MERGED %s %s%s\n' "$lane" "$url" "$skipped"
+printf 'MERGED %s %s%s%s\n' "$lane" "$url" "$skipped" "$gatesoff"
 # the merge stands whatever the update does
 bash "$HERE/self-update.sh" merged --shown --repo "$repo" --session "$session" --pr "$url" ||
     echo "SELF-UPDATE FAILED: tell the user; self-update.sh run --repo $repo tries again" >&2

@@ -92,7 +92,10 @@ case "$EVERY" in '' | *[!0-9]*) EVERY=60 ;; esac
 IDLE_EVERY="${HERDR_GRAPH_GH_IDLE_EVERY:-150}"
 case "$IDLE_EVERY" in "" | *[!0-9]*) IDLE_EVERY=150 ;; esac
 [ "$IDLE_EVERY" -ge "$EVERY" ] || IDLE_EVERY="$EVERY"
-GAP=15
+# the gap between two forced refreshes; HERDR_GRAPH_GH_GAP is for tests only (a slow machine's
+# tick can take longer than 15 s between their two refreshes)
+GAP="${HERDR_GRAPH_GH_GAP:-15}"
+case "$GAP" in "" | *[!0-9]*) GAP=15 ;; esac
 # the ETag gate (below): off unless HERDR_GRAPH_GH_ETAG=1
 ETAG_GATE=0
 [ "${HERDR_GRAPH_GH_ETAG:-0}" != 1 ] || ETAG_GATE=1
@@ -152,7 +155,7 @@ nwo_of() {
 # wants REPO: {urls: [...], branches: [...]}: what the open lanes of the repository need read now.
 # A recorded or mentioned pull request already known MERGED (or a final mentioned CLOSED) is left out.
 # The branch is wanted only for a lane that can open a pull request: a graph node with access write,
-# a pr node or an implementer agent (the rule of lane.sh's recorded_done), or a done criterion
+# a pr node or an implementer agent (the rule lane.sh node uses to set queued_at), or a done criterion
 # draft-pr or pr. A read-only lane (investigate, plan) keeps its urls.
 # Only YAML objects are lane files (the repository's done.yaml, a list, lives here too). A lane
 # file that yq or jq cannot read is never left out silently: "lane file F could not be read:

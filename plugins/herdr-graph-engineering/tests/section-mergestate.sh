@@ -12,10 +12,10 @@ M_CONFIG_OLD="${XDG_CONFIG_HOME:-}"; export XDG_CONFIG_HOME="$M_TMP/config"
 ms() { local s="$1"; shift; (cd "$M_REPO" && { [ "$s" != merge ] || gh_stub_cache "$M_REPO" "$M_TMP"; } && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_PLUGIN_ID && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$M_TMP" GH_STUB_DIR="$M_TMP" HERDR_ENV=1 NO_COLOR=1 && gh_run "$s" "$@"); }
 printf '{}' >"$M_TMP/state.json"
 mg() { git -C "$M_TMP/wt-$1" -c user.name=t -c user.email=t@t "${@:2}"; }
-mlane() { # lane pattern pr-number
+mlane() { # lane pattern pr-number [gate]
     git -C "$M_REPO" worktree add -q -b "feat/$1" "$M_TMP/wt-$1" main
     mg "$1" commit -q --allow-empty -m work
-    ms lane new --repo "$M_REPO" --lane "$1" --pattern "$2" --idea x --gate true --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
+    ms lane new --repo "$M_REPO" --lane "$1" --pattern "$2" --idea x --gate "${4:-true}" --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
     ms lane set --repo "$M_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$3" >/dev/null
     ms session automerge on --repo "$M_REPO" --lane "$1" --session graph >/dev/null
 }
@@ -52,7 +52,8 @@ check "with auto-merge off too" "the pull request is MERGED" "$(mcheck md)"
 printf '{}' >"$M_TMP/state.json"
 
 echo "== merge state: a ready gate that never ran is to be started =="
-mlane gt fast 2
+# a gate of "true" passes at once (engine.sh start_ready, #716): a real gate stays to be started
+mlane gt fast 2 "git status"
 mnode gt "done" impl pr
 mpr gt 2 OPEN
 check "the next action starts it" "nodes not passed: tests; next: start gate tests (gate.sh --detach)" "$(mcheck gt)"

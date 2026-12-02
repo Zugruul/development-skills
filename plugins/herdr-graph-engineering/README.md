@@ -137,6 +137,7 @@ Every setting is off by default unless the table says so.
 | `feedback-loop` | Lessons from lanes become improvement pull requests, never with task details. |
 | `ignore-ci-gates` | A failed or running GitHub CI check does not stop auto-merge. |
 | `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`) or your text. Each lane type has a default. |
+| `settings gates` | On by default. While off, the engine skips each ready gate node, and `merge.sh` counts the skip as passed. |
 
 Scopes, defaults and rules: [Settings](docs/settings.md).
 
@@ -164,3 +165,5 @@ bash plugins/herdr-graph-engineering/tests/run-tests.sh
 ```
 
 The tests are hermetic: throwaway repositories and a stub `herdr`, no live session.
+
+To run only some sections, name them: `bash plugins/herdr-graph-engineering/tests/run-tests.sh gate e2e-code`. More: [Scripts](docs/scripts.md#tests).

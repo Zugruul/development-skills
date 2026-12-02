@@ -353,18 +353,22 @@ onew lim pair
 for i in 1 2 3; do onode lim impl "done" >/dev/null; onode lim tests failed >/dev/null; ol retry --lane lim --node tests >/dev/null; done
 onode lim impl "done" >/dev/null; onode lim tests failed >/dev/null; ol retry --lane lim --node tests >/dev/null 2>&1
 check "at the retry limit the failed goal shows" "last tests Gate passes: npm test fail" "$(line lim)"
+# a gate of "true" passes at once in a tick (engine.sh, #716), and status.sh ticks too: these lanes
+# run a real gate command, which the engine cannot start (the lanes own no workspace), and the
+# writes run without the tick; the checks are of the recorded goals only
+export HERDR_GRAPH_IN_TICK=1
 printf 'when: "x"\nnodes:\n  a: {agent: implementer, brief: "{idea}"}\n  t: {gate: "{gate}", needs: [a], retry: {to: a, max: 1}}\n  b: {agent: implementer, brief: "{idea}"}\ndone: [report]\n' >"$O_TMP/par.yaml"
-og lane new --repo "$O_REPO" --lane par --pattern-file "$O_TMP/par.yaml" --idea x --gate true >/dev/null
+og lane new --repo "$O_REPO" --lane par --pattern-file "$O_TMP/par.yaml" --idea x --gate "git status" >/dev/null
 onode par a "done" >/dev/null; onode par t failed >/dev/null; ol retry --lane par --node t >/dev/null
 onode par a "done" >/dev/null; onode par t failed >/dev/null; ol retry --lane par --node t >/dev/null 2>&1
 onode par b running --goal "other branch" >/dev/null
 check "an open goal on another branch comes first" "current b other branch " "$(line par)"
 sleep 1
 onode par b "done" >/dev/null
-check "a later pass on another branch does not hide the retry limit's failure" "last t Gate passes: true fail" "$(line par)"
+check "a later pass on another branch does not hide the retry limit's failure" "last t Gate passes: git status fail" "$(line par)"
 
 printf 'when: "x"\nnodes:\n  a: {agent: implementer, brief: "{idea}"}\n  t: {gate: "{gate}", needs: [a], retry: {to: a, max: 3}}\n  c: {agent: reviewer, needs: [a], brief: "{idea}"}\n  d: {agent: implementer, brief: "{idea}"}\ndone: [report]\n' >"$O_TMP/par2.yaml"
-og lane new --repo "$O_REPO" --lane par2 --pattern-file "$O_TMP/par2.yaml" --idea x --gate true >/dev/null
+og lane new --repo "$O_REPO" --lane par2 --pattern-file "$O_TMP/par2.yaml" --idea x --gate "git status" >/dev/null
 onode par2 a "done" >/dev/null
 onode par2 c running --goal "beside" >/dev/null
 onode par2 d running --goal "outside" >/dev/null
@@ -374,7 +378,8 @@ ol retry --lane par2 --node t >/dev/null
 check "a node outside the reset set keeps its goal" "current d outside " "$(line par2)"
 onode par2 d waiting >/dev/null
 onode par2 d "done" >/dev/null
-check "a reset goal does not hide the failure" "last t Gate passes: true fail" "$(line par2)"
+check "a reset goal does not hide the failure" "last t Gate passes: git status fail" "$(line par2)"
+unset HERDR_GRAPH_IN_TICK
 
 hnew hq
 ol ask --lane hq --node approve --kind human --text "OK to go?" >/dev/null

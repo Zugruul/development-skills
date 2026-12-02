@@ -58,6 +58,15 @@ lane_close_fixture() { # runner repo lane: close a lane the checked way (a test 
     HERDR_GRAPH_ENGINE_CLOSE=1 "$1" lane close --repo "$2" --lane "$3" --permission "test fixture"
 }
 
+lane_nudged_fixture() { # runner repo lane node: the node's current run was nudged once already (the
+    # note engine.sh nudge_stopped writes, #716), so a stopped agent stays stopped for the orchestrator
+    # and no tick prompts it again (a test fixture, written with no tick)
+    local f run
+    f="$(git -C "$2" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/$3.yaml"
+    run="$(yq -r ".nodes[\"$4\"].run // \"\"" "$f")"
+    HERDR_GRAPH_IN_TICK=1 "$1" lane note --repo "$2" --lane "$3" --node "$4" --text "nudged $4 run $run" >/dev/null
+}
+
 lane_closed_file() { # repo lane: an old lane file closed while it was open (before only a DONE lane
     # could close): moved to closed/ with its state, as old data
     local d

@@ -60,7 +60,7 @@ measure.sh [--json]                                     how the lanes went: outc
 bash plugins/herdr-graph-engineering/tests/run-tests.sh
 ```
 
-Hermetic: throwaway repositories and a stub `herdr`; no live session.
+Hermetic: throwaway repositories and a stub `herdr`; no live session. Each `section-*.sh` runs in its own process, the largest first, as many at a time as the machine has CPUs (`--jobs N`, `HERDR_GRAPH_TEST_JOBS`), each with a hard time limit (`--timeout S`, `HERDR_GRAPH_TEST_TIMEOUT`, default 900 s) that ends in one FAIL line. Name sections to run only those: `run-tests.sh gate e2e-code`. Each section prints a `SECTION <name> <seconds>s` line, and the run ends with the 10 slowest. The `section-e2e-*.sh` sections (helpers in `tests/_e2e.sh`) drive every lane type from `lane.sh new` to closed through the real `engine.sh tick`, with stub herdr, gh and agents; a check marked `KNOWN` is a real engine bug kept visible, not counted, and fails once the bug is fixed.
 
 ## Measuring
 

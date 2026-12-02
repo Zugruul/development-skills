@@ -66,7 +66,9 @@ list="$(herdr agent list 2>/dev/null)" || die "NOT PRUNED: herdr does not say wh
 plan="$(jq -r --argjson l "$list" --arg self "${HERDR_PANE_ID:-}" '
     def runkey: (.run // "0-0") | split("-") | [(.[0] | tonumber? // 0), (.[1] | tonumber? // 0)];
     . as $f
-    | def passed($k): ($f.nodes[$k] // {}) as $s | ($s.status == "skipped") or ($s.status == "done" and (($s.result // "") | IN("", "pass")));
+    | def passed($k): ($f.nodes[$k] // {}) as $s | ($s.status == "skipped") or ($s.status == "done" and (($s.result // "") | IN("", "pass")))
+          # a node whose input the lane does not have never runs (ready.sh: SKIP, input not given): its edge cannot fire
+          or ((($f.graph[$k].input // null) != null) and (($f.inputs[$f.graph[$k].input] // "") | IN("", "none")));
       def down($s): [$s] + ([($f.graph // {}) | to_entries[] | select((.value.needs // []) | index($s)) | .key] | map(down(.)) | add // []);
     [(.nodes // {}) | to_entries[] | select((.value.agent // "") != "")
        | {node: .key, agent: .value.agent, status: (.value.status // ""), key: (.value | runkey)}] as $ns

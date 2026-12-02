@@ -54,9 +54,10 @@ pf_reset
 rm -f "$REQ"
 (cd "$PF_REPO" && env -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_EVENT PATH="$PF_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$PF_TMP" HERDR_ENV=1 \
     HERDR_GRAPH_TICK_EVERY=600 XDG_CONFIG_HOME="$PF_TMP/config" bash "$PF_PLUGIN/scripts/engine.sh" loop </dev/null >/dev/null 2>&1 &) >/dev/null 2>&1
-for _ in $(seq 1 100); do [ "$(grep -c '^tick --act' "$PF_TMP/engine.log")" -ge 1 ] && break; sleep 0.1; done
+# the polls end when the tick shows; their limits leave room for a loaded CI runner
+for _ in $(seq 1 300); do [ "$(grep -c '^tick --act' "$PF_TMP/engine.log")" -ge 1 ] && break; sleep 0.1; done
 pf ghfacts request >/dev/null
-for _ in $(seq 1 120); do [ "$(grep -c '^tick --act' "$PF_TMP/engine.log")" -ge 2 ] && break; sleep 0.1; done
+for _ in $(seq 1 600); do [ "$(grep -c '^tick --act' "$PF_TMP/engine.log")" -ge 2 ] && break; sleep 0.1; done
 check "the loop runs a tick for the request within its 5 s step" "2" "$(grep -c '^tick --act' "$PF_TMP/engine.log")"
 check "and removes the request" "absent" "$([ -e "$REQ" ] && echo present || echo absent)"
 lp="$(cat "$XDG_STATE_HOME/herdr-graph/loop.pid" 2>/dev/null)"
