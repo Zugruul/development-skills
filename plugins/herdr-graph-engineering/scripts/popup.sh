@@ -66,7 +66,17 @@ answer)
     if [ -z "$answer" ]; then
         exit 0
     fi
-    if herdr agent prompt "$owner" "Answer for lane $lane, to: \"$q\" -- $answer" >/dev/null 2>&1; then
+    # the message names its kind (references/start-item.md, "Answers typed in the panel"): the lane's
+    # one open recorded question by its id; a question line with no single recorded question is a
+    # legacy item, never recorded with lane.sh answer
+    rq="$(jq -c '[(.questions // [])[] | select(.answer == null)] | if length == 1 then .[0] | {id, node: (.node // "-")} else null end' <<<"$l")"
+    at="--repo $(printf '%q' "$repo") --lane $(printf '%q' "$lane")"
+    if [ "$rq" != null ] && [ -n "$rq" ]; then
+        msg="Answer for lane $lane, recorded question $(jq -r .id <<<"$rq") (node $(jq -r .node <<<"$rq"), \"$q\"): $answer. Record it with lane.sh answer $at --id $(jq -r .id <<<"$rq") --text \"<the answer>\", then send it to the node's agent."
+    else
+        msg="Answer for lane $lane, legacy item (no question id, no agent: \"$q\"): $answer. It is no recorded question: find the asking agent (lane.sh item $at), send it the answer, then lane.sh note $at --text \"<the answer>\". Never lane.sh answer."
+    fi
+    if herdr agent prompt "$owner" "$msg" >/dev/null 2>&1; then
         printf '\n  %sSent to %s.%s\n' "$S_GREY" "$owner" "$S_FG"
         sleep 1
     else

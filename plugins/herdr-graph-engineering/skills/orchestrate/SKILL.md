@@ -120,7 +120,7 @@ Node kinds, gates, results, events and the tab rules: [Running nodes and events]
 
 Report in the format of `../../references/report.md` (TL;DR first) after any lane changes section, when the user asks, and when you stop. For a running gate, report its progress line from `status.sh`; for a finished one, its failing tests and any checkout change it made. Run `drift.sh` (section 4) and the cleanup check (section 6) before each report, and record what they show: no lane is reported WORKING while its agent waits or has finished. How the lanes went overall: `report.md`, "Measuring". After every lane change also run `bash "../../scripts/status.sh" --tokens` (it writes each lane agent's step into Herdr's sidebar), and `herdr plugin action invoke herdr-graph-engineering.graph.refresh` when the panel is installed.
 
-An answer typed in the panel arrives as a message starting `Answer for lane <lane>`: record it (`lane.sh answer`) before any other step, then treat it as typed here. A message starting `Start NEEDS YOU item` comes from the panel's `[start]`: follow "Start NEEDS YOU item" in `../../references/start-item.md`.
+An answer typed in the panel arrives as a message starting `Answer for lane <lane>, <kind>`. A `recorded question <id>`: record it (`lane.sh answer --id <id>`) before any other step, then treat it as typed here. A `live ask` or a `legacy item` is no recorded question: never `lane.sh answer`; follow "Answers typed in the panel" in `../../references/start-item.md`. A message starting `Start NEEDS YOU item` comes from the panel's `[start]`: follow "Start NEEDS YOU item" in `../../references/start-item.md`.
 
 ## When you need the user yourself
 
