@@ -64,14 +64,24 @@ function noOwner(item: StartItem): string {
   return `no orchestrator owns ${item.kind === 'session-need' ? item.session : item.lane.lane}; start it in its chat`;
 }
 
-/** The answer as the orchestrator gets it: lane, question id, node and title, and how to record it. The panel never writes the lane file. */
+/**
+ * The answer as the orchestrator gets it. Its start names the kind, and the orchestrate skill
+ * (references/start-item.md, "Answers typed in the panel") has one rule per kind:
+ * - "Answer for lane L, recorded question N": lane.sh answer --id N, then the node's agent;
+ * - "Answer for lane L, live ask of node N, agent A, ask G": to that agent only, then lane.sh note;
+ * - "Answer for lane L, legacy item": an older view's question line, no id and no agent: lane.sh note.
+ * Only a recorded question is ever recorded with lane.sh answer. The panel never writes the lane file.
+ */
 export function answerPrompt(lane: Lane, ref: RequestRef, title: string, text: string): string {
-  if (ref.kind === 'line') return `Answer for lane ${lane.lane}, to: "${lane.question}": ${text}`;
+  const at = `--repo ${shellWord(lane.root)} --lane ${shellWord(lane.lane)}`;
+  if (ref.kind === 'line') {
+    return `Answer for lane ${lane.lane}, legacy item (no question id, no agent: "${lane.question}"): ${text}. It is no recorded question: find the asking agent (lane.sh item ${at}), send it the answer, then lane.sh note ${at} --text "<the answer>". Never lane.sh answer.`;
+  }
   if (ref.kind === 'live') {
-    return `Answer for lane ${lane.lane}, to the live ask of node ${ref.node} (agent ${ref.agent}, "${title}"): ${text}. It is no recorded question: type it to agent ${ref.agent}, then note it with lane.sh note --repo ${shellWord(lane.root)} --lane ${lane.lane}.`;
+    return `Answer for lane ${lane.lane}, live ask of node ${ref.node}, agent ${ref.agent}, ask ${ref.gen} ("${title}"): ${text}. It is no recorded question: send it to agent ${ref.agent} only (herdr agent prompt ${shellWord(ref.agent)} "<the answer>"), then lane.sh note ${at} --node ${shellWord(ref.node)} --text "<the answer>". Never lane.sh answer.`;
   }
   const q = lane.questions.find((x) => x.id === ref.id);
-  return `Answer for lane ${lane.lane}, question ${ref.id} (node ${q?.node || '-'}, "${title}"): ${text}. Record it with lane.sh answer --repo ${shellWord(lane.root)} --lane ${lane.lane} --id ${ref.id}.`;
+  return `Answer for lane ${lane.lane}, recorded question ${ref.id} (node ${q?.node || '-'}, "${title}"): ${text}. Record it with lane.sh answer ${at} --id ${ref.id} --text "<the answer>", then send it to the node's agent.`;
 }
 
 export {focusTarget};

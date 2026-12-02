@@ -5,7 +5,7 @@
 // memory: after a restart the engine's state shows, which is the truth.
 
 import {duration, laneKey, waitsForUser} from './derive.js';
-import {addressedRequestKey, liveLine} from './requests.js';
+import {addressedRequestKey, liveAskKey, liveLine} from './requests.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import type {Effect} from '../state/update.js';
 
@@ -38,7 +38,7 @@ export function reconcile(map: Addressed, snap: ViewSnapshot): Addressed {
   const open = new Set<string>();
   for (const l of snap.lanes) {
     for (const q of l.questions) open.add(`lane-question:${laneKey(l)}:${q.id}`);
-    for (const a of l.asks ?? []) open.add(`live-ask:${laneKey(l)}:${a.node}:${a.agent}`);
+    for (const a of l.asks ?? []) open.add(liveAskKey(l, a));
   }
   for (const n of snap.needs) open.add(`session-need:${n.session}:${n.id}`);
   const kept = new Map([...map].filter(([k]) => open.has(k)));
@@ -60,16 +60,15 @@ export function applyAddressed(snap: ViewSnapshot, map: Addressed, now: number):
 function laneShown(l: Lane, map: Addressed, live: (k: string) => {at: number; how: string} | undefined, now: number): Lane {
   // the lane's addressable requests, by their key in the map: recorded questions and live asks
   const qKey = (id: number): string => `lane-question:${laneKey(l)}:${id}`;
-  const aKey = (node: string, agent: string): string => `live-ask:${laneKey(l)}:${node}:${agent}`;
   const items = [
     ...l.questions.map((q) => ({key: qKey(q.id), node: q.node})),
-    ...(l.asks ?? []).map((x) => ({key: aKey(x.node, x.agent), node: x.node})),
+    ...(l.asks ?? []).map((x) => ({key: liveAskKey(l, x), node: x.node})),
   ];
   const hidden = items.filter((i) => live(i.key));
   const stale = items.filter((i) => map.has(i.key) && !live(i.key));
   if (!hidden.length && !stale.length) return l;
   const questions = l.questions.filter((q) => !live(qKey(q.id)));
-  const asks = l.asks === undefined ? undefined : l.asks.filter((x) => !live(aKey(x.node, x.agent)));
+  const asks = l.asks === undefined ? undefined : l.asks.filter((x) => !live(liveAskKey(l, x)));
   const attention = [...l.attention, ...stale.map((i) => `answer sent ${ago(map.get(i.key)?.at ?? now, now)} ago; still open (the orchestrator has not recorded it)`)];
   if (!hidden.length) return {...l, attention};
   const newest = Math.max(...hidden.map((i) => live(i.key)?.at ?? 0));

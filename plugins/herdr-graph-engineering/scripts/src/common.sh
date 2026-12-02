@@ -390,9 +390,32 @@ LSTATUS_JQ='def lstatus: if .state == "closed" then "closed" elif .state == "don
 TITLE_JQ='def short_title($title; $text):
     if ($title // "") != "" then $title
     else ((($text // "") | split("\n")[0]) // "" | [splits("\\s+") | select(. != "")]) as $w
-        | ($w[:5] | join(" ")) + (if ($w | length) > 5 then "…" else "" end) end;'
+        | ($w[:5] | join(" ")) + (if ($w | length) > 5 then "…" else "" end) end;
+# ask_gen: the generation of a live ask, a short hash (djb2, 32 bits) of its text, the agent'"'"'s run and
+# its Herdr state seq: stable across reads, new for the agent'"'"'s next ask (the panel keys a live ask by it)
+def ask_gen($text; $run; $seq):
+    "a" + ("\($text)\u001f\($run // "")\u001f\($seq // "")" | explode | reduce .[] as $c (5381; (. * 33 + $c) % 4294967296) | tostring);'
 lane_status() { # lane file -> open, done or closed
     case "$(yq -r '.state // ""' "$1" 2>/dev/null)" in
         closed) echo closed ;; done) echo "done" ;; *) echo open ;;
     esac
+}
+
+# newest_scripts: the scripts folder of the newest installed copy of this plugin beside this one (a
+# client's plugin cache keeps one folder per version), else this one (a checkout updated in place)
+newest_scripts() {
+    local name best="$HERE" bestv v d
+    name="$(jq -r '.name // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
+    bestv="$(jq -r '.version // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
+    [ -n "$name" ] || { printf '%s\n' "$HERE"; return; }
+    for d in "$HERE"/../../*/; do
+        d="${d%/}"
+        [ -f "$d/scripts/engine.sh" ] && [ "$(jq -r '.name // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)" = "$name" ] || continue
+        v="$(jq -r '.version // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)"
+        [ -n "$v" ] || continue
+        if version_gt "$v" "$bestv"; then
+            best="$(cd "$d/scripts" && pwd)" bestv="$v"
+        fi
+    done
+    printf '%s\n' "$best"
 }

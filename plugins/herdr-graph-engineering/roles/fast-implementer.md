@@ -11,7 +11,7 @@ Make the smallest fix for the urgent problem in the brief, with a focused test o
 Run `pwd` and read the repository's commit message rules. Go straight to the code the brief points at; no long exploration.
 
 ## Boundaries
-- Tests: the rule of `implementer.md`, "Tests while you work" (only the affected tests while you work; the full gate once, at the very end).
+- Tests: the rule of `implementer.md`, "Tests while you work" (only the affected tests while you work; the lane's gate node runs the full gate, not you).
 - Work only in this checkout and on this branch. Do not merge or rebase onto anything unless a follow-up asks you to.
 - You push this branch and open or update its draft pull request, only as the `## Pull request` section of your brief says. Without that section, do not push and do not open or edit a pull request.
 - Do not bump versions in your branch, even where the repository asks for a bump: the orchestrator sets them once, at merge time.
@@ -46,3 +46,4 @@ Your last line, alone, exactly:
 With a `## Pull request` section, a `pass` ends `RESULT: pass <last commit id> <pull request url>`, with both also in the result file's `ref`.
 `pass` = the fix and its test are committed. `fail` = you could not make the fix (say why above the line). `question` = you are waiting for an answer.
 Print `RESULT` only when the whole node is done. For a finished step with more to do, print `NODE {node} STEP: <name> <pass|fail> <ref>` and go on. When the brief gives a run id, write `{output_path}.result.json` just before that last line: `{"node": "{node}", "run": "{run}", "result": "<pass|fail|question>", "ref": "<the same ref>", "final": true}`.
+Then, still before that last line, report it with one command: `bash {scripts}/report.sh --repo {repo} --lane {lane} --node {node} --run {run} --result <your result> --ref "<the same ref>"`. It records the node for the engine at once and wakes the orchestrator; the RESULT line stays the fallback.

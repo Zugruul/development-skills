@@ -248,7 +248,7 @@ function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx
     const r = l ? findRequest(l, row.ref) : undefined;
     if (!l || !r) return [{...state, message: 'that request is gone'}, null];
     if (r.ref.kind === 'question') return go({kind: 'lane-question', id: r.ref.id, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
-    if (r.ref.kind === 'live') return go({kind: 'live-ask', id: null, node: r.node, agent: r.agent, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
+    if (r.ref.kind === 'live') return go({kind: 'live-ask', id: null, node: r.node, agent: r.agent, gen: r.ref.gen, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
     return go({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: r.text, since: l.state_since}, l.owner);
   }
   if (row?.kind === 'title' && row.dismiss.kind === 'orch') {

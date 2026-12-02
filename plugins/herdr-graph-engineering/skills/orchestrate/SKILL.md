@@ -90,12 +90,13 @@ Ideas can arrive at any time, also while lanes run. Several ideas in one message
 The engine moves every lane; you do what its lines name. After every event, every answer and every lane write (the timer also ticks each minute):
 
 1. Run `bash "../../scripts/engine.sh" tick`. It reconciles each open lane (priority, then first come), starts what it can itself and prints one line per lane: `OK <lane> <shown>`, `DID <lane> <what>`, `WAIT <lane> <why>; next: <who>`, `ASK <lane> ...`, `DO <lane> <action>; why: ...`, `FORWARD ...`. It never marks a draft ready or merges: the timer's tick does, or `engine.sh tick --act` now.
-2. Do every `DO` line, in order:
+2. Do every `DO` line, in order. Each wakes you once as an event `do-<action>`:
 
 | DO line | What you do |
 | --- | --- |
 | `start <node> <role>; why: ...` | fix the cause, then `engine.sh start --lane L --node N [--kind K]` (the same code the tick runs) |
-| `gate <node>` | open a gate tab ([Running nodes](../../references/running.md)), `lane.sh set --key gate_pane`, the tick starts it |
+| `gate <node>; why: ...` | the engine opens the gate tab itself (a gate of `true` passes at once); the line says why it could not: fix that, or open one ([Running nodes](../../references/running.md)) and `lane.sh set --key gate_pane` |
+| `look; why: its tick step ...` | the lane's tick step failed or ran past its budget and was stopped: `engine.sh why --lane L`, then act |
 | `ask <node>: <question>` | the human node's question (below) |
 | `second-opinion <node>` | AFK with auto-merge: a second opinion decides (the `settings` skill, `afk`) |
 | `start impl; ... follow-up: merge origin/<base> ...` | send the implementer that follow-up (`brief.sh`) |
@@ -103,7 +104,7 @@ The engine moves every lane; you do what its lines name. After every event, ever
 | `stuck in <state> ...; <action>` | do the recovery action it names |
 | `brief <node>` | send the named brief file with `brief.sh` |
 | `await-env <node>; why: ...` | run the `await-env.sh` it names (running.md, "Browser check") |
-| `record <node> <result> <ref>` | check it and record it now (running.md, "An agent settled"); action items: closing.md |
+| `record <node> <result> <ref>` | the engine records agent nodes itself (report file or `report.sh`); else check it and record it now (running.md, "An agent settled"); action items: closing.md |
 
 3. Put every `ASK` line and every open question to the user at once (section "When you need the user yourself"); a `FORWARD` line first ([Reviews](../../references/reviews.md)).
 4. `engine.sh why --lane L` says in one line what a lane waits for and who acts.
@@ -120,7 +121,7 @@ Node kinds, gates, results, events and the tab rules: [Running nodes and events]
 
 Report in the format of `../../references/report.md` (TL;DR first) after any lane changes section, when the user asks, and when you stop. For a running gate, report its progress line from `status.sh`; for a finished one, its failing tests and any checkout change it made. Run `drift.sh` (section 4) and the cleanup check (section 6) before each report, and record what they show: no lane is reported WORKING while its agent waits or has finished. How the lanes went overall: `report.md`, "Measuring". After every lane change also run `bash "../../scripts/status.sh" --tokens` (it writes each lane agent's step into Herdr's sidebar), and `herdr plugin action invoke herdr-graph-engineering.graph.refresh` when the panel is installed.
 
-An answer typed in the panel arrives as a message starting `Answer for lane <lane>`: record it (`lane.sh answer`) before any other step, then treat it as typed here. A message starting `Start NEEDS YOU item` comes from the panel's `[start]`: follow "Start NEEDS YOU item" in `../../references/start-item.md`.
+An answer typed in the panel arrives as a message starting `Answer for lane <lane>, <kind>`. A `recorded question <id>`: record it (`lane.sh answer --id <id>`) before any other step, then treat it as typed here. A `live ask` or a `legacy item` is no recorded question: never `lane.sh answer`; follow "Answers typed in the panel" in `../../references/start-item.md`. A message starting `Start NEEDS YOU item` comes from the panel's `[start]`: follow "Start NEEDS YOU item" in `../../references/start-item.md`.
 
 ## When you need the user yourself
 
