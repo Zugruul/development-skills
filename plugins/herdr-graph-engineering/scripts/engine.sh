@@ -790,6 +790,10 @@ auto_record() {
                 why="$url"
                 printf 'DO %s record %s %s %s; why: %s\n' "$n" "$node" "$kind" "${ref:--}" "${why:-recording it failed}"
             fi
+        elif [ "$kind" = pass ] && [ "$role" = poster ]; then
+            # a post step is done only after post-check.sh verified the post (lane.sh refuses it
+            # before): the DO line names that check, filled in from the poster's report and the round
+            post_check_do "$r" "$n" "$node" "$ref" "$lj"
         elif [ -n "$role" ] && { { [ -n "$ref" ] && [ -f "$ref" ]; } || [ "$src" = report ]; } &&
             record_node "$r" "$n" "$sess" "$node" "$ref" "its agent finished with its report" "$kind"; then
             # every other agent node (review, impl-review, plan review, assert, a plan's changes or fail):
@@ -812,6 +816,25 @@ auto_record() {
     lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "$(reason_for "$lj" "done" "$ve")" >/dev/null &&
         printf 'DID %s state %s -> done\n' "$n" "$(jq -r '.state // ""' <<<"$lj")"
     return 0
+}
+
+# post_check_do REPO LANE NODE REF LANE-JSON: the DO line for a poster's pass: post-check.sh with the
+# review id from its report (a pullrequestreview-<id> or reviews/<id> URL), its summary
+# (<report>.summary.md) and the posting file (<report>.posting.md, else the reviewed node's report)
+post_check_do() {
+    local r="$1" n="$2" node="$3" ref="$4" lj="$5" id="" sum posting src
+    if [ -n "$ref" ] && [ -f "$ref" ]; then
+        id="$(grep -oE 'pullrequestreview-[0-9]+|/reviews/[0-9]+' "$ref" | head -1 | grep -oE '[0-9]+$')"
+    fi
+    sum="$ref.summary.md"; [ -f "$sum" ] || sum="<the summary file>"
+    posting="$ref.posting.md"
+    if [ ! -f "$posting" ]; then
+        src="$(jq -r --arg n "$node" '(.graph[$n].needs // [])[0] // ""' <<<"$lj")"
+        posting="$(jq -r --arg s "$src" '.nodes[$s].ref // ""' <<<"$lj")"
+        [ -n "$posting" ] || posting="<the posting file>"
+    fi
+    printf 'DO %s record %s pass %s; verify the post first: post-check.sh --repo %s --lane %s --node %s --review %s --summary %s --posting %s (it records the post), then lane.sh node --repo %s --lane %s --node %s --status done --result pass --ref %s\n' \
+        "$n" "$node" "${ref:--}" "$r" "$n" "$node" "${id:-<the review id in $ref>}" "$sum" "$posting" "$r" "$n" "$node" "${ref:--}"
 }
 
 # nudge_stopped REPO FILE: a running agent node whose agent settled with no RESULT line and no work
@@ -1853,11 +1876,16 @@ stuck() {
     local r="$1" f="$2" st="$3" n lj lim plan ast
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
-    # a monitor lane is watching: its agent waits between checks (Herdr may show it done), so the
-    # stuck timer, its "push your commit" ping and its question never apply while it works
-    case "$st" in planning | working | reviewing) [ "$(jq -r '.pattern // ""' <<<"$lj")" != monitor ] || return 0 ;; esac
-    lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600}
+    lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600, monitor: 3600}
         + ($e | split(",") | map(select(contains("=")) | split("=") | {(.[0]): (.[1] | tonumber)}) | add // {})')"
+    # a monitor node is watching: its agent waits between checks (Herdr may show it done or working),
+    # so its clock is its last check line (its report written, a STEP line), never the lane's age
+    case "$st" in planning | working | reviewing)
+        if jq -e '.pattern == "monitor" or (. as $l | any((.graph // {}) | to_entries[]; .value.agent == "monitor" and ($l.nodes[.key].status // "") == "running"))' >/dev/null 2>&1 <<<"$lj"; then
+            stuck_monitor "$r" "$lj" "$st" "$lim"
+            return 0
+        fi ;;
+    esac
     case "$st" in
         landable | merged | done) lane_sh withdraw --repo "$r" --lane "$n" --kind advice >/dev/null 2>&1 ;;
         # the planning advice ends when the plan is approved (the lane left planning)
@@ -1919,7 +1947,9 @@ stuck() {
                 steer*) action="$steered" ;;
                 planning | working | reviewing)
                     # a node that writes no code (a reviewer, an investigator, a monitor) has a report, not a commit
-                    if [ -n "$agent" ] && { [ "$(jq -r --arg n "$node" '.graph[$n].access // ""' <<<"$lj")" = write ] ||
+                    if [ -n "$agent" ] && [ "$(jq -r --arg n "$node" '.graph[$n].agent // ""' <<<"$lj")" = poster ]; then
+                        action="ping $node $agent: post the review round, write your report and its RESULT line (the orchestrator then runs post-check.sh), or say what blocks you"
+                    elif [ -n "$agent" ] && { [ "$(jq -r --arg n "$node" '.graph[$n].access // ""' <<<"$lj")" = write ] ||
                         jq -r --arg n "$node" '.graph[$n].agent // ""' <<<"$lj" | grep -q implementer; }; then
                         action="ping $node $agent: push your finished commit, or say what blocks you"
                     elif [ -n "$agent" ]; then action="ping $node $agent: write your report and its RESULT line, or say what blocks you"
@@ -1939,6 +1969,44 @@ stuck() {
             printf 'ASK %s retried %s times in %s\n' "$n" "$a" "$b" ;;
         esac
     done <<<"$plan"
+}
+
+# stuck_monitor REPO LANE-JSON STATE LIMITS: the stuck rule of a watching monitor node (item 28). Its
+# clock starts at its last check line: the newest of its run's start, its report file written (the
+# node's output), a STEP line of it, and an answer to a stuck question (an answer restarts the count).
+# Past the monitor limit (HERDR_GRAPH_STUCK monitor=S, default 3600): one recovery ping for its next
+# check line, never a push; past one more limit with no check line, one stuck question.
+stuck_monitor() {
+    local r="$1" lj="$2" st="$3" lim="$4" n node agent out mt=0 skew="${HERDR_GRAPH_TEST_SKEW:-0}" kind a
+    case "$skew" in "" | *[!0-9]*) skew=0 ;; esac
+    n="$(jq -r .lane <<<"$lj")"
+    node="$(jq -r '. as $l | [(.graph // {}) | keys_unsorted[] | select(($l.nodes[.].status // "") == "running")][0] // ""' <<<"$lj")"
+    [ -n "$node" ] || return 0
+    agent="$(jq -r --arg n "$node" '.nodes[$n].agent // ""' <<<"$lj")"
+    out="$(jq -r --arg n "$node" '.nodes[$n].output // ""' <<<"$lj")"
+    [ -z "$out" ] || [ ! -f "$out" ] || mt="$(mtime_of "$out")"
+    IFS=$'\t' read -r kind a < <(jq -r --arg n "$node" --argjson lim "$lim" --argjson mt "${mt:-0}" --argjson now "$(( $(date +%s) + skew ))" '
+        def ts: split(" ")[0] | (try fromdate catch null);
+        def iso: try fromdate catch null;
+        ([ (.nodes[$n].run // "" | split("-")[0] | tonumber? // empty), $mt,
+           ((.nodes[$n].steps // [])[] | .at // "" | iso | select(. != null)),
+           ((.questions // [])[] | select(.kind == "stuck" and .answer != null) | .answered_at // "" | iso | select(. != null)) ] | max // $now) as $last
+        | ([(.history // [])[] | select(test("note: stuck: recovery")) | ts | select(. != null)] | max) as $rec
+        | ($lim.monitor // 3600) as $l
+        | if ($now - $last) > $l then
+              (if $rec == null or $rec < $last then "recover\t\(($now - $last) / 60 | floor) min"
+               elif ($now - $rec) > $l and ([(.questions // [])[] | select(.kind == "stuck" and .answer == null)] | length) == 0 then "ask\t\(($now - $last) / 60 | floor) min"
+               else "" end)
+          else "" end' <<<"$lj")
+    case "$kind" in
+        recover)
+            printf 'DO %s stuck in %s %s; ping %s %s: write your next check line to your report, or say what blocks you; last: no check line\n' "$n" "$st" "$a" "$node" "${agent:--}"
+            lane_sh note --repo "$r" --lane "$n" --text "stuck: recovery (ping $node ${agent:--}: write your next check line)" >/dev/null ;;
+        ask)
+            lane_sh ask --repo "$r" --lane "$n" --kind stuck --text "stuck in $st $a: monitor $node wrote no check line" >/dev/null 2>&1
+            printf 'ASK %s stuck in %s %s\n' "$n" "$st" "$a" ;;
+    esac
+    return 0
 }
 
 # hold_release REPO DIR FILE: a user hold that names what releases it (a lane or a pull request
