@@ -592,15 +592,31 @@ node)
     sums="$(goal_sums "$file" "$ref" "$output" "$from")"
     last_id="$(read_json "$file" | jq '[(.goals // [])[].id] | max // 0')"
     node_head="$head"
-    if [ -z "$node_head" ] && [ "$status" = "done" ]; then
-        b="$(yq -r '.branch // ""' "$file")"
-        [ -z "$b" ] || node_head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$b")" || node_head=""
+    b="$(yq -r '.branch // ""' "$file")" bhead=""
+    [ -z "$b" ] || bhead="$(git -C "$repo" rev-parse --verify -q "refs/heads/$b")" || bhead=""
+    # nothing after a review starts while its round is not posted (src/state.sh post_blocked)
+    if [ "$status" = running ]; then
+        held="$(read_json "$file" | jq -r --arg n "$node" "$STATE_JQ"'. as $l | select(post_blocked($n)) | [held_reviews[] | (. as $r | "\($l | post_step_of($r)) posts the round of \($r)")] | join(", ")')"
+        [ -z "$held" ] || die "POST FIRST: $held; $node starts after it is verified (post-check.sh) or skipped" 6
     fi
+    # a review is of the head it started at (start_head, recorded at --status running): its done
+    # record keeps that head, and another --head is refused
+    shead="$(read_json "$file" | jq -r --arg n "$node" 'if ((.graph[$n].agent // "") | IN("reviewer", "pr-reviewer")) then .nodes[$n].start_head // "" else "" end')"
+    if [ "$status" = "done" ] && [ -n "$shead" ]; then
+        [ -z "$node_head" ] || [ "$node_head" = "$shead" ] ||
+            die "HEAD MISMATCH: $node started at $shead, not $node_head; a review is of the head it started at: run it again for a new round" 6
+        node_head="$shead"
+    fi
+    [ -n "$node_head" ] || [ "$status" != "done" ] || node_head="$bhead"
     msg="$node $status${by:+ by $by}${result:+ $result}${exitc:+ EXIT=$exitc}${ref:+ $ref}${tab:+ tab $tab}${note:+ - $note}"
     update "$GOAL_JQ"'(.nodes[$n]) as $old
         | (if $s == "running" and ($old.status != "running" or ($old.run // "") == "" or ($a != "" and $a != ($old.agent // "")))
            then .nodes[$n] |= (.run = $run | del(.steps)) else . end)
         | (if $s == "running" then del(.disposed) else . end)
+        # each start: the head it starts at, and its run count; a node that runs again after it was
+        # over starts a new round of the lane (.round keys the threads file, engine.sh threads_inputs)
+        | (if $s == "running" and $old.status != "running" then .nodes[$n].start_head = $bh | .nodes[$n].runs = (($old.runs // 0) + 1) else . end)
+        | (if ($s | IN("running", "waiting")) and (($old.status // "") | IN("done", "failed", "skipped")) then .round = ((.round // 0) + 1) else . end)
         # the retry_post lane.sh retry kept is read once, by the brief of this start (engine.sh start_node)
         | (if $s == "running" then del(.nodes[$n].retry_post) else . end)
         | (if $o != "" then .nodes[$n].output = $o else . end)
@@ -617,7 +633,7 @@ node)
         | if $t != "" then .nodes[$n] |= (.tab = $t | del(.tab_closed)) else . end
         | node_goals($n; $old; {goal: $goal, why: $why, brief: $brief, from: $from, output: $o, result: $r, ref: $ref, exit: $x}; $dflt; $sums)' "$msg" \
         --arg goal "$goal" --arg why "$why" --arg brief "$brief" --arg from "$from" --argjson dflt "$dflt" --argjson sums "$sums" \
-        --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head" --arg by "$by" --arg words "$text"
+        --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head" --arg by "$by" --arg words "$text" --arg bh "$bhead"
     record_agents
     # a goal this call opened from a default text that says nothing about the work
     n="$node" id="$last_id" yq -e '(.goals // [])[] | select(.node == strenv(n) and .id > env(id) and (.source == "pattern" or .source == "retry-default"))' "$file" >/dev/null 2>&1 &&
@@ -678,8 +694,9 @@ retry)
     nstatus="$(yq -r ".nodes[\"$node\"].status // \"\"" "$file")" nresult="$(yq -r ".nodes[\"$node\"].result // \"\"" "$file")"
     [ "$nstatus" = failed ] || [ "$nresult" = changes ] || die "NOT FAILED: $node is $nstatus${nresult:+ ($nresult)}; only a failed node, or one that asks for changes, is retried" 6
     # a review round goes to the lane's pull request before its fixes start (references/reviews.md)
-    pstep="$(read_json "$file" | jq -r --arg r "$node" "$STATE_JQ"'. as $l | select(post_holds($r)) | [.graph | keys_unsorted[] | select(. as $p | $l | post_of($p) == $r)][0] // empty')"
-    [ -z "$pstep" ] || die "POST FIRST: $pstep posts this round of $node to the pull request before the retry; run it, verify it (post-check.sh), record it, then retry" 6
+    # also a retry that would reset a review whose round is not posted (src/state.sh retry_held)
+    pstep="$(read_json "$file" | jq -r --arg k "$node" "$STATE_JQ"'. as $l | retry_held($k) as $r | select($r != null) | "\($l | post_step_of($r)) posts this round of \($r)"')"
+    [ -z "$pstep" ] || die "POST FIRST: $pstep to the pull request before the retry; run it, verify it (post-check.sh), record it, then retry" 6
     spec="$(yq -o=json ".graph[\"$node\"].retry // null" "$file")"
     [ "$spec" != "null" ] || die "NO RETRY: node $node has no retry edge; ask the user" 7
     to="$(printf '%s' "$spec" | jq -r .to)" max="$(printf '%s' "$spec" | jq -r '.max // ""')"
@@ -706,7 +723,8 @@ retry)
            else .nodes[$to].retry_post = (if (.nodes[$ps].status // "") == "done" and (.nodes[$ps].posted.run // "") != ""
                    and .nodes[$ps].posted.run == (.nodes[$ps].run // "") then .nodes[$ps].posted + {step: $ps} else {step: $ps} end) end)
         | .nodes |= with_entries(if (.key | IN($reset[])) then .value.status = "waiting" | del(.value.result) | del(.value.exit) else . end)
-        | .nodes[$to].retries += 1' \
+        | .nodes[$to].retries += 1
+        | .round = ((.round // 0) + 1)' \
         "$node failed, retry $to $((done_retries + 1))${max:+/$max}" --arg to "$to" --arg n "$node" --argjson sums "$(goal_sums "$file")"
     printf 'RETRY %s %s %s%s\n' "$lane" "$to" "$((done_retries + 1))" "${max:+/$max}" ;;
 ask)

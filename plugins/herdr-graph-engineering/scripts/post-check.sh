@@ -6,11 +6,17 @@
 # posting file the post was made from (references/review-brief.md, draft format: the reviewer's output,
 # or the poster's corrected copy when it reported deviations). The checks of references/reviews.md,
 # step 5 and 6, for the lane's own pull request (lane.sh: .pr, else the facts):
+#   - the posting file is whole before anything is compared: its ## Findings and ## Replies sections
+#     (each empty or "none" outside its ### items), every finding with a Where line (file and lines)
+#     and a comment body, every reply with a #discussion_r<id> URL and its text, and a "Reviewed at
+#     <commit>" line equal to the reviewed head; the summary holds its "Prompt for AI Agents" block;
+#   - the pull request is still at the reviewed head (headRefOid): a moved head means a new round;
 #   - review ID is COMMENTED (never APPROVED or CHANGES_REQUESTED), at the head the review node ran on,
 #     and its body equals the summary file (references/review-summary.md);
-#   - this post made no other review: no review by its author at that head approves or requests
-#     changes, and no second review by its author since the post step started (a reply's own review
-#     aside). Another reviewer's approval is named in a NOTE line, never refused;
+#   - this post made no other review: no review by its author since the post step started (its run)
+#     approves or requests changes at that head, and none is a second review (a reply's own review
+#     aside). An earlier review of the same account, or another reviewer's approval, is no event of
+#     this post: the latter is named in a NOTE line, neither is refused;
 #   - the pull request is still OPEN, and its draft flag is the one the facts cache holds (true or false);
 #   - the inline comments of review ID are exactly the posting file's findings: each on its file and
 #     line range, with its comment body; none missing, none extra;
@@ -89,9 +95,16 @@ author="$(jq -r '.user.login // ""' <<<"$rv")"
 [ "$(jq -r '.body // ""' <<<"$rv")" = "$(cat "$summary")" ] || fail "the body of review $review is not the summary ($summary)"
 [ -n "$url" ] || fail "review $review has no html_url"
 all="$(list "$api/$num/reviews")" || die "gh: could not read the reviews: $(head -1 <<<"$all")" 1
-pv="$(get pr view "$pr" --json state,isDraft)" || die "gh: could not read $pr: $(head -1 <<<"$pv")" 1
+pv="$(get pr view "$pr" --json state,isDraft,headRefOid)" || die "gh: could not read $pr: $(head -1 <<<"$pv")" 1
 [ "$(jq -r '.state // ""' <<<"$pv")" = OPEN ] || fail "the pull request is $(jq -r '.state // "unknown"' <<<"$pv"), not OPEN"
 [ -z "$draft" ] || [ "$(jq -r '.isDraft | tostring' <<<"$pv")" = "$draft" ] || fail "the pull request's draft flag changed (was $draft)"
+# the pull request still at the reviewed head: a moved head means a new review round
+ph="$(jq -r '.headRefOid // ""' <<<"$pv")"
+if [ -z "$ph" ]; then fail "the pull request head is unknown"
+elif [ "$ph" != "${head:-$commit}" ]; then fail "the pull request head is at $ph, not the reviewed head ${head:-$commit}: a new review round must run"; fi
+# the summary holds the fix prompt the retry gives the implementer (references/review-summary.md)
+grep -q 'Prompt for AI Agents' "$summary" || fail 'the summary has no "Prompt for AI Agents" block'
+
 cm="$(list "$api/$num/comments")" || die "gh: could not read the review comments: $(head -1 <<<"$cm")" 1
 rep="$(printf '%s\n' ${replies[@]+"${replies[@]}"} | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)')"
 
@@ -103,23 +116,41 @@ out="$(jq -Rrs --argjson c "$cm" --argjson rv "$all" --argjson rep "$rep" --argj
     # the "## <name>" sections, then the "### <head>" items of one
     def section($n): ("\n" + .) | [splits("\n## ")] | .[1:] | map(select((split("\n")[0] | trim) == $n))[0] // "" | split("\n")[1:] | join("\n");
     def items: ("\n" + .) | [splits("\n### ")] | .[1:] | map({head: (split("\n")[0] | trim), lines: split("\n")[1:]});
+    def has_section($n): ("\n" + .) | [splits("\n## ")] | .[1:] | any(.[]; (split("\n")[0] | trim) == $n);
+    # the text of a section before its first item: nothing, or "none"
+    def stray: ("\n" + .) | [splits("\n### ")][0] | trim | ascii_downcase | . != "" and . != "none";
+    # a regex capture kept as null when it fails, so the item stays and is refused
+    def cap($re): [capture($re)?][0] // null;
     def rng($p; $a; $b): "\($p):\($a)" + (if $a != $b then "-\($b)" else "" end);
     def crng: rng(.path; (.start_line // .line); .line);
     . as $text
     | ($text | section("Findings") | items | map(
-        (.lines | to_entries | map(select(.value | (test("^\\s*$") or test("^- ")) | not)) | .[0].key // (.lines | length)) as $k
+        (.lines | length) as $len
+        | (.lines | to_entries | map(select(.value | (test("^\\s*$") or test("^- ")) | not)) | .[0].key // $len) as $k
         | (.lines[:$k] | map(select(test("^- Where: "))) | .[0] // "") as $w
-        | ($w | capture("`(?<path>[^`]+)`, lines? (?<a>[0-9]+)(-(?<b>[0-9]+))?")?) as $m
+        | ($w | cap("`(?<path>[^`]+)`, lines? (?<a>[0-9]+)(-(?<b>[0-9]+))?")) as $m
         | (.lines[:$k] | map(select(test("^- Pull request that should change: "))) | .[0] // "" | sub("^- Pull request that should change: "; "") | trim) as $fpr
         | {title: .head, pr: $fpr, where: ($m != null), path: ($m.path // ""), start: (($m.a // "0") | tonumber),
            end: (($m.b // $m.a // "0") | tonumber), body: (.lines[$k:] | join("\n") | trim)})) as $want
     | ($text | section("Replies") | items | map(
-        {url: .head, target: ((.head | capture("discussion_r(?<i>[0-9]+)")?.i // "0") | tonumber),
+        {url: .head, target: ((.head | cap("discussion_r(?<i>[0-9]+)") | .i? // "0") | tonumber),
          body: (.lines | map(select(test("^Verdict:") | not)) | join("\n") | trim)})) as $wantr
+    # the shape first: both sections there, no text outside an item, every item whole, the head named
+    | ($text | cap("(?m)^Reviewed at (?<sha>[0-9a-f]{7,40})")) as $rat
+    | ([if ($text | has_section("Findings") | not) then "the posting file has no ## Findings section" else empty end,
+        if ($text | has_section("Replies") | not) then "the posting file has no ## Replies section" else empty end,
+        if ($text | section("Findings") | stray) then "the ## Findings section holds text outside a ### item" else empty end,
+        if ($text | section("Replies") | stray) then "the ## Replies section holds text outside a ### item" else empty end,
+        if $rat == null then "the posting file has no \"Reviewed at <commit>\" line"
+        elif ($head | startswith($rat.sha) | not) then "the posting file was reviewed at \($rat.sha), not the reviewed head \($head)" else empty end,
+        ($wantr[] | if .target == 0 then "reply \"\(.url)\" names no review comment URL"
+                    elif .body == "" then "the reply to \(.url) has no text" else empty end)]) as $shape
+    | [$wantr[] | select(.target != 0 and .body != "")] as $wantr
     | [$c[] | select(.pull_request_review_id == $id and .in_reply_to_id == null)] as $inline
     # the findings: by body first, then by place
     | (reduce $want[] as $f ({used: [], bad: []};
         if ($f.where | not) then .bad += ["finding \"\($f.title)\" has no Where line with a file and lines in the posting file"]
+        elif $f.body == "" then .bad += ["finding \"\($f.title)\" has no comment body"]
         elif $f.pr != "" and $f.pr != $pr then .bad += ["finding \"\($f.title)\" is for \($f.pr), not this pull request"]
         else . as $s
           | ([$inline[] | select((.id | IN($s.used[])) | not) | select((.body // "" | trim) == $f.body)][0]) as $byb
@@ -153,12 +184,13 @@ out="$(jq -Rrs --argjson c "$cm" --argjson rv "$all" --argjson rep "$rep" --argj
     | ([$c[] | select((.user.login // "") == $me and .in_reply_to_id != null and (.created_at | epoch) >= $since
           and .pull_request_review_id != $id and ((.id | IN($rep[])) | not))]) as $unrep
     | ([$c[] | select((.user.login // "") == $me and .in_reply_to_id != null and (.created_at | epoch) >= $since) | .pull_request_review_id]) as $replyreviews
-    | ([$rv[] | select((.user.login // "") == $me and .commit_id == $head and (.state | IN("APPROVED", "CHANGES_REQUESTED")))
+    | ([$rv[] | select((.user.login // "") == $me and .commit_id == $head and (.state | IN("APPROVED", "CHANGES_REQUESTED"))
+          and (.submitted_at | epoch) >= $since)
           | "review \(.id) by \($me) at the reviewed head is \(.state)"]) as $own
     | ([$rv[] | select((.user.login // "") == $me and .id != $id and (.submitted_at | epoch) >= $since and ((.id | IN($replyreviews[])) | not)
           and ((.state // "") | IN("APPROVED", "CHANGES_REQUESTED") | not))
           | "review \(.id) by \($me) is a second review of this post"]) as $second
-    | ((($fs.bad + $extra + $rs.bad + $missr + [$unrep[] | "reply \(.id) by \($me) was posted but is not reported (--reply)"] + $own + $second)[] | "BAD\t\(.)"),
+    | ((($shape + $fs.bad + $extra + $rs.bad + $missr + [$unrep[] | "reply \(.id) by \($me) was posted but is not reported (--reply)"] + $own + $second)[] | "BAD\t\(.)"),
       ([$rv[] | select((.user.login // "") != $me and .commit_id == $head and (.state | IN("APPROVED", "CHANGES_REQUESTED")))][]
           | "NOTE\treview \(.id) by \(.user.login // "unknown") at the reviewed head is \(.state) (not this post)"),
       ($inline[] | "URL\t\(.html_url // "")"),

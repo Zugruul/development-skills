@@ -240,7 +240,7 @@ check "the earlier round's post stays in its history" "1" "$(rpl pc '.nodes["rev
 
 echo "== reviewposts: the retry brings the posted review to the implementer =="
 rpown() { yq -i '.owned = [{"n": 1, "kind": "workspace", "status": "owned", "workspace": "w2", "path": "'"$RP_REPO"'"}]' "$RP_DIR/$1.yaml"; }
-rpbrief() { find "$RP_DIR/reports" -name "$1-$2-*.brief.md" | LC_ALL=C sort | tail -1; }
+rpbrief() { find "$RP_DIR/reports" -name "$1-$2-[0-9]*T[0-9]*.brief.md" | LC_ALL=C sort | tail -1; }
 rpown pc
 rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
 bf="$(rpbrief pc impl)"
@@ -265,7 +265,7 @@ check_absent "with no reply to make" "Reply to a finding" "$(cat "$bf" 2>/dev/nu
 echo "== reviewposts: the next round's brief names the pull request and the earlier posts =="
 rpround pc pass
 # the lane owns its workspace since the retry test, so the round's records already start the post step
-check "a passing round posts too" "yes" "$(rpready pc | grep -qE 'READY review-post agent poster|running: review-post' && echo yes)"
+check "a passing round posts too" "yes" "$(rpready pc | grep -qE 'READY review-post agent poster|running: review-post|posting first: review-post posts' && echo yes)"
 yq -i '.owned = [{"n": 1, "kind": "workspace", "status": "owned", "workspace": "w2", "path": "'"$RP_REPO"'"}]' "$RP_DIR/pc.yaml"
 rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
 bf="$(find "$RP_DIR/reports" -name 'pc-review-post-*.brief.md' | LC_ALL=C sort | tail -1)"
@@ -459,7 +459,7 @@ rpn --lane hd --node impl --status "done" --result pass
 rpn --lane hd --node tests --status "done" --result pass
 rpn --lane hd --node review --status running --agent claude-hd-review
 check "the review start records the head" "$HD_A" "$(rpl hd '.nodes.review.start_head')"
-HD_B="$(git -C "$RP_REPO" commit-tree -p "$HD_A" -m moved "$HD_A^{tree}")"
+HD_B="$(git -C "$RP_REPO" -c user.name=t -c user.email=t@t commit-tree -p "$HD_A" -m moved "$HD_A^{tree}")"
 git -C "$RP_REPO" update-ref refs/heads/feat/hd "$HD_B"
 out="$(rp lane node --repo "$RP_REPO" --lane hd --node review --status "done" --result changes --ref "$RP_TMP/posting.md" --head "$HD_B")"; rc=$?
 check_rc "a review done at another head than its start is refused" 6 "$rc"
@@ -471,6 +471,8 @@ check_absent "the post step does not start on a moved head" "READY review-post" 
 check "it asks for a new review round" "HOLD review-post (the head moved" "$out"
 
 echo "== reviewposts: the threads file is read again for each review round (round 2, class 2) =="
+# the stub keeps a started agent working: idle, it takes the next brief in its pane
+rpidle() { jq -c '.agents |= map_values(.agent_status = "idle")' "$RP_TMP/state.json" >"$RP_TMP/state.tmp" && mv "$RP_TMP/state.tmp" "$RP_TMP/state.json"; }
 printf '[]' >"$RP_TMP/reviews-5.json"
 jq -n '{"repos/o/r/pulls/5/comments": [{id: 3, path: "a.sh", line: 4, body: "first round note", html_url: "u3"}]}' >"$RP_TMP/gh-api.json"
 rplane t2 pair "$RP_PR"
@@ -486,6 +488,7 @@ rpn --lane t2 --node review-post --status skipped
 rp lane retry --repo "$RP_REPO" --lane t2 --node review >/dev/null
 rpn --lane t2 --node impl --status "done" --result pass
 rpn --lane t2 --node tests --status "done" --result pass
+rpidle
 rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
 tf2="$(sed -n "s|^- $RP_PR: ||p" "$(rpbrief t2 review)" 2>/dev/null)"
 check "a round after a skipped post reads them again" "second round note" "$(cat "$tf2" 2>/dev/null)"
@@ -499,6 +502,7 @@ check "a pr-reviewer reads the threads" "first run note" "$(cat "$tf1" 2>/dev/nu
 jq -n '{"repos/o/r/pulls/5/comments": [{id: 3, path: "a.sh", line: 4, body: "rerun note", html_url: "u3"}]}' >"$RP_TMP/gh-api.json"
 rpn --lane rr --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
 rpn --lane rr --node review --status waiting
+rpidle
 out="$(rp engine start --repo "$RP_REPO" --lane rr --node review)"
 check "the pr-reviewer runs again" "STARTED rr review" "$out"
 tf2="$(sed -n "s|^- $RP_PR: ||p" "$(rpbrief rr review)" 2>/dev/null)"
@@ -516,4 +520,4 @@ check "pair.yaml: the comment" "Review rounds of a lane" "$(cat "$PLUGIN/pattern
 
 export XDG_STATE_HOME="$RP_STATE_OLD"
 rm -rf "${RP_TMP:?}"
-unset -f rp rpl rpn rpready rpround rplane rpapi rpcheck rpown rpbrief
+unset -f rp rpl rpn rpready rpround rplane rpapi rpcheck rpown rpbrief rpidle rpvar rpcheck3

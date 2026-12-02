@@ -49,6 +49,23 @@ STATE_JQ='
     def post_holds($r): . as $l | round_done($r) and pr_open and (isplan($r) | not)
         and any(.graph | keys_unsorted[]; . as $p | ($l | post_of($p)) == $r
             and (($l.nodes[$p].status // "waiting") | IN("waiting", "starting", "running", "blocked")));
+    # the nodes a node needs, and the nodes that need it, each at any depth
+    def upstream($n): . as $l | ($l.graph[$n].needs // []) as $d | ($d + ([$d[] | . as $x | $l | upstream($x)] | add // [])) | unique;
+    def downstream($s): . as $l | ([$s] + ([$l.graph | to_entries[] | select((.value.needs // []) | index($s)) | .key] | map(. as $x | $l | downstream($x)) | add // [])) | unique;
+    # held_reviews: the reviews whose round waits for its post (post_holds). post_blocked($n): $n comes
+    # after such a review and is not its post step, so it waits (a gate, a human node, a pr node,
+    # any custom node). retry_held($k): the held review a retry of $k would reset (its retry target
+    # or a node after it), or null: that retry waits for the post too.
+    def held_reviews: . as $l | [.graph | keys_unsorted[] | select(. as $r | $l | post_holds($r))];
+    def post_blocked($n): . as $l | post_of($n) as $own | ($l | upstream($n)) as $up
+        | any(held_reviews[]; . as $r | $r != $own and ($up | index($r)) != null);
+    def retry_held($k): . as $l | (.graph[$k].retry.to // "") as $to
+        | if $to == "" then null else ($l | downstream($to)) as $down | [held_reviews[] | select(. as $r | $down | index($r))][0] end;
+    # the post step of a review, or null
+    def post_step_of($r): . as $l | [.graph | keys_unsorted[] | select(. as $p | $l | post_of($p) == $r)][0];
+    # the round of a review, for its labels: its runs (lane.sh node counts each start), at least one
+    # more than the retries of its retry target
+    def round_of($r): [(.nodes[$r].runs // 0), ((.nodes[.graph[$r].retry.to // "-"].retries // 0) + 1)] | max;
     def over($n): (.nodes[$n].status // "waiting") | IN("done", "skipped");
     # a node marked after_merge waits for the merge: before it, it is no current node and no pass
     def later($n): (.graph[$n].after_merge // false) == true and ((.state // "") | IN("merged", "done", "closed") | not);
@@ -60,8 +77,9 @@ STATE_JQ='
         . as $l | (.graph | keys_unsorted) as $order
         | ([$order[] | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))][0]) as $run
         | ([$order[] | select(($l.nodes[.].status // "") == "failed"
-              or (($l.nodes[.].status // "") == "done" and $l.nodes[.].result == "changes" and (. as $k | $l | post_holds($k) | not))
+              or (($l.nodes[.].status // "") == "done" and $l.nodes[.].result == "changes")
               or (($l.nodes[.].status // "") == "done" and $l.nodes[.].result == "fail" and $l.graph[.].agent != null))
+            | select(. as $k | $l | retry_held($k) == null)
             | ($l.graph[.].retry.to // .)][0]) as $back
         | ([$order[] | . as $n | select(($l | over($n) | not) and ($l | later($n) | not) and all($l | deps($n)[]; . as $d | $l | over($d)))][0]) as $ready
         | $run // $back // $ready;
