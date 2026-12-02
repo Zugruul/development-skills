@@ -91,3 +91,9 @@ gh_run() { # script args...: a plugin script, run as the section's runner runs i
     fi
     bash "$PLUGIN/scripts/$s.sh" "$@"
 }
+
+fixture_posted() { # lane-file node: a post step's verified post, as post-check.sh records it with
+    # lane.sh posted (a test fixture), so a fixture that records every node done may record it too.
+    # Nothing for a node that is no poster.
+    N="$2" yq -i '(select(.graph[strenv(N)].agent == "poster") | .nodes[strenv(N)].posted) = {"run": (.nodes[strenv(N)].run // ""), "review": "https://github.com/o/r/pull/1#pullrequestreview-1", "urls": []}' "$1"
+}

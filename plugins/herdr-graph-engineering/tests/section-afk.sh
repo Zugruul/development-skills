@@ -96,7 +96,7 @@ alane() { # lane
     git -C "$A_TMP/wt-$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
     a lane new --repo "$A_REPO" --lane "$1" --pattern pair --idea x --gate true --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
 }
-anodes() { local n; for n in $(al "$1" '.graph | keys | .[]'); do a lane node --repo "$A_REPO" --lane "$1" --node "$n" --status "done" --result pass >/dev/null; done; }
+anodes() { local n; for n in $(al "$1" '.graph | keys | .[]'); do fixture_posted "$A_REPO/.git/herdr-graph/$1.yaml" "$n"; a lane node --repo "$A_REPO" --lane "$1" --node "$n" --status "done" --result pass >/dev/null; done; }
 apr() { # lane number state [extra jq]
     local head; head="$(git -C "$A_TMP/wt-$1" rev-parse HEAD)"
     jq -cn --arg b "feat/$1" --arg u "https://github.com/o/r/pull/$2" --arg s "$3" --arg h "$head" --argjson n "$2" '{($u): {number: $n, url: $u, state: $s, headRefName: $b, headRefOid: $h, isDraft: true, reviewDecision: "", mergeable: "MERGEABLE", createdAt: "2999-01-01T00:00:00Z", statusCheckRollup: [{__typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS"}]}}' | jq -c ".[] |= (${4:-.})"; }

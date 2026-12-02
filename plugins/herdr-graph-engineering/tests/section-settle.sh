@@ -82,6 +82,7 @@ st_ lane node --repo "$S_REPO" --lane b --node impl --status "done" --result pas
 st_ lane node --repo "$S_REPO" --lane b --node tests --status skipped --by user --text "skip the gate, CI is down" >/dev/null 2>&1
 check "recorded with by and the words" "user skip the gate, CI is down" "$(sl b '.nodes.tests.by + " " + .nodes.tests.words')"
 st_ lane node --repo "$S_REPO" --lane b --node review --status "done" --result pass >/dev/null 2>&1
+st_ lane node --repo "$S_REPO" --lane b --node review-post --status skipped >/dev/null 2>&1
 st_ session automerge on --repo "$S_REPO" --lane b >/dev/null 2>&1
 check "with the gate skipped by the user the lane is landable" "landable" "$(sl b .state)"
 check "merge.sh counts the skip" "" "$(st_ merge check --repo "$S_REPO" --lane b 2>&1 | grep -o 'nodes not passed: tests')"

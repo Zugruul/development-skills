@@ -27,6 +27,7 @@ xpr() { # lane number: the lane's own open PR at its branch head
 xdone() { # lane node [result]
     local ref=(--ref "report-$2.md")
     [ "$(xl "$1" ".graph[\"$2\"] | has(\"pr\")")" != true ] || ref=(--ref "$(xl "$1" .pr)")
+    [ ! -f "$X_DIR/$1.yaml" ] || fixture_posted "$X_DIR/$1.yaml" "$2"
     xe lane node --repo "$X_REPO" --lane "$1" --node "$2" --status "done" --result "${3:-pass}" ${ref[@]+"${ref[@]}"} >/dev/null 2>&1
 }
 xrun() { # lane: tick until closed (at most 8), print the states seen
@@ -74,7 +75,7 @@ xlane e-pv preview 20
 xdone e-pv plan; xdone e-pv review changes
 check "preview: changes go back to the plan" "RETRY e-pv plan 1" "$(xe lane retry --repo "$X_REPO" --lane e-pv --node review 2>&1)"
 check "preview: in planning" "planning" "$(xe engine tick --repo "$X_REPO" >/dev/null 2>&1; xl e-pv .state)"
-for node in plan review approve impl impl-review tests; do xdone e-pv "$node"; done
+for node in plan review approve impl impl-review impl-review-post tests; do xdone e-pv "$node"; done
 xcheck e-pv squash "$(xrun e-pv)"
 
 echo "== e2e: atomic, a rebase merge =="

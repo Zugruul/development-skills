@@ -29,6 +29,13 @@ nodes:
     needs: [impl]
     brief: "Adversarial review of the change for: {idea}. Report every real problem; pass only when none is left."
     retry: { to: impl, on: changes }
+  # Review rounds of a lane (references/reviews.md): a poster that needs a reviewer is its post step.
+  # After each round, pass or changes, it posts one COMMENT review with the inline threads and the
+  # summary as its body to the lane's open pull request, before the retry; no open pull request: skipped.
+  impl-review-post:
+    agent: poster
+    needs: [impl-review]
+    brief: "Post this round of the impl-review node to the lane's pull request (references/reviews.md, section Review rounds of a lane)."
   tests:
     gate: "{gate}"
     needs: [impl-review]

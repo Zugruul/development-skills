@@ -17,6 +17,13 @@ nodes:
     when: pass
     brief: "Review this lane's change. The change was meant to: {idea}"
     retry: { to: impl, on: changes }
+  # Review rounds of a lane (references/reviews.md): a poster that needs a reviewer is its post step.
+  # After each round, pass or changes, it posts one COMMENT review with the inline threads and the
+  # summary as its body to the lane's open pull request, before the retry; no open pull request: skipped.
+  review-post:
+    agent: poster
+    needs: [review]
+    brief: "Post this round of the review node to the lane's pull request (references/reviews.md, section Review rounds of a lane)."
   browser:
     agent: browser-validator
     access: read

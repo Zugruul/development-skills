@@ -116,14 +116,27 @@ human_tiers() { # session, repo root, lane
     afk_json "$1" | jq -c --arg l "$3" 'if .state == "on" and ((.lanes | length) == 0 or (.lanes | index($l)) != null) then .tiers else [] end'
 }
 
+# post_afk prints what AFK lets a post step of the lane do: post (AFK off or the lane outside its
+# scope), no-post (AFK and auto-merge on, tier 1 in scope: the human-node rule's "do not post") or
+# wait (AFK on otherwise: posting on a pull request is tier 3 and waits for the user).
+post_afk() { # session, repo root, lane
+    local afk
+    afk="$(afk_json "$1" | jq -c --arg l "$3" 'if .state == "on" and ((.lanes | length) == 0 or (.lanes | index($l)) != null) then .tiers else null end')"
+    [ "$afk" != null ] || { echo post; return 0; }
+    if jq -e 'index(1) != null' >/dev/null <<<"$(human_tiers "$@")"; then echo no-post; else echo wait; fi
+}
+
 # posting: a poster node needs this node, directly or through others, so its yes would post (tier
 # 3): the only AFK answer is "do not post" (tier 1). Any other human node, and a done check (""),
 # takes a second opinion (tier 2). waits: its question was asked with --source afk-waits.
 # shellcheck disable=SC2016,SC2034
+# A post step (a poster that needs a reviewer directly, src/state.sh post_of) posts a lane's own
+# review rounds and needs no human node: it makes no human node a posting one.
 HUMAN_JQ='
+    def post_step($g; $n): ($g[$n].agent // "") == "poster" and any(($g[$n].needs // [])[]; ($g[.].agent // "") == "reviewer");
     def posting($g; $n):
         def up($m): ($g[$m].needs // [])[] | ., up(.);
-        any($g | to_entries[] | select(.value.agent == "poster") | up(.key); . == $n);
+        any($g | to_entries[] | select(.value.agent == "poster") | select(post_step($g; .key) | not) | up(.key); . == $n);
     def afk_decides($g; $n; $tiers): ($tiers | index(if posting($g; $n) then 1 else 2 end)) != null;
     def afk_waits($l; $n): any(($l.questions // [])[]; .answer == null and (.node // "") == $n and .source == "afk-waits");
 '

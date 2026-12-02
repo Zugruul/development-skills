@@ -15,10 +15,23 @@
 # or NOTHING READY (<why>), or ALL NODES DONE.
 # While AFK and auto-merge are on (src/afk.sh human_tiers), each human node that is ready, or
 # whose question is open, also gets "AFK <node>: decide now, do not wait: <how>".
+# A post step (src/state.sh post_of: a poster that needs a reviewer) comes before everything else
+# once its review's round is done with pass or changes, the changes included: READY <node> agent
+# poster, or SKIP <node> (a plan review does not post | no open pull request); the other nodes the
+# round made ready follow (a skip hides nothing: the browser check). While AFK is on
+# (src/afk.sh post_afk) it also gets "AFK <node>: decide now, do not wait: do not post ..." or
+# "AFK <node>: posting waits for the user (tier 3) ...".
+# While a post step's round is not posted (src/state.sh post_holds), nothing after that review starts
+# (post_blocked: a gate, a human node, a pr node, any custom node), and a failed node whose retry would
+# reset that review is not failed yet (retry_held): NOTHING READY (posting first: <p> posts the round
+# of <r>). A post step whose review ran at another head than the lane branch holds now is not
+# started: HOLD <p> (the head moved: ...), and the review runs again for a new round.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/state.sh
+. "$HERE/src/state.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
@@ -36,30 +49,53 @@ file="$(lane_file "$repo" "$lane")"
 [ -f "$file" ] || die "NO LANE: $lane" 6
 
 lj="$(read_json "$file")" || die "could not read $file"
-tiers="$(human_tiers "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$repo" "$lane")"
+sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
+tiers="$(human_tiers "$sess" "$repo" "$lane")"
+pafk="$(post_afk "$sess" "$repo" "$lane")"
+# the lane branch head now, for a post step's review head
+bhead=""
+br="$(jq -r '.branch // ""' <<<"$lj")"
+[ -z "$br" ] || bhead="$(git -C "$repo" rev-parse --verify -q "refs/heads/$br" 2>/dev/null)" || bhead=""
 
-jq -r --argjson tiers "$tiers" "$LSTATUS_JQ$HUMAN_JQ"'
+jq -r --argjson tiers "$tiers" --arg pafk "$pafk" --arg bhead "$bhead" "$STATE_JQ$LSTATUS_JQ$HUMAN_JQ"'
     . as $l
-    | ($l.nodes | to_entries | map(select(.value.status == "failed" or (.value.status == "done" and .value.result == "changes"))) | map(.key)) as $failed
+    | ($l.nodes | to_entries | map(select(.value.status == "failed" or (.value.status == "done" and .value.result == "changes"))) | map(.key)
+        | map(select(. as $k | $l | retry_held($k) == null))) as $failed
+    | ($l | held_reviews) as $held
     | ($l.nodes | to_entries | map(select(.value.status == "running")) | map(.key)) as $running
-    | if ($l | lstatus) != "open" then "NOTHING READY (lane is \($l | lstatus))"
-      elif ($l.paused // null) != null then "NOTHING READY (paused by the user: \($l.paused.text))"
-      elif ($l.question // "") != "" then "NOTHING READY (open question: \($l.question))"
-      elif ($failed | length) > 0 then "NOTHING READY (failed, not retried: \($failed | join(", ")))"
-      elif all($l.nodes[]; .status == "done" or .status == "skipped") then "ALL NODES DONE"
-      else
-        [ $l.graph | to_entries[] | .key as $n | .value as $g
+    | [$l.graph | keys_unsorted[] | . as $p | ($l | post_of($p)) as $r
+        | select($r != null and ($l.nodes[$p].status // "waiting") == "waiting" and ($l | round_done($r)))
+        | if ($l | isplan($r)) then "SKIP \($p) (a plan review does not post)"
+          elif ($l | pr_open | not) then "SKIP \($p) (no open pull request)"
+          elif ($l.nodes[$r].head // "") != "" and $bhead != "" and $l.nodes[$r].head != $bhead
+          then "HOLD \($p) (the head moved: \($r) reviewed \($l.nodes[$r].head[0:12]), the branch is at \($bhead[0:12]); run \($r) again for a new round: lane.sh node --lane \($l.lane) --node \($r) --status waiting, then engine.sh start --lane \($l.lane) --node \($r))"
+          else "READY \($p) agent poster" end] as $posts
+    | [ $l.graph | to_entries[] | .key as $n | .value as $g
           | select($l.nodes[$n].status == "waiting")
           | select(($g.after_merge // false) != true or ($l.state // "") == "merged")
           | select(all(($g.needs // [])[]; $l.nodes[.].status == "done" or $l.nodes[.].status == "skipped"))
+          | select(($l | post_blocked($n)) | not)
           | if ($g.input // null) != null and (($l.inputs[$g.input] // "") | IN("", "none")) then "SKIP \($n) (input \($g.input) not given)"
             elif any(($g.needs // [])[]; $l.nodes[.].status == "skipped") then "SKIP \($n) (a node it needs was skipped)"
             elif ($g.when // null) != null and any(($g.needs // [])[]; $l.nodes[.].result != $g.when) then "SKIP \($n) (when \($g.when) does not hold)"
             elif $g.agent then "READY \($n) agent \($g.agent)"
             elif $g.gate then "READY \($n) gate \($g.gate)"
             elif $g.pr then "READY \($n) pr \($g.pr)"
-            else "READY \($n) human \($g.human)" end ]
+            else "READY \($n) human \($g.human)" end ] as $next
+    | if ($l | lstatus) != "open" then "NOTHING READY (lane is \($l | lstatus))"
+      elif ($l.paused // null) != null then "NOTHING READY (paused by the user: \($l.paused.text))"
+      elif ($l.question // "") != "" then "NOTHING READY (open question: \($l.question))"
+      elif ($posts | length) > 0 then $posts[],
+          ($posts[] | select(startswith("READY ") and $pafk != "post") | split(" ")[1] as $p
+           | if $pafk == "no-post" then "AFK \($p): decide now, do not wait: do not post (decide.sh add --tier 1 --class no-post --node \($p)), record it skipped (lane.sh node --status skipped), then go on with the round (its retry, when it asks for changes)"
+             else "AFK \($p): posting waits for the user (tier 3): lane.sh ask --lane \($l.lane) --node \($p) --kind human --source afk-waits --text \"Post review round of \($l | post_of($p)) to \($l | lane_pr)?\"; on a yes engine.sh start --lane \($l.lane) --node \($p), on a no record it skipped" end),
+          (select(($failed | length) == 0) | ($posts | map(split(" ")[1])) as $pn | $next[] | select(split(" ")[1] as $x | $pn | index($x) | not))
+      elif ($failed | length) > 0 then "NOTHING READY (failed, not retried: \($failed | join(", ")))"
+      elif all($l.nodes[]; .status == "done" or .status == "skipped") then "ALL NODES DONE"
+      else
+        $next
         | if length > 0 then .[]
+          elif ($held | length) > 0 then "NOTHING READY (posting first: \([$held[] | (. as $r | "\($l | post_step_of($r)) posts the round of \($r)")] | join(", ")))"
           elif ($running | length) > 0 then "NOTHING READY (running: \($running | join(", ")))"
           elif ($l.state // "") != "merged" and any($l.graph | to_entries[]; .value.after_merge == true and $l.nodes[.key].status == "waiting")
           then "NOTHING READY (after the merge: \([$l.graph | to_entries[] | select(.value.after_merge == true and $l.nodes[.key].status == "waiting") | .key] | join(", ")))"
@@ -72,7 +108,7 @@ jq -r --argjson tiers "$tiers" "$LSTATUS_JQ$HUMAN_JQ"'
                   and all((.value.needs // [])[]; $l.nodes[.].status == "done")
                   and ((.value.when // null) as $w | $w == null or all((.value.needs // [])[]; $l.nodes[.].result == $w)))
                or any(($l.questions // [])[]; .answer == null and .node == $n))
-             and (afk_waits($l; $n) | not) and afk_decides($l.graph; $n; $tiers))
+             and (afk_waits($l; $n) | not) and afk_decides($l.graph; $n; $tiers) and (($l | post_blocked($n)) | not))
      | "AFK \($n): decide now, do not wait: "
        + (if posting($l.graph; $n) then "do not post (decide.sh add --tier 1 --class no-post), record it done with result fail, route each finding to a fix lane"
           else "second opinion (decide.sh add --tier 2 --class human-node --second-opinion FILE); if it disagrees or the yes cannot be undone: lane.sh ask --kind human --source afk-waits" end))' <<<"$lj"

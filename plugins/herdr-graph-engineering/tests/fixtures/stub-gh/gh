@@ -5,6 +5,9 @@
 #   pr ready|merge REF change that entry of gh.json
 #   api PATH --jq .F   answers field F of $GH_STUB_DIR/gh-api.json {"<path>": {...}}; a null prints
 #                      an empty line, as gh does (it fails without the path)
+#   api PATH           (no --jq) answers the whole entry of gh-api.json as JSON (it fails without the path)
+#                      an entry or a reviews-N.json of the shape {"pages": [[...], [...]]} is paged: with
+#                      --paginate each page is printed on its own line, as gh does; without, only the first
 #   api .../check-runs/ID/annotations  answers from $GH_STUB_DIR/annotations-ID.json (else [])
 #   api .../pulls/N/reviews  answers from $GH_STUB_DIR/reviews-N.json (else []; reviews-fail fails)
 #   repo view          answers {"nameWithOwner": ...} from $GH_STUB_DIR/repo.json (else o/r)
@@ -99,6 +102,14 @@ if [ "${1:-} ${2:-}" = "api -i" ]; then
     fi
     exit 1
 fi
+# pages JSON ARG...: a {"pages": [...]} answer, page by page with --paginate, else its first page
+pages() {
+    local j="$1" all=""; shift
+    case " $* " in *" --paginate "*) all=1 ;; esac
+    if jq -e 'type == "object" and has("pages")' >/dev/null 2>&1 <<<"$j"; then
+        if [ -n "$all" ]; then jq -c '.pages[]' <<<"$j"; else jq -c '.pages[0]' <<<"$j"; fi
+    else printf '%s\n' "$j"; fi
+}
 case "${1:-} ${2:-}" in
 "repo view")
     if [ -f "$d/repo.json" ]; then cat "$d/repo.json"; else echo '{"nameWithOwner":"o/r"}'; fi ;;
@@ -118,8 +129,13 @@ case "${1:-} ${2:-}" in
     # $GH_STUB_DIR/reviews-<pull number>.json, else none; $GH_STUB_DIR/reviews-fail fails the read
     [ ! -f "$d/reviews-fail" ] || exit 1
     n="${2%/reviews}"; f="$d/reviews-${n##*/}.json"
-    if [ -f "$f" ]; then cat "$f"; else echo '[]'; fi ;;
+    if [ -f "$f" ]; then pages "$(cat "$f")" "$@"; else echo '[]'; fi ;;
 "api "*)
+    # without --jq: the whole entry of gh-api.json, as JSON (post-check.sh reads a review and the pages of the review comments)
+    if [ "${3:-}" != --jq ]; then
+        [ -f "$d/gh-api.json" ] && jq -e --arg p "$2" 'has($p)' "$d/gh-api.json" >/dev/null || exit 1
+        pages "$(jq -c --arg p "$2" '.[$p]' "$d/gh-api.json")" "$@"; exit 0
+    fi
     [ "${3:-}" = --jq ] && [ -f "$d/gh-api.json" ] && jq -e --arg p "$2" 'has($p)' "$d/gh-api.json" >/dev/null || exit 1
     jq -r --arg p "$2" ".[\$p] | ${4} | if . == null then \"\" else . end" "$d/gh-api.json" ;;
 "pr view")

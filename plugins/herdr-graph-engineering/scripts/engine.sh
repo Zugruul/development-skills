@@ -1274,6 +1274,99 @@ brief_inputs() {
     [ -z "$lines" ] || printf '\n## Inputs\nRead these files first: the output of each node this one needs.\n%s' "$lines"
 }
 
+# threads_inputs REPO LANE NODE LANE-JSON: for a reviewer of an open pull request, a "## Pull request
+# threads" section naming one file per pull request with its reviews and review comments
+# (pr-threads.sh). A pr-reviewer reviews the pull requests its brief names and the lane's input pr;
+# a reviewer, the lane's own open pull request. The file is read once per pull request and review
+# round of the lane (<lane folder>/threads/<lane>-<owner>-<repo>-<n>-r<round>.json, ROUND = the lane's
+# .round after this start: lane.sh adds one on every retry and every node that runs again, so a
+# skipped post or a rerun reads the threads again): every other reviewer of that pull request in the
+# round gets the same file and calls no gh for it (gh
+# usage audit, F5). A pull request that cannot be read gets a "Not read for you" line instead, with
+# the read-only calls the reviewer then makes itself.
+threads_inputs() {
+    local r="$1" n="$2" node="$3" lj="$4" round="${5:-0}" role p f lines="" miss="" err
+    role="$(jq -r --arg n "$node" '.graph[$n].agent // ""' <<<"$lj")"
+    case "$role" in
+        pr-reviewer) p="$(jq -r --arg n "$node" '[(.inputs.pr // empty), (.graph[$n].brief // "" | scan("https://[^ ,]*/pull/[0-9]+"))] | unique[]' <<<"$lj")" ;;
+        reviewer) p="$(jq -r "$STATE_JQ"' select(pr_open) | lane_pr' <<<"$lj")" ;;
+        *) return 0 ;;
+    esac
+    for p in $p; do
+        if ! [[ "$p" =~ ^https://[^/]+/([^/]+)/([^/]+)/pull/([0-9]+)$ ]]; then
+            miss="${miss}Not read for you: $p (not a pull request URL). Find its pull request and read its threads yourself, read-only, every page."$'\n'
+            continue
+        fi
+        f="$(lane_dir "$r")/threads/$n-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}-r$round.json"
+        local api="repos/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}/pulls/${BASH_REMATCH[3]}"
+        if [ -s "$f" ] || err="$(bash "$HERE/pr-threads.sh" --pr "$p" --out "$f" 2>&1 >/dev/null)"; then
+            lines="$lines- $p: $f"$'\n'
+        else
+            miss="${miss}Not read for you: $p (pr-threads.sh: $(head -1 <<<"${err:-failed}")). Read its threads yourself, read-only, every page: \`gh api $api/reviews --paginate\` and \`gh api $api/comments --paginate\`."$'\n'
+        fi
+    done
+    [ -n "$lines$miss" ] || return 0
+    printf '\n## Pull request threads\nThe reviews and review comments of each pull request, read once for every reviewer: read them here, not with gh.\n%s%s' "$lines" "$miss"
+}
+
+# review_brief NODE LANE-JSON [HEAD]: for a code reviewer whose round a post step posts (src/state.sh post_of)
+# while the lane has an open pull request, a "## Pull request review" section: the pull request, the
+# post step and round, the head it reviews (HEAD: lane.sh node --status running recorded it as
+# start_head), the posting format, and the earlier rounds whose threads it answers. Always
+# given, whether or not the threads could be read; a plan review (isplan) and a lane without an open
+# pull request get none, as their post step is skipped.
+review_brief() {
+    jq -r --arg r "$1" --arg h "${3:-}" "$STATE_JQ"'. as $l | select(pr_open and (isplan($r) | not))
+        | ([.graph | keys_unsorted[] | select(. as $p | $l | post_of($p) == $r)][0] // null) as $p | select($p != null)
+        | (.nodes[$p].posts // []) as $old
+        | "\n## Pull request review\nPull request: \(lane_pr)\nPost step: \($p) posts your output file to this pull request (round \(round_of($r))).\n"
+          + (if $h != "" then "Review head: \($h). Review exactly this commit and write `Reviewed at \($h).`; the post is checked against it. If the branch moves during your review, say so in the file: a moved head means a new review round.\n" else "" end)
+          + "Write your output file as the posting file of this round, in the draft format of references/review-brief.md: each finding with its file and line range in the diff (`- Where:`), its severity, how you verified it, and its comment in the comment format, ending with a self-contained fix prompt. Post nothing yourself.\n"
+          + (if ($old | length) == 0 then "Earlier rounds: none\n"
+             else "Earlier rounds: answer each of their threads under \"Replies\" (the fix holds, with the evidence, or it does not, and why):\n"
+                + ([$old[] | "- \(.review)" + ([(.urls // [])[] | "\n  - \(.)"] | join(""))] | join("\n")) + "\n" end)' <<<"$2"
+}
+
+# retry_brief NODE LANE-JSON: for a node a review round sent back (lane.sh retry: retry_from) when that
+# review has a post step, the round as it reached the pull request (retry_post): posted, the review,
+# the summary and its "Prompt for AI Agents" block, each inline thread, and the reply each finding
+# gets after its fix is pushed; not posted, the posting file, with no thread to reply in.
+retry_brief() {
+    local node="$1" lj="$2" rp sum block
+    rp="$(jq -c --arg n "$node" 'select(.nodes[$n].retry_from != null) | .nodes[$n].retry_post // empty' <<<"$lj")"
+    [ -n "$rp" ] || return 0
+    local round
+    # the round that sent this node back: one per retry of it
+    round="$(jq -r --arg n "$node" '.nodes[$n].retries // 1' <<<"$lj")"
+    if [ "$(jq -r '.review // ""' <<<"$rp")" = "" ]; then
+        printf '\n## Review round %s: not posted\nPosting file: %s\nFix each finding it lists. Nothing was posted to the pull request, so there is no thread to reply in.\n' \
+            "$round" "$(jq -r --arg n "$node" '.nodes[$n].retry_from.ref // "the review node'"'"'s output"' <<<"$lj")"
+        return 0
+    fi
+    sum="$(jq -r '.summary // ""' <<<"$rp")"
+    printf '\n## Review round %s: posted\nReview: %s\nSummary: %s\n' "$round" "$(jq -r .review <<<"$rp")" "${sum:-not recorded}"
+    printf 'Inline threads:\n%s\n' "$(jq -r '(.urls // [])[] | "- \(.)"' <<<"$rp")"
+    if [ -n "$sum" ] && [ -f "$sum" ]; then
+        # the summary's "Prompt for AI Agents" block, as the summary holds it (references/review-summary.md)
+        block="$(awk '/Prompt for AI Agents/ {on = 1; next} on && /^```/ {if (fence) exit; fence = 1; next} on && fence' "$sum")"
+        [ -z "$block" ] || printf 'Prompt for AI Agents (from the summary):\n```\n%s\n```\n' "$block"
+    fi
+    [ -n "${block:-}" ] || printf 'The summary has no "Prompt for AI Agents" block here: read each finding from the review and its inline threads.\n'
+
+    printf 'Fix each finding. After its fix is pushed, reply in that finding'"'"'s inline thread in the "Reply to a finding" format of references/review-brief.md (`gh api repos/<owner>/<repo>/pulls/<n>/comments/<comment id>/replies -f body=...`): one reply per finding, fixed or declined, never a new comment or review.\n'
+}
+
+# post_brief NODE LANE-JSON: for a post step (src/state.sh post_of), a "## Post" section: the lane's
+# pull request, the head the review ran on, the round, and the earlier rounds' posts (their threads
+# get the replies). Nothing for another node.
+post_brief() {
+    jq -r --arg p "$1" "$STATE_JQ"'. as $l | post_of($p) as $r | select($r != null)
+        | (.nodes[$p].posts // []) as $old
+        | "\n## Post\nPull request: \(lane_pr)\nReviewed head: \(.nodes[$r].head // "unknown: read it from the review file")\nRound: \(round_of($r))\nReview node: \($r)\n"
+          + (if ($old | length) == 0 then "Earlier rounds: none\n"
+             else "Earlier rounds (reply in their threads):\n" + ([$old[] | "- \(.review)" + ([(.urls // [])[] | "\n  - \(.)"] | join(""))] | join("\n")) + "\n" end)' <<<"$2"
+}
+
 # brief_pr NODE LANE-JSON ROLE-FILE: a "## Pull request" section when a pr node of the lane needs
 # this node and the role pushes only as that section says (fast: the implementer opens the draft
 # pull request, the pr node only checks it). Without it the agent never pushes and the pr node waits.
@@ -1443,6 +1536,10 @@ start_node() {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
             sed -e "s|{node}|$node|g" -e "s|{lane}|$n|g" -e "s|{repo}|$r|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$(newest_scripts)|g"
         brief_inputs "$r" "$n" "$node" "$lj"
+        post_brief "$node" "$lj"
+        review_brief "$node" "$lj" "$(jq -r --arg n "$node" '.nodes[$n].start_head // ""' <<<"$(read_json "$f" 2>/dev/null)")"
+        threads_inputs "$r" "$n" "$node" "$lj" "$(yq -r '.round // 0' "$f" 2>/dev/null)"
+        retry_brief "$node" "$lj"
         brief_findings "$node" "$lj"
         brief_pr "$node" "$lj" "$brief"
         [ -z "${run:-}" ] || printf '\n## Run\nRun id: %s\n' "$run"
@@ -1495,11 +1592,25 @@ start_ready() {
                 { printf 'DID %s skipped %s: input %s not given\n' "$n" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; MOVED=1; }
             continue
         fi
-        case "$line" in READY\ *) ;; *) continue ;; esac
+        # a post step with nothing to post to (no open pull request, a plan review): skipped by
+        # when at once, so it never holds the lane
+        if [[ "$line" =~ ^SKIP\ ([a-z][a-z0-9-]*)\ \((no\ open\ pull\ request|a\ plan\ review\ does\ not\ post)\)$ ]]; then
+            lane_sh node --repo "$r" --lane "$n" --node "${BASH_REMATCH[1]}" --status skipped --by when \
+                --text "${BASH_REMATCH[2]}" >/dev/null 2>&1 &&
+                { printf 'DID %s skipped %s: %s\n' "$n" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; MOVED=1; }
+            continue
+        fi
+        # a post step on a moved head: the review runs again first (ready.sh)
+        case "$line" in READY\ *) ;; HOLD\ *) printf 'DO %s %s\n' "$n" "$line"; continue ;; *) continue ;; esac
         read -r _ node type rest <<<"$line"
         case "$type" in
         agent)
-            if env_waits "$lj" "$node"; then
+            # a post step under AFK (ready.sh, src/afk.sh post_afk): never started by the tick
+            if grep -qx "$node" <<<"$afk"; then
+                if grep -q "^AFK $node: decide now, do not wait: do not post" <<<"$readyout"; then
+                    printf 'DO %s no-post %s; why: AFK and auto-merge are on: do not post (decide.sh add --tier 1 --class no-post), record it skipped, go on with the round\n' "$n" "$node"
+                else printf 'DO %s ask %s: posting waits for the user under AFK (tier 3); on a yes engine.sh start --lane %s --node %s\n' "$n" "$node" "$n" "$node"; fi
+            elif env_waits "$lj" "$node"; then
                 printf 'DO %s await-env %s; why: the env input asks for the pull request head'"'"'s environment first (await-env.sh --lane %s --node %s)\n' "$n" "$node" "$n" "$node"
             # the old "does not own" refusals are no longer final: start_node adopts, replaces or disposes of that agent
             elif [ -n "$(jq -r --arg n "$node" '.nodes[$n].start_error // "" | select(test("does not own") | not)' <<<"$lj")" ]; then
@@ -1562,7 +1673,8 @@ gate_tab() {
 # this tick: its retry edge, when the edge's on (fail or changes) is absent or names the node's result
 # (a DO line for lane.sh retry); else, for an agent node, one question to the
 # user per failure (kind failed, its source the node and its revision, so a later tick does not ask
-# again); else a DO ask line (a gate such as atomic's commits: its reference gives the choices)
+# again); else a DO ask line (a gate such as atomic's commits: its reference gives the choices).
+# A review round that its post step has not posted yet gets no route: the post goes first.
 fail_route() {
     local r="$1" f="$2" lj n node to rev agent ref other edge
     lj="$(read_json "$f" 2>/dev/null)" || return 0
@@ -1580,9 +1692,10 @@ fail_route() {
                 --text "$node failed${ref:+ ($ref)} and $edge. What now: rerun it, skip it, or close the lane?" >/dev/null &&
                 printf 'ASK %s %s failed, %s\n' "$n" "$node" "${edge#has }"
         fi
-    done < <(jq -r '. as $l | .graph | keys_unsorted[] | . as $k
+    done < <(jq -r "$STATE_JQ"'. as $l | .graph | keys_unsorted[] | . as $k
         | ($l.nodes[$k] // {}) as $s
         | select($s.status == "failed" or ($s.status == "done" and $s.result == "changes"))
+        | select(($l | retry_held($k)) == null)
         | ($s.rev // 0 | tostring) as $rev
         | select(any(($l.questions // [])[]; .kind == "failed" and .source == "\($k):\($rev)") | not)
         | (if $s.status == "failed" then "fail" else "changes" end) as $got

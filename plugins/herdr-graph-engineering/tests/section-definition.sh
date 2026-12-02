@@ -95,7 +95,7 @@ check "its retry goes to the implementer, max = rounds" "impl 3 changes" "$(fl r
 check "its kind rule is kept" "other" "$(fl rv '.graph."done-review".kind_rule')"
 check "custom criteria are extra done criteria, before-merge flagged" "the new version runs:true announce it:false" "$(fl rv '[.done_extra[] | "\(.text):\(.before_merge)"] | join(" ")')"
 fnew pv preview --definition "$FULL" >/dev/null 2>&1
-check "preview: its plan review untouched, done-review added" "review done-review" "$(fl pv '[.graph | keys[] | select(test("review"))] | join(" ")')"
+check "preview: its plan review untouched, done-review added" "review impl-review impl-review-post done-review" "$(fl pv '[.graph | keys[] | select(test("review"))] | join(" ")')"
 cat >"$F_TMP/has.yaml" <<'YAML'
 when: "x"
 nodes:

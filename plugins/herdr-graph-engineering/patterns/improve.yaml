@@ -19,6 +19,13 @@ nodes:
       Answer each question. Is any existing rule weaker, narrower, optional or harder to find? Does new text contradict, override or add an exception to existing text, here or in another file? Did a specific (a command, a number, a named step, an example, a reason) become vague? Does any cut rest only on someone who did not need the text? Is each change traced to a lesson, and what does each addition tell an agent that it would not work out by itself?
       The preservation check's report in your inputs lists the removed, changed and moved sentences, and which of them the user already allowed. It cannot see a new sentence that cancels an old one, so read every added line against the text around it. Do not pass a change because its diff is tidy. A weakening the user has not allowed is a finding: quote the old and the new text, give the reason you see, and answer changes. Only the user can accept a weakening.
     retry: { to: impl, on: changes }
+  # Review rounds of a lane (references/reviews.md): a poster that needs a reviewer is its post step.
+  # After each round, pass or changes, it posts one COMMENT review with the inline threads and the
+  # summary as its body to the lane's open pull request, before the retry; no open pull request: skipped.
+  review-post:
+    agent: poster
+    needs: [review]
+    brief: "Post this round of the review node to the lane's pull request (references/reviews.md, section Review rounds of a lane)."
 done:
   - gate: tests
   - draft-pr

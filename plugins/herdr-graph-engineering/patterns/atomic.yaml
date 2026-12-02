@@ -30,6 +30,13 @@ nodes:
       A history finding concerns a pushed commit itself (not one complete change, its message, it fails alone). List it under History notes. It never makes the result changes.
       Never report a waived finding again, also not under a new id.
     retry: { to: impl, on: changes }
+  # Review rounds of a lane (references/reviews.md): a poster that needs a reviewer is its post step.
+  # After each round, pass or changes, it posts one COMMENT review with the inline threads and the
+  # summary as its body to the lane's open pull request, before the retry; no open pull request: skipped.
+  review-post:
+    agent: poster
+    needs: [review]
+    brief: "Post this round of the review node to the lane's pull request (references/reviews.md, section Review rounds of a lane)."
   browser:
     agent: browser-validator
     access: read

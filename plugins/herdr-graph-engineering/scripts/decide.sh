@@ -15,6 +15,7 @@
 #       no-post (tier 1) and human-node decide a human node (human-node without --node: a {human:}
 #               done check). Both need auto-merge on for the lane and --reversible yes; no-post is
 #               only for a node a poster needs, and human-node never is (posting is tier 3).
+#               no-post also takes a post step itself (a poster that needs a reviewer: a lane's own review round).
 #       merge, lane-close, auto-record and agent-dispose are recorded only by merge.sh, engine.sh (close,
 #       and a finished RESULT it recorded on its evidence) and dispose.sh (--by), which check their own
 #       conditions; recorded whether or not AFK is on.
@@ -109,9 +110,10 @@ add)
             case "$(automerge_state "$session" "$repo" "$lane")" in on*) ;; *) die "NOT DECIDED: auto-merge is off for lane $lane; the human node waits for the user" 6 ;; esac
             [ "$reversible" = yes ] || die "NOT DECIDED: a human node is decided only when the decision can be undone or does no harm; it waits for the user" 6
             lj="$(read_json "$lfile")" || die "could not read $lfile"
-            [ -z "$node" ] || jq -e --arg n "$node" ".graph[\$n].human != null" >/dev/null <<<"$lj" || die "NOT DECIDED: $node is no human node of lane $lane" 6
+            [ -z "$node" ] || jq -e --arg n "$node" "$HUMAN_JQ"' .graph[$n].human != null or ($c == "no-post" and post_step(.graph; $n))' --arg c "$class" >/dev/null <<<"$lj" || die "NOT DECIDED: $node is no human node (nor, for no-post, a post step) of lane $lane" 6
             posts=0
             ! jq -e --arg n "$node" "$HUMAN_JQ"' posting(.graph; $n)' >/dev/null <<<"$lj" || posts=1
+            ! jq -e --arg n "$node" "$HUMAN_JQ"' post_step(.graph; $n)' >/dev/null <<<"$lj" || posts=1
             [ "$class" != human-node ] || [ "$posts" -eq 0 ] || die "TIER 3: a yes at $node posts; under AFK its only answer is not to post (--class no-post)" 6
             [ "$class" != no-post ] || [ "$posts" -eq 1 ] || die "NOT DECIDED: no poster needs ${node:-a done check}; decide it with --class human-node" 6 ;;
     esac
