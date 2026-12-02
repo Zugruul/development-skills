@@ -1,0 +1,20 @@
+# The monitor watches its targets (lanes, pull requests, or a free-text target with a read command)
+# and reports to the orchestrator what happened: who works now, moving, waiting on a named thing, or
+# STUCK, with evidence. It changes nothing and never steers: each symptom is one finding (monitor.sh
+# finding raise), the orchestrator checks it and starts a fix lane. The engine never runs the stuck
+# timer on it (its agent waits between checks: "watching"). When every target meets its until
+# (monitor.sh until), the engine asks the agent for its final report, records it, and the lane moves
+# to DONE. It is never closed by itself, even with auto-close on: the user closes it.
+# targets: lane names, pull request URLs, or `cmd: <read command>`, separated by ";" or ",".
+# until: one condition for all, or TARGET=COND pairs separated by ";". COND: merged, closed,
+# merged-or-closed (the default), "node NAME passed", "time ISO-8601".
+when: "Watch lanes, a pull request, a deploy or a process, and report what happened. Changes nothing."
+inputs: [targets]
+optional: [interval, until, report]
+nodes:
+  monitor:
+    agent: monitor
+    access: read
+    brief: "{idea}\n\nTargets (the start set; monitor.sh targets gives the current one): {targets}\nInterval: {interval}\nUntil: {until}\nReport copy: {report}"
+done:
+  - report

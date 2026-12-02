@@ -4,7 +4,7 @@
 # Usage: lane-types.sh --recommend NAME [--repo DIR] [--stack] [--custom NAME]
 # Prints one line per lane type, best first: <name> TAB <label> TAB <repo|user|plugin|proposed> TAB <reason>.
 # The recommended one is first. atomic is second where it fits; never with improve, adopt,
-# investigate, plan, review or a review stack (--stack). Then the changing patterns, the repository
+# investigate, plan, review, monitor or a review stack (--stack). Then the changing patterns, the repository
 # and user patterns, the reading patterns, and the special ones (improve, adopt); a reading
 # recommendation puts the reading patterns before the changing ones. A proposed custom graph
 # (--custom) is last. Only a plugin pattern keeps its bare name as its label.
@@ -29,7 +29,7 @@ require_tools yq
 resolve patterns "$rec" "$repo" >/dev/null || die "NO PATTERN: $rec (looked in the repository, ~/.config/herdr-graph and the plugin)" 6
 
 CHANGING="solo pair fast hotfix preview"
-READING="investigate plan review"
+READING="investigate plan review monitor"
 SPECIAL="improve adopt"
 in_list() { case " $2 " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
