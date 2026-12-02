@@ -31,8 +31,8 @@
 #    for --gate-stall M minutes, default HERDR_GRAPH_GATE_STALL or 10, while its process tree
 #    uses no CPU: a pager, a prompt?); and
 #    or NO DRIFT.
-#    A finished pass|changes|fail, or a stopped, of an agent whose screen shows background work
-#    is no mismatch yet (judge_busy below; a "busy" ends after HERDR_GRAPH_BUSY_HOLD seconds,
+#    A stopped of an agent whose screen shows background work is no mismatch yet (a finished
+#    pass|changes|fail is one all the same: its RESULT line is said, so it is recorded) (judge_busy below; a "busy" ends after HERDR_GRAPH_BUSY_HOLD seconds,
 #    default 600, of clear reads, or with the agent's next turn). Printed instead:
 #      WORKING <lane>/<node> <agent>: working: background shell
 #    and, for a stuck lane (status.sh):  STUCK <lane>: stuck: N rounds; last cause: ...
@@ -117,8 +117,8 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
 }
 
 # The one judge of "finished or stopped, but work of its own still runs in the background": every
-# finished-* and stopped mismatch of a settled agent, whatever its claim came from. status.sh drops the ones whose
-# verdict in <lane folder>/busy.json is busy, so the events, the panel, resume.sh and this script
+# finished-* and stopped mismatch of a settled agent, whatever its claim came from. status.sh drops the stopped
+# ones whose verdict in <lane folder>/busy.json is busy (a RESULT line is never dropped), so the events, the panel, resume.sh and this script
 # agree. Verdicts are by agent state (status.sh's bgkey) and follow busy_verdict (src/result.sh).
 # A reading that is not busy after a busy one is kept in <lane folder>/busy-miss-<agent>.txt.
 judge_busy() { # lane folder, its finished nodes whose agents are idle or done (JSON)

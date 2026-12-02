@@ -204,6 +204,7 @@ answered_event() { # repo, lane, node
 }
 
 # What the facts say needs the orchestrator or the user now, one object per condition.
+# $ask: auto-ask acts (src/afk.sh autoask_active); then a question never put to the user is ask-user.
 CONDITIONS_JQ='
     [ .[] | . as $l | {repo: .root, lane: .lane} as $at
       # a paused lane waits for its --until condition: no node of it is an event, and an open
@@ -216,6 +217,8 @@ CONDITIONS_JQ='
              | $at + {node: (.node // ""), run: "", rev: 0, ref: "q\(.id)"}
                + (if .asked_at == null and (.kind == "cleanup" or .kind == "merged-early" or .kind == "retry-limit") then
                       {deliver: true, reason: (if .kind == "cleanup" then (if ($l.cleanup | startswith("blocked")) then "cleanup-blocked" else "cleanup-ready" end) else .kind end)}
+                  # auto-ask on and AFK off: every other question never put to the user wakes the orchestrator
+                  elif .asked_at == null and $ask and $l.paused == null then {deliver: true, reason: "ask-user"}
                   else {deliver: false, reason: "awaiting-user"} end)
              | select($l.paused == null or .deliver)),
           ( select((.held // "") != "") | $at + {node: "", run: "", rev: 0, ref: .held, reason: "held", deliver: true} ),
@@ -277,11 +280,18 @@ scan() { # session, full
     updates="$(jq -c 'if (.report // "") == "" then [] else [{repo: .lane_repo, lane: "plugins", node: "", reason: "self-updated", run: "", rev: 0, ref: .stamp, deliver: true}] end' \
         "$(session_dir)/$s.selfupdate.json" 2>/dev/null)" || updates=""
     index_panes "$view"
+    # auto-ask (AFK off): each question never put to the user, and each session need, is an event
+    local ask=false needs='[]'
+    if autoask_active "$s"; then
+        ask=true
+        needs="$(session_json "$s" | jq -c '[(.needs // [])[] | {repo: (.repo // ""), lane: (if (.lane // "") != "" then .lane else "session" end),
+            node: "", run: "", rev: 0, ref: "n\(.id)", reason: "ask-need", deliver: true}]' 2>/dev/null)" || needs='[]'
+    fi
     now="$(clock)"
     state_lock "$s" || return 0
     before="$(state_read "$s")"
     # shellcheck disable=SC2046
-    added="$(jq -c --argjson now "$now" --slurpfile viewfile <(printf '%s' "$view") --argjson full "$full" --argjson updates "${updates:-[]}" --argjson rearm "$REARM" \
+    added="$(jq -c --argjson now "$now" --slurpfile viewfile <(printf '%s' "$view") --argjson full "$full" --argjson updates "${updates:-[]}" --argjson ask "$ask" --argjson needs "${needs:-[]}" --argjson rearm "$REARM" \
         --argjson r1 "$REMIND_1" --argjson r2 "$REMIND_2" "
         \$viewfile[0] as \$view
         | def conditions: \$view | $CONDITIONS_JQ;
@@ -294,7 +304,7 @@ scan() { # session, full
         | .sent |= with_entries(select((.value.fp // "") as $f | $ended | index($f) == null))
         | . as $st
         # a feedback-due event stays between full scans (the engine lands and settles lanes itself)
-        | (conditions + $updates + (if $full == 1 then []
+        | (conditions + $updates + $needs + (if $full == 1 then []
               else [$st.open[] | select(.reason == "feedback-due") | {repo, lane, node, reason, run: "", rev: 0, ref, deliver: true}] end)) as $c
         | ($c | map(.fp = fp | {(key): .}) | add // {}) as $want
         # a gate that recorded itself stays until its lane is written again
@@ -369,9 +379,11 @@ pending() { # session: reminders brought up to date from the stored times
 
 # One line: the fixed prefix, then lane and node names (cut to safe characters) and fixed reason
 # codes only. How to handle it is the orchestrate skill's, not the message's.
+# An ask-user or ask-need item ends with " #<id>": the question (lane.sh) or the need (session.sh).
 message() { # pending JSON
     jq -r --arg p "$EVENT_PREFIX" 'def safe: gsub("[^A-Za-z0-9._-]"; "") | .[0:40];
         $p + ([.[] | "\(.lane | safe)/\(if .node != "" then .node | safe else "-" end) \(.reason | safe)"
+             + (if (.reason | startswith("ask-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
              + (if .delivered_at != null then " (reminder \(.reminders))" else "" end)] | join(", "))' <<<"$1"
 }
 
@@ -620,9 +632,10 @@ list_events() { # session
 }
 
 # A gate that ran in its tab recorded its own result, so no lane/agent mismatch remains: an
-# event for the lane's owner, open until the lane is written again.
-gate_event() { # repo, lane, node
-    local f s owner entry root result history
+# event for the lane's owner, open until the lane is written again. Kind recorded: the engine
+# recorded a finished agent's RESULT itself (engine.sh auto_record), reason recorded-<result>.
+gate_event() { # repo, lane, node, [kind: gate (default) or recorded]
+    local f s owner entry root result history kind="${4:-gate}"
     f="$(lane_file "$1" "$2")"
     [ -f "$f" ] || return 0
     owner="$(yq -r '.owner // ""' "$f")" history="$(yq -r '.history | length' "$f")"
@@ -630,9 +643,9 @@ gate_event() { # repo, lane, node
     entry="$(repo_entry "$1")" && root="${entry#*$'\t'}"
     for s in $(sessions); do
         [ "$(orchestrator_name "$s")" = "$owner" ] || continue
-        state_change "$s" '.open[$k] = {key: $k, fp: $k, repo: $r, lane: $l, node: $n, reason: ("gate-" + $res), ref: "", run: "", rev: 0, history: $h,
+        state_change "$s" '.open[$k] = {key: $k, fp: $k, repo: $r, lane: $l, node: $n, reason: ($kind + "-" + $res), ref: "", run: "", rev: 0, history: $h,
                 deliver: true, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}' \
-            --arg k "${root:-$1}|$2|$3|gate|$history" --arg r "${root:-$1}" --arg l "$2" --arg n "$3" --arg res "$result" --argjson h "$history" --argjson now "$(clock)"
+            --arg k "${root:-$1}|$2|$3|$kind|$history" --arg kind "$kind" --arg r "${root:-$1}" --arg l "$2" --arg n "$3" --arg res "$result" --argjson h "$history" --argjson now "$(clock)"
         [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$s"
     done
 }
