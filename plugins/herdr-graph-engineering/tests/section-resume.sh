@@ -248,6 +248,8 @@ check "without a session it says so" "no session file" "$out"
 check "without a session it still lists the lanes" "task-a" "$out"
 
 echo "== resume: Claude Code hooks =="
+# these checks need the fresh block: the hook may wait for it here (the default is 2 s)
+export HERDR_GRAPH_HOOK_WAIT=120
 SNAP="$R_STATE/herdr-graph/sessions/graph.resume.md"
 rm -f "$SNAP"
 out="$(printf '{"hook_event_name":"PreCompact","trigger":"auto"}' | r resume --hook pre-compact 2>&1)"; rc=$?
@@ -274,6 +276,22 @@ out="$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | r resume
 check "a setting persists into the next session start" "AUTOMERGE on (session)" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
 check "resume.sh --settings prints only the settings" "AUTOMERGE on (session)" "$(r resume --settings 2>&1)"
 r session setting auto-merge off >/dev/null 2>&1
+unset HERDR_GRAPH_HOOK_WAIT
+# a held tick lock (a busy engine loop, gates) used to hold the session-start hook for minutes:
+# the hook waits at most 2 s, then prints the last snapshot marked STALE
+sleep 40 & holder=$!
+mkdir -p "$R_REPO/.git/herdr-graph/.tick"; echo "$holder" >"$R_REPO/.git/herdr-graph/.tick/pid"
+t0=$SECONDS
+out="$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | r resume --hook session-start 2>&1)"; rc=$?
+took=$((SECONDS - t0))
+check_rc "session-start with the tick lock held succeeds" 0 "$rc"
+check "and does not wait for the held tick" "yes" "$([ "$took" -lt 10 ] && echo yes || echo "no: ${took}s")"
+check "it gives the last snapshot, marked stale" "STALE: the block below is the last snapshot" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$out" 2>&1)"
+check "with its resume block" "RESUME graph" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$out" 2>&1)"
+check "and the settings" "AUTOMERGE off" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+i=0; while [ "$i" -lt 600 ] && [ ! -e "${SNAP%.md}.done" ]; do sleep 0.1; i=$((i + 1)); done
+check "the detached refresh rewrites the snapshot when the lock is free" "done" "$([ -e "${SNAP%.md}.done" ] && echo done)"
 out="$(printf '{}' | R_PANE=w5:p5 r resume --hook session-start 2>&1)"; rc=$?
 check_rc "session-start in another chat succeeds" 0 "$rc"
 check_rc "and injects nothing" 0 "${#out}"
