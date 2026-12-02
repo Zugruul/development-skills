@@ -60,9 +60,12 @@ pg panel-action refresh >/dev/null
 check "refresh tells every panel to redraw, with the private sequence ESC [ 99 ~ (not a key)" '[{"pane":"w1:p5","text":"\u001b[99~"}]' "$(jq -c .sent "$P_TMP/state.json")"
 pg lane node --repo "$PREPO" --lane why-slow --node investigate --status running --agent claude-why-slow-inv >/dev/null
 pst '{"agents":{"a":{"name":"claude-why-slow-inv","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"blocked"}}}'
+# the engine loop writes view.json; next-needs-me reads it as it is
+pg engine tick --repo "$PREPO" --no-gh >/dev/null 2>&1
 out="$(pg panel-action next-needs-me)"
 check "next-needs-me focuses the blocked lane agent" "FOCUSED claude-why-slow-inv" "$out"
 pst '{"agents":{}}'
+pg engine tick --repo "$PREPO" --no-gh >/dev/null 2>&1
 check "next-needs-me says when nothing needs you" "NOTHING NEEDS YOU" "$(pg panel-action next-needs-me)"
 
 echo "== panel: sidebar tokens and restore =="

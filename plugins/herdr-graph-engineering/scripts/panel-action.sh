@@ -129,7 +129,7 @@ refresh)
     bash "$HERE/ghfacts.sh" request >/dev/null 2>&1 || true
     for p in $(panels ""); do herdr pane send-text "$p" "$(printf '\033[99~')" >/dev/null 2>&1; done ;;
 next-needs-me)
-    agent="$(bash "$HERE/status.sh" --json --no-gh | jq -r '[.[] | select(.section == "needs") | .nodes[] | select(.live == "blocked") | .agent][0] // empty')"
+    agent="$(bash "$HERE/status.sh" --json --cached | jq -r '[.[] | select(.section == "needs") | .nodes[] | select(.live == "blocked") | .agent][0] // empty')"
     if [ -n "$agent" ]; then
         herdr agent focus "$agent" >/dev/null 2>&1 && echo "FOCUSED $agent"
     elif orch="$(orchestrator_needing)" && [ -n "$orch" ]; then
@@ -150,7 +150,8 @@ restore)
         tab="$(herdr pane get "$target" 2>/dev/null | jq -r '.result.pane.tab_id // empty')"
         [ -n "$(panels "$tab")" ] || open_panel "$target"
     fi
-    bash "$HERE/status.sh" --tokens --no-gh ;;
+    # the cached view: the engine loop writes view.json; an action never runs a tick
+    bash "$HERE/status.sh" --tokens --cached ;;
 worktree-removed)
     ev="${HERDR_PLUGIN_EVENT_JSON:-}"
     [ -n "$ev" ] || ev='{}'

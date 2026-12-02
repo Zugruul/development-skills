@@ -1,6 +1,6 @@
 # Graph panel in Ink
 
-The graph side panel (plan: `docs/panel-ink-plan.md` at the repository root). It needs Node 20 or later. It calls no `gh`: GitHub facts come only from the facts cache through `view.json`, and `r` asks `engine.sh facts --refresh`. Actions run the plugin's commands (`src/source/effects.ts`): `f` runs `herdr agent focus`, `o` opens the browser (`GRAPH_BROWSER`, else `open` or `xdg-open`), the answer popup sends `herdr agent prompt` to the orchestrator, Enter on a prompt line runs `notify.sh prompt` (it types the text, you press Enter; a busy orchestrator waits, and the panel retries every 2 s), `x` runs `lane.sh clear` or asks the orchestrator to clean up; on a NEEDS YOU title it dismisses (`session.sh del`, or `lane.sh withdraw` in the background). Each command starts after the key's frame and never blocks a key; the footer shows its result. `--mock` only reports the commands.
+The graph side panel (plan: `docs/panel-ink-plan.md` at the repository root). It needs Node 20 or later. It calls no `gh`: GitHub facts come only from the facts cache through `view.json`, and `r` asks the engine loop for new facts (`ghfacts.sh request`, honoured within 5 s; the panel never runs a tick). Actions run the plugin's commands (`src/source/effects.ts`): `f` runs `herdr agent focus`, `o` opens the browser (`GRAPH_BROWSER`, else `open` or `xdg-open`), the answer popup sends `herdr agent prompt` to the orchestrator, Enter on a prompt line runs `notify.sh prompt` (it types the text, you press Enter; a busy orchestrator waits, and the panel retries every 2 s), `x` runs `lane.sh clear` or asks the orchestrator to clean up; on a NEEDS YOU title it dismisses (`session.sh del`, or `lane.sh withdraw` in the background). Each command starts after the key's frame and never blocks a key; the footer shows its result. `--mock` only reports the commands.
 
 It shows your real lanes (`src/source/live-source.ts`):
 
@@ -49,7 +49,7 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 | a | answer popup (type, Enter sends) |
 | f | focus the lane agent |
 | o | open the pull request |
-| r | ask for new GitHub facts (`engine.sh facts --refresh`) |
+| r | ask the engine loop for new GitHub facts (`ghfacts.sh request`, within 5 s) |
 | x | NEEDS YOU title row: dismiss it at once · close a DONE lane, clear a CLOSED lane (asks first; Enter or y confirms) |
 | / | filter by name, repository, branch or pattern |
 | Esc | back, close a popup, clear the filter |

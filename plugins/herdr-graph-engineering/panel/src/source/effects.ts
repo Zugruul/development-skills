@@ -35,7 +35,7 @@ export const mockEffects: Effects = {
           ? `mock: lane.sh clear --lane ${effect.lane.lane}`
           : `mock: asked ${effect.lane.owner} to clean up ${effect.lane.lane}`;
       // the panel never calls gh: new GitHub facts come from the facts cache, through the engine
-      case 'refresh': return 'mock: engine.sh facts --refresh (the facts cache; the panel calls no gh)';
+      case 'refresh': return 'mock: ghfacts.sh request (the engine loop fetches and ticks; the panel calls no gh)';
     }
   },
 };
@@ -170,14 +170,18 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           return `question ${target.id} of ${lane.lane} withdrawn: ${DISMISS_REASON}`;
         }
         case 'refresh': {
-          // the panel never calls gh: engine.sh facts --refresh fills the facts cache, then ticks
-          const {code, out} = await script('engine.sh', ['facts', '--refresh']);
-          return code === 0 ? 'GitHub facts refreshed' : lastLine(out) || `refresh failed (exit ${code})`;
+          // the panel never calls gh and never ticks: it only asks the engine loop, which honours
+          // the request within 5 s (ghfacts.sh request, as the Herdr "Graph: refresh" action)
+          const {code, out} = await script('ghfacts.sh', ['request']);
+          return code === 0 ? REFRESH_REQUESTED : `could not request a refresh (exit ${code}): ${lastLine(out)}`;
         }
       }
     },
   };
 }
+/** The footer line of r: the request is written, the loop does the rest. */
+export const REFRESH_REQUESTED = 'refresh requested; the loop fetches within 5 s';
+
 /** The reason a lane question dismissed in the panel records (lane.sh withdraw --reason). */
 export const DISMISS_REASON = 'dismissed by the user in the panel';
 
