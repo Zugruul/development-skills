@@ -20,7 +20,6 @@ Specs and history in `docs/` and `SPEC*.md` also name plugins that were removed:
 | [`herdr`](plugins/herdr/README.md) | Teaches an agent to use [Herdr](https://herdr.dev): worktrees, agents, prompts, listening, status. Only Herdr, no workflow of its own, no knowledge of other plugins. | `herdr`, `bash`, `jq`, `git` |
 | [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md) | Graph engineering on `herdr`: one orchestrator chat, each idea a lane running a small graph from a pattern until its definition of done. | `herdr` plugin, `jq`, `yq`, `git`; `gh` for pull requests |
 | [`ui-design`](plugins/ui-design/README.md) | Mocks UI options before implementation and lets the human decide on a local hub; accessibility in both themes, test ids, i18n. No workflow, no knowledge of other plugins. | `bash`, `jq`, `git`, `socat` (else `node` or `python3`) |
-| [`herdr-simple-orchestrate`](plugins/herdr-simple-orchestrate/README.md) | **Deprecated**: the old orchestrator role and multi-PR code review, moved out of `herdr`. Change it only to keep it working. | `herdr` plugin |
 
 ## Three clients: Claude Code, Codex and OpenCode
 
@@ -61,18 +60,17 @@ Run the checks of every plugin you touched, green, before calling the work done:
 ```bash
 bash plugins/herdr/tests/run-tests.sh
 bash plugins/herdr-graph-engineering/tests/run-tests.sh
-bash plugins/herdr-simple-orchestrate/tests/run-tests.sh
 bash plugins/ui-design/tests/run-tests.sh
 bash .github/tests/run-tests.sh
 shellcheck -x .github/scripts/*.sh .github/tests/*.sh install-skills.sh
 shellcheck -x plugins/herdr/scripts/*.sh plugins/herdr/scripts/src/*.sh plugins/herdr/tests/*.sh plugins/herdr/tests/fixtures/stub-herdr/herdr
 shellcheck -x plugins/herdr-graph-engineering/scripts/*.sh plugins/herdr-graph-engineering/scripts/src/*.sh plugins/herdr-graph-engineering/tests/*.sh plugins/herdr-graph-engineering/tests/fixtures/stub-herdr/herdr
 shellcheck -x plugins/ui-design/scripts/*.sh plugins/ui-design/scripts/src/*.sh plugins/ui-design/tests/*.sh plugins/ui-design/tests/fixtures/stub-socat/socat plugins/ui-design/tests/fixtures/stub-server/server
-claude plugin validate . && claude plugin validate plugins/herdr && claude plugin validate plugins/herdr-graph-engineering && claude plugin validate plugins/herdr-simple-orchestrate && claude plugin validate plugins/ui-design
+claude plugin validate . && claude plugin validate plugins/herdr && claude plugin validate plugins/herdr-graph-engineering && claude plugin validate plugins/ui-design
 bash .github/scripts/check-marketplaces.sh
 ```
 
-Add `plugins/herdr-simple-orchestrate/scripts/*.sh plugins/herdr-simple-orchestrate/scripts/src/*.sh plugins/herdr-simple-orchestrate/tests/*.sh` to `shellcheck -x` when you change that plugin. `check-marketplaces.sh` also checks, for each maintained plugin: equal versions in both manifests, skill names and descriptions that all three clients accept, an OpenCode plugin beside any `hooks.json`, and a `## Clients` section in its README that names all three.
+`check-marketplaces.sh` also checks, for each maintained plugin: equal versions in both manifests, skill names and descriptions that all three clients accept, an OpenCode plugin beside any `hooks.json`, and a `## Clients` section in its README that names all three.
 
 ## Updating yourself
 
@@ -96,6 +94,14 @@ Run `bash .github/scripts/changelog.sh` to see the result locally. Never edit `C
 - `git worktree add ../archived-ref <hash>` opens the whole tree beside this checkout.
 
 In `docs/` and `SPEC*.md`, read a `plugins/<name>/` path of one of these plugins as `archived/plugins/<name>/` in that commit.
+
+`herdr-simple-orchestrate` (the old orchestrator role and multi-PR code review, deprecated in favour of [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md)) was removed directly, without a stay in `archived/`. Commit `70a7dc265cf0` is the last one that holds `plugins/herdr-simple-orchestrate/`. Read or restore it with the commands above, with that hash and the path `plugins/herdr-simple-orchestrate/`. Its versions stay in the history of `.claude-plugin/plugin.json` in that commit.
+
+To uninstall it from a client:
+
+- Claude Code: `claude plugin uninstall herdr-simple-orchestrate@development-skills`.
+- Codex: `codex plugin remove herdr-simple-orchestrate@development-skills`, then start a new chat.
+- OpenCode (and skill folders made by `install-skills.sh`): delete the links and pointers `orchestrate-code-reviews` and `herdr-simple-orchestrate-orchestrate` in the client's `skills/` folder, then run `./install-skills.sh <client>` again.
 
 ## Adding a plugin
 

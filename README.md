@@ -8,7 +8,6 @@ Plugins that teach coding agents to work in [Herdr](https://herdr.dev) and to de
 | --- | --- | --- |
 | [`herdr`](plugins/herdr/README.md) | Worktrees, agents, prompts, listening and status in Herdr | `herdr`, `bash`, `jq`, `git` |
 | [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md) | One orchestrator chat; each idea is a lane running a small graph to its definition of done | `herdr` plugin, `jq`, `yq`, `git` |
-| [`herdr-simple-orchestrate`](plugins/herdr-simple-orchestrate/README.md) | Deprecated: the old orchestrator role and multi-PR code review | `herdr` plugin |
 | [`ui-design`](plugins/ui-design/README.md) | Mock UI options and let the human decide | `bash`, `jq`, `git`, `socat` (else `node` or `python3`) |
 
 ## Client support
@@ -17,7 +16,6 @@ Plugins that teach coding agents to work in [Herdr](https://herdr.dev) and to de
 | --- | --- | --- | --- |
 | `herdr` | full | full | full (skill names without the plugin prefix) |
 | `herdr-graph-engineering` | full | works; no hook for the client's own error (screen instead), no waiter (the Herdr plugin wakes it), hooks need your trust | full, through the plugin's OpenCode plugin |
-| `herdr-simple-orchestrate` | full | full (install `herdr` too) | full (`orchestrate` is named `herdr-simple-orchestrate-orchestrate`) |
 | `ui-design` | full | works; the agent does not wake by itself on your pick | works; the same as Codex, and no resume command on the page |
 
 "Full" means that every feature has a way to work in that client; no client was run against a live Herdr. Each plugin's README has a `## Clients` section with the detail and what was tested. Versions used: Claude Code 2.1.332, Codex 0.165.0, OpenCode 1.19.4.
@@ -52,7 +50,7 @@ codex plugin marketplace add Zugruul/development-skills
 
 Restart the ChatGPT desktop app, open the Plugins Directory, select **Development Skills**, and install the plugin or plugins you need. Start a new chat after installation so Codex loads their skills. For a local checkout, run `codex plugin marketplace add .` from the repository root instead.
 
-In the Codex CLI, install each plugin with `codex plugin add <plugin>@development-skills`. Codex does not install a plugin's dependencies: for `herdr-graph-engineering` or `herdr-simple-orchestrate`, install `herdr` too. After installing or updating `herdr-graph-engineering`, open `/hooks` and trust its hooks.
+In the Codex CLI, install each plugin with `codex plugin add <plugin>@development-skills`. Codex does not install a plugin's dependencies: for `herdr-graph-engineering`, install `herdr` too. After installing or updating `herdr-graph-engineering`, open `/hooks` and trust its hooks.
 
 Before updating, confirm `codex plugin marketplace list` includes
 `development-skills` in the same runtime/profile as the desktop's active skill
@@ -75,7 +73,7 @@ git clone https://github.com/Zugruul/development-skills.git
 
 This links the skills of every maintained plugin and the OpenCode plugin of `herdr-graph-engineering` into `~/.config/opencode/` (`OPENCODE_CONFIG_DIR` and `XDG_CONFIG_HOME` are honoured). To update, run `git pull` in the clone, then the installer again, and restart OpenCode. Without `--global` it installs into the current project only.
 
-OpenCode names a skill without its plugin (`herdr:worktree` is `worktree`). It also reads `.claude/skills` and `.agents/skills`, so two skills never get the same name: the second `orchestrate` is installed as `herdr-simple-orchestrate-orchestrate`.
+OpenCode names a skill without its plugin (`herdr:worktree` is `worktree`). It also reads `.claude/skills` and `.agents/skills`, so two skills never get the same name: when two plugins have a skill of one name, the second is installed as `<plugin>-<skill>`.
 
 ### Skill directories (all three clients)
 
@@ -156,22 +154,6 @@ plugin**, `jq`, `yq` and `git`. See
 claude plugin install herdr-graph-engineering@development-skills
 ```
 
-### herdr-simple-orchestrate (deprecated)
-
-The old way of orchestrating agents in Herdr, moved out of `herdr`: the
-orchestrator role and an orchestrated code review of related pull requests.
-Kept so existing setups keep working. **Requires the herdr plugin.** See
-[herdr-simple-orchestrate](plugins/herdr-simple-orchestrate/README.md).
-
-| Skill | Purpose |
-|---|---|
-| `orchestrate` | Take the orchestrator role, load the herdr skills, and report on demand (`NEEDS YOU`, `WORKING`, `DONE`) |
-| `orchestrate-code-reviews` | Orchestrate a code review of a group of related pull requests: one reviewer agent per worktree plus a cross-PR checker draft, one agent per pull request posts a single COMMENT review, then the orchestrator puts a verified summary into that review's body |
-
-```bash
-claude plugin install herdr-simple-orchestrate@development-skills
-```
-
 ### ui-design
 
 ![](./docs/ui-mode-example.png)
@@ -202,7 +184,6 @@ claude plugin install ui-design@development-skills
 ```bash
 bash plugins/herdr/tests/run-tests.sh                    # hermetic: runs against a stub herdr, no Herdr install needed
 bash plugins/herdr-graph-engineering/tests/run-tests.sh
-bash plugins/herdr-simple-orchestrate/tests/run-tests.sh
 bash plugins/ui-design/tests/run-tests.sh                # hermetic: stub socat, the hub handler driven on stdin
 bash .github/tests/run-tests.sh                          # install-skills.sh, check-marketplaces.sh and the release scripts
 bash .github/scripts/check-marketplaces.sh               # the marketplace: manifests, sources, the three clients

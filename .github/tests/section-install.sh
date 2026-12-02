@@ -30,19 +30,34 @@ OS="$I_TMP/proj/.opencode"
 r=NO; [[ -L "$OS/skills/orchestrate" ]] && r=LINK
 check "a skill with a free name stays a link, so edits are live" LINK "$r"
 check "the graph orchestrator keeps the short name" "herdr-graph-engineering" "$(readlink "$OS/skills/orchestrate")"
-second="$(cat "$OS/skills/herdr-simple-orchestrate-orchestrate/SKILL.md")"
-check "the second one is a pointer under its own name" "name: herdr-simple-orchestrate-orchestrate" "$second"
-check "with a description" "description: " "$second"
-check "that sends the agent to the real file" "$REPO/plugins/herdr-simple-orchestrate/skills/orchestrate/SKILL.md" "$second"
+echo "== install-skills.sh: two skills with one name =="
+# A scratch repository with two plugins that both have an orchestrate skill.
+FX="$I_TMP/dup"
+mkdir -p "$FX/proj"
+cp "$REPO/install-skills.sh" "$FX/"
+for p in alpha beta; do
+    mkdir -p "$FX/plugins/$p/skills/orchestrate"
+    printf -- '---\nname: orchestrate\ndescription: %s orchestrator\n---\n' "$p" >"$FX/plugins/$p/skills/orchestrate/SKILL.md"
+done
+finst() { env -u CLAUDE_CONFIG_DIR -u OPENCODE_CONFIG_DIR -u XDG_CONFIG_HOME HOME="$I_TMP/home" DEV_SKILLS_PROJECT_ROOT="$FX/proj" bash "$FX/install-skills.sh" "$@" 2>&1; }
+finst opencode >/dev/null; rc=$?
+check_rc "it installs" 0 "$rc"
+FS="$FX/proj/.opencode/skills"
+check "the first one keeps the short name" "$FX/plugins/alpha/skills/orchestrate" "$(readlink "$FS/orchestrate")"
+second="$(cat "$FS/beta-orchestrate/SKILL.md")"
+check "the second one is a pointer under its own name" "name: beta-orchestrate" "$second"
+check "with a description" "description: beta orchestrator" "$second"
+check "that sends the agent to the real file" "$FX/plugins/beta/skills/orchestrate/SKILL.md" "$second"
 
 echo "== install-skills.sh: an install made by the earlier script =="
-P2="$OS/skills/herdr-simple-orchestrate-orchestrate"
-rm -r "$P2" && ln -s "$REPO/plugins/herdr-simple-orchestrate/skills/orchestrate" "$P2"
-inst opencode >/dev/null; rc=$?
+P2="$FS/beta-orchestrate"
+rm -r "$P2" && ln -s "$FX/plugins/beta/skills/orchestrate" "$P2"
+finst opencode >/dev/null; rc=$?
 check_rc "its prefixed link is replaced without a refusal" 0 "$rc"
-r=NO; [[ ! -L "$P2" ]] && grep -q '^name: herdr-simple-orchestrate-orchestrate$' "$P2/SKILL.md" && r=YES
+r=NO; [[ ! -L "$P2" ]] && grep -q '^name: beta-orchestrate$' "$P2/SKILL.md" && r=YES
 check "by the pointer with its own name" YES "$r"
-check "and the plugin's own file is untouched" "name: orchestrate" "$(sed -n 2p "$REPO/plugins/herdr-simple-orchestrate/skills/orchestrate/SKILL.md")"
+check "and the plugin's own file is untouched" "name: orchestrate" "$(sed -n 2p "$FX/plugins/beta/skills/orchestrate/SKILL.md")"
+unset -f finst
 
 echo "== install-skills.sh: the OpenCode plugins =="
 check "opencode: the graph plugin is linked" "$REPO/plugins/herdr-graph-engineering/opencode/herdr-graph.js" "$(readlink "$OS/plugins/herdr-graph-engineering.js")"
