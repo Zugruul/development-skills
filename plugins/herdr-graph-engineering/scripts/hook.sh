@@ -19,7 +19,8 @@
 #
 # In the orchestrator's pane:
 #   stop    asks the client not to end the turn while a lane it owns has an open question never put
-#           to the user (lane.sh asked); once only, and never under AFK
+#           to the user (lane.sh asked); once only, and never under AFK; with auto-ask on it names the
+#           AskUserQuestion form (references/auto-ask.md)
 #   prompt  under AFK, adds context to a message that is not the watcher's: show the decided list
 #           and ask "still away?"
 HERE="${BASH_SOURCE[0]%/*}"
@@ -99,7 +100,7 @@ unasked() { # session
 }
 
 orchestrator_hook() {
-    local session list
+    local session list how
     session="$(cat "$panes/$key.orch" 2>/dev/null)"
     [ -n "$session" ] || return 0
     case "$event" in
@@ -108,7 +109,10 @@ orchestrator_hook() {
             [ "$(afk_json "$session" | jq -r .state)" != on ] || return 0
             list="$(unasked "$session")"
             [ -n "$list" ] || return 0
-            jq -cn --arg r "herdr-graph: open questions not yet put to the user: $list. Put each to the user now (one question dialog; without a question tool, a numbered block that ends your turn), after recording it with lane.sh asked --lane L --id N." \
+            how="one question dialog; without a question tool, a numbered block that ends your turn"
+            # auto-ask: the dialog form of references/auto-ask.md
+            ! autoask_active "$session" || how="one question dialog (AskUserQuestion, or the client's question tool), up to 4 questions: a short question each, 2-4 options with a preview each (solutions, it is done, dismiss), recommended first; references/auto-ask.md"
+            jq -cn --arg r "herdr-graph: open questions not yet put to the user: $list. Put each to the user now ($how), after recording it with lane.sh asked --lane L --id N." \
                 '{decision: "block", reason: $r}' ;;
         prompt)
             [[ ! "$(field '.prompt // ""')" =~ $EVENT_MESSAGE_RE ]] || return 0

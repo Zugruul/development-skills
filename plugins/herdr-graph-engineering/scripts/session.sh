@@ -36,11 +36,15 @@
 #                                         prune.sh): ON by default; scopes as automerge; HERDR_GRAPH_PRUNE=off
 #                                         turns the default off
 #   session.sh setting NAME on|off|status|clear [--repo DIR [--lane L]]
-#                                         the one command for every setting: afk, auto-merge, auto-done,
+#                                         the one command for every setting: afk, auto-ask, auto-merge, auto-done,
 #                                         auto-close, close-on-merge, prune, auto-update, feedback, ignore-ci, ci-local (the toggle
 #                                         commands are its aliases). Below every session level, the committed
 #                                         <checkout>/.herdr-graph/settings.yaml gives ignore-ci (and gate);
 #                                         any other key there is ignored and said (repo_setting)
+#   session.sh autoask on|off|status       auto-ask (ON by default; session scope only): while AFK is off,
+#                                         each new NEEDS YOU item is an event that says to ask the user
+#                                         at once (references/auto-ask.md); HERDR_GRAPH_AUTO_ASK=off turns
+#                                         the default off
 #   session.sh autoupdate on|off|status [--repo DIR]
 #                                         auto-update (off by default; only the auto-update skill sets it), for
 #                                         the session or one repository (self-update.sh); a plain "off" turns
@@ -78,7 +82,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="session.sh set|add|del|show|path|find|rename-lane|migrate-queued|setting|afk|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|show|path|find|rename-lane|migrate-queued|setting|afk|autoask|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until=""
@@ -122,7 +126,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    afk | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    afk | autoask | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -261,9 +265,17 @@ setting)
     case "$name" in
         auto-merge | auto-done | auto-close | close-on-merge | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" "${rest[@]}" ;;
         afk) exec bash "$0" afk "$value" "${rest[@]}" ;;
+        auto-ask) exec bash "$0" autoask "$value" "${rest[@]}" ;;
         feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" "${rest[@]}" ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
         prune | ignore-ci | ci-local) exec bash "$0" "$name" "$value" "${rest[@]}" ;;
-        *) usage "session.sh setting afk|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|ignore-ci|ci-local on|off|status [--repo DIR [--lane L]]" ;;
+        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|ignore-ci|ci-local on|off|status [--repo DIR [--lane L]]" ;;
+    esac ;;
+autoask)
+    [ -z "$repo$lane" ] || die "auto-ask has the session scope only: no --repo or --lane" 2
+    case "$sub" in
+        on | off) update '.autoask = $v' --arg v "$sub"; printf 'AUTO-ASK %s for this session\n' "$sub" ;;
+        status) printf 'AUTO-ASK %s\n' "$(autoask_state "$session")" ;;
+        *) usage "session.sh autoask on|off|status" ;;
     esac ;;
 automerge | autodone | autoclose | closeonmerge | prune | ignore-ci | ci-local)
     root=""
