@@ -93,16 +93,24 @@ function graphLines(lane: Lane, now: string, width: number): Line[] {
   return out;
 }
 
-/** The lane's report files, one line each (a click or Enter opens one): the node, then the path. */
-function reportLines(lane: Lane, width: number): Line[] {
+/**
+ * The lane's report files, one line each (a click, or ↑↓ and Enter, opens one): the node, then the path.
+ * The file at `cursor` (the detail's keyboard cursor; -1: none) shows › and its path in inverse.
+ */
+function reportLines(lane: Lane, width: number, cursor: number): Line[] {
   const files = reportFiles(lane);
   if (!files.length) return [[seg('No report file recorded yet.', 'grey')]];
   const pad = Math.min(12, Math.max(...files.map((f) => f.node.length)) + 2);
+  const at = cursor < 0 ? -1 : Math.min(cursor, files.length - 1);
   return [
-    [seg(`${files.length} report file${files.length === 1 ? '' : 's'} · a click opens one`, 'grey')],
+    [seg(`${files.length} report file${files.length === 1 ? '' : 's'} · ${at < 0 ? 'a click opens one' : '↑↓ Enter or a click opens one'}`, 'grey')],
     [],
     // one line a file, so a click maps to its file (model/targets.ts)
-    ...files.map((f): Line => [seg(fit(f.node, pad - 1).padEnd(pad), 'grey'), seg(fit(f.path, Math.max(1, width - pad)), 'blue')]),
+    ...files.map((f, i): Line => {
+      const node = seg(fit(f.node, pad - 1).padEnd(pad), 'grey');
+      const path = seg(fit(f.path, Math.max(1, width - pad)), 'blue');
+      return i === at ? [seg(`›${fit(f.node, Math.max(1, pad - 2)).padEnd(pad - 1)}`, 'fg'), {...path, inverse: true}] : [node, path];
+    }),
   ];
 }
 
@@ -130,10 +138,10 @@ function infoLines(lane: Lane, now: string, width: number): Line[] {
   return out;
 }
 
-export function detailLines(lane: Lane, tab: DetailTab, now: string, width: number): Line[] {
+export function detailLines(lane: Lane, tab: DetailTab, now: string, width: number, fileCursor = -1): Line[] {
   switch (tab) {
     case 'graph': return graphLines(lane, now, width);
-    case 'report': return reportLines(lane, width);
+    case 'report': return reportLines(lane, width, fileCursor);
     case 'activity': return activityLines(lane, width);
     case 'info': return infoLines(lane, now, width);
   }
