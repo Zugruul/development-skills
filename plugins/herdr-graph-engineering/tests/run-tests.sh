@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # run-tests.sh -- runs the plugins/herdr-graph-engineering test suite.
 #
-#   run-tests.sh [--jobs N] [--timeout S] [SECTION ...]
+#   run-tests.sh [--jobs N] [--timeout S] [--shard I/N] [SECTION ...]
 #       Runs every section-*.sh, the largest first (or only the SECTIONs named: "gate", "section-gate" or a path);
-#       a section marked "# run-tests: alone" (a timing bench) runs last, by itself;
+#       a section marked "# run-tests: alone" (a timing bench) runs last, by itself; --shard I/N runs
+#       only every Nth section of that order, from the Ith (CI splits the suite over N machines);
 #       each in its own process with its own scratch folder, at most N at a time (default: the
 #       CPU count; HERDR_GRAPH_TEST_JOBS). Each section has a hard time limit of S seconds
 #       (default 900; HERDR_GRAPH_TEST_TIMEOUT): past it, its processes are stopped and it is one
@@ -62,12 +63,13 @@ ms() {
 }
 
 if [ "${1:-}" != --one ]; then
-    jobs="${HERDR_GRAPH_TEST_JOBS:-}" limit="${HERDR_GRAPH_TEST_TIMEOUT:-900}"
+    jobs="${HERDR_GRAPH_TEST_JOBS:-}" limit="${HERDR_GRAPH_TEST_TIMEOUT:-900}" shard=""
     want=()
     while [ $# -gt 0 ]; do
         case "$1" in
             --jobs) jobs="${2:?--jobs needs a number}"; shift 2 ;;
             --timeout) limit="${2:?--timeout needs seconds}"; shift 2 ;;
+            --shard) shard="${2:?--shard needs I/N}"; shift 2 ;;
             -h | --help) sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
             *) want+=("$1"); shift ;;
         esac
@@ -84,13 +86,25 @@ if [ "${1:-}" != --one ]; then
             sections+=("$s")
         done
     fi
+    # --shard I/N: every Nth section of that order from the Ith, so N machines share the suite
+    if [ -n "$shard" ]; then
+        si="${shard%/*}" sn="${shard#*/}"
+        case "$si/$sn" in *[!0-9/]* | /* | */) echo "FAIL --shard $shard: give I/N, 1 <= I <= N"; exit 2 ;; esac
+        { [ "$si" -ge 1 ] && [ "$si" -le "$sn" ]; } || { echo "FAIL --shard $shard: give I/N, 1 <= I <= N"; exit 2; }
+        picked=() k=0
+        for s in ${sections[@]+"${sections[@]}"}; do
+            [ $((k % sn)) -ne $((si - 1)) ] || picked+=("$s")
+            k=$((k + 1))
+        done
+        sections=(${picked[@]+"${picked[@]}"})
+    fi
     # a section marked "# run-tests: alone" (a timing bench) runs after the others, by itself, so the
     # load of the parallel sections never moves its numbers
     shared=() alone=()
-    for s in "${sections[@]}"; do
+    for s in ${sections[@]+"${sections[@]}"}; do
         if grep -q '^# run-tests: alone' "$s"; then alone+=("$s"); else shared+=("$s"); fi
     done
-    sections=("${shared[@]}" "${alone[@]}")
+    sections=(${shared[@]+"${shared[@]}"} ${alone[@]+"${alone[@]}"})
     first_alone="${#shared[@]}"
     RUN="$(mktemp -d)"
     pids=() names=() starts=() marks=()
