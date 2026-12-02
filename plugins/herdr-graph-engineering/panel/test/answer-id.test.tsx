@@ -1,0 +1,65 @@
+// Fix D: every answer names its question. Two open questions on a lane: the answer goes to the
+// one the user picked, and the prompt to the orchestrator names its id.
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {laneKey} from '../src/model/derive.js';
+import {FIXTURE} from '../src/model/fixture.js';
+import {lineText} from '../src/model/lines.js';
+import {panelLayout} from '../src/model/layout.js';
+import {answerLines} from '../src/model/popup-lines.js';
+import {buildRows, ID_SEP} from '../src/model/rows.js';
+import type {Lane, Question, ViewSnapshot} from '../src/model/types.js';
+import {answerPrompt} from '../src/source/effects.js';
+import {INITIAL, NO_EXTENT, update, type Context, type Intent, type PanelState} from '../src/state/update.js';
+
+const q = (id: number, title: string, text: string): Question => ({id, node: 'impl', kind: 'decision', asked_at: '2026-11-30T21:00:00Z', title, text});
+const base = FIXTURE.lanes[0] as Lane;
+const two: Lane = {...base, questions: [q(4, 'Which port?', 'Which port should the API use?\nDetail: 8080 or 9090.'), q(7, 'Retry or fail?', 'Retry the capture or fail the order?')], question: 'Which port should the API use? | Retry the capture or fail the order?'};
+const one: Lane = {...base, lane: 'one-q', questions: [q(9, 'Ship it?', 'Ship it today?')], question: 'Ship it today?'};
+
+function ctxOf(lanes: Lane[]): (s: PanelState) => Context {
+  const snap: ViewSnapshot = {...FIXTURE, needs: [], lanes};
+  return (s) => ({rows: buildRows(snap, {flipped: s.flipped, allClosed: false, filter: '', width: 70}),
+    lanes: new Map(lanes.map((l) => [laneKey(l), l])), listHeight: 30, detail: NO_EXTENT, popup: NO_EXTENT, layout: panelLayout(72, 30, s.mode)});
+}
+
+function runAll(ctx: (s: PanelState) => Context, s: PanelState, intents: Intent[]): [PanelState, ReturnType<typeof update>[1]] {
+  let effect: ReturnType<typeof update>[1] = null;
+  for (const i of intents) { const [n, e] = update(s, i, ctx(s)); s = n; effect = e ?? effect; }
+  return [s, effect];
+}
+
+test('Enter on the title row of question 7, then "yes": the effect carries question 7', () => {
+  const ctx = ctxOf([two]);
+  const start = {...INITIAL, cursorId: `L${laneKey(two)}${ID_SEP}t7`};
+  const [s, e] = runAll(ctx, start, [{type: 'activate'}, {type: 'text', text: 'yes'}, {type: 'submit'}]);
+  assert.equal(s.popup?.kind === 'answer' ? s.popup.qid : null, 7);
+  assert.deepEqual(e?.type === 'sendAnswer' ? [e.qid, e.title, e.text] : null, [7, 'Retry or fail?', 'yes']);
+});
+
+test('a on a lane with two open questions opens a picker; Enter on the second answers question 7', () => {
+  const ctx = ctxOf([two]);
+  const [picker] = runAll(ctx, {...INITIAL, cursorId: `L${laneKey(two)}`}, [{type: 'answer'}]);
+  assert.equal(picker.popup?.kind, 'pick');
+  const [s] = runAll(ctx, picker, [{type: 'move', delta: 1}, {type: 'submit'}]);
+  assert.equal(s.popup?.kind === 'answer' ? s.popup.qid : null, 7);
+});
+
+test('a on a lane with one open question opens its draft at once', () => {
+  const ctx = ctxOf([one]);
+  const [s] = runAll(ctx, {...INITIAL, cursorId: `L${laneKey(one)}`}, [{type: 'answer'}]);
+  assert.equal(s.popup?.kind === 'answer' ? s.popup.qid : null, 9);
+});
+
+test('the prompt names the question id, its node and title, and how to record it', () => {
+  assert.equal(answerPrompt(two, 7, 'Retry or fail?', 'yes'),
+    `Answer for lane ${two.lane}, question 7 (node impl, "Retry or fail?"): yes. Record it with lane.sh answer --lane ${two.lane} --id 7.`);
+  assert.equal(answerPrompt({...two, questions: []}, null, '', 'yes'), `Answer for lane ${two.lane}, to: "${two.question}": yes`);
+});
+
+test('the answer popup shows the chosen question in full, not the lane\'s joined text', () => {
+  const text = answerLines(two, 7, 60).map(lineText).join('\n');
+  assert.match(text, /Retry the capture or fail the order\?/);
+  assert.doesNotMatch(text, /Which port/);
+  assert.match(answerLines(two, 4, 60).map(lineText).join('\n'), /Detail: 8080 or 9090\./);
+});
