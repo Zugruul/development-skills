@@ -28,6 +28,16 @@ Rules:
 
 Make the checkout of a lane with the `herdr:worktree` skill (`herdr worktree create`). Herdr links that checkout to the repository, and cleanup removes it with `herdr worktree remove`. Use a standalone clone only when you ask for one.
 
+## The cache of lane files as JSON
+
+The scripts read each lane file and session file as JSON (`read_json` in `scripts/src/common.sh`). One tick reads the same file many times, and yq is the costly step. Thus `read_json` keeps the JSON of each file in a cache:
+
+- The cache folder is `HERDR_GRAPH_JSON_CACHE`, else `${TMPDIR:-/tmp}/herdr-graph-json-<uid>`. It has mode 700. The scripts use it only when your user owns it.
+- Each entry holds the text of the file and the JSON that yq made from that text. A read whose text is the same as the entry's text uses the JSON and starts no process.
+- The text decides, never a time stamp. A changed file is read again, also when its size and its time are the same.
+- A file larger than 64 KiB is always read by yq, because bash's string work on it costs more.
+- You can delete the folder at any time. The next reads make it again.
+
 ## Surviving a compaction
 
 The orchestrator is one long chat. When the client compacts it, the client summarises the conversation and details are lost. Thus nothing that the orchestrator needs may live only in the chat:
