@@ -376,7 +376,7 @@ pj_merge() {
     [ -z "$CI_FAILED" ] || no "CI checks not passed: $CI_FAILED" "wait for CI, or fix the failing check and push" "$land"
     skipped="" passed="every CI check passed"
     if [ -n "$CI_SKIPPED" ]; then
-        if [[ "$CI_SKIPPED" != *"(ignore-ci)"* ]]; then
+        if [[ "$CI_SKIPPED" != *"(ignore-ci)"* && "$CI_SKIPPED" != *"(gate-policy)"* ]]; then
             skipped=" (CI skipped, not started for billing: $CI_BILLED)"
             passed="every CI check that ran passed; skipped, not started by GitHub for billing: $CI_BILLED"
         else

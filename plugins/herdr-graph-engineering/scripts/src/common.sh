@@ -286,7 +286,7 @@ lane_repos() {
 # Text that looks like a credential is never written to a session or lane file.
 # The committed repository settings file (<checkout>/.herdr-graph/settings.yaml) may hold only keys
 # that start no action on the user's behalf. Every other key is ignored, and said.
-REPO_SETTING_KEYS="ignore-ci gate"
+REPO_SETTING_KEYS="ignore-ci gate gate-policy"
 repo_setting() { # name repo -> the value from the committed file, or nothing
     local top f k
     top="$(git -C "$2" rev-parse --show-toplevel 2>/dev/null)" || return 0

@@ -458,7 +458,11 @@ new)
     if jq -en --argjson p "$pjson" 'any($p.nodes[]; (.gate // "") | test("\\{gate\\}"))' >/dev/null && [ -z "$gate" ]; then
         # ci-local (session.sh setting ci-local): the repository's gate, without the question
         rgate="$(repo_setting gate "$repo" 2>/dev/null)"
-        case "$(setting_state ci-local "${HERDR_GRAPH_SESSION:-graph}" "$repo" "" 2>/dev/null)" in
+        cil="$(setting_state ci-local "${HERDR_GRAPH_SESSION:-graph}" "$repo" "" 2>/dev/null)"
+        # no explicit ci-local value: a set gate-policy that asks for the full suite takes the
+        # repository's gate when there is one (src/gatepolicy.sh); else the question as before
+        [ "$cil" != off ] || [ -z "$rgate" ] || ! gp_takes_repo_gate "${HERDR_GRAPH_SESSION:-graph}" "$repo" "$pattern" || cil="on (gate-policy)"
+        case "$cil" in
             on*) [ -n "$rgate" ] || die "MISSING GATE: ci-local on: no repository gate (.herdr-graph/settings.yaml has no gate); pass --gate CMD after the user approved it" 2
                  gate="$rgate" ;;
             *) rec=""

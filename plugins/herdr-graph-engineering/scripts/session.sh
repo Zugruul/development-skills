@@ -41,6 +41,15 @@
 #                                         commands are its aliases). Below every session level, the committed
 #                                         <checkout>/.herdr-graph/settings.yaml gives ignore-ci (and gate);
 #                                         any other key there is ignored and said (repo_setting)
+#   session.sh setting gate-policy hotfix|fast|strict|ci-only|custom|status|clear [--text T]
+#                                         [--repo DIR [--lane L] | --pattern TYPE]   (alias: session.sh gate-policy)
+#                                         what must pass locally before an agent pushes and reports done, and
+#                                         on GitHub before merge.sh calls a lane landable (src/gatepolicy.sh,
+#                                         references/gate-policy.md): a preset, or custom with --text. Scopes:
+#                                         lane > lane type (--pattern) > repository > session > the default of
+#                                         the lane type; the committed settings.yaml may hold gate-policy.
+#                                         status prints one row per lane type and lane, with where it comes from;
+#                                         a plain clear clears every scope
 #   session.sh autoask on|off|status       auto-ask (ON by default; session scope only): while AFK is off,
 #                                         each new NEEDS YOU item is an event that says to ask the user
 #                                         at once (references/auto-ask.md); HERDR_GRAPH_AUTO_ASK=off turns
@@ -82,11 +91,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="session.sh set|add|del|show|path|find|rename-lane|migrate-queued|setting|afk|autoask|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|show|path|find|rename-lane|migrate-queued|setting|afk|autoask|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gate-policy [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until=""
-pattern="solo" gate="" mafter="user" to=""
+pattern="solo" pattern_given=0 gate="" mafter="user" to=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -115,7 +124,7 @@ while [ $# -gt 0 ]; do
         --lanes) need_value "$1" $#; lanes="$2"; shift 2 ;;
         --no-queued) queued=false; shift ;;
         --until) need_value "$1" $#; until="$2"; shift 2 ;;
-        --pattern) need_value "$1" $#; pattern="$2"; shift 2 ;;
+        --pattern) need_value "$1" $#; pattern="$2"; pattern_given=1; shift 2 ;;
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
         --after) need_value "$1" $#; mafter="$2"; shift 2 ;;
         --to) need_value "$1" $#; to="$2"; shift 2 ;;
@@ -126,7 +135,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    afk | autoask | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    afk | autoask | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gate-policy) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -262,13 +271,15 @@ setting)
     rest=(--session "$session")
     [ -z "$repo" ] || rest+=(--repo "$repo")
     [ -z "$lane" ] || rest+=(--lane "$lane")
+    [ "$pattern_given" -eq 0 ] || rest+=(--pattern "$pattern")
+    [ -z "$text" ] || rest+=(--text "$text")
     case "$name" in
         auto-merge | auto-done | auto-close | close-on-merge | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" "${rest[@]}" ;;
         afk) exec bash "$0" afk "$value" "${rest[@]}" ;;
         auto-ask) exec bash "$0" autoask "$value" "${rest[@]}" ;;
         feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" "${rest[@]}" ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
-        prune | ignore-ci | ci-local) exec bash "$0" "$name" "$value" "${rest[@]}" ;;
-        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|ignore-ci|ci-local on|off|status [--repo DIR [--lane L]]" ;;
+        prune | ignore-ci | ci-local | gate-policy) exec bash "$0" "$name" "$value" "${rest[@]}" ;;
+        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|ignore-ci|ci-local|gate-policy on|off|status [--repo DIR [--lane L]] (gate-policy: a preset, custom --text T, status or clear; --pattern TYPE)" ;;
     esac ;;
 autoask)
     [ -z "$repo$lane" ] || die "auto-ask has the session scope only: no --repo or --lane" 2
@@ -308,6 +319,33 @@ automerge | autodone | autoclose | closeonmerge | prune | ignore-ci | ci-local)
                     (($a.lanes // {}) | to_entries[] | "  lane \(.key | split("|") | "\(.[1]) of \(.[0])"): \(.value)")'
             fi ;;
         *) usage "session.sh $cmd on|off|status [--repo DIR [--lane L]]" ;;
+    esac ;;
+gate-policy)
+    root=""
+    [ "$pattern_given" -eq 0 ] || [ -z "$lane" ] || die "gate-policy: --pattern or --lane, not both" 2
+    [ "$pattern_given" -eq 0 ] || [ "$(slug "$pattern")" = "$pattern" ] || die "--pattern must be a lane type's name, for example $(slug "$pattern")" 2
+    if [ -n "$repo" ] || [ -n "$lane" ]; then
+        entry="$(repo_entry "${repo:-$(pwd)}")" || die "${repo:-$(pwd)} is not in a git repository" 2
+        root="${entry#*$'\t'}"
+    fi
+    # the scope as a jq path, and its words
+    if [ -n "$lane" ]; then gpath='.gatepolicy.lanes[$r + "|" + $l]' where="lane $lane of $root"
+    elif [ "$pattern_given" -eq 1 ]; then gpath='.gatepolicy.patterns[$p]' where="lane type $pattern"
+    elif [ -n "$root" ]; then gpath='.gatepolicy.repos[$r]' where="$root"
+    else gpath='.gatepolicy.session' where="this session"; fi
+    case "$sub" in
+        status)
+            [ -n "$root" ] || root="$(gp_root "$(pwd)")"
+            gp_status "$session" "$root" ;;
+        clear)
+            if [ "$where" = "this session" ]; then update 'del(.gatepolicy)'; else update "del($gpath)" --arg r "$root" --arg l "$lane" --arg p "$pattern"; fi
+            printf 'GATE-POLICY cleared for %s\n' "$where" ;;
+        *)
+            gp_check_value "$sub" "$text"
+            no_secret "$text"
+            [ "$sub" = custom ] || text=""
+            update "$gpath = {preset: \$v, text: \$t}" --arg r "$root" --arg l "$lane" --arg p "$pattern" --arg v "$sub" --arg t "$text"
+            printf 'GATE-POLICY %s for %s\n' "$sub" "$where" ;;
     esac ;;
 autoupdate)
     root=""
