@@ -11,6 +11,7 @@ import type {ReportDoc} from '../model/report-doc.js';
 import {ReportReader} from '../source/report-reader.js';
 import {factsStatus} from '../model/facts.js';
 import {frameRows, splitWidth} from '../model/layout.js';
+import {overviewLine} from '../model/stats.js';
 import {createRowsCache} from '../model/rows-cache.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import type {PanelLayout} from '../model/layout.js';
@@ -20,7 +21,7 @@ import {createPointer, pointerEnabled, type Pointer} from '../input/pointer.js';
 import type {Effects} from '../source/effects.js';
 import type {ViewSource} from '../source/view-source.js';
 import type {Intent} from '../state/intent.js';
-import {contextFor, type Inputs} from '../state/context.js';
+import {contextFor, stripRows, type Inputs} from '../state/context.js';
 import {createStore} from '../state/store.js';
 import {cursorIndex, dismissTarget, INITIAL, listScroll, selectedLane, type Context, type Effect, type PanelState} from '../state/update.js';
 import type {RowMark} from './RowView.js';
@@ -29,7 +30,7 @@ import {Footer} from './Footer.js';
 import {ListView} from './ListView.js';
 import {Popup} from './Popup.js';
 import {noteCause, noteFrame} from './render-log.js';
-import {theme} from './theme.js';
+import {color, theme} from './theme.js';
 import {useTermSize, type Size} from './useTermSize.js';
 
 export interface AppProps {
@@ -152,15 +153,26 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   return (
     <Box flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
-      <ListArea state={state} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} report={report} />
+      {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
+      <ListArea state={state} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} />
       <Footer width={size.columns - 2} message={state.message} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
         layoutMs={showTimings ? layoutMs : null} />
       {state.popup && <Popup popup={state.popup} lane={popupLane} columns={size.columns} listHeight={listHeight}
-        alertsAll={alertsAll} message={state.message} headings={ctx.headings} />}
+        alertsAll={alertsAll} message={state.message} snap={view.snap} headings={ctx.headings} />}
     </Box>
   );
 }
+/** The overview strip (m): the section counts and the oldest ask, one line above the list (model/stats.ts). */
+function Strip({snap, width}: {readonly snap: ViewSnapshot; readonly width: number}) {
+  const line = useMemo(() => overviewLine(snap, width), [snap, width]);
+  return (
+    <Text wrap="truncate-end">
+      {line.map((s, i) => <Text key={i} color={color(s.color)} bold={s.bold}>{s.text}</Text>)}
+    </Text>
+  );
+}
+
 /** Each title row's [x] mark, from the store's pending effects and last outcomes. */
 function rowMarks(rows: Context['rows'], pending: PanelState['pending'], outcomes: PanelState['outcomes']): ReadonlyMap<string, RowMark> {
   const marks = new Map<string, RowMark>();
@@ -197,6 +209,8 @@ interface ListAreaProps {
   readonly now: string;
   readonly layout: PanelLayout;
   readonly listHeight: number;
+  /** The lanes shown: the slow-node mark compares a node with the same node of the others. */
+  readonly peers: readonly Lane[];
   readonly report: ReportDoc | null;
 }
 
@@ -205,13 +219,14 @@ interface ListAreaProps {
  * preview) on the right. A narrow pane in the detail: the list on top, a
  * divider, the detail below, so the lanes stay in view.
  */
-function ListArea({state, rows, cursor, scroll, lane, now, layout, listHeight, report}: ListAreaProps) {
+function ListArea({state, rows, cursor, scroll, lane, now, layout, listHeight, peers, report}: ListAreaProps) {
   const d = layout.detail;
   const open = state.mode === 'detail';
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
   const starts = useMemo(() => startTexts(rows, layout.listWidth, state.pending, state.outcomes), [rows, layout.listWidth, state.pending, state.outcomes]);
   const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} hoverId={state.hoverId} />;
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
+    graphView={state.graphView} peers={peers}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} />;
   if (d && d.left > 0) {
     return (

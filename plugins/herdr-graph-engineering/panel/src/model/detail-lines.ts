@@ -12,7 +12,20 @@ import {basename, dirname} from 'node:path';
 import {cleanText, MAX_DOC_LINES, renderMarkdown, type Rendered} from './markdown.js';
 import type {ReportDoc} from './report-doc.js';
 import {reportFiles, type ReportFile} from './targets.js';
+import {slowNode} from './stats.js';
+import {timeLines} from './time-lines.js';
 import {REPORT_MAX} from '../source/bounded-read.js';
+
+/** The graph tab's view (key t): its node list, or the time view (model/time-lines.ts). */
+export type GraphView = 'nodes' | 'time';
+
+/** What a detail tab needs besides the lane: the graph tab's view, and the lanes shown (the slow-node median). */
+export interface DetailOpts {
+  readonly graphView?: GraphView;
+  readonly peers?: readonly Lane[];
+  /** The report tab's shown file as read (source/report-reader.ts). */
+  readonly report?: ReportDoc | null;
+}
 
 /** Depth of each node from its needs, for the indent; a cycle is drawn flat. */
 export function depths(nodes: readonly GraphNode[]): Map<string, number> {
@@ -54,7 +67,7 @@ function gateLines(g: GateView, sub: string, width: number): Line[] {
   return out;
 }
 
-function nodeLines(n: GraphNode, depth: number, now: string, width: number): Line[] {
+function nodeLines(n: GraphNode, depth: number, now: string, width: number, slow = false): Line[] {
   const pad = indentFor(depth, width);
   const sub = pad + '    ';
   const t = n.status === 'waiting' ? '' : nodeTime(n, now);
@@ -64,6 +77,8 @@ function nodeLines(n: GraphNode, depth: number, now: string, width: number): Lin
     seg(n.node, undefined, true),
     seg(`  ${n.status}${n.result ? `: ${n.result}` : ''}${t ? `  ${t}` : ''}${n.retries ? `  ↺${n.retries}` : ''}`, 'grey'),
   ];
+  // over twice the median of earlier runs of the same node name (model/stats.ts slowNode); t shows why
+  if (slow) head.push(seg('  ⏱', 'amber'));
   if (n.agent) head.push(seg(`  ${n.agent} (${n.live || 'gone'})`, 'dim'));
   const out = fitSegs(head, width, sub.length);
   if (n.gate) out.push(...gateLines(n.gate, sub, width));
@@ -75,7 +90,7 @@ function nodeLines(n: GraphNode, depth: number, now: string, width: number): Lin
 }
 
 /** The goal line on top, then the question in full, then the graph: the question is never below a long graph. */
-function graphLines(lane: Lane, now: string, width: number): Line[] {
+function graphLines(lane: Lane, now: string, width: number, opts: DetailOpts = {}): Line[] {
   const out: Line[] = [];
   if (lane.goal) out.push(...fitSegs([seg(`◎ ${lane.goal.node}: ${lane.goal.text}`, 'cyan')], width, 2), []);
   const requests = openRequests(lane);
@@ -92,8 +107,10 @@ function graphLines(lane: Lane, now: string, width: number): Line[] {
   } else if (laneReason(lane)) {
     out.push([seg('Needs you', 'red', true)], ...fitSegs([seg(laneReason(lane), 'red')], width), []);
   }
+  if (opts.graphView === 'time') return [...out, ...timeLines(lane, now, width, opts.peers ?? [])];
   const d = depths(lane.nodes);
-  for (const n of lane.nodes) out.push(...nodeLines(n, d.get(n.node) ?? 0, now, width));
+  const peers = opts.peers ?? [];
+  for (const n of lane.nodes) out.push(...nodeLines(n, d.get(n.node) ?? 0, now, width, slowNode(lane, n, peers, now) !== null));
   return out;
 }
 
@@ -195,10 +212,10 @@ function infoLines(lane: Lane, now: string, width: number): Line[] {
   return out;
 }
 
-export function detailLines(lane: Lane, tab: DetailTab, now: string, width: number, fileCursor = 0, report: ReportDoc | null = null): Line[] {
+export function detailLines(lane: Lane, tab: DetailTab, now: string, width: number, fileCursor = 0, opts: DetailOpts = {}): Line[] {
   switch (tab) {
-    case 'graph': return graphLines(lane, now, width);
-    case 'report': return reportView(lane, width, fileCursor, report).lines as Line[];
+    case 'graph': return graphLines(lane, now, width, opts);
+    case 'report': return reportView(lane, width, fileCursor, opts.report ?? null).lines as Line[];
     case 'activity': return activityLines(lane, width);
     case 'info': return infoLines(lane, now, width);
   }

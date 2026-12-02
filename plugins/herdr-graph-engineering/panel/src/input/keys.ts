@@ -40,6 +40,9 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 'x': return {type: 'close'};
     case 'z': return {type: 'zoom'};
     case 's': return {type: 'start'};
+    case 't': return {type: 'timeView'};
+    case 'm': return {type: 'strip'};
+    case 'M': return {type: 'stats'};
     case 'y': return {type: 'submit'};
     case '?': return {type: 'help'};
     case '!': return {type: 'alerts'};
@@ -52,7 +55,6 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case '.': return {type: 'reportFile', delta: 1};
     case '{': return {type: 'heading', delta: -1};
     case '}': return {type: 'heading', delta: 1};
-    case 't': return {type: 'outline'};
     case '[': return {type: 'tab', delta: -1};
     case ']': return {type: 'tab', delta: 1};
     default: return null;
@@ -96,7 +98,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['← → Space', 'fold, unfold, toggle'],
   ['- +', 'collapse, expand every lane of the group'],
   ['Tab [ ] 1-4', 'detail tabs: graph, report, act, info'],
-  [', . { } t', 'report tab: previous, next file; previous, next heading; outline'],
+  [', . { }', 'report tab: previous, next file; previous, next heading'],
   ['a', 'answer the question'],
   ['f', 'focus the lane agent'],
   ['o', 'open the pull request'],
@@ -104,6 +106,9 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you'],
   ['x', 'dismiss a NEEDS YOU title · close a DONE / clear a CLOSED lane'],
   ['z', 'narrow pane: the detail takes the whole pane, or gives the list back'],
+  ['t', 'graph tab: the node list or the time view (run bars on one axis, │ now) · report tab: the outline'],
+  ['m', 'the overview strip above the list: on or off'],
+  ['M', 'stats: the numbers of today, each with its source and coverage'],
   ['/', 'filter by name'],
   ['Esc', 'back, clear the filter'],
   ['?', 'this help'],

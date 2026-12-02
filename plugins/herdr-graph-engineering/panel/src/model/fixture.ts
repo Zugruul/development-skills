@@ -9,7 +9,7 @@ const REPO_A = '/work/example-app';
 const REPO_B = '/work/example-lib';
 
 function node(name: string, status: GraphNode['status'], extra: Partial<GraphNode> = {}): GraphNode {
-  return {
+  return withRuns({
     node: name,
     status,
     result: status === 'done' ? 'pass' : '',
@@ -26,8 +26,24 @@ function node(name: string, status: GraphNode['status'], extra: Partial<GraphNod
     started_at: null,
     ended_at: null,
     ...extra,
-  };
+  });
 }
+
+/** The engine's runs of a mock node (view.json nodes[].runs): its last run, from its times, unless the node gives its own. */
+function withRuns(n: GraphNode): GraphNode {
+  if (n.runs) return n;
+  const result = n.status === 'running' || n.status === 'blocked' ? 'running' : n.status === 'done' ? n.result || 'done' : n.status;
+  const runs = n.started_at ? [{s: n.started_at, e: n.ended_at ?? null, result}] : [];
+  return {...n, runs, runs_total: runs.length};
+}
+
+/** The stats fields of view.json (src/view.sh) for a mock lane: the day of NOW, in UTC. */
+const STATS: Partial<Lane> = {
+  stats_window: {day_start: Date.parse('2026-11-30T00:00:00Z') / 1000, hour_start: Date.parse('2026-11-30T21:00:00Z') / 1000, hours: 12},
+  runs_hourly: [0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 1, 1],
+  answer_stats: {answered_user: 1, answered_afk: 0, answered_unknown: 0, withdrawn: 0, wait_s_user: [420]},
+  entered_today: [],
+};
 
 function pr(number: number, extra: Partial<PullRequest> = {}): PullRequest {
   return {
@@ -63,6 +79,7 @@ function lane(name: string, section: Lane['section'], extra: Partial<Lane> = {})
     state_since: '2026-11-30T20:10:00Z',
     closed: null,
     gh: {fetched_at: '2026-11-30T21:47:00Z', ok_at: '2026-11-30T21:47:00Z', stale_since: null, backoff_until: null, error: null},
+    ...STATS,
     ...extra,
   };
 }

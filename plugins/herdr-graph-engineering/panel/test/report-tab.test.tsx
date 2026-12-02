@@ -54,43 +54,43 @@ function ctxFor(state: PanelState, report: ReportDoc | null, columns = 100, heig
 
 const inReport: PanelState = {...INITIAL, cursorId: `L${laneKey(withRefs)}`, mode: 'detail', tab: 'report'};
 
-test('keys: , . step the file; { } jump headings; t opens the outline', () => {
+test('keys: , . step the file; { } jump headings; t is the time view key, the outline in the report tab', () => {
   const k = {} as Key;
   assert.deepEqual(keyToIntent(',', k, 'list'), {type: 'reportFile', delta: -1});
   assert.deepEqual(keyToIntent('.', k, 'list'), {type: 'reportFile', delta: 1});
   assert.deepEqual(keyToIntent('{', k, 'list'), {type: 'heading', delta: -1});
   assert.deepEqual(keyToIntent('}', k, 'list'), {type: 'heading', delta: 1});
-  assert.deepEqual(keyToIntent('t', k, 'list'), {type: 'outline'});
+  assert.deepEqual(keyToIntent('t', k, 'list'), {type: 'timeView'}, 't is per tab: the update makes it the outline in the report tab');
 });
 
 test('the tab shows ‹ 1/2 › with the node and path, then the file as Markdown', () => {
-  const lines = detailLines(withRefs, 'report', FIXTURE.now, 80, 0, okDoc(IMPL)).map(lineText);
+  const lines = detailLines(withRefs, 'report', FIXTURE.now, 80, 0, {report: okDoc(IMPL)}).map(lineText);
   assert.match(lines[0] ?? '', /^‹ 1\/2 › +impl +\/work\/example-app\/reports\/impl\.md$/);
   assert.equal(lines[1], '');
   assert.equal(lines[2], 'Impl report');
   assert.ok(!lines.some((l) => l.includes('##')), 'Markdown, not source');
-  const second = detailLines(withRefs, 'report', FIXTURE.now, 80, 1, null).map(lineText);
+  const second = detailLines(withRefs, 'report', FIXTURE.now, 80, 1, {report: null}).map(lineText);
   assert.match(second[0] ?? '', /^‹ 2\/2 › +tests +\/abs\/tests\.md$/);
   assert.match(second[2] ?? '', /reading tests\.md …/, 'a file not read yet says so');
   const one: Lane = {...withRefs, nodes: withRefs.nodes.map((n, i) => (i === 1 ? {...n, ref: ''} : n))};
-  assert.match(lineText(detailLines(one, 'report', FIXTURE.now, 80, 0, okDoc(IMPL))[0] ?? []), /^1\/1 +impl/, 'one file: no arrows');
+  assert.match(lineText(detailLines(one, 'report', FIXTURE.now, 80, 0, {report: okDoc(IMPL)})[0] ?? []), /^1\/1 +impl/, 'one file: no arrows');
 });
 
 test('a doc for another path is not shown; an error shows its reason', () => {
-  const other = detailLines(withRefs, 'report', FIXTURE.now, 80, 0, okDoc('/abs/tests.md')).map(lineText);
+  const other = detailLines(withRefs, 'report', FIXTURE.now, 80, 0, {report: okDoc('/abs/tests.md')}).map(lineText);
   assert.match(other[2] ?? '', /reading impl\.md …/);
-  const bad = detailLines(withRefs, 'report', FIXTURE.now, 80, 0, {path: IMPL, state: 'error', reason: 'not a regular file'}).map(lineText);
+  const bad = detailLines(withRefs, 'report', FIXTURE.now, 80, 0, {report: {path: IMPL, state: 'error', reason: 'not a regular file'}}).map(lineText);
   assert.match(bad[2] ?? '', /could not read impl\.md: not a regular file/);
 });
 
 test('a cut file ends with the cut marker and its size', () => {
-  const lines = detailLines(withRefs, 'report', FIXTURE.now, 80, 0, okDoc(IMPL, '# t\n\nbody', {cut: true, size: 4 * 1024 ** 3})).map(lineText);
+  const lines = detailLines(withRefs, 'report', FIXTURE.now, 80, 0, {report: okDoc(IMPL, '# t\n\nbody', {cut: true, size: 4 * 1024 ** 3})}).map(lineText);
   assert.match(lines.at(-1) ?? '', /^… cut at 256 KiB of 4\.0 GiB; Enter opens the whole file$/);
 });
 
 test('a file that is not Markdown shows as plain text', () => {
   const lines = detailLines({...withRefs, nodes: withRefs.nodes.map((n, i) => (i === 0 ? {...n, ref: 'out/gate.log'} : n))},
-    'report', FIXTURE.now, 40, 0, okDoc('/work/example-app/out/gate.log', '# not a heading\n  indented **raw**')).map(lineText);
+    'report', FIXTURE.now, 40, 0, {report: okDoc('/work/example-app/out/gate.log', '# not a heading\n  indented **raw**')}).map(lineText);
   assert.equal(lines[2], '# not a heading');
   assert.equal(lines[3], '  indented **raw**');
 });
@@ -162,6 +162,8 @@ test('t opens the outline at the current heading; ↓ Enter jumps; Esc closes', 
   const [down] = update(open, {type: 'move', delta: 1}, ctx);
   const [jumped] = update(down, {type: 'submit'}, ctx);
   assert.deepEqual([jumped.popup, jumped.detailScroll], [null, heads[2]?.line]);
+  const [byKey] = update({...inReport, detailScroll: heads[1]?.line ?? 0}, {type: 'timeView'}, ctx);
+  assert.deepEqual([byKey.popup?.kind, byKey.tab], ['outline', 'report'], 't in the report tab opens the outline, not the time view');
   const [closed] = update(open, {type: 'back'}, ctx);
   assert.equal(closed.popup, null);
   const [none] = update(inReport, {type: 'outline'}, ctxFor(inReport, okDoc(IMPL, 'no headings here')));

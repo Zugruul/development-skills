@@ -281,7 +281,7 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
   const tw = popupTextWidth(columns);
   let content: number;
   switch (p.kind) {
-    case 'help': case 'alerts': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
+    case 'help': case 'alerts': case 'stats': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
     case 'confirm': content = 1 + confirmLines(p.verb, tw).length + 1; break;
     case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
@@ -295,7 +295,7 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
   const box = popupBox(state, ctx, columns);
   if (!box) return null;
   const inside = line >= box.top && line < box.top + box.height && col >= box.left && col < box.left + box.width;
-  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' ? 'close' : null;
+  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' || state.popup?.kind === 'stats' ? 'close' : null;
   if (line !== box.buttonLine) return null;
   let x = box.textLeft;
   for (const b of box.buttons) {

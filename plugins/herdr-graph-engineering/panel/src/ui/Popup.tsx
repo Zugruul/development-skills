@@ -1,7 +1,8 @@
 import {Box, Text} from 'ink';
 import {POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, popupWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
-import type {Lane} from '../model/types.js';
+import {statsLines} from '../model/stats.js';
+import type {Lane, ViewSnapshot} from '../model/types.js';
 import {confirmLines, popupButtons} from '../model/targets.js';
 import {questionTitle, type Popup as PopupState} from '../state/update.js';
 import {refKey} from '../model/requests.js';
@@ -19,6 +20,8 @@ interface Props {
   readonly listHeight: number;
   readonly alertsAll: readonly string[];
   readonly message: string;
+  /** The snapshot as shown, for the stats popup. */
+  readonly snap: ViewSnapshot;
   /** The report tab's headings, for the outline. */
   readonly headings?: readonly Heading[];
 }
@@ -44,7 +47,7 @@ function Buttons({popup, note = ''}: {readonly popup: PopupState; readonly note?
 }
 
 /** A box drawn over the list: answer, confirm, help or problems. Long content scrolls. */
-export function Popup({popup, lane, columns, listHeight, alertsAll, message, headings = []}: Props) {
+export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap, headings = []}: Props) {
   const tw = popupTextWidth(columns);
   const inner = popupInnerRows(listHeight);
   return (
@@ -69,6 +72,13 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, hea
           <Text bold>Outline</Text>
           <LinesView lines={outlineLines(headings, popup.cursor, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.outline} keys="↑↓ PgUp PgDn" />
           <Buttons popup={popup} />
+        </>
+      )}
+      {popup.kind === 'stats' && (
+        <>
+          <Text bold>Stats: each number with its source and coverage</Text>
+          <LinesView lines={statsLines(snap, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.stats} keys={SCROLL_KEYS} />
+          <Text color={theme.dim}>Esc or M closes</Text>
         </>
       )}
       {popup.kind === 'confirm' && lane && (

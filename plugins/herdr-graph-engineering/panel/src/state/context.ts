@@ -10,6 +10,7 @@ import type {ReportDoc} from '../model/report-doc.js';
 import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
 import type {Row} from '../model/rows.js';
+import {statsLines} from '../model/stats.js';
 import {footerChips} from '../model/targets.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {NO_EXTENT, selectedLane, type Context, type Extent, type PanelState} from './update.js';
@@ -38,12 +39,22 @@ export function footerRows(alerts: readonly string[]): number {
   return 3 + alerts.length;
 }
 
+/** A pane this tall or taller shows the overview strip (m); a shorter one keeps every row for the list. */
+export const STRIP_MIN_ROWS = 10;
+
+/** Rows of the overview strip above the list: 1 while it is on and the pane is tall enough, else 0. */
+export function stripRows(state: PanelState, paneRows: number): number {
+  return state.strip && paneRows >= STRIP_MIN_ROWS ? 1 : 0;
+}
+
 export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const rows = inp.rowsFor({snap: inp.snap, flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth});
   const alertsAll = alertsFor(inp.snap, rows);
   const alerts = alertLines(alertsAll);
-  const listHeight = Math.max(3, inp.paneRows - footerRows(alerts));
-  const layout = panelLayout(inp.columns, listHeight, state.mode, 0, state.zoom);
+  const strip = stripRows(state, inp.paneRows);
+  const listHeight = Math.max(3, inp.paneRows - footerRows(alerts) - strip);
+  // the list (and the detail beside or under it) starts below the strip: clicks follow listTop
+  const layout = panelLayout(inp.columns, listHeight, state.mode, strip, state.zoom);
   const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout};
   const lane = selectedLane(state, base);
   let detail: Extent = NO_EXTENT;
@@ -56,7 +67,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
       headings = view.headings;
       detail = {total: view.lines.length, rows: detailBodyRows(d.height)};
     } else {
-      detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width).length, rows: detailBodyRows(d.height)};
+      detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, peers: inp.snap.lanes}).length, rows: detailBodyRows(d.height)};
     }
   }
   let popup: Extent = NO_EXTENT;
@@ -72,6 +83,8 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     popup = {total: headings.length, rows: inner - POPUP_FIXED_ROWS.outline};
   } else if (p?.kind === 'alerts') {
     popup = {total: alertsPopupLines(alertsAll, state.message, tw).length, rows: inner - POPUP_FIXED_ROWS.alerts};
+  } else if (p?.kind === 'stats') {
+    popup = {total: statsLines(inp.snap, tw).length, rows: inner - POPUP_FIXED_ROWS.stats};
   }
   const statusLine = inp.paneRows - 1;
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
