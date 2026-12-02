@@ -150,7 +150,10 @@ const SPARK = '▁▂▃▄▅▆▇█';
 /**
  * The runs started in each of the last 12 hours, over all lanes, aligned to the
  * newest hour any lane's view has: a lane whose view is older does not cover its
- * newest hours, and those buckets are incomplete (null).
+ * newest hours, and those buckets are incomplete (null). A lane whose hours start
+ * off the hour of the others (views on both sides of a 30-minute clock change) has
+ * buckets that each straddle two hours: a bucket with runs leaves both hours
+ * incomplete, as its counts do not say in which of the two the runs started.
  */
 export function hourlyBuckets(lanes: readonly Lane[]): {readonly hourStart: number; readonly counts: readonly (number | null)[]; readonly lanes: number} | null {
   const have = lanes.filter((l) => l.stats_window && l.runs_hourly);
@@ -158,12 +161,17 @@ export function hourlyBuckets(lanes: readonly Lane[]): {readonly hourStart: numb
   const top = Math.max(...have.map((l) => l.stats_window?.hour_start ?? 0));
   const counts: (number | null)[] = Array.from({length: 12}, () => 0);
   for (const l of have) {
-    const shift = Math.round((top - (l.stats_window?.hour_start ?? top)) / 3600);
+    const behind = top - (l.stats_window?.hour_start ?? top);
+    const shift = Math.floor(behind / 3600);
+    const split = behind % 3600 !== 0;
+    const at = (j: number): number => l.runs_hourly?.[j] ?? 0;
     for (let i = 0; i < 12; i++) {
       const j = i + shift;
       const c = counts[i];
       if (c === null || c === undefined) continue;
-      counts[i] = j > 11 ? null : c + (l.runs_hourly?.[j] ?? 0);
+      if (!split) counts[i] = j > 11 ? null : c + at(j);
+      // hour i holds the end of the lane's bucket j and the start of bucket j + 1
+      else counts[i] = j + 1 > 11 || at(j) > 0 || at(j + 1) > 0 ? null : c;
     }
   }
   return {hourStart: top, counts, lanes: have.length};
@@ -274,7 +282,7 @@ function statItems(snap: ViewSnapshot): StatLine[] {
     label: 'node runs started an hour, last 12 h',
     value: b ? `${sparkline(b.counts)} ${b.counts.reduce<number>((n, c) => n + (c ?? 0), 0)}${b.lanes < total ? ` (${b.lanes} of ${total} lanes)` : ''}` : TOO_OLD,
     notes: b ? [`from ${hhmm(b.hourStart - 11 * 3600)} to now, every run in the lane histories`,
-      ...(b.counts.some((c) => c === null) ? ['▒ an hour that a lane\'s older view does not cover'] : [])] : [],
+      ...(b.counts.some((c) => c === null) ? ['▒ an hour that a lane\'s view does not cover, or splits at a clock change'] : [])] : [],
   });
   return items;
 }
