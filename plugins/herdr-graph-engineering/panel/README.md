@@ -33,7 +33,7 @@ node dist/panel.mjs --probe    # prints time to first frame, then exits
 node dist/panel.mjs --exit-after 5000   # ends after 5 s
 ```
 
-Make the terminal at least 110 columns wide to see the list and the lane preview side by side; the detail (Enter) opens in the preview's place. In a narrower pane, such as a side panel, the detail opens below the list: the list keeps about a third of the rows (at most 12), so the lanes stay in view. A click on a tab name (graph, goals, activity, info) shows that tab; a click on a list row shows that lane.
+Make the terminal at least 110 columns wide to see the list and the lane preview side by side; the detail (Enter) opens in the preview's place. In a narrower pane, such as a side panel, the detail opens below the list: the list keeps about a third of the rows (at most 12), so the lanes stay in view. A click on a tab name (graph, goals, activity, info) shows that tab; a click on a list row shows that lane. A click on a lane's caret (`▸` `▾`) folds or unfolds it. Each group header has `[collapse]` and `[expand]` at its right end (grey, italic): a click folds or unfolds every lane of that group. `[expand]` hides when all its lanes are open, `[collapse]` when all are folded; a group with no lane shows neither.
 Ctrl+C quits (in Herdr the panel closes with the pane).
 
 ## Keys
@@ -45,6 +45,7 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 | n | next lane that needs you |
 | Enter | lane: detail · PR row: open · prompt row: type it · question row: answer · "… more": show all |
 | ← → Space | fold, unfold, toggle |
+| - + | collapse, expand every lane of the selected row's group (as `[collapse]` `[expand]` on its header) |
 | Tab, [ ], 1-4, a click on the name | detail tabs: 1 graph (the goal line on top; a red dot while the lane asks), 2 report (the report files; a click opens one), 3 act (the activity), 4 info; a badge counts the files and activity lines; when the full bar does not fit, the active tab stays in full and the others shorten (3 letters, then numbers), with `‹ ›` to step when there is room; every tab stays on screen and clickable |
 | a | answer popup (type, Enter sends) |
 | f | focus the lane agent |

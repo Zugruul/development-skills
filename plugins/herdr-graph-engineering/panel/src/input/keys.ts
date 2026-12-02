@@ -31,6 +31,8 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 'G': return {type: 'edge', to: 'last'};
     case 'n': return {type: 'nextNeeds'};
     case ' ': return {type: 'fold', open: null};
+    case '-': return {type: 'foldGroup', section: null, open: false};
+    case '+': case '=': return {type: 'foldGroup', section: null, open: true};
     case 'a': return {type: 'answer'};
     case 'f': return {type: 'goTo'};
     case 'o': return {type: 'openPr'};
@@ -87,6 +89,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['n', 'next lane that needs you'],
   ['Enter', 'detail · open PR · answer · type prompt'],
   ['← → Space', 'fold, unfold, toggle'],
+  ['- +', 'collapse, expand every lane of the group'],
   ['Tab [ ] 1-4', 'detail tabs: graph, report, act, info'],
   ['a', 'answer the question'],
   ['f', 'focus the lane agent'],
