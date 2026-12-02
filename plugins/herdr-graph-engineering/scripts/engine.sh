@@ -586,7 +586,8 @@ owned_gone() {
     al="$(herdr agent list 2>/dev/null)" && jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al" || return 0
     while IFS=$'\t' read -r ent name pane; do
         [ -n "$ent" ] && [ -n "$pane" ] || continue
-        ! out="$(herdr pane get "$pane" 2>&1)" && grep -q pane_not_found <<<"$out" || continue
+        # only an explicit pane_not_found counts as gone (a failed read for another reason does not)
+        if out="$(herdr pane get "$pane" 2>&1)" || ! grep -q pane_not_found <<<"$out"; then continue; fi
         lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$ent" --released "pane ${pane:-?} gone: found absent (agent $name not in herdr agent list)" >/dev/null 2>&1 &&
             printf 'DID %s released agent entry %s: pane %s gone\n' "$n" "$ent" "${pane:-?}"
     done < <(jq -r --arg t "$t" --argjson al "$al" '(.owned // [])[]
