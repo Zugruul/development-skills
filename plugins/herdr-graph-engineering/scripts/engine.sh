@@ -1087,13 +1087,16 @@ gate_stale() {
 #     and still unread after HERDR_GRAPH_STEER_UNREAD seconds (600) while the agent works: a DO
 #     steer-unread line each tick. An agent no longer working has read it: the record goes.
 #   - one tool call on its screen for HERDR_GRAPH_LONG_CALL seconds (1200): a DO long-call line each
-#     tick. The call is the last bullet line of the visible screen with tool output (⎿, └) under it;
-#     <lane folder>/calls/<agent>.json keeps {call, since}; another call starts the clock again.
-# The screen is read only for an agent that works. Each DO line is an event (notify.sh do).
+#     tick. A busy agent's screen is not read on every tick: only once it has worked for
+#     HERDR_GRAPH_CALL_WATCH seconds (300) with no state change (herdr's state_change_seq). The call
+#     is the last bullet line of the visible screen with tool output (⎿, └) under it; its clock
+#     starts when the engine first sees it, so the line never comes early. Another call, or a state
+#     change, starts the clock again. <lane folder>/calls/<agent>.json keeps {seq, since, call, call_at}.
+# Each DO line is an event (notify.sh do).
 agent_watch() {
-    local r="$1" d="$2" n="$3" ve="$4" now node agent live sf at cf call since scr
+    local r="$1" d="$2" n="$3" ve="$4" now node agent live seq sf at cf w call scr
     now=$(($(date +%s) + ${HERDR_GRAPH_TEST_SKEW:-0}))
-    while IFS=$'\t' read -r node agent live; do
+    while IFS=$'\t' read -r node agent live seq; do
         [ -n "$agent" ] || continue
         sf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/steers/$agent.json"
         cf="$d/calls/$agent.json"
@@ -1107,6 +1110,12 @@ agent_watch() {
                 printf 'DO %s steer-unread: %s (%s) has not read the steer queued %s min ago; its current call runs on: wait for it, or stop the call (herdr agent read %s --source visible --lines 40)\n' \
                     "$n" "$agent" "$node" "$(((now - at) / 60))" "$agent"
         fi
+        w="$(jq -c --arg q "$seq" 'select((.seq | tostring) == $q)' "$cf" 2>/dev/null)"
+        if [ -z "$w" ]; then
+            mkdir -p "$d/calls" && jq -cn --arg q "$seq" --argjson t "$now" '{seq: $q, since: $t, call: "", call_at: null}' >"$cf"
+            continue
+        fi
+        [ $((now - $(jq -r .since <<<"$w"))) -ge "${HERDR_GRAPH_CALL_WATCH:-300}" ] || continue
         # plain text, or the text field of a JSON answer (as drift.sh screen_of reads it)
         scr="$(herdr agent read "$agent" --source visible --lines 60 2>/dev/null)" || scr=""
         if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$scr"; then
@@ -1117,16 +1126,15 @@ agent_watch() {
             /^[[:space:]]*(⏺|●|•)/ { cand = $0; sub(/^[[:space:]]*(⏺|●|•)[[:space:]]*/, "", cand); pend = 1; call = ""; next }
             /[^[:space:]]/ { pend = 0 }
             END { print call }')"
-        if [ -z "$call" ]; then rm -f "${cf:?}" 2>/dev/null; continue; fi
-        since="$(jq -r --arg c "$call" 'select(.call == $c) | .since' "$cf" 2>/dev/null)"
-        if [ -z "$since" ]; then
-            mkdir -p "$d/calls" && jq -cn --arg c "$call" --argjson t "$now" '{call: $c, since: $t}' >"$cf"
+        if [ -z "$call" ] || [ "$call" != "$(jq -r .call <<<"$w")" ]; then
+            jq -c --arg c "$call" --argjson t "$now" '.call = $c | .call_at = (if $c == "" then null else $t end)' <<<"$w" >"$cf"
             continue
         fi
-        [ $((now - since)) -lt "${HERDR_GRAPH_LONG_CALL:-1200}" ] ||
+        at="$(jq -r .call_at <<<"$w")"
+        [ $((now - at)) -lt "${HERDR_GRAPH_LONG_CALL:-1200}" ] ||
             printf 'DO %s long-call: %s (%s) runs one tool call for %s min: %s; read its screen, and stop the call when it hangs (herdr agent read %s --source visible --lines 40)\n' \
-                "$n" "$agent" "$node" "$(((now - since) / 60))" "${call:0:120}" "$agent"
-    done < <(jq -r '(.nodes // [])[] | select(.status == "running" and (.agent // "") != "") | [.node, .agent, (.live // "")] | @tsv' <<<"$ve" 2>/dev/null)
+                "$n" "$agent" "$node" "$(((now - at) / 60))" "${call:0:120}" "$agent"
+    done < <(jq -r '(.nodes // [])[] | select(.status == "running" and (.agent // "") != "") | [.node, .agent, (.live // ""), (.seq // "" | tostring)] | @tsv' <<<"$ve" 2>/dev/null)
 }
 
 # reconcile REPO DIR FILE CLOSED: the moves for one lane, then its line. $VIEW holds the facts.
