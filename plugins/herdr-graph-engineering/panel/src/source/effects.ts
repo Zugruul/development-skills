@@ -7,7 +7,7 @@ import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {focusTarget} from '../model/targets.js';
-import type {StartItem} from '../model/start-message.js';
+import {shellWord, type StartItem} from '../model/start-message.js';
 import type {Lane} from '../model/types.js';
 import type {Effect} from '../state/update.js';
 
@@ -66,7 +66,7 @@ function noOwner(item: StartItem): string {
 export function answerPrompt(lane: Lane, qid: number | null, title: string, text: string): string {
   const q = qid === null ? undefined : lane.questions.find((x) => x.id === qid);
   if (qid === null) return `Answer for lane ${lane.lane}, to: "${lane.question}": ${text}`;
-  return `Answer for lane ${lane.lane}, question ${qid} (node ${q?.node || '-'}, "${title}"): ${text}. Record it with lane.sh answer --lane ${lane.lane} --id ${qid}.`;
+  return `Answer for lane ${lane.lane}, question ${qid} (node ${q?.node || '-'}, "${title}"): ${text}. Record it with lane.sh answer --repo ${shellWord(lane.root)} --lane ${lane.lane} --id ${qid}.`;
 }
 
 export {focusTarget};

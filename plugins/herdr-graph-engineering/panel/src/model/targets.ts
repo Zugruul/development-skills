@@ -33,8 +33,6 @@ export interface TabSegment {
 
 const TAB_NAME: Readonly<Record<DetailTab, string>> = {graph: 'graph', report: 'report', activity: 'act', info: 'info'};
 
-/** A detail narrower than this shows the short tab bar: the active tab in full, the others as 3 letters, and arrows. */
-export const NARROW_TABS = 32;
 
 /** A tab's badge: the report files, the activity lines; the graph tab shows a dot while the lane asks. */
 function badge(lane: Lane | null, tab: DetailTab): string {
@@ -49,19 +47,34 @@ export function asksUser(lane: Lane | null): boolean {
   return lane.questions.some(waitsForUser) || (lane.questions.length === 0 && lane.question !== '');
 }
 
-/** The tab bar as drawn: " 1 graph● ", " 2 report·2 ", ... (each segment's text is its exact cells). */
+const cells = (segs: readonly TabSegment[]): number => segs.reduce((n, s) => n + s.text.length, 0);
+
+/**
+ * The tab bar as drawn (each segment's text is its exact cells), the widest form that fits the
+ * width, badges included, so every tab stays on screen and clickable:
+ * 1. all in full: " 1 graph● ", " 2 report·2 ", " 3 act·10 ", " 4 info ";
+ * 2. the active tab in full, the others as 3 letters, with ‹ › arrows to step;
+ * 3. the same without the arrows;
+ * 4. the active tab's name, the others by number;
+ * 5. every tab by number, the active one too.
+ */
 export function tabSegments(lane: Lane | null, tab: DetailTab, width: number): TabSegment[] {
   const dot = asksUser(lane);
-  const full = (t: DetailTab, i: number): TabSegment => ({
-    text: ` ${i + 1} ${TAB_NAME[t]}${badge(lane, t)}${t === 'graph' && dot ? '●' : ''} `,
-    tab: t, active: t === tab, dot: t === 'graph' && dot,
-  });
-  if (width >= NARROW_TABS) return DETAIL_TABS.map(full);
-  return [
-    {text: '‹', step: -1},
-    ...DETAIL_TABS.map((t, i): TabSegment => (t === tab ? full(t, i) : {text: ` ${TAB_NAME[t].slice(0, 3)} `, tab: t, dot: t === 'graph' && dot})),
-    {text: '›', step: 1},
+  const mark = (t: DetailTab): string => (t === 'graph' && dot ? '●' : '');
+  const seg = (t: DetailTab, text: string): TabSegment => ({text, tab: t, active: t === tab, dot: t === 'graph' && dot});
+  const full = (t: DetailTab, i: number): TabSegment => seg(t, ` ${i + 1} ${TAB_NAME[t]}${badge(lane, t)}${mark(t)} `);
+  const short = (t: DetailTab): TabSegment => seg(t, ` ${TAB_NAME[t].slice(0, 3)}${mark(t)} `);
+  const num = (t: DetailTab, i: number): TabSegment => seg(t, ` ${i + 1}${mark(t)} `);
+  const named = (t: DetailTab, i: number): TabSegment => seg(t, ` ${i + 1} ${TAB_NAME[t]}${mark(t)} `);
+  const arrows = (segs: TabSegment[]): TabSegment[] => [{text: '‹', step: -1}, ...segs, {text: '›', step: 1}];
+  const forms: TabSegment[][] = [
+    DETAIL_TABS.map(full),
+    arrows(DETAIL_TABS.map((t, i) => (t === tab ? full(t, i) : short(t)))),
+    DETAIL_TABS.map((t, i) => (t === tab ? full(t, i) : short(t))),
+    DETAIL_TABS.map((t, i) => (t === tab ? named(t, i) : num(t, i))),
+    DETAIL_TABS.map(num),
   ];
+  return forms.find((f) => cells(f) <= width) ?? (forms.at(-1) as TabSegment[]);
 }
 
 /** A report file of a lane: a node's ref that is a file path, joined to the lane root when relative. */
@@ -97,15 +110,25 @@ export interface Button {
 type Marks = ReadonlyMap<string, unknown>;
 type Outcomes = ReadonlyMap<string, {readonly ok: boolean}>;
 
-/** "[f focus]" with the state of its effect: "[f focus …]" while it runs, then ✓ (2 s) or ✗. */
-function marked(label: string, keys: readonly string[], pending: Marks, outcomes: Outcomes): string {
+/** "[f focus]" with the state of its effect: "[f focus …]" while it runs, then ✓ (2 s) or ✗; short: "[f …]". */
+function markedLabel(label: string, keys: readonly string[], pending: Marks, outcomes: Outcomes): string {
   if (keys.some((k) => pending.has(k))) return `[${label} …]`;
   const o = keys.map((k) => outcomes.get(k)).find(Boolean);
   return o ? `[${label} ${o.ok ? '✓' : '✗'}]` : `[${label}]`;
 }
 
-/** The buttons that apply to the lane, and only those (a button that does not apply is not drawn). */
-export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes): Button[] {
+/**
+ * The buttons that apply to the lane, and only those (a button that does not apply is not drawn).
+ * When they do not fit the width (marks included), each shows its key only: "[a] [f …] [o] [z]".
+ */
+export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, width = Number.MAX_SAFE_INTEGER): Button[] {
+  const long = actionList(lane, narrow, pending, outcomes, false);
+  const fits = long.reduce((n, b) => n + b.text.length, 0) + Math.max(0, long.length - 1) <= width;
+  return fits ? long : actionList(lane, narrow, pending, outcomes, true);
+}
+
+function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, short: boolean): Button[] {
+  const marked = (label: string, keys: readonly string[], p: Marks, o: Outcomes): string => markedLabel(short ? label.split(' ')[0] ?? label : label, keys, p, o);
   const key = `${lane.root}#${lane.lane}`;
   const out: Button[] = [];
   if (asksUser(lane)) {
@@ -116,7 +139,7 @@ export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outco
   const pr = lane.prs[0];
   if (pr) out.push({text: marked('o PR', [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}});
   if (lane.section === 'done' || lane.section === 'closed') out.push({text: marked('x close', [`close:${key}`], pending, outcomes), intent: {type: 'close'}});
-  if (narrow) out.push({text: '[z zoom]', intent: {type: 'zoom'}});
+  if (narrow) out.push({text: short ? '[z]' : '[z zoom]', intent: {type: 'zoom'}});
   return out;
 }
 
@@ -143,7 +166,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   if (!d || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
   if (line === d.top + d.height - 1 && ctx.lane) {
     let x = d.left;
-    for (const b of actionButtons(ctx.lane, d.left === 0, state.pending ?? NO_MARKS, state.outcomes ?? NO_MARKS)) {
+    for (const b of actionButtons(ctx.lane, d.left === 0, state.pending ?? NO_MARKS, state.outcomes ?? NO_MARKS, d.width)) {
       if (col >= x && col < x + b.text.length) return {line, from: x, to: x + b.text.length, intent: b.intent};
       x += b.text.length + 1;
     }
@@ -320,7 +343,7 @@ export function laneStartTarget(lane: Lane): string {
 
 /** The buttons at the right end of a NEEDS YOU title: [start] then [x]. */
 export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, outcomes: Outcomes): Button[] {
-  return [{text: marked(START_MARK.slice(1, -1), [startTarget(row)], pending, outcomes), intent: {type: 'start'}}, {text: DISMISS_MARK, intent: {type: 'close'}}];
+  return [{text: markedLabel(START_MARK.slice(1, -1), [startTarget(row)], pending, outcomes), intent: {type: 'start'}}, {text: DISMISS_MARK, intent: {type: 'close'}}];
 }
 
 /** The badges at the right end of a lane head: "asks · ‼ manual · queue 2/3". */
@@ -335,7 +358,7 @@ export function laneBadges(lane: Lane): string {
 /** A NEEDS YOU lane with no recorded question gets [start] left of its head's badges, or null. */
 export function laneHeadStart(lane: Lane, width: number, pending: Marks, outcomes: Outcomes): Target | null {
   if (lane.section !== 'needs' || lane.questions.some(waitsForUser)) return null;
-  const text = marked(START_MARK.slice(1, -1), [laneStartTarget(lane)], pending, outcomes);
+  const text = markedLabel(START_MARK.slice(1, -1), [laneStartTarget(lane)], pending, outcomes);
   const badges = laneBadges(lane);
   const to = width - (badges ? badges.length + 1 : 0);
   return {text, line: -1, from: to - text.length, to, intent: {type: 'start'}};

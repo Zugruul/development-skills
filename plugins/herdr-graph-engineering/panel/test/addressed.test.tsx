@@ -17,7 +17,9 @@ import {App} from '../src/ui/App.js';
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const base = FIXTURE.lanes.find((l) => l.lane === 'checkout-retry') as Lane;
+// impl is blocked by its recorded question; its agent is not blocked on screen (that would be a live request)
 const CR: Lane = {...base, base_section: 'working', question_live: false,
+  nodes: base.nodes.map((n) => (n.node === 'impl' ? {...n, status: 'blocked', live: ''} : n)),
   questions: [{id: 7, node: 'impl', kind: 'decision', asked_at: '2026-11-30T21:31:00Z', title: 'Retry or fail?', text: 'Retry the capture, or fail the order?'}]};
 const TWO: Lane = {...CR, questions: [...CR.questions, {id: 8, node: 'tests', kind: 'decision', asked_at: '2026-11-30T21:32:00Z', title: 'Which env?', text: 'Staging or production?'}]};
 const SNAP: ViewSnapshot = {...FIXTURE, lanes: FIXTURE.lanes.map((l) => (l.lane === 'checkout-retry' ? CR : l))};

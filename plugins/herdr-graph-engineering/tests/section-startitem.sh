@@ -35,7 +35,7 @@ si_quiet lane withdraw --repo "$SI_A" --lane it --id 2 --reason "stale: test" >/
 check "lane-needs with no recorded reason says where to look for a live ask" "NO RECORDED REASON: it has no open question and no blocked node; drift.sh --repo $SI_A shows a live ask" "$(si lane item --repo "$SI_A" --lane it)"
 si lane new --repo "$SI_A" --lane bl --pattern solo --idea x --gate true --branch feat/bl >/dev/null
 si_quiet lane node --repo "$SI_A" --lane bl --node impl --status blocked >/dev/null
-check "lane-needs: a blocked node is a reason" "OPEN: it waits for the user (blocked: impl)" "$(si lane item --repo "$SI_A" --lane bl)"
+check "lane-needs: a blocked node is a reason" "OPEN: bl waits for the user (blocked: impl)" "$(si lane item --repo "$SI_A" --lane bl)"
 check "a lane that is gone is stale" "STALE: lane nope is gone" "$(si lane item --repo "$SI_A" --lane nope)"
 si lane new --repo "$SI_A" --lane dn --pattern solo --idea x --gate true --branch feat/dn >/dev/null
 yq -i '.state = "done"' "$SI_DA/dn.yaml"

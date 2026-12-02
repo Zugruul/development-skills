@@ -110,11 +110,16 @@ export function seconds(s: number | null): string {
 }
 
 /** Kinds of question that wait for nobody: the close question, the retry-clock advice, the cleanup question. */
-const QUIET_KINDS: readonly string[] = ['close', 'advice', 'cleanup'];
+const QUIET_KINDS: readonly string[] = ['cleanup', 'merged-early', 'advice', 'close'];
 
-/** Whether a question waits for the user: not decided by AFK, and not a quiet kind (the rule of src/view.sh). */
+/**
+ * Whether a question waits for the user. The engine decides (view.json questions[].waits, the
+ * waits_for_user rule of src/state.sh); an older view without it gets the same rule here: not
+ * decided by AFK, not a quiet kind, not a cleanup question written before kinds existed.
+ */
 export function waitsForUser(q: Question): boolean {
-  return q.afk !== true && !QUIET_KINDS.includes(q.kind);
+  if (typeof q.waits === 'boolean') return q.waits;
+  return q.afk !== true && !QUIET_KINDS.includes(q.kind) && !(q.kind === '' && (q.text ?? '').startsWith('Cleanup '));
 }
 
 /** What "changed since the last look" compares: the lane's section and its last activity line. */

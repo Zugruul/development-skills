@@ -64,13 +64,15 @@ function laneShown(l: Lane, map: Addressed, live: (k: string) => {at: number; ho
   const newest = Math.max(...hidden.map((q) => live(key(q.id))?.at ?? 0));
   const how = live(key(hidden[0]?.id ?? -1))?.how === 'dismissed' ? 'dismissed' : 'answer sent';
   const note = `${how} ${ago(newest, now)} ago`;
-  // the lane leaves NEEDS YOU when nothing else needs the user: no other waiting question, no node
-  // blocked for another reason (a question blocks its own node), no manual intervention
-  const askedNodes = new Set(hidden.map((q) => q.node));
-  const otherReason = questions.some(waitsForUser) || l.manual
-    || l.nodes.some((n) => (n.status === 'blocked' || n.live === 'blocked') && !askedNodes.has(n.node));
+  // the lane leaves NEEDS YOU only when nothing else needs the user: no other waiting question, no
+  // live ask of an agent (asks[]; an older view: question_live), no agent blocked on its screen,
+  // no node blocked except by a hidden question (lane.sh ask blocks its own node), no manual intervention
+  const askedNodes = new Set(hidden.map((q) => q.node).filter((n) => n !== ''));
+  const liveAsk = (l.asks?.length ?? 0) > 0 || l.question_live;
+  const otherReason = questions.some(waitsForUser) || l.manual || liveAsk
+    || l.nodes.some((n) => n.live === 'blocked' || (n.status === 'blocked' && !askedNodes.has(n.node)));
   const section = l.section === 'needs' && !otherReason ? l.base_section ?? 'working' : l.section;
-  // the one question line of the lane goes with its last question
-  const rest = questions.length > 0;
-  return {...l, questions, attention, section, addressedNote: note, question: rest ? l.question : '', question_live: rest && l.question_live};
+  // the one question line goes with the last recorded question, unless a live ask holds it
+  const keepLine = questions.length > 0 || liveAsk;
+  return {...l, questions, attention, section, addressedNote: note, question: keepLine ? l.question : ''};
 }

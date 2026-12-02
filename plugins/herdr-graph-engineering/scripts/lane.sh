@@ -22,6 +22,8 @@
 #               (herdr worktree create on B, from REF, at DIR), moves the lane to its first state and starts
 #               its first agent node with FILE as the brief. Queue a lane only after the user approved it
 #   lane.sh show --lane L [--json]
+#   lane.sh item --repo DIR --lane L [--id N]  read-only, from the current lane file (no tick): OPEN, STALE
+#                                                 or NO RECORDED REASON for a NEEDS YOU item ([start])
 #   lane.sh list [--all]                          open lanes (--all: closed ones too)
 #   lane.sh node --lane L --node N --status waiting|running|done|failed|blocked|skipped
 #               [--result pass|changes|fail|question] [--ref X] [--exit N] [--agent NAME] [--tab TAB] [--note TEXT]
@@ -420,7 +422,7 @@ settle_question() { # answer, history text, extra fields (JSON object)
 }
 
 case "$cmd" in
-show | list | transition | migrate) exit_hook() { :; } ;;
+show | list | item | transition | migrate) exit_hook() { :; } ;;
 *) trap 'unlock; exit_hook' EXIT ;;
 esac
 
@@ -518,6 +520,30 @@ new)
 show)
     need_lane
     if [ "$as_json" -eq 1 ]; then read_json "$file"; else cat "$file"; fi ;;
+item)
+    # read-only, from the current lane file (never view.json, never a tick): is a NEEDS YOU item
+    # still open? --id N: that question; without: the lane's recorded reasons (references/start-item.md)
+    [ -n "$lane" ] || usage "lane.sh item --repo DIR --lane L [--id N]"
+    case "$id" in '' | *[!0-9]*) [ -z "$id" ] || usage "lane.sh item --repo DIR --lane L [--id N]" ;; esac
+    file="$dir/$lane.yaml"
+    [ -f "$file" ] || file="$dir/closed/$lane.yaml"
+    [ -f "$file" ] || { printf 'STALE: lane %s is gone\n' "$lane"; exit 0; }
+    read_json "$file" | jq -r --arg l "$lane" --arg id "$id" --arg repo "$repo" --argjson closed "$([ "$file" = "$dir/closed/$lane.yaml" ] && echo true || echo false)" "$STATE_JQ"'
+        (.state // "working") as $st
+        | if $closed or $st == "closed" then "STALE: lane \($l) is CLOSED"
+          elif $st == "done" or $st == "merged" then "STALE: lane \($l) is \($st | ascii_upcase)"
+          elif $id != "" then
+              ([(.questions // [])[] | select((.id | tostring) == $id)][0]) as $q
+              | if $q == null then "STALE: question \($id) of \($l) is gone"
+                elif $q.answer != null then "STALE: question \($id) of \($l) is \(if $q.withdrawn == true then "withdrawn" else "answered" end)"
+                else "OPEN: question \($id) of \($l)" end
+          else
+              ([open_user_qs[] | .id | tostring]) as $qs
+              | ([(.nodes // {}) | to_entries[] | select(.value.status == "blocked") | .key]) as $bl
+              | if ($qs | length) > 0 then "OPEN: \($l) waits for the user (question\(if ($qs | length) > 1 then "s" else "" end) \($qs | join(", ")))"
+                elif ($bl | length) > 0 then "OPEN: \($l) waits for the user (blocked: \($bl | join(", ")))"
+                else "NO RECORDED REASON: \($l) has no open question and no blocked node; drift.sh --repo \($repo) shows a live ask" end
+          end' ;;
 list)
     [ -d "$dir" ] || exit 0
     for f in "$dir"/*.yaml; do

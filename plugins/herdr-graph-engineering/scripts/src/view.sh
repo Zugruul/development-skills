@@ -279,9 +279,9 @@ view_build() {
                     | "gate \($n) ready but not started: open a gate tab (lane.sh set --key gate_pane --value PANE), then engine.sh tick starts it" ] end) as $gate_att
           | ($real + $gate_att + $merge_att + [$stuck | select(. != "")]
              + [$afk[] | "\(if (.node // "") != "" then .node else "done check" end): AFK decides this human node; nothing waits for you"]) as $att
-          # an open question other than the cleanup one
+          # an open question that waits for the user (waits_for_user, src/state.sh: the same rule as the panel)
           | (if ($l | has("questions")) then
-                 any($l.questions[]; .answer == null and (IN(.id; $afkids[]) | not) and .kind != "cleanup" and (.kind != null or (.text | startswith("Cleanup ") | not)))
+                 any($l.questions[]; waits_for_user($afkids))
              else $q != "" and ($q | startswith("Cleanup ") | not) end) as $asked
           | (([$l.pr // empty | select(. != "")] + [$l.nodes[]?.ref // empty | select(test("^https?://[^ ]+/pull/[0-9]+$"))])[0] // "") as $pr
           # the shown state: the stored state, with needs over an open state (src/state.sh); a live
@@ -320,7 +320,9 @@ view_build() {
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              recorded_pr: $pr, waiting_merge: $waits, next: $next,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null),
-                 title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[])}],
+                 title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]), waits: waits_for_user($afkids)}],
+             # each live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions
+             asks: [$nodes[] | select(.drift.kind == "question") | {node, agent: (.agent // ""), text: (.drift.ask // .drift.ref // "")}],
              open_criteria: [($l.done_extra // [])[] | select(.met != true and .superseded == null) | .text | select($finished or $held or ($l | lstatus) == "closed")],
              closed: ([($l.history // [])[] | select(endswith(" lane closed"))][-1] // "" | split(" ")[0]),
              nodes: $nodes, last: ($l.history[-1] // ""),

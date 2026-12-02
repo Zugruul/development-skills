@@ -91,6 +91,15 @@ export interface Question {
   readonly text?: string;
   /** AFK decides it (view.json): it waits for nobody. */
   readonly afk?: boolean;
+  /** The engine's one rule (view.json, waits_for_user in src/state.sh): it waits for the user. */
+  readonly waits?: boolean;
+}
+
+/** A live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions. */
+export interface LiveAsk {
+  readonly node: string;
+  readonly agent: string;
+  readonly text: string;
 }
 
 export interface Goal {
@@ -134,6 +143,8 @@ export interface Lane {
   readonly nodes: readonly GraphNode[];
   readonly goal: Goal | null;
   readonly state_since: string | null;
+  /** Each live ask of an agent (view.json asks[]); missing in an older view. */
+  readonly asks?: readonly LiveAsk[];
   /** The section without needs (view.json): where the lane goes once nothing waits for the user. */
   readonly base_section?: Section;
   /** Panel only (model/addressed.ts): "answer sent 12s ago" until the engine agrees. */

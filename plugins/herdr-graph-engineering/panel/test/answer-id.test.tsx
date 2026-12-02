@@ -54,7 +54,7 @@ test('a on a lane with one open question opens its draft at once', () => {
 
 test('the prompt names the question id, its node and title, and how to record it', () => {
   assert.equal(answerPrompt(two, 7, 'Retry or fail?', 'yes'),
-    `Answer for lane ${two.lane}, question 7 (node impl, "Retry or fail?"): yes. Record it with lane.sh answer --lane ${two.lane} --id 7.`);
+    `Answer for lane ${two.lane}, question 7 (node impl, "Retry or fail?"): yes. Record it with lane.sh answer --repo ${two.root} --lane ${two.lane} --id 7.`);
   assert.equal(answerPrompt({...two, questions: []}, null, '', 'yes'), `Answer for lane ${two.lane}, to: "${two.question}": yes`);
 });
 

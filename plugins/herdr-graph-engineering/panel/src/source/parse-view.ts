@@ -91,6 +91,7 @@ function toLane(raw: unknown): Lane | null {
   const baseSection = str(raw['base_section']) as Section;
   return {
     ...(SECTION_ORDER.includes(baseSection) ? {base_section: baseSection} : {}),
+    ...(Array.isArray(raw['asks']) ? {asks: raw['asks'].filter(isObject).map((a) => ({node: str(a['node']), agent: str(a['agent']), text: str(a['text'])}))} : {}),
     lane: raw['lane'],
     repo: str(raw['repo']),
     root: str(raw['root'], str(raw['repo'])),

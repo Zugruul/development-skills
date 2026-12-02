@@ -44,8 +44,8 @@ function Tabs({lane, tab, width}: {readonly lane: Lane; readonly tab: DetailTab;
 }
 
 /** The detail's last row: the buttons that apply to the lane, from the same model a click is tested against. */
-function ActionBar({lane, narrow, pending, outcomes}: {readonly lane: Lane; readonly narrow: boolean; readonly pending: PanelState['pending']; readonly outcomes: PanelState['outcomes']}) {
-  const buttons = actionButtons(lane, narrow, pending, outcomes);
+function ActionBar({lane, narrow, pending, outcomes, width}: {readonly lane: Lane; readonly narrow: boolean; readonly pending: PanelState['pending']; readonly outcomes: PanelState['outcomes']; readonly width: number}) {
+  const buttons = actionButtons(lane, narrow, pending, outcomes, width);
   return (
     <Text wrap="truncate-end">
       {buttons.map((b, i) => (
@@ -70,7 +70,7 @@ export const DetailView = memo(function DetailView({lane, tab, now, width, heigh
         <LinesView lines={lines} scroll={scroll} rows={detailBodyRows(height)} keys={preview ? 'Enter: detail' : 'PgUp PgDn ↑↓ wheel'} />
       </Box>
       <Box flexGrow={1} />
-      <ActionBar lane={lane} narrow={narrow} pending={pending} outcomes={outcomes} />
+      <ActionBar lane={lane} narrow={narrow} pending={pending} outcomes={outcomes} width={width} />
     </Box>
   );
 });
