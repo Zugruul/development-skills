@@ -1197,14 +1197,20 @@ settle)
     update "$QJQ"'
         migrate
         | .graph as $g
+        # the nodes that never ran (no run, no exit), in graph order: never skipped without a word
+        | . as $l | [$g | keys_unsorted[] | . as $k | ($l.nodes[$k] // {}) as $s
+            | select((($s.status // "waiting") | IN("done", "skipped") | not) and ($g[$k].after_merge // false) != true
+                     and ($s.run // "") == "" and ($s.exit // null) == null and ($s.runs // 0) == 0)] as $never
         | .nodes |= with_entries(if ((.value.status // "waiting") | IN("done", "skipped")) or $g[.key].after_merge == true then .
-                                 else .value.status = "skipped" | .value.by = "merge" end)
+                                 else .value.status = "skipped" | .value.by = "merge"
+                                      | (if (.key | IN($never[])) then .value.text = "never ran: the PR merged first" else . end) end)
         | .settled = {pr: (.facts.pr.number // null), at: $now}
         | (.questions[] | select(.answer == null and .kind != "close")) |= (.answer = "(withdrawn: the PR merged)" | .withdrawn = true | .answered_at = $now)
         | sync
         | (.facts.pr.baseRefName // "") as $into | (.definition.base // "") as $want
         | ([(.done_extra // [])[] | select(.met != true) | .text]
-           + (if $want != "" and $into != "" and $into != $want then ["merged into \($into), not \($want)"] else [] end)) as $fu
+           + (if $want != "" and $into != "" and $into != $want then ["merged into \($into), not \($want)"] else [] end)
+           + (if ($never | length) > 0 then ["nodes that never ran, skipped by the merge: \($never | join(", "))"] else [] end)) as $fu
         | .notes = ((.notes // []) + [$fu[] | {at: $now, text: "follow-up: \(.)"}])
         | .facts["follow-up"] = [$fu[] | {text: .}]' "settled: the PR merged; nodes not done skipped by merge, open questions withdrawn" ;;
 facts)
