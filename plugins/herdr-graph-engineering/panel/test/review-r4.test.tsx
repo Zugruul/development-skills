@@ -3,7 +3,7 @@
 // generation, so a new ask of the same agent is never hidden by an older addressed one; the live
 // stale check reads the lane file and view.json only (lane.sh item), never drift.sh or a tick.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync, realpathSync} from 'node:fs';
 import {test} from 'node:test';
 import {addressedKey, applyAddressed, reconcile} from '../src/model/addressed.js';
 import {laneKey} from '../src/model/derive.js';
@@ -51,7 +51,8 @@ const VARIANTS: {kind: string; ref: RequestRef; title: string; lane: Lane}[] = [
   {kind: 'live', ref: {kind: 'live', node: 'impl', agent: 'claude-impl', gen: 'g1'}, title: 'Which port?', lane: lane1},
   {kind: 'legacy', ref: {kind: 'line'}, title: 'Old line?', lane: {...lane1, questions: [], asks: undefined, question: 'impl asks: Old line?', question_live: true}},
 ];
-const DOCS = new URL('../../', import.meta.url);
+// the plugin folder: through node_modules, which a copied panel (tests/section-panel-ink.sh) links to the real one
+const DOCS = new URL('../../', `file://${realpathSync(new URL('../node_modules', import.meta.url))}/`);
 const SKILL = readFileSync(new URL('skills/orchestrate/SKILL.md', DOCS), 'utf8');
 const START = readFileSync(new URL('references/start-item.md', DOCS), 'utf8');
 /** The receiver's rules: one bullet per answer kind, "- `Answer for lane <lane>, ...`: what to do". */

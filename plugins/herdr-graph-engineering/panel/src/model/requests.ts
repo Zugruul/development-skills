@@ -4,12 +4,12 @@
 // nothing else, so no request hides another and none takes another's identity. Pure.
 
 import {laneKey, shortTitle, waitsForUser} from './derive.js';
-import type {Lane} from './types.js';
+import type {Lane, LiveAsk} from './types.js';
 
-/** A request's identity: a recorded question by id, a live ask by its node and agent, or the old line. */
+/** A request's identity: a recorded question by id, a live ask by its node, agent and generation, or the old line. */
 export type RequestRef =
   | {readonly kind: 'question'; readonly id: number}
-  | {readonly kind: 'live'; readonly node: string; readonly agent: string}
+  | {readonly kind: 'live'; readonly node: string; readonly agent: string; readonly gen: string}
   | {readonly kind: 'line'};
 
 export interface OpenRequest {
@@ -23,15 +23,33 @@ export interface OpenRequest {
   readonly since: string | null;
 }
 
-/** "question:7", "live:impl:claude-x-impl", "line": the same request gives the same key. */
+/** A short stable hash (FNV-1a, 32 bits, base 36). */
+function hash(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i += 1) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(36);
+}
+
+/** A live ask's generation: the view's, else (an older view.json) a hash of its text. Successive asks
+ * of one agent differ in it, so an answered ask never hides the agent's next one. */
+export function askGen(a: LiveAsk): string {
+  return a.gen || `t${hash(a.text)}`;
+}
+
+/** "question:7", "live:impl:claude-x-impl:<gen>", "line": the same request gives the same key. */
 export function refKey(ref: RequestRef): string {
-  return ref.kind === 'question' ? `question:${ref.id}` : ref.kind === 'live' ? `live:${ref.node}:${ref.agent}` : 'line';
+  return ref.kind === 'question' ? `question:${ref.id}` : ref.kind === 'live' ? `live:${ref.node}:${ref.agent}:${ref.gen}` : 'line';
+}
+
+/** The addressed-map key of a live ask of the lane. */
+export function liveAskKey(lane: Lane, a: LiveAsk): string {
+  return `live-ask:${laneKey(lane)}:${a.node}:${a.agent}:${askGen(a)}`;
 }
 
 /** The key of a request in the addressed map, or null when no command can address it (the old line). */
 export function addressedRequestKey(lane: Lane, ref: RequestRef): string | null {
   if (ref.kind === 'question') return `lane-question:${laneKey(lane)}:${ref.id}`;
-  if (ref.kind === 'live') return `live-ask:${laneKey(lane)}:${ref.node}:${ref.agent}`;
+  if (ref.kind === 'live') return `live-ask:${laneKey(lane)}:${ref.node}:${ref.agent}:${ref.gen}`;
   return null;
 }
 
@@ -51,7 +69,7 @@ export function openRequests(lane: Lane): OpenRequest[] {
   }
   for (const a of lane.asks ?? []) {
     const line = liveLine(a.node, a.agent, a.text);
-    out.push({ref: {kind: 'live', node: a.node, agent: a.agent}, node: a.node, agent: a.agent, title: shortTitle(undefined, line), text: a.text, since: null});
+    out.push({ref: {kind: 'live', node: a.node, agent: a.agent, gen: askGen(a)}, node: a.node, agent: a.agent, title: shortTitle(undefined, line), text: a.text, since: null});
   }
   // an older view (no asks list) carries an agent's live ask only in its one question line, marked
   // question_live, and only when no recorded question fills the line; a line that is not live is the
