@@ -161,6 +161,19 @@ check "it names the close command" "engine.sh done --repo $H_REPO --lane n1 --ye
 check "the role says never to wait on a background shell" "Never end a turn waiting for a command of yours that runs in the background" "$(cat "$PLUGIN/roles/implementer.md")"
 check "nor to run the full gate when the gate node runs it" "do not run the full gate yourself: the gate node runs it after you" "$(cat "$PLUGIN/roles/implementer.md")"
 
+echo "== handoff: a node start released while its agent is busy says why, once =="
+hlane w1 solo
+hs engine start --repo "$H_REPO" --lane w1 --node impl >/dev/null 2>&1
+# the agent stays on a turn of its own (the orchestrator's follow-up) while the node runs again
+hw node --lane w1 --node impl --status waiting
+hs engine tick --repo "$H_REPO" --lane w1 --wait >/dev/null 2>&1
+hs engine tick --repo "$H_REPO" --lane w1 --wait >/dev/null 2>&1
+hs engine tick --repo "$H_REPO" --lane w1 --wait >/dev/null 2>&1
+check "the release names why" "impl start released: its agent claude-w1-impl is working" "$(hl w1 '.history[]')"
+check "one history line for three ticks" "1" "$(hl w1 '[.history[] | select(test("impl start released"))] | length')"
+check_absent "and no starting line per tick after it" "starting" "$(hl w1 '.history[-1]')"
+check "engine.sh why says what the node waits on" "impl waits: its agent claude-w1-impl is working" "$(hs engine why --repo "$H_REPO" --lane w1 2>&1)"
+
 echo "== handoff: an implementer's fail is recorded and asks the orchestrator =="
 hlane p4 pair
 hs engine start --repo "$H_REPO" --lane p4 --node impl >/dev/null 2>&1
