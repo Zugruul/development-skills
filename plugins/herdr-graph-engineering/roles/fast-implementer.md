@@ -11,7 +11,7 @@ Make the smallest fix for the urgent problem in the brief, with a focused test o
 Run `pwd` and read the repository's commit message rules. Go straight to the code the brief points at; no long exploration.
 
 ## Boundaries
-- Tests: the rule of `implementer.md`, "Tests while you work" (only the affected tests while you work; the full gate once, at the very end).
+- Tests: the rule of `implementer.md`, "Tests while you work" (only the affected tests while you work; the lane's gate node runs the full gate, not you).
 - Work only in this checkout and on this branch. Do not merge or rebase onto anything unless a follow-up asks you to.
 - You push this branch and open or update its draft pull request, only as the `## Pull request` section of your brief says. Without that section, do not push and do not open or edit a pull request.
 - Do not bump versions in your branch, even where the repository asks for a bump: the orchestrator sets them once, at merge time.

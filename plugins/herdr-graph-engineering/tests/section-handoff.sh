@@ -98,6 +98,37 @@ check "its new brief names the findings file" "## Findings"$'\n'"This run is a r
 check "impl runs again" "running 1" "$(hl p3 '.nodes.impl | "\(.status) \(.retries)"')"
 check "one event says changes" "p3/review recorded-changes" "$(hs notify list --session graph 2>&1)"
 
+echo "== handoff: a review never holds a lane forever: the round limit lands the change =="
+hlane p5 pair
+hs engine start --repo "$H_REPO" --lane p5 --node impl >/dev/null 2>&1
+hw node --lane p5 --node impl --status "done" --result pass
+hs engine tick --repo "$H_REPO" --lane p5 --wait >/dev/null 2>&1
+H_REP="$(hreport p5 review "finding: y is wrong")"
+HERDR_GRAPH_REVIEW_ROUNDS=1 hs report --repo "$H_REPO" --lane p5 --node review --run "$(hl p5 .nodes.review.run)" --result changes --ref "$H_REP" >/dev/null 2>&1
+check "at the round limit the review counts as passed" "done pass" "$(hl p5 '.nodes.review.status + " " + .nodes.review.result')"
+check "the history says why" "review round limit 1 reached: its findings go to a follow-up lane, the change lands" "$(hl p5 '.history[]')"
+check "no retry" "0" "$(hl p5 '.nodes.impl.retries // 0')"
+check "the findings become one follow-up need" "follow-up: findings of p5/review (round 1)" "$(hs session show 2>&1)"
+check "the decision is recorded" "counted review round 1 as passed" "$(hs decide list --json 2>&1 | jq -r '.[] | select(.lane == "p5") | .what')"
+check "the reviewer is told the limit" "**A review has a round limit.**" "$(cat "$PLUGIN/roles/reviewer.md")"
+
+echo "== handoff: an agent that stopped with no RESULT line is nudged once =="
+hlane n1 solo
+hs engine start --repo "$H_REPO" --lane n1 --node impl >/dev/null 2>&1
+jq -c '.agents["claude-n1-impl"].agent_status = "idle" | .agents["claude-n1-impl"].state_change_seq += 1 | .agents["claude-n1-impl"].screen = "I will wait for the test run."' "$H_TMP/state.json" >"$H_TMP/s.json" && mv "$H_TMP/s.json" "$H_TMP/state.json"
+hs drift --repo "$H_REPO" >/dev/null 2>&1
+: >"$H_TMP/calls.log"
+hs engine tick --repo "$H_REPO" --lane n1 --wait >/dev/null 2>&1
+check "the engine nudges it, and notes it" "nudged impl run " "$(hl n1 '.notes[].text')"
+check "with what to do" "Your turn ended without the RESULT line of node impl" "$(jq -r '.agents["claude-n1-impl"].last_prompt' "$H_TMP/state.json")"
+jq -c '.agents["claude-n1-impl"].agent_status = "idle" | .agents["claude-n1-impl"].state_change_seq += 1' "$H_TMP/state.json" >"$H_TMP/s.json" && mv "$H_TMP/s.json" "$H_TMP/state.json"
+hs drift --repo "$H_REPO" >/dev/null 2>&1
+: >"$H_TMP/calls.log"
+hs engine tick --repo "$H_REPO" --lane n1 --wait >/dev/null 2>&1
+check_absent "once per run" "agent prompt claude-n1-impl" "$(cat "$H_TMP/calls.log")"
+check "the role says never to wait on a background shell" "Never end a turn waiting for a command of yours that runs in the background" "$(cat "$PLUGIN/roles/implementer.md")"
+check "nor to run the full gate when the gate node runs it" "do not run the full gate yourself: the gate node runs it after you" "$(cat "$PLUGIN/roles/implementer.md")"
+
 echo "== handoff: an implementer's fail is recorded and asks the orchestrator =="
 hlane p4 pair
 hs engine start --repo "$H_REPO" --lane p4 --node impl >/dev/null 2>&1

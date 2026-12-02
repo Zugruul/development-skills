@@ -21,6 +21,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/result.sh
 . "$HERE/src/result.sh"
 
+# an agent started on an older copy of the plugin reports through the newest installed one
+if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then
+    newest="$(newest_scripts)"
+    [ "$newest" = "$HERE" ] || HERDR_GRAPH_NEWEST=1 exec bash "$newest/report.sh" "$@"
+fi
+unset HERDR_GRAPH_NEWEST
+
 USAGE="report.sh --lane L --node N --result pass|changes|fail|question [--ref X] [--run ID] [--repo DIR]"
 repo="$(pwd)" lane="" node="" result="" ref="" run=""
 while [ $# -gt 0 ]; do

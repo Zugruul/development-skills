@@ -132,6 +132,11 @@
 #       lane DONE with one question (a dirty checkout: only its removal waits). Planned work: today's
 #       path, and the tick says what is planned. The merge is read from the GitHub facts cache (no gh call), so
 #       every tick does it, with or without --act: merged -> done -> closed in one pass when nothing blocks it.
+# Every command runs as the newest installed copy of the plugin beside this one (src/common.sh
+# newest_scripts): an older copy's engine.sh hands over at once, and a brief names the newest scripts
+# folder. A review asks for changes at most HERDR_GRAPH_REVIEW_ROUNDS rounds (3), then its findings go
+# to a follow-up need and the change lands (retry_changes). An agent that settled with no RESULT line
+# and no work of its own left is nudged once per run (nudge_stopped).
 # Facts read: the lane files, `herdr agent list` (src/view.sh), and the GitHub facts cache
 # (ghfacts.sh) for the lane's own pull request and the ones it mentions (E.1). Every write goes through
 # lane.sh with HERDR_GRAPH_IN_TICK=1, so the engine's own writes request no tick.
@@ -168,6 +173,14 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/startwhen.sh"
 
 USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | done --lane L --yes --text WHY [--repo DIR] [--question ID] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"
+# always the newest installed copy of the plugin: a fix that merged and was installed (self-update.sh)
+# applies to every running lane at once, also when the caller holds the path of an older copy
+if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then
+    newest="$(newest_scripts)"
+    [ "$newest" = "$HERE" ] || HERDR_GRAPH_NEWEST=1 exec bash "$newest/engine.sh" "$@"
+fi
+# the mark is only for that one exec: what this run starts checks again
+unset HERDR_GRAPH_NEWEST
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -587,6 +600,7 @@ act() { # repo file
         # a finished agent's RESULT line is recorded here or named as a DO line, never left to sit
         # past the tick budget the next run goes on (the again flag), so a lane that keeps moving ends
         if auto_record "$r" "$f"; then if over_budget; then : >"$(lane_dir "$r")/.tick-again"; else act "$r" "$f"; fi; return 0; fi
+        nudge_stopped "$r" "$f"
         start_ready "$r" "$f"
         # prune: only the agents the lane still needs stay open (prune.sh; on by default)
         case "$(prune_state "$sess" "$r" "$n")" in
@@ -703,7 +717,7 @@ auto_record() {
             # the kept worker (retry_changes), fail asks the orchestrator (the recorded event, fail_route)
             printf 'DID %s recorded %s %s %s\n' "$n" "$node" "$kind" "${ref:--}"
             MOVED=1 moved=0
-            [ "$kind" != changes ] || retry_changes "$r" "$n" "$node" "$lj"
+            [ "$kind" != changes ] || retry_changes "$r" "$n" "$node" "$lj" "$ref" "$sess"
         else
             printf 'DO %s record %s %s %s\n' "$n" "$node" "$kind" "${ref:--}"
         fi
@@ -718,6 +732,35 @@ auto_record() {
     lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "$(reason_for "$lj" "done" "$ve")" >/dev/null &&
         printf 'DID %s state %s -> done\n' "$n" "$(jq -r '.state // ""' <<<"$lj")"
     return 0
+}
+
+# nudge_stopped REPO FILE: a running agent node whose agent settled with no RESULT line and no work
+# of its own left (the view's drift "stopped": drift.sh judged its screen, so a background shell it
+# waited on has ended) gets one prompt per run: read what finished and go on, then end as the brief
+# says. Recorded as a lane note "nudged <node> run <run>", so a run is nudged once; after that its
+# stopped event stays the orchestrator's.
+nudge_stopped() {
+    local r="$1" f="$2" lj n ve node agent run pane tf out
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    n="$(jq -r .lane <<<"$lj")"
+    ve="$(jq -c --arg l "$n" '[.[] | select(.lane == $l)][0] // {}' <<<"$VIEW")"
+    while IFS=$'\x1f' read -r node agent run; do
+        [ -n "$node" ] && [ -n "$agent" ] && [ -n "$run" ] || continue
+        ! jq -e --arg t "nudged $node run $run" 'any((.notes // [])[]; .text == $t)' >/dev/null <<<"$lj" || continue
+        pane="$(herdr agent list 2>/dev/null | jq -r --arg a "$agent" '[(.result.agents // [])[]? | select(.name == $a)][0].pane_id // ""' 2>/dev/null)"
+        [ -n "$pane" ] || continue
+        mkdir -p "$(lane_dir "$r")/reports"
+        tf="$(lane_dir "$r")/reports/$n-$node-nudge-$run.txt"
+        printf 'Your turn ended without the RESULT line of node %s (run %s). If a command of yours ran in the background, it has ended: read its output and go on. Never end a turn waiting for a shell. When the node is done, end as your brief says: report.sh, then the RESULT line.\n' "$node" "$run" >"$tf"
+        if out="$(bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; then
+            lane_sh note --repo "$r" --lane "$n" --node "$node" --text "nudged $node run $run" >/dev/null 2>&1
+            printf 'DID %s nudged %s (%s): its turn ended with no RESULT line and no work left\n' "$n" "$node" "$agent"
+        else
+            printf 'WAIT %s %s stopped with no RESULT line; the nudge failed: %s\n' "$n" "$node" "$(head -1 <<<"$out")"
+        fi
+    done < <(jq -r --argjson s "$(jq -c '.nodes // {}' <<<"$lj")" --argjson g "$(jq -c '.graph // {}' <<<"$lj")" '(.nodes // [])[]
+        | select(.status == "running" and ($s[.node].status // "") == "running" and ($g[.node].agent // "") != "" and (.drift.kind // "") == "stopped")
+        | [.node, ($s[.node].agent // ""), ($s[.node].run // "")] | join("\u001f")' <<<"$ve")
 }
 
 # record_node REPO LANE SESSION NODE REF WHY: the engine records a node done with pass: its history
@@ -740,10 +783,29 @@ record_node() {
 # kept worker agent then gets the findings in its new brief when act runs again (start_node: a live,
 # finished agent of the node is reused; the brief's "## Findings" names the file), and the same
 # reviewer reviews again after it. Without a retry edge, or at the retry limit: fail_route asks.
+# A review never holds a lane forever: from round HERDR_GRAPH_REVIEW_ROUNDS (3) on (the round is the
+# retry target's retries so far, plus one), a changes verdict counts as passed (lane.sh node, the
+# reason in its note), its findings file becomes one need of the lane's session (a follow-up lane to
+# start from NEEDS YOU) and the change lands; the decision is recorded (decide.sh, class auto-record).
 retry_changes() {
-    local r="$1" n="$2" node="$3" lj="$4" to out
+    local r="$1" n="$2" node="$3" lj="$4" ref="${5:-}" sess="${6:-}" to out done_r lim
     to="$(jq -r --arg n "$node" '.graph[$n].retry.to // ""' <<<"$lj")"
     [ -n "$to" ] || return 0
+    lim="${HERDR_GRAPH_REVIEW_ROUNDS:-3}"
+    case "$lim" in '' | *[!0-9]* | 0) lim=3 ;; esac
+    done_r="$(jq -r --arg t "$to" '.nodes[$t].retries // 0' <<<"$lj")"
+    if [ $((done_r + 1)) -ge "$lim" ] &&
+        lane_sh node --repo "$r" --lane "$n" --node "$node" --status "done" --result pass ${ref:+--ref "$ref"} \
+            --note "review round limit $lim reached: its findings go to a follow-up lane, the change lands" >/dev/null 2>&1; then
+        bash "$HERE/session.sh" add --session "$sess" --list needs --title "follow-up: findings of $n/$node (round $((done_r + 1)))" \
+            --text "Lane $n reached its review round limit ($lim): the change lands, and the findings left in round $((done_r + 1)) of $node need a follow-up lane.${ref:+ Findings: $ref}" \
+            --lane "$n" --repo "$r" ${ref:+--ref "$ref"} --prompt "Start a follow-up lane for the findings of lane $n's $node${ref:+ in $ref}" >/dev/null 2>&1
+        bash "$HERE/decide.sh" add --by engine --session "$sess" --class auto-record --lane "$n" --repo "$r" --node "$node" \
+            --what "counted $node round $((done_r + 1)) as passed; its findings became a follow-up need" --why "review round limit $lim (HERDR_GRAPH_REVIEW_ROUNDS)" \
+            --source "the engine's review round limit" --reversible yes --undo "lane.sh retry --repo $r --lane $n --node $node" >/dev/null 2>&1 || true
+        printf 'DID %s review round limit %s: %s counts as passed, its findings go to a follow-up (NEEDS YOU)\n' "$n" "$lim" "$node"
+        return 0
+    fi
     if out="$(lane_sh retry --repo "$r" --lane "$n" --node "$node" 2>&1)"; then
         printf 'DID %s retry %s: %s asked for changes (%s)\n' "$n" "$to" "$node" "$(head -1 <<<"$out")"
     else
@@ -1040,24 +1102,6 @@ kill_tree() {
 # E.9 The timer, one process per user: a tick every HERDR_GRAPH_TICK_EVERY seconds (60). It ends
 # when `herdr agent list` fails 3 times in a row, or after 30 min with no open lane. --ensure
 # starts it only when its pid file names no live process.
-# newest_scripts: the scripts folder of the newest installed copy of this plugin beside this one (a
-# client's plugin cache keeps one folder per version), else this one (a checkout updated in place)
-newest_scripts() {
-    local name best="$HERE" bestv v d
-    name="$(jq -r '.name // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
-    bestv="$(jq -r '.version // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
-    [ -n "$name" ] || { printf '%s\n' "$HERE"; return; }
-    for d in "$HERE"/../../*/; do
-        d="${d%/}"
-        [ -f "$d/scripts/engine.sh" ] && [ "$(jq -r '.name // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)" = "$name" ] || continue
-        v="$(jq -r '.version // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)"
-        [ -n "$v" ] || continue
-        if [ "$(printf '%s\n%s\n' "$bestv" "$v" | sort -V | tail -1)" = "$v" ] && [ "$v" != "$bestv" ]; then
-            best="$(cd "$d/scripts" && pwd)" bestv="$v"
-        fi
-    done
-    printf '%s\n' "$best"
-}
 
 # loop_restart PIDFILE: self-update.sh asked for it (loop.restart): the loop hands over to the newest
 # installed copy (its own engine.sh loop --ensure) and ends, so a loop never keeps running old code
@@ -1284,7 +1328,7 @@ start_node() {
     brief="$(resolve roles "$role" "$r" 2>/dev/null | cut -f1)"
     {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
-            sed -e "s|{node}|$node|g" -e "s|{lane}|$n|g" -e "s|{repo}|$r|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$HERE|g"
+            sed -e "s|{node}|$node|g" -e "s|{lane}|$n|g" -e "s|{repo}|$r|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$(newest_scripts)|g"
         brief_inputs "$r" "$n" "$node" "$lj"
         brief_findings "$node" "$lj"
         brief_pr "$node" "$lj" "$brief"

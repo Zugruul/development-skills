@@ -355,3 +355,22 @@ lane_status() { # lane file -> open, done or closed
         closed) echo closed ;; done) echo "done" ;; *) echo open ;;
     esac
 }
+
+# newest_scripts: the scripts folder of the newest installed copy of this plugin beside this one (a
+# client's plugin cache keeps one folder per version), else this one (a checkout updated in place)
+newest_scripts() {
+    local name best="$HERE" bestv v d
+    name="$(jq -r '.name // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
+    bestv="$(jq -r '.version // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
+    [ -n "$name" ] || { printf '%s\n' "$HERE"; return; }
+    for d in "$HERE"/../../*/; do
+        d="${d%/}"
+        [ -f "$d/scripts/engine.sh" ] && [ "$(jq -r '.name // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)" = "$name" ] || continue
+        v="$(jq -r '.version // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)"
+        [ -n "$v" ] || continue
+        if [ "$(printf '%s\n%s\n' "$bestv" "$v" | sort -V | tail -1)" = "$v" ] && [ "$v" != "$bestv" ]; then
+            best="$(cd "$d/scripts" && pwd)" bestv="$v"
+        fi
+    done
+    printf '%s\n' "$best"
+}
