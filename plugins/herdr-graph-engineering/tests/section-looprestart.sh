@@ -90,6 +90,21 @@ LR_END=$((SECONDS + 60))
 while kill -0 "${gone_pid:-0}" 2>/dev/null && [ "$SECONDS" -lt "$LR_END" ]; do sleep 0.2; done
 check "its scratch folder removed: the loop ends after its current step (at most 60 s)" "gone" "$(kill -0 "${gone_pid:-0}" 2>/dev/null && echo alive || echo gone)"
 { [ -z "$gone_pid" ] || kill "$gone_pid"; } >/dev/null 2>&1
+echo "== looprestart: a test copy's loop refuses the real home (item 27) =="
+# HERDR_GRAPH_REAL_HOME stands in for the user's real home (a scratch folder here): the loop must
+# refuse before it writes anything there
+LR_HOME="$LR_TMP/realhome" && mkdir -p "$LR_HOME"
+out="$(cd "$LR_REPO" && env -u XDG_STATE_HOME -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK HOME="$LR_HOME" HERDR_GRAPH_REAL_HOME="$LR_HOME" \
+    PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$LR_TMP" HERDR_GRAPH_TEST_RUN="$LR_TMP" HERDR_GRAPH_TICK_EVERY=600 GRAPH_GH=/nonexistent \
+    timeout 20 bash "$LR_NEW/scripts/engine.sh" loop 2>&1)"; rc=$?
+check_rc "a test run's loop with the real home: refused" 6 "$rc"
+check "and says why" "LOOP REFUSED: a test run's engine.sh loop with the real home" "$out"
+check "nothing is written in the real home" "empty" "$([ -z "$(find "$LR_HOME" -mindepth 1 2>/dev/null)" ] && echo empty || echo written)"
+out="$(cd "$LR_REPO" && env -u XDG_STATE_HOME -u HERDR_GRAPH_TEST_RUN -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK HOME="$LR_HOME" HERDR_GRAPH_REAL_HOME="$LR_HOME" \
+    PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$LR_TMP" HERDR_GRAPH_TICK_EVERY=600 GRAPH_GH=/nonexistent \
+    bash "$LR_NEW/scripts/engine.sh" loop --ensure 2>&1)"; rc=$?
+check_rc "a loop with a stub herdr (HERDR_STUB_DIR) and the real home: refused too" 6 "$rc"
+
 echo "== looprestart: the suite stops its loops on a signal too =="
 for sig in "'exit 130' INT" "'exit 143' TERM" "'exit 129' HUP"; do
     check "run-tests.sh exits through its EXIT trap on $sig" "trap $sig" "$(cat "$HERE/run-tests.sh")"
