@@ -84,7 +84,7 @@ I_OUT="$(ix engine tick --repo "$I_REPO" --no-gh 2>&1)"
 check "the tick says record it" "DO inv2 record investigate pass $I_TMP/missing.md" "$I_OUT"
 check "the node still runs" "running" "$(yq -r .nodes.investigate.status "$I_DIR/inv2.yaml")"
 
-echo "== investigate done: an implementer's finished RESULT is a DO line, never recorded by the engine =="
+echo "== investigate done: an implementer's pass without its pushed head and pull request is a DO line =="
 ix lane new --repo "$I_REPO" --lane fix --pattern solo --idea "x" --owner graph --gate true >/dev/null
 ix lane node --repo "$I_REPO" --lane fix --node impl --status running --goal "find it" --agent claude-impl >/dev/null
 iclaim fix impl abc1234

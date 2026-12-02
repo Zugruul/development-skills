@@ -1,10 +1,13 @@
 name: semver
 
 # The engine bumps a plugin's version before the merge (bump-at-merge.sh). This job only
-# fills a gap: a commit that lands on main without its bump (a merge outside the engine)
-# gets one, from the same script and the same rule (.github/scripts/semver.sh). A commit
-# that already bumped gives BUMP UNCHANGED, so the engine's merges get no second bump.
-# Loop-safe: semver.sh skips its own chore(release) commits and the changelog's commits.
+# fills a gap: a plugin that a push changed without its bump gets one, from the same script
+# (.github/scripts/semver.sh). It compares the push's base (github.event.before) with the new
+# head, so every commit of the push counts. A plugin whose version already changed in that
+# range keeps it (BUMP UNCHANGED): the engine's merges get no second bump. A first push
+# (base all zeros) is skipped; a force push fails the job, with nothing committed.
+# Loop-safe from content: a release commit changes only version values, a changelog commit
+# no plugin.
 on:
   push:
     branches: [main]
@@ -17,12 +20,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # bump-at-merge.sh compares the head commit with its parent
-      - name: bump the plugins the head commit changed without a bump
+          fetch-depth: 0 # semver.sh reads every commit of the push and refuses a shallow clone
+      - name: bump the plugins the push changed without a bump
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
           git config user.name "semver-bot"
           git config user.email "semver-bot@users.noreply.github.com"
-          before="$(git rev-parse HEAD)"
-          bash .github/scripts/semver.sh
-          if [ "$(git rev-parse HEAD)" = "$before" ]; then echo "no release commit"; exit 0; fi
+          head="$(git rev-parse HEAD)"
+          bash .github/scripts/semver.sh --base "$BEFORE"
+          if [ "$(git rev-parse HEAD)" = "$head" ]; then exit 0; fi
           git push origin HEAD:main # never forced: a moved main fails this run instead
