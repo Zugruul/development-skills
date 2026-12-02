@@ -66,6 +66,12 @@
 #                                                 .question holds the open texts, joined with " | "
 #                                                 --title: a few words the panel shows as the title (one line);
 #                                                 without it, the first words of the text
+#                                                 [--ref FILE] the file the question is about (kept as an absolute path);
+#                                                 [--option LABEL]... its answer options (at most 6, one line of at most 40
+#                                                 characters each, no leading -): the panel offers them as buttons;
+#                                                 [--purpose plan-approval] (with --kind human --node N --ref PLAN.md) the plan
+#                                                 approval question: N must need a plan node (state.sh plan_approval_node),
+#                                                 the ref a regular .md file, and N has no other open approval question
 #   lane.sh asked --lane L --id N                 record that the question was put to the user
 #   lane.sh answer --lane L [--id N] --text A     record the user's answer to one question (--id may be left out
 #                                                 while only one is open). It acknowledges the node's question event
@@ -195,7 +201,7 @@ cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
-goal="" why="" brief="" from="" title="" gen=""
+goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0
 review="" urls="[]"
 to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" base="" notprod=""
 while [ $# -gt 0 ]; do
@@ -249,6 +255,9 @@ while [ $# -gt 0 ]; do
         --head) need_value "$1" $#; head="$2"; shift 2 ;;
         --review) need_value "$1" $#; review="$2"; shift 2 ;;
         --url) need_value "$1" $#; urls="$(jq -cn --argjson u "$urls" --arg v "$2" '$u + [$v]')"; shift 2 ;;
+        --option) need_value "$1" $#; noptions=$((noptions + 1))
+            options="$(jq -cn --argjson o "$options" --arg v "$2" '$o + [$v]')"; shift 2 ;;
+        --purpose) need_value "$1" $#; purpose="$2"; shift 2 ;;
         --path) need_value "$1" $#; path="$2"; shift 2 ;;
         --undo) undo=1; shift ;;
         --after-merge) after_merge=true; shift ;;
@@ -859,6 +868,34 @@ ask)
         had="$(read_json "$file" | jq -r --arg s "$source" '[(.questions // [])[] | select(.kind == "finding" and .source == $s) | .id][0] // ""')"
         [ -z "$had" ] || { printf 'QUESTION %s (already raised)\n' "$had"; exit 0; }
     fi
+    # --option: the answer options the panel may offer as buttons, one line each
+    [ "$noptions" -le 6 ] || die "--option: at most 6 options" 2
+    while IFS= read -r o; do
+        [ -n "$o" ] || continue
+        case "$o" in *[[:cntrl:]]*) die "--option must be one line of text without control characters" 2 ;; -*) die "--option must not start with -: $o" 2 ;; esac
+        [ "${#o}" -le 40 ] || die "--option: at most 40 characters: $o" 2
+    done < <(jq -r '.[] | gsub("\n"; "\u0001")' <<<"$options")
+    jq -e 'all(.[]; length > 0)' <<<"$options" >/dev/null || die "--option must not be empty" 2
+    # --ref: the file the question is about, kept as an absolute path
+    qref=""
+    if [ -n "$ref" ]; then
+        ! looks_secret "$ref" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+        qref="$ref"
+        if [ -e "$ref" ] && [[ "$ref" != /* ]]; then qref="$(cd "$(dirname "$ref")" && pwd)/$(basename "$ref")"; fi
+    fi
+    # --purpose plan-approval: the one approval question of a plan approval node (state.sh plan_approval_node)
+    if [ -n "$purpose" ]; then
+        [ "$purpose" = plan-approval ] || die "--purpose must be plan-approval" 2
+        [ "$kind" = human ] || die "--purpose plan-approval needs --kind human" 2
+        [ -n "$node" ] || die "--purpose plan-approval needs --node (the approval node)" 2
+        read_json "$file" | jq -e --arg n "$node" "$STATE_JQ"' plan_approval_node($n)' >/dev/null ||
+            die "--purpose plan-approval: $node is not a plan approval node (a human node that needs a plan node, directly or not)" 2
+        [ -n "$ref" ] || die "--purpose plan-approval needs --ref (the plan's Markdown file)" 2
+        [ -f "$qref" ] || die "--purpose plan-approval: --ref $ref is not a regular file" 2
+        case "$qref" in *.md) ;; *) die "--purpose plan-approval: --ref $ref is not a .md file" 2 ;; esac
+        had="$(read_json "$file" | jq -r --arg n "$node" '[(.questions // [])[] | select(.answer == null and .node == $n and .purpose == "plan-approval") | .id][0] // ""')"
+        [ -z "$had" ] || die "--purpose plan-approval: $node already has the open approval question $had; answer or withdraw it first (question $had)" 2
+    fi
     # a human node's own question opens its goal; an agent's question or a retry limit opens none
     hgoal=null
     if [ "$kind" = human ] && [ -n "$node" ] && [ -n "$(NODE="$node" yq -r '.graph[strenv(NODE)].human // ""' "$file")" ]; then
@@ -868,9 +905,12 @@ ask)
     fi
     update "$QJQ$GOAL_JQ"' addq($q; $n; $k; $src; $now)
         | (if $ti != "" then .questions[-1].title = $ti else . end)
+        | (if $pu != "" then .questions[-1].purpose = $pu else . end)
+        | (if $qr != "" then .questions[-1].ref = $qr else . end)
+        | (if ($op | length) > 0 then .questions[-1].options = $op else . end)
         | if $h == null or open_at($n) != null then .
           else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: ${text%%$'\n'*}" \
-        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
+        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
     printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
 asked)
     need_lane

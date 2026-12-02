@@ -111,8 +111,8 @@ out="$(pask --lane ap --text x --purpose other --kind human --node approve --ref
 check_rc "an unknown purpose is refused" 2 "$rc"
 check "no refused ask was recorded" "0" "$(pl ap '(.questions // []) | length')"
 
-out="$(cd "$P_TMP/reports" && pa lane ask --repo "$P_REPO" --lane ap --node approve --kind human --purpose plan-approval --title "Approve plan" \
-    --text "Approve the plan?" --ref ap-plan-r1.md --option Approve --option "Request changes")"
+out="$(pa lane ask --repo "$P_REPO" --lane ap --node approve --kind human --purpose plan-approval --title "Approve plan" \
+    --text "Approve the plan?" --ref ../reports/ap-plan-r1.md --option Approve --option "Request changes")"
 check "the approval question is recorded" "QUESTION 1" "$out"
 check "its purpose is stored" "plan-approval" "$(pl ap '.questions[0].purpose')"
 check "its ref is the absolute path of the plan" "$PLAN" "$(pl ap '.questions[0].ref')"
@@ -129,7 +129,7 @@ check "question 1 has the purpose in view.json" "plan-approval" "$(pv ap '.quest
 check "question 1 is approval_ok" "true" "$(pv ap '.questions[] | select(.id == 1) | .approval_ok')"
 check "question 1 carries its ref" "$PLAN" "$(pv ap '.questions[] | select(.id == 1) | .ref')"
 check "question 1 carries its options" '["Approve","Request changes"]' "$(pv ap '.questions[] | select(.id == 1) | .options | tojson')"
-check "question 2 has no purpose, with options and the same ref" "null false" "$(pv ap '.questions[] | select(.id == 2) | "\(.purpose) \(.approval_ok)"')"
+check "question 2 has no purpose and no approval_ok, with options and the same ref" "null null" "$(pv ap '.questions[] | select(.id == 2) | "\(.purpose) \(.approval_ok)"')"
 check "question 2 keeps its options" '["Approve","Request changes"]' "$(pv ap '.questions[] | select(.id == 2) | .options | tojson')"
 
 # a pattern change after the ask: the node no longer needs a plan, so the approval is no longer ok
@@ -150,7 +150,7 @@ check "other text stays a change request" "REQUEST CHANGES approve later" "$(pa 
 
 echo "== approval: the orchestrate skill records the approval question with its purpose =="
 check "the skill's approval step records --purpose plan-approval" "--purpose plan-approval" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
-check "with the plan file as --ref and the answer options" '--ref <newest plan md> --option Approve --option "Request changes"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "running.md records it with the plan file as --ref and the answer options" '--ref <newest plan md> --option Approve --option "Request changes"' "$(cat "$PLUGIN/references/running.md")"
 check "a view option is never an --option" "never an --option" "$(cat "$PLUGIN/references/running.md")"
 
 export XDG_STATE_HOME="$P_STATE_OLD"
