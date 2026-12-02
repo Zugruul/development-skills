@@ -76,6 +76,28 @@ printf '{"fail": true}' >"$K_TMP/state.json"
 kill "$(cat "$L2_STATE/herdr-graph/loop.pid" 2>/dev/null)" 2>/dev/null
 check "the waiter's full sweep is gone (the tick replaces it)" "0" "$(grep -c -e sweep_due -e "reconcile \"\$session\" 1" "$PLUGIN/scripts/await.sh")"
 
+echo "== tick lock: a tick starts the timer when a lane waits for GitHub facts and none runs =="
+E_REPO="$K_TMP/erepo" E_STATE="$K_TMP/estate"
+git init -q -b main "$E_REPO" && git -C "$E_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+et() { (cd "$E_REPO" && env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_NO_LOOP_ENSURE XDG_STATE_HOME="$E_STATE" HERDR_GRAPH_TICK_EVERY=600 GRAPH_GH=/nonexistent \
+    PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$K_TMP" "$@"); }
+printf '{}' >"$K_TMP/state.json"
+et bash "$PLUGIN/scripts/lane.sh" new --repo "$E_REPO" --lane ro --pattern investigate --idea x >/dev/null 2>&1
+et bash "$PLUGIN/scripts/engine.sh" tick --repo "$E_REPO" >/dev/null 2>&1
+check "no lane with a pull request or branch: the tick starts no timer" "none" "$([ -s "$E_STATE/herdr-graph/loop.pid" ] && echo started || echo none)"
+et bash "$PLUGIN/scripts/lane.sh" new --repo "$E_REPO" --lane br --pattern solo --idea x --gate true --branch feat/br >/dev/null 2>&1
+mkdir -p "$E_STATE/herdr-graph"; echo 999999 >"$E_STATE/herdr-graph/loop.pid"
+et env HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$PLUGIN/scripts/engine.sh" tick --repo "$E_REPO" >/dev/null 2>&1
+check "HERDR_GRAPH_NO_LOOP_ENSURE=1 (the test runs): no timer" "999999" "$(cat "$E_STATE/herdr-graph/loop.pid")"
+et bash "$PLUGIN/scripts/engine.sh" tick --repo "$E_REPO" >/dev/null 2>&1
+i=0; while [ "$i" -lt 50 ] && [ "$(cat "$E_STATE/herdr-graph/loop.pid" 2>/dev/null)" = 999999 ]; do sleep 0.1; i=$((i + 1)); done
+e_pid="$(cat "$E_STATE/herdr-graph/loop.pid" 2>/dev/null)"
+check "a lane with a branch and a dead timer: the tick starts it" "live" "$([ -n "$e_pid" ] && [ "$e_pid" != 999999 ] && kill -0 "$e_pid" 2>/dev/null && echo live || echo "dead ($e_pid)")"
+et bash "$PLUGIN/scripts/engine.sh" tick --repo "$E_REPO" >/dev/null 2>&1
+check "a second tick keeps the one timer" "$e_pid" "$(cat "$E_STATE/herdr-graph/loop.pid" 2>/dev/null)"
+kill "$e_pid" 2>/dev/null
+unset -f et
+
 echo "== tick lock: a reader waits for a busy tick =="
 W_REPO="$K_TMP/repo"
 git init -q -b main "$W_REPO" && git -C "$W_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init

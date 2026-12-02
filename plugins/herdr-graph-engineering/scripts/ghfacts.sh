@@ -42,6 +42,8 @@
 # failure, kept until a success) and backoff_until are written: retry-after when given, else
 # x-ratelimit-reset when x-ratelimit-remaining is 0, else 60 s doubled per failure, at most 15 min
 # for a rate-limit answer (403/429 or "rate limit" in the answer) and 10 min for any other error.
+# Every repository of the cycle gets stale_since and backoff_until in its cache, also the ones the
+# cycle had not reached when it stopped, and so does a cycle that starts during a backoff.
 # It never retries in the same cycle. A success clears stale_since.
 # ETag gate (fetch only, not refresh; OFF unless HERDR_GRAPH_GH_ETAG=1): before the GraphQL query, one conditional REST request
 # `GET repos/O/R/pulls?state=all&sort=updated&direction=desc&per_page=50` with If-None-Match and the
@@ -150,7 +152,8 @@ nwo_of() {
 # wants REPO: {urls: [...], branches: [...]}: what the open lanes of the repository need read now.
 # A recorded or mentioned pull request already known MERGED (or a final mentioned CLOSED) is left out.
 # The branch is wanted only for a lane that can open a pull request: a graph node with access write,
-# a pr node, or a done criterion draft-pr or pr. A read-only lane (investigate, plan) keeps its urls.
+# a pr node or an implementer agent (the rule of lane.sh's recorded_done), or a done criterion
+# draft-pr or pr. A read-only lane (investigate, plan) keeps its urls.
 # Only YAML objects are lane files (the repository's done.yaml, a list, lives here too). A lane
 # file that yq or jq cannot read is never left out silently: "lane file F could not be read:
 # <error>" on stderr and exit 1, after the other files (the cycle then marks the facts unknown).
@@ -164,7 +167,7 @@ wants() {
             | (.facts.pr.state // "") as $ps
             | ([(.facts.mentioned // [])[] | select(.state == "MERGED" or .state == "CLOSED") | .url]) as $final
             | (.facts.pr.url // $url) as $own
-            | (([(.graph // {}) | to_entries[] | select(.key == "pr" or (.value | objects | .access == "write" or (.pr // "") != ""))] | length > 0)
+            | (([(.graph // {}) | to_entries[] | select(.key == "pr" or (.value | objects | .pr != null or .access == "write" or ((.agent // "") | test("implementer"))))] | length > 0)
                or any((.done // [])[]; . == "draft-pr" or . == "pr")) as $can_pr
             | {urls: ((if $own != "" and $ps != "MERGED" then [$own] else [] end)
                       + [.. | strings | scan("https?://github\\.com/[^/ ]+/[^/ ]+/pull/[0-9]+") | select(. != $own)]
@@ -210,10 +213,22 @@ NORM='def norm: {number, url, state, isDraft, mergedAt, updatedAt, headRefOid, h
         reviews: [(.reviews.nodes // [])[] | (.author.__typename // "") as $typ | {login: (.author.login // "" | if . != "" and $typ == "Bot" and (endswith("[bot]") | not) then . + "[bot]" else . end),
                   type: (.author.__typename // ""), state, commit: (.commit.oid // ""), submittedAt}]};'
 
-# fail_cycle KIND HEADERS MESSAGE REPOS...: backoff written to status.json and each repository's cache
+# mark_stale SINCE UNTIL ERROR: every repository of the cycle (repo_list, with a lane folder) gets
+# the backoff in its cache, also the ones the cycle did not reach before it stopped: their facts
+# are unknown too, never shown as current. SINCE is kept where the cache already has one.
+mark_stale() {
+    local r
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        lane_dir "$r" >/dev/null 2>&1 && [ -d "$(lane_dir "$r")" ] || continue
+        cache_write "$r" "$(jq -c --arg s "$1" --arg u "$2" --arg e "$3" '. + {schema: 1, stale_since: (.stale_since // $s), backoff_until: $u, error: $e}
+            | .prs //= {} | .branches //= {} | .foreign //= {}' <<<"$(cache_read "$r")")"
+    done < <(repo_list)
+}
+
+# fail_cycle KIND HEADERS MESSAGE: backoff written to status.json and every repository's cache
 fail_cycle() {
-    local kind="$1" hdr="$2" msg="$3" st fails delay cap ra rem reset now until r c
-    shift 3
+    local kind="$1" hdr="$2" msg="$3" st fails delay cap ra rem reset now until
     now="$(epoch)" st="$(status_read)"
     fails=$(($(jq -r '.fails // 0' <<<"$st") + 1))
     ra="$(awk -F': *' 'tolower($1) == "retry-after" {gsub(/\r/, "", $2); print $2; exit}' <<<"$hdr")"
@@ -234,11 +249,7 @@ fail_cycle() {
     status_write "$st"
     # every gh call of the user waits as long (src/gh.sh), not only the next cycle
     gh_backoff_set "$until" "$kind: $msg" same
-    for r in "$@"; do
-        c="$(cache_read "$r")"
-        cache_write "$r" "$(jq -c --argjson s "$st" '. + {schema: 1, stale_since: $s.stale_since, backoff_until: $s.backoff_until, error: $s.error}
-            | .prs //= {} | .branches //= {} | .foreign //= {}' <<<"$c")"
-    done
+    mark_stale "$(jq -r '.stale_since' <<<"$st")" "$(jq -r '.backoff_until' <<<"$st")" "$(jq -r '.error' <<<"$st")"
     printf 'BACKOFF until %s (%s: %s)\n' "$(epoch_iso "$until")" "$kind" "$msg"
 }
 
@@ -331,7 +342,11 @@ cycle() {
     # a backoff that a direct gh call set (src/gh.sh) stops the cycle too
     gbu="$(gh_backoff_until)"
     [ "$gbu" -le "$bu" ] || bu="$gbu"
-    if [ "$bu" -gt "$now" ]; then printf 'BACKOFF until %s\n' "$(epoch_iso "$bu")"; return 4; fi
+    if [ "$bu" -gt "$now" ]; then
+        mark_stale "$(jq -r --arg now "$(epoch_iso "$now")" '.stale_since // $now' <<<"$st")" "$(epoch_iso "$bu")" \
+            "$(jq -r '.error // "GitHub calls wait (backoff)"' <<<"$st")"
+        printf 'BACKOFF until %s\n' "$(epoch_iso "$bu")"; return 4
+    fi
     gap="$EVERY"; [ "$force" -eq 0 ] || gap="$GAP"
     while IFS= read -r r; do
         [ -n "$r" ] || continue
@@ -367,7 +382,7 @@ cycle() {
             unchanged "$r" "$nwo" "$w"
             case $? in
                 0) printf 'UNCHANGED %s %s\n' "$r" "$nwo"; continue ;;
-                2) fail_cycle "$FAIL_KIND" "$FAIL_HDR" "$FAIL_MSG" "${done_repos[@]}"; return 4 ;;
+                2) fail_cycle "$FAIL_KIND" "$FAIL_HDR" "$FAIL_MSG"; return 4 ;;
             esac
         fi
         fetch_repo "$r" "$nwo" "$w"
@@ -375,8 +390,10 @@ cycle() {
             0) cache_write "$r" "$(jq -c --arg e "$ETAG" --argjson w "$w" '.etag = (if $e == "" then .etag else $e end) | .wants = $w' <<<"$(cache_read "$r")")"
                printf 'FETCHED %s %s\n' "$r" "$nwo" ;;
             2) printf 'FAILED %s\n' "$FAIL_MSG"; return 1 ;;
-            3) printf 'BACKOFF %s\n' "$FAIL_MSG"; return 4 ;;
-            *) fail_cycle "$FAIL_KIND" "$FAIL_HDR" "$FAIL_MSG" "${done_repos[@]}"; return 4 ;;
+            3) gbu="$(gh_backoff_until)"
+               [ "$gbu" -le "$now" ] || mark_stale "$(epoch_iso "$now")" "$(epoch_iso "$gbu")" "$FAIL_MSG"
+               printf 'BACKOFF %s\n' "$FAIL_MSG"; return 4 ;;
+            *) fail_cycle "$FAIL_KIND" "$FAIL_HDR" "$FAIL_MSG"; return 4 ;;
         esac
     done < <(repo_list)
     if [ ${#done_repos[@]} -gt 0 ]; then

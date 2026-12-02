@@ -7,8 +7,8 @@
 # Lanes come from every repository that may hold lanes (lane_repos in src/common.sh), the --repo
 # ones and the repositories named in the session file. Per open lane: its nodes, its agents (live state from
 # `herdr agent list`, or gone; drift.sh --quiet first reads finished agents' RESULT lines, so a
-# node an agent finished or asked about before it was recorded shows that), the open question, pull requests (the engine's facts; --fetch runs a tick with gh
-# it first), the done checks and the extra ones, its notes, and the next action. Then the queued lanes
+# node an agent finished or asked about before it was recorded shows that), the open question, pull requests (the engine's facts; --fetch first refreshes
+# the facts cache, ghfacts.sh refresh, then runs a tick that acts on them: ready and land), the done checks and the extra ones, its notes, and the next action. Then the queued lanes
 # (state queued, with their start condition; old session entries not migrated yet). Then the session
 # file: standing answers (and the standing kind and dialog choices kept in the
 # scratch folder), renames, notes and files.
@@ -153,7 +153,11 @@ $repos
 EOF
 [ "${#rargs[@]}" -gt 0 ] || rargs=(--repo "$(pwd)")
 
-[ "$fetch" -eq 0 ] || bash "$HERE/engine.sh" tick --act "${rargs[@]}" >/dev/null 2>&1
+if [ "$fetch" -eq 1 ]; then
+    # the tick reads only the cache: refresh it first (15 s gap per repository, never in backoff)
+    bash "$HERE/ghfacts.sh" refresh "${rargs[@]}" >/dev/null 2>&1
+    bash "$HERE/engine.sh" tick --act "${rargs[@]}" >/dev/null 2>&1
+fi
 # what finished agents printed as their RESULT line (drift.sh writes only its cache)
 command -v herdr >/dev/null 2>&1 && bash "$HERE/drift.sh" --quiet "${rargs[@]}" >/dev/null 2>&1
 view="$(bash "$HERE/status.sh" --json "${rargs[@]}" 2>/dev/null)" || view="[]"
