@@ -1060,6 +1060,28 @@ ci_hold() {
     esac
 }
 
+# gate_stale REPO LANE-JSON: a running gate whose run started on an older head than the lane's open
+# pull request (the head moved on after the gate started: a descendant of the gate's head) is
+# stale (item 3): one DO line per tick, and its heartbeat's "stale" names the newer head for the view
+gate_stale() {
+    local r="$1" lj="$2" n prh node hbf gh
+    n="$(jq -r .lane <<<"$lj")"
+    prh="$(jq -r 'if (.facts.pr.state // "") == "OPEN" then .facts.pr.headRefOid // "" else "" end' <<<"$lj")"
+    for node in $(jq -r '. as $l | (.graph // {}) | to_entries[] | select((.value.gate // "") != "" and ($l.nodes[.key].status // "") == "running") | .key' <<<"$lj"); do
+        hbf="$(gate_dir "$r" "$n")/$node.json"
+        [ -f "$hbf" ] || continue
+        gh="$(jq -r 'select(.finished != true) | .head // ""' "$hbf" 2>/dev/null)"
+        [ -n "$gh" ] || continue
+        if [ -n "$prh" ] && [ "$prh" != "$gh" ] && git -C "$r" merge-base --is-ancestor "$gh" "$prh" 2>/dev/null; then
+            [ "$(jq -r '.stale // ""' "$hbf")" = "$prh" ] || { jq -c --arg s "$prh" '.stale = $s' "$hbf" >"$hbf.$$" && mv "$hbf.$$" "$hbf"; }
+            printf 'DO %s gate-stale: %s runs on %s, the pull request head is %s; when it ends run it again on the new head (gate.sh --repo %s --lane %s --node %s)\n' \
+                "$n" "$node" "${gh:0:7}" "${prh:0:7}" "$r" "$n" "$node"
+        elif [ -n "$(jq -r '.stale // ""' "$hbf" 2>/dev/null)" ]; then
+            jq -c 'del(.stale)' "$hbf" >"$hbf.$$" && mv "$hbf.$$" "$hbf"
+        fi
+    done
+}
+
 # reconcile REPO DIR FILE CLOSED: the moves for one lane, then its line. $VIEW holds the facts.
 reconcile() {
     local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve hold=""
@@ -1102,6 +1124,7 @@ reconcile() {
         MOVED=1
     fi
     [ "$c" -eq 1 ] || act "$r" "$f"
+    [ "$c" -eq 1 ] || { lj="$(read_json "$f" 2>/dev/null)" && gate_stale "$r" "$lj"; }
     # a finished lane held by CI: what it waits for, or what to do
     if [ -n "$hold" ] && [ "$(yq -r '.state // ""' "$f" 2>/dev/null)" = working ]; then
         case "$hold" in
