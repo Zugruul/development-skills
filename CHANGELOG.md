@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.66.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): opt-in browser validator node in pair, preview and atomic (#706) (`002294c7`)
+
 ### v0.65.0 — 2026-12-02
 
 - feat(herdr-graph-engineering): panel UX PR 1 - fixes, click targets, buttons, tabs and [start] (#712) (`b34a09fd`)
