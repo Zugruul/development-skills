@@ -1332,9 +1332,25 @@ loop_ensure_for_facts() {
     done < <(repo_list)
 }
 
+# real_home: the user's home from the account database (getent, else dscl on macOS), never $HOME;
+# HERDR_GRAPH_REAL_HOME stands in for it in a test
+real_home() {
+    local u h=""
+    [ -z "${HERDR_GRAPH_REAL_HOME:-}" ] || { printf '%s\n' "$HERDR_GRAPH_REAL_HOME"; return 0; }
+    u="$(id -un 2>/dev/null)" || return 0
+    h="$(getent passwd "$u" 2>/dev/null | cut -d: -f6)"
+    [ -n "$h" ] || h="$(dscl . -read "/Users/$u" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+    printf '%s\n' "$h"
+}
+
 loop() {
-    local pidf every fails=0 idle=0 ensure="$1" waited step
+    local pidf every fails=0 idle=0 ensure="$1" waited step rh
     pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
+    # a test's loop (a test run, or a stub herdr) never runs against the real home: a leaked one did,
+    # with the stub herdr on PATH (item 27). Refused before anything is written.
+    if [ -n "${HERDR_GRAPH_TEST_RUN:-}${HERDR_STUB_DIR:-}" ] && rh="$(real_home)" && [ -n "$rh" ]; then
+        case "$pidf/" in "$rh"/*) die "LOOP REFUSED: a test run's engine.sh loop with the real home ($rh): set HOME and XDG_STATE_HOME to a scratch folder" 6 ;; esac
+    fi
     mkdir -p "$(dirname "$pidf")"
     if [ "$ensure" = 1 ]; then
         p="$(cat "$pidf" 2>/dev/null)"
