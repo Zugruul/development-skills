@@ -8,12 +8,13 @@ import {applyAddressed} from '../model/addressed.js';
 import {laneKey, laneSignatures} from '../model/derive.js';
 import {itemButtons, laneHeadStart} from '../model/targets.js';
 import {factsStatus} from '../model/facts.js';
-import {splitWidth} from '../model/layout.js';
+import {frameRows, splitWidth} from '../model/layout.js';
 import {createRowsCache} from '../model/rows-cache.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import type {PanelLayout} from '../model/layout.js';
 import {keysToIntents, type KeyMode} from '../input/keys.js';
 import {MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
+import {createPointer, pointerEnabled, type Pointer} from '../input/pointer.js';
 import type {Effects} from '../source/effects.js';
 import type {ViewSource} from '../source/view-source.js';
 import type {Intent} from '../state/intent.js';
@@ -25,6 +26,7 @@ import {DetailView} from './DetailView.js';
 import {Footer} from './Footer.js';
 import {ListView} from './ListView.js';
 import {Popup} from './Popup.js';
+import {noteCause, noteFrame} from './render-log.js';
 import {theme} from './theme.js';
 import {useTermSize, type Size} from './useTermSize.js';
 
@@ -42,14 +44,17 @@ export interface AppProps {
 export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect}: AppProps) {
   const size = useTermSize(fixedSize);
   const [snap, setSnap] = useState<ViewSnapshot>(() => source.current());
-  useEffect(() => source.subscribe(setSnap), [source]);
+  useEffect(() => source.subscribe((s) => { noteCause('snapshot'); setSnap(s); }), [source]);
 
   const listWidth = splitWidth(size.columns).list;
+  // never a frame as tall as the pane: Ink would clear the whole screen on each render (model/layout.ts)
+  const rowsDrawn = frameRows(size.rows);
+  noteFrame(rowsDrawn);
 
   // What the store needs on every intent, kept current without a render.
   const rowsFor = useMemo(() => createRowsCache(), []);
   const lanes = useMemo(() => new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), [snap]);
-  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: size.rows, listWidth, rowsFor};
+  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor};
   const live = useRef(inputs);
   live.current = inputs;
 
@@ -90,6 +95,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   const apply = useCallback((intent: Intent) => {
     t0.current = performance.now();
+    noteCause(intent.type === 'hover' ? 'hover' : 'intent');
     store.dispatch(intent);
   }, [store]);
 
@@ -103,18 +109,29 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   // The mouse: SGR reports straight from stdin, one batch per chunk.
   const {stdout} = useStdout();
+  // The pointer shape (input/pointer.ts): only with the mouse on; 'default' again on exit and when the mouse goes off.
+  const pointer = useRef<Pointer | null>(null);
   useEffect(() => {
     if (!mouse || !stdout.isTTY || !isRawModeSupported) return undefined;
     stdout.write(MOUSE_ON);
+    const ptr = pointerEnabled(process.env) ? createPointer((s) => stdout.write(s)) : null;
+    pointer.current = ptr;
+    ptr?.set(store.getState().pointer);
+    const onExit = (): void => ptr?.reset();
+    process.once('exit', onExit);
     const onInput = (chunk: string): void => {
       for (const i of mouseIntents(String(chunk), 1)) apply(i);
     };
     events.on('input', onInput);
     return () => {
       events.off('input', onInput);
+      process.off('exit', onExit);
+      ptr?.reset();
+      pointer.current = null;
       stdout.write(MOUSE_OFF);
     };
-  }, [mouse, stdin, stdout, events, apply, isRawModeSupported]);
+  }, [mouse, stdin, stdout, events, apply, isRawModeSupported, store]);
+  useEffect(() => pointer.current?.set(state.pointer), [state.pointer]);
 
   const cursor = cursorIndex(state, rows);
   const lane = selectedLane(state, ctx);
@@ -123,7 +140,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const facts = useMemo(() => factsStatus(snap.lanes, snap.now), [snap.lanes, snap.now]);
 
   return (
-    <Box flexDirection="column" width={size.columns} height={size.rows} paddingX={1}>
+    <Box flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
       <ListArea state={state} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} />
       <Footer width={size.columns - 2} message={state.message} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
@@ -182,7 +199,7 @@ function ListArea({state, rows, cursor, scroll, lane, now, layout, listHeight}: 
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
   const starts = useMemo(() => startTexts(rows, layout.listWidth, state.pending, state.outcomes), [rows, layout.listWidth, state.pending, state.outcomes]);
   const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} hoverId={state.hoverId} />;
-  const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0}
+  const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={open ? state.fileCursor : -1}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} />;
   if (d && d.left > 0) {
     return (

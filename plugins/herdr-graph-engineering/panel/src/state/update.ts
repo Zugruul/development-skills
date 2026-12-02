@@ -4,14 +4,17 @@
 
 import {laneKey} from '../model/derive.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
-import {DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
+import {CARET_COLS, DISMISS_MARK, groupButtons, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
-import {itemButtons, laneHeadStart, popupClick, targetAt, type Target} from '../model/targets.js';
+import {itemButtons, laneHeadStart, popupClick, REPORT_HEAD_LINES, reportFiles, targetAt, type Target} from '../model/targets.js';
 import {itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
-import {clampScroll as clampWindow} from '../model/scroll.js';
-import type {Lane, OrchestratorNeed} from '../model/types.js';
+import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
+import type {Lane, OrchestratorNeed, Section} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
+
+/** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
+export type PointerShape = 'pointer' | 'default';
 
 export type Popup =
   /** sending: its send runs (keys locked but Esc); error: the last send failed, the draft is kept. */
@@ -48,6 +51,10 @@ export interface PanelState {
   readonly addressed: Addressed;
   /** The id of the PR row under the mouse pointer, or null. */
   readonly hoverId: string | null;
+  /** The mouse pointer shape (OSC 22): 'pointer' over a cell a click acts on (interactiveAt), else 'default'. */
+  readonly pointer: PointerShape;
+  /** The selected report file in the detail's report tab (keyboard: ↑↓ move, Enter opens). */
+  readonly fileCursor: number;
   /** The first action of an action bar too narrow for all its buttons (model/targets.ts actionButtons). */
   readonly actionOffset: number;
 }
@@ -110,6 +117,8 @@ export const INITIAL: PanelState = {
   seen: null,
   addressed: new Map(),
   hoverId: null,
+  pointer: 'default',
+  fileCursor: 0,
   actionOffset: 0,
 };
 
@@ -186,9 +195,11 @@ function keepVisible(scroll: number, index: number, height: number): number {
  * The list's first row on screen. In the list it is state.scroll (the wheel may
  * leave the cursor off screen). Above an open detail the list is shorter, so
  * it follows the cursor, which stays where it was on screen when it can.
+ * Clamped to the rows of now: rows that shrank (a lane left, a group folded)
+ * never leave the list drawing from past its end.
  */
 export function listScroll(state: PanelState, ctx: Context): number {
-  if (state.mode !== 'detail' || ctx.layout.listRows >= ctx.listHeight) return state.scroll;
+  if (state.mode !== 'detail' || ctx.layout.listRows >= ctx.listHeight) return clampScroll(state.scroll, ctx.rows.length, Math.max(1, ctx.layout.listRows));
   const rows = Math.max(1, ctx.layout.listRows);
   const cursor = cursorIndex(state, ctx.rows);
   // the cursor a third down the short list: its lane, the rows under it and one or two above
@@ -204,10 +215,11 @@ function moveTo(state: PanelState, ctx: Context, index: number): PanelState {
   const scroll = clampScroll(keepVisible(listScroll(state, ctx), index, rows), ctx.rows.length, rows);
   // A new lane in the detail starts at the top of its tab.
   const detailScroll = row.id === state.cursorId ? state.detailScroll : 0;
+  const fileCursor = row.id === state.cursorId ? state.fileCursor : 0;
   // another lane's action bar starts at its first action
   const prev = state.cursorId === null ? null : state.cursorId.split(ID_SEP)[0];
   const actionOffset = prev === `L${rowLaneKey(row) ?? ''}` ? state.actionOffset : 0;
-  return {...state, cursorId: row.id, scroll, detailScroll, message: '', actionOffset};
+  return {...state, cursorId: row.id, scroll, detailScroll, fileCursor, message: '', actionOffset};
 }
 
 function step(state: PanelState, ctx: Context, delta: number): PanelState {
@@ -229,6 +241,23 @@ function withFlip(flipped: ReadonlySet<string>, key: string): ReadonlySet<string
   const next = new Set(flipped);
   if (next.has(key)) next.delete(key); else next.add(key);
   return next;
+}
+
+/** Folds (open false) or unfolds every lane card of a section; a null section is the selected row's. */
+function foldGroup(state: PanelState, section: Section | null, open: boolean, ctx: Context): [PanelState, Effect | null] {
+  let target = section;
+  if (target === null) {
+    for (let i = cursorIndex(state, ctx.rows); i >= 0 && target === null; i--) {
+      const r = ctx.rows[i];
+      if (r?.kind === 'header') target = r.section;
+    }
+  }
+  if (target === null) return [state, null];
+  let flipped = state.flipped;
+  for (const r of ctx.rows) {
+    if (r.kind === 'lane' && r.lane.section === target && r.folded === open) flipped = withFlip(flipped, r.key);
+  }
+  return flipped === state.flipped ? [state, null] : [{...state, flipped}, null];
 }
 
 /** The dismiss effect of a title row, or a message when its lane is gone. */
@@ -294,10 +323,25 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     if (hit === 'close') return [{...state, popup: null}, null];
     return hit ? updatePopup(state, state.popup, hit, ctx) : [state, null];
   }
+  if (intent.type === 'hover') return [hovered(state, intent.line, intent.col, ctx), null];
   if (state.popup) return updatePopup(state, state.popup, intent, ctx);
   if (state.filterEditing) return [updateFilter(state, intent), null];
 
   if (intent.type === 'alerts') return [{...state, popup: {kind: 'alerts', scroll: 0}}, null];
+  if (state.mode === 'detail' && state.tab === 'report' && lane) {
+    // the report tab: ↑↓ g G move a file cursor and Enter opens its file (the keyboard path of a click on a file)
+    const files = reportFiles(lane);
+    const fc = Math.min(state.fileCursor, Math.max(0, files.length - 1));
+    if (files.length && (intent.type === 'move' || intent.type === 'edge')) {
+      const next = intent.type === 'move' ? Math.max(0, Math.min(files.length - 1, fc + intent.delta)) : intent.to === 'first' ? 0 : files.length - 1;
+      const win = windowFor(ctx.detail.total, ctx.detail.rows);
+      // the head lines stay in view at the first file
+      const detailScroll = next === 0 ? 0 : Math.min(win.max, keepVisible(state.detailScroll, REPORT_HEAD_LINES + next, win.rows));
+      return [{...state, fileCursor: next, detailScroll}, null];
+    }
+    const file = files[fc];
+    if (intent.type === 'activate' && file) return [state, {type: 'openUrl', url: file.path}];
+  }
   if (state.mode === 'detail') {
     const next = scrolled(state.detailScroll, intent, ctx.detail);
     if (next !== null) return [{...state, detailScroll: next}, null];
@@ -350,8 +394,9 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (intent.open === false && folded) return [state, null];
       return [{...state, flipped: withFlip(state.flipped, key), cursorId: `L${key}`}, null];
     }
+    case 'foldGroup': return foldGroup(state, intent.section, intent.open, ctx);
     case 'tabTo':
-      if (state.mode === 'detail') return [{...state, tab: intent.tab, detailScroll: intent.tab === state.tab ? state.detailScroll : 0}, null];
+      if (state.mode === 'detail') return [intent.tab === state.tab ? state : {...state, tab: intent.tab, detailScroll: 0, fileCursor: 0}, null];
       return lane ? [{...state, mode: 'detail', tab: intent.tab, detailScroll: 0}, null] : [{...state, message: 'select a lane first'}, null];
     case 'open': return [state, {type: 'openUrl', url: intent.url}];
     case 'start': return startOf(state, row, lane, ctx);
@@ -363,7 +408,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (state.mode !== 'detail') return [state, null];
       const i = DETAIL_TABS.indexOf(state.tab);
       const next = DETAIL_TABS[(i + intent.delta + DETAIL_TABS.length) % DETAIL_TABS.length] ?? 'graph';
-      return [{...state, tab: next, detailScroll: 0}, null];
+      return [{...state, tab: next, detailScroll: 0, fileCursor: 0}, null];
     }
     case 'answer': {
       if (!lane) return [{...state, message: 'select a lane first'}, null];
@@ -390,13 +435,12 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return [{...state, popup: {kind: 'confirm', key: laneKey(lane), verb: lane.section === 'closed' ? 'clear' : 'close'}}, null];
     case 'help': return [{...state, popup: {kind: 'help', scroll: 0}}, null];
     case 'filterStart': return [{...state, filterEditing: true, message: ''}, null];
-    case 'wheel':
-      return [{...state, scroll: clampScroll(state.scroll + intent.lines * WHEEL_STEP, ctx.rows.length, ctx.listHeight)}, null];
-    case 'click': return click(state, intent.line, intent.col, ctx);
-    case 'hover': {
-      const hoverId = hoverAt(state, intent.line, intent.col, ctx);
-      return [hoverId === state.hoverId ? state : {...state, hoverId}, null];
+    case 'wheel': {
+      // from the offset on screen, so a stale offset past the end never comes back; no change, no redraw
+      const scroll = clampScroll(listScroll(state, ctx) + intent.lines * WHEEL_STEP, ctx.rows.length, ctx.listHeight);
+      return [scroll === state.scroll ? state : {...state, scroll}, null];
     }
+    case 'click': return click(state, intent.line, intent.col, ctx);
     case 'text': case 'erase': case 'submit':
       return [state, null];
   }
@@ -408,23 +452,54 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
  * as Enter does; elsewhere in the detail it does nothing.
  */
 function click(state: PanelState, line: number, col: number, ctx: Context): [PanelState, Effect | null] {
+  return clickHit(state, line, col, ctx)?.() ?? [state, null];
+}
+
+/** What a click at a pane line and column does, or null when it does nothing. */
+type Hit = () => [PanelState, Effect | null];
+
+/**
+ * The one hit test: the action of a click at a pane line and column, or null
+ * when a click there does nothing. The click runs it; the hover shape asks
+ * only whether there is one (interactiveAt), so the two never disagree.
+ */
+function clickHit(state: PanelState, line: number, col: number, ctx: Context): Hit | null {
+  if (state.popup) {
+    // a popup's buttons act; a click outside that closes help or alerts is a dismiss, not a target
+    const hit = popupClick(state, ctx, ctx.columns ?? 80, line, col);
+    const popup = state.popup;
+    return hit && hit !== 'close' ? () => updatePopup(state, popup, hit, ctx) : null;
+  }
   const {listTop, listRows, listWidth, detail: d} = ctx.layout;
   const chip = ctx.chips?.find((c) => c.line === line && col >= c.from && col < c.to);
-  if (chip) return update(state, chip.intent, ctx);
+  if (chip) return () => update(state, chip.intent, ctx);
   if (d && line >= d.top && col >= d.left) {
     // the detail (or the wide preview): only its targets act (model/targets.ts)
     const lane = selectedLane(state, ctx);
     const target = targetAt(state, {layout: ctx.layout, lane}, line, col);
-    if (!target || !lane) return [state, null];
-    if (target.intent.type === 'tabTo' && state.mode === 'detail' && target.intent.tab === state.tab) return [state, null];
-    return update(state, target.intent, ctx);
+    if (!target || !lane) return null;
+    if (target.intent.type === 'tabTo' && state.mode === 'detail' && target.intent.tab === state.tab) return null;
+    return () => update(state, target.intent, ctx);
   }
   const row = line - listTop;
-  if (row < 0 || row >= listRows || col >= listWidth) return [state, null];
+  if (row < 0 || row >= listRows || col >= listWidth) return null;
   const idx = listScroll(state, ctx) + row;
   const target = ctx.rows[idx];
-  if (!target || !isSelectable(target)) return [state, null];
+  // a section header's [collapse] [expand] fold or unfold every lane card of that section
+  if (target?.kind === 'header') {
+    const b = groupButtons(target, listWidth).find((g) => col >= g.from && col < g.to);
+    return b ? () => foldGroup(state, target.section, b.open, ctx) : null;
+  }
+  if (!target || !isSelectable(target)) return null;
+  return () => rowClick(state, target, idx, col, ctx);
+}
+
+/** A click on a selectable list row: it selects the row; its caret, [start] and [x] act; a second click acts as Enter. */
+function rowClick(state: PanelState, target: Row, idx: number, col: number, ctx: Context): [PanelState, Effect | null] {
+  const {listWidth} = ctx.layout;
   const next = moveTo(state, ctx, idx);
+  // the caret of a lane head folds or unfolds that lane
+  if (target.kind === 'lane' && col < CARET_COLS) return update(next, {type: 'fold', open: null}, ctx);
   // the [x] of a NEEDS YOU title dismisses that entry at once; [start], left of it, starts it
   if (target.kind === 'title' && state.mode === 'list' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
   if (target.kind === 'title') {
@@ -438,6 +513,18 @@ function click(state: PanelState, line: number, col: number, ctx: Context): [Pan
   }
   // A second click on the selected row acts on it, as Enter does.
   return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
+}
+
+/** True when a click at a pane line and column acts on something: the pointer shape there is 'pointer'. */
+export function interactiveAt(state: PanelState, line: number, col: number, ctx: Context): boolean {
+  return clickHit(state, line, col, ctx) !== null;
+}
+
+/** The state after the mouse pointer moved to a pane line and column: the PR hover style and the pointer shape. */
+function hovered(state: PanelState, line: number, col: number, ctx: Context): PanelState {
+  const hoverId = state.popup ? null : hoverAt(state, line, col, ctx);
+  const pointer: PointerShape = interactiveAt(state, line, col, ctx) ? 'pointer' : 'default';
+  return hoverId === state.hoverId && pointer === state.pointer ? state : {...state, hoverId, pointer};
 }
 
 /** The id of the PR row at a list line and column, or null: the hover style shows on that row only. */

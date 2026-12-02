@@ -208,7 +208,9 @@ view_build() {
               | (if $bgkey == "" then null else $l.busycache[$bgkey] end) as $verdict
               # a "stopped" nobody judged yet is not said either: its screen may show a background shell
               | (if $bgkey != "" and $said.kind == "stopped" and (($verdict.busy // false) or $verdict == null)
-                 then null else $said end) as $drift
+                 then null
+                 # a monitor lane between checks: its agent waits, it did not stop (watching)
+                 elif ($said.kind // "") == "stopped" and ($l.pattern // "") == "monitor" then null else $said end) as $drift
               # seen: a screen did show the work (a failed read alone holds, but claims nothing); a RESULT
               # line that is said wins: the node finished
               | ($s.status == "running" and $settled and $drift == null and (($cl.kind // "") == "busy"
@@ -227,6 +229,8 @@ view_build() {
                                 + (if $locked then " · waiting for a lock" else "" end)
                                 + (if $gt.busy == true then " · quiet \($gt.quiet | dur), using the CPU" else "" end)
                             elif $background then "working: background shell"
+                            elif $s.status == "running" and ($l.pattern // "") == "monitor" and ($g.agent // "") == "monitor" then
+                                "watching: \($l.inputs.targets // "")"
                             elif $s.status == "running" and $step != null then
                                 "step \($step.name) \($step.result)" + (if ($step.ref // "") != "" then " \($step.ref)" else "" end)
                             else "" end)} ] as $nodes
@@ -270,7 +274,7 @@ view_build() {
              elif $merged == null then []
              elif ($l.state // "") == "merged" then ["PR #\($merged.number) merged; the engine releases its agents, then the lane is done"]
              else [] end) as $merge_att
-          | (if ($l | lstatus) == "open" and ($is_merged | not) and ($finished | not) then stuck($l; $nodes) else "" end) as $stuck
+          | (if ($l | lstatus) == "open" and ($is_merged | not) and ($finished | not) and ($l.pattern // "") != "monitor" then stuck($l; $nodes) else "" end) as $stuck
           # a ready gate with no gate pane: the tick opens its tab, and says in a DO line when it cannot
           | (if ($l | lstatus) != "open" or ($l.paused // null) != null or $q != "" or ($l.gate_pane // "") != ""
                 or any($l.nodes[]; .status == "failed" or (.status == "done" and .result == "changes")) then []

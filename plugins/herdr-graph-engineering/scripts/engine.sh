@@ -96,6 +96,10 @@
 #       the investigator report's "## Action items" section becomes one session need (--lane, --ref
 #       the report), once (lane.sh set --key actions); view.json counts the open ones (action_items)
 #       and a DONE lane's attention says "N action items open".
+#       A monitor lane (patterns/monitor.yaml) is watching while it works: no stuck timer, no ping, no
+#       stuck question. Once every target met its until (monitor.sh until), its agent gets one prompt for
+#       its final report (monitor.sh report-now --final); its pass is recorded and the lane is DONE, never
+#       closed by itself.
 #       A node that runs only with an input the lane lacks (ready.sh SKIP <node> (input X not given))
 #       is recorded skipped by when; a ready node with an input, in a lane with an env input, is
 #       DO <lane> await-env <node> until await-env.sh records its env step (the brief then names the
@@ -648,6 +652,7 @@ act() { # repo file
         # past the tick budget the next run goes on (the again flag), so a lane that keeps moving ends
         if auto_record "$r" "$f"; then if over_budget; then : >"$(lane_dir "$r")/.tick-again"; else act "$r" "$f"; fi; return 0; fi
         nudge_stopped "$r" "$f"
+        monitor_final "$r" "$f"
         start_ready "$r" "$f"
         # prune: only the agents the lane still needs stay open (prune.sh; on by default)
         case "$(prune_state "$sess" "$r" "$n")" in
@@ -705,8 +710,8 @@ act() { # repo file
             case "$(closeonmerge_state "$sess" "$r" "$n")" in "on "*) why="close-on-merge" ;; esac
         fi
         [ -n "$why" ] || case "$(toggle_state autoclose "$sess" "$r" "$n")" in "on "*) why="auto-close" ;; esac
-        # an investigate lane never closes by itself: its report and agent wait for the user's close
-        [ "$(jq -r '.pattern // ""' <<<"$lj")" != investigate ] || why=""
+        # an investigate or monitor lane never closes by itself: its report and agent wait for the user's close
+        case "$(jq -r '.pattern // ""' <<<"$lj")" in investigate | monitor) why="" ;; esac
         case "$why" in
         ?*)
             if out="$(IN_ACT=1 CLOSE_PERM="$why on" lane="$n" repos="$r" yes=0 close_lane 2>&1)"; then
@@ -816,6 +821,21 @@ nudge_stopped() {
     done < <(jq -r --argjson s "$(jq -c '.nodes // {}' <<<"$lj")" --argjson g "$(jq -c '.graph // {}' <<<"$lj")" '(.nodes // [])[]
         | select(.status == "running" and ($s[.node].status // "") == "running" and ($g[.node].agent // "") != "" and (.drift.kind // "") == "stopped")
         | [.node, ($s[.node].agent // ""), ($s[.node].run // "")] | join("\u001f")' <<<"$ve")
+}
+
+# monitor_final REPO FILE: a monitor lane whose every target met its until (monitor.sh until) gets one
+# prompt per run for its final report (monitor.sh report-now --final, noted "final report asked");
+# its RESULT pass with the report is then recorded like a report and the lane moves to DONE
+monitor_final() {
+    local r="$1" f="$2" n out
+    [ "$(yq -r '.pattern // ""' "$f" 2>/dev/null)" = monitor ] || return 0
+    n="$(basename "$f" .yaml)"
+    bash "$HERE/monitor.sh" until --repo "$r" --monitor "$n" >/dev/null 2>&1 || return 0
+    if out="$(bash "$HERE/monitor.sh" report-now --final --repo "$r" --monitor "$n" 2>&1)"; then
+        case "$out" in ALREADY*) ;; *) printf 'DID %s every target met its until: %s\n' "$n" "$out" ;; esac
+    else
+        printf 'WAIT %s every target met its until; the final report prompt failed: %s\n' "$n" "$(head -1 <<<"$out")"
+    fi
 }
 
 # record_node REPO LANE SESSION NODE REF WHY: the engine records a node done with pass: its history
@@ -1794,6 +1814,9 @@ stuck() {
     local r="$1" f="$2" st="$3" n lj lim plan ast
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
+    # a monitor lane is watching: its agent waits between checks (Herdr may show it done), so the
+    # stuck timer, its "push your commit" ping and its question never apply while it works
+    case "$st" in planning | working | reviewing) [ "$(jq -r '.pattern // ""' <<<"$lj")" != monitor ] || return 0 ;; esac
     lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600}
         + ($e | split(",") | map(select(contains("=")) | split("=") | {(.[0]): (.[1] | tonumber)}) | add // {})')"
     case "$st" in

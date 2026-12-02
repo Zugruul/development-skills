@@ -146,6 +146,17 @@ test_archived_ref_documented() {
         git -C "$REPO" cat-file -e "$hash:archived/README.md" 2>/dev/null
         check_rc "the hash holds archived/README.md" 0 $?
     fi
+    # herdr-simple-orchestrate was removed from plugins/ directly: its line names a short hash
+    # (the 40-character one above is archived/'s) of a commit that still holds the plugin.
+    local line short bt='`'
+    line="$(grep -F "${bt}herdr-simple-orchestrate${bt}" <<<"$entry" | head -1)"
+    check "the entry names herdr-simple-orchestrate" "herdr-simple-orchestrate" "$line"
+    short="$(grep -oE "${bt}[0-9a-f]{12}${bt}" <<<"$line" | tr -d "$bt" | head -1)"
+    git -C "$REPO" cat-file -e "$short:plugins/herdr-simple-orchestrate/.claude-plugin/plugin.json" 2>/dev/null
+    check_rc "its hash holds plugins/herdr-simple-orchestrate/" 0 $?
+    r=NO; [ -d "$REPO/plugins/herdr-simple-orchestrate" ] && r=YES
+    check "and the plugin is gone from plugins/" NO "$r"
+    check "the entry says how to uninstall it in Codex" "codex plugin remove herdr-simple-orchestrate@development-skills" "$entry"
 }
 
 test_no_archived_left

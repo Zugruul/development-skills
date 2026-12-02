@@ -32,7 +32,7 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
-    case 'header': return <SectionHeader section={row.section} title={row.title} count={row.count} />;
+    case 'header': return <SectionHeader row={row} width={width} />;
     case 'lane': return <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} />;
     case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;

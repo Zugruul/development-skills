@@ -59,7 +59,9 @@
 #   lane.sh tab-closed --lane L --node N          record that the node's tab was closed (by close-done.sh)
 #   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit, or when
 #                                                  the edge's on (fail or changes) is not N's result
-#   lane.sh ask --lane L --text Q [--title T] [--node N] [--kind agent|human|cleanup|merged-early|failed] [--source TEXT]
+#   lane.sh ask --lane L --text Q [--title T] [--node N] [--kind agent|human|cleanup|merged-early|failed|finding] [--source TEXT]
+#                                                 --kind finding (monitor.sh finding raise) needs --source, the finding id:
+#                                                 raised once; a second ask with that id prints QUESTION <id> (already raised)
 #                                                 add an open question (a lane keeps every one); prints QUESTION <id>.
 #                                                 .question holds the open texts, joined with " | "
 #                                                 --title: a few words the panel shows as the title (one line);
@@ -88,7 +90,9 @@
 #   lane.sh supersede --lane L --text BY          engine.sh close-on-merge, on a verified merge with nothing
 #                                                 planned after it: every unmet criterion (not after-merge)
 #                                                 gets .superseded {by, at}; its text stays, it is never met
-#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after --value V [--gate-unchecked]
+#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after|targets --value V [--gate-unchecked]
+#                                                 targets (a monitor lane): its watched set, .inputs.targets; each
+#                                                 node brief that holds the old set changes with it
 #                                                 after: a queued lane's start condition (as --after); it
 #                                                 clears a failed start (.queue.error). The user's "start it
 #                                                 now": --key after --value now
@@ -845,7 +849,13 @@ retry)
 ask)
     need_lane
     [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
-    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release | failed) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, failed, cleanup or merged-early" 2 ;; esac
+    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release | failed | finding) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, failed, finding, cleanup or merged-early" 2 ;; esac
+    # a finding (monitor.sh finding raise) is raised once: its --source (the finding id) names it for good
+    if [ "$kind" = finding ]; then
+        [ -n "$source" ] || die "--kind finding needs --source (the finding id)" 2
+        had="$(read_json "$file" | jq -r --arg s "$source" '[(.questions // [])[] | select(.kind == "finding" and .source == $s) | .id][0] // ""')"
+        [ -z "$had" ] || { printf 'QUESTION %s (already raised)\n' "$had"; exit 0; }
+    fi
     # a human node's own question opens its goal; an agent's question or a retry limit opens none
     hgoal=null
     if [ "$kind" = human ] && [ -n "$node" ] && [ -n "$(NODE="$node" yq -r '.graph[strenv(NODE)].human // ""' "$file")" ]; then
@@ -932,7 +942,7 @@ supersede)
 set)
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions) ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up or after" 2 ;; esac
+    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions | targets) ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets or after" 2 ;; esac
     # after: a queued lane's start condition (src/startwhen.sh); a new one clears a failed start
     if [ "$key" = after ]; then
         start_cond_valid "$value" || die "after must be $START_CONDS (got: $value)" 2
@@ -940,6 +950,18 @@ set)
         [ "$value" != "merged:$lane" ] && [ "$value" != "done:$lane" ] || die "a lane cannot wait for itself" 2
         update '.queue.after = $v | del(.queue.error)' "start condition: $value" --arg v "$value"
         printf 'AFTER %s %s\n' "$lane" "$value"
+        exit 0
+    fi
+    # targets: a monitor lane's watched set (monitor.sh targets --set): .inputs.targets, and every node
+    # brief that holds the old set changes with it, so the node goal and the panel show the current one
+    if [ "$key" = targets ]; then
+        [ "$(yq -r '.pattern // ""' "$file")" = monitor ] || die "NOT A MONITOR: lane $lane is no monitor lane; targets is only for one" 6
+        [ -n "$value" ] || die "targets needs at least one target" 2
+        ! looks_secret "$value" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+        was="$(yq -r '.inputs.targets // ""' "$file")"
+        update '.inputs.targets = $v | (if $o != "" then .graph |= map_values(if ((.brief // null) | type) == "string" then .brief |= (split($o) | join($v)) else . end) else . end)' \
+            "targets = $value" --arg v "$value" --arg o "$was"
+        printf 'TARGETS %s %s\n' "$lane" "$value"
         exit 0
     fi
     # queue_error: written by the engine when the start of a queued lane failed (its worktree)
