@@ -22,11 +22,19 @@ sleep 3
 out="$(ks engine tick --repo "$K_REPO" 2>&1)"
 check "past the limit: the recovery action first" "DO st stuck in working" "$out"
 check "it pings the running agent" "ping impl claude-st-impl" "$out"
+check "an implementer is asked for its commit" "push your finished commit" "$out"
 check "no question yet" "0" "$(kl st '[.questions[] | select(.answer == null)] | length')"
 check "the engine's own record is no progress: one more limit, then it asks" "ASK st stuck in working" "$(sleep 3; ks engine tick --repo "$K_REPO" 2>&1)"
 check "still no progress after the recovery: the user is asked" "stuck in working" "$(kl st '[.questions[] | select(.answer == null) | .text] | join(" ")')"
 ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "once" "1" "$(kl st '[.questions[] | select(.answer == null)] | length')"
+# a node that writes no code is asked for its report, never a push (item 28)
+ks lane new --repo "$K_REPO" --lane rd --pattern investigate --idea x >/dev/null
+ks lane node --repo "$K_REPO" --lane rd --node investigate --status running --agent claude-rd-investigate >/dev/null 2>&1
+sleep 3
+out="$(ks engine tick --repo "$K_REPO" --lane rd 2>&1)"
+check "a reader is asked for its report and RESULT line" "ping investigate claude-rd-investigate: write your report and its RESULT line" "$out"
+check_absent "never for a push" "push your finished commit" "$out"
 ks lane new --repo "$K_REPO" --lane ps --pattern solo --idea x --gate true >/dev/null
 ks engine pause --repo "$K_REPO" --lane ps >/dev/null 2>&1
 sleep 3

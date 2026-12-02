@@ -1904,7 +1904,11 @@ stuck() {
             case "${steered:+steer}$st" in
                 steer*) action="$steered" ;;
                 planning | working | reviewing)
-                    if [ -n "$agent" ]; then action="ping $node $agent: push your finished commit, or say what blocks you"
+                    # a node that writes no code (a reviewer, an investigator, a monitor) has a report, not a commit
+                    if [ -n "$agent" ] && { [ "$(jq -r --arg n "$node" '.graph[$n].access // ""' <<<"$lj")" = write ] ||
+                        jq -r --arg n "$node" '.graph[$n].agent // ""' <<<"$lj" | grep -q implementer; }; then
+                        action="ping $node $agent: push your finished commit, or say what blocks you"
+                    elif [ -n "$agent" ]; then action="ping $node $agent: write your report and its RESULT line, or say what blocks you"
                     elif [ -n "$node" ]; then action="rerun $node"
                     else action="start what is ready"; fi ;;
                 landable) action="merge-base: merge origin/<base> into the branch, push" ;;
