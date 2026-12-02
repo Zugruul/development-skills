@@ -49,8 +49,8 @@
 #   (the lane is done); the pull request is open, from the lane's branch, at the checkout's head,
 #   the checkout clean; no changes requested or review required; no conflict; every CI check
 #   passed (but see billing, below).
-# A hotfix lane (stored pattern hotfix): no gate is needed and CI is not waited for (its implementer
-# reviewed its own diff once); a node marked after_merge (its assert) is left out. Everything else
+# A hotfix lane (stored pattern hotfix): no gate is needed and CI that still runs is not waited for
+# (its implementer reviewed its own diff once), but a CI check that failed blocks it; a node marked after_merge (its assert) is left out. Everything else
 # holds: the recorded pull request, a clean pushed checkout, the version above the base, no conflict,
 # no changes requested, GitHub's own rules.
 # --method: squash by default; for an atomic lane (stored pattern atomic) rebase, and it checks,
@@ -61,6 +61,11 @@
 # A merged pull request comes before every other condition: "the pull request is MERGED; next: run
 # engine.sh tick settles it", whatever the nodes say. A gate that is ready and was never recorded gets
 # "start gate <node> (gate.sh --detach)" as its next action.
+# run sets an unset version itself: bump-at-merge.sh in the lane's checkout, a push (never forced),
+# then its fresh read waits (HERDR_GRAPH_MERGE_TRIES reads, HERDR_GRAPH_MERGE_POLL s apart) until
+# GitHub has that head and says whether it can merge; a cached head older than the pushed branch
+# head is checked on that fresh read. A hotfix lane's last implementer node must hold on the head
+# like a gate (src/owndiff.sh): a commit the lane never recorded is refused.
 # A draft is marked ready first, since GitHub merges no draft. Never --admin, --auto or
 # --delete-branch; never approves. It pushes only in one case, and only in run: GitHub reports a
 # conflict that is in the version lines only, so it runs bump-at-merge.sh in the lane's
@@ -439,7 +444,12 @@ pj_identity() {
     want="$(jq -r "$STATE_JQ$DONE_JQ"' def_base' <<<"$l")"
     [ -z "$want" ] || [ "$(jq -r '.baseRefName // ""' <<<"$pj")" = "$want" ] || no "the pull request goes into $(jq -r '.baseRefName // "?"' <<<"$pj"), not $want (the definition's base)" "tell the user"
     [ "$(jq -r .headRefName <<<"$pj")" = "$branch" ] || no "the pull request's head branch is not the lane's branch $branch" "record the lane's own pull request: lane.sh set --key pr"
-    [ "$(jq -r .headRefOid <<<"$pj")" = "$head" ] || no "the pull request's head $(jq -r '.headRefOid[0:7]' <<<"$pj") is not the checked branch head ${head:0:7}" "push the branch (or bring the checkout up to the pull request)" land
+    if [ "$(jq -r .headRefOid <<<"$pj")" != "$head" ]; then
+        # in run, a cached head older than a pushed branch head (a bump pushed just now) is no
+        # refusal yet: the fresh read below checks the head GitHub has
+        [ "$cmd" = run ] && [ -z "${fresh:-}" ] && [ "$(git -C "$repo" rev-parse -q --verify "refs/remotes/origin/$branch")" = "$head" ] ||
+            no "the pull request's head $(jq -r '.headRefOid[0:7]' <<<"$pj") is not the checked branch head ${head:0:7}" "push the branch (or bring the checkout up to the pull request)" land
+    fi
 }
 pj_review() {
     case "$(jq -r '.reviewDecision // ""' <<<"$pj")" in CHANGES_REQUESTED | REVIEW_REQUIRED) no "the pull request's review is $(jq -r .reviewDecision <<<"$pj")" "get the review the pull request asks for" ;; esac
@@ -468,8 +478,10 @@ done <<<"$(jq -r '. as $l
     | ($impls - [$impls[] | before(.)]) as $last
     | .nodes | to_entries[] | .key as $n | .value as $s | $l.graph[$n] as $g
     | select($s.status == "done" and (($g.gate // "") != "" or (($g.agent // "") | test("review"))
-          and (($last | length) == 0 or any(before($n); IN($last[])))))
-    | [$n, (if ($g.gate // "") != "" then "gate" else "review" end), ($s.head // "-")] | @tsv' <<<"$l")"
+          and (($last | length) == 0 or any(before($n); IN($last[])))
+          # a hotfix lane has no gate: its last implementer node is the one record of the head it checked
+          or ($l.pattern == "hotfix" and IN($n; $last[]))))
+    | [$n, (if ($g.gate // "") != "" then "gate" elif (($g.agent // "") | test("review")) then "review" else "implementer" end), ($s.head // "-")] | @tsv' <<<"$l")"
 [ -z "$stale" ] || no "$stale passed on an older commit than the branch head ${head:0:7} and the lane's own diff against $base changed" "$todo" land
 pj_review
 # a merge without a new version is never installed (self-update.sh compares versions)
@@ -477,8 +489,22 @@ plugins="$(changed_plugins "$repo" "$base" "$head")" || no "the branch could not
 for name in $plugins; do
     theirs="$(version_in "$repo" "$base" "$name")"
     ours="$(version_in "$repo" "$head" "$name")"
-    version_above "$ours" "$theirs" || no "plugin $name is at $ours on the branch, not above $theirs on $base: the version is not set" \
-        "run bash \"$HERE/bump-at-merge.sh\" --repo \"${wt:-<a checkout of $branch>}\" --base $base, then push" land
+    version_above "$ours" "$theirs" && continue
+    # run sets the versions itself: bump-at-merge.sh in the lane's checkout, a push (never forced),
+    # then the fresh read below waits until GitHub has that head and says whether it can merge
+    if [ "$cmd" = run ] && [ -n "$wt" ] && git -C "$repo" remote get-url origin >/dev/null 2>&1; then
+        out="$(bash "$HERE/bump-at-merge.sh" --repo "$wt" --base "$base" 2>&1)" ||
+            no "plugin $name is at $ours on the branch, not above $theirs on $base, and the version bump refused: $(tail -1 <<<"$out")" "merge $base into the branch, resolve, push"
+        new="$(git -C "$wt" rev-parse HEAD)"
+        if [ "$new" != "$head" ]; then
+            git -C "$wt" push -q origin "HEAD:refs/heads/$branch" >/dev/null 2>&1 ||
+                no "bumped at ${new:0:7}, but the push failed" "push the branch (never forced), then run this again" land
+            head="$new" pushed=1
+        fi
+        break
+    fi
+    no "plugin $name is at $ours on the branch, not above $theirs on $base: the version is not set" \
+        "run bash \"$HERE/bump-at-merge.sh\" --repo \"${wt:-<a checkout of $branch>}\" --base $base, then push (merge.sh run does it itself)" land
 done
 # A conflict in the version lines only needs no agent: bump-at-merge.sh resolves it, and refuses
 # any other conflict, leaving the branch as it was (then this returns). It can arise only where
@@ -503,9 +529,10 @@ pj_merge() {
     case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE) ;; CONFLICTING) no "the pull request has a conflict" "merge $base into the branch, resolve, push" ;; *) no "GitHub has not said yet whether it can merge" "sweep again later" land ;; esac
     # whether each GitHub check counts: billing and ignore-ci (src/ci.sh, the one place)
     ci_verdict "$pj" "$session" "$repo" "$lane"
-    # a hotfix lane does not wait for CI (it ignores the gates); GitHub's own required checks still hold
+    # a hotfix lane does not wait for CI that still runs (it has no gate); a check that failed blocks
+    # it like any lane (a shellcheck finding is a failed CI job); GitHub's required checks still hold
     hotci=""
-    if [ "$pattern" = hotfix ] && [ -n "$CI_FAILED" ]; then
+    if [ "$pattern" = hotfix ] && [ -n "$CI_FAILED" ] && [ "$CI_RUNNING" -eq 1 ]; then
         hotci="$CI_FAILED" CI_FAILED="" CI_RUNNING=0
     fi
     [ "$CI_RUNNING" -eq 0 ] || land=land
@@ -521,7 +548,7 @@ pj_merge() {
             passed="every CI check that counts passed; skipped: $CI_SKIPPED"
         fi
     fi
-    [ -z "$hotci" ] || { skipped="$skipped (CI not waited for, hotfix: $hotci)"; passed="it is a hotfix lane, which does not wait for CI (not passed: $hotci)"; }
+    [ -z "$hotci" ] || { skipped="$skipped (CI not waited for, hotfix: $hotci)"; passed="it is a hotfix lane, which does not wait for CI (still running: $hotci)"; }
 }
 pj_merge
 
@@ -591,9 +618,22 @@ if [ "$cmd" = run ]; then
     # the one fresh read of this one pull request right before the merge (src/gh.sh: the user's
     # budget and backoff); it goes into the cache, so a check that fails on it is not read again
     # before the next fetch
-    gh_read "$repo" pr view "$url" --json "$PR_JSON" || no "gh could not read $url: $GH_ERR" "sweep again later" land
-    jq -e 'objects' >/dev/null 2>&1 <<<"$GH_OUT" || no "gh gave no pull request for $url: $GH_ERR" "sweep again later" land
-    pj="$GH_OUT"
+    # GitHub reads a pushed head, and computes whether it can merge, with a delay: wait for both,
+    # at most HERDR_GRAPH_MERGE_TRIES reads (10), HERDR_GRAPH_MERGE_POLL seconds apart (3)
+    tries="${HERDR_GRAPH_MERGE_TRIES:-10}"
+    while :; do
+        gh_read "$repo" pr view "$url" --json "$PR_JSON" || no "gh could not read $url: $GH_ERR" "sweep again later" land
+        jq -e 'objects' >/dev/null 2>&1 <<<"$GH_OUT" || no "gh gave no pull request for $url: $GH_ERR" "sweep again later" land
+        pj="$GH_OUT"
+        [ "$(jq -r .state <<<"$pj")" = OPEN ] || break
+        # another head is final unless this run pushed it just now; the same head waits only for mergeable
+        if [ "$(jq -r .headRefOid <<<"$pj")" != "$head" ]; then [ -n "${pushed:-}" ] || break
+        else case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE | CONFLICTING) break ;; esac; fi
+        tries=$((tries - 1))
+        [ "$tries" -gt 0 ] || break
+        sleep "${HERDR_GRAPH_MERGE_POLL:-3}"
+    done
+    fresh=1
     gh_cache_patch "$repo" "$url" "$(jq -c --arg now "$(now)" '{state, headRefOid, headRefName, baseRefName, isDraft, reviewDecision: (.reviewDecision // ""),
         mergeable: (.mergeable // ""), checks: (.statusCheckRollup // []), fresh_at: $now}' <<<"$pj")"
     pj_identity

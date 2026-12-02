@@ -166,7 +166,7 @@ slow:   a full sweep every 300 s (the waiter; the panel while it is open; Herdr 
   - It holds the fixed prefix, the lane and node names and the reason codes. It never holds text of an agent.
   - The orchestrate skill, "When an event arrives", says what to do with it.
   - `hook.sh` knows the message of the watcher by this whole shape (`EVENT_MESSAGE_RE`, `src/common.sh`). Thus your own words that start with `graph:` stay yours.
-- **Acknowledge**: `notify.sh ack --session S --lane L [--node N] [--reason R] [--note T]` marks an event as handled.
+- **Acknowledge**: `notify.sh ack --session S --lane L [--node N] [--reason R] [--note T]` marks an event as handled. Without `--reason`, it does not mark a question that only waits for you (`awaiting-user`).
   - Then no reminder, no second message and no "manual intervention" mark come until the facts of the lane change. A change is a new RESULT line, a new question, a new gate run or a status change.
   - A write to the lane (a note, `node --status running`) is no change.
   - `lane.sh answer` acknowledges the question that it answers.

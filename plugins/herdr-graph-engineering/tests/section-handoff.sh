@@ -78,6 +78,32 @@ H_RC=0; hs report --repo "$H_REPO" --lane p2 --node review --result pass --ref "
 check_rc "a node that no longer runs is refused" 6 "$H_RC"
 H_RC=0; hs report --repo "$H_REPO" --lane p2 --node impl --result maybe >/dev/null 2>&1 || H_RC=$?
 check_rc "an unknown result is a usage error" 2 "$H_RC"
+H_OUT="$(hs report --repo "$H_REPO" --lane p2 --node review --result fail --ref "$H_REP" 2>&1)"; H_RC=$?
+check_rc "a word the role does not allow is refused (a reviewer ends with pass, changes or question)" 2 "$H_RC"
+check "and the refusal names the words" "NOT ALLOWED: node review (reviewer) ends with pass|changes|question, not fail" "$H_OUT"
+
+echo "== handoff: a result of a node that is not running is kept, and every tick says it =="
+H_LATE="$H_DIR/reports/p2-review-followup.md" && printf '# a follow-up review\n' >"$H_LATE"
+H_OUT="$(hs report --repo "$H_REPO" --lane p2 --node review --result pass --ref "$H_LATE" 2>&1)"; H_RC=$?
+check_rc "a new result after the node ended is accepted" 0 "$H_RC"
+check "it says it is late" "LATE p2 review pass: node review is done" "$H_OUT"
+H_OUT="$(hs engine tick --repo "$H_REPO" --lane p2 --wait 2>&1)"
+check "every tick says it as a DO line" "DO p2 late-result - review printed RESULT pass $H_LATE while it was done" "$H_OUT"
+check "the DO line wakes the orchestrator" "p2/- do-late-result" "$(hs notify list --session graph 2>&1)"
+hw node --lane p2 --node review --status "done" --result pass --ref "$H_LATE"
+H_OUT="$(hs engine tick --repo "$H_REPO" --lane p2 --wait 2>&1)"
+check_absent "once recorded, the DO line ends" "late-result" "$H_OUT"
+check "and its file is removed" "gone" "$([ -e "$H_DIR/late/p2/review.json" ] && echo kept || echo gone)"
+
+echo "== handoff: a retry's older run id counts for the live run =="
+hlane pr9 pair
+hs engine start --repo "$H_REPO" --lane pr9 --node impl >/dev/null 2>&1
+hw node --lane pr9 --node impl --status "done" --result pass
+hs engine tick --repo "$H_REPO" --lane pr9 --wait >/dev/null 2>&1
+H_REP="$(hreport pr9 review "no findings")"
+H_OUT="$(hs report --repo "$H_REPO" --lane pr9 --node review --run old-run-1 --result pass --ref "$H_REP" 2>&1)"
+check "an older run id is not refused: it names the live run" "NOTE node review runs as run $(hl pr9 .nodes.review.run), not old-run-1" "$H_OUT"
+check "and the node is recorded" "done pass" "$(hl pr9 '.nodes.review | "\(.status) \(.result)"')"
 # Every role but browser-validator: its blocked and skipped results are not report.sh results.
 check "every role brief ends with the report command" "$(find "$PLUGIN"/roles -maxdepth 1 -name "*.md" ! -name browser-validator.md | wc -l | tr -d " ")" "$(grep -l 'report.sh --repo {repo} --lane {lane} --node {node} --run {run}' "$PLUGIN"/roles/*.md | wc -l | tr -d ' ')"
 check "the engine fills the lane and repo in the brief" "report.sh --repo $H_REPO --lane p2 --node review" "$(cat "$(find "$H_DIR/reports" -name 'p2-review-*.brief.md' | head -1)")"
@@ -128,10 +154,25 @@ check "with what to do" "Your turn ended without the RESULT line of node impl" "
 jq -c '.agents["claude-n1-impl"].agent_status = "idle" | .agents["claude-n1-impl"].state_change_seq += 1' "$H_TMP/state.json" >"$H_TMP/s.json" && mv "$H_TMP/s.json" "$H_TMP/state.json"
 hs drift --repo "$H_REPO" >/dev/null 2>&1
 : >"$H_TMP/calls.log"
-hs engine tick --repo "$H_REPO" --lane n1 --wait >/dev/null 2>&1
+H_OUT="$(hs engine tick --repo "$H_REPO" --lane n1 --wait 2>&1)"
 check_absent "once per run" "agent prompt claude-n1-impl" "$(cat "$H_TMP/calls.log")"
+check "still stopped after the nudge: a DO line with the lane's commands" "DO n1 stopped: impl (claude-n1-impl) ended its turn with no RESULT line after the nudge" "$H_OUT"
+check "it names the close command" "engine.sh done --repo $H_REPO --lane n1 --yes --text WHY" "$H_OUT"
 check "the role says never to wait on a background shell" "Never end a turn waiting for a command of yours that runs in the background" "$(cat "$PLUGIN/roles/implementer.md")"
 check "nor to run the full gate when the gate node runs it" "do not run the full gate yourself: the gate node runs it after you" "$(cat "$PLUGIN/roles/implementer.md")"
+
+echo "== handoff: a node start released while its agent is busy says why, once =="
+hlane w1 solo
+hs engine start --repo "$H_REPO" --lane w1 --node impl >/dev/null 2>&1
+# the agent stays on a turn of its own (the orchestrator's follow-up) while the node runs again
+hw node --lane w1 --node impl --status waiting
+hs engine tick --repo "$H_REPO" --lane w1 --wait >/dev/null 2>&1
+hs engine tick --repo "$H_REPO" --lane w1 --wait >/dev/null 2>&1
+hs engine tick --repo "$H_REPO" --lane w1 --wait >/dev/null 2>&1
+check "the release names why" "impl start released: its agent claude-w1-impl is working" "$(hl w1 '.history[]')"
+check "one history line for three ticks" "1" "$(hl w1 '[.history[] | select(test("impl start released"))] | length')"
+check_absent "and no starting line per tick after it" "starting" "$(hl w1 '.history[-1]')"
+check "engine.sh why says what the node waits on" "impl waits: its agent claude-w1-impl is working" "$(hs engine why --repo "$H_REPO" --lane w1 2>&1)"
 
 echo "== handoff: an implementer's fail is recorded and asks the orchestrator =="
 hlane p4 pair

@@ -24,6 +24,8 @@ e2e_pr y-con OPEN CONFLICTING >/dev/null
 out="$(e2e_tick y-con)"
 check "conflicting: back to working" "working" "$(e2e_l y-con .state)"
 check "conflicting: the tick says what to do" "DO y-con merge-base: PR #" "$out"
+check "conflicting: one pr-conflicts event" "y-con/- pr-conflicts" "$(e2e notify reconcile --session graph >/dev/null 2>&1; e2e notify list --session graph 2>&1)"
+check_absent "and no second event for its DO line (double events)" "do-merge-base" "$(e2e notify list --session graph 2>&1)"
 e2e_pr y-con OPEN MERGEABLE >/dev/null
 e2e_tick y-con >/dev/null
 check "main merged in: landable again" "landable" "$(e2e_l y-con .state)"
@@ -41,11 +43,10 @@ e2e_land y-mg
 e2e_pr y-mg MERGED >/dev/null
 e2e_tick y-mg >/dev/null
 check "merged" "merged" "$(e2e_l y-mg .state)"
-# KNOWN FAILURE (engine): a lane merged outside merge.sh with auto-done and close-on-merge off
-# stays merged with its agent live, and no tick says anything: no DO line, no question, no
-# attention line, so it waits unseen for the user (the engine never stops for a lane).
+# a lane merged outside merge.sh with auto-done and close-on-merge off stays merged with its agent
+# live: every tick says that it waits for the user (a WAIT line), never unseen
 out="$(e2e_tick y-mg)"
-e2e_known "merged, auto-done off: the tick says what waits" "a merged lane with auto-done and close-on-merge off gets no DO line and no question" "y-mg" "$(grep -E '^(DO|ASK|WAIT) ' <<<"$out")$(e2e_l y-mg '[.questions[] | select(.answer == null)] | length' | grep -v '^0$')"
+check "merged, auto-done off: the tick says what waits" "WAIT y-mg merged; its agents stay until the user marks it done" "$out"
 out="$(e2e lane node --repo "$E_REPO" --lane y-mg --node impl --status running 2>&1)"
 check "a node write on a merged lane is refused" "LANE MERGED: lane y-mg is merged" "$out"
 check "and names the follow-up lane" "lane.sh new --lane y-mg-2" "$out"

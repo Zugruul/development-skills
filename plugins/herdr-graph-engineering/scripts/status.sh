@@ -7,15 +7,17 @@
 # question its agent asks or a blocked node), PAUSED (the user's order), PLANNING, WORKING,
 # REVIEWING, LANDABLE (every gate and review passed: the merge is next, with merge.sh's reason),
 # MERGED, DONE, CLOSED.
-# Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--fetch] [--no-gh] [--no-wait]
+# Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--fetch] [--no-gh] [--wait | --no-wait]
 # Without --repo: every repository that may hold lanes (lane_repos in src/common.sh). --repo:
 # those, plus the current one. It first runs `engine.sh tick --no-gh` on them (while another tick
-# runs it waits for it, --no-wait not), so the file is current; --cached reads the files as they
+# runs --json and --tokens wait for it; --text and --line, or --no-wait, only ask for a tick and
+# read the files; --wait makes them wait too), so the file is current; --cached reads the files as they
 # are. It never calls gh by default: the pull request facts are the cache's (ghfacts.sh, filled by
 # the timer, engine.sh loop). --fetch first runs `ghfacts.sh fetch` (its own interval and backoff),
 # for the display skill only; on the event, panel and hook paths src/gh.sh refuses gh even then.
 # --no-gh is accepted and changes nothing.
-#   --text   one block per section, one line per lane with its node chain, then the CLOSED names
+#   --text   one block per section, one line per lane with its node chain (each pull request with its
+#            CI checks, as the panel shows them), then the CLOSED names
 #   --line   one short line for Herdr's tab bar
 #   --json   every lane, closed ones too, as view.json holds them
 #   --tokens write each live node agent's step into Herdr's sidebar (pane tokens $lane, $node,
@@ -29,7 +31,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/goalline.sh
 . "$HERE/src/goalline.sh"
 
-mode="text" repos="" cached=0 nogh=--no-gh wait=--wait
+mode="text" repos="" cached=0 nogh=--no-gh wait=--wait waitset=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --text) mode=text; shift ;;
@@ -39,13 +41,17 @@ while [ $# -gt 0 ]; do
         --cached) cached=1; shift ;;
         --no-gh) shift ;;
         --fetch) nogh=""; shift ;;
-        --no-wait) wait=""; shift ;;
+        --no-wait) wait="" waitset=1; shift ;;
+        --wait) wait=--wait waitset=1; shift ;;
         --repo) need_value "$1" $#; repos="$repos
 $2"; shift 2 ;;
-        *) usage "status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--fetch] [--no-gh] [--no-wait]" ;;
+        *) usage "status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--fetch] [--no-gh] [--wait | --no-wait]" ;;
     esac
 done
 require_tools jq yq git
+# --text and --line are for a person reading: they ask for a tick but never wait on another tick's
+# lock (that held a reader for minutes); --json (drift.sh, the events) waits, unless told otherwise
+[ "$waitset" -eq 1 ] || case "$mode" in text | line) wait="" ;; esac
 
 if [ -z "$repos" ]; then
     repos="$(lane_repos)"
@@ -98,6 +104,12 @@ text)
                 + (if .goal.answered then " (answered, not yet recorded)" else "" end)
                 + (if .goal.more > 0 then " (+\(.goal.more) more)" else "" end)
             else "\n    last goal \(.goal.node): \(.goal.text) · \(.goal.result)" end;
+        # its CI checks as the panel says them: "checks test failure, lint success"
+        def checkword: if (.checks | type) == "string" then " · checks \(.checks)"
+            elif (.checks | type) == "array" and (.checks | length) > 0 then
+                " · checks " + ([.checks[] | "\(.name // .context // "?")" + (((.conclusion // "") | if . == "" then null else . end) // ((.status // "") | if . == "" then null else . end) // (.state // "")
+                    | ascii_downcase | if . != "" then " " + . else "" end)] | join(", "))
+            else "" end;
         def row: "  \(.lane)  \(.pattern)  \(chain)" + goalline
                  + (if .queue != "" then "\n    \(.queue)" else "" end)
                  + (if (.waiting_merge // "") != "" then "\n    waiting to merge: \(.waiting_merge)" else "" end)
@@ -110,7 +122,7 @@ text)
                  + ([.nodes[] | select(.progress != "")] | map("\n    \(.node): \(.progress)") | join(""))
                  + ([.nodes[] | select(.ref != "" and (.ref | test("/")))] | map("\n    \(.node): \(.ref)") | join(""))
                  + "\n    last: \(.last)"
-                 + (.prs | map("\n    pr: #\(.number) \(prword) \(.url)") | join(""));
+                 + (.prs | map("\n    pr: #\(.number) \(prword)\(checkword) \(.url)") | join(""));
         (if length == 0 then "No lanes. Give the orchestrator an idea to start one." else
         ([["needs", "NEEDS YOU"], ["paused", "PAUSED"], ["planning", "PLANNING"], ["working", "WORKING"], ["reviewing", "REVIEWING"],
           ["landable", "LANDABLE"], ["merged", "MERGED"], ["done", "DONE"], ["not migrated", "NOT MIGRATED"]][] as [$k, $t]

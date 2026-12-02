@@ -101,6 +101,10 @@ echo '{broken' >"$V_TMP/w-out.md.result.json"
 check "a broken result file is ignored" "finished fail screen-ref" "$(vdrift)"
 jq -cn --arg r "$run" '{node: "other", run: $r, result: "pass", ref: "wrong-node", final: true}' >"$V_TMP/w-out.md.result.json"
 check "a result file of another node is ignored" "finished fail screen-ref" "$(vdrift)"
+# the investigator's brief ends with pass|fail|question: a word it does not allow is no result (a
+# reviewer's result file that says fail while its screen says changes)
+jq -cn --arg r "$run" '{node: "investigate", run: $r, result: "changes", ref: "bad-word", final: true}' >"$V_TMP/w-out.md.result.json"
+check "a result file with a word the role does not allow is ignored: the screen is read" "finished fail screen-ref" "$(vdrift)"
 claim '{kind: "result", result: "pass", ref: "hook-ref", line: "NODE investigate RESULT: pass hook-ref"}'
 vst "$(vagent idle 'NODE investigate RESULT: fail screen-ref')"
 out="$(vdrift)"
