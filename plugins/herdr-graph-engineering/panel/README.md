@@ -54,7 +54,7 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 | x | NEEDS YOU title row: dismiss it at once · close a DONE lane, clear a CLOSED lane (asks first; Enter or y confirms) |
 | / | filter by name, repository, branch or pattern |
 | Esc | back, close a popup, clear the filter |
-| ? | key help |
+| ? | key help (the footer chips `[? keys] [/ filter] [n next]` and the popup buttons `[Enter yes] [Esc no]`, `[Enter send] [Esc cancel]` are clickable; a click outside help or the problems list closes it) |
 | ! | every problem and the last message, in full |
 | in the detail view and popups | ↑↓ j k PgUp PgDn g G and the wheel scroll |
 | wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it; the detail's last row holds the buttons that apply (`[a answer] [f focus] [o PR] [x close] [z zoom]`), each showing `…` while its command runs, then `✓` or `✗` |

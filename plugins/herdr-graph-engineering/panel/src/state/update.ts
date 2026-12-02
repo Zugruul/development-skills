@@ -5,7 +5,7 @@
 import {laneKey, shortTitle, waitsForUser} from '../model/derive.js';
 import {DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
-import {targetAt} from '../model/targets.js';
+import {popupClick, targetAt, type Target} from '../model/targets.js';
 import {clampScroll as clampWindow} from '../model/scroll.js';
 import type {Lane} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
@@ -63,6 +63,10 @@ export interface Context {
   readonly popup: Extent;
   /** Where the list and the detail are drawn (model/layout.ts): clicks and the list window follow it. */
   readonly layout: PanelLayout;
+  /** The pane's width, for the popup box (model/targets.ts popupBox). */
+  readonly columns?: number;
+  /** The status line's chips with their columns (the pane's last line). */
+  readonly chips?: readonly Target[];
 }
 
 export interface Extent {
@@ -229,7 +233,12 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   const lane = selectedLane(state, ctx);
   const row = ctx.rows[cursorIndex(state, ctx.rows)];
 
-  // A popup takes every intent first.
+  // A popup takes every intent first; a click acts on its buttons, and outside it closes help and alerts.
+  if (state.popup && intent.type === 'click') {
+    const hit = popupClick(state, ctx, ctx.columns ?? 80, intent.line, intent.col);
+    if (hit === 'close') return [{...state, popup: null}, null];
+    return hit ? updatePopup(state, state.popup, hit, ctx) : [state, null];
+  }
   if (state.popup) return updatePopup(state, state.popup, intent, ctx);
   if (state.filterEditing) return [updateFilter(state, intent), null];
 
@@ -341,6 +350,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
  */
 function click(state: PanelState, line: number, col: number, ctx: Context): [PanelState, Effect | null] {
   const {listTop, listRows, listWidth, detail: d} = ctx.layout;
+  const chip = ctx.chips?.find((c) => c.line === line && col >= c.from && col < c.to);
+  if (chip) return update(state, chip.intent, ctx);
   if (d && line >= d.top && col >= d.left) {
     // the detail (or the wide preview): only its targets act (model/targets.ts)
     const lane = selectedLane(state, ctx);

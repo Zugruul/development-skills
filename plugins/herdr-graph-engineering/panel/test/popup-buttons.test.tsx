@@ -78,7 +78,7 @@ test('footer: the hints are chips; a click on each acts', () => {
   const chips = footerChips(INITIAL, ctx, FIXTURE, COLS - 2);
   assert.deepEqual(chips.map((c) => c.text), ['[? keys]', '[/ filter]', '[n next]']);
   const act = (label: string) => {
-    const c = chips.find((x) => x.text.includes(label));
+    const c = chips.find((x) => x.text?.includes(label));
     assert.ok(c);
     return update(INITIAL, {type: 'click', line: c.line, col: c.from + 1}, ctx)[0];
   };

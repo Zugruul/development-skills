@@ -2,14 +2,18 @@
 // tab's file lines, and (later) buttons. Pure: state and layout in, a target or null out.
 
 import {isAbsolute, join} from 'node:path';
-import {waitsForUser} from './derive.js';
+import {waitsForUser, wrap} from './derive.js';
+import {factsStatus} from './facts.js';
 import {windowFor} from './scroll.js';
-import type {Lane} from './types.js';
-import {detailBodyRows, type PanelLayout} from './layout.js';
+import type {Lane, ViewSnapshot} from './types.js';
+import {detailBodyRows, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
+import type {Extent, Popup} from '../state/update.js';
 
 /** One clickable span of a pane line: columns from (inclusive) to (exclusive). */
 export interface Target {
+  /** The chip's or button's label, when it has one. */
+  readonly text?: string;
   readonly line: number;
   readonly from: number;
   readonly to: number;
@@ -169,4 +173,133 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
     if (file && scroll + row >= REPORT_HEAD_LINES) return {line, from: d.left, to: d.left + d.width, intent: {type: 'open', url: file.path}};
   }
   return null;
+}
+
+// ---- popups: one box model for the view and the click ----
+
+/** Where a popup is drawn (pane lines and columns) and its buttons on its last text line. */
+export interface PopupBox {
+  readonly top: number;
+  readonly left: number;
+  readonly width: number;
+  readonly height: number;
+  /** The first column of text inside the border and padding. */
+  readonly textLeft: number;
+  readonly buttonLine: number;
+  readonly buttons: readonly Button[];
+}
+
+/** Rows a LinesView takes for `total` lines in `rows` rows (model/scroll.ts): the shown lines, and the indicator. */
+function linesRows(total: number, rows: number): number {
+  if (total <= 0) return 0;
+  const win = windowFor(total, rows);
+  return win.scrollable ? win.rows + 1 : total;
+}
+
+/** The confirm popup's explanation, as lines of the popup's text width. */
+export function confirmLines(verb: 'close' | 'clear', width: number): string[] {
+  return wrap(verb === 'clear' ? 'Moves the lane file to closed/cleared/.' : 'Asks its orchestrator to clean it up; it confirms with you first.', width);
+}
+
+/** The buttons of a popup's last line. */
+export function popupButtons(popup: Popup): Button[] {
+  switch (popup.kind) {
+    case 'confirm': return [{text: '[Enter yes]', intent: {type: 'submit'}}, {text: '[Esc no]', intent: {type: 'back'}}];
+    case 'answer': return popup.sending ? [{text: '[Esc hide]', intent: {type: 'back'}}] : [{text: '[Enter send]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
+    case 'pick': return [{text: '[Enter answer]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
+    default: return [];
+  }
+}
+
+/** The popup's box: 2 lines down, 2 columns in (ui/Popup.tsx draws it there), a border, one column of padding. */
+export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly popup: Extent}, columns: number): PopupBox | null {
+  const p = state.popup;
+  if (!p) return null;
+  const top = 2;
+  const left = 2;
+  const tw = popupTextWidth(columns);
+  let content: number;
+  switch (p.kind) {
+    case 'help': case 'alerts': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
+    case 'confirm': content = 1 + confirmLines(p.verb, tw).length + 1; break;
+    case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3; break;
+    case 'pick': content = 1 + p.ids.length + 1; break;
+  }
+  return {top, left, width: popupWidth(columns), height: content + 2, textLeft: left + 2, buttonLine: top + content, buttons: popupButtons(p)};
+}
+
+/** A click while a popup is open: a button acts; outside, help and alerts close; anything else does nothing. */
+export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly popup: Extent}, columns: number, line: number, col: number): Intent | 'close' | null {
+  const box = popupBox(state, ctx, columns);
+  if (!box) return null;
+  const inside = line >= box.top && line < box.top + box.height && col >= box.left && col < box.left + box.width;
+  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' ? 'close' : null;
+  if (line !== box.buttonLine) return null;
+  let x = box.textLeft;
+  for (const b of box.buttons) {
+    if (col >= x && col < x + b.text.length) return b.intent;
+    x += b.text.length + 1;
+  }
+  return null;
+}
+
+// ---- footer: the status line's parts and its chips ----
+
+/** One part of the status line; a chip carries the intent of its click. */
+export interface StatusPart {
+  readonly text: string;
+  readonly tone: 'red' | 'amber' | 'grey' | 'dim' | 'chip';
+  readonly bold?: boolean;
+  readonly intent?: Intent;
+}
+
+/** What the status line shows besides its chips. */
+export interface StatusFacts {
+  readonly needs: number;
+  readonly alertsOrMore: boolean;
+  readonly filter: string;
+  readonly filterEditing: boolean;
+  readonly writtenAt: string;
+  readonly facts: string;
+}
+
+const CHIPS: readonly {readonly text: string; readonly intent: Intent}[] = [
+  {text: '[? keys]', intent: {type: 'help'}},
+  {text: '[/ filter]', intent: {type: 'filterStart'}},
+  {text: '[n next]', intent: {type: 'nextNeeds'}},
+];
+
+/** The status line, left to right: needs, alerts, filter, the view stamp and facts age, then the chips. */
+export function statusParts(f: StatusFacts): StatusPart[] {
+  const parts: StatusPart[] = [];
+  if (f.needs > 0) parts.push({text: `${f.needs} need you  `, tone: 'red', bold: true});
+  if (f.alertsOrMore) parts.push({text: '! all  ', tone: 'red', bold: true});
+  if (f.filter && !f.filterEditing) parts.push({text: `filter: ${f.filter}  `, tone: 'amber'});
+  parts.push({text: `view ${f.writtenAt.slice(11, 19)}`, tone: 'grey'}, {text: ` · ${f.facts}`, tone: 'grey'}, {text: '  ', tone: 'dim'});
+  CHIPS.forEach((c, i) => parts.push({text: i ? ` ${c.text}` : c.text, tone: 'chip', intent: c.intent}));
+  return parts;
+}
+
+/** The NEEDS YOU count of the header and footer: lanes in NEEDS YOU and orchestrator needs. */
+export function needCount(snap: ViewSnapshot): number {
+  return snap.lanes.filter((l) => l.section === 'needs').length + snap.needs.length;
+}
+
+/** The chips of the status line (the pane's last line) with their columns, cut at the width as the view cuts them. */
+export function footerChips(state: {readonly message: string; readonly filter: string; readonly filterEditing: boolean},
+  ctx: {readonly alerts: readonly string[]; readonly alertsAll: readonly string[]; readonly statusLine?: number},
+  snap: ViewSnapshot, width: number): Target[] {
+  const parts = statusParts({
+    needs: needCount(snap), alertsOrMore: ctx.alertsAll.length > ctx.alerts.length || ctx.alerts.length > 0 || state.message.length > width - 2,
+    filter: state.filter, filterEditing: state.filterEditing, writtenAt: snap.writtenAt, facts: factsStatus(snap.lanes, snap.now),
+  });
+  const line = ctx.statusLine ?? -1;
+  const out: Target[] = [];
+  let x = 0;
+  for (const p of parts) {
+    const lead = p.text.length - p.text.trimStart().length;
+    if (p.intent && x + p.text.length <= width) out.push({text: p.text.trim(), line, from: x + lead, to: x + p.text.length, intent: p.intent});
+    x += p.text.length;
+  }
+  return out;
 }
