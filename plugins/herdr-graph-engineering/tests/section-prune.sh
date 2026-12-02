@@ -164,8 +164,10 @@ pagent claude-r3-impl w-r3:p1 idle
 pn own --lane r3 --kind agent --id claude-r3-impl --pane w-r3:p1
 : >"$P_TMP/calls.log"
 out="$(pr engine start --repo "$P_REPO" --lane r3 --node impl 2>&1)"
-check_absent "an agent that is not the node's previous one gets no brief" "agent prompt claude-r3-impl" "$(cat "$P_TMP/calls.log")"
-check "the start says why" "is not this node's previous agent" "$out"
+check "an agent that is not the node's previous one gets no brief: its pane is closed" "pane close w-r3:p1" "$(cat "$P_TMP/calls.log")"
+check "the brief goes to a fresh agent in a new pane" "agent start claude-r3-impl --kind claude --pane w-r3:p12" "$(cat "$P_TMP/calls.log")"
+check "it is disposed of and a fresh one starts" "DID r3 disposed of claude-r3-impl (pane w-r3:p1): node impl did not run with it last; a fresh one starts" "$out"
+check "the fresh agent starts" "STARTED r3 impl claude-r3-impl" "$out"
 
 
 echo "== prune: a retry target's agent stays while its edge can still fire =="
@@ -190,9 +192,9 @@ pn node --lane sd --node review --status "done" --result pass
 check "once the review passed, no edge can send work back: it goes" "WOULD PRUNE sd claude-sd-impl" "$(pr prune --repo "$P_REPO" --lane sd --dry-run 2>&1)"
 pr session set --key feedback --value off >/dev/null
 
-echo "== dispose: --superseded is gone =="
-out="$(pr dispose --repo "$P_REPO" --lane p --entry 1 --superseded 2>&1)"; rc=$?
-check_rc "dispose.sh --superseded is a usage error" 2 "$rc"
+echo "== dispose: --superseded has its caller =="
+# engine.sh start disposes of an agent that holds the node's name but is not the node's previous agent
+check "engine.sh start is the caller of dispose.sh --superseded" "dispose.sh\" --repo \"\$r\" --lane \"\$n\" --superseded --entry" "$(cat "$PLUGIN/scripts/engine.sh")"
 echo "== prune: a lane keeps one pair, the working agent and one reviewer =="
 pr lane new --repo "$P_REPO" --lane q --pattern preview --idea "build q" --gate true --branch feat/q --owner graph >/dev/null
 pn own --lane q --kind worktree --id x --workspace w-q --path "$P_REPO"

@@ -6,8 +6,9 @@
 # Usage: hook-run.sh NAME EVENT-JSON-LINE
 # The hook's command (events.sh hook add) runs with bash -c, with the event's JSON line on stdin
 # and in HERDR_GRAPH_EVENT_JSON, and its fields in HERDR_GRAPH_EVENT_KIND, _SESSION, _REPO, _LANE,
-# _NODE, _REASON, _RUN, _REF. Its output goes nowhere. Past its timeout (30 s by default) its
-# process group gets TERM, and KILL 2 s later.
+# _NODE, _REASON, _RUN, _REF. HERDR_GRAPH_EVENT, HERDR_GRAPH_PANEL and HERDR_GRAPH_IN_TICK are
+# unset for it, so its own gh calls are not refused. Its output goes nowhere. Past its timeout
+# (30 s by default) its process group gets TERM, and KILL 2 s later.
 # A failure (an exit code other than 0, or the timeout) is one line in hooks.log:
 #   <time> <name> exit N|timeout Ns <kind> <lane>/<node or -> <reason>
 # hooks.log keeps its last 500 lines.
@@ -33,7 +34,8 @@ export HERDR_GRAPH_EVENT_JSON="$line" HERDR_GRAPH_EVENT_KIND="$kind" HERDR_GRAPH
 
 # its own process group, so the timeout stops what the command started too
 set -m
-bash -c "$cmd" <<<"$line" >/dev/null 2>&1 &
+# no mark of the event, panel or tick path that started it: the hook is the user's own command
+env -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_IN_TICK bash -c "$cmd" <<<"$line" >/dev/null 2>&1 &
 pid=$!
 set +m
 timed_out="$dir/.$name.$$.timeout"

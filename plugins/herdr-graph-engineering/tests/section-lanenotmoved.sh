@@ -72,7 +72,8 @@ check_rc "--gate-unchecked keeps the gate as written" 0 "$rc"
 check "the unchecked gate is stored" "tests of the thing" "$(nl p5 .graph.tests.gate)"
 
 echo "== lanenotmoved: test_ready_gate_without_pane_shown =="
-nm lane new --repo "$N_REPO" --lane g1 --pattern solo --idea x --gate true >/dev/null
+# a gate with a command to run (a gate of "true" passes at once); the lane owns no workspace, so no tab opens
+nm lane new --repo "$N_REPO" --lane g1 --pattern solo --idea x --gate "true && true" >/dev/null
 nm lane node --repo "$N_REPO" --lane g1 --node impl --status "done" --result pass >/dev/null 2>&1
 json="$(nm status --json --repo "$N_REPO" 2>/dev/null)"
 att="$(jq -r '.[] | select(.lane == "g1") | .attention[]' <<<"$json")"

@@ -28,6 +28,8 @@ Write your findings as Markdown to `{output_path}`: for each finding the file an
 
 **Sweep each finding's class.** A review round that finds one instance and stops makes the next round find the next one, and the loop does not converge. For each finding, name its class (for example "an input the plan does not handle", "a state the preview does not show", "a caller that still uses the old name") and search the whole change for every other instance of that class in this same round: report them all, not the first one. Then list the classes you checked and found clean, so the next round does not search them again.
 
+**A review has a round limit.** A lane reviews at most 3 rounds (the engine's `HERDR_GRAPH_REVIEW_ROUNDS`). In the last round, `changes` counts as passed: the change lands and the findings left go to a follow-up lane. So report every finding of every class in round 1. In a later round, check that the earlier findings are fixed, and report only new findings that are critical or of a class you named before.
+
 ## Ask
 When you need a decision, stop and ask it in this pane, then wait.
 Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
@@ -37,3 +39,4 @@ Your last line, alone, exactly:
 `NODE {node} RESULT: <pass|changes|question> {output_path}`
 `pass` = nothing must change. `changes` = at least one finding must be fixed before this lane is done.
 Print `RESULT` only when the whole node is done. For a finished step with more to do, print `NODE {node} STEP: <name> <pass|fail> <ref>` and go on. When the brief gives a run id, write `{output_path}.result.json` just before that last line: `{"node": "{node}", "run": "{run}", "result": "<pass|fail|question>", "ref": "<the same ref>", "final": true}`.
+Then, still before that last line, report it with one command: `bash {scripts}/report.sh --repo {repo} --lane {lane} --node {node} --run {run} --result <your result> --ref "<the same ref>"`. It records the node for the engine at once and wakes the orchestrator; the RESULT line stays the fallback.

@@ -30,7 +30,7 @@
 # reason, run, ref, reminders, manual}.
 # Files, in ${XDG_STATE_HOME:-~/.local/state}/herdr-graph: events.jsonl (older lines in
 # events.jsonl.1), hooks/NAME.json, hooks.log. watch reads the log every HERDR_GRAPH_WATCH_POLL
-# seconds (1).
+# seconds (1); across a rotation it reads the old log to its end first, then the new one.
 # Exit codes: 0 ok, 1 nothing matched, 2 usage.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -105,8 +105,15 @@ watch)
     off="${off:-0}"
     while :; do
         size="$(size_of "$LOG")" size="${size:-0}"
-        # a smaller log was moved to events.jsonl.1: read on from its start
-        [ "$size" -ge "$off" ] || off=0
+        # a smaller log was moved to events.jsonl.1: first the whole lines written to the old log
+        # since the last poll (events.jsonl.1 from the offset), then the new log from its start
+        if [ "$size" -lt "$off" ]; then
+            old="$(tail -c +"$((off + 1))" "$LOG.1" 2>/dev/null; printf x)"
+            old="${old%x}"
+            case "$old" in *$'\n'*) old="${old%$'\n'*}" ;; *) old="" ;; esac
+            rotated="$rotated${rotated:+$'\n'}$old"
+            off=0
+        fi
         chunk=""
         if [ "$size" -gt "$off" ]; then
             chunk="$(tail -c +"$((off + 1))" "$LOG" 2>/dev/null | head -c "$((size - off))"; printf x)"

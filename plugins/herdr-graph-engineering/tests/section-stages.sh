@@ -11,7 +11,7 @@ G_DIR="$G_REPO/.git/herdr-graph"
 sg() { local s="$1"; shift; (cd "$G_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$G_TMP" HERDR_ENV=1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 gsec() { sg status --json --repo "$G_REPO" | jq -r --arg l "$1" '.[] | select(.lane == $l) | .section'; }
 gj() { sg status --json --repo "$G_REPO" | jq -r --arg l "$1" ".[] | select(.lane == \$l) | $2"; }
-gnew() { sg lane new --repo "$G_REPO" --lane "$1" --pattern "$2" --idea x --gate true --input pr=https://github.com/o/r/pull/1 >/dev/null; }
+gnew() { sg lane new --repo "$G_REPO" --lane "$1" --pattern "$2" --idea x --gate "${G_GATE:-true}" --input pr=https://github.com/o/r/pull/1 >/dev/null; }
 gnode() { local l="$1" n="$2" s="$3"; shift 3; sg lane node --repo "$G_REPO" --lane "$l" --node "$n" --status "$s" "$@" >/dev/null; }
 gagent() { # name state [screen]
     jq -cn --arg n "$1" --arg s "$2" --arg scr "${3:-}" '{agents: {($n): {name: $n, pane_id: "w1:\($n)", agent: "claude", agent_status: $s, state_change_seq: 1, screen: $scr}}}' >"$G_TMP/state.json"; }
@@ -30,7 +30,8 @@ gnode pv approve "done" --result pass
 check "PLANNING to WORKING: the plan is approved" "working" "$(gsec pv)"
 
 echo "== stages: pair, work, review, merge =="
-gnew pa pair
+# a gate with a command to run: a gate of "true" passes at once, so this one is still open
+G_GATE="true && true" gnew pa pair
 check "another lane starts in WORKING" "working" "$(gsec pa)"
 gnode pa impl "done" --result pass
 check "its gate before the review is WORKING" "working" "$(gsec pa)"
