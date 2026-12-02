@@ -48,7 +48,7 @@ Rules while AFK is on:
 7. AFK cannot answer the orchestrator's own permission prompts.
 8. These are written rules. No hook blocks a command.
 
-**AFK worktree removal.** The `afk` rules allow it only when all nine conditions below hold. Note: `cleanup.sh run --afk` does not check them today. `cleanup.sh` drops `--afk` and runs `engine.sh close`. That close needs your yes, auto-close or close-on-merge.
+**AFK worktree removal.** The `afk` rules allow it only when all nine conditions below hold. `cleanup.sh run --afk --lane L` checks them in this order. When all hold, it runs `engine.sh close` with the AFK permission and records it in the lane history. When one does not hold, it prints `AFK WAIT <lane>: <n>. <condition>` and exits 6. Then nothing is removed, and the lane waits for you.
 
 The nine conditions:
 
