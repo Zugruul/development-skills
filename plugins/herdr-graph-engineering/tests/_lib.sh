@@ -22,6 +22,17 @@ check_rc() { # name  expected-exit-code  actual-exit-code
     fi
 }
 
+check_eq() { # name  expected-exact-output  actual-output
+    if [[ "$2" == "$3" ]]; then
+        echo "ok   $1"
+    else
+        echo "FAIL $1 — expected exactly:"
+        printf '%s\n' "$2" | sed 's/^/     want|/'
+        printf '%s\n' "$3" | sed 's/^/     got |/'
+        fails=$((fails + 1))
+    fi
+}
+
 check_absent() { # name  forbidden-substring  actual-output
     if grep -qF -- "$2" <<<"$3"; then
         echo "FAIL $1 — must NOT contain: $2"

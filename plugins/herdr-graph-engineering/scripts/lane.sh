@@ -467,7 +467,11 @@ new)
     if jq -en --argjson p "$pjson" 'any($p.nodes[]; (.gate // "") | test("\\{gate\\}"))' >/dev/null && [ -z "$gate" ]; then
         # ci-local (session.sh setting ci-local): the repository's gate, without the question
         rgate="$(repo_setting gate "$repo" 2>/dev/null)"
-        case "$(setting_state ci-local "${HERDR_GRAPH_SESSION:-graph}" "$repo" "" 2>/dev/null)" in
+        cil="$(setting_state ci-local "${HERDR_GRAPH_SESSION:-graph}" "$repo" "" 2>/dev/null)"
+        # no explicit ci-local value: a set gate-policy that asks for the full suite takes the
+        # repository's gate when there is one (src/gatepolicy.sh); else the question as before
+        [ "$cil" != off ] || [ -z "$rgate" ] || ! gp_takes_repo_gate "${HERDR_GRAPH_SESSION:-graph}" "$repo" "$pattern" || cil="on (gate-policy)"
+        case "$cil" in
             on*) [ -n "$rgate" ] || die "MISSING GATE: ci-local on: no repository gate (.herdr-graph/settings.yaml has no gate); pass --gate CMD after the user approved it" 2
                  gate="$rgate" ;;
             *) rec=""
@@ -560,6 +564,18 @@ node)
     if [ "$status" = "done" ] && [ "$result" != fail ] &&
         read_json "$file" | jq -e --arg n "$node" "$STATE_JQ"' post_of($n) != null and ((.nodes[$n].posted.run // "-") != (.nodes[$n].run // ""))' >/dev/null; then
         die "NOT POSTED: $node is done only after its post is verified: post-check.sh --lane $lane --node $node --review <id> --summary <file> --posting <file> (it records lane.sh posted)" 6
+    fi
+    # after the merge no node commits to or pushes the lane branch: an after_merge node's pass is
+    # refused while the branch (local or origin) holds a commit beyond the merged PR head
+    if [ "$status" = "done" ] && [ "$result" != fail ] && yq -e ".graph[\"$node\"].after_merge == true" "$file" >/dev/null 2>&1; then
+        b="$(yq -r '.branch // ""' "$file")" mh="$(yq -r '.facts.pr.headRefOid // ""' "$file")"
+        if [ -n "$b" ] && [ -n "$mh" ] && git -C "$repo" cat-file -e "$mh^{commit}" 2>/dev/null; then
+            for ref_b in "refs/heads/$b" "refs/remotes/origin/$b"; do
+                git -C "$repo" rev-parse --verify -q "$ref_b^{commit}" >/dev/null || continue
+                k="$(git -C "$repo" rev-list --count "$ref_b" "^$mh")"
+                [ "${k:-0}" -eq 0 ] || die "BRANCH MOVED AFTER MERGE: ${ref_b#refs/} has $k commit(s) beyond the merged head ${mh:0:12}; after the merge no node commits to or pushes the lane branch" 6
+            done
+        fi
     fi
     if [ "$status" != running ] && [ -n "$goal$why$brief$from" ]; then
         die "--goal, --why, --brief and --from go only with --status running" 2

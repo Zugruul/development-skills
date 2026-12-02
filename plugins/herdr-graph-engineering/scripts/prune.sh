@@ -8,6 +8,12 @@
 # Kept, per lane: ONE finished agent, the one of the node that started last (the farthest node
 # reached: plan, review, impl, a retry of impl...), by the start of its node's last run; and, while
 # their work lasts, the agent of a node that is running, starting or blocked or has an open question.
+# At most one more, so a lane keeps one pair (impl + its review): through a retry edge that can still
+# fire (its node has not passed, or a live edge can reset it), the partner of that last node: the
+# working node it sends changes back to (a review keeps the implementer), or the reviewer that will
+# review the fix (a retry of impl keeps impl-review). Every other finished agent goes at once:
+# planners and plan reviewers once approved, a duplicate of a node. A written feedback note does not
+# end the pair: only the lane passing those nodes does.
 # Only for the newest owned entry of that name, and only while the
 # node's agent is still that name. An owned agent entry that names no node, and one reopen.sh
 # brought back (owned_by: reopened), is kept.
@@ -17,6 +23,8 @@
 # tab, when the lane owns it, is closed and released too. Bring one back with reopen.sh.
 # Never: an adopted lane, another orchestrator's lane (its owner is not this session's
 # orchestrator), a closed lane, an agent that is working, blocked or of unknown state.
+# The feedback loop does not hold a prune: an agent whose node can never run again goes without
+# waiting for the lane's feedback note (dispose.sh --prune skips that check); its notes are skipped.
 # Prints PRUNED <lane> <agent> (node N) per agent, KEEP lines with --dry-run, and nothing when
 # nothing goes. Exit codes: 0 ok, 1 error, 2 usage, 6 not allowed.
 # shellcheck disable=SC2016
@@ -51,17 +59,30 @@ me="$(session_json "$session" | jq -r --arg s "$session" 'if (.orchestrator // "
 [ -z "$owner" ] || [ "$owner" = "$me" ] || die "NOT PRUNED: lane $lane belongs to orchestrator $owner" 6
 state="$(prune_state "$session" "$repo" "$lane")"
 case "$state" in "on "*) ;; *) die "NOT PRUNED: prune is off for this lane ($state)" 6 ;; esac
+# no wait for the feedback note: dispose.sh --prune does not refuse while feedback.sh due names the lane
 
 list="$(herdr agent list 2>/dev/null)" || die "NOT PRUNED: herdr does not say which agents are live" 6
 # [entry, name, node, verdict, agent status, tab]; verdict keep or go
 plan="$(jq -r --argjson l "$list" --arg self "${HERDR_PANE_ID:-}" '
     def runkey: (.run // "0-0") | split("-") | [(.[0] | tonumber? // 0), (.[1] | tonumber? // 0)];
     . as $f
-    | [(.nodes // {}) | to_entries[] | select((.value.agent // "") != "")
+    | def passed($k): ($f.nodes[$k] // {}) as $s | ($s.status == "skipped") or ($s.status == "done" and (($s.result // "") | IN("", "pass")));
+      def down($s): [$s] + ([($f.graph // {}) | to_entries[] | select((.value.needs // []) | index($s)) | .key] | map(down(.)) | add // []);
+    [(.nodes // {}) | to_entries[] | select((.value.agent // "") != "")
        | {node: .key, agent: .value.agent, status: (.value.status // ""), key: (.value | runkey)}] as $ns
+    # a retry edge can still fire while its node has not passed, or while that node can run again
+    # because a live edge resets it (it is downstream of a live edge target)
+    | [($f.graph // {}) | to_entries[] | select((.value.retry.to // "") != "") | {src: .key, to: .value.retry.to}] as $edges
+    | (reduce range(0; $edges | length) as $_ ([$edges[] | select(passed(.src) | not)];
+        . as $live | [$edges[] | . as $e | select((passed($e.src) | not) or any($live[]; (down(.to) | index($e.src)) != null))])) as $live
+    # at most one pair: the node that started last and, through a live edge, its partner: the
+    # working node it can send work back to, or the reviewer that reviews it again
+    | (($ns | max_by(.key) // {}).node // "") as $last
+    | ([$live[] | select(.src == $last) | .to][0] // null) as $worker
+    | ([$live[] | select(.to == $last) | .src as $s | $ns[] | select(.node == $s)] | max_by(.key) // {} | .node // null) as $reviewer
     | ([$ns[] | select(.status | IN("running", "starting", "blocked")) | .node]
        + [($f.questions // [])[] | select(.answer == null) | .node // empty]
-       + [($ns | max_by(.key) // empty) | .node]) as $keep
+       + ([$last, $worker, $reviewer] | map(values))) as $keep
     | [($f.owned // [])[] | select(.kind == "agent")] as $all
     | $all[] | select(.status == "owned") as $o
     | ([$ns[] | select(.agent == $o.name) | .node][0] // ($f.agents // {})[$o.name].node // "") as $node
