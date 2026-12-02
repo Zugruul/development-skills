@@ -133,7 +133,7 @@ test('status.json over 64 KiB keeps the last stale line', async () => {
     put(status, JSON.stringify(stale));
     const source = new LiveSource(options(root, {laneDirs: []}));
     const first = source.current().ghStale;
-    assert.match(first, /boom/);
+    assert.match(first ?? '', /boom/);
     put(status, JSON.stringify({...stale, error: 'other', pad: 'x'.repeat(70 * 1024)}));
     await sleep(200);
     assert.equal(source.current().ghStale, first, 'a status.json over the limit keeps the last line');
@@ -149,7 +149,7 @@ test('yq gets the session text on standard input and never a path', async () => 
     writeFileSync(yq, `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > '${args}'\nfor a in "$@"; do [ "$a" != - ] && [ -e "$a" ] && { echo "got a path: $a" >&2; exit 9; }; done\ninput=$(cat)\nprintf '{"echo": %s}\\n' "$(printf '%s' "$input" | wc -c)"\n`);
     chmodSync(yq, 0o755);
     const out = await yamlToJson('needs: []\n', yq);
-    assert.equal(out.trim(), '{"echo": 10}');
+    assert.equal(out.trim(), '{"echo": 9}', 'the 10 bytes arrived ($(cat) drops the last newline)');
     assert.deepEqual(readFileSync(args, 'utf8').trim().split('\n'), ['-o=json', '-p=yaml', '-']);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });

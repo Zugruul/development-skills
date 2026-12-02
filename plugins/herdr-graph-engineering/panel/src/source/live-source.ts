@@ -4,13 +4,15 @@
 //           or found by `discover` (scripts/panel-sources.sh) at the start, and
 //           again only when the repository registry file changes.
 //   needs   what the orchestrators need from the user: `needs` of each session
-//           file (<state>/herdr-graph/sessions/*.yaml), turned into JSON by
-//           `sessionToJson` (yq) once per changed file.
+//           file (<state>/herdr-graph/sessions/*.yaml), read with readBounded
+//           (1 MiB) once per changed file, and that text turned into JSON by
+//           `sessionToJson` (yq on standard input: it never gets the path).
 //   ghStale the GitHub facts stale line, from the fetcher's status.json.
 //   now     a clock for the durations; it reads no file and spawns nothing.
 // While nothing changes it spawns nothing: one stat per watched file per poll.
 
-import {readdirSync, readFileSync, statSync, watch, type FSWatcher} from 'node:fs';
+import {readdirSync, statSync, watch, type FSWatcher} from 'node:fs';
+import {readBounded, readBoundedSync} from './bounded-read.js';
 import {basename, dirname, join} from 'node:path';
 import type {OrchestratorNeed, ViewSnapshot} from '../model/types.js';
 import {FileSource} from './file-source.js';
@@ -25,8 +27,8 @@ export interface LiveSourceOptions {
   readonly registryPath?: string;
   readonly sessionDir: string;
   readonly ghStatusPath: string;
-  /** One session file as JSON text (yq -o=json). */
-  readonly sessionToJson: (path: string) => Promise<string>;
+  /** One session file's text (YAML) as JSON text: yq -o=json -p=yaml - (source/yq.ts). */
+  readonly sessionToJson: (text: string) => Promise<string>;
   readonly pollMs: number;
   readonly debounceMs: number;
   readonly watch: boolean;
@@ -37,7 +39,13 @@ export interface LiveSourceOptions {
 interface SessionState {
   stamp: string;
   needs: readonly OrchestratorNeed[];
+  /** Why the last read was refused (a FIFO, over 1 MiB); the last needs stay. */
+  problem: string;
 }
+
+/** At most this much of a session file is read; at most this much of status.json. */
+export const SESSION_MAX = 1024 * 1024;
+export const STATUS_MAX = 64 * 1024;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -192,23 +200,32 @@ export class LiveSource implements ViewSource {
     }
     for (const path of present) {
       const stamp = stampOf(path);
-      const st = this.sessions.get(path) ?? {stamp: '', needs: []};
+      const st = this.sessions.get(path) ?? {stamp: '', needs: [], problem: ''};
       if (stamp === st.stamp) continue;
       st.stamp = stamp;
       this.sessions.set(path, st);
       const session = basename(path, '.yaml');
-      this.opt.sessionToJson(path).then(
-        (text) => {
-          if (this.closed || this.sessions.get(path) !== st || st.stamp !== stamp) return;
+      // a bounded snapshot of the file goes to yq on standard input: a file that turned into a
+      // FIFO or grew past the limit after the stamp is refused here, never handed on
+      const current = (): boolean => !this.closed && this.sessions.get(path) === st && st.stamp === stamp;
+      readBounded(path, SESSION_MAX).then((read) => {
+        if (!current()) return undefined;
+        const problem = !read.ok ? `session file ${read.reason} (last needs kept): ${path}` : read.cut ? `session file over 1 MiB (last needs kept): ${path}` : '';
+        if (problem || !read.ok || read.cut) {
+          if (problem !== st.problem) { st.problem = problem; this.emit(); }
+          return undefined;
+        }
+        return this.opt.sessionToJson(read.text).then((json) => {
+          if (!current()) return;
           try {
-            st.needs = sessionNeeds(session, text);
+            st.needs = sessionNeeds(session, json);
           } catch {
-            return; // a session file that cannot be read keeps its last needs
+            return; // a session file that cannot be parsed keeps its last needs
           }
+          st.problem = '';
           this.emit();
-        },
-        () => undefined,
-      );
+        });
+      }).catch(() => undefined);
     }
     if (removed) this.emit();
   }
@@ -220,10 +237,12 @@ export class LiveSource implements ViewSource {
     this.ghStamp = stamp;
     let line = '';
     if (stamp !== 'missing') {
+      const read = readBoundedSync(this.opt.ghStatusPath, STATUS_MAX);
       try {
-        line = staleLine(JSON.parse(readFileSync(this.opt.ghStatusPath, 'utf8')));
+        if (!read.ok || read.cut) throw new Error('not read');
+        line = staleLine(JSON.parse(read.text));
       } catch {
-        line = this.ghStale; // a half-written file keeps the last line
+        line = this.ghStale; // a half-written, refused or too large file keeps the last line
       }
     }
     if (line === this.ghStale) return false;
@@ -246,7 +265,8 @@ export class LiveSource implements ViewSource {
       ...lanes,
       needs,
       now: new Date().toISOString(),
-      problems: [...(lanes.problems ?? []), ...(this.discoverProblem ? [this.discoverProblem] : [])],
+      problems: [...(lanes.problems ?? []), ...(this.discoverProblem ? [this.discoverProblem] : []),
+        ...[...this.sessions.values()].map((s) => s.problem).filter(Boolean)],
       ghStale: this.ghStale,
     };
   }

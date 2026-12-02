@@ -4,7 +4,7 @@
 // its promise resolves with the line for the footer.
 
 import {spawn} from 'node:child_process';
-import {existsSync} from 'node:fs';
+import {existsSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 import {focusTarget} from '../model/targets.js';
 import {shellWord, type StartItem} from '../model/start-message.js';
@@ -106,6 +106,16 @@ interface RunResult {
 
 const TIMEOUT_MS = 120_000;
 
+/** Why a path cannot be opened ('' for a URL or a regular file): the opener gets only those. */
+function notAFile(target: string): string {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return '';
+  try {
+    return statSync(target).isFile() ? '' : 'not a regular file';
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'no such file' : err instanceof Error ? err.message : String(err);
+  }
+}
+
 /** The last non-empty line of a command's output. */
 const lastLine = (s: string): string => s.trim().split('\n').at(-1)?.trim() ?? '';
 /** ": <last line>" of a failed command's output, or nothing. */
@@ -189,6 +199,9 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           return code === 0 ? ok(`focused ${agent}`) : bad(`could not focus ${agent} (exit ${code})`);
         }
         case 'openUrl': {
+          // a file goes to the opener only when it is a regular file (never a FIFO, a device or a folder)
+          const refused = notAFile(effect.url);
+          if (refused) return bad(`could not open ${effect.url}: ${refused}`);
           const browser = env['GRAPH_BROWSER'] || (process.platform === 'darwin' ? 'open' : 'xdg-open');
           const {code, out} = await open(browser, [effect.url]);
           if (code === 'running') return ok(`opened ${effect.url} (the opener still runs)`);

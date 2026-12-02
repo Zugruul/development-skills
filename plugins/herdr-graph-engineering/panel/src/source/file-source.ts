@@ -8,7 +8,8 @@
 // last good lanes, and the footer shows why until a valid file returns.
 // The folders can change while it runs (setDirs): LiveSource finds them.
 
-import {readFileSync, statSync, watch, type FSWatcher} from 'node:fs';
+import {statSync, watch, type FSWatcher} from 'node:fs';
+import {readBoundedSync} from './bounded-read.js';
 import {join} from 'node:path';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {parseView} from './parse-view.js';
@@ -19,6 +20,9 @@ export interface FileSourceOptions {
   readonly pollMs: number;
   readonly watch: boolean;
 }
+
+/** At most this much of a view.json is read (readBounded); a larger file is a file problem. */
+export const VIEW_MAX = 8 * 1024 * 1024;
 
 export const FILE_SOURCE_DEFAULTS: FileSourceOptions = {debounceMs: 20, pollMs: 1000, watch: true};
 
@@ -113,6 +117,11 @@ export class FileSource implements ViewSource {
     }
   }
 
+  /** Reads the changed files now (tests; the watch and the poll call it). */
+  refresh(): void {
+    this.check();
+  }
+
   private check(): void {
     if (this.reload()) this.emit();
   }
@@ -147,8 +156,14 @@ export class FileSource implements ViewSource {
         st.problem = st.lanes.length ? `view missing (last good view kept): ${path}` : `no view yet: ${path}`;
         continue;
       }
+      const read = readBoundedSync(path, VIEW_MAX);
+      if (!read.ok || read.cut) {
+        // a FIFO, a folder or a file over the limit is never parsed: the last good lanes stay
+        st.problem = `${read.ok ? 'view.json over 8 MiB' : `view.json ${read.reason}`} (last good view kept): ${path}`;
+        continue;
+      }
       try {
-        const parsed = parseView(readFileSync(path, 'utf8'));
+        const parsed = parseView(read.text);
         st.lanes = parsed.lanes;
         const notes = [
           parsed.newer !== null ? `view.json version ${parsed.newer} is newer than this panel: update the plugin (${path})` : '',
