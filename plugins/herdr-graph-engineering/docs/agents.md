@@ -1,0 +1,100 @@
+# Agents
+
+Purpose: which agent kind runs a node, startup dialogs, adopting an agent, and what the orchestrator may do alone.
+
+Back to the [quick start](../README.md). All reference pages: [index](README.md).
+
+## Agent kinds
+
+A role lists kinds in order of preference (`kind: [claude, codex, opencode]`). The orchestrator never picks a kind silently. Before each agent node:
+
+1. It runs `kind.sh --role R --list`.
+2. It asks you, and offers every kind that is installed. A kind is installed when `herdr agent start --help` supports it and its executable is on PATH.
+3. It puts the recommended kind first, with the reason.
+
+Rules for the choice:
+
+- For a reviewing role, the recommended kind is different from the implementer's kind (`--not`). The implementer's kind is still offered, marked same-model.
+- You can make a choice **standing** for the session, for example "use opencode for reviews from now on". `kind.sh --remember` records it. Later lanes use it and do not ask, unless that kind is gone.
+- An agent can fail to start or to work, for example with an expired provider login or a dialog it cannot pass. Then you get every other installed kind (`--without` the failed one).
+
+Read roles (`investigator`, `reviewer`, `pr-reviewer`, `planner`) run in the normal mode of each kind. The read-only modes of the CLIs stop two things these roles must do:
+
+- write the report or draft to a file outside the checkout;
+- run the tests.
+
+The `browser-checker` role is a read role too. It checks a front-end change in a real browser with a throwaway harness:
+
+- the real server template of the page, rendered with fixture data;
+- its real client script and libraries;
+- only the AJAX or `fetch` layer stubbed;
+- served on 127.0.0.1 and driven with Playwright.
+
+The harness stays outside the checkout. A lane gets it as a `browser-check` node after the gate. No shipped pattern has one, because a pattern cannot test which files a change touches. The orchestrator adds the node to the graph of the lane and offers it as `custom` (`references/browser-check.md`). The check adds to an end-to-end test. It is correct only while the stub answers like the real endpoint.
+
+Three lane inputs add a video. All three are off by default:
+
+| Input | Values | What it does |
+| --- | --- | --- |
+| `record_video` | `on` | Records the Playwright run beside the report. |
+| `video_post` | `description`, `comment`, `both` | Adds the video to the pull request of the lane. |
+| `video_host` | `branch` (the orphan branch `herdr-graph-media`), `release` (a draft release asset), `local` (no upload) | Says where the video goes. The default is `release`. |
+
+Nothing is posted unless `record_video=on` and `video_post` names a place. No recorder runs after the node ends.
+
+| Kind | CLI read-only mode | Why it is not used |
+|---|---|---|
+| claude | `--disallowedTools Edit Write NotebookEdit` | It blocks the Write tool, so the agent can write the report only through the shell. A path-scoped deny (`Edit(./**)`) needs shell quoting that the start path does not guarantee. |
+| opencode | `--agent plan` | The plan agent cannot write the draft file or run tests. A pr-reviewer ended with `RESULT: question` and no draft. |
+| codex | `--sandbox read-only` | It cannot write the report or the temporary files that tests make. |
+| any other | none known | |
+
+The guard has two parts:
+
+- the read-only rules of the role, in its brief;
+- the check of the orchestrator that the checkout is unchanged. It notes `HEAD` and `git status --porcelain` before the node and compares them after. Any change fails the node.
+
+For a read role, `kind.sh` prints `GUARD brief` to say this.
+
+### Startup dialogs
+
+A new agent often stops before its brief. Examples:
+
+- folder trust;
+- imports of instruction files from outside the checkout;
+- opencode asks to read `~/.claude` or `~`;
+- a login.
+
+The orchestrator relays each dialog exactly, with the lane and the node. It answers only as you say. It offers a **standing answer** for the session, for example "allow external CLAUDE.md imports for lanes in this repository". Then the same dialog in later lanes does not come back to you.
+
+## Adopting an agent
+
+`adopt.sh --agent A --idea T --access read|write` makes a one-node lane around an agent that you started yourself. It:
+
+- refuses an agent that a lane already records;
+- refuses a second writer in a checkout;
+- records no tab, so nothing closes it;
+- keeps `HEAD` and the status of a read adoption as its baseline;
+- sends the agent the result protocol once, when the agent is not blocked.
+
+Cleanup of an adopted lane closes the record only.
+
+Agents are adopted only when you ask. The orchestrator adopts the agents you name. For "all", it shows the list and gets your yes first.
+
+`adopt.sh` is for an agent that still works. For an agent that already finished, the orchestrator checks its evidence, sends it nothing and records it with the `adopt` pattern. That lane has no branch, workspace or tab. It is done at once and closes with your yes (engine.sh close). You cannot adopt an agent in a folder outside git.
+
+## What the orchestrator may do alone
+
+It may start agents and gates, retry within the limit of a pattern, commit, and push the lane branch.
+
+It never opens or edits a pull request. The one exception is an `atomic` lane: its empty commit, its draft pull request and the pushes of its agent, only after your answer to its lane type question. In other lanes, the implementer of the lane pushes its own branch and opens or updates the **draft** pull request, by the conventions of the repository. It never pushes the default branch and never forces a push.
+
+In Claude Code, Codex and OpenCode, the agent uses your own git credentials and `gh` login in its pane. The permission rules of that client apply. The `workspace-write` sandbox of Codex blocks the network until you approve the command or allow it in your configuration. When the push or `gh` fails, the agent says why, and the lane waits on that question ([references/brief-format.md](../references/brief-format.md)).
+
+The orchestrator asks before it:
+
+- marks a pull request ready;
+- posts anywhere;
+- touches anything outside the lane.
+
+It never merges, unless auto-merge is on for the lane. Then it merges only through `merge.sh`. It never approves, force-pushes or deletes a branch.

@@ -52,7 +52,7 @@
 # Denied words come from --deny, from each --repo (its folder name, its origin's owner and name,
 # its branch names, its commit authors) and from the session (every lane and repository its
 # feedback notes and queued lanes name). The sanitiser is conservative: it refuses a line rather
-# than guess. It cannot know every name: see "What the sanitiser cannot catch" in the README.
+# than guess. It cannot know every name: see "What the sanitiser cannot catch" in docs/feedback-loop.md.
 # Exit codes: 0 ok, 1 error or not due, 2 usage, a secret or a missing --repo, 3 a leak, 4 the loop is off, 6 no such item,
 # 7 the pull request is not merged (or is, for reopen), or gh cannot tell.
 # shellcheck disable=SC2016 # jq programs and the code-span pattern are single-quoted on purpose

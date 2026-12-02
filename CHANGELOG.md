@@ -57,6 +57,46 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.72.5 — 2026-12-02
+
+- docs(herdr-graph-engineering): reference pages in Simplified Technical English (#737) (`6bf918eb`)
+
+### v0.72.4 — 2026-12-02
+
+- fix(herdr-graph-engineering): monitor role has the step-line rule; role count test counts roles/ (#738) (`4af000a9`)
+
+### v0.72.3 — 2026-12-02
+
+- fix(herdr-graph-engineering): test runner stops child process groups without /proc; section-stuck without real sleeps (#735) (`51560083`)
+
+### v0.72.2 — 2026-12-02
+
+- docs: README quick starts in Simplified Technical English; herdr-graph-engineering reference pages (#734) (`bc8fd13b`)
+
+### v0.72.1 — 2026-12-02
+
+- fix(herdr-graph-engineering): panel draws no ghost lines and follows new snapshots after an unfold (#733) (`c3ea9220`)
+
+### v0.72.0 — 2026-12-02
+
+- test(herdr-graph-engineering): end-to-end lane tests, a gates setting, a parallel test runner (#725) (`21ed8ae5`)
+
+### v0.71.1 — 2026-12-02
+
+- fix(herdr-graph-engineering): panel frame one row below the pane, no full-screen flash (#731) (`fe063d5b`)
+
+### v0.71.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): panel pointer shape over click targets; report files by keyboard (#730) (`155b1362`)
+
+### v0.70.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): shipped monitor lane type (#727) (`70a7dc26`)
+
+### v0.69.3 — 2026-12-02
+
+- fix(herdr-graph-engineering): panel list never draws from past its end (#729) (`dc098f98`)
+
 ### v0.69.2 — 2026-12-02
 
 - fix(herdr-graph-engineering): panel caret click folds a lane; [collapse][expand] per group (#728) (`38711400`)
@@ -531,20 +571,6 @@ One section per plugin of the marketplace. Each version lists the commits merged
 ### v0.1.0 — 2026-11-25
 
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
-
-## herdr-simple-orchestrate
-
-### v0.1.2 — 2026-11-27
-
-- feat(herdr,herdr-graph-engineering,herdr-simple-orchestrate,ui-design): every kept plugin works with Claude Code, Codex and OpenCode (#617) (`5e2f1657`)
-
-### v0.1.1 — 2026-11-25
-
-- feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
-
-### v0.1.0 — 2026-11-25
-
-- refactor(herdr): pure herdr plugin, herdr-simple-orchestrate, new AGENTS.md #noclickup (#590) (`b16637a5`)
 
 ## ui-design
 

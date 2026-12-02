@@ -28,16 +28,36 @@ fails=0
 
 # Each section runs in a process group of its own (set -m at its start), and every process it starts
 # stays in that group, a detached "( ... &)" child too, whatever its command line: the runner finds
-# them by the group (ps -A, on Linux and macOS alike). Where /proc exists (Linux) it also finds each
+# them by the group (ps -A, on Linux and macOS alike), and a descendant that starts a group of its
+# own (set -m) by its parent, with every process of that new group. Where /proc exists (Linux) it also finds each
 # process whose environment carries the section's HERDR_GRAPH_TEST_RUN mark, so one that left the
 # group (setsid) is found too. HERDR_GRAPH_TEST_PROC: a test points it at a missing folder to run
 # the path of a system without /proc (macOS).
 PROC="${HERDR_GRAPH_TEST_PROC:-/proc}"
 
-# group_pids PGID [ARGS-TOO]: every process in process group PGID but this one (with ARGS-TOO: "pid args")
+# group_pids PGID [ARGS-TOO]: every process in process group PGID but this one, and every descendant
+# of them that started a process group of its own (hook-run.sh uses set -m) with that whole group,
+# to a fixed point (with ARGS-TOO: "pid args"). No /proc needed: ps gives pid, ppid and pgid.
 group_pids() {
-    ps -A -o pid=,pgid=,args= 2>/dev/null | awk -v g="$1" -v me="$$" -v a="${2:-}" '$2 == g && $1 != me {
-        p = $1; if (a == "") { print p; next } sub(/^ *[0-9]+ +[0-9]+ +/, ""); print p " " $0 }'
+    ps -A -o pid=,ppid=,pgid=,args= 2>/dev/null | awk -v g="$1" -v me="$$" -v a="${2:-}" '
+        { pid[NR] = $1; pp[NR] = $2; pg[NR] = $3; line = $0; sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, "", line); arg[NR] = line }
+        END {
+            grp[g] = 1
+            do {
+                more = 0
+                for (i = 1; i <= NR; i++) {
+                    if (in_[i]) continue
+                    if ((pg[i] in grp) || (pp[i] in got)) {
+                        in_[i] = 1; got[pid[i]] = 1; more = 1
+                        if (!(pg[i] in grp)) grp[pg[i]] = 1
+                    }
+                }
+            } while (more)
+            for (i = 1; i <= NR; i++) {
+                if (!in_[i] || pid[i] == me) continue
+                if (a == "") print pid[i]; else print pid[i] " " arg[i]
+            }
+        }'
 }
 
 # marked_pids MARK-OR-PREFIX [PREFIX]: with /proc, every process but this one whose environment carries

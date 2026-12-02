@@ -1,0 +1,51 @@
+# Troubleshooting
+
+Purpose: find a symptom, read its cause, apply the fix.
+
+Back to the [quick start](../README.md). All reference pages: [index](README.md).
+
+Run `bash scripts/drift.sh` first for most problems. It prints each place where lane files, live agents and gates disagree. It also prints the command that fixes each one. It never writes a lane file.
+
+## Install and start
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| The orchestrator stops with `HERDR UNAVAILABLE`. | The client does not run inside a Herdr pane. | Start Herdr. Start the client in a Herdr pane. |
+| The orchestrator stops with `MISSING TOOLS`. | `jq`, `yq` or `git` is not on `PATH`. | Install the missing tool. `yq` must be [mikefarah/yq](https://github.com/mikefarah/yq) v4. |
+| In Codex, the `herdr:` skills are missing. | Codex does not install a plugin's dependencies. | Run `codex plugin add herdr@development-skills`. |
+| In Codex, no hook runs. | Codex runs plugin hooks only after you trust them. | Open `/hooks` and trust this plugin's hooks. Do it again after each update. |
+| In OpenCode, a lane agent does not find the skills. | The skills were installed in one project only. A lane works in a new worktree. | Run `./install-skills.sh opencode --global`. |
+| Herdr does not show an agent's state. | The Herdr integration for that client is not installed. | Run `herdr integration install <kind>` once for each client. |
+
+## The panel
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| The panel pane shows an error and closes on a key. | Node.js 20 or later is not on `PATH`, or the bundle `panel/dist/panel.mjs` is missing. | Install Node.js 20 or later. Read the error: it names what is missing. |
+| PREFIX then Alt+G does nothing. | The key binding is not in your Herdr `config.toml`. Installing the plugin does not add it. | Run `bash scripts/install-keys.sh --write`, then `herdr server reload-config`. |
+| PREFIX then Alt+G still does nothing. | Your terminal does not send Alt as Meta. | Set your terminal to send Alt as Meta. |
+| The key help shows `custom command` for the shortcut. | The binding has no `description`. | Run `bash scripts/install-keys.sh --write`. It adds the missing description. |
+| `install-keys.sh --write` refuses. | `prefix+alt+g` is bound to something else. | Bind `herdr-graph-engineering.graph.toggle` to a free key by hand. |
+| The panel shows `GitHub facts stale ...`. | GitHub returned a rate limit. Every `gh` call of the user waits. | Wait. Nothing retries in a loop. See [GitHub calls](github.md). |
+| A repository's lanes do not show. | The panel and the orchestrator see a different `XDG_STATE_HOME`. | Start both with the same `XDG_STATE_HOME`. See [Files and state](files-and-state.md#which-repositories-are-shown). |
+
+## Lanes and gates
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| A gate shows under NEEDS YOU. | Its process is gone, its output stopped for `HERDR_GRAPH_GATE_STALL` minutes (10), or it finished without a record. | Run `bash scripts/drift.sh`. Run the command it prints. |
+| A queued lane does not start; the engine prints `DO <lane> start-queued; why: ...`. | `herdr worktree create` failed. The tick does not try again by itself. | Fix the cause in `.queue.error`. Then set a new start condition: `lane.sh set --lane L --key after --value now`. |
+| You do not know why a lane waits. | | Run `bash scripts/engine.sh why --lane L`. |
+| A command fails with exit 76, `GitHub calls wait: ...`. | The per-user rate budget has no free token for `HERDR_GRAPH_GH_WAIT` seconds (20). | Wait and run it again. See [GitHub calls](github.md). |
+| `dispose.sh` refuses with `NOT DISPOSED: feedback due`, and the engine prints `DO <lane> feedback due: ...`. | The feedback loop is on and the lane's notes are not collected. | Let the orchestrator collect the notes. See [Feedback loop](feedback-loop.md). |
+| Cleanup prints a `LEFTOVER` line. | Another tool kept files in git's record folder of the worktree. | This is not a failure. Run the `rm -r` command in the line if you want to tidy it. |
+| No Herdr notification shows. | Herdr's default config has `shown: false`. | Change your Herdr config. `notify.sh list` says when this is the cause. |
+
+## The orchestrator
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| After a compaction, the orchestrator does not know its lanes. | No hook or plugin brought the resume block back. | Run `bash <plugin>/scripts/resume.sh`, or start the orchestrate skill again. |
+| After an update, new skills or hooks do not work. | The chat still has the old plugin loaded. | Restart the orchestrator chat. In Claude Code you can use `/reload-plugins`. In Codex, trust the changed hooks. |
+| An OpenCode orchestrator is not woken. | The push was not checked against OpenCode's screen. | Install the OpenCode plugin (`opencode/herdr-graph.js`) with `install-skills.sh`. |
+| A Codex orchestrator is not woken. | Codex has no waiter. Only the Herdr plugin's push wakes it. | Install the Herdr plugin. See [The Herdr panel](panel.md). |

@@ -75,7 +75,9 @@ const app = render(
   <App source={source} effects={effects} size={w && h ? {columns: w, rows: h} : undefined}
     mouse={!process.argv.includes('--no-mouse')} showTimings={process.argv.includes('--timings')} />,
   {
-    incrementalRendering: true,
+    // Not Ink 6.8's incremental mode: with a frame shorter than the pane it moves up one
+    // line less than it drew, so each render left the frame's top line behind as a ghost.
+    incrementalRendering: false,
     maxFps: 60,
     patchConsole: false,
     onRender: () => {

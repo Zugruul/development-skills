@@ -1,0 +1,253 @@
+# The engine
+
+Purpose: how the engine moves lanes, records phase goals, runs gates, reads agent results and wakes the orchestrator.
+
+Back to the [quick start](../README.md). All reference pages: [index](README.md).
+
+## The engine
+
+`scripts/engine.sh` moves every lane. It has one writer. Each lane has one stored state:
+
+- queued, planning, working, reviewing, landable, merged, done, closed.
+- A queued lane starts when its start condition holds. See [Queued lanes](lane-types.md#queued-lanes).
+
+One tick reads the facts: the lane's own pull request, Herdr and the gates. Then the tick does these steps:
+
+1. It applies the moves that the facts prove.
+2. It starts the agents and gates that are ready.
+3. It prunes the finished agents that a lane no longer needs (`prune.sh`, setting `prune`, on by default). `reopen.sh` brings an agent back.
+4. It lands what auto-merge may merge.
+5. It settles merged lanes. It closes them when auto-close is on.
+6. With close-on-merge (on by default), it also closes a merged lane that has no work planned after the merge. The merge supersedes the unmet done criteria of that lane: they are never met (`references/closing.md`).
+7. It prints one line per lane. The line names who acts.
+
+The tick runs after every event and on a one-minute timer (`engine.sh loop`). Herdr and the session start of every client start the timer. After a self-update changes a plugin, the timer hands over to the newest installed copy within 5 s. Thus it never keeps old code running.
+
+The engine writes `view.json`. The readers (`status.sh`, the panel, `resume.sh`) read it. `engine.sh replaces` the scripts that an orchestrator kept outside the repository to land, bump, merge or loop over lanes. You need none of them.
+
+Old plugin versions are sunset: update every client. Auto-update updates all four: Claude Code, Herdr, Codex and OpenCode. `engine.sh migrate` converts each old lane file one time.
+
+## Phase goals
+
+A phase is a node of a lane's graph. A goal is one sentence for one piece of work on that node. It says what is true when the work ends. `lane.sh` keeps the goals in the `.goals` list of the lane file. It adds goals and closes them. It never removes a goal. `scripts/src/goals.sh` has the rules.
+
+- **Open.**
+  - `lane.sh node ... --status running` opens the goal of the node, or keeps the open goal.
+  - A new `--goal` text closes the old goal as `replaced`.
+  - These options describe the goal: `--why follow-up|finding|user|rerun`, `--from PATH|URL` (the evidence that the goal answers) and `--brief PATH`.
+  - Without `--goal`, the goal is a default: the gate command, the pull request, the human question or the brief of the pattern.
+  - For an agent node, the default prints `NO GOAL <node>: pass --goal`.
+  - A default never makes a call fail. A source that looks like a secret does not show.
+- **Close.**
+  - `done`, `failed` and `skipped` close the goal with the result, ref and exit code of that call.
+  - `waiting` closes it as `stopped`.
+  - A human node keeps its goal from the question until its result.
+  - `retry` closes the open goals of the nodes that it resets, as `reset`. It gives the target the last evidence of the failed node.
+  - `close` and `restore` close and reopen the goals.
+- **Evidence.** Each goal keeps its own report (`--output`, one file for each goal) and its own gate log. When the goal closes, `lane.sh` stores the `cksum` of each file. Thus a later change shows.
+- **Where it shows.**
+  - `status.sh --json` gives each lane only a small `goal` summary. The history stays in the lane file.
+  - `status.sh --text` prints a `goal:` line. `resume.sh` prints the open goals.
+  - In the panel, an unfolded lane starts with `◎ <node>: <goal> (retry 1/3) · 12m`. This uses at most two rows, with `+N more` for the other open goals.
+  - When no goal is open after a failure, a request for changes or a stop, a grey `◎ last <node>: <goal> · <result>` shows.
+  - A folded lane shows its goal on one row, only while you select the lane.
+- **History.** The goals tab of the panel's detail view (`panel/README.md`) shows the current and past goals of a lane. Without the panel, use `lane.sh show --lane <lane> --json | jq .goals`. This is the same for all three clients.
+- **Old lanes** have no recorded goals. Recording starts at their next `lane.sh node` call.
+
+The scripts, the lane file and the skill text are the same for Claude Code, Codex and OpenCode. No hook and no OpenCode plugin changes.
+
+## When a node's tab closes
+
+Every agent node and gate node runs in its own tab. The lane file records the tab (`lane.sh node --tab`). After each node record, and when the lane is done, the orchestrator runs `close-done.sh`. It decides from the graph of the lane:
+
+- An agent tab closes when all of these are true:
+  - Its node is `done` and passed.
+  - No `retry` edge that has not passed can send work back to it. Thus an implementer stays until its gate and its reviewer pass.
+  - No `human` node after it is still undecided. Thus a reviewer stays until `approve`, so that you can ask it about its draft.
+- A gate tab closes when its result is recorded as passed. A failed gate stays visible until the retry runs.
+- When the lane is done or closed, every agent tab and gate tab of the lane closes.
+
+These tabs never close:
+
+- a tab that is not recorded for a node;
+- the tab of a running or blocked node;
+- the tab of an agent that Herdr shows as working or blocked;
+- the first tab of the lane's workspace;
+- a tab outside that workspace.
+
+The worktree stays until you agree to cleanup.
+
+## Gates
+
+A gate node's command runs in its own tab through `gate.sh --exec`. It is not typed bare into the shell.
+
+- **It records itself.**
+  - When the command ends, the tab's process records `pass` or `fail` with `lane.sh`. Thus nothing is lost when the orchestrator is interrupted or its background call ended.
+  - `gate.sh --wait` blocks until the gate finishes. Exit 5 means its timeout came first: the gate still runs, so wait again.
+  - `gate.sh --collect` records a run after it ended. It reads the heartbeat, else the `GATE <node> <run> EXIT=<n>` line in the tab.
+- **Each run keeps its log**, `gates/<lane>/<node>.<run>.log`. Thus a new run does not overwrite the evidence of an earlier run. A start keeps the newest 20 logs of a node.
+- **It shows that it is alive.**
+  - A heartbeat, `<git common dir>/herdr-graph/gates/<lane>/<node>.json`, and the output log of the run hold the start time, the process id, the exit code and the counts.
+  - The panel and `status.sh` show a running gate as `tests: running 12m 04s · 340 ok · 2 FAIL · last: <its last output line>`.
+  - A gate goes under NEEDS YOU in these cases: its process is gone without an `EXIT` line; its output stopped for `HERDR_GRAPH_GATE_STALL` minutes (default 10); it finished without a record. `drift.sh` prints the command that fixes it.
+- **Nothing interactive.**
+  - The command runs with `PAGER=cat`, `GIT_PAGER=cat`, `MANPAGER=cat`, `GIT_TERMINAL_PROMPT=0` and stdin from `/dev/null`. Thus a `git grep` cannot stop in `less`.
+  - It runs in `bash -c` in the tab's directory, not in your interactive shell.
+- **It knows its lane.** The command sees `GRAPH_SCRIPTS` (the `scripts/` folder of this plugin), `GRAPH_LANE`, `GRAPH_REPO` and `GRAPH_NODE`. The `commits` gate of `atomic` uses them.
+- **It reports what it changed.**
+  - It runs `git status` before and after the command.
+  - A gate that changes the checkout (for example a file mode of a fixture, or a generated file) says so in its result: `GATE CHECKOUT CHANGED tests: M path | restore: git -C DIR checkout -- path`. The lane record also holds it.
+- **It names its failures.** It counts the lines that start with `FAIL` or `not ok` and keeps them in the heartbeat (`failed`). Thus you can compare a gate on a repository whose base already fails with the failures of the base.
+
+## When a lane file is behind
+
+A lane file changes only when the orchestrator records a node. Thus the picture does not trust the file alone.
+
+- For every node recorded as `running`, `status.sh` (and the panel through it) looks at its agent in Herdr.
+- An agent that is blocked, gone, finished, asking, failed or stopped gets an attention line (`!`).
+- Only a question or a blocked agent moves its lane to NEEDS YOU. The orchestrator handles the rest.
+
+`src/result.sh` reads what a finished agent claims, in this order:
+
+1. **Its own report** (`report.sh`, the last command of every role brief). It gives the node, its run, its result and its ref. It counts at once, also while the agent still works. Its tick records the node and wakes the orchestrator. The sources below stay as the fallback.
+2. **The hooks of its client** (`hook.sh`, from the Claude Code and Codex hooks and the OpenCode plugin). They give:
+   - the last line of the final message that is not empty, at turn end;
+   - the exact question and options of a question dialog;
+   - the tool of a permission request;
+   - the client's own error.
+
+   With a hook claim, the screen is not read. Background tasks or crons with no result mean "not finished". A new turn drops the old claim.
+3. **Its result file**, `<output file>.result.json`: `{node, run, result, ref, final}`. Each start of a node has a run id (`lane.sh node` prints `RUN <id>`). A file of another run or another node is ignored.
+4. **Its screen**, strictly. Only a line that *is* `NODE <node> RESULT: pass|fail|question <ref>` counts. Spaces or a known bullet may come before it. A question counts only while no newer prompt follows it. Quotes, examples, the template of the brief and text after two spaces do not count.
+
+`NODE <node> STEP: <name> <pass|fail> <ref>` (or `"final": false`) is a step. A step never finishes a node.
+
+Every claim shows its source (`# source: stop-hook`). A claim is never proof. The orchestrator rejects a claim that does not hold with `lane.sh reject`. After that, that ref is not reported again.
+
+`drift.sh` prints each mismatch with the command that fixes it. It never writes a lane file.
+
+Only the **own** merged pull request of a lane counts:
+
+- the recorded one (`lane.sh set --key pr`, or the one of a pr node);
+- with none recorded, the pull request of its branch. This counts only while no pull request on the branch is open, and only if the pull request is newer than the lane.
+
+The panel says what is true: "checking cleanup", "waiting for cleanup confirmation" (only after the question is asked), "cleanup blocked: ...", or "merged but the lane is unfinished". You can hide a wrong entry for that one pull request (`lane.sh dismiss`).
+
+## Waking the orchestrator
+
+The orchestrator does not poll. It ends its turn, and an event wakes it.
+
+```text
+fast:   lane agents' hooks · Herdr plugin events · a gate that ends in its tab
+slow:   a full sweep every 300 s (the waiter; the panel while it is open; Herdr startup)
+            -> notify.sh reconcile: read the facts again, one event per real change
+            -> delivery: the waiter (types nothing), else the push onto an empty input box
+```
+
+- **An event only means "look".** Hooks, Herdr events and the sweep call one function. Thus they agree. Only the lanes that the session owns count.
+- **Once.**
+  - The key of an event is: repository, lane, node, reason, run, record count and ref.
+  - An agent that flaps does not send the event again. A state that clears and returns within 60 s is the same event.
+  - When the orchestrator records the node, the event can fire again.
+  - "Stopped" must hold for 30 s.
+  - Changes within 5 s make one message.
+- **The waiter** (`await.sh`).
+  - It is armed after every turn of the orchestrator. In Claude Code a `Stop` hook with `asyncRewake` arms it. In OpenCode the OpenCode plugin arms it.
+  - It waits in the background and costs no tokens. When an event is pending, it exits 2. This wakes the idle chat.
+  - There is one waiter per session. A newer one takes over.
+  - It never touches what you type. It survives `/compact`.
+  - It ends quietly after 23 h 50 min, because Claude kills a hook silently at its 24 h timeout. Then the push covers.
+  - In Codex the hook returns at once. In OpenCode the plugin sends the message with `promptAsync`.
+- **The push** (the Herdr plugin; the only wake for Codex).
+  - It types the message with `herdr agent prompt` only when all of these are true: no waiter is alive; the pane **and** the name of the orchestrator still match; the orchestrator is idle or done; its input box is clearly empty. Dim placeholder text counts as empty.
+  - On a draft, a dialog or an unknown screen, it sends you a notification instead.
+  - It pushes at most one time per minute.
+- **The message is short and safe**: `graph: lane/node reason, lane/- reason (reminder 1)`.
+  - It holds the fixed prefix, the lane and node names and the reason codes. It never holds text of an agent.
+  - The orchestrate skill, "When an event arrives", says what to do with it.
+  - `hook.sh` knows the message of the watcher by this whole shape (`EVENT_MESSAGE_RE`, `src/common.sh`). Thus your own words that start with `graph:` stay yours.
+- **Acknowledge**: `notify.sh ack --session S --lane L [--node N] [--reason R] [--note T]` marks an event as handled. Without `--reason`, it does not mark a question that only waits for you (`awaiting-user`).
+  - Then no reminder, no second message and no "manual intervention" mark come until the facts of the lane change. A change is a new RESULT line, a new question, a new gate run or a status change.
+  - A write to the lane (a note, `node --status running`) is no change.
+  - `lane.sh answer` acknowledges the question that it answers.
+  - Some evidence has no write time (a screen, the state in Herdr). An acknowledgement of it also ends when the agent is seen working again.
+  - A result file or hook claim that is written again is new by its time.
+  - Thus an agent that works and stops again between two looks, with the same screen line, is not reported again.
+- **Finished waits for background work.**
+  - An agent can claim `pass`, `fail` or `changes` while its screen shows background work. Then nothing says the claim: no event. `drift.sh`, `status.sh`, the panel and `resume.sh` agree. `drift.sh` is the one judge (`<lane folder>/busy.json`).
+  - Single reads of an agent that did not change can differ. Thus after a busy read, the same agent turn stays busy until its screen reads clear for `HERDR_GRAPH_BUSY_HOLD` seconds (600). A new turn is judged at once.
+  - A failed screen read holds for that time at most.
+  - The first read that differs is kept in `<lane folder>/busy-miss-<agent>.txt`.
+- **Stopped means nothing runs.** An idle agent whose status line shows background work is not stopped. These texts show background work:
+
+  | Client | Text |
+  | --- | --- |
+  | Claude Code | "N shell(s) still running"; a shell, monitor or background task in the footer; "Waiting for N background agent" |
+  | Codex | "N background terminal(s) running · /ps to view · /stop to close" ([`unified_exec_footer.rs`](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/unified_exec_footer.rs)) |
+  | OpenCode | none known, so none is detected |
+
+  The Claude Code footer texts come from what its screen showed, not from its documentation.
+- **An answered question is no question.** A `RESULT: question` line on a screen no longer counts when a newer prompt follows it. A prompt is a line that starts with `❯` or `›`, above the input box. Other prompt styles (OpenCode) are not recognised. There, `lane.sh answer` keeps it quiet.
+- **A quiet gate is stalled only when idle.**
+  - After `--gate-stall` minutes (`drift.sh`; default `HERDR_GRAPH_GATE_STALL`, 10) without output, the engine (`src/gatefile.sh`) measures the CPU time of the process tree of the gate for `HERDR_GRAPH_CPU_SAMPLE` seconds (1). `status.sh` shows the result.
+  - At a tenth of a core or more, the gate still works. Its progress line says "using the CPU".
+  - It reads `/proc`. Children that ended count, so many short compiler runs count.
+  - Without `/proc` (macOS) it reads `ps`, which sees only live processes.
+  - Work outside the tree (a build daemon, a container, a remote runner) does not count.
+- **The sweep interval is 300 s** (`HERDR_GRAPH_SWEEP`).
+  - Events carry everything that has an event. The sweep covers only what has none: pull request merges, stalled or lost gates, events lost while the plugin was off or Herdr restarted, and what auto-merge can merge.
+  - 300 s keeps `gh` calls low. A missed change waits five minutes at most.
+  - Reminder times are checked against stored timestamps, not by the sweep.
+- **Reminders.**
+  - A reminder comes after 5 minutes and after 15 minutes unhandled. It goes to the orchestrator and shows as a Herdr notification.
+  - With the second reminder, at 15 minutes, the panel marks the lane **‼ needs manual intervention**.
+  - A question that waits for you reminds only you.
+  - With its default config (`shown: false`), Herdr shows no notification. `notify.sh list` says so.
+- **Questions** go to you at once, in a dialog, one decision per question.
+  - A lane keeps every open question.
+  - An answer never sends a node with a live agent back to `waiting`.
+  - The `Stop` hook (or the OpenCode plugin) refuses one time to end a turn that leaves a question unasked.
+
+**The lane hooks only observe.**
+
+- The plugin's hooks load in every chat where the plugin is enabled.
+- In a pane that is not a lane agent's pane and not the orchestrator's pane, they exit after one file test.
+- In a lane pane they print nothing, decide nothing and always exit 0.
+- No hook guards or blocks a command.
+
+Both parts must be installed and current:
+
+- the client's plugin: the hooks or the OpenCode plugin, and the waiter;
+- the Herdr plugin: events, push and panel. You install and update it separately.
+
+Codex asks you to review and trust plugin hooks. Until you trust them, only the sweep, result files and screens report for Codex agents.
+
+## Watching events from outside
+
+Any tool can follow the events of graph engineering with `events.sh`. It reads the event log. It starts no process that stays. The engine does not know who watches.
+
+- **The event log.**
+  - Every change of the events of a session is one JSON line in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/events.jsonl`: `{at, time, session, kind, repo, lane, node, reason, run, ref, reminders, manual}`.
+  - The kinds are `opened`, `delivered`, `reminder`, `acked` and `closed`. The reasons are the codes of "Waking the orchestrator".
+  - `notify.sh` writes the log under the state lock of the session, one append per change.
+  - A line holds names, reason codes, the run and the ref. It never holds an acknowledgement note or text of an agent.
+  - Past 1 MB (`HERDR_GRAPH_EVENT_LOG_MAX`), the log moves to `events.jsonl.1` and starts again.
+- **Filters** are the same for every command: `--session`, `--repo`, `--lane`, `--node` (`-` means the events of the lane itself), `--reason`, `--kind`. Each filter takes a comma list and matches any item of it. All filters apply together.
+- **`events.sh log [filters] [--last N] [--json]`** prints the logged events that match, the oldest first. Exit 1 means none matches.
+- **`events.sh watch [filters] [--from-start] [--count N] [--timeout S] [--json]`** prints each new event that matches, until Ctrl-C.
+  - `--count N` stops after N events.
+  - `--timeout S` stops after S seconds, with exit 1 when fewer events matched.
+  - It reads the log every second (`HERDR_GRAPH_WATCH_POLL`).
+  - Example: `events.sh watch --reason question,blocked` shows each lane that needs someone.
+  - Example: `events.sh watch --lane L --kind opened --reason finished-pass --count 1 --timeout 3600` waits in a script until one lane finishes.
+- **`events.sh hook add --name NAME --command CMD [filters] [--timeout S]`** runs `CMD` for each new event that matches.
+  - `hook-run.sh` runs it detached (`nohup`, in the background), in its own process group, with `bash -c`.
+  - The command gets the JSON line of the event on stdin and in `HERDR_GRAPH_EVENT_JSON`. It gets the fields in `HERDR_GRAPH_EVENT_KIND`, `_SESSION`, `_REPO`, `_LANE`, `_NODE`, `_REASON`, `_RUN` and `_REF`.
+  - Its output goes nowhere.
+  - After `S` seconds (30), the group gets TERM. KILL follows 2 s later.
+  - A hook that fails or hangs never holds the engine, a tick or the panel. Nothing waits for it.
+  - Each failure (an exit code that is not 0, or the timeout) is one line in `herdr-graph/hooks.log`. `events.sh hook log` shows it. The last 500 lines are kept.
+  - `hook list` and `hook remove --name NAME` manage the hooks (`herdr-graph/hooks/NAME.json`). A second hook with the same name replaces the first.
+  - A command that looks like a token, key or password is refused.
+  - Example: `events.sh hook add --name desk --reason question --command 'notify-send "lane $HERDR_GRAPH_EVENT_LANE asks"'`.
+- **Clients**: this is the same for Claude Code, Codex and OpenCode. `notify.sh` writes the log, whichever client runs the orchestrator. `events.sh` is plain bash and `jq`.

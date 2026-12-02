@@ -115,7 +115,7 @@ printf 'broken = = \n' >"$CFG"
 kst '{}'
 kg install-keys --write >/dev/null 2>&1
 check_rc "an unreadable config is not touched" 1 "$?"
-check "README documents the shortcut" "install-keys.sh" "$(cat "$PLUGIN/README.md")"
+check "README documents the shortcut" "install-keys.sh" "$(plugin_docs)"
 
 echo "== shortcut: --check, and the label Herdr lists =="
 rm -rf "$K_TMP/herdr" && mkdir -p "$K_TMP/herdr"
@@ -158,6 +158,6 @@ check "it says to edit it by hand" "by hand" "$out"
 check "and changes nothing" "same" "$(cmp -s "$CFG" "$K_TMP/orig.toml" && echo same || echo differs)"
 
 echo "== shortcut: the docs =="
-check "README documents --check" "install-keys.sh --check" "$(cat "$PLUGIN/README.md")"
+check "README documents --check" "install-keys.sh --check" "$(plugin_docs)"
 check "the orchestrate start check runs it" 'install-keys.sh" --check' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 rm -rf "$K_TMP"

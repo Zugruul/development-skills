@@ -1,0 +1,91 @@
+# Files and state
+
+Purpose: where lane and session state lives, which repositories the views show, and how the orchestrator survives a compaction.
+
+Back to the [quick start](../README.md). All reference pages: [index](README.md).
+
+## Which repositories are shown
+
+Lane files live inside each repository. Some tools must first find the repositories when they run without `--repo`:
+
+- the panel, `status.sh`, `drift.sh`, `resume.sh`, `review-owner.sh`;
+- the worktree-removed hook;
+- `engine.sh`.
+
+They share one function, `lane_repos` in `scripts/src/common.sh`. It adds these sources together:
+
+1. The repository that Herdr records for each worktree workspace.
+2. The git toplevel of the folder of every Herdr pane. A workspace made with `herdr workspace create` records no repository, for example on a standalone clone. This source finds it while a pane is in it.
+3. The registry `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/repos`, one primary checkout per line. `lane.sh new` and `lane.sh restore` write it. It keeps a repository visible after its workspaces close.
+4. The current folder.
+
+Rules:
+
+- Each repository shows once, as its primary checkout.
+- A path that is gone, or is no longer a repository, is skipped with no error. Its registry line stays, because a drive can be away for a short time. Delete the line to forget the repository.
+- A lane made before the registry existed is found only through sources 1, 2 and 4. This stays so until a new or restored lane registers its repository.
+- The panel and the orchestrator must see the same `XDG_STATE_HOME`.
+
+Make the checkout of a lane with the `herdr:worktree` skill (`herdr worktree create`). Herdr links that checkout to the repository, and cleanup removes it with `herdr worktree remove`. Use a standalone clone only when you ask for one.
+
+## Surviving a compaction
+
+The orchestrator is one long chat. When the client compacts it, the client summarises the conversation and details are lost. Thus nothing that the orchestrator needs may live only in the chat:
+
+- **Lane facts** go in the lane file:
+  - `lane.sh note`: a follow-up sent to a node, scope you added, a brief or file path.
+  - `lane.sh done-extra`: a done criterion in addition to those of the pattern, such as "merged to main and this window runs the new plugin version". `--met N` marks it.
+- **Session facts** go in the session file, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/sessions/<name>.yaml`. Only `session.sh` writes it. It holds:
+  - the pane and scratch folder of the orchestrator;
+  - your standing answers that have no file of their own, such as the worktree approval;
+  - renames, notes and scratch files.
+
+  Queued lanes are lanes: see [Queued lanes](lane-types.md#queued-lanes). There is one file per orchestrator and per user, because lanes span repositories. `session.sh` refuses text that looks like a token, key or password.
+- **`resume.sh`** prints all of it in one block:
+  1. Every open lane of every repository with lanes, with its next action. For each lane: nodes, agents live or gone, the RESULT line that a finished agent printed (it runs `drift.sh --quiet` first), the open question, pull requests, done checks, notes.
+  2. The queued lanes with their start conditions.
+  3. The standing answers.
+  4. The standing kind and dialog choices. `kind.sh --remember` and the orchestrator keep them in `<scratch>/graph-kinds` and `<scratch>/graph-dialogs`.
+  5. Renames, notes and files.
+
+  The orchestrate skill runs it first after a compaction or in a new session. Then it starts `herdr:listen` again only where the user asked to watch an agent.
+
+`start.sh` is the first command of the orchestrator, so the session file exists from the start. The session file also holds AFK, auto-merge and the recorded decisions. `resume.sh` prints them with the open events.
+
+**Claude Code and Codex** do this through the hooks of the plugin (`hooks/hooks.json`; Codex only after you trust them):
+
+- `PreCompact` writes a new block to `<session folder>/<name>.resume.md`.
+- `SessionStart` with the `compact` matcher puts the block back into the chat.
+
+Both do nothing outside the pane of the orchestrator (the session whose `pane` is `$HERDR_PANE_ID`). They never make the chat fail. In a pane whose agent has the name `graph` and no session file, the block still comes back and says why it has no session.
+
+To compact by hand, give the summary a focus:
+
+```text
+/compact Keep: that I am the graph orchestrator (herdr-graph-engineering:orchestrate), my session name, and every user decision not yet written with lane.sh or session.sh. Lane and session state is in the files: after compacting, run resume.sh and follow it.
+```
+
+**OpenCode** does this through `opencode/herdr-graph.js`:
+
+- `experimental.session.compacting` writes the snapshot.
+- After `session.created` (a new orchestrator chat, not a subagent) and after `session.compacted`, the block goes back into the chat with every setting. It comes as a message that starts no turn.
+
+Where no hook or plugin runs, run `bash <plugin>/scripts/resume.sh` after a compaction or in a new session. You can also start the orchestrate skill again: it runs `resume.sh` first.
+
+### Compacting at 40%
+
+The orchestrator compacts by itself at 40% of its context. It compacts early and often, so the chat stays fast and the files hold the state.
+
+A plugin cannot set this. Claude Code reads the setting only from its environment or from the `env` of a settings file, and plugins ship neither. Thus `autocompact.sh` prints how to set it and checks it. It writes only with `--write`.
+
+| Client | Setting | Scope it to the orchestrator |
+| --- | --- | --- |
+| Claude Code | `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40`. The documented meaning: the percentage of the auto-compact window at which auto-compaction starts. It can only lower the threshold. | Start only the orchestrator with it. Or `autocompact.sh --write` puts it in `<folder>/.claude/settings.local.json` of the folder the orchestrator starts in. It makes a backup first. It refuses the home folder, because there the file is the global settings. |
+| Codex | `model_auto_compact_token_limit`: a token count, 40% of the model's window (`--window`). | `codex -c model_auto_compact_token_limit=N` for the orchestrator only. |
+| OpenCode | `compaction.reserved`: a token count kept free, 60% of the window (`--window`). OpenCode 1.19.4 has no share setting. It uses this value only for a model that declares an input limit. | The `opencode.json` of the folder the orchestrator starts in. |
+
+The orchestrate skill runs `autocompact.sh check` at the start. When the setting is not on, the skill asks once, with "Compact at 40% (Recommended)" first. It records the answer as a standing answer, so there is no question after a compaction.
+
+`/herdr-graph-engineering:auto-compact on [percentage]|off|status` (`autocompact.sh on|off|status --dir <folder>`) sets, removes or shows the setting at any time. Lane agents keep the default.
+
+In Claude Code the `PreCompact` hook has no matcher. Thus it runs on an automatic compaction and on `/compact`. `SessionStart` with `compact` brings the block back in both cases.

@@ -417,7 +417,7 @@ check "a failed agent keeps its report as the ref" '--status failed --result fai
 check "a nudge changes no goal" "A nudge" "$sk"
 check "the brief uses the same sentence" "the sentence passed as" "$(cat "$PLUGIN/references/brief-format.md")"
 check "the report format names the goal line" "goal:" "$(cat "$PLUGIN/references/report.md")"
-check "the README explains phase goals" "## Phase goals" "$(cat "$PLUGIN/README.md")"
+check "the README explains phase goals" "## Phase goals" "$(plugin_docs)"
 
 rm -rf "$O_TMP"
 unset XDG_CONFIG_HOME

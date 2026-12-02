@@ -25,7 +25,7 @@ check "router: hotfix or urgent routes to hotfix" "says hotfix or urgent | \`hot
 check "router: never by default" "Never pick \`hotfix\` by default" "$(cat "$PLUGIN/references/router.md")"
 check "router: points to the hotfix reference" "hotfix.md" "$(cat "$PLUGIN/references/router.md")"
 check "settings: the merge step is in the table" "| \`merge\` (a hotfix lane's input) |" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
-check "README: lists hotfix" "| \`hotfix\` |" "$(cat "$PLUGIN/README.md")"
+check "README: lists hotfix" "| \`hotfix\` |" "$(plugin_docs)"
 check "hotfix role: one quick self-review" "## Self-review (once, before the push)" "$(cat "$PLUGIN/roles/hotfix-implementer.md")"
 check "asserter: checks on the base, not in the lane's checkout" "temporary worktree of the base" "$(cat "$PLUGIN/roles/asserter.md")"
 
