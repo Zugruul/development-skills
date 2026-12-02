@@ -95,6 +95,48 @@ out="$(ws events log)"
 check "log reads both, the old first" "opened a/investigate finished-pass abc1111" "$(head -1 <<<"$out")"
 check "the newest last" "delivered b/investigate blocked" "$(tail -1 <<<"$out")"
 
+echo "== watch: rotation is one global step, and watch reads across it =="
+# one opened line for a lane, written as a session writes it (src/events.sh event_log)
+# shellcheck disable=SC1091,SC2034  # sourced at run time; src/events.sh reads HERE
+elog() { (HERE="$PLUGIN/scripts"; . "$PLUGIN/scripts/src/common.sh"; . "$PLUGIN/scripts/src/events.sh"
+    event_log graph '{}' "$(jq -cn --arg l "$1" '{open: {k: {lane: $l, node: "n", reason: "r"}}}')"); }
+W_OLD1="$(cat "$W_LOG.1")"
+# another session rotates now: its rotate lock is held by a live process
+sleep 30 & W_HOLD=$!
+mkdir "$W_LOG.rotate" && echo "$W_HOLD" >"$W_LOG.rotate/pid"
+HERDR_GRAPH_EVENT_LOG_MAX=10 elog held
+check_eq "while another session holds the rotate lock, the log is not moved again" "$W_OLD1" "$(cat "$W_LOG.1")"
+check "and the line is still written" '"lane":"held"' "$(cat "$W_LOG")"
+kill "$W_HOLD" 2>/dev/null; wait "$W_HOLD" 2>/dev/null
+HERDR_GRAPH_EVENT_LOG_MAX=10 elog after
+check "a lock of a dead process is stale: the next write rotates" '"lane":"held"' "$(cat "$W_LOG.1")"
+check "and the lock is gone" "no" "$([ -d "$W_LOG.rotate" ] && echo yes || echo no)"
+# two sessions see a full log at once: the other one rotates right after this one read the size;
+# under the lock this one reads the size again and finds the log rotated already
+W_FULL="$(cat "$W_LOG")"
+# shellcheck disable=SC2016  # the function is written for BASH_ENV
+printf 'wc() { local o; o="$(command wc "$@")"; [ -e "%s/raced" ] || { : >"%s/raced"; command mv -f "%s" "%s.1"; : >"%s"; }; printf "%%s\\n" "$o"; }\n' \
+    "$W_TMP" "$W_TMP" "$W_LOG" "$W_LOG" "$W_LOG" >"$W_TMP/race.sh"
+(export HERDR_GRAPH_EVENT_LOG_MAX=10 BASH_ENV="$W_TMP/race.sh" PLUGIN; bash -c "$(declare -f elog); elog second")
+check_eq "a log the other session just rotated is not rotated a second time (its history kept)" "$W_FULL" "$(cat "$W_LOG.1")"
+check "the second session's line starts the new log" '"lane":"second"' "$(cat "$W_LOG")"
+rm -f "$W_TMP/race.sh"
+# watch: lines written between a poll and a rotation are read from events.jsonl.1
+W_X="$(jq -c '.lane = "rotx" | .kind = "opened"' <<<"$(tail -1 "$W_LOG.1")")"
+printf '%s\n' "$W_X" >>"$W_LOG"
+ws events watch --json --kind opened --count 2 --timeout 10 >"$W_TMP/wr.out" &
+wpid=$!
+sleep 1
+printf '%s\n' "$(jq -c '.lane = "rotx2"' <<<"$W_X")" >>"$W_LOG"
+mv -f "$W_LOG" "$W_LOG.1"
+printf '%s\n' '{"session":"graph","kind":"opened","lane":"roty"}' >"$W_LOG"
+wait "$wpid"; rc=$?
+check_rc "watch reads across a rotation" 0 "$rc"
+check "the line written to the old log just before it moved" '"lane":"rotx2"' "$(cat "$W_TMP/wr.out")"
+check "and the new log's line" '"lane":"roty"' "$(cat "$W_TMP/wr.out")"
+check_absent "not the old log's lines read before" '"lane":"rotx",' "$(cat "$W_TMP/wr.out")"
+unset -f elog
+
 
 echo "== watch: hooks run a command for each event that matches =="
 # wait up to 10 s for a file to hold a text
@@ -104,6 +146,7 @@ out="$(ws events hook add --name rec --lane c --kind opened --command "cat >>'$W
 check_rc "hook add" 0 "$rc"
 check "says what it added" "HOOK rec" "$out"
 ws events hook add --name env --lane c --command "printf '%s %s %s\n' \"\$HERDR_GRAPH_EVENT_KIND\" \"\$HERDR_GRAPH_EVENT_LANE\" \"\$HERDR_GRAPH_EVENT_REASON\" >>'$W_TMP/env.out'" >/dev/null
+ws events hook add --name scrub --lane zz --command "printf '%s %s %s\n' \"\${HERDR_GRAPH_EVENT-unset}\" \"\${HERDR_GRAPH_PANEL-unset}\" \"\${HERDR_GRAPH_IN_TICK-unset}\" >>'$W_TMP/scrub.out'" >/dev/null
 out="$(ws events hook list)"
 check "list names it with its filters" "rec lane=c kind=opened" "$out"
 check "and the other" "env lane=c" "$out"
@@ -112,6 +155,9 @@ start="$(date +%s)"; wat 2000700
 check "the hook gets the event's JSON line on stdin" '"lane":"c"' "$(wwait "$W_TMP/rec.out" '"lane":"c"'; cat "$W_TMP/rec.out" 2>/dev/null)"
 check "and the event in its environment" "opened c blocked" "$(wwait "$W_TMP/env.out" 'opened c'; cat "$W_TMP/env.out" 2>/dev/null)"
 check_absent "only the events that match" '"lane":"a"' "$(cat "$W_TMP/rec.out" 2>/dev/null)"
+# hook-run.sh started from a panel tick inside an engine tick: none of their marks reaches the command
+(cd "$W_TMP" && HERDR_GRAPH_EVENT=1 HERDR_GRAPH_PANEL=1 HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/hook-run.sh" scrub '{"kind":"opened","lane":"zz"}')
+check_eq "a hook runs without HERDR_GRAPH_EVENT, _PANEL and _IN_TICK, so its gh calls are not refused" "unset unset unset" "$(cat "$W_TMP/scrub.out" 2>/dev/null)"
 ws events hook add --name fails --lane c --kind delivered --command 'exit 3' >/dev/null
 ws events hook add --name hangs --lane c --kind delivered --timeout 1 --command 'sleep 30' >/dev/null
 start="$(date +%s)"

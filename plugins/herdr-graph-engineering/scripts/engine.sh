@@ -1564,6 +1564,9 @@ land() {
 # its DO line comes again each limit. Unknown PR facts in landable or merged: refresh them (the
 # fetcher's error named); a failed gate whose failures are all on main's baseline (baseline.sh
 # compare): pause until the lane that fixes main merges. Only the other causes ask the user.
+# In planning, working and reviewing the age alone is no cause while the running node's agent works
+# (Herdr status working): no DO line and no question. An answered stuck question is not asked
+# again for the same run of that node until its agent stops (Herdr status idle, done or blocked).
 steer() { # REPO LANE-JSON STATE: the safe action for a known cause, or nothing
     local r="$1" lj="$2" st="$3" n e g gf log code dir cmd vs
     n="$(jq -r .lane <<<"$lj")"
@@ -1583,8 +1586,12 @@ steer() { # REPO LANE-JSON STATE: the safe action for a known cause, or nothing
     done
 }
 
+agent_status_of() { # agent name -> its Herdr status (working, idle, done, blocked, ...), or nothing
+    herdr agent list 2>/dev/null | jq -r --arg a "$1" '[(.result.agents // [])[]? | select(.name == $a)][0].agent_status // ""' 2>/dev/null
+}
+
 stuck() {
-    local r="$1" f="$2" st="$3" n lj lim plan
+    local r="$1" f="$2" st="$3" n lj lim plan ast
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
     lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600}
@@ -1597,14 +1604,20 @@ stuck() {
     esac
     plan="$(jq -r --argjson lim "$lim" --arg st "$st" --argjson now "$(date +%s)" '
         def ts: split(" ")[0] | (try fromdate catch null);
-        [(.history // [])[] | select(test(" stuck") | not) | ts | select(. != null)] as $prog
+        # an answered stuck question for the running node'"'"'s current run (its run id starts with the epoch)
+        . as $lane
+        | ([(.graph // {}) | keys_unsorted[] | select(($lane.nodes[.].status // "") == "running")][0] // "") as $rn
+        | (($lane.nodes[$rn].run // "") | split("-")[0] | (try tonumber catch null)) as $runat
+        | ($runat != null and ([(.questions // [])[] | select(.kind == "stuck" and .answer != null)
+            | (.answered_at // "") | (try fromdate catch 0) | select(. >= $runat)] | length) > 0) as $answered
+        | [(.history // [])[] | select(test(" stuck") | not) | ts | select(. != null)] as $prog
         | ([$prog[], (.state_since // "" | try fromdate catch empty)] | max // $now) as $last
         | ([(.history // [])[] | select(test("note: stuck: recovery")) | ts | select(. != null)] | max) as $rec
         | ($lim[$st] // 0) as $l
         | ([(.history // [])[] | select(test("note: stuck") | not)] | last // "" | sub("^[^ ]+ "; "")) as $cause
         | (if $l > 0 and ($now - $last) > $l then
              (if $rec == null or $rec < $last then "recover\t\(($now - $last) / 60 | floor) min\t\($cause)"
-              elif ($now - $rec) > $l and ([(.questions // [])[] | select(.kind == "stuck" and .answer == null)] | length) == 0 then "ask\t\(($now - $last) / 60 | floor) min\t\($cause)"
+              elif ($now - $rec) > $l and ([(.questions // [])[] | select(.kind == "stuck" and .answer == null)] | length) == 0 then "ask\t\(($now - $last) / 60 | floor) min\t\($cause)\t\(if $answered then "answered" else "" end)"
               else empty end)
            else empty end),
           # the retry clock
@@ -1617,6 +1630,20 @@ stuck() {
     local kind a b c action agent node steered
     while IFS=$'\t' read -r kind a b c; do
         steered=""
+        # the age alone says nothing while the running node's agent works (Herdr status working),
+        # and an answered stuck question is not asked again for the same run until the agent stops
+        # (Herdr status idle, done or blocked)
+        if [ "$kind" = recover ] || [ "$kind" = ask ]; then
+            case "$st" in planning | working | reviewing)
+                agent="$(jq -r '. as $l | [.graph | keys_unsorted[] | select(($l.nodes[.].status // "") == "running")][0] // "" | . as $n | $l.nodes[$n].agent // ""' <<<"$lj" 2>/dev/null)"
+                ast=""
+                [ -z "$agent" ] || ast="$(agent_status_of "$agent")"
+                [ "$ast" != working ] || continue
+                if [ "$kind" = ask ] && [ "$c" = answered ]; then
+                    case "$ast" in idle | done | blocked) ;; *) continue ;; esac
+                fi ;;
+            esac
+        fi
         case "$kind" in recover | ask) steered="$(steer "$r" "$lj" "$st")" ;; esac
         # a known cause with a safe action: its DO line again, never a question
         [ -z "$steered" ] || [ "$kind" != ask ] || kind=recover

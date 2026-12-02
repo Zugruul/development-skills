@@ -132,5 +132,34 @@ bad="$bad$(cd "$PLUGIN/scripts" && grep -nE '(^|[;&|(`[:space:]])(command |exec 
 check "lint: no gh call outside src/gh.sh" "[]" "[$bad]"
 [ -z "$bad" ] || echo "     $bad"
 
+
+echo "== gh guard: test 5, HERDR_GRAPH_EVENT only on notify.sh's event branches =="
+# jq, yq and git on PATH record HERDR_GRAPH_EVENT: every notify.sh command calls one of them. An
+# empty state folder with one session keeps each run short.
+mkdir -p "$G_TMP/envlog" "$G_TMP/estate/herdr-graph/sessions"
+printf 'pane: w9:p9\n' >"$G_TMP/estate/herdr-graph/sessions/probe.yaml"
+for t in jq yq git; do
+    # shellcheck disable=SC2016  # the wrapper expands its own variables
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${HERDR_GRAPH_EVENT:-unset}" >>"%s"\nexec "%s" "$@"\n' "$G_TMP/env.log" "$(command -v "$t")" >"$G_TMP/envlog/$t"
+    chmod +x "$G_TMP/envlog/$t"
+done
+genv() {
+    rm -f "$G_TMP/env.log"
+    (cd "$G_TMP" && env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL -u HERDR_PANE_ID XDG_STATE_HOME="$G_TMP/estate" \
+        PATH="$G_TMP/envlog:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$G_TMP" GRAPH_GH=/nonexistent HERDR_GRAPH_NO_SIGNAL=1 NO_COLOR=1 \
+        timeout 60 bash "$G_SCR/notify.sh" "$@" >/dev/null 2>&1)
+    sort -u "$G_TMP/env.log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'
+}
+for c in "list --session probe" "ack --session probe --lane nosuch" "answered --repo $G_REPO --lane nosuch --node n" \
+    "gate --repo $G_REPO --lane nosuch --node n" "recorded --repo $G_REPO --lane nosuch --node n"; do
+    # shellcheck disable=SC2086  # one argument per word
+    check_eq "notify.sh ${c%% *}: no HERDR_GRAPH_EVENT, so its children may call gh" "unset" "$(genv $c)"
+done
+check_eq "notify.sh signal: an event, HERDR_GRAPH_EVENT=1" "1" "$(genv signal)"
+check_eq "notify.sh tick: an event, HERDR_GRAPH_EVENT=1" "1" "$(genv tick)"
+check_eq "notify.sh reconcile: an event, HERDR_GRAPH_EVENT=1" "1" "$(genv reconcile)"
+check_eq "notify.sh sweep (Herdr startup): an event, HERDR_GRAPH_EVENT=1" "1" "$(genv sweep)"
+unset -f genv
+
 unset -f gx glog grefused gclear gidle gcall
 rm -rf "$G_TMP"
