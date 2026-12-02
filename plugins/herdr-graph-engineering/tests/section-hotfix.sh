@@ -42,9 +42,9 @@ H_DIR="$H_REPO/.git/herdr-graph"
 hd() { local s="$1"; shift; (cd "$H_REPO" && unset HERDR_PANE_ID HERDR_GRAPH_IN_TICK && export XDG_CONFIG_HOME="$H_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$H_TMP" GH_STUB_DIR="$H_TMP" NO_COLOR=1 && if [ "$s" = fill ]; then gh_fill "$H_REPO"; else gh_run "$s" "$@"; fi); }
 hl() { yq -r "$2" "$H_DIR/$1.yaml"; }
 printf '{}' >"$H_TMP/state.json"
-hpr() { # lane number draft ci: the stub answers the lane's open PR at the branch head as it is now
+hpr() { # lane number draft ci (a conclusion, or IN_PROGRESS): the stub answers the lane's open PR at the branch head as it is now
     jq -cn --arg b "fix/$1" --argjson n "$2" --argjson d "$3" --arg c "$4" --arg h "$(git -C "$H_TMP/wt-$1" rev-parse HEAD)" \
-        '{("https://github.com/o/r/pull/\($n)"): {number: $n, url: "https://github.com/o/r/pull/\($n)", state: "OPEN", isDraft: $d, isCrossRepository: false, headRefName: $b, headRefOid: $h, baseRefName: "main", reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: [{__typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: $c}], createdAt: "2999-01-01T00:00:00Z"}}' >"$H_TMP/gh.json"
+        '{("https://github.com/o/r/pull/\($n)"): {number: $n, url: "https://github.com/o/r/pull/\($n)", state: "OPEN", isDraft: $d, isCrossRepository: false, headRefName: $b, headRefOid: $h, baseRefName: "main", reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: [{__typename: "CheckRun", name: "ci", status: (if $c == "IN_PROGRESS" then $c else "COMPLETED" end), conclusion: (if $c == "IN_PROGRESS" then "" else $c end)}], createdAt: "2999-01-01T00:00:00Z"}}' >"$H_TMP/gh.json"
 }
 hlane() { # lane number [input] [nobump]: a hotfix lane, its fix pushed and bumped, impl and pr done
     git -C "$H_REPO" worktree add -q -b "fix/$1" "$H_TMP/wt-$1" main
@@ -71,9 +71,16 @@ check "landable without a gate" "landable" "$(hl on .state)"
 check "its line says the user merges" "WAIT on waits for the user to merge" "$out"
 check_absent "nothing is merged" "pr merge" "$(cat "$H_TMP/gh.log" 2>/dev/null)"
 
-echo "== hotfix: auto-merge on: merged without a gate pass, also over a failed CI check =="
+echo "== hotfix: auto-merge on: a failed CI check blocks it (it has no gate: CI is its only check) =="
 hpr on 7 false FAILURE
 hd session automerge on --repo "$H_REPO" --lane on >/dev/null 2>&1
+: >"$H_TMP/gh.log"
+hd engine tick --repo "$H_REPO" >/dev/null 2>&1
+check_absent "a failed CI check: not merged" "pr merge" "$(cat "$H_TMP/gh.log")"
+check "and merge.sh says why" "CI checks not passed: ci" "$(hd merge check --repo "$H_REPO" --lane on 2>&1)"
+
+echo "== hotfix: auto-merge on: merged without a gate pass, and without waiting for CI that still runs =="
+hpr on 7 false IN_PROGRESS
 : >"$H_TMP/gh.log"
 out="$(hd engine tick --repo "$H_REPO" 2>&1)"
 check "merge.sh merges it" "pr merge https://github.com/o/r/pull/7" "$(cat "$H_TMP/gh.log")"
@@ -118,6 +125,22 @@ hd session automerge on --repo "$H_REPO" --lane nv >/dev/null 2>&1
 hpr nv 10 false SUCCESS
 hd fill
 check "a version not above the base: not merged" "the version is not set" "$(hd merge check --repo "$H_REPO" --lane nv 2>&1)"
+echo "== hotfix: merge.sh run sets the version itself, pushes, waits for GitHub's head, then merges =="
+: >"$H_TMP/gh.log"
+out="$(GH_STUB_ORIGIN="$H_TMP/origin.git" HERDR_GRAPH_MERGE_POLL=0 hd merge run --repo "$H_REPO" --lane nv 2>&1)"
+check "it merges in one command" "MERGED nv" "$out"
+check "the bump is pushed first" "0.3.1" "$(git --git-dir="$H_TMP/origin.git" show fix/nv:plugins/demo/.claude-plugin/plugin.json | jq -r .version)"
+check "and the merge is pinned to the pushed head" "--match-head-commit $(git --git-dir="$H_TMP/origin.git" rev-parse fix/nv)" "$(cat "$H_TMP/gh.log")"
+
+echo "== hotfix: a commit the lane never recorded is not merged =="
+hlane ur 11
+hd session automerge on --repo "$H_REPO" --lane ur >/dev/null 2>&1
+echo later >"$H_TMP/wt-ur/plugins/demo/later.sh" && git -C "$H_TMP/wt-ur" add -A && git -C "$H_TMP/wt-ur" commit -qm "fix: a follow-up nobody recorded"
+git -C "$H_TMP/wt-ur" push -q origin fix/ur 2>/dev/null
+hpr ur 11 false SUCCESS
+hd fill
+check "the implementer's record does not hold on the head" "impl passed on an older commit than the branch head" "$(hd merge check --repo "$H_REPO" --lane ur 2>&1)"
+
 check_absent "a solo lane still needs a gate" "hotfix" "$(grep -n 'graph has no gate' "$PLUGIN/scripts/merge.sh" | grep -v 'hotfix')"
 
 echo "== hotfix: input merge=off ends the lane at the open pull request =="

@@ -83,7 +83,7 @@ screen_of() { # agent [source] [lines]
 # What a settled agent finished with, in this order: its hook's claim (status.sh reads that
 # itself, so the screen is not touched), its result file, then a strict screen line.
 refresh() { # repo root, lane folder, its running nodes whose agents are idle or done (JSON)
-    local d="$2" lock cache now fetched entries name node status seq run output hook found source
+    local d="$2" lock cache now fetched entries name node status seq run output hook found source lane words
     lock="$d/live.lock" cache="$d/live.json"
     now="$(date +%s)"
     if [ "$max_age" -gt 0 ] && [ -f "$cache" ]; then
@@ -97,10 +97,16 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
     fi
     entries="{}"
     # a unit separator, not a tab: read would merge the tabs around an empty field
-    while IFS=$'\x1f' read -r name node status seq run output hook; do
+    while IFS=$'\x1f' read -r name node status seq run output hook lane; do
         [ -n "$name" ] || continue
         case "$hook" in '' | none | permission) ;; *) continue ;; esac
         found="$(file_claim "$node" "$run" "$output")" source=result-file
+        # a result file with a word the node's role does not allow (a reviewer's fail, where its
+        # brief says pass|changes|question) is not the node's result: the printed line is read instead
+        if [ -n "$found" ]; then
+            words="$(role_words "$(NODE="$node" yq -r '.graph[strenv(NODE)].agent // ""' "$d/$lane.yaml" 2>/dev/null)")"
+            [ -z "$words" ] || case "|$words|" in *"|$(jq -r '.result // ""' <<<"$found")|"*) ;; *) found="" ;; esac
+        fi
         if [ -z "$found" ]; then
             if [ "$hook" = none ]; then
                 found='{"kind":"none","result":"","ref":"","name":"","line":""}' source=stop-hook
@@ -110,7 +116,7 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
         fi
         entries="$(jq -c --arg n "$name" --arg s "$status" --argjson q "$seq" --argjson f "$found" --arg src "$source" --arg run "$run" --arg at "$(now)" \
             '. + {($n): ($f + {status: $s, seq: $q, run: $run, source: $src, seen_at: $at})}' <<<"$entries")"
-    done < <(jq -r '.[] | [.agent, .node, .live, (.seq | tojson), .run, .output, (.claim.kind // "")] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$3")
+    done < <(jq -r '.[] | [.agent, .node, .live, (.seq | tojson), .run, .output, (.claim.kind // ""), (.lane // "")] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$3")
     jq -cn --argjson t "$now" --argjson a "$entries" '{fetched: $t, agents: $a}' >"$cache.tmp" && mv "$cache.tmp" "$cache"
     rmdir "$lock" 2>/dev/null
     return 0
@@ -161,8 +167,8 @@ if command -v herdr >/dev/null 2>&1; then
         [ -n "$root" ] || continue
         d="$(lane_dir "$root" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
-        refresh "$root" "$d" "$(jq -c --arg r "$root" '[.[] | select(.root == $r and .section != "closed") | .nodes[]
-            | select(.status == "running" and .agent != "" and (.live == "idle" or .live == "done"))]' <<<"$v")"
+        refresh "$root" "$d" "$(jq -c --arg r "$root" '[.[] | select(.root == $r and .section != "closed") | .lane as $l | .nodes[]
+            | select(.status == "running" and .agent != "" and (.live == "idle" or .live == "done")) | . + {lane: $l}]' <<<"$v")"
     done < <(jq -r '[.[].root] | unique | .[]' <<<"$v")
     # read again only where a read can change: a cached read is view.json as it was
     [ ${#cached[@]} -gt 0 ] || v="$(view)"

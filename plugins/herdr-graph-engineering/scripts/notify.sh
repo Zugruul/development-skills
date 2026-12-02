@@ -48,7 +48,8 @@
 #                                      feedback is due: one feedback-due event for the lane
 #   notify.sh do --repo R              (engine.sh tick) each DO line of the tick, as lines LANE TAB ACTION
 #                                      on stdin (ACTION without its "; why: ..."): one event per lane and
-#                                      action (reason do-<first word>), delivered once and kept while the
+#                                      action (reason do-<first word>; none for record, merge-base and
+#                                      feedback lines, which have their own event), delivered once and kept while the
 #                                      tick says it again; a line LANE TAB with no action: the lane was
 #                                      ticked, so its do events the tick did not say again are dropped
 # Reasons that need more than "look" (list shows the text with each):

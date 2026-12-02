@@ -37,7 +37,7 @@ Run `bash scripts/drift.sh` first for most problems. It prints each place where 
 | A queued lane does not start; the engine prints `DO <lane> start-queued; why: ...`. | `herdr worktree create` failed. The tick does not try again by itself. | Fix the cause in `.queue.error`. Then set a new start condition: `lane.sh set --lane L --key after --value now`. |
 | You do not know why a lane waits. | | Run `bash scripts/engine.sh why --lane L`. |
 | A command fails with exit 76, `GitHub calls wait: ...`. | The per-user rate budget has no free token for `HERDR_GRAPH_GH_WAIT` seconds (20). | Wait and run it again. See [GitHub calls](github.md). |
-| `cleanup.sh run` refuses with `FEEDBACK DUE`. | The feedback loop is on and the lane's notes are not collected. | Let the orchestrator collect the notes. See [Feedback loop](feedback-loop.md). |
+| `dispose.sh` refuses with `NOT DISPOSED: feedback due`, and the engine prints `DO <lane> feedback due: ...`. | The feedback loop is on and the lane's notes are not collected. | Let the orchestrator collect the notes. See [Feedback loop](feedback-loop.md). |
 | Cleanup prints a `LEFTOVER` line. | Another tool kept files in git's record folder of the worktree. | This is not a failure. Run the `rm -r` command in the line if you want to tidy it. |
 | No Herdr notification shows. | Herdr's default config has `shown: false`. | Change your Herdr config. `notify.sh list` says when this is the cause. |
 

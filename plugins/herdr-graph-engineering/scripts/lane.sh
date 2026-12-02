@@ -119,7 +119,9 @@
 #   lane.sh disposed --lane L --value user|auto    record the agents as disposed of (by dispose.sh; a node
 #                                                 that starts running again takes it back)
 #   lane.sh claim --lane L --node N [--pid P]     a waiting node becomes starting (engine.sh start), else
-#                                                 STARTED (6); --release [--error T]: back to waiting
+#                                                 STARTED (6); --release [--error T]: back to waiting;
+#                                                 --release --wait-reason T: back to waiting, T kept as the
+#                                                 node's .wait (one history line per new reason)
 #   lane.sh close --lane L [--permission TEXT]    move the file to closed/. Only inside engine.sh close (its mark
 #                                                 HERDR_GRAPH_ENGINE_CLOSE=1), which checks the permission and reads
 #                                                 the PR again; refused (exit 6) otherwise. Only a
@@ -194,7 +196,7 @@ USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
+repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen=""
 review="" urls="[]"
 to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" base="" notprod=""
@@ -214,6 +216,7 @@ while [ $# -gt 0 ]; do
         --not-production) need_value "$1" $#; notprod="$2"; shift 2 ;;
         --pid) need_value "$1" $#; cpid="$2"; shift 2 ;;
         --release) crelease=1; shift ;;
+        --wait-reason) need_value "$1" $#; creason="$2"; shift 2 ;;
         --error) need_value "$1" $#; cerror="$2"; shift 2 ;;
         --branch) need_value "$1" $#; branch="$2"; shift 2 ;;
         --workspace) need_value "$1" $#; workspace="$2"; shift 2 ;;
@@ -1133,8 +1136,24 @@ claim)
     # the one claim both starters honour (engine.sh start, from the tick or the chat): a waiting
     # node becomes starting, in one locked update; any other status is refused
     need_lane
-    [ -n "$node" ] || usage "lane.sh claim --lane L --node N [--pid P] | --release [--error T]"
+    [ -n "$node" ] || usage "lane.sh claim --lane L --node N [--pid P] | --release [--error T | --wait-reason T]"
     yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
+    if [ "$crelease" -eq 1 ] && [ -n "$creason" ] && [ -z "$cerror" ]; then
+        # back to waiting with why (engine.sh why, the panel): the same reason again writes no
+        # history and takes back the "starting" line of this try, so a node that waits on its
+        # agent's turn leaves one line, not two per tick
+        lock "$repo"
+        out="$(read_json "$file" | jq -c --arg n "$node" --arg why "$creason" --arg now "$(now)" '
+            if (.nodes[$n].status // "") != "starting" then .
+            elif (.nodes[$n].wait // "") == $why then
+                .nodes[$n] |= (.status = "waiting" | del(.claim))
+                | .history |= (if (.[-1] // "" | endswith(" \($n) starting")) then .[:-1] else . end)
+            else .nodes[$n] |= (.status = "waiting" | del(.claim) | .wait = $why)
+                | .history += ["\($now) \($n) start released: \($why)"] end')" || { unlock; die "could not update $file"; }
+        printf '%s' "$out" | write_yaml "$file"
+        unlock
+        exit 0
+    fi
     if [ "$crelease" -eq 1 ]; then
         # back to waiting; with --error the tick leaves the node to the chat until its next start
         update '(.nodes[$n] | select(.status == "starting")) |= (.status = "waiting" | del(.claim) | if $e != "" then .start_error = $e else del(.start_error) end)' \

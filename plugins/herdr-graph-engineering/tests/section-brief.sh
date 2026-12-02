@@ -70,6 +70,12 @@ b_agent '{"agent_status": "working"}'
 b_nothing "a working agent" 4 --agent a --file "$BF"
 br --agent a --file "$BF" --steer >/dev/null
 check "--steer sends to a working agent, once" 1 "$(b_calls 'agent prompt')"
+# item 20: a steer the client shows as queued is QUEUED, not SENT
+b_agent '{"agent_status": "working", "screen": "Running the tests...\n  Press up to edit queued messages"}'
+out="$(br --agent a --file "$BF" --steer)"; rc=$?
+check_rc "a queued steer is in: exit 0" 0 "$rc"
+check "a steer the client shows queued says QUEUED" "QUEUED $(($(wc -c <"$BF"))) bytes" "$out"
+check_absent "and never SENT" "SENT" "$out"
 b_agent
 b_nothing "an agent in another pane" 6 --agent a --pane w1:p9 --file "$BF"
 printf 'red \033[201~ text\n' >"$B_TMP/esc.md"

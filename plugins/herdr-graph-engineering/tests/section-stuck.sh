@@ -10,35 +10,49 @@ K_TMP="$(mktemp -d)"
 K_REPO="$K_TMP/repo"
 git init -q -b main "$K_REPO" && git -C "$K_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 K_DIR="$K_REPO/.git/herdr-graph"
-ks() { local s="$1"; shift; (cd "$K_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$K_TMP/config" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$K_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_STUCK="planning=2,working=2,reviewing=2,landable=2,merged=2,done=2" bash "$PLUGIN/scripts/$s.sh" "$@"); }
+ks() { local s="$1"; shift; (cd "$K_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$K_TMP/config" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$K_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_STUCK="planning=60,working=60,reviewing=60,landable=60,merged=60,done=60" HERDR_GRAPH_TEST_SKEW="$([ "$s" = engine ] && echo "$K_SKEW" || echo 0)" bash "$PLUGIN/scripts/$s.sh" "$@"); }
 kl() { yq -r "$2" "$K_DIR/$1.yaml"; }
+# the stuck limits are 60 s; time moves on by the engine's test clock skew, never by a real sleep, so a
+# slow tick on a loaded machine cannot pass a limit by itself. Only the section's own engine calls
+# get the skew: the tick a lane write runs (lane.sh) sees the real clock, as the old sleeps did.
+K_SKEW=0
+kwait() { K_SKEW=$((K_SKEW + ${1:-61})); }
 printf '{}' >"$K_TMP/state.json"
 
 echo "== stuck: no progress past the limit: recovery first, then the user =="
 ks lane new --repo "$K_REPO" --lane st --pattern solo --idea x --gate true >/dev/null
 ks lane node --repo "$K_REPO" --lane st --node impl --status running --agent claude-st-impl >/dev/null 2>&1
 check "within the limit: nothing" "" "$(ks engine tick --repo "$K_REPO" 2>&1 | grep 'stuck')"
-sleep 3
+kwait
 out="$(ks engine tick --repo "$K_REPO" 2>&1)"
 check "past the limit: the recovery action first" "DO st stuck in working" "$out"
 check "it pings the running agent" "ping impl claude-st-impl" "$out"
+check "an implementer is asked for its commit" "push your finished commit" "$out"
 check "no question yet" "0" "$(kl st '[.questions[] | select(.answer == null)] | length')"
-check "the engine's own record is no progress: one more limit, then it asks" "ASK st stuck in working" "$(sleep 3; ks engine tick --repo "$K_REPO" 2>&1)"
+kwait
+check "the engine's own record is no progress: one more limit, then it asks" "ASK st stuck in working" "$(ks engine tick --repo "$K_REPO" 2>&1)"
 check "still no progress after the recovery: the user is asked" "stuck in working" "$(kl st '[.questions[] | select(.answer == null) | .text] | join(" ")')"
 ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "once" "1" "$(kl st '[.questions[] | select(.answer == null)] | length')"
+# a node that writes no code is asked for its report, never a push (item 28)
+ks lane new --repo "$K_REPO" --lane rd --pattern investigate --idea x >/dev/null
+ks lane node --repo "$K_REPO" --lane rd --node investigate --status running --agent claude-rd-investigate >/dev/null 2>&1
+sleep 3
+out="$(ks engine tick --repo "$K_REPO" --lane rd 2>&1)"
+check "a reader is asked for its report and RESULT line" "ping investigate claude-rd-investigate: write your report and its RESULT line" "$out"
+check_absent "never for a push" "push your finished commit" "$out"
 ks lane new --repo "$K_REPO" --lane ps --pattern solo --idea x --gate true >/dev/null
 ks engine pause --repo "$K_REPO" --lane ps >/dev/null 2>&1
-sleep 3
+kwait
 check "a paused lane never escalates" "" "$(ks engine tick --repo "$K_REPO" 2>&1 | grep 'DO ps stuck')"
 
 echo "== stuck: a lane whose running agent works is not stuck by age =="
 jq '.agents.wk = {name: "claude-wk-impl", pane_id: "w3:p1", agent: "claude", agent_status: "working", state_change_seq: 1}' "$K_TMP/state.json" >"$K_TMP/s" && mv "$K_TMP/s" "$K_TMP/state.json"
 ks lane new --repo "$K_REPO" --lane wk --pattern solo --idea x --gate true >/dev/null
 ks lane node --repo "$K_REPO" --lane wk --node impl --status running --agent claude-wk-impl >/dev/null 2>&1
-sleep 3
+kwait
 check_absent "past the limit while its agent works: no recovery line" "DO wk stuck" "$(ks engine tick --repo "$K_REPO" 2>&1)"
-sleep 3
+kwait
 check_absent "and no question one more limit later" "ASK wk stuck" "$(ks engine tick --repo "$K_REPO" 2>&1)"
 check "no stuck question on the lane" "0" "$(kl wk '[(.questions // [])[] | select(.kind == "stuck")] | length')"
 jq '.agents.wk.agent_status = "idle"' "$K_TMP/state.json" >"$K_TMP/s" && mv "$K_TMP/s" "$K_TMP/state.json"
@@ -47,12 +61,12 @@ check "the agent stops: the age counts again" "DO wk stuck in working" "$(ks eng
 echo "== stuck: an answered stuck question is not asked again for the same run =="
 ks lane new --repo "$K_REPO" --lane an --pattern solo --idea x --gate true >/dev/null
 ks lane node --repo "$K_REPO" --lane an --node impl --status running --agent claude-an-impl >/dev/null 2>&1
-sleep 3
+kwait
 ks engine tick --repo "$K_REPO" >/dev/null 2>&1
-sleep 3
+kwait
 check "no progress: the user is asked" "ASK an stuck in working" "$(ks engine tick --repo "$K_REPO" 2>&1)"
 ks lane answer --repo "$K_REPO" --lane an --id "$(kl an '[.questions[] | select(.kind == "stuck")][0].id')" --text "not stuck, the agent is working" >/dev/null 2>&1
-sleep 3
+kwait
 check_absent "answered: not asked again for the same run" "ASK an stuck" "$(ks engine tick --repo "$K_REPO" 2>&1)"
 check "still one stuck question" "1" "$(kl an '[(.questions // [])[] | select(.kind == "stuck")] | length')"
 jq '.agents.an = {name: "claude-an-impl", pane_id: "w4:p1", agent: "claude", agent_status: "idle", state_change_seq: 1}' "$K_TMP/state.json" >"$K_TMP/s" && mv "$K_TMP/s" "$K_TMP/state.json"
@@ -61,7 +75,7 @@ check "the agent stops: asked again" "ASK an stuck in working" "$(ks engine tick
 echo "== stuck: a lane paused until another lane merges is not stuck =="
 ks lane new --repo "$K_REPO" --lane pu --pattern solo --idea x --gate true >/dev/null
 ks engine pause --repo "$K_REPO" --lane pu --until st >/dev/null 2>&1
-sleep 3
+kwait
 out="$(ks engine tick --repo "$K_REPO" 2>&1)"
 check_absent "no recovery line" "pu stuck" "$out"
 check "no question" "0" "$(kl pu '[(.questions // [])[] | select(.kind == "stuck")] | length')"
@@ -74,11 +88,11 @@ for nd in impl tests; do ks lane node --repo "$K_REPO" --lane lf --node "$nd" --
 ks session automerge on --repo "$K_REPO" --lane lf --session graph >/dev/null
 ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "the lane is landable" "landable" "$(kl lf .state)"
-sleep 3
+kwait
 out="$(ks engine tick --repo "$K_REPO" 2>&1)"
 check "unknown PR facts: the action refreshes them" "DO lf stuck in landable" "$out"
 check "naming the command and the fetcher's error" "refresh the GitHub facts: engine.sh facts --refresh --lane lf (PR facts unknown: no GitHub facts yet" "$out"
-sleep 3
+kwait
 out="$(ks engine tick --repo "$K_REPO" 2>&1)"
 check "one limit later: the action again" "refresh the GitHub facts" "$out"
 check_absent "not a question" "ASK lf" "$out"
@@ -93,15 +107,15 @@ ks lane node --repo "$K_REPO" --lane bl --node tests --status failed --result fa
 mkdir -p "$K_DIR/gates/bl"
 printf 'FAIL old thing\n' >"$K_DIR/gates/bl/tests.1.log"
 jq -n --arg l "$K_DIR/gates/bl/tests.1.log" --arg d "$K_REPO" '{lane: "bl", node: "tests", run: "1", log: $l, dir: $d, exit: 1}' >"$K_DIR/gates/bl/tests.json"
-sleep 3
+kwait
 out="$(ks engine tick --repo "$K_REPO" 2>&1)"
 check "a gate failing only on main's baseline: pause until main is fixed" "DO bl stuck in working" "$out"
 check "the action names the pause and the comparison" "pause until main is fixed: gate tests fails only on main's baseline (VS MAIN" "$out"
-sleep 3
+kwait
 check_absent "never a question" "ASK bl" "$(ks engine tick --repo "$K_REPO" 2>&1)"
 # a new failure is no known cause: the usual recovery, then the user
 printf 'FAIL new thing\n' >"$K_DIR/gates/bl/tests.1.log"
-sleep 3
+kwait
 check_absent "a failure not on main is not steered" "pause until main is fixed" "$(ks engine tick --repo "$K_REPO" 2>&1)"
 
 echo "== stuck: test_retry_loop_asks (the retry clock) =="
@@ -110,7 +124,7 @@ ks lane node --repo "$K_REPO" --lane rl --node impl --status "done" --result pas
 ks lane node --repo "$K_REPO" --lane rl --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
 ks lane retry --repo "$K_REPO" --lane rl --node tests >/dev/null 2>&1
 ks lane node --repo "$K_REPO" --lane rl --node impl --status running --agent claude-rl-impl >/dev/null 2>&1
-sleep 5
+kwait 121
 ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "a retry and the working plus reviewing limit: one advice question" "retried 1 times" "$(kl rl '[.questions[] | select(.kind == "advice" and .answer == null) | .text] | join(" ")')"
 check "it holds nothing (no needs)" "" "$(kl rl '.question')"
@@ -126,7 +140,7 @@ ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "withdrawn when the lane is landable" "0" "$(kl rl '[.questions[] | select(.kind == "advice" and .answer == null)] | length')"
 ks lane new --repo "$K_REPO" --lane nr --pattern solo --idea x --gate true >/dev/null
 ks lane node --repo "$K_REPO" --lane nr --node impl --status running --agent claude-nr-impl >/dev/null 2>&1
-sleep 5
+kwait 121
 ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "a long first round with no retry gets no advice question" "0" "$(kl nr '[.questions[] | select(.kind == "advice")] | length')"
 

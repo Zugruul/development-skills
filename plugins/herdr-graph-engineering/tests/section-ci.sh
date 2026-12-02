@@ -29,6 +29,14 @@ qc session automerge on --repo "$Q_REPO" --lane c >/dev/null
 echo "== ci: ignore-ci (M13) =="
 qgh c "$LINT"
 check "off: a failed check refuses" "CI checks not passed: lint" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+# status.sh --text names the checks as the panel does (item 11)
+check "status --text names each CI check of the pull request" "pr: #9 open · checks lint failure" "$(gh_stub_cache "$Q_REPO" "$Q_TMP"; qc status --text --repo "$Q_REPO" 2>&1)"
+# a read-only --text never waits on another tick's lock (item 12): a live holder, a 30 s wait
+sleep 60 & Q_HOLD=$!
+mkdir -p "$Q_REPO/.git/herdr-graph/.tick" && echo "$Q_HOLD" >"$Q_REPO/.git/herdr-graph/.tick/pid"
+Q_T0=$SECONDS; HERDR_GRAPH_TICK_WAIT=30 qc status --text --repo "$Q_REPO" >/dev/null 2>&1
+check "status --text does not wait on a held tick lock" "yes" "$([ $((SECONDS - Q_T0)) -lt 10 ] && echo yes || echo "no ($((SECONDS - Q_T0)) s)")"
+kill "$Q_HOLD" 2>/dev/null; wait "$Q_HOLD" 2>/dev/null; rm -rf "${Q_REPO:?}/.git/herdr-graph/.tick"
 qc session setting ignore-ci on --repo "$Q_REPO" --lane c >/dev/null
 out="$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 check "on for the lane: it merges" "MERGE READY c" "$out"
@@ -99,6 +107,14 @@ sk="$PLUGIN/skills/ignore-ci-gates/SKILL.md"
 check "it is an alias of the settings skill" "\`ignore-ci\`" "$(cat "$sk" 2>/dev/null)"
 check "which runs the one setting command" 'session.sh" setting' "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 check "and says GitHub's own rules still apply" "GitHub refuses the merge" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
+
+echo "== ci: a fresh head with no CI run yet is not green (item 31) =="
+mkdir -p "$Q_TMP/wt-c/.github/workflows" && echo "on: push" >"$Q_TMP/wt-c/.github/workflows/ci.yml"
+git -C "$Q_TMP/wt-c" add -A && git -C "$Q_TMP/wt-c" commit -q -m "ci: a workflow"
+for n in impl tests review; do qc lane node --repo "$Q_REPO" --lane c --node "$n" --status "done" --result pass >/dev/null 2>&1; done
+qgh c '[]'
+check "0 checks on a young head with workflows: it waits" "CI checks not passed: no CI run yet on head" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+check "past the grace it counts as no CI" "MERGE READY c" "$(HERDR_GRAPH_CI_GRACE=0 qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 
 for w in "$Q_TMP"/wt-*; do git -C "$Q_REPO" worktree remove --force "$w" 2>/dev/null; done
 rm -rf "$Q_TMP"

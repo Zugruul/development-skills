@@ -6,42 +6,76 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 
 ## Clients
 
-The orchestrator and every lane agent can each be Claude Code, Codex or OpenCode.
+The orchestrator and each lane agent can be Claude Code, Codex or OpenCode.
 
 | Client | Install |
 | --- | --- |
-| Claude Code | `claude plugin marketplace add Zugruul/development-skills`, then `claude plugin install herdr-graph-engineering@development-skills` (installs `herdr` too) |
-| Codex | `codex plugin marketplace add Zugruul/development-skills`, `codex plugin add herdr@development-skills` and `codex plugin add herdr-graph-engineering@development-skills` (Codex installs no dependency by itself). Then open `/hooks` and trust this plugin's hooks, and again after an update: until then none of them runs |
-| OpenCode | a clone, then `./install-skills.sh opencode --global`: the skills, and `opencode/herdr-graph.js` linked into OpenCode's plugin folder. Use `--global`: a lane agent works in a new worktree, which a project install does not reach |
+| Claude Code | `claude plugin marketplace add Zugruul/development-skills`, then `claude plugin install herdr-graph-engineering@development-skills`. This also installs `herdr` |
+| Codex | `codex plugin marketplace add Zugruul/development-skills`, `codex plugin add herdr@development-skills` and `codex plugin add herdr-graph-engineering@development-skills`. Codex installs no dependency by itself. Then open `/hooks` and trust the hooks of this plugin. Do this again after each update: until then, no hook runs |
+| OpenCode | A clone, then `./install-skills.sh opencode --global`. This installs the skills and links `opencode/herdr-graph.js` into the plugin folder of OpenCode. Use `--global`: a lane agent works in a new worktree, and a project install does not reach it |
 
-The graph side panel is a Herdr pane, the same for the three clients. It is the Ink panel (`panel/`) and needs Node.js 20 or later; without it the pane shows a clear error that names what is missing. The old bash panel is removed. See `panel/README.md`.
+The graph side panel is a Herdr pane. It is the same for the three clients. It is the Ink panel (`panel/`) and needs Node.js 20 or later. Without Node.js 20, the pane shows a clear error that names what is missing. The old bash panel is removed. See `panel/README.md`.
 
-Claude Code and Codex run `hooks/hooks.json`. OpenCode runs no command hooks, so the OpenCode plugin turns its events into the same script calls:
+Claude Code and Codex run `hooks/hooks.json`. OpenCode runs no command hooks. The OpenCode plugin turns its events into the same script calls:
 
 | What | Claude Code | Codex | OpenCode |
 | --- | --- | --- | --- |
 | A lane agent's result at turn end | `Stop` hook | `Stop` hook | `session.idle` |
-| Its question | `AskUserQuestion` hooks | `request_user_input` hooks, where Codex offers that tool; by default it asks in text, which its result line and screen report | `question.*` events |
+| Its question | `AskUserQuestion` hooks | `request_user_input` hooks, where Codex offers that tool. By default Codex asks in text; its result line and screen report the question | `question.*` events |
 | Its permission request | `PermissionRequest` hook | `PermissionRequest` hook | `permission.asked` |
-| Its client's own error | `StopFailure` hook | **Codex has no such hook**: the lane shows as `stopped` or from its screen, and the orchestrator reads the screen | `session.error` |
-| The orchestrator may not leave a question unasked; the AFK reminder | `Stop`, `UserPromptSubmit` hooks | the same hooks | `session.idle`, `chat.message` |
-| Waking the orchestrator | the waiter (`asyncRewake`) | **no waiter** (Codex ignores `asyncRewake`): the Herdr plugin's push | the waiter, run by the OpenCode plugin, which sends the message through OpenCode's API |
-| The resume block after a compaction | `PreCompact`, `SessionStart` hooks | the same hooks | the compaction events |
-| Asking you (TL;DR first: a short question, the detail one step away) | `AskUserQuestion`, the detail in each option's preview | a numbered block that ends the turn, the detail in a details file it names | `question`, the detail in a details file it names |
+| Its client's own error | `StopFailure` hook | **Codex has no such hook**. The lane shows as `stopped` or from its screen, and the orchestrator reads the screen | `session.error` |
+| The orchestrator must not leave a question unasked; the AFK reminder | `Stop`, `UserPromptSubmit` hooks | The same hooks | `session.idle`, `chat.message` |
+| Waking the orchestrator | The waiter (`asyncRewake`) | **No waiter** (Codex ignores `asyncRewake`). The push of the Herdr plugin wakes it | The waiter, run by the OpenCode plugin. It sends the message through the API of OpenCode |
+| The resume block after a compaction | `PreCompact`, `SessionStart` hooks | The same hooks | The compaction events |
+| Asking you (TL;DR first: a short question, the detail one step away) | `AskUserQuestion`, with the detail in the preview of each option | A numbered block that ends the turn, with the detail in a details file that it names | `question`, with the detail in a details file that it names |
 
-Without the OpenCode plugin, an OpenCode agent still works: its result file and its screen report (as for any client without hooks), the Herdr plugin wakes an orchestrator when it can read its input box and otherwise notifies you, and `resume.sh` is run by hand. The push types only into an input box it can recognise by its `❯` or `›` prompt; it was not checked against OpenCode's screen, so count on the plugin to wake an OpenCode orchestrator.
+An OpenCode agent works also without the OpenCode plugin:
 
-**`atomic` lanes** are YAML, bash and skill text, the same for all three clients. The implementer's `git push` runs under each client's own permission mode, which can stop it: the lane then waits on that question. Tested with local repositories, a stub `herdr` and a stub `gh` only: **not run** with a real Claude Code, Codex or OpenCode agent (it needs a test repository on GitHub that its owner approves), and not against GitHub itself, a fork included.
+- Its result file and its screen report its state, as for each client without hooks.
+- The Herdr plugin wakes an orchestrator when it can read its input box. Otherwise it notifies you.
+- You run `resume.sh` by hand.
 
-The Herdr panel is a Herdr pane run by the same Node program for all three clients: it reads lane files and never talks to a client. The hermetic tests cover it; no run with a real client was made, because no client takes part.
+The push types only into an input box that it can recognise by its `❯` or `›` prompt. Nobody checked the push against the screen of OpenCode. Thus, use the OpenCode plugin to wake an OpenCode orchestrator.
 
+**`atomic` lanes** are YAML, bash and skill text. They are the same for all three clients. The implementer's `git push` runs under the permission mode of each client, and that mode can stop it. The lane then waits on that question. Tests used only local repositories, a stub `herdr` and a stub `gh`. It was **not run** with a real Claude Code, Codex or OpenCode agent: that needs a test repository on GitHub that its owner approves. It was not run against GitHub itself, a fork included.
 
-**The browser check** (`browser-validator`, [Browser check](lane-types.md#browser-check)) uses the browser tool of the client its agent runs in: Claude Code, the Playwright MCP tools, else Claude in Chrome; Codex, a Playwright MCP server in its `config.toml`; OpenCode, a Playwright MCP server in `opencode.json`; any client, a `playwright` command already installed. A client with no browser tool ends the check `blocked`, never `fail`, and the lane goes on; the orchestrator may offer to run it again with another kind. Tested with the hermetic suite only (role text, the node, the result words, the env wait with a stub `gh`): **not run** with a real client driving a real browser.
+The Herdr panel is a Herdr pane. The same Node program runs it for all three clients. It reads lane files and never talks to a client. The hermetic tests cover it. No run with a real client was made, because no client takes part.
 
-For Herdr to read an agent's state natively, also run `herdr integration install <kind>` once for each client.
+**The browser check** (`browser-validator`, [Browser check](lane-types.md#browser-check)) uses the browser tool of the client that its agent runs in:
 
-**Tested** (2026-11, isolated config folders, a local mock model, a stub `herdr`): Claude Code 2.1.332: lane claim from `Stop`. Codex 0.165.0: the hooks loaded, lane claim, the unasked-question block. OpenCode 1.19.4: lane, question and permission claims, the unasked-question block, the waiter, the AFK reminder and the resume block. Not run with a real client: Codex's question, permission and compaction hooks (loaded, documented), and OpenCode's `session.error` (tested with a fake client). The plugin targets OpenCode 1.x; the plugin API that OpenCode's newer documentation describes is not tested.
+| Client | Browser tool |
+| --- | --- |
+| Claude Code | The Playwright MCP tools, else Claude in Chrome |
+| Codex | A Playwright MCP server in its `config.toml` |
+| OpenCode | A Playwright MCP server in `opencode.json` |
+| Any client | A `playwright` command that is already installed |
+
+A client with no browser tool ends the check `blocked`, never `fail`, and the lane goes on. The orchestrator may offer to run the check again with another kind. Tests used only the hermetic suite: the role text, the node, the result words, and the env wait with a stub `gh`. It was **not run** with a real client that drives a real browser.
+
+For Herdr to read the state of an agent natively, also run `herdr integration install <kind>` one time for each client.
+
+**Tested** (2026-11, isolated config folders, a local mock model, a stub `herdr`):
+
+| Client | Version | What was tested |
+| --- | --- | --- |
+| Claude Code | 2.1.332 | Lane claim from `Stop` |
+| Codex | 0.165.0 | The hooks loaded, lane claim, the unasked-question block |
+| OpenCode | 1.19.4 | Lane, question and permission claims, the unasked-question block, the waiter, the AFK reminder and the resume block |
+
+Not run with a real client:
+
+- The question, permission and compaction hooks of Codex. They loaded and are documented.
+- The `session.error` event of OpenCode. A fake client tested it.
+
+The plugin targets OpenCode 1.x. The plugin API that the newer documentation of OpenCode describes is not tested.
 
 ## Requirements
 
-The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `bash` 3.2 or later (macOS default; WSL on Windows), `jq`, `yq` ([mikefarah/yq](https://github.com/mikefarah/yq) v4) and `git`; `gh` for pull requests. Node.js 20 or later for the [Herdr panel](panel.md). No Python in the plugin's scripts. (The OpenCode plugin is JavaScript that only calls the bash scripts; its tests need `node`.)
+- The `herdr` plugin.
+- The `herdr` binary. The agent runs inside a Herdr pane.
+- `bash` 3.2 or later (the macOS default; WSL on Windows).
+- `jq`, `yq` ([mikefarah/yq](https://github.com/mikefarah/yq) v4) and `git`.
+- `gh` for pull requests.
+- Node.js 20 or later for the [Herdr panel](panel.md).
+
+The scripts of the plugin use no Python. The OpenCode plugin is JavaScript that only calls the bash scripts; its tests need `node`.
