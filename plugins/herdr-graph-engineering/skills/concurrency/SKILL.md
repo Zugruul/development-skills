@@ -17,7 +17,7 @@ An orchestrator has **no limit by default**: no maximum of open lanes, no maximu
 
 The user may say "keep at most N agents" (or N lanes). Then, for the rest of the session:
 
-- Count running agents (or open lanes) before starting one. At the cap, the new work waits as a **queued lane** (`lane.sh new ... --queued --after slot`, README "Queued lanes"), in the order it arrived. With `HERDR_GRAPH_CAP` set, the engine starts it when a slot is free; otherwise start it yourself (`lane.sh set --lane L --key after --value now`).
+- Count running agents (or open lanes) before starting one. At the cap, the new work waits as a **queued lane** (`lane.sh new ... --queued --after slot`, `docs/lane-types.md`, "Queued lanes"), in the order it arrived. With `HERDR_GRAPH_CAP` set, the engine starts it when a slot is free; otherwise start it yourself (`lane.sh set --lane L --key after --value now`).
 - Say so: every report lists the queue (`queued: lane-a, lane-b`) and why it waits ("cap of 3 agents reached").
 - When an agent finishes, the next queued lane starts (by the engine, or by you as above); say so. A lane that must wait for another lane's merge is queued with `--after merged:<lane>`.
 - The cap holds until the user lifts or changes it. Do not invent a cap yourself; you may suggest one when cost or attention calls for it.
