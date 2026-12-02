@@ -120,7 +120,7 @@ rec="$(jq -r '(.agents // {}) as $a | [(.graph | keys_unsorted[]) as $n | .nodes
 IFS=$'\t' read -r name kind sid <<<"$rec"
 [ -n "$kind" ] && [ -n "$sid" ] || no_agent "no kind and session id recorded for $name"
 case "$kind" in
-    claude) args=(--resume "$sid") ;;
+    claude) args=(--resume "$sid" --settings '{"idleCompaction":false}') ;; # no idle compaction (see kind.sh)
     codex) args=(resume "$sid") ;;
     opencode) args=(--session "$sid") ;;
     *) no_agent "no known way to resume a $kind agent (session id $sid)" ;;

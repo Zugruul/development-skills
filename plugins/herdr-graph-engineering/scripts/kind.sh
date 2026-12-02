@@ -143,10 +143,15 @@ else
 fi
 [ -z "$not" ] || [ "$pick" != "$not" ] || echo "SAME-KIND: $pick is also the implementer's kind; the report must say this review was same-model"
 
+# A lane agent of kind claude never compacts while idle (Claude Code's idleCompaction drops a brief
+# sent while it is idle) and gets no autocompact override: only the orchestrator compacts at its
+# share (autocompact.sh). The JSON holds no space, so engine.sh's word split keeps it one argument.
+# Codex and OpenCode have no idle compaction, so their arguments do not change.
 args=""
+[ "$pick" != claude ] || args="--settings {\"idleCompaction\":false}"
 if [ -n "$model" ]; then
     case "$pick" in
-        claude) args="--model $model" ;;
+        claude) args="$args --model $model" ;;
         opencode | codex) args="-m $model" ;;
     esac
 fi

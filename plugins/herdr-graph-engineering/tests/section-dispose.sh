@@ -97,7 +97,7 @@ printf '{}' >"$X_TMP/state.json"; : >"$X_TMP/calls.log"
 out="$(x restore --repo "$X_REPO" --lane c 2>&1)"
 check "the worktree is made again from the kept branch" "worktree create --cwd $X_REPO --branch feat/c --path $X_TMP/wt-c" "$(cat "$X_TMP/calls.log")"
 check "it is on that branch" "feat/c" "$(git -C "$X_TMP/wt-c" branch --show-current)"
-check "the agent resumes its recorded session" "agent start claude-c --kind claude --pane w-new1:p1 -- --resume sess-c" "$(cat "$X_TMP/calls.log")"
+check "the agent resumes its recorded session" "agent start claude-c --kind claude --pane w-new1:p1 -- --resume sess-c --settings {\"idleCompaction\":false}" "$(cat "$X_TMP/calls.log")"
 check "and says so" "AGENT claude-c (claude, session sess-c)" "$out"
 check "DONE" "done" "$(xsec c)"
 x cleanup check --repo "$X_REPO" --lane c >/dev/null 2>&1
