@@ -61,5 +61,38 @@ fi
 check "the user's lane file was not migrated" "null" "$(yq -r '.state' "$HM_USER_REPO/.git/herdr-graph/user-lane.yaml")"
 probe_home="$(cat "$HM_TMP/probe-home" 2>/dev/null)"
 check "the scratch is removed on exit" "gone" "$([ -n "$probe_home" ] && [ ! -e "$probe_home" ] && echo gone || echo "left: $probe_home")"
+echo "== hermetic: without /proc (macOS), the runner still stops what a section leaves =="
+# the runner finds a section's processes by its process group, not by a mark in their command lines:
+# a copy of it runs with HERDR_GRAPH_TEST_PROC at a missing folder (no /proc), and three probes leave
+# a detached child whose arguments do not name the mark: one exits, one hangs past its time limit,
+# one leaves an "engine.sh loop" that ignores TERM
+HM_C="$HM_TMP/plugin2"
+mkdir -p "$HM_C/tests" "$HM_TMP/fake"
+ln -s "$FIX" "$HM_C/tests/fixtures"
+cp "$PLUGIN/tests/run-tests.sh" "$PLUGIN/tests/_lib.sh" "$HM_C/tests/"
+printf 'trap "" TERM\nwhile :; do sleep 1; done\n' >"$HM_TMP/fake/engine.sh"
+cat >"$HM_C/tests/section-detach.sh" <<'PROBE'
+(sleep 3017 </dev/null >/dev/null 2>&1 & echo $! >"$HM_TMP/detach.pid")
+check "the detached child is in the section's process group" "$$" "$(ps -o pgid= -p "$(cat "$HM_TMP/detach.pid")" | tr -d ' ')"
+PROBE
+cat >"$HM_C/tests/section-hang.sh" <<'PROBE'
+(sleep 3018 </dev/null >/dev/null 2>&1 & echo $! >"$HM_TMP/hang.pid")
+sleep 60
+PROBE
+cat >"$HM_C/tests/section-loop.sh" <<'PROBE'
+(bash "$HM_TMP/fake/engine.sh" loop </dev/null >/dev/null 2>&1 & echo $! >"$HM_TMP/loop.pid")
+check "the loop runs" "yes" "$(sleep 0.3; kill -0 "$(cat "$HM_TMP/loop.pid")" 2>/dev/null && echo yes)"
+PROBE
+out="$(export HM_TMP; HERDR_GRAPH_TEST_PROC="$HM_TMP/no-proc" bash "$HM_C/tests/run-tests.sh" --timeout 5 --jobs 3 2>&1)"
+sleep 0.5
+hm_alive() { local p; p="$(cat "$HM_TMP/$1.pid" 2>/dev/null)"; [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "alive: $p" || echo gone; }
+check "no /proc: the section that exits passes" "SECTION detach" "$(grep '^SECTION detach' <<<"$out" | grep ' ok$')"
+check "no /proc: its detached child is stopped when it ends" "gone" "$(hm_alive detach)"
+check "no /proc: the hanging section times out" "FAIL hang: timed out after 5 s" "$out"
+check "no /proc: its detached child is stopped with it" "gone" "$(hm_alive hang)"
+check "no /proc: the loop left running is a FAIL of the suite" "FAIL suite: an engine.sh loop of a test still runs after its section: $(cat "$HM_TMP/loop.pid" 2>/dev/null) " "$out"
+check "no /proc: and it is stopped" "gone" "$(hm_alive loop)"
+for f in detach hang loop; do p="$(cat "$HM_TMP/$f.pid" 2>/dev/null)"; [ -z "$p" ] || kill -9 "$p" 2>/dev/null; done
+
 rm -rf "$HM_TMP"
-unset -f hm_sum
+unset -f hm_sum hm_alive

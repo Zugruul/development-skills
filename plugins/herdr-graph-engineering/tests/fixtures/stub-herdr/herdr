@@ -126,12 +126,14 @@ case "$cmd" in
         ok '{"type":"prompt_submitted"}' ;;
     "pane run")
         # Records the typed text. With state.pane_exec true the stub's "shell" runs it for real,
-        # detached, in the caller's directory, its output appended to $HERDR_STUB_DIR/pane-<pane>.out
+        # detached, in the pane's folder (the --cwd its tab was made with) or else the caller's directory,
+        # its output appended to $HERDR_STUB_DIR/pane-<pane>.out
         # (what `pane read` and `pane wait-output` see, after any state.panes[p].lines).
         pane="$3" text="${4:-}"
         save "$(st | jq -c --arg p "$pane" --arg t "$text" '.panes[$p].typed += [$t]')"
         if [ "$(st | jq -r '.pane_exec // false')" = true ]; then
-            nohup bash -c "$text" >>"$d/pane-${pane//[^A-Za-z0-9]/_}.out" 2>&1 </dev/null &
+            pcwd="$(st | jq -r --arg p "$pane" '[(.pane_list // [])[] | select(.pane_id == $p) | .cwd // empty][0] // ""')"
+            (cd "${pcwd:-.}" 2>/dev/null || :; nohup bash -c "$text" >>"$d/pane-${pane//[^A-Za-z0-9]/_}.out" 2>&1 </dev/null &)
         fi
         ok '{"type":"pane_run"}' ;;
     "pane read")
@@ -243,12 +245,12 @@ case "$cmd" in
     # state.tabs_closed (the call is in calls.log too).
     "tab create")
         # A new tab gets tab id <ws>:t<n> and a root pane <ws>:p<n+10>, so the two ids differ.
-        w="$(opt --workspace "$@")"
-        new="$(st | jq -c --arg w "$w" '
+        w="$(opt --workspace "$@")" cwd="$(opt --cwd "$@")"
+        new="$(st | jq -c --arg w "$w" --arg c "$cwd" '
             ([(.tabs // {})[] | select(.workspace_id == $w)] | length + 2) as $n
             | {tab_id: "\($w):t\($n)", workspace_id: $w, number: $n, agent_status: "unknown", label: "x"} as $t
             | .tabs[$t.tab_id] = $t
-            | .pane_list += [{pane_id: "\($w):p\($n + 10)", tab_id: $t.tab_id, workspace_id: $w}]
+            | .pane_list += [{pane_id: "\($w):p\($n + 10)", tab_id: $t.tab_id, workspace_id: $w} + (if $c != "" then {cwd: $c} else {} end)]
             | .last_tab = $t | .last_pane = "\($w):p\($n + 10)"')"
         save "$new"
         ok "$(printf '%s' "$new" | jq -c '{type: "tab_created", tab: .last_tab, root_pane: {pane_id: .last_pane}}')" ;;

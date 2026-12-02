@@ -52,6 +52,8 @@ check "a working agent's lane is working" "working" "$(sect busy)"
 check "a finished agent not yet read stays working until drift.sh reads it" "working" "$(sect fin)"
 
 echo "== drift: drift.sh reads the finished agents and prints the mismatches =="
+# the stopped agent was nudged once (engine.sh nudge_stopped, #716): a tick inside drift.sh does not prompt it again
+lane_nudged_fixture dg "$D_REPO" quiet investigate
 : >"$D_TMP/calls.log"
 before="$(cat "$D_DIR"/*.yaml | shasum)"
 out="$(dg drift --repo "$D_REPO")"; rc=$?

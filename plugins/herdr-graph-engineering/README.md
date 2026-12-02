@@ -72,6 +72,7 @@ The `herdr` plugin, the `herdr` binary (the agent runs inside a Herdr pane), `ba
 | `auto-compact` | `on [percentage]`, `off` or `status`: compacts the orchestrator's chat by itself at a share of its context, 40% recommended (the orchestrator asks once at its start). It writes only the local settings of the folder the orchestrator starts in, after a backup; lane agents keep the default. Off by default |
 | `ignore-ci-gates` | `on`, `off` or `status`, for the repositories, the session or one lane: while on, a failed or running GitHub CI check does not stop auto-merge (`src/ci.sh`); the local gate stays the gate, and a check GitHub itself requires still makes GitHub refuse the merge. A committed `.herdr-graph/settings.yaml` may set `ignore-ci`, `gate` and `gate-policy` for a repository; any other key there is ignored |
 | `gate-policy` | a preset (`hotfix`, `fast`, `strict`, `ci-only`), `custom --text "..."`, `status` or `clear`, for the session, one repository, one lane type (`--pattern`) or one lane (the narrowest wins): what must pass locally before a lane's agent pushes and reports done, and what must hold on GitHub before the lane is landable. Each lane type has a default; `status` and the SETTINGS block show one row per lane type with where its value comes from. A set policy maps onto `ignore-ci` and `ci-local`, whose explicit values win ([`references/gate-policy.md`](references/gate-policy.md)) |
+| `settings gates off` | `on` (default), `off`, `status` or `clear`, for the session, one repository or one lane (`session.sh setting gates`): while off, the engine records each ready gate node as skipped by the setting ("gates off") instead of starting it; `merge.sh` counts that skip as passed and says `(gates off)` in its MERGED line and its record; every other merge check stays |
 | `feedback-loop` | Turns the feedback loop on or off for the session (off by default): before a lane is cleaned up, the orchestrator and the lane's agents note how the whole flow could have been better; and how the repository's documentation could have helped more; general lessons, never task details, become improvement pull requests to this plugin or to that documentation |
 
 ## The engine
@@ -539,7 +540,7 @@ The orchestrate skill runs `autocompact.sh check` at the start; when it is not o
 bash plugins/herdr-graph-engineering/tests/run-tests.sh
 ```
 
-Hermetic: throwaway repositories and a stub `herdr`; no live session.
+Hermetic: throwaway repositories and a stub `herdr`; no live session. Each `section-*.sh` runs in its own process, the largest first, as many at a time as the machine has CPUs (`--jobs N`, `HERDR_GRAPH_TEST_JOBS`), each with a hard time limit (`--timeout S`, `HERDR_GRAPH_TEST_TIMEOUT`, default 900 s) that ends in one FAIL line. Name sections to run only those: `run-tests.sh gate e2e-code`. Each section prints a `SECTION <name> <seconds>s` line, and the run ends with the 10 slowest. The `section-e2e-*.sh` sections (helpers in `tests/_e2e.sh`) drive every lane type from `lane.sh new` to closed through the real `engine.sh tick`, with stub herdr, gh and agents; a check marked `KNOWN` is a real engine bug kept visible, not counted, and fails once the bug is fixed.
 
 ## Next
 

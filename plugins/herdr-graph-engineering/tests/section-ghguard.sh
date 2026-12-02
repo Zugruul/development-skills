@@ -25,8 +25,12 @@ gclear() { : >"$G_GH/gh.log"; rm -f "$G_STATE/herdr-graph/gh-refused.log"; }
 # none of this section's scripts still running (a burst of events runs in the background)
 gidle() {
     local i=0
-    # shellcheck disable=SC2009  # pgrep -f cannot exclude the loop by its whole command line
-    while [ "$i" -lt 300 ] && ps -ax -o command= 2>/dev/null | grep -F "$G_SCR/" | grep -vqF "engine.sh loop"; do sleep 0.2; i=$((i + 1)); done
+    # a script of this section is one that bash runs from $G_SCR. The folder reaches awk through the
+    # environment: a grep for it would find its own command line, and every wait ran its full 60 s
+    while [ "$i" -lt 300 ] && ps -ax -o command= 2>/dev/null |
+        GW="bash $G_SCR/" awk 'index($0, ENVIRON["GW"]) == 1 && index($0, "engine.sh loop") == 0 { f = 1 } END { exit !f }'; do
+        sleep 0.2; i=$((i + 1))
+    done
 }
 
 # the fixture: an orchestrator, 8 lanes each with its own open pull request, a bot in its definition

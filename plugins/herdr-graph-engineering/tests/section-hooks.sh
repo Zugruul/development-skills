@@ -23,7 +23,9 @@ run="$(hs lane show --repo "$H_REPO" --lane h --json | jq -r .nodes.investigate.
 echo "== hooks: a foreign pane costs nothing =="
 mkdir -p "$H_TMP/spy"
 for t in yq herdr jq git; do printf '#!/bin/sh\necho %s >>"%s/spy.log"\n' "$t" "$H_TMP" >"$H_TMP/spy/$t"; chmod +x "$H_TMP/spy/$t"; done
-out="$(printf '{"last_assistant_message":"NODE investigate RESULT: pass a"}' | PATH="$H_TMP/spy:$PATH" HERDR_PANE_ID=w7:p7 XDG_STATE_HOME="$H_TMP/state" bash "$PLUGIN/scripts/hook.sh" stop 2>&1)"; rc=$?
+# the hook's own exit code: it may end before it reads its input, and the writer's broken pipe is
+# not the hook's (pipefail would report it)
+out="$(printf '{"last_assistant_message":"NODE investigate RESULT: pass a"}' 2>/dev/null | PATH="$H_TMP/spy:$PATH" HERDR_PANE_ID=w7:p7 XDG_STATE_HOME="$H_TMP/state" bash "$PLUGIN/scripts/hook.sh" stop 2>&1; exit "${PIPESTATUS[1]}")"; rc=$?
 check_rc "it exits 0" 0 "$rc"
 check "printing nothing" "[]" "[$out]"
 check "and calls no yq, herdr, jq or git" "[]" "[$(cat "$H_TMP/spy.log" 2>/dev/null)]"

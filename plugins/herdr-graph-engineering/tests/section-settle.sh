@@ -84,6 +84,9 @@ check "recorded with by and the words" "user skip the gate, CI is down" "$(sl b 
 st_ lane node --repo "$S_REPO" --lane b --node review --status "done" --result pass >/dev/null 2>&1
 st_ lane node --repo "$S_REPO" --lane b --node review-post --status skipped >/dev/null 2>&1
 st_ session automerge on --repo "$S_REPO" --lane b >/dev/null 2>&1
+# the tick of the last write skips browser (input url not given, #706) after it computed the state:
+# the next tick moves the lane (--no-gh: no merge in this tick)
+st_ engine tick --repo "$S_REPO" --no-gh >/dev/null 2>&1
 check "with the gate skipped by the user the lane is landable" "landable" "$(sl b .state)"
 check "merge.sh counts the skip" "" "$(st_ merge check --repo "$S_REPO" --lane b 2>&1 | grep -o 'nodes not passed: tests')"
 st_ lane node --repo "$S_REPO" --lane b --node tests --status skipped >/dev/null 2>&1

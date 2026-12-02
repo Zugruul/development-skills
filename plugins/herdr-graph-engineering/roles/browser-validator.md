@@ -47,6 +47,7 @@ Then the URL checked (and the environment, when the brief named one), the checkl
 
 ## Ask
 When you need a decision, or a person for an SSO prompt, a code or a phone call, stop and ask it in this pane, then wait.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
 
 ## End
 Your last line, alone, exactly:

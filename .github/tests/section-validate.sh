@@ -41,7 +41,12 @@ check_rc "a failing plugin suite fails" 1 "$rc"
 check "with the FAIL line" "FAIL bash plugins/p1/tests/run-tests.sh" "$out"
 rm "$V_TMP/bin/shellcheck"; git -C "$V_R" checkout -q -- .
 vchange nosc .github/scripts/check-marketplaces.sh
-out="$(vrun)"; rc=$?
+# a PATH with only the tools the script runs: a machine may have its own shellcheck in /usr/bin
+# (the CI runner image does), so /usr/bin and /bin stay out of it
+mkdir -p "$V_TMP/nosc"
+for t in bash sh env git grep sed sort cat dirname; do ln -sf "$(command -v "$t")" "$V_TMP/nosc/$t"; done
+out="$(: >"$V_TMP/calls"; cd "$V_R" && PATH="$V_TMP/bin:$V_TMP/nosc" bash .github/scripts/validate-changed.sh main 2>&1)"; rc=$?
 check_rc "a missing shellcheck is a failure, not a skip" 1 "$rc"
+check "it says shellcheck is not installed" "FAIL shellcheck: not installed" "$out"
 rm -rf "$V_TMP"
 unset -f vg vrun vchange

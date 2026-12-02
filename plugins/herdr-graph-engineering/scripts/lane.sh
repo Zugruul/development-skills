@@ -140,9 +140,11 @@
 #                                                 table has no such move, for closed without --closed (a file in
 #                                                 closed/: engine.sh close), and from closed without a restore. Sets
 #                                                 state_since and appends "state A -> B: reason".
-#   lane.sh node ... --status skipped [--by user|merge|when|agent|blocked] [--text WORDS]   who skipped it: a skip by the
+#   lane.sh node ... --status skipped [--by user|merge|when|agent|blocked|setting] [--text WORDS]   who skipped it: a skip by the
 #                                                 user (with the user's words) counts as passed for every move and
-#                                                 for merge.sh; by merge: the lane's pull request merged first
+#                                                 for merge.sh; by merge: the lane's pull request merged first; by setting:
+#                                                 a gate the engine skipped while the gates setting is off ("gates
+#                                                 off"), passed for a gate node only
 #   lane.sh own --lane L --kind agent|tab|workspace|worktree (--intent [--id ...] | --id ID [--pane P]
 #               [--workspace W] [--path DIR] | --entry N --failed TEXT | --entry N --released TEXT
 #               | --entry N --transferred QID | --entry N --owned-by TEXT [--id ...] | --entry N --not-ours)
@@ -687,10 +689,10 @@ node)
         die "--goal, --why, --brief and --from go only with --status running" 2
     fi
     case "$why" in '' | follow-up | finding | user | rerun) ;; *) die "--why must be follow-up, finding, user or rerun" 2 ;; esac
-    case "$by" in '' | user | merge | when | agent | blocked) ;; *) die "--by must be user, merge, when, agent or blocked" 2 ;; esac
+    case "$by" in '' | user | merge | when | agent | blocked | setting) ;; *) die "--by must be user, merge, when, agent, blocked or setting" 2 ;; esac
     [ -z "$by" ] || [ "$status" = skipped ] || die "--by goes only with --status skipped" 2
     [ "$by" != user ] || [ -n "$text" ] || die "a skip by the user keeps the user's words: pass --text" 2
-    case "$by" in agent | blocked) [ -n "$text" ] || die "a skip by $by keeps the reason: pass --text" 2 ;; esac
+    case "$by" in agent | blocked | setting) [ -n "$text" ] || die "a skip by $by keeps the reason: pass --text" 2 ;; esac
     [ -z "$why" ] || [ -n "$goal" ] || die "--why goes only with --goal" 2
     [ -z "$goal" ] || goal_check --goal "$goal" 160
     [ -z "$brief" ] || goal_check --brief "$brief" 1024

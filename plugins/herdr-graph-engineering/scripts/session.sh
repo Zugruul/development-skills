@@ -14,7 +14,12 @@
 #
 # Usage (every command takes --session NAME, default graph):
 #   session.sh set --key orchestrator|pane|scratch --value V
-#   session.sh set --key feedback --value on|off   the feedback loop for this session (off by default)
+#   session.sh set --key feedback --value on|#                                         turns the default off
+#   session.sh gates on|off|status|clear [--repo DIR [--lane L]]
+#                                         gates (each ready gate node runs): ON by default; off: the engine
+#                                         records a ready gate skipped by the setting ("gates off") and merge.sh
+#                                         counts that skip as passed; scopes as automerge
+#   session.sh setting NAME on|off|status|clear   the feedback loop for this session (off by default)
 #   session.sh afk on [--tiers 1|1,2] [--cleanup] [--lanes A,B] [--no-queued] [--until ISO-TIME]
 #   session.sh afk off | status           AFK (off by default; only the afk skill sets it). Default scope:
 #                                         tiers 1,2, all lanes, queued ideas (still only under a standing
@@ -37,7 +42,7 @@
 #                                         turns the default off
 #   session.sh setting NAME on|off|status|clear [--repo DIR [--lane L]]
 #                                         the one command for every setting: afk, auto-ask, auto-merge, auto-done,
-#                                         auto-close, close-on-merge, prune, auto-update, feedback, ignore-ci, ci-local (the toggle
+#                                         auto-close, close-on-merge, prune, auto-update, feedback, ignore-ci, ci-local, gates (the toggle
 #                                         commands are its aliases). Below every session level, the committed
 #                                         <checkout>/.herdr-graph/settings.yaml gives ignore-ci (and gate);
 #                                         any other key there is ignored and said (repo_setting)
@@ -91,7 +96,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="session.sh set|add|del|show|path|find|rename-lane|migrate-queued|setting|afk|autoask|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gate-policy [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|show|path|find|rename-lane|migrate-queued|setting|afk|autoask|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until=""
@@ -135,7 +140,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    afk | autoask | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gate-policy) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    afk | autoask | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -278,8 +283,8 @@ setting)
         afk) exec bash "$0" afk "$value" "${rest[@]}" ;;
         auto-ask) exec bash "$0" autoask "$value" "${rest[@]}" ;;
         feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" "${rest[@]}" ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
-        prune | ignore-ci | ci-local | gate-policy) exec bash "$0" "$name" "$value" "${rest[@]}" ;;
-        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|ignore-ci|ci-local|gate-policy on|off|status [--repo DIR [--lane L]] (gate-policy: a preset, custom --text T, status or clear; --pattern TYPE)" ;;
+        prune | ignore-ci | ci-local | gates | gate-policy) exec bash "$0" "$name" "$value" "${rest[@]}" ;;
+        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|ignore-ci|ci-local|gates|gate-policy on|off|status [--repo DIR [--lane L]] (gate-policy: a preset, custom --text T, status or clear; --pattern TYPE)" ;;
     esac ;;
 autoask)
     [ -z "$repo$lane" ] || die "auto-ask has the session scope only: no --repo or --lane" 2
@@ -288,7 +293,7 @@ autoask)
         status) printf 'AUTO-ASK %s\n' "$(autoask_state "$session")" ;;
         *) usage "session.sh autoask on|off|status" ;;
     esac ;;
-automerge | autodone | autoclose | closeonmerge | prune | ignore-ci | ci-local)
+automerge | autodone | autoclose | closeonmerge | prune | ignore-ci | ci-local | gates)
     root=""
     if [ -n "$repo" ] || [ -n "$lane" ]; then
         entry="$(repo_entry "${repo:-$(pwd)}")" || die "${repo:-$(pwd)} is not in a git repository" 2
