@@ -71,7 +71,7 @@ test('PTY: at the end of a tall list, view.json rewrites never clear the screen'
 
 // Ghost lines: Ink 6.8's incremental redraw moved up one line less than it drew
 // once the frame was shorter than the pane, so every render left a line behind.
-test('PTY: after expanding a done lane and several renders, no line shows twice', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
+test('PTY: after expanding a done lane and several renders, no line shows twice and the frame follows new snapshots', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
   const COLS = 50;
   const ROWS = 20;
   const dir = mkdtempSync(join(tmpdir(), 'panel-ghost-'));
@@ -110,6 +110,17 @@ test('PTY: after expanding a done lane and several renders, no line shows twice'
     assert.equal(lines.filter((l) => /need you|view \d/.test(l)).length, 1, `the footer shows once:\n${shown}`);
     const text2 = lines.filter((l) => l.trim() !== '' && !/^[\s─│]*$/.test(l));
     assert.equal(new Set(text2).size, text2.length, `no line twice:\n${shown}`);
+    // the "stuck" panel: the frame follows new snapshots (the lane closes, then leaves the list)
+    const screenNow = (): string[] => { const s = new Screen(ROWS, COLS); s.write(out); return s.lines(); };
+    writeFileSync(view, JSON.stringify([{...done, section: 'closed', closed: '2026-11-30T18:00:00Z'}]));
+    await sleep(1200);
+    let now = screenNow();
+    assert.equal(now.filter((l) => l.includes('CLOSED (1)')).length, 1, `the lane shows under CLOSED:\n${now.join('\n')}`);
+    assert.ok(!now.some((l) => l.includes('DONE (1)')), `no DONE header left behind:\n${now.join('\n')}`);
+    writeFileSync(view, JSON.stringify([]));
+    await sleep(1200);
+    now = screenNow();
+    assert.ok(!now.some((l) => /panel-pointer|#730|CLOSED/.test(l)), `the removed lane leaves the screen:\n${now.join('\n')}`);
     assert.equal(out.slice(from).split('\x1b[2J').length - 1, 0, 'no full-screen clear after the first frame');
   } finally {
     child.stdin.write('\x03');
