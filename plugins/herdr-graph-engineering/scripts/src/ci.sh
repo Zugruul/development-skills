@@ -11,6 +11,8 @@
 # refuse the merge, and merge.sh reports that.
 # Needs: $repo, gh_read and the cache helpers (src/gh.sh), and setting_state (src/afk.sh).
 # shellcheck disable=SC2154,SC2034  # $repo comes from merge.sh; merge.sh reads the CI_ results
+# A head younger than HERDR_GRAPH_CI_GRACE seconds (900) with no check at all, in a repository with
+# workflows at that head, has "no CI run yet": it counts as a check that still runs, never as green.
 # Sets CI_FAILED (names that block), CI_RUNNING (1 when every blocking one still runs), CI_SKIPPED
 # (names with their reason, "lint (ignore-ci)" / "build (billing)") and CI_BILLED (names skipped for
 # billing).
@@ -63,5 +65,16 @@ ci_verdict() { # pr-json session repo-root lane
             [ "$verdict_of" = run ] || CI_RUNNING=0
         fi
     done <<<"$checks"
+    # a fresh head with no check yet is not green: GitHub may start its CI run minutes after the push.
+    # When the repository has workflows at that head and its commit is younger than
+    # HERDR_GRAPH_CI_GRACE seconds (900), "no CI run yet" counts as a check that still runs
+    local h t
+    h="$(jq -r '.headRefOid // ""' <<<"$pj")"
+    if [ "$ignore" -eq 0 ] && [ -n "$h" ] && [ "$(jq '(.statusCheckRollup // []) | length' <<<"$pj")" = 0 ] &&
+        [ -n "$(git -C "$3" ls-tree --name-only "$h" .github/workflows/ 2>/dev/null)" ] &&
+        t="$(git -C "$3" log -1 --format=%ct "$h" 2>/dev/null)" && [ -n "$t" ] &&
+        [ $(($(date +%s) - t)) -lt "${HERDR_GRAPH_CI_GRACE:-900}" ]; then
+        CI_FAILED="no CI run yet on head ${h:0:7}" CI_RUNNING=1
+    fi
     return 0
 }
