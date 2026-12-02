@@ -14,7 +14,6 @@ printf '.env\nbuild/\n' >>"$K_REPO/.git/info/exclude"
 K_DIR="$K_REPO/.git/herdr-graph"
 K_STATE_OLD="$XDG_STATE_HOME"; export XDG_STATE_HOME="$K_TMP/state" XDG_CONFIG_HOME="$K_TMP/config"
 k() { local s="$1"; shift; (cd "$K_REPO" && env -u HERDR_GRAPH_IN_TICK PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$K_TMP" GRAPH_GH=/nonexistent HERDR_ENV=1 HERDR_PANE_ID=w1:p1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
-kl() { yq -r "$2" "$K_DIR/$1.yaml"; }
 k session set --key pane --value w1:p1 >/dev/null
 k session set --key orchestrator --value graph >/dev/null
 kstate() { # lane: the stub knows the lane's workspace and its checkout
@@ -72,7 +71,7 @@ rm -f "$K_TMP/wt-c/.env"
 jq --arg c "$K_TMP/wt-c" '.agents = {a: {name: "claude-c-impl", pane_id: "w-c:p1", agent: "claude", agent_status: "working", cwd: $c}}' "$K_TMP/state.json" >"$K_TMP/s" && mv "$K_TMP/s" "$K_TMP/state.json"
 kwait "an agent that works in the folder" c "6. no agent works in the folder and no other lane uses it"
 kstate c
-k lane ask --repo "$K_REPO" --lane c --kind human --text "one more thing?" >/dev/null
+yq -i '.questions += [{"id": 9, "text": "one more thing?", "kind": "human", "answer": null}]' "$K_DIR/c.yaml"
 kwait "an open question" c "7. no other question is open and the feedback is collected"
 yq -i '.questions = []' "$K_DIR/c.yaml"
 yq -i '(.owned[] | select(.kind == "worktree")).path = "'"$K_REPO"'"' "$K_DIR/c.yaml"
@@ -82,10 +81,10 @@ kwait "an adopted checkout" c "8. the folder is a linked worktree, not a main or
 yq -i 'del((.owned[] | select(.kind == "worktree")).adopted)' "$K_DIR/c.yaml"
 
 echo "== afkcleanup: a report lane and a merged-early lane always wait =="
-klane rv review
-kwait "a review lane" rv "never for a review or report lane"
+klane rv investigate
+kwait "a report lane (investigate)" rv "never for a review or report lane"
 klane me
-k lane ask --repo "$K_REPO" --lane me --kind merged-early --text "merged early" >/dev/null
+yq -i '.questions += [{"id": 9, "text": "merged early", "kind": "merged-early", "answer": null}]' "$K_DIR/me.yaml"
 kwait "a merged-early lane" me "never for a merged-early, blocked, kept or dismissed lane"
 
 echo "== afkcleanup: all nine hold: removed, recorded, never with --force =="
@@ -106,4 +105,4 @@ check_absent "the settings doc no longer says the checks are missing" "does not 
 for w in c rv me; do git -C "$K_REPO" worktree remove --force "$K_TMP/wt-$w" >/dev/null 2>&1; done
 rm -rf "${K_TMP:?}"
 export XDG_STATE_HOME="$K_STATE_OLD"; unset XDG_CONFIG_HOME
-unset -f k kl kstate klane kwait
+unset -f k kstate klane kwait
