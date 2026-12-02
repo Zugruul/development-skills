@@ -790,9 +790,10 @@ auto_record() {
                 why="$url"
                 printf 'DO %s record %s %s %s; why: %s\n' "$n" "$node" "$kind" "${ref:--}" "${why:-recording it failed}"
             fi
-        elif [ "$kind" = pass ] && [ "$role" = poster ]; then
-            # a post step is done only after post-check.sh verified the post (lane.sh refuses it
-            # before): the DO line names that check, filled in from the poster's report and the round
+        elif [ "$kind" = pass ] && [ "$role" = poster ] &&
+            ! jq -e --arg n "$node" '(.nodes[$n].posted.run // "") != "" and .nodes[$n].posted.run == (.nodes[$n].run // "")' >/dev/null <<<"$lj"; then
+            # a post step is done only after post-check.sh verified the post of this run (lane.sh
+            # refuses it before; a verified one is recorded below): the DO line names that check, filled in from the poster's report and the round
             post_check_do "$r" "$n" "$node" "$ref" "$lj"
         elif [ -n "$role" ] && { { [ -n "$ref" ] && [ -f "$ref" ]; } || [ "$src" = report ]; } &&
             record_node "$r" "$n" "$sess" "$node" "$ref" "its agent finished with its report" "$kind"; then
@@ -1611,10 +1612,11 @@ start_node() {
     done
     lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" >/dev/null
     fi
-    run="$(lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --agent "$name" --tab "$tab" --kind "$kind" 2>/dev/null | awk '/^RUN/ {print $2}')"
-    # the brief: the role file's body, then the node's brief with its inputs filled (raw text)
+    # the brief: the role file's body, then the node's brief with its inputs filled (raw text); its
+    # report path is the node's output, so its result file and a monitor's check log are read
     mkdir -p "$(lane_dir "$r")/reports"
     bf="$(lane_dir "$r")/reports/$n-$node-$(date -u +%Y%m%dT%H%M%S)"
+    run="$(lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --agent "$name" --tab "$tab" --kind "$kind" --output "$bf.md" 2>/dev/null | awk '/^RUN/ {print $2}')"
     brief="$(resolve roles "$role" "$r" 2>/dev/null | cut -f1)"
     {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
