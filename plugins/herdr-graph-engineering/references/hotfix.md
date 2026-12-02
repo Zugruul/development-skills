@@ -11,7 +11,7 @@ The `hotfix` pattern (`patterns/hotfix.yaml`) is for a fix that must reach the b
 
 ## What merge.sh still checks for a hotfix lane
 
-`merge.sh` drops two conditions for a lane whose stored pattern is `hotfix`: a gate in the graph, and a CI pass (CI is not waited for; the merge line names the checks that did not pass). Everything else holds:
+`merge.sh` drops two conditions for a lane whose stored pattern is `hotfix`: a gate in the graph, and a CI pass (CI that still runs is not waited for; the merge line names those checks). A CI check that failed still blocks the merge: with no gate, CI is the only check of the change. Everything else holds:
 
 - auto-merge on for the lane;
 - the pull request recorded, open, from the lane's branch, at the checkout's head; the checkout clean;

@@ -49,8 +49,8 @@
 #   (the lane is done); the pull request is open, from the lane's branch, at the checkout's head,
 #   the checkout clean; no changes requested or review required; no conflict; every CI check
 #   passed (but see billing, below).
-# A hotfix lane (stored pattern hotfix): no gate is needed and CI is not waited for (its implementer
-# reviewed its own diff once); a node marked after_merge (its assert) is left out. Everything else
+# A hotfix lane (stored pattern hotfix): no gate is needed and CI that still runs is not waited for
+# (its implementer reviewed its own diff once), but a CI check that failed blocks it; a node marked after_merge (its assert) is left out. Everything else
 # holds: the recorded pull request, a clean pushed checkout, the version above the base, no conflict,
 # no changes requested, GitHub's own rules.
 # --method: squash by default; for an atomic lane (stored pattern atomic) rebase, and it checks,
@@ -503,9 +503,10 @@ pj_merge() {
     case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE) ;; CONFLICTING) no "the pull request has a conflict" "merge $base into the branch, resolve, push" ;; *) no "GitHub has not said yet whether it can merge" "sweep again later" land ;; esac
     # whether each GitHub check counts: billing and ignore-ci (src/ci.sh, the one place)
     ci_verdict "$pj" "$session" "$repo" "$lane"
-    # a hotfix lane does not wait for CI (it ignores the gates); GitHub's own required checks still hold
+    # a hotfix lane does not wait for CI that still runs (it has no gate); a check that failed blocks
+    # it like any lane (a shellcheck finding is a failed CI job); GitHub's required checks still hold
     hotci=""
-    if [ "$pattern" = hotfix ] && [ -n "$CI_FAILED" ]; then
+    if [ "$pattern" = hotfix ] && [ -n "$CI_FAILED" ] && [ "$CI_RUNNING" -eq 1 ]; then
         hotci="$CI_FAILED" CI_FAILED="" CI_RUNNING=0
     fi
     [ "$CI_RUNNING" -eq 0 ] || land=land
@@ -521,7 +522,7 @@ pj_merge() {
             passed="every CI check that counts passed; skipped: $CI_SKIPPED"
         fi
     fi
-    [ -z "$hotci" ] || { skipped="$skipped (CI not waited for, hotfix: $hotci)"; passed="it is a hotfix lane, which does not wait for CI (not passed: $hotci)"; }
+    [ -z "$hotci" ] || { skipped="$skipped (CI not waited for, hotfix: $hotci)"; passed="it is a hotfix lane, which does not wait for CI (still running: $hotci)"; }
 }
 pj_merge
 
