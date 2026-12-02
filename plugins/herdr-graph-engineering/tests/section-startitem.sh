@@ -18,6 +18,8 @@ siv() { jq -c --arg l "$2" ".[] | select(.lane == \$l) | $3" "$1/.git/herdr-grap
 printf '{}' >"$SI_TMP/state.json"
 
 echo "== start item: lane.sh item reads the current lane file, read-only =="
+si lane new --repo "$SI_A" --lane dn --pattern solo --idea x --gate true --branch feat/dn >/dev/null
+yq -i '.state = "done"' "$SI_DA/dn.yaml"
 si lane new --repo "$SI_A" --lane it --pattern solo --idea x --gate true --branch feat/it >/dev/null
 si lane ask --repo "$SI_A" --lane it --node impl --kind human --title "Port?" --text "Which port?" >/dev/null
 si lane ask --repo "$SI_A" --lane it --kind human --title "Env?" --text "Staging or production?" >/dev/null
@@ -32,13 +34,27 @@ check "lane-needs: an open question is a reason" "OPEN: it waits for the user (q
 check "the lane file is not written" "$before" "$(cksum <"$SI_DA/it.yaml")"
 check "and no tick ran (view.json unchanged)" "$view_before" "$(cksum <"$SI_DA/view.json")"
 si_quiet lane withdraw --repo "$SI_A" --lane it --id 2 --reason "stale: test" >/dev/null
-check "lane-needs with no recorded reason says where to look for a live ask" "NO RECORDED REASON: it has no open question and no blocked node; drift.sh --repo $SI_A shows a live ask" "$(si lane item --repo "$SI_A" --lane it)"
+check "lane-needs with no recorded reason and no live ask in view.json is stale" "STALE: it has no open question, no blocked node and no live ask" "$(si lane item --repo "$SI_A" --lane it)"
+
+echo "== start item: a live ask is checked on the lane file and view.json only, with no tick (review round 4) =="
+# a tick marker: a tick rewrites view.json and drops the field; the normal orchestrator environment
+# (no HERDR_GRAPH_PANEL, no HERDR_GRAPH_IN_TICK) runs these checks
+jq '(.[] | select(.lane == "it")) |= (.asks = [{node: "impl", agent: "claude-impl", text: "Which port?", gen: "g1"}] | .tick_marker = "untouched")' \
+    "$SI_DA/view.json" >"$SI_TMP/view.json" && mv "$SI_TMP/view.json" "$SI_DA/view.json"
+before="$(cksum <"$SI_DA/it.yaml")" view_before="$(cksum <"$SI_DA/view.json")"
+check "the same generation still asks" "OPEN: impl (claude-impl) of it asks (ask g1)" "$(si lane item --repo "$SI_A" --lane it --node impl --agent claude-impl --gen g1)"
+check "another generation: the agent asks something else now" "STALE: impl (claude-impl) of it asks something else now (ask g1)" "$(si lane item --repo "$SI_A" --lane it --node impl --agent claude-impl --gen g0)"
+check "an agent with no ask" "STALE: impl (claude-x) of it asks nothing now" "$(si lane item --repo "$SI_A" --lane it --node impl --agent claude-x --gen g1)"
+check "lane-needs: a live ask in view.json is a reason" "OPEN: it waits for the user (live ask: impl (claude-impl))" "$(si lane item --repo "$SI_A" --lane it)"
+check "a live ask of a DONE lane is stale (the lane file first)" "STALE: lane dn is DONE" "$(si lane item --repo "$SI_A" --lane dn --node impl --agent claude-impl --gen g1 2>&1)"
+check "--node needs --agent" "1" "$(si lane item --repo "$SI_A" --lane it --node impl >/dev/null 2>&1 || echo 1)"
+check "no tick ran: the marker stays (view.json unchanged)" "$view_before" "$(cksum <"$SI_DA/view.json")"
+check "and the lane file is not written" "$before" "$(cksum <"$SI_DA/it.yaml")"
+check "the item check names no drift.sh, status.sh or engine.sh" "none" "$(sed -n '/^item)/,/^list)/p' "$PLUGIN/scripts/lane.sh" | grep -qE '(drift|status|engine)\.sh' || echo none)"
 si lane new --repo "$SI_A" --lane bl --pattern solo --idea x --gate true --branch feat/bl >/dev/null
 si_quiet lane node --repo "$SI_A" --lane bl --node impl --status blocked >/dev/null
 check "lane-needs: a blocked node is a reason" "OPEN: bl waits for the user (blocked: impl)" "$(si lane item --repo "$SI_A" --lane bl)"
 check "a lane that is gone is stale" "STALE: lane nope is gone" "$(si lane item --repo "$SI_A" --lane nope)"
-si lane new --repo "$SI_A" --lane dn --pattern solo --idea x --gate true --branch feat/dn >/dev/null
-yq -i '.state = "done"' "$SI_DA/dn.yaml"
 check "a DONE lane is stale" "STALE: lane dn is DONE" "$(si lane item --repo "$SI_A" --lane dn --id 1)"
 
 echo "== start item: the same lane name in another repository =="
@@ -50,6 +66,8 @@ check "and the first one stays stale" "STALE: question 1 of it is answered" "$(s
 echo "== start item: the reference carries the identity into every read and write =="
 SI_REF="$(cat "$PLUGIN/references/start-item.md")"
 check "the stale check uses lane.sh item with --repo" 'lane.sh item --repo <root> --lane <lane>' "$SI_REF"
+check "a live ask is checked by its node, agent and generation" 'lane.sh item --repo <root> --lane <lane> --node <node> --agent <agent> --gen <gen>' "$SI_REF"
+check "no drift.sh in the stale checks (it can run a tick)" "none" "$(sed -n '/^## 1\./,/^## 2\./p' <<<"$SI_REF" | grep -q 'drift\.sh' || echo none)"
 check "not the cached view" "" "$(grep -o 'status.sh --cached' <<<"$SI_REF")"
 check "session reads name the session" 'session.sh show --session <session> --json' "$SI_REF"
 check "session deletes name the session" 'session.sh del --session <session> --list needs --id <id>' "$SI_REF"

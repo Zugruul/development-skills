@@ -145,6 +145,11 @@ check "view.json lists the live ask as its own reason (asks[])" "investigate|cla
 ts lane ask --repo "$T_REPO" --lane t --kind human --title "Recorded" --text "A recorded question?" >/dev/null
 check "a recorded question beside it keeps the live ask in asks[]" "1" "$(tjson '.asks | length')"
 check "with its text" "Both work. Should I keep the old API or remove it?" "$(tjson '.asks[0].text')"
+# review round 4: a generation per ask (its text, the agent's run and its Herdr state seq), stable across reads
+t_gen="$(tjson '.asks[0].gen')"
+check "the live ask carries a generation" "1" "$([ -n "$t_gen" ] && [ "$t_gen" != null ] && echo 1)"
+ts drift --repo "$T_REPO" >/dev/null
+check "a second read keeps the same generation" "$t_gen" "$(tjson '.asks[0].gen')"
 ts lane withdraw --repo "$T_REPO" --lane t --id 1 --reason "test" >/dev/null
 
 # a lane another orchestrator owns shows it too
