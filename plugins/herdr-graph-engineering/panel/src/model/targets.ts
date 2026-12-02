@@ -363,7 +363,7 @@ export function startTarget(row: Extract<Row, {kind: 'title'}>): string {
   const d = row.dismiss;
   if (d.kind === 'orch') return `start:session-need:${d.session}:${d.id}`;
   const r = row.ref;
-  if (r?.kind === 'live') return `start:live-ask:${d.key}:${r.node}:${r.agent}`;
+  if (r?.kind === 'live') return `start:live-ask:${d.key}:${r.node}:${r.agent}:${r.gen}`;
   if (d.kind === 'question') return `start:lane-question:${d.key}:${d.id}`;
   return `start:lane-needs:${d.key}`;
 }
