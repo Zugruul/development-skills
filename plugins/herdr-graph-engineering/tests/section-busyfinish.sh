@@ -74,6 +74,14 @@ echo "== busy finish: a read that fails before any busy one =="
 bagent "" 8 true; B_CLOCK=$((B_CLOCK + 100)); blook
 check_absent "nothing known: no event" "bf/investigate stopped" "$B_OUT"
 
+echo "== busy finish: drift.sh --quiet (an event) rebuilds view.json with the busy verdict =="
+# a new turn that stopped with a shell and a monitor; only the event path looks (#685)
+bagent "$B_BUSY" 20; B_CLOCK=$((B_CLOCK + 100))
+(export HERDR_GRAPH_EVENT=1; bx drift --quiet >/dev/null 2>&1)
+B_VNODE="$(jq -c '.[] | select(.lane == "bf") | .nodes[] | select(.node == "investigate") | {drift: (.drift.kind // null), background}' "$B_REPO/.git/herdr-graph/view.json")"
+check "the verdict was judged for this turn" '"busy":true' "$(jq -c 'to_entries[] | select(.key | contains("|20|")) | .value' "$B_REPO/.git/herdr-graph/busy.json" 2>/dev/null)"
+check_eq "view.json after the event: no stopped drift, the node works in the background" '{"drift":null,"background":true}' "$B_VNODE"
+
 echo "== busy finish: a hook's RESULT claim with a busy screen is seen at once =="
 B_RUN="$(bx lane show --repo "$B_REPO" --lane bf --json | jq -r .nodes.investigate.run)"
 mkdir -p "$B_REPO/.git/herdr-graph/claims/bf"
