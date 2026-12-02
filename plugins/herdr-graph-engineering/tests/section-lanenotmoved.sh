@@ -51,6 +51,16 @@ out="$(nm lane new --repo "$N_REPO" --lane r3 --pattern solo --idea x --gate "tr
 check_rc "&> and &>> redirections pass" 0 "$rc"
 out="$(nm lane new --repo "$N_REPO" --lane r4 --pattern solo --idea x --gate "> log 2> err true >| log2" 2>&1)"; rc=$?
 check_rc "redirection words before the command are skipped" 0 "$rc"
+# each complete redirection operator, its target separate or attached: never a command
+i=0
+for g in ">| out.txt true" ">|out.txt true" ">& 2 true" ">&2 true" "<& 0 true" "<&0 true" "<> in.txt true" "<>in.txt true" "true 2>| err.txt" "true 1<> io.txt"; do
+    i=$((i + 1))
+    out="$(nm lane new --repo "$N_REPO" --lane "ro$i" --pattern solo --idea x --gate "$g" 2>&1)"; rc=$?
+    check_rc "the redirection target in '$g' is no command" 0 "$rc"
+done
+out="$(nm lane new --repo "$N_REPO" --lane ro-miss --pattern solo --idea x --gate "<> in.txt no-such-tool-xyz" 2>&1)"; rc=$?
+check_rc "the command after a <> target is still checked" 2 "$rc"
+check "and named" "no-such-tool-xyz (in:" "$out"
 out="$(nm lane new --repo "$N_REPO" --lane r5 --pattern solo --idea x --gate "true 2>&1 | no-such-tool-xyz" 2>&1)"; rc=$?
 check_rc "the command after a redirection and a pipe is still checked" 2 "$rc"
 check "and named" "no-such-tool-xyz" "$out"
