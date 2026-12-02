@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.72.2 — 2026-12-02
+
+- docs: README quick starts in Simplified Technical English; herdr-graph-engineering reference pages (#734) (`bc8fd13b`)
+
 ### v0.72.1 — 2026-12-02
 
 - fix(herdr-graph-engineering): panel draws no ghost lines and follows new snapshots after an unfold (#733) (`c3ea9220`)
