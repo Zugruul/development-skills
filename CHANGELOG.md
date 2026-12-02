@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.72.6 — 2026-12-02
+
+- fix(herdr-graph-engineering): flow hotfix 2: late results, stopped agents, hotfix CI, merge.sh bump and wait, status --text (#739) (`23c9c86c`)
+
 ### v0.72.5 — 2026-12-02
 
 - docs(herdr-graph-engineering): reference pages in Simplified Technical English (#737) (`6bf918eb`)
