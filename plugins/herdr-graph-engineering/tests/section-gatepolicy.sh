@@ -171,8 +171,24 @@ check "the reference says how it maps onto ignore-ci and ci-local" "ci-local" "$
 check "the orchestrate skill points to the reference" "references/gate-policy.md" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the README names the skill" "gate-policy" "$(plugin_docs)"
 
+echo "== gate-policy: none is an engine setting: gate and review nodes are skipped when they would start (item 21) =="
+gc lane new --repo "$G_REPO" --lane nn --pattern pair --idea x --gate "sleep 600" --branch feat/nn --owner graph >/dev/null 2>&1
+check "the preset none is taken for a lane" "none" "$(gc session setting gate-policy none --repo "$G_REPO" --lane nn 2>&1)"
+check "the status table names it" "nn          local: none" "$(gc session setting gate-policy status --repo "$G_REPO" 2>&1)"
+gc lane node --repo "$G_REPO" --lane nn --node impl --status "done" --result pass >/dev/null 2>&1
+out="$(gc engine tick --repo "$G_REPO" --lane nn 2>&1)"
+gl() { yq -r "$1" "$G_REPO/.git/herdr-graph/nn.yaml"; }
+check "the tests gate is skipped with the reason" "skipped setting gate-policy none" "$(gl '.nodes.tests | "\(.status) \(.by) \(.text)"')"
+check "the review node is skipped too" "skipped setting gate-policy none" "$(gl '.nodes.review | "\(.status) \(.by) \(.text)"')"
+check "its post step has nothing to post: skipped" "skipped" "$(gl '.nodes["review-post"].status')"
+check "the tick says it" "skipped (gate-policy none)" "$out"
+check_absent "no gate runs" "gate tests started" "$out"
+check_absent "no reviewer starts" "STARTED nn review" "$out"
+check "merge.sh counts those skips as passed" "" "$(gc merge check --repo "$G_REPO" --lane nn 2>&1 | grep 'nodes not passed: .*\(tests\|review\)')"
+gc session setting gate-policy clear --repo "$G_REPO" --lane nn >/dev/null 2>&1
+
 for w in "$G_TMP"/wt-*; do git -C "$G_REPO" worktree remove --force "$w" 2>/dev/null; done
 rm -rf "${G_TMP:?}"
 unset GIT_CONFIG_GLOBAL GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
-unset -f gc gn gr
+unset -f gc gn gr gl
 unset HERDR_GRAPH_HOOK_WAIT
