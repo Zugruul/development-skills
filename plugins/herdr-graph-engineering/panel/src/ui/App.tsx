@@ -14,6 +14,7 @@ import type {Lane, ViewSnapshot} from '../model/types.js';
 import type {PanelLayout} from '../model/layout.js';
 import {keysToIntents, type KeyMode} from '../input/keys.js';
 import {MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
+import {createPointer, pointerEnabled, type Pointer} from '../input/pointer.js';
 import type {Effects} from '../source/effects.js';
 import type {ViewSource} from '../source/view-source.js';
 import type {Intent} from '../state/intent.js';
@@ -108,18 +109,29 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   // The mouse: SGR reports straight from stdin, one batch per chunk.
   const {stdout} = useStdout();
+  // The pointer shape (input/pointer.ts): only with the mouse on; 'default' again on exit and when the mouse goes off.
+  const pointer = useRef<Pointer | null>(null);
   useEffect(() => {
     if (!mouse || !stdout.isTTY || !isRawModeSupported) return undefined;
     stdout.write(MOUSE_ON);
+    const ptr = pointerEnabled(process.env) ? createPointer((s) => stdout.write(s)) : null;
+    pointer.current = ptr;
+    ptr?.set(store.getState().pointer);
+    const onExit = (): void => ptr?.reset();
+    process.once('exit', onExit);
     const onInput = (chunk: string): void => {
       for (const i of mouseIntents(String(chunk), 1)) apply(i);
     };
     events.on('input', onInput);
     return () => {
       events.off('input', onInput);
+      process.off('exit', onExit);
+      ptr?.reset();
+      pointer.current = null;
       stdout.write(MOUSE_OFF);
     };
-  }, [mouse, stdin, stdout, events, apply, isRawModeSupported]);
+  }, [mouse, stdin, stdout, events, apply, isRawModeSupported, store]);
+  useEffect(() => pointer.current?.set(state.pointer), [state.pointer]);
 
   const cursor = cursorIndex(state, rows);
   const lane = selectedLane(state, ctx);
@@ -187,7 +199,7 @@ function ListArea({state, rows, cursor, scroll, lane, now, layout, listHeight}: 
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
   const starts = useMemo(() => startTexts(rows, layout.listWidth, state.pending, state.outcomes), [rows, layout.listWidth, state.pending, state.outcomes]);
   const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} hoverId={state.hoverId} />;
-  const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0}
+  const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={open ? state.fileCursor : -1}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} />;
   if (d && d.left > 0) {
     return (
