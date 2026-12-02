@@ -26,33 +26,55 @@ PLUGIN="$(cd "$HERE/.." && pwd)"
 FIX="$HERE/fixtures"
 fails=0
 
-# kill_marked MARK: every process whose environment carries HERDR_GRAPH_TEST_RUN=MARK, but this one
-kill_marked() {
+# Each section runs in a process group of its own (set -m at its start), and every process it starts
+# stays in that group, a detached "( ... &)" child too, whatever its command line: the runner finds
+# them by the group (ps -A, on Linux and macOS alike). Where /proc exists (Linux) it also finds each
+# process whose environment carries the section's HERDR_GRAPH_TEST_RUN mark, so one that left the
+# group (setsid) is found too. HERDR_GRAPH_TEST_PROC: a test points it at a missing folder to run
+# the path of a system without /proc (macOS).
+PROC="${HERDR_GRAPH_TEST_PROC:-/proc}"
+
+# group_pids PGID [ARGS-TOO]: every process in process group PGID but this one (with ARGS-TOO: "pid args")
+group_pids() {
+    ps -A -o pid=,pgid=,args= 2>/dev/null | awk -v g="$1" -v me="$$" -v a="${2:-}" '$2 == g && $1 != me {
+        p = $1; if (a == "") { print p; next } sub(/^ *[0-9]+ +[0-9]+ +/, ""); print p " " $0 }'
+}
+
+# marked_pids MARK-OR-PREFIX [PREFIX]: with /proc, every process but this one whose environment carries
+# HERDR_GRAPH_TEST_RUN=MARK (with PREFIX: any mark under it), as "pid args"; nothing without /proc
+marked_pids() {
     local f p
-    if [ -d /proc ]; then
-        for f in /proc/[0-9]*/environ; do
-            p="${f#/proc/}"; p="${p%/environ}"
-            [ "$p" != "$$" ] || continue
-            grep -qzxF "HERDR_GRAPH_TEST_RUN=$1" "$f" 2>/dev/null && kill "$p" 2>/dev/null
-        done
-    else
-        pkill -f "$1" 2>/dev/null
-    fi
+    [ -d "$PROC" ] || return 0
+    for f in "$PROC"/[0-9]*/environ; do
+        p="${f#"$PROC"/}"; p="${p%/environ}"
+        [ "$p" != "$$" ] || continue
+        if [ -n "${2:-}" ]; then
+            { tr '\0' '\n' <"$f"; } 2>/dev/null | grep -q "^HERDR_GRAPH_TEST_RUN=$1" || continue
+        else
+            grep -qzxF "HERDR_GRAPH_TEST_RUN=$1" "$f" 2>/dev/null || continue
+        fi
+        printf '%s %s\n' "$p" "$({ tr '\0' ' ' <"$PROC/$p/cmdline"; } 2>/dev/null)"
+    done
     return 0
 }
 
-# left_loops PREFIX: the pid of every engine.sh loop still running from a test (its environment
-# carries HERDR_GRAPH_TEST_RUN under PREFIX), with what it runs; empty when none is left
+# kill_marked MARK [PGID]: stops every process of a section, but this one: each in its process group
+# PGID, and (with /proc) each that carries its mark
+kill_marked() {
+    local p all
+    # the list first: a pipeline that killed as it read would be in the group itself (--one) and could
+    # stop itself before the end of the list
+    all="$({ [ -z "${2:-}" ] || group_pids "$2"; marked_pids "$1" | cut -d' ' -f1; } | sort -u)"
+    for p in $all; do kill "$p" 2>/dev/null; done
+    return 0
+}
+
+# left_loops PREFIX [PGID]...: every engine.sh loop still running from a test, "pid args": in one of
+# the sections' process groups, or (with /proc) carrying a mark under PREFIX; empty when none is left
 left_loops() {
-    local f p c
-    [ -d /proc ] || return 0
-    for f in /proc/[0-9]*/environ; do
-        p="${f#/proc/}"; p="${p%/environ}"
-        [ "$p" != "$$" ] || continue
-        { tr '\0' '\n' <"$f"; } 2>/dev/null | grep -q "^HERDR_GRAPH_TEST_RUN=$1" || continue
-        c="$({ tr '\0' ' ' <"/proc/$p/cmdline"; } 2>/dev/null)"
-        case "$c" in *"engine.sh loop"*) printf '%s %s\n' "$p" "$c" ;; esac
-    done
+    local pre="$1" g
+    shift
+    { for g in "$@"; do group_pids "$g" args; done; marked_pids "$pre" prefix; } | grep 'engine\.sh loop' | sort -u
     return 0
 }
 
@@ -107,13 +129,13 @@ if [ "${1:-}" != --one ]; then
     sections=(${shared[@]+"${shared[@]}"} ${alone[@]+"${alone[@]}"})
     first_alone="${#shared[@]}"
     RUN="$(mktemp -d)"
-    pids=() names=() starts=() marks=()
+    pids=() names=() starts=() marks=() groups=()
     # shellcheck disable=SC2329  # the EXIT trap calls it
     runner_exit() {
         local i
         for i in "${!pids[@]}"; do
             [ -n "${pids[$i]}" ] || continue
-            kill "${pids[$i]}" 2>/dev/null; kill_marked "${marks[$i]}"
+            kill "${pids[$i]}" 2>/dev/null; kill_marked "${marks[$i]}" "${pids[$i]}"
         done
         rm -rf "${RUN:?}"
     }
@@ -136,7 +158,7 @@ if [ "${1:-}" != --one ]; then
             nf=1
         fi
         # whatever the section left behind (a timer loop, a detached gate) is stopped now
-        kill_marked "${marks[$i]}"
+        kill_marked "${marks[$i]}" "${groups[$i]}"
         fails=$((fails + nf))
         printf 'SECTION %s %d.%01ds %s\n' "$n" $((d / 1000)) $((d % 1000 / 100)) "$([ "$nf" -eq 0 ] && echo ok || echo "$nf FAIL")"
         printf '%d\t%s\n' "$d" "$n" >>"$RUN/times"
@@ -148,8 +170,13 @@ if [ "${1:-}" != --one ]; then
             s="${sections[$next]}" n="${sections[$next]##*/}"; n="${n%.sh}"; n="${n#section-}"
             mark="$RUN/$n"
             mkdir -p "$mark"
-            HERDR_GRAPH_TEST_RUN="$mark" bash "$HERE/run-tests.sh" --one "$s" >"$RUN/$n.log" 2>&1 &
-            pids[next]=$! names[next]="$n" starts[next]="$(ms)" marks[next]="$mark"
+            # its own process group (job control on for this one start): its pid is the group's id;
+            # stdin is /dev/null, as it is for any background job without job control
+            set -m
+            HERDR_GRAPH_TEST_RUN="$mark" bash "$HERE/run-tests.sh" --one "$s" </dev/null >"$RUN/$n.log" 2>&1 &
+            pids[next]=$! groups[next]=$!
+            set +m
+            names[next]="$n" starts[next]="$(ms)" marks[next]="$mark"
             next=$((next + 1)) running=$((running + 1))
         done
         now="$(ms)"
@@ -159,8 +186,8 @@ if [ "${1:-}" != --one ]; then
             if ! kill -0 "$p" 2>/dev/null; then
                 wait "$p"; finish "$i" $?
             elif [ $(( now - starts[i] )) -gt $(( limit * 1000 )) ]; then
-                kill_marked "${marks[$i]}"; kill "$p" 2>/dev/null; sleep 0.2; kill -9 "$p" 2>/dev/null
-                wait "$p" 2>/dev/null; kill_marked "${marks[$i]}"
+                kill_marked "${marks[$i]}" "${groups[$i]}"; kill "$p" 2>/dev/null; sleep 0.2; kill -9 "$p" 2>/dev/null
+                wait "$p" 2>/dev/null; kill_marked "${marks[$i]}" "${groups[$i]}"
                 finish "$i" 124 timeout
             fi
         done
@@ -168,9 +195,9 @@ if [ "${1:-}" != --one ]; then
     done
     wall=$(( $(ms) - t0 ))
     # no engine loop of the test tree outlives the suite (each was stopped with its section above)
-    left="$(left_loops "$RUN/")"
+    left="$(left_loops "$RUN/" ${groups[@]+"${groups[@]}"})"
     if [ -n "$left" ]; then
-        while IFS= read -r l; do echo "FAIL suite: an engine.sh loop of a test still runs after its section: $l"; kill "${l%% *}" 2>/dev/null; done <<<"$left"
+        while IFS= read -r l; do echo "FAIL suite: an engine.sh loop of a test still runs after its section: $l"; kill -9 "${l%% *}" 2>/dev/null; done <<<"$left"
         fails=$((fails + $(wc -l <<<"$left")))
     else
         echo "ok   suite: no engine.sh loop of a test is left running"
@@ -193,9 +220,12 @@ TEST_STATE="$(mktemp -d)"
 # detached gate) are stopped, so none of them outlives the scratch it was given. A parallel run
 # gives the mark (its own folder per section), so it can stop them too when the section times out.
 export HERDR_GRAPH_TEST_RUN="${HERDR_GRAPH_TEST_RUN:-$TEST_STATE}"
+# the runner starts this process as its group's leader: its group is then this section's alone
+SUITE_GROUP=""
+[ "$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')" != "$$" ] || SUITE_GROUP=$$
 # shellcheck disable=SC2329  # the EXIT trap calls it
 suite_exit() {
-    kill_marked "$HERDR_GRAPH_TEST_RUN"
+    kill_marked "$HERDR_GRAPH_TEST_RUN" "$SUITE_GROUP"
     rm -rf "${TEST_STATE:?}"
 }
 trap suite_exit EXIT
