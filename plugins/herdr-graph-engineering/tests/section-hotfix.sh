@@ -89,6 +89,18 @@ check "the user is asked" "assert failed" "$(hl on '[.questions[] | select(.kind
 check "one open question of kind failed" "1" "$(hl on '[.questions[] | select(.kind == "failed" and .answer == null)] | length')"
 check "the lane stays merged, not done" "merged" "$(hl on .state)"
 
+echo "== hotfix: after the merge no node commits to or pushes the lane branch =="
+yq -i ".facts.pr.headRefOid = \"$(git -C "$H_TMP/wt-on" rev-parse HEAD)\"" "$H_DIR/on.yaml"
+git -C "$H_TMP/wt-on" commit -q --allow-empty -m "chore(release): after the merge" && git -C "$H_TMP/wt-on" push -q origin fix/on 2>/dev/null
+out="$(hd lane node --repo "$H_REPO" --lane on --node assert --status "done" --result pass --ref /tmp/assert.md 2>&1)"; rc=$?
+check_rc "an assert pass with a commit pushed after the merge is refused" 6 "$rc"
+check "it names the moved branch" "BRANCH MOVED AFTER MERGE: heads/fix/on has 1 commit(s) beyond the merged head" "$out"
+check_absent "the assert is not recorded done" "done" "$(hl on .nodes.assert.status)"
+git -C "$H_TMP/wt-on" reset -q --hard HEAD~1 && git -C "$H_TMP/wt-on" push -q -f origin fix/on 2>/dev/null
+out="$(hd lane node --repo "$H_REPO" --lane on --node assert --status "done" --result pass --ref /tmp/assert.md 2>&1)"; rc=$?
+check_rc "the branch at the merged head: the assert pass is recorded" 0 "$rc"
+check "asserter: never commits to or pushes the lane branch" "Never commit to or push the lane branch" "$(cat "$PLUGIN/roles/asserter.md")"
+
 echo "== hotfix: the other merge conditions stay =="
 hlane cr 8
 hd session automerge on --repo "$H_REPO" --lane cr >/dev/null 2>&1

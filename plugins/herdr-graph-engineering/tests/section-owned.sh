@@ -317,6 +317,24 @@ ow lane own --repo "$W_REPO" --lane su --kind worktree --entry "$n" --transferre
 check "the user's keep it: transferred, the lane closes" "CLOSED su" "$(ow engine close --repo "$W_REPO" --lane su --yes 2>&1)"
 check "nothing removed" "1" "$([ -d "$W_TMP/wt-su" ] && echo 1 || echo 0)"
 check "the branch is kept" "feat/su" "$(git -C "$W_REPO" branch --list feat/su | tr -d ' *+')"
+# a squash merge leaves the branch's commits off main: pushed means on origin/<branch>, or in the
+# recorded PR head once the remote branch is deleted; the recorded head may be older than the branch
+wsafe sq; git -C "$W_TMP/wt-sq" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a
+yq -i ".facts.pr.headRefOid = \"$(git -C "$W_TMP/wt-sq" rev-parse HEAD)\"" "$W_DIR/sq.yaml"
+for m in b c d; do git -C "$W_TMP/wt-sq" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$m"; done
+git -C "$W_REPO" update-ref refs/remotes/origin/feat/sq "$(git -C "$W_TMP/wt-sq" rev-parse HEAD)"
+out="$(ow engine close --repo "$W_REPO" --lane sq --yes 2>&1)"
+check "squash-merged, the branch equal to origin/<branch> beyond the PR head: the close goes on" "CLOSED sq" "$out"
+check_absent "no commit counted as not pushed" "not pushed" "$out"
+wsafe sx; git -C "$W_TMP/wt-sx" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a
+yq -i ".facts.pr.headRefOid = \"$(git -C "$W_TMP/wt-sx" rev-parse HEAD)\"" "$W_DIR/sx.yaml"
+out="$(ow engine close --repo "$W_REPO" --lane sx --yes 2>&1)"
+check "the remote branch deleted after the merge, the commits in the PR head: the close goes on" "CLOSED sx" "$out"
+wsafe sy; git -C "$W_TMP/wt-sy" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a
+git -C "$W_REPO" update-ref refs/remotes/origin/feat/sy "$(git -C "$W_TMP/wt-sy" rev-parse HEAD)"
+yq -i ".facts.pr.headRefOid = \"$(git -C "$W_TMP/wt-sy" rev-parse HEAD)\"" "$W_DIR/sy.yaml"
+git -C "$W_TMP/wt-sy" -c user.name=t -c user.email=t@t commit -q --allow-empty -m local
+check "a commit beyond origin/<branch> and the PR head: kept" "worktree kept: 1 commit(s) not pushed" "$(ow engine close --repo "$W_REPO" --lane sy --yes 2>&1)"
 
 echo "== owned: an unfinished lane ends only on the user's word (close --abandon) =="
 git -C "$W_REPO" branch feat/ab
