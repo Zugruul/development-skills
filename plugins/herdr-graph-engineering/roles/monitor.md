@@ -56,5 +56,5 @@ Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`,
 ## End
 Your last line, alone, exactly:
 `NODE {node} RESULT: <pass|question> {output_path}`
-Print `RESULT` only when every target met its until, or the orchestrator asks for the final report. When the brief gives a run id, write `{output_path}.result.json` just before that last line: `{"node": "{node}", "run": "{run}", "result": "<pass|fail|question>", "ref": "<the same ref>", "final": true}`.
+Print `RESULT` only when every target met its until, or the orchestrator asks for the final report. For a finished step with more to do, print `NODE {node} STEP: <name> <pass|fail> <ref>` and go on. When the brief gives a run id, write `{output_path}.result.json` just before that last line: `{"node": "{node}", "run": "{run}", "result": "<pass|fail|question>", "ref": "<the same ref>", "final": true}`.
 Then, still before that last line, report it with one command: `bash {scripts}/report.sh --repo {repo} --lane {lane} --node {node} --run {run} --result <your result> --ref "<the same ref>"`. It records the node for the engine at once and wakes the orchestrator; the RESULT line stays the fallback.

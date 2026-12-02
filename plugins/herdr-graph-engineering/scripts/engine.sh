@@ -1787,6 +1787,8 @@ land() {
 # In planning, working and reviewing the age alone is no cause while the running node's agent works
 # (Herdr status working): no DO line and no question. An answered stuck question is not asked
 # again for the same run of that node until its agent stops (Herdr status idle, done or blocked).
+# Test only: HERDR_GRAPH_TEST_SKEW=seconds is added to the clock these ages are read with, so a test
+# moves time forward without a real sleep (default 0).
 steer() { # REPO LANE-JSON STATE: the safe action for a known cause, or nothing
     local r="$1" lj="$2" st="$3" n e g gf log code dir cmd vs
     n="$(jq -r .lane <<<"$lj")"
@@ -1825,7 +1827,9 @@ stuck() {
         working | reviewing) ! jq -e '[(.questions // [])[] | select(.kind == "advice" and .answer == null and (.text | contains("(planning)")))] | length > 0' >/dev/null <<<"$lj" ||
             lane_sh withdraw --repo "$r" --lane "$n" --kind advice --text "(planning)" >/dev/null 2>&1 ;;
     esac
-    plan="$(jq -r --argjson lim "$lim" --arg st "$st" --argjson now "$(date +%s)" '
+    local skew="${HERDR_GRAPH_TEST_SKEW:-0}"
+    case "$skew" in "" | *[!0-9]*) skew=0 ;; esac
+    plan="$(jq -r --argjson lim "$lim" --arg st "$st" --argjson now "$(( $(date +%s) + skew ))" '
         def ts: split(" ")[0] | (try fromdate catch null);
         # an answered stuck question for the running node'"'"'s current run (its run id starts with the epoch)
         . as $lane
