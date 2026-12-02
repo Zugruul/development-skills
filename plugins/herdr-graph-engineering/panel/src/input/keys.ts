@@ -98,7 +98,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['f', 'focus the lane agent'],
   ['o', 'open the pull request'],
   ['r', 'refresh now'],
-  ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you'],
+  ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you; [send]: type its prompt (no Enter)'],
   ['x', 'dismiss a NEEDS YOU title · close a DONE / clear a CLOSED lane'],
   ['z', 'narrow pane: the detail takes the whole pane, or gives the list back'],
   ['t', 'graph tab: the node list or the time view (run bars on one axis, │ now)'],
