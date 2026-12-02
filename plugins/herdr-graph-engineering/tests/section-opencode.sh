@@ -83,6 +83,7 @@ check "an event wakes the idle orchestrator chat" "CALL promptAsync ses_main" "$
 check "with the watcher's message" "graph: o/investigate blocked" "$out"
 
 echo "== opencode: after a compaction =="
+export HERDR_GRAPH_HOOK_WAIT=120 # the fresh block, not the 2 s default (resume.sh fresh_or_stale, #723)
 out="$(drive w1:p1 "$(sc "$SES" '{"compacting": "ses_main"}' "$(ev session.compacted '{"sessionID": "ses_main"}')")")"
 check "the resume block goes back into the chat" "CALL prompt ses_main" "$out"
 check "without starting a turn" '"noReply":true' "$out"
@@ -97,6 +98,7 @@ check "with every setting" "SETTINGS (/herdr-graph-engineering:settings" "$out"
 check "and the block" "END RESUME" "$out"
 check_absent "a subagent session gets none" "CALL " "$(drive w1:p1 "$(sc "$SES" "$(ev session.created '{"info": {"id": "ses_child", "parentID": "ses_main"}}')")")"
 check_absent "a lane agent gets none at session start" "CALL " "$(drive w1:p2 "$(sc "$SES" "$(ev session.created '{"info": {"id": "ses_main"}}')")")"
+unset HERDR_GRAPH_HOOK_WAIT
 
 echo "== opencode: installed as a symlink =="
 mkdir -p "$O_TMP/plugins" && ln -s "$ADAPTER" "$O_TMP/plugins/herdr-graph-engineering.js"
