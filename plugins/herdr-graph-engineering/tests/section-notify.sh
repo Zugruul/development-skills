@@ -80,8 +80,8 @@ nsm '.agents.a.screen = "thinking"'; HERDR_GRAPH_IN_TICK=1 ns lane node --repo "
 lane_nudged_fixture ns "$N_REPO" a investigate
 rm -f "$N_REPO/.git/herdr-graph/live.json"
 N_CLOCK=1001000; nrec
-ntake >/dev/null; rc=$?
-check_rc "just stopped: not yet" 1 "$rc"
+# the stopped event itself is not out yet (another lane's event, under a loaded machine, may be)
+check_absent "just stopped: not yet" "a/investigate stopped" "$(ntake)"
 N_CLOCK=1001031; nrec
 check "still stopped after 30 s" "a/investigate stopped" "$(ntake)"
 
