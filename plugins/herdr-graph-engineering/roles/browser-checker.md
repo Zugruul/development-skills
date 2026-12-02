@@ -17,6 +17,7 @@ Run `pwd`, then `git log --oneline <base>..HEAD` and `git diff <base>...HEAD` fo
 - Do not start the real backend, log in, or touch a database or a remote service: the point is that none of them is needed.
 - Never read secrets or credential files.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
+- **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Tools and sources
 The method, in order:
