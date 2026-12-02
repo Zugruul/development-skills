@@ -60,11 +60,12 @@ e2e_j() { # lane jq-expression: jq on the lane file as JSON (closed/ too)
     yq -o=json . "$f" 2>/dev/null | jq -r "$2"
 }
 
-e2e_lane() { # lane pattern [lane.sh new args]
-    local l="$1" p="$2"
+e2e_lane() { # lane pattern-or-pattern-file [lane.sh new args]
+    local l="$1" p="$2" pf=--pattern
     shift 2
+    case "$p" in */*) pf=--pattern-file ;; esac
     git -C "$E_REPO" worktree add -q -b "feat/$l" "$E_TMP/wt-$l" main 2>/dev/null
-    e2e lane new --repo "$E_REPO" --lane "$l" --pattern "$p" --idea "build the $l thing" --gate "bash $E_TMP/gate.sh $l" \
+    e2e lane new --repo "$E_REPO" --lane "$l" "$pf" "$p" --idea "build the $l thing" --gate "bash $E_TMP/gate.sh $l" \
         --branch "feat/$l" --owner graph "$@" 2>&1
     (cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$E_REPO" --lane "$l" --kind worktree --id "wt-$l" \
         --workspace "w-$l" --path "$E_TMP/wt-$l" >/dev/null 2>&1)

@@ -3,7 +3,8 @@
 # End to end, through the real engine tick (tests/_e2e.sh): the lanes with no pull request of their
 # own. investigate: the report is recorded, DONE, and it waits for the user's close (never closed by
 # itself); plan: recorded, DONE, closed under auto-close; review: the review, the user's yes, the
-# post, closed; adopt: the adopted agent's work, DONE, the user's close; a queued lane starts.
+# post, closed; a review stack of 2 pull requests (make-review-stack.sh): both reviews, the
+# cross check, the user's yes, one post per pull request, closed; adopt: the adopted agent's work, DONE, the user's close; a queued lane starts.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 # shellcheck source=plugins/herdr-graph-engineering/tests/_e2e.sh
 . "$HERE/_e2e.sh"
@@ -34,6 +35,21 @@ check "review: the user is asked before the post" "DO p-rv ask approve: Post the
 check "review: the post runs after the yes" "the user says yes to approve"$'\n'"step 3: post ends pass" "$(grep -A1 'says yes' <<<"$t")"
 e2e_happy p-rv "$t"
 check_absent "review: it never merges" "pr merge" "$(cat "$E_TMP/gh.log")"
+
+echo "== e2e report: a review stack of 2 pull requests (make-review-stack.sh) =="
+out="$(e2e make-review-stack --pr https://github.com/o/r/pull/97 --pr https://github.com/o/r/pull/98 --out "$E_TMP/p-rs.yaml" 2>&1)"
+check "review stack: the generator writes the pattern file" "PATTERN FILE $E_TMP/p-rs.yaml" "$out"
+check "review stack: the pattern file is valid" "PATTERN OK $E_TMP/p-rs.yaml" "$(e2e check-pattern "$E_TMP/p-rs.yaml" 2>&1)"
+e2e_lane p-rs "$E_TMP/p-rs.yaml" >/dev/null
+check "review stack: both reviews start at once" "STARTED p-rs review-1"$'\n'"STARTED p-rs review-2" "$(e2e_tick p-rs | grep '^STARTED' | sort)"
+t="$(e2e_drive p-rs)"
+check "review stack: the cross-PR check runs after both reviews" "step 2: review-2 ends pass"$'\n'"step 3: cross ends pass" "$(grep -E '^step [0-9]+: (review-2|cross) ends' <<<"$t")"
+check "review stack: the user is asked before any post" "DO p-rs ask approve: Post the reviews of https://github.com/o/r/pull/97, https://github.com/o/r/pull/98?" "$t"
+check "review stack: one post per pull request after the yes" "step 5: post-1 ends pass"$'\n'"step 6: post-2 ends pass" "$(sed -n '/says yes to approve/,$p' <<<"$t" | grep -E '^step [0-9]+: post-[0-9] ends')"
+check_absent "review stack: no post before the user's yes" "post-" "$(sed -n '/says yes to approve/q;p' <<<"$t" | grep '^step')"
+check "review stack: both posts are recorded" "2" "$(e2e_j p-rs '[.nodes | to_entries[] | select(.key | startswith("post-")) | select(.value.posted != null)] | length')"
+e2e_happy p-rs "$t"
+check_absent "review stack: it never merges" "pr merge" "$(cat "$E_TMP/gh.log")"
 
 echo "== e2e report: adopt: the adopted agent's work, then the user's close =="
 e2e_lane p-ad adopt >/dev/null
