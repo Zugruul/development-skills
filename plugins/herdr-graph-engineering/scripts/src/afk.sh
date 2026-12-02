@@ -145,3 +145,7 @@ autoask_active() { # session
     case "$(autoask_state "$1")" in on*) ;; *) return 1 ;; esac
     [ "$(afk_json "$1" | jq -r .state)" != on ]
 }
+
+# gate-policy: what must pass locally and on GitHub (src/gatepolicy.sh)
+# shellcheck source-path=SCRIPTDIR source=gatepolicy.sh
+. "$(dirname "${BASH_SOURCE[0]}")/gatepolicy.sh"
