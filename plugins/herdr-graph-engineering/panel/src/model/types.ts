@@ -55,6 +55,44 @@ export interface GraphNode {
   /** When the node's last run started and ended (view.json, from the lane history); null when unknown. */
   readonly started_at?: string | null;
   readonly ended_at?: string | null;
+  /** The last 10 runs, newest first (view.json, for the time view bars only); missing in an older view. */
+  readonly runs?: readonly Run[];
+  /** Every run in the lane history (the engine counts it); more than runs.length: "+n earlier runs". */
+  readonly runs_total?: number;
+}
+
+/** One run of a node: a "<node> running" history line and the end line after it (src/view.sh). */
+export interface Run {
+  readonly s: string | null;
+  readonly e: string | null;
+  /** pass, fail, changes, done, failed, skipped, running, or unknown (no end recorded). */
+  readonly result: string;
+}
+
+/** The engine's day and hour boundaries for the stats (view.json stats_window, epoch seconds). */
+export interface StatsWindow {
+  readonly day_start: number;
+  readonly hour_start: number;
+  readonly hours: number;
+}
+
+/** Today's answers of a lane, counted by the engine over every question of the lane file (view.json answer_stats). */
+export interface AnswerStats {
+  readonly answered_user: number;
+  readonly answered_afk: number;
+  /** Answers with no author recorded (before lane.sh answer --by). */
+  readonly answered_unknown: number;
+  readonly withdrawn: number;
+  /** The waits of the user's answers, in seconds, sorted (at most 500). */
+  readonly wait_s_user: readonly number[];
+  /** Present when wait_s_user holds fewer values than answers: the median is incomplete. */
+  readonly wait_total?: number;
+}
+
+/** An end state the lane entered today (view.json entered_today, from its history). */
+export interface Entered {
+  readonly to: string;
+  readonly at: string;
 }
 
 export type PrState = 'OPEN' | 'MERGED' | 'CLOSED';
@@ -85,6 +123,8 @@ export interface Question {
   readonly node: string;
   readonly kind: string;
   readonly asked_at: string | null;
+  /** When it was recorded (view.json); asked_at is when it was put to the user. */
+  readonly at?: string | null;
   /** A few words for the NEEDS YOU title line (view.json: the question's title, else the first words of its text). */
   readonly title?: string;
   /** The whole question; its first line is the question, the lines after it its detail. */
@@ -168,6 +208,12 @@ export interface Lane {
   readonly start?: StartWhen | null;
   /** The facts cache state for this lane's repository; the panel never calls gh itself. */
   readonly gh?: GhFacts | null;
+  /** The stats fields (panel-ux PR 4); each is missing in an older view.json: "n/a: engine too old". */
+  readonly stats_window?: StatsWindow;
+  /** The runs started in each of the last 12 hours, oldest first, over the whole history. */
+  readonly runs_hourly?: readonly number[];
+  readonly answer_stats?: AnswerStats;
+  readonly entered_today?: readonly Entered[];
 }
 
 /** What the orchestrators need from the user (session.sh add --list needs). */

@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {GateView, GhFacts, Lane, Question, Section, StartWhen} from '../model/types.js';
+import type {AnswerStats, Entered, GateView, GhFacts, Lane, Question, Run, Section, StartWhen, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -107,6 +107,63 @@ export function toGateView(raw: unknown): GateView | null {
   };
 }
 
+// ---- the stats fields (panel-ux PR 4): a bad value is dropped, so the panel says "engine too old", never 0 ----
+
+const count = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+const timeOrNull = (v: unknown): v is string | null => v === null || typeof v === 'string';
+
+/** A node's runs: each {s, e, result}; a bad entry is dropped. */
+function toRuns(raw: unknown): readonly Run[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.filter(isObject).filter((r) => timeOrNull(r['s']) && timeOrNull(r['e']) && typeof r['result'] === 'string')
+    .slice(0, 10).map((r) => ({s: r['s'] as string | null, e: r['e'] as string | null, result: r['result'] as string}));
+}
+
+function toWindow(raw: unknown): StatsWindow | undefined {
+  if (!isObject(raw) || !count(raw['day_start']) || !count(raw['hour_start']) || !count(raw['hours'])) return undefined;
+  return {day_start: raw['day_start'], hour_start: raw['hour_start'], hours: raw['hours']};
+}
+
+function toHourly(raw: unknown): readonly number[] | undefined {
+  return Array.isArray(raw) && raw.length === 12 && raw.every(count) ? (raw as number[]) : undefined;
+}
+
+function toAnswerStats(raw: unknown): AnswerStats | undefined {
+  if (!isObject(raw)) return undefined;
+  const keys = ['answered_user', 'answered_afk', 'answered_unknown', 'withdrawn'] as const;
+  const waits = raw['wait_s_user'];
+  if (!keys.every((k) => count(raw[k])) || !Array.isArray(waits) || !waits.every((w) => typeof w === 'number' && Number.isFinite(w) && w >= 0)) return undefined;
+  const total = raw['wait_total'];
+  return {answered_user: raw['answered_user'] as number, answered_afk: raw['answered_afk'] as number, answered_unknown: raw['answered_unknown'] as number,
+    withdrawn: raw['withdrawn'] as number, wait_s_user: waits as number[], ...(count(total) ? {wait_total: total} : {})};
+}
+
+function toEntered(raw: unknown): readonly Entered[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.filter(isObject).filter((e) => typeof e['to'] === 'string' && typeof e['at'] === 'string').map((e) => ({to: e['to'] as string, at: e['at'] as string}));
+}
+
+/** The stats fields of a lane, each only when the engine sent it in a good shape. */
+function toStats(raw: Raw): Partial<Lane> {
+  const out: {-readonly [K in keyof Lane]?: Lane[K]} = {};
+  const w = toWindow(raw['stats_window']);
+  if (w) out.stats_window = w;
+  const h = toHourly(raw['runs_hourly']);
+  if (h) out.runs_hourly = h;
+  const a = toAnswerStats(raw['answer_stats']);
+  if (a) out.answer_stats = a;
+  const e = toEntered(raw['entered_today']);
+  if (e) out.entered_today = e;
+  return out;
+}
+
+/** A node's runs fields: runs only as an array of good entries, runs_total only as a count. */
+function toNodeRuns(n: Raw): {runs?: readonly Run[]; runs_total?: number} {
+  const runs = toRuns(n['runs']);
+  const total = n['runs_total'];
+  return {...(runs ? {runs} : {}), ...(count(total) ? {runs_total: total} : {})};
+}
+
 function toLane(raw: unknown): Lane | null {
   if (!isObject(raw) || typeof raw['lane'] !== 'string') return null;
   const section = str(raw['section']) as Section;
@@ -130,8 +187,11 @@ function toLane(raw: unknown): Lane | null {
     recent: arr<unknown>(raw['recent']).filter((a): a is string => typeof a === 'string'),
     prs: arr<unknown>(raw['prs']).filter(isObject).filter((p) => typeof p['number'] === 'number') as unknown as Lane['prs'],
     nodes: arr<unknown>(raw['nodes']).filter(isObject).filter((n) => typeof n['node'] === 'string')
-      .map((n) => ({retries: 0, needs: [], when: '', retry: null, agent: '', live: '', ref: '', human: null, progress: '', result: '', ...n,
-        gate: toGateView(n['gate'])})) as unknown as Lane['nodes'],
+      .map((n) => {
+        const {runs: _runs, runs_total: _total, ...rest} = n;
+        return {retries: 0, needs: [], when: '', retry: null, agent: '', live: '', ref: '', human: null, progress: '', result: '', ...rest,
+          ...toNodeRuns(n), gate: toGateView(n['gate'])};
+      }) as unknown as Lane['nodes'],
     goal: isObject(raw['goal']) ? (raw['goal'] as unknown as Lane['goal']) : null,
     state_since: typeof raw['state_since'] === 'string' ? raw['state_since'] : null,
     closed: typeof raw['closed'] === 'string' ? raw['closed'] : null,
@@ -140,5 +200,6 @@ function toLane(raw: unknown): Lane | null {
     queue: toQueue(raw['queue']),
     start: toStart(raw['start']),
     gh: toGhFacts(raw['gh']),
+    ...toStats(raw),
   };
 }

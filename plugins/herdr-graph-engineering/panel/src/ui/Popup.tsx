@@ -1,7 +1,8 @@
 import {Box, Text} from 'ink';
 import {POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, popupWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
-import type {Lane} from '../model/types.js';
+import {statsLines} from '../model/stats.js';
+import type {Lane, ViewSnapshot} from '../model/types.js';
 import {confirmLines, popupButtons, popupChoices} from '../model/targets.js';
 import {questionTitle, type Popup as PopupState} from '../state/update.js';
 import {refKey} from '../model/requests.js';
@@ -17,6 +18,8 @@ interface Props {
   readonly listHeight: number;
   readonly alertsAll: readonly string[];
   readonly message: string;
+  /** The snapshot as shown, for the stats popup. */
+  readonly snap: ViewSnapshot;
 }
 
 const SCROLL_KEYS = 'PgUp PgDn ↑↓ wheel';
@@ -32,7 +35,7 @@ function Buttons({popup, note = ''}: {readonly popup: PopupState; readonly note?
 }
 
 /** A box drawn over the list: answer, confirm, help or problems. Long content scrolls. */
-export function Popup({popup, lane, columns, listHeight, alertsAll, message}: Props) {
+export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap}: Props) {
   const tw = popupTextWidth(columns);
   const inner = popupInnerRows(listHeight);
   // a plan approval question's own options, above the draft (model/targets.ts popupBox tests clicks against them)
@@ -52,6 +55,13 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message}: Pr
           <Text bold color={theme.red}>Problems and the last message</Text>
           <LinesView lines={alertsPopupLines(alertsAll, message, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.alerts} keys={SCROLL_KEYS} />
           <Text color={theme.dim}>Esc or ! closes</Text>
+        </>
+      )}
+      {popup.kind === 'stats' && (
+        <>
+          <Text bold>Stats: each number with its source and coverage</Text>
+          <LinesView lines={statsLines(snap, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.stats} keys={SCROLL_KEYS} />
+          <Text color={theme.dim}>Esc or M closes</Text>
         </>
       )}
       {popup.kind === 'confirm' && lane && (

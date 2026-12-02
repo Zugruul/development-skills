@@ -46,4 +46,10 @@ export type Intent =
   /** Open a plan's HTML or Markdown view (the banner's [open HTML] and [open MD]): never an answer. */
   | {readonly type: 'openPlan'; readonly path: string; readonly view: 'html' | 'md'}
   /** Scroll an action bar too narrow for all its buttons (its ‹ › steps). */
-  | {readonly type: 'actionStep'; readonly delta: number};
+  | {readonly type: 'actionStep'; readonly delta: number}
+  /** t: the graph tab shows its node list or its time view (from another tab it shows the graph tab's time view). */
+  | {readonly type: 'timeView'}
+  /** m: the overview strip above the list on or off. */
+  | {readonly type: 'strip'}
+  /** M: the stats popup (today's numbers, each with its source and coverage). */
+  | {readonly type: 'stats'};
