@@ -44,12 +44,16 @@
 #   notify.sh recorded --repo R --lane L --node N  (engine.sh tick) the engine recorded a finished
 #                                      RESULT itself (reason recorded-<result>): an event until the
 #                                      lane is written again
+#   notify.sh feedback --repo R --lane L [--note DUE]  (engine.sh tick) auto-done is refused because
+#                                      feedback is due: one feedback-due event for the lane
 # Reasons that need more than "look" (list shows the text with each):
 #   held              a merged lane stays open for the unmet extra done criteria named: meet
 #                     each, check it, lane.sh done-extra --met N; or ask the user
 #   cleanup-cleaned   the sweep's cleanup check removed the lane (auto-close or AFK): tell the user
 #   cleanup-leftover  git left a record folder behind: show the user the whole line; never delete
 #                     it unasked
+#   pr-conflicts      the lane's own open pull request conflicts with its base: merge origin/<base>
+#                     into the lane branch and push (the lane stays out of landable until then)
 #   feedback-due      write the lane's feedback note (the orchestrate skill, "Feedback loop")
 # cleanup-cleaned and cleanup-leftover are said once: they stay until notify.sh ack.
 # State: <state>/herdr-graph/sessions/<session>.events.json {open, sent, swept_at, last_push,
@@ -84,9 +88,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # (engine.sh); a busy tick runs once more for them instead
 export HERDR_GRAPH_EVENT=1
 
-USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded [options] (see the header of notify.sh)"
+USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|feedback [options] (see the header of notify.sh)"
 cmd="${1:-}"
-case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded) shift ;; *) usage "$USAGE" ;; esac
+case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded | feedback) shift ;; *) usage "$USAGE" ;; esac
 session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -154,4 +158,7 @@ gate)
 recorded)
     if [ -z "$repo" ] || [ -z "$lane" ] || [ -z "$node" ]; then usage "notify.sh recorded --repo R --lane L --node N"; fi
     gate_event "$repo" "$lane" "$node" recorded ;;
+feedback)
+    if [ -z "$repo" ] || [ -z "$lane" ]; then usage "notify.sh feedback --repo R --lane L [--note DUE]"; fi
+    feedback_event "$repo" "$lane" "$note" ;;
 esac

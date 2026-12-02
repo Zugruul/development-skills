@@ -165,6 +165,8 @@ case "$cmd" in
         ok '{"type":"pane_closed"}' ;;
     "pane list") ok "$(st | jq -c '{panes: (.pane_list // [])}')" ;;
     "pane get")
+        # state.panes_gone lists panes that answer pane_not_found
+        st | jq -e --arg p "$3" 'any((.panes_gone // [])[]; . == $p)' >/dev/null && fail pane_not_found "pane $3 not found"
         p="$(st | jq -c --arg p "$3" '[(.pane_list // [])[] | select(.pane_id == $p)][0] // {pane_id: $p, tab_id: "w1:t1"}')"
         ok "$(jq -cn --argjson p "$p" '{type: "pane", pane: $p}')" ;;
     "pane send-text")

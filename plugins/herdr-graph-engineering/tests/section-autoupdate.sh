@@ -115,17 +115,19 @@ check_absent "no panel restart" "action invoke" "$(ulog)"
 
 echo "-- other work is never touched"
 urelease 1.2.0
-echo mine >"$U_REPO/notes.txt"
+U_TRACKED="$(git -C "$U_REPO" ls-files | head -1)"
+cp "$U_REPO/$U_TRACKED" "$U_TMP/tracked.bak"
+echo mine >>"$U_REPO/$U_TRACKED"
 : >"$U_TMP/log"
 head_before="$(git -C "$U_REPO" rev-parse HEAD)"
 out="$(u self-update run --repo "$U_REPO" 2>&1)"
-check "a dirty checkout is skipped" "SKIP checkout $U_REPO: it has uncommitted or untracked files" "$out"
+check "a dirty checkout is skipped" "SKIP checkout $U_REPO: it has uncommitted changes" "$out"
 check "its commit is unchanged" "$head_before" "$(git -C "$U_REPO" rev-parse HEAD)"
-check "its file is still there" "mine" "$(cat "$U_REPO/notes.txt")"
+check "its change is still there" "mine" "$(tail -1 "$U_REPO/$U_TRACKED")"
 check_absent "claude does not install from that folder" "claude plugin update" "$(ulog)"
 check_absent "codex does not install from that folder" "codex plugin add" "$(ulog)"
 check "herdr installs from GitHub, so it still updates" "UPDATED herdr demo.graph 1.1.0 -> 1.2.0" "$out"
-rm "$U_REPO/notes.txt"
+cp "$U_TMP/tracked.bak" "$U_REPO/$U_TRACKED"
 ug "$U_REPO" checkout -q -b feat/mine
 check "another branch is skipped" "SKIP checkout $U_REPO: it is on feat/mine, not main" "$(u self-update run --repo "$U_REPO" 2>&1)"
 ug "$U_REPO" checkout -q main
@@ -137,6 +139,13 @@ check "herdr: the second try works" "UPDATED herdr demo.graph 1.1.0 -> 1.2.0" "$
 check "claude: the failure is said" "FAILED claude plugin update demo@mk: boom" "$out"
 check_rc "a failure: exit 1" 1 "$rc"
 rm "$U_TMP/claude-fail"
+
+echo "-- untracked files that a fast-forward does not touch do not hold it"
+echo mine >"$U_REPO/notes.txt"
+out="$(u self-update run --repo "$U_REPO" 2>&1)"
+check_absent "only untracked files: the checkout is not skipped" "SKIP checkout $U_REPO" "$out"
+check "the untracked file is kept" "mine" "$(cat "$U_REPO/notes.txt")"
+rm "$U_REPO/notes.txt"
 
 echo "-- only the marketplace's repository counts"
 git init -q -b main "$U_TMP/else" && ug "$U_TMP/else" commit -q --allow-empty -m init

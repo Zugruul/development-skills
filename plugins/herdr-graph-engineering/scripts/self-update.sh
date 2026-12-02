@@ -183,10 +183,11 @@ while IFS= read -r d; do
     [ -n "$d" ] || continue
     br="$(git -C "$d" symbolic-ref --short -q HEAD || echo 'no branch')"
     [ "$br" = main ] || { skip "$d" "it is on $br, not main"; continue; }
-    [ -z "$(git -C "$d" status --porcelain 2>/dev/null)" ] || { skip "$d" "it has uncommitted or untracked files"; continue; }
+    # untracked files alone do not hold it: --ff-only refuses by itself when one would be overwritten
+    [ -z "$(git -C "$d" status --porcelain --untracked-files=no 2>/dev/null)" ] || { skip "$d" "it has uncommitted changes"; continue; }
     out="$(git -C "$d" fetch -q origin main 2>&1)" || { fail "fetch in $d" "$out"; skipped="$skipped|$d|"; continue; }
     old="$(git -C "$d" rev-parse HEAD)" was="$(versions "$d")"
-    out="$(git -C "$d" merge -q --ff-only FETCH_HEAD 2>&1)" || { skip "$d" "main cannot be fast-forwarded to origin/main"; continue; }
+    out="$(git -C "$d" merge -q --ff-only FETCH_HEAD 2>&1)" || { skip "$d" "main cannot be fast-forwarded to origin/main: $(head -1 <<<"$out")"; continue; }
     [ "$(git -C "$d" rev-parse HEAD)" != "$old" ] || continue
     changed=1
     say "CHECKOUT $d fast-forwarded to $(git -C "$d" rev-parse --short HEAD)"
