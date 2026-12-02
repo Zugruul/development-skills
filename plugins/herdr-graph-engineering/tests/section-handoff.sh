@@ -207,5 +207,20 @@ check "the other lane starts its node in the same tick" "STARTED i2-fast impl" "
 check "the tick did not wait for the slow call" "yes" "$([ $((SECONDS - H_T0)) -lt 25 ] && echo yes || echo "no, $((SECONDS - H_T0))s")"
 check "the stopped lane wakes the orchestrator" "i1-slow/- do-look" "$(hs notify list --session graph 2>&1)"
 
+echo "== handoff: a watchdog whose sleep is stopped does not call the step late =="
+# the step ends in time and its watchdog is stopped: when its sleep ends by a signal (exit 143), the
+# watchdog must not mark the step late (a loaded machine runs the watchdog between the two kills);
+# a sleep of the budget's 777 s here acts as one that was stopped
+hlane i3-ok solo
+mkdir -p "$H_TMP/stopsleep"
+# shellcheck disable=SC2016  # $1 and $@ belong to the fake sleep
+printf '#!/usr/bin/env bash
+[ "$1" != 777 ] || exit 143
+exec %q "$@"
+' "$(command -v sleep)" >"$H_TMP/stopsleep/sleep" && chmod +x "$H_TMP/stopsleep/sleep"
+H_OUT="$(cd "$H_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$H_TMP/config" PATH="$H_TMP/stopsleep:$H_BIN:$PATH" HERDR_STUB_DIR="$H_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_LANE_BUDGET=777 bash "$PLUGIN/scripts/engine.sh" tick --lane i3-ok 2>&1)"
+check_absent "a stopped watchdog: no DO look" "DO i3-ok look" "$H_OUT"
+check "and the step's work stands" "STARTED i3-ok impl" "$H_OUT"
+
 rm -rf "${H_TMP:?}"
 unset -f hs hw hl hagent hlane hreport
