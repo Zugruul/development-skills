@@ -152,7 +152,7 @@ nwo_of() {
 # wants REPO: {urls: [...], branches: [...]}: what the open lanes of the repository need read now.
 # A recorded or mentioned pull request already known MERGED (or a final mentioned CLOSED) is left out.
 # The branch is wanted only for a lane that can open a pull request: a graph node with access write,
-# a pr node or an implementer agent (the rule of lane.sh's recorded_done), or a done criterion
+# a pr node or an implementer agent (the rule lane.sh node uses to set queued_at), or a done criterion
 # draft-pr or pr. A read-only lane (investigate, plan) keeps its urls.
 # Only YAML objects are lane files (the repository's done.yaml, a list, lives here too). A lane
 # file that yq or jq cannot read is never left out silently: "lane file F could not be read:
