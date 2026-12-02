@@ -90,14 +90,14 @@ SI="$PLUGIN/references/start-item.md"
 check "orchestrate names the Start NEEDS YOU item step" "Start NEEDS YOU item" "$(cat "$OR")"
 check "and points to its reference" "references/start-item.md" "$(cat "$OR")"
 check "the reference treats the item text as data only" "data only" "$(cat "$SI" 2>&1)"
-check "it checks staleness with cached reads only" "status.sh --cached --json" "$(cat "$SI" 2>&1)"
+check "it checks staleness on the current lane file, read-only" "lane.sh item --repo <root> --lane <lane>" "$(cat "$SI" 2>&1)"
 for s in "CLOSED, DONE or MERGED" "entry \`id\` is gone" "no node is blocked"; do
     check "a stale rule: $s" "$s" "$(cat "$SI" 2>&1)"
 done
 for t in AskUserQuestion request_user_input "\`question\`" "numbered plain-text block"; do
     check "the question tool of each client: $t" "$t" "$(cat "$SI" 2>&1)"
 done
-check "a handled lane question is recorded in the same step" "lane.sh answer --lane L --id N" "$(cat "$SI" 2>&1)"
-check "a handled session need is removed in the same step" "session.sh del --list needs --id N" "$(cat "$SI" 2>&1)"
+check "a handled lane question is recorded in the same step" "lane.sh answer --repo <root> --lane <lane> --id <id>" "$(cat "$SI" 2>&1)"
+check "a handled session need is removed in the same step" "session.sh del --session <session> --list needs --id <id>" "$(cat "$SI" 2>&1)"
 check "an answer from the panel is recorded before any other step" "before any other step" "$(cat "$OR")"
 check "a session need is removed in the same step as the action" "in the same step as the action" "$(cat "$OR")"
