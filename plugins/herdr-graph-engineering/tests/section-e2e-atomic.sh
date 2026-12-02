@@ -12,9 +12,8 @@ e2e session automerge on >/dev/null; e2e session autodone on >/dev/null; e2e ses
 echo "== e2e atomic: the orchestrator's pr nodes, a rebase merge =="
 e2e_lane a-at atomic --input quick=true --input base=main --input remote=origin >/dev/null
 out="$(e2e_tick a-at)"
-# KNOWN FAILURE (engine): a ready pr node of an atomic lane is the orchestrator's step
-# (references/running.md), but the tick says nothing about it: no DO line and no attention line,
-# so the lane waits with nothing running and nothing asked until the orchestrator looks by itself.
+# a ready pr node of an atomic lane is the orchestrator's step (references/running.md): the tick says
+# so in a DO line (an event), so the lane never waits with nothing running and nothing asked
 check "atomic: the tick says what the ready pr node needs" "DO a-at pr open" "$out"
 t="$(e2e_drive a-at)"
 check "atomic: open, impl, publish, in that order" "pr node open"$'\n'"step 2: impl ends pass"$'\n'"step 3: the orchestrator does pr node publish" "$t"
