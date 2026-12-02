@@ -154,8 +154,10 @@ check "with what to do" "Your turn ended without the RESULT line of node impl" "
 jq -c '.agents["claude-n1-impl"].agent_status = "idle" | .agents["claude-n1-impl"].state_change_seq += 1' "$H_TMP/state.json" >"$H_TMP/s.json" && mv "$H_TMP/s.json" "$H_TMP/state.json"
 hs drift --repo "$H_REPO" >/dev/null 2>&1
 : >"$H_TMP/calls.log"
-hs engine tick --repo "$H_REPO" --lane n1 --wait >/dev/null 2>&1
+H_OUT="$(hs engine tick --repo "$H_REPO" --lane n1 --wait 2>&1)"
 check_absent "once per run" "agent prompt claude-n1-impl" "$(cat "$H_TMP/calls.log")"
+check "still stopped after the nudge: a DO line with the lane's commands" "DO n1 stopped: impl (claude-n1-impl) ended its turn with no RESULT line after the nudge" "$H_OUT"
+check "it names the close command" "engine.sh done --repo $H_REPO --lane n1 --yes --text WHY" "$H_OUT"
 check "the role says never to wait on a background shell" "Never end a turn waiting for a command of yours that runs in the background" "$(cat "$PLUGIN/roles/implementer.md")"
 check "nor to run the full gate when the gate node runs it" "do not run the full gate yourself: the gate node runs it after you" "$(cat "$PLUGIN/roles/implementer.md")"
 

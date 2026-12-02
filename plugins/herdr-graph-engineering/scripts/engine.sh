@@ -817,8 +817,8 @@ auto_record() {
 # nudge_stopped REPO FILE: a running agent node whose agent settled with no RESULT line and no work
 # of its own left (the view's drift "stopped": drift.sh judged its screen, so a background shell it
 # waited on has ended) gets one prompt per run: read what finished and go on, then end as the brief
-# says. Recorded as a lane note "nudged <node> run <run>", so a run is nudged once; after that its
-# stopped event stays the orchestrator's.
+# says. Recorded as a lane note "nudged <node> run <run>", so a run is nudged once; after that each
+# tick says it as a DO line (stopped) with the lane's commands, so it raises an orchestrator event.
 nudge_stopped() {
     local r="$1" f="$2" lj n ve node agent run pane tf out
     lj="$(read_json "$f" 2>/dev/null)" || return 0
@@ -826,7 +826,13 @@ nudge_stopped() {
     ve="$(jq -c --arg l "$n" '[.[] | select(.lane == $l)][0] // {}' <<<"$VIEW")"
     while IFS=$'\x1f' read -r node agent run; do
         [ -n "$node" ] && [ -n "$agent" ] && [ -n "$run" ] || continue
-        ! jq -e --arg t "nudged $node run $run" 'any((.notes // [])[]; .text == $t)' >/dev/null <<<"$lj" || continue
+        # nudged once and still stopped: a DO line at every tick (one orchestrator event), with the
+        # lane's own commands, so a finished agent with no RESULT line never waits unseen
+        if jq -e --arg t "nudged $node run $run" 'any((.notes // [])[]; .text == $t)' >/dev/null <<<"$lj"; then
+            printf 'DO %s stopped: %s (%s) ended its turn with no RESULT line after the nudge; read its screen, then prompt it, record the node (lane.sh node --repo %s --lane %s --node %s), or close the lane on the user'"'"'s word (engine.sh done --repo %s --lane %s --yes --text WHY)\n' \
+                "$n" "$node" "$agent" "$r" "$n" "$node" "$r" "$n"
+            continue
+        fi
         pane="$(herdr agent list 2>/dev/null | jq -r --arg a "$agent" '[(.result.agents // [])[]? | select(.name == $a)][0].pane_id // ""' 2>/dev/null)"
         [ -n "$pane" ] || continue
         mkdir -p "$(lane_dir "$r")/reports"
