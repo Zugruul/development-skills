@@ -71,7 +71,8 @@ state_write() { # session, state JSON
 # per change, for anyone who watches (events.sh watch). Kinds: opened, delivered, reminder,
 # acked, closed. A line holds names, reason codes, the run and the ref, never a note or any text
 # of an agent. Written under the session's state lock; a line is one append. Past
-# HERDR_GRAPH_EVENT_LOG_MAX bytes (1048576) the log moves to events.jsonl.1 and starts again.
+# HERDR_GRAPH_EVENT_LOG_MAX bytes (1048576) the log moves to events.jsonl.1 and starts again,
+# under one global lock (event_log_rotate).
 # The log never stops an event: a failed write is ignored.
 EVENT_LOG_JQ='
     def line($kind): {at: $now, time: ($now | todate), session: $s, kind: $kind,
@@ -92,10 +93,26 @@ event_log() { # session, old state JSON, new state JSON
     log="$(event_log_file)" max="${HERDR_GRAPH_EVENT_LOG_MAX:-1048576}"
     mkdir -p "${log%/*}" 2>/dev/null || return 0
     size="$(wc -c <"$log" 2>/dev/null | tr -d ' ')"
-    [ "${size:-0}" -lt "$max" ] || mv -f "$log" "$log.1" 2>/dev/null
+    [ "${size:-0}" -lt "$max" ] || event_log_rotate "$log" "$max"
     printf '%s\n' "$lines" >>"$log" 2>/dev/null
     event_hooks "$lines"
     return 0
+}
+
+# event_log_rotate LOG MAX: the log is global, every session writes it, and each session holds only
+# its own state lock. So the move is one step under one lock next to the log (LOG.rotate, stale by
+# lock_reap): the holder reads the size again, since another session may have moved it already, and
+# a session that finds the lock held leaves the move to its holder. A second move in a row would
+# put a fresh log over LOG.1 and lose the history.
+event_log_rotate() { # log, max bytes
+    local l="$1.rotate" size
+    if ! mkdir "$l" 2>/dev/null; then
+        lock_reap "$l" && mkdir "$l" 2>/dev/null || return 0
+    fi
+    printf '%s\n' "$$" >"$l/pid"
+    size="$(wc -c <"$1" 2>/dev/null | tr -d ' ')"
+    [ "${size:-0}" -lt "$2" ] || mv -f "$1" "$1.1" 2>/dev/null
+    rm -rf "${l:?}"
 }
 
 # The registered hooks (events.sh hook add) whose filter matches a line: each runs detached, in

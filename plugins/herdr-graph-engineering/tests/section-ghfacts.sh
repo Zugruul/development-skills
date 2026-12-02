@@ -105,6 +105,11 @@ check "the line holds the time, the caller and the first two arguments" "ok" \
     "$(awk -F'\t' 'NF == 3 && $1 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T/ && $2 ~ /^ghfacts\.sh:[0-9]+ fetch_repo$/ && $3 == "gh api -i" {print "ok"; exit}' "$K_CALLS")"
 check_absent "never the query text (the third argument on)" "graphql" "$(cat "$K_CALLS")"
 
+echo "== gh facts: resume.sh --fetch refreshes the facts first (ghfacts.sh refresh) =="
+kold a b; kclear
+kx resume --fetch --repo "$K_TMP/a" --repo "$K_TMP/b" >/dev/null 2>&1
+check "--fetch sends one query per repository before its tick" "[2]" "[$(kq)]"
+
 echo "== gh facts: test 6, backoff with a stale marker instead of retries =="
 : >"$K_GH/gh-ratelimit"
 kold a b; kclear
@@ -116,11 +121,15 @@ check "stale_since is set" "Z" "$(kst '.stale_since // ""')"
 check "backoff_until is set" "Z" "$(kst '.backoff_until // ""')"
 check "the cache of the repository is marked stale too" "Z" "$(jq -r '.stale_since // ""' "$(kcache a)")"
 check "the last good facts stay in the cache" "[8]" "[$(jq '.prs | length' "$(kcache a)")]"
+check "a repository the cycle never reached is marked stale too" "Z" "$(jq -r '.stale_since // ""' "$(kcache b)")"
+check "with the same backoff_until" "$(kst .backoff_until)" "$(jq -r '.backoff_until // ""' "$(kcache b)")"
 kclear
 for i in 1 2 3; do kold a b; kx ghfacts fetch >/dev/null 2>&1; done
 check "three more cycles before backoff_until: no gh call" "[0]" "[$(kcalls)]"
 kx engine tick --repo "$K_TMP/a" >/dev/null 2>&1
 check "a tick marks the lane's facts unknown, nothing moves on them" "GitHub facts stale since" "$(yq -r '.facts.pr.error // ""' "$K_TMP/a/.git/herdr-graph/x2.yaml")"
+kx engine tick --repo "$K_TMP/b" >/dev/null 2>&1
+check "the lane facts of that repository are unknown too" "GitHub facts stale since" "$(yq -r '.facts.pr.error // ""' "$K_TMP/b/.git/herdr-graph/x2.yaml")"
 rm -f "$K_GH/gh-ratelimit"
 klift
 kold a b; kclear
@@ -200,6 +209,36 @@ out="$(kx ghfacts fetch --repo "$K_TMP/d" 2>&1)"
 check "the pull request CLOSED, 90 s ago: skipped" "no open pull request" "$out"
 unset -f kago
 
+echo "== gh facts: the ETag gate (HERDR_GRAPH_GH_ETAG=1): 304, changed wants, 403 =="
+klift; rm -f "$K_GH/gh-ratelimit"
+printf '"e1"' >"$K_GH/etag"
+kold a; kclear
+out="$(HERDR_GRAPH_GH_ETAG=1 kx ghfacts fetch --repo "$K_TMP/a" 2>&1)"
+check "no ETag in the cache yet: the query runs" "FETCHED $K_TMP/a" "$out"
+check "the cache keeps the ETag" '"e1"' "$(jq -r '.etag // ""' "$(kcache a)")"
+check "and the wanted set of that query" "[7]" "[$(jq '.wants.urls | length' "$(kcache a)")]"
+kold a; kclear
+out="$(HERDR_GRAPH_GH_ETAG=1 kx ghfacts fetch --repo "$K_TMP/a" 2>&1)"
+check "a 304 with the same wants: UNCHANGED" "UNCHANGED $K_TMP/a o/a" "$out"
+check "the conditional request sends the stored ETag" 'If-None-Match: "e1"' "$(cat "$K_GH/gh.log")"
+check "and no GraphQL query" "[0]" "[$(kq)]"
+check "fetched_at moves" "yes" "$(jq -r 'if .fetched_at != "2000-01-01T00:00:00Z" then "yes" else "no" end' "$(kcache a)")"
+yq 'del(.facts) | .lane = "x9" | .branch = "feat/a-9" | .pr = "https://github.com/o/a/pull/9"' "$K_TMP/a/.git/herdr-graph/x2.yaml" >"$K_TMP/a/.git/herdr-graph/x9.yaml"
+kpr a 9 OPEN
+kold a; kclear
+out="$(HERDR_GRAPH_GH_ETAG=1 kx ghfacts fetch --repo "$K_TMP/a" 2>&1)"
+check "a 304 with changed wants: the query runs" "FETCHED $K_TMP/a" "$out"
+check "one query, for the new pull request too" "p9: pullRequest(number: 9)" "$(grep '^api -i graphql' "$K_GH/gh.log")"
+: >"$K_GH/gh-ratelimit"
+kold a; kclear
+out="$(HERDR_GRAPH_GH_ETAG=1 kx ghfacts fetch --repo "$K_TMP/a" 2>&1)"; rc=$?
+check_rc "a 403 on the conditional request: exit 4" 4 "$rc"
+check "it backs off" "BACKOFF until" "$out"
+check "the query is not sent" "[0]" "[$(kq)]"
+check "the cache is marked stale" "Z" "$(jq -r '.stale_since // ""' "$(kcache a)")"
+rm -f "$K_GH/gh-ratelimit" "$K_GH/etag" "$K_TMP/a/.git/herdr-graph/x9.yaml"
+klift
+
 unset -f kx kq kcalls kclear kcache kold kst krepo kpr
 rm -rf "$K_TMP"
 
@@ -233,6 +272,12 @@ check_absent "an investigate lane's branch is not asked for" 'headRefName: "chor
 check "its named pull request is" "pullRequest(number: 41)" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
 check "a fast lane's branch (a write node, a pr node, draft-pr) is" 'headRefName: "fix/fst"' "$(cat "$G_TMP/gh.log" 2>/dev/null)"
 rm -f "$G_DIR/inv.yaml" "$G_DIR/fst.yaml"
+gq new --repo "$G_REPO" --lane imp --pattern investigate --idea x --branch feat/imp >/dev/null
+yq -i '.graph.build = {"agent": "implementer", "access": "read"}' "$G_DIR/imp.yaml"
+rm -f "$G_TMP/gh.log" "$G_DIR/gh-facts.json"
+gf ghfacts fetch --repo "$G_REPO" >/dev/null 2>&1
+check "a lane with an implementer node (the lane.sh rule) is polled for its branch" 'headRefName: "feat/imp"' "$(cat "$G_TMP/gh.log" 2>/dev/null)"
+rm -f "$G_DIR/imp.yaml"
 
 echo "== ghfacts: a lane file the fetcher cannot read is a visible failure, never 'no open lane' =="
 rm -rf "$G_TMP/state" "$G_TMP/gh.log" "$G_DIR/gh-facts.json"
@@ -295,6 +340,10 @@ gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
 gq facts --repo "$G_REPO" --lane dup --key mentioned --value '[{"number": 668, "url": "https://github.com/o/r/pull/668", "state": "MERGED"}, {"number": 669, "url": "https://github.com/o/r/pull/669", "state": "MERGED"}, {"number": 669, "url": "https://github.com/O/R/pull/669", "state": "MERGED"}]' >/dev/null
 gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
 check "view.json lists each pull request of the lane once" "count 2: 668 669" "$(jq -r '[.[] | select(.lane == "dup") | .prs[].number] | sort | map(tostring) | "count \(length): \(join(" "))"' "$G_DIR/view.json")"
+
+echo "== ghfacts: engine.sh facts expands its repository list with a guard (bash 3.2, set -u) =="
+# shellcheck disable=SC2016  # the literal text of an unguarded expansion
+check_absent "no bare \"\${rargs[@]}\" in engine.sh facts" '"${rargs[@]}"' "$(sed -n '/^facts)/,/^done)/p' "$PLUGIN/scripts/engine.sh" | sed 's/\${rargs\[@\]+"\${rargs\[@\]}"}/GUARDED/g')"
 
 echo "== ghfacts: a jq filter variable spliced into a larger filter is parenthesised =="
 # PR_JQ ends in `if ... end`: jq 1.7 rejects `... end as $x` (#666). Every splice of it into a

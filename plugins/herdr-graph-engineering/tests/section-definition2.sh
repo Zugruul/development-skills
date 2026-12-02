@@ -13,6 +13,7 @@ B_REPO="$B_TMP/repo"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 git init -q -b main "$B_REPO" && git -C "$B_REPO" commit -q --allow-empty -m init
 B_DIR="$B_REPO/.git/herdr-graph"
+B_PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH"
 bd() { local s="$1"; shift; (cd "$B_REPO" && unset HERDR_PANE_ID HERDR_GRAPH_IN_TICK && export XDG_CONFIG_HOME="$B_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$B_TMP" GH_STUB_DIR="$B_TMP" NO_COLOR=1 && gh_run "$s" "$@"); }
 bl() { yq -r "$2" "$B_DIR/$1.yaml"; }
 printf '{}' >"$B_TMP/state.json"
@@ -72,6 +73,22 @@ brev 7 "[$(rv 'rabbit[bot]' Bot APPROVED "$H" 1)]"
 check "an approval of an older commit with a changed diff: WAIT" "bot rabbit: WAIT" "$(bwhy b3)"
 brev 7 "[$(rv 'rabbit[bot]' Bot APPROVED "$H" 1), $(rv 'rabbit[bot]' Bot DISMISSED "$H" 2), $(rv 'rabbit[bot]' Bot APPROVED "$(git -C "$B_TMP/wt-b3" rev-parse HEAD)" 3)]"
 check "approved, dismissed, approved again on the head: MET" "done" "$(bwhy b3 >/dev/null; bl b3 .state)"
+
+echo "== definition: engine.sh facts --refresh acts (ready), a plain tick does not =="
+bdx() { local s="$1"; shift; (cd "$B_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$B_TMP/config" PATH="$B_PATH" \
+    GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$B_TMP" GH_STUB_DIR="$B_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+bstale() { jq '.fetched_at = null' "$B_DIR/gh-facts.json" >"$B_DIR/gh-facts.tmp" && mv "$B_DIR/gh-facts.tmp" "$B_DIR/gh-facts.json"; }
+blane fr 9 "$(bdef ready '- pr: ready')"
+bpr fr 9 true
+bstale; bdx ghfacts fetch --repo "$B_REPO" >/dev/null 2>&1
+: >"$B_TMP/gh.log"
+bdx engine tick --repo "$B_REPO" >/dev/null 2>&1
+check_absent "a plain tick reads the cache and never marks ready" "pr ready" "$(cat "$B_TMP/gh.log")"
+bstale
+out="$(bdx engine facts --refresh --repo "$B_REPO" 2>&1)"
+check "facts --refresh fetches" "FETCHED" "$out"
+check "and its tick acts: gh pr ready" "pr ready https://github.com/o/r/pull/9" "$(cat "$B_TMP/gh.log")"
+unset -f bdx bstale
 
 echo "== definition: test_definition_levels (F.1, F.6) =="
 bd "done" set --level session --file "$(bdef sess '- pr: draft')" >/dev/null

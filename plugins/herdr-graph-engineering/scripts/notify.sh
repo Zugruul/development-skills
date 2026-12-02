@@ -89,9 +89,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/events.sh"
 # shellcheck source=src/coalesce.sh
 . "$HERE/src/coalesce.sh"
-# every command here runs for an event or the panel: its ticks never wait for the tick lock
-# (engine.sh); a busy tick runs once more for them instead
-export HERDR_GRAPH_EVENT=1
+# the event branches (reconcile, signal, tick, sweep) export HERDR_GRAPH_EVENT=1: their ticks never
+# wait for the tick lock (engine.sh; a busy tick runs once more for them instead) and they make no gh
+# call (src/gh.sh). The other commands (prompt, ack, answered, gate, ...) are no event: their
+# children may call gh.
 
 USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|do|feedback [options] (see the header of notify.sh)"
 cmd="${1:-}"
@@ -117,15 +118,18 @@ require_tools jq yq git
 
 case "$cmd" in
 reconcile)
+    export HERDR_GRAPH_EVENT=1
     if [ -n "$session" ]; then reconcile "$session" "$full"; else for s in $(sessions); do reconcile "$s" "$full"; done; fi ;;
 take) [ -n "$session" ] || usage "$USAGE"; take "$session" ;;
 pending) [ -n "$session" ] || usage "$USAGE"; pending "$session" ;;
 push) [ -n "$session" ] || usage "$USAGE"; push "$session" ;;
 signal)
+    export HERDR_GRAPH_EVENT=1
     sleep "$delay"
     signal_pass() { for s in $(sessions); do reconcile "$s" 0; push "$s"; done; }
     coalesce notify-signal signal_pass ;;
 tick)
+    export HERDR_GRAPH_EVENT=1
     # the panel calls this on every refresh: a screen read is reused for 10 s, never repeated sooner
     DRIFT_AGE=10
     panel_pass() {
@@ -138,7 +142,7 @@ tick)
         done
     }
     coalesce notify-tick panel_pass ;;
-sweep) for s in $(sessions); do reconcile "$s" 1; push "$s"; done ;;
+sweep) export HERDR_GRAPH_EVENT=1; for s in $(sessions); do reconcile "$s" 1; push "$s"; done ;;
 list) [ -n "$session" ] || usage "$USAGE"; list_events "$session" ;;
 prompt)
     if [ "$retry" -eq 1 ]; then

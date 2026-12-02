@@ -41,6 +41,9 @@
 #   engine.sh loop [--ensure]          the timer (E.9): a tick every HERDR_GRAPH_TICK_EVERY s (60);
 #       before each tick `ghfacts.sh fetch` (one batched GraphQL query per repository, at most every
 #       HERDR_GRAPH_GH_EVERY s, 60; backoff on failure); a refresh request is honoured within 5 s
+#       Every tick starts it (loop --ensure) when its pid is dead and an open lane has a pull
+#       request or a branch: the loop is the only fetcher, and it ends by itself (30 min idle, 3 failed
+#       `herdr agent list`). HERDR_GRAPH_NO_LOOP_ENSURE=1 turns this off (the test suite).
 #   engine.sh facts [--refresh] [--repo DIR] [--lane L]   the GitHub facts cache: its status, or with
 #       --refresh a fetch now (ghfacts.sh refresh: 15 s gap per repository; during backoff it prints
 #       BACKOFF until T and exits 4) and then a tick. Call it after a RESULT, a push or a new pull
@@ -1181,6 +1184,32 @@ loop_gone() {
     [ ! -d "$HERDR_GRAPH_TEST_RUN" ] || [ ! -d "$(dirname "$1")" ]
 }
 
+# loop_pid_live: 0 when the loop's pid file names a live process
+loop_pid_live() {
+    local p
+    p="$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid" 2>/dev/null)"
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null
+}
+
+# loop_ensure_for_facts: the tick keeps the facts fetcher running. Only the loop fills the GitHub
+# facts cache and it ends by itself, so a lane started later would wait on "no GitHub facts yet"
+# for good: when the loop is dead and an open lane of these repositories has a pull request or a
+# branch, start it (loop --ensure). HERDR_GRAPH_NO_LOOP_ENSURE=1 skips it.
+loop_ensure_for_facts() {
+    local r f
+    [ "${HERDR_GRAPH_NO_LOOP_ENSURE:-0}" != 1 ] || return 0
+    ! loop_pid_live || return 0
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        for f in "$(lane_dir "$r")"/*.yaml; do
+            [ -f "$f" ] || continue
+            [ -n "$(yq -r 'select(tag == "!!map") | select((.lane // "") != "" and (.state // "") != "closed") | (.pr // "") + (.branch // "")' "$f" 2>/dev/null)" ] || continue
+            loop 1 >/dev/null
+            return 0
+        done
+    done < <(repo_list)
+}
+
 loop() {
     local pidf every fails=0 idle=0 ensure="$1" waited step
     pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
@@ -1608,6 +1637,9 @@ land() {
 # its DO line comes again each limit. Unknown PR facts in landable or merged: refresh them (the
 # fetcher's error named); a failed gate whose failures are all on main's baseline (baseline.sh
 # compare): pause until the lane that fixes main merges. Only the other causes ask the user.
+# In planning, working and reviewing the age alone is no cause while the running node's agent works
+# (Herdr status working): no DO line and no question. An answered stuck question is not asked
+# again for the same run of that node until its agent stops (Herdr status idle, done or blocked).
 steer() { # REPO LANE-JSON STATE: the safe action for a known cause, or nothing
     local r="$1" lj="$2" st="$3" n e g gf log code dir cmd vs
     n="$(jq -r .lane <<<"$lj")"
@@ -1627,8 +1659,12 @@ steer() { # REPO LANE-JSON STATE: the safe action for a known cause, or nothing
     done
 }
 
+agent_status_of() { # agent name -> its Herdr status (working, idle, done, blocked, ...), or nothing
+    herdr agent list 2>/dev/null | jq -r --arg a "$1" '[(.result.agents // [])[]? | select(.name == $a)][0].agent_status // ""' 2>/dev/null
+}
+
 stuck() {
-    local r="$1" f="$2" st="$3" n lj lim plan
+    local r="$1" f="$2" st="$3" n lj lim plan ast
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
     lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600}
@@ -1641,14 +1677,20 @@ stuck() {
     esac
     plan="$(jq -r --argjson lim "$lim" --arg st "$st" --argjson now "$(date +%s)" '
         def ts: split(" ")[0] | (try fromdate catch null);
-        [(.history // [])[] | select(test(" stuck") | not) | ts | select(. != null)] as $prog
+        # an answered stuck question for the running node'"'"'s current run (its run id starts with the epoch)
+        . as $lane
+        | ([(.graph // {}) | keys_unsorted[] | select(($lane.nodes[.].status // "") == "running")][0] // "") as $rn
+        | (($lane.nodes[$rn].run // "") | split("-")[0] | (try tonumber catch null)) as $runat
+        | ($runat != null and ([(.questions // [])[] | select(.kind == "stuck" and .answer != null)
+            | (.answered_at // "") | (try fromdate catch 0) | select(. >= $runat)] | length) > 0) as $answered
+        | [(.history // [])[] | select(test(" stuck") | not) | ts | select(. != null)] as $prog
         | ([$prog[], (.state_since // "" | try fromdate catch empty)] | max // $now) as $last
         | ([(.history // [])[] | select(test("note: stuck: recovery")) | ts | select(. != null)] | max) as $rec
         | ($lim[$st] // 0) as $l
         | ([(.history // [])[] | select(test("note: stuck") | not)] | last // "" | sub("^[^ ]+ "; "")) as $cause
         | (if $l > 0 and ($now - $last) > $l then
              (if $rec == null or $rec < $last then "recover\t\(($now - $last) / 60 | floor) min\t\($cause)"
-              elif ($now - $rec) > $l and ([(.questions // [])[] | select(.kind == "stuck" and .answer == null)] | length) == 0 then "ask\t\(($now - $last) / 60 | floor) min\t\($cause)"
+              elif ($now - $rec) > $l and ([(.questions // [])[] | select(.kind == "stuck" and .answer == null)] | length) == 0 then "ask\t\(($now - $last) / 60 | floor) min\t\($cause)\t\(if $answered then "answered" else "" end)"
               else empty end)
            else empty end),
           # the retry clock
@@ -1661,6 +1703,20 @@ stuck() {
     local kind a b c action agent node steered
     while IFS=$'\t' read -r kind a b c; do
         steered=""
+        # the age alone says nothing while the running node's agent works (Herdr status working),
+        # and an answered stuck question is not asked again for the same run until the agent stops
+        # (Herdr status idle, done or blocked)
+        if [ "$kind" = recover ] || [ "$kind" = ask ]; then
+            case "$st" in planning | working | reviewing)
+                agent="$(jq -r '. as $l | [.graph | keys_unsorted[] | select(($l.nodes[.].status // "") == "running")][0] // "" | . as $n | $l.nodes[$n].agent // ""' <<<"$lj" 2>/dev/null)"
+                ast=""
+                [ -z "$agent" ] || ast="$(agent_status_of "$agent")"
+                [ "$ast" != working ] || continue
+                if [ "$kind" = ask ] && [ "$c" = answered ]; then
+                    case "$ast" in idle | done | blocked) ;; *) continue ;; esac
+                fi ;;
+            esac
+        fi
         case "$kind" in recover | ask) steered="$(steer "$r" "$lj" "$st")" ;; esac
         # a known cause with a safe action: its DO line again, never a question
         [ -z "$steered" ] || [ "$kind" != ask ] || kind=recover
@@ -2037,6 +2093,7 @@ tick)
     fi
     # ready and land (gh pr ready, gh pr merge) only in the loop's tick or from a command (--act)
     [ "$act" -eq 1 ] || no_gh=1
+    loop_ensure_for_facts
     tick ;;
 loop) loop "$([ "$text" = ensure ] && echo 1 || echo 0)" ;;
 facts)
@@ -2045,7 +2102,7 @@ facts)
     rargs=()
     while IFS= read -r r; do [ -n "$r" ] && rargs+=(--repo "$r"); done < <(repo_list)
     if [ "$refresh" -eq 1 ]; then
-        out="$(bash "$HERE/ghfacts.sh" refresh "${rargs[@]}" 2>&1)"; rc=$?
+        out="$(bash "$HERE/ghfacts.sh" refresh ${rargs[@]+"${rargs[@]}"} 2>&1)"; rc=$?
         [ -z "$out" ] || printf '%s\n' "$out"
         [ "$rc" -eq 0 ] || exit "$rc"
         repos="$(repo_list)" act=1
