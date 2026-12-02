@@ -7,6 +7,13 @@
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 INTERVAL="${HERDR_GRAPH_INTERVAL:-2}"
+# The settings a lane agent of kind claude starts and resumes with (claude --settings): no idle
+# compaction (it drops a brief sent while the agent is idle) and no autocompact override, whatever
+# the shell profile, the Herdr server or a settings file passes on. Flag settings win over the user's
+# and the project's settings, and a settings env wins over the inherited env; an empty value is no
+# override. Only the orchestrator compacts at its share (autocompact.sh). No space: a word split
+# (engine.sh) keeps it one argument.
+LANE_CLAUDE_SETTINGS='{"idleCompaction":false,"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":""}}'
 
 die() { # message [exit code]
     printf '%s\n' "$1" >&2

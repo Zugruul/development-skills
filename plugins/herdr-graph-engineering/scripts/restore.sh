@@ -120,7 +120,7 @@ rec="$(jq -r '(.agents // {}) as $a | [(.graph | keys_unsorted[]) as $n | .nodes
 IFS=$'\t' read -r name kind sid <<<"$rec"
 [ -n "$kind" ] && [ -n "$sid" ] || no_agent "no kind and session id recorded for $name"
 case "$kind" in
-    claude) args=(--resume "$sid" --settings '{"idleCompaction":false}') ;; # no idle compaction (see kind.sh)
+    claude) args=(--resume "$sid" --settings "$LANE_CLAUDE_SETTINGS") ;; # see src/common.sh
     codex) args=(resume "$sid") ;;
     opencode) args=(--session "$sid") ;;
     *) no_agent "no known way to resume a $kind agent (session id $sid)" ;;
@@ -130,7 +130,7 @@ wait_s="${HERDR_GRAPH_RESTORE_WAIT:-30}"
 case "$wait_s" in '' | *[!0-9]*) wait_s=30 ;; esac
 deadline=$((SECONDS + wait_s))
 intent agent --id "$name"
-until err="$(herdr agent start "$name" --kind "$kind" --pane "$pane" -- "${args[@]}" 2>&1 >/dev/null)"; do
+until err="$(env -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE herdr agent start "$name" --kind "$kind" --pane "$pane" -- "${args[@]}" 2>&1 >/dev/null)"; do
     if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
         not_made agent "$err"
         no_agent "herdr agent start $name failed (kind $kind, session id $sid; read pane $pane): $err"
