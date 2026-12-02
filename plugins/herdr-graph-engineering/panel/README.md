@@ -68,6 +68,9 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | r | ask the engine loop for new GitHub facts (`ghfacts.sh request`, within 5 s) |
 | s | `[start]` on a NEEDS YOU item (green, left of `[x]`; each open request of a lane has its own: every recorded question and every live ask of an agent, kept by its id, or by its node, agent and generation (a new ask of the same agent is a new request); a NEEDS YOU lane with no open request has it on its head; a live ask has no `[x]`): sends the item to its orchestrator, which checks it is still open and asks you one question (`references/start-item.md`) |
 | z | narrow pane: the detail takes the whole pane; z or Esc gives the list back |
+| t | graph tab: the node list or the time view (from another tab: the graph tab's time view); see "Time view, strip and stats" |
+| m | the overview strip above the list: on (default) or off |
+| M | the stats popup; M, Esc or Enter closes it |
 | x | NEEDS YOU title row: dismiss it at once · close a DONE lane, clear a CLOSED lane (asks first; Enter or y confirms) |
 | / | filter by name, repository, branch or pattern |
 | Esc | back, close a popup, clear the filter |
@@ -79,6 +82,14 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 A lane whose section or last activity line changed since your last key press shows `•` before its name (kept in memory only).
 
 An item you address in the panel (an answer sent, an `[x]` that exited 0) leaves NEEDS YOU at once, before the engine records it. Its lane moves to the section it has without needs (`base_section` in `view.json`) and its head shows `answer sent 12s ago` until the engine agrees. An item still open after 10 minutes comes back with an amber line. `[start]` does not address an item: it starts the work. Kept in memory only.
+
+## Time view, strip and stats
+
+Every number comes from `view.json`, where the engine counted it over the whole lane file (`scripts/src/view.sh`), never from a bounded list. The panel reads no `events.jsonl`, starts no process and calls no `gh`. Each number names its source and its coverage: the lanes in view (a lane removed by `lane.sh clear` leaves the view, and its numbers go with it). An older `view.json` without a field shows `n/a: engine too old`, never `0`; with some lanes on an older engine a line says `(3 of 5 lanes)`.
+
+- **Time view** (`t` in the graph tab): one row a node, its runs as bars on one axis from the lane's first run to now (`│` while the lane is open), coloured by result, with the duration of the last run, `↺` retries and the gate counts. A node keeps its last 10 runs (`nodes[].runs`); `+n earlier runs` counts the rest (`runs_total`). A run with no end record (a later run replaced it, or it was reset) is one grey `?` at its start and says `end unknown`: only a run that still runs reaches now, and a finished lane's span ends at its last known time. A run is one start: a second `running` record of a node that already runs (the gate start) is the same run. A waiting node shows `·`; a queued lane shows its start condition. An amber `⏱` marks a running node over twice the median of 3 or more earlier runs of the same node name in the lanes shown (`median of the last 10 runs` when a node kept only those).
+- **Overview strip** (`m`): the count of each open section and the age of the oldest open question that waits for you (`*`: never put to you, its age from when it was recorded). A pane under 10 rows has no strip.
+- **Stats** (`M`): the lanes that entered DONE, MERGED or CLOSED today (`entered_today`, from the history), your answers, AFK answers and withdrawn questions of today and the median wait for your answer (`answer_stats`; an answer recorded before `lane.sh answer --by` counts as no author; the median is `n/a` under 3 values and `n/a (incomplete)` when a lane sent 500 of more waits), the longest-running node, open retries, failed checks (the facts cache; a check run that completed with any conclusion but success, neutral or skipped, as `ci.sh` judges it; pending checks are counted apart) and the node runs started each hour of the last 12 (`runs_hourly`; `▒` for an hour a lane's older view does not cover). "Today" and the hours are the engine's local boundaries (`stats_window`); a view from an earlier hour says `as of hh:mm`.
 
 ## NEEDS YOU
 
