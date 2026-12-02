@@ -1045,9 +1045,10 @@ brief_inputs() {
 # a reviewer, the lane's own open pull request. The file is read once per pull request and review
 # round of the lane (<lane folder>/threads/<lane>-<owner>-<repo>-<n>-<posts recorded>.json): every
 # other reviewer of that pull request in the round gets the same file and calls no gh for it (gh
-# usage audit, F5). A pull request that cannot be read is left out; the reviewer then reads it itself.
+# usage audit, F5). A pull request that cannot be read gets a "Not read for you" line instead, with
+# the read-only calls the reviewer then makes itself.
 threads_inputs() {
-    local r="$1" n="$2" node="$3" lj="$4" role p f lines=""
+    local r="$1" n="$2" node="$3" lj="$4" role p f lines="" miss="" err
     role="$(jq -r --arg n "$node" '.graph[$n].agent // ""' <<<"$lj")"
     case "$role" in
         pr-reviewer) p="$(jq -r --arg n "$node" '[(.inputs.pr // empty), (.graph[$n].brief // "" | scan("https://[^ ,]*/pull/[0-9]+"))] | unique[]' <<<"$lj")" ;;
@@ -1059,10 +1060,57 @@ threads_inputs() {
     for p in $p; do
         [[ "$p" =~ ^https://[^/]+/([^/]+)/([^/]+)/pull/([0-9]+)$ ]] || continue
         f="$(lane_dir "$r")/threads/$n-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}-$round.json"
-        [ -s "$f" ] || bash "$HERE/pr-threads.sh" --pr "$p" --out "$f" >/dev/null 2>&1 || continue
-        lines="$lines- $p: $f"$'\n'
+        local api="repos/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}/pulls/${BASH_REMATCH[3]}"
+        if [ -s "$f" ] || err="$(bash "$HERE/pr-threads.sh" --pr "$p" --out "$f" 2>&1 >/dev/null)"; then
+            lines="$lines- $p: $f"$'\n'
+        else
+            miss="${miss}Not read for you: $p (pr-threads.sh: $(head -1 <<<"${err:-failed}")). Read its threads yourself, read-only, every page: \`gh api $api/reviews --paginate\` and \`gh api $api/comments --paginate\`."$'\n'
+        fi
     done
-    [ -z "$lines" ] || printf '\n## Pull request threads\nThe reviews and review comments of each pull request, read once for every reviewer: read them here, not with gh.\n%s' "$lines"
+    [ -n "$lines$miss" ] || return 0
+    printf '\n## Pull request threads\nThe reviews and review comments of each pull request, read once for every reviewer: read them here, not with gh.\n%s%s' "$lines" "$miss"
+}
+
+# review_brief NODE LANE-JSON: for a code reviewer whose round a post step posts (src/state.sh post_of)
+# while the lane has an open pull request, a "## Pull request review" section: the pull request, the
+# post step and round, the posting format, and the earlier rounds whose threads it answers. Always
+# given, whether or not the threads could be read; a plan review (isplan) and a lane without an open
+# pull request get none, as their post step is skipped.
+review_brief() {
+    jq -r --arg r "$1" "$STATE_JQ"'. as $l | select(pr_open and (isplan($r) | not))
+        | ([.graph | keys_unsorted[] | select(. as $p | $l | post_of($p) == $r)][0] // null) as $p | select($p != null)
+        | (.nodes[$p].posts // []) as $old
+        | "\n## Pull request review\nPull request: \(lane_pr)\nPost step: \($p) posts your output file to this pull request (round \(($old | length) + 1)).\n"
+          + "Write your output file as the posting file of this round, in the draft format of references/review-brief.md: each finding with its file and line range in the diff (`- Where:`), its severity, how you verified it, and its comment in the comment format, ending with a self-contained fix prompt. Post nothing yourself.\n"
+          + (if ($old | length) == 0 then "Earlier rounds: none\n"
+             else "Earlier rounds: answer each of their threads under \"Replies\" (the fix holds, with the evidence, or it does not, and why):\n"
+                + ([$old[] | "- \(.review)" + ([(.urls // [])[] | "\n  - \(.)"] | join(""))] | join("\n")) + "\n" end)' <<<"$2"
+}
+
+# retry_brief NODE LANE-JSON: for a node a review round sent back (lane.sh retry: retry_from) when that
+# review has a post step, the round as it reached the pull request (retry_post): posted, the review,
+# the summary and its "Prompt for AI Agents" block, each inline thread, and the reply each finding
+# gets after its fix is pushed; not posted, the posting file, with no thread to reply in.
+retry_brief() {
+    local node="$1" lj="$2" rp sum block
+    rp="$(jq -c --arg n "$node" 'select(.nodes[$n].retry_from != null) | .nodes[$n].retry_post // empty' <<<"$lj")"
+    [ -n "$rp" ] || return 0
+    local round
+    round="$(jq -r --arg n "$node" --argjson rp "$rp" '[(.nodes[$rp.step].posts // [])[]] | length | if $rp.review != null then . else . + 1 end' <<<"$lj")"
+    if [ "$(jq -r '.review // ""' <<<"$rp")" = "" ]; then
+        printf '\n## Review round %s: not posted\nPosting file: %s\nFix each finding it lists. Nothing was posted to the pull request, so there is no thread to reply in.\n' \
+            "$round" "$(jq -r --arg n "$node" '.nodes[$n].retry_from.ref // "the review node'"'"'s output"' <<<"$lj")"
+        return 0
+    fi
+    sum="$(jq -r '.summary // ""' <<<"$rp")"
+    printf '\n## Review round %s: posted\nReview: %s\nSummary: %s\n' "$round" "$(jq -r .review <<<"$rp")" "${sum:-not recorded}"
+    printf 'Inline threads:\n%s\n' "$(jq -r '(.urls // [])[] | "- \(.)"' <<<"$rp")"
+    if [ -n "$sum" ] && [ -f "$sum" ]; then
+        # the summary's "Prompt for AI Agents" block, as the summary holds it (references/review-summary.md)
+        block="$(awk '/Prompt for AI Agents/ {on = 1; next} on && /^```/ {if (fence) exit; fence = 1; next} on && fence' "$sum")"
+        [ -z "$block" ] || printf 'Prompt for AI Agents (from the summary):\n```\n%s\n```\n' "$block"
+    fi
+    printf 'Fix each finding. After its fix is pushed, reply in that finding'"'"'s inline thread in the "Reply to a finding" format of references/review-brief.md (`gh api repos/<owner>/<repo>/pulls/<n>/comments/<comment id>/replies -f body=...`): one reply per finding, fixed or declined, never a new comment or review.\n'
 }
 
 # post_brief NODE LANE-JSON: for a post step (src/state.sh post_of), a "## Post" section: the lane's
@@ -1181,7 +1229,9 @@ start_node() {
             sed -e "s|{node}|$node|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$HERE|g"
         brief_inputs "$r" "$n" "$node" "$lj"
         post_brief "$node" "$lj"
+        review_brief "$node" "$lj"
         threads_inputs "$r" "$n" "$node" "$lj"
+        retry_brief "$node" "$lj"
         brief_pr "$node" "$lj" "$brief"
         [ -z "${run:-}" ] || printf '\n## Run\nRun id: %s\n' "$run"
         # a queued lane's prepared brief (lane.sh new --queued --brief) is the brief of its first agent node

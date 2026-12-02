@@ -5,6 +5,8 @@
 # whose lane has an open pull request, before the retry; a plan review and a lane without a pull
 # request do not post; post-check.sh verifies the post through the API (stub gh) and records its
 # URLs on the node; AFK and auto-merge keep their rules.
+# the jq programs passed to rpapi name jq variables ($h, $new, $pr): single quotes on purpose
+# shellcheck disable=SC2016
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 RP_TMP="$(mktemp -d)"
@@ -225,8 +227,8 @@ check_absent "with no reply to make" "Reply to a finding" "$(cat "$bf" 2>/dev/nu
 
 echo "== reviewposts: the next round's brief names the pull request and the earlier posts =="
 rpround pc pass
-out="$(rpready pc)"
-check "a passing round posts too" "READY review-post agent poster" "$out"
+# the lane owns its workspace since the retry test, so the round's records already start the post step
+check "a passing round posts too" "yes" "$(rpready pc | grep -qE 'READY review-post agent poster|running: review-post' && echo yes)"
 yq -i '.owned = [{"n": 1, "kind": "workspace", "status": "owned", "workspace": "w2", "path": "'"$RP_REPO"'"}]' "$RP_DIR/pc.yaml"
 rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
 bf="$(find "$RP_DIR/reports" -name 'pc-review-post-*.brief.md' | LC_ALL=C sort | tail -1)"
@@ -360,7 +362,7 @@ rpown pr2
 rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
 bf="$(rpbrief pr2 review)"
 check "a plan review starts" "pr2-review" "$bf"
-check_absent "and gets no posting format" "## Pull request review" "$(cat "$bf" 2>/dev/null)"
+check "and gets no posting format" "0" "$(grep -c '^## Pull request review$' "$bf" 2>/dev/null)"
 
 echo "== reviewposts: the documents say it =="
 check "reviews.md: the section" "## Review rounds of a lane" "$(cat "$PLUGIN/references/reviews.md")"

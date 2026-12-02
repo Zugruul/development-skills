@@ -42,9 +42,9 @@
 #                                                 the nodes it resets; close and restore close and reopen them
 #                                                 A post step (src/state.sh post_of) is done with pass only after
 #                                                 lane.sh posted for its current run
-#   lane.sh posted --lane L --node N --review URL [--url URL]... [--head SHA]   a post step's verified post
-#                                                 (post-check.sh calls it): .nodes[N].posted {run, review, urls,
-#                                                 head, pr, at}, also kept in .nodes[N].posts (the earlier rounds,
+#   lane.sh posted --lane L --node N --review URL [--url URL]... [--head SHA] [--path SUMMARY]   a post step's
+#                                                 verified post (post-check.sh calls it): .nodes[N].posted {run, review,
+#                                                 urls, head, pr, summary, at}, also kept in .nodes[N].posts (the earlier rounds,
 #                                                 whose threads the next round replies in). N must be a post step
 #   lane.sh step --lane L --node N --name S --result pass|fail [--ref X]   a step of a node done; it stays running
 #   lane.sh reject --lane L --node N --ref R --text WHY      a claimed result that did not hold: never reported again
@@ -559,7 +559,7 @@ node)
     # a post step is done with a pass only once its post of this run is verified and recorded
     if [ "$status" = "done" ] && [ "$result" != fail ] &&
         read_json "$file" | jq -e --arg n "$node" "$STATE_JQ"' post_of($n) != null and ((.nodes[$n].posted.run // "-") != (.nodes[$n].run // ""))' >/dev/null; then
-        die "NOT POSTED: $node is done only after its post is verified: post-check.sh --lane $lane --node $node --review <id> --summary <file> (it records lane.sh posted)" 6
+        die "NOT POSTED: $node is done only after its post is verified: post-check.sh --lane $lane --node $node --review <id> --summary <file> --posting <file> (it records lane.sh posted)" 6
     fi
     if [ "$status" != running ] && [ -n "$goal$why$brief$from" ]; then
         die "--goal, --why, --brief and --from go only with --status running" 2
@@ -585,6 +585,8 @@ node)
         | (if $s == "running" and ($old.status != "running" or ($old.run // "") == "" or ($a != "" and $a != ($old.agent // "")))
            then .nodes[$n] |= (.run = $run | del(.steps)) else . end)
         | (if $s == "running" then del(.disposed) else . end)
+        # the retry_post lane.sh retry kept is read once, by the brief of this start (engine.sh start_node)
+        | (if $s == "running" then del(.nodes[$n].retry_post) else . end)
         | (if $o != "" then .nodes[$n].output = $o else . end)
         | (if $s == "done" and $head != "" then .nodes[$n].head = $head else . end)
         | .nodes[$n].rev = (($old.rev // 0) + 1)
@@ -626,14 +628,14 @@ node)
     fi ;;
 posted)
     need_lane
-    [ -n "$node" ] && [ -n "$review" ] || usage "lane.sh posted --lane L --node N --review URL [--url URL]... [--head SHA]"
+    [ -n "$node" ] && [ -n "$review" ] || usage "lane.sh posted --lane L --node N --review URL [--url URL]... [--head SHA] [--path SUMMARY]"
     [[ "$review" =~ ^https?://[^[:space:]]+$ ]] || die "--review must be the URL of the posted review" 2
     jq -e 'all(.[]; test("^https?://[^[:space:]]+$"))' >/dev/null <<<"$urls" || die "--url must be a URL" 2
     read_json "$file" | jq -e --arg n "$node" "$STATE_JQ"' post_of($n) != null' >/dev/null ||
         die "NOT A POST STEP: $node is no poster node that needs a reviewer node" 6
-    update "$STATE_JQ"'({run: (.nodes[$n].run // ""), review: $rv, urls: $u, head: $h, pr: lane_pr, at: $now}) as $p
+    update "$STATE_JQ"'({run: (.nodes[$n].run // ""), review: $rv, urls: $u, head: $h, pr: lane_pr, summary: $sm, at: $now}) as $p
         | .nodes[$n].posted = $p | .nodes[$n].posts = ((.nodes[$n].posts // []) + [$p])' \
-        "$node posted $review ($(jq length <<<"$urls") more links)" --arg n "$node" --arg rv "$review" --argjson u "$urls" --arg h "$head"
+        "$node posted $review ($(jq length <<<"$urls") more links)" --arg n "$node" --arg rv "$review" --argjson u "$urls" --arg h "$head" --arg sm "$path"
     printf 'POSTED %s %s %s\n' "$lane" "$node" "$review" ;;
 step)
     need_lane
@@ -674,13 +676,19 @@ retry)
         exit 7
     fi
     # reset the target and everything downstream of it, keep the counters
-    update "$GOAL_JQ"'
+    update "$STATE_JQ$GOAL_JQ"'
         .graph as $g
         | def down($s): [$s] + ([$g | to_entries[] | select((.value.needs // []) | index($s)) | .key] | map(down(.)) | add // []);
         (down($to) | unique) as $reset
         | retry_source($n) as $source
         | reduce $reset[] as $r (.; close_open($r; "reset"; $sums))
         | .nodes[$to].retry_from = $source
+        # the round of a review with a post step: its verified post (the posted review, the summary,
+        # the threads), or {} when the round was not posted; engine.sh start_node gives it to the agent
+        | (. as $l | [$g | keys_unsorted[] | select(. as $p | $l | post_of($p) == $n)][0] // null) as $ps
+        | (if $ps == null then del(.nodes[$to].retry_post)
+           else .nodes[$to].retry_post = (if (.nodes[$ps].status // "") == "done" and (.nodes[$ps].posted.run // "") != ""
+                   and .nodes[$ps].posted.run == (.nodes[$ps].run // "") then .nodes[$ps].posted + {step: $ps} else {step: $ps} end) end)
         | .nodes |= with_entries(if (.key | IN($reset[])) then .value.status = "waiting" | del(.value.result) | del(.value.exit) else . end)
         | .nodes[$to].retries += 1' \
         "$node failed, retry $to $((done_retries + 1))${max:+/$max}" --arg to "$to" --arg n "$node" --argjson sums "$(goal_sums "$file")"

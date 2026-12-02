@@ -25,7 +25,7 @@ When the brief has a `## Post` section, you are the post step of a lane's review
 1. The replies, to their threads. On a later round of a lane, these answer the earlier rounds' threads named in `## Post`.
 2. One review with the event `COMMENT` at the reviewed head commit, holding every new finding as an inline comment on its line range, with the body `Review summary to follow.` With no new findings: no review, only the replies (a lane's post step: one `COMMENT` review whose body is the summary instead).
 3. A lane's post step only: write the summary to `{output_path}.summary.md` in the format of `references/review-summary.md` (the title ends `, adversarial round <N>`, each table row links its inline comment), then put it in the review's body: `jq -n --rawfile body <summary> '{body: $body}' > <body.json>`, then `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/reviews/<review id> --input <body.json>`.
-4. Write to `{output_path}`: the review id and URL, every inline comment and reply URL and id as the hosting service returned them, the summary file, and each deviation from the posting file with the reason. The orchestrator verifies the post through the API (`post-check.sh`) before it records this node.
+4. Write to `{output_path}`: the review id and URL, every inline comment and reply URL and id as the hosting service returned them, the summary file, and each deviation from the posting file with the reason. With a deviation, also write `{output_path}.posting.md`: the posting file as you posted it. The orchestrator verifies the post through the API (`post-check.sh`) before it records this node.
 
 ## Ask
 When something does not match the posting file or the head moved, stop and ask in this pane.

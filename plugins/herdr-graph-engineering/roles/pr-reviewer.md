@@ -19,7 +19,7 @@ Run `pwd` and check the checkout is at the pull request's head commit. Read the 
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 
 ## Tools and sources
-The threads file named in the brief (the pull request's reviews and review comments, read once for every reviewer by `pr-threads.sh`: do not read them again with `gh`), the code at the head commit, the other checkouts named in the brief, tests. Use `gh` only for what the file does not hold, and say so in the draft.
+The threads file named in the brief (the pull request's reviews and review comments, read once for every reviewer by `pr-threads.sh`: do not read them again with `gh`), the code at the head commit, the other checkouts named in the brief, tests. Use `gh` only for what the file does not hold, and say so in the draft. A `Not read for you: <url>` line means the engine could not read that pull request: make the read-only calls it names, every page.
 
 ## Output
 Write the draft to `{output_path}` in the draft format pasted below this brief (replies, findings, unconfirmed, leads not real, follow-ups, checked and found correct), with every finding's comment in the comment format below.

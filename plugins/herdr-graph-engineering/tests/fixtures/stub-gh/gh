@@ -130,7 +130,7 @@ case "${1:-} ${2:-}" in
     n="${2%/reviews}"; f="$d/reviews-${n##*/}.json"
     if [ -f "$f" ]; then pages "$(cat "$f")" "$@"; else echo '[]'; fi ;;
 "api "*)
-    # without --jq: the whole entry of gh-api.json, as JSON (post-check.sh reads a review, its comments, a reply)
+    # without --jq: the whole entry of gh-api.json, as JSON (post-check.sh reads a review and the pages of the review comments)
     if [ "${3:-}" != --jq ]; then
         [ -f "$d/gh-api.json" ] && jq -e --arg p "$2" 'has($p)' "$d/gh-api.json" >/dev/null || exit 1
         pages "$(jq -c --arg p "$2" '.[$p]' "$d/gh-api.json")" "$@"; exit 0
