@@ -243,9 +243,12 @@ N_CLOCK=1010500; : >"$N_TMP/calls.log"; ns notify tick >/dev/null 2>&1
 check "a tick reads a finished agent" "agent read claude-t" "$(cat "$N_TMP/calls.log")"
 # the 10 s are real time: say the cache was read just now, however slow this machine is
 N_LIVE="$N_REPO/.git/herdr-graph/live.json"
-jq -c --argjson t "$(date +%s)" '.fetched = $t' "$N_LIVE" >"$N_LIVE.new" && mv "$N_LIVE.new" "$N_LIVE"
+# (60 s ahead: a loaded machine may start the next tick more than 10 s after this line)
+jq -c --argjson t "$(($(date +%s) + 60))" '.fetched = $t' "$N_LIVE" >"$N_LIVE.new" && mv "$N_LIVE.new" "$N_LIVE"
 : >"$N_TMP/calls.log"; N_CLOCK=1010505; ns notify tick >/dev/null 2>&1
 check_absent "the next tick within 10 s reads no screen" "agent read claude-t" "$(cat "$N_TMP/calls.log")"
+# old again, so the blocks below read the screens as before
+jq -c '.fetched = 0' "$N_LIVE" >"$N_LIVE.new" && mv "$N_LIVE.new" "$N_LIVE"
 echo "== notify: a gone orchestrator's events still close =="
 ns lane node --repo "$N_REPO" --lane t --node investigate --status "done" --result pass --ref report.md >/dev/null
 nsm 'del(.agents.o)'; N_CLOCK=1010600; ns notify tick >/dev/null 2>&1
@@ -332,7 +335,8 @@ sleep 2 & holder=$!
 mkdir -p "${N_EV%.events.json}.scan" && printf '%s\n' "$holder" >"${N_EV%.events.json}.scan/pid"
 start=$(date +%s); out="$(AW_MAX=40 aw --session graph 2>&1)"; rc=$?
 check_rc "the waiter still ends with the event" 2 "$rc"
-check "well before the once-a-minute look" "yes" "$([ $(($(date +%s) - start)) -lt 20 ] && echo yes || echo "after $(($(date +%s) - start)) s")"
+# well before 60 s, and below AW_MAX: room for a loaded CI runner (it took 24 s there)
+check "well before the once-a-minute look" "yes" "$([ $(($(date +%s) - start)) -lt 35 ] && echo yes || echo "after $(($(date +%s) - start)) s")"
 wait "$holder" 2>/dev/null
 
 rm -rf "$N_TMP"
