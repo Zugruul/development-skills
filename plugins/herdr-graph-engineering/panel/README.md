@@ -1,6 +1,6 @@
 # Graph panel in Ink
 
-The graph side panel (plan: `docs/panel-ink-plan.md` at the repository root). It needs Node 20 or later. It calls no `gh`: GitHub facts come only from the facts cache through `view.json`, and `r` asks `engine.sh facts --refresh`. Actions run the plugin's commands (`src/source/effects.ts`): `f` runs `herdr agent focus`, `o` opens the browser (`GRAPH_BROWSER`, else `open` or `xdg-open`), the answer popup sends `herdr agent prompt` to the orchestrator, Enter on a prompt line runs `notify.sh prompt` (it types the text, you press Enter; a busy orchestrator waits, and the panel retries every 2 s), `x` runs `lane.sh clear` or asks the orchestrator to clean up; on a NEEDS YOU title it dismisses (`session.sh del`, or `lane.sh withdraw` in the background). Each command starts after the key's frame and never blocks a key; the footer shows its result. `--mock` only reports the commands.
+The graph side panel (plan: `docs/panel-ink-plan.md` at the repository root). It needs Node 20 or later. It calls no `gh`: GitHub facts come only from the facts cache through `view.json`, and `r` asks the engine loop for new facts (`ghfacts.sh request`, honoured within 5 s; the panel never runs a tick). Actions run the plugin's commands (`src/source/effects.ts`): `f` runs `herdr agent focus`, `o` opens the browser (`GRAPH_BROWSER`, else `open` or `xdg-open`), the answer popup sends `herdr agent prompt` to the orchestrator, naming the question id it answers (`a` on a lane with two open questions asks which one first), Enter on a prompt line runs `notify.sh prompt` (it types the text, you press Enter; a busy orchestrator waits, and the panel retries every 2 s), `x` runs `lane.sh clear` or asks the orchestrator to clean up; on a NEEDS YOU title it dismisses (`session.sh del`, or `lane.sh withdraw`). Each command starts after the key's frame and never blocks a key. Nothing claims success before the command exits 0: while it runs, its target shows `…` (`[x …]`) and a second press says `already running`; exit 0 shows `✓` for 2 s; a failure keeps the item, with the error on its row and in the footer, and the answer popup keeps its draft. The opener counts as started when it exits 0, or still runs after 10 s; a missing opener says `not found; set GRAPH_BROWSER`. `--mock` only reports the commands.
 
 It shows your real lanes (`src/source/live-source.ts`):
 
@@ -45,22 +45,28 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 | n | next lane that needs you |
 | Enter | lane: detail · PR row: open · prompt row: type it · question row: answer · "… more": show all |
 | ← → Space | fold, unfold, toggle |
-| Tab, [ ], a click on the name | detail tabs: graph, goals, activity, info |
+| Tab, [ ], 1-4, a click on the name | detail tabs: 1 graph (the goal line on top; a red dot while the lane asks), 2 report (the report files; a click opens one), 3 act (the activity), 4 info; a badge counts the files and activity lines; when the full bar does not fit, the active tab stays in full and the others shorten (3 letters, then numbers), with `‹ ›` to step when there is room; every tab stays on screen and clickable |
 | a | answer popup (type, Enter sends) |
 | f | focus the lane agent |
 | o | open the pull request |
-| r | ask for new GitHub facts (`engine.sh facts --refresh`) |
+| r | ask the engine loop for new GitHub facts (`ghfacts.sh request`, within 5 s) |
+| s | `[start]` on a NEEDS YOU item (green, left of `[x]`; each open request of a lane has its own: every recorded question and every live ask of an agent, kept by its id or its node and agent; a NEEDS YOU lane with no open request has it on its head; a live ask has no `[x]`): sends the item to its orchestrator, which checks it is still open and asks you one question (`references/start-item.md`) |
+| z | narrow pane: the detail takes the whole pane; z or Esc gives the list back |
 | x | NEEDS YOU title row: dismiss it at once · close a DONE lane, clear a CLOSED lane (asks first; Enter or y confirms) |
 | / | filter by name, repository, branch or pattern |
 | Esc | back, close a popup, clear the filter |
-| ? | key help |
+| ? | key help (the footer chips `[? keys] [/ filter] [n next]` and the popup buttons `[Enter yes] [Esc no]`, `[Enter send] [Esc cancel]` are clickable; a click outside help or the problems list closes it) |
 | ! | every problem and the last message, in full |
 | in the detail view and popups | ↑↓ j k PgUp PgDn g G and the wheel scroll |
-| wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it |
+| wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it; the detail's last row holds the buttons that apply (`[a answer] [f focus] [o PR] [x close] [z zoom]`), each showing `…` while its command runs, then `✓` or `✗`; when they do not fit, each shows only its key (`[a] [f] [o] [x] [z]`), then the bare key with its mark (`a f… o x z`); when even that does not fit, the bar scrolls with `‹ ›` steps, so every action stays clickable |
+
+A lane whose section or last activity line changed since your last key press shows `•` before its name (kept in memory only).
+
+An item you address in the panel (an answer sent, an `[x]` that exited 0) leaves NEEDS YOU at once, before the engine records it. Its lane moves to the section it has without needs (`base_section` in `view.json`) and its head shows `answer sent 12s ago` until the engine agrees. An item still open after 10 minutes comes back with an amber line. `[start]` does not address an item: it starts the work. Kept in memory only.
 
 ## NEEDS YOU
 
-Each entry starts with a title line of a few words and `[x]` at its right end; the detail stays below it. An orchestrator entry's title is its `--title` (`session.sh add --list needs`); a lane question's is its `--title` (`lane.sh ask`). An entry written without one shows the first 5 words of its text. A click on `[x]` (or `x` on the selected title) dismisses the entry: an orchestrator entry is removed (`session.sh del`); a lane question is withdrawn with the reason "dismissed by the user in the panel" (`lane.sh withdraw --id N --reason`), never answered as yes. Like every panel action here it is mocked for now (the footer names the command); the real actions come with the panel actions work. ↑ ↓ and j k move into and through the NEEDS YOU items; Enter on an orchestrator title types its first prompt, on a lane question opens the answer popup. A lane in NEEDS YOU with no recorded question (an agent that asks on its screen, a stuck lane) has no `[x]`: nothing is recorded to withdraw.
+Each entry starts with a title line of a few words and `[x]` at its right end; the detail stays below it. An orchestrator entry's title is its `--title` (`session.sh add --list needs`); a lane question's is its `--title` (`lane.sh ask`). An entry written without one shows the first 5 words of its text. A click on `[x]` (or `x` on the selected title) dismisses the entry: an orchestrator entry is removed (`session.sh del`); a lane question is withdrawn with the reason "dismissed by the user in the panel" (`lane.sh withdraw --id N --reason`), never answered as yes. ↑ ↓ and j k move into and through the NEEDS YOU items; Enter on an orchestrator title types its first prompt, on a lane question opens the answer popup. A lane in NEEDS YOU with no recorded question (an agent that asks on its screen, a stuck lane) has no `[x]`: nothing is recorded to withdraw.
 
 ## Check
 

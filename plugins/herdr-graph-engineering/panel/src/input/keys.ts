@@ -36,15 +36,24 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 'o': return {type: 'openPr'};
     case 'r': return {type: 'refresh'};
     case 'x': return {type: 'close'};
+    case 'z': return {type: 'zoom'};
+    case 's': return {type: 'start'};
     case 'y': return {type: 'submit'};
     case '?': return {type: 'help'};
     case '!': return {type: 'alerts'};
     case '/': return {type: 'filterStart'};
+    case '1': return {type: 'tabTo', tab: 'graph'};
+    case '2': return {type: 'tabTo', tab: 'report'};
+    case '3': return {type: 'tabTo', tab: 'activity'};
+    case '4': return {type: 'tabTo', tab: 'info'};
     case '[': return {type: 'tab', delta: -1};
     case ']': return {type: 'tab', delta: 1};
     default: return null;
   }
 }
+
+/** ESC [ digits and ; ending in ~ or a letter, the ESC optional; at least one digit, so "[" and "[a" stay keys. Mapped keys come with no input. */
+const UNKNOWN_CSI = /\x1b?\[[0-9][0-9;]*[~A-Za-z]/g;
 
 /** Control characters that can sit in a burst of plain keys, as the key Ink would report alone. */
 const BURST_KEY: Readonly<Record<string, Key>> = {
@@ -58,7 +67,11 @@ const BURST_KEY: Readonly<Record<string, Key>> = {
  * in one stdin chunk ("jjj", a fast typist, a paste) as one string; outside a
  * text field each character is its own key. In a field the string is text.
  */
-export function keysToIntents(input: string, key: Key, mode: KeyMode): Intent[] {
+export function keysToIntents(raw: string, key: Key, mode: KeyMode): Intent[] {
+  // an escape sequence Ink does not map (an old plugin's ESC [99~ wake key) reaches here as
+  // text, with or without its ESC: it is dropped in every mode, before the burst split
+  const input = raw.replace(UNKNOWN_CSI, '');
+  if (!input && raw) return [];
   const plain = !key.ctrl && !key.meta && !key.escape && !key.return && !key.tab;
   if (mode !== 'text' && plain && input.length > 1 && !MOUSE.test(input)) {
     return [...input].map((ch) => keyToIntent(ch, BURST_KEY[ch] ?? ({} as Key), mode)).filter((i): i is Intent => i !== null);
@@ -74,12 +87,14 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['n', 'next lane that needs you'],
   ['Enter', 'detail · open PR · answer · type prompt'],
   ['← → Space', 'fold, unfold, toggle'],
-  ['Tab [ ]', 'detail tabs'],
+  ['Tab [ ] 1-4', 'detail tabs: graph, report, act, info'],
   ['a', 'answer the question'],
   ['f', 'focus the lane agent'],
   ['o', 'open the pull request'],
   ['r', 'refresh now'],
+  ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you'],
   ['x', 'dismiss a NEEDS YOU title · close a DONE / clear a CLOSED lane'],
+  ['z', 'narrow pane: the detail takes the whole pane, or gives the list back'],
   ['/', 'filter by name'],
   ['Esc', 'back, clear the filter'],
   ['?', 'this help'],

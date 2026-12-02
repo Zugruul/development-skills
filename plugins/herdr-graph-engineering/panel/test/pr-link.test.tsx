@@ -62,7 +62,7 @@ test('update: hover on a PR row sets hoverId; elsewhere clears it; the same row 
   const width = 60;
   const rows = buildRows(FIXTURE, {width, flipped: new Set(), allClosed: false, filter: ''});
   const ctx: Context = {rows, lanes: new Map(FIXTURE.lanes.map((l) => [laneKey(l), l])), listHeight: rows.length,
-    detail: NO_EXTENT, popup: NO_EXTENT, layout: {listRows: rows.length, listWidth: width, detail: null}};
+    detail: NO_EXTENT, popup: NO_EXTENT, layout: {listTop: 0, listRows: rows.length, listWidth: width, detail: null}};
   const line = rows.findIndex((r) => r.kind === 'pr');
   assert.ok(line >= 0, 'the fixture has a PR row');
   const [on] = update(INITIAL, {type: 'hover', line, col: 6}, ctx);

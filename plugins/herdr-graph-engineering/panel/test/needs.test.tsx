@@ -72,7 +72,8 @@ for (const columns of [40, 70, 130]) {
     const app = render(<App source={new MockSource(TITLED)} effects={mockEffects} size={{columns, rows: 40}} mouse={false} />);
     const lines = strip(app.lastFrame()).split('\n');
     const {list} = splitWidth(columns);
-    for (const title of ['Reload the plugins', 'Retry or fail on 409?']) {
+    // [start] sits left of [x]: at 40 columns the titles are cut, never a button
+    for (const title of columns < 70 ? ['Reload the', 'Retry or fail'] : ['Reload the plugins', 'Retry or fail on 409?']) {
       const line = lines.find((l) => l.includes(title));
       assert.ok(line, `a line shows "${title}"`);
       assert.equal(line.indexOf('[x]'), 1 + list - 3, `"${line}": [x] ends at column ${1 + list}`);
@@ -92,7 +93,7 @@ test('a very narrow list cuts the title, never the [x]', () => {
 function ctxFor(width = 60): Context {
   const rows = buildRows(TITLED, {...OPT, width});
   return {rows, lanes: new Map(TITLED.lanes.map((l) => [laneKey(l), l])), listHeight: 40, detail: NO_EXTENT, popup: NO_EXTENT,
-    layout: {listRows: 40, listWidth: width, detail: null}};
+    layout: {listTop: 0, listRows: 40, listWidth: width, detail: null}};
 }
 function clickOn(title: string, col: (width: number) => number, width = 60): Effect | null {
   const ctx = ctxFor(width);
@@ -129,10 +130,10 @@ test('the mouse report carries the column, from the list\'s first cell (screen c
 
 // panel actions stay mocked here (the real ones are panel-ink PR 3): the mock names the path it would run
 test('the dismiss effect is mocked: it names session.sh del or lane.sh withdraw with the reason', async () => {
-  assert.match(await mockEffects.run({type: 'dismiss', target: {kind: 'orch', session: 'graph', id: 3}, title: 'Reload'}),
+  assert.match((await mockEffects.run({type: 'dismiss', target: {kind: 'orch', session: 'graph', id: 3}, title: 'Reload'})).message,
     /^mock: session\.sh del --session graph --list needs --id 3$/);
   const lane = TITLED.lanes[0] as Lane;
-  assert.match(await mockEffects.run({type: 'dismiss', target: {kind: 'question', key: laneKey(lane), id: 1}, lane, title: 'Retry'}),
+  assert.match((await mockEffects.run({type: 'dismiss', target: {kind: 'question', key: laneKey(lane), id: 1}, lane, title: 'Retry'})).message,
     /mock: lane\.sh withdraw --lane checkout-retry --id 1 --reason "dismissed by the user in the panel"/);
   assert.equal(DISMISS_REASON, 'dismissed by the user in the panel');
 });

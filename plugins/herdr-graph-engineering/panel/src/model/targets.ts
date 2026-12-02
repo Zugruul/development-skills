@@ -1,0 +1,398 @@
+// What a click hits, from the same models the views draw: the tab bar segments, the report
+// tab's file lines, and (later) buttons. Pure: state and layout in, a target or null out.
+
+import {isAbsolute, join} from 'node:path';
+import {wrap} from './derive.js';
+import {hasLiveRequest, openRequests} from './requests.js';
+import {factsStatus} from './facts.js';
+import {windowFor} from './scroll.js';
+import type {Lane, ViewSnapshot} from './types.js';
+import {detailBodyRows, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
+import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
+import type {Extent, Popup} from '../state/update.js';
+import {DISMISS_MARK, START_MARK, type Row} from './rows.js';
+
+/** One clickable span of a pane line: columns from (inclusive) to (exclusive). */
+export interface Target {
+  /** The chip's or button's label, when it has one. */
+  readonly text?: string;
+  readonly line: number;
+  readonly from: number;
+  readonly to: number;
+  readonly intent: Intent;
+}
+
+/** One piece of the tab bar: a tab (with its number and badge), or a step arrow in a narrow detail. */
+export interface TabSegment {
+  readonly text: string;
+  readonly tab?: DetailTab;
+  readonly step?: -1 | 1;
+  readonly active?: boolean;
+  /** The lane asks something on this tab: a red dot. */
+  readonly dot?: boolean;
+}
+
+const TAB_NAME: Readonly<Record<DetailTab, string>> = {graph: 'graph', report: 'report', activity: 'act', info: 'info'};
+
+
+/** A tab's badge: the report files, the activity lines; the graph tab shows a dot while the lane asks. */
+function badge(lane: Lane | null, tab: DetailTab): string {
+  if (!lane) return '';
+  const n = tab === 'report' ? reportFiles(lane).length : tab === 'activity' ? lane.recent.length : 0;
+  return n > 0 ? `·${n}` : '';
+}
+
+/** Whether the lane holds an open request (model/requests.ts): the graph tab's dot, the a button. */
+export function asksUser(lane: Lane | null): boolean {
+  if (!lane) return false;
+  return openRequests(lane).length > 0;
+}
+
+const cells = (segs: readonly TabSegment[]): number => segs.reduce((n, s) => n + s.text.length, 0);
+
+/**
+ * The tab bar as drawn (each segment's text is its exact cells), the widest form that fits the
+ * width, badges included, so every tab stays on screen and clickable:
+ * 1. all in full: " 1 graph● ", " 2 report·2 ", " 3 act·10 ", " 4 info ";
+ * 2. the active tab in full, the others as 3 letters, with ‹ › arrows to step;
+ * 3. the same without the arrows;
+ * 4. the active tab's name, the others by number;
+ * 5. every tab by number, the active one too.
+ */
+export function tabSegments(lane: Lane | null, tab: DetailTab, width: number): TabSegment[] {
+  const dot = asksUser(lane);
+  const mark = (t: DetailTab): string => (t === 'graph' && dot ? '●' : '');
+  const seg = (t: DetailTab, text: string): TabSegment => ({text, tab: t, active: t === tab, dot: t === 'graph' && dot});
+  const full = (t: DetailTab, i: number): TabSegment => seg(t, ` ${i + 1} ${TAB_NAME[t]}${badge(lane, t)}${mark(t)} `);
+  const short = (t: DetailTab): TabSegment => seg(t, ` ${TAB_NAME[t].slice(0, 3)}${mark(t)} `);
+  const num = (t: DetailTab, i: number): TabSegment => seg(t, ` ${i + 1}${mark(t)} `);
+  const named = (t: DetailTab, i: number): TabSegment => seg(t, ` ${i + 1} ${TAB_NAME[t]}${mark(t)} `);
+  const arrows = (segs: TabSegment[]): TabSegment[] => [{text: '‹', step: -1}, ...segs, {text: '›', step: 1}];
+  const forms: TabSegment[][] = [
+    DETAIL_TABS.map(full),
+    arrows(DETAIL_TABS.map((t, i) => (t === tab ? full(t, i) : short(t)))),
+    DETAIL_TABS.map((t, i) => (t === tab ? full(t, i) : short(t))),
+    DETAIL_TABS.map((t, i) => (t === tab ? named(t, i) : num(t, i))),
+    DETAIL_TABS.map(num),
+  ];
+  return forms.find((f) => cells(f) <= width) ?? (forms.at(-1) as TabSegment[]);
+}
+
+/** A report file of a lane: a node's ref that is a file path, joined to the lane root when relative. */
+export interface ReportFile {
+  readonly node: string;
+  readonly path: string;
+}
+
+/** Every node ref that is a file path (not a URL, not a commit or a note with spaces), in node order, once each. */
+export function reportFiles(lane: Lane): ReportFile[] {
+  const seen = new Set<string>();
+  const out: ReportFile[] = [];
+  for (const n of lane.nodes) {
+    const ref = n.ref.trim();
+    if (!ref || /^[a-z]+:\/\//i.test(ref) || /\s/.test(ref) || !/[/.]/.test(ref)) continue;
+    const path = isAbsolute(ref) ? ref : join(lane.root, ref);
+    if (seen.has(path)) continue;
+    seen.add(path);
+    out.push({node: n.node, path});
+  }
+  return out;
+}
+
+/** Lines of the report tab above its file list (the summary and a blank line). */
+export const REPORT_HEAD_LINES = 2;
+
+/** A button of the detail's action bar, with its outcome mark, and what it does. */
+export interface Button {
+  readonly text: string;
+  readonly intent: Intent;
+}
+
+type Marks = ReadonlyMap<string, unknown>;
+type Outcomes = ReadonlyMap<string, {readonly ok: boolean}>;
+
+/** "[f focus]" with the state of its effect: "[f focus …]" while it runs, then ✓ (2 s) or ✗; short: "[f …]". */
+function markedLabel(label: string, keys: readonly string[], pending: Marks, outcomes: Outcomes): string {
+  if (keys.some((k) => pending.has(k))) return `[${label} …]`;
+  const o = keys.map((k) => outcomes.get(k)).find(Boolean);
+  return o ? `[${label} ${o.ok ? '✓' : '✗'}]` : `[${label}]`;
+}
+
+type ActionForm = 'long' | 'short' | 'tight';
+
+const barCells = (buttons: readonly Button[]): number => buttons.reduce((n, b) => n + b.text.length, 0) + Math.max(0, buttons.length - 1);
+
+/**
+ * The action bar as drawn on the detail's last row, from the real detail width: the buttons that
+ * apply to the lane, and only those, in the widest form that fits with every mark: "[f focus …]",
+ * then "[f …]", then the bare key and mark "f…". When even that does not fit, the bar scrolls: a
+ * window of buttons from `offset` with a "‹" (offset - 1) and "›" (offset + 1) step at its ends, so
+ * every action is reachable by click at any width.
+ */
+export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, width = Number.MAX_SAFE_INTEGER, offset = 0): Button[] {
+  const forms = (['long', 'short', 'tight'] as const).map((f) => actionList(lane, narrow, pending, outcomes, f));
+  const fit = forms.find((b) => barCells(b) <= width);
+  if (fit) return fit;
+  const all = forms[2] as Button[];
+  const start = Math.max(0, Math.min(offset, all.length - 1));
+  const out: Button[] = [];
+  if (start > 0) out.push({text: '‹', intent: {type: 'actionStep', delta: -1}});
+  const room = (n: number): number => width - barCells([...out, ...all.slice(start, start + n)]);
+  let n = 0;
+  // as many buttons as fit, keeping a column and its space for "›" while more follow
+  while (start + n < all.length && room(n + 1) >= (start + n + 1 < all.length ? 2 : 0)) n += 1;
+  if (n === 0) n = 1;
+  out.push(...all.slice(start, start + n));
+  if (start + n < all.length) out.push({text: '›', intent: {type: 'actionStep', delta: 1}});
+  return out;
+}
+
+function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, form: ActionForm): Button[] {
+  const marked = (label: string, keys: readonly string[], p: Marks, o: Outcomes): string => {
+    if (form === 'long') return markedLabel(label, keys, p, o);
+    const k = label.split(' ')[0] ?? label;
+    if (form === 'short') return markedLabel(k, keys, p, o);
+    const o1 = keys.map((x) => o.get(x)).find(Boolean);
+    return `${k}${keys.some((x) => p.has(x)) ? '…' : o1 ? (o1.ok ? '✓' : '✗') : ''}`;
+  };
+  const key = `${lane.root}#${lane.lane}`;
+  const out: Button[] = [];
+  if (asksUser(lane)) {
+    const answering = [...pending.keys(), ...outcomes.keys()].filter((k) => k.startsWith(`answer:${key}:`));
+    out.push({text: marked('a answer', answering, pending, outcomes), intent: {type: 'answer'}});
+  }
+  if (focusTarget(lane)) out.push({text: marked('f focus', [`focus:${key}`], pending, outcomes), intent: {type: 'goTo'}});
+  const pr = lane.prs[0];
+  if (pr) out.push({text: marked('o PR', [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}});
+  if (lane.section === 'done' || lane.section === 'closed') out.push({text: marked('x close', [`close:${key}`], pending, outcomes), intent: {type: 'close'}});
+  if (narrow) out.push({text: form === 'long' ? '[z zoom]' : form === 'short' ? '[z]' : 'z', intent: {type: 'zoom'}});
+  return out;
+}
+
+/** The agent f focuses, as the bash panel picks it: the blocked one, else a running one, else any live one. */
+export function focusTarget(lane: Lane): string | undefined {
+  const live = lane.nodes.filter((n) => n.agent && n.live);
+  return (live.find((n) => n.live === 'blocked') ?? live.find((n) => n.status === 'running') ?? live[0])?.agent;
+}
+
+/** What targetAt reads of the state. */
+export interface TargetState {
+  readonly mode: 'list' | 'detail';
+  readonly tab: DetailTab;
+  readonly detailScroll: number;
+  readonly pending?: Marks;
+  readonly outcomes?: Outcomes;
+  /** The first action of a scrolled action bar (actionButtons). */
+  readonly actionOffset?: number;
+}
+
+const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
+
+/** The target under a pane line and column, or null: a tab, a step arrow, a report file, a button. */
+export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null}, line: number, col: number): Target | null {
+  const d = ctx.layout.detail;
+  if (!d || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
+  if (line === d.top + d.height - 1 && ctx.lane) {
+    let x = d.left;
+    for (const b of actionButtons(ctx.lane, d.left === 0, state.pending ?? NO_MARKS, state.outcomes ?? NO_MARKS, d.width, state.actionOffset ?? 0)) {
+      if (col >= x && col < x + b.text.length) return {line, from: x, to: x + b.text.length, intent: b.intent};
+      x += b.text.length + 1;
+    }
+    return null;
+  }
+  if (line === d.top + 1) {
+    let x = d.left;
+    for (const seg of tabSegments(ctx.lane, state.tab, d.width)) {
+      const to = x + seg.text.length;
+      if (col >= x && col < to) {
+        const intent: Intent | null = seg.tab ? {type: 'tabTo', tab: seg.tab} : seg.step ? {type: 'tab', delta: seg.step} : null;
+        return intent ? {line, from: x, to, intent} : null;
+      }
+      x = to;
+    }
+    return null;
+  }
+  const bodyTop = d.top + 3;
+  if (state.tab === 'report' && ctx.lane && line >= bodyTop) {
+    const files = reportFiles(ctx.lane);
+    const rows = detailBodyRows(d.height);
+    const total = files.length ? REPORT_HEAD_LINES + files.length : 1;
+    const win = windowFor(total, rows);
+    const row = line - bodyTop;
+    if (row >= win.rows) return null;
+    const scroll = state.mode === 'detail' ? Math.min(state.detailScroll, win.max) : 0;
+    const file = files[scroll + row - REPORT_HEAD_LINES];
+    if (file && scroll + row >= REPORT_HEAD_LINES) return {line, from: d.left, to: d.left + d.width, intent: {type: 'open', url: file.path}};
+  }
+  return null;
+}
+
+// ---- popups: one box model for the view and the click ----
+
+/** Where a popup is drawn (pane lines and columns) and its buttons on its last text line. */
+export interface PopupBox {
+  readonly top: number;
+  readonly left: number;
+  readonly width: number;
+  readonly height: number;
+  /** The first column of text inside the border and padding. */
+  readonly textLeft: number;
+  readonly buttonLine: number;
+  readonly buttons: readonly Button[];
+}
+
+/** Rows a LinesView takes for `total` lines in `rows` rows (model/scroll.ts): the shown lines, and the indicator. */
+function linesRows(total: number, rows: number): number {
+  if (total <= 0) return 0;
+  const win = windowFor(total, rows);
+  return win.scrollable ? win.rows + 1 : total;
+}
+
+/** The confirm popup's explanation, as lines of the popup's text width. */
+export function confirmLines(verb: 'close' | 'clear', width: number): string[] {
+  return wrap(verb === 'clear' ? 'Moves the lane file to closed/cleared/.' : 'Asks its orchestrator to clean it up; it confirms with you first.', width);
+}
+
+/** The buttons of a popup's last line. */
+export function popupButtons(popup: Popup): Button[] {
+  switch (popup.kind) {
+    case 'confirm': return [{text: '[Enter yes]', intent: {type: 'submit'}}, {text: '[Esc no]', intent: {type: 'back'}}];
+    case 'answer': return popup.sending ? [{text: '[Esc hide]', intent: {type: 'back'}}] : [{text: '[Enter send]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
+    case 'pick': return [{text: '[Enter answer]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
+    default: return [];
+  }
+}
+
+/** The popup's box: 2 lines down, 2 columns in (ui/Popup.tsx draws it there), a border, one column of padding. */
+export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly popup: Extent}, columns: number): PopupBox | null {
+  const p = state.popup;
+  if (!p) return null;
+  const top = 2;
+  const left = 2;
+  const tw = popupTextWidth(columns);
+  let content: number;
+  switch (p.kind) {
+    case 'help': case 'alerts': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
+    case 'confirm': content = 1 + confirmLines(p.verb, tw).length + 1; break;
+    case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3; break;
+    case 'pick': content = 1 + p.refs.length + 1; break;
+  }
+  return {top, left, width: popupWidth(columns), height: content + 2, textLeft: left + 2, buttonLine: top + content, buttons: popupButtons(p)};
+}
+
+/** A click while a popup is open: a button acts; outside, help and alerts close; anything else does nothing. */
+export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly popup: Extent}, columns: number, line: number, col: number): Intent | 'close' | null {
+  const box = popupBox(state, ctx, columns);
+  if (!box) return null;
+  const inside = line >= box.top && line < box.top + box.height && col >= box.left && col < box.left + box.width;
+  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' ? 'close' : null;
+  if (line !== box.buttonLine) return null;
+  let x = box.textLeft;
+  for (const b of box.buttons) {
+    if (col >= x && col < x + b.text.length) return b.intent;
+    x += b.text.length + 1;
+  }
+  return null;
+}
+
+// ---- footer: the status line's parts and its chips ----
+
+/** One part of the status line; a chip carries the intent of its click. */
+export interface StatusPart {
+  readonly text: string;
+  readonly tone: 'red' | 'amber' | 'grey' | 'dim' | 'chip';
+  readonly bold?: boolean;
+  readonly intent?: Intent;
+}
+
+/** What the status line shows besides its chips. */
+export interface StatusFacts {
+  readonly needs: number;
+  readonly alertsOrMore: boolean;
+  readonly filter: string;
+  readonly filterEditing: boolean;
+  readonly writtenAt: string;
+  readonly facts: string;
+}
+
+const CHIPS: readonly {readonly text: string; readonly intent: Intent}[] = [
+  {text: '[? keys]', intent: {type: 'help'}},
+  {text: '[/ filter]', intent: {type: 'filterStart'}},
+  {text: '[n next]', intent: {type: 'nextNeeds'}},
+];
+
+/** The status line, left to right: needs, alerts, filter, the view stamp and facts age, then the chips. */
+export function statusParts(f: StatusFacts): StatusPart[] {
+  const parts: StatusPart[] = [];
+  if (f.needs > 0) parts.push({text: `${f.needs} need you  `, tone: 'red', bold: true});
+  if (f.alertsOrMore) parts.push({text: '! all  ', tone: 'red', bold: true});
+  if (f.filter && !f.filterEditing) parts.push({text: `filter: ${f.filter}  `, tone: 'amber'});
+  parts.push({text: `view ${f.writtenAt.slice(11, 19)}`, tone: 'grey'}, {text: ` · ${f.facts}`, tone: 'grey'}, {text: '  ', tone: 'dim'});
+  CHIPS.forEach((c, i) => parts.push({text: i ? ` ${c.text}` : c.text, tone: 'chip', intent: c.intent}));
+  return parts;
+}
+
+/** The NEEDS YOU count of the header and footer: lanes in NEEDS YOU and orchestrator needs. */
+export function needCount(snap: ViewSnapshot): number {
+  return snap.lanes.filter((l) => l.section === 'needs').length + snap.needs.length;
+}
+
+/** The chips of the status line (the pane's last line) with their columns, cut at the width as the view cuts them. */
+export function footerChips(state: {readonly message: string; readonly filter: string; readonly filterEditing: boolean},
+  ctx: {readonly alerts: readonly string[]; readonly alertsAll: readonly string[]; readonly statusLine?: number},
+  snap: ViewSnapshot, width: number): Target[] {
+  const parts = statusParts({
+    needs: needCount(snap), alertsOrMore: ctx.alertsAll.length > ctx.alerts.length || ctx.alerts.length > 0 || state.message.length > width - 2,
+    filter: state.filter, filterEditing: state.filterEditing, writtenAt: snap.writtenAt, facts: factsStatus(snap.lanes, snap.now),
+  });
+  const line = ctx.statusLine ?? -1;
+  const out: Target[] = [];
+  let x = 0;
+  for (const p of parts) {
+    const lead = p.text.length - p.text.trimStart().length;
+    if (p.intent && x + p.text.length <= width) out.push({text: p.text.trim(), line, from: x + lead, to: x + p.text.length, intent: p.intent});
+    x += p.text.length;
+  }
+  return out;
+}
+
+// ---- [start] on NEEDS YOU items ----
+
+/** The pending/outcome key of a title row's [start] (the same key as its startItem effect). */
+export function startTarget(row: Extract<Row, {kind: 'title'}>): string {
+  const d = row.dismiss;
+  if (d.kind === 'orch') return `start:session-need:${d.session}:${d.id}`;
+  const r = row.ref;
+  if (r?.kind === 'live') return `start:live-ask:${d.key}:${r.node}:${r.agent}`;
+  if (d.kind === 'question') return `start:lane-question:${d.key}:${d.id}`;
+  return `start:lane-needs:${d.key}`;
+}
+
+/** The key of a lane head's [start] (a lane in NEEDS YOU with no recorded question). */
+export function laneStartTarget(lane: Lane): string {
+  return `start:lane-needs:${lane.root}#${lane.lane}`;
+}
+
+/** The buttons at the right end of a NEEDS YOU title: [start], then [x] only where a command removes the item. */
+export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, outcomes: Outcomes): Button[] {
+  const start: Button = {text: markedLabel(START_MARK.slice(1, -1), [startTarget(row)], pending, outcomes), intent: {type: 'start'}};
+  return row.dismiss.kind === 'none' ? [start] : [start, {text: DISMISS_MARK, intent: {type: 'close'}}];
+}
+
+/** The badges at the right end of a lane head: "asks · ‼ manual · queue 2/3". */
+export function laneBadges(lane: Lane): string {
+  const badges: string[] = [];
+  if (hasLiveRequest(lane)) badges.push('asks');
+  if (lane.manual) badges.push('‼ manual');
+  if (lane.queue) badges.push(`queue ${lane.queue.place}/${lane.queue.of}`);
+  return badges.join(' · ');
+}
+
+/** A NEEDS YOU lane with no open request (its requests carry their own [start]) gets [start] left of its head's badges, or null. */
+export function laneHeadStart(lane: Lane, width: number, pending: Marks, outcomes: Outcomes): Target | null {
+  if (lane.section !== 'needs' || openRequests(lane).length > 0) return null;
+  const text = markedLabel(START_MARK.slice(1, -1), [laneStartTarget(lane)], pending, outcomes);
+  const badges = laneBadges(lane);
+  const to = width - (badges ? badges.length + 1 : 0);
+  return {text, line: -1, from: to - text.length, to, intent: {type: 'start'}};
+}

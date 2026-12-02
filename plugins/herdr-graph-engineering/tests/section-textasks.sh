@@ -182,6 +182,11 @@ $T_BOX"
 ts drift --repo "$T_REPO" >/dev/null
 check "a screen ask shows NEEDS YOU" "needs" "$(tjson .section)"
 check "with the asked text" "asks: Both work. Should I keep the old API or remove it?" "$(tjson .question)"
+check "view.json lists the live ask as its own reason (asks[])" "investigate|claude-t" "$(tjson '.asks[0] | "\(.node)|\(.agent)"')"
+ts lane ask --repo "$T_REPO" --lane t --kind human --title "Recorded" --text "A recorded question?" >/dev/null
+check "a recorded question beside it keeps the live ask in asks[]" "1" "$(tjson '.asks | length')"
+check "with its text" "Both work. Should I keep the old API or remove it?" "$(tjson '.asks[0].text')"
+ts lane withdraw --repo "$T_REPO" --lane t --id 1 --reason "test" >/dev/null
 
 # a lane another orchestrator owns shows it too
 yq -i '.owner = "other-orch"' "$T_DIR/t.yaml"
