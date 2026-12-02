@@ -2,8 +2,11 @@
 // runs as bars on one axis scaled to the lane's span, a │ at now while the lane
 // is open, the duration, ↺ retries and the gate counts. Each bar is a recorded
 // run (view.json nodes[].runs: the last 10, newest first); a node that kept
-// fewer than it ran says "+n earlier runs". An older view.json without runs
-// draws the last run of each node only, and says so.
+// fewer than it ran says "+n earlier runs". A run with no end record (unknown) is
+// one ? cell at its start and its duration "end unknown": only a run that still
+// runs reaches now, and a finished lane's span ends at its last known time.
+// An older view.json without runs draws the last run of each node only, and
+// says so.
 
 import {duration, fit, nodeMark, seconds} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
@@ -25,6 +28,9 @@ function runsOf(n: GraphNode): Run[] {
 
 const ms = (iso: string | null | undefined): number => (iso ? Date.parse(iso) : NaN);
 
+/** A run's end: its end record, now while it still runs, else NaN (no end record: the end is unknown). */
+const endOf = (r: Run, nowMs: number): number => (Number.isFinite(ms(r.e)) ? ms(r.e) : r.result === 'running' ? nowMs : NaN);
+
 /** The bar cells of one node on the lane's axis [t0, t1] in `width` cells; a later run draws over an earlier one. */
 function barCells(runs: readonly Run[], t0: number, span: number, width: number, nowMs: number, waiting: boolean): Seg[] {
   const cells: {ch: string; color?: ColorName}[] = Array.from({length: width}, () => ({ch: ' '}));
@@ -32,8 +38,13 @@ function barCells(runs: readonly Run[], t0: number, span: number, width: number,
   for (const r of runs) {
     const s = ms(r.s);
     if (!Number.isFinite(s)) continue;
-    const e = Number.isFinite(ms(r.e)) ? ms(r.e) : nowMs;
+    const e = endOf(r, nowMs);
     const a = Math.max(0, Math.min(width - 1, Math.floor(((s - t0) / span) * width)));
+    // no end record: one ? cell at its start, never a bar to now
+    if (!Number.isFinite(e)) {
+      cells[a] = {ch: '?', color: 'grey'};
+      continue;
+    }
     const b = Math.max(a + 1, Math.min(width, Math.ceil(((e - t0) / span) * width)));
     for (let i = a; i < b; i++) cells[i] = {ch: '█', color: RESULT_COLOR[r.result] ?? 'grey'};
   }
@@ -47,10 +58,11 @@ function barCells(runs: readonly Run[], t0: number, span: number, width: number,
   return out;
 }
 
-/** How long the node's latest run took (ended) or takes (now); '' for none. */
+/** How long the node's latest run took (ended) or takes (now); 'end unknown' with no end record; '' for none. */
 function lastRunTime(runs: readonly Run[], now: string): string {
   const r = runs[runs.length - 1];
   if (!r?.s) return '';
+  if (!r.e && r.result !== 'running') return 'end unknown';
   return duration(r.s, r.e ?? now) || '<1m';
 }
 
@@ -65,9 +77,10 @@ export function timeLines(lane: Lane, now: string, width: number, peers: readonl
   const rows = lane.nodes.map((n) => ({n, runs: runsOf(n)}));
   const starts = rows.flatMap((r) => r.runs.map((x) => ms(x.s))).filter(Number.isFinite);
   const open = !['done', 'merged', 'closed'].includes(lane.section) || lane.nodes.some((n) => n.status === 'running');
-  const ends = rows.flatMap((r) => r.runs.map((x) => (Number.isFinite(ms(x.e)) ? ms(x.e) : nowMs)));
+  // a finished lane ends at its last known time: a run with no end record does not stretch it to now
+  const ends = rows.flatMap((r) => r.runs.map((x) => endOf(x, nowMs))).filter(Number.isFinite);
   const t0 = starts.length ? Math.min(...starts) : nowMs;
-  const t1 = open ? nowMs : Math.max(t0, ...ends);
+  const t1 = open ? nowMs : Math.max(t0, ...starts, ...ends);
   const span = Math.max(1000, t1 - t0);
   const head = starts.length
     ? `span ${duration(new Date(t0).toISOString(), new Date(t1).toISOString()) || '<1m'} · from ${hhmm(new Date(t0).toISOString())}${open ? ' · │ now' : ''}`

@@ -130,8 +130,20 @@ function partNotes(t: {older: number; missing: number}): string[] {
   return out;
 }
 
-const failedCheck = (c: Check): boolean =>
-  (c.conclusion ?? '').toUpperCase() === 'FAILURE' || ['FAILURE', 'ERROR'].includes((c.state ?? '').toUpperCase());
+/**
+ * A check's verdict as the engine gives it (scripts/src/ci.sh ci_verdict): a check run that completed
+ * with any conclusion but success, neutral or skipped failed, one not completed is pending; a status
+ * context failed on FAILURE or ERROR and is pending on any other state but SUCCESS.
+ */
+function checkVerdict(c: Check): 'failed' | 'pending' | 'ok' {
+  const up = (v: string | null | undefined): string => (v ?? '').toUpperCase();
+  if ('status' in c || 'conclusion' in c) {
+    if (up(c.status) !== 'COMPLETED') return 'pending';
+    return ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(up(c.conclusion)) ? 'ok' : 'failed';
+  }
+  if (['FAILURE', 'ERROR'].includes(up(c.state))) return 'failed';
+  return up(c.state) === 'SUCCESS' ? 'ok' : 'pending';
+}
 
 const SPARK = '▁▂▃▄▅▆▇█';
 
@@ -234,18 +246,25 @@ function statItems(snap: ViewSnapshot): StatLine[] {
 
   // 8. failed checks (the facts cache; the panel calls no gh)
   const failed: string[] = [];
+  let pending = 0;
   for (const l of lanes) {
     for (const p of l.prs) {
       if (Array.isArray(p.checks)) {
-        for (const c of p.checks as readonly Check[]) if (failedCheck(c)) failed.push(`${l.lane} #${p.number} ${c.name ?? c.context ?? '?'}`);
+        for (const c of p.checks as readonly Check[]) {
+          const v = checkVerdict(c);
+          if (v === 'failed') failed.push(`${l.lane} #${p.number} ${c.name ?? c.context ?? '?'}`);
+          else if (v === 'pending') pending += 1;
+        }
       } else if (p.checks === 'fail') failed.push(`${l.lane} #${p.number} (roll-up)`);
+      else if (p.checks === 'pending') pending += 1;
     }
   }
   items.push({
     label: 'failed checks',
     value: `${failed.length}`,
     color: failed.length ? 'red' : undefined,
-    notes: [`pull request checks of the GitHub facts cache, ${factsStatus(lanes, snap.now)}`],
+    notes: [`pull request checks of the GitHub facts cache, ${factsStatus(lanes, snap.now)}`,
+      ...(pending ? [`${plural(pending, 'pending check')} not counted`] : [])],
     detail: failed.slice(0, 5).concat(failed.length > 5 ? [`+${failed.length - 5} more`] : []),
   });
 
