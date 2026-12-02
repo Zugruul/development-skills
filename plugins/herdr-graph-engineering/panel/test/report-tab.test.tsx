@@ -141,7 +141,9 @@ test('{ } jump to the previous and next heading', () => {
   const ctx = ctxFor(inReport, okDoc(IMPL), 100, 12);
   const heads = ctx.headings ?? [];
   assert.deepEqual(heads.map((h) => h.text), ['Impl report', 'Part 1', 'Part 2', 'Part 3']);
-  const [n1] = update(inReport, {type: 'heading', delta: 1}, ctx);
+  const [n0] = update(inReport, {type: 'heading', delta: 1}, ctx);
+  assert.equal(n0.detailScroll, heads[0]?.line, 'from the top: the title, under the file line');
+  const [n1] = update(n0, {type: 'heading', delta: 1}, ctx);
   assert.equal(n1.detailScroll, heads[1]?.line);
   const [n2] = update(n1, {type: 'heading', delta: 1}, ctx);
   assert.equal(n2.detailScroll, heads[2]?.line);
@@ -222,8 +224,9 @@ test('mounted: key 2 shows the selected report rendered; . shows the next file',
     writeFileSync(a, '# Alpha plan\n\n## TL;DR\n\nShip it.');
     writeFileSync(b, '# Beta report\n\n- one\n- two');
     const l: Lane = {...withRefs, nodes: withRefs.nodes.map((n, i) => (i === 0 ? {...n, ref: a} : i === 1 ? {...n, ref: b} : n))};
-    const snap = {...FIXTURE, lanes: [l]};
-    const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 80, rows: 30}} mouse={false} />);
+    const snap = {...FIXTURE, lanes: [l], needs: []};
+    const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 80, rows: 30}} mouse={false}
+      initial={{cursorId: `L${laneKey(l)}`}} />);
     app.stdin.write('2');
     for (let k = 0; k < 50 && !strip(app.lastFrame()).includes('Ship it.'); k++) await sleep(10);
     const f1 = strip(app.lastFrame());
@@ -258,6 +261,8 @@ test('PTY: the report tab draws the Markdown in place, no line twice, no full-sc
   child.stdout.on('data', (d: string) => { out += d; });
   try {
     await sleep(1500);
+    child.stdin.write('j'); // select the lane
+    await sleep(200);
     child.stdin.write('2');
     await sleep(600);
     const from = out.length;

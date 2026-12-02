@@ -1,5 +1,5 @@
 // What a click hits, from the same models the views draw: the tab bar segments, the report
-// tab's file lines, and (later) buttons. Pure: state and layout in, a target or null out.
+// tab's file line and links, and the buttons. Pure: state and layout in, a target or null out.
 
 import {isAbsolute, join} from 'node:path';
 import {wrap} from './derive.js';
@@ -11,6 +11,8 @@ import {detailBodyRows, popupTextWidth, popupWidth, type PanelLayout} from './la
 import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
 import type {Extent, Popup} from '../state/update.js';
 import {DISMISS_MARK, START_MARK, type Row} from './rows.js';
+import {reportView} from './detail-lines.js';
+import type {ReportDoc} from './report-doc.js';
 
 /** One clickable span of a pane line: columns from (inclusive) to (exclusive). */
 export interface Target {
@@ -99,9 +101,6 @@ export function reportFiles(lane: Lane): ReportFile[] {
   return out;
 }
 
-/** Lines of the report tab above its file list (the summary and a blank line). */
-export const REPORT_HEAD_LINES = 2;
-
 /** A button of the detail's action bar, with its outcome mark, and what it does. */
 export interface Button {
   readonly text: string;
@@ -184,12 +183,14 @@ export interface TargetState {
   readonly outcomes?: Outcomes;
   /** The first action of a scrolled action bar (actionButtons). */
   readonly actionOffset?: number;
+  /** The report tab's selected file. */
+  readonly fileCursor?: number;
 }
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
 
 /** The target under a pane line and column, or null: a tab, a step arrow, a report file, a button. */
-export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null}, line: number, col: number): Target | null {
+export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null; readonly report?: ReportDoc | null}, line: number, col: number): Target | null {
   const d = ctx.layout.detail;
   if (!d || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
   if (line === d.top + d.height - 1 && ctx.lane) {
@@ -214,15 +215,22 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   }
   const bodyTop = d.top + 3;
   if (state.tab === 'report' && ctx.lane && line >= bodyTop) {
-    const files = reportFiles(ctx.lane);
-    const rows = detailBodyRows(d.height);
-    const total = files.length ? REPORT_HEAD_LINES + files.length : 1;
-    const win = windowFor(total, rows);
+    // the segment under the click: the file line's ‹ › and path, a link or a path in the text
+    const lines = reportView(ctx.lane, d.width, state.fileCursor ?? 0, ctx.report ?? null).lines;
+    const win = windowFor(lines.length, detailBodyRows(d.height));
     const row = line - bodyTop;
     if (row >= win.rows) return null;
     const scroll = state.mode === 'detail' ? Math.min(state.detailScroll, win.max) : 0;
-    const file = files[scroll + row - REPORT_HEAD_LINES];
-    if (file && scroll + row >= REPORT_HEAD_LINES) return {line, from: d.left, to: d.left + d.width, intent: {type: 'open', url: file.path}};
+    let x = d.left;
+    for (const s of lines[scroll + row] ?? []) {
+      const to = x + s.text.length;
+      if (col >= x && col < to) {
+        if (s.open) return {line, from: x, to, intent: {type: 'open', url: s.open}};
+        if (s.step) return {line, from: x, to, intent: {type: 'reportFile', delta: s.step}};
+        return null;
+      }
+      x = to;
+    }
   }
   return null;
 }
@@ -259,6 +267,7 @@ export function popupButtons(popup: Popup): Button[] {
     case 'confirm': return [{text: '[Enter yes]', intent: {type: 'submit'}}, {text: '[Esc no]', intent: {type: 'back'}}];
     case 'answer': return popup.sending ? [{text: '[Esc hide]', intent: {type: 'back'}}] : [{text: '[Enter send]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'pick': return [{text: '[Enter answer]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
+    case 'outline': return [{text: '[Enter jump]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     default: return [];
   }
 }
@@ -276,6 +285,7 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
     case 'confirm': content = 1 + confirmLines(p.verb, tw).length + 1; break;
     case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
+    case 'outline': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
   }
   return {top, left, width: popupWidth(columns), height: content + 2, textLeft: left + 2, buttonLine: top + content, buttons: popupButtons(p)};
 }

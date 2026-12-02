@@ -6,7 +6,9 @@ import {Box, Text, useInput, useStdin, useStdout} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {applyAddressed} from '../model/addressed.js';
 import {laneKey, laneSignatures} from '../model/derive.js';
-import {itemButtons, laneHeadStart} from '../model/targets.js';
+import {itemButtons, laneHeadStart, reportFiles} from '../model/targets.js';
+import type {ReportDoc} from '../model/report-doc.js';
+import {ReportReader} from '../source/report-reader.js';
 import {factsStatus} from '../model/facts.js';
 import {frameRows, splitWidth} from '../model/layout.js';
 import {createRowsCache} from '../model/rows-cache.js';
@@ -39,12 +41,18 @@ export interface AppProps {
   readonly showTimings?: boolean;
   /** Called with each effect as it starts (tests). */
   readonly onEffect?: (effect: Effect) => void;
+  /** The report tab's file reader; one is made when not given. */
+  readonly reports?: ReportReader;
 }
 
-export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect}: AppProps) {
+export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports}: AppProps) {
   const size = useTermSize(fixedSize);
   const [snap, setSnap] = useState<ViewSnapshot>(() => source.current());
   useEffect(() => source.subscribe((s) => { noteCause('snapshot'); setSnap(s); }), [source]);
+  // the report tab's file: read when shown, then one stat of it on each poll of the source
+  const reports = useMemo(() => givenReports ?? new ReportReader(), [givenReports]);
+  const report = useSyncExternalStore(reports.subscribe, reports.current);
+  useEffect(() => source.onPoll?.(() => reports.check()), [source, reports]);
 
   const listWidth = splitWidth(size.columns).list;
   // never a frame as tall as the pane: Ink would clear the whole screen on each render (model/layout.ts)
@@ -54,7 +62,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   // What the store needs on every intent, kept current without a render.
   const rowsFor = useMemo(() => createRowsCache(), []);
   const lanes = useMemo(() => new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), [snap]);
-  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor};
+  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor, report};
   const live = useRef(inputs);
   live.current = inputs;
 
@@ -135,18 +143,21 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   const cursor = cursorIndex(state, rows);
   const lane = selectedLane(state, ctx);
+  const files = state.tab === 'report' && lane ? reportFiles(lane) : [];
+  const wanted = files[Math.max(0, Math.min(state.fileCursor, files.length - 1))]?.path ?? null;
+  useEffect(() => reports.want(wanted), [reports, wanted]);
   const popupLane = state.popup && 'key' in state.popup ? lanes.get(state.popup.key) ?? null : null;
   const needCount = view.snap.lanes.filter((l) => l.section === 'needs').length + view.snap.needs.length;
   const facts = useMemo(() => factsStatus(snap.lanes, snap.now), [snap.lanes, snap.now]);
 
   return (
     <Box flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
-      <ListArea state={state} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} />
+      <ListArea state={state} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} report={report} />
       <Footer width={size.columns - 2} message={state.message} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
         layoutMs={showTimings ? layoutMs : null} />
       {state.popup && <Popup popup={state.popup} lane={popupLane} columns={size.columns} listHeight={listHeight}
-        alertsAll={alertsAll} message={state.message} />}
+        alertsAll={alertsAll} message={state.message} headings={ctx.headings} />}
     </Box>
   );
 }
@@ -186,6 +197,7 @@ interface ListAreaProps {
   readonly now: string;
   readonly layout: PanelLayout;
   readonly listHeight: number;
+  readonly report: ReportDoc | null;
 }
 
 /**
@@ -193,13 +205,13 @@ interface ListAreaProps {
  * preview) on the right. A narrow pane in the detail: the list on top, a
  * divider, the detail below, so the lanes stay in view.
  */
-function ListArea({state, rows, cursor, scroll, lane, now, layout, listHeight}: ListAreaProps) {
+function ListArea({state, rows, cursor, scroll, lane, now, layout, listHeight, report}: ListAreaProps) {
   const d = layout.detail;
   const open = state.mode === 'detail';
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
   const starts = useMemo(() => startTexts(rows, layout.listWidth, state.pending, state.outcomes), [rows, layout.listWidth, state.pending, state.outcomes]);
   const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} hoverId={state.hoverId} />;
-  const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={open ? state.fileCursor : -1}
+  const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} />;
   if (d && d.left > 0) {
     return (

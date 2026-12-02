@@ -40,5 +40,11 @@ export type Intent =
   /** [start] on the selected NEEDS YOU item: hand it to its orchestrator. */
   | {readonly type: 'start'}
   | {readonly type: 'hover'; readonly line: number; readonly col: number}
+  /** The report tab: the previous or next report file (keys , and ., its ‹ › arrows). */
+  | {readonly type: 'reportFile'; readonly delta: -1 | 1}
+  /** The report tab: the previous or next heading of the file (keys { and }). */
+  | {readonly type: 'heading'; readonly delta: -1 | 1}
+  /** The report tab: the outline popup of the file's headings (key t). */
+  | {readonly type: 'outline'}
   /** Scroll an action bar too narrow for all its buttons (its ‹ › steps). */
   | {readonly type: 'actionStep'; readonly delta: number};

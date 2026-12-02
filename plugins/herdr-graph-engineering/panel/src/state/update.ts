@@ -6,7 +6,9 @@ import {laneKey} from '../model/derive.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
 import {CARET_COLS, DISMISS_MARK, groupButtons, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
-import {itemButtons, laneHeadStart, popupClick, REPORT_HEAD_LINES, reportFiles, targetAt, type Target} from '../model/targets.js';
+import {itemButtons, laneHeadStart, popupClick, reportFiles, targetAt, type Target} from '../model/targets.js';
+import type {Heading} from '../model/markdown.js';
+import type {ReportDoc} from '../model/report-doc.js';
 import {itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
@@ -24,6 +26,8 @@ export type Popup =
   | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly RequestRef[]; readonly cursor: number}
   | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear'}
   | {readonly kind: 'help'; readonly scroll: number}
+  /** The report tab's outline: the file's headings; Enter jumps to the one at the cursor. */
+  | {readonly kind: 'outline'; readonly cursor: number; readonly scroll: number}
   | {readonly kind: 'alerts'; readonly scroll: number};
 
 export interface PanelState {
@@ -53,7 +57,7 @@ export interface PanelState {
   readonly hoverId: string | null;
   /** The mouse pointer shape (OSC 22): 'pointer' over a cell a click acts on (interactiveAt), else 'default'. */
   readonly pointer: PointerShape;
-  /** The selected report file in the detail's report tab (keyboard: ↑↓ move, Enter opens). */
+  /** The report tab's selected file (#730's file cursor: , and . move it, Enter opens it). */
   readonly fileCursor: number;
   /** The first action of an action bar too narrow for all its buttons (model/targets.ts actionButtons). */
   readonly actionOffset: number;
@@ -90,6 +94,9 @@ export interface Context {
   /** The orchestrator needs, for [start] on a session need; and the snapshot's now. */
   readonly needs?: readonly OrchestratorNeed[];
   readonly now?: string;
+  /** The report tab's shown file as read (source/report-reader.ts), and its headings in tab lines. */
+  readonly report?: ReportDoc | null;
+  readonly headings?: readonly Heading[];
 }
 
 export interface Extent {
@@ -312,6 +319,29 @@ export function questionTitle(lane: Lane, ref: RequestRef): string {
   return findRequest(lane, ref)?.title ?? '';
 }
 
+/** The report tab's own keys: , . step the file (wrapping), { } jump between headings, t opens the outline. */
+function reportKey(state: PanelState, intent: Extract<Intent, {type: 'reportFile' | 'heading' | 'outline'}>, lane: Lane, ctx: Context): PanelState {
+  const heads = ctx.headings ?? [];
+  switch (intent.type) {
+    case 'reportFile': {
+      const n = reportFiles(lane).length;
+      if (n < 2) return {...state, message: n ? 'this lane has one report file' : 'no report file recorded yet'};
+      const at = Math.max(0, Math.min(state.fileCursor, n - 1));
+      return {...state, fileCursor: (at + intent.delta + n) % n, detailScroll: 0, message: ''};
+    }
+    case 'heading': {
+      const h = intent.delta > 0 ? heads.find((x) => x.line > state.detailScroll) : heads.findLast((x) => x.line < state.detailScroll);
+      if (!h) return {...state, message: intent.delta > 0 ? 'no heading below' : 'no heading above'};
+      return {...state, detailScroll: clampWindow(h.line, ctx.detail.total, ctx.detail.rows), message: ''};
+    }
+    case 'outline': {
+      if (!heads.length) return {...state, message: 'no heading in this file'};
+      const cursor = Math.max(0, heads.findLastIndex((x) => x.line <= state.detailScroll));
+      return {...state, popup: {kind: 'outline', cursor, scroll: Math.max(0, cursor - 2)}, message: ''};
+    }
+  }
+}
+
 /** One intent → the next state and, at most, one effect to run. */
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   const lane = selectedLane(state, ctx);
@@ -328,19 +358,15 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (state.filterEditing) return [updateFilter(state, intent), null];
 
   if (intent.type === 'alerts') return [{...state, popup: {kind: 'alerts', scroll: 0}}, null];
-  if (state.mode === 'detail' && state.tab === 'report' && lane) {
-    // the report tab: ↑↓ g G move a file cursor and Enter opens its file (the keyboard path of a click on a file)
+  if (intent.type === 'reportFile' || intent.type === 'heading' || intent.type === 'outline') {
+    if (state.mode !== 'detail' || state.tab !== 'report' || !lane) return [{...state, message: ', . { } and t act in the report tab (2)'}, null];
+    return [reportKey(state, intent, lane, ctx), null];
+  }
+  if (state.mode === 'detail' && state.tab === 'report' && lane && intent.type === 'activate') {
+    // Enter opens the selected file with the system opener (the keyboard path of a click on its path)
     const files = reportFiles(lane);
-    const fc = Math.min(state.fileCursor, Math.max(0, files.length - 1));
-    if (files.length && (intent.type === 'move' || intent.type === 'edge')) {
-      const next = intent.type === 'move' ? Math.max(0, Math.min(files.length - 1, fc + intent.delta)) : intent.to === 'first' ? 0 : files.length - 1;
-      const win = windowFor(ctx.detail.total, ctx.detail.rows);
-      // the head lines stay in view at the first file
-      const detailScroll = next === 0 ? 0 : Math.min(win.max, keepVisible(state.detailScroll, REPORT_HEAD_LINES + next, win.rows));
-      return [{...state, fileCursor: next, detailScroll}, null];
-    }
-    const file = files[fc];
-    if (intent.type === 'activate' && file) return [state, {type: 'openUrl', url: file.path}];
+    const file = files[Math.max(0, Math.min(state.fileCursor, files.length - 1))];
+    if (file) return [state, {type: 'openUrl', url: file.path}];
   }
   if (state.mode === 'detail') {
     const next = scrolled(state.detailScroll, intent, ctx.detail);
@@ -476,7 +502,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   if (d && line >= d.top && col >= d.left) {
     // the detail (or the wide preview): only its targets act (model/targets.ts)
     const lane = selectedLane(state, ctx);
-    const target = targetAt(state, {layout: ctx.layout, lane}, line, col);
+    const target = targetAt(state, {layout: ctx.layout, lane, report: ctx.report ?? null}, line, col);
     if (!target || !lane) return null;
     if (target.intent.type === 'tabTo' && state.mode === 'detail' && target.intent.tab === state.tab) return null;
     return () => update(state, target.intent, ctx);
@@ -569,6 +595,25 @@ function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Conte
   if (intent.type === 'back') return [closed, null];
   // while its send runs, the answer popup takes no key but Esc
   if (popup.kind === 'answer' && popup.sending) return [state, null];
+  if (popup.kind === 'outline') {
+    const heads = ctx.headings ?? [];
+    const move = (to: number): [PanelState, Effect | null] => {
+      const cursor = Math.max(0, Math.min(heads.length - 1, to));
+      const win = windowFor(heads.length, ctx.popup.rows);
+      return [{...state, popup: {...popup, cursor, scroll: Math.min(win.max, keepVisible(popup.scroll, cursor, win.rows))}}, null];
+    };
+    switch (intent.type) {
+      case 'move': return move(popup.cursor + intent.delta);
+      case 'page': return move(popup.cursor + intent.direction * Math.max(1, ctx.popup.rows - 1));
+      case 'edge': return move(intent.to === 'first' ? 0 : heads.length - 1);
+      case 'outline': return [closed, null];
+      case 'submit': case 'activate': {
+        const h = heads[popup.cursor];
+        return [h ? {...closed, detailScroll: clampWindow(h.line, ctx.detail.total, ctx.detail.rows)} : closed, null];
+      }
+      default: return [state, null];
+    }
+  }
   if (popup.kind === 'pick') {
     const lane = ctx.lanes.get(popup.key);
     if (intent.type === 'move') return [{...state, popup: {...popup, cursor: Math.max(0, Math.min(popup.refs.length - 1, popup.cursor + intent.delta))}}, null];

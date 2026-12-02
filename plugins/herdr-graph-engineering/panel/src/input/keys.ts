@@ -48,6 +48,11 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case '2': return {type: 'tabTo', tab: 'report'};
     case '3': return {type: 'tabTo', tab: 'activity'};
     case '4': return {type: 'tabTo', tab: 'info'};
+    case ',': return {type: 'reportFile', delta: -1};
+    case '.': return {type: 'reportFile', delta: 1};
+    case '{': return {type: 'heading', delta: -1};
+    case '}': return {type: 'heading', delta: 1};
+    case 't': return {type: 'outline'};
     case '[': return {type: 'tab', delta: -1};
     case ']': return {type: 'tab', delta: 1};
     default: return null;
@@ -87,10 +92,11 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['↑↓ j k', 'move'],
   ['PgUp PgDn g G', 'page, first, last'],
   ['n', 'next lane that needs you'],
-  ['Enter', 'detail · open PR · answer · type prompt'],
+  ['Enter', 'detail · open PR · answer · type prompt · report tab: open the file'],
   ['← → Space', 'fold, unfold, toggle'],
   ['- +', 'collapse, expand every lane of the group'],
   ['Tab [ ] 1-4', 'detail tabs: graph, report, act, info'],
+  [', . { } t', 'report tab: previous, next file; previous, next heading; outline'],
   ['a', 'answer the question'],
   ['f', 'focus the lane agent'],
   ['o', 'open the pull request'],

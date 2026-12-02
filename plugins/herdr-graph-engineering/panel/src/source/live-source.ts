@@ -71,6 +71,7 @@ export function sessionNeeds(session: string, text: string): OrchestratorNeed[] 
 export class LiveSource implements ViewSource {
   private readonly files: FileSource;
   private readonly listeners = new Set<(snap: ViewSnapshot) => void>();
+  private readonly pollers = new Set<() => void>();
   private readonly sessions = new Map<string, SessionState>();
   private readonly watchers: FSWatcher[] = [];
   private readonly timers: NodeJS.Timeout[] = [];
@@ -112,6 +113,11 @@ export class LiveSource implements ViewSource {
     return () => { this.listeners.delete(onChange); };
   }
 
+  onPoll(onPoll: () => void): () => void {
+    this.pollers.add(onPoll);
+    return () => { this.pollers.delete(onPoll); };
+  }
+
   /** Stops every watcher and timer (tests; the panel ends with its process). */
   close(): void {
     this.closed = true;
@@ -146,6 +152,7 @@ export class LiveSource implements ViewSource {
     }
     this.checkSessions();
     if (this.checkGh()) this.emit();
+    for (const p of this.pollers) p();
   }
 
   /** Finds the lane folders; a run asked for while one runs follows it. */

@@ -9,6 +9,8 @@ export interface ViewSource {
   current(): ViewSnapshot;
   /** Calls `onChange` with each new snapshot; returns the unsubscribe. */
   subscribe(onChange: (snap: ViewSnapshot) => void): () => void;
+  /** Calls `onPoll` on each poll of the source (the report tab stats its file then); returns the unsubscribe. */
+  onPoll?(onPoll: () => void): () => void;
 }
 
 export class MockSource implements ViewSource {

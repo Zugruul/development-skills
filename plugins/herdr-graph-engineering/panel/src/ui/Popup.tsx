@@ -6,6 +6,9 @@ import {confirmLines, popupButtons} from '../model/targets.js';
 import {questionTitle, type Popup as PopupState} from '../state/update.js';
 import {refKey} from '../model/requests.js';
 import {LinesView} from './LinesView.js';
+import {fit} from '../model/derive.js';
+import {seg, type Line} from '../model/lines.js';
+import type {Heading} from '../model/markdown.js';
 import {theme} from './theme.js';
 
 interface Props {
@@ -16,6 +19,16 @@ interface Props {
   readonly listHeight: number;
   readonly alertsAll: readonly string[];
   readonly message: string;
+  /** The report tab's headings, for the outline. */
+  readonly headings?: readonly Heading[];
+}
+
+/** One line a heading, indented by level; the cursor's line has › and is inverse. */
+function outlineLines(headings: readonly Heading[], cursor: number, width: number): Line[] {
+  return headings.map((h, i): Line => {
+    const text = fit(`${'  '.repeat(Math.min(h.level - 1, 4))}${h.text}`, Math.max(1, width - 2));
+    return i === cursor ? [{text: `› ${text}`, inverse: true}] : [seg(`  ${text}`, h.level <= 2 ? 'cyan' : undefined)];
+  });
 }
 
 const SCROLL_KEYS = 'PgUp PgDn ↑↓ wheel';
@@ -31,7 +44,7 @@ function Buttons({popup, note = ''}: {readonly popup: PopupState; readonly note?
 }
 
 /** A box drawn over the list: answer, confirm, help or problems. Long content scrolls. */
-export function Popup({popup, lane, columns, listHeight, alertsAll, message}: Props) {
+export function Popup({popup, lane, columns, listHeight, alertsAll, message, headings = []}: Props) {
   const tw = popupTextWidth(columns);
   const inner = popupInnerRows(listHeight);
   return (
@@ -49,6 +62,13 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message}: Pr
           <Text bold color={theme.red}>Problems and the last message</Text>
           <LinesView lines={alertsPopupLines(alertsAll, message, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.alerts} keys={SCROLL_KEYS} />
           <Text color={theme.dim}>Esc or ! closes</Text>
+        </>
+      )}
+      {popup.kind === 'outline' && (
+        <>
+          <Text bold>Outline</Text>
+          <LinesView lines={outlineLines(headings, popup.cursor, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.outline} keys="↑↓ PgUp PgDn" />
+          <Buttons popup={popup} />
         </>
       )}
       {popup.kind === 'confirm' && lane && (
