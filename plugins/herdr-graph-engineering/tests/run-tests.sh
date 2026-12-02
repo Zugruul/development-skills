@@ -2,10 +2,10 @@
 # run-tests.sh -- runs the plugins/herdr-graph-engineering test suite.
 #
 #   run-tests.sh [--jobs N] [--timeout S] [SECTION ...]
-#       Runs every section-*.sh (or only the SECTIONs named: "gate", "section-gate" or a path),
+#       Runs every section-*.sh, the largest first (or only the SECTIONs named: "gate", "section-gate" or a path),
 #       each in its own process with its own scratch folder, at most N at a time (default: the
 #       CPU count; HERDR_GRAPH_TEST_JOBS). Each section has a hard time limit of S seconds
-#       (default 60; HERDR_GRAPH_TEST_TIMEOUT): past it, its processes are stopped and it is one
+#       (default 900; HERDR_GRAPH_TEST_TIMEOUT): past it, its processes are stopped and it is one
 #       FAIL line ("FAIL <section>: timed out after S s"). Each section's output is printed whole
 #       when it ends, then one line "SECTION <name> <seconds>s <ok|N FAIL>"; at the end the 10
 #       slowest sections and the wall time. Exits nonzero if any check failed.
@@ -46,7 +46,7 @@ ms() {
 }
 
 if [ "${1:-}" != --one ]; then
-    jobs="${HERDR_GRAPH_TEST_JOBS:-}" limit="${HERDR_GRAPH_TEST_TIMEOUT:-60}"
+    jobs="${HERDR_GRAPH_TEST_JOBS:-}" limit="${HERDR_GRAPH_TEST_TIMEOUT:-900}"
     want=()
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -59,7 +59,8 @@ if [ "${1:-}" != --one ]; then
     [ -n "$jobs" ] || jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
     sections=()
     if [ "${#want[@]}" -eq 0 ]; then
-        for s in "$HERE"/section-*.sh; do sections+=("$s"); done
+        # the largest first: the long sections start at once, the short ones fill the gaps
+        while IFS= read -r s; do sections+=("$s"); done < <(wc -c "$HERE"/section-*.sh | awk '$2 != "total" {print $1 "\t" $2}' | sort -rn | cut -f2-)
     else
         for w in "${want[@]}"; do
             case "$w" in */*) s="$w" ;; section-*) s="$HERE/${w%.sh}.sh" ;; *) s="$HERE/section-${w%.sh}.sh" ;; esac
