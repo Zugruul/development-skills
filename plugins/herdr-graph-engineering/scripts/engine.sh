@@ -178,6 +178,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/view.sh"
 # shellcheck source=src/done.sh
 . "$HERE/src/done.sh"
+# shellcheck source=src/ci.sh
+. "$HERE/src/ci.sh"
 # shellcheck source=src/lost.sh
 . "$HERE/src/lost.sh"
 # shellcheck source=src/owndiff.sh
@@ -468,7 +470,7 @@ target() {
           elif $s == "merged" then (if ($v.disposed // false) and all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) != true or ($l | over($n))) then "done" else "" end)
           elif report_done then "done"
           elif ($s | IN("working", "reviewing", "landable")) and complete then "done"
-          else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" elif . == "landable" and ($l | conflicting) then "working" else . end end)
+          else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" elif . == "landable" and ($l | conflicting) then "working" elif . == "landable" and ($v.ci_hold // "") != "" then "working" else . end end)
         # a move the table has not goes through working when it can (landable -> working, then on),
         # else it waits
         | . as $t | if $t == "" or $t == $s or $closed == 1 or ($l | allowed($s; $t)) then $t
@@ -482,6 +484,7 @@ reason_for() {
         elif $to == "done" and complete then "the definition ends before the merge (pr: \(def_end)) and it is complete"
         elif .restored != null then "restored by the user"
         elif $to == "working" and conflicting then "PR conflicts with \(.facts.pr.baseRefName // "main") (PR #\(.facts.pr.number))"
+        elif $to == "working" and ($v.ci_hold // "") != "" and (. as $l | all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) or ($l | over($n)))) then $v.ci_hold
         elif $to == "done" and report_lane then "the report check is met (the definition of done)"
         elif $to == "done" then "the lane is finished and its agents are released"
         else (current // "") as $c
@@ -1037,11 +1040,35 @@ close_question() {
     printf '\n'
 }
 
+# ci_hold REPO LANE-JSON: why the lane's own open pull request is not landable for CI, or nothing
+# (items 7, 17, 31). The checks of its head in the facts cache, counted by ci_verdict (src/ci.sh: billing,
+# ignore-ci, gate-policy, a fresh head with workflows and no CI run yet). A failed check holds every
+# lane, a gate-`true` one too: CI is then its only check; one that still runs holds every lane but
+# a hotfix lane (it waits for no running CI, as merge.sh). Only a finished lane is read.
+ci_hold() {
+    local r="$1" lj="$2" pj sess repo="$1" tag
+    jq -e "$STATE_JQ"' (. as $l | all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) or ($l | over($n)))) and (.facts.pr.state // "") == "OPEN" and (.facts.pr.error // "") == ""' >/dev/null 2>&1 <<<"$lj" || return 0
+    pj="$(jq -c '.facts.pr + {statusCheckRollup: ((.facts.pr.checks // []) as $c | if ($c | length) > 0 then $c else (.facts.pr.statusCheckRollup // []) end)}' <<<"$lj")"
+    sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
+    CI_NO_GH=""; [ "$no_gh" -eq 0 ] || CI_NO_GH=1
+    ci_verdict "$pj" "$sess" "$repo" "$(jq -r .lane <<<"$lj")" 2>/dev/null || return 0
+    [ -n "$CI_FAILED" ] || return 0
+    [ "$CI_RUNNING" -eq 0 ] || [ "$(jq -r '.pattern // ""' <<<"$lj")" != hotfix ] || return 0
+    tag="(PR #$(jq -r '.facts.pr.number // "?"' <<<"$lj"), head $(jq -r '.facts.pr.headRefOid // "?" | .[0:7]' <<<"$lj"))"
+    case "$CI_FAILED" in "no CI run yet"*) printf '%s\n' "$CI_FAILED" ;;
+        *) if [ "$CI_RUNNING" -eq 1 ]; then printf 'CI runs: %s %s\n' "$CI_FAILED" "$tag"; else printf 'CI check failed: %s %s\n' "$CI_FAILED" "$tag"; fi ;;
+    esac
+}
+
 # reconcile REPO DIR FILE CLOSED: the moves for one lane, then its line. $VIEW holds the facts.
 reconcile() {
-    local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve
+    local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve hold=""
     n="$(basename "$f" .yaml)"
     ve="$(jq -c --arg l "$n" '[.[] | select(.lane == $l)][0]' <<<"$VIEW")"
+    if [ "$c" -eq 0 ] && lj="$(read_json "$f" 2>/dev/null)"; then
+        hold="$(ci_hold "$r" "$lj")"
+        [ -z "$hold" ] || ve="$(jq -c --arg h "$hold" '(. // {}) + {ci_hold: $h}' <<<"$ve")"
+    fi
     while [ "$moves" -lt 6 ]; do
         lj="$(read_json "$f" 2>/dev/null)" || return 0
         from="$(jq -r '.state // ""' <<<"$lj")"
@@ -1075,6 +1102,13 @@ reconcile() {
         MOVED=1
     fi
     [ "$c" -eq 1 ] || act "$r" "$f"
+    # a finished lane held by CI: what it waits for, or what to do
+    if [ -n "$hold" ] && [ "$(yq -r '.state // ""' "$f" 2>/dev/null)" = working ]; then
+        case "$hold" in
+            "CI check failed"*) printf 'DO %s ci-failed: %s; fix it in the lane (read the failed job, prompt the implementer with it, push), then CI runs again\n' "$n" "$hold" ;;
+            *) printf 'WAIT %s %s; next: CI ends on that head\n' "$n" "$hold" ;;
+        esac
+    fi
     if [ -n "$did" ]; then printf 'DID %s state %s\n' "$n" "$did"
     elif [ "$c" -eq 0 ]; then printf 'OK %s %s\n' "$n" "$(jq -r '.section // "?"' <<<"$ve")"; fi
 }

@@ -67,6 +67,7 @@ The engine reads only a policy that was set, never a default. The existing setti
 | --- | --- | --- |
 | remote does not wait for CI (`hotfix`, `fast`) | `src/ci.sh` counts a failed or running check as skipped, named `(gate-policy)` | `ignore-ci` with any explicit value for the lane (`off` for a lane or repository waits for CI again) |
 | local is the full suite (`strict`) | `lane.sh new` takes the repository's `gate` without the question, as `ci-local` does; with no repository gate it asks as before | `ci-local` with any explicit value |
+| any policy | a finished lane is landable only when CI on its pull request's head counts as passed (`engine.sh` `ci_hold`, the same `src/ci.sh` verdict as `merge.sh`): a failed check keeps it working with `DO <lane> ci-failed`; a check that still runs, or a fresh head with workflows and no CI run yet, keeps it working with a `WAIT` line. A hotfix lane waits for no running CI, but a failed check holds it. A gate of `true` checks nothing locally, so CI is then the lane's only check (items 7, 17, 31) | `ignore-ci` on, or a remote part that does not wait for CI: the check counts as skipped |
 | everything else (no local gate, self-review, a code review, free text) | none: the orchestrator follows it | none |
 
 `merge.sh` keeps all its other checks: required reviews, no conflict, every gate and code review passed on the head, versions. GitHub's own required checks still apply.

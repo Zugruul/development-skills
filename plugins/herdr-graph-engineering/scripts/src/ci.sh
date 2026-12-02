@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# src/ci.sh -- sourced by merge.sh; not run by itself.
+# src/ci.sh -- sourced by merge.sh and engine.sh (ci_hold); not run by itself.
 # ci_verdict: the one place that decides whether a GitHub CI check of a pull request counts (plan
 # G.3, M13). A check that did not pass counts as skipped when (1) GitHub never started it over
 # billing (every annotation of its check run says so; automatic, always on), or (2) ignore-ci is on
@@ -24,6 +24,8 @@ billing_not_started() { # owner/repo, check run id
     # a completed check run never changes: its verdict is read once, kept in the facts cache
     v="$(jq -r --arg i "$2" '(.billing // {}) | if has($i) then .[$i] | tostring else empty end' "$(gh_cache_file "$repo")" 2>/dev/null)"
     if [ -z "$v" ]; then
+        # a caller with no GitHub call (engine.sh tick --no-gh): an unread check run is no billing skip
+        [ -z "${CI_NO_GH:-}" ] || return 1
         gh_read "$repo" api "repos/$1/check-runs/$2/annotations" </dev/null || return 1
         notes="$GH_OUT"
         if jq -e --arg m "The job was not started because recent account payments have failed or your spending limit needs to be increased" \
