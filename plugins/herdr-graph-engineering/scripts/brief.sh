@@ -15,7 +15,8 @@
 # bracketed paste (every agent TUI asks for bracketed paste). Herdr passes ESC through, which
 # could end a paste early, so text with control characters (but tab, LF, CR) is refused.
 # "Arrived" means Herdr saw the agent start on it: no screen shows a long prompt whole.
-# Exit codes: 0 sent, 1 not sent (error), 2 usage, 3 blocked, 4 working (both: nothing sent),
+# A steer to a working agent whose screen then shows the text as queued prints QUEUED, not SENT.
+# Exit codes: 0 sent (or queued), 1 not sent (error), 2 usage, 3 blocked, 4 working (both: nothing sent),
 # 5 unconfirmed or partial (never send it again before reading the screen), 6 not in that pane.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -67,6 +68,16 @@ sent() { # how, what Herdr showed
     printf 'SENT %s bytes of %s to %s (%s, 1 submit); %s\n' "$bytes" "$file" "$agent" "$1" "$2"
     exit 0
 }
+# a steer to a working agent: when its client shows the text as queued (it reads it only after its
+# current call), say QUEUED, never SENT; exit 0 all the same: it is in, and must not be sent again
+queued_or_sent() { # how
+    screen "$agent" visible 30
+    if grep -qiE 'queued' <<<"$SCREEN_TEXT"; then
+        printf 'QUEUED %s bytes of %s to %s (%s, 1 submit); its client shows it queued: the agent reads it after its current call. Do not send it again.\n' "$bytes" "$file" "$agent" "$1"
+        exit 0
+    fi
+    sent "$1" "it was already working, so its start on this text is not confirmed"
+}
 
 if [ "$(printf '%s' "$text" | wc -c)" -le "$MAX" ]; then
     if [ "$status" = working ]; then
@@ -82,7 +93,7 @@ if [ "$(printf '%s' "$text" | wc -c)" -le "$MAX" ]; then
             *) unconfirmed "$(err_text)" ;;
         esac
     fi
-    [ "$status" != working ] || sent "agent prompt" "it was already working, so its start on this text is not confirmed"
+    [ "$status" != working ] || queued_or_sent "agent prompt"
     sent "agent prompt" "it started on it"
 fi
 
@@ -106,7 +117,7 @@ herdr_call pane send-text "$pane" $'\033[201~'
 [ "$HC_RC" -eq 0 ] || partial
 herdr_call pane send-keys "$pane" enter
 [ "$HC_RC" -eq 0 ] || unconfirmed "the Enter failed: $(err_text)"
-[ "$status" != working ] || sent "$chunks chunks in one paste" "it was already working, so its start on this text is not confirmed"
+[ "$status" != working ] || queued_or_sent "$chunks chunks in one paste"
 end=$((SECONDS + WAIT))
 while :; do
     agent_get "$agent" || unconfirmed "the agent left Herdr"
