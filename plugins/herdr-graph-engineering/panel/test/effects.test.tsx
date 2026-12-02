@@ -33,6 +33,7 @@ stub(join(bin, 'browser'), 'browser');
 stub(join(scripts, 'lane.sh'), 'lane.sh');
 stub(join(scripts, 'session.sh'), 'session.sh');
 stub(join(scripts, 'engine.sh'), 'engine.sh', `[ ! -f "${root}/backoff" ] || { echo "BACKOFF until 2026-12-01T06:00:00Z"; exit 4; }`);
+stub(join(scripts, 'ghfacts.sh'), 'ghfacts.sh', `[ ! -f "${root}/ghfacts-fail" ] || { echo "no state folder"; exit 1; }\necho REQUESTED`);
 // notify.sh: a click prints notify-out and exits notify-rc; --retry types the waiting prompt and drops its mark
 stub(join(scripts, 'notify.sh'), 'notify.sh', [
   'case " $* " in',
@@ -51,7 +52,7 @@ const lane = (name: string): Lane => {
 };
 const reset = (): void => {
   writeFileSync(calls, '');
-  for (const f of ['herdr-fail', 'backoff', 'notify-out', 'notify-rc']) rmSync(join(root, f), {force: true});
+  for (const f of ['herdr-fail', 'backoff', 'ghfacts-fail', 'notify-out', 'notify-rc']) rmSync(join(root, f), {force: true});
 };
 const recorded = (): string[] => readFileSync(calls, 'utf8').split('\n').filter((l) => l !== '');
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -132,12 +133,14 @@ test('close: a CLOSED lane is cleared with lane.sh; a DONE lane asks its orchest
   assert.deepEqual(recorded(), []);
 });
 
-test('refresh: engine.sh facts --refresh; a backoff shows its line', async () => {
+test('refresh: only ghfacts.sh request (the loop fetches and ticks), never engine.sh, in under 1 s', async () => {
   reset();
-  assert.equal(await fx.run({type: 'refresh'}), 'GitHub facts refreshed');
-  assert.deepEqual(recorded(), ['engine.sh facts --refresh']);
-  writeFileSync(join(root, 'backoff'), '');
-  assert.equal(await fx.run({type: 'refresh'}), 'BACKOFF until 2026-12-01T06:00:00Z');
+  const t0 = Date.now();
+  assert.equal(await fx.run({type: 'refresh'}), 'refresh requested; the loop fetches within 5 s');
+  assert.ok(Date.now() - t0 < 1000, 'it returns at once');
+  assert.deepEqual(recorded(), ['ghfacts.sh request'], 'no engine.sh call, so no tick');
+  writeFileSync(join(root, 'ghfacts-fail'), '');
+  assert.match(await fx.run({type: 'refresh'}), /could not request a refresh/);
 });
 
 test('a slow effect (2 s) does not delay the next key past 33 ms', async () => {

@@ -74,6 +74,26 @@ pst '{"agents":{"g":{"name":"graph","pane_id":"w1:p1","tab_id":"w1:t1","workspac
 pg panel-action restore >/dev/null
 check "restore reopens the panel next to the orchestrator" "panel w1:p1" "$(sj '"\(.opened[0].entrypoint) \(.opened[0].target)"')"
 
+echo "== panel: actions read the cached view, never run a tick =="
+# a copy of the scripts whose engine.sh marks every tick, then runs the real one
+P_SC="$P_TMP/scripts-copy"
+cp -R "$SC" "$P_SC"
+mv "$P_SC/engine.sh" "$P_SC/engine.real.sh"
+printf '#!/usr/bin/env bash\n[ "${1:-}" != tick ] || echo "tick $*" >>"%s/tick-mark"\nexec bash "$(dirname "$0")/engine.real.sh" "$@"\n' "$P_TMP" >"$P_SC/engine.sh"
+pgx() { local s="$1"; shift; (cd "$PREPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" HERDR_ENV=1 NO_COLOR=1 XDG_CONFIG_HOME="$P_TMP/config" bash "$P_SC/$s.sh" "$@"); }
+pst '{"agents":{"a":{"name":"claude-why-slow-inv","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"blocked"}}}'
+pgx engine tick --repo "$PREPO" --no-gh >/dev/null 2>&1
+rm -f "$P_TMP/tick-mark"
+out="$(pgx panel-action next-needs-me)"
+check "next-needs-me (cached view) focuses the blocked lane agent" "FOCUSED claude-why-slow-inv" "$out"
+check_rc "next-needs-me runs no engine tick" 1 "$([ -s "$P_TMP/tick-mark" ]; echo $?)"
+pst '{"agents":{"g":{"name":"graph","pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1","agent":"claude","agent_status":"idle"}},"pane_list":[{"pane_id":"w1:p1","tab_id":"w1:t1"}]}'
+rm -f "$P_TMP/tick-mark"
+pgx panel-action restore >/dev/null
+check_rc "restore runs no engine tick" 1 "$([ -s "$P_TMP/tick-mark" ]; echo $?)"
+check_rc "every status.sh call of panel-action.sh reads the cached view" 0 \
+    "$(grep -n 'status\.sh' "$SC/panel-action.sh" | grep -v '^[0-9]*: *#' | grep -cv -- '--cached')"
+
 echo "== panel: a worktree removed by hand =="
 pg lane set --repo "$PREPO" --lane task-x --key workspace --value w7 >/dev/null
 pst "{\"workspaces\":[{\"workspace_id\":\"w1\",\"worktree\":{\"repo_root\":\"$PREPO\"}}]}"
