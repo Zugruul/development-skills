@@ -37,7 +37,7 @@ restore.sh --lane L                                    a closed lane back: recor
 dispose.sh --lane L [--yes]                            dispose of a finished lane's agents (your yes, or auto-done): the lane shows DONE
 prune.sh --lane L [--dry-run]                           keep only the agents a running lane needs (the tick runs it; setting prune, on)
 reopen.sh --lane L --agent NAME [--pane P]             bring back a pruned or disposed agent, resuming its chat, to ask it
-cleanup.sh check | run [--afk|--auto] | facts | reopen --lane L  find lanes ready for cleanup and ask (check without --repo: every repository); clean one up after your yes (--afk: nine checks)
+cleanup.sh run --lane L [--repo DIR] [--yes]             an alias of engine.sh close for one release; check and facts are gone (exit 6): engine.sh tick settles a merged lane, engine.sh why --lane L says what it waits for
 feedback.sh state|add|due|lesson|lessons|proposed|used|reopen|show|sanitize   the feedback loop: raw notes outside every repository; the sanitiser that refuses task details (--target plugin|repo keeps the plugin's lessons and a repository's documentation lessons apart; --strict for the latter)
 guard.sh check --repo DIR --base REF [--allow FILE]     the preservation check: every instruction sentence removed, changed or moved since the base, unless allowed with a reason
 status.sh [--text|--line|--json] [--fetch]              the picture of every lane (display, tab bar), lane files plus live agents; gh only with --fetch
@@ -60,8 +60,27 @@ measure.sh [--json]                                     how the lanes went: outc
 bash plugins/herdr-graph-engineering/tests/run-tests.sh
 ```
 
-Hermetic: throwaway repositories and a stub `herdr`; no live session. Each `section-*.sh` runs in its own process, the largest first, as many at a time as the machine has CPUs (`--jobs N`, `HERDR_GRAPH_TEST_JOBS`), each with a hard time limit (`--timeout S`, `HERDR_GRAPH_TEST_TIMEOUT`, default 900 s) that ends in one FAIL line. Name sections to run only those: `run-tests.sh gate e2e-code`. Each section prints a `SECTION <name> <seconds>s` line, and the run ends with the 10 slowest. The `section-e2e-*.sh` sections (helpers in `tests/_e2e.sh`) drive every lane type from `lane.sh new` to closed through the real `engine.sh tick`, with stub herdr, gh and agents; a check marked `KNOWN` is a real engine bug kept visible, not counted, and fails once the bug is fixed.
+The tests are hermetic. They use throwaway repositories and a stub `herdr`. They need no live session.
+
+- Each `section-*.sh` runs in its own process.
+- The largest sections run first.
+- As many sections run at a time as the machine has CPUs (`--jobs N`, `HERDR_GRAPH_TEST_JOBS`).
+- Each section has a hard time limit (`--timeout S`, `HERDR_GRAPH_TEST_TIMEOUT`, default 900 s). A section that passes the limit ends in one FAIL line.
+- To run only some sections, name them: `run-tests.sh gate e2e-code`.
+- Each section prints a `SECTION <name> <seconds>s` line. The run ends with the 10 slowest sections.
+
+The `section-e2e-*.sh` sections drive every lane type from `lane.sh new` to closed. They use the real `engine.sh tick`, with stub herdr, gh and agents. Their helpers are in `tests/_e2e.sh`. A check marked `KNOWN` is a real engine bug that stays visible. It is not counted. It fails when the bug is fixed.
 
 ## Measuring
 
-Run it on 10 to 20 real ideas, then `measure.sh` (or ask the orchestrator "how did the lanes go"): per lane the outcome, minutes, retries, questions to you and failures, and totals per pattern. Judge by the end state: did the lanes finish, how often were you asked, did retries run out. Remove a part (a node, a pattern, a check) that does not earn its place.
+1. Run the plugin on 10 to 20 real ideas.
+2. Run `measure.sh`, or ask the orchestrator "how did the lanes go".
+3. Read the result. For each lane it gives the outcome, minutes, retries, questions to you and failures. It also gives totals per pattern.
+
+Judge by the end state:
+
+- Did the lanes finish?
+- How often did the orchestrator ask you?
+- Did retries run out?
+
+Remove a part (a node, a pattern, a check) that does not earn its place.

@@ -8,52 +8,119 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 
 | Skill | Purpose |
 |---|---|
-| `orchestrate` | The one chat: route ideas into lanes, run each lane's graph, check evidence, retry within limits, relay questions, check and record the draft pull request the lane's implementer opens |
-| `display` | Read-only picture of every lane: `NEEDS YOU`, `PLANNING`, `WORKING`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED` (rules in `references/report.md`), each with its node chain, retries, open question and file references |
-| `concurrency` | Judgement for many lanes at once: lanes that edit the same files, folding an ask into a running lane, merge order, merging `origin/main` in, version bumps at merge time, one writer per checkout, a cap only when you ask for one. Guidance only, no state |
-| `afk` | `on`, `off` or `status`: while on, the orchestrator decides the safe things itself, records each, and shows the list when you return. Only this command sets it |
-| `auto-merge` | `on` or `off`, for the session, one repository or one lane: while on, the orchestrator may merge a lane's pull request after its gate and reviews pass. Off by default |
-| `auto-done` | `on` or `off`, for the session, one repository or one lane: while on, a finished, ready lane's agent is disposed of without asking (DONE). Off by default |
-| `auto-close` | `on` or `off`, for the session, one repository or one lane: while on, a DONE lane's worktree is removed without asking when every removal check holds (CLOSED). Off by default |
-| `force-close-lane` | Force-closes one lane from any state (also working, paused, with open questions or running agents), only on your explicit word, after one confirm question: its agents are disposed of (also working ones), its tabs closed, its open questions withdrawn, your words recorded, CLOSED (`engine.sh close --force --yes`). The branch and the pull request stay; a checkout with changes stays (`KEPT`). `references/closing.md`, "Force close" |
-| `auto-update` | `on`, `off` or `status`, for the session or one repository: while on, a merge in the repository the installed plugins come from updates them at once. Off by default |
-| `auto-compact` | `on [percentage]`, `off` or `status`: compacts the orchestrator's chat by itself at a share of its context, 40% recommended (the orchestrator asks once at its start). It writes only the local settings of the folder the orchestrator starts in, after a backup; lane agents keep the default. Off by default |
-| `ignore-ci-gates` | `on`, `off` or `status`, for the repositories, the session or one lane: while on, a failed or running GitHub CI check does not stop auto-merge (`src/ci.sh`); the local gate stays the gate, and a check GitHub itself requires still makes GitHub refuse the merge. A committed `.herdr-graph/settings.yaml` may set `ignore-ci`, `gate` and `gate-policy` for a repository; any other key there is ignored |
-| `gate-policy` | a preset (`hotfix`, `fast`, `strict`, `ci-only`), `custom --text "..."`, `status` or `clear`, for the session, one repository, one lane type (`--pattern`) or one lane (the narrowest wins): what must pass locally before a lane's agent pushes and reports done, and what must hold on GitHub before the lane is landable. Each lane type has a default; `status` and the SETTINGS block show one row per lane type with where its value comes from. A set policy maps onto `ignore-ci` and `ci-local`, whose explicit values win ([`references/gate-policy.md`](../references/gate-policy.md)) |
-| `settings gates off` | `on` (default), `off`, `status` or `clear`, for the session, one repository or one lane (`session.sh setting gates`): while off, the engine records each ready gate node as skipped by the setting ("gates off") instead of starting it; `merge.sh` counts that skip as passed and says `(gates off)` in its MERGED line and its record; every other merge check stays |
-| `feedback-loop` | Turns the feedback loop on or off for the session (off by default): before a lane is cleaned up, the orchestrator and the lane's agents note how the whole flow could have been better; and how the repository's documentation could have helped more; general lessons, never task details, become improvement pull requests to this plugin or to that documentation |
+| `orchestrate` | The one chat. It routes ideas into lanes and runs the graph of each lane. It checks evidence and retries within limits. It relays questions. It checks and records the draft pull request that the lane's implementer opens |
+| `display` | A read-only picture of every lane. The lists are `NEEDS YOU`, `PLANNING`, `WORKING`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED` (rules in `references/report.md`). Each lane shows its node chain, retries, open question and file references |
+| `concurrency` | Judgement for many lanes at once: lanes that edit the same files, folding an ask into a running lane, merge order, merging `origin/main` in, version bumps at merge time, one writer per checkout. It sets a cap only when you ask for one. Guidance only, no state |
+| `afk` | `on`, `off` or `status`. While AFK is on, the orchestrator decides the safe things itself and records each decision. It shows the list when you return. Only this command sets AFK |
+| `auto-merge` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator may merge a lane's pull request after its gate and reviews pass. Off by default |
+| `auto-done` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator disposes of the agent of a finished, ready lane without asking (DONE). Off by default |
+| `auto-close` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator removes the worktree of a DONE lane without asking, when every removal check holds (CLOSED). Off by default |
+| `force-close-lane` | Force-closes one lane from any state, also working, paused, with open questions or with running agents. It runs only on your explicit word, after one confirm question. It disposes of the lane's agents (also working ones), closes its tabs, withdraws its open questions, records your words and moves the lane to CLOSED (`engine.sh close --force --yes`). The branch and the pull request stay. A checkout with changes stays (`KEPT`). See `references/closing.md`, "Force close" |
+| `auto-update` | `on`, `off` or `status`, for the session or one repository. While it is on, a merge in the repository that the installed plugins come from updates them at once. Off by default |
+| `auto-compact` | `on [percentage]`, `off` or `status`. It compacts the orchestrator's chat by itself at a share of its context. 40% is recommended; the orchestrator asks once at its start. It writes only the local settings of the folder that the orchestrator starts in, after a backup. Lane agents keep the default. Off by default |
+| `ignore-ci-gates` | `on`, `off` or `status`, for the repositories, the session or one lane. While it is on, a failed or running GitHub CI check does not stop auto-merge (`src/ci.sh`). The local gate stays the gate. A check that GitHub itself requires still makes GitHub refuse the merge. A committed `.herdr-graph/settings.yaml` may set `ignore-ci`, `gate` and `gate-policy` for a repository. The plugin ignores any other key in that file |
+| `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`), `custom --text "..."`, `status` or `clear`. The scope is the session, one repository, one lane type (`--pattern`) or one lane; the narrowest scope wins. The policy sets what must pass locally before a lane's agent pushes and reports done. It also sets what must hold on GitHub before the lane is landable. Each lane type has a default. `status` and the SETTINGS block show one row per lane type, with the source of its value. A set policy maps onto `ignore-ci` and `ci-local`; their explicit values win ([`references/gate-policy.md`](../references/gate-policy.md)) |
+| `settings gates off` | `on` (default), `off`, `status` or `clear`, for the session, one repository or one lane (`session.sh setting gates`). While it is off, the engine does not start a ready gate node. It records the node as skipped by the setting ("gates off"). `merge.sh` counts that skip as passed and writes `(gates off)` in its MERGED line and its record. Every other merge check stays |
+| `feedback-loop` | Turns the feedback loop on or off for the session (off by default). Before a lane is cleaned up, the orchestrator and the lane's agents write notes. The notes say how the whole flow could be better and how the repository's documentation could help more. General lessons, never task details, become improvement pull requests to this plugin or to that documentation |
 
 ## AFK
 
-`/herdr-graph-engineering:afk on|off|status`. Off until that command turns it on; the orchestrator never asks. Default scope: tiers 1 and 2, all lanes, queued ideas (still only under a standing worktree approval), no worktree removal, until you return. `on cleanup` ticks worktree removal.
+Command: `/herdr-graph-engineering:afk on|off|status`.
 
-| | |
+- AFK is off until that command turns it on. The orchestrator never asks to turn it on.
+- Default scope: tiers 1 and 2, all lanes, queued ideas (still only under a standing worktree approval), no worktree removal, until you return.
+- `on cleanup` adds worktree removal.
+
+| Tier | What the orchestrator may do |
 |---|---|
-| Tier 1, alone | start a ready node, retry within limits, record a checked result, answer an agent only from your quoted words, prompt a stopped agent once, close finished tabs, push the lane branch, check and record the implementer's draft pull request, start a queued idea (queue it as a lane, or start a queued `user` lane; the engine starts the others by their start condition) |
-| Tier 2, only if a fresh read-only agent of another kind agrees | a choice a commit can undo, replacing a failed agent, rerunning or stopping a gate |
-| Tier 3, always waits | approve, mark ready or merge (except auto-merge), force-push, posting, deleting or removing (except the checked removal), `human` nodes, secrets, installs, permission prompts, new repositories or gate commands, going past a limit, adopting |
+| Tier 1, alone | Start a ready node. Retry within limits. Record a checked result. Answer an agent only from your quoted words. Prompt a stopped agent once. Close finished tabs. Push the lane branch. Check and record the implementer's draft pull request. Start a queued idea: queue it as a lane, or start a queued `user` lane (the engine starts the other queued lanes by their start condition) |
+| Tier 2, only if a fresh read-only agent of another kind agrees | Make a choice that a commit can undo. Replace a failed agent. Rerun or stop a gate |
+| Tier 3, always waits | Approve, mark ready or merge (except auto-merge). Force-push. Post. Delete or remove (except the checked removal). `human` nodes. Secrets. Installs. Permission prompts. New repositories or gate commands. Going past a limit. Adopting |
 
-Each decision is recorded **before** it is acted on (`decide.sh`, which refuses tier 3, a tier 2 without its second-opinion file and an answer without its source). While something waits no dialog is opened; the other lanes go on. While AFK is on, the orchestrator never opens a question dialog, also not "still away?": an open dialog would block every lane until you answer. Each question waits under NEEDS YOU, with a Herdr notification. When you send a message, it does what you ask, may first show "Decided while you were away" (with what can and cannot be undone), and names the command that ends AFK. AFK ends only with `/herdr-graph-engineering:afk off` (or its `until` time). AFK cannot answer the orchestrator's own permission prompts. These are written rules: no hook blocks a command.
+Rules while AFK is on:
 
-**AFK worktree removal** (`cleanup.sh run --afk`) happens only when all nine hold: AFK on with `cleanup`, for this lane; the lane done with every extra criterion; a recorded pull request that `gh` says is merged from the lane's branch; no changed or untracked file and no commit beyond its head; no ignored file except build output (`target/`, `node_modules/`, `build/`, generated test output `dist-test/`, `coverage/`, `.nyc_output/`, `test-results/`, `playwright-report/`, plus the lines of `~/.config/herdr-graph/safe-to-lose`); no working or blocked agent and no other agent or lane in the folder; no other open question and feedback collected; a linked worktree, not a main checkout or an adopted one; `herdr worktree remove` without `--force`. It is never done for review or report lanes, or merged-early, blocked, kept or dismissed ones. It is recorded as partly reversible.
+1. The orchestrator records each decision **before** it acts on it (`decide.sh`). `decide.sh` refuses tier 3. It refuses a tier 2 decision without its second-opinion file. It refuses an answer without its source.
+2. While something waits, the orchestrator opens no dialog. The other lanes go on.
+3. The orchestrator never opens a question dialog, also not "still away?". An open dialog blocks every lane until you answer.
+4. Each question waits under NEEDS YOU, with a Herdr notification.
+5. When you send a message, the orchestrator does what you ask. It may first show "Decided while you were away", with what can and cannot be undone. It names the command that ends AFK.
+6. AFK ends only with `/herdr-graph-engineering:afk off`, or at its `until` time.
+7. AFK cannot answer the orchestrator's own permission prompts.
+8. These are written rules. No hook blocks a command.
+
+**AFK worktree removal.** The `afk` rules allow it only when all nine conditions below hold. Note: `cleanup.sh run --afk` does not check them today. `cleanup.sh` drops `--afk` and runs `engine.sh close`. That close needs your yes, auto-close or close-on-merge.
+
+The nine conditions:
+
+1. AFK is on with `cleanup`, for this lane.
+2. The lane is done, with every extra criterion.
+3. The lane has a recorded pull request, and `gh` says it is merged from the lane's branch.
+4. The checkout has no changed or untracked file and no commit beyond its head.
+5. The checkout has no ignored file except build output: `target/`, `node_modules/`, `build/`, generated test output `dist-test/`, `coverage/`, `.nyc_output/`, `test-results/`, `playwright-report/`, plus the lines of `~/.config/herdr-graph/safe-to-lose`.
+6. No agent is working or blocked, and no other agent or lane uses the folder.
+7. No other question is open, and the feedback is collected.
+8. The folder is a linked worktree, not a main checkout or an adopted one.
+9. `herdr worktree remove` runs without `--force`.
+
+AFK never removes the worktree of a review or report lane. It never removes the worktree of a merged-early, blocked, kept or dismissed lane. The orchestrator records each removal as partly reversible.
 
 ## Auto-merge
 
-`/herdr-graph-engineering:auto-merge on|off`, for the session, a repository or a lane (the narrowest setting wins; plain `off` turns every one off). Off by default; it persists across sessions and compactions. Only `merge.sh` merges: the lane's recorded pull request, never a review lane's; no open question; every node passed, with at least one gate; the gate and each review passed on the pull request's head commit, or on an older one since which the lane's own diff is the same (only merges of the base, version lines and changelog files); the checkout clean and pushed; no requested changes or missing required review; no conflict; every CI check passed. It **marks a draft ready first** (GitHub merges no draft), merges only that commit (`--match-head-commit`), never uses `--admin` or `--auto`, never deletes a branch, and records the merge for you like an AFK decision. `merge.sh sweep` does this for every open lane with a pull request and auto-merge on, and says what each other one waits for (`WAIT <lane> <reason>; next: <action>`); a lane that waits only on its merge shows as "waiting to merge: <reason>". For an `atomic` lane it is `rebase`, and before anything changes `merge.sh` stops when the repository does not permit rebase, the branch has a merge commit or GitHub does not say it is rebaseable, and, with no `--method`, when you accepted a broken commit. It never changes the method by itself: it says what each method does, and you choose.
+Command: `/herdr-graph-engineering:auto-merge on|off`, for the session, a repository or a lane.
+
+- The narrowest setting wins. Plain `off` turns every one off.
+- Off by default. The setting persists across sessions and compactions.
+
+Only `merge.sh` merges. It merges the lane's recorded pull request, never a review lane's pull request. It merges only when all of these hold:
+
+- No question is open.
+- Every node passed, with at least one gate.
+- The gate and each review passed on the pull request's head commit. An older commit is also accepted, when the lane's own diff is the same since then (only merges of the base, version lines and changelog files).
+- The checkout is clean and pushed.
+- No review requests changes, and no required review is missing.
+- There is no conflict.
+- Every CI check passed.
+
+How `merge.sh` merges:
+
+- It **marks a draft ready first**, because GitHub merges no draft.
+- It merges only that commit (`--match-head-commit`).
+- It never uses `--admin` or `--auto`. It never deletes a branch.
+- It records the merge for you, as an AFK decision.
+
+`merge.sh sweep` does this for every open lane with a pull request and auto-merge on. For each other lane, it says what the lane waits for (`WAIT <lane> <reason>; next: <action>`). A lane that waits only on its merge shows as "waiting to merge: <reason>".
+
+For an `atomic` lane the method is `rebase`. Before anything changes, `merge.sh` stops in these cases:
+
+- The repository does not permit rebase.
+- The branch has a merge commit.
+- GitHub does not say that the branch is rebaseable.
+- With no `--method`: you accepted a broken commit.
+
+`merge.sh` never changes the method by itself. It says what each method does, and you choose.
 
 ## Auto-update
 
-`/herdr-graph-engineering:auto-update on|off|status`, for the session or one repository. Off by default; it persists across sessions and compactions. It is stored in the session file with the other toggles.
+Command: `/herdr-graph-engineering:auto-update on|off|status`, for the session or one repository.
 
-While it is on, a merged pull request of a lane runs `self-update.sh` once, when the repository is the source of an installed marketplace (the same git folder, or the same origin `owner/name`; the marketplace name alone is not enough). `merge.sh` runs it after its merge and prints the report. `cleanup.sh check` runs it for a merge done elsewhere; from the sweep, the report is also a Herdr notification and a `plugins/- self-updated` event (`self-update.sh report`). A merge with no lane is not seen: `self-update.sh run --repo DIR` updates by hand. A run with nothing to do changes nothing. A failed update is tried again by later checks, three times in all.
+- Off by default. The setting persists across sessions and compactions.
+- It is stored in the session file with the other toggles.
 
-A local checkout that a client reads is fast-forwarded to `origin/main` only when it is on `main` with no uncommitted or untracked file. Else it is skipped, and nothing installs from it.
+While it is on, a merged pull request of a lane runs `self-update.sh` once. This occurs only when the repository is the source of an installed marketplace: the same git folder, or the same origin `owner/name`. The marketplace name alone is not sufficient.
+
+- `merge.sh` runs it after its merge and prints the report.
+- The engine tick (`engine.sh tick`) runs it for a merge done elsewhere, when it settles the merged lane. From the sweep, the report is also a Herdr notification and a `plugins/- self-updated` event (`self-update.sh report`).
+- The plugin does not see a merge with no lane. Use `self-update.sh run --repo DIR` to update by hand.
+- A run with nothing to do changes nothing.
+- Later checks try a failed update again, three times in all.
+
+A local checkout that a client reads is fast-forwarded to `origin/main` only when it is on `main` with no uncommitted or untracked file. Else the update skips it, and nothing installs from it.
 
 | Client | How it is updated | How it was checked |
 | --- | --- | --- |
-| Claude Code | `claude plugin marketplace update M`, then `claude plugin update P@M --scope S` for each plugin behind. It never passes `--yes` | Stub test. Claude Code with an isolated `CLAUDE_CONFIG_DIR` and a local marketplace: the commands and their output. A GitHub marketplace: not run |
-| Codex | A Git marketplace: `codex plugin marketplace upgrade M`. Then `codex plugin add P@M` for each plugin behind | Stub test. Codex with an isolated `CODEX_HOME` and a local marketplace: `add` again installs the new version. A Git marketplace: not run |
-| OpenCode | Its links follow the fast-forwarded checkout; `install-skills.sh opencode --global` runs again for new skills and plugins. A project install (without `--global`): run the installer again by hand | The real installer on a throwaway checkout and config folder. OpenCode itself: not run |
-| Herdr | A GitHub install: `herdr plugin update ID --yes`, tried twice. A linked plugin follows its checkout. When the graph plugin's version changed, its panel is toggled twice | Stub test. Herdr 0.9.5 with isolated folders: `plugin list --json` for a linked plugin. A GitHub install: not run |
+| Claude Code | `claude plugin marketplace update M`, then `claude plugin update P@M --scope S` for each plugin that is behind. It never passes `--yes` | Stub test. Claude Code with an isolated `CLAUDE_CONFIG_DIR` and a local marketplace: the commands and their output. A GitHub marketplace: not run |
+| Codex | A Git marketplace: `codex plugin marketplace upgrade M`. Then `codex plugin add P@M` for each plugin that is behind | Stub test. Codex with an isolated `CODEX_HOME` and a local marketplace: `add` again installs the new version. A Git marketplace: not run |
+| OpenCode | Its links follow the fast-forwarded checkout. `install-skills.sh opencode --global` runs again for new skills and plugins. A project install (without `--global`): run the installer again by hand | The real installer on a throwaway checkout and config folder. OpenCode itself: not run |
+| Herdr | A GitHub install: `herdr plugin update ID --yes`, tried two times. A linked plugin follows its checkout. When the version of the graph plugin changed, the update toggles its panel two times | Stub test. Herdr 0.9.5 with isolated folders: `plugin list --json` for a linked plugin. A GitHub install: not run |
 
-The report names each version change. After a change, restart the orchestrator chat to load new skills and hooks (Claude Code can use `/reload-plugins`; Codex asks you to trust changed hooks).
+The report names each version change. After a change, restart the orchestrator chat to load new skills and hooks. Claude Code can use `/reload-plugins`. Codex asks you to trust changed hooks.
