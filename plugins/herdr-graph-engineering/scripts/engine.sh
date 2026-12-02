@@ -1140,7 +1140,9 @@ lane_tick() {
       reconcile "$r" "$d" "$f" 0
       printf '\037MOVED %s\n\037RECORDED %s\n' "$MOVED" "$RECORDED" ) >"$o" &
     pid=$!
-    ( sleep "$lim"; : >"$o.late"; kill_tree "$pid" ) &
+    # late only when the sleep ran out: kill_tree stops the sleep before the watchdog itself, and a
+    # loaded machine can run the watchdog's next command between the two
+    ( sleep "$lim" && { : >"$o.late"; kill_tree "$pid"; } ) &
     dog=$!
     wait "$pid"; rc=$?
     kill_tree "$dog"
