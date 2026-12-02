@@ -64,6 +64,7 @@ as session afk off >/dev/null
 as session setting auto-ask off >/dev/null
 A_CLOCK=1002000 arec
 check "auto-ask off: the question only waits" "awaiting-user" "$(alist)"
+check "notify.sh ack leaves a question that only waits for the user (no awaiting-user ack)" "NOTHING TO ACK" "$(as notify ack --session graph --lane q 2>&1)"
 check_absent "auto-ask off: no ask event" "ask-" "$(alist)"
 out="$(ahook stop '{"stop_hook_active":false}')"
 check "auto-ask off: today's stop hook" "question dialog" "$out"

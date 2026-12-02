@@ -175,12 +175,13 @@ ACK_JQ='
     def ackof($note; $now): {repo, lane, node, reason, run: (.run // ""), stamp: (.stamp // ""), drift: (.drift // false), note: $note, at: $now};
     def capacks: .acks |= (to_entries | sort_by(.value.at) | .[-200:] | from_entries);'
 
-# Mark the open events of a lane handled. Prints each; fails when none matches.
+# Mark the open events of a lane handled. Prints each; fails when none matches. Without a reason, an
+# event that only waits for the user (awaiting-user, never delivered) is left out.
 ack_events() { # session, lane, node or "" (every node; "-": the lane's own), reason or "", note
     local found
     state_lock "$1" || return 1
     found="$(state_read "$1" | jq -c --arg l "$2" --arg n "$3" --arg r "$4" \
-        '[.open[] | select(.lane == $l and ($n == "" or .node == (if $n == "-" then "" else $n end)) and ($r == "" or .reason == $r))]')"
+        '[.open[] | select(.lane == $l and ($n == "" or .node == (if $n == "-" then "" else $n end)) and (if $r == "" then .deliver != false else .reason == $r end))]')"
     if [ "$(jq length <<<"$found")" -eq 0 ]; then
         state_unlock
         return 1
@@ -305,11 +306,17 @@ scan() { # session, full
         needs="$(session_json "$s" | jq -c '[(.needs // [])[] | {repo: (.repo // ""), lane: (if (.lane // "") != "" then .lane else "session" end),
             node: "", run: "", rev: 0, ref: "n\(.id)", reason: "ask-need", deliver: true}]' 2>/dev/null)" || needs='[]'
     fi
+    # a feedback-due event lives only while feedback.sh due still names its lane (the note written,
+    # or the loop turned off, ends it at once; never a reminder after its cause is gone)
+    local fbdue='[]' fl
+    for fl in $(state_read "$s" | jq -r '[(.open // {})[] | select(.reason == "feedback-due") | .lane] | unique | .[]' 2>/dev/null); do
+        bash "$HERE/feedback.sh" due --session "$s" --lane "$fl" >/dev/null 2>&1 && fbdue="$(jq -c --arg l "$fl" '. + [$l]' <<<"$fbdue")"
+    done
     now="$(clock)"
     state_lock "$s" || return 0
     before="$(state_read "$s")"
     # shellcheck disable=SC2046
-    added="$(jq -c --argjson now "$now" --slurpfile viewfile <(printf '%s' "$view") --argjson full "$full" --argjson updates "${updates:-[]}" --argjson ask "$ask" --argjson needs "${needs:-[]}" --argjson rearm "$REARM" \
+    added="$(jq -c --argjson now "$now" --slurpfile viewfile <(printf '%s' "$view") --argjson full "$full" --argjson updates "${updates:-[]}" --argjson ask "$ask" --argjson needs "${needs:-[]}" --argjson fbdue "$fbdue" --argjson rearm "$REARM" \
         --argjson r1 "$REMIND_1" --argjson r2 "$REMIND_2" "
         \$viewfile[0] as \$view
         | def conditions: \$view | $CONDITIONS_JQ;
@@ -321,9 +328,10 @@ scan() { # session, full
         | .acks = $acks
         | .sent |= with_entries(select((.value.fp // "") as $f | $ended | index($f) == null))
         | . as $st
-        # a feedback-due event stays between full scans (the engine lands and settles lanes itself)
+        # a feedback-due event stays between full scans (the engine lands and settles lanes itself),
+        # only while its lane is still due
         | (conditions + $updates + $needs + (if $full == 1 then []
-              else [$st.open[] | select(.reason == "feedback-due") | {repo, lane, node, reason, run: "", rev: 0, ref, deliver: true}] end)) as $c
+              else [$st.open[] | select(.reason == "feedback-due" and (.lane | IN($fbdue[]))) | {repo, lane, node, reason, run: "", rev: 0, ref, deliver: true}] end)) as $c
         | ($c | map(.fp = fp | {(key): .}) | add // {}) as $want
         # a gate that recorded itself stays until its lane is written again
         # so does a line the sweep said once, until acknowledged: its lane may be closed by now

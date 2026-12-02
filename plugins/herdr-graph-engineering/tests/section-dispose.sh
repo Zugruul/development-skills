@@ -75,6 +75,8 @@ out="$(x dispose --repo "$X_REPO" --lane d 2>&1)"; rc=$?
 check_rc "dispose.sh alone refuses too" 6 "$rc"
 x feedback add --from orchestrator --lane d --text x >/dev/null
 check "after the note the tick disposes of the agent" "DISPOSED d (claude-d; auto)" "$(x engine tick --repo "$X_REPO" 2>&1)"
+HERDR_GRAPH_NO_SIGNAL=1 x notify reconcile --session graph >/dev/null 2>&1
+check_absent "the note written: the feedback-due event ends at the next reconcile, no reminder after its cause" "d/- feedback-due" "$(x notify list --session graph)"
 xlane e 5
 x engine tick --repo "$X_REPO" >/dev/null 2>&1
 out="$(x dispose --repo "$X_REPO" --lane e --yes 2>&1)"
