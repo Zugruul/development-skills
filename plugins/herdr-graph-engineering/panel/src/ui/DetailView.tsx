@@ -1,9 +1,11 @@
 import {Box, Text} from 'ink';
 import {memo, useMemo} from 'react';
 import {detailLines} from '../model/detail-lines.js';
-import {detailBodyRows, tabLabel} from '../model/layout.js';
+import {detailBodyRows} from '../model/layout.js';
+import {actionButtons, tabSegments} from '../model/targets.js';
 import type {Lane} from '../model/types.js';
-import {DETAIL_TABS, type DetailTab} from '../state/intent.js';
+import type {DetailTab} from '../state/intent.js';
+import type {PanelState} from '../state/update.js';
 import {LinesView} from './LinesView.js';
 import {sectionColor, theme} from './theme.js';
 
@@ -17,21 +19,46 @@ interface Props {
   readonly preview: boolean;
   /** First body line on screen (state.detailScroll); the preview always starts at 0. */
   readonly scroll: number;
+  /** A narrow pane (the detail under the list): the action bar offers zoom. */
+  readonly narrow: boolean;
+  readonly pending: PanelState['pending'];
+  readonly outcomes: PanelState['outcomes'];
+  /** The first action of a scrolled action bar (state.actionOffset). */
+  readonly actionOffset?: number;
 }
 
-function Tabs({tab, width}: {readonly tab: DetailTab; readonly width: number}) {
+/** The tab bar, from the same segments a click is tested against (model/targets.ts). */
+function Tabs({lane, tab, width}: {readonly lane: Lane; readonly tab: DetailTab; readonly width: number}) {
   return (
-    <Text>
-      {DETAIL_TABS.map((t) => {
-        const name = tabLabel(t, width);
-        return t === tab ? <Text key={t} bold inverse> {name} </Text> : <Text key={t} color={theme.grey}> {name} </Text>;
+    <Text wrap="truncate-end">
+      {tabSegments(lane, tab, width).map((s, i) => {
+        if (s.active) return <Text key={i} bold inverse>{s.text}</Text>;
+        if (s.step) return <Text key={i} color={theme.blue}>{s.text}</Text>;
+        const text = s.dot ? s.text.replace('●', '') : s.text;
+        return (
+          <Text key={i} color={theme.grey}>
+            {s.dot ? text.trimEnd() : text}{s.dot ? <Text color={theme.red}>●</Text> : null}{s.dot ? ' ' : ''}
+          </Text>
+        );
       })}
     </Text>
   );
 }
 
-/** One lane: header, tabs, and a scrolling window of the tab's lines. */
-export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll}: Props) {
+/** The detail's last row: the buttons that apply to the lane, from the same model a click is tested against. */
+function ActionBar({lane, narrow, pending, outcomes, width, offset}: {readonly lane: Lane; readonly narrow: boolean; readonly pending: PanelState['pending']; readonly outcomes: PanelState['outcomes']; readonly width: number; readonly offset: number}) {
+  const buttons = actionButtons(lane, narrow, pending, outcomes, width, offset);
+  return (
+    <Text wrap="truncate-end">
+      {buttons.map((b, i) => (
+        <Text key={i} color={b.text.includes('✗') ? theme.red : b.text.includes('✓') ? theme.green : theme.blue}>{i ? ' ' : ''}{b.text}</Text>
+      ))}
+    </Text>
+  );
+}
+
+/** One lane: header, tabs, a scrolling window of the tab's lines, and the action bar. */
+export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0}: Props) {
   const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width) : []), [lane, tab, now, width]);
   if (!lane) return <Box width={width} height={height}><Text color={theme.grey}>Select a lane to see its detail.</Text></Box>;
   return (
@@ -40,10 +67,12 @@ export const DetailView = memo(function DetailView({lane, tab, now, width, heigh
         <Text bold color={sectionColor[lane.section]}>{lane.lane}</Text>
         <Text color={theme.grey}>  {lane.section} · {lane.pattern_name}{preview ? '' : '  (Esc: back)'}</Text>
       </Text>
-      <Tabs tab={tab} width={width} />
+      <Tabs lane={lane} tab={tab} width={width} />
       <Box flexDirection="column" marginTop={1}>
         <LinesView lines={lines} scroll={scroll} rows={detailBodyRows(height)} keys={preview ? 'Enter: detail' : 'PgUp PgDn ↑↓ wheel'} />
       </Box>
+      <Box flexGrow={1} />
+      <ActionBar lane={lane} narrow={narrow} pending={pending} outcomes={outcomes} width={width} offset={actionOffset} />
     </Box>
   );
 });

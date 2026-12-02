@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # section-events-facts.sh -- sourced by run-tests.sh; do not run standalone.
 # What wakes the orchestrator: a held lane, the lines of the sweep's cleanup check, a gate that
-# waits for a lock (not stalled) and a finished agent with background work (not finished).
+# waits for a lock (not stalled) and a finished agent with background work (its RESULT line counts).
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 F_TMP="$(mktemp -d)"
@@ -37,7 +37,7 @@ check "any other quiet last line still stalls" "lk/tests gate-stalled" "$(flist)
 kill "$F_PID" 2>/dev/null; wait "$F_PID" 2>/dev/null
 lane_close_fixture fx "$F_REPO" lk >/dev/null
 
-echo "== events: an agent with background work has not finished =="
+echo "== events: an agent that printed its RESULT line with background work still running has finished =="
 fx lane new --repo "$F_REPO" --lane bg --pattern investigate --idea x --owner graph >/dev/null
 fx lane node --repo "$F_REPO" --lane bg --node investigate --status running --agent claude-bg >/dev/null
 fbg() { # screen lines above and below the input box, [the agent's turn]
@@ -47,13 +47,8 @@ fbg() { # screen lines above and below the input box, [the agent's turn]
     fx notify reconcile --session graph >/dev/null 2>&1
 }
 fbg "✻ Brewed for 2m · 1 shell still running" ""
-check_absent "a shell still running: no finished-pass" "finished-pass" "$(flist)"
-fbg "✻ Waiting on 1 shell" ""
-check_absent "waiting on a shell: none" "finished-pass" "$(flist)"
-fbg "✻ Waiting for 1 background agent to finish" ""
-check_absent "a background agent: none" "finished-pass" "$(flist)"
-fbg "" "  ? for shortcuts" 2 # the shell's end woke the agent: a new turn
-check "with nothing in the background it finished" "bg/investigate finished-pass" "$(flist)"
+check "a shell still running: finished-pass all the same" "bg/investigate finished-pass" "$(flist)"
+check_absent "not shown as working" "working: background shell" "$(fx status --text --repo "$F_REPO")"
 lane_close_fixture fx "$F_REPO" bg >/dev/null
 
 echo "== events: a merged lane held by a criterion wakes the orchestrator =="

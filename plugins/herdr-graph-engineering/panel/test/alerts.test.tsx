@@ -51,10 +51,10 @@ test('mounted: an action message never hides a missing view; the warning clears 
     const source = new FileSource([dir], {debounceMs: 20, pollMs: 100, watch: true});
     const app = render(<App source={source} effects={mockEffects} size={{columns: 90, rows: 30}} mouse={false} />);
     app.stdin.write('r');
-    await until(app.lastFrame, /mock: engine\.sh facts --refresh/, true, 1000, 'the refresh message shows');
+    await until(app.lastFrame, /mock: ghfacts\.sh request/, true, 1000, 'the refresh message shows');
     unlinkSync(join(dir, 'view.json'));
     const f = await until(app.lastFrame, /missing \(last good view kept\)/, true, 1500, 'the missing-view warning shows');
-    assert.match(f, /mock: engine\.sh facts --refresh/, 'the old action message is still there, on its own line');
+    assert.match(f, /mock: ghfacts\.sh request/, 'the old action message is still there, on its own line');
     assert.match(f, /checkout-retry/, 'the last good lanes stay');
     writeView(FIXTURE.lanes);
     await until(app.lastFrame, /missing \(last good view kept\)/, false, 1500, 'the warning clears once a valid view returns');

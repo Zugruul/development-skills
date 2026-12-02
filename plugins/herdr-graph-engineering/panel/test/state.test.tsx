@@ -48,7 +48,7 @@ test('answer: the popup takes text and sends it as an effect', () => {
   assert.equal(s.popup?.kind, 'answer');
   const [next, effect] = update(s, {type: 'submit'}, ctxFor(s));
   s = next;
-  assert.equal(s.popup, null);
+  assert.equal(s.popup?.kind === 'answer' && s.popup.sending, true, 'the popup stays, locked, until the send exits');
   assert.deepEqual(effect && effect.type === 'sendAnswer' ? [effect.lane.lane, effect.text] : null, ['checkout-retry', 'retry']);
 });
 
@@ -95,7 +95,7 @@ test('mouse: a burst of notches is one wheel intent; a press is a click on its l
 
 test('store: two intents before any render both apply, and the effect runs', async () => {
   const ran: string[] = [];
-  const effects = {run: async (e: {type: string}) => { ran.push(e.type); return `did ${e.type}`; }};
+  const effects = {run: async (e: {type: string}) => { ran.push(e.type); return {ok: true, message: `did ${e.type}`}; }};
   const store = createStore(INITIAL, (st) => ctxFor(st), effects);
   store.dispatch({type: 'nextNeeds'});
   store.dispatch({type: 'openPr'});
@@ -137,11 +137,11 @@ test('detail in a narrow pane: a click on a tab name switches the tab; on a list
   const ctx = ctxFor(open);
   const d = ctx.layout.detail;
   assert.ok(d && ctx.layout.listRows > 0 && d.top > ctx.layout.listRows - 1, 'the list keeps rows above the detail');
-  // the tab bar is the detail's second line: " graph  goals  activity  info "
-  const goals = run(open, {type: 'click', line: d.top + 1, col: d.left + 9});
+  // the tab bar is the detail's second line: " 1 graph●  2 report  3 act·2  4 info "
+  const goals = run(open, {type: 'click', line: d.top + 1, col: d.left + 12});
   assert.equal(goals.mode, 'detail');
-  assert.equal(goals.tab, 'goals');
-  const info = run(goals, {type: 'click', line: d.top + 1, col: d.left + 27});
+  assert.equal(goals.tab, 'report');
+  const info = run(goals, {type: 'click', line: d.top + 1, col: d.left + 31});
   assert.equal(info.tab, 'info');
   // a click on another lane's row in the list: the detail follows the cursor, on the same tab
   const ctxInfo = ctxFor(info);
@@ -162,9 +162,9 @@ test('wide pane: a click on a tab name of the preview opens the detail on that t
   const d = layout.detail;
   assert.ok(d && d.left > layout.listWidth, 'the preview is right of the list');
   const ctx = {...ctxFor(s), layout};
-  const [next] = update(s, {type: 'click', line: d.top + 1, col: d.left + 9}, ctx);
+  const [next] = update(s, {type: 'click', line: d.top + 1, col: d.left + 12}, ctx);
   assert.equal(next.mode, 'detail');
-  assert.equal(next.tab, 'goals');
+  assert.equal(next.tab, 'report');
 });
 
 test('keys: Enter and Tab in one burst with letters keep their meaning', () => {
@@ -172,4 +172,48 @@ test('keys: Enter and Tab in one burst with letters keep their meaning', () => {
   assert.deepEqual(keysToIntents('n\r', NO_KEY, 'list'), [{type: 'nextNeeds'}, {type: 'activate'}]);
   assert.deepEqual(keysToIntents('j\t', NO_KEY, 'list'), [{type: 'move', delta: 1}, {type: 'tab', delta: 1}]);
   assert.deepEqual(keysToIntents('y\r', NO_KEY, 'popup'), [{type: 'submit'}, {type: 'submit'}]);
+});
+
+test('wide pane, list mode: clicks in the preview body, on the divider and below the list never act on a list row', () => {
+  const s = run(INITIAL, {type: 'nextNeeds'});
+  const layout = panelLayout(130, 20, 'list');
+  const d = layout.detail;
+  assert.ok(d && d.left > layout.listWidth, 'the preview is right of the list');
+  const ctx = {...ctxFor(s), layout};
+  // a click in the preview body, on the line of a lane row, twice: same state, no effect
+  const laneLine = ctx.rows.findIndex((r) => r.kind === 'lane' && r.lane.lane === 'flaky-login-test') - listScroll(s, ctx);
+  assert.ok(laneLine >= 0 && laneLine < layout.listRows, 'flaky-login-test is a visible list row');
+  for (const col of [d.left, d.left + 5, d.left + d.width - 1]) {
+    const [once, e1] = update(s, {type: 'click', line: laneLine, col}, ctx);
+    const [twice, e2] = update(once, {type: 'click', line: laneLine, col}, ctx);
+    assert.deepEqual([once, e1], [s, null], `a click at column ${col} of the preview changes nothing`);
+    assert.deepEqual([twice, e2], [s, null], 'a second click there changes nothing either');
+  }
+  // the divider columns between the list and the preview
+  for (let col = layout.listWidth; col < d.left; col += 1) {
+    assert.deepEqual(update(s, {type: 'click', line: laneLine, col}, ctx), [s, null], `divider column ${col}`);
+  }
+  // the footer lines, below the list area
+  for (const line of [layout.listRows, layout.listRows + 1, layout.listRows + 3]) {
+    assert.deepEqual(update(s, {type: 'click', line, col: 2}, ctx), [s, null], `footer line ${line}`);
+  }
+});
+
+test('keys: an unknown CSI sequence (the old ESC [99~ wake key) gives no intent in any mode', () => {
+  for (const mode of ['list', 'popup', 'text'] as const) {
+    for (const s of ['\x1b[99~', '[99~', '[1;5Z']) assert.deepEqual(keysToIntents(s, NO_KEY, mode), [], `${JSON.stringify(s)} in ${mode}`);
+    assert.deepEqual(keysToIntents('j[99~', NO_KEY, mode), mode === 'text' ? [{type: 'text', text: 'j'}] : [{type: 'move', delta: 1}], `inside a burst in ${mode}`);
+  }
+  assert.deepEqual(keysToIntents('[', NO_KEY, 'list'), [{type: 'tab', delta: -1}], '[ alone still switches the tab');
+  assert.deepEqual(keysToIntents('[', NO_KEY, 'text'), [{type: 'text', text: '['}], '[ alone is still text');
+  assert.deepEqual(keysToIntents('[a', NO_KEY, 'text'), [{type: 'text', text: '[a'}], 'a [ and a letter typed fast stay text');
+  // the keys the panel uses still work (Ink reports them as flags with no input)
+  assert.deepEqual(keysToIntents('', {pageDown: true} as Key, 'list'), [{type: 'page', direction: 1}]);
+  assert.deepEqual(keysToIntents('', {upArrow: true} as Key, 'text'), [{type: 'move', delta: -1}]);
+});
+
+test('answer popup: the stray key leaves the draft empty', () => {
+  let s = run(INITIAL, {type: 'nextNeeds'}, {type: 'answer'});
+  for (const i of keysToIntents('[99~', NO_KEY, 'text')) s = run(s, i);
+  assert.equal(s.popup?.kind === 'answer' ? s.popup.draft : null, '');
 });

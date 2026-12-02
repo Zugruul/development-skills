@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # dispose.sh -- release a lane's agents: the step from MERGED (or a finished report lane) to DONE.
-# Usage: dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune | --superseded] [--session S] [--entry N] [--force]
+# Usage: dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune] [--session S] [--entry N] [--force]
 #   --yes    the user said yes to releasing this lane's agents. Without it, only while auto-done is
 #            on for the lane (session.sh autodone; off by default), only for a lane whose own pull
 #            request is verified merged (or a done report lane), never an adopted one; the release
@@ -10,8 +10,6 @@
 #            after the merge: the same checks as auto-done, with that setting as the permission.
 #   --prune  prune.sh, with --entry: one superseded, finished agent of a running lane, while the prune
 #            setting is on (on by default); never an adopted lane's, never a working or blocked one.
-#   --superseded  engine.sh start, with --entry: the finished agent of a node that starts again holds
-#            the name the new one needs; the same checks as --prune, without the setting.
 #   --entry N  release one owned agent entry (lane.sh own) in any lane state, closed included: the
 #            user's "release" answer to the old-resources question named it. Its busy check stays.
 #   --force  with --yes and --entry: engine.sh close --force (the user's explicit word to force-close
@@ -22,6 +20,8 @@
 # asked about it first.
 # With the feedback loop on, a gone agent gives no notes: while feedback.sh due names the lane,
 # auto-done refuses (NOT DISPOSED: feedback due) and --yes releases with a WARNING on stderr.
+# --prune and --superseded do not wait for it: the agent of a node that can never run again, or of a
+# node that starts again, goes without its notes.
 # No agent of the lane may be working or blocked (background work counts as working). First each
 # live agent's kind and session id are recorded (lane.sh agents), then its pane is closed, then
 # `herdr agent list` must show it gone. Worktrees and branches are never touched.
@@ -37,7 +37,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/done.sh
 . "$HERE/src/done.sh"
 
-USAGE="dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune | --superseded] [--session S] [--entry N] [--force]"
+USAGE="dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune] [--session S] [--entry N] [--force]"
 repo="$(pwd)" lane="" yes=0 session="" entry="" com=0 prune="" force=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -46,7 +46,6 @@ while [ $# -gt 0 ]; do
         --yes) yes=1; shift ;;
         --close-on-merge) com=1; shift ;;
         --prune) prune=prune; shift ;;
-        --superseded) prune=superseded; shift ;;
         --force) force=1; shift ;;
         --entry) need_value "$1" $#; entry="$2"; shift 2 ;;
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -73,9 +72,7 @@ session="$(lane_session "$session" "$(yq -r '.owner // ""' "$file")")"
 due="$(bash "$HERE/feedback.sh" due --lane "$lane" --session "$session" 2>/dev/null)" || due=""
 if [ "$yes" -eq 0 ]; then
     by=auto
-    if [ "$prune" = superseded ]; then
-        state="superseded: its node starts again"
-    elif [ -n "$prune" ]; then
+    if [ -n "$prune" ]; then
         state="$(prune_state "$session" "$repo" "$lane")"
         case "$state" in "on "*) ;; *) die "NOT ALLOWED: prune is off for this lane ($state)" 6 ;; esac
         state="prune $state"
@@ -91,7 +88,7 @@ if [ "$yes" -eq 0 ]; then
     [ "$(yq -r '.adopted // false' "$file")" != true ] || die "NOT ALLOWED: an adopted lane's agent is the user's" 6
     [ -n "$entry" ] || read_json "$file" | jq -e "$STATE_JQ$DONE_JQ"' settled or report_lane' >/dev/null ||
         die "NOT DISPOSED: the lane's own pull request is not verified merged" 6
-    [ -z "$due" ] || die "NOT DISPOSED: feedback due: $due" 6
+    [ -z "$due" ] || [ -n "$prune" ] || die "NOT DISPOSED: feedback due: $due" 6
 else
     [ -z "$due" ] || echo "WARNING: feedback due: $due" >&2
 fi

@@ -1,0 +1,84 @@
+// The ONE list of open requests of a lane: every recorded question that waits for the user, then
+// every independent live ask of an agent, then (an older view.json without asks) the lane's one
+// question line. Display, the live marker, answer, dismiss and [start] all read this list and
+// nothing else, so no request hides another and none takes another's identity. Pure.
+
+import {laneKey, shortTitle, waitsForUser} from './derive.js';
+import type {Lane} from './types.js';
+
+/** A request's identity: a recorded question by id, a live ask by its node and agent, or the old line. */
+export type RequestRef =
+  | {readonly kind: 'question'; readonly id: number}
+  | {readonly kind: 'live'; readonly node: string; readonly agent: string}
+  | {readonly kind: 'line'};
+
+export interface OpenRequest {
+  readonly ref: RequestRef;
+  /** The node that asks ('' when unknown) and its agent ('' for a recorded question). */
+  readonly node: string;
+  readonly agent: string;
+  /** A few words for a title row; the full text (every line of a recorded question). */
+  readonly title: string;
+  readonly text: string;
+  readonly since: string | null;
+}
+
+/** "question:7", "live:impl:claude-x-impl", "line": the same request gives the same key. */
+export function refKey(ref: RequestRef): string {
+  return ref.kind === 'question' ? `question:${ref.id}` : ref.kind === 'live' ? `live:${ref.node}:${ref.agent}` : 'line';
+}
+
+/** The key of a request in the addressed map, or null when no command can address it (the old line). */
+export function addressedRequestKey(lane: Lane, ref: RequestRef): string | null {
+  if (ref.kind === 'question') return `lane-question:${laneKey(lane)}:${ref.id}`;
+  if (ref.kind === 'live') return `live-ask:${laneKey(lane)}:${ref.node}:${ref.agent}`;
+  return null;
+}
+
+/** A live ask's line: "impl (claude-x) asks: Which port?". */
+export function liveLine(node: string, agent: string, text: string): string {
+  return `${node}${agent ? ` (${agent})` : ''} asks: ${text}`;
+}
+
+/** Every open request of the lane, in this order: recorded questions, live asks, the old line. */
+export function openRequests(lane: Lane): OpenRequest[] {
+  const out: OpenRequest[] = [];
+  const waiting = lane.questions.filter(waitsForUser);
+  for (const q of waiting) {
+    // an older view without the question's text: its one question line is that text
+    const text = q.text ?? (waiting.length === 1 && lane.questions.length === 1 ? lane.question : '');
+    out.push({ref: {kind: 'question', id: q.id}, node: q.node, agent: '', title: shortTitle(q.title, text), text, since: q.asked_at ?? null});
+  }
+  for (const a of lane.asks ?? []) {
+    const line = liveLine(a.node, a.agent, a.text);
+    out.push({ref: {kind: 'live', node: a.node, agent: a.agent}, node: a.node, agent: a.agent, title: shortTitle(undefined, line), text: a.text, since: null});
+  }
+  // an older view (no asks list) carries an agent's live ask only in its one question line, marked
+  // question_live, and only when no recorded question fills the line; a line that is not live is the
+  // lane's own reason (stuck, a blocked node): shown, started from the lane head, never a request
+  if (lane.questions.length === 0 && lane.asks === undefined && lane.question_live && lane.question) {
+    out.push({ref: {kind: 'line'}, node: '', agent: '', title: shortTitle(undefined, lane.question), text: lane.question, since: null});
+  }
+  return out;
+}
+
+/** The request of a lane with this identity, or undefined when it is gone. */
+export function findRequest(lane: Lane, ref: RequestRef): OpenRequest | undefined {
+  const k = refKey(ref);
+  return openRequests(lane).find((r) => refKey(r.ref) === k);
+}
+
+/** The text a request shows on one line: a live ask with its node and agent, else its first line. */
+export function requestLine(r: OpenRequest): string {
+  return r.ref.kind === 'live' ? liveLine(r.node, r.agent, r.text) : (r.text.split('\n')[0] ?? '');
+}
+
+/** Whether an agent asks live: a live ask in the list; an older view: its question_live flag. */
+export function hasLiveRequest(lane: Lane): boolean {
+  return openRequests(lane).some((r) => r.ref.kind === 'live') || (lane.asks === undefined && lane.question_live);
+}
+
+/** The lane's question line when it carries no open request: the engine's reason (stuck, blocked), or ''. */
+export function laneReason(lane: Lane): string {
+  return openRequests(lane).length === 0 ? lane.question : '';
+}

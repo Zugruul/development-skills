@@ -268,6 +268,7 @@ rm -f "$G_TMP/gh.log" "$G_DIR/gh-facts.json"
 gf ghfacts fetch --repo "$G_REPO" >/dev/null 2>&1
 check "the query asks for the reviewed pull request" "pullRequest(number: 12)" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
 # the engine before the first fetch: no facts yet, recorded on the lane
+rm -f "$G_DIR/gh-facts.json"
 gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
 check "before the cache: PR facts unknown" "no GitHub facts yet" "$(yq -r '.facts.pr.error // ""' "$G_DIR/rv.yaml")"
 # the fetcher read the reviewed PR (the cache as it writes it)

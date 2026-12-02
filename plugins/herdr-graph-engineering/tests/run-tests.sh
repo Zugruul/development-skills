@@ -33,6 +33,11 @@ suite_exit() {
     rm -rf "$TEST_STATE"
 }
 trap suite_exit EXIT
+# a signal (Ctrl-C, timeout's TERM, a closed terminal) exits through the EXIT trap too, so no loop
+# of this run outlives it; engine.sh loop also ends once this run's scratch folder is gone
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 mkdir -p "$TEST_STATE/home" "$TEST_STATE/config" "$TEST_STATE/data" "$TEST_STATE/cache"
 export HOME="$TEST_STATE/home" XDG_CONFIG_HOME="$TEST_STATE/config" XDG_DATA_HOME="$TEST_STATE/data" \
     XDG_CACHE_HOME="$TEST_STATE/cache" XDG_STATE_HOME="$TEST_STATE"
@@ -53,6 +58,9 @@ done < <(printf '%s\n' "$PATH" | tr ':' '\n')
 export HERDR_GRAPH_CLOSE_ON_MERGE=off
 # prune is on by default too; only section-prune.sh tests it
 export HERDR_GRAPH_PRUNE=off
+# auto-ask is on by default too; the sections written before it expect a question to only wait: off
+# here, on again in section-autoask.sh
+export HERDR_GRAPH_AUTO_ASK=off
 
 # no call, from any section, may reach a real herdr: the stub is first on PATH
 export PATH="$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
@@ -64,6 +72,9 @@ export GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="$TEST_STATE/gh-stub"
 mkdir -p "$GH_STUB_DIR"
 # nor the Herdr config of the user (the panel footer names the shortcut it binds)
 export HERDR_CONFIG_PATH="$TEST_STATE/herdr-config.toml"
+# start.sh runs preflight.sh: no real install from the suite, and socat counts as present
+# (section-preflight.sh sets its own stubs)
+export GRAPH_SOCAT=true GRAPH_BREW=/nonexistent/brew GRAPH_APT_GET=/nonexistent/apt-get GRAPH_SUDO=/nonexistent/sudo
 # nor the lanes of the checkout it is started in: status.sh and others also read the current
 # folder's repository
 cd "$TEST_STATE" || exit 1

@@ -13,7 +13,9 @@ check_rc "no Python files in the plugin" 0 "${#py}"
 [[ -n "$py" ]] && echo "     $py"
 shebang_py="$(grep -rlE '^#!.*python' "$PLUGIN" 2>/dev/null || true)"
 check_rc "no Python scripts behind a shebang" 0 "${#shebang_py}"
-pycall="$(grep -rnE 'python3? ' "$PLUGIN/skills" "$PLUGIN/scripts" "$PLUGIN/templates" --include='*.sh' --include='*.md' --include='*.html' || true)"
+# The one exception: ui-hub.sh falls back to an inline python3 server only when
+# socat and node are both missing (the hub needs something that accepts TCP).
+pycall="$(grep -rnE 'python3? ' "$PLUGIN/skills" "$PLUGIN/scripts" "$PLUGIN/templates" --include='*.sh' --include='*.md' --include='*.html' --exclude=ui-hub.sh || true)"
 check_rc "no skill, script or template calls python" 0 "${#pycall}"
 [[ -n "$pycall" ]] && echo "     $pycall"
 

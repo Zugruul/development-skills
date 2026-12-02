@@ -36,6 +36,8 @@ STATE_JQ='
     def report_lane: review_lane or any((.done // [])[]; . == "report" or . == "posted-review")
         or (.pattern // "") == "adopt";
     def over($n): (.nodes[$n].status // "waiting") | IN("done", "skipped");
+    # a node marked after_merge waits for the merge: before it, it is no current node and no pass
+    def later($n): (.graph[$n].after_merge // false) == true and ((.state // "") | IN("merged", "done", "closed") | not);
     def finished: . as $l | all(.graph | keys_unsorted[]; . as $n | $l | over($n));
     def passed: all(.nodes[]; .status == "skipped" or (.status == "done" and ((.result // "") | IN("", "pass"))));
     # the current node: the first running or blocked one, else where a failed node or one that
@@ -47,7 +49,7 @@ STATE_JQ='
               or (($l.nodes[.].status // "") == "done" and $l.nodes[.].result == "changes")
               or (($l.nodes[.].status // "") == "done" and $l.nodes[.].result == "fail" and $l.graph[.].agent != null))
             | ($l.graph[.].retry.to // .)][0]) as $back
-        | ([$order[] | . as $n | select(($l | over($n) | not) and all($l | deps($n)[]; . as $d | $l | over($d)))][0]) as $ready
+        | ([$order[] | . as $n | select(($l | over($n) | not) and ($l | later($n) | not) and all($l | deps($n)[]; . as $d | $l | over($d)))][0]) as $ready
         | $run // $back // $ready;
     def stage_of($n): . as $l
         | if ($l.graph[$n].human != null) and (($l | deps($n)) | length) > 0 then $l | stage_of(deps($n)[0])
@@ -74,10 +76,16 @@ STATE_JQ='
                 landable:  ["working", "merged", "done"],
                 merged:    ["done"]}[$a] // []) | index($b) != null
                 or ($a == "planning" and $b == "done" and ($l | report_lane))
+                # engine.sh done: the user marked the lane done (user_done), from any open state
+                or ($b == "done" and ($l.user_done // "") != "" and ($a | IN("queued", "planning", "working", "reviewing", "landable", "merged")))
           end;
-    def open_user_qs: [(.questions // [])[] | select(.answer == null
+    # the one rule of a question that waits for the user (view.json questions[].waits, the panel,
+    # the NEEDS YOU section): open, not decided by AFK ($afk: ids), not a quiet kind (cleanup,
+    # merged-early, advice, close), not a cleanup question written before kinds existed
+    def waits_for_user($afk): .answer == null and (IN(.id; $afk[]) | not)
         and ((.kind // "") | IN("cleanup", "merged-early", "advice", "close") | not)
-        and (.kind != null or ((.text // "") | startswith("Cleanup ") | not)))];
+        and (.kind != null or ((.text // "") | startswith("Cleanup ") | not));
+    def open_user_qs: [(.questions // [])[] | select(waits_for_user([]))];
     def needs: (open_user_qs | length) > 0;
     # the evidence of a report lane: every agent node passed (or was skipped); a posted-review lane:
     # each post node passed with the posted review as its ref, or was skipped (the user said no at

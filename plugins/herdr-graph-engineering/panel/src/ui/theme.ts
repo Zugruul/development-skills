@@ -19,8 +19,14 @@ export const theme = {
   blue: c('#61afef'),
   purple: c('#c678dd'),
   cyan: c('#56b6c2'),
+  link: c('#61afef'),
+  /** A PR link under the mouse pointer: the link colour, near white. */
+  linkHover: c('#e3f1fd'),
   selectBg: c('#2c313a'),
   popupBg: c('#21252b'),
+  /** The filled [start] button. */
+  startBg: c('#98c379'),
+  startFg: c('#1e2127'),
 } as const;
 
 export const sectionColor: Readonly<Record<Section, string | undefined>> = {

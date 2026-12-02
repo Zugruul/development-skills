@@ -85,7 +85,8 @@ else
     check "ink panel: the view.json run drew a lane from the file" "checkout-retry" "$(cat "$K_TMP/out")"
     check_rc "ink panel: a run spawns no gh" 0 "$(wc -l <"$K_TMP/gh-calls" | tr -d ' ')"
     check_absent "ink panel: the source never names the gh CLI as a command" "spawn('gh'" "$(cat "$PLUGIN"/panel/src/*/*.ts "$PLUGIN"/panel/src/*.tsx 2>/dev/null)"
-    check "ink panel: refresh asks the facts cache through the engine" "engine.sh facts --refresh" "$(cat "$PLUGIN/panel/src/source/effects.ts" 2>&1)"
+    check "ink panel: refresh only asks the engine loop (ghfacts.sh request), never a tick" "'ghfacts.sh', ['request']" "$(cat "$PLUGIN/panel/src/source/effects.ts" 2>&1)"
+    check_absent "ink panel: refresh runs no engine.sh facts --refresh (it ticks)" "engine.sh', ['facts" "$(cat "$PLUGIN/panel/src/source/effects.ts" 2>&1)"
 
     # The real data path, as the launcher starts it (no flag): the lane folders from panel-sources.sh,
     # the orchestrator needs from a session file, the GitHub stale line from status.json. Counting

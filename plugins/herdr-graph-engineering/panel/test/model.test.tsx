@@ -1,7 +1,7 @@
 // Pure model: derive.ts and rows.ts. No Ink, no terminal.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {chainText, duration, gateBar, prLabel, wrap} from '../src/model/derive.js';
+import {chainText, duration, prLabel, wrap} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {buildRows, isSelectable} from '../src/model/rows.js';
 
@@ -16,7 +16,7 @@ test('duration gives minutes, then hours with padded minutes', () => {
 test('chainText shows marks, times and gate progress', () => {
   const lane = FIXTURE.lanes.find((l) => l.lane === 'rate-limit');
   assert.ok(lane, 'the fixture has rate-limit');
-  assert.equal(chainText(lane, FIXTURE.now), 'impl ✓ 40m → tests ⟳ 45m 212/340 → review · → land ·');
+  assert.equal(chainText(lane, FIXTURE.now), 'impl ✓ 40m → tests ⟳ 45m 212✓ 3✗ → review · → land ·');
 });
 
 test('prLabel names draft, review and checks', () => {
@@ -33,12 +33,6 @@ test('prLabel names each check of the facts cache list, not [object Object]', ()
     {__typename: 'StatusContext', context: 'ci/lint', state: 'PENDING'},
   ]};
   assert.equal(prLabel(p), '#790 · merged · checks tests success, ci/lint pending');
-});
-
-test('gateBar fills width cells and shows a failure with at least one cell', () => {
-  const b = gateBar(212, 3, 340, 20);
-  assert.equal(b.ok.length + b.bad.length + b.rest.length, 20);
-  assert.equal(b.bad.length, 1, 'three failures of 340 still show');
 });
 
 test('wrap keeps lines within width and cuts a long word', () => {

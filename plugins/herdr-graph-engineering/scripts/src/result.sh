@@ -27,8 +27,11 @@ CLAIM_JQ='
 # asks the user. askof reads one turn (an array of lines: the screen's last turn, or a final
 # message) and gives {at, text} or null. Only the end of the turn counts:
 #   a marker line `NEED <WHAT>: ...`, `ASK: ...` or `QUESTION: ...` (upper case, at the start of
-#   the line, after a bullet) among its last 8 lines, with the lines of its paragraph under it;
-#   or its last line ending in "?", with its paragraph (4 lines at most), unless it is tool output.
+#   the line, after a bullet) whose paragraph is the last of the turn (only decoration or a
+#   protocol line after it), with the lines of that paragraph;
+#   or its last line ending in "?", with its paragraph (4 lines at most).
+# Tool output is never the agent's text: a tool call's line, its first output line (claude `⎿`,
+# codex `└`) and the indented lines under it, up to the next bullet, prompt or unindented line.
 # A template (`NEED <WHAT>:`), a quote in prose and a question in the middle of the turn are none.
 ASK_JQ='
     def ask_deco: test("^\\s*$") or test("───") or test("^\\s*[✻✽✶✳✢✦∗]\\s") or test("^\\s*[│╭╰]");
@@ -36,17 +39,37 @@ ASK_JQ='
     def ask_marker: ask_body | test("^(NEED|ASK|QUESTION)( [A-Z][A-Z0-9_-]*)*:\\s+\\S");
     def ask_protocol: ask_body | sub("^`"; "") | test("^NODE \\S+ (RESULT|STEP):");
     def ask_text: map(ask_body) | join(" ") | gsub("\\s+"; " ") | .[0:300];
+    def ask_tools: # the indexes of the lines of tool calls in a list of lines
+        . as $t
+        | reduce range(0; $t | length) as $i ({in: false, prev: null, out: []};
+            $t[$i] as $x
+            | if ($x | test("^\\s*[⎿└]")) then
+                  .in = true
+                  | .out += [$i] + (if .prev != null and ($t[.prev] | test("^\\s*[⏺●•]")) then [.prev] else [] end)
+              elif ($x | test("^\\s*$")) then .
+              elif ($x | test("^\\s*[⏺●•◦▪⬤❯›]")) or ($x | test("^\\S")) then .in = false
+              elif .in then .out += [$i]
+              else . end
+            | if ($x | test("\\S")) then .prev = $i else . end)
+        | .out;
     def askof:
         [.[] | gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "")] as $t
-        | [range(0; $t | length) | select($t[.] | ask_deco | not)] as $c
+        | ($t | ask_tools) as $tool
+        | def tool($i): any($tool[]; . == $i);
+          def stop($i): ($t[$i] | ask_deco) or ($t[$i] | ask_protocol) or tool($i);
+          [range(0; $t | length) | select(($t[.] | ask_deco | not) and (tool(.) | not))] as $c
         | if ($c | length) == 0 then null else
             ([$c[-8:][] | select($t[.] | ask_marker)] | last) as $m
-            | if $m != null then
-                  ([range($m + 1; $t | length) | select(($t[.] | ask_deco) or ($t[.] | ask_protocol))] | first // ($t | length)) as $e
-                  | {at: $m, text: ($t[$m:$e] | ask_text)}
-              elif ($t[$c[-1]] | test("^\\s*⎿") | not) and ($t[$c[-1]] | ask_body | sub("[*_`)\\]]+$"; "") | test("\\?$")) then
+            | (if $m == null then null else
+                  ([range($m + 1; $t | length) | select(stop(.))] | first // ($t | length)) as $e
+                  | if all(range($e; $t | length); ($t[.] | ask_deco) or ($t[.] | ask_protocol))
+                    then {at: $m, text: ($t[$m:$e] | ask_text)} else null end
+              end) as $mk
+            | if $mk != null then $mk
+              elif ($c[-1] as $l | all(range($l + 1; $t | length); ($t[.] | ask_deco) or ($t[.] | ask_protocol)))
+                   and ($t[$c[-1]] | ask_body | sub("[*_`)\\]]+$"; "") | test("\\?$")) then
                   $c[-1] as $l
-                  | ([range($l - 1; ([$l - 4, -1] | max); -1) | select(($t[.] | ask_deco) or ($t[.] | test("^\\s*⎿")))] | first // ([$l - 4, -1] | max)) as $b
+                  | ([range($l - 1; ([$l - 4, -1] | max); -1) | select(($t[.] | ask_deco) or tool(.))] | first // ([$l - 4, -1] | max)) as $b
                   | {at: $l, text: ($t[$b + 1:$l + 1] | ask_text)}
               else null end
           end;
