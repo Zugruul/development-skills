@@ -1203,7 +1203,7 @@ settle)
                      and ($s.run // "") == "" and ($s.exit // null) == null and ($s.runs // 0) == 0)] as $never
         | .nodes |= with_entries(if ((.value.status // "waiting") | IN("done", "skipped")) or $g[.key].after_merge == true then .
                                  else .value.status = "skipped" | .value.by = "merge"
-                                      | (if (.key | IN($never[])) then .value.text = "never ran: the PR merged first" else . end) end)
+                                      | (if (.key | IN($never[])) then .value.words = "never ran: the PR merged first" else . end) end)
         | .settled = {pr: (.facts.pr.number // null), at: $now}
         | (.questions[] | select(.answer == null and .kind != "close")) |= (.answer = "(withdrawn: the PR merged)" | .withdrawn = true | .answered_at = $now)
         | sync

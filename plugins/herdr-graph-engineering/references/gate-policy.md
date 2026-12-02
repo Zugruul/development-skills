@@ -9,7 +9,7 @@ Set it with `/herdr-graph-engineering:gate-policy` or the `settings` skill: `bas
 
 ## Values
 
-A value is a preset or free text.
+A value is a preset or free text. `none` is the user's "no gates": an engine setting, not a note to the orchestrator (item 21).
 
 | Preset | local | remote |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ A value is a preset or free text.
 | `fast` | focused test sections and shellcheck | CI ignored |
 | `strict` | the full suite and shellcheck | CI passed, and a code review passed |
 | `ci-only` | no local gate | CI on GitHub is the gate |
+| `none` | no gate, no review: the engine skips the lane's gate nodes, review nodes and review post steps when they would start (`skipped by setting`, "gate-policy none"), and `merge.sh` counts those skips as passed | no CI wait |
 | `custom` | the text of `--text "..."` | the text of `--text "..."` |
 
 Free text (`custom --text "<what must pass locally and on GitHub>"`) is stored as it is, one line, never a secret. Follow it as the user wrote it. The status table shortens it to one row: read the whole text with `session.sh show --json --session <session> | jq .gatepolicy`.

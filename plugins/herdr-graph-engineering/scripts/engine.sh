@@ -1720,7 +1720,7 @@ env_url() {
 
 # start_ready REPO FILE: for an open lane, start what is ready (E.5) or print who must act
 start_ready() {
-    local r="$1" f="$2" n lj line node type rest sess pid again=0 pane out
+    local r="$1" f="$2" n lj line node type rest sess pid again=0 pane out gponly
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
     # a claim whose starter died is cleared (the stale rule of E.9)
@@ -1749,9 +1749,31 @@ start_ready() {
                 { printf 'DID %s skipped %s: %s\n' "$n" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; MOVED=1; }
             continue
         fi
+        # under gate-policy none, a review or post step after a skipped gate is skipped by the setting
+        # too (ready.sh says "a node it needs was skipped" or "when pass does not hold")
+        if [[ "$line" =~ ^SKIP\ ([a-z][a-z0-9-]*)\ \((a\ node\ it\ needs\ was\ skipped|when\ .*\ does\ not\ hold)\)$ ]]; then
+            node="${BASH_REMATCH[1]}"
+            type=agent; [ "$(jq -r --arg n "$node" '.graph[$n].gate // "" | type' <<<"$lj")" != string ] || [ -z "$(jq -r --arg n "$node" '.graph[$n].gate // ""' <<<"$lj")" ] || type=gate
+            line="READY $node $type"
+            gponly=1
+        else gponly=""; fi
         # a post step on a moved head: the review runs again first (ready.sh)
         case "$line" in READY\ *) ;; HOLD\ *) printf 'DO %s %s\n' "$n" "$line"; continue ;; *) continue ;; esac
         read -r _ node type rest <<<"$line"
+        # gate-policy none (src/gatepolicy.sh gp_none): a gate, a review or a review's post step is
+        # skipped by the setting at the moment it would start (item 21)
+        if [ "$type" = gate ] || { [ "$type" = agent ] && jq -e --arg n "$node" "$STATE_JQ"' (.graph[$n].agent // "") as $a
+                | ($a | IN("reviewer", "pr-reviewer")) or ($a == "poster" and post_of($n) != null)' >/dev/null 2>&1 <<<"$lj"; }; then
+            if [ -z "${sess:-}" ]; then sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"; fi
+            if gp_none "$sess" "$r" "$n"; then
+                if lane_sh node --repo "$r" --lane "$n" --node "$node" --status skipped --by setting --text "gate-policy none" >/dev/null 2>&1; then
+                    printf 'DID %s %s %s skipped (gate-policy none)\n' "$n" "$type" "$node"; MOVED=1 again=1
+                else printf 'DO %s %s %s; why: recording the skip of %s (gate-policy none) failed\n' "$n" "$type" "$node" "$node"; fi
+                continue
+            fi
+        fi
+        # a SKIP line that gate-policy none did not take: the engine leaves it as before
+        [ -z "$gponly" ] || continue
         case "$type" in
         agent)
             # a post step under AFK (ready.sh, src/afk.sh post_afk): never started by the tick
