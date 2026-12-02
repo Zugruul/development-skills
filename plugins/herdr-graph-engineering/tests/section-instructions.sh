@@ -99,5 +99,9 @@ for t in AskUserQuestion request_user_input "\`question\`" "numbered plain-text 
 done
 check "a handled lane question is recorded in the same step" "lane.sh answer --repo <root> --lane <lane> --id <id>" "$(cat "$SI" 2>&1)"
 check "a handled session need is removed in the same step" "session.sh del --session <session> --list needs --id <id>" "$(cat "$SI" 2>&1)"
+# review round 3: a live ask is its own [start] item, kept by its node and agent
+check "the reference names the live-ask item" "\`live-ask\`" "$(cat "$SI" 2>&1)"
+check "a live ask is checked with drift.sh" "A \`live-ask\`: \`drift.sh --repo <root>\`" "$(cat "$SI" 2>&1)"
+check "a live ask is answered to its own agent, then noted on its node" "lane.sh note --repo <root> --lane <lane> --node <node>" "$(cat "$SI" 2>&1)"
 check "an answer from the panel is recorded before any other step" "before any other step" "$(cat "$OR")"
 check "a session need is removed in the same step as the action" "in the same step as the action" "$(cat "$OR")"
