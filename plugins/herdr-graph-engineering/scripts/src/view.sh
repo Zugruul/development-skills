@@ -18,6 +18,11 @@
 # HERDR_GRAPH_STUCK_AGE seconds old (7200) without landing, has "stuck".
 # A lane in its repository's merge queue (src/queue.sh) shows its place: "queue 2/5".
 # A queued lane (state queued) has "start": its condition, the condition as words, its brief and a failed start.
+# The panel's time view and stats read complete numbers counted here over the whole lane file, never
+# over a bounded list: "stats_window" (local midnight and the hour, epoch seconds), each node's last
+# 10 "runs" (newest first, for drawing) with "runs_total", "runs_hourly" (runs started in each of the
+# last 12 hours), "answer_stats" (today's answers by author, withdrawn, the user's waits) and
+# "entered_today" (the end states entered today, from the history).
 # shellcheck disable=SC2016,SC2154  # $repos is set by the caller
 
 view_build() {
@@ -140,6 +145,22 @@ view_build() {
                    + "; last cause: \(if $worst.cause == "" then "none recorded" else $worst.cause | .[0:160] end)"
                    + (if $worst.back < $stuck_rounds then "; waits on: \(if ($waits | length) == 0 then "no node runs" else $waits | join(", ") end)" else "" end)
                    + (if $rev == null or $worst.back < $stuck_rounds then "" else "; do: ask \($rev) for one full sweep (every instance of the class of each finding, and the classes found clean), then send \($worst.node) back to fix each class" end) end;
+        # the stats window (the panel time view and stats): local midnight and the start of the hour, as
+        # the engine'"'"'s clock gives them, so the panel and the engine count over the same boundaries
+        # midnight takes the offset that held at midnight (a clock change during the day moves it):
+        # the local date at 00:00 read as UTC, less the offset now, then less the offset at that
+        # instant; the candidate that reads 00:00 today wins, else (no 00:00 that day) the later one
+        # is the first instant of the day. The hour is the one the clock shows now: its 3600 s
+        # buckets keep the offset of now, also in the 30 minutes after a change of 30 minutes.
+        def offset_at: floor as $t | ($t | localtime | .[5] |= floor | mktime) - $t;
+        ($clock | localtime | .[5] |= floor) as $lt
+        | ([$lt[0], $lt[1], $lt[2], 0, 0, 0, 0, 0] | mktime) as $g
+        | ($g - ($clock | offset_at)) as $c1 | ($g - ($c1 | offset_at)) as $c2
+        | ([$c1, $c2] | map(select(localtime | .[0:5] == ($lt[0:3] + [0, 0]) and (.[5] | floor) == 0))
+           | if length > 0 then min else ([$c1, $c2] | max) end) as $midnight
+        | {day_start: $midnight, hour_start: ($clock - ($lt[4] * 60 + $lt[5])), hours: 12} as $win
+        | ($win.hour_start - 11 * 3600) as $h0
+        | def epoch: (tostring | fromdateiso8601?) // null;
         ($agents | map({(.name): .}) | add // {}) as $live
         | map(. as $l
           | ($l.graph | keys_unsorted) as $order
@@ -149,10 +170,32 @@ view_build() {
           | [$afk[].id] as $afkids
           | [$afk[].node // empty] as $afknodes
           # the run times of each node, from the history: the last "<node> running" line, and the end line after it
-          | [($l.history // [])[] | strings | capture("^(?<t>\\S+) (?<n>\\S+) (?<v>running|done|failed|skipped)( |$)")?] as $runs
+          # every status line of a node of the graph; a "running" line starts a run only when the node
+          # was not running already (as lane.sh counts .runs): gate.sh start records running again for
+          # the run the orchestrator recorded with its tab
+          | (reduce ([($l.history // [])[] | strings
+                | capture("^(?<t>\\S+) (?<n>\\S+) (?<v>running|done|failed|skipped|waiting|blocked|starting)(?: (?<r>\\S+))?( |$)")?
+                | select($l.graph[.n] != null)][]) as $r ({last: {}, out: []};
+                .out += [$r + {new: ($r.v == "running" and .last[$r.n] != "running")}] | .last[$r.n] = $r.v)
+             | .out) as $runs
+          # the runs started in each of the last 12 hours, over the whole history
+          | ([$runs[] | select(.new) | (.t | epoch) | select(. != null and . >= $h0 and . < $win.hour_start + 3600)
+              | ((. - $h0) / 3600 | floor)]) as $starts
+          | [range(0; 12) as $i | [$starts[] | select(. == $i)] | length] as $hourly
           | [ $order[] as $n | $l.nodes[$n] as $s | $l.graph[$n] as $g
               | (reduce ($runs[] | select(.n == $n)) as $r ({s: null, e: null};
-                    if $r.v == "running" then {s: $r.t, e: null} else .e = $r.t end)) as $times
+                    if $r.new then {s: $r.t, e: null} elif ($r.v | IN("done", "failed", "skipped")) then .e = $r.t else . end)) as $times
+              # every run of the node: its first "<node> running" line and the end line after it; a run a
+              # new one replaced, or reset to waiting or starting, with no end line is "unknown"
+              | (reduce ($runs[] | select(.n == $n)) as $r ([];
+                    (length > 0 and .[-1].e == null and .[-1].result == "running") as $open
+                    | if $r.new then (if $open then .[-1].result = "unknown" else . end) + [{s: $r.t, e: null, result: "running"}]
+                      elif ($r.v | IN("running", "blocked")) or ($open | not) then .
+                      elif ($r.v | IN("waiting", "starting")) then .[-1].result = "unknown"
+                      else .[-1].e = $r.t
+                          | .[-1].result = (if $r.v != "done" then $r.v elif ($r.r // "") | IN("pass", "fail", "changes") then $r.r else "done" end) end)
+                 | if length > 0 and .[-1].result == "running" and (($s.status // "") | IN("running", "blocked", "starting") | not)
+                   then .[-1].result = "unknown" else . end) as $allruns
               | ($s.agent // "") as $ag | $live[$ag] as $a | ($l.livecache[$ag] // null) as $c
               # a gate run started by gate.sh: its heartbeat, while the node is recorded running
               | (if ($g.gate // "") != "" and $s.status == "running" then ($l.gates[$n] // null) else null end) as $gt
@@ -224,6 +267,8 @@ view_build() {
                  # a gate that runs points at its own run'"'"'s log, never at the last finished run'"'"'s
                  human: ($g.human // null), ref: (if $gt != null and ($gt.finished | not) and ($gt.log // "") != "" then $gt.log else ($s.ref // "") end), summary: ($s.summary // ""), gate: $gt,
                  started_at: $times.s, ended_at: (if ($s.status // "") | IN("done", "failed", "skipped") then $times.e else null end),
+                 # the last 10 runs, newest first, for the time view bars only; runs_total counts every run
+                 runs: ($allruns | reverse | .[0:10]), runs_total: ($allruns | length),
                  progress: (if $gt != null and ($gt.finished | not) then
                                 "running \($gt.elapsed | dur) · \($gt.ok) ok · \($gt.fail) FAIL"
                                 + (if ($gt.last // "") != "" then " · last: \($gt.last)" else "" end)
@@ -326,6 +371,25 @@ view_build() {
           # the gates merge.sh found ready at this head, while they still wait
           | (if ($l | lstatus) != "open" or $sec == "needs" or $is_merged or ($l.mergecheck.head // "") != $l.branch_head then ""
              else [($l.mergecheck.start // [])[] | select($l.nodes[.].status == "waiting") | "start gate \(.) (gate.sh --detach)"] | join(", ") end) as $next
+          # the answers of today, over every question of the lane file (one question counts once, by its
+          # last answer): by the user, by AFK, with no author (before lane.sh answer --by), withdrawn;
+          # and every wait of the user'"'"'s answers, sorted (at most 500, with wait_total when more)
+          | ([($l.questions // [])[] | select(.answer != null) | . + {_at: (.answered_at | epoch)}
+              | select(._at != null and ._at >= $win.day_start)]) as $today
+          | ([$today[] | select(.withdrawn == true or ((.answer | tostring) | startswith("(withdrawn")))] | length) as $wd
+          | ([$today[] | select((.withdrawn == true or ((.answer | tostring) | startswith("(withdrawn"))) | not)]) as $ans
+          | ([$ans[] | select(.answered_by == "user")]) as $au
+          | ([$au[] | ((.asked_at // .at) | epoch) as $from | select($from != null) | {a: ._at, w: ([._at - $from, 0] | max)}] | sort_by(.a) | map(.w)) as $user_waits
+          | ({answered_user: ($au | length), answered_afk: ([$ans[] | select(.answered_by == "afk")] | length),
+              answered_unknown: ([$ans[] | select((.answered_by // "") | IN("user", "afk") | not)] | length), withdrawn: $wd,
+              wait_s_user: ($user_waits | .[-500:] | sort)}
+             + (if ($user_waits | length) > 500 or ($user_waits | length) < ($au | length) then {wait_total: ($au | length)} else {} end)) as $astats
+          # the end states the lane entered today, from its history: "state <from> -> <to>: ..." and "lane closed";
+          # lane close writes both a "lane closed" and a "state ... -> closed" line: one entry
+          | ([($l.history // [])[] | strings
+              | ((capture("^(?<t>\\S+) state \\S+ -> (?<to>done|merged|closed)(:|$)")?) // (capture("^(?<t>\\S+) lane closed( |$)")? | . + {to: "closed"}))
+              | select(((.t | epoch) // 0) >= $win.day_start) | {to, at: .t}]
+             | reduce .[] as $e ([]; if length > 0 and .[-1].to == $e.to then . else . + [$e] end)) as $entered
           | {view_version: 1, lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
              question: (if $q != "" then $q else ($asks | join("; ")) end),
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
@@ -334,7 +398,8 @@ view_build() {
              branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              recorded_pr: $pr, waiting_merge: $waits, next: $next,
-             questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), asked_at: (.asked_at // null),
+             stats_window: $win, runs_hourly: $hourly, answer_stats: $astats, entered_today: $entered,
+             questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), at: (.at // null), asked_at: (.asked_at // null),
                  title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]), waits: waits_for_user($afkids)}],
              # each live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions
              asks: [$nodes[] | select(.drift.kind == "question") | (.drift.ask // .drift.ref // "") as $t

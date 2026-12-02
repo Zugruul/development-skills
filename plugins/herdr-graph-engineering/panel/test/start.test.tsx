@@ -26,7 +26,7 @@ import {OK} from './ok.js';
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 const lane = (name: string): Lane => FIXTURE.lanes.find((l) => l.lane === name) as Lane;
 const q7: Lane = {...lane('checkout-retry'), questions: [{id: 7, node: 'impl', kind: 'decision', asked_at: '2026-11-30T21:31:00Z', title: 'Retry or fail?', text: 'Retry the capture, or fail the order?'}]};
-const NEED: OrchestratorNeed = {session: 'graph', id: 3, title: 'Reload the plugins', text: 'Reload the plugins so the new version runs', prompts: ['/reload-plugins'], at: '2026-11-30T21:40:00Z', orchestrator: 'graph-main'};
+const NEED: OrchestratorNeed = {session: 'graph', id: 3, title: 'Reload the plugins', text: 'Reload the plugins so the new version runs', prompts: [], at: '2026-11-30T21:40:00Z', orchestrator: 'graph-main'}; // no prompt: [start] (test/send.test.tsx has the [send] need)
 const SNAP: ViewSnapshot = {...FIXTURE, needs: [NEED], lanes: FIXTURE.lanes.map((l) => (l.lane === 'checkout-retry' ? q7 : l))};
 
 function ctxFor(state: PanelState, columns = 80): Context {
