@@ -116,7 +116,7 @@ view_build() {
                     else . end
                 else
                     (if ($h | test("^\\S+ (failed|done changes)( |$)|^\\S+ claim rejected: ")) then .cause = $h else . end)
-                    | if ($h | test("^\($n) (done|failed)( |$)| failed, retry \($n) ")) then .ended = true else . end
+                    | if ($h | test("^\($n) (done|failed)( |$)| (failed|asked for changes), retry \($n) ")) then .ended = true else . end
                 end);
         # $nodes: the shown nodes of the lane; the time limit counts only while none of them works
         def stuck($l; $nodes):

@@ -136,7 +136,7 @@
 #                                                 paused --until and queued --after that name it. Refused while a
 #                                                 node is starting. Agents, tabs, worktree and branch keep their
 #                                                 exact names (the lane owns them by id).
-#   lane.sh transition --lane L --to STATE --reason TEXT [--closed]
+#   lane.sh transition --lane L --to STATE --reason TEXT [--closed]   (the same STATE: only its reason, from the engine)
 #                                                 move the lane's state (src/state.sh, plan table D). Refused (BAD
 #                                                 MOVE, exit 6) outside the engine (no HERDR_GRAPH_IN_TICK), when the
 #                                                 table has no such move, for closed without --closed (a file in
@@ -847,7 +847,7 @@ retry)
         | .nodes |= with_entries(if (.key | IN($reset[])) then .value.status = "waiting" | del(.value.result) | del(.value.exit) else . end)
         | .nodes[$to].retries += 1
         | .round = ((.round // 0) + 1)' \
-        "$node failed, retry $to $((done_retries + 1))${max:+/$max}" --arg to "$to" --arg n "$node" --argjson sums "$(goal_sums "$file")"
+        "$node $([ "$got" = changes ] && echo "asked for changes" || echo failed), retry $to $((done_retries + 1))${max:+/$max}" --arg to "$to" --arg n "$node" --argjson sums "$(goal_sums "$file")"
     printf 'RETRY %s %s %s%s\n' "$lane" "$to" "$((done_retries + 1))" "${max:+/$max}" ;;
 ask)
     need_lane
@@ -1232,9 +1232,16 @@ transition)
     case " $LANE_STATES " in *" $to "*) ;; *) die "--to must be one of: $LANE_STATES" 2 ;; esac
     from="$(yq -r '.state // ""' "$file")"
     [ -n "$from" ] || die "NOT MIGRATED: lane $lane has no state; engine.sh migrate first" 6
-    [ "$from" != "$to" ] || { printf 'SAME %s %s\n' "$lane" "$to"; exit 0; }
     # only the engine moves a lane by facts: it calls this with HERDR_GRAPH_IN_TICK=1
-    [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "BAD MOVE: only engine.sh moves lane $lane (engine.sh tick, close, or restore.sh)" 6
+    [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || [ "$from" = "$to" ] || die "BAD MOVE: only engine.sh moves lane $lane (engine.sh tick, close, or restore.sh)" 6
+    if [ "$from" = "$to" ]; then
+        # the same state with a new reason (the current node moved on): the reason follows, one history line
+        if [ -n "${HERDR_GRAPH_IN_TICK:-}" ] && [ "$reason" != "$(yq -r '.state_reason // ""' "$file")" ]; then
+            update '.state_reason = $r' "reason: $reason" --arg r "$reason"
+            printf 'REASON %s %s: %s\n' "$lane" "$to" "$reason"
+        else printf 'SAME %s %s\n' "$lane" "$to"; fi
+        exit 0
+    fi
     # closed only for a file already in closed/ (engine.sh close, then lane.sh close), whatever its state was
     if [ "$to" = closed ]; then
         [ "$closed" -eq 1 ] || die "BAD MOVE: lane $lane closes only through engine.sh close" 6

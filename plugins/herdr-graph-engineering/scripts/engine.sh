@@ -1033,6 +1033,16 @@ reconcile() {
         moves=$((moves + 1))
         MOVED=1
     done
+    # the same state, another current node (impl done, the tests run): the reason follows (desync)
+    if [ "$c" -eq 0 ] && lj="$(read_json "$f" 2>/dev/null)"; then
+        case "$(jq -r '.state // ""' <<<"$lj")" in planning | working | reviewing)
+            to="$(reason_for "$lj" "$(jq -r .state <<<"$lj")" "$ve")"
+            case "$to" in "current node "* | "every node finished")
+                [ "$to" = "$(jq -r '.state_reason // ""' <<<"$lj")" ] ||
+                    lane_sh transition --repo "$r" --lane "$n" --to "$(jq -r .state <<<"$lj")" --reason "$to" >/dev/null ;;
+            esac ;;
+        esac
+    fi
     # a pr: draft or pr: ready lane is DONE before its PR merges: a later merge settles it once (E.1, E.2)
     if [ "$c" -eq 0 ] && read_json "$f" 2>/dev/null | jq -e "$STATE_JQ$DONE_JQ"' .state == "done" and settled and (.settled // null) == null
             and ([(.history // [])[] | select(test("settled: the PR merged"))] | length) == 0' >/dev/null; then
