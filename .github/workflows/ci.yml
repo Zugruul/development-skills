@@ -30,11 +30,37 @@ jobs:
           shellcheck -x "${files[@]}"
 
       - name: plugin tests
+        # herdr-graph-engineering's suite runs in the herdr-graph-tests jobs below, split over 8 machines
         run: |
           git config --global user.email ci@example.com
           git config --global user.name ci
-          for t in plugins/*/tests/run-tests.sh; do bash "$t"; done
+          for t in plugins/*/tests/run-tests.sh; do
+            case "$t" in plugins/herdr-graph-engineering/*) continue ;; esac
+            bash "$t"
+          done
           bash .github/tests/run-tests.sh
+
+  herdr-graph-tests:
+    # the herdr-graph-engineering suite, one eighth per job (run-tests.sh --shard), each job's
+    # sections in parallel on its CPUs; together they are the whole suite
+    name: herdr-graph tests ${{ matrix.shard }}/8
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: herdr-graph-engineering tests
+        # the runner stops a section after this many seconds; CI machines are slower
+        env:
+          HERDR_GRAPH_TEST_TIMEOUT: 1800
+        run: |
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+          bash plugins/herdr-graph-engineering/tests/run-tests.sh --shard ${{ matrix.shard }}/8
 
   validate-manifests:
     runs-on: ubuntu-latest

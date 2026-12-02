@@ -28,7 +28,7 @@ bpr() { # lane number draft ci: the lane's open pull request (its head follows t
         '. + {("https://github.com/o/r/pull/\($n)"): {number: $n, url: "https://github.com/o/r/pull/\($n)", state: "OPEN", isDraft: $d, isCrossRepository: false, headRefName: $b, headRefOid: "0", baseRefName: "main", reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: [{__typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: $c}], createdAt: "2999-01-01T00:00:00Z"}}' \
         "$B_TMP/gh.json" >"$B_TMP/gh.json.tmp" && mv "$B_TMP/gh.json.tmp" "$B_TMP/gh.json"
 }
-blane() { # lane number [file]: a solo lane, its change pushed (no version bump), impl done, gate never run
+blane() { # lane number [file]: a solo lane, its change pushed (no version bump), impl done, its gate true passed at once by the engine (#716), so it is landable
     git -C "$B_REPO" worktree add -q -b "fix/$1" "$B_TMP/wt-$1" main
     echo "$1" >"$B_TMP/wt-$1/plugins/demo/${3:-$1.sh}" && git -C "$B_TMP/wt-$1" add -A && git -C "$B_TMP/wt-$1" commit -qm "fix: $1"
     git -C "$B_TMP/wt-$1" push -q origin "fix/$1" 2>/dev/null
@@ -60,7 +60,7 @@ check "the draft is marked ready" "pr ready https://github.com/o/r/pull/7" "$(ca
 check "the bumped head is merged" "pr merge https://github.com/o/r/pull/7 --squash --match-head-commit $(git --git-dir="$B_TMP/origin.git" rev-parse fix/go)" "$(cat "$B_TMP/gh.log")"
 check_absent "never --admin" "--admin" "$(cat "$B_TMP/gh.log")"
 check_absent "never deletes the branch" "--delete-branch" "$(cat "$B_TMP/gh.log")"
-check "the lane is merged at once (then done: no agent is live)" "state working -> merged: PR #7 merged" "$(bl go '.history | join("\n")')"
+check "the lane is merged at once (then done: no agent is live)" "state landable -> merged: PR #7 merged" "$(bl go '.history | join("\n")')"
 check "its history names the user's words" "merged by the user's word, checks bypassed: merge now, I accept it" "$(bl go '.history | join("\n")')"
 check_absent "the view no longer shows it working" "working" "$(jq -r '.. | objects | select(.lane? == "go") | .state // empty' "$B_DIR/view.json" 2>/dev/null)"
 check "the view has the lane" "done" "$(jq -r '.. | objects | select(.lane? == "go") | .state // empty' "$B_DIR/view.json" 2>/dev/null)"
@@ -93,7 +93,7 @@ out="$(bd merge sweep --repo "$B_REPO" --lane slow --lane fast --lane nope --byp
 check "an unknown lane waits" "WAIT nope no such lane" "$out"
 check "the high-priority lane merges first" "MERGED fast https://github.com/o/r/pull/11 (checks bypassed by the user)
 MERGED slow https://github.com/o/r/pull/10 (checks bypassed by the user)" "$(grep '^MERGED' <<<"$out")"
-check "both lanes moved to merged" " -> merged: PR #11 merged  -> merged: PR #10 merged" "$(bl fast '.history[] | select(test("-> merged"))' | sed "s/.*state working//") $(bl slow '.history[] | select(test("-> merged"))' | sed "s/.*state working//")"
+check "both lanes moved to merged" " -> merged: PR #11 merged  -> merged: PR #10 merged" "$(bl fast '.history[] | select(test("-> merged"))' | sed "s/.*state landable//") $(bl slow '.history[] | select(test("-> merged"))' | sed "s/.*state landable//")"
 check "docs: the settings reference names the flag" "--bypass-checks" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 check "docs: the orchestrate skill names the flag" "--bypass-checks" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 rm -rf "${B_TMP:?}"

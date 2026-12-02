@@ -42,7 +42,9 @@ for missing in quick base remote; do
     done
     at "a lane without $missing is refused" 2 "MISSING INPUT: $missing" at_new "no-$missing" "${args[@]}"
 done
-at_new g "${AT_IN[@]}" >/dev/null 2>&1
+# a gate of "true" passes at once (engine.sh start_ready, #716): lane g runs a real gate, so the
+# order shows tests ready after commits (no workspace: the engine opens no gate tab)
+at_new g "${AT_IN[@]}" --gate "bash build.sh" >/dev/null 2>&1
 check "the implementer brief names the base and the push remote" "add a thing. Base ref: main. Push remote: origin" "$(at_lf g '.graph.impl.brief')"
 check_absent "and holds no copy of the quick command" "build.sh" "$(at_lf g '.graph.impl.brief')"
 check "the quick command is a lane input" "bash build.sh" "$(at_lf g '.inputs.quick')"
@@ -58,7 +60,7 @@ at_done() { at_node_done g "$1" "${2:-pass}"; }
 at_ready() { a_ ready --repo "$AT_REPO" --lane g; }
 check "at the start only the empty draft pull request is ready" "READY open pr draft" "$(at_ready)"
 check_rc "and nothing else" 1 "$(at_ready | grep -c .)"
-for step in "open|READY impl agent atomic-implementer" "impl|READY publish pr draft" "publish|READY commits gate" "commits|READY tests gate true" "tests|READY review agent reviewer"; do
+for step in "open|READY impl agent atomic-implementer" "impl|READY publish pr draft" "publish|READY commits gate" "commits|READY tests gate bash build.sh" "tests|READY review agent reviewer"; do
     at_done "${step%%|*}"
     check "after ${step%%|*}" "${step#*|}" "$(at_ready)"
     check_rc "after ${step%%|*}: one node" 1 "$(at_ready | grep -c .)"

@@ -49,6 +49,8 @@ bx session set --key pane --value w1:p1 >/dev/null
 bx session set --key orchestrator --value graph >/dev/null
 bx lane new --repo "$B_REPO" --lane bf --pattern investigate --idea x --owner graph >/dev/null
 bx lane node --repo "$B_REPO" --lane bf --node investigate --status running --agent claude-bf >/dev/null
+# nudged once already (engine.sh nudge_stopped, #716): a said stopped stays said
+lane_nudged_fixture bx "$B_REPO" bf investigate
 
 echo "== busy finish: a RESULT line with a shell and a monitor still running is seen at once =="
 blook; bresult "footer and agent list"

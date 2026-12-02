@@ -288,7 +288,10 @@ view_build() {
           | [ $order[] as $n | select(($l | lstatus) == "open" and ($l.state // "") == "landable" and (($l.graph[$n].gate // null) | type) == "string"
                 and (($l.graph[$n].gate | gsub("^\\s+|\\s+$"; "")) | IN("true", ":")) and (($l.nodes[$n].status // "") != "skipped"))
               | "\($n): gate true runs no check; the lane can land with no local check (pass a real gate: lane.sh set --key gate)" ] as $true_att
-          | ($real + $gate_att + $merge_att + [$stuck | select(. != "")] + $conflict_att + $true_att
+          # a gate the engine skipped while the gates setting is off (session.sh setting gates)
+          | [ $order[] as $n | select(($l | lstatus) == "open" and ($l.nodes[$n].status // "") == "skipped" and ($l.nodes[$n].by // "") == "setting")
+              | "\($n): gate skipped (gates off)" ] as $gates_att
+          | ($real + $gate_att + $merge_att + [$stuck | select(. != "")] + $conflict_att + $true_att + $gates_att
              + [$afk[] | "\(if (.node // "") != "" then .node else "done check" end): AFK decides this human node; nothing waits for you"]) as $att
           # an open question that waits for the user (waits_for_user, src/state.sh: the same rule as the panel)
           | (if ($l | has("questions")) then

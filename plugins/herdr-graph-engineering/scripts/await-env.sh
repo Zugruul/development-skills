@@ -71,10 +71,12 @@ enc() { jq -rn --arg v "$1" '$v | @uri'; }
 look() {
     local out id st
     if [ "$kind" = deployment ]; then
-        out="$(gh_call api "repos/$nwo/deployments?sha=$sha&environment=$(enc "$name")" 2>/dev/null)" || { echo "WAIT the deployments could not be read"; return; }
+        gh_read "$repo" api "repos/$nwo/deployments?sha=$sha&environment=$(enc "$name")" || { echo "WAIT the deployments could not be read: $GH_ERR"; return; }
+        out="$GH_OUT"
         id="$(jq -r '[.[]? | .id] | max // empty' <<<"$out" 2>/dev/null)"
         [ -n "$id" ] || { echo "WAIT no deployment of $sha to $name yet"; return; }
-        out="$(gh_call api "repos/$nwo/deployments/$id/statuses" 2>/dev/null)" || { echo "WAIT the deployment's status could not be read"; return; }
+        gh_read "$repo" api "repos/$nwo/deployments/$id/statuses" || { echo "WAIT the deployment's status could not be read: $GH_ERR"; return; }
+        out="$GH_OUT"
         st="$(jq -r '.[0].state // ""' <<<"$out" 2>/dev/null)"
         case "$st" in
             success) printf 'READY %s\n' "$(jq -r --arg u "$url" '.[0].environment_url // "" | if . == "" then $u else . end' <<<"$out")" ;;
@@ -82,7 +84,8 @@ look() {
             *) echo "WAIT deployment $id to $name: ${st:-no status}" ;;
         esac
     else
-        out="$(gh_call api "repos/$nwo/commits/$sha/check-runs?check_name=$(enc "$name")" 2>/dev/null)" || { echo "WAIT the check runs could not be read"; return; }
+        gh_read "$repo" api "repos/$nwo/commits/$sha/check-runs?check_name=$(enc "$name")" || { echo "WAIT the check runs could not be read: $GH_ERR"; return; }
+        out="$GH_OUT"
         st="$(jq -r '(.check_runs // [])[0] | if . == null then "" else "\(.status) \(.conclusion // "")" end' <<<"$out" 2>/dev/null)"
         case "$st" in
             "completed success") printf 'READY %s\n' "$url" ;;

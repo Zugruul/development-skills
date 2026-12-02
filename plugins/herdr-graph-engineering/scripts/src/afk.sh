@@ -51,6 +51,7 @@ setting_state() {
     local v
     [ "$1" != closeonmerge ] || { closeonmerge_state "$2" "$3" "$4"; return 0; }
     [ "$1" != prune ] || { prune_state "$2" "$3" "$4"; return 0; }
+    [ "$1" != gates ] || { gates_state "$2" "$3" "$4"; return 0; }
     v="$(toggle_state "$1" "$2" "$3" "$4")"
     if [ "$v" = off ] && [ -n "$3" ] && ! session_json "$2" | jq -e --arg k "$1" '(.[$k].session // "") == "off"' >/dev/null 2>&1; then
         [ "$(repo_setting "$1" "$3" 2>/dev/null)" != on ] || v="on (repository file)"
@@ -77,6 +78,16 @@ prune_state() { # session, repo root, lane
     case "$v" in "on "* | "off "*) printf '%s\n' "$v"; return 0 ;; esac
     if session_json "$1" | jq -e '(.prune.session // "") == "off"' >/dev/null 2>&1; then echo "off (session)"
     elif [ "${HERDR_GRAPH_PRUNE:-}" = off ]; then echo "off (user)"
+    else echo "on (default)"; fi
+}
+
+# gates (each ready gate node runs; off: the engine records it skipped by the setting, "gates off",
+# and merge.sh counts that skip as passed): on by default; only the user's command turns it off.
+gates_state() { # session, repo root, lane
+    local v
+    v="$(toggle_state gates "$1" "$2" "$3")"
+    case "$v" in "on "* | "off "*) printf '%s\n' "$v"; return 0 ;; esac
+    if session_json "$1" | jq -e '(.gates.session // "") == "off"' >/dev/null 2>&1; then echo "off (session)"
     else echo "on (default)"; fi
 }
 

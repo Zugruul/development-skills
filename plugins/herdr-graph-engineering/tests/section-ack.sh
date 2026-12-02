@@ -84,6 +84,7 @@ lane_close_fixture ks "$K_REPO" z >/dev/null; lane_close_fixture ks "$K_REPO" a 
 
 echo "== ack: a stopped agent =="
 klane s; kagent s idle 'thinking'
+lane_nudged_fixture ks "$K_REPO" s investigate # nudged once already (#716): the stopped stays the orchestrator's
 K_CLOCK=2002000; krec
 check "stopped" "s/investigate stopped" "$(kat 2002040)"
 kack --lane s >/dev/null
