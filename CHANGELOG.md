@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.65.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): panel UX PR 1 - fixes, click targets, buttons, tabs and [start] (#712) (`b34a09fd`)
+
 ### v0.64.2 — 2026-12-02
 
 - fix(herdr-graph-engineering): tool output and a NEED line settled later in the turn are no ask (#704) (`0a7954e7`)
