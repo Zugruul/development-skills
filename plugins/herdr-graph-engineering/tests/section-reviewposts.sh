@@ -23,7 +23,7 @@ rpp() { yq -o=json "$PLUGIN/patterns/$1.yaml" | jq -r "$2"; }
 rpn() { rp lane node --repo "$RP_REPO" "$@" >/dev/null; }
 rpready() { rp ready --repo "$RP_REPO" --lane "$1"; }
 printf '%s' '{"tabs":{}}' >"$RP_TMP/state.json"
-printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true}}' "$RP_PR" "$RP_PR" >"$RP_TMP/gh.json"
+printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true, "headRefOid": "%s"}}' "$RP_PR" "$RP_PR" "$RP_HEAD" >"$RP_TMP/gh.json"
 echo "# Draft" >"$RP_TMP/posting.md"
 printf '## Review: x\n\n**1 finding:** 0 critical, 1 major, 0 minor.\n\n<details>\n<summary>🤖 Prompt for AI Agents (all findings)</summary>\n\n```\nYou are fixing review findings on pull request #5.\n```\n\n</details>\n' >"$RP_TMP/summary.md"
 rp session set --key pane --value w1:p1 >/dev/null
@@ -172,20 +172,57 @@ rpapi COMMENTED "$RP_HEAD" "$summary" 'map(if .id == 7 then .body = "other" else
 check "a reply with another body is refused" "POST BAD: the body of reply 7 is not the posting file's reply to $RP_PR#discussion_r3" "$(rpcheck --reply 7)"
 rpapi COMMENTED "$RP_HEAD" "$summary" '. + [{id: 14, user: {login: "me"}, path: "a.sh", line: 4, body: "more", in_reply_to_id: 3, created_at: $new, pull_request_review_id: 101, html_url: ($pr + "#discussion_r14")}]'
 check "a reply not in the posting file is refused" "POST BAD: reply 14 is not in the posting file" "$(rpcheck --reply 7 --reply 14)"
+# a malformed or incomplete posting file is refused before any comparison (round 2, class 1)
+rpvar() { sed "$1" "$RP_TMP/posting2.md" >"$RP_TMP/posting3.md"; }
+rpcheck3() { rp post-check --repo "$RP_REPO" --lane pc --node review-post --review 99 --summary "$RP_TMP/summary.md" --posting "$RP_TMP/posting3.md" "$@"; }
 rpapi COMMENTED "$RP_HEAD" "$summary"
-printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": false}}' "$RP_PR" "$RP_PR" >"$RP_TMP/gh.json"
+rpvar '/^## Findings$/,/^## Unconfirmed$/{/^## Unconfirmed$/!d}'
+check "a posting file without its Findings section is refused" "POST BAD: the posting file has no ## Findings section" "$(rpcheck3 --reply 7)"
+rpvar '/^## Replies$/,/^## Findings$/{/^## Findings$/!d}'
+check "a posting file without its Replies section is refused" "POST BAD: the posting file has no ## Replies section" "$(rpcheck3 --reply 7)"
+rpapi COMMENTED "$RP_HEAD" "$summary" '[.[] | select(.id != 11)]'
+rpvar 's/^- Where: `a.sh`, lines 3-4.*/- Where: a.sh:3-4/'
+check "a malformed Where line is refused, though no comment was posted for it" 'POST BAD: finding "Unquoted path breaks the copy" has no Where line with a file and lines' "$(rpcheck3 --reply 7)"
+rpvar '/^- Where: `a.sh`/d'
+check "a missing Where line is refused" 'POST BAD: finding "Unquoted path breaks the copy" has no Where line with a file and lines' "$(rpcheck3 --reply 7)"
+rpapi COMMENTED "$RP_HEAD" "$summary"
+rpvar 's/^\*\*🟡 Minor.*//; s/^Fix: add a test for the empty list in t.sh.$//'
+check "a finding without a comment body is refused" 'POST BAD: finding "No test for the empty list" has no comment body' "$(rpcheck3 --reply 7)"
+rpvar '/^## Findings$/a stray text'
+check "text outside a finding is refused" "POST BAD: the ## Findings section holds text outside a ### item" "$(rpcheck3 --reply 7)"
+rpvar "s|^### $RP_PR#discussion_r3\$|### the earlier thread|"
+check "a reply without a comment URL is refused" 'POST BAD: reply "the earlier thread" names no review comment URL' "$(rpcheck3 --reply 7)"
+rpvar '/^Verdict: /{n;d}'
+check "a reply without its text is refused" "POST BAD: the reply to $RP_PR#discussion_r3 has no text" "$(rpcheck3 --reply 7)"
+rpvar 's/^Reviewed at .*//'
+check "a posting file without its reviewed head is refused" 'POST BAD: the posting file has no "Reviewed at <commit>" line' "$(rpcheck3 --reply 7)"
+rpvar "s/^Reviewed at $RP_HEAD/Reviewed at 1234567/"
+check "a posting file of another head is refused" "POST BAD: the posting file was reviewed at 1234567, not the reviewed head $RP_HEAD" "$(rpcheck3 --reply 7)"
+grep -v 'Prompt for AI Agents' "$RP_TMP/summary.md" >"$RP_TMP/summary3.md"
+rpapi COMMENTED "$RP_HEAD" "$(cat "$RP_TMP/summary3.md")"
+check "a summary without its fix prompt is refused" 'POST BAD: the summary has no "Prompt for AI Agents" block' "$(rp post-check --repo "$RP_REPO" --lane pc --node review-post --review 99 --summary "$RP_TMP/summary3.md" --posting "$RP_TMP/posting2.md" --reply 7)"
+# the pull request's head moved since the review: a new round (round 2, class 4)
+rpapi COMMENTED "$RP_HEAD" "$summary"
+printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true, "headRefOid": "fffffff"}}' "$RP_PR" "$RP_PR" >"$RP_TMP/gh.json"
+check "a pull request whose head moved is refused" "POST BAD: the pull request head is at fffffff, not the reviewed head $RP_HEAD: a new review round must run" "$(rpcheck --reply 7)"
+printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true}}' "$RP_PR" "$RP_PR" >"$RP_TMP/gh.json"
+check "an unknown pull request head is refused" "POST BAD: the pull request head is unknown" "$(rpcheck --reply 7)"
+printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true, "headRefOid": "%s"}}' "$RP_PR" "$RP_PR" "$RP_HEAD" >"$RP_TMP/gh.json"
+rpapi COMMENTED "$RP_HEAD" "$summary"
+printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": false, "headRefOid": "%s"}}' "$RP_PR" "$RP_PR" "$RP_HEAD" >"$RP_TMP/gh.json"
 rp lane facts --repo "$RP_REPO" --lane pc --key pr --value "{\"url\": \"$RP_PR\", \"state\": \"OPEN\", \"isDraft\": true}" >/dev/null
 check "a draft marked ready is refused" "POST BAD: the pull request's draft flag changed (was true)" "$(rpcheck --reply 7)"
-printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true}}' "$RP_PR" "$RP_PR" >"$RP_TMP/gh.json"
+printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true, "headRefOid": "%s"}}' "$RP_PR" "$RP_PR" "$RP_HEAD" >"$RP_TMP/gh.json"
 rp lane facts --repo "$RP_REPO" --lane pc --key pr --value "{\"url\": \"$RP_PR\", \"state\": \"OPEN\", \"isDraft\": false}" >/dev/null
 check "a ready pull request made draft is refused" "POST BAD: the pull request's draft flag changed (was false)" "$(rpcheck --reply 7)"
 rp lane facts --repo "$RP_REPO" --lane pc --key pr --value "{\"url\": \"$RP_PR\", \"state\": \"OPEN\", \"isDraft\": true}" >/dev/null
 check_absent "nothing is recorded while it is bad" "pullrequestreview" "$(rpl pc '.nodes["review-post"].posted // "" | tostring')"
 # a good post, with another reviewer's earlier approval at the same head
-rpapi COMMENTED "$RP_HEAD" "$summary" . '. + [{id: 96, user: {login: "bot"}, state: "APPROVED", commit_id: $h, submitted_at: $old}]'
+rpapi COMMENTED "$RP_HEAD" "$summary" . '. + [{id: 96, user: {login: "bot"}, state: "APPROVED", commit_id: $h, submitted_at: $old}, {id: 95, user: {login: "me"}, state: "APPROVED", commit_id: $h, submitted_at: $old}]'
 : >"$RP_TMP/gh.log"
 out="$(rpcheck --reply 7)"
 check "a good post passes" "POST OK pc review-post $RP_PR#pullrequestreview-99 (2 inline, 1 replies)" "$out"
+check_absent "the same account's approval from before the post is not this post's" "review 95" "$out"
 check "another reviewer's approval at the head is named, not refused" "NOTE: review 96 by bot at the reviewed head is APPROVED (not this post)" "$out"
 check "the reviews are read on every page" "1" "$(grep -c 'pulls/5/reviews --paginate' "$RP_TMP/gh.log")"
 check "and the review comments" "1" "$(grep -c 'pulls/5/comments --paginate' "$RP_TMP/gh.log")"
@@ -363,6 +400,109 @@ rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
 bf="$(rpbrief pr2 review)"
 check "a plan review starts" "pr2-review" "$bf"
 check "and gets no posting format" "0" "$(grep -c '^## Pull request review$' "$bf" 2>/dev/null)"
+
+echo "== reviewposts: no step after a review runs while its post runs (round 2, class 3) =="
+printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true, "headRefOid": "%s"}}' "$RP_PR" "$RP_PR" "$RP_HEAD" >"$RP_TMP/gh.json"
+rplane pg preview "$RP_PR"
+for nd in plan review approve impl impl-review; do rpn --lane pg --node "$nd" --status "done" --result pass --ref "$RP_TMP/posting.md"; done
+rpn --lane pg --node impl-review-post --status running --agent claude-pg-impl-review-post
+out="$(rpready pg)"
+check_absent "the preview gate does not start while the post runs" "READY tests" "$out"
+check "and says why" "NOTHING READY (posting first: impl-review-post posts the round of impl-review)" "$out"
+out="$(rp lane node --repo "$RP_REPO" --lane pg --node tests --status running)"; rc=$?
+check_rc "lane.sh refuses to start it by hand" 6 "$rc"
+check "with the post step" "POST FIRST: impl-review-post" "$out"
+rpn --lane pg --node tests --status failed --exit 1
+out="$(rp lane retry --repo "$RP_REPO" --lane pg --node tests)"; rc=$?
+check_rc "a failed gate's retry that resets the review waits for the post" 6 "$rc"
+check "and names it" "POST FIRST: impl-review-post" "$out"
+check_absent "the tick routes no such retry" "DO pg retry tests" "$(rp engine tick --repo "$RP_REPO" --no-gh)"
+cat >"$RP_TMP/cg.yaml" <<'EOF'
+when: "test: a custom graph with a gate after a posted review"
+inputs: [idea]
+nodes:
+  impl:
+    agent: implementer
+    access: write
+    brief: "{idea}"
+  review:
+    agent: reviewer
+    access: read
+    needs: [impl]
+    brief: "review"
+    retry: { to: impl, on: changes }
+  post:
+    agent: poster
+    needs: [review]
+    brief: "post"
+  check:
+    gate: "true"
+    needs: [review]
+    when: pass
+    retry: { to: impl, on: fail }
+done:
+  - report
+EOF
+rp lane new --repo "$RP_REPO" --lane cg --pattern-file "$RP_TMP/cg.yaml" --idea x --branch feat/rp >/dev/null
+rp lane set --repo "$RP_REPO" --lane cg --key pr --value "$RP_PR" >/dev/null
+rpn --lane cg --node impl --status "done" --result pass
+rpn --lane cg --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
+rpn --lane cg --node post --status running --agent claude-cg-post
+check_absent "a custom graph's gate waits for the post too" "READY check" "$(rpready cg)"
+
+echo "== reviewposts: the review head is the head at the review start (round 2, class 4) =="
+git -C "$RP_REPO" branch feat/hd
+HD_A="$(git -C "$RP_REPO" rev-parse feat/hd)"
+rp lane new --repo "$RP_REPO" --lane hd --pattern pair --idea x --gate true --branch feat/hd >/dev/null
+rp lane set --repo "$RP_REPO" --lane hd --key pr --value "$RP_PR" >/dev/null
+rpn --lane hd --node impl --status "done" --result pass
+rpn --lane hd --node tests --status "done" --result pass
+rpn --lane hd --node review --status running --agent claude-hd-review
+check "the review start records the head" "$HD_A" "$(rpl hd '.nodes.review.start_head')"
+HD_B="$(git -C "$RP_REPO" commit-tree -p "$HD_A" -m moved "$HD_A^{tree}")"
+git -C "$RP_REPO" update-ref refs/heads/feat/hd "$HD_B"
+out="$(rp lane node --repo "$RP_REPO" --lane hd --node review --status "done" --result changes --ref "$RP_TMP/posting.md" --head "$HD_B")"; rc=$?
+check_rc "a review done at another head than its start is refused" 6 "$rc"
+check "and named" "HEAD MISMATCH: review" "$out"
+rpn --lane hd --node review --status "done" --result changes --ref "$RP_TMP/posting.md"
+check "the reviewed head is the head at the start, not at the end" "$HD_A" "$(rpl hd '.nodes.review.head')"
+out="$(rpready hd)"
+check_absent "the post step does not start on a moved head" "READY review-post" "$out"
+check "it asks for a new review round" "HOLD review-post (the head moved" "$out"
+
+echo "== reviewposts: the threads file is read again for each review round (round 2, class 2) =="
+printf '[]' >"$RP_TMP/reviews-5.json"
+jq -n '{"repos/o/r/pulls/5/comments": [{id: 3, path: "a.sh", line: 4, body: "first round note", html_url: "u3"}]}' >"$RP_TMP/gh-api.json"
+rplane t2 pair "$RP_PR"
+rpn --lane t2 --node impl --status "done" --result pass
+rpn --lane t2 --node tests --status "done" --result pass
+rpown t2
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+tf1="$(sed -n "s|^- $RP_PR: ||p" "$(rpbrief t2 review)" 2>/dev/null)"
+check "round 1 reads the threads" "first round note" "$(cat "$tf1" 2>/dev/null)"
+jq -n '{"repos/o/r/pulls/5/comments": [{id: 3, path: "a.sh", line: 4, body: "second round note", html_url: "u3"}]}' >"$RP_TMP/gh-api.json"
+rpn --lane t2 --node review --status "done" --result changes --ref "$RP_TMP/posting.md"
+rpn --lane t2 --node review-post --status skipped
+rp lane retry --repo "$RP_REPO" --lane t2 --node review >/dev/null
+rpn --lane t2 --node impl --status "done" --result pass
+rpn --lane t2 --node tests --status "done" --result pass
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+tf2="$(sed -n "s|^- $RP_PR: ||p" "$(rpbrief t2 review)" 2>/dev/null)"
+check "a round after a skipped post reads them again" "second round note" "$(cat "$tf2" 2>/dev/null)"
+check "into another file" "yes" "$([ -n "$tf2" ] && [ "$tf1" != "$tf2" ] && echo yes)"
+rp lane new --repo "$RP_REPO" --lane rr --pattern review --idea x --input pr="$RP_PR" >/dev/null
+rpown rr
+jq -n '{"repos/o/r/pulls/5/comments": [{id: 3, path: "a.sh", line: 4, body: "first run note", html_url: "u3"}]}' >"$RP_TMP/gh-api.json"
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+tf1="$(sed -n "s|^- $RP_PR: ||p" "$(rpbrief rr review)" 2>/dev/null)"
+check "a pr-reviewer reads the threads" "first run note" "$(cat "$tf1" 2>/dev/null)"
+jq -n '{"repos/o/r/pulls/5/comments": [{id: 3, path: "a.sh", line: 4, body: "rerun note", html_url: "u3"}]}' >"$RP_TMP/gh-api.json"
+rpn --lane rr --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
+rpn --lane rr --node review --status waiting
+out="$(rp engine start --repo "$RP_REPO" --lane rr --node review)"
+check "the pr-reviewer runs again" "STARTED rr review" "$out"
+tf2="$(sed -n "s|^- $RP_PR: ||p" "$(rpbrief rr review)" 2>/dev/null)"
+check "a rerun of a pr-reviewer reads them again" "rerun note" "$(cat "$tf2" 2>/dev/null)"
 
 echo "== reviewposts: the documents say it =="
 check "reviews.md: the section" "## Review rounds of a lane" "$(cat "$PLUGIN/references/reviews.md")"
