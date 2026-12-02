@@ -131,7 +131,7 @@ check_rc "preflight: an unknown option is a usage error" 2 "$rc"
 
 # the role runs the preflight, never loops screenshots, and reports an unavailable video once
 # shellcheck disable=SC2016  # literal engine text
-check "engine: a role brief gets the plugin's scripts folder for {scripts}" '{scripts}|$HERE' "$(cat "$PLUGIN/scripts/engine.sh")"
+check "engine: a role brief gets the plugin's scripts folder for {scripts}" '{scripts}|$(newest_scripts)' "$(cat "$PLUGIN/scripts/engine.sh")"
 for s in 'bash {scripts}/video-preflight.sh' "VIDEO READY" "recordVideo" "video unavailable: <reason>" "Never fall back to a screenshot loop" \
     "screenshots only at the checkpoints"; do
     check "video: the role covers '$s'" "$s" "$r"
