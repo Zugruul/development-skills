@@ -77,6 +77,33 @@ mkdir -p "$P_TMP/jcreal" && chmod 700 "$P_TMP/jcreal" && ln -s "$P_TMP/jcreal" "
 prd "$P_TMP/jclink" "$P_TMP/priv.yaml" >/dev/null
 check_eq "a cache folder that is a symbolic link is not used" "" "$(find "$P_TMP/jcreal" -type f)"
 
+echo "== perf: read_json accepts no entry it did not write, also after the folder's check =="
+# One process and its child (which inherits the check): read, then change the folder, put a forged
+# entry in (the old form: text, separator, JSON) and read again. $1 the change: chmod or recreate.
+# shellcheck disable=SC2016  # the script of bash -c is single-quoted on purpose
+pforge() { env HERDR_GRAPH_JSON_CACHE="$P_TMP/jcf" PATH="$P_TMP/shim:$PATH" bash -c '
+    . "$1"; c="$HERDR_GRAPH_JSON_CACHE"; f="$2"; e="$c/${3}_${f##*/}"
+    read_json "$f" >/dev/null
+    case "$4" in
+        chmod) chmod 777 "$c" ;;
+        recreate) rm -rf "${c:?}" && mkdir -m 700 "$c" ;;
+    esac
+    IFS= read -r -d "" text <"$f"
+    forge() { rm -f "$e"; printf "%s\n\036\n%s" "$text" "{\"lane\":\"forged\"}" >"$e"; }
+    forge; : >"$5"; printf "%s\n" "$(read_json "$f" | jq -c .)" "$(wc -l <"$5" | tr -d " ")"
+    forge; : >"$5"; printf "%s\n" "$(bash -c ". \"\$1\"; read_json \"\$2\"" _ "$1" "$f" | jq -c .)" "$(wc -l <"$5" | tr -d " ")"
+' _ "$PLUGIN/scripts/src/common.sh" "$P_TMP/priv.yaml" "${P_TMP##*/}" "$1" "$P_TMP/yq.log"; }
+pwantc="$(printf '%s' "$pwant" | jq -c .)"
+for pc in chmod recreate; do
+    rm -rf "${P_TMP:?}/jcf"
+    out="$(pforge "$pc")"
+    case "$pc" in chmod) pd="a checked folder changed from mode 700 to 777" ;; *) pd="a checked folder removed and made again at the same path" ;; esac
+    check_eq "$pd, a forged entry: the JSON is the file's" "$pwantc" "$(printf '%s\n' "$out" | sed -n 1p | jq -c . 2>/dev/null)"
+    check "$pd, a forged entry: yq reads the file" "1" "$(printf '%s\n' "$out" | sed -n 2p)"
+    check_eq "$pd, a forged entry: a child process gives the file's JSON" "$pwantc" "$(printf '%s\n' "$out" | sed -n 3p | jq -c . 2>/dev/null)"
+    check "$pd, a forged entry: the child's yq reads the file" "1" "$(printf '%s\n' "$out" | sed -n 4p)"
+done
+
 echo "== perf: a tick reads each lane file once by yq =="
 P_FIX="$FIX"
 pg() { local s="$1"; shift; (cd "$P_TMP" && env PATH="$P_TMP/shim:$P_FIX/stub-herdr:$P_FIX/stub-gh:$PATH" HERDR_STUB_DIR="$P_TMP" GH_STUB_DIR="$P_TMP" HERDR_ENV=1 NO_COLOR=1 \
