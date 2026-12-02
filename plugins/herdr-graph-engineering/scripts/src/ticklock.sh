@@ -11,7 +11,9 @@
 #   tick_finish DIR    the holder: releases the lock first (pid file, then the folder), then checks
 #                      the flag; flag present and the lock taken again: returns 0 (run once more),
 #                      else 1. While a live reader waits it returns 1: the reader runs next (its
-#                      tick_run covers the flag), so event requests never starve it
+#                      tick_run covers the flag), so event requests never starve it.
+#                      A reader that leaves at its deadline, or does not take the lock within 1 s,
+#                      hands it back: the holder takes it and runs the flagged request
 # Why no event is lost: a caller writes the flag before it tries the lock, so either its mkdir
 # succeeds, or a holder has the lock after the flag exists and sees it after its rmdir (unless a
 # later run already removed it, and that run started after the event).
@@ -73,6 +75,17 @@ tick_finish() { # dir
     rm -f "$l/pid"
     rmdir "$l" 2>/dev/null
     [ -e "$d/.tick-again" ] || return 1
-    ! tick_waiter "$d" || return 1
+    if tick_waiter "$d"; then
+        # the reader takes the lock within its next polls; a reader that leaves at its deadline,
+        # or never takes it, must not leave the flagged request for the next loop tick
+        local i=0
+        while [ "$i" -lt 10 ]; do
+            sleep 0.1
+            [ ! -d "$l" ] || return 1
+            tick_waiter "$d" || break
+            i=$((i + 1))
+        done
+        [ -e "$d/.tick-again" ] || return 1
+    fi
     tick_take "$d"
 }
