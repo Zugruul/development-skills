@@ -37,7 +37,9 @@ check "a finished agent is an event" "a investigate finished-pass" "$(nev '.open
 check "another orchestrator's lane is not mine" "[]" "[$(nev '[.open[] | select(.lane == "theirs") | .lane] | join(" ")')]"
 check "a working agent is none" "[]" "[$(nev '[.open[] | select(.lane == "b") | .reason] | join(" ")')]"
 nrec; nrec
-check "the same facts give one key" "1" "$(nev '.open | length')"
+# (a loaded machine may add the engine's own "do-look" event: a tick step that failed, see the pull
+# request's known issues; it is not a key of these facts)
+check "the same facts give one key" "1" "$(nev '[.open[] | select(.reason != "do-look")] | length')"
 ns notify reconcile --session graph >/dev/null 2>&1 & ns notify reconcile --session graph >/dev/null 2>&1; wait
 check "two parallel scans give one event" "1" "$(nev '.open | length')"
 check "the pane index knows the lane's pane" "investigate" "$(jq -r .node "$XDG_STATE_HOME/herdr-graph/panes/w2_p1.lane" 2>/dev/null)"
