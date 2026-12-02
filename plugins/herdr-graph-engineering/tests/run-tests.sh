@@ -2,7 +2,8 @@
 # run-tests.sh -- runs the plugins/herdr-graph-engineering test suite.
 #
 #   run-tests.sh [--jobs N] [--timeout S] [SECTION ...]
-#       Runs every section-*.sh, the largest first (or only the SECTIONs named: "gate", "section-gate" or a path),
+#       Runs every section-*.sh, the largest first (or only the SECTIONs named: "gate", "section-gate" or a path);
+#       a section marked "# run-tests: alone" (a timing bench) runs last, by itself;
 #       each in its own process with its own scratch folder, at most N at a time (default: the
 #       CPU count; HERDR_GRAPH_TEST_JOBS). Each section has a hard time limit of S seconds
 #       (default 900; HERDR_GRAPH_TEST_TIMEOUT): past it, its processes are stopped and it is one
@@ -83,6 +84,14 @@ if [ "${1:-}" != --one ]; then
             sections+=("$s")
         done
     fi
+    # a section marked "# run-tests: alone" (a timing bench) runs after the others, by itself, so the
+    # load of the parallel sections never moves its numbers
+    shared=() alone=()
+    for s in "${sections[@]}"; do
+        if grep -q '^# run-tests: alone' "$s"; then alone+=("$s"); else shared+=("$s"); fi
+    done
+    sections=("${shared[@]}" "${alone[@]}")
+    first_alone="${#shared[@]}"
     RUN="$(mktemp -d)"
     pids=() names=() starts=() marks=()
     # shellcheck disable=SC2329  # the EXIT trap calls it
@@ -121,6 +130,7 @@ if [ "${1:-}" != --one ]; then
     }
     while [ "$next" -lt "$total" ] || [ "$running" -gt 0 ]; do
         while [ "$running" -lt "$jobs" ] && [ "$next" -lt "$total" ]; do
+            [ "$next" -lt "$first_alone" ] || [ "$running" -eq 0 ] || break
             s="${sections[$next]}" n="${sections[$next]##*/}"; n="${n%.sh}"; n="${n#section-}"
             mark="$RUN/$n"
             mkdir -p "$mark"
@@ -206,6 +216,10 @@ export HERDR_GRAPH_AUTO_ASK=off
 # a tick starts the timer loop when none runs (engine.sh loop_ensure_for_facts): a loop of its own
 # would tick the sections' lanes behind their backs; section-ticklock.sh tests it
 export HERDR_GRAPH_NO_LOOP_ENSURE=1
+# a lane's tick step may take 45 s and a tick run 60 s (engine.sh): under a full parallel suite a
+# step can pass that by load alone, and its "DO look" event is then noise in a section that tests
+# something else; section-handoff.sh and section-autorecord.sh set their own budgets to test them
+export HERDR_GRAPH_LANE_BUDGET="${HERDR_GRAPH_LANE_BUDGET:-300}" HERDR_GRAPH_TICK_BUDGET="${HERDR_GRAPH_TICK_BUDGET:-300}"
 
 # no call, from any section, may reach a real herdr: the stub is first on PATH
 export PATH="$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"

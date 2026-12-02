@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # section-panel-ink.sh -- the Ink side panel (panel/) and its launcher (scripts/panel-ink.sh).
+# run-tests: alone (its PTY bench measures milliseconds: the parallel sections would move them)
 # Sourced by run-tests.sh (check/check_absent/check_rc, PLUGIN, FIX). The launcher runs with a stub
 # `node` in a scratch plugin folder. The Node tests and the bundle check need Node 20 or later and
 # panel/node_modules: without them they print SKIP with the reason (no network here, so the suite
