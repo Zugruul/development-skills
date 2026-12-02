@@ -66,6 +66,7 @@ YAML
 pa lane new --repo "$P_REPO" --lane noplan --pattern-file "$P_TMP/noplan.yaml" --idea x --gate true >/dev/null
 
 echo "== approval: plan_approval_node, direct, indirect and mixed =="
+# shellcheck disable=SC1091  # the engine's own jq defs (STATE_JQ), sourced at run time
 elig() { (cd "$P_REPO" && . "$PLUGIN/scripts/src/common.sh" && . "$PLUGIN/scripts/src/state.sh" &&
     yq -o=json "$(lane_dir "$P_REPO")/$1.yaml" | jq -r --arg n "$2" "$STATE_JQ"' [plan_approval_node($n), isplan($n)] | map(tostring) | join(" ")'); }
 check "a node that needs a plan through a review is eligible" "true" "$(elig ap approve)"
@@ -133,7 +134,7 @@ check "question 2 has no purpose and no approval_ok, with options and the same r
 check "question 2 keeps its options" '["Approve","Request changes"]' "$(pv ap '.questions[] | select(.id == 2) | .options | tojson')"
 
 # a pattern change after the ask: the node no longer needs a plan, so the approval is no longer ok
-lf="$(cd "$P_REPO" && . "$PLUGIN/scripts/src/common.sh" && lane_dir "$P_REPO")/ap.yaml"
+lf="$P_REPO/.git/herdr-graph/ap.yaml"
 yq -i '.graph.approve.needs = []' "$lf"
 pa engine tick --repo "$P_REPO" --lane ap --no-gh >/dev/null
 check "the approval is not ok once the node is no longer eligible" "plan-approval false" "$(pv ap '.questions[] | select(.id == 1) | "\(.purpose) \(.approval_ok)"')"
