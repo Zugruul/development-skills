@@ -39,6 +39,21 @@ kill_marked() {
     return 0
 }
 
+# left_loops PREFIX: the pid of every engine.sh loop still running from a test (its environment
+# carries HERDR_GRAPH_TEST_RUN under PREFIX), with what it runs; empty when none is left
+left_loops() {
+    local f p c
+    [ -d /proc ] || return 0
+    for f in /proc/[0-9]*/environ; do
+        p="${f#/proc/}"; p="${p%/environ}"
+        [ "$p" != "$$" ] || continue
+        { tr '\0' '\n' <"$f"; } 2>/dev/null | grep -q "^HERDR_GRAPH_TEST_RUN=$1" || continue
+        c="$({ tr '\0' ' ' <"/proc/$p/cmdline"; } 2>/dev/null)"
+        case "$c" in *"engine.sh loop"*) printf '%s %s\n' "$p" "$c" ;; esac
+    done
+    return 0
+}
+
 # ms: the time in milliseconds (bash 5's EPOCHREALTIME, else whole seconds)
 ms() {
     if [ -n "${EPOCHREALTIME:-}" ]; then local t="${EPOCHREALTIME/[.,]/}"; printf '%s\n' "${t:0:${#t}-3}"
@@ -97,6 +112,8 @@ if [ "${1:-}" != --one ]; then
             echo "FAIL $n: exited $rc with no FAIL line"
             nf=1
         fi
+        # whatever the section left behind (a timer loop, a detached gate) is stopped now
+        kill_marked "${marks[$i]}"
         fails=$((fails + nf))
         printf 'SECTION %s %d.%01ds %s\n' "$n" $((d / 1000)) $((d % 1000 / 100)) "$([ "$nf" -eq 0 ] && echo ok || echo "$nf FAIL")"
         printf '%d\t%s\n' "$d" "$n" >>"$RUN/times"
@@ -126,6 +143,14 @@ if [ "${1:-}" != --one ]; then
         sleep 0.1
     done
     wall=$(( $(ms) - t0 ))
+    # no engine loop of the test tree outlives the suite (each was stopped with its section above)
+    left="$(left_loops "$RUN/")"
+    if [ -n "$left" ]; then
+        while IFS= read -r l; do echo "FAIL suite: an engine.sh loop of a test still runs after its section: $l"; kill "${l%% *}" 2>/dev/null; done <<<"$left"
+        fails=$((fails + $(wc -l <<<"$left")))
+    else
+        echo "ok   suite: no engine.sh loop of a test is left running"
+    fi
     echo "---"
     echo "slowest sections:"
     sort -rn "$RUN/times" | head -10 | while IFS=$'\t' read -r d n; do printf '  %6d.%01ds  %s\n' $((d / 1000)) $((d % 1000 / 100)) "$n"; done
@@ -155,9 +180,9 @@ trap suite_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
-mkdir -p "$TEST_STATE/home" "$TEST_STATE/config" "$TEST_STATE/data" "$TEST_STATE/cache"
+mkdir -p "$TEST_STATE/home" "$TEST_STATE/config" "$TEST_STATE/data" "$TEST_STATE/cache" "$TEST_STATE/runtime"; chmod 700 "$TEST_STATE/runtime"
 export HOME="$TEST_STATE/home" XDG_CONFIG_HOME="$TEST_STATE/config" XDG_DATA_HOME="$TEST_STATE/data" \
-    XDG_CACHE_HOME="$TEST_STATE/cache" XDG_STATE_HOME="$TEST_STATE"
+    XDG_CACHE_HOME="$TEST_STATE/cache" XDG_RUNTIME_DIR="$TEST_STATE/runtime" XDG_STATE_HOME="$TEST_STATE"
 # no herdr of the user's is reachable, even when a stub folder is gone: each PATH folder that holds
 # a herdr is replaced by a scratch folder with the same tools but no herdr
 SUITE_PATH="" n=0
