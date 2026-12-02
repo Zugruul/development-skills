@@ -132,6 +132,7 @@ hlane rs solo "sleep 600"
 hs engine start --repo "$H_REPO" --lane rs --node impl >/dev/null 2>&1
 hs engine tick --repo "$H_REPO" --lane rs --wait >/dev/null 2>&1
 check "while impl runs, the reason names impl" "current node impl" "$(hl rs .state_reason)"
+check "the engine records the node's output path, the report its brief names (the result file and a monitor's check log are read from it)" "$(find "$H_DIR/reports" -name 'rs-impl-*.brief.md' | head -1 | sed 's/\.brief\.md$/.md/')" "$(hl rs .nodes.impl.output)"
 hw node --lane rs --node impl --status "done" --result pass
 hw node --lane rs --node tests --status running
 hs engine tick --repo "$H_REPO" --lane rs --wait >/dev/null 2>&1
