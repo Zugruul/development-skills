@@ -104,6 +104,9 @@ The engine moves every lane; you do what its lines name. After every event, ever
 | `stuck in <state> ...; <action>` | do the recovery action it names |
 | `brief <node>` | send the named brief file with `brief.sh` |
 | `await-env <node>; why: ...` | run the `await-env.sh` it names (running.md, "Browser check") |
+| `steer-unread: <agent> ...` | a steer its client showed queued is unread for 10 min: its current call runs on. Read its screen; wait, or stop the call |
+| `long-call: <agent> ... <call>` | one tool call runs for 20 min: read its screen; stop the call when it hangs, then steer the agent |
+| `gate-stale: <node> runs on <sha>` | the gate checks an older head than the pull request: run it again on the new head when it ends |
 | `record <node> <result> <ref>` | the engine records agent nodes itself (report file or `report.sh`); else check it and record it now (running.md, "An agent settled"); action items: closing.md |
 
 3. Put every `ASK` line and every open question to the user at once (section "When you need the user yourself"); a `FORWARD` line first ([Reviews](../../references/reviews.md)).

@@ -9,7 +9,6 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 A_TMP="$(mktemp -d)"
 A_REPO="$A_TMP/repo"
 git init -q -b main "$A_REPO" && git -C "$A_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-A_DIR="$A_REPO/.git/herdr-graph"
 A_SKEW=0
 aw() { local s="$1"; shift; (cd "$A_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$A_TMP/config" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$A_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_TEST_SKEW="$([ "$s" = engine ] && echo "$A_SKEW" || echo 0)" bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
 aagent() { # status screen
