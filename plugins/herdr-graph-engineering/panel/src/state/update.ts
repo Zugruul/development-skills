@@ -39,6 +39,8 @@ export interface PanelState {
   readonly outcomes: ReadonlyMap<string, {readonly ok: boolean; readonly message: string}>;
   /** A narrow pane's detail takes the whole list area (z). */
   readonly zoom: boolean;
+  /** Each lane's signature at the last key press (laneSignature): a lane that differs shows •. In memory only. */
+  readonly seen: ReadonlyMap<string, string> | null;
 }
 
 export type Effect =
@@ -91,6 +93,7 @@ export const INITIAL: PanelState = {
   pending: new Map(),
   outcomes: new Map(),
   zoom: false,
+  seen: null,
 };
 
 /** The one thing an effect acts on: two effects with the same target never run at once. */

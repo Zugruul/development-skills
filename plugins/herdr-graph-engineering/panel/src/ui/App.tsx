@@ -4,7 +4,7 @@
 
 import {Box, Text, useInput, useStdin, useStdout} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
-import {laneKey} from '../model/derive.js';
+import {laneKey, laneSignatures} from '../model/derive.js';
 import {factsStatus} from '../model/facts.js';
 import {splitWidth} from '../model/layout.js';
 import {createRowsCache} from '../model/rows-cache.js';
@@ -51,7 +51,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const live = useRef(inputs);
   live.current = inputs;
 
-  const store = useMemo(() => createStore({...INITIAL, ...initial}, (st) => contextFor(st, live.current), effects, onEffect),
+  const store = useMemo(() => createStore({...INITIAL, seen: laneSignatures(source.current().lanes), ...initial}, (st) => contextFor(st, live.current), effects, onEffect),
     [effects]); // eslint-disable-line react-hooks/exhaustive-deps -- one store for the app's life
   const state = useSyncExternalStore(store.subscribe, store.getState);
   const ctx = contextFor(state, inputs);
@@ -147,7 +147,7 @@ function ListArea({state, rows, cursor, scroll, lane, now, layout, listHeight}: 
   const d = layout.detail;
   const open = state.mode === 'detail';
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
-  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} />;
+  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} />;
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} />;
   if (d && d.left > 0) {

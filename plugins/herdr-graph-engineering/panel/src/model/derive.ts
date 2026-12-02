@@ -117,6 +117,16 @@ export function waitsForUser(q: Question): boolean {
   return q.afk !== true && !QUIET_KINDS.includes(q.kind);
 }
 
+/** What "changed since the last look" compares: the lane's section and its last activity line. */
+export function laneSignature(l: Lane): string {
+  return `${l.section}\u001f${l.recent.at(-1) ?? ''}`;
+}
+
+/** Each lane's signature, by lane key. */
+export function laneSignatures(lanes: readonly Lane[]): ReadonlyMap<string, string> {
+  return new Map(lanes.map((l) => [laneKey(l), laneSignature(l)]));
+}
+
 /** A lane's identity across repositories: two repositories may share a lane name. */
 export function laneKey(l: Lane): string {
   return `${l.root}#${l.lane}`;

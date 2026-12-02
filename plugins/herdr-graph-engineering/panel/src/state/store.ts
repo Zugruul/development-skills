@@ -3,6 +3,7 @@
 // when several arrive before React renders. The effect update() returns is
 // run here, never inside a React state updater, so it cannot be lost.
 
+import {laneSignature} from '../model/derive.js';
 import type {Effects} from '../source/effects.js';
 import type {Intent} from './intent.js';
 import {effectTarget, settle, update, type Context, type Effect, type PanelState} from './update.js';
@@ -75,8 +76,10 @@ export function createStore(
       return () => listeners.delete(listener);
     },
     dispatch(intent) {
-      const [next, effect] = update(state, intent, contextOf(state));
-      set(next);
+      const ctx = contextOf(state);
+      const [next, effect] = update(state, intent, ctx);
+      // a key press or a click is a look: what is on screen now is seen
+      set(intent.type === 'wheel' ? next : {...next, seen: new Map([...ctx.lanes].map(([k, l]) => [k, laneSignature(l)]))});
       if (effect) run(effect);
     },
     settled: () => running,

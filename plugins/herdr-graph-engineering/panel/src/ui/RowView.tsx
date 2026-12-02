@@ -17,15 +17,17 @@ interface Props {
   readonly selected: boolean;
   readonly width: number;
   readonly mark?: RowMark | undefined;
+  /** A lane head whose lane changed since the last key press. */
+  readonly changed?: boolean;
 }
 
 /** One list line. A pure function of its row: React.memo skips unchanged rows. */
-export const RowView = memo(function RowView({row, selected, width, mark}: Props) {
+export const RowView = memo(function RowView({row, selected, width, mark, changed = false}: Props) {
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
     case 'header': return <SectionHeader section={row.section} title={row.title} count={row.count} />;
-    case 'lane': return <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} />;
+    case 'lane': return <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} />;
     case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
     case 'more':

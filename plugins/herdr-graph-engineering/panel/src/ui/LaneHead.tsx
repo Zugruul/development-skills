@@ -8,17 +8,19 @@ interface Props {
   readonly folded: boolean;
   readonly selected: boolean;
   readonly width: number;
+  /** Changed since the last key press: • before the name. */
+  readonly changed?: boolean;
 }
 
 /** A lane's first line: chevron, name, pattern, repository, and badges on the right. */
-export const LaneHead = memo(function LaneHead({lane, folded, selected, width}: Props) {
+export const LaneHead = memo(function LaneHead({lane, folded, selected, width, changed = false}: Props) {
   const badges: string[] = [];
   if (lane.question_live) badges.push('asks');
   if (lane.manual) badges.push('‼ manual');
   if (lane.queue) badges.push(`queue ${lane.queue.place}/${lane.queue.of}`);
   const repo = lane.repo.split('/').at(-1) ?? '';
   const right = badges.join(' · ');
-  const left = `${folded ? '▸' : '▾'} ${lane.lane}  ${lane.pattern_name} · ${repo}`;
+  const left = `${folded ? '▸' : '▾'} ${changed ? '• ' : ''}${lane.lane}  ${lane.pattern_name} · ${repo}`;
   const tail = (right ? right.length + 1 : 0) + (selected && NO_COLOR ? 2 : 0);
   const pad = Math.max(1, width - left.length - tail);
   // One line at any width: the name side is cut, the badges keep their place on the right.
@@ -27,6 +29,7 @@ export const LaneHead = memo(function LaneHead({lane, folded, selected, width}: 
       <Box flexGrow={1} flexShrink={1} minWidth={0}>
         <Text wrap="truncate-end">
           <Text color={sectionColor[lane.section]}>{folded ? '▸' : '▾'} </Text>
+          {changed ? <Text color={theme.cyan}>• </Text> : null}
           <Text bold color={theme.fg}>{lane.lane}</Text>
           <Text color={theme.grey}>  {lane.pattern_name} · {repo}</Text>
           <Text>{' '.repeat(pad)}</Text>
