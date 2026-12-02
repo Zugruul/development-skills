@@ -36,6 +36,8 @@ export function createStore(
   let state = initial;
   const listeners = new Set<() => void>();
   let running: Promise<void> = Promise.resolve();
+  let seenOf: Context['lanes'] | null = null;
+  let seenMap: ReadonlyMap<string, string> | null = initial.seen;
 
   const set = (next: PanelState): void => {
     if (next === state) return;
@@ -82,8 +84,12 @@ export function createStore(
     dispatch(intent) {
       const ctx = contextOf(state);
       const [next, effect] = update(state, intent, ctx);
-      // a key press or a click is a look: what is on screen now is seen
-      set(intent.type === 'wheel' ? next : {...next, seen: new Map([...ctx.lanes].map(([k, l]) => [k, laneSignature(l)]))});
+      // a key press or a click is a look: what is on screen now is seen (built once per lanes map)
+      if (intent.type !== 'wheel' && ctx.lanes !== seenOf) {
+        seenOf = ctx.lanes;
+        seenMap = new Map([...ctx.lanes].map(([k, l]) => [k, laneSignature(l)]));
+      }
+      set(intent.type === 'wheel' || next.seen === seenMap ? next : {...next, seen: seenMap});
       if (effect) run(effect);
     },
     settled: () => running,
