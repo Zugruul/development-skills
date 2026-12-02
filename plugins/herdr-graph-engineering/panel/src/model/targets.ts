@@ -10,7 +10,7 @@ import type {Lane, ViewSnapshot} from './types.js';
 import {detailBodyRows, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
 import type {Extent, Popup} from '../state/update.js';
-import {DISMISS_MARK, START_MARK, type Row} from './rows.js';
+import {DISMISS_MARK, SEND_MARK, START_MARK, type Row} from './rows.js';
 import {reportView} from './detail-lines.js';
 import type {ReportDoc} from './report-doc.js';
 
@@ -383,9 +383,17 @@ export function laneStartTarget(lane: Lane): string {
   return `start:lane-needs:${lane.root}#${lane.lane}`;
 }
 
-/** The buttons at the right end of a NEEDS YOU title: [start], then [x] only where a command removes the item. */
+/** The pending/outcome key of a title row's [send] (the same key as its typePrompt effect), or null when it has none. */
+export function sendTarget(row: Extract<Row, {kind: 'title'}>): string | null {
+  return row.prompt !== undefined && row.dismiss.kind === 'orch' ? `prompt:${row.dismiss.session}:${row.dismiss.id}:0` : null;
+}
+
+/** The buttons at the right end of a NEEDS YOU title: [start] ([send] for a prompt the user sends), then [x] only where a command removes the item. */
 export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, outcomes: Outcomes): Button[] {
-  const start: Button = {text: markedLabel(START_MARK.slice(1, -1), [startTarget(row)], pending, outcomes), intent: {type: 'start'}};
+  const send = sendTarget(row);
+  const start: Button = send
+    ? {text: markedLabel(SEND_MARK.slice(1, -1), [send], pending, outcomes), intent: {type: 'start'}}
+    : {text: markedLabel(START_MARK.slice(1, -1), [startTarget(row)], pending, outcomes), intent: {type: 'start'}};
   return row.dismiss.kind === 'none' ? [start] : [start, {text: DISMISS_MARK, intent: {type: 'close'}}];
 }
 
