@@ -291,7 +291,7 @@ check "with its resume block" "RESUME graph" "$(jq -r '.hookSpecificOutput.addit
 check "and the settings" "AUTOMERGE off" "$(jq -r '.systemMessage' <<<"$out" 2>&1)"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 i=0; while [ "$i" -lt 600 ] && [ ! -e "${SNAP%.md}.done" ]; do sleep 0.1; i=$((i + 1)); done
-check "the detached refresh rewrites the snapshot when the lock is free" "done" "$([ -e "${SNAP%.md}.done" ] && echo done)"
+check "the detached refresh rewrites the snapshot when the lock is free" "done" "$([ -e "${SNAP%.md}.done" ] && echo "done")"
 out="$(printf '{}' | R_PANE=w5:p5 r resume --hook session-start 2>&1)"; rc=$?
 check_rc "session-start in another chat succeeds" 0 "$rc"
 check_rc "and injects nothing" 0 "${#out}"
