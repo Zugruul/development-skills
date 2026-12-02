@@ -2,7 +2,8 @@
 # src/result.sh -- sourced by the scripts one level up; not run by itself.
 # What an agent finished with, read strictly, as a claim: {kind: result|step|none, result, ref,
 # name, line}. A claim is never proof; the orchestrator checks the evidence before it records.
-# A result is pass, changes (a reviewer's verdict), fail or question. A pass may add the pull
+# A result is pass, changes (a reviewer's verdict), fail, question, or (the browser check)
+# blocked or skipped, which the orchestrator records as a skip (--by blocked, --by agent). A pass may add the pull
 # request an implementer opened after its commit: ref is then "<commit> <url>".
 # Only a line that IS the protocol line counts: it starts with NODE (after spaces, a known
 # bullet, or one pair of backticks around the whole line), so a quote, an example in prose or
@@ -17,7 +18,7 @@ CLAIM_JQ='
         | (sub("^\\s+"; "") | sub("^[⏺●•◦▪⬤]\\s*"; "") | sub("\\s+$"; "")
            | (if test("^`[^`]*`$") then .[1:-1] else . end) | sub("\\s{2,}.*$"; "")) as $l
         | ( [$l | capture("^NODE " + $node + " RESULT: (?<result>pass)( (?<ref>[^\\s<>\"`]+( https?://[^\\s<>\"`]+)?))?$") | . + {kind: "result"}]
-          + [$l | capture("^NODE " + $node + " RESULT: (?<result>changes|question)( (?<ref>[^\\s<>\"`]+))?$") | . + {kind: "result"}]
+          + [$l | capture("^NODE " + $node + " RESULT: (?<result>changes|question|blocked|skipped)( (?<ref>[^\\s<>\"`]+))?$") | . + {kind: "result"}]
           + [$l | capture("^NODE " + $node + " RESULT: (?<result>fail)( (?<ref>[^<>\"`]+))?$") | . + {kind: "result"}]
           + [$l | capture("^NODE " + $node + " STEP: (?<name>[A-Za-z0-9_.-]+) (?<result>pass|fail|question)( (?<ref>[^\\s<>\"`]+))?$") | . + {kind: "step"}] )
         | if length == 0 then empty else (nothing + (.[0] | with_entries(.value //= "")) + {line: $l}) end;'
@@ -26,8 +27,11 @@ CLAIM_JQ='
 # asks the user. askof reads one turn (an array of lines: the screen's last turn, or a final
 # message) and gives {at, text} or null. Only the end of the turn counts:
 #   a marker line `NEED <WHAT>: ...`, `ASK: ...` or `QUESTION: ...` (upper case, at the start of
-#   the line, after a bullet) among its last 8 lines, with the lines of its paragraph under it;
-#   or its last line ending in "?", with its paragraph (4 lines at most), unless it is tool output.
+#   the line, after a bullet) whose paragraph is the last of the turn (only decoration or a
+#   protocol line after it), with the lines of that paragraph;
+#   or its last line ending in "?", with its paragraph (4 lines at most).
+# Tool output is never the agent's text: a tool call's line, its first output line (claude `⎿`,
+# codex `└`) and the indented lines under it, up to the next bullet, prompt or unindented line.
 # A template (`NEED <WHAT>:`), a quote in prose and a question in the middle of the turn are none.
 ASK_JQ='
     def ask_deco: test("^\\s*$") or test("───") or test("^\\s*[✻✽✶✳✢✦∗]\\s") or test("^\\s*[│╭╰]");
@@ -35,17 +39,37 @@ ASK_JQ='
     def ask_marker: ask_body | test("^(NEED|ASK|QUESTION)( [A-Z][A-Z0-9_-]*)*:\\s+\\S");
     def ask_protocol: ask_body | sub("^`"; "") | test("^NODE \\S+ (RESULT|STEP):");
     def ask_text: map(ask_body) | join(" ") | gsub("\\s+"; " ") | .[0:300];
+    def ask_tools: # the indexes of the lines of tool calls in a list of lines
+        . as $t
+        | reduce range(0; $t | length) as $i ({in: false, prev: null, out: []};
+            $t[$i] as $x
+            | if ($x | test("^\\s*[⎿└]")) then
+                  .in = true
+                  | .out += [$i] + (if .prev != null and ($t[.prev] | test("^\\s*[⏺●•]")) then [.prev] else [] end)
+              elif ($x | test("^\\s*$")) then .
+              elif ($x | test("^\\s*[⏺●•◦▪⬤❯›]")) or ($x | test("^\\S")) then .in = false
+              elif .in then .out += [$i]
+              else . end
+            | if ($x | test("\\S")) then .prev = $i else . end)
+        | .out;
     def askof:
         [.[] | gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "")] as $t
-        | [range(0; $t | length) | select($t[.] | ask_deco | not)] as $c
+        | ($t | ask_tools) as $tool
+        | def tool($i): any($tool[]; . == $i);
+          def stop($i): ($t[$i] | ask_deco) or ($t[$i] | ask_protocol) or tool($i);
+          [range(0; $t | length) | select(($t[.] | ask_deco | not) and (tool(.) | not))] as $c
         | if ($c | length) == 0 then null else
             ([$c[-8:][] | select($t[.] | ask_marker)] | last) as $m
-            | if $m != null then
-                  ([range($m + 1; $t | length) | select(($t[.] | ask_deco) or ($t[.] | ask_protocol))] | first // ($t | length)) as $e
-                  | {at: $m, text: ($t[$m:$e] | ask_text)}
-              elif ($t[$c[-1]] | test("^\\s*⎿") | not) and ($t[$c[-1]] | ask_body | sub("[*_`)\\]]+$"; "") | test("\\?$")) then
+            | (if $m == null then null else
+                  ([range($m + 1; $t | length) | select(stop(.))] | first // ($t | length)) as $e
+                  | if all(range($e; $t | length); ($t[.] | ask_deco) or ($t[.] | ask_protocol))
+                    then {at: $m, text: ($t[$m:$e] | ask_text)} else null end
+              end) as $mk
+            | if $mk != null then $mk
+              elif ($c[-1] as $l | all(range($l + 1; $t | length); ($t[.] | ask_deco) or ($t[.] | ask_protocol)))
+                   and ($t[$c[-1]] | ask_body | sub("[*_`)\\]]+$"; "") | test("\\?$")) then
                   $c[-1] as $l
-                  | ([range($l - 1; ([$l - 4, -1] | max); -1) | select(($t[.] | ask_deco) or ($t[.] | test("^\\s*⎿")))] | first // ([$l - 4, -1] | max)) as $b
+                  | ([range($l - 1; ([$l - 4, -1] | max); -1) | select(($t[.] | ask_deco) or tool(.))] | first // ([$l - 4, -1] | max)) as $b
                   | {at: $l, text: ($t[$b + 1:$l + 1] | ask_text)}
               else null end
           end;
@@ -141,7 +165,7 @@ file_claim() { # node, run, output path
     [ -n "$2" ] && [ -n "$3" ] && [ -f "$3.result.json" ] || return 0
     # stamp: when it was written, so a file written again is new evidence (mtime_of: src/gatefile.sh)
     jq -c --arg n "$1" --arg r "$2" --arg stamp "$(mtime_of "$3.result.json")" "$CLAIM_JQ"'
-        select(type == "object" and .node == $n and (.run | tostring) == $r and (.result | IN("pass", "changes", "fail", "question")))
+        select(type == "object" and .node == $n and (.run | tostring) == $r and (.result | IN("pass", "changes", "fail", "question", "blocked", "skipped")))
         | nothing + {stamp: $stamp, kind: (if .final == false then "step" else "result" end), result: .result,
                      ref: (.ref // "" | tostring), name: (.name // (if .final == false then "step" else "" end)),
                      line: (. | tojson)}' "$3.result.json" 2>/dev/null

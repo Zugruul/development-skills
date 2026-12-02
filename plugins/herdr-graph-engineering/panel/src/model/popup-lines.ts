@@ -4,9 +4,19 @@
 import {KEY_HELP} from '../input/keys.js';
 import {fitSegs, seg, type Line} from './lines.js';
 import type {Lane} from './types.js';
+import {findRequest, type RequestRef} from './requests.js';
 
-export function answerLines(lane: Lane, width: number): Line[] {
-  return fitSegs([seg(lane.question, 'red')], width);
+/** The request being answered, in full (every line), with its identity on top. */
+export function answerLines(lane: Lane, ref: RequestRef, width: number): Line[] {
+  const r = findRequest(lane, ref);
+  const text = r?.text || r?.title || '';
+  const [first = '', ...rest] = text.split('\n');
+  const head = ref.kind === 'question' ? `question ${ref.id}${r?.node ? ` · ${r.node}` : ''}` : ref.kind === 'live' ? `live ask · ${ref.node} (${ref.agent})` : '';
+  return [
+    ...(head ? [[seg(head, 'grey')]] : []),
+    ...fitSegs([seg(first, 'red')], width),
+    ...rest.flatMap((line) => (line.trim() ? fitSegs([seg(line, 'grey')], width) : [[]])),
+  ];
 }
 
 export function helpLines(width: number): Line[] {

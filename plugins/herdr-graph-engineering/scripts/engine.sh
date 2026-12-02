@@ -17,7 +17,8 @@
 #       Without --repo: every repository that may hold lanes (lane_repos), or the current one
 #       with --lane. While another tick holds a folder's lock, the request leaves the again flag
 #       for it and returns; with --wait (a reader that needs the current view) it waits up to
-#       HERDR_GRAPH_TICK_WAIT seconds (120) for the lock and runs the tick itself; the holder
+#       HERDR_GRAPH_TICK_WAIT seconds (120) for the lock and runs the tick itself, once (a request
+#       made during its run goes to a detached tick that does not wait); the holder
 #       hands the lock to it at its end instead of running again. With HERDR_GRAPH_EVENT set (an
 #       event or the panel: signal.sh, notify.sh) --wait is ignored: an event never waits.
 #       A tick acts on lanes for at most HERDR_GRAPH_TICK_BUDGET seconds (60), so the lock stays
@@ -49,7 +50,8 @@
 #       the tick runs for a ready node of a lane that owns its workspace: the claim (lane.sh claim),
 #       no start while an agent the engine did not start works in the checkout, the kind
 #       (kind.sh), the cap (HERDR_GRAPH_CAP), a tab and the agent each recorded around its create,
-#       the node running, the brief as raw text. A retry whose node's previous agent is still live and
+#       the node running, the brief as raw text. The agent name always ends with the node (agent_name, at
+#       most 32 characters). A retry whose node's previous agent (the name .nodes[N].agent) is still live and
 #       finished gives it the new brief in its pane; a working or blocked one is a WAIT. Each tick also prunes an open lane's finished, superseded agents
 #       (prune.sh, setting prune, on by default).
 #       STARTED <lane> <node> <agent> | WAIT | DO (exit 1;
@@ -89,6 +91,10 @@
 #       the investigator report's "## Action items" section becomes one session need (--lane, --ref
 #       the report), once (lane.sh set --key actions); view.json counts the open ones (action_items)
 #       and a DONE lane's attention says "N action items open".
+#       A node that runs only with an input the lane lacks (ready.sh SKIP <node> (input X not given))
+#       is recorded skipped by when; a ready node with an input, in a lane with an env input, is
+#       DO <lane> await-env <node> until await-env.sh records its env step (the brief then names the
+#       environment's url).
 #   engine.sh release --lane L [--repo DIR]   release every owned entry (the release step of close,
 #       in any state; lane.sh close runs it): refused while an entry is creating or unconfirmed (an
 #       unconfirmed one that a successful Herdr read shows gone is released first)
@@ -989,6 +995,17 @@ tick() {
         while :; do
             tick_run "$d"
             tick_repo "$r" "$d"
+            # a reader runs once: a request made during its run goes to a detached tick that does
+            # not wait (an event), so a steady stream of requests never holds the reader
+            if [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; then
+                if tick_release "$d"; then
+                    local hand=(tick --repo "$r")
+                    [ -z "$lane" ] || hand+=(--lane "$lane")
+                    [ "$no_gh" -eq 0 ] || hand+=(--no-gh)
+                    (HERDR_GRAPH_EVENT=1 nohup bash "$HERE/engine.sh" "${hand[@]}" >/dev/null 2>&1 &)
+                fi
+                break
+            fi
             tick_finish "$d" || break
         done
     done < <(repo_list)
@@ -1229,13 +1246,18 @@ start_node() {
     fail_start() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --error "$1" >/dev/null; printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$role" "$1"; return 1; }
     release_claim() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release >/dev/null; }
     agents="$(herdr agent list 2>/dev/null)" || { release_claim; printf 'WAIT %s herdr agent list failed; next: the next tick\n' "$n"; return 0; }
+    # this node's engine name for each kind of agent that is live (agent_name: a long one gets a hash)
+    local enames="[]" ek
+    for ek in $(jq -r '[(.result.agents // .agents // [])[]? | .agent // empty] | unique | .[]' <<<"$agents" 2>/dev/null); do
+        enames="$(jq -c --arg x "$(agent_name "$ek" "$n" "$node")" '. + [$x]' <<<"$enames")"
+    done
     # an agent the engine did not start, working in this checkout: never a second writer
     if [ "$(jq -r '.adopted // false' <<<"$lj")" != true ]; then
         live="$(jq -r --arg c "$co" --arg w "$ws" --argjson l "$lj" '[(.result.agents // .agents // [])[]?
             | select(if $c != "" then ((.cwd // "") == $c) or ((.cwd // "") | startswith($c + "/")) else ((.pane_id // "") | startswith($w + ":")) end)
             | select(.name as $a | .pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and ((.pane // "") == "" or .pane == $p) and .status == "owned") | not)
             # an agent with this node'"'"'s engine name (kind-lane-node) is adopted or replaced below
-            | select(.name != ("\(.agent // "")-\($n)-\($node)" | .[0:32]))][0] // empty | "\(.name), pane \(.pane_id)"' --arg n "$n" --arg node "$node" <<<"$agents")"
+            | select(.name | IN($en[]) | not)][0] // empty | "\(.name), pane \(.pane_id)"' --argjson en "$enames" <<<"$agents")"
         [ -z "$live" ] || { release_claim; printf 'WAIT %s an agent not started by the engine works in the checkout (%s)\n' "$n" "$live"; return 0; }
     fi
     cap="${HERDR_GRAPH_CAP:-}"
@@ -1254,11 +1276,12 @@ start_node() {
     args="$(sed -n 's/^ARGS //p' <<<"$out" | head -1)"
     [ -n "$kind" ] || { fail_start "no agent kind can run $role"; return 1; }
     [ "$rule" != other ] || ! grep -q '^SAME-KIND' <<<"$out" || { fail_start "only the implementer's kind can run this review (the definition asks for another kind)"; return 1; }
-    name="$(printf '%s-%s-%s' "$kind" "$n" "$node" | cut -c1-32)"
+    name="$(agent_name "$kind" "$n" "$node")"
     # a node that runs again (a retry): the lane's live, finished agent of that name gets the new brief
     # in its pane (a working or blocked one is a WAIT); Herdr refuses a second agent with the same name (agent_name_taken)
+    # only the node's own previous agent: the lane owns it and the node ran with it last (.nodes[node].agent)
     local mine
-    mine="$(jq -r --arg a "$name" --argjson l "$lj" '[(.result.agents // .agents // [])[]? | select(.name == $a)
+    mine="$(jq -r --arg a "$name" --argjson l "$lj" --arg n "$node" '[(.result.agents // .agents // [])[]? | select(.name == $a) | select(($l.nodes[$n].agent // "") == $a)
         | select(.pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and .status == "owned" and ((.pane // "") == "" or .pane == $p)))][0].pane_id // ""' <<<"$agents")"
     # an agent of that name the lane does not own (started or briefed outside engine.sh start): first
     # recorded as the lane's (lane.sh own), then adopted when it works in the lane checkout (else in
@@ -1268,8 +1291,8 @@ start_node() {
     if [ -z "$mine" ]; then
         # this node's engine name of any kind (kind-lane-node), not owned by the lane: the second-writer
         # check above let it pass, so it is settled here
-        IFS=$'\x1f' read -r fname fpane fcwd fkind < <(jq -r --arg a "$name" --arg n "$n" --arg node "$node" --argjson l "$lj" '
-            [(.result.agents // .agents // [])[]? | select(.name == $a or .name == ("\(.agent // "")-\($n)-\($node)" | .[0:32]))
+        IFS=$'\x1f' read -r fname fpane fcwd fkind < <(jq -r --arg a "$name" --argjson en "$enames" --argjson l "$lj" '
+            [(.result.agents // .agents // [])[]? | select(.name == $a or (.name | IN($en[])))
              | select(.name as $x | .pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $x and .status == "owned" and ((.pane // "") == "" or .pane == $p)) | not)]
             | (map(select(.name == $a)) + .)[0] // empty
             | [.name, (.pane_id // ""), (.cwd // ""), (.agent // "")] | join("\u001f")' <<<"$agents")
@@ -1286,6 +1309,23 @@ start_node() {
                 release_claim
                 printf 'WAIT %s %s (pane %s) is not the lane'"'"'s (cwd %s, kind %s) and is not disposed of yet: %s; next: the next tick\n' "$n" "$fname" "$fpane" "${fcwd:-unknown}" "${fkind:-unknown}" "$(head -1 <<<"$out")"
                 return 0
+            fi
+        fi
+        # an agent of that name the lane owns but the node did not run with last is never reused (its
+        # chat is another run's): disposed of by the prune rules (a working or blocked one is a WAIT),
+        # then a fresh one starts; never a final refusal
+        if [ -z "$mine" ] && [ -z "$fpane" ]; then
+            IFS=$'\x1f' read -r fpane fent < <(jq -r --arg a "$name" --argjson l "$lj" '[(.result.agents // .agents // [])[]? | select(.name == $a)
+                | .pane_id as $p | ([($l.owned // [])[] | select(.kind == "agent" and .name == $a and .status == "owned" and ((.pane // "") == "" or .pane == $p)) | .n][0]) as $e
+                | select($e != null) | [(.pane_id // ""), ($e | tostring)] | join("\u001f")][0] // empty' <<<"$agents")
+            if [ -n "$fpane" ] && [ -n "$fent" ]; then
+                if out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --superseded --entry "$fent" 2>&1)"; then
+                    printf 'DID %s disposed of %s (pane %s): node %s did not run with it last; a fresh one starts\n' "$n" "$name" "$fpane" "$node"
+                else
+                    release_claim
+                    printf 'WAIT %s %s (pane %s) is not node %s'"'"'s previous agent and is not disposed of yet: %s; next: the next tick\n' "$n" "$name" "$fpane" "$node" "$(head -1 <<<"$out")"
+                    return 0
+                fi
             fi
         fi
     fi
@@ -1337,10 +1377,26 @@ start_node() {
         qb="$(jq -r --arg n "$node" 'if (.queue.brief // "") != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then .queue.brief else "" end' <<<"$lj")"
         if [ -n "$qb" ] && [ -f "$qb" ]; then printf '\n## Brief\n%s\n' "$(cat "$qb")"
         else printf '\n## Brief\n%s\n' "$(jq -r --arg n "$node" '.graph[$n].brief // ""' <<<"$lj")"; fi
+        # the environment await-env.sh found for the pull request head (read before the node ran:
+        # a new run clears its steps)
+        [ -z "$(env_url "$lj" "$node")" ] ||
+            printf '\nThe pull request head runs in its environment at %s: check there, not at the url above.\n' "$(env_url "$lj" "$node")"
     } >"$bf.brief.md"
     out="$(bash "$HERE/brief.sh" send --agent "$name" --pane "$pane" --file "$bf.brief.md" 2>&1)" ||
         { printf 'DO %s brief %s; why: brief.sh: %s (the agent runs; send %s.brief.md)\n' "$n" "$node" "$(head -1 <<<"$out")" "$bf"; return 1; }
     printf 'STARTED %s %s %s\n' "$n" "$node" "$name"
+}
+
+# env_waits LANE-JSON NODE: 0 while a node with an input waits for the pull request head's
+# environment: the lane has an env input and the node has no env step that passed (await-env.sh
+# records it; a new run of the node clears its steps, so a retry waits for the new head)
+env_waits() {
+    jq -e --arg n "$2" '(.graph[$n].input // null) != null and ((.inputs.env // "") | IN("", "none") | not)
+        and ([(.nodes[$n].steps // [])[] | select(.name == "env" and .result == "pass")] | length) == 0' <<<"$1" >/dev/null 2>&1
+}
+# env_url LANE-JSON NODE: the url of the environment await-env.sh found, or nothing
+env_url() {
+    jq -r --arg n "$2" '[(.nodes[$n].steps // [])[] | select(.name == "env" and .result == "pass") | .ref][-1] // ""' <<<"$1"
 }
 
 # start_ready REPO FILE: for an open lane, start what is ready (E.5) or print who must act
@@ -1358,12 +1414,22 @@ start_ready() {
     readyout="$(bash "$HERE/ready.sh" --repo "$r" --lane "$n" 2>/dev/null)"
     afk="$(sed -n 's/^AFK \([^:]*\):.*/\1/p' <<<"$readyout")"
     while IFS= read -r line; do
+        # a node that runs only with an input the lane does not have (the browser check without a
+        # url): skipped by when, at once, so it never holds the lane
+        if [[ "$line" =~ ^SKIP\ ([a-z][a-z0-9-]*)\ \(input\ ([a-z_]+)\ not\ given\)$ ]]; then
+            lane_sh node --repo "$r" --lane "$n" --node "${BASH_REMATCH[1]}" --status skipped --by when \
+                --text "input ${BASH_REMATCH[2]} not given" >/dev/null 2>&1 &&
+                { printf 'DID %s skipped %s: input %s not given\n' "$n" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; MOVED=1; }
+            continue
+        fi
         case "$line" in READY\ *) ;; *) continue ;; esac
         read -r _ node type rest <<<"$line"
         case "$type" in
         agent)
-            # the old "does not own" refusal is no longer final: start_node adopts or replaces that agent
-            if [ -n "$(jq -r --arg n "$node" '.nodes[$n].start_error // "" | select(test("that this lane does not own") | not)' <<<"$lj")" ]; then
+            if env_waits "$lj" "$node"; then
+                printf 'DO %s await-env %s; why: the env input asks for the pull request head'"'"'s environment first (await-env.sh --lane %s --node %s)\n' "$n" "$node" "$n" "$node"
+            # the old "does not own" refusals are no longer final: start_node adopts, replaces or disposes of that agent
+            elif [ -n "$(jq -r --arg n "$node" '.nodes[$n].start_error // "" | select(test("does not own") | not)' <<<"$lj")" ]; then
                 printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$rest" "$(jq -r --arg n "$node" '.nodes[$n].start_error' <<<"$lj")"
             else
                 start_node "$r" "$n" "$node" && MOVED=1
@@ -1420,30 +1486,37 @@ gate_tab() {
 }
 
 # fail_route REPO FILE: each failed node, and each done one that asks for changes, gets its route in
-# this tick: its retry edge (a DO line for lane.sh retry); else, for an agent node, one question to the
+# this tick: its retry edge, when the edge's on (fail or changes) is absent or names the node's result
+# (a DO line for lane.sh retry); else, for an agent node, one question to the
 # user per failure (kind failed, its source the node and its revision, so a later tick does not ask
 # again); else a DO ask line (a gate such as atomic's commits: its reference gives the choices)
 fail_route() {
-    local r="$1" f="$2" lj n node to rev agent ref
+    local r="$1" f="$2" lj n node to rev agent ref other edge
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
-    while IFS=$'\x1f' read -r node to rev agent ref; do
+    while IFS=$'\x1f' read -r node to rev agent ref other; do
         [ -n "$node" ] || continue
+        edge="has no retry edge"
+        [ -z "$other" ] || edge="has no retry edge for this result (its edge is on: $other)"
         if [ -n "$to" ]; then
             printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s)\n' "$n" "$node" "$n" "$node" "$to"
         elif [ -z "$agent" ]; then
-            printf 'DO %s ask %s: it failed and has no retry edge; ask the user what now\n' "$n" "$node"
+            printf 'DO %s ask %s: it failed and %s; ask the user what now\n' "$n" "$node" "$edge"
         else
             lane_sh ask --repo "$r" --lane "$n" --kind failed --source "$node:$rev" \
-                --text "$node failed${ref:+ ($ref)} and has no retry edge. What now: rerun it, skip it, or close the lane?" >/dev/null &&
-                printf 'ASK %s %s failed, no retry edge\n' "$n" "$node"
+                --text "$node failed${ref:+ ($ref)} and $edge. What now: rerun it, skip it, or close the lane?" >/dev/null &&
+                printf 'ASK %s %s failed, %s\n' "$n" "$node" "${edge#has }"
         fi
     done < <(jq -r '. as $l | .graph | keys_unsorted[] | . as $k
         | ($l.nodes[$k] // {}) as $s
         | select($s.status == "failed" or ($s.status == "done" and $s.result == "changes"))
         | ($s.rev // 0 | tostring) as $rev
         | select(any(($l.questions // [])[]; .kind == "failed" and .source == "\($k):\($rev)") | not)
-        | [$k, ($l.graph[$k].retry.to // ""), $rev, ($l.graph[$k].agent // ""), ($s.ref // "")] | join("\u001f")' <<<"$lj")
+        | (if $s.status == "failed" then "fail" else "changes" end) as $got
+        | ($l.graph[$k].retry // {}) as $rt
+        | (if ($rt.on // $got) == $got then ($rt.to // "") else "" end) as $to
+        | (if ($rt.to // "") != "" and $to == "" then $rt.on else "" end) as $other
+        | [$k, $to, $rev, ($l.graph[$k].agent // ""), ($s.ref // ""), $other] | join("\u001f")' <<<"$lj")
 }
 
 # ---- E.6 landing -----------------------------------------------------------------------------

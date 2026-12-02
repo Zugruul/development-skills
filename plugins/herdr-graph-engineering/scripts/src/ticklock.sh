@@ -8,6 +8,8 @@
 #   tick_run DIR       the holder, before it reads facts: removes the flag
 #   tick_wait DIR S    a reader (engine.sh tick --wait): waits up to S seconds for the lock, with
 #                      a mark (.tick-waiter.<pid>) so the holder hands the lock over
+#   tick_release DIR   a reader after its one run: releases the lock and never runs again; the
+#                      flag left goes to a tick that does not wait
 #   tick_finish DIR    the holder: releases the lock first (pid file, then the folder), then checks
 #                      the flag; flag present and the lock taken again: returns 0 (run once more),
 #                      else 1. While a live reader waits it returns 1: the reader runs next (its
@@ -75,4 +77,15 @@ tick_finish() { # dir
     [ -e "$d/.tick-again" ] || return 1
     ! tick_waiter "$d" || return 1
     tick_take "$d"
+}
+
+# tick_release DIR: a reader (engine.sh tick --wait) after its one run: releases the lock and never
+# takes it again, so requests that keep coming never hold the reader (a session-start hook) in the
+# loop. 0 when the again flag is left: the caller hands it to a tick that does not wait.
+tick_release() {
+    local d="$1" l
+    l="$(tick_lock_dir "$d")"
+    rm -f "$l/pid"
+    rmdir "$l" 2>/dev/null
+    [ -e "$d/.tick-again" ]
 }

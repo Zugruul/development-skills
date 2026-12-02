@@ -99,18 +99,21 @@ check "impl runs again" "running 1" "$(hl p3 '.nodes.impl | "\(.status) \(.retri
 check "one event says changes" "p3/review recorded-changes" "$(hs notify list --session graph 2>&1)"
 
 echo "== handoff: a review never holds a lane forever: the round limit lands the change =="
+# every tick of this lane, also one a lane write starts in the background, sees the limit
+export HERDR_GRAPH_REVIEW_ROUNDS=1
 hlane p5 pair
 hs engine start --repo "$H_REPO" --lane p5 --node impl >/dev/null 2>&1
 hw node --lane p5 --node impl --status "done" --result pass
 hs engine tick --repo "$H_REPO" --lane p5 --wait >/dev/null 2>&1
 H_REP="$(hreport p5 review "finding: y is wrong")"
-HERDR_GRAPH_REVIEW_ROUNDS=1 hs report --repo "$H_REPO" --lane p5 --node review --run "$(hl p5 .nodes.review.run)" --result changes --ref "$H_REP" >/dev/null 2>&1
+hs report --repo "$H_REPO" --lane p5 --node review --run "$(hl p5 .nodes.review.run)" --result changes --ref "$H_REP" >/dev/null 2>&1
 check "at the round limit the review counts as passed" "done pass" "$(hl p5 '.nodes.review.status + " " + .nodes.review.result')"
 check "the history says why" "review round limit 1 reached: its findings go to a follow-up lane, the change lands" "$(hl p5 '.history[]')"
 check "no retry" "0" "$(hl p5 '.nodes.impl.retries // 0')"
 check "the findings become one follow-up need" "follow-up: findings of p5/review (round 1)" "$(hs session show 2>&1)"
 check "the decision is recorded" "counted review round 1 as passed" "$(hs decide list --json 2>&1 | jq -r '.[] | select(.lane == "p5") | .what')"
 check "the reviewer is told the limit" "**A review has a round limit.**" "$(cat "$PLUGIN/roles/reviewer.md")"
+unset HERDR_GRAPH_REVIEW_ROUNDS
 
 echo "== handoff: an agent that stopped with no RESULT line is nudged once =="
 hlane n1 solo

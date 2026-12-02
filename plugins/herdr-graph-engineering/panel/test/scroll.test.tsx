@@ -1,5 +1,6 @@
 // Nothing the user must read is cut: wrapped lines, scrolling popups and detail.
 import assert from 'node:assert/strict';
+import {OK} from './ok.js';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {FIXTURE} from '../src/model/fixture.js';
@@ -57,7 +58,7 @@ test('list rows wrap: a long note is shown whole, and no row is wider than the l
 
 test('mounted: a long question in a short pane scrolls in the answer popup to its last line; alerts stay visible', async () => {
   const sent: string[] = [];
-  const effects: Effects = {run: async (e) => { if (e.type === 'sendAnswer') sent.push(e.text); return 'ok'; }};
+  const effects: Effects = {run: async (e) => { if (e.type === 'sendAnswer') sent.push(e.text); return OK; }};
   const snap = withLane((l) => ({...l, question: LONG_Q}), {problems: [PROBLEM]});
   const app = render(<App source={new MockSource(snap)} effects={effects} size={{columns: 64, rows: 18}} mouse={false} />);
   for (const k of ['n', 'a']) { app.stdin.write(k); await sleep(5); }
@@ -81,7 +82,7 @@ test('mounted: the detail view scrolls a long graph to its last node; the questi
     agent: '', live: '', ref: '', human: null, gate: null, progress: '',
   }));
   const snap = withLane((l) => ({...l, question: LONG_Q, nodes}), {problems: [PROBLEM]});
-  const app = render(<App source={new MockSource(snap)} effects={{run: async () => 'ok'}} size={{columns: 64, rows: 30}} mouse={false} />);
+  const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 64, rows: 30}} mouse={false} />);
   for (const k of ['n', '\r']) { app.stdin.write(k); await sleep(5); }
   let f = strip(app.lastFrame());
   assert.match(f, /Question \(live, a: answer\)/, 'the question opens the graph tab');
@@ -102,7 +103,7 @@ test('mounted: the detail view scrolls a long graph to its last node; the questi
 });
 
 test('mounted: "!" shows every problem in full, though the footer cuts it', async () => {
-  const app = render(<App source={new MockSource({...FIXTURE, problems: [PROBLEM]})} effects={{run: async () => 'ok'}}
+  const app = render(<App source={new MockSource({...FIXTURE, problems: [PROBLEM]})} effects={{run: async () => OK}}
     size={{columns: 60, rows: 24}} mouse={false} />);
   assert.doesNotMatch(strip(app.lastFrame()), /herdr-graph\/view\.json/, 'the footer line is cut');
   app.stdin.write('!');

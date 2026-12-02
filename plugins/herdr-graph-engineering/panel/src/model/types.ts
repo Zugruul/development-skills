@@ -17,11 +17,25 @@ export type Section =
 
 export type NodeStatus = 'waiting' | 'running' | 'done' | 'failed' | 'blocked' | 'skipped';
 
-export interface GateProgress {
-  readonly passed: number;
-  readonly failed: number;
-  readonly total: number;
-  readonly section: string;
+/**
+ * A gate run as the panel shows it, from the engine's heartbeat (scripts/gate.sh,
+ * src/gatefile.sh gate_facts): counts so far, no total. parse-view.ts toGateView
+ * is the only reader of the raw gate.
+ */
+export interface GateView {
+  readonly ok: number;
+  readonly fail: number;
+  /** Seconds the gate ran (or runs); null when unknown. */
+  readonly elapsedS: number | null;
+  readonly finished: boolean;
+  /** The gate command's exit code once finished, else null. */
+  readonly exit: number | null;
+  /** The last line of the gate log. */
+  readonly last: string;
+  /** The failing test names, at most 20. */
+  readonly failedNames: readonly string[];
+  /** The log is quiet but the gate uses the CPU. */
+  readonly busy: boolean;
 }
 
 export interface GraphNode {
@@ -36,7 +50,7 @@ export interface GraphNode {
   readonly live: string;
   readonly ref: string;
   readonly human: string | null;
-  readonly gate: GateProgress | null;
+  readonly gate: GateView | null;
   readonly progress: string;
   /** When the node's last run started and ended (view.json, from the lane history); null when unknown. */
   readonly started_at?: string | null;
@@ -75,6 +89,17 @@ export interface Question {
   readonly title?: string;
   /** The whole question; its first line is the question, the lines after it its detail. */
   readonly text?: string;
+  /** AFK decides it (view.json): it waits for nobody. */
+  readonly afk?: boolean;
+  /** The engine's one rule (view.json, waits_for_user in src/state.sh): it waits for the user. */
+  readonly waits?: boolean;
+}
+
+/** A live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions. */
+export interface LiveAsk {
+  readonly node: string;
+  readonly agent: string;
+  readonly text: string;
 }
 
 export interface Goal {
@@ -118,6 +143,12 @@ export interface Lane {
   readonly nodes: readonly GraphNode[];
   readonly goal: Goal | null;
   readonly state_since: string | null;
+  /** Each live ask of an agent (view.json asks[]); missing in an older view. */
+  readonly asks?: readonly LiveAsk[];
+  /** The section without needs (view.json): where the lane goes once nothing waits for the user. */
+  readonly base_section?: Section;
+  /** Panel only (model/addressed.ts): "answer sent 12s ago" until the engine agrees. */
+  readonly addressedNote?: string;
   readonly closed: string | null;
   readonly finished?: boolean;
   readonly manual?: boolean;
@@ -136,6 +167,11 @@ export interface OrchestratorNeed {
   readonly title?: string;
   readonly text: string;
   readonly prompts: readonly string[];
+  /** When it was added, its lane and repository (session.sh add --lane --repo), and the session's orchestrator. */
+  readonly at?: string;
+  readonly lane?: string;
+  readonly repo?: string;
+  readonly orchestrator?: string;
 }
 
 /** One read of every repository's view.json, plus the session needs. */

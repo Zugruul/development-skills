@@ -75,7 +75,8 @@ echo "== notify: stopped must hold for 30 seconds =="
 # a close releases the lane's agents (engine.sh release), and a blocked agent refuses: b is idle first
 nsm '.agents.b.agent_status = "idle"'
 lane_close_fixture ns "$N_REPO" b >/dev/null
-nsm '.agents.a.screen = "thinking"'; ns lane node --repo "$N_REPO" --lane a --node investigate --status running --note again >/dev/null
+# no engine tick here (it would nudge the stopped agent once): this checks notify.sh alone
+nsm '.agents.a.screen = "thinking"'; HERDR_GRAPH_IN_TICK=1 ns lane node --repo "$N_REPO" --lane a --node investigate --status running --note again >/dev/null
 rm -f "$N_REPO/.git/herdr-graph/live.json"
 N_CLOCK=1001000; nrec
 ntake >/dev/null; rc=$?

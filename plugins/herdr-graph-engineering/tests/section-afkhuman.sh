@@ -59,9 +59,11 @@ h lane ask --repo "$H_REPO" --lane hrev --node approve --kind human --text "Post
 check "the lane is not under needs" "reviewing" "$(hst hrev .section)"
 check "it shows no question that waits" "[]" "$(hst hrev '[.question | select(. != "")] | tojson')"
 check "and says the orchestrator decides" "approve: AFK decides this human node" "$(hst hrev '.attention | join("; ")')"
+check "view.json marks the AFK-decided question afk: true (the panel shows it as no NEEDS YOU item)" "true" "$(hst hrev '[.questions[] | select(.text == "Post the review?") | .afk] | first')"
 check "ready.sh still says to decide it" "AFK approve: decide now" "$(hready hrev)"
 h session afk off >/dev/null
 check "AFK off: it needs the user again" "needs" "$(hst hrev .section)"
+check "AFK off: the question is not marked afk" "false" "$(hst hrev '[.questions[] | select(.text == "Post the review?") | .afk] | first')"
 h session afk on --tiers 1 >/dev/null
 check "tier 1 alone still declines to post" "reviewing" "$(hst hrev .section)"
 h lane ask --repo "$H_REPO" --lane hpre --node approve --kind human --text "Approve the plan?" >/dev/null

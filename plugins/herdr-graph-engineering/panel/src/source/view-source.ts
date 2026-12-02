@@ -39,8 +39,8 @@ function advance(snap: ViewSnapshot, tick: number): ViewSnapshot {
   const lanes = snap.lanes.map((l) => ({
     ...l,
     nodes: l.nodes.map((n) =>
-      n.gate && n.gate.passed + n.gate.failed < n.gate.total
-        ? {...n, gate: {...n.gate, passed: Math.min(n.gate.total - n.gate.failed, n.gate.passed + 9)}}
+      n.gate && !n.gate.finished
+        ? {...n, gate: {...n.gate, ok: n.gate.ok + 9, elapsedS: (n.gate.elapsedS ?? 0) + 3}}
         : n,
     ),
   }));

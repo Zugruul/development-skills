@@ -1,5 +1,6 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
+import {statusParts} from '../model/targets.js';
 import {theme} from './theme.js';
 
 interface Props {
@@ -27,20 +28,16 @@ interface Props {
  */
 export const Footer = memo(function Footer({width, message, filter, filterEditing, writtenAt, facts, needs, alerts, more, layoutMs}: Props) {
   const line2 = filterEditing ? `/ ${filter}▏  (Enter keeps it, Esc clears)` : message;
-  const stamp = writtenAt.slice(11, 19);
   return (
     <Box flexDirection="column" width={width}>
       <Text color={theme.dim}>{'─'.repeat(Math.max(0, width))}</Text>
       {alerts.map((a, i) => <Text key={i} color={theme.red} bold wrap="truncate-end">! {a}</Text>)}{/* cut to one line; "!" shows each in full */}
       <Text color={filterEditing ? theme.fg : theme.grey} wrap="truncate-end">{line2 || ' '}</Text>
       <Text wrap="truncate-end">
-        {needs > 0 ? <Text color={theme.red} bold>{needs} need you  </Text> : null}
-        {alerts.length > 0 || more ? <Text color={theme.red} bold>! all  </Text> : null}
-        {filter && !filterEditing ? <Text color={theme.amber}>filter: {filter}  </Text> : null}
-        <Text color={theme.grey}>view {stamp}</Text>
-        <Text color={theme.grey}> · {facts}</Text>
-        {layoutMs !== null ? <Text color={theme.dim}> · layout {layoutMs.toFixed(1)} ms</Text> : null}
-        <Text color={theme.dim}>  ? keys · n next · a answer · f focus · / filter</Text>
+        {statusParts({needs, alertsOrMore: alerts.length > 0 || more, filter, filterEditing, writtenAt, facts}).map((p, i) => (
+          <Text key={i} bold={p.bold} color={p.tone === 'chip' ? theme.blue : theme[p.tone]}>{p.text}</Text>
+        ))}
+        {layoutMs !== null ? <Text color={theme.dim}>  layout {layoutMs.toFixed(1)} ms</Text> : null}
       </Text>
     </Box>
   );

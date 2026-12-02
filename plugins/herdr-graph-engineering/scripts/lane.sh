@@ -12,6 +12,10 @@
 # Usage (every command takes --repo DIR, default: the current directory):
 #   lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT [--input K=V]... [--gate CMD] [--gate-unchecked] [--branch B]
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
+#               [--not-production WORDS]   with a url input: the user's words, at lane approval, that the url is no
+#               production site (refused without them, 2); a url whose host is on the repository setting
+#               browser-forbid (.herdr-graph/settings.yaml, a list of globs) is refused always (6)
+#               Optional inputs (the pattern's optional list) may be left out; a brief then reads "none"
 #               [--definition FILE|none]   the lane level of the definition of done (src/defn.sh); without it
 #               the first level found (repo, team, user) or the pattern's done; a broken level refuses (6)
 #               pattern hotfix: priority emergency, no review node, and the definition ends with the merge
@@ -22,6 +26,8 @@
 #               (herdr worktree create on B, from REF, at DIR), moves the lane to its first state and starts
 #               its first agent node with FILE as the brief. Queue a lane only after the user approved it
 #   lane.sh show --lane L [--json]
+#   lane.sh item --repo DIR --lane L [--id N]  read-only, from the current lane file (no tick): OPEN, STALE
+#                                                 or NO RECORDED REASON for a NEEDS YOU item ([start])
 #   lane.sh list [--all]                          open lanes (--all: closed ones too)
 #   lane.sh node --lane L --node N --status waiting|running|done|failed|blocked|skipped
 #               [--result pass|changes|fail|question] [--ref X] [--exit N] [--agent NAME] [--tab TAB] [--note TEXT]
@@ -43,7 +49,8 @@
 #   lane.sh step --lane L --node N --name S --result pass|fail [--ref X]   a step of a node done; it stays running
 #   lane.sh reject --lane L --node N --ref R --text WHY      a claimed result that did not hold: never reported again
 #   lane.sh tab-closed --lane L --node N          record that the node's tab was closed (by close-done.sh)
-#   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit
+#   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit, or when
+#                                                  the edge's on (fail or changes) is not N's result
 #   lane.sh ask --lane L --text Q [--title T] [--node N] [--kind agent|human|cleanup|merged-early|failed] [--source TEXT]
 #                                                 add an open question (a lane keeps every one); prints QUESTION <id>.
 #                                                 .question holds the open texts, joined with " | "
@@ -121,7 +128,7 @@
 #                                                 table has no such move, for closed without --closed (a file in
 #                                                 closed/: engine.sh close), and from closed without a restore. Sets
 #                                                 state_since and appends "state A -> B: reason".
-#   lane.sh node ... --status skipped [--by user|merge|when] [--text WORDS]   who skipped it: a skip by the
+#   lane.sh node ... --status skipped [--by user|merge|when|agent|blocked] [--text WORDS]   who skipped it: a skip by the
 #                                                 user (with the user's words) counts as passed for every move and
 #                                                 for merge.sh; by merge: the lane's pull request merged first
 #   lane.sh own --lane L --kind agent|tab|workspace|worktree (--intent [--id ...] | --id ID [--pane P]
@@ -173,7 +180,7 @@ cmd="${1:-}"
 shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title=""
-to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" base=""
+to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" base="" notprod=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -187,6 +194,7 @@ while [ $# -gt 0 ]; do
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
         --gate-unchecked) gate_unchecked=1; shift ;;
         --definition) need_value "$1" $#; definition="$2"; shift 2 ;;
+        --not-production) need_value "$1" $#; notprod="$2"; shift 2 ;;
         --pid) need_value "$1" $#; cpid="$2"; shift 2 ;;
         --release) crelease=1; shift ;;
         --error) need_value "$1" $#; cerror="$2"; shift 2 ;;
@@ -310,12 +318,14 @@ record_agents() {
 
 # Apply a jq program to the lane under the lock, append one history line, write back.
 # gate_missing CMD: the first word of each command of CMD (split at &&, ||, ;, | and newlines,
-# outside quotes; after (, {, ! and NAME=VALUE assignments) that is not found: not a command,
-# builtin or keyword on PATH, nor an executable path (relative to the repository). A word with a
-# $ or a backquote is not checked. A PATH=... word (a statement or a prefix) sets the PATH the later
-# commands are looked up in. Prints one "WORD (in: COMMAND)" line per missing word.
+# outside quotes, never at the & or | of a redirection such as 2>&1, >&2, &> or >|; after (, {, ! and
+# NAME=VALUE assignments, and past redirection words such as > log or 2>err) that is not found: not
+# a command, builtin or keyword on PATH, nor an executable path (relative to the repository). A word
+# with a $ or a backquote is not checked. A PATH=... statement (alone in its command) sets the PATH
+# the later commands are looked up in; a PATH=... prefix applies to its own command only. Prints one
+# "WORD (in: COMMAND)" line per missing word.
 gate_missing() {
-    local s="$1" i c q="" seg="" segs=() w words v gpath="$PATH" unknown=0
+    local s="$1" i c q="" seg="" segs=() w words v gpath="$PATH" unknown=0 spath sunknown cmd skip op rest isredir
     for ((i = 0; i < ${#s}; i++)); do
         c="${s:i:1}"
         if [ -n "$q" ]; then
@@ -324,7 +334,16 @@ gate_missing() {
         fi
         case "$c" in
             "'" | '"') q="$c"; seg="$seg$c" ;;
-            ';' | '|' | '&' | $'\n') segs+=("$seg"); seg="" ;;
+            '&')
+                # the & of a redirection (2>&1, >&2, <&0, &>, &>>) belongs to its command
+                case "${seg#"${seg%?}"}" in '>' | '<') seg="$seg$c"; continue ;; esac
+                [ "${s:i+1:1}" != '>' ] || { seg="$seg$c"; continue; }
+                segs+=("$seg"); seg="" ;;
+            '|')
+                # the | of >| (a clobber redirection) belongs to its command
+                [ "${seg#"${seg%?}"}" != '>' ] || { seg="$seg$c"; continue; }
+                segs+=("$seg"); seg="" ;;
+            ';' | $'\n') segs+=("$seg"); seg="" ;;
             *) seg="$seg$c" ;;
         esac
     done
@@ -332,31 +351,48 @@ gate_missing() {
     for seg in "${segs[@]}"; do
         # the words, without what quotes hold (an assignment's quoted value stays one word)
         words="$(printf '%s' "$seg" | sed -E "s/'[^']*'/Q/g; s/\"[^\"]*\"/Q/g")"
+        spath="$gpath" sunknown="$unknown" cmd=0 skip=0
         for w in $words; do
+            [ "$skip" -eq 0 ] || { skip=0; continue; }
             w="${w#"${w%%[!({!]*}"}"
             [ -n "$w" ] || continue
+            # a redirection word: skipped, and its target too when it is the next word (> log). The
+            # complete operator is matched first, longest first, so >| or <> is never read as > or <
+            # with the rest taken for an attached target ('&>''>' is &>>, written in two parts so
+            # the bash 3.2 lint does not take this string for the bash 4 operator)
+            rest="${w#"${w%%[!0-9]*}"}" isredir=0
+            for op in '&>''>' '<<<' '<<-' '&>' '>>' '>|' '>&' '<&' '<>' '<<' '>' '<'; do
+                [ "${rest#"$op"}" != "$rest" ] || continue
+                isredir=1
+                [ -n "${rest#"$op"}" ] || skip=1
+                break
+            done
+            [ "$isredir" -eq 0 ] || continue
             # PATH=...: the commands after it are looked up there ($HOME, $PATH and ~ expanded); a
-            # value with anything else to expand makes the rest of the gate unknown: not checked
+            # value with anything else to expand makes the rest unknown: not checked
             case "$w" in
                 PATH=*)
                     v="${w#PATH=}"
                     v="${v//\$\{HOME\}/$HOME}" v="${v//\$HOME/$HOME}"
-                    v="${v//\$\{PATH\}/$gpath}" v="${v//\$PATH/$gpath}"
+                    v="${v//\$\{PATH\}/$spath}" v="${v//\$PATH/$spath}"
                     case "$v" in "~"*) v="$HOME${v#\~}" ;; esac
                     v="${v//:~/:$HOME}"
-                    case "$v" in *'$'* | *'`'*) unknown=1 ;; esac
-                    case "${w#PATH=}" in *Q*) unknown=1 ;; esac
-                    gpath="$v"; continue ;;
+                    case "$v" in *'$'* | *'`'*) sunknown=1 ;; esac
+                    case "${w#PATH=}" in *Q*) sunknown=1 ;; esac
+                    spath="$v"; continue ;;
                 [A-Za-z_]*=*) continue ;;
             esac
-            [ "$unknown" -eq 0 ] || return 0
+            cmd=1
+            [ "$sunknown" -eq 0 ] || break
             case "$w" in *'$'* | *'`'*) break ;; esac
             case "$w" in
                 */*) [ -x "$w" ] || [ -x "$repo/$w" ] || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
-                *) (PATH="$gpath"; command -v "$w" >/dev/null 2>&1) || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
+                *) (PATH="$spath"; command -v "$w" >/dev/null 2>&1) || printf '%s (in: %s)\n' "$w" "$(printf '%s' "$seg" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')" ;;
             esac
             break
         done
+        # no command in it: a statement, whose PATH (and unknown value) the later commands keep
+        [ "$cmd" -eq 1 ] || gpath="$spath" unknown="$sunknown"
     done
 }
 
@@ -420,7 +456,7 @@ settle_question() { # answer, history text, extra fields (JSON object)
 }
 
 case "$cmd" in
-show | list | transition | migrate) exit_hook() { :; } ;;
+show | list | item | transition | migrate) exit_hook() { :; } ;;
 *) trap 'unlock; exit_hook' EXIT ;;
 esac
 
@@ -455,6 +491,14 @@ new)
     # every declared input must be given (idea is always given)
     missing="$(jq -rn --argjson p "$pjson" --argjson i "$inputs" '[($p.inputs // [])[] | . as $n | select($n != "idea" and ($i | has($n) | not))] | join(", ")')" || die "could not read the pattern's inputs"
     [ -z "$missing" ] || die "MISSING INPUT: $missing (pass --input KEY=VALUE)" 2
+    # the browser check's target: http(s) only, never a forbidden host, and only with the user's
+    # words that it is no production site
+    url_in="$(jq -r '.url // ""' <<<"$inputs")"
+    if [ -n "$url_in" ] && [ "$url_in" != none ]; then
+        [[ "$url_in" =~ ^https?://[^[:space:]/]+ ]] || die "BAD URL: --input url=$url_in is not an http(s) URL" 2
+        ! why_forbidden="$(url_forbidden "$url_in" "$repo")" || die "FORBIDDEN URL: $url_in: $why_forbidden (never a production site)" 6
+        [ -n "$notprod" ] || die "NOT CONFIRMED: a url input needs --not-production \"<the user's words>\": ask at lane approval that $url_in is no production site" 2
+    fi
     if jq -en --argjson p "$pjson" 'any($p.nodes[]; (.gate // "") | test("\\{gate\\}"))' >/dev/null && [ -z "$gate" ]; then
         # ci-local (session.sh setting ci-local): the repository's gate, without the question
         rgate="$(repo_setting gate "$repo" 2>/dev/null)"
@@ -490,9 +534,10 @@ new)
     [ ! -e "$dir/$lane.yaml" ] || { unlock; die "LANE EXISTS: $lane ($dir/$lane.yaml); pick another name" 6; }
     jq -cn --argjson r "$dres" --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
-        --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --argjson adopted "$adopted" --argjson baseline "$baseline" \
+        --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --arg np "$notprod" --argjson adopted "$adopted" --argjson baseline "$baseline" \
         --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" "$STATE_JQ"'
-        ($i + {idea: $idea, gate: $gate}) as $vals
+        (($p.optional // []) | map({(.): "none"}) | add // {}) as $unset
+        | ($unset + ($i | with_entries(select(.value != "" or ($unset | has(.key) | not)))) + {idea: $idea, gate: $gate}) as $vals
         | def fill: if type == "string" then
               reduce ($vals | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value)) else . end;
         {lane: $lane, repo: $repo, idea: $idea, pattern: $pattern, pattern_from: $from,
@@ -500,6 +545,7 @@ new)
          graph: ($p.nodes | map_values(walk(fill))), done: ($p.done // []),
          nodes: ($p.nodes | map_values({status: (if $hmerge == "off" and (.after_merge // false) == true then "skipped" else "waiting" end), retries: 0})),
          question: "", questions: [], history: ["\($now) lane created from pattern \($pattern) (\($from))"]}
+        + (if $np != "" then {not_production: $np} else {} end)
         + (if $adopted then {adopted: true} else {} end) + (if $baseline != null then {baseline: $baseline} else {} end)
         # a hotfix lane is never held in the merge queue (src/queue.sh)
         + (if $pattern == "hotfix" then {priority: "emergency"} else {} end)
@@ -522,6 +568,30 @@ new)
 show)
     need_lane
     if [ "$as_json" -eq 1 ]; then read_json "$file"; else cat "$file"; fi ;;
+item)
+    # read-only, from the current lane file (never view.json, never a tick): is a NEEDS YOU item
+    # still open? --id N: that question; without: the lane's recorded reasons (references/start-item.md)
+    [ -n "$lane" ] || usage "lane.sh item --repo DIR --lane L [--id N]"
+    case "$id" in '' | *[!0-9]*) [ -z "$id" ] || usage "lane.sh item --repo DIR --lane L [--id N]" ;; esac
+    file="$dir/$lane.yaml"
+    [ -f "$file" ] || file="$dir/closed/$lane.yaml"
+    [ -f "$file" ] || { printf 'STALE: lane %s is gone\n' "$lane"; exit 0; }
+    read_json "$file" | jq -r --arg l "$lane" --arg id "$id" --arg repo "$repo" --argjson closed "$([ "$file" = "$dir/closed/$lane.yaml" ] && echo true || echo false)" "$STATE_JQ"'
+        (.state // "working") as $st
+        | if $closed or $st == "closed" then "STALE: lane \($l) is CLOSED"
+          elif $st == "done" or $st == "merged" then "STALE: lane \($l) is \($st | ascii_upcase)"
+          elif $id != "" then
+              ([(.questions // [])[] | select((.id | tostring) == $id)][0]) as $q
+              | if $q == null then "STALE: question \($id) of \($l) is gone"
+                elif $q.answer != null then "STALE: question \($id) of \($l) is \(if $q.withdrawn == true then "withdrawn" else "answered" end)"
+                else "OPEN: question \($id) of \($l)" end
+          else
+              ([open_user_qs[] | .id | tostring]) as $qs
+              | ([(.nodes // {}) | to_entries[] | select(.value.status == "blocked") | .key]) as $bl
+              | if ($qs | length) > 0 then "OPEN: \($l) waits for the user (question\(if ($qs | length) > 1 then "s" else "" end) \($qs | join(", ")))"
+                elif ($bl | length) > 0 then "OPEN: \($l) waits for the user (blocked: \($bl | join(", ")))"
+                else "NO RECORDED REASON: \($l) has no open question and no blocked node; drift.sh --repo \($repo) shows a live ask" end
+          end' ;;
 list)
     [ -d "$dir" ] || exit 0
     for f in "$dir"/*.yaml; do
@@ -567,9 +637,10 @@ node)
         die "--goal, --why, --brief and --from go only with --status running" 2
     fi
     case "$why" in '' | follow-up | finding | user | rerun) ;; *) die "--why must be follow-up, finding, user or rerun" 2 ;; esac
-    case "$by" in '' | user | merge | when) ;; *) die "--by must be user, merge or when" 2 ;; esac
+    case "$by" in '' | user | merge | when | agent | blocked) ;; *) die "--by must be user, merge, when, agent or blocked" 2 ;; esac
     [ -z "$by" ] || [ "$status" = skipped ] || die "--by goes only with --status skipped" 2
     [ "$by" != user ] || [ -n "$text" ] || die "a skip by the user keeps the user's words: pass --text" 2
+    case "$by" in agent | blocked) [ -n "$text" ] || die "a skip by $by keeps the reason: pass --text" 2 ;; esac
     [ -z "$why" ] || [ -n "$goal" ] || die "--why goes only with --goal" 2
     [ -z "$goal" ] || goal_check --goal "$goal" 160
     [ -z "$brief" ] || goal_check --brief "$brief" 1024
@@ -582,6 +653,11 @@ node)
         b="$(yq -r '.branch // ""' "$file")"
         [ -z "$b" ] || node_head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$b")" || node_head=""
     fi
+    # a report whose first line is "browser: <verdict> <n> screenshots" gives the node its summary (the panel)
+    summary=""
+    if [ -n "$ref" ] && [ -f "$ref" ]; then
+        summary="$(head -c 256 "$ref" | head -1 | sed -nE 's/^browser: ((pass|fail|blocked|skipped)( [0-9]+ screenshots?)?)[[:space:]]*$/\1/p')"
+    fi
     msg="$node $status${by:+ by $by}${result:+ $result}${exitc:+ EXIT=$exitc}${ref:+ $ref}${tab:+ tab $tab}${note:+ - $note}"
     update "$GOAL_JQ"'(.nodes[$n]) as $old
         | (if $s == "running" and ($old.status != "running" or ($old.run // "") == "" or ($a != "" and $a != ($old.agent // "")))
@@ -590,6 +666,7 @@ node)
         | (if $o != "" then .nodes[$n].output = $o else . end)
         | (if $s == "done" and $head != "" then .nodes[$n].head = $head else . end)
         | .nodes[$n].rev = (($old.rev // 0) + 1)
+        | (if $sum != "" then .nodes[$n].summary = $sum elif $ref != "" then del(.nodes[$n].summary) else . end)
         | .nodes[$n] |= (del(.by, .words) + {status: $s}
             + (if $r != "" then {result: $r} else {} end)
             + (if $ref != "" then {ref: $ref} else {} end)
@@ -601,7 +678,7 @@ node)
         | if $t != "" then .nodes[$n] |= (.tab = $t | del(.tab_closed)) else . end
         | node_goals($n; $old; {goal: $goal, why: $why, brief: $brief, from: $from, output: $o, result: $r, ref: $ref, exit: $x}; $dflt; $sums)' "$msg" \
         --arg goal "$goal" --arg why "$why" --arg brief "$brief" --arg from "$from" --argjson dflt "$dflt" --argjson sums "$sums" \
-        --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head" --arg by "$by" --arg words "$text"
+        --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head" --arg by "$by" --arg words "$text" --arg sum "$summary"
     record_agents
     # a goal this call opened from a default text that says nothing about the work
     n="$node" id="$last_id" yq -e '(.goals // [])[] | select(.node == strenv(n) and .id > env(id) and (.source == "pattern" or .source == "retry-default"))' "$file" >/dev/null 2>&1 &&
@@ -652,6 +729,10 @@ retry)
     [ "$nstatus" = failed ] || [ "$nresult" = changes ] || die "NOT FAILED: $node is $nstatus${nresult:+ ($nresult)}; only a failed node, or one that asks for changes, is retried" 6
     spec="$(yq -o=json ".graph[\"$node\"].retry // null" "$file")"
     [ "$spec" != "null" ] || die "NO RETRY: node $node has no retry edge; ask the user" 7
+    # the edge is taken only for the result its on names (fail or changes); without on, for both
+    on="$(printf '%s' "$spec" | jq -r '.on // ""')" got=changes
+    [ "$nstatus" != failed ] || got=fail
+    [ -z "$on" ] || [ "$on" = "$got" ] || die "NO RETRY: node $node has no retry edge for a $got (its edge is on: $on); ask the user" 7
     to="$(printf '%s' "$spec" | jq -r .to)" max="$(printf '%s' "$spec" | jq -r '.max // ""')"
     done_retries="$(yq -r ".nodes[\"$to\"].retries // 0" "$file")"
     # no default limit: only a max the pattern or lane set stops the retries (the retry clock asks)

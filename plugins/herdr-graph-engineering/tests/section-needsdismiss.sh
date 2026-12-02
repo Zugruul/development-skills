@@ -54,6 +54,17 @@ nd lane withdraw --repo "$ND_REPO" --lane q --id 2 --reason "dismissed by the us
 nd lane withdraw --repo "$ND_REPO" --lane q --id 3 --reason "dismissed by the user in the panel" >/dev/null
 nd engine tick --repo "$ND_REPO" --lane q --no-gh >/dev/null 2>&1
 check "with every question withdrawn the lane leaves NEEDS YOU" "1" "$([ "$(ndv q '.section')" != '"needs"' ] && echo 1)"
+check "base_section equals the section of a lane not in NEEDS YOU" "$(ndv q '.section')" "$(ndv q '.base_section')"
+
+echo "== needs dismiss: base_section, and lane.sh answer takes the lane out of NEEDS YOU =="
+nd lane new --repo "$ND_REPO" --lane ans --pattern solo --idea x --gate true --branch feat/ans >/dev/null
+nd lane ask --repo "$ND_REPO" --lane ans --node impl --kind agent --title "Which port?" --text "Which port?" >/dev/null
+nd engine tick --repo "$ND_REPO" --lane ans --no-gh >/dev/null 2>&1
+check "a lane with an open question is in NEEDS YOU" '"needs"' "$(ndv ans '.section')"
+check "its base_section is the section without needs (its state)" "$(ndl ans '.state // "working"' | jq -R .)" "$(ndv ans '.base_section')"
+nd lane answer --repo "$ND_REPO" --lane ans --id 1 --text "8080" >/dev/null
+check "lane.sh answer: view.json has no open question with that id" "0" "$(ndv ans '[.questions[]? | select(.id == 1)] | length')"
+check "and the lane is not in NEEDS YOU" "1" "$([ "$(ndv ans '.section')" != '"needs"' ] && echo 1)"
 
 echo "== needs dismiss: a lane with no question shows no question line (never \"? null\") =="
 nd lane new --repo "$ND_REPO" --lane no-q --pattern solo --idea x --gate "npm test" >/dev/null
