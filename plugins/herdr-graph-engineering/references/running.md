@@ -18,7 +18,7 @@
 
 Each goal has its own report: `output_path` = a file in your scratch directory named `<lane>-<node>-<UTC time, YYYYMMDDTHHMMSS>.md` (the brief file takes the same time), a new one for every call that opens a goal, also when the run id stays; give the agent the new path and the run id in that follow-up. A gate, a `pr` node, a human question and an adopted agent get a default goal from the scripts, so you pass none. `NO GOAL <node>: pass --goal` means an agent got a default: pass `--goal`.
 
-For each lane, `ready.sh --lane L --repo R` prints `READY <node> <agent|gate|human> ...` lines, and `SKIP <node> (...)` for a node whose `when` does not hold: record that with `lane.sh node --lane L --node N --status skipped` and run `ready.sh` again. For each ready node:
+For each lane, `ready.sh --lane L --repo R` prints `READY <node> <agent|gate|human> ...` lines, and `SKIP <node> (...)` for a node whose `when` does not hold: record that with `lane.sh node --lane L --node N --status skipped` and run `ready.sh` again (a `SKIP <node> (input <name> not given)` the engine records itself: section "Browser check"). For each ready node:
 
 - **agent node**
   1. **Ask which kind runs it.** `kind.sh --role <role> --repo <repo> --session <scratch>/graph-kinds --list`; for a reviewing role add `--not <the implementer's kind>`. It prints the kinds actually installed (herdr's supported kinds whose executable is on PATH), one `CANDIDATE <kind> [recommended|same-kind]: <why>` line each, the recommended one first.
@@ -139,6 +139,17 @@ After every record of a node (`lane.sh node`, `lane.sh retry`, a gate's result) 
 
 It never closes a tab that was not recorded with `--tab`, a `running` or `blocked` node, an agent Herdr shows `working` or `blocked`, the first tab of the lane's workspace, or a tab outside that workspace. The worktree and its workspace stay until the user agrees to cleanup (closing.md, "After a lane"). Do not close a lane's tabs any other way; name the closed ones in your next report. `--dry-run` shows the decision without closing anything.
 
+## Browser check
+
+The `browser` node of `pair`, `preview` and `atomic` (role `browser-validator`) runs only in a lane started with `--input url=<url>`; the router says when to offer it.
+
+- **The question.** In the lane-type call, a second question "Add a browser check?" (yes, with a URL, or no; no first when unsure). It never takes one of the four pattern options. Without a question tool (Codex where `request_user_input` is not offered) it is one more numbered line in the same block; OpenCode puts it in the same `question` call. Ask for a checklist, a credentials file path and an `env` only as optional extras.
+- **Without a url** the engine records the node skipped by `when` (`input url not given`) as soon as its needs are met. Nothing to do.
+- **The lane approval** shows the URL, the `env` spec, the checklist path and the credentials file's **path** (never its content: you never open that file), and asks the user to confirm the URL is no production site. Pass their words: `lane.sh new ... --input url=<url> --not-production "<their words>"` (refused without them; a host on the repository's `browser-forbid` list is refused always). Add `--input creds=<absolute path outside the checkout>`, `--input checklist=<path>` and `--input env=deployment:<environment>` or `env=check:<check run name>` only when the user gave them.
+- **`DO <lane> await-env <node>`**: the lane has an `env` input, so the validator waits for the pull request head's environment. Run `bash "../../scripts/await-env.sh" --lane L --node N --repo R` (default timeout 1800 s, `--timeout S`), in the background when your client can. `ENV READY <url>` records an `env` step and the engine starts the validator with that URL in its brief. `ENV FAILED`, `ENV TIMEOUT` and `ENV FORBIDDEN` record the node skipped by `blocked`: tell the user in the next report, never fail the lane. A retry to `impl` makes the node wait again, for the new head.
+- **Its result.** `pass` and `fail` as for any agent node (`fail`: `--status failed --result fail`, then `lane.sh retry --node browser`, at most twice). `blocked`: `lane.sh node --lane L --node browser --status skipped --by blocked --text "<its reason>" --ref <report>`. When the reason is "no browser tool in this client", you may **offer** the user one run with another kind (`kind.sh --role browser-validator --repo R --list`, then set the node `waiting` and `engine.sh start --lane L --node browser --kind K`); never automatic. `skipped`: `--status skipped --by agent --text "<its reason>" --ref <report>`. Neither holds the lane.
+- **The panel** shows the report's first line (`browser: <verdict> <n> screenshots`) under the lane's graph; the report links each screenshot. Name the verdict and the report path in your report.
+
 ## More scripts
 
 | Script | For |
@@ -149,6 +160,7 @@ It never closes a tab that was not recorded with `--tab`, a `running` or `blocke
 | `decide.sh add / digest / seen` | what you decided without the user (AFK, auto-merge) |
 | `self-update.sh run / report` | update the installed plugins; with auto-update on, merges run it by themselves (the `settings` skill, `auto-update`) |
 | `ready.sh --lane L --repo R` | which nodes can start now |
+| `await-env.sh --lane L --node N --repo R [--timeout S]` | wait for the pull request head's environment before a browser check (section "Browser check") |
 | `gate.sh --wait --lane L --node N --repo R [--timeout S]` | block until that gate finishes and print its result (exit 5: still running, wait again; exit 4: its process is gone) |
 | `gate.sh --collect --lane L --node N --repo R [--pane P]` | record a finished gate after the fact, from its heartbeat or else the tab's `EXIT` line |
 | `autocompact.sh check` / `print [--write]` | is this chat set to compact at 40%; how to set it per client (writes only with `--write`, after the user says yes) |
