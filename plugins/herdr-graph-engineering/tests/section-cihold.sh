@@ -71,5 +71,32 @@ cgh "{\"https://github.com/o/r/pull/53\": $(cpr 53 feat/ch "$C_FAIL")}"
 cf engine tick --repo "$C_REPO" >/dev/null 2>&1
 check "a failed check: the hotfix lane is held" "working" "$(cl ch .state)"
 
+echo "== cihold: a gate that runs on an older head than the branch is stale (item 3) =="
+C_OLD="$C_HEAD"
+git -C "$C_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m newer
+C_NEW="$(git -C "$C_REPO" rev-parse HEAD)"
+cf lane new --repo "$C_REPO" --lane gs --pattern solo --idea x --gate "sleep 600" --branch feat/gs >/dev/null 2>&1
+cf lane set --repo "$C_REPO" --lane gs --key pr --value "https://github.com/o/r/pull/55" >/dev/null
+cf lane node --repo "$C_REPO" --lane gs --node impl --status "done" --result pass >/dev/null 2>&1
+C_RUN="$(cf lane node --repo "$C_REPO" --lane gs --node tests --status running 2>/dev/null | awk '/^RUN/ {print $2}')"
+mkdir -p "$C_DIR/gates/gs"
+cgate() { # head: the running gate's heartbeat, its process alive
+    jq -cn --arg r "$C_RUN" --arg h "$1" --arg log "$C_DIR/gates/gs/tests.$C_RUN.log" --arg d "$C_REPO" --argjson p "$$" \
+        '{lane: "gs", node: "tests", run: $r, pane: "w1:p2", pid: $p, dir: $d, head: $h, log: $log, started: 1, finished: false}' >"$C_DIR/gates/gs/tests.json"
+    : >"$C_DIR/gates/gs/tests.$C_RUN.log"
+}
+cgate "$C_OLD"
+cgh "{\"https://github.com/o/r/pull/55\": $(cpr 55 feat/gs "$C_OK" "$C_NEW")}"
+out="$(cf engine tick --repo "$C_REPO" --lane gs 2>&1)"
+check "the branch moved past the running gate's head: stale" "DO gs gate-stale: tests runs on ${C_OLD:0:7}, the pull request head is ${C_NEW:0:7}" "$out"
+cf engine tick --repo "$C_REPO" --lane gs >/dev/null 2>&1
+check "the view says it under attention" "tests: the gate runs on ${C_OLD:0:7}, an older head than the pull request head ${C_NEW:0:7}" "$(jq -r '.[] | select(.lane == "gs") | .attention[]' "$C_DIR/view.json")"
+cgate "$C_NEW"
+out="$(cf engine tick --repo "$C_REPO" --lane gs 2>&1)"
+check_absent "a gate on the pull request head is not stale" "gate-stale" "$out"
+cgate "$C_NEW"
+cgh "{\"https://github.com/o/r/pull/55\": $(cpr 55 feat/gs "$C_OK" "$C_OLD")}"
+check_absent "a gate ahead of a pull request not pushed yet is not stale" "gate-stale" "$(cf engine tick --repo "$C_REPO" --lane gs 2>&1)"
+
 rm -rf "${C_TMP:?}"
-unset -f cf cl cpr cgh clane
+unset -f cf cl cpr cgh clane cgate
