@@ -3,7 +3,9 @@
 // when several arrive before React renders. The effect update() returns is
 // run here, never inside a React state updater, so it cannot be lost.
 
+import {reconcile} from '../model/addressed.js';
 import {laneSignature} from '../model/derive.js';
+import type {ViewSnapshot} from '../model/types.js';
 import type {Effects} from '../source/effects.js';
 import type {Intent} from './intent.js';
 import {effectTarget, settle, update, type Context, type Effect, type PanelState} from './update.js';
@@ -19,6 +21,8 @@ export interface Store {
   dispatch(intent: Intent): void;
   /** Resolves when every effect started so far has reported (tests). */
   settled(): Promise<void>;
+  /** A new snapshot: drop the addressed entries the engine now agrees on. */
+  reconcile(snap: ViewSnapshot): void;
 }
 
 /** `contextOf` gives the rows and lanes for a state; it must be cheap (rowsFor caches). */
@@ -83,5 +87,9 @@ export function createStore(
       if (effect) run(effect);
     },
     settled: () => running,
+    reconcile(snap) {
+      const kept = reconcile(state.addressed, snap);
+      if (kept !== state.addressed) set({...state, addressed: kept});
+    },
   };
 }

@@ -88,7 +88,9 @@ function toLane(raw: unknown): Lane | null {
   if (!isObject(raw) || typeof raw['lane'] !== 'string') return null;
   const section = str(raw['section']) as Section;
   if (!SECTION_ORDER.includes(section)) return null;
+  const baseSection = str(raw['base_section']) as Section;
   return {
+    ...(SECTION_ORDER.includes(baseSection) ? {base_section: baseSection} : {}),
     lane: raw['lane'],
     repo: str(raw['repo']),
     root: str(raw['root'], str(raw['repo'])),

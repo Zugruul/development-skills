@@ -4,6 +4,7 @@
 
 import {Box, Text, useInput, useStdin, useStdout} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
+import {applyAddressed} from '../model/addressed.js';
 import {laneKey, laneSignatures} from '../model/derive.js';
 import {itemButtons, laneHeadStart} from '../model/targets.js';
 import {factsStatus} from '../model/facts.js';
@@ -52,10 +53,28 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const live = useRef(inputs);
   live.current = inputs;
 
-  const store = useMemo(() => createStore({...INITIAL, seen: laneSignatures(source.current().lanes), ...initial}, (st) => contextFor(st, live.current), effects, onEffect),
+  // the snapshot as shown: addressed NEEDS YOU items hidden until the engine agrees (model/addressed.ts);
+  // cached by snapshot, map and a 5 s slot, so the rows cache keeps working
+  const shownCache = useRef<{snap: ViewSnapshot; addressed: PanelState['addressed']; slot: number; shown: ViewSnapshot; lanes: Map<string, Lane>} | null>(null);
+  const shownFor = useCallback((st: PanelState, inp: Inputs): Inputs => {
+    if (!st.addressed.size) return inp;
+    const now = Date.now();
+    const slot = Math.floor(now / 5000);
+    let c = shownCache.current;
+    if (!c || c.snap !== inp.snap || c.addressed !== st.addressed || c.slot !== slot) {
+      const shown = applyAddressed(inp.snap, st.addressed, now);
+      c = {snap: inp.snap, addressed: st.addressed, slot, shown, lanes: new Map(shown.lanes.map((l) => [laneKey(l), l]))};
+      shownCache.current = c;
+    }
+    return {...inp, snap: c.shown, lanes: c.lanes};
+  }, []);
+
+  const store = useMemo(() => createStore({...INITIAL, seen: laneSignatures(source.current().lanes), ...initial}, (st) => contextFor(st, shownFor(st, live.current)), effects, onEffect),
     [effects]); // eslint-disable-line react-hooks/exhaustive-deps -- one store for the app's life
   const state = useSyncExternalStore(store.subscribe, store.getState);
-  const ctx = contextFor(state, inputs);
+  useEffect(() => store.reconcile(snap), [snap, store]);
+  const view = shownFor(state, inputs);
+  const ctx = contextFor(state, view);
   const {rows, listHeight, alerts, alertsAll, layout} = ctx;
 
   // --timings: input to React layout only. Ink writes the frame after this
@@ -100,7 +119,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const cursor = cursorIndex(state, rows);
   const lane = selectedLane(state, ctx);
   const popupLane = state.popup && 'key' in state.popup ? lanes.get(state.popup.key) ?? null : null;
-  const needCount = snap.lanes.filter((l) => l.section === 'needs').length + snap.needs.length;
+  const needCount = view.snap.lanes.filter((l) => l.section === 'needs').length + view.snap.needs.length;
   const facts = useMemo(() => factsStatus(snap.lanes, snap.now), [snap.lanes, snap.now]);
 
   return (

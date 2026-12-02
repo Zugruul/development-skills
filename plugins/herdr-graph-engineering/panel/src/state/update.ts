@@ -7,6 +7,7 @@ import {DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} 
 import type {PanelLayout} from '../model/layout.js';
 import {itemButtons, laneHeadStart, popupClick, targetAt, type Target} from '../model/targets.js';
 import {itemKey, startMessage, type StartItem} from '../model/start-message.js';
+import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {clampScroll as clampWindow} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
@@ -42,6 +43,8 @@ export interface PanelState {
   readonly zoom: boolean;
   /** Each lane's signature at the last key press (laneSignature): a lane that differs shows •. In memory only. */
   readonly seen: ReadonlyMap<string, string> | null;
+  /** NEEDS YOU items whose command exited 0, hidden until the engine agrees (model/addressed.ts). In memory only. */
+  readonly addressed: Addressed;
 }
 
 export type Effect =
@@ -100,6 +103,7 @@ export const INITIAL: PanelState = {
   outcomes: new Map(),
   zoom: false,
   seen: null,
+  addressed: new Map(),
 };
 
 /** The one thing an effect acts on: two effects with the same target never run at once. */
@@ -122,7 +126,7 @@ export function dismissTarget(d: Dismiss): string {
 }
 
 /** The state once an effect has exited: only now may a popup close or an item change (the outcome rule). */
-export function settle(state: PanelState, effect: Effect, outcome: {readonly ok: boolean; readonly message: string}): PanelState {
+export function settle(state: PanelState, effect: Effect, outcome: {readonly ok: boolean; readonly message: string}, now = Date.now()): PanelState {
   const key = effectTarget(effect);
   const pending = new Map(state.pending);
   pending.delete(key);
@@ -135,7 +139,10 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
     else if (mine && popup?.kind === 'answer') popup = {...popup, sending: false, error: outcome.message};
     else if (!popup) popup = {kind: 'answer', key: lk, qid: effect.qid, draft: effect.text, scroll: 0, error: outcome.message};
   }
-  return {...state, pending, outcomes, popup, message: outcome.message};
+  // only exit 0 addresses an item: it leaves NEEDS YOU at once (a failure keeps it, with its error)
+  const item = outcome.ok ? addressedKey(effect) : null;
+  const addressed = item ? new Map(state.addressed).set(item, {at: now, how: addressedHow(effect)}) : state.addressed;
+  return {...state, pending, outcomes, popup, addressed, message: outcome.message};
 }
 
 const WHEEL_STEP = 3;

@@ -98,7 +98,9 @@ test('mounted: an answer that exits 0 hides the item at once; one that exits 1 k
     let release: (o: Outcome) => void = () => undefined;
     const effects: Effects = {run: () => new Promise<Outcome>((r) => { release = r; })};
     const app = render(<App source={new PushSource(SNAP)} effects={effects} size={{columns: 80, rows: 40}} mouse={false} />);
-    for (const k of ['n', 'a', 'r', 'e', 't', 'r', 'y', '\r']) { app.stdin.write(k); await sleep(3); }
+    // Esc hides the sending popup; the list shows under it
+    for (const k of ['n', 'a', 'r', 'e', 't', 'r', 'y', '\r', '\x1b']) { app.stdin.write(k); await sleep(3); }
+    await sleep(30);
     assert.match(strip(app.lastFrame()), /\? Retry or fail\?/, 'while it runs the item stays');
     assert.match(strip(app.lastFrame()), /3 need you/);
     release(ok ? {ok: true, message: 'answer sent to graph for checkout-retry'} : {ok: false, message: 'could not reach graph (exit 1)'});
@@ -109,8 +111,8 @@ test('mounted: an answer that exits 0 hides the item at once; one that exits 1 k
       assert.match(frame, /2 need you/);
       assert.match(frame, /answer sent/);
     } else {
-      assert.match(frame, /\? Retry or fail\?/, 'kept after exit 1');
-      assert.match(frame, /3 need you/);
+      assert.match(frame, /3 need you/, 'kept after exit 1: still counted');
+      assert.match(frame, /could not reach graph/, 'the popup comes back with the error');
     }
     app.unmount();
   }

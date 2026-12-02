@@ -62,6 +62,8 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 
 A lane whose section or last activity line changed since your last key press shows `•` before its name (kept in memory only).
 
+An item you address in the panel (an answer sent, an `[x]` that exited 0) leaves NEEDS YOU at once, before the engine records it. Its lane moves to the section it has without needs (`base_section` in `view.json`) and its head shows `answer sent 12s ago` until the engine agrees. An item still open after 10 minutes comes back with an amber line. `[start]` does not address an item: it starts the work. Kept in memory only.
+
 ## NEEDS YOU
 
 Each entry starts with a title line of a few words and `[x]` at its right end; the detail stays below it. An orchestrator entry's title is its `--title` (`session.sh add --list needs`); a lane question's is its `--title` (`lane.sh ask`). An entry written without one shows the first 5 words of its text. A click on `[x]` (or `x` on the selected title) dismisses the entry: an orchestrator entry is removed (`session.sh del`); a lane question is withdrawn with the reason "dismissed by the user in the panel" (`lane.sh withdraw --id N --reason`), never answered as yes. ↑ ↓ and j k move into and through the NEEDS YOU items; Enter on an orchestrator title types its first prompt, on a lane question opens the answer popup. A lane in NEEDS YOU with no recorded question (an agent that asks on its screen, a stuck lane) has no `[x]`: nothing is recorded to withdraw.

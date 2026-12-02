@@ -134,6 +134,10 @@ export interface Lane {
   readonly nodes: readonly GraphNode[];
   readonly goal: Goal | null;
   readonly state_since: string | null;
+  /** The section without needs (view.json): where the lane goes once nothing waits for the user. */
+  readonly base_section?: Section;
+  /** Panel only (model/addressed.ts): "answer sent 12s ago" until the engine agrees. */
+  readonly addressedNote?: string;
   readonly closed: string | null;
   readonly finished?: boolean;
   readonly manual?: boolean;

@@ -292,6 +292,10 @@ view_build() {
              elif $st == "done" or $st == "merged" then $st
              elif $asked or ($asks | length) > 0 or any($nodes[]; .status == "blocked") then "needs"
              elif ($l.paused // null) != null then "paused" else $st end) as $sec
+          # the section without needs: where the lane goes once the user has answered (the panel
+          # moves an addressed lane there before the next tick)
+          | (if $l.closed_file or $st == "closed" then "closed" elif $st == "done" or $st == "merged" then $st
+             elif ($l.paused // null) != null then "paused" else $st end) as $base_sec
           # nothing is left but the merge: the reason is merge.sh'"'"'s own (its last check)
           | (if ($l | lstatus) != "closed" and $sec != "needs" and ($is_merged | not) and $pr != "" and ($nodes | length) > 0
                  and all($nodes[]; .status == "skipped" or .status == "done" and (.result == "" or .result == "pass"))
@@ -324,7 +328,7 @@ view_build() {
              paused: ($l.paused // null), own_merged: (if $own != null then {number: $own.number, url: $own.url} else null end),
              start: (if ($l.state // "") == "queued" then {after: ($l.queue.after // "user"), text: (($l.queue.after // "user") | start_text),
                  brief: ($l.queue.brief // ""), error: ($l.queue.error // "")} else null end),
-             section: $sec}
+             section: $sec, base_section: $base_sec}
           # only a small summary of one goal: the history stays in the lane file
           | .goal = (if .section == "done" or .section == "closed" then null else ($l | goal_summary) end))' <<<"$lanes")"
     # what was left unhandled after both reminders (notify.sh's events) marks its lane
