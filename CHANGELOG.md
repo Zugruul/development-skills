@@ -57,6 +57,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.64.1 — 2026-12-02
+
+- fix(herdr-graph-engineering): lane agents never compact while idle or at the orchestrator's share (#715) (`4cb0729d`)
+
+### v0.64.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): gate-policy setting and skill for local and remote gates (#714) (`b7b1b46f`)
+
 ### v0.63.2 — 2026-12-02
 
 - fix(herdr-graph-engineering): prune keeps one pair per lane and does not wait for feedback (#713) (`40e09cf6`)

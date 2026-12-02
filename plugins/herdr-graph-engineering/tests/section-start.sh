@@ -26,10 +26,12 @@ elane() { # lane pattern [lane.sh new args]: a lane whose checkout the engine ow
 
 echo "== start: test_engine_starts_agent (E.5, S3) =="
 elane s1 solo
-out="$(es engine start --repo "$E_REPO" --lane s1 --node impl 2>&1)"; rc=$?
+out="$(export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40; es engine start --repo "$E_REPO" --lane s1 --node impl 2>&1)"; rc=$?
 check_rc "engine.sh start starts the node" 0 "$rc"
 check "a tab in the lane's workspace" "tab create --workspace w-s1" "$(cat "$E_TMP/calls.log")"
 check "then the agent, of the kind kind.sh picks" "agent start claude-s1-impl --kind claude" "$(cat "$E_TMP/calls.log")"
+check_absent "an override the orchestrator inherits never reaches the lane agent" "inherited CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" "$(cat "$E_TMP/calls.log")"
+check "the lane agent starts with the override cleared" "-- --settings {\"idleCompaction\":false,\"env\":{\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\":\"\"}}" "$(grep 'agent start claude-s1-impl' "$E_TMP/calls.log")"
 check "the tab and the agent are owned, each intent first" "own tab creating|own tab entry 2: created|own agent creating|own agent entry 3: created" "$(el s1 '[.history[] | capture("(?<o>own (tab|agent) (creating|entry [0-9]+: created))").o] | join("|")')"
 check "the agent entry has its pane" "claude-s1-impl w-s1:p12" "$(el s1 '.owned[] | select(.kind == "agent") | "\(.name) \(.pane)"')"
 check "the node runs with its agent, tab and kind" "running claude-s1-impl w-s1:t2 claude" "$(el s1 '.nodes.impl | "\(.status) \(.agent) \(.tab) \(.kind)"')"

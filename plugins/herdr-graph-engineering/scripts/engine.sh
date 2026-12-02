@@ -1268,7 +1268,7 @@ start_node() {
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind agent --intent --id "$name" | awk '/^ENTRY/ {print $2}')"
     local deadline=$((SECONDS + ${HERDR_GRAPH_START_WAIT:-30})) aargs=()
     [ -z "$args" ] || read -r -a aargs <<<"$args"
-    until err="$(env -u HERDR_GRAPH_IN_TICK herdr agent start "$name" --kind "$kind" --pane "$pane" ${aargs[@]+-- "${aargs[@]}"} 2>&1 >/dev/null)"; do
+    until err="$(env -u HERDR_GRAPH_IN_TICK -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE herdr agent start "$name" --kind "$kind" --pane "$pane" ${aargs[@]+-- "${aargs[@]}"} 2>&1 >/dev/null)"; do
         if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
             lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --failed "$(head -1 <<<"$err")" >/dev/null
             fail_start "herdr agent start $name: $(head -1 <<<"$err")"; return 1

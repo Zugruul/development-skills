@@ -1,6 +1,6 @@
 ---
 name: settings
-description: Turns a graph engineering setting on or off, or shows it - afk, auto-ask, auto-merge, auto-done, auto-close, prune, auto-update, auto-compact, feedback, ignore-ci, ci-local - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
+description: Turns a graph engineering setting on or off, or shows it - afk, auto-ask, auto-merge, auto-done, auto-close, prune, auto-update, auto-compact, feedback, ignore-ci, ci-local, gate-policy - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
 allowed-tools: Bash, AskUserQuestion
 ---
 
@@ -30,6 +30,7 @@ Every setting is **off by default**, except `auto-ask`, `close-on-merge` and `pr
 | `ignore-ci` | on, off, status, clear | off | session, repository, lane | yes | a GitHub check that did not pass counts as skipped (`src/ci.sh`); GitHub's own rules still apply |
 | `gate` | a command | none | repository file | yes | the gate the lane-type question proposes (and ci-local takes) |
 | `ci-local` | on, off, status, clear | off | session, repository, lane | no | a new lane takes the repository's `gate` without the question |
+| `gate-policy` | `hotfix`, `fast`, `strict`, `ci-only`, `custom --text "..."`, status, clear | per lane type: hotfix none + self-review, no CI wait; fast focused + shellcheck, CI per ignore-ci; solo full + shellcheck, CI per ignore-ci; pair, preview, atomic, improve full + shellcheck, CI + code review; investigate, plan, review, adopt no gate (no PR) | lane > lane type (`--pattern`) > repository > session > default | yes | a set policy only: CI not waited for (`hotfix`, `fast`) skips failed checks as `(gate-policy)`; `strict` takes the repository's `gate` as ci-local does; an explicit `ignore-ci` or `ci-local` wins. The `gate-policy` skill, `../../references/gate-policy.md` |
 | `done` | a definition (`done.sh set --level`, the `definition-of-lane-done` skill): one `pr:` (draft, ready or merged, `base:` only with merged), `adversarial-review-clean`, `bot-approved` per bot, `custom` | the pattern's done | lane, session, repository, team, user (the first found wins, whole; copied at lane start) | no | what counts as done (`src/defn.sh`, `src/done.sh`); a team `pr: ready` acts only while auto-merge is on |
 | `stuck` | `HERDR_GRAPH_STUCK` state=seconds | planning 60, working 60, reviewing 45, landable 20, merged 5, done 10 min | user | no | recovery first, then one question; the retry clock's advice |
 | `cap` | `HERDR_GRAPH_CAP` number | none | user | no | the engine starts no agent past it |
@@ -219,6 +220,10 @@ The `orchestrate` skill holds the steps (its section "Feedback loop"). In short:
 - **Lessons keep their support**: each names the notes and lanes behind it, and counts as used only after its pull request merged.
 
 Turning it off stops collecting; notes and lessons already written stay in the state folder (`feedback.sh show`).
+
+## `gate-policy`: Gate policy
+
+What must pass locally before a lane's agent pushes and reports done, and what must hold on GitHub before the lane is landable. Run the `gate-policy` skill (OpenCode names it `gate-policy`); it holds the steps. `status` prints one row per lane type and per lane with its own policy, each with the scope its value comes from; the SETTINGS block shows the same rows.
 
 ## `ignore-ci`: Ignore CI
 

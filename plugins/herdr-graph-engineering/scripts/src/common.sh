@@ -7,6 +7,13 @@
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 INTERVAL="${HERDR_GRAPH_INTERVAL:-2}"
+# The settings a lane agent of kind claude starts and resumes with (claude --settings): no idle
+# compaction (it drops a brief sent while the agent is idle) and no autocompact override, whatever
+# the shell profile, the Herdr server or a settings file passes on. Flag settings win over the user's
+# and the project's settings, and a settings env wins over the inherited env; an empty value is no
+# override. Only the orchestrator compacts at its share (autocompact.sh). No space: a word split
+# (engine.sh) keeps it one argument.
+LANE_CLAUDE_SETTINGS='{"idleCompaction":false,"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":""}}'
 
 die() { # message [exit code]
     printf '%s\n' "$1" >&2
@@ -286,7 +293,7 @@ lane_repos() {
 # Text that looks like a credential is never written to a session or lane file.
 # The committed repository settings file (<checkout>/.herdr-graph/settings.yaml) may hold only keys
 # that start no action on the user's behalf. Every other key is ignored, and said.
-REPO_SETTING_KEYS="ignore-ci gate"
+REPO_SETTING_KEYS="ignore-ci gate gate-policy"
 repo_setting() { # name repo -> the value from the committed file, or nothing
     local top f k
     top="$(git -C "$2" rev-parse --show-toplevel 2>/dev/null)" || return 0
