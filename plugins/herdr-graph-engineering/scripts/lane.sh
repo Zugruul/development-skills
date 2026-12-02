@@ -26,8 +26,10 @@
 #               (herdr worktree create on B, from REF, at DIR), moves the lane to its first state and starts
 #               its first agent node with FILE as the brief. Queue a lane only after the user approved it
 #   lane.sh show --lane L [--json]
-#   lane.sh item --repo DIR --lane L [--id N]  read-only, from the current lane file (no tick): OPEN, STALE
-#                                                 or NO RECORDED REASON for a NEEDS YOU item ([start])
+#   lane.sh item --repo DIR --lane L [--id N | --node N --agent A [--gen G]]  read-only, no tick: OPEN or
+#                                                 STALE for a NEEDS YOU item ([start]); a live ask (--node
+#                                                 --agent) and a lane without a recorded reason read the
+#                                                 lane folder's view.json too, as the last tick wrote it
 #   lane.sh list [--all]                          open lanes (--all: closed ones too)
 #   lane.sh node --lane L --node N --status waiting|running|done|failed|blocked|skipped
 #               [--result pass|changes|fail|question] [--ref X] [--exit N] [--agent NAME] [--tab TAB] [--note TEXT]
@@ -185,7 +187,7 @@ cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
-goal="" why="" brief="" from="" title=""
+goal="" why="" brief="" from="" title="" gen=""
 review="" urls="[]"
 to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" base="" notprod=""
 while [ $# -gt 0 ]; do
@@ -224,6 +226,7 @@ while [ $# -gt 0 ]; do
         --key) need_value "$1" $#; key="$2"; shift 2 ;;
         --value) need_value "$1" $#; value="$2"; shift 2 ;;
         --met) need_value "$1" $#; met="$2"; shift 2 ;;
+        --gen) need_value "$1" $#; gen="$2"; shift 2 ;;
         --id) need_value "$1" $#; id="$2"; shift 2 ;;
         --kind) need_value "$1" $#; kind="$2"; shift 2 ;;
         --source) need_value "$1" $#; source="$2"; shift 2 ;;
@@ -578,17 +581,32 @@ show)
     need_lane
     if [ "$as_json" -eq 1 ]; then read_json "$file"; else cat "$file"; fi ;;
 item)
-    # read-only, from the current lane file (never view.json, never a tick): is a NEEDS YOU item
-    # still open? --id N: that question; without: the lane's recorded reasons (references/start-item.md)
-    [ -n "$lane" ] || usage "lane.sh item --repo DIR --lane L [--id N]"
-    case "$id" in '' | *[!0-9]*) [ -z "$id" ] || usage "lane.sh item --repo DIR --lane L [--id N]" ;; esac
+    # read-only, no tick, no other script (references/start-item.md): is a NEEDS YOU item
+    # still open? The lane file first (the lane's state, its questions and blocked nodes); a live ask
+    # lives only in view.json (the asks the last tick saw), so --node/--agent and a lane with no
+    # recorded reason read it too, as it is. --id N: that question; --node N --agent A [--gen G]: that
+    # agent's live ask (of that generation); neither: the lane's reasons.
+    iusage="lane.sh item --repo DIR --lane L [--id N | --node N --agent A [--gen G]]"
+    [ -n "$lane" ] || usage "$iusage"
+    case "$id" in '' | *[!0-9]*) [ -z "$id" ] || usage "$iusage" ;; esac
+    { [ -n "$node" ] && [ -n "$agent" ]; } || { [ -z "$node" ] && [ -z "$agent" ] && [ -z "$gen" ]; } || usage "$iusage"
+    [ -z "$id" ] || [ -z "$node" ] || usage "$iusage"
     file="$dir/$lane.yaml"
     [ -f "$file" ] || file="$dir/closed/$lane.yaml"
     [ -f "$file" ] || { printf 'STALE: lane %s is gone\n' "$lane"; exit 0; }
-    read_json "$file" | jq -r --arg l "$lane" --arg id "$id" --arg repo "$repo" --argjson closed "$([ "$file" = "$dir/closed/$lane.yaml" ] && echo true || echo false)" "$STATE_JQ"'
+    # this lane's live asks in view.json ([] without one)
+    asks="$(jq -c --arg l "$lane" '[.[]? | select(.lane == $l) | .asks // [] | .[]]' "$dir/view.json" 2>/dev/null)" || asks='[]'
+    [ -n "$asks" ] || asks='[]'
+    read_json "$file" | jq -r --arg l "$lane" --arg id "$id" --arg node "$node" --arg agent "$agent" --arg gen "$gen" --argjson asks "$asks" \
+        --argjson closed "$([ "$file" = "$dir/closed/$lane.yaml" ] && echo true || echo false)" "$STATE_JQ"'
         (.state // "working") as $st
         | if $closed or $st == "closed" then "STALE: lane \($l) is CLOSED"
           elif $st == "done" or $st == "merged" then "STALE: lane \($l) is \($st | ascii_upcase)"
+          elif $node != "" then
+              ([$asks[] | select(.node == $node and .agent == $agent)][0]) as $a
+              | if $a == null then "STALE: \($node) (\($agent)) of \($l) asks nothing now"
+                elif $gen != "" and ($a.gen // "") != $gen then "STALE: \($node) (\($agent)) of \($l) asks something else now (ask \($a.gen // "-"))"
+                else "OPEN: \($node) (\($agent)) of \($l) asks (ask \($a.gen // "-"))" end
           elif $id != "" then
               ([(.questions // [])[] | select((.id | tostring) == $id)][0]) as $q
               | if $q == null then "STALE: question \($id) of \($l) is gone"
@@ -599,7 +617,8 @@ item)
               | ([(.nodes // {}) | to_entries[] | select(.value.status == "blocked") | .key]) as $bl
               | if ($qs | length) > 0 then "OPEN: \($l) waits for the user (question\(if ($qs | length) > 1 then "s" else "" end) \($qs | join(", ")))"
                 elif ($bl | length) > 0 then "OPEN: \($l) waits for the user (blocked: \($bl | join(", ")))"
-                else "NO RECORDED REASON: \($l) has no open question and no blocked node; drift.sh --repo \($repo) shows a live ask" end
+                elif ($asks | length) > 0 then "OPEN: \($l) waits for the user (live ask\(if ($asks | length) > 1 then "s" else "" end): \([$asks[] | "\(.node) (\(.agent))"] | join(", ")))"
+                else "STALE: \($l) has no open question, no blocked node and no live ask" end
           end' ;;
 list)
     [ -d "$dir" ] || exit 0

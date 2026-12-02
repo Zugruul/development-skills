@@ -118,7 +118,14 @@ pst '{"agents":{"g":{"name":"graph","pane_id":"w1:p1","workspace_id":"w1","agent
 out="$(printf 'staging\n' | GRAPH_LANE=why-slow GRAPH_REPO="$PREPO" pg popup answer 2>&1)"
 check "the popup shows the question" "Staging or production?" "$out"
 check "the answer goes to the orchestrator" "Sent to graph" "$out"
-check "the orchestrator gets lane, question and answer" 'agent prompt graph Answer for lane why-slow, to: "Staging or production?" -- staging' "$(cat "$P_TMP/calls.log")"
+# review round 4: the message names its kind; one open recorded question is answered by its id
+check "the orchestrator gets lane, the recorded question's id and the answer" "agent prompt graph Answer for lane why-slow, recorded question 1 (node investigate, \"Staging or production?\"): staging. Record it with lane.sh answer --repo $PREPO --lane why-slow --id 1" "$(cat "$P_TMP/calls.log")"
+pg lane new --repo "$PREPO" --lane old-line --pattern investigate --idea z --owner graph >/dev/null
+yq -i '.question = "Old line?"' "$(git -C "$PREPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/old-line.yaml"
+: >"$P_TMP/calls.log"
+printf 'yes\n' | GRAPH_LANE=old-line GRAPH_REPO="$PREPO" pg popup answer >/dev/null 2>&1
+check "a question line with no recorded question is a legacy item" 'agent prompt graph Answer for lane old-line, legacy item (no question id, no agent: "Old line?"): yes.' "$(cat "$P_TMP/calls.log")"
+check "and is never recorded with lane.sh answer" "none" "$(grep -q 'lane.sh answer --' "$P_TMP/calls.log" || echo none)"
 echo "== panel: popup styling =="
 out="$(printf '\n' | GRAPH_LANE=why-slow GRAPH_REPO="$PREPO" pgc popup answer 2>&1)"
 check "answer: the lane name is bold" "${E}[1mwhy-slow${E}[22m" "$out"

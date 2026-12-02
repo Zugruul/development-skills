@@ -9,7 +9,7 @@ import {detailLines} from '../src/model/detail-lines.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {lineText} from '../src/model/lines.js';
 import {panelLayout} from '../src/model/layout.js';
-import {openRequests, refKey, type RequestRef} from '../src/model/requests.js';
+import {askGen, openRequests, refKey, type RequestRef} from '../src/model/requests.js';
 import {buildRows, type Row} from '../src/model/rows.js';
 import {actionButtons, itemButtons, laneBadges, laneHeadStart, targetAt} from '../src/model/targets.js';
 import type {Lane, LiveAsk, Question, ViewSnapshot} from '../src/model/types.js';
@@ -50,7 +50,7 @@ for (const {r, v, where} of CASES) {
     // the one list: every recorded question, then every live ask, each with its identity
     assert.deepEqual(reqs.map((x) => refKey(x.ref)), [
       ...Array.from({length: r}, (_, i) => `question:${7 + i}`),
-      ...(l.asks ?? []).map((a) => `live:${a.node}:${a.agent}`),
+      ...(l.asks ?? []).map((a) => `live:${a.node}:${a.agent}:${askGen(a)}`),
     ]);
     const snap = snapOf(l);
     const ctx = ctxOf(snap);
@@ -85,7 +85,7 @@ for (const {r, v, where} of CASES) {
       assert.equal(s?.type, 'startItem');
       if (s?.type !== 'startItem') continue;
       assert.equal(s.item.kind, ref.kind === 'question' ? 'lane-question' : 'live-ask');
-      assert.match(s.message, ref.kind === 'question' ? new RegExp(`^id: ${ref.id}$`, 'm') : new RegExp(`^id: node ${ref.kind === 'live' ? ref.node : ''}, agent ${ref.kind === 'live' ? ref.agent : ''}$`, 'm'));
+      assert.match(s.message, ref.kind === 'question' ? new RegExp(`^id: ${ref.id}$`, 'm') : new RegExp(`^id: node ${ref.kind === 'live' ? ref.node : ''}, agent ${ref.kind === 'live' ? ref.agent : ''}, ask ${ref.kind === 'live' ? ref.gen : ''}$`, 'm'));
       assert.ok(s.message.includes(mine), `start of ${refKey(ref)} carries its text`);
       for (const o of others) assert.ok(!s.message.split('<<<')[1]?.includes(o), `start of ${refKey(ref)} carries no other text (${o})`);
       // answer this request: the popup, the effect and the prompt name it

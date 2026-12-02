@@ -100,6 +100,9 @@ export interface LiveAsk {
   readonly node: string;
   readonly agent: string;
   readonly text: string;
+  /** The ask's generation (src/view.sh: a hash of its text, the agent's run and its Herdr state seq):
+   * a new ask of the same agent has a new one. An older view.json has none (model/requests.ts askGen). */
+  readonly gen?: string;
 }
 
 export interface Goal {
