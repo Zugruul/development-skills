@@ -136,6 +136,7 @@ for n in $names; do
     [ -n "$first" ] && expect="$expect $first"
 done
 SNAP="$(gr session path | sed 's/\.yaml$/.resume.md/')"
+export HERDR_GRAPH_HOOK_WAIT=120 # the fresh block, not the 2 s default
 rm -f "$SNAP"
 printf '{"hook_event_name":"PreCompact","trigger":"auto"}' | gr resume --hook pre-compact >/dev/null 2>&1
 snap="$(cat "$SNAP" 2>/dev/null)"
@@ -174,3 +175,4 @@ for w in "$G_TMP"/wt-*; do git -C "$G_REPO" worktree remove --force "$w" 2>/dev/
 rm -rf "${G_TMP:?}"
 unset GIT_CONFIG_GLOBAL GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 unset -f gc gn gr
+unset HERDR_GRAPH_HOOK_WAIT
