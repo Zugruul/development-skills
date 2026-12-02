@@ -723,7 +723,7 @@ do_events() { # repo
     for s in $(sessions); do
         o="$(orchestrator_name "$s")"
         added="$(state_read "$s" | jq --arg o "$o" --arg r "$root" --argjson it "$items" '. as $st
-            | [$it[] | select(.owner == $o and .action != "" and .verb != "record") | . as $a
+            | [$it[] | select(.owner == $o and .action != "" and (.verb | IN("record", "merge-base", "feedback") | not)) | . as $a
                | select(any(($st.open // {})[]; .do != true and .repo == $r and .lane == $a.lane and (.node // "-") == $a.node) | not)
                | ($r + "|" + .lane + "|do|" + .action)
                | select(($st.open // {})[.] == null and ($st.sent // {})[.] == null)] | unique | length' 2>/dev/null)"
@@ -731,8 +731,10 @@ do_events() { # repo
             [$it[] | select(.owner == $o)] as $mine
             | ([$mine[].lane] | unique) as $ticked
             | . as $st
-            # a record line has its finished-<result> event already; another open event of the node covers it too
-            | [$mine[] | select(.action != "" and .verb != "record") | . as $a
+            # a record line has its finished-<result> event already, a merge-base line its pr-conflicts event
+            # and a feedback line its feedback-due event (one event each, never two); another open
+            # event of the node covers it too
+            | [$mine[] | select(.action != "" and (.verb | IN("record", "merge-base", "feedback") | not)) | . as $a
                | select(any(($st.open // {})[]; .do != true and .repo == $r and .lane == $a.lane and (.node // "-") == $a.node) | not)
                | . + {key: ($r + "|" + .lane + "|do|" + .action)}] as $acts
             | [$acts[].key] as $keys

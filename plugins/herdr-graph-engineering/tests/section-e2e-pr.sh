@@ -24,6 +24,8 @@ e2e_pr y-con OPEN CONFLICTING >/dev/null
 out="$(e2e_tick y-con)"
 check "conflicting: back to working" "working" "$(e2e_l y-con .state)"
 check "conflicting: the tick says what to do" "DO y-con merge-base: PR #" "$out"
+check "conflicting: one pr-conflicts event" "y-con/- pr-conflicts" "$(e2e notify reconcile --session graph >/dev/null 2>&1; e2e notify list --session graph 2>&1)"
+check_absent "and no second event for its DO line (double events)" "do-merge-base" "$(e2e notify list --session graph 2>&1)"
 e2e_pr y-con OPEN MERGEABLE >/dev/null
 e2e_tick y-con >/dev/null
 check "main merged in: landable again" "landable" "$(e2e_l y-con .state)"
