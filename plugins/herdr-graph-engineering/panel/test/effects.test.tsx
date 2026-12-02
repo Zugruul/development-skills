@@ -99,13 +99,13 @@ test('open URL: the opener exits 0 → done; missing → not found; exit 3 → f
 test('answer: herdr agent prompt to the orchestrator; a failed prompt is a failure', async () => {
   reset();
   const l = lane('checkout-retry');
-  assert.deepEqual(await fx.run({type: 'sendAnswer', lane: l, text: 'retry'}), ok('answer sent to graph for checkout-retry'));
-  assert.deepEqual(recorded(), [`herdr agent prompt graph Answer for lane checkout-retry, to: "${l.question}" -- retry`]);
+  assert.deepEqual(await fx.run({type: 'sendAnswer', lane: l, qid: 1, title: 'Retry or fail?', text: 'retry'}), ok('answer sent to graph for checkout-retry'));
+  assert.deepEqual(recorded(), [`herdr agent prompt graph Answer for lane checkout-retry, question 1 (node impl, "Retry or fail?"): retry. Record it with lane.sh answer --lane checkout-retry --id 1.`]);
   reset();
-  assert.deepEqual(await fx.run({type: 'sendAnswer', lane: {...l, owner: ''}, text: 'retry'}), bad('no orchestrator owns checkout-retry; answer in its chat'));
+  assert.deepEqual(await fx.run({type: 'sendAnswer', lane: {...l, owner: ''}, qid: 1, title: 'Retry or fail?', text: 'retry'}), bad('no orchestrator owns checkout-retry; answer in its chat'));
   assert.deepEqual(recorded(), []);
   writeFileSync(join(root, 'herdr-fail'), '');
-  assert.deepEqual(await fx.run({type: 'sendAnswer', lane: l, text: 'retry'}), bad('could not reach graph (exit 1); answer in its chat'));
+  assert.deepEqual(await fx.run({type: 'sendAnswer', lane: l, qid: 1, title: 'Retry or fail?', text: 'retry'}), bad('could not reach graph (exit 1); answer in its chat'));
 });
 
 test('type prompt: notify.sh prompt types it without Enter; the footer gets its last line', async () => {

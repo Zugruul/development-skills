@@ -39,7 +39,7 @@ function mockLine(effect: Effect): string {
         return agent ? `mock: herdr agent focus ${agent}` : `no live agent in ${effect.lane.lane}`;
       }
       case 'openUrl': return `mock: open ${effect.url}`;
-      case 'sendAnswer': return `mock: answer sent to ${effect.lane.owner} for ${effect.lane.lane}: "${effect.text}"`;
+      case 'sendAnswer': return `mock: herdr agent prompt ${effect.lane.owner} ${answerPrompt(effect.lane, effect.qid, effect.title, effect.text)}`;
       case 'typePrompt': return `mock: typed "${effect.text}" in ${effect.session} (no Enter)`;
       case 'dismiss':
         return effect.target.kind === 'orch'
@@ -52,6 +52,13 @@ function mockLine(effect: Effect): string {
       // the panel never calls gh: new GitHub facts come from the facts cache, through the engine
       case 'refresh': return 'mock: ghfacts.sh request (the engine loop fetches and ticks; the panel calls no gh)';
     }
+}
+
+/** The answer as the orchestrator gets it: lane, question id, node and title, and how to record it. The panel never writes the lane file. */
+export function answerPrompt(lane: Lane, qid: number | null, title: string, text: string): string {
+  const q = qid === null ? undefined : lane.questions.find((x) => x.id === qid);
+  if (qid === null) return `Answer for lane ${lane.lane}, to: "${lane.question}": ${text}`;
+  return `Answer for lane ${lane.lane}, question ${qid} (node ${q?.node || '-'}, "${title}"): ${text}. Record it with lane.sh answer --lane ${lane.lane} --id ${qid}.`;
 }
 
 /** The agent f focuses, as the bash panel picks it: the blocked one, else a running one, else any live one. */
@@ -171,9 +178,9 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           return bad(`could not open ${effect.url}: ${browser} failed (exit ${code})${lastLine(out) ? `: ${lastLine(out)}` : ''}`);
         }
         case 'sendAnswer': {
-          const {lane, owner, question} = effect.lane;
+          const {lane, owner} = effect.lane;
           if (!owner) return bad(`no orchestrator owns ${lane}; answer in its chat`);
-          const {code} = await run('herdr', ['agent', 'prompt', owner, `Answer for lane ${lane}, to: "${question}" -- ${effect.text}`]);
+          const {code} = await run('herdr', ['agent', 'prompt', owner, answerPrompt(effect.lane, effect.qid, effect.title, effect.text)]);
           return code === 0 ? ok(`answer sent to ${owner} for ${lane}`) : bad(`could not reach ${owner} (exit ${code}); answer in its chat`);
         }
         case 'typePrompt': {

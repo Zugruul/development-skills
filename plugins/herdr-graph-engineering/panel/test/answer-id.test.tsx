@@ -10,7 +10,8 @@ import {answerLines} from '../src/model/popup-lines.js';
 import {buildRows, ID_SEP} from '../src/model/rows.js';
 import type {Lane, Question, ViewSnapshot} from '../src/model/types.js';
 import {answerPrompt} from '../src/source/effects.js';
-import {INITIAL, NO_EXTENT, update, type Context, type Intent, type PanelState} from '../src/state/update.js';
+import type {Intent} from '../src/state/intent.js';
+import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
 
 const q = (id: number, title: string, text: string): Question => ({id, node: 'impl', kind: 'decision', asked_at: '2026-11-30T21:00:00Z', title, text});
 const base = FIXTURE.lanes[0] as Lane;
@@ -62,4 +63,20 @@ test('the answer popup shows the chosen question in full, not the lane\'s joined
   assert.match(text, /Retry the capture or fail the order\?/);
   assert.doesNotMatch(text, /Which port/);
   assert.match(answerLines(two, 4, 60).map(lineText).join('\n'), /Detail: 8080 or 9090\./);
+});
+
+test('mounted: a on a lane with two questions shows the picker with both titles', async () => {
+  const {render} = await import('ink-testing-library');
+  const {App} = await import('../src/ui/App.js');
+  const {MockSource} = await import('../src/source/view-source.js');
+  const snap: ViewSnapshot = {...FIXTURE, needs: [], lanes: [two]};
+  const app = render(<App source={new MockSource(snap)} effects={{run: async () => ({ok: true, message: 'ok'})}} size={{columns: 80, rows: 24}} mouse={false}
+    initial={{cursorId: `L${laneKey(two)}`}} />);
+  app.stdin.write('a');
+  await new Promise((r) => setTimeout(r, 10));
+  const f = (app.lastFrame() ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+  assert.match(f, /Which question of/);
+  assert.match(f, /4: Which port\?/);
+  assert.match(f, /7: Retry or fail\?/);
+  app.unmount();
 });

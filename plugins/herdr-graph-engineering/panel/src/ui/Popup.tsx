@@ -2,7 +2,7 @@ import {Box, Text} from 'ink';
 import {POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, popupWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
 import type {Lane} from '../model/types.js';
-import type {Popup as PopupState} from '../state/update.js';
+import {questionTitle, type Popup as PopupState} from '../state/update.js';
 import {LinesView} from './LinesView.js';
 import {theme} from './theme.js';
 
@@ -46,10 +46,21 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message}: Pr
           <Text>Enter or y: yes · Esc: no</Text>
         </>
       )}
+      {popup.kind === 'pick' && lane && (
+        <>
+          <Text bold>Which question of {lane.lane}?</Text>
+          {popup.ids.map((id, i) => (
+            <Text key={id} wrap="truncate-end" inverse={i === popup.cursor} color={i === popup.cursor ? undefined : theme.red}>
+              {i === popup.cursor ? '› ' : '  '}{id}: {questionTitle(lane, id)}
+            </Text>
+          ))}
+          <Text color={theme.dim}>↑↓ choose · Enter answers it · Esc cancels</Text>
+        </>
+      )}
       {popup.kind === 'answer' && lane && (
         <>
           <Text bold>Answer {lane.lane}</Text>
-          <LinesView lines={answerLines(lane, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.answer} keys={SCROLL_KEYS} />
+          <LinesView lines={answerLines(lane, popup.qid, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.answer} keys={SCROLL_KEYS} />
           {popup.error
             ? <Text color={theme.red} wrap="truncate-end">✗ {popup.error}</Text>
             : <Text color={theme.grey}>Goes to {lane.owner}, which relays it.</Text>}

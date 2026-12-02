@@ -21,7 +21,8 @@ export type Row =
   | {readonly kind: 'lane'; readonly id: string; readonly key: string; readonly lane: Lane; readonly folded: boolean}
   | {readonly kind: 'goal'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
   | {readonly kind: 'chain'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
-  | {readonly kind: 'question'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
+  /** qid: the open question this row shows (absent for an old view.json's one question line). */
+  | {readonly kind: 'question'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean; readonly qid?: number}
   | {readonly kind: 'attention'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
   | {readonly kind: 'pr'; readonly id: string; readonly key: string; readonly label: string; readonly tone: PrTone; readonly url: string}
   | {readonly kind: 'last'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
@@ -82,7 +83,9 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     const title = shortTitle(q.title, q.text);
     rows.push({kind: 'title', id: `L${key}${ID_SEP}t${q.id}`, key, title, text: fit(`? ${title}`, w - 4), dismiss: {kind: 'question', key, id: q.id}});
     const first = q.text.split('\n')[0] ?? '';
-    if (first && first !== title) wrapped('question', `L${key}${ID_SEP}q${q.id}`, first);
+    if (first && first !== title) {
+      wrap(first, w - 2).forEach((piece, i) => rows.push({kind: 'question', id: `L${key}${ID_SEP}q${q.id}${i ? `:${i}` : ''}`, key, text: piece, first: i === 0, qid: q.id}));
+    }
   }
   if (!asked.length && l.question) wrapped('question', `L${key}${ID_SEP}q`, `? ${l.question}`);
   for (const [i, a] of l.attention.entries()) wrapped('attention', `L${key}${ID_SEP}a${i}`, a);

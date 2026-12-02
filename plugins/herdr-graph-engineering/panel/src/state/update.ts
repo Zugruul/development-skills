@@ -2,7 +2,7 @@
 // Side effects (focus an agent, open a URL, send an answer) come back as an
 // Effect value; the app runs it and reports the outcome with a message.
 
-import {laneKey} from '../model/derive.js';
+import {laneKey, shortTitle, waitsForUser} from '../model/derive.js';
 import {DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import {tabAt, type PanelLayout} from '../model/layout.js';
 import {clampScroll as clampWindow} from '../model/scroll.js';
@@ -11,7 +11,10 @@ import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 
 export type Popup =
   /** sending: its send runs (keys locked but Esc); error: the last send failed, the draft is kept. */
-  | {readonly kind: 'answer'; readonly key: string; readonly draft: string; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
+  /** qid: the question answered (null only for an old view.json without questions: the lane's one question line). */
+  | {readonly kind: 'answer'; readonly key: string; readonly qid: number | null; readonly draft: string; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
+  /** Which open question a answers, when a lane has more than one. */
+  | {readonly kind: 'pick'; readonly key: string; readonly ids: readonly number[]; readonly cursor: number}
   | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear'}
   | {readonly kind: 'help'; readonly scroll: number}
   | {readonly kind: 'alerts'; readonly scroll: number};
@@ -38,7 +41,8 @@ export interface PanelState {
 export type Effect =
   | {readonly type: 'focusAgent'; readonly lane: Lane}
   | {readonly type: 'openUrl'; readonly url: string}
-  | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly text: string}
+  /** The answer to question qid of the lane (Fix D: the orchestrator learns which question it answers). */
+  | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly qid: number | null; readonly title: string; readonly text: string}
   /** Type prompt `index` of the orchestrator's needs entry `entry`, without Enter (notify.sh prompt). */
   | {readonly type: 'typePrompt'; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
@@ -85,7 +89,7 @@ export const INITIAL: PanelState = {
 export function effectTarget(e: Effect): string {
   switch (e.type) {
     case 'dismiss': return e.target.kind === 'orch' ? `need:${e.target.session}:${e.target.id}` : `question:${e.target.key}:${e.target.id}`;
-    case 'sendAnswer': return `answer:${laneKey(e.lane)}`;
+    case 'sendAnswer': return `answer:${laneKey(e.lane)}:${e.qid ?? '-'}`;
     case 'focusAgent': return `focus:${laneKey(e.lane)}`;
     case 'openUrl': return `open:${e.url}`;
     case 'typePrompt': return `prompt:${e.session}:${e.entry}:${e.index}`;
@@ -111,7 +115,7 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
     const mine = popup?.kind === 'answer' && popup.key === lk;
     if (outcome.ok) popup = mine ? null : popup;
     else if (mine && popup?.kind === 'answer') popup = {...popup, sending: false, error: outcome.message};
-    else if (!popup) popup = {kind: 'answer', key: lk, draft: effect.text, scroll: 0, error: outcome.message};
+    else if (!popup) popup = {kind: 'answer', key: lk, qid: effect.qid, draft: effect.text, scroll: 0, error: outcome.message};
   }
   return {...state, pending, outcomes, popup, message: outcome.message};
 }
@@ -205,6 +209,17 @@ function onDismiss(col: number, ctx: Context): boolean {
   return col >= w - DISMISS_MARK.length && col < w;
 }
 
+/** The answer popup for question qid of a lane (null: an old view.json, the lane's one question line). */
+function answerPopup(state: PanelState, lane: Lane, qid: number | null): [PanelState, Effect | null] {
+  return [{...state, popup: {kind: 'answer', key: laneKey(lane), qid, draft: '', scroll: 0}}, null];
+}
+
+/** The title of question qid of a lane, for the answer prompt. */
+export function questionTitle(lane: Lane, qid: number | null): string {
+  const q = qid === null ? undefined : lane.questions.find((x) => x.id === qid);
+  return q ? shortTitle(q.title, q.text ?? '') : '';
+}
+
 /** One intent → the next state and, at most, one effect to run. */
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   const lane = selectedLane(state, ctx);
@@ -242,10 +257,10 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
         case 'pr': return [state, {type: 'openUrl', url: row.url}];
         case 'prompt': return [state, {type: 'typePrompt', session: row.session, entry: row.entry, index: row.index, text: row.text}];
         case 'more': return [{...state, allClosed: true}, null];
-        case 'question': return lane ? [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null] : [state, null];
+        case 'question': return lane ? answerPopup(state, lane, row.qid ?? null) : [state, null];
         case 'title': {
           // a lane question opens the answer popup; an orchestrator entry types its first prompt
-          if (row.dismiss.kind === 'question') return lane ? [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null] : [state, null];
+          if (row.dismiss.kind === 'question') return lane ? answerPopup(state, lane, row.dismiss.id) : [state, null];
           const {session, id} = row.dismiss;
           const first = ctx.rows.find((r) => r.kind === 'prompt' && r.id === `O${session}:${id}:0`);
           return first?.kind === 'prompt' ? [state, {type: 'typePrompt', session, entry: id, index: 0, text: first.text}] : [{...state, message: 'nothing to type here; x dismisses it'}, null];
@@ -272,9 +287,17 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       const next = DETAIL_TABS[(i + intent.delta + DETAIL_TABS.length) % DETAIL_TABS.length] ?? 'graph';
       return [{...state, tab: next, detailScroll: 0}, null];
     }
-    case 'answer':
-      if (!lane?.question) return [{...state, message: lane ? `${lane.lane} asks nothing` : 'select a lane first'}, null];
-      return [{...state, popup: {kind: 'answer', key: laneKey(lane), draft: '', scroll: 0}}, null];
+    case 'answer': {
+      if (!lane) return [{...state, message: 'select a lane first'}, null];
+      // a title or question row answers its own question; else the one that waits, or a picker
+      if (row?.kind === 'title' && row.dismiss.kind === 'question') return answerPopup(state, lane, row.dismiss.id);
+      if (row?.kind === 'question' && row.qid != null) return answerPopup(state, lane, row.qid);
+      const ids = lane.questions.filter(waitsForUser).map((q) => q.id);
+      if (ids.length > 1) return [{...state, popup: {kind: 'pick', key: laneKey(lane), ids, cursor: 0}}, null];
+      if (ids.length === 1) return answerPopup(state, lane, ids[0] ?? null);
+      if (!lane.question || lane.questions.length) return [{...state, message: `${lane.lane} asks nothing`}, null];
+      return answerPopup(state, lane, null);
+    }
     case 'goTo':
       return lane ? [state, {type: 'focusAgent', lane}] : [{...state, message: 'select a lane first'}, null];
     case 'openPr': {
@@ -354,6 +377,12 @@ function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Conte
   if (intent.type === 'back') return [closed, null];
   // while its send runs, the answer popup takes no key but Esc
   if (popup.kind === 'answer' && popup.sending) return [state, null];
+  if (popup.kind === 'pick') {
+    const lane = ctx.lanes.get(popup.key);
+    if (intent.type === 'move') return [{...state, popup: {...popup, cursor: Math.max(0, Math.min(popup.ids.length - 1, popup.cursor + intent.delta))}}, null];
+    if (intent.type !== 'submit') return [state, null];
+    return lane ? answerPopup(closed, lane, popup.ids[popup.cursor] ?? null) : [closed, null];
+  }
   if (popup.kind !== 'confirm') {
     const next = scrolled(popup.scroll, intent, ctx.popup);
     if (next !== null) return [{...state, popup: {...popup, scroll: next}}, null];
@@ -375,7 +404,7 @@ function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Conte
       const lane = ctx.lanes.get(popup.key);
       if (!lane || !popup.draft.trim()) return [{...state, message: 'type an answer first'}, null];
       // the popup stays open, locked, until the send exits: closed on exit 0, kept with its draft on a failure
-      return [{...state, popup: {...popup, sending: true, error: ''}}, {type: 'sendAnswer', lane, text: popup.draft.trim()}];
+      return [{...state, popup: {...popup, sending: true, error: ''}}, {type: 'sendAnswer', lane, qid: popup.qid, title: questionTitle(lane, popup.qid), text: popup.draft.trim()}];
     }
   }
 }

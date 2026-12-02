@@ -5,8 +5,17 @@ import {KEY_HELP} from '../input/keys.js';
 import {fitSegs, seg, type Line} from './lines.js';
 import type {Lane} from './types.js';
 
-export function answerLines(lane: Lane, width: number): Line[] {
-  return fitSegs([seg(lane.question, 'red')], width);
+/** The question being answered, in full: question qid's own text (every line), else the lane's question line. */
+export function answerLines(lane: Lane, qid: number | null, width: number): Line[] {
+  const q = qid === null ? undefined : lane.questions.find((x) => x.id === qid);
+  const text = q?.text || q?.title || lane.question;
+  const [first = '', ...rest] = text.split('\n');
+  const head = q ? `question ${q.id}${q.node ? ` · ${q.node}` : ''}` : '';
+  return [
+    ...(head ? [[seg(head, 'grey')]] : []),
+    ...fitSegs([seg(first, 'red')], width),
+    ...rest.flatMap((line) => (line.trim() ? fitSegs([seg(line, 'grey')], width) : [[]])),
+  ];
 }
 
 export function helpLines(width: number): Line[] {
