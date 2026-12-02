@@ -527,6 +527,11 @@ new)
         esac
     fi
     check_gate "$gate"
+    # a gate node that runs `true` checks nothing: a finding, said at lane start (and in the view)
+    for g in $(jq -r --arg gate "$gate" '[(.nodes // {}) | to_entries[] | select((.value.gate // null) != null)
+        | select((.value.gate | gsub("\\{gate\\}"; $gate) | gsub("^\\s+|\\s+$"; "")) | IN("true", ":")) | .key] | join(" ")' <<<"$pjson"); do
+        printf 'WARNING: GATE TRUE: node %s runs gate true: it checks nothing, and the lane can land with no local check; pass --gate with the checks of the change (shellcheck of the changed files and the focused test at least), or set the gate policy\n' "$g" >&2
+    done
     # the definition of done, resolved once at lane start (src/defn.sh): a broken level stops here
     [ -z "$definition" ] || [ "$definition" = none ] || [ -f "$definition" ] || die "NO FILE: --definition $definition" 2
     dres="$(defn_resolve "$repo" "$definition" "$pjson")" || die "$dres" 6
@@ -640,6 +645,14 @@ node)
     case "$result" in '' | pass | changes | fail | question) ;; *) die "--result must be pass, changes, fail or question" 2 ;; esac
     case "$exitc" in '' | *[!0-9]*) [ -z "$exitc" ] || die "--exit must be a number" 2 ;; esac
     yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
+    # a merged lane runs no node again (only an after_merge node; a done lane may: work again takes the disposal back): a follow-up pull request
+    # on the same branch is a new lane, so a lane is never merged with its nodes running
+    case "$status" in running | waiting)
+        st_now="$(yq -r '.state // ""' "$file")"
+        if [ "$st_now" = merged ] && ! yq -e ".graph[\"$node\"].after_merge == true" "$file" >/dev/null 2>&1; then
+            die "LANE MERGED: lane $lane is $st_now (PR #$(yq -r '.facts.pr.number // "?"' "$file")); its nodes do not run again. Start the follow-up as a new lane: lane.sh new --lane $lane-2 --pattern $(yq -r '.pattern // "solo"' "$file") --branch $(yq -r '.branch // "B"' "$file") --idea TEXT" 6
+        fi ;;
+    esac
     # one rule for an agent's fail: a failed node, which lane.sh retry and the tick's route take up
     # (a human node's fail is the user's no and stays done)
     if [ "$status" = "done" ] && [ "$result" = fail ] && yq -e ".graph[\"$node\"].agent != null" "$file" >/dev/null 2>&1; then
@@ -868,6 +881,9 @@ withdraw)
     case "$kind" in cleanup | merged-early | advice) ;; *) die "--kind must be cleanup, merged-early or advice" 2 ;; esac
     # with --text, only the questions of that kind whose text holds it
     # a question written before questions had kinds: a cleanup one by its first word
+    # nothing open of that kind: no write and no history line (the tick calls this every round)
+    read_json "$file" | jq -e --arg k "$kind" --arg t "$text" 'def is($k): (.kind == $k or ($k == "cleanup" and .kind == null and ((.text // "") | startswith("Cleanup ")))) and ($t == "" or ((.text // "") | contains($t)));
+        any((.questions // [])[]; .answer == null and is($k))' >/dev/null 2>&1 || exit 0
     update "$QJQ"' def is($k): (.kind == $k or ($k == "cleanup" and .kind == null and (.text | startswith("Cleanup ")))) and ($t == "" or (.text | contains($t)));
         migrate | (.questions[] | select(.answer == null and is($k))) |= (.answer = "(withdrawn)" | .withdrawn = true | .answered_at = $now) | sync' \
         "$kind question withdrawn" --arg k "$kind" --arg t "$text" ;;

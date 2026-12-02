@@ -449,6 +449,7 @@ settle_merged() { # repo file: settle, then auto-update for a merge done here or
 #   a report lane whose report check is met (finished, nothing of the user's open) -> done
 #   done: no move (only engine.sh close leaves it; a later merge is settled in reconcile)
 #   closed in the open folder (restored)                           -> done when restored done, else the facts
+#   every node finished but the lane's own pull request conflicts with its base -> working
 #   else the state of the node facts
 target() {
     jq -r --argjson closed "$2" --argjson v "${3:-null}" "$STATE_JQ$DONE_JQ"'
@@ -461,7 +462,7 @@ target() {
           elif $s == "merged" then (if ($v.disposed // false) and all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) != true or ($l | over($n))) then "done" else "" end)
           elif report_done then "done"
           elif ($s | IN("working", "reviewing", "landable")) and complete then "done"
-          else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" else . end end)
+          else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" elif . == "landable" and ($l | conflicting) then "working" else . end end)
         # a move the table has not goes through working when it can (landable -> working, then on),
         # else it waits
         | . as $t | if $t == "" or $t == $s or $closed == 1 or ($l | allowed($s; $t)) then $t
@@ -474,6 +475,7 @@ reason_for() {
         if $to == "merged" then "PR #\(.facts.pr.number) merged"
         elif $to == "done" and complete then "the definition ends before the merge (pr: \(def_end)) and it is complete"
         elif .restored != null then "restored by the user"
+        elif $to == "working" and conflicting then "PR conflicts with \(.facts.pr.baseRefName // "main") (PR #\(.facts.pr.number))"
         elif $to == "done" and report_lane then "the report check is met (the definition of done)"
         elif $to == "done" then "the lane is finished and its agents are released"
         else (current // "") as $c
@@ -500,6 +502,18 @@ forwards() {
         done
 }
 
+# dispose_held REPO LANE OUT NEXT: a refused release of a merged lane (dispose.sh). The feedback loop
+# holding it raises one event (notify.sh feedback), so the orchestrator writes the note; any other
+# reason waits for the user
+dispose_held() {
+    case "$3" in
+    "NOT DISPOSED: feedback due"*)
+        printf 'DO %s feedback due: ask the live agents, then write the note; then %s (%s)\n' "$2" "$4" "$(head -1 <<<"$3")"
+        bash "$HERE/notify.sh" feedback --repo "$1" --lane "$2" --note "$(head -1 <<<"${3#NOT DISPOSED: feedback due: }")" >/dev/null 2>&1 || true ;;
+    *) printf 'WAIT %s %s; next: the user\n' "$2" "$(head -1 <<<"$3")" ;;
+    esac
+}
+
 # close_on_merge REPO FILE SESSION: a MERGED lane under close-on-merge (on by default) with nothing
 # planned after the merge: the pull request MERGED in the facts cache (no gh call); every unmet criterion superseded by
 # the merge; the lane's own agents disposed of; DONE, then the done step closes it. Returns 1 when the
@@ -523,7 +537,7 @@ close_on_merge() {
     by="$(jq -r '.mergedBy // "" | if type == "object" then .login // "" else . end' <<<"$out")"
     lane_sh supersede --repo "$r" --lane "$n" --text "merge of PR #$num${by:+ by $by}" >/dev/null
     if ! out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --session "$sess" --close-on-merge 2>&1)"; then
-        printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")"
+        dispose_held "$r" "$n" "$out" "close-on-merge goes on"
         return 0
     fi
     printf 'DID %s %s\n' "$n" "$out"; MOVED=1
@@ -595,10 +609,32 @@ start_queued() {
     return 0
 }
 
+# owned_gone REPO LANE LANE-JSON: each owned agent entry, made before this read, whose agent a
+# successful `herdr agent list` does not show and whose pane `herdr pane get` answers pane_not_found
+# is released with that reason, in every open state (merged included), so a pane closed outside the
+# engine leaves a record
+owned_gone() {
+    local r="$1" n="$2" lj="$3" t al ent name pane out
+    jq -e 'any((.owned // [])[]; .kind == "agent" and .status == "owned")' >/dev/null <<<"$lj" || return 0
+    t="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    al="$(herdr agent list 2>/dev/null)" && jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al" || return 0
+    while IFS=$'\t' read -r ent name pane; do
+        [ -n "$ent" ] && [ -n "$pane" ] || continue
+        # only an explicit pane_not_found counts as gone (a failed read for another reason does not)
+        if out="$(herdr pane get "$pane" 2>&1)" || ! grep -q pane_not_found <<<"$out"; then continue; fi
+        lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$ent" --released "pane ${pane:-?} gone: found absent (agent $name not in herdr agent list)" >/dev/null 2>&1 &&
+            printf 'DID %s released agent entry %s: pane %s gone\n' "$n" "$ent" "${pane:-?}"
+    done < <(jq -r --arg t "$t" --argjson al "$al" '(.owned // [])[]
+        | select(.kind == "agent" and .status == "owned" and (.at // "") < $t and (.pane // "") != "")
+        | select((.name // "") as $a | $a == "" or all($al.result.agents[]; .name != $a))
+        | [.n, (.name // ""), (.pane // "")] | @tsv' <<<"$lj")
+}
+
 act() { # repo file
     local r="$1" f="$2" n lj st sess out pend
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")" st="$(jq -r '.state // ""' <<<"$lj")"
+    case "$st" in queued | closed | "") ;; *) owned_gone "$r" "$n" "$lj" ;; esac
     sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
     case "$st" in
     queued)
@@ -618,6 +654,12 @@ act() { # repo file
         # ready before bots (F.5): a draft is marked ready once all but the bots holds
         if [ "$no_gh" -eq 0 ] && jq -e "$STATE_JQ$DONE_JQ"' (def_end | IN("ready", "merged")) and pre_ready and (.facts.pr.isDraft // false)' >/dev/null <<<"$lj"; then
             out="$(bash "$HERE/done.sh" ready --repo "$r" --lane "$n" 2>&1)" && printf 'DID %s %s\n' "$n" "$out" || printf 'WAIT %s %s\n' "$n" "${out#WAIT }"
+        fi
+        # every node finished but the pull request conflicts with its base: target keeps the lane
+        # out of landable, this says what to do, and the view's conflict flag raises one event
+        if jq -e "$STATE_JQ"' conflicting and current == null' >/dev/null <<<"$lj"; then
+            printf 'DO %s merge-base: PR #%s conflicts with %s; merge origin/%s into the lane branch, push\n' "$n" \
+                "$(jq -r '.facts.pr.number // "?"' <<<"$lj")" "$(jq -r '.facts.pr.baseRefName // "main"' <<<"$lj")" "$(jq -r '.facts.pr.baseRefName // "main"' <<<"$lj")"
         fi
         # a landable lane stays landable until it merges or the user pauses it (E.6)
         if [ "$st" = landable ]; then
@@ -644,9 +686,11 @@ act() { # repo file
         [ "$(jq -r '.paused // null' <<<"$lj")" != null ] || ! close_on_merge "$r" "$f" "$sess" || return 0
         case "$(toggle_state autodone "$sess" "$r" "$n")" in
         "on "*)
+            # the same flow as before: a refused release (or a failed move) goes to dispose_held
+            # shellcheck disable=SC2015
             out="$(bash "$HERDR_GRAPH_SCRIPTS/dispose.sh" --repo "$r" --lane "$n" 2>&1)" && { printf 'DID %s %s\n' "$n" "$out"; MOVED=1
                 lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "settled and its agents released (auto-done)" >/dev/null && act "$r" "$f"; } ||
-                printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")" ;;
+                dispose_held "$r" "$n" "$out" "auto-done releases them" ;;
         esac ;;
     done)
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || return 0

@@ -15,6 +15,7 @@ LANE_STATES="queued planning working reviewing landable merged done closed"
 #   isreview($n)     a review node
 #   report_lane      a lane whose definition ends with a report or a posted review
 #   finished         every node done or skipped
+#   conflicting      the lane's own open pull request conflicts with its base: never landable
 #   node_state       the state the node facts prove: planning, working, reviewing, landable or done
 #   allowed($a; $b)  the table (plan table D): may a lane move from $a to $b
 #   open_user_qs     the open questions of the user's (the retry-clock advice, cleanup and
@@ -69,6 +70,9 @@ STATE_JQ='
     def over($n): (.nodes[$n].status // "waiting") | IN("done", "skipped");
     # a node marked after_merge waits for the merge: before it, it is no current node and no pass
     def later($n): (.graph[$n].after_merge // false) == true and ((.state // "") | IN("merged", "done", "closed") | not);
+    # the own open pull request of the lane conflicts with its base (GitHub facts read without error):
+    # never landable while it holds
+    def conflicting: (.facts.pr.state // "") == "OPEN" and (.facts.pr.mergeable // "") == "CONFLICTING" and (.facts.pr.error // "") == "";
     def finished: . as $l | all(.graph | keys_unsorted[]; . as $n | $l | over($n));
     def passed: all(.nodes[]; .status == "skipped" or (.status == "done" and ((.result // "") | IN("", "pass"))));
     # the current node: the first running or blocked one, else where a failed node or one that
