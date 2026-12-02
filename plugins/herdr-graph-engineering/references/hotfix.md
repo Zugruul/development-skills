@@ -7,7 +7,7 @@ The `hotfix` pattern (`patterns/hotfix.yaml`) is for a fix that must reach the b
 1. `impl` (`hotfix-implementer`, write): the smallest fix with a focused test, then one quick self-review of its own diff (a five-line checklist in its output file), then it pushes and opens the draft pull request. Paste the `## Pull request` section into its brief, as for every implementer.
 2. `pr` (`pr: draft`): you check and record the pull request, as in a `fast` lane.
 3. The merge step (no node): with auto-merge on for the lane, the engine lands it through `merge.sh`, as for every lane. With auto-merge off, the lane waits for the user to merge.
-4. `assert` (`asserter`, read, `after_merge: true`): after the merge, it reruns the focused test (or the repro from the brief) on the base, in a temporary worktree of `origin/<base>`, and records pass or fail.
+4. `assert` (`asserter`, read, `after_merge: true`): after the merge, it reruns the focused test (or the repro from the brief) on the base, in a temporary worktree of `origin/<base>`, and records pass or fail. After the merge no node commits to or pushes the lane branch: `lane.sh node` refuses an `after_merge` node's pass while `<branch>` or `origin/<branch>` holds a commit beyond the merged PR head.
 
 ## What merge.sh still checks for a hotfix lane
 
