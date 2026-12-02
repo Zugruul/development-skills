@@ -173,3 +173,13 @@ test('sessionNeeds keeps each need\'s at, lane and repo, and the session\'s orch
   const needs = sessionNeeds('graph', JSON.stringify({orchestrator: 'graph-main', needs: [{id: 3, text: 't', at: '2026-11-30T21:40:00Z', lane: 'l', repo: '/r'}]}));
   assert.deepEqual(needs[0], {session: 'graph', id: 3, text: 't', prompts: [], at: '2026-11-30T21:40:00Z', lane: 'l', repo: '/r', orchestrator: 'graph-main'});
 });
+
+test('a lane head draws [start] left of its badges, bold, and a click there starts it', () => {
+  const flaky = lane('flaky-login-test');
+  const s = laneHeadStart(flaky, 76, new Map(), new Map());
+  assert.deepEqual(s ? [s.from, s.to] : null, [76 - ' ‼ manual'.length - '[start]'.length, 76 - ' ‼ manual'.length]);
+  assert.equal((StartButton({text: '[start]'}).props as {bold?: boolean}).bold, true);
+  const app = render(<App source={new MockSource(SNAP)} effects={{run: async () => OK}} size={{columns: 80, rows: 30}} mouse={false} />);
+  assert.match(strip(app.lastFrame()), /flaky-login-test .*\[start\] ‼ manual/);
+  app.unmount();
+});
