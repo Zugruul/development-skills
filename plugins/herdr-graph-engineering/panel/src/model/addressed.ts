@@ -4,7 +4,7 @@
 // with an amber line if it is still open after 10 minutes. Pure; the store holds only the map, in
 // memory: after a restart the engine's state shows, which is the truth.
 
-import {duration, laneKey, waitsForUser} from './derive.js';
+import {duration, laneKey, liveAskLine, waitsForUser} from './derive.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import type {Effect} from '../state/update.js';
 
@@ -72,7 +72,13 @@ function laneShown(l: Lane, map: Addressed, live: (k: string) => {at: number; ho
   const otherReason = questions.some(waitsForUser) || l.manual || liveAsk
     || l.nodes.some((n) => n.live === 'blocked' || (n.status === 'blocked' && !askedNodes.has(n.node)));
   const section = l.section === 'needs' && !otherReason ? l.base_section ?? 'working' : l.section;
-  // the one question line goes with the last recorded question, unless a live ask holds it
-  const keepLine = questions.length > 0 || liveAsk;
-  return {...l, questions, attention, section, addressedNote: note, question: keepLine ? l.question : ''};
+  // the question line as the engine would write it now: the remaining recorded questions first,
+  // else the live asks (an older view without asks: its line was already the live ask), never an answered one
+  const waiting = questions.filter(waitsForUser);
+  const asks = l.asks ?? [];
+  const question = waiting.length > 0 ? waiting.map((x) => (x.text ?? '').split('\n')[0] ?? '').join(' | ')
+    : asks.length > 0 ? asks.map(liveAskLine).join('; ')
+    : l.question_live ? l.question : '';
+  const questionLive = waiting.length === 0 && (asks.length > 0 || l.question_live);
+  return {...l, questions, attention, section, addressedNote: note, question, question_live: questionLive};
 }

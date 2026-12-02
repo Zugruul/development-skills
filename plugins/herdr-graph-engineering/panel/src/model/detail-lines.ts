@@ -2,7 +2,7 @@
 // question, goal, activity and facts, wrapped to the width. DetailView shows
 // a window of them and scrolls; nothing is cut.
 
-import {duration, fit, nodeMark, nodeTime, prLabel, prTone, seconds, splitRecent} from './derive.js';
+import {duration, fit, nodeMark, nodeTime, prLabel, prTone, seconds, splitRecent, liveAskLine, liveAsksShown} from './derive.js';
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {PR_COLOR, STATUS_COLOR} from './tones.js';
 import type {GateView, GraphNode, Lane} from './types.js';
@@ -75,7 +75,9 @@ function graphLines(lane: Lane, now: string, width: number): Line[] {
   if (lane.goal) out.push(...fitSegs([seg(`◎ ${lane.goal.node}: ${lane.goal.text}`, 'cyan')], width, 2), []);
   if (lane.question) {
     out.push([seg(`Question${lane.question_live ? ' (live, a: answer)' : ''}`, 'red', true)]);
-    out.push(...fitSegs([seg(lane.question, 'red')], width));
+    const live = liveAsksShown(lane);
+    if (live.length) for (const a of live) out.push(...fitSegs([seg(liveAskLine(a), 'red')], width));
+    else out.push(...fitSegs([seg(lane.question, 'red')], width));
     out.push([]);
   }
   const d = depths(lane.nodes);

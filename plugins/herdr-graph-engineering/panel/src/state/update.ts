@@ -2,7 +2,7 @@
 // Side effects (focus an agent, open a URL, send an answer) come back as an
 // Effect value; the app runs it and reports the outcome with a message.
 
-import {laneKey, shortTitle, waitsForUser} from '../model/derive.js';
+import {laneKey, liveAskLine, liveAsksShown, shortTitle, waitsForUser} from '../model/derive.js';
 import {DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
 import {itemButtons, laneHeadStart, popupClick, targetAt, type Target} from '../model/targets.js';
@@ -251,7 +251,9 @@ function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx
       title: row.title, text: n.text, since: n.at ?? null}, n.orchestrator ?? session);
   }
   if (lane && laneHeadStart(lane, 0, state.pending, state.outcomes)) {
-    return go({kind: 'lane-needs', id: null, lane, title: lane.lane, text: lane.question, since: lane.state_since}, lane.owner);
+    const live = liveAsksShown(lane);
+    const text = live.length ? live.map(liveAskLine).join('\n') : lane.question;
+    return go({kind: 'lane-needs', id: null, lane, title: lane.lane, text, since: lane.state_since}, lane.owner);
   }
   return [{...state, message: 's starts a NEEDS YOU item'}, null];
 }

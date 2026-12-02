@@ -1,7 +1,7 @@
 // Pure facts derived from one lane: marks, durations, chain text, PR labels.
 // No I/O and no React here, so each function has a plain unit test.
 
-import type {Check, GateView, GraphNode, Lane, PullRequest, Question, Section} from './types.js';
+import type {Check, GateView, GraphNode, Lane, PullRequest, Question, Section, LiveAsk} from './types.js';
 
 export const SECTION_ORDER: readonly Section[] = [
   'needs', 'paused', 'planning', 'working', 'reviewing', 'landable', 'queued', 'merged', 'done', 'closed',
@@ -120,6 +120,16 @@ const QUIET_KINDS: readonly string[] = ['cleanup', 'merged-early', 'advice', 'cl
 export function waitsForUser(q: Question): boolean {
   if (typeof q.waits === 'boolean') return q.waits;
   return q.afk !== true && !QUIET_KINDS.includes(q.kind) && !(q.kind === '' && (q.text ?? '').startsWith('Cleanup '));
+}
+
+/** A live ask as the engine writes it in a lane's question line: "impl (claude-x) asks: Which port?". */
+export function liveAskLine(a: LiveAsk): string {
+  return `${a.node}${a.agent ? ` (${a.agent})` : ''} asks: ${a.text}`;
+}
+
+/** The live asks of a lane that has no recorded question waiting: they are its question. */
+export function liveAsksShown(l: Lane): readonly LiveAsk[] {
+  return l.questions.some(waitsForUser) ? [] : l.asks ?? [];
 }
 
 /** What "changed since the last look" compares: the lane's section and its last activity line. */

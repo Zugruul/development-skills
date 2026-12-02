@@ -117,18 +117,28 @@ function markedLabel(label: string, keys: readonly string[], pending: Marks, out
   return o ? `[${label} ${o.ok ? '✓' : '✗'}]` : `[${label}]`;
 }
 
+type ActionForm = 'long' | 'short' | 'tight';
+
+const barCells = (buttons: readonly Button[]): number => buttons.reduce((n, b) => n + b.text.length, 0) + Math.max(0, buttons.length - 1);
+
 /**
- * The buttons that apply to the lane, and only those (a button that does not apply is not drawn).
- * When they do not fit the width (marks included), each shows its key only: "[a] [f …] [o] [z]".
+ * The buttons that apply to the lane, and only those (a button that does not apply is not drawn),
+ * in the widest form that fits the width with its marks: "[f focus …]", then "[f …]", then "f…"
+ * (the key and its mark: 5 actions take at most 14 columns, so every action stays clickable).
  */
 export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, width = Number.MAX_SAFE_INTEGER): Button[] {
-  const long = actionList(lane, narrow, pending, outcomes, false);
-  const fits = long.reduce((n, b) => n + b.text.length, 0) + Math.max(0, long.length - 1) <= width;
-  return fits ? long : actionList(lane, narrow, pending, outcomes, true);
+  const forms = (['long', 'short', 'tight'] as const).map((f) => actionList(lane, narrow, pending, outcomes, f));
+  return forms.find((b) => barCells(b) <= width) ?? (forms[2] as Button[]);
 }
 
-function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, short: boolean): Button[] {
-  const marked = (label: string, keys: readonly string[], p: Marks, o: Outcomes): string => markedLabel(short ? label.split(' ')[0] ?? label : label, keys, p, o);
+function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, form: ActionForm): Button[] {
+  const marked = (label: string, keys: readonly string[], p: Marks, o: Outcomes): string => {
+    if (form === 'long') return markedLabel(label, keys, p, o);
+    const k = label.split(' ')[0] ?? label;
+    if (form === 'short') return markedLabel(k, keys, p, o);
+    const o1 = keys.map((x) => o.get(x)).find(Boolean);
+    return `${k}${keys.some((x) => p.has(x)) ? '…' : o1 ? (o1.ok ? '✓' : '✗') : ''}`;
+  };
   const key = `${lane.root}#${lane.lane}`;
   const out: Button[] = [];
   if (asksUser(lane)) {
@@ -139,7 +149,7 @@ function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outco
   const pr = lane.prs[0];
   if (pr) out.push({text: marked('o PR', [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}});
   if (lane.section === 'done' || lane.section === 'closed') out.push({text: marked('x close', [`close:${key}`], pending, outcomes), intent: {type: 'close'}});
-  if (narrow) out.push({text: short ? '[z]' : '[z zoom]', intent: {type: 'zoom'}});
+  if (narrow) out.push({text: form === 'long' ? '[z zoom]' : form === 'short' ? '[z]' : 'z', intent: {type: 'zoom'}});
   return out;
 }
 

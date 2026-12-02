@@ -2,7 +2,7 @@
 // folds, filter and width give the same rows. The list view draws a window of
 // them, and a mouse click maps to a row by its screen line with no layout pass.
 
-import {chainText, fit, focusNode, laneKey, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, waitsForUser, wrap, type PrTone} from './derive.js';
+import {chainText, fit, focusNode, laneKey, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, waitsForUser, wrap, type PrTone, liveAskLine, liveAsksShown} from './derive.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
 
 /** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane. */
@@ -90,7 +90,10 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
       wrap(first, w - 2).forEach((piece, i) => rows.push({kind: 'question', id: `L${key}${ID_SEP}q${q.id}${i ? `:${i}` : ''}`, key, text: piece, first: i === 0, qid: q.id}));
     }
   }
-  if (!asked.length && l.question) wrapped('question', `L${key}${ID_SEP}q`, `? ${l.question}`);
+  // no recorded question waits: each live ask of an agent on its own row, else the lane's question line
+  const live = liveAsksShown(l);
+  if (!asked.length && live.length) live.forEach((a, i) => wrapped('question', `L${key}${ID_SEP}k${i}`, `? ${liveAskLine(a)}`));
+  else if (!asked.length && l.question) wrapped('question', `L${key}${ID_SEP}q`, `? ${l.question}`);
   for (const [i, a] of l.attention.entries()) wrapped('attention', `L${key}${ID_SEP}a${i}`, a);
   const fn = focusNode(l);
   if (fn?.progress) wrapped('last', `L${key}${ID_SEP}progress`, `${fn.node}: ${fn.progress}`);

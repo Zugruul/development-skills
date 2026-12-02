@@ -49,7 +49,7 @@ function ActionBar({lane, narrow, pending, outcomes, width}: {readonly lane: Lan
   return (
     <Text wrap="truncate-end">
       {buttons.map((b, i) => (
-        <Text key={i} color={b.text.endsWith('✗]') ? theme.red : b.text.endsWith('✓]') ? theme.green : theme.blue}>{i ? ' ' : ''}{b.text}</Text>
+        <Text key={i} color={b.text.includes('✗') ? theme.red : b.text.includes('✓') ? theme.green : theme.blue}>{i ? ' ' : ''}{b.text}</Text>
       ))}
     </Text>
   );
