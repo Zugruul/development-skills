@@ -239,6 +239,7 @@ CONDITIONS_JQ='
                   else {deliver: false, reason: "awaiting-user"} end)
              | select($l.paused == null or .deliver)),
           ( select((.held // "") != "") | $at + {node: "", run: "", rev: 0, ref: .held, reason: "held", deliver: true} ),
+          ( select(.conflict == true) | $at + {node: "", run: "", rev: 0, ref: "", reason: "pr-conflicts", deliver: true} ),
           ( select(.cleanup == "confirmed") | $at + {node: "", run: "", rev: 0, ref: "", reason: "cleanup-confirmed", deliver: true} ) ) ]'
 
 reconcile() { # session, full
@@ -646,6 +647,25 @@ list_events() { # session
              + (if .acked then " [acknowledged" + (if (.ack_note // "") != "" then ": \(.ack_note | gsub("[\r\n]+"; " "))" else "" end)
                 elif .delivered_at != null then " [delivered \($now - .delivered_at)s ago" elif .deliver then " [not delivered yet" else " [waits for the user, \($now - .first_seen)s" end)
              + (if .reminders > 0 then ", \(.reminders) reminders" else "" end) + (if .manual then ", needs manual intervention" else "" end) + "]" end)'
+}
+
+# The feedback loop holds a merged lane's release (dispose.sh: NOT DISPOSED: feedback due): one
+# feedback-due event for the lane's owner, with what is due. Its key is the one CONDITIONS keep
+# between full scans; the engine raises it again each tick the release is refused.
+feedback_event() { # repo, lane, due text
+    local f s owner entry root ref
+    f="$(lane_file "$1" "$2")"
+    [ -f "$f" ] || return 0
+    owner="$(yq -r '.owner // ""' "$f")"
+    entry="$(repo_entry "$1")" && root="${entry#*$'\t'}"
+    ref="feedback due: ask the live agents, then write the note (${3:-feedback.sh due})"
+    for s in $(sessions); do
+        [ "$(orchestrator_name "$s")" = "$owner" ] || continue
+        state_change "$s" '.open[$k] //= {key: $k, fp: $k, repo: $r, lane: $l, node: "", reason: "feedback-due", ref: $ref, run: "", rev: 0,
+                deliver: true, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}' \
+            --arg k "${root:-$1}|$2||feedback-due||0|$ref" --arg r "${root:-$1}" --arg l "$2" --arg ref "$ref" --argjson now "$(clock)"
+        [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$s"
+    done
 }
 
 # A gate that ran in its tab recorded its own result, so no lane/agent mismatch remains: an

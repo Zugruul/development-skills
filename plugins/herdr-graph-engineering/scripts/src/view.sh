@@ -279,7 +279,12 @@ view_build() {
                     | select(all(($g.needs // [])[]; $l.nodes[.].status == "done"))
                     | select(($g.when // null) as $w | $w == null or all(($g.needs // [])[]; $l.nodes[.].result == $w))
                     | "gate \($n) ready but not started: the next engine.sh tick opens its gate tab; when it cannot (its DO line says why), open one (lane.sh set --key gate_pane --value PANE)" ] end) as $gate_att
-          | ($real + $gate_att + $merge_att + [$stuck | select(. != "")]
+          | (if ($l | lstatus) == "open" and ($is_merged | not) and ($l | conflicting)
+             then ["PR #\($l.facts.pr.number) conflicts with \($l.facts.pr.baseRefName // "main"): merge origin/\($l.facts.pr.baseRefName // "main") into the lane branch, push"] else [] end) as $conflict_att
+          | [ $order[] as $n | select(($l | lstatus) == "open" and ($l.state // "") == "landable" and (($l.graph[$n].gate // null) | type) == "string"
+                and (($l.graph[$n].gate | gsub("^\\s+|\\s+$"; "")) | IN("true", ":")) and (($l.nodes[$n].status // "") != "skipped"))
+              | "\($n): gate true runs no check; the lane can land with no local check (pass a real gate: lane.sh set --key gate)" ] as $true_att
+          | ($real + $gate_att + $merge_att + [$stuck | select(. != "")] + $conflict_att + $true_att
              + [$afk[] | "\(if (.node // "") != "" then .node else "done check" end): AFK decides this human node; nothing waits for you"]) as $att
           # an open question that waits for the user (waits_for_user, src/state.sh: the same rule as the panel)
           | (if ($l | has("questions")) then
@@ -330,6 +335,8 @@ view_build() {
              closed: ([($l.history // [])[] | select(endswith(" lane closed"))][-1] // "" | split(" ")[0]),
              nodes: $nodes, last: ($l.history[-1] // ""),
              held: $held_for,
+             # the own open pull request of the lane conflicts with its base (src/state.sh conflicting): one event
+             conflict: (($l | lstatus) == "open" and ($is_merged | not) and ($l | conflicting)),
              finished: $finished, disposed: ($disposed and ($finished or ($l | lstatus) == "closed")),
              state: ($l.state // ""), state_since: ($l.state_since // ""), state_reason: ($l.state_reason // ""),
              paused: ($l.paused // null), own_merged: (if $own != null then {number: $own.number, url: $own.url} else null end),

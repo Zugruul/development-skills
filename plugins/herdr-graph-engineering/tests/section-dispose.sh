@@ -61,9 +61,14 @@ echo "== dispose: auto-done waits for the feedback loop =="
 xlane d 4
 x session set --key feedback --value on >/dev/null
 x session autodone on --repo "$X_REPO" --lane d >/dev/null
+x session set --key pane --value w1:p1 >/dev/null
 : >"$X_TMP/calls.log"
-out="$(x engine tick --repo "$X_REPO" 2>&1)"
+out="$(HERDR_GRAPH_NO_SIGNAL=1 x engine tick --repo "$X_REPO" 2>&1)"
 check "the tick says why the agent stays" "NOT DISPOSED: feedback due: FEEDBACK d" "$out"
+check "as a DO line for the orchestrator" "DO d feedback due: ask the live agents, then write the note" "$out"
+check "one feedback-due event reaches the orchestrator" "d/- feedback-due feedback due: ask the live agents" "$(x notify list --session graph)"
+HERDR_GRAPH_NO_SIGNAL=1 x engine tick --repo "$X_REPO" >/dev/null 2>&1
+check_eq "still one after the next tick" "1" "$(x notify list --session graph | grep -c 'd/- feedback-due')"
 check_absent "nothing is disposed of" "DISPOSED d (" "$out"
 check_absent "no pane is closed" "pane close" "$(cat "$X_TMP/calls.log")"
 out="$(x dispose --repo "$X_REPO" --lane d 2>&1)"; rc=$?
