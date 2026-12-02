@@ -173,8 +173,10 @@ run_limited() {
     local lim="$1" fn="$2" pid w rc
     "$fn" &
     pid=$!
+    # the marker is written before the kill: written after it, the caller (woken by the kill) could
+    # stop this watchdog between the two, and a run stopped at its limit looked like one that ended
     ( sleep "$lim" & s=$!; trap 'kill "$s" 2>/dev/null; exit 0' TERM; wait "$s"
-      pkill -TERM -P "$pid" 2>/dev/null; kill -TERM "$pid" 2>/dev/null; : >"$TMPF" ) &
+      : >"$TMPF"; pkill -TERM -P "$pid" 2>/dev/null; kill -TERM "$pid" 2>/dev/null ) &
     w=$!
     wait "$pid"; rc=$?
     kill -TERM "$w" 2>/dev/null; wait "$w" 2>/dev/null

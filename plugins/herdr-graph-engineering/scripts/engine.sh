@@ -1292,14 +1292,18 @@ loop_restart() {
     rm -f "$(dirname "$pidf")/loop.restart"
     s="$(newest_scripts)"
     [ "$(cat "$pidf" 2>/dev/null)" != "$$" ] || rm -f "$pidf"
+    [ -z "${LOOP_MARK:-}" ] || rm -f "$LOOP_MARK"
     (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL bash "$s/engine.sh" loop </dev/null >/dev/null 2>&1 &)
 }
 
 # loop_gone PIDFILE: a loop of a test run (HERDR_GRAPH_TEST_RUN, its scratch folder) whose scratch
-# or state folder is gone: the run ended without stopping it (a signal, a timeout), so it ends too
+# or state folder is gone: the run ended without stopping it (a signal, a timeout), so it ends too.
+# A tick of the loop may write under that folder again (mkdir -p of its state) after the run removed
+# it, so the loop's own mark file in it (LOOP_MARK, written at the loop's start) decides: a folder
+# made again has no mark.
 loop_gone() {
     [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] || return 1
-    [ ! -d "$HERDR_GRAPH_TEST_RUN" ] || [ ! -d "$(dirname "$1")" ]
+    [ ! -d "$HERDR_GRAPH_TEST_RUN" ] || [ ! -d "$(dirname "$1")" ] || { [ -n "${LOOP_MARK:-}" ] && [ ! -e "$LOOP_MARK" ]; }
 }
 
 # loop_pid_live: 0 when the loop's pid file names a live process
@@ -1341,6 +1345,10 @@ loop() {
     fi
     printf '%s\n' "$$" >"$pidf"
     printf '%s\n' "$HERE" >"$(dirname "$pidf")/loop.code"
+    LOOP_MARK=""
+    if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] && [ -d "$HERDR_GRAPH_TEST_RUN" ] && : >"$HERDR_GRAPH_TEST_RUN/.engine-loop.$$" 2>/dev/null; then
+        LOOP_MARK="$HERDR_GRAPH_TEST_RUN/.engine-loop.$$"
+    fi
     every="${HERDR_GRAPH_TICK_EVERY:-60}"
     case "$every" in '' | *[!0-9.]*) every=60 ;; esac
     while :; do
@@ -1349,7 +1357,11 @@ loop() {
         [ "$fails" -lt 3 ] || break
         # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
         env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch >/dev/null 2>&1
+        # a test run's loop whose scratch folder went away during the fetch or the tick ends now,
+        # not after one more step
+        ! loop_gone "$pidf" || return 0
         env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act >/dev/null 2>&1
+        ! loop_gone "$pidf" || return 0
         if [ -z "$(view_read < <(lane_repos) | jq -r '.[] | select(.section != "closed") | .lane' 2>/dev/null)" ]; then
             idle=$((idle + 1))
         else idle=0; fi
@@ -1370,6 +1382,7 @@ loop() {
         done
     done
     [ "$(cat "$pidf" 2>/dev/null)" != "$$" ] || rm -f "$pidf"
+    [ -z "${LOOP_MARK:-}" ] || rm -f "$LOOP_MARK"
 }
 
 # ---- E.5 starts ------------------------------------------------------------------------------
