@@ -6,6 +6,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
 import {laneKey} from '../src/model/derive.js';
+import {lineText} from '../src/model/lines.js';
 import {detailLines} from '../src/model/detail-lines.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {panelLayout} from '../src/model/layout.js';
@@ -97,24 +98,19 @@ test('popup: its buttons are interactive; the box body and the outside are not',
   assert.equal(interactiveAt(s, 30, 5, ctx), false, 'outside the box');
 });
 
-test('report tab keyboard path: ↓ moves the file cursor, Enter opens that file, the line shows › and inverse', () => {
+test('report tab keyboard path: . moves the file cursor, Enter opens that file, the file line shows it', () => {
   const s: PanelState = {...INITIAL, cursorId: `L${laneKey(withRefs)}`, mode: 'detail', tab: 'report'};
   const ctx = ctxFor(s, 80);
   const [first, e0] = update(s, {type: 'activate'}, ctx);
   assert.deepEqual(e0, {type: 'openUrl', url: '/work/example-app/reports/impl.md'}, 'Enter opens the first file');
   assert.equal(first, s);
-  const [down] = update(s, {type: 'move', delta: 1}, ctx);
-  assert.equal(down.fileCursor, 1);
-  const [, e1] = update(down, {type: 'activate'}, ctx);
+  const [next] = update(s, {type: 'reportFile', delta: 1}, ctx);
+  assert.equal(next.fileCursor, 1);
+  const [, e1] = update(next, {type: 'activate'}, ctx);
   assert.deepEqual(e1, {type: 'openUrl', url: '/abs/tests.md'});
-  const [past] = update(down, {type: 'move', delta: 5}, ctx);
-  assert.equal(past.fileCursor, 1, 'clamped to the last file');
-  const lines = detailLines(withRefs, 'report', FIXTURE.now, 80, 1);
-  const sel = lines[3] ?? [];
-  assert.ok(sel[0]?.text.startsWith('›'), 'a › marks the selected file (not colour alone)');
-  assert.equal(sel[1]?.inverse, true, 'and its path is in inverse');
-  assert.ok(!(lines[2] ?? []).some((g) => g.inverse), 'the other file is plain');
-  const [tab] = update(down, {type: 'tab', delta: 1}, ctx);
+  const head = lineText(detailLines(withRefs, 'report', FIXTURE.now, 80, 1)[0] ?? []);
+  assert.match(head, /^‹ 2\/2 › +tests +\/abs\/tests\.md$/, 'the file line names the selected file and its place');
+  const [tab] = update(next, {type: 'tab', delta: 1}, ctx);
   assert.equal(tab.fileCursor, 0, 'a new tab starts at the first file');
 });
 
