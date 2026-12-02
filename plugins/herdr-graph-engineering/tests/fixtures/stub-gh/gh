@@ -9,7 +9,8 @@
 #   api .../pulls/N/reviews  answers from $GH_STUB_DIR/reviews-N.json (else []; reviews-fail fails)
 #   repo view          answers {"nameWithOwner": ...} from $GH_STUB_DIR/repo.json (else o/r)
 #   pr view REF        answers from $GH_STUB_DIR/gh.json {"<number, url or branch>": {...}} when it
-#                      has REF, else from $GH_STUB_DIR/pr-<number>.json (else it fails)
+#                      has REF, else from $GH_STUB_DIR/pr-<number>.json (else it fails); with
+#                      $GH_STUB_ORIGIN (a bare repository) a gh.json entry's headRefOid follows its push
 #   api -i graphql -f query=Q  the fetcher's batched query (ghfacts.sh): each alias pN: pullRequest
 #                      (number: N) answers from gh.json (by URL) or pr-N.json, each bK:
 #                      pullRequests(headRefName: B) from head-<B>.json; the reviews from
@@ -124,6 +125,11 @@ case "${1:-} ${2:-}" in
 "pr view")
     pr=""
     [ -f "$d/gh.json" ] && pr="$(jq -c --arg r "${3:-}" '.[$r] // empty' "$d/gh.json" 2>/dev/null)"
+    # $GH_STUB_ORIGIN (a bare repository): headRefOid is its head branch as pushed now
+    if [ -n "$pr" ] && [ -n "${GH_STUB_ORIGIN:-}" ]; then
+        oid="$(git --git-dir="$GH_STUB_ORIGIN" rev-parse -q --verify "refs/heads/$(jq -r .headRefName <<<"$pr")")" &&
+            pr="$(jq -c --arg o "$oid" '.headRefOid = $o' <<<"$pr")"
+    fi
     if [ -n "$pr" ]; then printf '%s\n' "$pr"; exit 0; fi
     f="$d/pr-${3##*/}.json"
     [ -f "$f" ] || { echo "no pull requests found for ${3:-}" >&2; exit 1; }
