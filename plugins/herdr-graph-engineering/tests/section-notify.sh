@@ -75,7 +75,8 @@ echo "== notify: stopped must hold for 30 seconds =="
 # a close releases the lane's agents (engine.sh release), and a blocked agent refuses: b is idle first
 nsm '.agents.b.agent_status = "idle"'
 lane_close_fixture ns "$N_REPO" b >/dev/null
-nsm '.agents.a.screen = "thinking"'; ns lane node --repo "$N_REPO" --lane a --node investigate --status running --note again >/dev/null
+# no engine tick here (it would nudge the stopped agent once): this checks notify.sh alone
+nsm '.agents.a.screen = "thinking"'; HERDR_GRAPH_IN_TICK=1 ns lane node --repo "$N_REPO" --lane a --node investigate --status running --note again >/dev/null
 rm -f "$N_REPO/.git/herdr-graph/live.json"
 N_CLOCK=1001000; nrec
 ntake >/dev/null; rc=$?
@@ -109,6 +110,9 @@ check_absent "and the mark goes" "needs manual" "$(nman)"
 
 echo "== notify: a paused lane sends no stopped event and no reminder =="
 ns lane new --repo "$N_REPO" --lane first --pattern investigate --idea x --owner graph >/dev/null
+# lane first owns no workspace: its DO start line wakes the orchestrator once (notify.sh do); handled here
+ns engine tick --repo "$N_REPO" --lane first --wait >/dev/null 2>&1
+ns notify ack --session graph --lane first --note "only the hold of lane p waits on it" >/dev/null 2>&1
 nlane p
 nsm '.agents.p = {name: "claude-p", pane_id: "w5:p1", agent: "claude", agent_status: "idle", state_change_seq: 3, screen: "thinking"}'
 ns engine pause --repo "$N_REPO" --lane p --text "wait for lane first to merge" --until first >/dev/null 2>&1

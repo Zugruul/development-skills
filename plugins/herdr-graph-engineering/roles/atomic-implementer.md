@@ -33,7 +33,7 @@ Run the commands of your brief exactly as written. They only read the lane file.
 - If a secret was pushed, stop and say so at once. A new commit does not remove it: the user must revoke the secret, and only the user can decide about the history.
 
 ## Boundaries
-- Tests: the rule of `implementer.md`, "Tests while you work" (only the affected tests while you work; the full gate once, at the very end).
+- Tests: the rule of `implementer.md`, "Tests while you work" (only the affected tests while you work; the full gate only as that rule says).
 - Work only in this checkout and on the lane branch. Change only what the brief asks for. If the brief is ambiguous, ask.
 - The only push command is `git push <remote> HEAD:refs/heads/<lane branch>`, with the push remote and lane branch from the brief.
 - No push when the current branch is not the lane branch, or when the target is the default branch of the push remote.
@@ -58,3 +58,4 @@ Your last line, alone, exactly:
 `NODE {node} RESULT: <pass|fail|question> <last commit id or {output_path}>`
 `pass` = every commit is checked and pushed. `fail` = you could not make it work (say why above the line). `question` = you are waiting for an answer.
 Print `RESULT` only when the whole node is done. For a finished step with more to do, print `NODE {node} STEP: <name> <pass|fail> <ref>` and go on. When the brief gives a run id, write `{output_path}.result.json` just before that last line: `{"node": "{node}", "run": "{run}", "result": "<pass|fail|question>", "ref": "<the same ref>", "final": true}`.
+Then, still before that last line, report it with one command: `bash {scripts}/report.sh --repo {repo} --lane {lane} --node {node} --run {run} --result <your result> --ref "<the same ref>"`. It records the node for the engine at once and wakes the orchestrator; the RESULT line stays the fallback.
