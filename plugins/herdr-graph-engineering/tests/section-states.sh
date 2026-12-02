@@ -72,7 +72,7 @@ orch="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 check "orchestrate: a finished lane stays DONE" "the lane stays DONE" "$orch"
 check "orchestrate: only engine.sh close closes a lane" 'Only `engine.sh close' "$orch"
 check_absent "orchestrate: no automatic close" "AUTOCLOSE" "$orch"
-check_absent "README: no toggle for it" "--key autoclose" "$(cat "$PLUGIN/README.md")"
+check_absent "README: no toggle for it" "--key autoclose" "$(plugin_docs)"
 
 git -C "$U_REPO" worktree prune 2>/dev/null
 rm -rf "$U_TMP"

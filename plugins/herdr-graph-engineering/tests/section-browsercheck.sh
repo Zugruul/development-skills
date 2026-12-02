@@ -38,7 +38,7 @@ check "router: names the browser-check node" "browser-check" "$(cat "$PLUGIN/ref
 check "router: points to the reference" "browser-check.md" "$(cat "$PLUGIN/references/router.md")"
 check "orchestrate: its routing step reaches the browser-check node" "router.md" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "orchestrate references: say how to add the node to a lane graph" "--pattern-file" "$(cat "$PLUGIN/references/browser-check.md")"
-check "readme: names the browser-checker role" "browser-checker" "$(cat "$PLUGIN/README.md")"
+check "readme: names the browser-checker role" "browser-checker" "$(plugin_docs)"
 
 echo "== browser-check: video options =="
 # three inputs, all off by default: record_video, video_post, video_host
@@ -65,7 +65,7 @@ for s in "recordVideo" "record_video" "video_post" "video_host" "exactly \`on\`"
 done
 check "video: the router names the video options" "record_video" "$(cat "$PLUGIN/references/router.md")"
 check "video: the router names the default host" "default \`release\`" "$(cat "$PLUGIN/references/router.md")"
-check "video: the readme names the video options" "record_video" "$(cat "$PLUGIN/README.md")"
+check "video: the readme names the video options" "record_video" "$(plugin_docs)"
 
 echo "== browser-check: video preflight (Playwright's bundled ffmpeg) =="
 # a stub playwright: `install ffmpeg` writes the bundled binary where Playwright keeps it, or fails

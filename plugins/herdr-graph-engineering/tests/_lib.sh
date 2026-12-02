@@ -97,3 +97,7 @@ fixture_posted() { # lane-file node: a post step's verified post, as post-check.
     # Nothing for a node that is no poster.
     N="$2" yq -i '(select(.graph[strenv(N)].agent == "poster") | .nodes[strenv(N)].posted) = {"run": (.nodes[strenv(N)].run // ""), "review": "https://github.com/o/r/pull/1#pullrequestreview-1", "urls": []}' "$1"
 }
+
+plugin_docs() { # the plugin's human docs: the quick start README.md and every reference page under docs/
+    cat "$PLUGIN/README.md" "$PLUGIN"/docs/*.md
+}

@@ -43,7 +43,7 @@ check "orchestrate: the owner's node is reopened" "--status running --agent <age
 check "orchestrate: the forward is recorded" "--key forwarded --value <owner lane>/<agent>" "$orch"
 check "orchestrate: a no is recorded" "--key forwarded --value declined" "$orch"
 check "orchestrate: the owner lookup is the script" "review-owner.sh --pr" "$orch"
-check "readme: review lanes close without a merge" "review-owner.sh" "$(cat "$PLUGIN/README.md")"
+check "readme: review lanes close without a merge" "review-owner.sh" "$(plugin_docs)"
 
 for w in "$R_TMP"/wt-*; do git -C "$RA" worktree remove --force "$w" 2>/dev/null; done
 git -C "$RA" worktree prune 2>/dev/null

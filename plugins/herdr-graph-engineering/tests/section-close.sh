@@ -184,7 +184,7 @@ check "closing.md: documents force close" "### Force close" "$orch"
 check "closing.md: a dirty checkout stays and the close goes on" "prints \`KEPT <path>: <why>\`" "$orch"
 check "orchestrate: points to the force-close-lane skill" "the \`force-close-lane\` skill" "$orch"
 check "settings: no setting force-closes a lane" "No setting force-closes a lane" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
-check "README: lists force-close-lane" "| \`force-close-lane\` |" "$(cat "$PLUGIN/README.md")"
+check "README: lists force-close-lane" "| \`force-close-lane\` |" "$(plugin_docs)"
 
 rm -rf "$C_TMP"
 unset XDG_CONFIG_HOME
