@@ -57,6 +57,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.69.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): review rounds post on the lane's pull request (#698) (`09d310ba`)
+
+### v0.68.4 — 2026-12-02
+
+- fix(herdr-graph-engineering): lane state follows the PR and the panes, and blocks are raised (#724) (`63c83b94`)
+
 ### v0.68.3 — 2026-12-02
 
 - fix(herdr-graph-engineering): the tick keeps the facts loop running; resume --fetch refreshes; backoff marks every repository stale (#722) (`d018c014`)
