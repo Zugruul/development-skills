@@ -1,5 +1,6 @@
 // Fix E: the engine writes queue: "queue 2/5" (src/view.sh queue_json), empty when none.
 import assert from 'node:assert/strict';
+import {OK} from './ok.js';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {FIXTURE} from '../src/model/fixture.js';
@@ -22,7 +23,7 @@ test('parse-view gives no queue for empty, malformed, numeric or missing values'
 test('the lane head shows the queue badge from view.json', () => {
   const lanes = parseView(JSON.stringify([{lane: 'queued-one', repo: '/r', root: '/r', section: 'working', queue: 'queue 2/5'}])).lanes;
   const snap: ViewSnapshot = {...FIXTURE, needs: [], lanes};
-  const app = render(<App source={new MockSource(snap)} effects={{run: async () => 'ok'}} size={{columns: 80, rows: 20}} mouse={false} />);
+  const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 80, rows: 20}} mouse={false} />);
   assert.match(strip(app.lastFrame()), /queue 2\/5/);
   app.unmount();
 });

@@ -1,6 +1,7 @@
 // Fix A: the gate as the engine writes it (scripts/gate.sh heartbeat + gate_facts):
 // {ok, fail, elapsed, finished, exit, last, failed[], alive, quiet, busy}. No total, no section.
 import assert from 'node:assert/strict';
+import {OK} from './ok.js';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {chainText} from '../src/model/derive.js';
@@ -68,7 +69,7 @@ test('detail: one gate line with counts, time and the last line, then the failin
 
 test('the frame shows no undefined for a lane with the engine gate', () => {
   const snap: ViewSnapshot = {...FIXTURE, needs: [], lanes: parseView(viewWith(RUNNING)).lanes};
-  const app = render(<App source={new MockSource(snap)} effects={{run: async () => 'ok'}} size={{columns: 130, rows: 30}} mouse={false} />);
+  const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 130, rows: 30}} mouse={false} />);
   app.stdin.write('j');
   const frame = strip(app.lastFrame());
   assert.doesNotMatch(frame, /undefined/);

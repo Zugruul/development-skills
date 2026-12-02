@@ -5,6 +5,7 @@ import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wri
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
+import {OK} from './ok.js';
 import {render} from 'ink-testing-library';
 import {FIXTURE} from '../src/model/fixture.js';
 import type {Lane} from '../src/model/types.js';
@@ -63,42 +64,55 @@ async function until(cond: () => boolean, ms = 3000): Promise<void> {
   }
 }
 
-test('focus: herdr agent focus on the blocked agent, else a message and no call', async () => {
+const ok = (message: string) => ({ok: true, message});
+const bad = (message: string) => ({ok: false, message});
+
+test('focus: herdr agent focus on the blocked agent; ok only on exit 0', async () => {
   reset();
-  assert.equal(await fx.run({type: 'focusAgent', lane: lane('checkout-retry')}), 'focused claude-checkout-retry-impl');
+  assert.deepEqual(await fx.run({type: 'focusAgent', lane: lane('checkout-retry')}), ok('focused claude-checkout-retry-impl'));
   assert.deepEqual(recorded(), ['herdr agent focus claude-checkout-retry-impl']);
   reset();
-  assert.equal(await fx.run({type: 'focusAgent', lane: lane('old-a')}), 'no live agent in old-a');
+  assert.deepEqual(await fx.run({type: 'focusAgent', lane: lane('old-a')}), bad('no live agent in old-a'));
   assert.deepEqual(recorded(), []);
   writeFileSync(join(root, 'herdr-fail'), '');
-  assert.equal(await fx.run({type: 'focusAgent', lane: lane('checkout-retry')}), 'could not focus claude-checkout-retry-impl');
+  assert.deepEqual(await fx.run({type: 'focusAgent', lane: lane('checkout-retry')}), bad('could not focus claude-checkout-retry-impl (exit 1)'));
 });
 
-test('open URL: the browser (GRAPH_BROWSER) runs detached', async () => {
+test('open URL: the opener exits 0 → done; missing → not found; exit 3 → failed; still running → done, detached', async () => {
   reset();
   const url = 'https://github.com/example/app/pull/795';
-  assert.equal(await fx.run({type: 'openUrl', url}), `opened ${url}`);
-  await until(() => recorded().length > 0);
+  assert.deepEqual(await fx.run({type: 'openUrl', url}), ok(`opened ${url}`));
   assert.deepEqual(recorded(), [`browser ${url}`]);
+  const missing = realEffects({scriptsDir: scripts, sessionDir: sessions, env: {...env, GRAPH_BROWSER: join(root, 'no-such-browser')}});
+  const m = await missing.run({type: 'openUrl', url});
+  assert.equal(m.ok, false);
+  assert.match(m.message, /could not open .*: .*no-such-browser not found; set GRAPH_BROWSER/);
+  stub(join(bin, 'browser3'), 'browser3', 'exit 3');
+  const three = await realEffects({scriptsDir: scripts, sessionDir: sessions, env: {...env, GRAPH_BROWSER: join(bin, 'browser3')}}).run({type: 'openUrl', url});
+  assert.equal(three.ok, false);
+  assert.match(three.message, /exit 3/);
+  stub(join(bin, 'browser-slow'), 'browser-slow', 'sleep 2');
+  const slow = await realEffects({scriptsDir: scripts, sessionDir: sessions, env: {...env, GRAPH_BROWSER: join(bin, 'browser-slow')}, openerWindowMs: 150}).run({type: 'openUrl', url});
+  assert.deepEqual(slow, ok(`opened ${url} (the opener still runs)`));
 });
 
-test('answer: herdr agent prompt to the orchestrator, as the answer popup sends it', async () => {
+test('answer: herdr agent prompt to the orchestrator; a failed prompt is not ok', async () => {
   reset();
   const l = lane('checkout-retry');
-  assert.equal(await fx.run({type: 'sendAnswer', lane: l, text: 'retry'}), 'answer sent to graph for checkout-retry');
+  assert.deepEqual(await fx.run({type: 'sendAnswer', lane: l, text: 'retry'}), ok('answer sent to graph for checkout-retry'));
   assert.deepEqual(recorded(), [`herdr agent prompt graph Answer for lane checkout-retry, to: "${l.question}" -- retry`]);
   reset();
-  assert.equal(await fx.run({type: 'sendAnswer', lane: {...l, owner: ''}, text: 'retry'}), 'no orchestrator owns checkout-retry; answer in its chat');
+  assert.deepEqual(await fx.run({type: 'sendAnswer', lane: {...l, owner: ''}, text: 'retry'}), bad('no orchestrator owns checkout-retry; answer in its chat'));
   assert.deepEqual(recorded(), []);
   writeFileSync(join(root, 'herdr-fail'), '');
-  assert.equal(await fx.run({type: 'sendAnswer', lane: l, text: 'retry'}), 'could not reach graph; answer in its chat');
+  assert.deepEqual(await fx.run({type: 'sendAnswer', lane: l, text: 'retry'}), bad('could not reach graph (exit 1); answer in its chat'));
 });
 
 test('type prompt: notify.sh prompt types it without Enter; the footer gets its last line', async () => {
   reset();
   writeFileSync(join(root, 'notify-out'), 'typed /reload-plugins in graph (press Enter there)\n');
-  const msg = await fx.run({type: 'typePrompt', session: 'graph', entry: 1, index: 0, text: '/reload-plugins'});
-  assert.equal(msg, 'typed /reload-plugins in graph (press Enter there)');
+  const out = await fx.run({type: 'typePrompt', session: 'graph', entry: 1, index: 0, text: '/reload-plugins'});
+  assert.deepEqual(out, ok('typed /reload-plugins in graph (press Enter there)'));
   assert.deepEqual(recorded(), ['notify.sh prompt --session graph --id 1 --index 0']);
 });
 
@@ -109,8 +123,8 @@ test('type prompt: a busy orchestrator waits; the retry poll types it later and 
   writeFileSync(join(root, 'notify-out'), 'waiting: the orchestrator is busy\n');
   writeFileSync(join(root, 'notify-rc'), '1');
   writeFileSync(join(sessions, 'graph.prompt.json'), '{}');
-  const msg = await fx.run({type: 'typePrompt', session: 'graph', entry: 1, index: 0, text: '/reload-plugins'});
-  assert.equal(msg, 'waiting: the orchestrator is busy');
+  const out = await fx.run({type: 'typePrompt', session: 'graph', entry: 1, index: 0, text: '/reload-plugins'});
+  assert.deepEqual(out, bad('waiting: the orchestrator is busy'));
   await until(() => later.length > 0);
   assert.deepEqual(later, ['typed /reload-plugins in graph']);
   assert.ok(recorded().includes('notify.sh prompt --session graph --retry'));
@@ -123,24 +137,26 @@ test('type prompt: a busy orchestrator waits; the retry poll types it later and 
 
 test('close: a CLOSED lane is cleared with lane.sh; a DONE lane asks its orchestrator', async () => {
   reset();
-  assert.equal(await fx.run({type: 'closeLane', lane: lane('old-a')}), 'cleared old-a');
+  assert.deepEqual(await fx.run({type: 'closeLane', lane: lane('old-a')}), ok('cleared old-a'));
   assert.deepEqual(recorded(), ['lane.sh clear --repo /work/example-app --lane old-a']);
   reset();
-  assert.equal(await fx.run({type: 'closeLane', lane: lane('sync-timeouts')}), 'asked graph to clean up sync-timeouts');
+  assert.deepEqual(await fx.run({type: 'closeLane', lane: lane('sync-timeouts')}), ok('asked graph to clean up sync-timeouts'));
   assert.match(recorded()[0] ?? '', /^herdr agent prompt graph Clean up lane sync-timeouts \(\/work\/example-app\): .*engine\.sh close --lane sync-timeouts --repo \/work\/example-app --yes/);
   reset();
-  assert.equal(await fx.run({type: 'closeLane', lane: {...lane('sync-timeouts'), owner: ''}}), 'no orchestrator owns sync-timeouts; close it in its chat');
+  assert.deepEqual(await fx.run({type: 'closeLane', lane: {...lane('sync-timeouts'), owner: ''}}), bad('no orchestrator owns sync-timeouts; close it in its chat'));
   assert.deepEqual(recorded(), []);
 });
 
 test('refresh: only ghfacts.sh request (the loop fetches and ticks), never engine.sh, in under 1 s', async () => {
   reset();
   const t0 = Date.now();
-  assert.equal(await fx.run({type: 'refresh'}), 'refresh requested; the loop fetches within 5 s');
+  assert.deepEqual(await fx.run({type: 'refresh'}), ok('refresh requested; the loop fetches within 5 s'));
   assert.ok(Date.now() - t0 < 1000, 'it returns at once');
   assert.deepEqual(recorded(), ['ghfacts.sh request'], 'no engine.sh call, so no tick');
   writeFileSync(join(root, 'ghfacts-fail'), '');
-  assert.match(await fx.run({type: 'refresh'}), /could not request a refresh/);
+  const out = await fx.run({type: 'refresh'});
+  assert.equal(out.ok, false);
+  assert.match(out.message, /could not request a refresh/);
 });
 
 test('a slow effect (2 s) does not delay the next key past 33 ms', async () => {
@@ -164,7 +180,7 @@ test('a slow effect (2 s) does not delay the next key past 33 ms', async () => {
 
 test('Enter on a prompt row asks to type that prompt of that needs entry', async () => {
   const seen: unknown[] = [];
-  const app = render(<App source={new MockSource(FIXTURE)} effects={{run: async () => 'ok'}} size={{columns: 70, rows: 30}} mouse={false}
+  const app = render(<App source={new MockSource(FIXTURE)} effects={{run: async () => OK}} size={{columns: 70, rows: 30}} mouse={false}
     initial={{cursorId: 'Ograph:1:0'}} onEffect={(e) => seen.push(e)} />);
   app.stdin.write('\r');
   await sleep(10);
@@ -172,15 +188,29 @@ test('Enter on a prompt row asks to type that prompt of that needs entry', async
   app.unmount();
 });
 
-test('dismiss: session.sh del for an orchestrator entry; lane.sh withdraw for a lane question, in the background', async () => {
+test('dismiss: session.sh del for an orchestrator entry; a failed del is not ok', async () => {
   reset();
   const orch = await fx.run({type: 'dismiss', target: {kind: 'orch', session: 'graph', id: 1}, title: 'Reload the plugins'});
-  assert.equal(orch, 'dismissed "Reload the plugins"');
+  assert.deepEqual(orch, ok('dismissed "Reload the plugins"'));
   assert.deepEqual(recorded(), ['session.sh del --session graph --list needs --id 1']);
+  stub(join(scripts, 'session.sh'), 'session.sh', 'echo "no such entry" >&2; exit 1');
+  const failed = await fx.run({type: 'dismiss', target: {kind: 'orch', session: 'graph', id: 1}, title: 'Reload the plugins'});
+  assert.deepEqual(failed, bad('could not remove "Reload the plugins" (exit 1): no such entry'));
+  stub(join(scripts, 'session.sh'), 'session.sh');
+});
+
+test('dismiss: lane.sh withdraw is awaited; its exit code decides, never the spawn', async () => {
   reset();
   const l = lane('checkout-retry');
-  const q = await fx.run({type: 'dismiss', target: {kind: 'question', key: laneKey(l), id: 1}, lane: l, title: 'Retry or fail?'});
-  assert.equal(q, `question 1 of checkout-retry withdrawn: ${DISMISS_REASON}`);
-  await until(() => recorded().length > 0);
+  const target = {kind: 'question' as const, key: laneKey(l), id: 1};
+  const q = await fx.run({type: 'dismiss', target, lane: l, title: 'Retry or fail?'});
+  assert.deepEqual(q, ok(`question 1 of checkout-retry withdrawn: ${DISMISS_REASON}`));
   assert.deepEqual(recorded(), [`lane.sh withdraw --repo /work/example-app --lane checkout-retry --id 1 --reason ${DISMISS_REASON}`]);
+  // a withdraw that sleeps 300 ms, then fails: the result waits for the exit and says so
+  stub(join(scripts, 'lane.sh'), 'lane.sh', 'sleep 0.3; echo "question 1 is already answered"; exit 1');
+  const t0 = Date.now();
+  const failed = await fx.run({type: 'dismiss', target, lane: l, title: 'Retry or fail?'});
+  assert.ok(Date.now() - t0 >= 280, 'the result came after the command exited');
+  assert.deepEqual(failed, bad('could not withdraw question 1 (exit 1): question 1 is already answered'));
+  stub(join(scripts, 'lane.sh'), 'lane.sh');
 });

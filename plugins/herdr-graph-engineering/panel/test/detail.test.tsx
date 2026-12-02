@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {OK} from './ok.js';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {FIXTURE} from '../src/model/fixture.js';
@@ -10,7 +11,7 @@ import type {Effects} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
 
-const quiet: Effects = {run: async () => 'ok'};
+const quiet: Effects = {run: async () => OK};
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 const TABS = /graph\s+goals\s+activity\s+info/;

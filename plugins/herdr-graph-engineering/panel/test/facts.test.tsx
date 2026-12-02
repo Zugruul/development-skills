@@ -2,6 +2,7 @@
 // (gh-facts.json) only through each view.json entry's `gh` block, and shows
 // how old those facts are on the status line.
 import assert from 'node:assert/strict';
+import {OK} from './ok.js';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {factsStatus} from '../src/model/facts.js';
@@ -46,7 +47,7 @@ test('parseView keeps the gh block of an entry, and null when it is missing', ()
 });
 
 test('mounted: the status line shows the facts age', () => {
-  const quiet: Effects = {run: async () => 'ok'};
+  const quiet: Effects = {run: async () => OK};
   const app = render(<App source={new MockSource(FIXTURE)} effects={quiet} size={{columns: 140, rows: 30}} mouse={false} />);
   assert.match(strip(app.lastFrame()), /facts 3m/, 'the fixture facts are 3 minutes old');
   app.unmount();

@@ -95,7 +95,7 @@ test('mouse: a burst of notches is one wheel intent; a press is a click on its l
 
 test('store: two intents before any render both apply, and the effect runs', async () => {
   const ran: string[] = [];
-  const effects = {run: async (e: {type: string}) => { ran.push(e.type); return `did ${e.type}`; }};
+  const effects = {run: async (e: {type: string}) => { ran.push(e.type); return {ok: true, message: `did ${e.type}`}; }};
   const store = createStore(INITIAL, (st) => ctxFor(st), effects);
   store.dispatch({type: 'nextNeeds'});
   store.dispatch({type: 'openPr'});

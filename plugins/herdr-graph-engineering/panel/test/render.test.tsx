@@ -1,5 +1,6 @@
 // The whole app in a fake terminal (ink-testing-library): frames, keys, timings.
 import assert from 'node:assert/strict';
+import {OK} from './ok.js';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {bigFixture, FIXTURE} from '../src/model/fixture.js';
@@ -8,7 +9,7 @@ import type {Effects} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
 
-const quiet: Effects = {run: async () => 'ok'};
+const quiet: Effects = {run: async () => OK};
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 
@@ -26,7 +27,7 @@ test('the first frame starts with NEEDS YOU and the orchestrator need', () => {
 
 test('mounted: n a "retry" Enter sends the answer effect and shows its result', async () => {
   const seen: string[] = [];
-  const effects: Effects = {run: async (e) => (e.type === 'sendAnswer' ? `sent "${e.text}"` : 'other')};
+  const effects: Effects = {run: async (e) => ({ok: true, message: e.type === 'sendAnswer' ? `sent "${e.text}"` : 'other'})};
   const app = render(<App source={new MockSource(FIXTURE)} effects={effects} size={{columns: 70, rows: 30}} mouse={false}
     onEffect={(e) => seen.push(e.type)} />);
   for (const k of ['n', 'a', 'r', 'e', 't', 'r', 'y', '\r']) { app.stdin.write(k); await tick(); }
