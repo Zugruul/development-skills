@@ -37,6 +37,11 @@ sgh "{\"https://github.com/o/r/pull/5\": $(spr 5 feat/m MERGED)}"
 st_ engine tick --repo "$S_REPO" >/dev/null
 check "own PR merged: merged, though tests and review wait" "merged" "$(sl m .state)"
 check "the nodes not done are skipped by merge" "skipped merge" "$(sl m '.nodes.tests.status + " " + .nodes.tests.by')"
+# a node that never ran (the browser node of a pair lane) is never skipped without a word: its skip
+# says why, and a follow-up names it to the user
+check "a node that never ran is skipped with its reason" "skipped merge: never ran: the PR merged first" "$(sl m '.nodes.browser.status + " " + .nodes.browser.by + ": " + .nodes.browser.text')"
+check "a follow-up names each node that never ran" "nodes that never ran, skipped by the merge: tests, review, review-post, browser" "$(sl m '[.facts["follow-up"][].text] | join(" | ")')"
+check_absent "a node that ran is not among them" "impl," "$(sl m '[.facts["follow-up"][].text] | join(" | ")')"
 check "its open question is withdrawn" "(withdrawn: the PR merged)" "$(sl m '[.questions[].answer] | join(" ")')"
 check "status shows MERGED, not NEEDS YOU" "MERGED (1)" "$(st_ status --text --repo "$S_REPO")"
 : >"$S_TMP/gh.log"
