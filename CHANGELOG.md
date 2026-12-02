@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.63.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): auto-ask setting puts new NEEDS YOU items to the user at once (#710) (`233d6494`)
+
 ### v0.62.8 — 2026-12-02
 
 - fix(herdr-graph-engineering): record finished implementers, keep ticks short (#709) (`8a11fd88`)
