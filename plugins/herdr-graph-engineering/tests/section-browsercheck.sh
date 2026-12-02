@@ -21,7 +21,9 @@ for s in "real server template" "fixture data" "real client script" "Stub only t
     "end-to-end test" "controller test" "screenshot"; do
     check "browser-checker: the brief covers '$s'" "$s" "$r"
 done
-check "browser-checker: kind.sh reads the role as read-only" "GUARD brief" "$(bc kind --role browser-checker 2>&1)"
+# a fake agent CLI on PATH (as section-graph.sh does): the suite never needs a real one installed
+mkdir -p "$BC_TMP/kbin"; printf '#!/bin/sh\n' >"$BC_TMP/kbin/claude"; chmod +x "$BC_TMP/kbin/claude"
+check "browser-checker: kind.sh reads the role as read-only" "GUARD brief" "$(PATH="$BC_TMP/kbin:$PATH" bc kind --role browser-checker 2>&1)"
 
 # the lane graph in the reference is a valid pattern with a browser-check node
 ref="$PLUGIN/references/browser-check.md"
