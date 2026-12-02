@@ -8,12 +8,17 @@
 # It writes the node's claim (<lane folder>/claims/<lane>/<node>.json, src/result.sh claim_file):
 # {kind: result, result, ref, source: report, run, at}. The view counts a claim of source report at
 # once, also while the agent still works (src/view.sh). The run is --run, else the node's current
-# run; a node that is not running, or a run that is not its current one, is refused.
+# run; an older run id of the running node (a retry runs as a new run) counts for the current one.
+# A word the role's brief does not allow (roles/<role>.md, its RESULT line) is refused (exit 2).
+# A node that is not running keeps a new result as a late one (<lane folder>/late/<lane>/<node>.json,
+# src/result.sh late_file; prints LATE): every tick says it as a DO line (late-result) until the
+# node's ref is that result or the file is removed. The same ref as the node's recorded one is refused.
 # Then engine.sh tick --lane L records it (auto_record: the next node starts, a changes verdict goes
 # back to the kept worker, each record raises one orchestrator event, every DO line one more), and
 # notify.sh signal runs in the background (a question shows under NEEDS YOU).
 # Prints REPORTED <lane> <node> <result>, then the tick's lines.
-# Exit codes: 0 reported, 2 usage, 6 no such lane or node, the node is not running, or another run.
+# Exit codes: 0 reported (or kept late), 2 usage or a word the role does not allow, 6 no such lane or
+# node, or the node is not running and its result is the recorded one.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
@@ -49,8 +54,28 @@ file="$(lane_file "$repo" "$lane")"
 [ -f "$file" ] || die "NO LANE: $lane" 6
 st="$(NODE="$node" yq -r '.nodes[strenv(NODE)].status // ""' "$file")"
 cur="$(NODE="$node" yq -r '.nodes[strenv(NODE)].run // ""' "$file")"
-[ "$st" = running ] || die "NOT RUNNING: node $node of lane $lane is ${st:-not in the lane}" 6
-[ -z "$run" ] || [ "$run" = "$cur" ] || die "OTHER RUN: node $node runs as run $cur, not $run" 6
+role="$(NODE="$node" yq -r '.graph[strenv(NODE)].agent // ""' "$file")"
+# a word the node's role does not end with (its brief's RESULT line) is refused: a reviewer's fail
+# would be recorded as a failed node, not routed back as changes
+words="$(role_words "$role")"
+[ -z "$words" ] || case "|$words|" in *"|$result|"*) ;; *) die "NOT ALLOWED: node $node ($role) ends with $words, not $result" 2 ;; esac
+if [ "$st" != running ]; then
+    [ -n "$st" ] || die "NOT RUNNING: node $node of lane $lane is not in the lane" 6
+    # the same result again is no news; a new one (a follow-up after the node ended, or after the
+    # merge) is kept for the orchestrator: every tick says it as a DO line until it is handled
+    [ "$ref" != "$(NODE="$node" yq -r '.nodes[strenv(NODE)].ref // ""' "$file")" ] || die "NOT RUNNING: node $node of lane $lane is $st" 6
+    lf="$(late_file "$(lane_dir "$repo")" "$lane" "$node")"
+    if ! mkdir -p "$(dirname "$lf")" || ! jq -cn --arg res "$result" --arg ref "$ref" --arg st "$st" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        '{result: $res, ref: $ref, status: $st, at: $at}' >"$lf"; then
+        die "could not keep the late result of $lane/$node" 1
+    fi
+    printf 'LATE %s %s %s: node %s is %s, so the orchestrator records it or starts a follow-up lane\n' "$lane" "$node" "$result" "$node" "$st"
+    env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT bash "$HERE/engine.sh" tick --lane "$lane" --repo "$repo" --no-gh --wait >/dev/null 2>&1
+    (env -u HERDR_GRAPH_IN_TICK bash "$HERE/notify.sh" signal >/dev/null 2>&1 &)
+    exit 0
+fi
+# a retry runs as a new run: an older run id of the running node counts for the live one
+[ -z "$run" ] || [ "$run" = "$cur" ] || printf 'NOTE node %s runs as run %s, not %s: recorded for run %s\n' "$node" "$cur" "$run" "$cur"
 cf="$(claim_file "$(lane_dir "$repo")" "$lane" "$node")"
 mkdir -p "$(dirname "$cf")" || die "could not write the claim of $lane/$node" 1
 if ! jq -cn --arg res "$result" --arg ref "$ref" --arg run "$cur" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \

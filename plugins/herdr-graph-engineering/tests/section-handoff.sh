@@ -78,6 +78,32 @@ H_RC=0; hs report --repo "$H_REPO" --lane p2 --node review --result pass --ref "
 check_rc "a node that no longer runs is refused" 6 "$H_RC"
 H_RC=0; hs report --repo "$H_REPO" --lane p2 --node impl --result maybe >/dev/null 2>&1 || H_RC=$?
 check_rc "an unknown result is a usage error" 2 "$H_RC"
+H_OUT="$(hs report --repo "$H_REPO" --lane p2 --node review --result fail --ref "$H_REP" 2>&1)"; H_RC=$?
+check_rc "a word the role does not allow is refused (a reviewer ends with pass, changes or question)" 2 "$H_RC"
+check "and the refusal names the words" "NOT ALLOWED: node review (reviewer) ends with pass|changes|question, not fail" "$H_OUT"
+
+echo "== handoff: a result of a node that is not running is kept, and every tick says it =="
+H_LATE="$H_DIR/reports/p2-review-followup.md" && printf '# a follow-up review\n' >"$H_LATE"
+H_OUT="$(hs report --repo "$H_REPO" --lane p2 --node review --result pass --ref "$H_LATE" 2>&1)"; H_RC=$?
+check_rc "a new result after the node ended is accepted" 0 "$H_RC"
+check "it says it is late" "LATE p2 review pass: node review is done" "$H_OUT"
+H_OUT="$(hs engine tick --repo "$H_REPO" --lane p2 --wait 2>&1)"
+check "every tick says it as a DO line" "DO p2 late-result - review printed RESULT pass $H_LATE while it was done" "$H_OUT"
+check "the DO line wakes the orchestrator" "p2/- do-late-result" "$(hs notify list --session graph 2>&1)"
+hw node --lane p2 --node review --status "done" --result pass --ref "$H_LATE"
+H_OUT="$(hs engine tick --repo "$H_REPO" --lane p2 --wait 2>&1)"
+check_absent "once recorded, the DO line ends" "late-result" "$H_OUT"
+check "and its file is removed" "gone" "$([ -e "$H_DIR/late/p2/review.json" ] && echo kept || echo gone)"
+
+echo "== handoff: a retry's older run id counts for the live run =="
+hlane pr9 pair
+hs engine start --repo "$H_REPO" --lane pr9 --node impl >/dev/null 2>&1
+hw node --lane pr9 --node impl --status "done" --result pass
+hs engine tick --repo "$H_REPO" --lane pr9 --wait >/dev/null 2>&1
+H_REP="$(hreport pr9 review "no findings")"
+H_OUT="$(hs report --repo "$H_REPO" --lane pr9 --node review --run old-run-1 --result pass --ref "$H_REP" 2>&1)"
+check "an older run id is not refused: it names the live run" "NOTE node review runs as run $(hl pr9 .nodes.review.run), not old-run-1" "$H_OUT"
+check "and the node is recorded" "done pass" "$(hl pr9 '.nodes.review | "\(.status) \(.result)"')"
 # every role but browser-validator (its RESULT words blocked and skipped are not report.sh results)
 check "every role brief ends with the report command" "$(find "$PLUGIN/roles" -name '*.md' ! -name browser-validator.md | wc -l | tr -d ' ')" "$(grep -l 'report.sh --repo {repo} --lane {lane} --node {node} --run {run}' "$PLUGIN"/roles/*.md | wc -l | tr -d ' ')"
 check "the engine fills the lane and repo in the brief" "report.sh --repo $H_REPO --lane p2 --node review" "$(cat "$(find "$H_DIR/reports" -name 'p2-review-*.brief.md' | head -1)")"

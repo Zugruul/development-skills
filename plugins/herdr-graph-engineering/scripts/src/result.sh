@@ -171,6 +171,18 @@ file_claim() { # node, run, output path
                      line: (. | tojson)}' "$3.result.json" 2>/dev/null
 }
 
+# The RESULT words a role's brief allows (roles/<role>.md, its RESULT line), as "pass|changes|question";
+# nothing for an unknown role. HERE: the scripts folder of the sourcing script.
+role_words() { # role
+    [ -n "$1" ] || return 0
+    grep -o 'NODE {node} RESULT: <[a-z|]*>' "$HERE/../roles/$1.md" 2>/dev/null | head -1 | sed 's/.*<\(.*\)>/\1/'
+}
+
+# Where report.sh keeps a result of a node that was not running (a late one).
+late_file() { # lane folder, lane, node
+    printf '%s/late/%s/%s.json\n' "$1" "$2" "$3"
+}
+
 # Where a hook keeps its claim about a node.
 claim_file() { # lane folder, lane, node
     printf '%s/claims/%s/%s.json\n' "$1" "$2" "$3"

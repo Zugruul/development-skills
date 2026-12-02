@@ -640,7 +640,7 @@ act() { # repo file
     local r="$1" f="$2" n lj st sess out pend
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")" st="$(jq -r '.state // ""' <<<"$lj")"
-    case "$st" in queued | closed | "") ;; *) owned_gone "$r" "$n" "$lj" ;; esac
+    case "$st" in queued | closed | "") ;; *) owned_gone "$r" "$n" "$lj"; late_results "$r" "$n" "$lj" ;; esac
     sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
     case "$st" in
     queued)
@@ -733,6 +733,23 @@ act() { # repo file
                 lane_sh ask --repo "$r" --lane "$n" --kind close --text "$(close_question "$lj")" >/dev/null ;;
         esac ;;
     esac
+}
+
+# late_results REPO LANE LANE-JSON: each result report.sh kept for a node that was not running (a
+# follow-up after the node ended, or after the merge; <lane folder>/late/<lane>/<node>.json) is a DO
+# line at every tick (the lane's own, node "-": the node's earlier events do not cover it), so it
+# raises one orchestrator event and is never lost. It ends once the node's
+# ref is that result (recorded) or the file is removed (the orchestrator decided otherwise).
+late_results() {
+    local r="$1" n="$2" lj="$3" f node res ref st
+    for f in "$(lane_dir "$r")/late/$n"/*.json; do
+        [ -f "$f" ] || continue
+        node="$(basename "$f" .json)"
+        res="$(jq -r '.result // ""' "$f" 2>/dev/null)" ref="$(jq -r '.ref // ""' "$f" 2>/dev/null)" st="$(jq -r '.status // ""' "$f" 2>/dev/null)"
+        if [ -n "$ref" ] && [ "$(jq -r --arg x "$node" '.nodes[$x].ref // ""' <<<"$lj")" = "$ref" ]; then rm -f "$f"; continue; fi
+        printf 'DO %s late-result - %s printed RESULT %s %s while it was %s; record it (lane.sh node), or start a follow-up lane on a merged lane, then remove %s\n' \
+            "$n" "$node" "$res" "${ref:--}" "${st:-not running}" "$f"
+    done
 }
 
 # auto_record REPO FILE: a running node whose agent finished with a RESULT line (the view's drift:
