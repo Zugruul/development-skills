@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.72.5 — 2026-12-02
+
+- docs(herdr-graph-engineering): reference pages in Simplified Technical English (#737) (`6bf918eb`)
+
 ### v0.72.4 — 2026-12-02
 
 - fix(herdr-graph-engineering): monitor role has the step-line rule; role count test counts roles/ (#738) (`4af000a9`)
