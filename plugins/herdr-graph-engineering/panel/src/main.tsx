@@ -16,6 +16,7 @@ import {FILE_SOURCE_DEFAULTS} from './source/file-source.js';
 import {LiveSource} from './source/live-source.js';
 import {MockSource, type ViewSource} from './source/view-source.js';
 import {App} from './ui/App.js';
+import {startRenderLog} from './ui/render-log.js';
 
 function flag(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -68,6 +69,8 @@ process.stdout.write('\x1b]0;herdr-graph-panel\x07'); // the title toggle and re
 // --probe: print the time from process start to the first frame on stderr, then exit.
 const probe = process.argv.includes('--probe');
 let firstFrame = true;
+const renderLogFile = process.env['HERDR_GRAPH_PANEL_RENDER_LOG'];
+const logRender = renderLogFile ? startRenderLog(renderLogFile, process.stdout) : null;
 const app = render(
   <App source={source} effects={effects} size={w && h ? {columns: w, rows: h} : undefined}
     mouse={!process.argv.includes('--no-mouse')} showTimings={process.argv.includes('--timings')} />,
@@ -76,6 +79,7 @@ const app = render(
     maxFps: 60,
     patchConsole: false,
     onRender: () => {
+      logRender?.();
       if (!probe || !firstFrame) return;
       firstFrame = false;
       process.stderr.write(`first frame ${(process.uptime() * 1000).toFixed(0)} ms\n`);

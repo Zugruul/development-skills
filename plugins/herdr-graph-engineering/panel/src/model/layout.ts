@@ -70,3 +70,13 @@ export function panelLayout(columns: number, listHeight: number, mode: 'list' | 
   const top = listRows > 0 ? listRows + 1 : 0;
   return {listTop, listRows, listWidth: list, detail: {top: listTop + top, left: 0, width: columns - 2, height: listHeight - top}};
 }
+
+/**
+ * The rows the panel draws in a pane of `rows`: one less, so Ink never gets a
+ * frame as tall as the terminal. A frame that tall makes Ink clear the whole
+ * screen on every render (a visible flash); a shorter one gets its normal
+ * line-by-line redraw, and a render that changes nothing writes nothing.
+ */
+export function frameRows(rows: number): number {
+  return Math.max(1, rows - 1);
+}
