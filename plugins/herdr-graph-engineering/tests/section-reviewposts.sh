@@ -23,7 +23,7 @@ rpready() { rp ready --repo "$RP_REPO" --lane "$1"; }
 printf '%s' '{"tabs":{}}' >"$RP_TMP/state.json"
 printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true}}' "$RP_PR" "$RP_PR" >"$RP_TMP/gh.json"
 echo "# Draft" >"$RP_TMP/posting.md"
-printf '## Review: x\n\n**1 finding:** 0 critical, 1 major, 0 minor.\n' >"$RP_TMP/summary.md"
+printf '## Review: x\n\n**1 finding:** 0 critical, 1 major, 0 minor.\n\n<details>\n<summary>🤖 Prompt for AI Agents (all findings)</summary>\n\n```\nYou are fixing review findings on pull request #5.\n```\n\n</details>\n' >"$RP_TMP/summary.md"
 rp session set --key pane --value w1:p1 >/dev/null
 
 # a pair lane at its first review round: the implementer opened the draft pull request
@@ -63,39 +63,134 @@ out="$(rp lane node --repo "$RP_REPO" --lane pc --node review-post --status "don
 check_rc "the post step is not done without its recorded post" 6 "$rc"
 check "and says what to record" "NOT POSTED: review-post" "$out"
 
-echo "== reviewposts: post-check.sh verifies through the API and records the URLs =="
+echo "== reviewposts: post-check.sh verifies the posting file through the API and records the URLs =="
 rpn --lane pc --node review-post --status running --agent claude-pc-review-post
-rpapi() { # state commit body
-    jq -n --arg s "$1" --arg c "$2" --arg b "$3" --arg pr "$RP_PR" '{
-        "repos/o/r/pulls/5/reviews/99": {id: 99, state: $s, commit_id: $c, body: $b, user: {login: "me"}, html_url: ($pr + "#pullrequestreview-99")},
-        "repos/o/r/pulls/5/reviews/99/comments": [{id: 11, html_url: ($pr + "#discussion_r11")}, {id: 12, html_url: ($pr + "#discussion_r12")}],
-        "repos/o/r/pulls/comments/7": {id: 7, in_reply_to_id: 3, html_url: ($pr + "#discussion_r7")}}' >"$RP_TMP/gh-api.json"
+# the round's posting file (references/review-brief.md, draft format): two findings and one reply
+cat >"$RP_TMP/posting2.md" <<EOF
+# Draft: claude-pc-review - $RP_PR
+
+Reviewed at $RP_HEAD. Tests: not run: none needed.
+
+## Replies
+### $RP_PR#discussion_r3
+Verdict: already fixed
+The fix holds: a.sh:4 quotes the path now.
+
+## Findings
+### Unquoted path breaks the copy
+- Pull request that should change: $RP_PR
+- Where: \`a.sh\`, lines 3-4 (in the pull request's diff: yes)
+- Severity: major - Category: bug
+- Verified by: ran it with a space in the path
+**🟠 Major: Unquoted path breaks the copy.** A path with a space splits.
+
+Fix: quote "\$src" in a.sh:3-4 and add a test with a space.
+
+### No test for the empty list
+- Pull request that should change: $RP_PR
+- Where: \`t.sh\`, line 9 (in the pull request's diff: yes)
+- Severity: minor - Category: test gap
+- Verified by: read the tests
+**🟡 Minor: No test for the empty list.** Nothing runs it.
+
+Fix: add a test for the empty list in t.sh.
+
+## Unconfirmed
+none
+
+## Leads not real
+none
+
+## Proposed follow-ups for merged pull requests
+none
+
+## Checked and found correct
+- a.sh: the exit codes
+EOF
+OLD="2000-01-01T00:00:00Z" NEW="2999-01-01T00:00:00Z"
+B1='**🟠 Major: Unquoted path breaks the copy.** A path with a space splits.
+
+Fix: quote "$src" in a.sh:3-4 and add a test with a space.'
+B2='**🟡 Minor: No test for the empty list.** Nothing runs it.
+
+Fix: add a test for the empty list in t.sh.'
+R1='The fix holds: a.sh:4 quotes the path now.'
+# rpapi STATE COMMIT BODY [CJQ [RJQ]]: the review 99, every page of the review comments (gh-api.json)
+# and of the reviews (reviews-5.json); CJQ edits the comment list and RJQ the review list before they
+# are cut in two pages
+rpapi() {
+    local all
+    all="$(jq -n --arg s "$1" --arg cm "$2" --arg b "$3" --arg pr "$RP_PR" --arg h "$RP_HEAD" --arg old "$OLD" --arg new "$NEW" \
+        --arg b1 "$B1" --arg b2 "$B2" --arg r1 "$R1" '
+        def me: {login: "me"};
+        ([{id: 3, user: {login: "bot"}, path: "a.sh", line: 4, body: "quote it", created_at: $old, pull_request_review_id: 1, html_url: ($pr + "#discussion_r3")},
+          {id: 11, user: me, path: "a.sh", start_line: 3, line: 4, body: $b1, created_at: $new, pull_request_review_id: 99, html_url: ($pr + "#discussion_r11")},
+          {id: 12, user: me, path: "t.sh", start_line: null, line: 9, body: $b2, created_at: $new, pull_request_review_id: 99, html_url: ($pr + "#discussion_r12")},
+          {id: 7, user: me, path: "a.sh", line: 4, body: $r1, in_reply_to_id: 3, created_at: $new, pull_request_review_id: 100, html_url: ($pr + "#discussion_r7")}]
+         | '"${4:-.}"') as $comments
+        | ([{id: 1, user: {login: "bot"}, state: "COMMENTED", commit_id: "abc", submitted_at: $old},
+            {id: 99, user: me, state: $s, commit_id: $cm, submitted_at: $new},
+            {id: 100, user: me, state: "COMMENTED", commit_id: $h, submitted_at: $new}]
+         | '"${5:-.}"') as $reviews
+        | {api: {"repos/o/r/pulls/5/reviews/99": {id: 99, state: $s, commit_id: $cm, body: $b, user: me, html_url: ($pr + "#pullrequestreview-99")},
+                 "repos/o/r/pulls/5/comments": {pages: [$comments[0:2], $comments[2:]]}},
+           reviews: {pages: [$reviews[0:1], $reviews[1:]]}}')"
+    jq '.api' <<<"$all" >"$RP_TMP/gh-api.json"
+    jq '.reviews' <<<"$all" >"$RP_TMP/reviews-5.json"
 }
-rpcheck() { rp post-check --repo "$RP_REPO" --lane pc --node review-post --review 99 --summary "$RP_TMP/summary.md" "$@"; }
+rpcheck() { rp post-check --repo "$RP_REPO" --lane pc --node review-post --review 99 --summary "$RP_TMP/summary.md" --posting "$RP_TMP/posting2.md" "$@"; }
 summary="$(cat "$RP_TMP/summary.md")"
-echo '[]' >"$RP_TMP/reviews-5.json"
 rpapi APPROVED "$RP_HEAD" "$summary"
-out="$(rpcheck)"; rc=$?
+out="$(rpcheck --reply 7)"; rc=$?
 check_rc "an approval is refused" 6 "$rc"
 check "and named" "POST BAD: review 99 is APPROVED, not COMMENTED" "$out"
 rpapi COMMENTED 0000000 "$summary"
-check "a review at another commit is refused" "POST BAD: review 99 is at 0000000, not the reviewed head $RP_HEAD" "$(rpcheck)"
+check "a review at another commit is refused" "POST BAD: review 99 is at 0000000, not the reviewed head $RP_HEAD" "$(rpcheck --reply 7)"
 rpapi COMMENTED "$RP_HEAD" "Review summary to follow."
-check "a body that is not the summary is refused" "POST BAD: the body of review 99 is not the summary" "$(rpcheck)"
+check "a body that is not the summary is refused" "POST BAD: the body of review 99 is not the summary" "$(rpcheck --reply 7)"
+rpapi COMMENTED "$RP_HEAD" "$summary" . '. + [{id: 98, user: {login: "me"}, state: "CHANGES_REQUESTED", commit_id: $h, submitted_at: $new}]'
+check "this post's change request at the head is refused" "POST BAD: review 98 by me at the reviewed head is CHANGES_REQUESTED" "$(rpcheck --reply 7)"
+rpapi COMMENTED "$RP_HEAD" "$summary" . '. + [{id: 97, user: {login: "me"}, state: "COMMENTED", commit_id: $h, submitted_at: $new}]'
+check "a second review by this post is refused" "POST BAD: review 97 by me is a second review of this post" "$(rpcheck --reply 7)"
+rpapi COMMENTED "$RP_HEAD" "$summary" '[.[] | select(.id != 12)]'
+check "a finding not posted is refused" 'POST BAD: finding "No test for the empty list" (t.sh:9) is not posted' "$(rpcheck --reply 7)"
+rpapi COMMENTED "$RP_HEAD" "$summary" '. + [{id: 13, user: {login: "me"}, path: "x.sh", line: 1, body: "extra", created_at: $new, pull_request_review_id: 99, html_url: ($pr + "#discussion_r13")}]'
+check "an inline comment not in the posting file is refused" "POST BAD: inline comment 13 (x.sh:1) is not in the posting file" "$(rpcheck --reply 7)"
+rpapi COMMENTED "$RP_HEAD" "$summary" 'map(if .id == 11 then .line = 5 else . end)'
+check "a finding on another range is refused" 'POST BAD: finding "Unquoted path breaks the copy" is at a.sh:3-5, not a.sh:3-4' "$(rpcheck --reply 7)"
+rpapi COMMENTED "$RP_HEAD" "$summary" 'map(if .id == 12 then .body = "reworded" else . end)'
+check "a finding with another body is refused" 'POST BAD: the body of inline comment 12 (t.sh:9) is not the one of finding "No test for the empty list"' "$(rpcheck --reply 7)"
 rpapi COMMENTED "$RP_HEAD" "$summary"
-printf '[{"id": 98, "state": "CHANGES_REQUESTED", "commit_id": "%s", "user": {"login": "me"}}]' "$RP_HEAD" >"$RP_TMP/reviews-5.json"
-check "a change request at the head is refused" "POST BAD: review 98 at the reviewed head is CHANGES_REQUESTED" "$(rpcheck)"
-echo '[]' >"$RP_TMP/reviews-5.json"
+out="$(rpcheck)"
+check "a reply of the posting file not reported is refused" "POST BAD: the reply to $RP_PR#discussion_r3 is not posted" "$out"
+check "and the unreported reply is named" "POST BAD: reply 7 by me was posted but is not reported (--reply)" "$out"
+rpapi COMMENTED "$RP_HEAD" "$summary" 'map(if .id == 7 then .in_reply_to_id = 11 else . end)'
+check "a reply in another thread is refused" "POST BAD: reply 7 is in the thread of comment 11, not of $RP_PR#discussion_r3" "$(rpcheck --reply 7)"
+rpapi COMMENTED "$RP_HEAD" "$summary" 'map(if .id == 7 then .body = "other" else . end)'
+check "a reply with another body is refused" "POST BAD: the body of reply 7 is not the posting file's reply to $RP_PR#discussion_r3" "$(rpcheck --reply 7)"
+rpapi COMMENTED "$RP_HEAD" "$summary" '. + [{id: 14, user: {login: "me"}, path: "a.sh", line: 4, body: "more", in_reply_to_id: 3, created_at: $new, pull_request_review_id: 101, html_url: ($pr + "#discussion_r14")}]'
+check "a reply not in the posting file is refused" "POST BAD: reply 14 is not in the posting file" "$(rpcheck --reply 7 --reply 14)"
+rpapi COMMENTED "$RP_HEAD" "$summary"
 printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": false}}' "$RP_PR" "$RP_PR" >"$RP_TMP/gh.json"
 rp lane facts --repo "$RP_REPO" --lane pc --key pr --value "{\"url\": \"$RP_PR\", \"state\": \"OPEN\", \"isDraft\": true}" >/dev/null
-check "a draft marked ready is refused" "POST BAD: the pull request's draft flag changed" "$(rpcheck)"
+check "a draft marked ready is refused" "POST BAD: the pull request's draft flag changed (was true)" "$(rpcheck --reply 7)"
 printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true}}' "$RP_PR" "$RP_PR" >"$RP_TMP/gh.json"
+rp lane facts --repo "$RP_REPO" --lane pc --key pr --value "{\"url\": \"$RP_PR\", \"state\": \"OPEN\", \"isDraft\": false}" >/dev/null
+check "a ready pull request made draft is refused" "POST BAD: the pull request's draft flag changed (was false)" "$(rpcheck --reply 7)"
+rp lane facts --repo "$RP_REPO" --lane pc --key pr --value "{\"url\": \"$RP_PR\", \"state\": \"OPEN\", \"isDraft\": true}" >/dev/null
 check_absent "nothing is recorded while it is bad" "pullrequestreview" "$(rpl pc '.nodes["review-post"].posted // "" | tostring')"
+# a good post, with another reviewer's earlier approval at the same head
+rpapi COMMENTED "$RP_HEAD" "$summary" . '. + [{id: 96, user: {login: "bot"}, state: "APPROVED", commit_id: $h, submitted_at: $old}]'
+: >"$RP_TMP/gh.log"
 out="$(rpcheck --reply 7)"
 check "a good post passes" "POST OK pc review-post $RP_PR#pullrequestreview-99 (2 inline, 1 replies)" "$out"
+check "another reviewer's approval at the head is named, not refused" "NOTE: review 96 by bot at the reviewed head is APPROVED (not this post)" "$out"
+check "the reviews are read on every page" "1" "$(grep -c 'pulls/5/reviews --paginate' "$RP_TMP/gh.log")"
+check "and the review comments" "1" "$(grep -c 'pulls/5/comments --paginate' "$RP_TMP/gh.log")"
 check "the review URL is recorded on the node" "$RP_PR#pullrequestreview-99" "$(rpl pc '.nodes["review-post"].posted.review')"
 check "with each inline comment and reply URL" "$RP_PR#discussion_r11 $RP_PR#discussion_r12 $RP_PR#discussion_r7" "$(rpl pc '.nodes["review-post"].posted.urls | join(" ")')"
-check "and the reviewed head" "$RP_HEAD" "$(rpl pc '.nodes["review-post"].posted.head')"
+check "the reviewed head" "$RP_HEAD" "$(rpl pc '.nodes["review-post"].posted.head')"
+check "and the summary file" "$RP_TMP/summary.md" "$(rpl pc '.nodes["review-post"].posted.summary')"
 check "post-check.sh posts nothing itself" "0" "$(grep -cE -- '-X (POST|PUT|PATCH|DELETE)|--method' "$RP_TMP/gh.log")"
 rpn --lane pc --node review-post --status "done" --result pass --ref "$RP_PR#pullrequestreview-99"
 check "then the post step is done" "done pass" "$(rpl pc '"\(.nodes["review-post"].status) \(.nodes["review-post"].result)"')"
@@ -103,6 +198,30 @@ check "the tick now routes the retry" "DO pc retry review" "$(rp engine tick --r
 check "lane.sh retry reruns the implementer" "RETRY pc impl 1" "$(rp lane retry --repo "$RP_REPO" --lane pc --node review)"
 check "and resets the post step for the next round" "waiting" "$(rpl pc '.nodes["review-post"].status')"
 check "the earlier round's post stays in its history" "1" "$(rpl pc '.nodes["review-post"].posts | length')"
+
+echo "== reviewposts: the retry brings the posted review to the implementer =="
+rpown() { yq -i '.owned = [{"n": 1, "kind": "workspace", "status": "owned", "workspace": "w2", "path": "'"$RP_REPO"'"}]' "$RP_DIR/$1.yaml"; }
+rpbrief() { find "$RP_DIR/reports" -name "$1-$2-*.brief.md" | LC_ALL=C sort | tail -1; }
+rpown pc
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+bf="$(rpbrief pc impl)"
+check "the retried implementer gets a brief" "pc-impl" "$bf"
+check "it names the posted round" "## Review round 1: posted" "$(cat "$bf" 2>/dev/null)"
+check "the posted review" "Review: $RP_PR#pullrequestreview-99" "$(cat "$bf" 2>/dev/null)"
+check "the summary file" "Summary: $RP_TMP/summary.md" "$(cat "$bf" 2>/dev/null)"
+check "the summary's fix prompt" "You are fixing review findings on pull request #5." "$(cat "$bf" 2>/dev/null)"
+check "each inline thread" "- $RP_PR#discussion_r11" "$(cat "$bf" 2>/dev/null)"
+check "and the reply after the fix" "Reply to a finding" "$(cat "$bf" 2>/dev/null)"
+rplane sk pair "$RP_PR"
+rpround sk changes
+rpn --lane sk --node review-post --status skipped
+rp lane retry --repo "$RP_REPO" --lane sk --node review >/dev/null
+rpown sk
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+bf="$(rpbrief sk impl)"
+check "a round that was not posted says so" "## Review round 1: not posted" "$(cat "$bf" 2>/dev/null)"
+check "and gives the posting file" "Posting file: $RP_TMP/posting.md" "$(cat "$bf" 2>/dev/null)"
+check_absent "with no reply to make" "Reply to a finding" "$(cat "$bf" 2>/dev/null)"
 
 echo "== reviewposts: the next round's brief names the pull request and the earlier posts =="
 rpround pc pass
@@ -213,6 +332,36 @@ check "the cross reviewer gets both files" "2" "$(grep -c "^- https://github.com
 check "each pull request's reviews are read once for the three reviewers" "1" "$(grep -c 'pulls/5/reviews' "$RP_TMP/gh.log")"
 check "and its comments once" "1" "$(grep -c 'pulls/5/comments' "$RP_TMP/gh.log")"
 
+echo "== reviewposts: a code reviewer of an open pull request always gets it and the posting format =="
+rplane rb pair "$RP_PR"
+rpn --lane rb --node impl --status "done" --result pass
+rpn --lane rb --node tests --status "done" --result pass
+rpown rb
+touch "$RP_TMP/gh-fail"
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+rm -f "$RP_TMP/gh-fail"
+bf="$(rpbrief rb review)"
+check "the reviewer's brief names the pull request" "## Pull request review" "$(cat "$bf" 2>/dev/null)"
+check "with its URL" "Pull request: $RP_PR" "$(cat "$bf" 2>/dev/null)"
+check "its post step" "Post step: review-post" "$(cat "$bf" 2>/dev/null)"
+check "and the posting format" "draft format of references/review-brief.md" "$(cat "$bf" 2>/dev/null)"
+check "threads that could not be read get an explicit fallback" "Not read for you: $RP_PR" "$(cat "$bf" 2>/dev/null)"
+check "with the read-only calls" "pulls/5/comments --paginate" "$(cat "$bf" 2>/dev/null)"
+rp make-review-stack --pr "$RP_PR" --pr "$RP_PR6" --out "$RP_TMP/stack2.yaml" >/dev/null
+rp lane new --repo "$RP_REPO" --lane s2 --pattern-file "$RP_TMP/stack2.yaml" --idea x --branch feat/rp >/dev/null
+rpown s2
+touch "$RP_TMP/gh-fail"
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+rm -f "$RP_TMP/gh-fail"
+check "a pr-reviewer gets the same fallback" "Not read for you: $RP_PR" "$(cat "$(rpbrief s2 review-1)" 2>/dev/null)"
+rplane pr2 preview "$RP_PR"
+rpn --lane pr2 --node plan --status "done" --result pass --ref "$RP_TMP/posting.md"
+rpown pr2
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+bf="$(rpbrief pr2 review)"
+check "a plan review starts" "pr2-review" "$bf"
+check_absent "and gets no posting format" "## Pull request review" "$(cat "$bf" 2>/dev/null)"
+
 echo "== reviewposts: the documents say it =="
 check "reviews.md: the section" "## Review rounds of a lane" "$(cat "$PLUGIN/references/reviews.md")"
 check "reviews.md: post-check.sh" "post-check.sh\" --lane" "$(cat "$PLUGIN/references/reviews.md")"
@@ -225,4 +374,4 @@ check "pair.yaml: the comment" "Review rounds of a lane" "$(cat "$PLUGIN/pattern
 
 export XDG_STATE_HOME="$RP_STATE_OLD"
 rm -rf "${RP_TMP:?}"
-unset -f rp rpl rpn rpready rpround rplane rpapi rpcheck
+unset -f rp rpl rpn rpready rpround rplane rpapi rpcheck rpown rpbrief
