@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.63.2 — 2026-12-02
+
+- fix(herdr-graph-engineering): prune keeps one pair per lane and does not wait for feedback (#713) (`40e09cf6`)
+
 ### v0.63.1 — 2026-12-01
 
 - fix(herdr-graph-engineering): close counts a commit unpushed only when off origin/<branch> and the PR head (#711) (`a608926a`)
