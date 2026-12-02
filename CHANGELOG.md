@@ -57,6 +57,22 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.68.3 — 2026-12-02
+
+- fix(herdr-graph-engineering): the tick keeps the facts loop running; resume --fetch refreshes; backoff marks every repository stale (#722) (`d018c014`)
+
+### v0.68.2 — 2026-12-02
+
+- fix(herdr-graph-engineering): engine events - coalesce age, tick hand-off, event env, log rotation, stuck (#718) (`f23bd4d1`)
+
+### v0.68.1 — 2026-12-02
+
+- fix(herdr-graph-engineering): a finished node always leads on, the engine never stops for a lane (#716) (`8fb2dcb4`)
+
+### v0.68.0 — 2026-12-02
+
+- fix(herdr-graph-engineering): panel UX PR 1 follow-up - answer kinds, live ask generations, no-tick live check (#720) (`89e019f2`)
+
 ### v0.67.1 — 2026-12-02
 
 - fix(herdr-graph-engineering): the session-start hook waits at most 2 s, then prints the last snapshot marked stale (#723) (`ab409cbb`)
