@@ -5,7 +5,8 @@
 # reader that waits for the lock).
 # SC2016: the commands run by coalesce expand their own arguments; SC2030/SC2031: each run sets
 # its state folder in its own subshell on purpose; SC2329: coalesce calls the functions by name
-# shellcheck disable=SC2016,SC2030,SC2031,SC2329
+# SC1091: the plugin sources are found at run time
+# shellcheck disable=SC1091,SC2016,SC2030,SC2031,SC2329
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 C_TMP="$(mktemp -d)"

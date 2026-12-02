@@ -96,6 +96,7 @@ check "the newest last" "delivered b/investigate blocked" "$(tail -1 <<<"$out")"
 
 echo "== watch: rotation is one global step, and watch reads across it =="
 # one opened line for a lane, written as a session writes it (src/events.sh event_log)
+# shellcheck disable=SC1091,SC2034  # sourced at run time; src/events.sh reads HERE
 elog() { (HERE="$PLUGIN/scripts"; . "$PLUGIN/scripts/src/common.sh"; . "$PLUGIN/scripts/src/events.sh"
     event_log graph '{}' "$(jq -cn --arg l "$1" '{open: {k: {lane: $l, node: "n", reason: "r"}}}')"); }
 W_OLD1="$(cat "$W_LOG.1")"
