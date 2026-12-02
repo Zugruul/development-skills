@@ -40,6 +40,9 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 'x': return {type: 'close'};
     case 'z': return {type: 'zoom'};
     case 's': return {type: 'start'};
+    case 't': return {type: 'timeView'};
+    case 'm': return {type: 'strip'};
+    case 'M': return {type: 'stats'};
     case 'y': return {type: 'submit'};
     case '?': return {type: 'help'};
     case '!': return {type: 'alerts'};
@@ -98,6 +101,9 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you'],
   ['x', 'dismiss a NEEDS YOU title · close a DONE / clear a CLOSED lane'],
   ['z', 'narrow pane: the detail takes the whole pane, or gives the list back'],
+  ['t', 'graph tab: the node list or the time view (run bars on one axis, │ now)'],
+  ['m', 'the overview strip above the list: on or off'],
+  ['M', 'stats: the numbers of today, each with its source and coverage'],
   ['/', 'filter by name'],
   ['Esc', 'back, clear the filter'],
   ['?', 'this help'],
