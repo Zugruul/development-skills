@@ -136,17 +136,19 @@ test('a relative link opens beside the report file', () => {
   assert.equal(segOf(r.lines, 'other')?.open, '/work/reports/other.md');
 });
 
-test('render of a 256 KiB file takes at most 30 ms (the best of 5 runs, warm)', () => {
+test('render of a 256 KiB file takes at most 30 ms of CPU (the best of 8 runs, warm)', () => {
   const block = `${DOC}\n\n`;
   const big = block.repeat(Math.ceil((256 * 1024) / block.length)).slice(0, 256 * 1024);
-  renderMarkdown(big, 80); // warm up
+  for (let k = 0; k < 3; k += 1) renderMarkdown(big, 70 + k); // warm up the JIT
+  // CPU time of this process, not wall time: time spent waiting for a busy machine's CPU does not count
   let best = Infinity;
-  for (let k = 0; k < 5; k += 1) {
-    const t0 = performance.now();
+  for (let k = 0; k < 8; k += 1) {
+    const t0 = process.cpuUsage();
     renderMarkdown(big, 81 + k);
-    best = Math.min(best, performance.now() - t0);
+    const d = process.cpuUsage(t0);
+    best = Math.min(best, (d.user + d.system) / 1000);
   }
-  assert.ok(best <= 30 * (process.env['CI'] ? 3 : 1), `render took ${best.toFixed(1)} ms`);
+  assert.ok(best <= 30 * (process.env['CI'] ? 3 : 1), `render took ${best.toFixed(1)} ms of CPU`);
 });
 
 test('a word made of two styles wraps as one word', () => {
