@@ -29,6 +29,14 @@ qc session automerge on --repo "$Q_REPO" --lane c >/dev/null
 echo "== ci: ignore-ci (M13) =="
 qgh c "$LINT"
 check "off: a failed check refuses" "CI checks not passed: lint" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+# status.sh --text names the checks as the panel does (item 11)
+check "status --text names each CI check of the pull request" "pr: #9 open · checks lint failure" "$(gh_stub_cache "$Q_REPO" "$Q_TMP"; qc status --text --repo "$Q_REPO" 2>&1)"
+# a read-only --text never waits on another tick's lock (item 12): a live holder, a 30 s wait
+sleep 60 & Q_HOLD=$!
+mkdir -p "$Q_REPO/.git/herdr-graph/.tick" && echo "$Q_HOLD" >"$Q_REPO/.git/herdr-graph/.tick/pid"
+Q_T0=$SECONDS; HERDR_GRAPH_TICK_WAIT=30 qc status --text --repo "$Q_REPO" >/dev/null 2>&1
+check "status --text does not wait on a held tick lock" "yes" "$([ $((SECONDS - Q_T0)) -lt 10 ] && echo yes || echo "no ($((SECONDS - Q_T0)) s)")"
+kill "$Q_HOLD" 2>/dev/null; wait "$Q_HOLD" 2>/dev/null; rm -rf "${Q_REPO:?}/.git/herdr-graph/.tick"
 qc session setting ignore-ci on --repo "$Q_REPO" --lane c >/dev/null
 out="$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 check "on for the lane: it merges" "MERGE READY c" "$out"
