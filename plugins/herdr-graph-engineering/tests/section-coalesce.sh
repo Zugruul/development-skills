@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# section-coalesce.sh -- sourced by run-tests.sh; do not run standalone.
+# Unit tests of src/coalesce.sh (the event chains: stale locks, a hung holder past the maximum
+# age, a flag set during the release) and of src/ticklock.sh tick_finish (the hand-off to a
+# reader that waits for the lock).
+# SC2016: the commands run by coalesce expand their own arguments; SC2030/SC2031: each run sets
+# its state folder in its own subshell on purpose; SC2329: coalesce calls the functions by name
+# SC1091: the plugin sources are found at run time
+# shellcheck disable=SC1091,SC2016,SC2030,SC2031,SC2329
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+C_TMP="$(mktemp -d)"
+C_LOCK="$C_TMP/herdr-graph/coalesce/t.run"
+C_FLAG="$C_TMP/herdr-graph/coalesce/t.again"
+C_RUNS="$C_TMP/runs"
+# one coalesce call in a subshell, with this section's state folder; each run of CMD adds a line
+crun() { (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce t bash -c 'echo run >>"$1"' _ "$C_RUNS"); }
+runs() { if [ -f "$C_RUNS" ]; then wc -l <"$C_RUNS" | tr -d ' '; else echo 0; fi; }
+reset() { rm -rf "${C_TMP:?}/herdr-graph" "$C_RUNS"; mkdir -p "$C_TMP/herdr-graph/coalesce"; }
+dead_pid() { local p; sh -c 'exit 0' & p=$!; wait "$p"; echo "$p"; }
+
+echo "== coalesce: free lock: the caller runs CMD once and releases =="
+reset
+crun
+check "one run" "1" "$(runs)"
+check "the lock is released" "no" "$([ -d "$C_LOCK" ] && echo yes || echo no)"
+check "the flag is gone" "no" "$([ -e "$C_FLAG" ] && echo yes || echo no)"
+
+echo "== coalesce: a lock whose pid is dead is stale =="
+reset
+mkdir "$C_LOCK" && dead_pid >"$C_LOCK/pid"
+crun
+check "the dead holder's lock is taken over: one run" "1" "$(runs)"
+
+echo "== coalesce: a lock with no pid =="
+reset
+mkdir "$C_LOCK"
+crun
+check "younger than 2 min: held, the caller leaves (its event pending)" "0" "$(runs)"
+check "the flag stays for the holder" "yes" "$([ -e "$C_FLAG" ] && echo yes || echo no)"
+touch -t "$(date -d '-3 minutes' +%Y%m%d%H%M.%S 2>/dev/null || date -v-3M +%Y%m%d%H%M.%S)" "$C_LOCK"
+crun
+check "older than 2 min: stale, one run" "1" "$(runs)"
+
+echo "== coalesce: a live holder =="
+reset
+sleep 30 & C_LIVE=$!
+mkdir "$C_LOCK" && echo "$C_LIVE" >"$C_LOCK/pid" && date +%s >"$C_LOCK/since"
+crun
+check "within the maximum age: held, the caller leaves" "0" "$(runs)"
+echo $(($(date +%s) - 700)) >"$C_LOCK/since"
+crun
+check "past the maximum age (600 s by default): a hung holder's lock is stale, one run" "1" "$(runs)"
+reset
+mkdir "$C_LOCK" && echo "$C_LIVE" >"$C_LOCK/pid" && echo $(($(date +%s) - 5)) >"$C_LOCK/since"
+(export HERDR_GRAPH_COALESCE_MAX=2; crun)
+check "HERDR_GRAPH_COALESCE_MAX sets the maximum age" "1" "$(runs)"
+reset
+mkdir "$C_LOCK" && echo "$C_LIVE" >"$C_LOCK/pid"
+touch -t "$(date -d '-20 minutes' +%Y%m%d%H%M.%S 2>/dev/null || date -v-20M +%Y%m%d%H%M.%S)" "$C_LOCK"
+crun
+check "a live holder with no since file: the lock folder's age counts" "1" "$(runs)"
+kill "$C_LIVE" 2>/dev/null; wait "$C_LIVE" 2>/dev/null
+
+echo "== coalesce: a holder whose lock was taken over leaves the new lock alone =="
+reset
+(export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"
+    takeover() { rm -rf "$C_LOCK"; mkdir "$C_LOCK"; echo 999999 >"$C_LOCK/pid"; echo run >>"$C_RUNS"; }
+    coalesce t takeover)
+check "the old holder ran once" "1" "$(runs)"
+check "the new holder's lock stays" "999999" "$(cat "$C_LOCK/pid" 2>/dev/null)"
+
+echo "== coalesce: a flag set during the release runs once more =="
+reset
+(export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"
+    # a caller that comes between the holder's last check and its release
+    rmdir() { [ -e "$C_TMP/raced" ] || { : >"$C_TMP/raced"; : >"$C_FLAG"; }; command rmdir "$@"; }
+    coalesce t bash -c 'echo run >>"$1"' _ "$C_RUNS")
+check "the late flag's run is made: two runs" "2" "$(runs)"
+check "the lock is released at the end" "no" "$([ -d "$C_LOCK" ] && echo yes || echo no)"
+
+echo "== tick_finish: the hand-off to a waiting reader =="
+T_DIR="$C_TMP/lanes"
+tfin() { # run tick_finish in a subshell; prints its exit code, then whether the lock is held
+    (. "$PLUGIN/scripts/src/common.sh"; . "$PLUGIN/scripts/src/ticklock.sh"
+        tick_take "$T_DIR"; tick_finish "$T_DIR"; echo "rc=$?")
+    [ -d "$T_DIR/.tick" ] && echo held || echo free
+}
+treset() { rm -rf "${C_TMP:?}/lanes"; mkdir -p "$T_DIR"; }
+treset
+check "no flag: released, nothing more" "rc=1 free" "$(tfin | tr '\n' ' ' | sed 's/ $//')"
+treset; : >"$T_DIR/.tick-again"
+check "a flag and no reader: the holder runs once more" "rc=0 held" "$(tfin | tr '\n' ' ' | sed 's/ $//')"
+treset; : >"$T_DIR/.tick-again"
+sleep 0.4 & C_W=$!
+: >"$T_DIR/.tick-waiter.$C_W"
+check "a reader that leaves at its deadline: the flagged run is not lost, the holder takes the lock" "rc=0 held" "$(tfin | tr '\n' ' ' | sed 's/ $//')"
+wait "$C_W" 2>/dev/null
+treset; : >"$T_DIR/.tick-again"
+sleep 30 & C_W=$!
+: >"$T_DIR/.tick-waiter.$C_W"
+check "a live reader that never takes the lock: after a grace the holder takes it" "rc=0 held" "$(tfin | tr '\n' ' ' | sed 's/ $//')"
+kill "$C_W" 2>/dev/null; wait "$C_W" 2>/dev/null
+treset; : >"$T_DIR/.tick-again"
+out="$( (. "$PLUGIN/scripts/src/common.sh"; . "$PLUGIN/scripts/src/ticklock.sh"
+    tick_take "$T_DIR"
+    ( tick_wait "$T_DIR" 5 && echo "reader got it" ) &
+    sleep 0.3
+    tick_finish "$T_DIR"; echo "holder rc=$?"
+    wait) )"
+check "a reader that waits gets the lock: the holder hands over" "holder rc=1" "$out"
+check "and the reader holds it" "reader got it" "$out"
+rm -rf "${C_TMP:?}"
