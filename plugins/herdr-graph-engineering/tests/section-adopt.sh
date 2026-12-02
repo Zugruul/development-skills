@@ -119,6 +119,9 @@ check "auto-merge: a draft is marked ready" "marks a draft ready" "$am"
 for r in "$PLUGIN"/roles/*.md; do
     check "role $(basename "$r" .md): a step is not the result" "NODE {node} STEP:" "$(cat "$r")"
     check "role $(basename "$r" .md): the result file with the run id" '{output_path}.result.json' "$(cat "$r")"
+    # the result file asks for the RESULT line's own words: a reviewer that wrote fail in its file
+    # while it printed changes was recorded as a failed node
+    check "role $(basename "$r" .md): the result file has the RESULT line's words" "$(grep -o 'RESULT: <[a-z|]*>' "$r" | head -1 | sed 's/.*<\(.*\)>/\1/')" "$(grep -o '"result": "<[a-z|]*>"' "$r" | head -1 | sed 's/.*<\(.*\)>.*/\1/')"
 done
 check "brief format: fills the run id" "{run}" "$(cat "$PLUGIN/references/brief-format.md")"
 
