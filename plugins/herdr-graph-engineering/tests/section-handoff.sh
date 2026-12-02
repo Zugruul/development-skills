@@ -78,7 +78,8 @@ H_RC=0; hs report --repo "$H_REPO" --lane p2 --node review --result pass --ref "
 check_rc "a node that no longer runs is refused" 6 "$H_RC"
 H_RC=0; hs report --repo "$H_REPO" --lane p2 --node impl --result maybe >/dev/null 2>&1 || H_RC=$?
 check_rc "an unknown result is a usage error" 2 "$H_RC"
-check "every role brief ends with the report command" "11" "$(grep -l 'report.sh --repo {repo} --lane {lane} --node {node} --run {run}' "$PLUGIN"/roles/*.md | wc -l | tr -d ' ')"
+# Every role but browser-validator: its blocked and skipped results are not report.sh results.
+check "every role brief ends with the report command" "$(find "$PLUGIN"/roles -maxdepth 1 -name "*.md" ! -name browser-validator.md | wc -l | tr -d " ")" "$(grep -l 'report.sh --repo {repo} --lane {lane} --node {node} --run {run}' "$PLUGIN"/roles/*.md | wc -l | tr -d ' ')"
 check "the engine fills the lane and repo in the brief" "report.sh --repo $H_REPO --lane p2 --node review" "$(cat "$(find "$H_DIR/reports" -name 'p2-review-*.brief.md' | head -1)")"
 
 echo "== handoff: changes go back to the kept worker with the findings, the same agent =="
