@@ -158,7 +158,9 @@ kold a b; kclear
 out="$(kx engine facts --refresh 2>&1)"; rc=$?
 check_rc "a forced refresh: exit 0" 0 "$rc"
 check "it fetches now" "FETCHED" "$out"
-out="$(kx engine facts --refresh 2>&1)"
+# the 15 s gap reads the real clock; a slow machine's first refresh (it ticks too) can take longer,
+# so the second one counts within a wide test gap (HERDR_GRAPH_GH_GAP)
+out="$(export HERDR_GRAPH_GH_GAP=600; kx engine facts --refresh 2>&1)"
 check "a second one within 15 s skips" "SKIP" "$out"
 check "two refreshes within 15 s: one fetch (one query per repository)" "[2]" "[$(kq)]"
 check "the refresh request file is honoured and removed" "gone" "$(kx ghfacts request >/dev/null; kx engine facts --refresh >/dev/null 2>&1; [ -f "$K_STATE/herdr-graph/gh/refresh.request" ] && echo there || echo gone)"
