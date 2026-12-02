@@ -40,7 +40,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | `engine.sh facts [--refresh] [--repo R] [--lane L]` | the GitHub pull request facts cache: its status, or a fetch now (section 3) |
 | `plan-view.sh question / open md\|html / answer / render` | the approval question and the plan's two views (section 3) |
 | `dispose.sh --lane L --repo R [--yes]` | dispose of a finished lane's agents: only on the user's yes (`--yes`), while auto-done is on, or under close-on-merge (the engine's own call) |
-| `merge.sh sweep --repo R`, `check / run --lane L --repo R` | the only way you ever merge, and only while auto-merge is on for the lane |
+| `merge.sh sweep --repo R`, `check / run --lane L --repo R` | the only way you ever merge: while auto-merge is on, or on the user's explicit word with `--bypass-checks` (running.md, "Merge on the user's word") |
 | `kind.sh --role R [--not KIND] [--without KIND] --list / --kind K / --remember K` | the installed kinds for a role (recommended first), the arguments for the chosen one, the session's standing choice |
 | `gate.sh --lane L --node N --pane P --repo R --detach` | start a gate command in a visible tab; the tab records its own result, with no pager and no terminal on stdin |
 | `status.sh --text` | the picture of every lane, for reports; it also reads the live agents, so a lane whose agent finished, is blocked or is gone shows an attention line (and one that asks or is blocked shows under NEEDS YOU) before you record anything |
@@ -121,7 +121,7 @@ Node kinds, gates, results, events and the tab rules: [Running nodes and events]
 
 Report in the format of `../../references/report.md` (TL;DR first) after any lane changes section, when the user asks, and when you stop. For a running gate, report its progress line from `status.sh`; for a finished one, its failing tests and any checkout change it made. Run `drift.sh` (section 4) and the cleanup check (section 6) before each report, and record what they show: no lane is reported WORKING while its agent waits or has finished. How the lanes went overall: `report.md`, "Measuring". After every lane change also run `bash "../../scripts/status.sh" --tokens` (it writes each lane agent's step into Herdr's sidebar), and `herdr plugin action invoke herdr-graph-engineering.graph.refresh` when the panel is installed.
 
-An answer typed in the panel arrives as a message starting `Answer for lane <lane>`: record it (`lane.sh answer`) before any other step, then treat it as typed here. A message starting `Start NEEDS YOU item` comes from the panel's `[start]`: follow "Start NEEDS YOU item" in `../../references/start-item.md`.
+An answer typed in the panel arrives as a message starting `Answer for lane <lane>, <kind>`. A `recorded question <id>`: record it (`lane.sh answer --id <id>`) before any other step, then treat it as typed here. A `live ask` or a `legacy item` is no recorded question: never `lane.sh answer`; follow "Answers typed in the panel" in `../../references/start-item.md`. A message starting `Start NEEDS YOU item` comes from the panel's `[start]`: follow "Start NEEDS YOU item" in `../../references/start-item.md`.
 
 ## When you need the user yourself
 

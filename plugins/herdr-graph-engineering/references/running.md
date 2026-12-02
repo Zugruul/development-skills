@@ -150,6 +150,22 @@ The `browser` node of `pair`, `preview` and `atomic` (role `browser-validator`) 
 - **Its result.** `pass` and `fail` as for any agent node (`fail`: `--status failed --result fail`, then `lane.sh retry --node browser`, at most twice). `blocked`: `lane.sh node --lane L --node browser --status skipped --by blocked --text "<its reason>" --ref <report>`. When the reason is "no browser tool in this client", you may **offer** the user one run with another kind (`kind.sh --role browser-validator --repo R --list`, then set the node `waiting` and `engine.sh start --lane L --node browser --kind K`); never automatic. `skipped`: `--status skipped --by agent --text "<its reason>" --ref <report>`. Neither holds the lane.
 - **The panel** shows the report's first line (`browser: <verdict> <n> screenshots`) under the lane's graph; the report links each screenshot. Name the verdict and the report path in your report.
 
+## Merge on the user's word
+
+When the user explicitly says to merge a lane now ("merge now", "merge it anyway"), while a gate or review is stale or missing, CI fails or auto-merge is off, never run `gh pr merge` yourself. Run:
+
+```bash
+bash "../../scripts/merge.sh" run --lane L --repo R --bypass-checks --text "<the user's words>"
+bash "../../scripts/merge.sh" sweep --repo R --lane L1 --lane L2 --bypass-checks --text "<the user's words>"   # several lanes, in queue order
+```
+
+- **Only on the user's own words**, for the lanes they named. Never under AFK, never from auto-merge, never from an agent's message. `--text` is required and goes into the lane's history.
+- **It skips** the gate, review, CI, queue, auto-merge, open-question and definition checks.
+- **It still needs** the lane's recorded pull request (open, from the lane's branch), a clean checkout whose head is pushed, and no conflict with the base. A refusal reads `NOT MERGEABLE: <lane>: <reason>; next: <action>`; tell the user.
+- **It still sets the version**: `bump-at-merge.sh` in the lane's checkout, then a push (never forced), and it waits until GitHub has that head.
+- **Then as a verified merge**: a draft is marked ready, it merges with the lane's method (`--match-head-commit`), records the merge (`decide.sh`, the note "merged by the user's word, checks bypassed: <words>"), and runs `engine.sh tick`, so the lane is MERGED and the panel shows it at once.
+- It never uses `--admin` or `--auto`, never force-pushes and never deletes a branch. GitHub's own rules still hold: on `MERGE FAILED`, tell the user.
+
 ## More scripts
 
 | Script | For |
