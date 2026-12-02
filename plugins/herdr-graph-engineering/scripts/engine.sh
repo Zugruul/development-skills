@@ -1372,18 +1372,23 @@ hold_release() {
 
 # ---- E.8 close -------------------------------------------------------------------------------
 # the worktree checks of the old cleanup, kept: clean, no ignored file that is not build output,
-# nothing unpushed (a PR lane: nothing beyond the PR head), no other open lane records the path
+# nothing unpushed (nothing beyond origin/<branch> or the recorded PR head), no other open lane records the path
 worktree_kept() { # repo lane-json path -> a reason, or nothing
-    local r="$1" lj="$2" wt="$3" head n other
+    local r="$1" lj="$2" wt="$3" head n other br seen
     [ -d "$wt" ] || return 0
     [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || { echo "the checkout has uncommitted changes"; return; }
     ignored_split "$wt"
     [ -z "$LOST" ] || { echo "ignored files that are not build output: $LOST"; return; }
-    head="$(jq -r '.facts.pr.headRefOid // ""' <<<"$lj")"
-    if [ -n "$head" ] && git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null; then
-        n="$(git -C "$wt" rev-list --count HEAD "^$head")"
+    # pushed: on the branch's remote ref (fetched now), or in the recorded PR head (a remote branch
+    # deleted after the merge); a squash merge leaves the branch's commits off the base
+    br="$(jq -r '.branch // ""' <<<"$lj")" head="$(jq -r '.facts.pr.headRefOid // ""' <<<"$lj")" seen=()
+    [ -z "$br" ] || git -C "$wt" fetch -q origin "+refs/heads/$br:refs/remotes/origin/$br" 2>/dev/null || true
+    [ -z "$br" ] || ! git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$br^{commit}" >/dev/null || seen+=("refs/remotes/origin/$br")
+    [ -z "$head" ] || ! git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null || seen+=("$head")
+    if [ "${#seen[@]}" -gt 0 ]; then
+        n="$(git -C "$wt" rev-list --count HEAD --not "${seen[@]}")"
     else
-        n="$(git -C "$wt" rev-list --count HEAD --not --exclude="$(jq -r '.branch // ""' <<<"$lj")" --branches --remotes 2>/dev/null || echo 0)"
+        n="$(git -C "$wt" rev-list --count HEAD --not --exclude="$br" --branches --remotes 2>/dev/null || echo 0)"
     fi
     [ "${n:-0}" -eq 0 ] || { echo "$n commit(s) not pushed"; return; }
     other="$(for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] || continue; [ "$(basename "$f" .yaml)" != "$(jq -r .lane <<<"$lj")" ] || continue

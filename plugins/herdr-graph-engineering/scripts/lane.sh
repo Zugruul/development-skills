@@ -547,6 +547,18 @@ node)
     if [ "$status" = "done" ] && [ "$result" != fail ] && yq -e ".graph[\"$node\"] | has(\"pr\")" "$file" >/dev/null 2>&1; then
         [[ "$ref" =~ ^https?://[^[:space:]]+$ ]] || die "NO PR URL: pr node $node is done only with --ref <the URL of the pull request the lane's implementer opened>; without one, send the implementer back" 6
     fi
+    # after the merge no node commits to or pushes the lane branch: an after_merge node's pass is
+    # refused while the branch (local or origin) holds a commit beyond the merged PR head
+    if [ "$status" = "done" ] && [ "$result" != fail ] && yq -e ".graph[\"$node\"].after_merge == true" "$file" >/dev/null 2>&1; then
+        b="$(yq -r '.branch // ""' "$file")" mh="$(yq -r '.facts.pr.headRefOid // ""' "$file")"
+        if [ -n "$b" ] && [ -n "$mh" ] && git -C "$repo" cat-file -e "$mh^{commit}" 2>/dev/null; then
+            for ref_b in "refs/heads/$b" "refs/remotes/origin/$b"; do
+                git -C "$repo" rev-parse --verify -q "$ref_b^{commit}" >/dev/null || continue
+                k="$(git -C "$repo" rev-list --count "$ref_b" "^$mh")"
+                [ "${k:-0}" -eq 0 ] || die "BRANCH MOVED AFTER MERGE: ${ref_b#refs/} has $k commit(s) beyond the merged head ${mh:0:12}; after the merge no node commits to or pushes the lane branch" 6
+            done
+        fi
+    fi
     if [ "$status" != running ] && [ -n "$goal$why$brief$from" ]; then
         die "--goal, --why, --brief and --from go only with --status running" 2
     fi
