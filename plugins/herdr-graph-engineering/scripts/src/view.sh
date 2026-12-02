@@ -221,7 +221,8 @@ view_build() {
                  agent: $ag, live: ($a.status // ""), seq: ($a.seq // null), drift: $drift, bgkey: $bgkey, background: $background,
                  run: ($s.run // ""), rev: ($s.rev // 0), output: ($s.output // ""), claim: $cl,
                  max: ([$l.graph[] | select(.retry.to == $n) | .retry.max] | if any(. == null) then 0 else (max // 0) end),
-                 human: ($g.human // null), ref: ($s.ref // ""), summary: ($s.summary // ""), gate: $gt,
+                 # a gate that runs points at its own run'"'"'s log, never at the last finished run'"'"'s
+                 human: ($g.human // null), ref: (if $gt != null and ($gt.finished | not) and ($gt.log // "") != "" then $gt.log else ($s.ref // "") end), summary: ($s.summary // ""), gate: $gt,
                  started_at: $times.s, ended_at: (if ($s.status // "") | IN("done", "failed", "skipped") then $times.e else null end),
                  progress: (if $gt != null and ($gt.finished | not) then
                                 "running \($gt.elapsed | dur) · \($gt.ok) ok · \($gt.fail) FAIL"

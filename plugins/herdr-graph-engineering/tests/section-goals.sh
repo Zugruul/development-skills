@@ -60,6 +60,13 @@ log2="$(hbq .log runs)"
 check "a second run makes a second log" "2" "$(find "$O_DIR/gates/runs" -name 'tests.*.log' | wc -l | tr -d ' ')"
 check "the first run's log keeps its failure" "FAIL two" "$(cat "$log1")"
 check "the second run's ref is its log" "$log2" "$(olf .nodes.tests.ref runs)"
+# a third run that still runs: the view's reference is its own log, not the second run's (item 8)
+og lane retry --repo "$O_REPO" --lane runs --node tests >/dev/null
+og lane node --repo "$O_REPO" --lane runs --node tests --status running --note "run 9" >/dev/null
+printf 'ok   one\n' >"$O_DIR/gates/runs/tests.9.log"
+jq -cn --arg log "$O_DIR/gates/runs/tests.9.log" --arg dir "$O_REPO" --argjson pid "$$" \
+    '{lane: "runs", node: "tests", run: "9", pane: "w1:runs", pid: $pid, dir: $dir, log: $log, started: 1, finished: false}' >"$O_DIR/gates/runs/tests.json"
+check "a running gate's reference is its own run's log" "$O_DIR/gates/runs/tests.9.log" "$(og status --json --repo "$O_REPO" | jq -r '.[] | select(.lane == "runs") | .nodes[] | select(.node == "tests") | .ref')"
 rg() { yq -o=json '.goals' "$O_DIR/runs.yaml" | jq -r "$1"; }
 check "each tests goal points to its own run's log" "$log1 $log2" "$(rg '[.[] | select(.node == "tests") | .ref] | join(" ")')"
 
