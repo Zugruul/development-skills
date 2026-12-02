@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.62.8 — 2026-12-02
+
+- fix(herdr-graph-engineering): record finished implementers, keep ticks short (#709) (`8a11fd88`)
+
 ### v0.62.7 — 2026-12-01
 
 - fix(release): semver.yml bumps from the push base, never twice (#699) (`eaf135e2`)
