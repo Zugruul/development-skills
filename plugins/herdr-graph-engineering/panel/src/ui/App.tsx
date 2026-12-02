@@ -8,7 +8,7 @@ import {applyAddressed} from '../model/addressed.js';
 import {laneKey, laneSignatures} from '../model/derive.js';
 import {itemButtons, laneHeadStart} from '../model/targets.js';
 import {factsStatus} from '../model/facts.js';
-import {splitWidth} from '../model/layout.js';
+import {frameRows, splitWidth} from '../model/layout.js';
 import {createRowsCache} from '../model/rows-cache.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import type {PanelLayout} from '../model/layout.js';
@@ -26,6 +26,7 @@ import {DetailView} from './DetailView.js';
 import {Footer} from './Footer.js';
 import {ListView} from './ListView.js';
 import {Popup} from './Popup.js';
+import {noteCause, noteFrame} from './render-log.js';
 import {theme} from './theme.js';
 import {useTermSize, type Size} from './useTermSize.js';
 
@@ -43,14 +44,17 @@ export interface AppProps {
 export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect}: AppProps) {
   const size = useTermSize(fixedSize);
   const [snap, setSnap] = useState<ViewSnapshot>(() => source.current());
-  useEffect(() => source.subscribe(setSnap), [source]);
+  useEffect(() => source.subscribe((s) => { noteCause('snapshot'); setSnap(s); }), [source]);
 
   const listWidth = splitWidth(size.columns).list;
+  // never a frame as tall as the pane: Ink would clear the whole screen on each render (model/layout.ts)
+  const rowsDrawn = frameRows(size.rows);
+  noteFrame(rowsDrawn);
 
   // What the store needs on every intent, kept current without a render.
   const rowsFor = useMemo(() => createRowsCache(), []);
   const lanes = useMemo(() => new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), [snap]);
-  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: size.rows, listWidth, rowsFor};
+  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor};
   const live = useRef(inputs);
   live.current = inputs;
 
@@ -91,6 +95,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   const apply = useCallback((intent: Intent) => {
     t0.current = performance.now();
+    noteCause(intent.type === 'hover' ? 'hover' : 'intent');
     store.dispatch(intent);
   }, [store]);
 
@@ -135,7 +140,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const facts = useMemo(() => factsStatus(snap.lanes, snap.now), [snap.lanes, snap.now]);
 
   return (
-    <Box flexDirection="column" width={size.columns} height={size.rows} paddingX={1}>
+    <Box flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
       <ListArea state={state} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} />
       <Footer width={size.columns - 2} message={state.message} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}

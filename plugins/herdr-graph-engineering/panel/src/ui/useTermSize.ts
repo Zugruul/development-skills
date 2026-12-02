@@ -1,5 +1,6 @@
 import {useStdout} from 'ink';
 import {useEffect, useState} from 'react';
+import {noteCause} from './render-log.js';
 
 export interface Size {
   readonly columns: number;
@@ -13,7 +14,7 @@ export function useTermSize(fixed?: Size): Size {
   const [size, setSize] = useState<Size>(read);
   useEffect(() => {
     if (fixed) return undefined;
-    const onResize = (): void => setSize(read());
+    const onResize = (): void => { noteCause('resize'); setSize(read()); };
     stdout.on('resize', onResize);
     return () => {
       stdout.off('resize', onResize);

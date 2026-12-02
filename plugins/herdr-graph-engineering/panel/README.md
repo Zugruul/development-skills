@@ -38,6 +38,18 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 
 Over anything a click acts on, the panel asks the terminal for the `pointer` mouse shape, and for `default` elsewhere (OSC 22, `ESC ] 22 ; <shape> ESC \`). The click's own hit test decides it (`interactiveAt` in `src/state/update.ts`), so the shape and the click targets always agree. It writes only when the shape changes, and gives `default` back on exit. Terminals with OSC 22 (kitty, foot, WezTerm, Ghostty, xterm) change the pointer; others ignore it. Herdr 0.9.5 parses OSC 22 in its pane terminal but holds no code that writes it to the outer terminal, so inside Herdr the pointer most likely stays the same; it changes when Herdr passes it on, or when the panel runs in a terminal directly. `HERDR_GRAPH_PANEL_POINTER=off` sends nothing. Every click target also has a key (below), and the selected row or file shows `›` and a highlight, so nothing depends on the pointer shape or on colour alone.
 
+The panel draws one row less than the pane. Ink clears the whole screen on every render of a frame as tall as the terminal, which shows as a flash; a shorter frame is redrawn line by line, and a render that changes nothing writes nothing.
+
+Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends one line per render to `<file>`:
+
+```text
+2026-12-02T17:40:01.123Z cause=snapshot frame=19 rows=20 cleared=no
+```
+
+- `cause`: what asked for the render: `snapshot` (new lane or session data), `intent` (a key or a click), `hover` (the mouse moved over the panel), `resize`, or `timer` (no input before it, such as a mark that expires).
+- `frame` and `rows`: the frame height the panel gave Ink, and the pane rows. `frame` is always below `rows`.
+- `cleared`: `yes` when Ink cleared the whole screen for that render. It stays `no`: the frame is never as tall as the pane.
+
 ## Keys
 
 | Key | Action |
