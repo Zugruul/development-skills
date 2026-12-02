@@ -72,7 +72,8 @@ os lane asked --repo "$O_REPO" --lane q --id 1 >/dev/null
 os session afk on >/dev/null
 out="$(drive w1:p1 "$(sc "$SES" '{"chat": {"session": "ses_main", "text": "how is it going?"}}')")"
 check "under AFK a message gets the reminder as a hidden part" '"synthetic":true' "$out"
-check "that asks if they are still away" "still away" "$out"
+check "that opens no dialog" "Open no question dialog" "$out"
+check_absent "and never asks if they are still away" "still away" "$out"
 check "tied to the message" '"messageID":"msg_1"' "$out"
 os session afk off >/dev/null
 

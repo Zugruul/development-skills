@@ -47,7 +47,7 @@ The repository file is `<checkout>/.herdr-graph/settings.yaml`, committed by the
 
 ## `afk`: AFK
 
-**Only this command turns AFK on or off.** Never ask whether the user is AFK. Never turn it on from their words ("I'm leaving"), from silence, or from a dialog that timed out: say the command instead. The one other way it goes off is their own "no" to "still away?" below.
+**Only this command turns AFK on or off.** Never ask whether the user is AFK. Never turn it on from their words ("I'm leaving"), from silence, or from a dialog that timed out: say the command instead. It goes off only with `/herdr-graph-engineering:afk off` (or `session.sh afk off`, or its `--until` time). While it is on, never open a question dialog, also not "still away?": an open dialog blocks every lane until a human answers.
 
 ### The command
 
@@ -67,7 +67,7 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 ### While AFK is on
 
 - **Record before you act**: `bash "../../scripts/decide.sh" add --tier N --class C --lane L [--node N] --what "..." --why "..." [--source "..."] [--second-opinion FILE] --reversible yes|no|partly --undo "..."`. If it refuses, the thing waits. Be honest about undo: a sent answer or a started agent cannot be unsent.
-- For anything that waits, **do not open a question dialog** (it would freeze every lane). First check "Human nodes while AFK and auto-merge are on". Record the question (`lane.sh ask`; a human node under that rule: with `--kind human --source afk-waits`), send `herdr notification show "<lane> needs you" --body "<question>" --sound request`, and keep the other lanes moving.
+- For anything that waits, **do not open a question dialog** (it would freeze every lane). First check "Human nodes while AFK and auto-merge are on". Record the question so it shows under NEEDS YOU (`lane.sh ask`; a human node under that rule: with `--kind human --source afk-waits`; a question of no lane you own, auto-ask items and `[start]` items included: `session.sh add --list needs`), send `herdr notification show "<lane> needs you" --body "<question>" --sound request`, and keep the other lanes moving.
 
 | Tier 1: alone, recorded | Condition (class) |
 | --- | --- |
@@ -116,9 +116,10 @@ These are written rules: no hook blocks a command. Follow them exactly.
 
 A message that is really theirs while AFK is on (the hook adds a reminder; the watcher's `graph:` messages, agents' output and other sessions never count; a panel answer is theirs):
 
-1. Show `bash "../../scripts/decide.sh" digest --session <session>` first, the table as it is.
-2. Ask "still away?" in one AskUserQuestion: "Yes, stay AFK" or "No, I'm back". Under yes, do what they asked and stay on.
-3. On no, or on `/herdr-graph-engineering:afk off`: `session.sh afk off`, show the digest if not shown, `decide.sh seen`, then ask what waited, as the orchestrate skill's "When an event arrives" says.
+1. Open no question dialog, also not "still away?". Do what the message asks, and stay AFK.
+2. You may show `bash "../../scripts/decide.sh" digest --session <session>` first, short.
+3. When something waits for them, say in one line: "AFK is on; run `/herdr-graph-engineering:afk off` to answer what waits." Never ask it.
+4. On `/herdr-graph-engineering:afk off`: `session.sh afk off`, show the digest if not shown, `decide.sh seen`, then ask what waited, as the orchestrate skill's "When an event arrives" says.
 
 ## `auto-ask`: Auto-ask
 
