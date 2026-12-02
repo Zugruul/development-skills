@@ -57,7 +57,8 @@ check "toggle closes the panel in this tab" "PANEL CLOSED" "$out"
 check "only this tab's panel is closed" '["w1:p5"]' "$(jq -c .closed "$P_TMP/state.json")"
 pst '{"pane_list":[{"pane_id":"w1:p5","tab_id":"w1:t1","terminal_title_stripped":"herdr-graph-panel"},{"pane_id":"w1:p2","tab_id":"w1:t1","terminal_title_stripped":"zsh"}]}'
 pg panel-action refresh >/dev/null
-check "refresh tells every panel to redraw, with the private sequence ESC [ 99 ~ (not a key)" '[{"pane":"w1:p5","text":"\u001b[99~"}]' "$(jq -c .sent "$P_TMP/state.json")"
+check "refresh sends no key to a panel pane (the Ink panel watches view.json)" "null" "$(jq -c .sent "$P_TMP/state.json")"
+check "refresh writes the request for the engine loop" "REQUESTED" "$(pg ghfacts request)"
 pg lane node --repo "$PREPO" --lane why-slow --node investigate --status running --agent claude-why-slow-inv >/dev/null
 pst '{"agents":{"a":{"name":"claude-why-slow-inv","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"blocked"}}}'
 # the engine loop writes view.json; next-needs-me reads it as it is

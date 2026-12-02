@@ -198,3 +198,22 @@ test('wide pane, list mode: clicks in the preview body, on the divider and below
     assert.deepEqual(update(s, {type: 'click', line, col: 2}, ctx), [s, null], `footer line ${line}`);
   }
 });
+
+test('keys: an unknown CSI sequence (the old ESC [99~ wake key) gives no intent in any mode', () => {
+  for (const mode of ['list', 'popup', 'text'] as const) {
+    for (const s of ['\x1b[99~', '[99~', '[1;5Z']) assert.deepEqual(keysToIntents(s, NO_KEY, mode), [], `${JSON.stringify(s)} in ${mode}`);
+    assert.deepEqual(keysToIntents('j[99~', NO_KEY, mode), mode === 'text' ? [{type: 'text', text: 'j'}] : [{type: 'move', delta: 1}], `inside a burst in ${mode}`);
+  }
+  assert.deepEqual(keysToIntents('[', NO_KEY, 'list'), [{type: 'tab', delta: -1}], '[ alone still switches the tab');
+  assert.deepEqual(keysToIntents('[', NO_KEY, 'text'), [{type: 'text', text: '['}], '[ alone is still text');
+  assert.deepEqual(keysToIntents('[a', NO_KEY, 'text'), [{type: 'text', text: '[a'}], 'a [ and a letter typed fast stay text');
+  // the keys the panel uses still work (Ink reports them as flags with no input)
+  assert.deepEqual(keysToIntents('', {pageDown: true} as Key, 'list'), [{type: 'page', direction: 1}]);
+  assert.deepEqual(keysToIntents('', {upArrow: true} as Key, 'text'), [{type: 'move', delta: -1}]);
+});
+
+test('answer popup: the stray key leaves the draft empty', () => {
+  let s = run(INITIAL, {type: 'nextNeeds'}, {type: 'answer'});
+  for (const i of keysToIntents('[99~', NO_KEY, 'text')) s = run(s, i);
+  assert.equal(s.popup?.kind === 'answer' ? s.popup.draft : null, '');
+});
