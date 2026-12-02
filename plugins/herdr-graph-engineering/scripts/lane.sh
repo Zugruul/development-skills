@@ -67,10 +67,12 @@
 #                                                 --title: a few words the panel shows as the title (one line);
 #                                                 without it, the first words of the text
 #   lane.sh asked --lane L --id N                 record that the question was put to the user
-#   lane.sh answer --lane L [--id N] --text A     record the user's answer to one question (--id may be left out
+#   lane.sh answer --lane L [--id N] [--by user|afk] --text A
+#                                                 record the user's answer to one question (--id may be left out
 #                                                 while only one is open). It acknowledges the node's question event
 #                                                 (notify.sh ack). A node blocked by it returns to running
-#                                                 while its agent is live (or liveness is unknown), else to waiting
+#                                                 while its agent is live (or liveness is unknown), else to waiting.
+#                                                 --by: who answered, user (default) or afk (the AFK path), as answered_by
 #   lane.sh withdraw --lane L --kind cleanup|merged-early|advice    close that kind's open questions without an answer of
 #                                                 the user's (they no longer hold); node states are never changed
 #   lane.sh withdraw --lane L --id N --reason WHY   close one open question of any kind without an answer of the
@@ -877,9 +879,11 @@ asked)
     update "$QJQ"' migrate | (.questions[] | select(.id == ($i | tonumber))).asked_at = $now' "question $id put to the user" --arg i "$id" ;;
 answer)
     need_lane
-    [ -n "$text" ] || usage "lane.sh answer --lane L [--id N] --text A"
+    [ -n "$text" ] || usage "lane.sh answer --lane L [--id N] [--by user|afk] --text A"
+    # who answered, for the panel's stats (src/view.sh answer_stats): the user, unless AFK decided it
+    case "$by" in '' | user | afk) ;; *) die "--by must be user or afk" 2 ;; esac
     pick_question
-    settle_question "$text" "answer: $text" '{}' ;;
+    settle_question "$text" "answer${by:+ by $by}: $text" "$(jq -cn --arg b "${by:-user}" '{answered_by: $b}')" ;;
 withdraw)
     need_lane
     if [ -n "$id" ]; then

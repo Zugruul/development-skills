@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2030,SC2031  # each runner sets PATH for its own subshell only
+# shellcheck disable=SC2030,SC2031,SC2016  # each runner sets PATH for its own subshell only; jq programs in single quotes
 # section-timestats.sh -- sourced by run-tests.sh; do not run standalone.
 # The panel's time view and stats (panel-ux PR 4): view.json carries complete numbers the engine
 # counts over the whole lane file (src/view.sh): stats_window, each node's last 10 runs with
@@ -74,7 +74,7 @@ check_eq "a node that never ran: no runs" "0 []" "$(tview rn '.nodes[] | select(
 
 echo "== timestats: entered_today lists each end state the lane entered today =="
 tlane em '.state = "done" | .history += ["2026-06-14T20:00:00Z state landable -> merged: test", "2026-06-15T09:00:00Z state merged -> done: test"]'
-tlane dc '.state = "done" | .history += ["2026-06-15T08:00:00Z state landable -> done: test", "2026-06-15T10:00:00Z lane closed (close permission: test)"]'
+tlane dc '.state = "done" | .history += ["2026-06-15T08:00:00Z state landable -> done: test", "2026-06-15T10:00:00Z lane closed (close permission: test)", "2026-06-15T10:00:01Z state done -> closed: test (lane close writes both lines)"]'
 tlane nt '.history += ["2026-06-14T08:00:00Z state working -> done: test", "2026-06-15T08:00:00Z state done -> working: test"]'
 tn engine tick --repo "$T_REPO" >/dev/null 2>&1
 check_eq "merged yesterday, done today: one entry" '[{"to":"done","at":"2026-06-15T09:00:00Z"}]' "$(tview em .entered_today)"
