@@ -2,11 +2,12 @@
 // question, goal, activity and facts, wrapped to the width. DetailView shows
 // a window of them and scrolls; nothing is cut.
 
-import {duration, nodeMark, nodeTime, prLabel, prTone, seconds, splitRecent} from './derive.js';
+import {duration, fit, nodeMark, nodeTime, prLabel, prTone, seconds, splitRecent} from './derive.js';
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {PR_COLOR, STATUS_COLOR} from './tones.js';
 import type {GateView, GraphNode, Lane} from './types.js';
 import type {DetailTab} from '../state/intent.js';
+import {reportFiles} from './targets.js';
 
 /** Depth of each node from its needs, for the indent; a cycle is drawn flat. */
 export function depths(nodes: readonly GraphNode[]): Map<string, number> {
@@ -68,9 +69,10 @@ function nodeLines(n: GraphNode, depth: number, now: string, width: number): Lin
   return out;
 }
 
-/** The question in full, first, then the graph: the question is never below a long graph. */
+/** The goal line on top, then the question in full, then the graph: the question is never below a long graph. */
 function graphLines(lane: Lane, now: string, width: number): Line[] {
   const out: Line[] = [];
+  if (lane.goal) out.push(...fitSegs([seg(`◎ ${lane.goal.node}: ${lane.goal.text}`, 'cyan')], width, 2), []);
   if (lane.question) {
     out.push([seg(`Question${lane.question_live ? ' (live, a: answer)' : ''}`, 'red', true)]);
     out.push(...fitSegs([seg(lane.question, 'red')], width));
@@ -81,11 +83,16 @@ function graphLines(lane: Lane, now: string, width: number): Line[] {
   return out;
 }
 
-function goalsLines(lane: Lane, width: number): Line[] {
-  if (!lane.goal) return [[seg('No phase goal recorded.', 'grey')]];
+/** The lane's report files, one line each (a click or Enter opens one): the node, then the path. */
+function reportLines(lane: Lane, width: number): Line[] {
+  const files = reportFiles(lane);
+  if (!files.length) return [[seg('No report file recorded yet.', 'grey')]];
+  const pad = Math.min(12, Math.max(...files.map((f) => f.node.length)) + 2);
   return [
-    [seg(`◎ ${lane.goal.state === 'current' ? 'current' : 'last'} goal of ${lane.goal.node}`, 'cyan')],
-    ...fitSegs([seg(`  ${lane.goal.text}`)], width, 2),
+    [seg(`${files.length} report file${files.length === 1 ? '' : 's'} · a click opens one`, 'grey')],
+    [],
+    // one line a file, so a click maps to its file (model/targets.ts)
+    ...files.map((f): Line => [seg(fit(f.node, pad - 1).padEnd(pad), 'grey'), seg(fit(f.path, Math.max(1, width - pad)), 'blue')]),
   ];
 }
 
@@ -116,7 +123,7 @@ function infoLines(lane: Lane, now: string, width: number): Line[] {
 export function detailLines(lane: Lane, tab: DetailTab, now: string, width: number): Line[] {
   switch (tab) {
     case 'graph': return graphLines(lane, now, width);
-    case 'goals': return goalsLines(lane, width);
+    case 'report': return reportLines(lane, width);
     case 'activity': return activityLines(lane, width);
     case 'info': return infoLines(lane, now, width);
   }

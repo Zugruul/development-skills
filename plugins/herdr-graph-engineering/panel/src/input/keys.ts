@@ -40,6 +40,10 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case '?': return {type: 'help'};
     case '!': return {type: 'alerts'};
     case '/': return {type: 'filterStart'};
+    case '1': return {type: 'tabTo', tab: 'graph'};
+    case '2': return {type: 'tabTo', tab: 'report'};
+    case '3': return {type: 'tabTo', tab: 'activity'};
+    case '4': return {type: 'tabTo', tab: 'info'};
     case '[': return {type: 'tab', delta: -1};
     case ']': return {type: 'tab', delta: 1};
     default: return null;
@@ -81,7 +85,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['n', 'next lane that needs you'],
   ['Enter', 'detail · open PR · answer · type prompt'],
   ['← → Space', 'fold, unfold, toggle'],
-  ['Tab [ ]', 'detail tabs'],
+  ['Tab [ ] 1-4', 'detail tabs: graph, report, act, info'],
   ['a', 'answer the question'],
   ['f', 'focus the lane agent'],
   ['o', 'open the pull request'],

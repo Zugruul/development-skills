@@ -92,7 +92,7 @@ test('a very narrow list cuts the title, never the [x]', () => {
 function ctxFor(width = 60): Context {
   const rows = buildRows(TITLED, {...OPT, width});
   return {rows, lanes: new Map(TITLED.lanes.map((l) => [laneKey(l), l])), listHeight: 40, detail: NO_EXTENT, popup: NO_EXTENT,
-    layout: {listRows: 40, listWidth: width, detail: null}};
+    layout: {listTop: 0, listRows: 40, listWidth: width, detail: null}};
 }
 function clickOn(title: string, col: (width: number) => number, width = 60): Effect | null {
   const ctx = ctxFor(width);

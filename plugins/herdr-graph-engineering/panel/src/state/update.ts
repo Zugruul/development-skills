@@ -4,7 +4,8 @@
 
 import {laneKey, shortTitle, waitsForUser} from '../model/derive.js';
 import {DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
-import {tabAt, type PanelLayout} from '../model/layout.js';
+import type {PanelLayout} from '../model/layout.js';
+import {targetAt} from '../model/targets.js';
 import {clampScroll as clampWindow} from '../model/scroll.js';
 import type {Lane} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
@@ -281,6 +282,10 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (intent.open === false && folded) return [state, null];
       return [{...state, flipped: withFlip(state.flipped, key), cursorId: `L${key}`}, null];
     }
+    case 'tabTo':
+      if (state.mode === 'detail') return [{...state, tab: intent.tab, detailScroll: intent.tab === state.tab ? state.detailScroll : 0}, null];
+      return lane ? [{...state, mode: 'detail', tab: intent.tab, detailScroll: 0}, null] : [{...state, message: 'select a lane first'}, null];
+    case 'open': return [state, {type: 'openUrl', url: intent.url}];
     case 'tab': {
       if (state.mode !== 'detail') return [state, null];
       const i = DETAIL_TABS.indexOf(state.tab);
@@ -327,14 +332,18 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
  * as Enter does; elsewhere in the detail it does nothing.
  */
 function click(state: PanelState, line: number, col: number, ctx: Context): [PanelState, Effect | null] {
-  const {listRows, listWidth, detail: d} = ctx.layout;
+  const {listTop, listRows, listWidth, detail: d} = ctx.layout;
   if (d && line >= d.top && col >= d.left) {
-    const tab = line === d.top + 1 ? tabAt(col - d.left, d.width) : null;
-    if (!tab || (state.mode === 'detail' && tab === state.tab) || !selectedLane(state, ctx)) return [state, null];
-    return [{...state, mode: 'detail', tab, detailScroll: 0}, null];
+    // the detail (or the wide preview): only its targets act (model/targets.ts)
+    const lane = selectedLane(state, ctx);
+    const target = targetAt(state, {layout: ctx.layout, lane}, line, col);
+    if (!target || !lane) return [state, null];
+    if (target.intent.type === 'tabTo' && state.mode === 'detail' && target.intent.tab === state.tab) return [state, null];
+    return update(state, target.intent, ctx);
   }
-  if (line < 0 || line >= listRows || col >= listWidth) return [state, null];
-  const idx = listScroll(state, ctx) + line;
+  const row = line - listTop;
+  if (row < 0 || row >= listRows || col >= listWidth) return [state, null];
+  const idx = listScroll(state, ctx) + row;
   const target = ctx.rows[idx];
   if (!target || !isSelectable(target)) return [state, null];
   const next = moveTo(state, ctx, idx);

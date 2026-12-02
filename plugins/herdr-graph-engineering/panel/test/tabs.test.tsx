@@ -64,7 +64,7 @@ test('target maps at 40, 80 and 120 columns: a click on each tab shows that tab'
     assert.ok(d);
     let x = 0;
     for (const seg of tabSegments(withRefs, 'graph', d.width)) {
-      const t = targetAt(s, ctx, d.top + 1, d.left + x);
+      const t = targetAt(s, {layout: ctx.layout, lane: withRefs}, d.top + 1, d.left + x);
       if (seg.tab) {
         const [next] = update(s, {type: 'click', line: d.top + 1, col: d.left + x}, ctx);
         assert.equal(next.tab, seg.tab, `${columns} columns: ${seg.text}`);
@@ -90,9 +90,9 @@ test('narrow tab bar: a click on ‹ or › steps the tab', () => {
 test('the click origin comes from the layout: a list two rows down maps line 2 to its first row', () => {
   const s = {...INITIAL};
   const ctx = ctxFor(s, 80, 30, 2);
-  const [picked] = update(s, {type: 'click', line: 2, col: 4}, ctx);
   const first = ctx.rows.findIndex((r) => r.kind === 'title' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt');
-  assert.equal(picked.cursorId, ctx.rows[first]?.id);
+  const [picked] = update(s, {type: 'click', line: 2 + first, col: 4}, ctx);
+  assert.equal(picked.cursorId, ctx.rows[first]?.id, 'the row under the click, counted from the list top');
   const [above] = update(s, {type: 'click', line: 1, col: 4}, ctx);
   assert.deepEqual(above, s, 'a click above the list does nothing');
 });

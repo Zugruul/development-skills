@@ -1,9 +1,10 @@
 import {Box, Text} from 'ink';
 import {memo, useMemo} from 'react';
 import {detailLines} from '../model/detail-lines.js';
-import {detailBodyRows, tabLabel} from '../model/layout.js';
+import {detailBodyRows} from '../model/layout.js';
+import {tabSegments} from '../model/targets.js';
 import type {Lane} from '../model/types.js';
-import {DETAIL_TABS, type DetailTab} from '../state/intent.js';
+import type {DetailTab} from '../state/intent.js';
 import {LinesView} from './LinesView.js';
 import {sectionColor, theme} from './theme.js';
 
@@ -19,12 +20,19 @@ interface Props {
   readonly scroll: number;
 }
 
-function Tabs({tab, width}: {readonly tab: DetailTab; readonly width: number}) {
+/** The tab bar, from the same segments a click is tested against (model/targets.ts). */
+function Tabs({lane, tab, width}: {readonly lane: Lane; readonly tab: DetailTab; readonly width: number}) {
   return (
-    <Text>
-      {DETAIL_TABS.map((t) => {
-        const name = tabLabel(t, width);
-        return t === tab ? <Text key={t} bold inverse> {name} </Text> : <Text key={t} color={theme.grey}> {name} </Text>;
+    <Text wrap="truncate-end">
+      {tabSegments(lane, tab, width).map((s, i) => {
+        if (s.active) return <Text key={i} bold inverse>{s.text}</Text>;
+        if (s.step) return <Text key={i} color={theme.blue}>{s.text}</Text>;
+        const text = s.dot ? s.text.replace('●', '') : s.text;
+        return (
+          <Text key={i} color={theme.grey}>
+            {s.dot ? text.trimEnd() : text}{s.dot ? <Text color={theme.red}>●</Text> : null}{s.dot ? ' ' : ''}
+          </Text>
+        );
       })}
     </Text>
   );
@@ -40,7 +48,7 @@ export const DetailView = memo(function DetailView({lane, tab, now, width, heigh
         <Text bold color={sectionColor[lane.section]}>{lane.lane}</Text>
         <Text color={theme.grey}>  {lane.section} · {lane.pattern_name}{preview ? '' : '  (Esc: back)'}</Text>
       </Text>
-      <Tabs tab={tab} width={width} />
+      <Tabs lane={lane} tab={tab} width={width} />
       <Box flexDirection="column" marginTop={1}>
         <LinesView lines={lines} scroll={scroll} rows={detailBodyRows(height)} keys={preview ? 'Enter: detail' : 'PgUp PgDn ↑↓ wheel'} />
       </Box>

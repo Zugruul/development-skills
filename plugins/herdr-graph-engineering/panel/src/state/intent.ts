@@ -2,8 +2,8 @@
 // Keys (input/keys.ts) and the mouse (input/mouse.ts) both produce intents;
 // state/update.ts turns an intent into the next state.
 
-export type DetailTab = 'graph' | 'goals' | 'activity' | 'info';
-export const DETAIL_TABS: readonly DetailTab[] = ['graph', 'goals', 'activity', 'info'];
+export type DetailTab = 'graph' | 'report' | 'activity' | 'info';
+export const DETAIL_TABS: readonly DetailTab[] = ['graph', 'report', 'activity', 'info'];
 
 export type Intent =
   | {readonly type: 'move'; readonly delta: number}
@@ -14,6 +14,8 @@ export type Intent =
   | {readonly type: 'back'}
   | {readonly type: 'fold'; readonly open: boolean | null}
   | {readonly type: 'tab'; readonly delta: number}
+  /** Show this tab (keys 1-4, a click on its name); from the list it opens the selected lane's detail. */
+  | {readonly type: 'tabTo'; readonly tab: DetailTab}
   | {readonly type: 'answer'}
   | {readonly type: 'goTo'}
   | {readonly type: 'openPr'}
@@ -26,4 +28,6 @@ export type Intent =
   | {readonly type: 'erase'}
   | {readonly type: 'submit'}
   | {readonly type: 'wheel'; readonly lines: number}
-  | {readonly type: 'click'; readonly line: number; readonly col: number};
+  | {readonly type: 'click'; readonly line: number; readonly col: number}
+  /** Open a URL or a file with the system opener (a click on a link or a report file). */
+  | {readonly type: 'open'; readonly url: string};

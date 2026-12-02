@@ -1,8 +1,6 @@
 // Sizes shared by the views and by update() (for clamping a scroll), so both
 // agree on how many rows a view has.
 
-import {DETAIL_TABS, type DetailTab} from '../state/intent.js';
-
 /** The popup's outer width for a pane. */
 export function popupWidth(columns: number): number {
   return Math.max(30, Math.min(columns - 4, 72));
@@ -46,6 +44,8 @@ export interface DetailBox {
 
 /** What the list area holds: the list's rows and width, and the detail (or the wide preview) if any. */
 export interface PanelLayout {
+  /** The pane line of the list's first row (rows above it, such as an overview strip, push it down). */
+  readonly listTop: number;
   readonly listRows: number;
   readonly listWidth: number;
   readonly detail: DetailBox | null;
@@ -61,27 +61,11 @@ export function listRowsAboveDetail(listHeight: number): number {
  * the preview) on the right. A narrow pane in the detail: the list on top, a
  * divider line, the detail below, so the lanes stay in view.
  */
-export function panelLayout(columns: number, listHeight: number, mode: 'list' | 'detail'): PanelLayout {
+export function panelLayout(columns: number, listHeight: number, mode: 'list' | 'detail', listTop = 0): PanelLayout {
   const {list, preview} = splitWidth(columns);
-  if (preview > 0) return {listRows: listHeight, listWidth: list, detail: {top: 0, left: list + 3, width: preview, height: listHeight}};
-  if (mode === 'list') return {listRows: listHeight, listWidth: list, detail: null};
+  if (preview > 0) return {listTop, listRows: listHeight, listWidth: list, detail: {top: listTop, left: list + 3, width: preview, height: listHeight}};
+  if (mode === 'list') return {listTop, listRows: listHeight, listWidth: list, detail: null};
   const listRows = listRowsAboveDetail(listHeight);
   const top = listRows > 0 ? listRows + 1 : 0;
-  return {listRows, listWidth: list, detail: {top, left: 0, width: columns - 2, height: listHeight - top}};
-}
-
-/** A tab's name on the tab bar: the first 3 letters in a detail narrower than 32 columns. */
-export function tabLabel(tab: DetailTab, width: number): string {
-  return width < 32 ? tab.slice(0, 3) : tab;
-}
-
-/** The tab under a column of the tab bar (0 is the bar's first cell), or null. Each tab is drawn " name ". */
-export function tabAt(col: number, width: number): DetailTab | null {
-  let x = 0;
-  for (const t of DETAIL_TABS) {
-    const w = tabLabel(t, width).length + 2;
-    if (col >= x && col < x + w) return t;
-    x += w;
-  }
-  return null;
+  return {listTop, listRows, listWidth: list, detail: {top: listTop + top, left: 0, width: columns - 2, height: listHeight - top}};
 }
