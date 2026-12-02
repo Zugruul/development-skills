@@ -61,6 +61,9 @@ export HERDR_GRAPH_PRUNE=off
 # auto-ask is on by default too; the sections written before it expect a question to only wait: off
 # here, on again in section-autoask.sh
 export HERDR_GRAPH_AUTO_ASK=off
+# a tick starts the timer loop when none runs (engine.sh loop_ensure_for_facts): a loop of its own
+# would tick the sections' lanes behind their backs; section-ticklock.sh tests it
+export HERDR_GRAPH_NO_LOOP_ENSURE=1
 
 # no call, from any section, may reach a real herdr: the stub is first on PATH
 export PATH="$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"

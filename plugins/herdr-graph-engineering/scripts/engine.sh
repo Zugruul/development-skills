@@ -41,6 +41,9 @@
 #   engine.sh loop [--ensure]          the timer (E.9): a tick every HERDR_GRAPH_TICK_EVERY s (60);
 #       before each tick `ghfacts.sh fetch` (one batched GraphQL query per repository, at most every
 #       HERDR_GRAPH_GH_EVERY s, 60; backoff on failure); a refresh request is honoured within 5 s
+#       Every tick starts it (loop --ensure) when its pid is dead and an open lane has a pull
+#       request or a branch: the loop is the only fetcher, and it ends by itself (30 min idle, 3 failed
+#       `herdr agent list`). HERDR_GRAPH_NO_LOOP_ENSURE=1 turns this off (the test suite).
 #   engine.sh facts [--refresh] [--repo DIR] [--lane L]   the GitHub facts cache: its status, or with
 #       --refresh a fetch now (ghfacts.sh refresh: 15 s gap per repository; during backoff it prints
 #       BACKOFF until T and exits 4) and then a tick. Call it after a RESULT, a push or a new pull
@@ -992,6 +995,32 @@ loop_gone() {
     [ ! -d "$HERDR_GRAPH_TEST_RUN" ] || [ ! -d "$(dirname "$1")" ]
 }
 
+# loop_pid_live: 0 when the loop's pid file names a live process
+loop_pid_live() {
+    local p
+    p="$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid" 2>/dev/null)"
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null
+}
+
+# loop_ensure_for_facts: the tick keeps the facts fetcher running. Only the loop fills the GitHub
+# facts cache and it ends by itself, so a lane started later would wait on "no GitHub facts yet"
+# for good: when the loop is dead and an open lane of these repositories has a pull request or a
+# branch, start it (loop --ensure). HERDR_GRAPH_NO_LOOP_ENSURE=1 skips it.
+loop_ensure_for_facts() {
+    local r f
+    [ "${HERDR_GRAPH_NO_LOOP_ENSURE:-0}" != 1 ] || return 0
+    ! loop_pid_live || return 0
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        for f in "$(lane_dir "$r")"/*.yaml; do
+            [ -f "$f" ] || continue
+            [ -n "$(yq -r 'select(tag == "!!map") | select((.lane // "") != "" and (.state // "") != "closed") | (.pr // "") + (.branch // "")' "$f" 2>/dev/null)" ] || continue
+            loop 1 >/dev/null
+            return 0
+        done
+    done < <(repo_list)
+}
+
 loop() {
     local pidf every fails=0 idle=0 ensure="$1" waited step
     pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
@@ -1746,6 +1775,7 @@ tick)
     fi
     # ready and land (gh pr ready, gh pr merge) only in the loop's tick or from a command (--act)
     [ "$act" -eq 1 ] || no_gh=1
+    loop_ensure_for_facts
     tick ;;
 loop) loop "$([ "$text" = ensure ] && echo 1 || echo 0)" ;;
 facts)
@@ -1754,7 +1784,7 @@ facts)
     rargs=()
     while IFS= read -r r; do [ -n "$r" ] && rargs+=(--repo "$r"); done < <(repo_list)
     if [ "$refresh" -eq 1 ]; then
-        out="$(bash "$HERE/ghfacts.sh" refresh "${rargs[@]}" 2>&1)"; rc=$?
+        out="$(bash "$HERE/ghfacts.sh" refresh ${rargs[@]+"${rargs[@]}"} 2>&1)"; rc=$?
         [ -z "$out" ] || printf '%s\n' "$out"
         [ "$rc" -eq 0 ] || exit "$rc"
         repos="$(repo_list)" act=1

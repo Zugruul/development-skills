@@ -343,7 +343,7 @@ check "view.json lists each pull request of the lane once" "count 2: 668 669" "$
 
 echo "== ghfacts: engine.sh facts expands its repository list with a guard (bash 3.2, set -u) =="
 # shellcheck disable=SC2016  # the literal text of an unguarded expansion
-check_absent "no bare \"\${rargs[@]}\" in engine.sh facts" '"${rargs[@]}"' "$(sed -n '/^facts)/,/^done)/p' "$PLUGIN/scripts/engine.sh")"
+check_absent "no bare \"\${rargs[@]}\" in engine.sh facts" '"${rargs[@]}"' "$(sed -n '/^facts)/,/^done)/p' "$PLUGIN/scripts/engine.sh" | sed 's/\${rargs\[@\]+"\${rargs\[@\]}"}/GUARDED/g')"
 
 echo "== ghfacts: a jq filter variable spliced into a larger filter is parenthesised =="
 # PR_JQ ends in `if ... end`: jq 1.7 rejects `... end as $x` (#666). Every splice of it into a
