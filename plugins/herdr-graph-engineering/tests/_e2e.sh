@@ -175,6 +175,14 @@ e2e_drive() {
         st="$(e2e_l "$l" .state)"
         case "$st" in closed) echo "step $i: closed"; return 0 ;; esac
         [ -z "$(e2e_early "$l")" ] || echo "early: $(e2e_early "$l")"
+        # a DO retry line of the last tick: the orchestrator runs it (lane.sh retry)
+        node="$(sed -n "s/^DO $l retry \([a-z][a-z0-9-]*\): lane.sh retry .*/\1/p" <<<"${out:-}" | head -1)"
+        if [ -n "$node" ]; then
+            echo "step $i: the orchestrator retries $node"
+            e2e lane retry --repo "$E_REPO" --lane "$l" --node "$node" >/dev/null 2>&1
+            out="$(e2e_tick "$l")"
+            continue
+        fi
         node="$(e2e_j "$l" '. as $l | [.graph | keys_unsorted[] | select(($l.nodes[.].status // "") == "running")] | .[0] // ""')"
         if [ -n "$node" ] && [ "$(e2e_l "$l" ".graph[\"$node\"].gate // \"\"")" != "" ]; then
             e2e_gate_wait "$l" "$node"; echo "step $i: gate $node $(e2e_l "$l" ".nodes[\"$node\"].status") $(e2e_l "$l" ".nodes[\"$node\"].result // \"\"")"
@@ -236,4 +244,16 @@ e2e_happy() {
         check "$l: gate $n ran and recorded its pass" "done pass 0" "$(e2e_l "$l" ".nodes[\"$n\"] | [.status, .result, .exit] | join(\" \")")"
     done
     [ -z "${3:-}" ] || check "$l: merged through merge.sh (--$3)" "pr merge https://github.com/o/r/pull/$(cat "$E_TMP/prn-$l") --$3" "$(cat "$E_TMP/gh.log")"
+}
+
+# e2e_known NAME REASON EXPECTED ACTUAL: a check that shows a real engine bug, kept as a known
+# failure: "KNOWN <name> - <reason>" and not counted while it fails; once it passes it is a FAIL
+# that says to remove the mark (the bug is fixed)
+e2e_known() {
+    if grep -qF -- "$3" <<<"$4"; then
+        echo "FAIL $1 — marked as a known failure but it passes now: remove the mark (e2e_known -> check)"
+        fails=$((fails + 1))
+    else
+        echo "KNOWN $1 — $2"
+    fi
 }
