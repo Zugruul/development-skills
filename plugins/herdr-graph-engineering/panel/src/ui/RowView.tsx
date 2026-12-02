@@ -1,24 +1,32 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
+import {fit} from '../model/derive.js';
 import {DISMISS_MARK, type Row} from '../model/rows.js';
 import {LaneHead} from './LaneHead.js';
 import {SectionHeader} from './SectionHeader.js';
 import {prColor, theme} from './theme.js';
 
+/** The state of a row's action (the outcome rule): running, done (2 s), or failed with its error. */
+export interface RowMark {
+  readonly state: 'pending' | 'done' | 'failed';
+  readonly error?: string;
+}
+
 interface Props {
   readonly row: Row;
   readonly selected: boolean;
   readonly width: number;
+  readonly mark?: RowMark | undefined;
 }
 
 /** One list line. A pure function of its row: React.memo skips unchanged rows. */
-export const RowView = memo(function RowView({row, selected, width}: Props) {
+export const RowView = memo(function RowView({row, selected, width, mark}: Props) {
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
     case 'header': return <SectionHeader section={row.section} title={row.title} count={row.count} />;
     case 'lane': return <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} />;
-    case 'title': return <TitleRow row={row} selected={selected} width={width} />;
+    case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
     case 'more':
       return <Text color={selected ? theme.fg : theme.grey}>{cursor} … {row.hidden} more (Enter shows all)</Text>;
@@ -33,20 +41,33 @@ export const RowView = memo(function RowView({row, selected, width}: Props) {
 });
 
 /** A NEEDS YOU title: the mark and a few words, then [x] at the right end of the row. */
-function TitleRow({row, selected, width}: {readonly row: Extract<Row, {kind: 'title'}>; readonly selected: boolean; readonly width: number}) {
+function TitleRow({row, selected, width, mark}: {readonly row: Extract<Row, {kind: 'title'}>; readonly selected: boolean; readonly width: number; readonly mark?: RowMark | undefined}) {
   const orch = row.dismiss.kind === 'orch';
   // an orchestrator title starts the line (its mark turns into the cursor); a question sits under its lane
   const prefix = orch ? '' : `${selected ? '›' : ' '} │ `;
-  const text = orch && selected ? `›${row.text.slice(1)}` : row.text;
-  const pad = Math.max(1, width - prefix.length - text.length - DISMISS_MARK.length);
+  const button = dismissButton(mark);
+  const room = Math.max(1, width - prefix.length - button.length - 1);
+  const title = orch && selected ? `›${row.text.slice(1)}` : row.text;
+  // a failed action keeps the item, with its error on the row; the title is cut first
+  const error = mark?.state === 'failed' && mark.error ? `  ${mark.error}` : '';
+  const text = fit(title + error, room);
+  const head = text.slice(0, Math.min(text.length, title.length));
+  const pad = Math.max(1, width - prefix.length - text.length - button.length);
   return (
     <Box width={width} backgroundColor={selected ? theme.selectBg : undefined}>
       <Text color={theme.dim}>{prefix}</Text>
-      <Text bold color={orch ? theme.fg : theme.red}>{text}</Text>
+      <Text bold color={orch ? theme.fg : theme.red}>{head}</Text>
+      <Text color={theme.amber}>{text.slice(head.length)}</Text>
       <Text>{' '.repeat(pad)}</Text>
-      <Text color={theme.red}>{DISMISS_MARK}</Text>
+      <Text color={mark?.state === 'done' ? theme.green : theme.red}>{button}</Text>
     </Box>
   );
+}
+
+/** The [x] with its outcome mark: "[x …]" while it runs, "[x ✓]" when done, "[x ✗]" when it failed. */
+export function dismissButton(mark: RowMark | undefined): string {
+  if (!mark) return DISMISS_MARK;
+  return `[x ${mark.state === 'pending' ? '…' : mark.state === 'done' ? '✓' : '✗'}]`;
 }
 
 function Leaf({row}: {readonly row: Row}) {

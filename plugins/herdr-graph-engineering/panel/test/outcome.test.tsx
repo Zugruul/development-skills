@@ -80,7 +80,8 @@ test('answer popup: stays open while sending, keys locked but Esc; closes only o
   const store = createStore(INITIAL, ctxFor, g.effects);
   for (const i of [{type: 'nextNeeds'}, {type: 'answer'}, {type: 'text', text: 'retry'}, {type: 'submit'}] as const) store.dispatch(i);
   assert.equal(store.getState().popup?.kind, 'answer', 'still open while sending');
-  assert.equal(store.getState().popup?.kind === 'answer' && store.getState().popup?.sending, true);
+  const sending = store.getState().popup;
+  assert.equal(sending?.kind === 'answer' && sending.sending, true);
   store.dispatch({type: 'text', text: 'x'});
   store.dispatch({type: 'submit'});
   assert.equal(g.started.length, 1, 'locked: no second send');

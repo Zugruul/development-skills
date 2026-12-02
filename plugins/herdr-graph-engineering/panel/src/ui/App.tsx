@@ -17,7 +17,8 @@ import type {ViewSource} from '../source/view-source.js';
 import type {Intent} from '../state/intent.js';
 import {contextFor, type Inputs} from '../state/context.js';
 import {createStore} from '../state/store.js';
-import {cursorIndex, INITIAL, listScroll, selectedLane, type Context, type Effect, type PanelState} from '../state/update.js';
+import {cursorIndex, dismissTarget, INITIAL, listScroll, selectedLane, type Context, type Effect, type PanelState} from '../state/update.js';
+import type {RowMark} from './RowView.js';
 import {DetailView} from './DetailView.js';
 import {Footer} from './Footer.js';
 import {ListView} from './ListView.js';
@@ -112,6 +113,20 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     </Box>
   );
 }
+/** Each title row's [x] mark, from the store's pending effects and last outcomes. */
+function rowMarks(rows: Context['rows'], pending: PanelState['pending'], outcomes: PanelState['outcomes']): ReadonlyMap<string, RowMark> {
+  const marks = new Map<string, RowMark>();
+  if (!pending.size && !outcomes.size) return marks;
+  for (const r of rows) {
+    if (r.kind !== 'title') continue;
+    const key = dismissTarget(r.dismiss);
+    const o = outcomes.get(key);
+    if (pending.has(key)) marks.set(r.id, {state: 'pending'});
+    else if (o) marks.set(r.id, o.ok ? {state: 'done'} : {state: 'failed', error: o.message});
+  }
+  return marks;
+}
+
 interface ListAreaProps {
   readonly state: PanelState;
   readonly rows: Context['rows'];
@@ -131,7 +146,8 @@ interface ListAreaProps {
 function ListArea({state, rows, cursor, scroll, lane, now, layout, listHeight}: ListAreaProps) {
   const d = layout.detail;
   const open = state.mode === 'detail';
-  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} />;
+  const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
+  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} />;
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} />;
   if (d && d.left > 0) {
     return (

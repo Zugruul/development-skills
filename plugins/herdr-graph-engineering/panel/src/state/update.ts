@@ -10,7 +10,8 @@ import type {Lane} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 
 export type Popup =
-  | {readonly kind: 'answer'; readonly key: string; readonly draft: string; readonly scroll: number}
+  /** sending: its send runs (keys locked but Esc); error: the last send failed, the draft is kept. */
+  | {readonly kind: 'answer'; readonly key: string; readonly draft: string; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
   | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear'}
   | {readonly kind: 'help'; readonly scroll: number}
   | {readonly kind: 'alerts'; readonly scroll: number};
@@ -28,6 +29,10 @@ export interface PanelState {
   readonly detailScroll: number;
   readonly popup: Popup | null;
   readonly message: string;
+  /** Effects whose command still runs, by effectTarget: the target shows "…" (the outcome rule). */
+  readonly pending: ReadonlyMap<string, Effect['type']>;
+  /** The last outcome per target: a ✓ for 2 s, a ✗ with its error until the next action on it. */
+  readonly outcomes: ReadonlyMap<string, {readonly ok: boolean; readonly message: string}>;
 }
 
 export type Effect =
@@ -72,7 +77,44 @@ export const INITIAL: PanelState = {
   detailScroll: 0,
   popup: null,
   message: '',
+  pending: new Map(),
+  outcomes: new Map(),
 };
+
+/** The one thing an effect acts on: two effects with the same target never run at once. */
+export function effectTarget(e: Effect): string {
+  switch (e.type) {
+    case 'dismiss': return e.target.kind === 'orch' ? `need:${e.target.session}:${e.target.id}` : `question:${e.target.key}:${e.target.id}`;
+    case 'sendAnswer': return `answer:${laneKey(e.lane)}`;
+    case 'focusAgent': return `focus:${laneKey(e.lane)}`;
+    case 'openUrl': return `open:${e.url}`;
+    case 'typePrompt': return `prompt:${e.session}:${e.entry}:${e.index}`;
+    case 'closeLane': return `close:${laneKey(e.lane)}`;
+    case 'refresh': return 'refresh';
+  }
+}
+
+/** The target of a NEEDS YOU title row's [x] (the same key as its dismiss effect). */
+export function dismissTarget(d: Dismiss): string {
+  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : `question:${d.key}:${d.id}`;
+}
+
+/** The state once an effect has exited: only now may a popup close or an item change (the outcome rule). */
+export function settle(state: PanelState, effect: Effect, outcome: {readonly ok: boolean; readonly message: string}): PanelState {
+  const key = effectTarget(effect);
+  const pending = new Map(state.pending);
+  pending.delete(key);
+  const outcomes = new Map(state.outcomes).set(key, {ok: outcome.ok, message: outcome.message});
+  let popup = state.popup;
+  if (effect.type === 'sendAnswer') {
+    const lk = laneKey(effect.lane);
+    const mine = popup?.kind === 'answer' && popup.key === lk;
+    if (outcome.ok) popup = mine ? null : popup;
+    else if (mine && popup?.kind === 'answer') popup = {...popup, sending: false, error: outcome.message};
+    else if (!popup) popup = {kind: 'answer', key: lk, draft: effect.text, scroll: 0, error: outcome.message};
+  }
+  return {...state, pending, outcomes, popup, message: outcome.message};
+}
 
 const WHEEL_STEP = 3;
 
@@ -310,6 +352,8 @@ function updateFilter(state: PanelState, intent: Intent): PanelState {
 function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   const closed = {...state, popup: null};
   if (intent.type === 'back') return [closed, null];
+  // while its send runs, the answer popup takes no key but Esc
+  if (popup.kind === 'answer' && popup.sending) return [state, null];
   if (popup.kind !== 'confirm') {
     const next = scrolled(popup.scroll, intent, ctx.popup);
     if (next !== null) return [{...state, popup: {...popup, scroll: next}}, null];
@@ -330,7 +374,8 @@ function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Conte
       if (intent.type !== 'submit') return [state, null];
       const lane = ctx.lanes.get(popup.key);
       if (!lane || !popup.draft.trim()) return [{...state, message: 'type an answer first'}, null];
-      return [closed, {type: 'sendAnswer', lane, text: popup.draft.trim()}];
+      // the popup stays open, locked, until the send exits: closed on exit 0, kept with its draft on a failure
+      return [{...state, popup: {...popup, sending: true, error: ''}}, {type: 'sendAnswer', lane, text: popup.draft.trim()}];
     }
   }
 }

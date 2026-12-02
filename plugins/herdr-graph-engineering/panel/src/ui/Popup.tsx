@@ -50,9 +50,11 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message}: Pr
         <>
           <Text bold>Answer {lane.lane}</Text>
           <LinesView lines={answerLines(lane, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.answer} keys={SCROLL_KEYS} />
-          <Text color={theme.grey}>Goes to {lane.owner}, which relays it.</Text>
+          {popup.error
+            ? <Text color={theme.red} wrap="truncate-end">✗ {popup.error}</Text>
+            : <Text color={theme.grey}>Goes to {lane.owner}, which relays it.</Text>}
           <Text wrap="truncate-start">› {popup.draft}<Text inverse> </Text></Text>
-          <Text color={theme.dim}>Enter sends · Esc cancels</Text>
+          <Text color={theme.dim}>{popup.sending ? 'sending … (Esc hides it; a failure brings it back)' : 'Enter sends · Esc cancels'}</Text>
         </>
       )}
     </Box>

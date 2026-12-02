@@ -48,7 +48,7 @@ test('answer: the popup takes text and sends it as an effect', () => {
   assert.equal(s.popup?.kind, 'answer');
   const [next, effect] = update(s, {type: 'submit'}, ctxFor(s));
   s = next;
-  assert.equal(s.popup, null);
+  assert.equal(s.popup?.kind === 'answer' && s.popup.sending, true, 'the popup stays, locked, until the send exits');
   assert.deepEqual(effect && effect.type === 'sendAnswer' ? [effect.lane.lane, effect.text] : null, ['checkout-retry', 'retry']);
 });
 

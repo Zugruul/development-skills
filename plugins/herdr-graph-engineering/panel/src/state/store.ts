@@ -5,7 +5,12 @@
 
 import type {Effects} from '../source/effects.js';
 import type {Intent} from './intent.js';
-import {update, type Context, type Effect, type PanelState} from './update.js';
+import {effectTarget, settle, update, type Context, type Effect, type PanelState} from './update.js';
+
+export interface StoreOptions {
+  /** How long a ✓ mark stays (2 s). */
+  readonly markMs?: number;
+}
 
 export interface Store {
   getState(): PanelState;
@@ -21,6 +26,7 @@ export function createStore(
   contextOf: (state: PanelState) => Context,
   effects: Effects,
   onEffect?: (effect: Effect) => void,
+  options: StoreOptions = {},
 ): Store {
   let state = initial;
   const listeners = new Set<() => void>();
@@ -32,12 +38,30 @@ export function createStore(
     for (const l of listeners) l();
   };
 
+  /** Starts an effect unless one on the same target still runs; its target is pending until it exits. */
   const run = (effect: Effect): void => {
+    const key = effectTarget(effect);
+    if (state.pending.has(key)) { set({...state, message: 'already running'}); return; }
+    const outcomes = new Map(state.outcomes);
+    outcomes.delete(key);
+    set({...state, pending: new Map(state.pending).set(key, effect.type), outcomes});
     onEffect?.(effect);
     const done = effects
       .run(effect)
-      .catch((err: unknown) => `failed: ${err instanceof Error ? err.message : String(err)}`)
-      .then((message) => set({...state, message}));
+      .catch((err: unknown) => ({ok: false, message: `failed: ${err instanceof Error ? err.message : String(err)}`}))
+      .then((outcome) => {
+        set(settle(state, effect, outcome));
+        if (outcome.ok) {
+          // the ✓ mark goes after a while; a ✗ stays until the next action on the target
+          setTimeout(() => {
+            const o = state.outcomes.get(key);
+            if (!o?.ok) return;
+            const next = new Map(state.outcomes);
+            next.delete(key);
+            set({...state, outcomes: next});
+          }, options.markMs ?? 2000).unref?.();
+        }
+      });
     running = running.then(() => done);
   };
 

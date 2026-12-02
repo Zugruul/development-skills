@@ -96,7 +96,7 @@ test('open URL: the opener exits 0 → done; missing → not found; exit 3 → f
   assert.deepEqual(slow, ok(`opened ${url} (the opener still runs)`));
 });
 
-test('answer: herdr agent prompt to the orchestrator; a failed prompt is not ok', async () => {
+test('answer: herdr agent prompt to the orchestrator; a failed prompt is a failure', async () => {
   reset();
   const l = lane('checkout-retry');
   assert.deepEqual(await fx.run({type: 'sendAnswer', lane: l, text: 'retry'}), ok('answer sent to graph for checkout-retry'));
@@ -188,7 +188,7 @@ test('Enter on a prompt row asks to type that prompt of that needs entry', async
   app.unmount();
 });
 
-test('dismiss: session.sh del for an orchestrator entry; a failed del is not ok', async () => {
+test('dismiss: session.sh del for an orchestrator entry; a failed del is a failure', async () => {
   reset();
   const orch = await fx.run({type: 'dismiss', target: {kind: 'orch', session: 'graph', id: 1}, title: 'Reload the plugins'});
   assert.deepEqual(orch, ok('dismissed "Reload the plugins"'));

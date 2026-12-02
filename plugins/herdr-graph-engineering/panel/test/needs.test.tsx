@@ -129,10 +129,10 @@ test('the mouse report carries the column, from the list\'s first cell (screen c
 
 // panel actions stay mocked here (the real ones are panel-ink PR 3): the mock names the path it would run
 test('the dismiss effect is mocked: it names session.sh del or lane.sh withdraw with the reason', async () => {
-  assert.match(await mockEffects.run({type: 'dismiss', target: {kind: 'orch', session: 'graph', id: 3}, title: 'Reload'}),
+  assert.match((await mockEffects.run({type: 'dismiss', target: {kind: 'orch', session: 'graph', id: 3}, title: 'Reload'})).message,
     /^mock: session\.sh del --session graph --list needs --id 3$/);
   const lane = TITLED.lanes[0] as Lane;
-  assert.match(await mockEffects.run({type: 'dismiss', target: {kind: 'question', key: laneKey(lane), id: 1}, lane, title: 'Retry'}),
+  assert.match((await mockEffects.run({type: 'dismiss', target: {kind: 'question', key: laneKey(lane), id: 1}, lane, title: 'Retry'})).message,
     /mock: lane\.sh withdraw --lane checkout-retry --id 1 --reason "dismissed by the user in the panel"/);
   assert.equal(DISMISS_REASON, 'dismissed by the user in the panel');
 });
