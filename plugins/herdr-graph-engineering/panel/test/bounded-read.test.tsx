@@ -87,7 +87,7 @@ test('a symbolic link to a regular file is followed once', async () => {
 test('a cut in the middle of a multi-byte character drops the partial character', () => {
   const buf = Buffer.from('ab€', 'utf8'); // € is 3 bytes
   assert.equal(cutUtf8(buf, 4), 'ab');
-  assert.equal(cutUtf8(buf, 5), 'ab');
+  assert.equal(cutUtf8(buf, 5), 'ab€');
   assert.equal(cutUtf8(buf, 2), 'ab');
   assert.equal(cutUtf8(Buffer.from('a😀', 'utf8'), 4), 'a');
 });
