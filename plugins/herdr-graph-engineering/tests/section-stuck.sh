@@ -32,6 +32,32 @@ ks engine pause --repo "$K_REPO" --lane ps >/dev/null 2>&1
 sleep 3
 check "a paused lane never escalates" "" "$(ks engine tick --repo "$K_REPO" 2>&1 | grep 'DO ps stuck')"
 
+echo "== stuck: a lane whose running agent works is not stuck by age =="
+jq '.agents.wk = {name: "claude-wk-impl", pane_id: "w3:p1", agent: "claude", agent_status: "working", state_change_seq: 1}' "$K_TMP/state.json" >"$K_TMP/s" && mv "$K_TMP/s" "$K_TMP/state.json"
+ks lane new --repo "$K_REPO" --lane wk --pattern solo --idea x --gate true >/dev/null
+ks lane node --repo "$K_REPO" --lane wk --node impl --status running --agent claude-wk-impl >/dev/null 2>&1
+sleep 3
+check_absent "past the limit while its agent works: no recovery line" "DO wk stuck" "$(ks engine tick --repo "$K_REPO" 2>&1)"
+sleep 3
+check_absent "and no question one more limit later" "ASK wk stuck" "$(ks engine tick --repo "$K_REPO" 2>&1)"
+check "no stuck question on the lane" "0" "$(kl wk '[(.questions // [])[] | select(.kind == "stuck")] | length')"
+jq '.agents.wk.agent_status = "idle"' "$K_TMP/state.json" >"$K_TMP/s" && mv "$K_TMP/s" "$K_TMP/state.json"
+check "the agent stops: the age counts again" "DO wk stuck in working" "$(ks engine tick --repo "$K_REPO" 2>&1)"
+
+echo "== stuck: an answered stuck question is not asked again for the same run =="
+ks lane new --repo "$K_REPO" --lane an --pattern solo --idea x --gate true >/dev/null
+ks lane node --repo "$K_REPO" --lane an --node impl --status running --agent claude-an-impl >/dev/null 2>&1
+sleep 3
+ks engine tick --repo "$K_REPO" >/dev/null 2>&1
+sleep 3
+check "no progress: the user is asked" "ASK an stuck in working" "$(ks engine tick --repo "$K_REPO" 2>&1)"
+ks lane answer --repo "$K_REPO" --lane an --id "$(kl an '[.questions[] | select(.kind == "stuck")][0].id')" --text "not stuck, the agent is working" >/dev/null 2>&1
+sleep 3
+check_absent "answered: not asked again for the same run" "ASK an stuck" "$(ks engine tick --repo "$K_REPO" 2>&1)"
+check "still one stuck question" "1" "$(kl an '[(.questions // [])[] | select(.kind == "stuck")] | length')"
+jq '.agents.an = {name: "claude-an-impl", pane_id: "w4:p1", agent: "claude", agent_status: "idle", state_change_seq: 1}' "$K_TMP/state.json" >"$K_TMP/s" && mv "$K_TMP/s" "$K_TMP/state.json"
+check "the agent stops: asked again" "ASK an stuck in working" "$(ks engine tick --repo "$K_REPO" 2>&1)"
+
 echo "== stuck: a lane paused until another lane merges is not stuck =="
 ks lane new --repo "$K_REPO" --lane pu --pattern solo --idea x --gate true >/dev/null
 ks engine pause --repo "$K_REPO" --lane pu --until st >/dev/null 2>&1
