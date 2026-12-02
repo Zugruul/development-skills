@@ -169,7 +169,7 @@ check "the reference holds the default per lane type" "| \`investigate\`, \`plan
 check "the reference holds the presets" "| \`ci-only\` |" "$ref"
 check "the reference says how it maps onto ignore-ci and ci-local" "ci-local" "$ref"
 check "the orchestrate skill points to the reference" "references/gate-policy.md" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
-check "the README names the skill" "gate-policy" "$(cat "$PLUGIN/README.md")"
+check "the README names the skill" "gate-policy" "$(plugin_docs)"
 
 for w in "$G_TMP"/wt-*; do git -C "$G_REPO" worktree remove --force "$w" 2>/dev/null; done
 rm -rf "${G_TMP:?}"

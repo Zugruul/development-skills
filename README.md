@@ -1,14 +1,16 @@
 # development-skills
 
-Plugins that teach coding agents to work in [Herdr](https://herdr.dev) and to design UIs, for [Claude Code](https://docs.claude.com/en/docs/claude-code/plugin-marketplaces), Codex and [OpenCode](https://opencode.ai): a marketplace for the first two, and an installer script for OpenCode.
+Plugins that teach coding agents to work in [Herdr](https://herdr.dev) and to design UIs.
+They work in [Claude Code](https://docs.claude.com/en/docs/claude-code/plugin-marketplaces), Codex and [OpenCode](https://opencode.ai).
+Claude Code and Codex install them from a marketplace; OpenCode installs them with a script.
 
 ## Plugins
 
-| Plugin | What it is | Needs |
+| Plugin | What it does | Needs |
 | --- | --- | --- |
 | [`herdr`](plugins/herdr/README.md) | Worktrees, agents, prompts, listening and status in Herdr | `herdr`, `bash`, `jq`, `git` |
-| [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md) | One orchestrator chat; each idea is a lane running a small graph to its definition of done | `herdr` plugin, `jq`, `yq`, `git` |
-| [`ui-design`](plugins/ui-design/README.md) | Mock UI options and let the human decide | `bash`, `jq`, `git`, `socat` (else `node` or `python3`) |
+| [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md) | One orchestrator chat; each idea is a lane that runs a small graph to its definition of done | `herdr` plugin, `jq`, `yq`, `git`; `gh` for pull requests |
+| [`ui-design`](plugins/ui-design/README.md) | Mocks UI options and lets the human decide | `bash`, `jq`, `git`, `socat` (else `node` or `python3`) |
 
 ## Client support
 
@@ -18,18 +20,29 @@ Plugins that teach coding agents to work in [Herdr](https://herdr.dev) and to de
 | `herdr-graph-engineering` | full | works; no hook for the client's own error (screen instead), no waiter (the Herdr plugin wakes it), hooks need your trust | full, through the plugin's OpenCode plugin |
 | `ui-design` | full | works; the agent does not wake by itself on your pick | works; the same as Codex, and no resume command on the page |
 
-"Full" means that every feature has a way to work in that client; no client was run against a live Herdr. Each plugin's README has a `## Clients` section with the detail and what was tested. Versions used: Claude Code 2.1.332, Codex 0.165.0, OpenCode 1.19.4.
+"Full" means that every feature has a way to work in that client. No client was run against a live Herdr. Each plugin's README has a `## Clients` section with the detail and what was tested. Versions used: Claude Code 2.1.332, Codex 0.165.0, OpenCode 1.19.4.
 
 ## Install
 
+Use one install method per client. Two methods give duplicate skills.
+
 ### Claude Code
 
-```bash
-claude plugin marketplace add Zugruul/development-skills
-claude plugin install herdr@development-skills
-```
+1. Add the marketplace:
 
-For another plugin, substitute its name. Or per repository (shared with everyone opening it) via `.claude/settings.json`:
+   ```bash
+   claude plugin marketplace add Zugruul/development-skills
+   ```
+
+2. Install a plugin. Replace `herdr` with the name of the plugin you want:
+
+   ```bash
+   claude plugin install herdr@development-skills
+   ```
+
+3. Start a new session.
+
+To share the plugins with everyone who opens a repository, put this in its `.claude/settings.json`:
 
 ```json
 {
@@ -44,115 +57,171 @@ For another plugin, substitute its name. Or per repository (shared with everyone
 
 ### Codex
 
-```bash
-codex plugin marketplace add Zugruul/development-skills
-```
+1. Add the marketplace:
 
-Restart the ChatGPT desktop app, open the Plugins Directory, select **Development Skills**, and install the plugin or plugins you need. Start a new chat after installation so Codex loads their skills. For a local checkout, run `codex plugin marketplace add .` from the repository root instead.
+   ```bash
+   codex plugin marketplace add Zugruul/development-skills
+   ```
 
-In the Codex CLI, install each plugin with `codex plugin add <plugin>@development-skills`. Codex does not install a plugin's dependencies: for `herdr-graph-engineering`, install `herdr` too. After installing or updating `herdr-graph-engineering`, open `/hooks` and trust its hooks.
+   For a local checkout, run `codex plugin marketplace add .` from the repository root.
 
-Before updating, confirm `codex plugin marketplace list` includes
-`development-skills` in the same runtime/profile as the desktop's active skill
-path. Then run `codex plugin marketplace upgrade development-skills`, verify
-the installed files changed, and restart the desktop/start a new chat. An empty
-CLI listing does not prove the desktop has no plugin; resolve discrepancies
-before adding or reinstalling anything. Marketplace installs keep the packaged
-skills together with their scripts, references, and templates.
-`install-skills.sh codex` is an alternative for linking raw skill folders into
-a project's `.agents/skills/`; use one installation method per skill to avoid duplicates.
+2. Install each plugin:
+   - In the Codex CLI: `codex plugin add <plugin>@development-skills`.
+   - In the ChatGPT desktop app: restart the app, open the Plugins Directory, select **Development Skills** and install the plugins you need.
+3. Install each dependency yourself. Codex does not install a plugin's dependencies. For `herdr-graph-engineering`, install `herdr` too.
+4. For `herdr-graph-engineering`, open `/hooks` and trust its hooks. Do this again after each install or update.
+5. Start a new chat, so Codex loads the skills.
+
+Marketplace installs keep the skills together with their scripts, references and templates.
 
 ### OpenCode
 
-OpenCode has no plugin marketplace for these. Install from a clone:
+OpenCode has no plugin marketplace for these plugins. Install from a clone:
 
-```bash
-git clone https://github.com/Zugruul/development-skills.git
-./development-skills/install-skills.sh opencode --global
-```
+1. Clone the repository:
 
-This links the skills of every maintained plugin and the OpenCode plugin of `herdr-graph-engineering` into `~/.config/opencode/` (`OPENCODE_CONFIG_DIR` and `XDG_CONFIG_HOME` are honoured). To update, run `git pull` in the clone, then the installer again, and restart OpenCode. Without `--global` it installs into the current project only.
+   ```bash
+   git clone https://github.com/Zugruul/development-skills.git
+   ```
 
-OpenCode names a skill without its plugin (`herdr:worktree` is `worktree`). It also reads `.claude/skills` and `.agents/skills`, so two skills never get the same name: when two plugins have a skill of one name, the second is installed as `<plugin>-<skill>`.
+2. Run the installer:
 
-### Skill directories (all three clients)
+   ```bash
+   ./development-skills/install-skills.sh opencode --global
+   ```
 
-The same installer also serves Claude Code and Codex, instead of their marketplaces:
+3. Restart OpenCode.
+
+The installer links the skills of every maintained plugin into `~/.config/opencode/`. It also links the OpenCode plugin of `herdr-graph-engineering`. It honours `OPENCODE_CONFIG_DIR` and `XDG_CONFIG_HOME`. Without `--global`, it installs into the current project only.
+
+OpenCode names a skill without its plugin: `herdr:worktree` is `worktree`. OpenCode also reads `.claude/skills` and `.agents/skills`. So when two plugins have a skill of one name, the installer installs the second as `<plugin>-<skill>`.
+
+### Skill folders (all three clients)
+
+The same installer also serves Claude Code and Codex, in place of their marketplaces:
 
 ```bash
 ./install-skills.sh all        # or: claude | opencode | codex; add --global for your user folders
 ```
 
 | Client | In a project | With `--global` | Marketplace alternative |
-|-|-|-|-|
+| --- | --- | --- | --- |
 | Claude Code | `.claude/skills/` | `~/.claude/skills/` | `.claude-plugin/marketplace.json` (also brings the hooks) |
 | Codex | `.agents/skills/` | `~/.agents/skills/` | `.agents/plugins/marketplace.json` (also brings the hooks) |
 | OpenCode | `.opencode/skills/` and `.opencode/plugins/` | `~/.config/opencode/` | none |
 
-It links, never copies, so edits are live (the one exception is the small pointer file for a duplicate name). Linked skill folders carry no hooks for Claude Code or Codex: use the marketplace for `herdr-graph-engineering` there. Use one way per client, not both. Set `DEV_SKILLS_PROJECT_ROOT` to target another project.
+- The installer links and never copies, so edits are live. The one exception is the small pointer file for a duplicate name.
+- Linked skill folders carry no hooks for Claude Code or Codex. Use the marketplace for `herdr-graph-engineering` there.
+- Set `DEV_SKILLS_PROJECT_ROOT` to install into another project.
+
+## First steps
+
+1. Open [Herdr](https://herdr.dev) and start your client in a pane.
+2. Ask for a skill by name, for example `herdr:status` (in OpenCode, `status`). It lists the live agents and open worktrees.
+3. For graph engineering, follow the quick start in [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md).
+4. For UI design, read [`ui-design`](plugins/ui-design/README.md).
 
 ## Update
 
-Refresh the marketplace listing, then update the installed plugin you need:
+### Claude Code
 
-```bash
-claude plugin marketplace update development-skills
-claude plugin update herdr@development-skills
-```
+1. Refresh the marketplace listing:
 
-In Claude Code's `/plugin` Installed view, **Update now** updates one plugin. Verify the installed copy, then reload plugins or start a new session. For Codex and OpenCode, see their install sections above.
+   ```bash
+   claude plugin marketplace update development-skills
+   ```
+
+2. Update the installed plugin:
+
+   ```bash
+   claude plugin update herdr@development-skills
+   ```
+
+3. Verify the installed copy. Then reload plugins or start a new session.
+
+In Claude Code's `/plugin` Installed view, **Update now** updates one plugin.
+
+### Codex
+
+1. Run `codex plugin marketplace list`. Confirm it includes `development-skills` in the same runtime and profile as the desktop's active skill path.
+2. Run `codex plugin marketplace upgrade development-skills`.
+3. Verify that the installed files changed.
+4. Restart the desktop app, or start a new chat.
+
+An empty CLI listing does not prove that the desktop has no plugin. Resolve the difference before you add or reinstall anything.
+
+### OpenCode
+
+1. Run `git pull` in the clone.
+2. Run the installer again: `./development-skills/install-skills.sh opencode --global`.
+3. Restart OpenCode.
+
+## Uninstall
+
+| Client | Command |
+| --- | --- |
+| Claude Code | `claude plugin uninstall <plugin>@development-skills` |
+| Codex | `codex plugin remove <plugin>@development-skills`, then start a new chat |
+| OpenCode and skill folders | Delete the links and pointer folders that `install-skills.sh` made in the client's `skills/` (and OpenCode's `plugins/`) folder |
+
+To remove the marketplace from Claude Code: `claude plugin marketplace remove development-skills`. This also uninstalls the plugins installed from it.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| A skill shows twice. | Two install methods for one client (marketplace and `install-skills.sh`). | Keep one method. Remove the other. |
+| In Codex, `herdr-graph-engineering` cannot find the `herdr` skills. | Codex does not install dependencies. | Run `codex plugin add herdr@development-skills`. |
+| In Codex, the hooks of `herdr-graph-engineering` do not run. | Codex runs plugin hooks only after you trust them. | Open `/hooks` and trust them. Do it again after an update. |
+| In Claude Code or Codex, the hooks of `herdr-graph-engineering` do not run after `install-skills.sh`. | Linked skill folders carry no hooks. | Install the plugin from the marketplace. |
+| In OpenCode, a skill has a `<plugin>-<skill>` name. | Two plugins have a skill of one name. | Use that name. |
+| After an update, the client uses the old skills. | The session still has the old plugin loaded. | Start a new session or chat. |
+| `install-skills.sh` refuses to write a path. | A file or folder there was not made by the installer. It never overwrites one. | Move that file or folder away, then run the installer again. |
+
+Each plugin's README has more troubleshooting for that plugin.
 
 ## Plugin details
 
 ### herdr
 
-Skills that teach an agent to use [Herdr](https://herdr.dev), the terminal
-workspace manager for AI coding agents: start worktrees and agents, prompt them
-without duplicates, listen to their work, and see what is running. It only
-teaches Herdr: no workflow of its own and no knowledge of other plugins. Thin
-over the `herdr` CLI, with three bash scripts for what the CLI cannot do in one
-call. See [herdr](plugins/herdr/README.md).
+Skills that teach an agent to use [Herdr](https://herdr.dev), the terminal workspace manager for AI coding agents. It starts worktrees and agents, prompts them without duplicates, listens to their work and shows what is running. It only teaches Herdr: no workflow of its own and no knowledge of other plugins. It is thin over the `herdr` CLI, with three bash scripts for what the CLI cannot do in one call. See [herdr](plugins/herdr/README.md).
 
 | Skill | Purpose |
-|---|---|
+| --- | --- |
 | `worktree` | Start a Herdr worktree after read-only checks and the user's approval, optionally with agents on it, each with a first prompt |
 | `agent` | Start an agent in an existing pane, retrying while the pane is busy, then send its first prompt |
 | `prompt` | Send a follow-up prompt with `herdr agent prompt --wait`, or relay the user's answer to a blocked agent; never submits the same text twice |
 | `listen` | Report what agents are doing, wait until one blocks or finishes, and surface its question, asking which agent or tab when unclear |
 | `status` | Read-only lists of live agents and the repository's open worktrees |
 
-```bash
-claude plugin install herdr@development-skills
-```
-
 ### herdr-graph-engineering
 
-Graph engineering on Herdr, kept thin. One orchestrator chat takes your ideas;
-each becomes a lane (its own worktree) running a small graph from a pattern
-(`solo`: implementer then a tests gate with bounded retries; `pair`: the same
-plus a second-opinion reviewer; `fast`: urgent fixes, on request, the draft pull
-request opens before the tests gate; `investigate`: a read-only report). Scripts decide what is ready and record results in one lane
-file per lane; the orchestrator checks evidence, opens a draft pull request when
-a lane is done, and asks you only when a lane needs you. **Requires the herdr
-plugin**, `jq`, `yq` and `git`. See
-[herdr-graph-engineering](plugins/herdr-graph-engineering/README.md).
+Graph engineering on Herdr, kept thin. One orchestrator chat takes your ideas. Each idea becomes a lane (its own worktree) that runs a small graph from a pattern:
+
+- `solo`: an implementer, then a tests gate with bounded retries.
+- `pair`: the same, plus a second-opinion reviewer.
+- `fast`: urgent fixes, on request; the draft pull request opens before the tests gate.
+- `investigate`: a read-only report.
+
+Scripts decide what is ready and record results in one lane file per lane. The orchestrator checks the evidence and records the draft pull request when a lane is done. It asks you only when a lane needs you. **It requires the `herdr` plugin**, `jq`, `yq` and `git`. See [herdr-graph-engineering](plugins/herdr-graph-engineering/README.md).
 
 | Skill | Purpose |
-|---|---|
+| --- | --- |
 | `orchestrate` | The one chat: route ideas into lanes and run them until their definition of done |
 | `display` | Opens or closes the Herdr graph panel next to the orchestrator (refresh, interval toggle, jump, answer), or prints the picture as text |
 | `concurrency` | Guidance for running many lanes at once; no limit by default, a cap only when you ask |
+| `settings` | Turns a setting on or off, or shows it, and holds the table of every setting |
+| `definition-of-lane-done` | Sets what done means for lanes, for the session, a repository or all repositories |
 | `afk` | While on, the orchestrator decides the safe things itself, records each and shows the list when you return |
 | `auto-merge` | While on (off by default), the orchestrator may merge a lane's pull request after its gate and reviews pass |
 | `auto-done` | While on (off by default), a finished lane's agent is disposed of without asking |
 | `auto-close` | While on (off by default), a DONE lane's worktree is removed without asking |
 | `force-close-lane` | Force-closes one lane from any state on your explicit word; the branch and a checkout with changes stay |
 | `auto-update` | While on (off by default), a merge in the repository the installed plugins come from updates them at once |
+| `auto-compact` | Compacts the orchestrator's chat by itself at a share of its context, 40% recommended |
+| `ignore-ci-gates` | While on, a failed or running GitHub CI check does not stop auto-merge |
+| `gate-policy` | Sets what must pass locally and on GitHub before a lane is done or landable |
 | `feedback-loop` | While on (off by default), lanes' lessons become improvement pull requests, never with task details |
-
-```bash
-claude plugin install herdr-graph-engineering@development-skills
-```
 
 ### ui-design
 
@@ -160,42 +229,44 @@ claude plugin install herdr-graph-engineering@development-skills
 ![](./docs/ui-mode-annotate.png)
 ![](./docs/ui-mode-accessibility.png)
 
-Mock a UI before it is built and let the human decide. The agent mocks 2–4
-genuinely different options at the target's real size and serves them on a
-local decision hub; the human picks, favorites, ticks aspects or annotates
-elements, and the answer comes straight back. Every page passes an
-accessibility audit in both themes (WCAG contrast, real semantics, target size,
-input purpose, axe-core), carries a `data-testid` on every control, and is
-translated when asked. Standalone: no workflow, tracker or other plugin; other
-skills call it by name. Needs `bash`, `jq`, `git` and `socat` (else `node` or `python3` for the hub). See
-[ui-design](plugins/ui-design/README.md).
+Mock a UI before it is built, and let the human decide. The agent mocks 2–4 different options at the target's real size. It serves them on a local decision hub. The human picks, favorites, ticks aspects or annotates elements, and the answer comes straight back.
+
+- Every page passes an accessibility audit in both themes: WCAG contrast, real semantics, target size, input purpose, axe-core.
+- Every control carries a `data-testid`.
+- Pages are translated when asked.
+- It is standalone: no workflow, tracker or other plugin. Other skills call it by name.
+- It needs `bash`, `jq`, `git` and `socat` (else `node` or `python3` for the hub).
+
+See [ui-design](plugins/ui-design/README.md).
 
 | Skill | Purpose |
-|---|---|
+| --- | --- |
 | `ui-mode` | Show or toggle Iterative UI mode (the human decides UIs, or the agent does) |
 | `ui-options` | Mock the options, gate them, ask on the hub, iterate until the human commits, record the pick |
 
-```bash
-claude plugin install ui-design@development-skills
-```
+## Work on this repository
 
-## Working on this repository
+1. Run the tests and checks:
 
-```bash
-bash plugins/herdr/tests/run-tests.sh                    # hermetic: runs against a stub herdr, no Herdr install needed
-bash plugins/herdr-graph-engineering/tests/run-tests.sh
-bash plugins/ui-design/tests/run-tests.sh                # hermetic: stub socat, the hub handler driven on stdin
-bash .github/tests/run-tests.sh                          # install-skills.sh, check-marketplaces.sh and the release scripts
-bash .github/scripts/check-marketplaces.sh               # the marketplace: manifests, sources, the three clients
-```
+   ```bash
+   bash plugins/herdr/tests/run-tests.sh                    # hermetic: runs against a stub herdr, no Herdr install needed
+   bash plugins/herdr-graph-engineering/tests/run-tests.sh
+   bash plugins/ui-design/tests/run-tests.sh                # hermetic: stub socat, the hub handler driven on stdin
+   bash .github/tests/run-tests.sh                          # install-skills.sh, check-marketplaces.sh and the release scripts
+   bash .github/scripts/check-marketplaces.sh               # the marketplace: manifests, sources, the three clients
+   ```
 
-To try your changes, point the marketplace at your clone instead. With a `directory` source, skill edits reach new sessions immediately (no version bump):
+2. To try your changes in Claude Code, point the marketplace at your clone. With a `directory` source, skill edits reach new sessions at once (no version bump):
 
-```bash
-claude plugin marketplace remove development-skills
-claude plugin marketplace add /path/to/development-skills
-```
+   ```bash
+   claude plugin marketplace remove development-skills
+   claude plugin marketplace add /path/to/development-skills
+   ```
 
-Removing a marketplace uninstalls the plugins installed from it, so reinstall the ones you need.
+3. Reinstall the plugins you need. Removing a marketplace uninstalls the plugins installed from it.
 
-The rules for agents and contributors are in [`AGENTS.md`](AGENTS.md), for Claude Code, Codex and OpenCode; [`CLAUDE.md`](CLAUDE.md) points to it. [`CHANGELOG.md`](CHANGELOG.md) is generated on `main`.
+## Read more
+
+- [`AGENTS.md`](AGENTS.md): the rules for agents and contributors, for Claude Code, Codex and OpenCode. [`CLAUDE.md`](CLAUDE.md) points to it.
+- [`CHANGELOG.md`](CHANGELOG.md): generated on `main`.
+- Each plugin's README: its quick start, its `## Clients` section and its reference.
