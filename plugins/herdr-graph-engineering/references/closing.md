@@ -24,7 +24,7 @@ What you do for each check of the pattern's done list; the engine does the rest:
 
 - `{gate: <node>}`: nothing; the engine reads the gate's result.
 - `draft-pr`: the lane's draft pull request, which its implementer opened. Check it as the **pr node** step says (section 3), and its title and body as above. Record it: `lane.sh set --key pr --value <its url>`. No pull request, or a branch head it does not have: send the implementer back.
-- `report`: show the user the report file's answer in a few lines, with its path.
+- `report`: show the user the report file's answer in a few lines, with its path. The engine records a finished investigator's or planner's pass itself when its report file exists (`DID <lane> recorded <node> pass <report>`), and the report check moves the lane to DONE.
 - `{human: <question>}`: ask the user (a `DO <lane> ask` line). While AFK and auto-merge are on for the lane, decide it at once instead, as the `settings` skill's `afk` section, "Human nodes while AFK and auto-merge are on" says.
 - `posted-review`: section "Reviews" below passed for every pull request of the lane.
 
@@ -56,7 +56,11 @@ Only `engine.sh close --lane L --repo R [--yes]` closes a lane, and only a DONE 
 
 An investigate lane never closes by itself, even with auto-close on: it stays DONE until the user closes it (`engine.sh close --yes`), which also disposes of its agent.
 
+**Action items.** When an investigate lane is DONE, the engine reads the `## Action items` section of its report (`roles/investigator.md`): one line per item, `- <kind> | <title> | <why> | <target lane or ->`, with kind `new-lane`, `add-to-lane`, `handoff-doc` or `other`. It adds one session need per item, once (`session.sh add --list needs --lane L --ref <report>`, with a prompt to act on it), and prints `DID <lane> N action item(s) added to NEEDS YOU`. The user starts a lane for an item, hands it off or dismisses it (`[x]`, or `session.sh del --list needs --id N`). The DONE lane shows `N action items open` until none is left. Ask the close question as usual; a close does not remove the items.
+
 An unfinished lane (any open state, also paused) ends only when the user says so: record their words (`lane.sh answer` or `lane.sh note`), then `engine.sh close --lane L --repo R --abandon --yes --text "<why, in their words>"`. It releases the lane's owned resources like any close, never removes a checkout with changes (it stops and says why), keeps the branch and leaves the pull request as it is. Never move a lane file by hand.
+
+A lane whose definition of done can never be met (a plan-only lane whose pattern wants a draft pull request) moves to DONE only when the user says so: `engine.sh done --lane L --repo R --yes --text "<why, in their words>"`. It records their words on the lane (`user_done`); the close is then the usual one above. A lane gets a new name with `lane.sh rename --lane OLD --to NEW --repo R`: its file, its per-lane folders, its session settings and the other lanes that wait for it by name move with it; its agents, tabs, worktree and branch keep their names.
 
 ### Force close
 

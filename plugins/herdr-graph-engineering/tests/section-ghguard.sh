@@ -77,15 +77,16 @@ check "and no gh call was even tried (gh-refused.log)" "[0]" "[$(grefused | grep
 
 echo "== gh guard: test 2, the panel makes no gh call =="
 gclear
-out="$(gx panel --frame --width 100 2>&1)"
-check "the panel frame draws the lanes" "l1" "$out"
+# the Ink panel's bash side (#689 removed the bash panel): its lane folders and the cached view
+check "the Ink panel's sources name the lane folder" "herdr-graph" "$(gx panel-sources 2>&1)"
+check "the cached view the panel reads holds the lanes" "l1" "$(gx status --json --cached 2>&1)"
 gx notify tick >/dev/null 2>&1; gidle
 for a in next-needs-me restore refresh; do gx panel-action "$a" >/dev/null 2>&1; done
 gx panel-action worktree-removed >/dev/null 2>&1
 out="$(GRAPH_URL="https://github.com/o/r/pull/3" BROWSER=true gx popup viewer </dev/null 2>&1)"
 check "the viewer shows the cached pull request" "facts from the cache" "$out"
 gidle
-check "panel frame, notify tick, panel actions and the viewer: gh.log is empty" "[0]" "[$(glog | grep -c .)]"
+check "panel sources and view, notify tick, panel actions and the viewer: gh.log is empty" "[0]" "[$(glog | grep -c .)]"
 check "and no gh call was even tried" "[0]" "[$(grefused | grep -c .)]"
 check "the refresh key leaves a request for the loop, no call" "yes" "$([ -f "$G_STATE/herdr-graph/gh/refresh.request" ] && echo yes || echo no)"
 

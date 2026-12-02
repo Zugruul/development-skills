@@ -207,6 +207,58 @@ check_absent "and never closes it" "workspace close w-rp" "$(cat "$W_TMP/calls.l
 check "the entry is not recorded released" "owned" "$(wl rp '.owned[] | select(.kind == "worktree") | .status')"
 check "the lane stays done" "done" "$(wl rp .state)"
 
+echo "== owned: the close closes the lane's workspace only when it is empty =="
+wsl() { # lane: a done lane that owns workspace w-<lane>
+    wdone "$1"
+    ow lane own --repo "$W_REPO" --lane "$1" --kind workspace --id x --workspace "w-$1" >/dev/null
+}
+wsp() { # workspace extra-jq: the workspace listed, with its root tab, then the extra state
+    wst "$(jq -cn --arg w "$1" "{workspaces: [{workspace_id: \$w}], pane_list: [{pane_id: \"\(\$w):p1\", tab_id: \"\(\$w):t1\", workspace_id: \$w}]} | ${2:-.}")"
+}
+wsl es; wsp w-es
+out="$(ow engine close --repo "$W_REPO" --lane es --yes 2>&1)"; rc=$?
+check_rc "an empty workspace: closed" 0 "$rc"
+check "the empty workspace is closed" "workspace close w-es" "$(cat "$W_TMP/calls.log")"
+check "and the entry released" "workspace closed" "$(wl es '.owned[] | select(.kind == "workspace") | .how')"
+wsl fa; wsp w-fa '.agents = {o: {name: "claude-other", pane_id: "w-fa:p2", tab_id: "w-fa:t1", workspace_id: "w-fa", agent_status: "working"}}'
+out="$(ow engine close --repo "$W_REPO" --lane fa --yes 2>&1)"; rc=$?
+check_rc "a foreign agent in the workspace: the lane still closes" 0 "$rc"
+check_absent "the workspace with a foreign agent is kept" "workspace close w-fa" "$(cat "$W_TMP/calls.log")"
+check "the entry says why" "kept open: agent claude-other works in it" "$(wl fa '.owned[] | select(.kind == "workspace") | .how')"
+wsl ft; wsp w-ft '.pane_list += [{pane_id: "w-ft:p5", tab_id: "w-ft:t5", workspace_id: "w-ft"}]'
+out="$(ow engine close --repo "$W_REPO" --lane ft --yes 2>&1)"; rc=$?
+check_absent "a tab the lane does not own keeps the workspace" "workspace close w-ft" "$(cat "$W_TMP/calls.log")"
+check "the entry names the tab" "tab w-ft:t5 is not the lane's" "$(wl ft '.owned[] | select(.kind == "workspace") | .how')"
+wsl or; wsp w-or
+mkdir -p "$W_TMP/xs/herdr-graph/sessions" && printf 'session: o\npane: "w-or:p1"\n' >"$W_TMP/xs/herdr-graph/sessions/o.yaml"
+out="$(XDG_STATE_HOME="$W_TMP/xs" ow engine close --repo "$W_REPO" --lane or --yes 2>&1)"; rc=$?
+check_rc "the orchestrator's workspace: the lane still closes" 0 "$rc"
+check_absent "the orchestrator's own workspace is never closed" "workspace close w-or" "$(cat "$W_TMP/calls.log")"
+check "the entry says why" "kept open: the orchestrator's own workspace" "$(wl or '.owned[] | select(.kind == "workspace") | .how')"
+wrm wa "$(jq -cn --argjson ws "$(wleft wa)" '{workspaces: $ws, agents: {o: {name: "claude-other", pane_id: "w-wa:p2", workspace_id: "w-wa", agent_status: "idle"}}}')"
+out="$(ow engine close --repo "$W_REPO" --lane wa --yes 2>&1)"; rc=$?
+check_rc "worktree removed, a foreign agent in the workspace herdr left: closed" 0 "$rc"
+check_absent "that workspace is kept" "workspace close w-wa" "$(cat "$W_TMP/calls.log")"
+check "the entry says why" "worktree removed; workspace kept open: agent claude-other" "$(wl wa '.owned[] | select(.kind == "worktree") | .how')"
+
+echo "== owned: a tick closes the empty workspaces that closed lanes left open =="
+wclosed() { # lane: a lane closed by hand, its workspace entry still owned
+    wsl "$1"; ow lane node --repo "$W_REPO" --lane "$1" --node investigate --status "done" >/dev/null 2>&1
+    yq -i '.state = "closed"' "$W_DIR/$1.yaml" && mv "$W_DIR/$1.yaml" "$W_DIR/closed/$1.yaml"
+}
+wclosed sw; wclosed sk
+wst "$(jq -cn '{workspaces: [{workspace_id: "w-sw"}, {workspace_id: "w-sk"}],
+    pane_list: [{pane_id: "w-sw:p1", tab_id: "w-sw:t1", workspace_id: "w-sw"}, {pane_id: "w-sk:p1", tab_id: "w-sk:t1", workspace_id: "w-sk"}],
+    agents: {o: {name: "claude-other", pane_id: "w-sk:p1", workspace_id: "w-sk", agent_status: "idle"}}}')"
+sum="$(cksum <"$W_DIR/closed/sw.yaml")"
+out="$(ow engine tick --repo "$W_REPO" 2>&1)"
+check "the sweep closes the empty workspace" "workspace close w-sw" "$(cat "$W_TMP/calls.log")"
+check "and says so" "DID sw closed workspace w-sw left open by the closed lane" "$out"
+check_absent "a workspace with a live agent stays" "workspace close w-sk" "$(cat "$W_TMP/calls.log")"
+check "the closed lane file is unchanged" "$sum" "$(cksum <"$W_DIR/closed/sw.yaml")"
+: >"$W_TMP/calls.log"; ow engine tick --repo "$W_REPO" >/dev/null 2>&1
+check_absent "a second tick closes nothing more" "workspace close" "$(cat "$W_TMP/calls.log")"
+
 echo "== owned: git cannot delete its record folder because another tool left a folder there =="
 wlo() { # lane mode: a done lane whose real worktree herdr removes, but git keeps .git/worktrees/<name>
     wtl "$1"
@@ -265,6 +317,24 @@ ow lane own --repo "$W_REPO" --lane su --kind worktree --entry "$n" --transferre
 check "the user's keep it: transferred, the lane closes" "CLOSED su" "$(ow engine close --repo "$W_REPO" --lane su --yes 2>&1)"
 check "nothing removed" "1" "$([ -d "$W_TMP/wt-su" ] && echo 1 || echo 0)"
 check "the branch is kept" "feat/su" "$(git -C "$W_REPO" branch --list feat/su | tr -d ' *+')"
+# a squash merge leaves the branch's commits off main: pushed means on origin/<branch>, or in the
+# recorded PR head once the remote branch is deleted; the recorded head may be older than the branch
+wsafe sq; git -C "$W_TMP/wt-sq" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a
+yq -i ".facts.pr.headRefOid = \"$(git -C "$W_TMP/wt-sq" rev-parse HEAD)\"" "$W_DIR/sq.yaml"
+for m in b c d; do git -C "$W_TMP/wt-sq" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$m"; done
+git -C "$W_REPO" update-ref refs/remotes/origin/feat/sq "$(git -C "$W_TMP/wt-sq" rev-parse HEAD)"
+out="$(ow engine close --repo "$W_REPO" --lane sq --yes 2>&1)"
+check "squash-merged, the branch equal to origin/<branch> beyond the PR head: the close goes on" "CLOSED sq" "$out"
+check_absent "no commit counted as not pushed" "not pushed" "$out"
+wsafe sx; git -C "$W_TMP/wt-sx" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a
+yq -i ".facts.pr.headRefOid = \"$(git -C "$W_TMP/wt-sx" rev-parse HEAD)\"" "$W_DIR/sx.yaml"
+out="$(ow engine close --repo "$W_REPO" --lane sx --yes 2>&1)"
+check "the remote branch deleted after the merge, the commits in the PR head: the close goes on" "CLOSED sx" "$out"
+wsafe sy; git -C "$W_TMP/wt-sy" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a
+git -C "$W_REPO" update-ref refs/remotes/origin/feat/sy "$(git -C "$W_TMP/wt-sy" rev-parse HEAD)"
+yq -i ".facts.pr.headRefOid = \"$(git -C "$W_TMP/wt-sy" rev-parse HEAD)\"" "$W_DIR/sy.yaml"
+git -C "$W_TMP/wt-sy" -c user.name=t -c user.email=t@t commit -q --allow-empty -m local
+check "a commit beyond origin/<branch> and the PR head: kept" "worktree kept: 1 commit(s) not pushed" "$(ow engine close --repo "$W_REPO" --lane sy --yes 2>&1)"
 
 echo "== owned: an unfinished lane ends only on the user's word (close --abandon) =="
 git -C "$W_REPO" branch feat/ab

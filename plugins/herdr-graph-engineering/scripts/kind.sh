@@ -144,9 +144,12 @@ fi
 [ -z "$not" ] || [ "$pick" != "$not" ] || echo "SAME-KIND: $pick is also the implementer's kind; the report must say this review was same-model"
 
 args=""
+# claude: the lane settings (no idle compaction, no autocompact override; see src/common.sh).
+# Codex and OpenCode have no idle compaction and get no override from here: their arguments stay.
+[ "$pick" != claude ] || args="--settings $LANE_CLAUDE_SETTINGS"
 if [ -n "$model" ]; then
     case "$pick" in
-        claude) args="--model $model" ;;
+        claude) args="$args --model $model" ;;
         opencode | codex) args="-m $model" ;;
     esac
 fi

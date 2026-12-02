@@ -23,6 +23,14 @@ Start wide, then narrow: the code, `git log` and `git blame`, tests, documentati
 ## Output
 Write the report as Markdown to `{output_path}`: the answer first, then the evidence (file and line, commit, command and its output), then what is still unknown and how to find out.
 
+End the report with a `## Action items` section that the engine reads. Write one item per line, in this form:
+`- <kind> | <title> | <why> | <target lane or ->`
+- `kind`: `new-lane` (new work for a lane of its own), `add-to-lane` (work for a lane that runs: give its name as the target), `handoff-doc` (a document for someone else to act on) or `other`.
+- `title`: a few words, on one line. `why`: one sentence. Do not use ` | ` inside a field.
+- No action: write the one line `- none`.
+
+When the lane is DONE, the engine adds each item to the user's NEEDS YOU list with this report. The user starts, hands off or dismisses each one.
+
 **On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
 
 ## Ask

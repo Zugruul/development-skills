@@ -25,10 +25,12 @@ elane() { # lane pattern [lane.sh new args]: a lane whose checkout the engine ow
 
 echo "== start: test_engine_starts_agent (E.5, S3) =="
 elane s1 solo
-out="$(es engine start --repo "$E_REPO" --lane s1 --node impl 2>&1)"; rc=$?
+out="$(export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40; es engine start --repo "$E_REPO" --lane s1 --node impl 2>&1)"; rc=$?
 check_rc "engine.sh start starts the node" 0 "$rc"
 check "a tab in the lane's workspace" "tab create --workspace w-s1" "$(cat "$E_TMP/calls.log")"
 check "then the agent, of the kind kind.sh picks" "agent start claude-s1-impl --kind claude" "$(cat "$E_TMP/calls.log")"
+check_absent "an override the orchestrator inherits never reaches the lane agent" "inherited CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" "$(cat "$E_TMP/calls.log")"
+check "the lane agent starts with the override cleared" "-- --settings {\"idleCompaction\":false,\"env\":{\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\":\"\"}}" "$(grep 'agent start claude-s1-impl' "$E_TMP/calls.log")"
 check "the tab and the agent are owned, each intent first" "own tab creating|own tab entry 2: created|own agent creating|own agent entry 3: created" "$(el s1 '[.history[] | capture("(?<o>own (tab|agent) (creating|entry [0-9]+: created))").o] | join("|")')"
 check "the agent entry has its pane" "claude-s1-impl w-s1:p12" "$(el s1 '.owned[] | select(.kind == "agent") | "\(.name) \(.pane)"')"
 check "the node runs with its agent, tab and kind" "running claude-s1-impl w-s1:t2 claude" "$(el s1 '.nodes.impl | "\(.status) \(.agent) \(.tab) \(.kind)"')"
@@ -84,6 +86,19 @@ brief="$(jq -r --arg a "$(el p2 .nodes.review.agent)" '.agents[$a].last_prompt' 
 check "without a ref: the need's newest report" "- plan: $E_DIR/reports/p2-plan-20260102T000000.md" "$brief"
 # a node with no needs gets no inputs section
 check_absent "a node without needs: no inputs section" "## Inputs" "$(jq -r '.agents["claude-s1-impl"].last_prompt' "$E_TMP/state.json" 2>/dev/null)"
+
+echo "== start: a fast lane's implementer brief says to push and open the draft pull request, with its run id =="
+elane f1 fast
+es engine start --repo "$E_REPO" --lane f1 --node impl >/dev/null 2>&1
+brief="$(jq -r '.agents["claude-f1-impl"].last_prompt' "$E_TMP/state.json" 2>/dev/null)"
+check "the fast brief has a pull request section" "## Pull request"$'\n'"You open the draft pull request" "$brief"
+check "it pushes the lane branch" 'git push -u origin HEAD:refs/heads/feat/f1' "$brief"
+check "and opens the draft pull request" "gh pr create --draft" "$brief"
+check "the brief gives the node's run id" "Run id: $(el f1 .nodes.impl.run)" "$brief"
+check "the run id is a real one" "true" "$(el f1 '(.nodes.impl.run // "") != ""')"
+check "the brief text stays last" "## Brief" "$(sed -n '/^## Pull request/,$p' <<<"$brief" | grep '^## ' | tail -1)"
+check_absent "a solo implementer (no pr node) gets no pull request section" "You open the draft pull request" "$(cat "$(find "$E_DIR/reports" -name 's1-impl-*.brief.md' | head -1)")"
+check "the solo brief gives its run id too" "Run id: " "$(cat "$(find "$E_DIR/reports" -name 's1-impl-*.brief.md' | head -1)")"
 
 echo "== start: the tick starts a ready agent node =="
 elane s4 solo

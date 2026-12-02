@@ -28,6 +28,8 @@ export interface PanelState {
   readonly detailScroll: number;
   readonly popup: Popup | null;
   readonly message: string;
+  /** The id of the PR row under the mouse pointer, or null. */
+  readonly hoverId: string | null;
 }
 
 export type Effect =
@@ -72,6 +74,7 @@ export const INITIAL: PanelState = {
   detailScroll: 0,
   popup: null,
   message: '',
+  hoverId: null,
 };
 
 const WHEEL_STEP = 3;
@@ -251,6 +254,10 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'wheel':
       return [{...state, scroll: clampScroll(state.scroll + intent.lines * WHEEL_STEP, ctx.rows.length, ctx.listHeight)}, null];
     case 'click': return click(state, intent.line, intent.col, ctx);
+    case 'hover': {
+      const hoverId = hoverAt(state, intent.line, intent.col, ctx);
+      return [hoverId === state.hoverId ? state : {...state, hoverId}, null];
+    }
     case 'text': case 'erase': case 'submit':
       return [state, null];
   }
@@ -277,6 +284,14 @@ function click(state: PanelState, line: number, col: number, ctx: Context): [Pan
   if (target.kind === 'title' && state.mode === 'list' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
   // A second click on the selected row acts on it, as Enter does.
   return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
+}
+
+/** The id of the PR row at a list line and column, or null: the hover style shows on that row only. */
+function hoverAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
+  const {listRows, listWidth} = ctx.layout;
+  if (line < 0 || line >= listRows || col < 0 || col >= listWidth) return null;
+  const row = ctx.rows[listScroll(state, ctx) + line];
+  return row?.kind === 'pr' ? row.id : null;
 }
 
 /**

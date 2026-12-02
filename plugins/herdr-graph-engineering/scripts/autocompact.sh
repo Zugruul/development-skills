@@ -7,11 +7,15 @@
 #   print (default)  how to turn it on for Claude Code, Codex and OpenCode; changes nothing
 #   --write          Claude Code only: set env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE in
 #                    DIR/.claude/settings.local.json (DIR: --dir, else the current folder), a
-#                    backup first; never the home folder (that would be the global settings)
+#                    backup first; never the home folder (that would be the global settings), and
+#                    never a folder in or above the Herdr worktrees or above another worktree of the
+#                    repository (lane agents start there)
 #   check            in the running chat: is Claude Code set to compact at N% or earlier
 #   on [N]           the same as print --write: N% (default 40) in DIR/.claude/settings.local.json
 #   off              remove the variable from that file, a backup first (no file, no variable: nothing)
 #   status           the running chat (check) and what that file holds; changes nothing, exit 0
+#                    it also reports the variable in the global ~/.claude/settings.json and in the
+#                    Herdr server's environment (Linux /proc), each with the fix
 #   --pct N          the share of the context, 1 to 100, default 40
 #   --window TOKENS  Codex's context window, to turn the share into its token limit (default 400000)
 # Exit codes: 0 ok (check: on), 1 off, unknown or not written, 2 usage.
@@ -102,6 +106,47 @@ not_home() {
     [ "$(cd "$dir" && pwd -P)" != "$home" ] || die "refusing $settings: in the home folder this is the global Claude Code settings; pick the folder the orchestrator starts in (--dir), nothing was changed"
 }
 
+# not_lanes: refuse a folder whose settings lane agents would read: one in or above the Herdr
+# worktrees, or one above another worktree of the repository (only the orchestrator compacts early)
+not_lanes() {
+    local d root w
+    d="$(cd "$dir" && pwd -P)"
+    root="$HOME/.herdr/worktrees"
+    [ ! -d "$root" ] || root="$(cd "$root" && pwd -P)"
+    case "$d/" in "$root/"*) die "refusing $settings: this folder is in the Herdr worktrees, where lane agents start; pick the folder only the orchestrator starts in (--dir), nothing was changed" ;; esac
+    case "$root/" in "$d/"*) die "refusing $settings: this folder holds the Herdr worktrees, where lane agents start; pick the folder only the orchestrator starts in (--dir), nothing was changed" ;; esac
+    while IFS= read -r w; do
+        [ -d "$w" ] || continue
+        w="$(cd "$w" && pwd -P)"
+        case "$w" in "$d"/*) die "refusing $settings: this folder holds the worktree $w, where a lane agent may start; pick the folder only the orchestrator starts in (--dir), nothing was changed" ;; esac
+    done < <(git -C "$d" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
+}
+
+# global_and_herdr: report the variable where every chat, lane agents too, would get it
+global_and_herdr() {
+    local g v p proc="${HERDR_GRAPH_PROC:-/proc}" found=0
+    g="$HOME/.claude/settings.json"
+    v="$(jq -r --arg v "$VAR" '.env[$v] // ""' "$g" 2>/dev/null)" || v=""
+    if [ -n "$v" ]; then
+        echo "GLOBAL SETTINGS $VAR=$v in $g: every Claude Code chat gets it. Fix: remove it from the env block there, then run bash $HERE/autocompact.sh on in the orchestrator's folder"
+    else
+        echo "GLOBAL SETTINGS not set in $g"
+    fi
+    if [ ! -d "$proc" ]; then
+        echo "HERDR ENV UNKNOWN: no $proc here; check the shell profile that starts Herdr for $VAR"
+        return 0
+    fi
+    for p in "$proc"/[0-9]*; do
+        [ "$(cat "$p/comm" 2>/dev/null)" = herdr ] || continue
+        tr '\0' ' ' <"$p/cmdline" 2>/dev/null | grep -q ' server' || continue
+        v="$(tr '\0' '\n' <"$p/environ" 2>/dev/null | sed -n "s/^$VAR=//p" | head -1)"
+        [ -n "$v" ] || continue
+        found=1
+        echo "HERDR ENV $VAR=$v in the Herdr server (pid ${p##*/}): its panes inherit it. Fix: remove it from the shell profile, run herdr server stop, then start herdr again (lane agents of kind claude start with it cleared)"
+    done
+    [ "$found" -eq 1 ] || echo "HERDR ENV not set in the Herdr server"
+}
+
 if [ "$cmd" = status ]; then
     require_tools jq
     check_chat
@@ -112,6 +157,7 @@ if [ "$cmd" = status ]; then
     else
         echo "LOCAL SETTINGS not set in $settings"
     fi
+    global_and_herdr
     exit 0
 fi
 
@@ -137,6 +183,7 @@ fi
 if [ "$write" -eq 1 ]; then
     require_tools jq
     not_home
+    not_lanes
     read_settings
     if [ "$(jq -r --arg v "$VAR" '.env[$v] // ""' <<<"$cur")" = "$pct" ]; then
         echo "ALREADY SET $VAR=$pct in $settings"

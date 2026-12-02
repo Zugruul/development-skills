@@ -41,6 +41,9 @@
 #   notify.sh answered --repo R --lane L --node N  (lane.sh answer) the node's question is acknowledged
 #   notify.sh gate --repo R --lane L --node N     a gate that ran in its tab recorded itself: an event
 #                                      until the lane is written again
+#   notify.sh recorded --repo R --lane L --node N  (engine.sh tick) the engine recorded a finished
+#                                      RESULT itself (reason recorded-<result>): an event until the
+#                                      lane is written again
 # Reasons that need more than "look" (list shows the text with each):
 #   held              a merged lane stays open for the unmet extra done criteria named: meet
 #                     each, check it, lane.sh done-extra --met N; or ask the user
@@ -81,9 +84,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # (engine.sh); a busy tick runs once more for them instead
 export HERDR_GRAPH_EVENT=1
 
-USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate [options] (see the header of notify.sh)"
+USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded [options] (see the header of notify.sh)"
 cmd="${1:-}"
-case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate) shift ;; *) usage "$USAGE" ;; esac
+case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded) shift ;; *) usage "$USAGE" ;; esac
 session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -148,4 +151,7 @@ answered)
 gate)
     if [ -z "$repo" ] || [ -z "$lane" ] || [ -z "$node" ]; then usage "notify.sh gate --repo R --lane L --node N"; fi
     gate_event "$repo" "$lane" "$node" ;;
+recorded)
+    if [ -z "$repo" ] || [ -z "$lane" ] || [ -z "$node" ]; then usage "notify.sh recorded --repo R --lane L --node N"; fi
+    gate_event "$repo" "$lane" "$node" recorded ;;
 esac

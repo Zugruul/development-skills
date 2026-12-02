@@ -57,6 +57,66 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.64.1 — 2026-12-02
+
+- fix(herdr-graph-engineering): lane agents never compact while idle or at the orchestrator's share (#715) (`4cb0729d`)
+
+### v0.64.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): gate-policy setting and skill for local and remote gates (#714) (`b7b1b46f`)
+
+### v0.63.2 — 2026-12-02
+
+- fix(herdr-graph-engineering): prune keeps one pair per lane and does not wait for feedback (#713) (`40e09cf6`)
+
+### v0.63.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): close counts a commit unpushed only when off origin/<branch> and the PR head (#711) (`a608926a`)
+
+### v0.63.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): auto-ask setting puts new NEEDS YOU items to the user at once (#710) (`233d6494`)
+
+### v0.62.8 — 2026-12-02
+
+- fix(herdr-graph-engineering): record finished implementers, keep ticks short (#709) (`8a11fd88`)
+
+### v0.62.7 — 2026-12-01
+
+- fix(release): semver.yml bumps from the push base, never twice (#699) (`eaf135e2`)
+
+### v0.62.6 — 2026-12-01
+
+- fix(herdr-graph-engineering): orchestrate skill under 25 KB, asserter step line (#708) (`fc2223b2`)
+
+### v0.62.5 — 2026-12-01
+
+- fix(herdr-graph-engineering): close a lane's empty Herdr workspace (#707) (`fb711815`)
+
+### v0.62.4 — 2026-12-01
+
+- fix(ui-design): hub fallback server without socat, orchestrator preflight for socat (#703) (`4731785d`)
+
+### v0.62.3 — 2026-12-01
+
+- fix(herdr-graph-engineering): record finished investigations, action items to NEEDS YOU (#696) (`3bed6300`)
+
+### v0.62.2 — 2026-12-01
+
+- fix(herdr-graph-engineering): panel PR references look and act like links (#702) (`6a0cb51d`)
+
+### v0.62.1 — 2026-12-01
+
+- fix(herdr-graph-engineering): browser-check video uses Playwright's bundled ffmpeg (#701) (`e7f38a99`)
+
+### v0.62.0 — 2026-12-01
+
+- feat(herdr-graph-engineering): hotfix lane type (#700) (`c8365625`)
+
+### v0.61.0 — 2026-12-01
+
+- fix(herdr-graph-engineering): main green, #668 tests, test loops, stuck causes 8, 10, 11 (#695) (`6e093b91`)
+
 ### v0.60.2 — 2026-12-01
 
 - fix(herdr-graph-engineering): show settings on OpenCode session start, add prune and auto-compact (#694) (`c052abbc`)
@@ -430,6 +490,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - refactor(herdr): pure herdr plugin, herdr-simple-orchestrate, new AGENTS.md #noclickup (#590) (`b16637a5`)
 
 ## ui-design
+
+### v0.2.1 — 2026-12-01
+
+- fix(ui-design): hub fallback server without socat, orchestrator preflight for socat (#703) (`4731785d`)
 
 ### v0.2.0 — 2026-11-27
 

@@ -137,6 +137,11 @@ rm -f "$V_DIR/claims/w/investigate.json" "$V_TMP/w-out.md.result.json"
 vkind() { rm -f "$V_DIR/live.json" "$V_DIR/busy.json"; vst "$(vagent idle "$2" | jq -c --arg k "$1" '.agents.a.agent = $k')"; vdrift; }
 vclaude() { printf '⏺ The build runs in the background.\n\n%s\n\n────────────────────────\n❯ \n────────────────────────\n  %s' "$1" "$2"; }
 check "claude: shells still running" "NO DRIFT" "$(vkind claude "$(vclaude '✻ Cooked for 3m 2s · 2 shells still running' '⏵⏵ bypass permissions on')")"
+# the event path (drift.sh --quiet) judged a verdict: its last read rebuilds view.json with it
+rm -f "$V_DIR/live.json" "$V_DIR/busy.json" "$V_DIR/view.json"
+vst "$(vagent idle "$(vclaude '✻ Cooked for 3m 2s · 2 shells still running' '⏵⏵ bypass permissions on')" | jq -c '.agents.a.agent = "claude"')"
+vs drift --repo "$V_REPO" --quiet >/dev/null
+check "drift.sh --quiet: the cached view carries the busy verdict" "true" "$(vs status --json --cached --repo "$V_REPO" | jq -r '.[] | select(.lane == "w") | .nodes[] | select(.bgkey != "") | .background')"
 check "claude: one shell in the footer" "NO DRIFT" "$(vkind claude "$(vclaude '✻ Brewed for 9s' '⏵⏵ accept edits on · 1 shell · ↓ to manage')")"
 check "claude: a background agent" "NO DRIFT" "$(vkind claude "$(vclaude '✻ Waiting for 1 background agent to finish' '? for shortcuts')")"
 check "claude: no background work is stopped" "stopped: claude-w" "$(vkind claude "$(vclaude '✻ Cooked for 3m 2s' '⏵⏵ bypass permissions on')")"
