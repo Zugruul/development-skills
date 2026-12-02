@@ -10,7 +10,7 @@ import {laneKey} from '../src/model/derive.js';
 import {detailLines} from '../src/model/detail-lines.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {lineText, type Line} from '../src/model/lines.js';
-import {median, overviewLine, slowNode, statsLines} from '../src/model/stats.js';
+import {hourlyBuckets, median, overviewLine, slowNode, statsLines} from '../src/model/stats.js';
 import {timeLines} from '../src/model/time-lines.js';
 import type {GraphNode, Lane, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
@@ -180,6 +180,23 @@ test('stats popup: the sparkline aligns lanes by their hour; a lane whose view i
   assert.match(t, /▒/, 'the newest hour of the older lane is unknown');
   const stale = snapOf([entry('a')], '2026-06-15T16:10:00Z');
   assert.match(text(statsLines({...stale, writtenAt: NOW}, 80)), /as of 14:30/);
+});
+
+test('stats popup: views on both sides of a 30-minute clock change: a bucket that straddles two hours with runs leaves both hours unknown, never a guess', () => {
+  // lane b's view was written before a 30-minute change (Lord Howe): its hours start 1,800 s before lane a's
+  const half = {...WIN, hour_start: WIN.hour_start - 1800};
+  const b7 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7];
+  const r = hourlyBuckets(snapOf([entry('a'), entry('b', {stats_window: half, runs_hourly: b7})]).lanes);
+  assert.deepEqual(r?.counts, [0, 0, 0, 0, 0, 0, 0, 1, 0, 1, null, null], 'b\'s 7 runs may be in either hour 10 or hour 11');
+  // the newer view is the misaligned one: each of a's runs makes the two hours it straddles unknown
+  const later = {...WIN, hour_start: WIN.hour_start + 1800};
+  const r2 = hourlyBuckets(snapOf([entry('a'), entry('b', {stats_window: later, runs_hourly: Array(12).fill(0)})]).lanes);
+  assert.deepEqual(r2?.counts, [0, 0, 0, 0, 0, 0, null, null, null, null, null, null]);
+  // zero buckets carry no doubt: an empty misaligned lane adds nothing and hides nothing but the hour it lacks
+  const r3 = hourlyBuckets(snapOf([entry('a'), entry('b', {stats_window: half, runs_hourly: Array(12).fill(0)})]).lanes);
+  assert.deepEqual(r3?.counts, [0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, null]);
+  const t = text(statsLines(snapOf([entry('a'), entry('b', {stats_window: half, runs_hourly: b7})]), 80));
+  assert.match(t, /▒ an hour that a lane's view does not cover, or splits at a clock change/);
 });
 
 test('overview strip: section counts and the oldest ask; fits 40 columns; a question never put to the user is marked *', () => {
