@@ -173,3 +173,28 @@ test('keys: Enter and Tab in one burst with letters keep their meaning', () => {
   assert.deepEqual(keysToIntents('j\t', NO_KEY, 'list'), [{type: 'move', delta: 1}, {type: 'tab', delta: 1}]);
   assert.deepEqual(keysToIntents('y\r', NO_KEY, 'popup'), [{type: 'submit'}, {type: 'submit'}]);
 });
+
+test('wide pane, list mode: clicks in the preview body, on the divider and below the list never act on a list row', () => {
+  const s = run(INITIAL, {type: 'nextNeeds'});
+  const layout = panelLayout(130, 20, 'list');
+  const d = layout.detail;
+  assert.ok(d && d.left > layout.listWidth, 'the preview is right of the list');
+  const ctx = {...ctxFor(s), layout};
+  // a click in the preview body, on the line of a lane row, twice: same state, no effect
+  const laneLine = ctx.rows.findIndex((r) => r.kind === 'lane' && r.lane.lane === 'flaky-login-test') - listScroll(s, ctx);
+  assert.ok(laneLine >= 0 && laneLine < layout.listRows, 'flaky-login-test is a visible list row');
+  for (const col of [d.left, d.left + 5, d.left + d.width - 1]) {
+    const [once, e1] = update(s, {type: 'click', line: laneLine, col}, ctx);
+    const [twice, e2] = update(once, {type: 'click', line: laneLine, col}, ctx);
+    assert.deepEqual([once, e1], [s, null], `a click at column ${col} of the preview changes nothing`);
+    assert.deepEqual([twice, e2], [s, null], 'a second click there changes nothing either');
+  }
+  // the divider columns between the list and the preview
+  for (let col = layout.listWidth; col < d.left; col += 1) {
+    assert.deepEqual(update(s, {type: 'click', line: laneLine, col}, ctx), [s, null], `divider column ${col}`);
+  }
+  // the footer lines, below the list area
+  for (const line of [layout.listRows, layout.listRows + 1, layout.listRows + 3]) {
+    assert.deepEqual(update(s, {type: 'click', line, col: 2}, ctx), [s, null], `footer line ${line}`);
+  }
+});
