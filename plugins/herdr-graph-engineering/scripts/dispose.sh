@@ -22,6 +22,8 @@
 # asked about it first.
 # With the feedback loop on, a gone agent gives no notes: while feedback.sh due names the lane,
 # auto-done refuses (NOT DISPOSED: feedback due) and --yes releases with a WARNING on stderr.
+# --prune and --superseded do not wait for it: the agent of a node that can never run again, or of a
+# node that starts again, goes without its notes.
 # No agent of the lane may be working or blocked (background work counts as working). First each
 # live agent's kind and session id are recorded (lane.sh agents), then its pane is closed, then
 # `herdr agent list` must show it gone. Worktrees and branches are never touched.
@@ -91,7 +93,7 @@ if [ "$yes" -eq 0 ]; then
     [ "$(yq -r '.adopted // false' "$file")" != true ] || die "NOT ALLOWED: an adopted lane's agent is the user's" 6
     [ -n "$entry" ] || read_json "$file" | jq -e "$STATE_JQ$DONE_JQ"' settled or report_lane' >/dev/null ||
         die "NOT DISPOSED: the lane's own pull request is not verified merged" 6
-    [ -z "$due" ] || die "NOT DISPOSED: feedback due: $due" 6
+    [ -z "$due" ] || [ -n "$prune" ] || die "NOT DISPOSED: feedback due: $due" 6
 else
     [ -z "$due" ] || echo "WARNING: feedback due: $due" >&2
 fi
