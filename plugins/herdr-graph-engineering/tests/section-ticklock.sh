@@ -91,5 +91,25 @@ check "while the lock is held the write's tick is refused" "0" "$(jq '[.[] | sel
 check "status.sh waits for the busy tick and reads the new question" "1" "$(wr status --json --no-gh | jq '[.[] | select(.lane == "w") | .questions[]] | length')"
 wait "$holder" 2>/dev/null
 
+echo "== tick lock: a reader runs once, also under a steady stream of requests =="
+D4="$K_TMP/d4"
+kl tick_request "$D4" >/dev/null; kl tick_run "$D4"; : >"$D4/.tick-again"
+check "tick_release with the flag left: 0, so the caller hands it on" "0" "$(kl tick_release "$D4"; echo $?)"
+check "and the lock is free, not taken again" "no" "$([ -d "$D4/.tick" ] && echo yes || echo no)"
+rm -f "$D4/.tick-again"; kl tick_request "$D4" >/dev/null; kl tick_run "$D4"
+check "tick_release with no flag: 1" "1" "$(kl tick_release "$D4"; echo $?)"
+# requests keep coming (an engine loop, events, gates): before, the reader took the lock again
+# after each run and a session-start hook never ended
+( end=$((SECONDS + 20)); while [ "$SECONDS" -lt "$end" ] && [ ! -e "$K_TMP/stop" ]; do : >"$W_DIR/.tick-again"; sleep 0.05; done ) &
+streamer=$!
+t0=$SECONDS
+wr status --json --no-gh >/dev/null 2>&1
+took=$((SECONDS - t0))
+touch "$K_TMP/stop"; wait "$streamer" 2>/dev/null
+check "status.sh ends while requests keep coming (one run, not one per request)" "yes" "$([ "$took" -lt 15 ] && echo yes || echo "no: ${took}s")"
+i=0; while [ "$i" -lt 100 ] && [ -e "$W_DIR/.tick-again" ]; do sleep 0.1; i=$((i + 1)); done
+check "the request left after it is run by a detached tick (no event lost)" "gone" "$([ -e "$W_DIR/.tick-again" ] && echo left || echo gone)"
+i=0; while [ "$i" -lt 50 ] && [ -d "$W_DIR/.tick" ]; do sleep 0.1; i=$((i + 1)); done
+
 rm -rf "$K_TMP"
 unset -f kl ticker lp wr

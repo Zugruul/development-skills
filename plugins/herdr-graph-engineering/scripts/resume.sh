@@ -19,6 +19,9 @@
 #                          systemMessage, so the user sees every setting and its value
 #        resume.sh --settings [--session NAME]   only the SETTINGS block
 #   A hook does nothing outside the orchestrator's pane and never fails the chat.
+#   A hook never waits for the full block (a held tick lock, gh, many lanes): it starts the refresh
+#   detached and waits at most HERDR_GRAPH_HOOK_WAIT seconds (2) for it; after that it prints the
+#   last snapshot, marked STALE, and the refresh rewrites the snapshot when it ends.
 # shellcheck disable=SC2016
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -51,6 +54,35 @@ write_file() { # path, text: temporary file, then rename
     printf '%s\n' "$2" >"$tmp" && mv "$tmp" "$1"
 }
 
+# fresh_or_stale SNAPFILE DEADLINE RESUME-ARGS...: for a hook. Starts resume.sh RESUME-ARGS detached
+# (one refresh per snapshot at a time), which writes SNAPFILE when it ends. Waits for it until
+# DEADLINE ($SECONDS) and prints the fresh block; else the last snapshot with a STALE line; else a note.
+fresh_or_stale() {
+    local snap="$1" deadline="$2" pid
+    shift 2
+    pid="$(cat "${snap%.md}.pid" 2>/dev/null)"
+    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+        rm -f "${snap%.md}.done"
+        (
+            t="$(bash "$HERE/resume.sh" "$@" 2>/dev/null)"
+            [ -z "$t" ] || write_file "$snap" "$t"
+            : >"${snap%.md}.done"
+            rm -f "${snap%.md}.pid"
+        ) </dev/null >/dev/null 2>&1 &
+        pid=$!
+        printf '%s\n' "$pid" >"${snap%.md}.pid"
+    fi
+    while [ "$SECONDS" -lt "$deadline" ] && [ ! -e "${snap%.md}.done" ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
+    if [ -e "${snap%.md}.done" ] && [ -s "$snap" ]; then
+        cat "$snap"
+    elif [ -s "$snap" ]; then
+        printf 'STALE: the block below is the last snapshot (its RESUME line has its time). A refresh is running and rewrites %s; resume.sh prints the live picture (it can take minutes while ticks and gates are busy).\n' "$snap"
+        cat "$snap"
+    else
+        printf 'RESUME: no snapshot yet. A refresh is running and writes %s. Do now: run resume.sh (it can take minutes while ticks and gates are busy), then follow "After a compaction (or a new session)" in the orchestrate skill.\n' "$snap"
+    fi
+}
+
 # Every setting of /herdr-graph-engineering:settings and its value. They live in the session file,
 # so they persist across sessions and compactions.
 settings_block() { # session
@@ -78,23 +110,20 @@ if [ -n "$hook" ]; then
     for t in jq yq git; do command -v "$t" >/dev/null 2>&1 || exit 0; done
     # every client's session start keeps the engine's timer running (one process per user)
     [ "$hook" != session-start ] || bash "$HERE/engine.sh" loop --ensure >/dev/null 2>&1
+    deadline=$((SECONDS + ${HERDR_GRAPH_HOOK_WAIT:-2}))
     if ! name="$(bash "$HERE/session.sh" find --pane "$HERDR_PANE_ID" 2>/dev/null)"; then
         # an orchestrator whose session file was never written still gets the picture
         [ "$hook" = session-start ] && command -v herdr >/dev/null 2>&1 &&
             herdr agent list 2>/dev/null | jq -e --arg p "$HERDR_PANE_ID" \
                 'any(.result.agents[]?; .pane_id == $p and ((.name // "") | test("^graph(-[0-9]+)?$")))' >/dev/null 2>&1 || exit 0
+        mkdir -p "$(session_dir)" 2>/dev/null
         text="NOTE: there is no session file for this pane ($HERDR_PANE_ID), so queued lanes and standing answers are unknown here. Run start.sh first.
-$(bash "$HERE/resume.sh" 2>/dev/null)"
+$(fresh_or_stale "$(session_dir)/pane-$(printf '%s' "$HERDR_PANE_ID" | tr -c 'A-Za-z0-9' '-').resume.md" "$deadline")"
         jq -n --arg c "$text" --arg m "$(settings_block graph)" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
         exit 0
     fi
     snap="$(session_dir)/$name.resume.md"
-    text="$(bash "$HERE/resume.sh" --session "${name:-graph}" 2>/dev/null)"
-    if [ -n "$text" ]; then
-        write_file "$snap" "$text" || true
-    else
-        text="$(cat "$snap" 2>/dev/null)"
-    fi
+    text="$(fresh_or_stale "$snap" "$deadline" --session "${name:-graph}")"
     [ "$hook" = session-start ] && [ -n "$text" ] &&
         jq -n --arg c "$text" --arg m "$(settings_block "$name")" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
     exit 0

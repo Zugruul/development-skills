@@ -57,6 +57,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.67.1 — 2026-12-02
+
+- fix(herdr-graph-engineering): the session-start hook waits at most 2 s, then prints the last snapshot marked stale (#723) (`ab409cbb`)
+
+### v0.67.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): merge.sh --bypass-checks on the user's explicit word (#719) (`61622337`)
+
+### v0.66.1 — 2026-12-02
+
+- fix(herdr-graph-engineering): a waiting reader runs its tick once, so a session-start hook ends while requests keep coming (#717) (`1f123802`)
+
 ### v0.66.0 — 2026-12-02
 
 - feat(herdr-graph-engineering): opt-in browser validator node in pair, preview and atomic (#706) (`002294c7`)

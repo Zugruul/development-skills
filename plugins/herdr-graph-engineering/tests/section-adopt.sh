@@ -27,6 +27,7 @@ out="$(O_PANE=w9:p9 os start --scratch "$O_TMP/s" 2>&1)"; rc=$?
 check_rc "a pane without an agent cannot start" 6 "$rc"
 
 echo "== resume: after a compaction without a session file =="
+export HERDR_GRAPH_HOOK_WAIT=120 # the fresh block, not the 2 s default
 rm -rf "$XDG_STATE_HOME"
 out="$(printf '{}' | os resume --hook session-start)"
 check "a pane named graph still gets the block" "RESUME" "$(jq -r .hookSpecificOutput.additionalContext <<<"$out")"
@@ -124,3 +125,4 @@ git -C "$O_REPO" worktree prune 2>/dev/null
 rm -rf "$O_TMP"
 export XDG_STATE_HOME="$O_STATE_OLD"; unset XDG_CONFIG_HOME
 unset -f os ost ol oagent oagents ad
+unset HERDR_GRAPH_HOOK_WAIT
