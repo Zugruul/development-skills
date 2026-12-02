@@ -49,7 +49,8 @@
 #       the tick runs for a ready node of a lane that owns its workspace: the claim (lane.sh claim),
 #       no start while an agent the engine did not start works in the checkout, the kind
 #       (kind.sh), the cap (HERDR_GRAPH_CAP), a tab and the agent each recorded around its create,
-#       the node running, the brief as raw text. A retry whose node's previous agent is still live and
+#       the node running, the brief as raw text. The agent name always ends with the node (agent_name, at
+#       most 32 characters). A retry whose node's previous agent (the name .nodes[N].agent) is still live and
 #       finished gives it the new brief in its pane; a working or blocked one is a WAIT. Each tick also prunes an open lane's finished, superseded agents
 #       (prune.sh, setting prune, on by default).
 #       STARTED <lane> <node> <agent> | WAIT | DO (exit 1;
@@ -951,7 +952,7 @@ newest_scripts() {
         [ -f "$d/scripts/engine.sh" ] && [ "$(jq -r '.name // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)" = "$name" ] || continue
         v="$(jq -r '.version // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)"
         [ -n "$v" ] || continue
-        if [ "$(printf '%s\n%s\n' "$bestv" "$v" | sort -V | tail -1)" = "$v" ] && [ "$v" != "$bestv" ]; then
+        if version_gt "$v" "$bestv"; then
             best="$(cd "$d/scripts" && pwd)" bestv="$v"
         fi
     done
@@ -1094,11 +1095,12 @@ start_node() {
     args="$(sed -n 's/^ARGS //p' <<<"$out" | head -1)"
     [ -n "$kind" ] || { fail_start "no agent kind can run $role"; return 1; }
     [ "$rule" != other ] || ! grep -q '^SAME-KIND' <<<"$out" || { fail_start "only the implementer's kind can run this review (the definition asks for another kind)"; return 1; }
-    name="$(printf '%s-%s-%s' "$kind" "$n" "$node" | cut -c1-32)"
+    name="$(agent_name "$kind" "$n" "$node")"
     # a node that runs again (a retry): the lane's live, finished agent of that name gets the new brief
     # in its pane (a working or blocked one is a WAIT); Herdr refuses a second agent with the same name (agent_name_taken)
+    # only the node's own previous agent: the lane owns it and the node ran with it last (.nodes[node].agent)
     local mine
-    mine="$(jq -r --arg a "$name" --argjson l "$lj" '[(.result.agents // .agents // [])[]? | select(.name == $a)
+    mine="$(jq -r --arg a "$name" --argjson l "$lj" --arg n "$node" '[(.result.agents // .agents // [])[]? | select(.name == $a) | select(($l.nodes[$n].agent // "") == $a)
         | select(.pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and .status == "owned" and ((.pane // "") == "" or .pane == $p)))][0].pane_id // ""' <<<"$agents")"
     if [ -n "$mine" ]; then
         # a working or blocked one keeps its turn: the retry waits
@@ -1109,7 +1111,7 @@ start_node() {
         tab="$(herdr pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""')"
         [ -n "$tab" ] || tab="$(jq -r --arg n "$node" '.nodes[$n].tab // ""' <<<"$lj")"
     elif jq -e --arg a "$name" 'any((.result.agents // .agents // [])[]?; .name == $a)' >/dev/null <<<"$agents"; then
-        fail_start "an agent named $name runs that this lane does not own"; return 1
+        fail_start "an agent named $name runs that is not this node's previous agent (the lane does not own it, or node $node did not run with it)"; return 1
     else
     # the tab, recorded around its create
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent | awk '/^ENTRY/ {print $2}')"
@@ -1195,30 +1197,37 @@ start_ready() {
 }
 
 # fail_route REPO FILE: each failed node, and each done one that asks for changes, gets its route in
-# this tick: its retry edge (a DO line for lane.sh retry); else, for an agent node, one question to the
+# this tick: its retry edge, when the edge's on (fail or changes) is absent or names the node's result
+# (a DO line for lane.sh retry); else, for an agent node, one question to the
 # user per failure (kind failed, its source the node and its revision, so a later tick does not ask
 # again); else a DO ask line (a gate such as atomic's commits: its reference gives the choices)
 fail_route() {
-    local r="$1" f="$2" lj n node to rev agent ref
+    local r="$1" f="$2" lj n node to rev agent ref other edge
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
-    while IFS=$'\x1f' read -r node to rev agent ref; do
+    while IFS=$'\x1f' read -r node to rev agent ref other; do
         [ -n "$node" ] || continue
+        edge="has no retry edge"
+        [ -z "$other" ] || edge="has no retry edge for this result (its edge is on: $other)"
         if [ -n "$to" ]; then
             printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s)\n' "$n" "$node" "$n" "$node" "$to"
         elif [ -z "$agent" ]; then
-            printf 'DO %s ask %s: it failed and has no retry edge; ask the user what now\n' "$n" "$node"
+            printf 'DO %s ask %s: it failed and %s; ask the user what now\n' "$n" "$node" "$edge"
         else
             lane_sh ask --repo "$r" --lane "$n" --kind failed --source "$node:$rev" \
-                --text "$node failed${ref:+ ($ref)} and has no retry edge. What now: rerun it, skip it, or close the lane?" >/dev/null &&
-                printf 'ASK %s %s failed, no retry edge\n' "$n" "$node"
+                --text "$node failed${ref:+ ($ref)} and $edge. What now: rerun it, skip it, or close the lane?" >/dev/null &&
+                printf 'ASK %s %s failed, %s\n' "$n" "$node" "${edge#has }"
         fi
     done < <(jq -r '. as $l | .graph | keys_unsorted[] | . as $k
         | ($l.nodes[$k] // {}) as $s
         | select($s.status == "failed" or ($s.status == "done" and $s.result == "changes"))
         | ($s.rev // 0 | tostring) as $rev
         | select(any(($l.questions // [])[]; .kind == "failed" and .source == "\($k):\($rev)") | not)
-        | [$k, ($l.graph[$k].retry.to // ""), $rev, ($l.graph[$k].agent // ""), ($s.ref // "")] | join("\u001f")' <<<"$lj")
+        | (if $s.status == "failed" then "fail" else "changes" end) as $got
+        | ($l.graph[$k].retry // {}) as $rt
+        | (if ($rt.on // $got) == $got then ($rt.to // "") else "" end) as $to
+        | (if ($rt.to // "") != "" and $to == "" then $rt.on else "" end) as $other
+        | [$k, $to, $rev, ($l.graph[$k].agent // ""), ($s.ref // ""), $other] | join("\u001f")' <<<"$lj")
 }
 
 # ---- E.6 landing -----------------------------------------------------------------------------
