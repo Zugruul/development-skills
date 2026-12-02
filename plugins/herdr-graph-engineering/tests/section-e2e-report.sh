@@ -3,7 +3,7 @@
 # End to end, through the real engine tick (tests/_e2e.sh): the lanes with no pull request of their
 # own. investigate: the report is recorded, DONE, and it waits for the user's close (never closed by
 # itself); plan: recorded, DONE, closed under auto-close; review: the review, the user's yes, the
-# post, closed; adopt: the adopted agent's work, the user's yes to close; a queued lane starts.
+# post, closed; adopt: the adopted agent's work, DONE, the user's close; a queued lane starts.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 # shellcheck source=plugins/herdr-graph-engineering/tests/_e2e.sh
 . "$HERE/_e2e.sh"
@@ -34,6 +34,15 @@ check "review: the user is asked before the post" "DO p-rv ask approve: Post the
 check "review: the post runs after the yes" "the user says yes to approve"$'\n'"step 3: post ends pass" "$(grep -A1 'says yes' <<<"$t")"
 e2e_happy p-rv "$t"
 check_absent "review: it never merges" "pr merge" "$(cat "$E_TMP/gh.log")"
+
+echo "== e2e report: adopt: the adopted agent's work, then the user's close =="
+e2e_lane p-ad adopt >/dev/null
+check "adopt: the work node runs" "STARTED p-ad work" "$(e2e_tick p-ad)"
+t="$(e2e_drive p-ad 8)"
+check "adopt: its RESULT is recorded by the engine" "recorded by the engine" "$(e2e_l p-ad '.history[]' | grep ' work done pass ')"
+check "adopt: done, it waits for the user's close" "done" "$(e2e_l p-ad .state)"
+check_absent "adopt: never still before done" "still:" "$t"
+check "adopt: the user's close closes it" "closed" "$(lane_close_fixture e2e "$E_REPO" p-ad >/dev/null 2>&1; e2e_l p-ad .state)"
 
 echo "== e2e report: a queued lane starts, then runs to closed =="
 git -C "$E_REPO" branch feat/p-q main
