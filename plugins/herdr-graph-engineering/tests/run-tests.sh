@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
 # run-tests.sh -- runs the plugins/herdr-graph-engineering test suite.
-# Sets HERE/PLUGIN/FIX, sources _lib.sh (check/check_rc/check_absent), then
-# sources every section-*.sh file. Exits nonzero if any check failed.
-# Hermetic: a stub `herdr` on PATH stands in for the real one, so the suite
-# never touches a live Herdr session and passes where herdr is not installed.
-# The suite reads nothing outside plugins/herdr-graph-engineering.
+#
+#   run-tests.sh [--jobs N] [--timeout S] [SECTION ...]
+#       Runs every section-*.sh (or only the SECTIONs named: "gate", "section-gate" or a path),
+#       each in its own process with its own scratch folder, at most N at a time (default: the
+#       CPU count; HERDR_GRAPH_TEST_JOBS). Each section has a hard time limit of S seconds
+#       (default 60; HERDR_GRAPH_TEST_TIMEOUT): past it, its processes are stopped and it is one
+#       FAIL line ("FAIL <section>: timed out after S s"). Each section's output is printed whole
+#       when it ends, then one line "SECTION <name> <seconds>s <ok|N FAIL>"; at the end the 10
+#       slowest sections and the wall time. Exits nonzero if any check failed.
+#   run-tests.sh --one SECTION-FILE
+#       Runs one section in this process (what each parallel job runs). Sets HERE/PLUGIN/FIX,
+#       sources _lib.sh (check/check_rc/check_absent) and the section.
+#
+# Hermetic: a stub `herdr` on PATH stands in for the real one, so the suite never touches a live
+# Herdr session and passes where herdr is not installed. The suite reads nothing outside
+# plugins/herdr-graph-engineering. Bash 3.2: no wait -n, no associative arrays.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC2034  # PLUGIN is used by the section-*.sh files
@@ -12,25 +23,130 @@ PLUGIN="$(cd "$HERE/.." && pwd)"
 # shellcheck disable=SC2034  # FIX is used by the section-*.sh files
 FIX="$HERE/fixtures"
 fails=0
-# Nothing of the user's is read or changed: a scratch HOME and every XDG folder, removed on exit
-# (the user's patterns, roles, lane registry, sessions and plugin state stay out of reach).
-TEST_STATE="$(mktemp -d)"
-# every process the suite starts carries this mark; at exit the ones still alive (a timer loop, a
-# detached gate) are stopped, so none of them outlives the scratch it was given
-export HERDR_GRAPH_TEST_RUN="$TEST_STATE"
-# shellcheck disable=SC2329  # the EXIT trap calls it
-suite_exit() {
+
+# kill_marked MARK: every process whose environment carries HERDR_GRAPH_TEST_RUN=MARK, but this one
+kill_marked() {
     local f p
     if [ -d /proc ]; then
         for f in /proc/[0-9]*/environ; do
             p="${f#/proc/}"; p="${p%/environ}"
             [ "$p" != "$$" ] || continue
-            grep -qzxF "HERDR_GRAPH_TEST_RUN=$TEST_STATE" "$f" 2>/dev/null && kill "$p" 2>/dev/null
+            grep -qzxF "HERDR_GRAPH_TEST_RUN=$1" "$f" 2>/dev/null && kill "$p" 2>/dev/null
         done
     else
-        pkill -f "$TEST_STATE" 2>/dev/null
+        pkill -f "$1" 2>/dev/null
     fi
-    rm -rf "$TEST_STATE"
+    return 0
+}
+
+# ms: the time in milliseconds (bash 5's EPOCHREALTIME, else whole seconds)
+ms() {
+    if [ -n "${EPOCHREALTIME:-}" ]; then local t="${EPOCHREALTIME/[.,]/}"; printf '%s\n' "${t:0:${#t}-3}"
+    else printf '%s000\n' "$(date +%s)"; fi
+}
+
+if [ "${1:-}" != --one ]; then
+    jobs="${HERDR_GRAPH_TEST_JOBS:-}" limit="${HERDR_GRAPH_TEST_TIMEOUT:-60}"
+    want=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --jobs) jobs="${2:?--jobs needs a number}"; shift 2 ;;
+            --timeout) limit="${2:?--timeout needs seconds}"; shift 2 ;;
+            -h | --help) sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
+            *) want+=("$1"); shift ;;
+        esac
+    done
+    [ -n "$jobs" ] || jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
+    sections=()
+    if [ "${#want[@]}" -eq 0 ]; then
+        for s in "$HERE"/section-*.sh; do sections+=("$s"); done
+    else
+        for w in "${want[@]}"; do
+            case "$w" in */*) s="$w" ;; section-*) s="$HERE/${w%.sh}.sh" ;; *) s="$HERE/section-${w%.sh}.sh" ;; esac
+            [ -f "$s" ] || { echo "FAIL $w: no such section ($s)"; exit 2; }
+            sections+=("$s")
+        done
+    fi
+    RUN="$(mktemp -d)"
+    pids=() names=() starts=() marks=()
+    # shellcheck disable=SC2329  # the EXIT trap calls it
+    runner_exit() {
+        local i
+        for i in "${!pids[@]}"; do
+            [ -n "${pids[$i]}" ] || continue
+            kill "${pids[$i]}" 2>/dev/null; kill_marked "${marks[$i]}"
+        done
+        rm -rf "${RUN:?}"
+    }
+    trap runner_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    t0="$(ms)" next=0 running=0 total="${#sections[@]}"
+    : >"$RUN/times"
+    finish() { # index rc [timed-out]
+        local i="$1" rc="$2" n="${names[$1]}" d nf
+        d=$(( $(ms) - starts[i] ))
+        cat "$RUN/$n.log"
+        nf="$(grep -c '^FAIL' "$RUN/$n.log")"
+        if [ -n "${3:-}" ]; then
+            echo "FAIL $n: timed out after ${limit} s (HERDR_GRAPH_TEST_TIMEOUT); its processes were stopped"
+            nf=$((nf + 1))
+        elif [ "$rc" -ne 0 ] && [ "$nf" -eq 0 ]; then
+            echo "FAIL $n: exited $rc with no FAIL line"
+            nf=1
+        fi
+        fails=$((fails + nf))
+        printf 'SECTION %s %d.%01ds %s\n' "$n" $((d / 1000)) $((d % 1000 / 100)) "$([ "$nf" -eq 0 ] && echo ok || echo "$nf FAIL")"
+        printf '%d\t%s\n' "$d" "$n" >>"$RUN/times"
+        pids[i]="" running=$((running - 1))
+    }
+    while [ "$next" -lt "$total" ] || [ "$running" -gt 0 ]; do
+        while [ "$running" -lt "$jobs" ] && [ "$next" -lt "$total" ]; do
+            s="${sections[$next]}" n="${sections[$next]##*/}"; n="${n%.sh}"; n="${n#section-}"
+            mark="$RUN/$n"
+            mkdir -p "$mark"
+            HERDR_GRAPH_TEST_RUN="$mark" bash "$HERE/run-tests.sh" --one "$s" >"$RUN/$n.log" 2>&1 &
+            pids[next]=$! names[next]="$n" starts[next]="$(ms)" marks[next]="$mark"
+            next=$((next + 1)) running=$((running + 1))
+        done
+        now="$(ms)"
+        for i in "${!pids[@]}"; do
+            p="${pids[$i]}"
+            [ -n "$p" ] || continue
+            if ! kill -0 "$p" 2>/dev/null; then
+                wait "$p"; finish "$i" $?
+            elif [ $(( now - starts[i] )) -gt $(( limit * 1000 )) ]; then
+                kill_marked "${marks[$i]}"; kill "$p" 2>/dev/null; sleep 0.2; kill -9 "$p" 2>/dev/null
+                wait "$p" 2>/dev/null; kill_marked "${marks[$i]}"
+                finish "$i" 124 timeout
+            fi
+        done
+        sleep 0.1
+    done
+    wall=$(( $(ms) - t0 ))
+    echo "---"
+    echo "slowest sections:"
+    sort -rn "$RUN/times" | head -10 | while IFS=$'\t' read -r d n; do printf '  %6d.%01ds  %s\n' $((d / 1000)) $((d % 1000 / 100)) "$n"; done
+    printf '%d sections in %d.%01ds wall, %s at a time\n' "$total" $((wall / 1000)) $((wall % 1000 / 100)) "$jobs"
+    if [ "$fails" -eq 0 ]; then echo "ALL PASS"; exit 0; fi
+    echo "$fails FAILURE(S)"
+    exit 1
+fi
+
+# --one SECTION-FILE: one section, in this process
+section="${2:?--one needs a section file}"
+# Nothing of the user's is read or changed: a scratch HOME and every XDG folder, removed on exit
+# (the user's patterns, roles, lane registry, sessions and plugin state stay out of reach).
+TEST_STATE="$(mktemp -d)"
+# every process the section starts carries this mark; at exit the ones still alive (a timer loop, a
+# detached gate) are stopped, so none of them outlives the scratch it was given. A parallel run
+# gives the mark (its own folder per section), so it can stop them too when the section times out.
+export HERDR_GRAPH_TEST_RUN="${HERDR_GRAPH_TEST_RUN:-$TEST_STATE}"
+# shellcheck disable=SC2329  # the EXIT trap calls it
+suite_exit() {
+    kill_marked "$HERDR_GRAPH_TEST_RUN"
+    rm -rf "${TEST_STATE:?}"
 }
 trap suite_exit EXIT
 # a signal (Ctrl-C, timeout's TERM, a closed terminal) exits through the EXIT trap too, so no loop
@@ -87,19 +203,14 @@ source "$HERE/_lib.sh"
 # shellcheck source=plugins/herdr-graph-engineering/tests/_ghcache.sh
 source "$HERE/_ghcache.sh"
 
-# each section gets its own state folder: lane.sh keeps a registry of repositories there
-for section in "$HERE"/section-*.sh; do
-    name="${section##*/}"
-    export XDG_STATE_HOME="$TEST_STATE/${name%.sh}"
-    # a section may unset or move these: each section starts from the scratch again, the stub first
-    export HOME="$TEST_STATE/home" XDG_CONFIG_HOME="$TEST_STATE/config" XDG_DATA_HOME="$TEST_STATE/data" \
-        XDG_CACHE_HOME="$TEST_STATE/cache" PATH="$FIX/stub-herdr:$SUITE_PATH"
-    if [ "$(command -v herdr)" != "$FIX/stub-herdr/herdr" ]; then
-        echo "FAIL $name: herdr is not the stub ($(command -v herdr))"; fails=$((fails + 1)); continue
-    fi
-    # shellcheck source=/dev/null
-    source "$section"
-done
+# the section gets its own state folder: lane.sh keeps a registry of repositories there
+name="${section##*/}"
+export XDG_STATE_HOME="$TEST_STATE/${name%.sh}"
+if [ "$(command -v herdr)" != "$FIX/stub-herdr/herdr" ]; then
+    echo "FAIL $name: herdr is not the stub ($(command -v herdr))"; exit 1
+fi
+# shellcheck source=/dev/null
+source "$section"
 
 echo "---"
 if [[ "$fails" -eq 0 ]]; then
