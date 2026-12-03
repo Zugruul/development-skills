@@ -124,3 +124,23 @@ test('the [x] of a pending question shows "[x …]", and a failure shows its err
   assert.match(f, /NEEDS YOU \(3\)/, 'the count is unchanged');
   app.unmount();
 });
+
+// Audit of the panel-ux plan (Fix G table rows r and the opener): the footer never says a refresh
+// was requested, or a file opened, before the command exits 0.
+test('r and the opener: the footer says … while the command runs, then its outcome', async () => {
+  const g = gated();
+  const store = createStore(INITIAL, ctxFor, g.effects);
+  store.dispatch({type: 'refresh'});
+  assert.equal(store.getState().message, 'refreshing …', 'r: pending text, no success yet');
+  g.release({ok: false, message: 'could not request a refresh (exit 1): x'});
+  await store.settled();
+  assert.equal(store.getState().message, 'could not request a refresh (exit 1): x');
+  const g2 = gated();
+  const s2 = createStore({...INITIAL, cursorId: (ctxFor(INITIAL).rows.find((r) => r.kind === 'pr') as {id: string} | undefined)?.id ?? null}, ctxFor, g2.effects);
+  s2.dispatch({type: 'openPr'});
+  assert.equal(g2.started.length, 1, 'the opener started');
+  assert.match(s2.getState().message, /^opening /, 'the opener: pending text');
+  g2.release({ok: true, message: 'opened https://x'});
+  await s2.settled();
+  assert.equal(s2.getState().message, 'opened https://x');
+});
