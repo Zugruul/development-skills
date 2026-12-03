@@ -200,4 +200,28 @@ check_eq "a failure past the first 100: the next step is ci, failed" '"ci" true'
 check_eq "no rollup and 100 of 120 read: ci_state null, the next step is ci, unknown" 'null "ci" true' \
     "$(wview ci12 '.flow.post.ci_state, .next_step.station, (.next_step.waits_for | test("CI state unknown"))' | tr '\n' ' ' | sed 's/ $//')"
 
+echo "== flow: an unknown check total is never a complete list; missing review facts are unknown =="
+# 100 checks read, all pass, no rollup state and no total (an incomplete cache): unknown, never a pass
+jq '.number = 13 | .url = "https://github.com/o/f/pull/13" | .headRefName = "feat/ci13" | del(.checkState) | .contextsTotal = null' "$W_TMP/gh/pr-11.json" >"$W_TMP/gh/pr-13.json"
+# no checks at all (no rollup, no total): no CI to wait for
+jq '.number = 14 | .url = "https://github.com/o/f/pull/14" | .headRefName = "feat/ci14" | .statusCheckRollup = []' "$W_TMP/gh/pr-13.json" >"$W_TMP/gh/pr-14.json"
+# reviews: the cache entry loses its review list (15) or only its total (16)
+jq '.number = 15 | .url = "https://github.com/o/f/pull/15" | .headRefName = "feat/ci15"' "$W_TMP/gh/pr-14.json" >"$W_TMP/gh/pr-15.json"
+jq '.number = 16 | .url = "https://github.com/o/f/pull/16" | .headRefName = "feat/ci16"' "$W_TMP/gh/pr-14.json" >"$W_TMP/gh/pr-16.json"
+cp "$W_TMP/gh/reviews-7.json" "$W_TMP/gh/reviews-16.json"
+for k in 13 14 15 16; do
+    wlane "ci$k" solo '.pr = "https://github.com/o/f/pull/'"$k"'" | .definition = {pr: "merged", base: ""} | .nodes |= map_values(.status = "done" | .result = "pass")'
+done
+wtick
+check_eq "100 checks, no total, no rollup: 30 shown, checks_total null, ci_state null" '30 null null' "$(wview ci13 '.flow.post | "\(.checks | length) \(.checks_total) \(.ci_state)"' | tr -d '"')"
+check_eq "no total and no rollup: the next step is ci, unknown" '"ci" true' "$(wview ci13 '.next_step | .station, (.waits_for | test("CI state unknown"))' | tr '\n' ' ' | sed 's/ $//')"
+check_eq "no checks at all: the next step goes past ci" 'false' "$(wview ci14 '.next_step.station == "ci"')"
+jq '(.prs[] | objects | select(.number == 15)) |= del(.reviews, .reviewsTotal) | (.prs[] | objects | select(.number == 16)) |= del(.reviewsTotal)' \
+    "$W_DIR/gh-facts.json" >"$W_DIR/gh-facts.json.new" && mv "$W_DIR/gh-facts.json.new" "$W_DIR/gh-facts.json"
+: >"$W_TMP/gh/gh-fail"
+wtick
+rm -f "$W_TMP/gh/gh-fail"
+check_eq "no review list in the cache: reviewers and fetched unknown, not 0" '{"decision":"APPROVED","by":[],"reviewers_total":null,"reviews_fetched":null,"reviews_total":null}' "$(wview ci15 .flow.post.reviews)"
+check_eq "a review list with no total: fetched 1, total null" '1 1 null' "$(wview ci16 '.flow.post.reviews | "\(.reviewers_total) \(.reviews_fetched) \(.reviews_total)"' | tr -d '"')"
+
 rm -rf "${W_TMP:?}"

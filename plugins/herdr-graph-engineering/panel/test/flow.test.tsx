@@ -418,3 +418,26 @@ test('threads: 50 fetched all resolved of 60 is a lower bound, ≥ 0, in the map
   // all fetched: an exact count
   assert.match(flowOf(one(entry({}, {}, {threads: {unresolved: 0, total: 5, fetched: 5}})), NOW).stations.find((s) => s.id === 'post:reviews')?.label ?? '', /(^|· )0\/5 open/);
 });
+
+// ---- review round 2: an unknown check total, missing review facts ----
+
+test('CI: no rollup and no total: a sample of checks is incomplete; a known failure or a pending check still shows', () => {
+  const ci = (post: Record<string, unknown>): string | undefined => statusOf(one(entry({}, {}, post)), 'post:ci');
+  assert.equal(ci({checks: allPass(30), checks_total: null, ci_state: null}), 'unknown');
+  assert.equal(ci({checks: allPass(3), checks_total: null, ci_state: null}), 'unknown');
+  assert.equal(ci({checks: [...allPass(29), {...allPass(1)[0], name: 'bad', conclusion: 'FAILURE'}], checks_total: null, ci_state: null}), 'failed');
+  assert.equal(ci({checks: [...allPass(29), {...allPass(1)[0], name: 'slow', state: 'IN_PROGRESS', conclusion: null}], checks_total: null, ci_state: null}), 'now');
+  assert.match(flowOf(one(entry({}, {}, {checks: allPass(30), checks_total: null, ci_state: null})), NOW).stations.find((s) => s.id === 'post:ci')?.label ?? '', /CI state unknown/);
+});
+
+test('reviews: a list not read is unknown, a list with no total is a lower bound, a complete empty list is 0', () => {
+  const label = (reviews: Record<string, unknown>): string => flowOf(one(entry({}, {}, {reviews})), NOW).stations.find((s) => s.id === 'post:reviews')?.label ?? '';
+  const unread = {decision: 'REVIEW_REQUIRED', by: [], reviewers_total: null, reviews_fetched: null, reviews_total: null};
+  assert.match(label(unread), /\? reviews not read/);
+  assert.doesNotMatch(label(unread), /0 reviewers/);
+  assert.match(text(timeLines(one(entry({}, {}, {reviews: unread})), NOW, 124)), /\? reviews not read/);
+  const noTotal = {decision: '', by: [{login: 'a', state: 'COMMENTED', at: t(12)}], reviewers_total: 1, reviews_fetched: 1, reviews_total: null};
+  assert.match(label(noTotal), /≥ 1 reviewer/);
+  assert.match(text(timeLines(one(entry({}, {}, {reviews: noTotal})), NOW, 124)), /total unknown/);
+  assert.match(label({decision: '', by: [], reviewers_total: 0, reviews_fetched: 0, reviews_total: 0}), /(^|· )0 reviewers/);
+});
