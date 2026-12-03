@@ -6,7 +6,7 @@ import {laneKey} from '../model/derive.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
 import {CARET_COLS, DISMISS_MARK, SEND_COLS, groupButtons, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
-import {graphHead, mapHeight, type GraphView} from '../model/detail-lines.js';
+import {graphHead, mapHeight, selectedNode, type GraphView} from '../model/detail-lines.js';
 import {flowFor, stationAt, stationLine, wideFits} from '../model/flow.js';
 import {choiceRowButtons, itemButtons, laneHeadStart, popupClick, reportFiles, targetAt, type Target} from '../model/targets.js';
 import type {Heading} from '../model/markdown.js';
@@ -70,14 +70,16 @@ export interface PanelState {
   readonly fileCursor: number;
   /** The first action of an action bar too narrow for all its buttons (model/targets.ts actionButtons). */
   readonly actionOffset: number;
-  /** The graph tab's view: its map (the default), the time view (t) or the boxes (v). */
+  /** The graph tab's view: its map (the default) or the time view (t); the boxes and the selected node follow either. */
   readonly graphView: GraphView;
-  /** The last of map and time chosen with t (D7: kept across restarts in panel-ui.json); v from the boxes goes back to it. */
+  /** The last of map and time chosen with t (D7: kept across restarts in panel-ui.json). */
   readonly savedView: 'map' | 'time';
   /** The map's station cursor: an index into flowOf(lane).stations. */
   readonly station: number;
   /** The report tab shows a mermaid fence's source instead of its drawing (v). In memory only. */
   readonly mermaidSource: boolean;
+  /** The node selected in the graph tab's boxes (click, < >), with its lane; null: the current or last-run node. */
+  readonly graphNode: {readonly lane: string; readonly node: string} | null;
   /** The overview strip above the list (m hides it). In memory only. */
   readonly strip: boolean;
 }
@@ -121,6 +123,8 @@ export interface Context {
   readonly headings?: readonly Heading[];
   /** Real paths of the plan files and report files of lanes with an approval question (source/real-paths.ts). */
   readonly real?: ReadonlyMap<string, string>;
+  /** The lanes shown (the graph tab's slow-node median): a click on the graph tab draws the same lines. */
+  readonly peers?: readonly Lane[];
 }
 
 export interface Extent {
@@ -155,6 +159,7 @@ export const INITIAL: PanelState = {
   savedView: 'map',
   station: 0,
   mermaidSource: false,
+  graphNode: null,
   strip: true,
 };
 
@@ -434,19 +439,27 @@ function moveStation(state: PanelState, lane: Lane, delta: number, ctx: Context)
   return {...state, station, detailScroll: clampWindow(scroll, ctx.detail.total, rows), message: ''};
 }
 
-/**
- * v: the graph tab shows its node list or the boxes of the lane graph; the report tab
- * shows its mermaid diagrams drawn or as source. From the act or info tab it shows the
- * graph tab's boxes. In the list it switches the view the detail (or the preview) shows.
- */
-function boxesView(state: PanelState, ctx: Context): PanelState {
+/** v: the report tab shows its mermaid diagrams drawn or as source. The graph tab draws its boxes inline: there v does nothing. */
+function boxesView(state: PanelState): PanelState {
   if (state.mode === 'detail' && state.tab === 'report') {
     return {...state, mermaidSource: !state.mermaidSource, message: state.mermaidSource ? 'mermaid: drawn' : 'mermaid: source'};
   }
-  if (state.mode === 'detail' && state.tab !== 'graph') return {...state, tab: 'graph', graphView: 'boxes', detailScroll: 0, fileCursor: 0};
-  const graphView: GraphView = state.graphView === 'boxes' ? state.savedView : 'boxes';
-  const said = state.mode === 'list' && !ctx.layout.detail ? `graph tab: ${graphView === 'boxes' ? 'boxes' : graphView === 'time' ? 'time view' : 'map'}` : '';
-  return {...state, graphView, detailScroll: 0, message: said};
+  return state;
+}
+
+/** The node of the graph tab's boxes the user selected, for this lane only; null: the default (model/detail-lines.ts selectedNode). */
+export function chosenNode(state: PanelState, lane: Lane | null): string | null {
+  return lane && state.graphNode?.lane === laneKey(lane) ? state.graphNode.node : null;
+}
+
+/** < > and a click on a box: select a node of the graph tab's boxes. */
+function nodePick(state: PanelState, intent: Extract<Intent, {type: 'nodeStep' | 'nodeSelect'}>, lane: Lane | null): PanelState {
+  if (!lane || !lane.nodes.length || state.tab !== 'graph' || !['map', 'time'].includes(state.graphView)) return {...state, message: '< > select a node in the graph tab (1)'};
+  if (intent.type === 'nodeSelect') return {...state, graphNode: {lane: laneKey(lane), node: intent.node}, message: ''};
+  const at = lane.nodes.findIndex((n) => n.node === selectedNode(lane, chosenNode(state, lane))?.node);
+  const n = lane.nodes.length;
+  const next = lane.nodes[((at < 0 ? 0 : at + intent.delta) % n + n) % n] as Lane['nodes'][number];
+  return {...state, graphNode: {lane: laneKey(lane), node: next.node}, message: ''};
 }
 
 /** One intent → the next state and, at most, one effect to run. */
@@ -471,7 +484,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (intent.type === 'timeView' && state.mode === 'detail' && state.tab === 'report' && lane) return [reportKey(state, {type: 'outline'}, lane, ctx), null];
   if (intent.type === 'timeView') return timeView(state, ctx);
   if (intent.type === 'graphView') return state.graphView === intent.view ? [state, null] : showView(state, ctx, intent.view);
-  if (intent.type === 'boxes') return [boxesView(state, ctx), null];
+  if (intent.type === 'boxes') return [boxesView(state), null];
+  if (intent.type === 'nodeStep' || intent.type === 'nodeSelect') return [nodePick(state, intent, lane), null];
   // w and l act in the graph tab only (keys are per tab)
   if (intent.type === 'why' || intent.type === 'rounds') {
     if (!lane) return [{...state, message: 'select a lane first'}, null];
@@ -641,7 +655,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   if (d && line >= d.top && col >= d.left) {
     // the detail (or the wide preview): only its targets act (model/targets.ts)
     const lane = selectedLane(state, ctx);
-    const target = targetAt(state, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.real ? {real: ctx.real} : {})}, line, col);
+    const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {})}, line, col);
     if (!target || !lane) return null;
     if (target.intent.type === 'tabTo' && state.mode === 'detail' && target.intent.tab === state.tab) return null;
     return () => update(state, target.intent, ctx);

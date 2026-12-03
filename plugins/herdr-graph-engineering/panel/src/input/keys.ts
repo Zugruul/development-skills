@@ -44,6 +44,8 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 'v': return {type: 'boxes'};
     case 'w': return {type: 'why'};
     case 'l': return {type: 'rounds'};
+    case '<': return {type: 'nodeStep', delta: -1};
+    case '>': return {type: 'nodeStep', delta: 1};
     case 'm': return {type: 'strip'};
     case 'M': return {type: 'stats'};
     case 'y': return {type: 'submit'};
@@ -113,7 +115,8 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['↑↓ ←→ Enter', 'graph tab map: move the station cursor (tall ↑↓, wide ←→); Enter opens the station: its report, the PR, a check'],
   ['w', 'graph tab: why the lane is where it is, what the merge waits for'],
   ['l', 'graph tab: the kept rounds of the station with their causes, and [open lane history]'],
-  ['v', 'graph tab: the map or the boxes of the lane graph · report tab: mermaid diagrams drawn or as source'],
+  ['< >', 'graph tab: previous, next node of the boxes under the map; a click on a box selects it too'],
+  ['v', 'report tab: mermaid diagrams drawn or as source'],
   ['m', 'the overview strip above the list: on or off'],
   ['M', 'stats: the numbers of today, each with its source and coverage'],
   ['/', 'filter by name'],

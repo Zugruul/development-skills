@@ -11,7 +11,7 @@ import {detailBodyRows, popupTextWidth, popupWidth, type PanelLayout} from './la
 import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
 import type {Extent, Popup} from '../state/update.js';
 import {DISMISS_MARK, SEND_MARK, START_MARK, type Row} from './rows.js';
-import {graphHead, reportView, type GraphView} from './detail-lines.js';
+import {detailLines, graphHead, reportView, type GraphView} from './detail-lines.js';
 import {switchAt} from './flow.js';
 import type {ReportDoc} from './report-doc.js';
 import {approvalBanners, bannerLines, CHOICES_LEFT, optionButtons, optionLines, placeButtons, type PlacedButton} from './approval.js';
@@ -191,12 +191,15 @@ export interface TargetState {
   readonly mermaidSource?: boolean;
   /** The graph tab's view: its map │ time switch is a target. */
   readonly graphView?: GraphView;
+  /** The map's station cursor, and the node selected in the boxes (already resolved for the lane: update.ts chosenNode). */
+  readonly station?: number;
+  readonly boxNode?: string | null;
 }
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
 
 /** The target under a pane line and column, or null: a tab, a step arrow, a report file, a button. */
-export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null; readonly report?: ReportDoc | null; readonly real?: ReadonlyMap<string, string>}, line: number, col: number): Target | null {
+export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null; readonly report?: ReportDoc | null; readonly real?: ReadonlyMap<string, string>; readonly now?: string; readonly peers?: readonly Lane[]}, line: number, col: number): Target | null {
   const d = ctx.layout.detail;
   if (!d || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
   if (line === d.top + d.height - 1 && ctx.lane) {
@@ -221,11 +224,27 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   }
   const bodyTop = d.top + 3;
   // the graph tab's map │ time switch: the right edge of the first line under the goal and the questions
-  if (state.tab === 'graph' && ctx.lane && line >= bodyTop && (state.graphView ?? 'map') !== 'boxes') {
+  if (state.tab === 'graph' && ctx.lane && line >= bodyTop) {
     const head = graphHead(ctx.lane, d.width).length;
     const scroll = state.mode === 'detail' ? state.detailScroll : 0;
     const view = scroll + line - bodyTop === head ? switchAt(col - d.left, d.width) : null;
-    return view ? {line, from: d.left + (view === 'map' ? d.width - 10 : d.width - 4), to: d.left + (view === 'map' ? d.width - 7 : d.width), intent: {type: 'graphView', view}} : null;
+    if (view) return {line, from: d.left + (view === 'map' ? d.width - 10 : d.width - 4), to: d.left + (view === 'map' ? d.width - 7 : d.width), intent: {type: 'graphView', view}};
+    // under the map: a box of the lane graph selects its node; a link of the node's details opens
+    const rows = detailBodyRows(d.height);
+    if (line - bodyTop >= rows) return null;
+    const lines = detailLines(ctx.lane, 'graph', ctx.now ?? new Date().toISOString(), d.width, 0, {graphView: state.graphView ?? 'map', peers: ctx.peers ?? [],
+      height: rows, station: state.mode === 'detail' ? state.station ?? -1 : -1, graphNode: state.boxNode ?? null});
+    let x = d.left;
+    for (const s of lines[scroll + line - bodyTop] ?? []) {
+      const to = x + s.text.length;
+      if (col >= x && col < to) {
+        if (s.node) return {line, from: x, to, intent: {type: 'nodeSelect', node: s.node}};
+        if (s.open) return {line, from: x, to, intent: {type: 'open', url: s.open}};
+        return null;
+      }
+      x = to;
+    }
+    return null;
   }
   if (state.tab === 'report' && ctx.lane && line >= bodyTop) {
     // the approval banners (model/approval.ts) sit above the file line; the report view draws the same lines

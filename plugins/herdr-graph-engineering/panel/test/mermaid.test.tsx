@@ -2,7 +2,7 @@
 // ```mermaid fence in a report draws boxes, in process, with the plan's fallbacks: LR too
 // wide is drawn TD, still too wide is a list, over 30 nodes or 8 KiB is framed source, and
 // another diagram type is framed source with its type name. v toggles a drawing and its
-// source in the report tab, and the node list and a box view of the lane in the graph tab.
+// source in the report tab (the graph tab draws its boxes inline: test/graph-inline.test.tsx).
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import type {Key} from 'ink';
@@ -370,43 +370,25 @@ test('lane graph: needs as edges, the status mark and colour in each box', () =>
   }
 });
 
-test('graph tab: v shows the boxes, and the map again', () => {
-  const l = lane('checkout-retry');
-  const boxes = text(detailLines(l, 'graph', FIXTURE.now, 80, 0, {graphView: 'boxes'}));
-  assert.ok(boxes.some((x) => x.includes('┌')) && boxes.some((x) => /boxes.*v: the map/.test(x)), boxes.join('\n'));
-  const map = text(detailLines(l, 'graph', FIXTURE.now, 80, 0, {graphView: 'map'}));
-  assert.ok(!map.some((x) => /┌─+┐/.test(x)), 'the map draws no box');
-  assert.ok(map.some((x) => /▶ now/.test(x)), 'the map');
-});
-
 function ctxFor(state: PanelState, columns = 100, height = 30): Context {
   const rows = buildRows(FIXTURE, {flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: columns - 2});
   return {rows, lanes: new Map(FIXTURE.lanes.map((x) => [laneKey(x), x])), listHeight: height, detail: NO_EXTENT, popup: NO_EXTENT,
     layout: panelLayout(columns, height, state.mode, 0, state.zoom), columns};
 }
 
-test('keys: v is free before and is the box / source key now', () => {
+test('keys: v stays the source key of the report tab', () => {
   assert.deepEqual(keyToIntent('v', {} as Key, 'list'), {type: 'boxes'});
   assert.deepEqual(keyToIntent('v', {} as Key, 'text'), {type: 'text', text: 'v'}, 'typing a v in a field');
 });
 
-test('update: v per tab: boxes in the graph tab, the source in the report tab, the graph tab from act and info', () => {
+test('update: v toggles the source in the report tab only (the graph tab draws its boxes inline)', () => {
   const l = lane('checkout-retry');
   const at: PanelState = {...INITIAL, cursorId: `L${laneKey(l)}`, mode: 'detail', tab: 'graph'};
-  const [b] = update(at, {type: 'boxes'}, ctxFor(at));
-  assert.equal(b.graphView, 'boxes');
-  const [n] = update(b, {type: 'boxes'}, ctxFor(b));
-  assert.equal(n.graphView, 'map', 'v from the boxes: the map (PR 6), the view t chose last');
-  const [t] = update(b, {type: 'timeView'}, ctxFor(b));
-  assert.equal(t.graphView, 'time', 't from the boxes: the time view');
+  assert.equal(update(at, {type: 'boxes'}, ctxFor(at))[0], at);
   const rep: PanelState = {...at, tab: 'report'};
   const [s] = update(rep, {type: 'boxes'}, ctxFor(rep));
   assert.equal(s.mermaidSource, true);
   assert.equal(s.graphView, 'map', 'the graph view stays');
   const [d] = update(s, {type: 'boxes'}, ctxFor(s));
   assert.equal(d.mermaidSource, false);
-  const act: PanelState = {...at, tab: 'activity'};
-  const [g] = update(act, {type: 'boxes'}, ctxFor(act));
-  assert.equal(g.tab, 'graph');
-  assert.equal(g.graphView, 'boxes');
 });

@@ -57,8 +57,12 @@ export type Intent =
   | {readonly type: 'timeView'}
   /** A click on the graph tab's map │ time switch. */
   | {readonly type: 'graphView'; readonly view: 'map' | 'time'}
-  /** v: the graph tab shows its map or its boxes; the report tab shows mermaid drawings or their source. */
+  /** v: the report tab shows mermaid drawings or their source (elsewhere it does nothing). */
   | {readonly type: 'boxes'}
+  /** < >: the graph tab selects the previous or next node of the lane graph's boxes. */
+  | {readonly type: 'nodeStep'; readonly delta: -1 | 1}
+  /** A click on a box of the graph tab: that node is selected. */
+  | {readonly type: 'nodeSelect'; readonly node: string}
   /** w: the why popup of the graph tab (the engine's why line, what the merge waits for). */
   | {readonly type: 'why'}
   /** l: the kept rounds of the station under the map's cursor, with [open lane history]. */

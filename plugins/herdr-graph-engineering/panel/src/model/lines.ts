@@ -16,6 +16,8 @@ export interface Seg {
   readonly step?: -1 | 1;
   /** A click shows this view of the graph tab (its map │ time switch). */
   readonly view?: 'map' | 'time';
+  /** A click selects this node of the lane graph (the graph tab's boxes). */
+  readonly node?: string;
 }
 
 export type Line = readonly Seg[];

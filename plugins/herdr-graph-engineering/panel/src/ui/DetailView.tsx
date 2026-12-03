@@ -35,6 +35,8 @@ interface Props {
   /** The graph tab's view (t) and the lanes shown (the slow-node median). */
   readonly graphView?: GraphView;
   readonly peers?: readonly Lane[];
+  /** The node selected in the graph tab's boxes (click, < >); null: the current or last-run node. */
+  readonly graphNode?: string | null;
   /** The map's station cursor (↑↓ or ←→ in the graph tab). */
   readonly station?: number;
   /** The report tab shows mermaid source, not drawings (v). */
@@ -76,10 +78,10 @@ function ActionBar({lane, narrow, pending, outcomes, width, offset}: {readonly l
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 
 /** One lane: header, tabs, a scrolling window of the tab's lines, and the action bar. */
-export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = 0, report = null, graphView = 'map', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1}: Props) {
+export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = 0, report = null, graphView = 'map', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null}: Props) {
   const rows = detailBodyRows(height);
-  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station}) : []),
-    [lane, tab, now, width, fileCursor, graphView, mermaidSource, peers, report, real, pending, outcomes, rows, station, preview]);
+  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station, graphNode}) : []),
+    [lane, tab, now, width, fileCursor, graphView, mermaidSource, peers, report, real, pending, outcomes, rows, station, preview, graphNode]);
   if (!lane) return <Box width={width} height={height}><Text color={theme.grey}>Select a lane to see its detail.</Text></Box>;
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">

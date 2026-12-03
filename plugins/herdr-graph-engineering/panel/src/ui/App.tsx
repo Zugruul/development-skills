@@ -25,7 +25,7 @@ import type {ViewSource} from '../source/view-source.js';
 import type {Intent} from '../state/intent.js';
 import {contextFor, stripRows, type Inputs} from '../state/context.js';
 import {createStore} from '../state/store.js';
-import {cursorIndex, dismissTarget, INITIAL, listScroll, selectedLane, type Context, type Effect, type PanelState} from '../state/update.js';
+import {chosenNode, cursorIndex, dismissTarget, INITIAL, listScroll, selectedLane, type Context, type Effect, type PanelState} from '../state/update.js';
 import type {RowMark} from './RowView.js';
 import {DetailView} from './DetailView.js';
 import {Footer} from './Footer.js';
@@ -241,7 +241,7 @@ function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, 
   const choices = useMemo(() => choiceTexts(rows, lanes, layout.listWidth, state.pending, state.outcomes), [rows, lanes, layout.listWidth, state.pending, state.outcomes]);
   const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} choices={choices} hoverId={state.hoverId} />;
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
-    graphView={state.graphView} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
+    graphView={state.graphView} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} real={real} />;
   if (d && d.left > 0) {
     return (
