@@ -13,7 +13,7 @@ import {shellWord, type StartItem} from '../model/start-message.js';
 import type {Lane} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
-import {uiStatePath, writeGraphView} from './ui-state.js';
+import {uiStatePath, writeGraphView, writeMapLayout} from './ui-state.js';
 
 /** What an effect did: ok only when its command exited 0 (the outcome rule); the line for the footer. */
 export interface Outcome {
@@ -60,6 +60,7 @@ function mockLine(effect: Effect): string {
       case 'refresh': return 'mock: ghfacts.sh request (the engine loop fetches and ticks; the panel calls no gh)';
       case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
       case 'saveView': return `mock: graph tab view ${effect.view} (not saved in --mock)`;
+      case 'saveLayout': return `mock: map layout ${effect.layout} (not saved in --mock)`;
     }
 }
 
@@ -292,6 +293,18 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             if (saveFailed) return ok(`graph tab: ${effect.view === 'time' ? 'time view' : 'map'}`);
             saveFailed = true;
             return bad(`graph tab: ${effect.view} (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
+        }
+        case 'saveLayout': {
+          // the map layout control: the same file as D7, atomically; the choice stays in memory when it fails
+          try {
+            writeMapLayout(uiStatePath(env), effect.layout);
+            saveFailed = false;
+            return ok(`map layout: ${effect.layout}`);
+          } catch (err) {
+            if (saveFailed) return ok(`map layout: ${effect.layout}`);
+            saveFailed = true;
+            return bad(`map layout: ${effect.layout} (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
           }
         }
         case 'refresh': {

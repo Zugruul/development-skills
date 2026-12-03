@@ -73,7 +73,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
       headings = view.headings;
       detail = {total: view.lines.length, rows: detailBodyRows(d.height)};
     } else {
-      detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, peers: inp.snap.lanes,
+      detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, mapLayout: state.mapLayout, peers: inp.snap.lanes,
         real, pending: state.pending, outcomes: state.outcomes, height: detailBodyRows(d.height), station: state.station, graphNode: chosenNode(state, lane),
         obsTab: state.obsTab, auditFilter: state.auditFilter, events: inp.events ?? null}).length, rows: detailBodyRows(d.height)};
     }

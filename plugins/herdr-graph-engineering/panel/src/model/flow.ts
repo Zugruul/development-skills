@@ -14,7 +14,8 @@ import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import {hhmm} from './stats.js';
 import type {FlowCheck, FlowPost, GraphNode, Lane, Run, StateSpan} from './types.js';
 import {tallLines} from './flow-tall.js';
-import {wideLines, wideFitsFlow} from './flow-wide.js';
+import {wideLines, wideFitsFlow, wideMinWidth} from './flow-wide.js';
+import type {MapLayout} from '../source/ui-state.js';
 
 export type StationStatus = 'done' | 'now' | 'next' | 'ahead' | 'failed' | 'changes' | 'skipped' | 'closed' | 'unknown' | 'slot';
 
@@ -346,21 +347,47 @@ export function flowFor(lane: Lane, now: string): FlowModel {
   return flow;
 }
 
-/** Whether the wide map fits: a detail at least 100 columns wide and every station at a spacing of at least 8 columns. */
-export function wideFits(lane: Lane, width: number): boolean {
-  return wideFitsFlow(flowOf(lane, new Date(0).toISOString()), width);
+/** Whether the map is drawn wide: auto when the wide map fits (a detail at least 100 columns wide and every station at a spacing of at least 8 columns); tall and wide force one. */
+export function wideFits(lane: Lane, width: number, layout: MapLayout = 'auto'): boolean {
+  return useWide(flowOf(lane, new Date(0).toISOString()), width, layout);
 }
 
-/** The map of the graph tab: the wide track map when it fits, else the tall map (V1b-xn). */
-export function mapLines(lane: Lane, now: string, width: number, height: number, cursor = -1): Line[] {
+function useWide(f: FlowModel, width: number, layout: MapLayout): boolean {
+  return layout === 'auto' ? wideFitsFlow(f, width) : layout === 'wide';
+}
+
+/** The map of the graph tab: by the layout (auto: the wide track map when it fits, else the tall map, V1b-xn). A forced wide map in a narrow detail cuts its lines at the width. */
+export function mapLines(lane: Lane, now: string, width: number, height: number, cursor = -1, layout: MapLayout = 'auto'): Line[] {
   const f = flowFor(lane, now);
-  return wideFitsFlow(f, width) ? wideLines(lane, f, now, width, cursor) : tallLines(lane, f, now, width, height, cursor).lines;
+  if (!useWide(f, width, layout)) return tallLines(lane, f, now, width, height, cursor).lines;
+  const drawn = Math.max(width, wideMinWidth(f));
+  const lines = wideLines(lane, f, now, drawn, cursor);
+  if (drawn === width) return lines;
+  // a detail too narrow for the wide map (layout wide): every line cut at the width, the map │ time switch kept at its right edge
+  const out = lines.map((l) => clipLine(l, width));
+  const first = clipLine(lines[0] ?? [], Math.max(0, width - 11));
+  const used = first.reduce((k, s) => k + s.text.length, 0);
+  out[0] = [...first, seg(' '.repeat(Math.max(0, width - used - 10))), ...viewSwitch('map')];
+  return out;
+}
+
+/** A line cut at `width` columns: the wide map in a detail too narrow for it is cut, never wrapped. */
+function clipLine(line: Line, width: number): Line {
+  const out: Seg[] = [];
+  let used = 0;
+  for (const s of line) {
+    if (used >= width) break;
+    const text = s.text.slice(0, width - used);
+    out.push(text.length === s.text.length ? s : {...s, text});
+    used += text.length;
+  }
+  return out;
 }
 
 /** The line of each station in the map as drawn (the station cursor keeps its row in view). */
-export function stationLine(lane: Lane, now: string, width: number, height: number, cursor: number): number {
+export function stationLine(lane: Lane, now: string, width: number, height: number, cursor: number, layout: MapLayout = 'auto'): number {
   const f = flowFor(lane, now);
-  if (wideFitsFlow(f, width)) return 0;
+  if (useWide(f, width, layout)) return 0;
   return tallLines(lane, f, now, width, height, cursor).rowOf.get(cursor) ?? 0;
 }
 
