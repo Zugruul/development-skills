@@ -90,4 +90,12 @@ before="$(cat "$P_STATE/herdr-graph/sessions/pv.yaml")"
 (cd "$P_REPO" && printf '{"prompt":"hi"}' | env XDG_STATE_HOME="$P_STATE" HERDR_PANE_ID=w8:p8 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" bash "$PLUGIN/scripts/hook.sh" prompt >/dev/null 2>&1)
 check_eq "an orchestrator hook writes nothing when the version is already recorded" "$before" "$(cat "$P_STATE/herdr-graph/sessions/pv.yaml")"
 
+# decide.sh writes the same session file (its decisions list): it records the version too.
+ps_ session afk on --session pv >/dev/null
+yq -i '.plugin_version = "0.0.1"' "$P_STATE/herdr-graph/sessions/pv.yaml"
+out="$(ps_ decide add --session pv --tier 1 --class retry --lane x --what "retry" --why "gate failed" --reversible no --undo none)"; rc=$?
+check_rc "decide.sh add works" 0 "$rc"
+check "decide.sh add keeps the decision" "gate failed" "$(cat "$P_STATE/herdr-graph/sessions/pv.yaml")"
+check_eq "decide.sh: a decision records the plugin version that wrote it" "$P_VER" "$(yq -r '.plugin_version // ""' "$P_STATE/herdr-graph/sessions/pv.yaml")"
+
 rm -rf "${P_TMP:?}"
