@@ -93,7 +93,7 @@ export type Effect =
   /** missing: the line when the file `url` does not exist (a plan view): no opener runs then. */
   | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string}
   /** The answer to one open request of the lane (Fix D: the orchestrator learns which request it answers). */
-  | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly ref: RequestRef; readonly title: string; readonly text: string}
+  | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly ref: RequestRef; readonly title: string; readonly text: string; readonly option?: string}
   /** Type prompt `index` of the orchestrator's needs entry `entry`, without Enter (notify.sh prompt). */
   | {readonly type: 'typePrompt'; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
@@ -375,7 +375,7 @@ function choose(state: PanelState, intent: Extract<Intent, {type: 'choose'}>, ct
   if (!lane || !a || !a.options.includes(intent.label) || !fileOk) return [{...state, message: 'that approval question is gone or changed; nothing sent'}, null];
   const ref: RequestRef = {kind: 'question', id: intent.id};
   if (isRequestChanges(intent.label)) return [{...state, popup: {kind: 'answer', key: intent.key, ref, draft: `${intent.label}: `, scroll: 0}}, null];
-  return [state, {type: 'sendAnswer', lane, ref, title: questionTitle(lane, ref), text: intent.label}];
+  return [state, {type: 'sendAnswer', lane, ref, title: questionTitle(lane, ref), text: intent.label, option: intent.label}];
 }
 
 /** The title of an open request of a lane, for the picker and the answer prompt ('' when it is gone). */
