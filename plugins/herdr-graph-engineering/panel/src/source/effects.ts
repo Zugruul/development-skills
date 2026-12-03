@@ -6,6 +6,8 @@
 import {spawn} from 'node:child_process';
 import {existsSync, statSync} from 'node:fs';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {cleanText} from '../model/markdown.js';
 import {focusTarget} from '../model/targets.js';
 import {shellWord, type StartItem} from '../model/start-message.js';
 import type {Lane} from '../model/types.js';
@@ -41,7 +43,7 @@ function mockLine(effect: Effect): string {
         const agent = focusTarget(effect.lane);
         return agent ? `mock: herdr agent focus ${agent}` : `no live agent in ${effect.lane.lane}`;
       }
-      case 'openUrl': return `mock: open ${effect.url}`;
+      case 'openUrl': return `mock: open ${cleanText(effect.url)}`;
       case 'sendAnswer': return `mock: herdr agent prompt ${effect.lane.owner} ${answerPrompt(effect.lane, effect.ref, effect.title, effect.text)}`;
       case 'typePrompt': return `mock: typed "${effect.text}" in ${effect.session} (no Enter)`;
       case 'dismiss':
@@ -106,11 +108,26 @@ interface RunResult {
 
 const TIMEOUT_MS = 120_000;
 
-/** Why a path cannot be opened ('' for a URL or a regular file): the opener gets only those. */
+/** A ~/ path with ~ as the home folder; any other target as it is. */
+function expandHome(target: string, home: string | undefined): string {
+  return target.startsWith('~/') && home ? join(home, target.slice(2)) : target;
+}
+
+/**
+ * Why a target cannot be opened ('' for a web URL or a regular file): the opener gets only those.
+ * A file URL is checked as its local path; one with another host, or that does not parse, is refused.
+ */
 function notAFile(target: string): string {
-  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return '';
+  let path = target;
+  if (/^file:/i.test(target)) {
+    try {
+      path = fileURLToPath(target);
+    } catch {
+      return 'not a local file URL';
+    }
+  } else if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return '';
   try {
-    return statSync(target).isFile() ? '' : 'not a regular file';
+    return statSync(path).isFile() ? '' : 'not a regular file';
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'no such file' : err instanceof Error ? err.message : String(err);
   }
@@ -200,14 +217,17 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         }
         case 'openUrl': {
           // a file goes to the opener only when it is a regular file (never a FIFO, a device or a folder)
-          const refused = notAFile(effect.url);
-          if (refused) return bad(`could not open ${effect.url}: ${refused}`);
+          // a ~/ path is in the home folder; the footer line shows the target cleaned, the opener gets it as written
+          const target = expandHome(effect.url, env['HOME']);
+          const shown = cleanText(effect.url).replace(/\n/g, ' ');
+          const refused = notAFile(target);
+          if (refused) return bad(`could not open ${shown}: ${refused}`);
           const browser = env['GRAPH_BROWSER'] || (process.platform === 'darwin' ? 'open' : 'xdg-open');
-          const {code, out} = await open(browser, [effect.url]);
-          if (code === 'running') return ok(`opened ${effect.url} (the opener still runs)`);
-          if (code === 0) return ok(`opened ${effect.url}`);
-          if (out === 'ENOENT') return bad(`could not open ${effect.url}: ${browser} not found; set GRAPH_BROWSER`);
-          return bad(`could not open ${effect.url}: ${browser} failed (exit ${code})${lastLine(out) ? `: ${lastLine(out)}` : ''}`);
+          const {code, out} = await open(browser, [target]);
+          if (code === 'running') return ok(`opened ${shown} (the opener still runs)`);
+          if (code === 0) return ok(`opened ${shown}`);
+          if (out === 'ENOENT') return bad(`could not open ${shown}: ${browser} not found; set GRAPH_BROWSER`);
+          return bad(`could not open ${shown}: ${browser} failed (exit ${code})${lastLine(out) ? `: ${lastLine(out)}` : ''}`);
         }
         case 'sendAnswer': {
           const {lane, owner} = effect.lane;

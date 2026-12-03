@@ -1,7 +1,7 @@
 // A report file as lines (panel UX plan, PR 2, decision D1: an own parser, a port of the
 // removed scripts/src/doctext.sh rules). Pure: text and a width in, Line[] and the headings out.
-// The text is cleaned before layout (control, direction and zero-width characters go; a wide
-// character becomes □, so one character is one column). Nothing in a file is run, followed or
+// The shown text is cleaned before layout (control, direction and zero-width characters go; a wide
+// character becomes □, so one character is one column); a link keeps its destination as written. Nothing in a file is run, followed or
 // fetched: a link only carries what a click would open. A construct this parser does not know
 // shows as plain text, never dropped.
 
@@ -45,6 +45,7 @@ const ASTRAL = /[\u{10000}-\u{10FFFF}]/gu;
 
 /** Text that is safe to lay out and print. A newline stays; a tab is 4 spaces. */
 export function cleanText(s: string): string {
+  if (!/[^\x20-\x7e\n]/.test(s)) return s;
   return s.normalize('NFC').replace(/\r\n?/g, '\n').replace(/\t/g, '    ').replace(HIDDEN, '').replace(WIDE, '□').replace(ASTRAL, '□');
 }
 
@@ -64,21 +65,25 @@ const INLINE = new RegExp([
   /((?:https?|file):\/\/[^\s<>()`]*[^\s<>()`.,;:!?'"*_])/.source, // 8: a bare URL
   /(?<![\w*])\*(?=\S)(.+?)(?<=\S)\*(?![\w*])/.source, // 9: italic
   /(?<![\w_])_(?=\S)(.+?)(?<=\S)_(?![\w_])/.source, // 10: italic
-  /(?<![\w.~/:-])((?:~\/|\/)[\w.~@+-]+(?:\/[\w.~@+-]+)+)/.source, // 11: an absolute path
-].join('|'), 'g');
+  /(?<![\w.~/:-])((?:~\/|\/)[\p{L}\p{M}\p{N}_.~@+-]+(?:\/[\p{L}\p{M}\p{N}_.~@+-]+)+)/u.source, // 11: an absolute path
+].join('|'), 'gu');
 
 const trimPath = (p: string): string => p.replace(/[.,;:]+$/, '');
 const isUrl = (s: string): boolean => /^(?:https?|file):\/\//i.test(s);
 const isPath = (s: string): boolean => /^(?:~\/|\/)\S+$/.test(s) && !/\s/.test(s);
 
-/** One line of inline Markdown as segments in `base` style; `dir` resolves a relative link. */
+/**
+ * One line of inline Markdown as segments in `base` style; `dir` resolves a relative link.
+ * `src` is not cleaned: a destination opens as written, and only the shown text is cleaned.
+ */
 function inline(src: string, base: Style, dir: string): Seg[] {
   // no character that can start a span: one segment
-  if (!/[`*_[<:/]/.test(src)) return src ? [{text: src, ...(base.color ? {color: base.color} : {}), ...(base.bold ? {bold: true} : {})}] : [];
+  if (!/[`*_[<:/]/.test(src)) return cleanText(src) ? [{text: cleanText(src), ...(base.color ? {color: base.color} : {}), ...(base.bold ? {bold: true} : {})}] : [];
   const out: Seg[] = [];
   const plain = (t: string, style: Style = base, open?: string): void => {
-    if (!t) return;
-    out.push({text: t, ...(style.color ? {color: style.color} : {}), ...(style.bold ? {bold: true} : {}), ...(open ? {open} : {})});
+    const shown = cleanText(t);
+    if (!shown) return;
+    out.push({text: shown, ...(style.color ? {color: style.color} : {}), ...(style.bold ? {bold: true} : {}), ...(open ? {open} : {})});
   };
   let at = 0;
   for (const m of src.matchAll(INLINE)) {
@@ -295,12 +300,12 @@ function blocks(src: readonly string[], width: number, ctx: Ctx, prefix: readonl
       while (i < src.length && !close.test(src[i] ?? '')) body.push(src[i++] ?? '');
       i += 1;
       gap();
-      const lang = fence[2] ?? '';
+      const lang = cleanText(fence[2] ?? '');
       const label = lang === 'mermaid' ? 'mermaid (source; diagrams come later)' : lang;
       const cw = Math.max(1, inner() - 4);
       const head = label ? `┌─ ${label.slice(0, Math.max(0, inner() - 6))} ` : '┌';
       push([seg(head + '─'.repeat(Math.max(0, inner() - head.length - 1)) + '┐', 'grey')]);
-      for (const b of body) for (const c of chunks(b, cw)) push([seg('│ ', 'grey'), seg(c.padEnd(cw)), seg(' │', 'grey')]);
+      for (const b of body) for (const c of chunks(cleanText(b), cw)) push([seg('│ ', 'grey'), seg(c.padEnd(cw)), seg(' │', 'grey')]);
       push([seg(`└${'─'.repeat(Math.max(0, inner() - 2))}┘`, 'grey')]);
       continue;
     }
@@ -309,7 +314,8 @@ function blocks(src: readonly string[], width: number, ctx: Ctx, prefix: readonl
     if (h) {
       i += 1;
       const level = (h[1] ?? '#').length;
-      const title = (h[2] ?? '').replace(/[*_`]/g, '');
+      const raw = h[2] ?? '';
+      const title = cleanText(raw).replace(/[*_`]/g, '');
       gap(); // the blank line before a heading belongs to the section above
       if (top && level <= 2) {
         section = level === 2 ? title.trim().toLowerCase() : '';
@@ -321,7 +327,7 @@ function blocks(src: readonly string[], width: number, ctx: Ctx, prefix: readonl
         for (const l of wrap([{text: title, bold: true, inverse: true}], inner())) push(l);
       } else {
         const style: Style = level === 2 ? {bold: true, color: 'cyan'} : {bold: true};
-        for (const l of wrap(inline(title, style, ctx.dir).map((s) => ({...s, bold: true})), inner())) push(l);
+        for (const l of wrap(inline(raw.replace(/[*_`]/g, ''), style, ctx.dir).map((s) => ({...s, bold: true})), inner())) push(l);
         if (level === 2) push([seg('─'.repeat(Math.min(inner(), 60)), 'dim')]);
       }
       continue;
@@ -422,7 +428,8 @@ function table(head: readonly string[], rows: readonly string[][], width: number
 
 /** A Markdown text as lines of `width` columns, and its headings. `dir` is the file's folder (relative links). */
 export function renderMarkdown(text: string, width: number, opt: {readonly dir?: string; readonly maxLines?: number} = {}): Rendered {
-  const src = cleanText(text).split('\n');
+  // only line ends and tabs change here: the shown text is cleaned where it is laid out
+  const src = text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').split('\n');
   const ctx: Ctx = {dir: opt.dir ?? '/', out: [], headings: [], max: opt.maxLines ?? MAX_DOC_LINES, at: 0, cutAt: -1};
   blocks(src, width, ctx, [], true);
   if (ctx.cutAt < 0) return {lines: ctx.out, headings: ctx.headings};
