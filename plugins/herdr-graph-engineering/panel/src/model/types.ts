@@ -302,13 +302,35 @@ export interface Lane {
   readonly state?: string;
   /** The line engine.sh why prints, as the engine computed it. */
   readonly why?: string;
-  /** The first unmet step on the way to MERGED. */
-  /** kind: "node", a graph node, or "post", a step after the pull request (a node may be named pr); absent from an older engine. */
+  /** The first unmet step on the way to MERGED. kind: "node", a graph node, or "post", a step after the pull request (a node may be named pr); absent from an older engine. */
   readonly next_step?: {readonly station: string; readonly kind?: 'node' | 'post'; readonly waits_for: string} | null;
   /** The lane file's absolute path, for [open lane history]. */
   readonly lane_file?: string;
   /** What the merge waits for (merge.sh's last check). */
   readonly waiting_merge?: string;
+  /** The newest review summary of the lane (view.json "review", from the reviewer's <report>.summary.json); null or missing: none. */
+  readonly review?: ReviewSummary | null;
+}
+
+/** One finding row of a review summary (references/review-brief.md, "Summary table"). */
+export interface ReviewFinding {
+  readonly n: number | null;
+  readonly severity: string;
+  readonly title: string;
+}
+
+/** A lane's last review: its node, round, verdict, target, findings and the earlier rounds' verdicts. */
+export interface ReviewSummary {
+  readonly node: string;
+  readonly round: number | null;
+  readonly verdict: string;
+  readonly pr: string;
+  readonly file: string;
+  readonly head: string;
+  /** The summary's counts per severity (view.sh: its "counts", else counted from all findings); null: count the findings. */
+  readonly counts: {readonly critical: number; readonly major: number; readonly minor: number} | null;
+  readonly findings: readonly ReviewFinding[];
+  readonly earlier: readonly {readonly n: number | null; readonly title: string; readonly verdict: string}[];
 }
 
 /** What the orchestrators need from the user (session.sh add --list needs). */
@@ -319,6 +341,8 @@ export interface OrchestratorNeed {
   readonly title?: string;
   readonly text: string;
   readonly prompts: readonly string[];
+  /** A grouped entry (session.sh add --group: a lane's action items): folded by default, one line per prompt with [send]. */
+  readonly group?: boolean;
   /** When it was added, its lane and repository (session.sh add --lane --repo), and the session's orchestrator. */
   readonly at?: string;
   readonly lane?: string;

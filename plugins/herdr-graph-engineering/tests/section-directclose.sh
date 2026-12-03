@@ -108,5 +108,33 @@ dc session autoclose off >/dev/null 2>&1
 check "the settings skill says so" "An investigate lane never closes by itself" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 check "references/closing.md says so" "An investigate lane never closes by itself" "$(cat "$PLUGIN/references/closing.md")"
 
+
+echo "== directclose: a plan-only lane from a custom pattern never closes by itself (Item 4) =="
+cat >"$DC_TMP/plan-approve.yaml" <<'YAML'
+when: "Plan, review the plan, the user approves; no pull request."
+inputs: [idea]
+nodes:
+  plan:
+    agent: planner
+    access: read
+    brief: "Draft a plan for: {idea}"
+  approve:
+    human: "Approve the plan?"
+    needs: [plan]
+done:
+  - report
+YAML
+dc lane new --repo "$DC_REPO" --lane pl --pattern-file "$DC_TMP/plan-approve.yaml" --idea x >/dev/null 2>&1
+dc lane node --repo "$DC_REPO" --lane pl --node plan --status "done" --result pass --ref "$DC_TMP/report.md" >/dev/null 2>&1
+dc lane node --repo "$DC_REPO" --lane pl --node approve --status "done" --result pass >/dev/null 2>&1
+dc session autoclose on --repo "$DC_REPO" --lane pl >/dev/null 2>&1
+dc session autoclose on >/dev/null 2>&1
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+check "a report-only lane with no PR is done" "done" "$(yq -r .state "$DC_DIR/pl.yaml" 2>/dev/null || echo closed)"
+check "auto-close on: its file stays open" "open" "$(dcopen pl)"
+check "the user is asked to close it" "Close lane pl?" "$(yq -r '[.questions[] | select(.kind == "close" and .answer == null) | .text] | join(" | ")' "$DC_DIR/pl.yaml" 2>/dev/null)"
+dc session autoclose off >/dev/null 2>&1
+
 rm -rf "$DC_TMP"
 unset -f dc dcopen dcdone dcclose

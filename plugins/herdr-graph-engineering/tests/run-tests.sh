@@ -104,6 +104,10 @@ ms() {
     else printf '%s000\n' "$(date +%s)"; fi
 }
 
+# the user's real state folder, before the --one run below points HOME and XDG_STATE_HOME at a
+# scratch folder: every script refuses it while the suite runs (src/testguard.sh, Item 5)
+export HERDR_GRAPH_TEST_REAL_STATE="${HERDR_GRAPH_TEST_REAL_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph}"
+
 if [ "${1:-}" != --one ]; then
     jobs="${HERDR_GRAPH_TEST_JOBS:-}" limit="${HERDR_GRAPH_TEST_TIMEOUT:-900}" shard=""
     want=()
@@ -323,6 +327,9 @@ source "$HERE/_ghcache.sh"
 # the section gets its own state folder: lane.sh keeps a registry of repositories there
 name="${section##*/}"
 export XDG_STATE_HOME="$TEST_STATE/${name%.sh}"
+if [ "$XDG_STATE_HOME/herdr-graph" = "$HERDR_GRAPH_TEST_REAL_STATE" ]; then
+    echo "FAIL $name: its state folder is the real one ($HERDR_GRAPH_TEST_REAL_STATE)"; exit 1
+fi
 if [ "$(command -v herdr)" != "$FIX/stub-herdr/herdr" ]; then
     echo "FAIL $name: herdr is not the stub ($(command -v herdr))"; exit 1
 fi

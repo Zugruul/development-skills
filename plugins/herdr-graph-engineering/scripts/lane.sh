@@ -157,7 +157,9 @@
 #                                                 longer COND or its state moved, so a start never follows an old read
 #   lane.sh node ... --status skipped [--by user|merge|when|agent|blocked|setting] [--text WORDS]   who skipped it: a skip by the
 #                                                 user (with the user's words) counts as passed for every move and
-#                                                 for merge.sh; by merge: the lane's pull request merged first; by setting:
+#                                                 for merge.sh, also on a waiting node the engine has not started (it
+#                                                 never starts it; a review's post step is then skipped by when);
+#                                                 by merge: the lane's pull request merged first; by setting:
 #                                                 a gate the engine skipped while the gates setting is off ("gates
 #                                                 off"), passed for a gate node only
 #   lane.sh own --lane L --kind agent|tab|workspace|worktree (--intent [--id ...] | --id ID [--pane P]
@@ -1093,8 +1095,12 @@ close)
     if [ -n "$(read_json "$file" | jq -r '[(.owned // [])[] | select(.status | IN("owned", "creating", "unconfirmed"))] | .[0].n // ""')" ]; then
         out="$(bash "$HERE/engine.sh" release --repo "$repo" --lane "$lane" 2>&1)" || die "NOT CLOSED: ${out#NOT RELEASED: }" 6
     fi
-    # the permission is recorded only now, every check passed, in the update before the move
-    update "$GOAL_JQ"'
+    # the permission is recorded only now, every check passed, in the update before the move; every
+    # open question of the lane is withdrawn (a closed lane waits for no answer: Item 3)
+    update "$QJQ$GOAL_JQ"'migrate
+        | (.questions[] | select(.answer == null)) |= (.answer = "(withdrawn: the lane closed)" | .withdrawn = true | .withdrawn_reason = "the lane closed" | .answered_at = $now)
+        | sync
+        |
         (if $p == "" then . else .close_permission = {by: (if $p == "auto-close on" then "auto-close" elif ($p | startswith("close-on-merge")) then "close-on-merge" else "user" end), text: $p, at: $now} end)
         | reduce [goals[] | select(.ended == null) | .node][] as $n (.;
               open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed${permission:+ (close permission: $permission)}" --arg p "$permission" --argjson sums "$(goal_sums "$file")"

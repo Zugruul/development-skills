@@ -78,4 +78,18 @@ ng session del --list needs --id 1 >/dev/null
 check "session.sh del removes it" "0" "$(ng session show --json | jq '.needs | length')"
 check "the orchestrate skill records such entries" "session.sh add --list needs" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
+
+echo "== orchestrator needs: no test writes to the real state folder (Item 5) =="
+check "the suite names the real state folder" "/herdr-graph" "${HERDR_GRAPH_TEST_REAL_STATE:-}"
+check_absent "and this section's state is not it" "$HERDR_GRAPH_TEST_REAL_STATE" "$XDG_STATE_HOME/herdr-graph"
+# a stand-in for the real folder (never the real one): a script run against it is refused
+out="$(HERDR_GRAPH_TEST_REAL_STATE="$N_TMP/real/herdr-graph" XDG_STATE_HOME="$N_TMP/real" ng session add --list needs --title t --text x --prompt p1 --prompt p2 2>&1)"; rc=$?
+check_rc "session.sh against the real state folder under the suite: refused" 97 "$rc"
+check "it says why" "TEST GUARD: session.sh runs under the test suite against the real state folder" "$out"
+check "and writes nothing there" "empty" "$([ -e "$N_TMP/real/herdr-graph" ] && echo written || echo empty)"
+out="$(HERDR_GRAPH_TEST_REAL_STATE="$N_TMP/real/herdr-graph" XDG_STATE_HOME="$N_TMP/real" ng brief send --agent a --file /nonexistent 2>&1)"; rc=$?
+check_rc "brief.sh too (src/herdr.sh)" 97 "$rc"
+out="$(HERDR_GRAPH_TEST_REAL_STATE="$N_TMP/real/herdr-graph" ng session add --list needs --title t --text x --prompt p1 2>&1)"; rc=$?
+check_rc "a scratch state folder runs as before" 0 "$rc"
+
 rm -rf "$N_TMP"

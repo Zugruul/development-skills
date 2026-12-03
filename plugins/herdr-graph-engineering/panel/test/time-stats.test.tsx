@@ -212,6 +212,15 @@ test('overview strip: section counts and the oldest ask; fits 40 columns; a ques
   assert.match(lineText(overviewLine(never, 100)), /oldest ask 30m\*/);
 });
 
+test('overview strip: an open question of a closed or done lane is no oldest ask (Item 3)', () => {
+  const old = [{id: 1, node: 'impl', kind: 'cleanup', at: '2026-06-12T10:00:00Z', asked_at: '2026-06-12T10:00:00Z', waits: true, text: 'Cleanup?'}];
+  const ask = [{id: 2, node: 'impl', kind: 'human', at: '2026-06-15T14:00:00Z', asked_at: '2026-06-15T14:16:00Z', waits: true, text: 'q'}];
+  const snap = snapOf([entry('a', {section: 'closed', questions: old}), entry('b', {section: 'done', questions: old}), entry('c', {section: 'needs', questions: ask})]);
+  assert.match(lineText(overviewLine(snap, 100)), /oldest ask 14m/, 'only the open lane counts');
+  const none = snapOf([entry('a', {section: 'closed', questions: old}), entry('d')]);
+  assert.doesNotMatch(lineText(overviewLine(none, 100)), /ask/, 'only finished lanes hold questions: no ask');
+});
+
 test('App: the strip sits above the list, m hides it, M opens the stats popup; a restart gives the same numbers', async () => {
   const snap = snapOf([entry('a', {section: 'needs', questions: [{id: 1, node: 'impl', kind: 'human', at: NOW, asked_at: NOW, waits: true, text: 'q'}]}), entry('b')]);
   const frames: string[] = [];

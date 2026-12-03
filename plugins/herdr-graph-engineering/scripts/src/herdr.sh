@@ -10,6 +10,8 @@
 # The variables are read by the scripts that source this file.
 # shellcheck disable=SC2034
 
+# shellcheck source-path=SCRIPTDIR source=testguard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/testguard.sh"
 INTERVAL="${HERDR_CTL_INTERVAL:-2}"
 HC_RC=0
 HC_OUT=""
