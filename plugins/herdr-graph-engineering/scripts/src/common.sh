@@ -7,6 +7,9 @@
 
 # shellcheck source-path=SCRIPTDIR source=testguard.sh
 . "$(dirname "${BASH_SOURCE[0]}")/testguard.sh"
+# The Herdr adapter (hx): every script that loads this file runs Herdr through it.
+# shellcheck source=herdr.sh
+. "$(dirname "${BASH_SOURCE[0]}")/herdr.sh"
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 INTERVAL="${HERDR_GRAPH_INTERVAL:-2}"
 # The settings a lane agent of kind claude starts and resumes with (claude --settings): no idle
