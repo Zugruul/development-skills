@@ -84,6 +84,21 @@ out="$(x dispose --repo "$X_REPO" --lane e --yes 2>&1)"
 check "the user's yes still disposes" "DISPOSED e (claude-e; user)" "$out"
 check "with a warning that feedback is due" "WARNING: feedback due: FEEDBACK e" "$out"
 
+echo "== dispose: a merged lane that only waits for feedback is not stuck; past the feedback limit auto-done goes on =="
+xlane f 6
+x session autodone on --repo "$X_REPO" --lane f >/dev/null
+HERDR_GRAPH_NO_SIGNAL=1 x engine tick --repo "$X_REPO" >/dev/null 2>&1
+check "the lane is merged" "merged" "$(xl f .state)"
+out=""
+for _ in 1 2; do out="$out$(HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_STUCK=merged=60 HERDR_GRAPH_TEST_SKEW=600 x engine tick --repo "$X_REPO" --lane f 2>&1)"; done
+check "at 10 min it waits for feedback, with the time left" "WAIT f waiting for feedback: 20 min left" "$out"
+check_absent "no stuck recovery line" "stuck in merged" "$out"
+check "no stuck question" "0" "$(xl f '[(.questions // [])[] | select(.kind == "stuck")] | length')"
+out="$(HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_STUCK=merged=60 HERDR_GRAPH_TEST_SKEW=1900 x engine tick --repo "$X_REPO" --lane f 2>&1)"
+check "past the feedback limit the missing notes are recorded" "DID f feedback time limit passed: the missing notes recorded" "$out"
+check "and auto-done disposes of the agent, with no question" "DISPOSED f (claude-f; auto)" "$out"
+check "still no stuck question" "0" "$(xl f '[(.questions // [])[] | select(.kind == "stuck")] | length')"
+
 echo "== dispose: a feedback-due event that closed while its cause holds is raised again =="
 # auto-done off: the engine never raises the event; the events read the cause themselves
 X_EV="$XDG_STATE_HOME/herdr-graph/sessions/graph.events.json"

@@ -94,6 +94,33 @@ check "an unknown lane waits" "WAIT nope no such lane" "$out"
 check "the high-priority lane merges first" "MERGED fast https://github.com/o/r/pull/11 (checks bypassed by the user)
 MERGED slow https://github.com/o/r/pull/10 (checks bypassed by the user)" "$(grep '^MERGED' <<<"$out")"
 check "both lanes moved to merged" " -> merged: PR #11 merged  -> merged: PR #10 merged" "$(bl fast '.history[] | select(test("-> merged"))' | sed "s/.*state landable//") $(bl slow '.history[] | select(test("-> merged"))' | sed "s/.*state landable//")"
+
+echo "== bypass: GitHub merges the pull request first (auto-merge): no bump commit and no push =="
+# the fresh state-only reads right before the bump and before its push say MERGED after RACE_OPEN
+# OPEN answers; every other gh call goes to the stub (its full read still says OPEN)
+cat >"$B_TMP/race-gh" <<RACE
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "pr view" ] && [ "\${4:-}" = --json ] && [ "\${5:-}" = state ]; then
+    n=\$((\$(cat "$B_TMP/race.n" 2>/dev/null || echo 0) + 1)); echo "\$n" >"$B_TMP/race.n"
+    [ "\$n" -le "\${RACE_OPEN:-0}" ] || { echo '{"state": "MERGED"}'; exit 0; }
+fi
+exec "$FIX/stub-gh/gh" "\$@"
+RACE
+chmod +x "$B_TMP/race-gh"
+brace() { (cd "$B_REPO" && unset HERDR_PANE_ID HERDR_GRAPH_IN_TICK && export XDG_CONFIG_HOME="$B_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$B_TMP/race-gh" RACE_OPEN="$1" HERDR_STUB_DIR="$B_TMP" GH_STUB_DIR="$B_TMP" GH_STUB_ORIGIN="$B_TMP/origin.git" HERDR_GRAPH_BYPASS_TRIES=2 NO_COLOR=1 && rm -f "$B_TMP/race.n" && bash "$PLUGIN/scripts/merge.sh" run --repo "$B_REPO" --lane "$2" --bypass-checks --text "merge now"); }
+for open in 0 1; do
+    blane "race$open" "$((20 + open))"
+    bd fill
+    before="$(git --git-dir="$B_TMP/origin.git" rev-parse "fix/race$open")"
+    : >"$B_TMP/gh.log"
+    out="$(brace "$open" "race$open" 2>&1)"; rc=$?
+    check_rc "merged before the $([ "$open" = 0 ] && echo bump || echo push): refused" 6 "$rc"
+    check "it says the pull request is MERGED" "NOT MERGEABLE: race$open: the pull request is MERGED" "$out"
+    check "no commit on the lane branch" "$before" "$(git -C "$B_TMP/wt-race$open" rev-parse HEAD)"
+    check "no push" "$before" "$(git --git-dir="$B_TMP/origin.git" rev-parse "fix/race$open")"
+    check "the checkout stays clean" "" "$(git -C "$B_TMP/wt-race$open" status --porcelain)"
+    check_absent "nothing is merged" "pr merge" "$(cat "$B_TMP/gh.log")"
+done
 check "docs: the settings reference names the flag" "--bypass-checks" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 check "docs: the orchestrate skill names the flag" "--bypass-checks" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 rm -rf "${B_TMP:?}"

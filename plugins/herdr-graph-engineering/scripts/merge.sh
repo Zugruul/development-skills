@@ -272,6 +272,16 @@ no() { # reason, next action [land: the lane's round can still land]
     verdict false "$1" "$2"
     die "NOT MERGEABLE: $lane: $1; next: $2" 6
 }
+# settled_stop CHECKOUT HEAD: a fresh read right before a version bump and right before its push.
+# A pull request GitHub merged or closed meanwhile (auto-merge) gets no bump and no push: a bump
+# commit made here is taken back (the checkout was clean, HEAD the branch head before the bump).
+settled_stop() {
+    local s
+    s="$(gh_pr_settled "$repo" "$url")" || return 0
+    [ "$(git -C "$1" rev-parse HEAD)" = "$2" ] || git -C "$1" reset -q --hard "$2"
+    [ "$s" != MERGED ] || { merged_url="$url"; no "the pull request is MERGED" "engine.sh tick settles it"; }
+    no "the pull request is $s" "tell the user"
+}
 
 [ "$cmd" != run ] || gh_installed || no "gh is not installed" "tell the user"
 l="$(read_json "$file")" || die "could not read $file"
@@ -331,10 +341,12 @@ if [ -n "$bypass" ]; then
     plugins="$(changed_plugins "$repo" "$base" "$head")" || no "the branch could not be compared with $base" "tell the user"
     for name in $plugins; do
         version_above "$(version_in "$repo" "$head" "$name")" "$(version_in "$repo" "$base" "$name")" && continue
+        settled_stop "$wt" "$head"
         out="$(bash "$HERE/bump-at-merge.sh" --repo "$wt" --base "$base" 2>&1)" ||
             no "the version bump refused: $(tail -1 <<<"$out")" "merge $base into the branch, resolve, push"
         new="$(git -C "$wt" rev-parse HEAD)"
         if [ "$new" != "$head" ]; then
+            settled_stop "$wt" "$head"
             git -C "$wt" push -q origin "HEAD:refs/heads/$branch" >/dev/null 2>&1 ||
                 no "bumped at ${new:0:7}, but the push failed" "push the branch (never forced), then run this again"
             head="$new"
@@ -495,10 +507,12 @@ for name in $plugins; do
     # run sets the versions itself: bump-at-merge.sh in the lane's checkout, a push (never forced),
     # then the fresh read below waits until GitHub has that head and says whether it can merge
     if [ "$cmd" = run ] && [ -n "$wt" ] && git -C "$repo" remote get-url origin >/dev/null 2>&1; then
+        settled_stop "$wt" "$head"
         out="$(bash "$HERE/bump-at-merge.sh" --repo "$wt" --base "$base" 2>&1)" ||
             no "plugin $name is at $ours on the branch, not above $theirs on $base, and the version bump refused: $(tail -1 <<<"$out")" "merge $base into the branch, resolve, push"
         new="$(git -C "$wt" rev-parse HEAD)"
         if [ "$new" != "$head" ]; then
+            settled_stop "$wt" "$head"
             git -C "$wt" push -q origin "HEAD:refs/heads/$branch" >/dev/null 2>&1 ||
                 no "bumped at ${new:0:7}, but the push failed" "push the branch (never forced), then run this again" land
             head="$new" pushed=1
@@ -518,9 +532,11 @@ rebump() {
     for name in $plugins; do [ "$(version_in "$repo" "$base" "$name")" = "$(version_in "$repo" "$fork" "$name")" ] || moved=1; done
     [ -n "$moved" ] || return 0
     [ "$cmd" = run ] || no "the pull request has a conflict, and $base moved a version" "merge.sh sweep (it re-bumps by itself when only the version lines conflict)"
+    settled_stop "$wt" "$head"
     out="$(bash "$HERE/bump-at-merge.sh" --repo "$wt" --base "$base" 2>&1)" || return 0
     [[ "$out" == *"BUMPED "* ]] || return 0
     new="$(git -C "$wt" rev-parse --short=7 HEAD)"
+    settled_stop "$wt" "$head"
     git -C "$wt" push -q origin "HEAD:refs/heads/$branch" >/dev/null 2>&1 ||
         no "only the version lines conflicted: re-bumped at $new, but the push failed" "push the branch, then sweep again" land
     no "only the version lines conflicted: re-bumped and pushed $new" "sweep again once CI passes" land

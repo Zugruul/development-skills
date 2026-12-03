@@ -256,6 +256,18 @@ gh_read() {
     return "$GH_RC"
 }
 
+# gh_pr_settled DIR URL: a fresh read of the pull request's state, right before a version bump and
+# right before its push (merge.sh, engine.sh land): GitHub may merge it meanwhile (auto-merge).
+# Prints MERGED or CLOSED and returns 0 when it is settled; returns 1 when it is open or gh cannot
+# tell (the merge itself still checks the head with --match-head-commit).
+gh_pr_settled() {
+    local s
+    [ -n "${2:-}" ] || return 1
+    gh_read "$1" pr view "$2" --json state || return 1
+    s="$(jq -r '.state // ""' <<<"$GH_OUT" 2>/dev/null)"
+    case "$s" in MERGED | CLOSED) printf '%s\n' "$s" ;; *) return 1 ;; esac
+}
+
 # The facts cache of a repository (<lane folder>/gh-facts.json, written by ghfacts.sh). Needs
 # lane_dir (src/common.sh). A pull request of the repository is under .prs["<number>"], one of
 # another repository under .foreign["<url>"].

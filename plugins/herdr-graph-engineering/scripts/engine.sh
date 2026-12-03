@@ -2286,7 +2286,7 @@ fail_route() {
 # pushed (never forced), a conflict that is not in the version lines only goes back to the
 # implementer, everything else is merge.sh's own verdict.
 land() {
-    local r="$1" d="$2" f any=0 line ln wt out br
+    local r="$1" d="$2" f any=0 line ln wt out br url pre s
     for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
         [ "$(yq -r '.state // ""' "$f")" = landable ] || continue
@@ -2302,7 +2302,15 @@ land() {
             wt="$(yq -r '[(.owned // [])[] | select(.kind == "worktree" and .status == "owned")][-1].path // ""' "$d/$ln.yaml")"
             [ -n "$wt" ] || wt="$(git -C "$r" worktree list --porcelain | awk -v b="branch refs/heads/$br" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
             if [ -z "$wt" ] || [ -z "$br" ]; then printf 'DO %s bump; why: no checkout of %s to bump in\n' "$ln" "${br:-its branch}"; continue; fi
-            if out="$(bash "$HERE/bump-at-merge.sh" --repo "$wt" 2>&1)" && git -C "$wt" push -q origin "HEAD:refs/heads/$br" 2>/dev/null; then
+            # a fresh read right before the bump and right before its push: a pull request GitHub
+            # merged or closed meanwhile (auto-merge) gets no bump and no push (a bump made is taken back)
+            url="$(jq -r "$PR_JQ" <<<"$(read_json "$d/$ln.yaml")")" pre="$(git -C "$wt" rev-parse HEAD)"
+            if s="$(gh_pr_settled "$wt" "$url")"; then printf 'WAIT %s the pull request is %s: no bump, no push; next: engine.sh tick settles it\n' "$ln" "$s"; continue; fi
+            if ! out="$(bash "$HERE/bump-at-merge.sh" --repo "$wt" 2>&1)"; then printf 'DO %s bump; why: %s\n' "$ln" "$(grep -m1 . <<<"$out")"
+            elif s="$(gh_pr_settled "$wt" "$url")"; then
+                git -C "$wt" reset -q --hard "$pre"
+                printf 'WAIT %s the pull request is %s: the bump taken back, no push; next: engine.sh tick settles it\n' "$ln" "$s"
+            elif git -C "$wt" push -q origin "HEAD:refs/heads/$br" 2>/dev/null; then
                 printf 'DID %s bump: %s, pushed\n' "$ln" "$(grep -m1 '^BUMP' <<<"$out")"; MOVED=1
             else printf 'DO %s bump; why: %s\n' "$ln" "$(grep -m1 . <<<"$out")"; fi ;;
         WAIT\ *conflict*)
@@ -2320,7 +2328,8 @@ land() {
 # plus the reviewing limit passed (planning: the planning limit), one advice question that holds
 # nothing; it is withdrawn when the lane is landable, merged or done.
 # Limits: HERDR_GRAPH_STUCK="state=seconds,..." over the defaults in minutes: planning 60,
-# working 60, reviewing 45, landable 20 (auto-merge on only), merged 5, done 10.
+# working 60, reviewing 45, landable 20 (auto-merge on only), merged 5, done 10, feedback 30 (a merged
+# lane that only waits for the feedback notes: no stuck question until then).
 # A cause the engine knows, with a safe action toward the lane's result (steer), is no question:
 # its DO line comes again each limit. Unknown PR facts in landable or merged: refresh them (the
 # fetcher's error named); a failed gate whose failures are all on main's baseline (baseline.sh
@@ -2357,7 +2366,7 @@ stuck() {
     local r="$1" f="$2" st="$3" n lj lim plan ast
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
-    lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600, monitor: 3600}
+    lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600, monitor: 3600, feedback: 1800}
         + ($e | split(",") | map(select(contains("=")) | split("=") | {(.[0]): (.[1] | tonumber)}) | add // {})')"
     # a monitor node is watching: its agent waits between checks (Herdr may show it done or working),
     # so its clock is its last check line (its report written, a STEP line), never the lane's age
@@ -2375,6 +2384,27 @@ stuck() {
     esac
     local skew="${HERDR_GRAPH_TEST_SKEW:-0}"
     case "$skew" in "" | *[!0-9]*) skew=0 ;; esac
+    # a merged lane whose only wait is the feedback loop's notes (feedback.sh due; an after-merge node
+    # not over returns before stuck) is not stuck: it waits for feedback, from its move to merged, up
+    # to the feedback limit (HERDR_GRAPH_STUCK feedback=S, default 1800). Past it the missing notes are
+    # recorded, so auto-done goes on without a question.
+    if [ "$st" = merged ]; then
+        local fsess fsince fleft
+        fsess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
+        if bash "$HERE/feedback.sh" due --lane "$n" --session "$fsess" >/dev/null 2>&1; then
+            fsince="$(jq -r '.state_since // "" | try fromdate catch 0' <<<"$lj")"
+            fleft=$(( $(jq -r '.feedback' <<<"$lim") - ($(date +%s) + skew - ${fsince:-0}) ))
+            if [ "$fleft" -gt 0 ]; then
+                printf 'WAIT %s waiting for feedback: %s min left; next: ask the live agents, then write the note\n' "$n" "$(( (fleft + 59) / 60 ))"
+                return 0
+            fi
+            bash "$HERE/feedback.sh" add --session "$fsess" --from orchestrator --lane "$n" \
+                --text "no notes: the feedback time limit passed before the notes came" >/dev/null 2>&1
+            lane_sh note --repo "$r" --lane "$n" --text "feedback: the time limit passed, the notes are missing; auto-done goes on" >/dev/null 2>&1
+            printf 'DID %s feedback time limit passed: the missing notes recorded; auto-done goes on\n' "$n"
+            return 0
+        fi
+    fi
     plan="$(jq -r --argjson lim "$lim" --arg st "$st" --argjson now "$(( $(date +%s) + skew ))" '
         def ts: split(" ")[0] | (try fromdate catch null);
         # an answered stuck question for the running node'"'"'s current run (its run id starts with the epoch)
