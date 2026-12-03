@@ -186,6 +186,8 @@ export interface TargetState {
   readonly actionOffset?: number;
   /** The report tab's selected file. */
   readonly fileCursor?: number;
+  /** The report tab shows mermaid source, not drawings (v). */
+  readonly mermaidSource?: boolean;
 }
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
@@ -217,7 +219,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   const bodyTop = d.top + 3;
   if (state.tab === 'report' && ctx.lane && line >= bodyTop) {
     // the approval banners (model/approval.ts) sit above the file line; the report view draws the same lines
-    const marks = {real: ctx.real ?? NO_REAL, pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS};
+    const marks = {real: ctx.real ?? NO_REAL, pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS, mermaidSource: state.mermaidSource ?? false};
     const banner = bannerLines(ctx.lane, d.width, marks.real, marks.pending, marks.outcomes);
     const lines = reportView(ctx.lane, d.width, state.fileCursor ?? 0, ctx.report ?? null, marks).lines;
     const win = windowFor(lines.length, detailBodyRows(d.height));

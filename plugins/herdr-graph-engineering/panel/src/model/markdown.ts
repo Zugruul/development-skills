@@ -6,7 +6,8 @@
 // shows as plain text, never dropped.
 
 import {isAbsolute, join} from 'node:path';
-import {seg, type ColorName, type Line, type Seg} from './lines.js';
+import {lineText, seg, type ColorName, type Line, type Seg} from './lines.js';
+import {mermaidLines} from './mermaid.js';
 
 /** At most this many rendered lines (the bash DOC_MAX_LINES was 2,000), then a marker. */
 export const MAX_DOC_LINES = 5000;
@@ -23,31 +24,8 @@ export interface Rendered {
   readonly headings: readonly Heading[];
 }
 
-const range = (pairs: readonly (readonly [number, number])[]): string =>
-  pairs.map(([a, b]) => (a === b ? `\\u{${a.toString(16)}}` : `\\u{${a.toString(16)}}-\\u{${b.toString(16)}}`)).join('');
-
-// controls but the newline; direction marks; zero-width and combining characters, which take no column
-const HIDDEN = new RegExp(`[${range([[0, 9], [11, 31], [127, 159], [173, 173], [768, 879], [1564, 1564], [6158, 6158],
-  [8203, 8207], [8232, 8238], [8288, 8303], [8400, 8447], [65024, 65039], [65056, 65071], [65279, 65279],
-  [65529, 65531], [917504, 917999]])}]`, 'gu');
-// East Asian wide and fullwidth, and the symbols a terminal draws as emoji
-const WIDE = new RegExp(`[${range([[4352, 4447], [8986, 8987], [9001, 9002], [9193, 9196], [9200, 9200], [9203, 9203], [9725, 9726],
-  [9748, 9749], [9800, 9811], [9855, 9855], [9875, 9875], [9889, 9889], [9898, 9899], [9917, 9918], [9924, 9925],
-  [9934, 9934], [9940, 9940], [9962, 9962], [9970, 9971], [9973, 9973], [9978, 9978], [9981, 9981], [9989, 9989],
-  [9994, 9995], [10024, 10024], [10060, 10060], [10062, 10062], [10067, 10069], [10071, 10071], [10133, 10135],
-  [10160, 10160], [10175, 10175], [11035, 11036], [11088, 11088], [11093, 11093], [11904, 12350], [12353, 13311],
-  [13312, 19903], [19968, 40959], [40960, 42191], [43360, 43391], [44032, 55203], [63744, 64255], [65040, 65049],
-  [65072, 65135], [65280, 65376], [65504, 65510], [94176, 101631], [110576, 111359], [126980, 126980],
-  [127183, 127183], [127374, 127374], [127377, 127386], [127488, 127743], [127744, 128591], [128640, 128767],
-  [128992, 129003], [129292, 129535], [129648, 129791], [131072, 196605], [196608, 262141]])}]`, 'gu');
-// any other character outside the first plane is two UTF-16 units: one □ keeps one unit a column
-const ASTRAL = /[\u{10000}-\u{10FFFF}]/gu;
-
-/** Text that is safe to lay out and print. A newline stays; a tab is 4 spaces. */
-export function cleanText(s: string): string {
-  if (!/[^\x20-\x7e\n]/.test(s)) return s;
-  return s.normalize('NFC').replace(/\r\n?/g, '\n').replace(/\t/g, '    ').replace(HIDDEN, '').replace(WIDE, '□').replace(ASTRAL, '□');
-}
+export {cleanText} from './clean.js';
+import {cleanText} from './clean.js';
 
 // ---- inline: **bold**, *italic*, `code`, links, bare URLs and absolute paths ----
 
@@ -263,6 +241,8 @@ interface Ctx {
   at: number;
   /** The file line of the first line not shown, once the limit is reached; else -1. */
   cutAt: number;
+  /** A mermaid fence: drawn (default), or its source (v). */
+  readonly mermaid: 'draw' | 'source';
 }
 
 /** Renders the lines of a block sequence at `width`, each output line after `prefix`. */
@@ -301,7 +281,14 @@ function blocks(src: readonly string[], width: number, ctx: Ctx, prefix: readonl
       i += 1;
       gap();
       const lang = cleanText(fence[2] ?? '');
-      const label = lang === 'mermaid' ? 'mermaid (source; diagrams come later)' : lang;
+      if (lang === 'mermaid' && ctx.mermaid !== 'source') {
+        // a diagram drawn as boxes (model/mermaid.ts); v shows its source
+        const drawn = mermaidLines(body.join('\n'), inner());
+        if (!lineText(drawn[0] ?? []).startsWith('┌─ mermaid')) push([seg('mermaid (v: source)', 'dim')]);
+        for (const l of drawn) push(l);
+        continue;
+      }
+      const label = lang === 'mermaid' ? 'mermaid (source; v draws it)' : lang;
       const cw = Math.max(1, inner() - 4);
       const head = label ? `┌─ ${label.slice(0, Math.max(0, inner() - 6))} ` : '┌';
       push([seg(head + '─'.repeat(Math.max(0, inner() - head.length - 1)) + '┐', 'grey')]);
@@ -427,10 +414,10 @@ function table(head: readonly string[], rows: readonly string[][], width: number
 }
 
 /** A Markdown text as lines of `width` columns, and its headings. `dir` is the file's folder (relative links). */
-export function renderMarkdown(text: string, width: number, opt: {readonly dir?: string; readonly maxLines?: number} = {}): Rendered {
+export function renderMarkdown(text: string, width: number, opt: {readonly dir?: string; readonly maxLines?: number; readonly mermaid?: 'draw' | 'source'} = {}): Rendered {
   // only line ends and tabs change here: the shown text is cleaned where it is laid out
   const src = text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').split('\n');
-  const ctx: Ctx = {dir: opt.dir ?? '/', out: [], headings: [], max: opt.maxLines ?? MAX_DOC_LINES, at: 0, cutAt: -1};
+  const ctx: Ctx = {dir: opt.dir ?? '/', out: [], headings: [], max: opt.maxLines ?? MAX_DOC_LINES, at: 0, cutAt: -1, mermaid: opt.mermaid ?? 'draw'};
   blocks(src, width, ctx, [], true);
   if (ctx.cutAt < 0) return {lines: ctx.out, headings: ctx.headings};
   // rendering stops at the limit: the rest is counted in lines of the file

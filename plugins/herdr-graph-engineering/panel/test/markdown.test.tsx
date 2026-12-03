@@ -78,8 +78,8 @@ test('every element at 100 columns', () => {
   assert.ok(t.some((l) => /^┌─ bash ─*┐$/.test(l)), t.join('\n'));
   assert.ok(t.some((l) => l.startsWith('│ echo   "spaces kept"') && l.endsWith('│')));
   assert.ok(t.some((l) => /^└─+┘$/.test(l)));
-  // mermaid: a framed source block until PR 3
-  assert.ok(t.some((l) => /┌─ mermaid/.test(l)) && t.some((l) => l.includes('graph TD; a-->b')));
+  // mermaid: drawn as boxes (PR 3), the source one key away
+  assert.ok(t.some((l) => /mermaid.*v: source/.test(l)) && t.some((l) => /│ a │/.test(l)) && t.some((l) => l.includes('▼')), t.join('\n'));
   // table with box lines
   assert.ok(t.some((l) => /^┌─+┬─+┐$/.test(l)) && t.some((l) => /^│ Id +│ Question +│$/.test(l)) && t.some((l) => /^│ D1 +│ Markdown parser │$/.test(l)), t.join('\n'));
   // --- as a dim rule

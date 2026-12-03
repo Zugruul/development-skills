@@ -15,10 +15,11 @@ import {reportFiles, type ReportFile} from './targets.js';
 import {bannerLines} from './approval.js';
 import {slowNode} from './stats.js';
 import {timeLines} from './time-lines.js';
+import {drawGraph, laneGraph} from './mermaid.js';
 import {REPORT_MAX} from '../source/bounded-read.js';
 
-/** The graph tab's view (key t): its node list, or the time view (model/time-lines.ts). */
-export type GraphView = 'nodes' | 'time';
+/** The graph tab's view: its node list, the time view (key t, model/time-lines.ts) or the boxes (key v, model/mermaid.ts). */
+export type GraphView = 'nodes' | 'time' | 'boxes';
 
 /** What a detail tab needs besides the lane: the graph tab's view, and the lanes shown (the slow-node median). */
 export interface DetailOpts {
@@ -26,6 +27,8 @@ export interface DetailOpts {
   readonly peers?: readonly Lane[];
   /** The report tab's shown file as read (source/report-reader.ts). */
   readonly report?: ReportDoc | null;
+  /** The report tab shows a mermaid fence's source, not its drawing (key v). */
+  readonly mermaidSource?: boolean;
   /** The report tab's approval banner: real paths (source/real-paths.ts) and the effects' marks. */
   readonly real?: ReadonlyMap<string, string>;
   readonly pending?: ReadonlyMap<string, unknown>;
@@ -113,6 +116,7 @@ function graphLines(lane: Lane, now: string, width: number, opts: DetailOpts = {
     out.push([seg('Needs you', 'red', true)], ...fitSegs([seg(laneReason(lane), 'red')], width), []);
   }
   if (opts.graphView === 'time') return [...out, ...timeLines(lane, now, width, opts.peers ?? [])];
+  if (opts.graphView === 'boxes') return [...out, [seg('boxes (v: node list)', 'dim')], ...drawGraph(laneGraph(lane.nodes), width)];
   const d = depths(lane.nodes);
   const peers = opts.peers ?? [];
   for (const n of lane.nodes) out.push(...nodeLines(n, d.get(n.node) ?? 0, now, width, slowNode(lane, n, peers, now) !== null));
@@ -145,18 +149,19 @@ function plainLines(text: string, width: number): Line[] {
   return out;
 }
 
-const bodies = new WeakMap<object, Map<number, Rendered>>();
+const bodies = new WeakMap<object, Map<string, Rendered>>();
 
 /** The shown file's text as lines, once per doc and width (a 256 KiB file renders once, not on each key). */
-function docBody(doc: Extract<ReportDoc, {state: 'ok'}>, width: number): Rendered {
+function docBody(doc: Extract<ReportDoc, {state: 'ok'}>, width: number, source = false): Rendered {
   let byWidth = bodies.get(doc);
   if (!byWidth) { byWidth = new Map(); bodies.set(doc, byWidth); }
-  const hit = byWidth.get(width);
+  const key = `${width}:${source ? 'source' : 'draw'}`;
+  const hit = byWidth.get(key);
   if (hit) return hit;
-  const r: Rendered = isMarkdown(doc.path) ? renderMarkdown(doc.text, width, {dir: dirname(doc.path)}) : {lines: plainLines(doc.text, width), headings: []};
+  const r: Rendered = isMarkdown(doc.path) ? renderMarkdown(doc.text, width, {dir: dirname(doc.path), mermaid: source ? 'source' : 'draw'}) : {lines: plainLines(doc.text, width), headings: []};
   const lines = doc.cut ? [...r.lines, [seg(`… cut at ${bytes(REPORT_MAX)} of ${bytes(doc.size)}; Enter opens the whole file`, 'dim')]] : r.lines;
   const out = {lines, headings: r.headings};
-  byWidth.set(width, out);
+  byWidth.set(key, out);
   return out;
 }
 
@@ -183,7 +188,7 @@ function fileLine(files: readonly ReportFile[], at: number, width: number): Line
 export function reportView(lane: Lane, width: number, cursor: number, doc: ReportDoc | null, opts: DetailOpts = {}): Rendered {
   // the approval banners first (model/approval.ts): the same lines a click is tested against
   const banner = reportBanner(lane, width, opts);
-  const view = fileView(lane, width, cursor, doc);
+  const view = fileView(lane, width, cursor, doc, opts.mermaidSource ?? false);
   if (!banner.length) return view;
   return {lines: [...banner, ...view.lines], headings: view.headings.map((h) => ({...h, line: h.line + banner.length}))};
 }
@@ -204,7 +209,7 @@ function reportBanner(lane: Lane, width: number, opts: DetailOpts): Line[] {
 }
 
 /** The selected file's line, then its text; headings in these lines. */
-function fileView(lane: Lane, width: number, cursor: number, doc: ReportDoc | null): Rendered {
+function fileView(lane: Lane, width: number, cursor: number, doc: ReportDoc | null, source = false): Rendered {
   const files = reportFiles(lane);
   if (!files.length) return {lines: [[seg('No report file recorded yet.', 'grey')]], headings: []};
   const at = Math.max(0, Math.min(cursor, files.length - 1));
@@ -213,7 +218,7 @@ function fileView(lane: Lane, width: number, cursor: number, doc: ReportDoc | nu
   const name = basename(file.path);
   if (!doc || doc.path !== file.path || doc.state === 'reading') return {lines: [...head, [seg(`reading ${name} …`, 'grey')]], headings: []};
   if (doc.state === 'error') return {lines: [...head, ...fitSegs([seg(`could not read ${name}: ${doc.reason}`, 'red')], width, 2)], headings: []};
-  const body = docBody(doc, width);
+  const body = docBody(doc, width, source);
   return {lines: [...head, ...body.lines], headings: body.headings.map((h) => ({...h, line: h.line + REPORT_HEAD}))};
 }
 

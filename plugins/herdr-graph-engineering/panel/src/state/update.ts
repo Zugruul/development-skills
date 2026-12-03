@@ -67,6 +67,8 @@ export interface PanelState {
   readonly actionOffset: number;
   /** The graph tab's view (t): its node list or the time view. In memory only. */
   readonly graphView: GraphView;
+  /** The report tab shows a mermaid fence's source instead of its drawing (v). In memory only. */
+  readonly mermaidSource: boolean;
   /** The overview strip above the list (m hides it). In memory only. */
   readonly strip: boolean;
 }
@@ -139,6 +141,7 @@ export const INITIAL: PanelState = {
   fileCursor: 0,
   actionOffset: 0,
   graphView: 'nodes',
+  mermaidSource: false,
   strip: true,
 };
 
@@ -386,6 +389,21 @@ function timeView(state: PanelState, ctx: Context): PanelState {
   return {...state, graphView, detailScroll: 0, message: said};
 }
 
+/**
+ * v: the graph tab shows its node list or the boxes of the lane graph; the report tab
+ * shows its mermaid diagrams drawn or as source. From the act or info tab it shows the
+ * graph tab's boxes. In the list it switches the view the detail (or the preview) shows.
+ */
+function boxesView(state: PanelState, ctx: Context): PanelState {
+  if (state.mode === 'detail' && state.tab === 'report') {
+    return {...state, mermaidSource: !state.mermaidSource, message: state.mermaidSource ? 'mermaid: drawn' : 'mermaid: source'};
+  }
+  if (state.mode === 'detail' && state.tab !== 'graph') return {...state, tab: 'graph', graphView: 'boxes', detailScroll: 0, fileCursor: 0};
+  const graphView: GraphView = state.graphView === 'boxes' ? 'nodes' : 'boxes';
+  const said = state.mode === 'list' && !ctx.layout.detail ? `graph tab: ${graphView === 'boxes' ? 'boxes' : 'node list'}` : '';
+  return {...state, graphView, detailScroll: 0, message: said};
+}
+
 /** One intent → the next state and, at most, one effect to run. */
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   const lane = selectedLane(state, ctx);
@@ -407,6 +425,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   // t is per tab: the outline in the report tab, else the graph tab's node list or time view
   if (intent.type === 'timeView' && state.mode === 'detail' && state.tab === 'report' && lane) return [reportKey(state, {type: 'outline'}, lane, ctx), null];
   if (intent.type === 'timeView') return [timeView(state, ctx), null];
+  if (intent.type === 'boxes') return [boxesView(state, ctx), null];
   if (intent.type === 'reportFile' || intent.type === 'heading' || intent.type === 'outline') {
     if (state.mode !== 'detail' || state.tab !== 'report' || !lane) return [{...state, message: ', . { } and t act in the report tab (2)'}, null];
     return [reportKey(state, intent, lane, ctx), null];
