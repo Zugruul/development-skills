@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.83.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): panel costs sub-tab: estimated cost and tokens per node run up to DONE (#761) (`fb4b493d`)
+
 ### v0.82.0 — 2026-12-03
 
 - feat(herdr-graph-engineering): panel map layout control (auto, tall, wide) at the bottom of the graph map (#760) (`5bcbe349`)
