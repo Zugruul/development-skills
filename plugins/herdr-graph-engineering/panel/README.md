@@ -60,7 +60,7 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | Enter | lane: detail · PR row: open · prompt row: type it · question row: answer · "… more": show all |
 | ← → Space | fold, unfold, toggle |
 | - + | collapse, expand every lane of the selected row's group (as `[collapse]` `[expand]` on its header) |
-| Tab, [ ], 1-4, a click on the name | detail tabs: 1 graph (the goal line on top; a red dot while the lane asks), 2 report (the lane's report files, one at a time, rendered as Markdown), 3 act (the activity), 4 info; a badge counts the files and activity lines; when the full bar does not fit, the active tab stays in full and the others shorten (3 letters, then numbers), with `‹ ›` to step when there is room; every tab stays on screen and clickable |
+| Tab, [ ], 1-4, a click on the name | detail tabs: 1 graph (the goal line on top; a red dot while the lane asks), 2 report (the lane's report files, one at a time, rendered as Markdown), 3 act (the activity), 4 info (the lane's facts, then "Last review": the newest review's node, round, verdict, counts, target, one line per finding and the earlier rounds' verdicts, from the reviewer's summary file); a badge counts the files and activity lines; when the full bar does not fit, the active tab stays in full and the others shorten (3 letters, then numbers), with `‹ ›` to step when there is room; every tab stays on screen and clickable |
 | , . ‹ › (report tab) | the previous, next report file (`‹ 1/2 ›  node  path` on the tab's first line; it wraps) |
 | { } (report tab) | jump to the previous, next heading of the file |
 | t (report tab) | outline popup of the file's headings: ↑ ↓ choose, Enter jumps (`[Enter jump] [Esc cancel]`) |

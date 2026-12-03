@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {AnswerStats, Entered, GateView, GhFacts, Lane, Question, Run, Section, StartWhen, StatsWindow} from '../model/types.js';
+import type {AnswerStats, Entered, GateView, GhFacts, Lane, Question, ReviewSummary, Run, Section, StartWhen, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -77,6 +77,20 @@ function toGhFacts(raw: unknown): GhFacts | null {
 function toStart(raw: unknown): StartWhen | null {
   if (!isObject(raw)) return null;
   return {after: str(raw['after']), text: str(raw['text']), brief: str(raw['brief']), error: str(raw['error'])};
+}
+
+/** The lane's last review (src/view.sh "review"), checked field by field; a non-object gives null. */
+export function toReview(raw: unknown): ReviewSummary | null {
+  if (!isObject(raw)) return null;
+  const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : null);
+  const c = raw['counts'];
+  return {
+    node: str(raw['node']), round: num(raw['round']), verdict: str(raw['verdict']),
+    pr: str(raw['pr']), file: str(raw['file']), head: str(raw['head']),
+    counts: isObject(c) ? {critical: num(c['critical']) ?? 0, major: num(c['major']) ?? 0, minor: num(c['minor']) ?? 0} : null,
+    findings: arr<unknown>(raw['findings']).filter(isObject).map((f) => ({n: num(f['n']), severity: str(f['severity']), title: str(f['title'])})),
+    earlier: arr<unknown>(raw['earlier']).filter(isObject).map((f) => ({n: num(f['n']), title: str(f['title']), verdict: str(f['verdict'])})),
+  };
 }
 
 /** The engine's "queue 2/5" (src/view.sh queue_json) → {place, of}; anything else, also "", gives null. */
@@ -200,6 +214,7 @@ function toLane(raw: unknown): Lane | null {
     queue: toQueue(raw['queue']),
     start: toStart(raw['start']),
     gh: toGhFacts(raw['gh']),
+    review: toReview(raw['review']),
     ...toStats(raw),
   };
 }
