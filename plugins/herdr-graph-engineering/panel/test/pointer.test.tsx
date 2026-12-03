@@ -14,6 +14,7 @@ import {buildRows, groupButtons, type Row} from '../src/model/rows.js';
 import type {Lane} from '../src/model/types.js';
 import {createPointer, pointerEnabled, pointerSeq} from '../src/input/pointer.js';
 import {INITIAL, interactiveAt, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {PTY_STATE} from './pty-state.js';
 
 const lane = (name: string): Lane => FIXTURE.lanes.find((l) => l.lane === name) as Lane;
 const withRefs: Lane = {...lane('rate-limit'), nodes: lane('rate-limit').nodes.map((n, i) =>
@@ -123,7 +124,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const count = (s: string, sub: string): number => s.split(sub).length - 1;
 
 async function pty(env: NodeJS.ProcessEnv, steps: (send: (s: string) => Promise<void>, out: () => string) => Promise<void>): Promise<string> {
-  const child = spawn('script', ['-qfc', `stty cols 60 rows 30; exec node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore'], env: {...process.env, ...env}});
+  const child = spawn('script', ['-qfc', `stty cols 60 rows 30; exec env XDG_STATE_HOME=${PTY_STATE} node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore'], env: {...process.env, ...env}});
   let out = '';
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (d: string) => { out += d; });

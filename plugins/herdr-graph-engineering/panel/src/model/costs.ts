@@ -20,7 +20,7 @@ export function tokens(v: number): string {
 }
 
 const allTokens = (t: Tokens): number => t.input + t.output + t.cache_read + t.cache_write;
-const runName = (r: CostRun, runs: readonly CostRun[]): string => (runs.filter((x) => x.node === r.node).length > 1 && r.n > 0 ? `${r.node} ${r.n}` : r.node);
+const roundOf = (r: CostRun): string => (r.n > 0 ? `r${r.n}` : '');
 
 /** A run's cost as shown: "?" unknown, "$1.20+?" with a model of no price or an agent not read. */
 function runCost(r: CostRun): string {
@@ -29,14 +29,65 @@ function runCost(r: CostRun): string {
   return `${usd(r.cost)}${r.unpriced.length || r.partial ? '+?' : ''}`;
 }
 
-/** The chain of runs in order, wrapped: "plan $3.00 → review $1.00 → plan 2 $4.00". */
-function chain(runs: readonly CostRun[], value: (r: CostRun) => string, width: number): Line[] {
-  const segs: Seg[] = [seg('  ')];
-  runs.forEach((r, i) => {
-    if (i > 0) segs.push(seg(' → ', 'dim'));
-    segs.push(seg(`${runName(r, runs)} `, 'grey'), seg(value(r), r.unknown ? 'amber' : 'fg'));
+/** One line of a bar section: a node run (name, round), rest or the orchestrator; amount null is unknown (no bar). */
+interface BarRow {
+  readonly name: string;
+  readonly round: string;
+  readonly value: string;
+  readonly amount: number | null;
+  readonly glyph: '█' | '▒';
+}
+
+const BAR_MAX = 40;
+
+/** Cut a line at the width: never wrap. */
+function cut(segs: readonly Seg[], width: number): Line {
+  const out: Seg[] = [];
+  let room = Math.max(0, width);
+  for (const s of segs) {
+    if (room <= 0) break;
+    const text = s.text.slice(0, room);
+    out.push({...s, text});
+    room -= text.length;
+  }
+  return out;
+}
+
+/** The option C section: a header with the total, one line per row with a bar scaled to the widest row, the loop lines. */
+function barSection(title: string, total: string, totalColor: 'amber' | 'green', rows: readonly BarRow[], loops: readonly string[], width: number): Line[] {
+  const nameW = Math.min(16, Math.max(...rows.map((r) => r.name.length), 4));
+  const roundW = Math.max(0, ...rows.map((r) => r.round.length));
+  const valW = Math.max(...rows.map((r) => r.value.length), 1);
+  const prefixW = nameW + 1 + roundW + 2 + valW + 2;
+  const room = Math.max(0, Math.min(BAR_MAX, width - prefixW));
+  const top = Math.max(0, ...rows.map((r) => r.amount ?? 0));
+  const head = `${title}  `;
+  const tot = `total ${total}`;
+  const out: Line[] = [[], cut([seg(head.padEnd(Math.max(head.length, Math.min(width, prefixW + room) - tot.length)), 'fg', true), seg(tot, totalColor, true)], width)];
+  for (const r of rows) {
+    const len = r.amount === null || top <= 0 || r.amount <= 0 ? 0 : Math.max(1, Math.round((r.amount / top) * room));
+    out.push(cut([
+      seg(`${r.name.slice(0, nameW).padEnd(nameW)} ${r.round.padEnd(roundW)}  `, 'grey'),
+      seg(r.value.padStart(valW), r.amount === null ? 'amber' : 'fg'),
+      seg(len ? `  ${r.glyph.repeat(len)}` : '', r.glyph === '▒' ? 'dim' : 'cyan'),
+    ], width));
+  }
+  for (const l of loops) out.push(cut([seg(l, 'cyan')], width));
+  return out;
+}
+
+/** "↻ to ⇄ from ×N = value (P%)": one per graph loop that ran more than once (a retry edge that fired).
+ * A run not known (unknown: no value) makes it "value+?"; with no known run it is "?", never $0. */
+function loopLines(c: LaneCosts, value: (r: CostRun) => number | null, show: (v: number) => string, of: number): string[] {
+  return c.loops.filter((l) => l.fired > 0).map((l) => {
+    const runs = c.runs.filter((r) => l.nodes.includes(r.node));
+    const known = runs.map(value).filter((v): v is number => v !== null);
+    const v = known.reduce((a, x) => a + x, 0);
+    const head = `↻ ${l.to} ⇄ ${l.from} ×${l.fired + 1} = `;
+    if (!known.length) return `${head}?`;
+    const pct = of > 0 ? ` (${Math.round((v / of) * 100)}%)` : '';
+    return `${head}${show(v)}${known.length < runs.length ? '+?' : ''}${pct}`;
   });
-  return fitSegs(segs, width, 2);
 }
 
 const kv = (k: string, v: string, width: number, color?: 'amber' | 'fg' | 'dim' | 'green', keyW = 14): Line[] =>
@@ -60,7 +111,7 @@ function allLanes(peers: readonly Lane[], width: number): Line[] {
     ...(unknown ? kv('unknown', `${unknown} lane${unknown === 1 ? ' has' : 's have'} a run not read`, width, 'amber') : [])];
 }
 
-/** The costs sub-tab's lines: Cost (per run, orchestrator, total), Tokens (the same chain), All lanes. */
+/** The costs sub-tab's lines (option C, "chain with bars"): COST and TOKENS, one line per node run with its round and a bar, rest, the orchestrator, the loops; All lanes. */
 export function costsLines(lane: Lane, width: number, peers: readonly Lane[] = []): Line[] {
   const c: LaneCosts | undefined = lane.costs;
   const intro = fitSegs([seg('Estimated spend of this lane up to DONE, from the agents\' transcripts (read only). Every $ is an estimate.', 'grey')], width, 2);
@@ -74,29 +125,38 @@ export function costsLines(lane: Lane, width: number, peers: readonly Lane[] = [
   const unpriced = [...new Set([...c.total.unpriced, ...o.lane.unpriced])];
   const atLeast = c.total.unknown || unpriced.length > 0 ? 'at least ' : '';
 
-  // Cost
-  out.push(...heading('Cost', 'tokens x the price of the model, per node run in order', width));
-  if (runs.length) out.push(...chain(runs, runCost, width));
-  else out.push(...fitSegs([seg('  no agent run yet', 'dim')], width, 2));
-  out.push(...kv('agents', `${atLeast}${usd(c.total.cost)}`, width, atLeast ? 'amber' : 'fg'));
-  out.push(...kv('orchestrator', o.sessions ? `${usd(o.lane.cost)} (${o.lane.messages} messages name this lane)` : 'unknown: no orchestrator session found', width, o.sessions ? 'fg' : 'amber'));
-  out.push(...kv('total', `${atLeast}${usd(c.total.withOrchestrator.cost)}`, width, atLeast ? 'amber' : 'green'));
-  if (o.sessions) out.push(...kv('shared', `${usd(o.shared.cost)} not split: orchestrator messages of this time that name no lane`, width, 'dim'));
+  // Cost (option C: one line per run with its round, a bar scaled to the widest line)
+  const costRows: BarRow[] = runs.map((r) => ({name: r.node, round: roundOf(r), value: runCost(r), amount: runCost(r) === '?' ? null : r.cost, glyph: '█'}));
+  const rest = c.rest;
+  const hasRest = c.until !== null || rest.messages > 0;
+  if (hasRest) costRows.push({name: 'rest', round: '', value: `${usd(rest.cost)}${rest.unpriced.length ? '+?' : ''}`, amount: rest.cost, glyph: '█'});
+  costRows.push({name: 'orchestrator', round: '', value: o.sessions ? `~${usd(o.lane.cost)}` : '?', amount: o.sessions ? o.lane.cost : null, glyph: '▒'});
+  const total = c.total.withOrchestrator;
+  out.push(...barSection('COST (estimate)', atLeast ? `at least ${usd(total.cost)}` : `~${usd(total.cost)}`, atLeast ? 'amber' : 'green', costRows,
+    loopLines(c, (r) => (runCost(r) === '?' ? null : r.cost), usd, total.cost), width));
+  if (o.sessions) out.push(...kv('orchestrator', `${o.lane.messages} messages name this lane; shared ${usd(o.shared.cost)} not split (messages that name no lane)`, width, 'dim'));
+  else out.push(...kv('orchestrator', 'unknown: no orchestrator session found', width, 'amber'));
   for (const r of unknownRuns) {
     const why = c.missing.find((m) => m.node === r.node)?.why ?? 'its transcript was not read';
-    out.push(...kv(`? ${runName(r, runs)}`, `${r.kind || 'agent'}: ${why}`, width, 'amber'));
+    out.push(...kv(`? ${r.node} ${roundOf(r)}`.trimEnd(), `${r.kind || 'agent'}: ${why}`, width, 'amber'));
   }
   if (unpriced.length) out.push(...kv('no price', `${unpriced.join(', ')}: tokens counted, cost not (add it to references/prices.json)`, width, 'amber'));
   if (c.afterDone.cost > 0 || allTokens(c.afterDone.tokens) > 0) out.push(...kv('after DONE', `${usd(c.afterDone.cost)} not counted`, width, 'dim'));
 
-  // Tokens
-  out.push(...heading('Tokens', 'input · output · cache read · cache write, per node run in order', width));
-  if (runs.length) out.push(...chain(runs, (r) => (r.unknown ? '?' : tokens(allTokens(r.tokens))), width));
-  const keyW = Math.min(16, Math.max(8, ...runs.map((r) => runName(r, runs).length + 1)));
+  // Tokens (the same lines in tokens: input + output + cache read + cache write), then the per-kind breakdown
+  const tokRows: BarRow[] = runs.map((r) => ({name: r.node, round: roundOf(r), value: r.unknown ? '?' : tokens(allTokens(r.tokens)), amount: r.unknown ? null : allTokens(r.tokens), glyph: '█'}));
+  if (hasRest) tokRows.push({name: 'rest', round: '', value: tokens(allTokens(rest.tokens)), amount: allTokens(rest.tokens), glyph: '█'});
+  tokRows.push({name: 'orchestrator', round: '', value: o.sessions ? tokens(allTokens(o.lane.tokens)) : '?', amount: o.sessions ? allTokens(o.lane.tokens) : null, glyph: '▒'});
+  const totalTok = allTokens(total.tokens);
+  out.push(...barSection('TOKENS', `${c.total.unknown ? 'at least ' : ''}${tokens(totalTok)}`, c.total.unknown ? 'amber' : 'green', tokRows,
+    loopLines(c, (r) => (r.unknown ? null : allTokens(r.tokens)), tokens, totalTok), width));
+  out.push(...fitSegs([seg('  input · output · cache read · cache write', 'dim')], width, 4));
+  const keyW = Math.min(16, Math.max(8, ...runs.map((r) => `${r.node} ${roundOf(r)}`.length + 1)));
   const tokLine = (t: Tokens): string => `${tokens(t.input)} · ${tokens(t.output)} · ${tokens(t.cache_read)} · ${tokens(t.cache_write)}`;
-  for (const r of runs) out.push(...kv(runName(r, runs), r.unknown ? '?' : tokLine(r.tokens), width, r.unknown ? 'amber' : undefined, keyW));
+  for (const r of runs) out.push(...kv(`${r.node} ${roundOf(r)}`.trimEnd(), r.unknown ? '?' : tokLine(r.tokens), width, r.unknown ? 'amber' : undefined, keyW));
+  if (hasRest) out.push(...kv('rest', tokLine(rest.tokens), width, undefined, keyW));
   if (o.sessions) out.push(...kv('orchestrator', tokLine(o.lane.tokens), width, undefined, keyW));
-  out.push(...kv('total', tokLine(c.total.withOrchestrator.tokens), width, 'green', keyW));
+  out.push(...kv('total', tokLine(total.tokens), width, 'green', keyW));
 
   out.push(...allLanes(peers, width));
   return out;

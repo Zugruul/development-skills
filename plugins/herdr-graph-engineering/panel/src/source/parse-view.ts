@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {AnswerStats, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, Lane, Loop, PostEvent, Question, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import type {AnswerStats, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, Lane, Loop, PostEvent, Question, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -349,13 +349,14 @@ function toCosts(v: unknown): LaneCosts | undefined {
     node: str(r['node']), n: n(r['n']), kind: str(r['kind']), start: strOrNull(r['start']), unknown: r['unknown'] === true, partial: r['partial'] === true,
   }));
   const missing = (Array.isArray(v['missing']) ? v['missing'] : []).filter(isObject).map((m): CostMissing => ({name: str(m['name']), node: str(m['node']), kind: str(m['kind']), why: str(m['why'])}));
+  const loops = (Array.isArray(v['loops']) ? v['loops'] : []).filter(isObject).map((l): CostLoop => ({from: str(l['from']), to: str(l['to']), fired: n(l['fired']), nodes: strs(l['nodes'])}));
   const o = isObject(v['orchestrator']) ? v['orchestrator'] : {};
   const t = isObject(v['total']) ? v['total'] : {};
   const wo = isObject(t['with_orchestrator']) ? t['with_orchestrator'] : {};
   const ad = isObject(v['after_done']) ? v['after_done'] : {};
   const p = isObject(v['prices']) ? v['prices'] : {};
   return {
-    at: str(v['at']), until: strOrNull(v['until']), prices: {date: str(p['date']), source: str(p['source'])}, runs, missing,
+    at: str(v['at']), until: strOrNull(v['until']), prices: {date: str(p['date']), source: str(p['source'])}, runs, rest: sum(v['rest']), loops, missing,
     afterDone: {tokens: tok(ad['tokens']), cost: n(ad['cost'])},
     orchestrator: {sessions: n(o['sessions']), lane: sum(o['lane']), shared: sum(o['shared']), rule: str(o['rule'])},
     total: {tokens: tok(t['tokens']), cost: n(t['cost']), unknown: t['unknown'] === true, unpriced: strs(t['unpriced']),
