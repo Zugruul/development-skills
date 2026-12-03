@@ -33,10 +33,24 @@ const ms = (iso: string | null | undefined): number => (iso ? Date.parse(iso) : 
 /** A run's end: its end record, now while it still runs, else NaN (no end record: the end is unknown). */
 const endOf = (r: Run, nowMs: number): number => (Number.isFinite(ms(r.e)) ? ms(r.e) : r.result === 'running' ? nowMs : NaN);
 
-/** The bar cells of one node on the lane's axis [t0, t1] in `width` cells; a later run draws over an earlier one. */
-function barCells(runs: readonly Run[], t0: number, span: number, width: number, nowMs: number, waiting: boolean): Seg[] {
-  const cells: {ch: string; color?: ColorName}[] = Array.from({length: width}, () => ({ch: ' '}));
-  if (waiting && !runs.length) cells[0] = {ch: '·', color: 'dim'};
+/** One mark on the axis: a bar (█, ▀) or a point (●, ?, ·) from cell `from` to `to`. */
+interface Mark {
+  readonly from: number;
+  readonly to: number;
+  readonly ch: string;
+  readonly color: ColorName;
+}
+
+interface Cell {
+  ch: string;
+  color?: ColorName;
+  inverse?: boolean;
+}
+
+/** The marks of one node's runs on the lane's axis [t0, t0 + span] in `width` cells, oldest first; a later run draws over an earlier one. */
+function runMarks(runs: readonly Run[], t0: number, span: number, width: number, nowMs: number, waiting: boolean): Mark[] {
+  const out: Mark[] = [];
+  if (waiting && !runs.length) out.push({from: 0, to: 1, ch: '·', color: 'dim'});
   for (const r of runs) {
     const s = ms(r.s);
     if (!Number.isFinite(s)) continue;
@@ -44,20 +58,86 @@ function barCells(runs: readonly Run[], t0: number, span: number, width: number,
     const a = Math.max(0, Math.min(width - 1, Math.floor(((s - t0) / span) * width)));
     // no end record: one ? cell at its start, never a bar to now
     if (!Number.isFinite(e)) {
-      cells[a] = {ch: '?', color: 'grey'};
+      out.push({from: a, to: a + 1, ch: '?', color: 'grey'});
       continue;
     }
     const b = Math.max(a + 1, Math.min(width, Math.ceil(((e - t0) / span) * width)));
-    for (let i = a; i < b; i++) cells[i] = {ch: '█', color: RESULT_COLOR[r.result] ?? 'grey'};
-  }
-  // one segment per run of cells with the same colour
-  const out: Seg[] = [];
-  for (const c of cells) {
-    const last = out[out.length - 1];
-    if (last && last.color === c.color && last.text.endsWith(c.ch)) out[out.length - 1] = {...last, text: last.text + c.ch};
-    else out.push(seg(c.ch, c.color));
+    out.push({from: a, to: b, ch: '█', color: RESULT_COLOR[r.result] ?? 'grey'});
   }
   return out;
+}
+
+/** The cells of one row of `width` cells with the marks drawn; a later mark draws over an earlier one. */
+function drawMarks(width: number, marks: readonly Mark[]): Cell[] {
+  const row: Cell[] = Array.from({length: width}, () => ({ch: ' '}));
+  for (const m of marks) for (let i = m.from; i < Math.max(m.from + 1, m.to); i++) if (i >= 0 && i < width) row[i] = {ch: m.ch, color: m.color};
+  return row;
+}
+
+/**
+ * Writes `text` into the row: inside the anchor bar, in reverse video on the bar's colour; else
+ * just after the anchor; else just before it. False when it has no room there: the caller puts
+ * it on a line of its own.
+ */
+function placeText(row: Cell[], anchor: Mark | undefined, text: string, color: ColorName): boolean {
+  const chars = [...text];
+  const n = chars.length;
+  const free = (a: number, b: number): boolean => a >= 0 && b <= row.length && row.slice(a, b).every((c) => c.ch === ' ');
+  const put = (at: number, c: Omit<Cell, 'ch'>): void => chars.forEach((ch, i) => { row[at + i] = {ch, ...c}; });
+  if (!anchor) {
+    if (!free(0, n)) return false;
+    put(0, {color});
+    return true;
+  }
+  const len = anchor.to - anchor.from;
+  if ((anchor.ch === '█' || anchor.ch === '▀') && len >= n) {
+    put(anchor.from + (len > n ? 1 : 0), {color: anchor.color, inverse: true});
+    return true;
+  }
+  if (free(anchor.to, anchor.to + 1 + n)) { put(anchor.to + 1, {color}); return true; }
+  if (free(anchor.from - 1 - n, anchor.from)) { put(anchor.from - 1 - n, {color}); return true; }
+  return false;
+}
+
+/** The row's cells as segments, one segment per run of the same colour. */
+function cellSegs(row: readonly Cell[]): Seg[] {
+  const out: Seg[] = [];
+  for (const c of row) {
+    const last = out[out.length - 1];
+    if (last && last.color === c.color && !!last.inverse === !!c.inverse) out[out.length - 1] = {...last, text: last.text + c.ch};
+    else out.push(c.inverse ? {...seg(c.ch, c.color), inverse: true} : seg(c.ch, c.color));
+  }
+  return out;
+}
+
+/** The rows of the lane flow beside the nodes, for the label column. */
+const FLOW_ROWS = ['states', 'PR', 'CI', 'reviews', 'decision', 'threads', 'ready', 'queue', 'bump', 'merge', 'deployed'];
+
+/** The longest start `name` shares with another check name, cut back to a space or a /: the part that does not tell them apart. */
+function sharedStart(name: string, names: readonly string[]): string {
+  let best = '';
+  for (const o of names) {
+    if (o === name) continue;
+    let i = 0;
+    while (i < name.length && name[i] === o[i]) i++;
+    const p = name.slice(0, i);
+    const cut = Math.max(p.lastIndexOf(' '), p.lastIndexOf('/'));
+    if (cut + 1 > best.length) best = p.slice(0, cut + 1);
+  }
+  return best;
+}
+
+/**
+ * A check's label of at most `w` columns: the whole name when it fits; else its end, when the end
+ * still holds the part that differs from the other checks; else that part, cut at its end. Rows of
+ * checks that share a long start (GitHub's "workflow / job (os)") stay distinct.
+ */
+function checkLabel(name: string, names: readonly string[], w: number): string {
+  if (name.length <= w) return name;
+  const shared = sharedStart(name, names);
+  if (!shared) return fit(name, w);
+  if (name.length - (w - 1) <= shared.length) return `…${name.slice(name.length - (w - 1))}`;
+  return fit(`…${name.slice(shared.length)}`, w);
 }
 
 /** How long the node's latest run took (ended) or takes (now); 'end unknown' with no end record; '' for none. */
@@ -100,32 +180,35 @@ export function timeLines(lane: Lane, now: string, width: number, peers: readonl
   }
   out.push([]);
 
-  const nameW = Math.min(Math.max(lane.flow ? 7 : 4, ...lane.nodes.map((n) => n.node.length)), Math.max(6, Math.floor(width / 4)));
+  // the label column fits the longest label (a node, a flow row, a check), up to 45% of the width, never below the old minimum
+  const perCheck = !!lane.flow && width >= 70;
+  const labels = [...lane.nodes.map((n) => n.node.length), ...(lane.flow ? FLOW_ROWS.map((r) => r.length) : []),
+    ...(perCheck ? (lane.flow?.post.checks ?? []).map((c) => c.name.length + 1) : [])];
+  const nameW = Math.min(Math.max(lane.flow ? 7 : 4, ...labels), Math.max(6, Math.floor(width * 0.45)));
   const slow = new Map<string, Slow>();
   for (const {n} of rows) {
     const s = slowNode(lane, n, peers, now);
     if (s) slow.set(n.node, s);
   }
   const tails = rows.map(({n, runs}) => [lastRunTime(runs, now), n.retries ? `↺${n.retries}` : '', slow.has(n.node) ? '⏱' : ''].filter(Boolean).join(' '));
-  // a wide pane keeps room for the post-PR rows' words beside their marks (PR 6)
-  const tailW = Math.max(lane.flow && width >= 90 ? 34 : 0, Math.min(14, Math.max(0, ...tails.map((t) => t.length))));
   const lead = 2 + nameW + 1; // mark, space, name, space
-  const avail = width - lead - 2; // the now column and a space before the tail
-  const inline = avail - tailW >= 8;
-  const barW = Math.max(4, inline ? avail - tailW : avail);
+  // the bars start right after the label column and take the rest of the line, up to the now column
+  const barW = Math.max(4, width - lead - 1);
   const sub = ' '.repeat(lead);
 
   rows.forEach(({n, runs}, i) => {
     const tail = tails[i] ?? '';
-    const line: Seg[] = [
+    const marks = runMarks(runs, t0, span, barW, nowMs, n.status === 'waiting');
+    const cells = drawMarks(barW, marks);
+    // the time goes inside its run's bar, else just beside it; a second line only when the row has no room
+    const placed = !tail || placeText(cells, marks[marks.length - 1], tail, slow.has(n.node) ? 'amber' : 'grey');
+    out.push([
       seg(`${nodeMark(n)} `, STATUS_COLOR[n.status]),
       seg(fit(n.node, nameW).padEnd(nameW + 1), undefined, true),
-      ...barCells(runs, t0, span, barW, nowMs, n.status === 'waiting'),
+      ...cellSegs(cells),
       seg(open ? '│' : ' ', 'dim'),
-    ];
-    if (inline && tail) line.push(seg(` ${tail}`, slow.has(n.node) ? 'amber' : 'grey'));
-    out.push(line);
-    if (!inline && tail) out.push(...fitSegs([seg(`${sub}${tail}`, 'grey')], width, lead));
+    ]);
+    if (!placed) out.push(...fitSegs([seg(`${sub}${tail}`, 'grey')], width, lead));
     if (n.gate) {
       const g = n.gate;
       const words = [`gate ${g.ok} ok · ${g.fail} fail`, seconds(g.elapsedS), g.finished && g.exit !== null ? `exit ${g.exit}` : ''].filter(Boolean).join(' · ');
@@ -178,26 +261,17 @@ function flowAxisTimes(lane: Lane): number[] {
 
 const col = (a: Axis, t: number): number => Math.max(0, Math.min(a.barW - 1, Math.floor(((t - a.t0) / a.span) * a.barW)));
 
-/** One row: a name, then cells on the axis (bars and points), then the now column and a tail text. */
-function axisRow(a: Axis, name: string, cells: readonly {from: number; to: number; ch: string; color: ColorName}[], tail: string, tailColor: ColorName = 'grey'): Line[] {
-  const row: {ch: string; color?: ColorName}[] = Array.from({length: a.barW}, () => ({ch: ' '}));
-  for (const c of cells) for (let i = c.from; i < Math.max(c.from + 1, c.to); i++) if (i >= 0 && i < a.barW) row[i] = {ch: c.ch, color: c.color};
-  const segs: Seg[] = [seg('  '), seg(fit(name, a.nameW).padEnd(a.nameW + 1), 'grey')];
-  for (const c of row) {
-    const last = segs[segs.length - 1];
-    if (last && last.color === c.color && segs.length > 2) segs[segs.length - 1] = {...last, text: last.text + c.ch};
-    else segs.push(seg(c.ch, c.color));
-  }
-  segs.push(seg(a.open ? '│' : ' ', 'dim'));
-  const out: Line[] = [segs];
-  if (tail) {
-    const room = a.width - a.lead - a.barW - 2;
-    if (tail.length <= room) out[0] = [...segs, seg(` ${tail}`, tailColor)];
-    else {
-      // under the row, from column 4: a narrow pane keeps the tail readable
-      const hang = Math.min(a.lead, 4);
-      out.push(...fitSegs([seg(`${' '.repeat(hang)}${tail}`, tailColor)], a.width, hang));
-    }
+/** One row: a name, then marks on the axis (bars and points) with the tail text inside or beside the last one, then the now column. */
+function axisRow(a: Axis, name: string, marks: readonly Mark[], tail: string, tailColor: ColorName = 'grey'): Line[] {
+  const row = drawMarks(a.barW, marks);
+  // the anchor is the latest mark: the one that starts last
+  const anchor = [...marks].sort((x, y) => x.from - y.from).pop();
+  const placed = !tail || placeText(row, anchor, tail, tailColor);
+  const out: Line[] = [[seg('  '), seg(fit(name, a.nameW).padEnd(a.nameW + 1), 'grey'), ...cellSegs(row), seg(a.open ? '│' : ' ', 'dim')]];
+  if (!placed) {
+    // under the row, from column 4: a narrow pane keeps the tail readable
+    const hang = Math.min(a.lead, 4);
+    out.push(...fitSegs([seg(`${' '.repeat(hang)}${tail}`, tailColor)], a.width, hang));
   }
   return out;
 }
@@ -218,12 +292,12 @@ function stateBand(lane: Lane, a: Axis): Line[] {
     const to = s.until ? ms(s.until) : a.nowMs;
     if (!Number.isFinite(from)) return null;
     return {from: col(a, from), to: Number.isFinite(to) ? Math.max(col(a, from) + 1, Math.ceil(((to - a.t0) / a.span) * a.barW)) : col(a, from) + 1, ch: '▀', color: STATE_COLOR[s.state] ?? 'grey'};
-  }).filter((c): c is {from: number; to: number; ch: string; color: ColorName} => c !== null);
+  }).filter((c): c is Mark => c !== null);
   const last = f.states[f.states.length - 1];
   out.push(...axisRow(a, 'states', cells, last ? `${last.state}${last.until ? '' : ' now'}` : ''));
   // the names of the states, in their colours, so the band reads without a legend
   const names = [...new Set(f.states.map((s) => s.state))];
-  out.push(...fitSegs(names.flatMap((n) => [seg('▀ ', STATE_COLOR[n] ?? 'grey'), seg(`${n}  `, 'dim')]), a.width, a.lead).map((l) => [seg(' '.repeat(a.lead)), ...l]));
+  out.push(...fitSegs(names.flatMap((n) => [seg('▀ ', STATE_COLOR[n] ?? 'grey'), seg(`${n}  `, 'dim')]), a.width - a.lead).map((l) => [seg(' '.repeat(a.lead)), ...l]));
   return out;
 }
 
@@ -233,7 +307,7 @@ function postRows(lane: Lane, now: string, a: Axis): Line[] {
   if (!f) return [];
   const p = f.post;
   const out: Line[] = [[]];
-  const point = (iso: string | null | undefined, color: ColorName): {from: number; to: number; ch: string; color: ColorName}[] => {
+  const point = (iso: string | null | undefined, color: ColorName): Mark[] => {
     const t = ms(iso);
     return Number.isFinite(t) ? [{from: col(a, t), to: col(a, t) + 1, ch: '●', color}] : [];
   };
@@ -262,6 +336,7 @@ function postRows(lane: Lane, now: string, a: Axis): Line[] {
       out.push(...axisRow(a, 'CI', cells, `${ok}/${total}${cut}${vnote}${unknown ? ' · ?' : ''}`));
     } else {
       out.push(...axisRow(a, 'CI', [], `${p.checks.filter((c) => checkTone(c) === 'pass').length}/${total}${cut}${vnote}`));
+      const names = p.checks.map((c) => c.name);
       for (const c of p.checks) {
         const w = checkWords(c, now);
         const s = ms(c.started_at);
@@ -271,7 +346,7 @@ function postRows(lane: Lane, now: string, a: Axis): Line[] {
           : point(c.created_at, w.color);
         const tail = !c.started_at && !c.created_at && checkTone(c) === 'pending' ? '○ queued · no start time'
           : c.created_at && !c.started_at ? `${w.mark} ${c.state.toLowerCase()} · one time (created)` : `${w.mark} ${w.time}`;
-        out.push(...axisRow(a, ` ${c.name}`, cells, tail, tail.startsWith('○') || tail.includes('?') ? 'dim' : 'grey'));
+        out.push(...axisRow(a, ` ${checkLabel(c.name, names, a.nameW - 1)}`, cells, tail, tail.startsWith('○') || tail.includes('?') ? 'dim' : 'grey'));
       }
     }
     // reviews: a point at each recorded review; the decision with its post line, else no time recorded

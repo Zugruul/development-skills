@@ -286,7 +286,7 @@ test('time view: a finished lane whose last run has no end record: no growing sp
     const lines = timeLines(lane, now, 100).map(lineText);
     assert.match(lines[0] ?? '', /^span 1h 30m · from 10:00$/, `the span stays 10:00 to 11:30 at ${now}`);
     const tests = lines.find((l) => l.includes('tests')) ?? '';
-    assert.match(tests, /end unknown$/, 'its duration is unknown');
+    assert.match(tests, /end unknown/, 'its duration is unknown, on its row');
     assert.doesNotMatch(tests, /\dh|\dm/, 'no duration to now');
   }
   // a run that still runs reaches now
