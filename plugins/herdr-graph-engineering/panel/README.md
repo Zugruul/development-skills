@@ -99,9 +99,10 @@ Each entry starts with a title line of a few words and `[x]` at its right end; t
 
 Only the plan approval question gets answer buttons. That is the question the orchestrator records with `lane.sh ask --purpose plan-approval --ref <plan.md> --option Approve --option "Request changes"`, and `view.json` marks with `approval_ok` while its node still needs a plan node. Any other question, also one with options or the same plan file, has free text only.
 
-- **NEEDS YOU.** The row under the question's title holds one button per option, in order: `[Approve] [Request changes]`. A click sends that option as the answer to that question id. `[Request changes]` opens the answer popup of that question, filled with `Request changes: `, so you add why.
-- **Answer popup.** The popup of the approval question shows the same option buttons above the draft. The popup of any other question shows none.
+- **NEEDS YOU.** The rows under the question's title hold one button per option, in order: `[Approve] [Request changes]`. Options that do not fit on one row go on to the next rows; a label wider than the row is cut to `…]`. A click sends that option as the answer to that question id. `[Request changes]` opens the answer popup of that question, filled with `Request changes: `, so you add why. The list shows no file, so these buttons need no plan file match.
+- **Answer popup.** The popup of the approval question shows the same option buttons above the draft, on as many lines as they need, only when a listed report file has the same real path as the question's plan file. The popup of any other question shows none.
 - **Report tab.** A banner `Question 7 · Approve plan · waits for you` shows above the file list, only when a listed report file has the same real path as the question's plan file. It holds the option buttons, `[open HTML]` (the `.html` beside the plan; `no HTML yet: plan-view.sh render` when it is missing) and `[open MD]`. The open buttons never send an answer.
+- **No options.** An approval question recorded without `--option` keeps its banner and its open buttons, with no answer buttons: `a` gives the free text answer.
 - A button sends nothing when its question is no longer open, no longer an approval question, or its plan file changed. The footer says so. No new key: the buttons are clicks, and `a` still opens the free text answer.
 
 ## Check
