@@ -70,14 +70,18 @@ state_write() { # session, state JSON
 # The event log (event_log_file): what changed between two states of a session, one JSON line
 # per change, for anyone who watches (events.sh watch). Kinds: opened, delivered, reminder,
 # acked, closed. A line holds names, reason codes, the run and the ref, never a note or any text
-# of an agent. Written under the session's state lock; a line is one append. Past
+# of an agent. An acked or closed line says who handled it: by engine (the facts moved on; only
+# for events that need nothing more from anyone), orchestrator (notify.sh ack) or user (an
+# answer). Written under the session's state lock; a line is one append. Past
 # HERDR_GRAPH_EVENT_LOG_MAX bytes (1048576) the log moves to events.jsonl.1 and starts again,
 # under one global lock (event_log_rotate).
 # The log never stops an event: a failed write is ignored.
 EVENT_LOG_JQ='
     def line($kind): {at: $now, time: ($now | todate), session: $s, kind: $kind,
         repo: (.repo // ""), lane: (.lane // ""), node: (.node // ""), reason: (.reason // ""),
-        run: (.run // ""), ref: (.ref // ""), reminders: (.reminders // 0), manual: (.manual // false)};
+        run: (.run // ""), ref: (.ref // ""), reminders: (.reminders // 0), manual: (.manual // false)}
+        + (if $kind | IN("acked", "closed") then {by: (if .acked != true then "engine"
+              elif (.ack_note // "") == "answered" then "user" else "orchestrator" end)} else {} end);
     ($old[0].open // {}) as $bo | ($new[0].open // {}) as $ao
     | ($ao | to_entries[] | .key as $k | .value as $e | $bo[$k] as $o
         | if $o == null then $e | line("opened")
@@ -342,10 +346,11 @@ scan() { # session, full
         | (conditions + $updates + $needs + (if $full == 1 then []
               else [$st.open[] | select(.reason == "feedback-due" and (.lane | IN($fbdue[]))) | {repo, lane, node, reason, run: "", rev: 0, ref, deliver: true}] end)) as $c
         | ($c | map(.fp = fp | {(key): .}) | add // {}) as $want
-        # a gate that recorded itself stays until its lane is written again
-        # so does a line the sweep said once, until acknowledged: its lane may be closed by now
-        | ($st.open | with_entries(select((.value.report == true and .value.acked != true) or (.value.history != null
-              and (.value as $e | any($view[]; .root == $e.repo and .lane == $e.lane and .history == $e.history)))))) as $gates
+        # a gate or engine record (gate-*, recorded-*) names an orchestrator action: it stays until
+        # acknowledged or its lane closes, also when the engine writes the lane again (next node, retry)
+        # a line the sweep said once stays until acknowledged too: its lane may be closed by now
+        | ($st.open | with_entries(select(.value.acked != true and (.value.report == true or (.value.history != null
+              and (.value as $e | any($view[]; .root == $e.repo and .lane == $e.lane))))))) as $gates
         | ($st.open | with_entries(select((.key | in($want) | not) and (.key | in($gates) | not)))) as $closed
         | .sent = ((.sent + ($closed | with_entries(.value = (.value + {closed_at: $now}))))
                    | to_entries | sort_by(.value.closed_at) | .[-200:] | from_entries)
@@ -358,8 +363,11 @@ scan() { # session, full
                           else $v + {key: $k, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false} end))))
         | .sent |= (. as $m | with_entries(select(.key | in($want) | not)))
         | if $full == 1 then .swept_at = $now else . end
+        # a DO line or a record is acknowledged only by its own ack (notify.sh ack): a DO line of a
+        # later round has the same key, and an older ack must not close it
         | .open |= with_entries(.value |= (
-              if $acks[.fp // .key] != null then
+              if .do == true or .history != null then .
+              elif $acks[.fp // .key] != null then
                   .acked = true | .ack_note = $acks[.fp // .key].note | .delivered_at //= $now
                   | .due = false | .notify_due = false | .manual = false
               else del(.acked, .ack_note) end))
@@ -686,7 +694,7 @@ feedback_event() { # repo, lane, due text
 }
 
 # A gate that ran in its tab recorded its own result, so no lane/agent mismatch remains: an
-# event for the lane's owner, open until the lane is written again. Kind recorded: the engine
+# event for the lane's owner, open until acknowledged or the lane closes. Kind recorded: the engine
 # recorded a finished agent's RESULT itself (engine.sh auto_record), reason recorded-<result>.
 gate_event() { # repo, lane, node, [kind: gate (default) or recorded], [result: else the node's]
     local f s owner entry root result history kind="${4:-gate}"
