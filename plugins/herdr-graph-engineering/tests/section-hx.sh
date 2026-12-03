@@ -115,7 +115,9 @@ check_rc "hx lint: finds every bare call of the fixture" 8 "$(grep -c . <<<"$bad
 check_absent "hx lint: a message that names a command is not a call" ":10:" "$bad"
 check_absent "hx lint: command -v is not a call" ":9:" "$bad"
 check_absent "hx lint: a comment is not a call" ":8:" "$bad"
-bare="$(hx_lint "$PLUGIN"/scripts/*.sh $(ls "$PLUGIN"/scripts/src/*.sh | grep -v '/herdr.sh$'))"
+hx_files=("$PLUGIN"/scripts/*.sh)
+for f in "$PLUGIN"/scripts/src/*.sh; do [ "${f##*/}" = herdr.sh ] || hx_files+=("$f"); done
+bare="$(hx_lint "${hx_files[@]}")"
 check_eq "hx lint: no bare herdr call in scripts/ (use hx from src/herdr.sh)" "" "$bare"
 
 # The panel (TypeScript) runs herdr in 4 places; its adapter needs a rebuilt bundle (npm in panel/)

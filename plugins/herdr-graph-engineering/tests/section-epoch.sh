@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # single quotes: code for a child bash
 # section-epoch.sh -- sourced by run-tests.sh; do not run standalone.
 # The epoch fence (multi-server plan, phase P1): every script that writes or acts calls
 # epoch_guard. No epoch file (or "1") is epoch 1, today; any other value makes the script act on
