@@ -40,6 +40,12 @@ export type Intent =
   /** [start] on the selected NEEDS YOU item: hand it to its orchestrator. */
   | {readonly type: 'start'}
   | {readonly type: 'hover'; readonly line: number; readonly col: number}
+  /** The report tab: the previous or next report file (keys , and ., its ‹ › arrows). */
+  | {readonly type: 'reportFile'; readonly delta: -1 | 1}
+  /** The report tab: the previous or next heading of the file (keys { and }). */
+  | {readonly type: 'heading'; readonly delta: -1 | 1}
+  /** The report tab: the outline popup of the file's headings (key t). */
+  | {readonly type: 'outline'}
   /** An answer option of plan approval question `id` of lane `key` (model/approval.ts); file: the banner's
    * plan file, which must still be that question's ref. */
   | {readonly type: 'choose'; readonly key: string; readonly id: number; readonly label: string; readonly file?: string}

@@ -104,15 +104,15 @@ test('report tab: the lane\'s report files in node order, a relative path joined
   assert.match(detailLines(lane('checkout-retry'), 'report', FIXTURE.now, 80).map(lineText).join('\n'), /No report file/);
 });
 
-test('report tab: a click on a file line opens that file', () => {
-  const s: PanelState = {...INITIAL, cursorId: `L${laneKey(withRefs)}`, mode: 'detail', tab: 'report'};
+test('report tab: a click on the file line opens that file', () => {
+  const s: PanelState = {...INITIAL, cursorId: `L${laneKey(withRefs)}`, mode: 'detail', tab: 'report', fileCursor: 1};
   const ctx = ctxFor(s, 80);
   const d = ctx.layout.detail;
   assert.ok(d);
   const body = d.top + 3; // header, tabs, blank row
-  const lines = detailLines(withRefs, 'report', FIXTURE.now, d.width).map(lineText);
+  const lines = detailLines(withRefs, 'report', FIXTURE.now, d.width, 1).map(lineText);
   const at = lines.findIndex((l) => l.includes('/abs/tests.md'));
-  const [, effect] = update(s, {type: 'click', line: body + at, col: d.left + 4}, ctx);
+  const [, effect] = update(s, {type: 'click', line: body + at, col: d.left + (lines[at] ?? '').indexOf('/abs') + 1}, ctx);
   assert.deepEqual(effect, {type: 'openUrl', url: '/abs/tests.md'});
 });
 

@@ -60,15 +60,18 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | Enter | lane: detail · PR row: open · prompt row: type it · question row: answer · "… more": show all |
 | ← → Space | fold, unfold, toggle |
 | - + | collapse, expand every lane of the selected row's group (as `[collapse]` `[expand]` on its header) |
-| Tab, [ ], 1-4, a click on the name | detail tabs: 1 graph (the goal line on top; a red dot while the lane asks), 2 report (the report files; a click opens one), 3 act (the activity), 4 info; a badge counts the files and activity lines; when the full bar does not fit, the active tab stays in full and the others shorten (3 letters, then numbers), with `‹ ›` to step when there is room; every tab stays on screen and clickable |
-| ↑ ↓ j k g G, Enter (report tab of the detail) | select a report file (`›`, inverse), open it, as a click on it does |
+| Tab, [ ], 1-4, a click on the name | detail tabs: 1 graph (the goal line on top; a red dot while the lane asks), 2 report (the lane's report files, one at a time, rendered as Markdown), 3 act (the activity), 4 info; a badge counts the files and activity lines; when the full bar does not fit, the active tab stays in full and the others shorten (3 letters, then numbers), with `‹ ›` to step when there is room; every tab stays on screen and clickable |
+| , . ‹ › (report tab) | the previous, next report file (`‹ 1/2 ›  node  path` on the tab's first line; it wraps) |
+| { } (report tab) | jump to the previous, next heading of the file |
+| t (report tab) | outline popup of the file's headings: ↑ ↓ choose, Enter jumps (`[Enter jump] [Esc cancel]`) |
+| Enter, a click on the path (report tab) | open the whole file with the system opener; ↑ ↓ j k PgUp PgDn g G scroll the file |
 | a | answer popup (type, Enter sends) |
 | f | focus the lane agent |
 | o | open the pull request |
 | r | ask the engine loop for new GitHub facts (`ghfacts.sh request`, within 5 s) |
 | s | `[start]` on a NEEDS YOU item (green, left of `[x]`; each open request of a lane has its own: every recorded question and every live ask of an agent, kept by its id, or by its node, agent and generation (a new ask of the same agent is a new request); a NEEDS YOU lane with no open request has it on its head; a live ask has no `[x]`): sends the item to its orchestrator, which checks it is still open and asks you one question (`references/start-item.md`). An orchestrator entry with a prompt (such as `/reload-plugins`) shows `[send]` in its place: it types the prompt into the orchestrator's pane with no Enter, as Enter on its `▶` line does, and sends no message |
 | z | narrow pane: the detail takes the whole pane; z or Esc gives the list back |
-| t | graph tab: the node list or the time view (from another tab: the graph tab's time view); see "Time view, strip and stats" |
+| t | graph tab: the node list or the time view (from the activity or info tab: the graph tab's time view; in the report tab, t is the outline); see "Time view, strip and stats" |
 | m | the overview strip above the list: on (default) or off |
 | M | the stats popup; M, Esc or Enter closes it |
 | x | NEEDS YOU title row: dismiss it at once · close a DONE lane, clear a CLOSED lane (asks first; Enter or y confirms) |
@@ -80,6 +83,12 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it; the detail's last row holds the buttons that apply (`[a answer] [f focus] [o PR] [x close] [z zoom]`), each showing `…` while its command runs, then `✓` or `✗`; when they do not fit, each shows only its key (`[a] [f] [o] [x] [z]`), then the bare key with its mark (`a f… o x z`); when even that does not fit, the bar scrolls with `‹ ›` steps, so every action stays clickable |
 
 A lane whose section or last activity line changed since your last key press shows `•` before its name (kept in memory only).
+
+### Report tab
+
+The report tab lists each node `ref` that is a file path, in node order (a relative path joins the lane's root), and shows one of them: Markdown (`.md`, or a name without an extension) is rendered by the panel's own parser (`src/model/markdown.ts`), any other file as plain text. Headings, `**bold**`, `*italic*`, `` `code` ``, lists with task boxes, quotes, code fences in a frame (a `mermaid` fence shows its source for now), tables with box lines (as `header: value` blocks when wider than the pane) and rules are drawn; the `## TL;DR`, `## Decisions` and `## Risks` sections get a coloured bar. A click on a link, a URL or an absolute path opens it with the system opener. A construct the parser does not know shows as plain text.
+
+The file is read by `src/source/bounded-read.ts`: a path that is not a regular file (a FIFO, a socket, a folder) is refused at once, the open never blocks (`O_NONBLOCK`), at most 256 KiB + 1 byte is read (`… cut at 256 KiB of 4.0 GiB` closes a larger file), and the handle is closed on every path; a read that takes over 2 s gives up. Control, direction and zero-width characters are removed from the shown text and a wide character is drawn as `□`; a link, a bare URL or a path keeps its destination as written (Unicode, wide and decomposed names open as they are); nothing in a file is run or fetched. At most 5,000 lines are drawn. While the tab shows a file, each poll of the live source (1 s) stats it once and reads it again only when it changed; nothing else starts. The same reader, with its own limit, reads `view.json` (8 MiB; a larger file, a FIFO or a folder is a file problem and the last good lanes stay), the GitHub `status.json` (64 KiB) and the session files (1 MiB; over it the file keeps its last needs and an alert names it; `yq` gets the text on standard input, never a path). The opener (Enter, a click on a path, `o`) refuses a path that is not a regular file before it starts: a `file://` URL is checked as its local path (another host, or a URL that does not parse, is refused), and `~/` is the home folder.
 
 An item you address in the panel (an answer sent, an `[x]` that exited 0) leaves NEEDS YOU at once, before the engine records it. Its lane moves to the section it has without needs (`base_section` in `view.json`) and its head shows `answer sent 12s ago` until the engine agrees. An item still open after 10 minutes comes back with an amber line. `[start]` does not address an item: it starts the work. Kept in memory only.
 
@@ -101,7 +110,7 @@ Only the plan approval question gets answer buttons. That is the question the or
 
 - **NEEDS YOU.** The rows under the question's title hold one button per option, in order: `[Approve] [Request changes]`. Options that do not fit on one row go on to the next rows; a label wider than the row is cut to `…]`. A click sends that option as the answer to that question id. `[Request changes]` opens the answer popup of that question, filled with `Request changes: `, so you add why. The list shows no file, so these buttons need no plan file match.
 - **Answer popup.** The popup of the approval question shows the same option buttons above the draft, on as many lines as they need, only when a listed report file has the same real path as the question's plan file. The popup of any other question shows none.
-- **Report tab.** A banner `Question 7 · Approve plan · waits for you` shows above the file list, only when a listed report file has the same real path as the question's plan file. It holds the option buttons, `[open HTML]` (the `.html` beside the plan; `no HTML yet: plan-view.sh render` when it is missing) and `[open MD]`. The open buttons never send an answer.
+- **Report tab.** A banner `Question 7 · Approve plan · waits for you` shows above the file line (`‹ 1/2 ›  node  path`) and the rendered file, only when a listed report file has the same real path as the question's plan file. It holds the option buttons, `[open HTML]` (the `.html` beside the plan; `no HTML yet: plan-view.sh render` when it is missing) and `[open MD]`. The open buttons never send an answer.
 - **No options.** An approval question recorded without `--option` keeps its banner and its open buttons, with no answer buttons: `a` gives the free text answer.
 - A button sends nothing when its question is no longer open, no longer an approval question, or its plan file changed. The footer says so. No new key: the buttons are clicks, and `a` still opens the free text answer.
 

@@ -53,7 +53,7 @@ function options(root: string, extra: Partial<LiveSourceOptions>): LiveSourceOpt
   return {
     sessionDir: join(root, 'sessions'),
     ghStatusPath: join(root, 'gh', 'status.json'),
-    sessionToJson: async (path) => readFileSync(path, 'utf8'), // the test's session files are JSON already
+    sessionToJson: async (text) => text, // the test's session files are JSON already
     pollMs: 100,
     debounceMs: 20,
     watch: true,
@@ -170,11 +170,14 @@ test('LiveSource: the orchestrator needs come from the session files and follow 
     let reads = 0;
     const source = new LiveSource(options(root, {
       laneDirs: [lane],
-      sessionToJson: async (path) => { reads += 1; return readFileSync(path, 'utf8'); },
+      sessionToJson: async (text) => { reads += 1; return text; },
     }));
     let snap = await until(source, (s) => s.needs.length === 1, 1000, 'the session need is read');
     assert.deepEqual(snap.needs, [{session: 'orch-1', id: 4, text: 'pick a name', prompts: ['use foo', 'use bar']}]);
+    // both files read once (the bounded read comes first, so the second count can land later)
+    for (let k = 0; k < 50 && reads < 2; k++) await sleep(20);
     const settled = reads;
+    assert.equal(settled, 2);
     await sleep(350);
     assert.equal(reads, settled, 'an unchanged session file is not read again');
     put(join(sessions, 'orch-2.yaml'), JSON.stringify({needs: [{id: 1, text: 'approve the plan'}]}));

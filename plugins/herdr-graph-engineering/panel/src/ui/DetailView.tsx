@@ -3,6 +3,7 @@ import {memo, useMemo} from 'react';
 import {detailLines, type GraphView} from '../model/detail-lines.js';
 import {detailBodyRows} from '../model/layout.js';
 import {actionButtons, tabSegments} from '../model/targets.js';
+import type {ReportDoc} from '../model/report-doc.js';
 import type {Lane} from '../model/types.js';
 import type {DetailTab} from '../state/intent.js';
 import type {PanelState} from '../state/update.js';
@@ -25,8 +26,10 @@ interface Props {
   readonly outcomes: PanelState['outcomes'];
   /** The first action of a scrolled action bar (state.actionOffset). */
   readonly actionOffset?: number;
-  /** The report tab's selected file (-1: none, as in the preview). */
+  /** The report tab's selected file. */
   readonly fileCursor?: number;
+  /** The report tab's shown file as read. */
+  readonly report?: ReportDoc | null;
   /** Real paths for the report tab's approval banner (source/real-paths.ts). */
   readonly real?: ReadonlyMap<string, string>;
   /** The graph tab's view (t) and the lanes shown (the slow-node median). */
@@ -69,9 +72,9 @@ function ActionBar({lane, narrow, pending, outcomes, width, offset}: {readonly l
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 
 /** One lane: header, tabs, a scrolling window of the tab's lines, and the action bar. */
-export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = -1, graphView = 'nodes', peers = NO_PEERS, real = NO_REAL}: Props) {
-  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, peers, real, pending, outcomes}) : []),
-    [lane, tab, now, width, fileCursor, graphView, peers, real, pending, outcomes]);
+export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = 0, report = null, graphView = 'nodes', peers = NO_PEERS, real = NO_REAL}: Props) {
+  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, peers, report, real, pending, outcomes}) : []),
+    [lane, tab, now, width, fileCursor, graphView, peers, report, real, pending, outcomes]);
   if (!lane) return <Box width={width} height={height}><Text color={theme.grey}>Select a lane to see its detail.</Text></Box>;
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">
@@ -81,7 +84,7 @@ export const DetailView = memo(function DetailView({lane, tab, now, width, heigh
       </Text>
       <Tabs lane={lane} tab={tab} width={width} />
       <Box flexDirection="column" marginTop={1}>
-        <LinesView lines={lines} scroll={scroll} rows={detailBodyRows(height)} keys={preview ? 'Enter: detail' : 'PgUp PgDn ↑↓ wheel'} />
+        <LinesView lines={lines} scroll={scroll} rows={detailBodyRows(height)} keys={preview ? 'Enter: detail' : tab === 'report' ? 'PgUp PgDn ↑↓ { } t , .' : 'PgUp PgDn ↑↓ wheel'} />
       </Box>
       <Box flexGrow={1} />
       <ActionBar lane={lane} narrow={narrow} pending={pending} outcomes={outcomes} width={width} offset={actionOffset} />

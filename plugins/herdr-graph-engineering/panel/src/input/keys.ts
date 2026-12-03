@@ -51,6 +51,10 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case '2': return {type: 'tabTo', tab: 'report'};
     case '3': return {type: 'tabTo', tab: 'activity'};
     case '4': return {type: 'tabTo', tab: 'info'};
+    case ',': return {type: 'reportFile', delta: -1};
+    case '.': return {type: 'reportFile', delta: 1};
+    case '{': return {type: 'heading', delta: -1};
+    case '}': return {type: 'heading', delta: 1};
     case '[': return {type: 'tab', delta: -1};
     case ']': return {type: 'tab', delta: 1};
     default: return null;
@@ -90,10 +94,11 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['↑↓ j k', 'move'],
   ['PgUp PgDn g G', 'page, first, last'],
   ['n', 'next lane that needs you'],
-  ['Enter', 'detail · open PR · answer · type prompt'],
+  ['Enter', 'detail · open PR · answer · type prompt · report tab: open the file'],
   ['← → Space', 'fold, unfold, toggle'],
   ['- +', 'collapse, expand every lane of the group'],
   ['Tab [ ] 1-4', 'detail tabs: graph, report, act, info'],
+  [', . { }', 'report tab: previous, next file; previous, next heading'],
   ['a', 'answer the question'],
   ['f', 'focus the lane agent'],
   ['o', 'open the pull request'],
@@ -101,7 +106,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you; [send]: type its prompt (no Enter)'],
   ['x', 'dismiss a NEEDS YOU title · close a DONE / clear a CLOSED lane'],
   ['z', 'narrow pane: the detail takes the whole pane, or gives the list back'],
-  ['t', 'graph tab: the node list or the time view (run bars on one axis, │ now)'],
+  ['t', 'graph tab: the node list or the time view (run bars on one axis, │ now) · report tab: the outline'],
   ['m', 'the overview strip above the list: on or off'],
   ['M', 'stats: the numbers of today, each with its source and coverage'],
   ['/', 'filter by name'],

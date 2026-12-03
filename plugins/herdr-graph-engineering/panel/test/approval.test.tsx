@@ -11,7 +11,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {approvalBanners, approvalOf, bannerLines, planHtml} from '../src/model/approval.js';
 import {laneKey} from '../src/model/derive.js';
-import {detailLines} from '../src/model/detail-lines.js';
+import {detailLines, reportView} from '../src/model/detail-lines.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth} from '../src/model/layout.js';
 import {lineText} from '../src/model/lines.js';
@@ -176,10 +176,26 @@ test('report tab: a click on a banner button answers question 7, [open HTML] and
   assert.deepEqual(e2, {type: 'openUrl', url: PLAN, missing: 'no plan file'});
   const [, e3] = update(s, hit('[Approve]') as Intent, c);
   assert.deepEqual(e3?.type === 'sendAnswer' ? [e3.ref.kind === 'question' ? e3.ref.id : null, e3.text] : null, [7, 'Approve']);
-  // the file rows under the banner still open their files
-  const files = lines.length + 2;
-  const fileHit = targetAt(s, {layout: c.layout, lane, real}, d.top + 3 + files, d.left + 2)?.intent;
+  // the file line under the banner (‹ 1/1 › node path) still opens its file: a click on its path
+  const view = detailLines(lane, 'report', FIXTURE.now, d.width, 0, {real}).map(lineText);
+  const fileRow = lines.length;
+  const col = (view[fileRow] ?? '').indexOf(PLAN);
+  assert.ok(col >= 0, view[fileRow]);
+  const fileHit = targetAt(s, {layout: c.layout, lane, real}, d.top + 3 + fileRow, d.left + col)?.intent;
   assert.deepEqual(fileHit, {type: 'open', url: PLAN});
+});
+
+test('report tab: the banner sits above the rendered plan; its headings point at their lines under the banner', () => {
+  const doc = {path: PLAN, state: 'ok' as const, text: '# Plan\n\nIntro.\n\n## Risks\n\nR1.\n', cut: false, size: 30};
+  const view = reportView(lane, 70, 0, doc, {real});
+  const text = view.lines.map(lineText);
+  const banner = bannerLines(lane, 70, real, new Map(), new Map()).length;
+  assert.ok(banner > 0, 'the banner shows');
+  assert.match(text[0] ?? '', /Question 7/);
+  assert.match(text[banner] ?? '', /ap-plan-r1\.md/, 'the file line comes right after the banner');
+  assert.deepEqual(view.headings.map((h) => h.text), ['Plan', 'Risks']);
+  for (const h of view.headings) assert.ok((text[h.line] ?? '').includes(h.text), `heading ${h.text} at line ${h.line}: ${text[h.line]}`);
+  assert.deepEqual(detailLines(lane, 'report', FIXTURE.now, 70, 0, {real, report: doc}).map(lineText), text, 'the tab draws the same lines');
 });
 
 test('a banner choice whose file is no longer the question\'s ref sends nothing', () => {
