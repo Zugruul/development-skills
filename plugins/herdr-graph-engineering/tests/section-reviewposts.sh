@@ -204,6 +204,18 @@ rpvar "s|^### $RP_PR#discussion_r3\$|### the earlier thread|"
 check "a reply without a comment URL is refused" 'POST BAD: reply "the earlier thread" names no review comment URL' "$(rpcheck3 --reply 7)"
 rpvar '/^Verdict: /{n;d}'
 check "a reply without its text is refused" "POST BAD: the reply to $RP_PR#discussion_r3 has no text" "$(rpcheck3 --reply 7)"
+# the verdict and the reply text on one line ("Verdict: <text>", Addition 7): the text after the
+# verdict word is the reply. The review is an approval here, so nothing is recorded: only the reply
+# lines are checked.
+awk '/^Verdict: / {v = 1; next} v {print "Verdict: " $0; v = 0; next} {print}' "$RP_TMP/posting2.md" >"$RP_TMP/posting3.md"
+rpapi APPROVED "$RP_HEAD" "$summary"
+out="$(rpcheck3 --reply 7)"
+check "a one-line verdict: the posting file has it" "Verdict: The fix holds: a.sh:4 quotes the path now." "$(cat "$RP_TMP/posting3.md")"
+check "a one-line verdict: the check runs on" "POST BAD: review 99 is APPROVED, not COMMENTED" "$out"
+check_absent "a one-line verdict is the reply's text" "has no text" "$out"
+check_absent "the reply posted from it is in the posting file" "is not in the posting file" "$out"
+check_absent "and its body matches" "the body of reply 7" "$out"
+rpapi COMMENTED "$RP_HEAD" "$summary"
 rpvar 's/^Reviewed at .*//'
 check "a posting file without its reviewed head is refused" 'POST BAD: the posting file has no "Reviewed at <commit>" line' "$(rpcheck3 --reply 7)"
 rpvar "s/^Reviewed at $RP_HEAD/Reviewed at 1234567/"
