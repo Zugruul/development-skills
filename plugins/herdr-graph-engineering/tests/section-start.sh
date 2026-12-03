@@ -122,6 +122,31 @@ check "ready.sh does not list a starting node" "NOTHING READY" "$(es ready --rep
 kill "$starter" 2>/dev/null; wait "$starter" 2>/dev/null
 es engine tick --repo "$E_REPO" >/dev/null 2>&1
 check "a claim whose pid is dead is cleared by the next tick" "claude-c2-impl" "$(el c2 '.nodes.impl.agent // "none"')"
+echo "== start: a start whose process is gone is taken over and resumed (Addition 8) =="
+# the start stopped after it created the agent: the node is starting, its claimer is gone, the
+# agent of the node's engine name sits idle in the checkout with no brief
+elane c4 solo
+sleep 30 & starter=$!
+es lane claim --repo "$E_REPO" --lane c4 --node impl --pid "$starter" >/dev/null
+(cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$E_REPO" --lane c4 --kind agent --intent --id claude-c4-impl >/dev/null)
+kill "$starter" 2>/dev/null; wait "$starter" 2>/dev/null
+est "$(jq -cn --arg c "$E_REPO" '{agents: {"claude-c4-impl": {name: "claude-c4-impl", pane_id: "w-c4:p12", agent: "claude", agent_status: "idle", cwd: $c}}}')"
+out="$(es engine start --repo "$E_REPO" --lane c4 --node impl 2>&1)"
+check "engine.sh start takes over a claim whose process is gone" "STARTED c4 impl claude-c4-impl" "$out"
+check_absent "it is not refused as started" "STARTED: impl" "$out"
+check "the history says the claim was taken over" "impl claim of gone process $starter taken over" "$(el c4 '.history | join("\n")')"
+check_absent "no second agent is started" "agent start claude-c4-impl" "$(cat "$E_TMP/calls.log")"
+check "the agent the gone start created gets the brief" "build the c4 thing" "$(jq -r '.agents["claude-c4-impl"].last_prompt // ""' "$E_TMP/state.json")"
+check "the node runs with it" "running claude-c4-impl" "$(el c4 '.nodes.impl | "\(.status) \(.agent)"')"
+check "the gone start's creating agent entry is settled, so it never holds a release (Addition 12)" "0" "$(el c4 '[.owned[] | select(.kind == "agent" and .status == "creating")] | length')"
+check "as a half-finished start" "half-finished start" "$(el c4 '[.owned[] | select(.kind == "agent" and .status == "failed") | .error] | join(" ")')"
+# a claim that names no process (pid 0: kill -0 0 signals the whole group) is no live claim
+elane c5 solo
+es lane claim --repo "$E_REPO" --lane c5 --node impl --pid 0 >/dev/null
+est '{}'
+es engine tick --repo "$E_REPO" >/dev/null 2>&1
+check "a claim with no process is released by the next tick and the node starts" "running claude-c5-impl" "$(el c5 '.nodes.impl | "\(.status) \(.agent)"')"
+est '{}'
 elane c3 solo
 est "$(jq -cn --arg c "$E_REPO" '{agents: {x: {name: "mine", pane_id: "w9:p1", agent: "claude", agent_status: "working", cwd: $c}}}')"
 out="$(es engine start --repo "$E_REPO" --lane c3 --node impl 2>&1)"

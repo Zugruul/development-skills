@@ -204,6 +204,18 @@ rpvar "s|^### $RP_PR#discussion_r3\$|### the earlier thread|"
 check "a reply without a comment URL is refused" 'POST BAD: reply "the earlier thread" names no review comment URL' "$(rpcheck3 --reply 7)"
 rpvar '/^Verdict: /{n;d}'
 check "a reply without its text is refused" "POST BAD: the reply to $RP_PR#discussion_r3 has no text" "$(rpcheck3 --reply 7)"
+# the verdict and the reply text on one line ("Verdict: <text>", Addition 7): the text after the
+# verdict word is the reply. The review is an approval here, so nothing is recorded: only the reply
+# lines are checked.
+awk '/^Verdict: / {v = 1; next} v {print "Verdict: " $0; v = 0; next} {print}' "$RP_TMP/posting2.md" >"$RP_TMP/posting3.md"
+rpapi APPROVED "$RP_HEAD" "$summary"
+out="$(rpcheck3 --reply 7)"
+check "a one-line verdict: the posting file has it" "Verdict: The fix holds: a.sh:4 quotes the path now." "$(cat "$RP_TMP/posting3.md")"
+check "a one-line verdict: the check runs on" "POST BAD: review 99 is APPROVED, not COMMENTED" "$out"
+check_absent "a one-line verdict is the reply's text" "has no text" "$out"
+check_absent "the reply posted from it is in the posting file" "is not in the posting file" "$out"
+check_absent "and its body matches" "the body of reply 7" "$out"
+rpapi COMMENTED "$RP_HEAD" "$summary"
 rpvar 's/^Reviewed at .*//'
 check "a posting file without its reviewed head is refused" 'POST BAD: the posting file has no "Reviewed at <commit>" line' "$(rpcheck3 --reply 7)"
 rpvar "s/^Reviewed at $RP_HEAD/Reviewed at 1234567/"
@@ -300,7 +312,7 @@ rp lane set --repo "$RP_REPO" --lane nb --key pr --value "" >/dev/null
  HERDR_GRAPH_IN_TICK=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$RP_TMP" bash "$PLUGIN/scripts/lane.sh" node --repo "$RP_REPO" --lane nb --node tests --status "done" --result pass >/dev/null 2>&1
  HERDR_GRAPH_IN_TICK=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$RP_TMP" bash "$PLUGIN/scripts/lane.sh" node --repo "$RP_REPO" --lane nb --node review --status "done" --result pass >/dev/null 2>&1)
 RP_OUT="$(rpready nb)"
-check "with the post step's skip, the next node shows too" "SKIP browser (input url not given)" "$RP_OUT"
+check "the browser check without a url was skipped from the start" "skipped|when|input url not given" "$(rpl nb '.nodes.browser | [.status, .by, .words] | join("|")')"
 check "and the post step's skip" "SKIP review-post (no open pull request)" "$RP_OUT"
 rp engine tick --repo "$RP_REPO" >/dev/null
 check "the tick records the post step's skip by when" "skipped|when|no open pull request" "$(rpl nb '.nodes["review-post"] | [.status, .by, .words] | join("|")')"
@@ -341,6 +353,29 @@ check "a plan review skips the post step" "SKIP review-post (a plan review does 
 rp engine tick --repo "$RP_REPO" --lane pp --no-gh >/dev/null
 check "the tick records the plan review's skip by when" "skipped|when|a plan review does not post" "$(rpl pp '.nodes["review-post"] | [.status, .by, .words] | join("|")')"
 
+echo "== reviewposts: post-reply.sh posts a round's reply once (Addition 10) =="
+check "the poster posts each reply through post-reply.sh" "bash {scripts}/post-reply.sh --pr" "$(cat "$PLUGIN/roles/poster.md")"
+check "review-brief.md says so too" "post-reply.sh" "$(cat "$PLUGIN/references/review-brief.md")"
+RP_GD="$RP_TMP/replies" && mkdir -p "$RP_GD"
+jq -n --arg pr "$RP_PR" '{user: {login: "me"}, "repos/o/r/pulls/5/comments": {pages: [[{id: 3, user: {login: "bot"}, path: "a.sh", line: 4, body: "quote it", pull_request_review_id: 1, html_url: ($pr + "#discussion_r3")}], []]}}' >"$RP_GD/gh-api.json"
+printf 'The fix holds: a.sh:4 quotes the path now.\n' >"$RP_GD/reply.md"
+rpreply() { (cd "$RP_REPO" && env HERDR_GRAPH_GH_PER_MIN=0 GH_STUB_DIR="$RP_GD" GRAPH_GH="$FIX/stub-gh/gh" bash "$PLUGIN/scripts/post-reply.sh" "$@" 2>&1); }
+out="$(rpreply --pr "$RP_PR" --comment 3 --body-file "$RP_GD/reply.md")"; rc=$?
+check_rc "the first run posts the reply" 0 "$rc"
+check "and prints its id and URL" "REPLY POSTED 4 https://github.com/o/r/pull/x#discussion_r4" "$out"
+check "one POST to the thread's replies" "1" "$(grep -c 'pulls/5/comments/3/replies --method POST' "$RP_GD/gh.log")"
+out="$(rpreply --pr "$RP_PR" --comment 3 --body-file "$RP_GD/reply.md")"
+check "a second run finds the poster's own reply and posts nothing" "REPLY EXISTS 4 https://github.com/o/r/pull/x#discussion_r4" "$out"
+check "still one POST" "1" "$(grep -c 'pulls/5/comments/3/replies --method POST' "$RP_GD/gh.log")"
+check "the comments are read on every page" "pulls/5/comments --paginate" "$(cat "$RP_GD/gh.log")"
+# another account's reply with the same text, or the poster's own with another text, is no copy
+jq '."repos/o/r/pulls/5/comments".pages[1] = [{id: 4, user: {login: "bot"}, body: "The fix holds: a.sh:4 quotes the path now.", in_reply_to_id: 3}, {id: 5, user: {login: "me"}, body: "other", in_reply_to_id: 3}]' "$RP_GD/gh-api.json" >"$RP_GD/x.json" && mv "$RP_GD/x.json" "$RP_GD/gh-api.json"
+out="$(rpreply --pr "$RP_PR" --comment 3 --body-file "$RP_GD/reply.md")"
+check "another account's reply or another text is no copy: it posts" "REPLY POSTED 6" "$out"
+out="$(rpreply --pr "$RP_PR" --comment 9 --body-file "$RP_GD/reply.md")"; rc=$?
+check_rc "a comment that is not on the pull request is refused" 6 "$rc"
+check "and named" "NO COMMENT: 9" "$out"
+
 echo "== reviewposts: a review lane keeps its approve and poster =="
 rp lane new --repo "$RP_REPO" --lane rv --pattern review --idea x --input pr="$RP_PR" >/dev/null
 rpn --lane rv --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
@@ -360,6 +395,33 @@ out="$(rp engine tick --repo "$RP_REPO" --no-gh)"
 check "the tick does not start it" "DO ap no-post review-post" "$out"
 check_absent "nor does it start the poster" "start review-post poster" "$out"
 check "decide.sh takes no-post for a post step" "DECIDED" "$(rp decide add --repo "$RP_REPO" --tier 1 --class no-post --lane ap --node review-post --what w --why y --reversible yes --undo u)"
+# Addition 9: a declined post is a skip merge.sh counts, and the browser check with no url input is
+# skipped with its reason: neither holds the merge
+check "the tick says how to record the declined post" "lane.sh node --lane ap --node review-post --status skipped --by setting --text no-post" "$out"
+check "ready.sh says it too" "lane.sh node --lane ap --node review-post --status skipped --by setting --text no-post" "$(rpready ap)"
+check "the settings skill records a declined post step as that skip" "--status skipped --by setting --text no-post" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
+check "reviews.md too" "--status skipped --by setting --text no-post" "$(cat "$PLUGIN/references/reviews.md")"
+rplane am pair "$RP_PR"
+rpround am pass
+rp decide add --repo "$RP_REPO" --tier 1 --class no-post --lane am --node review-post --what w --why y --reversible yes --undo u >/dev/null
+rpn --lane am --node review-post --status skipped --by setting --text no-post
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+check "the declined post is a skip by the setting" "skipped|setting|no-post" "$(rpl am '.nodes["review-post"] | [.status, .by, .words] | join("|")')"
+check "the browser check without a url is skipped with its reason" "skipped|when|input url not given" "$(rpl am '.nodes.browser | [.status, .by, .words] | join("|")')"
+out="$(rp merge check --repo "$RP_REPO" --lane am)"
+check_absent "merge.sh counts the declined post as skipped" "review-post" "$(grep -o 'nodes not passed: .*' <<<"$out")"
+check_absent "and the skipped browser check" "browser" "$(grep -o 'nodes not passed: .*' <<<"$out")"
+# a post recorded the old way (result fail): the browser check without a url is still skipped at once
+rplane af pair "$RP_PR"
+rpround af pass
+rpn --lane af --node review-post --status "done" --result fail
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+check "a failed node does not hold the browser skip" "skipped|when|input url not given" "$(rpl af '.nodes.browser | [.status, .by, .words] | join("|")')"
+# ready.sh's own line, before any tick records it
+rplane a0 pair "$RP_PR"
+yq -i '.nodes.browser.status = "waiting" | del(.nodes.browser.by, .nodes.browser.words)' "$RP_DIR/a0.yaml"
+check "ready.sh skips a browser check without a url from the start" "SKIP browser (input url not given)" "$(rpready a0)"
+check "while its first node is ready" "READY impl agent implementer" "$(rpready a0)"
 rplane pv preview "$RP_PR"
 rpn --lane pv --node plan --status "done" --result pass --ref "$RP_TMP/posting.md"
 rpn --lane pv --node review --status "done" --result pass --ref "$RP_TMP/posting.md"

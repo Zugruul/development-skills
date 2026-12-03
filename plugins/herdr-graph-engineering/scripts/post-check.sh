@@ -8,7 +8,9 @@
 # step 5 and 6, for the lane's own pull request (lane.sh: .pr, else the facts):
 #   - the posting file is whole before anything is compared: its ## Findings and ## Replies sections
 #     (each empty or "none" outside its ### items), every finding with a Where line (file and lines)
-#     and a comment body, every reply with a #discussion_r<id> URL and its text, and a "Reviewed at
+#     and a comment body, every reply with a #discussion_r<id> URL and its text (the lines after its
+#     "Verdict: <word>" line; a one-line "Verdict: <text>" alone, more than a verdict word: that
+#     text), and a "Reviewed at
 #     <commit>" line equal to the reviewed head; the summary holds its "Prompt for AI Agents" block;
 #   - the pull request is still at the reviewed head (headRefOid): a moved head means a new round;
 #   - review ID is COMMENTED (never APPROVED or CHANGES_REQUESTED), at the head the review node ran on,
@@ -135,9 +137,17 @@ out="$(jq -Rrs --slurpfile c <(printf '%s' "$cm") --slurpfile rv <(printf '%s' "
         | (.lines[:$k] | map(select(test("^- Pull request that should change: "))) | .[0] // "" | sub("^- Pull request that should change: "; "") | trim) as $fpr
         | {title: .head, pr: $fpr, where: ($m != null), path: ($m.path // ""), start: (($m.a // "0") | tonumber),
            end: (($m.b // $m.a // "0") | tonumber), body: (.lines[$k:] | join("\n") | trim)})) as $want
+    # a reply: "Verdict: <word>" on its own line, its text on the lines after (references/review-brief.md);
+    # a one-line "Verdict: <text>" with nothing after it: that text is the reply (a verdict word alone
+    # is no text). A posted reply that holds the verdict line too is the same reply.
     | ($text | section("Replies") | items | map(
-        {url: .head, target: ((.head | cap("discussion_r(?<i>[0-9]+)") | .i? // "0") | tonumber),
-         body: (.lines | map(select(test("^Verdict:") | not)) | join("\n") | trim)})) as $wantr
+        (.lines | map(select(test("^Verdict:") | not)) | join("\n") | trim) as $rest
+        | (.lines | map(select(test("^Verdict:")) | sub("^Verdict:\\s*"; "")) | join("\n") | trim) as $verdict
+        | {url: .head, target: ((.head | cap("discussion_r(?<i>[0-9]+)") | .i? // "0") | tonumber),
+           body: (if $rest != "" then $rest
+                  elif ($verdict | ascii_downcase | sub("[.!]$"; "") | IN("wrong", "already fixed", "changed by another pull request", "contradiction resolved")) then ""
+                  else $verdict end),
+           also: [(.lines | join("\n") | trim)]})) as $wantr
     # the shape first: both sections there, no text outside an item, every item whole, the head named
     | ($text | cap("(?m)^Reviewed at (?<sha>[0-9a-f]{7,40})")) as $rat
     | ([if ($text | has_section("Findings") | not) then "the posting file has no ## Findings section" else empty end,
@@ -175,7 +185,8 @@ out="$(jq -Rrs --slurpfile c <(printf '%s' "$cm") --slurpfile rv <(printf '%s' "
         else . as $s | ([$wr | to_entries[] | select((.key | IN($s.used[])) | not) | select(.value.root == $g.c.in_reply_to_id)][0]) as $w
           | if $w == null then .left += [$g]
             else .used += [$w.key]
-              | if ($g.c.body // "" | trim) != $w.value.body then .bad += ["the body of reply \($g.id) is not the posting file'"'"'s reply to \($w.value.url)"] else . end
+              | ($g.c.body // "" | trim) as $pb
+              | if $pb != $w.value.body and (($w.value.also // []) | index($pb)) == null then .bad += ["the body of reply \($g.id) is not the posting file'"'"'s reply to \($w.value.url)"] else . end
             end
         end)) as $rs0
     | (reduce $rs0.left[] as $g ($rs0;

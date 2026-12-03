@@ -20,10 +20,10 @@ When the brief has a `## Post` section, you are the post step of a lane's review
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Tools and sources
-`gh api` on the pull request's `reviews`, `comments` and comment `replies` endpoints.
+`gh api` on the pull request's `reviews` and `comments` endpoints; `bash {scripts}/post-reply.sh` for each reply.
 
 ## Output
-1. The replies, to their threads. On a later round of a lane, these answer the earlier rounds' threads named in `## Post`.
+1. The replies, to their threads, each once: write its text to a file and post it with `bash {scripts}/post-reply.sh --pr <pull request URL> --comment <comment id> --body-file <file>`, never with `gh api` directly. It posts nothing when your own reply with that text is already in the thread (a second run of this node, a resumed turn): it prints `REPLY EXISTS <id> <url>` for it, else `REPLY POSTED <id> <url>`; report that id and URL either way. On a later round of a lane, these answer the earlier rounds' threads named in `## Post`.
 2. One review with the event `COMMENT` at the reviewed head commit, holding every new finding as an inline comment on its line range, with the body `Review summary to follow.` With no new findings: no review, only the replies (a lane's post step: one `COMMENT` review whose body is the summary instead).
 3. A lane's post step only: write the summary to `{output_path}.summary.md` in the format of `references/review-summary.md` (the title ends `, adversarial round <N>`, each table row links its inline comment), then put it in the review's body: `jq -n --rawfile body <summary> '{body: $body}' > <body.json>`, then `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/reviews/<review id> --input <body.json>`.
 4. Write to `{output_path}`: the review id and URL, every inline comment and reply URL and id as the hosting service returned them, the summary file, and each deviation from the posting file with the reason. With a deviation, also write `{output_path}.posting.md`: the posting file as you posted it. The orchestrator verifies the post through the API (`post-check.sh`) before it records this node.

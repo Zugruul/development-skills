@@ -550,6 +550,16 @@ dispose_held() {
     "NOT DISPOSED: feedback due"*)
         printf 'DO %s feedback due: ask the live agents, then write the note; then %s (%s)\n' "$2" "$4" "$(head -1 <<<"$3")"
         bash "$HERE/notify.sh" feedback --repo "$1" --lane "$2" --note "$(head -1 <<<"${3#NOT DISPOSED: feedback due: }")" >/dev/null 2>&1 || true ;;
+    "NOT DISPOSED: agent entries not confirmed"*)
+        # an entry a stopped start left creating (or an old unconfirmed one) never settles by itself:
+        # a DO line (an event) per entry with how to settle it, never a silent WAIT
+        local e
+        while IFS=$'\t' read -r e; do
+            [ -n "$e" ] || continue
+            printf 'DO %s confirm-agents %s; why: %s; then %s\n' "$2" "$e" "$(head -1 <<<"$3")" "$4"
+        done < <(read_json "$(lane_file "$1" "$2")" 2>/dev/null | jq -r --arg l "$2" '(.owned // [])[]
+            | select(.kind == "agent" and (.status | IN("creating", "unconfirmed")))
+            | "\(.name // "?"): agent entry \(.n) is \(.status) (a start that stopped, or an old record): when herdr agent list shows it, lane.sh own --lane \($l) --kind agent --entry \(.n) --id \(.name // "NAME") --pane PANE; when it is gone, lane.sh own --lane \($l) --kind agent --entry \(.n) --failed \"half-finished start\""') ;;
     *) printf 'WAIT %s %s; next: the user\n' "$2" "$(head -1 <<<"$3")" ;;
     esac
 }
@@ -593,7 +603,7 @@ close_on_merge() {
 # .queue.error and printed as a DO line; the tick does not try again until a new start condition
 # (lane.sh set --key after) clears it. Returns 0 when the lane started, 1 when it waits.
 start_queued() {
-    local r="$1" f="$2" lj n cond err live chk why br co kind ent out ws first base qpath
+    local r="$1" f="$2" lj n cond err live chk why br co kind ent out ws first base qpath cur
     local cargs=()
     lj="$(read_json "$f" 2>/dev/null)" || return 1
     n="$(jq -r .lane <<<"$lj")"
@@ -610,6 +620,13 @@ start_queued() {
     chk="$(start_cond_check "$r" "$cond" "$live")"
     case "$chk" in "met "*) why="${chk#met }" ;; *) printf 'WAIT %s queued: %s\n' "$n" "${chk#wait }"; return 1 ;; esac
     command -v herdr >/dev/null 2>&1 || { printf 'WAIT %s queued: %s, but herdr is not available\n' "$n" "$why"; return 1; }
+    # the condition read again just before the worktree: a lane.sh set --key after since this
+    # tick's read wins (the move below checks it once more, under the lane lock)
+    cur="$(read_json "$f" 2>/dev/null | jq -r '.queue.after // "user"')"
+    if [ "$cur" != "$cond" ]; then
+        printf 'WAIT %s queued: the start condition changed to %s while it started; next: the next tick\n' "$n" "$cur"
+        return 1
+    fi
     br="$(jq -r '.branch // ""' <<<"$lj")"
     [ -n "$br" ] || { lane_sh set --repo "$r" --lane "$n" --key queue_error --value "the lane has no branch" >/dev/null; printf 'DO %s start-queued; why: the lane has no branch\n' "$n"; return 1; }
     base="$(jq -r '.queue.base // ""' <<<"$lj")" qpath="$(jq -r '.queue.path // ""' <<<"$lj")"
@@ -643,7 +660,15 @@ start_queued() {
     fi
     lane_sh set --repo "$r" --lane "$n" --key workspace --value "$ws" >/dev/null
     first="$(jq -r "$STATE_JQ"' node_state | if IN("planning", "working", "reviewing") then . else "working" end' <<<"$lj")"
-    lane_sh transition --repo "$r" --lane "$n" --to "$first" --reason "start condition holds: $why" >/dev/null || return 1
+    if ! out="$(lane_sh transition --repo "$r" --lane "$n" --to "$first" --reason "start condition holds: $why" --if-after "$cond" 2>&1)"; then
+        # the condition changed after this tick read it: the worktree stays owned, the next tick
+        # reads the new condition (and opens that worktree when it holds)
+        case "$out" in
+            *"start condition is "*) cur="${out#*start condition is }"; printf 'WAIT %s queued: the start condition changed to %s while it started; next: the next tick\n' "$n" "${cur%% now*}" ;;
+            *) printf 'WAIT %s queued: %s; next: the next tick\n' "$n" "$(head -1 <<<"$out")" ;;
+        esac
+        return 1
+    fi
     printf 'DID %s queued lane started: %s\n' "$n" "$why"
     MOVED=1
     return 0
@@ -1558,13 +1583,24 @@ loop() {
 # node needs: the need's recorded ref when it is a file, else its newest report in the lane's
 # reports folder. A review of a plan reads the plan, and never searches the checkout for it.
 brief_inputs() {
-    local r="$1" n="$2" node="$3" lj="$4" need ref lines=""
-    for need in $(jq -r --arg n "$node" '.graph[$n].needs // [] | .[]' <<<"$lj"); do
+    local r="$1" n="$2" node="$3" lj="$4" need ref lines="" todo seen=" "
+    todo="$(jq -r --arg n "$node" '.graph[$n].needs // [] | .[]' <<<"$lj")"
+    # a need that is no agent node and gives no file (a pr node, a gate without a log): its own
+    # needs stand in for it, so an assert after the pr node reads the implementer's report
+    while [ -n "$todo" ]; do
+        need="${todo%%$'\n'*}"
+        [ "$need" != "$todo" ] && todo="${todo#*$'\n'}" || todo=""
+        case "$seen" in *" $need "*) continue ;; esac
+        seen="$seen$need "
         ref="$(jq -r --arg d "$need" '.nodes[$d].ref // ""' <<<"$lj")"
         if [ -z "$ref" ] || [ ! -f "$ref" ]; then
             ref="$(find "$(lane_dir "$r")/reports" -maxdepth 1 -type f -name "$n-$need-*.md" ! -name '*.brief.md' 2>/dev/null | LC_ALL=C sort | tail -1)"
         fi
-        [ -z "$ref" ] || lines="$lines- $need: $ref"$'\n'
+        if [ -n "$ref" ]; then lines="$lines- $need: $ref"$'\n'
+        elif [ -z "$(jq -r --arg d "$need" '.graph[$d].agent // ""' <<<"$lj")" ]; then
+            todo="$todo${todo:+$'\n'}$(jq -r --arg d "$need" '.graph[$d].needs // [] | .[]' <<<"$lj")"
+            todo="${todo%$'\n'}"
+        fi
     done
     [ -z "$lines" ] || printf '\n## Inputs\nRead these files first: the output of each node this one needs.\n%s' "$lines"
 }
@@ -1703,8 +1739,21 @@ start_node() {
     # an older lane records no checkout path: Herdr's workspace names it; never the main checkout,
     # where the orchestrator's own pane works. Unknown: the agents in the workspace's panes count
     [ -n "$co" ] || co="$(herdr workspace list 2>/dev/null | jq -r --arg w "$ws" '[(.result.workspaces // [])[] | select(.workspace_id == $w) | .worktree.checkout_path // .checkout_path // empty][0] // ""' 2>/dev/null)"
-    out="$(lane_sh claim --repo "$r" --lane "$n" --node "$node" --pid "$$" 2>&1)" || { printf '%s\n' "${out#*: }" | sed "s/^/STARTED: /;s/^STARTED: STARTED: /STARTED: /"; return 0; }
+    # the claim names the process that does this start: a tick runs each lane in a subshell its
+    # watchdog may stop, while $$ (the tick) lives on; BASHPID is that subshell (bash 4+; 3.2: $$),
+    # read here, never inside a $(...) (its own short-lived subshell)
+    local me="${BASHPID:-$$}"
+    out="$(lane_sh claim --repo "$r" --lane "$n" --node "$node" --pid "$me" 2>&1)" || { printf '%s\n' "${out#*: }" | sed "s/^/STARTED: /;s/^STARTED: STARTED: /STARTED: /"; return 0; }
     fail_start() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --error "$1" >/dev/null; printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$role" "$1"; return 1; }
+    # settle_half NAME KEEP: the agent entries of NAME a stopped start left creating (its agent now
+    # owned by entry KEEP) are failed, so they never hold a release (dispose.sh: not confirmed)
+    settle_half() {
+        local e
+        for e in $(read_json "$f" 2>/dev/null | jq -r --arg a "$1" --arg k "$2" '(.owned // [])[]
+                | select(.kind == "agent" and .status == "creating" and (.name // "") == $a and ((.n | tostring) != $k)) | .n'); do
+            lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$e" --failed "half-finished start: replaced by entry $2" >/dev/null
+        done
+    }
     # released with why: kept as the node's wait reason (engine.sh why), one history line per reason
     release_claim() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release ${1:+--wait-reason "$1"} >/dev/null; }
     agents="$(herdr agent list 2>/dev/null)" || { release_claim "herdr agent list failed"; printf 'WAIT %s herdr agent list failed; next: the next tick\n' "$n"; return 0; }
@@ -1761,6 +1810,7 @@ start_node() {
         if [ -n "$fpane" ]; then
             fent="$(lane_sh own --repo "$r" --lane "$n" --kind agent --intent --id "$fname" | awk '/^ENTRY/ {print $2}')"
             lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$fent" --id "$fname" --pane "$fpane" >/dev/null
+            settle_half "$fname" "$fent"
             if [ "$fname" = "$name" ] && [ "$fkind" = "$kind" ] && { { [ -n "$co" ] && { [ "$fcwd" = "$co" ] || [ "${fcwd#"$co"/}" != "$fcwd" ]; }; } ||
                 { [ -z "$co" ] && [ "${fpane#"$ws":}" != "$fpane" ]; }; }; then
                 printf 'DID %s adopted %s (pane %s): it works in the lane checkout and is of kind %s\n' "$n" "$name" "$fpane" "$kind"
@@ -1822,6 +1872,7 @@ start_node() {
         sleep 1
     done
     lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" >/dev/null
+    settle_half "$name" "$entry"
     fi
     # the brief: the role file's body, then the node's brief with its inputs filled (raw text); its
     # report path is the node's output, so its result file and a monitor's check log are read
@@ -1829,9 +1880,17 @@ start_node() {
     bf="$(lane_dir "$r")/reports/$n-$node-$(date -u +%Y%m%dT%H%M%S)"
     run="$(lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --agent "$name" --tab "$tab" --kind "$kind" --output "$bf.md" 2>/dev/null | awk '/^RUN/ {print $2}')"
     brief="$(resolve roles "$role" "$r" 2>/dev/null | cut -f1)"
+    # {base}: the branch the lane's pull request goes into (else its definition's, else origin's
+    # default, else main); {scratch}: a folder of this run outside every checkout
+    local base scratch
+    base="$(jq -r '.facts.pr.baseRefName // .definition.base // ""' <<<"$lj")"
+    [ -n "$base" ] || base="$(git -C "$r" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)" base="${base#origin/}"
+    [ -n "$base" ] || base=main
+    scratch="${TMPDIR:-/tmp}/herdr-graph/${bf##*/}"
     {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
-            sed -e "s|{node}|$node|g" -e "s|{lane}|$n|g" -e "s|{repo}|$r|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$(newest_scripts)|g"
+            sed -e "s|{node}|$node|g" -e "s|{lane}|$n|g" -e "s|{repo}|$r|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$(newest_scripts)|g" \
+                -e "s|{base}|$base|g" -e "s|{scratch}|$scratch|g"
         brief_inputs "$r" "$n" "$node" "$lj"
         post_brief "$node" "$lj"
         review_brief "$node" "$lj" "$(jq -r --arg n "$node" '.nodes[$n].start_head // ""' <<<"$(read_json "$f" 2>/dev/null)")"
@@ -1872,9 +1931,11 @@ start_ready() {
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
     # a claim whose starter died is cleared (the stale rule of E.9)
+    # (pid 0 or none names no process: kill -0 0 signals the whole group and always succeeds)
     for node in $(jq -r '.nodes | to_entries[] | select(.value.status == "starting") | .key' <<<"$lj"); do
         pid="$(jq -r --arg n "$node" '.nodes[$n].claim.pid // 0' <<<"$lj")"
-        kill -0 "$pid" 2>/dev/null || lane_sh claim --repo "$r" --lane "$n" --node "$node" --release >/dev/null
+        case "$pid" in '' | 0 | *[!0-9]*) ;; *) ! kill -0 "$pid" 2>/dev/null || continue ;; esac
+        lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --wait-reason "its start stopped (process ${pid:-none} is gone); it starts again" >/dev/null
     done
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     local readyout afk
@@ -1927,7 +1988,7 @@ start_ready() {
             # a post step under AFK (ready.sh, src/afk.sh post_afk): never started by the tick
             if grep -qx "$node" <<<"$afk"; then
                 if grep -q "^AFK $node: decide now, do not wait: do not post" <<<"$readyout"; then
-                    printf 'DO %s no-post %s; why: AFK and auto-merge are on: do not post (decide.sh add --tier 1 --class no-post), record it skipped, go on with the round\n' "$n" "$node"
+                    printf 'DO %s no-post %s; why: AFK and auto-merge are on: do not post (decide.sh add --tier 1 --class no-post), record it skipped (lane.sh node --lane %s --node %s --status skipped --by setting --text no-post: merge.sh counts it), go on with the round\n' "$n" "$node" "$n" "$node"
                 else printf 'DO %s ask %s: posting waits for the user under AFK (tier 3); on a yes engine.sh start --lane %s --node %s\n' "$n" "$node" "$n" "$node"; fi
             elif env_waits "$lj" "$node"; then
                 printf 'DO %s await-env %s; why: the env input asks for the pull request head'"'"'s environment first (await-env.sh --lane %s --node %s)\n' "$n" "$node" "$n" "$node"
@@ -2147,8 +2208,10 @@ stuck() {
               elif ($now - $rec) > $l and ([(.questions // [])[] | select(.kind == "stuck" and .answer == null)] | length) == 0 then "ask\t\(($now - $last) / 60 | floor) min\t\($cause)\t\(if $answered then "answered" else "" end)"
               else empty end)
            else empty end),
-          # the retry clock
-          ( ([(.history[0] // "" | ts), ((.questions // [])[] | select(.kind == "advice" and .answer != null) | (.answered_at // "") | try fromdate catch empty)] | map(select(. != null)) | max) as $start
+          # the retry clock: from the start of the lane (a queued lane: its move out of queued, not its
+          # creation), or the last answered advice
+          ( ([(.history[0] // "" | ts), ((.history // [])[] | select(test("^[^ ]+ state queued -> ")) | ts),
+              ((.questions // [])[] | select(.kind == "advice" and .answer != null) | (.answered_at // "") | try fromdate catch empty)] | map(select(. != null)) | max) as $start
             | [(.history // [])[] | select(test(", retry ")) | select((ts // 0) >= $start)] as $back
             | (if $st == "planning" then $lim.planning + $lim.reviewing else $lim.working + $lim.reviewing end) as $clock
             | if ($st | IN("planning", "working", "reviewing")) and ($back | length) > 0 and ($now - $start) >= $clock

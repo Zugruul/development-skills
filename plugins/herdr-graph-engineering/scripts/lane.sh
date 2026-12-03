@@ -125,7 +125,9 @@
 #   lane.sh disposed --lane L --value user|auto    record the agents as disposed of (by dispose.sh; a node
 #                                                 that starts running again takes it back)
 #   lane.sh claim --lane L --node N [--pid P]     a waiting node becomes starting (engine.sh start), else
-#                                                 STARTED (6); --release [--error T]: back to waiting;
+#                                                 STARTED (6); a starting node whose claim pid is gone (or
+#                                                 0) is taken over ("claim of gone process P taken over");
+#                                                 --release [--error T]: back to waiting;
 #                                                 --release --wait-reason T: back to waiting, T kept as the
 #                                                 node's .wait (one history line per new reason)
 #   lane.sh close --lane L [--permission TEXT]    move the file to closed/. Only inside engine.sh close (its mark
@@ -144,12 +146,15 @@
 #                                                 paused --until and queued --after that name it. Refused while a
 #                                                 node is starting. Agents, tabs, worktree and branch keep their
 #                                                 exact names (the lane owns them by id).
-#   lane.sh transition --lane L --to STATE --reason TEXT [--closed]   (the same STATE: only its reason, from the engine)
+#   lane.sh transition --lane L --to STATE --reason TEXT [--closed] [--if-after COND]   (the same STATE: only its reason, from the engine)
 #                                                 move the lane's state (src/state.sh, plan table D). Refused (BAD
 #                                                 MOVE, exit 6) outside the engine (no HERDR_GRAPH_IN_TICK), when the
 #                                                 table has no such move, for closed without --closed (a file in
 #                                                 closed/: engine.sh close), and from closed without a restore. Sets
 #                                                 state_since and appends "state A -> B: reason".
+#                                                 --if-after COND (a queued lane's start, engine.sh): under the lane
+#                                                 lock, refused (CHANGED, exit 6) when the lane's start condition is no
+#                                                 longer COND or its state moved, so a start never follows an old read
 #   lane.sh node ... --status skipped [--by user|merge|when|agent|blocked|setting] [--text WORDS]   who skipped it: a skip by the
 #                                                 user (with the user's words) counts as passed for every move and
 #                                                 for merge.sh; by merge: the lane's pull request merged first; by setting:
@@ -205,7 +210,7 @@ shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0
 review="" urls="[]"
-to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" base="" notprod=""
+to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" base="" notprod=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -265,6 +270,7 @@ while [ $# -gt 0 ]; do
         --after-merge) after_merge=true; shift ;;
         --queued) queued=1; shift ;;
         --after) need_value "$1" $#; after="$2"; shift 2 ;;
+        --if-after) need_value "$1" $#; ifafter="$2"; shift 2 ;;
         --base) need_value "$1" $#; base="$2"; shift 2 ;;
         --adopted) adopted=true; shift ;;
         --baseline) need_value "$1" $#; baseline="$2"; shift 2 ;;
@@ -437,12 +443,16 @@ check_gate() {
 }
 
 update() { # jq program, history text, extra jq args...
+    lock "$repo"
+    update_locked "$@"
+    unlock
+}
+
+update_locked() { # the same, for a caller that holds the lock already
     local prog="$1" msg="$2" out
     shift 2
-    lock "$repo"
     out="$(read_json "$file" | jq -c --arg now "$(now)" --arg msg "$msg" "$@" "$prog | .history += [\"\(\$now) \(\$msg)\"]")" || die "could not update $file"
     printf '%s' "$out" | write_yaml "$file"
-    unlock
 }
 
 # Sets $id to an open question of the lane: the given --id, else the only open one.
@@ -1202,9 +1212,18 @@ claim)
     fi
     lock "$repo"
     st="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].status // "waiting"')"
-    [ "$st" = waiting ] || { unlock; die "STARTED: $node ($st)" 6; }
-    out="$(read_json "$file" | jq -c --arg n "$node" --arg p "${cpid:-$PPID}" --arg now "$(now)" \
-        '.nodes[$n] |= (.status = "starting" | .claim = {pid: ($p | tonumber), at: $now} | del(.start_error)) | .history += ["\($now) \($n) starting"]')" || { unlock; die "could not update $file"; }
+    # a starting node whose claimer is gone (a tick stopped at its budget, a restarted loop): the
+    # start never ends by itself, so this start takes it over (engine.sh start adopts the agent
+    # that start may have made). A pid of 0 or none names no process: kill -0 0 would signal the group.
+    took=""
+    if [ "$st" = starting ]; then
+        old_pid="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].claim.pid // 0')"
+        case "$old_pid" in '' | 0 | *[!0-9]*) took="$old_pid" ;; *) kill -0 "$old_pid" 2>/dev/null || took="$old_pid" ;; esac
+    fi
+    [ "$st" = waiting ] || [ -n "$took" ] || { unlock; die "STARTED: $node ($st)" 6; }
+    out="$(read_json "$file" | jq -c --arg n "$node" --arg p "${cpid:-$PPID}" --arg now "$(now)" --arg took "$took" \
+        '.nodes[$n] |= (.status = "starting" | .claim = {pid: ($p | tonumber), at: $now} | del(.start_error))
+        | .history += [if $took != "" then "\($now) \($n) claim of gone process \($took) taken over" else "\($now) \($n) starting" end]')" || { unlock; die "could not update $file"; }
     printf '%s' "$out" | write_yaml "$file"
     unlock
     printf 'CLAIMED %s %s\n' "$lane" "$node" ;;
@@ -1310,8 +1329,17 @@ transition)
         read_json "$file" | jq -e --arg a "$from" --arg b "$to" "$STATE_JQ"' allowed($a; $b)' >/dev/null ||
             die "BAD MOVE: lane $lane cannot go from $from to $to (plan table D)" 6
     fi
-    update '.state = $to | .state_since = $now | .state_reason = $r
+    lock "$repo"
+    if [ -n "$ifafter" ]; then
+        # a queued lane's start: the condition the engine read must still be the lane's, read again
+        # under the lock that lane.sh set --key after takes too
+        now_after="$(read_json "$file" | jq -r '.queue.after // "user"')" now_state="$(read_json "$file" | jq -r '.state // ""')"
+        [ "$now_state" = "$from" ] || { unlock; die "CHANGED: lane $lane is $now_state now, not $from" 6; }
+        [ "$now_after" = "$ifafter" ] || { unlock; die "CHANGED: lane $lane's start condition is $now_after now, not $ifafter" 6; }
+    fi
+    update_locked '.state = $to | .state_since = $now | .state_reason = $r
         | del(.restored, .status)' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason"
+    unlock
     printf 'STATE %s %s -> %s\n' "$lane" "$from" "$to" ;;
 migrate)
     need_lane

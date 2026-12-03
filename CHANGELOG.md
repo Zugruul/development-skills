@@ -57,6 +57,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.76.1 — 2026-12-03
+
+- fix(herdr-graph-engineering): flow hotfix 4: assert brief, queued start race, reply format and once-only replies, stalled starts, AFK no-post skip, retry clock, unconfirmed entries (#747) (`255b4507`)
+
+### v0.76.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): panel draws Mermaid diagrams in the terminal; v shows the lane graph as boxes (#746) (`0a46eaee`)
+
 ### v0.75.0 — 2026-12-02
 
 - feat(herdr-graph-engineering): panel report tab renders report files as Markdown; bounded file reads (#742) (`8310fb87`)
