@@ -80,3 +80,8 @@ function trimEnd(l: readonly Seg[]): Line {
 export function lineText(l: Line): string {
   return l.map((s) => s.text).join('');
 }
+
+/** The footer hint for the link under the mouse pointer: its whole target, also when the link is cut or wrapped; '' for none. */
+export function linkHint(target: string | null): string {
+  return target ? `click or Ctrl+click opens ${target}` : '';
+}

@@ -413,7 +413,29 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
     choiceLine: choiceRows.length ? buttonLine - 1 - choiceRows.length : -1, choices, choiceRows};
 }
 
-/** A click while a popup is open: a button acts; outside, help and alerts close; anything else does nothing. */
+/**
+ * The target of a link (a segment with `open`) in a popup's scrollable lines at a pane line and
+ * column, or null. The lines start under the border and the title (ui/Popup.tsx), scrolled as
+ * LinesView scrolls them.
+ */
+export function popupLinkAt(state: {readonly popup: Popup | null}, ctx: {readonly popup: Extent; readonly lanes?: ReadonlyMap<string, Lane>; readonly real?: ReadonlyMap<string, string>}, columns: number, line: number, col: number): string | null {
+  const p = state.popup;
+  const lines = ctx.popup.lines;
+  const box = popupBox(state, ctx, columns);
+  if (!p || !lines?.length || !box || !('scroll' in p)) return null;
+  const win = windowFor(lines.length, ctx.popup.rows);
+  const first = Math.max(0, Math.min(p.scroll, win.max));
+  const at = line - (box.top + 2);
+  if (at < 0 || at >= Math.min(win.rows, lines.length - first)) return null;
+  let x = box.textLeft;
+  for (const s of lines[first + at] ?? []) {
+    if (col >= x && col < x + s.text.length) return s.open ?? null;
+    x += s.text.length;
+  }
+  return null;
+}
+
+/** A click while a popup is open: a button or a link acts; outside, help and alerts close; anything else does nothing. */
 export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly popup: Extent; readonly lanes?: ReadonlyMap<string, Lane>; readonly real?: ReadonlyMap<string, string>}, columns: number, line: number, col: number): Intent | 'close' | null {
   const box = popupBox(state, ctx, columns);
   if (!box) return null;
@@ -424,6 +446,8 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
     const b = choiceRow.find((x) => col >= box.textLeft + x.from && col < box.textLeft + x.to);
     return b ? b.intent : null;
   }
+  const link = popupLinkAt(state, ctx, columns, line, col);
+  if (link) return {type: 'open', url: link};
   if (line !== box.buttonLine) return null;
   let x = box.textLeft;
   for (const b of box.buttons) {
