@@ -90,7 +90,8 @@
 #   lane.sh note --lane L --text T [--node N] [--ref X] [--goal G]   a lane fact the chat would lose: a follow-up sent to
 #                                                 a node, scope the user added, the brief or a file path. --goal G
 #                                                 (with --node, running or blocked): the follow-up replaces the node's
-#                                                 open goal (why follow-up, --ref as its brief)
+#                                                 open goal (why follow-up, --ref as its brief); with the same goal
+#                                                 text the goal stays and a new --ref becomes its brief
 #   lane.sh done-extra --lane L (--text T [--after-merge] | --met N)   a done criterion the user added beyond the pattern's
 #                                                 (for example "merged and the new plugin version runs");
 #                                                 --met N marks the Nth one met; on a done lane a new one is a
@@ -993,7 +994,8 @@ note)
     update "$GOAL_JQ"'.notes = ((.notes // []) + [{at: $now, text: $t} + (if $n != "" then {node: $n} else {} end) + (if $ref != "" then {ref: $ref} else {} end)])
         | if $g == "" then .
           else (open_at($n)) as $i
-            | if $i != null and .goals[$i].text == $g then .
+            # the same goal text: the open goal stays, and a new --ref becomes its brief
+            | if $i != null and .goals[$i].text == $g then (if $ref != "" then .goals[$i].brief = $ref else . end)
               else (if $i == null then . else close_at($i; "replaced"; ""; null; (.nodes[$n].steps // []); $sums) end)
                 | add_goal($n; {goal: $g, why: "follow-up", brief: $ref, started: $now}; {text: $g, source: "given"}; $sums) end end' \
         "note: $text${node:+ ($node)}${ref:+ $ref}${goal:+ (goal: $goal)}" --arg t "$text" --arg n "$node" --arg ref "$ref" --arg g "$goal" --argjson sums "$(goal_sums "$file")" ;;
