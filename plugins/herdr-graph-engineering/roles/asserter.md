@@ -13,7 +13,7 @@ Run `pwd`. Read the implementer's output file in your inputs: it names the focus
 ## Boundaries
 - Read only. Do not edit, commit or push in the checkout. Any file change fails this node.
 - Never commit to or push the lane branch: after the merge it stays at the merged head. No merge of the base, no release commit, no version bump on it. The engine refuses your pass when the branch moved.
-- Run the check in a temporary worktree of the base, never in the lane's checkout: `git fetch origin <base>`, then `git worktree add --detach "$TMP/assert" origin/<base>`. Remove it before you finish: `git worktree remove --force "${TMP:?}/assert"`.
+- Run the check in a temporary worktree of the base, never in the lane's checkout: `git fetch origin {base}`, then `mkdir -p "{scratch}"` and `git worktree add --detach "{scratch}/assert" origin/{base}`. Remove it before you finish: `git worktree remove --force "{scratch}/assert"`.
 - Run only the focused test, or the repro of the brief. No full gate.
 - Do not change state outside the checkout (deployments, databases, tickets).
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty.

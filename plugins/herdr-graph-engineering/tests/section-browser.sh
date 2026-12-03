@@ -80,7 +80,8 @@ echo "== browser: skipped by when without a url, ready with one =="
 bnode b-none impl "done" --result pass; bnode b-none tests "done" --result pass
 # recorded without the tick lane.sh runs, so ready.sh sees the node before the engine skips it
 (cd "$B_REPO" && HERDR_GRAPH_IN_TICK=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$B_TMP" bash "$PLUGIN/scripts/lane.sh" node --repo "$B_REPO" --lane b-none --node review --status "done" --result pass >/dev/null 2>&1)
-check "ready.sh: without a url the node is skipped" "SKIP browser (input url not given)" "$(bn ready --repo "$B_REPO" --lane b-none 2>&1)"
+# a node that can never run is skipped at once (Addition 9): the tick of lane.sh new recorded it
+check "without a url the node is skipped from the start" "skipped|when|input url not given" "$(bget b-none '.nodes.browser | [.status, .by, .words] | join("|")')"
 bn engine tick --repo "$B_REPO" >/dev/null 2>&1
 check "the engine records the skip by when" "skipped|when|input url not given" "$(bget b-none '.nodes.browser | [.status, .by, .words] | join("|")')"
 # the state follows on the next tick (the timer ticks each minute)

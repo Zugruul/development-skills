@@ -174,6 +174,22 @@ ks lane node --repo "$K_REPO" --lane rl --node tests --status "done" --result pa
 ks lane node --repo "$K_REPO" --lane rl --node review --status "done" --result pass >/dev/null 2>&1
 ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "withdrawn when the lane is landable" "0" "$(kl rl '[.questions[] | select(.kind == "advice" and .answer == null)] | length')"
+# Addition 11: a lane queued long before it started: the clock counts from its start (queued -> working)
+ks lane new --repo "$K_REPO" --lane rq --pattern solo --idea x --gate true >/dev/null
+# the engine's clock from now on: the lane's own times are real ones
+K_SKEW=0
+K_OLD="$(jq -rn '(now - 2000) | floor | todate')" K_START="$(jq -rn 'now | floor | todate')"
+K_OLD="$K_OLD" K_START="$K_START" yq -i '.history[0] |= sub("^[^ ]+"; strenv(K_OLD)) | .history += [strenv(K_START) + " state queued -> working: start condition holds: lane a merged"]' "$K_DIR/rq.yaml"
+ks lane node --repo "$K_REPO" --lane rq --node impl --status "done" --result pass >/dev/null 2>&1
+ks lane node --repo "$K_REPO" --lane rq --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
+ks lane retry --repo "$K_REPO" --lane rq --node tests >/dev/null 2>&1
+ks lane node --repo "$K_REPO" --lane rq --node impl --status running --agent claude-rq-impl >/dev/null 2>&1
+kwait 61
+ks engine tick --repo "$K_REPO" >/dev/null 2>&1
+check "the retry clock counts from the lane's start, not its creation (Addition 11)" "0" "$(kl rq '[.questions[] | select(.kind == "advice")] | length')"
+kwait 61
+ks engine tick --repo "$K_REPO" >/dev/null 2>&1
+check "past the limit from its start: the advice names the time since the start" "retried 1 times in 2 min" "$(kl rq '[.questions[] | select(.kind == "advice" and .answer == null) | .text] | join(" ")')"
 ks lane new --repo "$K_REPO" --lane nr --pattern solo --idea x --gate true >/dev/null
 ks lane node --repo "$K_REPO" --lane nr --node impl --status running --agent claude-nr-impl >/dev/null 2>&1
 kwait 121
