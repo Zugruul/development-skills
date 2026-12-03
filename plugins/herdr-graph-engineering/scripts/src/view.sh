@@ -457,7 +457,11 @@ view_build() {
              recorded_pr: $pr, waiting_merge: $waits, next: $next,
              stats_window: $win, runs_hourly: $hourly, answer_stats: $astats, entered_today: $entered,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), at: (.at // null), asked_at: (.asked_at // null),
-                 title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]), waits: waits_for_user($afkids)}],
+                 title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]), waits: waits_for_user($afkids)}
+                 # the plan approval question (lane.sh ask --purpose plan-approval): its plan file and answer options;
+                 # approval_ok while its node is still a plan approval node (a pattern change can end it)
+                 + (if .purpose != null then {purpose, approval_ok: ((.node // "") as $qn | .purpose == "plan-approval" and $qn != "" and ($l | plan_approval_node($qn)))} else {} end)
+                 + (if .ref != null then {ref} else {} end) + (if .options != null then {options} else {} end)],
              # each live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions
              asks: [$nodes[] | select(.drift.kind == "question") | (.drift.ask // .drift.ref // "") as $t
                  | {node, agent: (.agent // ""), text: $t, gen: ask_gen($t; .run; .seq)}],

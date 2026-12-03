@@ -3,8 +3,11 @@
 // them, and a mouse click maps to a row by its screen line with no layout pass.
 
 import {chainText, fit, focusNode, laneKey, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap, type PrTone} from './derive.js';
+import {CHOICES_LEFT, optionLines} from './approval.js';
 import {laneReason, openRequests, refKey, requestLine, type RequestRef} from './requests.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
+
+const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
 
 /** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane;
  * 'none': a live ask (or an older view's question line) that no command removes, so it has no [x]. */
@@ -55,6 +58,9 @@ export type Row =
   /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
   /** prompt: an orchestrator need's first prompt, which the user sends: the title shows [send], not [start]. */
   | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string}
+  /** The answer options of a plan approval question (model/approval.ts), under its NEEDS YOU title: buttons
+   * only, line `line` of as many as the options need at the list's width (model/approval.ts optionLines). */
+  | {readonly kind: 'choices'; readonly id: string; readonly key: string; readonly qid: number; readonly line: number}
   | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string}
   | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly kind: 'lane'; readonly id: string; readonly key: string; readonly lane: Lane; readonly folded: boolean}
@@ -128,6 +134,12 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     }
     const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key, id: r.ref.id} : {kind: 'none', key};
     rows.push({kind: 'title', id: `L${key}${ID_SEP}t${rid}`, key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref});
+    // a plan approval question: its own options as buttons, right under its title, on as many rows as they need
+    if (r.ref.kind === 'question') {
+      const qid = r.ref.id;
+      optionLines(l, qid, width, CHOICES_LEFT, NO_MARKS, NO_MARKS).forEach((_, line) =>
+        rows.push({kind: 'choices', id: `L${key}${ID_SEP}c${rid}${line ? `:${line}` : ''}`, key, qid, line}));
+    }
     if (first && first !== r.title) wrap(first, w - 2).forEach((p, i) => rows.push(piece(p, i)));
   }
   const reason = laneReason(l);

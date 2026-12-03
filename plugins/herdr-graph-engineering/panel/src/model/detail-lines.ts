@@ -9,6 +9,7 @@ import {PR_COLOR, STATUS_COLOR} from './tones.js';
 import type {GateView, GraphNode, Lane} from './types.js';
 import type {DetailTab} from '../state/intent.js';
 import {reportFiles} from './targets.js';
+import {bannerLines} from './approval.js';
 import {slowNode} from './stats.js';
 import {timeLines} from './time-lines.js';
 
@@ -19,6 +20,10 @@ export type GraphView = 'nodes' | 'time';
 export interface DetailOpts {
   readonly graphView?: GraphView;
   readonly peers?: readonly Lane[];
+  /** The report tab's approval banner: real paths (source/real-paths.ts) and the effects' marks. */
+  readonly real?: ReadonlyMap<string, string>;
+  readonly pending?: ReadonlyMap<string, unknown>;
+  readonly outcomes?: ReadonlyMap<string, {readonly ok: boolean}>;
 }
 
 /** Depth of each node from its needs, for the indent; a cycle is drawn flat. */
@@ -112,12 +117,25 @@ function graphLines(lane: Lane, now: string, width: number, opts: DetailOpts = {
  * The lane's report files, one line each (a click, or ↑↓ and Enter, opens one): the node, then the path.
  * The file at `cursor` (the detail's keyboard cursor; -1: none) shows › and its path in inverse.
  */
-function reportLines(lane: Lane, width: number, cursor: number): Line[] {
+function reportLines(lane: Lane, width: number, cursor: number, opts: DetailOpts): Line[] {
   const files = reportFiles(lane);
-  if (!files.length) return [[seg('No report file recorded yet.', 'grey')]];
+  // the approval banners first (model/approval.ts): the same lines a click is tested against
+  const banner: Line[] = bannerLines(lane, width, opts.real ?? NO_REAL, opts.pending ?? NO_MARKS, opts.outcomes ?? NO_MARKS).map((b): Line => {
+    if (!b.buttons) return b.text ? [seg(b.text, b.tone, b.bold)] : [];
+    const out: Seg[] = [];
+    let x = 0;
+    for (const p of b.buttons) {
+      if (p.from > x) out.push(seg(' '.repeat(p.from - x)));
+      out.push(seg(p.text, p.text.includes('✗') ? 'red' : p.text.includes('✓') ? 'green' : 'blue'));
+      x = p.to;
+    }
+    return out;
+  });
+  if (!files.length) return [...banner, [seg('No report file recorded yet.', 'grey')]];
   const pad = Math.min(12, Math.max(...files.map((f) => f.node.length)) + 2);
   const at = cursor < 0 ? -1 : Math.min(cursor, files.length - 1);
   return [
+    ...banner,
     [seg(`${files.length} report file${files.length === 1 ? '' : 's'} · ${at < 0 ? 'a click opens one' : '↑↓ Enter or a click opens one'}`, 'grey')],
     [],
     // one line a file, so a click maps to its file (model/targets.ts)
@@ -153,10 +171,13 @@ function infoLines(lane: Lane, now: string, width: number): Line[] {
   return out;
 }
 
+const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
+const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
+
 export function detailLines(lane: Lane, tab: DetailTab, now: string, width: number, fileCursor = -1, opts: DetailOpts = {}): Line[] {
   switch (tab) {
     case 'graph': return graphLines(lane, now, width, opts);
-    case 'report': return reportLines(lane, width, fileCursor);
+    case 'report': return reportLines(lane, width, fileCursor, opts);
     case 'activity': return activityLines(lane, width);
     case 'info': return infoLines(lane, now, width);
   }

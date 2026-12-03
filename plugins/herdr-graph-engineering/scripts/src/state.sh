@@ -13,6 +13,7 @@ LANE_STATES="queued planning working reviewing landable merged done closed"
 # STATE_JQ defines, for a lane file as `.`:
 #   isplan($n)       a plan or planner node, and the reviews and approvals of only that plan
 #   isreview($n)     a review node
+#   plan_approval_node($n)  a human node that needs a plan node, directly or not
 #   report_lane      a lane whose definition ends with a report or a posted review
 #   finished         every node done or skipped
 #   conflicting      the lane's own open pull request conflicts with its base: never landable
@@ -53,6 +54,11 @@ STATE_JQ='
     # the nodes a node needs, and the nodes that need it, each at any depth
     def upstream($n): . as $l | ($l.graph[$n].needs // []) as $d | ($d + ([$d[] | . as $x | $l | upstream($x)] | add // [])) | unique;
     def downstream($s): . as $l | ([$s] + ([$l.graph | to_entries[] | select((.value.needs // []) | index($s)) | .key] | map(. as $x | $l | downstream($x)) | add // [])) | unique;
+    # plan_approval_node($n): a human node that needs a plan node (isplan), directly or not: where
+    # lane.sh ask --purpose plan-approval may record the approval question. Not isplan of a human
+    # node, which asks that every direct need be a plan node: one plan need is enough here.
+    def plan_approval_node($n): . as $l | ($l.graph[$n].human // null) != null
+        and any(upstream($n)[]; . as $u | $l | isplan($u));
     # held_reviews: the reviews whose round waits for its post (post_holds). post_blocked($n): $n comes
     # after such a review and is not its post step, so it waits (a gate, a human node, a pr node,
     # any custom node). retry_held($k): the held review a retry of $k would reset (its retry target

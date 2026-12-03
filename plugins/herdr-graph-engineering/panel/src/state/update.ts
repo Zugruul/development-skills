@@ -7,7 +7,8 @@ import {findRequest, openRequests, refKey, type RequestRef} from '../model/reque
 import {CARET_COLS, DISMISS_MARK, groupButtons, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
 import type {GraphView} from '../model/detail-lines.js';
-import {itemButtons, laneHeadStart, popupClick, REPORT_HEAD_LINES, reportFiles, targetAt, type Target} from '../model/targets.js';
+import {choiceRowButtons, itemButtons, laneHeadStart, popupClick, reportFiles, reportHeadLines, targetAt, type Target} from '../model/targets.js';
+import {approvalBanners, approvalOf, isRequestChanges} from '../model/approval.js';
 import {itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
@@ -68,7 +69,8 @@ export interface PanelState {
 
 export type Effect =
   | {readonly type: 'focusAgent'; readonly lane: Lane}
-  | {readonly type: 'openUrl'; readonly url: string}
+  /** missing: the line when the file `url` does not exist (a plan view): no opener runs then. */
+  | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string}
   /** The answer to one open request of the lane (Fix D: the orchestrator learns which request it answers). */
   | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly ref: RequestRef; readonly title: string; readonly text: string}
   /** Type prompt `index` of the orchestrator's needs entry `entry`, without Enter (notify.sh prompt). */
@@ -97,6 +99,8 @@ export interface Context {
   /** The orchestrator needs, for [start] on a session need; and the snapshot's now. */
   readonly needs?: readonly OrchestratorNeed[];
   readonly now?: string;
+  /** Real paths of the plan files and report files of lanes with an approval question (source/real-paths.ts). */
+  readonly real?: ReadonlyMap<string, string>;
 }
 
 export interface Extent {
@@ -318,6 +322,23 @@ function answerPopup(state: PanelState, lane: Lane, ref: RequestRef): [PanelStat
   return [{...state, popup: {kind: 'answer', key: laneKey(lane), ref, draft: '', scroll: 0}}, null];
 }
 
+/**
+ * An answer option of a plan approval question (a NEEDS YOU, banner or popup button): only while the
+ * question is still the lane's open approval question, the label one of its own options, and (from the
+ * banner) its plan file still the banner's file. "Request changes" opens the answer popup of the same
+ * question, filled, so the user says why; any other option is sent as it is, with the question's id.
+ */
+function choose(state: PanelState, intent: Extract<Intent, {type: 'choose'}>, ctx: Context): [PanelState, Effect | null] {
+  const lane = ctx.lanes.get(intent.key);
+  const a = lane ? approvalOf(lane, intent.id) : null;
+  const fileOk = intent.file === undefined
+    || (lane !== undefined && approvalBanners(lane, ctx.real ?? new Map<string, string>()).some((b) => b.id === intent.id && b.ref === intent.file));
+  if (!lane || !a || !a.options.includes(intent.label) || !fileOk) return [{...state, message: 'that approval question is gone or changed; nothing sent'}, null];
+  const ref: RequestRef = {kind: 'question', id: intent.id};
+  if (isRequestChanges(intent.label)) return [{...state, popup: {kind: 'answer', key: intent.key, ref, draft: `${intent.label}: `, scroll: 0}}, null];
+  return [state, {type: 'sendAnswer', lane, ref, title: questionTitle(lane, ref), text: intent.label}];
+}
+
 /** The title of an open request of a lane, for the picker and the answer prompt ('' when it is gone). */
 export function questionTitle(lane: Lane, ref: RequestRef): string {
   return findRequest(lane, ref)?.title ?? '';
@@ -362,7 +383,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       const next = intent.type === 'move' ? Math.max(0, Math.min(files.length - 1, fc + intent.delta)) : intent.to === 'first' ? 0 : files.length - 1;
       const win = windowFor(ctx.detail.total, ctx.detail.rows);
       // the head lines stay in view at the first file
-      const detailScroll = next === 0 ? 0 : Math.min(win.max, keepVisible(state.detailScroll, REPORT_HEAD_LINES + next, win.rows));
+      const head = reportHeadLines(lane, ctx.layout.detail?.width ?? 80, ctx.real ?? new Map<string, string>(), state.pending, state.outcomes);
+      const detailScroll = next === 0 ? 0 : Math.min(win.max, keepVisible(state.detailScroll, head + next, win.rows));
       return [{...state, fileCursor: next, detailScroll}, null];
     }
     const file = files[fc];
@@ -425,6 +447,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (state.mode === 'detail') return [intent.tab === state.tab ? state : {...state, tab: intent.tab, detailScroll: 0, fileCursor: 0}, null];
       return lane ? [{...state, mode: 'detail', tab: intent.tab, detailScroll: 0}, null] : [{...state, message: 'select a lane first'}, null];
     case 'open': return [state, {type: 'openUrl', url: intent.url}];
+    case 'openPlan': return [state, {type: 'openUrl', url: intent.path, missing: intent.view === 'html' ? 'no HTML yet: plan-view.sh render' : 'no plan file'}];
+    case 'choose': return choose(state, intent, ctx);
     case 'start': return startOf(state, row, lane, ctx);
     case 'zoom':
       if (state.zoom) return [{...state, zoom: false}, null];
@@ -502,7 +526,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   if (d && line >= d.top && col >= d.left) {
     // the detail (or the wide preview): only its targets act (model/targets.ts)
     const lane = selectedLane(state, ctx);
-    const target = targetAt(state, {layout: ctx.layout, lane}, line, col);
+    const target = targetAt(state, {layout: ctx.layout, lane, ...(ctx.real ? {real: ctx.real} : {})}, line, col);
     if (!target || !lane) return null;
     if (target.intent.type === 'tabTo' && state.mode === 'detail' && target.intent.tab === state.tab) return null;
     return () => update(state, target.intent, ctx);
@@ -511,6 +535,11 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   if (row < 0 || row >= listRows || col >= listWidth) return null;
   const idx = listScroll(state, ctx) + row;
   const target = ctx.rows[idx];
+  // a plan approval question's option buttons, under its NEEDS YOU title
+  if (target?.kind === 'choices') {
+    const b = choiceRowButtons(ctx.lanes.get(target.key), target, listWidth, state.pending, state.outcomes).find((x) => col >= x.from && col < x.to);
+    return b ? () => update(state, b.intent, ctx) : null;
+  }
   // a section header's [collapse] [expand] fold or unfold every lane card of that section
   if (target?.kind === 'header') {
     const b = groupButtons(target, listWidth).find((g) => col >= g.from && col < g.to);
@@ -619,6 +648,13 @@ function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Conte
       return lane ? [closed, {type: 'closeLane', lane}] : [closed, null];
     }
     case 'answer': {
+      if (intent.type === 'choose') {
+        // an option button of the popup: only for the popup's own question
+        if (popup.ref.kind !== 'question' || popup.ref.id !== intent.id || popup.key !== intent.key) return [state, null];
+        if (isRequestChanges(intent.label)) return [{...state, popup: {...popup, draft: `${intent.label}: `}}, null];
+        const [next, effect] = choose(state, intent, ctx);
+        return effect ? [{...next, popup: {...popup, draft: intent.label, sending: true, error: ''}}, effect] : [next, null];
+      }
       if (intent.type === 'text') return [{...state, popup: {...popup, draft: popup.draft + intent.text}}, null];
       if (intent.type === 'erase') return [{...state, popup: {...popup, draft: popup.draft.slice(0, -1)}}, null];
       if (intent.type !== 'submit') return [state, null];

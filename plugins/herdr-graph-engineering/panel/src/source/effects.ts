@@ -189,6 +189,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           return code === 0 ? ok(`focused ${agent}`) : bad(`could not focus ${agent} (exit ${code})`);
         }
         case 'openUrl': {
+          // a plan view: one stat; a missing file says so and starts no opener
+          if (effect.missing !== undefined && !existsSync(effect.url)) return bad(effect.missing);
           const browser = env['GRAPH_BROWSER'] || (process.platform === 'darwin' ? 'open' : 'xdg-open');
           const {code, out} = await open(browser, [effect.url]);
           if (code === 'running') return ok(`opened ${effect.url} (the opener still runs)`);
