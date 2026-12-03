@@ -98,6 +98,38 @@ Verdict: <wrong | already fixed | changed by another pull request | contradictio
 - <area: what was checked>
 ```
 
+## Summary table
+
+Every review report (this draft, and the report of a `reviewer` node) ends with a fixed section, `## Summary table`, and the same facts as JSON in `<report>.summary.json`, next to the report. The orchestrator prints the block of `scripts/review-table.sh --repo <repo> --lane <lane> [--node <node>]` from that file as it is, and the panel shows it per lane: no script or person parses the prose for it. A finding title is one line, the same as its `### ` heading.
+
+```markdown
+## Summary table
+
+Repository: <repository name> · Lane: <lane> · Node: <node>, round <N>
+Reviewed: <pull request URL | file path> at <head commit>
+Verdict: <pass | changes | fail> · <n> critical, <n> major, <n> minor
+
+| # | Severity | Finding |
+| --- | --- | --- |
+| 1 | critical | <one-line title> |
+
+Earlier rounds:
+
+| # | Finding | Verdict |
+| --- | --- | --- |
+| 1 | <title of an earlier round's finding> | <fixed | partly fixed | not fixed> |
+```
+
+With no findings the table is the line `No findings.`. Leave out "Earlier rounds" in round 1. The JSON file (one object; leave out a field you do not know, never guess it):
+
+```json
+{"repo": "<repository name>", "lane": "<lane>", "node": "<node>", "round": 1,
+ "target": {"pr": "<pull request URL or empty>", "file": "<reviewed file or empty>", "head": "<head commit>"},
+ "verdict": "changes", "counts": {"critical": 1, "major": 0, "minor": 0},
+ "findings": [{"n": 1, "severity": "critical", "title": "<one-line title>"}],
+ "earlier": [{"n": 1, "title": "<title>", "verdict": "fixed"}]}
+```
+
 ## Comment format
 
 Every new finding is one inline review comment on the pull request that should change:

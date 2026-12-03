@@ -80,7 +80,7 @@ view_lanes_one_by_one() {
 }
 
 view_build() {
-    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts
+    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts reviews l n p
     agents="[]" have_agents=0
     if command -v herdr >/dev/null 2>&1; then
         a="$(herdr agent list 2>/dev/null)" &&
@@ -500,6 +500,22 @@ view_build() {
     places="$(queue_json "" "" <<<"$lanes")"
     view="$(jq -c --argjson q "${places:-[]}" 'map(. as $l | . + {queue: ([$q[] | select(.root == $l.root and .lane == $l.lane and $l.section != "closed")
             | "queue \(.pos)/\(.of)"][0] // "")})' <<<"$view")"
+
+    # each open lane's newest review summary (<report>.summary.json, references/review-brief.md
+    # "Summary table") as "review", for the panel's "Last review"; at most 50 findings
+    reviews="$(jq -r '.[] | select(.section != "closed") | .root as $r | .lane as $l | .nodes[]?
+        | (if (.output // "") != "" then .output else (.ref // "") end) as $p
+        | select($p | startswith("/")) | [$r, $l, .node, $p] | @tsv' <<<"$view" 2>/dev/null |
+        while IFS=$'\t' read -r r l n p; do
+            [ -f "$p.summary.json" ] || continue
+            jq -c --arg r "$r" --arg l "$l" --arg n "$n" --argjson t "$(stat -c %Y "$p.summary.json" 2>/dev/null || stat -f %m "$p.summary.json" 2>/dev/null || echo 0)" '
+                objects | {root: $r, lane: $l, t: $t, s: {node: (.node // $n), round: (.round // null), verdict: (.verdict // ""),
+                    pr: (.target.pr // ""), file: (.target.file // ""), head: (.target.head // ""),
+                    findings: [(.findings // [])[:50][] | {n: (.n // null), severity: (.severity // ""), title: (.title // "")}],
+                    earlier: [(.earlier // [])[:50][] | {n: (.n // null), title: (.title // ""), verdict: (.verdict // "")}]}}' "$p.summary.json" 2>/dev/null
+        done | jq -cs 'group_by([.root, .lane]) | map(max_by(.t))' 2>/dev/null)" || reviews='[]'
+    [ "${reviews:-[]}" = '[]' ] || view="$(jq -c --argjson rv "$reviews" 'map(. as $l
+        | .review = ([$rv[] | select(.root == $l.root and .lane == $l.lane) | .s][0] // null))' <<<"$view")"
 
     printf '%s\n' "$view"
 }
