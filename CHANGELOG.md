@@ -57,6 +57,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.85.1 — 2026-12-03
+
+- test(herdr-graph-engineering): panel PTY tests read a scratch state folder, not the user's saved view (#768) (`6de552a3`)
+
+### v0.85.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): panel costs sub-tab per node run with rounds, bars, rest and loop lines (#764) (`65766026`)
+
+### v0.84.0 — 2026-12-03
+
+- feat: design-report lane type: a styled report of approved UI options, with an optional swipe step (#766) (`ef57b052`)
+
 ### v0.83.1 — 2026-12-03
 
 - fix(herdr-graph-engineering): panel time view sizes its label column from the content and puts each time on its bar (#765) (`201124a3`)
@@ -670,6 +682,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
 ## ui-design
+
+### v0.3.0 — 2026-12-03
+
+- feat: design-report lane type: a styled report of approved UI options, with an optional swipe step (#766) (`ef57b052`)
 
 ### v0.2.1 — 2026-12-01
 

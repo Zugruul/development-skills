@@ -32,6 +32,11 @@
 #     kind is the "<node> runs as <kind>" line after it. Each usage line of a node's agent goes to
 #     the latest run of that node that started at or before the line's time (the first run when
 #     none did). Usage after the lane entered DONE is left out (after_done counts it).
+#   - Rest: the usage after the last agent run ended, up to DONE (merge, bump, ...), is not in a
+#     run; rest counts it, and the total includes it.
+#   - Loops: each retry edge that fired (the "<from> failed, retry <to>" and "<from> asked for
+#     changes, retry <to>" history lines), with fired (its count) and nodes (the graph path from
+#     <to> to <from>). The panel shows a loop line for each.
 #   - Cost = tokens x the price of the model (references/prices.json, HERDR_GRAPH_PRICES): an
 #     estimate. A model without a price adds its tokens, no cost (unpriced lists it).
 #   - A run of an agent whose transcript cannot be read is unknown, never $0.
@@ -209,6 +214,9 @@ def sum: map({r: ., w: 1}) | sumw;
           | if $k == null then . else .runs[$k].kind = ($h.x | ltrimstr(" ") | split(" ")[0]) end
       else (if $h.v == "running" and .last[$h.n] != "running"
             then .runs += [{node: $h.n, n: ([.runs[] | select(.node == $h.n)] | length + 1), start: $h.t, s: ($h.t | ep), kind: ""}] else . end)
+          # a run ends at its next other status line (for rest: the usage after the last agent run ended)
+          | (if $h.v != "running" and .last[$h.n] == "running"
+             then ([.runs | to_entries[] | select(.value.node == $h.n) | .key] | last) as $k | .runs[$k].e = ($h.t | ep) else . end)
           | .last[$h.n] = $h.v end)
   | .runs) as $runs
 # a Codex agent with no session id gives way to the rollouts found by folder; each of those takes
@@ -223,12 +231,14 @@ def sum: map({r: ., w: 1}) | sumw;
     | select($t != null)
     | {r: ., t: $t, node: $ag.node,
        run: (([$runs[] | select(.node == $ag.node and .s != null and .s <= $t)] | last) // ([$runs[] | select(.node == $ag.node)] | first) // {node: $ag.node, n: 0})}] as $lines
-| [$lines[] | select($until == null or .t <= $until)] as $kept
+# rest: the usage lines after the last agent run ended, up to DONE (merge, bump, ...); not in a run
+| ([$runs[] | select(.kind != "")] | last | .e // null) as $restFrom
+| [$lines[] | select($until == null or .t <= $until) | .rest = ($restFrom != null and .t > $restFrom)] as $kept
 | [$a[] | select(.rows == null) | {name, node, kind, session,
      why: (if .kind == "opencode" then "OpenCode storage is not read" elif .session == "" and .kind == "codex" then "Codex gave no session id and no rollout started in the lane folder" elif .session == "" then "no session id recorded" elif (.kind | IN("claude", "codex")) then "transcript not found" else "no reader for kind \(.kind)" end)}] as $missing
 | ([$runs[] | select(.kind != "")] + [$kept[] | .run | select(.n == 0)] | unique_by([.node, .n]) | sort_by(.s // 0)) as $shown
 | [$shown[] | . as $run
-    | [$kept[] | select(.run.node == $run.node and .run.n == $run.n) | .r] as $rs
+    | [$kept[] | select((.rest | not) and .run.node == $run.node and .run.n == $run.n) | .r] as $rs
     | ([$a[] | select(.node == $run.node)]) as $mine
     | {node, n, start: (.start // null), kind}
       + ($rs | sum)
@@ -238,12 +248,22 @@ def sum: map({r: ., w: 1}) | sumw;
 | ([$o[] | dedup[] | (.t | ep) as $t | select($t != null and ($from == null or $t >= $from) and ($until == null or $t <= $until))]) as $orows
 | ([$orows[] | select(.l | index($l.lane)) | {r: ., w: (1 / (.l | length))}] | sumw) as $olane
 | ([$orows[] | select((.l | length) == 0)] | sum) as $oshared
-| ([$out[] | select(.unknown | not)] | map({tokens, cost})) as $known
+| ([$kept[] | select(.rest) | .r] | sum) as $rest
+# the graph loops that ran more than once: each retry edge that fired (its "<from> failed, retry
+# <to> k/max" or "<from> asked for changes, retry <to> k/max" history lines), with the nodes on
+# the graph path from <to> to <from>
+| def up($n): ([$n] + [(($g[$n].needs // []) | if type == "array" then .[] else . end) | up(.)[]]) | unique;
+  ([($l.history // [])[] | strings | capture("^\\S+ (?<from>\\S+) (failed|asked for changes), retry (?<to>\\S+) ")?]
+   | group_by([.from, .to])
+   | map(.[0] as $e | (up($e.from)) as $u
+       | {from: $e.from, to: $e.to, fired: length,
+          nodes: [$g | keys[] | . as $k | select(($u | index([$k])) != null and (up($k) | index([$e.to])) != null)]})) as $loops
+| ([$out[] | select(.unknown | not)] | map({tokens, cost}) + [$rest | {tokens, cost}]) as $known
 | def add_t($xs): {input: ($xs | map(.input) | add // 0), output: ($xs | map(.output) | add // 0),
                    cache_read: ($xs | map(.cache_read) | add // 0), cache_write: ($xs | map(.cache_write) | add // 0)};
 {schema: 1, lane: $l.lane, at: $now, until: $done, estimate: true,
  prices: {date: ($P.date // ""), source: ($P.source // "")},
- runs: $out, missing: $missing,
+ runs: $out, rest: $rest, loops: $loops, missing: $missing,
  after_done: ([$lines[] | select($until != null and .t > $until) | .r] | sum | {tokens, cost}),
  orchestrator: {sessions: $osessions, lane: $olane, shared: $oshared,
    rule: "each orchestrator message goes to the lanes its tool calls name (--lane), split evenly; a message that names no lane is shared and not split"},
