@@ -202,7 +202,7 @@ slow:   a full sweep every 300 s (the waiter; the panel while it is open; Herdr 
   - A reminder comes after 5 minutes and after 15 minutes unhandled. It goes to the orchestrator and shows as a Herdr notification.
   - With the second reminder, at 15 minutes, the panel marks the lane **‼ needs manual intervention**.
   - A question that waits for you reminds only you.
-  - With its default config (`shown: false`), Herdr shows no notification. `notify.sh list` says so.
+  - Herdr can show no notification. Its config key `ui.toast.delivery` decides. Then `herdr notification show` answers `shown: false`, and `notify.sh list` says so.
 - **Questions** go to you at once, in a dialog, one decision per question.
   - A lane keeps every open question.
   - An answer never sends a node with a live agent back to `waiting`.
