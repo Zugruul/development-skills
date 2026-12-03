@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.87.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): hx, one adapter for every Herdr call, the storage epoch fence and plugin_version (multi-server P0 + P1) (#762) (`e15db34c`)
+
 ### v0.86.0 — 2026-12-03
 
 - feat(herdr-graph-engineering): panel links: hover style, Ctrl+click and a footer hint on every detail link (#767) (`9e5c134a`)
