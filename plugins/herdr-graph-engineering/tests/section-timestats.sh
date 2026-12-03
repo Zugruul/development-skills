@@ -119,14 +119,36 @@ tn lane node --repo "$T_REPO" --lane qr --node impl --status running >/dev/null 
 tn engine tick --repo "$T_REPO" >/dev/null 2>&1
 check_eq "lane.sh counts two runs; the view too" "2 2" "$(yq -r '.nodes.impl.runs' "$T_DIR/qr.yaml") $(tview qr '.nodes[] | select(.node == "impl") | .runs_total')"
 check_eq "the first run has no end: unknown; the second runs" '["running","unknown"]' "$(tview qr '[.nodes[] | select(.node == "impl") | .runs[].result]')"
-# an old history, from before the waiting line: the question from the node between two running records
-tlane qo '.history += ["2026-06-15T13:00:00Z impl running", "2026-06-15T13:05:00Z question from impl: which db?",
-    "2026-06-15T13:10:00Z answer: postgres", "2026-06-15T13:20:00Z impl running", "2026-06-15T13:40:00Z impl done pass"]'
+# a live agent: the answer returns the node to running (the same run); a later running record is no restart
+tlane ql '.'
+tn lane node --repo "$T_REPO" --lane ql --node impl --status running --agent claude-ql >/dev/null 2>&1
+tn lane ask --repo "$T_REPO" --lane ql --node impl --text "which db?" >/dev/null 2>&1
+echo '{"agents": {"a1": {"name": "claude-ql"}}}' >"$T_TMP/state.json"
+tn lane answer --repo "$T_REPO" --lane ql --text postgres >/dev/null 2>&1
+check_eq "a live agent: the answer returns the node to running" "running" "$(yq -r '.nodes.impl.status' "$T_DIR/ql.yaml")"
+check_absent "a live agent: no waiting line" "impl waiting" "$(yq -r '.history[]' "$T_DIR/ql.yaml")"
+tn lane node --repo "$T_REPO" --lane ql --node impl --status running --note "running again" >/dev/null 2>&1
+echo '{}' >"$T_TMP/state.json"
 tn engine tick --repo "$T_REPO" >/dev/null 2>&1
-check_eq "an old history: a running record after the node's question is a new run" \
-    '2 [{"n":2,"s":"2026-06-15T13:20:00Z","e":"2026-06-15T13:40:00Z","result":"pass","cause":""},{"n":1,"s":"2026-06-15T13:00:00Z","e":null,"result":"unknown","cause":""}]' \
+check_eq "a live answer, then a running record: lane.sh and the view count one run" "1 1" "$(yq -r '.nodes.impl.runs' "$T_DIR/ql.yaml") $(tview ql '.nodes[] | select(.node == "impl") | .runs_total')"
+# a withdrawal with the agent gone: the same waiting line, so the next start is a new run
+tlane qw '.'
+tn lane node --repo "$T_REPO" --lane qw --node impl --status running --agent claude-qw >/dev/null 2>&1
+tn lane ask --repo "$T_REPO" --lane qw --node impl --text "which db?" >/dev/null 2>&1
+tn lane withdraw --repo "$T_REPO" --lane qw --id 1 --reason "not needed" >/dev/null 2>&1
+check "a withdrawal with the agent gone writes the waiting line" "impl waiting" "$(yq -r '.history[]' "$T_DIR/qw.yaml")"
+tn lane node --repo "$T_REPO" --lane qw --node impl --status running >/dev/null 2>&1
+tn engine tick --repo "$T_REPO" >/dev/null 2>&1
+check_eq "a withdrawal, then a start: two runs" "2 2" "$(yq -r '.nodes.impl.runs' "$T_DIR/qw.yaml") $(tview qw '.nodes[] | select(.node == "impl") | .runs_total')"
+# an older history (before the waiting line): a question between two running records proves no stop
+# (the agent may have stayed live), so the view keeps one run, as lane.sh could not tell either
+tlane qo '.history += ["2026-06-15T13:00:00Z impl running", "2026-06-15T13:05:00Z question from impl: which db?",
+    "2026-06-15T13:10:00Z answer: postgres", "2026-06-15T13:20:00Z impl running - again", "2026-06-15T13:40:00Z impl done pass"]'
+tn engine tick --repo "$T_REPO" >/dev/null 2>&1
+check_eq "an older history: a question alone proves no restart: one run" \
+    '1 [{"n":1,"s":"2026-06-15T13:00:00Z","e":"2026-06-15T13:40:00Z","result":"pass","cause":""}]' \
     "$(tview qo '.nodes[] | select(.node == "impl") | "\(.runs_total) \(.runs | tojson)"' | jq -r .)"
-check_eq "an old history: both starts in their hour" "2" "$(tview qo '.runs_hourly[10]')"
+check_eq "an older history: one start in its hour" "1" "$(tview qo '.runs_hourly[10]')"
 
 echo "== timestats: local midnight and the hour on clock-change days =="
 # tz_window TZ CLOCK: the stats_window of a view the engine writes with that zone and clock
