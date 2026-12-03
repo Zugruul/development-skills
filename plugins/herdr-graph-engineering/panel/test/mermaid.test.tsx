@@ -392,3 +392,20 @@ test('update: v toggles the source in the report tab only (the graph tab draws i
   const [d] = update(s, {type: 'boxes'}, ctxFor(s));
   assert.equal(d.mermaidSource, false);
 });
+
+// Review round 2 of #746: a long link label keeps its whole text, in a drawing, a cycle note or the list.
+test('a long link label is never cut: forward links fall back to the list, cycle notes wrap', () => {
+  const fwd = draw('graph TD; a -->|abcdefghijklmnopqrstUV| b').join('\n');
+  assert.ok(fwd.includes('abcdefghijklmnopqrstUV'), `the whole forward label:\n${fwd}`);
+  assert.ok(!fwd.includes('…'), 'no cut label');
+  const twin = draw('graph TD\n a -->|abcdefghijklmnopqrstONE| b\n a -->|abcdefghijklmnopqrstTWO| c').join('\n');
+  assert.ok(twin.includes('abcdefghijklmnopqrstONE') && twin.includes('abcdefghijklmnopqrstTWO'), `labels with a shared prefix stay apart:\n${twin}`);
+  const cyc = draw('graph TD\n a --> b\n b -->|abcdefghijklmnopqrstUV| a');
+  const joined = cyc.map((l) => l.replace(/[│ ]+/g, ' ').trim()).join(' ');
+  assert.ok(!cyc.join('\n').includes('…'), `no cut note:\n${cyc.join('\n')}`);
+  assert.ok(joined.replace(/\s+/g, '').includes('↺toa(abcdefghijklmnopqrstUV)'), `the whole cycle note:\n${cyc.join('\n')}`);
+  const cyc2 = draw('graph TD\n a --> b\n a --> c\n b -->|abcdefghijklmnopqrstONE| a\n c -->|abcdefghijklmnopqrstTWO| a').join('\n');
+  assert.ok(cyc2.replace(/[│\s]+/g, '').includes('ONE)') && cyc2.replace(/[│\s]+/g, '').includes('TWO)'), `shared-prefix cycle notes stay apart:\n${cyc2}`);
+  // a short label still draws on its link
+  assert.ok(draw('graph TD; a -->|yes| b').some((l) => l.includes('yes') && !l.includes('list')));
+});
