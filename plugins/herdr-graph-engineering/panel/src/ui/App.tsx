@@ -10,6 +10,7 @@ import {choiceRowButtons, itemButtons, laneHeadStart, reportFiles} from '../mode
 import type {PlacedButton} from '../model/approval.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {ReportReader} from '../source/report-reader.js';
+import {EVENTS_MAX, readTail} from '../source/bounded-read.js';
 import {factsStatus} from '../model/facts.js';
 import {frameRows, splitWidth} from '../model/layout.js';
 import {overviewLine} from '../model/stats.js';
@@ -46,9 +47,13 @@ export interface AppProps {
   readonly onEffect?: (effect: Effect) => void;
   /** The report tab's file reader; one is made when not given. */
   readonly reports?: ReportReader;
+  /** The notification log (events.jsonl) the observability tab's events sub-tab reads; none: not read. */
+  readonly eventsPath?: string | null;
+  /** Its reader (its last bytes); one is made when not given. */
+  readonly eventsReader?: ReportReader;
 }
 
-export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports}: AppProps) {
+export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports, eventsPath = null, eventsReader: givenEvents}: AppProps) {
   const size = useTermSize(fixedSize);
   const [snap, setSnap] = useState<ViewSnapshot>(() => source.current());
   useEffect(() => source.subscribe((s) => { noteCause('snapshot'); setSnap(s); }), [source]);
@@ -56,6 +61,10 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const reports = useMemo(() => givenReports ?? new ReportReader(), [givenReports]);
   const report = useSyncExternalStore(reports.subscribe, reports.current);
   useEffect(() => source.onPoll?.(() => reports.check()), [source, reports]);
+  // the notification log: its last bytes, read while the events sub-tab shows it, then one stat on each poll
+  const eventsReader = useMemo(() => givenEvents ?? new ReportReader({max: EVENTS_MAX, read: readTail}), [givenEvents]);
+  const eventLog = useSyncExternalStore(eventsReader.subscribe, eventsReader.current);
+  useEffect(() => source.onPoll?.(() => eventsReader.check()), [source, eventsReader]);
   // the approval banner's real paths: resolved once per new snapshot, after its render, never in the render path
   const [real, setReal] = useState<ReadonlyMap<string, string>>(() => new Map());
   useEffect(() => { setReal(resolveRealPaths(snap)); }, [snap]);
@@ -68,7 +77,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   // What the store needs on every intent, kept current without a render.
   const rowsFor = useMemo(() => createRowsCache(), []);
   const lanes = useMemo(() => new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), [snap]);
-  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor, report, real};
+  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor, report, real, events: eventLog};
   const live = useRef(inputs);
   live.current = inputs;
 
@@ -152,6 +161,8 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const files = state.tab === 'report' && lane ? reportFiles(lane) : [];
   const wanted = files[Math.max(0, Math.min(state.fileCursor, files.length - 1))]?.path ?? null;
   useEffect(() => reports.want(wanted), [reports, wanted]);
+  const eventsWanted = state.tab === 'observe' && state.obsTab === 'events' && lane ? eventsPath : null;
+  useEffect(() => eventsReader.want(eventsWanted), [eventsReader, eventsWanted]);
   const popupLane = state.popup && 'key' in state.popup ? lanes.get(state.popup.key) ?? null : null;
   const needCount = view.snap.lanes.filter((l) => l.section === 'needs').length + view.snap.needs.length;
   const facts = useMemo(() => factsStatus(snap.lanes, snap.now), [snap.lanes, snap.now]);
@@ -159,7 +170,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   return (
     <Box flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
-      <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} />
+      <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} />
       <Footer width={size.columns - 2} message={state.message} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
         layoutMs={showTimings ? layoutMs : null} />
@@ -226,6 +237,7 @@ interface ListAreaProps {
   /** The lanes shown: the slow-node mark compares a node with the same node of the others. */
   readonly peers: readonly Lane[];
   readonly report: ReportDoc | null;
+  readonly events: ReportDoc | null;
 }
 
 /**
@@ -233,7 +245,7 @@ interface ListAreaProps {
  * preview) on the right. A narrow pane in the detail: the list on top, a
  * divider, the detail below, so the lanes stay in view.
  */
-function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, listHeight, peers, report}: ListAreaProps) {
+function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, listHeight, peers, report, events}: ListAreaProps) {
   const d = layout.detail;
   const open = state.mode === 'detail';
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
@@ -242,7 +254,8 @@ function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, 
   const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} choices={choices} hoverId={state.hoverId} />;
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
-    narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} real={real} />;
+    narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} real={real}
+    obsTab={state.obsTab} auditFilter={state.auditFilter} events={events} />;
   if (d && d.left > 0) {
     return (
       <Box flexDirection="row" height={listHeight}>

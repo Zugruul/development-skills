@@ -18,6 +18,8 @@ export interface Seg {
   readonly view?: 'map' | 'time';
   /** A click selects this node of the lane graph (the graph tab's boxes). */
   readonly node?: string;
+  /** A click shows only these audit entries (the observability tab's audit filter). */
+  readonly filter?: 'all' | 'state' | 'nodes' | 'asks' | 'decisions' | 'merges';
 }
 
 export type Line = readonly Seg[];

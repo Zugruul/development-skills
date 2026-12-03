@@ -1,5 +1,5 @@
 // PR 1 targets: numbered tabs (graph · report · act · info) drawn and hit-tested from one
-// model, keys 1-4, badges, the narrow form with arrows, the report tab's file list, and the
+// model, keys 1-5, badges, the narrow form with arrows, the report tab's file list, and the
 // click origin taken from the layout.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
@@ -32,16 +32,16 @@ function ctxFor(state: PanelState, columns: number, height = 30, top = 0): Conte
 }
 
 test('tab bar: numbered tabs with badges; the graph tab has a red dot when the lane asks', () => {
-  assert.deepEqual(tabSegments(withRefs, 'graph', 80).map((s) => s.text), [' 1 graph ', ' 2 report·2 ', ' 3 act·2 ', ' 4 info ']);
+  assert.deepEqual(tabSegments(withRefs, 'graph', 80).map((s) => s.text), [' 1 graph ', ' 2 report·2 ', ' 3 act·2 ', ' 4 info ', ' 5 observability ']);
   const asks = tabSegments(lane('checkout-retry'), 'graph', 80);
   assert.equal(asks[0]?.text, ' 1 graph● ');
   assert.equal(asks[0]?.dot, true);
 });
 
-test('tab bar below 32 columns: the active tab in full, the others as 3 letters, and ‹ › arrows', () => {
-  const segs = tabSegments(withRefs, 'report', 30);
-  assert.deepEqual(segs.map((s) => s.text), ['‹', ' gra ', ' 2 report·2 ', ' act ', ' inf ', '›']);
-  assert.ok(segs.reduce((n, s) => n + s.text.length, 0) <= 30, 'it fits');
+test('tab bar below 40 columns: the active tab in full, the others as 3 letters, and ‹ › arrows', () => {
+  const segs = tabSegments(withRefs, 'report', 36);
+  assert.deepEqual(segs.map((s) => s.text), ['‹', ' gra ', ' 2 report·2 ', ' act ', ' inf ', ' obs ', '›']);
+  assert.ok(segs.reduce((n, s) => n + s.text.length, 0) <= 36, 'it fits');
 });
 
 test('keys 1-4 jump to a tab; in the list they open the detail of the selected lane on it', () => {
@@ -77,9 +77,9 @@ test('target maps at 40, 80 and 120 columns: a click on each tab shows that tab'
 
 test('narrow tab bar: a click on ‹ or › steps the tab', () => {
   const s: PanelState = {...INITIAL, cursorId: `L${laneKey(withRefs)}`, mode: 'detail', tab: 'report'};
-  const ctx = ctxFor(s, 32);
+  const ctx = ctxFor(s, 38);
   const d = ctx.layout.detail;
-  assert.ok(d && d.width < 32);
+  assert.ok(d && d.width < 38);
   const [prev] = update(s, {type: 'click', line: d.top + 1, col: d.left}, ctx);
   assert.equal(prev.tab, 'graph');
   const width = tabSegments(withRefs, 'report', d.width).reduce((n, g) => n + g.text.length, 0);

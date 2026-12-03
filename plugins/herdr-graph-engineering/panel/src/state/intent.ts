@@ -3,9 +3,10 @@
 // state/update.ts turns an intent into the next state.
 
 import type {Section} from '../model/types.js';
+import type {AuditFilter, ObsTab} from '../model/observe.js';
 
-export type DetailTab = 'graph' | 'report' | 'activity' | 'info';
-export const DETAIL_TABS: readonly DetailTab[] = ['graph', 'report', 'activity', 'info'];
+export type DetailTab = 'graph' | 'report' | 'activity' | 'info' | 'observe';
+export const DETAIL_TABS: readonly DetailTab[] = ['graph', 'report', 'activity', 'info', 'observe'];
 
 export type Intent =
   | {readonly type: 'move'; readonly delta: number}
@@ -18,7 +19,7 @@ export type Intent =
   /** Fold (open false) or unfold every lane card of a section; null: the section of the selected row. */
   | {readonly type: 'foldGroup'; readonly section: Section | null; readonly open: boolean}
   | {readonly type: 'tab'; readonly delta: number}
-  /** Show this tab (keys 1-4, a click on its name); from the list it opens the selected lane's detail. */
+  /** Show this tab (keys 1-5, a click on its name); from the list it opens the selected lane's detail. */
   | {readonly type: 'tabTo'; readonly tab: DetailTab}
   | {readonly type: 'answer'}
   | {readonly type: 'goTo'}
@@ -70,4 +71,8 @@ export type Intent =
   /** m: the overview strip above the list on or off. */
   | {readonly type: 'strip'}
   /** M: the stats popup (today's numbers, each with its source and coverage). */
-  | {readonly type: 'stats'};
+  | {readonly type: 'stats'}
+  /** The observability tab: show this sub-tab (a click on its name in the row under the tab bar). */
+  | {readonly type: 'obsTab'; readonly tab: ObsTab}
+  /** The audit sub-tab: show only these entries (a click on a filter chip; < > step the filter). */
+  | {readonly type: 'auditFilter'; readonly filter: AuditFilter};

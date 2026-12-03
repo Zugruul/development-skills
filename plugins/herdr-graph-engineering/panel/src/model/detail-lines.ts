@@ -18,6 +18,7 @@ import {timeLines} from './time-lines.js';
 import {laneBoxes} from './mermaid.js';
 import {mapLines, viewSwitch} from './flow.js';
 import {REPORT_MAX} from '../source/bounded-read.js';
+import {observeLines, type AuditFilter, type ObsTab} from './observe.js';
 
 /** The graph tab's view: the lane flow map (model/flow.ts, the default) or the time view (key t, model/time-lines.ts); the boxes and the selected node always follow it. */
 export type GraphView = 'map' | 'time';
@@ -40,6 +41,10 @@ export interface DetailOpts {
   readonly real?: ReadonlyMap<string, string>;
   readonly pending?: ReadonlyMap<string, unknown>;
   readonly outcomes?: ReadonlyMap<string, {readonly ok: boolean}>;
+  /** The observability tab: its sub-tab, the audit filter, and the notification log as read. */
+  readonly obsTab?: ObsTab;
+  readonly auditFilter?: AuditFilter;
+  readonly events?: ReportDoc | null;
 }
 
 /** Depth of each node from its needs, for the indent; a cycle is drawn flat. */
@@ -373,5 +378,6 @@ export function detailLines(lane: Lane, tab: DetailTab, now: string, width: numb
     case 'report': return reportView(lane, width, fileCursor, opts.report ?? null, opts).lines as Line[];
     case 'activity': return activityLines(lane, width);
     case 'info': return infoLines(lane, now, width);
+    case 'observe': return observeLines(lane, now, width, {obsTab: opts.obsTab ?? 'metrics', auditFilter: opts.auditFilter ?? 'all', events: opts.events ?? null, peers: opts.peers ?? []});
   }
 }

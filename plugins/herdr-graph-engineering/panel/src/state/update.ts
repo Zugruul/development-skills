@@ -17,6 +17,7 @@ import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js'
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, Section} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
+import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 
 /** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
 export type PointerShape = 'pointer' | 'default';
@@ -82,6 +83,9 @@ export interface PanelState {
   readonly graphNode: {readonly lane: string; readonly node: string} | null;
   /** The overview strip above the list (m hides it). In memory only. */
   readonly strip: boolean;
+  /** The observability tab's sub-tab (← → , . or a click), and the audit sub-tab's filter (< > or a click). In memory only. */
+  readonly obsTab: ObsTab;
+  readonly auditFilter: AuditFilter;
 }
 
 export type Effect =
@@ -121,6 +125,8 @@ export interface Context {
   /** The report tab's shown file as read (source/report-reader.ts), and its headings in tab lines. */
   readonly report?: ReportDoc | null;
   readonly headings?: readonly Heading[];
+  /** The notification log as read (the observability tab's events sub-tab). */
+  readonly events?: ReportDoc | null;
   /** Real paths of the plan files and report files of lanes with an approval question (source/real-paths.ts). */
   readonly real?: ReadonlyMap<string, string>;
   /** The lanes shown (the graph tab's slow-node median): a click on the graph tab draws the same lines. */
@@ -161,6 +167,8 @@ export const INITIAL: PanelState = {
   mermaidSource: false,
   graphNode: null,
   strip: true,
+  obsTab: 'metrics',
+  auditFilter: 'all',
 };
 
 /** The one thing an effect acts on: two effects with the same target never run at once. */
@@ -462,6 +470,23 @@ function nodePick(state: PanelState, intent: Extract<Intent, {type: 'nodeStep' |
   return {...state, graphNode: {lane: laneKey(lane), node: next.node}, message: ''};
 }
 
+/** The observability tab's own keys: ← → , . step the sub-tab (wrapping), t shows the timeline, < > step the audit filter. */
+function observeKey(state: PanelState, intent: Intent): PanelState | null {
+  const stepObs = (delta: number): PanelState => {
+    const i = OBS_TABS.indexOf(state.obsTab);
+    return {...state, obsTab: OBS_TABS[(i + delta + OBS_TABS.length) % OBS_TABS.length] ?? 'metrics', detailScroll: 0, message: ''};
+  };
+  if (intent.type === 'fold' && intent.open !== null) return stepObs(intent.open ? 1 : -1);
+  if (intent.type === 'reportFile') return stepObs(intent.delta);
+  if (intent.type === 'timeView') return {...state, obsTab: 'timeline', detailScroll: 0, message: ''};
+  if (intent.type === 'nodeStep') {
+    if (state.obsTab !== 'audit') return {...state, message: '< > step the filter in the audit sub-tab'};
+    const i = AUDIT_FILTERS.indexOf(state.auditFilter);
+    return {...state, auditFilter: AUDIT_FILTERS[(i + intent.delta + AUDIT_FILTERS.length) % AUDIT_FILTERS.length] ?? 'all', detailScroll: 0, message: ''};
+  }
+  return null;
+}
+
 /** One intent → the next state and, at most, one effect to run. */
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   const lane = selectedLane(state, ctx);
@@ -479,6 +504,13 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
 
   if (intent.type === 'alerts') return [{...state, popup: {kind: 'alerts', scroll: 0}}, null];
   if (intent.type === 'stats') return [{...state, popup: {kind: 'stats', scroll: 0}}, null];
+  // the observability tab: its sub-tabs (← → , . t, a click on a name) and the audit filter (< >, a click on a chip)
+  if (intent.type === 'obsTab') return [{...state, mode: lane ? 'detail' : state.mode, tab: 'observe', obsTab: intent.tab, detailScroll: 0, message: ''}, null];
+  if (intent.type === 'auditFilter') return [{...state, auditFilter: intent.filter, detailScroll: 0, message: ''}, null];
+  if (state.mode === 'detail' && state.tab === 'observe' && lane) {
+    const obs = observeKey(state, intent);
+    if (obs) return [obs, null];
+  }
   if (intent.type === 'strip') return [{...state, strip: !state.strip, message: state.strip ? 'overview strip hidden (m shows it)' : ''}, null];
   // t is per tab: the outline in the report tab, else the graph tab's node list or time view
   if (intent.type === 'timeView' && state.mode === 'detail' && state.tab === 'report' && lane) return [reportKey(state, {type: 'outline'}, lane, ctx), null];
@@ -655,7 +687,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   if (d && line >= d.top && col >= d.left) {
     // the detail (or the wide preview): only its targets act (model/targets.ts)
     const lane = selectedLane(state, ctx);
-    const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {})}, line, col);
+    const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {})}, line, col);
     if (!target || !lane) return null;
     if (target.intent.type === 'tabTo' && state.mode === 'detail' && target.intent.tab === state.tab) return null;
     return () => update(state, target.intent, ctx);

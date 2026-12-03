@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {AnswerStats, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, Lane, Loop, PostEvent, Question, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import type {AnswerStats, Decision, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, Lane, Loop, PostEvent, Question, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -311,5 +311,21 @@ function toLane(raw: unknown): Lane | null {
     review: toReview(raw['review']),
     ...toStats(raw),
     ...toFlowFields(raw),
+    ...toAudit(raw),
   };
+}
+
+/** The observability tab's fields (src/view.sh): audit lines, the history total and the decide.sh records; each only when sent. */
+function toAudit(raw: Raw): Partial<Lane> {
+  const out: {-readonly [K in keyof Lane]?: Lane[K]} = {};
+  if (Array.isArray(raw['audit'])) out.audit = raw['audit'].filter((a): a is string => typeof a === 'string');
+  if (count(raw['history'])) out.history_total = raw['history'];
+  if (Array.isArray(raw['decisions'])) {
+    out.decisions = raw['decisions'].filter(isObject).map((d): Decision => ({
+      id: typeof d['id'] === 'number' ? d['id'] : null, at: str(d['at']), tier: str(d['tier'], typeof d['tier'] === 'number' ? String(d['tier']) : ''),
+      class: str(d['class']), node: str(d['node']), what: str(d['what']), why: str(d['why']), source: str(d['source']),
+    }));
+    out.decisions_total = count(raw['decisions_total']) ? raw['decisions_total'] : out.decisions.length;
+  }
+  return out;
 }

@@ -313,6 +313,26 @@ export interface Lane {
   readonly waiting_merge?: string;
   /** The newest review summary of the lane (view.json "review", from the reviewer's <report>.summary.json); null or missing: none. */
   readonly review?: ReviewSummary | null;
+  /** The observability tab (src/view.sh): the last 200 history lines, oldest first; missing in an older view. */
+  readonly audit?: readonly string[];
+  /** Every history line of the lane file (view.json history): more than audit.length means older lines are not sent. */
+  readonly history_total?: number;
+  /** The decide.sh records of the lane (the session files), the last 50 by time; missing in an older view. */
+  readonly decisions?: readonly Decision[];
+  readonly decisions_total?: number;
+}
+
+/** One decide.sh record: tier 1 or 2 is an AFK decision; merge, lane-close, auto-record, agent-dispose are the engine's own. */
+export interface Decision {
+  readonly id: number | null;
+  readonly at: string;
+  readonly tier: string;
+  readonly class: string;
+  readonly node: string;
+  readonly what: string;
+  readonly why: string;
+  /** The user's recorded words the decision follows from (decide.sh --source). */
+  readonly source: string;
 }
 
 /** One finding row of a review summary (references/review-brief.md, "Summary table"). */

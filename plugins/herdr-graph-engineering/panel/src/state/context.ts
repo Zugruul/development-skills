@@ -27,6 +27,8 @@ export interface Inputs {
   readonly rowsFor: (key: {snap: ViewSnapshot; flipped: ReadonlySet<string>; allClosed: boolean; filter: string; width: number}) => readonly Row[];
   /** Real paths for the approval banner (source/real-paths.ts), resolved once per snapshot. */
   readonly real?: ReadonlyMap<string, string>;
+  /** The notification log as read (the observability tab's events sub-tab; source/report-reader.ts readTail). */
+  readonly events?: ReportDoc | null;
 }
 
 export interface FullContext extends Context {
@@ -72,7 +74,8 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
       detail = {total: view.lines.length, rows: detailBodyRows(d.height)};
     } else {
       detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, peers: inp.snap.lanes,
-        real, pending: state.pending, outcomes: state.outcomes, height: detailBodyRows(d.height), station: state.station, graphNode: chosenNode(state, lane)}).length, rows: detailBodyRows(d.height)};
+        real, pending: state.pending, outcomes: state.outcomes, height: detailBodyRows(d.height), station: state.station, graphNode: chosenNode(state, lane),
+        obsTab: state.obsTab, auditFilter: state.auditFilter, events: inp.events ?? null}).length, rows: detailBodyRows(d.height)};
     }
   }
   let popup: Extent = NO_EXTENT;
@@ -99,6 +102,6 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   }
   const statusLine = inp.paneRows - 1;
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
-  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {})};
+  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})};
 }
 

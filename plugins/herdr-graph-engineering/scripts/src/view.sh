@@ -569,6 +569,8 @@ view_build() {
              workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""),
              branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
+             # the panel audit: the last 200 history lines, in order (history holds the total)
+             audit: [($l.history // [])[-200:][] | strings],
              recorded_pr: $pr, waiting_merge: $waits, next: $next,
              stats_window: $win, runs_hourly: $hourly, answer_stats: $astats, entered_today: $entered,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), at: (.at // null), asked_at: (.asked_at // null),
@@ -606,6 +608,15 @@ view_build() {
     [ "${manual:-[]}" = '[]' ] || view="$(jq -c --argjson m "$manual" 'map(. as $l | [$m[] | select(.repo == $l.root and .lane == $l.lane)] as $e
         | if ($e | length) == 0 or $l.section == "closed" then . else .manual = true | .section = "needs"
             | .attention += ["‼ needs manual intervention: \([$e[].what] | unique | join(", ")) unhandled after two reminders; \(if any($e[]; .orch) then "the orchestrator acts" else "you act" end)"] end)' <<<"$view")"
+
+    # the decide.sh records of each lane (the session files: AFK decisions, and the merge, close,
+    # record and dispose records of merge.sh, engine.sh and dispose.sh), for the panel's audit:
+    # the last 50 by time, with the total
+    decs="$(for f in "$(session_dir)"/*.yaml; do
+        [ -f "$f" ] && yq -o=json -I=0 '[.decisions // [] | .[] | select(.lane != null) | {"id": .id, "at": (.at // ""), "tier": ((.tier // "") | tostring), "class": (.class // ""), "lane": .lane, "repo": (.repo // ""), "node": (.node // ""), "what": (.what // ""), "why": (.why // ""), "source": (.source // "")}]' "$f" 2>/dev/null
+    done | jq -cs 'add // []' 2>/dev/null)" || decs='[]'
+    view="$(jq -c --argjson d "${decs:-[]}" 'map(. as $l | ([$d[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root))] | sort_by(.at)) as $m
+        | .decisions = $m[-50:] | .decisions_total = ($m | length))' <<<"$view")"
 
     # the action items of a lane's report the user has not resolved yet: the session needs the engine
     # added for it (engine.sh action_items: --lane, --ref a report of the lane). A DONE lane says

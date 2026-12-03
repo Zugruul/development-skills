@@ -4,7 +4,7 @@
 
 import {statSync} from 'node:fs';
 import type {ReportDoc} from '../model/report-doc.js';
-import {readBounded, REPORT_MAX, stampOf} from './bounded-read.js';
+import {readBounded, REPORT_MAX, stampOf, type Bounded} from './bounded-read.js';
 
 /** A path's stamp (stat follows a link), or "missing". */
 function stampAt(path: string): string {
@@ -23,7 +23,8 @@ export class ReportReader {
   private running: Promise<void> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly opt: {readonly max?: number; readonly timeoutMs?: number} = {}) {}
+  /** read: how a file is read (readBounded, its start; readTail, its end for the notification log). */
+  constructor(private readonly opt: {readonly max?: number; readonly timeoutMs?: number; readonly read?: (path: string, max: number, o: {readonly timeoutMs?: number}) => Promise<Bounded>} = {}) {}
 
   /** The shown file's doc, or null when the tab shows none. */
   readonly current = (): ReportDoc | null => this.doc;
@@ -59,7 +60,7 @@ export class ReportReader {
   private read(path: string): void {
     const token = ++this.token;
     this.stamp = stampAt(path);
-    this.running = readBounded(path, this.opt.max ?? REPORT_MAX, {timeoutMs: this.opt.timeoutMs ?? 2000}).then((r) => {
+    this.running = (this.opt.read ?? readBounded)(path, this.opt.max ?? REPORT_MAX, {timeoutMs: this.opt.timeoutMs ?? 2000}).then((r) => {
       if (token !== this.token || path !== this.path) return;
       if (r.ok) this.stamp = r.stamp;
       this.doc = r.ok ? {path, state: 'ok', text: r.text, cut: r.cut, size: r.size} : {path, state: 'error', reason: r.reason};

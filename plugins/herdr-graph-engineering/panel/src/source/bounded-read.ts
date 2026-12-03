@@ -104,6 +104,55 @@ async function readAsync(path: string, max: number): Promise<Bounded> {
   }
 }
 
+/** The notification log's limit (the observability tab's events sub-tab reads its last bytes). */
+export const EVENTS_MAX = 256 * 1024;
+
+/**
+ * The last `max` bytes of a regular file, by the same rules (lstat, a non-blocking open, a stat
+ * of the handle, at most max bytes): for a log that grows at its end. A cut text starts at its
+ * first whole line; cut says older bytes were not read. Gives up after `timeoutMs` (2 s).
+ */
+export async function readTail(path: string, max: number, opt: {readonly timeoutMs?: number} = {}): Promise<Bounded> {
+  const ms = opt.timeoutMs ?? 2000;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<Bounded>((resolve) => {
+    timer = setTimeout(() => resolve({ok: false, reason: `could not read ${basename(path)} in ${ms / 1000} s`}), ms);
+  });
+  try {
+    return await Promise.race([tailAsync(path, max), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function tailAsync(path: string, max: number): Promise<Bounded> {
+  try {
+    const l = await lstat(path);
+    if (l.isSymbolicLink() ? !(await stat(path)).isFile() : !l.isFile()) return NOT_REGULAR;
+    const handle = await open(await realpath(path), FLAGS);
+    try {
+      const s = await handle.stat();
+      if (!s.isFile()) return NOT_REGULAR;
+      const from = Math.max(0, s.size - max);
+      const buf = Buffer.allocUnsafe(Math.min(max, s.size));
+      let got = 0;
+      while (got < buf.length) {
+        const {bytesRead} = await handle.read(buf, got, buf.length - got, from + got);
+        if (bytesRead === 0) break;
+        got += bytesRead;
+      }
+      let text = buf.subarray(0, got).toString('utf8');
+      // a cut start is mid-line: drop it, up to the first newline
+      if (from > 0) text = text.slice(text.indexOf('\n') + 1);
+      return {ok: true, text, cut: from > 0, size: s.size, stamp: stampOf(s)};
+    } finally {
+      await handle.close();
+    }
+  } catch (err) {
+    return {ok: false, reason: reasonOf(err)};
+  }
+}
+
 /** The same rules without waiting (the view and status files, read in a synchronous poll). */
 export function readBoundedSync(path: string, max: number): Bounded {
   try {

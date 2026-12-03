@@ -190,6 +190,23 @@ export const FIXTURE: ViewSnapshot = {
       // the lane flow (panel-ux PR 6): one recorded retry of the gate, the PR's checks and reviews
       ...flowOf820(),
       recent: ['2026-11-30T21:05:00Z tests started', '2026-11-30T21:40:00Z tests: 3 failing in api'],
+      // the observability tab's audit (view.json audit, history, decisions): made up, shaped like the engine's
+      audit: [
+        '2026-11-30T18:00:00Z state queued -> working: start condition holds',
+        '2026-11-30T18:00:00Z impl running tab t1',
+        '2026-11-30T18:40:00Z impl done pass',
+        '2026-11-30T19:00:00Z tests running',
+        '2026-11-30T19:40:00Z tests failed, retry impl 1/3',
+        '2026-11-30T19:45:00Z question 1 put to the user',
+        '2026-11-30T19:48:00Z answer: keep the limiter per user (user 2026-11-30)',
+        '2026-11-30T19:50:00Z state working -> reviewing: every node finished',
+        '2026-11-30T20:10:00Z state reviewing -> working: retry',
+        '2026-11-30T21:05:00Z tests started',
+        '2026-11-30T21:40:00Z tests: 3 failing in api',
+      ],
+      history_total: 14,
+      decisions: [{id: 3, at: '2026-11-30T20:10:00Z', tier: '1', class: 'retry', node: 'tests', what: 'retry impl after the gate failed', why: 'a gate failure is tier 1', source: ''}],
+      decisions_total: 1,
     }),
     lane('cache-headers', 'working', {
       pattern_name: 'solo',
