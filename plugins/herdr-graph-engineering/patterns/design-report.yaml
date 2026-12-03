@@ -1,0 +1,38 @@
+# A report of UI options the user approved, and no code. The research node fixes the design system
+# (it asks when none can be found) and writes the findings: design system, references, Adapt and
+# New ideas. prefs and options work on the ui-design hub (ui-mode, ui-options); options runs again
+# on changes until the user approves a set. The report holds only options with a recorded approval
+# (scripts/ui-report-check.sh). The gate fails when anything outside docs/ changed vs the base.
+when: "Explore and document UI options for a screen or feature with the user's picks; no code."
+inputs: [idea]
+optional: [screens, refs, design_system]
+nodes:
+  research:
+    agent: ui-researcher
+    access: read
+    brief: >-
+      Research prior art and the design system for: {idea}. Screens: {screens}.
+      Design system input: {design_system}.
+      Reference sites: {refs}. When refs is none, use the default reference sites https://dribbble.com/tags/ui-ux-design and https://mobbin.com/.
+  prefs:
+    agent: ui-taste
+    access: write
+    needs: [research]
+    brief: "Learn what the user likes for: {idea}. Screens: {screens}. Record the taste profile."
+  options:
+    agent: ui-options-designer
+    access: write
+    needs: [prefs]
+    brief: "UI options per screen for: {idea}. Screens: {screens}. Design system input: {design_system}. Loop until the user approves a set."
+    retry: { to: options, on: changes, max: 5 }
+  report:
+    agent: ui-reporter
+    access: write
+    needs: [options]
+    brief: "The styled report of the approved UI options for: {idea}. Screens: {screens}."
+  docs:
+    gate: 'bash "$GRAPH_SCRIPTS/docs-only.sh"'
+    needs: [report]
+done:
+  - gate: docs
+  - draft-pr

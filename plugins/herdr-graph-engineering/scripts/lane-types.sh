@@ -4,10 +4,10 @@
 # Usage: lane-types.sh --recommend NAME [--repo DIR] [--stack] [--custom NAME]
 # Prints one line per lane type, best first: <name> TAB <label> TAB <repo|user|plugin|proposed> TAB <reason>.
 # The recommended one is first. atomic is second where it fits; never with improve, adopt,
-# investigate, plan, review, monitor or a review stack (--stack). Then the changing patterns, the repository
-# and user patterns, the reading patterns, and the special ones (improve, adopt); a reading
-# recommendation puts the reading patterns before the changing ones. A proposed custom graph
-# (--custom) is last. Only a plugin pattern keeps its bare name as its label.
+# investigate, plan, review, monitor, design-report or a review stack (--stack). Then the changing
+# patterns, design-report, the repository and user patterns, the reading patterns, and the special
+# ones (improve, adopt); a reading recommendation puts the reading patterns before the changing
+# ones. A proposed custom graph (--custom) is last. Only a plugin pattern keeps its bare name as its label.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
@@ -29,6 +29,8 @@ require_tools yq
 resolve patterns "$rec" "$repo" >/dev/null || die "NO PATTERN: $rec (looked in the repository, ~/.config/herdr-graph and the plugin)" 6
 
 CHANGING="solo pair fast hotfix preview"
+# writes only docs: after the changing patterns, and atomic (a code change commit by commit) never fits it
+DESIGN="design-report"
 READING="investigate plan review monitor"
 SPECIAL="improve adopt"
 in_list() { case " $2 " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
@@ -45,16 +47,16 @@ all="$(for d in "${repo:+$repo/.herdr-graph/patterns}" "${XDG_CONFIG_HOME:-$HOME
 done | sort -u)"
 
 atomic_ok=1
-if [ -n "$stack" ] || in_list "$rec" "$SPECIAL $READING"; then atomic_ok=""; fi
+if [ -n "$stack" ] || in_list "$rec" "$SPECIAL $READING $DESIGN"; then atomic_ok=""; fi
 
 others="" extra=""
 for n in $all; do
-    in_list "$n" "$rec atomic $CHANGING $READING $SPECIAL" || extra="$extra $n"
+    in_list "$n" "$rec atomic $CHANGING $DESIGN $READING $SPECIAL" || extra="$extra $n"
 done
 if in_list "$rec" "$READING"; then
-    others="$READING $CHANGING $extra $SPECIAL"
+    others="$READING $CHANGING $DESIGN $extra $SPECIAL"
 else
-    others="$CHANGING $extra $READING $SPECIAL"
+    others="$CHANGING $DESIGN $extra $READING $SPECIAL"
 fi
 order="$rec"
 [ -n "$atomic_ok" ] && [ "$rec" != atomic ] && order="$order atomic"
