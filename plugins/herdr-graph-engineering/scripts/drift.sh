@@ -172,7 +172,7 @@ judge_busy() { # lane folder, its finished nodes whose agents are idle or done (
 }
 
 v="$(view)" judged=0
-if command -v herdr >/dev/null 2>&1; then
+if herdr_bin; then
     AGENT_LIST="$(hx agent list 2>/dev/null)" || AGENT_LIST='{}'
     while IFS="	" read -r root; do
         [ -n "$root" ] || continue

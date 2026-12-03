@@ -75,7 +75,7 @@ open_view="$(jq -c 'map(select(.section != "closed"))' <<<"$view")"
 case "$mode" in
 json) printf '%s\n' "$view" ;;
 tokens)
-    command -v herdr >/dev/null 2>&1 || exit 0
+    herdr_bin || exit 0
     a="$(hx agent list 2>/dev/null)" && agents="$(jq -ce '[.result.agents[] | {name: (.name // ""), pane: (.pane_id // "")}]' <<<"$a" 2>/dev/null)" || agents="[]"
     jq -r --argjson agents "$agents" "$RETRY_TEXT_JQ"'
         ($agents | map({(.name): .pane}) | add // {}) as $pane

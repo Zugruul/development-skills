@@ -26,8 +26,8 @@ key="${pane//[^A-Za-z0-9]/_}"
 if [ -n "$pane" ]; then
     [ -f "$state/panes/$key.lane" ] || [ -f "$state/panes/$key.orch" ] || exit 0
 fi
-# a plugin hook's PATH may not hold the herdr binary
-[ -z "${HERDR_BIN_PATH:-}" ] || command -v herdr >/dev/null 2>&1 || PATH="$PATH:$(dirname "$HERDR_BIN_PATH")"
+# a plugin hook's PATH may not hold the herdr binary: the scripts it starts find it through
+# HERDR_BIN_PATH, which Herdr sets for plugin commands (herdr_bin in src/herdr.sh)
 command -v jq >/dev/null 2>&1 || exit 0
 # shellcheck source=src/coalesce.sh
 . "$HERE/src/coalesce.sh"

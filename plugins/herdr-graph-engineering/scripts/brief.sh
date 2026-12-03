@@ -46,7 +46,8 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$agent" ] && [ -n "$file" ] || usage "$USAGE"
-for t in herdr jq; do command -v "$t" >/dev/null 2>&1 || die "MISSING TOOL: $t is not on PATH" 2; done
+command -v jq >/dev/null 2>&1 || die "MISSING TOOL: jq is not on PATH" 2
+herdr_bin || die "$HERDR_BIN_ERROR" 2
 [ -f "$file" ] && [ -r "$file" ] || die "NOT SENT: no readable file at $file" 1
 LC_ALL=C grep -q '[^[:space:]]' "$file" || die "NOT SENT: $file is empty" 1
 bytes="$(($(wc -c <"$file")))"

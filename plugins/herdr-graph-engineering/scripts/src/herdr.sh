@@ -6,7 +6,8 @@
 #   agents_load          -> AGENTS_JSON (array of live agents)
 #   agent_get TARGET     -> AGENT_JSON; returns 1 when the target hosts no agent
 #   screen TARGET SOURCE LINES -> SCREEN_TEXT
-# Works with bash 3.2 (macOS), Linux and WSL on Windows. Needs jq.
+#   herdr_bin            -> HERDR_BIN_FOUND (the binary, found once per process)
+# Works with bash 3.2 (macOS), Linux, WSL and Git Bash on Windows. Needs jq.
 # The variables are read by the scripts that source this file.
 # shellcheck disable=SC2034
 
@@ -34,6 +35,75 @@ need_value() { # flag, number of arguments left
     [ "$2" -ge 2 ] || die "$1 needs a value" 2
 }
 
+# herdr_bin -> HERDR_BIN_FOUND: the herdr binary, found once per process (the one place that looks
+# for it; returns 1 with HERDR_BIN_ERROR when there is none). Order:
+#   1. HERDR_BIN        set by the user; when it is not an executable file, stop (no other herdr)
+#   2. PATH             herdr, then herdr.exe (Windows, Git Bash)
+#   3. HERDR_BIN_PATH   the binary Herdr passes to its panes and plugin commands: the server's own,
+#                       so it comes before the install folders, which may hold another version
+#   4. install folders  ~/.local/bin; on Windows %LOCALAPPDATA%\Programs\Herdr\bin (the TUI
+#                       installer's stable alias), then the newest release folder under
+#                       %USERPROFILE%\.herdr\packages\standalone\releases
+# A Windows path (C:\x) in these variables is converted with cygpath, else wslpath, else to /c/x.
+HERDR_BIN_FOUND=""
+HERDR_BIN_ERROR=""
+
+herdr_posix_path() { # path: a Windows path in the form this shell opens; any other path unchanged
+    local p="${1%$'\r'}" d
+    case "$p" in
+        [A-Za-z]:[\\/]*) ;;
+        *) printf '%s\n' "$p"; return 0 ;;
+    esac
+    if command -v cygpath >/dev/null 2>&1 && cygpath -u "$p" 2>/dev/null; then return 0; fi
+    if command -v wslpath >/dev/null 2>&1 && wslpath -u "$p" 2>/dev/null; then return 0; fi
+    d="$(printf '%s' "${p%%:*}" | tr '[:upper:]' '[:lower:]')"
+    p="${p#?:}"
+    printf '/%s%s\n' "$d" "${p//\\//}"
+}
+
+herdr_exe() { # path: true when it is an executable file
+    [ -n "$1" ] && [ -f "$1" ] && [ -x "$1" ]
+}
+
+herdr_bin() {
+    local c n la up rel searched
+    [ -z "$HERDR_BIN_FOUND" ] || return 0
+    HERDR_BIN_ERROR=""
+    if [ -n "${HERDR_BIN:-}" ]; then
+        c="$(herdr_posix_path "$HERDR_BIN")"
+        herdr_exe "$c" && { HERDR_BIN_FOUND="$c"; return 0; }
+        HERDR_BIN_ERROR="HERDR UNAVAILABLE: HERDR_BIN=$HERDR_BIN is not an executable file. Set HERDR_BIN to the herdr binary, or unset it."
+        return 1
+    fi
+    for n in herdr herdr.exe; do
+        c="$(type -P "$n" 2>/dev/null)" && herdr_exe "$c" && { HERDR_BIN_FOUND="$c"; return 0; }
+    done
+    if [ -n "${HERDR_BIN_PATH:-}" ]; then
+        c="$(herdr_posix_path "$HERDR_BIN_PATH")"
+        herdr_exe "$c" && { HERDR_BIN_FOUND="$c"; return 0; }
+    fi
+    la="" up=""
+    [ -z "${LOCALAPPDATA:-}" ] || la="$(herdr_posix_path "$LOCALAPPDATA")"
+    [ -z "${USERPROFILE:-}" ] || up="$(herdr_posix_path "$USERPROFILE")"
+    rel=""
+    [ -z "$up" ] || rel="$(ls -td "$up"/.herdr/packages/standalone/releases/*/herdr.exe "$up"/.herdr/packages/standalone/releases/*/bin/herdr.exe 2>/dev/null | head -1)"
+    for c in "$HOME/.local/bin/herdr" "$HOME/.local/bin/herdr.exe" \
+        ${la:+"$la/Programs/Herdr/bin/herdr.exe"} ${la:+"$la/Programs/Herdr/bin/herdr"} \
+        ${rel:+"$rel"} ${up:+"$up/.local/bin/herdr.exe"}; do
+        herdr_exe "$c" && { HERDR_BIN_FOUND="$c"; return 0; }
+    done
+    searched="HERDR_BIN (unset); PATH (herdr, herdr.exe); HERDR_BIN_PATH (${HERDR_BIN_PATH:-unset}); $HOME/.local/bin"
+    searched="$searched; %LOCALAPPDATA%\\Programs\\Herdr\\bin (${la:-LOCALAPPDATA unset})"
+    searched="$searched; %USERPROFILE%\\.herdr\\packages\\standalone\\releases (${up:-USERPROFILE unset})"
+    HERDR_BIN_ERROR="HERDR UNAVAILABLE: no herdr binary found. Searched: $searched.
+Fix, one of:
+- Linux, macOS, WSL: install the Herdr TUI: curl -fsSL https://herdr.dev/install.sh | sh
+- Windows: install the Herdr TUI from PowerShell: powershell -ExecutionPolicy Bypass -c \"irm https://herdr.dev/install.ps1 | iex\"
+- Or point HERDR_BIN at the binary. bash, Git Bash: export HERDR_BIN=\"/c/Users/<you>/AppData/Local/Programs/Herdr/bin/herdr.exe\". PowerShell: \$env:HERDR_BIN = \"\$env:LOCALAPPDATA\\Programs\\Herdr\\bin\\herdr.exe\"
+Then start the client in a pane of the Herdr TUI. The Herdr desktop app (herdr-app, on herdr-core) is a separate product with no herdr CLI, agents or worktrees: these plugins do not run in it yet."
+    return 1
+}
+
 # hx [-u NAME]... [NAME=VALUE]... VERB ARGS...: the one way to run the herdr CLI (multi-server plan,
 # phase P1). Every Herdr call of the plugin goes through it; tests/section-hx.sh fails on a bare one.
 # The call goes to exactly one endpoint, chosen here and nowhere else:
@@ -51,6 +121,7 @@ need_value() { # flag, number of arguments left
 # goes to session foo), so a prompt or pane text that is only such a selector is refused too: it
 # would reach another server. herdr reads --machine only before the verb; later it is plain text.
 # -u and NAME=VALUE work as in env (env -u X herdr ...).
+# The binary is herdr_bin's; without one, hx prints HERDR_BIN_ERROR and returns 127.
 # The output, the error output and the exit code are herdr's own.
 hx() {
     local a envs=() sock="" sel
@@ -92,15 +163,17 @@ hx() {
     else
         sock="${HERDR_SOCKET_PATH:-}"
     fi
+    herdr_bin || { printf '%s\n' "$HERDR_BIN_ERROR" >&2; return 127; }
     if [ -n "$sock" ]; then
-        env -u HERDR_SESSION -u HC_SOCKET -u HC_SESSION ${envs[@]+"${envs[@]}"} HERDR_SOCKET_PATH="$sock" herdr "$@"
+        env -u HERDR_SESSION -u HC_SOCKET -u HC_SESSION ${envs[@]+"${envs[@]}"} HERDR_SOCKET_PATH="$sock" "$HERDR_BIN_FOUND" "$@"
     else
-        env -u HC_SOCKET -u HC_SESSION ${envs[@]+"${envs[@]}"} herdr "$@"
+        env -u HC_SOCKET -u HC_SESSION ${envs[@]+"${envs[@]}"} "$HERDR_BIN_FOUND" "$@"
     fi
 }
 
 herdr_call() {
     local errfile err
+    herdr_bin || { HC_RC=127; HC_OUT="$HERDR_BIN_ERROR"; HC_JSON=0; return 0; }
     errfile="$(mktemp "${TMPDIR:-/tmp}/herdr-call.XXXXXX")" || die "could not create a temporary file"
     HC_OUT="$(hx "$@" 2>"$errfile")"
     HC_RC=$?
@@ -109,6 +182,7 @@ herdr_call() {
         [ -n "$err" ] && HC_OUT="$err"
     fi
     rm -f "$errfile"
+    HC_OUT="${HC_OUT//$'\r'/}" # a Windows herdr may end its lines with CRLF
     if printf '%s' "$HC_OUT" | jq -e 'type == "object"' >/dev/null 2>&1; then
         HC_JSON=1
     else
