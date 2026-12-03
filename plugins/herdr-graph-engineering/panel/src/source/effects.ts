@@ -144,6 +144,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
   const env = opt.env ?? process.env;
   const reporters = new Set<(message: string) => void>();
   const retrying = new Set<string>();
+  /** D7: a failed write of panel-ui.json is said once; the choice still holds in memory. */
+  let saveFailed = false;
 
   /** Runs a command without a shell, after the current frame; resolves with its exit code and output. */
   const run = (cmd: string, args: readonly string[]): Promise<RunResult> =>
@@ -284,8 +286,11 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           // D7: the one file the panel writes, only on t, atomically; the choice stays in memory when it fails
           try {
             writeGraphView(uiStatePath(env), effect.view);
+            saveFailed = false;
             return ok(`graph tab: ${effect.view === 'time' ? 'time view' : 'map'}`);
           } catch (err) {
+            if (saveFailed) return ok(`graph tab: ${effect.view === 'time' ? 'time view' : 'map'}`);
+            saveFailed = true;
             return bad(`graph tab: ${effect.view} (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
           }
         }
