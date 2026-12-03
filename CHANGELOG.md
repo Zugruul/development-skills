@@ -57,8 +57,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-03
+### v0.80.0 — 2026-12-03
 
+- feat(herdr-graph-engineering): panel tab 5 observability with metrics, timeline, audit, events and charts sub-tabs (#755) (`7226fbd8`)
 - test(herdr-graph-engineering): main CI green: plan lanes stay DONE, merge.sh bumps, wider handoff margins (#756) (`f38c0496`)
 
 ### v0.79.0 — 2026-12-03
