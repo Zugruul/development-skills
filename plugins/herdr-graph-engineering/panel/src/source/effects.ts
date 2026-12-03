@@ -13,6 +13,7 @@ import {shellWord, type StartItem} from '../model/start-message.js';
 import type {Lane} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
+import {uiStatePath, writeGraphView} from './ui-state.js';
 
 /** What an effect did: ok only when its command exited 0 (the outcome rule); the line for the footer. */
 export interface Outcome {
@@ -58,6 +59,7 @@ function mockLine(effect: Effect): string {
       // the panel never calls gh: new GitHub facts come from the facts cache, through the engine
       case 'refresh': return 'mock: ghfacts.sh request (the engine loop fetches and ticks; the panel calls no gh)';
       case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
+      case 'saveView': return `mock: graph tab view ${effect.view} (not saved in --mock)`;
     }
 }
 
@@ -277,6 +279,15 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           if (!effect.owner) return bad(noOwner(effect.item));
           const {code} = await run('herdr', ['agent', 'prompt', effect.owner, effect.message]);
           return code === 0 ? ok(`started "${effect.item.title}" with ${effect.owner}`) : bad(`could not reach ${effect.owner} (exit ${code}); start it in its chat`);
+        }
+        case 'saveView': {
+          // D7: the one file the panel writes, only on t, atomically; the choice stays in memory when it fails
+          try {
+            writeGraphView(uiStatePath(env), effect.view);
+            return ok(`graph tab: ${effect.view === 'time' ? 'time view' : 'map'}`);
+          } catch (err) {
+            return bad(`graph tab: ${effect.view} (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
         }
         case 'refresh': {
           // the panel never calls gh and never ticks: it only asks the engine loop, which honours

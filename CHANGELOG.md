@@ -57,6 +57,22 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.77.2 — 2026-12-03
+
+- fix(herdr-graph-engineering): flow hotfix 5: steer-unread clears, user skip before start, close withdraws questions, auto-close by done check, test state guard (#751) (`b447294c`)
+
+### v0.77.1 — 2026-12-03
+
+- fix(herdr-graph-engineering): action items no longer pile up under NEEDS YOU (#750) (`1b2eb735`)
+
+### v0.77.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): review summary table for the orchestrator and the panel (#748) (`a802a474`)
+
+### v0.76.1 — 2026-12-03
+
+- fix(herdr-graph-engineering): flow hotfix 4: assert brief, queued start race, reply format and once-only replies, stalled starts, AFK no-post skip, retry clock, unconfirmed entries (#747) (`255b4507`)
+
 ### v0.76.0 — 2026-12-03
 
 - feat(herdr-graph-engineering): panel draws Mermaid diagrams in the terminal; v shows the lane graph as boxes (#746) (`0a46eaee`)

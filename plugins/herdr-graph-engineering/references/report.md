@@ -30,3 +30,20 @@ WORKING (1)
 ## Measuring
 
 When the user asks how the lanes went overall, run `bash "<plugin>/scripts/measure.sh" --repo <dir>` for each repository and print it in a code block: per lane the outcome, minutes, retries, questions and failures; totals per pattern. Point out what stands out (a pattern that always needs the user, retries that run out) and let the user decide what to change.
+
+## A finished review
+
+When a review node records (`pass`, `changes` or `fail`, the event `finished-<result>` of a `reviewer` or `pr-reviewer` node), the report shows its summary block. Write the TL;DR line first, then print the output of `bash "<plugin>/scripts/review-table.sh" --repo <dir> --lane <lane> --node <node>` as it is: do not rebuild, reorder or shorten it. It holds the repository, the lane, the node and round, what was reviewed (the pull request or the file, at its head commit), the verdict and the counts per severity, what the engine does next (for example `review asked for changes, retry plan 1/2`), and the findings table:
+
+```text
+Review finished: repository `development-skills` · lane `multi-server` · node `review`, round 1
+Reviewed: file `<report path>` at `0a46eaee`
+Verdict: changes · 2 critical, 6 major, 0 minor
+Next: review asked for changes, retry plan 1/2
+
+| # | Severity | Finding |
+| --- | --- | --- |
+| 1 | critical | Endpoint identity can select the wrong server |
+```
+
+The block comes from the reviewer's `<report>.summary.json` (`review-brief.md`, "Summary table"). Without that file it falls back to the report's `### ` headings and `Severity:` lines, and its last line says it fell back: keep that line. An event carries no text of an agent (`notify.sh`), so the script reads the block; the panel shows the same table under "Last review" in the lane's info tab.

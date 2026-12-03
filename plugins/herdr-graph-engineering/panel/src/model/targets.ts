@@ -11,7 +11,8 @@ import {detailBodyRows, popupTextWidth, popupWidth, type PanelLayout} from './la
 import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
 import type {Extent, Popup} from '../state/update.js';
 import {DISMISS_MARK, SEND_MARK, START_MARK, type Row} from './rows.js';
-import {reportView} from './detail-lines.js';
+import {graphHead, reportView, type GraphView} from './detail-lines.js';
+import {switchAt} from './flow.js';
 import type {ReportDoc} from './report-doc.js';
 import {approvalBanners, bannerLines, CHOICES_LEFT, optionButtons, optionLines, placeButtons, type PlacedButton} from './approval.js';
 
@@ -188,6 +189,8 @@ export interface TargetState {
   readonly fileCursor?: number;
   /** The report tab shows mermaid source, not drawings (v). */
   readonly mermaidSource?: boolean;
+  /** The graph tab's view: its map │ time switch is a target. */
+  readonly graphView?: GraphView;
 }
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
@@ -217,6 +220,13 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
     return null;
   }
   const bodyTop = d.top + 3;
+  // the graph tab's map │ time switch: the right edge of the first line under the goal and the questions
+  if (state.tab === 'graph' && ctx.lane && line >= bodyTop && (state.graphView ?? 'map') !== 'boxes') {
+    const head = graphHead(ctx.lane, d.width).length;
+    const scroll = state.mode === 'detail' ? state.detailScroll : 0;
+    const view = scroll + line - bodyTop === head ? switchAt(col - d.left, d.width) : null;
+    return view ? {line, from: d.left + (view === 'map' ? d.width - 10 : d.width - 4), to: d.left + (view === 'map' ? d.width - 7 : d.width), intent: {type: 'graphView', view}} : null;
+  }
   if (state.tab === 'report' && ctx.lane && line >= bodyTop) {
     // the approval banners (model/approval.ts) sit above the file line; the report view draws the same lines
     const marks = {real: ctx.real ?? NO_REAL, pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS, mermaidSource: state.mermaidSource ?? false};
@@ -300,6 +310,7 @@ export function popupButtons(popup: Popup): Button[] {
     case 'answer': return popup.sending ? [{text: '[Esc hide]', intent: {type: 'back'}}] : [{text: '[Enter send]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'pick': return [{text: '[Enter answer]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'outline': return [{text: '[Enter jump]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
+    case 'rounds': return [{text: '[Enter open lane history]', intent: {type: 'submit'}}, {text: '[Esc close]', intent: {type: 'back'}}];
     default: return [];
   }
 }
@@ -333,7 +344,7 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
   const choiceRows = placeButtons(choices, tw);
   let content: number;
   switch (p.kind) {
-    case 'help': case 'alerts': case 'stats': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
+    case 'help': case 'alerts': case 'stats': case 'why': case 'rounds': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
     case 'confirm': content = 1 + confirmLines(p.verb, tw).length + 1; break;
     case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3 + choiceRows.length; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
@@ -349,7 +360,7 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
   const box = popupBox(state, ctx, columns);
   if (!box) return null;
   const inside = line >= box.top && line < box.top + box.height && col >= box.left && col < box.left + box.width;
-  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' || state.popup?.kind === 'stats' ? 'close' : null;
+  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' || state.popup?.kind === 'stats' || state.popup?.kind === 'why' || state.popup?.kind === 'rounds' ? 'close' : null;
   const choiceRow = box.choiceLine >= 0 ? box.choiceRows[line - box.choiceLine] : undefined;
   if (choiceRow) {
     const b = choiceRow.find((x) => col >= box.textLeft + x.from && col < box.textLeft + x.to);

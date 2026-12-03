@@ -16,10 +16,11 @@ import {bannerLines} from './approval.js';
 import {slowNode} from './stats.js';
 import {timeLines} from './time-lines.js';
 import {laneBoxes} from './mermaid.js';
+import {mapLines, viewSwitch} from './flow.js';
 import {REPORT_MAX} from '../source/bounded-read.js';
 
-/** The graph tab's view: its node list with the boxes and the selected node under it, or the time view (key t, model/time-lines.ts). */
-export type GraphView = 'nodes' | 'time';
+/** The graph tab's view: the lane flow map (model/flow.ts, the default) or the time view (key t, model/time-lines.ts); the boxes and the selected node always follow it. */
+export type GraphView = 'map' | 'time';
 
 /** What a detail tab needs besides the lane: the graph tab's view, and the lanes shown (the slow-node median). */
 export interface DetailOpts {
@@ -27,6 +28,10 @@ export interface DetailOpts {
   /** The node the user selected in the graph tab's boxes (click, < >); null: the current or last-run node. */
   readonly graphNode?: string | null;
   readonly peers?: readonly Lane[];
+  /** The detail's body rows: the tall map drops lines in its order to fit them. */
+  readonly height?: number;
+  /** The map's station cursor (an index into flowOf(lane).stations). */
+  readonly station?: number;
   /** The report tab's shown file as read (source/report-reader.ts). */
   readonly report?: ReportDoc | null;
   /** The report tab shows a mermaid fence's source, not its drawing (key v). */
@@ -101,6 +106,31 @@ function nodeLines(n: GraphNode, depth: number, now: string, width: number, slow
 
 /** The goal line on top, then the question in full, then the graph: the question is never below a long graph. */
 function graphLines(lane: Lane, now: string, width: number, opts: DetailOpts = {}): Line[] {
+  const out = graphHead(lane, width);
+  if (opts.graphView === 'time') out.push([seg(' '.repeat(Math.max(0, width - 10))), ...viewSwitch('time')], ...timeLines(lane, now, width, opts.peers ?? []));
+  // the map: the lane flow, every station of its state machine (the node rows of before are its stations)
+  else out.push(...mapLines(lane, now, width, mapHeight(out.length, opts.height), opts.station ?? -1));
+  return [...out, ...boxesAndNode(lane, now, width, opts)];
+}
+
+/** Under the map or the time view: a blank margin, the lane graph as boxes, a blank margin, the selected node's details. */
+function boxesAndNode(lane: Lane, now: string, width: number, opts: DetailOpts): Line[] {
+  const sel = selectedNode(lane, opts.graphNode ?? null);
+  if (!sel) return [];
+  const boxes = laneBoxes(lane.nodes, width, sel.node);
+  const out: Line[] = [[]];
+  if (boxes) out.push(...fitSegs([seg('graph (click a box or < > to select a node)', 'dim')], width, 2), ...boxes);
+  else out.push(...fitSegs([seg(`the boxes do not fit ${width} columns: the graph as text`, 'dim')], width, 2), ...nodeListLines(lane, now, width, opts.peers ?? []));
+  return [...out, [], ...nodeDetail(lane, sel, now, width)];
+}
+
+/** The rows the map may use: the body rows under the goal and the questions, at least 8. */
+export function mapHeight(head: number, height: number | undefined): number {
+  return Math.max(8, (height ?? 40) - head);
+}
+
+/** The goal line and the questions in full: the lines above the graph tab's view. */
+export function graphHead(lane: Lane, width: number): Line[] {
   const out: Line[] = [];
   if (lane.goal) out.push(...fitSegs([seg(`◎ ${lane.goal.node}: ${lane.goal.text}`, 'cyan')], width, 2), []);
   const requests = openRequests(lane);
@@ -117,17 +147,6 @@ function graphLines(lane: Lane, now: string, width: number, opts: DetailOpts = {
   } else if (laneReason(lane)) {
     out.push([seg('Needs you', 'red', true)], ...fitSegs([seg(laneReason(lane), 'red')], width), []);
   }
-  if (opts.graphView === 'time') return [...out, ...timeLines(lane, now, width, opts.peers ?? [])];
-  const d = depths(lane.nodes);
-  const peers = opts.peers ?? [];
-  for (const n of lane.nodes) out.push(...nodeLines(n, d.get(n.node) ?? 0, now, width, slowNode(lane, n, peers, now) !== null));
-  const sel = selectedNode(lane, opts.graphNode ?? null);
-  if (!sel) return out;
-  const boxes = laneBoxes(lane.nodes, width, sel.node);
-  out.push([]);
-  if (boxes) out.push([seg('graph (click a box or < > to select a node)', 'dim')], ...boxes);
-  else out.push(...fitSegs([seg(`the boxes do not fit ${width} columns: the node list above is the graph`, 'dim')], width, 2));
-  out.push([], ...nodeDetail(lane, sel, now, width));
   return out;
 }
 
@@ -145,8 +164,10 @@ const HISTORY_SHOWN = 5;
 
 /** "Node: impl": the selected node's facts, its links (a click opens them) and its last history lines. */
 function nodeDetail(lane: Lane, n: GraphNode, now: string, width: number): Line[] {
-  const fact = (k: string, v: Seg[]): Line[] => fitSegs([seg(k.padEnd(9), 'grey'), ...v], width, 9);
-  const out: Line[] = [[seg('Node: ', 'grey', true), seg(n.node, STATUS_COLOR[n.status], true)]];
+  // a narrow pane: the key, then its value, with no column for the keys
+  const key = width < 30 ? 0 : 9;
+  const fact = (k: string, v: Seg[]): Line[] => fitSegs([seg(key ? k.padEnd(key) : `${k} `, 'grey'), ...v], width, key || 2);
+  const out: Line[] = fitSegs([seg('Node: ', 'grey', true), seg(n.node, STATUS_COLOR[n.status], true)], width, 2);
   out.push(...fact('status', [seg(`${nodeMark(n)} ${n.status}`, STATUS_COLOR[n.status])]));
   if (n.result) out.push(...fact('result', [seg(n.result)]));
   out.push(...fact('retries', [seg(String(n.retries))]));
@@ -175,6 +196,12 @@ function nodeDetail(lane: Lane, n: GraphNode, now: string, width: number): Line[
     }
   }
   return out;
+}
+
+/** The node rows of the list before PR 6, kept for the boxes' fallback and tests. */
+export function nodeListLines(lane: Lane, now: string, width: number, peers: readonly Lane[] = []): Line[] {
+  const d = depths(lane.nodes);
+  return lane.nodes.flatMap((n) => nodeLines(n, d.get(n.node) ?? 0, now, width, slowNode(lane, n, peers, now) !== null));
 }
 
 /** Lines of the report tab above the file's text: the file line (‹ 1/2 › node path) and a blank line. */
@@ -296,7 +323,44 @@ function infoLines(lane: Lane, now: string, width: number): Line[] {
   ];
   for (const p of lane.prs) out.push(...fact('PR', `${prLabel(p)}  ${p.url}${p.error ? `  (${p.error})` : ''}`, PR_COLOR[prTone(p)]));
   for (const a of lane.attention) out.push(...fact('!', a, 'amber'));
+  out.push(...reviewLines(lane, width));
   out.push([], [seg('idea', 'grey')], ...fitSegs([seg(`  ${lane.idea}`)], width, 2));
+  return out;
+}
+
+type Tone = Parameters<typeof seg>[1];
+const SEVERITY_TONE: Record<string, Tone> = {critical: 'red', major: 'amber', minor: 'grey'};
+const VERDICT_TONE: Record<string, Tone> = {pass: 'green', changes: 'amber', fail: 'red'};
+
+/**
+ * "Last review": the lane's newest review summary (view.json "review", the reviewer's summary
+ * file): node and round, verdict and counts, what was reviewed, one line per finding, then the
+ * earlier rounds' findings with their verdict. None: no lines.
+ */
+export function reviewLines(lane: Lane, width: number): Line[] {
+  const r = lane.review;
+  if (!r) return [];
+  const count = (s: 'critical' | 'major' | 'minor'): number => r.counts?.[s] ?? r.findings.filter((f) => f.severity.toLowerCase() === s).length;
+  const head = `${r.node || 'review'}${r.round !== null ? `, round ${r.round}` : ''}`;
+  const out: Line[] = [[], [seg('Last review', 'grey', true)]];
+  out.push(...fitSegs([seg(`  ${head} · `), seg(r.verdict || '?', VERDICT_TONE[r.verdict]),
+    seg(` · ${count('critical')} critical, ${count('major')} major, ${count('minor')} minor`, 'grey')], width, 4));
+  const target = r.pr || r.file;
+  if (target) out.push(...fitSegs([seg(`  ${target}`, 'blue'), seg(r.head ? ` at ${r.head.slice(0, 8)}` : '', 'grey')], width, 4));
+  if (!r.findings.length) out.push([seg('  No findings.', 'green')]);
+  r.findings.forEach((f, i) => {
+    const n = `${f.n ?? i + 1}`.padStart(3);
+    const sev = (f.severity || '?').padEnd(9);
+    out.push(...fitSegs([seg(`${n} `, 'dim'), seg(sev, SEVERITY_TONE[f.severity.toLowerCase()]), seg(` ${f.title}`)], width, 14));
+  });
+  if (r.earlier.length) {
+    out.push([seg('  Earlier rounds', 'grey')]);
+    r.earlier.forEach((f, i) => {
+      const n = `${f.n ?? i + 1}`.padStart(3);
+      const tone: Tone = f.verdict === 'fixed' ? 'green' : f.verdict === 'not fixed' ? 'red' : 'amber';
+      out.push(...fitSegs([seg(`${n} `, 'dim'), seg((f.verdict || '?').padEnd(12), tone), seg(` ${f.title}`)], width, 17));
+    });
+  }
   return out;
 }
 

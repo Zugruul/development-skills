@@ -42,6 +42,8 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 's': return {type: 'start'};
     case 't': return {type: 'timeView'};
     case 'v': return {type: 'boxes'};
+    case 'w': return {type: 'why'};
+    case 'l': return {type: 'rounds'};
     case '<': return {type: 'nodeStep', delta: -1};
     case '>': return {type: 'nodeStep', delta: 1};
     case 'm': return {type: 'strip'};
@@ -109,8 +111,11 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you; [send]: type its prompt (no Enter)'],
   ['x', 'dismiss a NEEDS YOU title · close a DONE / clear a CLOSED lane'],
   ['z', 'narrow pane: the detail takes the whole pane, or gives the list back'],
-  ['t', 'graph tab: the node list or the time view (run bars on one axis, │ now) · report tab: the outline'],
-  ['< >', 'graph tab: previous, next node of the boxes; a click on a box selects it too'],
+  ['t', 'graph tab: the lane flow map or the time view (run bars, lane states and post-PR steps on one axis, │ now), remembered · report tab: the outline'],
+  ['↑↓ ←→ Enter', 'graph tab map: move the station cursor (tall ↑↓, wide ←→); Enter opens the station: its report, the PR, a check'],
+  ['w', 'graph tab: why the lane is where it is, what the merge waits for'],
+  ['l', 'graph tab: the kept rounds of the station with their causes, and [open lane history]'],
+  ['< >', 'graph tab: previous, next node of the boxes under the map; a click on a box selects it too'],
   ['v', 'report tab: mermaid diagrams drawn or as source'],
   ['m', 'the overview strip above the list: on or off'],
   ['M', 'stats: the numbers of today, each with its source and coverage'],

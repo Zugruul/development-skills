@@ -26,6 +26,8 @@ const START_ROOM = START_MARK.length + 1;
 /** The group labels at the right end of a section header. */
 export const COLLAPSE_MARK = '[collapse]';
 export const EXPAND_MARK = '[expand]';
+/** The columns of the [send] of a grouped need's line: after "› │ ▶ ". */
+export const SEND_COLS = {from: 6, to: 6 + SEND_MARK.length};
 /** Columns a lane head's caret and its space take: a click there folds or unfolds the lane. */
 export const CARET_COLS = 2;
 
@@ -57,12 +59,14 @@ export type Row =
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean}
   /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
   /** prompt: an orchestrator need's first prompt, which the user sends: the title shows [send], not [start]. */
-  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string}
+  /** fold: a grouped orchestrator need (OrchestratorNeed.group): its flip key and whether it is folded; Enter folds or unfolds it. */
+  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string; readonly fold?: {readonly key: string; readonly folded: boolean}}
   /** The answer options of a plan approval question (model/approval.ts), under its NEEDS YOU title: buttons
    * only, line `line` of as many as the options need at the list's width (model/approval.ts optionLines). */
   | {readonly kind: 'choices'; readonly id: string; readonly key: string; readonly qid: number; readonly line: number}
   | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string}
-  | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
+  /** send: a line of a grouped need, with its own [send] (SEND_COLS); a click there types it. */
+  | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly entry: number; readonly index: number; readonly text: string; readonly send?: boolean}
   | {readonly kind: 'lane'; readonly id: string; readonly key: string; readonly lane: Lane; readonly folded: boolean}
   | {readonly kind: 'goal'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
   | {readonly kind: 'chain'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
@@ -179,6 +183,20 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     rows.push({kind: 'header', id: `H${section}`, section, title: SECTION_TITLE[section], count: lanes.length + needs.length,
       collapse: folds.some((f) => !f), expand: folds.some((f) => f)});
     for (const n of needs) {
+      // a grouped need (a lane's action items) is one title, folded by default; unfolded, its text
+      // (the report, once) and one line per item, each with its own [send]
+      if (n.group) {
+        const key = `G${n.session}:${n.id}`;
+        const folded = !opt.flipped.has(key);
+        const title = shortTitle(n.title, n.text);
+        rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${folded ? '▸' : '▾'} ${title}`, opt.width - 4 - START_ROOM),
+          dismiss: {kind: 'orch', session: n.session, id: n.id}, fold: {key, folded}});
+        if (folded) continue;
+        const detail = n.session === 'graph' ? n.text : `${n.session}: ${n.text}`;
+        wrap(detail, opt.width - 2).forEach((text, i) => rows.push({kind: 'orch', id: `O${n.session}:${n.id}~${i}`, session: n.session, text}));
+        n.prompts.forEach((p, i) => rows.push({kind: 'prompt', id: `O${n.session}:${n.id}:${i}`, session: n.session, entry: n.id, index: i, text: p, send: true}));
+        continue;
+      }
       // the title line with its [x] at the right end, then what the user must do
       const title = shortTitle(n.title, n.text);
       rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${title}`, opt.width - 4 - START_ROOM), dismiss: {kind: 'orch', session: n.session, id: n.id},
