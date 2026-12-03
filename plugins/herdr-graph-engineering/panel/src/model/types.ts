@@ -351,6 +351,14 @@ export interface CostRun extends Omit<CostSum, 'cost'> {
   readonly partial: boolean;
 }
 
+/** A graph loop that ran more than once (costs.sh): the retry edge from -> to, how often it fired, the nodes on its path. */
+export interface CostLoop {
+  readonly from: string;
+  readonly to: string;
+  readonly fired: number;
+  readonly nodes: readonly string[];
+}
+
 /** An agent whose usage could not be read, and why. */
 export interface CostMissing {
   readonly name: string;
@@ -365,6 +373,10 @@ export interface LaneCosts {
   readonly until: string | null;
   readonly prices: {readonly date: string; readonly source: string};
   readonly runs: readonly CostRun[];
+  /** The usage after the last agent run ended, up to DONE (merge, bump, ...); in the total. Zero in an older cache. */
+  readonly rest: CostSum;
+  /** Each retry edge that fired: fired times, so the loop ran fired + 1 rounds over its nodes. Empty in an older cache. */
+  readonly loops: readonly CostLoop[];
   readonly missing: readonly CostMissing[];
   readonly afterDone: {readonly tokens: Tokens; readonly cost: number};
   readonly orchestrator: {readonly sessions: number; readonly lane: CostSum; readonly shared: CostSum; readonly rule: string};
