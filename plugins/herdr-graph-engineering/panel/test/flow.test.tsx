@@ -351,3 +351,14 @@ test('a 30-node lane: the map and the time view render in at most 10 ms each (af
     assert.ok(c - b <= 10, `time view at ${width}: ${(c - b).toFixed(1)} ms`);
   }
 });
+
+test('station keys: ↑ at the first station and ↓ at the last scroll the detail as before', () => {
+  const lane = one(entry());
+  const ctx = ctxFor(lane);
+  const [up] = update({...INITIAL, mode: 'detail', tab: 'graph', cursorId: 'L', station: 0, detailScroll: 3}, {type: 'move', delta: -1}, ctx);
+  assert.equal(up.station, 0);
+  assert.equal(up.detailScroll, 2, 'scrolls up one line');
+  const [down] = update({...INITIAL, mode: 'detail', tab: 'graph', cursorId: 'L', station: 13, detailScroll: 3}, {type: 'move', delta: 1}, ctx);
+  assert.equal(down.station, 13);
+  assert.equal(down.detailScroll, 4, 'scrolls down one line');
+});
