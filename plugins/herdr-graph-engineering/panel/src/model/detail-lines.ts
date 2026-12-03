@@ -242,7 +242,44 @@ function infoLines(lane: Lane, now: string, width: number): Line[] {
   ];
   for (const p of lane.prs) out.push(...fact('PR', `${prLabel(p)}  ${p.url}${p.error ? `  (${p.error})` : ''}`, PR_COLOR[prTone(p)]));
   for (const a of lane.attention) out.push(...fact('!', a, 'amber'));
+  out.push(...reviewLines(lane, width));
   out.push([], [seg('idea', 'grey')], ...fitSegs([seg(`  ${lane.idea}`)], width, 2));
+  return out;
+}
+
+type Tone = Parameters<typeof seg>[1];
+const SEVERITY_TONE: Record<string, Tone> = {critical: 'red', major: 'amber', minor: 'grey'};
+const VERDICT_TONE: Record<string, Tone> = {pass: 'green', changes: 'amber', fail: 'red'};
+
+/**
+ * "Last review": the lane's newest review summary (view.json "review", the reviewer's summary
+ * file): node and round, verdict and counts, what was reviewed, one line per finding, then the
+ * earlier rounds' findings with their verdict. None: no lines.
+ */
+export function reviewLines(lane: Lane, width: number): Line[] {
+  const r = lane.review;
+  if (!r) return [];
+  const count = (s: 'critical' | 'major' | 'minor'): number => r.counts?.[s] ?? r.findings.filter((f) => f.severity.toLowerCase() === s).length;
+  const head = `${r.node || 'review'}${r.round !== null ? `, round ${r.round}` : ''}`;
+  const out: Line[] = [[], [seg('Last review', 'grey', true)]];
+  out.push(...fitSegs([seg(`  ${head} · `), seg(r.verdict || '?', VERDICT_TONE[r.verdict]),
+    seg(` · ${count('critical')} critical, ${count('major')} major, ${count('minor')} minor`, 'grey')], width, 4));
+  const target = r.pr || r.file;
+  if (target) out.push(...fitSegs([seg(`  ${target}`, 'blue'), seg(r.head ? ` at ${r.head.slice(0, 8)}` : '', 'grey')], width, 4));
+  if (!r.findings.length) out.push([seg('  No findings.', 'green')]);
+  r.findings.forEach((f, i) => {
+    const n = `${f.n ?? i + 1}`.padStart(3);
+    const sev = (f.severity || '?').padEnd(9);
+    out.push(...fitSegs([seg(`${n} `, 'dim'), seg(sev, SEVERITY_TONE[f.severity.toLowerCase()]), seg(` ${f.title}`)], width, 14));
+  });
+  if (r.earlier.length) {
+    out.push([seg('  Earlier rounds', 'grey')]);
+    r.earlier.forEach((f, i) => {
+      const n = `${f.n ?? i + 1}`.padStart(3);
+      const tone: Tone = f.verdict === 'fixed' ? 'green' : f.verdict === 'not fixed' ? 'red' : 'amber';
+      out.push(...fitSegs([seg(`${n} `, 'dim'), seg((f.verdict || '?').padEnd(12), tone), seg(` ${f.title}`)], width, 17));
+    });
+  }
   return out;
 }
 
