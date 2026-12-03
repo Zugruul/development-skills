@@ -637,7 +637,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       const url = row?.kind === 'pr' ? row.url : lane?.prs[0]?.url;
       return url ? [state, {type: 'openUrl', url}] : [{...state, message: 'no pull request here'}, null];
     }
-    case 'refresh': return [{...state, message: 'refresh requested'}, {type: 'refresh'}];
+    case 'refresh': return [state, {type: 'refresh'}];
     case 'close':
       if (row?.kind === 'title' && state.mode === 'list') return dismissOf(state, row, ctx);
       if (!lane || !(lane.section === 'done' || lane.section === 'closed')) {
