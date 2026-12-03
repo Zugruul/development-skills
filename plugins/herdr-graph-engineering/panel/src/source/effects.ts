@@ -306,6 +306,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         }
         case 'saveLayout': {
           // the map layout control: the same file as D7, atomically; the choice stays in memory when it fails
+          // a later storage epoch (multi-server P1): the panel writes nothing, checked at the click
+          if (!epochOk(env)) return bad(`map layout: ${effect.layout} (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)`);
           try {
             writeMapLayout(uiStatePath(env), effect.layout);
             saveFailed = false;
