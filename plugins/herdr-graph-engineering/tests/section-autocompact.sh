@@ -222,6 +222,37 @@ check "status: the global override" "GLOBAL SETTINGS CLAUDE_AUTOCOMPACT_PCT_OVER
 check "status: the fix for the global settings" "remove it from the env block there" "$out"
 check "status writes nothing in the global settings" '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"40"}}' "$(jq -c . "$A_HOME/.claude/settings.json")"
 
+echo "== autocompact: the written file is never committed, a committed one is never changed =="
+A_GI="$A_TMP/girepo"
+git init -q -b main "$A_GI" && git -C "$A_GI" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+out="$(ac bash "$AC" on --dir "$A_GI" 2>&1)"; rc=$?
+check_rc "on in a repository succeeds" 0 "$rc"
+check "git ignores the written file" "ignored" "$(git -C "$A_GI" check-ignore -q .claude/settings.local.json && echo ignored || echo tracked)"
+check "through the repository's local exclude file, never a committed .gitignore" "/.claude/settings.local.json" "$(cat "$A_GI/.git/info/exclude" 2>&1)"
+check "no .gitignore appears" "no" "$([ -e "$A_GI/.gitignore" ] && echo yes || echo no)"
+check "git sees no change to commit" "[]" "[$(git -C "$A_GI" status --porcelain 2>&1)]"
+check "it says so" "ignored" "$out"
+ac bash "$AC" on 35 --dir "$A_GI" >/dev/null 2>&1
+check "the exclude line is added once" "1" "$(grep -c 'settings.local.json' "$A_GI/.git/info/exclude")"
+mkdir -p "$A_GI/sub"
+ac bash "$AC" on --dir "$A_GI/sub" >/dev/null 2>&1
+check "a subfolder of the repository gets its own exclude line" "/sub/.claude/settings.local.json" "$(cat "$A_GI/.git/info/exclude")"
+check "and git sees no change there either" "[]" "[$(git -C "$A_GI" status --porcelain 2>&1)]"
+A_TR="$A_TMP/trrepo"
+git init -q -b main "$A_TR"
+mkdir -p "$A_TR/.claude" && printf '{"env":{"FOO":"1"}}\n' >"$A_TR/.claude/settings.local.json"
+git -C "$A_TR" add -A && git -C "$A_TR" -c user.name=t -c user.email=t@t commit -q -m init
+out="$(ac bash "$AC" on --dir "$A_TR" 2>&1)"; rc=$?
+check_rc "on: a settings.local.json the repository commits is refused" 1 "$rc"
+check "on: it says the file is committed" "committed" "$out"
+check "on: the committed file stays as it was" '{"env":{"FOO":"1"}}' "$(jq -c . "$A_TR/.claude/settings.local.json")"
+check "on: no backup beside it" "0" "$(find "$A_TR/.claude" -name '*.bak.*' | wc -l | tr -d ' ')"
+printf '{"env":{"FOO":"1","CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"40"}}\n' >"$A_TR/.claude/settings.local.json"
+git -C "$A_TR" -c user.name=t -c user.email=t@t commit -q -am set
+out="$(ac bash "$AC" off --dir "$A_TR" 2>&1)"; rc=$?
+check_rc "off: a committed settings.local.json is refused too" 1 "$rc"
+check "off: the committed file stays as it was" "40" "$(jq -r '.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE' "$A_TR/.claude/settings.local.json")"
+
 echo "== autocompact: the auto-compact skill =="
 SK="$PLUGIN/skills/auto-compact/SKILL.md"
 sk="$(cat "$SK" 2>/dev/null)"
@@ -247,6 +278,20 @@ check "orchestrate: asks when check is not ON" "Compact at 40% (Recommended)" "$
 check "orchestrate: the answer is a standing answer" "standing answer" "$OS"
 check "orchestrate: not after a compaction" "Do not ask it after a compaction" "$OS"
 check "orchestrate: points at the skill" "herdr-graph-engineering:auto-compact" "$OS"
+check "orchestrate: the check never writes" "The check writes nothing" "$OS"
+check "orchestrate: only the user's own yes in this chat writes" "only the user's own yes in this chat" "$OS"
+check "orchestrate: no answer, a timeout or AFK keep the default" "No answer, a timeout, a dismissed dialog or AFK keep the default and write nothing" "$OS"
+check "orchestrate: a standing answer only skips the question" "A standing answer only skips the question" "$OS"
+check "orchestrate: never asked in a lane agent" "Only the orchestrator asks it" "$OS"
+check "auto-compact: opt-in, only on the user's command" "Opt-in" "$sk"
+check "auto-compact: never from AFK or a standing answer" "never from AFK, a timeout or a standing answer" "$sk"
+check "auto-compact: names the exclude file" ".git/info/exclude" "$sk"
+check "auto-compact: refuses a committed file" "committed" "$sk"
+rd="$(cat "$PLUGIN/README.md")"
+check "README: auto-compact is opt-in" "opt-in" "$rd"
+check "README: where it writes" ".claude/settings.local.json" "$rd"
+check "README: never the global settings" "never ~/.claude/settings.json" "$rd"
+check "the repository ignores a written settings.local.json" ".claude/settings.local.json" "$(cat "$PLUGIN/../../.gitignore")"
 check_rc "orchestrate: under 25,000 bytes" 0 "$([ "$(wc -c <"$PLUGIN/skills/orchestrate/SKILL.md")" -lt 25000 ] && echo 0 || echo 1)"
 
 rm -rf "$A_TMP"
