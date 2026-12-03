@@ -15,15 +15,17 @@ import {reportFiles, type ReportFile} from './targets.js';
 import {bannerLines} from './approval.js';
 import {slowNode} from './stats.js';
 import {timeLines} from './time-lines.js';
-import {drawGraph, laneGraph} from './mermaid.js';
+import {laneBoxes} from './mermaid.js';
 import {REPORT_MAX} from '../source/bounded-read.js';
 
-/** The graph tab's view: its node list, the time view (key t, model/time-lines.ts) or the boxes (key v, model/mermaid.ts). */
-export type GraphView = 'nodes' | 'time' | 'boxes';
+/** The graph tab's view: its node list with the boxes and the selected node under it, or the time view (key t, model/time-lines.ts). */
+export type GraphView = 'nodes' | 'time';
 
 /** What a detail tab needs besides the lane: the graph tab's view, and the lanes shown (the slow-node median). */
 export interface DetailOpts {
   readonly graphView?: GraphView;
+  /** The node the user selected in the graph tab's boxes (click, < >); null: the current or last-run node. */
+  readonly graphNode?: string | null;
   readonly peers?: readonly Lane[];
   /** The report tab's shown file as read (source/report-reader.ts). */
   readonly report?: ReportDoc | null;
@@ -116,10 +118,62 @@ function graphLines(lane: Lane, now: string, width: number, opts: DetailOpts = {
     out.push([seg('Needs you', 'red', true)], ...fitSegs([seg(laneReason(lane), 'red')], width), []);
   }
   if (opts.graphView === 'time') return [...out, ...timeLines(lane, now, width, opts.peers ?? [])];
-  if (opts.graphView === 'boxes') return [...out, [seg('boxes (v: node list)', 'dim')], ...drawGraph(laneGraph(lane.nodes), width)];
   const d = depths(lane.nodes);
   const peers = opts.peers ?? [];
   for (const n of lane.nodes) out.push(...nodeLines(n, d.get(n.node) ?? 0, now, width, slowNode(lane, n, peers, now) !== null));
+  const sel = selectedNode(lane, opts.graphNode ?? null);
+  if (!sel) return out;
+  const boxes = laneBoxes(lane.nodes, width, sel.node);
+  out.push([]);
+  if (boxes) out.push([seg('graph (click a box or < > to select a node)', 'dim')], ...boxes);
+  else out.push(...fitSegs([seg(`the boxes do not fit ${width} columns: the node list above is the graph`, 'dim')], width, 2));
+  out.push([], ...nodeDetail(lane, sel, now, width));
+  return out;
+}
+
+/** The node the graph tab shows in detail: the chosen one, else the running one, else the last started, else the first. */
+export function selectedNode(lane: Lane, chosen: string | null): GraphNode | null {
+  const picked = chosen ? lane.nodes.find((n) => n.node === chosen) : undefined;
+  if (picked) return picked;
+  const running = lane.nodes.findLast((n) => n.status === 'running');
+  if (running) return running;
+  const started = lane.nodes.filter((n) => n.started_at).sort((a, b) => (a.started_at ?? '').localeCompare(b.started_at ?? ''));
+  return started[started.length - 1] ?? lane.nodes.find((n) => n.status !== 'waiting') ?? lane.nodes[0] ?? null;
+}
+
+const HISTORY_SHOWN = 5;
+
+/** "Node: impl": the selected node's facts, its links (a click opens them) and its last history lines. */
+function nodeDetail(lane: Lane, n: GraphNode, now: string, width: number): Line[] {
+  const fact = (k: string, v: Seg[]): Line[] => fitSegs([seg(k.padEnd(9), 'grey'), ...v], width, 9);
+  const out: Line[] = [[seg('Node: ', 'grey', true), seg(n.node, STATUS_COLOR[n.status], true)]];
+  out.push(...fact('status', [seg(`${nodeMark(n)} ${n.status}`, STATUS_COLOR[n.status])]));
+  if (n.result) out.push(...fact('result', [seg(n.result)]));
+  out.push(...fact('retries', [seg(String(n.retries))]));
+  if (n.agent) out.push(...fact('agent', [seg(`${n.agent} (${n.live || 'gone'})`)]));
+  const t = nodeTime(n, now);
+  const times = [n.started_at ? `started ${n.started_at}` : '', n.ended_at ? `ended ${n.ended_at}` : '', t].filter(Boolean).join(' · ');
+  if (times) out.push(...fact('time', [seg(times)]));
+  if (n.needs.length) out.push(...fact('needs', [seg(n.needs.join(', '))]));
+  if (n.retry) out.push(...fact('retry', [seg(`↺ to ${n.retry.to} on ${n.retry.on}`)]));
+  for (const e of lane.nodes.filter((x) => x.retry?.to === n.node)) out.push(...fact('retry in', [seg(`↺ from ${e.node} on ${e.retry?.on ?? ''}`)]));
+  if (n.when) out.push(...fact('if', [seg(n.when)]));
+  if (n.progress) out.push(...fact('progress', [seg(n.progress, 'grey')]));
+  const ref = n.ref.trim();
+  if (ref) {
+    // each URL word and the node's report file open on a click
+    const file = reportFiles(lane).find((f) => f.node === n.node && (f.path === ref || f.path.endsWith(`/${ref}`)));
+    const words = ref.split(/(\s+)/).map((w): Seg => (/^[a-z]+:\/\/\S+$/i.test(w) ? {...seg(w, 'blue'), open: w} : file ? {...seg(w, 'blue'), open: file.path} : seg(w, 'blue')));
+    out.push(...fact(file ? 'report' : 'ref', words));
+  }
+  const mine = lane.recent.filter((l) => new RegExp(`(^|[^\\w-])${n.node.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w-]|$)`).test(l));
+  if (mine.length) {
+    out.push([seg('history', 'grey')]);
+    for (const line of mine.slice(-HISTORY_SHOWN).reverse()) {
+      const {time, text} = splitRecent(line);
+      out.push(...fitSegs([seg(`  ${time || '     '} `, 'dim'), seg(text)], width, 8));
+    }
+  }
   return out;
 }
 

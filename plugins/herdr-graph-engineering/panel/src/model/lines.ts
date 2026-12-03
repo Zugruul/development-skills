@@ -14,6 +14,8 @@ export interface Seg {
   readonly open?: string;
   /** A click steps the report tab's file by this much (its ‹ › arrows). */
   readonly step?: -1 | 1;
+  /** A click selects this node of the lane graph (the graph tab's boxes). */
+  readonly node?: string;
 }
 
 export type Line = readonly Seg[];

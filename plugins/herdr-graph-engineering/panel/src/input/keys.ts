@@ -42,6 +42,8 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 's': return {type: 'start'};
     case 't': return {type: 'timeView'};
     case 'v': return {type: 'boxes'};
+    case '<': return {type: 'nodeStep', delta: -1};
+    case '>': return {type: 'nodeStep', delta: 1};
     case 'm': return {type: 'strip'};
     case 'M': return {type: 'stats'};
     case 'y': return {type: 'submit'};
@@ -108,7 +110,8 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['x', 'dismiss a NEEDS YOU title · close a DONE / clear a CLOSED lane'],
   ['z', 'narrow pane: the detail takes the whole pane, or gives the list back'],
   ['t', 'graph tab: the node list or the time view (run bars on one axis, │ now) · report tab: the outline'],
-  ['v', 'graph tab: the node list or the boxes of the lane graph · report tab: mermaid diagrams drawn or as source'],
+  ['< >', 'graph tab: previous, next node of the boxes; a click on a box selects it too'],
+  ['v', 'report tab: mermaid diagrams drawn or as source'],
   ['m', 'the overview strip above the list: on or off'],
   ['M', 'stats: the numbers of today, each with its source and coverage'],
   ['/', 'filter by name'],

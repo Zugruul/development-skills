@@ -6,7 +6,7 @@ import {laneKey} from '../model/derive.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
 import {CARET_COLS, DISMISS_MARK, groupButtons, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
-import type {GraphView} from '../model/detail-lines.js';
+import {selectedNode, type GraphView} from '../model/detail-lines.js';
 import {choiceRowButtons, itemButtons, laneHeadStart, popupClick, reportFiles, targetAt, type Target} from '../model/targets.js';
 import type {Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
@@ -69,6 +69,8 @@ export interface PanelState {
   readonly graphView: GraphView;
   /** The report tab shows a mermaid fence's source instead of its drawing (v). In memory only. */
   readonly mermaidSource: boolean;
+  /** The node selected in the graph tab's boxes (click, < >), with its lane; null: the current or last-run node. */
+  readonly graphNode: {readonly lane: string; readonly node: string} | null;
   /** The overview strip above the list (m hides it). In memory only. */
   readonly strip: boolean;
 }
@@ -142,6 +144,7 @@ export const INITIAL: PanelState = {
   actionOffset: 0,
   graphView: 'nodes',
   mermaidSource: false,
+  graphNode: null,
   strip: true,
 };
 
@@ -389,19 +392,27 @@ function timeView(state: PanelState, ctx: Context): PanelState {
   return {...state, graphView, detailScroll: 0, message: said};
 }
 
-/**
- * v: the graph tab shows its node list or the boxes of the lane graph; the report tab
- * shows its mermaid diagrams drawn or as source. From the act or info tab it shows the
- * graph tab's boxes. In the list it switches the view the detail (or the preview) shows.
- */
-function boxesView(state: PanelState, ctx: Context): PanelState {
+/** v: the report tab shows its mermaid diagrams drawn or as source. The graph tab draws its boxes inline: there v does nothing. */
+function boxesView(state: PanelState): PanelState {
   if (state.mode === 'detail' && state.tab === 'report') {
     return {...state, mermaidSource: !state.mermaidSource, message: state.mermaidSource ? 'mermaid: drawn' : 'mermaid: source'};
   }
-  if (state.mode === 'detail' && state.tab !== 'graph') return {...state, tab: 'graph', graphView: 'boxes', detailScroll: 0, fileCursor: 0};
-  const graphView: GraphView = state.graphView === 'boxes' ? 'nodes' : 'boxes';
-  const said = state.mode === 'list' && !ctx.layout.detail ? `graph tab: ${graphView === 'boxes' ? 'boxes' : 'node list'}` : '';
-  return {...state, graphView, detailScroll: 0, message: said};
+  return state;
+}
+
+/** The node of the graph tab's boxes the user selected, for this lane only; null: the default (model/detail-lines.ts selectedNode). */
+export function chosenNode(state: PanelState, lane: Lane | null): string | null {
+  return lane && state.graphNode?.lane === laneKey(lane) ? state.graphNode.node : null;
+}
+
+/** < > and a click on a box: select a node of the graph tab's boxes (the node list view only). */
+function nodePick(state: PanelState, intent: Extract<Intent, {type: 'nodeStep' | 'nodeSelect'}>, lane: Lane | null): PanelState {
+  if (!lane || !lane.nodes.length || state.tab !== 'graph' || state.graphView !== 'nodes') return {...state, message: '< > select a node in the graph tab (1)'};
+  if (intent.type === 'nodeSelect') return {...state, graphNode: {lane: laneKey(lane), node: intent.node}, message: ''};
+  const at = lane.nodes.findIndex((n) => n.node === selectedNode(lane, chosenNode(state, lane))?.node);
+  const n = lane.nodes.length;
+  const next = lane.nodes[((at < 0 ? 0 : at + intent.delta) % n + n) % n] as Lane['nodes'][number];
+  return {...state, graphNode: {lane: laneKey(lane), node: next.node}, message: ''};
 }
 
 /** One intent → the next state and, at most, one effect to run. */
@@ -425,7 +436,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   // t is per tab: the outline in the report tab, else the graph tab's node list or time view
   if (intent.type === 'timeView' && state.mode === 'detail' && state.tab === 'report' && lane) return [reportKey(state, {type: 'outline'}, lane, ctx), null];
   if (intent.type === 'timeView') return [timeView(state, ctx), null];
-  if (intent.type === 'boxes') return [boxesView(state, ctx), null];
+  if (intent.type === 'boxes') return [boxesView(state), null];
+  if (intent.type === 'nodeStep' || intent.type === 'nodeSelect') return [nodePick(state, intent, lane), null];
   if (intent.type === 'reportFile' || intent.type === 'heading' || intent.type === 'outline') {
     if (state.mode !== 'detail' || state.tab !== 'report' || !lane) return [{...state, message: ', . { } and t act in the report tab (2)'}, null];
     return [reportKey(state, intent, lane, ctx), null];

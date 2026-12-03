@@ -852,3 +852,59 @@ export function laneGraph(nodes: readonly GraphNode[]): Graph {
     groups: [],
   };
 }
+
+type Cell = {ch: string; s: Seg};
+
+const sameSeg = (a: Seg, b: Seg): boolean =>
+  a.color === b.color && Boolean(a.bold) === Boolean(b.bold) && Boolean(a.inverse) === Boolean(b.inverse) && a.node === b.node;
+
+function cellsOf(l: Line): Cell[] {
+  return l.flatMap((s) => Array.from(s.text).map((ch) => ({ch, s})));
+}
+
+function segsOf(cells: readonly Cell[]): Line {
+  const out: Seg[] = [];
+  for (const c of cells) {
+    const last = out[out.length - 1];
+    if (last && sameSeg(last, c.s)) out[out.length - 1] = {...last, text: last.text + c.ch};
+    else out.push({...c.s, text: c.ch});
+  }
+  return out;
+}
+
+/**
+ * The lane graph drawn as boxes (the graph tab, under its node list), or null when it does
+ * not fit `width` top down (or has over MAX_NODES nodes): the node list is the graph then.
+ * Each box's cells carry its node (a click selects it); the selected box is bold, its label inverse.
+ */
+export function laneBoxes(nodes: readonly GraphNode[], width: number, selected: string | null): Line[] | null {
+  if (!nodes.length || nodes.length > MAX_NODES) return null;
+  const g = laneGraph(nodes);
+  const r = layout(g, 'TD');
+  if ('fail' in r || r.width > Math.max(10, width)) return null;
+  const rows = r.lines.map(cellsOf);
+  for (const n of g.nodes) {
+    const label = boxText(n.text)[0] ?? '';
+    const key = `│ ${label}`;
+    for (let y = 0; y < rows.length; y += 1) {
+      const text = (rows[y] as Cell[]).map((c) => c.ch).join('');
+      const x0 = text.indexOf(key);
+      if (x0 < 0 || ![' ', '│'].includes(text[x0 + key.length] ?? '')) continue;
+      const x1 = text.indexOf('│', x0 + key.length);
+      if (x1 < 0) continue;
+      let bottom = y + 1;
+      while ((rows[bottom]?.[x0]?.ch ?? '') === '│') bottom += 1;
+      const on = n.id === selected;
+      for (let yy = Math.max(0, y - 1); yy <= Math.min(rows.length - 1, bottom); yy += 1) {
+        const row = rows[yy] as Cell[];
+        for (let x = x0; x <= x1 && x < row.length; x += 1) {
+          const c = row[x] as Cell;
+          const inside = yy === y && x > x0 && x < x1;
+          row[x] = {ch: c.ch, s: {...c.s, node: n.id, ...(on ? {bold: true} : {}), ...(on && inside ? {inverse: true} : {})}};
+        }
+      }
+      break;
+    }
+  }
+  return rows.map(segsOf);
+}
