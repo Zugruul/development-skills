@@ -122,6 +122,27 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Find where lane files, agents and gates disagree | `bash scripts/drift.sh` |
 | See how the lanes went | `bash scripts/measure.sh` |
 
+## Stop the engine timer
+
+The engine timer (`engine.sh loop`) runs one tick a minute in the background. One loop runs per user. To stop it, run this command. It starts no other process, so it also works when the machine is out of processes:
+
+```sh
+bash scripts/engine.sh loop --stop
+```
+
+Every loop ends at its next step (about 5 s). Hooks and the panel do not start it again. To start it again:
+
+```sh
+bash scripts/engine.sh loop --start
+```
+
+If the panel stays blank after processes were killed:
+
+1. Stop the timer with `loop --stop`.
+2. If old copies of the plugin still run loops, end them: `pkill -f 'herdr-graph-engineering/[0-9.]*/scripts/(engine|ghfacts)\.sh'`.
+3. Run `bash scripts/engine.sh tick --wait`. It removes a dead tick lock and writes `view.json` again.
+4. Start the timer with `loop --start`.
+
 ## Settings
 
 Every setting is off by default unless the table says so.
