@@ -99,24 +99,59 @@ test('timeline: the time view of the graph tab', () => {
 test('audit: history and decide.sh records, newest first, who acted, the coverage, filters by chip and by kind', () => {
   const l = lane('rate-limit');
   const t = obs(l, 'audit');
-  assert.match(t[0] ?? '', /filter \[all 12\] \[state 3\] \[nodes 4\] \[asks 2\] \[decisions 1\] \[merges 0\]/);
+  assert.match(t[0] ?? '', /filter \[all 12\] \[state 3\] \[nodes 5\] \[asks 2\] \[decisions 1\] \[merges 0\]/);
   assert.ok(t.some((x) => /the last 11 of 14 lines of the lane file/.test(x) && /decide\.sh records: 1/.test(x)), t.join('\n'));
   const first = t.findIndex((x) => /tests: 3 failing/.test(x));
   const oldest = t.findIndex((x) => /queued -> working/.test(x));
   assert.ok(first > 0 && oldest > first, 'newest first');
   assert.ok(t.some((x) => /AFK +decided retry at tests: retry impl/.test(x)), 'a tier 1 record is AFK');
-  assert.ok(t.some((x) => /user +answer: keep the limiter/.test(x)), 'the user answered');
+  assert.ok(t.some((x) => /user +answer by user: keep the limiter/.test(x)), 'the user answered');
   assert.ok(t.some((x) => /engine +state working -> reviewing/.test(x)), 'a state move is the engine');
   const st = obs(l, 'audit', {auditFilter: 'state'});
   assert.equal(st.filter((x) => /^\d\d-\d\d \d\d:\d\d /.test(x)).length, 3, st.join('\n'));
   // a click on a chip filters
   const lines = detailLines(l, 'observe', FIXTURE.now, 80, 0, {obsTab: 'audit'});
   assert.ok(lines[0]?.some((s) => s.filter === 'decisions'), 'the chips carry their filter');
-  assert.deepEqual(auditEntry('2026-11-30T10:00:00Z note: auto-merged PR #3 (bypass: user said "ship it")').kind, 'merges');
-  assert.equal(auditEntry('2026-11-30T10:00:00Z answer: AFK decision by the orchestrator: option 1').who, 'AFK');
   // an older view: the last lines of recent, and it says so
   const old: Lane = {...l, audit: undefined, history_total: undefined, decisions: undefined};
   assert.ok(obs(old, 'audit').some((x) => /n\/a: engine too old: only the last 2 lines/.test(x)));
+});
+
+test('audit: the record prefix decides the kind and who acted, never the words after it', () => {
+  const nodes = ['impl', 'tests', 'review'];
+  const at = (text: string): [string, string] => { const e = auditEntry(`2026-11-30T10:00:00Z ${text}`, nodes); return [e.kind, e.who]; };
+  // answers: the author from "answer by user|afk" only; words like merge, user, AFK in the answer change nothing
+  assert.deepEqual(at('answer by user: merge this now'), ['asks', 'user']);
+  assert.deepEqual(at('answer by user: let AFK decide the rest'), ['asks', 'user']);
+  assert.deepEqual(at('answer by afk: the user said merge'), ['asks', 'AFK']);
+  assert.deepEqual(at('answer: AFK decision by the orchestrator: option 1'), ['asks', ''], 'an older answer has no author');
+  // questions and withdrawals
+  assert.deepEqual(at('question from impl: merge or wait for the user?'), ['asks', '']);
+  assert.deepEqual(at('question 2 put to the user'), ['asks', '']);
+  assert.deepEqual(at('question 1 withdrawn: stale: the PR merged'), ['asks', '']);
+  assert.deepEqual(at('cleanup question withdrawn'), ['asks', '']);
+  // node results and retries
+  assert.deepEqual(at('review asked for changes, retry impl 1/3'), ['nodes', 'engine']);
+  assert.deepEqual(at('tests failed, retry impl 2/3'), ['nodes', 'engine']);
+  assert.deepEqual(at('impl done pass merged the user config'), ['nodes', 'engine']);
+  // merges: only merge.sh and settle records
+  assert.deepEqual(at('note: merged by the user\'s word, checks bypassed: ship it'), ['merges', 'user']);
+  assert.deepEqual(at('note: auto-merged https://github.com/o/r/pull/3 at abc1234'), ['merges', 'engine']);
+  assert.deepEqual(at('settled: the PR merged; nodes not done skipped by merge, open questions withdrawn'), ['merges', 'engine']);
+  assert.deepEqual(at('note: the user wants a merge after AFK'), ['other', ''], 'a free note is no merge and names no actor');
+  assert.deepEqual(at('state working -> merged: PR #3 merged'), ['state', 'engine']);
+  assert.deepEqual(at('plan done pass'), ['other', ''], 'not a node of this lane');
+});
+
+test('metrics: an unknown latest run shows end unknown, not the time of an earlier run', () => {
+  const l = lane('rate-limit');
+  const impl = l.nodes.find((n) => n.node === 'impl');
+  assert.ok(impl);
+  const runs = [{s: '2026-11-30T20:00:00Z', e: null, result: 'unknown'}, {s: '2026-11-30T19:00:00Z', e: '2026-11-30T19:00:10Z', result: 'pass'}];
+  const t = obs({...l, nodes: l.nodes.map((n) => (n.node === 'impl' ? {...n, runs, runs_total: 2} : n))}, 'metrics');
+  const row = t.find((x) => /^ {2}impl +last/.test(x)) ?? '';
+  assert.match(row, /last end unknown/, t.join('\n'));
+  assert.match(row, /max 10s/, 'the known run still counts for the max');
 });
 
 test('events: only this lane\'s notifications, newest first, labelled as notifications; a missing log says so', () => {

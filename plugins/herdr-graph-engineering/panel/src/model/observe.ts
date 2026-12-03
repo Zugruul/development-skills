@@ -87,7 +87,9 @@ function metricsLines(lane: Lane, now: string, width: number): Line[] {
   const runRows: Line[] = hasRuns ? lane.nodes.flatMap((n) => {
     const secs = runsOldest(n).map((r) => runSeconds(r, nowMs)).filter((v): v is number => v !== null);
     if (!n.runs?.length) return row(n.node, 'no run yet', width, 'dim', keyW);
-    const last = secs.length ? secs[secs.length - 1] ?? null : null;
+    // the latest run's own time (runs[0]), before unknown ends are filtered out: an unknown end stays unknown
+    const latest = n.runs[0];
+    const last = latest ? runSeconds(latest, nowMs) : null;
     const med = median(secs);
     const words = [`last ${last === null ? 'end unknown' : seconds(last)}`, med === null ? 'median n/a (under 3)' : `median ${seconds(Math.round(med))}`,
       secs.length ? `max ${seconds(Math.max(...secs))}` : '', runCoverage(n)].filter(Boolean);
@@ -186,27 +188,44 @@ export interface AuditEntry {
   readonly text: string;
 }
 
-const NODE_LINE = /^[\w.-]+ (running|starting|done|failed|skipped|waiting|pass|fail|changes)\b|^[\w.-]+ failed, retry|^[\w.-]+ runs as\b/;
+const MERGE_PREFIX: readonly (readonly [RegExp, AuditEntry['who']])[] = [
+  // merge.sh run --bypass-checks: the lane note with the user's words
+  [/^note: merged by the user's word, checks bypassed: /, 'user'],
+  // merge.sh after a verified auto-merge, and lane.sh settle after the PR merged
+  [/^note: auto-merged /, 'engine'],
+  [/^settled: the PR merged\b/, 'engine'],
+];
 
-/** A history line as an audit entry: its kind from its words, and who acted when the line says it. */
-export function auditEntry(line: string): AuditEntry {
+/**
+ * A history line as an audit entry. Only the record's structured prefix, as lane.sh and merge.sh
+ * write it, decides its kind and who acted; the free words after the prefix never do. `nodes`:
+ * the lane's node names (a node record starts with one).
+ */
+export function auditEntry(line: string, nodes: readonly string[] = []): AuditEntry {
   const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\s+(.*)$/.exec(line);
   const at = m?.[1] ?? '';
   const text = m?.[2] ?? line;
-  const kind: AuditEntry['kind'] = /^state /.test(text) ? 'state'
-    : /\bmerged?\b|\bmerge\b|\bbypass/i.test(text) ? 'merges'
-      : /^(question|answer)\b/.test(text) ? 'asks'
-        : NODE_LINE.test(text) ? 'nodes' : 'other';
-  const who: AuditEntry['who'] = /\bAFK\b|\bby afk\b|\(afk\)/i.test(text) ? 'AFK'
-    : /\buser\b|\bby you\b/i.test(text) ? 'user'
-      : kind === 'state' || kind === 'nodes' || kind === 'merges' ? 'engine' : '';
-  return {at, who, kind, text};
+  const entry = (kind: AuditEntry['kind'], who: AuditEntry['who']): AuditEntry => ({at, who, kind, text});
+  // lane.sh: "state <from> -> <to>: why", "state migrated: <from> -> <to>"
+  if (/^state (migrated: )?\S+ -> /.test(text)) return entry('state', 'engine');
+  for (const [re, who] of MERGE_PREFIX) if (re.test(text)) return entry('merges', who);
+  // lane.sh answer: "answer by user: ...", "answer by afk: ...", an older "answer: ..." (no author)
+  const ans = /^answer( by (user|afk))?: /.exec(text);
+  if (ans) return entry('asks', ans[2] === 'user' ? 'user' : ans[2] === 'afk' ? 'AFK' : '');
+  // lane.sh ask, asked, withdraw: "question: ...", "question from <node>: ...", "question <id> put to the user",
+  // "question <id> withdrawn: ...", "<kind> question withdrawn"; the retry clock's "advice question ..."
+  if (/^question( from \S+)?: |^question \d+ (put to the user|withdrawn\b)|^[\w-]+ question withdrawn$|^advice question\b/.test(text)) return entry('asks', '');
+  // lane.sh node, result, retry: "<node> running", "<node> failed, retry <to> 1/3", "<node> asked for changes, retry ..."
+  const first = text.split(' ', 1)[0] ?? '';
+  if (text.includes(' ') && nodes.includes(first)) return entry('nodes', 'engine');
+  return entry('other', '');
 }
 
 /** The audit: the history lines and the decide.sh records, newest first. An older view: the last 10 lines (recent). */
 export function auditEntries(lane: Lane): AuditEntry[] {
   const lines = lane.audit ?? lane.recent;
-  const hist = lines.map(auditEntry);
+  const names = lane.nodes.map((n) => n.node);
+  const hist = lines.map((l) => auditEntry(l, names));
   const decs = (lane.decisions ?? []).map((d): AuditEntry => ({
     at: d.at, who: whoDecided(d), kind: 'decisions',
     text: `decided ${d.class}${d.node ? ` at ${d.node}` : ''}: ${d.what}${d.why ? ` (why: ${d.why})` : ''}${d.source ? ` · your words: "${d.source}"` : ''}`,
