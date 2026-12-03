@@ -63,9 +63,10 @@ if [ "${1:-} ${2:-}" = "api -i" ]; then
             [ -n "$p" ] || { echo null; return; }
             # a pull request in gh pr view's shape (statusCheckRollup a list, mergedBy a login) is
             # answered in the GraphQL shape the batched query reads
+            # (checkState: the rollup state of the commit; contextsTotal: the contexts count past the list)
             jq -c --argjson rv "$(rev "$2")" '. + {reviews: $rv}
                 | if .commits == null and ((.statusCheckRollup | type) == "array") then
-                    .commits = {nodes: [{commit: {statusCheckRollup: {state: "", contexts: {totalCount: (.statusCheckRollup | length), nodes: [.statusCheckRollup[]
+                    .commits = {nodes: [{commit: {statusCheckRollup: {state: (.checkState // ""), contexts: {totalCount: (.contextsTotal // (.statusCheckRollup | length)), nodes: [.statusCheckRollup[]
                         | if has("context") then . + {__typename: "StatusContext"} else . + {__typename: "CheckRun"} end]}}}}]}
                   else . end
                 | if (.mergedBy | type) == "string" then .mergedBy = (if .mergedBy == "" then null else {login: .mergedBy} end) else . end' <<<"$p"

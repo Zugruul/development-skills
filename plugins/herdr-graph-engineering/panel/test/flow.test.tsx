@@ -362,3 +362,59 @@ test('station keys: ↑ at the first station and ↓ at the last scroll the deta
   assert.equal(down.station, 13);
   assert.equal(down.detailScroll, 4, 'scrolls down one line');
 });
+
+// ---- review round 1: next-station identity, the CI rollup, bounded thread counts ----
+
+const prNode = (status: string): Record<string, unknown> => ({node: 'pr', status, result: status === 'done' ? 'pass' : '', needs: ['impl'], runs: [], runs_total: 0, loops: []});
+const fastLane = (prStatus: string, next: Record<string, unknown>): Lane => one(entry({
+  nodes: [{node: 'impl', status: 'done', result: 'pass', needs: [], runs: [], runs_total: 0, loops: []}, prNode(prStatus),
+    {node: 'tests', role: 'gate', status: 'waiting', needs: ['pr'], runs: [], runs_total: 0, loops: []}],
+  next_step: next}));
+const statusOf = (lane: Lane, id: string): string | undefined => flowOf(lane, NOW).stations.find((s) => s.id === id)?.status;
+
+test('next step: a graph node named pr (fast, hotfix) is the node, kind post is the post-PR step', () => {
+  const node = fastLane('waiting', {station: 'pr', kind: 'node', waits_for: 'its start'});
+  assert.equal(statusOf(node, 'pr'), 'next');
+  assert.equal(statusOf(node, 'post:pr'), 'ahead');
+  const post = fastLane('done', {station: 'pr', kind: 'post', waits_for: 'a pull request of the lane'});
+  assert.equal(statusOf(post, 'post:pr'), 'next');
+  assert.equal(statusOf(post, 'pr'), 'done');
+  // an older engine without kind: an unmet node of that name wins
+  assert.equal(statusOf(fastLane('waiting', {station: 'pr', waits_for: 'its start'}), 'pr'), 'next');
+});
+
+test('next step: a running or failed next node keeps its status and no other station is marked next', () => {
+  for (const status of ['running', 'failed']) {
+    const lane = fastLane(status, {station: 'pr', kind: 'node', waits_for: status === 'running' ? 'runs' : 'failed: a retry or your answer'});
+    const f = flowOf(lane, NOW);
+    assert.deepEqual(f.stations.filter((s) => s.status === 'next').map((s) => s.id), [], status);
+    assert.equal(f.stations.find((s) => s.id === 'pr')?.status, status === 'running' ? 'now' : 'failed');
+    assert.match(f.next, /^pr: /, status);
+  }
+});
+
+const allPass = (n: number): Record<string, unknown>[] => Array.from({length: n}, (_, i) => ({name: `c${i}`, state: 'COMPLETED', conclusion: 'SUCCESS', url: `u${i}`, started_at: null, completed_at: null, created_at: null}));
+
+test('CI: the commit rollup decides; a cut sample without a rollup is unknown, never a green pass', () => {
+  const ci = (post: Record<string, unknown>): string | undefined => statusOf(one(entry({}, {}, post)), 'post:ci');
+  // 31 checks, the first 30 shown pass, check 31 failed: the rollup says FAILURE
+  assert.equal(ci({checks: allPass(30), checks_total: 31, ci_state: 'FAILURE'}), 'failed');
+  assert.equal(ci({checks: allPass(30), checks_total: 120, ci_state: 'ERROR'}), 'failed');
+  assert.equal(ci({checks: allPass(30), checks_total: 31, ci_state: 'PENDING'}), 'now');
+  assert.equal(ci({checks: allPass(30), checks_total: 31, ci_state: 'SUCCESS'}), 'done');
+  // no rollup (an old cache): the sample decides only when it is whole
+  assert.equal(ci({checks: allPass(30), checks_total: 31, ci_state: null}), 'unknown');
+  assert.equal(ci({checks: allPass(3), checks_total: 3, ci_state: null}), 'done');
+  const label = flowOf(one(entry({}, {}, {checks: allPass(30), checks_total: 31, ci_state: null})), NOW).stations.find((s) => s.id === 'post:ci')?.label ?? '';
+  assert.match(label, /CI state unknown/);
+  // the time view's CI line says the same
+  assert.match(text(timeLines(one(entry({}, {}, {checks: allPass(30), checks_total: 31, ci_state: 'FAILURE'})), NOW, 124)), /rollup FAILURE/);
+});
+
+test('threads: 50 fetched all resolved of 60 is a lower bound, ≥ 0, in the map and the time view', () => {
+  const lane = one(entry({}, {}, {threads: {unresolved: 0, total: 60, fetched: 50}}));
+  assert.match(flowOf(lane, NOW).stations.find((s) => s.id === 'post:reviews')?.label ?? '', /≥ 0\/60 open/);
+  assert.match(text(timeLines(lane, NOW, 124)), /≥ 0 of 60 unresolved/);
+  // all fetched: an exact count
+  assert.match(flowOf(one(entry({}, {}, {threads: {unresolved: 0, total: 5, fetched: 5}})), NOW).stations.find((s) => s.id === 'post:reviews')?.label ?? '', /(^|· )0\/5 open/);
+});

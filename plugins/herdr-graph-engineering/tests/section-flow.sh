@@ -158,4 +158,46 @@ check_eq "a merged lane: its merged time" '"2026-06-15T12:00:00Z"' "$(wview mg .
 check_eq "a paused lane with a ready pull request heads to a post-PR step" 'true' "$(wview pp '.next_step.station | IN("ci", "reviews", "ready", "queue", "bump", "merge")')"
 check_eq "a landable lane with no pull request heads to the pr step" '"pr"' "$(wview ld .next_step.station)"
 
+echo "== flow: the merge queue counts only lanes that can join it, with the toggles already read too =="
+q_lanes='[{"root":"r","lane":"a","pr":"https://github.com/o/f/pull/1","state":"landable","pattern":"solo","branch":"feat/a","created":"2026-06-15T01:00:00Z"},
+ {"root":"r","lane":"b","pr":"https://github.com/o/f/pull/2","state":"merged","pattern":"solo","branch":"feat/b","created":"2026-06-15T00:00:00Z"},
+ {"root":"r","lane":"c","pr":"https://github.com/o/f/pull/3","state":"done","pattern":"solo","branch":"feat/c","created":"2026-06-15T00:00:00Z"},
+ {"root":"r","lane":"d","pr":"https://github.com/o/f/pull/4","state":"landable","pattern":"review","branch":"feat/d","created":"2026-06-15T00:00:00Z"},
+ {"root":"r","lane":"e","pr":"https://github.com/o/f/pull/5","state":"landable","pattern":"solo","branch":"look/pr-5","created":"2026-06-15T00:00:00Z"},
+ {"root":"r","lane":"f","pr":"https://github.com/o/f/pull/6","state":"landable","pattern":"solo","branch":"feat/f","created":"2026-06-15T00:00:00Z","facts":{"pr":{"state":"MERGED"}}},
+ {"root":"r","lane":"g","pr":"","state":"landable","pattern":"solo","branch":"feat/g","created":"2026-06-15T00:00:00Z"}]'
+q_on='{"r|a":"on (lane)","r|b":"on (lane)","r|c":"on (lane)","r|d":"on (lane)","r|e":"on (lane)","r|f":"on (lane)","r|g":"on (lane)"}'
+check_eq "merged, done, review, look/pr-, merged-PR and no-PR lanes hold no place: the eligible lane is 1 of 1" '[{"root":"r","lane":"a","pos":1,"of":1}]' \
+    "$(bash -c '. "$1/src/queue.sh"; queue_json "" "" "$2" <<<"$3"' _ "$PLUGIN/scripts" "$q_on" "$q_lanes")"
+
+echo "== flow: the next step names a graph node or a post-PR step apart =="
+wlane fk fast '.nodes.impl.status = "done" | .nodes.impl.result = "pass"'
+wlane hk hotfix '.nodes |= map_values(.status = "done" | .result = "pass") | .nodes.pr = {status: "waiting"}'
+wlane fr fast '.nodes.impl.status = "done" | .nodes.impl.result = "pass" | .nodes.pr.status = "running"'
+wtick
+check_eq "fast: its graph node pr is next, kind node" '"pr" "node"' "$(wview fk '.next_step | .station, .kind' | tr '\n' ' ' | sed 's/ $//')"
+check_eq "hotfix: its graph node pr is next, kind node" '"pr" "node"' "$(wview hk '.next_step | .station, .kind' | tr '\n' ' ' | sed 's/ $//')"
+check_eq "a running next node keeps its identity" '"pr" "node" "runs"' "$(wview fr '.next_step | .station, .kind, .waits_for' | tr '\n' ' ' | sed 's/ $//')"
+check_eq "a landable lane with no pull request: the post-PR step pr, kind post" '"pr" "post"' "$(wview ld '.next_step | .station, .kind' | tr '\n' ' ' | sed 's/ $//')"
+
+echo "== flow: CI from the commit's rollup, not from the bounded check list =="
+# 31 checks: the 30 the view keeps pass, the 31st failed; the rollup says FAILURE
+jq '.number = 10 | .url = "https://github.com/o/f/pull/10" | .headRefName = "feat/c31" | .isDraft = false | .reviewDecision = "APPROVED" | .checkState = "FAILURE"
+    | .statusCheckRollup = ([range(0; 30) | {name: "c\(.)", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "u", startedAt: null, completedAt: null}]
+        + [{name: "c30", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "u", startedAt: null, completedAt: null}])' "$W_TMP/gh/pr-7.json" >"$W_TMP/gh/pr-10.json"
+# 120 contexts, the query reads the first 100 (all pass); the rollup says FAILURE
+jq '.number = 11 | .url = "https://github.com/o/f/pull/11" | .headRefName = "feat/c120" | .checkState = "FAILURE" | .contextsTotal = 120
+    | .statusCheckRollup = [range(0; 100) | {name: "c\(.)", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "u", startedAt: null, completedAt: null}]' "$W_TMP/gh/pr-10.json" >"$W_TMP/gh/pr-11.json"
+# the same with no rollup state (an old cache): unknown, never a pass
+jq '.number = 12 | .url = "https://github.com/o/f/pull/12" | .headRefName = "feat/c120u" | del(.checkState)' "$W_TMP/gh/pr-11.json" >"$W_TMP/gh/pr-12.json"
+for k in 10 11 12; do
+    wlane "ci$k" solo '.pr = "https://github.com/o/f/pull/'"$k"'" | .definition = {pr: "merged", base: ""} | .nodes |= map_values(.status = "done" | .result = "pass")'
+done
+wtick
+check_eq "31 checks, the 31st failed: ci_state FAILURE, 30 shown" '"FAILURE" 30 31' "$(wview ci10 '.flow.post | .ci_state, (.checks | length), .checks_total' | tr '\n' ' ' | sed 's/ $//')"
+check_eq "a failure past the first 30: the next step is ci" '"ci" "post"' "$(wview ci10 '.next_step | .station, .kind' | tr '\n' ' ' | sed 's/ $//')"
+check_eq "a failure past the first 100: the next step is ci, failed" '"ci" true' "$(wview ci11 '.next_step | .station, (.waits_for | test("failed"))' | tr '\n' ' ' | sed 's/ $//')"
+check_eq "no rollup and 100 of 120 read: ci_state null, the next step is ci, unknown" 'null "ci" true' \
+    "$(wview ci12 '.flow.post.ci_state, .next_step.station, (.next_step.waits_for | test("CI state unknown"))' | tr '\n' ' ' | sed 's/ $//')"
+
 rm -rf "${W_TMP:?}"
