@@ -92,10 +92,11 @@
 #       action (notify.sh do, reason do-<action>), kept while the tick says it again, dropped once it
 #       does not. The engine never stops for a lane: each open lane's step runs in a subshell (an
 #       error ends only that step) for at most HERDR_GRAPH_LANE_BUDGET seconds (45); past it the step
-#       and what it started are stopped, DO <lane> look says why, and the next lanes go on. On DONE, each line of
-#       the investigator report's "## Action items" section becomes one session need (--lane, --ref
-#       the report), once (lane.sh set --key actions); view.json counts the open ones (action_items)
-#       and a DONE lane's attention says "N action items open".
+#       and what it started are stopped, DO <lane> look says why, and the next lanes go on. On DONE, the lines of
+#       the investigator report's "## Action items" section are handled once (lane.sh set --key
+#       actions): an [agent] item becomes a queued lane, the others one grouped session need per lane
+#       (--group, --lane, --ref the report); view.json counts the open ones (action_items) and a DONE
+#       lane's attention says "N action items open".
 #       A monitor lane (patterns/monitor.yaml) is watching while it works: no stuck timer, no ping, no
 #       stuck question. Once every target met its until (monitor.sh until), its agent gets one prompt for
 #       its final report (monitor.sh report-now --final); its pass is recorded and the lane is DONE, never
@@ -1032,44 +1033,101 @@ impl_evidence() {
 }
 
 # report_actions REPORT: the "## Action items" section of a report (roles/investigator.md), one
-# item per line "- KIND | TITLE | WHY | TARGET LANE or -", as KIND TAB TITLE TAB WHY TAB TARGET.
-# KIND is new-lane, add-to-lane, handoff-doc or other (an unknown kind, or a line with no fields, is
-# other); a line "- none" is no item.
+# item per line "- [WHO] KIND | TITLE | WHY | TARGET LANE or -", as WHO TAB PATTERN TAB KIND TAB
+# TITLE TAB WHY TAB TARGET. WHO is agent (work a lane can do without the user: [agent] read-only,
+# pattern investigate; [agent:fast] a small fix, pattern fast) or user ([user], and every line with
+# no marker: the safe default). KIND is new-lane, add-to-lane, handoff-doc or other (an unknown
+# kind, or a line with no fields, is other); a line "- none" is no item.
 report_actions() {
     awk '/^## Action items[[:space:]]*$/ { on = 1; next } on && /^#+ / { on = 0 } on && /^[-*] / { print }' "$1" 2>/dev/null |
         sed 's/^[-*][[:space:]]*//' |
-        jq -Rr 'gsub("[\t\r]"; " ") | split(" | ") | map(gsub("^\\s+|\\s+$"; ""))
+        jq -Rr 'gsub("[\t\r]"; " ")
+            | (capture("^\\[(?<w>[A-Za-z]+)(:(?<p>[A-Za-z-]+))?\\]\\s*(?<rest>.*)$") // {w: "user", p: null, rest: .}) as $m
+            | ($m.w | ascii_downcase) as $w
+            | (if $w == "agent" then "agent" else "user" end) as $who
+            | (if $who == "agent" and (($m.p // "") | ascii_downcase) == "fast" then "fast" else "investigate" end) as $pat
+            | $m.rest | split(" | ") | map(gsub("^\\s+|\\s+$"; ""))
             | select(.[0] != "" and (.[0] | ascii_downcase) != "none")
             | (if length == 1 then ["other", .[0]] elif (.[0] | IN("new-lane", "add-to-lane", "handoff-doc", "other")) then . else ["other"] + .[1:] end) as $i
             | select(($i[1] // "") != "")
-            | [$i[0], $i[1], ($i[2] // ""), ($i[3] // "" | if . == "-" then "" else . end)] | @tsv'
+            | [$who, $pat, $i[0], $i[1], ($i[2] // ""), ($i[3] // "" | if . == "-" then "" else . end)] | @tsv'
 }
 
-# action_items REPO FILE SESSION: once, on DONE, each action item of the lane's investigator report
-# (report_actions) becomes one need of the lane's session (session.sh add --list needs --lane L --ref
-# REPORT, with a prompt to act on it): the user starts, hands off or dismisses each from NEEDS YOU.
-# lane.sh set --key actions records how many were added, so a later tick adds none again.
+# action_covered SESSION REPO TITLE: 0 when the user already answered the item or a later decision
+# covers it: its title (case ignored) is in a standing answer, a recorded decision, an open need or
+# the idea of a lane of the repository. Such an item is not created.
+action_covered() {
+    local t f
+    t="$(tr '[:upper:]' '[:lower:]' <<<"$3")"
+    session_json "$1" | jq -e --arg t "$t" '[(.standing // [])[].text, (.decisions // [])[].what, ((.needs // [])[] | (.text // ""), (.prompts // [])[])]
+        | any(strings | ascii_downcase | contains($t))' >/dev/null 2>&1 && return 0
+    for f in "$(lane_dir "$2")"/*.yaml; do
+        [ -f "$f" ] || continue
+        [ "$(yq -r '.idea // ""' "$f" 2>/dev/null | tr '[:upper:]' '[:lower:]')" != "$t" ] || return 0
+    done
+    return 1
+}
+
+# queue_action REPO LANE SESSION PATTERN TITLE REPORT INDEX OWNER: an agent item becomes a queued
+# lane (the report as its brief), never a NEEDS YOU item. It is queued --after user; under AFK with
+# queued ideas in its scope and a standing worktree approval (a standing answer that names
+# worktrees) the start is recorded first (decide.sh add --tier 1 --class start-queued), then the
+# lane may start (after now). Prints the new lane; 1 when no lane could be queued.
+queue_action() {
+    local r="$1" n="$2" sess="$3" pat="$4" title="$5" rep="$6" i="$7" own="$8" nl br
+    nl="$(slug "$n")"; nl="${nl:0:17}"; nl="${nl%-}-item$i"
+    br="chore/$nl"; [ "$pat" != fast ] || br="fix/$nl"
+    lane_sh new --repo "$r" --lane "$nl" --pattern "$pat" --idea "$title" --branch "$br" --queued --after user \
+        --brief "$rep" ${own:+--owner "$own"} >/dev/null 2>&1 || return 1
+    if session_json "$sess" | jq -e '[(.standing // [])[].text | ascii_downcase | contains("worktree")] | any' >/dev/null 2>&1 &&
+        bash "$HERE/decide.sh" add --session "$sess" --tier 1 --class start-queued --lane "$nl" --repo "$r" \
+            --what "start lane $nl ($pat) for the action item of lane $n: $title" \
+            --why "an agent action item (report $rep): work a lane does without a user decision" \
+            --reversible yes --undo "force-close-lane $nl" >/dev/null 2>&1; then
+        lane_sh set --repo "$r" --lane "$nl" --key after --value now >/dev/null 2>&1
+        printf '%s now\n' "$nl"
+    else
+        printf '%s user\n' "$nl"
+    fi
+}
+
+# action_items REPO FILE SESSION: once, on DONE, the action items of the lane's investigator report
+# (report_actions). An item the user already answered, or that a decision covers, is skipped
+# (action_covered). An agent item is queued as a lane (queue_action). The user items are one need
+# of the lane's session, never more (session.sh add --list needs --group --lane L --ref REPORT):
+# "N action items from lane L", the report once, one short prompt per item to send. lane.sh set
+# --key actions records how many were handled, so a later tick adds none again.
 action_items() {
-    local r="$1" f="$2" sess="$3" lj n rep k=0 kind title why tl text prompt
+    local r="$1" f="$2" sess="$3" lj n rep own k=0 q=0 i=0 who pat kind title why tl out
+    local pargs=()
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     [ "$(jq -r '.actions // ""' <<<"$lj")" = "" ] || return 0
     n="$(jq -r .lane <<<"$lj")"
+    own="$(jq -r '.owner // ""' <<<"$lj")"
     rep="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.agent == "investigator") | ($l.nodes[.key].ref // "") | select(. != "")] | last // ""' <<<"$lj")"
     [ -n "$rep" ] && [ -f "$rep" ] || return 0
-    while IFS=$'\t' read -r kind title why tl; do
+    while IFS=$'\t' read -r who pat kind title why tl; do
         [ -n "$title" ] || continue
-        text="Action item of lane $n ($kind): $title.${why:+ Why: $why.}${tl:+ Target: lane $tl.} Report: $rep"
-        case "$kind" in
-            new-lane) prompt="Start a lane for action item: $title (report $rep)" ;;
-            add-to-lane) prompt="Add to lane ${tl:-?} the action item: $title (report $rep)" ;;
-            handoff-doc) prompt="Write a handoff document for action item: $title (report $rep)" ;;
-            *) prompt="Handle action item: $title (report $rep)" ;;
-        esac
-        bash "$HERE/session.sh" add --session "$sess" --list needs --title "$kind: ${title:0:80}" --text "$text" \
-            --lane "$n" --repo "$r" --ref "$rep" --prompt "$prompt" >/dev/null 2>&1 && k=$((k + 1))
+        i=$((i + 1))
+        if action_covered "$sess" "$r" "$title"; then
+            printf 'DID %s action item skipped: already answered or decided: %s\n' "$n" "$title"; continue
+        fi
+        if [ "$who" = agent ] && out="$(queue_action "$r" "$n" "$sess" "$pat" "$title" "$rep" "$i" "$own")"; then
+            q=$((q + 1))
+            printf 'DID %s action item queued as lane %s (%s, after %s): %s\n' "$n" "${out% *}" "$pat" "${out##* }" "$title"
+            continue
+        fi
+        pargs+=(--prompt "$kind: $title (action item of lane $n${tl:+, target lane $tl})")
     done < <(report_actions "$rep")
-    lane_sh set --repo "$r" --lane "$n" --key actions --value "$k" >/dev/null 2>&1
-    [ "$k" -eq 0 ] || printf 'DID %s %s action item(s) added to NEEDS YOU\n' "$n" "$k"
+    k=$((${#pargs[@]} / 2))
+    if [ "$k" -gt 0 ]; then
+        bash "$HERE/session.sh" add --session "$sess" --list needs --group \
+            --title "$k action item$([ "$k" -eq 1 ] || echo s) from lane $n" \
+            --text "Action items of lane $n: send one to act on it, or dismiss them. Report: $rep" \
+            --lane "$n" --repo "$r" --ref "$rep" "${pargs[@]}" >/dev/null 2>&1 || k=0
+    fi
+    lane_sh set --repo "$r" --lane "$n" --key actions --value "$((k + q))" >/dev/null 2>&1
+    [ "$k" -eq 0 ] || printf 'DID %s %s action item(s) added to NEEDS YOU as one entry\n' "$n" "$k"
 }
 
 # close_question LANE-JSON: the close question, TL;DR first (references/running.md, "Question

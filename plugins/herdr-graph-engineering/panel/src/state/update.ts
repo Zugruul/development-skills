@@ -4,7 +4,7 @@
 
 import {laneKey} from '../model/derive.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
-import {CARET_COLS, DISMISS_MARK, groupButtons, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
+import {CARET_COLS, DISMISS_MARK, SEND_COLS, groupButtons, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
 import type {GraphView} from '../model/detail-lines.js';
 import {choiceRowButtons, itemButtons, laneHeadStart, popupClick, reportFiles, targetAt, type Target} from '../model/targets.js';
@@ -467,6 +467,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
         case 'title': {
           // a lane request opens the answer popup; an orchestrator entry types its first prompt
           if (row.dismiss.kind !== 'orch') return lane && row.ref ? answerPopup(state, lane, row.ref) : [state, null];
+          // a grouped need folds or unfolds; its lines carry their own [send]
+          if (row.fold) return [{...state, flipped: withFlip(state.flipped, row.fold.key), cursorId: row.id}, null];
           const {session, id} = row.dismiss;
           const first = ctx.rows.find((r) => r.kind === 'prompt' && r.id === `O${session}:${id}:0`);
           return first?.kind === 'prompt' ? [state, {type: 'typePrompt', session, entry: id, index: 0, text: first.text}] : [{...state, message: 'nothing to type here; x dismisses it'}, null];
@@ -601,6 +603,8 @@ function rowClick(state: PanelState, target: Row, idx: number, col: number, ctx:
   const next = moveTo(state, ctx, idx);
   // the caret of a lane head folds or unfolds that lane
   if (target.kind === 'lane' && col < CARET_COLS) return update(next, {type: 'fold', open: null}, ctx);
+  // the [send] of a grouped need's line types it at once
+  if (target.kind === 'prompt' && target.send && col >= SEND_COLS.from && col < SEND_COLS.to) return update(next, {type: 'activate'}, ctx);
   // the [x] of a NEEDS YOU title dismisses that entry at once; [start], left of it, starts it
   if (target.kind === 'title' && state.mode === 'list' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
   if (target.kind === 'title') {

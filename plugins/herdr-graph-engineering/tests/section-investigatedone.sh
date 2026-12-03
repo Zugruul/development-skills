@@ -2,9 +2,12 @@
 # section-investigatedone.sh -- sourced by run-tests.sh; do not run standalone.
 # A finished agent's RESULT line on a running node never sits: the engine records an investigator's
 # (or planner's) pass whose report file exists and moves the lane to DONE, never CLOSED (even with
-# auto-close on); any other finished RESULT is a DO line "record <node> <result> <ref>". On DONE each
-# line of the report's "## Action items" section becomes one session need (--lane, --ref the report),
-# once, and the DONE lane shows "N action items open" until the user resolved them all.
+# auto-close on); any other finished RESULT is a DO line "record <node> <result> <ref>". On DONE the
+# report's "## Action items" are handled once: the user items ([user] or no marker) are ONE grouped
+# session need per lane (--group, --lane, --ref the report, one prompt per item), an [agent] item is
+# a queued lane (after user; after now with a start-queued decision under AFK and a standing worktree
+# approval), an item already answered or decided is skipped, and the DONE lane shows "N action items
+# open" until the user resolved them.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 I_TMP="$(mktemp -d)"
@@ -33,8 +36,11 @@ The answer.
 
 ## Action items
 - new-lane | Record finished reports in the engine | the orchestrator missed the RESULT line | -
-- add-to-lane | Show open items on DONE lanes | the panel hides them | stuck-lanes
+- [user] add-to-lane | Show open items on DONE lanes | the panel hides them | stuck-lanes
 - none of this line is an item
+- [agent] other | Read the herdr-app mod API | read-only research | -
+- [agent:fast] other | Fix the engine doc wording | a small doc fix | -
+- [user] new-lane | Follow up round 3 findings | already decided by the user | -
 
 ## Unknown
 Nothing.
@@ -42,6 +48,7 @@ EOF
 
 echo "== investigate done: a finished investigator's pass with its report is recorded by the engine =="
 ix session autoclose on >/dev/null
+ix session add --list standing --text "Follow up round 3 findings: the user decided it, after the merge" >/dev/null
 ix lane new --repo "$I_REPO" --lane inv --pattern investigate --idea "why WORKING" --owner graph >/dev/null
 ix lane node --repo "$I_REPO" --lane inv --node investigate --status running --goal "find it" --agent claude-inv --output "$I_REPORT" >/dev/null
 iclaim inv investigate "$I_REPORT"
@@ -53,28 +60,49 @@ check "the lane is DONE" "done" "$(jq -r .state <<<"$I_LANE")"
 check "not closed under auto-close: the lane file stays open" "yes" "$([ -f "$I_DIR/inv.yaml" ] && echo yes)"
 check_absent "no close ran" "under auto-close" "$I_OUT"
 
-echo "== investigate done: each action item is one session need, added once =="
+echo "== investigate done: the user items are one grouped session need, added once =="
 I_NEEDS="$(ix session show --json | jq -c '[.needs[] | select(.lane == "inv")]')"
-check_rc "three items: a line without a kind is other" 3 "$(jq length <<<"$I_NEEDS")"
-check "a new-lane item" "new-lane: Record finished reports in the engine" "$(jq -r '.[].title' <<<"$I_NEEDS")"
-check "an add-to-lane item names its lane" "lane stuck-lanes" "$(jq -r '.[].text' <<<"$I_NEEDS")"
-check "an unknown kind is other" "other: none of this line is an item" "$(jq -r '.[].title' <<<"$I_NEEDS")"
-check "each holds the report as ref" "$I_REPORT" "$(jq -r '[.[].ref] | unique | join(",")' <<<"$I_NEEDS")"
-check "each holds a prompt to act on it" "Start a lane for action item: Record finished reports in the engine" "$(jq -r '.[].prompts[]?' <<<"$I_NEEDS")"
+check_rc "one NEEDS YOU entry for the lane" 1 "$(jq length <<<"$I_NEEDS")"
+check "titled with the count and the lane" "4 action items from lane inv" "$(jq -r '.[0].title' <<<"$I_NEEDS")"
+check "a grouped entry" "true" "$(jq -r '.[0].group' <<<"$I_NEEDS")"
+check "the report once, as ref" "$I_REPORT" "$(jq -r '.[0].ref' <<<"$I_NEEDS")"
+I_P="$(jq -r '.[0].prompts[]' <<<"$I_NEEDS")"
+check "one short line per item: kind and title" "new-lane: Record finished reports in the engine (action item of lane inv)" "$I_P"
+check "an add-to-lane item names its lane" "add-to-lane: Show open items on DONE lanes (action item of lane inv, target lane stuck-lanes)" "$I_P"
+check "no marker or an unknown kind: a user item, other" "other: none of this line is an item" "$I_P"
+check_absent "an agent item is no NEEDS YOU line" "herdr-app mod API" "$I_P"
+check_absent "nor an item already decided" "round 3" "$I_P"
+check "the decided item is skipped" "DID inv action item skipped: already answered or decided: Follow up round 3 findings" "$I_OUT"
+check "outside AFK an agent item is a queued lane, after user" "queued user investigate" "$(ix lane show --repo "$I_REPO" --lane inv-item4 --json | jq -r '"\(.state) \(.queue.after) \(.pattern)"')"
+check "with the report as its brief" "$I_REPORT" "$(yq -r '.queue.brief // ""' "$I_DIR/inv-item4.yaml")"
+check "a [agent:fast] item without an approved gate stays a user item" "other: Fix the engine doc wording" "$I_P"
 ix engine tick --repo "$I_REPO" --no-gh >/dev/null 2>&1
-check_rc "a second tick adds none" 3 "$(ix session show --json | jq '[.needs[] | select(.lane == "inv")] | length')"
+check_rc "a second tick adds none" 1 "$(ix session show --json | jq '[.needs[] | select(.lane == "inv")] | length')"
 
 echo "== investigate done: the DONE lane shows its open action items until all are resolved =="
-check "the view counts them" "3 action items open" "$(jq -r '.[] | select(.lane == "inv") | .attention[]' "$I_DIR/view.json")"
-check "status shows them" "3 action items open" "$(ix status --text --repo "$I_REPO" 2>&1)"
-ix session del --list needs --id "$(jq -r '.[0].id' <<<"$I_NEEDS")" >/dev/null
-ix engine tick --repo "$I_REPO" --no-gh >/dev/null 2>&1
-check "one resolved" "2 action items open" "$(jq -r '.[] | select(.lane == "inv") | .attention[]' "$I_DIR/view.json")"
+check "the view counts the grouped items" "4 action items open" "$(jq -r '.[] | select(.lane == "inv") | .attention[]' "$I_DIR/view.json")"
+check "status shows them" "4 action items open" "$(ix status --text --repo "$I_REPO" 2>&1)"
 ix session del --list needs --lane inv >/dev/null
 ix engine tick --repo "$I_REPO" --no-gh >/dev/null 2>&1
 check_absent "all resolved: no line" "action item" "$(jq -r '.[] | select(.lane == "inv") | .attention[]' "$I_DIR/view.json")"
 check "still not closed" "done" "$(yq -r .state "$I_DIR/inv.yaml" 2>/dev/null)"
 ix session autoclose off >/dev/null
+
+echo "== investigate done: under AFK an agent item starts as a lane, with its decision recorded =="
+ix session add --list standing --text "new worktrees for lanes: yes" >/dev/null
+ix session afk on --tiers 1 >/dev/null
+ix lane new --repo "$I_REPO" --lane afkinv --pattern investigate --idea "afk why" --owner graph >/dev/null
+ix lane node --repo "$I_REPO" --lane afkinv --node investigate --status running --goal "find it" --agent claude-inv --output "$I_REPORT" >/dev/null
+I_REPORT2="$I_TMP/afk-report.md"
+printf '# A\n\n## Action items\n- [agent] other | Run the scratch check | a check a lane can do | -\n- [user] new-lane | Pick the approach | a choice for the user | -\n' >"$I_REPORT2"
+ix lane node --repo "$I_REPO" --lane afkinv --node investigate --status running --output "$I_REPORT2" >/dev/null
+iclaim afkinv investigate "$I_REPORT2"
+I_OUT="$(ix engine tick --repo "$I_REPO" --no-gh 2>&1)"
+check "queued to start now" "DID afkinv action item queued as lane afkinv-item1 (investigate, after now): Run the scratch check" "$I_OUT"
+check "the start is a recorded decision" "start-queued afkinv-item1" "$(ix decide list 2>&1)"
+check "the user item still needs the user, grouped" "1 action item from lane afkinv" "$(ix session show --json | jq -r '.needs[] | select(.lane == "afkinv") | .title')"
+check_absent "the agent item is not under NEEDS YOU" "scratch check" "$(ix session show --json | jq -r '.needs[] | select(.lane == "afkinv") | .prompts[]')"
+ix session afk off >/dev/null
 
 echo "== investigate done: a pass without its report file is a DO line =="
 ix lane new --repo "$I_REPO" --lane inv2 --pattern investigate --idea "x" --owner graph >/dev/null
