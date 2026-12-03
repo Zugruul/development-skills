@@ -99,7 +99,7 @@ view_automerge() {
 }
 
 view_build() {
-    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2
+    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs=""
     agents="[]" have_agents=0
     if command -v herdr >/dev/null 2>&1; then
         a="$(herdr agent list 2>/dev/null)" &&
@@ -120,6 +120,12 @@ view_build() {
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         case "$seen" in *"|$d|"*) continue ;; esac
         seen="$seen|$d|"
+        # the cost caches of the lanes (costs.sh), one jq for the folder
+        for g in "$d"/costs/*.json; do
+            [ -f "$g" ] || continue
+            costs="$costs$(jq -c --arg r "$r" '{root: $r, c: .}' "$d"/costs/*.json 2>/dev/null)"$'\n'
+            break
+        done
         prs="{}"
         # what drift.sh last read from each finished agent's screen
         live="$(jq -c '.agents // {}' "$d/live.json" 2>/dev/null)" || live="{}"
@@ -627,6 +633,10 @@ view_build() {
     done | jq -cs 'add // []' 2>/dev/null)" || decs='[]'
     if v2="$(jq -c --slurpfile df <(printf '%s' "${decs:-[]}") '$df[0] as $d | map(. as $l | ([$d[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root))] | sort_by(.at)) as $m
         | .decisions = $m[-50:] | .decisions_total = ($m | length))' <<<"$view")"; then view="$v2"; fi
+
+    # the estimated cost and tokens of each lane (costs.sh writes them; the panel's costs sub-tab)
+    if [ -n "$costs" ] && v2="$(jq -c --slurpfile cf <(printf '%s' "$costs") 'map(. as $l | ([$cf[] | select(.root == $l.root and (.c | type) == "object" and .c.lane == $l.lane) | .c][0]) as $c
+        | if $c == null then . else .costs = $c end)' <<<"$view")"; then view="$v2"; fi
 
     # the action items of a lane's report the user has not resolved yet: the session needs the engine
     # added for it (engine.sh action_items: --lane, --ref a report of the lane). A DONE lane says

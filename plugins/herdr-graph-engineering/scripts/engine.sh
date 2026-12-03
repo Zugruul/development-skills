@@ -1629,6 +1629,9 @@ loop() {
         ! loop_gone "$pidf" || return 0
         env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act >/dev/null 2>&1
         ! loop_gone "$pidf" || return 0
+        # the lanes' cost caches (costs.sh fetch keeps its own interval and lock), in the background:
+        # never in the tick's way
+        (env -u HERDR_GRAPH_IN_TICK bash "$HERE/costs.sh" fetch </dev/null >/dev/null 2>&1 &)
         if [ -z "$(view_read < <(lane_repos) | jq -r '.[] | select(.section != "closed") | .lane' 2>/dev/null)" ]; then
             idle=$((idle + 1))
         else idle=0; fi
