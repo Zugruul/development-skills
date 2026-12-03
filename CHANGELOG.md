@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-03
+
+- fix(herdr-graph-engineering): section-bypass.sh silences SC2030/SC2031 for its subshell runners (#773) (`6c6c5d48`)
+
 ### v0.87.3 — 2026-12-03
 
 - fix(herdr-graph-engineering): auto-compact is opt-in and never changes a shared settings file (#772) (`9947e0ce`)
