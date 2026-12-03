@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.78.2 — 2026-12-03
+
+- fix(herdr-graph-engineering): manual lanes under NEEDS YOU, no stale asks, no stuck line for queued lanes (#754) (`4f6dc7e3`)
+
 ### v0.78.1 — 2026-12-03
 
 - fix(herdr-graph-engineering): the panel timeline draws every fetched review and says what it leaves out (#752) (`33515e5a`)
