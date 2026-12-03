@@ -67,7 +67,7 @@ tlane rn '.history += (
   | .nodes.impl.status = "running"'
 tn engine tick --repo "$T_REPO" >/dev/null 2>&1
 check_eq "runs_total counts all 14 runs" "14" "$(tview rn '.nodes[] | select(.node == "impl") | .runs_total')"
-check_eq "runs keeps the last 10, newest first" '10 {"s":"2026-06-15T14:27:00Z","e":null,"result":"running"} {"s":"2026-06-15T14:00:00Z","e":"2026-06-15T14:00:30Z","result":"pass"}' \
+check_eq "runs keeps the last 10, newest first" '10 {"n":14,"s":"2026-06-15T14:27:00Z","e":null,"result":"running","cause":""} {"n":5,"s":"2026-06-15T14:00:00Z","e":"2026-06-15T14:00:30Z","result":"pass","cause":""}' \
     "$(tview rn '.nodes[] | select(.node == "impl") | .runs | "\(length) \(.[0] | tojson) \(.[-1] | tojson)"' | jq -r .)"
 check_eq "runs_hourly: the 4 earlier runs in their own hours, 10 in this one" "[0,0,1,0,1,0,1,0,1,0,0,10]" "$(tview rn .runs_hourly)"
 check_eq "a node that never ran: no runs" "0 []" "$(tview rn '.nodes[] | select(.node == "tests") | "\(.runs_total) \(.runs)"' | jq -r .)"
@@ -94,10 +94,10 @@ tlane gs '.history += ["2026-06-15T13:00:00Z tests running tab t9", "2026-06-15T
     "2026-06-15T13:30:00Z impl running", "2026-06-15T13:35:00Z impl waiting", "2026-06-15T13:40:00Z impl running", "2026-06-15T13:45:00Z impl running - again",
     "2026-06-15T13:50:00Z impl done pass"]'
 tn engine tick --repo "$T_REPO" >/dev/null 2>&1
-check_eq "the gate ran once: one run, from its first running record to its end" '1 [{"s":"2026-06-15T13:00:00Z","e":"2026-06-15T13:20:00Z","result":"pass"}]' \
+check_eq "the gate ran once: one run, from its first running record to its end" '1 [{"n":1,"s":"2026-06-15T13:00:00Z","e":"2026-06-15T13:20:00Z","result":"pass","cause":""}]' \
     "$(tview gs '.nodes[] | select(.node == "tests") | "\(.runs_total) \(.runs | tojson)"' | jq -r .)"
 check_eq "a run reset to waiting ends with no record; running after it is a new run, a second running record is not" \
-    '2 [{"s":"2026-06-15T13:40:00Z","e":"2026-06-15T13:50:00Z","result":"pass"},{"s":"2026-06-15T13:30:00Z","e":null,"result":"unknown"}]' \
+    '2 [{"n":2,"s":"2026-06-15T13:40:00Z","e":"2026-06-15T13:50:00Z","result":"pass","cause":""},{"n":1,"s":"2026-06-15T13:30:00Z","e":null,"result":"unknown","cause":""}]' \
     "$(tview gs '.nodes[] | select(.node == "impl") | "\(.runs_total) \(.runs | tojson)"' | jq -r .)"
 check_eq "runs_hourly counts 3 starts at 13:00, not 5" "[0,0,0,0,0,0,0,0,0,0,3,0]" "$(tview gs .runs_hourly)"
 # the same sequence through lane.sh itself: its runs counter and the view agree

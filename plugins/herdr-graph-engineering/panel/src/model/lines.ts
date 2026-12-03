@@ -14,6 +14,8 @@ export interface Seg {
   readonly open?: string;
   /** A click steps the report tab's file by this much (its ‹ › arrows). */
   readonly step?: -1 | 1;
+  /** A click shows this view of the graph tab (its map │ time switch). */
+  readonly view?: 'map' | 'time';
 }
 
 export type Line = readonly Seg[];

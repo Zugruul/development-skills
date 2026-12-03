@@ -53,10 +53,16 @@ export type Intent =
   | {readonly type: 'openPlan'; readonly path: string; readonly view: 'html' | 'md'}
   /** Scroll an action bar too narrow for all its buttons (its ‹ › steps). */
   | {readonly type: 'actionStep'; readonly delta: number}
-  /** t: the graph tab shows its node list or its time view (from another tab it shows the graph tab's time view). */
+  /** t: the graph tab shows its map or its time view (from another tab it shows the graph tab's time view). */
   | {readonly type: 'timeView'}
-  /** v: the graph tab shows its node list or its boxes; the report tab shows mermaid drawings or their source. */
+  /** A click on the graph tab's map │ time switch. */
+  | {readonly type: 'graphView'; readonly view: 'map' | 'time'}
+  /** v: the graph tab shows its map or its boxes; the report tab shows mermaid drawings or their source. */
   | {readonly type: 'boxes'}
+  /** w: the why popup of the graph tab (the engine's why line, what the merge waits for). */
+  | {readonly type: 'why'}
+  /** l: the kept rounds of the station under the map's cursor, with [open lane history]. */
+  | {readonly type: 'rounds'}
   /** m: the overview strip above the list on or off. */
   | {readonly type: 'strip'}
   /** M: the stats popup (today's numbers, each with its source and coverage). */

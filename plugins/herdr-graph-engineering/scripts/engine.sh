@@ -393,9 +393,9 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
     case "$err" in "" | "no GitHub facts yet for "*) [ -z "$stale" ] || err="$stale" ;; esac
     if [ -n "$err" ]; then
         # the last known facts stay visible, marked unknown: nothing moves on them
-        facts_write "$r" "$n" pr "$(jq -c --arg e "$err" --argjson c "${found:-null}" '($c // .facts.pr // {}) | del(.createdAt, .reviews, .updatedAt) + {error: $e}' <<<"$lj")" "$f"
+        facts_write "$r" "$n" pr "$(jq -c --arg e "$err" --argjson c "${found:-null}" '($c // .facts.pr // {}) | del(.createdAt, .reviews, .reviewsTotal, .threads, .updatedAt) + {error: $e}' <<<"$lj")" "$f"
     elif [ -n "$found" ]; then
-        facts_write "$r" "$n" pr "$(jq -c 'del(.createdAt, .reviews, .updatedAt)' <<<"$found")" "$f"
+        facts_write "$r" "$n" pr "$(jq -c 'del(.createdAt, .reviews, .reviewsTotal, .threads, .updatedAt)' <<<"$found")" "$f"
         [ "$(jq -r .state <<<"$found")" = MERGED ] || bot_facts "$r" "$f" "$found"
     elif [ -n "$(jq -r '.facts.pr.error // ""' <<<"$lj")" ]; then
         # the facts are read and the lane has no pull request of its own (a review lane, whose
@@ -2749,18 +2749,9 @@ why_lane() { # one line: shown, reason, next, since
     [ -f "$f" ] || f="$(lane_dir "$r")/closed/$lane.yaml"
     [ -f "$f" ] || die "NO LANE: $lane" 6
     v="$(jq -c --arg l "$lane" '[.[] | select(.lane == $l)][0] // {}' "$(lane_dir "$r")/view.json" 2>/dev/null)" || v="{}"
-    read_json "$f" | jq -r --argjson v "${v:-$def}" --arg am "$(toggle_state automerge "$(lane_session "" "$(yq -r '.owner // ""' "$f")")" "$r" "$lane")" "$STATE_JQ$DONE_JQ$START_TEXT_JQ"'
-        "\(.lane): \($v.section // shown) since \(.state_since // "?"); \(.state_reason // "")"
-        + (if (.facts.pr.error // null) != null then "; PR facts unknown: \(.facts.pr.error)" else "" end)
-        + (if .state == "landable" or .state == "working" or .state == "reviewing" then
-              # a report lane has no pull request of its own: no PR line
-              (report_lane) as $rl | (landable_lines | if $rl then map(select((startswith("PR facts unknown") or startswith("the pull request ")) | not)) else . end) as $u | if ($u | length) > 0 then "; before the merge: \($u | join(", "))" else "" end else "" end)
-        + (if (def_end | IN("ready", "merged")) and pre_ready and (.facts.pr.isDraft // false) and (.definition_from // "") == "team" and ($am | startswith("on") | not)
-           then "; mark ready: waits for the user" else "" end)
-        + (if .state == "queued" then "; \(.queue.after // "" | start_text)" + (if (.queue.error // "") != "" then "; its start failed: \(.queue.error)" else "" end) else "" end)
-        + (if (.paused // null) != null then "; paused: \(.paused.text)" else "" end)
-        + ([.nodes | to_entries[] | select(.value.status == "waiting" and (.value.wait // "") != "") | "\(.key) waits: \(.value.wait)"] | if length > 0 then "; " + join("; ") else "" end)
-        + (if needs then "; needs you: \([open_user_qs[] | .text] | join(" | "))" else "" end)'
+    read_json "$f" | jq -r --argjson v "${v:-$def}" --arg am "$(toggle_state automerge "$(lane_session "" "$(yq -r '.owner // ""' "$f")")" "$r" "$lane")" "$STATE_JQ$DONE_JQ$START_TEXT_JQ$WHY_JQ"'
+        # the one line view.json carries as "why" too (src/state.sh why_text)
+        why_text($v.section // shown; $am)'
     if [ -f "$(lane_dir "$r")/.tick/pid" ]; then printf 'tick lock held by %s since %s\n' "$(cat "$(lane_dir "$r")/.tick/pid")" "$(date -r "$(lane_dir "$r")/.tick" -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"; fi
 }
 

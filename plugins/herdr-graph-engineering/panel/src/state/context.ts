@@ -12,6 +12,7 @@ import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js'
 import type {Row} from '../model/rows.js';
 import {statsLines} from '../model/stats.js';
 import {footerChips, popupChoiceRows} from '../model/targets.js';
+import {roundsPopup, whyLines} from '../model/flow.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {NO_EXTENT, selectedLane, type Context, type Extent, type PanelState} from './update.js';
 
@@ -71,7 +72,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
       detail = {total: view.lines.length, rows: detailBodyRows(d.height)};
     } else {
       detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, peers: inp.snap.lanes,
-        real, pending: state.pending, outcomes: state.outcomes}).length, rows: detailBodyRows(d.height)};
+        real, pending: state.pending, outcomes: state.outcomes, height: detailBodyRows(d.height), station: state.station}).length, rows: detailBodyRows(d.height)};
     }
   }
   let popup: Extent = NO_EXTENT;
@@ -89,6 +90,12 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     popup = {total: alertsPopupLines(alertsAll, state.message, tw).length, rows: inner - POPUP_FIXED_ROWS.alerts};
   } else if (p?.kind === 'stats') {
     popup = {total: statsLines(inp.snap, tw).length, rows: inner - POPUP_FIXED_ROWS.stats};
+  } else if (p?.kind === 'why') {
+    const pl = inp.lanes.get(p.key);
+    popup = {total: pl ? whyLines(pl, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.why};
+  } else if (p?.kind === 'rounds') {
+    const pl = inp.lanes.get(p.key);
+    popup = {total: pl ? roundsPopup(pl, inp.snap.now, p.station, tw).lines.length : 0, rows: inner - POPUP_FIXED_ROWS.rounds};
   }
   const statusLine = inp.paneRows - 1;
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
