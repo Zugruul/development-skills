@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.81.0 — 2026-12-03
+
+- fix(herdr-graph-engineering): panel spec audit: report links, approval paths, mermaid labels, run identity, card goal and now line (#757) (`0d3a336a`)
+
 ### v0.80.1 — 2026-12-03
 
 - fix(herdr-graph-engineering): events that need the orchestrator stay open until it acks them, and a large session no longer empties the view (#758) (`c96cfeca`)
