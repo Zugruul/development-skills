@@ -121,8 +121,9 @@ export interface FlowPost {
   readonly reviews: {
     readonly decision: string;
     readonly by: readonly {readonly login: string; readonly state: string; readonly at: string | null}[];
-    readonly reviewers_total: number;
-    readonly reviews_fetched: number;
+    /** null: the review list was not read (no facts cache entry). */
+    readonly reviewers_total: number | null;
+    readonly reviews_fetched: number | null;
     readonly reviews_total: number | null;
   } | null;
   readonly threads: {readonly unresolved: number; readonly total: number; readonly fetched: number} | null;

@@ -226,8 +226,8 @@ function toPost(raw: unknown): FlowPost | null {
       decision: str(rv['decision']),
       by: arr<unknown>(rv['by']).filter(isObject).filter((b) => typeof b['login'] === 'string').slice(0, 10)
         .map((b) => ({login: b['login'] as string, state: str(b['state']), at: strOrNull(b['at'])})),
-      reviewers_total: countOr(rv['reviewers_total'], 0),
-      reviews_fetched: countOr(rv['reviews_fetched'], 0),
+      reviewers_total: count(rv['reviewers_total']) ? rv['reviewers_total'] : null,
+      reviews_fetched: count(rv['reviews_fetched']) ? rv['reviews_fetched'] : null,
       reviews_total: count(rv['reviews_total']) ? rv['reviews_total'] : null,
     } : null,
     threads: isObject(th) && count(th['unresolved']) && count(th['total']) ? {unresolved: th['unresolved'], total: th['total'], fetched: countOr(th['fetched'], th['total'])} : null,

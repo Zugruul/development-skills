@@ -121,8 +121,8 @@ export function checkTone(c: FlowCheck): 'pass' | 'fail' | 'pending' {
 
 /**
  * The CI verdict of the head commit. The rollup state (ci_state, over every check) decides; without it
- * (an older cache) the checks in view.json decide only when they are all of them: a cut list with no
- * failure in it is unknown, never a pass.
+ * (an older cache) the checks in view.json decide only when a total proves them all: a cut list, or one
+ * with no total, with no failure or pending check in it is unknown, never a pass.
  */
 export function ciVerdict(p: FlowPost): {readonly tone: 'pass' | 'fail' | 'pending' | 'unknown' | 'none'; readonly note: string} {
   const rs = (p.ci_state ?? '').toUpperCase();
@@ -132,8 +132,11 @@ export function ciVerdict(p: FlowPost): {readonly tone: 'pass' | 'fail' | 'pendi
   if (!p.checks.length) return {tone: 'none', note: ''};
   const tones = p.checks.map(checkTone);
   if (tones.includes('fail')) return {tone: 'fail', note: ''};
-  if (p.checks_total !== null && p.checks_total > p.checks.length) return {tone: 'unknown', note: 'CI state unknown: no rollup'};
-  return {tone: tones.includes('pending') ? 'pending' : 'pass', note: ''};
+  if (tones.includes('pending')) return {tone: 'pending', note: ''};
+  // only a total that covers the list proves it whole
+  if (p.checks_total === null) return {tone: 'unknown', note: 'CI state unknown: no rollup, no total'};
+  if (p.checks_total > p.checks.length) return {tone: 'unknown', note: 'CI state unknown: no rollup'};
+  return {tone: 'pass', note: ''};
 }
 
 /** Graph nodes in needs order (a topological order; ties in graph order). A cycle cannot exist (the pattern check refuses it); its nodes would follow in graph order. */
@@ -218,7 +221,9 @@ function postStations(lane: Lane, depth0: number): Station[] {
       case 'reviews': {
         const r = post.reviews;
         const th = post.threads;
-        const who = r ? `${r.reviews_total !== null && r.reviews_total > r.reviews_fetched ? '≥ ' : ''}${r.reviewers_total} reviewer${r.reviewers_total === 1 ? '' : 's'}` : '';
+        // not read: unknown; no total, or more than were read: a lower bound
+        const who = !r ? '' : r.reviews_fetched === null || r.reviewers_total === null ? '? reviews not read'
+          : `${r.reviews_total === null || r.reviews_total > r.reviews_fetched ? '≥ ' : ''}${r.reviewers_total} reviewer${r.reviewers_total === 1 ? '' : 's'}`;
         // threads past the ones read may be open: the count is a lower bound, also at 0
         const open = th ? `${th.total > th.fetched ? '≥ ' : ''}${th.unresolved}/${th.total} open` : '';
         const status: StationStatus = merged || r?.decision === 'APPROVED' ? 'done' : r?.decision === 'CHANGES_REQUESTED' ? 'changes' : 'ahead';

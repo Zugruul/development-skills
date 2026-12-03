@@ -523,7 +523,8 @@ view_build() {
           | ([$hist[] | capture("^(?<t>\\S+) post (?<kind>\\S+)(?: (?<d>.*))?$")? | {kind, at: .t, detail: (.d // ""), seen: true}]) as $posts
           | ($l.facts.pr // null) as $fp
           | ($ghx[($fp.url // "") | ascii_downcase] // {}) as $gp
-          | (($gp.reviews // []) | if type == "array" then . else [] end) as $rv
+          # the review list of the facts cache; null when not read (no cache entry, an older cache)
+          | (($gp.reviews // null) | if type == "array" then . else null end) as $rv
           | {states: ($spans | .[-20:]), states_total: ($spans | length),
              post: {
                  pr: (if ($fp.number // null) != null then {number: $fp.number, url: ($fp.url // null), draft: ($fp.isDraft // null), state: ($fp.state // null),
@@ -539,8 +540,9 @@ view_build() {
                  # the commit rollup over every check (the list above is bounded): null when not read
                  ci_state: (($fp.checkState // "") | if . == "" then null else . end),
                  reviews: {decision: ($fp.reviewDecision // ""),
-                     by: ($rv | group_by(.login) | map(max_by(.submittedAt // "")) | sort_by(.submittedAt // "") | reverse | .[0:10] | map({login, state, at: (.submittedAt // null)})),
-                     reviewers_total: ($rv | map(.login) | unique | length), reviews_fetched: ($rv | length), reviews_total: ($gp.reviewsTotal // null)},
+                     by: (($rv // []) | group_by(.login) | map(max_by(.submittedAt // "")) | sort_by(.submittedAt // "") | reverse | .[0:10] | map({login, state, at: (.submittedAt // null)})),
+                     reviewers_total: (if $rv == null then null else ($rv | map(.login) | unique | length) end),
+                     reviews_fetched: (if $rv == null then null else ($rv | length) end), reviews_total: ($gp.reviewsTotal // null)},
                  threads: ($gp.threads // null),
                  ready: {draft: ($fp.isDraft // null),
                      waits: (if ($fp.isDraft // false) != true or ($l | def_end | IN("ready", "merged") | not) then "none"

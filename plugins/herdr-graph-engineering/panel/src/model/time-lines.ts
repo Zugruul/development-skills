@@ -277,11 +277,14 @@ function postRows(lane: Lane, now: string, a: Axis): Line[] {
     // reviews: a point at each recorded review; the decision with its post line, else no time recorded
     const rv = p.reviews;
     if (rv) {
-      const capped = rv.reviews_total !== null && rv.reviews_total > rv.reviews_fetched;
+      const unread = rv.reviews_fetched === null;
+      const capped = rv.reviews_total !== null && rv.reviews_fetched !== null && rv.reviews_total > rv.reviews_fetched;
       const who = rv.by.map((b) => `${b.login} ${b.state.toLowerCase()}`).join(', ');
+      // not read: unknown; a list read with no total: its count may be short
+      const tail = unread ? '? reviews not read' : !who ? 'no review yet' : `${who}${rv.reviews_total === null ? ' · total unknown' : ''}`;
       out.push(...axisRow(a, 'reviews', rv.by.flatMap((b) => point(b.at, b.state === 'APPROVED' ? 'green' : b.state === 'CHANGES_REQUESTED' ? 'amber' : 'blue')),
-        who || 'no review yet', who ? 'grey' : 'dim'));
-      if (capped) out.push(...fitSegs([seg(`${' '.repeat(a.lead)}from the last ${rv.reviews_fetched} of ${rv.reviews_total} reviews · ≥ ${rv.reviewers_total} reviewers`, 'dim')], a.width, a.lead));
+        tail, who ? 'grey' : 'dim'));
+      if (capped) out.push(...fitSegs([seg(`${' '.repeat(a.lead)}from the last ${rv.reviews_fetched} of ${rv.reviews_total} reviews · ≥ ${rv.reviewers_total ?? 0} reviewers`, 'dim')], a.width, a.lead));
       if (rv.decision) {
         const at = event('review-decision');
         out.push(...axisRow(a, 'decision', point(at, 'purple'), `${rv.decision.toLowerCase().replace(/_/g, ' ')}${at ? ` ${hhmm(at)} (seen)` : ` · ${NO_TIME}`}`, at ? 'grey' : 'dim'));

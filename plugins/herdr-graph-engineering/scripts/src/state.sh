@@ -209,8 +209,10 @@ WHY_JQ='
               elif $rs == "" and any($cs[]; check_passed | not) then
                   {station: "ci", waits_for: (([$cs[] | select(check_failed)] | length) as $f | ([$cs[] | select((check_passed or check_failed) | not)] | length) as $r
                       | [(if $f > 0 then "\($f) failed" else empty end), (if $r > 0 then "\($r) running" else empty end)] | join(", "))}
-              elif $rs == "" and (.facts.pr.checksTotal // 0) > ($cs | length) then
-                  {station: "ci", waits_for: "CI state unknown: \($cs | length) of \(.facts.pr.checksTotal) checks read, no rollup state"}
+              # no rollup and no total (an incomplete cache): the checks read do not prove the whole set
+              elif $rs == "" and ($cs | length) > 0 and ((.facts.pr.checksTotal // null) == null or .facts.pr.checksTotal > ($cs | length)) then
+                  {station: "ci", waits_for: (if (.facts.pr.checksTotal // null) == null then "CI state unknown: \($cs | length) checks read, no total and no rollup state"
+                      else "CI state unknown: \($cs | length) of \(.facts.pr.checksTotal) checks read, no rollup state" end)}
               elif (.facts.pr.reviewDecision // "") == "CHANGES_REQUESTED" then {station: "reviews", waits_for: "changes requested"}
               elif (.facts.pr.reviewDecision // "") == "REVIEW_REQUIRED" then {station: "reviews", waits_for: "a required review"}
               elif (.facts.pr.isDraft // false) and (def_end | IN("ready", "merged")) then

@@ -166,8 +166,8 @@ function build(lane: Lane, f: FlowModel, now: string, width: number, cursor: num
         if (note) rows.push({segs: [seg(fit(`${sub}${note}`, width), l.stopped ? 'red' : 'amber')], station: -1});
       }
       const rv = lane.flow?.post.reviews;
-      if (s.id === 'post:reviews' && rv && rv.reviews_total !== null && rv.reviews_total > rv.reviews_fetched) {
-        rows.push(...fitSegs([seg(`${sub}from the last ${rv.reviews_fetched} of ${rv.reviews_total} reviews · ≥ ${rv.reviewers_total} reviewers`, 'dim')], width, sub.length).map((l) => ({segs: [...l], station: -1})));
+      if (s.id === 'post:reviews' && rv && rv.reviews_total !== null && rv.reviews_fetched !== null && rv.reviews_total > rv.reviews_fetched) {
+        rows.push(...fitSegs([seg(`${sub}from the last ${rv.reviews_fetched} of ${rv.reviews_total} reviews · ≥ ${rv.reviewers_total ?? 0} reviewers`, 'dim')], width, sub.length).map((l) => ({segs: [...l], station: -1})));
       }
     }
   }
