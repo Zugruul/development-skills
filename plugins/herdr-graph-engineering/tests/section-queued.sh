@@ -74,6 +74,37 @@ check "the agent gets the prepared brief" "Prepared brief for the queued lane: a
 qs engine tick --repo "$Q_REPO" >/dev/null 2>&1
 check_absent "a second tick makes no second worktree" "worktree create" "$(cat "$Q_TMP/calls.log")"
 
+echo "== queued: a start condition changed while the tick starts the lane =="
+# the tick read qr (after merged:a1, which holds); the user's lane.sh set --key after lands before
+# the lane moves (here: during the worktree create): the lane must not start on the old condition
+qbranch feat/qr
+qs lane new --repo "$Q_REPO" --lane qr --pattern solo --idea x --gate true --branch feat/qr --queued --after merged:a8 --path "$Q_TMP/wt-qr" >/dev/null 2>&1
+# the condition that holds, written without a tick: the next tick is the one that reads it
+(cd "$Q_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" set --repo "$Q_REPO" --lane qr --key after --value merged:a1 >/dev/null 2>&1)
+mkdir -p "$Q_TMP/racebin"
+cat >"$Q_TMP/racebin/herdr" <<RACE
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "worktree create" ] && [ ! -e "$Q_TMP/raced" ]; then
+    : >"$Q_TMP/raced"
+    (cd "$Q_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" set --repo "$Q_REPO" --lane qr --key after --value merged:a9 >/dev/null 2>&1)
+fi
+exec "$FIX/stub-herdr/herdr" "\$@"
+RACE
+chmod +x "$Q_TMP/racebin/herdr"
+qst '{}'
+out="$(cd "$Q_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$Q_TMP/config" PATH="$Q_TMP/racebin:$FIX/stub-herdr:$Q_BIN:$PATH" HERDR_STUB_DIR="$Q_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 bash "$PLUGIN/scripts/engine.sh" tick --repo "$Q_REPO" 2>&1)"
+check "the new condition was written during the start" "merged:a9" "$(ql qr .queue.after)"
+check "the lane is not started on the old condition" "queued" "$(ql qr .state)"
+check_absent "no start line" "DID qr queued lane started" "$out"
+check_absent "the history has no start on the old condition" "start condition holds" "$(ql qr '.history | join("\n")')"
+check "the tick says the condition changed" "WAIT qr queued: the start condition changed to merged:a9 while it started" "$out"
+check_absent "no agent starts in the lane" "agent start claude-qr" "$(cat "$Q_TMP/calls.log")"
+out="$(qs engine tick --repo "$Q_REPO" 2>&1)"
+check "the next tick waits on the new condition" "WAIT qr queued: starts after lane a9 merges" "$out"
+check "it stays queued" "queued" "$(ql qr .state)"
+qs lane set --repo "$Q_REPO" --lane qr --key after --value now >/dev/null 2>&1
+check "a later start uses the worktree made then" "working" "$(ql qr .state)"
+
 echo "== queued: a failed worktree create =="
 qbranch feat/q3
 qst '{"worktree_create": "fail"}'
