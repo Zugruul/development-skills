@@ -331,3 +331,23 @@ test('the graph tab: map by default (tall at 48 columns), the time view behind t
   const time = text(detailLines(lane, 'graph', NOW, 48, 0, {graphView: 'time', height: 40}));
   assert.match(time, /span /);
 });
+
+test('a 30-node lane: the map and the time view render in at most 10 ms each (after one warm-up)', () => {
+  const nodes = Array.from({length: 30}, (_, i) => ({node: `n${i}`, status: i < 10 ? 'done' : i === 10 ? 'running' : 'waiting', result: i < 10 ? 'pass' : '',
+    needs: i ? [`n${i - 1}`] : [], started_at: i <= 10 ? t(8, i) : null, retry: i % 5 === 4 ? {to: `n${i - 2}`, on: 'fail'} : null,
+    runs: i <= 10 ? rounds(['fail', 'pass'], `n${i}`) : [], runs_total: i <= 10 ? 2 : 0,
+    loops: i % 5 === 4 ? [{to: `n${i - 2}`, on: 'fail', taken: 1, last_at: t(9), pending: false, stopped: null}] : []}));
+  const lane = one(entry({nodes}));
+  for (const width of [48, 160]) {
+    mapLines(lane, NOW, width, 40);
+    timeLines(lane, NOW, width);
+    const a = performance.now();
+    const lane2 = one(entry({nodes})); // a new view.json slice: no memo
+    mapLines(lane2, NOW, width, 40);
+    const b = performance.now();
+    timeLines(lane2, NOW, width);
+    const c = performance.now();
+    assert.ok(b - a <= 10, `map at ${width}: ${(b - a).toFixed(1)} ms`);
+    assert.ok(c - b <= 10, `time view at ${width}: ${(c - b).toFixed(1)} ms`);
+  }
+});
