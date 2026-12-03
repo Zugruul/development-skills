@@ -15,7 +15,8 @@
 # bracketed paste (every agent TUI asks for bracketed paste). Herdr passes ESC through, which
 # could end a paste early, so text with control characters (but tab, LF, CR) is refused.
 # "Arrived" means Herdr saw the agent start on it: no screen shows a long prompt whole.
-# A steer to a working agent whose screen then shows the text as queued prints QUEUED, not SENT.
+# A steer to a working agent whose screen then shows the text as queued prints QUEUED, not SENT, and
+# records it in <state>/herdr-graph/steers/<agent>.json for the engine (engine.sh agent_watch).
 # Exit codes: 0 sent (or queued), 1 not sent (error), 2 usage, 3 blocked, 4 working (both: nothing sent),
 # 5 unconfirmed or partial (never send it again before reading the screen), 6 not in that pane.
 set -uo pipefail
@@ -74,6 +75,9 @@ queued_or_sent() { # how
     screen "$agent" visible 30
     if grep -qiE 'queued' <<<"$SCREEN_TEXT"; then
         printf 'QUEUED %s bytes of %s to %s (%s, 1 submit); its client shows it queued: the agent reads it after its current call. Do not send it again.\n' "$bytes" "$file" "$agent" "$1"
+        # the engine watches it: unread for HERDR_GRAPH_STEER_UNREAD seconds is a DO line (engine.sh agent_watch)
+        sdir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/steers"
+        mkdir -p "$sdir" 2>/dev/null && jq -cn --arg a "$agent" --arg f "$file" --argjson t "$(date +%s)" '{agent: $a, at: $t, file: $f}' >"$sdir/$agent.json" 2>/dev/null
         exit 0
     fi
     sent "$1" "it was already working, so its start on this text is not confirmed"

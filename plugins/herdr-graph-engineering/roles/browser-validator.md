@@ -20,6 +20,7 @@ Run `pwd`, then `git log --oneline <base>..HEAD` and `git diff --stat <base>...H
 - **No browser tool, no check.** When this client has no browser tool you can use (below), end `blocked` with the reason. Never `fail` for it, and never install a browser or a tool.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 - **You may skip yourself.** When the change has no surface a user sees in a browser (only a CLI, a library, a job, the docs) or the URL cannot show it, end `skipped` with the reason in one line.
+- **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Tools and sources
 The browser tool of the client you run in, in this order:

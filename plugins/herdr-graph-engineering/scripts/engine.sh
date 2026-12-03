@@ -178,6 +178,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/view.sh"
 # shellcheck source=src/done.sh
 . "$HERE/src/done.sh"
+# shellcheck source=src/ci.sh
+. "$HERE/src/ci.sh"
 # shellcheck source=src/lost.sh
 . "$HERE/src/lost.sh"
 # shellcheck source=src/owndiff.sh
@@ -499,7 +501,7 @@ target() {
           elif $s == "merged" then (if ($v.disposed // false) and all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) != true or ($l | over($n))) then "done" else "" end)
           elif report_done then "done"
           elif ($s | IN("working", "reviewing", "landable")) and complete then "done"
-          else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" elif . == "landable" and ($l | conflicting) then "working" else . end end)
+          else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" elif . == "landable" and ($l | conflicting) then "working" elif . == "landable" and ($v.ci_hold // "") != "" then "working" else . end end)
         # a move the table has not goes through working when it can (landable -> working, then on),
         # else it waits
         | . as $t | if $t == "" or $t == $s or $closed == 1 or ($l | allowed($s; $t)) then $t
@@ -513,6 +515,7 @@ reason_for() {
         elif $to == "done" and complete then "the definition ends before the merge (pr: \(def_end)) and it is complete"
         elif .restored != null then "restored by the user"
         elif $to == "working" and conflicting then "PR conflicts with \(.facts.pr.baseRefName // "main") (PR #\(.facts.pr.number))"
+        elif $to == "working" and ($v.ci_hold // "") != "" and (. as $l | all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) or ($l | over($n)))) then $v.ci_hold
         elif $to == "done" and report_lane then "the report check is met (the definition of done)"
         elif $to == "done" then "the lane is finished and its agents are released"
         else (current // "") as $c
@@ -821,6 +824,11 @@ auto_record() {
                 why="$url"
                 printf 'DO %s record %s %s %s; why: %s\n' "$n" "$node" "$kind" "${ref:--}" "${why:-recording it failed}"
             fi
+        elif [ "$kind" = pass ] && [ "$role" = poster ] &&
+            ! jq -e --arg n "$node" '(.nodes[$n].posted.run // "") != "" and .nodes[$n].posted.run == (.nodes[$n].run // "")' >/dev/null <<<"$lj"; then
+            # a post step is done only after post-check.sh verified the post of this run (lane.sh
+            # refuses it before; a verified one is recorded below): the DO line names that check, filled in from the poster's report and the round
+            post_check_do "$r" "$n" "$node" "$ref" "$lj"
         elif [ -n "$role" ] && { { [ -n "$ref" ] && [ -f "$ref" ]; } || [ "$src" = report ]; } &&
             record_node "$r" "$n" "$sess" "$node" "$ref" "its agent finished with its report" "$kind"; then
             # every other agent node (review, impl-review, plan review, assert, a plan's changes or fail):
@@ -843,6 +851,25 @@ auto_record() {
     lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "$(reason_for "$lj" "done" "$ve")" >/dev/null &&
         printf 'DID %s state %s -> done\n' "$n" "$(jq -r '.state // ""' <<<"$lj")"
     return 0
+}
+
+# post_check_do REPO LANE NODE REF LANE-JSON: the DO line for a poster's pass: post-check.sh with the
+# review id from its report (a pullrequestreview-<id> or reviews/<id> URL), its summary
+# (<report>.summary.md) and the posting file (<report>.posting.md, else the reviewed node's report)
+post_check_do() {
+    local r="$1" n="$2" node="$3" ref="$4" lj="$5" id="" sum posting src
+    if [ -n "$ref" ] && [ -f "$ref" ]; then
+        id="$(grep -oE 'pullrequestreview-[0-9]+|/reviews/[0-9]+' "$ref" | head -1 | grep -oE '[0-9]+$')"
+    fi
+    sum="$ref.summary.md"; [ -f "$sum" ] || sum="<the summary file>"
+    posting="$ref.posting.md"
+    if [ ! -f "$posting" ]; then
+        src="$(jq -r --arg n "$node" '(.graph[$n].needs // [])[0] // ""' <<<"$lj")"
+        posting="$(jq -r --arg s "$src" '.nodes[$s].ref // ""' <<<"$lj")"
+        [ -n "$posting" ] || posting="<the posting file>"
+    fi
+    printf 'DO %s record %s pass %s; verify the post first: post-check.sh --repo %s --lane %s --node %s --review %s --summary %s --posting %s (it records the post), then lane.sh node --repo %s --lane %s --node %s --status done --result pass --ref %s\n' \
+        "$n" "$node" "${ref:--}" "$r" "$n" "$node" "${id:-<the review id in $ref>}" "$sum" "$posting" "$r" "$n" "$node" "${ref:--}"
 }
 
 # nudge_stopped REPO FILE: a running agent node whose agent settled with no RESULT line and no work
@@ -1044,11 +1071,112 @@ close_question() {
     printf '\n'
 }
 
+# ci_hold REPO LANE-JSON: why the lane's own open pull request is not landable for CI, or nothing
+# (items 7, 17, 31). The checks of its head in the facts cache, counted by ci_verdict (src/ci.sh: billing,
+# ignore-ci, gate-policy, a fresh head with workflows and no CI run yet). A failed check holds every
+# lane, a gate-`true` one too: CI is then its only check; one that still runs holds every lane but
+# a hotfix lane (it waits for no running CI, as merge.sh). Only a finished lane is read.
+ci_hold() {
+    local r="$1" lj="$2" pj sess repo="$1" tag
+    jq -e "$STATE_JQ"' (. as $l | all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) or ($l | over($n)))) and (.facts.pr.state // "") == "OPEN" and (.facts.pr.error // "") == ""' >/dev/null 2>&1 <<<"$lj" || return 0
+    pj="$(jq -c '.facts.pr + {statusCheckRollup: ((.facts.pr.checks // []) as $c | if ($c | length) > 0 then $c else (.facts.pr.statusCheckRollup // []) end)}' <<<"$lj")"
+    sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
+    CI_NO_GH=""; [ "$no_gh" -eq 0 ] || CI_NO_GH=1
+    ci_verdict "$pj" "$sess" "$repo" "$(jq -r .lane <<<"$lj")" 2>/dev/null || return 0
+    [ -n "$CI_FAILED" ] || return 0
+    [ "$CI_RUNNING" -eq 0 ] || [ "$(jq -r '.pattern // ""' <<<"$lj")" != hotfix ] || return 0
+    tag="(PR #$(jq -r '.facts.pr.number // "?"' <<<"$lj"), head $(jq -r '.facts.pr.headRefOid // "?" | .[0:7]' <<<"$lj"))"
+    case "$CI_FAILED" in "no CI run yet"*) printf '%s\n' "$CI_FAILED" ;;
+        *) if [ "$CI_RUNNING" -eq 1 ]; then printf 'CI runs: %s %s\n' "$CI_FAILED" "$tag"; else printf 'CI check failed: %s %s\n' "$CI_FAILED" "$tag"; fi ;;
+    esac
+}
+
+# gate_stale REPO LANE-JSON: a running gate whose run started on an older head than the lane's open
+# pull request (the head moved on after the gate started: a descendant of the gate's head) is
+# stale (item 3): one DO line per tick, and its heartbeat's "stale" names the newer head for the view
+gate_stale() {
+    local r="$1" lj="$2" n prh node hbf gh
+    n="$(jq -r .lane <<<"$lj")"
+    prh="$(jq -r 'if (.facts.pr.state // "") == "OPEN" then .facts.pr.headRefOid // "" else "" end' <<<"$lj")"
+    for node in $(jq -r '. as $l | (.graph // {}) | to_entries[] | select((.value.gate // "") != "" and ($l.nodes[.key].status // "") == "running") | .key' <<<"$lj"); do
+        hbf="$(gate_dir "$r" "$n")/$node.json"
+        [ -f "$hbf" ] || continue
+        gh="$(jq -r 'select(.finished != true) | .head // ""' "$hbf" 2>/dev/null)"
+        [ -n "$gh" ] || continue
+        if [ -n "$prh" ] && [ "$prh" != "$gh" ] && git -C "$r" merge-base --is-ancestor "$gh" "$prh" 2>/dev/null; then
+            [ "$(jq -r '.stale // ""' "$hbf")" = "$prh" ] || { jq -c --arg s "$prh" '.stale = $s' "$hbf" >"$hbf.$$" && mv "$hbf.$$" "$hbf"; }
+            printf 'DO %s gate-stale: %s runs on %s, the pull request head is %s; when it ends run it again on the new head (gate.sh --repo %s --lane %s --node %s)\n' \
+                "$n" "$node" "${gh:0:7}" "${prh:0:7}" "$r" "$n" "$node"
+        elif [ -n "$(jq -r '.stale // ""' "$hbf" 2>/dev/null)" ]; then
+            jq -c 'del(.stale)' "$hbf" >"$hbf.$$" && mv "$hbf.$$" "$hbf"
+        fi
+    done
+}
+
+# agent_watch REPO DIR LANE VIEW-ENTRY: a working agent that does not take what it was sent (item 20).
+#   - a steer its client showed queued (brief.sh records it in <state>/herdr-graph/steers/<agent>.json)
+#     and still unread after HERDR_GRAPH_STEER_UNREAD seconds (600) while the agent works: a DO
+#     steer-unread line each tick. An agent no longer working has read it: the record goes.
+#   - one tool call on its screen for HERDR_GRAPH_LONG_CALL seconds (1200): a DO long-call line each
+#     tick. A busy agent's screen is not read on every tick: only once it has worked for
+#     HERDR_GRAPH_CALL_WATCH seconds (300) with no state change (herdr's state_change_seq). The call
+#     is the last bullet line of the visible screen with tool output (⎿, └) under it; its clock
+#     starts when the engine first sees it, so the line never comes early. Another call, or a state
+#     change, starts the clock again. <lane folder>/calls/<agent>.json keeps {seq, since, call, call_at}.
+# Each DO line is an event (notify.sh do).
+agent_watch() {
+    local r="$1" d="$2" n="$3" ve="$4" now node agent live seq sf at cf w call scr
+    now=$(($(date +%s) + ${HERDR_GRAPH_TEST_SKEW:-0}))
+    while IFS=$'\t' read -r node agent live seq; do
+        [ -n "$agent" ] || continue
+        sf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/steers/$agent.json"
+        cf="$d/calls/$agent.json"
+        if [ "$live" != working ]; then
+            rm -f "${sf:?}" "${cf:?}" 2>/dev/null
+            continue
+        fi
+        if [ -f "$sf" ]; then
+            at="$(jq -r '.at // 0' "$sf" 2>/dev/null)"
+            [ $((now - ${at:-0})) -lt "${HERDR_GRAPH_STEER_UNREAD:-600}" ] ||
+                printf 'DO %s steer-unread: %s (%s) has not read the steer queued %s min ago; its current call runs on: wait for it, or stop the call (herdr agent read %s --source visible --lines 40)\n' \
+                    "$n" "$agent" "$node" "$(((now - at) / 60))" "$agent"
+        fi
+        w="$(jq -c --arg q "$seq" 'select((.seq | tostring) == $q)' "$cf" 2>/dev/null)"
+        if [ -z "$w" ]; then
+            mkdir -p "$d/calls" && jq -cn --arg q "$seq" --argjson t "$now" '{seq: $q, since: $t, call: "", call_at: null}' >"$cf"
+            continue
+        fi
+        [ $((now - $(jq -r .since <<<"$w"))) -ge "${HERDR_GRAPH_CALL_WATCH:-300}" ] || continue
+        # plain text, or the text field of a JSON answer (as drift.sh screen_of reads it)
+        scr="$(herdr agent read "$agent" --source visible --lines 60 2>/dev/null)" || scr=""
+        if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$scr"; then
+            scr="$(jq -r '((.result | objects) // {}) as $r | [$r.text, $r.content, $r.output] | map(strings) | .[0] // ""' <<<"$scr")"
+        fi
+        call="$(printf '%s\n' "$scr" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | awk '
+            /^[[:space:]]*(⎿|└)/ { if (pend) call = cand; pend = 0; next }
+            /^[[:space:]]*(⏺|●|•)/ { cand = $0; sub(/^[[:space:]]*(⏺|●|•)[[:space:]]*/, "", cand); pend = 1; call = ""; next }
+            /[^[:space:]]/ { pend = 0 }
+            END { print call }')"
+        if [ -z "$call" ] || [ "$call" != "$(jq -r .call <<<"$w")" ]; then
+            jq -c --arg c "$call" --argjson t "$now" '.call = $c | .call_at = (if $c == "" then null else $t end)' <<<"$w" >"$cf"
+            continue
+        fi
+        at="$(jq -r .call_at <<<"$w")"
+        [ $((now - at)) -lt "${HERDR_GRAPH_LONG_CALL:-1200}" ] ||
+            printf 'DO %s long-call: %s (%s) runs one tool call for %s min: %s; read its screen, and stop the call when it hangs (herdr agent read %s --source visible --lines 40)\n' \
+                "$n" "$agent" "$node" "$(((now - at) / 60))" "${call:0:120}" "$agent"
+    done < <(jq -r '(.nodes // [])[] | select(.status == "running" and (.agent // "") != "") | [.node, .agent, (.live // ""), (.seq // "" | tostring)] | @tsv' <<<"$ve" 2>/dev/null)
+}
+
 # reconcile REPO DIR FILE CLOSED: the moves for one lane, then its line. $VIEW holds the facts.
 reconcile() {
-    local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve
+    local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve hold=""
     n="$(basename "$f" .yaml)"
     ve="$(jq -c --arg l "$n" '[.[] | select(.lane == $l)][0]' <<<"$VIEW")"
+    if [ "$c" -eq 0 ] && lj="$(read_json "$f" 2>/dev/null)"; then
+        hold="$(ci_hold "$r" "$lj")"
+        [ -z "$hold" ] || ve="$(jq -c --arg h "$hold" '(. // {}) + {ci_hold: $h}' <<<"$ve")"
+    fi
     while [ "$moves" -lt 6 ]; do
         lj="$(read_json "$f" 2>/dev/null)" || return 0
         from="$(jq -r '.state // ""' <<<"$lj")"
@@ -1064,6 +1192,16 @@ reconcile() {
         moves=$((moves + 1))
         MOVED=1
     done
+    # the same state, another current node (impl done, the tests run): the reason follows (desync)
+    if [ "$c" -eq 0 ] && lj="$(read_json "$f" 2>/dev/null)"; then
+        case "$(jq -r '.state // ""' <<<"$lj")" in planning | working | reviewing)
+            to="$(reason_for "$lj" "$(jq -r .state <<<"$lj")" "$ve")"
+            case "$to" in "current node "* | "every node finished")
+                [ "$to" = "$(jq -r '.state_reason // ""' <<<"$lj")" ] ||
+                    lane_sh transition --repo "$r" --lane "$n" --to "$(jq -r .state <<<"$lj")" --reason "$to" >/dev/null ;;
+            esac ;;
+        esac
+    fi
     # a pr: draft or pr: ready lane is DONE before its PR merges: a later merge settles it once (E.1, E.2)
     if [ "$c" -eq 0 ] && read_json "$f" 2>/dev/null | jq -e "$STATE_JQ$DONE_JQ"' .state == "done" and settled and (.settled // null) == null
             and ([(.history // [])[] | select(test("settled: the PR merged"))] | length) == 0' >/dev/null; then
@@ -1072,6 +1210,15 @@ reconcile() {
         MOVED=1
     fi
     [ "$c" -eq 1 ] || act "$r" "$f"
+    [ "$c" -eq 1 ] || { lj="$(read_json "$f" 2>/dev/null)" && gate_stale "$r" "$lj"; }
+    [ "$c" -eq 1 ] || agent_watch "$r" "$d" "$n" "$ve"
+    # a finished lane held by CI: what it waits for, or what to do
+    if [ -n "$hold" ] && [ "$(yq -r '.state // ""' "$f" 2>/dev/null)" = working ]; then
+        case "$hold" in
+            "CI check failed"*) printf 'DO %s ci-failed: %s; fix it in the lane (read the failed job, prompt the implementer with it, push), then CI runs again\n' "$n" "$hold" ;;
+            *) printf 'WAIT %s %s; next: CI ends on that head\n' "$n" "$hold" ;;
+        esac
+    fi
     if [ -n "$did" ]; then printf 'DID %s state %s\n' "$n" "$did"
     elif [ "$c" -eq 0 ]; then printf 'OK %s %s\n' "$n" "$(jq -r '.section // "?"' <<<"$ve")"; fi
 }
@@ -1293,14 +1440,18 @@ loop_restart() {
     rm -f "$(dirname "$pidf")/loop.restart"
     s="$(newest_scripts)"
     [ "$(cat "$pidf" 2>/dev/null)" != "$$" ] || rm -f "$pidf"
+    [ -z "${LOOP_MARK:-}" ] || rm -f "$LOOP_MARK"
     (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL bash "$s/engine.sh" loop </dev/null >/dev/null 2>&1 &)
 }
 
 # loop_gone PIDFILE: a loop of a test run (HERDR_GRAPH_TEST_RUN, its scratch folder) whose scratch
-# or state folder is gone: the run ended without stopping it (a signal, a timeout), so it ends too
+# or state folder is gone: the run ended without stopping it (a signal, a timeout), so it ends too.
+# A tick of the loop may write under that folder again (mkdir -p of its state) after the run removed
+# it, so the loop's own mark file in it (LOOP_MARK, written at the loop's start) decides: a folder
+# made again has no mark.
 loop_gone() {
     [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] || return 1
-    [ ! -d "$HERDR_GRAPH_TEST_RUN" ] || [ ! -d "$(dirname "$1")" ]
+    [ ! -d "$HERDR_GRAPH_TEST_RUN" ] || [ ! -d "$(dirname "$1")" ] || { [ -n "${LOOP_MARK:-}" ] && [ ! -e "$LOOP_MARK" ]; }
 }
 
 # loop_pid_live: 0 when the loop's pid file names a live process
@@ -1329,9 +1480,25 @@ loop_ensure_for_facts() {
     done < <(repo_list)
 }
 
+# real_home: the user's home from the account database (getent, else dscl on macOS), never $HOME;
+# HERDR_GRAPH_REAL_HOME stands in for it in a test
+real_home() {
+    local u h=""
+    [ -z "${HERDR_GRAPH_REAL_HOME:-}" ] || { printf '%s\n' "$HERDR_GRAPH_REAL_HOME"; return 0; }
+    u="$(id -un 2>/dev/null)" || return 0
+    h="$(getent passwd "$u" 2>/dev/null | cut -d: -f6)"
+    [ -n "$h" ] || h="$(dscl . -read "/Users/$u" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+    printf '%s\n' "$h"
+}
+
 loop() {
-    local pidf every fails=0 idle=0 ensure="$1" waited step
+    local pidf every fails=0 idle=0 ensure="$1" waited step rh
     pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
+    # a test's loop (a test run, or a stub herdr) never runs against the real home: a leaked one did,
+    # with the stub herdr on PATH (item 27). Refused before anything is written.
+    if [ -n "${HERDR_GRAPH_TEST_RUN:-}${HERDR_STUB_DIR:-}" ] && rh="$(real_home)" && [ -n "$rh" ]; then
+        case "$pidf/" in "$rh"/*) die "LOOP REFUSED: a test run's engine.sh loop with the real home ($rh): set HOME and XDG_STATE_HOME to a scratch folder" 6 ;; esac
+    fi
     mkdir -p "$(dirname "$pidf")"
     if [ "$ensure" = 1 ]; then
         p="$(cat "$pidf" 2>/dev/null)"
@@ -1342,6 +1509,10 @@ loop() {
     fi
     printf '%s\n' "$$" >"$pidf"
     printf '%s\n' "$HERE" >"$(dirname "$pidf")/loop.code"
+    LOOP_MARK=""
+    if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] && [ -d "$HERDR_GRAPH_TEST_RUN" ] && : >"$HERDR_GRAPH_TEST_RUN/.engine-loop.$$" 2>/dev/null; then
+        LOOP_MARK="$HERDR_GRAPH_TEST_RUN/.engine-loop.$$"
+    fi
     every="${HERDR_GRAPH_TICK_EVERY:-60}"
     case "$every" in '' | *[!0-9.]*) every=60 ;; esac
     while :; do
@@ -1350,7 +1521,11 @@ loop() {
         [ "$fails" -lt 3 ] || break
         # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
         env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch >/dev/null 2>&1
+        # a test run's loop whose scratch folder went away during the fetch or the tick ends now,
+        # not after one more step
+        ! loop_gone "$pidf" || return 0
         env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act >/dev/null 2>&1
+        ! loop_gone "$pidf" || return 0
         if [ -z "$(view_read < <(lane_repos) | jq -r '.[] | select(.section != "closed") | .lane' 2>/dev/null)" ]; then
             idle=$((idle + 1))
         else idle=0; fi
@@ -1371,6 +1546,7 @@ loop() {
         done
     done
     [ "$(cat "$pidf" 2>/dev/null)" != "$$" ] || rm -f "$pidf"
+    [ -z "${LOOP_MARK:-}" ] || rm -f "$LOOP_MARK"
 }
 
 # ---- E.5 starts ------------------------------------------------------------------------------
@@ -1647,10 +1823,11 @@ start_node() {
     done
     lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" >/dev/null
     fi
-    run="$(lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --agent "$name" --tab "$tab" --kind "$kind" 2>/dev/null | awk '/^RUN/ {print $2}')"
-    # the brief: the role file's body, then the node's brief with its inputs filled (raw text)
+    # the brief: the role file's body, then the node's brief with its inputs filled (raw text); its
+    # report path is the node's output, so its result file and a monitor's check log are read
     mkdir -p "$(lane_dir "$r")/reports"
     bf="$(lane_dir "$r")/reports/$n-$node-$(date -u +%Y%m%dT%H%M%S)"
+    run="$(lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --agent "$name" --tab "$tab" --kind "$kind" --output "$bf.md" 2>/dev/null | awk '/^RUN/ {print $2}')"
     brief="$(resolve roles "$role" "$r" 2>/dev/null | cut -f1)"
     {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
@@ -1691,7 +1868,7 @@ env_url() {
 
 # start_ready REPO FILE: for an open lane, start what is ready (E.5) or print who must act
 start_ready() {
-    local r="$1" f="$2" n lj line node type rest sess pid again=0 pane out
+    local r="$1" f="$2" n lj line node type rest sess pid again=0 pane out gponly
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
     # a claim whose starter died is cleared (the stale rule of E.9)
@@ -1720,9 +1897,31 @@ start_ready() {
                 { printf 'DID %s skipped %s: %s\n' "$n" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; MOVED=1; }
             continue
         fi
+        # under gate-policy none, a review or post step after a skipped gate is skipped by the setting
+        # too (ready.sh says "a node it needs was skipped" or "when pass does not hold")
+        if [[ "$line" =~ ^SKIP\ ([a-z][a-z0-9-]*)\ \((a\ node\ it\ needs\ was\ skipped|when\ .*\ does\ not\ hold)\)$ ]]; then
+            node="${BASH_REMATCH[1]}"
+            type=agent; [ "$(jq -r --arg n "$node" '.graph[$n].gate // "" | type' <<<"$lj")" != string ] || [ -z "$(jq -r --arg n "$node" '.graph[$n].gate // ""' <<<"$lj")" ] || type=gate
+            line="READY $node $type"
+            gponly=1
+        else gponly=""; fi
         # a post step on a moved head: the review runs again first (ready.sh)
         case "$line" in READY\ *) ;; HOLD\ *) printf 'DO %s %s\n' "$n" "$line"; continue ;; *) continue ;; esac
         read -r _ node type rest <<<"$line"
+        # gate-policy none (src/gatepolicy.sh gp_none): a gate, a review or a review's post step is
+        # skipped by the setting at the moment it would start (item 21)
+        if [ "$type" = gate ] || { [ "$type" = agent ] && jq -e --arg n "$node" "$STATE_JQ"' (.graph[$n].agent // "") as $a
+                | ($a | IN("reviewer", "pr-reviewer")) or ($a == "poster" and post_of($n) != null)' >/dev/null 2>&1 <<<"$lj"; }; then
+            if [ -z "${sess:-}" ]; then sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"; fi
+            if gp_none "$sess" "$r" "$n"; then
+                if lane_sh node --repo "$r" --lane "$n" --node "$node" --status skipped --by setting --text "gate-policy none" >/dev/null 2>&1; then
+                    printf 'DID %s %s %s skipped (gate-policy none)\n' "$n" "$type" "$node"; MOVED=1 again=1
+                else printf 'DO %s %s %s; why: recording the skip of %s (gate-policy none) failed\n' "$n" "$type" "$node" "$node"; fi
+                continue
+            fi
+        fi
+        # a SKIP line that gate-policy none did not take: the engine leaves it as before
+        [ -z "$gponly" ] || continue
         case "$type" in
         agent)
             # a post step under AFK (ready.sh, src/afk.sh post_afk): never started by the tick
@@ -1912,11 +2111,16 @@ stuck() {
     local r="$1" f="$2" st="$3" n lj lim plan ast
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
-    # a monitor lane is watching: its agent waits between checks (Herdr may show it done), so the
-    # stuck timer, its "push your commit" ping and its question never apply while it works
-    case "$st" in planning | working | reviewing) [ "$(jq -r '.pattern // ""' <<<"$lj")" != monitor ] || return 0 ;; esac
-    lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600}
+    lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600, monitor: 3600}
         + ($e | split(",") | map(select(contains("=")) | split("=") | {(.[0]): (.[1] | tonumber)}) | add // {})')"
+    # a monitor node is watching: its agent waits between checks (Herdr may show it done or working),
+    # so its clock is its last check line (its report written, a STEP line), never the lane's age
+    case "$st" in planning | working | reviewing)
+        if jq -e '.pattern == "monitor" or (. as $l | any((.graph // {}) | to_entries[]; .value.agent == "monitor" and ($l.nodes[.key].status // "") == "running"))' >/dev/null 2>&1 <<<"$lj"; then
+            stuck_monitor "$r" "$lj" "$st" "$lim"
+            return 0
+        fi ;;
+    esac
     case "$st" in
         landable | merged | done) lane_sh withdraw --repo "$r" --lane "$n" --kind advice >/dev/null 2>&1 ;;
         # the planning advice ends when the plan is approved (the lane left planning)
@@ -1978,7 +2182,9 @@ stuck() {
                 steer*) action="$steered" ;;
                 planning | working | reviewing)
                     # a node that writes no code (a reviewer, an investigator, a monitor) has a report, not a commit
-                    if [ -n "$agent" ] && { [ "$(jq -r --arg n "$node" '.graph[$n].access // ""' <<<"$lj")" = write ] ||
+                    if [ -n "$agent" ] && [ "$(jq -r --arg n "$node" '.graph[$n].agent // ""' <<<"$lj")" = poster ]; then
+                        action="ping $node $agent: post the review round, write your report and its RESULT line (the orchestrator then runs post-check.sh), or say what blocks you"
+                    elif [ -n "$agent" ] && { [ "$(jq -r --arg n "$node" '.graph[$n].access // ""' <<<"$lj")" = write ] ||
                         jq -r --arg n "$node" '.graph[$n].agent // ""' <<<"$lj" | grep -q implementer; }; then
                         action="ping $node $agent: push your finished commit, or say what blocks you"
                     elif [ -n "$agent" ]; then action="ping $node $agent: write your report and its RESULT line, or say what blocks you"
@@ -1998,6 +2204,44 @@ stuck() {
             printf 'ASK %s retried %s times in %s\n' "$n" "$a" "$b" ;;
         esac
     done <<<"$plan"
+}
+
+# stuck_monitor REPO LANE-JSON STATE LIMITS: the stuck rule of a watching monitor node (item 28). Its
+# clock starts at its last check line: the newest of its run's start, its report file written (the
+# node's output), a STEP line of it, and an answer to a stuck question (an answer restarts the count).
+# Past the monitor limit (HERDR_GRAPH_STUCK monitor=S, default 3600): one recovery ping for its next
+# check line, never a push; past one more limit with no check line, one stuck question.
+stuck_monitor() {
+    local r="$1" lj="$2" st="$3" lim="$4" n node agent out mt=0 skew="${HERDR_GRAPH_TEST_SKEW:-0}" kind a
+    case "$skew" in "" | *[!0-9]*) skew=0 ;; esac
+    n="$(jq -r .lane <<<"$lj")"
+    node="$(jq -r '. as $l | [(.graph // {}) | keys_unsorted[] | select(($l.nodes[.].status // "") == "running")][0] // ""' <<<"$lj")"
+    [ -n "$node" ] || return 0
+    agent="$(jq -r --arg n "$node" '.nodes[$n].agent // ""' <<<"$lj")"
+    out="$(jq -r --arg n "$node" '.nodes[$n].output // ""' <<<"$lj")"
+    [ -z "$out" ] || [ ! -f "$out" ] || mt="$(mtime_of "$out")"
+    IFS=$'\t' read -r kind a < <(jq -r --arg n "$node" --argjson lim "$lim" --argjson mt "${mt:-0}" --argjson now "$(( $(date +%s) + skew ))" '
+        def ts: split(" ")[0] | (try fromdate catch null);
+        def iso: try fromdate catch null;
+        ([ (.nodes[$n].run // "" | split("-")[0] | tonumber? // empty), $mt,
+           ((.nodes[$n].steps // [])[] | .at // "" | iso | select(. != null)),
+           ((.questions // [])[] | select(.kind == "stuck" and .answer != null) | .answered_at // "" | iso | select(. != null)) ] | max // $now) as $last
+        | ([(.history // [])[] | select(test("note: stuck: recovery")) | ts | select(. != null)] | max) as $rec
+        | ($lim.monitor // 3600) as $l
+        | if ($now - $last) > $l then
+              (if $rec == null or $rec < $last then "recover\t\(($now - $last) / 60 | floor) min"
+               elif ($now - $rec) > $l and ([(.questions // [])[] | select(.kind == "stuck" and .answer == null)] | length) == 0 then "ask\t\(($now - $last) / 60 | floor) min"
+               else "" end)
+          else "" end' <<<"$lj")
+    case "$kind" in
+        recover)
+            printf 'DO %s stuck in %s %s; ping %s %s: write your next check line to your report, or say what blocks you; last: no check line\n' "$n" "$st" "$a" "$node" "${agent:--}"
+            lane_sh note --repo "$r" --lane "$n" --text "stuck: recovery (ping $node ${agent:--}: write your next check line)" >/dev/null ;;
+        ask)
+            lane_sh ask --repo "$r" --lane "$n" --kind stuck --text "stuck in $st $a: monitor $node wrote no check line" >/dev/null 2>&1
+            printf 'ASK %s stuck in %s %s\n' "$n" "$st" "$a" ;;
+    esac
+    return 0
 }
 
 # hold_release REPO DIR FILE: a user hold that names what releases it (a lane or a pull request
@@ -2284,6 +2528,9 @@ close_lane() {
         lane_sh note --repo "$r" --lane "$n" --text "close: $perm" >/dev/null
     elif [ "$(jq -r '.close_permission.by // ""' <<<"$lj")" != "" ]; then
         :
+    elif [ "${CLOSE_PERM:-}" = "afk cleanup" ]; then
+        # cleanup.sh run --afk, after the nine checks of an AFK worktree removal held
+        perm="AFK worktree removal"; lane_sh note --repo "$r" --lane "$n" --text "close: AFK worktree removal: its nine checks held (cleanup.sh run --afk)" >/dev/null
     elif [ "${CLOSE_PERM:-}" = "close-on-merge on" ]; then
         perm="$CLOSE_PERM"; lane_sh note --repo "$r" --lane "$n" --text "close: close-on-merge on (the PR merged, nothing planned after it)" >/dev/null
     else

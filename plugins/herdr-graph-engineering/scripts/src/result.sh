@@ -160,12 +160,18 @@ last_line_claim() { # node, message
 }
 
 # The result file an agent writes last, <output path>.result.json: {node, run, result, ref,
-# final}. Nothing unless it parses and names this node and this run.
+# final}. Nothing unless it parses and names this node and this run. A retry runs as a new run: a
+# file that names an older run id of this node (an epoch-pid run id from before the live one) counts
+# when it was written after the live run started (the agent kept the run id of its first try).
 file_claim() { # node, run, output path
     [ -n "$2" ] && [ -n "$3" ] && [ -f "$3.result.json" ] || return 0
     # stamp: when it was written, so a file written again is new evidence (mtime_of: src/gatefile.sh)
     jq -c --arg n "$1" --arg r "$2" --arg stamp "$(mtime_of "$3.result.json")" "$CLAIM_JQ"'
-        select(type == "object" and .node == $n and (.run | tostring) == $r and (.result | IN("pass", "changes", "fail", "question", "blocked", "skipped")))
+        def epoch: tostring | if test("^[0-9]+-[0-9]+$") then split("-")[0] | tonumber else null end;
+        def thisrun: (.run | tostring) == $r
+            or ((.run | epoch) as $o | ($r | epoch) as $c
+                | $o != null and $c != null and $o < $c and (($stamp | tonumber? // 0) >= $c));
+        select(type == "object" and .node == $n and thisrun and (.result | IN("pass", "changes", "fail", "question", "blocked", "skipped")))
         | nothing + {stamp: $stamp, kind: (if .final == false then "step" else "result" end), result: .result,
                      ref: (.ref // "" | tostring), name: (.name // (if .final == false then "step" else "" end)),
                      line: (. | tojson)}' "$3.result.json" 2>/dev/null

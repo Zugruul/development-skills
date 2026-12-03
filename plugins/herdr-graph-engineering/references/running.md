@@ -72,6 +72,9 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 
 | Event reason, `DRIFT` line | What to do |
 | --- | --- |
+| `do-steer-unread` (`DO <lane> steer-unread: <agent> ...`) | A steer its client showed queued is unread for 10 min while the agent works: its current call runs on. Read its screen; wait, or stop the call, then steer it again |
+| `do-long-call` (`DO <lane> long-call: <agent> ... <call>`) | One tool call is on a busy agent's screen for 20 min. Read the screen; stop the call when it hangs, then tell the agent why |
+| `do-gate-stale` (`DO <lane> gate-stale: <node> runs on <sha>`) | The gate checks an older head than the pull request: when it ends, run it again on the new head |
 | `question` | Read the questions (the ref is often a file; with `ask-hook` it holds the exact text and options). Record with the printed `lane.sh ask`, ask the user |
 | `finished-pass`, `finished-changes`, `finished-fail` | Check as under "An agent settled"; the printed command is what to record **after** the check, never on the agent's word |
 | `step-fail`, `step-question` | A step of a node that goes on. Check it, record it with the printed `lane.sh step`, ask if it asks |

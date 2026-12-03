@@ -67,6 +67,16 @@ check "and says what to record" "NOT POSTED: review-post" "$out"
 
 echo "== reviewposts: post-check.sh verifies the posting file through the API and records the URLs =="
 rpn --lane pc --node review-post --status running --agent claude-pc-review-post
+# Addition 4: the poster's RESULT pass (report.sh) left the node running with no word of
+# post-check.sh: the tick names the command, filled in from the poster's report and the round
+mkdir -p "$RP_DIR/reports"
+printf 'Review id 99: %s#pullrequestreview-99\nInline: %s#discussion_r11\n' "$RP_PR" "$RP_PR" >"$RP_DIR/reports/pc-post.md"
+printf '%s' "$(cat "$RP_TMP/summary.md")" >"$RP_DIR/reports/pc-post.md.summary.md"
+rp report --repo "$RP_REPO" --lane pc --node review-post --run "$(rpl pc '.nodes["review-post"].run')" --result pass --ref "$RP_DIR/reports/pc-post.md" >/dev/null
+out="$(rp engine tick --repo "$RP_REPO" --lane pc --no-gh)"
+check "a poster's pass names post-check.sh, filled in (Addition 4)" "DO pc record review-post pass $RP_DIR/reports/pc-post.md; verify the post first: post-check.sh --repo $RP_REPO --lane pc --node review-post --review 99 --summary $RP_DIR/reports/pc-post.md.summary.md --posting $RP_TMP/posting.md" "$out"
+check "the node waits for that check" "running" "$(rpl pc '.nodes["review-post"].status')"
+rm -f "$RP_DIR/claims/pc/review-post.json"
 # the round's posting file (references/review-brief.md, draft format): two findings and one reply
 cat >"$RP_TMP/posting2.md" <<EOF
 # Draft: claude-pc-review - $RP_PR
