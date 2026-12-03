@@ -16,6 +16,7 @@ import {OK} from './ok.js';
 
 const REVIEW: ReviewSummary = {
   node: 'review', round: 2, verdict: 'changes', pr: 'https://example.invalid/pull/7', file: '', head: 'abcdef1234567890',
+  counts: null,
   findings: [
     {n: 1, severity: 'critical', title: 'Endpoint identity can select the wrong server'},
     {n: 2, severity: 'major', title: 'Shared fetches can starve a scope'},
@@ -65,6 +66,7 @@ test('view.json: review is parsed field by field; a bad one gives null', () => {
   const raw = (review: unknown): string => JSON.stringify([{lane: 'x', repo: '/r', root: '/r', section: 'reviewing', review}]);
   const r = parseView(raw({node: 'review', round: 2.7, verdict: 'changes', head: 'abc', findings: [{n: 1, severity: 'major', title: 't'}, 'junk'], earlier: [{title: 'e', verdict: 'fixed'}]})).lanes[0]?.review;
   assert.deepEqual(r, {node: 'review', round: 2, verdict: 'changes', pr: '', file: '', head: 'abc',
+    counts: null,
     findings: [{n: 1, severity: 'major', title: 't'}], earlier: [{n: null, title: 'e', verdict: 'fixed'}]});
   assert.equal(parseView(raw('nope')).lanes[0]?.review, null);
   assert.equal(parseView(raw(undefined)).lanes[0]?.review, null);
@@ -86,4 +88,24 @@ test('the detail view: key 4 opens the info tab with Last review', async () => {
   assert.match(frame, /Last review/, frame);
   assert.match(frame, /review, round 2 · changes/, frame);
   assert.match(frame, /1 critical\s+Endpoint identity can select the wrong server/, frame);
+});
+
+test('info tab: more than 50 findings: every row and the full counts are shown', () => {
+  const findings = [
+    ...Array.from({length: 50}, (_, i) => ({n: i + 1, severity: 'minor', title: `Minor finding ${i + 1}`})),
+    {n: 51, severity: 'critical', title: 'The critical one after row 50'},
+  ];
+  const earlier = Array.from({length: 52}, (_, i) => ({n: i + 1, title: `Earlier ${i + 1}`, verdict: 'fixed'}));
+  const lines = info({...base, review: {...REVIEW, counts: null, findings, earlier}}, 90);
+  assert.ok(lines.includes('  review, round 2 · changes · 1 critical, 0 major, 50 minor'), lines.join('\n'));
+  assert.ok(lines.includes(' 51 critical  The critical one after row 50'), lines.join('\n'));
+  assert.ok(lines.includes(' 52 fixed        Earlier 52'), lines.join('\n'));
+  // the summary's own counts win over the rows
+  const counted = info({...base, review: {...REVIEW, counts: {critical: 3, major: 2, minor: 1}}});
+  assert.ok(counted.includes('  review, round 2 · changes · 3 critical, 2 major, 1 minor'), counted.join('\n'));
+  const parsed = parseView(JSON.stringify([{lane: 'x', repo: '/r', root: '/r', section: 'reviewing',
+    review: {node: 'review', counts: {critical: 1, major: 'x', minor: 50}, findings, earlier}}])).lanes[0]?.review;
+  assert.deepEqual(parsed?.counts, {critical: 1, major: 0, minor: 50});
+  assert.equal(parsed?.findings.length, 51);
+  assert.equal(parsed?.earlier.length, 52);
 });

@@ -83,9 +83,11 @@ function toStart(raw: unknown): StartWhen | null {
 export function toReview(raw: unknown): ReviewSummary | null {
   if (!isObject(raw)) return null;
   const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : null);
+  const c = raw['counts'];
   return {
     node: str(raw['node']), round: num(raw['round']), verdict: str(raw['verdict']),
     pr: str(raw['pr']), file: str(raw['file']), head: str(raw['head']),
+    counts: isObject(c) ? {critical: num(c['critical']) ?? 0, major: num(c['major']) ?? 0, minor: num(c['minor']) ?? 0} : null,
     findings: arr<unknown>(raw['findings']).filter(isObject).map((f) => ({n: num(f['n']), severity: str(f['severity']), title: str(f['title'])})),
     earlier: arr<unknown>(raw['earlier']).filter(isObject).map((f) => ({n: num(f['n']), title: str(f['title']), verdict: str(f['verdict'])})),
   };

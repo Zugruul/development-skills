@@ -233,6 +233,8 @@ export interface ReviewSummary {
   readonly pr: string;
   readonly file: string;
   readonly head: string;
+  /** The summary's counts per severity (view.sh: its "counts", else counted from all findings); null: count the findings. */
+  readonly counts: {readonly critical: number; readonly major: number; readonly minor: number} | null;
   readonly findings: readonly ReviewFinding[];
   readonly earlier: readonly {readonly n: number | null; readonly title: string; readonly verdict: string}[];
 }

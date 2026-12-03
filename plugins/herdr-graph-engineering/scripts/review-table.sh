@@ -35,8 +35,17 @@ f="$(lane_file "$repo" "$lane" 2>/dev/null)"
 [ -f "$f" ] || f="$(lane_dir "$repo" 2>/dev/null)/closed/$lane.yaml"
 [ -f "$f" ] || die "no lane file for $lane"
 
-report_of() { # node -> its report path (output, else ref)
-    yq -r ".nodes[\"$1\"] | (.output // \"\") as \$o | if \$o != \"\" then \$o else (.ref // \"\") end" "$f"
+report_of() { # node -> its report path
+    # a retry's new run names a new output while ref still names the finished report: a summary
+    # file decides (output's, else ref's); without one, a running node's output is no finished report
+    local o r s
+    o="$(yq -r ".nodes[\"$1\"].output // \"\"" "$f")" r="$(yq -r ".nodes[\"$1\"].ref // \"\"" "$f")"
+    s="$(yq -r ".nodes[\"$1\"].status // \"\"" "$f")"
+    if [ -n "$o" ] && [ -f "$o.summary.json" ]; then echo "$o"
+    elif [ -n "$r" ] && [ -f "$r.summary.json" ]; then echo "$r"
+    elif [ -n "$o" ] && [ "$s" != running ] && [ -f "$o" ]; then echo "$o"
+    elif [ -n "$r" ]; then echo "$r"
+    else echo "$o"; fi
 }
 
 if [ -z "$node" ]; then
@@ -68,6 +77,8 @@ next="$(yq -r '.history // [] | .[]' "$f" | sed 's/^[^ ]* //' | awk -v n="$node"
     END { print next_line }')"
 lane_repo="$(yq -r '.repo // ""' "$f")"
 fallback_round="$(yq -r ".nodes[\"$node\"].runs // 1" "$f")"
+# a running retry counts its new run: the finished report it shows is of the run before
+[ "$(yq -r ".nodes[\"$node\"] | .status == \"running\" and (.output // \"\") != \"$report\"" "$f")" = true ] && [ "$fallback_round" -gt 1 ] 2>/dev/null && fallback_round=$((fallback_round - 1))
 fallback_head="$(yq -r ".nodes[\"$node\"].head // \"\"" "$f")"
 fallback_verdict="$(yq -r ".nodes[\"$node\"].result // \"\"" "$f")"
 # a node that runs again has no result: its last "<node> done <result>" line has it

@@ -110,9 +110,41 @@ cat >"$RT_REPORT.summary.json" <<'EOF'
  "earlier": [{"n": 1, "title": "Lock file kept", "verdict": "fixed"}]}
 EOF
 rt engine tick --repo "$RT_REPO" --no-gh --wait >/dev/null 2>&1
-check "the newest summary is the lane's review" '{"node":"review","round":2,"verdict":"changes","pr":"https://example.invalid/pull/7","file":"","head":"abcdef12","findings":[{"n":1,"severity":"critical","title":"Endpoint identity can select the wrong server"}],"earlier":[{"n":1,"title":"Lock file kept","verdict":"fixed"}]}' \
+check "the newest summary is the lane's review" '{"node":"review","round":2,"verdict":"changes","pr":"https://example.invalid/pull/7","file":"","head":"abcdef12","counts":{"critical":1,"major":0,"minor":0},"findings":[{"n":1,"severity":"critical","title":"Endpoint identity can select the wrong server"}],"earlier":[{"n":1,"title":"Lock file kept","verdict":"fixed"}]}' \
     "$(jq -c '.[] | select(.lane == "rv") | .review' "$RT_DIR/view.json" 2>&1)"
 check "a lane with no summary has none" "null" "$(jq -c '.[] | select(.lane == "bare") | .review' "$RT_DIR/view.json" 2>&1)"
+
+echo "== review-table: a retry keeps the finished review until the new summary exists =="
+# the retry starts: the node runs again with a new output (no report yet); its ref is the finished one
+rt lane node --repo "$RT_REPO" --lane rv --node review --status running --output "$RT_TMP/rv-review-2.md" >/dev/null 2>&1
+check "the retry has a new output and keeps its ref" "running $RT_TMP/rv-review-2.md $RT_REPORT" \
+    "$(yq -r '.nodes.review | "\(.status) \(.output) \(.ref)"' "$RT_DIR/rv.yaml")"
+out="$(rt review-table --repo "$RT_REPO" --lane rv 2>&1)"; rc=$?
+check_rc "review-table prints during the retry" 0 "$rc"
+check "it prints the finished review" "Verdict: changes · 1 critical, 0 major, 0 minor" "$out"
+check "with its finished round" 'node `review`, round 2' "$out"
+rm -f "$RT_REPORT.summary.json"
+out="$(rt review-table --repo "$RT_REPO" --lane rv --node review 2>&1)"
+check "without a summary file it falls back to the finished report" "| 2 | major | A pipe \| in a title stays one cell |" "$out"
+check "with the finished round" 'node `review`, round 2' "$out"
+cat >"$RT_REPORT.summary.json" <<'J'
+{"lane": "rv", "node": "review", "round": 2, "verdict": "changes", "findings": [{"n": 1, "severity": "critical", "title": "Endpoint identity can select the wrong server"}]}
+J
+rt engine tick --repo "$RT_REPO" --no-gh --wait >/dev/null 2>&1
+check "the view keeps the finished review during the retry" "review 2 changes 1" \
+    "$(jq -r '.[] | select(.lane == "rv") | .review | "\(.node) \(.round) \(.verdict) \(.findings | length)"' "$RT_DIR/view.json" 2>&1)"
+
+echo "== review-table: more than 50 findings: the view keeps every row and the full counts =="
+jq -n '{lane: "rv", node: "review", round: 3, verdict: "changes",
+    findings: ([range(1; 51) | {n: ., severity: "minor", title: "Minor \(.)"}] + [{n: 51, severity: "critical", title: "The critical one after row 50"}]),
+    earlier: [range(1; 53) | {n: ., title: "Earlier \(.)", verdict: "fixed"}]}' >"$RT_TMP/rv-review-2.md.summary.json"
+rt engine tick --repo "$RT_REPO" --no-gh --wait >/dev/null 2>&1
+check "every finding, the full counts and every earlier row" '51 {"critical":1,"major":0,"minor":50} The critical one after row 50 52' \
+    "$(jq -r '.[] | select(.lane == "rv") | .review | "\(.findings | length) \(.counts | tojson) \(.findings[50].title) \(.earlier | length)"' "$RT_DIR/view.json" 2>&1)"
+out="$(rt review-table --repo "$RT_REPO" --lane rv 2>&1)"
+check "review-table prints the new summary's row 51" "| 51 | critical | The critical one after row 50 |" "$out"
+check "with its counts" "1 critical, 0 major, 50 minor" "$out"
+
 
 echo "== review-table: what the roles and the orchestrator say =="
 check "the reviewer ends with the summary table" '`## Summary table`' "$(cat "$PLUGIN/roles/reviewer.md")"

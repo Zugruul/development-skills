@@ -259,7 +259,7 @@ const VERDICT_TONE: Record<string, Tone> = {pass: 'green', changes: 'amber', fai
 export function reviewLines(lane: Lane, width: number): Line[] {
   const r = lane.review;
   if (!r) return [];
-  const count = (s: string): number => r.findings.filter((f) => f.severity.toLowerCase() === s).length;
+  const count = (s: 'critical' | 'major' | 'minor'): number => r.counts?.[s] ?? r.findings.filter((f) => f.severity.toLowerCase() === s).length;
   const head = `${r.node || 'review'}${r.round !== null ? `, round ${r.round}` : ''}`;
   const out: Line[] = [[], [seg('Last review', 'grey', true)]];
   out.push(...fitSegs([seg(`  ${head} · `), seg(r.verdict || '?', VERDICT_TONE[r.verdict]),
