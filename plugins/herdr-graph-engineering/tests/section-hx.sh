@@ -54,11 +54,35 @@ check_rc "hx: refuses a pinned endpoint that is not an absolute path" 2 "$rc"
 check "hx: says why" "HX REFUSED: endpoint" "$out"
 check_absent "hx: runs nothing on a refused endpoint" "ARG agent" "$out"
 
-for sel in --session --session=work --remote --machine; do
+# herdr 0.9.5 reads --session and --remote (and their = forms) anywhere in its arguments, also in a
+# text position: "herdr agent prompt T --session=foo" goes to session foo. So hx refuses them in every
+# position before a "--", prompt and pane text too: a text that is only a selector would reach another
+# server. It reads --machine only before the verb ("herdr --machine M CMD"); later it is plain text.
+for sel in --session --session=work --remote --remote=me; do
     out="$(hx_run -- agent list "$sel" x)"; rc=$?
     check_rc "hx: refuses the selector argument $sel" 2 "$rc"
     check "hx: names the refused selector $sel" "HX REFUSED: selector argument $sel" "$out"
     check_absent "hx: runs nothing for $sel" "ARG agent" "$out"
+    out="$(hx_run -- agent prompt graph "$sel")"; rc=$?
+    check_rc "hx: refuses the prompt text $sel (herdr would take it as its selector)" 2 "$rc"
+    out="$(hx_run -- pane send-text w1:p1 "$sel")"; rc=$?
+    check_rc "hx: refuses the pane text $sel (herdr would take it as its selector)" 2 "$rc"
+done
+for sel in --machine --machine=m; do
+    out="$(hx_run -- "$sel" m agent list)"; rc=$?
+    check_rc "hx: refuses the selector option $sel before the verb" 2 "$rc"
+    check "hx: names the refused selector $sel before the verb" "HX REFUSED: selector argument $sel" "$out"
+    check_absent "hx: runs nothing for $sel before the verb" "ARG agent" "$out"
+    out="$(hx_run -- agent prompt graph "$sel")"; rc=$?
+    check_rc "hx: the prompt text $sel is text (herdr reads --machine only before the verb)" 0 "$rc"
+    check "hx: passes the prompt text $sel" "ARG $sel" "$out"
+    out="$(hx_run -- pane send-text w1:p1 "$sel")"; rc=$?
+    check_rc "hx: the pane text $sel is text" 0 "$rc"
+done
+for txt in "hello --session" "use --remote later" "session" "-u" "HERDR_SESSION=x"; do
+    out="$(hx_run -- agent prompt graph "$txt")"; rc=$?
+    check_rc "hx: the prompt text '$txt' is text" 0 "$rc"
+    check "hx: passes the prompt text '$txt'" "ARG $txt" "$out"
 done
 out="$(hx_run -- agent start a --kind claude -- claude --session x)"; rc=$?
 check_rc "hx: an argument after -- belongs to the agent's command" 0 "$rc"
