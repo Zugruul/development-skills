@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.86.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): panel links: hover style, Ctrl+click and a footer hint on every detail link (#767) (`9e5c134a`)
+
 ### v0.85.1 — 2026-12-03
 
 - test(herdr-graph-engineering): panel PTY tests read a scratch state folder, not the user's saved view (#768) (`6de552a3`)
