@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2030,SC2031,SC2016  # each runner sets PATH for its own subshell only; jq programs in single quotes
+# section-flow.sh -- sourced by run-tests.sh; do not run standalone.
+# The panel's lane flow (panel-ux PR 6): view.json carries what the engine counts over the whole
+# lane file (src/view.sh): each node's role, its rounds with number and cause, its loops (only
+# the retries lane.sh retry recorded), the lane file, the lane-state spans, the post-PR steps from
+# the facts cache (checks with times, reviews, review threads, ready, queue, bump, merge, deploy),
+# the why line (the same text as engine.sh why) and the next step; and the post history lines
+# lane.sh facts writes when a pull request fact changes.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+W_TMP="$(mktemp -d)"
+W_REPO="$W_TMP/repo"
+git init -q -b main "$W_REPO" && git -C "$W_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$W_REPO" remote add origin https://github.com/o/f.git
+W_DIR="$W_REPO/.git/herdr-graph"
+mkdir -p "$W_TMP/gh"
+echo '{}' >"$W_TMP/state.json"
+W_NOW=1781533800 # 2026-06-15T14:30:00Z
+wn() { local s="$1"; shift; (cd "$W_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$W_TMP" GH_STUB_DIR="$W_TMP/gh" NO_COLOR=1 TZ=UTC HERDR_GRAPH_CLOCK="$W_NOW" && gh_run "$s" "$@"); }
+# wlane LANE PATTERN JQ: a paused lane (the tick starts nothing), then its file changed by a jq program
+wlane() {
+    wn lane new --repo "$W_REPO" --lane "$1" --pattern "$2" --idea x --gate true --branch "feat/$1" >/dev/null
+    wn engine pause --repo "$W_REPO" --lane "$1" --text "test fixture" >/dev/null 2>&1
+    wset "$1" "$3"
+}
+wset() { yq -o=json '.' "$W_DIR/$1.yaml" | jq "$2" | yq -P -o=yaml '.' >"$W_DIR/$1.yaml.new" && mv "$W_DIR/$1.yaml.new" "$W_DIR/$1.yaml"; }
+wtick() { wn engine tick --repo "$W_REPO" >/dev/null 2>&1; }
+wview() { jq -c --arg l "$1" ".[] | select(.lane == \$l) | $2" "$W_DIR/view.json"; }
+wnode() { wview "$1" ".nodes[] | select(.node == \"$2\") | $3"; }
+
+echo "== flow: loops count only the retries lane.sh retry recorded, by source and target =="
+# three review rounds that asked for changes, each retried; one tests failure retried; browser never
+wlane lp pair '.history += [
+    "2026-06-15T10:00:00Z review done changes r1.md", "2026-06-15T10:01:00Z review asked for changes, retry impl 1",
+    "2026-06-15T10:10:00Z tests failed EXIT=1 /tmp/log - 2 FAIL panel.test.ts", "2026-06-15T10:11:00Z tests failed, retry impl 2",
+    "2026-06-15T11:00:00Z review done changes r2.md", "2026-06-15T11:01:00Z review asked for changes, retry impl 3",
+    "2026-06-15T12:00:00Z review done changes r3.md", "2026-06-15T12:01:00Z review asked for changes, retry impl 4"]'
+# a review that asked for changes, not retried yet
+wlane pd pair '.history += ["2026-06-15T10:00:00Z review done changes r1.md"] | .nodes.review.status = "done" | .nodes.review.result = "changes"'
+# one changes result followed by one retry: 1, not 2
+wlane one pair '.history += ["2026-06-15T10:00:00Z review done changes r1.md", "2026-06-15T10:01:00Z review asked for changes, retry impl 1"]'
+# two retries, then the limit stop with its open retry-limit question
+wlane lm pair '.history += [
+    "2026-06-15T10:00:00Z browser failed shot1.png", "2026-06-15T10:01:00Z browser failed, retry impl 1/2",
+    "2026-06-15T11:00:00Z browser failed shot2.png", "2026-06-15T11:01:00Z browser failed, retry impl 2/2",
+    "2026-06-15T12:00:00Z browser failed shot3.png", "2026-06-15T12:01:00Z browser failed, retry limit 2 reached for impl"]
+  | .nodes.browser.status = "failed"
+  | .questions += [{id: 1, node: "browser", kind: "retry-limit", text: "Retry limit reached", at: "2026-06-15T12:01:00Z", answer: null}]'
+wtick
+check_eq "three retried review rounds: taken 3 on review" '[{"to":"impl","on":"changes","taken":3,"last_at":"2026-06-15T12:01:00Z","pending":false,"stopped":null}]' "$(wnode lp review .loops)"
+check_eq "two edges into one target count apart: tests 1" '1' "$(wnode lp tests '.loops[0].taken')"
+check_eq "an edge never taken: taken 0, not pending" '0 false null' "$(wnode lp browser '.loops[0] | "\(.taken) \(.pending) \(.last_at)"' | tr -d '"')"
+check_eq "a node with no retry edge: no loops" '[]' "$(wnode lp impl .loops)"
+check_eq "changes with no retry after it: taken 0, pending" '0 true' "$(wnode pd review '.loops[0] | "\(.taken) \(.pending)"' | tr -d '"')"
+check_eq "one changes result and one retry: taken 1" '1' "$(wnode one review '.loops[0].taken')"
+check_eq "two retries and a limit stop: taken 2 (never 3), stopped with max 2" '2 false {"at":"2026-06-15T12:01:00Z","max":2}' \
+    "$(wnode lm browser '.loops[0] | "\(.taken) \(.pending) \(.stopped | tojson)"' | jq -r .)"
+
+echo "== flow: each round has its number in the whole history and its cause =="
+check_eq "a failed gate's failure ref is its round's cause" '"EXIT=1 /tmp/log - 2 FAIL panel.test.ts"' "$(wnode lp tests '.runs[0].cause')"
+wlane rn solo '.history += ([range(1; 16)] | map(["2026-06-15T0\(. % 10):0\(. % 10):00Z impl running", "2026-06-15T0\(. % 10):0\(. % 10):30Z impl done \(if . < 15 then "changes c\(.)" else "pass" end)"]) | add)'
+wtick
+check_eq "15 rounds: 10 kept, numbered 15 down to 6, runs_total 15" '10 15 6 15' "$(wnode rn impl '"\(.runs | length) \(.runs[0].n) \(.runs[-1].n) \(.runs_total)"' | tr -d '"')"
+check_eq "a pass has no cause; a changes round has its note" '"" "c14"' "$(wnode rn impl '.runs[0].cause, .runs[1].cause' | tr '\n' ' ' | sed 's/ $//')"
+
+echo "== flow: each node's role and plan mark =="
+wlane rl pair '.graph.plan = {agent: "planner", brief: "plan"} | .graph.approve = {human: "approve the plan?", needs: ["plan"]} | .nodes.plan = {status: "waiting"} | .nodes.approve = {status: "waiting"}'
+wtick
+check_eq "roles: the agent role, gate, human" 'implementer gate reviewer planner human' \
+    "$(for n in impl tests review plan approve; do wnode rl "$n" .role; done | tr -d '"' | tr '\n' ' ' | sed 's/ $//')"
+check_eq "plan: the planner and its approval, not the implementer" 'false true true' \
+    "$(for n in impl plan approve; do wnode rl "$n" .plan; done | tr '\n' ' ' | sed 's/ $//')"
+check_eq "the lane file's path" "\"$W_DIR/rl.yaml\"" "$(wview rl .lane_file)"
+
+echo "== flow: the lane-state spans, bounded with their total =="
+wlane st solo '.history += ["2026-06-15T09:00:00Z state planning -> working: x",
+    "2026-06-15T09:10:00Z state working -> reviewing: x", "2026-06-15T09:20:00Z state reviewing -> working: x",
+    "2026-06-15T09:30:00Z state working -> reviewing: x", "2026-06-15T09:40:00Z state reviewing -> working: x",
+    "2026-06-15T09:50:00Z state working -> reviewing: x", "2026-06-15T10:00:00Z state reviewing -> working: x"]'
+wlane s25 solo '.history += [range(0; 25) | "2026-06-15T1\(. / 10 | floor):\(. % 10)0:00Z state \(if . % 2 == 0 then "working -> reviewing" else "reviewing -> working" end): x"]'
+wtick
+check_eq "WORKING and REVIEWING three times: 8 spans, the first from the lane's start" '8 planning working reviewing working null' \
+    "$(wview st '.flow | "\(.states_total) \(.states[0].state) \(.states[1].state) \(.states[2].state) \(.states[-1].state) \(.states[-1].until)"' | tr -d '"')"
+check_eq "a span ends where the next starts" '"2026-06-15T09:10:00Z"' "$(wview st '.flow.states[1].until')"
+check_eq "25 state changes: 20 spans kept, 26 in all (the first state and the 25 entered)" '20 26' "$(wview s25 '"\(.flow.states | length) \(.flow.states_total)"' | tr -d '"')"
+
+echo "== flow: the post-PR steps from the facts cache =="
+# pull request 7: a draft, 3 checks (2 passed, 1 running), a bot approval, 2 unresolved threads of 5
+cat >"$W_TMP/gh/pr-7.json" <<'EOF'
+{"number": 7, "url": "https://github.com/o/f/pull/7", "state": "OPEN", "isDraft": true, "isCrossRepository": false,
+ "headRefName": "feat/pp", "headRefOid": "abc", "baseRefName": "main", "createdAt": "2026-06-15T08:00:00Z", "mergedAt": null,
+ "reviewDecision": "REVIEW_REQUIRED", "mergeable": "MERGEABLE",
+ "statusCheckRollup": [
+   {"name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://ci/1", "startedAt": "2026-06-15T08:01:00Z", "completedAt": "2026-06-15T08:01:41Z"},
+   {"name": "shellcheck", "status": "IN_PROGRESS", "conclusion": null, "detailsUrl": "https://ci/2", "startedAt": "2026-06-15T08:02:00Z", "completedAt": null},
+   {"context": "deploy/preview", "state": "SUCCESS", "targetUrl": "https://ci/3", "createdAt": "2026-06-15T08:03:00Z"}],
+ "reviewThreads": {"totalCount": 5, "nodes": [{"isResolved": false}, {"isResolved": false}, {"isResolved": true}, {"isResolved": true}, {"isResolved": true}]}}
+EOF
+echo '[{"user": {"login": "bot", "type": "Bot"}, "state": "APPROVED", "commit_id": "abc", "submitted_at": "2026-06-15T09:00:00Z"}]' >"$W_TMP/gh/reviews-7.json"
+wlane pp solo '.pr = "https://github.com/o/f/pull/7" | .definition = {pr: "merged", base: ""}'
+wtick
+check_eq "the pull request with its opened time" '{"number":7,"url":"https://github.com/o/f/pull/7","draft":true,"state":"OPEN","opened_at":"2026-06-15T08:00:00Z","merged_at":null}' "$(wview pp .flow.post.pr)"
+check_eq "a completed check run has both times" '{"name":"lint","state":"COMPLETED","conclusion":"SUCCESS","url":"https://ci/1","started_at":"2026-06-15T08:01:00Z","completed_at":"2026-06-15T08:01:41Z","created_at":null}' "$(wview pp '.flow.post.checks[0]')"
+check_eq "a running check has no end yet" '"2026-06-15T08:02:00Z" null' "$(wview pp '.flow.post.checks[1] | .started_at, .completed_at' | tr '\n' ' ' | sed 's/ $//')"
+check_eq "a status context has created_at only" 'deploy/preview null "2026-06-15T08:03:00Z"' "$(wview pp '.flow.post.checks[2] | "\(.name) \(.started_at) \(.created_at | tojson)"' | jq -r .)"
+check_eq "checks_total from the query's total" '3' "$(wview pp .flow.post.checks_total)"
+check_eq "reviews: the decision and the bot approval" '{"decision":"REVIEW_REQUIRED","by":[{"login":"bot[bot]","state":"APPROVED","at":"2026-06-15T09:00:00Z"}],"reviewers_total":1,"reviews_fetched":1,"reviews_total":1}' "$(wview pp .flow.post.reviews)"
+check_eq "review threads: 2 unresolved of 5" '{"unresolved":2,"total":5,"fetched":5}' "$(wview pp .flow.post.threads)"
+check_eq "a draft: ready waits for the engine (auto-merge off, no team definition)" '{"draft":true,"waits":"engine"}' "$(wview pp .flow.post.ready)"
+check_eq "merge: auto-merge off" 'false' "$(wview pp .flow.post.merge.auto)"
+check_eq "the deploy slot is there, null" '[true,null]' "$(wview pp '.flow.post | [has("deploy"), .deploy]')"
+check_eq "bump: no decidable fact" '{"state":"n/a","level":null}' "$(wview pp .flow.post.bump)"
+check_eq "no post event yet" '0 []' "$(wview pp '"\(.flow.post.events_total) \(.flow.post.events)"' | tr -d '"')"
+# draft to ready: one post ready line; an unchanged read writes none
+jq '.isDraft = false | .reviewDecision = "APPROVED"' "$W_TMP/gh/pr-7.json" >"$W_TMP/gh/pr-7.tmp" && mv "$W_TMP/gh/pr-7.tmp" "$W_TMP/gh/pr-7.json"
+wtick
+wtick
+check_eq "draft to ready: one post ready line, one review-decision line" '1 1' \
+    "$(yq -r '[.history[] | select(test(" post ready$"))] | length' "$W_DIR/pp.yaml") $(yq -r '[.history[] | select(test(" post review-decision APPROVED$"))] | length' "$W_DIR/pp.yaml")"
+check_eq "the view's post events, seen by the engine" 'ready review-decision true' \
+    "$(wview pp '.flow.post.events | map(.kind) + [.[0].seen] | join(" ")' | tr -d '"')"
+# 120 contexts, 41 reviews from 12 logins, 60 threads
+jq '.number = 8 | .url = "https://github.com/o/f/pull/8" | .headRefName = "feat/big"
+    | .statusCheckRollup = [range(0; 120) | {name: "c\(.)", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "u", startedAt: null, completedAt: null}]
+    | .reviewThreads = {totalCount: 60, nodes: [range(0; 50) | {isResolved: (. % 2 == 0)}]}' "$W_TMP/gh/pr-7.json" >"$W_TMP/gh/pr-8.json"
+jq -n '[range(0; 30) | {user: {login: "u\(. % 12)", type: "User"}, state: "COMMENTED", commit_id: "abc", submitted_at: "2026-06-15T09:\(. + 10):00Z"}]' >"$W_TMP/gh/reviews-8.json"
+echo 41 >"$W_TMP/gh/reviews-8.total"
+wlane big solo '.pr = "https://github.com/o/f/pull/8"'
+wtick
+check_eq "120 contexts: 30 checks, checks_total 120" '30 120' "$(wview big '"\(.flow.post.checks | length) \(.flow.post.checks_total)"' | tr -d '"')"
+check_eq "41 reviews from 12 logins: 30 fetched, 10 in by, 12 reviewers" '30 41 10 12 u5' \
+    "$(wview big '.flow.post.reviews | "\(.reviews_fetched) \(.reviews_total) \(.by | length) \(.reviewers_total) \(.by[0].login)"' | tr -d '"')"
+check_eq "60 threads: 50 fetched, 25 unresolved among them" '{"unresolved":25,"total":60,"fetched":50}' "$(wview big .flow.post.threads)"
+
+echo "== flow: why equals engine.sh why; next_step =="
+wlane wk solo '.'
+wn engine resume --repo "$W_REPO" --lane wk >/dev/null 2>&1
+wlane qd solo '.state = "queued" | .queue = {after: "user"}'
+wlane mg solo '.state = "merged" | .pr = "https://github.com/o/f/pull/9" | .facts.pr = {number: 9, url: "https://github.com/o/f/pull/9", state: "MERGED", mergedAt: "2026-06-15T12:00:00Z"}
+    | .nodes |= map_values(.status = "done" | .result = "pass")'
+wlane ld solo '.state = "landable" | .nodes |= map_values(.status = "done" | .result = "pass")'
+wtick
+for l in wk qd pp mg ld; do
+    w="$(wn engine why --repo "$W_REPO" --lane "$l" 2>/dev/null | grep -v '^tick lock held')"
+    check_eq "why of lane $l equals engine.sh why" "$(jq -c -n --arg w "$w" '$w')" "$(wview "$l" .why)"
+done
+check_eq "a working lane heads to its first node" '"impl"' "$(wview wk .next_step.station)"
+check_eq "a queued lane heads to its first node, waiting for its start" '"impl"' "$(wview qd .next_step.station)"
+check "the queued lane waits for its start condition" "you" "$(wview qd .next_step.waits_for)"
+check_eq "a merged lane heads to done" '"done"' "$(wview mg .next_step.station)"
+check_eq "a merged lane: its merged time" '"2026-06-15T12:00:00Z"' "$(wview mg .flow.post.pr.merged_at)"
+check_eq "a paused lane with a ready pull request heads to a post-PR step" 'true' "$(wview pp '.next_step.station | IN("ci", "reviews", "ready", "queue", "bump", "merge")')"
+check_eq "a landable lane with no pull request heads to the pr step" '"pr"' "$(wview ld .next_step.station)"
+
+rm -rf "${W_TMP:?}"
