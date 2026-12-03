@@ -78,7 +78,7 @@ EVENT_LOG_JQ='
     def line($kind): {at: $now, time: ($now | todate), session: $s, kind: $kind,
         repo: (.repo // ""), lane: (.lane // ""), node: (.node // ""), reason: (.reason // ""),
         run: (.run // ""), ref: (.ref // ""), reminders: (.reminders // 0), manual: (.manual // false)};
-    ($old.open // {}) as $bo | ($new.open // {}) as $ao
+    ($old[0].open // {}) as $bo | ($new[0].open // {}) as $ao
     | ($ao | to_entries[] | .key as $k | .value as $e | $bo[$k] as $o
         | if $o == null then $e | line("opened")
           else (if ($o.acked != true) and ($e.acked == true) then $e | line("acked") else empty end),
@@ -88,11 +88,12 @@ EVENT_LOG_JQ='
       ($bo | to_entries[] | select(.key | in($ao) | not) | .value | line("closed"))'
 event_log() { # session, old state JSON, new state JSON
     local log lines max size
-    lines="$(jq -nc --arg s "$1" --argjson old "$2" --argjson new "$3" --argjson now "$(clock)" "$EVENT_LOG_JQ" 2>/dev/null)" || return 0
+    # the states through files: a state can be larger than one argument may be (128 KiB on Linux)
+    lines="$(jq -nc --arg s "$1" --slurpfile old <(printf '%s' "$2") --slurpfile new <(printf '%s' "$3") --argjson now "$(clock)" "$EVENT_LOG_JQ" 2>/dev/null)" || return 0
     [ -n "$lines" ] || return 0
     log="$(event_log_file)" max="${HERDR_GRAPH_EVENT_LOG_MAX:-1048576}"
     mkdir -p "${log%/*}" 2>/dev/null || return 0
-    size="$(wc -c <"$log" 2>/dev/null | tr -d ' ')"
+    size=0; [ ! -f "$log" ] || size="$(wc -c <"$log" 2>/dev/null | tr -d ' ')"
     [ "${size:-0}" -lt "$max" ] || event_log_rotate "$log" "$max"
     printf '%s\n' "$lines" >>"$log" 2>/dev/null
     event_hooks "$lines"
@@ -186,8 +187,8 @@ ack_events() { # session, lane, node or "" (every node; "-": the lane's own), re
         state_unlock
         return 1
     fi
-    state_write "$1" "$(state_read "$1" | jq -c --argjson f "$found" --arg note "$5" --argjson now "$(clock)" "$ACK_JQ"'
-        reduce $f[] as $e (.; .acks[$e.fp // $e.key] = ($e | ackof($note; $now))
+    state_write "$1" "$(state_read "$1" | jq -c --slurpfile f <(printf '%s' "$found") --arg note "$5" --argjson now "$(clock)" "$ACK_JQ"'
+        reduce $f[0][] as $e (.; .acks[$e.fp // $e.key] = ($e | ackof($note; $now))
             | .open[$e.key] |= (.acked = true | .ack_note = $note | .delivered_at //= $now | .due = false | .notify_due = false | .manual = false))
         | capacks')"
     state_unlock
@@ -269,12 +270,13 @@ reconcile() { # session, full
     rm -rf "$lock"
 }
 
-owned_view() { # orchestrator name
+owned_view() { # orchestrator name [cached]
     local v
     # on the panel path view.json as it is (--cached): no tick is run or requested; an event reads
-    # a current view, so its events follow the agents' live state
+    # a current view, so its events follow the agents' live state. "cached": the caller's own tick
+    # (drift.sh's last read) has just written view.json, so it is read as it is
     local c=()
-    [ -z "${HERDR_GRAPH_PANEL:-}" ] || c=(--cached)
+    [ -z "${HERDR_GRAPH_PANEL:-}" ] && [ -z "${2:-}" ] || c=(--cached)
     v="$(bash "$HERE/status.sh" --json --no-gh ${c[@]+"${c[@]}"} 2>/dev/null)" || v='[]'
     jq -c --arg o "$1" '[.[] | select(.owner == $o and .section != "closed")]' <<<"${v:-[]}"
 }
@@ -282,9 +284,12 @@ owned_view() { # orchestrator name
 scan() { # session, full
     local s="$1" full="$2" name view now before added roots
     name="$(orchestrator_name "$s")"
-    view="$(owned_view "$name")"
-    # the panel's background path runs no tick (HERDR_GRAPH_PANEL): the loop keeps view.json current
+    # the panel's background path runs no tick (HERDR_GRAPH_PANEL): the loop keeps view.json current.
+    # A full scan ticks the repositories of the orchestrator's lanes: view.json names them (a first
+    # scan, with no view.json yet, reads them through a tick)
     if [ "$full" -eq 1 ] && [ -z "${HERDR_GRAPH_PANEL:-}" ]; then
+        view="$(owned_view "$name" cached)"
+        [ "$view" != "[]" ] || view="$(owned_view "$name")"
         roots="$(jq -r '[.[].root] | unique | .[]' <<<"$view")"
         if [ -n "$roots" ]; then
             local args=()
@@ -292,8 +297,10 @@ scan() { # session, full
             bash "$HERE/engine.sh" tick --no-gh "${args[@]}" >/dev/null 2>&1
         fi
     fi
+    # drift.sh reads the view through a tick, and once more after each file of its own it writes
+    # (live.json, busy.json): its last read is current, so the events read view.json as it is
     bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1
-    view="$(owned_view "$name")"
+    view="$(owned_view "$name" cached)"
     # a self-update report nobody read yet (self-update.sh report) is an event
     local updates
     updates="$(jq -c 'if (.report // "") == "" then [] else [{repo: .lane_repo, lane: "plugins", node: "", reason: "self-updated", run: "", rev: 0, ref: .stamp, deliver: true}] end' \

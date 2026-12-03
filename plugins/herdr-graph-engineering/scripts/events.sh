@@ -83,12 +83,14 @@ matches() { # JSON lines on stdin -> the matching lines, formatted
     jq -Rr --argjson f "$FILTER_JSON" --argjson json "$json" "$EVENT_MATCH_JQ$FORMAT"
 }
 
-size_of() { wc -c <"$1" 2>/dev/null | tr -d ' '; }
+# a missing log is size 0, without a shell error (the redirection fails before 2> of wc applies)
+size_of() { [ -f "$1" ] || return 0; wc -c <"$1" 2>/dev/null | tr -d ' '; }
 
 valid_name() { case "$1" in "" | *[!A-Za-z0-9._-]*) return 1 ;; esac; }
 
 case "$cmd" in
 log)
+    [ -f "$LOG" ] || [ -f "$LOG.1" ] || { echo "no events logged yet" >&2; exit 1; }
     out="$(cat "$LOG.1" "$LOG" 2>/dev/null | matches)"
     [ -z "$last" ] || out="$(tail -n "$last" <<<"$out")"
     [ -n "$out" ] || exit 1
@@ -103,6 +105,8 @@ watch)
         off="$(size_of "$LOG")"
     fi
     off="${off:-0}"
+    # no log yet: wait for it quietly, and say so once
+    [ -f "$LOG" ] || echo "no events logged yet" >&2
     while :; do
         size="$(size_of "$LOG")" size="${size:-0}"
         # a smaller log was moved to events.jsonl.1: first the whole lines written to the old log

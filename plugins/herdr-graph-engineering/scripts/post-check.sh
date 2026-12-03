@@ -109,7 +109,9 @@ cm="$(list "$api/$num/comments")" || die "gh: could not read the review comments
 rep="$(printf '%s\n' ${replies[@]+"${replies[@]}"} | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)')"
 
 # One jq pass: the posting file (raw) against the comments and reviews. Prints BAD, NOTE and URL lines.
-out="$(jq -Rrs --argjson c "$cm" --argjson rv "$all" --argjson rep "$rep" --argjson id "$review" \
+# the comments and reviews through files: a long review history can be larger than one argument
+# may be (128 KiB on Linux)
+out="$(jq -Rrs --slurpfile c <(printf '%s' "$cm") --slurpfile rv <(printf '%s' "$all") --argjson rep "$rep" --argjson id "$review" \
     --arg me "$author" --argjson since "$since" --arg head "${head:-$commit}" --arg pr "$pr" '
     def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
     def epoch: (. // "") | (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0;
@@ -123,6 +125,7 @@ out="$(jq -Rrs --argjson c "$cm" --argjson rv "$all" --argjson rep "$rep" --argj
     def cap($re): [capture($re)?][0] // null;
     def rng($p; $a; $b): "\($p):\($a)" + (if $a != $b then "-\($b)" else "" end);
     def crng: rng(.path; (.start_line // .line); .line);
+    $c[0] as $c | $rv[0] as $rv |
     . as $text
     | ($text | section("Findings") | items | map(
         (.lines | length) as $len

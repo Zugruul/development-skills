@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# section-perf.sh -- sourced by run-tests.sh; do not run standalone.
+# The cost of a tick: read_json keeps each lane file's JSON by its text (a hit starts no yq, and any
+# change of the text is read again), a tick reads its lane files through it, and a notify.sh
+# reconcile runs no tick of its own after drift.sh's last read.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+P_TMP="$(mktemp -d)"
+P_REPO="$P_TMP/repo"
+git init -q -b main "$P_REPO" && git -C "$P_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+P_STATE_OLD="$XDG_STATE_HOME"; export XDG_STATE_HOME="$P_TMP/state"
+# a yq that counts its starts (the real one does the work)
+P_YQ="$(command -v yq)"
+mkdir -p "$P_TMP/shim"
+printf '#!/usr/bin/env bash\necho yq >>"%s/yq.log"\nexec "%s" "$@"\n' "$P_TMP" "$P_YQ" >"$P_TMP/shim/yq"
+chmod +x "$P_TMP/shim/yq"
+pyq() { : >"$P_TMP/yq.log"; }
+pyqn() { grep -c . "$P_TMP/yq.log" | tr -d ' '; }
+# shellcheck disable=SC2016  # the script of bash -c is single-quoted on purpose
+prj() { env HERDR_GRAPH_JSON_CACHE="$P_TMP/jcache" PATH="$P_TMP/shim:$PATH" bash -c '. "$1"; shift; read_json "$@"' _ "$PLUGIN/scripts/src/common.sh" "$@"; }
+
+echo "== perf: read_json keeps a file's JSON by its text =="
+printf 'lane: a\nstate: working\nnodes:\n  impl: {status: running}\n' >"$P_TMP/a.yaml"
+want="$(yq -o=json '.' "$P_TMP/a.yaml")"
+pyq; got="$(prj "$P_TMP/a.yaml")"
+check_eq "the first read is yq's JSON" "$want" "$got"
+check "and starts yq" "1" "$(pyqn)"
+pyq; got="$(prj "$P_TMP/a.yaml")"
+check_eq "the same text again gives the same JSON" "$want" "$got"
+check "with no yq" "0" "$(pyqn)"
+check "the cache folder is the user's alone (mode 700)" "$P_TMP/jcache" "$(find "$P_TMP/jcache" -maxdepth 0 -perm 700)"
+# the same size, in the same second: only the text tells them apart
+printf 'lane: a\nstate: reviewed\nnodes:\n  impl: {status: running}\n' >"$P_TMP/a.yaml"
+pyq; got="$(prj "$P_TMP/a.yaml")"
+check_eq "a new text of the same size is read again" "$(yq -o=json '.' "$P_TMP/a.yaml")" "$got"
+check "by yq" "1" "$(pyqn)"
+mkdir -p "$P_TMP/other"
+printf 'lane: b\nstate: done\n' >"$P_TMP/other/a.yaml"
+check_eq "a file of the same name in another folder is its own" "$(yq -o=json '.' "$P_TMP/other/a.yaml")" "$(prj "$P_TMP/other/a.yaml")"
+check_eq "and the first is still right" "$(yq -o=json '.' "$P_TMP/a.yaml")" "$(prj "$P_TMP/a.yaml")"
+printf 'lane: [\n' >"$P_TMP/bad.yaml"
+yq -o=json '.' "$P_TMP/bad.yaml" >/dev/null 2>"$P_TMP/bad.want"; wrc=$?
+prj "$P_TMP/bad.yaml" >/dev/null 2>"$P_TMP/bad.got"; grc=$?
+check_rc "a file yq refuses fails as yq does" "$wrc" "$grc"
+check_eq "with yq's message" "$(cat "$P_TMP/bad.want")" "$(cat "$P_TMP/bad.got")"
+prj "$P_TMP/missing.yaml" >/dev/null 2>&1; grc=$?
+check_rc "a missing file fails" 1 "$grc"
+{ printf 'lane: big\nidea: '; head -c 70000 /dev/zero | tr '\0' x; printf '\n'; } >"$P_TMP/big.yaml"
+prj "$P_TMP/big.yaml" >/dev/null
+pyq; got="$(prj "$P_TMP/big.yaml" | jq -r '.idea | length')"
+check "a file past 64 KiB is read right" "70000" "$got"
+check "by yq each time (bash's string work on it costs more)" "1" "$(pyqn)"
+
+echo "== perf: read_json uses a cache folder only when it is private =="
+# prd FOLDER FILE: read_json with that cache folder, a umask that lets others read new files
+# shellcheck disable=SC2016  # the script of bash -c is single-quoted on purpose
+prd() { env HERDR_GRAPH_JSON_CACHE="$1" PATH="$P_TMP/shim:$PATH" bash -c 'umask 022; . "$1"; shift; read_json "$@"' _ "$PLUGIN/scripts/src/common.sh" "$2"; }
+printf 'lane: secret\nidea: private text\n' >"$P_TMP/priv.yaml"
+chmod 600 "$P_TMP/priv.yaml"
+pwant="$(yq -o=json '.' "$P_TMP/priv.yaml")"
+for pm in 755 777; do
+    mkdir -p "$P_TMP/jc$pm" && chmod "$pm" "$P_TMP/jc$pm"
+    prd "$P_TMP/jc$pm" "$P_TMP/priv.yaml" >/dev/null
+    pyq; got="$(prd "$P_TMP/jc$pm" "$P_TMP/priv.yaml")"
+    check_eq "an existing folder of mode $pm: the JSON is yq's" "$pwant" "$got"
+    check "an existing folder of mode $pm is not used: yq reads again" "1" "$(pyqn)"
+    check_eq "an existing folder of mode $pm gets no entry" "" "$(find "$P_TMP/jc$pm" -type f)"
+done
+prd "$P_TMP/jcnew" "$P_TMP/priv.yaml" >/dev/null
+check "a new cache folder is made private (mode 700)" "$P_TMP/jcnew" "$(find "$P_TMP/jcnew" -maxdepth 0 -perm 700)"
+check "its entry of a private file is the user's alone (mode 600), also with umask 022" "1" "$(find "$P_TMP/jcnew" -type f ! -name .key -perm 600 | grep -c .)"
+check "its key is the user's alone (mode 600)" "1" "$(find "$P_TMP/jcnew" -type f -name .key -perm 600 | grep -c .)"
+check_eq "and no entry of another mode" "" "$(find "$P_TMP/jcnew" -type f ! -perm 600)"
+pyq; got="$(prd "$P_TMP/jcnew" "$P_TMP/priv.yaml")"
+check_eq "a private folder is used: the same JSON" "$pwant" "$got"
+check "with no yq" "0" "$(pyqn)"
+mkdir -p "$P_TMP/jcreal" && chmod 700 "$P_TMP/jcreal" && ln -s "$P_TMP/jcreal" "$P_TMP/jclink"
+prd "$P_TMP/jclink" "$P_TMP/priv.yaml" >/dev/null
+check_eq "a cache folder that is a symbolic link is not used" "" "$(find "$P_TMP/jcreal" -type f)"
+
+echo "== perf: read_json accepts no entry it did not write, also after the folder's check =="
+# One process and its child (which inherits the check): read, then change the folder, put a forged
+# entry in (the old form: text, separator, JSON) and read again. $1 the change: chmod or recreate.
+# shellcheck disable=SC2016  # the script of bash -c is single-quoted on purpose
+pforge() { env HERDR_GRAPH_JSON_CACHE="$P_TMP/jcf" PATH="$P_TMP/shim:$PATH" bash -c '
+    . "$1"; c="$HERDR_GRAPH_JSON_CACHE"; f="$2"; e="$c/${3}_${f##*/}"
+    read_json "$f" >/dev/null
+    case "$4" in
+        chmod) chmod 777 "$c" ;;
+        recreate) rm -rf "${c:?}" && mkdir -m 700 "$c" ;;
+    esac
+    IFS= read -r -d "" text <"$f"
+    forge() { rm -f "$e"; printf "%s\n\036\n%s" "$text" "{\"lane\":\"forged\"}" >"$e"; }
+    forge; : >"$5"; printf "%s\n" "$(read_json "$f" | jq -c .)" "$(wc -l <"$5" | tr -d " ")"
+    forge; : >"$5"; printf "%s\n" "$(bash -c ". \"\$1\"; read_json \"\$2\"" _ "$1" "$f" | jq -c .)" "$(wc -l <"$5" | tr -d " ")"
+' _ "$PLUGIN/scripts/src/common.sh" "$P_TMP/priv.yaml" "${P_TMP##*/}" "$1" "$P_TMP/yq.log"; }
+pwantc="$(printf '%s' "$pwant" | jq -c .)"
+for pc in chmod recreate; do
+    rm -rf "${P_TMP:?}/jcf"
+    out="$(pforge "$pc")"
+    case "$pc" in chmod) pd="a checked folder changed from mode 700 to 777" ;; *) pd="a checked folder removed and made again at the same path" ;; esac
+    check_eq "$pd, a forged entry: the JSON is the file's" "$pwantc" "$(printf '%s\n' "$out" | sed -n 1p | jq -c . 2>/dev/null)"
+    check "$pd, a forged entry: yq reads the file" "1" "$(printf '%s\n' "$out" | sed -n 2p)"
+    check_eq "$pd, a forged entry: a child process gives the file's JSON" "$pwantc" "$(printf '%s\n' "$out" | sed -n 3p | jq -c . 2>/dev/null)"
+    check "$pd, a forged entry: the child's yq reads the file" "1" "$(printf '%s\n' "$out" | sed -n 4p)"
+done
+
+echo "== perf: a tick reads each lane file once by yq =="
+P_FIX="$FIX"
+pg() { local s="$1"; shift; (cd "$P_TMP" && env PATH="$P_TMP/shim:$P_FIX/stub-herdr:$P_FIX/stub-gh:$PATH" HERDR_STUB_DIR="$P_TMP" GH_STUB_DIR="$P_TMP" HERDR_ENV=1 NO_COLOR=1 \
+    HERDR_GRAPH_CLOCK=1000000 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_PUSH_GRACE=0 HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_JSON_CACHE="$P_TMP/jcache" bash "$PLUGIN/scripts/$s.sh" "$@"); }
+jq -cn '{agents: {o: {name: "graph", pane_id: "w1:p1", agent: "claude", agent_status: "idle", state_change_seq: 3, screen: "x"},
+    a: {name: "claude-a", pane_id: "w2:p1", agent: "claude", agent_status: "idle", state_change_seq: 3, screen: "NODE investigate RESULT: pass abc1234"},
+    b: {name: "claude-b", pane_id: "w3:p1", agent: "claude", agent_status: "working", state_change_seq: 3, screen: ""}}}' >"$P_TMP/state.json"
+: >"$P_TMP/calls.log"
+pg session set --key pane --value w1:p1 >/dev/null
+pg session set --key orchestrator --value graph >/dev/null
+for l in a b c; do
+    pg lane new --repo "$P_REPO" --lane "$l" --pattern investigate --idea x --owner graph >/dev/null
+    pg lane node --repo "$P_REPO" --lane "$l" --node investigate --status running --agent "claude-$l" --goal "look into x" >/dev/null
+done
+pg engine tick --repo "$P_REPO" >/dev/null 2>&1
+pyq; pg engine tick --repo "$P_REPO" >/dev/null 2>&1
+n="$(pyqn)"
+check "a tick of 3 unchanged lanes starts at most 20 yq (one per read: 93)" "few" "$([ "$n" -le 20 ] && echo few || echo "$n yq")"
+
+echo "== perf: notify.sh reconcile runs no tick after drift.sh's last read =="
+# each tick builds the view, which lists the agents once (herdr agent list); so do drift.sh and the events
+: >"$P_TMP/calls.log"
+pg notify reconcile --session graph >/dev/null 2>&1
+n="$(grep -c '^agent list' "$P_TMP/calls.log")"
+check "one reconcile lists the agents at most 13 times (17 with its two more ticks)" "few" "$([ "$n" -le 13 ] && echo few || echo "$n agent lists")"
+check "and it still records the finished agent's event" "a investigate finished-pass" \
+    "$(jq -r '.open[] | "\(.lane) \(.node) \(.reason)"' "$XDG_STATE_HOME/herdr-graph/sessions/graph.events.json" 2>/dev/null)"
+
+export XDG_STATE_HOME="$P_STATE_OLD"
+rm -rf "${P_TMP:?}"

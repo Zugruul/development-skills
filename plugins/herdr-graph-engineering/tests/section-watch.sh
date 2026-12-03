@@ -182,6 +182,26 @@ check_rc "a timeout that is no number: exit 2" 2 "$rc"
 check "no hook file of a refused add" "no" "$([ -e "$W_HOOKS/nocmd.json" ] && echo yes || echo no)"
 unset -f wwait
 
+echo "== watch: a state over 128 KiB (one argument's limit on Linux) still logs and is written =="
+W_SDIR="$XDG_STATE_HOME/herdr-graph/sessions"
+jq -cn '{open: {}, sent: ([range(300) | {key: "k\(.)", value: {key: "k\(.)", lane: "old", reason: "r", closed_at: 1, pad: ("x" * 600)}}] | from_entries)}' >"$W_SDIR/big.events.json"
+check "the state is over 128 KiB" "yes" "$([ "$(wc -c <"$W_SDIR/big.events.json")" -gt 131072 ] && echo yes)"
+# shellcheck disable=SC1091,SC2034  # sourced at run time; src/events.sh reads HERE
+(HERE="$PLUGIN/scripts"; . "$PLUGIN/scripts/src/common.sh"; . "$PLUGIN/scripts/src/events.sh"
+    state_change big '.open.kbig = {key: "kbig", lane: "big", node: "n", reason: "r"}')
+check "the event is logged" '"lane":"big"' "$(grep '"session":"big"' "$W_LOG")"
+check "and the state is written" "kbig" "$(jq -r '.open | keys[]' "$W_SDIR/big.events.json")"
+
+echo "== watch: no log yet =="
+W_EMPTY="$W_TMP/empty"
+mkdir -p "$W_EMPTY"
+XDG_STATE_HOME="$W_EMPTY" ws events watch --timeout 2 >/dev/null 2>"$W_TMP/nolog.err"; rc=$?
+check_rc "watch with no log waits to its timeout: exit 1" 1 "$rc"
+check_eq "and says once that no events are logged yet, with no shell error" "no events logged yet" "$(cat "$W_TMP/nolog.err")"
+XDG_STATE_HOME="$W_EMPTY" ws events log >/dev/null 2>"$W_TMP/nolog.err"; rc=$?
+check_rc "log with no log: exit 1" 1 "$rc"
+check_eq "and says so" "no events logged yet" "$(cat "$W_TMP/nolog.err")"
+
 rm -rf "$W_TMP"
 export XDG_STATE_HOME="$W_STATE_OLD"
 unset -f ws wsm wagent wlane wat
