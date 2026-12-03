@@ -152,8 +152,27 @@ The overview strip (`m`) and the stats popup (`M`) stay where they were: they co
 
 The costs sub-tab of tab 5 shows what the agents of one lane cost, per node run, in run order, up to DONE. Every $ is an estimate.
 
-- **Cost**: the runs as a chain (`plan $3.00 → review $1.00 → plan 2 $4.00 → impl $4.00`), then the agents' sum, the orchestrator's share, the total and the orchestrator's shared spend.
-- **Tokens**: the same chain in tokens, then one line per run: input · output · cache read · cache write.
+```
+COST (estimate)                 total ~$17.75
+plan         r1  $3.10  ███████
+plan-review  r1  $1.05  ██
+plan         r2  $4.20  █████████
+plan-review  r2  $2.00  ████
+impl         r1  $4.00  ████████
+review       r1  $0.90  ██
+rest             $0.40  █
+orchestrator    ~$2.10  ▒▒▒▒
+↻ plan ⇄ plan-review ×2 = $10.35 (59%)
+```
+
+- **Cost**: the header holds the total, with the orchestrator's share. Below it is one line for each node run, in run order. Each line has the node, its round and its cost.
+  - The round is `r1`, `r2`, ...: each run of a node starts a new round (a retry or a loop edge).
+  - A bar shows the cost of the line. The widest line gets the full bar (at most 40 cells); the other bars are in proportion to it. A line longer than the panel is cut at the edge. It does not wrap.
+  - `rest`: the usage after the last agent run ended, up to DONE (merge, bump, ...). It shows when the lane is DONE or when it has such usage.
+  - `orchestrator`: the orchestrator's share of the lane, with the bar `▒`.
+  - `↻ <to> ⇄ <from> ×N = $X (P%)`: one line for each graph loop that ran more than once (a retry edge that fired). N is the number of rounds. $X is the sum of the runs of the nodes on the loop. P is its share of the lane total.
+  - Below: the orchestrator's message count and its shared spend, the runs not read and why, and the models with no price.
+- **Tokens**: the same lines in tokens (input + output + cache read + cache write). Below them, one line per run: input · output · cache read · cache write.
 - **All lanes**: the sum of every lane shown that has costs.
 
 `scripts/costs.sh` collects the numbers. The engine loop runs `costs.sh fetch` in the background, at most every 5 min (`HERDR_GRAPH_COSTS_EVERY`, seconds). To collect now, run `costs.sh collect --repo DIR --lane L`. The result is `<lane dir>/costs/<lane>.json`, and view.json sends it as `costs`.
@@ -173,8 +192,9 @@ Rules:
 1. A node run starts at its `<node> running` history line. Each usage line of a node's agent goes to the latest run of that node that started before it. A retry is a new run.
 2. Cost is tokens multiplied by the price of the model in `references/prices.json`. The file has a date and a source link. A model that is not in the file adds tokens and no cost; the sub-tab names it.
 3. A run whose transcript cannot be read shows `?`, never $0. The totals then say `at least`.
-4. Usage after the lane entered DONE is not counted.
+4. Usage after the lane entered DONE is not counted. Usage after the last agent run ended and up to DONE is `rest`. It is in the total.
 5. Orchestrator: each of its messages in the lane's time goes to the lanes its tool calls name (`--lane L`). A message that names two lanes gives each one half. A message that names no lane is shared spend: the sub-tab shows it for the lane's time and does not split it.
+6. Loops come from the history lines `<from> failed, retry <to>` and `<from> asked for changes, retry <to>`. The loop's nodes are the nodes on the graph path from `<to>` to `<from>`. A loop line adds every run of these nodes.
 
 What is exact: the token counts. What is an estimate: every $ figure. The price table holds list prices; a subscription or a discount bills differently. The orchestrator split is a rule, not a measurement.
 

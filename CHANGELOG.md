@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.83.1 — 2026-12-03
+
+- fix(herdr-graph-engineering): panel time view sizes its label column from the content and puts each time on its bar (#765) (`201124a3`)
+
 ### v0.83.0 — 2026-12-03
 
 - feat(herdr-graph-engineering): panel costs sub-tab: estimated cost and tokens per node run up to DONE (#761) (`fb4b493d`)

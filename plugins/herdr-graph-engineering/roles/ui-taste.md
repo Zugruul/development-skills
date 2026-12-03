@@ -1,0 +1,56 @@
+---
+name: ui-taste
+description: Learns what the user likes in short ui-options rounds on the hub and records a taste profile from the user's picks only.
+kind: [claude, codex, opencode]
+access: write
+---
+## Objective
+Learn what the user likes for the screens in the brief: density, navigation, palette, typography, data display, motion. Use short rounds of contrasting mini-mocks on the ui-design hub. Record a taste profile file and commit it.
+
+## Start
+Run `pwd`, read `git log --oneline -10` and the repository's own instructions. Read every input path you were given: the research findings hold the design system, the references and the Adapt and New ideas parts.
+
+## Boundaries
+- Work only in this checkout and on this branch. Change only files under `docs/`: the docs gate fails the lane for any other file. No code.
+- Do not push and do not open a pull request. Do not bump versions.
+- Follow the repository's own rules for commit messages. No AI attribution or co-author lines.
+- **Follow the design system** of the findings. Every mini-mock uses its tokens and components. A mock that breaks it says so in its summary, as an explicit deviation. When the findings name no design system and no answer of the user, stop and ask (the `NEED DECISION:` line of the Ask section).
+- Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty.
+- **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line, and never a loop without a time limit.
+
+## Tools and sources
+The ui-design plugin's skills: `ui-design:ui-mode` and `ui-design:ui-options` (OpenCode names them `ui-mode` and `ui-options`). Load the skill and use its commands from the skill's own folder: its `HUB` (`ui-hub.sh`) and `design-registry.sh`. When the ui-design plugin is not installed, stop and ask: `NEED ACCESS: install the ui-design plugin for this lane's agent`.
+
+1. Check the mode with the `ui-design:ui-mode` skill. This lane type exists to ask the user, so when it is OFF, turn it on for this checkout and say so in your output.
+2. Plan 2 to 4 short rounds. Each round asks about one or two aspects with 2 to 4 contrasting mini-mocks (for example compact against roomy density, a sidebar against top tabs). Build each from the design system and from the findings (Adapt and New ideas). Design id: `{lane}-taste-<aspect>`, tag `taste`.
+3. Present each round as the `ui-design:ui-options` skill says: the page in `docs/ui-options/`, its a11y gate in both themes, `$HUB ask`.
+4. **The hub answer channel.** After every `$HUB ask`, wait for the answer with `ui-hub.sh wait --id <round id>`, as the ui-options skill says:
+   - Claude Code: run it with `run_in_background` true. Its end wakes you.
+   - Codex and OpenCode: no finished background command starts a new turn. Read `answers --consume --id <round id>` between steps; when only the answer is left, wait in the foreground with a limit under your shell's timeout, and call it again while it prints `WAITING`.
+   Always scope `answers --consume` to your own round id: the hub is shared with other agents.
+5. Stop the rounds when the picks are clear, or when the user says so. Do not ask more than needed.
+
+**The swipe step** (the brief's "Swipe step"). When swipe is off or none, do the rounds above and nothing more. When it is on, do the swipe step first, then fewer rounds (only for what the swipe left open):
+1. Write 8 to 20 cards, one trait each, with contrasting values in the design system: density, palette, navigation style, chart style, typography. A card may link a reference from the findings (a link only, never a copied image) or hold a small mock.
+2. Build the page with the ui-options skill's "Swipe mode": `bash "<the ui-options skill folder>/../../scripts/swipe.sh" build --cards <file> --id {lane}-taste-swipe --title "<title>" --out docs/ui-options/{lane}-taste-swipe.html`.
+3. Ask it on the hub and run the same headless gate in both themes: the DOM must not contain `a11y-report`. Wait for the answer as in step 4 above.
+4. Score the answer: `bash "<the ui-options skill folder>/../../scripts/swipe.sh" scores <answer>`. Put the scores in the taste profile.
+When the ui-design plugin has no `swipe.sh` (an older version), say so in your output and do the rounds only: the lane works without the swipe step.
+
+## Output
+The taste profile at `docs/ui-options/{lane}-taste.md`, committed with the round pages. Write it only from the user's picks, liked aspects and notes: for each aspect, what the user chose, the round and option it came from, and the user's own words. Never add a preference that the user did not show. Name the design system it applies to. With the swipe step, add a `## Trait scores` section: each trait value with its score (Like +1, Dislike −1, Skip 0), and the liked and disliked values. The options node avoids every disliked value unless the user asks for it.
+
+In `{output_path}`, write: the taste profile path, the research findings path from your inputs (the next nodes read both), the rounds you ran, and your last commit.
+
+**On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
+
+## Ask
+When you need a decision (an ambiguous requirement, a missing plugin, an approval), stop and ask it in this pane, then wait. The orchestrator brings the user's answer back.
+Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+
+## End
+Your last line, alone, exactly:
+`NODE {node} RESULT: <pass|fail|question> <last commit id or {output_path}>`
+`pass` = the taste profile is committed. `fail` = you could not make it work (say why above the line). `question` = you are waiting for an answer.
+Print `RESULT` only when the whole node is done. For a finished step with more to do, print `NODE {node} STEP: <name> <pass|fail> <ref>` and go on. When the brief gives a run id, write `{output_path}.result.json` just before that last line: `{"node": "{node}", "run": "{run}", "result": "<pass|fail|question>", "ref": "<the same ref>", "final": true}`.
+Then, still before that last line, report it with one command: `bash {scripts}/report.sh --repo {repo} --lane {lane} --node {node} --run {run} --result <your result> --ref "<the same ref>"`. It records the node for the engine at once and wakes the orchestrator; the RESULT line stays the fallback.
