@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.78.1 — 2026-12-03
+
+- fix(herdr-graph-engineering): the panel timeline draws every fetched review and says what it leaves out (#752) (`33515e5a`)
+
 ### v0.78.0 — 2026-12-03
 
 - feat(herdr-graph-engineering): panel lane flow: the whole state machine as a map (wide track, tall V1b-xn) and a time view, with engine flow data in view.json (#749) (`e6be00d5`)
