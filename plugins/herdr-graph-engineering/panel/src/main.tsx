@@ -76,7 +76,7 @@ let firstFrame = true;
 const renderLogFile = process.env['HERDR_GRAPH_PANEL_RENDER_LOG'];
 const logRender = renderLogFile ? startRenderLog(renderLogFile, process.stdout) : null;
 const app = render(
-  <App source={source} effects={effects} size={w && h ? {columns: w, rows: h} : undefined} initial={{graphView: saved, savedView: saved}}
+  <App source={source} effects={effects} size={w && h ? {columns: w, rows: h} : undefined} initial={{graphView: saved, savedView: saved}} eventsPath={mock ? null : join(state, 'events.jsonl')}
     mouse={!process.argv.includes('--no-mouse')} showTimings={process.argv.includes('--timings')} />,
   {
     // Not Ink 6.8's incremental mode: with a frame shorter than the pane it moves up one

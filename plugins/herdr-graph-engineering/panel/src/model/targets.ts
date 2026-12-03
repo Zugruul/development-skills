@@ -13,6 +13,7 @@ import type {Extent, Popup} from '../state/update.js';
 import {DISMISS_MARK, SEND_MARK, START_MARK, type Row} from './rows.js';
 import {detailLines, graphHead, reportView, type GraphView} from './detail-lines.js';
 import {switchAt} from './flow.js';
+import {obsSegments, observeLines, type AuditFilter, type ObsTab} from './observe.js';
 import type {ReportDoc} from './report-doc.js';
 import {approvalBanners, bannerLines, CHOICES_LEFT, optionButtons, optionLines, placeButtons, type PlacedButton} from './approval.js';
 
@@ -36,7 +37,7 @@ export interface TabSegment {
   readonly dot?: boolean;
 }
 
-const TAB_NAME: Readonly<Record<DetailTab, string>> = {graph: 'graph', report: 'report', activity: 'act', info: 'info'};
+const TAB_NAME: Readonly<Record<DetailTab, string>> = {graph: 'graph', report: 'report', activity: 'act', info: 'info', observe: 'observability'};
 
 
 /** A tab's badge: the report files, the activity lines; the graph tab shows a dot while the lane asks. */
@@ -57,11 +58,12 @@ const cells = (segs: readonly TabSegment[]): number => segs.reduce((n, s) => n +
 /**
  * The tab bar as drawn (each segment's text is its exact cells), the widest form that fits the
  * width, badges included, so every tab stays on screen and clickable:
- * 1. all in full: " 1 graph● ", " 2 report·2 ", " 3 act·10 ", " 4 info ";
+ * 1. all in full: " 1 graph● ", " 2 report·2 ", " 3 act·10 ", " 4 info ", " 5 observability ";
  * 2. the active tab in full, the others as 3 letters, with ‹ › arrows to step;
  * 3. the same without the arrows;
  * 4. the active tab's name, the others by number;
- * 5. every tab by number, the active one too.
+ * 5. every tab by number, the active one too;
+ * 6. every tab by number with one space.
  */
 export function tabSegments(lane: Lane | null, tab: DetailTab, width: number): TabSegment[] {
   const dot = asksUser(lane);
@@ -78,6 +80,8 @@ export function tabSegments(lane: Lane | null, tab: DetailTab, width: number): T
     DETAIL_TABS.map((t, i) => (t === tab ? full(t, i) : short(t))),
     DETAIL_TABS.map((t, i) => (t === tab ? named(t, i) : num(t, i))),
     DETAIL_TABS.map(num),
+    // the narrowest: each number and one space, the active one too
+    DETAIL_TABS.map((t, i) => seg(t, `${i + 1}${mark(t)} `)),
   ];
   return forms.find((f) => cells(f) <= width) ?? (forms.at(-1) as TabSegment[]);
 }
@@ -194,12 +198,15 @@ export interface TargetState {
   /** The map's station cursor, and the node selected in the boxes (already resolved for the lane: update.ts chosenNode). */
   readonly station?: number;
   readonly boxNode?: string | null;
+  /** The observability tab's sub-tab and audit filter: its sub-tab row and filter chips are targets. */
+  readonly obsTab?: ObsTab;
+  readonly auditFilter?: AuditFilter;
 }
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
 
 /** The target under a pane line and column, or null: a tab, a step arrow, a report file, a button. */
-export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null; readonly report?: ReportDoc | null; readonly real?: ReadonlyMap<string, string>; readonly now?: string; readonly peers?: readonly Lane[]}, line: number, col: number): Target | null {
+export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null; readonly report?: ReportDoc | null; readonly real?: ReadonlyMap<string, string>; readonly now?: string; readonly peers?: readonly Lane[]; readonly events?: ReportDoc | null}, line: number, col: number): Target | null {
   const d = ctx.layout.detail;
   if (!d || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
   if (line === d.top + d.height - 1 && ctx.lane) {
@@ -222,7 +229,35 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
     }
     return null;
   }
+  // the observability tab's sub-tab row, under the tab bar
+  if (line === d.top + 2 && state.tab === 'observe') {
+    let x = d.left;
+    for (const s of obsSegments(state.obsTab ?? 'metrics', d.width)) {
+      const to = x + s.text.length;
+      if (col >= x && col < to) return s.active && state.mode === 'detail' ? null : {line, from: x, to, intent: {type: 'obsTab', tab: s.obs}};
+      x = to;
+    }
+    return null;
+  }
   const bodyTop = d.top + 3;
+  // the observability tab's body: an audit filter chip, a link
+  if (state.tab === 'observe' && ctx.lane && line >= bodyTop && state.mode === 'detail') {
+    const rows = detailBodyRows(d.height);
+    if (line - bodyTop >= rows) return null;
+    const lines = observeLines(ctx.lane, ctx.now ?? new Date().toISOString(), d.width, {obsTab: state.obsTab ?? 'metrics', auditFilter: state.auditFilter ?? 'all', events: ctx.events ?? null, peers: ctx.peers ?? []});
+    const scroll = Math.min(state.detailScroll, windowFor(lines.length, rows).max);
+    let x = d.left;
+    for (const s of lines[scroll + line - bodyTop] ?? []) {
+      const to = x + s.text.length;
+      if (col >= x && col < to) {
+        if (s.filter) return s.filter === state.auditFilter ? null : {line, from: x, to, intent: {type: 'auditFilter', filter: s.filter}};
+        if (s.open) return {line, from: x, to, intent: {type: 'open', url: s.open}};
+        return null;
+      }
+      x = to;
+    }
+    return null;
+  }
   // the graph tab's map │ time switch: the right edge of the first line under the goal and the questions
   if (state.tab === 'graph' && ctx.lane && line >= bodyTop) {
     const head = graphHead(ctx.lane, d.width).length;

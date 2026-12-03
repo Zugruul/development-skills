@@ -9,6 +9,16 @@ import type {DetailTab} from '../state/intent.js';
 import type {PanelState} from '../state/update.js';
 import {LinesView} from './LinesView.js';
 import {sectionColor, theme} from './theme.js';
+import {obsSegments, type AuditFilter, type ObsTab} from '../model/observe.js';
+
+/** The observability tab's sub-tab row, under the tab bar, from the same segments a click is tested against. */
+function SubTabs({tab, width}: {readonly tab: ObsTab; readonly width: number}) {
+  return (
+    <Text wrap="truncate-end">
+      {obsSegments(tab, width).map((s, i) => (s.active ? <Text key={i} bold inverse>{s.text}</Text> : <Text key={i} color={theme.blue}>{s.text}</Text>))}
+    </Text>
+  );
+}
 
 interface Props {
   readonly lane: Lane | null;
@@ -41,6 +51,10 @@ interface Props {
   readonly station?: number;
   /** The report tab shows mermaid source, not drawings (v). */
   readonly mermaidSource?: boolean;
+  /** The observability tab's sub-tab, audit filter and notification log. */
+  readonly obsTab?: ObsTab;
+  readonly auditFilter?: AuditFilter;
+  readonly events?: ReportDoc | null;
 }
 
 const NO_PEERS: readonly Lane[] = [];
@@ -78,10 +92,10 @@ function ActionBar({lane, narrow, pending, outcomes, width, offset}: {readonly l
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 
 /** One lane: header, tabs, a scrolling window of the tab's lines, and the action bar. */
-export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = 0, report = null, graphView = 'map', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null}: Props) {
+export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = 0, report = null, graphView = 'map', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null, obsTab = 'metrics', auditFilter = 'all', events = null}: Props) {
   const rows = detailBodyRows(height);
-  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station, graphNode}) : []),
-    [lane, tab, now, width, fileCursor, graphView, mermaidSource, peers, report, real, pending, outcomes, rows, station, preview, graphNode]);
+  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station, graphNode, obsTab, auditFilter, events}) : []),
+    [lane, tab, now, width, fileCursor, graphView, mermaidSource, peers, report, real, pending, outcomes, rows, station, preview, graphNode, obsTab, auditFilter, events]);
   if (!lane) return <Box width={width} height={height}><Text color={theme.grey}>Select a lane to see its detail.</Text></Box>;
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">
@@ -90,8 +104,9 @@ export const DetailView = memo(function DetailView({lane, tab, now, width, heigh
         <Text color={theme.grey}>  {lane.section} · {lane.pattern_name}{preview ? '' : '  (Esc: back)'}</Text>
       </Text>
       <Tabs lane={lane} tab={tab} width={width} />
-      <Box flexDirection="column" marginTop={1}>
-        <LinesView lines={lines} scroll={scroll} rows={rows} keys={preview ? 'Enter: detail' : tab === 'report' ? 'PgUp PgDn ↑↓ { } t , .' : tab === 'graph' && graphView === 'map' ? 'stations ↑↓ ←→ Enter w l · t time' : tab === 'graph' && graphView === 'time' ? 'PgUp PgDn ↑↓ · t map' : 'PgUp PgDn ↑↓ wheel'} />
+      {tab === 'observe' ? <SubTabs tab={obsTab} width={width} /> : null}
+      <Box flexDirection="column" marginTop={tab === 'observe' ? 0 : 1}>
+        <LinesView lines={lines} scroll={scroll} rows={rows} keys={preview ? 'Enter: detail' : tab === 'report' ? 'PgUp PgDn ↑↓ { } t , .' : tab === 'graph' && graphView === 'map' ? 'stations ↑↓ ←→ Enter w l · t time' : tab === 'graph' && graphView === 'time' ? 'PgUp PgDn ↑↓ · t map' : tab === 'observe' ? `← → sub-tabs${obsTab === 'audit' ? ' · < > filter' : ''} · PgUp PgDn ↑↓` : 'PgUp PgDn ↑↓ wheel'} />
       </Box>
       <Box flexGrow={1} />
       <ActionBar lane={lane} narrow={narrow} pending={pending} outcomes={outcomes} width={width} offset={actionOffset} />

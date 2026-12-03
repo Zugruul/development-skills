@@ -14,7 +14,8 @@ import {App} from '../src/ui/App.js';
 const quiet: Effects = {run: async () => OK};
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
-const TABS = /1 graph●?\s+2 report(·\d+)?\s+3 act(·\d+)?\s+4 info/;
+// the full bar, or (40 columns, five tabs) the active one in full and the others as 3 letters
+const TABS = /1 graph●?\s+(2 report(·\d+)?|rep)\s+(3 act(·\d+)?|act)\s+(4 info|inf)/;
 
 /** The frame of a side panel (40 x 30) after n, Enter: the detail of checkout-retry. */
 async function detailFrame(columns = 40, rows = 30): Promise<string[]> {
@@ -50,11 +51,12 @@ const hasScript = spawnSync('script', ['--version']).status === 0;
 const BUNDLE = fileURLToPath(new URL('../dist/panel.mjs', import.meta.url));
 
 test('PTY: a click on a tab name shows that tab within 100 ms', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
-  const lines = await detailFrame();
+  // 60 columns: the whole tab bar fits, so each tab name stays where it is between clicks
+  const lines = await detailFrame(60);
   const y = lines.findIndex((l) => TABS.test(l)) + 1;
   const tabLine = lines[y - 1] ?? '';
   const at = (name: string): number => tabLine.indexOf(name) + 1;
-  const child = spawn('script', ['-qfc', `stty cols 40 rows 30; exec node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
+  const child = spawn('script', ['-qfc', `stty cols 60 rows 30; exec node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
   const chunks: [number, string][] = [];
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (d: string) => chunks.push([performance.now(), d]));
