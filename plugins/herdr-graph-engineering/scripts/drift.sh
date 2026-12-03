@@ -8,7 +8,8 @@
 #
 # 1. For every node recorded running whose agent Herdr shows idle or done, read the agent's
 #    claim, in this order (src/result.sh): its hook's claim (scripts/hook.sh; the screen is then
-#    not read), its result file <output>.result.json of this run, then its screen (herdr agent
+#    not read), its result file <output>.result.json of this run (a printed RESULT line with another
+#    word wins over it: source "screen (the result file said X)"), then its screen (herdr agent
 #    read --source recent-unwrapped, so a long line is not wrapped), where only a line that is
 #    `NODE <node> RESULT: pass|changes|fail|question|blocked|skipped <ref>` or `NODE <node> STEP: <name> <result> <ref>`
 #    counts, never a quote or an example; with none in its last turn, a turn (or final message)
@@ -83,7 +84,7 @@ screen_of() { # agent [source] [lines]
 # What a settled agent finished with, in this order: its hook's claim (status.sh reads that
 # itself, so the screen is not touched), its result file, then a strict screen line.
 refresh() { # repo root, lane folder, its running nodes whose agents are idle or done (JSON)
-    local d="$2" lock cache now fetched entries name node status seq run output hook found source lane words
+    local d="$2" lock cache now fetched entries name node status seq run output hook found source lane words printed
     lock="$d/live.lock" cache="$d/live.json"
     now="$(date +%s)"
     if [ "$max_age" -gt 0 ] && [ -f "$cache" ]; then
@@ -106,6 +107,14 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
         if [ -n "$found" ]; then
             words="$(role_words "$(NODE="$node" yq -r '.graph[strenv(NODE)].agent // ""' "$d/$lane.yaml" 2>/dev/null)")"
             [ -z "$words" ] || case "|$words|" in *"|$(jq -r '.result // ""' <<<"$found")|"*) ;; *) found="" ;; esac
+        fi
+        # the printed RESULT line and the result file must agree: where they differ (a reviewer that
+        # printed changes and wrote fail), the printed line is the node's result, and the source says so
+        if [ -n "$found" ] && [ "$hook" != none ] && [ "$(jq -r .kind <<<"$found")" = result ]; then
+            printed="$(screen_claim "$node" "$(screen_of "$name")")"
+            if [ "$(jq -r .kind <<<"$printed")" = result ] && [ "$(jq -r .result <<<"$printed")" != "$(jq -r .result <<<"$found")" ]; then
+                source="screen (the result file said $(jq -r .result <<<"$found"))" found="$printed"
+            fi
         fi
         if [ -z "$found" ]; then
             if [ "$hook" = none ]; then

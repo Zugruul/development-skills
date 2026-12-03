@@ -76,6 +76,8 @@ out="$(br --agent a --file "$BF" --steer)"; rc=$?
 check_rc "a queued steer is in: exit 0" 0 "$rc"
 check "a steer the client shows queued says QUEUED" "QUEUED $(($(wc -c <"$BF"))) bytes" "$out"
 check_absent "and never SENT" "SENT" "$out"
+check "the queued steer is recorded for the engine (item 20)" "a" "$(jq -r '.agent' "$XDG_STATE_HOME/herdr-graph/steers/a.json" 2>/dev/null)"
+rm -f "${XDG_STATE_HOME:?}/herdr-graph/steers/a.json"
 b_agent
 b_nothing "an agent in another pane" 6 --agent a --pane w1:p9 --file "$BF"
 printf 'red \033[201~ text\n' >"$B_TMP/esc.md"

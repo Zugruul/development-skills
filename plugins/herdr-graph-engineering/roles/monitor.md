@@ -17,6 +17,7 @@ Run `pwd` and read the brief. Read the current watched set: `bash {scripts}/moni
 - Your agent runs in its normal mode, not a read-only one: these rules are the boundary. You may write `{output_path}`, the report copy the brief names, and the findings through `monitor.sh finding`.
 - Never read secrets or credential files.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty.
+- **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Each check
 1. Run `bash {scripts}/monitor.sh check --monitor {lane} --repo {repo}`. It prints one block per target, within its time limit.

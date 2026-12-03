@@ -197,7 +197,9 @@ anodes m
 agh "$(apr m 1 OPEN '.statusCheckRollup[0].conclusion = "FAILURE"')"
 a merge sweep --repo "$A_REPO" >/dev/null
 check "status shows a lane that waits only on its merge" "waiting to merge: CI checks not passed" "$(a status --text --repo "$A_REPO")"
-check "not as working" "LANDABLE (1)" "$(a status --text --repo "$A_REPO")"
+# a failed CI check keeps the lane working: CI is a check of the lane, not only of the merge (items 7, 17, 31)
+a engine tick --repo "$A_REPO" --no-gh >/dev/null 2>&1
+check "a failed CI check: working, not landable" "WORKING (1)" "$(a status --text --repo "$A_REPO")"
 ag commit -q --allow-empty -m after-check
 check "an old verdict is not shown for a new head" "waiting to merge: new commits since the last check" "$(a status --text --repo "$A_REPO")"
 anodes m

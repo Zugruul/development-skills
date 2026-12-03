@@ -2,7 +2,7 @@
 # src/gatepolicy.sh -- sourced by src/afk.sh; not run by itself.
 # gate-policy (references/gate-policy.md): two parts. "local" is what must pass before a lane's agent
 # pushes and reports done; "remote" is what must hold on GitHub before merge.sh calls the lane
-# landable. A value is a preset (hotfix, fast, strict, ci-only) or free text (custom, --text).
+# landable. A value is a preset (hotfix, fast, strict, ci-only, none) or free text (custom, --text).
 # Scopes, the narrowest first: lane > lane type (pattern) > repository (session file, then the
 # committed .herdr-graph/settings.yaml) > session > the default of the lane type. A lane type
 # with no pull request (investigate, plan, review, adopt) keeps its default unless its lane type
@@ -12,11 +12,12 @@
 # The engine reads only a policy that was set, never a default, so the defaults change nothing:
 #   - remote ignores CI (hotfix, fast): ci_verdict skips a failed check as "(gate-policy)", unless
 #     ignore-ci has an explicit value for the lane (src/ci.sh, gp_ci_ignored);
+#   - none: no gate and no review: the engine skips gate, review and post nodes (gp_none);
 #   - local is the full suite (strict): lane.sh new takes the repository's gate as ci-local does,
 #     unless ci-local has an explicit value (gp_takes_repo_gate).
 # Needs: session_json (src/afk.sh), repo_entry, repo_setting, lane_file (src/common.sh).
 
-GP_PRESETS="hotfix fast strict ci-only custom"
+GP_PRESETS="hotfix fast strict ci-only none custom"
 # the lane types, in the order the status table shows them
 GP_TYPES="hotfix fast solo pair preview atomic improve investigate plan review adopt"
 
@@ -31,6 +32,7 @@ gp_preset_values() { # preset -> "local<TAB>remote", the short words of the stat
         fast) printf 'focused+shellcheck\tCI ignored\n' ;;
         strict) printf 'full + shellcheck\tCI + code review\n' ;;
         ci-only) printf 'none\tCI is the gate\n' ;;
+        none) printf 'none, no review\tno CI wait\n' ;;
         *) printf 'custom, see below\tcustom\n' ;;
     esac
 }
@@ -127,7 +129,7 @@ gp_status() {
 
 # session.sh writes the value (it owns the lock); this checks it first
 gp_check_value() { # preset text -> dies with a usage error when the value is not one
-    case " $GP_PRESETS " in *" $1 "*) ;; *) die "gate-policy takes hotfix, fast, strict, ci-only or custom (--text \"...\"), status or clear" 2 ;; esac
+    case " $GP_PRESETS " in *" $1 "*) ;; *) die "gate-policy takes hotfix, fast, strict, ci-only, none or custom (--text \"...\"), status or clear" 2 ;; esac
     [ "$1" != custom ] || [ -n "$2" ] || die "gate-policy custom needs --text \"<what must pass locally and on GitHub>\"" 2
     case "$2" in *[[:cntrl:]]*) die "--text must be one line of text" 2 ;; esac
 }
@@ -142,8 +144,18 @@ gp_ci_ignored() {
     root="$(gp_root "$2")"
     [ -n "$root" ] && [ -n "$3" ] || return 1
     res="$(gp_resolve "$(session_json "$1")" "$root" "$(gp_lane_type "$root" "$3")" "$3")"
-    case "${res%%$'\t'*}" in hotfix | fast) return 0 ;; esac
+    case "${res%%$'\t'*}" in hotfix | fast | none) return 0 ;; esac
     return 1
+}
+
+# gp_none SESSION REPO LANE -> 0 when a set policy is none: the engine skips the lane's gate and
+# review nodes (and a review's post step) when they would start, with the reason "gate-policy none"
+gp_none() {
+    local root res
+    root="$(gp_root "$2")"
+    [ -n "$root" ] && [ -n "$3" ] || return 1
+    res="$(gp_resolve "$(session_json "$1")" "$root" "$(gp_lane_type "$root" "$3")" "$3")"
+    [ "${res%%$'\t'*}" = none ]
 }
 
 # gp_takes_repo_gate SESSION REPO TYPE -> 0 when a set policy asks for the full suite locally

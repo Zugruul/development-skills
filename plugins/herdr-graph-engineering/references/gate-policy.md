@@ -9,7 +9,7 @@ Set it with `/herdr-graph-engineering:gate-policy` or the `settings` skill: `bas
 
 ## Values
 
-A value is a preset or free text.
+A value is a preset or free text. `none` is the user's "no gates": an engine setting, not a note to the orchestrator (item 21).
 
 | Preset | local | remote |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ A value is a preset or free text.
 | `fast` | focused test sections and shellcheck | CI ignored |
 | `strict` | the full suite and shellcheck | CI passed, and a code review passed |
 | `ci-only` | no local gate | CI on GitHub is the gate |
+| `none` | no gate, no review: the engine skips the lane's gate nodes, review nodes and review post steps when they would start (`skipped by setting`, "gate-policy none"), and `merge.sh` counts those skips as passed | no CI wait |
 | `custom` | the text of `--text "..."` | the text of `--text "..."` |
 
 Free text (`custom --text "<what must pass locally and on GitHub>"`) is stored as it is, one line, never a secret. Follow it as the user wrote it. The status table shortens it to one row: read the whole text with `session.sh show --json --session <session> | jq .gatepolicy`.
@@ -67,6 +68,7 @@ The engine reads only a policy that was set, never a default. The existing setti
 | --- | --- | --- |
 | remote does not wait for CI (`hotfix`, `fast`) | `src/ci.sh` counts a failed or running check as skipped, named `(gate-policy)` | `ignore-ci` with any explicit value for the lane (`off` for a lane or repository waits for CI again) |
 | local is the full suite (`strict`) | `lane.sh new` takes the repository's `gate` without the question, as `ci-local` does; with no repository gate it asks as before | `ci-local` with any explicit value |
+| any policy | a finished lane is landable only when CI on its pull request's head counts as passed (`engine.sh` `ci_hold`, the same `src/ci.sh` verdict as `merge.sh`): a failed check keeps it working with `DO <lane> ci-failed`; a check that still runs, or a fresh head with workflows and no CI run yet, keeps it working with a `WAIT` line. A hotfix lane waits for no running CI, but a failed check holds it. A gate of `true` checks nothing locally, so CI is then the lane's only check (items 7, 17, 31) | `ignore-ci` on, or a remote part that does not wait for CI: the check counts as skipped |
 | everything else (no local gate, self-review, a code review, free text) | none: the orchestrator follows it | none |
 
 `merge.sh` keeps all its other checks: required reviews, no conflict, every gate and code review passed on the head, versions. GitHub's own required checks still apply.
