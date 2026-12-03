@@ -281,10 +281,19 @@ function postRows(lane: Lane, now: string, a: Axis): Line[] {
       const capped = rv.reviews_total !== null && rv.reviews_fetched !== null && rv.reviews_total > rv.reviews_fetched;
       const who = rv.by.map((b) => `${b.login} ${b.state.toLowerCase()}`).join(', ');
       // not read: unknown; a list read with no total: its count may be short
-      const tail = unread ? '? reviews not read' : !who ? 'no review yet' : `${who}${rv.reviews_total === null ? ' · total unknown' : ''}`;
-      out.push(...axisRow(a, 'reviews', rv.by.flatMap((b) => point(b.at, b.state === 'APPROVED' ? 'green' : b.state === 'CHANGES_REQUESTED' ? 'amber' : 'blue')),
+      // names beyond the 10 in by: said, never dropped in silence
+      const moreWho = rv.reviewers_total !== null && rv.reviewers_total > rv.by.length ? ` +${rv.reviewers_total - rv.by.length} more reviewers` : '';
+      const tail = unread ? '? reviews not read' : !who ? 'no review yet' : `${who}${moreWho}${rv.reviews_total === null ? ' · total unknown' : ''}`;
+      // a point at each recorded review (events); an older view.json has only the latest review of each reviewer
+      const drawn = rv.events ?? rv.by;
+      out.push(...axisRow(a, 'reviews', drawn.flatMap((b) => point(b.at, b.state === 'APPROVED' ? 'green' : b.state === 'CHANGES_REQUESTED' ? 'amber' : 'blue')),
         tail, who ? 'grey' : 'dim'));
       if (capped) out.push(...fitSegs([seg(`${' '.repeat(a.lead)}from the last ${rv.reviews_fetched} of ${rv.reviews_total} reviews · ≥ ${rv.reviewers_total ?? 0} reviewers`, 'dim')], a.width, a.lead));
+      // fewer points than fetched reviews: say how many are drawn
+      const known = rv.reviews_fetched ?? 0;
+      if (!unread && drawn.length < known) {
+        out.push(...fitSegs([seg(`${' '.repeat(a.lead)}${drawn.length} of ${known} fetched reviews drawn${rv.events ? '' : ' · the latest of each reviewer only (engine too old)'}`, 'dim')], a.width, a.lead));
+      }
       if (rv.decision) {
         const at = event('review-decision');
         out.push(...axisRow(a, 'decision', point(at, 'purple'), `${rv.decision.toLowerCase().replace(/_/g, ' ')}${at ? ` ${hhmm(at)} (seen)` : ` · ${NO_TIME}`}`, at ? 'grey' : 'dim'));

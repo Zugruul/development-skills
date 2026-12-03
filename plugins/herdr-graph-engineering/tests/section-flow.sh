@@ -105,7 +105,7 @@ check_eq "a completed check run has both times" '{"name":"lint","state":"COMPLET
 check_eq "a running check has no end yet" '"2026-06-15T08:02:00Z" null' "$(wview pp '.flow.post.checks[1] | .started_at, .completed_at' | tr '\n' ' ' | sed 's/ $//')"
 check_eq "a status context has created_at only" 'deploy/preview null "2026-06-15T08:03:00Z"' "$(wview pp '.flow.post.checks[2] | "\(.name) \(.started_at) \(.created_at | tojson)"' | jq -r .)"
 check_eq "checks_total from the query's total" '3' "$(wview pp .flow.post.checks_total)"
-check_eq "reviews: the decision and the bot approval" '{"decision":"REVIEW_REQUIRED","by":[{"login":"bot[bot]","state":"APPROVED","at":"2026-06-15T09:00:00Z"}],"reviewers_total":1,"reviews_fetched":1,"reviews_total":1}' "$(wview pp .flow.post.reviews)"
+check_eq "reviews: the decision and the bot approval" '{"decision":"REVIEW_REQUIRED","by":[{"login":"bot[bot]","state":"APPROVED","at":"2026-06-15T09:00:00Z"}],"events":[{"login":"bot[bot]","state":"APPROVED","at":"2026-06-15T09:00:00Z"}],"reviewers_total":1,"reviews_fetched":1,"reviews_total":1}' "$(wview pp .flow.post.reviews)"
 check_eq "review threads: 2 unresolved of 5" '{"unresolved":2,"total":5,"fetched":5}' "$(wview pp .flow.post.threads)"
 check_eq "a draft: ready waits for the engine (auto-merge off, no team definition)" '{"draft":true,"waits":"engine"}' "$(wview pp .flow.post.ready)"
 check_eq "merge: auto-merge off" 'false' "$(wview pp .flow.post.merge.auto)"
@@ -131,6 +131,8 @@ wtick
 check_eq "120 contexts: 30 checks, checks_total 120" '30 120' "$(wview big '"\(.flow.post.checks | length) \(.flow.post.checks_total)"' | tr -d '"')"
 check_eq "41 reviews from 12 logins: 30 fetched, 10 in by, 12 reviewers" '30 41 10 12 u5' \
     "$(wview big '.flow.post.reviews | "\(.reviews_fetched) \(.reviews_total) \(.by | length) \(.reviewers_total) \(.by[0].login)"' | tr -d '"')"
+check_eq "41 reviews, 12 reviewers: 30 review events for the time view, oldest first, 3 of them by u0" '30 u0 u5 3' \
+    "$(wview big '.flow.post.reviews.events | "\(length) \(.[0].login) \(.[-1].login) \([.[] | select(.login == "u0")] | length)"' | tr -d '"')"
 check_eq "60 threads: 50 fetched, 25 unresolved among them" '{"unresolved":25,"total":60,"fetched":50}' "$(wview big .flow.post.threads)"
 
 echo "== flow: why equals engine.sh why; next_step =="
@@ -221,7 +223,7 @@ jq '(.prs[] | objects | select(.number == 15)) |= del(.reviews, .reviewsTotal) |
 : >"$W_TMP/gh/gh-fail"
 wtick
 rm -f "$W_TMP/gh/gh-fail"
-check_eq "no review list in the cache: reviewers and fetched unknown, not 0" '{"decision":"APPROVED","by":[],"reviewers_total":null,"reviews_fetched":null,"reviews_total":null}' "$(wview ci15 .flow.post.reviews)"
+check_eq "no review list in the cache: reviewers and fetched unknown, not 0" '{"decision":"APPROVED","by":[],"events":[],"reviewers_total":null,"reviews_fetched":null,"reviews_total":null}' "$(wview ci15 .flow.post.reviews)"
 check_eq "a review list with no total: fetched 1, total null" '1 1 null' "$(wview ci16 '.flow.post.reviews | "\(.reviewers_total) \(.reviews_fetched) \(.reviews_total)"' | tr -d '"')"
 
 rm -rf "${W_TMP:?}"

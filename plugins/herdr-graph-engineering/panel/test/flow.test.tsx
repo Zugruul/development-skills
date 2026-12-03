@@ -441,3 +441,18 @@ test('reviews: a list not read is unknown, a list with no total is a lower bound
   assert.match(text(timeLines(one(entry({}, {}, {reviews: noTotal})), NOW, 124)), /total unknown/);
   assert.match(label({decision: '', by: [], reviewers_total: 0, reviews_fetched: 0, reviews_total: 0}), /(^|· )0 reviewers/);
 });
+
+test('time view: 12 reviewers, 30 reviews (3 by u0): a point at each review, the reviewers past 10 said; an older view says how many are drawn', () => {
+  const by = Array.from({length: 10}, (_, i) => ({login: `u${i}`, state: 'COMMENTED', at: t(13, 30 + i)}));
+  const events = Array.from({length: 30}, (_, i) => ({login: `u${i % 12}`, state: 'COMMENTED', at: t(8 + Math.floor((i * 12) / 60), (i * 12) % 60)}));
+  const reviews = {decision: '', by, reviewers_total: 12, reviews_fetched: 30, reviews_total: 30};
+  const row = (lane: Lane): string => timeLines(lane, NOW, 124).map(lineText).find((l) => /^ {2}reviews /.test(l)) ?? '';
+  const all = (lane: Lane): string => text(timeLines(lane, NOW, 124));
+  const now = one(entry({}, {}, {reviews: {...reviews, events}}));
+  assert.equal(now.flow?.post?.reviews?.events?.filter((e) => e.login === 'u0').length, 3);
+  assert.ok((row(now).match(/●/g) ?? []).length > 10, `more points than the 10 in by: "${row(now)}"`);
+  assert.match(all(now), /\+2 more reviewers/);
+  assert.doesNotMatch(all(now), /fetched reviews drawn/);
+  const old = one(entry({}, {}, {reviews}));
+  assert.match(all(old), /10 of 30 fetched reviews drawn · the latest of each reviewer only/);
+});
