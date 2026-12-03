@@ -107,6 +107,27 @@ tn lane node --repo "$T_REPO" --lane gl --node tests --status running --note "ru
 tn engine tick --repo "$T_REPO" >/dev/null 2>&1
 check_eq "lane.sh counts one run; the view too" "1 1" "$(yq -r '.nodes.tests.runs' "$T_DIR/gl.yaml") $(tview gl '.nodes[] | select(.node == "tests") | .runs_total')"
 
+echo "== timestats: a restart after a question is a new run (panel-time review round 3) =="
+# through lane.sh: impl starts, asks, its agent is gone; the answer returns impl to waiting; impl starts again
+tlane qr '.'
+tn lane node --repo "$T_REPO" --lane qr --node impl --status running >/dev/null 2>&1
+tn lane ask --repo "$T_REPO" --lane qr --node impl --text "which db?" >/dev/null 2>&1
+tn lane answer --repo "$T_REPO" --lane qr --text postgres >/dev/null 2>&1
+check_eq "the answer returns the stopped node to waiting" "waiting" "$(yq -r '.nodes.impl.status' "$T_DIR/qr.yaml")"
+check "the history records it as a status line" "impl waiting" "$(yq -r '.history[]' "$T_DIR/qr.yaml")"
+tn lane node --repo "$T_REPO" --lane qr --node impl --status running >/dev/null 2>&1
+tn engine tick --repo "$T_REPO" >/dev/null 2>&1
+check_eq "lane.sh counts two runs; the view too" "2 2" "$(yq -r '.nodes.impl.runs' "$T_DIR/qr.yaml") $(tview qr '.nodes[] | select(.node == "impl") | .runs_total')"
+check_eq "the first run has no end: unknown; the second runs" '["running","unknown"]' "$(tview qr '[.nodes[] | select(.node == "impl") | .runs[].result]')"
+# an old history, from before the waiting line: the question from the node between two running records
+tlane qo '.history += ["2026-06-15T13:00:00Z impl running", "2026-06-15T13:05:00Z question from impl: which db?",
+    "2026-06-15T13:10:00Z answer: postgres", "2026-06-15T13:20:00Z impl running", "2026-06-15T13:40:00Z impl done pass"]'
+tn engine tick --repo "$T_REPO" >/dev/null 2>&1
+check_eq "an old history: a running record after the node's question is a new run" \
+    '2 [{"n":2,"s":"2026-06-15T13:20:00Z","e":"2026-06-15T13:40:00Z","result":"pass","cause":""},{"n":1,"s":"2026-06-15T13:00:00Z","e":null,"result":"unknown","cause":""}]' \
+    "$(tview qo '.nodes[] | select(.node == "impl") | "\(.runs_total) \(.runs | tojson)"' | jq -r .)"
+check_eq "an old history: both starts in their hour" "2" "$(tview qo '.runs_hourly[10]')"
+
 echo "== timestats: local midnight and the hour on clock-change days =="
 # tz_window TZ CLOCK: the stats_window of a view the engine writes with that zone and clock
 tz_window() {
