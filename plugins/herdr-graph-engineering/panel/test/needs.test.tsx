@@ -198,3 +198,55 @@ test('sessionNeeds keeps the title of an entry', () => {
   const needs = sessionNeeds('graph', JSON.stringify({needs: [{id: 1, title: 'Reload', text: 't'}, {id: 2, text: 'old'}]}));
   assert.deepEqual(needs.map((n) => n.title ?? null), ['Reload', null]);
 });
+
+// A grouped need (session.sh add --group: a lane's action items) is ONE NEEDS YOU entry, folded by
+// default; unfolded, the report once and one short line per item, each with its own [send].
+const GROUPED: ViewSnapshot = {
+  ...FIXTURE,
+  needs: [{session: 'graph', id: 9, title: '3 action items from lane multi-server', group: true, lane: 'multi-server',
+    text: 'Action items of lane multi-server: send one to act on it, or dismiss them. Report: /r/report.md',
+    prompts: ['new-lane: Start P1 (action item of lane multi-server)', 'other: Pick the approach (action item of lane multi-server)', 'handoff-doc: Write the handoff (action item of lane multi-server)']}],
+};
+function groupCtx(flipped: ReadonlySet<string>): Context {
+  const rows = buildRows(GROUPED, {...OPT, flipped});
+  return {rows, lanes: new Map(GROUPED.lanes.map((l) => [laneKey(l), l])), listHeight: 40, detail: NO_EXTENT, popup: NO_EXTENT,
+    layout: {listTop: 0, listRows: 40, listWidth: 60, detail: null}};
+}
+
+test('a grouped need is one folded NEEDS YOU entry: its title and nothing more', () => {
+  const rows = buildRows(GROUPED, OPT);
+  const t = titles(rows).filter((r) => r.dismiss.kind === 'orch');
+  assert.deepEqual(t.map((r) => r.title), ['3 action items from lane multi-server']);
+  assert.match(t[0]?.text ?? '', /▸ 3 action items/);
+  assert.equal(t[0]?.prompt, undefined, 'no [send] on the group title');
+  assert.equal(rows.filter((r) => r.kind === 'prompt').length, 0, 'folded: no item line');
+});
+
+test('Enter unfolds the group: the report once, then one line per item with its own [send]', () => {
+  const ctx = groupCtx(new Set());
+  const [s] = update({...INITIAL, cursorId: 'Ograph:9'}, {type: 'activate'}, ctx);
+  assert.ok(s.flipped.has('Ggraph:9'));
+  const rows = buildRows(GROUPED, {...OPT, flipped: s.flipped});
+  const prompts = rows.filter((r): r is Extract<Row, {kind: 'prompt'}> => r.kind === 'prompt');
+  assert.deepEqual(prompts.map((p) => p.send), [true, true, true]);
+  assert.equal(rows.filter((r) => r.kind === 'orch' && r.text.includes('/r/report.md')).length, 1, 'the report path once');
+  assert.match(titles(rows)[0]?.text ?? '', /▾ 3 action items/);
+  // a click on a line's [send] types that item's prompt at once
+  const open = groupCtx(s.flipped);
+  const line = open.rows.findIndex((r) => r.kind === 'prompt' && r.index === 1);
+  const [, e] = update(s, {type: 'click', line, col: 7}, open);
+  assert.deepEqual(e, {type: 'typePrompt', session: 'graph', entry: 9, index: 1, text: 'other: Pick the approach (action item of lane multi-server)'});
+});
+
+test('mounted: an unfolded group draws [send] on each item line', async () => {
+  const app = render(<App source={new MockSource(GROUPED)} effects={mockEffects} size={{columns: 80, rows: 40}} mouse={false} initial={{flipped: new Set(['Ggraph:9'])}} />);
+  await tick();
+  const frame = strip(app.lastFrame());
+  assert.equal((frame.match(/▶ \[send\]/g) ?? []).length, 3);
+  app.unmount();
+});
+
+test('sessionNeeds keeps the group flag', () => {
+  const needs = sessionNeeds('graph', JSON.stringify({needs: [{id: 1, text: 't', group: true, prompts: ['a']}, {id: 2, text: 'u'}]}));
+  assert.deepEqual(needs.map((n) => n.group ?? false), [true, false]);
+});

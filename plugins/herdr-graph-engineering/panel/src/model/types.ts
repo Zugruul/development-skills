@@ -224,6 +224,8 @@ export interface OrchestratorNeed {
   readonly title?: string;
   readonly text: string;
   readonly prompts: readonly string[];
+  /** A grouped entry (session.sh add --group: a lane's action items): folded by default, one line per prompt with [send]. */
+  readonly group?: boolean;
   /** When it was added, its lane and repository (session.sh add --lane --repo), and the session's orchestrator. */
   readonly at?: string;
   readonly lane?: string;
