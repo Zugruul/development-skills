@@ -78,7 +78,7 @@ EVENT_LOG_JQ='
     def line($kind): {at: $now, time: ($now | todate), session: $s, kind: $kind,
         repo: (.repo // ""), lane: (.lane // ""), node: (.node // ""), reason: (.reason // ""),
         run: (.run // ""), ref: (.ref // ""), reminders: (.reminders // 0), manual: (.manual // false)};
-    ($old.open // {}) as $bo | ($new.open // {}) as $ao
+    ($old[0].open // {}) as $bo | ($new[0].open // {}) as $ao
     | ($ao | to_entries[] | .key as $k | .value as $e | $bo[$k] as $o
         | if $o == null then $e | line("opened")
           else (if ($o.acked != true) and ($e.acked == true) then $e | line("acked") else empty end),
@@ -88,11 +88,12 @@ EVENT_LOG_JQ='
       ($bo | to_entries[] | select(.key | in($ao) | not) | .value | line("closed"))'
 event_log() { # session, old state JSON, new state JSON
     local log lines max size
-    lines="$(jq -nc --arg s "$1" --argjson old "$2" --argjson new "$3" --argjson now "$(clock)" "$EVENT_LOG_JQ" 2>/dev/null)" || return 0
+    # the states through files: a state can be larger than one argument may be (128 KiB on Linux)
+    lines="$(jq -nc --arg s "$1" --slurpfile old <(printf '%s' "$2") --slurpfile new <(printf '%s' "$3") --argjson now "$(clock)" "$EVENT_LOG_JQ" 2>/dev/null)" || return 0
     [ -n "$lines" ] || return 0
     log="$(event_log_file)" max="${HERDR_GRAPH_EVENT_LOG_MAX:-1048576}"
     mkdir -p "${log%/*}" 2>/dev/null || return 0
-    size="$(wc -c <"$log" 2>/dev/null | tr -d ' ')"
+    size=0; [ ! -f "$log" ] || size="$(wc -c <"$log" 2>/dev/null | tr -d ' ')"
     [ "${size:-0}" -lt "$max" ] || event_log_rotate "$log" "$max"
     printf '%s\n' "$lines" >>"$log" 2>/dev/null
     event_hooks "$lines"
@@ -186,8 +187,8 @@ ack_events() { # session, lane, node or "" (every node; "-": the lane's own), re
         state_unlock
         return 1
     fi
-    state_write "$1" "$(state_read "$1" | jq -c --argjson f "$found" --arg note "$5" --argjson now "$(clock)" "$ACK_JQ"'
-        reduce $f[] as $e (.; .acks[$e.fp // $e.key] = ($e | ackof($note; $now))
+    state_write "$1" "$(state_read "$1" | jq -c --slurpfile f <(printf '%s' "$found") --arg note "$5" --argjson now "$(clock)" "$ACK_JQ"'
+        reduce $f[0][] as $e (.; .acks[$e.fp // $e.key] = ($e | ackof($note; $now))
             | .open[$e.key] |= (.acked = true | .ack_note = $note | .delivered_at //= $now | .due = false | .notify_due = false | .manual = false))
         | capacks')"
     state_unlock
