@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.79.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): panel graph tab shows the lane boxes under the map with clickable nodes; v leaves the graph tab (#753) (`06f176b8`)
+
 ### v0.78.2 — 2026-12-03
 
 - fix(herdr-graph-engineering): manual lanes under NEEDS YOU, no stale asks, no stuck line for queued lanes (#754) (`4f6dc7e3`)
