@@ -372,6 +372,30 @@ out="$(rp engine tick --repo "$RP_REPO" --no-gh)"
 check "the tick does not start it" "DO ap no-post review-post" "$out"
 check_absent "nor does it start the poster" "start review-post poster" "$out"
 check "decide.sh takes no-post for a post step" "DECIDED" "$(rp decide add --repo "$RP_REPO" --tier 1 --class no-post --lane ap --node review-post --what w --why y --reversible yes --undo u)"
+# Addition 9: a declined post is a skip merge.sh counts, and the browser check with no url input is
+# skipped with its reason: neither holds the merge
+check "the tick says how to record the declined post" "lane.sh node --lane ap --node review-post --status skipped --by setting --text no-post" "$out"
+check "ready.sh says it too" "lane.sh node --lane ap --node review-post --status skipped --by setting --text no-post" "$(rpready ap)"
+check "the settings skill records a declined post step as that skip" "--status skipped --by setting --text no-post" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
+check "reviews.md too" "--status skipped --by setting --text no-post" "$(cat "$PLUGIN/references/reviews.md")"
+rplane am pair "$RP_PR"
+rpround am pass
+rp decide add --repo "$RP_REPO" --tier 1 --class no-post --lane am --node review-post --what w --why y --reversible yes --undo u >/dev/null
+rpn --lane am --node review-post --status skipped --by setting --text no-post
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+check "the declined post is a skip by the setting" "skipped|setting|no-post" "$(rpl am '.nodes["review-post"] | [.status, .by, .words] | join("|")')"
+check "the browser check without a url is skipped with its reason" "skipped|when|input url not given" "$(rpl am '.nodes.browser | [.status, .by, .words] | join("|")')"
+out="$(rp merge check --repo "$RP_REPO" --lane am)"
+check_absent "merge.sh counts the declined post as skipped" "review-post" "$(grep -o 'nodes not passed: .*' <<<"$out")"
+check_absent "and the skipped browser check" "browser" "$(grep -o 'nodes not passed: .*' <<<"$out")"
+# a post recorded the old way (result fail): the browser check without a url is still skipped at once
+rplane af pair "$RP_PR"
+rpround af pass
+rpn --lane af --node review-post --status "done" --result fail
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+check "a failed node does not hold the browser skip" "skipped|when|input url not given" "$(rpl af '.nodes.browser | [.status, .by, .words] | join("|")')"
+rplane a0 pair "$RP_PR"
+check "a lane without a url skips its browser check from the start" "SKIP browser (input url not given)" "$(rpready a0)"
 rplane pv preview "$RP_PR"
 rpn --lane pv --node plan --status "done" --result pass --ref "$RP_TMP/posting.md"
 rpn --lane pv --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
