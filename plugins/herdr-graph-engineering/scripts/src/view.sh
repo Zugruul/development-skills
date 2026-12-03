@@ -258,20 +258,16 @@ view_build() {
           # the run times of each node, from the history: the last "<node> running" line, and the end line after it
           # every status line of a node of the graph; a "running" line starts a run only when the node
           # was not running already (as lane.sh counts .runs): gate.sh start records running again for
-          # the run the orchestrator recorded with its tab. A question from the node between two running
-          # lines is a restart (an answer returned the stopped node to waiting): a history from before
-          # lane.sh wrote that waiting line has only the question line as evidence; a gate asks none
+          # the run the orchestrator recorded with its tab. A run that stopped has a status line that
+          # says so: a settled question that returned its stopped node to waiting writes "<node>
+          # waiting" (lane.sh settle_question). A question alone proves no stop (its agent may have
+          # stayed live), so an older history without that line keeps one run
           | (reduce ([($l.history // [])[] | strings
-                | (capture("^(?<t>\\S+) (?<n>\\S+) (?<v>running|done|failed|skipped|waiting|blocked|starting)(?<x>( .*)?)$")
-                   // (capture("^(?<t>\\S+) question from (?<n>\\S+): ") | . + {v: "asked", x: ""}))?
+                | capture("^(?<t>\\S+) (?<n>\\S+) (?<v>running|done|failed|skipped|waiting|blocked|starting)(?<x>( .*)?)$")?
                 | select($l.graph[.n] != null)
                 # r: the word after the status (a result); x: the rest of the line (a cause)
-                | .x |= ltrimstr(" ") | .r = (.x | split(" ")[0] // null)][]) as $r ({last: {}, asked: {}, out: []};
-                if $r.v == "asked" then .asked[$r.n] = true
-                else (.last[$r.n] == "running" and $r.v == "running" and (.asked[$r.n] // false)) as $restart
-                  | .out += (if $restart then [$r + {v: "waiting", new: false}] else [] end)
-                  | .out += [$r + {new: ($r.v == "running" and (.last[$r.n] != "running" or $restart))}]
-                  | .last[$r.n] = $r.v | .asked[$r.n] = false end)
+                | .x |= ltrimstr(" ") | .r = (.x | split(" ")[0] // null)][]) as $r ({last: {}, out: []};
+                .out += [$r + {new: ($r.v == "running" and .last[$r.n] != "running")}] | .last[$r.n] = $r.v)
              | .out) as $runs
           # the runs started in each of the last 12 hours, over the whole history
           | ([$runs[] | select(.new) | (.t | epoch) | select(. != null and . >= $h0 and . < $win.hour_start + 3600)
