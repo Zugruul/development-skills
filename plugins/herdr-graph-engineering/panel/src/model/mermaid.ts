@@ -22,6 +22,8 @@ const EDGE_LABEL_MAX = 20;
 export type Dir = 'TD' | 'LR' | 'BT' | 'RL';
 export type Shape = 'rect' | 'round' | 'diamond' | 'circle' | 'stadium';
 export type EdgeStyle = 'solid' | 'dotted' | 'thick';
+/** The mark at one end of a link: > (or <), x, o, or none. */
+export type End = 'none' | 'arrow' | 'cross' | 'circle';
 
 export interface GNode {
   readonly id: string;
@@ -35,7 +37,9 @@ export interface GEdge {
   readonly from: string;
   readonly to: string;
   readonly style: EdgeStyle;
-  readonly arrow: boolean;
+  /** The mark at `to`, and at `from`. */
+  readonly head: End;
+  readonly tail: End;
   readonly label: string;
 }
 
@@ -83,33 +87,37 @@ function statements(line: string): string[] {
   return out.map((s) => s.trim()).filter(Boolean);
 }
 
-interface Op { readonly len: number; readonly style: EdgeStyle; readonly arrow: boolean; readonly label: string }
+interface Op { readonly len: number; readonly style: EdgeStyle; readonly head: End; readonly tail: End; readonly label: string }
 
-/** The link at the start of `s`: --> --- -.-> ==> with |label|, or -- label -->. */
+const endOf = (c: string | undefined): End => (c === 'x' ? 'cross' : c === 'o' ? 'circle' : c === '>' || c === '<' ? 'arrow' : 'none');
+// a head: > or (before a space or the end) x or o; a tail: <, x or o
+const HEAD = '(>|[xo](?=\\s|$))';
+const TAIL = '([<xo]?)';
+
+/** The link at the start of `s`: --> --- -.-> ==> <--> --x --o x--x with |label|, or -- label -->. */
 function edgeOp(s: string): Op | null {
-  const head = (h: string | undefined): boolean => Boolean(h);
   const plain: readonly (readonly [RegExp, EdgeStyle])[] = [
-    [/^<?-\.+-(>|[xo](?=\s|$))?/, 'dotted'],
-    [/^<?-{2,}(>|[xo](?=\s|$))/, 'solid'],
-    [/^<?-{3,}()/, 'solid'],
-    [/^<?={2,}(>)/, 'thick'],
-    [/^<?={3,}()/, 'thick'],
+    [new RegExp(`^${TAIL}-\\.+-${HEAD}?`), 'dotted'],
+    [new RegExp(`^${TAIL}-{2,}${HEAD}`), 'solid'],
+    [new RegExp(`^${TAIL}-{3,}()`), 'solid'],
+    [new RegExp(`^${TAIL}={2,}${HEAD}`), 'thick'],
+    [new RegExp(`^${TAIL}={3,}()`), 'thick'],
   ];
   for (const [re, style] of plain) {
     const m = re.exec(s);
     if (!m) continue;
     const lab = /^\s*\|([^|]*)\|/.exec(s.slice(m[0].length));
-    return {len: m[0].length + (lab ? lab[0].length : 0), style, arrow: head(m[1]), label: lab ? labelText(lab[1] ?? '') : ''};
+    return {len: m[0].length + (lab ? lab[0].length : 0), style, head: endOf(m[2]), tail: endOf(m[1]), label: lab ? labelText(lab[1] ?? '') : ''};
   }
   const texts: readonly (readonly [RegExp, EdgeStyle])[] = [
-    [/^<?--\s+(.+?)\s+-{2,}(>|[xo](?=\s|$))/, 'solid'],
-    [/^<?--\s+(.+?)\s+-{3,}()/, 'solid'],
-    [/^<?-\.\s*(.+?)\s*\.-+(>)?/, 'dotted'],
-    [/^<?==\s+(.+?)\s+={2,}(>)?/, 'thick'],
+    [new RegExp(`^${TAIL}--\\s+(.+?)\\s+-{2,}${HEAD}`), 'solid'],
+    [new RegExp(`^${TAIL}--\\s+(.+?)\\s+-{3,}()`), 'solid'],
+    [new RegExp(`^${TAIL}-\\.\\s*(.+?)\\s*\\.-+${HEAD}?`), 'dotted'],
+    [new RegExp(`^${TAIL}==\\s+(.+?)\\s+={2,}${HEAD}?`), 'thick'],
   ];
   for (const [re, style] of texts) {
     const m = re.exec(s);
-    if (m) return {len: m[0].length, style, arrow: head(m[2]), label: labelText(m[1] ?? '')};
+    if (m) return {len: m[0].length, style, head: endOf(m[3]), tail: endOf(m[1]), label: labelText(m[2] ?? '')};
   }
   return null;
 }
@@ -187,7 +195,7 @@ export function parseFlowchart(src: string): {readonly graph: Graph} | {readonly
       p += op.len;
       const to = nodeList();
       if (!to) return false;
-      for (const a of from) for (const b of to) edges.push({from: a, to: b, style: op.style, arrow: op.arrow, label: op.label});
+      for (const a of from) for (const b of to) edges.push({from: a, to: b, style: op.style, head: op.head, tail: op.tail, label: op.label});
       from = to;
     }
     ws();
@@ -265,6 +273,18 @@ function boxText(text: string): string[] {
 }
 
 const fitText = (s: string, n: number): string => (s.length <= n ? s : `${s.slice(0, n - 1)}…`);
+
+/** The marks of a link's ends: at its start (pointing back) and at its end. */
+const START_MARK: Readonly<Record<End, string>> = {none: '', arrow: '◀', cross: '✕', circle: '○'};
+const END_MARK: Readonly<Record<End, string>> = {none: '', arrow: '▶', cross: '✕', circle: '○'};
+
+/** A link as one symbol for a note or the list: → for a plain link, else its line and both ends (◀┄✕). */
+function linkSymbol(e: GEdge): string {
+  if (e.style === 'solid' && e.head === 'arrow' && e.tail === 'none') return '→';
+  return `${START_MARK[e.tail]}${e.style === 'dotted' ? '┄' : e.style === 'thick' ? '━' : '─'}${END_MARK[e.head]}`;
+}
+
+const sameLink = (a: GEdge, b: GEdge): boolean => a.style === b.style && a.head === b.head && a.tail === b.tail && a.label === b.label;
 
 /** The edges that close a cycle (a link back to a node on the walk), found in node order. */
 function backEdges(g: Graph): Set<GEdge> {
@@ -397,14 +417,14 @@ class Grid {
 const OFF = 48;
 
 /** The graph drawn in one direction; its lines and their width. */
-function layout(g: Graph, dir: Dir): {lines: Line[]; width: number; notes: Line[]} {
+function layout(g: Graph, dir: Dir): {lines: Line[]; width: number; notes: Line[]} | {fail: string} {
   const across = dir === 'LR' || dir === 'RL';
   const rev = dir === 'BT' || dir === 'RL';
   const back = backEdges(g);
   const byId = new Map(g.nodes.map((n, k) => [n.id, k]));
   const text = (id: string): string => (g.nodes[byId.get(id) ?? -1]?.text ?? id).split('\n')[0] ?? id;
   const notes = new Map<string, string[]>();
-  for (const e of back) notes.set(e.from, [...(notes.get(e.from) ?? []), fitText(`↺ to ${cleanText(text(e.to))}${e.label ? ` (${cleanText(e.label)})` : ''}`, TEXT_MAX)]);
+  for (const e of back) notes.set(e.from, [...(notes.get(e.from) ?? []), fitText(`↺ ${linkSymbol(e) === '→' ? 'to' : linkSymbol(e)} ${cleanText(text(e.to))}${e.label ? ` (${cleanText(e.label)})` : ''}`, TEXT_MAX)]);
 
   // boxes: one a node, then the dummies of long links
   const boxes: Box[] = g.nodes.map((n) => {
@@ -414,13 +434,17 @@ function layout(g: Graph, dir: Dir): {lines: Line[]; width: number; notes: Line[
     return {id: n.id, text: lines, notes: (notes.get(n.id) ?? []).length, shape: n.shape, ...(n.color ? {color: n.color} : {}),
       dummy: false, cross: across ? h : w, main: across ? w : h, w, h, layer: 0, pos: 0};
   });
-  // forward links, one a pair; drawn from the layer of `from` to the layer of `to`
-  const seen = new Set<string>();
+  // forward links, one a pair; drawn from the layer of `from` to the layer of `to`. The same
+  // link twice is drawn once; two different links on one pair would share one line: a list.
+  // Bottom up and right to left swap the ends, so the head is always at `to` here.
+  const seen = new Map<string, GEdge>();
   const fwd: GEdge[] = [];
   for (const e of g.edges) {
-    if (back.has(e) || e.from === e.to || seen.has(`${e.from}\0${e.to}`)) continue;
-    seen.add(`${e.from}\0${e.to}`);
-    fwd.push(rev ? {...e, from: e.to, to: e.from} : e);
+    if (back.has(e) || e.from === e.to) continue;
+    const had = seen.get(`${e.from}\0${e.to}`);
+    if (had) { if (sameLink(had, e)) continue; return {fail: 'parallel links'}; }
+    seen.set(`${e.from}\0${e.to}`, e);
+    fwd.push(rev ? {...e, from: e.to, to: e.from, head: e.tail, tail: e.head} : e);
   }
   // layers by the longest path
   const preds = new Map<number, number[]>();
@@ -511,10 +535,12 @@ function layout(g: Graph, dir: Dir): {lines: Line[]; width: number; notes: Line[
   const labelOf = (l: Link): string => (l.last && l.edge.label ? fitText(cleanText(l.edge.label).replace(/\n/g, ' '), EDGE_LABEL_MAX) : '');
   const bandStart: number[] = [];
   const bandSize: number[] = [];
-  const lead = rev || framed ? 1 : 0;
+  // a row (or column) before the tracks: for a frame's border, and for a mark at a link's start
+  const lead: number[] = [];
   const tracksOf: Map<Link, number>[] = [];
   const trackCount: number[] = [];
   const labelRoom: number[] = [];
+  const labelAt = new Map<Link, {x: number; row: number}>();
   for (let i = 0; i < depth; i += 1) {
     // tracks: the links out of one box share a track; tracks that overlap take another row
     const out = links.filter((l) => (boxes[l.from] as Box).layer === i);
@@ -536,8 +562,39 @@ function layout(g: Graph, dir: Dir): {lines: Line[]; width: number; notes: Line[
     }
     tracksOf.push(map);
     trackCount.push(Math.max(1, rows.length));
+    lead.push(framed || out.some((l) => l.first && !(boxes[l.from] as Box).dummy && l.edge.tail !== 'none') ? 1 : 0);
+    // links into one box share their last cells, links out of one box their first: one end
+    // mark and no label there, or the drawing would give one link's mark or label to another
+    const into = new Map<number, Link[]>();
+    for (const l of out) into.set(l.to, [...(into.get(l.to) ?? []), l]);
+    for (const ls of into.values()) {
+      if (ls.length < 2) continue;
+      if (ls.some((l) => labelOf(l))) return {fail: 'labels on links that join'};
+      if (ls.some((l) => l.last && (boxes[l.to] as Box).dummy === false && l.edge.head !== (ls[0] as Link).edge.head)) return {fail: 'links that join end differently'};
+    }
+    for (const ls of bySrc.values()) {
+      const firsts = ls.filter((l) => l.first);
+      if (firsts.some((l) => l.edge.tail !== (firsts[0] as Link).edge.tail)) return {fail: 'links that fork start differently'};
+    }
     const labels = out.map(labelOf).filter(Boolean);
-    labelRoom.push(!labels.length ? 0 : across ? Math.max(...labels.map((s) => s.length)) + 2 : 1);
+    if (across) { labelRoom.push(!labels.length ? 0 : Math.max(...labels.map((s) => s.length)) + 2); continue; }
+    // top down: a label is centred on its link's line, else right or left of it, never over
+    // another link's line; labels that would touch take another row
+    const lines = new Set(out.map((l) => centre(l.to)));
+    const taken: [number, number][][] = [];
+    for (const l of [...out].sort((a, b) => centre(a.to) - centre(b.to))) {
+      const lab = labelOf(l);
+      if (!lab) continue;
+      const tc = centre(l.to);
+      const n = lab.length;
+      const x = [tc - Math.floor(n / 2), tc + 2, tc - 1 - n].find((x0) => ![...lines].some((c) => c !== tc && c >= x0 - 1 && c <= x0 + n));
+      if (x === undefined) return {fail: 'labels do not fit'};
+      let r = taken.findIndex((row) => !row.some(([a, b]) => x <= b + 1 && a <= x + n));
+      if (r < 0) { taken.push([]); r = taken.length - 1; }
+      taken[r]?.push([x, x + n - 1]);
+      labelAt.set(l, {x, row: r});
+    }
+    labelRoom.push(taken.length);
   }
   let at = framed ? 2 : 0;
   for (let i = 0; i < depth; i += 1) {
@@ -545,7 +602,7 @@ function layout(g: Graph, dir: Dir): {lines: Line[]; width: number; notes: Line[
     const size = Math.max(1, ...(layers[i] ?? []).map((k) => (boxes[k] as Box).main));
     bandSize.push(size);
     at += size;
-    if (i < depth - 1) at += lead + (trackCount[i] ?? 1) + (labelRoom[i] ?? 0) + (framed ? 1 : 0) + 1;
+    if (i < depth - 1) at += (lead[i] ?? 0) + (trackCount[i] ?? 1) + (labelRoom[i] ?? 0) + (framed ? 1 : 0) + 1;
   }
   const mainTotal = at + (framed ? 1 : 0);
   const crossTotal = Math.max(...boxes.map((b) => b.pos + b.cross));
@@ -564,23 +621,24 @@ function layout(g: Graph, dir: Dir): {lines: Line[]; width: number; notes: Line[
     const b = boxes[l.to] as Box;
     const i = a.layer;
     const gapStart = mainEnd(a) + 1;
-    const route = (bandStart[i] ?? 0) + (bandSize[i] ?? 0) + lead + (tracksOf[i]?.get(l) ?? 0);
+    const route = (bandStart[i] ?? 0) + (bandSize[i] ?? 0) + (lead[i] ?? 0) + (tracksOf[i]?.get(l) ?? 0);
     const sc = centre(l.from);
     const tc = centre(l.to);
-    const startM = a.dummy ? mainEnd(a) : mainEnd(a);
-    const headAtEnd = l.last && l.edge.arrow && !rev && !b.dummy;
-    const endM = b.dummy ? mainEnd(b) : headAtEnd ? mainStart(b) - 1 : mainStart(b);
-    grid.path([xy(startM, sc), xy(route, sc), xy(route, tc), xy(endM, tc)], l.edge.style);
-    // bottom up and right to left: the head sits at the start, next to the box, as at the end otherwise
-    const headAtStart = rev && l.first && l.edge.arrow && !a.dummy;
-    if (!a.dummy && !headAtStart) joins.push({at: xy(mainEnd(a), sc), ch: across ? '├' : '┬'});
-    if (!b.dummy && !headAtEnd) joins.push({at: xy(mainStart(b), tc), ch: across ? '┤' : '┴'});
-    if (headAtEnd) heads.push({at: xy(mainStart(b) - 1, tc), ch: across ? '▶' : '▼'});
-    if (headAtStart) heads.push({at: xy(gapStart, sc), ch: across ? '◀' : '▲'});
+    // a mark at the end sits in the cell before the box, a mark at the start in the cell after it
+    const endMark = l.last && !b.dummy ? l.edge.head : 'none';
+    const startMark = l.first && !a.dummy ? l.edge.tail : 'none';
+    const endM = b.dummy ? mainEnd(b) : endMark !== 'none' ? mainStart(b) - 1 : mainStart(b);
+    grid.path([xy(mainEnd(a), sc), xy(route, sc), xy(route, tc), xy(endM, tc)], l.edge.style);
+    if (!a.dummy && startMark === 'none') joins.push({at: xy(mainEnd(a), sc), ch: across ? '├' : '┬'});
+    if (!b.dummy && endMark === 'none') joins.push({at: xy(mainStart(b), tc), ch: across ? '┤' : '┴'});
+    if (endMark !== 'none') heads.push({at: xy(mainStart(b) - 1, tc), ch: endMark === 'arrow' ? (across ? '▶' : '▼') : END_MARK[endMark]});
+    if (startMark !== 'none') heads.push({at: xy(gapStart, sc), ch: startMark === 'arrow' ? (across ? '◀' : '▲') : START_MARK[startMark]});
     const lab = labelOf(l);
     if (lab) {
-      const room = (bandStart[i] ?? 0) + (bandSize[i] ?? 0) + lead + (trackCount[i] ?? 1);
-      labels.push(across ? {at: xy(route + 2, tc), text: lab} : {at: [tc + OFF - Math.floor(lab.length / 2), room + 4], text: lab});
+      const room = (bandStart[i] ?? 0) + (bandSize[i] ?? 0) + (lead[i] ?? 0) + (trackCount[i] ?? 1);
+      const at = labelAt.get(l) ?? {x: tc - Math.floor(lab.length / 2), row: 0};
+      // across: after the last track, on the link's row; top down: in its label row
+      labels.push(across ? {at: xy(room + 1, tc), text: lab} : {at: [at.x + OFF, room + at.row + 4], text: lab});
     }
   }
   for (const j of joins) grid.put(j.at[0], j.at[1], j.ch, 'grey');
@@ -666,10 +724,17 @@ function listLines(g: Graph, width: number, why: string): Line[] {
   const out: Line[] = fitSegs([seg(`(${why}: shown as a list)`, 'dim')], width, 1);
   const linked = new Set(g.edges.flatMap((e) => [e.from, e.to]));
   for (const n of g.nodes) {
-    const to = g.edges.filter((e) => e.from === n.id).map((e) => `${name(e.to)}${e.label ? ` (${cleanText(e.label).replace(/\n/g, ' ')})` : ''}`);
-    if (!to.length && linked.has(n.id)) continue;
+    // the links out, grouped by their symbol: a → b (yes), c; ┄▶ d
+    const bySym = new Map<string, string[]>();
+    for (const e of g.edges.filter((x) => x.from === n.id)) {
+      const k = linkSymbol(e);
+      bySym.set(k, [...(bySym.get(k) ?? []), `${name(e.to)}${e.label ? ` (${cleanText(e.label).replace(/\n/g, ' ')})` : ''}`]);
+    }
+    if (!bySym.size && linked.has(n.id)) continue;
     const head: Seg = n.color ? {text: name(n.id), color: n.color} : {text: name(n.id)};
-    out.push(...fitSegs(to.length ? [head, seg(' → ', 'grey'), seg(to.join(', '))] : [head], width, 2));
+    const segs: Seg[] = [head];
+    [...bySym].forEach(([k, to], j) => { segs.push(seg(`${j ? ';' : ''} ${k} `, 'grey'), seg(to.join(', '))); });
+    out.push(...fitSegs(segs, width, 2));
   }
   return out;
 }
@@ -683,11 +748,13 @@ export function drawGraph(g: Graph, width: number): Line[] {
   if (g.nodes.length > MAX_NODES) return listLines(g, w, `${g.nodes.length} nodes, over ${MAX_NODES}`);
   if (!g.nodes.length) return [[seg('(no nodes)', 'dim')]];
   const dirs: Dir[] = g.dir === 'LR' ? ['LR', 'TD'] : g.dir === 'RL' ? ['RL', 'BT'] : [g.dir];
+  let why = `too wide for ${w} columns`;
   for (const d of dirs) {
     const r = layout(g, d);
+    if ('fail' in r) { why = r.fail; continue; }
     if (r.width <= w) return [...r.lines, ...r.notes.flatMap((l) => fitSegs(l, w, 2))];
   }
-  return listLines(g, w, `too wide for ${w} columns`);
+  return listLines(g, w, why);
 }
 
 // ---- other diagram types ----
@@ -781,7 +848,7 @@ export function laneGraph(nodes: readonly GraphNode[]): Graph {
   return {
     dir: 'TD',
     nodes: nodes.map((n) => ({id: n.node, text: `${nodeMark(n)} ${n.node}${n.retries ? ` ↺${n.retries}` : ''}`, shape: 'rect', color: STATUS_COLOR[n.status]})),
-    edges: nodes.flatMap((n) => n.needs.filter((p) => ids.has(p)).map((p) => ({from: p, to: n.node, style: 'solid' as const, arrow: true, label: ''}))),
+    edges: nodes.flatMap((n) => n.needs.filter((p) => ids.has(p)).map((p) => ({from: p, to: n.node, style: 'solid' as const, head: 'arrow' as const, tail: 'none' as const, label: ''}))),
     groups: [],
   };
 }

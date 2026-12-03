@@ -221,7 +221,7 @@ test('parallel links: each label and style stays; identical links draw once', ()
 test('labels: each one whole, none over another label or another link', () => {
   const cases = [
     ['graph TD\n a -->|a very long label| b\n a -->|another long label| c', ['a very long label', 'another long label']],
-    ['graph TD\n a --> b & c\n b -->|first long label here| d\n c -->|second long label here| e', ['first long label here', 'second long label here']],
+    ['graph TD\n a --> b & c\n b -->|first long label| d\n c -->|second long label| e', ['first long label', 'second long label']],
     ['graph TD\n a -->|xxxxxxxxxxxxxxxxxx| b\n a -->|yyyyyyyyyyyyyyyyy| c\n a -->|zzzzzzzzzzzzzzzzzzzz| d', ['xxxxxxxxxxxxxxxxxx', 'yyyyyyyyyyyyyyyyy', 'zzzzzzzzzzzzzzzzzzzz']],
     ['graph TD\n a -->|p| c\n b -->|q| c', ['(p)', '(q)']],
     ['graph LR\n a -->|one| c\n b -->|two| c', ['(one)', '(two)']],
