@@ -772,7 +772,10 @@ act() { # repo file
             case "$(closeonmerge_state "$sess" "$r" "$n")" in "on "*) why="close-on-merge" ;; esac
         fi
         [ -n "$why" ] || case "$(toggle_state autoclose "$sess" "$r" "$n")" in "on "*) why="auto-close" ;; esac
-        # an investigate or monitor lane never closes by itself: its report and agent wait for the user's close
+        # a lane whose only done check is its report, with no pull request (investigate, plan, a custom
+        # plan-only pattern), never closes by itself: the rule follows the done check, not the pattern
+        # name (Item 4); a monitor lane neither. Its report and agent wait for the user's close.
+        if jq -e '((.done // []) | length) > 0 and all((.done // [])[]; . == "report") and ((.pr // "") + (.facts.pr.url // "")) == ""' >/dev/null 2>&1 <<<"$lj"; then why=""; fi
         case "$(jq -r '.pattern // ""' <<<"$lj")" in investigate | monitor) why="" ;; esac
         case "$why" in
         ?*)
@@ -788,7 +791,8 @@ act() { # repo file
                     lane_sh ask --repo "$r" --lane "$n" --kind close --text "Lane $n merged, but its close stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Close it after the fix, or keep it?" >/dev/null
             fi ;;
         *)
-            jq -e 'any((.questions // [])[]; .kind == "close")' >/dev/null <<<"$lj" ||
+            # one close question; one the close withdrew (a restored lane) does not count (Item 3)
+            jq -e 'any((.questions // [])[]; .kind == "close" and (.withdrawn // false) != true)' >/dev/null <<<"$lj" ||
                 lane_sh ask --repo "$r" --lane "$n" --kind close --text "$(close_question "$lj")" >/dev/null ;;
         esac ;;
     esac
