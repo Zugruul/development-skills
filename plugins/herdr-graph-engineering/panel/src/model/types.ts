@@ -214,6 +214,27 @@ export interface Lane {
   readonly runs_hourly?: readonly number[];
   readonly answer_stats?: AnswerStats;
   readonly entered_today?: readonly Entered[];
+  /** The newest review summary of the lane (view.json "review", from the reviewer's <report>.summary.json); null or missing: none. */
+  readonly review?: ReviewSummary | null;
+}
+
+/** One finding row of a review summary (references/review-brief.md, "Summary table"). */
+export interface ReviewFinding {
+  readonly n: number | null;
+  readonly severity: string;
+  readonly title: string;
+}
+
+/** A lane's last review: its node, round, verdict, target, findings and the earlier rounds' verdicts. */
+export interface ReviewSummary {
+  readonly node: string;
+  readonly round: number | null;
+  readonly verdict: string;
+  readonly pr: string;
+  readonly file: string;
+  readonly head: string;
+  readonly findings: readonly ReviewFinding[];
+  readonly earlier: readonly {readonly n: number | null; readonly title: string; readonly verdict: string}[];
 }
 
 /** What the orchestrators need from the user (session.sh add --list needs). */
