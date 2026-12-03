@@ -66,7 +66,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     const d = layout.detail;
     const real = inp.real ?? new Map<string, string>();
     if (state.tab === 'report') {
-      const view = reportView(lane, d.width, state.fileCursor, report, {real, pending: state.pending, outcomes: state.outcomes});
+      const view = reportView(lane, d.width, state.fileCursor, report, {real, pending: state.pending, outcomes: state.outcomes, mermaidSource: state.mermaidSource});
       headings = view.headings;
       detail = {total: view.lines.length, rows: detailBodyRows(d.height)};
     } else {
