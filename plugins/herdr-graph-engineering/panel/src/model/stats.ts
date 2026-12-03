@@ -39,8 +39,9 @@ const STRIP: readonly (readonly [Section, string, string])[] = [
 function oldestAsk(lanes: readonly Lane[], now: string): {age: string; never: boolean} | null {
   let best: {t: number; never: boolean} | null = null;
   for (const l of lanes) {
-    // a finished lane waits for no answer, even with a question left open (Item 3)
-    if (l.section === 'closed' || l.section === 'done') continue;
+    // what NEEDS YOU does not show, the strip does not count: a finished lane waits for no answer
+    // (Item 3), and a merged or working lane's question is not under NEEDS YOU
+    if (l.section !== 'needs') continue;
     for (const q of l.questions) {
       if (!waitsForUser(q) || q.kind === 'close' || q.kind === 'advice') continue;
       const when = q.asked_at ?? q.at ?? null;

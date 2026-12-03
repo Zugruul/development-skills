@@ -221,6 +221,14 @@ test('overview strip: an open question of a closed or done lane is no oldest ask
   assert.doesNotMatch(lineText(overviewLine(none, 100)), /ask/, 'only finished lanes hold questions: no ask');
 });
 
+test('overview strip: only a question NEEDS YOU shows is an ask (a merged lane is not in NEEDS YOU)', () => {
+  const ask = [{id: 5, node: '', kind: 'human', at: '2026-06-15T13:00:00Z', asked_at: null, waits: true, text: 'q'}];
+  const merged = snapOf([entry('a', {section: 'merged', questions: ask}), entry('b')]);
+  assert.doesNotMatch(lineText(overviewLine(merged, 100)), /ask/, 'the merged lane is not under NEEDS YOU: no ask');
+  const needs = snapOf([entry('a', {section: 'needs', questions: ask}), entry('b')]);
+  assert.match(lineText(overviewLine(needs, 100)), /oldest ask 1h 30m\*/);
+});
+
 test('App: the strip sits above the list, m hides it, M opens the stats popup; a restart gives the same numbers', async () => {
   const snap = snapOf([entry('a', {section: 'needs', questions: [{id: 1, node: 'impl', kind: 'human', at: NOW, asked_at: NOW, waits: true, text: 'q'}]}), entry('b')]);
   const frames: string[] = [];

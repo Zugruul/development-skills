@@ -238,7 +238,9 @@ CONDITIONS_JQ='
                       {deliver: true, reason: (if .kind == "cleanup" then (if ($l.cleanup | startswith("blocked")) then "cleanup-blocked" else "cleanup-ready" end) else .kind end)}
                   # auto-ask on and AFK off: every other question never put to the user wakes the orchestrator
                   elif .asked_at == null and $ask and $l.paused == null then {deliver: true, reason: "ask-user"}
-                  else {deliver: false, reason: "awaiting-user"} end)
+                  else {deliver: false, reason: "awaiting-user", waits: (.waits != false or .asked_at != null)} end)
+             # a question never put to the user that waits for nobody (view.sh waits) is no event, so never a manual mark
+             | select(.waits != false) | del(.waits)
              | select($l.paused == null or .deliver)),
           ( select((.held // "") != "") | $at + {node: "", run: "", rev: 0, ref: .held, reason: "held", deliver: true} ),
           ( select(.conflict == true) | $at + {node: "", run: "", rev: 0, ref: "", reason: "pr-conflicts", deliver: true} ),
