@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.77.2 — 2026-12-03
+
+- fix(herdr-graph-engineering): flow hotfix 5: steer-unread clears, user skip before start, close withdraws questions, auto-close by done check, test state guard (#751) (`b447294c`)
+
 ### v0.77.1 — 2026-12-03
 
 - fix(herdr-graph-engineering): action items no longer pile up under NEEDS YOU (#750) (`1b2eb735`)
