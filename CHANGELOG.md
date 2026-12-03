@@ -57,8 +57,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-03
+### v0.87.2 — 2026-12-03
 
+- fix(herdr-graph-engineering): no bump or push after GitHub merged the PR, no stuck question while a merged lane waits for feedback (#771) (`94bbd692`)
 - fix(herdr-graph-engineering): brief.sh loads src/epoch.sh before epoch_guard (#769) (`a3e1c106`)
 
 ### v0.87.1 — 2026-12-03
