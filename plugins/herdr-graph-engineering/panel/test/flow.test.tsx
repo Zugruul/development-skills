@@ -10,11 +10,11 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {flowOf, mapLines, roundsLines, roundsTitle, whyLines, wideFits} from '../src/model/flow.js';
 import {timeLines} from '../src/model/time-lines.js';
-import {detailLines} from '../src/model/detail-lines.js';
+import {detailLines, mapLayoutLine} from '../src/model/detail-lines.js';
 import {lineText, type Line} from '../src/model/lines.js';
 import type {Lane} from '../src/model/types.js';
 import {parseView} from '../src/source/parse-view.js';
-import {readGraphView, uiStatePath, writeGraphView} from '../src/source/ui-state.js';
+import {readGraphView, readMapLayout, uiStatePath, writeGraphView, writeMapLayout} from '../src/source/ui-state.js';
 import {INITIAL, update, type Context, type PanelState} from '../src/state/update.js';
 import {keyToIntent} from '../src/input/keys.js';
 import type {Key} from 'ink';
@@ -315,7 +315,7 @@ test('D7: the view comes back from the state file; a missing or broken file give
   assert.equal(readGraphView(path), 'map', 'missing');
   writeGraphView(path, 'time');
   assert.equal(readGraphView(path), 'time');
-  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {graph_view: 'time'});
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {graph_view: 'time', map_layout: 'auto'});
   assert.deepEqual(readdirSync(join(dir, 'herdr-graph')), ['panel-ui.json'], 'no temporary file left');
   writeFileSync(path, '{broken');
   assert.equal(readGraphView(path), 'map', 'broken');
@@ -455,4 +455,144 @@ test('time view: 12 reviewers, 30 reviews (3 by u0): a point at each review, the
   assert.doesNotMatch(all(now), /fetched reviews drawn/);
   const old = one(entry({}, {}, {reviews}));
   assert.match(all(old), /10 of 30 fetched reviews drawn · the latest of each reviewer only/);
+});
+
+// ---- the map layout control (auto, tall, wide): a click at the bottom of the map, no key ----
+
+const isWide = (lines: readonly Line[]): boolean => /^QUEUED\b/m.test(text(lines.slice(0, 2)));
+
+test('map layout auto (the default) picks by the width as before; tall forces the tall map in a wide detail', () => {
+  const lane = one(entry());
+  assert.equal(INITIAL.mapLayout, 'auto');
+  assert.deepEqual(mapLines(lane, NOW, 124, 30, -1, 'auto'), mapLines(lane, NOW, 124, 30));
+  assert.ok(isWide(mapLines(lane, NOW, 124, 30, -1, 'auto')), 'auto at 124: wide');
+  assert.ok(!isWide(mapLines(lane, NOW, 48, 40, -1, 'auto')), 'auto at 48: tall');
+  const tall = mapLines(lane, NOW, 124, 30, -1, 'tall');
+  assert.ok(!isWide(tall), 'tall at 124: no ruler');
+  assert.match(text(tall), /▶ now/);
+  assert.ok(!wideFits(lane, 124, 'tall'));
+  for (const l of tall) assert.ok(lineText(l).length <= 124);
+});
+
+test('map layout wide in a narrow detail (48 columns): the wide map, its lines cut at the width, never wrapped', () => {
+  const lane = one(entry());
+  assert.ok(wideFits(lane, 48, 'wide'));
+  const wide = mapLines(lane, NOW, 48, 40, -1, 'wide');
+  assert.ok(isWide(wide), 'the ruler of lane states on the first line');
+  assert.match(text(wide), /^NOW /m);
+  assert.match(lineText(wide[0] ?? []), /map │ time$/, 'the map │ time switch stays at the right edge');
+  assert.equal(lineText(wide[0] ?? []).length, 48);
+  for (const l of wide) assert.ok(lineText(l).length <= 48, `fits 48: "${lineText(l)}"`);
+  // the same lines as the wide map, no extra wrapped lines
+  assert.equal(wide.length, mapLines(lane, NOW, 124, 30, -1, 'wide').length);
+  for (const width of [20, 30]) for (const l of mapLines(lane, NOW, width, 40, -1, 'wide')) assert.ok(lineText(l).length <= width);
+});
+
+test('map layout control: the last line of the map view, current choice highlighted; not in the time view', () => {
+  const lane = one(entry());
+  const map = detailLines(lane, 'graph', NOW, 48, 0, {graphView: 'map', height: 40, mapLayout: 'tall'});
+  assert.equal(lineText(map[map.length - 1] ?? []), 'map layout: auto  [tall]  wide');
+  assert.ok((map[map.length - 1] ?? []).some((s) => s.text === '[tall]' && s.inverse && s.layout === 'tall'), 'the current choice is inverted');
+  // an 11-column detail wraps it: every line fits
+  for (const l of detailLines(lane, 'graph', NOW, 11, 0, {graphView: 'map', height: 40}).slice(-3)) assert.ok(lineText(l).length <= 11);
+  assert.ok(mapLayoutLine('auto').some((s) => s.text === '[auto]' && s.inverse));
+  const time = text(detailLines(lane, 'graph', NOW, 48, 0, {graphView: 'time', height: 40}));
+  assert.doesNotMatch(time, /map layout:/);
+});
+
+test('map layout control: a click on each choice sets the layout and asks to save it; a click on the current one does nothing', () => {
+  const lane = one(entry());
+  const ctx = {...ctxFor(lane, 48, 36), now: NOW};
+  const rows = 36;
+  let s: PanelState = {...INITIAL, mode: 'detail', tab: 'graph', cursorId: 'L'};
+  for (const layout of ['tall', 'wide', 'auto'] as const) {
+    const lines = detailLines(lane, 'graph', NOW, 48, 0, {graphView: 'map', mapLayout: s.mapLayout, height: rows, station: s.station});
+    const scroll = Math.max(0, lines.length - rows);
+    s = {...s, detailScroll: scroll};
+    const at = lines.length - 1;
+    const col = lineText(lines[at] ?? []).indexOf(layout === s.mapLayout ? `[${layout}]` : layout) + 1;
+    const [next, eff] = update(s, {type: 'click', line: 3 + at - scroll, col}, ctx);
+    assert.equal(next.mapLayout, layout, `click on ${layout}`);
+    assert.deepEqual(eff, {type: 'saveLayout', layout});
+    const [same, none] = update(next, {type: 'click', line: 3 + at - scroll, col}, ctx);
+    assert.equal(same.mapLayout, layout);
+    assert.equal(none, null);
+    s = next;
+  }
+});
+
+test('map layout: saved and read back, the graph view kept beside it; missing, broken or invalid gives auto', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'panel-ui-'));
+  const path = uiStatePath({XDG_STATE_HOME: dir});
+  assert.equal(readMapLayout(path), 'auto', 'missing');
+  writeGraphView(path, 'time');
+  writeMapLayout(path, 'wide');
+  assert.equal(readMapLayout(path), 'wide');
+  assert.equal(readGraphView(path), 'time', 'the view is kept');
+  writeGraphView(path, 'map');
+  assert.equal(readMapLayout(path), 'wide', 'the layout is kept');
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {graph_view: 'map', map_layout: 'wide'});
+  assert.deepEqual(readdirSync(join(dir, 'herdr-graph')), ['panel-ui.json'], 'no temporary file left');
+  writeFileSync(path, '{"map_layout": "diagonal"}');
+  assert.equal(readMapLayout(path), 'auto', 'invalid');
+  writeFileSync(path, '{broken');
+  assert.equal(readMapLayout(path), 'auto', 'broken');
+  writeFileSync(path, '["wide"]');
+  assert.equal(readMapLayout(path), 'auto', 'not an object');
+});
+
+// ---- the time view's label column and the times on the bars (hotfix: labels cut with … while the line had room) ----
+
+const ciCheck = (name: string): Record<string, unknown> => ({name, state: 'COMPLETED', conclusion: 'SUCCESS', url: 'https://ci/x', started_at: t(12, 31), completed_at: '2026-12-01T12:41:04Z', created_at: null});
+const shards = Array.from({length: 8}, (_, i) => `herdr-graph-engineering / shard ${i + 1} (ubuntu)`);
+
+test('time view labels: the label column fits the longest label, full names at 80 and 120, distinct cut names at 40', () => {
+  const short = one(entry({}, {}, {checks: [ciCheck('herdr-graph-engineering (ubuntu)'), ciCheck('herdr-graph-engineering (macos)'), ciCheck('validate')], checks_total: 3}));
+  for (const width of [80, 120]) {
+    const lines = timeLines(short, NOW, width).map(lineText);
+    for (const l of lines) assert.ok(l.length <= width, `fits ${width}: "${l}"`);
+    for (const name of ['herdr-graph-engineering (ubuntu)', 'herdr-graph-engineering (macos)', 'validate']) {
+      const row = lines.filter((l) => l.includes(name));
+      assert.equal(row.length, 1, `${width}: ${name} shows whole, on one row`);
+      assert.match(row[0] ?? '', /✓ 10m 04s/, `${width}: ${name} has its time on its own row`);
+    }
+    assert.ok(!lines.some((l) => /^\s*✓ 10m 04s\s*$/.test(l)), `${width}: no time on a second line`);
+  }
+  const long = one(entry({}, {}, {checks: shards.map(ciCheck), checks_total: 8}));
+  const wide = timeLines(long, NOW, 120).map(lineText);
+  for (const name of shards) assert.equal(wide.filter((l) => l.includes(name) && /✓ 10m 04s/.test(l)).length, 1, `120: ${name} whole, with its time`);
+  assert.doesNotMatch(wide.filter((l) => l.includes('shard')).join('\n'), /…/, '120: no check name is cut');
+  for (const width of [80, 70]) {
+    const rows = timeLines(long, NOW, width).map(lineText).filter((l) => /shard|…\d/.test(l));
+    assert.equal(rows.length, 8, `${width}: one row a check`);
+    const labels = rows.map((l) => l.slice(0, l.indexOf('█')).trim());
+    assert.equal(new Set(labels).size, 8, `${width}: cut names stay distinct: ${labels.join(' | ')}`);
+    for (const [i, l] of labels.entries()) assert.match(l, new RegExp(`${i + 1} \\(ubuntu\\)`), `${width}: the part that differs shows`);
+  }
+  // 40 columns: the check rows merge into one CI row; the node names still fit
+  for (const l of timeLines(long, NOW, 40).map(lineText)) assert.ok(l.length <= 40, `fits 40: "${l}"`);
+});
+
+test('time view bars: they start right after the label column, stay aligned, and carry the time inside or just after the bar', () => {
+  const lane = one(entry({}, {}, {checks: [ciCheck('herdr-graph-engineering (ubuntu)'), ciCheck('validate')], checks_total: 2}));
+  for (const width of [40, 80, 120]) {
+    const lines = timeLines(lane, NOW, width);
+    const texts = lines.map(lineText);
+    // plan ran first: its bar starts the axis, right after the label column
+    const plan = texts.find((l) => /^\S plan /.test(l)) ?? '';
+    // the label column is as wide as its longest label: the indented check name from 70 columns, else plan-review
+    const longest = width >= 70 ? ' herdr-graph-engineering (ubuntu)'.length : 'plan-review'.length;
+    assert.equal(plan.indexOf('█'), 2 + longest + 1, `${width}: no gap between the label column and the first bar: "${plan}"`);
+    // one now column for every row: the bars share one axis
+    const nows = texts.filter((l) => l.length === width && l.endsWith('│'));
+    assert.ok(nows.length >= 5, `${width}: rows end at the now column`);
+    // the time of impl's running bar sits inside it, in reverse video on the bar's colour
+    const impl = lines.find((l) => /impl/.test(lineText(l))) ?? [];
+    const onBar = impl.find((s) => s.inverse && /\d+h \d+m/.test(s.text));
+    assert.ok(onBar, `${width}: impl's time is on its bar: "${lineText(impl)}"`);
+    assert.equal(onBar?.color, 'blue', 'on the running bar colour');
+  }
+  // a check bar too short for its time: the time follows the bar end on the same row
+  const row = lineText(timeLines(lane, NOW, 120).find((l) => /validate/.test(lineText(l))) ?? []);
+  assert.match(row, /█+ ✓ 10m 04s|█[^│]*✓ 10m 04s/, `the time is on or just after the bar: "${row}"`);
 });

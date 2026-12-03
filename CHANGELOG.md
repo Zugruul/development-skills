@@ -57,6 +57,22 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.83.1 — 2026-12-03
+
+- fix(herdr-graph-engineering): panel time view sizes its label column from the content and puts each time on its bar (#765) (`201124a3`)
+
+### v0.83.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): panel costs sub-tab: estimated cost and tokens per node run up to DONE (#761) (`fb4b493d`)
+
+### v0.82.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): panel map layout control (auto, tall, wide) at the bottom of the graph map (#760) (`5bcbe349`)
+
+### v0.81.1 — 2026-12-03
+
+- fix(herdr-graph-engineering): an event whose cause still holds is raised again after it closed (#759) (`a91c3391`)
+
 ### v0.81.0 — 2026-12-03
 
 - fix(herdr-graph-engineering): panel spec audit: report links, approval paths, mermaid labels, run identity, card goal and now line (#757) (`0d3a336a`)

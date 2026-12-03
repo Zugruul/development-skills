@@ -1,8 +1,10 @@
-// D7 of panel-ux PR 6: the graph tab's remembered view (map or time), kept across panel
-// restarts in ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-ui.json as
-// {"graph_view": "map"}. Read once at start with the bounded reader; written only when t is
-// pressed, atomically (a temporary file in the same folder, then a rename), never on a poll.
-// A missing, broken or unknown file means "map": the file is never needed to draw.
+// D7 of panel-ux PR 6: the graph tab's remembered view (map or time) and the map layout
+// (auto, tall or wide), kept across panel restarts in
+// ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-ui.json as
+// {"graph_view": "map", "map_layout": "auto"}. Read once at start with the bounded reader;
+// written only when the user changes one (t or a click), atomically (a temporary file in the
+// same folder, then a rename), never on a poll. A write keeps the other key of the file.
+// A missing, broken or unknown value means "map" and "auto": the file is never needed to draw.
 
 import {existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
@@ -10,6 +12,9 @@ import {dirname, join} from 'node:path';
 import {readBoundedSync} from './bounded-read.js';
 
 export type SavedView = 'map' | 'time';
+/** The map's layout: auto picks tall or wide by the detail's width; tall and wide force one. */
+export type MapLayout = 'auto' | 'tall' | 'wide';
+export const MAP_LAYOUTS: readonly MapLayout[] = ['auto', 'tall', 'wide'];
 
 /** The state file's path from the environment (XDG_STATE_HOME, else HOME/.local/state). */
 export function uiStatePath(env: Readonly<Record<string, string | undefined>> = process.env): string {
@@ -32,27 +37,48 @@ export function epochOk(env: Readonly<Record<string, string | undefined>> = proc
   }
 }
 
-/** The saved view, or "map" when the file is missing, too big, broken or names anything else. */
-export function readGraphView(path: string): SavedView {
+/** The file as an object, or {} when it is missing, too big, broken or not an object. */
+function readState(path: string): Record<string, unknown> {
   const r = readBoundedSync(path, 4096);
-  if (!r.ok || r.cut) return 'map';
+  if (!r.ok || r.cut) return {};
   try {
     const v: unknown = JSON.parse(r.text);
-    return typeof v === 'object' && v !== null && (v as Record<string, unknown>)['graph_view'] === 'time' ? 'time' : 'map';
+    return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
   } catch {
-    return 'map';
+    return {};
   }
 }
 
-/** Writes the view atomically; throws on a failure (the caller says so once in the footer). */
-export function writeGraphView(path: string, view: SavedView): void {
+/** The saved view, or "map" when the file is missing, too big, broken or names anything else. */
+export function readGraphView(path: string): SavedView {
+  return readState(path)['graph_view'] === 'time' ? 'time' : 'map';
+}
+
+/** The saved map layout, or "auto" when the file is missing, too big, broken or names anything else. */
+export function readMapLayout(path: string): MapLayout {
+  const v = readState(path)['map_layout'];
+  return v === 'tall' || v === 'wide' ? v : 'auto';
+}
+
+/** Writes both keys atomically; throws on a failure (the caller says so once in the footer). */
+function writeState(path: string, state: {graph_view: SavedView; map_layout: MapLayout}): void {
   mkdirSync(dirname(path), {recursive: true});
   const tmp = `${path}.${process.pid}.tmp`;
   try {
-    writeFileSync(tmp, `${JSON.stringify({graph_view: view})}\n`, {mode: 0o600});
+    writeFileSync(tmp, `${JSON.stringify(state)}\n`, {mode: 0o600});
     renameSync(tmp, path);
   } catch (err) {
     rmSync(tmp, {force: true});
     throw err;
   }
+}
+
+/** Writes the view and keeps the saved map layout. */
+export function writeGraphView(path: string, view: SavedView): void {
+  writeState(path, {graph_view: view, map_layout: readMapLayout(path)});
+}
+
+/** Writes the map layout and keeps the saved view. */
+export function writeMapLayout(path: string, layout: MapLayout): void {
+  writeState(path, {graph_view: readGraphView(path), map_layout: layout});
 }

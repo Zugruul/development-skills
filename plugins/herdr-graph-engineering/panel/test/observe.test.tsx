@@ -1,5 +1,5 @@
 // The observability tab (5): a sub-tab row under the tab bar (metrics, timeline, audit, events,
-// charts), clickable and stepped with ← → , . ; every number with its source and coverage; the
+// charts, costs), clickable and stepped with ← → , . ; every number with its source and coverage; the
 // audit filterable with < > or a click; events.jsonl shown only as notifications; small charts.
 import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
@@ -44,9 +44,9 @@ test('tab 5: key 5 opens it, the tab bar names it, Tab reaches it, the help name
 });
 
 test('sub-tab row: full names when they fit, shorter forms when narrow; a click on a name shows that sub-tab', () => {
-  assert.deepEqual(obsSegments('metrics', 80).map((s) => s.text), [' metrics ', ' timeline ', ' audit ', ' events ', ' charts ']);
-  const narrow = obsSegments('audit', 30);
-  assert.ok(narrow.reduce((n, s) => n + s.text.length, 0) <= 30 && narrow.find((s) => s.active)?.text === ' audit ', narrow.map((s) => s.text).join('|'));
+  assert.deepEqual(obsSegments('metrics', 80).map((s) => s.text), [' metrics ', ' timeline ', ' audit ', ' events ', ' charts ', ' costs ']);
+  const narrow = obsSegments('audit', 32);
+  assert.ok(narrow.reduce((n, s) => n + s.text.length, 0) <= 32 && narrow.find((s) => s.active)?.text === ' audit ', narrow.map((s) => s.text).join('|'));
   const l = lane('rate-limit');
   const state: PanelState = {...INITIAL, cursorId: `L${laneKey(l)}`, mode: 'detail', tab: 'observe'};
   const ctx = ctxFor(state);
@@ -64,7 +64,7 @@ test('keys: ← → and , . step the sub-tab (wrapping), t shows the timeline, <
   const at: PanelState = {...INITIAL, cursorId: `L${laneKey(l)}`, mode: 'detail', tab: 'observe'};
   const ctx = ctxFor(at);
   assert.equal(update(at, {type: 'fold', open: true}, ctx)[0].obsTab, 'timeline');
-  assert.equal(update(at, {type: 'fold', open: false}, ctx)[0].obsTab, 'charts', 'wraps');
+  assert.equal(update(at, {type: 'fold', open: false}, ctx)[0].obsTab, 'costs', 'wraps');
   assert.equal(update(at, {type: 'reportFile', delta: 1}, ctx)[0].obsTab, 'timeline');
   assert.equal(update(at, {type: 'timeView'}, ctx)[0].obsTab, 'timeline');
   assert.equal(update(at, {type: 'timeView'}, ctx)[0].tab, 'observe', 't stays in the tab');

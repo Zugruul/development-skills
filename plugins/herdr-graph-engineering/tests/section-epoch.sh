@@ -63,6 +63,9 @@ out="$(ps_ engine tick --act --repo "$P_REPO")"; rc=$?
 check_rc "epoch 2: engine.sh tick refuses" 9 "$rc"
 out="$(ps_ session set --session fence --key scratch --value /tmp/x)"; rc=$?
 check_rc "epoch 2: session.sh set refuses" 9 "$rc"
+out="$(ps_ costs fetch)"; rc=$?
+check_rc "epoch 2: costs.sh fetch (the engine loop's timer) refuses" 9 "$rc"
+check_rc "epoch 2: costs.sh writes no stamp" 1 "$([ -f "$P_STATE/herdr-graph/costs.stamp" ] && echo 0 || echo 1)"
 check_rc "epoch 2: no session file is written" 1 "$([ -f "$P_STATE/herdr-graph/sessions/fence.yaml" ] && echo 0 || echo 1)"
 mkdir -p "$P_STATE/herdr-graph/panes"
 printf 'fence\n' >"$P_STATE/herdr-graph/panes/w9_p9.orch"

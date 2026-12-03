@@ -1,0 +1,11 @@
+{
+  "date": "2026-11-03",
+  "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+  "note": "Estimate only. US dollars per million tokens, Anthropic first-party API list prices of that date. A subscription, a discount or a partner platform bills differently. cache_write_5m and cache_write_1h are the prompt cache writes of a 5-minute and a 1-hour lifetime. Claude Haiku 5.5: the price for prompts of at most 100K tokens. A model that is not in this file has no cost: its tokens show, its cost shows as unknown.",
+  "models": {
+    "claude-fable-5-2": {"input": 8, "output": 40, "cache_read": 0.2, "cache_write_5m": 10, "cache_write_1h": 16},
+    "claude-opus-5-5": {"input": 4, "output": 20, "cache_read": 0.2, "cache_write_5m": 5, "cache_write_1h": 8},
+    "claude-sonnet-5-5": {"input": 2, "output": 10, "cache_read": 0.1, "cache_write_5m": 2.5, "cache_write_1h": 4},
+    "claude-haiku-5-5": {"input": 0.1, "output": 0.5, "cache_read": 0.01, "cache_write_5m": 0.125, "cache_write_1h": 0.2}
+  }
+}

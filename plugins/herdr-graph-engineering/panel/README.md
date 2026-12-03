@@ -62,9 +62,9 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | Enter | lane: detail · PR row: open · prompt row: type it · question row: answer · "… more": show all |
 | ← → Space | fold, unfold, toggle |
 | - + | collapse, expand every lane of the selected row's group (as `[collapse]` `[expand]` on its header) |
-| Tab, [ ], 1-5, a click on the name | detail tabs: 1 graph (the goal line on top; a red dot while the lane asks), 2 report (the lane's report files, one at a time, rendered as Markdown), 3 act (the activity), 4 info (the lane's facts, then "Last review": the newest review's node, round, verdict, counts, target, one line per finding and the earlier rounds' verdicts, from the reviewer's summary file), 5 observability (one lane's metrics, timeline, audit, events and charts: see "Observability tab"); a badge counts the files and activity lines; when the full bar does not fit, the active tab stays in full and the others shorten (3 letters, then numbers, then bare numbers), with `‹ ›` to step when there is room; every tab stays on screen and clickable |
+| Tab, [ ], 1-5, a click on the name | detail tabs: 1 graph (the goal line on top; a red dot while the lane asks), 2 report (the lane's report files, one at a time, rendered as Markdown), 3 act (the activity), 4 info (the lane's facts, then "Last review": the newest review's node, round, verdict, counts, target, one line per finding and the earlier rounds' verdicts, from the reviewer's summary file), 5 observability (one lane's metrics, timeline, audit, events, charts and costs: see "Observability tab"); a badge counts the files and activity lines; when the full bar does not fit, the active tab stays in full and the others shorten (3 letters, then numbers, then bare numbers), with `‹ ›` to step when there is room; every tab stays on screen and clickable |
 | , . ‹ › (report tab) | the previous, next report file (`‹ 1/2 ›  node  path` on the tab's first line; it wraps) |
-| ← → , . or a click on the name (observability tab) | the previous, next sub-tab in the row under the tab bar: metrics, timeline, audit, events, charts (it wraps) |
+| ← → , . or a click on the name (observability tab) | the previous, next sub-tab in the row under the tab bar: metrics, timeline, audit, events, charts, costs (it wraps) |
 | t (observability tab) | the timeline sub-tab |
 | < > or a click on a chip (audit sub-tab) | the previous, next audit filter: all, state, nodes, asks, decisions, merges |
 | { } (report tab) | jump to the previous, next heading of the file |
@@ -116,11 +116,16 @@ The graph tab draws the lane's own graph with the same renderer under the map (o
 The graph tab opens on the lane flow map (`src/model/flow.ts`): the lane's whole state machine, from its first node to MERGED and DONE, with a dim slot for a later "deployed" step. It shows where the lane is (`▶ now`), which path it took (the rounds of each node, the retries of each loop) and where it heads (`▷ next`, from the engine's `next_step`). The panel reads only `view.json`: no process, no `gh` call, no lane file.
 
 - **Stations**: each graph node in `needs` order (a topological order; ties in graph order), then the post-PR steps PR, CI, reviews, ready, queue, bump, merge, done and deployed (`flow.post`). A running node or post-PR step is inverted (amber), the next station is blue with `▸ next`. A closed lane shows `✗ closed` where it stopped; a queued lane shows its start condition as next; a merged lane heads to DONE while the engine releases its agents.
-- **Wide map** (a detail at least 100 columns wide, every station at 8 columns or more, `z` in a narrow pane): one horizontal track under a ruler of lane states (QUEUED, PLANNING, WORKING ⇄ REVIEWING, LANDABLE, MERGED, DONE, a dim DEPLOYED). The path taken is a heavy green `━`, the way ahead a thin dim `─`, the deployed slot `┄`. Parallel nodes split the track with `┳` and join it with `┛`; more than 3 branches are a list. Review loops arc above the track (amber), gate loops below it (red); labels sit on two staggered rows; NOW, NEXT and WHY close it.
-- **Tall map** (any narrower pane): the lane name, state, PR and the `map │ time` switch; `▶ now` and `▷ next`; the lane states as headings with their time; one row a station with the result of each kept round on the right, oldest first (`✓` pass, amber `✗` changes, red `✗` fail; at most 8, `+n` first when the history has more). Loops are brackets in a 3-column gutter: `┌▶` on the target row, `└n` on the source row. A running gate shows its counts and up to 5 failing names. Then the CI checks of the head commit, the why line and a legend. A short pane drops the why line, then the CI line, folds the legend to `? legend`, then folds each finished lane state to one line; `▶ now` and `▷ next` never drop.
+- **Wide map** (map layout `auto`: a detail at least 100 columns wide, every station at 8 columns or more, `z` in a narrow pane; map layout `wide`: always): one horizontal track under a ruler of lane states (QUEUED, PLANNING, WORKING ⇄ REVIEWING, LANDABLE, MERGED, DONE, a dim DEPLOYED). The path taken is a heavy green `━`, the way ahead a thin dim `─`, the deployed slot `┄`. Parallel nodes split the track with `┳` and join it with `┛`; more than 3 branches are a list. Review loops arc above the track (amber), gate loops below it (red); labels sit on two staggered rows; NOW, NEXT and WHY close it.
+- **Tall map** (map layout `auto`: any narrower pane; map layout `tall`: always): the lane name, state, PR and the `map │ time` switch; `▶ now` and `▷ next`; the lane states as headings with their time; one row a station with the result of each kept round on the right, oldest first (`✓` pass, amber `✗` changes, red `✗` fail; at most 8, `+n` first when the history has more). Loops are brackets in a 3-column gutter: `┌▶` on the target row, `└n` on the source row. A running gate shows its counts and up to 5 failing names. Then the CI checks of the head commit, the why line and a legend. A short pane drops the why line, then the CI line, folds the legend to `? legend`, then folds each finished lane state to one line; `▶ now` and `▷ next` never drop.
 - **Counts**: a loop's `n` (or `×n`) is the number of retries the engine recorded on that edge (`nodes[].loops[].taken`, from the lines a successful `lane.sh retry` writes), never the number of `changes` or `fail` results. A retry asked for but not run yet draws the bracket dashed (`┆`, `retry pending`); a retry stopped by the edge's `max` says `limit n reached · waits for you`. Neither adds to the count. An edge never taken is dim with `0`.
 - **Unknown is a state**: a time the source does not keep says `? no time recorded`; failed GitHub facts say `? PR facts unknown: <error>` on every post-PR station; stale facts add `as of hh:mm`; a bounded list says what it omits (`+n` rounds, `◂ n earlier states`, `≥ n reviewers`, `from the last 30 of 41 reviews`, `checks 30 of 120`, `head commit only`, `≥ 0/60 open` when only 50 of 60 review threads were read). The CI station follows the head commit's rollup state (`flow.post.ci_state`, over every check); without one, a check list that no total proves whole (cut, or with no total) and with no failure or pending check in it says `CI state unknown`, never a pass. A review list the facts cache does not hold says `? reviews not read`; a list with no total shows `≥ n reviewers`. The next station is the engine's `next_step`: `kind: node` names a graph node (a node may be named `pr`), `kind: post` a step after the pull request; a next node that runs or failed keeps its mark; an older `view.json` draws the graph nodes only and says `n/a: engine too old`, never `0`.
-- **Remembered view**: `t` (or a click on `map │ time`) switches map and time for every lane. The choice is kept in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-ui.json` (`{"graph_view": "map"}`), written only on `t`, atomically (a temporary file, then a rename); the panel never writes it on a poll. A missing or broken file means `map`; a failed write says so in the footer and the choice stays in memory. `--mock` writes nothing.
+- **Map layout**: the last line of the map view, below the node details, is `map layout: auto  tall  wide`. The current choice shows in brackets and inverted. Click a choice to set it. It has no key.
+  - `auto` (the default): the panel picks the wide or the tall map by the detail's width, as above.
+  - `tall`: the tall map at every width.
+  - `wide`: the wide map at every width. In a detail narrower than the wide map, the panel cuts each line at the width and does not wrap it. The `map │ time` switch stays at the right edge.
+  - Only the map view changes. The time view, the other tabs and the boxes under the map stay the same.
+- **Remembered view**: `t` (or a click on `map │ time`) switches map and time for every lane. The choice is kept in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-ui.json` (`{"graph_view": "map", "map_layout": "auto"}`), written only on `t` or a click on a map layout choice, atomically (a temporary file, then a rename); a write keeps the other key. The panel never writes it on a poll. A missing or broken file means `map` and `auto`; an unknown map layout means `auto`. A failed write says so in the footer and the choice stays in memory. `--mock` writes nothing.
 
 ## Time view, strip and stats
 
@@ -132,15 +137,48 @@ Every number comes from `view.json`, where the engine counted it over the whole 
 
 ## Observability tab
 
-Tab 5 (key `5`) holds one lane's metrics, history and charts. Its sub-tabs sit in a row under the tab bar; `← →`, `, .` or a click step them. Each number names its source and how much of it is counted; a field an older engine does not send says `n/a: engine too old`.
+Tab 5 (key `5`) holds one lane's metrics, history, charts and costs. Its sub-tabs sit in a row under the tab bar; `← →`, `, .` or a click step them. Each number names its source and how much of it is counted; a field an older engine does not send says `n/a: engine too old`.
 
 - **metrics**: node run times (last, median of 3 or more, max, from `nodes[].runs`, `10 of 14 runs` when the node kept fewer than it ran), retries (`nodes[].retries` and each retry edge's `loops`), what waits for you now (the open questions), today's answers by you, by AFK and with no author, withdrawn ones and the median wait (`answer_stats`), gate times (the gate heartbeat and the gate node's runs), review rounds (the review nodes' `runs_total` and the newest review summary), the time in each lane state (`flow.states`) and the decisions made without you (decide.sh records).
 - **timeline**: the graph tab's time view (`t` there shows the same; both stay).
 - **audit**: the lane history (`audit`: the last 200 history lines of the lane file; `history` gives the total) and the lane's decide.sh records (`decisions`, the last 50 by time, from the session files), newest first. Each line says who acted when it can tell: `user`, `AFK` (a tier 1 or 2 decision, an AFK answer) or `engine` (state moves, node results, merges, the merge, close, record and dispose records). A record shows its reason and the user's words it follows from. Filter chips at the top (`[all n] [state n] [nodes n] [asks n] [decisions n] [merges n]`) and `< >` show one kind. An older view shows the last 10 lines and says so.
 - **events**: the lane's notifications from the event log (`${XDG_STATE_HOME:-~/.local/state}/herdr-graph/events.jsonl`, its last 256 KiB, read only while this sub-tab shows; `events.jsonl.1` is not read). They say what was sent to the orchestrator and to you; they are never lane facts.
 - **charts**: the last run of each node as a bar, each node's run times per round as a sparkline (`▒` a run with no end record), the runs started each hour of the last 12 (`runs_hourly`) and the time in each lane state.
+- **costs**: the estimated cost and tokens of the lane up to DONE. See "Costs".
 
 The overview strip (`m`) and the stats popup (`M`) stay where they were: they count every lane in view, and the keys do not change.
+
+## Costs
+
+The costs sub-tab of tab 5 shows what the agents of one lane cost, per node run, in run order, up to DONE. Every $ is an estimate.
+
+- **Cost**: the runs as a chain (`plan $3.00 → review $1.00 → plan 2 $4.00 → impl $4.00`), then the agents' sum, the orchestrator's share, the total and the orchestrator's shared spend.
+- **Tokens**: the same chain in tokens, then one line per run: input · output · cache read · cache write.
+- **All lanes**: the sum of every lane shown that has costs.
+
+`scripts/costs.sh` collects the numbers. The engine loop runs `costs.sh fetch` in the background, at most every 5 min (`HERDR_GRAPH_COSTS_EVERY`, seconds). To collect now, run `costs.sh collect --repo DIR --lane L`. The result is `<lane dir>/costs/<lane>.json`, and view.json sends it as `costs`.
+
+Sources. The collector only reads them. It does not write to them, send them anywhere or make a model call.
+
+| Client | What is read | Coverage |
+| --- | --- | --- |
+| Claude Code | `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/*/<session id>.jsonl` and its `subagents/*.jsonl`: `message.usage` and the model of each assistant message | exact tokens; each message id counts once |
+| Codex | `${CODEX_HOME:-~/.codex}/sessions/**/rollout-*-<session id>.jsonl`: the `token_count` events and the model of `turn_context` | exact tokens. Herdr gives no Codex session id: the collector takes the rollouts that started in the lane's worktree folder |
+| OpenCode | nothing: its storage is a SQLite database | the run shows `?` with the reason |
+
+The session id of each agent comes from the lane file (`.agents`, and the `agents recorded:` history lines). The orchestrator's session id comes from `herdr agent list`: the agent in the pane that the session file names.
+
+Rules:
+
+1. A node run starts at its `<node> running` history line. Each usage line of a node's agent goes to the latest run of that node that started before it. A retry is a new run.
+2. Cost is tokens multiplied by the price of the model in `references/prices.json`. The file has a date and a source link. A model that is not in the file adds tokens and no cost; the sub-tab names it.
+3. A run whose transcript cannot be read shows `?`, never $0. The totals then say `at least`.
+4. Usage after the lane entered DONE is not counted.
+5. Orchestrator: each of its messages in the lane's time goes to the lanes its tool calls name (`--lane L`). A message that names two lanes gives each one half. A message that names no lane is shared spend: the sub-tab shows it for the lane's time and does not split it.
+
+What is exact: the token counts. What is an estimate: every $ figure. The price table holds list prices; a subscription or a discount bills differently. The orchestrator split is a rule, not a measurement.
+
+The price table has no OpenAI model. A Codex run shows its tokens and `?` for its cost until you add its model to `references/prices.json`. A check: for a Claude Code session, the sum agrees with the `totalCostUSD` that Claude Code itself writes in the transcript (`cost-state`).
 
 ## NEEDS YOU
 

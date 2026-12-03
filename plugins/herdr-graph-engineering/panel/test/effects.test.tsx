@@ -296,6 +296,9 @@ test('epoch 2: an open panel runs no Herdr call and writes no panel-ui.json; eac
     const saved = await fx.run({type: 'saveView', view: 'time'});
     assert.equal(saved.ok, false);
     assert.match(saved.message, /not saved: the state folder is at a later storage epoch/);
+    const layout = await fx.run({type: 'saveLayout', layout: 'wide'});
+    assert.equal(layout.ok, false);
+    assert.match(layout.message, /not saved: the state folder is at a later storage epoch/);
     assert.equal(existsSync(ui), false, 'panel-ui.json is not written');
   } finally {
     rmSync(epoch, {force: true});

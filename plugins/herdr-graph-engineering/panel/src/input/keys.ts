@@ -104,7 +104,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['← → Space', 'fold, unfold, toggle'],
   ['- +', 'collapse, expand every lane of the group'],
   ['Tab [ ] 1-5', 'detail tabs: graph, report, act, info, observability'],
-  ['← → , .', 'observability tab: previous, next sub-tab (metrics, timeline, audit, events, charts); a click on its name too'],
+  ['← → , .', 'observability tab: previous, next sub-tab (metrics, timeline, audit, events, charts, costs); a click on its name too'],
   [', . { }', 'report tab: previous, next file; previous, next heading'],
   ['a', 'answer the question'],
   ['f', 'focus the lane agent'],
