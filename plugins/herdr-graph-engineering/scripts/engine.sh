@@ -38,12 +38,16 @@
 #   engine.sh pause|resume --lane L [--repo DIR] [--text WHY] [--until LANE|PR-URL]   set or clear the user's hold
 #       (PAUSED with its reason; --until: what releases it, then one question to the user; AFK and
 #       auto-merge never decide, answer or lift a hold)
-#   engine.sh loop [--ensure]          the timer (E.9): a tick every HERDR_GRAPH_TICK_EVERY s (60);
+#   engine.sh loop [--ensure|--stop|--start]   the timer (E.9): a tick every HERDR_GRAPH_TICK_EVERY s (60);
 #       before each tick `ghfacts.sh fetch` (one batched GraphQL query per repository, at most every
 #       HERDR_GRAPH_GH_EVERY s, 60; backoff on failure); a refresh request is honoured within 5 s
 #       Every tick starts it (loop --ensure) when its pid is dead and an open lane has a pull
 #       request or a branch: the loop is the only fetcher, and it ends by itself (30 min idle, 3 failed
 #       `herdr agent list`). HERDR_GRAPH_NO_LOOP_ENSURE=1 turns this off (the test suite).
+#       One loop per user: the lock folder loop.lock in the state folder. A child that cannot start
+#       (exit 126) makes it back off (5 s doubled up to 300 s; one line in loop.log). --stop writes
+#       loop.stop (no fork): every loop ends at its next step and --ensure starts none; --start removes
+#       it and starts the loop.
 #   engine.sh facts [--refresh] [--repo DIR] [--lane L]   the GitHub facts cache: its status, or with
 #       --refresh a fetch now (ghfacts.sh refresh: 15 s gap per repository; during backoff it prints
 #       BACKOFF until T and exits 4) and then a tick. Call it after a RESULT, a push or a new pull
@@ -159,6 +163,19 @@
 # jq programs are single-quoted on purpose: $names in them are jq variables.
 # shellcheck disable=SC2016
 set -uo pipefail
+# engine.sh loop --stop: builtins only, before anything that forks, so it works when the user is
+# out of processes. Every loop ends at its next step; --ensure starts none until loop --start.
+# The storage epoch fence too (src/epoch.sh, sourced: no fork while no epoch file exists).
+if [ "${1:-}" = loop ] && [ "${2:-}" = --stop ]; then
+    case "${BASH_SOURCE[0]}" in */*) LOOP_STATE="${BASH_SOURCE[0]%/*}" ;; *) LOOP_STATE=. ;; esac
+    # shellcheck source=src/epoch.sh
+    . "$LOOP_STATE/src/epoch.sh"
+    epoch_guard
+    LOOP_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
+    if [ -d "$LOOP_STATE" ] && : >"$LOOP_STATE/loop.stop"; then echo "LOOP STOP requested: every loop ends at its next step"; exit 0; fi
+    echo "LOOP STOP failed: cannot write $LOOP_STATE/loop.stop" >&2
+    exit 1
+fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/common.sh
@@ -219,6 +236,7 @@ $2"; shift 2 ;;
         --node) need_value "$1" $#; node="$2"; shift 2 ;;
         --kind) need_value "$1" $#; kindopt="$2"; shift 2 ;;
         --ensure) text=ensure; shift ;;
+        --start) text=start; shift ;;
         --yes) yes=1; shift ;;
         --abandon) abandon=1; shift ;;
         --force) force=1 abandon=1 fopt=--force; shift ;;
@@ -1535,8 +1553,27 @@ kill_tree() {
 }
 
 # E.9 The timer, one process per user: a tick every HERDR_GRAPH_TICK_EVERY seconds (60). It ends
-# when `herdr agent list` fails 3 times in a row, or after 30 min with no open lane. --ensure
-# starts it only when its pid file names no live process.
+# when `herdr agent list` fails 3 times in a row, after 30 min with no open lane, or on loop.stop
+# (engine.sh loop --stop). One loop per user by the lock folder loop.lock (mkdir, its pid inside; the
+# stale rule of lock_reap), never by a read of the pid file: under fork pressure a failed read
+# looked like "not running" and started one more loop each time. --ensure starts one only when the
+# lock is free or stale; when it cannot tell (any error), it starts none.
+
+# loop_unlock STATE: release loop.lock when this process holds it
+loop_unlock() {
+    local p=""
+    { read -r p <"$1/loop.lock/pid"; } 2>/dev/null
+    [ "$p" != "$$" ] || { rm -f "$1/loop.lock/pid"; rmdir "$1/loop.lock" 2>/dev/null; }
+}
+
+# loop_lock STATE: 0 when this process now holds loop.lock (taken, or taken over from a dead owner)
+loop_lock() {
+    local l="$1/loop.lock"
+    if ! mkdir "$l" 2>/dev/null; then
+        lock_reap "$l" && mkdir "$l" 2>/dev/null || return 1
+    fi
+    if ! { printf '%s\n' "$$" >"$l/pid.$$" && mv "$l/pid.$$" "$l/pid"; }; then rm -rf "${l:?}"; return 1; fi
+}
 
 # loop_restart PIDFILE: self-update.sh asked for it (loop.restart): the loop hands over to the newest
 # installed copy (its own engine.sh loop --ensure) and ends, so a loop never keeps running old code
@@ -1546,6 +1583,7 @@ loop_restart() {
     s="$(newest_scripts)"
     [ "$(cat "$pidf" 2>/dev/null)" != "$$" ] || rm -f "$pidf"
     [ -z "${LOOP_MARK:-}" ] || rm -f "$LOOP_MARK"
+    loop_unlock "$(dirname "$pidf")"
     (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL bash "$s/engine.sh" loop </dev/null >/dev/null 2>&1 &)
 }
 
@@ -1596,24 +1634,67 @@ real_home() {
     printf '%s\n' "$h"
 }
 
+# loop_run CMD...: run one child of the loop; 1 when it could not start (126: what bash and env give
+# for a command they cannot fork or run), so the loop starts no more children and backs off
+loop_run() {
+    "$@" >/dev/null 2>&1
+    [ $? -ne 126 ]
+}
+
+# loop_backoff: the wait after a child could not start: 5 s, doubled each time up to 300 s, in steps
+# that honour loop.stop; one line in loop.log when a back-off begins, not one per cycle
+loop_backoff() {
+    local w=0
+    if [ "$LOOP_BACKOFF" -eq 0 ]; then
+        LOOP_BACKOFF=5
+        printf '%s loop: could not start a child (fork or exec failed); back off from 5 s up to 300 s\n' "$(now 2>/dev/null)" >>"$LOOP_STATE/loop.log" 2>/dev/null
+    else
+        LOOP_BACKOFF=$((LOOP_BACKOFF * 2))
+        [ "$LOOP_BACKOFF" -le 300 ] || LOOP_BACKOFF=300
+    fi
+    while [ "$w" -lt "$LOOP_BACKOFF" ] && [ ! -e "$LOOP_STATE/loop.stop" ]; do
+        sleep 1
+        w=$((w + 1))
+    done
+}
+
 loop() {
-    local pidf every fails=0 idle=0 ensure="$1" waited step rh costs_every costs_next=0
+    local pidf every fails=0 idle=0 ensure="$1" waited step rh costs_every costs_next=0 p=""
     pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
     # a test's loop (a test run, or a stub herdr) never runs against the real home: a leaked one did,
     # with the stub herdr on PATH (item 27). Refused before anything is written.
     if [ -n "${HERDR_GRAPH_TEST_RUN:-}${HERDR_STUB_DIR:-}" ] && rh="$(real_home)" && [ -n "$rh" ]; then
         case "$pidf/" in "$rh"/*) die "LOOP REFUSED: a test run's engine.sh loop with the real home ($rh): set HOME and XDG_STATE_HOME to a scratch folder" 6 ;; esac
     fi
-    mkdir -p "$(dirname "$pidf")"
+    LOOP_STATE="${pidf%/*}" LOOP_BACKOFF=0
+    mkdir -p "$LOOP_STATE"
+    if [ "$ensure" = start ]; then rm -f "$LOOP_STATE/loop.stop"; ensure=1; fi
     if [ "$ensure" = 1 ]; then
-        p="$(cat "$pidf" 2>/dev/null)"
-        if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "LOOP RUNNING $p"; return 0; fi
+        if [ -e "$LOOP_STATE/loop.stop" ]; then echo "LOOP STOPPED: engine.sh loop --start starts it again"; return 0; fi
+        # a held lock, or one this check cannot read: no new loop. Only a free or stale lock starts one;
+        # the new loop takes the lock itself, so of many concurrent callers one loop runs.
+        if [ -e "$LOOP_STATE/loop.lock" ] && ! lock_reap "$LOOP_STATE/loop.lock"; then
+            { read -r p <"$LOOP_STATE/loop.lock/pid"; } 2>/dev/null
+            echo "LOOP RUNNING ${p:-?}"
+            return 0
+        fi
+        # a loop of an older copy takes no lock: its live pid in loop.pid (builtins, no fork)
+        if [ ! -e "$LOOP_STATE/loop.lock" ] && { read -r p <"$pidf"; } 2>/dev/null && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
+            echo "LOOP RUNNING $p"
+            return 0
+        fi
         (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL bash "$HERE/engine.sh" loop </dev/null >/dev/null 2>&1 &)
         echo "LOOP STARTED"
         return 0
     fi
+    [ ! -e "$LOOP_STATE/loop.stop" ] || { echo "LOOP STOPPED: engine.sh loop --start starts it again"; return 0; }
+    loop_lock "$LOOP_STATE" || { echo "LOOP RUNNING"; return 0; }
+    trap 'loop_unlock "$LOOP_STATE"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     printf '%s\n' "$$" >"$pidf"
-    printf '%s\n' "$HERE" >"$(dirname "$pidf")/loop.code"
+    printf '%s\n' "$HERE" >"$LOOP_STATE/loop.code"
     LOOP_MARK=""
     if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] && [ -d "$HERDR_GRAPH_TEST_RUN" ] && : >"$HERDR_GRAPH_TEST_RUN/.engine-loop.$$" 2>/dev/null; then
         LOOP_MARK="$HERDR_GRAPH_TEST_RUN/.engine-loop.$$"
@@ -1627,14 +1708,16 @@ loop() {
         ! loop_gone "$pidf" || return 0
         # a storage this release does not know (src/epoch.sh): the loop ends, its ticks act on nothing
         epoch_ok || break
+        [ ! -e "$LOOP_STATE/loop.stop" ] || break
         if hx agent list >/dev/null 2>&1; then fails=0; else fails=$((fails + 1)); fi
         [ "$fails" -lt 3 ] || break
         # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
-        env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch >/dev/null 2>&1
+        loop_run env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch || { loop_backoff; continue; }
         # a test run's loop whose scratch folder went away during the fetch or the tick ends now,
         # not after one more step
         ! loop_gone "$pidf" || return 0
-        env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act >/dev/null 2>&1
+        loop_run env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act || { loop_backoff; continue; }
+        LOOP_BACKOFF=0
         ! loop_gone "$pidf" || return 0
         if [ -z "$(view_read < <(lane_repos) | jq -r '.[] | select(.section != "closed") | .lane' 2>/dev/null)" ]; then
             idle=$((idle + 1))
@@ -1654,6 +1737,7 @@ loop() {
             step="$(awk -v w="$waited" -v e="$every" 'BEGIN { s = e - w; print (s > 5 ? 5 : s) }')"
             sleep "$step"
             ! loop_gone "$pidf" || return 0
+            [ ! -e "$LOOP_STATE/loop.stop" ] || break 2
             waited="$(awk -v w="$waited" -v s="$step" 'BEGIN { print w + s }')"
             if [ -f "$(dirname "$pidf")/loop.restart" ]; then loop_restart "$pidf"; return 0; fi
             if [ -f "$(dirname "$pidf")/gh/refresh.request" ]; then
@@ -2781,7 +2865,7 @@ tick)
     [ "$act" -eq 1 ] || no_gh=1
     loop_ensure_for_facts
     tick ;;
-loop) loop "$([ "$text" = ensure ] && echo 1 || echo 0)" ;;
+loop) loop "$(case "$text" in ensure) echo 1 ;; start) echo start ;; *) echo 0 ;; esac)" ;;
 facts)
     # the GitHub facts cache (ghfacts.sh). --refresh: fetch now (at most once per 15 s per
     # repository, never during backoff: BACKOFF until T, exit 4), then tick those repositories

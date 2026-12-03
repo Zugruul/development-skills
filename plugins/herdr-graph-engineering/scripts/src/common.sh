@@ -144,15 +144,36 @@ lock_reap() { # lock folder
     else
         [ -n "$(find "$l" -maxdepth 0 -mmin +2 2>/dev/null)" ] || return 1
     fi
-    mkdir "$l.reap" 2>/dev/null || return 1
+    if ! mkdir "$l.reap" 2>/dev/null; then
+        reap_guard_stale "$l.reap" && mkdir "$l.reap" 2>/dev/null || return 1
+    fi
+    printf '%s\n' "$$" >"$l.reap/pid" 2>/dev/null
     if [ "$(cat "$l/pid" 2>/dev/null)" = "$pid" ]; then
         LOCK_DIR="${LOCK_DIR:-$l}" lock_trace removing-stale "owner=${pid:-none}"
         rm -rf "$l"
-        rmdir "$l.reap"
+        rm -rf "${l:?}.reap"
         return 0
     fi
-    rmdir "$l.reap"
+    rm -rf "${l:?}.reap"
     return 1
+}
+
+# reap_guard_stale GUARD: 0 when it removed a guard folder (LOCK.reap) whose reaper is gone, so a
+# killed reaper never blocks the stale rule for good. Its pid is not alive, or it has no pid and is
+# older than 10 s (a reaper holds it for a few milliseconds). The guard is renamed first (one
+# rename wins), then removed.
+reap_guard_stale() { # guard folder
+    local g="$1" p="" t
+    { read -r p <"$g/pid"; } 2>/dev/null
+    if [ -n "$p" ]; then
+        ! kill -0 "$p" 2>/dev/null || return 1
+    else
+        t="$(stat -c %Y "$g" 2>/dev/null || stat -f %m "$g" 2>/dev/null)" || return 1
+        case "$t" in '' | *[!0-9]*) return 1 ;; esac
+        [ $(($(date +%s) - t)) -gt 10 ] || return 1
+    fi
+    mv "$g" "$g.stale.$$" 2>/dev/null || return 1
+    rm -rf "${g:?}.stale.$$"
 }
 
 lock() { # repo dir

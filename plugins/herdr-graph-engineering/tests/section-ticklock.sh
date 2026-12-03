@@ -86,7 +86,12 @@ et bash "$PLUGIN/scripts/lane.sh" new --repo "$E_REPO" --lane ro --pattern inves
 et bash "$PLUGIN/scripts/engine.sh" tick --repo "$E_REPO" >/dev/null 2>&1
 check "no lane with a pull request or branch: the tick starts no timer" "none" "$([ -s "$E_STATE/herdr-graph/loop.pid" ] && echo started || echo none)"
 et bash "$PLUGIN/scripts/lane.sh" new --repo "$E_REPO" --lane br --pattern solo --idea x --gate true --branch feat/br >/dev/null 2>&1
-mkdir -p "$E_STATE/herdr-graph"; echo 999999 >"$E_STATE/herdr-graph/loop.pid"
+mkdir -p "$E_STATE/herdr-graph"
+# a dead timer: the loop that lane.sh new's tick started is killed (its loop.lock stays, with a dead
+# pid); a live one holds loop.lock and no second loop starts
+e_live="$(cat "$E_STATE/herdr-graph/loop.lock/pid" 2>/dev/null)"
+[ -z "$e_live" ] || { kill -9 "$e_live"; i=0; while [ "$i" -lt 50 ] && kill -0 "$e_live"; do sleep 0.1; i=$((i + 1)); done; } 2>/dev/null
+echo 999999 >"$E_STATE/herdr-graph/loop.pid"
 et env HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$PLUGIN/scripts/engine.sh" tick --repo "$E_REPO" >/dev/null 2>&1
 check "HERDR_GRAPH_NO_LOOP_ENSURE=1 (the test runs): no timer" "999999" "$(cat "$E_STATE/herdr-graph/loop.pid")"
 et bash "$PLUGIN/scripts/engine.sh" tick --repo "$E_REPO" >/dev/null 2>&1
