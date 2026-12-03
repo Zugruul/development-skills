@@ -101,11 +101,11 @@ Where no hook or plugin runs, run `bash <plugin>/scripts/resume.sh` after a comp
 
 The orchestrator compacts by itself at 40% of its context. It compacts early and often, so the chat stays fast and the files hold the state.
 
-A plugin cannot set this. Claude Code reads the setting only from its environment or from the `env` of a settings file, and plugins ship neither. Thus `autocompact.sh` prints how to set it and checks it. It writes only with `--write`.
+It is opt-in. Only the user's command writes it: `/herdr-graph-engineering:auto-compact on`, or a yes to the startup question. No hook, `start.sh`, `resume.sh`, engine step, lane start or install writes it. A plugin cannot set this. Claude Code reads the setting only from its environment or from the `env` of a settings file, and plugins ship neither. Thus `autocompact.sh` prints how to set it and checks it. It writes only with `--write`.
 
 | Client | Setting | Scope it to the orchestrator |
 | --- | --- | --- |
-| Claude Code | `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40`. The documented meaning: the percentage of the auto-compact window at which auto-compaction starts. It can only lower the threshold. | Start only the orchestrator with it. Or `autocompact.sh --write` puts it in `<folder>/.claude/settings.local.json` of the folder the orchestrator starts in. It makes a backup first. It refuses the home folder, because there the file is the global settings. |
+| Claude Code | `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40`. The documented meaning: the percentage of the auto-compact window at which auto-compaction starts. It can only lower the threshold. | Start only the orchestrator with it. Or `autocompact.sh --write` puts it in `<folder>/.claude/settings.local.json` of the folder the orchestrator starts in. It makes a backup first. It refuses the home folder, because there the file is the global settings. It refuses a `settings.local.json` the repository commits. When git does not ignore the file, it adds one line to `.git/info/exclude`, never to a `.gitignore`. |
 | Codex | `model_auto_compact_token_limit`: a token count, 40% of the model's window (`--window`). | `codex -c model_auto_compact_token_limit=N` for the orchestrator only. |
 | OpenCode | `compaction.reserved`: a token count kept free, 60% of the window (`--window`). OpenCode 1.19.4 has no share setting. It uses this value only for a model that declares an input limit. | The `opencode.json` of the folder the orchestrator starts in. |
 

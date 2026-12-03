@@ -9,16 +9,22 @@
 #                    DIR/.claude/settings.local.json (DIR: --dir, else the current folder), a
 #                    backup first; never the home folder (that would be the global settings), and
 #                    never a folder in or above the Herdr worktrees or above another worktree of the
-#                    repository (lane agents start there)
+#                    repository (lane agents start there), and
+#                    never a settings.local.json the repository commits; when git does not
+#                    ignore the written file, one line in .git/info/exclude (never a .gitignore)
 #   check            in the running chat: is Claude Code set to compact at N% or earlier
 #   on [N]           the same as print --write: N% (default 40) in DIR/.claude/settings.local.json
 #   off              remove the variable from that file, a backup first (no file, no variable: nothing)
+#                    (the same refusals of the home folder and of a committed file)
 #   status           the running chat (check) and what that file holds; changes nothing, exit 0
 #                    it also reports the variable in the global ~/.claude/settings.json and in the
 #                    Herdr server's environment (Linux /proc), each with the fix
 #   --pct N          the share of the context, 1 to 100, default 40
 #   --window TOKENS  Codex's context window, to turn the share into its token limit (default 400000)
 # Exit codes: 0 ok (check: on), 1 off, unknown or not written, 2 usage.
+# Opt-in: nothing of the plugin runs on or --write by itself (no hook, start, resume, engine or
+# install step); only the user's own command, through the auto-compact skill or the orchestrator's
+# one startup question answered yes.
 # A plugin cannot set this itself: Claude Code reads the variable from its environment or a
 # settings file's env, and plugins ship neither. Scope it to the orchestrator: launch only that
 # chat with the variable, or write the local settings of the folder only the orchestrator starts in.
@@ -124,6 +130,34 @@ not_lanes() {
     done < <(git -C "$d" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
 }
 
+# not_committed: refuse a settings.local.json that the repository commits: changing it would change a
+# file shared with everyone who clones the repository
+not_committed() {
+    git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+    ! git -C "$dir" ls-files --error-unmatch -- "$settings" >/dev/null 2>&1 ||
+        die "refusing $settings: the repository has it committed, so a change would reach everyone who clones it; nothing was changed"
+}
+
+# keep_out_of_git: a written settings.local.json that git does not ignore gets a line in the
+# repository's own .git/info/exclude (local to this clone, never committed); a .gitignore is never changed
+keep_out_of_git() {
+    local ex pre
+    git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+    if git -C "$dir" check-ignore -q "$settings" 2>/dev/null; then
+        echo "$settings is ignored by git here: it stays out of commits."
+        return 0
+    fi
+    ex="$(git -C "$dir" rev-parse --git-path info/exclude 2>/dev/null)" || ex=""
+    case "$ex" in '') ;; /*) ;; *) ex="$dir/$ex" ;; esac
+    pre="$(git -C "$dir" rev-parse --show-prefix 2>/dev/null)"
+    if [ -n "$ex" ] && mkdir -p "$(dirname "$ex")" && printf '/%s.claude/settings.local.json*\n' "$pre" >>"$ex" &&
+        git -C "$dir" check-ignore -q "$settings" 2>/dev/null; then
+        echo "$settings is now ignored by git: one line in $ex (local to this clone, never committed)."
+    else
+        echo "Note: $settings is not ignored by git here; keep it out of commits."
+    fi
+}
+
 # global_and_herdr: report the variable where every chat, lane agents too, would get it
 global_and_herdr() {
     local g v p proc="${HERDR_GRAPH_PROC:-/proc}" found=0
@@ -166,6 +200,7 @@ fi
 if [ "$cmd" = off ]; then
     require_tools jq
     not_home
+    not_committed
     read_settings
     if [ "$(jq -r --arg v "$VAR" '.env | has($v)? // false' <<<"$cur")" != true ]; then
         echo "ALREADY OFF: no $VAR in $settings"
@@ -186,6 +221,7 @@ if [ "$write" -eq 1 ]; then
     require_tools jq
     not_home
     not_lanes
+    not_committed
     read_settings
     if [ "$(jq -r --arg v "$VAR" '.env[$v] // ""' <<<"$cur")" = "$pct" ]; then
         echo "ALREADY SET $VAR=$pct in $settings"
@@ -203,8 +239,7 @@ if [ "$write" -eq 1 ]; then
     fi
     echo "SETTINGS WRITTEN $VAR=$pct in $settings${bak:+ (backup: $bak)}"
     echo "It applies to Claude Code chats started in $dir from the next start on (restart the orchestrator there); lane agents start in their own worktrees and keep the default."
-    git -C "$dir" check-ignore -q "$settings" 2>/dev/null ||
-        echo "Note: $settings is not ignored by git here; keep it out of commits."
+    keep_out_of_git
     exit 0
 fi
 
