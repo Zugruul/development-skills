@@ -25,9 +25,9 @@
 #   reasons: the reason codes of notify.sh (finished-pass, finished-fail, finished-changes,
 #   question, blocked, stopped, gate-stalled, awaiting-user, cleanup-ready, held, ...)
 #   --node - matches a lane's own events (no node).
-# A line: <time> <session> <kind> <lane>/<node or -> <reason> [<ref>] [(reminder N)].
+# A line: <time> <session> <kind> <lane>/<node or -> <reason> [<ref>] [(reminder N)] [(by B)].
 # --json prints the log's JSON lines as they are: {at, time, session, kind, repo, lane, node,
-# reason, run, ref, reminders, manual}.
+# reason, run, ref, reminders, manual}, and by (engine, orchestrator or user) on acked and closed lines.
 # Files, in ${XDG_STATE_HOME:-~/.local/state}/herdr-graph: events.jsonl (older lines in
 # events.jsonl.1), hooks/NAME.json, hooks.log. watch reads the log every HERDR_GRAPH_WATCH_POLL
 # seconds (1); across a rotation it reads the old log to its end first, then the new one.
@@ -77,7 +77,8 @@ FORMAT='
     | if $json == 1 then tojson
       else "\(.time) \(.session) \(.kind) \(.lane)/\(if (.node // "") != "" then .node else "-" end) \(.reason)"
            + (if (.ref // "") != "" then " \(.ref)" else "" end)
-           + (if .kind == "reminder" then " (reminder \(.reminders))" else "" end) end'
+           + (if .kind == "reminder" then " (reminder \(.reminders))" else "" end)
+           + (if (.by // "") != "" then " (by \(.by))" else "" end) end'
 
 matches() { # JSON lines on stdin -> the matching lines, formatted
     jq -Rr --argjson f "$FILTER_JSON" --argjson json "$json" "$EVENT_MATCH_JQ$FORMAT"
