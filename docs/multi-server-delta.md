@@ -55,7 +55,7 @@ New places since the plan (they assume one Herdr too):
 - **`hx`** (`scripts/src/herdr.sh`): `hx [-u NAME]... [NAME=VALUE]... VERB ARGS...`.
   - The endpoint, in this order: `HERDR_GRAPH_SOCKET` (the pinned endpoint of a scope; no code sets it yet), `HERDR_SOCKET_PATH`, `HERDR_SESSION` alone, the default socket.
   - With a socket, `HERDR_SESSION` is removed. Herdr ignores it beside a socket path, so the call goes where it went before. `HC_SOCKET` and `HC_SESSION` never reach `herdr`.
-  - Refused with exit 2 and `HX REFUSED`: `--session`, `--remote`, `--machine` before a `--`; a selector variable in `-u` or `NAME=VALUE`; a pinned endpoint that is not an absolute path.
+  - Refused with exit 2 and `HX REFUSED`: `--session` or `--remote` in any argument before a `--`, also a prompt or pane text (herdr 0.9.5 reads them anywhere, so the text would select another server); `--machine` before the verb (later, herdr reads it as text); a selector variable in `-u` or `NAME=VALUE`; a pinned endpoint that is not an absolute path.
 - **`epoch_guard`** (`scripts/src/epoch.sh`): every script that writes or acts calls it.
   - No `${XDG_STATE_HOME}/herdr-graph/epoch` file, or the value `1`, is epoch 1: today.
   - Any other value stops the script before it acts: `PLUGIN TOO OLD`, exit 9. A hook exits 0 with no output. The engine loop ends at its next round.

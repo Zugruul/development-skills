@@ -44,9 +44,13 @@ need_value() { # flag, number of arguments left
 #   none                 else the default socket, as a bare herdr call would use
 # With a socket chosen, HERDR_SESSION is removed (herdr ignores it beside a socket path, so this
 # changes nothing today). HC_SOCKET and HC_SESSION (herdr-core, the Herdr app) never reach herdr.
-# Refused with exit 2 and "HX REFUSED", before anything runs: a selector argument (--session,
-# --remote, --machine) before a "--", a selector variable in -u or NAME=VALUE, and a pinned
-# endpoint that is not an absolute path. -u and NAME=VALUE work as in env (env -u X herdr ...).
+# Refused with exit 2 and "HX REFUSED", before anything runs: --session or --remote (or their =
+# forms) in any argument before a "--", --machine before the verb, a selector variable in -u or
+# NAME=VALUE, and a pinned endpoint that is not an absolute path. herdr 0.9.5 reads --session and
+# --remote anywhere in its arguments, also in a text position ("herdr agent prompt T --session=foo"
+# goes to session foo), so a prompt or pane text that is only such a selector is refused too: it
+# would reach another server. herdr reads --machine only before the verb; later it is plain text.
+# -u and NAME=VALUE work as in env (env -u X herdr ...).
 # The output, the error output and the exit code are herdr's own.
 hx() {
     local a envs=() sock="" sel
@@ -67,10 +71,15 @@ hx() {
                 return 2 ;;
         esac
     done
+    case "${1:-}" in
+        --machine | --machine=*)
+            printf 'HX REFUSED: selector argument %s (hx chooses the endpoint)\n' "$1" >&2
+            return 2 ;;
+    esac
     for a in "$@"; do
         [ "$a" != -- ] || break
         case "$a" in
-            --session | --session=* | --remote | --remote=* | --machine | --machine=*)
+            --session | --session=* | --remote | --remote=*)
                 printf 'HX REFUSED: selector argument %s (hx chooses the endpoint)\n' "$a" >&2
                 return 2 ;;
         esac
