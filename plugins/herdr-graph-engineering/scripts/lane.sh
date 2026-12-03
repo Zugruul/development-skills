@@ -492,6 +492,8 @@ settle_question() { # answer, history text, extra fields (JSON object)
                                         then "running" else "waiting" end)
                   # a human node keeps its goal until its result is recorded
                   | if .nodes[$n].status == "waiting" and .graph[$n].human == null then close_open($n; "stopped"; $sums) else . end
+                  # a status line: the run ends here, so a later start is a new run (view.sh, the time view)
+                  | if .nodes[$n].status == "waiting" then .history += ["\($now) \($n) waiting - question \($qid) settled; its agent is not live"] else . end
               end)
         | sync' "$2" --arg a "$1" --arg i "$id" --argjson extra "$3" --argjson live "$live" --argjson sums "$(goal_sums "$file")"
     # the claim that asked it is handled: the watcher does not send it again
