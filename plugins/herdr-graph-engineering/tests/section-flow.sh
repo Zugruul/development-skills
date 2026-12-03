@@ -98,7 +98,7 @@ cat >"$W_TMP/gh/pr-7.json" <<'EOF'
  "reviewThreads": {"totalCount": 5, "nodes": [{"isResolved": false}, {"isResolved": false}, {"isResolved": true}, {"isResolved": true}, {"isResolved": true}]}}
 EOF
 echo '[{"user": {"login": "bot", "type": "Bot"}, "state": "APPROVED", "commit_id": "abc", "submitted_at": "2026-06-15T09:00:00Z"}]' >"$W_TMP/gh/reviews-7.json"
-wlane pp solo '.pr = "https://github.com/o/f/pull/7" | .definition = {pr: "merged", base: ""}'
+wlane pp solo '.pr = "https://github.com/o/f/pull/7" | .definition = {pr: "merged", base: ""} | .nodes |= map_values(.status = "done" | .result = "pass")'
 wtick
 check_eq "the pull request with its opened time" '{"number":7,"url":"https://github.com/o/f/pull/7","draft":true,"state":"OPEN","opened_at":"2026-06-15T08:00:00Z","merged_at":null}' "$(wview pp .flow.post.pr)"
 check_eq "a completed check run has both times" '{"name":"lint","state":"COMPLETED","conclusion":"SUCCESS","url":"https://ci/1","started_at":"2026-06-15T08:01:00Z","completed_at":"2026-06-15T08:01:41Z","created_at":null}' "$(wview pp '.flow.post.checks[0]')"
