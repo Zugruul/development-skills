@@ -70,7 +70,8 @@ update() { # jq program, jq args...
     lock_in "$dir"
     [ -f "$file" ] && cur="$(read_json "$file")"
     [ -n "$cur" ] && [ "$cur" != null ] || cur='{}'
-    out="$(jq -c --arg now "$(now)" --arg s "$session" "$@" '{session: $s} + . | '"$prog"' | .updated = $now' <<<"$cur")" || die "could not update $file"
+    out="$(jq -c --arg now "$(now)" --arg s "$session" --arg pv "$(plugin_version)" "$@" \
+        '{session: $s} + . | '"$prog"' | .updated = $now | .plugin_version = $pv' <<<"$cur")" || die "could not update $file"
     printf '%s' "$out" | write_yaml "$file"
     unlock
 }
