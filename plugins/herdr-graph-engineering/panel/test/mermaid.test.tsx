@@ -50,7 +50,9 @@ test('parse: directions, shapes, edges with labels, chains, &, subgraphs; commen
   assert.equal(edge('c', 'd')?.label, 'yes');
   assert.equal(edge('c', 'e')?.label, 'yes', 'a & b: one edge each');
   assert.equal(edge('c', 'f')?.label, 'no', '-- label -->');
-  assert.equal(edge('d', 'e')?.arrow, false, '--- has no head');
+  assert.equal(edge('d', 'e')?.head, 'none', '--- has no head');
+  assert.equal(edge('a', 'b')?.head, 'arrow');
+  assert.equal(edge('a', 'b')?.tail, 'none');
   assert.deepEqual(g.graph.groups, [{title: 'Group one', ids: ['d', 'e']}]);
   for (const dir of ['TD', 'TB', 'BT', 'RL']) {
     const d = parseFlowchart(`graph ${dir}\n a --> b`);
@@ -195,6 +197,72 @@ test('labels sit on the edge; dotted and thick edges', () => {
   assert.ok(draw('graph TD\n a ==> b').some((l) => l.includes('┃')), 'thick');
   assert.ok(draw('graph LR\n a -.-> b').some((l) => l.includes('┄')), 'dotted across');
   assert.ok(draw('graph LR\n a ==> b').some((l) => l.includes('━')), 'thick across');
+});
+
+// ---- review round 1: parallel links, label room, link ends ----
+
+const ends = (src: string): {head?: string; tail?: string; style?: string} => {
+  const g = parseFlowchart(src);
+  const e = g && 'graph' in g ? g.graph.edges[0] : undefined;
+  return {head: e?.head, tail: e?.tail, style: e?.style};
+};
+
+test('parallel links: each label and style stays; identical links draw once', () => {
+  const labels = draw('graph TD\n a -->|yes| b\n a -->|no| b');
+  assert.ok(labels.some((l) => l.includes('yes')) && labels.some((l) => l.includes('no')), `both labels:\n${labels.join('\n')}`);
+  const styles = draw('graph TD\n a --> b\n a -.-> b');
+  assert.ok(styles.some((l) => l.includes('→')) && styles.some((l) => l.includes('┄')), `both styles:\n${styles.join('\n')}`);
+  const lr = draw('graph LR\n a ==>|go| b\n a --x b');
+  assert.ok(lr.some((l) => l.includes('go')) && lr.some((l) => l.includes('━')) && lr.some((l) => l.includes('✕')), `thick and cross:\n${lr.join('\n')}`);
+  const same = draw('graph TD\n a --> b\n a --> b');
+  assert.ok(same.some((l) => l.includes('│ a │')) && same.some((l) => l.includes('▼')), `the same link twice is one drawn link:\n${same.join('\n')}`);
+});
+
+test('labels: each one whole, none over another label or another link', () => {
+  const cases = [
+    ['graph TD\n a -->|a very long label| b\n a -->|another long label| c', ['a very long label', 'another long label']],
+    ['graph TD\n a --> b & c\n b -->|first long label here| d\n c -->|second long label here| e', ['first long label here', 'second long label here']],
+    ['graph TD\n a -->|xxxxxxxxxxxxxxxxxx| b\n a -->|yyyyyyyyyyyyyyyyy| c\n a -->|zzzzzzzzzzzzzzzzzzzz| d', ['xxxxxxxxxxxxxxxxxx', 'yyyyyyyyyyyyyyyyy', 'zzzzzzzzzzzzzzzzzzzz']],
+    ['graph TD\n a -->|p| c\n b -->|q| c', ['(p)', '(q)']],
+    ['graph LR\n a -->|one| c\n b -->|two| c', ['(one)', '(two)']],
+  ] as const;
+  for (const [src, want] of cases) {
+    const t = draw(src, 80);
+    for (const w of want) assert.ok(t.some((l) => l.includes(w)), `${w} whole in:\n${t.join('\n')}`);
+    assert.ok(widest(t) <= 80, t.join('\n'));
+  }
+  // drawn, not listed: every head is still there, and a label leaves the other link's line whole
+  const fork = draw(cases[0][0], 80);
+  assert.equal(fork.join('\n').split('▼').length - 1, 2, fork.join('\n'));
+  const row = fork.find((l) => l.includes('another long label')) ?? '';
+  assert.ok(/│/.test(row.replace(/another long label|a very long label/g, '')), `the other line passes the label row:\n${fork.join('\n')}`);
+});
+
+test('link ends: both ends, crosses and circles in every style; never a plain arrow', () => {
+  assert.deepEqual(ends('graph TD\n a <--> b'), {head: 'arrow', tail: 'arrow', style: 'solid'});
+  assert.deepEqual(ends('graph TD\n a --x b'), {head: 'cross', tail: 'none', style: 'solid'});
+  assert.deepEqual(ends('graph TD\n a --o b'), {head: 'circle', tail: 'none', style: 'solid'});
+  assert.deepEqual(ends('graph TD\n a x--x b'), {head: 'cross', tail: 'cross', style: 'solid'});
+  assert.deepEqual(ends('graph TD\n a o--o b'), {head: 'circle', tail: 'circle', style: 'solid'});
+  assert.deepEqual(ends('graph TD\n a <-.-> b'), {head: 'arrow', tail: 'arrow', style: 'dotted'});
+  assert.deepEqual(ends('graph TD\n a -.-x b'), {head: 'cross', tail: 'none', style: 'dotted'});
+  assert.deepEqual(ends('graph TD\n a <==> b'), {head: 'arrow', tail: 'arrow', style: 'thick'});
+  assert.deepEqual(ends('graph TD\n a ==o b'), {head: 'circle', tail: 'none', style: 'thick'});
+  assert.deepEqual(ends('graph TD\n a <-- go --> b'), {head: 'arrow', tail: 'arrow', style: 'solid'});
+  const both = draw('graph TD\n a <--> b');
+  assert.ok(rowOf(both, /▲/) > rowOf(both, /│ a │/) && rowOf(both, /▼/) < rowOf(both, /│ b │/), `▲ under a, ▼ over b:\n${both.join('\n')}`);
+  const lr = draw('graph LR\n a <--> b');
+  assert.ok(lr.some((l) => /◀─*▶/.test(l)), lr.join('\n'));
+  for (const [src, mark] of [['graph TD\n a --x b', '✕'], ['graph TD\n a --o b', '○'], ['graph LR\n a -.-x b', '✕'], ['graph TD\n a ==o b', '○'], ['graph BT\n a --x b', '✕']] as const) {
+    const t = draw(src);
+    assert.ok(t.some((l) => l.includes(mark)), `${mark}:\n${t.join('\n')}`);
+    assert.ok(!t.some((l) => /[▼▲▶◀]/.test(l)), `no arrow head:\n${t.join('\n')}`);
+  }
+  const x2 = draw('graph TD\n a x--x b');
+  assert.equal(x2.join('\n').split('✕').length - 1, 2, x2.join('\n'));
+  assert.ok(draw('graph TD\n a --> b\n b --x a').some((l) => l.includes('↺') && l.includes('✕')), 'a back edge note keeps its end');
+  const join = draw('graph TD\n a --> c\n b --o c');
+  assert.ok(join.some((l) => l.includes('○')) && join.some((l) => /→|▼/.test(l)), `two ends into one box both show:\n${join.join('\n')}`);
 });
 
 test('shapes: round, diamond and stadium boxes', () => {
