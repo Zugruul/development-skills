@@ -37,6 +37,7 @@ The plugin has no hooks. A sandbox that turns the network off (Codex `workspace-
 | `scripts/ui-mode.sh status\|on\|off` | The mode is ON unless `.claude/ITERATIVE_UI_OFF` exists in the main checkout (local, gitignored; every worktree sees the same flag). |
 | `scripts/ui-hub.sh start\|status\|stop\|ask\|answers\|wait` | The decision hub on `http://127.0.0.1:4747` (`--port`, or `$UI_HUB_PORT`). State is plain files under `.claude/ui-hub/` in the main checkout (or `$UI_HUB_STATE`). |
 | `scripts/design-registry.sh index\|find --tags\|pick` | Finds past designs by tag and records the final pick in the page's own `design-meta` block. |
+| `scripts/swipe.sh build\|scores` | Builds the optional swipe page (one card at a time, Like / Dislike / Skip, its own a11y audit) from a cards file, and turns its answer into trait scores. |
 
 The hub server is [socat](http://www.dest-unreach.org/socat/) listening on 127.0.0.1 only and running `scripts/src/hub-handler.sh` for each connection. socat is the one extra dependency: bash cannot accept TCP connections itself, and the `nc` variants differ between systems and serve one connection at a time. When socat is missing, `ui-hub.sh start` falls back to a small inline server in `node`, else in `python3`, with the same handler contract and the same 127.0.0.1-only bind. It prints which server runs: `SERVER socat`, `SERVER node (socat is not installed)` or `SERVER python3 (socat is not installed)`.
 
