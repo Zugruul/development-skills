@@ -9,6 +9,8 @@
 # blocks no later event past that age. A holder releases only a lock that still names its pid, so
 # a hung holder that wakes after a takeover leaves the new holder's lock alone.
 # Folder: <state>/herdr-graph/coalesce/NAME.{run,again}; the lock holds `pid` and `since` (epoch s).
+# shellcheck source-path=SCRIPTDIR source=testguard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/testguard.sh"
 coalesce_age() { # lock folder -> seconds since the holder took it (its since file, else its mtime)
     local since now
     now="$(date +%s)"
