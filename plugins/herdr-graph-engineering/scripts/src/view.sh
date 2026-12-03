@@ -23,6 +23,13 @@
 # 10 "runs" (newest first, for drawing) with "runs_total", "runs_hourly" (runs started in each of the
 # last 12 hours), "answer_stats" (today's answers by author, withdrawn, the user's waits) and
 # "entered_today" (the end states entered today, from the history).
+# The panel's lane flow (map and time view) reads, also counted over the whole lane file: each run's
+# number "n" and "cause"; each node's "role", "plan" mark and "loops" (per retry edge: the retries
+# lane.sh retry recorded, a pending retry, a limit stop); "lane_file"; "flow" (the lane-state spans,
+# the last 20 with their total, and the steps after the pull request: the pull request, the "post"
+# lines lane.sh facts writes, the checks of its head commit with their times, its reviews and review
+# threads from the facts cache, ready, queue, bump, merge, and a deploy slot that is null); "why"
+# (src/state.sh why_text: the line engine.sh why prints) and "next_step" (src/state.sh next_step_of).
 # shellcheck disable=SC2016,SC2154  # $repos is set by the caller
 
 # One lane's entry of the view, from its lane file $l plus the repository's facts: its pull requests
@@ -31,7 +38,7 @@
 VIEW_LANE_JQ='map(.l as $l | .cf as $cf | .mc as $mc | .bh as $bh | .ht as $ht | $l + {prs: (def k: .url | ascii_downcase | sub("^http:"; "https:");
     [$l.facts.pr // empty | select(.url != null)] as $own
     | ([($l.facts.mentioned // [])[] | select(.url != null)] | reduce .[] as $p ([];
-        ($p | k) as $pk | if any(.[]; k == $pk) or any($own[]; k == $pk) then . else . + [$p] end)) + $own), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r, closed_file: ($cf == 1)})'
+        ($p | k) as $pk | if any(.[]; k == $pk) or any($own[]; k == $pk) then . else . + [$p] end)) + $own), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r, closed_file: ($cf == 1), lane_file: (.f // "")})'
 
 # view_lane_facts FILE LANE-JSON: sets mc (merge.sh's last verdict, or null), bh (the branch head that
 # verdict is about), ht (the AFK tiers that decide the lane's human nodes) and cf (1 for closed/)
@@ -60,7 +67,7 @@ view_records() {
         [ -f "$f" ] || continue
         lj="$(read_json "$f" 2>/dev/null)" && [ -n "$lj" ] || continue
         view_lane_facts "$f" "$lj"
-        printf '{"cf":%s,"mc":%s,"bh":"%s","ht":%s,"l":%s}\n' "$cf" "${mc:-null}" "$bh" "${ht:-[]}" "$lj"
+        printf '{"cf":%s,"f":%s,"mc":%s,"bh":"%s","ht":%s,"l":%s}\n' "$cf" "$(json_text "$f")" "${mc:-null}" "$bh" "${ht:-[]}" "$lj"
     done
 }
 
@@ -74,13 +81,25 @@ view_lanes_one_by_one() {
         lj="$(read_json "$f" 2>/dev/null)" && [ -n "$lj" ] || continue
         view_lane_facts "$f" "$lj"
         acc="$(jq -c --argjson cf "$cf" --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --slurpfile lf <(printf '%s' "$lj") --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" \
-            '. + ([{cf: $cf, mc: $mc, bh: $bh, ht: $ht, l: $lf[0]}] | '"$VIEW_LANE_JQ"')' <<<"$acc")"
+            --arg f "$f" '. + ([{cf: $cf, f: $f, mc: $mc, bh: $bh, ht: $ht, l: $lf[0]}] | '"$VIEW_LANE_JQ"')' <<<"$acc")"
     done
     printf '%s\n' "$acc"
 }
 
+# view_automerge: the auto-merge toggle (toggle_state automerge, by the lane owner's session) of each
+# open lane with a pull request in the lane entries on stdin, as JSON members "root|lane":"on (lane)",
+# each followed by a comma; the merge queue (src/queue.sh queue_json) reads the same map
+view_automerge() {
+    local root lane owner
+    while IFS=$'\t' read -r root lane owner; do
+        [ -n "$lane" ] || continue
+        printf '%s:%s,' "$(json_text "$root|$lane")" "$(json_text "$(automerge_state "$(lane_session "" "${owner#=}")" "$root" "$lane")")"
+    done < <(jq -r '.[] | select(.closed_file != true and (.state // "") != "closed") | ('"$PR_JQ"') as $u | select($u != "")
+        | [.root, .lane, "=\(.owner // "")"] | @tsv' 2>/dev/null)
+}
+
 view_build() {
-    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts reviews l n p
+    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p
     agents="[]" have_agents=0
     if command -v herdr >/dev/null 2>&1; then
         a="$(herdr agent list 2>/dev/null)" &&
@@ -95,7 +114,7 @@ view_build() {
     case "$stuck_age" in '' | *[!0-9]*) stuck_age=7200 ;; esac
 
     # one JSON object per lane, open or closed, each repository's lane folder read once
-    lanes="[]" seen=""
+    lanes="[]" seen="" amap="" gxs=""
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         d="$(lane_dir "$r" 2>/dev/null)" || continue
@@ -146,9 +165,20 @@ view_build() {
         rl="$(view_records | jq -cs --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" "$VIEW_LANE_JQ" 2>/dev/null)" &&
             [ -n "$rl" ] || rl="$(view_lanes_one_by_one)"
         lanes="$(printf '%s\n%s\n' "$lanes" "${rl:-[]}" | jq -cs 'add')"
+        # the auto-merge toggle of each open lane with a pull request (the why line, the merge step,
+        # the merge queue), and the pull request facts the lane file does not keep (its opened
+        # time, reviews and their total, review threads), by URL, from the repository's facts cache
+        amap="$amap$(view_automerge <<<"${rl:-[]}")"
+        [ ! -f "$d/gh-facts.json" ] || gxs="$gxs$(jq -c '[(.prs // {})[] | objects | select(.url != null)
+            | {key: (.url | ascii_downcase), value: {createdAt, reviews, reviewsTotal, threads}}] | from_entries' "$d/gh-facts.json" 2>/dev/null)"$'\n'
     done < <(printf '%s\n' "$repos")
+    amap="{${amap%,}}"
+    # each lane's place in its repository's merge queue (the next step and the queue badge)
+    places="$(queue_json "" "" "$amap" <<<"$lanes")"
 
-    view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" "$STATE_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}"'
+    view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
+        --argjson amap "$amap" --argjson places "${places:-[]}" --slurpfile gx <(printf '{}\n%s' "$gxs") \
+        "$STATE_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -215,6 +245,7 @@ view_build() {
         | ($win.hour_start - 11 * 3600) as $h0
         | def epoch: (tostring | fromdateiso8601?) // null;
         ($agents | map({(.name): .}) | add // {}) as $live
+        | ($gx | add) as $ghx
         | map(. as $l
           | ($l.graph | keys_unsorted) as $order
           # open human questions the orchestrator is deciding itself: they wait for nobody
@@ -227,28 +258,57 @@ view_build() {
           # was not running already (as lane.sh counts .runs): gate.sh start records running again for
           # the run the orchestrator recorded with its tab
           | (reduce ([($l.history // [])[] | strings
-                | capture("^(?<t>\\S+) (?<n>\\S+) (?<v>running|done|failed|skipped|waiting|blocked|starting)(?: (?<r>\\S+))?( |$)")?
-                | select($l.graph[.n] != null)][]) as $r ({last: {}, out: []};
+                | capture("^(?<t>\\S+) (?<n>\\S+) (?<v>running|done|failed|skipped|waiting|blocked|starting)(?<x>( .*)?)$")?
+                | select($l.graph[.n] != null)
+                # r: the word after the status (a result); x: the rest of the line (a cause)
+                | .x |= ltrimstr(" ") | .r = (.x | split(" ")[0] // null)][]) as $r ({last: {}, out: []};
                 .out += [$r + {new: ($r.v == "running" and .last[$r.n] != "running")}] | .last[$r.n] = $r.v)
              | .out) as $runs
           # the runs started in each of the last 12 hours, over the whole history
           | ([$runs[] | select(.new) | (.t | epoch) | select(. != null and . >= $h0 and . < $win.hour_start + 3600)
               | ((. - $h0) / 3600 | floor)]) as $starts
           | [range(0; 12) as $i | [$starts[] | select(. == $i)] | length] as $hourly
+          | [($l.history // [])[] | strings] as $hist
+          # the history lines of the retry edges, in order: a retry lane.sh retry recorded, a limit
+          # stop, and the result lines of a node (the loops of the nodes, below)
+          | [$hist[] | (capture("^(?<t>\\S+) (?<src>\\S+) (failed|asked for changes), retry (?<to>\\S+) [0-9]+(/[0-9]+)?$")? | . + {ev: "retry"})
+                // (capture("^(?<t>\\S+) (?<src>\\S+) failed, retry limit (?<max>[0-9]+) reached for (?<to>\\S+)$")? | . + {ev: "limit"})
+                // (capture("^(?<t>\\S+) (?<src>\\S+) (?<r>failed|done changes|done|running)( |$)")? | . + {ev: "result"})] as $edgeev
           | [ $order[] as $n | $l.nodes[$n] as $s | $l.graph[$n] as $g
               | (reduce ($runs[] | select(.n == $n)) as $r ({s: null, e: null};
                     if $r.new then {s: $r.t, e: null} elif ($r.v | IN("done", "failed", "skipped")) then .e = $r.t else . end)) as $times
               # every run of the node: its first "<node> running" line and the end line after it; a run a
-              # new one replaced, or reset to waiting or starting, with no end line is "unknown"
+              # new one replaced, or reset to waiting or starting, with no end line is "unknown". Each run
+              # has its number n in the whole history and its cause: the rest of a failed end line (the
+              # failure ref), or of a "done changes" line (the note of the review), at most 160 characters
               | (reduce ($runs[] | select(.n == $n)) as $r ([];
                     (length > 0 and .[-1].e == null and .[-1].result == "running") as $open
-                    | if $r.new then (if $open then .[-1].result = "unknown" else . end) + [{s: $r.t, e: null, result: "running"}]
+                    | if $r.new then (if $open then .[-1].result = "unknown" else . end) + [{s: $r.t, e: null, result: "running", cause: ""}]
                       elif ($r.v | IN("running", "blocked")) or ($open | not) then .
                       elif ($r.v | IN("waiting", "starting")) then .[-1].result = "unknown"
                       else .[-1].e = $r.t
-                          | .[-1].result = (if $r.v != "done" then $r.v elif ($r.r // "") | IN("pass", "fail", "changes") then $r.r else "done" end) end)
+                          | .[-1].result = (if $r.v != "done" then $r.v elif ($r.r // "") | IN("pass", "fail", "changes") then $r.r else "done" end)
+                          | .[-1].cause = (if $r.v == "failed" then $r.x
+                                           elif $r.v == "done" and $r.r == "changes" then ($r.x | ltrimstr("changes") | ltrimstr(" "))
+                                           else "" end | .[0:160]) end)
                  | if length > 0 and .[-1].result == "running" and (($s.status // "") | IN("running", "blocked", "starting") | not)
-                   then .[-1].result = "unknown" else . end) as $allruns
+                   then .[-1].result = "unknown" else . end
+                 | to_entries | map({n: (.key + 1)} + .value)) as $allruns
+              # the loop of the retry edge of this node: only the retries lane.sh retry recorded
+              # ("<node> failed|asked for changes, retry <to> <k>[/<max>]"), never a result line or a
+              # limit stop; pending: a result that asks for the retry, none recorded after it; stopped:
+              # the last limit stop after the last retry, while its retry-limit question is open
+              | (if ($g.retry.to // null) == null then [] else
+                    $g.retry.to as $to | ($g.retry.on // "") as $on
+                    | (reduce ($edgeev[] | select(.src == $n and (.ev == "result" or .to == $to))) as $e ({taken: 0, last_at: null, pend: false, stop: null};
+                          if $e.ev == "retry" then .taken += 1 | .last_at = $e.t | .pend = false | .stop = null
+                          elif $e.ev == "limit" then .pend = false | .stop = {at: $e.t, max: ($e.max | tonumber)}
+                          elif ($e.r == "failed" and ($on | IN("", "fail"))) or ($e.r == "done changes" and ($on | IN("", "changes"))) then .pend = true
+                          else .pend = false end)) as $lp
+                    | [{to: $to, on: $on, taken: $lp.taken, last_at: $lp.last_at,
+                        pending: ($lp.pend and (($s.status // "") == "failed" or (($s.status // "") == "done" and ($s.result // "") == "changes"))),
+                        stopped: (if $lp.stop != null and any(($l.questions // [])[]; .answer == null and .kind == "retry-limit" and (.node // "") == $n)
+                                  then $lp.stop else null end)}] end) as $loops
               | ($s.agent // "") as $ag | $live[$ag] as $a | ($l.livecache[$ag] // null) as $c
               # a gate run started by gate.sh: its heartbeat, while the node is recorded running
               | (if ($g.gate // "") != "" and $s.status == "running" then ($l.gates[$n] // null) else null end) as $gt
@@ -321,7 +381,10 @@ view_build() {
                  human: ($g.human // null), ref: (if $gt != null and ($gt.finished | not) and ($gt.log // "") != "" then $gt.log else ($s.ref // "") end), summary: ($s.summary // ""), gate: $gt,
                  started_at: $times.s, ended_at: (if ($s.status // "") | IN("done", "failed", "skipped") then $times.e else null end),
                  # the last 10 runs, newest first, for the time view bars only; runs_total counts every run
-                 runs: ($allruns | reverse | .[0:10]), runs_total: ($allruns | length),
+                 runs: ($allruns | reverse | .[0:10]), runs_total: ($allruns | length), loops: $loops,
+                 # the graph role (an agent role, gate or human) and the plan mark (src/state.sh isplan)
+                 role: (if ($g.agent // "") != "" then $g.agent elif ($g.gate // "") != "" then "gate" elif ($g.human // null) != null then "human" else "" end),
+                 plan: ($l | isplan($n)),
                  progress: (if $gt != null and ($gt.finished | not) then
                                 "running \($gt.elapsed | dur) · \($gt.ok) ok · \($gt.fail) FAIL"
                                 + (if ($gt.last // "") != "" then " · last: \($gt.last)" else "" end)
@@ -447,6 +510,51 @@ view_build() {
               | ((capture("^(?<t>\\S+) state \\S+ -> (?<to>done|merged|closed)(:|$)")?) // (capture("^(?<t>\\S+) lane closed( |$)")? | . + {to: "closed"}))
               | select(((.t | epoch) // 0) >= $win.day_start) | {to, at: .t}]
              | reduce .[] as $e ([]; if length > 0 and .[-1].to == $e.to then . else . + [$e] end)) as $entered
+          # the lane flow (the map of the panel and time view): the lane-state spans from "state <from> ->
+          # <to>" lines (the first from the first line of the lane), the last 20 with their total, and the
+          # steps after the pull request, from the facts of the lane and the facts cache
+          | ($amap["\($l.root)|\($l.lane)"] // "off") as $am
+          | ([$places[] | select(.root == $l.root and .lane == $l.lane and $sec != "closed") | {pos, of}][0] // null) as $qp
+          | ([$hist[] | capture("^(?<t>\\S+) state (?<from>[a-z]+) -> (?<to>[a-z]+)(:|$)")?]) as $tr
+          | (($hist[0] // "") | split(" ")[0] | if . == "" then null else . end) as $born
+          | (if ($tr | length) == 0 then [{state: ($l.state // "working"), since: $born, until: null}]
+             else [{state: $tr[0].from, since: $born, until: $tr[0].t}]
+                  + [range(0; $tr | length) as $i | {state: $tr[$i].to, since: $tr[$i].t, until: ($tr[$i + 1].t // null)}] end) as $spans
+          | ([$hist[] | capture("^(?<t>\\S+) post (?<kind>\\S+)(?: (?<d>.*))?$")? | {kind, at: .t, detail: (.d // ""), seen: true}]) as $posts
+          | ($l.facts.pr // null) as $fp
+          | ($ghx[($fp.url // "") | ascii_downcase] // {}) as $gp
+          # the review list of the facts cache; null when not read (no cache entry, an older cache)
+          | (($gp.reviews // null) | if type == "array" then . else null end) as $rv
+          | {states: ($spans | .[-20:]), states_total: ($spans | length),
+             post: {
+                 pr: (if ($fp.number // null) != null then {number: $fp.number, url: ($fp.url // null), draft: ($fp.isDraft // null), state: ($fp.state // null),
+                         opened_at: ($gp.createdAt // null), merged_at: ($fp.mergedAt // null)} else null end),
+                 error: ($fp.error // null),
+                 events: ($posts | .[-20:]), events_total: ($posts | length),
+                 checks: ([($fp.checks // []) | if type == "array" then .[] else empty end | objects
+                     | if .__typename == "StatusContext" or has("context") then
+                           {name: (.context // null), state: (.state // null), conclusion: null, url: (.targetUrl // null), started_at: null, completed_at: null, created_at: (.createdAt // null)}
+                       else {name: (.name // null), state: (.status // .state // null), conclusion: (.conclusion // null), url: (.detailsUrl // null),
+                           started_at: (.startedAt // null), completed_at: (.completedAt // null), created_at: null} end] | .[0:30]),
+                 checks_total: ($fp.checksTotal // null),
+                 # the commit rollup over every check (the list above is bounded): null when not read
+                 ci_state: (($fp.checkState // "") | if . == "" then null else . end),
+                 reviews: {decision: ($fp.reviewDecision // ""),
+                     by: (($rv // []) | group_by(.login) | map(max_by(.submittedAt // "")) | sort_by(.submittedAt // "") | reverse | .[0:10] | map({login, state, at: (.submittedAt // null)})),
+                     reviewers_total: (if $rv == null then null else ($rv | map(.login) | unique | length) end),
+                     reviews_fetched: (if $rv == null then null else ($rv | length) end), reviews_total: ($gp.reviewsTotal // null)},
+                 threads: ($gp.threads // null),
+                 ready: {draft: ($fp.isDraft // null),
+                     waits: (if ($fp.isDraft // false) != true or ($l | def_end | IN("ready", "merged") | not) then "none"
+                             elif ($l.definition_from // "") == "team" and ($am | startswith("on") | not) then "user" else "engine" end)},
+                 queue: $qp,
+                 # the merge check names an unset version: the bump waits (merge.sh run sets it); its level
+                 # is decided at merge time (bump-at-merge.sh), not recorded before
+                 bump: (if (($l.mergecheck.reason // "") | test("the version is not set|version bump")) then {state: "pending", level: null} else {state: "n/a", level: null} end),
+                 merge: {auto: ($am | startswith("on")), waits: $waits},
+                 deploy: null}} as $flow
+          | ($l | why_text($sec; $am) | .[0:400]) as $why
+          | ($l | next_step_of($sec; $am; $waits; $qp)) as $next_step
           | {view_version: 1, lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
              question: (if $q != "" then $q else ($asks | join("; ")) end),
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
@@ -476,7 +584,8 @@ view_build() {
              paused: ($l.paused // null), own_merged: (if $own != null then {number: $own.number, url: $own.url} else null end),
              start: (if ($l.state // "") == "queued" then {after: ($l.queue.after // "user"), text: (($l.queue.after // "user") | start_text),
                  brief: ($l.queue.brief // ""), error: ($l.queue.error // "")} else null end),
-             section: $sec, base_section: $base_sec}
+             section: $sec, base_section: $base_sec,
+             lane_file: ($l.lane_file // ""), flow: $flow, why: $why, next_step: $next_step}
           # only a small summary of one goal: the history stays in the lane file
           | .goal = (if .section == "done" or .section == "closed" then null else ($l | goal_summary) end))' <<<"$lanes")"
     # what was left unhandled after both reminders (notify.sh's events) marks its lane
@@ -496,8 +605,7 @@ view_build() {
         | .action_items = $k
         | if $k > 0 and $l.section == "done" then .attention += ["\($k) action item\(if $k == 1 then "" else "s" end) open"] else . end)' <<<"$view")"
 
-    # each lane's place in its repository's merge queue
-    places="$(queue_json "" "" <<<"$lanes")"
+    # each lane's place in its repository's merge queue (computed above)
     view="$(jq -c --argjson q "${places:-[]}" 'map(. as $l | . + {queue: ([$q[] | select(.root == $l.root and .lane == $l.lane and $l.section != "closed")
             | "queue \(.pos)/\(.of)"][0] // "")})' <<<"$view")"
 

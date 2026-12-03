@@ -27,8 +27,9 @@
 #       {schema, repo, fetched_at, ok_at, stale_since, backoff_until, error,
 #        prs: {"<number>": {number url state isDraft mergedAt updatedAt headRefOid headRefName
 #              baseRefName isCrossRepository reviewDecision createdAt mergeable mergedBy checkState
-#              checks: [gh pr view's statusCheckRollup shape] reviews: [{login type state
-#              commit submittedAt}]}},
+#              checks: [gh pr view's statusCheckRollup shape, with startedAt completedAt of a
+#              CheckRun, createdAt of a StatusContext] checksTotal reviews: [{login type state
+#              commit submittedAt}] reviewsTotal threads: {total unresolved fetched}}},
 #        settings: {rebaseMergeAllowed},
 #        branches: {"<branch>": [numbers]}, foreign: {"<url>": {...same fields}},
 #        etag: the ETag of the pull request list (the ETag gate), wants: {urls, branches} of the last query}
@@ -188,7 +189,7 @@ wants() {
     return "$rc"
 }
 
-FIELDS='number url state isDraft mergedAt updatedAt headRefOid headRefName baseRefName isCrossRepository reviewDecision createdAt mergeable mergedBy { login } reviews(last: 30) { nodes { author { login __typename } state commit { oid } submittedAt } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }'
+FIELDS='number url state isDraft mergedAt updatedAt headRefOid headRefName baseRefName isCrossRepository reviewDecision createdAt mergeable mergedBy { login } reviews(last: 30) { totalCount nodes { author { login __typename } state commit { oid } submittedAt } } reviewThreads(first: 50) { totalCount nodes { isResolved } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt } ... on StatusContext { context state targetUrl createdAt } } } } } } }'
 
 # query NWO WANTS: {query, branches: {alias: branch}}
 query_of() {
@@ -212,9 +213,17 @@ NORM='def norm: {number, url, state, isDraft, mergedAt, updatedAt, headRefOid, h
         mergeable: (.mergeable // ""), mergedBy: (.mergedBy.login // ""),
         checkState: ((.commits.nodes // [])[0].commit.statusCheckRollup.state // ""),
         checks: [(.commits.nodes // [])[0].commit.statusCheckRollup.contexts.nodes[]? | if .__typename == "StatusContext"
-                 then {__typename, context, state, targetUrl} else {__typename: "CheckRun", name, status, conclusion, detailsUrl} end],
+                 then {__typename, context, state, targetUrl, createdAt: (.createdAt // null)}
+                 else {__typename: "CheckRun", name, status, conclusion, detailsUrl, startedAt: (.startedAt // null), completedAt: (.completedAt // null)} end],
+        # the totals of the two bounded lists (contexts first 100, reviews last 30), null when not read
+        checksTotal: ((.commits.nodes // [])[0].commit.statusCheckRollup.contexts.totalCount // null),
+        reviewsTotal: (.reviews.totalCount // null),
         reviews: [(.reviews.nodes // [])[] | (.author.__typename // "") as $typ | {login: (.author.login // "" | if . != "" and $typ == "Bot" and (endswith("[bot]") | not) then . + "[bot]" else . end),
-                  type: (.author.__typename // ""), state, commit: (.commit.oid // ""), submittedAt}]};'
+                  type: (.author.__typename // ""), state, commit: (.commit.oid // ""), submittedAt}],
+        # the review threads (first 50): unresolved counts the fetched ones only
+        threads: (if .reviewThreads == null then null
+                  else {unresolved: ([(.reviewThreads.nodes // [])[] | select(.isResolved != true)] | length), total: (.reviewThreads.totalCount // null),
+                        fetched: ((.reviewThreads.nodes // []) | length)} end)};'
 
 # mark_stale SINCE UNTIL ERROR: every repository of the cycle (repo_list, with a lane folder) gets
 # the backoff in its cache, also the ones the cycle did not reach before it stopped: their facts

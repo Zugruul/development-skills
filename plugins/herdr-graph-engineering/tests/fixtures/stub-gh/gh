@@ -19,7 +19,8 @@
 #   api -i graphql -f query=Q  the fetcher's batched query (ghfacts.sh): each alias pN: pullRequest
 #                      (number: N) answers from gh.json (by URL) or pr-N.json, each bK:
 #                      pullRequests(headRefName: B) from head-<B>.json; the reviews from
-#                      reviews-N.json (reviews-fail fails the query); rateLimit gets cost 1. $GH_STUB_DIR/gh-ratelimit: HTTP 403 "API rate limit already
+#                      reviews-N.json, their totalCount from reviews-N.total, else their number
+#                      (reviews-fail fails the query); rateLimit gets cost 1. $GH_STUB_DIR/gh-ratelimit: HTTP 403 "API rate limit already
 #                      exceeded", exit 1 (its content, when a number, is the retry-after header)
 #   api -i repos/O/R/pulls?...  the ETag gate: with $GH_STUB_DIR/etag, 304 when If-None-Match
 #                      equals it, else 200 with that ETag
@@ -52,8 +53,8 @@ if [ "${1:-} ${2:-}" = "api -i" ]; then
         nwo="$(sed -nE 's/^query \{ r: repository\(owner: "([^"]+)", name: "([^"]+)"\).*/\1\/\2/p' <<<"$q")"
         rev() { # N: the GraphQL review nodes of reviews-N.json
             if [ -f "$d/reviews-$1.json" ]; then
-                jq -c '{nodes: [.[] | {author: {login: .user.login, __typename: (.user.type // "User")}, state, commit: {oid: .commit_id}, submittedAt: .submitted_at}]}' "$d/reviews-$1.json"
-            else echo '{"nodes":[]}'; fi
+                jq -c --argjson t "$(cat "$d/reviews-$1.total" 2>/dev/null || echo null)" '{nodes: [.[] | {author: {login: .user.login, __typename: (.user.type // "User")}, state, commit: {oid: .commit_id}, submittedAt: .submitted_at}], totalCount: ($t // length)}' "$d/reviews-$1.json"
+            else echo '{"nodes":[],"totalCount":0}'; fi
         }
         pr_of() { # URL N: the pull request node, or null
             local p=""
@@ -62,9 +63,10 @@ if [ "${1:-} ${2:-}" = "api -i" ]; then
             [ -n "$p" ] || { echo null; return; }
             # a pull request in gh pr view's shape (statusCheckRollup a list, mergedBy a login) is
             # answered in the GraphQL shape the batched query reads
+            # (checkState: the rollup state of the commit; contextsTotal: the contexts count past the list, null: none)
             jq -c --argjson rv "$(rev "$2")" '. + {reviews: $rv}
                 | if .commits == null and ((.statusCheckRollup | type) == "array") then
-                    .commits = {nodes: [{commit: {statusCheckRollup: {state: "", contexts: {nodes: [.statusCheckRollup[]
+                    .commits = {nodes: [{commit: {statusCheckRollup: {state: (.checkState // ""), contexts: {totalCount: (if has("contextsTotal") then .contextsTotal else (.statusCheckRollup | length) end), nodes: [.statusCheckRollup[]
                         | if has("context") then . + {__typename: "StatusContext"} else . + {__typename: "CheckRun"} end]}}}}]}
                   else . end
                 | if (.mergedBy | type) == "string" then .mergedBy = (if .mergedBy == "" then null else {login: .mergedBy} end) else . end' <<<"$p"

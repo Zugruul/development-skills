@@ -87,13 +87,13 @@ test('time view: a queued lane shows its start condition', () => {
   assert.match(text(timeLines(q, NOW, 60)), /waits for: starts after lane auth merges/);
 });
 
-test('t switches the graph tab between its node list and the time view; detailLines draws the chosen one', () => {
+test('t switches the graph tab between its map (PR 6) and the time view; detailLines draws the chosen one', () => {
   assert.deepEqual(keyToIntent('t', {} as Key, 'list'), {type: 'timeView'});
   assert.deepEqual(keyToIntent('m', {} as Key, 'list'), {type: 'strip'});
   assert.deepEqual(keyToIntent('M', {} as Key, 'list'), {type: 'stats'});
   assert.deepEqual(keyToIntent('t', {} as Key, 'text'), {type: 'text', text: 't'}, 'a text field keeps t as text');
   const lane = one(entry('sw'));
-  assert.doesNotMatch(text(detailLines(lane, 'graph', NOW, 80)), /span/, 'the node list by default');
+  assert.doesNotMatch(text(detailLines(lane, 'graph', NOW, 80)), /span/, 'the map by default');
   assert.match(text(detailLines(lane, 'graph', NOW, 80, -1, {graphView: 'time'})), /span/);
   const snap = snapOf([entry('sw')]);
   const inputs = {snap, lanes: new Map(snap.lanes.map((l) => [laneKey(l), l])), columns: 80, paneRows: 30, listWidth: 78, rowsFor: createRowsCache()};
@@ -102,7 +102,7 @@ test('t switches the graph tab between its node list and the time view; detailLi
   assert.equal(s.tab, 'graph', 't from another tab shows the graph tab');
   assert.equal(s.graphView, 'time');
   [s] = update(s, {type: 'timeView'}, contextFor(s, inputs));
-  assert.equal(s.graphView, 'nodes', 't again gives the node list back');
+  assert.equal(s.graphView, 'map', 't again gives the map back');
 });
 
 test('slow-node mark: over twice the median of 3 or more earlier runs of the same node name; the median of the last 10 runs is said', () => {

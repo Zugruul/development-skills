@@ -16,15 +16,20 @@ import {bannerLines} from './approval.js';
 import {slowNode} from './stats.js';
 import {timeLines} from './time-lines.js';
 import {drawGraph, laneGraph} from './mermaid.js';
+import {mapLines, viewSwitch} from './flow.js';
 import {REPORT_MAX} from '../source/bounded-read.js';
 
-/** The graph tab's view: its node list, the time view (key t, model/time-lines.ts) or the boxes (key v, model/mermaid.ts). */
-export type GraphView = 'nodes' | 'time' | 'boxes';
+/** The graph tab's view: the lane flow map (model/flow.ts, the default), the time view (key t, model/time-lines.ts) or the boxes (key v, model/mermaid.ts). */
+export type GraphView = 'map' | 'time' | 'boxes';
 
 /** What a detail tab needs besides the lane: the graph tab's view, and the lanes shown (the slow-node median). */
 export interface DetailOpts {
   readonly graphView?: GraphView;
   readonly peers?: readonly Lane[];
+  /** The detail's body rows: the tall map drops lines in its order to fit them. */
+  readonly height?: number;
+  /** The map's station cursor (an index into flowOf(lane).stations). */
+  readonly station?: number;
   /** The report tab's shown file as read (source/report-reader.ts). */
   readonly report?: ReportDoc | null;
   /** The report tab shows a mermaid fence's source, not its drawing (key v). */
@@ -99,6 +104,20 @@ function nodeLines(n: GraphNode, depth: number, now: string, width: number, slow
 
 /** The goal line on top, then the question in full, then the graph: the question is never below a long graph. */
 function graphLines(lane: Lane, now: string, width: number, opts: DetailOpts = {}): Line[] {
+  const out = graphHead(lane, width);
+  if (opts.graphView === 'time') return [...out, [seg(' '.repeat(Math.max(0, width - 10))), ...viewSwitch('time')], ...timeLines(lane, now, width, opts.peers ?? [])];
+  if (opts.graphView === 'boxes') return [...out, [seg('boxes (v: the map)', 'dim')], ...drawGraph(laneGraph(lane.nodes), width)];
+  // the map: the lane flow, every station of its state machine (the node rows of before are its stations)
+  return [...out, ...mapLines(lane, now, width, mapHeight(out.length, opts.height), opts.station ?? -1)];
+}
+
+/** The rows the map may use: the body rows under the goal and the questions, at least 8. */
+export function mapHeight(head: number, height: number | undefined): number {
+  return Math.max(8, (height ?? 40) - head);
+}
+
+/** The goal line and the questions in full: the lines above the graph tab's view. */
+export function graphHead(lane: Lane, width: number): Line[] {
   const out: Line[] = [];
   if (lane.goal) out.push(...fitSegs([seg(`◎ ${lane.goal.node}: ${lane.goal.text}`, 'cyan')], width, 2), []);
   const requests = openRequests(lane);
@@ -115,12 +134,13 @@ function graphLines(lane: Lane, now: string, width: number, opts: DetailOpts = {
   } else if (laneReason(lane)) {
     out.push([seg('Needs you', 'red', true)], ...fitSegs([seg(laneReason(lane), 'red')], width), []);
   }
-  if (opts.graphView === 'time') return [...out, ...timeLines(lane, now, width, opts.peers ?? [])];
-  if (opts.graphView === 'boxes') return [...out, [seg('boxes (v: node list)', 'dim')], ...drawGraph(laneGraph(lane.nodes), width)];
-  const d = depths(lane.nodes);
-  const peers = opts.peers ?? [];
-  for (const n of lane.nodes) out.push(...nodeLines(n, d.get(n.node) ?? 0, now, width, slowNode(lane, n, peers, now) !== null));
   return out;
+}
+
+/** The node rows of the list before PR 6, kept for the boxes' fallback and tests. */
+export function nodeListLines(lane: Lane, now: string, width: number, peers: readonly Lane[] = []): Line[] {
+  const d = depths(lane.nodes);
+  return lane.nodes.flatMap((n) => nodeLines(n, d.get(n.node) ?? 0, now, width, slowNode(lane, n, peers, now) !== null));
 }
 
 /** Lines of the report tab above the file's text: the file line (‹ 1/2 › node path) and a blank line. */

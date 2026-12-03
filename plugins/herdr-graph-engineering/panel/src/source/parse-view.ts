@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {AnswerStats, Entered, GateView, GhFacts, Lane, Question, ReviewSummary, Run, Section, StartWhen, StatsWindow} from '../model/types.js';
+import type {AnswerStats, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, Lane, Loop, PostEvent, Question, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -130,7 +130,8 @@ const timeOrNull = (v: unknown): v is string | null => v === null || typeof v ==
 function toRuns(raw: unknown): readonly Run[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   return raw.filter(isObject).filter((r) => timeOrNull(r['s']) && timeOrNull(r['e']) && typeof r['result'] === 'string')
-    .slice(0, 10).map((r) => ({s: r['s'] as string | null, e: r['e'] as string | null, result: r['result'] as string}));
+    .slice(0, 10).map((r) => ({s: r['s'] as string | null, e: r['e'] as string | null, result: r['result'] as string,
+      ...(count(r['n']) ? {n: r['n']} : {}), ...(typeof r['cause'] === 'string' ? {cause: r['cause'].slice(0, 400)} : {})}));
 }
 
 function toWindow(raw: unknown): StatsWindow | undefined {
@@ -171,6 +172,95 @@ function toStats(raw: Raw): Partial<Lane> {
   return out;
 }
 
+// ---- the lane flow fields (panel-ux PR 6): a bad value is dropped, so the panel says "engine too old" ----
+
+const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const countOr = (v: unknown, fallback: number): number => (count(v) ? v : fallback);
+
+/** A node's retry edges: each {to, on, taken, last_at, pending, stopped}; a bad entry is dropped. */
+function toLoops(raw: unknown): readonly Loop[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.filter(isObject).filter((l) => typeof l['to'] === 'string' && count(l['taken'])).map((l) => {
+    const st = l['stopped'];
+    const stopped = isObject(st) && typeof st['at'] === 'string' && count(st['max']) ? {at: st['at'], max: st['max']} : null;
+    return {to: l['to'] as string, on: str(l['on']), taken: l['taken'] as number, last_at: strOrNull(l['last_at']), pending: l['pending'] === true, stopped};
+  });
+}
+
+function toSpans(raw: unknown): readonly StateSpan[] {
+  return arr<unknown>(raw).filter(isObject).filter((x) => typeof x['state'] === 'string')
+    .slice(-20).map((x) => ({state: x['state'] as string, since: strOrNull(x['since']), until: strOrNull(x['until'])}));
+}
+
+function toChecks(raw: unknown): readonly FlowCheck[] {
+  return arr<unknown>(raw).filter(isObject).filter((c) => typeof c['name'] === 'string').slice(0, 30).map((c) => ({
+    name: c['name'] as string, state: str(c['state']), conclusion: strOrNull(c['conclusion']), url: str(c['url']),
+    started_at: strOrNull(c['started_at']), completed_at: strOrNull(c['completed_at']), created_at: strOrNull(c['created_at']),
+  }));
+}
+
+function toEvents(raw: unknown): readonly PostEvent[] {
+  return arr<unknown>(raw).filter(isObject).filter((e) => typeof e['kind'] === 'string' && typeof e['at'] === 'string')
+    .slice(-20).map((e) => ({kind: e['kind'] as string, at: e['at'] as string, detail: str(e['detail'])}));
+}
+
+function toPost(raw: unknown): FlowPost | null {
+  if (!isObject(raw)) return null;
+  const pr = raw['pr'];
+  const rv = raw['reviews'];
+  const th = raw['threads'];
+  const rd = raw['ready'];
+  const q = raw['queue'];
+  const bu = raw['bump'];
+  const mg = raw['merge'];
+  return {
+    pr: isObject(pr) && typeof pr['number'] === 'number' ? {number: pr['number'], url: str(pr['url']), draft: pr['draft'] === true, state: str(pr['state']),
+      opened_at: strOrNull(pr['opened_at']), merged_at: strOrNull(pr['merged_at'])} : null,
+    error: strOrNull(raw['error']),
+    events: toEvents(raw['events']),
+    events_total: countOr(raw['events_total'], 0),
+    checks: toChecks(raw['checks']),
+    checks_total: count(raw['checks_total']) ? raw['checks_total'] : null,
+    ci_state: strOrNull(raw['ci_state']),
+    reviews: isObject(rv) ? {
+      decision: str(rv['decision']),
+      by: arr<unknown>(rv['by']).filter(isObject).filter((b) => typeof b['login'] === 'string').slice(0, 10)
+        .map((b) => ({login: b['login'] as string, state: str(b['state']), at: strOrNull(b['at'])})),
+      reviewers_total: count(rv['reviewers_total']) ? rv['reviewers_total'] : null,
+      reviews_fetched: count(rv['reviews_fetched']) ? rv['reviews_fetched'] : null,
+      reviews_total: count(rv['reviews_total']) ? rv['reviews_total'] : null,
+    } : null,
+    threads: isObject(th) && count(th['unresolved']) && count(th['total']) ? {unresolved: th['unresolved'], total: th['total'], fetched: countOr(th['fetched'], th['total'])} : null,
+    ready: isObject(rd) ? {draft: typeof rd['draft'] === 'boolean' ? rd['draft'] : null, waits: str(rd['waits'], 'none')} : null,
+    queue: isObject(q) && count(q['pos']) && count(q['of']) ? {pos: q['pos'], of: q['of']} : null,
+    bump: isObject(bu) ? {state: str(bu['state'], 'n/a'), level: strOrNull(bu['level'])} : null,
+    merge: isObject(mg) ? {auto: mg['auto'] === true, waits: str(mg['waits'])} : null,
+  };
+}
+
+function toFlow(raw: unknown): Flow | undefined {
+  if (!isObject(raw)) return undefined;
+  const post = toPost(raw['post']);
+  if (!post) return undefined;
+  const states = toSpans(raw['states']);
+  return {states, states_total: countOr(raw['states_total'], states.length), post};
+}
+
+/** The flow fields of a lane, each only when the engine sent it in a good shape. */
+function toFlowFields(raw: Raw): Partial<Lane> {
+  const out: {-readonly [K in keyof Lane]?: Lane[K]} = {};
+  const f = toFlow(raw['flow']);
+  if (f) out.flow = f;
+  if (typeof raw['state'] === 'string') out.state = raw['state'];
+  if (typeof raw['why'] === 'string') out.why = raw['why'].slice(0, 400);
+  if (typeof raw['lane_file'] === 'string') out.lane_file = raw['lane_file'];
+  if (typeof raw['waiting_merge'] === 'string') out.waiting_merge = raw['waiting_merge'];
+  const ns = raw['next_step'];
+  if (ns === null) out.next_step = null;
+  else if (isObject(ns) && typeof ns['station'] === 'string') out.next_step = {station: ns['station'], ...(ns['kind'] === 'node' || ns['kind'] === 'post' ? {kind: ns['kind']} : {}), waits_for: str(ns['waits_for'])};
+  return out;
+}
+
 /** A node's runs fields: runs only as an array of good entries, runs_total only as a count. */
 function toNodeRuns(n: Raw): {runs?: readonly Run[]; runs_total?: number} {
   const runs = toRuns(n['runs']);
@@ -202,9 +292,11 @@ function toLane(raw: unknown): Lane | null {
     prs: arr<unknown>(raw['prs']).filter(isObject).filter((p) => typeof p['number'] === 'number') as unknown as Lane['prs'],
     nodes: arr<unknown>(raw['nodes']).filter(isObject).filter((n) => typeof n['node'] === 'string')
       .map((n) => {
-        const {runs: _runs, runs_total: _total, ...rest} = n;
+        const {runs: _runs, runs_total: _total, loops: _loops, role, plan, ...rest} = n;
+        const loops = toLoops(n['loops']);
         return {retries: 0, needs: [], when: '', retry: null, agent: '', live: '', ref: '', human: null, progress: '', result: '', ...rest,
-          ...toNodeRuns(n), gate: toGateView(n['gate'])};
+          ...toNodeRuns(n), gate: toGateView(n['gate']), ...(loops ? {loops} : {}),
+          ...(typeof role === 'string' ? {role} : {}), ...(typeof plan === 'boolean' ? {plan} : {})};
       }) as unknown as Lane['nodes'],
     goal: isObject(raw['goal']) ? (raw['goal'] as unknown as Lane['goal']) : null,
     state_since: typeof raw['state_since'] === 'string' ? raw['state_since'] : null,
@@ -216,5 +308,6 @@ function toLane(raw: unknown): Lane | null {
     gh: toGhFacts(raw['gh']),
     review: toReview(raw['review']),
     ...toStats(raw),
+    ...toFlowFields(raw),
   };
 }

@@ -59,6 +59,85 @@ export interface GraphNode {
   readonly runs?: readonly Run[];
   /** Every run in the lane history (the engine counts it); more than runs.length: "+n earlier runs". */
   readonly runs_total?: number;
+  /** The graph role (view.json, PR 6): implementer, reviewer, planner, gate, human, ...; missing in an older view. */
+  readonly role?: string;
+  /** A plan node (src/state.sh isplan), for the PLANNING heading; missing in an older view. */
+  readonly plan?: boolean;
+  /** One entry per retry edge from this node (view.json, PR 6); missing in an older view: "n/a: engine too old". */
+  readonly loops?: readonly Loop[];
+}
+
+/** A retry edge from a node and what its history recorded (src/view.sh, panel-ux PR 6). */
+export interface Loop {
+  readonly to: string;
+  readonly on: string;
+  /** Only the history lines of a successful lane.sh retry on this edge: never a result or a limit stop. */
+  readonly taken: number;
+  readonly last_at: string | null;
+  /** The source asked for a retry the engine has not run yet. */
+  readonly pending: boolean;
+  /** The edge's max stopped it; its retry-limit question is open. */
+  readonly stopped: {readonly at: string; readonly max: number} | null;
+}
+
+/** A lane-state span of the history (view.json flow.states). */
+export interface StateSpan {
+  readonly state: string;
+  readonly since: string | null;
+  readonly until: string | null;
+}
+
+/** A CI check of the PR's head commit (view.json flow.post.checks); a missing time is null. */
+export interface FlowCheck {
+  readonly name: string;
+  readonly state: string;
+  readonly conclusion: string | null;
+  readonly url: string;
+  readonly started_at: string | null;
+  readonly completed_at: string | null;
+  /** A status context has one time: when it was created. */
+  readonly created_at: string | null;
+}
+
+/** A post-PR change the engine saw (view.json flow.post.events): the time is when its facts read saw it. */
+export interface PostEvent {
+  readonly kind: string;
+  readonly at: string;
+  readonly detail: string;
+}
+
+/** The steps after the PR (view.json flow.post): each from the facts cache or the lane file, bounded with totals. */
+export interface FlowPost {
+  readonly pr: {readonly number: number; readonly url: string; readonly draft: boolean; readonly state: string; readonly opened_at: string | null; readonly merged_at: string | null} | null;
+  /** The facts read failed (.facts.pr.error). */
+  readonly error: string | null;
+  readonly events: readonly PostEvent[];
+  readonly events_total: number;
+  readonly checks: readonly FlowCheck[];
+  /** Every check of the head commit (GitHub's totalCount); null when the cache has no total. */
+  readonly checks_total: number | null;
+  /** The head commit's rollup state over every check (SUCCESS, FAILURE, ERROR, PENDING, EXPECTED); null when not read. */
+  readonly ci_state?: string | null;
+  readonly reviews: {
+    readonly decision: string;
+    readonly by: readonly {readonly login: string; readonly state: string; readonly at: string | null}[];
+    /** null: the review list was not read (no facts cache entry). */
+    readonly reviewers_total: number | null;
+    readonly reviews_fetched: number | null;
+    readonly reviews_total: number | null;
+  } | null;
+  readonly threads: {readonly unresolved: number; readonly total: number; readonly fetched: number} | null;
+  readonly ready: {readonly draft: boolean | null; readonly waits: string} | null;
+  readonly queue: {readonly pos: number; readonly of: number} | null;
+  readonly bump: {readonly state: string; readonly level: string | null} | null;
+  readonly merge: {readonly auto: boolean; readonly waits: string} | null;
+}
+
+/** The lane flow data (view.json flow, panel-ux PR 6). */
+export interface Flow {
+  readonly states: readonly StateSpan[];
+  readonly states_total: number;
+  readonly post: FlowPost;
 }
 
 /** One run of a node: a "<node> running" history line and the end line after it (src/view.sh). */
@@ -67,6 +146,10 @@ export interface Run {
   readonly e: string | null;
   /** pass, fail, changes, done, failed, skipped, running, or unknown (no end recorded). */
   readonly result: string;
+  /** The run's number in the node's whole history (PR 6); missing in an older view. */
+  readonly n?: number;
+  /** Its failure ref or the review's note (PR 6); "" when none. */
+  readonly cause?: string;
 }
 
 /** The engine's day and hour boundaries for the stats (view.json stats_window, epoch seconds). */
@@ -214,6 +297,18 @@ export interface Lane {
   readonly runs_hourly?: readonly number[];
   readonly answer_stats?: AnswerStats;
   readonly entered_today?: readonly Entered[];
+  /** The lane flow fields (panel-ux PR 6); each is missing in an older view.json: "n/a: engine too old". */
+  readonly flow?: Flow;
+  /** The stored lane state (view.json state). */
+  readonly state?: string;
+  /** The line engine.sh why prints, as the engine computed it. */
+  readonly why?: string;
+  /** The first unmet step on the way to MERGED. kind: "node", a graph node, or "post", a step after the pull request (a node may be named pr); absent from an older engine. */
+  readonly next_step?: {readonly station: string; readonly kind?: 'node' | 'post'; readonly waits_for: string} | null;
+  /** The lane file's absolute path, for [open lane history]. */
+  readonly lane_file?: string;
+  /** What the merge waits for (merge.sh's last check). */
+  readonly waiting_merge?: string;
   /** The newest review summary of the lane (view.json "review", from the reviewer's <report>.summary.json); null or missing: none. */
   readonly review?: ReviewSummary | null;
 }

@@ -17,6 +17,7 @@ import {LiveSource} from './source/live-source.js';
 import {MockSource, type ViewSource} from './source/view-source.js';
 import {yamlToJson} from './source/yq.js';
 import {App} from './ui/App.js';
+import {readGraphView, uiStatePath} from './source/ui-state.js';
 import {startRenderLog} from './ui/render-log.js';
 
 function flag(name: string): string | undefined {
@@ -63,6 +64,8 @@ const source: ViewSource = mock
 const effects = mock
   ? mockEffects
   : realEffects({scriptsDir: fileURLToPath(new URL('../../scripts/', import.meta.url)), sessionDir: join(state, 'sessions')});
+// D7: the graph tab's view comes back from the last run (map when the file is missing or broken)
+const saved = readGraphView(uiStatePath());
 const w = Number(flag('--width') ?? 0);
 const h = Number(flag('--height') ?? 0);
 
@@ -73,7 +76,7 @@ let firstFrame = true;
 const renderLogFile = process.env['HERDR_GRAPH_PANEL_RENDER_LOG'];
 const logRender = renderLogFile ? startRenderLog(renderLogFile, process.stdout) : null;
 const app = render(
-  <App source={source} effects={effects} size={w && h ? {columns: w, rows: h} : undefined}
+  <App source={source} effects={effects} size={w && h ? {columns: w, rows: h} : undefined} initial={{graphView: saved, savedView: saved}}
     mouse={!process.argv.includes('--no-mouse')} showTimings={process.argv.includes('--timings')} />,
   {
     // Not Ink 6.8's incremental mode: with a frame shorter than the pane it moves up one

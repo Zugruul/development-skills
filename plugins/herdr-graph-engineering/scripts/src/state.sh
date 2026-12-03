@@ -150,3 +150,77 @@ STATE_JQ='
           elif (.paused // null) != null then
               (if any((.questions // [])[]; .kind == "hold-release" and .answer == null) then "needs" else "paused" end)
           elif needs then "needs" else $s end;'
+
+# WHY_JQ defines, after STATE_JQ, DONE_JQ and START_TEXT_JQ, for a lane file as `.`:
+#   why_text($section; $am)  the one line engine.sh why prints (without its tick lock line) and
+#                    view.json carries as "why": $section the shown state, $am the lane's
+#                    auto-merge toggle (toggle_state automerge: "on (lane)", "off", ...)
+#   next_step_of($section; $am; $waits; $queue)  the first unmet step on the way to MERGED, as
+#                    {station, kind, waits_for}: kind "node", a node of the graph, or kind "post", a step
+#                    after the pull request (pr, ci, reviews, ready, queue, bump, merge, done; CI from the
+#                    commit's rollup state, checkState); null for a done or closed
+#                    lane. $waits: the merge check's reason (view.json waiting_merge); $queue: the
+#                    lane's place {pos, of} in its merge queue, or null
+WHY_JQ='
+    def why_text($section; $am):
+        "\(.lane): \($section) since \(.state_since // "?"); \(.state_reason // "")"
+        + (if (.facts.pr.error // null) != null then "; PR facts unknown: \(.facts.pr.error)" else "" end)
+        + (if .state == "landable" or .state == "working" or .state == "reviewing" then
+              # a report lane has no pull request of its own: no PR line
+              (report_lane) as $rl | (landable_lines | if $rl then map(select((startswith("PR facts unknown") or startswith("the pull request ")) | not)) else . end) as $u | if ($u | length) > 0 then "; before the merge: \($u | join(", "))" else "" end else "" end)
+        + (if (def_end | IN("ready", "merged")) and pre_ready and (.facts.pr.isDraft // false) and (.definition_from // "") == "team" and ($am | startswith("on") | not)
+           then "; mark ready: waits for the user" else "" end)
+        + (if .state == "queued" then "; \(.queue.after // "" | start_text)" + (if (.queue.error // "") != "" then "; its start failed: \(.queue.error)" else "" end) else "" end)
+        + (if (.paused // null) != null then "; paused: \(.paused.text)" else "" end)
+        + ([.nodes | to_entries[] | select(.value.status == "waiting" and (.value.wait // "") != "") | "\(.key) waits: \(.value.wait)"] | if length > 0 then "; " + join("; ") else "" end)
+        + (if needs then "; needs you: \([open_user_qs[] | .text] | join(" | "))" else "" end);
+    # what node $n waits for, in a few words
+    def node_waits($n): . as $l | ($l.nodes[$n] // {}) as $s | ($s.status // "waiting") as $st
+        | if $st == "running" then "runs" elif $st == "blocked" then "blocked: waits for you"
+          elif $st == "failed" then "failed: a retry or your answer"
+          elif $st == "done" and ($s.result // "") == "changes" then "asked for changes: a retry"
+          elif $st == "done" then "passed with \($s.result // "done"): the definition asks for a pass"
+          elif ($s.wait // "") != "" then $s.wait
+          elif ($l.graph[$n].human // null) != null then "you"
+          else [($l.graph[$n].needs // [])[] | select(. as $d | $l | node_ok($d) | not)]
+               | if length > 0 then "needs: \(join(", "))" else "its start" end end;
+    def check_failed: (.conclusion // "" | IN("FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"))
+        or (.state // "" | IN("FAILURE", "ERROR"));
+    def check_passed: (.conclusion // "" | IN("SUCCESS", "NEUTRAL", "SKIPPED")) or (.state // "") == "SUCCESS";
+    def next_step_of($section; $am; $waits; $queue): . as $l
+        | if $section == "closed" or $section == "done" then null
+          elif $section == "merged" or (.facts.pr.state // "") == "MERGED" then {station: "done", waits_for: "the engine releases its agents"}
+          else
+            ([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true) | select(. as $k | $l | node_ok($k) | not)][0]) as $n
+            | ([(.facts.pr.checks // []) | if type == "array" then .[] else empty end]) as $cs
+            | (.facts.pr.checkState // "") as $rs
+            | if .state == "queued" then {station: ($n // "pr"), kind: (if $n != null then "node" else "post" end), waits_for: (.queue.after // "user" | start_text)}
+              elif $n != null then {station: $n, kind: "node", waits_for: node_waits($n)}
+              elif report_lane then {station: "done", waits_for: "the definition of done (a report lane has no pull request)"}
+              elif lane_pr == "" then {station: "pr", waits_for: "a pull request of the lane (lane.sh set --key pr)"}
+              elif (.facts.pr.error // null) != null or (.facts.pr.state // "") == "" then {station: "pr", waits_for: "PR facts unknown: \(.facts.pr.error // "not read yet")"}
+              elif (.facts.pr.state // "") != "OPEN" then {station: "pr", waits_for: "the pull request is \(.facts.pr.state)"}
+              # the commit rollup decides; without one (an old cache) the checks read decide only when
+              # they are all of them (the query reads the first 100)
+              elif ($rs | IN("FAILURE", "ERROR")) then
+                  {station: "ci", waits_for: (([$cs[] | select(check_failed)] | length) as $f | if $f > 0 then "\($f) failed" else "failed (a check past the ones read)" end)}
+              elif ($rs | IN("PENDING", "EXPECTED")) then
+                  {station: "ci", waits_for: (([$cs[] | select((check_passed or check_failed) | not)] | length) as $r | if $r > 0 then "\($r) running" else "running" end)}
+              elif $rs == "" and any($cs[]; check_passed | not) then
+                  {station: "ci", waits_for: (([$cs[] | select(check_failed)] | length) as $f | ([$cs[] | select((check_passed or check_failed) | not)] | length) as $r
+                      | [(if $f > 0 then "\($f) failed" else empty end), (if $r > 0 then "\($r) running" else empty end)] | join(", "))}
+              # no rollup and no total (an incomplete cache): the checks read do not prove the whole set
+              elif $rs == "" and ($cs | length) > 0 and ((.facts.pr.checksTotal // null) == null or .facts.pr.checksTotal > ($cs | length)) then
+                  {station: "ci", waits_for: (if (.facts.pr.checksTotal // null) == null then "CI state unknown: \($cs | length) checks read, no total and no rollup state"
+                      else "CI state unknown: \($cs | length) of \(.facts.pr.checksTotal) checks read, no rollup state" end)}
+              elif (.facts.pr.reviewDecision // "") == "CHANGES_REQUESTED" then {station: "reviews", waits_for: "changes requested"}
+              elif (.facts.pr.reviewDecision // "") == "REVIEW_REQUIRED" then {station: "reviews", waits_for: "a required review"}
+              elif (.facts.pr.isDraft // false) and (def_end | IN("ready", "merged")) then
+                  {station: "ready", waits_for: (if (.definition_from // "") == "team" and ($am | startswith("on") | not) then "you: mark it ready" else "the engine marks it ready" end)}
+              elif def_end | IN("draft", "ready") then {station: "done", waits_for: "the definition ends at the pull request (\(def_end))"}
+              elif ($waits | test("the version is not set|version bump")) then {station: "bump", waits_for: $waits}
+              elif $queue != null and ($queue.pos // 1) > 1 then {station: "queue", waits_for: "place \($queue.pos)/\($queue.of)"}
+              elif ($am | startswith("on") | not) then {station: "merge", waits_for: "you: auto-merge is off"}
+              else {station: "merge", waits_for: (if $waits != "" then $waits else "the merge check" end)} end end
+          # kind: a node of the graph or a step after the pull request (a node may be named pr)
+          | if . == null then null else {station, kind: (.kind // "post"), waits_for} end;'
