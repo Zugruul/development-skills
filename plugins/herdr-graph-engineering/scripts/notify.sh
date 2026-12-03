@@ -40,10 +40,10 @@
 #                                      a status change). Exit 1: nothing open matches
 #   notify.sh answered --repo R --lane L --node N  (lane.sh answer) the node's question is acknowledged
 #   notify.sh gate --repo R --lane L --node N     a gate that ran in its tab recorded itself: an event
-#                                      until the lane is written again
+#                                      until acknowledged or the lane closes
 #   notify.sh recorded --repo R --lane L --node N  (engine.sh tick) the engine recorded a finished
-#                                      RESULT itself (reason recorded-<result>): an event until the
-#                                      lane is written again
+#                                      RESULT itself (reason recorded-<result>): an event until it is
+#                                      acknowledged or the lane closes
 #   notify.sh feedback --repo R --lane L [--note DUE]  (engine.sh tick) auto-done is refused because
 #                                      feedback is due: one feedback-due event for the lane
 #   notify.sh do --repo R              (engine.sh tick) each DO line of the tick, as lines LANE TAB ACTION

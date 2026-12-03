@@ -99,7 +99,7 @@ view_automerge() {
 }
 
 view_build() {
-    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p
+    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2
     agents="[]" have_agents=0
     if command -v herdr >/dev/null 2>&1; then
         a="$(herdr agent list 2>/dev/null)" &&
@@ -606,15 +606,18 @@ view_build() {
           | .goal = (if .section == "done" or .section == "closed" then null
                      else ($l | goal_summary) as $g
                        | if .section == "merged" and ($g.state // "") != "current" then null else $g end end))' <<<"$lanes")"
+    # The steps below read data that grows (session files, review summaries): each goes to jq through
+    # a file (--slurpfile), never one argument (128 KiB at most on Linux: jq would not start), and a
+    # step that fails keeps the view as it is, so no lane drops out of it (and out of its events).
     # what was left unhandled after both reminders (notify.sh's events) marks its lane and puts it
     # under NEEDS YOU (base_section stays), with who acts: an event the orchestrator gets (deliver) is
     # its own, an awaiting-user one the user's. An acked event is handled: it marks nothing
     manual="$(cat "$(session_dir)"/*.events.json 2>/dev/null |
         jq -cs '[.[] | .open? // {} | .[] | select(.manual and (.acked != true) and ((.reason // "") | startswith("cleanup-") | not))
             | {repo, lane, orch: (.deliver != false), what: "\(if .node != "" then .node + " " else "" end)\(.reason)"}] | unique' 2>/dev/null)" || manual='[]'
-    [ "${manual:-[]}" = '[]' ] || view="$(jq -c --argjson m "$manual" 'map(. as $l | [$m[] | select(.repo == $l.root and .lane == $l.lane)] as $e
+    if [ "${manual:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$manual") '$mf[0] as $m | map(. as $l | [$m[] | select(.repo == $l.root and .lane == $l.lane)] as $e
         | if ($e | length) == 0 or $l.section == "closed" then . else .manual = true | .section = "needs"
-            | .attention += ["‼ needs manual intervention: \([$e[].what] | unique | join(", ")) unhandled after two reminders; \(if any($e[]; .orch) then "the orchestrator acts" else "you act" end)"] end)' <<<"$view")"
+            | .attention += ["‼ needs manual intervention: \([$e[].what] | unique | join(", ")) unhandled after two reminders; \(if any($e[]; .orch) then "the orchestrator acts" else "you act" end)"] end)' <<<"$view")"; then view="$v2"; fi
 
     # the decide.sh records of each lane (the session files: AFK decisions, and the merge, close,
     # record and dispose records of merge.sh, engine.sh and dispose.sh), for the panel's audit:
@@ -622,8 +625,8 @@ view_build() {
     decs="$(for f in "$(session_dir)"/*.yaml; do
         [ -f "$f" ] && yq -o=json -I=0 '[.decisions // [] | .[] | select(.lane != null) | {"id": .id, "at": (.at // ""), "tier": ((.tier // "") | tostring), "class": (.class // ""), "lane": .lane, "repo": (.repo // ""), "node": (.node // ""), "what": (.what // ""), "why": (.why // ""), "source": (.source // "")}]' "$f" 2>/dev/null
     done | jq -cs 'add // []' 2>/dev/null)" || decs='[]'
-    view="$(jq -c --argjson d "${decs:-[]}" 'map(. as $l | ([$d[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root))] | sort_by(.at)) as $m
-        | .decisions = $m[-50:] | .decisions_total = ($m | length))' <<<"$view")"
+    if v2="$(jq -c --slurpfile df <(printf '%s' "${decs:-[]}") '$df[0] as $d | map(. as $l | ([$d[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root))] | sort_by(.at)) as $m
+        | .decisions = $m[-50:] | .decisions_total = ($m | length))' <<<"$view")"; then view="$v2"; fi
 
     # the action items of a lane's report the user has not resolved yet: the session needs the engine
     # added for it (engine.sh action_items: --lane, --ref a report of the lane). A DONE lane says
@@ -631,10 +634,10 @@ view_build() {
     acts="$(for f in "$(session_dir)"/*.yaml; do
         [ -f "$f" ] && yq -o=json -I=0 '[.needs // [] | .[] | select(.lane != null and .ref != null) | {"lane": .lane, "repo": (.repo // ""), "ref": .ref, "group": (.group // false), "p": ((.prompts // []) | length)}]' "$f" 2>/dev/null
     done | jq -cs 'add // []' 2>/dev/null)" || acts='[]'
-    view="$(jq -c --argjson a "${acts:-[]}" 'map(. as $l | [$l.nodes[]?.ref | select(. != "")] as $refs
+    if v2="$(jq -c --slurpfile af <(printf '%s' "${acts:-[]}") '$af[0] as $a | map(. as $l | [$l.nodes[]?.ref | select(. != "")] as $refs
         | ([$a[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root) and (.ref | IN($refs[]))) | if .group == true then .p else 1 end] | add // 0) as $k
         | .action_items = $k
-        | if $k > 0 and $l.section == "done" then .attention += ["\($k) action item\(if $k == 1 then "" else "s" end) open"] else . end)' <<<"$view")"
+        | if $k > 0 and $l.section == "done" then .attention += ["\($k) action item\(if $k == 1 then "" else "s" end) open"] else . end)' <<<"$view")"; then view="$v2"; fi
 
     # each lane's place in its repository's merge queue (computed above)
     view="$(jq -c --argjson q "${places:-[]}" 'map(. as $l | . + {queue: ([$q[] | select(.root == $l.root and .lane == $l.lane and $l.section != "closed")
@@ -660,8 +663,8 @@ view_build() {
                     findings: [(.findings // [])[] | {n: (.n // null), severity: (.severity // ""), title: (.title // "")}],
                     earlier: [(.earlier // [])[] | {n: (.n // null), title: (.title // ""), verdict: (.verdict // "")}]}}' "$p.summary.json" 2>/dev/null
         done | jq -cs 'group_by([.root, .lane]) | map(max_by(.t))' 2>/dev/null)" || reviews='[]'
-    [ "${reviews:-[]}" = '[]' ] || view="$(jq -c --argjson rv "$reviews" 'map(. as $l
-        | .review = ([$rv[] | select(.root == $l.root and .lane == $l.lane) | .s][0] // null))' <<<"$view")"
+    if [ "${reviews:-[]}" != '[]' ] && v2="$(jq -c --slurpfile rf <(printf '%s' "$reviews") '$rf[0] as $rv | map(. as $l
+        | .review = ([$rv[] | select(.root == $l.root and .lane == $l.lane) | .s][0] // null))' <<<"$view")"; then view="$v2"; fi
 
     printf '%s\n' "$view"
 }

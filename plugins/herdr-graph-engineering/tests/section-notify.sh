@@ -219,7 +219,64 @@ ns lane node --repo "$N_REPO" --lane g --node tests --status "done" --result pas
 N_CLOCK=1009000; ns notify gate --repo "$N_REPO" --lane g --node tests >/dev/null 2>&1; nrec
 check "the gate's result is an event" "g/tests gate-pass" "$(ntake)"
 ns lane note --repo "$N_REPO" --lane g --text "seen it" >/dev/null; nrec
-check_absent "closed once the lane is written again" "g/tests" "$(ns notify list --session graph)"
+check "the lane written again does not close it" "g/tests gate-pass" "$(ns notify list --session graph)"
+ns notify ack --session graph --lane g --node tests --note "seen" >/dev/null 2>&1; nrec
+check_absent "closed once the orchestrator acks it" "g/tests" "$(ns notify list --session graph)"
+
+echo "== notify: an engine record waits for the orchestrator's ack (AFK, auto-merge) =="
+ns session afk on >/dev/null 2>&1
+ns lane new --repo "$N_REPO" --lane rc --pattern pair --idea x --gate true --owner graph >/dev/null 2>&1
+ns session automerge on --repo "$N_REPO" --lane rc >/dev/null 2>&1
+ns lane node --repo "$N_REPO" --lane rc --node review --status "done" --result changes >/dev/null
+N_CLOCK=1009100; ns notify recorded --repo "$N_REPO" --lane rc --node review --reason changes >/dev/null 2>&1
+# the engine goes on by itself (the retry): the lane is written again, the orchestrator has not acted
+ns lane node --repo "$N_REPO" --lane rc --node impl --status running --note "retry 1" >/dev/null
+N_CLOCK=1009150; nrec; N_CLOCK=1009200; nrec
+check "a recorded-changes event stays open while the engine moves on" "rc/review recorded-changes" "$(ns notify list --session graph)"
+out="$(AW_MAX=3 HERDR_GRAPH_TICK=0.2 HERDR_GRAPH_BATCH=0 HERDR_GRAPH_WAIT_MAX=3 HERDR_PANE_ID=w1:p1 ns await --session graph 2>&1)"; rc=$?
+check_rc "the waiter (the Stop hook's) wakes the chat with it" 2 "$rc"
+check "and names it" "rc/review recorded-changes" "$out"
+N_CLOCK=1009300; nrec
+check "delivered, it stays open until acked" "rc/review recorded-changes" "$(ns notify list --session graph)"
+ns notify ack --session graph --lane rc --node review --note "retry runs" >/dev/null 2>&1; N_CLOCK=1009350; nrec
+check_absent "acked: closed" "rc/review " "$(ns notify list --session graph)"
+check "the log says the orchestrator closed it" "closed rc/review recorded-changes (by orchestrator)" "$(ns events log --lane rc --kind closed 2>&1)"
+# a DO line of a later round has the same key as the earlier round's: the earlier ack (still in
+# .acks) must not close it. Lane "old" has no lane file, so no tick says or drops its DO lines.
+N_DOK="$N_REPO|old|do|no-post review-post"
+jq -c --arg k "$N_DOK" --arg r "$N_REPO" '.acks[$k] = {repo: $r, lane: "old", node: "review-post", reason: "do-no-post", run: "", stamp: "", drift: false, note: "round 1", at: 1009000}
+    | .open[$k] = {key: $k, fp: $k, repo: $r, lane: "old", node: "review-post", reason: "do-no-post", ref: "", run: "", rev: 0, do: true, report: true,
+        deliver: true, first_seen: 1009390, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}' "$N_EV" >"$N_EV.new" && mv "$N_EV.new" "$N_EV"
+N_CLOCK=1009400; nrec; N_CLOCK=1009450; nrec
+check "round 2's do-no-post stays open" "old/review-post do-no-post" "$(ns notify list --session graph)"
+check_absent "and is not acked by round 1's ack" "acknowledged" "$(ns notify list --session graph | grep 'old/review-post')"
+ns notify ack --session graph --lane old --reason do-no-post --note "round 2" >/dev/null 2>&1; nrec
+check_absent "its own ack closes it" "old/review-post" "$(ns notify list --session graph)"
+ns session afk off >/dev/null 2>&1
+ns lane node --repo "$N_REPO" --lane rc --node review --status "done" --result pass >/dev/null
+N_CLOCK=1009500; ns notify recorded --repo "$N_REPO" --lane rc --node review --reason pass >/dev/null 2>&1; nrec
+check "a new record is a new event" "rc/review recorded-pass" "$(ns notify list --session graph)"
+lane_close_fixture ns "$N_REPO" rc >/dev/null 2>&1
+N_CLOCK=1009550; nrec
+check_absent "the lane closed: its record closes" "rc/review " "$(ns notify list --session graph)"
+check "by the engine" "closed rc/review recorded-pass (by engine)" "$(ns events log --lane rc --kind closed 2>&1)"
+
+echo "== notify: a session with many decisions still sees a finished agent =="
+# the decide.sh records of a long session pass 128 KiB: the view must still hold every lane, so a
+# finished agent is an event (it was neither recorded nor delivered when jq got them as one argument)
+N_SY="$XDG_STATE_HOME/herdr-graph/sessions/graph.yaml"
+jq -cn --arg r "$N_REPO" '[range(900) | {id: ., at: "2026-12-03T08:00:00Z", tier: 1, class: "no-post", lane: "old\(.)", repo: $r, node: "review-post",
+    what: "do not post round \(.)", why: ("AFK and auto-merge are on " * 6), source: "orchestrator"}]' >"$N_TMP/decs.json"
+cp "$N_SY" "$N_TMP/session.bak"
+yq -i '.decisions = load("'"$N_TMP/decs.json"'")' "$N_SY"
+check "the decisions pass 128 KiB" "yes" "$([ "$(wc -c <"$N_TMP/decs.json")" -gt 131072 ] && echo yes)"
+nlane big; nsm '.agents.big = {name: "claude-big", pane_id: "w13:p1", agent: "claude", agent_status: "idle", state_change_seq: 1, screen: "NODE investigate RESULT: pass big1"}'
+N_CLOCK=1009600; nrec
+check "the view still holds the lane" "big" "$(jq -r '.[] | select(.lane == "big") | .lane' "$N_REPO/.git/herdr-graph/view.json" 2>/dev/null)"
+check "its finished agent is an event" "big/investigate finished-pass" "$(ns notify list --session graph)"
+cp "$N_TMP/session.bak" "$N_SY"
+nsm 'del(.agents.big)'
+lane_close_fixture ns "$N_REPO" big >/dev/null 2>&1
 check "gate.sh signals the end of a gate run in its tab" 'notify.sh" gate' "$(sed -n '/^exec)/,/^start)/p' "$PLUGIN/scripts/gate.sh")"
 
 echo "== notify: the full sweep checks cleanup and merges =="
