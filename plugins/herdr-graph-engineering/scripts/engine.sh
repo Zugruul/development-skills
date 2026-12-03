@@ -2187,8 +2187,10 @@ stuck() {
               elif ($now - $rec) > $l and ([(.questions // [])[] | select(.kind == "stuck" and .answer == null)] | length) == 0 then "ask\t\(($now - $last) / 60 | floor) min\t\($cause)\t\(if $answered then "answered" else "" end)"
               else empty end)
            else empty end),
-          # the retry clock
-          ( ([(.history[0] // "" | ts), ((.questions // [])[] | select(.kind == "advice" and .answer != null) | (.answered_at // "") | try fromdate catch empty)] | map(select(. != null)) | max) as $start
+          # the retry clock: from the start of the lane (a queued lane: its move out of queued, not its
+          # creation), or the last answered advice
+          ( ([(.history[0] // "" | ts), ((.history // [])[] | select(test("^[^ ]+ state queued -> ")) | ts),
+              ((.questions // [])[] | select(.kind == "advice" and .answer != null) | (.answered_at // "") | try fromdate catch empty)] | map(select(. != null)) | max) as $start
             | [(.history // [])[] | select(test(", retry ")) | select((ts // 0) >= $start)] as $back
             | (if $st == "planning" then $lim.planning + $lim.reviewing else $lim.working + $lim.reviewing end) as $clock
             | if ($st | IN("planning", "working", "reviewing")) and ($back | length) > 0 and ($now - $start) >= $clock
