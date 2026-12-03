@@ -1,0 +1,305 @@
+<!doctype html>
+<!--
+  ui-swipe.html -- the swipe page of Iterative UI mode: one card at a time, Like / Dislike / Skip,
+  to learn what the human likes before options are mocked. Never edit this file: build a page from
+  a cards file with scripts/swipe.sh build, which fills __DESIGN_ID__, __DESIGN_TITLE__ and
+  __CARDS_JSON__ and adds the design-meta block.
+
+  A card: {"id", "trait", "value", "title", "text"?, "link"?, "mock"?}. trait=value is what a
+  Like or a Dislike scores (density=compact, nav=sidebar, palette=muted, ...). "link" is a
+  reference (a link only, never a copied image). "mock" is a small inline HTML sample of the
+  trait, styled from the theme variables (var(--card), var(--fg), var(--muted), var(--surface),
+  var(--accent), var(--border)).
+
+  Keys: ArrowRight = Like, ArrowLeft = Dislike, ArrowDown = Skip. The buttons stay the
+  accessible path. The answer: one Send at the end (or "Finish now"), posted to the hub like the
+  ui-options page, as lines "Like: <id> <trait>=<value>", "Dislike: ...", "Skip: ...", "Notes: ...".
+
+  The audit runs on load and on every theme change, over every card (hidden cards are rendered
+  offscreen to be measured): text contrast (4.5:1, 3:1 large), accessible names, img alt,
+  targets of 24x24 CSS px or more, and axe-core when the hub serves the page. Failures show the
+  red a11y-report banner and land in window.__a11yIssues. Theme via URL for headless checks:
+  ?theme=light|dark.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swipe — __DESIGN_ID__</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f6f7; --fg: #1a1a1a; --muted: #4d4d4d; --surface: #ececef; --card: #ffffff;
+    --border: #b9b9c0; --accent: #0b57d0; --accent-fg: #ffffff; --bad: #a3191f; --bad-fg: #ffffff;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #121212; --fg: #ececec; --muted: #b5b5b5; --surface: #232326; --card: #1a1a1c;
+      --border: #4a4a52; --accent: #8ab4f8; --accent-fg: #0b1a33; --bad: #ff8a8a; --bad-fg: #2a0507;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #121212; --fg: #ececec; --muted: #b5b5b5; --surface: #232326; --card: #1a1a1c;
+    --border: #4a4a52; --accent: #8ab4f8; --accent-fg: #0b1a33; --bad: #ff8a8a; --bad-fg: #2a0507;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 var(--font); }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px; max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0; }
+  main { max-width: 720px; margin: 0 auto; padding: 0 16px 120px; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .muted { color: var(--muted); }
+  button { font: inherit; min-height: 44px; min-width: 44px; padding: 8px 16px; border-radius: 10px; border: 1px solid var(--border);
+           background: var(--surface); color: var(--fg); cursor: pointer; }
+  #like { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  #dislike { background: var(--bad); color: var(--bad-fg); border-color: var(--bad); }
+  .card { display: none; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 20px; }
+  .card.active { display: block; }
+  .card.audit-sweep { display: block; position: absolute; left: -9999px; top: 0; width: 680px; }
+  .card h2 { margin: 0 0 4px; font-size: 22px; }
+  .trait { display: inline-block; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-size: 14px; }
+  .mock { margin: 16px 0 0; padding: 12px; border: 1px dashed var(--border); border-radius: 10px; background: var(--surface); overflow: auto; }
+  .controls { display: flex; justify-content: center; gap: 12px; margin: 20px 0; flex-wrap: wrap; }
+  #summary { display: none; }
+  #summary.active { display: block; }
+  #summary ul { padding-left: 20px; }
+  textarea { width: 100%; min-height: 80px; font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
+  #out { display: none; white-space: pre-wrap; background: var(--surface); padding: 12px; border-radius: 8px; }
+  #a11y-report { position: fixed; inset: auto 0 0 0; z-index: 200; background: #7a0010; color: #ffffff; padding: 8px 16px; max-height: 40vh; overflow: auto; font-size: 14px; }
+  #a11y-report ul { margin: 4px 0; padding-left: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>__DESIGN_TITLE__</h1>
+    <p class="muted" id="progress">Card 1</p>
+  </div>
+  <button type="button" id="theme" aria-pressed="false">Dark theme</button>
+</header>
+<main>
+  <p class="muted">Like or dislike each card, or skip it. Keys: right arrow likes, left arrow dislikes, down arrow skips. Iterative UI mode is ON; to stop UI questions, create .claude/ITERATIVE_UI_OFF.</p>
+  <div id="deck"></div>
+  <div class="controls" id="controls">
+    <button type="button" id="dislike" data-testid="swipe-dislike" aria-keyshortcuts="ArrowLeft">Dislike</button>
+    <button type="button" id="skip" data-testid="swipe-skip" aria-keyshortcuts="ArrowDown">Skip</button>
+    <button type="button" id="like" data-testid="swipe-like" aria-keyshortcuts="ArrowRight">Like</button>
+    <button type="button" id="finish" data-testid="swipe-finish">Finish now</button>
+  </div>
+  <p id="said" aria-live="polite" class="muted"></p>
+  <section id="summary" aria-labelledby="summary-h">
+    <h2 id="summary-h">Your picks</h2>
+    <ul id="picks"></ul>
+    <label for="notes">Notes for the agent (optional)</label>
+    <textarea id="notes" data-testid="swipe-notes"></textarea>
+    <div class="controls">
+      <button type="button" id="send" data-testid="swipe-send">Send</button>
+      <button type="button" id="copy" data-testid="swipe-copy">Copy</button>
+      <button type="button" id="back" data-testid="swipe-back">Back to the cards</button>
+    </div>
+    <p id="status" role="status"></p>
+    <pre id="out"></pre>
+  </section>
+</main>
+<script type="application/json" id="swipe-cards">__CARDS_JSON__</script>
+<script>
+const CARDS = JSON.parse(document.getElementById('swipe-cards').textContent);
+const picks = {};   // card id -> Like | Dislike | Skip
+let at = 0;
+const deck = document.getElementById('deck');
+for (const c of CARDS) {
+  const s = document.createElement('section');
+  s.className = 'card'; s.dataset.card = c.id;
+  s.setAttribute('aria-label', 'Card: ' + c.title);
+  const h = document.createElement('h2'); h.textContent = c.title; s.appendChild(h);
+  const t = document.createElement('span'); t.className = 'trait'; t.textContent = c.trait + ': ' + c.value; s.appendChild(t);
+  if (c.text) { const p = document.createElement('p'); p.textContent = c.text; s.appendChild(p); }
+  if (c.link) {
+    const a = document.createElement('a'); a.href = c.link; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.textContent = 'Open the reference (new tab)'; s.appendChild(a);
+  }
+  if (c.mock) { const m = document.createElement('div'); m.className = 'mock'; m.innerHTML = c.mock; s.appendChild(m); }
+  deck.appendChild(s);
+}
+const cardsEl = [...deck.querySelectorAll('.card')];
+function show(i) {
+  at = Math.max(0, Math.min(i, CARDS.length));
+  cardsEl.forEach((el, k) => el.classList.toggle('active', k === at));
+  const done = at >= CARDS.length;
+  document.getElementById('summary').classList.toggle('active', done);
+  document.getElementById('controls').hidden = done;
+  document.getElementById('progress').textContent = done ? `All ${CARDS.length} cards` : `Card ${at + 1} of ${CARDS.length}`;
+  if (done) renderPicks();
+}
+function pick(kind) {
+  if (at >= CARDS.length) return;
+  const c = CARDS[at];
+  picks[c.id] = kind;
+  document.getElementById('said').textContent = `${kind}: ${c.title}`;
+  show(at + 1);
+}
+function renderPicks() {
+  const ul = document.getElementById('picks'); ul.innerHTML = '';
+  for (const c of CARDS) {
+    const li = document.createElement('li');
+    li.textContent = `${picks[c.id] || 'Not seen'}: ${c.title} (${c.trait}: ${c.value})`;
+    ul.appendChild(li);
+  }
+}
+function answer() {
+  const lines = ['### Swipe — __DESIGN_ID__'];
+  for (const c of CARDS) if (picks[c.id]) lines.push(`${picks[c.id]}: ${c.id} ${c.trait}=${c.value}`);
+  const n = document.getElementById('notes').value.trim();
+  if (n) lines.push('Notes: ' + n.replace(/\s+/g, ' '));
+  return lines.join('\n');
+}
+document.getElementById('like').addEventListener('click', () => pick('Like'));
+document.getElementById('dislike').addEventListener('click', () => pick('Dislike'));
+document.getElementById('skip').addEventListener('click', () => pick('Skip'));
+document.getElementById('finish').addEventListener('click', () => show(CARDS.length));
+document.getElementById('back').addEventListener('click', () => show(0));
+document.addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('textarea, input, select')) return;
+  if (e.key === 'ArrowRight') { e.preventDefault(); pick('Like'); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); pick('Dislike'); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); pick('Skip'); }
+});
+
+// the answer channel: served by the hub, POST it; opened as a file, copy it
+const HUB_ID = location.pathname.startsWith('/decision/') ? decodeURIComponent(location.pathname.split('/').pop()) : null;
+async function deliver(text, forceCopy) {
+  const out = document.getElementById('out'), st = document.getElementById('status');
+  out.textContent = text; out.style.display = 'block';
+  if (HUB_ID && !forceCopy) {
+    try {
+      const r = await fetch('/api/answer', { method: 'POST', headers: {'Content-Type': 'application/json'},
+                                             body: JSON.stringify({ id: HUB_ID, selection: text, keep: false }) });
+      if (r.ok) { st.textContent = 'Sent to the agent. Keep this tab open.'; return; }
+    } catch {}
+  }
+  try { await navigator.clipboard.writeText(text); st.textContent = 'Copied. Paste it to the agent.'; }
+  catch { window.getSelection().selectAllChildren(out); st.textContent = 'The text above is selected. Press Ctrl or Cmd + C.'; }
+}
+document.getElementById('send').addEventListener('click', () => deliver(answer(), false));
+document.getElementById('copy').addEventListener('click', () => deliver(answer(), true));
+
+// theme: the system setting, the toggle, or ?theme=light|dark
+const root = document.documentElement, themeBtn = document.getElementById('theme');
+function dark() { const t = root.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; }
+function applyTheme(t) {
+  root.dataset.theme = t;
+  themeBtn.textContent = t === 'dark' ? 'Light theme' : 'Dark theme';
+  themeBtn.setAttribute('aria-pressed', String(t === 'dark'));
+  setTimeout(auditA11y, 60);
+}
+themeBtn.addEventListener('click', () => applyTheme(dark() ? 'light' : 'dark'));
+const _qp = new URLSearchParams(location.search);
+if (_qp.get('theme') === 'light' || _qp.get('theme') === 'dark') applyTheme(_qp.get('theme'));
+else { themeBtn.textContent = dark() ? 'Light theme' : 'Dark theme'; themeBtn.setAttribute('aria-pressed', String(dark())); }
+
+// ---- the audit: contrast, names, alt, target size, axe-core ------------------
+const _probe = document.createElement('div'); _probe.style.display = 'none'; document.body.appendChild(_probe);
+function parseColor(str) {
+  if (!str) return null;
+  _probe.style.color = 'rgb(0,0,0)'; _probe.style.color = str;
+  const m = getComputedStyle(_probe).color.match(/rgba?\(([^)]+)\)/);
+  if (!m) return null;
+  const p = m[1].split(',').map(parseFloat);
+  return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+}
+function _lum(c) { const f = v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }; return .2126 * f(c.r) + .7152 * f(c.g) + .0722 * f(c.b); }
+function _over(top, bot) {
+  const a = top.a + bot.a * (1 - top.a);
+  return a ? { r: (top.r * top.a + bot.r * bot.a * (1 - top.a)) / a, g: (top.g * top.a + bot.g * bot.a * (1 - top.a)) / a,
+               b: (top.b * top.a + bot.b * bot.a * (1 - top.a)) / a, a } : { r: 0, g: 0, b: 0, a: 0 };
+}
+function _compose(layers) { let c = { ...layers[layers.length - 1], a: 1 }; for (let i = layers.length - 2; i >= 0; i--) c = _over(layers[i], c); return c; }
+function _effBg(el) {
+  const layers = [];
+  for (let n = el; n; n = n.parentElement) {
+    if (n.dataset && n.dataset.bg) { const d = parseColor(n.dataset.bg); if (d) { layers.push({ ...d, a: 1 }); return _compose(layers); } }
+    const cs = getComputedStyle(n), bc = parseColor(cs.backgroundColor);
+    if (bc && bc.a > 0) layers.push(bc);
+    if (bc && bc.a >= 1) return _compose(layers);
+    if (cs.backgroundImage !== 'none') return null;
+  }
+  layers.push(parseColor(getComputedStyle(document.body).backgroundColor) || { r: 255, g: 255, b: 255, a: 1 });
+  return _compose(layers);
+}
+function _ratio(fg, bg) { const l1 = _lum(_over(fg, bg)), l2 = _lum(bg); return (Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05); }
+let _axeLoad = null;
+function loadAxe() {
+  if (!location.pathname.startsWith('/decision/')) return Promise.resolve(null);
+  if (!_axeLoad) _axeLoad = new Promise(res => {
+    const sc = document.createElement('script'); sc.src = '/vendor/axe.min.js';
+    sc.onload = () => res(window.axe); sc.onerror = () => res(null);
+    document.head.appendChild(sc);
+  });
+  return _axeLoad;
+}
+function checkEl(el, where, issues) {
+  const cs = getComputedStyle(el), tag = el.tagName;
+  if ([...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) {
+    const bg = _effBg(el), col = parseColor(cs.color);
+    if (!bg) issues.push(`${where}: gradient/image background without data-bg — add data-bg="#rrggbb"`);
+    else if (col) {
+      const fs = parseFloat(cs.fontSize), bold = parseInt(cs.fontWeight, 10) >= 700;
+      const min = fs >= 24 || (fs >= 18.66 && bold) ? 3 : 4.5, r = _ratio(col, bg);
+      if (r < min) issues.push(`${where} "${el.textContent.trim().slice(0, 30)}": contrast ${r.toFixed(2)}:1 < ${min}:1`);
+    }
+  }
+  if (tag === 'IMG' && !el.hasAttribute('alt')) issues.push(`${where}: <img> without alt`);
+  if ((tag === 'INPUT' && el.type !== 'hidden') || tag === 'TEXTAREA' || tag === 'SELECT') {
+    if (!((el.labels && el.labels.length) || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.getAttribute('title')))
+      issues.push(`${where}: form control has no accessible name`);
+  }
+  const interactive = tag === 'BUTTON' || (tag === 'A' && el.hasAttribute('href')) || el.getAttribute('role') === 'button' ||
+    tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && el.type !== 'hidden');
+  if (interactive && (tag === 'BUTTON' || tag === 'A' || el.getAttribute('role') === 'button') &&
+      !(el.textContent.trim() || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.getAttribute('title')))
+    issues.push(`${where}: interactive element has no accessible text`);
+  if (interactive && !(tag === 'A' && getComputedStyle(el).display === 'inline')) {
+    const r = el.getBoundingClientRect();
+    if (r.width && r.height && (r.width < 24 || r.height < 24))
+      issues.push(`${where} [target-size] ${tag.toLowerCase()}: ${Math.round(r.width)}×${Math.round(r.height)}px < 24×24 (WCAG 2.5.8)`);
+  }
+  if (cs.cursor === 'pointer' && !interactive && !el.closest('button, a[href], [role="button"], label'))
+    issues.push(`${where}: styled clickable but not keyboard-accessible`);
+}
+let _run = 0;
+async function auditA11y() {
+  const run = ++_run, issues = [];
+  const axe = await loadAxe();
+  for (const el of document.querySelectorAll('header *, .controls *, #summary *')) {
+    if (el.offsetParent !== null) checkEl(el, 'Page', issues);
+  }
+  for (const card of cardsEl) {
+    const shown = card.classList.contains('active');
+    if (!shown) card.classList.add('audit-sweep');
+    for (const el of card.querySelectorAll('*')) checkEl(el, `Card ${card.dataset.card}`, issues);
+    if (axe) try {
+      const res = await axe.run(card, { resultTypes: ['violations'], rules: { 'color-contrast': { enabled: false } } });
+      for (const v of res.violations) for (const n of v.nodes.slice(0, 3)) issues.push(`Card ${card.dataset.card} [axe:${v.id}] ${n.target.join(' ')}: ${v.help}`);
+    } catch {}
+    if (!shown) card.classList.remove('audit-sweep');
+  }
+  if (run !== _run) return issues;
+  window.__a11yIssues = issues;
+  let bar = document.getElementById('a11y-report');
+  if (!issues.length) { if (bar) bar.remove(); return issues; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'a11y-report'; bar.setAttribute('role', 'alert'); document.body.appendChild(bar); }
+  bar.innerHTML = '';
+  const h = document.createElement('strong'); h.textContent = `⚠ A11y failures: ${issues.length}`; bar.appendChild(h);
+  const ul = document.createElement('ul');
+  for (const i of issues) { const li = document.createElement('li'); li.textContent = i; ul.appendChild(li); }
+  bar.appendChild(ul);
+  return issues;
+}
+show(0);
+auditA11y();
+</script>
+</body>
+</html>

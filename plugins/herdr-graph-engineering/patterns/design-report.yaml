@@ -1,11 +1,12 @@
 # A report of UI options the user approved, and no code. The research node fixes the design system
 # (it asks when none can be found) and writes the findings: design system, references, Adapt and
-# New ideas. prefs and options work on the ui-design hub (ui-mode, ui-options); options runs again
-# on changes until the user approves a set. The report holds only options with a recorded approval
+# New ideas. prefs (with an optional like/dislike swipe step: --input swipe=on) and options work
+# on the ui-design hub (ui-mode, ui-options); options runs again on changes until the user approves
+# a set. The report holds only options with a recorded approval
 # (scripts/ui-report-check.sh). The gate fails when anything outside docs/ changed vs the base.
 when: "Explore and document UI options for a screen or feature with the user's picks; no code."
 inputs: [idea]
-optional: [screens, refs, design_system]
+optional: [screens, refs, design_system, swipe]
 nodes:
   research:
     agent: ui-researcher
@@ -18,7 +19,7 @@ nodes:
     agent: ui-taste
     access: write
     needs: [research]
-    brief: "Learn what the user likes for: {idea}. Screens: {screens}. Record the taste profile."
+    brief: "Learn what the user likes for: {idea}. Screens: {screens}. Swipe step: {swipe} (on, or off when off or none). Record the taste profile."
   options:
     agent: ui-options-designer
     access: write

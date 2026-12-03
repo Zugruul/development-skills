@@ -30,8 +30,15 @@ The ui-design plugin's skills: `ui-design:ui-mode` and `ui-design:ui-options` (O
    Always scope `answers --consume` to your own round id: the hub is shared with other agents.
 5. Stop the rounds when the picks are clear, or when the user says so. Do not ask more than needed.
 
+**The swipe step** (the brief's "Swipe step"). When swipe is off or none, do the rounds above and nothing more. When it is on, do the swipe step first, then fewer rounds (only for what the swipe left open):
+1. Write 8 to 20 cards, one trait each, with contrasting values in the design system: density, palette, navigation style, chart style, typography. A card may link a reference from the findings (a link only, never a copied image) or hold a small mock.
+2. Build the page with the ui-options skill's "Swipe mode": `bash "<the ui-options skill folder>/../../scripts/swipe.sh" build --cards <file> --id {lane}-taste-swipe --title "<title>" --out docs/ui-options/{lane}-taste-swipe.html`.
+3. Ask it on the hub and run the same headless gate in both themes: the DOM must not contain `a11y-report`. Wait for the answer as in step 4 above.
+4. Score the answer: `bash "<the ui-options skill folder>/../../scripts/swipe.sh" scores <answer>`. Put the scores in the taste profile.
+When the ui-design plugin has no `swipe.sh` (an older version), say so in your output and do the rounds only: the lane works without the swipe step.
+
 ## Output
-The taste profile at `docs/ui-options/{lane}-taste.md`, committed with the round pages. Write it only from the user's picks, liked aspects and notes: for each aspect, what the user chose, the round and option it came from, and the user's own words. Never add a preference that the user did not show. Name the design system it applies to.
+The taste profile at `docs/ui-options/{lane}-taste.md`, committed with the round pages. Write it only from the user's picks, liked aspects and notes: for each aspect, what the user chose, the round and option it came from, and the user's own words. Never add a preference that the user did not show. Name the design system it applies to. With the swipe step, add a `## Trait scores` section: each trait value with its score (Like +1, Dislike −1, Skip 0), and the liked and disliked values. The options node avoids every disliked value unless the user asks for it.
 
 In `{output_path}`, write: the taste profile path, the research findings path from your inputs (the next nodes read both), the rounds you ran, and your last commit.
 

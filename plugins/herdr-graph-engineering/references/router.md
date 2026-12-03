@@ -20,7 +20,7 @@ Read every available pattern's `when:` line (the repository's `.herdr-graph/patt
 | a fast fix: asks for `fast` by name, or says fast, or wants the pull request as soon as possible, with the gate still run | `fast` |
 | a hotfix: asks for `hotfix` by name, or says hotfix or urgent | `hotfix` (`--input merge=off` when the user wants no merge: the lane ends at the open pull request; details in `hotfix.md`) |
 | is a user-facing change and the user wants to see a plan or a UI preview before implementation | `preview` |
-| asks to explore and document UI options for a screen or feature with the user's picks, and no code (a design report: the user picks on the ui-design hub; only approved options go in the report) | `design-report`, optional `--input design_system=<name, path or link>`, `screens`, `refs` |
+| asks to explore and document UI options for a screen or feature with the user's picks, and no code (a design report: the user picks on the ui-design hub; only approved options go in the report) | `design-report`, optional `--input design_system=<name, path or link>`, `screens`, `refs`, `swipe=on` (asked with the lane type question, below) |
 | asks for an atomic **lane**, **atomic commits** or **commit-by-commit review**, or a draft pull request from the start that grows | `atomic` |
 | asks why, how, where, what, whether; asks to investigate, find out, explain, compare, check | `investigate` |
 | asks to watch, monitor or keep an eye on something (lanes, a pull request, a deploy, a process) and report back | `monitor`, with `--input targets=<lanes, PR URLs or cmd: <read command>>`; optional `interval`, `until`, `report` (see `monitor.md`) |
@@ -53,6 +53,13 @@ About the browser check of a running environment (the `browser` node, built into
 - Propose it only for a **user-facing change** (a page, a flow, a form, UI copy users see) or a lane that **targets a running environment** (the idea names a URL, staging, a preview environment). Otherwise do not mention it.
 - It exists in only `pair`, `preview` and `atomic`: never propose it for `solo`, `fast`, `investigate`, `monitor`, `review`, `improve`, `adopt` or `plan`. It never changes which pattern you recommend.
 - It runs only when the lane gets a `url`. Never guess a URL, and never propose a production one.
+
+About the inputs of a `design-report` lane. Ask them when the lane is about to start, in the same dialog as the lane type question (section 6), only when `design-report` is the chosen type or the recommended one:
+
+- **Swipe step.** Add the question "Add a like/dislike (swipe) step to learn your taste?" with the answers No first (it is optional) and Yes. Yes starts the lane with `--input swipe=on`. No sets nothing: the prefs node then runs its rounds only.
+- **Design system.** Only when it cannot be inferred from the idea or the repository: "Which design system should the options follow?", with the candidates you found and "Find it in research". A name, path or link starts the lane with `--input design_system=<it>`. "Find it in research" sets nothing: the research node finds it, or asks.
+- **Reference sites.** "Add reference sites to Dribbble and Mobbin?", with No first. Sites the user names start the lane with `--input refs=<the sites, with Dribbble and Mobbin unless the user removes them>`.
+- No question tool: ask them in plain text with the lane type question, lettered, the defaults first.
 
 ## 3. Lane name
 

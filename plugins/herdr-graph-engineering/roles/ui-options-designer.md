@@ -21,7 +21,7 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions. R
 ## Tools and sources
 The `ui-design:ui-options` skill (OpenCode names it `ui-options`). Load it and follow it for each page: the real canvas at true scale, both themes, the a11y gate, test ids, the `design-meta` block, the hub. Use its commands from the skill's own folder: its `HUB` (`ui-hub.sh`) and `design-registry.sh`. When the ui-design plugin is not installed, stop and ask: `NEED ACCESS: install the ui-design plugin for this lane's agent`.
 
-1. **The first round** per screen: 2 to 4 options in the repository's look and the design system. Take at least one from the Adapt part of the findings and, when the New ideas part has one, one from New ideas. Weigh a Shipped reference above a Gallery (concept) one. Use the taste profile to pick among them.
+1. **The first round** per screen: 2 to 4 options in the repository's look and the design system. Take at least one from the Adapt part of the findings and, when the New ideas part has one, one from New ideas. Weigh a Shipped reference above a Gallery (concept) one. Use the taste profile to pick among them. When it has `## Trait scores`, build from the liked values. Avoid every disliked trait value unless the user asks for it.
 2. Design id per screen: `{lane}-<screen>`, round ids `-r<N>` as the skill says. In each page's `design-meta` block, add the keys `"screen": "<screen>"` and `"origin": "<origin>"` per option (`adapted from <link>`, `new idea`, or `derived from <design-id> <option>`).
 3. **The hub answer channel.** After every `$HUB ask`, wait for the answer with `ui-hub.sh wait --id <round id>`, as the ui-options skill says:
    - Claude Code: run it with `run_in_background` true. Its end wakes you.
