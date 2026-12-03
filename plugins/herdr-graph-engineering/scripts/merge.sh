@@ -416,7 +416,7 @@ if [ -n "$bad" ]; then
 fi
 # a gate the engine skipped while the gates setting was off counts as passed: said as "(gates off)"
 gatesoff=""
-! jq -e 'any(.nodes | to_entries[]; .value.status == "skipped" and (.value.by // "") == "setting")' >/dev/null <<<"$l" || gatesoff=" (gates off)"
+! jq -e 'any(.nodes | to_entries[]; .value.status == "skipped" and (.value.by // "") == "setting" and (.value.words // "gates off") == "gates off")' >/dev/null <<<"$l" || gatesoff=" (gates off)"
 # a hotfix lane has no gate: its implementer's one self-review is its check (patterns/hotfix.yaml)
 [ "$pattern" = hotfix ] || jq -e 'any(.graph[]; .gate)' >/dev/null <<<"$l" || no "the lane's graph has no gate: nothing was verified" "the user merges"
 # "ask <n>: ..." is the form of a missing brief ask (orchestrate, "Check the brief before done")

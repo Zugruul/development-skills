@@ -144,6 +144,7 @@ Fix: <a self-contained fix prompt: the file and lines, what to change, which tes
 - Category, a word or two, for the draft only: for example `bug`, `error handling`, `test gap`, `contract mismatch`, `performance`, `docs`, `generated file`.
 - The fix prompt names what this repository requires (its rule files, its test and commit conventions) and nothing taken from another repository.
 - A reviewer's reply to another person's existing comment is plain prose: the verdict, the evidence (file and line), nothing else. A fixer replies in the format of "Reply to a finding" below.
+- A reply in the draft has one format: the `Verdict:` line holds only the verdict word, on its own line; the reply text, ready to post, follows on the next lines, and only that text is posted. `post-check.sh` compares the posted reply with that text (a one-line `Verdict: <text>` with nothing after it is read as that text, but do not write it so).
 
 ## Reply to a finding
 
@@ -164,5 +165,5 @@ Declined: <the reason, with evidence (file and line, a command and its output)>.
 Only a `poster` node posts, after the user approved, and only from the merged posting file the orchestrator gives it.
 
 - Re-check every item that came from another agent's draft against the code and against that draft's "Unconfirmed" section before posting it. Drop or reword what does not hold, and report each deviation.
-- Replies go to their threads. All new findings go into one review with the event `COMMENT`, at the reviewed head commit, with the placeholder body the orchestrator gives you (it puts the summary there later). With no new findings, post no review: only the replies. A finding the hosting service will not take as an inline comment is not posted; report it back with its file and line. The installed client is the authority for the syntax (for GitHub, `gh api` on the pull request's `reviews`, `comments` and comment `replies` endpoints).
+- Replies go to their threads, each once: the poster posts each with `post-reply.sh --pr <url> --comment <id> --body-file <file>`, which posts nothing when the poster's own reply with that text is already in the thread. All new findings go into one review with the event `COMMENT`, at the reviewed head commit, with the placeholder body the orchestrator gives you (it puts the summary there later). With no new findings, post no review: only the replies. A finding the hosting service will not take as an inline comment is not posted; report it back with its file and line. The installed client is the authority for the syntax (for GitHub, `gh api` on the pull request's `reviews`, `comments` and comment `replies` endpoints).
 - Report the URL of the review, of each inline comment and of each reply, as the hosting service returned them.

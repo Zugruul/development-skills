@@ -9,8 +9,9 @@
 # A waiting node whose needs are done but whose `when` does not hold is printed as
 # SKIP <node> (record it with lane.sh node --status skipped). A done node whose result is
 # `changes` counts like a failed one until it is retried.
-# A waiting node with `input: X` whose needs are done while the lane has no input X (or "none")
-# is printed as SKIP <node> (input X not given): engine.sh records it as a skip by when.
+# A waiting node with `input: X` while the lane has no input X (or "none") is printed as SKIP <node>
+# (input X not given) at once, whatever its needs and a failed node: it can never run, so it never
+# holds the lane or its merge. engine.sh records it as a skip by when.
 # Prints one line per ready node: READY <node> <agent|gate|human|pr> <role, command, question or draft>
 # or NOTHING READY (<why>), or ALL NODES DONE.
 # While AFK and auto-merge are on (src/afk.sh human_tiers), each human node that is ready, or
@@ -70,13 +71,20 @@ jq -r --argjson tiers "$tiers" --arg pafk "$pafk" --arg bhead "$bhead" "$STATE_J
           elif ($l.nodes[$r].head // "") != "" and $bhead != "" and $l.nodes[$r].head != $bhead
           then "HOLD \($p) (the head moved: \($r) reviewed \($l.nodes[$r].head[0:12]), the branch is at \($bhead[0:12]); run \($r) again for a new round: lane.sh node --lane \($l.lane) --node \($r) --status waiting, then engine.sh start --lane \($l.lane) --node \($r))"
           else "READY \($p) agent poster" end] as $posts
+    # a node whose input the lane does not have can never run: skipped at once
+    | [ $l.graph | to_entries[] | .key as $n | .value as $g
+          | select(($l.nodes[$n].status // "waiting") == "waiting")
+          | select(($g.after_merge // false) != true or ($l.state // "") == "merged")
+          | select(($g.input // null) != null and (($l.inputs[$g.input] // "") | IN("", "none")))
+          | "SKIP \($n) (input \($g.input) not given)" ] as $noinput
+    | ($noinput | map(split(" ")[1])) as $noin
     | [ $l.graph | to_entries[] | .key as $n | .value as $g
           | select($l.nodes[$n].status == "waiting")
+          | select(($noin | index($n)) == null)
           | select(($g.after_merge // false) != true or ($l.state // "") == "merged")
           | select(all(($g.needs // [])[]; $l.nodes[.].status == "done" or $l.nodes[.].status == "skipped"))
           | select(($l | post_blocked($n)) | not)
-          | if ($g.input // null) != null and (($l.inputs[$g.input] // "") | IN("", "none")) then "SKIP \($n) (input \($g.input) not given)"
-            elif any(($g.needs // [])[]; $l.nodes[.].status == "skipped") then "SKIP \($n) (a node it needs was skipped)"
+          | if any(($g.needs // [])[]; $l.nodes[.].status == "skipped") then "SKIP \($n) (a node it needs was skipped)"
             elif ($g.when // null) != null and any(($g.needs // [])[]; $l.nodes[.].result != $g.when) then "SKIP \($n) (when \($g.when) does not hold)"
             elif $g.agent then "READY \($n) agent \($g.agent)"
             elif $g.gate then "READY \($n) gate \($g.gate)"
@@ -87,19 +95,20 @@ jq -r --argjson tiers "$tiers" --arg pafk "$pafk" --arg bhead "$bhead" "$STATE_J
       elif ($l.question // "") != "" then "NOTHING READY (open question: \($l.question))"
       elif ($posts | length) > 0 then $posts[],
           ($posts[] | select(startswith("READY ") and $pafk != "post") | split(" ")[1] as $p
-           | if $pafk == "no-post" then "AFK \($p): decide now, do not wait: do not post (decide.sh add --tier 1 --class no-post --node \($p)), record it skipped (lane.sh node --status skipped), then go on with the round (its retry, when it asks for changes)"
+           | if $pafk == "no-post" then "AFK \($p): decide now, do not wait: do not post (decide.sh add --tier 1 --class no-post --node \($p)), record it skipped (lane.sh node --lane \($l.lane) --node \($p) --status skipped --by setting --text no-post: merge.sh counts it), then go on with the round (its retry, when it asks for changes)"
              else "AFK \($p): posting waits for the user (tier 3): lane.sh ask --lane \($l.lane) --node \($p) --kind human --source afk-waits --text \"Post review round of \($l | post_of($p)) to \($l | lane_pr)?\"; on a yes engine.sh start --lane \($l.lane) --node \($p), on a no record it skipped" end),
-          (select(($failed | length) == 0) | ($posts | map(split(" ")[1])) as $pn | $next[] | select(split(" ")[1] as $x | $pn | index($x) | not))
-      elif ($failed | length) > 0 then "NOTHING READY (failed, not retried: \($failed | join(", ")))"
+          (select(($failed | length) == 0) | ($posts | map(split(" ")[1])) as $pn | $next[] | select(split(" ")[1] as $x | $pn | index($x) | not)),
+          $noinput[]
+      elif ($failed | length) > 0 then "NOTHING READY (failed, not retried: \($failed | join(", ")))", $noinput[]
       elif all($l.nodes[]; .status == "done" or .status == "skipped") then "ALL NODES DONE"
       else
-        $next
+        ($next
         | if length > 0 then .[]
           elif ($held | length) > 0 then "NOTHING READY (posting first: \([$held[] | (. as $r | "\($l | post_step_of($r)) posts the round of \($r)")] | join(", ")))"
           elif ($running | length) > 0 then "NOTHING READY (running: \($running | join(", ")))"
           elif ($l.state // "") != "merged" and any($l.graph | to_entries[]; .value.after_merge == true and $l.nodes[.key].status == "waiting")
           then "NOTHING READY (after the merge: \([$l.graph | to_entries[] | select(.value.after_merge == true and $l.nodes[.key].status == "waiting") | .key] | join(", ")))"
-          else "NOTHING READY (no waiting node has its needs met)" end
+          else "NOTHING READY (no waiting node has its needs met)" end), $noinput[]
       end,
     # the human nodes the orchestrator decides itself, ready or already asked
     (select(($l | lstatus) == "open")

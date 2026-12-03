@@ -10,6 +10,8 @@
 #                      --paginate each page is printed on its own line, as gh does; without, only the first
 #   api .../check-runs/ID/annotations  answers from $GH_STUB_DIR/annotations-ID.json (else [])
 #   api .../pulls/N/reviews  answers from $GH_STUB_DIR/reviews-N.json (else []; reviews-fail fails)
+#   api .../comments/ID/replies --method POST --input F  adds a reply to gh-api.json's comments of
+#                      that pull request, by its "user" entry, and prints it
 #   repo view          answers {"nameWithOwner": ...} from $GH_STUB_DIR/repo.json (else o/r)
 #   pr view REF        answers from $GH_STUB_DIR/gh.json {"<number, url or branch>": {...}} when it
 #                      has REF, else from $GH_STUB_DIR/pr-<number>.json (else it fails); with
@@ -130,6 +132,25 @@ case "${1:-} ${2:-}" in
     [ ! -f "$d/reviews-fail" ] || exit 1
     n="${2%/reviews}"; f="$d/reviews-${n##*/}.json"
     if [ -f "$f" ]; then pages "$(cat "$f")" "$@"; else echo '[]'; fi ;;
+"api "*/replies)
+    # api repos/O/R/pulls/N/comments/ID/replies --method POST --input FILE: a reply in the thread of
+    # comment ID, by gh-api.json's "user", added to the last page of that pull request's comments
+    # (gh-api.json "repos/O/R/pulls/N/comments"); prints the new comment as gh does
+    case " $* " in *" --method POST "*) ;; *) exit 1 ;; esac
+    in=""; prev=""
+    for a in "$@"; do [ "$prev" != --input ] || in="$a"; prev="$a"; done
+    [ -f "$in" ] && [ -f "$d/gh-api.json" ] || exit 1
+    list="${2%/comments/*}/comments" cid="${2%/replies}"; cid="${cid##*/}"
+    new="$(jq -c --arg l "$list" --argjson c "$cid" --slurpfile b "$in" '
+        (.[$l] | if type == "object" then [.pages[][]] else . end) as $all
+        | ([$all[] | select(.id == $c)][0]) as $t | select($t != null)
+        | {id: (([$all[].id] | max) + 1), user: (.user // {login: "me"}), body: $b[0].body, path: $t.path, line: $t.line,
+           in_reply_to_id: ($t.in_reply_to_id // $c), pull_request_review_id: 9000, created_at: "2999-01-01T00:00:00Z"}
+        | .html_url = "https://github.com/o/r/pull/x#discussion_r\(.id)"' "$d/gh-api.json")"
+    [ -n "$new" ] || exit 1
+    jq --arg l "$list" --argjson n "$new" '.[$l] |= (if type == "object" then .pages[-1] += [$n] else . + [$n] end)' "$d/gh-api.json" >"$d/gh-api.json.tmp" &&
+        mv "$d/gh-api.json.tmp" "$d/gh-api.json"
+    printf '%s\n' "$new" ;;
 "api "*)
     # without --jq: the whole entry of gh-api.json, as JSON (post-check.sh reads a review and the pages of the review comments)
     if [ "${3:-}" != --jq ]; then

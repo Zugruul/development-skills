@@ -16,7 +16,8 @@
 # Then engine.sh tick --lane L records it (auto_record: the next node starts, a changes verdict goes
 # back to the kept worker, each record raises one orchestrator event, every DO line one more), and
 # notify.sh signal runs in the background (a question shows under NEEDS YOU).
-# Prints REPORTED <lane> <node> <result>, then the tick's lines.
+# Prints REPORTED <lane> <node> <result>, then the tick's lines for the lane, but its DO lines: those
+# are the orchestrator's (each one raises its own event), never the node agent's to act on.
 # Exit codes: 0 reported (or kept late), 2 usage or a word the role does not allow, 6 no such lane or
 # node, or the node is not running and its result is the recorded one.
 set -uo pipefail
@@ -87,6 +88,6 @@ printf 'REPORTED %s %s %s\n' "$lane" "$node" "$result"
 # the agent's own write: its tick is a request like any other (never HERDR_GRAPH_IN_TICK), and it
 # waits for a tick that runs already (HERDR_GRAPH_TICK_WAIT), so its record is done when it returns
 env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT bash "$HERE/engine.sh" tick --lane "$lane" --repo "$repo" --no-gh --wait 2>/dev/null |
-    grep -E "^(DID|DO|WAIT|STARTED|ASK) $lane " || true
+    grep -E "^(DID|WAIT|STARTED|ASK) $lane " || true
 (env -u HERDR_GRAPH_IN_TICK bash "$HERE/notify.sh" signal >/dev/null 2>&1 &)
 exit 0

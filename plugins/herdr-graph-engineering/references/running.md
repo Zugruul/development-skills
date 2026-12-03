@@ -192,5 +192,6 @@ bash "../../scripts/merge.sh" sweep --repo R --lane L1 --lane L2 --bypass-checks
 | `make-review-stack.sh --pr URL --pr URL ... --out FILE` | the graph for reviewing related pull requests together |
 | `review-owner.sh --pr URL` | which open lane (any repository with lanes) owns a reviewed pull request, and its live implementer |
 | `pr-threads.sh --pr URL --out FILE` | reads a pull request's reviews and review comments once into FILE, for every reviewer of it |
+| `post-reply.sh --pr URL --comment ID --body-file FILE` | the poster's one way to post a reply: reads every page of the review comments first and posts nothing when its own reply with that text is in the thread already (`REPLY EXISTS`, else `REPLY POSTED`), so a poster that runs again never posts a round's replies twice |
 | `post-check.sh --lane L --node N --review ID --summary FILE --posting FILE [--reply ID]...` | verifies a post step's review round against its posting file through the API, read-only, every page, and records its URLs on the node (`lane.sh posted`) |
 | `feedback.sh state / add / due / lesson / lessons / proposed / used / reopen / show / sanitize` | the feedback loop (section "Feedback loop"): raw notes outside every repository, and the sanitiser that refuses task details in anything bound for a repository |
