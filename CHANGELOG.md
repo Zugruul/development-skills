@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.82.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): panel map layout control (auto, tall, wide) at the bottom of the graph map (#760) (`5bcbe349`)
+
 ### v0.81.1 — 2026-12-03
 
 - fix(herdr-graph-engineering): an event whose cause still holds is raised again after it closed (#759) (`a91c3391`)
