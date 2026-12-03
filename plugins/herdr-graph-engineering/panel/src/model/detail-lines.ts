@@ -9,7 +9,7 @@ import {PR_COLOR, STATUS_COLOR} from './tones.js';
 import type {GateView, GraphNode, Lane} from './types.js';
 import type {DetailTab} from '../state/intent.js';
 import {basename, dirname} from 'node:path';
-import {cleanText, MAX_DOC_LINES, renderMarkdown, type Rendered} from './markdown.js';
+import {cleanText, linkSegs, MAX_DOC_LINES, renderMarkdown, type Rendered} from './markdown.js';
 import type {ReportDoc} from './report-doc.js';
 import {reportFiles, type ReportFile} from './targets.js';
 import {bannerLines} from './approval.js';
@@ -211,7 +211,7 @@ function nodeDetail(lane: Lane, n: GraphNode, now: string, width: number): Line[
     out.push([seg('history', 'grey')]);
     for (const line of mine.slice(-HISTORY_SHOWN).reverse()) {
       const {time, text} = splitRecent(line);
-      out.push(...fitSegs([seg(`  ${time || '     '} `, 'dim'), seg(text)], width, 8));
+      out.push(...fitSegs([seg(`  ${time || '     '} `, 'dim'), ...linkSegs(text)], width, 8));
     }
   }
   return out;

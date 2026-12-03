@@ -57,6 +57,8 @@ interface Props {
   readonly obsTab?: ObsTab;
   readonly auditFilter?: AuditFilter;
   readonly events?: ReportDoc | null;
+  /** The link target under the mouse pointer (PanelState.hoverLink). */
+  readonly hoverLink?: string | null;
 }
 
 const NO_PEERS: readonly Lane[] = [];
@@ -94,7 +96,7 @@ function ActionBar({lane, narrow, pending, outcomes, width, offset}: {readonly l
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 
 /** One lane: header, tabs, a scrolling window of the tab's lines, and the action bar. */
-export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = 0, report = null, graphView = 'map', mapLayout = 'auto', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null, obsTab = 'metrics', auditFilter = 'all', events = null}: Props) {
+export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = 0, report = null, graphView = 'map', mapLayout = 'auto', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null, obsTab = 'metrics', auditFilter = 'all', events = null, hoverLink = null}: Props) {
   const rows = detailBodyRows(height);
   const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station, graphNode, obsTab, auditFilter, events}) : []),
     [lane, tab, now, width, fileCursor, graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, rows, station, preview, graphNode, obsTab, auditFilter, events]);
@@ -108,7 +110,7 @@ export const DetailView = memo(function DetailView({lane, tab, now, width, heigh
       <Tabs lane={lane} tab={tab} width={width} />
       {tab === 'observe' ? <SubTabs tab={obsTab} width={width} /> : null}
       <Box flexDirection="column" marginTop={tab === 'observe' ? 0 : 1}>
-        <LinesView lines={lines} scroll={scroll} rows={rows} keys={preview ? 'Enter: detail' : tab === 'report' ? 'PgUp PgDn ↑↓ { } t , .' : tab === 'graph' && graphView === 'map' ? 'stations ↑↓ ←→ Enter w l · t time' : tab === 'graph' && graphView === 'time' ? 'PgUp PgDn ↑↓ · t map' : tab === 'observe' ? `← → sub-tabs${obsTab === 'audit' ? ' · < > filter' : ''} · PgUp PgDn ↑↓` : 'PgUp PgDn ↑↓ wheel'} />
+        <LinesView lines={lines} scroll={scroll} rows={rows} hoverOpen={hoverLink} keys={preview ? 'Enter: detail' : tab === 'report' ? 'PgUp PgDn ↑↓ { } t , .' : tab === 'graph' && graphView === 'map' ? 'stations ↑↓ ←→ Enter w l · t time' : tab === 'graph' && graphView === 'time' ? 'PgUp PgDn ↑↓ · t map' : tab === 'observe' ? `← → sub-tabs${obsTab === 'audit' ? ' · < > filter' : ''} · PgUp PgDn ↑↓` : 'PgUp PgDn ↑↓ wheel'} />
       </Box>
       <Box flexGrow={1} />
       <ActionBar lane={lane} narrow={narrow} pending={pending} outcomes={outcomes} width={width} offset={actionOffset} />
