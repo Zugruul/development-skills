@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-03
+
+- test(herdr-graph-engineering): main CI green: plan lanes stay DONE, merge.sh bumps, wider handoff margins (#756) (`f38c0496`)
+
 ### v0.79.0 — 2026-12-03
 
 - feat(herdr-graph-engineering): panel graph tab shows the lane boxes under the map with clickable nodes; v leaves the graph tab (#753) (`06f176b8`)
