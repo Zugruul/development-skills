@@ -60,7 +60,11 @@
 #                     it unasked
 #   pr-conflicts      the lane's own open pull request conflicts with its base: merge origin/<base>
 #                     into the lane branch and push (the lane stays out of landable until then)
-#   feedback-due      write the lane's feedback note (the orchestrate skill, "Feedback loop")
+#   feedback-due      write the lane's feedback note (the orchestrate skill, "Feedback loop"); each scan
+#                     reads it for every merged lane (feedback.sh due), with or without the engine's event
+# An event that closed while its cause still holds is opened again (reraised: true, reraise_why), and
+# delivered like a new one; a second time only after the stuck limit of its lane's state
+# (HERDR_GRAPH_STUCK). An acknowledged event (notify.sh ack) stays acknowledged while its cause holds.
 # cleanup-cleaned and cleanup-leftover are said once: they stay until notify.sh ack.
 # State: <state>/herdr-graph/sessions/<session>.events.json {open, sent, swept_at, last_push,
 # notifications}. One event per key (repo, lane, node, reason, run, record count, ref). A key is

@@ -83,6 +83,45 @@ x engine tick --repo "$X_REPO" >/dev/null 2>&1
 out="$(x dispose --repo "$X_REPO" --lane e --yes 2>&1)"
 check "the user's yes still disposes" "DISPOSED e (claude-e; user)" "$out"
 check "with a warning that feedback is due" "WARNING: feedback due: FEEDBACK e" "$out"
+
+echo "== dispose: a feedback-due event that closed while its cause holds is raised again =="
+# auto-done off: the engine never raises the event; the events read the cause themselves
+X_EV="$XDG_STATE_HOME/herdr-graph/sessions/graph.events.json"
+xev() { jq -r "$1" "$X_EV"; }
+xrec() { HERDR_GRAPH_NO_SIGNAL=1 x notify reconcile --session graph "$@" >/dev/null 2>&1; }
+xclose() { # lane: its feedback-due event closed 2 minutes ago (as before #758), its cause still holding
+    jq -c --arg l "$1" --argjson t "$(($(date +%s) - 120))" '(.open | with_entries(select(.value.lane == $l and .value.reason == "feedback-due"))) as $c
+        | .open |= with_entries(select(.key | in($c) | not)) | .sent += ($c | map_values(. + {closed_at: $t}))' "$X_EV" >"$X_EV.new" && mv "$X_EV.new" "$X_EV"; }
+xlane m 9
+x engine tick --repo "$X_REPO" >/dev/null 2>&1
+xrec
+check "a merged lane due for feedback has its event without the engine" "m/- feedback-due" "$(x notify list --session graph)"
+x notify take --session graph >/dev/null 2>&1
+xclose m
+check_absent "closed" "m/- feedback-due" "$(x notify list --session graph)"
+xrec --full
+check "the next tick (a full scan too) raises it again" "true" "$(xev '[.open[] | select(.lane == "m" and .reason == "feedback-due")][0].reraised')"
+check "with the reason" "the cause still holds: feedback-due" "$(xev '[.open[] | select(.lane == "m" and .reason == "feedback-due")][0].reraise_why')"
+check "the waiter delivers it like a new one" "m/- feedback-due" "$(x notify take --session graph 2>&1)"
+check "the event log says it was raised again" "true" "$(jq -r 'select(.lane == "m" and .kind == "opened" and .reason == "feedback-due") | .reraised // empty' "$XDG_STATE_HOME/herdr-graph/events.jsonl" | tail -1)"
+xclose m
+xrec
+check_absent "no flood: raised again once, it waits the merged stuck limit" "m/- feedback-due" "$(x notify list --session graph)"
+HERDR_GRAPH_STUCK=merged=0 xrec
+check "past that limit it comes again" "m/- feedback-due" "$(x notify list --session graph)"
+x feedback add --from orchestrator --lane m --text x >/dev/null
+xrec --full
+check_absent "the note written: it closes" "m/- feedback-due" "$(x notify list --session graph)"
+xrec --full
+check_absent "and is not raised again" "m/- feedback-due" "$(x notify list --session graph)"
+xlane n 10
+x engine tick --repo "$X_REPO" >/dev/null 2>&1
+xrec
+x notify ack --session graph --lane n --reason feedback-due --note "the user dismissed it: no note for this lane" >/dev/null
+xrec --full; xrec
+check "a cause the user dismissed is not raised again" "n/- feedback-due feedback due: ask the live agents, then write the note (FEEDBACK n" "$(x notify list --session graph)"
+check "it stays acknowledged" "[acknowledged: the user dismissed it" "$(x notify list --session graph | grep 'n/- feedback-due')"
+check_absent "nothing to deliver" "n/- feedback-due" "$(x notify take --session graph 2>&1)"
 x session set --key feedback --value off >/dev/null
 
 echo "== dispose: an agent entry a stopped start left creating holds auto-done, and the tick says so (Addition 12) =="

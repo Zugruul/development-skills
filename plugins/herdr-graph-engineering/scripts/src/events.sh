@@ -80,6 +80,7 @@ EVENT_LOG_JQ='
     def line($kind): {at: $now, time: ($now | todate), session: $s, kind: $kind,
         repo: (.repo // ""), lane: (.lane // ""), node: (.node // ""), reason: (.reason // ""),
         run: (.run // ""), ref: (.ref // ""), reminders: (.reminders // 0), manual: (.manual // false)}
+        + (if .reraised == true then {reraised: true} else {} end)
         + (if $kind | IN("acked", "closed") then {by: (if .acked != true then "engine"
               elif (.ack_note // "") == "answered" then "user" else "orchestrator" end)} else {} end);
     ($old[0].open // {}) as $bo | ($new[0].open // {}) as $ao
@@ -319,17 +320,29 @@ scan() { # session, full
         needs="$(session_json "$s" | jq -c '[(.needs // [])[] | {repo: (.repo // ""), lane: (if (.lane // "") != "" then .lane else "session" end),
             node: "", run: "", rev: 0, ref: "n\(.id)", reason: "ask-need", deliver: true}]' 2>/dev/null)" || needs='[]'
     fi
-    # a feedback-due event lives only while feedback.sh due still names its lane (the note written,
-    # or the loop turned off, ends it at once; never a reminder after its cause is gone)
-    local fbdue='[]' fl
-    for fl in $(state_read "$s" | jq -r '[(.open // {})[] | select(.reason == "feedback-due") | .lane] | unique | .[]' 2>/dev/null); do
-        bash "$HERE/feedback.sh" due --session "$s" --lane "$fl" >/dev/null 2>&1 && fbdue="$(jq -c --arg l "$fl" '. + [$l]' <<<"$fbdue")"
-    done
+    # feedback due is a cause of its own, read each scan (full ones too) for each merged lane of the
+    # view and each lane of the view with an open feedback-due event: while feedback.sh due names the
+    # lane, its event is open, also when an earlier one closed; the note written, or the loop turned
+    # off, ends it at once (never a reminder after its cause is gone)
+    local fbdue='[]' fr fl due stuck
+    while IFS=$'\t' read -r fr fl; do
+        [ -n "$fl" ] || continue
+        due="$(bash "$HERE/feedback.sh" due --session "$s" --lane "$fl" 2>/dev/null)" || continue
+        fbdue="$(jq -c --arg r "$fr" --arg l "$fl" --arg d "$(head -1 <<<"$due")" '. + [{repo: $r, lane: $l, due: $d}]' <<<"$fbdue")"
+    done < <(jq -r --slurpfile st <(state_read "$s") '. as $v
+        | [($v[] | select(.state == "merged") | [.root, .lane]),
+           (($st[0].open // {})[] | select(.reason == "feedback-due") | . as $e | select(any($v[]; .root == $e.repo and .lane == $e.lane)) | [.repo, .lane])]
+        | unique[] | @tsv' <<<"$view" 2>/dev/null)
+    # an event raised again (its cause still held after it closed) is raised at most once more per
+    # stuck limit of its lane's state (HERDR_GRAPH_STUCK, as engine.sh stuck reads it)
+    stuck="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600, monitor: 3600}
+        + ($e | split(",") | map(select(contains("=")) | split("=") | {(.[0]): (.[1] | tonumber)}) | add // {})' 2>/dev/null)" || stuck=""
+    [ -n "$stuck" ] || stuck='{}'
     now="$(clock)"
     state_lock "$s" || return 0
     before="$(state_read "$s")"
     # shellcheck disable=SC2046
-    added="$(jq -c --argjson now "$now" --slurpfile viewfile <(printf '%s' "$view") --argjson full "$full" --argjson updates "${updates:-[]}" --argjson ask "$ask" --argjson needs "${needs:-[]}" --argjson fbdue "$fbdue" --argjson rearm "$REARM" \
+    added="$(jq -c --argjson now "$now" --slurpfile viewfile <(printf '%s' "$view") --argjson full "$full" --argjson updates "${updates:-[]}" --argjson ask "$ask" --argjson needs "${needs:-[]}" --argjson fbdue "$fbdue" --argjson stuck "$stuck" --argjson rearm "$REARM" \
         --argjson r1 "$REMIND_1" --argjson r2 "$REMIND_2" "
         \$viewfile[0] as \$view
         | def conditions: \$view | $CONDITIONS_JQ;
@@ -341,11 +354,17 @@ scan() { # session, full
         | .acks = $acks
         | .sent |= with_entries(select((.value.fp // "") as $f | $ended | index($f) == null))
         | . as $st
-        # a feedback-due event stays between full scans (the engine lands and settles lanes itself),
-        # only while its lane is still due
-        | (conditions + $updates + $needs + (if $full == 1 then []
-              else [$st.open[] | select(.reason == "feedback-due" and (.lane | IN($fbdue[]))) | {repo, lane, node, reason, run: "", rev: 0, ref, deliver: true}] end)) as $c
+        # a lane still due for feedback: its open feedback-due event (its ref, so its key stays), else a new one
+        | [$st.open[] | select(.reason == "feedback-due")] as $fo
+        | [$fbdue[] | . as $f | {repo, lane, node: "", reason: "feedback-due", run: "", rev: 0, deliver: true,
+              ref: ([$fo[] | select(.repo == $f.repo and .lane == $f.lane) | .ref][0]
+                    // "feedback due: ask the live agents, then write the note (\($f.due))")}] as $fbc
+        | (conditions + $updates + $needs + $fbc) as $c
         | ($c | map(.fp = fp | {(key): .}) | add // {}) as $want
+        # a cause raised again once already waits the stuck limit of the state of its lane before the next time
+        | ($want | with_entries(.key as $k | $st.sent[$k] as $o
+              | select($st.open[$k] != null or $o == null or ($o.reraised_at // null) == null or ($now - $o.closed_at) < $rearm
+                  or ($now - $o.reraised_at) >= ($stuck[[$view[] | select(.root == $o.repo and .lane == $o.lane) | .state][0] // ""] // 300)))) as $want
         # a gate or engine record (gate-*, recorded-*) names an orchestrator action: it stays until
         # acknowledged or its lane closes, also when the engine writes the lane again (next node, retry)
         # a line the sweep said once stays until acknowledged too: its lane may be closed by now
@@ -360,7 +379,9 @@ scan() { # session, full
           .open = ($gates + ($want | with_entries(.key as $k | .value as $v
               | .value = (if ($st.open[$k] | same($v)) then $st.open[$k] + {fp: $v.fp, drift: ($v.drift // false), stamp: ($v.stamp // "")}
                           elif ($sent[$k] | same($v)) and ($now - $sent[$k].closed_at) < $rearm then ($sent[$k] | del(.closed_at))
-                          else $v + {key: $k, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false} end))))
+                          else $v + {key: $k, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}
+                              # its cause still holds after its event closed: a new event, raised again
+                              + (if $sent[$k] != null then {reraised: true, reraised_at: $now, reraise_why: "the cause still holds: \($v.reason)"} else {} end) end))))
         | .sent |= (. as $m | with_entries(select(.key | in($want) | not)))
         | if $full == 1 then .swept_at = $now else . end
         # a DO line or a record is acknowledged only by its own ack (notify.sh ack): a DO line of a
