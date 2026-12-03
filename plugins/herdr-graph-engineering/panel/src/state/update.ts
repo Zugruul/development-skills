@@ -252,11 +252,13 @@ function moveTo(state: PanelState, ctx: Context, index: number): PanelState {
   const scroll = clampScroll(keepVisible(listScroll(state, ctx), index, rows), ctx.rows.length, rows);
   // A new lane in the detail starts at the top of its tab.
   const detailScroll = row.id === state.cursorId ? state.detailScroll : 0;
+  // a new lane's map starts with its station cursor on the first station
+  const station = row.id === state.cursorId ? state.station : 0;
   const fileCursor = row.id === state.cursorId ? state.fileCursor : 0;
   // another lane's action bar starts at its first action
   const prev = state.cursorId === null ? null : state.cursorId.split(ID_SEP)[0];
   const actionOffset = prev === `L${rowLaneKey(row) ?? ''}` ? state.actionOffset : 0;
-  return {...state, cursorId: row.id, scroll, detailScroll, fileCursor, message: '', actionOffset};
+  return {...state, cursorId: row.id, scroll, detailScroll, fileCursor, message: '', actionOffset, station};
 }
 
 function step(state: PanelState, ctx: Context, delta: number): PanelState {
@@ -416,7 +418,13 @@ function onMap(state: PanelState): boolean {
 function moveStation(state: PanelState, lane: Lane, delta: number, ctx: Context): PanelState {
   const now = ctx.now ?? new Date().toISOString();
   const count = flowFor(lane, now).stations.length;
-  const station = Math.max(0, Math.min(count - 1, state.station + delta));
+  // past the first or the last station the keys scroll as before (the question above, the CI line and legend under)
+  const to = state.station + delta;
+  if (to < 0 || to >= count) {
+    const next = scrolled(state.detailScroll, {type: 'move', delta}, ctx.detail);
+    return {...state, station: Math.max(0, Math.min(count - 1, to)), detailScroll: next ?? state.detailScroll};
+  }
+  const station = to;
   const d = ctx.layout.detail;
   const width = d?.width ?? 80;
   const rows = ctx.detail.rows;
