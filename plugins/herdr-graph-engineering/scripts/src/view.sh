@@ -214,7 +214,9 @@ view_build() {
             # a reviewer that keeps sending the node back finds one instance per round: a full sweep ends it
             | ([$l.graph | to_entries[] | select((.value.agent // "") | IN("reviewer", "pr-reviewer"))
                 | select((.value.retry.to // "") == $worst.node and $worst.node != "") | .key][0]) as $rev
-            | (($l.created // "" | fromdateiso8601?) // null) as $made
+            # the clock starts at the creation of the lane or its last move out of queued, whichever is later
+            | ([($l.created // "" | fromdateiso8601?),
+                (($l.history // [])[] | strings | select(test("^\\S+ state queued -> ")) | split(" ")[0] | fromdateiso8601?)] | max) as $made
             | (if $made == null then 0 else $clock - $made end) as $age
             # works: a live agent that is working, background work a screen showed, or a gate that runs
             # and is not stalled or lost
@@ -436,7 +438,10 @@ view_build() {
              elif $merged == null then []
              elif ($l.state // "") == "merged" then ["PR #\($merged.number) merged; the engine releases its agents, then the lane is done"]
              else [] end) as $merge_att
-          | (if ($l | lstatus) == "open" and ($is_merged | not) and ($finished | not) and ($l.pattern // "") != "monitor" then stuck($l; $nodes) else "" end) as $stuck
+          # a queued or paused lane runs nothing by design: never stuck
+          | (if ($l | lstatus) == "open" and ($is_merged | not) and ($finished | not) and ($l.pattern // "") != "monitor"
+                and (($l.state // "") | IN("queued", "paused", "done", "closed") | not) and ($l.paused // null) == null
+             then stuck($l; $nodes) else "" end) as $stuck
           # a ready gate with no gate pane: the tick opens its tab, and says in a DO line when it cannot
           | (if ($l | lstatus) != "open" or ($l.paused // null) != null or $q != "" or ($l.gate_pane // "") != ""
                 or any($l.nodes[]; .status == "failed" or (.status == "done" and .result == "changes")) then []
@@ -567,7 +572,9 @@ view_build() {
              recorded_pr: $pr, waiting_merge: $waits, next: $next,
              stats_window: $win, runs_hourly: $hourly, answer_stats: $astats, entered_today: $entered,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), at: (.at // null), asked_at: (.asked_at // null),
-                 title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]), waits: waits_for_user($afkids)}
+                 title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]),
+                 # a stuck question of a merged or done lane waits for feedback or auto-done, not for the user
+                 waits: (waits_for_user($afkids) and ((.kind == "stuck" and (($l.state // "") | IN("merged", "done"))) | not))}
                  # the plan approval question (lane.sh ask --purpose plan-approval): its plan file and answer options;
                  # approval_ok while its node is still a plan approval node (a pattern change can end it)
                  + (if .purpose != null then {purpose, approval_ok: ((.node // "") as $qn | .purpose == "plan-approval" and $qn != "" and ($l | plan_approval_node($qn)))} else {} end)
@@ -590,11 +597,15 @@ view_build() {
              lane_file: ($l.lane_file // ""), flow: $flow, why: $why, next_step: $next_step}
           # only a small summary of one goal: the history stays in the lane file
           | .goal = (if .section == "done" or .section == "closed" then null else ($l | goal_summary) end))' <<<"$lanes")"
-    # what was left unhandled after both reminders (notify.sh's events) marks its lane
+    # what was left unhandled after both reminders (notify.sh's events) marks its lane and puts it
+    # under NEEDS YOU (base_section stays), with who acts: an event the orchestrator gets (deliver) is
+    # its own, an awaiting-user one the user's. An acked event is handled: it marks nothing
     manual="$(cat "$(session_dir)"/*.events.json 2>/dev/null |
-        jq -cs --argjson now "$(date +%s)" '[.[] | .open? // {} | .[] | select(.manual and ((.reason // "") | startswith("cleanup-") | not)) | {repo, lane, what: "\(if .node != "" then .node + " " else "" end)\(.reason)"}] | unique' 2>/dev/null)" || manual='[]'
-    [ "${manual:-[]}" = '[]' ] || view="$(jq -c --argjson m "$manual" 'map(. as $l | [$m[] | select(.repo == $l.root and .lane == $l.lane) | .what] as $w
-        | if ($w | length) == 0 or $l.section == "closed" then . else .manual = true | .attention += ["‼ needs manual intervention: \($w | join(", ")) unhandled after two reminders"] end)' <<<"$view")"
+        jq -cs '[.[] | .open? // {} | .[] | select(.manual and (.acked != true) and ((.reason // "") | startswith("cleanup-") | not))
+            | {repo, lane, orch: (.deliver != false), what: "\(if .node != "" then .node + " " else "" end)\(.reason)"}] | unique' 2>/dev/null)" || manual='[]'
+    [ "${manual:-[]}" = '[]' ] || view="$(jq -c --argjson m "$manual" 'map(. as $l | [$m[] | select(.repo == $l.root and .lane == $l.lane)] as $e
+        | if ($e | length) == 0 or $l.section == "closed" then . else .manual = true | .section = "needs"
+            | .attention += ["‼ needs manual intervention: \([$e[].what] | unique | join(", ")) unhandled after two reminders; \(if any($e[]; .orch) then "the orchestrator acts" else "you act" end)"] end)' <<<"$view")"
 
     # the action items of a lane's report the user has not resolved yet: the session needs the engine
     # added for it (engine.sh action_items: --lane, --ref a report of the lane). A DONE lane says

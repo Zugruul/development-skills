@@ -2290,9 +2290,13 @@ stuck() {
         | ([(.history // [])[] | select(test("note: stuck: recovery")) | ts | select(. != null)] | max) as $rec
         | ($lim[$st] // 0) as $l
         | ([(.history // [])[] | select(test("note: stuck") | not)] | last // "" | sub("^[^ ]+ "; "")) as $cause
+        # a merged or done lane only waits for feedback or auto-done: one stuck question per stay in
+        # that state, never a new one each time the last is withdrawn
+        | (.state_since // "" | try fromdate catch 0) as $since
+        | (($st | IN("merged", "done")) and any((.questions // [])[]; .kind == "stuck" and ((.at // "") | try fromdate catch 0) >= $since)) as $asked_here
         | (if $l > 0 and ($now - $last) > $l then
              (if $rec == null or $rec < $last then "recover\t\(($now - $last) / 60 | floor) min\t\($cause)"
-              elif ($now - $rec) > $l and ([(.questions // [])[] | select(.kind == "stuck" and .answer == null)] | length) == 0 then "ask\t\(($now - $last) / 60 | floor) min\t\($cause)\t\(if $answered then "answered" else "" end)"
+              elif ($now - $rec) > $l and ($asked_here | not) and ([(.questions // [])[] | select(.kind == "stuck" and .answer == null)] | length) == 0 then "ask\t\(($now - $last) / 60 | floor) min\t\($cause)\t\(if $answered then "answered" else "" end)"
               else empty end)
            else empty end),
           # the retry clock: from the start of the lane (a queued lane: its move out of queued, not its
