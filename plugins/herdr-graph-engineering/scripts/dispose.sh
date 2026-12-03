@@ -66,7 +66,7 @@ file="$(lane_file "$repo" "$lane")"
 lst="$(yq -r '.state // ""' "$file")"
 if [ -z "$entry" ]; then
     case "$lst" in merged | done) ;; *) [ "$(lane_status "$file")" = "done" ] || die "NOT DISPOSED: lane $lane is not merged or done ($lst)" 6 ;; esac
-    held="$(read_json "$file" | jq -r '[(.owned // [])[] | select(.kind == "agent" and (.status | IN("creating", "unconfirmed"))) | "\(.name // "?") (\(.status))"] | join(", ")')"
+    held="$(read_json "$file" | jq -r '[(.owned // [])[] | select(.kind == "agent" and (.status | IN("creating", "unconfirmed"))) | "\(.name // "?") (entry \(.n), \(.status))"] | join(", ")')"
     [ -z "$held" ] || die "NOT DISPOSED: agent entries not confirmed: $held; ask the user first" 6
 fi
 

@@ -98,7 +98,8 @@ check "with how to settle it" "lane.sh own --lane g --kind agent --entry $X_ENT"
 check "the DO line raises an event" "do-confirm-agents" "$(x notify list --session graph)"
 check "dispose.sh names the entry number" "claude-g (entry $X_ENT, creating)" "$(x dispose --repo "$X_REPO" --lane g 2>&1)"
 x lane own --repo "$X_REPO" --lane g --kind agent --entry "$X_ENT" --failed "a start that stopped" >/dev/null 2>&1
-check "once it is settled, auto-done releases the agent" "DISPOSED g (claude-g; auto)" "$(x engine tick --repo "$X_REPO" 2>&1)"
+x engine tick --repo "$X_REPO" >/dev/null 2>&1
+check "once it is settled, auto-done releases the agent (the tick of that write, or the next)" "auto" "$(xl g '.disposed.by // "none"')"
 
 echo "== dispose: DONE to CLOSED with auto-close =="
 xlane c 3

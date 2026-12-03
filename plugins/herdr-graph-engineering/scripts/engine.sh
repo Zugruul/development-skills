@@ -550,6 +550,16 @@ dispose_held() {
     "NOT DISPOSED: feedback due"*)
         printf 'DO %s feedback due: ask the live agents, then write the note; then %s (%s)\n' "$2" "$4" "$(head -1 <<<"$3")"
         bash "$HERE/notify.sh" feedback --repo "$1" --lane "$2" --note "$(head -1 <<<"${3#NOT DISPOSED: feedback due: }")" >/dev/null 2>&1 || true ;;
+    "NOT DISPOSED: agent entries not confirmed"*)
+        # an entry a stopped start left creating (or an old unconfirmed one) never settles by itself:
+        # a DO line (an event) per entry with how to settle it, never a silent WAIT
+        local e
+        while IFS=$'\t' read -r e; do
+            [ -n "$e" ] || continue
+            printf 'DO %s confirm-agents %s; why: %s; then %s\n' "$2" "$e" "$(head -1 <<<"$3")" "$4"
+        done < <(read_json "$(lane_file "$1" "$2")" 2>/dev/null | jq -r --arg l "$2" '(.owned // [])[]
+            | select(.kind == "agent" and (.status | IN("creating", "unconfirmed")))
+            | "\(.name // "?"): agent entry \(.n) is \(.status) (a start that stopped, or an old record): when herdr agent list shows it, lane.sh own --lane \($l) --kind agent --entry \(.n) --id \(.name // "NAME") --pane PANE; when it is gone, lane.sh own --lane \($l) --kind agent --entry \(.n) --failed \"half-finished start\""') ;;
     *) printf 'WAIT %s %s; next: the user\n' "$2" "$(head -1 <<<"$3")" ;;
     esac
 }
@@ -1735,6 +1745,15 @@ start_node() {
     local me="${BASHPID:-$$}"
     out="$(lane_sh claim --repo "$r" --lane "$n" --node "$node" --pid "$me" 2>&1)" || { printf '%s\n' "${out#*: }" | sed "s/^/STARTED: /;s/^STARTED: STARTED: /STARTED: /"; return 0; }
     fail_start() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --error "$1" >/dev/null; printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$role" "$1"; return 1; }
+    # settle_half NAME KEEP: the agent entries of NAME a stopped start left creating (its agent now
+    # owned by entry KEEP) are failed, so they never hold a release (dispose.sh: not confirmed)
+    settle_half() {
+        local e
+        for e in $(read_json "$f" 2>/dev/null | jq -r --arg a "$1" --arg k "$2" '(.owned // [])[]
+                | select(.kind == "agent" and .status == "creating" and (.name // "") == $a and ((.n | tostring) != $k)) | .n'); do
+            lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$e" --failed "half-finished start: replaced by entry $2" >/dev/null
+        done
+    }
     # released with why: kept as the node's wait reason (engine.sh why), one history line per reason
     release_claim() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release ${1:+--wait-reason "$1"} >/dev/null; }
     agents="$(herdr agent list 2>/dev/null)" || { release_claim "herdr agent list failed"; printf 'WAIT %s herdr agent list failed; next: the next tick\n' "$n"; return 0; }
@@ -1791,6 +1810,7 @@ start_node() {
         if [ -n "$fpane" ]; then
             fent="$(lane_sh own --repo "$r" --lane "$n" --kind agent --intent --id "$fname" | awk '/^ENTRY/ {print $2}')"
             lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$fent" --id "$fname" --pane "$fpane" >/dev/null
+            settle_half "$fname" "$fent"
             if [ "$fname" = "$name" ] && [ "$fkind" = "$kind" ] && { { [ -n "$co" ] && { [ "$fcwd" = "$co" ] || [ "${fcwd#"$co"/}" != "$fcwd" ]; }; } ||
                 { [ -z "$co" ] && [ "${fpane#"$ws":}" != "$fpane" ]; }; }; then
                 printf 'DID %s adopted %s (pane %s): it works in the lane checkout and is of kind %s\n' "$n" "$name" "$fpane" "$kind"
@@ -1852,6 +1872,7 @@ start_node() {
         sleep 1
     done
     lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" >/dev/null
+    settle_half "$name" "$entry"
     fi
     # the brief: the role file's body, then the node's brief with its inputs filled (raw text); its
     # report path is the node's output, so its result file and a monitor's check log are read
