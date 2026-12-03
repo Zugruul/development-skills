@@ -1595,7 +1595,7 @@ real_home() {
 }
 
 loop() {
-    local pidf every fails=0 idle=0 ensure="$1" waited step rh
+    local pidf every fails=0 idle=0 ensure="$1" waited step rh costs_every costs_next=0
     pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
     # a test's loop (a test run, or a stub herdr) never runs against the real home: a leaked one did,
     # with the stub herdr on PATH (item 27). Refused before anything is written.
@@ -1618,6 +1618,9 @@ loop() {
     fi
     every="${HERDR_GRAPH_TICK_EVERY:-60}"
     case "$every" in '' | *[!0-9.]*) every=60 ;; esac
+    costs_every="${HERDR_GRAPH_COSTS_EVERY:-300}"
+    case "$costs_every" in '' | *[!0-9]*) costs_every=300 ;; esac
+    [ "$costs_every" -ge 60 ] || costs_every=60
     while :; do
         ! loop_gone "$pidf" || return 0
         if herdr agent list >/dev/null 2>&1; then fails=0; else fails=$((fails + 1)); fi
@@ -1629,12 +1632,16 @@ loop() {
         ! loop_gone "$pidf" || return 0
         env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act >/dev/null 2>&1
         ! loop_gone "$pidf" || return 0
-        # the lanes' cost caches (costs.sh fetch keeps its own interval and lock), in the background:
-        # never in the tick's way
-        (env -u HERDR_GRAPH_IN_TICK bash "$HERE/costs.sh" fetch </dev/null >/dev/null 2>&1 &)
         if [ -z "$(view_read < <(lane_repos) | jq -r '.[] | select(.section != "closed") | .lane' 2>/dev/null)" ]; then
             idle=$((idle + 1))
         else idle=0; fi
+        # the lanes' cost caches (costs.sh fetch): only while a lane is open, at most every
+        # HERDR_GRAPH_COSTS_EVERY seconds by this loop's own clock (no process at all while fresh),
+        # in the background with its input and output closed: never in the tick's way, never waited on
+        if [ "$idle" -eq 0 ] && [ "$SECONDS" -ge "$costs_next" ]; then
+            costs_next=$((SECONDS + costs_every))
+            (env -u HERDR_GRAPH_IN_TICK bash "$HERE/costs.sh" fetch </dev/null >/dev/null 2>&1 &)
+        fi
         awk -v i="$idle" -v e="$every" 'BEGIN { exit !(i * e >= 1800) }' && break
         # the wait in steps of at most 5 s: a refresh request (the panel's refresh key, ghfacts.sh
         # request) is honoured at the next step, with ghfacts.sh's 15 s gap and its backoff

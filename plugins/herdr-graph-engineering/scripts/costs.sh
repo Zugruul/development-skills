@@ -328,6 +328,14 @@ while [ $# -gt 0 ]; do
 done
 require_tools jq yq git
 
+# Under the test suite (HERDR_GRAPH_TEST_RUN) the transcripts come only from the temp folder: a test
+# that lost its scratch CLAUDE_CONFIG_DIR, CODEX_HOME or HOME never reads the user's real ones.
+if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ]; then
+    for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}"; do
+        in_temp "$d" || { printf 'TEST GUARD: costs.sh under the test suite would read %s; point CLAUDE_CONFIG_DIR, CODEX_HOME or HOME at a scratch folder\n' "$d" >&2; exit 97; }
+    done
+fi
+
 case "$cmd" in
     collect)
         [ -n "$repo" ] || repo="$(pwd)"

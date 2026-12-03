@@ -123,4 +123,8 @@ check_rc "show: no cache, exit 6" 6 $?
 echo "== costs: transcripts are only read =="
 check_eq "the transcripts are unchanged by a collect" "$(cat "$C_TMP/claude/projects/-fake-orch/S-ORCH.jsonl" | cksum)" "$(crun costs collect --repo "$C_REPO" --lane cst >/dev/null 2>&1; cat "$C_TMP/claude/projects/-fake-orch/S-ORCH.jsonl" | cksum)"
 
+echo "== costs: the test guard: no transcript outside the temp folder under the suite =="
+(cd "$C_REPO" && HERDR_GRAPH_TEST_RUN="${HERDR_GRAPH_TEST_RUN:-$C_TMP}" CLAUDE_CONFIG_DIR=/fake/home/.claude CODEX_HOME="$C_TMP/codex" bash "$PLUGIN/scripts/costs.sh" collect --repo "$C_REPO" --lane cst >/dev/null 2>&1)
+check_rc "a Claude folder outside the temp folder: refused" 97 $?
+
 rm -rf "${C_TMP:?}"
