@@ -94,7 +94,7 @@ H_AB="$(cat "$(find "$H_DIR/reports" -name 'on-assert-*.brief.md' | LC_ALL=C sor
 check "the assert brief names the implementer's report (through the pr node it needs)" "- impl: $H_DIR/reports/on-impl-20260101T000000.md" "$H_AB"
 check "the assert brief fills the base" 'git fetch origin main' "$H_AB"
 check_absent "no <base> is left in the assert brief" "<base>" "$H_AB"
-check_absent "no undefined \$TMP in the assert brief" '$TMP' "$H_AB"
+check_absent "no undefined \$TMP in the assert brief" "\$TMP" "$H_AB"
 check_absent "no {scratch} is left in the assert brief" "{scratch}" "$H_AB"
 check "the worktree goes to a defined scratch folder" "git worktree add --detach \"${TMPDIR:-/tmp}/herdr-graph/on-assert-" "$H_AB"
 

@@ -1558,13 +1558,24 @@ loop() {
 # node needs: the need's recorded ref when it is a file, else its newest report in the lane's
 # reports folder. A review of a plan reads the plan, and never searches the checkout for it.
 brief_inputs() {
-    local r="$1" n="$2" node="$3" lj="$4" need ref lines=""
-    for need in $(jq -r --arg n "$node" '.graph[$n].needs // [] | .[]' <<<"$lj"); do
+    local r="$1" n="$2" node="$3" lj="$4" need ref lines="" todo seen=" "
+    todo="$(jq -r --arg n "$node" '.graph[$n].needs // [] | .[]' <<<"$lj")"
+    # a need that is no agent node and gives no file (a pr node, a gate without a log): its own
+    # needs stand in for it, so an assert after the pr node reads the implementer's report
+    while [ -n "$todo" ]; do
+        need="${todo%%$'\n'*}"
+        [ "$need" != "$todo" ] && todo="${todo#*$'\n'}" || todo=""
+        case "$seen" in *" $need "*) continue ;; esac
+        seen="$seen$need "
         ref="$(jq -r --arg d "$need" '.nodes[$d].ref // ""' <<<"$lj")"
         if [ -z "$ref" ] || [ ! -f "$ref" ]; then
             ref="$(find "$(lane_dir "$r")/reports" -maxdepth 1 -type f -name "$n-$need-*.md" ! -name '*.brief.md' 2>/dev/null | LC_ALL=C sort | tail -1)"
         fi
-        [ -z "$ref" ] || lines="$lines- $need: $ref"$'\n'
+        if [ -n "$ref" ]; then lines="$lines- $need: $ref"$'\n'
+        elif [ -z "$(jq -r --arg d "$need" '.graph[$d].agent // ""' <<<"$lj")" ]; then
+            todo="$todo${todo:+$'\n'}$(jq -r --arg d "$need" '.graph[$d].needs // [] | .[]' <<<"$lj")"
+            todo="${todo%$'\n'}"
+        fi
     done
     [ -z "$lines" ] || printf '\n## Inputs\nRead these files first: the output of each node this one needs.\n%s' "$lines"
 }
@@ -1829,9 +1840,17 @@ start_node() {
     bf="$(lane_dir "$r")/reports/$n-$node-$(date -u +%Y%m%dT%H%M%S)"
     run="$(lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --agent "$name" --tab "$tab" --kind "$kind" --output "$bf.md" 2>/dev/null | awk '/^RUN/ {print $2}')"
     brief="$(resolve roles "$role" "$r" 2>/dev/null | cut -f1)"
+    # {base}: the branch the lane's pull request goes into (else its definition's, else origin's
+    # default, else main); {scratch}: a folder of this run outside every checkout
+    local base scratch
+    base="$(jq -r '.facts.pr.baseRefName // .definition.base // ""' <<<"$lj")"
+    [ -n "$base" ] || base="$(git -C "$r" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)" base="${base#origin/}"
+    [ -n "$base" ] || base=main
+    scratch="${TMPDIR:-/tmp}/herdr-graph/${bf##*/}"
     {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
-            sed -e "s|{node}|$node|g" -e "s|{lane}|$n|g" -e "s|{repo}|$r|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$(newest_scripts)|g"
+            sed -e "s|{node}|$node|g" -e "s|{lane}|$n|g" -e "s|{repo}|$r|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$(newest_scripts)|g" \
+                -e "s|{base}|$base|g" -e "s|{scratch}|$scratch|g"
         brief_inputs "$r" "$n" "$node" "$lj"
         post_brief "$node" "$lj"
         review_brief "$node" "$lj" "$(jq -r --arg n "$node" '.nodes[$n].start_head // ""' <<<"$(read_json "$f" 2>/dev/null)")"
