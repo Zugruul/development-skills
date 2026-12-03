@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.77.1 — 2026-12-03
+
+- fix(herdr-graph-engineering): action items no longer pile up under NEEDS YOU (#750) (`1b2eb735`)
+
 ### v0.77.0 — 2026-12-03
 
 - feat(herdr-graph-engineering): review summary table for the orchestrator and the panel (#748) (`a802a474`)
