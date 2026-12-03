@@ -58,6 +58,8 @@ export type Intent =
   | {readonly type: 'timeView'}
   /** A click on the graph tab's map │ time switch. */
   | {readonly type: 'graphView'; readonly view: 'map' | 'time'}
+  /** A click on the map layout control at the bottom of the graph tab's map (no key). */
+  | {readonly type: 'mapLayout'; readonly layout: 'auto' | 'tall' | 'wide'}
   /** v: the report tab shows mermaid drawings or their source (elsewhere it does nothing). */
   | {readonly type: 'boxes'}
   /** < >: the graph tab selects the previous or next node of the lane graph's boxes. */

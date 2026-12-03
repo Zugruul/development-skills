@@ -20,6 +20,8 @@ export interface Seg {
   readonly node?: string;
   /** A click shows only these audit entries (the observability tab's audit filter). */
   readonly filter?: 'all' | 'state' | 'nodes' | 'asks' | 'decisions' | 'merges';
+  /** A click sets the graph map's layout (the map layout control at the bottom of the graph tab). */
+  readonly layout?: 'auto' | 'tall' | 'wide';
 }
 
 export type Line = readonly Seg[];

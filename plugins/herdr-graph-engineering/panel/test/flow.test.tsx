@@ -10,11 +10,11 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {flowOf, mapLines, roundsLines, roundsTitle, whyLines, wideFits} from '../src/model/flow.js';
 import {timeLines} from '../src/model/time-lines.js';
-import {detailLines} from '../src/model/detail-lines.js';
+import {detailLines, mapLayoutLine} from '../src/model/detail-lines.js';
 import {lineText, type Line} from '../src/model/lines.js';
 import type {Lane} from '../src/model/types.js';
 import {parseView} from '../src/source/parse-view.js';
-import {readGraphView, uiStatePath, writeGraphView} from '../src/source/ui-state.js';
+import {readGraphView, readMapLayout, uiStatePath, writeGraphView, writeMapLayout} from '../src/source/ui-state.js';
 import {INITIAL, update, type Context, type PanelState} from '../src/state/update.js';
 import {keyToIntent} from '../src/input/keys.js';
 import type {Key} from 'ink';
@@ -315,7 +315,7 @@ test('D7: the view comes back from the state file; a missing or broken file give
   assert.equal(readGraphView(path), 'map', 'missing');
   writeGraphView(path, 'time');
   assert.equal(readGraphView(path), 'time');
-  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {graph_view: 'time'});
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {graph_view: 'time', map_layout: 'auto'});
   assert.deepEqual(readdirSync(join(dir, 'herdr-graph')), ['panel-ui.json'], 'no temporary file left');
   writeFileSync(path, '{broken');
   assert.equal(readGraphView(path), 'map', 'broken');
@@ -455,4 +455,88 @@ test('time view: 12 reviewers, 30 reviews (3 by u0): a point at each review, the
   assert.doesNotMatch(all(now), /fetched reviews drawn/);
   const old = one(entry({}, {}, {reviews}));
   assert.match(all(old), /10 of 30 fetched reviews drawn · the latest of each reviewer only/);
+});
+
+// ---- the map layout control (auto, tall, wide): a click at the bottom of the map, no key ----
+
+const isWide = (lines: readonly Line[]): boolean => /^QUEUED\b/m.test(text(lines.slice(0, 2)));
+
+test('map layout auto (the default) picks by the width as before; tall forces the tall map in a wide detail', () => {
+  const lane = one(entry());
+  assert.equal(INITIAL.mapLayout, 'auto');
+  assert.deepEqual(mapLines(lane, NOW, 124, 30, -1, 'auto'), mapLines(lane, NOW, 124, 30));
+  assert.ok(isWide(mapLines(lane, NOW, 124, 30, -1, 'auto')), 'auto at 124: wide');
+  assert.ok(!isWide(mapLines(lane, NOW, 48, 40, -1, 'auto')), 'auto at 48: tall');
+  const tall = mapLines(lane, NOW, 124, 30, -1, 'tall');
+  assert.ok(!isWide(tall), 'tall at 124: no ruler');
+  assert.match(text(tall), /▶ now/);
+  assert.ok(!wideFits(lane, 124, 'tall'));
+  for (const l of tall) assert.ok(lineText(l).length <= 124);
+});
+
+test('map layout wide in a narrow detail (48 columns): the wide map, its lines cut at the width, never wrapped', () => {
+  const lane = one(entry());
+  assert.ok(wideFits(lane, 48, 'wide'));
+  const wide = mapLines(lane, NOW, 48, 40, -1, 'wide');
+  assert.ok(isWide(wide), 'the ruler of lane states on the first line');
+  assert.match(text(wide), /^NOW /m);
+  assert.match(lineText(wide[0] ?? []), /map │ time$/, 'the map │ time switch stays at the right edge');
+  assert.equal(lineText(wide[0] ?? []).length, 48);
+  for (const l of wide) assert.ok(lineText(l).length <= 48, `fits 48: "${lineText(l)}"`);
+  // the same lines as the wide map, no extra wrapped lines
+  assert.equal(wide.length, mapLines(lane, NOW, 124, 30, -1, 'wide').length);
+  for (const width of [20, 30]) for (const l of mapLines(lane, NOW, width, 40, -1, 'wide')) assert.ok(lineText(l).length <= width);
+});
+
+test('map layout control: the last line of the map view, current choice highlighted; not in the time view', () => {
+  const lane = one(entry());
+  const map = detailLines(lane, 'graph', NOW, 48, 0, {graphView: 'map', height: 40, mapLayout: 'tall'});
+  assert.equal(lineText(map[map.length - 1] ?? []), 'map layout: auto  [tall]  wide');
+  assert.ok((map[map.length - 1] ?? []).some((s) => s.text === '[tall]' && s.inverse && s.layout === 'tall'), 'the current choice is inverted');
+  // an 11-column detail wraps it: every line fits
+  for (const l of detailLines(lane, 'graph', NOW, 11, 0, {graphView: 'map', height: 40}).slice(-3)) assert.ok(lineText(l).length <= 11);
+  assert.ok(mapLayoutLine('auto').some((s) => s.text === '[auto]' && s.inverse));
+  const time = text(detailLines(lane, 'graph', NOW, 48, 0, {graphView: 'time', height: 40}));
+  assert.doesNotMatch(time, /map layout:/);
+});
+
+test('map layout control: a click on each choice sets the layout and asks to save it; a click on the current one does nothing', () => {
+  const lane = one(entry());
+  const ctx = {...ctxFor(lane, 48, 36), now: NOW};
+  const rows = 36;
+  let s: PanelState = {...INITIAL, mode: 'detail', tab: 'graph', cursorId: 'L'};
+  for (const layout of ['tall', 'wide', 'auto'] as const) {
+    const lines = detailLines(lane, 'graph', NOW, 48, 0, {graphView: 'map', mapLayout: s.mapLayout, height: rows, station: s.station});
+    const scroll = Math.max(0, lines.length - rows);
+    s = {...s, detailScroll: scroll};
+    const at = lines.length - 1;
+    const col = lineText(lines[at] ?? []).indexOf(layout === s.mapLayout ? `[${layout}]` : layout) + 1;
+    const [next, eff] = update(s, {type: 'click', line: 3 + at - scroll, col}, ctx);
+    assert.equal(next.mapLayout, layout, `click on ${layout}`);
+    assert.deepEqual(eff, {type: 'saveLayout', layout});
+    const [same, none] = update(next, {type: 'click', line: 3 + at - scroll, col}, ctx);
+    assert.equal(same.mapLayout, layout);
+    assert.equal(none, null);
+    s = next;
+  }
+});
+
+test('map layout: saved and read back, the graph view kept beside it; missing, broken or invalid gives auto', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'panel-ui-'));
+  const path = uiStatePath({XDG_STATE_HOME: dir});
+  assert.equal(readMapLayout(path), 'auto', 'missing');
+  writeGraphView(path, 'time');
+  writeMapLayout(path, 'wide');
+  assert.equal(readMapLayout(path), 'wide');
+  assert.equal(readGraphView(path), 'time', 'the view is kept');
+  writeGraphView(path, 'map');
+  assert.equal(readMapLayout(path), 'wide', 'the layout is kept');
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {graph_view: 'map', map_layout: 'wide'});
+  assert.deepEqual(readdirSync(join(dir, 'herdr-graph')), ['panel-ui.json'], 'no temporary file left');
+  writeFileSync(path, '{"map_layout": "diagonal"}');
+  assert.equal(readMapLayout(path), 'auto', 'invalid');
+  writeFileSync(path, '{broken');
+  assert.equal(readMapLayout(path), 'auto', 'broken');
+  writeFileSync(path, '["wide"]');
+  assert.equal(readMapLayout(path), 'auto', 'not an object');
 });
