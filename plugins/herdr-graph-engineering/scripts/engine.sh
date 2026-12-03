@@ -593,7 +593,7 @@ close_on_merge() {
 # .queue.error and printed as a DO line; the tick does not try again until a new start condition
 # (lane.sh set --key after) clears it. Returns 0 when the lane started, 1 when it waits.
 start_queued() {
-    local r="$1" f="$2" lj n cond err live chk why br co kind ent out ws first base qpath
+    local r="$1" f="$2" lj n cond err live chk why br co kind ent out ws first base qpath cur
     local cargs=()
     lj="$(read_json "$f" 2>/dev/null)" || return 1
     n="$(jq -r .lane <<<"$lj")"
@@ -610,6 +610,13 @@ start_queued() {
     chk="$(start_cond_check "$r" "$cond" "$live")"
     case "$chk" in "met "*) why="${chk#met }" ;; *) printf 'WAIT %s queued: %s\n' "$n" "${chk#wait }"; return 1 ;; esac
     command -v herdr >/dev/null 2>&1 || { printf 'WAIT %s queued: %s, but herdr is not available\n' "$n" "$why"; return 1; }
+    # the condition read again just before the worktree: a lane.sh set --key after since this
+    # tick's read wins (the move below checks it once more, under the lane lock)
+    cur="$(read_json "$f" 2>/dev/null | jq -r '.queue.after // "user"')"
+    if [ "$cur" != "$cond" ]; then
+        printf 'WAIT %s queued: the start condition changed to %s while it started; next: the next tick\n' "$n" "$cur"
+        return 1
+    fi
     br="$(jq -r '.branch // ""' <<<"$lj")"
     [ -n "$br" ] || { lane_sh set --repo "$r" --lane "$n" --key queue_error --value "the lane has no branch" >/dev/null; printf 'DO %s start-queued; why: the lane has no branch\n' "$n"; return 1; }
     base="$(jq -r '.queue.base // ""' <<<"$lj")" qpath="$(jq -r '.queue.path // ""' <<<"$lj")"
@@ -643,7 +650,15 @@ start_queued() {
     fi
     lane_sh set --repo "$r" --lane "$n" --key workspace --value "$ws" >/dev/null
     first="$(jq -r "$STATE_JQ"' node_state | if IN("planning", "working", "reviewing") then . else "working" end' <<<"$lj")"
-    lane_sh transition --repo "$r" --lane "$n" --to "$first" --reason "start condition holds: $why" >/dev/null || return 1
+    if ! out="$(lane_sh transition --repo "$r" --lane "$n" --to "$first" --reason "start condition holds: $why" --if-after "$cond" 2>&1)"; then
+        # the condition changed after this tick read it: the worktree stays owned, the next tick
+        # reads the new condition (and opens that worktree when it holds)
+        case "$out" in
+            *"start condition is "*) cur="${out#*start condition is }"; printf 'WAIT %s queued: the start condition changed to %s while it started; next: the next tick\n' "$n" "${cur%% now*}" ;;
+            *) printf 'WAIT %s queued: %s; next: the next tick\n' "$n" "$(head -1 <<<"$out")" ;;
+        esac
+        return 1
+    fi
     printf 'DID %s queued lane started: %s\n' "$n" "$why"
     MOVED=1
     return 0
