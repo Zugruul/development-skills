@@ -67,6 +67,8 @@ unconfirmed() { # why
 }
 sent() { # how, what Herdr showed
     printf 'SENT %s bytes of %s to %s (%s, 1 submit); %s\n' "$bytes" "$file" "$agent" "$1" "$2"
+    # the agent took this later text, so it took an earlier queued steer too (Addition 13)
+    rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/steers/${agent:?}.json" 2>/dev/null
     exit 0
 }
 # a steer to a working agent: when its client shows the text as queued (it reads it only after its

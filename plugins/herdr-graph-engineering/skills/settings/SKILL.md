@@ -182,7 +182,7 @@ Auto-close is **off by default**. A setting persists across sessions and compact
 
 With auto-close off, a lane closes only on the user's yes (`engine.sh close --yes`). No setting force-closes a lane: only the user's explicit word, through the `force-close-lane` skill (`engine.sh close --force --yes`).
 
-An investigate lane never closes by itself, even with auto-close on: it goes to DONE and waits for the user to close it and dispose of its agent (`engine.sh close --yes`), so its report and agent stay at hand for questions.
+An investigate lane never closes by itself, even with auto-close on: it goes to DONE and waits for the user to close it and dispose of its agent (`engine.sh close --yes`), so its report and agent stay at hand for questions. The same holds for any lane whose only done check is `report` and that has no pull request (a plan or a custom plan-only pattern).
 
 ## `auto-update`: Auto-update
 

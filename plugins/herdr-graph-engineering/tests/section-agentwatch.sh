@@ -25,8 +25,14 @@ mkdir -p "$A_STEERS"
 jq -cn --argjson t "$(date +%s)" '{agent: "claude-aw-impl", at: $t, file: "steer.md"}' >"$A_STEERS/claude-aw-impl.json"
 check_absent "a steer queued just now: nothing" "steer-unread" "$(aw engine tick --repo "$A_REPO" --lane aw)"
 A_SKEW=601
+aagent working "$CALL"$'\n  Press up to edit queued messages'
 out="$(aw engine tick --repo "$A_REPO" --lane aw)"
 check "unread for 10 minutes: one DO line" "DO aw steer-unread: claude-aw-impl (impl) has not read the steer queued 10 min ago" "$out"
+aagent working "$CALL"
+out="$(aw engine tick --repo "$A_REPO" --lane aw)"
+check_absent "Addition 13: a working agent whose screen no longer shows it queued took it: no DO line" "steer-unread" "$out"
+check "and the steer is forgotten while it works on" "gone" "$([ -f "$A_STEERS/claude-aw-impl.json" ] && echo kept || echo gone)"
+jq -cn --argjson t "$(date +%s)" '{agent: "claude-aw-impl", at: $t, file: "steer.md"}' >"$A_STEERS/claude-aw-impl.json"
 aagent idle "$CALL"
 A_SKEW=0
 aw engine tick --repo "$A_REPO" --lane aw >/dev/null
