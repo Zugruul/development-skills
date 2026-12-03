@@ -86,6 +86,80 @@ test('golden: a chain, left to right', () => {
   ]);
 });
 
+test("golden: fork and join", () => {
+  assert.deepEqual(draw("graph TD\n a --> b\n a --> c\n b --> d\n c --> d"), [
+    "    ┌───┐",
+    "    │ a │",
+    "    └─┬─┘",
+    "  ┌───┴──┐",
+    "  ▼      ▼",
+    "┌───┐  ┌───┐",
+    "│ b │  │ c │",
+    "└─┬─┘  └─┬─┘",
+    "  └───┬──┘",
+    "      ▼",
+    "    ┌───┐",
+    "    │ d │",
+    "    └───┘",
+  ]);
+});
+
+test("golden: a cycle", () => {
+  assert.deepEqual(draw("graph TD\n a --> b\n b --> c\n c --> a"), [
+    "   ┌───┐",
+    "   │ a │",
+    "   └─┬─┘",
+    "     │",
+    "     ▼",
+    "   ┌───┐",
+    "   │ b │",
+    "   └─┬─┘",
+    "     │",
+    "     ▼",
+    "┌────────┐",
+    "│ c      │",
+    "│ ↺ to a │",
+    "└────────┘",
+  ]);
+});
+
+test("golden: labels", () => {
+  assert.deepEqual(draw("graph TD\n a -->|yes| b\n a -- no --> c"), [
+    "    ┌───┐",
+    "    │ a │",
+    "    └─┬─┘",
+    "  ┌───┴──┐",
+    " yes    no",
+    "  ▼      ▼",
+    "┌───┐  ┌───┐",
+    "│ b │  │ c │",
+    "└───┘  └───┘",
+  ]);
+});
+
+test("golden: a subgraph", () => {
+  assert.deepEqual(draw("graph TD\n x --> a\n subgraph G [Build]\n a --> b\n end"), [
+    "        ┌───┐",
+    "        │ x │",
+    "        └─┬─┘",
+    "          │",
+    "          │",
+    "┌─ Build ─│─────┐",
+    "│         ▼     │",
+    "│       ┌───┐   │",
+    "│       │ a │   │",
+    "│       └─┬─┘   │",
+    "│         │     │",
+    "│         │     │",
+    "│         │     │",
+    "│         ▼     │",
+    "│       ┌───┐   │",
+    "│       │ b │   │",
+    "│       └───┘   │",
+    "└───────────────┘",
+  ]);
+});
+
 test('bottom up and right to left: the heads point the other way', () => {
   const bt = draw('graph BT\n a --> b');
   assert.ok(rowOf(bt, /│ b │/) < rowOf(bt, /│ a │/), `b above a:\n${bt.join('\n')}`);
