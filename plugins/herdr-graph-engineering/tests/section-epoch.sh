@@ -50,6 +50,12 @@ for f in "$PLUGIN"/scripts/*.sh; do
     case "$P_READONLY" in *" $s "*) continue ;; esac
     if awk '!/^[[:space:]]*#/ && /(^|[[:space:];&|])epoch_guard( --hook)?([[:space:];]|$)/ { f = 1 } END { exit !f }' "$f"; then n=1; else n=0; fi
     check_rc "epoch: $s.sh calls epoch_guard" 1 "$n"
+    # a script that calls the guard must load it (a source line, not a comment): else the call
+    # prints "command not found" and the fence never runs
+    if [ "$n" = 1 ]; then
+        if grep -Eq '^[[:space:]]*(\.|source)[[:space:]]+".*/src/(common|epoch)\.sh"' "$f"; then n=1; else n=0; fi
+        check_rc "epoch: $s.sh sources src/common.sh or src/epoch.sh" 1 "$n"
+    fi
 done
 
 # The guard in action: with a later epoch, nothing is written and Herdr gets no call.
