@@ -35,6 +35,8 @@ interface Props {
   /** The graph tab's view (t) and the lanes shown (the slow-node median). */
   readonly graphView?: GraphView;
   readonly peers?: readonly Lane[];
+  /** The report tab shows mermaid source, not drawings (v). */
+  readonly mermaidSource?: boolean;
 }
 
 const NO_PEERS: readonly Lane[] = [];
@@ -72,9 +74,9 @@ function ActionBar({lane, narrow, pending, outcomes, width, offset}: {readonly l
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 
 /** One lane: header, tabs, a scrolling window of the tab's lines, and the action bar. */
-export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = 0, report = null, graphView = 'nodes', peers = NO_PEERS, real = NO_REAL}: Props) {
-  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, peers, report, real, pending, outcomes}) : []),
-    [lane, tab, now, width, fileCursor, graphView, peers, report, real, pending, outcomes]);
+export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = 0, report = null, graphView = 'nodes', mermaidSource = false, peers = NO_PEERS, real = NO_REAL}: Props) {
+  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mermaidSource, peers, report, real, pending, outcomes}) : []),
+    [lane, tab, now, width, fileCursor, graphView, mermaidSource, peers, report, real, pending, outcomes]);
   if (!lane) return <Box width={width} height={height}><Text color={theme.grey}>Select a lane to see its detail.</Text></Box>;
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">

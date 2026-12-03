@@ -91,14 +91,14 @@ test('bottom up and right to left: the heads point the other way', () => {
   assert.ok(rowOf(bt, /│ b │/) < rowOf(bt, /│ a │/), `b above a:\n${bt.join('\n')}`);
   assert.ok(bt.some((l) => l.includes('▲')), 'an up head');
   const rl = draw('graph RL\n a --> b');
-  assert.ok(rl.some((l) => /│ b │.*◀.*│ a │/.test(l)), `b left of a:\n${rl.join('\n')}`);
+  assert.ok(rl.some((l) => /│ b │◀─*┤ a │/.test(l)), `b left of a:\n${rl.join('\n')}`);
 });
 
-test('fork and join: one exit splits, two heads, one join', () => {
+test('fork and join: one exit splits, two links join into one head', () => {
   const t = draw('graph TD\n a --> b\n a --> c\n b --> d\n c --> d');
   for (const id of ['a', 'b', 'c', 'd']) assert.equal(t.filter((l) => l.includes(`│ ${id} │`)).length, 1, `${id} once:\n${t.join('\n')}`);
   assert.ok(t.some((l) => l.includes('┴')), `the fork splits:\n${t.join('\n')}`);
-  assert.equal(t.join('\n').split('▼').length - 1, 4, 'four heads');
+  assert.equal(t.join('\n').split('▼').length - 1, 3, `two heads under a, one shared head into d:\n${t.join('\n')}`);
   const b = rowOf(t, /│ b │/);
   assert.ok(t[b]?.includes('│ c │'), 'b and c on one row');
 });
@@ -133,7 +133,7 @@ test('shapes: round, diamond and stadium boxes', () => {
 
 test('a subgraph is a titled frame', () => {
   const t = draw('graph TD\n x --> a\n subgraph G [Build]\n a --> b\n end');
-  assert.ok(t.some((l) => /┌─ Build ─*┐/.test(l)), `frame title:\n${t.join('\n')}`);
+  assert.ok(t.some((l) => /┌─ Build ─.*┐/.test(l)), `frame title (the link into a crosses its border):\n${t.join('\n')}`);
   const top = rowOf(t, /Build/);
   assert.ok(top > rowOf(t, /│ x │/) && top < rowOf(t, /│ a │/), 'the frame starts under x, above a');
 });
@@ -148,7 +148,7 @@ test('fit: LR wider than the pane is drawn top down; still too wide is a list', 
   const fan = `graph TD\n root --> ${Array.from({length: 12}, (_, i) => `child${i}`).join(' & ')}`;
   const list = draw(fan, 40);
   assert.ok(widest(list) <= 40, list.join('\n'));
-  assert.match(list[0] ?? '', /too wide for 40 columns: shown as a list/);
+  assert.match(list.slice(0, 2).join(' ').replace(/\s+/g, ' '), /too wide for 40 columns: shown as a list/);
   assert.ok(list.some((l) => l.includes('root → child0, child1')), list.join('\n'));
 });
 
