@@ -405,7 +405,7 @@ test('a long link label is never cut: forward links fall back to the list, cycle
   assert.ok(!cyc.join('\n').includes('…'), `no cut note:\n${cyc.join('\n')}`);
   assert.ok(joined.replace(/\s+/g, '').includes('↺toa(abcdefghijklmnopqrstUV)'), `the whole cycle note:\n${cyc.join('\n')}`);
   const cyc2 = draw('graph TD\n a --> b\n a --> c\n b -->|abcdefghijklmnopqrstONE| a\n c -->|abcdefghijklmnopqrstTWO| a').join('\n');
-  assert.ok(cyc2.replace(/[│\s]+/g, '').includes('ONE)') && cyc2.replace(/[│\s]+/g, '').includes('TWO)'), `shared-prefix cycle notes stay apart:\n${cyc2}`);
+  assert.ok(cyc2.includes('abcdefghijklmnopqrstONE') && cyc2.includes('abcdefghijklmnopqrstTWO') && !cyc2.includes('…'), `shared-prefix cycle notes stay apart:\n${cyc2}`);
   // a short label still draws on its link
   assert.ok(draw('graph TD; a -->|yes| b').some((l) => l.includes('yes') && !l.includes('list')));
 });

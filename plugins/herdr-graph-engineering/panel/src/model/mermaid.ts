@@ -252,21 +252,27 @@ interface Box {
 
 interface Link { readonly from: number; readonly to: number; readonly edge: GEdge; readonly first: boolean; readonly last: boolean }
 
-/** A label's lines: at most TEXT_LINES of TEXT_MAX columns; more ends in …. */
-function boxText(text: string): string[] {
+/** A text wrapped by words into lines of at most `max` columns; a longer word is split; nothing is dropped. */
+function wrapWords(text: string, max: number): string[] {
   const out: string[] = [];
   for (const raw of cleanText(text).split('\n')) {
     let line = '';
     for (const word of raw.split(/\s+/).filter(Boolean)) {
       for (let w = word; w;) {
-        if (!line && w.length > TEXT_MAX) { out.push(w.slice(0, TEXT_MAX)); w = w.slice(TEXT_MAX); continue; }
-        if (line && line.length + 1 + w.length > TEXT_MAX) { out.push(line); line = ''; continue; }
+        if (!line && w.length > max) { out.push(w.slice(0, max)); w = w.slice(max); continue; }
+        if (line && line.length + 1 + w.length > max) { out.push(line); line = ''; continue; }
         line = line ? `${line} ${w}` : w;
         w = '';
       }
     }
     if (line || !out.length) out.push(line);
   }
+  return out;
+}
+
+/** A label's lines: at most TEXT_LINES of TEXT_MAX columns; more ends in …. */
+function boxText(text: string): string[] {
+  const out = wrapWords(text, TEXT_MAX);
   if (out.length <= TEXT_LINES) return out;
   const last = out[TEXT_LINES - 1] ?? '';
   return [...out.slice(0, TEXT_LINES - 1), `${last.slice(0, TEXT_MAX - 1)}…`];
@@ -424,7 +430,8 @@ function layout(g: Graph, dir: Dir): {lines: Line[]; width: number; notes: Line[
   const byId = new Map(g.nodes.map((n, k) => [n.id, k]));
   const text = (id: string): string => (g.nodes[byId.get(id) ?? -1]?.text ?? id).split('\n')[0] ?? id;
   const notes = new Map<string, string[]>();
-  for (const e of back) notes.set(e.from, [...(notes.get(e.from) ?? []), fitText(`↺ ${linkSymbol(e) === '→' ? 'to' : linkSymbol(e)} ${cleanText(text(e.to))}${e.label ? ` (${cleanText(e.label)})` : ''}`, TEXT_MAX)]);
+  // a note keeps its whole text (wrapped over lines), so two labels with one prefix never read the same
+  for (const e of back) notes.set(e.from, [...(notes.get(e.from) ?? []), ...wrapWords(`↺ ${linkSymbol(e) === '→' ? 'to' : linkSymbol(e)} ${cleanText(text(e.to))}${e.label ? ` (${cleanText(e.label).replace(/\n/g, ' ')})` : ''}`, TEXT_MAX)]);
 
   // boxes: one a node, then the dummies of long links
   const boxes: Box[] = g.nodes.map((n) => {
@@ -532,7 +539,9 @@ function layout(g: Graph, dir: Dir): {lines: Line[]; width: number; notes: Line[
   for (const b of boxes) b.pos -= minPos;
 
   // positions along: a band a layer, then a gap of rows (or columns) for the links
-  const labelOf = (l: Link): string => (l.last && l.edge.label ? fitText(cleanText(l.edge.label).replace(/\n/g, ' '), EDGE_LABEL_MAX) : '');
+  // a label too long for its link is never cut (two labels with one prefix would read the same): the list shows it whole
+  const labelOf = (l: Link): string => (l.last && l.edge.label ? cleanText(l.edge.label).replace(/\n/g, ' ') : '');
+  if (links.some((l) => labelOf(l).length > EDGE_LABEL_MAX)) return {fail: `a link label over ${EDGE_LABEL_MAX} columns`};
   const bandStart: number[] = [];
   const bandSize: number[] = [];
   // a row (or column) before the tracks: for a frame's border, and for a mark at a link's start
