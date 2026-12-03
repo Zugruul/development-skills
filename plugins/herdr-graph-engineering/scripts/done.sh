@@ -19,6 +19,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/defn.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="done.sh show [--repo DIR] | reapply --lane L [--file F] | ready --lane L | set --level session|repo|team|user --file F [--confirm] [--repo DIR] | clear --level session|repo|team|user [--repo DIR]"
 cmd="${1:-}"

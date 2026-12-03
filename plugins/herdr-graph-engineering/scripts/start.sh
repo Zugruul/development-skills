@@ -14,6 +14,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 scratch="" session=""
 while [ $# -gt 0 ]; do

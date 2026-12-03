@@ -23,6 +23,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/herdr.sh
 . "$HERE/src/herdr.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="brief.sh send --agent A [--pane P] --file F [--steer]"
 MAX="${HERDR_GRAPH_PROMPT_MAX:-100000}"

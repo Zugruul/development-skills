@@ -49,6 +49,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/result.sh"
 # shellcheck source=src/gatefile.sh
 . "$HERE/src/gatefile.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="drift.sh [--repo DIR]... [--quiet] [--max-age S] [--gate-stall M]"
 args=() quiet=0 max_age=0

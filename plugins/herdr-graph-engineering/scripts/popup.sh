@@ -14,6 +14,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/style.sh
 . "$HERE/src/style.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 mode="${1:-${HERDR_PLUGIN_ENTRYPOINT_ID:-}}"
 lane="${GRAPH_LANE:-}" repo="${GRAPH_REPO:-}"

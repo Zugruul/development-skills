@@ -31,6 +31,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/panes.sh"
 # shellcheck source=src/events.sh
 . "$HERE/src/events.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+case " $* " in *" --hook "*) epoch_guard --hook ;; *) epoch_guard ;; esac
 
 session="" hook=0 client=claude parent=""
 while [ $# -gt 0 ]; do

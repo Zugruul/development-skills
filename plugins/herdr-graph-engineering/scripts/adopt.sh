@@ -19,6 +19,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="adopt.sh --agent A --idea T --access read|write [--lane L] [--repo DIR] | adopt.sh --protocol --lane L [--repo DIR]"
 agent="" idea="" access="" lane="" repo="" session="" protocol=0

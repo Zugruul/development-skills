@@ -31,6 +31,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/afk.sh"
 # shellcheck source=src/goalline.sh
 . "$HERE/src/goalline.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+case " $* " in *" --hook "*) epoch_guard --hook ;; *) epoch_guard ;; esac
 
 USAGE="resume.sh --settings [--session NAME] | [--session NAME] [--repo DIR]... [--fetch] [--out FILE] | --hook pre-compact|session-start"
 session="" repos="" fetch=0 out="" hook="" settings=0

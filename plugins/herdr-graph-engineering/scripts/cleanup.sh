@@ -17,6 +17,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/afk.sh"
 # shellcheck source=src/lost.sh
 . "$HERE/src/lost.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 # afk_checks REPO LANE: 0 when all nine conditions of an AFK worktree removal hold, else the first
 # that does not as one AFK WAIT line (the lane then waits for the user). engine.sh close checks the

@@ -32,6 +32,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/gatefile.sh
 . "$HERE/src/gatefile.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="gate.sh [--wait | --collect | --detach] --lane L --node N [--pane PANE] [--repo DIR] [--timeout SECONDS]"
 repo="$(pwd)" lane="" node="" pane="" timeout=1800 run="" mode=start detach=0

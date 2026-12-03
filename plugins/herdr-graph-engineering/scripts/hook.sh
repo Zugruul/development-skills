@@ -38,6 +38,8 @@ export HERDR_GRAPH_PANEL=1
 . "$HERE/src/result.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard --hook
 event="${1:-}"
 input="$(cat 2>/dev/null)"
 for t in jq yq git; do command -v "$t" >/dev/null 2>&1 || exit 0; done
@@ -103,6 +105,9 @@ orchestrator_hook() {
     local session list how
     session="$(cat "$panes/$key.orch" 2>/dev/null)"
     [ -n "$session" ] || return 0
+    # the session records the version of the plugin whose hooks run in this chat (session.sh stamp)
+    [ "$(session_json "$session" | jq -r '.plugin_version // ""')" = "$(plugin_version)" ] ||
+        bash "$HERE/session.sh" stamp --session "$session" >/dev/null 2>&1
     case "$event" in
         stop)
             [ "$(field '.stop_hook_active // false')" != true ] || return 0

@@ -26,6 +26,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/result.sh
 . "$HERE/src/result.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 # an agent started on an older copy of the plugin reports through the newest installed one
 if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then

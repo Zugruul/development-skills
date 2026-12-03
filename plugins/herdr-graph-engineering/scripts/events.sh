@@ -36,6 +36,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="events.sh log|watch|hook [add|list|remove|log] [--session S] [--repo R] [--lane L] [--node N] [--reason R] [--kind K] [--json] [--last N] [--from-start] [--count N] [--timeout S] [--name NAME] [--command CMD] (see the header of events.sh)"
 cmd="${1:-}"

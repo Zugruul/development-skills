@@ -18,6 +18,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="reopen.sh --lane L --agent NAME [--repo DIR] [--pane P]"
 repo="$(pwd)" lane="" name="" pane=""

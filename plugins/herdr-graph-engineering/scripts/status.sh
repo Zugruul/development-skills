@@ -30,6 +30,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/style.sh"
 # shellcheck source=src/goalline.sh
 . "$HERE/src/goalline.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 mode="text" repos="" cached=0 nogh=--no-gh wait=--wait waitset=0
 while [ $# -gt 0 ]; do

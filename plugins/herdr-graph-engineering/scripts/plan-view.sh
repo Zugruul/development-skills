@@ -28,6 +28,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="plan-view.sh newest|render|question|open md|html|answer --lane L --dir D [--no-retry] [--plain] [--text T]"
 cmd="${1:-}"

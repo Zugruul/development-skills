@@ -87,6 +87,9 @@
 #   session.sh rename-lane --repo R --lane OLD --to NEW   in every session file: the lane's settings
 #                                         (keyed by repository and lane) move to its new name (lane.sh rename)
 #   session.sh find --pane P              the session whose pane is P (exit 1 when none)
+#   session.sh stamp                      record this plugin's version in the session file (the client
+#                                         hook runs it when the recorded one differs)
+# Every write records plugin_version: the version of the plugin copy that wrote the file last.
 # Exit codes: 0 ok, 1 error or not found, 2 usage, 6 no session or no such item.
 # shellcheck disable=SC2016
 set -uo pipefail
@@ -97,8 +100,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/panes.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
-USAGE="session.sh set|add|del|show|path|find|rename-lane|migrate-queued|setting|afk|autoask|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
@@ -169,9 +174,9 @@ update() { # jq program, extra jq args...
     lock_in "$dir"
     [ -f "$file" ] && cur="$(read_json "$file")"
     [ -n "$cur" ] && [ "$cur" != null ] || cur='{}'
-    out="$(jq -c --arg now "$(now)" --arg s "$session" "$@" \
+    out="$(jq -c --arg now "$(now)" --arg s "$session" --arg pv "$(plugin_version)" "$@" \
         '{session: $s, orchestrator: "", pane: "", scratch: "", feedback: "off", next_id: 1, needs: [], standing: [], queued: [], renames: [], notes: [], files: []} + .
-         | '"$prog"' | .updated = $now' <<<"$cur")" || die "could not update $file"
+         | '"$prog"' | .updated = $now | .plugin_version = $pv' <<<"$cur")" || die "could not update $file"
     printf '%s' "$out" | write_yaml "$file"
     unlock
 }
@@ -378,6 +383,10 @@ autoupdate)
             [ -n "$root" ] || session_json "$session" | jq -r '((.autoupdate.repos // {}) | to_entries[] | "  repository \(.key): \(.value)")' ;;
         *) usage "session.sh autoupdate on|off|status [--repo DIR]" ;;
     esac ;;
+stamp)
+    [ -f "$file" ] || die "NO SESSION: $session" 6
+    update '.'
+    printf 'STAMPED %s plugin_version = %s\n' "$session" "$(plugin_version)" ;;
 find)
     [ -n "$pane" ] || usage "session.sh find --pane P"
     for f in "$dir"/*.yaml; do

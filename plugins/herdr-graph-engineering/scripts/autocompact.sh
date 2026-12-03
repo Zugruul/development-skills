@@ -26,6 +26,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="autocompact.sh [print] [--pct N] [--window TOKENS] [--dir DIR] [--write] | check [--pct N] | on [N] [--dir DIR] | off [--dir DIR] | status [--dir DIR]"
 VAR=CLAUDE_AUTOCOMPACT_PCT_OVERRIDE

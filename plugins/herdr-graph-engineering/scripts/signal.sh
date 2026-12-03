@@ -12,6 +12,10 @@
 # leaves at once; on this path no engine.sh tick waits for the tick lock (HERDR_GRAPH_EVENT).
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "${1:-}" = herdr ] || { echo "usage: signal.sh herdr" >&2; exit 2; }
+# the storage epoch fence: a hook acts on nothing in a storage this release does not know
+# shellcheck source=src/epoch.sh
+. "$HERE/src/epoch.sh"
+epoch_guard --hook
 state="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
 compgen -G "$state/sessions/*.yaml" >/dev/null || exit 0
 ev="${HERDR_PLUGIN_EVENT_JSON:-}"

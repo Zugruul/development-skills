@@ -38,6 +38,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/state.sh"
 # shellcheck source=src/done.sh
 . "$HERE/src/done.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune | --superseded] [--session S] [--entry N] [--force]"
 repo="$(pwd)" lane="" yes=0 session="" entry="" com=0 prune="" force=0
