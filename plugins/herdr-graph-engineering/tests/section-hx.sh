@@ -120,12 +120,22 @@ for f in "$PLUGIN"/scripts/src/*.sh; do [ "${f##*/}" = herdr.sh ] || hx_files+=(
 bare="$(hx_lint "${hx_files[@]}")"
 check_eq "hx lint: no bare herdr call in scripts/ (use hx from src/herdr.sh)" "" "$bare"
 
-# The panel (TypeScript) runs herdr in 4 places; its adapter needs a rebuilt bundle (npm in panel/)
-# and is a follow-up of phase P1. Until then no new bare call may join them.
-pbare="$(grep -rnoE "run\\(('|\")herdr('|\"), \\[('|\")[a-z-]+('|\"), ('|\")[a-z-]+" "$PLUGIN/panel/src" | sed -E "s#^$PLUGIN/##; s#:[0-9]+:#: #" | sort)"
-check_eq "hx lint: the panel runs herdr only in the 4 known places (agent focus, agent prompt)" "panel/src/source/effects.ts: run('herdr', ['agent', 'focus
-panel/src/source/effects.ts: run('herdr', ['agent', 'prompt
-panel/src/source/effects.ts: run('herdr', ['agent', 'prompt
-panel/src/source/effects.ts: run('herdr', ['agent', 'prompt" "$pbare"
+# The panel (TypeScript) runs every Herdr call through scripts/hx.sh (epoch fence, then hx), never
+# herdr itself: no spawn or run of herdr in panel/src (review of #762, finding 1).
+pbare="$(grep -rnE "(run|spawn|execFile|execFileSync|spawnSync)\\(('|\")herdr('|\")" "$PLUGIN/panel/src" | sed -E "s#^$PLUGIN/##")"
+check_eq "hx lint: the panel runs no bare herdr (it uses scripts/hx.sh)" "" "$pbare"
+check "hx lint: the panel's Herdr calls go through hx.sh" "script('hx.sh'" "$(cat "$PLUGIN/panel/src/source/effects.ts")"
+
+# scripts/hx.sh: the command form of hx for the panel. The fence first, then hx.
+out="$(env -i PATH="$HX_T/bin:/usr/bin:/bin" HOME="$HX_T" XDG_STATE_HOME="$HX_T/state" HERDR_GRAPH_SOCKET=/run/pin.sock bash "$PLUGIN/scripts/hx.sh" agent focus a 2>&1)"; rc=$?
+check_rc "hx.sh: runs herdr in epoch 1" 0 "$rc"
+check "hx.sh: uses the pinned endpoint" "HERDR_SOCKET_PATH=/run/pin.sock" "$out"
+check "hx.sh: passes the arguments" "ARG focus" "$out"
+mkdir -p "$HX_T/state/herdr-graph" && printf '2\n' >"$HX_T/state/herdr-graph/epoch"
+out="$(env -i PATH="$HX_T/bin:/usr/bin:/bin" HOME="$HX_T" XDG_STATE_HOME="$HX_T/state" bash "$PLUGIN/scripts/hx.sh" agent focus a 2>&1)"; rc=$?
+check_rc "hx.sh: epoch 2 stops it" 9 "$rc"
+check "hx.sh: epoch 2 says why" "PLUGIN TOO OLD" "$out"
+check_absent "hx.sh: epoch 2 runs no herdr" "ARG focus" "$out"
+rm -f "$HX_T/state/herdr-graph/epoch"
 
 rm -rf "${HX_T:?}"

@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {after, test} from 'node:test';
 import {OK} from './ok.js';
 import {render} from 'ink-testing-library';
@@ -29,8 +30,15 @@ function stub(path: string, name: string, body = ''): void {
   writeFileSync(path, `#!/usr/bin/env bash\nprintf '%s\\n' "${name} $*" >>"${calls}"\n${body}\n`);
   chmodSync(path, 0o755);
 }
-// herdr: fails when the file "herdr-fail" exists, sleeps HERDR_SLEEP seconds first
-stub(join(bin, 'herdr'), 'herdr', `[ -z "\${HERDR_SLEEP:-}" ] || sleep "$HERDR_SLEEP"\n[ ! -f "${root}/herdr-fail" ]`);
+// herdr: fails when the file "herdr-fail" exists, sleeps HERDR_SLEEP seconds first; records the socket it was given
+stub(join(bin, 'herdr'), 'herdr', [
+  `[ -z "\${HERDR_SOCKET_PATH:-}" ] || printf 'socket %s\\n' "$HERDR_SOCKET_PATH" >>"${calls}"`,
+  `[ -z "\${HERDR_SLEEP:-}" ] || sleep "$HERDR_SLEEP"`,
+  `[ ! -f "${root}/herdr-fail" ]`,
+].join('\n'));
+// hx.sh: the plugin's real one (the panel's one way to run herdr: the epoch fence, then hx)
+const HX_SH = fileURLToPath(new URL('../../scripts/hx.sh', import.meta.url));
+writeFileSync(join(scripts, 'hx.sh'), `#!/usr/bin/env bash\nexec bash "${HX_SH}" "$@"\n`);
 stub(join(bin, 'browser'), 'browser');
 stub(join(scripts, 'lane.sh'), 'lane.sh');
 stub(join(scripts, 'session.sh'), 'session.sh');
@@ -44,7 +52,12 @@ stub(join(scripts, 'notify.sh'), 'notify.sh', [
   `cat "${root}/notify-out" 2>/dev/null; exit "$(cat "${root}/notify-rc" 2>/dev/null || echo 0)"`,
 ].join('\n'));
 
-const env = {...process.env, PATH: `${bin}:${process.env['PATH'] ?? ''}`, GRAPH_BROWSER: join(bin, 'browser')};
+const state = join(root, 'state');
+const epoch = join(state, 'herdr-graph', 'epoch');
+mkdirSync(join(state, 'herdr-graph'), {recursive: true});
+// no Herdr selector from the shell that runs the tests: the stub herdr sees only what a test sets
+const outer = Object.fromEntries(Object.entries(process.env).filter(([k]) => !['HERDR_SOCKET_PATH', 'HERDR_SESSION', 'HERDR_GRAPH_SOCKET', 'HC_SOCKET', 'HC_SESSION'].includes(k)));
+const env = {...outer, PATH: `${bin}:${process.env['PATH'] ?? ''}`, GRAPH_BROWSER: join(bin, 'browser'), XDG_STATE_HOME: state};
 const fx = realEffects({scriptsDir: scripts, sessionDir: sessions, env, retryMs: 30});
 
 const lane = (name: string): Lane => {
@@ -257,4 +270,48 @@ test('saveView: a failed write says "not kept after a restart" once, then the pl
   assert.match(first.message, /not kept after a restart/, 'the first failure says so');
   const second = await d7.run({type: 'saveView', view: 'map'});
   assert.deepEqual(second, {ok: true, message: 'graph tab: map'}, 'later failures: the plain line, no ✗');
+});
+
+// Multi-server P1 (review of #762, finding 1): every Herdr call of the panel goes through hx.sh, so
+// the epoch fence holds at the moment of the key, also in a panel that was open before the epoch
+// changed, and a pinned endpoint (HERDR_GRAPH_SOCKET) is the one the call uses.
+test('epoch 2: an open panel runs no Herdr call and writes no panel-ui.json; each says why', async () => {
+  reset();
+  const ui = join(state, 'herdr-graph', 'panel-ui.json');
+  rmSync(ui, {force: true});
+  writeFileSync(epoch, '2\n');
+  try {
+    const l = lane('checkout-retry');
+    const results = [
+      await fx.run({type: 'focusAgent', lane: l}),
+      await fx.run({type: 'sendAnswer', lane: l, ref: {kind: 'question', id: 1}, title: 'Retry or fail?', text: 'retry'}),
+      await fx.run({type: 'closeLane', lane: lane('sync-timeouts')}),
+      await fx.run({type: 'startItem', item: {kind: 'session-need', id: 3, session: 'graph', title: 'Reload', text: 't', since: null}, owner: 'graph', message: 'm'}),
+    ];
+    for (const r of results) {
+      assert.equal(r.ok, false, r.message);
+      assert.match(r.message, /PLUGIN TOO OLD/, r.message);
+    }
+    assert.deepEqual(recorded(), [], 'herdr got no call');
+    const saved = await fx.run({type: 'saveView', view: 'time'});
+    assert.equal(saved.ok, false);
+    assert.match(saved.message, /not saved: the state folder is at a later storage epoch/);
+    assert.equal(existsSync(ui), false, 'panel-ui.json is not written');
+  } finally {
+    rmSync(epoch, {force: true});
+  }
+  // epoch 1 again (the file gone): the same panel acts
+  assert.deepEqual(await fx.run({type: 'focusAgent', lane: lane('checkout-retry')}), ok('focused claude-checkout-retry-impl'));
+  assert.deepEqual(await fx.run({type: 'saveView', view: 'map'}), ok('graph tab: map'));
+});
+
+test('pinned endpoint: HERDR_GRAPH_SOCKET is the socket of every panel Herdr call, over the pane socket', async () => {
+  reset();
+  const pinned = realEffects({scriptsDir: scripts, sessionDir: sessions, env: {...env, HERDR_GRAPH_SOCKET: '/run/pin.sock', HERDR_SOCKET_PATH: '/run/pane.sock'}});
+  assert.deepEqual(await pinned.run({type: 'focusAgent', lane: lane('checkout-retry')}), ok('focused claude-checkout-retry-impl'));
+  assert.deepEqual(recorded(), ['herdr agent focus claude-checkout-retry-impl', 'socket /run/pin.sock']);
+  reset();
+  const pane = realEffects({scriptsDir: scripts, sessionDir: sessions, env: {...env, HERDR_SOCKET_PATH: '/run/pane.sock'}});
+  await pane.run({type: 'startItem', item: {kind: 'session-need', id: 3, session: 'graph', title: 'Reload', text: 't', since: null}, owner: 'graph', message: 'm'});
+  assert.deepEqual(recorded(), ['herdr agent prompt graph m', 'socket /run/pane.sock']);
 });

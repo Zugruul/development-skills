@@ -42,7 +42,8 @@ for e in 2 cutover-in-progress rollback-in-progress ""; do
 done
 
 # Every script that writes or acts calls the guard. These only read, wait or check, and are left
-# out on purpose: a later epoch does not make them act on lanes or on Herdr.
+# out on purpose: a later epoch does not make them act on lanes or on Herdr. panel-ink only starts the
+# panel: each panel action runs hx.sh or a script below, and those check the epoch at that moment.
 P_READONLY=" await-env baseline bump-at-merge check-pattern check commit-check findings-check guard lane-types make-review-stack measure panel-ink panel-sources preflight ready review-owner review-table video-preflight wait "
 for f in "$PLUGIN"/scripts/*.sh; do
     s="$(basename "$f" .sh)"
