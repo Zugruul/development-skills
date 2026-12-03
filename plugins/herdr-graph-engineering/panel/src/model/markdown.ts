@@ -92,6 +92,11 @@ function inline(src: string, base: Style, dir: string): Seg[] {
   return out;
 }
 
+/** Plain text with its URLs and absolute paths as links (a click opens them): history lines and other free text. */
+export function linkSegs(text: string): Seg[] {
+  return inline(text, {}, '/');
+}
+
 // ---- wrap: words to lines, one segment per run of one style ----
 
 const same = (a: Seg, b: Seg): boolean =>

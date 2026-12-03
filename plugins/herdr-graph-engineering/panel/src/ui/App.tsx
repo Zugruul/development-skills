@@ -29,6 +29,7 @@ import {createStore} from '../state/store.js';
 import {chosenNode, cursorIndex, dismissTarget, INITIAL, listScroll, selectedLane, type Context, type Effect, type PanelState} from '../state/update.js';
 import type {RowMark} from './RowView.js';
 import {DetailView} from './DetailView.js';
+import {linkHint} from '../model/lines.js';
 import {Footer} from './Footer.js';
 import {ListView} from './ListView.js';
 import {Popup} from './Popup.js';
@@ -171,7 +172,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     <Box flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
       <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} />
-      <Footer width={size.columns - 2} message={state.message} filter={state.filter} filterEditing={state.filterEditing}
+      <Footer width={size.columns - 2} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
         layoutMs={showTimings ? layoutMs : null} />
       {state.popup && <Popup popup={state.popup} lane={popupLane} columns={size.columns} listHeight={listHeight}
@@ -255,7 +256,7 @@ function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, 
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} mapLayout={state.mapLayout} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} real={real}
-    obsTab={state.obsTab} auditFilter={state.auditFilter} events={events} />;
+    obsTab={state.obsTab} auditFilter={state.auditFilter} events={events} hoverLink={state.hoverLink} />;
   if (d && d.left > 0) {
     return (
       <Box flexDirection="row" height={listHeight}>

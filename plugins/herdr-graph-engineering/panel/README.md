@@ -40,6 +40,16 @@ Ctrl+C quits (in Herdr the panel closes with the pane).
 
 Over anything a click acts on, the panel asks the terminal for the `pointer` mouse shape, and for `default` elsewhere (OSC 22, `ESC ] 22 ; <shape> ESC \`). The click's own hit test decides it (`interactiveAt` in `src/state/update.ts`), so the shape and the click targets always agree. It writes only when the shape changes, and gives `default` back on exit. Terminals with OSC 22 (kitty, foot, WezTerm, Ghostty, xterm) change the pointer; others ignore it. Herdr 0.9.5 parses OSC 22 in its pane terminal but holds no code that writes it to the outer terminal, so inside Herdr the pointer most likely stays the same; it changes when Herdr passes it on, or when the panel runs in a terminal directly. `HERDR_GRAPH_PANEL_POINTER=off` sends nothing. Every click target also has a key (below), and the selected row or file shows `›` and a highlight, so nothing depends on the pointer shape or on colour alone.
 
+**Links.** A link in the detail is a URL or a file path that a click opens: a link, a URL or a path in the report tab, the node's report path and the paths in its history lines (graph tab), the links of the observability tab. The panel draws every link with one component (`SegText` in `src/ui/LinesView.tsx`):
+
+- A link is underlined in its colour.
+- Under the mouse pointer, the link is also bold and inverse. A long path that wraps over two or more lines is one link: all its lines show this hover style, and each line opens the whole path.
+- The footer message line shows `click or Ctrl+click opens <target>`, with the full target, also when the link is cut.
+- A click opens the link with the system opener, as Enter does in the report tab. A Ctrl+click (SGR mouse button 16) opens it too, when the terminal sends it to the panel. Many terminals keep Ctrl+click for their own links, so a plain click always opens.
+- Each link is also an OSC 8 hyperlink (a URL as it is, an absolute path as `file://`). A terminal with OSC 8 can open it with its own Ctrl+click. A `~/` path has no OSC 8 link.
+
+The hover style needs mouse motion reports. The panel asks for them with mode 1003 (any motion) and SGR mode 1006. A terminal or multiplexer that sends no motion reports shows no hover style; the click still opens the link.
+
 The panel draws one row less than the pane. Ink clears the whole screen on every render of a frame as tall as the terminal, which shows as a flash; a shorter frame is redrawn line by line, and a render that changes nothing writes nothing.
 
 Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends one line per render to `<file>`:

@@ -2,6 +2,7 @@ import {Box, Text} from 'ink';
 import {memo} from 'react';
 import type {Line} from '../model/lines.js';
 import {windowFor} from '../model/scroll.js';
+import {osc8} from './PrLink.js';
 import {color, theme} from './theme.js';
 
 interface Props {
@@ -10,13 +11,28 @@ interface Props {
   readonly rows: number;
   /** Shown in the indicator, for example "PgUp PgDn". */
   readonly keys: string;
+  /** The link target under the mouse pointer (PanelState.hoverLink): every piece of that link shows the hover style. */
+  readonly hoverOpen?: string | null;
+}
+
+/** The OSC 8 URL of a link target: a URL as it is, an absolute file path as file://, else none. */
+export function linkUrl(open: string): string {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(open)) return open;
+  return open.startsWith('/') ? `file://${encodeURI(open)}` : '';
+}
+
+/** One segment; a link (`open`) is underlined, an OSC 8 hyperlink, and bold + inverse under the pointer. */
+export function SegText({s, hoverOpen = null}: {readonly s: Line[number]; readonly hoverOpen?: string | null}) {
+  if (!s.open) return <Text color={color(s.color)} bold={s.bold} inverse={s.inverse}>{s.text}</Text>;
+  const hovered = s.open === hoverOpen;
+  return <Text color={color(s.color)} bold={s.bold || hovered} inverse={s.inverse || hovered} underline>{osc8(linkUrl(s.open), s.text)}</Text>;
 }
 
 /**
  * A window of lines. When they do not fit, the last row says which lines show
  * and how to scroll, so the user always knows there is more to read.
  */
-export const LinesView = memo(function LinesView({lines, scroll, rows, keys}: Props) {
+export const LinesView = memo(function LinesView({lines, scroll, rows, keys, hoverOpen = null}: Props) {
   const win = windowFor(lines.length, rows);
   const first = Math.max(0, Math.min(scroll, win.max));
   const shown = lines.slice(first, first + win.rows);
@@ -25,7 +41,7 @@ export const LinesView = memo(function LinesView({lines, scroll, rows, keys}: Pr
       {shown.map((line, i) => (
         <Text key={first + i} wrap="truncate-end">
           {line.length ? line.map((s, j) => (
-            <Text key={j} color={color(s.color)} bold={s.bold} inverse={s.inverse}>{s.text}</Text>
+            <SegText key={j} s={s} hoverOpen={hoverOpen} />
           )) : ' '}
         </Text>
       ))}
