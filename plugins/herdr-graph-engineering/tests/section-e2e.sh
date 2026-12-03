@@ -3,7 +3,7 @@
 # End to end per pattern (plan K.1): each lane runs through the engine with auto-merge, auto-done and
 # auto-close on, from its nodes to CLOSED, with every resource it created released and its branch
 # kept: solo, fast, pair, improve, preview (one changes round back to the plan), atomic (a rebase
-# merge); investigate and plan (report, recorded done, closed); review (under AFK with auto-merge
+# merge); investigate and plan (report, recorded done, they wait for the user's close); review (under AFK with auto-merge
 # it never posts: a second opinion decides). The draft and ready definitions and landable-forever
 # with auto-merge off are in section-definition*, section-owned and section-land.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
@@ -84,14 +84,13 @@ xlane e-at atomic 21 --input "quick=true" --input base=main --input remote=origi
 for node in $(xl e-at '.graph | keys | .[]'); do xdone e-at "$node"; done
 xcheck e-at rebase "$(xrun e-at)"
 
-echo "== e2e: investigate and plan: report, done, closed =="
+echo "== e2e: investigate and plan: report, done, the user closes them =="
 for p in investigate plan; do
     xe lane new --repo "$X_REPO" --lane "e-$p" --pattern "$p" --idea x >/dev/null
     for node in $(xl "e-$p" '.graph | keys | .[]'); do xdone "e-$p" "$node"; done
     seen="$(xrun "e-$p")"
-    # an investigate lane never closes by itself; it waits for the user's yes
-    want=closed; [ "$p" != investigate ] || want="done"
-    check "$p: done, then $want under auto-close" "$want" "$(xl "e-$p" .state)"
+    # a report-only lane with no pull request (investigate, plan) never closes by itself (#751)
+    check "$p: done, stays done under auto-close" "done" "$(xl "e-$p" .state)"
 done
 
 echo "== e2e: review under AFK with auto-merge never posts =="

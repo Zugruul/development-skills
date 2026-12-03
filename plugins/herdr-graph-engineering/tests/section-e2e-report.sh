@@ -2,7 +2,7 @@
 # section-e2e-report.sh -- sourced by run-tests.sh; do not run standalone.
 # End to end, through the real engine tick (tests/_e2e.sh): the lanes with no pull request of their
 # own. investigate: the report is recorded, DONE, and it waits for the user's close (never closed by
-# itself); plan: recorded, DONE, closed under auto-close; review: the review, the user's yes, the
+# itself); plan: recorded, DONE, it waits for the user's close too (#751); review: the review, the user's yes, the
 # post, closed; a review stack of 2 pull requests (make-review-stack.sh): both reviews, the
 # cross check, the user's yes, one post per pull request, closed; adopt: the adopted agent's work, DONE, the user's close; a queued lane starts.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
@@ -25,6 +25,10 @@ echo "== e2e report: plan =="
 e2e_lane p-pl plan >/dev/null
 e2e_tick p-pl >/dev/null
 t="$(e2e_drive p-pl)"
+# a report-only lane with no pull request stays DONE under auto-close (#751): the user closes it
+check "plan: done, it waits for the user's close" "done, waits for the user's close" "$t"
+check "plan: never closed by itself" "done" "$(e2e_l p-pl .state)"
+lane_close_fixture e2e "$E_REPO" p-pl >/dev/null 2>&1
 e2e_happy p-pl "$t"
 
 echo "== e2e report: review =="
@@ -60,7 +64,7 @@ check "adopt: done, it waits for the user's close" "done" "$(e2e_l p-ad .state)"
 check_absent "adopt: never still before done" "still:" "$t"
 check "adopt: the user's close closes it" "closed" "$(lane_close_fixture e2e "$E_REPO" p-ad >/dev/null 2>&1; e2e_l p-ad .state)"
 
-echo "== e2e report: a queued lane starts, then runs to closed =="
+echo "== e2e report: a queued lane starts, then runs to done and the user's close =="
 git -C "$E_REPO" branch feat/p-q main
 e2e lane new --repo "$E_REPO" --lane p-q --pattern plan --idea "plan the queued thing" --owner graph --queued --after user \
     --branch feat/p-q --path "$E_TMP/wt-p-q" >/dev/null 2>&1
@@ -68,6 +72,8 @@ check "queued: the lane is queued" "queued" "$(e2e_l p-q .state)"
 e2e lane set --repo "$E_REPO" --lane p-q --key after --value now >/dev/null 2>&1
 check "queued: the engine starts it, the planner runs" "running" "$(e2e_tick p-q >/dev/null; e2e_l p-q .nodes.plan.status)"
 t="$(e2e_drive p-q)"
+check "queued: done, it waits for the user's close" "done" "$(e2e_l p-q .state)"
+lane_close_fixture e2e "$E_REPO" p-q >/dev/null 2>&1
 e2e_happy p-q "$t"
 
 e2e_done

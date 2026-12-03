@@ -265,14 +265,16 @@ echo "== handoff: one lane's slow step does not hold the other lanes =="
 hs lane new --repo "$H_REPO" --lane i1-slow --pattern solo --idea x --gate true --branch feat/i1 --owner graph >/dev/null
 mkdir -p "$H_TMP/co-i1"; hw own --lane i1-slow --kind worktree --id x --workspace w-i1 --path "$H_TMP/co-i1"
 hlane i2-fast solo
-# every herdr call for the slow lane's workspace hangs
+# every herdr call for the slow lane's workspace hangs (120 s, its own output closed, so a sleep that
+# outlives its stop cannot hold this capture). The budget of 8 s leaves the fast lane room on a
+# loaded runner; the tick must end well before the slow call would (under 90 s).
 mkdir -p "$H_TMP/slow"
-printf '#!/usr/bin/env bash\ncase " $* " in *w-i1*) sleep 30 ;; esac\nexec %q "$@"\n' "$FIX/stub-herdr/herdr" >"$H_TMP/slow/herdr" && chmod +x "$H_TMP/slow/herdr"
+printf '#!/usr/bin/env bash\ncase " $* " in *w-i1*) exec sleep 120 </dev/null >/dev/null 2>&1 ;; esac\nexec %q "$@"\n' "$FIX/stub-herdr/herdr" >"$H_TMP/slow/herdr" && chmod +x "$H_TMP/slow/herdr"
 H_T0=$SECONDS
-H_OUT="$(cd "$H_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$H_TMP/config" PATH="$H_TMP/slow:$H_BIN:$PATH" HERDR_STUB_DIR="$H_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_LANE_BUDGET=3 bash "$PLUGIN/scripts/engine.sh" tick --repo "$H_REPO" --wait 2>&1)"
-check "the slow lane is stopped at the lane budget, and says why" "DO i1-slow look; why: its tick step ran past the lane budget of 3s" "$H_OUT"
+H_OUT="$(cd "$H_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$H_TMP/config" PATH="$H_TMP/slow:$H_BIN:$PATH" HERDR_STUB_DIR="$H_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_LANE_BUDGET=8 bash "$PLUGIN/scripts/engine.sh" tick --repo "$H_REPO" --wait 2>&1)"
+check "the slow lane is stopped at the lane budget, and says why" "DO i1-slow look; why: its tick step ran past the lane budget of 8s" "$H_OUT"
 check "the other lane starts its node in the same tick" "STARTED i2-fast impl" "$H_OUT"
-check "the tick did not wait for the slow call" "yes" "$([ $((SECONDS - H_T0)) -lt 25 ] && echo yes || echo "no, $((SECONDS - H_T0))s")"
+check "the tick did not wait for the slow call" "yes" "$([ $((SECONDS - H_T0)) -lt 90 ] && echo yes || echo "no, $((SECONDS - H_T0))s")"
 check "the stopped lane wakes the orchestrator" "i1-slow/- do-look" "$(hs notify list --session graph 2>&1)"
 
 echo "== handoff: a watchdog whose sleep is stopped does not call the step late =="

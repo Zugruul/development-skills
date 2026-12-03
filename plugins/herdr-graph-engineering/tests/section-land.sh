@@ -48,7 +48,10 @@ llane on 6
 ld session automerge on --repo "$L_REPO" --lane on >/dev/null 2>&1
 : >"$L_TMP/gh.log"
 out="$(ld engine tick --repo "$L_REPO" 2>&1)"
-check "the engine bumps in the lane's worktree" "DID on bump: BUMPED demo 0.3.1" "$out"
+# merge.sh run (the sweep's merge path) bumps in the lane's worktree itself since flow hotfix 2:
+# no engine DID bump line; the tick waits until GitHub has the bumped head
+check "the engine bumps in the lane's worktree" "0.3.1" "$(jq -r .version "$L_TMP/wt-on/plugins/demo/.claude-plugin/plugin.json")"
+check "and waits for GitHub to have the bumped head" "is not the checked branch head $(git -C "$L_TMP/wt-on" rev-parse --short=7 HEAD)" "$out"
 check "and pushes it, never forced" "0.3.1" "$(git -C "$L_REPO" show "origin/feat/on:plugins/demo/.claude-plugin/plugin.json" 2>/dev/null | jq -r .version)"
 check_absent "no merge on that head" "pr merge" "$(cat "$L_TMP/gh.log")"
 check_absent "no force push anywhere in the engine" "push --force" "$(grep -n 'push' "$PLUGIN/scripts/engine.sh")"
