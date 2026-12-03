@@ -16,7 +16,7 @@ import {FIXTURE} from '../src/model/fixture.js';
 import {panelLayout} from '../src/model/layout.js';
 import {lineText} from '../src/model/lines.js';
 import {buildRows, ID_SEP, type Row} from '../src/model/rows.js';
-import {choiceButtons, popupBox, targetAt} from '../src/model/targets.js';
+import {choiceButtons, choiceRowButtons, popupBox, targetAt} from '../src/model/targets.js';
 import type {GraphNode, Lane, Question, ViewSnapshot} from '../src/model/types.js';
 import {realEffects} from '../src/source/effects.js';
 import {parseView} from '../src/source/parse-view.js';
@@ -70,7 +70,7 @@ test('only the question with purpose and approval_ok is an approval question', (
   assert.equal(approvalOf({...lane, questions: [{...approval, approval_ok: false}]}, 7), null, 'approval_ok false hides it');
   assert.equal(approvalOf({...lane, questions: [{...approval, approval_ok: undefined}]}, 7), null, 'an older view without approval_ok: none');
   assert.equal(approvalOf({...lane, questions: [{...approval, afk: true, waits: false}]}, 7), null, 'an AFK-decided approval shows no buttons');
-  assert.equal(approvalOf({...lane, questions: [{...approval, options: undefined}]}, 7), null, 'no options: no answer buttons');
+  assert.deepEqual(approvalOf({...lane, questions: [{...approval, options: undefined}]}, 7)?.options, [], 'no options: still the approval question, with no answer buttons');
   assert.equal(planHtml(PLAN), '/plans/ap-plan-r1.html');
 });
 
@@ -264,6 +264,129 @@ test('PTY: the option buttons and the report banner draw once each, with no ghos
     child.stdin.write('\x03');
     await sleep(100);
     child.kill('SIGKILL');
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+// ---- review round 1 (PR #744) ----
+
+const sendsOf = (e: Effect | null): [number | null, string] | null => (e?.type === 'sendAnswer' ? [e.ref.kind === 'question' ? e.ref.id : null, e.text] : null);
+
+test('r1 finding 1: the answer popup offers the options only when a listed file is the question\'s real ref, and rechecks at the click', () => {
+  const open = (l: Lane, r: ReadonlyMap<string, string>): [PanelState, (s: PanelState) => Context] => {
+    const ctx = ctxOf([l], {real: r});
+    const [s] = runAll(ctx, {...INITIAL, cursorId: `L${laneKey(l)}${ID_SEP}t7`}, [{type: 'activate'}]);
+    return [s, ctx];
+  };
+  const [missing, mctx] = open(lane, new Map());
+  assert.equal(popupBox(missing, mctx(missing), 80)?.choices.length, 0, 'an unresolved path: free text only');
+  const elsewhere: Lane = {...lane, nodes: [{...planNode, ref: '/plans/other.md'}]};
+  const [diff, dctx] = open(elsewhere, new Map([['/plans/other.md', '/plans/other.md'], [PLAN, PLAN]]));
+  assert.equal(popupBox(diff, dctx(diff), 80)?.choices.length, 0, 'another file listed: free text only');
+  const [match, ctx] = open(lane, real);
+  const box = popupBox(match, ctx(match), 80);
+  assert.deepEqual(box?.choices.map((b) => b.intent), [
+    {type: 'choose', key: laneKey(lane), id: 7, label: 'Approve', file: PLAN},
+    {type: 'choose', key: laneKey(lane), id: 7, label: 'Request changes', file: PLAN},
+  ], 'a matching file: the options, bound to the file');
+  assert.ok(box);
+  // the plan file changes between the draw and the click: nothing is sent
+  const stale = ctx(match);
+  const [after, e] = update(match, {type: 'click', line: box.choiceLine, col: box.textLeft + 1}, {...stale, real: new Map([[PLAN, '/plans/moved.md']])});
+  assert.equal(e, null);
+  assert.match(after.message, /nothing sent/);
+  // NEEDS YOU shows no file: its buttons need no file match
+  assert.deepEqual(choicesRows(ctxOf([lane], {real: new Map()})(INITIAL).rows).map((r) => r.qid), [7]);
+});
+
+const SIX = ['Approve', 'Approve with notes', 'Request changes', 'Split the plan', 'Ask the reviewer', 'Park it'];
+const LONG = ['A'.repeat(40), 'Request changes'];
+
+/** Every option button of question 7 in the NEEDS YOU list at `columns`, with the intent its click gives. */
+function listButtons(l: Lane, columns: number): {text: string; to: number; width: number; label: string | null}[] {
+  const ctx = ctxOf([l], {}, columns);
+  const c = ctx(INITIAL);
+  const out: {text: string; to: number; width: number; label: string | null}[] = [];
+  c.rows.forEach((r, idx) => {
+    if (r.kind !== 'choices') return;
+    for (const b of choiceRowButtons(l, r, c.layout.listWidth, new Map(), new Map())) {
+      const [s, e] = update(INITIAL, {type: 'click', line: c.layout.listTop + idx, col: b.from}, c);
+      const label = sendsOf(e)?.[1] ?? (s.popup?.kind === 'answer' ? s.popup.draft.replace(/: $/, '') : null);
+      out.push({text: b.text, to: b.to, width: c.layout.listWidth, label});
+    }
+  });
+  return out;
+}
+
+test('r1 finding 2: NEEDS YOU lays every option out on as many rows as it needs, each click on its own label', () => {
+  for (const [options, columns] of [[['Approve', 'Request changes'], 32], [SIX, 40], [SIX, 80], [LONG, 32]] as const) {
+    const l: Lane = {...lane, questions: [other, {...approval, options: [...options]}]};
+    const got = listButtons(l, columns);
+    assert.deepEqual(got.map((b) => b.label), options, `${columns} columns, ${options.length} options: every option, in order`);
+    for (const b of got) assert.ok(b.to <= b.width, `${b.text} ends at ${b.to}, inside ${b.width}`);
+  }
+  const two = listButtons(lane, 80);
+  assert.deepEqual(two.map((b) => b.text), ['[Approve]', '[Request changes]'], 'a wide pane: one row, as before');
+});
+
+test('r1 finding 2: the answer popup lays every option out on as many lines as it needs, each click on its own label', async () => {
+  const {render} = await import('ink-testing-library');
+  const {Popup} = await import('../src/ui/Popup.js');
+  for (const [options, columns] of [[['Approve', 'Request changes'], 32], [SIX, 40], [LONG, 32]] as const) {
+    const l: Lane = {...lane, questions: [other, {...approval, options: [...options]}]};
+    const ctx = ctxOf([l], {}, columns);
+    const [s] = runAll(ctx, {...INITIAL, cursorId: `L${laneKey(l)}${ID_SEP}t7`}, [{type: 'activate'}]);
+    const c = {...ctx(s), popup: {total: 1, rows: 10}};
+    const box = popupBox(s, c, columns);
+    assert.ok(box);
+    const tw = box.width - 4;
+    const labels: (string | null)[] = [];
+    box.choiceRows.forEach((line, i) => {
+      for (const b of line) {
+        assert.ok(b.to <= tw, `${b.text} ends at ${b.to}, inside ${tw}`);
+        const [after, e] = update(s, {type: 'click', line: box.choiceLine + i, col: box.textLeft + b.from}, c);
+        labels.push(sendsOf(e)?.[1] ?? (after.popup?.kind === 'answer' ? after.popup.draft.replace(/: $/, '') : null));
+      }
+    });
+    assert.deepEqual(labels, options, `${columns} columns: every option, in order`);
+    assert.equal(box.buttonLine - 2, box.choiceLine + box.choiceRows.length - 1, 'the last choices line sits right above the draft');
+    if (s.popup?.kind !== 'answer') continue;
+    const app = render(<Popup popup={s.popup} lane={l} columns={columns} listHeight={20} alertsAll={[]} message="" snap={{...FIXTURE, lanes: [l]}} real={real} />);
+    const frame = (app.lastFrame() ?? '').replace(/\x1b\[[0-9;]*m/g, '').split('\n');
+    box.choiceRows.forEach((line, i) => {
+      const drawn = frame[box.choiceLine + i] ?? '';
+      for (const b of line) assert.equal(drawn.slice(box.textLeft + b.from, box.textLeft + b.to), b.text, `line ${i}: ${b.text} drawn where a click tests it:\n${frame.join('\n')}`);
+    });
+    app.unmount();
+  }
+});
+
+test('r1 finding 3: an approval question with no options keeps its banner and open actions, with no answer buttons', () => {
+  const bare: Lane = {...lane, questions: [other, {...approval, options: []}]};
+  assert.deepEqual(approvalOf(bare, 7)?.options, [], 'still the approval question');
+  const text = detailLines(bare, 'report', FIXTURE.now, 70, 0, {real}).map(lineText).join('\n');
+  assert.match(text, /Question 7 · Approve plan · waits for you/);
+  assert.match(text, /\[open HTML\] \[open MD\]/);
+  assert.doesNotMatch(text, /\[Approve\]/);
+  assert.equal(choicesRows(ctxOf([bare])(INITIAL).rows).length, 0, 'NEEDS YOU: no answer buttons');
+});
+
+test('r1 finding 4: more than 200 distinct paths still give every lane its banner', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'panel-approval-many-'));
+  try {
+    const lanes: Lane[] = [];
+    for (let i = 0; i < 30; i++) {
+      const nodes: GraphNode[] = [];
+      for (let j = 0; j < 8; j++) {
+        const p = join(dir, `l${i}-n${j}.md`);
+        writeFileSync(p, '# x\n');
+        nodes.push({...planNode, node: `n${j}`, ref: p});
+      }
+      lanes.push({...lane, lane: `ap${i}`, root: dir, nodes, questions: [{...approval, ref: join(dir, `l${i}-n7.md`)}]});
+    }
+    const map = resolveRealPaths({...FIXTURE, lanes});
+    assert.deepEqual(lanes.map((l) => approvalBanners(l, map).length), lanes.map(() => 1), 'every lane, the last one too');
+  } finally {
     rmSync(dir, {recursive: true, force: true});
   }
 });
