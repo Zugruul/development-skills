@@ -226,6 +226,8 @@ function toPost(raw: unknown): FlowPost | null {
       decision: str(rv['decision']),
       by: arr<unknown>(rv['by']).filter(isObject).filter((b) => typeof b['login'] === 'string').slice(0, 10)
         .map((b) => ({login: b['login'] as string, state: str(b['state']), at: strOrNull(b['at'])})),
+      ...(Array.isArray(rv['events']) ? {events: arr<unknown>(rv['events']).filter(isObject).filter((b) => typeof b['login'] === 'string').slice(-30)
+        .map((b) => ({login: b['login'] as string, state: str(b['state']), at: strOrNull(b['at'])}))} : {}),
       reviewers_total: count(rv['reviewers_total']) ? rv['reviewers_total'] : null,
       reviews_fetched: count(rv['reviews_fetched']) ? rv['reviews_fetched'] : null,
       reviews_total: count(rv['reviews_total']) ? rv['reviews_total'] : null,

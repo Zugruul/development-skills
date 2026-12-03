@@ -541,6 +541,8 @@ view_build() {
                  ci_state: (($fp.checkState // "") | if . == "" then null else . end),
                  reviews: {decision: ($fp.reviewDecision // ""),
                      by: (($rv // []) | group_by(.login) | map(max_by(.submittedAt // "")) | sort_by(.submittedAt // "") | reverse | .[0:10] | map({login, state, at: (.submittedAt // null)})),
+                     # every fetched review for the time view, oldest first, the last 30 (by keeps the latest of each reviewer)
+                     events: (($rv // []) | sort_by(.submittedAt // "") | .[-30:] | map({login, state, at: (.submittedAt // null)})),
                      reviewers_total: (if $rv == null then null else ($rv | map(.login) | unique | length) end),
                      reviews_fetched: (if $rv == null then null else ($rv | length) end), reviews_total: ($gp.reviewsTotal // null)},
                  threads: ($gp.threads // null),
