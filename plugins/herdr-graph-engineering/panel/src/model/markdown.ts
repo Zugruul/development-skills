@@ -302,7 +302,10 @@ function blocks(src: readonly string[], width: number, ctx: Ctx, prefix: readonl
       i += 1;
       const level = (h[1] ?? '#').length;
       const raw = h[2] ?? '';
-      const title = cleanText(raw).replace(/[*_`]/g, '');
+      // parse the inline markup first: a link destination stays as written (no marker is removed from it)
+      const style: Style = level === 1 ? {} : level === 2 ? {bold: true, color: 'cyan'} : {bold: true};
+      const segs = inline(raw, style, ctx.dir);
+      const title = segs.map((s) => s.text).join('');
       gap(); // the blank line before a heading belongs to the section above
       if (top && level <= 2) {
         section = level === 2 ? title.trim().toLowerCase() : '';
@@ -311,10 +314,10 @@ function blocks(src: readonly string[], width: number, ctx: Ctx, prefix: readonl
       }
       ctx.headings.push({line: ctx.out.length, level, text: title});
       if (level === 1) {
-        for (const l of wrap([{text: title, bold: true, inverse: true}], inner())) push(l);
+        // inverse and bold; a link keeps its target (the colour goes, so the inverse reads the same)
+        for (const l of wrap(segs.map(({color: _c, ...s}) => ({...s, bold: true, inverse: true})), inner())) push(l);
       } else {
-        const style: Style = level === 2 ? {bold: true, color: 'cyan'} : {bold: true};
-        for (const l of wrap(inline(raw.replace(/[*_`]/g, ''), style, ctx.dir).map((s) => ({...s, bold: true})), inner())) push(l);
+        for (const l of wrap(segs.map((s) => ({...s, bold: true})), inner())) push(l);
         if (level === 2) push([seg('─'.repeat(Math.min(inner(), 60)), 'dim')]);
       }
       continue;
@@ -405,9 +408,9 @@ function table(head: readonly string[], rows: readonly string[][], width: number
   rows.forEach((r, k) => {
     if (k) out.push([]);
     for (let c = 0; c < n; c += 1) {
-      const name = head[c] ?? '';
-      const lead = name ? `${name}: ` : '';
-      out.push(...wrap([seg(lead, 'grey'), ...cell(r, c)], width, 2));
+      // the header label through the inline parser too, so a linked header keeps its target
+      const lead = cell(head, c).map((s) => (s.open ? s : {...s, color: 'grey' as const}));
+      out.push(...wrap([...lead, ...(lead.length ? [seg(': ', 'grey')] : []), ...cell(r, c)], width, 2));
     }
   });
   return out;
