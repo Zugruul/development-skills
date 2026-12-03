@@ -1,7 +1,7 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
 import {fit} from '../model/derive.js';
-import {DISMISS_MARK, START_MARK, type Row} from '../model/rows.js';
+import {DISMISS_MARK, SEND_MARK, START_MARK, type Row} from '../model/rows.js';
 import type {PlacedButton} from '../model/approval.js';
 import {LaneHead} from './LaneHead.js';
 import {StartButton} from './StartButton.js';
@@ -112,7 +112,9 @@ function Leaf({row, hovered}: {readonly row: Row; readonly hovered: boolean}) {
     case 'question': return <Text color={theme.red} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'attention': return <Text color={theme.amber} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'pr': return <PrLink label={row.label} tone={row.tone} url={row.url} hovered={hovered} />;
-    case 'prompt': return <Text color={theme.blue} wrap="truncate-end">▶ {row.text}  <Text color={theme.dim}>(Enter types it, no Enter sent)</Text></Text>;
+    case 'prompt': return row.send
+      ? <Text color={theme.blue} wrap="truncate-end">▶ <Text color={theme.green}>{SEND_MARK}</Text> {row.text}</Text>
+      : <Text color={theme.blue} wrap="truncate-end">▶ {row.text}  <Text color={theme.dim}>(Enter types it, no Enter sent)</Text></Text>;
     case 'last': return <Text color={theme.grey} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     default: return null;
   }

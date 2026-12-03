@@ -487,12 +487,12 @@ view_build() {
 
     # the action items of a lane's report the user has not resolved yet: the session needs the engine
     # added for it (engine.sh action_items: --lane, --ref a report of the lane). A DONE lane says
-    # "N action items open" until all are resolved
+    # "N action items open" until all are resolved; a grouped need (--group) counts its prompts
     acts="$(for f in "$(session_dir)"/*.yaml; do
-        [ -f "$f" ] && yq -o=json -I=0 '[.needs // [] | .[] | select(.lane != null and .ref != null) | {"lane": .lane, "repo": (.repo // ""), "ref": .ref}]' "$f" 2>/dev/null
+        [ -f "$f" ] && yq -o=json -I=0 '[.needs // [] | .[] | select(.lane != null and .ref != null) | {"lane": .lane, "repo": (.repo // ""), "ref": .ref, "group": (.group // false), "p": ((.prompts // []) | length)}]' "$f" 2>/dev/null
     done | jq -cs 'add // []' 2>/dev/null)" || acts='[]'
     view="$(jq -c --argjson a "${acts:-[]}" 'map(. as $l | [$l.nodes[]?.ref | select(. != "")] as $refs
-        | ([$a[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root) and (.ref | IN($refs[])))] | length) as $k
+        | ([$a[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root) and (.ref | IN($refs[]))) | if .group == true then .p else 1 end] | add // 0) as $k
         | .action_items = $k
         | if $k > 0 and $l.section == "done" then .attention += ["\($k) action item\(if $k == 1 then "" else "s" end) open"] else . end)' <<<"$view")"
 

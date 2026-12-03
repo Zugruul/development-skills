@@ -78,7 +78,9 @@
 #                                         it under NEEDS YOU: the title (one line; without it, the first
 #                                         words of the text) with [x], which removes it (del), then the
 #                                         text and one line per prompt (notify.sh prompt).
-#                                         A prompt is one line and does not start with -
+#                                         A prompt is one line and does not start with -.
+#                                         --group: one entry that groups items (an investigator's action
+#                                         items): the panel folds it, one line per prompt with [send]
 #   session.sh del --list LIST (--id N | --lane L)
 #   session.sh show [--json]
 #   session.sh path                       the session file's path
@@ -99,7 +101,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 USAGE="session.sh set|add|del|show|path|find|rename-lane|migrate-queued|setting|afk|autoask|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
-session="graph" key="" value="" list="" text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until=""
+session="graph" key="" value="" list="" text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
 pattern="solo" pattern_given=0 gate="" mafter="user" to=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -118,6 +120,7 @@ while [ $# -gt 0 ]; do
                 '' | -* | *[[:cntrl:]]*) die "--prompt must be one line of text that does not start with -: a newline would submit it" 2 ;;
             esac
             prompts+=("$2"); shift 2 ;;
+        --group) group=1; shift ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --ref) need_value "$1" $#; ref="$2"; shift 2 ;;
@@ -187,6 +190,7 @@ add)
     [ "$list" != queued ] || die "QUEUED LANES ARE LANES: queue it with lane.sh new --queued --after COND --lane L --pattern P --idea TEXT --branch B [--brief FILE] (the engine starts it when COND holds)" 2
     [ "$list" = needs ] || [ "${#prompts[@]}" -eq 0 ] || die "--prompt is only for --list needs" 2
     [ "$list" = needs ] || [ -z "$title" ] || die "--title is only for --list needs" 2
+    [ "$list" = needs ] || [ "$group" -eq 0 ] || die "--group is only for --list needs" 2
     no_secret "$text" "$title" "$ref" ${prompts[@]+"${prompts[@]}"}
     pj='[]'
     [ "${#prompts[@]}" -eq 0 ] || pj="$(jq -cn '$ARGS.positional' --args -- "${prompts[@]}")"
@@ -196,8 +200,9 @@ add)
                         + (if $repo != "" then {repo: $repo} else {} end)
                         + (if $ref != "" then {ref: $ref} else {} end)
                         + (if ($ps | length) > 0 then {prompts: $ps} else {} end)
-                        + (if $ti != "" then {title: $ti} else {} end)]' \
-        --argjson ps "$pj" \
+                        + (if $ti != "" then {title: $ti} else {} end)
+                        + (if $g == 1 then {group: true} else {} end)]' \
+        --argjson ps "$pj" --argjson g "$group" \
         --arg ti "$title" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
     printf 'ADDED %s %s\n' "$list" "$(yq -r ".${list}[-1].id" "$file")" ;;
 del)
