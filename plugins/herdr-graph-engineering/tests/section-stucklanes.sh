@@ -75,6 +75,15 @@ check "under 2 hours: not stuck" "[]" "$(kold)"
 K_CLOCK=$((K_CLOCK + 200))
 check "over 2 hours: stuck" "[stuck: 0 rounds, 2h " "$(kold)"
 check "with no cause to name" "in flight; last cause: none recorded; waits on: no node runs]" "$(kold)"
+echo "== stuck lanes: a queued lane runs nothing by design; the clock starts at its move out of queued =="
+K_OF="$(find "$K_REPO/.git/herdr-graph" -name old.yaml | head -n 1)"
+yq -i '.state = "queued"' "$K_OF"
+check "a queued lane 2 hours old: no stuck line" "[]" "$(kold)"
+K_MOVED="$(date -u -d "@$((K_CLOCK - 600))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$((K_CLOCK - 600))" +%Y-%m-%dT%H:%M:%SZ)"
+K_MOVED="$K_MOVED" yq -i '.state = "working" | .history += [strenv(K_MOVED) + " state queued -> working: start condition holds"]' "$K_OF"
+check "started 10 min ago: not stuck" "[]" "$(kold)"
+K_CLOCK=$((K_CLOCK + 7200))
+check "started over 2 hours ago with no working node: stuck" "[stuck: 0 rounds, 2h " "$(kold)"
 echo "== stuck lanes: 2 hours in flight, but the lane works =="
 # the time limit counts only while nothing works: a live working agent or a gate that makes progress
 kold_agent() { # status

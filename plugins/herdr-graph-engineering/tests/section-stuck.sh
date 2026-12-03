@@ -196,5 +196,15 @@ kwait 121
 ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "a long first round with no retry gets no advice question" "0" "$(kl nr '[.questions[] | select(.kind == "advice")] | length')"
 
+
+echo "== stuck: a merged lane gets one stuck question per stay, never a new one each time it is withdrawn =="
+ks lane new --repo "$K_REPO" --lane mg --pattern solo --idea x --gate true >/dev/null
+K_SINCE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" yq -i '.state = "merged" | .state_since = strenv(K_SINCE) | .facts.pr = {"state": "MERGED"}' "$K_DIR/mg.yaml"
+kwait; ks engine tick --repo "$K_REPO" --lane mg >/dev/null 2>&1
+kwait; check "past the limit after the recovery: asked once" "ASK mg stuck in merged" "$(ks engine tick --repo "$K_REPO" --lane mg 2>&1)"
+ks lane withdraw --repo "$K_REPO" --lane mg --id "$(kl mg '.questions[] | select(.kind == "stuck") | .id')" --reason "only waits for auto-done" >/dev/null
+out=""; for _ in 1 2 3; do kwait; out="$out$(ks engine tick --repo "$K_REPO" --lane mg 2>&1)"; done
+check_absent "withdrawn: not asked again in the same stay" "ASK mg stuck" "$out"
+check "one stuck question in all" "1" "$(kl mg '[.questions[] | select(.kind == "stuck")] | length')"
 rm -rf "$K_TMP"
 unset -f ks kl
