@@ -1264,7 +1264,18 @@ facts)
     # the same facts again write nothing: a repeated read is no history line
     same="$(read_json "$file" | jq --arg k "$key" --argjson v "$value" '(.facts // {})[$k] == $v')"
     [ "$same" != true ] || exit 0
-    update '.facts[$k] = $v' "$(jq -r --arg k "$key" 'if $k == "pr" then "PR facts: " + (if .error then "unknown: \(.error)" else "#\(.number) \(.state)" end)
+    # a pull request change the engine saw gets its own "post <kind> <detail>" line in the same
+    # write, for the panel's lane flow (src/view.sh flow.post.events): ready (a draft no longer
+    # one), review-decision (a new decision), merged. Only facts read without an error count.
+    update '(.facts.pr // {}) as $o
+        | (if $k == "pr" and ($v.error // null) == null and ($o.error // null) == null and ($v.number // null) != null then
+              [ (if $o.number == $v.number and $o.isDraft == true and $v.isDraft == false then "post ready" else empty end),
+                (if $o.number == $v.number and ($v.reviewDecision // "") != "" and ($o.reviewDecision // "") != $v.reviewDecision
+                 then "post review-decision \($v.reviewDecision)" else empty end),
+                (if $v.state == "MERGED" and ($o.state // "") != "MERGED" then "post merged #\($v.number)" else empty end) ]
+           else [] end) as $post
+        | .history += [$post[] | "\($now) \(.)"]
+        | .facts[$k] = $v' "$(jq -r --arg k "$key" 'if $k == "pr" then "PR facts: " + (if .error then "unknown: \(.error)" else "#\(.number) \(.state)" end)
         elif $k == "mentioned" then "mentioned PRs: " + (map("#\(.number // "?") \(.state // "unknown")") | join(", "))
         else "follow-up: " + (map(.text) | join("; ")) end' <<<"$value")" --arg k "$key" --argjson v "$value" ;;
 pause)

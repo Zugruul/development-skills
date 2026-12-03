@@ -33,7 +33,7 @@ echo "== flow: loops count only the retries lane.sh retry recorded, by source an
 # three review rounds that asked for changes, each retried; one tests failure retried; browser never
 wlane lp pair '.history += [
     "2026-06-15T10:00:00Z review done changes r1.md", "2026-06-15T10:01:00Z review asked for changes, retry impl 1",
-    "2026-06-15T10:10:00Z tests failed EXIT=1 /tmp/log - 2 FAIL panel.test.ts", "2026-06-15T10:11:00Z tests failed, retry impl 2",
+    "2026-06-15T10:05:00Z tests running", "2026-06-15T10:10:00Z tests failed EXIT=1 /tmp/log - 2 FAIL panel.test.ts", "2026-06-15T10:11:00Z tests failed, retry impl 2",
     "2026-06-15T11:00:00Z review done changes r2.md", "2026-06-15T11:01:00Z review asked for changes, retry impl 3",
     "2026-06-15T12:00:00Z review done changes r3.md", "2026-06-15T12:01:00Z review asked for changes, retry impl 4"]'
 # a review that asked for changes, not retried yet
@@ -138,7 +138,7 @@ wlane wk solo '.'
 wn engine resume --repo "$W_REPO" --lane wk >/dev/null 2>&1
 wlane qd solo '.state = "queued" | .queue = {after: "user"}'
 wlane mg solo '.state = "merged" | .pr = "https://github.com/o/f/pull/9" | .facts.pr = {number: 9, url: "https://github.com/o/f/pull/9", state: "MERGED", mergedAt: "2026-06-15T12:00:00Z"}
-    | .nodes |= map_values(.status = "done" | .result = "pass")'
+    | .nodes |= map_values(.status = "done" | .result = "pass") | .nodes.impl.agent = "m1"'
 wlane ld solo '.state = "landable" | .nodes |= map_values(.status = "done" | .result = "pass")'
 wtick
 for l in wk qd pp mg ld; do
@@ -147,8 +147,13 @@ for l in wk qd pp mg ld; do
 done
 check_eq "a working lane heads to its first node" '"impl"' "$(wview wk .next_step.station)"
 check_eq "a queued lane heads to its first node, waiting for its start" '"impl"' "$(wview qd .next_step.station)"
-check "the queued lane waits for its start condition" "you" "$(wview qd .next_step.waits_for)"
-check_eq "a merged lane heads to done" '"done"' "$(wview mg .next_step.station)"
+check "the queued lane waits for its start condition" "the user" "$(wview qd .next_step.waits_for)"
+# the engine releases the merged lane's agents in the same tick (it shows done then): the shared def
+# for a lane shown merged
+check_eq "a merged lane heads to done" '{"station":"done","waits_for":"the engine releases its agents"}' \
+    "$(yq -o=json '.' "$W_DIR/mg.yaml" | bash -c '. "$1/src/state.sh"; . "$1/src/done.sh"; . "$1/src/startwhen.sh"
+        jq -c "$STATE_JQ$DONE_JQ$START_TEXT_JQ$WHY_JQ"'\'' next_step_of("merged"; "off"; ""; null)'\''' _ "$PLUGIN/scripts")"
+check_eq "a done lane has no next step" 'null' "$(wview mg .next_step)"
 check_eq "a merged lane: its merged time" '"2026-06-15T12:00:00Z"' "$(wview mg .flow.post.pr.merged_at)"
 check_eq "a paused lane with a ready pull request heads to a post-PR step" 'true' "$(wview pp '.next_step.station | IN("ci", "reviews", "ready", "queue", "bump", "merge")')"
 check_eq "a landable lane with no pull request heads to the pr step" '"pr"' "$(wview ld .next_step.station)"

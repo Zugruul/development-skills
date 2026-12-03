@@ -12,10 +12,13 @@ PR_JQ='. as $l | if (.pr // "") != "" then .pr else ([.graph | to_entries[] | se
 # queue_json SESSION ME: a JSON array of lanes on stdin, each a lane file plus {root,
 # mergecheck, prs}; prints [{root, lane, pos, of}] in queue order. A lane of orchestrator ME,
 # or with no owner, is judged by SESSION's toggles (SESSION "": by its owner's session).
+# A third argument, a JSON map {"root|lane": toggle state} (src/view.sh view_automerge), gives the
+# toggles already read: a lane that is not in it is off.
 queue_json() {
     local all on="" root lane owner s
     all="$(cat)"
-    while IFS=$'\t' read -r root lane owner; do
+    [ -z "${3:-}" ] || on="$(jq -r 'to_entries[] | select(.value | startswith("on ")) | .key' <<<"$3")"$'\n'
+    [ -n "${3:-}" ] || while IFS=$'\t' read -r root lane owner; do
         [ -n "$lane" ] || continue
         owner="${owner#=}"
         s="$1"
