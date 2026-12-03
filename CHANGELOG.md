@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.80.1 — 2026-12-03
+
+- fix(herdr-graph-engineering): events that need the orchestrator stay open until it acks them, and a large session no longer empties the view (#758) (`c96cfeca`)
+
 ### v0.80.0 — 2026-12-03
 
 - feat(herdr-graph-engineering): panel tab 5 observability with metrics, timeline, audit, events and charts sub-tabs (#755) (`7226fbd8`)
