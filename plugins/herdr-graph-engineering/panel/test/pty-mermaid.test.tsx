@@ -1,6 +1,7 @@
-// Panel-ux PR 3 through a real PTY (`script`) and the VT screen (test/vt.ts): v in the graph
-// tab draws the lane's boxes at 40 columns, and v again gives the node list back with no box
-// line left on the screen (no ghost lines) and no full-screen clear. Skipped where `script` is missing.
+// The inline boxes through a real PTY (`script`) and the VT screen (test/vt.ts): at 40 columns
+// the graph tab draws the lane's boxes under the map and a "Node:" section under them; > selects
+// the next node and the section follows, with no full-screen clear; v changes nothing there.
+// Skipped where `script` is missing.
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -13,7 +14,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const COLS = 40;
 const ROWS = 30;
 
-test('PTY 40 columns: v draws the boxes, v gives the map back', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
+test('PTY 40 columns: boxes and Node: under the map; > selects the next node; v does nothing', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
   const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
   let out = '';
   child.stdout.setEncoding('utf8');
@@ -28,22 +29,28 @@ test('PTY 40 columns: v draws the boxes, v gives the map back', {skip: !hasScrip
     return screen();
   };
   const key = async (k: string): Promise<void> => { child.stdin.write(k); await sleep(150); };
+  const node = (lines: string[]): string => (lines.find((l) => /^\s*Node: /.test(l)) ?? '').trim();
   try {
     await until((l) => l.some((x) => /NEEDS YOU/.test(x)));
     await key('n');
     await key('\r');
     await until((l) => l.some((x) => /Esc: b/.test(x)));
     await key('z');
-    const from = out.length;
-    await key('v');
-    let lines = await until((l) => l.some((x) => /boxes \(v: the map\)/.test(x)));
-    assert.ok(lines.some((l) => /boxes \(v: the map\)/.test(l)), `v shows the boxes:\n${lines.join('\n')}`);
+    await key('G');
+    let lines = await until((l) => l.some((x) => /^\s*Node: /.test(x)));
     assert.ok(lines.some((l) => /[┌╭]─+[┐╮]/.test(l)), `a box:\n${lines.join('\n')}`);
     assert.ok(lines.every((l) => l.length <= COLS));
-    await key('v');
-    lines = await until((l) => !l.some((x) => /boxes \(v: the map\)/.test(x)));
-    assert.ok(!lines.some((l) => /[┌╭└╰]─+[┐╮┘╯]|▼/.test(l)), `no box line left behind:\n${lines.join('\n')}`);
+    const first = node(lines);
+    assert.ok(first, `the Node section:\n${lines.join('\n')}`);
+    const from = out.length;
+    await key('>');
+    lines = await until((l) => node(l) !== '' && node(l) !== first);
+    assert.notEqual(node(lines), first, `> selects the next node:\n${lines.join('\n')}`);
     assert.equal(out.slice(from).split('\x1b[2J').length - 1, 0, 'no full-screen clear');
+    const before = screen().join('\n');
+    await key('v');
+    await sleep(200);
+    assert.equal(screen().join('\n'), before, 'v changes nothing in the graph tab');
   } finally {
     child.stdin.write('\x03');
     await sleep(100);

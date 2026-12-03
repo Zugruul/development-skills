@@ -14,7 +14,7 @@ import {statsLines} from '../model/stats.js';
 import {footerChips, popupChoiceRows} from '../model/targets.js';
 import {roundsPopup, whyLines} from '../model/flow.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
-import {NO_EXTENT, selectedLane, type Context, type Extent, type PanelState} from './update.js';
+import {chosenNode, NO_EXTENT, selectedLane, type Context, type Extent, type PanelState} from './update.js';
 
 export interface Inputs {
   readonly snap: ViewSnapshot;
@@ -72,7 +72,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
       detail = {total: view.lines.length, rows: detailBodyRows(d.height)};
     } else {
       detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, peers: inp.snap.lanes,
-        real, pending: state.pending, outcomes: state.outcomes, height: detailBodyRows(d.height), station: state.station}).length, rows: detailBodyRows(d.height)};
+        real, pending: state.pending, outcomes: state.outcomes, height: detailBodyRows(d.height), station: state.station, graphNode: chosenNode(state, lane)}).length, rows: detailBodyRows(d.height)};
     }
   }
   let popup: Extent = NO_EXTENT;
@@ -99,6 +99,6 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   }
   const statusLine = inp.paneRows - 1;
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
-  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now, report, headings, ...(inp.real ? {real: inp.real} : {})};
+  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {})};
 }
 

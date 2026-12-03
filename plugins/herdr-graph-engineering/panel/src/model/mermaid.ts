@@ -3,7 +3,7 @@
 // `flowchart`/`graph` subset is drawn as boxes; a sequence diagram as lines; any other
 // type, a block over the limits or a line this parser does not know shows as framed
 // source with the reason, never as a wrong picture. The same drawing shows a lane's graph
-// (the graph tab's box view, key v). Text is cleaned before layout (model/clean.ts).
+// (the graph tab's boxes under its map, model/detail-lines.ts). Text is cleaned before layout (model/clean.ts).
 
 import {cleanText} from './clean.js';
 import {nodeMark} from './derive.js';

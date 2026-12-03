@@ -39,12 +39,13 @@ test('PTY 40 columns: the strip, m, t and M', {skip: !hasScript && 'needs script
     assert.match(lines[0] ?? '', /NEEDS YOU/, `m hides the strip; the list takes its row:\n${lines.join('\n')}`);
     await key('m');
     await until((l) => /NEEDS YOU/.test(l[1] ?? ''));
-    // the first lane that needs you, its detail, the time view; the question stays first, G shows what is under it
+    // the first lane that needs you, its detail, the time view; the question stays first, PgDn shows what is under it
     await key('n');
     await key('\r');
     await until((l) => l.some((x) => /Esc: b/.test(x)));
     await key('t');
-    await key('G');
+    // the boxes and the node section follow the time view: page down until its axis shows
+    for (let i = 0; i < 6 && !screen().some((x) => /span .*│ now/.test(x)); i++) await key('\x1b[6~');
     lines = await until((l) => l.some((x) => /span .*│ now/.test(x)));
     assert.ok(lines.some((l) => /span .*│ now/.test(l)), `t shows the time view:\n${lines.join('\n')}`);
     assert.ok(lines.some((l) => /impl +█+/.test(l)), `with a run bar:\n${lines.join('\n')}`);
