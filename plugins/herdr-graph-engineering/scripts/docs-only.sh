@@ -49,7 +49,7 @@ if [ -z "$changed" ]; then
 fi
 outside="$(grep -v '^docs/' <<<"$changed")"
 if [ -n "$outside" ]; then
-    sed 's/^/OUTSIDE DOCS: /' <<<"$outside"
+    while IFS= read -r p; do printf 'OUTSIDE DOCS: %s\n' "$p"; done <<<"$outside"
     exit 1
 fi
 printf 'DOCS ONLY: %s files changed under docs/ vs %s\n' "$(wc -l <<<"$changed" | tr -d ' ')" "$base"

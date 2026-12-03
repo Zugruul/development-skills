@@ -75,6 +75,7 @@ s2="$(bash "$PLUGIN/scripts/swipe.sh" scores <<<"$hub" 2>&1)"
 check "scores: reads a hub answer line too" "2" "$(jq -r '.traits.density.compact' <<<"$s2" 2>&1)"
 s3="$(bash "$PLUGIN/scripts/swipe.sh" scores <<<"no swipe here" 2>&1)"; rc=$?
 check_rc "scores: an answer with no swipe line is refused" 1 "$rc"
+check "scores: and says so" "NO SWIPE" "$s3"
 
 echo "== swipe: the skill =="
 uo="$(cat "$PLUGIN/skills/ui-options/SKILL.md")"

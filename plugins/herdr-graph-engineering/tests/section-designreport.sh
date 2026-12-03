@@ -3,6 +3,7 @@
 # The design-report lane type: research -> prefs -> options -> report -> a docs-only gate. Its
 # roles, the docs-only gate, the design system detector and the "approved options only" check of
 # the report.
+# shellcheck disable=SC2016  # the backticks are text in the roles, the router and the docs
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 DR_TMP="$(mktemp -d)"
