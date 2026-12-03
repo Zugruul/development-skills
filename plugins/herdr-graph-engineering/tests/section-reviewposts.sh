@@ -353,6 +353,29 @@ check "a plan review skips the post step" "SKIP review-post (a plan review does 
 rp engine tick --repo "$RP_REPO" --lane pp --no-gh >/dev/null
 check "the tick records the plan review's skip by when" "skipped|when|a plan review does not post" "$(rpl pp '.nodes["review-post"] | [.status, .by, .words] | join("|")')"
 
+echo "== reviewposts: post-reply.sh posts a round's reply once (Addition 10) =="
+check "the poster posts each reply through post-reply.sh" "bash {scripts}/post-reply.sh --pr" "$(cat "$PLUGIN/roles/poster.md")"
+check "review-brief.md says so too" "post-reply.sh" "$(cat "$PLUGIN/references/review-brief.md")"
+RP_GD="$RP_TMP/replies" && mkdir -p "$RP_GD"
+jq -n --arg pr "$RP_PR" '{user: {login: "me"}, "repos/o/r/pulls/5/comments": {pages: [[{id: 3, user: {login: "bot"}, path: "a.sh", line: 4, body: "quote it", pull_request_review_id: 1, html_url: ($pr + "#discussion_r3")}], []]}}' >"$RP_GD/gh-api.json"
+printf 'The fix holds: a.sh:4 quotes the path now.\n' >"$RP_GD/reply.md"
+rpreply() { (cd "$RP_REPO" && env HERDR_GRAPH_GH_PER_MIN=0 GH_STUB_DIR="$RP_GD" GRAPH_GH="$FIX/stub-gh/gh" bash "$PLUGIN/scripts/post-reply.sh" "$@" 2>&1); }
+out="$(rpreply --pr "$RP_PR" --comment 3 --body-file "$RP_GD/reply.md")"; rc=$?
+check_rc "the first run posts the reply" 0 "$rc"
+check "and prints its id and URL" "REPLY POSTED 4 https://github.com/o/r/pull/x#discussion_r4" "$out"
+check "one POST to the thread's replies" "1" "$(grep -c 'pulls/5/comments/3/replies --method POST' "$RP_GD/gh.log")"
+out="$(rpreply --pr "$RP_PR" --comment 3 --body-file "$RP_GD/reply.md")"
+check "a second run finds the poster's own reply and posts nothing" "REPLY EXISTS 4 https://github.com/o/r/pull/x#discussion_r4" "$out"
+check "still one POST" "1" "$(grep -c 'pulls/5/comments/3/replies --method POST' "$RP_GD/gh.log")"
+check "the comments are read on every page" "pulls/5/comments --paginate" "$(cat "$RP_GD/gh.log")"
+# another account's reply with the same text, or the poster's own with another text, is no copy
+jq '."repos/o/r/pulls/5/comments".pages[1] = [{id: 4, user: {login: "bot"}, body: "The fix holds: a.sh:4 quotes the path now.", in_reply_to_id: 3}, {id: 5, user: {login: "me"}, body: "other", in_reply_to_id: 3}]' "$RP_GD/gh-api.json" >"$RP_GD/x.json" && mv "$RP_GD/x.json" "$RP_GD/gh-api.json"
+out="$(rpreply --pr "$RP_PR" --comment 3 --body-file "$RP_GD/reply.md")"
+check "another account's reply or another text is no copy: it posts" "REPLY POSTED 6" "$out"
+out="$(rpreply --pr "$RP_PR" --comment 9 --body-file "$RP_GD/reply.md")"; rc=$?
+check_rc "a comment that is not on the pull request is refused" 6 "$rc"
+check "and named" "NO COMMENT: 9" "$out"
+
 echo "== reviewposts: a review lane keeps its approve and poster =="
 rp lane new --repo "$RP_REPO" --lane rv --pattern review --idea x --input pr="$RP_PR" >/dev/null
 rpn --lane rv --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
