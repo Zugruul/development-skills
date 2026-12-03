@@ -37,6 +37,7 @@ restore.sh --lane L                                    a closed lane back: recor
 dispose.sh --lane L [--yes]                            dispose of a finished lane's agents (your yes, or auto-done): the lane shows DONE
 prune.sh --lane L [--dry-run]                           keep only the agents a running lane needs (the tick runs it; setting prune, on)
 reopen.sh --lane L --agent NAME [--pane P]             bring back a pruned or disposed agent, resuming its chat, to ask it
+costs.sh collect --repo DIR [--lane L] | fetch | show --repo DIR --lane L   the estimated cost and tokens of each lane per node run, read from the agents' transcripts (panel tab 5, costs; panel/README.md "Costs")
 cleanup.sh run --lane L [--repo DIR] [--yes]             an alias of engine.sh close for one release; check and facts are gone (exit 6): engine.sh tick settles a merged lane, engine.sh why --lane L says what it waits for
 feedback.sh state|add|due|lesson|lessons|proposed|used|reopen|show|sanitize   the feedback loop: raw notes outside every repository; the sanitiser that refuses task details (--target plugin|repo keeps the plugin's lessons and a repository's documentation lessons apart; --strict for the latter)
 guard.sh check --repo DIR --base REF [--allow FILE]     the preservation check: every instruction sentence removed, changed or moved since the base, unless allowed with a reason

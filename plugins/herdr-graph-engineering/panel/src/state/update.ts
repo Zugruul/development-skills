@@ -4,11 +4,13 @@
 
 import {laneKey} from '../model/derive.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
-import {CARET_COLS, DISMISS_MARK, SEND_COLS, groupButtons, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
+import {CARET_COLS, DISMISS_MARK, SEND_COLS, groupButtons, prLinkCols, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
+import type {Line} from '../model/lines.js';
 import {graphHead, mapHeight, selectedNode, type GraphView} from '../model/detail-lines.js';
+import type {MapLayout} from '../source/ui-state.js';
 import {flowFor, stationAt, stationLine, wideFits} from '../model/flow.js';
-import {choiceRowButtons, itemButtons, laneHeadStart, popupClick, reportFiles, targetAt, type Target} from '../model/targets.js';
+import {choiceRowButtons, itemButtons, laneHeadStart, popupClick, popupLinkAt, reportFiles, targetAt, type Target} from '../model/targets.js';
 import type {Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges} from '../model/approval.js';
@@ -65,6 +67,8 @@ export interface PanelState {
   readonly addressed: Addressed;
   /** The id of the PR row under the mouse pointer, or null. */
   readonly hoverId: string | null;
+  /** The target (URL or file path) of the detail link under the mouse pointer, or null: every piece of that link shows the hover style. */
+  readonly hoverLink: string | null;
   /** The mouse pointer shape (OSC 22): 'pointer' over a cell a click acts on (interactiveAt), else 'default'. */
   readonly pointer: PointerShape;
   /** The report tab's selected file (#730's file cursor: , and . move it, Enter opens it). */
@@ -75,6 +79,8 @@ export interface PanelState {
   readonly graphView: GraphView;
   /** The last of map and time chosen with t (D7: kept across restarts in panel-ui.json). */
   readonly savedView: 'map' | 'time';
+  /** The graph map's layout: auto (by the detail's width, the default), tall or wide; set by a click, kept in panel-ui.json. */
+  readonly mapLayout: MapLayout;
   /** The map's station cursor: an index into flowOf(lane).stations. */
   readonly station: number;
   /** The report tab shows a mermaid fence's source instead of its drawing (v). In memory only. */
@@ -103,7 +109,9 @@ export type Effect =
   /** [start]: send the item to its orchestrator (owner), which checks it and asks the user one question. */
   | {readonly type: 'startItem'; readonly item: StartItem; readonly owner: string; readonly message: string}
   /** t: keep the graph tab's view across restarts (source/ui-state.ts, an atomic write). */
-  | {readonly type: 'saveView'; readonly view: 'map' | 'time'};
+  | {readonly type: 'saveView'; readonly view: 'map' | 'time'}
+  /** A click on the map layout control: keep the layout across restarts (source/ui-state.ts). */
+  | {readonly type: 'saveLayout'; readonly layout: MapLayout};
 
 /** What update needs besides the state: the rows on screen and the list's height. */
 export interface Context {
@@ -136,6 +144,8 @@ export interface Context {
 export interface Extent {
   readonly total: number;
   readonly rows: number;
+  /** A popup's scrollable lines (its LinesView), so a click and the hover find the links in them. */
+  readonly lines?: readonly Line[];
 }
 
 export const NO_EXTENT: Extent = {total: 0, rows: 1};
@@ -158,11 +168,13 @@ export const INITIAL: PanelState = {
   seen: null,
   addressed: new Map(),
   hoverId: null,
+  hoverLink: null,
   pointer: 'default',
   fileCursor: 0,
   actionOffset: 0,
   graphView: 'map',
   savedView: 'map',
+  mapLayout: 'auto',
   station: 0,
   mermaidSource: false,
   graphNode: null,
@@ -183,6 +195,7 @@ export function effectTarget(e: Effect): string {
     case 'refresh': return 'refresh';
     case 'startItem': return e.item.kind === 'lane-needs' ? `start:lane-needs:${laneKey(e.item.lane)}` : `start:${itemKey(e.item)}`;
     case 'saveView': return 'save-view';
+    case 'saveLayout': return 'save-layout';
   }
 }
 
@@ -442,7 +455,7 @@ function moveStation(state: PanelState, lane: Lane, delta: number, ctx: Context)
   const width = d?.width ?? 80;
   const rows = ctx.detail.rows;
   const head = graphHead(lane, width).length;
-  const line = head + stationLine(lane, now, width, mapHeight(head, rows), station);
+  const line = head + stationLine(lane, now, width, mapHeight(head, rows), station, state.mapLayout);
   const scroll = line < state.detailScroll ? line : line >= state.detailScroll + rows ? line - rows + 1 : state.detailScroll;
   return {...state, station, detailScroll: clampWindow(scroll, ctx.detail.total, rows), message: ''};
 }
@@ -496,6 +509,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (state.popup && intent.type === 'click') {
     const hit = popupClick(state, ctx, ctx.columns ?? 80, intent.line, intent.col);
     if (hit === 'close') return [{...state, popup: null}, null];
+    // a link in the popup's lines opens at once, as a link of the detail does
+    if (hit?.type === 'open') return [state, {type: 'openUrl', url: hit.url}];
     return hit ? updatePopup(state, state.popup, hit, ctx) : [state, null];
   }
   if (intent.type === 'hover') return [hovered(state, intent.line, intent.col, ctx), null];
@@ -516,6 +531,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (intent.type === 'timeView' && state.mode === 'detail' && state.tab === 'report' && lane) return [reportKey(state, {type: 'outline'}, lane, ctx), null];
   if (intent.type === 'timeView') return timeView(state, ctx);
   if (intent.type === 'graphView') return state.graphView === intent.view ? [state, null] : showView(state, ctx, intent.view);
+  if (intent.type === 'mapLayout') return state.mapLayout === intent.layout ? [state, null] : [{...state, mapLayout: intent.layout, detailScroll: 0, message: ''}, {type: 'saveLayout', layout: intent.layout}];
   if (intent.type === 'boxes') return [boxesView(state), null];
   if (intent.type === 'nodeStep' || intent.type === 'nodeSelect') return [nodePick(state, intent, lane), null];
   // w and l act in the graph tab only (keys are per tab)
@@ -530,7 +546,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   // the map's station cursor: ↑↓ in a tall map, ←→ in a wide one; Enter opens the station
   if (onMap(state) && lane) {
     const width = ctx.layout.detail?.width ?? 80;
-    const wide = wideFits(lane, width);
+    const wide = wideFits(lane, width, state.mapLayout);
     if (intent.type === 'move' && !wide) return [moveStation(state, lane, intent.delta, ctx), null];
     if (intent.type === 'fold' && wide && intent.open !== null) return [moveStation(state, lane, intent.open ? 1 : -1, ctx), null];
     if (intent.type === 'activate') {
@@ -679,7 +695,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
     // a popup's buttons act; a click outside that closes help or alerts is a dismiss, not a target
     const hit = popupClick(state, ctx, ctx.columns ?? 80, line, col);
     const popup = state.popup;
-    return hit && hit !== 'close' ? () => updatePopup(state, popup, hit, ctx) : null;
+    return hit && hit !== 'close' ? () => update(state, {type: 'click', line, col}, ctx) : null;
   }
   const {listTop, listRows, listWidth, detail: d} = ctx.layout;
   const chip = ctx.chips?.find((c) => c.line === line && col >= c.from && col < c.to);
@@ -716,6 +732,11 @@ function rowClick(state: PanelState, target: Row, idx: number, col: number, ctx:
   const next = moveTo(state, ctx, idx);
   // the caret of a lane head folds or unfolds that lane
   if (target.kind === 'lane' && col < CARET_COLS) return update(next, {type: 'fold', open: null}, ctx);
+  // the PR number of a PR row is a link: one click (plain or Ctrl) opens it, also on an unselected row
+  if (target.kind === 'pr') {
+    const link = prLinkCols(target.label);
+    if (col >= link.from && col < link.to) return update(next, {type: 'open', url: target.url}, ctx);
+  }
   // the [send] of a grouped need's line types it at once
   if (target.kind === 'prompt' && target.send && col >= SEND_COLS.from && col < SEND_COLS.to) return update(next, {type: 'activate'}, ctx);
   // the [x] of a NEEDS YOU title dismisses that entry at once; [start], left of it, starts it
@@ -741,8 +762,19 @@ export function interactiveAt(state: PanelState, line: number, col: number, ctx:
 /** The state after the mouse pointer moved to a pane line and column: the PR hover style and the pointer shape. */
 function hovered(state: PanelState, line: number, col: number, ctx: Context): PanelState {
   const hoverId = state.popup ? null : hoverAt(state, line, col, ctx);
+  const hoverLink = state.popup ? popupLinkAt(state, ctx, ctx.columns ?? 80, line, col) : linkAt(state, line, col, ctx);
   const pointer: PointerShape = interactiveAt(state, line, col, ctx) ? 'pointer' : 'default';
-  return hoverId === state.hoverId && pointer === state.pointer ? state : {...state, hoverId, pointer};
+  return hoverId === state.hoverId && hoverLink === state.hoverLink && pointer === state.pointer ? state : {...state, hoverId, hoverLink, pointer};
+}
+
+/** The target of the detail link (a segment with `open`) at a pane line and column, or null. */
+function linkAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
+  const d = ctx.layout.detail;
+  if (!d || line < d.top || col < d.left) return null;
+  const lane = selectedLane(state, ctx);
+  if (!lane) return null;
+  const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {})}, line, col);
+  return target?.intent.type === 'open' ? target.intent.url : null;
 }
 
 /** The id of the PR row at a list line and column, or null: the hover style shows on that row only. */

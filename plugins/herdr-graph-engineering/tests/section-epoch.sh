@@ -42,8 +42,9 @@ for e in 2 cutover-in-progress rollback-in-progress ""; do
 done
 
 # Every script that writes or acts calls the guard. These only read, wait or check, and are left
-# out on purpose: a later epoch does not make them act on lanes or on Herdr.
-P_READONLY=" await-env baseline bump-at-merge check-pattern check commit-check findings-check guard lane-types make-review-stack measure panel-ink panel-sources preflight ready review-owner review-table video-preflight wait "
+# out on purpose: a later epoch does not make them act on lanes or on Herdr. panel-ink only starts the
+# panel: each panel action runs hx.sh or a script below, and those check the epoch at that moment.
+P_READONLY=" await-env baseline bump-at-merge check-pattern check commit-check design-system docs-only findings-check guard lane-types make-review-stack measure panel-ink panel-sources preflight ready review-owner review-table ui-report-check video-preflight wait "
 for f in "$PLUGIN"/scripts/*.sh; do
     s="$(basename "$f" .sh)"
     case "$P_READONLY" in *" $s "*) continue ;; esac
@@ -62,6 +63,9 @@ out="$(ps_ engine tick --act --repo "$P_REPO")"; rc=$?
 check_rc "epoch 2: engine.sh tick refuses" 9 "$rc"
 out="$(ps_ session set --session fence --key scratch --value /tmp/x)"; rc=$?
 check_rc "epoch 2: session.sh set refuses" 9 "$rc"
+out="$(ps_ costs fetch)"; rc=$?
+check_rc "epoch 2: costs.sh fetch (the engine loop's timer) refuses" 9 "$rc"
+check_rc "epoch 2: costs.sh writes no stamp" 1 "$([ -f "$P_STATE/herdr-graph/costs.stamp" ] && echo 0 || echo 1)"
 check_rc "epoch 2: no session file is written" 1 "$([ -f "$P_STATE/herdr-graph/sessions/fence.yaml" ] && echo 0 || echo 1)"
 mkdir -p "$P_STATE/herdr-graph/panes"
 printf 'fence\n' >"$P_STATE/herdr-graph/panes/w9_p9.orch"
@@ -88,5 +92,13 @@ check_eq "an orchestrator hook records its plugin version in the session" "$P_VE
 before="$(cat "$P_STATE/herdr-graph/sessions/pv.yaml")"
 (cd "$P_REPO" && printf '{"prompt":"hi"}' | env XDG_STATE_HOME="$P_STATE" HERDR_PANE_ID=w8:p8 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" bash "$PLUGIN/scripts/hook.sh" prompt >/dev/null 2>&1)
 check_eq "an orchestrator hook writes nothing when the version is already recorded" "$before" "$(cat "$P_STATE/herdr-graph/sessions/pv.yaml")"
+
+# decide.sh writes the same session file (its decisions list): it records the version too.
+ps_ session afk on --session pv >/dev/null
+yq -i '.plugin_version = "0.0.1"' "$P_STATE/herdr-graph/sessions/pv.yaml"
+out="$(ps_ decide add --session pv --tier 1 --class retry --lane x --what "retry" --why "gate failed" --reversible no --undo none)"; rc=$?
+check_rc "decide.sh add works" 0 "$rc"
+check "decide.sh add keeps the decision" "gate failed" "$(cat "$P_STATE/herdr-graph/sessions/pv.yaml")"
+check_eq "decide.sh: a decision records the plugin version that wrote it" "$P_VER" "$(yq -r '.plugin_version // ""' "$P_STATE/herdr-graph/sessions/pv.yaml")"
 
 rm -rf "${P_TMP:?}"

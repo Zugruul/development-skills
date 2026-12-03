@@ -79,6 +79,8 @@ What differs per client (hooks, the waiter, questions, compaction) and what was 
 
 To ask a question instead of a change, type `investigate why the nightly sync got slow`. The `investigate` pattern writes a read-only report.
 
+To explore UI options with your picks and no code, ask for a design report: `design report for the billing screen`. The `design-report` pattern researches the design system and prior art, asks you on the ui-design hub, and writes a report in `docs/` with only the options you approved. It needs the [`ui-design`](../ui-design/README.md) plugin: install it for each client, because this plugin does not install it. The hub wait differs per client: Claude Code waits in the background, Codex and OpenCode in the foreground (see the ui-design README).
+
 ## What you see in the panel
 
 Open the panel with `/herdr-graph-engineering:display` or PREFIX then Alt+G. Without the Herdr plugin, `display` prints the same picture as text.

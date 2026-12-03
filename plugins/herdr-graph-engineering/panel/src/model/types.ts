@@ -320,6 +320,68 @@ export interface Lane {
   /** The decide.sh records of the lane (the session files), the last 50 by time; missing in an older view. */
   readonly decisions?: readonly Decision[];
   readonly decisions_total?: number;
+  /** The estimated cost and tokens of the lane (view.json "costs", from costs.sh); missing: not collected yet. */
+  readonly costs?: LaneCosts;
+}
+
+/** Tokens of one sum (costs.sh). */
+export interface Tokens {
+  readonly input: number;
+  readonly output: number;
+  readonly cache_read: number;
+  readonly cache_write: number;
+}
+
+/** One sum of usage lines: its tokens, its estimated cost (US dollars; models without a price add none: unpriced), the messages counted. */
+export interface CostSum {
+  readonly tokens: Tokens;
+  readonly cost: number;
+  readonly unpriced: readonly string[];
+  readonly messages: number;
+}
+
+/** One node run (costs.sh): unknown when its agent's transcript cannot be read (cost null), partial when one of its agents cannot. */
+export interface CostRun extends Omit<CostSum, 'cost'> {
+  readonly cost: number | null;
+  readonly node: string;
+  readonly n: number;
+  readonly kind: string;
+  readonly start: string | null;
+  readonly unknown: boolean;
+  readonly partial: boolean;
+}
+
+/** A graph loop that ran more than once (costs.sh): the retry edge from -> to, how often it fired, the nodes on its path. */
+export interface CostLoop {
+  readonly from: string;
+  readonly to: string;
+  readonly fired: number;
+  readonly nodes: readonly string[];
+}
+
+/** An agent whose usage could not be read, and why. */
+export interface CostMissing {
+  readonly name: string;
+  readonly node: string;
+  readonly kind: string;
+  readonly why: string;
+}
+
+/** The cost cache of a lane (<lane dir>/costs/<lane>.json, schema 1). Every $ is an estimate. */
+export interface LaneCosts {
+  readonly at: string;
+  readonly until: string | null;
+  readonly prices: {readonly date: string; readonly source: string};
+  readonly runs: readonly CostRun[];
+  /** The usage after the last agent run ended, up to DONE (merge, bump, ...); in the total. Zero in an older cache. */
+  readonly rest: CostSum;
+  /** Each retry edge that fired: fired times, so the loop ran fired + 1 rounds over its nodes. Empty in an older cache. */
+  readonly loops: readonly CostLoop[];
+  readonly missing: readonly CostMissing[];
+  readonly afterDone: {readonly tokens: Tokens; readonly cost: number};
+  readonly orchestrator: {readonly sessions: number; readonly lane: CostSum; readonly shared: CostSum; readonly rule: string};
+  readonly total: {readonly tokens: Tokens; readonly cost: number; readonly unknown: boolean; readonly unpriced: readonly string[];
+    readonly withOrchestrator: {readonly tokens: Tokens; readonly cost: number}};
 }
 
 /** One decide.sh record: tier 1 or 2 is an AFK decision; merge, lane-close, auto-record, agent-dispose are the engine's own. */

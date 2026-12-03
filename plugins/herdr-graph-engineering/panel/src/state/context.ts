@@ -73,7 +73,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
       headings = view.headings;
       detail = {total: view.lines.length, rows: detailBodyRows(d.height)};
     } else {
-      detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, peers: inp.snap.lanes,
+      detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, mapLayout: state.mapLayout, peers: inp.snap.lanes,
         real, pending: state.pending, outcomes: state.outcomes, height: detailBodyRows(d.height), station: state.station, graphNode: chosenNode(state, lane),
         obsTab: state.obsTab, auditFilter: state.auditFilter, events: inp.events ?? null}).length, rows: detailBodyRows(d.height)};
     }
@@ -84,21 +84,27 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const inner = popupInnerRows(listHeight);
   if (p?.kind === 'answer') {
     const pl = inp.lanes.get(p.key);
-    popup = {total: pl ? answerLines(pl, p.ref, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.answer - popupChoiceRows(p, inp.lanes, inp.real, inp.columns).length};
+    const lines = pl ? answerLines(pl, p.ref, tw) : [];
+    popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.answer - popupChoiceRows(p, inp.lanes, inp.real, inp.columns).length};
   } else if (p?.kind === 'help') {
-    popup = {total: helpLines(tw).length, rows: inner - POPUP_FIXED_ROWS.help};
+    const lines = helpLines(tw);
+    popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.help};
   } else if (p?.kind === 'outline') {
     popup = {total: headings.length, rows: inner - POPUP_FIXED_ROWS.outline};
   } else if (p?.kind === 'alerts') {
-    popup = {total: alertsPopupLines(alertsAll, state.message, tw).length, rows: inner - POPUP_FIXED_ROWS.alerts};
+    const lines = alertsPopupLines(alertsAll, state.message, tw);
+    popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.alerts};
   } else if (p?.kind === 'stats') {
-    popup = {total: statsLines(inp.snap, tw).length, rows: inner - POPUP_FIXED_ROWS.stats};
+    const lines = statsLines(inp.snap, tw);
+    popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.stats};
   } else if (p?.kind === 'why') {
     const pl = inp.lanes.get(p.key);
-    popup = {total: pl ? whyLines(pl, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.why};
+    const lines = pl ? whyLines(pl, tw) : [];
+    popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.why};
   } else if (p?.kind === 'rounds') {
     const pl = inp.lanes.get(p.key);
-    popup = {total: pl ? roundsPopup(pl, inp.snap.now, p.station, tw).lines.length : 0, rows: inner - POPUP_FIXED_ROWS.rounds};
+    const lines = pl ? roundsPopup(pl, inp.snap.now, p.station, tw).lines : [];
+    popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.rounds};
   }
   const statusLine = inp.paneRows - 1;
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);

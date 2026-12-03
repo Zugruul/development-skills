@@ -1,0 +1,143 @@
+<!doctype html>
+<!--
+  design-report.html -- the template of a design-report lane's HTML report (role ui-reporter).
+  Copy it to docs/ui-reports/<lane>.html and replace every __NAME__. Self-contained: no external
+  font, script or image. Both themes: the system setting, and the toggle (data-theme on <html>).
+  Each option section keeps its ui-option marker: scripts/ui-report-check.sh reads it and refuses
+  an option with no recorded approval. Duplicate a screen section per screen, and an option
+  section per option (one primary, one or more alternatives).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__: design report</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #4d4d4d; --surface: #f4f4f5; --card: #ffffff;
+    --border: #c9c9cf; --accent: #0b57d0; --accent-fg: #ffffff; --warn: #8a4b00;
+    --radius: 8px; --space: 16px;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #121212; --fg: #ececec; --muted: #b5b5b5; --surface: #1e1e1e; --card: #1a1a1a;
+      --border: #44444a; --accent: #8ab4f8; --accent-fg: #0b1a33; --warn: #ffb867;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #121212; --fg: #ececec; --muted: #b5b5b5; --surface: #1e1e1e; --card: #1a1a1a;
+    --border: #44444a; --accent: #8ab4f8; --accent-fg: #0b1a33; --warn: #ffb867;
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 var(--font); }
+  .skip { position: absolute; left: -9999px; top: 0; padding: 8px 12px; background: var(--accent); color: var(--accent-fg); }
+  .skip:focus { left: 8px; top: 8px; z-index: 10; }
+  header, main, footer { max-width: 1100px; margin: 0 auto; padding: var(--space); }
+  header { display: flex; justify-content: space-between; align-items: center; gap: var(--space); }
+  h1, h2, h3 { line-height: 1.2; }
+  a { color: var(--accent); }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .muted { color: var(--muted); }
+  .theme { min-width: 44px; min-height: 44px; padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius);
+           background: var(--surface); color: var(--fg); font: inherit; cursor: pointer; }
+  section.screen { border-top: 1px solid var(--border); padding-top: var(--space); margin-top: calc(var(--space) * 2); }
+  .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space); }
+  article.option { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space); }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: 14px; }
+  .badge.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .mock { margin: var(--space) 0; border: 1px dashed var(--border); border-radius: var(--radius); background: var(--surface); overflow: auto; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+  dt { font-weight: 600; }
+  dd { margin: 0; }
+  .deviation { color: var(--warn); }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the report</a>
+<header>
+  <div>
+    <h1>__TITLE__</h1>
+    <p class="muted">Design report, __DATE__. Only options the user approved on the hub.</p>
+  </div>
+  <button class="theme" type="button" id="theme" aria-pressed="false">Dark theme</button>
+</header>
+<main id="main">
+  <section aria-labelledby="summary">
+    <h2 id="summary">Summary</h2>
+    <p>__SUMMARY__</p>
+  </section>
+
+  <section aria-labelledby="design-system">
+    <h2 id="design-system">Design system</h2>
+    <dl>
+      <dt>Name</dt><dd>__DESIGN_SYSTEM__</dd>
+      <dt>Source</dt><dd>__DESIGN_SYSTEM_SOURCE__</dd>
+      <dt>Tokens</dt><dd>__TOKENS__</dd>
+      <dt>Components</dt><dd>__COMPONENTS__</dd>
+      <dt>Deviations</dt><dd class="deviation">__DEVIATIONS_OR_NONE__</dd>
+    </dl>
+  </section>
+
+  <section aria-labelledby="taste">
+    <h2 id="taste">Taste profile</h2>
+    <p>__TASTE_PROFILE__</p>
+  </section>
+
+  <section class="screen" aria-labelledby="screen-__SCREEN__">
+    <h2 id="screen-__SCREEN__">Screen: __SCREEN_TITLE__</h2>
+    <div class="options">
+      <!-- ui-option design="__DESIGN_ID__" option="__OPTION__" screen="__SCREEN__" role="primary" origin="__ORIGIN__" -->
+      <article class="option" aria-labelledby="opt-__DESIGN_ID__">
+        <h3 id="opt-__DESIGN_ID__">__OPTION__ <span class="badge primary">Primary</span></h3>
+        <div class="mock" role="img" aria-label="__MOCK_DESCRIPTION__"><!-- the mockup, in the design system's tokens --></div>
+        <dl>
+          <dt>Origin</dt><dd>__ORIGIN__</dd>
+          <dt>Approved</dt><dd><a href="../ui-options/__PAGE__">__PAGE__</a>, __PICK_DATE__</dd>
+          <dt>Deviation</dt><dd class="deviation">__DEVIATION_OR_NONE__</dd>
+        </dl>
+      </article>
+      <!-- ui-option design="__ALT_DESIGN_ID__" option="__ALT_OPTION__" screen="__SCREEN__" role="alternative" origin="__ALT_ORIGIN__" -->
+      <article class="option" aria-labelledby="opt-__ALT_DESIGN_ID__">
+        <h3 id="opt-__ALT_DESIGN_ID__">__ALT_OPTION__ <span class="badge">Alternative</span></h3>
+        <div class="mock" role="img" aria-label="__ALT_MOCK_DESCRIPTION__"><!-- the mockup --></div>
+        <dl>
+          <dt>Origin</dt><dd>__ALT_ORIGIN__</dd>
+          <dt>Approved</dt><dd><a href="../ui-options/__ALT_PAGE__">__ALT_PAGE__</a>, __ALT_PICK_DATE__</dd>
+          <dt>Deviation</dt><dd class="deviation">__ALT_DEVIATION_OR_NONE__</dd>
+        </dl>
+      </article>
+    </div>
+  </section>
+
+  <section aria-labelledby="sources">
+    <h2 id="sources">Sources</h2>
+    <table>
+      <thead><tr><th scope="col">Link</th><th scope="col">Kind</th><th scope="col">Note</th></tr></thead>
+      <tbody><tr><td><a href="__URL__">__URL__</a></td><td>__SHIPPED_OR_GALLERY__</td><td>__NOTE__</td></tr></tbody>
+    </table>
+  </section>
+</main>
+<footer class="muted">Links only: no image or design of a reference is copied here.</footer>
+<script>
+  (function () {
+    var root = document.documentElement, b = document.getElementById("theme");
+    function dark() {
+      var t = root.getAttribute("data-theme");
+      return t ? t === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    }
+    function label() {
+      b.textContent = dark() ? "Light theme" : "Dark theme";
+      b.setAttribute("aria-pressed", dark() ? "true" : "false");
+    }
+    b.addEventListener("click", function () { root.setAttribute("data-theme", dark() ? "light" : "dark"); label(); });
+    label();
+  })();
+</script>
+</body>
+</html>

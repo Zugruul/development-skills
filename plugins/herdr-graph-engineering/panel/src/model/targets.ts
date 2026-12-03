@@ -12,6 +12,7 @@ import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
 import type {Extent, Popup} from '../state/update.js';
 import {DISMISS_MARK, SEND_MARK, START_MARK, type Row} from './rows.js';
 import {detailLines, graphHead, reportView, type GraphView} from './detail-lines.js';
+import type {MapLayout} from '../source/ui-state.js';
 import {switchAt} from './flow.js';
 import {obsSegments, observeLines, type AuditFilter, type ObsTab} from './observe.js';
 import type {ReportDoc} from './report-doc.js';
@@ -195,6 +196,8 @@ export interface TargetState {
   readonly mermaidSource?: boolean;
   /** The graph tab's view: its map │ time switch is a target. */
   readonly graphView?: GraphView;
+  /** The map's layout: the map layout control under the map is a target. */
+  readonly mapLayout?: MapLayout;
   /** The map's station cursor, and the node selected in the boxes (already resolved for the lane: update.ts chosenNode). */
   readonly station?: number;
   readonly boxNode?: string | null;
@@ -267,13 +270,14 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
     // under the map: a box of the lane graph selects its node; a link of the node's details opens
     const rows = detailBodyRows(d.height);
     if (line - bodyTop >= rows) return null;
-    const lines = detailLines(ctx.lane, 'graph', ctx.now ?? new Date().toISOString(), d.width, 0, {graphView: state.graphView ?? 'map', peers: ctx.peers ?? [],
+    const lines = detailLines(ctx.lane, 'graph', ctx.now ?? new Date().toISOString(), d.width, 0, {graphView: state.graphView ?? 'map', mapLayout: state.mapLayout ?? 'auto', peers: ctx.peers ?? [],
       height: rows, station: state.mode === 'detail' ? state.station ?? -1 : -1, graphNode: state.boxNode ?? null});
     let x = d.left;
     for (const s of lines[scroll + line - bodyTop] ?? []) {
       const to = x + s.text.length;
       if (col >= x && col < to) {
         if (s.node) return {line, from: x, to, intent: {type: 'nodeSelect', node: s.node}};
+        if (s.layout) return s.layout === state.mapLayout ? null : {line, from: x, to, intent: {type: 'mapLayout', layout: s.layout}};
         if (s.open) return {line, from: x, to, intent: {type: 'open', url: s.open}};
         return null;
       }
@@ -409,7 +413,29 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
     choiceLine: choiceRows.length ? buttonLine - 1 - choiceRows.length : -1, choices, choiceRows};
 }
 
-/** A click while a popup is open: a button acts; outside, help and alerts close; anything else does nothing. */
+/**
+ * The target of a link (a segment with `open`) in a popup's scrollable lines at a pane line and
+ * column, or null. The lines start under the border and the title (ui/Popup.tsx), scrolled as
+ * LinesView scrolls them.
+ */
+export function popupLinkAt(state: {readonly popup: Popup | null}, ctx: {readonly popup: Extent; readonly lanes?: ReadonlyMap<string, Lane>; readonly real?: ReadonlyMap<string, string>}, columns: number, line: number, col: number): string | null {
+  const p = state.popup;
+  const lines = ctx.popup.lines;
+  const box = popupBox(state, ctx, columns);
+  if (!p || !lines?.length || !box || !('scroll' in p)) return null;
+  const win = windowFor(lines.length, ctx.popup.rows);
+  const first = Math.max(0, Math.min(p.scroll, win.max));
+  const at = line - (box.top + 2);
+  if (at < 0 || at >= Math.min(win.rows, lines.length - first)) return null;
+  let x = box.textLeft;
+  for (const s of lines[first + at] ?? []) {
+    if (col >= x && col < x + s.text.length) return s.open ?? null;
+    x += s.text.length;
+  }
+  return null;
+}
+
+/** A click while a popup is open: a button or a link acts; outside, help and alerts close; anything else does nothing. */
 export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly popup: Extent; readonly lanes?: ReadonlyMap<string, Lane>; readonly real?: ReadonlyMap<string, string>}, columns: number, line: number, col: number): Intent | 'close' | null {
   const box = popupBox(state, ctx, columns);
   if (!box) return null;
@@ -420,6 +446,8 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
     const b = choiceRow.find((x) => col >= box.textLeft + x.from && col < box.textLeft + x.to);
     return b ? b.intent : null;
   }
+  const link = popupLinkAt(state, ctx, columns, line, col);
+  if (link) return {type: 'open', url: link};
   if (line !== box.buttonLine) return null;
   let x = box.textLeft;
   for (const b of box.buttons) {

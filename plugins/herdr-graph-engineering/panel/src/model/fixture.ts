@@ -2,7 +2,7 @@
 // the user, an orchestrator need, closed lanes, pull requests in every state.
 // Names and URLs are made up; nothing here comes from a real lane.
 
-import type {GraphNode, Lane, PullRequest, ViewSnapshot} from './types.js';
+import type {CostRun, GraphNode, Lane, PullRequest, Tokens, ViewSnapshot} from './types.js';
 
 const NOW = '2026-11-30T21:50:00Z';
 const REPO_A = '/work/example-app';
@@ -98,6 +98,14 @@ function pairChain(at: 'impl' | 'tests' | 'review' | 'land' | 'all'): GraphNode[
 }
 
 /** The lane flow fields of the rate-limit lane (view.json, src/view.sh): made up, shaped like the engine's. */
+const noTokens: Tokens = {input: 0, output: 0, cache_read: 0, cache_write: 0};
+
+/** A made-up node run of the costs sub-tab: most tokens are cache reads, as in a real agent. */
+function costRun(node: string, n: number, cost: number, all: number): CostRun {
+  return {node, n, kind: 'claude', start: null, cost, unknown: false, partial: false, unpriced: [], messages: Math.round(all / 20_000),
+    tokens: {input: Math.round(all * 0.001), output: Math.round(all * 0.03), cache_read: Math.round(all * 0.92), cache_write: Math.round(all * 0.049)}};
+}
+
 function flowOf820(): Partial<Lane> {
   const url = 'https://github.com/example/app/pull/820';
   return {
@@ -207,6 +215,22 @@ export const FIXTURE: ViewSnapshot = {
       history_total: 14,
       decisions: [{id: 3, at: '2026-11-30T20:10:00Z', tier: '1', class: 'retry', node: 'tests', what: 'retry impl after the gate failed', why: 'a gate failure is tier 1', source: ''}],
       decisions_total: 1,
+      // the observability tab's costs (view.json costs, from costs.sh): made up; a review run whose transcript was not read
+      costs: {
+        at: '2026-11-30T21:40:00Z', until: null, prices: {date: '2026-11-03', source: 'https://platform.claude.com/docs/en/about-claude/pricing'},
+        runs: [
+          costRun('impl', 1, 3.1, 1_200_000), costRun('tests', 1, 0.4, 150_000), costRun('impl', 2, 4.25, 1_900_000),
+          {...costRun('review', 1, 0, 0), kind: 'opencode', cost: null, unknown: true, messages: 0},
+        ],
+        rest: {tokens: {...noTokens, output: 2000, cache_read: 60_000}, cost: 0.12, unpriced: [], messages: 3},
+        loops: [{from: 'tests', to: 'impl', fired: 1, nodes: ['impl', 'tests']}],
+        missing: [{name: 'opencode-rate-limit-review', node: 'review', kind: 'opencode', why: 'OpenCode storage is not read'}],
+        afterDone: {tokens: noTokens, cost: 0},
+        orchestrator: {sessions: 1, lane: {tokens: {...noTokens, input: 40_000, cache_read: 900_000}, cost: 0.62, unpriced: [], messages: 14},
+          shared: {tokens: {...noTokens, cache_read: 3_000_000}, cost: 1.8, unpriced: [], messages: 60}, rule: ''},
+        total: {tokens: {input: 3000, output: 92_000, cache_read: 3_060_000, cache_write: 157_000}, cost: 7.87, unknown: true, unpriced: [],
+          withOrchestrator: {tokens: {input: 43_000, output: 92_000, cache_read: 3_960_000, cache_write: 157_000}, cost: 8.49}},
+      },
     }),
     lane('cache-headers', 'working', {
       pattern_name: 'solo',

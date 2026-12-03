@@ -9,7 +9,7 @@ import {PR_COLOR, STATUS_COLOR} from './tones.js';
 import type {GateView, GraphNode, Lane} from './types.js';
 import type {DetailTab} from '../state/intent.js';
 import {basename, dirname} from 'node:path';
-import {cleanText, MAX_DOC_LINES, renderMarkdown, type Rendered} from './markdown.js';
+import {cleanText, linkSegs, MAX_DOC_LINES, renderMarkdown, type Rendered} from './markdown.js';
 import type {ReportDoc} from './report-doc.js';
 import {reportFiles, type ReportFile} from './targets.js';
 import {bannerLines} from './approval.js';
@@ -18,6 +18,7 @@ import {timeLines} from './time-lines.js';
 import {laneBoxes} from './mermaid.js';
 import {mapLines, viewSwitch} from './flow.js';
 import {REPORT_MAX} from '../source/bounded-read.js';
+import {MAP_LAYOUTS, type MapLayout} from '../source/ui-state.js';
 import {observeLines, type AuditFilter, type ObsTab} from './observe.js';
 
 /** The graph tab's view: the lane flow map (model/flow.ts, the default) or the time view (key t, model/time-lines.ts); the boxes and the selected node always follow it. */
@@ -26,6 +27,8 @@ export type GraphView = 'map' | 'time';
 /** What a detail tab needs besides the lane: the graph tab's view, and the lanes shown (the slow-node median). */
 export interface DetailOpts {
   readonly graphView?: GraphView;
+  /** The map's layout (auto, tall or wide), set with the control at the bottom of the map view. */
+  readonly mapLayout?: MapLayout;
   /** The node the user selected in the graph tab's boxes (click, < >); null: the current or last-run node. */
   readonly graphNode?: string | null;
   readonly peers?: readonly Lane[];
@@ -114,8 +117,19 @@ function graphLines(lane: Lane, now: string, width: number, opts: DetailOpts = {
   const out = graphHead(lane, width);
   if (opts.graphView === 'time') out.push([seg(' '.repeat(Math.max(0, width - 10))), ...viewSwitch('time')], ...timeLines(lane, now, width, opts.peers ?? []));
   // the map: the lane flow, every station of its state machine (the node rows of before are its stations)
-  else out.push(...mapLines(lane, now, width, mapHeight(out.length, opts.height), opts.station ?? -1));
-  return [...out, ...boxesAndNode(lane, now, width, opts)];
+  else out.push(...mapLines(lane, now, width, mapHeight(out.length, opts.height), opts.station ?? -1, opts.mapLayout ?? 'auto'));
+  const tail = opts.graphView === 'time' ? [] : [[], ...fitSegs(mapLayoutLine(opts.mapLayout ?? 'auto'), width, 2)];
+  return [...out, ...boxesAndNode(lane, now, width, opts), ...tail];
+}
+
+/** The map view's last line (wrapped in a narrow detail): the map layout control, the current choice highlighted; a click on a choice sets it (no key). */
+export function mapLayoutLine(active: MapLayout): Line {
+  const out: Seg[] = [seg('map layout: ', 'dim')];
+  MAP_LAYOUTS.forEach((l, i) => {
+    if (i) out.push(seg('  '));
+    out.push({text: l === active ? `[${l}]` : l, color: 'blue', bold: l === active, inverse: l === active, layout: l});
+  });
+  return out;
 }
 
 /** Under the map or the time view: a blank margin, the lane graph as boxes, a blank margin, the selected node's details. */
@@ -197,7 +211,7 @@ function nodeDetail(lane: Lane, n: GraphNode, now: string, width: number): Line[
     out.push([seg('history', 'grey')]);
     for (const line of mine.slice(-HISTORY_SHOWN).reverse()) {
       const {time, text} = splitRecent(line);
-      out.push(...fitSegs([seg(`  ${time || '     '} `, 'dim'), seg(text)], width, 8));
+      out.push(...fitSegs([seg(`  ${time || '     '} `, 'dim'), ...linkSegs(text)], width, 8));
     }
   }
   return out;

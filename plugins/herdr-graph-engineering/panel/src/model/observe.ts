@@ -1,5 +1,5 @@
-// The observability tab (5): one lane's numbers, time view, audit, notification events and
-// charts, as sub-tabs in a row under the tab bar. Every number names its source and its
+// The observability tab (5): one lane's numbers, time view, audit, notification events, charts
+// and costs (model/costs.ts), as sub-tabs in a row under the tab bar. Every number names its source and its
 // coverage ("10 of 14 runs", "n/a: engine too old"); the lane facts come from the lane file
 // through view.json. events.jsonl is shown only as notifications, never as a lane fact.
 
@@ -8,10 +8,11 @@ import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import type {ReportDoc} from './report-doc.js';
 import {hhmm, median} from './stats.js';
 import {timeLines} from './time-lines.js';
+import {costsLines} from './costs.js';
 import type {Decision, GraphNode, Lane, Run} from './types.js';
 
-export type ObsTab = 'metrics' | 'timeline' | 'audit' | 'events' | 'charts';
-export const OBS_TABS: readonly ObsTab[] = ['metrics', 'timeline', 'audit', 'events', 'charts'];
+export type ObsTab = 'metrics' | 'timeline' | 'audit' | 'events' | 'charts' | 'costs';
+export const OBS_TABS: readonly ObsTab[] = ['metrics', 'timeline', 'audit', 'events', 'charts', 'costs'];
 
 export type AuditFilter = 'all' | 'state' | 'nodes' | 'asks' | 'decisions' | 'merges';
 export const AUDIT_FILTERS: readonly AuditFilter[] = ['all', 'state', 'nodes', 'asks', 'decisions', 'merges'];
@@ -391,6 +392,7 @@ export function observeLines(lane: Lane, now: string, width: number, opts: Obser
     case 'audit': return auditLines(lane, width, opts.auditFilter ?? 'all');
     case 'events': return eventsLines(lane, width, opts.events);
     case 'charts': return chartsLines(lane, now, width);
+    case 'costs': return costsLines(lane, width, opts.peers ?? []);
   }
 }
 

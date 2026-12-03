@@ -20,6 +20,8 @@ export interface Seg {
   readonly node?: string;
   /** A click shows only these audit entries (the observability tab's audit filter). */
   readonly filter?: 'all' | 'state' | 'nodes' | 'asks' | 'decisions' | 'merges';
+  /** A click sets the graph map's layout (the map layout control at the bottom of the graph tab). */
+  readonly layout?: 'auto' | 'tall' | 'wide';
 }
 
 export type Line = readonly Seg[];
@@ -77,4 +79,9 @@ function trimEnd(l: readonly Seg[]): Line {
 /** The plain text of a line (tests, widths). */
 export function lineText(l: Line): string {
   return l.map((s) => s.text).join('');
+}
+
+/** The footer hint for the link under the mouse pointer: its whole target, also when the link is cut or wrapped; '' for none. */
+export function linkHint(target: string | null): string {
+  return target ? `click or Ctrl+click opens ${target}` : '';
 }

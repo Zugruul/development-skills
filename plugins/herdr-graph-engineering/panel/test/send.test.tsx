@@ -17,6 +17,7 @@ import {effectTarget, INITIAL, NO_EXTENT, update, type Context, type PanelState}
 import {App} from '../src/ui/App.js';
 import {OK} from './ok.js';
 import {Screen} from './vt.js';
+import {PTY_STATE} from './pty-state.js';
 
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 const RELOAD: OrchestratorNeed = {session: 'graph', id: 4, title: 'reload plugins (1.2.3)', text: 'Run /reload-plugins so the new version runs', prompts: ['/reload-plugins'], orchestrator: 'graph-main'};
@@ -78,7 +79,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 test('PTY 80 columns: the reload-plugins row shows [send], no [start], and no ghost lines', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
   const COLS = 80;
   const ROWS = 24;
-  const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
+  const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec env XDG_STATE_HOME=${PTY_STATE} node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
   let out = '';
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (d: string) => { out += d; });

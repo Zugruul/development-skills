@@ -57,6 +57,42 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.87.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): hx, one adapter for every Herdr call, the storage epoch fence and plugin_version (multi-server P0 + P1) (#762) (`e15db34c`)
+
+### v0.86.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): panel links: hover style, Ctrl+click and a footer hint on every detail link (#767) (`9e5c134a`)
+
+### v0.85.1 — 2026-12-03
+
+- test(herdr-graph-engineering): panel PTY tests read a scratch state folder, not the user's saved view (#768) (`6de552a3`)
+
+### v0.85.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): panel costs sub-tab per node run with rounds, bars, rest and loop lines (#764) (`65766026`)
+
+### v0.84.0 — 2026-12-03
+
+- feat: design-report lane type: a styled report of approved UI options, with an optional swipe step (#766) (`ef57b052`)
+
+### v0.83.1 — 2026-12-03
+
+- fix(herdr-graph-engineering): panel time view sizes its label column from the content and puts each time on its bar (#765) (`201124a3`)
+
+### v0.83.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): panel costs sub-tab: estimated cost and tokens per node run up to DONE (#761) (`fb4b493d`)
+
+### v0.82.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): panel map layout control (auto, tall, wide) at the bottom of the graph map (#760) (`5bcbe349`)
+
+### v0.81.1 — 2026-12-03
+
+- fix(herdr-graph-engineering): an event whose cause still holds is raised again after it closed (#759) (`a91c3391`)
+
 ### v0.81.0 — 2026-12-03
 
 - fix(herdr-graph-engineering): panel spec audit: report links, approval paths, mermaid labels, run identity, card goal and now line (#757) (`0d3a336a`)
@@ -654,6 +690,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
 ## ui-design
+
+### v0.3.0 — 2026-12-03
+
+- feat: design-report lane type: a styled report of approved UI options, with an optional swipe step (#766) (`ef57b052`)
 
 ### v0.2.1 — 2026-12-01
 

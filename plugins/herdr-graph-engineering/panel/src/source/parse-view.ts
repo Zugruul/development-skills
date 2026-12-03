@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {AnswerStats, Decision, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, Lane, Loop, PostEvent, Question, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import type {AnswerStats, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, Lane, Loop, PostEvent, Question, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -312,6 +312,7 @@ function toLane(raw: unknown): Lane | null {
     ...toStats(raw),
     ...toFlowFields(raw),
     ...toAudit(raw),
+    ...((c) => (c ? {costs: c} : {}))(toCosts(raw['costs'])),
   };
 }
 
@@ -328,4 +329,37 @@ function toAudit(raw: Raw): Partial<Lane> {
     out.decisions_total = count(raw['decisions_total']) ? raw['decisions_total'] : out.decisions.length;
   }
   return out;
+}
+
+/** The cost cache of a lane (view.json "costs", from costs.sh), or undefined when missing or of another schema. Bad fields read as 0 or empty. */
+function toCosts(v: unknown): LaneCosts | undefined {
+  if (!isObject(v) || v['schema'] !== 1) return undefined;
+  const n = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : 0);
+  const strs = (x: unknown): string[] => (Array.isArray(x) ? x.filter((s): s is string => typeof s === 'string') : []);
+  const tok = (x: unknown): Tokens => {
+    const t = isObject(x) ? x : {};
+    return {input: n(t['input']), output: n(t['output']), cache_read: n(t['cache_read']), cache_write: n(t['cache_write'])};
+  };
+  const sum = (x: unknown): CostSum => {
+    const s = isObject(x) ? x : {};
+    return {tokens: tok(s['tokens']), cost: n(s['cost']), unpriced: strs(s['unpriced']), messages: n(s['messages'])};
+  };
+  const runs = (Array.isArray(v['runs']) ? v['runs'] : []).filter(isObject).map((r): CostRun => ({
+    ...sum(r), cost: typeof r['cost'] === 'number' && Number.isFinite(r['cost']) ? r['cost'] : null,
+    node: str(r['node']), n: n(r['n']), kind: str(r['kind']), start: strOrNull(r['start']), unknown: r['unknown'] === true, partial: r['partial'] === true,
+  }));
+  const missing = (Array.isArray(v['missing']) ? v['missing'] : []).filter(isObject).map((m): CostMissing => ({name: str(m['name']), node: str(m['node']), kind: str(m['kind']), why: str(m['why'])}));
+  const loops = (Array.isArray(v['loops']) ? v['loops'] : []).filter(isObject).map((l): CostLoop => ({from: str(l['from']), to: str(l['to']), fired: n(l['fired']), nodes: strs(l['nodes'])}));
+  const o = isObject(v['orchestrator']) ? v['orchestrator'] : {};
+  const t = isObject(v['total']) ? v['total'] : {};
+  const wo = isObject(t['with_orchestrator']) ? t['with_orchestrator'] : {};
+  const ad = isObject(v['after_done']) ? v['after_done'] : {};
+  const p = isObject(v['prices']) ? v['prices'] : {};
+  return {
+    at: str(v['at']), until: strOrNull(v['until']), prices: {date: str(p['date']), source: str(p['source'])}, runs, rest: sum(v['rest']), loops, missing,
+    afterDone: {tokens: tok(ad['tokens']), cost: n(ad['cost'])},
+    orchestrator: {sessions: n(o['sessions']), lane: sum(o['lane']), shared: sum(o['shared']), rule: str(o['rule'])},
+    total: {tokens: tok(t['tokens']), cost: n(t['cost']), unknown: t['unknown'] === true, unpriced: strs(t['unpriced']),
+      withOrchestrator: {tokens: tok(wo['tokens']), cost: n(wo['cost'])}},
+  };
 }
