@@ -12,7 +12,7 @@ Paths are relative to `plugins/herdr-graph-engineering/`. Line numbers are those
 | # | Assumption | Status | Where now |
 | --- | --- | --- | --- |
 | 1 | One loop per user | still true, moved | `scripts/engine.sh:1597` `loop()`, pid file `:1599`, `LOOP RUNNING` `:1608`, `loop_pid_live` `:1561` |
-| 2 | Plain `herdr` with no pinned socket | **changed by this PR** | `hx` in `scripts/src/herdr.sh`; 95 call lines in 26 scripts now use it (section 3) |
+| 2 | Plain `herdr` with no pinned socket | **changed by this PR** | `hx` in `scripts/src/herdr.sh`; 95 call lines in 26 scripts now use it, and the panel's 4 calls run `scripts/hx.sh` (section 3) |
 | 3 | An agent missing from `herdr agent list` is gone (`owned_gone`) | still true, moved | `scripts/engine.sh:682` (was `:652`) |
 | 4 | Ticks sweep every repository | still true, moved | `scripts/engine.sh:233` `repo_list`, `scripts/src/common.sh:429` `lane_repos` |
 | 5 | Pane ids are unique | still true | `scripts/src/panes.sh:4-5`, `scripts/signal.sh:18-23`, `scripts/hook.sh:29` |
@@ -45,7 +45,7 @@ New places since the plan (they assume one Herdr too):
 | --- | --- |
 | `scripts/src/herdr.sh` | `hx` is in (one function for all verbs, not one per verb). No identity check and no core backend yet: P2 and P8. |
 | every script with `herdr ...` | done: 95 call lines in 26 scripts. A lint (`tests/section-hx.sh`) fails on a new bare call. |
-| `panel/` | not done: 4 calls in `panel/src/source/effects.ts` (`agent focus`, 3 × `agent prompt`). The adapter needs a rebuilt bundle. The lint holds these 4 and fails on a fifth. Follow-up. |
+| `panel/` | done: the 4 calls in `panel/src/source/effects.ts` (`agent focus`, 3 × `agent prompt`) run `scripts/hx.sh`, the command form of `hx` with `epoch_guard` first. The lint fails on a bare `herdr` in `panel/src`. |
 | `scripts/src/common.sh` | loads `src/herdr.sh` and `src/epoch.sh`. Scope functions: P2. |
 | `scripts/scope.sh`, `engine.sh --scope`, `ticklock.sh tick_path`, `lane.sh rescope`, `ghfacts.sh` queue, `herdr-plugin.toml` | not in P1: P2 to P4. |
 | skills and references | they tell the agent to run `herdr ...` commands. They are text for an agent, not plugin calls. Each agent runs in its own pane, so its call goes to its own server. No change in P1. |
@@ -59,6 +59,7 @@ New places since the plan (they assume one Herdr too):
 - **`epoch_guard`** (`scripts/src/epoch.sh`): every script that writes or acts calls it.
   - No `${XDG_STATE_HOME}/herdr-graph/epoch` file, or the value `1`, is epoch 1: today.
   - Any other value stops the script before it acts: `PLUGIN TOO OLD`, exit 9. A hook exits 0 with no output. The engine loop ends at its next round.
+  - The panel checks it at each key, also when it was open before the epoch changed: its Herdr calls run `scripts/hx.sh`, its other actions run scripts that call `epoch_guard`, and its one own write (`panel-ui.json`) checks the epoch file first.
 - **`plugin_version`** in the session file: `session.sh` writes it on each write (so `start.sh` writes it), and the orchestrator's client hook writes it when it differs.
 
 ## 4. P0 facts
