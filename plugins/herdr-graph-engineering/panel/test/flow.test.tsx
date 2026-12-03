@@ -540,3 +540,59 @@ test('map layout: saved and read back, the graph view kept beside it; missing, b
   writeFileSync(path, '["wide"]');
   assert.equal(readMapLayout(path), 'auto', 'not an object');
 });
+
+// ---- the time view's label column and the times on the bars (hotfix: labels cut with … while the line had room) ----
+
+const ciCheck = (name: string): Record<string, unknown> => ({name, state: 'COMPLETED', conclusion: 'SUCCESS', url: 'https://ci/x', started_at: t(12, 31), completed_at: '2026-12-01T12:41:04Z', created_at: null});
+const shards = Array.from({length: 8}, (_, i) => `herdr-graph-engineering / shard ${i + 1} (ubuntu)`);
+
+test('time view labels: the label column fits the longest label, full names at 80 and 120, distinct cut names at 40', () => {
+  const short = one(entry({}, {}, {checks: [ciCheck('herdr-graph-engineering (ubuntu)'), ciCheck('herdr-graph-engineering (macos)'), ciCheck('validate')], checks_total: 3}));
+  for (const width of [80, 120]) {
+    const lines = timeLines(short, NOW, width).map(lineText);
+    for (const l of lines) assert.ok(l.length <= width, `fits ${width}: "${l}"`);
+    for (const name of ['herdr-graph-engineering (ubuntu)', 'herdr-graph-engineering (macos)', 'validate']) {
+      const row = lines.filter((l) => l.includes(name));
+      assert.equal(row.length, 1, `${width}: ${name} shows whole, on one row`);
+      assert.match(row[0] ?? '', /✓ 10m 04s/, `${width}: ${name} has its time on its own row`);
+    }
+    assert.ok(!lines.some((l) => /^\s*✓ 10m 04s\s*$/.test(l)), `${width}: no time on a second line`);
+  }
+  const long = one(entry({}, {}, {checks: shards.map(ciCheck), checks_total: 8}));
+  const wide = timeLines(long, NOW, 120).map(lineText);
+  for (const name of shards) assert.equal(wide.filter((l) => l.includes(name) && /✓ 10m 04s/.test(l)).length, 1, `120: ${name} whole, with its time`);
+  assert.doesNotMatch(wide.filter((l) => l.includes('shard')).join('\n'), /…/, '120: no check name is cut');
+  for (const width of [80, 70]) {
+    const rows = timeLines(long, NOW, width).map(lineText).filter((l) => /shard|…\d/.test(l));
+    assert.equal(rows.length, 8, `${width}: one row a check`);
+    const labels = rows.map((l) => l.slice(0, l.indexOf('█')).trim());
+    assert.equal(new Set(labels).size, 8, `${width}: cut names stay distinct: ${labels.join(' | ')}`);
+    for (const [i, l] of labels.entries()) assert.match(l, new RegExp(`${i + 1} \\(ubuntu\\)`), `${width}: the part that differs shows`);
+  }
+  // 40 columns: the check rows merge into one CI row; the node names still fit
+  for (const l of timeLines(long, NOW, 40).map(lineText)) assert.ok(l.length <= 40, `fits 40: "${l}"`);
+});
+
+test('time view bars: they start right after the label column, stay aligned, and carry the time inside or just after the bar', () => {
+  const lane = one(entry({}, {}, {checks: [ciCheck('herdr-graph-engineering (ubuntu)'), ciCheck('validate')], checks_total: 2}));
+  for (const width of [40, 80, 120]) {
+    const lines = timeLines(lane, NOW, width);
+    const texts = lines.map(lineText);
+    // plan ran first: its bar starts the axis, right after the label column
+    const plan = texts.find((l) => /^\S plan /.test(l)) ?? '';
+    // the label column is as wide as its longest label: the indented check name from 70 columns, else plan-review
+    const longest = width >= 70 ? ' herdr-graph-engineering (ubuntu)'.length : 'plan-review'.length;
+    assert.equal(plan.indexOf('█'), 2 + longest + 1, `${width}: no gap between the label column and the first bar: "${plan}"`);
+    // one now column for every row: the bars share one axis
+    const nows = texts.filter((l) => l.length === width && l.endsWith('│'));
+    assert.ok(nows.length >= 5, `${width}: rows end at the now column`);
+    // the time of impl's running bar sits inside it, in reverse video on the bar's colour
+    const impl = lines.find((l) => /impl/.test(lineText(l))) ?? [];
+    const onBar = impl.find((s) => s.inverse && /\d+h \d+m/.test(s.text));
+    assert.ok(onBar, `${width}: impl's time is on its bar: "${lineText(impl)}"`);
+    assert.equal(onBar?.color, 'blue', 'on the running bar colour');
+  }
+  // a check bar too short for its time: the time follows the bar end on the same row
+  const row = lineText(timeLines(lane, NOW, 120).find((l) => /validate/.test(lineText(l))) ?? []);
+  assert.match(row, /█+ ✓ 10m 04s|█[^│]*✓ 10m 04s/, `the time is on or just after the bar: "${row}"`);
+});
