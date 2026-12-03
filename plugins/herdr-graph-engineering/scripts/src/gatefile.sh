@@ -41,14 +41,14 @@ gate_log_facts() { # log file
 }
 
 gate_facts() { # heartbeat file -> its JSON with the live facts
-    local hb now pid alive log mt logj
+    local hb fin now pid alive log mt logj
     hb="$(cat "$1" 2>/dev/null)" || return 1
-    jq -e 'type == "object"' >/dev/null 2>&1 <<<"$hb" || return 1
+    # a finished run (most heartbeats) in one jq: nothing live is left to read
+    fin="$(jq -c 'if type != "object" then error("not an object")
+        elif ((.finished // false) | tostring) == "true" then . + {alive: false, quiet: 0, elapsed: (((.ended // .started // 0) - (.started // 0)) | if . < 0 then 0 else . end)}
+        else empty end' <<<"$hb" 2>/dev/null)" || return 1
+    [ -z "$fin" ] || { printf '%s\n' "$fin"; return 0; }
     now="$(date +%s)"
-    if [ "$(jq -r '.finished // false' <<<"$hb")" = true ]; then
-        jq -c '. + {alive: false, quiet: 0, elapsed: (((.ended // .started // 0) - (.started // 0)) | if . < 0 then 0 else . end)}' <<<"$hb"
-        return 0
-    fi
     pid="$(jq -r '.pid // empty' <<<"$hb")" alive=null
     if [ -n "$pid" ]; then
         if kill -0 "$pid" 2>/dev/null; then alive=true; else alive=false; fi

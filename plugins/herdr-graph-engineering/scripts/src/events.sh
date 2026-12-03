@@ -270,12 +270,13 @@ reconcile() { # session, full
     rm -rf "$lock"
 }
 
-owned_view() { # orchestrator name
+owned_view() { # orchestrator name [cached]
     local v
     # on the panel path view.json as it is (--cached): no tick is run or requested; an event reads
-    # a current view, so its events follow the agents' live state
+    # a current view, so its events follow the agents' live state. "cached": the caller's own tick
+    # (drift.sh's last read) has just written view.json, so it is read as it is
     local c=()
-    [ -z "${HERDR_GRAPH_PANEL:-}" ] || c=(--cached)
+    [ -z "${HERDR_GRAPH_PANEL:-}" ] && [ -z "${2:-}" ] || c=(--cached)
     v="$(bash "$HERE/status.sh" --json --no-gh ${c[@]+"${c[@]}"} 2>/dev/null)" || v='[]'
     jq -c --arg o "$1" '[.[] | select(.owner == $o and .section != "closed")]' <<<"${v:-[]}"
 }
@@ -283,9 +284,12 @@ owned_view() { # orchestrator name
 scan() { # session, full
     local s="$1" full="$2" name view now before added roots
     name="$(orchestrator_name "$s")"
-    view="$(owned_view "$name")"
-    # the panel's background path runs no tick (HERDR_GRAPH_PANEL): the loop keeps view.json current
+    # the panel's background path runs no tick (HERDR_GRAPH_PANEL): the loop keeps view.json current.
+    # A full scan ticks the repositories of the orchestrator's lanes: view.json names them (a first
+    # scan, with no view.json yet, reads them through a tick)
     if [ "$full" -eq 1 ] && [ -z "${HERDR_GRAPH_PANEL:-}" ]; then
+        view="$(owned_view "$name" cached)"
+        [ "$view" != "[]" ] || view="$(owned_view "$name")"
         roots="$(jq -r '[.[].root] | unique | .[]' <<<"$view")"
         if [ -n "$roots" ]; then
             local args=()
@@ -293,8 +297,10 @@ scan() { # session, full
             bash "$HERE/engine.sh" tick --no-gh "${args[@]}" >/dev/null 2>&1
         fi
     fi
+    # drift.sh reads the view through a tick, and once more after each file of its own it writes
+    # (live.json, busy.json): its last read is current, so the events read view.json as it is
     bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1
-    view="$(owned_view "$name")"
+    view="$(owned_view "$name" cached)"
     # a self-update report nobody read yet (self-update.sh report) is an event
     local updates
     updates="$(jq -c 'if (.report // "") == "" then [] else [{repo: .lane_repo, lane: "plugins", node: "", reason: "self-updated", run: "", rev: 0, ref: .stamp, deliver: true}] end' \
