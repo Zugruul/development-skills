@@ -136,6 +136,48 @@ test('a relative link opens beside the report file', () => {
   assert.equal(segOf(r.lines, 'other')?.open, '/work/reports/other.md');
 });
 
+test('a link keeps its destination as written: Unicode, decomposed and wide names; only the shown text is cleaned', () => {
+  const r = renderMarkdown('[report](./报告.md) [cafe](/tmp/cafe\u0301.md) [web](https://example.com/página/報告)', 80, {dir: '/work/reports'});
+  assert.equal(segOf(r.lines, 'report')?.open, '/work/reports/报告.md');
+  assert.equal(segOf(r.lines, 'cafe')?.open, '/tmp/cafe\u0301.md');
+  assert.equal(segOf(r.lines, 'web')?.open, 'https://example.com/página/報告');
+});
+
+test('a bare URL or path opens as written and shows cleaned; a ~/ path keeps its ~ for the opener', () => {
+  const r = renderMarkdown('See https://example.com/報告 and /tmp/报告/a.md and /tmp/cafe\u0301.md and ~/reports/b.md and [t](~/r.md).', 200);
+  const segs = r.lines.flat();
+  const url = segs.find((s) => s.open?.startsWith('https://'));
+  assert.deepEqual([url?.text, url?.open], ['https://example.com/□□', 'https://example.com/報告']);
+  const wide = segs.find((s) => s.open?.startsWith('/tmp/报'));
+  assert.deepEqual([wide?.text, wide?.open], ['/tmp/□□/a.md', '/tmp/报告/a.md']);
+  const nfd = segs.find((s) => s.open?.startsWith('/tmp/cafe'));
+  assert.deepEqual([nfd?.text, nfd?.open], ['/tmp/caf\u00e9.md', '/tmp/cafe\u0301.md']);
+  assert.equal(segs.find((s) => s.text === '~/reports/b.md')?.open, '~/reports/b.md');
+  assert.equal(segOf(r.lines, 't') && segs.find((s) => s.text === 't')?.open, '~/r.md');
+  assert.ok(text(r.lines).every((l) => !/[\x00-\x1f\x7f\u0300-\u036f]/.test(l)), 'no control or combining character is shown');
+});
+
+test('a link keeps its destination as written: Unicode, decomposed and wide names; only the shown text is cleaned', () => {
+  const r = renderMarkdown('[report](./报告.md) [cafe](/tmp/café.md) [web](https://example.com/página/報告)', 80, {dir: '/work/reports'});
+  assert.equal(segOf(r.lines, 'report')?.open, '/work/reports/报告.md');
+  assert.equal(segOf(r.lines, 'cafe')?.open, '/tmp/café.md');
+  assert.equal(segOf(r.lines, 'web')?.open, 'https://example.com/página/報告');
+});
+
+test('a bare URL or path opens as written and shows cleaned; a ~/ path keeps its ~ for the opener', () => {
+  const r = renderMarkdown('See https://example.com/報告 and /tmp/报告/a.md and /tmp/café.md and ~/reports/b.md and [t](~/r.md).', 200);
+  const segs = r.lines.flat();
+  const url = segs.find((s) => s.open?.startsWith('https://'));
+  assert.deepEqual([url?.text, url?.open], ['https://example.com/□□', 'https://example.com/報告']);
+  const wide = segs.find((s) => s.open?.startsWith('/tmp/报'));
+  assert.deepEqual([wide?.text, wide?.open], ['/tmp/□□/a.md', '/tmp/报告/a.md']);
+  const nfd = segs.find((s) => s.open?.startsWith('/tmp/cafe'));
+  assert.deepEqual([nfd?.text, nfd?.open], ['/tmp/café.md', '/tmp/café.md']);
+  assert.equal(segs.find((s) => s.text === '~/reports/b.md')?.open, '~/reports/b.md');
+  assert.equal(segs.find((s) => s.text === 't')?.open, '~/r.md');
+  assert.ok(text(r.lines).every((l) => !/[\x00-\x1f\x7f̀-ͯ]/.test(l)), 'no control or combining character is shown');
+});
+
 test('render of a 256 KiB file takes at most 30 ms of CPU (the best of 8 runs, warm)', () => {
   const block = `${DOC}\n\n`;
   const big = block.repeat(Math.ceil((256 * 1024) / block.length)).slice(0, 256 * 1024);
