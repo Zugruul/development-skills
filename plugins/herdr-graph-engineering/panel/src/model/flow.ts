@@ -12,7 +12,7 @@
 import {duration, fit} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import {hhmm} from './stats.js';
-import type {FlowCheck, GraphNode, Lane, Run, StateSpan} from './types.js';
+import type {FlowCheck, FlowPost, GraphNode, Lane, Run, StateSpan} from './types.js';
 import {tallLines} from './flow-tall.js';
 import {wideLines, wideFitsFlow} from './flow-wide.js';
 
@@ -119,6 +119,23 @@ export function checkTone(c: FlowCheck): 'pass' | 'fail' | 'pending' {
   return 'pending';
 }
 
+/**
+ * The CI verdict of the head commit. The rollup state (ci_state, over every check) decides; without it
+ * (an older cache) the checks in view.json decide only when they are all of them: a cut list with no
+ * failure in it is unknown, never a pass.
+ */
+export function ciVerdict(p: FlowPost): {readonly tone: 'pass' | 'fail' | 'pending' | 'unknown' | 'none'; readonly note: string} {
+  const rs = (p.ci_state ?? '').toUpperCase();
+  if (rs === 'FAILURE' || rs === 'ERROR') return {tone: 'fail', note: `rollup ${rs}`};
+  if (rs === 'PENDING' || rs === 'EXPECTED') return {tone: 'pending', note: `rollup ${rs}`};
+  if (rs === 'SUCCESS') return {tone: 'pass', note: `rollup ${rs}`};
+  if (!p.checks.length) return {tone: 'none', note: ''};
+  const tones = p.checks.map(checkTone);
+  if (tones.includes('fail')) return {tone: 'fail', note: ''};
+  if (p.checks_total !== null && p.checks_total > p.checks.length) return {tone: 'unknown', note: 'CI state unknown: no rollup'};
+  return {tone: tones.includes('pending') ? 'pending' : 'pass', note: ''};
+}
+
 /** Graph nodes in needs order (a topological order; ties in graph order). A cycle cannot exist (the pattern check refuses it); its nodes would follow in graph order. */
 function needsOrder(nodes: readonly GraphNode[]): GraphNode[] {
   const placed = new Set<string>();
@@ -188,20 +205,22 @@ function postStations(lane: Lane, depth0: number): Station[] {
     switch (step) {
       case 'pr': make(step, 'done', `#${pr.number}${pr.draft ? ' draft' : ''}`); break;
       case 'ci': {
-        const tones = post.checks.map(checkTone);
-        const ok = tones.filter((x) => x === 'pass').length;
+        const ok = post.checks.map(checkTone).filter((x) => x === 'pass').length;
         const total = post.checks_total ?? post.checks.length;
         const cut = post.checks_total !== null && post.checks_total > post.checks.length ? ` · checks ${post.checks.length} of ${post.checks_total}` : '';
         const failed = post.checks.find((c) => checkTone(c) === 'fail');
-        const status: StationStatus = merged ? 'done' : !post.checks.length ? 'unknown' : failed ? 'failed' : tones.includes('pending') ? 'now' : 'done';
-        make(step, status, post.checks.length ? `${ok}/${total}${cut}` : '? no checks', failed?.url || (pr.url ? `${pr.url}/checks` : ''));
+        const v = ciVerdict(post);
+        const status: StationStatus = merged ? 'done' : v.tone === 'fail' ? 'failed' : v.tone === 'pending' ? 'now' : v.tone === 'pass' ? 'done' : 'unknown';
+        const note = v.tone === 'unknown' ? ` · ${v.note}` : '';
+        make(step, status, post.checks.length ? `${ok}/${total}${cut}${note}` : v.tone === 'none' ? '? no checks' : v.note, failed?.url || (pr.url ? `${pr.url}/checks` : ''));
         break;
       }
       case 'reviews': {
         const r = post.reviews;
         const th = post.threads;
         const who = r ? `${r.reviews_total !== null && r.reviews_total > r.reviews_fetched ? '≥ ' : ''}${r.reviewers_total} reviewer${r.reviewers_total === 1 ? '' : 's'}` : '';
-        const open = th ? `${th.total > th.fetched && th.unresolved > 0 ? '≥ ' : ''}${th.unresolved}/${th.total} open` : '';
+        // threads past the ones read may be open: the count is a lower bound, also at 0
+        const open = th ? `${th.total > th.fetched ? '≥ ' : ''}${th.unresolved}/${th.total} open` : '';
         const status: StationStatus = merged || r?.decision === 'APPROVED' ? 'done' : r?.decision === 'CHANGES_REQUESTED' ? 'changes' : 'ahead';
         make(step, status, [r?.decision ? r.decision.toLowerCase().replace(/_/g, ' ') : '', who, open].filter(Boolean).join(' · '));
         break;
@@ -230,6 +249,11 @@ function phaseOfNode(n: GraphNode): Phase {
 
 const NEXT_STATION: Readonly<Record<string, string>> = {pr: 'post:pr', ci: 'post:ci', reviews: 'post:reviews', ready: 'post:ready', queue: 'post:queue', bump: 'post:bump', merge: 'post:merge', done: 'post:done'};
 
+/** The next step's name as the map shows it: a post-PR step by its station name (PR, CI, ...); a graph node, or a step from an older engine with no kind, as sent. */
+function nextName(ns: NonNullable<Lane['next_step']>): string {
+  return ns.kind === 'post' ? (POST_NAME as Readonly<Record<string, string>>)[ns.station] ?? ns.station : ns.station;
+}
+
 /** The lane flow of one view.json entry. */
 export function flowOf(lane: Lane, now: string): FlowModel {
   const order = needsOrder(lane.nodes);
@@ -249,9 +273,15 @@ export function flowOf(lane: Lane, now: string): FlowModel {
     stations = stations.map((s, i) => (i === at ? {...s, status: 'closed', label: '✗ closed'} : i > at && at >= 0 && s.status !== 'slot' ? {...s, status: 'ahead'} : s));
   } else {
     // next: the engine's next step, else the first station ahead after the last done or running one
-    const want = lane.next_step?.station ? NEXT_STATION[lane.next_step.station] ?? lane.next_step.station : '';
-    let at = want ? stations.findIndex((s) => s.id === want && ['ahead', 'unknown'].includes(s.status)) : -1;
-    if (at < 0 && !stations.some((s) => s.status === 'next')) {
+    // the engine names a graph node (kind node) or a post-PR step (kind post) apart: a node may be
+    // named pr (fast, hotfix). An older engine sends no kind: an unmet node of that name wins.
+    const ns = lane.next_step;
+    const asNode = ns?.station && (ns.kind === 'node' || (ns.kind === undefined && stations.some((s) => s.kind === 'node' && s.id === ns.station && !['done', 'skipped'].includes(s.status))));
+    const want = !ns?.station ? '' : asNode ? ns.station : NEXT_STATION[ns.station] ?? ns.station;
+    const named = want ? stations.findIndex((s) => s.id === want && (asNode ? s.kind === 'node' : s.kind === 'post' || !NEXT_STATION[ns!.station])) : -1;
+    // a named station that runs or failed keeps its status: it is the next step, nothing else is marked
+    let at = named >= 0 && ['ahead', 'unknown'].includes(stations[named]!.status) ? named : -1;
+    if (named < 0 && at < 0 && !stations.some((s) => s.status === 'next')) {
       const last = stations.reduce((m, s, i) => (['done', 'now', 'skipped', 'changes', 'failed'].includes(s.status) ? i : m), -1);
       at = stations.findIndex((s, i) => i > last && s.status === 'ahead');
       if (lane.section === 'queued') at = stations.findIndex((s) => s.status === 'ahead');
@@ -287,7 +317,7 @@ export function flowOf(lane: Lane, now: string): FlowModel {
   const next = lane.section === 'queued' && lane.start ? `waits for: ${lane.start.text || lane.start.after}`
     : lane.section === 'closed' ? 'nothing: the lane is closed'
     : lane.section === 'done' ? (lane.flow ? 'deployed: no source yet (a later step)' : 'nothing')
-    : lane.next_step ? `${nextSt?.name ?? lane.next_step.station}: ${lane.next_step.waits_for}`
+    : lane.next_step ? `${nextSt?.name ?? nextName(lane.next_step)}: ${lane.next_step.waits_for}`
     : lane.section === 'merged' ? 'done: the engine releases its agents'
     : nextSt ? `${nextSt.name}${nextSt.label ? ` (${nextSt.label})` : ''}` : old ? OLD_ENGINE : 'nothing left';
   const gh = lane.gh;
@@ -372,7 +402,7 @@ export function whyLines(lane: Lane, width: number): Line[] {
   out.push(...fitSegs([seg(lane.why ?? OLD_ENGINE, lane.why ? undefined : 'amber')], width));
   const waits = lane.flow?.post.merge?.waits || lane.waiting_merge || '';
   if (waits) out.push([], ...fitSegs([seg('merge waits: ', 'grey'), seg(waits)], width, 2));
-  if (lane.next_step) out.push([], ...fitSegs([seg('next: ', 'grey'), seg(`${lane.next_step.station}: ${lane.next_step.waits_for}`, 'blue')], width, 2));
+  if (lane.next_step) out.push([], ...fitSegs([seg('next: ', 'grey'), seg(`${nextName(lane.next_step)}: ${lane.next_step.waits_for}`, 'blue')], width, 2));
   return out;
 }
 

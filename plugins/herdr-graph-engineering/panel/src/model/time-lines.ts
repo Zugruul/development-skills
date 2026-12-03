@@ -9,7 +9,7 @@
 // says so.
 
 import {duration, fit, nodeMark, seconds} from './derive.js';
-import {checkTone, flowFor, NO_TIME} from './flow.js';
+import {checkTone, ciVerdict, flowFor, NO_TIME} from './flow.js';
 import {checkWords} from './flow-tall.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import {hhmm, slowNode, type Slow} from './stats.js';
@@ -249,16 +249,19 @@ function postRows(lane: Lane, now: string, a: Axis): Line[] {
     // CI: one row a check; a narrow pane merges them into one row
     const total = p.checks_total ?? p.checks.length;
     const cut = p.checks_total !== null && p.checks_total > p.checks.length ? ` · checks ${p.checks.length} of ${p.checks_total}` : '';
+    // the rollup over every check, or why the state is unknown
+    const verdict = ciVerdict(p);
+    const vnote = verdict.note ? ` · ${verdict.note}` : '';
     if (a.width < 70 && p.checks.length) {
       const startsAt = p.checks.map((c) => ms(c.started_at ?? c.created_at)).filter(Number.isFinite);
       const endsAt = p.checks.map((c) => ms(c.completed_at ?? c.created_at)).filter(Number.isFinite);
       const unknown = p.checks.some((c) => !c.started_at && !c.created_at);
       const ok = p.checks.filter((c) => checkTone(c) === 'pass').length;
-      const fail = p.checks.some((c) => checkTone(c) === 'fail');
+      const fail = verdict.tone === 'fail';
       const cells = startsAt.length ? [{from: col(a, Math.min(...startsAt)), to: Math.ceil(((Math.max(...endsAt, ...(p.checks.some((c) => checkTone(c) === 'pending' && c.started_at) ? [a.nowMs] : [])) - a.t0) / a.span) * a.barW), ch: '█', color: (fail ? 'red' : 'green') as ColorName}] : [];
-      out.push(...axisRow(a, 'CI', cells, `${ok}/${total}${cut}${unknown ? ' · ?' : ''}`));
+      out.push(...axisRow(a, 'CI', cells, `${ok}/${total}${cut}${vnote}${unknown ? ' · ?' : ''}`));
     } else {
-      out.push(...axisRow(a, 'CI', [], `${p.checks.filter((c) => checkTone(c) === 'pass').length}/${total}${cut}`));
+      out.push(...axisRow(a, 'CI', [], `${p.checks.filter((c) => checkTone(c) === 'pass').length}/${total}${cut}${vnote}`));
       for (const c of p.checks) {
         const w = checkWords(c, now);
         const s = ms(c.started_at);
@@ -283,7 +286,7 @@ function postRows(lane: Lane, now: string, a: Axis): Line[] {
         const at = event('review-decision');
         out.push(...axisRow(a, 'decision', point(at, 'purple'), `${rv.decision.toLowerCase().replace(/_/g, ' ')}${at ? ` ${hhmm(at)} (seen)` : ` · ${NO_TIME}`}`, at ? 'grey' : 'dim'));
       }
-      if (p.threads) out.push(...axisRow(a, 'threads', [], `${p.threads.total > p.threads.fetched && p.threads.unresolved > 0 ? '≥ ' : ''}${p.threads.unresolved} of ${p.threads.total} unresolved · now`, 'dim'));
+      if (p.threads) out.push(...axisRow(a, 'threads', [], `${p.threads.total > p.threads.fetched ? '≥ ' : ''}${p.threads.unresolved} of ${p.threads.total} unresolved · now`, 'dim'));
     }
     // ready: a point at the engine-seen post line; a ready PR with none says so; a draft says what it waits for
     const readyAt = event('ready');

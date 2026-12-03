@@ -207,6 +207,7 @@ function toPost(raw: unknown): FlowPost | null {
     events_total: countOr(raw['events_total'], 0),
     checks: toChecks(raw['checks']),
     checks_total: count(raw['checks_total']) ? raw['checks_total'] : null,
+    ci_state: strOrNull(raw['ci_state']),
     reviews: isObject(rv) ? {
       decision: str(rv['decision']),
       by: arr<unknown>(rv['by']).filter(isObject).filter((b) => typeof b['login'] === 'string').slice(0, 10)
@@ -242,7 +243,7 @@ function toFlowFields(raw: Raw): Partial<Lane> {
   if (typeof raw['waiting_merge'] === 'string') out.waiting_merge = raw['waiting_merge'];
   const ns = raw['next_step'];
   if (ns === null) out.next_step = null;
-  else if (isObject(ns) && typeof ns['station'] === 'string') out.next_step = {station: ns['station'], waits_for: str(ns['waits_for'])};
+  else if (isObject(ns) && typeof ns['station'] === 'string') out.next_step = {station: ns['station'], ...(ns['kind'] === 'node' || ns['kind'] === 'post' ? {kind: ns['kind']} : {}), waits_for: str(ns['waits_for'])};
   return out;
 }
 

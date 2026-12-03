@@ -536,6 +536,8 @@ view_build() {
                        else {name: (.name // null), state: (.status // .state // null), conclusion: (.conclusion // null), url: (.detailsUrl // null),
                            started_at: (.startedAt // null), completed_at: (.completedAt // null), created_at: null} end] | .[0:30]),
                  checks_total: ($fp.checksTotal // null),
+                 # the commit rollup over every check (the list above is bounded): null when not read
+                 ci_state: (($fp.checkState // "") | if . == "" then null else . end),
                  reviews: {decision: ($fp.reviewDecision // ""),
                      by: ($rv | group_by(.login) | map(max_by(.submittedAt // "")) | sort_by(.submittedAt // "") | reverse | .[0:10] | map({login, state, at: (.submittedAt // null)})),
                      reviewers_total: ($rv | map(.login) | unique | length), reviews_fetched: ($rv | length), reviews_total: ($gp.reviewsTotal // null)},

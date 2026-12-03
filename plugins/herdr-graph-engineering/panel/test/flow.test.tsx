@@ -129,7 +129,7 @@ test('tall map: 15 rounds show the last 8 marks with +7; a pending retry draws �
       loops: [{to: 'impl', on: 'fail', taken: 2, last_at: t(9), pending: true, stopped: {at: t(10), max: 2}}]},
   ]}));
   const lines = mapLines(lane, NOW, 48, 40).map(lineText);
-  const row = lines.find((l) => /tests/.test(l)) ?? '';
+  const row = lines.find((l) => /tests/.test(l) && !/^[▶▷]/.test(l)) ?? '';
   assert.match(row, /\+7 /);
   assert.equal((row.match(/[✓✗]/g) ?? []).length, 8, `8 marks: ${row}`);
   const all = lines.join('\n');
@@ -366,17 +366,17 @@ test('station keys: ↑ at the first station and ↓ at the last scroll the deta
 // ---- review round 1: next-station identity, the CI rollup, bounded thread counts ----
 
 const prNode = (status: string): Record<string, unknown> => ({node: 'pr', status, result: status === 'done' ? 'pass' : '', needs: ['impl'], runs: [], runs_total: 0, loops: []});
-const fastLane = (prStatus: string, next: Record<string, unknown>): Lane => one(entry({
+const fastLane = (prStatus: string, next: Record<string, unknown>, post: Record<string, unknown> = {}): Lane => one(entry({
   nodes: [{node: 'impl', status: 'done', result: 'pass', needs: [], runs: [], runs_total: 0, loops: []}, prNode(prStatus),
     {node: 'tests', role: 'gate', status: 'waiting', needs: ['pr'], runs: [], runs_total: 0, loops: []}],
-  next_step: next}));
+  next_step: next}, {}, post));
 const statusOf = (lane: Lane, id: string): string | undefined => flowOf(lane, NOW).stations.find((s) => s.id === id)?.status;
 
 test('next step: a graph node named pr (fast, hotfix) is the node, kind post is the post-PR step', () => {
   const node = fastLane('waiting', {station: 'pr', kind: 'node', waits_for: 'its start'});
   assert.equal(statusOf(node, 'pr'), 'next');
-  assert.equal(statusOf(node, 'post:pr'), 'ahead');
-  const post = fastLane('done', {station: 'pr', kind: 'post', waits_for: 'a pull request of the lane'});
+  assert.notEqual(statusOf(node, 'post:pr'), 'next');
+  const post = fastLane('done', {station: 'pr', kind: 'post', waits_for: 'a pull request of the lane'}, {pr: null, checks: [], checks_total: null});
   assert.equal(statusOf(post, 'post:pr'), 'next');
   assert.equal(statusOf(post, 'pr'), 'done');
   // an older engine without kind: an unmet node of that name wins

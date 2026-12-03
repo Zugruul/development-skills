@@ -10,7 +10,7 @@
 
 import {duration, fit, seconds} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
-import {viewSwitch, checkTone, loopNote, OLD_ENGINE, PHASES, roundMark, STATUS_MARK, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
+import {viewSwitch, checkTone, ciVerdict, loopNote, OLD_ENGINE, PHASES, roundMark, STATUS_MARK, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
 import {SECTION_COLOR} from './tones.js';
 import type {FlowCheck, Lane, Section, StateSpan} from './types.js';
 
@@ -234,7 +234,9 @@ function build(lane: Lane, f: FlowModel, now: string, width: number, cursor: num
       const w = checkWords(c, now);
       segs.push(seg(`${w.mark} `, w.color), seg(`${c.name}${w.time ? ` ${w.time}` : ''}  `, w.time.startsWith('?') ? 'dim' : undefined));
     }
-    segs.push(seg('· head commit only', 'dim'));
+    // the rollup over every check (the list is bounded), or why the state is unknown
+    const v = lane.flow ? ciVerdict(lane.flow.post) : null;
+    segs.push(seg(`${v?.note ? `· ${v.note} ` : ''}· head commit only`, 'dim'));
     foot.push(...fitSegs(segs, width, 3).slice(0, 2));
   }
   if (o.why && f.why) foot.push([seg('why ', 'grey'), seg(fit(f.why, Math.max(1, width - 4)))]);

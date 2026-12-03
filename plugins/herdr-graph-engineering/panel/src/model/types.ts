@@ -116,6 +116,8 @@ export interface FlowPost {
   readonly checks: readonly FlowCheck[];
   /** Every check of the head commit (GitHub's totalCount); null when the cache has no total. */
   readonly checks_total: number | null;
+  /** The head commit's rollup state over every check (SUCCESS, FAILURE, ERROR, PENDING, EXPECTED); null when not read. */
+  readonly ci_state?: string | null;
   readonly reviews: {
     readonly decision: string;
     readonly by: readonly {readonly login: string; readonly state: string; readonly at: string | null}[];
@@ -301,7 +303,8 @@ export interface Lane {
   /** The line engine.sh why prints, as the engine computed it. */
   readonly why?: string;
   /** The first unmet step on the way to MERGED. */
-  readonly next_step?: {readonly station: string; readonly waits_for: string} | null;
+  /** kind: "node", a graph node, or "post", a step after the pull request (a node may be named pr); absent from an older engine. */
+  readonly next_step?: {readonly station: string; readonly kind?: 'node' | 'post'; readonly waits_for: string} | null;
   /** The lane file's absolute path, for [open lane history]. */
   readonly lane_file?: string;
   /** What the merge waits for (merge.sh's last check). */

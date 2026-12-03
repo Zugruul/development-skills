@@ -150,7 +150,7 @@ check_eq "a queued lane heads to its first node, waiting for its start" '"impl"'
 check "the queued lane waits for its start condition" "the user" "$(wview qd .next_step.waits_for)"
 # the engine releases the merged lane's agents in the same tick (it shows done then): the shared def
 # for a lane shown merged
-check_eq "a merged lane heads to done" '{"station":"done","waits_for":"the engine releases its agents"}' \
+check_eq "a merged lane heads to done" '{"station":"done","kind":"post","waits_for":"the engine releases its agents"}' \
     "$(yq -o=json '.' "$W_DIR/mg.yaml" | bash -c '. "$1/src/state.sh"; . "$1/src/done.sh"; . "$1/src/startwhen.sh"
         jq -c "$STATE_JQ$DONE_JQ$START_TEXT_JQ$WHY_JQ"'\'' next_step_of("merged"; "off"; ""; null)'\''' _ "$PLUGIN/scripts")"
 check_eq "a done lane has no next step" 'null' "$(wview mg .next_step)"
@@ -182,14 +182,14 @@ check_eq "a landable lane with no pull request: the post-PR step pr, kind post" 
 
 echo "== flow: CI from the commit's rollup, not from the bounded check list =="
 # 31 checks: the 30 the view keeps pass, the 31st failed; the rollup says FAILURE
-jq '.number = 10 | .url = "https://github.com/o/f/pull/10" | .headRefName = "feat/c31" | .isDraft = false | .reviewDecision = "APPROVED" | .checkState = "FAILURE"
+jq '.number = 10 | .url = "https://github.com/o/f/pull/10" | .headRefName = "feat/ci10" | .isDraft = false | .reviewDecision = "APPROVED" | .checkState = "FAILURE"
     | .statusCheckRollup = ([range(0; 30) | {name: "c\(.)", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "u", startedAt: null, completedAt: null}]
         + [{name: "c30", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "u", startedAt: null, completedAt: null}])' "$W_TMP/gh/pr-7.json" >"$W_TMP/gh/pr-10.json"
 # 120 contexts, the query reads the first 100 (all pass); the rollup says FAILURE
-jq '.number = 11 | .url = "https://github.com/o/f/pull/11" | .headRefName = "feat/c120" | .checkState = "FAILURE" | .contextsTotal = 120
+jq '.number = 11 | .url = "https://github.com/o/f/pull/11" | .headRefName = "feat/ci11" | .checkState = "FAILURE" | .contextsTotal = 120
     | .statusCheckRollup = [range(0; 100) | {name: "c\(.)", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "u", startedAt: null, completedAt: null}]' "$W_TMP/gh/pr-10.json" >"$W_TMP/gh/pr-11.json"
 # the same with no rollup state (an old cache): unknown, never a pass
-jq '.number = 12 | .url = "https://github.com/o/f/pull/12" | .headRefName = "feat/c120u" | del(.checkState)' "$W_TMP/gh/pr-11.json" >"$W_TMP/gh/pr-12.json"
+jq '.number = 12 | .url = "https://github.com/o/f/pull/12" | .headRefName = "feat/ci12" | del(.checkState)' "$W_TMP/gh/pr-11.json" >"$W_TMP/gh/pr-12.json"
 for k in 10 11 12; do
     wlane "ci$k" solo '.pr = "https://github.com/o/f/pull/'"$k"'" | .definition = {pr: "merged", base: ""} | .nodes |= map_values(.status = "done" | .result = "pass")'
 done
