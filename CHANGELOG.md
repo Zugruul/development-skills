@@ -57,6 +57,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.75.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): panel report tab renders report files as Markdown; bounded file reads (#742) (`8310fb87`)
+
 ### v0.74.0 — 2026-12-02
 
 - feat(herdr-graph-engineering): one-click plan approval, bound to its question (#744) (`97ce50ff`)
