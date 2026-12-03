@@ -157,7 +157,9 @@
 #                                                 longer COND or its state moved, so a start never follows an old read
 #   lane.sh node ... --status skipped [--by user|merge|when|agent|blocked|setting] [--text WORDS]   who skipped it: a skip by the
 #                                                 user (with the user's words) counts as passed for every move and
-#                                                 for merge.sh; by merge: the lane's pull request merged first; by setting:
+#                                                 for merge.sh, also on a waiting node the engine has not started (it
+#                                                 never starts it; a review's post step is then skipped by when);
+#                                                 by merge: the lane's pull request merged first; by setting:
 #                                                 a gate the engine skipped while the gates setting is off ("gates
 #                                                 off"), passed for a gate node only
 #   lane.sh own --lane L --kind agent|tab|workspace|worktree (--intent [--id ...] | --id ID [--pane P]

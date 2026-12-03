@@ -99,6 +99,27 @@ check "merge.sh counts the skip" "" "$(st_ merge check --repo "$S_REPO" --lane b
 st_ lane node --repo "$S_REPO" --lane b --node tests --status skipped >/dev/null 2>&1
 check "a skip by nobody named is refused by merge.sh" "nodes not passed: tests" "$(st_ merge check --repo "$S_REPO" --lane b 2>&1)"
 
+
+echo "== settle: the user skips a review before the engine starts it (Item 2) =="
+st_ lane new --repo "$S_REPO" --lane ws --pattern pair --idea x --gate true --branch feat/ws >/dev/null 2>&1
+st_ lane node --repo "$S_REPO" --lane ws --node impl --status running --agent claude-ws >/dev/null 2>&1
+st_ lane node --repo "$S_REPO" --lane ws --node impl --status "done" --result pass --ref https://github.com/o/r/pull/41 >/dev/null 2>&1
+st_ engine tick --repo "$S_REPO" --no-gh >/dev/null 2>&1
+st_ lane node --repo "$S_REPO" --lane ws --node review --status running --agent rv-ws >/dev/null 2>&1
+st_ lane node --repo "$S_REPO" --lane ws --node review --status "done" --result changes --ref r.md >/dev/null 2>&1
+st_ lane retry --repo "$S_REPO" --lane ws --node review >/dev/null 2>&1
+st_ lane node --repo "$S_REPO" --lane ws --node impl --status running --agent claude-ws >/dev/null 2>&1
+out="$(st_ lane node --repo "$S_REPO" --lane ws --node review --status skipped --by user --text "merge after this fix, no review round 2" 2>&1)"; rc=$?
+check_rc "a skip by the user of a waiting review is recorded" 0 "$rc"
+check "with by and the words" "skipped user merge after this fix, no review round 2" "$(sl ws '.nodes.review.status + " " + .nodes.review.by + " " + .nodes.review.words')"
+st_ lane node --repo "$S_REPO" --lane ws --node impl --status "done" --result pass --ref https://github.com/o/r/pull/41 >/dev/null 2>&1
+st_ engine tick --repo "$S_REPO" --no-gh >/dev/null 2>&1
+st_ engine tick --repo "$S_REPO" --no-gh >/dev/null 2>&1
+check "the engine never starts the skipped review" "skipped user" "$(sl ws '.nodes.review.status + " " + .nodes.review.by')"
+check "its post step has no round to post: skipped by when" "skipped when its review was skipped by the user" "$(sl ws '.nodes["review-post"].status + " " + .nodes["review-post"].by + " " + .nodes["review-post"].words')"
+check "the lane is landable" "landable" "$(sl ws .state)"
+check_absent "merge.sh counts the skip as passed" "nodes not passed" "$(st_ merge check --repo "$S_REPO" --lane ws 2>&1)"
+
 echo "== settle: close needs permission, never while paused (M12) =="
 st_ lane new --repo "$S_REPO" --lane inv --pattern investigate --idea x >/dev/null
 st_ lane node --repo "$S_REPO" --lane inv --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1

@@ -1974,6 +1974,15 @@ start_ready() {
                 { printf 'DID %s skipped %s: %s\n' "$n" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; MOVED=1; }
             continue
         fi
+        # the post step of a review the user skipped before it started (lane.sh node --status skipped
+        # --by user on a waiting node): no round to post, so skipped by when, and it never holds the lane
+        if [[ "$line" =~ ^SKIP\ ([a-z][a-z0-9-]*)\ \(a\ node\ it\ needs\ was\ skipped\)$ ]] &&
+            jq -e --arg p "${BASH_REMATCH[1]}" "$STATE_JQ"' post_of($p) as $v | $v != null and (.nodes[$v].status // "") == "skipped" and (.nodes[$v].by // "") == "user"' >/dev/null 2>&1 <<<"$lj"; then
+            lane_sh node --repo "$r" --lane "$n" --node "${BASH_REMATCH[1]}" --status skipped --by when \
+                --text "its review was skipped by the user" >/dev/null 2>&1 &&
+                { printf 'DID %s skipped %s: its review was skipped by the user\n' "$n" "${BASH_REMATCH[1]}"; MOVED=1; }
+            continue
+        fi
         # under gate-policy none, a review or post step after a skipped gate is skipped by the setting
         # too (ready.sh says "a node it needs was skipped" or "when pass does not hold")
         if [[ "$line" =~ ^SKIP\ ([a-z][a-z0-9-]*)\ \((a\ node\ it\ needs\ was\ skipped|when\ .*\ does\ not\ hold)\)$ ]]; then
