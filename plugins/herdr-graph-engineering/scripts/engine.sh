@@ -1470,7 +1470,7 @@ start_node() {
     done
     # an agent the engine did not start, working in this checkout: never a second writer
     if [ "$(jq -r '.adopted // false' <<<"$lj")" != true ]; then
-        live="$(jq -r --arg c "$co" --arg w "$ws" --argjson l "$lj" '[(.result.agents // .agents // [])[]?
+        live="$(jq -r --arg c "$co" --arg w "$ws" --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | [(.result.agents // .agents // [])[]?
             | select(if $c != "" then ((.cwd // "") == $c) or ((.cwd // "") | startswith($c + "/")) else ((.pane_id // "") | startswith($w + ":")) end)
             | select(.name as $a | .pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and ((.pane // "") == "" or .pane == $p) and .status == "owned") | not)
             # an agent with this node'"'"'s engine name (kind-lane-node) is adopted or replaced below
@@ -1498,7 +1498,7 @@ start_node() {
     # in its pane (a working or blocked one is a WAIT); Herdr refuses a second agent with the same name (agent_name_taken)
     # only the node's own previous agent: the lane owns it and the node ran with it last (.nodes[node].agent)
     local mine
-    mine="$(jq -r --arg a "$name" --argjson l "$lj" --arg n "$node" '[(.result.agents // .agents // [])[]? | select(.name == $a) | select(($l.nodes[$n].agent // "") == $a)
+    mine="$(jq -r --arg a "$name" --slurpfile lf <(printf '%s' "$lj") --arg n "$node" '$lf[0] as $l | [(.result.agents // .agents // [])[]? | select(.name == $a) | select(($l.nodes[$n].agent // "") == $a)
         | select(.pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and .status == "owned" and ((.pane // "") == "" or .pane == $p)))][0].pane_id // ""' <<<"$agents")"
     # an agent of that name the lane does not own (started or briefed outside engine.sh start): first
     # recorded as the lane's (lane.sh own), then adopted when it works in the lane checkout (else in
@@ -1508,7 +1508,7 @@ start_node() {
     if [ -z "$mine" ]; then
         # this node's engine name of any kind (kind-lane-node), not owned by the lane: the second-writer
         # check above let it pass, so it is settled here
-        IFS=$'\x1f' read -r fname fpane fcwd fkind < <(jq -r --arg a "$name" --argjson en "$enames" --argjson l "$lj" '
+        IFS=$'\x1f' read -r fname fpane fcwd fkind < <(jq -r --arg a "$name" --argjson en "$enames" --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l |
             [(.result.agents // .agents // [])[]? | select(.name == $a or (.name | IN($en[])))
              | select(.name as $x | .pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $x and .status == "owned" and ((.pane // "") == "" or .pane == $p)) | not)]
             | (map(select(.name == $a)) + .)[0] // empty
@@ -1532,7 +1532,7 @@ start_node() {
         # chat is another run's): disposed of by the prune rules (a working or blocked one is a WAIT),
         # then a fresh one starts; never a final refusal
         if [ -z "$mine" ] && [ -z "$fpane" ]; then
-            IFS=$'\x1f' read -r fpane fent < <(jq -r --arg a "$name" --argjson l "$lj" '[(.result.agents // .agents // [])[]? | select(.name == $a)
+            IFS=$'\x1f' read -r fpane fent < <(jq -r --arg a "$name" --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | [(.result.agents // .agents // [])[]? | select(.name == $a)
                 | .pane_id as $p | ([($l.owned // [])[] | select(.kind == "agent" and .name == $a and .status == "owned" and ((.pane // "") == "" or .pane == $p)) | .n][0]) as $e
                 | select($e != null) | [(.pane_id // ""), ($e | tostring)] | join("\u001f")][0] // empty' <<<"$agents")
             if [ -n "$fpane" ] && [ -n "$fent" ]; then

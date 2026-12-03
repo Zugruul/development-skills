@@ -18,6 +18,8 @@ export type Dismiss =
 export const DISMISS_MARK = '[x]';
 /** "[start]" and its space, left of the [x] of every NEEDS YOU title. */
 export const START_MARK = '[start]';
+/** "[send]" in place of [start] on a NEEDS YOU title whose action is a prompt the user sends. */
+export const SEND_MARK = '[send]';
 const START_ROOM = START_MARK.length + 1;
 /** The group labels at the right end of a section header. */
 export const COLLAPSE_MARK = '[collapse]';
@@ -52,7 +54,8 @@ export type Row =
   /** collapse/expand: the group has an unfolded / a folded lane card, so its [collapse] / [expand] shows. */
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean}
   /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
-  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef}
+  /** prompt: an orchestrator need's first prompt, which the user sends: the title shows [send], not [start]. */
+  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string}
   /** The answer options of a plan approval question (model/approval.ts), under its NEEDS YOU title: buttons only. */
   | {readonly kind: 'choices'; readonly id: string; readonly key: string; readonly qid: number}
   | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string}
@@ -171,7 +174,8 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     for (const n of needs) {
       // the title line with its [x] at the right end, then what the user must do
       const title = shortTitle(n.title, n.text);
-      rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${title}`, opt.width - 4 - START_ROOM), dismiss: {kind: 'orch', session: n.session, id: n.id}});
+      rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${title}`, opt.width - 4 - START_ROOM), dismiss: {kind: 'orch', session: n.session, id: n.id},
+        ...(n.prompts[0] !== undefined ? {prompt: n.prompts[0]} : {})});
       const detail = n.session === 'graph' ? n.text : `${n.session}: ${n.text}`;
       if (detail !== title) {
         wrap(detail, opt.width - 2).forEach((text, i) => rows.push({kind: 'orch', id: `O${n.session}:${n.id}~${i}`, session: n.session, text}));

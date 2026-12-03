@@ -57,6 +57,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.73.2 — 2026-12-02
+
+- fix(herdr-graph-engineering): large JSON goes to jq through files, not one argument; events.sh with no log is quiet (#743) (`1091f89f`)
+
+### v0.73.1 — 2026-12-02
+
+- fix(herdr-graph-engineering): panel shows [send], not [start], on a NEEDS YOU item with a prompt (#741) (`0649fb58`)
+
 ### v0.73.0 — 2026-12-02
 
 - feat(herdr-graph-engineering): panel time view, overview strip and stats (#736) (`5349b194`)

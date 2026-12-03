@@ -66,7 +66,7 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | f | focus the lane agent |
 | o | open the pull request |
 | r | ask the engine loop for new GitHub facts (`ghfacts.sh request`, within 5 s) |
-| s | `[start]` on a NEEDS YOU item (green, left of `[x]`; each open request of a lane has its own: every recorded question and every live ask of an agent, kept by its id, or by its node, agent and generation (a new ask of the same agent is a new request); a NEEDS YOU lane with no open request has it on its head; a live ask has no `[x]`): sends the item to its orchestrator, which checks it is still open and asks you one question (`references/start-item.md`) |
+| s | `[start]` on a NEEDS YOU item (green, left of `[x]`; each open request of a lane has its own: every recorded question and every live ask of an agent, kept by its id, or by its node, agent and generation (a new ask of the same agent is a new request); a NEEDS YOU lane with no open request has it on its head; a live ask has no `[x]`): sends the item to its orchestrator, which checks it is still open and asks you one question (`references/start-item.md`). An orchestrator entry with a prompt (such as `/reload-plugins`) shows `[send]` in its place: it types the prompt into the orchestrator's pane with no Enter, as Enter on its `▶` line does, and sends no message |
 | z | narrow pane: the detail takes the whole pane; z or Esc gives the list back |
 | t | graph tab: the node list or the time view (from another tab: the graph tab's time view); see "Time view, strip and stats" |
 | m | the overview strip above the list: on (default) or off |
