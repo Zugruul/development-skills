@@ -1729,7 +1729,11 @@ start_node() {
     # an older lane records no checkout path: Herdr's workspace names it; never the main checkout,
     # where the orchestrator's own pane works. Unknown: the agents in the workspace's panes count
     [ -n "$co" ] || co="$(herdr workspace list 2>/dev/null | jq -r --arg w "$ws" '[(.result.workspaces // [])[] | select(.workspace_id == $w) | .worktree.checkout_path // .checkout_path // empty][0] // ""' 2>/dev/null)"
-    out="$(lane_sh claim --repo "$r" --lane "$n" --node "$node" --pid "$$" 2>&1)" || { printf '%s\n' "${out#*: }" | sed "s/^/STARTED: /;s/^STARTED: STARTED: /STARTED: /"; return 0; }
+    # the claim names the process that does this start: a tick runs each lane in a subshell its
+    # watchdog may stop, while $$ (the tick) lives on; BASHPID is that subshell (bash 4+; 3.2: $$),
+    # read here, never inside a $(...) (its own short-lived subshell)
+    local me="${BASHPID:-$$}"
+    out="$(lane_sh claim --repo "$r" --lane "$n" --node "$node" --pid "$me" 2>&1)" || { printf '%s\n' "${out#*: }" | sed "s/^/STARTED: /;s/^STARTED: STARTED: /STARTED: /"; return 0; }
     fail_start() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --error "$1" >/dev/null; printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$role" "$1"; return 1; }
     # released with why: kept as the node's wait reason (engine.sh why), one history line per reason
     release_claim() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release ${1:+--wait-reason "$1"} >/dev/null; }
@@ -1906,9 +1910,11 @@ start_ready() {
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
     # a claim whose starter died is cleared (the stale rule of E.9)
+    # (pid 0 or none names no process: kill -0 0 signals the whole group and always succeeds)
     for node in $(jq -r '.nodes | to_entries[] | select(.value.status == "starting") | .key' <<<"$lj"); do
         pid="$(jq -r --arg n "$node" '.nodes[$n].claim.pid // 0' <<<"$lj")"
-        kill -0 "$pid" 2>/dev/null || lane_sh claim --repo "$r" --lane "$n" --node "$node" --release >/dev/null
+        case "$pid" in '' | 0 | *[!0-9]*) ;; *) ! kill -0 "$pid" 2>/dev/null || continue ;; esac
+        lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --wait-reason "its start stopped (process ${pid:-none} is gone); it starts again" >/dev/null
     done
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     local readyout afk

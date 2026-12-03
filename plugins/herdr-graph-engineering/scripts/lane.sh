@@ -125,7 +125,9 @@
 #   lane.sh disposed --lane L --value user|auto    record the agents as disposed of (by dispose.sh; a node
 #                                                 that starts running again takes it back)
 #   lane.sh claim --lane L --node N [--pid P]     a waiting node becomes starting (engine.sh start), else
-#                                                 STARTED (6); --release [--error T]: back to waiting;
+#                                                 STARTED (6); a starting node whose claim pid is gone (or
+#                                                 0) is taken over ("claim of gone process P taken over");
+#                                                 --release [--error T]: back to waiting;
 #                                                 --release --wait-reason T: back to waiting, T kept as the
 #                                                 node's .wait (one history line per new reason)
 #   lane.sh close --lane L [--permission TEXT]    move the file to closed/. Only inside engine.sh close (its mark
@@ -1210,9 +1212,18 @@ claim)
     fi
     lock "$repo"
     st="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].status // "waiting"')"
-    [ "$st" = waiting ] || { unlock; die "STARTED: $node ($st)" 6; }
-    out="$(read_json "$file" | jq -c --arg n "$node" --arg p "${cpid:-$PPID}" --arg now "$(now)" \
-        '.nodes[$n] |= (.status = "starting" | .claim = {pid: ($p | tonumber), at: $now} | del(.start_error)) | .history += ["\($now) \($n) starting"]')" || { unlock; die "could not update $file"; }
+    # a starting node whose claimer is gone (a tick stopped at its budget, a restarted loop): the
+    # start never ends by itself, so this start takes it over (engine.sh start adopts the agent
+    # that start may have made). A pid of 0 or none names no process: kill -0 0 would signal the group.
+    took=""
+    if [ "$st" = starting ]; then
+        old_pid="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].claim.pid // 0')"
+        case "$old_pid" in '' | 0 | *[!0-9]*) took="$old_pid" ;; *) kill -0 "$old_pid" 2>/dev/null || took="$old_pid" ;; esac
+    fi
+    [ "$st" = waiting ] || [ -n "$took" ] || { unlock; die "STARTED: $node ($st)" 6; }
+    out="$(read_json "$file" | jq -c --arg n "$node" --arg p "${cpid:-$PPID}" --arg now "$(now)" --arg took "$took" \
+        '.nodes[$n] |= (.status = "starting" | .claim = {pid: ($p | tonumber), at: $now} | del(.start_error))
+        | .history += [if $took != "" then "\($now) \($n) claim of gone process \($took) taken over" else "\($now) \($n) starting" end]')" || { unlock; die "could not update $file"; }
     printf '%s' "$out" | write_yaml "$file"
     unlock
     printf 'CLAIMED %s %s\n' "$lane" "$node" ;;
