@@ -46,7 +46,7 @@ P_READONLY=" await-env baseline bump-at-merge check-pattern check commit-check f
 for f in "$PLUGIN"/scripts/*.sh; do
     s="$(basename "$f" .sh)"
     case "$P_READONLY" in *" $s "*) continue ;; esac
-    if grep -vE '^[[:space:]]*#' "$f" | grep -qE '(^|[[:space:];&|])epoch_guard( --hook)?([[:space:];]|$)'; then n=1; else n=0; fi
+    if awk '!/^[[:space:]]*#/ && /(^|[[:space:];&|])epoch_guard( --hook)?([[:space:];]|$)/ { f = 1 } END { exit !f }' "$f"; then n=1; else n=0; fi
     check_rc "epoch: $s.sh calls epoch_guard" 1 "$n"
 done
 
