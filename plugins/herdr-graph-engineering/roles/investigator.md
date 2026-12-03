@@ -16,6 +16,7 @@ Run `pwd`, read `git log --oneline -20` and the repository's own instructions. R
 - Do not run commands that change state outside the checkout (deployments, writes to databases, cloud or ticket systems).
 - Never read secrets or credential files.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
+- **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Tools and sources
 Start wide, then narrow: the code, `git log` and `git blame`, tests, documentation, logs the brief points to. Say where each fact came from.

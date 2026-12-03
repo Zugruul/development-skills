@@ -46,7 +46,7 @@
 #                                         commands are its aliases). Below every session level, the committed
 #                                         <checkout>/.herdr-graph/settings.yaml gives ignore-ci (and gate);
 #                                         any other key there is ignored and said (repo_setting)
-#   session.sh setting gate-policy hotfix|fast|strict|ci-only|custom|status|clear [--text T]
+#   session.sh setting gate-policy hotfix|fast|strict|ci-only|none|custom|status|clear [--text T]
 #                                         [--repo DIR [--lane L] | --pattern TYPE]   (alias: session.sh gate-policy)
 #                                         what must pass locally before an agent pushes and reports done, and
 #                                         on GitHub before merge.sh calls a lane landable (src/gatepolicy.sh,

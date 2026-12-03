@@ -17,6 +17,7 @@ Run `pwd`. Read the implementer's output file in your inputs: it names the focus
 - Run only the focused test, or the repro of the brief. No full gate.
 - Do not change state outside the checkout (deployments, databases, tickets).
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty.
+- **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Output
 Write as Markdown to `{output_path}`: the base commit you checked, the command, its exit code and the relevant output lines, then the verdict. A fail names what still breaks.

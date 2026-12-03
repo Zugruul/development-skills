@@ -33,7 +33,7 @@ DONE_JQ='
           else $k == $rule end;
     def node_ok($n): (.nodes[$n] // {}) as $s
         | ($s.status == "done" and (($s.result // "pass") == "pass") and kind_ok($n))
-          or ($s.status == "skipped" and (($s.by // "") == "user" or (($s.by // "") == "setting" and is_gate($n))
+          or ($s.status == "skipped" and (($s.by // "") == "user" or (($s.by // "") == "setting" and (is_gate($n) or ($s.words // "") == "gate-policy none"))
               or ((is_gate($n) | not) and (is_code_review($n) | not))));
     def pr_fact: .facts.pr // null;
     def pr_known: pr_fact != null and (pr_fact.error // null) == null and (pr_fact.state // "") != "";

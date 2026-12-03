@@ -46,6 +46,11 @@ export type Intent =
   | {readonly type: 'heading'; readonly delta: -1 | 1}
   /** The report tab: the outline popup of the file's headings (key t). */
   | {readonly type: 'outline'}
+  /** An answer option of plan approval question `id` of lane `key` (model/approval.ts); file: the banner's
+   * plan file, which must still be that question's ref. */
+  | {readonly type: 'choose'; readonly key: string; readonly id: number; readonly label: string; readonly file?: string}
+  /** Open a plan's HTML or Markdown view (the banner's [open HTML] and [open MD]): never an answer. */
+  | {readonly type: 'openPlan'; readonly path: string; readonly view: 'html' | 'md'}
   /** Scroll an action bar too narrow for all its buttons (its ‹ › steps). */
   | {readonly type: 'actionStep'; readonly delta: number}
   /** t: the graph tab shows its node list or its time view (from another tab it shows the graph tab's time view). */

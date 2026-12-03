@@ -13,6 +13,7 @@ import type {Extent, Popup} from '../state/update.js';
 import {DISMISS_MARK, SEND_MARK, START_MARK, type Row} from './rows.js';
 import {reportView} from './detail-lines.js';
 import type {ReportDoc} from './report-doc.js';
+import {approvalBanners, bannerLines, CHOICES_LEFT, optionButtons, optionLines, placeButtons, type PlacedButton} from './approval.js';
 
 /** One clickable span of a pane line: columns from (inclusive) to (exclusive). */
 export interface Target {
@@ -111,7 +112,7 @@ type Marks = ReadonlyMap<string, unknown>;
 type Outcomes = ReadonlyMap<string, {readonly ok: boolean}>;
 
 /** "[f focus]" with the state of its effect: "[f focus …]" while it runs, then ✓ (2 s) or ✗; short: "[f …]". */
-function markedLabel(label: string, keys: readonly string[], pending: Marks, outcomes: Outcomes): string {
+export function markedLabel(label: string, keys: readonly string[], pending: Marks, outcomes: Outcomes): string {
   if (keys.some((k) => pending.has(k))) return `[${label} …]`;
   const o = keys.map((k) => outcomes.get(k)).find(Boolean);
   return o ? `[${label} ${o.ok ? '✓' : '✗'}]` : `[${label}]`;
@@ -190,7 +191,7 @@ export interface TargetState {
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
 
 /** The target under a pane line and column, or null: a tab, a step arrow, a report file, a button. */
-export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null; readonly report?: ReportDoc | null}, line: number, col: number): Target | null {
+export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null; readonly report?: ReportDoc | null; readonly real?: ReadonlyMap<string, string>}, line: number, col: number): Target | null {
   const d = ctx.layout.detail;
   if (!d || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
   if (line === d.top + d.height - 1 && ctx.lane) {
@@ -215,14 +216,22 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   }
   const bodyTop = d.top + 3;
   if (state.tab === 'report' && ctx.lane && line >= bodyTop) {
-    // the segment under the click: the file line's ‹ › and path, a link or a path in the text
-    const lines = reportView(ctx.lane, d.width, state.fileCursor ?? 0, ctx.report ?? null).lines;
+    // the approval banners (model/approval.ts) sit above the file line; the report view draws the same lines
+    const marks = {real: ctx.real ?? NO_REAL, pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS};
+    const banner = bannerLines(ctx.lane, d.width, marks.real, marks.pending, marks.outcomes);
+    const lines = reportView(ctx.lane, d.width, state.fileCursor ?? 0, ctx.report ?? null, marks).lines;
     const win = windowFor(lines.length, detailBodyRows(d.height));
     const row = line - bodyTop;
     if (row >= win.rows) return null;
     const scroll = state.mode === 'detail' ? Math.min(state.detailScroll, win.max) : 0;
+    const at = scroll + row;
+    if (at < banner.length) {
+      const b = (banner[at]?.buttons ?? []).find((x) => col >= d.left + x.from && col < d.left + x.to);
+      return b ? {text: b.text, line, from: d.left + b.from, to: d.left + b.to, intent: b.intent} : null;
+    }
+    // below them, the segment under the click: the file line's ‹ › and path, a link or a path in the text
     let x = d.left;
-    for (const s of lines[scroll + row] ?? []) {
+    for (const s of lines[at] ?? []) {
       const to = x + s.text.length;
       if (col >= x && col < to) {
         if (s.open) return {line, from: x, to, intent: {type: 'open', url: s.open}};
@@ -235,9 +244,24 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   return null;
 }
 
+const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
+
+export {CHOICES_LEFT};
+
+/** The answer buttons of a plan approval question (model/approval.ts optionButtons). */
+export function choiceButtons(lane: Lane, id: number, pending: Marks, outcomes: Outcomes): Button[] {
+  return optionButtons(lane, id, pending, outcomes);
+}
+
+/** The buttons of a NEEDS YOU choices row as drawn, with their columns: those of its line of the options. */
+export function choiceRowButtons(lane: Lane | undefined, row: Extract<Row, {kind: 'choices'}>, width: number, pending: Marks, outcomes: Outcomes): PlacedButton[] {
+  if (!lane) return [];
+  return optionLines(lane, row.qid, width, CHOICES_LEFT, pending, outcomes)[row.line] ?? [];
+}
+
 // ---- popups: one box model for the view and the click ----
 
-/** Where a popup is drawn (pane lines and columns) and its buttons on its last text line. */
+/** Where a popup is drawn (pane lines and columns), its buttons on its last text line and any option lines. */
 export interface PopupBox {
   readonly top: number;
   readonly left: number;
@@ -247,6 +271,12 @@ export interface PopupBox {
   readonly textLeft: number;
   readonly buttonLine: number;
   readonly buttons: readonly Button[];
+  /** The answer popup of a plan approval question: its option buttons on the lines right above the
+   * draft, the first at choiceLine, laid out in choiceRows (columns from textLeft); none (and
+   * choiceLine -1) for any other popup or question. */
+  readonly choiceLine: number;
+  readonly choices: readonly Button[];
+  readonly choiceRows: readonly (readonly PlacedButton[])[];
 }
 
 /** Rows a LinesView takes for `total` lines in `rows` rows (model/scroll.ts): the shown lines, and the indicator. */
@@ -272,30 +302,57 @@ export function popupButtons(popup: Popup): Button[] {
   }
 }
 
+/**
+ * The option buttons of an answer popup: only for a plan approval question that passes the whole check,
+ * a listed report file whose real path is its ref included (model/approval.ts approvalBanners). Each
+ * carries that ref, so the click checks the file again (state/update.ts choose).
+ */
+export function popupChoices(popup: Popup, lanes: ReadonlyMap<string, Lane> | undefined, real: ReadonlyMap<string, string> | undefined): Button[] {
+  if (popup.kind !== 'answer' || popup.ref.kind !== 'question') return [];
+  const lane = lanes?.get(popup.key);
+  const id = popup.ref.id;
+  const banner = lane ? approvalBanners(lane, real ?? NO_REAL).find((b) => b.id === id) : undefined;
+  return lane && banner ? optionButtons(lane, id, NO_MARKS, NO_MARKS, banner.ref) : [];
+}
+
+/** The answer popup's option buttons laid out on as many lines of the popup's text width as they need. */
+export function popupChoiceRows(popup: Popup, lanes: ReadonlyMap<string, Lane> | undefined, real: ReadonlyMap<string, string> | undefined, columns: number): PlacedButton[][] {
+  return placeButtons(popupChoices(popup, lanes, real), popupTextWidth(columns));
+}
+
 /** The popup's box: 2 lines down, 2 columns in (ui/Popup.tsx draws it there), a border, one column of padding. */
-export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly popup: Extent}, columns: number): PopupBox | null {
+export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly popup: Extent; readonly lanes?: ReadonlyMap<string, Lane>; readonly real?: ReadonlyMap<string, string>}, columns: number): PopupBox | null {
   const p = state.popup;
   if (!p) return null;
   const top = 2;
   const left = 2;
   const tw = popupTextWidth(columns);
+  const choices = popupChoices(p, ctx.lanes, ctx.real);
+  const choiceRows = placeButtons(choices, tw);
   let content: number;
   switch (p.kind) {
     case 'help': case 'alerts': case 'stats': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
     case 'confirm': content = 1 + confirmLines(p.verb, tw).length + 1; break;
-    case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3; break;
+    case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3 + choiceRows.length; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
     case 'outline': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
   }
-  return {top, left, width: popupWidth(columns), height: content + 2, textLeft: left + 2, buttonLine: top + content, buttons: popupButtons(p)};
+  const buttonLine = top + content;
+  return {top, left, width: popupWidth(columns), height: content + 2, textLeft: left + 2, buttonLine, buttons: popupButtons(p),
+    choiceLine: choiceRows.length ? buttonLine - 1 - choiceRows.length : -1, choices, choiceRows};
 }
 
 /** A click while a popup is open: a button acts; outside, help and alerts close; anything else does nothing. */
-export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly popup: Extent}, columns: number, line: number, col: number): Intent | 'close' | null {
+export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly popup: Extent; readonly lanes?: ReadonlyMap<string, Lane>; readonly real?: ReadonlyMap<string, string>}, columns: number, line: number, col: number): Intent | 'close' | null {
   const box = popupBox(state, ctx, columns);
   if (!box) return null;
   const inside = line >= box.top && line < box.top + box.height && col >= box.left && col < box.left + box.width;
   if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' || state.popup?.kind === 'stats' ? 'close' : null;
+  const choiceRow = box.choiceLine >= 0 ? box.choiceRows[line - box.choiceLine] : undefined;
+  if (choiceRow) {
+    const b = choiceRow.find((x) => col >= box.textLeft + x.from && col < box.textLeft + x.to);
+    return b ? b.intent : null;
+  }
   if (line !== box.buttonLine) return null;
   let x = box.textLeft;
   for (const b of box.buttons) {

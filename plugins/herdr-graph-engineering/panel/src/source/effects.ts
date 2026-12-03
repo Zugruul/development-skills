@@ -216,6 +216,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           return code === 0 ? ok(`focused ${agent}`) : bad(`could not focus ${agent} (exit ${code})`);
         }
         case 'openUrl': {
+          // a plan view: one stat; a missing file says so and starts no opener
+          if (effect.missing !== undefined && !existsSync(effect.url)) return bad(effect.missing);
           // a file goes to the opener only when it is a regular file (never a FIFO, a device or a folder)
           // a ~/ path is in the home folder; the footer line shows the target cleaned, the opener gets it as written
           const target = expandHome(effect.url, env['HOME']);

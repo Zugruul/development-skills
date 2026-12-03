@@ -66,6 +66,12 @@
 #                                                 .question holds the open texts, joined with " | "
 #                                                 --title: a few words the panel shows as the title (one line);
 #                                                 without it, the first words of the text
+#                                                 [--ref FILE] the file the question is about (kept as an absolute path);
+#                                                 [--option LABEL]... its answer options (at most 6, one line of at most 40
+#                                                 characters each, no leading -): the panel offers them as buttons;
+#                                                 [--purpose plan-approval] (with --kind human --node N --ref PLAN.md) the plan
+#                                                 approval question: N must need a plan node (state.sh plan_approval_node),
+#                                                 the ref a regular .md file, and N has no other open approval question
 #   lane.sh asked --lane L --id N                 record that the question was put to the user
 #   lane.sh answer --lane L [--id N] [--by user|afk] --text A
 #                                                 record the user's answer to one question (--id may be left out
@@ -138,7 +144,7 @@
 #                                                 paused --until and queued --after that name it. Refused while a
 #                                                 node is starting. Agents, tabs, worktree and branch keep their
 #                                                 exact names (the lane owns them by id).
-#   lane.sh transition --lane L --to STATE --reason TEXT [--closed]
+#   lane.sh transition --lane L --to STATE --reason TEXT [--closed]   (the same STATE: only its reason, from the engine)
 #                                                 move the lane's state (src/state.sh, plan table D). Refused (BAD
 #                                                 MOVE, exit 6) outside the engine (no HERDR_GRAPH_IN_TICK), when the
 #                                                 table has no such move, for closed without --closed (a file in
@@ -197,7 +203,7 @@ cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
-goal="" why="" brief="" from="" title="" gen=""
+goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0
 review="" urls="[]"
 to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" base="" notprod=""
 while [ $# -gt 0 ]; do
@@ -251,6 +257,9 @@ while [ $# -gt 0 ]; do
         --head) need_value "$1" $#; head="$2"; shift 2 ;;
         --review) need_value "$1" $#; review="$2"; shift 2 ;;
         --url) need_value "$1" $#; urls="$(jq -cn --argjson u "$urls" --arg v "$2" '$u + [$v]')"; shift 2 ;;
+        --option) need_value "$1" $#; noptions=$((noptions + 1))
+            options="$(jq -cn --argjson o "$options" --arg v "$2" '$o + [$v]')"; shift 2 ;;
+        --purpose) need_value "$1" $#; purpose="$2"; shift 2 ;;
         --path) need_value "$1" $#; path="$2"; shift 2 ;;
         --undo) undo=1; shift ;;
         --after-merge) after_merge=true; shift ;;
@@ -849,7 +858,7 @@ retry)
         | .nodes |= with_entries(if (.key | IN($reset[])) then .value.status = "waiting" | del(.value.result) | del(.value.exit) else . end)
         | .nodes[$to].retries += 1
         | .round = ((.round // 0) + 1)' \
-        "$node failed, retry $to $((done_retries + 1))${max:+/$max}" --arg to "$to" --arg n "$node" --argjson sums "$(goal_sums "$file")"
+        "$node $([ "$got" = changes ] && echo "asked for changes" || echo failed), retry $to $((done_retries + 1))${max:+/$max}" --arg to "$to" --arg n "$node" --argjson sums "$(goal_sums "$file")"
     printf 'RETRY %s %s %s%s\n' "$lane" "$to" "$((done_retries + 1))" "${max:+/$max}" ;;
 ask)
     need_lane
@@ -861,6 +870,34 @@ ask)
         had="$(read_json "$file" | jq -r --arg s "$source" '[(.questions // [])[] | select(.kind == "finding" and .source == $s) | .id][0] // ""')"
         [ -z "$had" ] || { printf 'QUESTION %s (already raised)\n' "$had"; exit 0; }
     fi
+    # --option: the answer options the panel may offer as buttons, one line each
+    [ "$noptions" -le 6 ] || die "--option: at most 6 options" 2
+    while IFS= read -r o; do
+        [ -n "$o" ] || continue
+        case "$o" in *[[:cntrl:]]*) die "--option must be one line of text without control characters" 2 ;; -*) die "--option must not start with -: $o" 2 ;; esac
+        [ "${#o}" -le 40 ] || die "--option: at most 40 characters: $o" 2
+    done < <(jq -r '.[] | gsub("\n"; "\u0001")' <<<"$options")
+    jq -e 'all(.[]; length > 0)' <<<"$options" >/dev/null || die "--option must not be empty" 2
+    # --ref: the file the question is about, kept as an absolute path
+    qref=""
+    if [ -n "$ref" ]; then
+        ! looks_secret "$ref" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+        qref="$ref"
+        if [ -e "$ref" ] && [[ "$ref" != /* ]]; then qref="$(cd "$(dirname "$ref")" && pwd)/$(basename "$ref")"; fi
+    fi
+    # --purpose plan-approval: the one approval question of a plan approval node (state.sh plan_approval_node)
+    if [ -n "$purpose" ]; then
+        [ "$purpose" = plan-approval ] || die "--purpose must be plan-approval" 2
+        [ "$kind" = human ] || die "--purpose plan-approval needs --kind human" 2
+        [ -n "$node" ] || die "--purpose plan-approval needs --node (the approval node)" 2
+        read_json "$file" | jq -e --arg n "$node" "$STATE_JQ"' plan_approval_node($n)' >/dev/null ||
+            die "--purpose plan-approval: $node is not a plan approval node (a human node that needs a plan node, directly or not)" 2
+        [ -n "$ref" ] || die "--purpose plan-approval needs --ref (the plan's Markdown file)" 2
+        [ -f "$qref" ] || die "--purpose plan-approval: --ref $ref is not a regular file" 2
+        case "$qref" in *.md) ;; *) die "--purpose plan-approval: --ref $ref is not a .md file" 2 ;; esac
+        had="$(read_json "$file" | jq -r --arg n "$node" '[(.questions // [])[] | select(.answer == null and .node == $n and .purpose == "plan-approval") | .id][0] // ""')"
+        [ -z "$had" ] || die "--purpose plan-approval: $node already has the open approval question $had; answer or withdraw it first (question $had)" 2
+    fi
     # a human node's own question opens its goal; an agent's question or a retry limit opens none
     hgoal=null
     if [ "$kind" = human ] && [ -n "$node" ] && [ -n "$(NODE="$node" yq -r '.graph[strenv(NODE)].human // ""' "$file")" ]; then
@@ -870,9 +907,12 @@ ask)
     fi
     update "$QJQ$GOAL_JQ"' addq($q; $n; $k; $src; $now)
         | (if $ti != "" then .questions[-1].title = $ti else . end)
+        | (if $pu != "" then .questions[-1].purpose = $pu else . end)
+        | (if $qr != "" then .questions[-1].ref = $qr else . end)
+        | (if ($op | length) > 0 then .questions[-1].options = $op else . end)
         | if $h == null or open_at($n) != null then .
           else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: ${text%%$'\n'*}" \
-        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
+        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
     printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
 asked)
     need_lane
@@ -1201,14 +1241,20 @@ settle)
     update "$QJQ"'
         migrate
         | .graph as $g
+        # the nodes that never ran (no run, no exit), in graph order: never skipped without a word
+        | . as $l | [$g | keys_unsorted[] | . as $k | ($l.nodes[$k] // {}) as $s
+            | select((($s.status // "waiting") | IN("done", "skipped") | not) and ($g[$k].after_merge // false) != true
+                     and ($s.run // "") == "" and ($s.exit // null) == null and ($s.runs // 0) == 0)] as $never
         | .nodes |= with_entries(if ((.value.status // "waiting") | IN("done", "skipped")) or $g[.key].after_merge == true then .
-                                 else .value.status = "skipped" | .value.by = "merge" end)
+                                 else .value.status = "skipped" | .value.by = "merge"
+                                      | (if (.key | IN($never[])) then .value.words = "never ran: the PR merged first" else . end) end)
         | .settled = {pr: (.facts.pr.number // null), at: $now}
         | (.questions[] | select(.answer == null and .kind != "close")) |= (.answer = "(withdrawn: the PR merged)" | .withdrawn = true | .answered_at = $now)
         | sync
         | (.facts.pr.baseRefName // "") as $into | (.definition.base // "") as $want
         | ([(.done_extra // [])[] | select(.met != true) | .text]
-           + (if $want != "" and $into != "" and $into != $want then ["merged into \($into), not \($want)"] else [] end)) as $fu
+           + (if $want != "" and $into != "" and $into != $want then ["merged into \($into), not \($want)"] else [] end)
+           + (if ($never | length) > 0 then ["nodes that never ran, skipped by the merge: \($never | join(", "))"] else [] end)) as $fu
         | .notes = ((.notes // []) + [$fu[] | {at: $now, text: "follow-up: \(.)"}])
         | .facts["follow-up"] = [$fu[] | {text: .}]' "settled: the PR merged; nodes not done skipped by merge, open questions withdrawn" ;;
 facts)
@@ -1236,9 +1282,16 @@ transition)
     case " $LANE_STATES " in *" $to "*) ;; *) die "--to must be one of: $LANE_STATES" 2 ;; esac
     from="$(yq -r '.state // ""' "$file")"
     [ -n "$from" ] || die "NOT MIGRATED: lane $lane has no state; engine.sh migrate first" 6
-    [ "$from" != "$to" ] || { printf 'SAME %s %s\n' "$lane" "$to"; exit 0; }
     # only the engine moves a lane by facts: it calls this with HERDR_GRAPH_IN_TICK=1
-    [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "BAD MOVE: only engine.sh moves lane $lane (engine.sh tick, close, or restore.sh)" 6
+    [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || [ "$from" = "$to" ] || die "BAD MOVE: only engine.sh moves lane $lane (engine.sh tick, close, or restore.sh)" 6
+    if [ "$from" = "$to" ]; then
+        # the same state with a new reason (the current node moved on): the reason follows, one history line
+        if [ -n "${HERDR_GRAPH_IN_TICK:-}" ] && [ "$reason" != "$(yq -r '.state_reason // ""' "$file")" ]; then
+            update '.state_reason = $r' "reason: $reason" --arg r "$reason"
+            printf 'REASON %s %s: %s\n' "$lane" "$to" "$reason"
+        else printf 'SAME %s %s\n' "$lane" "$to"; fi
+        exit 0
+    fi
     # closed only for a file already in closed/ (engine.sh close, then lane.sh close), whatever its state was
     if [ "$to" = closed ]; then
         [ "$closed" -eq 1 ] || die "BAD MOVE: lane $lane closes only through engine.sh close" 6

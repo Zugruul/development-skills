@@ -12,6 +12,7 @@ import {basename, dirname} from 'node:path';
 import {cleanText, MAX_DOC_LINES, renderMarkdown, type Rendered} from './markdown.js';
 import type {ReportDoc} from './report-doc.js';
 import {reportFiles, type ReportFile} from './targets.js';
+import {bannerLines} from './approval.js';
 import {slowNode} from './stats.js';
 import {timeLines} from './time-lines.js';
 import {REPORT_MAX} from '../source/bounded-read.js';
@@ -25,6 +26,10 @@ export interface DetailOpts {
   readonly peers?: readonly Lane[];
   /** The report tab's shown file as read (source/report-reader.ts). */
   readonly report?: ReportDoc | null;
+  /** The report tab's approval banner: real paths (source/real-paths.ts) and the effects' marks. */
+  readonly real?: ReadonlyMap<string, string>;
+  readonly pending?: ReadonlyMap<string, unknown>;
+  readonly outcomes?: ReadonlyMap<string, {readonly ok: boolean}>;
 }
 
 /** Depth of each node from its needs, for the indent; a cycle is drawn flat. */
@@ -175,7 +180,31 @@ function fileLine(files: readonly ReportFile[], at: number, width: number): Line
  * Markdown (another kind of file as plain text). `cursor` is the file cursor (#730); `doc`
  * the reader's doc, used only when it is the selected file's. Headings are in tab lines.
  */
-export function reportView(lane: Lane, width: number, cursor: number, doc: ReportDoc | null): Rendered {
+export function reportView(lane: Lane, width: number, cursor: number, doc: ReportDoc | null, opts: DetailOpts = {}): Rendered {
+  // the approval banners first (model/approval.ts): the same lines a click is tested against
+  const banner = reportBanner(lane, width, opts);
+  const view = fileView(lane, width, cursor, doc);
+  if (!banner.length) return view;
+  return {lines: [...banner, ...view.lines], headings: view.headings.map((h) => ({...h, line: h.line + banner.length}))};
+}
+
+/** The approval banners of the report tab as lines (model/approval.ts bannerLines). */
+function reportBanner(lane: Lane, width: number, opts: DetailOpts): Line[] {
+  return bannerLines(lane, width, opts.real ?? NO_REAL, opts.pending ?? NO_MARKS, opts.outcomes ?? NO_MARKS).map((b): Line => {
+    if (!b.buttons) return b.text ? [seg(b.text, b.tone, b.bold)] : [];
+    const out: Seg[] = [];
+    let x = 0;
+    for (const p of b.buttons) {
+      if (p.from > x) out.push(seg(' '.repeat(p.from - x)));
+      out.push(seg(p.text, p.text.includes('✗') ? 'red' : p.text.includes('✓') ? 'green' : 'blue'));
+      x = p.to;
+    }
+    return out;
+  });
+}
+
+/** The selected file's line, then its text; headings in these lines. */
+function fileView(lane: Lane, width: number, cursor: number, doc: ReportDoc | null): Rendered {
   const files = reportFiles(lane);
   if (!files.length) return {lines: [[seg('No report file recorded yet.', 'grey')]], headings: []};
   const at = Math.max(0, Math.min(cursor, files.length - 1));
@@ -212,10 +241,13 @@ function infoLines(lane: Lane, now: string, width: number): Line[] {
   return out;
 }
 
+const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
+const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
+
 export function detailLines(lane: Lane, tab: DetailTab, now: string, width: number, fileCursor = 0, opts: DetailOpts = {}): Line[] {
   switch (tab) {
     case 'graph': return graphLines(lane, now, width, opts);
-    case 'report': return reportView(lane, width, fileCursor, opts.report ?? null).lines as Line[];
+    case 'report': return reportView(lane, width, fileCursor, opts.report ?? null, opts).lines as Line[];
     case 'activity': return activityLines(lane, width);
     case 'info': return infoLines(lane, now, width);
   }

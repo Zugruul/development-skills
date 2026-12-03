@@ -174,7 +174,7 @@ view_build() {
                     else . end
                 else
                     (if ($h | test("^\\S+ (failed|done changes)( |$)|^\\S+ claim rejected: ")) then .cause = $h else . end)
-                    | if ($h | test("^\($n) (done|failed)( |$)| failed, retry \($n) ")) then .ended = true else . end
+                    | if ($h | test("^\($n) (done|failed)( |$)| (failed|asked for changes), retry \($n) ")) then .ended = true else . end
                 end);
         # $nodes: the shown nodes of the lane; the time limit counts only while none of them works
         def stuck($l; $nodes):
@@ -389,8 +389,12 @@ view_build() {
               | "\($n): gate true runs no check; the lane can land with no local check (pass a real gate: lane.sh set --key gate)" ] as $true_att
           # a gate the engine skipped while the gates setting is off (session.sh setting gates)
           | [ $order[] as $n | select(($l | lstatus) == "open" and ($l.nodes[$n].status // "") == "skipped" and ($l.nodes[$n].by // "") == "setting")
-              | "\($n): gate skipped (gates off)" ] as $gates_att
-          | ($real + $gate_att + $merge_att + [$stuck | select(. != "")] + $conflict_att + $true_att + $gates_att
+              | "\($n): \(if ($l.graph[$n].gate // "") != "" then "gate " else "" end)skipped (\($l.nodes[$n].words // "gates off"))" ] as $gates_att
+          # a gate that runs on an older head than the pull request head (engine.sh gate_stale marks it)
+          | [ $order[] as $n | ($l.gates[$n] // null) as $gt
+              | select(($l | lstatus) == "open" and $gt != null and ($gt.finished | not) and ($gt.stale // "") != "" and ($l.nodes[$n].status // "") == "running")
+              | "\($n): the gate runs on \(($gt.head // "")[0:7]), an older head than the pull request head \($gt.stale[0:7]): run it again when it ends" ] as $stale_att
+          | ($real + $gate_att + $merge_att + [$stuck | select(. != "")] + $conflict_att + $true_att + $gates_att + $stale_att
              + [$afk[] | "\(if (.node // "") != "" then .node else "done check" end): AFK decides this human node; nothing waits for you"]) as $att
           # an open question that waits for the user (waits_for_user, src/state.sh: the same rule as the panel)
           | (if ($l | has("questions")) then
@@ -453,7 +457,11 @@ view_build() {
              recorded_pr: $pr, waiting_merge: $waits, next: $next,
              stats_window: $win, runs_hourly: $hourly, answer_stats: $astats, entered_today: $entered,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), at: (.at // null), asked_at: (.asked_at // null),
-                 title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]), waits: waits_for_user($afkids)}],
+                 title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]), waits: waits_for_user($afkids)}
+                 # the plan approval question (lane.sh ask --purpose plan-approval): its plan file and answer options;
+                 # approval_ok while its node is still a plan approval node (a pattern change can end it)
+                 + (if .purpose != null then {purpose, approval_ok: ((.node // "") as $qn | .purpose == "plan-approval" and $qn != "" and ($l | plan_approval_node($qn)))} else {} end)
+                 + (if .ref != null then {ref} else {} end) + (if .options != null then {options} else {} end)],
              # each live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions
              asks: [$nodes[] | select(.drift.kind == "question") | (.drift.ask // .drift.ref // "") as $t
                  | {node, agent: (.agent // ""), text: $t, gen: ask_gen($t; .run; .seq)}],

@@ -11,7 +11,7 @@ import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupText
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
 import type {Row} from '../model/rows.js';
 import {statsLines} from '../model/stats.js';
-import {footerChips} from '../model/targets.js';
+import {footerChips, popupChoiceRows} from '../model/targets.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {NO_EXTENT, selectedLane, type Context, type Extent, type PanelState} from './update.js';
 
@@ -24,6 +24,8 @@ export interface Inputs {
   /** The report tab's shown file as read (source/report-reader.ts). */
   readonly report?: ReportDoc | null;
   readonly rowsFor: (key: {snap: ViewSnapshot; flipped: ReadonlySet<string>; allClosed: boolean; filter: string; width: number}) => readonly Row[];
+  /** Real paths for the approval banner (source/real-paths.ts), resolved once per snapshot. */
+  readonly real?: ReadonlyMap<string, string>;
 }
 
 export interface FullContext extends Context {
@@ -62,12 +64,14 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const report = inp.report ?? null;
   if (state.mode === 'detail' && lane && layout.detail) {
     const d = layout.detail;
+    const real = inp.real ?? new Map<string, string>();
     if (state.tab === 'report') {
-      const view = reportView(lane, d.width, state.fileCursor, report);
+      const view = reportView(lane, d.width, state.fileCursor, report, {real, pending: state.pending, outcomes: state.outcomes});
       headings = view.headings;
       detail = {total: view.lines.length, rows: detailBodyRows(d.height)};
     } else {
-      detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, peers: inp.snap.lanes}).length, rows: detailBodyRows(d.height)};
+      detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, peers: inp.snap.lanes,
+        real, pending: state.pending, outcomes: state.outcomes}).length, rows: detailBodyRows(d.height)};
     }
   }
   let popup: Extent = NO_EXTENT;
@@ -76,7 +80,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const inner = popupInnerRows(listHeight);
   if (p?.kind === 'answer') {
     const pl = inp.lanes.get(p.key);
-    popup = {total: pl ? answerLines(pl, p.ref, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.answer};
+    popup = {total: pl ? answerLines(pl, p.ref, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.answer - popupChoiceRows(p, inp.lanes, inp.real, inp.columns).length};
   } else if (p?.kind === 'help') {
     popup = {total: helpLines(tw).length, rows: inner - POPUP_FIXED_ROWS.help};
   } else if (p?.kind === 'outline') {
@@ -88,6 +92,6 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   }
   const statusLine = inp.paneRows - 1;
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
-  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now, report, headings};
+  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now, report, headings, ...(inp.real ? {real: inp.real} : {})};
 }
 

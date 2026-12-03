@@ -16,6 +16,7 @@ Read the repository's own instructions and the parts of the code the idea touche
 - Use only the pattern language: nodes with exactly one of `agent` (a role), `gate` (a command) or `human` (a question); edges `needs`, `when` (pass, changes, fail) and `retry` (`to`, `max` 1-10, `on`); `done` checks (`draft-pr`, `report`, `posted-review`, `{gate: node}`, `{human: question}`). No other keys.
 - Prefer one agent. Add an agent only when it does work the others cannot (a different area, a read-only second opinion). Every gate command must be one the repository already uses.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
+- **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Output
 Write the pattern as YAML to `{output_path}`, then below it, as comments (`# ...`), one line per node saying why it is there.

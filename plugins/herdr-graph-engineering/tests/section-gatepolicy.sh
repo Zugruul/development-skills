@@ -41,7 +41,7 @@ check "a preset for the session" "GATE-POLICY fast for this session" "$(gn setti
 check "a preset for the repository" "GATE-POLICY strict for $G_ROOT" "$(gc session setting gate-policy strict --repo "$G_REPO" 2>&1)"
 check "a preset for one lane type" "GATE-POLICY hotfix for lane type pair" "$(gn setting gate-policy hotfix --pattern pair 2>&1)"
 check "free text for one lane" "GATE-POLICY custom for lane panel-ux of $G_ROOT" "$(gc session setting gate-policy custom --text "only the panel tests, then CI on GitHub" --repo "$G_REPO" --lane panel-ux 2>&1)"
-check "an unknown preset is refused" "hotfix, fast, strict, ci-only or custom" "$(gn setting gate-policy speedy 2>&1)"
+check "an unknown preset is refused" "hotfix, fast, strict, ci-only, none or custom" "$(gn setting gate-policy speedy 2>&1)"
 check_rc "with a usage error" 2 "$(gn setting gate-policy speedy >/dev/null 2>&1; echo $?)"
 check "custom needs its text" "custom needs --text" "$(gn setting gate-policy custom 2>&1)"
 check "a secret in the text is refused" "SECRET" "$(gn setting gate-policy custom --text "token=abcdefghijklmnop1234" 2>&1)"
@@ -171,8 +171,24 @@ check "the reference says how it maps onto ignore-ci and ci-local" "ci-local" "$
 check "the orchestrate skill points to the reference" "references/gate-policy.md" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the README names the skill" "gate-policy" "$(plugin_docs)"
 
+echo "== gate-policy: none is an engine setting: gate and review nodes are skipped when they would start (item 21) =="
+gc lane new --repo "$G_REPO" --lane nn --pattern pair --idea x --gate "sleep 600" --branch feat/nn --owner graph >/dev/null 2>&1
+check "the preset none is taken for a lane" "none" "$(gc session setting gate-policy none --repo "$G_REPO" --lane nn 2>&1)"
+check "the status table names it" "nn          local: none" "$(gc session setting gate-policy status --repo "$G_REPO" 2>&1)"
+gc lane node --repo "$G_REPO" --lane nn --node impl --status "done" --result pass >/dev/null 2>&1
+out="$(gc engine tick --repo "$G_REPO" --lane nn 2>&1)"
+gl() { yq -r "$1" "$G_REPO/.git/herdr-graph/nn.yaml"; }
+check "the tests gate is skipped with the reason" "skipped setting gate-policy none" "$(gl '.nodes.tests | "\(.status) \(.by) \(.words)"')"
+check "the review node is skipped too" "skipped setting gate-policy none" "$(gl '.nodes.review | "\(.status) \(.by) \(.words)"')"
+check "its post step has nothing to post: skipped" "skipped" "$(gl '.nodes["review-post"].status')"
+check "the history records each skip" "review skipped by setting" "$(gl '.history[]')"
+check_absent "no gate runs" "gate tests started" "$out"
+check_absent "no reviewer starts" "STARTED nn review" "$out"
+check "merge.sh counts those skips as passed" "" "$(gc merge check --repo "$G_REPO" --lane nn 2>&1 | grep 'nodes not passed: .*\(tests\|review\)')"
+gc session setting gate-policy clear --repo "$G_REPO" --lane nn >/dev/null 2>&1
+
 for w in "$G_TMP"/wt-*; do git -C "$G_REPO" worktree remove --force "$w" 2>/dev/null; done
 rm -rf "${G_TMP:?}"
 unset GIT_CONFIG_GLOBAL GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
-unset -f gc gn gr
+unset -f gc gn gr gl
 unset HERDR_GRAPH_HOOK_WAIT

@@ -20,7 +20,8 @@
 #       an answer): in Herdr a tab of the lane's workspace (a pager, or the system opener); without
 #       Herdr both absolute paths
 #   plan-view.sh answer --lane L --dir D --text T [--no-retry]   what free text means:
-#       DECISIONS S4=b (approve with the other recommended options) | REQUEST CHANGES (retry the plan
+#       APPROVE (the text is the option label "Approve") | DECISIONS S4=b (approve with the other recommended
+#       options) | REQUEST CHANGES (also the option label "Request changes", with or without ": <why>") (retry the plan
 #       node with the text) | ANSWER (no retry edge: the user's answer, for the chat)
 # Exit codes: 0 ok, 2 usage, 6 no plan file.
 set -uo pipefail
@@ -131,7 +132,13 @@ open)
     printf 'PLAN %s\nPLAN HTML %s\nASK AGAIN: a view is never an answer; put the same question again\n' "$md" "$html" ;;
 answer)
     [ -n "$text" ] || usage "$USAGE"
-    if grep -qE '^[[:space:]]*([A-Z][0-9]+[[:space:]]+[a-z]([[:space:]]*,?[[:space:]]*|$))+$' <<<"$text"; then
+    # an option label of the approval question (lane.sh ask --option; the panel sends it as the answer)
+    lower="$(tr "[:upper:]" "[:lower:]" <<<"$text" | sed "s/^[[:space:]]*//; s/[[:space:].]*\$//")"
+    if [ "$lower" = approve ]; then printf "APPROVE (with every recommended decision)\n"; exit 0; fi
+    reqc=0
+    case "$lower" in "request changes:"* | "request changes") reqc=1; text="$(sed -E "s/^[[:space:]]*[Rr]equest [Cc]hanges:?[[:space:]]*//" <<<"$text")" ;; esac
+    [ -n "$text" ] || text="(no reason given)"
+    if [ "$reqc" -eq 0 ] && grep -qE '^[[:space:]]*([A-Z][0-9]+[[:space:]]+[a-z]([[:space:]]*,?[[:space:]]*|$))+$' <<<"$text"; then
         printf 'DECISIONS %s (the others stay recommended); approve\n' "$(grep -oE '[A-Z][0-9]+[[:space:]]+[a-z]' <<<"$text" | sed -E 's/[[:space:]]+/=/' | paste -sd ' ' -)"
     elif [ "$noretry" -eq 1 ]; then printf 'ANSWER %s (no retry edge: record it as the user'"'"'s answer)\n' "$text"
     else printf 'REQUEST CHANGES %s (record the approve node --result changes, then lane.sh retry with this text)\n' "$text"; fi ;;

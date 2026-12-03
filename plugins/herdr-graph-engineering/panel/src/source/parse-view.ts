@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {AnswerStats, Entered, GateView, GhFacts, Lane, Run, Section, StartWhen, StatsWindow} from '../model/types.js';
+import type {AnswerStats, Entered, GateView, GhFacts, Lane, Question, Run, Section, StartWhen, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -35,6 +35,29 @@ export function parseView(text: string): Parsed {
     if (lane) lanes.push(lane); else skipped += 1;
   }
   return {lanes, skipped, newer};
+}
+
+/** Options the panel can draw as buttons: at most 6 strings, one line of at most 40 characters, no leading -. */
+const OPTIONS = 6;
+const OPTION_LEN = 40;
+function toOptions(raw: unknown): readonly string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  // eslint-disable-next-line no-control-regex
+  const shown = raw.filter((o): o is string => typeof o === 'string' && o.length > 0 && o.length <= OPTION_LEN && !/[\u0000-\u001f\u007f-\u009f]/.test(o) && !o.startsWith('-'));
+  return shown.slice(0, OPTIONS);
+}
+
+/** One open question: the engine's fields, with the approval fields checked (purpose, approval_ok, ref, options). */
+function toQuestion(raw: Raw): Question {
+  const {purpose, approval_ok: ok, ref, options, ...rest} = raw;
+  const opts = toOptions(options);
+  return {
+    ...(rest as unknown as Question),
+    ...(typeof purpose === 'string' ? {purpose} : {}),
+    ...(typeof ok === 'boolean' ? {approval_ok: ok} : {}),
+    ...(typeof ref === 'string' ? {ref} : {}),
+    ...(opts ? {options: opts} : {}),
+  };
 }
 
 /** The `gh` block, or null when it is missing or not an object. */
@@ -159,7 +182,7 @@ function toLane(raw: unknown): Lane | null {
     owner: str(raw['owner']),
     question: str(raw['question']),
     question_live: raw['question_live'] === true,
-    questions: arr(raw['questions']),
+    questions: arr<unknown>(raw['questions']).filter(isObject).filter((q) => typeof q['id'] === 'number').map(toQuestion),
     attention: arr<unknown>(raw['attention']).filter((a): a is string => typeof a === 'string'),
     recent: arr<unknown>(raw['recent']).filter((a): a is string => typeof a === 'string'),
     prs: arr<unknown>(raw['prs']).filter(isObject).filter((p) => typeof p['number'] === 'number') as unknown as Lane['prs'],
