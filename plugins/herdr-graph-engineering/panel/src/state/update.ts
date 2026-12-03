@@ -7,6 +7,7 @@ import {findRequest, openRequests, refKey, type RequestRef} from '../model/reque
 import {CARET_COLS, DISMISS_MARK, SEND_COLS, groupButtons, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
 import {graphHead, mapHeight, selectedNode, type GraphView} from '../model/detail-lines.js';
+import type {MapLayout} from '../source/ui-state.js';
 import {flowFor, stationAt, stationLine, wideFits} from '../model/flow.js';
 import {choiceRowButtons, itemButtons, laneHeadStart, popupClick, reportFiles, targetAt, type Target} from '../model/targets.js';
 import type {Heading} from '../model/markdown.js';
@@ -75,6 +76,8 @@ export interface PanelState {
   readonly graphView: GraphView;
   /** The last of map and time chosen with t (D7: kept across restarts in panel-ui.json). */
   readonly savedView: 'map' | 'time';
+  /** The graph map's layout: auto (by the detail's width, the default), tall or wide; set by a click, kept in panel-ui.json. */
+  readonly mapLayout: MapLayout;
   /** The map's station cursor: an index into flowOf(lane).stations. */
   readonly station: number;
   /** The report tab shows a mermaid fence's source instead of its drawing (v). In memory only. */
@@ -103,7 +106,9 @@ export type Effect =
   /** [start]: send the item to its orchestrator (owner), which checks it and asks the user one question. */
   | {readonly type: 'startItem'; readonly item: StartItem; readonly owner: string; readonly message: string}
   /** t: keep the graph tab's view across restarts (source/ui-state.ts, an atomic write). */
-  | {readonly type: 'saveView'; readonly view: 'map' | 'time'};
+  | {readonly type: 'saveView'; readonly view: 'map' | 'time'}
+  /** A click on the map layout control: keep the layout across restarts (source/ui-state.ts). */
+  | {readonly type: 'saveLayout'; readonly layout: MapLayout};
 
 /** What update needs besides the state: the rows on screen and the list's height. */
 export interface Context {
@@ -163,6 +168,7 @@ export const INITIAL: PanelState = {
   actionOffset: 0,
   graphView: 'map',
   savedView: 'map',
+  mapLayout: 'auto',
   station: 0,
   mermaidSource: false,
   graphNode: null,
@@ -183,6 +189,7 @@ export function effectTarget(e: Effect): string {
     case 'refresh': return 'refresh';
     case 'startItem': return e.item.kind === 'lane-needs' ? `start:lane-needs:${laneKey(e.item.lane)}` : `start:${itemKey(e.item)}`;
     case 'saveView': return 'save-view';
+    case 'saveLayout': return 'save-layout';
   }
 }
 
@@ -442,7 +449,7 @@ function moveStation(state: PanelState, lane: Lane, delta: number, ctx: Context)
   const width = d?.width ?? 80;
   const rows = ctx.detail.rows;
   const head = graphHead(lane, width).length;
-  const line = head + stationLine(lane, now, width, mapHeight(head, rows), station);
+  const line = head + stationLine(lane, now, width, mapHeight(head, rows), station, state.mapLayout);
   const scroll = line < state.detailScroll ? line : line >= state.detailScroll + rows ? line - rows + 1 : state.detailScroll;
   return {...state, station, detailScroll: clampWindow(scroll, ctx.detail.total, rows), message: ''};
 }
@@ -516,6 +523,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (intent.type === 'timeView' && state.mode === 'detail' && state.tab === 'report' && lane) return [reportKey(state, {type: 'outline'}, lane, ctx), null];
   if (intent.type === 'timeView') return timeView(state, ctx);
   if (intent.type === 'graphView') return state.graphView === intent.view ? [state, null] : showView(state, ctx, intent.view);
+  if (intent.type === 'mapLayout') return state.mapLayout === intent.layout ? [state, null] : [{...state, mapLayout: intent.layout, detailScroll: 0, message: ''}, {type: 'saveLayout', layout: intent.layout}];
   if (intent.type === 'boxes') return [boxesView(state), null];
   if (intent.type === 'nodeStep' || intent.type === 'nodeSelect') return [nodePick(state, intent, lane), null];
   // w and l act in the graph tab only (keys are per tab)
@@ -530,7 +538,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   // the map's station cursor: ↑↓ in a tall map, ←→ in a wide one; Enter opens the station
   if (onMap(state) && lane) {
     const width = ctx.layout.detail?.width ?? 80;
-    const wide = wideFits(lane, width);
+    const wide = wideFits(lane, width, state.mapLayout);
     if (intent.type === 'move' && !wide) return [moveStation(state, lane, intent.delta, ctx), null];
     if (intent.type === 'fold' && wide && intent.open !== null) return [moveStation(state, lane, intent.open ? 1 : -1, ctx), null];
     if (intent.type === 'activate') {

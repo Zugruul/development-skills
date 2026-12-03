@@ -1,6 +1,7 @@
 import {Box, Text} from 'ink';
 import {memo, useMemo} from 'react';
 import {detailLines, type GraphView} from '../model/detail-lines.js';
+import type {MapLayout} from '../source/ui-state.js';
 import {detailBodyRows} from '../model/layout.js';
 import {actionButtons, tabSegments} from '../model/targets.js';
 import type {ReportDoc} from '../model/report-doc.js';
@@ -44,6 +45,7 @@ interface Props {
   readonly real?: ReadonlyMap<string, string>;
   /** The graph tab's view (t) and the lanes shown (the slow-node median). */
   readonly graphView?: GraphView;
+  readonly mapLayout?: MapLayout;
   readonly peers?: readonly Lane[];
   /** The node selected in the graph tab's boxes (click, < >); null: the current or last-run node. */
   readonly graphNode?: string | null;
@@ -92,10 +94,10 @@ function ActionBar({lane, narrow, pending, outcomes, width, offset}: {readonly l
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 
 /** One lane: header, tabs, a scrolling window of the tab's lines, and the action bar. */
-export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = 0, report = null, graphView = 'map', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null, obsTab = 'metrics', auditFilter = 'all', events = null}: Props) {
+export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = 0, report = null, graphView = 'map', mapLayout = 'auto', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null, obsTab = 'metrics', auditFilter = 'all', events = null}: Props) {
   const rows = detailBodyRows(height);
-  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station, graphNode, obsTab, auditFilter, events}) : []),
-    [lane, tab, now, width, fileCursor, graphView, mermaidSource, peers, report, real, pending, outcomes, rows, station, preview, graphNode, obsTab, auditFilter, events]);
+  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station, graphNode, obsTab, auditFilter, events}) : []),
+    [lane, tab, now, width, fileCursor, graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, rows, station, preview, graphNode, obsTab, auditFilter, events]);
   if (!lane) return <Box width={width} height={height}><Text color={theme.grey}>Select a lane to see its detail.</Text></Box>;
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">

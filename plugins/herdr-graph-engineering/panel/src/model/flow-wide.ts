@@ -51,6 +51,11 @@ function columns(f: FlowModel): number {
   return f.stations.reduce((m, s) => Math.max(m, s.depth + 1), 0);
 }
 
+/** The narrowest width the wide map is drawn at: a narrower detail shows it cut at its width. */
+export function wideMinWidth(f: FlowModel): number {
+  return Math.max(MIN_WIDTH, LEFT + 2 + columns(f) * MIN_SPACING);
+}
+
 export function wideFitsFlow(f: FlowModel, width: number): boolean {
   const n = columns(f);
   return width >= MIN_WIDTH && n > 0 && Math.floor((width - LEFT - 2) / n) >= MIN_SPACING;
