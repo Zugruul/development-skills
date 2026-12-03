@@ -52,15 +52,16 @@ test('HERDR_GRAPH_PANEL_POINTER=off turns the pointer shape off', () => {
 });
 
 test('shape decision: caret, [collapse], a lane row and a chip are interactive; a blank cell is not', () => {
-  const ctx = {...ctxFor(INITIAL), chips: [{line: 39, from: 40, to: 48, intent: {type: 'help' as const}}]};
+  // a pane tall enough that line 59 is the footer, under every list row
+  const ctx = {...ctxFor(INITIAL, 60, 60), chips: [{line: 59, from: 40, to: 48, intent: {type: 'help' as const}}]};
   const lanes = ctx.rows.findIndex((r) => r.kind === 'lane');
   assert.ok(interactiveAt(INITIAL, lanes, 0, ctx), 'a lane caret');
   const h = ctx.rows.findIndex((r) => r.kind === 'header' && groupButtons(r, ctx.layout.listWidth).length > 0);
   const b = groupButtons(ctx.rows[h] as Extract<Row, {kind: 'header'}>, ctx.layout.listWidth)[0];
   assert.ok(b && interactiveAt(INITIAL, h, b.from, ctx), 'a group button');
   assert.equal(interactiveAt(INITIAL, h, 0, ctx), false, 'a header\'s title is no target');
-  assert.ok(interactiveAt(INITIAL, 39, 41, ctx), 'a footer chip');
-  assert.equal(interactiveAt(INITIAL, 39, 10, ctx), false, 'the status text left of the chips');
+  assert.ok(interactiveAt(INITIAL, 59, 41, ctx), 'a footer chip');
+  assert.equal(interactiveAt(INITIAL, 59, 10, ctx), false, 'the status text left of the chips');
   assert.equal(interactiveAt(INITIAL, ctx.rows.length + 1, 4, ctx), false, 'blank room under the last row');
   // the hover intent stores the shape, with no new state while it stays the same
   const [over] = update(INITIAL, {type: 'hover', line: lanes, col: 0}, ctx);

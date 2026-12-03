@@ -2,7 +2,7 @@
 // folds, filter and width give the same rows. The list view draws a window of
 // them, and a mouse click maps to a row by its screen line with no layout pass.
 
-import {chainText, fit, focusNode, laneKey, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap, type PrTone} from './derive.js';
+import {chainText, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap, type PrTone} from './derive.js';
 import {CHOICES_LEFT, optionLines} from './approval.js';
 import {laneReason, openRequests, refKey, requestLine, type RequestRef} from './requests.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
@@ -126,6 +126,8 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   };
   if (l.goal && l.section !== 'closed') wrapped('goal', `L${key}${ID_SEP}goal`, `◎ ${l.goal.node}: ${l.goal.text}`);
   if (l.nodes.length) wrapped('chain', `L${key}${ID_SEP}chain`, chainText(l, now));
+  const worker = nowText(l);
+  if (worker) wrapped('last', `L${key}${ID_SEP}now`, worker);
   // every open request (model/requests.ts) on its own rows, with its identity: under NEEDS YOU a
   // title with [start] (and [x] where a command removes it), then its first line; elsewhere the line
   for (const r of openRequests(l)) {
