@@ -95,6 +95,14 @@ check_eq "orchestrator: its lane share (whole + half), messages of the lane's ti
 check_eq "orchestrator: shared spend, not split" '1 1' "$(cj '"\(.orchestrator.shared.cost) \(.orchestrator.shared.messages)"' | tr -d '"')"
 check_eq "total with the orchestrator's share" '6.4' "$(cj '.total.with_orchestrator.cost * 100 | round / 100')"
 check_eq "estimate, with the price table's date" 'true 2026-11-03' "$(cj '"\(.estimate) \(.prices.date)"' | tr -d '"')"
+check_eq "rest: nothing after the last agent run ended" '0 0' "$(cj '"\(.rest.cost) \(.rest.messages)"' | tr -d '"')"
+check_eq "loops: the retry edge that fired, with the nodes on its path" '[{"from":"review","to":"plan","fired":1,"nodes":["plan","review"]}]' "$(cj '.loops')"
+
+echo "== costs: rest: the usage after the last agent run ended, up to DONE =="
+cl m7 2026-06-15T10:46:00Z claude-opus-5-5 0 10000 >>"$C_TMP/claude/projects/-fake-wt-cst/S-PLAN.jsonl"
+crun costs collect --repo "$C_REPO" --lane cst >/dev/null 2>&1
+check_eq "rest: the plan agent's message after impl ended, not in a run" '0.2 1 2' "$(cj '"\(.rest.cost * 100 | round / 100) \(.rest.messages) \(.runs[2].cost * 100 | round / 100)"' | tr -d '"')"
+check_eq "rest: in the total" '6.3' "$(cj '.total.cost * 100 | round / 100')"
 
 echo "== costs: incremental reads; a line still being written waits =="
 before="$(cat "$C_DIR"/costs/usage/claude-*.off | sort | tr '\n' ' ')"
@@ -116,7 +124,7 @@ check_eq "no price for any model: cost 0, every model named" '0 claude-haiku-5-5
 crun costs collect --repo "$C_REPO" --lane cst >/dev/null 2>&1
 check "show prints the cache" '"lane":"cst"' "$(crun costs show --repo "$C_REPO" --lane cst | jq -c '{lane}')"
 crun engine tick --repo "$C_REPO" >/dev/null 2>&1
-check_eq "view.json: the lane's costs" '8.1' "$(jq -c '.[] | select(.lane == "cst") | .costs.total.cost * 100 | round / 100' "$C_DIR/view.json")"
+check_eq "view.json: the lane's costs" '8.3' "$(jq -c '.[] | select(.lane == "cst") | .costs.total.cost * 100 | round / 100' "$C_DIR/view.json")"
 crun costs show --repo "$C_REPO" --lane nope >/dev/null 2>&1
 check_rc "show: no cache, exit 6" 6 $?
 
