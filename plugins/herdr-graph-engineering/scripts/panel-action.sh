@@ -32,7 +32,7 @@ LIVE_OPENED='($k | split("\n") | map(select(. != "") | split("\t") | {p: .[0], t
 
 panels() { # [tab] -> pane ids of open panels, in that tab when given; forgets closed ones
     local list known=""
-    list="$(herdr pane list 2>/dev/null)" || list='{}'
+    list="$(hx pane list 2>/dev/null)" || list='{}'
     [ -s "$OPENED" ] && known="$(cat "$OPENED")"
     if [ -n "$known" ]; then
         jq -r --arg k "$known" "$LIVE_OPENED"' | .[] | "\(.pane_id)\t\(.terminal_id // "")"' <<<"$list" >"$OPENED.tmp" 2>/dev/null &&
@@ -70,7 +70,7 @@ take_lock() {
 }
 
 orchestrator_pane() { # the pane of the live graph orchestrator, if any
-    herdr agent list 2>/dev/null | jq -r '[.result.agents[]? | select((.name // "") | test("^graph(-[0-9]+)?$"))][0].pane_id // empty'
+    hx agent list 2>/dev/null | jq -r '[.result.agents[]? | select((.name // "") | test("^graph(-[0-9]+)?$"))][0].pane_id // empty'
 }
 
 # The first orchestrator with an open NEEDS YOU entry of its own (session.sh add --list needs).
@@ -87,9 +87,9 @@ open_panel() { # target pane
     local args=(plugin pane open --plugin "$PLUGIN_ID" --entrypoint panel --placement split --direction right --no-focus)
     local out pane
     [ -n "$1" ] && args+=(--target-pane "$1")
-    if ! out="$(herdr "${args[@]}" 2>&1)"; then
+    if ! out="$(hx "${args[@]}" 2>&1)"; then
         # An action's output is not on screen: say it where the user looks.
-        herdr notification show "Graph panel did not open" --body "Is the herdr-graph-engineering plugin linked and enabled? herdr plugin list" >/dev/null 2>&1
+        hx notification show "Graph panel did not open" --body "Is the herdr-graph-engineering plugin linked and enabled? herdr plugin list" >/dev/null 2>&1
         die "could not open the graph panel (is the plugin linked and enabled?): $out"
     fi
     pane="$(jq -r '.result.plugin_pane.pane | select(.pane_id) | "\(.pane_id)\t\(.terminal_id // "")"' <<<"$out" 2>/dev/null)"
@@ -107,14 +107,14 @@ toggle)
     [ -n "$target" ] || target="$(orchestrator_pane)"
     tab="${HERDR_TAB_ID:-}"
     if [ -z "$tab" ] && [ -n "$target" ]; then
-        tab="$(herdr pane get "$target" 2>/dev/null | jq -r '.result.pane.tab_id // empty')"
+        tab="$(hx pane get "$target" 2>/dev/null | jq -r '.result.pane.tab_id // empty')"
     fi
     [ -n "$tab" ] || die "no tab to toggle the panel in: run this from a Herdr pane, or start the orchestrator first" 2
     take_lock
     open="$(panels "$tab")"
     if [ -n "$open" ]; then
         for p in $open; do
-            herdr plugin pane close "$p" >/dev/null 2>&1
+            hx plugin pane close "$p" >/dev/null 2>&1
             forget "$p"
         done
         echo "PANEL CLOSED"
@@ -130,23 +130,23 @@ refresh)
 next-needs-me)
     agent="$(bash "$HERE/status.sh" --json --cached | jq -r '[.[] | select(.section == "needs") | .nodes[] | select(.live == "blocked") | .agent][0] // empty')"
     if [ -n "$agent" ]; then
-        herdr agent focus "$agent" >/dev/null 2>&1 && echo "FOCUSED $agent"
+        hx agent focus "$agent" >/dev/null 2>&1 && echo "FOCUSED $agent"
     elif orch="$(orchestrator_needing)" && [ -n "$orch" ]; then
-        herdr agent focus "$orch" >/dev/null 2>&1 && echo "FOCUSED $orch"
+        hx agent focus "$orch" >/dev/null 2>&1 && echo "FOCUSED $orch"
     else
-        herdr notification show "Nothing needs you" --body "No lane agent is waiting on you." >/dev/null 2>&1
+        hx notification show "Nothing needs you" --body "No lane agent is waiting on you." >/dev/null 2>&1
         echo "NOTHING NEEDS YOU"
     fi ;;
 open-link)
     url="${HERDR_PLUGIN_CLICKED_URL:-}"
     [ -n "$url" ] || die "no clicked URL" 2
-    herdr plugin pane open --plugin "$PLUGIN_ID" --entrypoint viewer --env "GRAPH_URL=$url" >/dev/null 2>&1 ||
+    hx plugin pane open --plugin "$PLUGIN_ID" --entrypoint viewer --env "GRAPH_URL=$url" >/dev/null 2>&1 ||
         die "could not open the viewer" ;;
 restore)
     target="$(orchestrator_pane)"
     if [ -n "$target" ]; then
         take_lock
-        tab="$(herdr pane get "$target" 2>/dev/null | jq -r '.result.pane.tab_id // empty')"
+        tab="$(hx pane get "$target" 2>/dev/null | jq -r '.result.pane.tab_id // empty')"
         [ -n "$(panels "$tab")" ] || open_panel "$target"
     fi
     # the cached view: the engine loop writes view.json; an action never runs a tick

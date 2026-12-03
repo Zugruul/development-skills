@@ -38,7 +38,7 @@ check "the node runs with its agent, tab and kind" "running claude-s1-impl w-s1:
 brief="$(jq -r '.agents["claude-s1-impl"].last_prompt' "$E_TMP/state.json")"
 check "the brief is raw text: the role brief" "$(sed -n '/^---$/,/^---$/!p' "$PLUGIN/roles/implementer.md" | grep -m1 .)" "$brief"
 check "then the node brief with {idea} filled" "build the s1 thing" "$brief"
-check "the agent's environment has no HERDR_GRAPH_IN_TICK" "env -u HERDR_GRAPH_IN_TICK" "$(grep -n 'agent start' "$PLUGIN/scripts/engine.sh")"
+check "the agent's environment has no HERDR_GRAPH_IN_TICK" "hx -u HERDR_GRAPH_IN_TICK" "$(grep -n 'agent start' "$PLUGIN/scripts/engine.sh")"
 elane s2 solo
 est '{"start": "fail"}'
 out="$(es engine start --repo "$E_REPO" --lane s2 --node impl 2>&1)"; rc=$?

@@ -107,7 +107,7 @@ fi
 jq -Rsj . "$file" | cmp -s - "$file" || die "NOT SENT: $file is not valid UTF-8" 1
 length="$(jq -Rs length "$file")"
 partial() {
-    herdr pane send-text "$pane" $'\033[201~' >/dev/null 2>&1
+    hx pane send-text "$pane" $'\033[201~' >/dev/null 2>&1
     die "PARTIAL: herdr failed while sending: $(err_text). Nothing was submitted, but the input box of $agent may hold part of the text: read the screen and clear it before sending again." 5
 }
 herdr_call pane send-text "$pane" $'\033[200~'

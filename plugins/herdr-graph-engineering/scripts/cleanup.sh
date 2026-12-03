@@ -58,7 +58,7 @@ afk_checks() {
     ignored_split "$wt"
     [ -z "$LOST" ] || { wait_on "5. the checkout has no ignored file but build output: $LOST"; return 1; }
     # 6. no agent works in the folder, no other lane records it
-    agents="$(herdr agent list 2>/dev/null | jq -r --arg w "$wt" '[(.result.agents // [])[]? | select(((.cwd // "") == $w or ((.cwd // "") | startswith($w + "/"))) and ((.agent_status // "") | IN("working", "blocked"))) | .name] | join(", ")' 2>/dev/null)"
+    agents="$(hx agent list 2>/dev/null | jq -r --arg w "$wt" '[(.result.agents // [])[]? | select(((.cwd // "") == $w or ((.cwd // "") | startswith($w + "/"))) and ((.agent_status // "") | IN("working", "blocked"))) | .name] | join(", ")' 2>/dev/null)"
     other="$(for x in "$(lane_dir "$r")"/*.yaml; do [ -f "$x" ] && [ "$x" != "$f" ] || continue
         P="$wt" yq -e '(.owned // [])[] | select(.path == strenv(P) and .status == "owned")' "$x" >/dev/null 2>&1 && basename "$x" .yaml; done | head -1)"
     [ -z "$agents$other" ] || { wait_on "6. no agent works in the folder and no other lane uses it: ${agents:+agent $agents}${other:+lane $other}"; return 1; }

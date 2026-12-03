@@ -76,7 +76,7 @@ answer)
     else
         msg="Answer for lane $lane, legacy item (no question id, no agent: \"$q\"): $answer. It is no recorded question: find the asking agent (lane.sh item $at), send it the answer, then lane.sh note $at --text \"<the answer>\". Never lane.sh answer."
     fi
-    if herdr agent prompt "$owner" "$msg" >/dev/null 2>&1; then
+    if hx agent prompt "$owner" "$msg" >/dev/null 2>&1; then
         printf '\n  %sSent to %s.%s\n' "$S_GREY" "$owner" "$S_FG"
         sleep 1
     else

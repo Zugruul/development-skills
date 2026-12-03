@@ -74,14 +74,14 @@ case "$mode" in
 json) printf '%s\n' "$view" ;;
 tokens)
     command -v herdr >/dev/null 2>&1 || exit 0
-    a="$(herdr agent list 2>/dev/null)" && agents="$(jq -ce '[.result.agents[] | {name: (.name // ""), pane: (.pane_id // "")}]' <<<"$a" 2>/dev/null)" || agents="[]"
+    a="$(hx agent list 2>/dev/null)" && agents="$(jq -ce '[.result.agents[] | {name: (.name // ""), pane: (.pane_id // "")}]' <<<"$a" 2>/dev/null)" || agents="[]"
     jq -r --argjson agents "$agents" "$RETRY_TEXT_JQ"'
         ($agents | map({(.name): .pane}) | add // {}) as $pane
         | .[] | .lane as $lane | (.nodes | map("\(.node) \(.status)") | join(" > ")) as $chain
         | .nodes[] | select(.agent != "" and ($pane[.agent] // "") != "")
         | [$pane[.agent], $lane, .node, (if (.retries // 0) > 0 then "\(.status) \(retry_text(.retries; .max) | ltrimstr("retry "))" else .status end)] | @tsv' <<<"$open_view" |
         while IFS="$(printf '\t')" read -r pane lane node step; do
-            herdr pane report-metadata "$pane" --source herdr-graph --token "lane=$lane" --token "node=$node" --token "step=$step" >/dev/null 2>&1 || true
+            hx pane report-metadata "$pane" --source herdr-graph --token "lane=$lane" --token "node=$node" --token "step=$step" >/dev/null 2>&1 || true
         done ;;
 line)
     jq -r '

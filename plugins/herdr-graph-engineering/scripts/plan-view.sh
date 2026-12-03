@@ -126,7 +126,7 @@ open)
     [ -f "$html" ] || render "$md" >/dev/null
     target="$md"; [ "$view" = md ] || target="$html"
     if [ -n "${HERDR_ENV:-}" ] && command -v herdr >/dev/null 2>&1 && [ -n "${HERDR_WORKSPACE_ID:-}" ]; then
-        if [ "$view" = md ]; then herdr tab create --workspace "$HERDR_WORKSPACE_ID" --label "$lane plan" --command "less $target" >/dev/null 2>&1
+        if [ "$view" = md ]; then hx tab create --workspace "$HERDR_WORKSPACE_ID" --label "$lane plan" --command "less $target" >/dev/null 2>&1
         else opener="$(command -v xdg-open || command -v open || command -v wslview || true)"; [ -z "$opener" ] || "$opener" "$target" >/dev/null 2>&1 & fi
     fi
     printf 'PLAN %s\nPLAN HTML %s\nASK AGAIN: a view is never an answer; put the same question again\n' "$md" "$html" ;;

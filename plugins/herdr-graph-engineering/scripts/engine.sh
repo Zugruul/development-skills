@@ -434,8 +434,8 @@ old_resources() { # repo dir: the question, once
     ls "$d"/*.yaml "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
     grep -l 'status: unconfirmed' "$d"/*.yaml "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
     command -v herdr >/dev/null 2>&1 || return 0
-    al="$(herdr agent list 2>/dev/null)" && jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al" || return 0
-    wl="$(herdr workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || return 0
+    al="$(hx agent list 2>/dev/null)" && jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al" || return 0
+    wl="$(hx workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || return 0
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
         lj="$(read_json "$f" 2>/dev/null)" || continue
@@ -447,7 +447,7 @@ old_resources() { # repo dir: the question, once
             case "$kind" in
             agent) live="$(jq -r --arg a "$(jq -r .name <<<"$e")" '[.result.agents[] | select(.name == $a) | "pane \(.pane_id // "?"), \(.agent // "?"), cwd \(.cwd // "?")"][0] // ""' <<<"$al")" ;;
             workspace) live="$(jq -r --arg w "$(jq -r .workspace <<<"$e")" '[.result.workspaces[] | select(.workspace_id == $w) | "checkout \(.worktree.checkout_path // "?"), branch \(.worktree.branch // "?")"][0] // ""' <<<"$wl")" ;;
-            tab) live=""; out="$(herdr tab get "$(jq -r .tab <<<"$e")" 2>&1)" && live="workspace $(jq -r '.result.tab.workspace_id // "?"' <<<"$out" 2>/dev/null)"
+            tab) live=""; out="$(hx tab get "$(jq -r .tab <<<"$e")" 2>&1)" && live="workspace $(jq -r '.result.tab.workspace_id // "?"' <<<"$out" 2>/dev/null)"
                  [ -n "$live" ] || grep -q tab_not_found <<<"$out" || continue ;;
             esac
             if [ -z "$live" ]; then
@@ -616,7 +616,7 @@ start_queued() {
     fi
     live=""
     if [ "$cond" = slot ] && [ -n "${HERDR_GRAPH_CAP:-}" ]; then
-        live="$(herdr agent list 2>/dev/null | jq -r '[(.result.agents // [])[]?] | length' 2>/dev/null)"
+        live="$(hx agent list 2>/dev/null | jq -r '[(.result.agents // [])[]?] | length' 2>/dev/null)"
     fi
     chk="$(start_cond_check "$r" "$cond" "$live")"
     case "$chk" in "met "*) why="${chk#met }" ;; *) printf 'WAIT %s queued: %s\n' "$n" "${chk#wait }"; return 1 ;; esac
@@ -635,14 +635,14 @@ start_queued() {
     if [ -n "$co" ] && [ -d "$co" ]; then
         kind=workspace
         ent="$(lane_sh own --repo "$r" --lane "$n" --kind workspace --intent | awk '/^ENTRY / {print $2}')"
-        out="$(herdr worktree open --cwd "$r" --path "$co" --label "$n" --no-focus 2>&1)" || err="herdr worktree open: $(head -1 <<<"$out")"
+        out="$(hx worktree open --cwd "$r" --path "$co" --label "$n" --no-focus 2>&1)" || err="herdr worktree open: $(head -1 <<<"$out")"
     else
         kind=worktree
         cargs=(--cwd "$r" --branch "$br")
         [ -z "$base" ] || cargs+=(--base "$base")
         [ -z "$qpath" ] || cargs+=(--path "$qpath")
         ent="$(lane_sh own --repo "$r" --lane "$n" --kind worktree --intent | awk '/^ENTRY / {print $2}')"
-        out="$(herdr worktree create "${cargs[@]}" --label "$n" --no-focus 2>&1)" || err="herdr worktree create: $(head -1 <<<"$out")"
+        out="$(hx worktree create "${cargs[@]}" --label "$n" --no-focus 2>&1)" || err="herdr worktree create: $(head -1 <<<"$out")"
         co="$(git -C "$r" worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$br" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
     fi
     ws=""
@@ -683,11 +683,11 @@ owned_gone() {
     local r="$1" n="$2" lj="$3" t al ent name pane out
     jq -e 'any((.owned // [])[]; .kind == "agent" and .status == "owned")' >/dev/null <<<"$lj" || return 0
     t="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    al="$(herdr agent list 2>/dev/null)" && jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al" || return 0
+    al="$(hx agent list 2>/dev/null)" && jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al" || return 0
     while IFS=$'\t' read -r ent name pane; do
         [ -n "$ent" ] && [ -n "$pane" ] || continue
         # only an explicit pane_not_found counts as gone (a failed read for another reason does not)
-        if out="$(herdr pane get "$pane" 2>&1)" || ! grep -q pane_not_found <<<"$out"; then continue; fi
+        if out="$(hx pane get "$pane" 2>&1)" || ! grep -q pane_not_found <<<"$out"; then continue; fi
         lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$ent" --released "pane ${pane:-?} gone: found absent (agent $name not in herdr agent list)" >/dev/null 2>&1 &&
             printf 'DID %s released agent entry %s: pane %s gone\n' "$n" "$ent" "${pane:-?}"
     done < <(jq -r --arg t "$t" --argjson al "$al" '(.owned // [])[]
@@ -921,7 +921,7 @@ nudge_stopped() {
                 "$n" "$node" "$agent" "$r" "$n" "$node" "$r" "$n"
             continue
         fi
-        pane="$(herdr agent list 2>/dev/null | jq -r --arg a "$agent" '[(.result.agents // [])[]? | select(.name == $a)][0].pane_id // ""' 2>/dev/null)"
+        pane="$(hx agent list 2>/dev/null | jq -r --arg a "$agent" '[(.result.agents // [])[]? | select(.name == $a)][0].pane_id // ""' 2>/dev/null)"
         [ -n "$pane" ] || continue
         mkdir -p "$(lane_dir "$r")/reports"
         tf="$(lane_dir "$r")/reports/$n-$node-nudge-$run.txt"
@@ -1215,7 +1215,7 @@ gate_stale() {
 # Each DO line is an event (notify.sh do).
 steer_queued() { # AGENT: its client still shows a queued text (as brief.sh queued_or_sent reads it)
     local scr
-    scr="$(herdr agent read "$1" --source visible --lines 30 2>/dev/null)" || return 0
+    scr="$(hx agent read "$1" --source visible --lines 30 2>/dev/null)" || return 0
     if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$scr"; then
         scr="$(jq -r '((.result | objects) // {}) as $r | [$r.text, $r.content, $r.output] | map(strings) | .[0] // ""' <<<"$scr")"
     fi
@@ -1251,7 +1251,7 @@ agent_watch() {
         fi
         [ $((now - $(jq -r .since <<<"$w"))) -ge "${HERDR_GRAPH_CALL_WATCH:-300}" ] || continue
         # plain text, or the text field of a JSON answer (as drift.sh screen_of reads it)
-        scr="$(herdr agent read "$agent" --source visible --lines 60 2>/dev/null)" || scr=""
+        scr="$(hx agent read "$agent" --source visible --lines 60 2>/dev/null)" || scr=""
         if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$scr"; then
             scr="$(jq -r '((.result | objects) // {}) as $r | [$r.text, $r.content, $r.output] | map(strings) | .[0] // ""' <<<"$scr")"
         fi
@@ -1620,7 +1620,7 @@ loop() {
     case "$every" in '' | *[!0-9.]*) every=60 ;; esac
     while :; do
         ! loop_gone "$pidf" || return 0
-        if herdr agent list >/dev/null 2>&1; then fails=0; else fails=$((fails + 1)); fi
+        if hx agent list >/dev/null 2>&1; then fails=0; else fails=$((fails + 1)); fi
         [ "$fails" -lt 3 ] || break
         # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
         env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch >/dev/null 2>&1
@@ -1816,7 +1816,7 @@ start_node() {
     [ -n "$ws" ] || { printf 'DO %s start %s %s; why: the lane owns no workspace\n' "$n" "$node" "$role"; return 1; }
     # an older lane records no checkout path: Herdr's workspace names it; never the main checkout,
     # where the orchestrator's own pane works. Unknown: the agents in the workspace's panes count
-    [ -n "$co" ] || co="$(herdr workspace list 2>/dev/null | jq -r --arg w "$ws" '[(.result.workspaces // [])[] | select(.workspace_id == $w) | .worktree.checkout_path // .checkout_path // empty][0] // ""' 2>/dev/null)"
+    [ -n "$co" ] || co="$(hx workspace list 2>/dev/null | jq -r --arg w "$ws" '[(.result.workspaces // [])[] | select(.workspace_id == $w) | .worktree.checkout_path // .checkout_path // empty][0] // ""' 2>/dev/null)"
     # the claim names the process that does this start: a tick runs each lane in a subshell its
     # watchdog may stop, while $$ (the tick) lives on; BASHPID is that subshell (bash 4+; 3.2: $$),
     # read here, never inside a $(...) (its own short-lived subshell)
@@ -1834,7 +1834,7 @@ start_node() {
     }
     # released with why: kept as the node's wait reason (engine.sh why), one history line per reason
     release_claim() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release ${1:+--wait-reason "$1"} >/dev/null; }
-    agents="$(herdr agent list 2>/dev/null)" || { release_claim "herdr agent list failed"; printf 'WAIT %s herdr agent list failed; next: the next tick\n' "$n"; return 0; }
+    agents="$(hx agent list 2>/dev/null)" || { release_claim "herdr agent list failed"; printf 'WAIT %s herdr agent list failed; next: the next tick\n' "$n"; return 0; }
     # this node's engine name for each kind of agent that is live (agent_name: a long one gets a hash)
     local enames="[]" ek
     for ek in $(jq -r '[(.result.agents // .agents // [])[]? | .agent // empty] | unique | .[]' <<<"$agents" 2>/dev/null); do
@@ -1925,24 +1925,24 @@ start_node() {
         ost="$(jq -r --arg a "$name" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent_status // "unknown"' <<<"$agents")"
         case "$ost" in idle | done) ;; *) release_claim "its agent $name is $ost, on a turn the engine did not start; it starts when the agent is idle"; printf 'WAIT %s the previous agent %s is %s; next: the next tick\n' "$n" "$name" "$ost"; return 0 ;; esac
         pane="$mine"
-        tab="$(herdr pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""')"
+        tab="$(hx pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""')"
         [ -n "$tab" ] || tab="$(jq -r --arg n "$node" '.nodes[$n].tab // ""' <<<"$lj")"
     else
     # the tab, recorded around its create
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent | awk '/^ENTRY/ {print $2}')"
-    if ! out="$(herdr tab create --workspace "$ws" ${co:+--cwd "$co"} --label "$node" --no-focus 2>&1)"; then
+    if ! out="$(hx tab create --workspace "$ws" ${co:+--cwd "$co"} --label "$node" --no-focus 2>&1)"; then
         lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$entry" --failed "$(head -1 <<<"$out")" >/dev/null
         fail_start "herdr tab create: $(head -1 <<<"$out")"; return 1
     fi
     pane="$(jq -r '.result.root_pane.pane_id // ""' <<<"$out")"
     tab="$(jq -r '.result.tab.tab_id // ""' <<<"$out")"
-    [ -n "$tab" ] || tab="$(herdr pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""')"
+    [ -n "$tab" ] || tab="$(hx pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""')"
     lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$entry" --id "$tab" --workspace "$ws" >/dev/null
     # the agent, recorded around its start; its hooks must request ticks, so no HERDR_GRAPH_IN_TICK
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind agent --intent --id "$name" | awk '/^ENTRY/ {print $2}')"
     local deadline=$((SECONDS + ${HERDR_GRAPH_START_WAIT:-30})) aargs=()
     [ -z "$args" ] || read -r -a aargs <<<"$args"
-    until err="$(env -u HERDR_GRAPH_IN_TICK -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE herdr agent start "$name" --kind "$kind" --pane "$pane" ${aargs[@]+-- "${aargs[@]}"} 2>&1 >/dev/null)"; do
+    until err="$(hx -u HERDR_GRAPH_IN_TICK -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" ${aargs[@]+-- "${aargs[@]}"} 2>&1 >/dev/null)"; do
         if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
             lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --failed "$(head -1 <<<"$err")" >/dev/null
             fail_start "herdr agent start $name: $(head -1 <<<"$err")"; return 1
@@ -2133,14 +2133,14 @@ gate_tab() {
     [ -n "$ws" ] || { echo "the lane owns no workspace to open the gate tab in"; return 1; }
     command -v herdr >/dev/null 2>&1 || { echo "herdr is not available to open the gate tab"; return 1; }
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent | awk '/^ENTRY/ {print $2}')"
-    if ! out="$(herdr tab create --workspace "$ws" ${co:+--cwd "$co"} --label "gate $node" --no-focus 2>&1)"; then
+    if ! out="$(hx tab create --workspace "$ws" ${co:+--cwd "$co"} --label "gate $node" --no-focus 2>&1)"; then
         [ -z "$entry" ] || lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$entry" --failed "$(head -1 <<<"$out")" >/dev/null
         echo "herdr tab create: $(head -1 <<<"$out")"; return 1
     fi
     pane="$(jq -r '.result.root_pane.pane_id // ""' <<<"$out" 2>/dev/null)"
     tab="$(jq -r '.result.tab.tab_id // ""' <<<"$out" 2>/dev/null)"
     [ -n "$pane" ] || { [ -z "$entry" ] || lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$entry" --failed "no pane id" >/dev/null; echo "herdr tab create gave no pane id"; return 1; }
-    [ -n "$tab" ] || tab="$(herdr pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""')"
+    [ -n "$tab" ] || tab="$(hx pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""')"
     lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$entry" --id "${tab:-$pane}" --workspace "$ws" >/dev/null
     lane_sh set --repo "$r" --lane "$n" --key gate_pane --value "$pane" >/dev/null
     printf '%s\n' "$pane"
@@ -2252,7 +2252,7 @@ steer() { # REPO LANE-JSON STATE: the safe action for a known cause, or nothing
 }
 
 agent_status_of() { # agent name -> its Herdr status (working, idle, done, blocked, ...), or nothing
-    herdr agent list 2>/dev/null | jq -r --arg a "$1" '[(.result.agents // [])[]? | select(.name == $a)][0].agent_status // ""' 2>/dev/null
+    hx agent list 2>/dev/null | jq -r --arg a "$1" '[(.result.agents // [])[]? | select(.name == $a)][0].agent_status // ""' 2>/dev/null
 }
 
 stuck() {
@@ -2460,13 +2460,13 @@ space_kept() {
         p="$(yq -r '.pane // ""' "$sf" 2>/dev/null)"
         [ -z "$p" ] || [ "${p%%:*}" != "$ws" ] || { echo "the orchestrator's own workspace"; return; }
     done
-    wl="$(herdr workspace list 2>/dev/null)" || { echo "READ FAILED (herdr workspace list)"; return; }
+    wl="$(hx workspace list 2>/dev/null)" || { echo "READ FAILED (herdr workspace list)"; return; }
     [ "$(jq -r --arg w "$ws" '[(.result.workspaces // [])[] | select(.workspace_id == $w) | .worktree.is_linked_worktree][0] // true' <<<"$wl" 2>/dev/null)" != false ] ||
         { echo "the main checkout's workspace"; return; }
-    if ! al="$(herdr agent list 2>/dev/null)" || ! jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al"; then echo "READ FAILED (herdr agent list)"; return; fi
+    if ! al="$(hx agent list 2>/dev/null)" || ! jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al"; then echo "READ FAILED (herdr agent list)"; return; fi
     p="$(jq -r --arg w "$ws" '[.result.agents[] | select((.workspace_id // "") == $w or ((.pane_id // "") | startswith($w + ":")))][0].name // empty' <<<"$al")"
     [ -z "$p" ] || { echo "agent $p works in it"; return; }
-    if ! pl="$(herdr pane list 2>/dev/null)" || ! jq -e '.result.panes | arrays' >/dev/null 2>&1 <<<"$pl"; then echo "READ FAILED (herdr pane list)"; return; fi
+    if ! pl="$(hx pane list 2>/dev/null)" || ! jq -e '.result.panes | arrays' >/dev/null 2>&1 <<<"$pl"; then echo "READ FAILED (herdr pane list)"; return; fi
     tabs="$(jq -c --arg g "$(jq -r '.gate_pane // ""' <<<"$lj")" '[(.owned // [])[] | select(.kind == "tab") | .tab // .name // empty]
         + [(.nodes // {})[] | .tab // empty] + [$g]' <<<"$lj")"
     foreign="$(jq -r --arg w "$ws" --argjson t "$tabs" '[.result.panes[] | select((.workspace_id // "") == $w or ((.pane_id // "") | startswith($w + ":")))] as $ps
@@ -2481,7 +2481,7 @@ space_close() {
     local why
     why="$(space_kept "$1" "$2")"
     case "$why" in "") ;; "READ FAILED"*) printf "%s\n" "$why"; return 1 ;; *) printf "kept: %s\n" "$why"; return 0 ;; esac
-    herdr workspace close "$2" >/dev/null 2>&1 || { echo "herdr workspace close failed"; return 1; }
+    hx workspace close "$2" >/dev/null 2>&1 || { echo "herdr workspace close failed"; return 1; }
     echo closed
 }
 
@@ -2492,7 +2492,7 @@ sweep_spaces() {
     local d="$1" f o wl ws n out mine
     command -v herdr >/dev/null 2>&1 || return 0
     ls "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
-    wl="$(herdr workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || return 0
+    wl="$(hx workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || return 0
     while IFS=$'\t' read -r n ws; do
         [ -n "$n" ] && [ -n "$ws" ] || continue
         f="$d/closed/$n.yaml"
@@ -2545,8 +2545,8 @@ release_gone() {
     local r="$1" n="$2" f="$3" lj al="" wl="" ent kind e gone out path
     lj="$(read_json "$f")" || return 0
     jq -e 'any((.owned // [])[]; .status == "unconfirmed")' >/dev/null <<<"$lj" || return 0
-    al="$(herdr agent list 2>/dev/null)" && jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al" || al=""
-    wl="$(herdr workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || wl=""
+    al="$(hx agent list 2>/dev/null)" && jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al" || al=""
+    wl="$(hx workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || wl=""
     while IFS=$'\t' read -r ent kind; do
         [ -n "$ent" ] || continue
         e="$(jq -c --argjson n "$ent" '.owned[] | select(.n == $n)' <<<"$lj")"
@@ -2561,7 +2561,7 @@ release_gone() {
                     { [ ! -e "$path" ] && out="$(git -C "$r" worktree list --porcelain 2>/dev/null)" && ! grep -qxF "worktree $path" <<<"$out"; } || gone=0
                 fi
             fi ;;
-        tab) out="$(herdr tab get "$(jq -r '.tab // .name // ""' <<<"$e")" 2>&1)" || ! grep -q tab_not_found <<<"$out" || gone=1 ;;
+        tab) out="$(hx tab get "$(jq -r '.tab // .name // ""' <<<"$e")" 2>&1)" || ! grep -q tab_not_found <<<"$out" || gone=1 ;;
         esac
         [ "$gone" -eq 0 ] || lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "found absent before the release" >/dev/null
     done < <(jq -r '(.owned // [])[] | select(.status == "unconfirmed") | [.n, .kind] | @tsv' <<<"$lj")
@@ -2587,10 +2587,10 @@ release_owned() {
             out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --entry "$ent" --yes ${fopt:+"$fopt"} 2>&1)" || fails="$fails${fails:+; }agent $(jq -r .name <<<"$e"): $out" ;;
         tab)
             tab="$(jq -r '.tab // .name // ""' <<<"$e")" ws="$(jq -r '.workspace // ""' <<<"$e")"
-            if out="$(herdr tab get "$tab" 2>&1)"; then
+            if out="$(hx tab get "$tab" 2>&1)"; then
                 if [ -n "$ws" ] && [ "$(jq -r '.result.tab.workspace_id // ""' <<<"$out" 2>/dev/null)" != "$ws" ]; then
                     lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$ent" --not-ours >/dev/null
-                elif herdr tab close "$tab" >/dev/null 2>&1; then
+                elif hx tab close "$tab" >/dev/null 2>&1; then
                     lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$ent" --released "tab closed" >/dev/null
                 else fails="$fails${fails:+; }tab $tab: herdr tab close failed"; fi
             elif grep -q tab_not_found <<<"$out"; then
@@ -2598,7 +2598,7 @@ release_owned() {
             else fails="$fails${fails:+; }tab $tab: $(head -1 <<<"$out")"; fi ;;
         workspace | worktree)
             ws="$(jq -r '.workspace // ""' <<<"$e")" path="$(jq -r '.path // ""' <<<"$e")"
-            if ! wl="$(herdr workspace list 2>/dev/null)" || ! jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl"; then
+            if ! wl="$(hx workspace list 2>/dev/null)" || ! jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl"; then
                 fails="$fails${fails:+; }workspace $ws: READ FAILED (herdr workspace list)"; continue
             fi
             listed="$(jq -c --arg w "$ws" '[.result.workspaces[] | select(.workspace_id == $w)][0] // empty' <<<"$wl")"
@@ -2628,7 +2628,7 @@ release_owned() {
 }KEPT $path: $why"; continue
                 fi
                 if [ -n "$why" ]; then fails="$fails${fails:+; }worktree kept: $why ($path)"; continue; fi
-                if ! out="$(herdr worktree remove --workspace "$ws" 2>&1)"; then
+                if ! out="$(hx worktree remove --workspace "$ws" 2>&1)"; then
                     if [ -e "$path" ]; then fails="$fails${fails:+; }worktree $path: $(head -1 <<<"$out")"; continue; fi
                     # the checkout is gone; git could not delete .git/worktrees/<name> because another
                     # tool left files there. Those files are not ours: the folder is left as it is
@@ -2636,7 +2636,7 @@ release_owned() {
                 fi
             fi
             # released only when a successful read shows the workspace gone, or its close succeeds
-            if ! wl="$(herdr workspace list 2>/dev/null)" || ! jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl"; then
+            if ! wl="$(hx workspace list 2>/dev/null)" || ! jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl"; then
                 fails="$fails${fails:+; }worktree $path removed; workspace $ws: READ FAILED (herdr workspace list)"; continue
             fi
             listed="$(jq -c --arg w "$ws" '[.result.workspaces[] | select(.workspace_id == $w)][0] // empty' <<<"$wl")"

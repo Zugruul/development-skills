@@ -104,7 +104,7 @@ checks_line() { # PR json -> "name: result, ..."
 AGENTS="[]"
 agents_load() {
     command -v herdr >/dev/null 2>&1 || return 0
-    AGENTS="$(herdr agent list 2>/dev/null | jq -c '[(.result.agents // [])[]? | {name: (.name // ""), status: (.agent_status // "?"), pane: (.pane_id // "")}]' 2>/dev/null)" || AGENTS="[]"
+    AGENTS="$(hx agent list 2>/dev/null | jq -c '[(.result.agents // [])[]? | {name: (.name // ""), status: (.agent_status // "?"), pane: (.pane_id // "")}]' 2>/dev/null)" || AGENTS="[]"
     [ -n "$AGENTS" ] || AGENTS="[]"
 }
 
@@ -138,7 +138,7 @@ lane_block() { # lane
         st="$(jq -r --arg a "$a" '[.[] | select(.name == $a)][0].status // "not in herdr agent list"' <<<"$AGENTS")"
         pane="$(jq -r --arg a "$a" '[.[] | select(.name == $a)][0].pane // ""' <<<"$AGENTS")"
         printf 'agent %s: %s%s\n' "$a" "$st" "${pane:+ (pane $pane)}"
-        [ -z "$pane" ] || herdr pane read "$pane" --source recent --lines 6 2>/dev/null | sed 's/^/  | /'
+        [ -z "$pane" ] || hx pane read "$pane" --source recent --lines 6 2>/dev/null | sed 's/^/  | /'
     done < <(jq -r '[(.nodes // {})[] | .agent // empty | select(. != "")] | unique[]' <<<"$lj")
     if [ -n "$(jq -r '.facts.pr.url // .pr // ""' <<<"$lj")" ]; then pr_line "$(jq -r '.facts.pr.url // .pr' <<<"$lj")" "$(jq -c '.facts.pr // {}' <<<"$lj")"; fi
     printf '\n'

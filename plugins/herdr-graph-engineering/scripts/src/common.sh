@@ -433,8 +433,8 @@ lane_repos() {
     local dirs dir entry common seen="" reg
     dirs="$(
         if command -v herdr >/dev/null 2>&1; then
-            herdr workspace list 2>/dev/null | jq -r '.result.workspaces[]?.worktree.repo_root // empty' 2>/dev/null
-            herdr pane list 2>/dev/null | jq -r '.result.panes[]? | .cwd, .foreground_cwd | strings' 2>/dev/null
+            hx workspace list 2>/dev/null | jq -r '.result.workspaces[]?.worktree.repo_root // empty' 2>/dev/null
+            hx pane list 2>/dev/null | jq -r '.result.panes[]? | .cwd, .foreground_cwd | strings' 2>/dev/null
         fi
         # a temp-folder line in a registry outside the temp folder is a leaked test fixture
         reg="$(repo_registry)"

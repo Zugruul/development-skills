@@ -114,7 +114,7 @@ if [ -n "$hook" ]; then
     if ! name="$(bash "$HERE/session.sh" find --pane "$HERDR_PANE_ID" 2>/dev/null)"; then
         # an orchestrator whose session file was never written still gets the picture
         [ "$hook" = session-start ] && command -v herdr >/dev/null 2>&1 &&
-            herdr agent list 2>/dev/null | jq -e --arg p "$HERDR_PANE_ID" \
+            hx agent list 2>/dev/null | jq -e --arg p "$HERDR_PANE_ID" \
                 'any(.result.agents[]?; .pane_id == $p and ((.name // "") | test("^graph(-[0-9]+)?$")))' >/dev/null 2>&1 || exit 0
         mkdir -p "$(session_dir)" 2>/dev/null
         text="NOTE: there is no session file for this pane ($HERDR_PANE_ID), so queued lanes and standing answers are unknown here. Run start.sh first.

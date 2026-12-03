@@ -49,7 +49,7 @@ case "$kind" in
     opencode) args=(--session "$sid") ;;
     *) die "NOTHING TO REOPEN: no known way to resume a $kind agent (session id $sid)" 6 ;;
 esac
-list="$(herdr agent list 2>/dev/null)" || die "herdr does not say which agents are live"
+list="$(hx agent list 2>/dev/null)" || die "herdr does not say which agents are live"
 live="$(jq -r --arg a "$name" '[.result.agents[]? | select(.name == $a) | .pane_id // "?"][0] // empty' <<<"$list")"
 [ -z "$live" ] || { printf 'ALREADY LIVE %s in pane %s\n' "$name" "$live"; exit 0; }
 
@@ -63,7 +63,7 @@ if [ -z "$pane" ]; then
     [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$repo"
     entry="$(own --kind tab --intent | awk '/^ENTRY/ {print $2}')"
     [ -n "$entry" ] || die "the intent of a tab create could not be recorded; nothing was created"
-    if ! out="$(herdr tab create --workspace "$ws" --cwd "$cwd" --label "$name" --no-focus 2>&1)"; then
+    if ! out="$(hx tab create --workspace "$ws" --cwd "$cwd" --label "$name" --no-focus 2>&1)"; then
         own --kind tab --entry "$entry" --failed "$(head -1 <<<"$out")" >/dev/null
         die "NOT REOPENED: herdr tab create: $(head -1 <<<"$out")"
     fi
@@ -77,7 +77,7 @@ fi
 wait_s="${HERDR_GRAPH_START_WAIT:-30}"
 case "$wait_s" in '' | *[!0-9]*) wait_s=30 ;; esac
 deadline=$((SECONDS + wait_s))
-until err="$(env -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE herdr agent start "$name" --kind "$kind" --pane "$pane" -- "${args[@]}" 2>&1 >/dev/null)"; do
+until err="$(hx -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" -- "${args[@]}" 2>&1 >/dev/null)"; do
     if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
         [ "$record" -eq 0 ] || own --kind agent --entry "$entry" --failed "$(head -1 <<<"$err")" >/dev/null
         die "NOT REOPENED: herdr agent start $name (kind $kind, session id $sid): $(head -1 <<<"$err")"

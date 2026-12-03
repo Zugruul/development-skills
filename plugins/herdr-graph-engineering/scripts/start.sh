@@ -25,7 +25,7 @@ while [ $# -gt 0 ]; do
 done
 require_tools jq yq git herdr
 [ -n "${HERDR_PANE_ID:-}" ] || die "NOT STARTED: not inside a Herdr pane" 6
-list="$(herdr agent list 2>/dev/null)" || die "NOT STARTED: herdr agent list failed" 6
+list="$(hx agent list 2>/dev/null)" || die "NOT STARTED: herdr agent list failed" 6
 me="$(jq -c --arg p "$HERDR_PANE_ID" '[.result.agents[]? | select(.pane_id == $p)][0] // empty' <<<"$list")"
 [ -n "$me" ] || die "NOT STARTED: Herdr shows no agent in pane $HERDR_PANE_ID" 6
 name="$(jq -r '.name // ""' <<<"$me")"
@@ -34,7 +34,7 @@ if ! [[ "$name" =~ ^graph(-[0-9]+)?$ ]]; then
     while jq -e --arg n "$name" 'any(.result.agents[]?; .name == $n)' >/dev/null <<<"$list"; do
         name="graph-$n" n=$((n + 1))
     done
-    herdr agent rename "$HERDR_PANE_ID" "$name" >/dev/null 2>&1 || die "NOT STARTED: could not name this agent $name" 1
+    hx agent rename "$HERDR_PANE_ID" "$name" >/dev/null 2>&1 || die "NOT STARTED: could not name this agent $name" 1
 fi
 session="${session:-$name}"
 set_key() { bash "$HERE/session.sh" set --session "$session" --key "$1" --value "$2" >/dev/null || die "could not write the session" 1; }

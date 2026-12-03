@@ -85,7 +85,7 @@ if [ -n "$co" ] && [ -d "$co" ]; then
     # the worktree exists already: only the workspace that open returns is the lane's
     kind=workspace
     intent workspace
-    out="$(herdr worktree open --cwd "$repo" --path "$co" --label "$lane" --no-focus 2>&1)" || { not_made workspace "$out"; die "WORKTREE NOT RESTORED: herdr worktree open $co failed: $out"; }
+    out="$(hx worktree open --cwd "$repo" --path "$co" --label "$lane" --no-focus 2>&1)" || { not_made workspace "$out"; die "WORKTREE NOT RESTORED: herdr worktree open $co failed: $out"; }
 else
     old="$(jq -r '.cleanup_offer.path // ([(.agents // {})[] | .cwd // empty] | last) // ""' <<<"$lj")"
     pathargs=()
@@ -94,7 +94,7 @@ else
     drop_stale_record "$old"
     kind=worktree
     intent worktree
-    out="$(herdr worktree create --cwd "$repo" --branch "$br" ${pathargs[@]+"${pathargs[@]}"} --label "$lane" --no-focus 2>&1)" ||
+    out="$(hx worktree create --cwd "$repo" --branch "$br" ${pathargs[@]+"${pathargs[@]}"} --label "$lane" --no-focus 2>&1)" ||
         { not_made worktree "$out"; die "WORKTREE NOT RESTORED: herdr worktree create for branch $br failed: $out"; }
     co="$(git -C "$repo" worktree list --porcelain | awk -v b="branch refs/heads/$br" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
 fi
@@ -130,7 +130,7 @@ wait_s="${HERDR_GRAPH_RESTORE_WAIT:-30}"
 case "$wait_s" in '' | *[!0-9]*) wait_s=30 ;; esac
 deadline=$((SECONDS + wait_s))
 intent agent --id "$name"
-until err="$(env -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE herdr agent start "$name" --kind "$kind" --pane "$pane" -- "${args[@]}" 2>&1 >/dev/null)"; do
+until err="$(hx -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" -- "${args[@]}" 2>&1 >/dev/null)"; do
     if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
         not_made agent "$err"
         no_agent "herdr agent start $name failed (kind $kind, session id $sid; read pane $pane): $err"

@@ -98,7 +98,7 @@ else
     [ -z "$due" ] || echo "WARNING: feedback due: $due" >&2
 fi
 
-list="$(herdr agent list 2>/dev/null)" || die "NOT DISPOSED: herdr does not say which agents are live" 6
+list="$(hx agent list 2>/dev/null)" || die "NOT DISPOSED: herdr does not say which agents are live" 6
 # the owned agent entries, each live only in its recorded pane: [entry, name, pane, state]
 mine="$(read_json "$file" | jq -r --argjson l "$list" --arg e "$entry" '
     [(.owned // [])[] | select(.kind == "agent" and .status == "owned") | select($e == "" or (.n | tostring) == $e)] as $own
@@ -119,9 +119,9 @@ names=""
 while IFS=$'\t' read -r n name pane _; do
     [ -n "$name" ] || continue
     [ -n "$pane" ] && [ "$pane" != "${HERDR_PANE_ID:-}" ] || die "NOT DISPOSED: no pane of its own to close for $name" 6
-    herdr pane close "$pane" >/dev/null 2>&1 || die "NOT DISPOSED: herdr pane close $pane ($name) failed" 6
+    hx pane close "$pane" >/dev/null 2>&1 || die "NOT DISPOSED: herdr pane close $pane ($name) failed" 6
     # checked: the agent is gone from that pane
-    after="$(herdr agent list 2>/dev/null)" || die "NOT DISPOSED: herdr does not say whether $name is gone" 6
+    after="$(hx agent list 2>/dev/null)" || die "NOT DISPOSED: herdr does not say whether $name is gone" 6
     ! jq -e --arg a "$name" --arg p "$pane" 'any(.result.agents[]; .name == $a and (.pane_id // "") == $p)' >/dev/null <<<"$after" ||
         die "NOT DISPOSED: $name is still live in pane $pane" 6
     own_sh --kind agent --entry "$n" --released "pane $pane closed" >/dev/null || exit 1

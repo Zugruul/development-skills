@@ -73,7 +73,7 @@ view() { bash "$HERE/status.sh" --json --no-gh ${cached[@]+"${cached[@]}"} ${arg
 # The text of `herdr agent read`: plain text, or the text field of a JSON answer.
 screen_of() { # agent [source] [lines]
     local out
-    out="$(herdr agent read "$1" --source "${2:-recent-unwrapped}" --lines "${3:-120}" 2>/dev/null)" || return 0
+    out="$(hx agent read "$1" --source "${2:-recent-unwrapped}" --lines "${3:-120}" 2>/dev/null)" || return 0
     if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$out"; then
         jq -r '((.result | objects) // {}) as $r | [$r.text, $r.content, $r.output] | map(strings) | .[0] // ""' <<<"$out"
     else
@@ -171,7 +171,7 @@ judge_busy() { # lane folder, its finished nodes whose agents are idle or done (
 
 v="$(view)" judged=0
 if command -v herdr >/dev/null 2>&1; then
-    AGENT_LIST="$(herdr agent list 2>/dev/null)" || AGENT_LIST='{}'
+    AGENT_LIST="$(hx agent list 2>/dev/null)" || AGENT_LIST='{}'
     while IFS="	" read -r root; do
         [ -n "$root" ] || continue
         d="$(lane_dir "$root" 2>/dev/null)" || continue

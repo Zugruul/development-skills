@@ -134,7 +134,7 @@ else
     } >>"$CFG" || die "cannot write $CFG"
 fi
 
-if ! check="$(HERDR_CONFIG_PATH="$CFG" herdr config check 2>&1)"; then
+if ! check="$(hx HERDR_CONFIG_PATH="$CFG" config check 2>&1)"; then
     restore "herdr config check failed after the change" ":
 $check"
 fi
