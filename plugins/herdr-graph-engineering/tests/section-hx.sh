@@ -89,7 +89,7 @@ check "hx: src/common.sh loads the adapter" "ARG list" "$out"
 # command: line start, after ;, &&, ||, {, $( or a backquote, after a shell keyword, after env
 # (with -u NAME / NAME=VALUE) or after NAME=VALUE assignments. `command -v herdr` only asks
 # whether the binary exists. Text that names a herdr command in a message is not a call.
-HX_LINT='(^|;|&&|\|\||\{|\$\(|`|(^|[[:space:]])(if|then|else|elif|do|while|until|time|exec|command|nohup|xargs|!)[[:space:]]|(^|[[:space:]])env([[:space:]]+-u[[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[[:space:]]+[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)*[[:space:]]|(^|[[:space:]])[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|[^[:space:]"]*)[[:space:]]+)[[:space:]]*"?herdr"?([[:space:]]|$)'
+HX_LINT='(^|;|&&|\|\||\{|\$\(|`|(^|[[:space:]])(if|then|else|elif|do|while|until|time|exec|command|nohup|xargs|!)[[:space:]]|(^|[[:space:]]|\$\()env([[:space:]]+-u[[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[[:space:]]+[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)*[[:space:]]|(^|[[:space:]]|\$\()[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|[^[:space:]"]*)[[:space:]]+)[[:space:]]*"?herdr"?([[:space:]]|$)'
 hx_lint() { # files...: file:line of each bare herdr call
     local f
     for f in "$@"; do
@@ -102,15 +102,17 @@ herdr pane close "$p"
 x || herdr tab close "$t"
 env -u A herdr agent start a
 B=1 herdr config check
+x="$(env -u A herdr agent start a 2>&1)"
+if ! c="$(C="$D" herdr config check 2>&1)"; then :; fi
 die "NOT DONE: herdr agent list failed (herdr pane read p)"
 command -v herdr >/dev/null || exit 0
 # herdr agent list in a comment
 y="$(hx agent list)"
 EOF
 bad="$(hx_lint "$HX_T/bad.sh")"
-check_rc "hx lint: finds every bare call of the fixture" 5 "$(grep -c . <<<"$bad")"
-check_absent "hx lint: a message that names a command is not a call" ":6:" "$bad"
-check_absent "hx lint: command -v is not a call" ":7:" "$bad"
+check_rc "hx lint: finds every bare call of the fixture" 7 "$(grep -c . <<<"$bad")"
+check_absent "hx lint: a message that names a command is not a call" ":10:" "$bad"
+check_absent "hx lint: command -v is not a call" ":9:" "$bad"
 check_absent "hx lint: a comment is not a call" ":8:" "$bad"
 bare="$(hx_lint "$PLUGIN"/scripts/*.sh $(ls "$PLUGIN"/scripts/src/*.sh | grep -v '/herdr.sh$'))"
 check_eq "hx lint: no bare herdr call in scripts/ (use hx from src/herdr.sh)" "" "$bare"
