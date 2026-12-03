@@ -1141,7 +1141,9 @@ gate_stale() {
 # agent_watch REPO DIR LANE VIEW-ENTRY: a working agent that does not take what it was sent (item 20).
 #   - a steer its client showed queued (brief.sh records it in <state>/herdr-graph/steers/<agent>.json)
 #     and still unread after HERDR_GRAPH_STEER_UNREAD seconds (600) while the agent works: a DO
-#     steer-unread line each tick. An agent no longer working has read it: the record goes.
+#     steer-unread line each tick. An agent no longer working has read it: the record goes. So does
+#     the record of an agent whose screen no longer shows "queued" (it took the text and works on),
+#     and brief.sh drops it when a later send to the same agent is SENT (Addition 13).
 #   - one tool call on its screen for HERDR_GRAPH_LONG_CALL seconds (1200): a DO long-call line each
 #     tick. A busy agent's screen is not read on every tick: only once it has worked for
 #     HERDR_GRAPH_CALL_WATCH seconds (300) with no state change (herdr's state_change_seq). The call
@@ -1149,6 +1151,14 @@ gate_stale() {
 #     starts when the engine first sees it, so the line never comes early. Another call, or a state
 #     change, starts the clock again. <lane folder>/calls/<agent>.json keeps {seq, since, call, call_at}.
 # Each DO line is an event (notify.sh do).
+steer_queued() { # AGENT: its client still shows a queued text (as brief.sh queued_or_sent reads it)
+    local scr
+    scr="$(herdr agent read "$1" --source visible --lines 30 2>/dev/null)" || return 0
+    if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$scr"; then
+        scr="$(jq -r '((.result | objects) // {}) as $r | [$r.text, $r.content, $r.output] | map(strings) | .[0] // ""' <<<"$scr")"
+    fi
+    grep -qi 'queued' <<<"$scr"
+}
 agent_watch() {
     local r="$1" d="$2" n="$3" ve="$4" now node agent live seq sf at cf w call scr
     now=$(($(date +%s) + ${HERDR_GRAPH_TEST_SKEW:-0}))
@@ -1162,9 +1172,15 @@ agent_watch() {
         fi
         if [ -f "$sf" ]; then
             at="$(jq -r '.at // 0' "$sf" 2>/dev/null)"
-            [ $((now - ${at:-0})) -lt "${HERDR_GRAPH_STEER_UNREAD:-600}" ] ||
+            if [ $((now - ${at:-0})) -lt "${HERDR_GRAPH_STEER_UNREAD:-600}" ]; then
+                :
+            elif ! steer_queued "$agent"; then
+                # its screen no longer shows the text queued: the agent took it (Addition 13)
+                rm -f "${sf:?}" 2>/dev/null
+            else
                 printf 'DO %s steer-unread: %s (%s) has not read the steer queued %s min ago; its current call runs on: wait for it, or stop the call (herdr agent read %s --source visible --lines 40)\n' \
                     "$n" "$agent" "$node" "$(((now - at) / 60))" "$agent"
+            fi
         fi
         w="$(jq -c --arg q "$seq" 'select((.seq | tostring) == $q)' "$cf" 2>/dev/null)"
         if [ -z "$w" ]; then
