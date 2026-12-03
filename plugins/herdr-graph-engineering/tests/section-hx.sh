@@ -93,7 +93,7 @@ HX_LINT='(^|;|&&|\|\||\{|\$\(|`|(^|[[:space:]])(if|then|else|elif|do|while|until
 hx_lint() { # files...: file:line of each bare herdr call
     local f
     for f in "$@"; do
-        grep -nE "$HX_LINT" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -v 'command -v herdr' | sed "s#^#${f#"$PLUGIN"/}:#"
+        grep -nE "$HX_LINT" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | sed "s#^#${f#"$PLUGIN"/}:#"
     done
 }
 cat >"$HX_T/bad.sh" <<'EOF'
@@ -108,9 +108,10 @@ die "NOT DONE: herdr agent list failed (herdr pane read p)"
 command -v herdr >/dev/null || exit 0
 # herdr agent list in a comment
 y="$(hx agent list)"
+command -v herdr >/dev/null && z="$(herdr agent list)"
 EOF
 bad="$(hx_lint "$HX_T/bad.sh")"
-check_rc "hx lint: finds every bare call of the fixture" 7 "$(grep -c . <<<"$bad")"
+check_rc "hx lint: finds every bare call of the fixture" 8 "$(grep -c . <<<"$bad")"
 check_absent "hx lint: a message that names a command is not a call" ":10:" "$bad"
 check_absent "hx lint: command -v is not a call" ":9:" "$bad"
 check_absent "hx lint: a comment is not a call" ":8:" "$bad"
