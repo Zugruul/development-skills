@@ -17,6 +17,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/gh.sh
 . "$HERE/src/gh.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="pr-threads.sh --pr URL --out FILE"
 pr="" out=""

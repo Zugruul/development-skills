@@ -144,9 +144,11 @@ else
     if [ ! -d "$PLUGIN/panel/node_modules" ]; then
         echo "SKIP panel-ink: node --test and the bundle check need panel/node_modules (run npm ci in panel/)"
     else
-        # build and test in a scratch copy, so the checkout never changes
-        K_COPY="$K_TMP/panel"
+        # build and test in a scratch copy, so the checkout never changes; the tests run the plugin's
+        # real scripts/hx.sh, one level up from the panel, as in the checkout
+        K_COPY="$K_TMP/plugin/panel"
         mkdir -p "$K_COPY"
+        ln -s "$PLUGIN/scripts" "$K_TMP/plugin/scripts"
         cp -R "$PLUGIN/panel/src" "$PLUGIN/panel/test" "$PLUGIN/panel/package.json" "$PLUGIN/panel/tsconfig.json" "$K_COPY/"
         ln -s "$PLUGIN/panel/node_modules" "$K_COPY/node_modules"
         (cd "$K_COPY" && npm run build >/dev/null 2>&1)

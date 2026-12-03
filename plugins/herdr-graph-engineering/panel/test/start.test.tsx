@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {after, test} from 'node:test';
 import type {Key} from 'ink';
 import {render} from 'ink-testing-library';
@@ -159,7 +160,8 @@ test('effect: herdr agent prompt <orchestrator> <message>; no owner says so', as
   const calls = join(root, 'calls');
   writeFileSync(join(root, 'bin', 'herdr'), `#!/usr/bin/env bash\nprintf '%s\\n' "$1 $2 $3" >>"${calls}"\nprintf '%s' "$4" >"${root}/msg"\n`);
   chmodSync(join(root, 'bin', 'herdr'), 0o755);
-  const fx = realEffects({scriptsDir: root, sessionDir: root, env: {...process.env, PATH: `${join(root, 'bin')}:${process.env['PATH'] ?? ''}`}});
+  writeFileSync(join(root, 'hx.sh'), `#!/usr/bin/env bash\nexec bash "${fileURLToPath(new URL('../../scripts/hx.sh', import.meta.url))}" "$@"\n`);
+  const fx = realEffects({scriptsDir: root, sessionDir: root, env: {...process.env, PATH: `${join(root, 'bin')}:${process.env['PATH'] ?? ''}`, XDG_STATE_HOME: join(root, 'state')}});
   const item: StartItem = {kind: 'session-need', id: 3, session: 'graph', title: 'Reload the plugins', text: NEED.text, since: null};
   const out = await fx.run({type: 'startItem', item, owner: 'graph-main', message: startMessage(item, FIXTURE.now)});
   assert.deepEqual(out, {ok: true, message: 'started "Reload the plugins" with graph-main'});

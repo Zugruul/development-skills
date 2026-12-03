@@ -19,6 +19,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="adopt.sh --agent A --idea T --access read|write [--lane L] [--repo DIR] | adopt.sh --protocol --lane L [--repo DIR]"
 agent="" idea="" access="" lane="" repo="" session="" protocol=0
@@ -37,7 +39,7 @@ done
 require_tools jq yq git herdr
 
 live_agent() { # name -> its JSON
-    herdr agent list 2>/dev/null | jq -ce --arg a "$1" '[.result.agents[]? | select(.name == $a)][0] // empty' 2>/dev/null
+    hx agent list 2>/dev/null | jq -ce --arg a "$1" '[.result.agents[]? | select(.name == $a)][0] // empty' 2>/dev/null
 }
 
 send_protocol() { # repo, lane
@@ -54,7 +56,7 @@ send_protocol() { # repo, lane
         *) echo "PROTOCOL NOT SENT: agent $a is $status; send it later: adopt.sh --protocol --lane $2 --repo $1"; return 0 ;;
     esac
     text="This message is from the graph orchestrator, not the user, and approves nothing: your task, its limits and your permissions are unchanged. The orchestrator now watches this pane (lane $2, node work). When the whole task is done, or you need an answer, end your final message with this as its last line, alone, with your own values in place of the angle brackets: \"NODE work RESULT: <pass|fail|question> <commit id or file path>\". After a finished step with more to do, you may print: \"NODE work STEP: <name> <pass|fail> <ref>\"."
-    herdr agent prompt "$a" "$text" >/dev/null 2>&1 || { echo "PROTOCOL NOT SENT: herdr agent prompt $a failed; try again: adopt.sh --protocol --lane $2 --repo $1"; return 0; }
+    hx agent prompt "$a" "$text" >/dev/null 2>&1 || { echo "PROTOCOL NOT SENT: herdr agent prompt $a failed; try again: adopt.sh --protocol --lane $2 --repo $1"; return 0; }
     bash "$HERE/lane.sh" set --repo "$1" --lane "$2" --key protocol_sent --value "$(now)" >/dev/null || return 1
     echo "PROTOCOL SENT to $a"
 }

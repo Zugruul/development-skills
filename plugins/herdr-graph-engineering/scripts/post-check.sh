@@ -42,6 +42,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/gh.sh"
 # shellcheck source=src/state.sh
 . "$HERE/src/state.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="post-check.sh --lane L --node N --review ID --summary FILE --posting FILE [--reply COMMENT-ID]... [--repo DIR]"
 repo="$(pwd)" lane="" node="" review="" summary="" posting="" replies=()

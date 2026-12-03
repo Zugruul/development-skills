@@ -7,6 +7,12 @@
 
 # shellcheck source-path=SCRIPTDIR source=testguard.sh
 . "$(dirname "${BASH_SOURCE[0]}")/testguard.sh"
+# The Herdr adapter (hx): every script that loads this file runs Herdr through it.
+# shellcheck source=herdr.sh
+. "$(dirname "${BASH_SOURCE[0]}")/herdr.sh"
+# The storage epoch fence (epoch_guard): every script that writes or acts calls it.
+# shellcheck source=epoch.sh
+. "$(dirname "${BASH_SOURCE[0]}")/epoch.sh"
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 INTERVAL="${HERDR_GRAPH_INTERVAL:-2}"
 # The settings a lane agent of kind claude starts and resumes with (claude --settings): no idle
@@ -61,6 +67,12 @@ agent_name() {
     lp=""
     [ "$room" -le 0 ] || lp="$(printf '%s' "$2" | cut -c1-"$room" | LC_ALL=C sed -e 's/-*$//')"
     printf '%s\n' "$(printf '%s-%s%s-%s' "$1" "${lp:+$lp-}" "$h" "$3" | cut -c1-32)"
+}
+
+# plugin_version: the version of this copy of the plugin (.claude-plugin/plugin.json), empty when unreadable.
+# The session file records it (session.sh), so a later release can tell which code last wrote it.
+plugin_version() {
+    jq -r '.version // ""' "$PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null
 }
 
 # version_gt A B: A is a newer dotted version than B (each part compared as a number; a missing part
@@ -430,8 +442,8 @@ lane_repos() {
     local dirs dir entry common seen="" reg
     dirs="$(
         if command -v herdr >/dev/null 2>&1; then
-            herdr workspace list 2>/dev/null | jq -r '.result.workspaces[]?.worktree.repo_root // empty' 2>/dev/null
-            herdr pane list 2>/dev/null | jq -r '.result.panes[]? | .cwd, .foreground_cwd | strings' 2>/dev/null
+            hx workspace list 2>/dev/null | jq -r '.result.workspaces[]?.worktree.repo_root // empty' 2>/dev/null
+            hx pane list 2>/dev/null | jq -r '.result.panes[]? | .cwd, .foreground_cwd | strings' 2>/dev/null
         fi
         # a temp-folder line in a registry outside the temp folder is a leaked test fixture
         reg="$(repo_registry)"

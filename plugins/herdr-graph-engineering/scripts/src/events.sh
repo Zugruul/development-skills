@@ -32,7 +32,7 @@ orchestrator_agent() { # session -> the agent's JSON
     local pane name list
     pane="$(session_json "$1" | jq -r '.pane // ""')" name="$(orchestrator_name "$1")"
     [ -n "$pane" ] && command -v herdr >/dev/null 2>&1 || return 1
-    list="$(herdr agent list 2>/dev/null)" || return 1
+    list="$(hx agent list 2>/dev/null)" || return 1
     jq -ce --arg p "$pane" --arg n "$name" '[.result.agents[]? | select(.pane_id == $p and .name == $n)][0] // empty' <<<"$list" 2>/dev/null
 }
 
@@ -150,7 +150,7 @@ state_change() { # session, jq program, jq args...
 user_notify() { # session, title, body
     local out
     command -v herdr >/dev/null 2>&1 || return 0
-    out="$(herdr notification show "$2" --body "$3" --sound request 2>/dev/null)" || out=""
+    out="$(hx notification show "$2" --body "$3" --sound request 2>/dev/null)" || out=""
     if [ "$(jq -r '.result.shown // empty | tostring' <<<"$out" 2>/dev/null)" = true ]; then
         state_change "$1" '.notifications = "on"'
     elif jq -e '.result.shown == false' >/dev/null 2>&1 <<<"$out"; then
@@ -423,7 +423,7 @@ remind_user() { # session
 # Which pane each running node's agent is in, for the hooks.
 index_panes() { # owned lanes view
     local list pane root lane node agent
-    list="$(herdr agent list 2>/dev/null)" || return 0
+    list="$(hx agent list 2>/dev/null)" || return 0
     while IFS=$'\t' read -r pane root lane node agent; do
         [ -n "$pane" ] && pane_lane_set "$pane" "$root" "$lane" "$node" "$agent"
     done < <(jq -r --slurpfile vf <(printf '%s' "$1") '$vf[0] as $v | (reduce .result.agents[]? as $a ({}; .[$a.name // ""] = ($a.pane_id // ""))) as $p
@@ -507,7 +507,7 @@ orchestrator_ready() { # session -> READY_AGENT; says why not
 }
 orchestrator_screen() { # agent name -> its visible screen, with styles
     local text
-    text="$(herdr agent read "$1" --source visible --lines 40 --ansi 2>/dev/null)" || text=""
+    text="$(hx agent read "$1" --source visible --lines 40 --ansi 2>/dev/null)" || text=""
     if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$text"; then
         text="$(jq -r '((.result | objects) // {}) as $r | [$r.text, $r.content, $r.output] | map(strings) | .[0] // ""' <<<"$text")"
     fi
@@ -524,7 +524,7 @@ clear_box() { # session (after orchestrator_ready)
     while [ "$i" -lt "$CLEAR_ROUNDS" ]; do
         # checked before every keystroke: a turn may start, or the pane may change hands
         [ "$i" -eq 0 ] || orchestrator_ready "$s" || return
-        herdr pane send-keys "$pane" ctrl+e ctrl+u >/dev/null 2>&1 || { echo "not typed: herdr could not send keys"; return 1; }
+        hx pane send-keys "$pane" ctrl+e ctrl+u >/dev/null 2>&1 || { echo "not typed: herdr could not send keys"; return 1; }
         i=$((i + 1))
         case "$kind" in
             claude | codex)
@@ -542,7 +542,7 @@ type_prompt() { # session, entry id, prompt number (from 0)
     clear_box "$s" || return
     pane="$(jq -r .pane_id <<<"$READY_AGENT")"
     orchestrator_ready "$s" || return
-    herdr pane send-text "$pane" "$text" >/dev/null 2>&1 || { echo "not typed: herdr could not send the text"; return 1; }
+    hx pane send-text "$pane" "$text" >/dev/null 2>&1 || { echo "not typed: herdr could not send the text"; return 1; }
     if [ "$CLEARED" -eq 1 ]; then echo "typed: press Enter there"; else echo "typed: check the box, then press Enter"; fi
 }
 
@@ -679,7 +679,7 @@ push() { # session
         fi
         return 0
     fi
-    out="$(herdr agent prompt "$name" "$(message "$p")" 2>&1)" || return 0
+    out="$(hx agent prompt "$name" "$(message "$p")" 2>&1)" || return 0
     mark_delivered "$s" "$p"
     state_change "$s" '.last_push = $now | .draft_told = false' --argjson now "$(clock)"
 }

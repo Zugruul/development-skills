@@ -34,6 +34,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="prune.sh --lane L [--repo DIR] [--session S] [--dry-run]"
 repo="$(pwd)" lane="" session="" dry=0
@@ -61,7 +63,7 @@ state="$(prune_state "$session" "$repo" "$lane")"
 case "$state" in "on "*) ;; *) die "NOT PRUNED: prune is off for this lane ($state)" 6 ;; esac
 # no wait for the feedback note: dispose.sh --prune does not refuse while feedback.sh due names the lane
 
-list="$(herdr agent list 2>/dev/null)" || die "NOT PRUNED: herdr does not say which agents are live" 6
+list="$(hx agent list 2>/dev/null)" || die "NOT PRUNED: herdr does not say which agents are live" 6
 # [entry, name, node, verdict, agent status, tab]; verdict keep or go
 plan="$(jq -r --argjson l "$list" --arg self "${HERDR_PANE_ID:-}" '
     def runkey: (.run // "0-0") | split("-") | [(.[0] | tonumber? // 0), (.[1] | tonumber? // 0)];
@@ -110,9 +112,9 @@ while IFS=$'\t' read -r n name node verdict ast tab; do
         { printf 'NOT PRUNED %s %s: %s\n' "$lane" "$name" "$(head -1 <<<"$out")"; continue; }
     # its tab, when the lane owns it and no other agent of the lane is left in it
     te="$(read_json "$file" | jq -r --arg t "$tab" '[(.owned // [])[] | select(.kind == "tab" and .status == "owned" and $t != "" and (.tab // .name // "") == $t) | .n][0] // empty')"
-    if [ -n "$te" ] && ! herdr agent list 2>/dev/null | jq -e --arg t "$tab" 'any(.result.agents[]?; (.tab_id // "") == $t)' >/dev/null; then
-        if tout="$(herdr tab get "$tab" 2>&1)"; then
-            herdr tab close "$tab" >/dev/null 2>&1 &&
+    if [ -n "$te" ] && ! hx agent list 2>/dev/null | jq -e --arg t "$tab" 'any(.result.agents[]?; (.tab_id // "") == $t)' >/dev/null; then
+        if tout="$(hx tab get "$tab" 2>&1)"; then
+            hx tab close "$tab" >/dev/null 2>&1 &&
                 bash "$HERE/lane.sh" own --repo "$repo" --lane "$lane" --kind tab --entry "$te" --released "tab closed (pruned $name)" >/dev/null
         elif grep -q tab_not_found <<<"$tout"; then
             bash "$HERE/lane.sh" own --repo "$repo" --lane "$lane" --kind tab --entry "$te" --released "found absent (pruned $name)" >/dev/null

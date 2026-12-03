@@ -34,10 +34,75 @@ need_value() { # flag, number of arguments left
     [ "$2" -ge 2 ] || die "$1 needs a value" 2
 }
 
+# hx [-u NAME]... [NAME=VALUE]... VERB ARGS...: the one way to run the herdr CLI (multi-server plan,
+# phase P1). Every Herdr call of the plugin goes through it; tests/section-hx.sh fails on a bare one.
+# The call goes to exactly one endpoint, chosen here and nowhere else:
+#   HERDR_GRAPH_SOCKET   the pinned endpoint of a scope (an absolute socket path; set by the scope
+#                        code of later phases, unset today)
+#   HERDR_SOCKET_PATH    else the pane's own socket (Herdr sets it in every pane)
+#   HERDR_SESSION        else the session name, when that is the only selector
+#   none                 else the default socket, as a bare herdr call would use
+# With a socket chosen, HERDR_SESSION is removed (herdr ignores it beside a socket path, so this
+# changes nothing today). HC_SOCKET and HC_SESSION (herdr-core, the Herdr app) never reach herdr.
+# Refused with exit 2 and "HX REFUSED", before anything runs: --session or --remote (or their =
+# forms) in any argument before a "--", --machine before the verb, a selector variable in -u or
+# NAME=VALUE, and a pinned endpoint that is not an absolute path. herdr 0.9.5 reads --session and
+# --remote anywhere in its arguments, also in a text position ("herdr agent prompt T --session=foo"
+# goes to session foo), so a prompt or pane text that is only such a selector is refused too: it
+# would reach another server. herdr reads --machine only before the verb; later it is plain text.
+# -u and NAME=VALUE work as in env (env -u X herdr ...).
+# The output, the error output and the exit code are herdr's own.
+hx() {
+    local a envs=() sock="" sel
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -u)
+                [ $# -ge 2 ] || { printf 'HX REFUSED: -u needs a name\n' >&2; return 2; }
+                sel="$2" envs+=(-u "$2"); shift 2 ;;
+            [A-Za-z_]*=*)
+                sel="${1%%=*}"
+                case "$sel" in *[!A-Za-z0-9_]*) break ;; esac
+                envs+=("$1"); shift ;;
+            *) break ;;
+        esac
+        case "$sel" in
+            HERDR_SOCKET_PATH | HERDR_SESSION | HC_SOCKET | HC_SESSION | HERDR_GRAPH_SOCKET)
+                printf 'HX REFUSED: selector variable %s (hx chooses the endpoint)\n' "$sel" >&2
+                return 2 ;;
+        esac
+    done
+    case "${1:-}" in
+        --machine | --machine=*)
+            printf 'HX REFUSED: selector argument %s (hx chooses the endpoint)\n' "$1" >&2
+            return 2 ;;
+    esac
+    for a in "$@"; do
+        [ "$a" != -- ] || break
+        case "$a" in
+            --session | --session=* | --remote | --remote=*)
+                printf 'HX REFUSED: selector argument %s (hx chooses the endpoint)\n' "$a" >&2
+                return 2 ;;
+        esac
+    done
+    if [ -n "${HERDR_GRAPH_SOCKET:-}" ]; then
+        case "$HERDR_GRAPH_SOCKET" in
+            /*) sock="$HERDR_GRAPH_SOCKET" ;;
+            *) printf 'HX REFUSED: endpoint %s is not an absolute socket path\n' "$HERDR_GRAPH_SOCKET" >&2; return 2 ;;
+        esac
+    else
+        sock="${HERDR_SOCKET_PATH:-}"
+    fi
+    if [ -n "$sock" ]; then
+        env -u HERDR_SESSION -u HC_SOCKET -u HC_SESSION ${envs[@]+"${envs[@]}"} HERDR_SOCKET_PATH="$sock" herdr "$@"
+    else
+        env -u HC_SOCKET -u HC_SESSION ${envs[@]+"${envs[@]}"} herdr "$@"
+    fi
+}
+
 herdr_call() {
     local errfile err
     errfile="$(mktemp "${TMPDIR:-/tmp}/herdr-call.XXXXXX")" || die "could not create a temporary file"
-    HC_OUT="$(herdr "$@" 2>"$errfile")"
+    HC_OUT="$(hx "$@" 2>"$errfile")"
     HC_RC=$?
     if [ "$HC_RC" -ne 0 ]; then
         err="$(cat "$errfile")"

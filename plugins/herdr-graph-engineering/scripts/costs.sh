@@ -148,7 +148,7 @@ orchestrator_sessions() {
     local panes list kept="$UDIR/orchestrators.json" now_ids
     panes="$(for f in "$(session_dir)"/*.yaml; do [ -f "$f" ] && read_json "$f" | jq -r '.pane // empty' 2>/dev/null; done | sort -u)"
     now_ids='[]'
-    if [ -n "$panes" ] && command -v herdr >/dev/null 2>&1 && list="$(herdr agent list 2>/dev/null)"; then
+    if [ -n "$panes" ] && command -v herdr >/dev/null 2>&1 && list="$(hx agent list 2>/dev/null)"; then
         now_ids="$(jq -c --arg p "$panes" '($p | split("\n")) as $ps
             | [.result.agents[]? | select((.pane_id // .pane // "") as $x | $ps | index($x))
                | {kind: (.agent // ""), session: (.agent_session.value // "")} | select(.session != "")]' <<<"$list" 2>/dev/null)" || now_ids='[]'
@@ -355,6 +355,9 @@ if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ]; then
         in_temp "$d" || { printf 'TEST GUARD: costs.sh under the test suite would read %s; point CLAUDE_CONFIG_DIR, CODEX_HOME or HOME at a scratch folder\n' "$d" >&2; exit 97; }
     done
 fi
+
+# collect and fetch write the cost caches: the epoch fence first (show only reads)
+case "$cmd" in collect | fetch) epoch_guard ;; esac
 
 case "$cmd" in
     collect)

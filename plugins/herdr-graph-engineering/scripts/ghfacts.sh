@@ -67,6 +67,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/gh.sh"
 # shellcheck source=src/queue.sh
 . "$HERE/src/queue.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="ghfacts.sh fetch|refresh [--repo DIR]... | request | status | stale-line"
 cmd="${1:-}"

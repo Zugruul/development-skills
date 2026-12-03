@@ -13,7 +13,7 @@ import {shellWord, type StartItem} from '../model/start-message.js';
 import type {Lane} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
-import {uiStatePath, writeGraphView, writeMapLayout} from './ui-state.js';
+import {epochOk, uiStatePath, writeGraphView, writeMapLayout} from './ui-state.js';
 
 /** What an effect did: ok only when its command exited 0 (the outcome rule); the line for the footer. */
 export interface Outcome {
@@ -140,6 +140,8 @@ function notAFile(target: string): string {
 const lastLine = (s: string): string => s.trim().split('\n').at(-1)?.trim() ?? '';
 /** ": <last line>" of a failed command's output, or nothing. */
 const tail = (s: string): string => (lastLine(s) ? `: ${lastLine(s)}` : '');
+/** The epoch fence's own line (hx.sh exit 9: PLUGIN TOO OLD), else nothing: a Herdr failure keeps its plain line. */
+const fenced = (code: number, out: string): string => (code === 9 ? tail(out) : '');
 
 export function realEffects(opt: RealEffectsOptions): Effects {
   const env = opt.env ?? process.env;
@@ -189,6 +191,11 @@ export function realEffects(opt: RealEffectsOptions): Effects {
     });
 
   const script = (name: string, args: readonly string[]): Promise<RunResult> => run('bash', [join(opt.scriptsDir, name), ...args]);
+  /**
+   * Every Herdr call of the panel (multi-server P1): hx.sh checks the storage epoch at this moment
+   * (a later one: exit 9, PLUGIN TOO OLD, no call) and runs herdr on the one endpoint hx picks.
+   */
+  const herdr = (args: readonly string[]): Promise<RunResult> => script('hx.sh', args);
 
   /** The bash panel's prompt poll: retry the waiting prompt while its mark is there. */
   const retryPrompt = (session: string): void => {
@@ -217,8 +224,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'focusAgent': {
           const agent = focusTarget(effect.lane);
           if (!agent) return bad(`no live agent in ${effect.lane.lane}`);
-          const {code} = await run('herdr', ['agent', 'focus', agent]);
-          return code === 0 ? ok(`focused ${agent}`) : bad(`could not focus ${agent} (exit ${code})`);
+          const {code, out} = await herdr(['agent', 'focus', agent]);
+          return code === 0 ? ok(`focused ${agent}`) : bad(`could not focus ${agent} (exit ${code})${fenced(code, out)}`);
         }
         case 'openUrl': {
           // a plan view: one stat; a missing file says so and starts no opener
@@ -239,8 +246,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'sendAnswer': {
           const {lane, owner} = effect.lane;
           if (!owner) return bad(`no orchestrator owns ${lane}; answer in its chat`);
-          const {code} = await run('herdr', ['agent', 'prompt', owner, answerPrompt(effect.lane, effect.ref, effect.title, effect.text)]);
-          return code === 0 ? ok(`answer sent to ${owner} for ${lane}`) : bad(`could not reach ${owner} (exit ${code}); answer in its chat`);
+          const {code, out} = await herdr(['agent', 'prompt', owner, answerPrompt(effect.lane, effect.ref, effect.title, effect.text)]);
+          return code === 0 ? ok(`answer sent to ${owner} for ${lane}`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; answer in its chat`);
         }
         case 'typePrompt': {
           // notify.sh types it in the orchestrator's input box, never with Enter, or says why not
@@ -258,9 +265,9 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           }
           if (!effect.lane.finished) return bad(`${lane} is still finishing; close it later`);
           if (!owner) return bad(`no orchestrator owns ${lane}; close it in its chat`);
-          const {code} = await run('herdr', ['agent', 'prompt', owner,
+          const {code, out} = await herdr(['agent', 'prompt', owner,
             `Clean up lane ${lane} (${root}): the user pressed close on it in the graph panel. Confirm with the user, then engine.sh close --lane ${lane} --repo ${root} --yes (it releases what the lane created; a worktree with changes stops the close).`]);
-          return code === 0 ? ok(`asked ${owner} to clean up ${lane}`) : bad(`could not reach ${owner} (exit ${code}); close ${lane} in its chat`);
+          return code === 0 ? ok(`asked ${owner} to clean up ${lane}`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; close ${lane} in its chat`);
         }
         case 'dismiss': {
           const {target} = effect;
@@ -280,11 +287,13 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'startItem': {
           // one message to the orchestrator; it checks the item and asks the user (references/start-item.md)
           if (!effect.owner) return bad(noOwner(effect.item));
-          const {code} = await run('herdr', ['agent', 'prompt', effect.owner, effect.message]);
-          return code === 0 ? ok(`started "${effect.item.title}" with ${effect.owner}`) : bad(`could not reach ${effect.owner} (exit ${code}); start it in its chat`);
+          const {code, out} = await herdr(['agent', 'prompt', effect.owner, effect.message]);
+          return code === 0 ? ok(`started "${effect.item.title}" with ${effect.owner}`) : bad(`could not reach ${effect.owner} (exit ${code})${fenced(code, out)}; start it in its chat`);
         }
         case 'saveView': {
           // D7: the one file the panel writes, only on t, atomically; the choice stays in memory when it fails
+          // a later storage epoch (multi-server P1): the panel writes nothing, checked at the key
+          if (!epochOk(env)) return bad(`graph tab: ${effect.view === 'time' ? 'time view' : 'map'} (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)`);
           try {
             writeGraphView(uiStatePath(env), effect.view);
             saveFailed = false;
@@ -297,6 +306,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         }
         case 'saveLayout': {
           // the map layout control: the same file as D7, atomically; the choice stays in memory when it fails
+          // a later storage epoch (multi-server P1): the panel writes nothing, checked at the click
+          if (!epochOk(env)) return bad(`map layout: ${effect.layout} (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)`);
           try {
             writeMapLayout(uiStatePath(env), effect.layout);
             saveFailed = false;

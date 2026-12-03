@@ -32,6 +32,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/gatefile.sh
 . "$HERE/src/gatefile.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="gate.sh [--wait | --collect | --detach] --lane L --node N [--pane PANE] [--repo DIR] [--timeout SECONDS]"
 repo="$(pwd)" lane="" node="" pane="" timeout=1800 run="" mode=start detach=0
@@ -158,7 +160,7 @@ wait_run() { # seconds
 tab_exit() { # pane, run id or ""
     local out text
     require_tools herdr
-    out="$(herdr pane read "$1" --source recent-unwrapped --lines 400 2>/dev/null)" || return 1
+    out="$(hx pane read "$1" --source recent-unwrapped --lines 400 2>/dev/null)" || return 1
     if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$out"; then
         text="$(jq -r '((.result | objects) // {}) as $r | [$r.text, $r.content, $r.output] | map(strings) | .[0] // ""' <<<"$out")"
     else
@@ -207,7 +209,7 @@ start)
     jq -cn --arg l "$lane" --arg n "$node" --arg r "$run" --arg p "$pane" --arg log "$log" --argjson t "$(date +%s)" \
         '{lane: $l, node: $n, run: $r, pane: $p, pid: null, dir: "", log: $log, started: $t, finished: false,
           exit: null, ok: 0, fail: 0, failed: [], last: "", changed: [], recorded: false}' >"$hbf.tmp" && mv "$hbf.tmp" "$hbf"
-    herdr pane run "$pane" "bash $(printf '%q' "$HERE/gate.sh") --exec --repo $(printf '%q' "$repo") --lane $lane --node $node --run $run" \
+    hx pane run "$pane" "bash $(printf '%q' "$HERE/gate.sh") --exec --repo $(printf '%q' "$repo") --lane $lane --node $node --run $run" \
         >/dev/null 2>&1 || die "herdr pane run failed for pane $pane"
     if [ "$detach" -eq 1 ]; then
         printf 'GATE STARTED %s RUN=%s (log: %s)\n' "$node" "$run" "$log"

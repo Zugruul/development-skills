@@ -21,6 +21,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="self-update.sh run|merged --pr URL|report [--repo DIR] [--session S] [--shown]"
 cmd="${1:-}"
@@ -90,7 +92,7 @@ claude_list() { claude plugin list --json 2>/dev/null | jq -c --arg m "@$mkt" '[
 codex_list() { codex plugin list --json 2>/dev/null | jq -c --arg m "$mkt" '[.installed[]? | select(.marketplaceName == $m) | {id: .pluginId, name, version}]'; }
 ids="$(sed -n 's/^id *= *"\(.*\)"/\1/p' "$repo"/plugins/*/herdr-plugin.toml 2>/dev/null | jq -Rsc 'split("\n") | map(select(. != ""))')"
 herdr_list() {
-    herdr plugin list --json 2>/dev/null | jq -c --argjson ids "${ids:-[]}" \
+    hx plugin list --json 2>/dev/null | jq -c --argjson ids "${ids:-[]}" \
         '[.result.plugins[]? | select(.plugin_id as $i | $ids | index($i)) | {id: .plugin_id, version, kind: .source.kind, root: (.plugin_root // ""), source}]'
 }
 
@@ -235,7 +237,7 @@ fi
 # herdr: one from GitHub is updated (it skips an unchanged commit); a linked one follows its checkout
 while IFS=$'\t' read -r id kind; do
     [ -n "$id" ] && [ "$kind" != local ] || continue
-    out="$(herdr plugin update "$id" --yes 2>&1)" || out="$(herdr plugin update "$id" --yes 2>&1)" || fail "herdr plugin update $id" "$out"
+    out="$(hx plugin update "$id" --yes 2>&1)" || out="$(hx plugin update "$id" --yes 2>&1)" || fail "herdr plugin update $id" "$out"
 done < <(jq -r '.[] | [.id, .kind] | @tsv' <<<"$herdr_had")
 if [ "$herdr_had" != '[]' ]; then
     after="$(herdr_list)"
@@ -244,7 +246,7 @@ if [ "$herdr_had" != '[]' ]; then
     while IFS= read -r id; do
         [ -n "$id" ] || continue
         for _ in 1 2; do
-            out="$(herdr plugin action invoke toggle --plugin "$id" 2>&1)" || { fail "restart of the panel of $id" "$out"; break; }
+            out="$(hx plugin action invoke toggle --plugin "$id" 2>&1)" || { fail "restart of the panel of $id" "$out"; break; }
         done
     done < <(jq -r --argjson a "${after:-[]}" '.[] | . as $b | select(.id | endswith(".graph")) | $a[] | select(.id == $b.id and .version != $b.version) | .id' <<<"$herdr_had")
 fi
@@ -275,7 +277,7 @@ if [ "$cmd" = merged ]; then
     if [ "$shown" -eq 0 ] && [ "$notable" -eq 1 ]; then
         state_change '.report = ([.report // empty, $r] | join("\n")) | .stamp = $now | .lane_repo = $repo' \
             --arg r "$report" --arg now "$(now)" --arg repo "$repo"
-        ! have herdr || herdr notification show "Plugins self-update" --body "$report" >/dev/null 2>&1 || true
+        ! have herdr || hx notification show "Plugins self-update" --body "$report" >/dev/null 2>&1 || true
     fi
 fi
 unlock

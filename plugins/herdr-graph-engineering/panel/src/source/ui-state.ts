@@ -6,7 +6,7 @@
 // same folder, then a rename), never on a poll. A write keeps the other key of the file.
 // A missing, broken or unknown value means "map" and "auto": the file is never needed to draw.
 
-import {mkdirSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {readBoundedSync} from './bounded-read.js';
@@ -20,6 +20,21 @@ export const MAP_LAYOUTS: readonly MapLayout[] = ['auto', 'tall', 'wide'];
 export function uiStatePath(env: Readonly<Record<string, string | undefined>> = process.env): string {
   const base = env['XDG_STATE_HOME'] || join(env['HOME'] || homedir(), '.local', 'state');
   return join(base, 'herdr-graph', 'panel-ui.json');
+}
+
+/**
+ * The storage epoch fence of scripts/src/epoch.sh (epoch_ok), for the one file the panel writes
+ * itself: ${XDG_STATE_HOME}/herdr-graph/epoch absent, or "1", is epoch 1 (today); any other value,
+ * or a file that cannot be read, is a later storage this panel does not know.
+ */
+export function epochOk(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  const file = join(dirname(uiStatePath(env)), 'epoch');
+  if (!existsSync(file)) return true;
+  try {
+    return readFileSync(file, 'utf8').replace(/[ \t\r\n]/g, '') === '1';
+  } catch {
+    return false;
+  }
 }
 
 /** The file as an object, or {} when it is missing, too big, broken or not an object. */

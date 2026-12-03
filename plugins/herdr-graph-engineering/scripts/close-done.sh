@@ -26,6 +26,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="close-done.sh --lane L [--repo DIR] [--dry-run]"
 repo="$(pwd)" lane="" dry=0
@@ -50,7 +52,7 @@ lj="$(read_json "$file")" || die "could not read $file"
 # What Herdr shows for every recorded, not yet closed tab: {tab id: tab or null when gone}.
 tabs="{}"
 for t in $(printf '%s' "$lj" | jq -r '[.nodes[] | select((.tab // "") != "" and (.tab_closed // false) != true) | .tab] | unique | .[]'); do
-    info="$(herdr tab get "$t" 2>/dev/null | jq -c '.result.tab // null' 2>/dev/null)"
+    info="$(hx tab get "$t" 2>/dev/null | jq -c '.result.tab // null' 2>/dev/null)"
     [ -n "$info" ] || info=null
     tabs="$(jq -cn --argjson m "$tabs" --arg t "$t" --argjson i "$info" '$m + {($t): $i}')"
 done
@@ -98,7 +100,7 @@ while IFS="	" read -r verdict n t why; do
     case "$verdict" in
         CLOSE)
             if [ "$dry" -eq 0 ]; then
-                if ! herdr tab close "$t" >/dev/null 2>&1; then
+                if ! hx tab close "$t" >/dev/null 2>&1; then
                     printf 'KEEP %s (herdr tab close %s failed)\n' "$n" "$t"
                     continue
                 fi

@@ -94,6 +94,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/events.sh"
 # shellcheck source=src/coalesce.sh
 . "$HERE/src/coalesce.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 # the event branches (reconcile, signal, tick, sweep) export HERDR_GRAPH_EVENT=1: their ticks never
 # wait for the tick lock (engine.sh; a busy tick runs once more for them instead) and they make no gh
 # call (src/gh.sh). The other commands (prompt, ack, answered, gate, ...) are no event: their

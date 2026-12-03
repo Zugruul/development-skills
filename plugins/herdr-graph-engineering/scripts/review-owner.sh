@@ -55,7 +55,7 @@ head="$(jq -r '.headRefName // ""' <<<"$pj" 2>/dev/null)"
 
 live="[]"
 if command -v herdr >/dev/null 2>&1; then
-    live="$(herdr agent list 2>/dev/null | jq -c '[.result.agents[]?.name // empty]' 2>/dev/null)" || live="[]"
+    live="$(hx agent list 2>/dev/null | jq -c '[.result.agents[]?.name // empty]' 2>/dev/null)" || live="[]"
     [ -n "$live" ] || live="[]"
 fi
 

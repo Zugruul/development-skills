@@ -93,6 +93,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/ci.sh"
 # shellcheck source=src/queue.sh
 . "$HERE/src/queue.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="merge.sh check|run|sweep [--lane L] [--repo DIR] [--session S] [--method squash|merge|rebase] [--bypass-checks --text WORDS]"
 cmd="${1:-}"

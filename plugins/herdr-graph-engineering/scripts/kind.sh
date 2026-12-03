@@ -23,6 +23,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write] [--session FILE] [--list | --kind KIND | --remember KIND]"
 role="" repo="" not="" access="" without=" " session="" mode=pick choice=""
@@ -54,7 +56,7 @@ kinds="$(printf '%s' "$front" | jq -r '(.kind // ["claude"]) | if type == "array
 # The kinds herdr supports, from `herdr agent start --help` ("[possible values: a, b, c]").
 supported=""
 if command -v herdr >/dev/null 2>&1; then
-    supported="$(herdr agent start --help 2>/dev/null | sed -n 's/.*possible values: \([^]]*\)].*/\1/p' | head -1 | tr -d ' ' | tr ',' ' ')"
+    supported="$(hx agent start --help 2>/dev/null | sed -n 's/.*possible values: \([^]]*\)].*/\1/p' | head -1 | tr -d ' ' | tr ',' ' ')"
 fi
 note=""
 [ -n "$supported" ] || note="NOTE herdr did not list its supported kinds; only the role's kinds ($(printf '%s' "$kinds" | tr '\n' ' ' | sed 's/ $//')) were checked"

@@ -28,6 +28,20 @@ Rules:
 
 Make the checkout of a lane with the `herdr:worktree` skill (`herdr worktree create`). Herdr links that checkout to the repository, and cleanup removes it with `herdr worktree remove`. Use a standalone clone only when you ask for one.
 
+## Herdr calls and the storage epoch
+
+These two rules prepare the plugin for more than one Herdr server. Today they change nothing.
+
+- **One adapter for Herdr.** Every script runs Herdr through `hx` in `scripts/src/herdr.sh`, never as a bare `herdr` call. `hx` sends each call to one server:
+  1. `HERDR_GRAPH_SOCKET`, when it is set (no code sets it yet);
+  2. else `HERDR_SOCKET_PATH`, the socket of the pane;
+  3. else `HERDR_SESSION`, when it is the only selector;
+  4. else the default socket.
+
+  It removes the other selectors from the call's environment. It refuses `--session`, `--remote` and `--machine` (exit 2, `HX REFUSED`). `tests/section-hx.sh` fails on a new bare `herdr` call.
+- **The storage epoch.** `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/epoch` names the layout of the state folders. No file, or the value `1`, is today's layout. A later release writes another value before it moves the lanes. Then every script of this release that writes or acts stops with `PLUGIN TOO OLD` (exit 9) and changes nothing. A hook exits 0 with no output. The engine loop ends at its next round. Update the plugin and start a new chat.
+- **`plugin_version`** in the session file: the version of the plugin copy that wrote the file last. `session.sh` writes it on each write. The orchestrator's client hook writes it when it differs (`session.sh stamp`).
+
 ## The cache of lane files as JSON
 
 The scripts read each lane file and session file as JSON (`read_json` in `scripts/src/common.sh`). One tick reads the same file many times, and yq is the costly step. Thus `read_json` keeps the JSON of each file in a cache:

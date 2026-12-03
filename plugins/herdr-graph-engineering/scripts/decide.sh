@@ -31,6 +31,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="decide.sh add|list|digest|seen [options] (see the header of decide.sh)"
 cmd="${1:-}"
@@ -68,7 +70,8 @@ update() { # jq program, jq args...
     lock_in "$dir"
     [ -f "$file" ] && cur="$(read_json "$file")"
     [ -n "$cur" ] && [ "$cur" != null ] || cur='{}'
-    out="$(jq -c --arg now "$(now)" --arg s "$session" "$@" '{session: $s} + . | '"$prog"' | .updated = $now' <<<"$cur")" || die "could not update $file"
+    out="$(jq -c --arg now "$(now)" --arg s "$session" --arg pv "$(plugin_version)" "$@" \
+        '{session: $s} + . | '"$prog"' | .updated = $now | .plugin_version = $pv' <<<"$cur")" || die "could not update $file"
     printf '%s' "$out" | write_yaml "$file"
     unlock
 }
