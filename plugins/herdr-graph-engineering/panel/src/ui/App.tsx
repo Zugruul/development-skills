@@ -176,7 +176,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
         layoutMs={showTimings ? layoutMs : null} />
       {state.popup && <Popup popup={state.popup} lane={popupLane} columns={size.columns} listHeight={listHeight}
-        alertsAll={alertsAll} message={state.message} snap={view.snap} headings={ctx.headings} real={real} />}
+        alertsAll={alertsAll} message={state.message} snap={view.snap} headings={ctx.headings} real={real} hoverLink={state.hoverLink} />}
     </Box>
   );
 }

@@ -3,7 +3,9 @@
 // a footer hint with the whole target, and a click or Ctrl+click opens it.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {fileURLToPath} from 'node:url';
 import chalk from 'chalk';
+import {Box} from 'ink';
 import {render} from 'ink-testing-library';
 import {laneKey} from '../src/model/derive.js';
 import {detailLines, reportView} from '../src/model/detail-lines.js';
@@ -12,7 +14,12 @@ import {panelLayout} from '../src/model/layout.js';
 import {fitSegs, lineText, linkHint, seg, type Line} from '../src/model/lines.js';
 import {linkSegs, renderMarkdown} from '../src/model/markdown.js';
 import type {ReportDoc} from '../src/model/report-doc.js';
-import {buildRows} from '../src/model/rows.js';
+import {buildRows, prLinkCols} from '../src/model/rows.js';
+import {roundsPopup} from '../src/model/flow.js';
+import {popupTextWidth} from '../src/model/layout.js';
+import {windowFor} from '../src/model/scroll.js';
+import {popupBox} from '../src/model/targets.js';
+import {Popup} from '../src/ui/Popup.js';
 import type {Lane} from '../src/model/types.js';
 import {mouseIntents} from '../src/input/mouse.js';
 import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
@@ -121,4 +128,76 @@ test('update: hover on a report link sets hoverLink and the pointer; off it clea
     assert.ok(click);
     assert.deepEqual(update(state, click, ctx)[1], {type: 'openUrl', url: URL});
   }
+});
+
+test('linkUrl: a path with # ? % and spaces is escaped, and the URL decodes to the same path', () => {
+  for (const path of ['/tmp/a#b?.md', '/work/a b/100% done.md', '/work/q?x=1#top']) {
+    const url = linkUrl(path);
+    assert.ok(url.startsWith('file:///'), url);
+    assert.doesNotMatch(url.slice('file://'.length), /[#? ]/, url);
+    assert.equal(fileURLToPath(url), path);
+    assert.equal(new globalThis.URL(url).hash, '');
+    assert.equal(new globalThis.URL(url).search, '');
+  }
+});
+
+test('a PR number opens on one click, plain or Ctrl, on a selected and an unselected row; the rest of the row only selects', () => {
+  const width = 60;
+  const rows = buildRows(FIXTURE, {width, flipped: new Set(), allClosed: false, filter: ''});
+  const ctx: Context = {rows, lanes: new Map(FIXTURE.lanes.map((l) => [laneKey(l), l])), listHeight: rows.length,
+    detail: NO_EXTENT, popup: NO_EXTENT, layout: {listTop: 0, listRows: rows.length, listWidth: width, detail: null}};
+  const line = rows.findIndex((r) => r.kind === 'pr');
+  const pr = rows[line];
+  assert.ok(pr && pr.kind === 'pr');
+  const unselected: PanelState = {...INITIAL, cursorId: rows.find((r) => r.kind === 'lane')?.id ?? null};
+  assert.notEqual(unselected.cursorId, pr.id);
+  const selected: PanelState = {...INITIAL, cursorId: pr.id};
+  for (const state of [unselected, selected]) {
+    for (const chunk of ['\x1b[<0;7;1M', '\x1b[<16;7;1M']) {
+      const [click] = mouseIntents(chunk, 1, 1).map((i) => (i.type === 'click' ? {...i, line} : i));
+      assert.ok(click && click.type === 'click');
+      assert.equal(click.col, 6, 'the first column of the number');
+      assert.deepEqual(update(state, click, ctx)[1], {type: 'openUrl', url: pr.url}, `${chunk} on ${state.cursorId}`);
+    }
+  }
+  const off = prLinkCols(pr.label).to + 2;
+  const [next, effect] = update(unselected, {type: 'click', line, col: off}, ctx);
+  assert.equal(effect, null, 'off the number: a first click only selects');
+  assert.equal(next.cursorId, pr.id);
+});
+
+test('the rounds popup link: a click and a Ctrl+click open the lane history, also scrolled; hover shows its style', () => {
+  const lane = FIXTURE.lanes.find((l) => l.lane_file && roundsPopup(l, FIXTURE.now, 0, 60).lines.some((x) => x.some((s) => s.open))) as Lane;
+  assert.ok(lane, 'a fixture lane with a lane file');
+  const columns = 100;
+  const lines = roundsPopup(lane, FIXTURE.now, 0, popupTextWidth(columns)).lines;
+  const at = lines.findIndex((x) => x.some((s) => s.open));
+  for (const rows of [lines.length + 2, 3]) {
+    const win = windowFor(lines.length, rows);
+    const scroll = win.max; // the last lines show, the link line with them
+    assert.ok(at >= scroll && at < scroll + win.rows, 'the link line shows');
+    const popup = {kind: 'rounds' as const, key: laneKey(lane), station: 0, scroll};
+    const state: PanelState = {...INITIAL, popup};
+    const ctx: Context = {rows: [], lanes: new Map([[laneKey(lane), lane]]), listHeight: 30, detail: NO_EXTENT,
+      popup: {total: lines.length, rows, lines}, layout: panelLayout(columns, 30, 'list', 0, false), columns, now: FIXTURE.now};
+    const box = popupBox(state, ctx, columns);
+    assert.ok(box);
+    const line = box.top + 2 + (at - scroll);
+    const col = box.textLeft + 1;
+    for (const chunk of ['\x1b[<0;1;1M', '\x1b[<16;1;1M']) {
+      const [click] = mouseIntents(chunk, 1, 1).map((i) => (i.type === 'click' ? {...i, line, col} : i));
+      assert.ok(click);
+      assert.deepEqual(update(state, click, ctx)[1], {type: 'openUrl', url: lane.lane_file}, `rows ${rows}`);
+    }
+    const [on] = update(state, {type: 'hover', line, col}, ctx);
+    assert.equal(on.hoverLink, lane.lane_file);
+    assert.equal(on.pointer, 'pointer');
+    assert.equal(update(on, {type: 'hover', line: box.top + 1, col}, ctx)[0].hoverLink, null, 'the title is no link');
+  }
+  // the popup is drawn position absolute: a sized box around it gives it a place in the frame
+  const app = render(<Box width={columns} height={34}><Popup popup={{kind: 'rounds', key: laneKey(lane), station: 0, scroll: 0}} lane={lane} columns={columns} listHeight={30}
+    alertsAll={[]} message="" snap={FIXTURE} hoverLink={lane.lane_file} /></Box>);
+  const frame = (app.lastFrame() ?? '').split('\n').find((l) => l.includes('open lane history') && l.includes('\x1b]8;')) ?? '';
+  assert.match(frame, /\x1b\[7m/, 'the hovered link is inverse');
+  app.unmount();
 });

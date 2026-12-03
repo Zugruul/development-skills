@@ -1,3 +1,4 @@
+import {pathToFileURL} from 'node:url';
 import {Box, Text} from 'ink';
 import {memo} from 'react';
 import type {Line} from '../model/lines.js';
@@ -18,7 +19,8 @@ interface Props {
 /** The OSC 8 URL of a link target: a URL as it is, an absolute file path as file://, else none. */
 export function linkUrl(open: string): string {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(open)) return open;
-  return open.startsWith('/') ? `file://${encodeURI(open)}` : '';
+  // pathToFileURL escapes # ? % and spaces, so the terminal opens the named file, not a cut one
+  return open.startsWith('/') ? pathToFileURL(open).href : '';
 }
 
 /** One segment; a link (`open`) is underlined, an OSC 8 hyperlink, and bold + inverse under the pointer. */

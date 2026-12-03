@@ -28,6 +28,8 @@ interface Props {
   readonly headings?: readonly Heading[];
   /** Real paths (source/real-paths.ts): an approval question's options show only for its listed plan file. */
   readonly real?: ReadonlyMap<string, string>;
+  /** The link target under the mouse pointer (PanelState.hoverLink): a link in the popup's lines shows the hover style. */
+  readonly hoverLink?: string | null;
 }
 
 /** One line a heading, indented by level; the cursor's line has › and is inverse. */
@@ -51,7 +53,7 @@ function Buttons({popup, note = ''}: {readonly popup: PopupState; readonly note?
 }
 
 /** A box drawn over the list: answer, confirm, help or problems. Long content scrolls. */
-export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap, headings = [], real}: Props) {
+export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap, headings = [], real, hoverLink = null}: Props) {
   const tw = popupTextWidth(columns);
   const inner = popupInnerRows(listHeight);
   // a plan approval question's own options, on as many lines as they need above the draft
@@ -63,14 +65,14 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
       {popup.kind === 'help' && (
         <>
           <Text bold>Keys</Text>
-          <LinesView lines={helpLines(tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.help} keys={SCROLL_KEYS} />
+          <LinesView lines={helpLines(tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.help} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
           <Text color={theme.dim}>Esc or ? closes</Text>
         </>
       )}
       {popup.kind === 'alerts' && (
         <>
           <Text bold color={theme.red}>Problems and the last message</Text>
-          <LinesView lines={alertsPopupLines(alertsAll, message, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.alerts} keys={SCROLL_KEYS} />
+          <LinesView lines={alertsPopupLines(alertsAll, message, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.alerts} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
           <Text color={theme.dim}>Esc or ! closes</Text>
         </>
       )}
@@ -84,14 +86,14 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
       {popup.kind === 'stats' && (
         <>
           <Text bold>Stats: each number with its source and coverage</Text>
-          <LinesView lines={statsLines(snap, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.stats} keys={SCROLL_KEYS} />
+          <LinesView lines={statsLines(snap, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.stats} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
           <Text color={theme.dim}>Esc or M closes</Text>
         </>
       )}
       {popup.kind === 'why' && lane && (
         <>
           <Text bold wrap="truncate-end">Why {lane.lane} is where it is</Text>
-          <LinesView lines={whyLines(lane, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.why} keys={SCROLL_KEYS} />
+          <LinesView lines={whyLines(lane, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.why} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
           <Text color={theme.dim}>Esc or w closes</Text>
         </>
       )}
@@ -100,7 +102,7 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
         return (
           <>
             <Text bold wrap="truncate-end">{r.title}</Text>
-            <LinesView lines={r.lines} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.rounds} keys={SCROLL_KEYS} />
+            <LinesView lines={r.lines} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.rounds} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
             <Buttons popup={popup} />
           </>
         );
@@ -126,7 +128,7 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
       {popup.kind === 'answer' && lane && (
         <>
           <Text bold wrap="truncate-end">Answer {lane.lane}</Text>
-          <LinesView lines={answerLines(lane, popup.ref, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.answer - choiceRows.length} keys={SCROLL_KEYS} />
+          <LinesView lines={answerLines(lane, popup.ref, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.answer - choiceRows.length} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
           {popup.error
             ? <Text color={theme.red} wrap="truncate-end">✗ {popup.error}</Text>
             : <Text color={theme.grey} wrap="truncate-end">Goes to {lane.owner}, which relays it.</Text>}

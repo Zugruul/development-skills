@@ -30,6 +30,11 @@ export const EXPAND_MARK = '[expand]';
 export const SEND_COLS = {from: 6, to: 6 + SEND_MARK.length};
 /** Columns a lane head's caret and its space take: a click there folds or unfolds the lane. */
 export const CARET_COLS = 2;
+/** The columns of a PR row's number ("#696"), after "› │ " and "● " (ui/RowView.tsx, ui/PrLink.tsx): a click there opens the PR. */
+export function prLinkCols(label: string): {readonly from: number; readonly to: number} {
+  const cut = label.indexOf(' ');
+  return {from: 6, to: 6 + (cut < 0 ? label.length : cut)};
+}
 
 /** The left text of a section header: "WORKING (2)", and CLOSED's hint. */
 export function headerLeft(row: Extract<Row, {kind: 'header'}>): string {

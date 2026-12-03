@@ -4,12 +4,13 @@
 
 import {laneKey} from '../model/derive.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
-import {CARET_COLS, DISMISS_MARK, SEND_COLS, groupButtons, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
+import {CARET_COLS, DISMISS_MARK, SEND_COLS, groupButtons, prLinkCols, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
+import type {Line} from '../model/lines.js';
 import {graphHead, mapHeight, selectedNode, type GraphView} from '../model/detail-lines.js';
 import type {MapLayout} from '../source/ui-state.js';
 import {flowFor, stationAt, stationLine, wideFits} from '../model/flow.js';
-import {choiceRowButtons, itemButtons, laneHeadStart, popupClick, reportFiles, targetAt, type Target} from '../model/targets.js';
+import {choiceRowButtons, itemButtons, laneHeadStart, popupClick, popupLinkAt, reportFiles, targetAt, type Target} from '../model/targets.js';
 import type {Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges} from '../model/approval.js';
@@ -143,6 +144,8 @@ export interface Context {
 export interface Extent {
   readonly total: number;
   readonly rows: number;
+  /** A popup's scrollable lines (its LinesView), so a click and the hover find the links in them. */
+  readonly lines?: readonly Line[];
 }
 
 export const NO_EXTENT: Extent = {total: 0, rows: 1};
@@ -506,6 +509,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (state.popup && intent.type === 'click') {
     const hit = popupClick(state, ctx, ctx.columns ?? 80, intent.line, intent.col);
     if (hit === 'close') return [{...state, popup: null}, null];
+    // a link in the popup's lines opens at once, as a link of the detail does
+    if (hit?.type === 'open') return [state, {type: 'openUrl', url: hit.url}];
     return hit ? updatePopup(state, state.popup, hit, ctx) : [state, null];
   }
   if (intent.type === 'hover') return [hovered(state, intent.line, intent.col, ctx), null];
@@ -690,7 +695,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
     // a popup's buttons act; a click outside that closes help or alerts is a dismiss, not a target
     const hit = popupClick(state, ctx, ctx.columns ?? 80, line, col);
     const popup = state.popup;
-    return hit && hit !== 'close' ? () => updatePopup(state, popup, hit, ctx) : null;
+    return hit && hit !== 'close' ? () => update(state, {type: 'click', line, col}, ctx) : null;
   }
   const {listTop, listRows, listWidth, detail: d} = ctx.layout;
   const chip = ctx.chips?.find((c) => c.line === line && col >= c.from && col < c.to);
@@ -727,6 +732,11 @@ function rowClick(state: PanelState, target: Row, idx: number, col: number, ctx:
   const next = moveTo(state, ctx, idx);
   // the caret of a lane head folds or unfolds that lane
   if (target.kind === 'lane' && col < CARET_COLS) return update(next, {type: 'fold', open: null}, ctx);
+  // the PR number of a PR row is a link: one click (plain or Ctrl) opens it, also on an unselected row
+  if (target.kind === 'pr') {
+    const link = prLinkCols(target.label);
+    if (col >= link.from && col < link.to) return update(next, {type: 'open', url: target.url}, ctx);
+  }
   // the [send] of a grouped need's line types it at once
   if (target.kind === 'prompt' && target.send && col >= SEND_COLS.from && col < SEND_COLS.to) return update(next, {type: 'activate'}, ctx);
   // the [x] of a NEEDS YOU title dismisses that entry at once; [start], left of it, starts it
@@ -752,7 +762,7 @@ export function interactiveAt(state: PanelState, line: number, col: number, ctx:
 /** The state after the mouse pointer moved to a pane line and column: the PR hover style and the pointer shape. */
 function hovered(state: PanelState, line: number, col: number, ctx: Context): PanelState {
   const hoverId = state.popup ? null : hoverAt(state, line, col, ctx);
-  const hoverLink = state.popup ? null : linkAt(state, line, col, ctx);
+  const hoverLink = state.popup ? popupLinkAt(state, ctx, ctx.columns ?? 80, line, col) : linkAt(state, line, col, ctx);
   const pointer: PointerShape = interactiveAt(state, line, col, ctx) ? 'pointer' : 'default';
   return hoverId === state.hoverId && hoverLink === state.hoverLink && pointer === state.pointer ? state : {...state, hoverId, hoverLink, pointer};
 }
