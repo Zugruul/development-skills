@@ -134,6 +134,12 @@ test('audit: the record prefix decides the kind and who acted, never the words a
   assert.deepEqual(at('review asked for changes, retry impl 1/3'), ['nodes', 'engine']);
   assert.deepEqual(at('tests failed, retry impl 2/3'), ['nodes', 'engine']);
   assert.deepEqual(at('impl done pass merged the user config'), ['nodes', 'engine']);
+  // a skip names who skipped it right after the status (lane.sh node --by)
+  assert.deepEqual(at('review skipped by user - the user said ship it'), ['nodes', 'user']);
+  assert.deepEqual(at('tests skipped by agent - no tests for docs'), ['nodes', 'agent']);
+  for (const by of ['merge', 'when', 'blocked', 'setting']) assert.deepEqual(at(`review skipped by ${by}`), ['nodes', 'engine'], by);
+  assert.deepEqual(at('tests done pass - asked by user and agent'), ['nodes', 'engine'], 'actor names in a note change nothing');
+  assert.deepEqual(at('impl failed fail - skipped by user earlier'), ['nodes', 'engine']);
   // merges: only merge.sh and settle records
   assert.deepEqual(at('note: merged by the user\'s word, checks bypassed: ship it'), ['merges', 'user']);
   assert.deepEqual(at('note: auto-merged https://github.com/o/r/pull/3 at abc1234'), ['merges', 'engine']);

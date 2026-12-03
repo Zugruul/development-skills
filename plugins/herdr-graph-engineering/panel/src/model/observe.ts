@@ -217,7 +217,12 @@ export function auditEntry(line: string, nodes: readonly string[] = []): AuditEn
   if (/^question( from \S+)?: |^question \d+ (put to the user|withdrawn\b)|^[\w-]+ question withdrawn$|^advice question\b/.test(text)) return entry('asks', '');
   // lane.sh node, result, retry: "<node> running", "<node> failed, retry <to> 1/3", "<node> asked for changes, retry ..."
   const first = text.split(' ', 1)[0] ?? '';
-  if (text.includes(' ') && nodes.includes(first)) return entry('nodes', 'engine');
+  if (text.includes(' ') && nodes.includes(first)) {
+    // lane.sh node writes "<node> <status> by <who>" right after the status (--by user|merge|when|agent|blocked|setting):
+    // the user and an agent act themselves; merge, when, blocked and setting are the engine's own rules
+    const by = /^\S+ \S+ by (\w+)(\s|$)/.exec(text)?.[1];
+    return entry('nodes', by === 'user' ? 'user' : by === 'agent' ? 'agent' : 'engine');
+  }
   return entry('other', '');
 }
 
