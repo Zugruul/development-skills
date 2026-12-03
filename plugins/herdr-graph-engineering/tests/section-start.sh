@@ -138,6 +138,8 @@ check "the history says the claim was taken over" "impl claim of gone process $s
 check_absent "no second agent is started" "agent start claude-c4-impl" "$(cat "$E_TMP/calls.log")"
 check "the agent the gone start created gets the brief" "build the c4 thing" "$(jq -r '.agents["claude-c4-impl"].last_prompt // ""' "$E_TMP/state.json")"
 check "the node runs with it" "running claude-c4-impl" "$(el c4 '.nodes.impl | "\(.status) \(.agent)"')"
+check "the gone start's creating agent entry is settled, so it never holds a release (Addition 12)" "0" "$(el c4 '[.owned[] | select(.kind == "agent" and .status == "creating")] | length')"
+check "as a half-finished start" "half-finished start" "$(el c4 '[.owned[] | select(.kind == "agent" and .status == "failed") | .error] | join(" ")')"
 # a claim that names no process (pid 0: kill -0 0 signals the whole group) is no live claim
 elane c5 solo
 es lane claim --repo "$E_REPO" --lane c5 --node impl --pid 0 >/dev/null

@@ -85,6 +85,21 @@ check "the user's yes still disposes" "DISPOSED e (claude-e; user)" "$out"
 check "with a warning that feedback is due" "WARNING: feedback due: FEEDBACK e" "$out"
 x session set --key feedback --value off >/dev/null
 
+echo "== dispose: an agent entry a stopped start left creating holds auto-done, and the tick says so (Addition 12) =="
+xlane g 7
+x session autodone on --repo "$X_REPO" --lane g >/dev/null
+x session set --key pane --value w1:p1 >/dev/null
+(cd "$X_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$X_REPO" --lane g --kind agent --intent --id claude-g >/dev/null)
+X_ENT="$(xl g '[.owned[] | select(.kind == "agent" and .status == "creating")][0].n')"
+out="$(HERDR_GRAPH_NO_SIGNAL=1 x engine tick --repo "$X_REPO" 2>&1)"
+check_absent "nothing is disposed of" "DISPOSED g (" "$out"
+check "the tick names the entry, as a DO line for the orchestrator" "DO g confirm-agents claude-g: agent entry $X_ENT is creating" "$out"
+check "with how to settle it" "lane.sh own --lane g --kind agent --entry $X_ENT" "$out"
+check "the DO line raises an event" "do-confirm-agents" "$(x notify list --session graph)"
+check "dispose.sh names the entry number" "claude-g (entry $X_ENT, creating)" "$(x dispose --repo "$X_REPO" --lane g 2>&1)"
+x lane own --repo "$X_REPO" --lane g --kind agent --entry "$X_ENT" --failed "a start that stopped" >/dev/null 2>&1
+check "once it is settled, auto-done releases the agent" "DISPOSED g (claude-g; auto)" "$(x engine tick --repo "$X_REPO" 2>&1)"
+
 echo "== dispose: DONE to CLOSED with auto-close =="
 xlane c 3
 x session autoclose on >/dev/null
