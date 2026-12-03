@@ -605,7 +605,11 @@ view_build() {
              section: $sec, base_section: $base_sec,
              lane_file: ($l.lane_file // ""), flow: $flow, why: $why, next_step: $next_step}
           # only a small summary of one goal: the history stays in the lane file
-          | .goal = (if .section == "done" or .section == "closed" then null else ($l | goal_summary) end))' <<<"$lanes")"
+          # a merged lane runs no node again: only a current goal (an after_merge node), never the
+          # last goal of a node the merge stopped or skipped
+          | .goal = (if .section == "done" or .section == "closed" then null
+                     else ($l | goal_summary) as $g
+                       | if .section == "merged" and ($g.state // "") != "current" then null else $g end end))' <<<"$lanes")"
     # what was left unhandled after both reminders (notify.sh's events) marks its lane and puts it
     # under NEEDS YOU (base_section stays), with who acts: an event the orchestrator gets (deliver) is
     # its own, an awaiting-user one the user's. An acked event is handled: it marks nothing

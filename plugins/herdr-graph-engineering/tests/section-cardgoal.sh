@@ -33,7 +33,7 @@ check_eq "--goal without --node: refused" "2" "$rc"
 
 echo "== cardgoal: a MERGED lane keeps no goal of a stopped node (item 10) =="
 cnew mg
-cg lane node --repo "$C_REPO" --lane mg --node impl --status done --result pass >/dev/null 2>&1
+cg lane node --repo "$C_REPO" --lane mg --node impl --status "done" --result pass >/dev/null 2>&1
 cg lane node --repo "$C_REPO" --lane mg --node tests --status running >/dev/null 2>&1
 cg lane node --repo "$C_REPO" --lane mg --node tests --status waiting >/dev/null 2>&1
 cg engine tick --repo "$C_REPO" >/dev/null 2>&1

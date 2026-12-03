@@ -87,8 +87,10 @@
 #   lane.sh offer --lane L --ref PR-URL --head SHA --path DIR   what a cleanup question showed: a yes covers only it
 #   lane.sh dismiss --lane L --reason pr-merged --ref PR-URL (--text WHY | --undo)   hide one wrong merge entry:
 #                                                 that pull request for that lane only; a later merge still reports
-#   lane.sh note --lane L --text T [--node N] [--ref X]   a lane fact the chat would lose: a follow-up sent to
-#                                                 a node, scope the user added, the brief or a file path
+#   lane.sh note --lane L --text T [--node N] [--ref X] [--goal G]   a lane fact the chat would lose: a follow-up sent to
+#                                                 a node, scope the user added, the brief or a file path. --goal G
+#                                                 (with --node, running or blocked): the follow-up replaces the node's
+#                                                 open goal (why follow-up, --ref as its brief)
 #   lane.sh done-extra --lane L (--text T [--after-merge] | --met N)   a done criterion the user added beyond the pattern's
 #                                                 (for example "merged and the new plugin version runs");
 #                                                 --met N marks the Nth one met; on a done lane a new one is a
@@ -977,11 +979,24 @@ dismiss)
     fi ;;
 note)
     need_lane
-    [ -n "$text" ] || usage "lane.sh note --lane L --text T [--node N] [--ref X]"
+    [ -n "$text" ] || usage "lane.sh note --lane L --text T [--node N] [--ref X] [--goal G]"
     { ! looks_secret "$text" && ! looks_secret "$ref"; } || die "SECRET: that looks like a token, key or password; it is never stored" 2
     [ -z "$node" ] || yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
-    update '.notes = ((.notes // []) + [{at: $now, text: $t} + (if $n != "" then {node: $n} else {} end) + (if $ref != "" then {ref: $ref} else {} end)])' \
-        "note: $text${node:+ ($node)}${ref:+ $ref}" --arg t "$text" --arg n "$node" --arg ref "$ref" ;;
+    if [ -n "$goal" ]; then
+        # a follow-up that changes a running node's scope: its open goal is replaced (why follow-up, the
+        # note's --ref as its brief), so the panel's goal line and the node's brief follow the new scope
+        [ -n "$node" ] || die "--goal needs --node: the follow-up's node" 2
+        ! looks_secret "$goal" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+        st="$(NODE="$node" yq -r '.nodes[strenv(NODE)].status // "waiting"' "$file")"
+        case "$st" in running | blocked) ;; *) die "NOT RUNNING: $node is $st; start it with its goal: lane.sh node --lane $lane --node $node --status running --goal TEXT" 6 ;; esac
+    fi
+    update "$GOAL_JQ"'.notes = ((.notes // []) + [{at: $now, text: $t} + (if $n != "" then {node: $n} else {} end) + (if $ref != "" then {ref: $ref} else {} end)])
+        | if $g == "" then .
+          else (open_at($n)) as $i
+            | if $i != null and .goals[$i].text == $g then .
+              else (if $i == null then . else close_at($i; "replaced"; ""; null; (.nodes[$n].steps // []); $sums) end)
+                | add_goal($n; {goal: $g, why: "follow-up", brief: $ref, started: $now}; {text: $g, source: "given"}; $sums) end end' \
+        "note: $text${node:+ ($node)}${ref:+ $ref}${goal:+ (goal: $goal)}" --arg t "$text" --arg n "$node" --arg ref "$ref" --arg g "$goal" --argjson sums "$(goal_sums "$file")" ;;
 done-extra)
     need_lane
     if [ -n "$met" ]; then
