@@ -1967,7 +1967,7 @@ start_ready() {
             # a post step under AFK (ready.sh, src/afk.sh post_afk): never started by the tick
             if grep -qx "$node" <<<"$afk"; then
                 if grep -q "^AFK $node: decide now, do not wait: do not post" <<<"$readyout"; then
-                    printf 'DO %s no-post %s; why: AFK and auto-merge are on: do not post (decide.sh add --tier 1 --class no-post), record it skipped, go on with the round\n' "$n" "$node"
+                    printf 'DO %s no-post %s; why: AFK and auto-merge are on: do not post (decide.sh add --tier 1 --class no-post), record it skipped (lane.sh node --lane %s --node %s --status skipped --by setting --text no-post: merge.sh counts it), go on with the round\n' "$n" "$node" "$n" "$node"
                 else printf 'DO %s ask %s: posting waits for the user under AFK (tier 3); on a yes engine.sh start --lane %s --node %s\n' "$n" "$node" "$n" "$node"; fi
             elif env_waits "$lj" "$node"; then
                 printf 'DO %s await-env %s; why: the env input asks for the pull request head'"'"'s environment first (await-env.sh --lane %s --node %s)\n' "$n" "$node" "$n" "$node"

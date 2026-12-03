@@ -312,7 +312,7 @@ rp lane set --repo "$RP_REPO" --lane nb --key pr --value "" >/dev/null
  HERDR_GRAPH_IN_TICK=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$RP_TMP" bash "$PLUGIN/scripts/lane.sh" node --repo "$RP_REPO" --lane nb --node tests --status "done" --result pass >/dev/null 2>&1
  HERDR_GRAPH_IN_TICK=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$RP_TMP" bash "$PLUGIN/scripts/lane.sh" node --repo "$RP_REPO" --lane nb --node review --status "done" --result pass >/dev/null 2>&1)
 RP_OUT="$(rpready nb)"
-check "with the post step's skip, the next node shows too" "SKIP browser (input url not given)" "$RP_OUT"
+check "the browser check without a url was skipped from the start" "skipped|when|input url not given" "$(rpl nb '.nodes.browser | [.status, .by, .words] | join("|")')"
 check "and the post step's skip" "SKIP review-post (no open pull request)" "$RP_OUT"
 rp engine tick --repo "$RP_REPO" >/dev/null
 check "the tick records the post step's skip by when" "skipped|when|no open pull request" "$(rpl nb '.nodes["review-post"] | [.status, .by, .words] | join("|")')"
@@ -394,8 +394,11 @@ rpround af pass
 rpn --lane af --node review-post --status "done" --result fail
 rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
 check "a failed node does not hold the browser skip" "skipped|when|input url not given" "$(rpl af '.nodes.browser | [.status, .by, .words] | join("|")')"
+# ready.sh's own line, before any tick records it
 rplane a0 pair "$RP_PR"
-check "a lane without a url skips its browser check from the start" "SKIP browser (input url not given)" "$(rpready a0)"
+yq -i '.nodes.browser.status = "waiting" | del(.nodes.browser.by, .nodes.browser.words)' "$RP_DIR/a0.yaml"
+check "ready.sh skips a browser check without a url from the start" "SKIP browser (input url not given)" "$(rpready a0)"
+check "while its first node is ready" "READY impl agent implementer" "$(rpready a0)"
 rplane pv preview "$RP_PR"
 rpn --lane pv --node plan --status "done" --result pass --ref "$RP_TMP/posting.md"
 rpn --lane pv --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
