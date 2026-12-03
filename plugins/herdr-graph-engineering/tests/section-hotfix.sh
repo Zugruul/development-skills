@@ -59,6 +59,8 @@ hlane() { # lane number [input] [nobump]: a hotfix lane, its fix pushed and bump
 
 echo "== hotfix: a lane starts with priority emergency and pr: merged =="
 hlane on 7
+# the implementer's report: the assert brief names it through the pr node it needs
+mkdir -p "$H_DIR/reports" && printf '# impl\nFocused test: tests/x.sh\n' >"$H_DIR/reports/on-impl-20260101T000000.md"
 check "priority emergency (never held in the merge queue)" "emergency" "$(hl on .priority)"
 check "its definition ends with the merge" "merged" "$(hl on .definition.pr)"
 check "no review node is added to it" "assert impl pr" "$(hl on '.graph | keys | sort | join(" ")')"
@@ -88,6 +90,13 @@ check "the line says so" "DID on merged" "$out"
 hd engine tick --repo "$H_REPO" >/dev/null 2>&1
 check "the lane is merged" "merged" "$(hl on .state)"
 check "the assert node is not skipped by the merge: the engine starts it" "running" "$(hl on .nodes.assert.status)"
+H_AB="$(cat "$(find "$H_DIR/reports" -name 'on-assert-*.brief.md' | LC_ALL=C sort | tail -1)" 2>/dev/null)"
+check "the assert brief names the implementer's report (through the pr node it needs)" "- impl: $H_DIR/reports/on-impl-20260101T000000.md" "$H_AB"
+check "the assert brief fills the base" 'git fetch origin main' "$H_AB"
+check_absent "no <base> is left in the assert brief" "<base>" "$H_AB"
+check_absent "no undefined \$TMP in the assert brief" '$TMP' "$H_AB"
+check_absent "no {scratch} is left in the assert brief" "{scratch}" "$H_AB"
+check "the worktree goes to a defined scratch folder" "git worktree add --detach \"${TMPDIR:-/tmp}/herdr-graph/on-assert-" "$H_AB"
 
 echo "== hotfix: a failed assert asks the user =="
 hd lane node --repo "$H_REPO" --lane on --node assert --status "done" --result fail --ref /tmp/assert.md >/dev/null 2>&1

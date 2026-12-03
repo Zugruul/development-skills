@@ -82,6 +82,16 @@ H_OUT="$(hs report --repo "$H_REPO" --lane p2 --node review --result fail --ref 
 check_rc "a word the role does not allow is refused (a reviewer ends with pass, changes or question)" 2 "$H_RC"
 check "and the refusal names the words" "NOT ALLOWED: node review (reviewer) ends with pass|changes|question, not fail" "$H_OUT"
 
+echo "== handoff: report.sh shows the agent no orchestrator DO line =="
+# an implementer's pass with no commit and pull request url: recording it is a DO line for the orchestrator
+hs lane new --repo "$H_REPO" --lane p2d --pattern pair --idea "build the p2d thing" --gate true --branch feat/p2d --owner graph >/dev/null
+hw node --lane p2d --node impl --status running --agent claude-p2d-impl
+H_REP="$(hreport p2d impl "done")"
+H_OUT="$(hs report --repo "$H_REPO" --lane p2d --node impl --run "$(hl p2d .nodes.impl.run)" --result pass --ref "$H_REP" 2>&1)"
+check "report.sh reported" "REPORTED p2d impl pass" "$H_OUT"
+check "the tick made a DO line for the orchestrator" "DO p2d record impl pass" "$(hs engine tick --repo "$H_REPO" --lane p2d --wait 2>&1)"
+check_absent "report.sh prints no DO line to the node agent" "DO p2d" "$H_OUT"
+
 echo "== handoff: a result of a node that is not running is kept, and every tick says it =="
 H_LATE="$H_DIR/reports/p2-review-followup.md" && printf '# a follow-up review\n' >"$H_LATE"
 H_OUT="$(hs report --repo "$H_REPO" --lane p2 --node review --result pass --ref "$H_LATE" 2>&1)"; H_RC=$?
