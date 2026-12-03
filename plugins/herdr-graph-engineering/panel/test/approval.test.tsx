@@ -442,3 +442,13 @@ test('r2: a per-lane path limit never hides a valid banner (63 paths before the 
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('audit: an option answer is recorded in the addressed map as "option <label>"; a typed answer as answered', async () => {
+  const {addressedHow} = await import('../src/model/addressed.js');
+  const c = ctxOf([lane])(INITIAL);
+  const idx = c.rows.findIndex((r) => r.kind === 'choices');
+  const [, e] = update(INITIAL, {type: 'click', line: idx, col: 7}, c);
+  assert.ok(e && e.type === 'sendAnswer');
+  assert.equal(addressedHow(e!), 'option Approve');
+  assert.equal(addressedHow({type: 'sendAnswer', lane, ref: {kind: 'question', id: 7}, title: 'Approve plan', text: 'Approve'}), 'answered');
+});
