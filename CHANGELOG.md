@@ -57,6 +57,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-03
+
+- fix(herdr-graph-engineering): brief.sh loads src/epoch.sh before epoch_guard (#769) (`a3e1c106`)
+
+### v0.87.1 — 2026-12-03
+
+- fix(herdr-graph-engineering): the engine timer never multiplies: one loop per user by a lock, loop --stop, stale reaper guard (#763) (`673475b7`)
+
 ### v0.87.0 — 2026-12-03
 
 - feat(herdr-graph-engineering): hx, one adapter for every Herdr call, the storage epoch fence and plugin_version (multi-server P0 + P1) (#762) (`e15db34c`)
