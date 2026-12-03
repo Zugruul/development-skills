@@ -97,6 +97,34 @@ function pairChain(at: 'impl' | 'tests' | 'review' | 'land' | 'all'): GraphNode[
   });
 }
 
+/** The lane flow fields of the rate-limit lane (view.json, src/view.sh): made up, shaped like the engine's. */
+function flowOf820(): Partial<Lane> {
+  const url = 'https://github.com/example/app/pull/820';
+  return {
+    state: 'working',
+    why: 'rate-limit: working since 2026-11-30T20:10:00Z; tests runs; before the merge: tests, review, land',
+    next_step: {station: 'review', waits_for: 'tests to pass'},
+    lane_file: '/work/example-app/.git/herdr-graph/lanes/rate-limit.yaml',
+    flow: {
+      states: [{state: 'working', since: '2026-11-30T18:00:00Z', until: '2026-11-30T19:50:00Z'}, {state: 'reviewing', since: '2026-11-30T19:50:00Z', until: '2026-11-30T20:10:00Z'},
+        {state: 'working', since: '2026-11-30T20:10:00Z', until: null}],
+      states_total: 3,
+      post: {
+        pr: {number: 820, url, draft: true, state: 'OPEN', opened_at: '2026-11-30T19:45:00Z', merged_at: null},
+        error: null, events: [], events_total: 0,
+        checks: [
+          {name: 'lint', state: 'COMPLETED', conclusion: 'SUCCESS', url: `${url}/checks/1`, started_at: '2026-11-30T21:05:00Z', completed_at: '2026-11-30T21:05:41Z', created_at: null},
+          {name: 'shellcheck', state: 'COMPLETED', conclusion: 'FAILURE', url: `${url}/checks/2`, started_at: '2026-11-30T21:05:00Z', completed_at: '2026-11-30T21:12:00Z', created_at: null},
+        ],
+        checks_total: 2,
+        reviews: {decision: 'REVIEW_REQUIRED', by: [], reviewers_total: 0, reviews_fetched: 0, reviews_total: 0},
+        threads: {unresolved: 0, total: 0, fetched: 0},
+        ready: {draft: true, waits: 'user'}, queue: null, bump: {state: 'pending', level: 'minor'}, merge: {auto: false, waits: 'not checked yet (merge.sh check)'},
+      },
+    },
+  };
+}
+
 export const FIXTURE: ViewSnapshot = {
   now: NOW,
   writtenAt: '2026-11-30T21:49:52Z',
@@ -151,11 +179,16 @@ export const FIXTURE: ViewSnapshot = {
     lane('rate-limit', 'working', {
       pattern_name: 'pair',
       nodes: pairChain('tests').map((n) =>
-        n.node === 'tests' ? {...n, gate: {ok: 212, fail: 3, elapsedS: 2700, finished: false, exit: null, last: 'test api::limits ... ok',
-          failedNames: ['api::burst', 'api::refill', 'api::headers'], busy: false}, agent: '', live: ''} : n,
+        n.node === 'tests' ? {...n, role: 'gate', retry: {to: 'impl', on: 'fail'}, retries: 0, loops: [{to: 'impl', on: 'fail', taken: 1, last_at: '2026-11-30T20:10:00Z', pending: false, stopped: null}],
+          gate: {ok: 212, fail: 3, elapsedS: 2700, finished: false, exit: null, last: 'test api::limits ... ok',
+          failedNames: ['api::burst', 'api::refill', 'api::headers'], busy: false}, agent: '', live: ''}
+        : n.node === 'review' ? {...n, role: 'reviewer', retry: {to: 'impl', on: 'changes'}, loops: [{to: 'impl', on: 'changes', taken: 0, last_at: null, pending: false, stopped: null}]}
+        : {...n, role: n.node === 'impl' ? 'implementer' : '', retries: n.node === 'impl' ? 1 : 0, loops: []},
       ),
       prs: [pr(820, {isDraft: true, checks: 'fail'}), pr(818, {state: 'MERGED', mergedAt: '2026-11-29T10:00:00Z', checks: 'pass'})],
       goal: {state: 'current', node: 'tests', text: 'The gate passes with the new limiter on'},
+      // the lane flow (panel-ux PR 6): one recorded retry of the gate, the PR's checks and reviews
+      ...flowOf820(),
       recent: ['2026-11-30T21:05:00Z tests started', '2026-11-30T21:40:00Z tests: 3 failing in api'],
     }),
     lane('cache-headers', 'working', {

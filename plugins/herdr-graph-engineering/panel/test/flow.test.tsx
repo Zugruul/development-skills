@@ -26,7 +26,8 @@ const t = (h: number, m = 0): string => `2026-12-01T${String(h).padStart(2, '0')
 
 function rounds(results: readonly string[], node: string, startH = 8): Record<string, unknown>[] {
   // oldest first in, newest first out (view.json order), numbered over the whole history
-  return results.map((result, i) => ({n: i + 1, s: t(startH, i * 5), e: t(startH, i * 5 + 4), result, cause: result === 'pass' ? '' : `${node} round ${i + 1} cause`})).reverse();
+  const at = (min: number): string => new Date(Date.parse(t(startH)) + min * 60_000).toISOString();
+  return results.map((result, i) => ({n: i + 1, s: at(i * 5), e: at(i * 5 + 4), result, cause: result === 'pass' ? '' : `${node} round ${i + 1} cause`})).reverse();
 }
 
 function entry(extra: Record<string, unknown> = {}, flow: Record<string, unknown> = {}, post: Record<string, unknown> = {}): Record<string, unknown> {
@@ -252,7 +253,7 @@ test('l: the rounds popup says what it shows, lists each round with its time, re
 });
 
 test('w: the why popup shows the engine why line and the merge wait', () => {
-  const body = text(whyLines(one(entry()), 60));
+  const body = text(whyLines(one(entry()), 60)).replace(/\n/g, ' ');
   assert.match(body, /before the merge: tests, review/);
   assert.match(body, /not checked yet/);
 });
@@ -262,7 +263,7 @@ test('w: the why popup shows the engine why line and the merge wait', () => {
 const KEY = {} as Key;
 function ctxFor(lane: Lane, width = 48, height = 40): Context {
   return {
-    rows: [{kind: 'lane', id: 'L', lane} as never], lanes: new Map([['/r/app\u0000flow', lane]]), listHeight: height,
+    rows: [{kind: 'lane', id: 'L', key: '/r/app#flow', lane} as never], lanes: new Map([['/r/app#flow', lane]]), listHeight: height,
     detail: {total: 200, rows: height}, popup: {total: 0, rows: 10},
     layout: {listRows: 0, detail: {top: 0, left: 0, width, height: height + 4}} as never,
   };

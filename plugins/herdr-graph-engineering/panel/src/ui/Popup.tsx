@@ -2,6 +2,7 @@ import {Box, Text} from 'ink';
 import {POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, popupWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
 import {statsLines} from '../model/stats.js';
+import {roundsPopup, whyLines} from '../model/flow.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {confirmLines, popupButtons, popupChoiceRows} from '../model/targets.js';
 import {questionTitle, type Popup as PopupState} from '../state/update.js';
@@ -87,6 +88,23 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
           <Text color={theme.dim}>Esc or M closes</Text>
         </>
       )}
+      {popup.kind === 'why' && lane && (
+        <>
+          <Text bold wrap="truncate-end">Why {lane.lane} is where it is</Text>
+          <LinesView lines={whyLines(lane, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.why} keys={SCROLL_KEYS} />
+          <Text color={theme.dim}>Esc or w closes</Text>
+        </>
+      )}
+      {popup.kind === 'rounds' && lane && (() => {
+        const r = roundsPopup(lane, snap.now, popup.station, tw);
+        return (
+          <>
+            <Text bold wrap="truncate-end">{r.title}</Text>
+            <LinesView lines={r.lines} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.rounds} keys={SCROLL_KEYS} />
+            <Buttons popup={popup} />
+          </>
+        );
+      })()}
       {popup.kind === 'confirm' && lane && (
         <>
           <Text bold color={theme.red} wrap="truncate-end">{popup.verb === 'clear' ? 'Clear' : 'Close'} {lane.lane}?</Text>

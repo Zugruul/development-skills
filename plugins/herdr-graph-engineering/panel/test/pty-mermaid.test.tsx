@@ -13,7 +13,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const COLS = 40;
 const ROWS = 30;
 
-test('PTY 40 columns: v draws the boxes, v gives the node list back', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
+test('PTY 40 columns: v draws the boxes, v gives the map back', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
   const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
   let out = '';
   child.stdout.setEncoding('utf8');
@@ -36,12 +36,12 @@ test('PTY 40 columns: v draws the boxes, v gives the node list back', {skip: !ha
     await key('z');
     const from = out.length;
     await key('v');
-    let lines = await until((l) => l.some((x) => /boxes \(v: node list\)/.test(x)));
-    assert.ok(lines.some((l) => /boxes \(v: node list\)/.test(l)), `v shows the boxes:\n${lines.join('\n')}`);
+    let lines = await until((l) => l.some((x) => /boxes \(v: the map\)/.test(x)));
+    assert.ok(lines.some((l) => /boxes \(v: the map\)/.test(l)), `v shows the boxes:\n${lines.join('\n')}`);
     assert.ok(lines.some((l) => /[┌╭]─+[┐╮]/.test(l)), `a box:\n${lines.join('\n')}`);
     assert.ok(lines.every((l) => l.length <= COLS));
     await key('v');
-    lines = await until((l) => !l.some((x) => /boxes \(v: node list\)/.test(x)));
+    lines = await until((l) => !l.some((x) => /boxes \(v: the map\)/.test(x)));
     assert.ok(!lines.some((l) => /[┌╭└╰]─+[┐╮┘╯]|▼/.test(l)), `no box line left behind:\n${lines.join('\n')}`);
     assert.equal(out.slice(from).split('\x1b[2J').length - 1, 0, 'no full-screen clear');
   } finally {

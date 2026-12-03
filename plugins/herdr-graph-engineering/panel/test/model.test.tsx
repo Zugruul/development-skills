@@ -16,7 +16,8 @@ test('duration gives minutes, then hours with padded minutes', () => {
 test('chainText shows marks, times and gate progress', () => {
   const lane = FIXTURE.lanes.find((l) => l.lane === 'rate-limit');
   assert.ok(lane, 'the fixture has rate-limit');
-  assert.equal(chainText(lane, FIXTURE.now), 'impl ✓ 40m → tests ⟳ 45m 212✓ 3✗ → review · → land ·');
+  // impl went back once (the fixture's recorded retry of the tests gate, panel-ux PR 6)
+  assert.equal(chainText(lane, FIXTURE.now), 'impl ✓ 40m ↺1 → tests ⟳ 45m 212✓ 3✗ → review · → land ·');
 });
 
 test('prLabel names draft, review and checks', () => {

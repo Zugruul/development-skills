@@ -370,12 +370,13 @@ test('lane graph: needs as edges, the status mark and colour in each box', () =>
   }
 });
 
-test('graph tab: v shows the boxes, and the node list again', () => {
+test('graph tab: v shows the boxes, and the map again', () => {
   const l = lane('checkout-retry');
   const boxes = text(detailLines(l, 'graph', FIXTURE.now, 80, 0, {graphView: 'boxes'}));
-  assert.ok(boxes.some((x) => x.includes('┌')) && boxes.some((x) => /boxes.*v: node list/.test(x)), boxes.join('\n'));
-  const list = text(detailLines(l, 'graph', FIXTURE.now, 80, 0, {graphView: 'nodes'}));
-  assert.ok(!list.some((x) => x.includes('┌')));
+  assert.ok(boxes.some((x) => x.includes('┌')) && boxes.some((x) => /boxes.*v: the map/.test(x)), boxes.join('\n'));
+  const map = text(detailLines(l, 'graph', FIXTURE.now, 80, 0, {graphView: 'map'}));
+  assert.ok(!map.some((x) => /┌─+┐/.test(x)), 'the map draws no box');
+  assert.ok(map.some((x) => /▶ now/.test(x)), 'the map');
 });
 
 function ctxFor(state: PanelState, columns = 100, height = 30): Context {
@@ -395,13 +396,13 @@ test('update: v per tab: boxes in the graph tab, the source in the report tab, t
   const [b] = update(at, {type: 'boxes'}, ctxFor(at));
   assert.equal(b.graphView, 'boxes');
   const [n] = update(b, {type: 'boxes'}, ctxFor(b));
-  assert.equal(n.graphView, 'nodes');
+  assert.equal(n.graphView, 'map', 'v from the boxes: the map (PR 6), the view t chose last');
   const [t] = update(b, {type: 'timeView'}, ctxFor(b));
   assert.equal(t.graphView, 'time', 't from the boxes: the time view');
   const rep: PanelState = {...at, tab: 'report'};
   const [s] = update(rep, {type: 'boxes'}, ctxFor(rep));
   assert.equal(s.mermaidSource, true);
-  assert.equal(s.graphView, 'nodes', 'the graph view stays');
+  assert.equal(s.graphView, 'map', 'the graph view stays');
   const [d] = update(s, {type: 'boxes'}, ctxFor(s));
   assert.equal(d.mermaidSource, false);
   const act: PanelState = {...at, tab: 'activity'};
