@@ -36,11 +36,13 @@ f="$(lane_file "$repo" "$lane" 2>/dev/null)"
 [ -f "$f" ] || die "no lane file for $lane"
 
 report_of() { # node -> its report path
-    # a retry's new run names a new output while ref still names the finished report: a summary
-    # file decides (output's, else ref's); without one, a running node's output is no finished report
+    # a retry's new run names a new output while ref still names the finished report: while the
+    # node runs (running, starting, blocked), only ref is a finished report, also once the new run
+    # has written its summary; after the result is recorded a summary file decides (output's, else ref's)
     local o r s
     o="$(yq -r ".nodes[\"$1\"].output // \"\"" "$f")" r="$(yq -r ".nodes[\"$1\"].ref // \"\"" "$f")"
     s="$(yq -r ".nodes[\"$1\"].status // \"\"" "$f")"
+    case "$s" in running|starting|blocked) echo "$r"; return ;; esac
     if [ -n "$o" ] && [ -f "$o.summary.json" ]; then echo "$o"
     elif [ -n "$r" ] && [ -f "$r.summary.json" ]; then echo "$r"
     elif [ -n "$o" ] && [ "$s" != running ] && [ -f "$o" ]; then echo "$o"

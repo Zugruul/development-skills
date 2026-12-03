@@ -503,10 +503,12 @@ view_build() {
 
     # each open lane's newest review summary (<report>.summary.json, references/review-brief.md
     # "Summary table") as "review", for the panel's "Last review": every finding and earlier row, and
-    # the summary's counts (else counted from all findings). A node's output and its ref both count: a
-    # retry's new run names a new output while ref still names the finished report
+    # the summary's counts (else counted from all findings). A node's output and its ref both count,
+    # but while the node runs only its ref: a retry's new run names a new output (and may write its
+    # summary) before its result is recorded, while ref still names the finished report
     reviews="$(jq -r '.[] | select(.section != "closed") | .root as $r | .lane as $l | .nodes[]? | . as $nd
-        | ([$nd.output // "", $nd.ref // ""] | unique[]) as $p
+        | ((if ($nd.status // "") | IN("running", "starting", "blocked") then [$nd.ref // ""]
+            else [$nd.output // "", $nd.ref // ""] end) | unique[]) as $p
         | select($p | startswith("/")) | [$r, $l, $nd.node, $p] | @tsv' <<<"$view" 2>/dev/null |
         while IFS=$'\t' read -r r l n p; do
             [ -f "$p.summary.json" ] || continue

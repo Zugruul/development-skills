@@ -134,6 +134,28 @@ rt engine tick --repo "$RT_REPO" --no-gh --wait >/dev/null 2>&1
 check "the view keeps the finished review during the retry" "review 2 changes 1" \
     "$(jq -r '.[] | select(.lane == "rv") | .review | "\(.node) \(.round) \(.verdict) \(.findings | length)"' "$RT_DIR/view.json" 2>&1)"
 
+echo "== review-table: a retry's new summary waits until its result is recorded =="
+# the reviewer writes its summary before the node records: the retry still runs
+echo '{"lane": "rv", "node": "review", "round": 3, "verdict": "pass", "findings": []}' >"$RT_TMP/rv-review-2.md.summary.json"
+touch -t 202101010000 "$RT_REPORT.summary.json"  # older than the new summary, newer than the old node's
+out="$(rt review-table --repo "$RT_REPO" --lane rv 2>&1)"
+check "review-table keeps the finished review while the retry runs" 'node `review`, round 2' "$out"
+check "with its finished verdict" "Verdict: changes" "$out"
+out="$(rt review-table --repo "$RT_REPO" --lane rv --node review 2>&1)"
+check "also with --node" 'node `review`, round 2' "$out"
+rt engine tick --repo "$RT_REPO" --no-gh --wait >/dev/null 2>&1
+check "the view keeps the finished review while the retry runs" "review 2 changes" \
+    "$(jq -r '.[] | select(.lane == "rv") | .review | "\(.node) \(.round) \(.verdict)"' "$RT_DIR/view.json" 2>&1)"
+# the result is recorded: the new summary is the last review
+rt lane node --repo "$RT_REPO" --lane rv --node review --status "done" --result pass --ref "$RT_TMP/rv-review-2.md" >/dev/null 2>&1
+check "the retry is done" "done $RT_TMP/rv-review-2.md" "$(yq -r '.nodes.review | "\(.status) \(.ref)"' "$RT_DIR/rv.yaml")"
+out="$(rt review-table --repo "$RT_REPO" --lane rv 2>&1)"
+check "review-table shows the new review once it is recorded" 'node `review`, round 3' "$out"
+check "with its verdict" "Verdict: pass" "$out"
+rt engine tick --repo "$RT_REPO" --no-gh --wait >/dev/null 2>&1
+check "the view shows the new review once it is recorded" "review 3 pass" \
+    "$(jq -r '.[] | select(.lane == "rv") | .review | "\(.node) \(.round) \(.verdict)"' "$RT_DIR/view.json" 2>&1)"
+
 echo "== review-table: more than 50 findings: the view keeps every row and the full counts =="
 jq -n '{lane: "rv", node: "review", round: 3, verdict: "changes",
     findings: ([range(1; 51) | {n: ., severity: "minor", title: "Minor \(.)"}] + [{n: 51, severity: "critical", title: "The critical one after row 50"}]),
