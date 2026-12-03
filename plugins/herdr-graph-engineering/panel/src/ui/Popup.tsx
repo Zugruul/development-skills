@@ -3,7 +3,7 @@ import {POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, popupWidth} from '../m
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
 import {statsLines} from '../model/stats.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
-import {confirmLines, popupButtons, popupChoices} from '../model/targets.js';
+import {confirmLines, popupButtons, popupChoiceRows} from '../model/targets.js';
 import {questionTitle, type Popup as PopupState} from '../state/update.js';
 import {refKey} from '../model/requests.js';
 import {laneKey} from '../model/derive.js';
@@ -20,6 +20,8 @@ interface Props {
   readonly message: string;
   /** The snapshot as shown, for the stats popup. */
   readonly snap: ViewSnapshot;
+  /** Real paths (source/real-paths.ts): an approval question's options show only for its listed plan file. */
+  readonly real?: ReadonlyMap<string, string>;
 }
 
 const SCROLL_KEYS = 'PgUp PgDn ↑↓ wheel';
@@ -35,11 +37,12 @@ function Buttons({popup, note = ''}: {readonly popup: PopupState; readonly note?
 }
 
 /** A box drawn over the list: answer, confirm, help or problems. Long content scrolls. */
-export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap}: Props) {
+export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap, real}: Props) {
   const tw = popupTextWidth(columns);
   const inner = popupInnerRows(listHeight);
-  // a plan approval question's own options, above the draft (model/targets.ts popupBox tests clicks against them)
-  const choices = lane ? popupChoices(popup, new Map([[laneKey(lane), lane]])) : [];
+  // a plan approval question's own options, on as many lines as they need above the draft
+  // (model/targets.ts popupBox tests clicks against the same lines)
+  const choiceRows = lane ? popupChoiceRows(popup, new Map([[laneKey(lane), lane]]), real, columns) : [];
   return (
     <Box position="absolute" marginLeft={2} marginTop={2} width={popupWidth(columns)} flexDirection="column"
       borderStyle="round" borderColor={theme.blue} backgroundColor={theme.popupBg} paddingX={1}>
@@ -85,13 +88,13 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
       {popup.kind === 'answer' && lane && (
         <>
           <Text bold wrap="truncate-end">Answer {lane.lane}</Text>
-          <LinesView lines={answerLines(lane, popup.ref, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.answer - (choices.length ? 1 : 0)} keys={SCROLL_KEYS} />
+          <LinesView lines={answerLines(lane, popup.ref, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.answer - choiceRows.length} keys={SCROLL_KEYS} />
           {popup.error
             ? <Text color={theme.red} wrap="truncate-end">✗ {popup.error}</Text>
-            : <Text color={theme.grey}>Goes to {lane.owner}, which relays it.</Text>}
-          {choices.length > 0 && (
-            <Text wrap="truncate-end">{choices.map((b, i) => <Text key={i} color={theme.blue}>{i ? ' ' : ''}{b.text}</Text>)}</Text>
-          )}
+            : <Text color={theme.grey} wrap="truncate-end">Goes to {lane.owner}, which relays it.</Text>}
+          {choiceRows.map((row, r) => (
+            <Text key={`c${r}`} wrap="truncate-end">{row.map((b, i) => <Text key={i} color={theme.blue}>{i ? ' ' : ''}{b.text}</Text>)}</Text>
+          ))}
           <Text wrap="truncate-start">› {popup.draft}<Text inverse> </Text></Text>
           <Buttons popup={popup} note={popup.sending ? 'sending … a failure brings it back' : ''} />
         </>

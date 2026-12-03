@@ -9,7 +9,7 @@ import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupText
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
 import type {Row} from '../model/rows.js';
 import {statsLines} from '../model/stats.js';
-import {footerChips, popupChoices} from '../model/targets.js';
+import {footerChips, popupChoiceRows} from '../model/targets.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {NO_EXTENT, selectedLane, type Context, type Extent, type PanelState} from './update.js';
 
@@ -67,7 +67,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const inner = popupInnerRows(listHeight);
   if (p?.kind === 'answer') {
     const pl = inp.lanes.get(p.key);
-    popup = {total: pl ? answerLines(pl, p.ref, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.answer - (popupChoices(p, inp.lanes).length ? 1 : 0)};
+    popup = {total: pl ? answerLines(pl, p.ref, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.answer - popupChoiceRows(p, inp.lanes, inp.real, inp.columns).length};
   } else if (p?.kind === 'help') {
     popup = {total: helpLines(tw).length, rows: inner - POPUP_FIXED_ROWS.help};
   } else if (p?.kind === 'alerts') {

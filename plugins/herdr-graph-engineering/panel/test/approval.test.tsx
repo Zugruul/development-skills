@@ -13,10 +13,11 @@ import {approvalBanners, approvalOf, bannerLines, planHtml} from '../src/model/a
 import {laneKey} from '../src/model/derive.js';
 import {detailLines} from '../src/model/detail-lines.js';
 import {FIXTURE} from '../src/model/fixture.js';
-import {panelLayout} from '../src/model/layout.js';
+import {panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth} from '../src/model/layout.js';
 import {lineText} from '../src/model/lines.js';
 import {buildRows, ID_SEP, type Row} from '../src/model/rows.js';
-import {choiceButtons, choiceRowButtons, popupBox, targetAt} from '../src/model/targets.js';
+import {choiceButtons, choiceRowButtons, popupBox, popupChoiceRows, targetAt} from '../src/model/targets.js';
+import {answerLines} from '../src/model/popup-lines.js';
 import type {GraphNode, Lane, Question, ViewSnapshot} from '../src/model/types.js';
 import {realEffects} from '../src/source/effects.js';
 import {parseView} from '../src/source/parse-view.js';
@@ -290,9 +291,11 @@ test('r1 finding 1: the answer popup offers the options only when a listed file 
     {type: 'choose', key: laneKey(lane), id: 7, label: 'Request changes', file: PLAN},
   ], 'a matching file: the options, bound to the file');
   assert.ok(box);
-  // the plan file changes between the draw and the click: nothing is sent
-  const stale = ctx(match);
-  const [after, e] = update(match, {type: 'click', line: box.choiceLine, col: box.textLeft + 1}, {...stale, real: new Map([[PLAN, '/plans/moved.md']])});
+  // a new snapshot between the draw and the click moves question 7 to a new plan file: the drawn button's choice sends nothing
+  const R2 = '/plans/ap-plan-r2.md';
+  const moved: Lane = {...lane, questions: [other, {...approval, ref: R2}]};
+  const drawn = box.choices[0]?.intent as Intent;
+  const [after, e] = update(match, drawn, {...ctx(match), lanes: new Map([[laneKey(moved), moved]]), real: new Map([[PLAN, PLAN], [R2, R2]])});
   assert.equal(e, null);
   assert.match(after.message, /nothing sent/);
   // NEEDS YOU shows no file: its buttons need no file match
@@ -332,11 +335,15 @@ test('r1 finding 2: NEEDS YOU lays every option out on as many rows as it needs,
 test('r1 finding 2: the answer popup lays every option out on as many lines as it needs, each click on its own label', async () => {
   const {render} = await import('ink-testing-library');
   const {Popup} = await import('../src/ui/Popup.js');
+  const {Box} = await import('ink');
   for (const [options, columns] of [[['Approve', 'Request changes'], 32], [SIX, 40], [LONG, 32]] as const) {
     const l: Lane = {...lane, questions: [other, {...approval, options: [...options]}]};
     const ctx = ctxOf([l], {}, columns);
     const [s] = runAll(ctx, {...INITIAL, cursorId: `L${laneKey(l)}${ID_SEP}t7`}, [{type: 'activate'}]);
-    const c = {...ctx(s), popup: {total: 1, rows: 10}};
+    // the popup's extent as state/context.ts gives it: the question's lines in the rows left for them
+    const c = s.popup?.kind === 'answer'
+      ? {...ctx(s), popup: {total: answerLines(l, s.popup.ref, popupTextWidth(columns)).length, rows: popupInnerRows(20) - POPUP_FIXED_ROWS.answer - popupChoiceRows(s.popup, ctx(s).lanes, real, columns).length}}
+      : ctx(s);
     const box = popupBox(s, c, columns);
     assert.ok(box);
     const tw = box.width - 4;
@@ -351,7 +358,8 @@ test('r1 finding 2: the answer popup lays every option out on as many lines as i
     assert.deepEqual(labels, options, `${columns} columns: every option, in order`);
     assert.equal(box.buttonLine - 2, box.choiceLine + box.choiceRows.length - 1, 'the last choices line sits right above the draft');
     if (s.popup?.kind !== 'answer') continue;
-    const app = render(<Popup popup={s.popup} lane={l} columns={columns} listHeight={20} alertsAll={[]} message="" snap={{...FIXTURE, lanes: [l]}} real={real} />);
+    // the popup is drawn over the list (position absolute): give it the pane's box to draw in
+    const app = render(<Box width={columns} height={24}><Popup popup={s.popup} lane={l} columns={columns} listHeight={20} alertsAll={[]} message="" snap={{...FIXTURE, lanes: [l]}} real={real} /></Box>);
     const frame = (app.lastFrame() ?? '').replace(/\x1b\[[0-9;]*m/g, '').split('\n');
     box.choiceRows.forEach((line, i) => {
       const drawn = frame[box.choiceLine + i] ?? '';

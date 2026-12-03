@@ -1,8 +1,10 @@
 // One-click plan approval, bound to its question (panel UX plan, PR 5). The approval question is the
 // one the orchestrator recorded with `lane.sh ask --purpose plan-approval --ref PLAN.md --option ...`:
 // view.json gives it purpose, approval_ok (its node still needs a plan node), ref and options. Only
-// such a question gets answer buttons, one per option of its own, each sending its own id. The report
-// tab's banner also needs a listed report file whose real path is the question's ref. Pure: the real
+// such a question gets answer buttons, one per option of its own, each sending its own id; with no
+// options it is still the approval question (banner, open actions, free text) with no answer buttons.
+// The report tab's banner and the answer popup's buttons also need a listed report file whose real
+// path is the question's ref (the NEEDS YOU row shows no file, so it does not). Pure: the real
 // paths come in as a map (source/real-paths.ts resolves them outside the render path).
 
 import {fit, laneKey, shortTitle, waitsForUser} from './derive.js';
@@ -13,6 +15,9 @@ import type {Lane, Question} from './types.js';
 export const PLAN_APPROVAL = 'plan-approval';
 
 type Marks = ReadonlyMap<string, unknown>;
+
+/** The column where a NEEDS YOU choices row's buttons start ("  │   [Approve] ..."). */
+export const CHOICES_LEFT = 6;
 type Outcomes = ReadonlyMap<string, {readonly ok: boolean}>;
 
 export interface Approval {
@@ -21,14 +26,14 @@ export interface Approval {
 }
 
 /**
- * The approval question `id` of the lane with its options, or null: it must be open and wait for the
- * user (not AFK-decided), carry purpose plan-approval with approval_ok true, and have options.
+ * The approval question `id` of the lane with its options (maybe none), or null: it must be open and
+ * wait for the user (not AFK-decided) and carry purpose plan-approval with approval_ok true. Options
+ * only decide the answer buttons, never whether it is the approval question.
  */
 export function approvalOf(lane: Lane, id: number): Approval | null {
   const q = lane.questions.find((x) => x.id === id);
   if (!q || q.purpose !== PLAN_APPROVAL || q.approval_ok !== true || q.afk === true || !waitsForUser(q)) return null;
-  const options = q.options ?? [];
-  return options.length ? {question: q, options} : null;
+  return {question: q, options: q.options ?? []};
 }
 
 /** The option that asks for changes: it opens the answer popup so the user says why. */
@@ -46,7 +51,7 @@ export function answerKey(lane: Lane, id: number): string {
   return `answer:${laneKey(lane)}:question:${id}`;
 }
 
-/** The answer buttons of approval question `id`: one per option, in order, each with the send's mark. */
+/** The answer buttons of approval question `id`: one per option, in order, each with the send's mark (none without options). */
 export function optionButtons(lane: Lane, id: number, pending: Marks, outcomes: Outcomes, file?: string): Button[] {
   const a = approvalOf(lane, id);
   if (!a) return [];
@@ -98,19 +103,49 @@ export interface BannerLine {
   readonly buttons?: readonly PlacedButton[];
 }
 
-/** Buttons laid out from column `left`, one space apart, onto as many lines of `width` as they need. */
-export function placeButtons(buttons: readonly Button[], width: number, left = 0): PlacedButton[][] {
-  const lines: PlacedButton[][] = [];
-  let line: PlacedButton[] = [];
+/** A button's text cut to `room` columns, its end kept: "[Request chan…]". */
+function cutButton(text: string, room: number): string {
+  if (text.length <= room) return text;
+  return room >= 3 && text.endsWith(']') ? `${text.slice(0, room - 2)}…]` : text.slice(0, Math.max(1, room));
+}
+
+/**
+ * Buttons laid out from column `left`, one space apart, onto as many lines of `width` as they need; a
+ * button wider than a line is cut to it. With `reserve`, the lines are chosen as if each button had
+ * that text instead (its widest form), so a mark that comes and goes never moves a button to another
+ * line; the buttons are then drawn with their own text, one space apart, from `left`.
+ */
+export function placeButtons(buttons: readonly Button[], width: number, left = 0, reserve?: readonly string[]): PlacedButton[][] {
+  const room = Math.max(1, width - left);
+  const groups: Button[][] = [];
+  let group: Button[] = [];
   let x = left;
-  for (const b of buttons) {
-    const len = Math.min(b.text.length, Math.max(1, width - left));
-    if (line.length && x + len > width) { lines.push(line); line = []; x = left; }
-    line.push({text: b.text.slice(0, len), from: x, to: x + len, intent: b.intent});
+  buttons.forEach((b, i) => {
+    const len = Math.min((reserve?.[i] ?? b.text).length, room);
+    if (group.length && x + len > width) { groups.push(group); group = []; x = left; }
+    group.push(b);
     x += len + 1;
-  }
-  if (line.length) lines.push(line);
-  return lines;
+  });
+  if (group.length) groups.push(group);
+  return groups.map((g) => {
+    let at = left;
+    return g.map((b) => {
+      const text = cutButton(b.text, room);
+      const placed = {text, from: at, to: at + text.length, intent: b.intent};
+      at += text.length + 1;
+      return placed;
+    });
+  });
+}
+
+/**
+ * The answer buttons of approval question `id` laid out from column `left` onto as many lines of
+ * `width` as they need, every option on some line. Each line holds the options it would hold in
+ * their widest form ("[Approve …]"), so a send's mark never moves an option to another line.
+ */
+export function optionLines(lane: Lane, id: number, width: number, left: number, pending: Marks, outcomes: Outcomes, file?: string): PlacedButton[][] {
+  const buttons = optionButtons(lane, id, pending, outcomes, file);
+  return placeButtons(buttons, width, left, buttons.map((b) => (b.intent.type === 'choose' ? `[${b.intent.label} …]` : b.text)));
 }
 
 /**
