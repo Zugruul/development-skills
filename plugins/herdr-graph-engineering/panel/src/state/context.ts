@@ -4,7 +4,9 @@
 // list height and scroll extents.
 
 import {alertLines, alertsFor} from '../model/alerts.js';
-import {detailLines} from '../model/detail-lines.js';
+import {detailLines, reportView} from '../model/detail-lines.js';
+import type {Heading} from '../model/markdown.js';
+import type {ReportDoc} from '../model/report-doc.js';
 import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
 import type {Row} from '../model/rows.js';
@@ -19,6 +21,8 @@ export interface Inputs {
   readonly columns: number;
   readonly paneRows: number;
   readonly listWidth: number;
+  /** The report tab's shown file as read (source/report-reader.ts). */
+  readonly report?: ReportDoc | null;
   readonly rowsFor: (key: {snap: ViewSnapshot; flipped: ReadonlySet<string>; allClosed: boolean; filter: string; width: number}) => readonly Row[];
   /** Real paths for the approval banner (source/real-paths.ts), resolved once per snapshot. */
   readonly real?: ReadonlyMap<string, string>;
@@ -56,10 +60,19 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout};
   const lane = selectedLane(state, base);
   let detail: Extent = NO_EXTENT;
+  let headings: readonly Heading[] = [];
+  const report = inp.report ?? null;
   if (state.mode === 'detail' && lane && layout.detail) {
     const d = layout.detail;
-    detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, -1, {graphView: state.graphView, peers: inp.snap.lanes,
-      real: inp.real ?? new Map<string, string>(), pending: state.pending, outcomes: state.outcomes}).length, rows: detailBodyRows(d.height)};
+    const real = inp.real ?? new Map<string, string>();
+    if (state.tab === 'report') {
+      const view = reportView(lane, d.width, state.fileCursor, report, {real, pending: state.pending, outcomes: state.outcomes});
+      headings = view.headings;
+      detail = {total: view.lines.length, rows: detailBodyRows(d.height)};
+    } else {
+      detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, peers: inp.snap.lanes,
+        real, pending: state.pending, outcomes: state.outcomes}).length, rows: detailBodyRows(d.height)};
+    }
   }
   let popup: Extent = NO_EXTENT;
   const p = state.popup;
@@ -70,6 +83,8 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     popup = {total: pl ? answerLines(pl, p.ref, tw).length : 0, rows: inner - POPUP_FIXED_ROWS.answer - popupChoiceRows(p, inp.lanes, inp.real, inp.columns).length};
   } else if (p?.kind === 'help') {
     popup = {total: helpLines(tw).length, rows: inner - POPUP_FIXED_ROWS.help};
+  } else if (p?.kind === 'outline') {
+    popup = {total: headings.length, rows: inner - POPUP_FIXED_ROWS.outline};
   } else if (p?.kind === 'alerts') {
     popup = {total: alertsPopupLines(alertsAll, state.message, tw).length, rows: inner - POPUP_FIXED_ROWS.alerts};
   } else if (p?.kind === 'stats') {
@@ -77,6 +92,6 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   }
   const statusLine = inp.paneRows - 1;
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
-  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now, ...(inp.real ? {real: inp.real} : {})};
+  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now, report, headings, ...(inp.real ? {real: inp.real} : {})};
 }
 

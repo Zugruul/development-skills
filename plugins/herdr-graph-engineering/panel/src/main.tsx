@@ -15,6 +15,7 @@ import {mockEffects, realEffects} from './source/effects.js';
 import {FILE_SOURCE_DEFAULTS} from './source/file-source.js';
 import {LiveSource} from './source/live-source.js';
 import {MockSource, type ViewSource} from './source/view-source.js';
+import {yamlToJson} from './source/yq.js';
 import {App} from './ui/App.js';
 import {startRenderLog} from './ui/render-log.js';
 
@@ -52,7 +53,7 @@ const source: ViewSource = mock
       registryPath: join(state, 'repos'),
       sessionDir: join(state, 'sessions'),
       ghStatusPath: join(state, 'gh', 'status.json'),
-      sessionToJson: (path) => run('yq', ['-o=json', '.', path]),
+      sessionToJson: (text) => yamlToJson(text),
       pollMs: Number(flag('--poll-ms') ?? FILE_SOURCE_DEFAULTS.pollMs),
       debounceMs: FILE_SOURCE_DEFAULTS.debounceMs,
       watch: !has('--poll-only'),

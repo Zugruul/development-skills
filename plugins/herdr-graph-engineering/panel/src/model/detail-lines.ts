@@ -8,10 +8,14 @@ import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {PR_COLOR, STATUS_COLOR} from './tones.js';
 import type {GateView, GraphNode, Lane} from './types.js';
 import type {DetailTab} from '../state/intent.js';
-import {reportFiles} from './targets.js';
+import {basename, dirname} from 'node:path';
+import {cleanText, MAX_DOC_LINES, renderMarkdown, type Rendered} from './markdown.js';
+import type {ReportDoc} from './report-doc.js';
+import {reportFiles, type ReportFile} from './targets.js';
 import {bannerLines} from './approval.js';
 import {slowNode} from './stats.js';
 import {timeLines} from './time-lines.js';
+import {REPORT_MAX} from '../source/bounded-read.js';
 
 /** The graph tab's view (key t): its node list, or the time view (model/time-lines.ts). */
 export type GraphView = 'nodes' | 'time';
@@ -20,6 +24,8 @@ export type GraphView = 'nodes' | 'time';
 export interface DetailOpts {
   readonly graphView?: GraphView;
   readonly peers?: readonly Lane[];
+  /** The report tab's shown file as read (source/report-reader.ts). */
+  readonly report?: ReportDoc | null;
   /** The report tab's approval banner: real paths (source/real-paths.ts) and the effects' marks. */
   readonly real?: ReadonlyMap<string, string>;
   readonly pending?: ReadonlyMap<string, unknown>;
@@ -113,14 +119,78 @@ function graphLines(lane: Lane, now: string, width: number, opts: DetailOpts = {
   return out;
 }
 
+/** Lines of the report tab above the file's text: the file line (‹ 1/2 › node path) and a blank line. */
+export const REPORT_HEAD = 2;
+
+const KIB = 1024;
+/** "256 KiB", "4.0 GiB": a size for the cut marker. */
+export function bytes(n: number): string {
+  if (n < KIB) return `${n} B`;
+  if (n < KIB ** 2) return `${Math.round(n / KIB)} KiB`;
+  if (n < KIB ** 3) return `${(n / KIB ** 2).toFixed(1)} MiB`;
+  return `${(n / KIB ** 3).toFixed(1)} GiB`;
+}
+
+const isMarkdown = (path: string): boolean => /\.(md|markdown|mdx)$/i.test(path) || !/\.[a-z0-9]{1,8}$/i.test(basename(path));
+
+/** A text that is not Markdown: each line as it is, cut into pieces of the width. */
+function plainLines(text: string, width: number): Line[] {
+  const w = Math.max(4, width);
+  const out: Line[] = [];
+  for (const l of cleanText(text).split('\n')) {
+    if (out.length >= MAX_DOC_LINES) break;
+    if (!l) { out.push([]); continue; }
+    for (let i = 0; i < l.length && out.length < MAX_DOC_LINES; i += w) out.push([seg(l.slice(i, i + w))]);
+  }
+  return out;
+}
+
+const bodies = new WeakMap<object, Map<number, Rendered>>();
+
+/** The shown file's text as lines, once per doc and width (a 256 KiB file renders once, not on each key). */
+function docBody(doc: Extract<ReportDoc, {state: 'ok'}>, width: number): Rendered {
+  let byWidth = bodies.get(doc);
+  if (!byWidth) { byWidth = new Map(); bodies.set(doc, byWidth); }
+  const hit = byWidth.get(width);
+  if (hit) return hit;
+  const r: Rendered = isMarkdown(doc.path) ? renderMarkdown(doc.text, width, {dir: dirname(doc.path)}) : {lines: plainLines(doc.text, width), headings: []};
+  const lines = doc.cut ? [...r.lines, [seg(`… cut at ${bytes(REPORT_MAX)} of ${bytes(doc.size)}; Enter opens the whole file`, 'dim')]] : r.lines;
+  const out = {lines, headings: r.headings};
+  byWidth.set(width, out);
+  return out;
+}
+
+/** The file line: ‹ 1/2 › (arrows only with more than one file), the node, the path (a click opens it). */
+function fileLine(files: readonly ReportFile[], at: number, width: number): Line {
+  const f = files[at] as ReportFile;
+  const place = `${at + 1}/${files.length}`;
+  const head: Seg[] = files.length > 1
+    ? [{...seg('‹', 'blue'), step: -1}, seg(` ${place} `, 'grey'), {...seg('›', 'blue'), step: 1}]
+    : [seg(place, 'grey')];
+  const used = head.reduce((n, s) => n + s.text.length, 0);
+  const node = fit(f.node, Math.max(1, Math.min(12, width - used - 4)));
+  const room = Math.max(1, width - used - node.length - 4);
+  // the path keeps its end (the file name) when it is cut
+  const path = f.path.length <= room ? f.path : `…${f.path.slice(f.path.length - room + 1)}`;
+  return [...head, seg(`  ${node}  `, 'grey'), {...seg(path, 'blue'), open: f.path}];
+}
+
 /**
- * The lane's report files, one line each (a click, or ↑↓ and Enter, opens one): the node, then the path.
- * The file at `cursor` (the detail's keyboard cursor; -1: none) shows › and its path in inverse.
+ * The report tab: the selected file's line (‹ 1/2 › node path), then its text, rendered as
+ * Markdown (another kind of file as plain text). `cursor` is the file cursor (#730); `doc`
+ * the reader's doc, used only when it is the selected file's. Headings are in tab lines.
  */
-function reportLines(lane: Lane, width: number, cursor: number, opts: DetailOpts): Line[] {
-  const files = reportFiles(lane);
+export function reportView(lane: Lane, width: number, cursor: number, doc: ReportDoc | null, opts: DetailOpts = {}): Rendered {
   // the approval banners first (model/approval.ts): the same lines a click is tested against
-  const banner: Line[] = bannerLines(lane, width, opts.real ?? NO_REAL, opts.pending ?? NO_MARKS, opts.outcomes ?? NO_MARKS).map((b): Line => {
+  const banner = reportBanner(lane, width, opts);
+  const view = fileView(lane, width, cursor, doc);
+  if (!banner.length) return view;
+  return {lines: [...banner, ...view.lines], headings: view.headings.map((h) => ({...h, line: h.line + banner.length}))};
+}
+
+/** The approval banners of the report tab as lines (model/approval.ts bannerLines). */
+function reportBanner(lane: Lane, width: number, opts: DetailOpts): Line[] {
+  return bannerLines(lane, width, opts.real ?? NO_REAL, opts.pending ?? NO_MARKS, opts.outcomes ?? NO_MARKS).map((b): Line => {
     if (!b.buttons) return b.text ? [seg(b.text, b.tone, b.bold)] : [];
     const out: Seg[] = [];
     let x = 0;
@@ -131,20 +201,20 @@ function reportLines(lane: Lane, width: number, cursor: number, opts: DetailOpts
     }
     return out;
   });
-  if (!files.length) return [...banner, [seg('No report file recorded yet.', 'grey')]];
-  const pad = Math.min(12, Math.max(...files.map((f) => f.node.length)) + 2);
-  const at = cursor < 0 ? -1 : Math.min(cursor, files.length - 1);
-  return [
-    ...banner,
-    [seg(`${files.length} report file${files.length === 1 ? '' : 's'} · ${at < 0 ? 'a click opens one' : '↑↓ Enter or a click opens one'}`, 'grey')],
-    [],
-    // one line a file, so a click maps to its file (model/targets.ts)
-    ...files.map((f, i): Line => {
-      const node = seg(fit(f.node, pad - 1).padEnd(pad), 'grey');
-      const path = seg(fit(f.path, Math.max(1, width - pad)), 'blue');
-      return i === at ? [seg(`›${fit(f.node, Math.max(1, pad - 2)).padEnd(pad - 1)}`, 'fg'), {...path, inverse: true}] : [node, path];
-    }),
-  ];
+}
+
+/** The selected file's line, then its text; headings in these lines. */
+function fileView(lane: Lane, width: number, cursor: number, doc: ReportDoc | null): Rendered {
+  const files = reportFiles(lane);
+  if (!files.length) return {lines: [[seg('No report file recorded yet.', 'grey')]], headings: []};
+  const at = Math.max(0, Math.min(cursor, files.length - 1));
+  const file = files[at] as ReportFile;
+  const head: Line[] = [fileLine(files, at, width), []];
+  const name = basename(file.path);
+  if (!doc || doc.path !== file.path || doc.state === 'reading') return {lines: [...head, [seg(`reading ${name} …`, 'grey')]], headings: []};
+  if (doc.state === 'error') return {lines: [...head, ...fitSegs([seg(`could not read ${name}: ${doc.reason}`, 'red')], width, 2)], headings: []};
+  const body = docBody(doc, width);
+  return {lines: [...head, ...body.lines], headings: body.headings.map((h) => ({...h, line: h.line + REPORT_HEAD}))};
 }
 
 function activityLines(lane: Lane, width: number): Line[] {
@@ -174,10 +244,10 @@ function infoLines(lane: Lane, now: string, width: number): Line[] {
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
 
-export function detailLines(lane: Lane, tab: DetailTab, now: string, width: number, fileCursor = -1, opts: DetailOpts = {}): Line[] {
+export function detailLines(lane: Lane, tab: DetailTab, now: string, width: number, fileCursor = 0, opts: DetailOpts = {}): Line[] {
   switch (tab) {
     case 'graph': return graphLines(lane, now, width, opts);
-    case 'report': return reportLines(lane, width, fileCursor, opts);
+    case 'report': return reportView(lane, width, fileCursor, opts.report ?? null, opts).lines as Line[];
     case 'activity': return activityLines(lane, width);
     case 'info': return infoLines(lane, now, width);
   }

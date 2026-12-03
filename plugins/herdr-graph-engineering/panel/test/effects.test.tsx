@@ -1,6 +1,7 @@
 // The real effects: each one runs its command with a stub herdr and stub scripts that
 // record their calls; a slow stub (2 s) never delays a key's frame.
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -94,6 +95,38 @@ test('open URL: the opener exits 0 → done; missing → not found; exit 3 → f
   stub(join(bin, 'browser-slow'), 'browser-slow', 'sleep 2');
   const slow = await realEffects({scriptsDir: scripts, sessionDir: sessions, env: {...env, GRAPH_BROWSER: join(bin, 'browser-slow')}, openerWindowMs: 150}).run({type: 'openUrl', url});
   assert.deepEqual(slow, ok(`opened ${url} (the opener still runs)`));
+});
+
+test('open file URL: a FIFO or a folder is refused before the opener; a regular file opens; a remote or broken file URL is refused', async () => {
+  const files = join(root, 'files');
+  mkdirSync(files, {recursive: true});
+  const pipe = join(files, 'pipe');
+  execFileSync('mkfifo', [pipe]);
+  const plain = join(files, 'report.md');
+  writeFileSync(plain, '# r\n');
+  reset();
+  assert.deepEqual(await fx.run({type: 'openUrl', url: `file://${pipe}`}), bad(`could not open file://${pipe}: not a regular file`));
+  assert.deepEqual(await fx.run({type: 'openUrl', url: `file://${files}`}), bad(`could not open file://${files}: not a regular file`));
+  assert.deepEqual(await fx.run({type: 'openUrl', url: `file://${files}/gone.md`}), bad(`could not open file://${files}/gone.md: no such file`));
+  assert.deepEqual(await fx.run({type: 'openUrl', url: 'file://other-host/etc/passwd'}), bad('could not open file://other-host/etc/passwd: not a local file URL'));
+  assert.deepEqual(await fx.run({type: 'openUrl', url: 'file://%2Fbad%00'}), bad('could not open file://%2Fbad%00: not a local file URL'));
+  assert.deepEqual(recorded(), [], 'the opener never ran');
+  assert.deepEqual(await fx.run({type: 'openUrl', url: `file://${plain}`}), ok(`opened file://${plain}`));
+  assert.deepEqual(recorded(), [`browser file://${plain}`]);
+});
+
+test('open ~/ path: ~ is the home folder for the check and the opener; the footer line shows no control character', async () => {
+  const home = join(root, 'home');
+  mkdirSync(join(home, 'reports'), {recursive: true});
+  writeFileSync(join(home, 'reports', 'b.md'), '# b\n');
+  const fxh = realEffects({scriptsDir: scripts, sessionDir: sessions, env: {...env, HOME: home}});
+  reset();
+  assert.deepEqual(await fxh.run({type: 'openUrl', url: '~/reports/b.md'}), ok('opened ~/reports/b.md'));
+  assert.deepEqual(recorded(), [`browser ${join(home, 'reports', 'b.md')}`]);
+  assert.deepEqual(await fxh.run({type: 'openUrl', url: '~/reports'}), bad('could not open ~/reports: not a regular file'));
+  const odd = await fxh.run({type: 'openUrl', url: 'https://x.y/\x1b[31m\x07z'});
+  assert.ok(!/[\x00-\x1f\x7f]/.test(odd.message), JSON.stringify(odd.message));
+  assert.deepEqual(recorded().slice(1), ['browser https://x.y/\x1b[31m\x07z'], 'the opener gets the URL as written');
 });
 
 test('answer: herdr agent prompt to the orchestrator; a failed prompt is a failure', async () => {
