@@ -135,10 +135,15 @@ check "an unconfirmed creation blocks the close" "creation not confirmed: tab" "
 st_ lane own --repo "$S_REPO" --lane inv --kind tab --entry 1 --failed "not made" >/dev/null
 st_ lane own --repo "$S_REPO" --lane inv --kind tab --id t-inv --workspace w1 >/dev/null
 sagents '{"tabs": {"t-inv": {"tab_id": "t-inv", "workspace_id": "w1"}}}'
+st_ lane ask --repo "$S_REPO" --lane inv --kind cleanup --text "Cleanup inv: remove its worktree?" >/dev/null 2>&1
+st_ lane ask --repo "$S_REPO" --lane inv --kind close --text "Close inv?" >/dev/null 2>&1
 out="$(st_ engine close --repo "$S_REPO" --lane inv --yes 2>&1)"; rc=$?
 check_rc "the user's yes: closed" 0 "$rc"
 check "its owned tab was closed" "tab close t-inv" "$(cat "$S_TMP/calls.log")"
 check "the lane is closed" "closed" "$(sl inv .state)"
+check "Item 3: the close withdraws every open question of the lane" "0" "$(sl inv '[.questions[] | select(.answer == null)] | length')"
+check "each with its reason" "the lane closed the lane closed" "$(sl inv '[.questions[] | select(.withdrawn == true) | .withdrawn_reason] | join(" ")')"
+check "and no open question line is left" "none" "$(sl inv 'if (.question // "") == "" then "none" else .question end')"
 check "the permission is recorded" "close: the user said yes" "$(sl inv '.history[]')"
 
 echo "== settle: an open pull request keeps the lane open =="
