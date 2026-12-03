@@ -241,21 +241,43 @@ repo_list() {
     fi
 }
 
-# migrate_dir DIR REPO: every lane file without .state in DIR (open) and DIR/closed
+# migrate_dir DIR REPO: every lane file without .state in DIR (open) and DIR/closed. Each file is
+# read through read_json's cache, and one jq judges them all (a folder holds many closed lanes).
 migrate_dir() {
-    local d="$1" r="$2" f n
+    local d="$1" r="$2" f n j o fs=() verdicts v k=0
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
-        n="$(basename "$f" .yaml)"
+        n="${f##*/}"; n="${n%.yaml}"
         [ -z "$lane" ] || [ "$n" = "$lane" ] || continue
-        # no state yet, the old status writer's keys (OLD_KEYS_YQ), or an agent node stored
-        # done with result fail in an open lane (PR #651): migrated once
-        [ -z "$(yq -r '.state // ""' "$f" 2>/dev/null)" ] || yq -e "$OLD_KEYS_YQ" "$f" >/dev/null 2>&1 ||
-            { [ "${f%/*}" = "$d" ] && yq -e "$OLD_FAIL_YQ" "$f" >/dev/null 2>&1; } || continue  # migrated once
+        fs+=("$f")
+    done
+    [ ${#fs[@]} -gt 0 ] || return 0
+    # no state yet, the old status writer's keys (OLD_KEYS_YQ), or an agent node stored done with
+    # result fail in an open lane (PR #651): migrated once. One line per file: m (migrate) or -.
+    # The records go straight to jq (a string that grew by each lane was quadratic)
+    verdicts="$(for f in "${fs[@]}"; do
+            o=0; [ "${f%/*}" != "$d" ] || o=1
+            # a file that cannot be read goes on to the check below
+            if j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ]; then printf '{"o":%s,"j":%s}\n' "$o" "$j"
+            else printf '{"bad":true}\n'; fi
+        done | jq -r "try (if .bad then \"m\" else .o as \$open | .j
+        | if type != \"object\" or (.state // \"\") == \"\" or ($OLD_KEYS_YQ) or (\$open == 1 and ($OLD_FAIL_YQ)) then \"m\" else \"-\" end end) catch \"-\"" 2>/dev/null)"
+    # a stream jq could not read to its end (a file of two YAML documents): one jq per file
+    if [ "$(printf '%s\n' "$verdicts" | grep -c .)" -ne ${#fs[@]} ]; then
+        verdicts="$(for f in "${fs[@]}"; do
+            o=0; [ "${f%/*}" != "$d" ] || o=1
+            v="$(read_json "$f" 2>/dev/null | jq -r --argjson open "$o" "if type != \"object\" or (.state // \"\") == \"\" or ($OLD_KEYS_YQ) or (\$open == 1 and ($OLD_FAIL_YQ)) then \"m\" else \"-\" end" 2>/dev/null | head -1)"
+            echo "${v:-m}"
+        done)"
+    fi
+    while IFS= read -r v; do
+        f="${fs[$k]:-}"; k=$((k + 1))
+        [ -n "$f" ] && [ "$v" = m ] || continue
+        n="${f##*/}"; n="${n%.yaml}"
         yq -e '.' "$f" >/dev/null 2>&1 || continue
         if [ "${f%/*}" = "$d" ]; then lane_sh migrate --repo "$r" --lane "$n"
         else lane_sh migrate --repo "$r" --lane "$n" --closed; fi
-    done
+    done <<<"$verdicts"
 }
 
 # E.1 The lane's own pull request, read for that lane only from the facts cache: the recorded one
@@ -268,10 +290,11 @@ migrate_dir() {
 # GraphQL query per repository per cycle, from the timer); the tick itself never calls gh.
 # gh_cache_load REPO sets GH_CACHE; cache_pr URL prints the cached pull request (this repository's
 # by number, another's by URL) or nothing; cache_stale prints why the facts are stale, or nothing.
-GH_CACHE="{}"
+GH_CACHE="{}" GH_NWO=""
 gh_cache_load() { # repo
     GH_CACHE="$(jq -c 'objects' "$(lane_dir "$1")/gh-facts.json" 2>/dev/null)" || GH_CACHE="{}"
     [ -n "$GH_CACHE" ] || GH_CACHE="{}"
+    GH_NWO="$(jq -r '.repo // ""' <<<"$GH_CACHE")"
 }
 cache_pr() { # url
     jq -c --arg u "$1" '($u | capture("github\\.com/(?<o>[^/]+/[^/]+)/pull/(?<k>[0-9]+)")) as $m
@@ -314,17 +337,25 @@ bot_facts() {
             v="$(jq -c --arg b "$b" --argjson x "$res" '.[$b] = $x' <<<"$v")"
         done
     fi
-    lane_sh facts --repo "$r" --lane "$(basename "$f" .yaml)" --key bots --value "$v" >/dev/null
+    facts_write "$r" "$(basename "$f" .yaml)" bots "$v" "$f"
+}
+
+# facts_write REPO LANE KEY VALUE FILE: lane.sh facts, only when the lane file does not hold these
+# facts already (lane.sh would write nothing then): a tick writes the same facts again for most lanes
+facts_write() {
+    read_json "$5" 2>/dev/null | jq -e --arg k "$3" --argjson v "$4" '(.facts // {})[$k] == $v' >/dev/null 2>&1 && return 0
+    lane_sh facts --repo "$1" --lane "$2" --key "$3" --value "$4" >/dev/null
 }
 
 own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own one is found)
-    local r="$1" f="$2" lj n url branch created out nwo found err="" stale
+    local r="$1" f="$2" lj n st pst url branch created out nwo found err="" stale
     lj="$(read_json "$f")" || return 0
-    n="$(jq -r .lane <<<"$lj")"
-    [ "$(jq -r '.state // ""' <<<"$lj")" != closed ] || return 0
-    [ "$(jq -r '.facts.pr.state // ""' <<<"$lj")" != MERGED ] || return 0
-    url="$(jq -r "$PR_JQ" <<<"$lj")" branch="$(jq -r '.branch // ""' <<<"$lj")" created="$(jq -r '.created // ""' <<<"$lj")"
-    nwo="$(jq -r '.repo // ""' <<<"$GH_CACHE")"
+    # the fields in one jq (a unit separator: read would merge the tabs around an empty field)
+    IFS=$'\x1f' read -r n st pst url branch created < <(jq -r "[.lane, (.state // \"\"), (.facts.pr.state // \"\"), ($PR_JQ), (.branch // \"\"), (.created // \"\")]
+        | map(tostring | gsub(\"[\\u001f\\n]\"; \" \")) | join(\"\\u001f\")" <<<"$lj" 2>/dev/null)
+    [ "$st" != closed ] || return 0
+    [ "$pst" != MERGED ] || return 0
+    nwo="$GH_NWO"
     [ -n "$nwo" ] || err="$NO_FACTS"
     found=""
     if [ -z "$err" ] && [ -n "$url" ]; then
@@ -361,14 +392,14 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
     case "$err" in "" | "no GitHub facts yet for "*) [ -z "$stale" ] || err="$stale" ;; esac
     if [ -n "$err" ]; then
         # the last known facts stay visible, marked unknown: nothing moves on them
-        lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c --arg e "$err" --argjson c "${found:-null}" '($c // .facts.pr // {}) | del(.createdAt, .reviews, .updatedAt) + {error: $e}' <<<"$lj")" >/dev/null
+        facts_write "$r" "$n" pr "$(jq -c --arg e "$err" --argjson c "${found:-null}" '($c // .facts.pr // {}) | del(.createdAt, .reviews, .updatedAt) + {error: $e}' <<<"$lj")" "$f"
     elif [ -n "$found" ]; then
-        lane_sh facts --repo "$r" --lane "$n" --key pr --value "$(jq -c 'del(.createdAt, .reviews, .updatedAt)' <<<"$found")" >/dev/null
+        facts_write "$r" "$n" pr "$(jq -c 'del(.createdAt, .reviews, .updatedAt)' <<<"$found")" "$f"
         [ "$(jq -r .state <<<"$found")" = MERGED ] || bot_facts "$r" "$f" "$found"
     elif [ -n "$(jq -r '.facts.pr.error // ""' <<<"$lj")" ]; then
         # the facts are read and the lane has no pull request of its own (a review lane, whose
         # reviewed PR is a mentioned one; a branch not pushed yet): an old error no longer holds
-        lane_sh facts --repo "$r" --lane "$n" --key pr --value '{}' >/dev/null
+        facts_write "$r" "$n" pr '{}' "$f"
     fi
     mentioned "$r" "$f"
 }
@@ -391,7 +422,7 @@ mentioned() { # repo file: each pull request URL the lane holds that is not its 
         fi
         facts="$(jq -c --argjson o "$out" '. + [$o]' <<<"$facts")"
     done <<<"$urls"
-    lane_sh facts --repo "$r" --lane "$n" --key mentioned --value "$facts" >/dev/null
+    facts_write "$r" "$n" mentioned "$facts" "$f"
 }
 
 # J.5 Old resources: the first tick that can read Herdr drops each unconfirmed entry a successful
@@ -1198,6 +1229,8 @@ write_view() {
     local d="$1" r="$2" f e bad="" tmp
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
+        # a map (read_json's cache) is readable; anything else is asked of yq, as before
+        case "$(read_json "$f" 2>/dev/null | head -c1)" in "{") continue ;; esac
         yq -e '.' "$f" >/dev/null 2>&1 && continue
         e="$(jq -cn --arg l "$(basename "$f" .yaml)" --arg root "$r" --arg err "$(yq -e '.' "$f" 2>&1 >/dev/null | head -1)" \
             '{view_version: 1, lane: $l, root: $root, section: "not migrated", error: "not migrated: \($err)", nodes: [], attention: [], prs: []}')"
@@ -1210,13 +1243,48 @@ write_view() {
 
 # the open lanes of a folder in queue order: priority, then queued_at (else created), then name
 ordered() {
-    local d="$1" f
+    local d="$1" f n j out
+    ls "$d"/*.yaml >/dev/null 2>&1 || return 0
+    # read_json's cache: one jq for the folder, not one yq and one jq per lane
+    if out="$(for f in "$d"/*.yaml; do
+            [ -f "$f" ] || continue
+            n="${f##*/}"
+            [ -z "$lane" ] || [ "${n%.yaml}" = "$lane" ] || continue
+            j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ] || continue
+            printf '{"f":%s,"j":%s}\n' "$(json_text "$f")" "$j"
+        done | jq -rs 'map(.j as $l | select($l | type == "object") | {p: ($l.priority // ""), q: ($l.queued_at // $l.created // ""), n: $l.lane, f})
+        | sort_by([({emergency: 0, high: 1, low: 3}[.p] // 2), .q, .n]) | .[].f' 2>/dev/null)"; then
+        [ -z "$out" ] || printf '%s\n' "$out"
+        return 0
+    fi
+    # a stream jq could not read (a file of two YAML documents): each file by itself, as before
     for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
         [ -z "$lane" ] || [ "$(basename "$f" .yaml)" = "$lane" ] || continue
         yq -o=json '{"p": (.priority // ""), "q": (.queued_at // .created // ""), "n": .lane}' "$f" 2>/dev/null |
             jq -c --arg f "$f" '. + {f: $f}'
     done | jq -rs 'sort_by([({emergency: 0, high: 1, low: 3}[.p] // 2), .q, .n]) | .[].f'
+}
+
+# closed_unsettled DIR: each lane file in DIR/closed whose state is not closed yet (one that cannot be
+# read too), in name order. A folder holds many closed lanes: read_json's cache and one jq for them all.
+closed_unsettled() {
+    local d="$1" f n j out
+    ls "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
+    out="$(for f in "$d"/closed/*.yaml; do
+            [ -f "$f" ] || continue
+            n="${f##*/}"
+            [ -z "$lane" ] || [ "${n%.yaml}" = "$lane" ] || continue
+            if j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ]; then printf '{"f":%s,"j":%s}\n' "$(json_text "$f")" "$j"
+            else printf '{"f":%s,"bad":true}\n' "$(json_text "$f")"; fi
+        done | jq -r 'select(.bad or ((try (.j.state // "") catch "") | tostring) != "closed") | .f' 2>/dev/null)" ||
+        out="$(for f in "$d"/closed/*.yaml; do
+            [ -f "$f" ] || continue
+            [ -z "$lane" ] || [ "$(basename "$f" .yaml)" = "$lane" ] || continue
+            [ "$(yq -r '.state // ""' "$f" 2>/dev/null)" != closed ] || continue
+            printf '%s\n' "$f"
+        done)"
+    [ -z "$out" ] || printf '%s\n' "$out"
 }
 
 build() { # repo: $VIEW for it
@@ -1228,6 +1296,7 @@ tick() {
     local r d
     while IFS= read -r r; do
         [ -n "$r" ] || continue
+        memo_repo "$r"
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
         # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
@@ -1257,7 +1326,7 @@ tick() {
 over_budget() { [ $((SECONDS - ${TICK_T0:-$SECONDS})) -ge "$(( ${HERDR_GRAPH_TICK_BUDGET:-60} > 0 ? ${HERDR_GRAPH_TICK_BUDGET:-60} : 1 ))" ]; }
 
 tick_repo() { # repo dir
-    local r="$1" d="$2" f x lanes left="" acted=0 out ticked=""
+    local r="$1" d="$2" f x all lanes left="" acted=0 out ticked=""
     out="$(mktemp "$d/.tick-out.XXXXXX" 2>/dev/null)" || out=/dev/stdout
     {
         migrate_dir "$d" "$r" >/dev/null
@@ -1265,21 +1334,23 @@ tick_repo() { # repo dir
         MOVED=0 RECORDED=""
         # the pull request facts from the cache (ghfacts.sh): no gh call, so every tick reads them
         gh_cache_load "$r"
+        # the queue order once: a pull request fact changes no priority, queued_at or created
+        all="$(ordered "$d")"
         while IFS= read -r f; do
             [ -n "$f" ] && [ -f "$f" ] && own_pr "$r" "$f"
-        done < <(ordered "$d")
+        done <<<"$all"
         build "$r"
         # a time budget per run: the next run, which the again flag starts, takes only the lanes it left
-        lanes="$(ordered "$d")"
+        lanes="$all"
         if [ -s "$d/.tick-next" ]; then
-            lanes="$(grep -Fxf "$d/.tick-next" <<<"$lanes")" || lanes="$(ordered "$d")"
+            lanes="$(grep -Fxf "$d/.tick-next" <<<"$lanes")" || lanes="$all"
         fi
         rm -f "$d/.tick-next"
         # at least one lane each run, so the runs always end
         TICK_T0=$SECONDS acted=0
         while IFS= read -r f; do
             [ -n "$f" ] && [ -f "$f" ] || continue
-            yq -e '.state' "$f" >/dev/null 2>&1 || continue
+            read_json "$f" 2>/dev/null | jq -e '.state' >/dev/null 2>&1 || continue
             if [ "$acted" -gt 0 ] && over_budget; then left="$left$f"$'\n'; continue; fi
             acted=1
             ticked="$ticked$(basename "$f" .yaml)"$'\n'
@@ -1290,12 +1361,10 @@ tick_repo() { # repo dir
             : >"$d/.tick-again"
             while IFS= read -r f; do [ -z "$f" ] || printf 'WAIT %s tick budget of %ss spent; next: the next run\n' "$(basename "$f" .yaml)" "${HERDR_GRAPH_TICK_BUDGET:-60}"; done <<<"$left"
         fi
-        for f in "$d"/closed/*.yaml; do
-            [ -f "$f" ] || continue
-            [ -z "$lane" ] || [ "$(basename "$f" .yaml)" = "$lane" ] || continue
-            [ "$(yq -r '.state // ""' "$f" 2>/dev/null)" != closed ] || continue
+        while IFS= read -r f; do
+            [ -n "$f" ] && [ -f "$f" ] || continue
             reconcile "$r" "$d" "$f" 1
-        done
+        done < <(closed_unsettled "$d")
         sweep_spaces "$d"
         [ "$no_gh" -eq 1 ] || land "$r" "$d"
         [ "$MOVED" -eq 0 ] || build "$r"
@@ -1646,7 +1715,7 @@ start_node() {
     done
     # an agent the engine did not start, working in this checkout: never a second writer
     if [ "$(jq -r '.adopted // false' <<<"$lj")" != true ]; then
-        live="$(jq -r --arg c "$co" --arg w "$ws" --argjson l "$lj" '[(.result.agents // .agents // [])[]?
+        live="$(jq -r --arg c "$co" --arg w "$ws" --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | [(.result.agents // .agents // [])[]?
             | select(if $c != "" then ((.cwd // "") == $c) or ((.cwd // "") | startswith($c + "/")) else ((.pane_id // "") | startswith($w + ":")) end)
             | select(.name as $a | .pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and ((.pane // "") == "" or .pane == $p) and .status == "owned") | not)
             # an agent with this node'"'"'s engine name (kind-lane-node) is adopted or replaced below
@@ -1674,7 +1743,7 @@ start_node() {
     # in its pane (a working or blocked one is a WAIT); Herdr refuses a second agent with the same name (agent_name_taken)
     # only the node's own previous agent: the lane owns it and the node ran with it last (.nodes[node].agent)
     local mine
-    mine="$(jq -r --arg a "$name" --argjson l "$lj" --arg n "$node" '[(.result.agents // .agents // [])[]? | select(.name == $a) | select(($l.nodes[$n].agent // "") == $a)
+    mine="$(jq -r --arg a "$name" --slurpfile lf <(printf '%s' "$lj") --arg n "$node" '$lf[0] as $l | [(.result.agents // .agents // [])[]? | select(.name == $a) | select(($l.nodes[$n].agent // "") == $a)
         | select(.pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and .status == "owned" and ((.pane // "") == "" or .pane == $p)))][0].pane_id // ""' <<<"$agents")"
     # an agent of that name the lane does not own (started or briefed outside engine.sh start): first
     # recorded as the lane's (lane.sh own), then adopted when it works in the lane checkout (else in
@@ -1684,7 +1753,7 @@ start_node() {
     if [ -z "$mine" ]; then
         # this node's engine name of any kind (kind-lane-node), not owned by the lane: the second-writer
         # check above let it pass, so it is settled here
-        IFS=$'\x1f' read -r fname fpane fcwd fkind < <(jq -r --arg a "$name" --argjson en "$enames" --argjson l "$lj" '
+        IFS=$'\x1f' read -r fname fpane fcwd fkind < <(jq -r --arg a "$name" --argjson en "$enames" --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l |
             [(.result.agents // .agents // [])[]? | select(.name == $a or (.name | IN($en[])))
              | select(.name as $x | .pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $x and .status == "owned" and ((.pane // "") == "" or .pane == $p)) | not)]
             | (map(select(.name == $a)) + .)[0] // empty
@@ -1708,7 +1777,7 @@ start_node() {
         # chat is another run's): disposed of by the prune rules (a working or blocked one is a WAIT),
         # then a fresh one starts; never a final refusal
         if [ -z "$mine" ] && [ -z "$fpane" ]; then
-            IFS=$'\x1f' read -r fpane fent < <(jq -r --arg a "$name" --argjson l "$lj" '[(.result.agents // .agents // [])[]? | select(.name == $a)
+            IFS=$'\x1f' read -r fpane fent < <(jq -r --arg a "$name" --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | [(.result.agents // .agents // [])[]? | select(.name == $a)
                 | .pane_id as $p | ([($l.owned // [])[] | select(.kind == "agent" and .name == $a and .status == "owned" and ((.pane // "") == "" or .pane == $p)) | .n][0]) as $e
                 | select($e != null) | [(.pane_id // ""), ($e | tostring)] | join("\u001f")][0] // empty' <<<"$agents")
             if [ -n "$fpane" ] && [ -n "$fent" ]; then
@@ -2270,22 +2339,47 @@ sweep_spaces() {
     command -v herdr >/dev/null 2>&1 || return 0
     ls "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
     wl="$(herdr workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || return 0
+    while IFS=$'\t' read -r n ws; do
+        [ -n "$n" ] && [ -n "$ws" ] || continue
+        f="$d/closed/$n.yaml"
+        # an open lane that records it owns it
+        mine=0
+        for o in "$d"/*.yaml; do
+            [ -f "$o" ] || continue
+            W="$ws" yq -e '(.owned // [])[] | select((.kind == "workspace" or .kind == "worktree") and .workspace == strenv(W) and .status == "owned")' "$o" >/dev/null 2>&1 && { mine=1; break; }
+        done
+        [ "$mine" -eq 0 ] || continue
+        out="$(space_close "$(read_json "$f")" "$ws")" || { printf 'WAIT %s workspace %s left open: %s\n' "$n" "$ws" "$out"; continue; }
+        [ "$out" != closed ] || printf 'DID %s closed workspace %s left open by the closed lane\n' "$n" "$ws"
+    done < <(closed_spaces "$d" "$wl")
+}
+
+# closed_spaces DIR WORKSPACE-LIST: "lane TAB workspace" for each workspace a closed lane of DIR
+# recorded (workspace or worktree entry, owned or released) that the list still shows, in lane
+# name order. One jq for every closed lane (read_json's cache); a stream jq cannot read (a lane
+# file of two YAML documents) takes one yq per lane, as before.
+SPACES_JQ='[(.owned // [])[] | select((.kind == "workspace" or .kind == "worktree") and (.status == "owned" or .status == "released")) | .workspace // ""] | unique | .[]'
+closed_spaces() {
+    local d="$1" wl="$2" f n j out ws
+    ls "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
+    if out="$(for f in "$d"/closed/*.yaml; do
+            [ -f "$f" ] || continue
+            n="${f##*/}"; n="${n%.yaml}"
+            j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ] || continue
+            printf '{"n":%s,"j":%s}\n' "$(json_text "$n")" "$j"
+        done | jq -r --slurpfile w <(printf '%s' "$wl") '.n as $n | (try (.j | '"$SPACES_JQ"') catch empty)
+        | select(. != "") | select(. as $ws | any($w[0].result.workspaces[]; .workspace_id == $ws)) | [$n, .] | @tsv' 2>/dev/null)"; then
+        [ -z "$out" ] || printf '%s\n' "$out"
+        return 0
+    fi
     for f in "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
-        n="$(basename "$f" .yaml)"
+        n="${f##*/}"; n="${n%.yaml}"
         while IFS= read -r ws; do
             [ -n "$ws" ] || continue
             jq -e --arg w "$ws" 'any(.result.workspaces[]; .workspace_id == $w)' >/dev/null <<<"$wl" || continue
-            # an open lane that records it owns it
-            mine=0
-            for o in "$d"/*.yaml; do
-                [ -f "$o" ] || continue
-                W="$ws" yq -e '(.owned // [])[] | select((.kind == "workspace" or .kind == "worktree") and .workspace == strenv(W) and .status == "owned")' "$o" >/dev/null 2>&1 && { mine=1; break; }
-            done
-            [ "$mine" -eq 0 ] || continue
-            out="$(space_close "$(read_json "$f")" "$ws")" || { printf 'WAIT %s workspace %s left open: %s\n' "$n" "$ws" "$out"; continue; }
-            [ "$out" != closed ] || printf 'DID %s closed workspace %s left open by the closed lane\n' "$n" "$ws"
-        done < <(yq -r '[(.owned // [])[] | select((.kind == "workspace" or .kind == "worktree") and (.status == "owned" or .status == "released")) | .workspace // ""] | unique | .[]' "$f" 2>/dev/null)
+            printf '%s\t%s\n' "$n" "$ws"
+        done < <(yq -r "$SPACES_JQ" "$f" 2>/dev/null)
     done
 }
 

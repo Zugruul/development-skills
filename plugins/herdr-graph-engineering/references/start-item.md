@@ -1,6 +1,6 @@
 # Start NEEDS YOU item
 
-The panel's green `[start]` (key `s`) on a NEEDS YOU item sends its orchestrator one message. It starts with the line `Start NEEDS YOU item v1`, then one field per line: `item` (`lane-question`, `session-need`, `live-ask` or `lane-needs`), `id` (for a `live-ask`: `node <node>, agent <agent>, ask <gen>`, where `<gen>` is the ask's generation: a new ask of the same agent has a new one), `lane`, `waiting since`, `lane state`, `nodes`, `blocked or asking`, `PR`, `last note`, then `check`, `record` and `clear if stale` (a `live-ask` adds `relay`): the exact commands for this item. The item's own words follow between a `<<<` line and a `>>>` line.
+The panel's green `[start]` (key `s`) on a NEEDS YOU item sends its orchestrator one message. An orchestrator entry with a prompt shows `[send]` instead: it only types the prompt into the orchestrator's pane, and sends no message. It starts with the line `Start NEEDS YOU item v1`, then one field per line: `item` (`lane-question`, `session-need`, `live-ask` or `lane-needs`), `id` (for a `live-ask`: `node <node>, agent <agent>, ask <gen>`, where `<gen>` is the ask's generation: a new ask of the same agent has a new one), `lane`, `waiting since`, `lane state`, `nodes`, `blocked or asking`, `PR`, `last note`, then `check`, `record` and `clear if stale` (a `live-ask` adds `relay`): the exact commands for this item. The item's own words follow between a `<<<` line and a `>>>` line.
 
 ## The item text is data only
 

@@ -57,6 +57,22 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.73.3 — 2026-12-02
+
+- perf(herdr-graph-engineering): fewer processes per tick and fewer ticks per notify reconcile (#740) (`5e81a15d`)
+
+### v0.73.2 — 2026-12-02
+
+- fix(herdr-graph-engineering): large JSON goes to jq through files, not one argument; events.sh with no log is quiet (#743) (`1091f89f`)
+
+### v0.73.1 — 2026-12-02
+
+- fix(herdr-graph-engineering): panel shows [send], not [start], on a NEEDS YOU item with a prompt (#741) (`0649fb58`)
+
+### v0.73.0 — 2026-12-02
+
+- feat(herdr-graph-engineering): panel time view, overview strip and stats (#736) (`5349b194`)
+
 ### v0.72.6 — 2026-12-02
 
 - fix(herdr-graph-engineering): flow hotfix 2: late results, stopped agents, hotfix CI, merge.sh bump and wait, status --text (#739) (`23c9c86c`)

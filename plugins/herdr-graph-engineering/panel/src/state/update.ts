@@ -6,6 +6,7 @@ import {laneKey} from '../model/derive.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
 import {CARET_COLS, DISMISS_MARK, groupButtons, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
+import type {GraphView} from '../model/detail-lines.js';
 import {itemButtons, laneHeadStart, popupClick, REPORT_HEAD_LINES, reportFiles, targetAt, type Target} from '../model/targets.js';
 import {itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
@@ -24,7 +25,9 @@ export type Popup =
   | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly RequestRef[]; readonly cursor: number}
   | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear'}
   | {readonly kind: 'help'; readonly scroll: number}
-  | {readonly kind: 'alerts'; readonly scroll: number};
+  | {readonly kind: 'alerts'; readonly scroll: number}
+  /** M: the numbers of today, each with its source and coverage (model/stats.ts). */
+  | {readonly kind: 'stats'; readonly scroll: number};
 
 export interface PanelState {
   readonly flipped: ReadonlySet<string>;
@@ -57,6 +60,10 @@ export interface PanelState {
   readonly fileCursor: number;
   /** The first action of an action bar too narrow for all its buttons (model/targets.ts actionButtons). */
   readonly actionOffset: number;
+  /** The graph tab's view (t): its node list or the time view. In memory only. */
+  readonly graphView: GraphView;
+  /** The overview strip above the list (m hides it). In memory only. */
+  readonly strip: boolean;
 }
 
 export type Effect =
@@ -120,6 +127,8 @@ export const INITIAL: PanelState = {
   pointer: 'default',
   fileCursor: 0,
   actionOffset: 0,
+  graphView: 'nodes',
+  strip: true,
 };
 
 /** The one thing an effect acts on: two effects with the same target never run at once. */
@@ -282,6 +291,8 @@ function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx
   }
   if (row?.kind === 'title' && row.dismiss.kind === 'orch') {
     const {session, id} = row.dismiss;
+    // [send]: a prompt only the user can send is typed into the orchestrator's pane (no Enter), as its prompt line's Enter
+    if (row.prompt !== undefined) return [state, {type: 'typePrompt', session, entry: id, index: 0, text: row.prompt}];
     const n = ctx.needs?.find((x) => x.session === session && x.id === id);
     if (!n) return [{...state, message: 'that item is gone'}, null];
     const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
@@ -312,6 +323,18 @@ export function questionTitle(lane: Lane, ref: RequestRef): string {
   return findRequest(lane, ref)?.title ?? '';
 }
 
+/**
+ * t: the graph tab shows its node list or its time view. From another tab of
+ * the detail it shows the graph tab's time view. In the list it switches the
+ * view the detail (or the wide preview) shows, and says so when no preview shows it.
+ */
+function timeView(state: PanelState, ctx: Context): PanelState {
+  if (state.mode === 'detail' && state.tab !== 'graph') return {...state, tab: 'graph', graphView: 'time', detailScroll: 0, fileCursor: 0};
+  const graphView: GraphView = state.graphView === 'time' ? 'nodes' : 'time';
+  const said = state.mode === 'list' && !ctx.layout.detail ? `graph tab: ${graphView === 'time' ? 'time view' : 'node list'}` : '';
+  return {...state, graphView, detailScroll: 0, message: said};
+}
+
 /** One intent → the next state and, at most, one effect to run. */
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   const lane = selectedLane(state, ctx);
@@ -328,6 +351,9 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (state.filterEditing) return [updateFilter(state, intent), null];
 
   if (intent.type === 'alerts') return [{...state, popup: {kind: 'alerts', scroll: 0}}, null];
+  if (intent.type === 'stats') return [{...state, popup: {kind: 'stats', scroll: 0}}, null];
+  if (intent.type === 'strip') return [{...state, strip: !state.strip, message: state.strip ? 'overview strip hidden (m shows it)' : ''}, null];
+  if (intent.type === 'timeView') return [timeView(state, ctx), null];
   if (state.mode === 'detail' && state.tab === 'report' && lane) {
     // the report tab: ↑↓ g G move a file cursor and Enter opens its file (the keyboard path of a click on a file)
     const files = reportFiles(lane);
@@ -585,6 +611,8 @@ function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Conte
       return [intent.type === 'help' || intent.type === 'submit' ? closed : state, null];
     case 'alerts':
       return [intent.type === 'alerts' || intent.type === 'submit' ? closed : state, null];
+    case 'stats':
+      return [intent.type === 'stats' || intent.type === 'submit' ? closed : state, null];
     case 'confirm': {
       if (intent.type !== 'submit' && intent.type !== 'close') return [state, null];
       const lane = ctx.lanes.get(popup.key);
