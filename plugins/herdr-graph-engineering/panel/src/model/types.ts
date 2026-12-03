@@ -121,6 +121,8 @@ export interface FlowPost {
   readonly reviews: {
     readonly decision: string;
     readonly by: readonly {readonly login: string; readonly state: string; readonly at: string | null}[];
+    /** Every fetched review, oldest first, at most 30 (src/view.sh); absent in an older view.json. */
+    readonly events?: readonly {readonly login: string; readonly state: string; readonly at: string | null}[];
     /** null: the review list was not read (no facts cache entry). */
     readonly reviewers_total: number | null;
     readonly reviews_fetched: number | null;
