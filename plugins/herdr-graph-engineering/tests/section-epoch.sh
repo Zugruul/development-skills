@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# section-epoch.sh -- sourced by run-tests.sh; do not run standalone.
+# The epoch fence (multi-server plan, phase P1): every script that writes or acts calls
+# epoch_guard. No epoch file (or "1") is epoch 1, today; any other value makes the script act on
+# nothing (PLUGIN TOO OLD, exit 9), and a hook exit 0 quietly. And plugin_version: the session
+# file records the version of the plugin that last wrote it (start.sh through session.sh, and the
+# orchestrator's hooks).
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+echo "== epoch: the fence for a later storage epoch, and plugin_version in the session =="
+
+P_TMP="$(mktemp -d)"
+P_STATE="$P_TMP/state"
+P_EPOCH="$P_STATE/herdr-graph/epoch"
+mkdir -p "$P_STATE/herdr-graph"
+P_REPO="$P_TMP/repo"
+git init -q -b main "$P_REPO" && git -C "$P_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+P_VER="$(jq -r .version "$PLUGIN/.claude-plugin/plugin.json")"
+pg() { # code -> runs CODE after loading src/common.sh, with the scratch state
+    env -u HERDR_PANE_ID XDG_STATE_HOME="$P_STATE" bash -c '. "$1/scripts/src/common.sh"; eval "$2"' pg "$PLUGIN" "$1" 2>&1
+}
+ps_() { # script args...: one plugin script with the stub herdr and the scratch state
+    local s="$1"; shift
+    (cd "$P_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_STATE_HOME="$P_STATE" XDG_CONFIG_HOME="$P_TMP/config" \
+        PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" GRAPH_GH=/nonexistent HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$PLUGIN/scripts/$s.sh" "$@") 2>&1
+}
+
+rm -f "$P_EPOCH"
+out="$(pg 'epoch_guard; echo PASSED')"
+check_eq "epoch_guard: no epoch file is epoch 1 (today)" "PASSED" "$out"
+printf '1\n' >"$P_EPOCH"
+check_eq "epoch_guard: epoch 1 passes" "PASSED" "$(pg 'epoch_guard; echo PASSED')"
+for e in 2 cutover-in-progress rollback-in-progress ""; do
+    printf '%s\n' "$e" >"$P_EPOCH"
+    out="$(pg 'epoch_guard; echo PASSED')"; rc=$?
+    check_rc "epoch_guard: epoch '$e' stops the script" 9 "$rc"
+    check "epoch_guard: epoch '$e' says the plugin is too old" "PLUGIN TOO OLD" "$out"
+    check_absent "epoch_guard: epoch '$e' runs nothing after the guard" "PASSED" "$out"
+    out="$(pg 'epoch_guard --hook; echo PASSED')"; rc=$?
+    check_rc "epoch_guard --hook: epoch '$e' exits 0" 0 "$rc"
+    check_eq "epoch_guard --hook: epoch '$e' is quiet" "" "$out"
+done
+
+# Every script that writes or acts calls the guard. These only read, wait or check, and are left
+# out on purpose: a later epoch does not make them act on lanes or on Herdr.
+P_READONLY=" await-env baseline bump-at-merge check-pattern check commit-check findings-check guard lane-types make-review-stack measure panel-ink panel-sources preflight ready review-owner review-table video-preflight wait "
+for f in "$PLUGIN"/scripts/*.sh; do
+    s="$(basename "$f" .sh)"
+    case "$P_READONLY" in *" $s "*) continue ;; esac
+    if grep -vE '^[[:space:]]*#' "$f" | grep -qE '(^|[[:space:];&|])epoch_guard( --hook)?([[:space:];]|$)'; then n=1; else n=0; fi
+    check_rc "epoch: $s.sh calls epoch_guard" 1 "$n"
+done
+
+# The guard in action: with a later epoch, nothing is written and Herdr gets no call.
+printf '2\n' >"$P_EPOCH"
+: >"$P_TMP/calls.log"
+out="$(ps_ lane new --repo "$P_REPO" --lane fenced --pattern solo --idea "x" --branch feat/fenced)"; rc=$?
+check_rc "epoch 2: lane.sh new refuses" 9 "$rc"
+check "epoch 2: lane.sh new says why" "PLUGIN TOO OLD" "$out"
+check_rc "epoch 2: no lane file is written" 1 "$([ -f "$P_REPO/.git/herdr-graph/fenced.yaml" ] && echo 0 || echo 1)"
+out="$(ps_ engine tick --act --repo "$P_REPO")"; rc=$?
+check_rc "epoch 2: engine.sh tick refuses" 9 "$rc"
+out="$(ps_ session set --session fence --key scratch --value /tmp/x)"; rc=$?
+check_rc "epoch 2: session.sh set refuses" 9 "$rc"
+check_rc "epoch 2: no session file is written" 1 "$([ -f "$P_STATE/herdr-graph/sessions/fence.yaml" ] && echo 0 || echo 1)"
+mkdir -p "$P_STATE/herdr-graph/panes"
+printf 'fence\n' >"$P_STATE/herdr-graph/panes/w9_p9.orch"
+out="$(cd "$P_REPO" && printf '{"prompt":"hi"}' | env XDG_STATE_HOME="$P_STATE" HERDR_PANE_ID=w9:p9 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" bash "$PLUGIN/scripts/hook.sh" prompt 2>&1)"; rc=$?
+check_rc "epoch 2: a client hook exits 0" 0 "$rc"
+check_eq "epoch 2: a client hook is quiet" "" "$out"
+out="$(env XDG_STATE_HOME="$P_STATE" HERDR_PLUGIN_EVENT_JSON='{"event":"pane_agent_status_changed","data":{"pane_id":"w9:p9"}}' bash "$PLUGIN/scripts/signal.sh" herdr 2>&1)"; rc=$?
+check_rc "epoch 2: the Herdr event hook exits 0" 0 "$rc"
+check_eq "epoch 2: the Herdr event hook is quiet" "" "$out"
+check_eq "epoch 2: Herdr got no call" "" "$(cat "$P_TMP/calls.log")"
+check "engine.sh loop: each round checks the epoch, so a running loop ends" "epoch_ok || break" "$(sed -n '/^loop() {/,/^}/p' "$PLUGIN/scripts/engine.sh")"
+rm -f "$P_EPOCH"
+
+# plugin_version: start.sh writes the session through session.sh, which stamps it.
+out="$(ps_ session set --session pv --key scratch --value /tmp/x)"; rc=$?
+check_rc "epoch 1: session.sh set works" 0 "$rc"
+check_eq "session.sh: the session records the plugin version that wrote it" "$P_VER" "$(yq -r '.plugin_version // ""' "$P_STATE/herdr-graph/sessions/pv.yaml")"
+yq -i '.plugin_version = "0.0.1"' "$P_STATE/herdr-graph/sessions/pv.yaml"
+printf 'pv\n' >"$P_STATE/herdr-graph/panes/w8_p8.orch"
+out="$(cd "$P_REPO" && printf '{"prompt":"hi"}' | env XDG_STATE_HOME="$P_STATE" HERDR_PANE_ID=w8:p8 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" bash "$PLUGIN/scripts/hook.sh" prompt 2>&1)"; rc=$?
+check_rc "an orchestrator hook still exits 0" 0 "$rc"
+check_eq "an orchestrator hook still prints nothing here" "" "$out"
+check_eq "an orchestrator hook records its plugin version in the session" "$P_VER" "$(yq -r '.plugin_version // ""' "$P_STATE/herdr-graph/sessions/pv.yaml")"
+before="$(cat "$P_STATE/herdr-graph/sessions/pv.yaml")"
+(cd "$P_REPO" && printf '{"prompt":"hi"}' | env XDG_STATE_HOME="$P_STATE" HERDR_PANE_ID=w8:p8 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" bash "$PLUGIN/scripts/hook.sh" prompt >/dev/null 2>&1)
+check_eq "an orchestrator hook writes nothing when the version is already recorded" "$before" "$(cat "$P_STATE/herdr-graph/sessions/pv.yaml")"
+
+rm -rf "${P_TMP:?}"
