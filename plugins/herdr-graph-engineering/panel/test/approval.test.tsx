@@ -414,3 +414,41 @@ test('r1 finding 4: more than 200 distinct paths still give every lane its banne
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('r2: a per-lane path limit never hides a valid banner (63 paths before the match, a link, two refs)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'panel-approval-limit-'));
+  try {
+    const nodes: GraphNode[] = [];
+    for (let j = 0; j < 63; j++) {
+      const p = join(dir, `pre${j}.md`);
+      writeFileSync(p, '# x\n');
+      nodes.push({...planNode, node: `p${j}`, ref: p});
+    }
+    const plan = join(dir, 'plan.md');
+    writeFileSync(plan, '# plan\n');
+    symlinkSync(plan, join(dir, 'plan-link.md'));
+    const plan2 = join(dir, 'plan2.md');
+    writeFileSync(plan2, '# plan 2\n');
+    // the matching file comes after 63 distinct paths, and only as a link to the plan
+    const one: Lane = {...lane, lane: 'lim1', root: dir, nodes: [...nodes, {...planNode, node: 'plan', ref: join(dir, 'plan-link.md')}], questions: [{...approval, ref: plan}]};
+    // two approval refs on one lane, both files after the 63 paths
+    const two: Lane = {...lane, lane: 'lim2', root: dir,
+      nodes: [...nodes, {...planNode, node: 'plan', ref: plan}, {...planNode, node: 'plan2', ref: plan2}],
+      questions: [{...approval, id: 7, node: 'approve', ref: plan}, {...approval, id: 8, node: 'approve2', ref: plan2}]};
+    const map = resolveRealPaths({...FIXTURE, lanes: [one, two]});
+    assert.equal(approvalBanners(one, map).length, 1, 'the link after 63 paths matches');
+    assert.equal(approvalBanners(two, map).length, 2, 'both refs keep their banners');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('audit: an option answer is recorded in the addressed map as "option <label>"; a typed answer as answered', async () => {
+  const {addressedHow} = await import('../src/model/addressed.js');
+  const c = ctxOf([lane])(INITIAL);
+  const idx = c.rows.findIndex((r) => r.kind === 'choices');
+  const [, e] = update(INITIAL, {type: 'click', line: idx, col: 7}, c);
+  assert.ok(e && e.type === 'sendAnswer');
+  assert.equal(addressedHow(e!), 'option Approve');
+  assert.equal(addressedHow({type: 'sendAnswer', lane, ref: {kind: 'question', id: 7}, title: 'Approve plan', text: 'Approve'}), 'answered');
+});

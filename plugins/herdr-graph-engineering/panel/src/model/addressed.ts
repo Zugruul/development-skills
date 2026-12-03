@@ -25,7 +25,8 @@ export function addressedKey(e: Effect): string | null {
 
 /** How the effect addressed its item, for the lane note. */
 export function addressedHow(e: Effect): string {
-  return e.type === 'sendAnswer' ? 'answered' : 'dismissed';
+  // a plan approval option button records its label (the plan's addressed map: answered, dismissed, option <label>)
+  return e.type === 'sendAnswer' ? (e.option ? `option ${e.option}` : 'answered') : 'dismissed';
 }
 
 /** "12s" under a minute, else as duration: "10m", "1h 05m". */

@@ -247,3 +247,14 @@ test('dismiss: lane.sh withdraw is awaited; its exit code decides, never the spa
   assert.deepEqual(failed, bad('could not withdraw question 1 (exit 1): question 1 is already answered'));
   stub(join(scripts, 'lane.sh'), 'lane.sh');
 });
+
+// D7 risk row: a state file that cannot be written says so once in the footer; the view still switches.
+test('saveView: a failed write says "not kept after a restart" once, then the plain line', async () => {
+  const blocked = join(root, 'state-is-a-file');
+  writeFileSync(blocked, 'x');
+  const d7 = realEffects({scriptsDir: scripts, sessionDir: sessions, env: {...env, XDG_STATE_HOME: blocked}});
+  const first = await d7.run({type: 'saveView', view: 'time'});
+  assert.match(first.message, /not kept after a restart/, 'the first failure says so');
+  const second = await d7.run({type: 'saveView', view: 'map'});
+  assert.deepEqual(second, {ok: true, message: 'graph tab: map'}, 'later failures: the plain line, no ✗');
+});

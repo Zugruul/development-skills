@@ -31,7 +31,7 @@ test('the signature is the section and the last activity line', () => {
 
 test('mounted: a lane that changed shows • until the next key press', async () => {
   const src = new PushSource(FIXTURE);
-  const app = render(<App source={src} effects={{run: async () => OK}} size={{columns: 80, rows: 40}} mouse={false} />);
+  const app = render(<App source={src} effects={{run: async () => OK}} size={{columns: 80, rows: 60}} mouse={false} />);
   await sleep(5);
   assert.doesNotMatch(strip(app.lastFrame()), /• rate-limit/, 'nothing changed yet');
   src.push({...FIXTURE, lanes: FIXTURE.lanes.map((l) => (l.lane === 'rate-limit' ? {...l, recent: [...l.recent, '2026-11-30T21:49:00Z tests: 4 failing']} : l))});

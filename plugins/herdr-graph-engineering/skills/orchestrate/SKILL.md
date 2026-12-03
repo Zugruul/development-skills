@@ -141,7 +141,7 @@ This chat will be compacted. What you would need afterwards that Herdr, git and 
 | AFK, auto-merge and auto-update | only their skills (`session.sh afk`, `automerge`, `autoupdate`); what you decided: `decide.sh` |
 | A user decision about the whole session; a scratch file or pull request not tied to a lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
 | A done criterion beyond the pattern's ("done = merged to main and this window runs the new plugin version": reinstall, restart the panel, confirm) | `lane.sh done-extra --lane L --text "<criterion>"` (add `--after-merge` for work that can only happen after the merge); once checked: `lane.sh done-extra --lane L --met <n>`. A lane is done only when these are met too. A merge with nothing planned after it supersedes the unmet ones and closes the lane (close-on-merge, on by default: [closing](../../references/closing.md)) |
-| A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; a new piece of work also opens a goal ("Phase goals" in section 3) |
+| A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; new work or new scope (`--goal`) opens a goal ("Phase goals", section 3) |
 
 Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key: the scripts refuse text that looks like one; write where it lives (a variable's name, a file path).
 

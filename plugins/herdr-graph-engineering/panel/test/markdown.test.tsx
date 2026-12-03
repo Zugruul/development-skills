@@ -197,3 +197,27 @@ test('a word made of two styles wraps as one word', () => {
   const t = text(renderMarkdown('aaaa bbbb cccc dddd (`some-file.md`): next', 24).lines);
   assert.ok(t.some((l) => l.startsWith('(some-file.md):')), t.join('\n'));
 });
+
+// Review round 2 of #742: a heading or a narrow table header keeps every link destination.
+const opensOf = (lines: readonly Line[]): string[] => lines.flat().flatMap((s) => (s.open ? [s.open] : []));
+
+test('a heading keeps its link destination at every level, underscores and Unicode included', () => {
+  for (const level of ['#', '##', '###', '####']) {
+    const r = renderMarkdown(`${level} See [report](./my_file.md) and [café](./café_x.md)`, 80, {dir: '/tmp'});
+    assert.deepEqual([...new Set(opensOf(r.lines))], ['/tmp/my_file.md', '/tmp/café_x.md'], `${level} keeps both destinations`);
+    assert.match(text(r.lines).join('\n'), /See report and café/, `${level} shows the link text, not the markup`);
+    assert.equal(r.headings[0]?.text, 'See report and café', `${level} outline text has no markup`);
+  }
+  const em = renderMarkdown('## **Bold** _under_ and `code_x`', 80, {dir: '/tmp'});
+  assert.equal(text(em.lines)[0], 'Bold under and code_x', 'emphasis markers go, underscores inside code stay');
+});
+
+test('a linked table header is clickable when the table fits and when it is narrow', () => {
+  const md = ['| [report](./my_file.md) | b |', '| --- | --- |', '| one | two |'].join('\n');
+  const wide = renderMarkdown(md, 80, {dir: '/tmp'});
+  assert.ok(opensOf(wide.lines).includes('/tmp/my_file.md'), 'fitting table header has the target');
+  const narrow = renderMarkdown(md, 12, {dir: '/tmp'});
+  assert.ok(opensOf(narrow.lines).includes('/tmp/my_file.md'), 'narrow table header has the target');
+  assert.ok(!text(narrow.lines).join('\n').includes(']('), 'no raw Markdown in the narrow header');
+  assert.match(text(narrow.lines).join('\n'), /report: one/, 'narrow row reads header: value');
+});

@@ -3,8 +3,8 @@
 # panel-action.sh -- the Herdr plugin's actions and hooks (see herdr-plugin.toml).
 # Usage: panel-action.sh toggle | refresh | next-needs-me | open-link | restore | worktree-removed
 #   toggle           close the graph panel in this tab, or open it to the right of the orchestrator
-#   refresh          make every open panel redraw now (it sends ESC [ 99 ~, which no key sends:
-#                    the panel ignores keystrokes)
+#   refresh          ask the engine loop for new facts and a tick (ghfacts.sh request, honoured within
+#                    5 s); it sends no key to a panel pane: the Ink panel watches view.json
 #   next-needs-me    focus the next agent that waits on the user
 #   open-link        (a link handler) open a clicked report path or pull request in a popup
 #   restore          (startup hook) reopen the panel next to the orchestrator, rewrite the sidebar tokens

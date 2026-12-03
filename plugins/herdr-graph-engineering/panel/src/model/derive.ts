@@ -138,6 +138,21 @@ export function laneKey(l: Lane): string {
 }
 
 /** The node that waits on the user, else the running one, else null. */
+/**
+ * Who works now (monitor item 9): each running node and its worker, so an idle lane agent
+ * while the gate runs never reads as stuck. '' when no node runs, or the lane is done or closed.
+ */
+export function nowText(l: Lane): string {
+  if (l.section === 'done' || l.section === 'closed') return '';
+  const who = (n: GraphNode): string => {
+    if (n.gate) return 'the gate runs; no agent works now';
+    if (n.agent) return `${n.agent} ${n.live || 'not live'}`;
+    return 'no agent recorded';
+  };
+  const parts = l.nodes.filter((n) => n.status === 'running').map((n) => `${n.node} (${who(n)})`);
+  return parts.length ? `now: ${parts.join('; ')}` : '';
+}
+
 export function focusNode(l: Lane): GraphNode | null {
   return l.nodes.find((n) => n.status === 'blocked') ?? l.nodes.find((n) => n.status === 'running') ?? null;
 }

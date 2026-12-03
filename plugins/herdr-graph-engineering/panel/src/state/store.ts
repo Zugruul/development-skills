@@ -51,7 +51,9 @@ export function createStore(
     if (state.pending.has(key)) { set({...state, message: 'already running'}); return; }
     const outcomes = new Map(state.outcomes);
     outcomes.delete(key);
-    set({...state, pending: new Map(state.pending).set(key, effect.type), outcomes});
+    // the outcome rule: a refresh or an opener says it runs, never its success, until it exits
+    const said = effect.type === 'refresh' ? 'refreshing …' : effect.type === 'openUrl' ? `opening ${effect.url} …` : null;
+    set({...state, pending: new Map(state.pending).set(key, effect.type), outcomes, ...(said ? {message: said} : {})});
     onEffect?.(effect);
     const done = effects
       .run(effect)

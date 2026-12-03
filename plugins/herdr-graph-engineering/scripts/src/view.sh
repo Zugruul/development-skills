@@ -258,7 +258,10 @@ view_build() {
           # the run times of each node, from the history: the last "<node> running" line, and the end line after it
           # every status line of a node of the graph; a "running" line starts a run only when the node
           # was not running already (as lane.sh counts .runs): gate.sh start records running again for
-          # the run the orchestrator recorded with its tab
+          # the run the orchestrator recorded with its tab. A run that stopped has a status line that
+          # says so: a settled question that returned its stopped node to waiting writes "<node>
+          # waiting" (lane.sh settle_question). A question alone proves no stop (its agent may have
+          # stayed live), so an older history without that line keeps one run
           | (reduce ([($l.history // [])[] | strings
                 | capture("^(?<t>\\S+) (?<n>\\S+) (?<v>running|done|failed|skipped|waiting|blocked|starting)(?<x>( .*)?)$")?
                 | select($l.graph[.n] != null)
@@ -598,7 +601,11 @@ view_build() {
              section: $sec, base_section: $base_sec,
              lane_file: ($l.lane_file // ""), flow: $flow, why: $why, next_step: $next_step}
           # only a small summary of one goal: the history stays in the lane file
-          | .goal = (if .section == "done" or .section == "closed" then null else ($l | goal_summary) end))' <<<"$lanes")"
+          # a merged lane runs no node again: only a current goal (an after_merge node), never the
+          # last goal of a node the merge stopped or skipped
+          | .goal = (if .section == "done" or .section == "closed" then null
+                     else ($l | goal_summary) as $g
+                       | if .section == "merged" and ($g.state // "") != "current" then null else $g end end))' <<<"$lanes")"
     # The steps below read data that grows (session files, review summaries): each goes to jq through
     # a file (--slurpfile), never one argument (128 KiB at most on Linux: jq would not start), and a
     # step that fails keeps the view as it is, so no lane drops out of it (and out of its events).

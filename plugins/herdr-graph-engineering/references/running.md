@@ -13,6 +13,7 @@
 | Retry follow-up (after `lane.sh retry`) | `--goal "<what to fix, naming what failed>" --output <new output_path>` |
 | A review's finding forwarded to the owner lane | `--goal "<goal>" --why finding --from <summary path or URL> --output <new output_path>` |
 | The user adds scope | `--goal "<goal>" --why user --output <new output_path>` |
+| A follow-up to a running node that changes its scope | `lane.sh note --lane L --node N --text "<what was sent>" --ref <the follow-up's brief file> --goal "<the new goal>"` (it replaces the open goal) |
 | Run again after `done` | `--goal "<goal>" --output <new output_path>` |
 | A nudge ("print your RESULT line") | no goal change |
 
