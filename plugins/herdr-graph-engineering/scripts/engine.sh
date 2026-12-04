@@ -2287,7 +2287,8 @@ start_node() {
         lane_sh note --repo "$r" --lane "$n" --node "$node" --text "kind diversity off: $(sed -n 's/^DIVERSITY-OFF: //p' <<<"$out" | head -1)" >/dev/null 2>&1
     elif grep -q '^SAME-KIND' <<<"$out"; then
         [ "$rule" != other ] || { fail_start "only the implementer's kind can run this review (the definition asks for another kind)"; return 1; }
-        lane_sh note --repo "$r" --lane "$n" --node "$node" --text "same-model review: $kind is also the implementer's kind and the only one installed" >/dev/null 2>&1
+        # kind.sh refuses a chosen or pinned same kind while another is allowed: no other kind is installed
+        lane_sh note --repo "$r" --lane "$n" --node "$node" --text "same-model review: $kind is also the implementer's kind and no other allowed kind is installed" >/dev/null 2>&1
     fi
     name="$(agent_name "$kind" "$n" "$node")"
     # a node that runs again (a retry): the lane's live, finished agent of that name gets the new brief

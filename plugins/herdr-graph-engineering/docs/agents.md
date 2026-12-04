@@ -14,7 +14,7 @@ A role lists kinds in order of preference (`kind: [claude, codex, opencode]`). T
 
 Rules for the choice:
 
-- For a reviewing role, the recommended kind is different from the implementer's kind (`--not`). The implementer's kind is still offered, marked same-model.
+- For a reviewing role, the recommended kind is different from the implementer's kind (`--not`). The implementer's kind is still offered, marked same-model. A pick of it runs only when you chose it (`--same-kind-ok`); the engine refuses a chosen or pinned same kind while another kind is allowed (`SAME KIND`).
 - You can make a choice **standing** for the session, for example "use opencode for reviews from now on". `kind.sh --remember` records it. Later lanes use it and do not ask, unless that kind is gone.
 - An agent can fail to start or to work, for example with an expired provider login or a dialog it cannot pass. Then you get every other installed kind (`--without` the failed one).
 
@@ -32,7 +32,7 @@ Rules for the choice:
 
 Scenarios are the role groups `impl`, `review`, `plan`, `investigate`, `monitor`, plus `second-opinion`, a role's exact name and `<lane type> lanes`. The full grammar is in the `settings` skill.
 
-- `kind.sh` obeys it for every pick: the list it offers, the recommended kind, `--kind`, the standing kind (`STANDING-UNAVAILABLE` outside it) and `--remember` (`NOT PREFERRED`). The engine passes the lane, so lane and lane-type entries apply. It prints `PREFERRED <kinds> (<scope>, <entry>)`.
+- `kind.sh` obeys it for every pick: the list it offers, the recommended kind, `--kind`, the standing kind (`STANDING-UNAVAILABLE` outside it) and `--remember` (`NOT PREFERRED`). The engine passes the lane, so lane and lane-type entries apply; the orchestrator passes `--repo` and `--lane` to every call (list, remember, pick, replacement). It prints `PREFERRED <kinds> (<scope>, <entry>)`.
 - A kind in the list that is not installed is ignored with a `WARNING`. When no listed kind is installed, `kind.sh` says `NO KIND` and nothing starts: never a kind outside the list.
 - When the list leaves a review only the implementer's kind (for example `claude only`), a fresh agent of that kind runs the review, never the implementer's own agent. `kind.sh` prints `DIVERSITY-OFF` and the engine notes `kind diversity off` in the lane.
 

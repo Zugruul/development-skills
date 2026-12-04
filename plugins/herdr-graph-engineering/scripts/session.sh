@@ -382,7 +382,8 @@ preferredagents)
             [ -n "$root" ] || session_json "$session" | jq -r '(.preferredagents // {}) as $p | (($p.repos // {}) | to_entries[] | "  repository \(.key): \(.value.text)"),
                 (($p.lanes // {}) | to_entries[] | "  lane \(.key | split("|") | "\(.[1]) of \(.[0])"): \(.value.text)")' ;;
         clear)
-            if [ "$where" = "this session" ]; then update 'del(.preferredagents)'; else update "del($ppath)" --arg r "$root" --arg l "$lane"; fi
+            # only the named scope: a session clear keeps the repository and lane entries
+            update "del($ppath)" --arg r "$root" --arg l "$lane"
             printf 'PREFERRED-AGENTS cleared for %s\n' "$where" ;;
         *)
             no_secret "$sub"

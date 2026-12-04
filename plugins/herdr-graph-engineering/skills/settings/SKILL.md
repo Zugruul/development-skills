@@ -90,7 +90,7 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 | Tier 2: only with a second opinion | Class |
 | --- | --- |
 | A choice inside the lane checkout that the user's words do not settle and a commit can undo | `choice` |
-| Replace a failed or gone agent with another kind that `preferred-agents` allows (`kind.sh --without <the failed kind>`); never while the old one may still write | `replace-agent` |
+| Replace a failed or gone agent with another kind that `preferred-agents` allows (`kind.sh --without <the failed kind> --repo R --lane L`); never while the old one may still write | `replace-agent` |
 | Rerun a lost gate, or stop a stalled one; the same approved command only | `rerun-gate` |
 | Decide a human node that does not post; auto-merge on for the lane (below) | `human-node` |
 
@@ -248,7 +248,8 @@ The directives read as a sentence. Case and extra spaces do not matter.
 - **Grammar.** Directives are separated by `;` (a `,` also starts one when the next part names a scenario). A directive is `[scenario:] kinds [except scenario ...]` or `scenario only kinds`; `=` works as `:`. Kinds are a list (`claude, codex`, optional `only`), `any`, or `any other` (an installed kind outside the default list).
 - **Scenarios.** A role group: `impl` (implementer, fast-, hotfix-, atomic-implementer), `review` (reviewer, pr-reviewer), `plan`, `investigate`, `monitor`; `second-opinion` (the AFK second opinion, `kind.sh --scenario second-opinion`); a role's exact name (`pr-reviewer`, `browser-checker`); `<lane type> lanes` (`hotfix lanes`).
 - **Which entry wins.** For one pick: the role's exact name, then its group, then the lane's type, then the default list. A second opinion: its own entry, the lane's type, then the default list. A scenario with no entry and no default list: every installed kind.
-- **Never a kind outside it.** `kind.sh` offers and picks only allowed kinds; `--kind`, `--remember` and a pattern's pinned kind outside it are refused (`NOT PREFERRED`), a standing kind outside it is `STANDING-UNAVAILABLE`. A listed kind that is not installed is ignored with a `WARNING`; none installed is `NO KIND`.
+- **Never a kind outside it.** `kind.sh` offers and picks only allowed kinds; `--kind`, `--remember` and a pattern's pinned kind outside it are refused (`NOT PREFERRED`); pass the lane's `--repo R --lane L` to every call (list, remember, pick), else another scope decides; a standing kind outside it is `STANDING-UNAVAILABLE`. A listed kind that is not installed is ignored with a `WARNING`; none installed is `NO KIND`.
+- **A review choice of the implementer's kind** (`--kind`, or a pattern's pinned kind) is refused (`SAME KIND`) while another allowed kind is installed; only the user's own pick of the `same-kind` candidate passes, with `--same-kind-ok` (the engine never passes it).
 - **No other kind left.** When the allowed kinds of a review (or a second opinion) hold only the implementer's kind (or yours), `kind.sh` prints `DIVERSITY-OFF`: a fresh agent of that kind runs it, never the implementer's own agent, and the record says kind diversity was off (the engine notes it in the lane; a definition review with kind `other` then still counts). For a second opinion, put the same words in the `decide.sh` record.
 
 ## `gate-policy`: Gate policy

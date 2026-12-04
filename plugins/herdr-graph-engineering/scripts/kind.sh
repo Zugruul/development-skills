@@ -3,7 +3,7 @@
 # kind.sh -- which agent kinds can run a role on this machine, and the arguments a kind needs.
 # Usage: kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write]
 #                [--session FILE] [--list | --kind KIND | --remember KIND]
-#                [--lane L] [--scenario S] [--graph-session NAME]
+#                [--lane L] [--scenario S] [--graph-session NAME] [--same-kind-ok]
 # --session FILE is the plain kinds file, <scratch>/graph-kinds (<role> <kind> lines; resume.sh prints
 # it under STANDING KINDS), never the session YAML file: a file with any other line is refused
 # (NOT A KINDS FILE, exit 2) and not touched.
@@ -25,6 +25,9 @@
 # the role (second-opinion). It prints PREFERRED <kinds> (<scope>, <entry>) when it applies, a
 # WARNING for a listed kind that is not installed (ignored), and DIVERSITY-OFF when it leaves the
 # --not kind as the only one: a fresh agent of that kind runs it, and the lane notes it.
+# --kind equal to --not is refused (SAME KIND, exit 6) while another allowed kind is installed: a
+# review is never by the implementer's kind then. --same-kind-ok accepts it: only for the user's own
+# pick of the same-kind candidate the list offered (the engine never passes it).
 # Read access: no kind gets a CLI read-only mode. Each kind's mode either blocks writing the
 # report or draft outside the checkout, or blocks running tests (claude --disallowedTools Write,
 # opencode --agent plan, codex --sandbox read-only), which the read roles require. The kind runs
@@ -41,8 +44,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write] [--session FILE] [--list | --kind KIND | --remember KIND] [--lane L] [--scenario S] [--graph-session NAME]"
-role="" repo="" not="" access="" without=" " session="" mode=pick choice="" lane="" scenario="" gsession=""
+USAGE="kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write] [--session FILE] [--list | --kind KIND | --remember KIND] [--lane L] [--scenario S] [--graph-session NAME] [--same-kind-ok]"
+role="" repo="" not="" access="" without=" " session="" mode=pick choice="" lane="" scenario="" gsession="" sameok=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --role) need_value "$1" $#; role="$2"; shift 2 ;;
@@ -54,6 +57,7 @@ while [ $# -gt 0 ]; do
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --scenario) need_value "$1" $#; scenario="$2"; shift 2 ;;
         --graph-session) need_value "$1" $#; gsession="$2"; shift 2 ;;
+        --same-kind-ok) sameok=1; shift ;;
         --list) mode=list; shift ;;
         --kind) need_value "$1" $#; choice="$2"; shift 2 ;;
         --remember) need_value "$1" $#; mode=remember; choice="$2"; shift 2 ;;
@@ -217,6 +221,10 @@ esac
 if [ -n "$choice" ]; then
     ! present "$choice" || installed "$choice" || not_preferred "$choice"
     installed "$choice" || die "NOT INSTALLED: $choice is not an installed kind herdr supports" 6
+    if [ -n "$not" ] && [ "$choice" = "$not" ] && [ "$sameok" -eq 0 ]; then
+        other="$(printf '%s\n' "$list" | awk -F '\t' '$2 != "same-kind" {print $1; exit}')"
+        [ -z "$other" ] || die "SAME KIND: $choice is the implementer's kind and $other is allowed; a review is never by the implementer's kind while another kind is allowed (pick another kind; the user's own same-model pick: --same-kind-ok)" 6
+    fi
     pick="$choice"
 else
     s="$(standing)"
