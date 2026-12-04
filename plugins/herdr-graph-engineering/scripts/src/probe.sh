@@ -8,8 +8,10 @@
 #      or \ inside double quotes; a pipe only into read filters (jq grep egrep fgrep head tail wc sort
 #      cut uniq tr, awk without system, getline, | or print >).
 #   2. Known tools: only read verbs pass (kubectl, aws, gh, curl, wget, docker, git, and the plain
-#      read tools); a write verb of a known tool, a command runner (sh, env, sudo, xargs, ...) and a
-#      writing tool (rm, mv, tee, kill, ...) are REFUSED. No approval lets them pass.
+#      read tools), named alone (a path is never the tool its name copies), with options that never
+#      write a file, run a helper or read a config; never a secret file by name, --opt=value,
+#      revision path or link. A write verb of a known tool, a command runner (sh, env, sudo, xargs,
+#      ...) and a writing tool (rm, mv, tee, kill, ...) are REFUSED. No approval lets them pass.
 #   3. Any other command: NEEDS APPROVAL, until the user approves that exact command once (monitor.sh
 #      allow: a monitor_allow rule in the repository settings file).
 # Verdicts: ALLOWED (exit 0), REFUSED (6), NEEDS APPROVAL (7); PROBE_WHY says why.
