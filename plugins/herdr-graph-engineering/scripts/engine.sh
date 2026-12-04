@@ -217,6 +217,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/lost.sh"
 # shellcheck source=src/owndiff.sh
 . "$HERE/src/owndiff.sh"
+# shellcheck source=src/stream.sh
+. "$HERE/src/stream.sh"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
 # shellcheck source=src/startwhen.sh
@@ -1607,6 +1609,9 @@ tick_repo() { # repo dir
             reconcile "$r" "$d" "$f" 1
         done < <(closed_unsettled "$d")
         sweep_spaces "$d"
+        # the monitors' data streams: repair, age, eviction to the lane budget, closed lanes after
+        # their grace; inside the tick budget, a busy lane at the next tick (src/stream.sh)
+        stream_retention "$d" 2>/dev/null || true
         [ "$no_gh" -eq 1 ] || land "$r" "$d"
         [ "$MOVED" -eq 0 ] || build "$r"
         write_view "$d" "$r"

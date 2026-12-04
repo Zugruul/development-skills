@@ -44,6 +44,18 @@
 #       monitor_allow rule in <checkout>/.herdr-graph/settings.yaml. --cmd "panel:" approves reading
 #       the graph panel for every pane id (an older rule "herdr pane read <id>" counts as it)
 #   monitor.sh mask                 stdin to stdout with secrets masked
+#   monitor.sh push --monitor M --stream S [--kind K] [--title T] [--unit U] [--format json|lines]
+#                   [--level L] [--value V [--series ID]] [--retention-age Nh|Nd]
+#       one batch of records (stdin, one a line; --value: one point, no stdin) into data stream S of
+#       monitor lane M, for the data pane (src/stream.sh, references/monitor.md "Data streams"):
+#       checked, cleaned of escape sequences, masked and capped; the lane's folder evicted to its
+#       budget first, never refused for bytes. PUSHED n DROPPED m EVICTED k [(why: n, ...)] stream S,
+#       lane <bytes> of <budget> bytes. Exit 0 all written, 3 some dropped, 2 usage, 4 a lock stays
+#       busy (nothing written), 6 refused (no monitor lane, closed, bad stream id, stream cap with no
+#       idle stream, lane limit). No lane file, no tick lock, no tick.
+#   monitor.sh streams --monitor M [--json]          id kind title records bytes updated dropped evicted
+#   monitor.sh streams --monitor M --show S [--tail N]   meta, state and the last N records (50)
+#   monitor.sh streams --monitor M --drop S          delete stream S (the monitor's own data)
 #   monitor.sh finding raise --monitor M --id ID --symptom S --evidence E --action A --tier safe|user
 #                            --confidence low|medium|high --undo U
 #       one finding: an event monitor-finding (notify.sh) that wakes the orchestrator, never a NEEDS
@@ -104,8 +116,10 @@ epoch_guard
 . "$HERE/src/probe.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/stream.sh
+. "$HERE/src/stream.sh"
 
-USAGE="monitor.sh check|sweep|until|targets|probe|guard|allow|mask|finding raise|route|ack|clear|tell|inbox|status|report-now|findings|stop|restart|close [--repo DIR] [--monitor M] ..."
+USAGE="monitor.sh check|sweep|until|targets|probe|guard|allow|mask|push|streams|finding raise|route|ack|clear|tell|inbox|status|report-now|findings|stop|restart|close [--repo DIR] [--monitor M] ..."
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -116,6 +130,7 @@ if [ "$cmd" = mask ]; then probe_mask; exit 0; fi
 repo="$(pwd)" mon="" limit="" set_to="" id="" text="" reason="" final=0 count=0 yes=0 prepare=0 new_targets="" new_until=""
 name="" pread="" pparse="" ptest="" pstage="" pevery="" observed="" pvalue="" pevidence="" prodok="" uwords=""
 symptom="" action="" tier="" confidence="" undo="" to="" note="" did="" class="" opinion="" now_too=0
+sid="" skind="" stitle="" sunit="" sfmt=json slevel=info sseries="" sage="" sshow="" stail=50 sdrop="" sjson=0
 lanes=() prs=() cmds=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -157,6 +172,18 @@ while [ $# -gt 0 ]; do
         --class) need_value "$1" $#; class="$2"; shift 2 ;;
         --second-opinion) need_value "$1" $#; opinion="$2"; shift 2 ;;
         --now) now_too=1; shift ;;
+        --stream) need_value "$1" $#; sid="$2"; shift 2 ;;
+        --kind) need_value "$1" $#; skind="$2"; shift 2 ;;
+        --title) need_value "$1" $#; stitle="$2"; shift 2 ;;
+        --unit) need_value "$1" $#; sunit="$2"; shift 2 ;;
+        --format) need_value "$1" $#; sfmt="$2"; shift 2 ;;
+        --level) need_value "$1" $#; slevel="$2"; shift 2 ;;
+        --series) need_value "$1" $#; sseries="$2"; shift 2 ;;
+        --retention-age) need_value "$1" $#; sage="$2"; shift 2 ;;
+        --show) need_value "$1" $#; sshow="$2"; shift 2 ;;
+        --tail) need_value "$1" $#; stail="$2"; shift 2 ;;
+        --drop) need_value "$1" $#; sdrop="$2"; shift 2 ;;
+        --json) sjson=1; shift ;;
         *) usage "$USAGE" ;;
     esac
 done
@@ -934,7 +961,47 @@ do_close() {
     env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" close --repo "$repo" --lane "$mon" --yes
 }
 
+# monitor.sh streams: the lane's data streams, from the files
+do_streams() {
+    local ld sd rc why n
+    mon_file
+    ld="$(stream_root "$dir")/lanes/$mon"
+    if [ -n "$sdrop" ]; then
+        stream_id_ok "$sdrop" || die "REFUSED: stream id '$sdrop' must match $STREAM_ID_RE" 6
+        [ -d "$ld/s/$sdrop" ] || die "NO STREAM: $sdrop in lane $mon" 6
+        stream_lane_take "$ld"; rc=$?
+        [ "$rc" -ne 4 ] || die "BUSY: the lane lock of $mon stays busy; try again" 4
+        [ "$rc" -eq 0 ] || die "NO STREAM: the streams folder of $mon went away" 6
+        trap 'stream_drop_all' EXIT
+        why="$(stream_lane_check "$dir" "$mon")" || { stream_lane_drop; die "REFUSED: $why ($mon)" 6; }
+        [ ! -e "$ld/.closed" ] || { stream_lane_drop; die "REFUSED: lane closed ($mon): its streams are read only" 6; }
+        [ -d "$ld/s/$sdrop" ] || { stream_lane_drop; die "NO STREAM: $sdrop in lane $mon" 6; }
+        rm -rf "${ld:?}/s/$sdrop"
+        STREAM_EVICTED=""
+        stream_counts "$ld" "" 0 0
+        stream_lane_drop
+        printf 'DROPPED stream %s of lane %s\n' "$sdrop" "$mon"
+        return 0
+    fi
+    if [ -n "$sshow" ]; then
+        stream_id_ok "$sshow" || die "REFUSED: stream id '$sshow' must match $STREAM_ID_RE" 6
+        sd="$ld/s/$sshow"
+        [ -d "$sd" ] || die "NO STREAM: $sshow in lane $mon" 6
+        case "$stail" in '' | *[!0-9]*) die "--tail must be a number of records" 2 ;; esac
+        n="$(cat "$sd/old.jsonl" "$sd/active.jsonl" 2>/dev/null | wc -l | tr -d ' ')"
+        printf '== meta ==\n%s\n== state ==\n%s\n== records (last %s of %s) ==\n' \
+            "$(head -c "$STREAM_LINE_MAX" "$sd/meta.json" 2>/dev/null)" "$(head -c "$STREAM_LINE_MAX" "$sd/state.json" 2>/dev/null)" \
+            "$(( stail < n ? stail : n ))" "$n"
+        cat "$sd/old.jsonl" "$sd/active.jsonl" 2>/dev/null | tail -n "$stail"
+        return 0
+    fi
+    if [ ! -d "$ld" ]; then [ "$sjson" -eq 1 ] && printf '[]\n'; return 0; fi
+    stream_show_list "$ld" "$sjson"
+}
+
 case "$cmd" in
+push) mon_file; [ -n "$sid" ] || usage "monitor.sh push --monitor M --stream S [--kind K] [--title T] [--unit U] [--format json|lines] [--level L] [--value V [--series ID]] [--retention-age Nh|Nd] [--repo DIR]"; stream_push ;;
+streams) do_streams ;;
 check)
     [ -n "$mon" ] || [ "${#lanes[@]}" -gt 0 ] || [ "${#prs[@]}" -gt 0 ] || [ "${#cmds[@]}" -gt 0 ] ||
         usage "monitor.sh check [--monitor M] [--lane L]... [--pr URL]... [--cmd CMD]... [--limit SEC] [--repo DIR]"
