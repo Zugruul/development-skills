@@ -816,7 +816,7 @@ findings_open() {
     local ff
     ff="$(findings_file)"
     [ -f "$ff" ] || { printf '0\n'; return 0; }
-    awk '$1 == "-" && ($3 == "RAISED" || $3 == "CLEARED") { last[$4] = $3 }
+    awk '$1 == "-" && ($3 == "RAISED" || $3 == "CLEARED") { k = $4; sub(/:$/, "", k); last[k] = $3 }
          END { n = 0; for (k in last) if (last[k] == "RAISED") n++; print n }' "$ff"
 }
 

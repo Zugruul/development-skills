@@ -673,7 +673,7 @@ view_build() {
         while IFS=$'\t' read -r r l lf; do
             [ -f "$lf" ] || continue
             ff="$(dirname "$lf")/reports/$l-findings.md" fo=0 mt=0
-            [ ! -f "$ff" ] || fo="$(awk '$1 == "-" && ($3 == "RAISED" || $3 == "CLEARED") { last[$4] = $3 }
+            [ ! -f "$ff" ] || fo="$(awk '$1 == "-" && ($3 == "RAISED" || $3 == "CLEARED") { k = $4; sub(/:$/, "", k); last[k] = $3 }
                 END { n = 0; for (k in last) if (last[k] == "RAISED") n++; print n }' "$ff")"
             read_json "$lf" 2>/dev/null | jq -c --arg r "$r" --arg l "$l" --argjson fo "${fo:-0}" --argjson now "${HERDR_GRAPH_CLOCK:-$(date +%s)}" '
                 . as $f | [(.graph // {}) | to_entries[] | select(.value.agent == "monitor") | .key][0] as $n
