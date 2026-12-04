@@ -172,12 +172,13 @@ for i in F2 F4; do ms monitor finding clear --repo "$M_REPO" --monitor mon --id 
 
 echo "== monitor: the view and the panel read the status file =="
 printf '{"monitor":"mon","probes":{"health":{"state":"ok","stage":"rollout"},"errors":{"state":"fail","stage":"app"}},"findings":{"F7":{"state":"open"}}}\n' >"$M_SF"
+printf -- '- %s RAISED F7 round 1: w1 waits\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$M_FF"
 ms engine tick --repo "$M_REPO" --lane mon --wait >/dev/null 2>&1
 M_VIEW="$(jq -c '.[] | select(.lane == "mon")' "$M_DIR/view.json")"
 check "the view carries the monitor's status" "1" "$(jq -r '.monitor.fail' <<<"$M_VIEW")"
 check "with its open findings" "1" "$(jq -r '.monitor.open_findings' <<<"$M_VIEW")"
 check "the panel line shows it" "probes 1 ok, 1 fail · 1 open finding" "$(jq -r '.nodes[].progress' <<<"$M_VIEW")"
-rm -f "$M_SF"
+rm -f "$M_SF"; printf -- '- %s CLEARED F7: test end\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$M_FF"
 
 echo "== monitor: check honours its time limit and never takes the tick lock =="
 M_OUT="$(ms monitor check --repo "$M_REPO" --lane w1 --pr https://github.com/o/r/pull/9 2>&1)"
@@ -321,6 +322,24 @@ mraise mst F10 "second"
 ms monitor finding clear --repo "$M_REPO" --monitor mst --id F10 --reason gone >/dev/null 2>&1
 check_eq "RAISED minus CLEARED" "1" "$(ms monitor findings --repo "$M_REPO" --monitor mst --count 2>&1)"
 check_eq "a monitor with no findings file" "0" "$(ms monitor findings --repo "$M_REPO" --monitor mna --count 2>&1)"
+export HERDR_GRAPH_SESSION=monitor-findings-test
+M_FF2="$M_DIR/reports/mst-findings.md"
+mraise mst F11 "third"
+check_eq "a new finding counts" "2" "$(ms monitor findings --repo "$M_REPO" --monitor mst --count 2>&1)"
+ms monitor finding route --repo "$M_REPO" --monitor mst --id F11 --to dismiss --note "normal" >/dev/null 2>&1
+check_eq "a route --to dismiss ends it" "1" "$(ms monitor findings --repo "$M_REPO" --monitor mst --count 2>&1)"
+# an older monitor: the finding only in the findings file, ended by its lane question
+printf -- '- %s RAISED F12 (question 1): old style\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$M_FF2"
+check_eq "an older monitor's finding counts" "2" "$(ms monitor findings --repo "$M_REPO" --monitor mst --count 2>&1)"
+mw ask --lane mst --kind finding --source F12 --title "finding F12" --text "old style"
+mw answer --lane mst --id "$(ml mst '[.questions[] | select(.source == "F12")][0].id')" --text "fixed"
+check_eq "its answered lane question ends it" "1" "$(ms monitor findings --repo "$M_REPO" --monitor mst --count 2>&1)"
+printf -- '- %s RAISED F13 (question 9): old style\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$M_FF2"
+check "clear works for a finding only in the findings file" "CLEARED F13" "$(ms monitor finding clear --repo "$M_REPO" --monitor mst --id F13 --reason "fixed" 2>&1)"
+check "and writes CLEARED there" "CLEARED F13: fixed" "$(cat "$M_FF2")"
+check_eq "the count drops" "1" "$(ms monitor findings --repo "$M_REPO" --monitor mst --count 2>&1)"
+check_rc "a finding never raised is still NOT OPEN" 6 "$(ms monitor finding clear --repo "$M_REPO" --monitor mst --id F99 --reason x >/dev/null 2>&1; echo $?)"
+unset HERDR_GRAPH_SESSION
 
 echo "== monitoring: restart moves DONE back to MONITORING, in one locked update =="
 check_rc "restart only from DONE" 6 "$(ms monitor restart --repo "$M_REPO" --monitor mo >/dev/null 2>&1; echo $?)"
@@ -512,6 +531,7 @@ M_VIEW="$(jq -c '.[] | select(.lane == "mo")' "$M_DIR/view.json")"
 check "the view has the monitor's targets" "mt1" "$(jq -r '.monitor.targets' <<<"$M_VIEW")"
 check "its until" "merged-or-closed" "$(jq -r '.monitor.until.text' <<<"$M_VIEW")"
 check "its findings count" "1" "$(jq -r '.[] | select(.lane == "mst") | .monitor.findings_open' "$M_DIR/view.json")"
+check_eq "the view's two counts agree" "1 1" "$(jq -r '.[] | select(.lane == "mst") | "\(.monitor.findings_open) \(.monitor.open_findings)"' "$M_DIR/view.json")"
 check "a time until has its end" "2999-01-01T00:00:00Z" "$(jq -r '.[] | select(.lane == "mtt") | .monitor.until.ends_at' "$M_DIR/view.json")"
 check_rc "and the seconds left" 1 "$(jq -r '.[] | select(.lane == "mtt") | if .monitor.until.left_s > 0 then 1 else 0 end' "$M_DIR/view.json")"
 M_OUT="$(ms status --text --cached --repo "$M_REPO" 2>&1)"

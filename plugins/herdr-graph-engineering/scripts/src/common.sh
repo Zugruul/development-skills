@@ -52,6 +52,22 @@ EVENT_MESSAGE_RE="^${EVENT_PREFIX}(${EVENT_ITEM_RE})(, (${EVENT_ITEM_RE}))*\$"
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# findings_open_count FINDINGS-FILE [LANE-JSON]: the one open-findings count of a monitor lane (the
+# panel's find column, status.sh, view.json monitor.findings_open and open_findings, monitor.sh
+# findings --count). A finding is open from its last RAISED line until a CLEARED line, a ROUTED ...
+# to dismiss line, or the answer or withdrawal of its finding question (kind finding, source ID or
+# ID-rN, of the lane JSON) at or after that RAISED line: older monitors ended findings that way
+findings_open_count() {
+    [ -f "$1" ] || { printf '0\n'; return 0; }
+    jq -r '(.questions // [])[] | select(.kind == "finding" and .answer != null and (.source // "") != "")
+        | "\(.source | sub("-r[0-9]+$"; "")) \(.answered_at // "")"' <<<"${2:-{\}}" 2>/dev/null |
+    awk 'part == 1 { if ($2 > ended[$1]) ended[$1] = $2; next }
+         $1 != "-" { next }
+         $3 == "RAISED" || $3 == "CLEARED" { k = $4; sub(/:$/, "", k); last[k] = $3; at[k] = $2; next }
+         $3 == "ROUTED" && $7 == "to" && ($8 == "dismiss:" || $8 == "dismiss") { k = $4; sub(/:$/, "", k); last[k] = "CLEARED" }
+         END { n = 0; for (k in last) if (last[k] == "RAISED" && !((k in ended) && ended[k] >= at[k])) n++; print n }' part=1 - part=2 "$1"
+}
+
 slug() { # text -> lowercase kebab slug, at most 24 characters
     printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sed -e 's/[^a-z0-9][^a-z0-9]*/-/g' -e 's/^-*//' -e 's/-*$//' | cut -c1-24 | LC_ALL=C sed -e 's/-*$//'
 }

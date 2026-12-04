@@ -673,8 +673,7 @@ view_build() {
         while IFS=$'\t' read -r r l lf; do
             [ -f "$lf" ] || continue
             ff="$(dirname "$lf")/reports/$l-findings.md" fo=0 mt=0
-            [ ! -f "$ff" ] || fo="$(awk '$1 == "-" && ($3 == "RAISED" || $3 == "CLEARED") { k = $4; sub(/:$/, "", k); last[k] = $3 }
-                END { n = 0; for (k in last) if (last[k] == "RAISED") n++; print n }' "$ff")"
+            fo="$(findings_open_count "$ff" "$(read_json "$lf" 2>/dev/null)")"
             read_json "$lf" 2>/dev/null | jq -c --arg r "$r" --arg l "$l" --argjson fo "${fo:-0}" --argjson now "${HERDR_GRAPH_CLOCK:-$(date +%s)}" '
                 . as $f | [(.graph // {}) | to_entries[] | select(.value.agent == "monitor") | .key][0] as $n
                 | {r: $r, l: $l, out: (.nodes[$n].output // ""), run: (.nodes[$n].run // ""),
@@ -694,7 +693,11 @@ view_build() {
                             left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}}' <<<"$m" 2>/dev/null
         done | jq -cs '.' 2>/dev/null)" || mons='[]'
     if [ "${mons:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$mons") '$mf[0] as $m | map(. as $l
-        | ([$m[] | select(.root == $l.root and .lane == $l.lane) | .m][0]) as $x | if $x == null then . else .monitor = ((.monitor // {}) + $x) end)' <<<"$view")"; then view="$v2"; fi
+        | ([$m[] | select(.root == $l.root and .lane == $l.lane) | .m][0]) as $x | if $x == null then . else .monitor = ((.monitor // {}) + $x) | .monitor.open_findings = $x.findings_open
+            | .nodes |= map(if ((.progress // "") | startswith("watching: ")) then
+                .progress = (.progress | sub(" · [0-9]+ open findings?"; ""))
+                  + (if $x.findings_open > 0 then " · \($x.findings_open) open finding" + (if $x.findings_open > 1 then "s" else "" end) else "" end)
+                else . end) end)' <<<"$view")"; then view="$v2"; fi
 
     # each open lane's newest review summary (<report>.summary.json, references/review-brief.md
     # "Summary table") as "review", for the panel's "Last review": every finding and earlier row, and
@@ -723,7 +726,8 @@ view_build() {
 }
 
 # the summary of a monitor lane's status file in view.json (view_build): .monitor {ok, fail, error,
-# stages, open_findings, routed, updated}, and the watching line's probe and finding counts
+# stages, open_findings, routed, updated}, and the watching line's probe and finding counts. The monitor
+# block of view_build sets open_findings and the finding count of that line to findings_open_count (src/common.sh)
 # shellcheck disable=SC2016
 MONITOR_STATUS_JQ='map(. as $l | ([$mf[] | select(.root == $l.root and .s.monitor == $l.lane) | .s][0]) as $st
     | if $st == null or (($l.pattern_name // $l.pattern // "") != "monitor") then . else
