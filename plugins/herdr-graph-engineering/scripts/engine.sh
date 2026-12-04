@@ -648,6 +648,20 @@ close_on_merge() {
     return 0
 }
 
+# fresh_base REPO BASE: the ref a new lane branch starts from. The base remote (origin) is fetched
+# first and the branch starts from origin/<base>, never from the local branch of the same name, which
+# merge.sh never moves (a stale local main made new lanes start old). BASE empty: the primary
+# checkout's branch. A ref already on a remote, no origin or no such remote branch: BASE unchanged.
+fresh_base() {
+    local r="$1" b="$2"
+    git -C "$r" remote get-url origin >/dev/null 2>&1 || { printf '%s' "$b"; return 0; }
+    case "$b" in origin/*) b="${b#origin/}" ;; refs/remotes/* | */*/*) printf '%s' "$b"; return 0 ;; esac
+    [ -n "$b" ] || b="$(git -C "$r" symbolic-ref -q --short HEAD 2>/dev/null)"
+    [ -n "$b" ] || { printf '%s' "$2"; return 0; }
+    GIT_TERMINAL_PROMPT=0 git -C "$r" fetch -q origin "+refs/heads/$b:refs/remotes/origin/$b" >/dev/null 2>&1 || true
+    if git -C "$r" rev-parse -q --verify "refs/remotes/origin/$b^{commit}" >/dev/null; then printf 'origin/%s' "$b"; else printf '%s' "$2"; fi
+}
+
 # start_queued REPO FILE: a queued lane (lane.sh new --queued) whose start condition holds
 # (src/startwhen.sh) gets its worktree, its workspace and its first state; act then starts its
 # first node (start_ready, with the prepared brief). The worktree is recorded around its create
@@ -656,7 +670,7 @@ close_on_merge() {
 # .queue.error and printed as a DO line; the tick does not try again until a new start condition
 # (lane.sh set --key after) clears it. Returns 0 when the lane started, 1 when it waits.
 start_queued() {
-    local r="$1" f="$2" lj n cond err live chk why br co kind ent out ws first base qpath cur
+    local r="$1" f="$2" lj n cond err live chk why br co kind ent out ws first base qpath cur bc=""
     local cargs=()
     lj="$(read_json "$f" 2>/dev/null)" || return 1
     lane_fields "$lj"; n="$LF_LANE"
@@ -690,6 +704,12 @@ start_queued() {
         out="$(hx worktree open --cwd "$r" --path "$co" --label "$n" --no-focus 2>&1)" || err="herdr worktree open: $(head -1 <<<"$out")"
     else
         kind=worktree
+        # a new branch starts from the fresh remote base (fresh_base); its commit is recorded
+        if ! git -C "$r" rev-parse -q --verify "refs/heads/$br" >/dev/null; then
+            base="$(fresh_base "$r" "$base")"
+            [ -z "$base" ] || bc="$(git -C "$r" rev-parse -q --verify "$base^{commit}" 2>/dev/null)" || bc=""
+            [ -z "$bc" ] || lane_sh set --repo "$r" --lane "$n" --key base_commit --value "$bc" >/dev/null
+        fi
         cargs=(--cwd "$r" --branch "$br")
         [ -z "$base" ] || cargs+=(--base "$base")
         [ -z "$qpath" ] || cargs+=(--path "$qpath")
