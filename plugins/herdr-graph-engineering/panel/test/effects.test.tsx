@@ -42,6 +42,7 @@ writeFileSync(join(scripts, 'hx.sh'), `#!/usr/bin/env bash\nexec bash "${HX_SH}"
 stub(join(bin, 'browser'), 'browser');
 stub(join(scripts, 'lane.sh'), 'lane.sh');
 stub(join(scripts, 'session.sh'), 'session.sh');
+stub(join(scripts, 'monitor.sh'), 'monitor.sh', `[ ! -f "${root}/monitor-fail" ] || { echo "NOT WATCHING: lane watch is done, not monitoring"; exit 6; }`);
 stub(join(scripts, 'engine.sh'), 'engine.sh', `[ ! -f "${root}/backoff" ] || { echo "BACKOFF until 2026-12-01T06:00:00Z"; exit 4; }`);
 stub(join(scripts, 'ghfacts.sh'), 'ghfacts.sh', `[ ! -f "${root}/ghfacts-fail" ] || { echo "no state folder"; exit 1; }\necho REQUESTED`);
 // notify.sh: a click prints notify-out and exits notify-rc; --retry types the waiting prompt and drops its mark
@@ -67,7 +68,7 @@ const lane = (name: string): Lane => {
 };
 const reset = (): void => {
   writeFileSync(calls, '');
-  for (const f of ['herdr-fail', 'backoff', 'ghfacts-fail', 'notify-out', 'notify-rc']) rmSync(join(root, f), {force: true});
+  for (const f of ['herdr-fail', 'backoff', 'ghfacts-fail', 'notify-out', 'notify-rc', 'monitor-fail']) rmSync(join(root, f), {force: true});
 };
 const recorded = (): string[] => readFileSync(calls, 'utf8').split('\n').filter((l) => l !== '');
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -191,6 +192,20 @@ test('close: a CLOSED lane is cleared with lane.sh; a DONE lane asks its orchest
   reset();
   assert.deepEqual(await fx.run({type: 'closeLane', lane: {...lane('sync-timeouts'), owner: ''}}), bad('no orchestrator owns sync-timeouts; close it in its chat'));
   assert.deepEqual(recorded(), []);
+});
+
+test('a monitor lane: S runs monitor.sh stop; a close after the yes runs monitor.sh close --yes, no orchestrator', async () => {
+  const mon: Lane = {...lane('sync-timeouts'), lane: 'watch', pattern_name: 'monitor', section: 'monitoring', state: 'monitoring',
+    monitor: {targets: 'ci', last_check: null, findings_open: 0, stopped: false, until: {text: 'merged-or-closed', ends_at: null, left_s: null}}};
+  reset();
+  assert.deepEqual(await fx.run({type: 'stopMonitor', lane: mon}), ok('stopped watch: its final report, then DONE'));
+  assert.deepEqual(recorded(), ['monitor.sh stop --repo /work/example-app --monitor watch']);
+  reset();
+  assert.deepEqual(await fx.run({type: 'closeLane', lane: mon}), ok('closed watch'));
+  assert.deepEqual(recorded(), ['monitor.sh close --repo /work/example-app --monitor watch --yes']);
+  reset();
+  writeFileSync(join(root, 'monitor-fail'), '');
+  assert.deepEqual(await fx.run({type: 'stopMonitor', lane: mon}), bad('could not stop watch: NOT WATCHING: lane watch is done, not monitoring'));
 });
 
 test('refresh: only ghfacts.sh request (the loop fetches and ticks), never engine.sh, in under 1 s', async () => {

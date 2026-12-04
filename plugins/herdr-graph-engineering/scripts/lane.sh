@@ -101,9 +101,13 @@
 #   lane.sh supersede --lane L --text BY          engine.sh close-on-merge, on a verified merge with nothing
 #                                                 planned after it: every unmet criterion (not after-merge)
 #                                                 gets .superseded {by, at}; its text stays, it is never met
-#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after|targets --value V [--gate-unchecked]
+#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after|targets|until|stop --value V [--gate-unchecked]
 #                                                 targets (a monitor lane): its watched set, .inputs.targets; each
 #                                                 node brief that holds the old set changes with it
+#                                                 until (a monitor lane): its end condition, .inputs.until, the same way
+#                                                 stop (a monitor lane, monitor.sh stop inside a tick): the user's STOP,
+#                                                 .stop; only while it is monitoring, checked under the lock (NOT
+#                                                 WATCHING, 6, else)
 #                                                 after: a queued lane's start condition (as --after); it
 #                                                 clears a failed start (.queue.error). The user's "start it
 #                                                 now": --key after --value now
@@ -142,7 +146,17 @@
 #                                                 entry (refused when one fails or is not confirmed)
 #   lane.sh clear --lane L                        a closed lane: move its file to closed/cleared/ (kept, off the panel)
 #   lane.sh restore --lane L                      a closed lane: move its file back to the open lanes with its last
-#                                                 status (open or done); the record only, never a worktree or branch
+#                                                 status (open or done); the record only, never a worktree or branch.
+#                                                 A monitor lane comes back open (MONITORING), not paused, its monitor
+#                                                 node waiting with its old run closed, in the same update
+#   lane.sh restart --lane L --reason WHY [--targets LIST] [--until COND]   a DONE monitor lane back to
+#                                                 MONITORING in one locked update (monitor.sh, inside a tick): new
+#                                                 targets or until, .stop cleared, the monitor node waiting, its old
+#                                                 run in .closed_runs (report.sh refuses it), the close question
+#                                                 withdrawn. NOT DONE (6) for any other state
+#   lane.sh stop-close --lane L --ref REPORT      a MONITORING monitor lane (monitor.sh close, inside a tick): in
+#                                                 one locked update, the monitor node passed with REPORT, .stop set,
+#                                                 state done; engine.sh close then closes it. NOT WATCHING (6) else
 #   lane.sh rename --lane L --to NEW [--closed]    give a lane a new name (a lowercase slug no other lane, open
 #                                                 or closed, has): its file, .lane, its merge verdict, claims and
 #                                                 gate folders, its session settings, and the other lanes'
@@ -210,14 +224,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore|own|facts|settle|supersede|pause|transition|migrate [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore|restart|stop-close|own|facts|settle|supersede|pause|transition|migrate [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0
 review="" urls="[]"
-to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" base="" notprod=""
+to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -278,6 +292,7 @@ while [ $# -gt 0 ]; do
         --queued) queued=1; shift ;;
         --after) need_value "$1" $#; after="$2"; shift 2 ;;
         --if-after) need_value "$1" $#; ifafter="$2"; shift 2 ;;
+        --targets) need_value "$1" $#; targets="$2"; shift 2 ;;
         --base) need_value "$1" $#; base="$2"; shift 2 ;;
         --adopted) adopted=true; shift ;;
         --baseline) need_value "$1" $#; baseline="$2"; shift 2 ;;
@@ -606,8 +621,9 @@ new)
         # a hotfix lane is never held in the merge queue (src/queue.sh)
         + (if $pattern == "hotfix" then {priority: "emergency"} else {} end)
         | (if $hmerge == "off" then .history += ["\($now) merge=off: the lane ends at the open pull request; \([.graph | to_entries[] | select(.value.after_merge == true) | .key] | join(", ")) skipped"] else . end)
-        # the first state: planning when the first node is a plan node, else working (src/state.sh)
-        | . + {state: (if (.graph | keys_unsorted[0]) as $f | $f != null and isplan($f) then "planning" else "working" end),
+        # the first state: planning when the first node is a plan node, else working; a monitor lane
+        # watches from its start: monitoring (src/state.sh)
+        | . + {state: (if monitor_lane then "monitoring" elif (.graph | keys_unsorted[0]) as $f | $f != null and isplan($f) then "planning" else "working" end),
                state_since: $now, state_reason: "lane created"}
         | if $queued == 1 then
               .state = "queued" | .state_reason = "lane queued: \($after)"
@@ -956,7 +972,7 @@ withdraw)
         settle_question "(withdrawn)" "question $id withdrawn: $reason" "$(jq -cn --arg r "$reason" '{withdrawn: true, withdrawn_reason: $r}')"
         exit 0
     fi
-    case "$kind" in cleanup | merged-early | advice) ;; *) die "--kind must be cleanup, merged-early or advice" 2 ;; esac
+    case "$kind" in cleanup | merged-early | advice | stuck) ;; *) die "--kind must be cleanup, merged-early, advice or stuck" 2 ;; esac
     # with --text, only the questions of that kind whose text holds it
     # a question written before questions had kinds: a cleanup one by its first word
     # nothing open of that kind: no write and no history line (the tick calls this every round)
@@ -1022,7 +1038,7 @@ supersede)
 set)
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions | targets) ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets or after" 2 ;; esac
+    case "$key" in owner | workspace | branch | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions | targets | until) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until or after" 2 ;; esac
     # after: a queued lane's start condition (src/startwhen.sh); a new one clears a failed start
     if [ "$key" = after ]; then
         start_cond_valid "$value" || die "after must be $START_CONDS (got: $value)" 2
@@ -1030,6 +1046,30 @@ set)
         [ "$value" != "merged:$lane" ] && [ "$value" != "done:$lane" ] || die "a lane cannot wait for itself" 2
         update '.queue.after = $v | del(.queue.error)' "start condition: $value" --arg v "$value"
         printf 'AFTER %s %s\n' "$lane" "$value"
+        exit 0
+    fi
+    # stop: the user stopped a monitor lane (monitor.sh stop): .stop, written only while the lane is
+    # monitoring, checked under the lock, so a STOP that reaches a lane the engine just moved to done
+    # writes nothing. The engine moves the lane to done once its final report is recorded (stop_done)
+    if [ "$key" = stop ]; then
+        [ "$(yq -r '.pattern // ""' "$file")" = monitor ] || die "NOT A MONITOR: lane $lane is no monitor lane; stop is only for one" 6
+        lock "$repo"
+        st="$(read_json "$file" | jq -r '.state // ""')"
+        [ "$st" = monitoring ] || { unlock; die "NOT WATCHING: lane $lane is $st, not monitoring" 6; }
+        update_locked '.stop = {by: "user", at: $now} + (if $v != "" then {text: $v} else {} end)' "stopped by the user${value:+: $value}" --arg v "$value"
+        unlock
+        printf 'STOP %s\n' "$lane"
+        exit 0
+    fi
+    # until: a monitor lane's end condition (monitor.sh until --set): .inputs.until, and every node
+    # brief that holds the old one changes with it
+    if [ "$key" = until ]; then
+        [ "$(yq -r '.pattern // ""' "$file")" = monitor ] || die "NOT A MONITOR: lane $lane is no monitor lane; until is only for one" 6
+        [ -n "$value" ] || die "until needs a condition" 2
+        was="$(yq -r '.inputs.until // ""' "$file")"
+        update '.inputs.until = $v | .graph |= map_values(if ((.brief // null) | type) == "string" then .brief |= (if $o != "" and contains("Until: " + $o) then (split("Until: " + $o) | join("Until: " + $v)) else (split("Until: none") | join("Until: " + $v)) end) else . end)' \
+            "until = $value" --arg v "$value" --arg o "$was"
+        printf 'UNTIL %s %s\n' "$lane" "$value"
         exit 0
     fi
     # targets: a monitor lane's watched set (monitor.sh targets --set): .inputs.targets, and every node
@@ -1185,8 +1225,16 @@ restore)
     [ ! -e "$file" ] || { unlock; die "LANE EXISTS: $lane ($file) is open; close or rename it first" 6; }
     out="$(read_json "$src" | jq -c --arg now "$(now)" "$HELD_JQ"'
         ([(.history // [])[] | capture(" state (?<s>[a-z]+) -> closed:") | .s][-1] // "") as $was
-        | (if $was == "done" and (unmet_extra | length) == 0 then "done" else "open" end) as $s
+        | ((.pattern // "") == "monitor") as $mon
+        # a monitor lane comes back open and not paused (a pause before the close is cleared): it
+        # watches again (MONITORING)
+        | (if $mon then "open" elif $was == "done" and (unmet_extra | length) == 0 then "done" else "open" end) as $s
         | .restored = $s
+        # its monitor node waits for a new run, in this same update: the engine moves the lane to
+        # monitoring and starts the run from one read; a result of the old run is refused (report.sh)
+        | (if $mon then . as $l | .nodes |= with_entries(if ($l.graph[.key].agent // "") == "monitor" then
+              .value |= ((if (.run // "") != "" then .closed_runs = (((.closed_runs // []) + [.run]) | unique) else . end)
+                  | .status = "waiting" | del(.result, .ref, .exit, .claim)) else . end) | del(.stop) | del(.paused) else . end)
         # a close permission held for that close only: a restored lane closes on a new yes
         | del(.close_permission)
         | (if $s == "done" then .paused = {by: "user", text: "restored by the user", at: $now} else . end)
@@ -1199,6 +1247,60 @@ restore)
     unlock
     register_repo "$repo"
     printf 'RESTORED %s %s %s\n' "$lane" "$(jq -r .restored <<<"$out")" "$file" ;;
+restart)
+    # monitor.sh restart, targets --set, until --set, report-now on a DONE monitor lane: DONE ->
+    # MONITORING in one update under the lane lock (no marker, no order of two writes): the new
+    # targets or until, the stop and any pause cleared, the monitor node waiting with its old run closed (a late
+    # result of it is refused: report.sh NOT CURRENT), the open close question withdrawn, the state.
+    # The engine then starts a new run (start_ready). Only monitor.sh calls it, inside a tick.
+    need_lane
+    [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "lane.sh restart is run only by monitor.sh restart (the user's word)" 6
+    [ -n "$reason" ] || usage "lane.sh restart --lane L --reason WHY [--targets LIST] [--until COND]"
+    [ -z "$targets" ] || ! looks_secret "$targets" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+    lock "$repo"
+    lj="$(read_json "$file")" || { unlock; die "could not read $file"; }
+    [ "$(jq -r '.pattern // ""' <<<"$lj")" = monitor ] || { unlock; die "NOT A MONITOR: lane $lane is no monitor lane" 6; }
+    st="$(jq -r '.state // ""' <<<"$lj")"
+    [ "$st" = "done" ] || { unlock; die "NOT DONE: lane $lane is $st; only a done monitor lane restarts" 6; }
+    out="$(jq -c --arg now "$(now)" --arg t "$targets" --arg u "$huntil" --arg why "$reason" "$QJQ"'
+        (.inputs.targets // "") as $ot | (.inputs.until // "") as $ou
+        | (if $t != "" then .inputs.targets = $t
+              | (if $ot != "" then .graph |= map_values(if ((.brief // null) | type) == "string" then .brief |= (split($ot) | join($t)) else . end) else . end) else . end)
+        | (if $u != "" then .inputs.until = $u
+              | .graph |= map_values(if ((.brief // null) | type) == "string" then .brief |= (if $ou != "" and contains("Until: " + $ou) then (split("Until: " + $ou) | join("Until: " + $u)) else (split("Until: none") | join("Until: " + $u)) end) else . end) else . end)
+        # a restart by the user is an order to watch again: a pause (also one set while DONE) ends
+        | del(.stop) | del(.paused)
+        | . as $l | .nodes |= with_entries(if ($l.graph[.key].agent // "") == "monitor" then
+              .value |= ((if (.run // "") != "" then .closed_runs = (((.closed_runs // []) + [.run]) | unique) else . end)
+                  | .status = "waiting" | del(.result, .ref, .exit, .claim)) else . end)
+        | migrate | (.questions[] | select(.answer == null and .kind == "close")) |= (.answer = "(withdrawn: the monitor restarted)" | .withdrawn = true | .answered_at = $now) | sync
+        | .state = "monitoring" | .state_since = $now | .state_reason = "restarted by the user: \($why)"
+        | .history += ["\($now) state done -> monitoring: restarted by the user: \($why)"
+              + (if $t != "" then "; targets = \($t)" else "" end) + (if $u != "" then "; until = \($u)" else "" end)]' <<<"$lj")" || { unlock; die "could not update $file"; }
+    printf '%s' "$out" | write_yaml "$file"
+    unlock
+    printf 'RESTARTED %s\n' "$lane" ;;
+stop-close)
+    # monitor.sh close on a MONITORING lane: in one update under the lock, the monitor node passed
+    # with the final report (--ref), the stop set and the state done; engine.sh close then closes it.
+    # A tick between the two sees a done lane, which it does not move.
+    need_lane
+    [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "lane.sh stop-close is run only by monitor.sh close (the user's word)" 6
+    [ -n "$ref" ] || usage "lane.sh stop-close --lane L --ref REPORT"
+    lock "$repo"
+    lj="$(read_json "$file")" || { unlock; die "could not read $file"; }
+    [ "$(jq -r '.pattern // ""' <<<"$lj")" = monitor ] || { unlock; die "NOT A MONITOR: lane $lane is no monitor lane" 6; }
+    st="$(jq -r '.state // ""' <<<"$lj")"
+    [ "$st" = monitoring ] || { unlock; die "NOT WATCHING: lane $lane is $st, not monitoring" 6; }
+    out="$(jq -c --arg now "$(now)" --arg ref "$ref" '
+        . as $l | .nodes |= with_entries(if ($l.graph[.key].agent // "") == "monitor" and ((.value.status // "waiting") | IN("done", "skipped") | not) then
+              .value |= (.status = "done" | .result = "pass" | .ref = $ref | del(.claim)) else . end)
+        | .stop = (.stop // {by: "user", at: $now})
+        | .state = "done" | .state_since = $now | .state_reason = "closed by the user while monitoring"
+        | .history += ["\($now) state monitoring -> done: closed by the user while monitoring; final report \($ref)"]' <<<"$lj")" || { unlock; die "could not update $file"; }
+    printf '%s' "$out" | write_yaml "$file"
+    unlock
+    printf 'STOPPED %s\n' "$lane" ;;
 reapply)
     # done.sh reapply (the user's): the new definition, its review node again, new custom criteria
     need_lane
@@ -1357,15 +1459,22 @@ transition)
             die "BAD MOVE: lane $lane cannot go from $from to $to (plan table D)" 6
     fi
     lock "$repo"
+    # the state and the table read again under the lock: another writer (lane.sh restart, restore,
+    # stop-close, a second tick) may have moved the lane since the read above
+    now_state="$(read_json "$file" | jq -r '.state // ""')"
+    [ "$now_state" = "$from" ] || { unlock; die "CHANGED: lane $lane is $now_state now, not $from" 6; }
+    if [ "$to" != closed ] && ! read_json "$file" | jq -e --arg a "$from" --arg b "$to" "$STATE_JQ"' allowed($a; $b)' >/dev/null; then
+        unlock; die "CHANGED: lane $lane cannot go from $from to $to now (plan table D)" 6
+    fi
     if [ -n "$ifafter" ]; then
         # a queued lane's start: the condition the engine read must still be the lane's, read again
         # under the lock that lane.sh set --key after takes too
-        now_after="$(read_json "$file" | jq -r '.queue.after // "user"')" now_state="$(read_json "$file" | jq -r '.state // ""')"
-        [ "$now_state" = "$from" ] || { unlock; die "CHANGED: lane $lane is $now_state now, not $from" 6; }
+        now_after="$(read_json "$file" | jq -r '.queue.after // "user"')"
         [ "$now_after" = "$ifafter" ] || { unlock; die "CHANGED: lane $lane's start condition is $now_after now, not $ifafter" 6; }
     fi
+    # a move to monitoring (a migration, a restore) clears an old stop of the user
     update_locked '.state = $to | .state_since = $now | .state_reason = $r
-        | del(.restored, .status)' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason"
+        | del(.restored, .status) | (if $to == "monitoring" then del(.stop) else . end)' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason"
     unlock
     printf 'STATE %s %s -> %s\n' "$lane" "$from" "$to" ;;
 migrate)

@@ -4,11 +4,12 @@
 import type {Check, GateView, GraphNode, Lane, PullRequest, Question, Section, LiveAsk} from './types.js';
 
 export const SECTION_ORDER: readonly Section[] = [
-  'needs', 'paused', 'planning', 'working', 'reviewing', 'landable', 'queued', 'merged', 'done', 'closed',
+  'needs', 'monitoring', 'paused', 'planning', 'working', 'reviewing', 'landable', 'queued', 'merged', 'done', 'closed',
 ];
 
 export const SECTION_TITLE: Readonly<Record<Section, string>> = {
   needs: 'NEEDS YOU',
+  monitoring: 'MONITORING',
   paused: 'PAUSED',
   planning: 'PLANNING',
   working: 'WORKING',

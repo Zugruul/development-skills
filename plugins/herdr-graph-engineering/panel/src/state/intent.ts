@@ -26,6 +26,8 @@ export type Intent =
   | {readonly type: 'openPr'}
   | {readonly type: 'refresh'}
   | {readonly type: 'close'}
+  /** S: stop the selected MONITORING lane (monitor.sh stop): its final report, then DONE. */
+  | {readonly type: 'stopMonitor'}
   | {readonly type: 'help'}
   | {readonly type: 'alerts'}
   | {readonly type: 'filterStart'}

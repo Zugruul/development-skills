@@ -6,7 +6,9 @@
 # act, ask the user, or dismiss. The monitor never writes to NEEDS YOU. The engine never runs the
 # stuck timer on it (its agent waits between checks: "watching"). When every target meets its until
 # (monitor.sh until), the engine asks the agent for its final report, records it, and the lane moves
-# to DONE. It is never closed by itself, even with auto-close on: the user closes it.
+# to DONE. Its open state is monitoring (src/state.sh): it moves only between MONITORING, DONE and
+# CLOSED, never merged (monitor.sh stop, restart, close; restore.sh). It is never closed by itself,
+# even with auto-close on: the user closes it.
 # targets: lane names, pull request URLs, or `cmd: <read command>`, separated by ";" or ",".
 # probes: the probes file the orchestrator writes (default <lane folder>/reports/<lane>-probes.yaml).
 # until: one condition for all, or TARGET=COND pairs separated by ";". COND: merged, closed,

@@ -15,12 +15,14 @@
 #   monitor.sh sweep [--monitor M]
 #       every open lane of the repository with a panel symptom (stopped without a RESULT line, a gone
 #       agent or gate, manual intervention, stuck), outside M's watched set: OUTSIDE <lane> ...
-#   monitor.sh until --monitor M
+#   monitor.sh until --monitor M [--set COND]
 #       per target MET or OPEN with its condition; exit 0 when every target met its until, else 1.
 #       until input: one COND for all, or TARGET=COND pairs separated by ";". COND: merged, closed,
 #       merged-or-closed (the default; a done lane counts), "node NAME passed", "time ISO-8601".
+#       --set replaces it (lane.sh set --key until); on a DONE lane it restarts the lane (restart)
 #   monitor.sh targets --monitor M [--set LIST]
-#       the watched set, one line each (lane, pr or cmd); --set replaces it (lane.sh set --key targets)
+#       the watched set, one line each (lane, pr or cmd); --set replaces it (lane.sh set --key targets);
+#       on a DONE lane it restarts the lane with the new set (restart)
 #   monitor.sh probe [--monitor M] [--name N] [--read R --parse P --test T --stage S --every SEC]
 #                    [--limit SEC] [--observed FILE] [--value V] [--evidence E] [--production-ok WORDS]
 #       runs probes, one JSON line each {probe, read, value, state, evidence, time[, stage, test,
@@ -63,7 +65,26 @@
 #   monitor.sh status --monitor M   M's status file: each probe and stage, open findings and routes
 #   monitor.sh report-now --monitor M [--final]
 #       asks M's agent for a report at once (brief.sh send --steer); --final: for its final report
-#       (the engine, once every target met its until; once per run, never while the agent works)
+#       (the engine, once every target met its until or the user stopped it; once per run, never while
+#       the agent works). On a DONE lane it restarts the lane: the new run's first check is the report
+#   monitor.sh findings --monitor M --count
+#       the open findings: the ids the findings file raised and did not clear (the row count of the
+#       panel, view.json monitor.findings_open). It reads the file, never the lane's questions
+#   monitor.sh stop --monitor M
+#       the user's STOP of a MONITORING lane: .stop (lane.sh set --key stop, NOT WATCHING on any other
+#       state), then the final report prompt; the engine moves the lane to DONE once the report is
+#       recorded. With no live agent it writes the final report itself and records the node pass.
+#       Open user questions stay open (under NEEDS YOU); a stuck question is withdrawn at DONE
+#   monitor.sh restart --monitor M [--targets LIST] [--until COND]
+#       a DONE lane back to MONITORING (lane.sh restart, one locked update), then a tick starts a new
+#       run. UNTIL MET when every target still meets its until: it reports once and is DONE again
+#   monitor.sh close --monitor M --yes
+#       the user's CLOSE, from MONITORING or DONE. From MONITORING: a final report written by this
+#       script when the agent wrote none (the check output and a copy of the findings file), then
+#       lane.sh stop-close (DONE in one locked update); then engine.sh close --yes, which withdraws the
+#       open questions. The findings file stays. Without --prepare it runs engine.sh close --yes, which
+#       checks the pause first and runs this script with --prepare: a refused close restarts the
+#       monitor, so it never stops it. --prepare (engine.sh close only): no close, only the move
 # targets: lane names, pull request URLs, or "cmd: <read command>", separated by ";" or ",".
 # The status file <lane folder>/M-status.json: {monitor, updated, probes: {N: {value, state, time,
 # epoch, stage, evidence}}, findings: {ID: {state, round, tier, ..., route, note, did}}, inbox: [...]}.
@@ -71,6 +92,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/state.sh
+. "$HERE/src/state.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -79,7 +102,7 @@ epoch_guard
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="monitor.sh check|sweep|until|targets|probe|guard|allow|mask|finding raise|route|ack|clear|tell|inbox|status|report-now [--repo DIR] [--monitor M] ..."
+USAGE="monitor.sh check|sweep|until|targets|probe|guard|allow|mask|finding raise|route|ack|clear|tell|inbox|status|report-now|findings|stop|restart|close [--repo DIR] [--monitor M] ..."
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -87,7 +110,7 @@ sub=""
 if [ "$cmd" = finding ]; then sub="${1:-}"; shift || true; fi
 # the secret mask needs nothing else: stdin to stdout
 if [ "$cmd" = mask ]; then probe_mask; exit 0; fi
-repo="$(pwd)" mon="" limit="" set_to="" id="" text="" reason="" final=0
+repo="$(pwd)" mon="" limit="" set_to="" id="" text="" reason="" final=0 count=0 yes=0 prepare=0 new_targets="" new_until=""
 name="" pread="" pparse="" ptest="" pstage="" pevery="" observed="" pvalue="" pevidence="" prodok="" uwords=""
 symptom="" action="" tier="" confidence="" undo="" to="" note="" did="" class="" opinion="" now_too=0
 lanes=() prs=() cmds=()
@@ -104,6 +127,11 @@ while [ $# -gt 0 ]; do
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
         --reason) need_value "$1" $#; reason="$2"; shift 2 ;;
         --final) final=1; shift ;;
+        --count) count=1; shift ;;
+        --yes) yes=1; shift ;;
+        --prepare) prepare=1; shift ;;
+        --targets) need_value "$1" $#; new_targets="$2"; shift 2 ;;
+        --until) need_value "$1" $#; new_until="$2"; shift 2 ;;
         --name) need_value "$1" $#; name="$2"; shift 2 ;;
         --read) need_value "$1" $#; pread="$2"; shift 2 ;;
         --parse) need_value "$1" $#; pparse="$2"; shift 2 ;;
@@ -476,7 +504,7 @@ printf "%s" "${PIPESTATUS[*]}" >"$1"' probe "$tmp.rc"; rc=$?
             if [ "$rc" -ne 124 ] && [ -s "$tmp.rc" ]; then
                 read -r -a codes <"$tmp.rc"
                 rc="${codes[${#codes[@]}-1]}"
-                failed="$(cmd_failed "$arg" "${codes[@]}")"
+                failed="$(cmd_failed "$arg" ${codes[@]+"${codes[@]}"})"
             fi
             rm -f "$tmp.rc"
             txt="$(cat "$tmp")" ;;
@@ -746,6 +774,11 @@ do_report_now() {
     local lj node agent run pane tf out note rc
     mon_file
     lj="$(read_json "$mf")"
+    # a DONE lane: report now restarts it; the new run's first check is the report
+    if [ "$final" -eq 0 ] && [ "$(jq -r '.state // ""' <<<"$lj")" = "done" ]; then
+        do_restart "report asked now (monitor.sh report-now)"
+        return $?
+    fi
     node="$(jq -r '. as $l | [(.graph // {}) | to_entries[] | select(.value.agent == "monitor" and ($l.nodes[.key].status // "") == "running") | .key][0] // ""' <<<"$lj")"
     [ -n "$node" ] || die "NOT WATCHING: lane $mon has no running monitor node" 6
     agent="$(jq -r --arg n "$node" '.nodes[$n].agent // ""' <<<"$lj")" run="$(jq -r --arg n "$node" '.nodes[$n].run // ""' <<<"$lj")"
@@ -759,7 +792,12 @@ do_report_now() {
     [ -n "$pane" ] || die "NO AGENT: $agent is not in herdr agent list" 6
     mkdir -p "$dir/reports"
     tf="$dir/reports/$mon-report-now-$(date +%s).txt"
-    if [ "$final" -eq 1 ]; then
+    if [ "$final" -eq 1 ] && [ "$(jq -r '.stop // null' <<<"$lj")" != null ]; then
+        # the user's STOP: sent at once, also while the agent works (it watches)
+        { printf 'The user stopped this monitor. Its targets now:\n'; do_until 2>/dev/null
+          printf '\nWrite your final report to your output file now: what happened to each target. Then end as your brief says: report.sh, then the RESULT line.\n'; } >"$tf"
+        out="$(bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" --steer 2>&1)"; rc=$?
+    elif [ "$final" -eq 1 ]; then
         { printf 'Every target of this monitor lane met its until:\n'; do_until 2>/dev/null
           printf '\nWrite your final report to your output file now: what happened to each target. Then end as your brief says: report.sh, then the RESULT line.\n'; } >"$tf"
         out="$(bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; rc=$?
@@ -771,6 +809,99 @@ do_report_now() {
     if [ "$final" -eq 1 ]; then bash "$HERE/lane.sh" note --repo "$repo" --lane "$mon" --node "$node" --text "$note" >/dev/null 2>&1
     else bash "$HERE/lane.sh" note --repo "$repo" --lane "$mon" --node "$node" --text "report asked now" >/dev/null 2>&1; fi
     printf 'ASKED %s %s\n' "$agent" "$([ "$final" -eq 1 ] && echo "for the final report" || echo "for a report now")"
+}
+
+# findings_open: the ids the findings file raised and did not clear since (one number)
+findings_open() {
+    local ff
+    ff="$(findings_file)"
+    [ -f "$ff" ] || { printf '0\n'; return 0; }
+    awk '$1 == "-" && ($3 == "RAISED" || $3 == "CLEARED") { k = $4; sub(/:$/, "", k); last[k] = $3 }
+         END { n = 0; for (k in last) if (last[k] == "RAISED") n++; print n }' "$ff"
+}
+
+# tick_lane: one engine tick for the monitor lane, as a user's write requests it
+tick_lane() { env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --lane "$mon" --repo "$repo" --no-gh --wait >/dev/null 2>&1 || true; }
+
+# do_restart WHY: a DONE lane back to MONITORING in one locked update (lane.sh restart), then a tick
+do_restart() {
+    local out
+    out="$(HERDR_GRAPH_IN_TICK=1 bash "$HERE/lane.sh" restart --repo "$repo" --lane "$mon" --reason "$1" \
+        ${new_targets:+--targets "$new_targets"} ${new_until:+--until "$new_until"} 2>&1)" || die "$out" 6
+    printf '%s\n' "$out"
+    if do_until >/dev/null 2>&1; then
+        printf 'UNTIL MET: every target of %s still meets its until; the monitor reports once and is DONE again; give --targets or --until\n' "$mon"
+    fi
+    tick_lane
+}
+
+# monitor_node LANE-JSON: the monitor node of the lane (the first agent: monitor node)
+monitor_node() { jq -r '[(.graph // {}) | to_entries[] | select(.value.agent == "monitor") | .key][0] // ""' <<<"$1"; }
+
+# write_final_report BY: the final report this script writes when the agent wrote none: the check
+# output and a copy of the findings file. Prints its path
+write_final_report() {
+    local rf ff
+    mkdir -p "$dir/reports"
+    rf="$dir/reports/$mon-final-$1-$(date +%s).md"
+    ff="$(findings_file)"
+    { printf '# Final report of monitor lane %s\n\nfinal report written by monitor.sh %s: the agent wrote none.\n\n## Check\n\n```\n' "$mon" "$1"
+      bash "$HERE/monitor.sh" check --repo "$repo" --monitor "$mon" --limit 20 2>&1 | tail -n 200
+      printf '```\n\n## Findings\n\n'
+      if [ -f "$ff" ]; then cat "$ff"; else printf 'none\n'; fi; } >"$rf"
+    printf '%s' "$rf"
+}
+
+do_stop() {
+    local lj node agent st out rf qn live=0
+    mon_file
+    lj="$(read_json "$mf")"
+    st="$(jq -r '.state // ""' <<<"$lj")"
+    [ "$st" = monitoring ] || die "NOT WATCHING: lane $mon is $st, not monitoring" 6
+    out="$(HERDR_GRAPH_IN_TICK=1 bash "$HERE/lane.sh" set --repo "$repo" --lane "$mon" --key stop --value "" 2>&1)" || die "$out" 6
+    lj="$(read_json "$mf")"
+    node="$(monitor_node "$lj")"
+    agent="$(jq -r --arg n "$node" 'if (.nodes[$n].status // "") == "running" then .nodes[$n].agent // "" else "" end' <<<"$lj")"
+    if [ -n "$agent" ]; then
+        agents_load
+        [ -z "$(jq -r --arg a "$agent" '[.[] | select(.name == $a)][0].pane // ""' <<<"$AGENTS")" ] || live=1
+    fi
+    if [ "$live" -eq 1 ]; then
+        final=1
+        out="$(do_report_now 2>&1)" || printf 'WARNING: the final report prompt failed: %s\n' "$(head -1 <<<"$out")" >&2
+    else
+        # no live agent: this script writes the final report and records the node pass
+        rf="$(write_final_report stop)"
+        [ -z "$node" ] || HERDR_GRAPH_IN_TICK=1 bash "$HERE/lane.sh" node --repo "$repo" --lane "$mon" --node "$node" --status "done" --result pass --ref "$rf" >/dev/null 2>&1 ||
+            die "NOT RECORDED: the final report $rf of lane $mon" 1
+    fi
+    # the questions that stay: every open user question but a stuck one (withdrawn at DONE)
+    qn="$(jq -r "$STATE_JQ"' [open_user_qs[] | select((.kind // "") != "stuck")] | length' <<<"$lj")"
+    printf 'STOPPED %s (%s open questions stay under NEEDS YOU)\n' "$mon" "$qn"
+    tick_lane
+}
+
+do_close() {
+    local lj st node ref out
+    mon_file
+    [ "$yes" -eq 1 ] || die "NOT CLOSED: closing monitor lane $mon needs the user's yes: monitor.sh close --monitor $mon --yes" 6
+    case "$mf" in */closed/*) die "NOT OPEN: lane $mon is closed already" 6 ;; esac
+    lj="$(read_json "$mf")"
+    st="$(jq -r '.state // ""' <<<"$lj")"
+    if [ "$st" = monitoring ] && [ "$prepare" -eq 0 ]; then
+        # engine.sh close prepares it (--prepare), after its checks, and restarts it when it refuses
+        :
+    elif [ "$st" = monitoring ]; then
+        node="$(monitor_node "$lj")"
+        ref="$(jq -r --arg n "$node" 'if (.nodes[$n].status // "") == "done" then .nodes[$n].ref // "" else "" end' <<<"$lj")"
+        [ -n "$ref" ] && [ -f "$ref" ] || ref="$(write_final_report close)"
+        out="$(HERDR_GRAPH_IN_TICK=1 bash "$HERE/lane.sh" stop-close --repo "$repo" --lane "$mon" --ref "$ref" 2>&1)" || die "$out" 6
+        printf '%s\n' "$out"
+    elif [ "$st" != "done" ]; then
+        die "NOT CLOSED: lane $mon is $st; a monitor lane closes from monitoring or done" 6
+    fi
+    [ "$prepare" -eq 0 ] || return 0
+    env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" close --repo "$repo" --lane "$mon" --yes
 }
 
 case "$cmd" in
@@ -789,11 +920,27 @@ check)
         exit 124
     fi ;;
 sweep) do_sweep ;;
-until) do_until ;;
+until)
+    if [ -n "$set_to" ]; then
+        mon_file
+        if [ "$(yq -r '.state // ""' "$mf")" = "done" ]; then new_until="$set_to" new_targets=""; do_restart "until = $set_to (monitor.sh until --set)"; printf 'UNTIL %s %s\n' "$mon" "$set_to"; exit $?; fi
+        bash "$HERE/lane.sh" set --repo "$repo" --lane "$mon" --key until --value "$set_to"; exit $?
+    fi
+    do_until ;;
 targets)
     mon_file
-    if [ -n "$set_to" ]; then bash "$HERE/lane.sh" set --repo "$repo" --lane "$mon" --key targets --value "$set_to"; exit $?; fi
+    if [ -n "$set_to" ]; then
+        if [ "$(yq -r '.state // ""' "$mf")" = "done" ]; then new_targets="$set_to" new_until=""; do_restart "targets = $set_to (monitor.sh targets --set)"; exit $?; fi
+        bash "$HERE/lane.sh" set --repo "$repo" --lane "$mon" --key targets --value "$set_to"; exit $?
+    fi
     mon_targets | sed 's/\t/ /' ;;
+findings)
+    mon_file
+    [ "$count" -eq 1 ] || usage "monitor.sh findings --monitor M --count [--repo DIR]"
+    findings_open ;;
+stop) do_stop ;;
+restart) mon_file; do_restart "restarted by the user (monitor.sh restart)" ;;
+close) do_close ;;
 finding) do_finding ;;
 probe) do_probe ;;
 guard) do_guard ;;

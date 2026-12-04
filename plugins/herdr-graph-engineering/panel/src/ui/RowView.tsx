@@ -4,6 +4,7 @@ import {fit} from '../model/derive.js';
 import {DISMISS_MARK, SEND_MARK, START_MARK, type Row} from '../model/rows.js';
 import type {PlacedButton} from '../model/approval.js';
 import {LaneHead} from './LaneHead.js';
+import {MonitorRow} from './MonitorRow.js';
 import {StartButton} from './StartButton.js';
 import {PrLink} from './PrLink.js';
 import {SectionHeader} from './SectionHeader.js';
@@ -36,7 +37,10 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
     case 'header': return <SectionHeader row={row} width={width} />;
-    case 'lane': return <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} />;
+    case 'cols': return <Text color={theme.dim} wrap="truncate-end">{row.text}</Text>;
+    case 'lane': return row.lane.section === 'monitoring' && row.lane.monitor
+      ? <MonitorRow lane={row.lane} folded={row.folded} selected={selected} width={width} />
+      : <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} />;
     case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} />;
     case 'choices': return <ChoicesRow buttons={choices ?? []} width={width} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;

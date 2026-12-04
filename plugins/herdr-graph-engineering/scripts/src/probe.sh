@@ -492,7 +492,7 @@ probe_guard_raw() {
         words=()
         while IFS= read -r -d $'\037' w; do words+=("$w"); done <<<"$seg"
         [ "${#words[@]}" -gt 0 ] || { printf 'REFUSED %s: an empty pipe segment\n' "$c"; return 6; }
-        probe_words_verdict "$i" "${words[@]}"
+        probe_words_verdict "$i" ${words[@]+"${words[@]}"}
         case "$PROBE_V" in
             refuse) printf 'REFUSED %s: %s\n' "$c" "$PROBE_WHY"; return 6 ;;
             approve) approve="$PROBE_WHY" ;;

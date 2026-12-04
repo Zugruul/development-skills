@@ -3,7 +3,7 @@
 # prune.sh -- keep only the agents a running lane still needs: dispose of the superseded, finished ones.
 # Usage: prune.sh --lane L [--repo DIR] [--session S] [--dry-run]
 # The engine's tick runs it for each open lane that is not paused (planning, working, reviewing,
-# landable) while the prune setting is on for the lane (session.sh prune; ON by default;
+# landable, monitoring) while the prune setting is on for the lane (session.sh prune; ON by default;
 # HERDR_GRAPH_PRUNE=off turns the default off).
 # Kept, per lane: ONE finished agent, the one of the node that started last (the farthest node
 # reached: plan, review, impl, a retry of impl...), by the start of its node's last run; and, while

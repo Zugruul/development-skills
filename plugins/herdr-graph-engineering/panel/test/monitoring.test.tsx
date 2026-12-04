@@ -1,0 +1,188 @@
+// The MONITORING group (a monitor lane's stored state monitoring): pinned right under NEEDS YOU,
+// one line per monitor as a table (name, last check, open findings, until), S stops it and x
+// closes it after a confirm; Enter unfolds what it watches and its last line. A monitor with an
+// open request shows under NEEDS YOU with its requests, and its row facts.
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import type {Key} from 'ink';
+import {KEY_HELP, keyToIntent} from '../src/input/keys.js';
+import {laneKey, SECTION_ORDER, SECTION_TITLE} from '../src/model/derive.js';
+import {monitorCols, monitorHead, monitorLine} from '../src/model/monitor.js';
+import {buildRows, type Row} from '../src/model/rows.js';
+import {overviewLine} from '../src/model/stats.js';
+import {actionButtons, confirmLines} from '../src/model/targets.js';
+import type {Lane, ViewSnapshot} from '../src/model/types.js';
+import {mockEffects} from '../src/source/effects.js';
+import {parseView} from '../src/source/parse-view.js';
+import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+
+const NOW = '2026-12-04T00:20:00Z';
+const MON = {
+  view_version: 1, lane: 'watch-staging', repo: '/r/app', root: '/r/app', pattern_name: 'monitor', section: 'monitoring',
+  base_section: 'monitoring', state: 'monitoring', branch: 'look/watch', idea: 'watch staging', owner: 'graph',
+  nodes: [{node: 'monitor', status: 'running', progress: 'watching: api-500, ci'}],
+  recent: ['2026-12-04T00:10:00Z rollout 2/3 ready, 1 CrashLoop'],
+  monitor: {targets: 'api-500, ci', last_check: '2026-12-04T00:12:00Z', findings_open: 1, stopped: false,
+    until: {text: 'time 2026-12-04T23:20:00Z', ends_at: '2026-12-04T23:20:00Z', left_s: 82800}},
+};
+const WORK = {view_version: 1, lane: 'engine-hardening', repo: '/r/app', root: '/r/app', pattern_name: 'pair', section: 'working', nodes: [{node: 'impl', status: 'running'}]};
+const ASKING = {
+  ...MON, lane: 'perf-monitor', section: 'needs', base_section: 'done', state: 'done',
+  monitor: {...MON.monitor, targets: 'engine procs', findings_open: 2, until: {text: 'merged-or-closed', ends_at: null, left_s: null}},
+  questions: [{id: 3, text: 'Finding F2 (monitor perf-monitor): panel RSS 300 MB', kind: 'finding', answer: null, at: NOW}],
+  question: 'Finding F2 (monitor perf-monitor): panel RSS 300 MB',
+};
+const WIDTH = 60;
+
+function snapOf(entries: readonly unknown[]): ViewSnapshot {
+  const {lanes} = parseView(JSON.stringify(entries));
+  return {lanes, needs: [], writtenAt: NOW, now: NOW};
+}
+function ctxFor(state: PanelState, snap: ViewSnapshot): Context {
+  const rows = buildRows(snap, {flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: WIDTH});
+  return {rows, lanes: new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), listHeight: 60, detail: NO_EXTENT, popup: NO_EXTENT,
+    layout: {listTop: 0, listRows: 60, listWidth: WIDTH, detail: null}};
+}
+const texts = (rows: readonly Row[]): string => rows.map((r) => ('text' in r ? r.text : '')).join('\n');
+const laneLine = (rows: readonly Row[], name: string): number => rows.findIndex((r) => r.kind === 'lane' && r.lane.lane === name);
+const select = (snap: ViewSnapshot, name: string): PanelState => {
+  const rows = ctxFor(INITIAL, snap).rows;
+  const r = rows[laneLine(rows, name)];
+  return {...INITIAL, cursorId: r?.id ?? null};
+};
+
+test('a monitoring lane is parsed with its monitor facts', () => {
+  const {lanes, skipped} = parseView(JSON.stringify([MON]));
+  assert.equal(skipped, 0, 'the monitoring section is known');
+  assert.equal(lanes[0]?.section, 'monitoring');
+  assert.equal(lanes[0]?.monitor?.targets, 'api-500, ci');
+  assert.equal(lanes[0]?.monitor?.findings_open, 1);
+  assert.equal(lanes[0]?.monitor?.until.left_s, 82800);
+});
+
+test('MONITORING is pinned right under NEEDS YOU', () => {
+  assert.equal(SECTION_ORDER.indexOf('monitoring'), SECTION_ORDER.indexOf('needs') + 1);
+  assert.equal(SECTION_TITLE.monitoring, 'MONITORING');
+  const rows = buildRows(snapOf([WORK, MON, ASKING]), {flipped: new Set(), allClosed: false, filter: '', width: WIDTH});
+  const heads = rows.flatMap((r) => (r.kind === 'header' ? [r.section] : []));
+  assert.deepEqual(heads, ['needs', 'monitoring', 'working']);
+});
+
+test('one line per monitor under column titles, the S and x marks at the right end', () => {
+  const rows = buildRows(snapOf([MON]), {flipped: new Set(), allClosed: false, filter: '', width: WIDTH});
+  const cols = rows.find((r) => r.kind === 'cols');
+  assert.ok(cols && cols.kind === 'cols', 'a column title row under the header');
+  assert.match(cols.text, /name\s+check\s+find\s+until/);
+  assert.equal(cols.text, monitorHead(WIDTH));
+  const head = rows[laneLine(rows, 'watch-staging')];
+  assert.ok(head?.kind === 'lane' && head.folded, 'a monitor starts folded: one line');
+  const line = monitorLine(head.lane, true, WIDTH, NOW);
+  assert.equal(line.text.length, WIDTH, 'the line fills the width');
+  assert.match(line.text, /^▸ ◉ watch-staging\s+00:12\s+1\s+23h left\s+S x$/);
+  assert.equal(line.text[line.stop], 'S');
+  assert.equal(line.text[line.close], 'x');
+  // a narrow list keeps the marks; the name is cut first
+  const narrow = monitorLine(head.lane, true, 36, NOW);
+  assert.equal(narrow.text.length, 36);
+  assert.equal(narrow.text[narrow.stop], 'S');
+  assert.equal(narrow.text[narrow.close], 'x');
+  assert.ok(monitorCols(36).name >= 4);
+  // the until words when no time ends it
+  const words = monitorLine({...head.lane, monitor: {...head.lane.monitor!, until: {text: 'merged-or-closed', ends_at: null, left_s: null}}}, true, WIDTH, NOW);
+  assert.match(words.text, /merged-or/);
+});
+
+test('Enter unfolds what a monitor watches and its last line; again folds it', () => {
+  const snap = snapOf([MON]);
+  const s = select(snap, 'watch-staging');
+  const [open] = update(s, {type: 'activate'}, ctxFor(s, snap));
+  assert.equal(open.mode, 'list', 'Enter on a monitor row stays in the list');
+  const rows = ctxFor(open, snap).rows;
+  assert.match(texts(rows), /└ watching: api-500, ci/);
+  assert.match(texts(rows), /└ last: rollout 2\/3 ready, 1 CrashLoop/);
+  const [shut] = update(open, {type: 'activate'}, ctxFor(open, snap));
+  assert.doesNotMatch(texts(ctxFor(shut, snap).rows), /└ watching/);
+});
+
+test('the strip counts the monitors', () => {
+  const line = overviewLine(snapOf([MON, WORK]), 80);
+  assert.match(line.map((s) => s.text).join(''), /1 monitoring/);
+});
+
+test('S stops a MONITORING lane; x asks first, then closes it', () => {
+  assert.deepEqual(keyToIntent('S', {} as Key, 'list'), {type: 'stopMonitor'});
+  const snap = snapOf([MON]);
+  const s = select(snap, 'watch-staging');
+  const [, stop] = update(s, {type: 'stopMonitor'}, ctxFor(s, snap));
+  assert.equal(stop?.type, 'stopMonitor');
+  const [asked, none] = update(s, {type: 'close'}, ctxFor(s, snap));
+  assert.equal(none, null, 'no close before the yes');
+  assert.ok(asked.popup?.kind === 'confirm' && asked.popup.verb === 'close-monitor');
+  const [, close] = update(asked, {type: 'submit'}, ctxFor(asked, snap));
+  assert.equal(close?.type, 'closeLane');
+  const lines = confirmLines('close-monitor', 60, 2).join(' ');
+  assert.match(lines, /Stops the monitor and closes the lane/);
+  assert.match(lines, /2 open questions are withdrawn/);
+  assert.match(lines, /the findings file stays/);
+});
+
+test('S on a lane that does not watch says so', () => {
+  const snap = snapOf([WORK]);
+  const s = select(snap, 'engine-hardening');
+  const [next, effect] = update(s, {type: 'stopMonitor'}, ctxFor(s, snap));
+  assert.equal(effect, null);
+  assert.match(next.message, /S stops a MONITORING lane/);
+});
+
+test('a click on S stops the monitor; a click on x opens the close confirm', () => {
+  const snap = snapOf([MON]);
+  const rows = ctxFor(INITIAL, snap).rows;
+  const line = laneLine(rows, 'watch-staging');
+  const head = rows[line];
+  assert.ok(head?.kind === 'lane');
+  const marks = monitorLine(head.lane, true, WIDTH, NOW);
+  const [, stop] = update(INITIAL, {type: 'click', line, col: marks.stop}, ctxFor(INITIAL, snap));
+  assert.equal(stop?.type, 'stopMonitor');
+  const [asked] = update(INITIAL, {type: 'click', line, col: marks.close}, ctxFor(INITIAL, snap));
+  assert.ok(asked.popup?.kind === 'confirm' && asked.popup.verb === 'close-monitor');
+});
+
+test('a monitor with an open request is under NEEDS YOU, with its request and its row facts', () => {
+  const snap = snapOf([ASKING]);
+  const rows = buildRows(snap, {flipped: new Set(), allClosed: false, filter: '', width: WIDTH});
+  const head = rows[laneLine(rows, 'perf-monitor')];
+  assert.ok(head?.kind === 'lane' && head.lane.section === 'needs');
+  assert.ok(rows.some((r) => r.kind === 'title' && r.key === laneKey(head.lane)), 'its request has a NEEDS YOU title');
+  assert.match(texts(rows), /◉ watching: engine procs · check 00:12 · 2 findings ·\s+until merged-or-closed/);
+  // x on it asks to close the monitor too
+  const s = select(snap, 'perf-monitor');
+  const [asked] = update(s, {type: 'close'}, ctxFor(s, snap));
+  assert.ok(asked.popup?.kind === 'confirm' && asked.popup.verb === 'close-monitor');
+});
+
+test('the effects: monitor.sh stop and monitor.sh close --yes', async () => {
+  const lane = snapOf([MON]).lanes[0] as Lane;
+  assert.deepEqual(await mockEffects.run({type: 'stopMonitor', lane}), {ok: true, message: 'mock: monitor.sh stop --monitor watch-staging'});
+  assert.deepEqual(await mockEffects.run({type: 'closeLane', lane}), {ok: true, message: 'mock: monitor.sh close --monitor watch-staging --yes'});
+});
+
+test('the detail buttons of a monitor never read like closing the view: [S stop → done] while it watches, [x move to closed] from MONITORING or DONE', () => {
+  const none = new Map();
+  const lanes = snapOf([MON, ASKING, {...MON, lane: 'watch-e2e', section: 'done', base_section: 'done', state: 'done', nodes: [{node: 'monitor', status: 'done'}]}]).lanes;
+  const of = (name: string): string[] => actionButtons(lanes.find((l) => l.lane === name) as Lane, false, none, none).map((b) => b.text);
+  assert.deepEqual(of('watch-staging').filter((t) => /^\[[Sx] /.test(t)), ['[S stop → done]', '[x move to closed]']);
+  assert.deepEqual(of('watch-e2e').filter((t) => /^\[[Sx] /.test(t)), ['[x move to closed]'], 'a DONE monitor no longer watches: no stop');
+  assert.deepEqual(of('perf-monitor').filter((t) => /^\[[Sx] /.test(t)), ['[x move to closed]'], 'under NEEDS YOU too');
+  assert.ok(!of('watch-staging').some((t) => t.includes('close]')), 'no [close] or [x close]');
+  const mon = lanes.find((l) => l.lane === 'watch-staging') as Lane;
+  const intents = actionButtons(mon, false, none, none).filter((b) => /^\[[Sx] /.test(b.text)).map((b) => b.intent);
+  assert.deepEqual(intents, [{type: 'stopMonitor'}, {type: 'close'}]);
+  assert.deepEqual(actionButtons(mon, false, none, none, 20).map((b) => b.text), ['[S]', '[x]'], 'a narrow bar keeps the key letters');
+});
+
+test('the help says what the monitor buttons do: S stop → done, x move to closed', () => {
+  const help = new Map(KEY_HELP);
+  assert.match(help.get('S') ?? '', /stop → done/);
+  assert.match(help.get('x') ?? '', /move a monitor to closed/);
+  assert.doesNotMatch(help.get('x') ?? '', /close a monitor/);
+});
