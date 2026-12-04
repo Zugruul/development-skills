@@ -46,7 +46,9 @@
 #       the user's CLOSE, from MONITORING or DONE. From MONITORING: a final report written by this
 #       script when the agent wrote none (the check output and a copy of the findings file), then
 #       lane.sh stop-close (DONE in one locked update); then engine.sh close --yes, which withdraws the
-#       open questions. The findings file stays. --prepare (engine.sh close): no close, only the move
+#       open questions. The findings file stays. Without --prepare it runs engine.sh close --yes, which
+#       checks the pause first and runs this script with --prepare: a refused close restarts the
+#       monitor, so it never stops it. --prepare (engine.sh close only): no close, only the move
 # targets: lane names, pull request URLs, or "cmd: <read command>", separated by ";" or ",".
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -437,7 +439,10 @@ do_close() {
     case "$mf" in */closed/*) die "NOT OPEN: lane $mon is closed already" 6 ;; esac
     lj="$(read_json "$mf")"
     st="$(jq -r '.state // ""' <<<"$lj")"
-    if [ "$st" = monitoring ]; then
+    if [ "$st" = monitoring ] && [ "$prepare" -eq 0 ]; then
+        # engine.sh close prepares it (--prepare), after its checks, and restarts it when it refuses
+        :
+    elif [ "$st" = monitoring ]; then
         node="$(monitor_node "$lj")"
         ref="$(jq -r --arg n "$node" 'if (.nodes[$n].status // "") == "done" then .nodes[$n].ref // "" else "" end' <<<"$lj")"
         [ -n "$ref" ] && [ -f "$ref" ] || ref="$(write_final_report close)"

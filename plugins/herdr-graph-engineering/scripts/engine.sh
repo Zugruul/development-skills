@@ -2811,6 +2811,23 @@ release_owned() {
     done < <(jq -r '[(.owned // [])[] | select(.status == "owned")] | sort_by({agent: 0, tab: 1, workspace: 2, worktree: 2}[.kind]) | .[] | [.n, .kind] | @tsv' <<<"$lj")
 }
 
+# mon_close_undo: the EXIT trap of a monitor close after its preparation (MON_UNDO: REPO<tab>LANE).
+# The close was refused, so the monitor watches again: lane.sh restart (DONE -> MONITORING, the
+# prepared run closed, a new run next tick). Said on stderr, after the refusal
+MON_UNDO=""
+mon_close_undo() {
+    local r n
+    [ -n "$MON_UNDO" ] || return 0
+    r="${MON_UNDO%%$'\t'*}" n="${MON_UNDO#*$'\t'}"
+    MON_UNDO=""
+    [ -f "$(lane_file "$r" "$n")" ] || return 0
+    if HERDR_GRAPH_IN_TICK=1 bash "$HERE/lane.sh" restart --repo "$r" --lane "$n" --reason "its close was refused" >/dev/null 2>&1; then
+        printf 'the monitor %s watches again: restarted after the refused close\n' "$n" >&2
+    else
+        printf 'WARNING: the monitor %s stays DONE after the refused close; monitor.sh restart --monitor %s watches again\n' "$n" "$n" >&2
+    fi
+}
+
 close_lane() {
     local r n f lj st url pst ent kind ws path tab out wl gl why fails="" e perm=""
     r="$(repo_list | head -1)"
@@ -2822,20 +2839,27 @@ close_lane() {
     # --abandon: an unfinished (or paused) lane ends, only on the user's word, recorded; the same
     # release of owned entries (a checkout with changes is never removed); the branch and the pull
     # request stay as they are
+    # a monitor agent works while it watches (it waits between checks): the user's yes to close or
+    # abandon a monitor lane disposes of it even then (dispose.sh --force)
+    if [ "$yes" -eq 1 ] && [ "$(jq -r '.pattern // ""' <<<"$lj")" = monitor ]; then fopt=--force; fi
     if [ "$abandon" -eq 1 ]; then
         [ "$force" -eq 0 ] || [ "$yes" -eq 1 ] || die "NOT CLOSED: --force closes lane $n ($st) only on the user's explicit word; ask the user, then engine.sh close --lane $n --force --yes --text WORDS" 6
         [ "$yes" -eq 1 ] || die "NOT CLOSED: --abandon ends lane $n ($st) only on the user's word; ask the user, then engine.sh close --lane $n --abandon --yes [--text WHY]" 6
     else
         # a monitor lane closes from MONITORING too, on the user's yes: monitor.sh close --prepare writes
-        # its final report when the agent wrote none and moves it to done in one locked update
+        # its final report when the agent wrote none and moves it to done in one locked update. A
+        # refused close never stops it: a pause refuses before anything changes, and any refusal after
+        # the preparation restarts it (mon_close_undo), unless the user had stopped it before
         if [ "$st" = monitoring ] && [ "$(jq -r '.pattern // ""' <<<"$lj")" = monitor ]; then
             [ "$yes" -eq 1 ] || die "NOT CLOSED: lane $n is a monitor that watches; ask the user, then monitor.sh close --monitor $n --yes" 6
+            [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $n is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
             out="$(bash "$HERE/monitor.sh" close --prepare --yes --repo "$r" --monitor "$n" 2>&1)" || die "NOT CLOSED: $(head -1 <<<"$out")" 6
+            if [ "$(jq -r '.stop // null' <<<"$lj")" = null ]; then
+                MON_UNDO="$r"$'\t'"$n"
+                trap 'mon_close_undo' EXIT
+            fi
             lj="$(read_json "$f")" st="$(jq -r '.state // ""' <<<"$lj")"
         fi
-        # a monitor agent works while it watches (it waits between checks): the user's yes to close a
-        # monitor lane disposes of it even then (dispose.sh --force)
-        if [ "$yes" -eq 1 ] && [ "$(jq -r '.pattern // ""' <<<"$lj")" = monitor ]; then fopt=--force; fi
         [ "$st" = "done" ] || die "NOT CLOSED: lane $n is $st; only a done lane closes (to end an unfinished lane on the user's word: engine.sh close --lane $n --abandon --yes --text WHY)" 6
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $n is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
     fi
@@ -2905,6 +2929,7 @@ close_lane() {
         done
     fi
     out="$(HERDR_GRAPH_ENGINE_CLOSE=1 HERDR_GRAPH_ENGINE_ABANDON="$([ "$abandon" -eq 1 ] && echo 1)" bash "$HERE/lane.sh" close --repo "$r" --lane "$n" ${perm:+--permission "$perm"} 2>&1)" || die "${out:-NOT CLOSED: lane.sh close refused}" 6
+    if [ -n "$MON_UNDO" ]; then MON_UNDO=""; trap - EXIT; fi
     [ -n "${IN_ACT:-}" ] || { repos="$r"; tick >/dev/null; }
     [ -z "$kept" ] || printf '%s\n' "$kept"
     if [ "$force" -eq 1 ]; then printf 'CLOSED %s (force-closed)\n' "$n"
