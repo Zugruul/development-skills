@@ -46,17 +46,16 @@ state_read() { # session
 # Change the state under its lock: jq program (input: the state), extra jq args.
 STATE_LOCK=""
 state_lock() { # session
-    local tries=0 pid
+    local tries=0
     STATE_LOCK="$(events_file "$1").lock"
     mkdir -p "$(session_dir)"
     while ! mkdir "$STATE_LOCK" 2>/dev/null; do
-        pid="$(cat "$STATE_LOCK/pid" 2>/dev/null)"
-        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then rm -rf "$STATE_LOCK"; continue; fi
+        lock_reap "$STATE_LOCK" && continue
         tries=$((tries + 1))
         [ "$tries" -lt 200 ] || return 1
         sleep 0.05
     done
-    printf '%s\n' "$$" >"$STATE_LOCK/pid"
+    lock_pid_write "$STATE_LOCK"
 }
 state_unlock() { [ -n "$STATE_LOCK" ] && rm -rf "$STATE_LOCK"; STATE_LOCK=""; }
 state_write() { # session, state JSON

@@ -1647,7 +1647,7 @@ lane_tick() {
 loop_unlock() {
     local p=""
     { read -r p <"$1/loop.lock/pid"; } 2>/dev/null
-    [ "$p" != "$$" ] || { rm -f "$1/loop.lock/pid"; rmdir "$1/loop.lock" 2>/dev/null; }
+    [ "$p" != "$$" ] || { rm -f "$1/loop.lock/ident" "$1/loop.lock/pid"; rmdir "$1/loop.lock" 2>/dev/null; }
 }
 
 # loop_lock STATE: 0 when this process now holds loop.lock (taken, or taken over from a dead owner)
@@ -1656,7 +1656,7 @@ loop_lock() {
     if ! mkdir "$l" 2>/dev/null; then
         lock_reap "$l" && mkdir "$l" 2>/dev/null || return 1
     fi
-    if ! { printf '%s\n' "$$" >"$l/pid.$$" && mv "$l/pid.$$" "$l/pid"; }; then rm -rf "${l:?}"; return 1; fi
+    if ! lock_pid_write "$l"; then rm -rf "${l:?}"; return 1; fi
 }
 
 # The copies of the plugin a user has (a checkout, Herdr's install, each client's plugin cache) do

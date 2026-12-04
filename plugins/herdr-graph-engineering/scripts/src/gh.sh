@@ -67,19 +67,18 @@ gh_iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +
 
 # gh_budget_lock / gh_budget_unlock: the per-user lock around the budget file (5 s at most)
 gh_budget_lock() {
-    local dir l tries=0 pid
+    local dir l tries=0
     dir="$(gh_state_dir)"
     l="$dir/budget.lock"
     mkdir -p "$dir" 2>/dev/null || return 1
     until mkdir "$l" 2>/dev/null; do
-        pid="$(cat "$l/pid" 2>/dev/null)"
-        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then rm -rf "${l:?}"; continue; fi
-        if [ -z "$pid" ] && [ -n "$(find "$l" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then rm -rf "${l:?}"; continue; fi
+        # a dead owner, or a live pid of another process (src/lockid.sh): one remover
+        lock_reap "$l" && continue
         tries=$((tries + 1))
         [ "$tries" -lt 50 ] || return 1
         sleep 0.1
     done
-    printf '%s\n' "$$" >"$l/pid"
+    lock_pid_write "$l"
 }
 gh_budget_unlock() { rm -rf "$(gh_state_dir)/budget.lock"; }
 

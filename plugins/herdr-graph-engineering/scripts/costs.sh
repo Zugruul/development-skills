@@ -376,7 +376,7 @@ case "$cmd" in
         [ "$(($(date +%s) - last))" -ge "$every" ] || { echo "SKIP not due"; exit 0; }
         busy="$(dirname "$stamp")/costs.lock"
         mkdir "$busy" 2>/dev/null || { lock_reap "$busy" && mkdir "$busy" 2>/dev/null; } || { echo BUSY; exit 5; }
-        printf '%s\n' "$$" >"$busy/pid"
+        lock_pid_write "$busy"
         trap 'rm -rf "${busy:?}"' EXIT
         date +%s >"$stamp"
         while IFS= read -r r; do

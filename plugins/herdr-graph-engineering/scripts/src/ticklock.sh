@@ -29,7 +29,7 @@ tick_take() { # dir: mkdir the lock and write the pid; 0 on success
     local l
     l="$(tick_lock_dir "$1")"
     mkdir "$l" 2>/dev/null || return 1
-    printf '%s\n' "$$" >"$l/pid.$$" && mv "$l/pid.$$" "$l/pid"
+    lock_pid_write "$l"
 }
 
 tick_request() { # dir
@@ -81,7 +81,7 @@ tick_run() { rm -f "$1/.tick-again"; }
 tick_finish() { # dir
     local d="$1" l
     l="$(tick_lock_dir "$d")"
-    rm -f "$l/pid"
+    rm -f "$l/ident" "$l/pid"
     rmdir "$l" 2>/dev/null
     [ -e "$d/.tick-again" ] || return 1
     if tick_waiter "$d"; then
@@ -105,7 +105,7 @@ tick_finish() { # dir
 tick_release() {
     local d="$1" l
     l="$(tick_lock_dir "$d")"
-    rm -f "$l/pid"
+    rm -f "$l/ident" "$l/pid"
     rmdir "$l" 2>/dev/null
     [ -e "$d/.tick-again" ]
 }

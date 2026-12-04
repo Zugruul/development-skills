@@ -132,7 +132,7 @@ lock_take() {
         lock_reap "$LOCK" || return 1
         mkdir "$LOCK" 2>/dev/null || return 1
     fi
-    printf '%s\n' "$$" >"$LOCK/pid.$$" && mv "$LOCK/pid.$$" "$LOCK/pid"
+    lock_pid_write "$LOCK"
     trap 'rm -rf "$LOCK"' EXIT
 }
 

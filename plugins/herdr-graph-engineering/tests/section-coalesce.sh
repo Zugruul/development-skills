@@ -48,18 +48,19 @@ sleep 30 & C_LIVE=$!
 mkdir "$C_LOCK" && echo "$C_LIVE" >"$C_LOCK/pid" && date +%s >"$C_LOCK/since"
 crun
 check "within the maximum age: held, the caller leaves" "0" "$(runs)"
+# the wall clock jumped (a sleep of the machine): the since file is 700 s old, the holder runs for
+# seconds by its own clock (ps etime): no takeover (F9)
 echo $(($(date +%s) - 700)) >"$C_LOCK/since"
 crun
-check "past the maximum age (600 s by default): a hung holder's lock is stale, one run" "1" "$(runs)"
-reset
-mkdir "$C_LOCK" && echo "$C_LIVE" >"$C_LOCK/pid" && echo $(($(date +%s) - 5)) >"$C_LOCK/since"
+check "since 700 s old by the wall clock, the holder young by its own clock: held" "0" "$(runs)"
+# a hung holder: it runs past the maximum age by its own clock
+sleep 3
 (export HERDR_GRAPH_COALESCE_MAX=2; crun)
-check "HERDR_GRAPH_COALESCE_MAX sets the maximum age" "1" "$(runs)"
+check "past the maximum age (HERDR_GRAPH_COALESCE_MAX) by its run time: a hung holder's lock is stale, one run" "1" "$(runs)"
 reset
 mkdir "$C_LOCK" && echo "$C_LIVE" >"$C_LOCK/pid"
-touch -t "$(date -d '-20 minutes' +%Y%m%d%H%M.%S 2>/dev/null || date -v-20M +%Y%m%d%H%M.%S)" "$C_LOCK"
-crun
-check "a live holder with no since file: the lock folder's age counts" "1" "$(runs)"
+(export HERDR_GRAPH_COALESCE_MAX=2; crun)
+check "a live holder with no since file: its run time counts" "1" "$(runs)"
 kill "$C_LIVE" 2>/dev/null; wait "$C_LIVE" 2>/dev/null
 
 echo "== coalesce: a holder whose lock was taken over leaves the new lock alone =="
