@@ -7,7 +7,11 @@
 # count, and the lane's life (close, delete, rename, restore) between admission and write.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
-ST_TMP="$(mktemp -d)"
+# the scratch folder is under the runner's TEST_STATE: its EXIT trap removes it, also on a signal or
+# a timeout. No file of this section may pass 16 MiB (ulimit -f, 1 KiB blocks in bash): a fixture
+# that writes without a bound stops there instead of filling the disk.
+ST_TMP="$(mktemp -d "${TEST_STATE:-${TMPDIR:-/tmp}}/streams.XXXXXX")"
+ulimit -f 16384 2>/dev/null || true
 ST_REPO="$ST_TMP/repo"
 git init -q -b main "$ST_REPO" && git -C "$ST_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 ST_DIR="$ST_REPO/.git/herdr-graph"
@@ -47,6 +51,8 @@ st_pad() { # lane folder bytes: one more stream file so the folder sums to exact
     mkdir -p "$ld/s/pad"
     have="$(st_sum "$ld")"
     n=$((want - have - 1))
+    # never a negative size: head -c -N /dev/zero never ends
+    [ "$n" -ge 0 ] || return 0
     head -c "$n" /dev/zero | tr '\0' 'p' >>"$ld/s/pad/active.jsonl"
     printf '\n' >>"$ld/s/pad/active.jsonl"
 }
@@ -454,9 +460,9 @@ check_eq "streams/ is within 128 MiB" "1" "$(( $(st_sum "$ST_ROOT") <= 134217728
 echo "== streams: the lane's life between admission and write =="
 rm -rf "${ST_ROOT:?}"
 st_lanefile lf
-st_pause() { # point lane stream: a push paused at point, in the background (pid in ST_PW)
+st_pause() { # point lane stream [push args]: a push paused at point, in the background (pid in ST_PW)
     rm -f "$ST_TMP/pause" "$ST_TMP/pause.reached"; : >"$ST_TMP/pause"
-    (HERDR_GRAPH_STREAM_PAUSE_AT="$1" HERDR_GRAPH_STREAM_PAUSE_FILE="$ST_TMP/pause" push --monitor "$2" --stream "$3" --value 1 >"$ST_TMP/pause.out" 2>&1; echo "rc=$?" >>"$ST_TMP/pause.out") &
+    (HERDR_GRAPH_STREAM_PAUSE_AT="$1" HERDR_GRAPH_STREAM_PAUSE_FILE="$ST_TMP/pause" push --monitor "$2" --stream "$3" --value 1 "${@:4}" >"$ST_TMP/pause.out" 2>&1; echo "rc=$?" >>"$ST_TMP/pause.out") &
     ST_PW=$!
     local n=0; while [ ! -e "$ST_TMP/pause.reached" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
 }
@@ -493,6 +499,211 @@ check_eq "then the push's records move with the lane" "2" "$(wc -l <"$ST_ROOT/la
 # --drop and the eviction pass skip a folder that went away
 check_rc "--drop of a gone stream is refused, nothing else touched" 6 "$(st monitor streams --repo "$ST_REPO" --monitor lw2 --drop nope >/dev/null 2>&1; echo $?)"
 check_eq "the eviction pass skips a gone folder" "0 no" "$(stlib stream_evict "$ST_ROOT/lanes/none" 1 0; echo "$? $([ -e "$ST_ROOT/lanes/none" ] && echo yes || echo no)")"
+
+st_hold() { # lock folder: a live holder (pid in ST_HOLD) keeps the lock
+    sleep 60 & ST_HOLD=$!
+    rm -rf "${1:?}"; mkdir "$1"; printf '%s\n' "$ST_HOLD" >"$1/pid"
+}
+st_release() { kill "$ST_HOLD" 2>/dev/null; wait "$ST_HOLD" 2>/dev/null; rm -rf "${1:?}"; }
+st_yes() { [ -e "$1" ] && echo yes || echo no; }
+
+echo "== streams: the meta is read under the lane lock =="
+rm -rf "${ST_ROOT:?}"
+st_lanefile mm
+MM="$ST_ROOT/lanes/mm/s"
+push --monitor mm --stream seed --value 1 >/dev/null 2>&1
+# a first push read no meta, then another push made the stream with another kind
+st_pause pre-lane mm k
+printf '%s\n' '{"t":"log","msg":"first"}' | push --monitor mm --stream k >/dev/null 2>&1
+rm -f "$ST_TMP/pause"; wait "$ST_PW"
+check "the push that lost the race reads the kind again under the lock (usage, exit 2)" "rc=2" "$(cat "$ST_TMP/pause.out")"
+check "the kind stays the winner's" '"kind":"log"' "$(cat "$MM/k/meta.json")"
+check_absent "no point of the loser is in the log stream" '"t":"pt"' "$(cat "$MM/k/active.jsonl")"
+# a meta update of another push is kept
+push --monitor mm --stream u --value 1 >/dev/null 2>&1
+st_pause pre-lane mm u --title "from A"
+push --monitor mm --stream u --value 2 --unit ms >/dev/null 2>&1
+rm -f "$ST_TMP/pause"; wait "$ST_PW"
+check "a push paused before the lock keeps the other push's meta update" '"unit":"ms"' "$(cat "$MM/u/meta.json")"
+check "and writes its own" '"title":"from A"' "$(cat "$MM/u/meta.json")"
+# first pushes of two kinds at once: the records always fit the stream's kind
+pids=""
+for i in 1 2 3; do
+    (push --monitor mm --stream par --value "$i" >/dev/null 2>&1) & pids="$pids $!"
+    (printf '{"t":"log","msg":"m%s"}\n' "$i" | push --monitor mm --stream par >/dev/null 2>&1) & pids="$pids $!"
+done
+# shellcheck disable=SC2086
+wait $pids
+pk="$(jq -r .kind "$MM/par/meta.json")"
+case "$pk" in
+    line) check_absent "first pushes of two kinds at once: no log record in the line stream" '"t":"log"' "$(cat "$MM/par/active.jsonl")" ;;
+    log) check_absent "first pushes of two kinds at once: no point in the log stream" '"t":"pt"' "$(cat "$MM/par/active.jsonl")" ;;
+    *) check_eq "first pushes of two kinds at once: the stream has a kind" "line or log" "$pk" ;;
+esac
+
+echo "== streams: close and restore with a busy lane lock =="
+st_lanefile cb
+CB="$ST_ROOT/lanes/cb"
+push --monitor cb --stream x --value 1 >/dev/null 2>&1
+st_hold "$CB/.lock"
+out="$(export HERDR_GRAPH_STREAM_LOCK_WAIT=1; lane_close_fixture st "$ST_REPO" cb 2>&1)"
+check_eq "a close with the lane lock busy past the wait writes no .closed" "no" "$(st_yes "$CB/.closed")"
+check "it says the engine marks the streams read only" "STREAMS OPEN" "$out"
+check "the lane still closes" "CLOSED cb" "$out"
+out="$(push --monitor cb --stream x --value 2 2>&1)"; rc=$?
+check_rc "a push to the closed lane is still refused" 6 "$rc"
+st_release "$CB/.lock"
+stlib stream_retention "$ST_DIR"
+check_eq "the engine's next pass writes .closed" "yes" "$(st_yes "$CB/.closed")"
+st_hold "$CB/.lock"
+out="$(export HERDR_GRAPH_STREAM_LOCK_WAIT=1; st lane restore --repo "$ST_REPO" --lane cb 2>&1)"
+check "a restore with the lane lock busy says the streams stay read only" "STREAMS READ ONLY" "$out"
+check_eq "and keeps .closed" "yes" "$(st_yes "$CB/.closed")"
+stlib stream_retention "$ST_DIR"
+check_eq "the engine's pass does not open them while the lock is busy" "yes" "$(st_yes "$CB/.closed")"
+st_release "$CB/.lock"
+stlib stream_retention "$ST_DIR"
+check_eq "the engine's next pass opens them again" "no" "$(st_yes "$CB/.closed")"
+check_rc "then a push writes" 0 "$(push --monitor cb --stream x --value 3 >/dev/null 2>&1; echo $?)"
+
+echo "== streams: failed writes =="
+st_lanefile fw
+FW="$ST_ROOT/lanes/fw"
+printf '{"t":"kv","items":{"a":1}}\n' | push --monitor fw --stream x >/dev/null 2>&1
+fw_push() { # fail point: a push of meta, a record and a state that fails at that point
+    printf '{"t":"alert","text":"go"}\n{"t":"kv","items":{"a":2}}\n' |
+        HERDR_GRAPH_STREAM_FAIL_AT="$1" push --monitor fw --stream x --title "t $1" 2>&1
+}
+for spec in "meta-tmp|nothing" "meta-rename|nothing" "append|meta.json" "state-tmp|meta.json, 1 records" "state-rename|meta.json, 1 records" "counts|meta.json, 1 records, state.json"; do
+    point="${spec%%|*}" wrote="${spec#*|}"
+    out="$(fw_push "$point")"; rc=$?
+    check_rc "$point fails: exit 1" 1 "$rc"
+    check "$point fails: the answer says FAILED and what was written before it" "FAILED: $point" "$out"
+    check "$point fails: what was written" "written before it: $wrote;" "$out"
+    check_absent "$point fails: no PUSHED" "PUSHED" "$out"
+    check_eq "$point fails: no temporary file is left" "" "$(find "$FW" -name '*.tmp')"
+    check_eq "$point fails: the lane lock is free" "no" "$(st_yes "$FW/.lock")"
+    [ "$point" != state-rename ] || check "a failed state rename keeps the old state" '"a":1' "$(cat "$FW/s/x/state.json")"
+done
+cat "$ST_TMP/mib" >"$FW/s/x/active.jsonl"
+out="$(fw_push rotate)"; rc=$?
+check_rc "a failed rotation: exit 1" 1 "$rc"
+check "a failed rotation: nothing written" "FAILED: rotate (active.jsonl to old.jsonl); written before it: nothing;" "$out"
+out="$(printf '{"t":"log","msg":"x"}\n' | HERDR_GRAPH_STREAM_FAIL_AT=mkdir push --monitor fw --stream newone 2>&1)"; rc=$?
+check_rc "a failed mkdir of a new stream: exit 1" 1 "$rc"
+check "it says so" "FAILED: mkdir" "$out"
+st_fill "$FW" fat 2 1
+st_pad "$FW" 16777216
+out="$(printf '{"t":"log","msg":"x"}\n' | HERDR_GRAPH_STREAM_FAIL_AT=evict push --monitor fw --stream fat 2>&1)"; rc=$?
+check_rc "a failed eviction: exit 1" 1 "$rc"
+check "it says the folder stays over its budget, nothing written" "FAILED: evict" "$out"
+rm -rf "${FW:?}/s/fat" "${FW:?}/s/pad"
+if [ "$(id -u)" -ne 0 ]; then
+    printf '{"t":"alert","text":"a"}\n' >"$FW/s/x/active.jsonl"
+    chmod 444 "$FW/s/x/active.jsonl"
+    out="$(printf '{"t":"alert","text":"ro"}\n' | push --monitor fw --stream x 2>&1)"; rc=$?
+    chmod 644 "$FW/s/x/active.jsonl"
+    check_rc "a real failed append (a read-only file): exit 1" 1 "$rc"
+    check "it says FAILED: append" "FAILED: append" "$out"
+fi
+
+echo "== streams: meta enums =="
+st_lanefile en
+EN="$ST_ROOT/lanes/en/s"
+i=0
+for bad in '{"t":"meta","kind":"bogus"}' '{"t":"meta","kind":"line","series":[{"id":"a","color":"pink"}]}' '{"t":"meta","kind":"line","thresholds":[{"gte":1,"tone":"pink"}]}'; do
+    i=$((i + 1))
+    out="$(printf '%s\n{"t":"alert","text":"a"}\n' "$bad" | push --monitor en --stream "b$i" 2>&1)"; rc=$?
+    check_rc "a meta with an unknown value is dropped ($bad)" 3 "$rc"
+    check_absent "the unknown value is not stored ($bad)" "pink" "$(cat "$EN/b$i/meta.json" 2>/dev/null)"
+    check_absent "no unknown kind is stored ($bad)" "bogus" "$(cat "$EN/b$i/meta.json" 2>/dev/null)"
+done
+out="$(printf '%s\n' '{"t":"meta","kind":"gauge","series":[{"id":"a","color":"amber"}],"thresholds":[{"gte":1,"tone":"red"}]}' '{"t":"gauge","v":1}' | push --monitor en --stream good 2>&1)"; rc=$?
+check_rc "a meta with known values is kept" 0 "$rc"
+check "its kind, colour and tone are stored" '"kind":"gauge"' "$(cat "$EN/good/meta.json")"
+check "its colour" '"color":"amber"' "$(cat "$EN/good/meta.json")"
+check "its tone" '"tone":"red"' "$(cat "$EN/good/meta.json")"
+
+echo "== streams: ages with a leading zero =="
+st_lanefile ag
+AG="$ST_ROOT/lanes/ag"
+mkdir -p "$AG/s"
+st_fill "$AG" a8 0; printf '{"kind":"log","v":1,"retention":{"age":"08h"}}\n' >"$AG/s/a8/meta.json"; printf '{"t":"log","msg":"x"}\n' >"$AG/s/a8/active.jsonl"
+st_ago $((9 * 3600)) "$AG/s/a8/meta.json" "$AG/s/a8/active.jsonl"
+st_fill "$AG" a9 0; printf '{"kind":"log","v":1,"retention":{"age":"09d"}}\n' >"$AG/s/a9/meta.json"; printf '{"t":"log","msg":"x"}\n' >"$AG/s/a9/active.jsonl"
+st_ago $((10 * 86400)) "$AG/s/a9/meta.json" "$AG/s/a9/active.jsonl"
+st_fill "$AG" z 0; printf '{"kind":"line","v":1}\n' >"$AG/s/z/meta.json"; printf '{"t":"pt","y":1}\n' >"$AG/s/z/active.jsonl"; printf '{"t":"pt","y":0}\n' >"$AG/s/z/old.jsonl"
+st_ago $((2 * 86400)) "$AG/s/z/old.jsonl"
+stlib stream_retention "$ST_DIR" 2>"$ST_TMP/ag.err"
+check_eq "an age of 08h applies" "no" "$(st_yes "$AG/s/a8")"
+check_eq "an age of 09d applies" "no" "$(st_yes "$AG/s/a9")"
+check_eq "the streams after them are processed" "no" "$(st_yes "$AG/s/z/old.jsonl")"
+check_absent "no arithmetic error" "value too great" "$(cat "$ST_TMP/ag.err")"
+
+echo "== streams: a new lane within the all-lanes cap =="
+rm -rf "${ST_ROOT:?}"
+for i in $(seq 1 8); do
+    st_lanefile "g$i"; mkdir -p "$ST_ROOT/lanes/g$i/s"
+    for j in $(seq 1 15); do st_fill "$ST_ROOT/lanes/g$i" "s$j" 1; done
+    st_pad "$ST_ROOT/lanes/g$i" $((16777216 - 4096))
+done
+st_lanefile g9
+out="$(awk -v l="$ST_LINE" 'BEGIN {for (i = 0; i < 400; i++) print l}' | push --monitor g9 --stream s 2>&1)"; rc=$?
+check_rc "eight full lanes: a ninth lane's first push succeeds" 0 "$rc"
+check_eq "before a tick, streams/ is within 128 MiB" "1" "$(( $(st_sum "$ST_ROOT") <= 134217728 ? 1 : 0 ))"
+over=0; for i in $(seq 1 9); do [ "$(st_sum "$ST_ROOT/lanes/g$i")" -le $((134217728 / 9)) ] || over=$((over + 1)); done
+check_eq "and each lane within 128 MiB / 9" "0" "$over"
+# a restore that makes a ninth open lane
+rm -rf "${ST_ROOT:?}/lanes/g9"; rm -f "$ST_DIR/g9.yaml"
+st_lanefile gr; push --monitor gr --stream x --value 1 >/dev/null 2>&1
+lane_close_fixture st "$ST_REPO" gr >/dev/null 2>&1
+for i in $(seq 1 8); do st_pad "$ST_ROOT/lanes/g$i" $((16777216 - 4096)); done
+check_eq "fixture: eight open lanes near 16 MiB" "1" "$(( $(st_sum "$ST_ROOT/lanes/g1") > 16777216 - 8192 ))"
+for j in $(seq 1 15); do st_fill "$ST_ROOT/lanes/gr" "s$j" 1; done
+# the reopen alone, as lane.sh restore calls it: no engine tick runs a retention pass in between
+stlib stream_reopen "$ST_DIR" gr >/dev/null 2>&1
+check_eq "fixture: the restored lane is open" "no" "$(st_yes "$ST_ROOT/lanes/gr/.closed")"
+check_eq "a restore to nine open lanes: streams/ is within 128 MiB before a tick" "1" "$(( $(st_sum "$ST_ROOT") <= 134217728 ? 1 : 0 ))"
+
+echo "== streams: meta size before the records =="
+rm -rf "${ST_ROOT:?}"
+st_lanefile ms
+MS="$ST_ROOT/lanes/ms/s"
+out="$(push --monitor ms --stream t1 --value 1 --title "$(printf 'T%.0s' $(seq 1 200))" 2>&1)"; rc=$?
+check_rc "a --title over 128 characters on a new stream is a usage error" 2 "$rc"
+check_eq "no stream is made" "no" "$(st_yes "$MS/t1")"
+out="$(push --monitor ms --stream t2 --value 1 --unit "uuuuuuuuuuuuuuuuuuuu" 2>&1)"; rc=$?
+check_rc "a --unit over 16 characters is a usage error" 2 "$rc"
+check_eq "no stream is made (2)" "no" "$(st_yes "$MS/t2")"
+push --monitor ms --stream ex --value 1 --title "old" >/dev/null 2>&1
+out="$(push --monitor ms --stream ex --value 2 --title "$(printf 'T%.0s' $(seq 1 200))" 2>&1)"; rc=$?
+check_rc "a --title over 128 characters on an existing stream is a usage error" 2 "$rc"
+check "the old meta stays" '"title":"old"' "$(cat "$MS/ex/meta.json")"
+check_eq "and no record is written" "1" "$(wc -l <"$MS/ex/active.jsonl" | tr -d ' ')"
+m1="$(jq -nc '{t: "meta", kind: "line", series: [range(20) | {id: ("s\(.)" + ("i" * 50)), label: ("l" * 120)}]}')"
+m2="$(jq -nc '{t: "meta", title: ("T" * 128), unit: ("u" * 16), thresholds: [range(8) | {gte: 123456789, lte: 987654321, tone: "amber"}]}')"
+check_eq "fixture: each meta record is under 4 KiB, both over it" "1 1 1" "$(( ${#m1} < 4096 )) $(( ${#m2} < 4096 )) $(( ${#m1} + ${#m2} > 4200 ))"
+out="$(printf '%s\n%s\n{"t":"pt","y":1}\n' "$m1" "$m2" | push --monitor ms --stream nm 2>&1)"; rc=$?
+check_rc "merged meta over 4 KiB on a new stream: dropped (exit 3)" 3 "$rc"
+check "the why is size" "size" "$out"
+check_eq "no stream without meta is made" "no" "$(st_yes "$MS/nm")"
+out="$(printf '%s\n%s\n{"t":"pt","y":5}\n' "$m1" "$m2" | push --monitor ms --stream ex 2>&1)"; rc=$?
+check_rc "merged meta over 4 KiB on an existing stream: the meta is dropped (exit 3)" 3 "$rc"
+check "the old meta stays" '"title":"old"' "$(cat "$MS/ex/meta.json")"
+check "with its kind" '"kind":"line"' "$(cat "$MS/ex/meta.json")"
+check "the record that fits the kind is written" '"y":5' "$(tail -1 "$MS/ex/active.jsonl")"
+
+echo "== streams: repeated pushes stay within the lane cap =="
+rm -rf "${ST_ROOT:?}"
+st_lanefile rp
+RP="$ST_ROOT/lanes/rp"
+mkdir -p "$RP/s"
+for j in $(seq 1 15); do st_fill "$RP" "s$j" 1; done
+st_pad "$RP" $((16777216 - 4096))
+for _ in $(seq 1 20); do awk -v l="$ST_LINE" 'BEGIN {for (i = 0; i < 800; i++) print l}' | push --monitor rp --stream s1 >/dev/null 2>&1; done
+check_eq "20 pushes of 200 KiB into a full lane keep it within 16 MiB" "1" "$(( $(st_sum "$RP") <= 16777216 ))"
+check_eq "each file of the section is bounded at 16 MiB" "16384" "$(ulimit -f)"
+check_eq "the section's scratch folder stays within 256 MiB" "1" "$(( $(du -sk "$ST_TMP" | cut -f1) <= 262144 ))"
 
 echo "== streams: one push's cost =="
 rm -rf "${ST_ROOT:?}"
