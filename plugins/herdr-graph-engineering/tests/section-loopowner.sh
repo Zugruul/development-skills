@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # single quotes: code that lowait evaluates each round
 # section-loopowner.sh -- sourced by run-tests.sh; do not run standalone.
 # The engine's timer runs only the newest copy of the plugin it knows (engine.sh loop):
 # - a loop whose own copy was removed hands over to another known copy, or ends and frees loop.lock;

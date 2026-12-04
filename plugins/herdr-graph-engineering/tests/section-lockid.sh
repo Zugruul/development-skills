@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2030,SC2031,SC1091  # XDG_STATE_HOME is set for one subshell only; the sourced helpers are linted on their own
 # section-lockid.sh -- sourced by run-tests.sh; do not run standalone.
 # A lock's owner is its pid and its identity (F8, F9; src/lockid.sh): every lock folder holds
 # `ident` next to `pid` (the boot id and start time from /proc, else `ps -o lstart=`), so a live

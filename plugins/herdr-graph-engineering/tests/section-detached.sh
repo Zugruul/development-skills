@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2030,SC2031,SC2123,SC2034  # single quotes: code dtwait evaluates; PATH and HERE are set for one subshell and the sourced helpers
 # section-detached.sh -- sourced by run-tests.sh; do not run standalone.
 # Detached starters stay bounded (F10, F11, F12):
 # - a burst of events runs at most HERDR_GRAPH_HOOK_RUNNERS (4) hook-run.sh processes per hook; the

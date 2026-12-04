@@ -119,7 +119,7 @@ lane_file() { # repo dir, lane
 }
 
 # The lock folders' owner rules (pid, identity, the stale rule): src/lockid.sh
-# shellcheck source=src/lockid.sh
+# shellcheck source-path=SCRIPTDIR source=lockid.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lockid.sh"
 
 lock() { # repo dir

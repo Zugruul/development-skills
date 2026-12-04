@@ -60,6 +60,7 @@ skip_key_gh() {
     [ "$SKIP_MAX" -gt 0 ] || return 0
     SKIP_GH="$(printf '%s\n%s' "$SKIP_ENV" "${GH_CACHE:-}" | cksum | tr ' ' .)"
 }
+# shellcheck disable=SC2034  # SKIP_G is read by engine.sh (lane_skip, lane_tick)
 skip_key_view() {
     [ "$SKIP_MAX" -gt 0 ] || return 0
     SKIP_G="$SKIP_GH.$(printf '%s' "$VIEW" | cksum | tr ' ' .)"

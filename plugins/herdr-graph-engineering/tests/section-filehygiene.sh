@@ -51,7 +51,7 @@ old="$(date -d '-2 hours' +%Y%m%d%H%M.%S 2>/dev/null || date -v-2H +%Y%m%d%H%M.%
 for x in .tick-out.OLD001 .lane-tick.OLD002 .lane-tick.OLD002.late .lane-tick.OLD002.lines; do : >"$FH_DIR/$x"; touch -t "$old" "$FH_DIR/$x"; done
 : >"$FH_DIR/.tick-out.NEW003"
 fht engine tick --repo "$FH_REPO" --no-gh >/dev/null
-check_eq "files older than 1 h are gone" "" "$(cd "$FH_DIR" && ls -a | grep 'OLD00')"
+check_eq "files older than 1 h are gone" "" "$(for x in "$FH_DIR"/.*OLD00* "$FH_DIR"/*OLD00*; do [ -e "$x" ] && echo "$x"; done)"
 check "a fresh one stays (a running tick's)" ".tick-out.NEW003" "$(cd "$FH_DIR" && ls -a)"
 rm -f "$FH_DIR/.tick-out.NEW003"
 
@@ -69,7 +69,7 @@ check "the tick runs and has its output file" "running" "$([ -n "$tp" ] && ls "$
 end=$((SECONDS + 30))
 while [ "$SECONDS" -lt "$end" ] && [ -n "$tp" ] && kill -0 "$tp" 2>/dev/null; do sleep 0.1; done
 wait 2>/dev/null
-check_eq "after SIGTERM no .tick-out or .lane-tick file is left" "" "$(cd "$FH_DIR" && ls -a | grep -E '^\.(tick-out|lane-tick)\.')"
+check_eq "after SIGTERM no .tick-out or .lane-tick file is left" "" "$(for x in "$FH_DIR"/.tick-out.* "$FH_DIR"/.lane-tick.*; do [ -e "$x" ] && echo "$x"; done)"
 
 rm -rf "${FH_TMP:?}"
 unset -f fhl fht
