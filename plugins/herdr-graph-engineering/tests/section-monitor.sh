@@ -361,7 +361,10 @@ ms restore --repo "$M_REPO" --lane mpa >/dev/null 2>&1
 check "the restored monitor is not paused" "null" "$(ml mpa .paused)"
 ms engine tick --repo "$M_REPO" --lane mpa --wait >/dev/null 2>&1
 check "the restored monitor is MONITORING" "monitoring" "$(ml mpa .state)"
-check "its next run starts" "running" "$(ml mpa .nodes.monitor.status)"
+M_OUT="$(ms engine tick --repo "$M_REPO" --lane mpa --wait 2>&1)"
+# its checkout was released by the close: the engine asks for the start of its next run
+check "its next run can start" "DO mpa start monitor" "$M_OUT"
+check "its monitor node waits for it" "waiting" "$(ml mpa .nodes.monitor.status)"
 
 echo "== monitoring: the view and the text status =="
 ms lane new --repo "$M_REPO" --lane mtt --pattern monitor --idea x --owner graph --input targets="mt1" --input until="mt1=time 2999-01-01T00:00:00Z" >/dev/null 2>&1

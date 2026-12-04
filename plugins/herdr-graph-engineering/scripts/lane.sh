@@ -1226,14 +1226,15 @@ restore)
     out="$(read_json "$src" | jq -c --arg now "$(now)" "$HELD_JQ"'
         ([(.history // [])[] | capture(" state (?<s>[a-z]+) -> closed:") | .s][-1] // "") as $was
         | ((.pattern // "") == "monitor") as $mon
-        # a monitor lane comes back open and not paused: it watches again (MONITORING)
+        # a monitor lane comes back open and not paused (a pause before the close is cleared): it
+        # watches again (MONITORING)
         | (if $mon then "open" elif $was == "done" and (unmet_extra | length) == 0 then "done" else "open" end) as $s
         | .restored = $s
         # its monitor node waits for a new run, in this same update: the engine moves the lane to
         # monitoring and starts the run from one read; a result of the old run is refused (report.sh)
         | (if $mon then . as $l | .nodes |= with_entries(if ($l.graph[.key].agent // "") == "monitor" then
               .value |= ((if (.run // "") != "" then .closed_runs = (((.closed_runs // []) + [.run]) | unique) else . end)
-                  | .status = "waiting" | del(.result, .ref, .exit, .claim)) else . end) | del(.stop) else . end)
+                  | .status = "waiting" | del(.result, .ref, .exit, .claim)) else . end) | del(.stop) | del(.paused) else . end)
         # a close permission held for that close only: a restored lane closes on a new yes
         | del(.close_permission)
         | (if $s == "done" then .paused = {by: "user", text: "restored by the user", at: $now} else . end)

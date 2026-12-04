@@ -57,7 +57,7 @@ A monitor lane has one open state, `monitoring` (the panel's MONITORING group, r
 | DONE -> MONITORING | the user restarts it, or sets new targets or a new until, or asks for a report | `monitor.sh restart --monitor M [--targets LIST] [--until COND]`; `targets --set`, `until --set`, `report-now` |
 | MONITORING -> CLOSED | the user closes it (CLOSE) | `monitor.sh close --monitor M --yes` (panel: `x`, after a confirm); `engine.sh close --lane M --yes` does the same |
 | DONE -> CLOSED | the user closes it (CLOSE) | the same commands |
-| CLOSED -> MONITORING | the user restores it | `restore.sh --lane M`: the lane comes back open, not paused |
+| CLOSED -> MONITORING | the user restores it | `restore.sh --lane M`: the lane comes back open, not paused (a pause before the close is cleared) |
 
 - **STOP.** `monitor.sh stop` writes `.stop` (only while the lane is MONITORING, checked under the lane lock; `NOT WATCHING` else) and asks the agent for its final report at once. Its pass with the report moves the lane to DONE, also while user questions are open: they stay open, under NEEDS YOU. A stuck question is withdrawn: it belonged to the watch. With no live agent, the script writes the final report itself (the check output and a copy of the findings file) and records the node.
 - **Restart.** One update under the lane lock (`lane.sh restart`): the new targets or until, `.stop` cleared, the monitor node back to waiting with its old run in `closed_runs`, the close question withdrawn, the state MONITORING. A tick then starts a new run. A result of the old run is refused: `report.sh` says `NOT CURRENT`. When every target still meets its until, `restart` prints `UNTIL MET`: the monitor reports once and is DONE again.
