@@ -57,7 +57,7 @@
 #                                         a plain clear clears every scope
 #   session.sh setting session-monitor on|off|status|clear
 #                                         the session monitor (off by default; session scope only): one
-#                                         monitor lane per session, session-monitor-<session>, that watches
+#                                         monitor lane per session, monitor-session-<session>, that watches
 #                                         every open lane and the host health (session-monitor.sh)
 #   session.sh autoask on|off|status       auto-ask (ON by default; session scope only): while AFK is off,
 #                                         each new NEEDS YOU item is an event that says to ask the user

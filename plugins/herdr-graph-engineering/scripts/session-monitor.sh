@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # session-monitor.sh -- the session monitor: one monitor lane per orchestrator session, named
-# session-monitor-<session>, that watches every open lane (its watched set follows the lanes as
-# they open and close) and the host health. The setting session-monitor (session.sh setting
+# monitor-session-<session> (one that still has the old name session-monitor-<session> is found
+# too), that watches every open lane (its watched set follows the lanes as they open and close)
+# and the host health. The setting session-monitor (session.sh setting
 # session-monitor on|off|status|clear; off by default) says whether it runs; only the user's
 # command (the session-monitor skill, or a yes to the orchestrator's startup offer) sets it.
 #
@@ -46,7 +47,10 @@ while [ $# -gt 0 ]; do
         *) usage "$USAGE" ;;
     esac
 done
-name="session-monitor-$session"
+name="monitor-session-$session"
+# the name before monitor lanes were named monitor-<slug>: a lane that still has it is the session's
+# monitor, so no second one starts beside it (lane.sh rename gives it the new name)
+old="session-monitor-$session"
 
 # repo_root DIR: the top folder of the repository DIR is in, or nothing
 repo_root() {
@@ -55,18 +59,29 @@ repo_root() {
     printf '%s' "${e#*$'\t'}"
 }
 
-# find_lane: "repo<TAB>state" of the session's monitor lane in the open lane folders of every
-# known repository (and --repo), or nothing
+# find_lane: "repo<TAB>state<TAB>lane" of the session's monitor lane in the open lane folders of
+# every known repository (and --repo), or nothing. The lane has the name $name or the old name $old
 find_lane() {
-    local r d s
+    local r d s n
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         d="$(lane_dir "$r" 2>/dev/null)" || continue
-        [ -f "$d/$name.yaml" ] || continue
-        s="$(yq -r '.state // ""' "$d/$name.yaml" 2>/dev/null)"
-        printf '%s\t%s\n' "$r" "$s"
-        return 0
+        for n in "$name" "$old"; do
+            [ -f "$d/$n.yaml" ] || continue
+            s="$(yq -r '.state // ""' "$d/$n.yaml" 2>/dev/null)"
+            printf '%s\t%s\t%s\n' "$r" "$s" "$n"
+            return 0
+        done
     done < <({ [ -z "$repo" ] || repo_root "$repo"; echo; lane_repos; } | awk 'NF && !seen[$0]++')
+}
+
+# found_lane: sets hit, and its repo r, state st and lane name m (m is $name when none is found)
+found_lane() {
+    local rest
+    hit="$(find_lane)" r="" st="" m="$name"
+    [ -n "$hit" ] || return 0
+    r="${hit%%$'\t'*}" rest="${hit#*$'\t'}"
+    st="${rest%%$'\t'*}" m="${rest#*$'\t'}"
 }
 
 # targets_for REPO MONITOR: every open lane of REPO but done lanes and monitor lanes, then the
@@ -94,11 +109,11 @@ case "$cmd" in
 name) printf '%s\n' "$name" ;;
 status)
     printf 'SESSION-MONITOR %s\n' "$(sessionmonitor_state "$session")"
-    hit="$(find_lane)"
-    case "${hit#*$'\t'}" in
+    found_lane
+    case "$st" in
         "") printf 'SESSION MONITOR NONE %s\n' "$name" ;;
-        done) printf 'SESSION MONITOR DONE %s in %s\n' "$name" "${hit%%$'\t'*}" ;;
-        *) printf 'SESSION MONITOR RUNNING %s (%s) in %s\n' "$name" "${hit#*$'\t'}" "${hit%%$'\t'*}" ;;
+        done) printf 'SESSION MONITOR DONE %s in %s\n' "$m" "$r" ;;
+        *) printf 'SESSION MONITOR RUNNING %s (%s) in %s\n' "$m" "$st" "$r" ;;
     esac ;;
 ensure)
     require_tools jq yq git
@@ -108,15 +123,14 @@ ensure)
     esac
     # one per session: the check and the create under one lock
     lock_in "$(session_dir)/$name"
-    hit="$(find_lane)"
+    found_lane
     if [ -n "$hit" ]; then
-        r="${hit%%$'\t'*}" st="${hit#*$'\t'}"
         if [ "$st" = "done" ]; then
-            printf 'SESSION MONITOR DONE %s in %s: close it first (engine.sh close --lane %s --repo %s), then ensure again\n' "$name" "$r" "$name" "$r"
+            printf 'SESSION MONITOR DONE %s in %s: close it first (engine.sh close --lane %s --repo %s), then ensure again\n' "$m" "$r" "$m" "$r"
             exit 1
         fi
-        sync_one "$r" "$name" >/dev/null
-        printf 'SESSION MONITOR RUNNING %s (%s) in %s\n' "$name" "$st" "$r"
+        sync_one "$r" "$m" >/dev/null
+        printf 'SESSION MONITOR RUNNING %s (%s) in %s\n' "$m" "$st" "$r"
         exit 0
     fi
     r="$(repo_root "${repo:-$(pwd)}")" || die "SESSION MONITOR NOT STARTED: ${repo:-$(pwd)} is not in a git repository; run session-monitor.sh ensure --repo DIR" 2
@@ -129,21 +143,19 @@ ensure)
     printf 'SESSION MONITOR STARTED %s in %s: queued, the engine starts it at its next tick\n' "$name" "$r" ;;
 stop)
     require_tools jq yq git
-    hit="$(find_lane)"
-    st="${hit#*$'\t'}"
-    if [ -z "$hit" ] || [ "$st" = "done" ]; then printf 'SESSION MONITOR NONE %s: nothing to stop\n' "$name"; exit 0; fi
-    r="${hit%%$'\t'*}"
-    out="$(bash "$HERE/engine.sh" "done" --repo "$r" --lane "$name" --yes --text "session monitor turned off" 2>&1)" || die "SESSION MONITOR NOT STOPPED: $(tail -1 <<<"$out")" 1
+    found_lane
+    if [ -z "$hit" ] || [ "$st" = "done" ]; then printf 'SESSION MONITOR NONE %s: nothing to stop\n' "$m"; exit 0; fi
+    out="$(bash "$HERE/engine.sh" "done" --repo "$r" --lane "$m" --yes --text "session monitor turned off" 2>&1)" || die "SESSION MONITOR NOT STOPPED: $(tail -1 <<<"$out")" 1
     if [ "$st" != queued ]; then
-        out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$name" --yes --session "$session" 2>&1)" ||
-            printf 'AGENT STAYS %s: %s (the lane close releases it)\n' "$name" "$(tail -1 <<<"$out")"
+        out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$m" --yes --session "$session" 2>&1)" ||
+            printf 'AGENT STAYS %s: %s (the lane close releases it)\n' "$m" "$(tail -1 <<<"$out")"
     fi
-    printf 'SESSION MONITOR STOPPED %s in %s: DONE\n' "$name" "$r" ;;
+    printf 'SESSION MONITOR STOPPED %s in %s: DONE\n' "$m" "$r" ;;
 sync)
     require_tools jq yq git
     r="$(repo_root "${repo:-$(pwd)}")" || die "not a git repository: ${repo:-$(pwd)}" 2
     d="$(lane_dir "$r")"
-    for f in "$d"/session-monitor-*.yaml; do
+    for f in "$d"/monitor-session-*.yaml "$d"/session-monitor-*.yaml; do
         [ -f "$f" ] || continue
         [ "$(yq -r '.pattern // ""' "$f" 2>/dev/null)" = monitor ] || continue
         case "$(yq -r '.state // ""' "$f" 2>/dev/null)" in done | closed | "") continue ;; esac

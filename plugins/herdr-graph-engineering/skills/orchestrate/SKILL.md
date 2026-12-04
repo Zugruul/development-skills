@@ -121,7 +121,7 @@ Node kinds, gates, results, events and the tab rules: [Running nodes and events]
 
 ## Monitor findings
 
-A monitor lane never writes to NEEDS YOU: each finding wakes you as an event `monitor-finding <id>`, and **you alone decide whether it reaches the user**. Read it (`bash "../../scripts/monitor.sh" status --monitor M`), check its evidence, then route it once with `monitor.sh finding route --monitor M --id F --to act|user|dismiss --note "..."`. After you act, tell the monitor with `monitor.sh finding ack --monitor M --id F --did "..."`. Under AFK a user-tier finding goes to NEEDS YOU, never to a dialog. Which route when, the probes and the read-only guard: [Monitor lanes](../../references/monitor.md).
+A monitor lane is named `monitor-<slug>` (`monitor-deploy`; the session monitor is `monitor-session-<session>`). A monitor lane never writes to NEEDS YOU: each finding wakes you as an event `monitor-finding <id>`, and **you alone decide whether it reaches the user**. Read it (`bash "../../scripts/monitor.sh" status --monitor M`), check its evidence, then route it once with `monitor.sh finding route --monitor M --id F --to act|user|dismiss --note "..."`. After you act, tell the monitor with `monitor.sh finding ack --monitor M --id F --did "..."`. Under AFK a user-tier finding goes to NEEDS YOU, never to a dialog. Which route when, the probes and the read-only guard: [Monitor lanes](../../references/monitor.md).
 
 ## Reports
 

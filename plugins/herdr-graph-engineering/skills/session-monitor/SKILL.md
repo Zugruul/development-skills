@@ -10,9 +10,9 @@ allowed-tools: Bash, AskUserQuestion
 
 Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: `on`, `off` or `status`.
 
-The session monitor is one monitor lane per orchestrator session, named `session-monitor-<session>` (`session-monitor.sh name`). It runs the `monitor` pattern (`../../references/monitor.md`): it changes nothing and raises each symptom as a finding. It watches:
+The session monitor is one monitor lane per orchestrator session, named `monitor-session-<session>` (`session-monitor.sh name`; a lane that still has the old name `session-monitor-<session>` is found too, so no second one starts). It runs the `monitor` pattern (`../../references/monitor.md`): it changes nothing and raises each symptom as a finding. It watches:
 
-- every open lane of its repository but done lanes and monitor lanes; its watched set follows the lanes as they open and close (`session-monitor.sh sync`, run by each engine tick; `monitor.sh targets --monitor session-monitor-<session>` shows it);
+- every open lane of its repository but done lanes and monitor lanes; its watched set follows the lanes as they open and close (`session-monitor.sh sync`, run by each engine tick; `monitor.sh targets --monitor monitor-session-<session>` shows it);
 - the host health, a read-only `cmd:` target (`session-monitor.sh health`): the engine loop count (exactly 1), the tick lock's age, the load, the memory of the engine's processes and main's last CI run.
 
 The setting `session-monitor` is **off by default**, session scope only, kept in the session file. Only the user's command sets it: this skill, or the user's yes to the orchestrator's startup question ("Start the session monitor?"). Never from AFK, a timeout or a standing answer. While it is on, `start.sh` and `resume.sh` run `session-monitor.sh ensure`: a missing monitor lane is queued at once and the engine starts it at its next tick. There is never a second one: `ensure` finds an open one in any known repository and keeps it.

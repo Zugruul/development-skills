@@ -1567,7 +1567,7 @@ tick_repo() { # repo dir
         migrate_dir "$d" "$r" >/dev/null
         old_resources "$r" "$d"
         # a session monitor's watched set follows the lanes as they open and close (session-monitor.sh)
-        if compgen -G "$d/session-monitor-*.yaml" >/dev/null; then bash "$HERE/session-monitor.sh" sync --repo "$r" >/dev/null 2>&1 || true; fi
+        if compgen -G "$d/monitor-session-*.yaml" >/dev/null || compgen -G "$d/session-monitor-*.yaml" >/dev/null; then bash "$HERE/session-monitor.sh" sync --repo "$r" >/dev/null 2>&1 || true; fi
         MOVED=0 RECORDED=""
         # the pull request facts from the cache (ghfacts.sh): no gh call, so every tick reads them
         gh_cache_load "$r"

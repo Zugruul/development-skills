@@ -8,6 +8,17 @@
 #                                      repository, once per pull request. The report is printed and,
 #                                      without --shown, kept for the watcher's self-updated event
 #   self-update.sh report [--session S]                      print the kept report, once
+#   self-update.sh prune  [--keep N] [--dry-run] [--plugin ID]
+#                                      remove old herdr copies of a plugin installed from GitHub
+#                                      (ID: this plugin's herdr id by default)
+# Prune: herdr checks out each GitHub update into a new <base>/<n>-0 folder and keeps the old ones.
+# After each successful herdr update (run, merged) and on the prune command, these stay: the copy
+# herdr serves now (its source.managed_path), the N newest others by folder time (5 by default),
+# and every copy a running process uses (its cwd, or a path under the copy in its command line).
+# The rest is removed, only when <base> sits directly in
+# ${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations and the folder name is <n>-0.
+# Without /proc and without lsof nothing is removed. A failed prune never fails the update: the
+# report says it. --dry-run prints KEEP and WOULD REMOVE lines and removes nothing.
 # The marketplace is the one named by the repository's marketplace.json, and a client's (or herdr's)
 # copy of it counts only when its source is this repository (same git folder, or the same origin
 # owner/name). A local checkout a client reads from is fast-forwarded only when it is on main and
@@ -24,12 +35,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="self-update.sh run|merged --pr URL|report [--repo DIR] [--session S] [--shown]"
+USAGE="self-update.sh run|merged --pr URL|report|prune [--repo DIR] [--session S] [--shown] [--keep N] [--dry-run] [--plugin ID]"
 cmd="${1:-}"
-case "$cmd" in run | merged | report) shift ;; *) usage "$USAGE" ;; esac
-repo="$(pwd)" session="" pr="" shown=0
+case "$cmd" in run | merged | report | prune) shift ;; *) usage "$USAGE" ;; esac
+repo="$(pwd)" session="" pr="" shown=0 keep=5 dry=0 plugin=""
 while [ $# -gt 0 ]; do
     case "$1" in
+        --keep) need_value "$1" $#; keep="$2"; shift 2 ;;
+        --dry-run) dry=1; shift ;;
+        --plugin) need_value "$1" $#; plugin="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
         --pr) need_value "$1" $#; pr="$2"; shift 2 ;;
@@ -50,6 +64,65 @@ state_change() { # jq program, jq args...
     mkdir -p "$state_dir"
     jq -c "$@" "$prog" <<<"${out:-$def}" >"$state.tmp" && mv "$state.tmp" "$state"
 }
+
+case "$keep" in '' | *[!0-9]*) usage "$USAGE" ;; esac
+
+# proc_paths: the cwd of every running process this user can read, and each word of its command line
+proc_paths() {
+    local p
+    if [ -d /proc/self ]; then
+        for p in /proc/[0-9]*; do
+            readlink "$p/cwd" 2>/dev/null
+            { tr '\0' '\n' <"$p/cmdline"; } 2>/dev/null
+            echo
+        done
+    elif command -v lsof >/dev/null 2>&1; then
+        lsof -a -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'
+        ps -axww -o args= 2>/dev/null | tr ' ' '\n'
+    else
+        return 1
+    fi
+}
+mtime_of() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
+# prune_copies ID KEEP DRY: remove old herdr copies of plugin ID (see the header); prints what it did
+prune_copies() {
+    local id="$1" n="$2" dry="$3" managed live base root procs d name why kept=0 removed=0 err=0
+    managed="$(hx plugin list --json 2>/dev/null | jq -r --arg i "$id" '[.result.plugins[]? | select(.plugin_id == $i)][0].source.managed_path // ""')"
+    [ -n "$managed" ] || return 0
+    live="$(dirname "$managed")" base="$(dirname "$(dirname "$managed")")"
+    root="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations"
+    case "$base" in */../* | */./* | */.. | */.) echo "PRUNE REFUSED $id: $base is no plain path"; return 1 ;; esac
+    [ "$(dirname "$base")" = "$root" ] || { echo "PRUNE REFUSED $id: $base is not in $root"; return 1; }
+    printf '%s\n' "${live##*/}" | grep -Eqx '[0-9]+-0' || { echo "PRUNE REFUSED $id: the live copy $live is no <n>-0 folder"; return 1; }
+    procs="$(proc_paths)" || { echo "PRUNE REFUSED $id: no /proc and no lsof to see which copies run"; return 1; }
+    while IFS= read -r d; do
+        [ -n "$d" ] || continue
+        name="${d##*/}" why=""
+        if [ "$d" = "$live" ]; then why=live
+        elif grep -Fxq -- "$d" <<<"$procs" || grep -Fq -- "$d/" <<<"$procs"; then why="in use"
+        elif [ "$kept" -lt "$n" ]; then why=newest; kept=$((kept + 1))
+        fi
+        if [ -n "$why" ]; then
+            [ "$dry" -eq 0 ] || echo "KEEP $d ($why)"
+            continue
+        fi
+        if [ "$dry" -eq 1 ]; then echo "WOULD REMOVE $d"; removed=$((removed + 1)); continue; fi
+        if rm -rf -- "${base:?}/${name:?}"; then removed=$((removed + 1)); else err=1; echo "PRUNE FAILED $id: could not remove $d"; fi
+    done < <(for d in "$base"/*; do
+        name="${d##*/}"
+        [ -d "$d" ] && [ ! -L "$d" ] && printf '%s\n' "$name" | grep -Eqx '[0-9]+-0' || continue
+        printf '%s\t%s\n' "$(mtime_of "$d")" "$d"
+    done | sort -t"$(printf '\t')" -k1,1nr | cut -f2-)
+    [ "$removed" -eq 0 ] || [ "$dry" -eq 1 ] || echo "PRUNED $id: $removed old copies removed"
+    return "$err"
+}
+
+if [ "$cmd" = prune ]; then
+    [ -n "$plugin" ] || plugin="$(sed -n 's/^id *= *"\(.*\)"/\1/p' "$HERE/../herdr-plugin.toml" 2>/dev/null | head -n 1)"
+    [ -n "$plugin" ] || die "no plugin id: pass --plugin ID" 2
+    prune_copies "$plugin" "$keep" "$dry"
+    exit $?
+fi
 
 if [ "$cmd" = report ]; then
     out="$(state_json | jq -r '.report // ""')"
@@ -237,7 +310,9 @@ fi
 # herdr: one from GitHub is updated (it skips an unchanged commit); a linked one follows its checkout
 while IFS=$'\t' read -r id kind; do
     [ -n "$id" ] && [ "$kind" != local ] || continue
-    out="$(hx plugin update "$id" --yes 2>&1)" || out="$(hx plugin update "$id" --yes 2>&1)" || fail "herdr plugin update $id" "$out"
+    out="$(hx plugin update "$id" --yes 2>&1)" || out="$(hx plugin update "$id" --yes 2>&1)" || { fail "herdr plugin update $id" "$out"; continue; }
+    # after a successful update only: old copies go; a failed prune is said, never fails the update
+    if out="$(prune_copies "$id" 5 0 2>&1)"; then [ -z "$out" ] || say "$out"; else say "PRUNE FAILED $id (the update stands): $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"; fi
 done < <(jq -r '.[] | [.id, .kind] | @tsv' <<<"$herdr_had")
 if [ "$herdr_had" != '[]' ]; then
     after="$(herdr_list)"
