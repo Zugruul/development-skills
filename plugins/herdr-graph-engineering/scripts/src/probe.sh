@@ -387,12 +387,12 @@ probe_git_config() {
     done
     [ "$verb" != ls-remote ] || re="$re|$PROBE_GIT_TRANSPORT"
     # a folder that is not there: the read fails, and no helper runs
-    for w in "${g[@]}"; do
+    for w in ${g[@]+"${g[@]}"}; do
         case "$w" in -C | --git-dir | --work-tree | --bare) continue ;; esac
         [ -e "${w#--*=}" ] || return 0
     done
     # one "key value" line per entry; a value with a newline only adds lines that refuse
-    out="$(git "${g[@]}" config --includes --get-regexp "$re" 2>/dev/null)"; rc=$?
+    out="$(git ${g[@]+"${g[@]}"} config --includes --get-regexp "$re" 2>/dev/null)"; rc=$?
     case "$rc" in
         0) ;;
         1) return 0 ;;
