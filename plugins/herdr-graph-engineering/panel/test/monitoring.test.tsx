@@ -5,12 +5,12 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import type {Key} from 'ink';
-import {keyToIntent} from '../src/input/keys.js';
+import {KEY_HELP, keyToIntent} from '../src/input/keys.js';
 import {laneKey, SECTION_ORDER, SECTION_TITLE} from '../src/model/derive.js';
 import {monitorCols, monitorHead, monitorLine} from '../src/model/monitor.js';
 import {buildRows, type Row} from '../src/model/rows.js';
 import {overviewLine} from '../src/model/stats.js';
-import {confirmLines} from '../src/model/targets.js';
+import {actionButtons, confirmLines} from '../src/model/targets.js';
 import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import {mockEffects} from '../src/source/effects.js';
 import {parseView} from '../src/source/parse-view.js';
@@ -164,4 +164,25 @@ test('the effects: monitor.sh stop and monitor.sh close --yes', async () => {
   const lane = snapOf([MON]).lanes[0] as Lane;
   assert.deepEqual(await mockEffects.run({type: 'stopMonitor', lane}), {ok: true, message: 'mock: monitor.sh stop --monitor watch-staging'});
   assert.deepEqual(await mockEffects.run({type: 'closeLane', lane}), {ok: true, message: 'mock: monitor.sh close --monitor watch-staging --yes'});
+});
+
+test('the detail buttons of a monitor never read like closing the view: [S stop → done] while it watches, [x move to closed] from MONITORING or DONE', () => {
+  const none = new Map();
+  const lanes = snapOf([MON, ASKING, {...MON, lane: 'watch-e2e', section: 'done', base_section: 'done', state: 'done', nodes: [{node: 'monitor', status: 'done'}]}]).lanes;
+  const of = (name: string): string[] => actionButtons(lanes.find((l) => l.lane === name) as Lane, false, none, none).map((b) => b.text);
+  assert.deepEqual(of('watch-staging').filter((t) => /^\[[Sx] /.test(t)), ['[S stop → done]', '[x move to closed]']);
+  assert.deepEqual(of('watch-e2e').filter((t) => /^\[[Sx] /.test(t)), ['[x move to closed]'], 'a DONE monitor no longer watches: no stop');
+  assert.deepEqual(of('perf-monitor').filter((t) => /^\[[Sx] /.test(t)), ['[x move to closed]'], 'under NEEDS YOU too');
+  assert.ok(!of('watch-staging').some((t) => t.includes('close]')), 'no [close] or [x close]');
+  const mon = lanes.find((l) => l.lane === 'watch-staging') as Lane;
+  const intents = actionButtons(mon, false, none, none).filter((b) => /^\[[Sx] /.test(b.text)).map((b) => b.intent);
+  assert.deepEqual(intents, [{type: 'stopMonitor'}, {type: 'close'}]);
+  assert.deepEqual(actionButtons(mon, false, none, none, 20).map((b) => b.text), ['[S]', '[x]'], 'a narrow bar keeps the key letters');
+});
+
+test('the help says what the monitor buttons do: S stop → done, x move to closed', () => {
+  const help = new Map(KEY_HELP);
+  assert.match(help.get('S') ?? '', /stop → done/);
+  assert.match(help.get('x') ?? '', /move a monitor to closed/);
+  assert.doesNotMatch(help.get('x') ?? '', /close a monitor/);
 });
