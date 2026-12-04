@@ -96,6 +96,8 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | `self-updated` | `self-update.sh report`: show the user its lines, and say when a restart of this chat is needed |
 | `(reminder N)` | Still unhandled: handle it now, or `ack` what stays as it is. After two reminders the panel marks the lane "needs manual intervention" |
 
+**GitHub facts.** No tick, event or panel refresh calls `gh`: the tick reads only the facts cache, which `ghfacts.sh` fills (`docs/github.md`). Run `bash "../../scripts/engine.sh" facts --refresh` after a RESULT, a push or a new pull request, and before you ask the user to merge: it fetches now (at most once per 15 s per repository) and ticks. `BACKOFF until T` (exit 4): GitHub limits the user; wait for T, never loop. No lane moves on stale facts.
+
 **Stuck lanes.** `status.sh`, the panel and `drift.sh` (`STUCK`) say `stuck: N rounds; last cause: ...` for an open lane that went back to its implementer 3 times, or is 2 hours old without landing. No event announces it: run `drift.sh` on every look, and for each such lane find why, act on the cause and tell the user in your next report. When you send a node back for a cause no record shows (a conflict, CI), name it: `lane.sh node ... --status running --note "<cause>"`.
 
 **A review loop that does not converge.** When the stuck text says `do: ask <review node> for one full sweep`, a reviewer keeps sending the node back with one new instance per round (a plan review that finds the next edge case each time). Do not send another single-finding round: ask the reviewer for one full sweep, with every instance of the class of each finding and the classes it checked and found clean (`../roles/reviewer.md`, "Sweep each finding's class"). Then send the node back once to fix each class (`../roles/implementer.md` and the other writing roles, "On a retry, fix the class").
@@ -204,6 +206,8 @@ Detail the orchestrate skill points to.
 **Clients.** Without a question tool, the details file is the one of "Question dialogs". Only AskUserQuestion has an option `preview`; in the other clients the detail goes to that file.
 
 **The resume block.** `resume.sh` prints every open lane of every repository with lanes (nodes, agents live or gone, what a finished agent printed as its RESULT line, open question, pull requests, done checks and the extra ones, notes) with its `next:` action (for a finished agent: check it, then the `lane.sh` command to record). Then come the queued lanes (state QUEUED, with their start conditions), and the standing answers, renames, notes and files of your session file.
+
+**Graph panel.** Check it: `herdr plugin list --json | jq -r '.result.plugins[] | select(.plugin_id == "herdr-graph-engineering.graph") | .enabled'`. Not installed: offer once, with the command `herdr plugin install Zugruul/development-skills/plugins/herdr-graph-engineering`; run it only if the user says yes (it shows its own preview). Installed and enabled: open it with `herdr plugin action invoke herdr-graph-engineering.graph.toggle`, unless a panel is already open in this tab. Installed: also run `bash "../../scripts/install-keys.sh" --check` and handle `KEYS MISSING` or `KEYS UNLABELED` as "Panel keys" says.
 
 **Panel keys.** On `KEYS MISSING` or `KEYS UNLABELED` from `install-keys.sh --check`, offer once what its `Fix:` line says. It edits the user's Herdr config, so run it only after the user says yes, then `herdr server reload-config`. Never hold a lane for the answer.
 
