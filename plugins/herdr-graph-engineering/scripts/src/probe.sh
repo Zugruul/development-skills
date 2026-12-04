@@ -97,14 +97,54 @@ probe_secret_path() { # path -> 0 when it looks like a secret or credential file
     return 1
 }
 
+# probe_resolve PATH: the path with its folders and links resolved (a link to a link too, 20 at most)
+probe_resolve() {
+    local p="$1" d b t n=0
+    while :; do
+        d="$(dirname -- "$p")" b="$(basename -- "$p")"
+        d="$(cd -- "$d" 2>/dev/null && pwd -P)" || { printf '%s' "$1"; return; }
+        p="$d/$b"
+        if [ -L "$p" ] && [ "$n" -lt 20 ]; then
+            t="$(readlink -- "$p")"
+            case "$t" in /*) p="$t" ;; *) p="$d/$t" ;; esac
+            n=$((n + 1))
+        else break; fi
+    done
+    printf '%s' "$p"
+}
+
+# probe_secret_word WORD: 0 when the word names a secret file: the word, the value of --opt=value, the
+# path of a revision path (HEAD:.env), or the file a link resolves to
+probe_secret_word() {
+    local w="$1"
+    case "$w" in
+        --*=*) w="${w#*=}" ;;
+        -*) return 1 ;;
+    esac
+    [ -n "$w" ] || return 1
+    probe_secret_path "$w" && return 0
+    case "$w" in *:*) probe_secret_path "${w#*:}" && return 0 ;; esac
+    if [ -e "$w" ] || [ -L "$w" ]; then probe_secret_path "$(probe_resolve "$w")" && return 0; fi
+    return 1
+}
+
+# the names the guard knows: a path to one of them is never that tool
+PROBE_KNOWN=" kubectl aws gh curl wget docker git "
+
 # probe_words_verdict SEGMENT-INDEX WORD...: sets PROBE_V (ok|refuse|approve) and PROBE_WHY
 probe_words_verdict() {
-    local idx="$1" cmd base w p1 p2 m i l
+    local idx="$1" cmd base w p1 p2 m i l needs=""
     shift
     PROBE_V=ok PROBE_WHY=""
     cmd="$1" base="${1##*/}"
     case "$cmd" in *=*) PROBE_V=refuse PROBE_WHY="no environment assignment before the command"; return ;; esac
     case "$PROBE_NEVER" in *" $base "*) PROBE_V=refuse PROBE_WHY="$base runs other commands or changes state"; return ;; esac
+    # a path runs whatever file is there: it is never the known tool its name copies
+    case "$cmd" in */*)
+        case "$PROBE_KNOWN$PROBE_FILTERS$PROBE_READ_TOOLS" in
+            *" $base "*) PROBE_V=refuse PROBE_WHY="$cmd is a path, not the tool $base: write the name alone"; return ;;
+        esac ;;
+    esac
     if [ "$idx" -gt 0 ]; then
         case "$PROBE_FILTERS" in *" $base "*) ;; *) PROBE_V=refuse PROBE_WHY="a pipe goes only into read filters (jq, grep, head, tail, wc, sort, cut, uniq, tr, awk), not $base"; return ;; esac
     fi
@@ -113,10 +153,17 @@ probe_words_verdict() {
         kubectl)
             p1="$(probe_pos "-n --namespace --context --cluster --kubeconfig -o --output -l --selector -c --container --user -s --server --tail --since --since-time --field-selector --sort-by --template -f --filename --as --request-timeout -L --label-columns --limit-bytes --type" "$@" | sed -n 1p)"
             p2="$(probe_pos "-n --namespace --context --cluster --kubeconfig -o --output -l --selector -c --container --user -s --server --tail --since --since-time --field-selector --sort-by --template -f --filename --as --request-timeout -L --label-columns --limit-bytes --type" "$@" | sed -n 2p)"
+            for w in "$@"; do
+                case "$w" in
+                    --raw) [ "$p1" != config ] || { PROBE_V=refuse PROBE_WHY="kubectl config view --raw prints credentials"; return; } ;;
+                    --kubeconfig | --kubeconfig=*) needs="kubectl --kubeconfig: a config file can run credential helpers" ;;
+                esac
+            done
             case "$p1" in
                 get | describe)
-                    case "$p1:$p2" in get:secret | get:secrets | get:secret/* | get:secrets/*) PROBE_V=refuse PROBE_WHY="kubectl get secret prints secret values" ;; esac ;;
-                logs | top | explain | version | api-resources | api-versions | cluster-info | events) ;;
+                    case "$p1:$(printf '%s' "$p2" | tr '[:upper:]' '[:lower:]')" in get:*secret*) PROBE_V=refuse PROBE_WHY="kubectl get secret prints secret values" ;; esac ;;
+                logs | top | explain | version | api-resources | api-versions | events) ;;
+                cluster-info) [ -z "$p2" ] || { PROBE_V=refuse PROBE_WHY="kubectl cluster-info $p2 is no read verb (dump writes files)"; } ;;
                 rollout) case "$p2" in status | history) ;; *) PROBE_V=refuse PROBE_WHY="kubectl rollout $p2 is no read verb (only status, history)" ;; esac ;;
                 auth) case "$p2" in can-i | whoami) ;; *) PROBE_V=refuse PROBE_WHY="kubectl auth $p2 is no read verb" ;; esac ;;
                 config) case "$p2" in view | get-contexts | current-context | get-clusters) ;; *) PROBE_V=refuse PROBE_WHY="kubectl config $p2 changes the config" ;; esac ;;
@@ -135,8 +182,11 @@ probe_words_verdict() {
                 esac
             done
             p1="${pos[0]:-}" p2="${pos[1]:-}"
+            # an operation that writes its answer takes the output file as a third positional word
+            [ "${#pos[@]}" -le 2 ] || { [ "$p1 $p2" = "s3 ls" ] && [ "${#pos[@]}" -le 3 ]; } || { PROBE_V=refuse PROBE_WHY="aws $p1 $p2 ${pos[2]}: a word after the operation is an output file"; return; }
             case "$(printf '%s' "$p2" | tr '[:upper:]' '[:lower:]')" in
-                *secret* | *password* | *token* | *credential* | *login* | *decrypt* | get-object) PROBE_V=refuse PROBE_WHY="aws $p1 $p2 prints secrets or writes a file" ;;
+                *secret* | *password* | *token* | *credential* | *login* | *decrypt* | get-object* | get-export | get-sdk | get-job-output | get-media | get-clip)
+                    PROBE_V=refuse PROBE_WHY="aws $p1 $p2 prints secrets or writes a file" ;;
                 describe-* | list-* | get-* | help) ;;
                 ls) [ "$p1" = s3 ] || { PROBE_V=refuse PROBE_WHY="aws $p1 $p2 is no read verb"; } ;;
                 filter-log-events | tail) [ "$p1" = logs ] || { PROBE_V=refuse PROBE_WHY="aws $p1 $p2 is no read verb"; } ;;
@@ -146,8 +196,14 @@ probe_words_verdict() {
             for w in "$@"; do case "$w" in -w | --web) PROBE_V=refuse PROBE_WHY="gh --web opens a browser"; return ;; esac; done
             p1="$(probe_pos "-R --repo --hostname" "$@" | sed -n 1p)"
             p2="$(probe_pos "-R --repo --hostname" "$@" | sed -n 2p)"
+            # any other first word may be an extension: a program of its own
+            case " pr issue run workflow release repo label cache search api auth status org project ruleset gist variable secret " in
+                *" $p1 "*) ;;
+                *) PROBE_V=refuse PROBE_WHY="gh ${p1:-?} is no known gh command (an extension runs a program of its own)"; return ;;
+            esac
             case "$p1" in
                 api)
+                    [ "$p2" != graphql ] || { PROBE_V=refuse PROBE_WHY="gh api graphql sends a POST"; return; }
                     l=""
                     for w in "$@"; do
                         if [ "$l" = m ]; then m="$(printf '%s' "$w" | tr '[:lower:]' '[:upper:]')"; l=""; case "$m" in GET | HEAD) ;; *) PROBE_V=refuse PROBE_WHY="gh api with method $m: GET or HEAD only"; return ;; esac; continue; fi
@@ -158,39 +214,60 @@ probe_words_verdict() {
                             -f | -F | --field | --raw-field | --input | -f* | -F* | --field=* | --raw-field=* | --input=*) PROBE_V=refuse PROBE_WHY="gh api with fields or input sends a request body (POST)"; return ;;
                         esac
                     done ;;
-                auth) [ "$p2" = status ] || { PROBE_V=refuse PROBE_WHY="gh auth $p2: only gh auth status"; } ;;
+                auth)
+                    [ "$p2" = status ] || { PROBE_V=refuse PROBE_WHY="gh auth $p2: only gh auth status"; return; }
+                    for w in "$@"; do case "$w" in -t | --show-token) PROBE_V=refuse PROBE_WHY="gh auth status $w prints the token"; return ;; esac; done ;;
                 search) ;;
                 *) case "$p2" in view | list | status | checks | diff | watch) ;; *) PROBE_V=refuse PROBE_WHY="gh ${p1:-?} ${p2:-?} is no read verb (view, list, status, checks, diff)" ;; esac ;;
             esac ;;
         curl)
+            # an allow list of options: any other may send a body, write a file, read a config or a
+            # file, or reach a socket; every URL is http(s)
             l=""
             for w in "$@"; do
-                if [ "$l" = m ]; then m="$(printf '%s' "$w" | tr '[:lower:]' '[:upper:]')"; l=""; case "$m" in GET | HEAD) ;; *) PROBE_V=refuse PROBE_WHY="curl with method $m: GET or HEAD only"; return ;; esac; continue; fi
+                if [ -n "$l" ]; then
+                    probe_curl_value "$l" "$w" || return
+                    l=""; continue
+                fi
                 case "$w" in
-                    -X | --request) l=m ;;
-                    --request=*) m="$(printf '%s' "${w#--request=}" | tr '[:lower:]' '[:upper:]')"; case "$m" in GET | HEAD) ;; *) PROBE_V=refuse PROBE_WHY="curl with method $m: GET or HEAD only"; return ;; esac ;;
-                    --data* | --form* | --upload-file* | --json* | --output* | --remote-name* | --config* | --cookie-jar* | --dump-header* | --create-dirs | --trace* | --libcurl* | --stderr* | --hsts* | --alt-svc* | --etag-save*)
-                        PROBE_V=refuse PROBE_WHY="curl $w sends a body or writes a file"; return ;;
-                    --*) ;;
-                    -*)
+                    --silent | --show-error | --fail | --fail-with-body | --location | --head | --include | --verbose | --insecure \
+                        | --compressed | --get | --no-buffer | --no-progress-meter | --globoff | --http1.1 | --http2 | --ipv4 | --ipv6) ;;
+                    --request | --header | --user-agent | --max-time | --connect-timeout | --retry | --retry-delay | --retry-max-time \
+                        | --write-out | --output | --referer | --url) l="$w" ;;
+                    --*) PROBE_V=refuse PROBE_WHY="curl $w is not on the read-only option list"; return ;;
+                    -?*)
                         for ((i = 1; i < ${#w}; i++)); do
                             case "${w:i:1}" in
-                                X) m="${w:i+1}"; if [ -z "$m" ]; then l=m; else m="$(printf '%s' "$m" | tr '[:lower:]' '[:upper:]')"; case "$m" in GET | HEAD) ;; *) PROBE_V=refuse PROBE_WHY="curl with method $m: GET or HEAD only"; return ;; esac; fi; break ;;
-                                o | O | d | F | T | K | c | D) PROBE_V=refuse PROBE_WHY="curl -${w:i:1} sends a body or writes a file"; return ;;
+                                s | S | f | L | I | i | v | k | G | 4 | 6 | N | g) ;;
+                                X | H | A | m | w | o | e)
+                                    if [ -n "${w:i+1}" ]; then probe_curl_value "-${w:i:1}" "${w:i+1}" || return
+                                    else l="-${w:i:1}"; fi
+                                    break ;;
+                                *) PROBE_V=refuse PROBE_WHY="curl -${w:i:1} is not on the read-only option list"; return ;;
                             esac
                         done ;;
+                    *) probe_curl_value --url "$w" || return ;;
                 esac
             done ;;
         wget)
+            # an allow list of options: any other may run a wgetrc command (-e), read a config,
+            # write a log or files, or send a body; the page goes to stdout (-O -) or nowhere (--spider)
             local stdout=0
             l=""
             for w in "$@"; do
-                if [ "$l" = o ]; then [ "$w" != - ] || stdout=1; l=""; continue; fi
+                if [ "$l" = o ]; then [ "$w" = - ] || { PROBE_V=refuse PROBE_WHY="wget -O $w writes a file: only -O -"; return; }; stdout=1 l=""; continue; fi
+                if [ "$l" = v ]; then l=""; continue; fi
                 case "$w" in
-                    --spider | --output-document=- | -O- | -qO- | -q0- | -nvO-) stdout=1 ;;
-                    -O | -qO | --output-document) l=o ;;
-                    --post* | --body* | --method=* | --method | -o | --output-file* | -a | --append-output* | -r | --recursive | -m | --mirror | -P | --directory-prefix* | -i | --input-file* | -x | -N)
-                        PROBE_V=refuse PROBE_WHY="wget $w sends a body or writes files"; return ;;
+                    --spider | --output-document=- | -O- | -qO- | -nvO-) stdout=1 ;;
+                    -O | -qO | -nvO | --output-document) l=o ;;
+                    -q | --quiet | -nv | --no-verbose | -S | --server-response | --no-check-certificate | --https-only | -4 | -6 \
+                        | --inet4-only | --inet6-only | --no-cache | --no-cookies | --no-proxy) ;;
+                    -T | -t | -U | --header | --user-agent | --timeout | --tries | --max-redirect) l=v ;;
+                    --timeout=* | --tries=* | --header=* | --user-agent=* | --max-redirect=* | --connect-timeout=* | --read-timeout=* \
+                        | --dns-timeout=* | -T[0-9]* | -t[0-9]*) ;;
+                    -*) PROBE_V=refuse PROBE_WHY="wget $w is not on the read-only option list"; return ;;
+                    http://* | https://*) ;;
+                    *) PROBE_V=refuse PROBE_WHY="wget $w: only http(s) URLs"; return ;;
                 esac
             done
             [ "$stdout" -eq 1 ] || { PROBE_V=refuse PROBE_WHY="wget writes a file unless -O - (or --spider)"; } ;;
@@ -204,21 +281,57 @@ probe_words_verdict() {
                 *) PROBE_V=refuse PROBE_WHY="docker ${p1:-?} is no read verb (ps, inspect, logs, ...)" ;;
             esac ;;
         git)
-            for w in "$@"; do case "$w" in -c | -c* | --config-env* | --output | --output=*) PROBE_V=refuse PROBE_WHY="git $w sets config or writes a file"; return ;; esac; done
+            for w in "$@"; do
+                case "$w" in
+                    -c | -c* | --config-env* | --output | --output=* | --exec-path*) PROBE_V=refuse PROBE_WHY="git $w sets config, runs from another path or writes a file"; return ;;
+                    --ext-diff | --textconv | --filters | --upload-pack | --upload-pack=* | --exec | --exec=* | --open-files-in-pager* | --receive-pack*)
+                        PROBE_V=refuse PROBE_WHY="git $w runs a helper program"; return ;;
+                    *::*) PROBE_V=refuse PROBE_WHY="git $w: a transport:: address runs a remote helper"; return ;;
+                esac
+            done
             p1="$(probe_pos "-C --git-dir --work-tree --namespace" "$@" | sed -n 1p)"
             case "$p1" in
-                log | show | status | diff | rev-parse | describe | ls-files | ls-remote | cat-file | blame | shortlog) ;;
+                log | show | status | diff | rev-parse | describe | ls-files | cat-file | blame | shortlog) ;;
+                ls-remote) for w in "$@"; do case "$w" in -u) PROBE_V=refuse PROBE_WHY="git ls-remote -u runs a helper program"; return ;; esac; done ;;
                 *) PROBE_V=refuse PROBE_WHY="git ${p1:-?} is no read verb (log, show, status, diff, rev-parse, ...)" ;;
             esac ;;
         sort)
-            for w in "$@"; do case "$w" in -o | -o* | --output*) PROBE_V=refuse PROBE_WHY="sort -o writes a file"; return ;; esac; done ;;
+            for w in "$@"; do case "$w" in -o | -o* | --output* | --compress-program*) PROBE_V=refuse PROBE_WHY="sort $w writes a file or runs a program"; return ;; esac; done ;;
         uniq)
             [ "$(probe_pos "-f -s -w --skip-fields --skip-chars --check-chars" "$@" | wc -l | tr -d ' ')" -le 1 ] || { PROBE_V=refuse PROBE_WHY="uniq with two files writes the second"; } ;;
         date)
             for w in "$@"; do case "$w" in -s | --set*) PROBE_V=refuse PROBE_WHY="date -s sets the clock"; return ;; esac; done ;;
-        awk)
+        grep | egrep | fgrep)
+            # a recursive grep reads files the probe never named (.env, keys)
+            l=""
             for w in "$@"; do
-                if printf '%s' "$w" | grep -Eq 'system|getline|\||print[^;}]*>'; then PROBE_V=refuse PROBE_WHY="awk without system, getline, pipes or print >"; return; fi
+                if [ "$l" = d ]; then [ "$w" != recurse ] || { PROBE_V=refuse PROBE_WHY="grep -d recurse reads files it was not given"; return; }; l=""; continue; fi
+                case "$w" in
+                    --recursive | --dereference-recursive | --directories=recurse | -d) [ "$w" = -d ] && { l=d; continue; }
+                        PROBE_V=refuse PROBE_WHY="grep $w reads files it was not given: name each file"; return ;;
+                    --*) ;;
+                    -?*)
+                        for ((i = 1; i < ${#w}; i++)); do
+                            case "${w:i:1}" in
+                                r | R) PROBE_V=refuse PROBE_WHY="grep -${w:i:1} reads files it was not given: name each file"; return ;;
+                                d) [ "${w:i+1}" != recurse ] || { PROBE_V=refuse PROBE_WHY="grep -d recurse reads files it was not given"; return; }; [ -n "${w:i+1}" ] || l=d; break ;;
+                                e | f | m | A | B | C | D) break ;;
+                            esac
+                        done ;;
+                esac
+            done ;;
+        awk)
+            # options: only -F and -v; -f loads a program file, -l a library, -o -p -d write files
+            l=""
+            for w in "$@"; do
+                if [ "$l" = v ]; then l=""; continue; fi
+                case "$w" in
+                    -F | -v) l=v ;;
+                    -F?* | -v?* | --field-separator=* | --assign=*) ;;
+                    --) ;;
+                    -?*) PROBE_V=refuse PROBE_WHY="awk $w is not on the read-only option list (-F, -v)"; return ;;
+                esac
+                if printf '%s' "$w" | grep -Eq 'system|getline|\||print[^;}]*>|@load|@include'; then PROBE_V=refuse PROBE_WHY="awk without system, getline, pipes, print > or @load"; return; fi
             done ;;
         *)
             case "$PROBE_READ_TOOLS" in
@@ -227,14 +340,37 @@ probe_words_verdict() {
             esac ;;
     esac
     [ "$PROBE_V" = ok ] || return
-    # a read tool never opens a secret or credential file
-    case "$PROBE_READ_TOOLS" in
+    # a read tool and git never open a secret or credential file: by name, by revision path or by link
+    case "$PROBE_READ_TOOLS git " in
         *" $base "*)
             for w in "$@"; do
-                case "$w" in -*) continue ;; esac
-                ! probe_secret_path "$w" || { PROBE_V=refuse PROBE_WHY="$w looks like a secret or credential file"; return; }
+                ! probe_secret_word "$w" || { PROBE_V=refuse PROBE_WHY="$w looks like a secret or credential file"; return; }
             done ;;
     esac
+    [ -z "$needs" ] || { PROBE_V=approve PROBE_WHY="$needs"; }
+}
+
+# probe_curl_value OPTION VALUE: 0 when the value of a curl option is a read; else PROBE_V refuse
+probe_curl_value() {
+    local m
+    case "$1" in
+        -X | --request)
+            m="$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')"
+            case "$m" in GET | HEAD) return 0 ;; esac
+            PROBE_V=refuse PROBE_WHY="curl with method $m: GET or HEAD only" ;;
+        -o | --output)
+            [ "$2" != /dev/null ] || return 0
+            PROBE_V=refuse PROBE_WHY="curl -o $2 writes a file: only -o /dev/null" ;;
+        -w | --write-out)
+            case "$2" in @* | *%output*) PROBE_V=refuse PROBE_WHY="curl -w $2 reads or writes a file" ;; *) return 0 ;; esac ;;
+        -H | --header)
+            case "$2" in @*) PROBE_V=refuse PROBE_WHY="curl -H $2 reads a file" ;; *) return 0 ;; esac ;;
+        --url)
+            case "$2" in http://* | https://*) return 0 ;; esac
+            PROBE_V=refuse PROBE_WHY="curl $2: only http(s) URLs" ;;
+        *) return 0 ;;
+    esac
+    return 1
 }
 
 # probe_allow_rules REPO: the approved commands (monitor_allow in the repository settings file), one per line
@@ -246,8 +382,17 @@ probe_allow_rules() {
     yq -r '.monitor_allow // [] | .[] | tostring' "$f" 2>/dev/null
 }
 
-# probe_guard CMD REPO [no-approvals]: the verdict, printed; exit 0 ALLOWED, 6 REFUSED, 7 NEEDS APPROVAL
+# probe_guard CMD REPO [no-approvals]: the verdict, printed with secrets masked; exit 0 ALLOWED, 6 REFUSED,
+# 7 NEEDS APPROVAL
 probe_guard() {
+    local out rc
+    out="$(probe_guard_raw "$@")"; rc=$?
+    printf '%s\n' "$out" | probe_mask
+    return "$rc"
+}
+
+# probe_guard_raw: the verdict of probe_guard, unmasked
+probe_guard_raw() {
     local c="$1" r="$2" i seg words approve="" rule
     if ! probe_split "$c"; then printf 'REFUSED %s: %s\n' "$c" "$PROBE_WHY"; return 6; fi
     for ((i = 0; i < ${#PROBE_SEGS[@]}; i++)); do

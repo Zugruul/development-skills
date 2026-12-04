@@ -237,7 +237,7 @@ do_check() {
             pr) printf '== pr %s ==\n' "$v"; pr_line "$v"; printf '\n' ;;
             cmd)
                 # a cmd target is a probe: the read-only guard first, the per-probe limit, masked
-                printf '== cmd %s ==\n' "$v"
+                printf '== cmd %s ==\n' "$(mask_text "$v")"
                 if out="$(probe_guard "$v" "$repo")"; then
                     tf="$(mktemp "${TMPDIR:-/tmp}/monitor-cmd.XXXXXX")" || continue
                     probe_limited 60 "$tf" bash -c "$v"
@@ -394,19 +394,45 @@ probes_file() { # the probes file of the monitor lane: its input probes, else th
     case "$p" in /*) printf '%s' "$p" ;; *) top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)"; printf '%s/%s' "${top:-$repo}" "$p" ;; esac
 }
 
-# probe_record SPEC-JSON VALUE STATE EVIDENCE [COUNT-UNUSED]: the JSON line of one probe, masked
+# probe_line SPEC-JSON VALUE STATE EVIDENCE: the JSON line of one probe; every field masked (the name,
+# the read and the test too: they reach stdout and the status file)
 probe_line() {
-    jq -cn --argjson s "$1" --arg v "$(mask_text "$2")" --arg st "$3" --arg e "$(mask_text "$4" | tail -n 20 | cut -c1-400)" --arg t "$(now)" --argjson ep "$(date +%s)" \
+    local ms k
+    ms="$1"
+    for k in name read test stage; do
+        ms="$(jq -c --arg k "$k" --arg m "$(jq -r --arg k "$k" '.[$k] // "" | tostring' <<<"$1" | probe_mask)" 'if (.[$k] // "") != "" then .[$k] = $m else . end' <<<"$ms")"
+    done
+    jq -cn --argjson s "$ms" --arg v "$(mask_text "$2")" --arg st "$3" --arg e "$(mask_text "$4" | tail -n 20 | cut -c1-400)" --arg t "$(now)" --argjson ep "$(date +%s)" \
         '{probe: $s.name, read: $s.read, value: $v, state: $st, evidence: $e, time: $t, epoch: $ep}
          + (if ($s.stage // "") != "" then {stage: $s.stage} else {} end)
          + (if ($s.test // "") != "" then {test: $s.test} else {} end)'
+}
+
+# cmd_failed CMD CODE...: why the read failed, from the exit code of each pipe segment; empty when
+# it did not. grep's 1 is no match, not a failure; 141 before the last segment is a filter that
+# stopped reading (head).
+cmd_failed() {
+    local c="$1" i n base
+    shift
+    probe_split "$c" || { printf 'exit %s' "${!#}"; return; }
+    n=$#
+    for ((i = 0; i < n; i++)); do
+        base="${PROBE_SEGS[$i]%%$'\037'*}" base="${base##*/}"
+        case "$1" in
+            0) ;;
+            1) case "$base" in grep | egrep | fgrep) ;; *) printf 'exit 1 from %s' "$base"; return ;; esac ;;
+            141) [ "$i" -lt $((n - 1)) ] || { printf 'exit 141 from %s' "$base"; return; } ;;
+            *) printf 'exit %s from %s' "$1" "$base"; return ;;
+        esac
+        shift
+    done
 }
 
 url_of() { printf '%s' "$1" | grep -Eo 'https?://[^[:space:]"'"'"']+' | head -1; }
 
 # probe_one SPEC-JSON: run one probe; prints its JSON line
 probe_one() {
-    local s="$1" pname pr kind arg parse test lim every prod pok url why out rc txt val cnt ec tmp last mustrun=1 v
+    local s="$1" pname pr kind arg parse test lim every prod pok url why out rc txt val cnt ec tmp last mustrun=1 v failed="" codes=()
     pname="$(jq -r '.name // ""' <<<"$s")" pr="$(jq -r '.read // ""' <<<"$s")"
     parse="$(jq -r '.parse // ""' <<<"$s")" test="$(jq -r '.test // ""' <<<"$s")"
     lim="$(jq -r '.limit // 60' <<<"$s")" every="$(jq -r '.every // 30' <<<"$s")"
@@ -428,7 +454,7 @@ probe_one() {
     case "$kind" in mcp | page) mustrun=0 ;; esac
     [ "$parse" != judge ] || mustrun=0
     if [ "$mustrun" -eq 1 ] && [ -n "$mon" ] && [ -n "$pname" ]; then
-        last="$(status_read | jq -c --arg n "$pname" '.probes[$n] // empty')"
+        last="$(status_read | jq -c --arg n "$(mask_text "$pname")" '.probes[$n] // empty')"
         if [ -n "$last" ] && [ $(( $(date +%s) - $(jq -r '.epoch // 0' <<<"$last") )) -lt "$every" ]; then
             jq -c '. + {cached: true}' <<<"$last"; return
         fi
@@ -442,7 +468,15 @@ probe_one() {
                 6) rm -f "$tmp"; probe_line "$s" "" refused "$out"; return ;;
                 7) rm -f "$tmp"; probe_line "$s" "" needs-approval "$out"; return ;;
             esac
-            probe_limited "$lim" "$tmp" bash -c "$arg"; rc=$?
+            # the exit code of each pipe segment, written after the guarded command, to $1
+            probe_limited "$lim" "$tmp" bash -c "$arg"'
+printf "%s" "${PIPESTATUS[*]}" >"$1"' probe "$tmp.rc"; rc=$?
+            if [ "$rc" -ne 124 ] && [ -s "$tmp.rc" ]; then
+                read -r -a codes <"$tmp.rc"
+                rc="${codes[${#codes[@]}-1]}"
+                failed="$(cmd_failed "$arg" "${codes[@]}")"
+            fi
+            rm -f "$tmp.rc"
             txt="$(cat "$tmp")" ;;
         http)
             local method=GET
@@ -457,7 +491,7 @@ probe_one() {
         file)
             local fp="$arg" top
             case "$fp" in /*) ;; *) top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)"; fp="${top:-$repo}/$fp" ;; esac
-            if probe_secret_path "$arg"; then rm -f "$tmp"; probe_line "$s" "" refused "$arg looks like a secret or credential file: never read"; return; fi
+            if probe_secret_path "$arg" || { [ -e "$fp" ] && probe_secret_path "$(probe_resolve "$fp")"; }; then rm -f "$tmp"; probe_line "$s" "" refused "$arg looks like a secret or credential file (by name or by link): never read"; return; fi
             [ -f "$fp" ] || { rm -f "$tmp"; probe_line "$s" "" error "no such file: $arg"; return; }
             txt="$(head -c 1000000 "$fp")" ;;
         lane)
@@ -516,8 +550,8 @@ probe_one() {
             cnt="$(printf '%s\n' "$txt" | grep -c .)" ;;
         *) probe_line "$s" "" error "unknown parse $parse: exit, regex:, jq:, json:, text: or judge"; return ;;
     esac
-    # a command that failed is an error, unless its exit code is the value
-    if [ "$kind" = cmd ] && [ "$rc" -ne 0 ] && [ "$parse" != exit ] && [ -z "$test" ]; then probe_line "$s" "$val" error "exit $rc; $txt"; return; fi
+    # a command that failed is an error, with a test too, unless parse exit makes its exit code the value
+    if [ "$kind" = cmd ] && [ -n "$failed" ] && [ "$parse" != exit ]; then probe_line "$s" "$val" error "$failed; $txt"; return; fi
     if [ "$kind" = http ] && [ "$rc" -ne 0 ]; then probe_line "$s" "$val" error "curl exit $rc; $txt"; return; fi
     if [ -z "$test" ]; then probe_line "$s" "$val" ok "$txt"; return; fi
     probe_test "$test" "$val" "${cnt:-0}"
@@ -532,8 +566,8 @@ do_probe() {
     local specs line worst=0 st n=0 pf
     [ -z "$mon" ] || mon_file
     if [ -n "$pread" ]; then
-        specs="$(jq -cn --arg n "$name" --arg r "$pread" --arg p "$pparse" --arg t "$ptest" --arg st "$pstage" --arg e "$pevery" --arg l "$limit" --arg ok "$prodok" \
-            '[{name: (if $n != "" then $n else ($r | gsub("[^A-Za-z0-9]+"; "-") | .[0:40] | sub("^-|-$"; "")) end), read: $r}
+        specs="$(jq -cn --arg n "$name" --arg r "$pread" --arg mr "$(mask_text "$pread")" --arg p "$pparse" --arg t "$ptest" --arg st "$pstage" --arg e "$pevery" --arg l "$limit" --arg ok "$prodok" \
+            '[{name: (if $n != "" then $n else ($mr | gsub("[^A-Za-z0-9]+"; "-") | .[0:40] | sub("^-|-$"; "")) end), read: $r}
               + (if $p != "" then {parse: $p} else {} end) + (if $t != "" then {test: $t} else {} end)
               + (if $st != "" then {stage: $st} else {} end) + (if $e != "" then {every: ($e | tonumber? // 30)} else {} end)
               + {limit: ($l | tonumber)} + (if $ok != "" then {production_ok: $ok} else {} end)]')"
@@ -577,19 +611,19 @@ do_allow() {
     case "$c" in
         mcp:*)
             probe_mcp_verdict "$(printf '%s' "${c#mcp:}" | sed 's/^[[:space:]]*//')"
-            [ "$PROBE_V" != refuse ] || die "REFUSED $c: $PROBE_WHY; never approved" 6
+            [ "$PROBE_V" != refuse ] || die "$(mask_text "REFUSED $c: $PROBE_WHY"); never approved" 6
             c="mcp: $(printf '%s' "${c#mcp:}" | sed 's/^[[:space:]]*//')" ;;
         *)
             out="$(probe_guard "$c" "$repo" no-approvals)"; ec=$?
             [ "$ec" -ne 6 ] || die "$out; a refused command is never approved" 6
-            [ "$ec" -ne 0 ] || { printf 'ALLOWED %s: a read command of a known tool needs no rule\n' "$c"; return 0; } ;;
+            [ "$ec" -ne 0 ] || { printf 'ALLOWED %s: a read command of a known tool needs no rule\n' "$(mask_text "$c")"; return 0; } ;;
     esac
     top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || die "not a git repository: $repo" 2
     f="$top/.herdr-graph/settings.yaml"
     mkdir -p "$top/.herdr-graph"
     [ -f "$f" ] || : >"$f"
     C="$c" yq -i '.monitor_allow = ((.monitor_allow // []) + [strenv(C)] | unique)' "$f" || die "could not write $f" 1
-    printf 'ALLOWED RULE %s (monitor_allow in %s; the user said: %s)\n' "$c" ".herdr-graph/settings.yaml" "$(mask_text "$uwords" | tr '\n' ' ')"
+    printf 'ALLOWED RULE %s (monitor_allow in %s; the user said: %s)\n' "$(mask_text "$c")" ".herdr-graph/settings.yaml" "$(mask_text "$uwords" | tr '\n' ' ')"
 }
 
 # --- findings, routes, acks and messages ---
