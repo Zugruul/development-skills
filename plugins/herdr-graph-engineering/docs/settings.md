@@ -34,7 +34,7 @@ Command: `/herdr-graph-engineering:afk on|off|status`.
 
 | Tier | What the orchestrator may do |
 |---|---|
-| Tier 1, alone | Start a ready node. Retry within limits. Record a checked result. Answer an agent only from your quoted words. Prompt a stopped agent once. Close finished tabs. Push the lane branch. Check and record the implementer's draft pull request. Start a queued idea: queue it as a lane, or start a queued `user` lane (the engine starts the other queued lanes by their start condition) |
+| Tier 1, alone | Start a ready node. Retry within limits. Record a checked result. Answer an agent only from your quoted words. Prompt a stopped agent once. Close finished tabs. Push the lane branch. Check and record the implementer's draft pull request. Start a queued idea: queue it as a lane, or start a queued `user` lane (the engine starts the other queued lanes by their start condition). Resolve simple, non-destructive situations: withdraw stale questions and advice items, answer the retry clock's advice, give a standing answer to a startup dialog, send a merge-main follow-up for a conflict, record a missed or late result, retry a review at the engine's round limit within your round cap, dismiss a duplicate monitor finding |
 | Tier 2, only if a fresh read-only agent of another kind agrees | Make a choice that a commit can undo. Replace a failed agent. Rerun or stop a gate |
 | Tier 3, always waits | Approve, mark ready or merge (except auto-merge). Force-push. Post. Delete or remove (except the checked removal). `human` nodes. Secrets. Installs. Permission prompts. New repositories or gate commands. Going past a limit. Adopting |
 
@@ -42,8 +42,8 @@ Rules while AFK is on:
 
 1. The orchestrator records each decision **before** it acts on it (`decide.sh`). `decide.sh` refuses tier 3. It refuses a tier 2 decision without its second-opinion file. It refuses an answer without its source.
 2. While something waits, the orchestrator opens no dialog. The other lanes go on.
-3. The orchestrator never opens a question dialog, also not "still away?". An open dialog blocks every lane until you answer.
-4. Each question waits under NEEDS YOU, with a Herdr notification.
+3. The orchestrator never opens a question dialog, also not "still away?". An open dialog blocks every lane until you answer. The one exception: when you click `[start]`, an answer or close in the graph panel, you are there for that item. The orchestrator opens one dialog with previews for it, records your answer, and AFK stays on.
+4. Only what the orchestrator cannot resolve waits under NEEDS YOU, with a Herdr notification: destructive actions, approvals you reserved, spending, installs and secrets, and real choices that no recorded word settles.
 5. When you send a message, the orchestrator does what you ask. It may first show "Decided while you were away", with what can and cannot be undone. It names the command that ends AFK.
 6. AFK ends only with `/herdr-graph-engineering:afk off`, or at its `until` time.
 7. AFK cannot answer the orchestrator's own permission prompts.
