@@ -385,6 +385,25 @@ git init -q "$P_TMP/badcfg" && printf '[core\n' >>"$P_TMP/badcfg/.git/config"
 check "an unreadable git config is refused" "REFUSED" "$(pg "git -C $P_TMP/badcfg diff")"
 check "a folder that is not there is no helper" "ALLOWED" "$(pg "git -C $P_TMP/no-such-repo diff")"
 check "a plain git diff with no helper is allowed" "ALLOWED" "$(pgg 'git diff')"
+# git resolves a later relative -C from the earlier -C, and a relative --git-dir or --work-tree from
+# the last -C; the guard reads the same repository's config (the probe runs from P_REPO, with no grepo)
+git -C "$P_G" config diff.external "$P_TMP/h-ext.sh"
+check "a relative -C after -C reads the nested repository's config" "REFUSED" "$(pg "git -C $P_TMP -C grepo diff")"
+check "three -C steps read the config of the last one" "REFUSED" "$(pg "git -C $P_TMP -C grepo/.git -C .. diff")"
+check "a relative --git-dir and --work-tree after -C read their config" "REFUSED" "$(pg "git -C $P_TMP --git-dir grepo/.git --work-tree grepo diff")"
+check "--git-dir= and --work-tree= after -C read their config" "REFUSED" "$(pg "git -C $P_TMP --git-dir=grepo/.git --work-tree=grepo diff")"
+check "a --git-dir before the -C is resolved from that -C too" "REFUSED" "$(pg "git --git-dir grepo/.git -C $P_TMP --work-tree grepo diff")"
+check "an empty -C changes no folder" "REFUSED" "$(pg "git -C $P_TMP -C '' -C grepo diff")"
+check "a probe of git -C outer -C nested diff is refused" "refused" "$(ps_ monitor probe --repo "$P_REPO" --read "cmd: git -C $P_TMP -C grepo diff" 2>&1 | jq -r .state)"
+check "a probe with a relative --git-dir after -C is refused" "refused" "$(ps_ monitor probe --repo "$P_REPO" --read "cmd: git -C $P_TMP --git-dir grepo/.git --work-tree grepo diff" 2>&1 | jq -r .state)"
+git -C "$P_G" config --unset diff.external
+check "a nested -C that is not there is no helper" "ALLOWED" "$(pg "git -C $P_TMP -C no-such-repo diff")"
+check "a relative -C chain with no helper is allowed" "ALLOWED" "$(pg "git -C $P_TMP -C grepo diff")"
+# a link to a secret file, named from git's -C folder, is refused like one named from the probe's folder
+printf 'k\n' >"$P_TMP/id_rsa" && ln -s "$P_TMP/id_rsa" "$P_G/notes.txt"
+check "a link to a secret file under -C is refused" "REFUSED" "$(pg "git -C $P_G diff --no-index /dev/null notes.txt")"
+check "a link to a secret file under a relative -C chain is refused" "REFUSED" "$(pg "git -C $P_TMP -C grepo diff --no-index /dev/null notes.txt")"
+rm -f "$P_G/notes.txt"
 # the probe itself: refused, and no helper ran
 git -C "$P_G" config diff.external "$P_TMP/h-ext.sh"
 check "a probe of git diff with diff.external is refused" "refused" "$(P_CWD="$P_G" ps_ monitor probe --repo "$P_G" --read 'cmd: git diff' 2>&1 | jq -r .state)"
