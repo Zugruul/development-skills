@@ -116,6 +116,30 @@ check "a repository scope wins over the session" "KIND opencode" "$(kind --role 
 check "the lane scope still wins over the repository" "KIND codex" "$(kind --role implementer --repo "$PA_REPO" --lane sx)"
 pset clear --repo "$PA_REPO" >/dev/null
 pset clear --repo "$PA_REPO" --lane sx >/dev/null
+# review finding 1: a plain clear clears the session scope only; repository and lane entries stay
+pset "claude only" --repo "$PA_REPO" >/dev/null
+pset "codex only" --repo "$PA_REPO" --lane sx >/dev/null
+pset "opencode only" >/dev/null
+pset clear >/dev/null
+check "a session clear keeps the repository entry" "claude only (repository)" "$(pset status --repo "$PA_REPO")"
+check "a session clear keeps the lane entry" "codex only (lane)" "$(pset status --repo "$PA_REPO" --lane sx)"
+check "the session itself is back to the default" "PREFERRED-AGENTS any (default)" "$(pa session setting preferred-agents status --session pa-test 2>&1 | head -1)"
+pset clear --repo "$PA_REPO" >/dev/null
+pset clear --repo "$PA_REPO" --lane sx >/dev/null
+# review finding 3: a lane preference that differs from its session holds for --kind and --remember
+pset "codex only" >/dev/null
+pset "claude only" --repo "$PA_REPO" --lane sx >/dev/null
+check "--kind with the lane: the lane's kind is accepted" "KIND claude" "$(kind --role implementer --repo "$PA_REPO" --lane sx --kind claude)"
+check "--kind without the lane: the session's scope refuses it" "NOT PREFERRED" "$(kind --role implementer --repo "$PA_REPO" --kind claude)"
+check "--remember with the lane: the lane's kind is recorded" "STANDING implementer claude" "$(kind --role implementer --repo "$PA_REPO" --lane sx --remember claude --session "$PA_TMP/lane-kinds")"
+check "the standing kind is used for the lane" "KIND claude" "$(kind --role implementer --repo "$PA_REPO" --lane sx --session "$PA_TMP/lane-kinds")"
+check "the session's own lanes do not reuse it" "STANDING-UNAVAILABLE claude: outside preferred-agents" "$(kind --role implementer --repo "$PA_REPO" --list --session "$PA_TMP/lane-kinds")"
+run_md="$(sed -n '/Ask which kind runs it/,/On `GUARD brief`/p' "$PLUGIN/references/running.md")"
+check "running.md: the remember call carries the lane" "--remember <kind> --repo <repo> --lane <lane>" "$run_md"
+check "running.md: the final pick carries the lane" "--kind <kind> --repo <repo> --lane <lane>" "$run_md"
+check "running.md: the replacement list carries the lane" "--without <the failed kind> --repo <repo> --lane <lane>" "$(cat "$PLUGIN/references/running.md")"
+pset clear --repo "$PA_REPO" --lane sx >/dev/null
+pset clear >/dev/null
 pset "claude; hotfix lanes: codex" >/dev/null
 check "a lane type scenario applies to its lanes" "KIND codex" "$(kind --role hotfix-implementer --repo "$PA_REPO" --lane hx)"
 check "not to other lane types" "KIND claude" "$(kind --role implementer --repo "$PA_REPO" --lane sx)"
@@ -150,6 +174,37 @@ pe lane node --repo "$PA_REPO" --lane pa2 --node tests --status "done" --result 
 pe engine start --repo "$PA_REPO" --lane pa2 --node review >/dev/null 2>&1
 check "without the setting the review is never by the implementer's kind" "codex" "$(pl pa2 .nodes.review.kind)"
 check_absent "and no diversity note" "kind diversity off" "$(pl pa2 '[.notes[]? | .text] | join("|")')"
+
+# review finding 2: an explicit or pinned same-kind review choice is refused while another kind is allowed
+out="$(kind --role reviewer --not claude --kind claude)"; rc=$?
+check_rc "an explicit review choice of the implementer's kind is refused while another is allowed" 6 "$rc"
+check "it says why and names the allowed kind" "SAME KIND: claude is the implementer's kind" "$out"
+out="$(kind --role reviewer --not claude --kind claude --same-kind-ok)"
+check "the user's explicit same-model pick passes with --same-kind-ok" "KIND claude" "$out"
+check "and says it is same-model" "SAME-KIND" "$out"
+pset "claude only" >/dev/null
+out="$(kind --role reviewer --not claude --kind claude)"
+check "only claude allowed: the same-kind choice is the fresh-agent fallback" "KIND claude" "$out"
+check "with the diversity note" "DIVERSITY-OFF" "$out"
+pset clear >/dev/null
+plane pa3
+pe engine start --repo "$PA_REPO" --lane pa3 --node impl >/dev/null 2>&1
+pe lane node --repo "$PA_REPO" --lane pa3 --node impl --status "done" --result pass >/dev/null
+pe lane node --repo "$PA_REPO" --lane pa3 --node tests --status "done" --result pass >/dev/null
+: >"$PA_TMP/calls.log"
+pe lane node --repo "$PA_REPO" --lane pa3 --node review --status waiting >/dev/null 2>&1
+out="$(pe engine start --repo "$PA_REPO" --lane pa3 --node review --kind claude 2>&1)"
+check "engine: an explicit claude review of a claude implementer is not started" "implementer's kind" "$out"
+check_absent "engine: no claude review agent starts" "agent start claude-pa3-review" "$(cat "$PA_TMP/calls.log")"
+plane pa4
+yq -i '.graph.review.kind = "claude"' "$PA_DIR/pa4.yaml"
+pe engine start --repo "$PA_REPO" --lane pa4 --node impl >/dev/null 2>&1
+: >"$PA_TMP/calls.log"
+pe lane node --repo "$PA_REPO" --lane pa4 --node impl --status "done" --result pass >/dev/null
+pe lane node --repo "$PA_REPO" --lane pa4 --node tests --status "done" --result pass >/dev/null
+out="$(pe engine start --repo "$PA_REPO" --lane pa4 --node review 2>&1)"
+check_absent "engine: a pinned claude review of a claude implementer never starts" "agent start claude-pa4-review" "$(cat "$PA_TMP/calls.log")"
+check_absent "engine: and is never recorded as the only installed kind" "the only one installed" "$(pl pa4 '[.notes[]? | .text] | join("|")')"
 
 echo "== preferred-agents: the skill and its docs =="
 check "the preferred-agents skill is an alias of the settings skill" "preferred-agents" "$(cat "$PLUGIN/skills/preferred-agents/SKILL.md" 2>/dev/null)"
