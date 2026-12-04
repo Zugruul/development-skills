@@ -474,4 +474,44 @@ check "another verb of session-monitor.sh is refused" "REFUSED" "$(pg "bash \"$P
 check "more words after health are refused" "REFUSED" "$(pg "bash \"$PLUGIN/scripts/session-monitor.sh\" health --repo \"$P_REPO\" --session x")"
 check "a session-monitor.sh of another folder is refused" "REFUSED" "$(pg "bash \"$P_TMP/session-monitor.sh\" health")"
 check "bash with any other script is refused" "REFUSED" "$(pg "bash \"$PLUGIN/scripts/lane.sh\" list")"
+
+echo "== probe: panel: reads the graph panel through every pane id change, and nothing else =="
+# the fake herdr: the graph panel (its title, no agent, this plugin's folder), an agent pane and a
+# shell pane that both copy the panel's title
+P_PDIR="/x/plugins/herdr-graph-engineering"
+p_panes() { # panel pane id ("" = no panel)
+    jq -cn --arg p "$1" --arg d "$P_PDIR" '{agents: {}, pane_list: ((if $p != "" then [{pane_id: $p, tab_id: "w8:t1", cwd: $d, terminal_title_stripped: "herdr-graph-panel"}] else [] end)
+        + [{pane_id: "w8:p1", tab_id: "w8:t1", agent: "claude", cwd: $d, terminal_title_stripped: "herdr-graph-panel"},
+           {pane_id: "w8:p2", tab_id: "w8:t1", cwd: "/home/u", terminal_title_stripped: "herdr-graph-panel"}]),
+        panes: {"w8:p6F": {lines: ["PANEL F"]}, "w8:p6K": {lines: ["PANEL K"]}, "w8:p1": {lines: ["AGENT SECRET"]}, "w8:p2": {lines: ["SHELL"]}}}' >"$P_TMP/state.json"
+}
+pp() { ps_ monitor probe --repo "$P_REPO" --read "${1:-panel:}" 2>&1; }
+: >"$P_REPO/.herdr-graph/settings.yaml"
+p_panes w8:p6F
+check "panel: without approval needs it" "needs-approval" "$(pp | jq -r .state)"
+check "the approval asked is panel:, not a pane id" 'allow --cmd \"panel:\"' "$(pp)"
+check "panel: with another plugin id is refused" "refused" "$(pp 'panel: other.plugin' | jq -r .state)"
+check_rc "another plugin id is never approved" 6 "$(ps_ monitor allow --repo "$P_REPO" --cmd 'panel: other.plugin' --words yes >/dev/null 2>&1; echo $?)"
+check "the approval is stored as panel:" "ALLOWED RULE panel:" "$(ps_ monitor allow --repo "$P_REPO" --cmd 'panel: herdr-graph-engineering.graph' --words "yes, read the graph panel" 2>&1)"
+check "one monitor_allow rule of kind panel" "panel:" "$(yq -r '.monitor_allow[]' "$P_REPO/.herdr-graph/settings.yaml")"
+check "approved: the panel is read" "PANEL F" "$(pp | jq -r .evidence)"
+p_panes w8:p6K
+check "after a restart (a new pane id) the new panel is read, with no new rule" "PANEL K" "$(pp | jq -r .evidence)"
+check_absent "never the agent pane with the panel's title" "AGENT SECRET" "$(pp)"
+check_absent "never the shell pane with the panel's title" "SHELL" "$(pp)"
+p_panes ""
+check "no panel running: an error" "error" "$(pp | jq -r .state)"
+check "the error says no graph panel runs" "no graph panel runs" "$(pp | jq -r .evidence)"
+printf 'monitor_allow:\n  - "herdr pane read w8:p6F"\n' >"$P_REPO/.herdr-graph/settings.yaml"
+check "no panel running is never an approval request" "error" "$(pp | jq -r .state)"
+p_panes w8:p6K
+check "migration: an older herdr pane read rule approves panel:" "PANEL K" "$(pp | jq -r .evidence)"
+check "the older rule still allows only its exact command" "ALLOWED (approved)" "$(pg 'herdr pane read w8:p6F')"
+check "herdr pane read of another pane still needs approval" "NEEDS APPROVAL" "$(pg 'herdr pane read w8:p1')"
+check "herdr pane run is refused" "REFUSED" "$(pg 'herdr pane run w8:p1 ls')"
+check "herdr agent prompt is refused" "REFUSED" "$(pg 'herdr agent prompt a hi')"
+check "herdr pane close is refused" "REFUSED" "$(pg 'herdr pane close w8:p6K')"
+check "herdr with another server is refused" "REFUSED" "$(pg 'herdr --session other pane read w8:p6F')"
+check_rc "a refused herdr verb is never approved" 6 "$(ps_ monitor allow --repo "$P_REPO" --cmd 'herdr pane send-text w8:p1 x' --words yes >/dev/null 2>&1; echo $?)"
+printf '{"agents": {}}' >"$P_TMP/state.json"
 rm -rf "${P_TMP:?}"

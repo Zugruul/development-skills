@@ -29,7 +29,7 @@
 #       cached]}; state ok, fail, error, refused or needs-approval. --monitor M without --read: the
 #       probes of M's probes file (input probes, else <lane folder>/reports/M-probes.yaml), each
 #       recorded in M's status file. A probe = read (cmd:, http: [GET|HEAD], file:, lane:, pr:, mcp:,
-#       page:), parse (exit, regex:RE, jq:PATH, json:PATH, text:STR, judge; default the output, the
+#       page:, panel: the graph panel's screen, its pane found at read time), parse (exit, regex:RE, jq:PATH, json:PATH, text:STR, judge; default the output, the
 #       HTTP status, the lane or PR state), test (== != < > <= >= contains matches exists, count OP N).
 #       Every read passes the read-only guard first (src/probe.sh); a production target (production:
 #       true, or a host on browser-forbid) needs production_ok, the user's words. Each probe stops at
@@ -41,7 +41,8 @@
 #                                   (exit 0), REFUSED (6), NEEDS APPROVAL (7)
 #   monitor.sh allow --cmd CMD --words WORDS
 #       the user approved that exact command (NEEDS APPROVAL only, never a refused one): a
-#       monitor_allow rule in <checkout>/.herdr-graph/settings.yaml
+#       monitor_allow rule in <checkout>/.herdr-graph/settings.yaml. --cmd "panel:" approves reading
+#       the graph panel for every pane id (an older rule "herdr pane read <id>" counts as it)
 #   monitor.sh mask                 stdin to stdout with secrets masked
 #   monitor.sh finding raise --monitor M --id ID --symptom S --evidence E --action A --tier safe|user
 #                            --confidence low|medium|high --undo U
@@ -470,7 +471,7 @@ probe_one() {
     case "$every" in '' | *[!0-9]*) every=30 ;; esac
     [ "$every" -ge "${HERDR_GRAPH_PROBE_MIN:-10}" ] || every="${HERDR_GRAPH_PROBE_MIN:-10}"
     kind="${pr%%:*}" arg="$(printf '%s' "${pr#*:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-    [ "$kind" != "$pr" ] || { probe_line "$s" "" error "no read kind: write cmd:, http:, file:, lane:, pr:, mcp: or page:"; return; }
+    [ "$kind" != "$pr" ] || { probe_line "$s" "" error "no read kind: write cmd:, http:, file:, lane:, pr:, mcp:, page: or panel:"; return; }
     # a production target needs the user's words (production: true, or a host on browser-forbid)
     url="$(url_of "$arg")"
     why=""
@@ -544,7 +545,19 @@ printf "%s" "${PIPESTATUS[*]}" >"$1"' probe "$tmp.rc"; rc=$?
             elif [ "$PROBE_V" = refuse ]; then rm -f "$tmp"; probe_line "$s" "" refused "$PROBE_WHY"; return; fi ;;
         page)
             [[ "$arg" =~ ^https?://[^[:space:]]+$ ]] || { rm -f "$tmp"; probe_line "$s" "" error "not an http(s) URL: $arg"; return; } ;;
-        *) rm -f "$tmp"; probe_line "$s" "" error "unknown read kind $kind: write cmd:, http:, file:, lane:, pr:, mcp: or page:"; return ;;
+        panel)
+            # the graph panel's screen: its pane found now in herdr pane list (a restart gives it a
+            # new id), read with herdr pane read; one approval (panel:) for every pane id
+            local pl pid
+            probe_panel_kind "$arg" || { rm -f "$tmp"; probe_line "$s" "" refused "REFUSED $pr: $PROBE_WHY"; return; }
+            probe_panel_approved "$repo" || { rm -f "$tmp"; probe_line "$s" "" needs-approval "NEEDS APPROVAL $pr: reading the graph panel's screen; the user approves it once, for every pane id (monitor.sh allow --cmd \"panel:\")"; return; }
+            pl="$(hx pane list 2>&1)" || { rm -f "$tmp"; probe_line "$s" "" error "herdr pane list failed: $(printf '%s' "$pl" | head -c 300)"; return; }
+            pid="$(printf '%s' "$pl" | probe_panel_pane)"
+            [ -n "$pid" ] || { rm -f "$tmp"; probe_line "$s" "" error "no graph panel runs: herdr pane list has no pane titled $PROBE_PANEL_TITLE in this plugin's folder"; return; }
+            probe_limited "$lim" "$tmp" hx pane read "$pid"; rc=$?
+            txt="$(cat "$tmp")"
+            [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ] || { rm -f "$tmp"; probe_line "$s" "" error "herdr pane read $pid failed (exit $rc): $(printf '%s' "$txt" | tail -n 3)"; return; } ;;
+        *) rm -f "$tmp"; probe_line "$s" "" error "unknown read kind $kind: write cmd:, http:, file:, lane:, pr:, mcp:, page: or panel:"; return ;;
     esac
     if [ "$mustrun" -eq 0 ]; then
         if [ -n "$observed" ]; then txt="$(head -c 1000000 "$observed" 2>/dev/null)" || { rm -f "$tmp"; die "no such file: --observed $observed" 2; }; fi
@@ -643,6 +656,9 @@ do_allow() {
             probe_mcp_verdict "$(printf '%s' "${c#mcp:}" | sed 's/^[[:space:]]*//')"
             [ "$PROBE_V" != refuse ] || die "$(mask_text "REFUSED $c: $PROBE_WHY"); never approved" 6
             c="mcp: $(printf '%s' "${c#mcp:}" | sed 's/^[[:space:]]*//')" ;;
+        panel:*)
+            probe_panel_kind "$(printf '%s' "${c#panel:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" || die "$(mask_text "REFUSED $c: $PROBE_WHY"); never approved" 6
+            c="panel:" ;;
         *)
             out="$(probe_guard "$c" "$repo" no-approvals)"; ec=$?
             [ "$ec" -ne 6 ] || die "$out; a refused command is never approved" 6
