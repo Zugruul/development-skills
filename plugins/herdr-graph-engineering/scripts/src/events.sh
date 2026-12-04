@@ -448,6 +448,7 @@ message() { # pending JSON
     jq -r --arg p "$EVENT_PREFIX" 'def safe: gsub("[^A-Za-z0-9._-]"; "") | .[0:40];
         $p + ([.[] | "\(.lane | safe)/\(if .node != "" then .node | safe else "-" end) \(.reason | safe)"
              + (if (.reason | startswith("ask-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
+             + (if .reason == "monitor-finding" then " \(.ref | safe)" else "" end)
              + (if .delivered_at != null then " (reminder \(.reminders))" else "" end)] | join(", "))' <<<"$1"
 }
 
@@ -786,5 +787,31 @@ do_events() { # repo
                     reminders: 0, due: false, notify_due: false, manual: false} end)' \
             --arg o "$o" --arg r "$root" --argjson it "$items" --argjson now "$(clock)" || continue
         [ "${added:-0}" -eq 0 ] || [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$s"
+    done
+}
+
+# A monitor's finding (monitor.sh finding raise) wakes the lane's owner: one event per finding and
+# round, reason monitor-finding, ref the finding id (letters, digits, - and _ only: never the
+# monitor's text). It stays open until the orchestrator routes or acknowledges the finding, the
+# monitor clears it (close: marked acknowledged), or the lane closes. A raise again is a new round,
+# a new event. The monitor never writes to NEEDS YOU: the orchestrator alone puts a finding there.
+monitor_event() { # repo, lane, finding id, round, [close], [note]
+    local f s owner entry root
+    f="$(lane_file "$1" "$2")"
+    [ -f "$f" ] || return 0
+    owner="$(yq -r '.owner // ""' "$f")"
+    entry="$(repo_entry "$1")" && root="${entry#*$'\t'}"
+    for s in $(sessions); do
+        [ "$(orchestrator_name "$s")" = "$owner" ] || continue
+        if [ -n "${5:-}" ]; then
+            state_change "$s" '.open |= with_entries(if .value.reason == "monitor-finding" and .value.lane == $l and .value.repo == $r and .value.ref == $id
+                then .value += {acked: true, ack_note: $note, due: false, notify_due: false, manual: false} else . end)' \
+                --arg r "${root:-$1}" --arg l "$2" --arg id "$3" --arg note "${6:-closed}"
+            continue
+        fi
+        state_change "$s" '.open[$k] //= {key: $k, fp: $k, repo: $r, lane: $l, node: "", reason: "monitor-finding", ref: $id, run: "", rev: 0, history: $round,
+                deliver: true, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}' \
+            --arg k "${root:-$1}|$2||monitor-finding|$3|$4" --arg r "${root:-$1}" --arg l "$2" --arg id "$3" --argjson round "$4" --argjson now "$(clock)"
+        [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$s"
     done
 }

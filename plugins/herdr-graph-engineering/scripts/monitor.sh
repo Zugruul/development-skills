@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
+# shellcheck disable=SC2016  # jq programs in single quotes
 # monitor.sh -- the facts a monitor lane (patterns/monitor.yaml, roles/monitor.md) reads, and its
 # few writes: its findings, its watched set and its report prompts. Read commands never take the
 # tick lock and never run a tick: they read the lane files, view.json (the last tick's picture),
@@ -22,11 +23,46 @@
 #   monitor.sh targets --monitor M [--set LIST]
 #       the watched set, one line each (lane, pr or cmd); --set replaces it (lane.sh set --key targets);
 #       on a DONE lane it restarts the lane with the new set (restart)
-#   monitor.sh finding raise --monitor M --id ID --text TEXT
-#       one finding, raised once (lane.sh ask --kind finding --source ID: NEEDS YOU) and appended to
-#       the findings file <lane folder>/reports/M-findings.md, which a fix lane can take as its brief
+#   monitor.sh probe [--monitor M] [--name N] [--read R --parse P --test T --stage S --every SEC]
+#                    [--limit SEC] [--observed FILE] [--value V] [--evidence E] [--production-ok WORDS]
+#       runs probes, one JSON line each {probe, read, value, state, evidence, time[, stage, test,
+#       cached]}; state ok, fail, error, refused or needs-approval. --monitor M without --read: the
+#       probes of M's probes file (input probes, else <lane folder>/reports/M-probes.yaml), each
+#       recorded in M's status file. A probe = read (cmd:, http: [GET|HEAD], file:, lane:, pr:, mcp:,
+#       page:), parse (exit, regex:RE, jq:PATH, json:PATH, text:STR, judge; default the output, the
+#       HTTP status, the lane or PR state), test (== != < > <= >= contains matches exists, count OP N).
+#       Every read passes the read-only guard first (src/probe.sh); a production target (production:
+#       true, or a host on browser-forbid) needs production_ok, the user's words. Each probe stops at
+#       --limit (default and most 60 s); a probe it ran itself runs again only after its interval
+#       (every, default 30 s, never under HERDR_GRAPH_PROBE_MIN, 10 s). mcp:, page: and judge carry
+#       what the agent saw (--observed FILE, --value with --evidence). Output masked. Exit 0 every
+#       probe ok, 1 one failed or erred, 6 one refused or needs approval.
+#   monitor.sh guard --cmd CMD      the read-only guard's verdict on a command, never run: ALLOWED
+#                                   (exit 0), REFUSED (6), NEEDS APPROVAL (7)
+#   monitor.sh allow --cmd CMD --words WORDS
+#       the user approved that exact command (NEEDS APPROVAL only, never a refused one): a
+#       monitor_allow rule in <checkout>/.herdr-graph/settings.yaml
+#   monitor.sh mask                 stdin to stdout with secrets masked
+#   monitor.sh finding raise --monitor M --id ID --symptom S --evidence E --action A --tier safe|user
+#                            --confidence low|medium|high --undo U
+#       one finding: an event monitor-finding (notify.sh) that wakes the orchestrator, never a NEEDS
+#       YOU question; recorded in M's status file and appended to the findings file
+#       <lane folder>/reports/M-findings.md. ALREADY while it waits for its route; raised again
+#       after a route or an ack (the action did not work): a new round, a new event
+#   monitor.sh finding route --monitor M --id ID --to act|user|dismiss --note TEXT [--class C]
+#                            [--second-opinion FILE]
+#       the orchestrator's route. user: the NEEDS YOU question in the orchestrator's words (lane.sh
+#       ask --kind finding). act: never a user-tier finding; under AFK recorded with decide.sh (--class,
+#       its tier from decide.sh); dismiss: the note. The monitor reads the route in its inbox.
+#   monitor.sh finding ack --monitor M --id ID --did TEXT
+#       the orchestrator says what it did; the monitor tests at its next check whether it worked
 #   monitor.sh finding clear --monitor M --id ID --reason WHY
-#       the monitor withdraws its own finding (it no longer holds), with the reason, in both places
+#       the monitor ends its own finding (it no longer holds), with the reason; an open question of
+#       it is withdrawn
+#   monitor.sh tell --monitor M --text TEXT [--now]
+#       a message from the orchestrator to the monitor; --now: report-now after it
+#   monitor.sh inbox --monitor M    the unread messages (tell, route, ack), then marked read
+#   monitor.sh status --monitor M   M's status file: each probe and stage, open findings and routes
 #   monitor.sh report-now --monitor M [--final]
 #       asks M's agent for a report at once (brief.sh send --steer); --final: for its final report
 #       (the engine, once every target met its until or the user stopped it; once per run, never while
@@ -50,6 +86,8 @@
 #       checks the pause first and runs this script with --prepare: a refused close restarts the
 #       monitor, so it never stops it. --prepare (engine.sh close only): no close, only the move
 # targets: lane names, pull request URLs, or "cmd: <read command>", separated by ";" or ",".
+# The status file <lane folder>/M-status.json: {monitor, updated, probes: {N: {value, state, time,
+# epoch, stage, evidence}}, findings: {ID: {state, round, tier, ..., route, note, did}}, inbox: [...]}.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
@@ -59,13 +97,22 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="monitor.sh check|sweep|until|targets|finding raise|finding clear|report-now|findings|stop|restart|close [--repo DIR] [--monitor M] ..."
+# shellcheck source=src/probe.sh
+. "$HERE/src/probe.sh"
+# shellcheck source=src/afk.sh
+. "$HERE/src/afk.sh"
+
+USAGE="monitor.sh check|sweep|until|targets|probe|guard|allow|mask|finding raise|route|ack|clear|tell|inbox|status|report-now|findings|stop|restart|close [--repo DIR] [--monitor M] ..."
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 sub=""
 if [ "$cmd" = finding ]; then sub="${1:-}"; shift || true; fi
-repo="$(pwd)" mon="" limit=60 set_to="" id="" text="" reason="" final=0 count=0 yes=0 prepare=0 new_targets="" new_until=""
+# the secret mask needs nothing else: stdin to stdout
+if [ "$cmd" = mask ]; then probe_mask; exit 0; fi
+repo="$(pwd)" mon="" limit="" set_to="" id="" text="" reason="" final=0 count=0 yes=0 prepare=0 new_targets="" new_until=""
+name="" pread="" pparse="" ptest="" pstage="" pevery="" observed="" pvalue="" pevidence="" prodok="" uwords=""
+symptom="" action="" tier="" confidence="" undo="" to="" note="" did="" class="" opinion="" now_too=0
 lanes=() prs=() cmds=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -85,10 +132,37 @@ while [ $# -gt 0 ]; do
         --prepare) prepare=1; shift ;;
         --targets) need_value "$1" $#; new_targets="$2"; shift 2 ;;
         --until) need_value "$1" $#; new_until="$2"; shift 2 ;;
+        --name) need_value "$1" $#; name="$2"; shift 2 ;;
+        --read) need_value "$1" $#; pread="$2"; shift 2 ;;
+        --parse) need_value "$1" $#; pparse="$2"; shift 2 ;;
+        --test) need_value "$1" $#; ptest="$2"; shift 2 ;;
+        --stage) need_value "$1" $#; pstage="$2"; shift 2 ;;
+        --every) need_value "$1" $#; pevery="$2"; shift 2 ;;
+        --observed) need_value "$1" $#; observed="$2"; shift 2 ;;
+        --value) need_value "$1" $#; pvalue="$2"; shift 2 ;;
+        --evidence) need_value "$1" $#; pevidence="$2"; shift 2 ;;
+        --production-ok) need_value "$1" $#; prodok="$2"; shift 2 ;;
+        --words) need_value "$1" $#; uwords="$2"; shift 2 ;;
+        --symptom) need_value "$1" $#; symptom="$2"; shift 2 ;;
+        --action) need_value "$1" $#; action="$2"; shift 2 ;;
+        --tier) need_value "$1" $#; tier="$2"; shift 2 ;;
+        --confidence) need_value "$1" $#; confidence="$2"; shift 2 ;;
+        --undo) need_value "$1" $#; undo="$2"; shift 2 ;;
+        --to) need_value "$1" $#; to="$2"; shift 2 ;;
+        --note) need_value "$1" $#; note="$2"; shift 2 ;;
+        --did) need_value "$1" $#; did="$2"; shift 2 ;;
+        --class) need_value "$1" $#; class="$2"; shift 2 ;;
+        --second-opinion) need_value "$1" $#; opinion="$2"; shift 2 ;;
+        --now) now_too=1; shift ;;
         *) usage "$USAGE" ;;
     esac
 done
 require_tools jq yq git
+if [ "$cmd" = probe ]; then
+    case "$limit" in '') limit=60 ;; *[!0-9]* | 0) die "--limit must be a number of seconds" 2 ;; esac
+    [ "$limit" -le 60 ] || die "--limit: a probe stops at 60 s at most" 2
+fi
+limit="${limit:-60}"
 case "$limit" in '' | *[!0-9]* | 0) die "--limit must be a number of seconds" 2 ;; esac
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
 dir="$(lane_dir "$repo")" || die "not a git repository: $repo" 2
@@ -177,25 +251,38 @@ pr_line() { # url [lane facts json]
     local c
     c="$(cache_pr "$1")"
     [ -n "$c" ] || c="${2:-}"
-    [ -n "$c" ] && [ "$c" != "{}" ] || { printf 'pr %s: no facts cached\n' "$1"; return 0; }
+    if [ -z "$c" ] || [ "$c" = "{}" ]; then printf 'pr %s: no facts cached\n' "$1"; return 0; fi
     printf 'pr %s: %s%s mergeable %s; checks: %s\n' "$1" "$(jq -r '.state // "?"' <<<"$c")" \
         "$(jq -r 'if .isDraft == true then " draft" else "" end' <<<"$c")" "$(jq -r '.mergeable // "?"' <<<"$c")" "$(checks_line "$c")"
 }
 
 do_check() {
-    local k v
+    local k v out tf
     agents_load
     while IFS=$'\t' read -r k v; do
         case "$k" in
             lane) lane_block "$v" ;;
             pr) printf '== pr %s ==\n' "$v"; pr_line "$v"; printf '\n' ;;
-            cmd) printf '== cmd %s ==\n' "$v"; bash -c "$v" 2>&1 | tail -n 20 | sed 's/^/  | /'; printf '\n' ;;
+            cmd)
+                # a cmd target is a probe: the read-only guard first, the per-probe limit, masked
+                printf '== cmd %s ==\n' "$(mask_text "$v")"
+                if out="$(probe_guard "$v" "$repo")"; then
+                    tf="$(mktemp "${TMPDIR:-/tmp}/monitor-cmd.XXXXXX")" || continue
+                    probe_limited 60 "$tf" bash -c "$v"
+                    [ $? -ne 124 ] || printf 'TIMEOUT after 60s\n' >>"$tf"
+                    probe_mask <"$tf" | tail -n 20 | sed 's/^/  | /'
+                    rm -f "$tf"
+                else printf '  | %s\n' "$out"; fi
+                printf '\n' ;;
         esac
     done < <(
         [ -z "$mon" ] || mon_targets
         for v in ${lanes[@]+"${lanes[@]}"}; do printf 'lane\t%s\n' "$v"; done
         for v in ${prs[@]+"${prs[@]}"}; do printf 'pr\t%s\n' "$v"; done
         for v in ${cmds[@]+"${cmds[@]}"}; do printf 'cmd\t%s\n' "$v"; done)
+    # the probes of the monitor lane, each through the guard (monitor.sh probe)
+    if [ -n "$mon" ] && [ -f "$(probes_file)" ]; then printf "== probes ==\n"; do_probe; printf "\n"; fi
+    return 0
 }
 
 # run_limited SECONDS FUNCTION: the function in the background, stopped (with its children) at the limit
@@ -293,32 +380,394 @@ finding_append() { # line
     local ff
     ff="$(findings_file)"
     mkdir -p "$dir/reports"
-    [ -f "$ff" ] || printf '# Findings of monitor lane %s\n\nAppend-only. Each finding: symptom | evidence | suspected step. A fix lane may take this file as its brief.\n\n' "$mon" >"$ff"
+    [ -f "$ff" ] || printf '# Findings of monitor lane %s\n\nAppend-only. Each finding: symptom | evidence | proposed action (tier, confidence) | undo, then its route and what was done. A fix lane may take this file as its brief.\n\n' "$mon" >"$ff"
     printf '%s\n' "$1" >>"$ff"
 }
 
+# --- the status file: <lane folder>/M-status.json, written under a lock (the monitor and the
+# orchestrator both write it) ---
+status_file() { printf '%s' "$dir/$mon-status.json"; }
+status_read() { jq -c 'objects' "$(status_file)" 2>/dev/null || printf '{}'; }
+status_lock() {
+    local l n=0
+    l="$(status_file).lock"
+    until mkdir "$l" 2>/dev/null; do
+        # a lock older than 30 s is left by a stopped writer
+        if [ -n "$(find "$l" -maxdepth 0 -mmin +0.5 2>/dev/null)" ]; then rm -rf "${l:?}"; continue; fi
+        n=$((n + 1))
+        [ "$n" -lt 100 ] || die "BUSY: the status file of $mon stays locked ($l)" 1
+        sleep 0.1
+    done
+}
+status_unlock() { rm -rf "$(status_file).lock"; }
+# status_update JQ [ARGS...]: one change of the status file
+status_update() {
+    local prog="$1" sf cur new
+    shift
+    sf="$(status_file)"
+    status_lock
+    cur="$(status_read)"
+    [ -n "$cur" ] || cur='{}'
+    new="$(jq -c --arg mon "$mon" --arg now "$(now)" "$@" ". + {monitor: \$mon, updated: \$now} | $prog" <<<"$cur")" || { status_unlock; die "the status file of $mon could not be written" 1; }
+    printf '%s\n' "$new" >"$sf.tmp" && mv "$sf.tmp" "$sf"
+    status_unlock
+}
+mask_text() { printf '%s' "$1" | probe_mask; }
+
+# --- probes ---
+probes_file() { # the probes file of the monitor lane: its input probes, else the default
+    local p top
+    p="$(yq -r '.inputs.probes // ""' "$mf")"
+    if [ -z "$p" ] || [ "$p" = none ]; then printf '%s' "$dir/reports/$mon-probes.yaml"; return; fi
+    case "$p" in /*) printf '%s' "$p" ;; *) top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)"; printf '%s/%s' "${top:-$repo}" "$p" ;; esac
+}
+
+# probe_line SPEC-JSON VALUE STATE EVIDENCE: the JSON line of one probe; every field masked (the name,
+# the read and the test too: they reach stdout and the status file)
+probe_line() {
+    local ms k
+    ms="$1"
+    for k in name read test stage; do
+        ms="$(jq -c --arg k "$k" --arg m "$(jq -r --arg k "$k" '.[$k] // "" | tostring' <<<"$1" | probe_mask)" 'if (.[$k] // "") != "" then .[$k] = $m else . end' <<<"$ms")"
+    done
+    jq -cn --argjson s "$ms" --arg v "$(mask_text "$2")" --arg st "$3" --arg e "$(mask_text "$4" | tail -n 20 | cut -c1-400)" --arg t "$(now)" --argjson ep "$(date +%s)" \
+        '{probe: $s.name, read: $s.read, value: $v, state: $st, evidence: $e, time: $t, epoch: $ep}
+         + (if ($s.stage // "") != "" then {stage: $s.stage} else {} end)
+         + (if ($s.test // "") != "" then {test: $s.test} else {} end)'
+}
+
+# cmd_failed CMD CODE...: why the read failed, from the exit code of each pipe segment; empty when
+# it did not. grep's 1 is no match, not a failure; 141 before the last segment is a filter that
+# stopped reading (head).
+cmd_failed() {
+    local c="$1" i n base
+    shift
+    probe_split "$c" || { printf 'exit %s' "${!#}"; return; }
+    n=$#
+    for ((i = 0; i < n; i++)); do
+        base="${PROBE_SEGS[$i]%%$'\037'*}" base="${base##*/}"
+        case "$1" in
+            0) ;;
+            1) case "$base" in grep | egrep | fgrep) ;; *) printf 'exit 1 from %s' "$base"; return ;; esac ;;
+            141) [ "$i" -lt $((n - 1)) ] || { printf 'exit 141 from %s' "$base"; return; } ;;
+            *) printf 'exit %s from %s' "$1" "$base"; return ;;
+        esac
+        shift
+    done
+}
+
+url_of() { printf '%s' "$1" | grep -Eo 'https?://[^[:space:]"'"'"']+' | head -1; }
+
+# probe_one SPEC-JSON: run one probe; prints its JSON line
+probe_one() {
+    local s="$1" pname pr kind arg parse test lim every prod pok url why out rc txt val cnt ec tmp last mustrun=1 v failed="" codes=()
+    pname="$(jq -r '.name // ""' <<<"$s")" pr="$(jq -r '.read // ""' <<<"$s")"
+    parse="$(jq -r '.parse // ""' <<<"$s")" test="$(jq -r '.test // ""' <<<"$s")"
+    lim="$(jq -r '.limit // 60' <<<"$s")" every="$(jq -r '.every // 30' <<<"$s")"
+    prod="$(jq -r '.production // false' <<<"$s")" pok="$(jq -r '.production_ok // ""' <<<"$s")"
+    case "$lim" in '' | *[!0-9]* | 0) lim=60 ;; esac
+    [ "$lim" -le 60 ] || lim=60
+    case "$every" in '' | *[!0-9]*) every=30 ;; esac
+    [ "$every" -ge "${HERDR_GRAPH_PROBE_MIN:-10}" ] || every="${HERDR_GRAPH_PROBE_MIN:-10}"
+    kind="${pr%%:*}" arg="$(printf '%s' "${pr#*:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    [ "$kind" != "$pr" ] || { probe_line "$s" "" error "no read kind: write cmd:, http:, file:, lane:, pr:, mcp: or page:"; return; }
+    # a production target needs the user's words (production: true, or a host on browser-forbid)
+    url="$(url_of "$arg")"
+    why=""
+    if [ "$prod" = true ]; then why="a production target"
+    elif [ -n "$url" ] && why="$(url_forbidden "$url" "$repo")"; then why="a production target ($why)"
+    else why=""; fi
+    if [ -n "$why" ] && [ -z "$pok" ]; then probe_line "$s" "" refused "$why: it needs the user's words (production_ok, or --production-ok)"; return; fi
+    # what the agent saw: mcp:, page: and judge take it, never a read of monitor.sh's own
+    case "$kind" in mcp | page) mustrun=0 ;; esac
+    [ "$parse" != judge ] || mustrun=0
+    if [ "$mustrun" -eq 1 ] && [ -n "$mon" ] && [ -n "$pname" ]; then
+        last="$(status_read | jq -c --arg n "$(mask_text "$pname")" '.probes[$n] // empty')"
+        if [ -n "$last" ] && [ $(( $(date +%s) - $(jq -r '.epoch // 0' <<<"$last") )) -lt "$every" ]; then
+            jq -c '. + {cached: true}' <<<"$last"; return
+        fi
+    fi
+    tmp="$(mktemp "${TMPDIR:-/tmp}/monitor-probe.XXXXXX")" || die "no temporary file"
+    rc=0 txt="" val="" cnt=""
+    case "$kind" in
+        cmd)
+            out="$(probe_guard "$arg" "$repo")"; ec=$?
+            case "$ec" in
+                6) rm -f "$tmp"; probe_line "$s" "" refused "$out"; return ;;
+                7) rm -f "$tmp"; probe_line "$s" "" needs-approval "$out"; return ;;
+            esac
+            # the exit code of each pipe segment, written after the guarded command, to $1. git runs
+            # no helper of the environment (external diff, ssh, askpass, pager) and writes no index.
+            probe_limited "$lim" "$tmp" env -u GIT_EXTERNAL_DIFF -u GIT_SSH -u GIT_SSH_COMMAND -u GIT_ASKPASS -u SSH_ASKPASS \
+                -u GIT_PROXY_COMMAND -u GIT_EDITOR GIT_PAGER=cat PAGER=cat GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 bash -c "$arg"'
+printf "%s" "${PIPESTATUS[*]}" >"$1"' probe "$tmp.rc"; rc=$?
+            if [ "$rc" -ne 124 ] && [ -s "$tmp.rc" ]; then
+                read -r -a codes <"$tmp.rc"
+                rc="${codes[${#codes[@]}-1]}"
+                failed="$(cmd_failed "$arg" "${codes[@]}")"
+            fi
+            rm -f "$tmp.rc"
+            txt="$(cat "$tmp")" ;;
+        http)
+            local method=GET
+            case "$arg" in GET\ * | HEAD\ * | POST\ * | PUT\ * | PATCH\ * | DELETE\ * | OPTIONS\ * | get\ * | head\ * | post\ * | put\ * | patch\ * | delete\ *)
+                method="$(printf '%s' "${arg%% *}" | tr '[:lower:]' '[:upper:]')"; arg="$(printf '%s' "${arg#* }" | sed 's/^[[:space:]]*//')" ;; esac
+            case "$method" in GET | HEAD) ;; *) rm -f "$tmp"; probe_line "$s" "" refused "http $method: GET or HEAD only"; return ;; esac
+            [[ "$arg" =~ ^https?://[^[:space:]]+$ ]] || { rm -f "$tmp"; probe_line "$s" "" error "not an http(s) URL: $arg"; return; }
+            if [ "$method" = HEAD ]; then probe_limited "$lim" "$tmp" curl -sS -I -m "$lim" -w '\n__HTTP_STATUS__%{http_code}' "$arg"; rc=$?
+            else probe_limited "$lim" "$tmp" curl -sS -X GET -m "$lim" -w '\n__HTTP_STATUS__%{http_code}' "$arg"; rc=$?; fi
+            txt="$(sed 's/__HTTP_STATUS__[0-9]*$//' "$tmp")"
+            val="$(grep -o '__HTTP_STATUS__[0-9]*' "$tmp" | tail -1 | sed 's/__HTTP_STATUS__//')" ;;
+        file)
+            local fp="$arg" top
+            case "$fp" in /*) ;; *) top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)"; fp="${top:-$repo}/$fp" ;; esac
+            if probe_secret_path "$arg" || { [ -e "$fp" ] && probe_secret_path "$(probe_resolve "$fp")"; }; then rm -f "$tmp"; probe_line "$s" "" refused "$arg looks like a secret or credential file (by name or by link): never read"; return; fi
+            [ -f "$fp" ] || { rm -f "$tmp"; probe_line "$s" "" error "no such file: $arg"; return; }
+            txt="$(head -c 1000000 "$fp")" ;;
+        lane)
+            local lf
+            lf="$(lane_path "$arg")"
+            [ -n "$lf" ] || { rm -f "$tmp"; probe_line "$s" "" error "no lane $arg"; return; }
+            txt="$(read_json "$lf" 2>/dev/null)" || txt="{}"
+            val="$(jq -r '.state // ""' <<<"$txt")"
+            case "$lf" in */closed/*) val=closed ;; esac ;;
+        pr)
+            txt="$(cache_pr "$arg")"
+            [ -n "$txt" ] || { rm -f "$tmp"; probe_line "$s" "" error "no facts cached for $arg"; return; }
+            val="$(jq -r '.state // ""' <<<"$txt")" ;;
+        mcp)
+            probe_mcp_verdict "$arg"
+            if [ "$PROBE_V" = approve ]; then
+                local rule ok=0
+                while IFS= read -r rule; do [ "$rule" != "mcp: $arg" ] || ok=1; done < <(probe_allow_rules "$repo")
+                [ "$ok" -eq 1 ] || { rm -f "$tmp"; probe_line "$s" "" needs-approval "NEEDS APPROVAL mcp: $arg: $PROBE_WHY; the user approves it once (monitor.sh allow --cmd \"mcp: $arg\")"; return; }
+            elif [ "$PROBE_V" = refuse ]; then rm -f "$tmp"; probe_line "$s" "" refused "$PROBE_WHY"; return; fi ;;
+        page)
+            [[ "$arg" =~ ^https?://[^[:space:]]+$ ]] || { rm -f "$tmp"; probe_line "$s" "" error "not an http(s) URL: $arg"; return; } ;;
+        *) rm -f "$tmp"; probe_line "$s" "" error "unknown read kind $kind: write cmd:, http:, file:, lane:, pr:, mcp: or page:"; return ;;
+    esac
+    if [ "$mustrun" -eq 0 ]; then
+        if [ -n "$observed" ]; then txt="$(head -c 1000000 "$observed" 2>/dev/null)" || { rm -f "$tmp"; die "no such file: --observed $observed" 2; }; fi
+        [ "$parse" != judge ] || [ -n "$pvalue" ] || { rm -f "$tmp"; die "judge needs --value, the agent's verdict, with --evidence or --observed" 2; }
+        [ "$parse" != judge ] || [ -n "$pevidence" ] || [ -n "$observed" ] || { rm -f "$tmp"; die "judge needs evidence: --evidence TEXT or --observed FILE" 2; }
+        [ -n "$txt" ] || [ -n "$pvalue" ] || { rm -f "$tmp"; die "$kind: needs what the agent saw: --observed FILE or --value V" 2; }
+        [ -n "$txt" ] || txt="$pevidence"
+    fi
+    rm -f "$tmp"
+    if [ "$rc" -eq 124 ]; then probe_line "$s" "" error "TIMEOUT after ${lim}s; $(printf '%s' "$txt" | tail -n 5)"; return; fi
+    # parse: a value (and a count for count tests) from the text
+    case "$parse" in
+        exit) val="$rc" cnt=1 ;;
+        regex:*)
+            local re="${parse#regex:}"
+            if [[ "$txt" =~ $re ]]; then val="${BASH_REMATCH[1]:-${BASH_REMATCH[0]}}"; else val=""; fi
+            cnt="$(printf '%s\n' "$txt" | grep -cE -- "$re")" ;;
+        jq:* | json:*)
+            local path="${parse#*:}"
+            case "$parse" in json:*) path="${path#\$}"; case "$path" in .*) ;; *) path=".$path" ;; esac ;; esac
+            v="$(jq -r "$path | if type == \"string\" then . else tojson end" <<<"$txt" 2>&1)" || { probe_line "$s" "" error "parse $parse failed: $(head -1 <<<"$v")"; return; }
+            val="$v"
+            cnt="$(jq "[$path] | if length == 1 and (.[0] | type) == \"array\" then .[0] | length else length end" <<<"$txt" 2>/dev/null)" ;;
+        text:*)
+            local needle="${parse#text:}"
+            case "$txt" in *"$needle"*) val=true ;; *) val=false ;; esac
+            cnt="$(printf '%s\n' "$txt" | grep -cF -- "$needle")" ;;
+        judge) val="$pvalue" cnt=1; txt="${pevidence:+$pevidence
+}$txt" ;;
+        '' | raw)
+            if [ -n "$pvalue" ]; then val="$pvalue"
+            elif [ -z "$val" ]; then val="$(printf '%s' "$txt" | sed -e 's/[[:space:]]*$//' | tail -c 500)"; fi
+            cnt="$(printf '%s\n' "$txt" | grep -c .)" ;;
+        *) probe_line "$s" "" error "unknown parse $parse: exit, regex:, jq:, json:, text: or judge"; return ;;
+    esac
+    # a command that failed is an error, with a test too, unless parse exit makes its exit code the value
+    if [ "$kind" = cmd ] && [ -n "$failed" ] && [ "$parse" != exit ]; then probe_line "$s" "$val" error "$failed; $txt"; return; fi
+    if [ "$kind" = http ] && [ "$rc" -ne 0 ]; then probe_line "$s" "$val" error "curl exit $rc; $txt"; return; fi
+    if [ -z "$test" ]; then probe_line "$s" "$val" ok "$txt"; return; fi
+    probe_test "$test" "$val" "${cnt:-0}"
+    case "$?" in
+        0) probe_line "$s" "$val" ok "$txt" ;;
+        1) probe_line "$s" "$val" fail "$txt" ;;
+        *) probe_line "$s" "$val" error "the test \"$test\" cannot be read (== != < > <= >= contains matches exists, count OP N), or the value is no number; $txt" ;;
+    esac
+}
+
+do_probe() {
+    local specs line worst=0 st n=0 pf
+    [ -z "$mon" ] || mon_file
+    if [ -n "$pread" ]; then
+        specs="$(jq -cn --arg n "$name" --arg r "$pread" --arg mr "$(mask_text "$pread")" --arg p "$pparse" --arg t "$ptest" --arg st "$pstage" --arg e "$pevery" --arg l "$limit" --arg ok "$prodok" \
+            '[{name: (if $n != "" then $n else ($mr | gsub("[^A-Za-z0-9]+"; "-") | .[0:40] | sub("^-|-$"; "")) end), read: $r}
+              + (if $p != "" then {parse: $p} else {} end) + (if $t != "" then {test: $t} else {} end)
+              + (if $st != "" then {stage: $st} else {} end) + (if $e != "" then {every: ($e | tonumber? // 30)} else {} end)
+              + {limit: ($l | tonumber)} + (if $ok != "" then {production_ok: $ok} else {} end)]')"
+    else
+        [ -n "$mon" ] || usage "monitor.sh probe --monitor M [--name N] | --read R [--parse P] [--test T] [--repo DIR]"
+        pf="$(probes_file)"
+        [ -f "$pf" ] || die "NO PROBES: $pf does not exist (the orchestrator writes it; lane input probes names another)" 6
+        specs="$(yq -o=json -I=0 '(.probes // .) | if type == "!!seq" then . else [] end' "$pf" 2>/dev/null)" || die "PROBES UNREADABLE: $pf" 6
+        jq -e 'type == "array"' >/dev/null 2>&1 <<<"$specs" || die "PROBES UNREADABLE: $pf (a list under probes:)" 6
+        specs="$(jq -c --arg n "$name" --arg l "$limit" --arg ok "$prodok" '[.[] | select($n == "" or .name == $n)
+            | .limit = ([(.limit // 60), ($l | tonumber)] | min) | if $ok != "" then .production_ok = $ok else . end]' <<<"$specs")"
+        [ "$(jq length <<<"$specs")" -gt 0 ] || die "NO PROBE${name:+ $name} in $pf" 6
+    fi
+    while IFS= read -r line; do
+        line="$(probe_one "$line")" || { st=$?; [ "$st" -ne 2 ] || exit 2; }
+        [ -n "$line" ] || continue
+        printf '%s\n' "$line"
+        n=$((n + 1))
+        st="$(jq -r .state <<<"$line")"
+        case "$st" in
+            refused | needs-approval) worst=6 ;;
+            fail | error) [ "$worst" -eq 6 ] || worst=1 ;;
+        esac
+        if [ -n "$mon" ] && [ "$(jq -r '.cached // false' <<<"$line")" != true ]; then
+            status_update '.probes[$p.probe] = ($p | del(.probe))' --argjson p "$line"
+        fi
+    done < <(jq -c '.[]' <<<"$specs")
+    return "$worst"
+}
+
+do_guard() {
+    [ "${#cmds[@]}" -eq 1 ] || usage "monitor.sh guard --cmd CMD [--repo DIR]"
+    probe_guard "${cmds[0]}" "$repo"
+}
+
+do_allow() {
+    local c top f out ec
+    [ "${#cmds[@]}" -eq 1 ] || usage "monitor.sh allow --cmd CMD --words \"<the user's words>\" [--repo DIR]"
+    [ -n "$uwords" ] || usage "monitor.sh allow --cmd CMD --words \"<the user's words>\" [--repo DIR]"
+    c="${cmds[0]}"
+    case "$c" in
+        mcp:*)
+            probe_mcp_verdict "$(printf '%s' "${c#mcp:}" | sed 's/^[[:space:]]*//')"
+            [ "$PROBE_V" != refuse ] || die "$(mask_text "REFUSED $c: $PROBE_WHY"); never approved" 6
+            c="mcp: $(printf '%s' "${c#mcp:}" | sed 's/^[[:space:]]*//')" ;;
+        *)
+            out="$(probe_guard "$c" "$repo" no-approvals)"; ec=$?
+            [ "$ec" -ne 6 ] || die "$out; a refused command is never approved" 6
+            [ "$ec" -ne 0 ] || { printf 'ALLOWED %s: a read command of a known tool needs no rule\n' "$(mask_text "$c")"; return 0; } ;;
+    esac
+    top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || die "not a git repository: $repo" 2
+    f="$top/.herdr-graph/settings.yaml"
+    mkdir -p "$top/.herdr-graph"
+    [ -f "$f" ] || : >"$f"
+    C="$c" yq -i '.monitor_allow = ((.monitor_allow // []) + [strenv(C)] | unique)' "$f" || die "could not write $f" 1
+    printf 'ALLOWED RULE %s (monitor_allow in %s; the user said: %s)\n' "$(mask_text "$c")" ".herdr-graph/settings.yaml" "$(mask_text "$uwords" | tr '\n' ' ')"
+}
+
+# --- findings, routes, acks and messages ---
+finding_get() { status_read | jq -c --arg i "$id" '.findings[$i] // empty'; }
+notify_finding() { # round [close note]: the event that wakes the orchestrator, or its end
+    bash "$HERE/notify.sh" monitor-finding --repo "$repo" --lane "$mon" --id "$id" --round "$1" ${2:+--close} ${3:+--note "$3"} >/dev/null 2>&1 || true
+}
+
 do_finding() {
-    local out q
+    local f round st q out qtext src afk dtier rc
     mon_file
     case "$id" in '' | *[!A-Za-z0-9_-]*) die "--id must be a short id (letters, digits, - or _)" 2 ;; esac
+    f="$(finding_get)"
     case "$sub" in
     raise)
-        [ -n "$text" ] || usage "monitor.sh finding raise --monitor M --id ID --text TEXT"
-        out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$mon" --kind finding --source "$id" \
-            --title "finding $id" --text "Finding $id (monitor $mon): $text" 2>&1)" || die "$out" 6
-        q="$(sed -n 's/^QUESTION \([0-9]*\).*/\1/p' <<<"$out" | head -1)"
-        case "$out" in *"already raised"*) printf 'ALREADY %s question %s\n' "$id" "$q"; return 0 ;; esac
-        finding_append "- $(now) RAISED $id (question $q): $(printf '%s' "$text" | tr '\n' ' ')"
-        printf 'RAISED %s question %s %s\n' "$id" "$q" "$(findings_file)" ;;
+        if [ -z "$symptom" ] || [ -z "$pevidence" ] || [ -z "$action" ] || [ -z "$tier" ] || [ -z "$confidence" ] || [ -z "$undo" ]; then
+            usage "monitor.sh finding raise --monitor M --id ID --symptom S --evidence E --action A --tier safe|user --confidence low|medium|high --undo U"
+        fi
+        case "$tier" in safe | user) ;; *) die "--tier must be safe or user" 2 ;; esac
+        case "$confidence" in low | medium | high) ;; *) die "--confidence must be low, medium or high" 2 ;; esac
+        st="$(jq -r '.state // ""' <<<"${f:-{\}}")"
+        if [ "$st" = open ]; then printf 'ALREADY %s round %s: it waits for the orchestrator'"'"'s route\n' "$id" "$(jq -r .round <<<"$f")"; return 0; fi
+        round=$(( $(jq -r '.round // 0' <<<"${f:-{\}}") + 1 ))
+        status_update '.findings[$i] = {state: "open", round: $r, symptom: $s, evidence: $e, action: $a, tier: $t, confidence: $c, undo: $u, raised: $now, route: null, note: null, did: null}' \
+            --arg i "$id" --argjson r "$round" --arg s "$(mask_text "$symptom")" --arg e "$(mask_text "$pevidence")" --arg a "$(mask_text "$action")" \
+            --arg t "$tier" --arg c "$confidence" --arg u "$(mask_text "$undo")"
+        finding_append "- $(now) RAISED $id round $round: $(mask_text "$symptom | $pevidence | proposed: $action ($tier, $confidence) | undo: $undo" | tr '\n' ' ')"
+        notify_finding "$round"
+        printf '%s %s round %s: event monitor-finding for the orchestrator %s\n' "$([ "$round" -gt 1 ] && echo RERAISED || echo RAISED)" "$id" "$round" "$(findings_file)" ;;
+    route)
+        [ -n "$f" ] || die "NO FINDING: $id was never raised in lane $mon" 6
+        [ -n "$note" ] || usage "monitor.sh finding route --monitor M --id ID --to act|user|dismiss --note TEXT [--class C]"
+        st="$(jq -r .state <<<"$f")" round="$(jq -r .round <<<"$f")"
+        [ "$st" != cleared ] || die "CLEARED: finding $id no longer holds (the monitor cleared it)" 6
+        case "$to" in
+            user)
+                src="$id"
+                [ "$round" -le 1 ] || src="$id-r$round"
+                qtext="$note
+
+Finding $id (monitor $mon, round $round): $(jq -r '"\(.symptom) | evidence: \(.evidence) | proposed: \(.action) (tier \(.tier), confidence \(.confidence)) | undo: \(.undo)"' <<<"$f")"
+                out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$mon" --kind finding --source "$src" --title "finding $id" --text "$qtext" 2>&1)" || die "$out" 6
+                q="$(sed -n 's/^QUESTION \([0-9]*\).*/\1/p' <<<"$out" | head -1)" ;;
+            act)
+                [ "$(jq -r .tier <<<"$f")" != user ] || die "USER TIER: finding $id is tier user: route it --to user" 6
+                afk="$(afk_json "${HERDR_GRAPH_SESSION:-$(default_session)}" 2>/dev/null)"
+                if [ "$(jq -r '.state // "off"' <<<"${afk:-{\}}")" = on ]; then
+                    [ -n "$class" ] || die "AFK: an action under AFK is recorded with decide.sh: pass --class (its decide.sh class)" 2
+                    dtier=1
+                    case "$class" in choice | replace-agent | rerun-gate | human-node) dtier=2 ;; esac
+                    out="$(bash "$HERE/decide.sh" add --repo "$repo" --tier "$dtier" --class "$class" --lane "$mon" \
+                        --what "finding $id: $(jq -r .action <<<"$f")" --why "$note" --source "monitor $mon finding $id round $round" \
+                        --reversible "$(case "$(jq -r .undo <<<"$f")" in none | "") echo no ;; *) echo yes ;; esac)" --undo "$(jq -r '.undo // "none"' <<<"$f")" \
+                        ${opinion:+--second-opinion "$opinion"} 2>&1)"; rc=$?
+                    [ "$rc" -eq 0 ] || die "NOT ROUTED: $out" "$rc"
+                    q="$(sed -n 's/^DECIDED \([0-9]*\).*/\1/p' <<<"$out")"
+                fi ;;
+            dismiss) ;;
+            *) usage "monitor.sh finding route --monitor M --id ID --to act|user|dismiss --note TEXT" ;;
+        esac
+        status_update '.findings[$i] += {state: (if $to == "dismiss" then "dismissed" else "routed" end), route: $to, note: $n, routed: $now, question: ($q | tonumber? // null)}
+            | .inbox = ((.inbox // []) + [{kind: "route", id: $i, to: $to, text: $n, time: $now, read: false}])' \
+            --arg i "$id" --arg to "$to" --arg n "$(mask_text "$note")" --arg q "${q:-}"
+        finding_append "- $(now) ROUTED $id round $round to $to: $(mask_text "$note" | tr '\n' ' ')${q:+ ($([ "$to" = user ] && echo question || echo decision) $q)}"
+        notify_finding "$round" close "routed $to"
+        case "$to" in
+            user) printf 'ROUTED %s to user: question %s under NEEDS YOU\n' "$id" "$q" ;;
+            act) if [ -n "${q:-}" ]; then printf 'ROUTED %s to act: decision %s (decide.sh)\n' "$id" "$q"
+                 else printf 'ROUTED %s to act (AFK off: the user is here; recorded in the findings file)\n' "$id"; fi ;;
+            dismiss) printf 'ROUTED %s to dismiss: the monitor reads the note\n' "$id" ;;
+        esac ;;
+    ack)
+        [ -n "$f" ] || die "NO FINDING: $id was never raised in lane $mon" 6
+        [ -n "$did" ] || usage "monitor.sh finding ack --monitor M --id ID --did TEXT"
+        status_update '.findings[$i] += {state: "acked", did: $d, acked: $now} | .inbox = ((.inbox // []) + [{kind: "ack", id: $i, text: $d, time: $now, read: false}])' \
+            --arg i "$id" --arg d "$(mask_text "$did")"
+        finding_append "- $(now) ACKED $id: $(mask_text "$did" | tr '\n' ' ')"
+        notify_finding "$(jq -r .round <<<"$f")" close "acked"
+        printf 'ACKED %s: the monitor tests at its next check whether it worked\n' "$id" ;;
     clear)
         [ -n "$reason" ] || usage "monitor.sh finding clear --monitor M --id ID --reason WHY"
-        q="$(read_json "$mf" | jq -r --arg s "$id" '[(.questions // [])[] | select(.kind == "finding" and .source == $s and .answer == null) | .id][0] // ""')"
-        [ -n "$q" ] || die "NOT OPEN: finding $id has no open question in lane $mon" 6
-        out="$(bash "$HERE/lane.sh" withdraw --repo "$repo" --lane "$mon" --id "$q" --reason "cleared by the monitor: $reason" 2>&1)" || die "$out" 6
-        finding_append "- $(now) CLEARED $id (question $q): $(printf '%s' "$reason" | tr '\n' ' ')"
-        printf 'CLEARED %s question %s\n' "$id" "$q" ;;
-    *) usage "monitor.sh finding raise|clear --monitor M --id ID ..." ;;
+        [ -n "$f" ] || die "NOT OPEN: finding $id was never raised in lane $mon" 6
+        [ "$(jq -r .state <<<"$f")" != cleared ] || die "NOT OPEN: finding $id is cleared already" 6
+        # an open question of it (routed to the user) is withdrawn: it no longer holds
+        while IFS= read -r q; do
+            [ -n "$q" ] || continue
+            bash "$HERE/lane.sh" withdraw --repo "$repo" --lane "$mon" --id "$q" --reason "cleared by the monitor: $reason" >/dev/null 2>&1 || true
+        done < <(read_json "$mf" | jq -r --arg s "$id" '(.questions // [])[] | select(.kind == "finding" and (.source == $s or (.source | startswith($s + "-r"))) and .answer == null) | .id')
+        status_update '.findings[$i] += {state: "cleared", cleared: $now, reason: $r}' --arg i "$id" --arg r "$(mask_text "$reason")"
+        finding_append "- $(now) CLEARED $id: $(mask_text "$reason" | tr '\n' ' ')"
+        notify_finding "$(jq -r .round <<<"$f")" close "cleared"
+        printf 'CLEARED %s\n' "$id" ;;
+    *) usage "monitor.sh finding raise|route|ack|clear --monitor M --id ID ..." ;;
     esac
+}
+
+do_tell() {
+    mon_file
+    [ -n "$text" ] || usage "monitor.sh tell --monitor M --text TEXT [--now]"
+    status_update '.inbox = ((.inbox // []) + [{kind: "tell", text: $t, time: $now, read: false}])' --arg t "$(mask_text "$text")"
+    printf 'TOLD %s: it reads it at its next check%s\n' "$mon" "$(if [ "$now_too" -eq 1 ]; then echo ", and now"; fi)"
+    [ "$now_too" -eq 0 ] || do_report_now
+}
+
+# inbox_take: the unread messages, one line each, then marked read
+inbox_take() {
+    local msgs
+    msgs="$(status_read | jq -r '(.inbox // [])[] | select(.read != true)
+        | if .kind == "tell" then "TELL \(.time): \(.text)"
+          elif .kind == "ack" then "ACK \(.id) \(.time): \(.text)"
+          else "ROUTE \(.id) \(.to) \(.time): \(.text)" end')"
+    if [ -z "$msgs" ]; then printf 'NO MESSAGES\n'; return 0; fi
+    printf '%s\n' "$msgs"
+    status_update '.inbox |= map(.read = true)'
 }
 
 do_report_now() {
@@ -460,6 +909,8 @@ check)
     [ -n "$mon" ] || [ "${#lanes[@]}" -gt 0 ] || [ "${#prs[@]}" -gt 0 ] || [ "${#cmds[@]}" -gt 0 ] ||
         usage "monitor.sh check [--monitor M] [--lane L]... [--pr URL]... [--cmd CMD]... [--limit SEC] [--repo DIR]"
     [ -z "$mon" ] || mon_file
+    # the orchestrator's messages first: the monitor reads them at each check
+    if [ -n "$mon" ]; then printf '== inbox ==\n'; inbox_take; printf '\n'; fi
     TMPF="$(mktemp "${TMPDIR:-/tmp}/monitor-check.XXXXXX")" || die "no temporary file"
     rm -f "$TMPF"
     run_limited "$limit" do_check
@@ -491,6 +942,12 @@ stop) do_stop ;;
 restart) mon_file; do_restart "restarted by the user (monitor.sh restart)" ;;
 close) do_close ;;
 finding) do_finding ;;
+probe) do_probe ;;
+guard) do_guard ;;
+allow) do_allow ;;
+tell) do_tell ;;
+inbox) mon_file; inbox_take ;;
+status) mon_file; status_read | jq . ;;
 report-now) do_report_now ;;
 *) usage "$USAGE" ;;
 esac

@@ -119,6 +119,18 @@ The engine moves every lane; you do what its lines name. After every event, ever
 
 Node kinds, gates, results, events and the tab rules: [Running nodes and events](../../references/running.md). Done, close, dispose and adopt: [Done, closing and adopting](../../references/closing.md). When the user asks to force-close a lane in any state: the `force-close-lane` skill (closing.md, "Force close"). Atomic lanes: [The atomic lane](../../references/atomic.md). The feedback loop: [The feedback loop](../../references/feedback.md).
 
+## Monitor findings
+
+A monitor lane never writes to NEEDS YOU: each finding wakes you as an event `monitor-finding <id>`, and **you alone decide whether it reaches the user**. Read it (`bash "../../scripts/monitor.sh" status --monitor M`), check its evidence yourself, then route it once with `monitor.sh finding route --monitor M --id F --to act|user|dismiss --note "..."`:
+
+| Route | When |
+| --- | --- |
+| `act` | tier `safe`, the evidence holds, and the action is one you may take now: a retry, a rerun of a gate, a prompt to the lane's own agent, a follow-up brief. Under AFK pass `--class` (the decide.sh class of the action; it is recorded with `decide.sh`); an action outside the AFK tiers is no `act` |
+| `user` | tier `user`, anything that changes a system outside the lanes (a deploy, a rollback, a merge, a cluster), low confidence with a costly action, or a refused or `NEEDS APPROVAL` probe (the user approves that exact command once: `monitor.sh allow --cmd "..." --words "<their words>"`). Write the note in your own words, TL;DR first, with your recommendation |
+| `dismiss` | the evidence does not hold, or the symptom is normal (an idle agent while its gate runs); the note says why |
+
+After you act, tell the monitor what you did: `monitor.sh finding ack --monitor M --id F --did "..."`; it tests at its next check whether it worked and clears or raises the finding again (a new round, a new event). Ask it anything with `monitor.sh tell --monitor M --text "..." [--now]`. Under AFK a user-tier finding goes to NEEDS YOU, never to a dialog. The whole model, the probes and the read-only guard: [Monitor lanes](../../references/monitor.md).
+
 ## Reports
 
 Report in the format of `../../references/report.md` (TL;DR first) after any lane changes section, when the user asks, and when you stop. A running gate: its progress line from `status.sh`; a finished one: its failing tests and checkout changes. A finished review: print `review-table.sh` as is. Before each report run `drift.sh` (section 4) and the cleanup check (section 6); record what they show: no lane is reported WORKING while its agent waits or has finished. How the lanes went overall: `report.md`, "Measuring". After every lane change also run `bash "../../scripts/status.sh" --tokens` (it writes each agent's step to Herdr's sidebar), and `herdr plugin action invoke herdr-graph-engineering.graph.refresh` if the panel is installed.

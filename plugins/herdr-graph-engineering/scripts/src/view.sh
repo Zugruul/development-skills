@@ -99,7 +99,7 @@ view_automerge() {
 }
 
 view_build() {
-    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mons lf ff fo mt m out
+    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat="" mons lf ff fo mt m out
     agents="[]" have_agents=0
     if herdr_bin; then
         a="$(hx agent list 2>/dev/null)" &&
@@ -170,6 +170,10 @@ view_build() {
         # YAML documents) takes the old way, one lane at a time
         rl="$(view_records | jq -cs --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" "$VIEW_LANE_JQ" 2>/dev/null)" &&
             [ -n "$rl" ] || rl="$(view_lanes_one_by_one)"
+        # each monitor lane's status file (monitor.sh, <lane folder>/<monitor>-status.json), applied below
+        if ls "$d"/*-status.json >/dev/null 2>&1; then
+            mstat="$mstat$(jq -c --arg r "$r" 'objects | select((.monitor // "") != "") | {root: $r, s: .}' "$d"/*-status.json 2>/dev/null)"$'\n'
+        fi
         lanes="$(printf '%s\n%s\n' "$lanes" "${rl:-[]}" | jq -cs 'add')"
         # the auto-merge toggle of each open lane with a pull request (the why line, the merge step,
         # the merge queue), and the pull request facts the lane file does not keep (its opened
@@ -640,6 +644,10 @@ view_build() {
     if [ -n "$costs" ] && v2="$(jq -c --slurpfile cf <(printf '%s' "$costs") 'map(. as $l | ([$cf[] | select(.root == $l.root and (.c | type) == "object" and .c.lane == $l.lane) | .c][0]) as $c
         | if $c == null then . else .costs = $c end)' <<<"$view")"; then view="$v2"; fi
 
+    # a monitor lane's status: its probes by state and stage and its open findings, in .monitor and on
+    # its watching line (the panel shows that line)
+    if [ -n "$mstat" ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$mstat") "$MONITOR_STATUS_JQ" <<<"$view")"; then view="$v2"; fi
+
     # the action items of a lane's report the user has not resolved yet: the session needs the engine
     # added for it (engine.sh action_items: --lane, --ref a report of the lane). A DONE lane says
     # "N action items open" until all are resolved; a grouped need (--group) counts its prompts
@@ -659,7 +667,8 @@ view_build() {
     # display skill): its targets, its last check (the newest of its run's start, its output file
     # written and its step times), its open findings (the findings file: RAISED minus CLEARED, as
     # monitor.sh findings --count), its until (the words, the earliest "time" end, seconds left) and
-    # whether the user stopped it
+    # whether the user stopped it. They are added to the status summary above (its probes, routed
+    # findings), never in its place
     mons="$(jq -r '.[] | select(.pattern_name == "monitor" and .section != "closed" and (.lane_file // "") != "") | [.root, .lane, .lane_file] | @tsv' <<<"$view" 2>/dev/null |
         while IFS=$'\t' read -r r l lf; do
             [ -f "$lf" ] || continue
@@ -685,7 +694,7 @@ view_build() {
                             left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}}' <<<"$m" 2>/dev/null
         done | jq -cs '.' 2>/dev/null)" || mons='[]'
     if [ "${mons:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$mons") '$mf[0] as $m | map(. as $l
-        | ([$m[] | select(.root == $l.root and .lane == $l.lane) | .m][0]) as $x | if $x == null then . else .monitor = $x end)' <<<"$view")"; then view="$v2"; fi
+        | ([$m[] | select(.root == $l.root and .lane == $l.lane) | .m][0]) as $x | if $x == null then . else .monitor = ((.monitor // {}) + $x) end)' <<<"$view")"; then view="$v2"; fi
 
     # each open lane's newest review summary (<report>.summary.json, references/review-brief.md
     # "Summary table") as "review", for the panel's "Last review": every finding and earlier row, and
@@ -712,3 +721,24 @@ view_build() {
 
     printf '%s\n' "$view"
 }
+
+# the summary of a monitor lane's status file in view.json (view_build): .monitor {ok, fail, error,
+# stages, open_findings, routed, updated}, and the watching line's probe and finding counts
+# shellcheck disable=SC2016
+MONITOR_STATUS_JQ='map(. as $l | ([$mf[] | select(.root == $l.root and .s.monitor == $l.lane) | .s][0]) as $st
+    | if $st == null or (($l.pattern_name // $l.pattern // "") != "monitor") then . else
+        ([($st.probes // {})[] | .state] as $s
+          | {ok: ([$s[] | select(. == "ok")] | length), fail: ([$s[] | select(. == "fail")] | length),
+             error: ([$s[] | select(. != "ok" and . != "fail")] | length),
+             stages: (reduce (($st.probes // {})[] | select((.stage // "") != "")) as $p ({};
+                 .[$p.stage] = (if (.[$p.stage] // "ok") == "ok" then $p.state else .[$p.stage] end))),
+             open_findings: ([($st.findings // {})[] | select(.state == "open" or .state == "acked")] | length),
+             routed: ([($st.findings // {})[] | select(.state == "routed")] | length),
+             updated: ($st.updated // "")}) as $sum
+        | .monitor = $sum
+        | .nodes |= map(if ((.progress // "") | startswith("watching: ")) then
+            .progress += " · probes \($sum.ok) ok, \($sum.fail) fail"
+              + (if $sum.error > 0 then ", \($sum.error) not run" else "" end)
+              + (if $sum.open_findings > 0 then " · \($sum.open_findings) open finding" + (if $sum.open_findings > 1 then "s" else "" end) else "" end)
+            else . end)
+      end)'
