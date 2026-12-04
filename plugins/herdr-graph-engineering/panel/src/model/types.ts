@@ -297,6 +297,8 @@ export interface Lane {
   /** Panel only (model/addressed.ts): "answer sent 12s ago" until the engine agrees. */
   readonly addressedNote?: string;
   readonly closed: string | null;
+  /** A CLOSED lane read from view-panel.json: its summary only (src/view.sh view_slim); FileSource.want loads the full record. */
+  readonly slim?: boolean;
   readonly finished?: boolean;
   readonly manual?: boolean;
   readonly queue?: { readonly place: number; readonly of: number } | null;

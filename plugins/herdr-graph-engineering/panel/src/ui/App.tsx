@@ -38,6 +38,9 @@ import {noteCause, noteFrame} from './render-log.js';
 import {color, theme} from './theme.js';
 import {useTermSize, type Size} from './useTermSize.js';
 
+/** How long the open CLOSED lanes must stay the same before the source reads their full records. */
+export const WANT_REST_MS = 150;
+
 export interface AppProps {
   readonly source: ViewSource;
   readonly effects: Effects;
@@ -160,6 +163,15 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   const cursor = cursorIndex(state, rows);
   const lane = selectedLane(state, ctx);
+  // the closed lanes the user has open (the selected one, the unfolded ones): the source gives them
+  // their full record, the rest stay summaries (view-panel.json)
+  const openClosed = [...new Set([...(lane?.section === 'closed' ? [laneKey(lane)] : []),
+    ...rows.flatMap((r) => (r.kind === 'lane' && !r.folded && r.lane.section === 'closed' ? [r.key] : []))])].join('\n');
+  // only once the open set rests for WANT_REST_MS: a cursor run over CLOSED rows reads view.json once
+  useEffect(() => {
+    const t = setTimeout(() => source.want?.(openClosed ? openClosed.split('\n') : []), WANT_REST_MS);
+    return () => clearTimeout(t);
+  }, [source, openClosed]);
   const files = state.tab === 'report' && lane ? reportFiles(lane) : [];
   const wanted = files[Math.max(0, Math.min(state.fileCursor, files.length - 1))]?.path ?? null;
   useEffect(() => reports.want(wanted), [reports, wanted]);

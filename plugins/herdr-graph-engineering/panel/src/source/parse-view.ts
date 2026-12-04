@@ -317,6 +317,7 @@ function toLane(raw: unknown): Lane | null {
     goal: isObject(raw['goal']) ? (raw['goal'] as unknown as Lane['goal']) : null,
     state_since: typeof raw['state_since'] === 'string' ? raw['state_since'] : null,
     closed: typeof raw['closed'] === 'string' ? raw['closed'] : null,
+    ...(raw['slim'] === true ? {slim: true} : {}),
     finished: raw['finished'] === true,
     manual: raw['manual'] === true,
     queue: toQueue(raw['queue']),
