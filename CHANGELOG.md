@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.91.11 — 2026-12-04
+
+- fix(herdr-graph-engineering): one working graph panel after a Herdr restart (#795) (`6d906aa5`)
+
 ### v0.91.10 — 2026-12-04
 
 - fix(herdr-graph-engineering): cap the graph panel's V8 young generation (#794) (`726cc22b`)
