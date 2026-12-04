@@ -13,16 +13,17 @@ echo "== viewslim: the slim form of 200 closed lanes =="
 # and 3 open lanes
 jq -cn '
   def audit: [range(0; 69) | "2026-12-01T10:\(. % 60):00Z node impl: a line of the lane history that the audit tab shows, about eighty"];
-  def node($n): {node: $n, status: "done", agent: "impl-agent", ref: "abc1234", result: "pass", needs: ["plan"], retries: 1,
+  def node($n; $k): {node: $n, status: "done", agent: "impl-agent", ref: "abc1234", result: "pass", needs: ["plan"], retries: 1,
     progress: "a progress line of some length", gate: {ok: 120, fail: 0, last: "SECTION x 3s ok"},
-    runs: [range(0; 3) | {s: "2026-12-01T10:00:00Z", e: "2026-12-01T10:20:00Z", result: "pass", n: ., cause: "a retry cause line that says why"}], runs_total: 12};
+    runs: [range(0; $k) | {s: "2026-12-01T10:\(10 + .):00Z", e: "2026-12-01T10:\(30 + .):00Z", result: "pass", n: ., cause: "a retry cause line that says why"}], runs_total: 12};
+  def node($n): node($n; 3);
   def pr: {number: 7, url: "https://example.invalid/pr/7", state: "MERGED", isDraft: false, reviewDecision: "", mergedAt: "2026-12-01T11:00:00Z",
-    headRefOid: "2a0f75ac03d202bec27e56d2ed04ec233a93c9f8", checks: [range(0; 9) | {name: "tests \(.)/8", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://example.invalid/run/\(.)"}]};
+    headRefOid: "2a0f75ac03d202bec27e56d2ed04ec233a93c9f8", checks: [range(0; 9) | {name: "tests \(.)/8", status: "COMPLETED", conclusion: (if . == 0 then "FAILURE" else "SUCCESS" end), detailsUrl: "https://example.invalid/run/\(.)"}]};
   [range(0; 200) | {view_version: 1, lane: "old-\(.)", repo: "/r", root: "/r", pattern_name: "pair", section: "closed", state: "closed",
      branch: "feat/old-\(.)", owner: "graph", idea: ("an idea " * 40), why: ("closed: the reason " * 30), question: "", question_live: false,
      questions: [{id: 1, node: "plan", kind: "approval", answer: "yes", text: ("q " * 50)}], attention: [], recent: [range(0; 20) | "2026-12-01T10:00:00Z a recent line"],
      closed: "2026-12-01T12:00:00Z", lane_file: "/r/.git/herdr-graph/closed/old-\(.).yaml", prs: [pr],
-     nodes: [node("plan"), node("impl"), node("review"), node("gate")], audit: audit, history: 69,
+     nodes: [node("plan"), node("impl"; 12), node("review"), node("gate")], audit: audit, history: 69,
      decisions: [range(0; 10) | {id: ., at: "2026-12-01T10:00:00Z", tier: 2, class: "merge", node: "impl", what: "a decision", why: "its reason, a sentence long"}],
      decisions_total: 10, flow: {states: [range(0; 20) | {state: "working", since: "2026-12-01T10:00:00Z", until: null}], post: {pr: null, events: [], checks: []}},
      stats_window: {day_start: 1, hour_start: 2, hours: 12}, runs_hourly: [0,0,0,0,0,0,0,0,0,0,0,1],
@@ -44,13 +45,18 @@ check_eq "a closed lane has no audit, decisions, flow or recent history" "[]" \
     "$(jq -c '[.[] | select(.section == "closed") | keys[] | select(. == "audit" or . == "decisions" or . == "flow" or . == "history")] | unique' <<<"$out" 2>&1)"
 check_eq "its row: name, pattern, repo, closed time, branch, lane file" "old-3 pair /r /r 2026-12-01T12:00:00Z feat/old-3 /r/.git/herdr-graph/closed/old-3.yaml" \
     "$(jq -r '.[] | select(.lane == "old-3") | "\(.lane) \(.pattern_name) \(.repo) \(.root) \(.closed) \(.branch) \(.lane_file)"' <<<"$out" 2>&1)"
-check_eq "its PR: number, link and state, no checks" '{"number":7,"url":"https://example.invalid/pr/7","state":"MERGED","isDraft":false,"reviewDecision":"","mergedAt":"2026-12-01T11:00:00Z"}' \
+check_eq "its PR: number, link, state and only the checks that do not pass (1 failed of 9)" '{"number":7,"url":"https://example.invalid/pr/7","state":"MERGED","isDraft":false,"reviewDecision":"","mergedAt":"2026-12-01T11:00:00Z","checks":[{"name":"tests 0/8","status":"COMPLETED","conclusion":"FAILURE"}]}' \
     "$(jq -c '.[] | select(.lane == "old-3") | .prs[0]' <<<"$out" 2>&1)"
+# the stats popup's failed checks: a roll-up string stays; a status context keeps its state, never a null status
+printf '%s' '[{"lane":"c","section":"closed","prs":[{"number":1,"checks":"fail"},{"number":2,"checks":[{"context":"ci/x","state":"ERROR","targetUrl":"u"},{"context":"ci/y","state":"SUCCESS"},{"name":"p","status":"IN_PROGRESS","conclusion":null},{"name":"n","status":"COMPLETED","conclusion":"NEUTRAL"},{"name":"k","status":"COMPLETED","conclusion":"SKIPPED"}]}]}]' >"$VS_TMP/checks.json"
+# shellcheck source=plugins/herdr-graph-engineering/scripts/src/view.sh
+check_eq "its PR checks: the roll-up stays, a failed context and a pending run stay, the passing ones go" '["fail",[{"context":"ci/x","state":"ERROR"},{"name":"p","status":"IN_PROGRESS"}]]' \
+    "$( (source "$SC/src/view.sh" && view_slim "$VS_TMP/checks.json") 2>&1 | jq -c '[.[0].prs[].checks]' 2>&1)"
 check_eq "its reason and idea are short (200 characters)" "200 200" "$(jq -r '.[] | select(.lane == "old-3") | "\(.why | length) \(.idea | length)"' <<<"$out" 2>&1)"
 check_eq "its last recent line only (the panel's change mark)" "1" "$(jq -r '.[] | select(.lane == "old-3") | .recent | length' <<<"$out" 2>&1)"
 check_eq "its answered questions are gone" "0" "$(jq -r '.[] | select(.lane == "old-3") | .questions | length' <<<"$out" 2>&1)"
-check_eq "its nodes keep the run times of the slow mark" '{"node":"impl","status":"done","runs_total":12,"runs":3,"run":{"s":"2026-12-01T10:00:00Z","e":"2026-12-01T10:20:00Z","result":"pass"}}' \
-    "$(jq -c '.[] | select(.lane == "old-3") | .nodes[1] | {node, status, runs_total, runs: (.runs | length), run: .runs[0]}' <<<"$out" 2>&1)"
+check_eq "its nodes keep the run times of the slow mark: the newest 10 of 12, as view.json's reader keeps" '{"node":"impl","status":"done","runs_total":12,"runs":10,"first":{"s":"2026-12-01T10:10:00Z","e":"2026-12-01T10:30:00Z","result":"pass"},"last":"2026-12-01T10:19:00Z"}' \
+    "$(jq -c '.[] | select(.lane == "old-3") | .nodes[1] | {node, status, runs_total, runs: (.runs | length), first: .runs[0], last: .runs[-1].s}' <<<"$out" 2>&1)"
 check_eq "its stats fields stay" '[{"day_start":1,"hour_start":2,"hours":12},12,[30],[]]' \
     "$(jq -c '.[] | select(.lane == "old-3") | [.stats_window, (.runs_hourly | length), .answer_stats.wait_s_user, .entered_today]' <<<"$out" 2>&1)"
 check_eq "its costs keep the totals only" '{"schema":1,"at":"2026-12-01T12:00:00Z","until":null,"total":{"cost":1.5,"tokens":{"input":1}}}' \

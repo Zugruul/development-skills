@@ -1,12 +1,15 @@
 // The slim view (view-panel.json): the panel reads CLOSED lanes as summaries and
 // loads a closed lane's full record from view.json only while the user has it open.
 import assert from 'node:assert/strict';
-import {mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import type {Effects} from '../src/source/effects.js';
+import {slowNode, statsLines} from '../src/model/stats.js';
 import {FileSource} from '../src/source/file-source.js';
 import {App} from '../src/ui/App.js';
 import {OK} from './ok.js';
@@ -145,4 +148,112 @@ test('the panel draws the CLOSED rows from the summaries and opens one in full',
     assert.equal(second.current().lanes.find((l) => l.lane === 'old-199')?.slim, undefined, 'the open lane is whole in the source');
     assert.equal(second.current().lanes.find((l) => l.lane === 'old-198')?.slim, true, 'the others stay summaries');
   } finally { for (const f of after) f(); rmSync(dir, {recursive: true, force: true}); }
+});
+
+// Review round 1: the readers over all shown lanes (the stats popup, the slow mark) give the same
+// answer from the summaries as from view.json, before and after a lane is opened; the summaries
+// come from the real view_slim (scripts/src/view.sh).
+const VIEW_SH = fileURLToPath(new URL('../../scripts/src/view.sh', import.meta.url));
+const NOW = '2026-11-02T12:00:00Z';
+const at = (min: number): string => new Date(Date.UTC(2026, 10, 1, 10) + min * 60_000).toISOString().replace('.000', '');
+
+/** view.json with closed lanes that carry checks and 10 runs of impl (5 of 1 min, then 5 of 50 min), and a running impl at 40 min. */
+function statsFolder(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'panel-slim-stats-'));
+  const runs = [...Array.from({length: 5}, (_, k) => ({s: at(k * 100), e: at(k * 100 + 1), result: 'pass'})),
+    ...Array.from({length: 5}, (_, k) => ({s: at(1000 + k * 100), e: at(1000 + k * 100 + 50), result: 'pass'}))];
+  const closed = (i: number, checks: unknown): Record<string, unknown> => ({...fullClosed(i),
+    prs: [{number: i, url: `https://example.invalid/pr/${i}`, state: 'MERGED', isDraft: false, reviewDecision: '', mergedAt: null, checks}],
+    nodes: [{node: 'impl', status: 'done', result: 'pass', runs, runs_total: 10}]});
+  const passing = Array.from({length: 8}, (_, k) => ({name: `ok ${k}`, status: 'COMPLETED', conclusion: 'SUCCESS', detailsUrl: 'u'}));
+  const lanes = [
+    {...working, nodes: [{node: 'impl', status: 'running', started_at: new Date(Date.parse(NOW) - 40 * 60_000).toISOString().replace('.000', '')}]},
+    closed(1, [{name: 'tests', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'u'}, ...passing]),
+    closed(2, 'fail'),
+    closed(3, [{context: 'ci/x', state: 'ERROR', targetUrl: 'u'}, {context: 'ci/y', state: 'SUCCESS'}]),
+    closed(4, passing),
+  ];
+  writeFileSync(join(dir, 'view.json'), JSON.stringify(lanes));
+  writeFileSync(join(dir, 'view-panel.json'), execFileSync('bash', ['-c', 'source "$1" && view_slim "$2"', '_', VIEW_SH, join(dir, 'view.json')]));
+  return dir;
+}
+
+const statsText = (s: FileSource): string => statsLines({...s.current(), now: NOW, writtenAt: NOW}, 200).map((l) => l.map((x) => x.text).join('')).join('\n');
+const slowOf = (s: FileSource) => {
+  const lanes = s.current().lanes;
+  const live = lanes.find((l) => l.lane === 'live-one');
+  const node = live?.nodes[0];
+  return live && node ? slowNode(live, node, lanes, NOW) : 'no node';
+};
+
+test('the stats popup reads the same from the summaries as from view.json, before and after want', () => {
+  const dir = statsFolder();
+  try {
+    const slim = new FileSource([dir], NO_WATCH);
+    assert.equal(slim.current().lanes.find((l) => l.lane === 'old-1')?.slim, true, 'the summaries are read');
+    const d = mkdtempSync(join(tmpdir(), 'panel-slim-full-'));
+    writeFileSync(join(d, 'view.json'), readFileSync(join(dir, 'view.json')));
+    const full = statsText(new FileSource([d], NO_WATCH));
+    rmSync(d, {recursive: true, force: true});
+    assert.match(full, /failed checks\s+3/, `view.json counts 3 failed checks:\n${full}`);
+    assert.equal(statsText(slim), full, 'nothing open: the same stats');
+    slim.want(['/r#old-1']);
+    assert.equal(slim.current().lanes.find((l) => l.lane === 'old-1')?.slim, undefined, 'old-1 is open');
+    assert.equal(statsText(slim), full, 'a lane open: the same stats');
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('the slow mark of a running node is the same from the summaries as from view.json, before and after want', () => {
+  const dir = statsFolder();
+  try {
+    const slim = new FileSource([dir], NO_WATCH);
+    const d = mkdtempSync(join(tmpdir(), 'panel-slim-full-'));
+    writeFileSync(join(d, 'view.json'), readFileSync(join(dir, 'view.json')));
+    const full = slowOf(new FileSource([d], NO_WATCH));
+    rmSync(d, {recursive: true, force: true});
+    assert.equal(full, null, 'from view.json: 40 min is not over twice the median of 10 runs');
+    assert.deepEqual(slowOf(slim), full, 'nothing open: the same mark');
+    slim.want(['/r#old-2']);
+    assert.deepEqual(slowOf(slim), full, 'a lane open: the same mark');
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('5 quick cursor moves over CLOSED rows ask the source for one open set, not 5', async () => {
+  const dir = folder();
+  const after: Array<() => void> = [];
+  try {
+    const inner = new FileSource([dir], NO_WATCH);
+    const calls: string[][] = [];
+    const source = {current: () => inner.current(), subscribe: (f: Parameters<FileSource['subscribe']>[0]) => inner.subscribe(f),
+      want: (keys: readonly string[]) => { calls.push([...keys]); inner.want(keys); }};
+    const app = render(<App source={source} effects={quiet} size={{columns: 130, rows: 40}} mouse={false} initial={{cursorId: 'L/r#old-199'}} />);
+    after.push(() => app.unmount());
+    await wait(300);
+    calls.length = 0;
+    for (const k of ['j', 'j', 'j', 'j', 'k']) { app.stdin.write(k); await wait(10); }
+    await wait(300);
+    assert.ok(calls.length <= 1, `at most one want after the moves, got ${calls.length}: ${JSON.stringify(calls)}`);
+    assert.deepEqual(calls.at(-1), ['/r#old-196'], 'the last lane under the cursor is the one open');
+    assert.equal(inner.current().lanes.find((l) => l.lane === 'old-196')?.slim, undefined, 'it is whole');
+  } finally { for (const f of after) f(); rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('a new facts fetch alone (the summary\'s gh) does not read the open lane\'s full record again', () => {
+  const dir = folder(3);
+  try {
+    const source = new FileSource([dir], NO_WATCH);
+    source.want(['/r#old-1']);
+    assert.equal(source.current().lanes.find((l) => l.lane === 'old-1')?.idea, IDEA, 'open: the full idea');
+    // view.json changes, but the summary only in its gh: the full record already read stays
+    const lanes = JSON.parse(readFileSync(join(dir, 'view.json'), 'utf8')) as Array<Record<string, unknown>>;
+    writeFileSync(join(dir, 'view.json'), JSON.stringify(lanes.map((l) => (l['lane'] === 'old-1' ? {...l, idea: 'REREAD'} : l))));
+    const slim = JSON.parse(readFileSync(join(dir, 'view-panel.json'), 'utf8')) as Array<Record<string, unknown>>;
+    const gh = {fetched_at: '2026-11-02T10:00:00Z', ok_at: '2026-11-02T10:00:00Z', stale_since: null, backoff_until: null, error: null};
+    writeFileSync(join(dir, 'view-panel.json'), JSON.stringify(slim.map((l) => ({...l, gh}))));
+    const later = (Date.now() + 5_000) / 1000;
+    utimesSync(join(dir, 'view-panel.json'), later, later);
+    source.refresh();
+    assert.equal(source.current().lanes.find((l) => l.lane === 'old-1')?.gh?.fetched_at, undefined, 'the open lane shows its full record');
+    assert.equal(source.current().lanes.find((l) => l.lane === 'old-1')?.idea, IDEA, 'view.json is not read again');
+  } finally { rmSync(dir, {recursive: true, force: true}); }
 });
