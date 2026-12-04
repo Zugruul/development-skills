@@ -124,6 +124,16 @@ $(fresh_or_stale "$(session_dir)/pane-$(printf '%s' "$HERDR_PANE_ID" | tr -c 'A-
         jq -n --arg c "$text" --arg m "$(settings_block graph)" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
         exit 0
     fi
+    # Herdr drops an agent's name at a restart: a resumed orchestrator with no name gets its
+    # session's name back (as start.sh names it), then the panel restore runs, detached, which
+    # replaces the stale panel shell the restart left (panel-action.sh restore)
+    if herdr_bin && hx agent list 2>/dev/null | jq -e --arg p "$HERDR_PANE_ID" \
+        'any(.result.agents[]?; .pane_id == $p and (.name // "") == "")' >/dev/null 2>&1; then
+        orch="$(read_json "$(session_dir)/$name.yaml" 2>/dev/null | jq -r '.orchestrator // empty' 2>/dev/null)"
+        if hx agent rename "$HERDR_PANE_ID" "${orch:-$name}" >/dev/null 2>&1; then
+            (bash "$HERE/panel-action.sh" restore) </dev/null >/dev/null 2>&1 &
+        fi
+    fi
     snap="$(session_dir)/$name.resume.md"
     text="$(fresh_or_stale "$snap" "$deadline" --session "${name:-graph}")"
     [ "$hook" = session-start ] && [ -n "$text" ] &&
