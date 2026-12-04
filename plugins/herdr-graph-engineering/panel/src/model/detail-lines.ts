@@ -20,6 +20,7 @@ import {mapLines, viewSwitch} from './flow.js';
 import {REPORT_MAX} from '../source/bounded-read.js';
 import {MAP_LAYOUTS, type MapLayout} from '../source/ui-state.js';
 import {observeLines, type AuditFilter, type ObsTab} from './observe.js';
+import {shortPath, type NodeFile} from './node-file.js';
 
 /** The graph tab's view: the lane flow map (model/flow.ts, the default) or the time view (key t, model/time-lines.ts); the boxes and the selected node always follow it. */
 export type GraphView = 'map' | 'time';
@@ -48,6 +49,8 @@ export interface DetailOpts {
   readonly obsTab?: ObsTab;
   readonly auditFilter?: AuditFilter;
   readonly events?: ReportDoc | null;
+  /** The graph tab: the selected node's files (source/node-files.ts), each with its key. */
+  readonly files?: readonly NodeFile[];
 }
 
 /** Depth of each node from its needs, for the indent; a cycle is drawn flat. */
@@ -140,7 +143,7 @@ function boxesAndNode(lane: Lane, now: string, width: number, opts: DetailOpts):
   const out: Line[] = [[]];
   if (boxes) out.push(...fitSegs([seg('graph (click a box or < > to select a node)', 'dim')], width, 2), ...boxes);
   else out.push(...fitSegs([seg(`the boxes do not fit ${width} columns: the graph as text`, 'dim')], width, 2), ...nodeListLines(lane, now, width, opts.peers ?? []));
-  return [...out, [], ...nodeDetail(lane, sel, now, width)];
+  return [...out, [], ...nodeDetail(lane, sel, now, width, opts.files ?? [])];
 }
 
 /** The rows the map may use: the body rows under the goal and the questions, at least 8. */
@@ -182,7 +185,7 @@ export function selectedNode(lane: Lane, chosen: string | null): GraphNode | nul
 const HISTORY_SHOWN = 5;
 
 /** "Node: impl": the selected node's facts, its links (a click opens them) and its last history lines. */
-function nodeDetail(lane: Lane, n: GraphNode, now: string, width: number): Line[] {
+function nodeDetail(lane: Lane, n: GraphNode, now: string, width: number, files: readonly NodeFile[] = []): Line[] {
   // a narrow pane: the key, then its value, with no column for the keys
   const key = width < 30 ? 0 : 9;
   const fact = (k: string, v: Seg[]): Line[] => fitSegs([seg(key ? k.padEnd(key) : `${k} `, 'grey'), ...v], width, key || 2);
@@ -205,6 +208,14 @@ function nodeDetail(lane: Lane, n: GraphNode, now: string, width: number): Line[
     const file = reportFiles(lane).find((f) => f.node === n.node && (f.path === ref || f.path.endsWith(`/${ref}`)));
     const words = ref.split(/(\s+)/).map((w): Seg => (/^[a-z]+:\/\/\S+$/i.test(w) ? {...seg(w, 'blue'), open: w} : file ? {...seg(w, 'blue'), open: file.path} : seg(w, 'blue')));
     out.push(...fact(file ? 'report' : 'ref', words));
+  }
+  if (files.length) {
+    // the key row: one button per file (its key or a click opens it), then each path, short, to copy
+    const keys = files.flatMap((f, i): Seg[] => [...(i ? [seg(' ')] : []), {...seg(`[${f.key} ${f.label}]`, 'blue'), open: f.path}]);
+    out.push(...fact('files', keys));
+    for (const f of files) {
+      out.push(...fitSegs([seg(`  ${f.key} `, 'grey'), {...seg(shortPath(lane, f.path), 'blue'), open: f.path}, ...(f.note ? [seg(`  ${f.note}`, 'dim')] : [])], width, 4));
+    }
   }
   const mine = lane.recent.filter((l) => new RegExp(`(^|[^\\w-])${n.node.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w-]|$)`).test(l));
   if (mine.length) {

@@ -68,6 +68,8 @@ export type Intent =
   | {readonly type: 'nodeStep'; readonly delta: -1 | 1}
   /** A click on a box of the graph tab: that node is selected. */
   | {readonly type: 'nodeSelect'; readonly node: string}
+  /** P H R J U F T L: open one file of the graph tab's selected node (plan md, plan html, report, result, summary, findings, posting, gate log). */
+  | {readonly type: 'nodeFile'; readonly key: string}
   /** w: the why popup of the graph tab (the engine's why line, what the merge waits for). */
   | {readonly type: 'why'}
   /** l: the kept rounds of the station under the map's cursor, with [open lane history]. */

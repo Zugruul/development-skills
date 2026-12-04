@@ -49,6 +49,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case '>': return {type: 'nodeStep', delta: 1};
     case 'm': return {type: 'strip'};
     case 'M': return {type: 'stats'};
+    case 'P': case 'H': case 'R': case 'J': case 'U': case 'F': case 'T': case 'L': return {type: 'nodeFile', key: input};
     case 'y': return {type: 'submit'};
     case '?': return {type: 'help'};
     case '!': return {type: 'alerts'};
@@ -120,6 +121,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['w', 'graph tab: why the lane is where it is, what the merge waits for'],
   ['l', 'graph tab: the kept rounds of the station with their causes, and [open lane history]'],
   ['< >', 'graph tab: previous, next node of the boxes under the map; a click on a box selects it too · audit sub-tab: previous, next filter'],
+  ['P H R J U F T L', 'graph tab: open a file of the selected node: plan md, plan html, report, result, summary, findings, posting, gate log (the Node box lists them; a click opens one too)'],
   ['v', 'report tab: mermaid diagrams drawn or as source'],
   ['m', 'the overview strip above the list (every lane): on or off'],
   ['M', 'stats: the numbers of today over every lane, each with its source and coverage; one lane: tab 5'],
