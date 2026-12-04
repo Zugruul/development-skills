@@ -9,7 +9,8 @@
 # Facts about one lane go in its lane file instead (lane.sh note / done-extra).
 # One file per orchestrator, per user (it spans repositories):
 #   ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/sessions/<session>.yaml
-# Every write takes the folder's lock, writes a temporary file and renames it.
+# Every write takes the folder's lock, writes a temporary file and renames it. A session file that
+# does not parse is refused (SESSION FILE DOES NOT PARSE, exit 1) and kept: never started afresh.
 # Text that looks like a token, key or password is refused: never store secrets here.
 #
 # Usage (every command takes --session NAME, default graph):
@@ -184,7 +185,11 @@ update() { # jq program, extra jq args...
     local prog="$1" out cur='{}'
     shift
     lock_in "$dir"
-    [ -f "$file" ] && cur="$(read_json "$file")"
+    # a session file that does not parse is never replaced by a fresh one: refuse, keep it as is
+    if [ -f "$file" ] && ! cur="$(read_json "$file")"; then
+        unlock
+        die "SESSION FILE DOES NOT PARSE: $file (the parse error is above); it is kept as is and nothing was written. Repair it, then run the command again" 1
+    fi
     [ -n "$cur" ] && [ "$cur" != null ] || cur='{}'
     out="$(jq -c --arg now "$(now)" --arg s "$session" --arg pv "$(plugin_version)" "$@" \
         '{session: $s, orchestrator: "", pane: "", scratch: "", feedback: "off", next_id: 1, needs: [], standing: [], queued: [], renames: [], notes: [], files: []} + .

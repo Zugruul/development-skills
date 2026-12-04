@@ -50,7 +50,8 @@ test('PTY: at the end of a tall list, view.json rewrites never clear the screen'
     const idle = readFileSync(log, 'utf8').split('\n').length - idleFrom;
     assert.ok(idle <= 1, `renders at idle in 1.5 s: ${idle}`);
     const text = readFileSync(view, 'utf8');
-    for (let i = 0; i < 6; i++) { writeFileSync(view, text); await sleep(400); }
+    // 1 s apart: each rewrite moves the footer's "view HH:MM:SS", so each one draws (an unchanged screen draws no frame)
+    for (let i = 0; i < 6; i++) { writeFileSync(view, text); await sleep(1000); }
     const tail = out.slice(from);
     assert.equal(tail.split('\x1b[2J').length - 1, 0, 'no full-screen clear after the first frame');
     const lines = readFileSync(log, 'utf8').trim().split('\n');

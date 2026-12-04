@@ -2,7 +2,7 @@
 // intents, and draws. Data arrives from the ViewSource; nothing here spawns
 // a process or reads a file in the render path.
 
-import {Box, Text, useInput, useStdin, useStdout} from 'ink';
+import {Box, Text, useInput, useStdin, useStdout, type DOMElement} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {applyAddressed} from '../model/addressed.js';
 import {laneKey, laneSignatures} from '../model/derive.js';
@@ -33,9 +33,13 @@ import {linkHint} from '../model/lines.js';
 import {Footer} from './Footer.js';
 import {ListView} from './ListView.js';
 import {Popup} from './Popup.js';
+import {gateFrames} from './frame-gate.js';
 import {noteCause, noteFrame} from './render-log.js';
 import {color, theme} from './theme.js';
 import {useTermSize, type Size} from './useTermSize.js';
+
+/** How long the open CLOSED lanes must stay the same before the source reads their full records. */
+export const WANT_REST_MS = 150;
 
 export interface AppProps {
   readonly source: ViewSource;
@@ -159,6 +163,15 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   const cursor = cursorIndex(state, rows);
   const lane = selectedLane(state, ctx);
+  // the closed lanes the user has open (the selected one, the unfolded ones): the source gives them
+  // their full record, the rest stay summaries (view-panel.json)
+  const openClosed = [...new Set([...(lane?.section === 'closed' ? [laneKey(lane)] : []),
+    ...rows.flatMap((r) => (r.kind === 'lane' && !r.folded && r.lane.section === 'closed' ? [r.key] : []))])].join('\n');
+  // only once the open set rests for WANT_REST_MS: a cursor run over CLOSED rows reads view.json once
+  useEffect(() => {
+    const t = setTimeout(() => source.want?.(openClosed ? openClosed.split('\n') : []), WANT_REST_MS);
+    return () => clearTimeout(t);
+  }, [source, openClosed]);
   const files = state.tab === 'report' && lane ? reportFiles(lane) : [];
   const wanted = files[Math.max(0, Math.min(state.fileCursor, files.length - 1))]?.path ?? null;
   useEffect(() => reports.want(wanted), [reports, wanted]);
@@ -168,8 +181,16 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const needCount = view.snap.lanes.filter((l) => l.section === 'needs').length + view.snap.needs.length;
   const facts = useMemo(() => factsStatus(snap.lanes, snap.now), [snap.lanes, snap.now]);
 
+  // A commit that leaves the screen as it is draws no Ink frame (ui/frame-gate.ts): a clock tick
+  // that moves no duration, a rewrite with the same lanes. Keys, new snapshots and resizes draw.
+  const rootBox = useRef<DOMElement>(null);
+  useLayoutEffect(() => {
+    const gate = rootBox.current ? gateFrames(rootBox.current) : null;
+    return () => gate?.remove();
+  }, []);
+
   return (
-    <Box flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
+    <Box ref={rootBox} flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
       <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} />
       <Footer width={size.columns - 2} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing}

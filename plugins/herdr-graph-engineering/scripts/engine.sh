@@ -1417,7 +1417,8 @@ reconcile() {
 }
 
 # write_view DIR REPO: $VIEW to the folder's view.json, atomically. A lane file that cannot be
-# read is an entry {lane, root, section: "not migrated", error}.
+# read is an entry {lane, root, section: "not migrated", error}. Then the panel's slim view of it to
+# view-panel.json (src/view.sh view_slim), also atomically.
 write_view() {
     local d="$1" r="$2" f e bad="" tmp
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
@@ -1431,7 +1432,10 @@ write_view() {
     done
     tmp="$(mktemp "$d/view.json.XXXXXX")" || return 0
     if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | jq -cs --argjson g "$(jq -c '{ok_at, fetched_at, stale_since, backoff_until, error}' <<<"$GH_CACHE" 2>/dev/null || echo null)" \
-        '(.[0] + .[1:]) | map(. + {gh: $g})' >"$tmp"; then mv "$tmp" "$d/view.json"; else rm -f "$tmp"; fi
+        '(.[0] + .[1:]) | map(. + {gh: $g})' >"$tmp"; then mv "$tmp" "$d/view.json"; else rm -f "$tmp"; return 0; fi
+    # the panel's slim view (src/view.sh view_slim), from the file just written; the scripts read view.json
+    tmp="$(mktemp "$d/view-panel.json.XXXXXX")" || return 0
+    if view_slim "$d/view.json" >"$tmp"; then mv "$tmp" "$d/view-panel.json"; else rm -f "$tmp"; fi
 }
 
 # the open lanes of a folder in queue order: priority, then queued_at (else created), then name

@@ -4,6 +4,9 @@
 # Usage: kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write]
 #                [--session FILE] [--list | --kind KIND | --remember KIND]
 #                [--lane L] [--scenario S] [--graph-session NAME]
+# --session FILE is the plain kinds file, <scratch>/graph-kinds (<role> <kind> lines; resume.sh prints
+# it under STANDING KINDS), never the session YAML file: a file with any other line is refused
+# (NOT A KINDS FILE, exit 2) and not touched.
 # Installed kinds = the kinds `herdr agent start --help` supports whose executable is on PATH
 # (only the role's own kinds when herdr does not list them). The recommended kind is the first
 # installed kind of the role's `kind:` list that is not --not (so a reviewer differs from the
@@ -59,6 +62,12 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$role" ] || usage "$USAGE"
 [ "$mode" != remember ] || [ -n "$session" ] || die "--remember needs --session FILE" 2
+# --session is the plain kinds file (<role> <kind> lines), never the session YAML file: any other
+# line refuses it, before any read or write, and the file is not touched (exit 2).
+if [ -n "$session" ] && [ -f "$session" ]; then
+    bad="$(awk '/^[[:space:]]*(#|$)/ {next} !/^[[:space:]]*[A-Za-z0-9_.-]+[[:space:]]+[A-Za-z0-9_.-]+[[:space:]]*$/ {print NR; exit}' "$session")"
+    [ -z "$bad" ] || die "NOT A KINDS FILE: $session line $bad is not \"<role> <kind>\" (a session YAML file?); it is not touched. --session takes the kinds file, <scratch>/graph-kinds: the file resume.sh names in \"STANDING KINDS (role kind, from <file>)\"" 2
+fi
 require_tools jq yq
 found="$(resolve roles "$role" "$repo")" || die "NO ROLE: $role" 6
 rfile="${found%%	*}"
