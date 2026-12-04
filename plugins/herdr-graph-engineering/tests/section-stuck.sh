@@ -61,11 +61,11 @@ check_absent "a check line within the limit: not stuck, however old the run" "DO
 # the last check line falls back past the limit (the engine's clock is the test skew ahead)
 touch "$K_TMP/mn.md"
 out="$(ks engine tick --repo "$K_REPO" --lane mn 2>&1)"
-check "no check line for the limit: the recovery first" "DO mn stuck in working" "$out"
+check "no check line for the limit: the recovery first" "DO mn stuck in monitoring" "$out"
 check "it asks the monitor for its next check line" "ping monitor claude-mn-monitor: write your next check line to your report" "$out"
 check_absent "never for a push" "push your finished commit" "$out"
 kwait
-check "still no check line: the user is asked" "ASK mn stuck in working" "$(ks engine tick --repo "$K_REPO" --lane mn 2>&1)"
+check "still no check line: the user is asked" "ASK mn stuck in monitoring" "$(ks engine tick --repo "$K_REPO" --lane mn 2>&1)"
 qid="$(kl mn '[.questions[] | select(.kind == "stuck" and .answer == null) | .id][0]')"
 ks lane answer --repo "$K_REPO" --lane mn --id "$qid" --text "it waits for a long CI run" >/dev/null 2>&1
 # the answer at the engine's clock (the test skew)
@@ -75,7 +75,7 @@ check_absent "right after the answer: no recovery" "DO mn stuck" "$out"
 check_absent "and no question again" "ASK mn stuck" "$out"
 check "no open stuck question" "0" "$(kl mn '[.questions[] | select(.kind == "stuck" and .answer == null)] | length')"
 kwait
-check "the count restarted at the answer: a limit later, the recovery again" "DO mn stuck in working" "$(ks engine tick --repo "$K_REPO" --lane mn 2>&1)"
+check "the count restarted at the answer: a limit later, the recovery again" "DO mn stuck in monitoring" "$(ks engine tick --repo "$K_REPO" --lane mn 2>&1)"
 
 ks lane new --repo "$K_REPO" --lane ps --pattern solo --idea x --gate true >/dev/null
 ks engine pause --repo "$K_REPO" --lane ps >/dev/null 2>&1

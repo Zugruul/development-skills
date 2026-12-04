@@ -18,7 +18,7 @@ If the graph panel plugin is installed in Herdr (`herdr plugin list --json | jq 
 herdr plugin action invoke herdr-graph-engineering.graph.toggle
 ```
 
-Say in one line that it is open (or closed). The panel is the Ink panel (Node.js 20 or later; without it the pane shows a clear error that names what is missing). It redraws by itself when a lane's `view.json` changes; `r` asks for new GitHub facts. It lists NEEDS YOU, the working, queued and done lanes, and below DONE a CLOSED section with the closed lanes of every repository. Each lane shows its chain, its current phase goal and its pull requests, coloured by state. Keys: arrows or `j` `k` move, `n` goes to the next lane that needs you, Enter opens the lane's detail (graph, goals, activity, info) or acts on the selected row, `a` opens the answer popup (the answer comes to the orchestrator chat), `f` focuses the lane's agent, `o` opens the pull request, `x` dismisses a NEEDS YOU entry or closes or clears a done or closed lane (it asks first), `/` filters, `?` shows every key. A click selects a row; a second click acts. The full list is in the plugin's `panel/README.md`.
+Say in one line that it is open (or closed). The panel is the Ink panel (Node.js 20 or later; without it the pane shows a clear error that names what is missing). It redraws by itself when a lane's `view.json` changes; `r` asks for new GitHub facts. It lists NEEDS YOU, then MONITORING (the monitor lanes, one line each: name, last check, open findings, until), the working, queued and done lanes, and below DONE a CLOSED section with the closed lanes of every repository. Each lane shows its chain, its current phase goal and its pull requests, coloured by state. Keys: arrows or `j` `k` move, `n` goes to the next lane that needs you, Enter opens the lane's detail (graph, goals, activity, info) or acts on the selected row, `a` opens the answer popup (the answer comes to the orchestrator chat), `f` focuses the lane's agent, `o` opens the pull request, `x` dismisses a NEEDS YOU entry or closes or clears a done or closed lane (it asks first; a monitor, also from MONITORING), `S` stops a MONITORING lane (its final report, then DONE), `/` filters, `?` shows every key. A click selects a row; a second click acts. The full list is in the plugin's `panel/README.md`.
 
 Not installed: say once that it can be installed with `herdr plugin install Zugruul/development-skills/plugins/herdr-graph-engineering` (it asks before installing), then show the text below.
 
@@ -32,7 +32,8 @@ bash "../../scripts/status.sh" --text --fetch --repo <dir>   # only that reposit
 
 Print the output **unchanged inside one fenced code block** (` ```text `), then, in prose:
 
-- for each lane under `NEEDS YOU`: the exact question (`?`) or the dialog (`!`: a blocked agent) and what the user can answer;
+- for each lane under `NEEDS YOU`: the exact question (`?`) or the dialog (`!`: a blocked agent) and what the user can answer. A monitor lane with an open question is listed there too, in MONITORING and in DONE, and goes back to its group once answered;
+- for each lane under `MONITORING`, only when the user asks about monitors: its `watching:` line (targets, last check, open findings, until and time left). Stop it with `monitor.sh stop --monitor M`; close it with `monitor.sh close --monitor M --yes` on the user's yes;
 - nothing else unless the user asked for more.
 
 To see one lane in full, `bash "../../scripts/lane.sh" show --lane <lane> --repo <dir>` prints its lane file (graph copy, results, retries, history).

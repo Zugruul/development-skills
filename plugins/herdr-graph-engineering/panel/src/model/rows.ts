@@ -5,6 +5,7 @@
 import {chainText, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap, type PrTone} from './derive.js';
 import {CHOICES_LEFT, optionLines} from './approval.js';
 import {laneReason, openRequests, refKey, requestLine, type RequestRef} from './requests.js';
+import {monitorHead, monitorSummary} from './monitor.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
@@ -54,9 +55,9 @@ export function groupButtons(row: Extract<Row, {kind: 'header'}>, width: number)
   });
 }
 
-/** Lanes of a section start folded: DONE and CLOSED. */
+/** Lanes of a section start folded: DONE and CLOSED, and MONITORING (one line per monitor). */
 export function defaultFolded(section: Section): boolean {
-  return section === 'closed' || section === 'done';
+  return section === 'closed' || section === 'done' || section === 'monitoring';
 }
 
 export type Row =
@@ -81,6 +82,8 @@ export type Row =
   | {readonly kind: 'pr'; readonly id: string; readonly key: string; readonly label: string; readonly tone: PrTone; readonly url: string}
   | {readonly kind: 'last'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
   | {readonly kind: 'more'; readonly id: string; readonly hidden: number}
+  /** The column titles under the MONITORING header (model/monitor.ts monitorHead). */
+  | {readonly kind: 'cols'; readonly id: string; readonly text: string}
   | {readonly kind: 'gap'; readonly id: string};
 
 export interface RowOptions {
@@ -124,6 +127,17 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     wrap(text, w - 2).forEach((piece, i) => rows.push({kind: 'last', id: `L${key}${ID_SEP}start${i ? `:${i}` : ''}`, key, text: piece, first: i === 0}));
   }
   if (folded) return rows;
+  // a monitor in its group (one line, model/monitor.ts): unfolded, what it watches and its last line
+  if (l.section === 'monitoring' && l.monitor) {
+    rows.push({kind: 'last', id: `L${key}${ID_SEP}watch`, key, text: fit(`└ watching: ${l.monitor.targets}`, w), first: true});
+    const recent = l.recent.at(-1);
+    if (recent) rows.push({kind: 'last', id: `L${key}${ID_SEP}last`, key, text: fit(`└ last: ${splitRecent(recent).text}`, w), first: true});
+    for (const r of openRequests(l)) {
+      const rid = r.ref.kind === 'question' ? String(r.ref.id) : refKey(r.ref);
+      wrap(`? ${requestLine(r)}`, w - 2).forEach((p, i) => rows.push({kind: 'question', id: `L${key}${ID_SEP}q${rid}${i ? `:${i}` : ''}`, key, text: p, first: i === 0, ref: r.ref}));
+    }
+    return rows;
+  }
   // Every text row wraps (continuations indented 2): the list never cuts a
   // goal, chain, question, note or last line. The first piece keeps the id.
   const wrapped = <K extends 'goal' | 'chain' | 'question' | 'attention' | 'last'>(kind: K, id: string, text: string): void => {
@@ -131,6 +145,8 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   };
   if (l.goal && l.section !== 'closed') wrapped('goal', `L${key}${ID_SEP}goal`, `◎ ${l.goal.node}: ${l.goal.text}`);
   if (l.nodes.length) wrapped('chain', `L${key}${ID_SEP}chain`, chainText(l, now));
+  // a monitor outside its group (NEEDS YOU, DONE): its row facts on one line
+  if (l.monitor) wrapped('last', `L${key}${ID_SEP}monitor`, monitorSummary(l));
   const worker = nowText(l);
   if (worker) wrapped('last', `L${key}${ID_SEP}now`, worker);
   // every open request (model/requests.ts) on its own rows, with its identity: under NEEDS YOU a
@@ -189,6 +205,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     if (rows.length) rows.push({kind: 'gap', id: `gap-${section}`});
     rows.push({kind: 'header', id: `H${section}`, section, title: SECTION_TITLE[section], count: lanes.length + needs.length,
       collapse: folds.some((f) => !f), expand: folds.some((f) => f)});
+    if (section === 'monitoring') rows.push({kind: 'cols', id: 'Hmonitoring-cols', text: monitorHead(opt.width)});
     for (const n of needs) {
       // a grouped need (a lane's action items) is one title, folded by default; unfolded, its text
       // (the report, once) and one line per item, each with its own [send]

@@ -366,7 +366,7 @@ scan() { # session, full
         | unique[] | @tsv' <<<"$view" 2>/dev/null)
     # an event raised again (its cause still held after it closed) is raised at most once more per
     # stuck limit of its lane's state (HERDR_GRAPH_STUCK, as engine.sh stuck reads it)
-    stuck="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600, monitor: 3600}
+    stuck="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600, monitoring: 3600, monitor: 3600}
         + ($e | split(",") | map(select(contains("=")) | split("=") | {(.[0]): (.[1] | tonumber)}) | add // {})' 2>/dev/null)" || stuck=""
     [ -n "$stuck" ] || stuck='{}'
     now="$(clock)"

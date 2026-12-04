@@ -90,22 +90,56 @@ The monitor never writes to NEEDS YOU. **The orchestrator alone decides whether 
 4. At its next check the monitor tests whether the action worked. It clears the finding (`monitor.sh finding clear`, which withdraws an open question of it) or raises it again with the new evidence: a new round, a new event.
 5. Under AFK the same routing applies with the AFK tiers; a user-tier finding goes to NEEDS YOU, never to a dialog.
 
+Which route, when:
+
+| Route | When |
+| --- | --- |
+| `act` | tier `safe`, the evidence holds, and the action is one you may take now: a retry, a rerun of a gate, a prompt to the lane's own agent, a follow-up brief. Under AFK pass `--class` (the decide.sh class of the action; it is recorded with `decide.sh`); an action outside the AFK tiers is no `act` |
+| `user` | tier `user`, anything that changes a system outside the lanes (a deploy, a rollback, a merge, a cluster), low confidence with a costly action, or a refused or `NEEDS APPROVAL` probe (the user approves that exact command once: `monitor.sh allow --cmd "..." --words "<their words>"`). Write the note in your own words, TL;DR first, with your recommendation |
+| `dismiss` | the evidence does not hold, or the symptom is normal (an idle agent while its gate runs); the note says why |
+
 Every step is appended to `<git common dir>/herdr-graph/reports/M-findings.md`. A fix lane can take that file as its brief.
+
+No finding holds the lane out of DONE. When every target met its until and the final report passed, the lane moves to DONE, as after a STOP (below). A finding question the orchestrator routed to the user stays open and shows the lane under NEEDS YOU until the user resolves it. The row count of the panel (`find`) is the number of findings the file raised and did not clear: `monitor.sh findings --monitor M --count`.
 
 ## The status file
 
 `<git common dir>/herdr-graph/M-status.json` holds, per probe, its last value, state, time and stage; each finding with its round, tier, route, note and what was done; and the inbox of messages. `monitor.sh status --monitor M` prints it. `view.json` carries a summary in the lane's `monitor` field (probes by state, stages, open findings), and the panel's watching line shows it: `watching: <targets> · probes 2 ok, 1 fail · 1 open finding`.
 
+
 ## Watched set and report on demand
 
 - `monitor.sh targets --monitor M --set "a, b, https://.../pull/7"` replaces the watched set (`lane.sh set --key targets`). The node brief changes with it; the panel shows `watching: <targets>`; the monitor reads the current set each check.
+- `monitor.sh until --monitor M --set COND` replaces the until (`lane.sh set --key until`).
 - `monitor.sh report-now --monitor M` asks the agent for a report at once.
+- On a DONE lane, `targets --set`, `until --set` and `report-now` restart it (below).
+
+## States: MONITORING, DONE, CLOSED
+
+A monitor lane has one open state, `monitoring` (the panel's MONITORING group, right under NEEDS YOU). It moves only between MONITORING, DONE and CLOSED. It is never planning, working, reviewing or landable, and it is never merged: a merged pull request in its facts leaves it in MONITORING. A monitor lane made before this state moves to MONITORING at the next tick.
+
+| Move | Trigger | Command |
+| --- | --- | --- |
+| queued -> MONITORING | the start condition holds; `lane.sh new` gives a monitor lane `monitoring` at once | the engine |
+| MONITORING -> DONE | every target met its until, the final report is recorded; an open user question stays open, under NEEDS YOU | the engine |
+| MONITORING -> DONE | the user stops it (STOP), the final report is recorded | `monitor.sh stop --monitor M` (panel: `S`) |
+| queued -> DONE, an old lane (planning to merged) -> DONE | the user ends it before its first tick or before it moved to MONITORING; a refused move leaves no `user_done` behind | `engine.sh done --lane M --yes --text WHY`; `session-monitor.sh stop` |
+| DONE -> MONITORING | the user restarts it, or sets new targets or a new until, or asks for a report | `monitor.sh restart --monitor M [--targets LIST] [--until COND]`; `targets --set`, `until --set`, `report-now` |
+| MONITORING -> CLOSED | the user closes it (CLOSE) | `monitor.sh close --monitor M --yes` (panel: `x`, after a confirm); `engine.sh close --lane M --yes` does the same |
+| DONE -> CLOSED | the user closes it (CLOSE) | the same commands |
+| CLOSED -> MONITORING | the user restores it | `restore.sh --lane M`: the lane comes back open, not paused (a pause before the close is cleared) |
+
+- **STOP.** `monitor.sh stop` writes `.stop` (only while the lane is MONITORING, checked under the lane lock; `NOT WATCHING` else) and asks the agent for its final report at once. Its pass with the report moves the lane to DONE, also while user questions are open: they stay open, under NEEDS YOU. A stuck question is withdrawn: it belonged to the watch. With no live agent, the script writes the final report itself (the check output and a copy of the findings file) and records the node.
+- **Restart.** One update under the lane lock (`lane.sh restart`): the new targets or until, `.stop` and any pause cleared (a pause set while DONE too), the monitor node back to waiting with its old run in `closed_runs`, the close question withdrawn, the state MONITORING. A tick then starts a new run. A result of the old run is refused: `report.sh` says `NOT CURRENT`. When every target still meets its until, `restart` prints `UNTIL MET`: the monitor reports once and is DONE again.
+- **CLOSE from MONITORING.** When the agent wrote no final report, the script writes one. `lane.sh stop-close` then records the node pass, sets `.stop` and moves the lane to DONE in one locked update, and `engine.sh close --yes` closes it: its agent is disposed of even while it works (it watches), and its open questions are withdrawn. The findings file stays. Both commands run this one path. `engine.sh close` refuses a paused monitor before anything changes. When it refuses after `stop-close` (an entry that does not release, an open pull request), it restarts the monitor (`lane.sh restart`) and says it watches again. When the user had stopped it before the close, it stays DONE.
+- **A request under NEEDS YOU.** A monitor with an open user request shows under NEEDS YOU, in MONITORING and in DONE, and goes back to its group once the request is resolved.
 
 ## The engine
 
-- A monitor lane in planning, working or reviewing is watching: no stuck timer, no "push your finished commit" ping, no stuck question. Between checks its agent may show `done` in Herdr; the view does not call that "stopped without a RESULT line".
+- A monitor lane in MONITORING is watching: no stuck timer, no "push your finished commit" ping, no stuck question. Between checks its agent may show `done` in Herdr; the view does not call that "stopped without a RESULT line".
 - Each tick runs `monitor.sh until`. When every target met its until, the agent gets one prompt per run for its final report (`monitor.sh report-now --final`, noted "final report asked"). Its pass with the report file is recorded, and the lane moves to DONE.
 - It is never closed by itself, even with auto-close on: the user closes it.
+- In MONITORING the engine runs only what a monitor needs: records results, asks for the final report, starts its node, prunes, and the monitor stuck rule. Never a ready step, a merge-base line, auto-merge or the generic stuck rule.
 
 ## Waiting, per client
 

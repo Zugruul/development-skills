@@ -3,6 +3,7 @@
 
 import {isAbsolute, join} from 'node:path';
 import {wrap} from './derive.js';
+import {closableMonitor} from './monitor.js';
 import {hasLiveRequest, openRequests} from './requests.js';
 import {factsStatus} from './facts.js';
 import {windowFor} from './scroll.js';
@@ -170,7 +171,11 @@ function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outco
   if (focusTarget(lane)) out.push({text: marked('f focus', [`focus:${key}`], pending, outcomes), intent: {type: 'goTo'}});
   const pr = lane.prs[0];
   if (pr) out.push({text: marked('o PR', [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}});
-  if (lane.section === 'done' || lane.section === 'closed') out.push({text: marked('x move to closed', [`close:${key}`], pending, outcomes), intent: {type: 'close'}});
+  // a monitor moves between MONITORING, DONE and CLOSED: S names its move; x moves it (from MONITORING,
+  // DONE or NEEDS YOU) or a DONE or CLOSED lane to closed. No button reads like closing the view
+  const monitor = closableMonitor(lane);
+  if (monitor && lane.state === 'monitoring') out.push({text: marked('S stop → done', [`stop:${key}`], pending, outcomes), intent: {type: 'stopMonitor'}});
+  if (monitor || lane.section === 'done' || lane.section === 'closed') out.push({text: marked('x move to closed', [`close:${key}`], pending, outcomes), intent: {type: 'close'}});
   if (narrow) out.push({text: form === 'long' ? '[z zoom]' : form === 'short' ? '[z]' : 'z', intent: {type: 'zoom'}});
   return out;
 }
@@ -357,7 +362,10 @@ function linesRows(total: number, rows: number): number {
 }
 
 /** The confirm popup's explanation, as lines of the popup's text width. */
-export function confirmLines(verb: 'close' | 'clear', width: number): string[] {
+export function confirmLines(verb: 'close' | 'clear' | 'close-monitor', width: number, questions = 0): string[] {
+  if (verb === 'close-monitor') {
+    return wrap(`Stops the monitor and closes the lane: ${questions} open question${questions === 1 ? ' is' : 's are'} withdrawn; the findings file stays.`, width);
+  }
   return wrap(verb === 'clear' ? 'Moves the lane file to closed/cleared/.' : 'Asks its orchestrator to clean it up; it confirms with you first.', width);
 }
 
@@ -403,7 +411,7 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
   let content: number;
   switch (p.kind) {
     case 'help': case 'alerts': case 'stats': case 'why': case 'rounds': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
-    case 'confirm': content = 1 + confirmLines(p.verb, tw).length + 1; break;
+    case 'confirm': content = 1 + confirmLines(p.verb, tw, p.questions ?? 0).length + 1; break;
     case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3 + choiceRows.length; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
     case 'outline': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
