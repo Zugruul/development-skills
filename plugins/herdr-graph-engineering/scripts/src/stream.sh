@@ -34,7 +34,8 @@ STREAM_AGE_LOG=604800         # default age of log and trace
 STREAM_CLOSED_GRACE=86400     # a closed lane's data stays this long
 STREAM_EMPTY_AGE=3600         # an open lane folder with no stream this long is deleted
 STREAM_ORPHAN_AGE=86400       # a folder of no lane this long is deleted
-STREAM_LOCK_WAIT=10           # seconds a writer waits for a lock
+STREAM_LOCK_WAIT=10           # seconds a writer waits for a lock (a test may set HERDR_GRAPH_STREAM_LOCK_WAIT)
+[ -z "${HERDR_GRAPH_TEST_RUN:-}" ] || STREAM_LOCK_WAIT="${HERDR_GRAPH_STREAM_LOCK_WAIT:-$STREAM_LOCK_WAIT}"
 STREAM_KINDS="line bar spark scatter heatmap gauge log trace table kv md progress alert frame"
 
 STREAM_LANE_HELD="" STREAM_ADMIT_HELD=""
@@ -103,6 +104,13 @@ stream_stop_at() {
     fi
     return 0
 }
+# stream_io POINT CMD...: runs CMD, a storage step. HERDR_GRAPH_STREAM_FAIL_AT=POINT makes that
+# step fail with nothing done, as a full disk would (only while HERDR_GRAPH_TEST_RUN is set).
+stream_io() {
+    if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] && [ "${HERDR_GRAPH_STREAM_FAIL_AT:-}" = "$1" ]; then return 1; fi
+    shift
+    "$@"
+}
 
 # --- locks ---
 # stream_lock_take LOCK [WAIT]: 0 taken, 4 busy past WAIT seconds (default STREAM_LOCK_WAIT; 0 =
@@ -134,7 +142,9 @@ stream_lane_drop() { [ -z "$STREAM_LANE_HELD" ] || rm -rf "${STREAM_LANE_HELD:?}
 stream_drop_all() { stream_lane_drop; stream_admit_drop; }
 
 # stream_admit ROOT LANE: the lane folder exists after it (0), or the lane limit refuses (6), or
-# the admission lock stays busy (4). Count and mkdir happen under the admission lock, as one step.
+# the admission lock or a lane lock stays busy (4), or an eviction fails (1). Count, mkdir and the
+# eviction of every open lane to the new budget happen under the admission lock, as one step: no
+# record of the new lane is written before the open lanes fit 128 MiB together.
 stream_admit() {
     local root="$1" lane="$2" rc n
     stream_admit_take "$root" || { rc=$?; [ "$rc" -ne 5 ] || rc=4; return "$rc"; }
@@ -144,8 +154,37 @@ stream_admit() {
     if [ "$n" -ge "$STREAM_LANES_MAX" ]; then stream_admit_drop; return 6; fi
     mkdir "$root/lanes/$lane" 2>/dev/null
     stream_stop_at admit-mkdir
+    if [ -d "$root/lanes/$lane" ]; then
+        stream_evict_all "$root" ""; rc=$?
+        # the open lanes could not all be made to fit: the new lane is not admitted
+        [ "$rc" -eq 0 ] || { rmdir "$root/lanes/$lane" 2>/dev/null; stream_admit_drop; return "$rc"; }
+    fi
     stream_admit_drop
     [ -d "$root/lanes/$lane" ] || return 4
+}
+
+# stream_evict_all ROOT [LANE]: under the admission lock, after a change that adds an open lane:
+# every open lane (and LANE, a lane about to open) is evicted to the budget of the new open count,
+# each under its lane lock. 0 done, 4 a lane lock stayed busy, 1 an eviction failed.
+stream_evict_all() {
+    local root="$1" b l ld rc
+    b="$(stream_budget "$root")"
+    if [ -n "$2" ]; then b=$(( STREAM_ALL_MAX / ($(stream_open_count "$root") + 1) )); [ "$b" -le "$STREAM_LANE_MAX" ] || b="$STREAM_LANE_MAX"; fi
+    for l in $(stream_open_lanes "$root") $2; do
+        ld="$root/lanes/$l"
+        # every lane lock, also of a lane within the budget now: a push that holds it may have read
+        # the old budget, and its write ends before this lock is taken
+        stream_lane_take "$ld"; rc=$?
+        [ "$rc" -ne 5 ] || continue
+        [ "$rc" -eq 0 ] || return 4
+        STREAM_EVICTED=""
+        stream_evict "$ld" "$b"; rc=$?
+        [ -z "$STREAM_EVICTED" ] || stream_counts "$ld" "" 0 0
+        stream_lane_drop
+        [ "$rc" -eq 0 ] || return 1
+    done
+    STREAM_EVICTED=""
+    return 0
 }
 
 # --- repair, eviction ---
@@ -169,7 +208,8 @@ stream_repair() {
 
 # stream_evict LANEFOLDER BUDGET [EXTRA]: while the folder's bytes + EXTRA pass BUDGET, delete one
 # JSONL file of the stream with the most JSONL bytes (old.jsonl first, then active.jsonl). Under
-# the lane lock. Appends "stream<TAB>records<TAB>bytes" lines to STREAM_EVICTED.
+# the lane lock. 1 when a file could not be deleted (the folder stays over BUDGET). Appends
+# "stream<TAB>records<TAB>bytes" lines to STREAM_EVICTED.
 STREAM_EVICTED=""
 stream_evict() {
     local ld="$1" budget="$2" need ids=() szo=() sza=() i best bi f fb fr s
@@ -193,7 +233,7 @@ stream_evict() {
         if [ "${szo[bi]}" -ge 0 ]; then f="$ld/s/${ids[bi]}/old.jsonl"; szo[bi]=-1
         else f="$ld/s/${ids[bi]}/active.jsonl"; sza[bi]=-1; fi
         fb="$(stream_size "$f")"; fr="$(wc -l <"$f" 2>/dev/null | tr -d ' ')"
-        rm -f "$f"
+        if ! stream_io evict rm -f "$f" || [ -e "$f" ]; then return 1; fi
         stream_stop_at evict-delete
         need=$((need - fb))
         STREAM_EVICTED="$STREAM_EVICTED${ids[bi]}	${fr:-0}	$fb"$'\n'
@@ -202,7 +242,7 @@ stream_evict() {
 
 # stream_counts LANEFOLDER STREAM DROPPED AGED: one update of counts.json (tmp file and rename):
 # add DROPPED to STREAM's dropped, AGED to its deleted_by_age, STREAM_EVICTED to evicted and
-# evicted_bytes; keep only the lane's current streams. Display counters only.
+# evicted_bytes; keep only the lane's current streams. Display counters only. 1 when not written.
 stream_counts() {
     local ld="$1" cf="$1/counts.json" cur new ids
     cur="$(head -c 16384 "$cf" 2>/dev/null)"
@@ -214,9 +254,9 @@ stream_counts() {
               | .[$e[0]].evicted_bytes = ((.[$e[0]].evicted_bytes // 0) + ($e[2] | tonumber)))
         | if $s != "" then .[$s].dropped = ((.[$s].dropped // 0) + $d) | .[$s].deleted_by_age = ((.[$s].deleted_by_age // 0) + $a) else . end
         | with_entries(select(.key as $k | $ids | index($k)))
-        | map_values({dropped: (.dropped // 0), evicted: (.evicted // 0), evicted_bytes: (.evicted_bytes // 0), deleted_by_age: (.deleted_by_age // 0)})')" || return 0
+        | map_values({dropped: (.dropped // 0), evicted: (.evicted // 0), evicted_bytes: (.evicted_bytes // 0), deleted_by_age: (.deleted_by_age // 0)})')" || return 1
     stream_stop_at counts-tmp
-    printf '%s\n' "$new" >"$cf.$$.tmp" && mv -f "$cf.$$.tmp" "$cf"
+    stream_io counts printf '%s\n' "$new" >"$cf.$$.tmp" && stream_io counts mv -f "$cf.$$.tmp" "$cf" || { rm -f "$cf.$$.tmp"; return 1; }
 }
 
 # --- the lane's life ---
@@ -236,37 +276,65 @@ stream_lane_check() {
     return 1
 }
 
-# stream_mark_closed DIR LANE: at the lane's close, its streams become read only (.closed, the close
-# time), so they leave the open count. Under the admission lock, then the lane lock.
+# stream_mark_closed DIR LANE [WAIT]: at the lane's close, its streams become read only (.closed,
+# the close time), so they leave the open count. Under the admission lock, then the lane lock: the
+# marker is written only with both held. A lock busy past WAIT (default STREAM_LOCK_WAIT) leaves the
+# streams open and prints one line; the lane file is closed already, so every push is refused, and
+# the engine's retention pass marks them at a later tick (0 marked or nothing to mark, 4 busy).
 stream_mark_closed() {
     local root ld rc
     root="$(stream_root "$1")" ld="$root/lanes/$2"
     [ -d "$ld" ] && [ ! -L "$ld" ] || return 0
     [ ! -e "$ld/.closed" ] || return 0
-    stream_admit_take "$root" || return 0
-    stream_lane_take "$ld"; rc=$?
-    if [ -d "$ld" ]; then
+    if ! stream_admit_take "$root" "${3:-}"; then
+        printf 'STREAMS OPEN: the admission lock of %s is busy; the engine marks the streams of %s read only at a later tick\n' "$root" "$2" >&2
+        return 4
+    fi
+    stream_lane_take "$ld" "${3:-}"; rc=$?
+    if [ "$rc" -eq 4 ]; then
+        stream_admit_drop
+        printf 'STREAMS OPEN: the lane lock of %s is busy; the engine marks its streams read only at a later tick\n' "$2" >&2
+        return 4
+    fi
+    if [ "$rc" -eq 0 ] && [ -d "$ld" ]; then
         printf '%s\n' "$(date +%s)" >"$ld/.closed.$$.tmp" && mv -f "$ld/.closed.$$.tmp" "$ld/.closed"
     fi
     [ "$rc" -ne 0 ] || stream_lane_drop
     stream_admit_drop
 }
 
-# stream_reopen DIR LANE: a restored lane's streams are open again, while fewer than 64 lanes are
-# open. Prints one line when they stay read only.
+# stream_reopen DIR LANE [WAIT] [QUIET]: a restored lane's streams are open again, while fewer than
+# 64 lanes are open, after every open lane and this one are evicted to the budget of the new count.
+# The marker goes only with the admission lock and the lane lock held. Prints one line when they
+# stay read only (not with QUIET); the engine's retention pass tries again at a later tick.
 stream_reopen() {
-    local root ld rc
+    local root ld rc q="${4:-}"
     root="$(stream_root "$1")" ld="$root/lanes/$2"
     [ -e "$ld/.closed" ] || return 0
-    stream_admit_take "$root" || { printf 'STREAMS READ ONLY: the admission lock of %s is busy; the streams of %s stay closed\n' "$root" "$2"; return 0; }
+    stream_admit_take "$root" "${3:-}" || { [ -n "$q" ] || printf 'STREAMS READ ONLY: the admission lock of %s is busy; the streams of %s stay closed; the engine opens them at a later tick\n' "$root" "$2"; return 4; }
     if [ "$(stream_open_count "$root")" -ge "$STREAM_LANES_MAX" ]; then
         stream_admit_drop
-        printf 'STREAMS READ ONLY: %s lanes hold data already; the streams of %s stay closed and go at the end of their grace\n' "$STREAM_LANES_MAX" "$2"
-        return 0
+        [ -n "$q" ] || printf 'STREAMS READ ONLY: %s lanes hold data already; the streams of %s stay closed until fewer do, or go at the end of their grace\n' "$STREAM_LANES_MAX" "$2"
+        return 6
     fi
-    stream_lane_take "$ld"; rc=$?
+    # the restored lane's own lock, then the eviction of every open lane to the new budget
+    stream_lane_take "$ld" "${3:-}"; rc=$?
+    [ "$rc" -ne 5 ] || { stream_admit_drop; return 0; }
+    if [ "$rc" -eq 0 ]; then
+        stream_lane_drop
+        if [ -n "${3:-}" ]; then STREAM_LOCK_WAIT="$3" stream_evict_all "$root" "$2"; else stream_evict_all "$root" "$2"; fi
+        rc=$?
+    fi
+    if [ "$rc" -eq 0 ]; then
+        stream_lane_take "$ld" "${3:-}"; rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        stream_admit_drop
+        [ -n "$q" ] || printf 'STREAMS READ ONLY: the lane lock of %s or of another open lane is busy; the streams of %s stay closed; the engine opens them at a later tick\n' "$2" "$2"
+        return 4
+    fi
     rm -f "$ld/.closed"
-    [ "$rc" -ne 0 ] || stream_lane_drop
+    stream_lane_drop
     stream_admit_drop
 }
 
@@ -309,15 +377,16 @@ stream_delete_lane() {
     [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]
 }
 
-# stream_age_of STREAMFOLDER: the stream's age in seconds: meta retention.age (Nh or Nd), else 7 d
-# for log and trace, else 24 h. meta.json is the writer's own compact JSON: kind is its first key.
+# stream_age_of STREAMFOLDER: the stream's age in seconds: meta retention.age (Nh or Nd, read as
+# decimal: 08h is 8 hours), else 7 d for log and trace, else 24 h. meta.json is the writer's own
+# compact JSON: kind is its first key.
 stream_age_of() {
     local m a k
     m="$(head -c 4096 "$1/meta.json" 2>/dev/null)"
     a="$(printf '%s' "$m" | grep -o '"age":"[0-9]*[hd]"' | head -1 | tr -dc '0-9hd')"
     case "$a" in
-        *h) printf '%s' "$(( ${a%h} * 3600 ))"; return 0 ;;
-        *d) printf '%s' "$(( ${a%d} * 86400 ))"; return 0 ;;
+        [0-9]*h) printf '%s' "$(( 10#${a%h} * 3600 ))"; return 0 ;;
+        [0-9]*d) printf '%s' "$(( 10#${a%d} * 86400 ))"; return 0 ;;
     esac
     k="$(printf '%s' "$m" | grep -o '"kind":"[a-z]*"' | head -1)"
     case "$k" in *'"log"' | *'"trace"') printf '%s' "$STREAM_AGE_LOG" ;; *) printf '%s' "$STREAM_AGE_CHART" ;; esac
@@ -355,11 +424,13 @@ stream_retention() {
             continue
         fi
         if [ ! -f "$d/$lane.yaml" ]; then
-            [ -e "$ld/.closed" ] || stream_mark_closed "$d" "$lane"
+            [ -e "$ld/.closed" ] || stream_mark_closed "$d" "$lane" 0 2>/dev/null
             t="$(head -c 32 "$ld/.closed" 2>/dev/null | tr -dc '0-9')"
             [ $((nowt - ${t:-$nowt})) -lt "$STREAM_CLOSED_GRACE" ] || stream_delete_lane "$root" "$lane"
             continue
         fi
+        # an open lane with .closed: a restore that could not open its streams; try again
+        if [ -e "$ld/.closed" ] && stream_lane_check "$d" "$lane" >/dev/null; then stream_reopen "$d" "$lane" 0 quiet; fi
         if [ -e "$ld/.closed" ]; then
             t="$(head -c 32 "$ld/.closed" 2>/dev/null | tr -dc '0-9')"
             [ $((nowt - ${t:-$nowt})) -lt "$STREAM_CLOSED_GRACE" ] || stream_delete_lane "$root" "$lane"
@@ -462,16 +533,16 @@ def style: need(type == "object"; "style")
     | map_values(if fin then . elif type == "string" then .[0:16] elif type == "array" then map(select(type == "string") | .[0:16])[0:8]
                  elif type == "boolean" then . else empty end);
 def meta_rec: only(["t","v","kind","title","unit","series","y","retention","thresholds","style"]) | deep
-    | opt("kind"; need(type == "string" and ($kinds | index(.)); "kind"))
+    | opt("kind"; need(type == "string" and (. as $v | any($kinds[]; . == $v)); "kind"))
     | opt("title"; need(str(128); "size")) | opt("unit"; need(str(16); "size"))
     | opt("series"; need(type == "array" and length <= 32; "series")
           | map(need(type == "object" and (.id | str(64)); "series") | only(["id","label","color"])
-                | opt("label"; need(str(128); "series")) | opt("color"; need(tones | index(.); "series"))))
+                | opt("label"; need(str(128); "series")) | opt("color"; need(. as $v | any(tones[]; . == $v); "series"))))
     | opt("y"; need(type == "object"; "y") | only(["min","max"]) | map_values(need(fin; "y")))
     | opt("retention"; need(type == "object"; "retention") | only(["age"]) | opt("age"; need(type == "string" and test("^[0-9]{1,4}[hd]$"); "retention")))
     | opt("thresholds"; need(type == "array" and length <= 8; "thresholds")
           | map(need(type == "object"; "thresholds") | only(["gte","lte","tone"]) | opt("gte"; need(fin; "thresholds")) | opt("lte"; need(fin; "thresholds"))
-                | opt("tone"; need(tones | index(.); "thresholds"))))
+                | opt("tone"; need(. as $v | any(tones[]; . == $v); "thresholds"))))
     | opt("style"; style);
 def rec:
     .t as $t
@@ -507,8 +578,12 @@ def fromline($k):
         else error("format") end
     else error("format") end;
 ((try ($oldmeta | fromjson) catch {}) | if type == "object" then . else {} end) as $old
-| ($old.kind // "") as $okind
-| if $okind != "" and $ckind != "" and $okind != $ckind then "e\tthe kind of stream \($stream) is \($okind), not \($ckind)"
+| ($old.kind // "") as $ok0
+# a kind outside the list (an old file) is no kind: the batch sets it again
+| (if any($kinds[]; . == $ok0) then $ok0 else "" end) as $okind
+| if ($ctitle | length) > 128 then "e\t--title is at most 128 characters"
+  elif ($cunit | length) > 16 then "e\t--unit is at most 16 characters"
+  elif $okind != "" and $ckind != "" and $okind != $ckind then "e\tthe kind of stream \($stream) is \($okind), not \($ckind)"
   else
   reduce inputs as $l ({k: (if $okind != "" then $okind else $ckind end), n: 0, out: [], st: null, m: null, d: []};
       if ($l | test("^\\s*$")) then .
@@ -538,10 +613,8 @@ def fromline($k):
         else .out += [$x.r] | .k = $x.k end
       end)
   | . as $acc
-  | ($acc.out[] | "a\t" + tojson),
-    (if $acc.st != null then "s\t" + ($acc.st | tojson) else empty end),
-    ($acc.d[] | "d\t" + .),
-    (if $acc.k == "" then empty
+  # the meta first: a new stream whose meta is too large gets no record (no stream without a kind)
+  | (if $acc.k == "" then {w: null}
      else
        ($old + ($acc.m // {})
         + {v: 1, stream: $stream, kind: $acc.k}
@@ -550,20 +623,66 @@ def fromline($k):
         + (if $cage != "" then {retention: ((($old + ($acc.m // {})).retention // {}) + {age: $cage})} else {} end)
         + {created: ($old.created // $nowiso)}) as $m0
        | ({kind: $m0.kind} + ($m0 | del(.kind) | deep)) as $m
-       | if ($m | tojson | utf8bytelength) > $maxline then "d\tsize"
-         elif ($old | tojson) == ($m | tojson) then empty
-         elif ($acc.out | length) == 0 and $acc.st == null and $acc.m == null and $ctitle == "" and $cunit == "" and $cage == "" and $okind != "" then empty
-         else "m\t" + ($m | tojson) end
-     end)
+       | if ($m | tojson | utf8bytelength) > $maxline then {w: "big"}
+         elif ($old | tojson) == ($m | tojson) then {w: null}
+         elif ($acc.out | length) == 0 and $acc.st == null and $acc.m == null and $ctitle == "" and $cunit == "" and $cage == "" and $okind != "" then {w: null}
+         else {w: $m} end
+     end) as $md
+  | if $md.w == "big" and $okind == "" then
+      (($acc.out[], ($acc.st // empty)) | "d\tsize"), ($acc.d[] | "d\t" + .), "d\tsize"
+    else
+      ($acc.out[] | "a\t" + tojson),
+      (if $acc.st != null then "s\t" + ($acc.st | tojson) else empty end),
+      ($acc.d[] | "d\t" + .),
+      (if $md.w == "big" then "d\tsize" elif $md.w != null then "m\t" + ($md.w | tojson) else empty end)
+    end
   end'
 
+# stream_push_eval OLDMETA: the one jq over the batch ($in) with that meta. Fills $af (appended),
+# $sf (the last state), $mf (the meta to write), n_app, n_drop and reasons. A usage error exits 2.
+# shellcheck disable=SC2154
+stream_push_eval() {
+    jq -nRr --arg oldmeta "$1" --arg ckind "$skind" --arg ctitle "$stitle" --arg cunit "$sunit" --arg cage "$sage" \
+        --arg fmt "$sfmt" --arg level "$slevel" --arg series "$sseries" --arg stream "$sid" \
+        --argjson now "$(( $(date +%s) * 1000 ))" --arg nowiso "$(now)" --argjson maxline "$STREAM_LINE_MAX" \
+        --argjson maxrecs "$STREAM_BATCH_RECS" --argjson kinds "[\"${STREAM_KINDS// /\",\"}\"]" \
+        "$prog" <"$in" >"$out" || die "the batch could not be read (jq); nothing written" 1
+    if grep -q '^e	' "$out"; then usage "monitor.sh push: $(grep -m1 '^e	' "$out" | cut -f2-)"; fi
+    grep '^a	' "$out" | cut -f2- >"$af"
+    grep '^s	' "$out" | tail -1 | cut -f2- >"$sf"
+    grep '^m	' "$out" | tail -1 | cut -f2- >"$mf"
+    n_app="$(wc -l <"$af" | tr -d ' ')"
+    # a temporary file that could not be written (a full disk) loses records: nothing is written
+    [ "$n_app" -eq "$(grep -c '^a	' "$out")" ] && { [ -s "$sf" ] || ! grep -q '^s	' "$out"; } && { [ -s "$mf" ] || ! grep -q '^m	' "$out"; } ||
+        die "FAILED: the batch's temporary files could not be written; written before it: nothing; push again" 1
+    drops="$drops0$(grep '^d	' "$out" | cut -f2-)"
+    n_drop="$(printf '%s' "$drops" | grep -c . || true)"
+    reasons="$(printf '%s\n' "$drops" | grep . | sort | uniq -c | awk '{printf "%s%s: %s", (NR > 1 ? ", " : ""), $2, $1}')"
+}
+
+# stream_push_nothing: the answer when the batch writes nothing; exits 3 with drops, else 0
+stream_push_nothing() {
+    stream_lane_drop
+    printf 'PUSHED 0 DROPPED %s EVICTED 0%s stream %s, nothing written\n' "$n_drop" "${reasons:+ ($reasons)}" "$sid"
+    [ "$n_drop" -eq 0 ] || exit 3
+    exit 0
+}
+
+# stream_push_fail STEP: a storage step failed under the lane lock. Removes this push's temporary
+# files, frees the lock and exits 1, naming the step and what was written before it.
+stream_push_fail() {
+    rm -f "$sd/meta.json.$$.tmp" "$sd/state.json.$$.tmp" "$ld/counts.json.$$.tmp"
+    stream_lane_drop
+    die "FAILED: $1; written before it: ${wrote:-nothing}; push again" 1
+}
+
 # stream_push: monitor.sh push. Globals from monitor.sh: dir mon sid skind stitle sunit sfmt slevel
-# pvalue sseries sage (set by monitor.sh, hence SC2154). Prints the answer; exits 0 all written, 3 some dropped, 2 usage, 4 busy,
-# 6 refused.
+# pvalue sseries sage (set by monitor.sh, hence SC2154). Prints the answer; exits 0 all written,
+# 3 some dropped, 2 usage, 4 busy, 6 refused, 1 a storage step failed (FAILED names it).
 # shellcheck disable=SC2154
 stream_push() {
     local root ld sd in out af sf mf why prog n_app n_drop rc tries=0 b meas abytes grow
-    local oldm olds sz drops reasons evn
+    local oldm oldm2 olds sz drops drops0 reasons evn wrote=""
     stream_id_ok "$sid" || die "REFUSED: stream id '$sid' must match $STREAM_ID_RE (no dot, no slash)" 6
     [ -z "$skind" ] || stream_kind_ok "$skind" || usage "monitor.sh push: --kind is one of: $STREAM_KINDS"
     case "$sfmt" in json | lines) ;; *) usage "monitor.sh push: --format json|lines" ;; esac
@@ -574,7 +693,7 @@ stream_push() {
     in="$(mktemp "${TMPDIR:-/tmp}/stream-in.XXXXXX")" || die "no temporary file" 1
     out="$in.out" af="$in.a" sf="$in.s" mf="$in.m"
     trap 'stream_drop_all; rm -f "$in" "$out" "$af" "$sf" "$mf"' EXIT
-    drops=""
+    drops0=""
     if [ -n "$pvalue" ]; then
         case "${skind:-line}" in
             gauge) sfmt=json; jq -nc --arg v "$pvalue" '{t: "gauge", v: ($v | tonumber? // null)}' >"$in" ;;
@@ -586,30 +705,15 @@ stream_push() {
         if [ "$(stream_size "$in")" -gt "$STREAM_BATCH_BYTES" ]; then
             head -c "$STREAM_BATCH_BYTES" "$in" >"$out" && mv -f "$out" "$in"
             [ "$(tail -c 1 "$in" | wc -l | tr -d ' ')" -eq 1 ] || { sed '$d' "$in" >"$out" && mv -f "$out" "$in"; }
-            drops="batch"$'\n'
+            drops0="batch"$'\n'
         fi
     fi
-    oldm="$(head -c "$STREAM_LINE_MAX" "$sd/meta.json" 2>/dev/null)"
     # the mask of src/probe.sh, joined by prefix and suffix (a ${x/p/r} would read & in it)
     prog="${STREAM_PUSH_JQ%%MASK_JQ*}$PROBE_MASK_JQ${STREAM_PUSH_JQ#*MASK_JQ}"
-    jq -nRr --arg oldmeta "$oldm" --arg ckind "$skind" --arg ctitle "$stitle" --arg cunit "$sunit" --arg cage "$sage" \
-        --arg fmt "$sfmt" --arg level "$slevel" --arg series "$sseries" --arg stream "$sid" \
-        --argjson now "$(( $(date +%s) * 1000 ))" --arg nowiso "$(now)" --argjson maxline "$STREAM_LINE_MAX" \
-        --argjson maxrecs "$STREAM_BATCH_RECS" --argjson kinds "$(printf '%s' "$STREAM_KINDS" | jq -Rc 'split(" ")')" \
-        "$prog" <"$in" >"$out" || die "the batch could not be read (jq)" 1
-    if grep -q '^e	' "$out"; then usage "monitor.sh push: $(grep -m1 '^e	' "$out" | cut -f2-)"; fi
-    grep '^a	' "$out" | cut -f2- >"$af"
-    grep '^s	' "$out" | tail -1 | cut -f2- >"$sf"
-    grep '^m	' "$out" | tail -1 | cut -f2- >"$mf"
-    drops="$drops$(grep '^d	' "$out" | cut -f2-)"
-    n_app="$(wc -l <"$af" | tr -d ' ')"
-    n_drop="$(printf '%s' "$drops" | grep -c . || true)"
-    reasons="$(printf '%s\n' "$drops" | grep . | sort | uniq -c | awk '{printf "%s%s: %s", (NR > 1 ? ", " : ""), $2, $1}')"
-    if [ "$n_app" -eq 0 ] && [ ! -s "$sf" ] && [ ! -s "$mf" ]; then
-        printf 'PUSHED 0 DROPPED %s EVICTED 0%s stream %s, nothing written\n' "$n_drop" "${reasons:+ ($reasons)}" "$sid"
-        [ "$n_drop" -eq 0 ] || exit 3
-        exit 0
-    fi
+    # a first read without a lock: a batch that writes nothing admits no lane
+    oldm="$(head -c "$STREAM_LINE_MAX" "$sd/meta.json" 2>/dev/null)"
+    stream_push_eval "$oldm"
+    [ "$n_app" -gt 0 ] || [ -s "$sf" ] || [ -s "$mf" ] || stream_push_nothing
     # point 0, admission; point 1, the lane lock and the re-check
     while :; do
         if [ ! -d "$ld" ]; then
@@ -619,7 +723,8 @@ stream_push() {
             case "$rc" in
                 0) ;;
                 6) die "REFUSED: lane limit: $STREAM_LANES_MAX lanes hold data (monitor.sh streams --drop S on another lane, or wait for a closed lane's grace)" 6 ;;
-                *) die "BUSY: the admission lock stays busy; nothing written, push again" 4 ;;
+                1) die "FAILED: evict (an open lane could not be made to fit the new budget); written before it: nothing; push again" 1 ;;
+                *) die "BUSY: the admission lock or a lane lock stays busy; nothing written, push again" 4 ;;
             esac
         fi
         stream_stop_at pre-lane
@@ -635,6 +740,14 @@ stream_push() {
         [ ! -e "$ld/.closed" ] || { stream_lane_drop; die "REFUSED: lane closed ($mon): its streams are read only" 6; }
         break
     done
+    # the meta again, under the lock: another push may have made the stream or changed its meta
+    # since the first read; the batch is checked again against what is on disk now
+    oldm2="$(head -c "$STREAM_LINE_MAX" "$sd/meta.json" 2>/dev/null)"
+    if [ "$oldm2" != "$oldm" ]; then
+        oldm="$oldm2"
+        stream_push_eval "$oldm"
+        [ "$n_app" -gt 0 ] || [ -s "$sf" ] || [ -s "$mf" ] || stream_push_nothing
+    fi
     b="$(stream_budget "$root")"
     stream_repair "$ld" "$sid"
     STREAM_EVICTED=""
@@ -648,7 +761,7 @@ stream_push() {
         if [ -n "$idle" ] && [ $(( $(date +%s) - it )) -ge "$STREAM_IDLE" ]; then
             sz="$(stream_measure "$ld/s/$idle")"
             STREAM_EVICTED="$idle	$(cat "$ld/s/$idle"/*.jsonl 2>/dev/null | wc -l | tr -d ' ')	$sz"$'\n'
-            rm -rf "${ld:?}/s/$idle"
+            stream_io evict rm -rf "${ld:?}/s/$idle" && [ ! -e "$ld/s/$idle" ] || stream_push_fail "evict (stream $idle)"
         else
             stream_lane_drop
             die "REFUSED: stream cap: lane $mon has $STREAM_COUNT_MAX streams, none idle for 1 h; drop one: monitor.sh streams --monitor $mon --drop S" 6
@@ -659,35 +772,39 @@ stream_push() {
     grow=0
     if [ -s "$sf" ]; then sz="$(stream_size "$sf")"; [ "$sz" -le "$olds" ] || grow=$((grow + sz - olds)); fi
     if [ -s "$mf" ]; then sz="$(stream_size "$mf")"; [ "$sz" -le "${#oldm}" ] || grow=$((grow + sz - ${#oldm})); fi
-    stream_evict "$ld" "$b" $((abytes + grow + STREAM_RESERVE))
+    stream_evict "$ld" "$b" $((abytes + grow + STREAM_RESERVE)) || stream_push_fail "evict (the lane folder stays over its budget of $b bytes)"
     # rotation
     if [ -f "$sd/active.jsonl" ] && [ $(( $(stream_size "$sd/active.jsonl") + abytes )) -gt "$STREAM_FILE_MAX" ]; then
-        rm -f "$sd/old.jsonl"
-        mv -f "$sd/active.jsonl" "$sd/old.jsonl"
+        stream_io rotate rm -f "$sd/old.jsonl" && stream_io rotate mv -f "$sd/active.jsonl" "$sd/old.jsonl" ||
+            stream_push_fail "rotate (active.jsonl to old.jsonl)"
         stream_stop_at rotate
     fi
-    mkdir -p "$sd"
+    stream_io mkdir mkdir -p "$sd" || stream_push_fail "mkdir (the folder of stream $sid)"
     if [ -s "$mf" ]; then
         if [ "${HERDR_GRAPH_STREAM_STOP_AT:-}" = meta-tmp-mid ]; then head -c 10 "$mf" >"$sd/meta.json.$$.tmp"; stream_stop_at meta-tmp-mid; fi
-        cp "$mf" "$sd/meta.json.$$.tmp"
+        stream_io meta-tmp cp "$mf" "$sd/meta.json.$$.tmp" || stream_push_fail "meta-tmp (meta.json)"
         stream_stop_at meta-tmp
-        mv -f "$sd/meta.json.$$.tmp" "$sd/meta.json"
+        stream_io meta-rename mv -f "$sd/meta.json.$$.tmp" "$sd/meta.json" || stream_push_fail "meta-rename (meta.json)"
+        wrote="meta.json"
         stream_stop_at meta-rename
     fi
     if [ "$abytes" -gt 0 ]; then
         if [ "${HERDR_GRAPH_STREAM_STOP_AT:-}" = append-mid ]; then head -c $((abytes / 2 + 1)) "$af" >>"$sd/active.jsonl"; stream_stop_at append-mid; fi
-        cat "$af" >>"$sd/active.jsonl"
+        # a failed append may leave a cut line: the next push or the engine's pass ends it
+        stream_io append cat "$af" >>"$sd/active.jsonl" || stream_push_fail "append (active.jsonl; the records may be cut)"
+        wrote="${wrote:+$wrote, }$n_app records"
         stream_stop_at append
     fi
     if [ -s "$sf" ]; then
         if [ "${HERDR_GRAPH_STREAM_STOP_AT:-}" = state-tmp-mid ]; then head -c 10 "$sf" >"$sd/state.json.$$.tmp"; stream_stop_at state-tmp-mid; fi
-        cp "$sf" "$sd/state.json.$$.tmp"
+        stream_io state-tmp cp "$sf" "$sd/state.json.$$.tmp" || stream_push_fail "state-tmp (state.json)"
         stream_stop_at state-tmp
-        mv -f "$sd/state.json.$$.tmp" "$sd/state.json"
+        stream_io state-rename mv -f "$sd/state.json.$$.tmp" "$sd/state.json" || stream_push_fail "state-rename (state.json)"
+        wrote="${wrote:+$wrote, }state.json"
         stream_stop_at state-rename
     fi
     if [ "${HERDR_GRAPH_STREAM_STOP_AT:-}" = counts-tmp-mid ]; then printf '{"x' >"$ld/counts.json.$$.tmp"; stream_stop_at counts-tmp-mid; fi
-    stream_counts "$ld" "$sid" "$n_drop" 0
+    stream_counts "$ld" "$sid" "$n_drop" 0 || stream_push_fail "counts (counts.json, the display counters)"
     evn="$(printf '%s' "$STREAM_EVICTED" | awk -F '\t' '{s += $2} END {printf "%d", s}')"
     meas="$(stream_measure "$ld")"
     stream_lane_drop

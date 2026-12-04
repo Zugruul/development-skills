@@ -175,7 +175,7 @@ monitor.sh streams --monitor M --drop S
 
 - stdin holds one record a line. `--format lines` reads plain text: a log stream makes each line a log record (`--level`); a chart stream reads `V` or `series=V series=V`. `--value` pushes one point with no stdin.
 - The answer: `PUSHED n DROPPED m EVICTED k (why: n, ...) stream S, lane <bytes> of <budget> bytes`.
-- Exit codes: 0 all written, 3 some records dropped, 2 usage, 4 a lock stayed busy for 10 s (nothing written; push again), 6 refused.
+- Exit codes: 0 all written, 3 some records dropped, 2 usage (also a `--title` over 128 characters or a `--unit` over 16), 4 a lock stayed busy for 10 s (nothing written; push again), 6 refused, 1 a storage step failed: `FAILED: <step>; written before it: <what>; push again` (a full disk; the push removes its temporary files, and a cut line is ended by the next push or the engine).
 - Refused (exit 6): a lane that is no monitor lane, a closed or renamed lane, a bad stream id, a 33rd stream when no stream was idle for 1 h, a 65th lane with data.
 - Only a monitor lane pushes. A push writes no lane file, takes no tick lock and runs no tick.
 
@@ -229,7 +229,9 @@ One JSON object a line. `t` is the type. `ts` is epoch milliseconds or RFC 3339 
 
 **Eviction.** Under the lane lock, the writer measures the whole lane folder from disk. While its bytes, the batch and a 32 KiB reserve pass `B`, it deletes one JSONL file of the stream with the most JSONL bytes (`old.jsonl` first). The evicted records are counted in `counts.json`.
 
-**Admission.** A lane's first push takes `streams/.admit.lock/`, counts the open lanes and makes the lane folder as one step. The lock order is the admission lock, then a lane lock; nobody takes the admission lock while holding a lane lock.
+**Admission.** A lane's first push takes `streams/.admit.lock/`, counts the open lanes and makes the lane folder as one step. Under the same lock every open lane is evicted, under its lane lock, to the budget of the new count, before the new lane writes: the open lanes never pass 128 MiB together. A restore does the same before it opens a lane again. The lock order is the admission lock, then a lane lock; nobody takes the admission lock while holding a lane lock.
+
+**The meta under the lock.** The writer reads `meta.json` again under the lane lock and checks the batch against it, so two pushes never set two kinds or lose a meta change. A new stream whose meta would pass 4 KiB writes nothing: no stream exists without its kind.
 
 **Stopped writers.** Every write is one atomic step: an append, or a temporary file and a rename. The next push repairs what a stopped writer left: it removes temporary files of dead writers and ends a cut line with a newline (the pane skips that line).
 
@@ -238,10 +240,10 @@ One JSON object a line. `t` is the type. `ts` is epoch milliseconds or RFC 3339 
 The engine runs one pass a tick, inside the tick budget, under each lane's lock (a busy lane waits for the next tick):
 
 - It repairs the lane, as a push does.
-- An `old.jsonl` older than the stream's age is deleted. A stream whose newest file is older than its age is deleted. The age is `meta.retention.age`, else 24 h, or 7 d for `log` and `trace`.
+- An `old.jsonl` older than the stream's age is deleted. A stream whose newest file is older than its age is deleted. The age is `meta.retention.age` (read as decimal: `08h` is 8 hours), else 24 h, or 7 d for `log` and `trace`.
 - Each open lane is evicted to its budget `B`.
 - A DONE lane keeps its streams.
-- At the close, the lane's folder gets `.closed`: its streams are read only and leave the open count. The folder goes 24 h after the close, sooner when `streams/` passes 128 MiB. `restore.sh` deletes `.closed` while fewer than 64 lanes hold data.
+- At the close, the lane's folder gets `.closed`: its streams are read only and leave the open count. The folder goes 24 h after the close, sooner when `streams/` passes 128 MiB. The marker is written and deleted only with the admission lock and the lane lock held. A lock busy past 10 s leaves the streams as they were and prints one line (`STREAMS OPEN`, `STREAMS READ ONLY`); the engine's pass tries again each tick. `restore.sh` deletes `.closed` while fewer than 64 lanes hold data; past that, the engine opens them when fewer do, or they go at the end of their grace.
 - `lane.sh rename` moves the folder; it refuses when a folder of the new name exists.
 - An open lane folder with no stream for 1 h, and a folder of no lane after 24 h, are deleted.
 
