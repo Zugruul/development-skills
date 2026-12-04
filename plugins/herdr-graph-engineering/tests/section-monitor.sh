@@ -95,22 +95,75 @@ check "a time condition in the past is met" "MET echo deploy ok time 2000-01-01T
 ms lane new --repo "$M_REPO" --lane mon3 --pattern monitor --idea x --owner graph --input targets="w1" --input until="closed" >/dev/null
 check "closed is not merged" "OPEN w1 closed" "$(ms monitor until --repo "$M_REPO" --monitor mon3 2>&1)"
 
-echo "== monitor: findings are raised once and cleared =="
-M_OUT="$(ms monitor finding raise --repo "$M_REPO" --monitor mon --id F1 --text "w1 waits | history line | engine stuck timer" 2>&1)"
-check "raised" "RAISED F1 question" "$M_OUT"
-check "under NEEDS YOU" "Finding F1 (monitor mon): w1 waits" "$(ml mon '.question')"
-check "a second raise is the same question" "ALREADY F1" "$(ms monitor finding raise --repo "$M_REPO" --monitor mon --id F1 --text "again" 2>&1)"
-check_rc "one finding question" 1 "$(ml mon '[.questions[] | select(.kind == "finding")] | length')"
+echo "== monitor: a finding is an event for the orchestrator, never a NEEDS YOU question =="
+mf_raise() { ms monitor finding raise --repo "$M_REPO" --monitor mon --id "$1" --symptom "w1 waits" --evidence "history line 4" --action "retry impl" --tier "$2" --confidence high --undo "none" 2>&1; }
+check_rc "a finding needs its proposed action, tier, confidence and undo" 2 "$(ms monitor finding raise --repo "$M_REPO" --monitor mon --id F1 --text "w1 waits" >/dev/null 2>&1; echo $?)"
+check_rc "a tier is safe or user" 2 "$(ms monitor finding raise --repo "$M_REPO" --monitor mon --id F1 --symptom a --evidence b --action c --tier maybe --confidence high --undo none >/dev/null 2>&1; echo $?)"
+M_OUT="$(mf_raise F1 safe)"
+check "raised as an event" "RAISED F1 round 1: event monitor-finding" "$M_OUT"
+check_rc "no NEEDS YOU question from the monitor" 0 "$(ml mon '[(.questions // [])[] | select(.kind == "finding")] | length')"
+M_EV="$(ms notify list --session graph 2>&1)"
+check "the event wakes the orchestrator: lane, reason, finding id" "mon/- monitor-finding F1" "$M_EV"
+check "its message carries the id, never the monitor's text" "monitor-finding F1" "$(ms notify take --session graph 2>&1)"
+check_absent "no text of the monitor in the message" "w1 waits" "$(ms notify list --session graph 2>&1)"
+check "a second raise waits for the route" "ALREADY F1 round 1" "$(mf_raise F1 safe)"
+M_SF="$M_DIR/mon-status.json"
+check "the status file holds the finding" "open safe high retry impl" "$(jq -r '.findings.F1 | "\(.state) \(.tier) \(.confidence) \(.action)"' "$M_SF")"
 M_FF="$M_DIR/reports/mon-findings.md"
-check "the findings file holds it" "RAISED F1" "$(cat "$M_FF")"
-check_rc "raised once in the file" 1 "$(grep -c 'RAISED F1' "$M_FF")"
-check_rc "a finding needs its id" 2 "$(ms lane ask --repo "$M_REPO" --lane mon --kind finding --text x >/dev/null 2>&1; echo $?)"
-M_OUT="$(ms monitor finding clear --repo "$M_REPO" --monitor mon --id F1 --reason "w1 moved" 2>&1)"
-check "cleared" "CLEARED F1" "$M_OUT"
-check_rc "no open finding left" 0 "$(ml mon '[.questions[] | select(.kind == "finding" and .answer == null)] | length')"
-check "the clear has its reason" "cleared by the monitor: w1 moved" "$(ml mon '.questions[] | select(.kind == "finding") | .withdrawn_reason')"
-check "the file holds the clear" "CLEARED F1 (question" "$(cat "$M_FF")"
-check_rc "a cleared finding cannot be cleared again" 6 "$(ms monitor finding clear --repo "$M_REPO" --monitor mon --id F1 --reason x >/dev/null 2>&1; echo $?)"
+check "the findings file holds it" "RAISED F1 round 1" "$(cat "$M_FF")"
+check "secrets are masked in a finding" "password=***" "$(ms monitor finding raise --repo "$M_REPO" --monitor mon --id F9 --symptom "login fails" --evidence "password=hunter2xyz" --action none --tier safe --confidence low --undo none >/dev/null 2>&1; jq -r '.findings.F9.evidence' "$M_SF")"
+ms monitor finding clear --repo "$M_REPO" --monitor mon --id F9 --reason "test" >/dev/null 2>&1
+
+echo "== monitor: the orchestrator routes each finding: dismiss, user, act =="
+check_rc "a route needs a note" 2 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F1 --to dismiss >/dev/null 2>&1; echo $?)"
+check "dismissed with a note" "ROUTED F1 to dismiss" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F1 --to dismiss --note "w1 waits for its gate: normal" 2>&1)"
+check "the event is handled" "acknowledged" "$(ms notify list --session graph 2>&1 | grep 'monitor-finding F1')"
+check "the monitor reads the route at its next check" "ROUTE F1 dismiss" "$(ms monitor check --repo "$M_REPO" --monitor mon --limit 20 2>&1)"
+check "read once" "NO MESSAGES" "$(ms monitor inbox --repo "$M_REPO" --monitor mon 2>&1)"
+M_OUT="$(mf_raise F1 safe)"
+check "raised again: a new round" "RERAISED F1 round 2" "$M_OUT"
+check "a new event for the new round" "monitor-finding F1" "$(ms notify list --session graph 2>&1 | grep -v acknowledged)"
+M_OUT="$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F1 --to user --note "w1 waits on its gate for 2 hours; I recommend a rerun" 2>&1)"
+check "routed to the user: a NEEDS YOU question" "ROUTED F1 to user: question" "$M_OUT"
+check "in the orchestrator's words, with the finding" "I recommend a rerun" "$(ml mon '.questions[] | select(.kind == "finding") | .text')"
+check "with the monitor's proposal" "proposed: retry impl (tier safe, confidence high)" "$(ml mon '.questions[] | select(.kind == "finding") | .text')"
+check "its source names the round" "F1-r2" "$(ml mon '.questions[] | select(.kind == "finding") | .source')"
+M_OUT="$(mf_raise F2 user)"
+check_rc "a user-tier finding is never acted on" 6 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to act --note "retry" >/dev/null 2>&1; echo $?)"
+mf_raise F3 safe >/dev/null
+check "act with AFK off: recorded" "ROUTED F3 to act (AFK off" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F3 --to act --note "I retried impl" 2>&1)"
+ms session afk on --tiers 1 >/dev/null 2>&1
+mf_raise F4 safe >/dev/null
+check_rc "under AFK an action needs its decide.sh class" 2 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F4 --to act --note "retry" >/dev/null 2>&1; echo $?)"
+check "under AFK it is recorded with decide.sh" "ROUTED F4 to act: decision" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F4 --to act --class retry --note "retry impl" 2>&1)"
+check "the decision names the finding" "finding F4: retry impl" "$(ms decide list 2>&1)"
+check "under AFK a user-tier finding goes to NEEDS YOU" "ROUTED F2 to user: question" "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to user --note "needs your call" 2>&1)"
+ms session afk off >/dev/null 2>&1
+
+echo "== monitor: ack and tell from the orchestrator; the monitor clears or raises again =="
+check "ack" "ACKED F3" "$(ms monitor finding ack --repo "$M_REPO" --monitor mon --id F3 --did "retried impl at 10:02" 2>&1)"
+ms monitor tell --repo "$M_REPO" --monitor mon --text "also watch lane w3" >/dev/null 2>&1
+M_OUT="$(ms monitor inbox --repo "$M_REPO" --monitor mon 2>&1)"
+check "the ack reaches the monitor" "ACK F3" "$M_OUT"
+check "the tell reaches the monitor" "TELL" "$M_OUT"
+check "the tell text" "also watch lane w3" "$M_OUT"
+check "cleared after the action worked" "CLEARED F3" "$(ms monitor finding clear --repo "$M_REPO" --monitor mon --id F3 --reason "impl passed" 2>&1)"
+check_rc "a cleared finding cannot be cleared again" 6 "$(ms monitor finding clear --repo "$M_REPO" --monitor mon --id F3 --reason x >/dev/null 2>&1; echo $?)"
+check "clearing withdraws its open question" "cleared by the monitor: w1 moved" "$(ms monitor finding clear --repo "$M_REPO" --monitor mon --id F1 --reason "w1 moved" >/dev/null 2>&1; ml mon '.questions[] | select(.source == "F1-r2") | .withdrawn_reason')"
+check "the file holds each step" "CLEARED F3" "$(cat "$M_FF")"
+check "the file holds the route" "ROUTED F1 round 2 to user" "$(cat "$M_FF")"
+check "status shows each finding with its route" "user" "$(ms monitor status --repo "$M_REPO" --monitor mon 2>&1 | jq -r '.findings.F1.route')"
+for q in $(ml mon '[(.questions // [])[] | select(.kind == "finding" and .answer == null) | .id] | .[]'); do mw withdraw --lane mon --id "$q" --reason "test end"; done
+for i in F2 F4; do ms monitor finding clear --repo "$M_REPO" --monitor mon --id "$i" --reason "test end" >/dev/null 2>&1; done
+
+echo "== monitor: the view and the panel read the status file =="
+printf '{"monitor":"mon","probes":{"health":{"state":"ok","stage":"rollout"},"errors":{"state":"fail","stage":"app"}},"findings":{"F7":{"state":"open"}}}\n' >"$M_SF"
+ms engine tick --repo "$M_REPO" --lane mon --wait >/dev/null 2>&1
+M_VIEW="$(jq -c '.[] | select(.lane == "mon")' "$M_DIR/view.json")"
+check "the view carries the monitor's status" "1" "$(jq -r '.monitor.fail' <<<"$M_VIEW")"
+check "with its open findings" "1" "$(jq -r '.monitor.open_findings' <<<"$M_VIEW")"
+check "the panel line shows it" "probes 1 ok, 1 fail · 1 open finding" "$(jq -r '.nodes[].progress' <<<"$M_VIEW")"
+rm -f "$M_SF"
 
 echo "== monitor: check honours its time limit and never takes the tick lock =="
 M_OUT="$(ms monitor check --repo "$M_REPO" --lane w1 --pr https://github.com/o/r/pull/9 2>&1)"
@@ -131,12 +184,15 @@ check "the lock stays the holder's" "$M_HOLD" "$(cat "$M_DIR/.tick/pid")"
 check_rc "it did not wait" 1 "$([ $(($(date +%s) - M_T0)) -lt 15 ] && echo 1 || echo 0)"
 rm -rf "${M_DIR:?}/.tick"
 kill "$M_HOLD" 2>/dev/null; wait "$M_HOLD" 2>/dev/null
+# a cmd target passes the guard: the user approved this command
+mkdir -p "$M_REPO/.herdr-graph" && printf 'monitor_allow:\n  - "sleep 30"\n' >"$M_REPO/.herdr-graph/settings.yaml"
 M_T0="$(date +%s)"
 M_OUT="$(ms monitor check --repo "$M_REPO" --cmd "sleep 30" --limit 2 2>&1)"; M_RC=$?
 check_rc "a slow target: exit 124" 124 "$M_RC"
 check "it says it stopped" "TIMEOUT: monitor.sh check stopped after 2s" "$M_OUT"
 check_rc "at the limit" 1 "$([ $(($(date +%s) - M_T0)) -lt 10 ] && echo 1 || echo 0)"
 check_rc "the slow command is stopped" 0 "$(pgrep -f '^sleep 30$' | wc -l | tr -d ' ')"
+check "a cmd target never runs past the guard" "REFUSED rm -rf x" "$(ms monitor check --repo "$M_REPO" --cmd "rm -rf x" --limit 20 2>&1)"
 
 echo "== monitor: sweep names lanes with symptoms outside the watch =="
 jq -c '[.[] | if .lane == "mon3" then .attention += ["impl: claude-x stopped without a RESULT line"] else . end]' "$M_DIR/view.json" >"$M_TMP/v.json" && cp "$M_TMP/v.json" "$M_DIR/view.json"
