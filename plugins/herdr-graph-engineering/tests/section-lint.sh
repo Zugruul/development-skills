@@ -128,6 +128,28 @@ done
 found="$(find "$PLUGIN/scripts" "$PLUGIN/tests/fixtures/stub-herdr" -type f \( -name '*.sh' -o -name herdr \) -print0 | while IFS= read -r -d '' f; do bash4 /dev/null "$f"; done)"
 check_rc "no bash-4-only syntax in the scripts" 0 "${#found}"
 [[ -n "$found" ]] && echo "     $found"
+# F14: under set -u, bash 3.2 stops at "${a[@]}" of an empty array (unbound variable). Every array
+# expansion in the scripts is written ${a[@]+"${a[@]}"}, the same text on bash 4 and later.
+unguarded() { grep -nE '(^|[^+])"\$\{[A-Za-z_][A-Za-z0-9_]*\[@\]\}"' "$@" | grep -vE '^([^:]*:)?[0-9]+:[[:space:]]*#'; }
+# shellcheck disable=SC2016
+for s in 'cmd "${args[@]}"' 'for f in "${fs[@]}"; do'; do
+    check_rc "the array check refuses: $s" 0 "$(unguarded <<<"$s" >/dev/null; echo $?)"
+done
+# shellcheck disable=SC2016
+for s in 'cmd ${args[@]+"${args[@]}"}' 'echo "${#a[@]}" "${!a[@]}" "$@"' '# "${a[@]}"'; do
+    check_rc "the array check allows: $s" 1 "$(unguarded <<<"$s" >/dev/null; echo $?)"
+done
+found="$(find "$PLUGIN/scripts" -type f -name '*.sh' -print0 | while IFS= read -r -d '' f; do unguarded /dev/null "$f"; done)"
+check_eq "no unguarded array expansion in the scripts (bash 3.2 with set -u)" "" "$found"
+# F15: bash 3.2 has no BASHPID; self_pid (src/lockid.sh) gives a subshell's own pid there too
+# shellcheck disable=SC2016
+check_eq "BASHPID is read only by self_pid" "" "$(grep -rn 'BASHPID' "$PLUGIN/scripts" | grep -v '^[^:]*src/lockid.sh:' | grep -vE ':[0-9]+:[[:space:]]*#')"
+# shellcheck disable=SC2016
+LINT_SP="$(mktemp)"
+sp="$(bash -c 'unset BASHPID; . "$1/scripts/src/common.sh"; ( self_pid; sh -c "echo \$PPID" >"$2"; echo "$SELF_PID $$" )' _ "$PLUGIN" "$LINT_SP")"
+check_eq "without BASHPID, self_pid in a subshell is that subshell's pid" "$(cat "$LINT_SP" 2>/dev/null)" "${sp%% *}"
+check "and not the top shell's" "differs" "$([ -n "${sp%% *}" ] && [ "${sp%% *}" != "${sp##* }" ] && echo differs || echo "same: $sp")"
+rm -f "$LINT_SP"
 
 echo "== lint: the fast pattern =="
 fast="$PLUGIN/patterns/fast.yaml"

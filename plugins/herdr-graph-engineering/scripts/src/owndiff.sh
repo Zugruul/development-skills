@@ -65,7 +65,7 @@ plugin_log() {
     local repo="$1" plugin="$4" revs=("$2..$3") x list c s paths
     shift 4
     for x in "$@"; do revs+=("^$x"); done
-    list="$(git -C "$repo" log --format='%H %s' "${revs[@]}" --)" || return 1
+    list="$(git -C "$repo" log --format='%H %s' ${revs[@]+"${revs[@]}"} --)" || return 1
     while read -r c s; do
         [ -n "$c" ] || continue
         paths="$(own_paths "$repo" "$c" "plugins/$plugin")" || return 1
@@ -101,16 +101,16 @@ own_diff() { # repo, base, commit, context lines of other files
     local repo="$1" fork files path body
     local opts=(--no-renames --no-ext-diff --no-textconv --no-color)
     fork="$(git -C "$repo" merge-base "$2" "$3")" || return 1
-    files="$(git -C "$repo" -c core.quotePath=false diff "${opts[@]}" --name-only "$fork" "$3")" || return 1
+    files="$(git -C "$repo" -c core.quotePath=false diff ${opts[@]+"${opts[@]}"} --name-only "$fork" "$3")" || return 1
     while IFS= read -r path; do
         [ -n "$path" ] || continue
         [[ ! "$path" =~ $CHANGELOG_RE ]] || continue
         if [[ "$path" =~ $VERSION_FILE_RE ]]; then
-            body="$(git -C "$repo" --literal-pathspecs diff "${opts[@]}" -U0 "$fork" "$3" -- "$path")" || return 1
+            body="$(git -C "$repo" --literal-pathspecs diff ${opts[@]+"${opts[@]}"} -U0 "$fork" "$3" -- "$path")" || return 1
             body="$(awk '/^diff / {head = 1} /^@@/ {head = 0; next} head && /^(old mode|new mode|new file|deleted file)/ {print} !head && /^[+-]/' <<<"$body" |
                 grep -vE "$VERSION_LINE_RE")"
         else
-            body="$(git -C "$repo" --literal-pathspecs diff "${opts[@]}" "-U$4" --binary --full-index "$fork" "$3" -- "$path")" || return 1
+            body="$(git -C "$repo" --literal-pathspecs diff ${opts[@]+"${opts[@]}"} "-U$4" --binary --full-index "$fork" "$3" -- "$path")" || return 1
             body="$(sed -e '/^index /d' -e 's/^@@ .*/@@/' <<<"$body")"
         fi
         [ -z "$body" ] || printf '== %s\n%s\n' "$path" "$body"

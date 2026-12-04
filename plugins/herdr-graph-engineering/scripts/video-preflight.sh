@@ -61,5 +61,5 @@ fi
 named="$(sed -n 's/.* downloaded to \(.*\)$/\1/p' <<<"$out" | tail -1)"
 dirs=()
 while IFS= read -r d; do dirs+=("$d"); done < <(cache_dirs)
-bin="$(find_ffmpeg "$named" "${dirs[@]}")" || unavailable "ffmpeg binary not found after 'playwright install ffmpeg'"
+bin="$(find_ffmpeg "$named" ${dirs[@]+"${dirs[@]}"})" || unavailable "ffmpeg binary not found after 'playwright install ffmpeg'"
 printf 'VIDEO READY %s\n' "$bin"

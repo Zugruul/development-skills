@@ -118,63 +118,9 @@ lane_file() { # repo dir, lane
     printf '%s/%s.yaml\n' "$(lane_dir "$1")" "$2"
 }
 
-# A lock is a folder (mkdir is atomic everywhere) holding the owner's pid.
-# A lock whose process is gone is stale and is taken over. Only the holder of the guard folder
-# <lock>.reap removes a stale lock. A waiter gives up after about 10 s on one holder; each new
-# holder starts the count again.
-LOCK_DIR=""
-# For diagnosis only: with HERDR_GRAPH_LOCK_TRACE=FILE, each lock event is a line appended to
-# FILE, so the line order is the event order. "acquired" is written after the lock is taken and
-# "releasing" and "removing-stale" before it is removed: two "acquired" lines for one folder
-# with neither between them are two holders. Builtins only, to change the timing little.
-lock_trace() { # event [detail]
-    [ -n "${HERDR_GRAPH_LOCK_TRACE:-}" ] || return 0
-    printf '%s pid=%s lock=%s%s\n' "$1" "$$" "$LOCK_DIR" "${2:+ $2}" 2>/dev/null >>"$HERDR_GRAPH_LOCK_TRACE" || true
-}
-
-# lock_reap LOCK: remove LOCK when its holder is gone; 0 when it did. Its pid is not alive, or it
-# has no pid file and is older than 2 min (the holder died between mkdir and writing its pid).
-# Only the holder of the guard folder LOCK.reap removes: it reads the owner again first, since the
-# first read may be old and the lock a live process's by now.
-lock_reap() { # lock folder
-    local l="$1" pid
-    pid="$(cat "$l/pid" 2>/dev/null)"
-    if [ -n "$pid" ]; then
-        ! kill -0 "$pid" 2>/dev/null || return 1
-    else
-        [ -n "$(find "$l" -maxdepth 0 -mmin +2 2>/dev/null)" ] || return 1
-    fi
-    if ! mkdir "$l.reap" 2>/dev/null; then
-        reap_guard_stale "$l.reap" && mkdir "$l.reap" 2>/dev/null || return 1
-    fi
-    printf '%s\n' "$$" >"$l.reap/pid" 2>/dev/null
-    if [ "$(cat "$l/pid" 2>/dev/null)" = "$pid" ]; then
-        LOCK_DIR="${LOCK_DIR:-$l}" lock_trace removing-stale "owner=${pid:-none}"
-        rm -rf "$l"
-        rm -rf "${l:?}.reap"
-        return 0
-    fi
-    rm -rf "${l:?}.reap"
-    return 1
-}
-
-# reap_guard_stale GUARD: 0 when it removed a guard folder (LOCK.reap) whose reaper is gone, so a
-# killed reaper never blocks the stale rule for good. Its pid is not alive, or it has no pid and is
-# older than 10 s (a reaper holds it for a few milliseconds). The guard is renamed first (one
-# rename wins), then removed.
-reap_guard_stale() { # guard folder
-    local g="$1" p="" t
-    { read -r p <"$g/pid"; } 2>/dev/null
-    if [ -n "$p" ]; then
-        ! kill -0 "$p" 2>/dev/null || return 1
-    else
-        t="$(stat -c %Y "$g" 2>/dev/null || stat -f %m "$g" 2>/dev/null)" || return 1
-        case "$t" in '' | *[!0-9]*) return 1 ;; esac
-        [ $(($(date +%s) - t)) -gt 10 ] || return 1
-    fi
-    mv "$g" "$g.stale.$$" 2>/dev/null || return 1
-    rm -rf "${g:?}.stale.$$"
-}
+# The lock folders' owner rules (pid, identity, the stale rule): src/lockid.sh
+# shellcheck source-path=SCRIPTDIR source=lockid.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lockid.sh"
 
 lock() { # repo dir
     lock_in "$(lane_dir "$1")"
@@ -195,7 +141,7 @@ lock_in() { # folder: take the lock folder inside it
         fi
         sleep 0.1
     done
-    printf '%s\n' "$$" >"$LOCK_DIR/pid"
+    lock_pid_write "$LOCK_DIR"
     lock_trace acquired
     trap 'unlock; exit_hook' EXIT
 }
@@ -588,4 +534,28 @@ newest_scripts() {
         fi
     done
     printf '%s\n' "$best"
+}
+
+# lane_fields LANE-JSON: the scalar fields a tick step reads again and again (.lane, .state // "",
+# .owner // ""), in one jq, kept in LF_LANE, LF_STATE and LF_OWNER while the text is the same (call
+# it in the shell that reads them: a command substitution keeps nothing). The values are what
+# `jq -r` gives for each field alone.
+LF_TEXT="" LF_LANE="" LF_STATE="" LF_OWNER=""
+lane_fields() {
+    [ "$1" != "$LF_TEXT" ] || [ -z "$1" ] || return 0
+    IFS=$'\x1f' read -r LF_LANE LF_STATE LF_OWNER < <(jq -r '[(.lane | if type == "string" then . else tojson end), (.state // "" | if type == "string" then . else tojson end), (.owner // "" | if type == "string" then . else tojson end)] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$1" 2>/dev/null)
+    LF_TEXT="$1"
+}
+
+# log_trim FILE [LINES]: keep only the last LINES lines (1000) of a log file, so it never grows
+# without a limit (a lane folder's loop.log, the timer's loop.log)
+log_trim() {
+    local f="$1" max="${2:-1000}" n
+    [ -f "$f" ] || return 0
+    n="$(wc -l <"$f" 2>/dev/null | tr -d ' ')"
+    case "$n" in '' | *[!0-9]*) return 0 ;; esac
+    [ "$n" -gt "$max" ] || return 0
+    tail -n "$max" "$f" >"$f.$$" 2>/dev/null && mv -f "$f.$$" "$f" 2>/dev/null
+    rm -f "$f.$$"
+    return 0
 }

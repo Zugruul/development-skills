@@ -21,7 +21,7 @@ check "with no new request, finish ends" "1" "$(kl tick_finish "$D"; echo $?)"
 check "the lock is free" "no" "$([ -d "$D/.tick" ] && echo yes || echo no)"
 # a request between the release and the flag check: the request takes the lock itself
 kl tick_request "$D" >/dev/null; kl tick_run "$D"
-rm -f "$D/.tick/pid"; rmdir "$D/.tick"
+rm -f "$D/.tick/ident" "$D/.tick/pid"; rmdir "$D/.tick"
 check "a request after the release takes the lock itself" "0" "$(kl tick_request "$D"; echo $?)"
 kl tick_run "$D"; kl tick_finish "$D" >/dev/null
 # 200 detached requests during ticks: the last request is followed by a tick

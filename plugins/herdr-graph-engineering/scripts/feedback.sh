@@ -480,7 +480,7 @@ path) printf '%s\n' "$file" ;;
 sanitize)
     TMP="$(mktemp)"
     if [ "${#files[@]}" -gt 0 ]; then
-        for f in "${files[@]}"; do
+        for f in ${files[@]+"${files[@]}"}; do
             [ -f "$f" ] || die "no such file: $f" 2
             cat "$f" >>"$TMP"
             [ -z "$(tail -c1 "$f")" ] || printf '\n' >>"$TMP"

@@ -141,8 +141,9 @@ pending) [ -n "$session" ] || usage "$USAGE"; pending "$session" ;;
 push) [ -n "$session" ] || usage "$USAGE"; push "$session" ;;
 signal)
     export HERDR_GRAPH_EVENT=1
-    sleep "$delay"
-    signal_pass() { for s in $(sessions); do reconcile "$s" 0; push "$s"; done; }
+    # the delay inside the coalesced pass: a burst of signals leaves one waiting process, the others
+    # fold into its pending run and end at once
+    signal_pass() { sleep "$delay"; for s in $(sessions); do reconcile "$s" 0; push "$s"; done; }
     coalesce notify-signal signal_pass ;;
 tick)
     export HERDR_GRAPH_EVENT=1

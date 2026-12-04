@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# run-tests: alone
+# section-tickcost.sh -- sourced by run-tests.sh; do not run standalone.
+# The cost of a tick with many open lanes (F4): a lane whose inputs did not change since its last
+# full run is skipped and its lines are printed again (src/tickskip.sh), so a tick of 50 unchanged
+# lanes starts at most 20 jq per lane and ends within a time limit. A skipped tick prints what a
+# full one prints; a change to a lane, an agent or a watched file is seen at the next tick; an entry
+# older than HERDR_GRAPH_TICK_SKIP_MAX is run again. The lane's scalar fields come from one jq
+# (lane_fields). It runs alone (a timing bench).
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+TC_TMP="$(cd "$(mktemp -d)" && pwd -P)"
+TC_REPO="$TC_TMP/repo" TC_N="${HERDR_GRAPH_TEST_TICK_LANES:-50}" TC_LIMIT="${HERDR_GRAPH_TEST_TICK_LIMIT:-15}"
+git init -q -b main "$TC_REPO" && git -C "$TC_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+# a jq that counts its starts
+mkdir -p "$TC_TMP/shim"
+printf '#!/usr/bin/env bash\necho x >>"%s/jq.count"\nexec "%s" "$@"\n' "$TC_TMP" "$(command -v jq)" >"$TC_TMP/shim/jq"
+chmod +x "$TC_TMP/shim/jq"
+jq -cn '{agents: {o: {name: "graph", pane_id: "w1:p1", agent: "claude", agent_status: "idle", state_change_seq: 3, screen: "x"}}}' >"$TC_TMP/state.json"
+tc() { local s="$1"; shift; (cd "$TC_TMP" && env -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK PATH="${TC_SHIM:+$TC_TMP/shim:}$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$TC_TMP" GH_STUB_DIR="$TC_TMP" \
+    HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_PUSH_GRACE=0 HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_JSON_CACHE="$TC_TMP/jcache" bash "$PLUGIN/scripts/$s.sh" "$@"); }
+tick() { tc engine tick --repo "$TC_REPO" --no-gh 2>&1; }
+tc session set --key pane --value w1:p1 >/dev/null
+tc session set --key orchestrator --value graph >/dev/null
+tc lane new --repo "$TC_REPO" --lane l001 --pattern solo --idea x --owner graph --gate true >/dev/null 2>&1
+TC_DIR="$TC_REPO/.git/herdr-graph"
+for i in $(seq 2 "$TC_N"); do
+    l="$(printf 'l%03d' "$i")"
+    sed "s/l001/$l/g" "$TC_DIR/l001.yaml" >"$TC_DIR/$l.yaml"
+done
+tick >/dev/null
+tick >/dev/null
+
+echo "== tickcost: a tick of $TC_N unchanged lanes =="
+: >"$TC_TMP/jq.count"
+t0="$(date +%s)"
+out1="$(TC_SHIM=1 tick)"
+secs=$(($(date +%s) - t0))
+n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
+check "at most 20 jq starts per lane ($n for $TC_N lanes)" "few" "$([ "$n" -le $((TC_N * 20)) ] && echo few || echo "$n jq")"
+check "within $TC_LIMIT s ($secs s)" "fast" "$([ "$secs" -le "$TC_LIMIT" ] && echo fast || echo "slow: $secs s")"
+check_eq "a line for every lane" "$TC_N" "$(grep -c '^OK l' <<<"$out1")"
+full="$(HERDR_GRAPH_TICK_SKIP_MAX=0 tick)"
+check_eq "a skipped tick prints what a full tick prints" "$full" "$out1"
+# the checks below need no 50 lanes: 10 keep them short
+for i in $(seq 11 "$TC_N"); do rm -f "$TC_DIR/$(printf 'l%03d' "$i").yaml"; done
+TC_N=10
+tick >/dev/null
+tick >/dev/null
+
+echo "== tickcost: a change is seen at the next tick =="
+tc engine pause --lane l007 --repo "$TC_REPO" --text "hold it" >/dev/null 2>&1
+out2="$(tick)"
+check "the paused lane's line follows its change" "paused" "$(grep '^[A-Z]* l007 ' <<<"$out2")"
+out2="$(tick)"
+check_eq "and the next tick prints what a full tick prints" "$(HERDR_GRAPH_TICK_SKIP_MAX=0 tick)" "$out2"
+# an agent of the stub herdr changes: the view changes, so every lane runs again
+jq '.agents.o.agent_status = "working"' "$TC_TMP/state.json" >"$TC_TMP/s.json" && mv "$TC_TMP/s.json" "$TC_TMP/state.json"
+tick >/dev/null
+out3="$(tick)"
+check_eq "an agent's change: the next tick prints what a full tick prints" "$(HERDR_GRAPH_TICK_SKIP_MAX=0 tick)" "$out3"
+# a watched file: a session setting
+tick >/dev/null
+tc session gates off >/dev/null 2>&1
+: >"$TC_TMP/jq.count"
+TC_SHIM=1 tick >/dev/null
+n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
+check "a session file written: every lane runs again (many jq: $n)" "full" "$([ "$n" -gt $((TC_N * 20)) ] && echo full || echo "skipped: $n jq")"
+
+echo "== tickcost: an entry older than HERDR_GRAPH_TICK_SKIP_MAX runs again =="
+tick >/dev/null
+sleep 2
+: >"$TC_TMP/jq.count"
+HERDR_GRAPH_TICK_SKIP_MAX=1 TC_SHIM=1 tick >/dev/null
+n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
+check "an old entry: the lanes run again ($n jq)" "full" "$([ "$n" -gt $((TC_N * 20)) ] && echo full || echo "skipped: $n jq")"
+
+echo "== tickcost: a full tick's cost per lane stays bounded =="
+: >"$TC_TMP/jq.count"
+HERDR_GRAPH_TICK_SKIP_MAX=0 TC_SHIM=1 tick >/dev/null
+n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
+check "a full tick: at most 90 jq starts per lane ($n for $TC_N lanes; 66 to 87 before lane_fields)" "bounded" "$([ "$n" -le $((TC_N * 90)) ] && echo bounded || echo "$n jq")"
+
+echo "== tickcost: lane_fields reads the scalar fields in one jq, as jq -r gives each =="
+# shellcheck source=/dev/null
+tlf() { (. "$PLUGIN/scripts/src/common.sh"; lane_fields "$1"; printf '%s|%s|%s\n' "$LF_LANE" "$LF_STATE" "$LF_OWNER"); }
+check_eq "strings" "a|working|graph" "$(tlf '{"lane":"a","state":"working","owner":"graph"}')"
+check_eq "missing fields: null, then empty" "null||" "$(tlf '{}')"
+check_eq "a number" "7||" "$(tlf '{"lane":7}')"
+
+rm -rf "${TC_TMP:?}"
+unset -f tc tick tlf

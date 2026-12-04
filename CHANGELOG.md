@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.89.1 — 2026-12-04
+
+- fix(herdr-graph-engineering): engine hardening for every portability finding (F1–F17) (#779) (`297c8612`)
+
+### v0.89.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): monitor probes behind a read-only guard; findings routed by the orchestrator (#777) (`26a1b166`)
+
 ### v0.88.3 — 2026-12-04
 
 - fix(herdr-graph-engineering): the orchestrate skill is under its 25000-byte limit again (#781) (`76f3bed2`)

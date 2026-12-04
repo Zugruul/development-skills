@@ -29,18 +29,25 @@ tick_take() { # dir: mkdir the lock and write the pid; 0 on success
     local l
     l="$(tick_lock_dir "$1")"
     mkdir "$l" 2>/dev/null || return 1
-    printf '%s\n' "$$" >"$l/pid.$$" && mv "$l/pid.$$" "$l/pid"
+    lock_pid_write "$l"
 }
 
 tick_request() { # dir
-    local d="$1" l pid
+    local d="$1" l pid held=""
     mkdir -p "$d"
     : >"$d/.tick-again"
     tick_take "$d" && return 0
     l="$(tick_lock_dir "$d")"
     if lock_reap "$l"; then tick_take "$d" && return 0; fi
     pid="$(cat "$l/pid" 2>/dev/null)"
-    printf '%s tick lock held by %s since %s\n' "$(now)" "${pid:-?}" "$(date -u -r "$l" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo '?')" >>"$d/loop.log" 2>/dev/null
+    # one line per holder, not one per request (.tick-held names the holder last logged); the log
+    # keeps its last 1000 lines (log_trim)
+    { read -r held <"$d/.tick-held"; } 2>/dev/null
+    if [ "${pid:-?}" != "$held" ]; then
+        printf '%s tick lock held by %s since %s\n' "$(now)" "${pid:-?}" "$(date -u -r "$l" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo '?')" >>"$d/loop.log" 2>/dev/null
+        printf '%s\n' "${pid:-?}" >"$d/.tick-held" 2>/dev/null
+        log_trim "$d/loop.log"
+    fi
     return 1
 }
 
@@ -48,7 +55,8 @@ tick_request() { # dir
 # rule) and takes the lock itself; 0 when it holds the lock, 1 after SECONDS.
 tick_wait() {
     local d="$1" end=$((SECONDS + $2)) l mark rc=1
-    l="$(tick_lock_dir "$d")" mark="$1/.tick-waiter.${BASHPID:-$$}"
+    self_pid
+    l="$(tick_lock_dir "$d")" mark="$1/.tick-waiter.$SELF_PID"
     : >"$mark"
     while [ "$SECONDS" -lt "$end" ]; do
         sleep 0.1
@@ -74,7 +82,7 @@ tick_run() { rm -f "$1/.tick-again"; }
 tick_finish() { # dir
     local d="$1" l
     l="$(tick_lock_dir "$d")"
-    rm -f "$l/pid"
+    rm -f "$l/ident" "$l/pid"
     rmdir "$l" 2>/dev/null
     [ -e "$d/.tick-again" ] || return 1
     if tick_waiter "$d"; then
@@ -98,7 +106,7 @@ tick_finish() { # dir
 tick_release() {
     local d="$1" l
     l="$(tick_lock_dir "$d")"
-    rm -f "$l/pid"
+    rm -f "$l/ident" "$l/pid"
     rmdir "$l" 2>/dev/null
     [ -e "$d/.tick-again" ]
 }
