@@ -477,7 +477,7 @@ printf "%s" "${PIPESTATUS[*]}" >"$1"' probe "$tmp.rc"; rc=$?
             if [ "$rc" -ne 124 ] && [ -s "$tmp.rc" ]; then
                 read -r -a codes <"$tmp.rc"
                 rc="${codes[${#codes[@]}-1]}"
-                failed="$(cmd_failed "$arg" "${codes[@]}")"
+                failed="$(cmd_failed "$arg" ${codes[@]+"${codes[@]}"})"
             fi
             rm -f "$tmp.rc"
             txt="$(cat "$tmp")" ;;
