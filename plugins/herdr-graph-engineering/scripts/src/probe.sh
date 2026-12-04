@@ -199,8 +199,8 @@ probe_words_verdict() {
             p1="$(probe_pos "-R --repo --hostname" "$@" | sed -n 1p)"
             p2="$(probe_pos "-R --repo --hostname" "$@" | sed -n 2p)"
             # any other first word may be an extension: a program of its own
-            case " pr issue run workflow release repo label cache search api auth status org project ruleset gist variable secret " in
-                *" $p1 "*) ;;
+            case "$p1" in
+                pr | issue | run | workflow | release | repo | label | cache | search | api | auth | status | org | project | ruleset | gist | variable | secret) ;;
                 *) PROBE_V=refuse PROBE_WHY="gh ${p1:-?} is no known gh command (an extension runs a program of its own)"; return ;;
             esac
             case "$p1" in
