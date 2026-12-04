@@ -94,8 +94,8 @@ run)
         esac
     done
     [ "$afk" -eq 0 ] || afk_checks "$repo" "$lane" || exit 6
-    if [ "$afk" -eq 1 ]; then CLOSE_PERM="afk cleanup" exec bash "$HERE/engine.sh" close "${args[@]}"; fi
-    exec bash "$HERE/engine.sh" close "${args[@]}" ;;
+    if [ "$afk" -eq 1 ]; then CLOSE_PERM="afk cleanup" exec bash "$HERE/engine.sh" close ${args[@]+"${args[@]}"}; fi
+    exec bash "$HERE/engine.sh" close ${args[@]+"${args[@]}"} ;;
 check | facts)
     echo "MOVED: cleanup.sh $cmd is gone; engine.sh tick settles a merged lane, engine.sh why --lane L says what it waits for" >&2
     exit 6 ;;

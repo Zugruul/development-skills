@@ -393,7 +393,7 @@ gate_missing() {
         esac
     done
     segs+=("$seg")
-    for seg in "${segs[@]}"; do
+    for seg in ${segs[@]+"${segs[@]}"}; do
         # the words, without what quotes hold (an assignment's quoted value stays one word)
         words="$(printf '%s' "$seg" | sed -E "s/'[^']*'/Q/g; s/\"[^\"]*\"/Q/g")"
         spath="$gpath" sunknown="$unknown" cmd=0 skip=0

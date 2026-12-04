@@ -198,7 +198,7 @@ add)
     [ "$list" = needs ] || [ "$group" -eq 0 ] || die "--group is only for --list needs" 2
     no_secret "$text" "$title" "$ref" ${prompts[@]+"${prompts[@]}"}
     pj='[]'
-    [ "${#prompts[@]}" -eq 0 ] || pj="$(jq -cn '$ARGS.positional' --args -- "${prompts[@]}")"
+    [ "${#prompts[@]}" -eq 0 ] || pj="$(jq -cn '$ARGS.positional' --args -- ${prompts[@]+"${prompts[@]}"})"
     update '.next_id as $id | .next_id += 1
             | .[$l] += [{id: $id, text: $t, at: $now}
                         + (if $lane != "" then {lane: $lane} else {} end)
@@ -239,7 +239,7 @@ migrate-queued)
         largs=(new --repo "${qrepo:-$(pwd)}" --lane "$qlane" --pattern "$pattern" --idea "$qtext" --branch "feat/$qlane" --queued --after "$mafter")
         [ -z "$gate" ] || largs+=(--gate "$gate")
         [ -z "$qref" ] || [ ! -f "$qref" ] || largs+=(--brief "$qref")
-        if out="$(bash "$HERE/lane.sh" "${largs[@]}" 2>&1)"; then
+        if out="$(bash "$HERE/lane.sh" ${largs[@]+"${largs[@]}"} 2>&1)"; then
             update '.queued |= map(select((.id | tostring) != $id))' --arg id "$qid"
             printf 'MIGRATED #%s %s%s\n' "$qid" "$qlane" "$([ -z "$qref" ] || [ -f "$qref" ] || printf ' (its brief %s is gone)' "$qref")"
             moved=$((moved + 1))
@@ -289,11 +289,11 @@ setting)
     [ "$pattern_given" -eq 0 ] || rest+=(--pattern "$pattern")
     [ -z "$text" ] || rest+=(--text "$text")
     case "$name" in
-        auto-merge | auto-done | auto-close | close-on-merge | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" "${rest[@]}" ;;
-        afk) exec bash "$0" afk "$value" "${rest[@]}" ;;
-        auto-ask) exec bash "$0" autoask "$value" "${rest[@]}" ;;
-        feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" "${rest[@]}" ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
-        prune | ignore-ci | ci-local | gates | gate-policy) exec bash "$0" "$name" "$value" "${rest[@]}" ;;
+        auto-merge | auto-done | auto-close | close-on-merge | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" ${rest[@]+"${rest[@]}"} ;;
+        afk) exec bash "$0" afk "$value" ${rest[@]+"${rest[@]}"} ;;
+        auto-ask) exec bash "$0" autoask "$value" ${rest[@]+"${rest[@]}"} ;;
+        feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" ${rest[@]+"${rest[@]}"} ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
+        prune | ignore-ci | ci-local | gates | gate-policy) exec bash "$0" "$name" "$value" ${rest[@]+"${rest[@]}"} ;;
         *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|ignore-ci|ci-local|gates|gate-policy on|off|status [--repo DIR [--lane L]] (gate-policy: a preset, custom --text T, status or clear; --pattern TYPE)" ;;
     esac ;;
 autoask)

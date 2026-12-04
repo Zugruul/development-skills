@@ -55,7 +55,8 @@ tick_request() { # dir
 # rule) and takes the lock itself; 0 when it holds the lock, 1 after SECONDS.
 tick_wait() {
     local d="$1" end=$((SECONDS + $2)) l mark rc=1
-    l="$(tick_lock_dir "$d")" mark="$1/.tick-waiter.${BASHPID:-$$}"
+    self_pid
+    l="$(tick_lock_dir "$d")" mark="$1/.tick-waiter.$SELF_PID"
     : >"$mark"
     while [ "$SECONDS" -lt "$end" ]; do
         sleep 0.1

@@ -23,7 +23,7 @@ coalesce() { # name cmd...
     lock="$dir/${name//[^A-Za-z0-9_.-]/_}.run" flag="$dir/${name//[^A-Za-z0-9_.-]/_}.again"
     max="${HERDR_GRAPH_COALESCE_MAX:-600}"
     case "$max" in '' | *[!0-9]*) max=600 ;; esac
-    me="${BASHPID:-$$}"
+    self_pid; me="$SELF_PID"
     : >"$flag"
     while :; do
         if ! mkdir "$lock" 2>/dev/null; then

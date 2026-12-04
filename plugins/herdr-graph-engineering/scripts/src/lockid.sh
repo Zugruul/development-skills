@@ -134,3 +134,12 @@ reap_guard_stale() { # guard folder
     mv "$g" "$g.stale.$$" 2>/dev/null || return 1
     rm -rf "${g:?}.stale.$$"
 }
+
+# self_pid: SELF_PID, the pid of the current shell or subshell: BASHPID (bash 4+); in bash 3.2,
+# where a subshell's $$ is still the top shell's pid, the parent pid of a sh that this shell execs
+# into from a command substitution. Set as a variable, never read from $(self_pid) (a subshell).
+self_pid() {
+    if [ -n "${BASHPID:-}" ]; then SELF_PID="$BASHPID"; return 0; fi
+    SELF_PID="$(exec sh -c 'echo "$PPID"')"
+    case "$SELF_PID" in '' | *[!0-9]*) SELF_PID="$$" ;; esac
+}

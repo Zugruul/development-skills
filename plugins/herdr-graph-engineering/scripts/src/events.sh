@@ -332,7 +332,7 @@ scan() { # session, full
         if [ -n "$roots" ]; then
             local args=()
             while IFS= read -r r; do args+=(--repo "$r"); done <<<"$roots"
-            bash "$HERE/engine.sh" tick --no-gh "${args[@]}" >/dev/null 2>&1
+            bash "$HERE/engine.sh" tick --no-gh ${args[@]+"${args[@]}"} >/dev/null 2>&1
         fi
     fi
     # drift.sh reads the view through a tick, and once more after each file of its own it writes

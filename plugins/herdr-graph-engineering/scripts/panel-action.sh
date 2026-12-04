@@ -85,7 +85,7 @@ open_panel() { # target pane
     local args=(plugin pane open --plugin "$PLUGIN_ID" --entrypoint panel --placement split --direction right --no-focus)
     local out pane
     [ -n "$1" ] && args+=(--target-pane "$1")
-    if ! out="$(hx "${args[@]}" 2>&1)"; then
+    if ! out="$(hx ${args[@]+"${args[@]}"} 2>&1)"; then
         # An action's output is not on screen: say it where the user looks.
         hx notification show "Graph panel did not open" --body "Is the herdr-graph-engineering plugin linked and enabled? herdr plugin list" >/dev/null 2>&1
         die "could not open the graph panel (is the plugin linked and enabled?): $out"

@@ -35,7 +35,7 @@ json="$(jq -cn --args '
          + {approve: {human: "Post the reviews of \($p | join(", "))? The merged posting files are ready.", needs: ["cross"]}}
          + ([range(0; $n) as $i | {("post-\($i + 1)"): {agent: "poster", needs: ["approve"], when: "pass",
              brief: "Post the merged posting file for \($p[$i])."}}] | add)),
-       done: ["posted-review"]}' "${prs[@]}")"
+       done: ["posted-review"]}' ${prs[@]+"${prs[@]}"})"
 if [ -n "$out" ]; then
     printf '%s' "$json" | yq -p=json -o=yaml -P '.' >"$out" || die "could not write $out"
     printf 'PATTERN FILE %s\n' "$out"

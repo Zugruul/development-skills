@@ -293,7 +293,7 @@ migrate_dir() {
     # no state yet, the old status writer's keys (OLD_KEYS_YQ), or an agent node stored done with
     # result fail in an open lane (PR #651): migrated once. One line per file: m (migrate) or -.
     # The records go straight to jq (a string that grew by each lane was quadratic)
-    verdicts="$(for f in "${fs[@]}"; do
+    verdicts="$(for f in ${fs[@]+"${fs[@]}"}; do
             o=0; [ "${f%/*}" != "$d" ] || o=1
             # a file that cannot be read goes on to the check below
             if j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ]; then printf '{"o":%s,"j":%s}\n' "$o" "$j"
@@ -302,7 +302,7 @@ migrate_dir() {
         | if type != \"object\" or (.state // \"\") == \"\" or ($OLD_KEYS_YQ) or (\$open == 1 and ($OLD_FAIL_YQ)) then \"m\" else \"-\" end end) catch \"-\"" 2>/dev/null)"
     # a stream jq could not read to its end (a file of two YAML documents): one jq per file
     if [ "$(printf '%s\n' "$verdicts" | grep -c .)" -ne ${#fs[@]} ]; then
-        verdicts="$(for f in "${fs[@]}"; do
+        verdicts="$(for f in ${fs[@]+"${fs[@]}"}; do
             o=0; [ "${f%/*}" != "$d" ] || o=1
             v="$(read_json "$f" 2>/dev/null | jq -r --argjson open "$o" "if type != \"object\" or (.state // \"\") == \"\" or ($OLD_KEYS_YQ) or (\$open == 1 and ($OLD_FAIL_YQ)) then \"m\" else \"-\" end" 2>/dev/null | head -1)"
             echo "${v:-m}"
@@ -679,7 +679,7 @@ start_queued() {
         [ -z "$base" ] || cargs+=(--base "$base")
         [ -z "$qpath" ] || cargs+=(--path "$qpath")
         ent="$(lane_sh own --repo "$r" --lane "$n" --kind worktree --intent | awk '/^ENTRY / {print $2}')"
-        out="$(hx worktree create "${cargs[@]}" --label "$n" --no-focus 2>&1)" || err="herdr worktree create: $(head -1 <<<"$out")"
+        out="$(hx worktree create ${cargs[@]+"${cargs[@]}"} --label "$n" --no-focus 2>&1)" || err="herdr worktree create: $(head -1 <<<"$out")"
         co="$(git -C "$r" worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$br" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
     fi
     ws=""
@@ -1161,7 +1161,7 @@ action_items() {
         bash "$HERE/session.sh" add --session "$sess" --list needs --group \
             --title "$k action item$([ "$k" -eq 1 ] || echo s) from lane $n" \
             --text "Action items of lane $n: send one to act on it, or dismiss them. Report: $rep" \
-            --lane "$n" --repo "$r" --ref "$rep" "${pargs[@]}" >/dev/null 2>&1 || k=0
+            --lane "$n" --repo "$r" --ref "$rep" ${pargs[@]+"${pargs[@]}"} >/dev/null 2>&1 || k=0
     fi
     lane_sh set --repo "$r" --lane "$n" --key actions --value "$((k + q))" >/dev/null 2>&1
     [ "$k" -eq 0 ] || printf 'DID %s %s action item(s) added to NEEDS YOU as one entry\n' "$n" "$k"
@@ -1453,7 +1453,7 @@ tick() {
                     local hand=(tick --repo "$r")
                     [ -z "$lane" ] || hand+=(--lane "$lane")
                     [ "$no_gh" -eq 0 ] || hand+=(--no-gh)
-                    (HERDR_GRAPH_EVENT=1 nohup bash "$HERE/engine.sh" "${hand[@]}" >/dev/null 2>&1 &)
+                    (HERDR_GRAPH_EVENT=1 nohup bash "$HERE/engine.sh" ${hand[@]+"${hand[@]}"} >/dev/null 2>&1 &)
                 fi
                 break
             fi
@@ -2155,9 +2155,9 @@ start_node() {
     # where the orchestrator's own pane works. Unknown: the agents in the workspace's panes count
     [ -n "$co" ] || co="$(hx workspace list 2>/dev/null | jq -r --arg w "$ws" '[(.result.workspaces // [])[] | select(.workspace_id == $w) | .worktree.checkout_path // .checkout_path // empty][0] // ""' 2>/dev/null)"
     # the claim names the process that does this start: a tick runs each lane in a subshell its
-    # watchdog may stop, while $$ (the tick) lives on; BASHPID is that subshell (bash 4+; 3.2: $$),
-    # read here, never inside a $(...) (its own short-lived subshell)
-    local me="${BASHPID:-$$}"
+    # watchdog may stop, while $$ (the tick) lives on; self_pid gives that subshell (BASHPID; in bash 3.2, which has none, the parent
+    # pid of a sh it execs into), read here, never inside a $(...) (its own short-lived subshell)
+    local me SELF_PID; self_pid; me="$SELF_PID"
     out="$(lane_sh claim --repo "$r" --lane "$n" --node "$node" --pid "$me" 2>&1)" || { printf '%s\n' "${out#*: }" | sed "s/^/STARTED: /;s/^STARTED: STARTED: /STARTED: /"; return 0; }
     fail_start() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --error "$1" >/dev/null; printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$role" "$1"; return 1; }
     # settle_half NAME KEEP: the agent entries of NAME a stopped start left creating (its agent now
@@ -2197,7 +2197,7 @@ start_node() {
     rule="$(jq -r --arg n "$node" '.graph[$n].kind_rule // ""' <<<"$lj")"
     tgt="$(jq -r --arg n "$node" '.nodes[.graph[$n].retry.to // ""].kind // ""' <<<"$lj")"
     [ "$rule" != other ] || [ -z "$tgt" ] || kargs+=(--not "$tgt")
-    out="$(bash "$HERE/kind.sh" "${kargs[@]}" 2>&1)" || { fail_start "kind.sh: $(head -1 <<<"$out")"; return 1; }
+    out="$(bash "$HERE/kind.sh" ${kargs[@]+"${kargs[@]}"} 2>&1)" || { fail_start "kind.sh: $(head -1 <<<"$out")"; return 1; }
     kind="$(awk '$1 == "KIND" {print $2; exit}' <<<"$out")"
     args="$(sed -n 's/^ARGS //p' <<<"$out" | head -1)"
     [ -n "$kind" ] || { fail_start "no agent kind can run $role"; return 1; }
@@ -2279,7 +2279,7 @@ start_node() {
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind agent --intent --id "$name" | awk '/^ENTRY/ {print $2}')"
     local deadline=$((SECONDS + ${HERDR_GRAPH_START_WAIT:-30})) aargs=()
     [ -z "$args" ] || read -r -a aargs <<<"$args"
-    until err="$(hx -u HERDR_GRAPH_IN_TICK -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" ${aargs[@]+-- "${aargs[@]}"} 2>&1 >/dev/null)"; do
+    until err="$(hx -u HERDR_GRAPH_IN_TICK -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" ${aargs[@]+-- ${aargs[@]+"${aargs[@]}"}} 2>&1 >/dev/null)"; do
         if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
             lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --failed "$(head -1 <<<"$err")" >/dev/null
             fail_start "herdr agent start $name: $(head -1 <<<"$err")"; return 1
@@ -2803,7 +2803,7 @@ worktree_kept() { # repo lane-json path -> a reason, or nothing
     [ -z "$br" ] || ! git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$br^{commit}" >/dev/null || seen+=("refs/remotes/origin/$br")
     [ -z "$head" ] || ! git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null || seen+=("$head")
     if [ "${#seen[@]}" -gt 0 ]; then
-        n="$(git -C "$wt" rev-list --count HEAD --not "${seen[@]}")"
+        n="$(git -C "$wt" rev-list --count HEAD --not ${seen[@]+"${seen[@]}"})"
     else
         n="$(git -C "$wt" rev-list --count HEAD --not --exclude="$br" --branches --remotes 2>/dev/null || echo 0)"
     fi

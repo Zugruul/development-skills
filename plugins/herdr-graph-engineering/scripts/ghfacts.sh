@@ -329,7 +329,7 @@ unchanged() {
     old="$(jq -r '.etag // ""' <<<"$c")"
     [ -z "$old" ] || args+=(-H "If-None-Match: $old")
     # an error here only means the query runs; gh_read keeps its stderr in GH_ERR
-    HERDR_GRAPH_GH=fetch gh_read "$r" "${args[@]}" "repos/$nwo/pulls?state=all&sort=updated&direction=desc&per_page=50"
+    HERDR_GRAPH_GH=fetch gh_read "$r" ${args[@]+"${args[@]}"} "repos/$nwo/pulls?state=all&sort=updated&direction=desc&per_page=50"
     out="$GH_OUT"
     code="$(head -1 <<<"$out" | awk '/^HTTP/ {print $2}')"
     ETAG="$(awk -F': *' '{sub(/\r$/, "")} /^$/ {exit} tolower($1) == "etag" {print $2; exit}' <<<"$out")"

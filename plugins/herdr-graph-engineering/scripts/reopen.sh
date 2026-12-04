@@ -79,7 +79,7 @@ fi
 wait_s="${HERDR_GRAPH_START_WAIT:-30}"
 case "$wait_s" in '' | *[!0-9]*) wait_s=30 ;; esac
 deadline=$((SECONDS + wait_s))
-until err="$(hx -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" -- "${args[@]}" 2>&1 >/dev/null)"; do
+until err="$(hx -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" -- ${args[@]+"${args[@]}"} 2>&1 >/dev/null)"; do
     if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
         [ "$record" -eq 0 ] || own --kind agent --entry "$entry" --failed "$(head -1 <<<"$err")" >/dev/null
         die "NOT REOPENED: herdr agent start $name (kind $kind, session id $sid): $(head -1 <<<"$err")"

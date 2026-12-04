@@ -141,9 +141,9 @@ for s in 'cmd ${args[@]+"${args[@]}"}' 'echo "${#a[@]}" "${!a[@]}" "$@"' '# "${a
 done
 found="$(find "$PLUGIN/scripts" -type f -name '*.sh' -print0 | while IFS= read -r -d '' f; do unguarded /dev/null "$f"; done)"
 check_eq "no unguarded array expansion in the scripts (bash 3.2 with set -u)" "" "$found"
-# F15: bash 3.2 has no BASHPID; self_pid (src/common.sh) gives a subshell's own pid there too
+# F15: bash 3.2 has no BASHPID; self_pid (src/lockid.sh) gives a subshell's own pid there too
 # shellcheck disable=SC2016
-check_eq "BASHPID is read only by self_pid" "" "$(grep -rn 'BASHPID' "$PLUGIN/scripts" | grep -v '^[^:]*src/common.sh:' | grep -vE ':[0-9]+:[[:space:]]*#')"
+check_eq "BASHPID is read only by self_pid" "" "$(grep -rn 'BASHPID' "$PLUGIN/scripts" | grep -v '^[^:]*src/lockid.sh:' | grep -vE ':[0-9]+:[[:space:]]*#')"
 # shellcheck disable=SC2016
 LINT_SP="$(mktemp)"
 sp="$(bash -c 'unset BASHPID; . "$1/scripts/src/common.sh"; ( self_pid; sh -c "echo \$PPID" >"$2"; echo "$SELF_PID $$" )' _ "$PLUGIN" "$LINT_SP")"
