@@ -97,7 +97,7 @@ lane_hook() {
 unasked() { # session
     local name
     name="$(session_json "$1" | jq -r --arg s "$1" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
-    bash "$HERE/status.sh" --json --no-gh 2>/dev/null |
+    bash "$HERE/status.sh" --json --no-gh --cached 2>/dev/null |
         jq -r --arg o "$name" '[.[] | select(.owner == $o and .section != "closed") | .lane as $l | (.questions // [])[] | select(.asked_at == null) | "\($l) #\(.id)"] | join(", ")'
 }
 

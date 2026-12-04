@@ -142,7 +142,7 @@ digest)
                 + " | \(.tier) | " + (if .reversible == "yes" then "yes" elif .reversible == "partly" then "partly" else "**no**" end) + ": \(.undo | cell) |")
           end'
     # what waited: every open question of the open lanes
-    waiting="$(bash "$HERE/status.sh" --json 2>/dev/null | jq -r '.[] | select(.section != "closed" and .question != "") | "- \(.lane): \(.question | gsub("[\r\n]+"; " "))"')"
+    waiting="$(bash "$HERE/status.sh" --json --wait 2>/dev/null | jq -r '.[] | select(.section != "closed" and .question != "") | "- \(.lane): \(.question | gsub("[\r\n]+"; " "))"')"
     [ -z "$waiting" ] || printf '\nWaiting for you:\n%s\n' "$waiting" ;;
 seen)
     update '.decisions = [(.decisions // [])[] | .seen = true]'

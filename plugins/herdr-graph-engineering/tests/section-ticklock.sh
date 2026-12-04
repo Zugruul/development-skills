@@ -115,8 +115,34 @@ sleep 2 & holder=$!
 mkdir -p "$W_DIR/.tick"; echo "$holder" >"$W_DIR/.tick/pid"
 wr lane ask --repo "$W_REPO" --lane w --text "which one?" >/dev/null 2>&1
 check "while the lock is held the write's tick is refused" "0" "$(jq '[.[] | select(.lane == "w") | .questions[]] | length' "$W_DIR/view.json")"
-check "status.sh waits for the busy tick and reads the new question" "1" "$(wr status --json --no-gh | jq '[.[] | select(.lane == "w") | .questions[]] | length')"
+check "status.sh --wait waits for the busy tick and reads the new question" "1" "$(wr status --json --no-gh --wait | jq '[.[] | select(.lane == "w") | .questions[]] | length')"
 wait "$holder" 2>/dev/null
+
+echo "== tick lock: ticks do not pile up behind a held lock =="
+# a test session of its own: the state folder and the session name are this section's
+wp() { (cd "$W_REPO" && env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT XDG_STATE_HOME="$K_TMP/pstate" HERDR_SESSION=ticklock-test HERDR_GRAPH_SESSION=ticklock-test HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_TICK_WAIT=20 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$K_TMP" bash "$PLUGIN/scripts/$1.sh" "${@:2}"); }
+sleep 30 & holder=$!
+mkdir -p "$W_DIR/.tick"; echo "$holder" >"$W_DIR/.tick/pid"
+rm -f "$W_DIR/.tick-again"
+t0=$SECONDS
+wp status --json --no-gh >/dev/null 2>&1
+check "status.sh --json --no-gh returns at once while the lock is held" "yes" "$([ $((SECONDS - t0)) -lt 5 ] && echo yes || echo "no: $((SECONDS - t0))s")"
+check "and starts no waiting tick: no waiter slot or mark" "0" "$(find "$W_DIR" -maxdepth 1 \( -name '.tick-wait' -o -name '.tick-waiter.*' \) | wc -l | tr -d ' ')"
+check "its request is left for the holder (again flag)" "yes" "$([ -e "$W_DIR/.tick-again" ] && echo yes || echo no)"
+pids=""
+for i in 1 2 3 4; do wp engine tick --repo "$W_REPO" --no-gh >/dev/null 2>&1 & pids="$pids $!"; done
+for i in 1 2 3 4; do wp engine tick --repo "$W_REPO" --no-gh --wait >/dev/null 2>&1 & pids="$pids $!"; done
+sleep 3
+left=0; for p in $pids; do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done
+check "8 concurrent ticks for one repo: at most 1 still waiting, the rest exited" "yes" "$([ "$left" -le 1 ] && echo yes || echo "no: $left")"
+check "one waiter slot, one waiter mark" "1 1" "$(find "$W_DIR" -maxdepth 1 -name '.tick-wait' | wc -l | tr -d ' ') $(find "$W_DIR" -maxdepth 1 -name '.tick-waiter.*' | wc -l | tr -d ' ')"
+sleep 1.1; : >"$K_TMP/released"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+for p in $pids; do wait "$p" 2>/dev/null; done
+i=0; while [ "$i" -lt 100 ] && { [ -d "$W_DIR/.tick" ] || [ -e "$W_DIR/.tick-again" ]; }; do sleep 0.1; i=$((i + 1)); done
+check "the tick asked for during the held lock ran after it (view.json is newer)" "yes" "$([ "$W_DIR/view.json" -nt "$K_TMP/released" ] && echo yes || echo no)"
+check "and left no slot, mark or lock" "0" "$(find "$W_DIR" -maxdepth 1 \( -name '.tick-wait' -o -name '.tick-waiter.*' -o -name '.tick' \) | wc -l | tr -d ' ')"
+unset -f wp
 
 echo "== tick lock: a reader runs once, also under a steady stream of requests =="
 D4="$K_TMP/d4"
@@ -130,7 +156,7 @@ check "tick_release with no flag: 1" "1" "$(kl tick_release "$D4"; echo $?)"
 ( end=$((SECONDS + 20)); while [ "$SECONDS" -lt "$end" ] && [ ! -e "$K_TMP/stop" ]; do : >"$W_DIR/.tick-again"; sleep 0.05; done ) &
 streamer=$!
 t0=$SECONDS
-wr status --json --no-gh >/dev/null 2>&1
+wr status --json --no-gh --wait >/dev/null 2>&1
 took=$((SECONDS - t0))
 touch "$K_TMP/stop"; wait "$streamer" 2>/dev/null
 check "status.sh ends while requests keep coming (one run, not one per request)" "yes" "$([ "$took" -lt 15 ] && echo yes || echo "no: ${took}s")"

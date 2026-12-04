@@ -162,7 +162,7 @@ if [ "$fetch" -eq 1 ]; then
 fi
 # what finished agents printed as their RESULT line (drift.sh writes only its cache)
 herdr_bin && bash "$HERE/drift.sh" --quiet ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
-view="$(bash "$HERE/status.sh" --json ${rargs[@]+"${rargs[@]}"} 2>/dev/null)" || view="[]"
+view="$(bash "$HERE/status.sh" --json --wait ${rargs[@]+"${rargs[@]}"} 2>/dev/null)" || view="[]"
 [ -n "$view" ] || view="[]"
 
 # Add each open lane's own facts that status.sh leaves out: done checks, extra ones, notes.
