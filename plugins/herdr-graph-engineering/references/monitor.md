@@ -54,6 +54,7 @@ A monitor lane has one open state, `monitoring` (the panel's MONITORING group, r
 | queued -> MONITORING | the start condition holds; `lane.sh new` gives a monitor lane `monitoring` at once | the engine |
 | MONITORING -> DONE | every target met its until, the final report is recorded; an open user question stays open, under NEEDS YOU | the engine |
 | MONITORING -> DONE | the user stops it (STOP), the final report is recorded | `monitor.sh stop --monitor M` (panel: `S`) |
+| queued -> DONE, an old lane (planning to merged) -> DONE | the user ends it before its first tick or before it moved to MONITORING; a refused move leaves no `user_done` behind | `engine.sh done --lane M --yes --text WHY`; `session-monitor.sh stop` |
 | DONE -> MONITORING | the user restarts it, or sets new targets or a new until, or asks for a report | `monitor.sh restart --monitor M [--targets LIST] [--until COND]`; `targets --set`, `until --set`, `report-now` |
 | MONITORING -> CLOSED | the user closes it (CLOSE) | `monitor.sh close --monitor M --yes` (panel: `x`, after a confirm); `engine.sh close --lane M --yes` does the same |
 | DONE -> CLOSED | the user closes it (CLOSE) | the same commands |

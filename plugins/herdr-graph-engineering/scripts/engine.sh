@@ -2995,8 +2995,15 @@ done)
     [ "$yes" -eq 1 ] || die "NOT DONE: lane $lane ($st) moves to done only on the user's word; ask the user, then engine.sh done --lane $lane --yes --text WHY" 6
     [ -n "$text" ] || die "NOT DONE: say why the lane is done (--text WHY), in the user's words" 2
     why="done on the user's word${qid:+ (question $qid)} while $st: $text"
+    # the table reads user_done, so it is written first; a refused move puts the old value back, so no
+    # partial user_done opens a later move the user never made
+    was="$(yq -r '.user_done // ""' "$f")"
     lane_sh set --repo "$r" --lane "$lane" --key user_done --value "$why" >/dev/null || die "NOT DONE: the lane file could not be written" 1
-    out="$(lane_sh transition --repo "$r" --lane "$lane" --to "done" --reason "$why" 2>&1)" || die "${out:-NOT DONE: lane.sh transition refused}" 6
+    if ! out="$(lane_sh transition --repo "$r" --lane "$lane" --to "done" --reason "$why" 2>&1)"; then
+        lane_sh set --repo "$r" --lane "$lane" --key user_done --value "$was" >/dev/null ||
+            printf 'WARNING: user_done of lane %s could not be put back\n' "$lane" >&2
+        die "${out:-NOT DONE: lane.sh transition refused}" 6
+    fi
     repos="$r"
     tick >/dev/null
     printf 'DONE %s (%s)\n' "$lane" "$why" ;;

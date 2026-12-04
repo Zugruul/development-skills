@@ -117,7 +117,8 @@ STATE_JQ='
     # file in closed/); closed -> a state only through a restore (.restored); done leaves by neither
     # a fact nor a reopen
     # a monitor lane: queued -> monitoring; an old lane (planning to merged) -> monitoring once;
-    # monitoring -> done; closed -> monitoring through a restore. done -> monitoring is no move of
+    # monitoring -> done; queued or an old lane -> done only by the user (user_done, engine.sh done);
+    # closed -> monitoring through a restore. done -> monitoring is no move of
     # this table: only lane.sh restart makes it, under the lane lock, as only a restore leaves closed
     def allowed($a; $b): . as $l
         | if monitor_lane then
@@ -125,6 +126,8 @@ STATE_JQ='
                    ($a | IN("queued", "planning", "working", "reviewing", "landable", "merged"))
                    or ($a == "closed" and ($l.restored // null) != null)
                elif $b == "done" then $a == "monitoring"
+                   # engine.sh done: the user ends a queued or an old (planning to merged) monitor lane
+                   or (($l.user_done // "") != "" and ($a | IN("queued", "planning", "working", "reviewing", "landable", "merged")))
                else false end)
           elif $a == "closed" then
               (if $l.restored == "done" then $b == "done"
