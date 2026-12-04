@@ -31,7 +31,7 @@ const isoOf = (epochS: number): string => new Date(epochS * 1000).toISOString();
 
 /** The sections the strip counts, with a long and a short label; finished lanes are not counted. */
 const STRIP: readonly (readonly [Section, string, string])[] = [
-  ['needs', 'needs', 'need'], ['paused', 'paused', 'pause'], ['planning', 'plan', 'plan'], ['working', 'work', 'work'],
+  ['needs', 'needs', 'need'], ['monitoring', 'monitoring', 'mon'], ['paused', 'paused', 'pause'], ['planning', 'plan', 'plan'], ['working', 'work', 'work'],
   ['reviewing', 'review', 'rev'], ['landable', 'land', 'land'], ['queued', 'queued', 'q'],
 ];
 

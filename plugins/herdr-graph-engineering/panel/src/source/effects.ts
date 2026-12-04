@@ -9,6 +9,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {cleanText} from '../model/markdown.js';
 import {focusTarget} from '../model/targets.js';
+import {closableMonitor} from '../model/monitor.js';
 import {shellWord, type StartItem} from '../model/start-message.js';
 import type {Lane} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
@@ -23,6 +24,8 @@ export interface Outcome {
 
 const ok = (message: string): Outcome => ({ok: true, message});
 const bad = (message: string): Outcome => ({ok: false, message});
+/** The first non-empty line of a command's output. */
+const firstLine = (out: string): string => out.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? '';
 
 export interface Effects {
   /** Runs one effect; resolves when its command exited, with its outcome. */
@@ -52,7 +55,9 @@ function mockLine(effect: Effect): string {
         return effect.target.kind === 'orch'
           ? `mock: session.sh del --session ${effect.target.session} --list needs --id ${effect.target.id}`
           : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
+      case 'stopMonitor': return `mock: monitor.sh stop --monitor ${effect.lane.lane}`;
       case 'closeLane':
+        if (effect.lane.section !== 'closed' && closableMonitor(effect.lane)) return `mock: monitor.sh close --monitor ${effect.lane.lane} --yes`;
         return effect.lane.section === 'closed'
           ? `mock: lane.sh clear --lane ${effect.lane.lane}`
           : `mock: asked ${effect.lane.owner} to clean up ${effect.lane.lane}`;
@@ -257,11 +262,21 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           if (code === 0) return ok(line || `typed "${effect.text}" in ${effect.session}`);
           return bad(line || `could not type in ${effect.session} (exit ${code})`);
         }
+        case 'stopMonitor': {
+          const {lane, root} = effect.lane;
+          const {code, out} = await script('monitor.sh', ['stop', '--repo', root, '--monitor', lane]);
+          return code === 0 ? ok(`stopped ${lane}: its final report, then DONE`) : bad(`could not stop ${lane}: ${firstLine(out) || `exit ${code}`}`);
+        }
         case 'closeLane': {
           const {lane, root, owner} = effect.lane;
           if (effect.lane.section === 'closed') {
             const {code} = await script('lane.sh', ['clear', '--repo', root, '--lane', lane]);
             return code === 0 ? ok(`cleared ${lane}`) : bad(`could not clear ${lane} (exit ${code})`);
+          }
+          // a monitor lane: the user said yes in the confirm; monitor.sh close stops and closes it
+          if (closableMonitor(effect.lane)) {
+            const {code, out} = await script('monitor.sh', ['close', '--repo', root, '--monitor', lane, '--yes']);
+            return code === 0 ? ok(`closed ${lane}`) : bad(`could not close ${lane}: ${firstLine(out) || `exit ${code}`}`);
           }
           if (!effect.lane.finished) return bad(`${lane} is still finishing; close it later`);
           if (!owner) return bad(`no orchestrator owns ${lane}; close it in its chat`);

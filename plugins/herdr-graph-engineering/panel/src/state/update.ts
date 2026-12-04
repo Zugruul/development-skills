@@ -3,6 +3,7 @@
 // Effect value; the app runs it and reports the outcome with a message.
 
 import {laneKey} from '../model/derive.js';
+import {closableMonitor, monitorLine} from '../model/monitor.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
 import {CARET_COLS, DISMISS_MARK, SEND_COLS, groupButtons, prLinkCols, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
 import type {PanelLayout} from '../model/layout.js';
@@ -30,7 +31,8 @@ export type Popup =
   | {readonly kind: 'answer'; readonly key: string; readonly ref: RequestRef; readonly draft: string; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
   /** Which open request a answers, when a lane has more than one. */
   | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly RequestRef[]; readonly cursor: number}
-  | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear'}
+  /** questions: the open questions a monitor close withdraws (close-monitor), for its text. */
+  | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear' | 'close-monitor'; readonly questions?: number}
   | {readonly kind: 'help'; readonly scroll: number}
   | {readonly kind: 'alerts'; readonly scroll: number}
   /** The report tab's outline: the file's headings; Enter jumps to the one at the cursor. */
@@ -103,6 +105,8 @@ export type Effect =
   /** Type prompt `index` of the orchestrator's needs entry `entry`, without Enter (notify.sh prompt). */
   | {readonly type: 'typePrompt'; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
+  /** S on a MONITORING lane: monitor.sh stop (the user's STOP). */
+  | {readonly type: 'stopMonitor'; readonly lane: Lane}
   /** The [x] of a NEEDS YOU title: remove the orchestrator entry, or withdraw the lane question (never a yes). */
   | {readonly type: 'dismiss'; readonly target: Dismiss; readonly lane?: Lane; readonly title: string}
   | {readonly type: 'refresh'}
@@ -192,6 +196,7 @@ export function effectTarget(e: Effect): string {
     case 'openUrl': return `open:${e.url}`;
     case 'typePrompt': return `prompt:${e.session}:${e.entry}:${e.index}`;
     case 'closeLane': return `close:${laneKey(e.lane)}`;
+    case 'stopMonitor': return `stop:${laneKey(e.lane)}`;
     case 'refresh': return 'refresh';
     case 'startItem': return e.item.kind === 'lane-needs' ? `start:lane-needs:${laneKey(e.item.lane)}` : `start:${itemKey(e.item)}`;
     case 'saveView': return 'save-view';
@@ -588,7 +593,10 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (!row) return [state, null];
       if (state.mode === 'detail') return [state, null];
       switch (row.kind) {
-        case 'lane': return [{...state, mode: 'detail', tab: 'graph', detailScroll: 0}, null];
+        // a monitor row in its group unfolds (what it watches, its last line) and folds again
+        case 'lane': return row.lane.section === 'monitoring' && row.lane.monitor
+          ? [{...state, flipped: withFlip(state.flipped, row.key), cursorId: row.id}, null]
+          : [{...state, mode: 'detail', tab: 'graph', detailScroll: 0}, null];
         case 'pr': return [state, {type: 'openUrl', url: row.url}];
         case 'prompt': return [state, {type: 'typePrompt', session: row.session, entry: row.entry, index: row.index, text: row.text}];
         case 'more': return [{...state, allClosed: true}, null];
@@ -654,8 +662,15 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return url ? [state, {type: 'openUrl', url}] : [{...state, message: 'no pull request here'}, null];
     }
     case 'refresh': return [state, {type: 'refresh'}];
+    case 'stopMonitor':
+      if (!lane || !lane.monitor || lane.state !== 'monitoring') return [{...state, message: 'S stops a MONITORING lane'}, null];
+      return [state, {type: 'stopMonitor', lane}];
     case 'close':
       if (row?.kind === 'title' && state.mode === 'list') return dismissOf(state, row, ctx);
+      // a monitor closes from MONITORING or DONE (also under NEEDS YOU), after a yes: monitor.sh close
+      if (lane && closableMonitor(lane)) {
+        return [{...state, popup: {kind: 'confirm', key: laneKey(lane), verb: 'close-monitor', questions: openRequests(lane).length}}, null];
+      }
       if (!lane || !(lane.section === 'done' || lane.section === 'closed')) {
         return [{...state, message: 'x closes a DONE or CLOSED lane'}, null];
       }
@@ -732,6 +747,12 @@ function rowClick(state: PanelState, target: Row, idx: number, col: number, ctx:
   const next = moveTo(state, ctx, idx);
   // the caret of a lane head folds or unfolds that lane
   if (target.kind === 'lane' && col < CARET_COLS) return update(next, {type: 'fold', open: null}, ctx);
+  // the S and x marks of a monitor row in its group: stop it, or ask to close it
+  if (target.kind === 'lane' && target.lane.section === 'monitoring' && target.lane.monitor) {
+    const marks = monitorLine(target.lane, target.folded, listWidth, '');
+    if (col === marks.stop) return update(next, {type: 'stopMonitor'}, ctx);
+    if (col === marks.close) return update(next, {type: 'close'}, ctx);
+  }
   // the PR number of a PR row is a link: one click (plain or Ctrl) opens it, also on an unselected row
   if (target.kind === 'pr') {
     const link = prLinkCols(target.label);

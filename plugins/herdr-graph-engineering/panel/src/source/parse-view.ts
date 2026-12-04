@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {AnswerStats, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, Lane, Loop, PostEvent, Question, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import type {AnswerStats, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, Lane, Loop, MonitorFacts, PostEvent, Question, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -77,6 +77,20 @@ function toGhFacts(raw: unknown): GhFacts | null {
 function toStart(raw: unknown): StartWhen | null {
   if (!isObject(raw)) return null;
   return {after: str(raw['after']), text: str(raw['text']), brief: str(raw['brief']), error: str(raw['error'])};
+}
+
+/** A monitor lane's row facts (src/view.sh monitor), or undefined when the view has none. */
+function toMonitor(raw: unknown): MonitorFacts | undefined {
+  if (!isObject(raw)) return undefined;
+  const u = isObject(raw['until']) ? raw['until'] : {};
+  const n = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : null);
+  return {
+    targets: str(raw['targets']),
+    last_check: typeof raw['last_check'] === 'string' ? raw['last_check'] : null,
+    findings_open: n(raw['findings_open']) ?? 0,
+    stopped: raw['stopped'] === true,
+    until: {text: str(u['text']), ends_at: typeof u['ends_at'] === 'string' ? u['ends_at'] : null, left_s: n(u['left_s'])},
+  };
 }
 
 /** The lane's last review (src/view.sh "review"), checked field by field; a non-object gives null. */
@@ -307,6 +321,7 @@ function toLane(raw: unknown): Lane | null {
     manual: raw['manual'] === true,
     queue: toQueue(raw['queue']),
     start: toStart(raw['start']),
+    ...((m) => (m ? {monitor: m} : {}))(toMonitor(raw['monitor'])),
     gh: toGhFacts(raw['gh']),
     review: toReview(raw['review']),
     ...toStats(raw),

@@ -357,7 +357,10 @@ function linesRows(total: number, rows: number): number {
 }
 
 /** The confirm popup's explanation, as lines of the popup's text width. */
-export function confirmLines(verb: 'close' | 'clear', width: number): string[] {
+export function confirmLines(verb: 'close' | 'clear' | 'close-monitor', width: number, questions = 0): string[] {
+  if (verb === 'close-monitor') {
+    return wrap(`Stops the monitor and closes the lane: ${questions} open question${questions === 1 ? ' is' : 's are'} withdrawn; the findings file stays.`, width);
+  }
   return wrap(verb === 'clear' ? 'Moves the lane file to closed/cleared/.' : 'Asks its orchestrator to clean it up; it confirms with you first.', width);
 }
 
@@ -403,7 +406,7 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
   let content: number;
   switch (p.kind) {
     case 'help': case 'alerts': case 'stats': case 'why': case 'rounds': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
-    case 'confirm': content = 1 + confirmLines(p.verb, tw).length + 1; break;
+    case 'confirm': content = 1 + confirmLines(p.verb, tw, p.questions ?? 0).length + 1; break;
     case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3 + choiceRows.length; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
     case 'outline': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;

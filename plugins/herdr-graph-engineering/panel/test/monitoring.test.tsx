@@ -153,7 +153,7 @@ test('a monitor with an open request is under NEEDS YOU, with its request and it
   const head = rows[laneLine(rows, 'perf-monitor')];
   assert.ok(head?.kind === 'lane' && head.lane.section === 'needs');
   assert.ok(rows.some((r) => r.kind === 'title' && r.key === laneKey(head.lane)), 'its request has a NEEDS YOU title');
-  assert.match(texts(rows), /◉ watching: engine procs · check 00:12 · 2 findings · until merged-or-closed/);
+  assert.match(texts(rows), /◉ watching: engine procs · check 00:12 · 2 findings ·\s+until merged-or-closed/);
   // x on it asks to close the monitor too
   const s = select(snap, 'perf-monitor');
   const [asked] = update(s, {type: 'close'}, ctxFor(s, snap));

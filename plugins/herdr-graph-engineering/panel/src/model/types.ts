@@ -5,6 +5,7 @@
 /** The engine's shown state of a lane (src/state.sh), in display order. */
 export type Section =
   | 'needs'
+  | 'monitoring'
   | 'paused'
   | 'planning'
   | 'working'
@@ -140,6 +141,16 @@ export interface Flow {
   readonly states: readonly StateSpan[];
   readonly states_total: number;
   readonly post: FlowPost;
+}
+
+/** A monitor lane's row facts (view.json monitor): what it watches, its last check, its open
+ * findings (the findings file, never the lane's questions), its until and whether the user stopped it. */
+export interface MonitorFacts {
+  readonly targets: string;
+  readonly last_check: string | null;
+  readonly findings_open: number;
+  readonly stopped: boolean;
+  readonly until: {readonly text: string; readonly ends_at: string | null; readonly left_s: number | null};
 }
 
 /** One run of a node: a "<node> running" history line and the end line after it (src/view.sh). */
@@ -303,6 +314,8 @@ export interface Lane {
   readonly flow?: Flow;
   /** The stored lane state (view.json state). */
   readonly state?: string;
+  /** A monitor lane's row facts (view.json monitor, src/view.sh); absent for every other lane. */
+  readonly monitor?: MonitorFacts;
   /** The line engine.sh why prints, as the engine computed it. */
   readonly why?: string;
   /** The first unmet step on the way to MERGED. kind: "node", a graph node, or "post", a step after the pull request (a node may be named pr); absent from an older engine. */
