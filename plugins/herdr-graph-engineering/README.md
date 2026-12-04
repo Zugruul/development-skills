@@ -159,6 +159,7 @@ Every setting is off by default unless the table says so.
 | `auto-update` | A merge in the plugins' source repository updates the installed plugins. |
 | `auto-compact` | The orchestrator's chat compacts at a share of its context (40% recommended). Off by default, opt-in: it writes only on your command, in `<folder>/.claude/settings.local.json`. |
 | `feedback-loop` | Lessons from lanes become improvement pull requests, never with task details. |
+| `session-monitor` | One monitor lane per orchestrator session watches every open lane and the host health (engine loop count, tick lock age, load, engine memory, main's CI). While on, `start.sh` and `resume.sh` start it when it is missing. |
 | `ignore-ci-gates` | A failed or running GitHub CI check does not stop auto-merge. |
 | `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`, `none`) or your text. Each lane type has a default. |
 | `settings gates` | On by default. While off, the engine skips each ready gate node, and `merge.sh` counts the skip as passed. |

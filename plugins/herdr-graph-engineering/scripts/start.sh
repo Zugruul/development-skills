@@ -48,4 +48,6 @@ afk_line "$session"
 bash "$HERE/session.sh" automerge status --session "$session"
 # the tools the installed plugins need (socat for the ui-design hub): never stops the start
 bash "$HERE/preflight.sh" --session "$session"
+# the session monitor: while its setting is on, its lane exists, once per session (session-monitor.sh)
+bash "$HERE/session-monitor.sh" ensure --session "$session" 2>&1 | grep -v "^SESSION MONITOR off" | head -1
 echo "Next: resume.sh --session $session for every lane."

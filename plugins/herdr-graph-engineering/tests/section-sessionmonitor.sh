@@ -85,7 +85,8 @@ check "another session gets its own name" "session-monitor-graph-2" "$(ms sessio
 
 echo "== session monitor: the watched set follows the lanes =="
 ms lane new --repo "$M_REPO" --lane beta --pattern investigate --idea y --owner graph >/dev/null
-check "sync: a new lane joins" "SYNCED session-monitor-graph" "$(ms session-monitor sync --repo "$M_REPO")"
+ms session-monitor sync --repo "$M_REPO" >/dev/null; rc=$?
+check_rc "sync: a new lane joins (the tick that lane.sh new asks for may sync it first)" 0 "$rc"
 check "beta is watched" "beta" "$(ms monitor targets --repo "$M_REPO" --monitor session-monitor-graph)"
 check "sync with no change: nothing" "" "$(ms session-monitor sync --repo "$M_REPO")"
 lane_close_fixture ms "$M_REPO" alpha >/dev/null 2>&1
@@ -107,7 +108,8 @@ printf '%s\n' " 101  2000 bash /p/scripts/engine.sh loop" " 102  3000 bash /p/sc
 EOF
 cat >"$M_TMP/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "${M_GH_OUT:-[{\"status\":\"completed\",\"conclusion\":\"success\",\"headSha\":\"abcdef1234567\",\"workflowName\":\"CI\"}]}"
+ok='[{"status":"completed","conclusion":"success","headSha":"abcdef1234567","workflowName":"CI"}]'
+printf '%s\n' "${M_GH_OUT:-$ok}"
 EOF
 chmod +x "$M_TMP/bin/ps" "$M_TMP/bin/gh"
 before="$(find "$(mdir "$M_REPO")/herdr-graph" -type f -exec cksum {} + 2>/dev/null | sort)"

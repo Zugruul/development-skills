@@ -90,7 +90,7 @@ fresh_or_stale() {
 settings_block() { # session
     local n
     echo "SETTINGS (/herdr-graph-engineering:settings; kept in the session file across sessions and compactions)"
-    for n in afk auto-ask auto-merge auto-done auto-close close-on-merge prune auto-update ignore-ci ci-local gates gate-policy; do
+    for n in afk auto-ask auto-merge auto-done auto-close close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy; do
         bash "$HERE/session.sh" setting "$n" status --session "$1" 2>/dev/null | sed 's/^/  /'
     done
     bash "$HERE/autocompact.sh" status 2>/dev/null | sed 's/^/  /'
@@ -328,7 +328,10 @@ render() {
     echo "END RESUME"
 }
 
+# the session monitor: while its setting is on, its lane exists, once per session (session-monitor.sh)
+smline="$(bash "$HERE/session-monitor.sh" ensure --session "${session:-graph}" 2>&1 | grep -v "^SESSION MONITOR off" | head -1)"
 text="$(render)"
+[ -z "$smline" ] || text="$(printf '%s\n%s\n' "$text" "$smline")"
 if [ -n "$out" ]; then
     write_file "$out" "$text" || die "could not write $out"
 fi
