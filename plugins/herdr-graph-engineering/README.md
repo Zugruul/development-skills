@@ -190,4 +190,6 @@ bash plugins/herdr-graph-engineering/tests/run-tests.sh
 
 The tests are hermetic: throwaway repositories and a stub `herdr`, no live session.
 
+A run uses at most max(2, CPUs / 2) jobs (`HERDR_GRAPH_TEST_JOBS` sets N). Runs on one host share that number.
+
 To run only some sections, name them: `bash plugins/herdr-graph-engineering/tests/run-tests.sh gate e2e-code`. More: [Scripts](docs/scripts.md#tests).
