@@ -39,7 +39,7 @@ secs=$(($(date +%s) - t0))
 n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
 check "at most 20 jq starts per lane ($n for $TC_N lanes)" "few" "$([ "$n" -le $((TC_N * 20)) ] && echo few || echo "$n jq")"
 check "within $TC_LIMIT s ($secs s)" "fast" "$([ "$secs" -le "$TC_LIMIT" ] && echo fast || echo "slow: $secs s")"
-check "a line for every lane" "$TC_N" "$(grep -c '^OK l' <<<"$out1")"
+check_eq "a line for every lane" "$TC_N" "$(grep -c '^OK l' <<<"$out1")"
 full="$(HERDR_GRAPH_TICK_SKIP_MAX=0 tick)"
 check_eq "a skipped tick prints what a full tick prints" "$full" "$out1"
 # the checks below need no 50 lanes: 10 keep them short

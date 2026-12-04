@@ -17,11 +17,11 @@ mkdir -p "$D"
 sleep 60 & h1=$!
 mkdir -p "$D/.tick" && echo "$h1" >"$D/.tick/pid"
 for _ in 1 2 3 4 5; do fhl tick_request "$D" >/dev/null; done
-check "five requests while one holder holds the lock: one line" "1" "$(grep -c 'tick lock held' "$D/loop.log" 2>/dev/null)"
+check_eq "five requests while one holder holds the lock: one line" "1" "$(grep -c 'tick lock held' "$D/loop.log" 2>/dev/null)"
 sleep 60 & h2=$!
 echo "$h2" >"$D/.tick/pid"
 fhl tick_request "$D" >/dev/null
-check "a new holder: one more line" "2" "$(grep -c 'tick lock held' "$D/loop.log" 2>/dev/null)"
+check_eq "a new holder: one more line" "2" "$(grep -c 'tick lock held' "$D/loop.log" 2>/dev/null)"
 check "it names the new holder" "tick lock held by $h2" "$(tail -1 "$D/loop.log")"
 kill "$h1" "$h2" 2>/dev/null; wait "$h1" "$h2" 2>/dev/null
 

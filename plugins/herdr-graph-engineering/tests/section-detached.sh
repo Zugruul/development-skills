@@ -48,11 +48,11 @@ sleep 0.5
 n="$(dttop "hook-run.sh slow")"
 check "12 events at once: at most 4 runners of the hook ($n)" "bounded" "$([ "$n" -le 4 ] && echo bounded || echo "$n runners")"
 dtwait 60 '[ "$(grep -c "\"lane\"" "$DT_TMP/slow.out" 2>/dev/null)" -ge 12 ]'
-check "every event reached the hook" "12" "$(grep -c '"lane"' "$DT_TMP/slow.out" 2>/dev/null)"
-check "each one once" "12" "$(grep -o '"lane":"l[0-9]*"' "$DT_TMP/slow.out" 2>/dev/null | sort -u | wc -l | tr -d ' ')"
+check_eq "every event reached the hook" "12" "$(grep -c '"lane"' "$DT_TMP/slow.out" 2>/dev/null)"
+check_eq "each one once" "12" "$(grep -o '"lane":"l[0-9]*"' "$DT_TMP/slow.out" 2>/dev/null | sort -u | wc -l | tr -d ' ')"
 dtwait 20 '[ "$(dttop "hook-run.sh slow")" -eq 0 ]'
-check "and the runners end" "0" "$(dttop "hook-run.sh slow")"
-check "the queue is empty" "" "$(cat "$DT_ST/herdr-graph/hooks/.queue.slow" 2>/dev/null)"
+check_eq "and the runners end" "0" "$(dttop "hook-run.sh slow")"
+check_eq "the queue is empty" "" "$(cat "$DT_ST/herdr-graph/hooks/.queue.slow" 2>/dev/null)"
 
 echo "== detached: notify.sh signal coalesces before its delay =="
 DT_N="$DT_TMP/n"
