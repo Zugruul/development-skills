@@ -102,7 +102,7 @@ add)
         jq -e --arg l "$lane" '(.lanes | length) == 0 or (.lanes | index($l)) != null' >/dev/null <<<"$afk" || die "NOT DECIDED: lane $lane is not in the AFK scope" 6
         [ "$class" != start-queued ] || [ "$(jq -r .queued <<<"$afk")" = true ] || die "NOT DECIDED: queued ideas are not in the AFK scope" 6
         [ "$class" != answer ] || [ -n "$source" ] || die "NOT DECIDED: an answer must follow from the user's recorded words or a standing answer: quote them with --source" 6
-        [ "$need" -ne 2 ] || [ -s "$opinion" ] || die "NOT DECIDED: tier 2 needs the second opinion, from a fresh read-only agent of another kind, as a file (--second-opinion)" 6
+        [ "$need" -ne 2 ] || [ -s "$opinion" ] || die "NOT DECIDED: tier 2 needs the second opinion, from a fresh read-only agent of another kind (of the same kind when preferred-agents allows only it), as a file (--second-opinion)" 6
     else
         tier="$class"
     fi

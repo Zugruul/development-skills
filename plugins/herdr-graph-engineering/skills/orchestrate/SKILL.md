@@ -41,7 +41,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | `plan-view.sh question / open md\|html / answer / render` | the approval question and the plan's two views (section 3) |
 | `dispose.sh --lane L --repo R [--yes]` | dispose of a finished lane's agents: only on the user's yes (`--yes`), while auto-done is on, or under close-on-merge (the engine's own call) |
 | `merge.sh sweep --repo R`, `check / run --lane L --repo R` | the only way you ever merge: while auto-merge is on, or on the user's explicit word with `--bypass-checks` (running.md, "Merge on the user's word") |
-| `kind.sh --role R [--not KIND] [--without KIND] --list / --kind K / --remember K` | the installed kinds for a role (recommended first), the arguments for the chosen one, the session's standing choice |
+| `kind.sh --role R [--not KIND] [--without KIND] [--lane L] [--scenario S] --list / --kind K / --remember K` | the installed kinds for a role that `preferred-agents` allows (recommended first), the arguments for the chosen one, the session's standing choice |
 | `gate.sh --lane L --node N --pane P --repo R --detach` | start a gate command in a visible tab; the tab records its own result, with no pager and no terminal on stdin |
 | `status.sh --text` | the picture of every lane, for reports; it also reads the live agents, so a lane whose agent finished, is blocked or is gone shows an attention line (and one that asks or is blocked shows under NEEDS YOU) before you record anything |
 | `check-pattern.sh --name P --repo R` | validate a pattern |

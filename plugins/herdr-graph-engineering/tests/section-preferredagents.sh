@@ -6,6 +6,7 @@
 # recommended kind, --kind, the standing kind, --list); when it leaves a review no other kind than
 # the implementer's, a fresh agent of that kind runs it and the lane notes that kind diversity is
 # off. test_preferred_grammar, test_preferred_kind, test_preferred_scopes, test_preferred_engine.
+# shellcheck disable=SC2016  # single quotes: literal skill text
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 PA_TMP="$(mktemp -d)"
@@ -135,8 +136,9 @@ pe engine start --repo "$PA_REPO" --lane pa1 --node impl >/dev/null 2>&1
 check "only claude: impl starts a claude agent" "agent start claude-pa1-impl --kind claude" "$(cat "$PA_TMP/calls.log")"
 pe lane node --repo "$PA_REPO" --lane pa1 --node impl --status "done" --result pass >/dev/null
 pe lane node --repo "$PA_REPO" --lane pa1 --node tests --status "done" --result pass >/dev/null
-out="$(pe engine start --repo "$PA_REPO" --lane pa1 --node review 2>&1)"
-check "only claude: the review starts" "STARTED pa1 review claude-pa1-review" "$out"
+# the review starts (by this call, or by the tick the recorded results requested)
+pe engine start --repo "$PA_REPO" --lane pa1 --node review >/dev/null 2>&1
+check "only claude: the review runs with its own agent" "claude-pa1-review" "$(pl pa1 .nodes.review.agent)"
 check "the review is a fresh claude agent, not the implementer's" "agent start claude-pa1-review --kind claude" "$(cat "$PA_TMP/calls.log")"
 check "the review ran with kind claude" "claude" "$(pl pa1 .nodes.review.kind)"
 check "the lane notes that kind diversity was off" "kind diversity off" "$(pl pa1 '[.notes[]? | select(.node == "review") | .text] | join("|")')"
