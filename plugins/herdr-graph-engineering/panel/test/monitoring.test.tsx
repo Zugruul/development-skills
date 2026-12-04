@@ -68,7 +68,7 @@ test('MONITORING is pinned right under NEEDS YOU', () => {
   assert.deepEqual(heads, ['needs', 'monitoring', 'working']);
 });
 
-test('one line per monitor under column titles, the S and x marks at the right end', () => {
+test('one line per monitor under column titles, the [stop] and x marks at the right end', () => {
   const rows = buildRows(snapOf([MON]), {flipped: new Set(), allClosed: false, filter: '', width: WIDTH});
   const cols = rows.find((r) => r.kind === 'cols');
   assert.ok(cols && cols.kind === 'cols', 'a column title row under the header');
@@ -78,13 +78,13 @@ test('one line per monitor under column titles, the S and x marks at the right e
   assert.ok(head?.kind === 'lane' && head.folded, 'a monitor starts folded: one line');
   const line = monitorLine(head.lane, true, WIDTH, NOW);
   assert.equal(line.text.length, WIDTH, 'the line fills the width');
-  assert.match(line.text, /^▸ ◉ watch-staging\s+00:12\s+1\s+23h left\s+S x$/);
-  assert.equal(line.text[line.stop], 'S');
+  assert.match(line.text, /^▸ ◉ watch-staging\s+00:12\s+1\s+23h left\s+\[stop\] x$/);
+  assert.equal(line.text.slice(line.stop, line.stopTo), '[stop]');
   assert.equal(line.text[line.close], 'x');
   // a narrow list keeps the marks; the name is cut first
   const narrow = monitorLine(head.lane, true, 36, NOW);
   assert.equal(narrow.text.length, 36);
-  assert.equal(narrow.text[narrow.stop], 'S');
+  assert.equal(narrow.text.slice(narrow.stop, narrow.stopTo), '[stop]');
   assert.equal(narrow.text[narrow.close], 'x');
   assert.ok(monitorCols(36).name >= 4);
   // the until words when no time ends it
@@ -134,15 +134,20 @@ test('S on a lane that does not watch says so', () => {
   assert.match(next.message, /S stops a MONITORING lane/);
 });
 
-test('a click on S stops the monitor; a click on x opens the close confirm', () => {
+test('a click on any column of [stop] stops the monitor; a click on x opens the close confirm', () => {
   const snap = snapOf([MON]);
   const rows = ctxFor(INITIAL, snap).rows;
   const line = laneLine(rows, 'watch-staging');
   const head = rows[line];
   assert.ok(head?.kind === 'lane');
   const marks = monitorLine(head.lane, true, WIDTH, NOW);
-  const [, stop] = update(INITIAL, {type: 'click', line, col: marks.stop}, ctxFor(INITIAL, snap));
-  assert.equal(stop?.type, 'stopMonitor');
+  assert.equal(marks.stopTo - marks.stop, 6, 'the click area is the six columns of [stop]');
+  for (let col = marks.stop; col < marks.stopTo; col++) {
+    const [, stop] = update(INITIAL, {type: 'click', line, col}, ctxFor(INITIAL, snap));
+    assert.equal(stop?.type, 'stopMonitor', `a click at column ${col} of [stop]`);
+  }
+  const [, gap] = update(INITIAL, {type: 'click', line, col: marks.stopTo}, ctxFor(INITIAL, snap));
+  assert.notEqual(gap?.type, 'stopMonitor', 'the space between [stop] and x does not stop');
   const [asked] = update(INITIAL, {type: 'click', line, col: marks.close}, ctxFor(INITIAL, snap));
   assert.ok(asked.popup?.kind === 'confirm' && asked.popup.verb === 'close-monitor');
 });
@@ -183,6 +188,7 @@ test('the detail buttons of a monitor never read like closing the view: [S stop 
 test('the help says what the monitor buttons do: S stop → done, x move to closed', () => {
   const help = new Map(KEY_HELP);
   assert.match(help.get('S') ?? '', /stop → done/);
+  assert.match(help.get('S') ?? '', /a click on its \[stop\]/);
   assert.match(help.get('x') ?? '', /move a monitor to closed/);
   assert.doesNotMatch(help.get('x') ?? '', /close a monitor/);
 });

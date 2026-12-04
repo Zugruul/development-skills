@@ -747,10 +747,10 @@ function rowClick(state: PanelState, target: Row, idx: number, col: number, ctx:
   const next = moveTo(state, ctx, idx);
   // the caret of a lane head folds or unfolds that lane
   if (target.kind === 'lane' && col < CARET_COLS) return update(next, {type: 'fold', open: null}, ctx);
-  // the S and x marks of a monitor row in its group: stop it, or ask to close it
+  // the [stop] and x marks of a monitor row in its group: stop it, or ask to close it
   if (target.kind === 'lane' && target.lane.section === 'monitoring' && target.lane.monitor) {
     const marks = monitorLine(target.lane, target.folded, listWidth, '');
-    if (col === marks.stop) return update(next, {type: 'stopMonitor'}, ctx);
+    if (col >= marks.stop && col < marks.stopTo) return update(next, {type: 'stopMonitor'}, ctx);
     if (col === marks.close) return update(next, {type: 'close'}, ctx);
   }
   // the PR number of a PR row is a link: one click (plain or Ctrl) opens it, also on an unselected row

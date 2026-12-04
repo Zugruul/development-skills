@@ -1,6 +1,6 @@
 // The MONITORING group as a one-line table (the user's pick: option B, pinned under NEEDS YOU):
 // column titles under the header, one line per monitor (name, last check, open findings, until),
-// and the S (stop) and x (close) marks at the right end. Pure: the rows, the row view and the
+// and the [stop] and x (close) marks at the right end. Pure: the rows, the row view and the
 // click test read the same columns, so a click on a mark always hits what is drawn.
 
 import {fit} from './derive.js';
@@ -11,8 +11,8 @@ const LEAD = 4;
 const CHECK_W = 7;
 const FIND_W = 5;
 const UNTIL_W = 11;
-/** The marks at the right end: " S x". */
-const MARKS = ' S x';
+/** The marks at the right end: " [stop] x". */
+const MARKS = ' [stop] x';
 
 /** The column widths at a list width; the name takes what is left (at least 4). */
 export function monitorCols(width: number): {readonly name: number; readonly check: number; readonly find: number; readonly until: number} {
@@ -47,15 +47,15 @@ export function untilText(l: Lane): string {
   return u.left_s !== null ? leftText(u.left_s) : u.text.replace(/^time /, 'at ');
 }
 
-/** One monitor line at a list width, with the columns of its S and x marks. */
-export function monitorLine(l: Lane, folded: boolean, width: number, _now: string): {readonly text: string; readonly stop: number; readonly close: number} {
+/** One monitor line at a list width, with the columns of its [stop] and x marks: [stop] from stop up to stopTo (not included), x at close. */
+export function monitorLine(l: Lane, folded: boolean, width: number, _now: string): {readonly text: string; readonly stop: number; readonly stopTo: number; readonly close: number} {
   const c = monitorCols(width);
   const m = l.monitor;
   const body = `${folded ? '▸' : '▾'} ◉ ` + cell(l.lane, c.name) + cell(checkText(m?.last_check ?? null), c.check)
     + cell(String(m?.findings_open ?? 0), c.find) + cell(untilText(l), c.until);
   const room = Math.max(0, width - MARKS.length);
   const text = fit(body.trimEnd(), room).padEnd(room) + MARKS;
-  return {text, stop: width - 3, close: width - 1};
+  return {text, stop: width - 8, stopTo: width - 2, close: width - 1};
 }
 
 /** The row facts of a monitor in one line, for a monitor shown outside its group (NEEDS YOU, DONE). */

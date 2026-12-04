@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.91.4 — 2026-12-04
+
+- fix(herdr-graph-engineering): the monitor row's stop mark reads [stop] (#788) (`6ad9dd1a`)
+
+### v0.91.3 — 2026-12-04
+
+- fix(herdr-graph-engineering): prune old herdr plugin copies after an update (#787) (`2515bc68`)
+
 ### v0.91.2 — 2026-12-04
 
 - fix(herdr-graph-engineering): engine ticks no longer pile up behind the tick lock (#786) (`7c0f5e51`)
