@@ -4,7 +4,7 @@
 # Usage: ready.sh --lane L [--repo DIR]
 # A node is ready when it is waiting, every node it needs is done, and when it has a
 # `when`, every needed node's result equals it. Nothing is ready while the lane has an
-# open question or a failed node that was not retried.
+# open question (a monitor lane: only a question on a node) or a failed node that was not retried.
 # A node marked after_merge is ready only once the lane is merged (before: NOTHING READY (after the merge: ...)).
 # A waiting node whose needs are done but whose `when` does not hold is printed as
 # SKIP <node> (record it with lane.sh node --status skipped). A done node whose result is
@@ -92,7 +92,9 @@ jq -r --argjson tiers "$tiers" --arg pafk "$pafk" --arg bhead "$bhead" "$STATE_J
             else "READY \($n) human \($g.human)" end ] as $next
     | if ($l | lstatus) != "open" then "NOTHING READY (lane is \($l | lstatus))"
       elif ($l.paused // null) != null then "NOTHING READY (paused by the user: \($l.paused.text))"
-      elif ($l.question // "") != "" then "NOTHING READY (open question: \($l.question))"
+      # a monitor lane watches with its questions open (a finding waits for the user, not the watch):
+      # only a question on a node holds it (that node is blocked)
+      elif ($l.question // "") != "" and ($l.pattern // "") != "monitor" then "NOTHING READY (open question: \($l.question))"
       elif ($posts | length) > 0 then $posts[],
           ($posts[] | select(startswith("READY ") and $pafk != "post") | split(" ")[1] as $p
            | if $pafk == "no-post" then "AFK \($p): decide now, do not wait: do not post (decide.sh add --tier 1 --class no-post --node \($p)), record it skipped (lane.sh node --lane \($l.lane) --node \($p) --status skipped --by setting --text no-post: merge.sh counts it), then go on with the round (its retry, when it asks for changes)"

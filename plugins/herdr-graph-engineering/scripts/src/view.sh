@@ -99,7 +99,7 @@ view_automerge() {
 }
 
 view_build() {
-    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat=""
+    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat="" mons lf ff fo mt m out
     agents="[]" have_agents=0
     if herdr_bin; then
         a="$(hx agent list 2>/dev/null)" &&
@@ -489,6 +489,8 @@ view_build() {
           # a question its agent asks, or a blocked node
           | ($l.state // "working") as $st
           | (if $l.closed_file or $st == "closed" then "closed"
+             # a done monitor lane with an open user request shows under NEEDS YOU (src/state.sh shown)
+             elif $st == "done" and ($l.pattern // "") == "monitor" and ($asked or ($asks | length) > 0) then "needs"
              elif $st == "done" or $st == "merged" then $st
              elif $asked or ($asks | length) > 0 or any($nodes[]; .status == "blocked") then "needs"
              elif ($l.paused // null) != null then "paused" else $st end) as $sec
@@ -660,6 +662,39 @@ view_build() {
     # each lane's place in its repository's merge queue (computed above)
     view="$(jq -c --argjson q "${places:-[]}" 'map(. as $l | . + {queue: ([$q[] | select(.root == $l.root and .lane == $l.lane and $l.section != "closed")
             | "queue \(.pos)/\(.of)"][0] // "")})' <<<"$view")"
+
+    # each open monitor lane's row facts (the MONITORING group of the panel, status.sh --text, the
+    # display skill): its targets, its last check (the newest of its run's start, its output file
+    # written and its step times), its open findings (the findings file: RAISED minus CLEARED, as
+    # monitor.sh findings --count), its until (the words, the earliest "time" end, seconds left) and
+    # whether the user stopped it. They are added to the status summary above (its probes, routed
+    # findings), never in its place
+    mons="$(jq -r '.[] | select(.pattern_name == "monitor" and .section != "closed" and (.lane_file // "") != "") | [.root, .lane, .lane_file] | @tsv' <<<"$view" 2>/dev/null |
+        while IFS=$'\t' read -r r l lf; do
+            [ -f "$lf" ] || continue
+            ff="$(dirname "$lf")/reports/$l-findings.md" fo=0 mt=0
+            [ ! -f "$ff" ] || fo="$(awk '$1 == "-" && ($3 == "RAISED" || $3 == "CLEARED") { k = $4; sub(/:$/, "", k); last[k] = $3 }
+                END { n = 0; for (k in last) if (last[k] == "RAISED") n++; print n }' "$ff")"
+            read_json "$lf" 2>/dev/null | jq -c --arg r "$r" --arg l "$l" --argjson fo "${fo:-0}" --argjson now "${HERDR_GRAPH_CLOCK:-$(date +%s)}" '
+                . as $f | [(.graph // {}) | to_entries[] | select(.value.agent == "monitor") | .key][0] as $n
+                | {r: $r, l: $l, out: (.nodes[$n].output // ""), run: (.nodes[$n].run // ""),
+                   steps: [(.nodes[$n].steps // [])[] | .at // "" | (try fromdate catch empty)],
+                   targets: (.inputs.targets // ""), until: (if (.inputs.until // "") | IN("", "none") then "merged-or-closed" else .inputs.until end),
+                   stopped: ((.stop // null) != null), fo: $fo, now: $now}' 2>/dev/null
+        done | while IFS= read -r m; do
+            out="$(jq -r '.out' <<<"$m")" mt=0
+            [ -z "$out" ] || [ ! -f "$out" ] || mt="$(stat -c %Y "$out" 2>/dev/null || stat -f %m "$out" 2>/dev/null || echo 0)"
+            jq -c --argjson mt "${mt:-0}" '
+                ([(.run | split("-")[0] | tonumber? // empty), (if $mt > 0 then $mt else empty end), .steps[]] | max) as $last
+                | ([.until | split(";")[] | sub("^\\s+"; "") | sub("\\s+$"; "") | (if test("=") then sub("^[^=]*=\\s*"; "") else . end)
+                    | select(startswith("time ")) | ltrimstr("time ") | (try fromdate catch empty)] | min) as $end
+                | {root: .r, lane: .l, m: {targets: .targets, findings_open: .fo, stopped: .stopped,
+                    last_check: (if $last == null then null else ($last | todate) end),
+                    until: {text: .until, ends_at: (if $end == null then null else ($end | todate) end),
+                            left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}}' <<<"$m" 2>/dev/null
+        done | jq -cs '.' 2>/dev/null)" || mons='[]'
+    if [ "${mons:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$mons") '$mf[0] as $m | map(. as $l
+        | ([$m[] | select(.root == $l.root and .lane == $l.lane) | .m][0]) as $x | if $x == null then . else .monitor = ((.monitor // {}) + $x) end)' <<<"$view")"; then view="$v2"; fi
 
     # each open lane's newest review summary (<report>.summary.json, references/review-brief.md
     # "Summary table") as "review", for the panel's "Last review": every finding and earlier row, and

@@ -5,7 +5,7 @@ import type {ColorName} from './lines.js';
 import type {NodeStatus, Section} from './types.js';
 
 export const SECTION_COLOR: Readonly<Record<Section, ColorName>> = {
-  needs: 'red', paused: 'amber', planning: 'blue', working: 'amber', reviewing: 'purple',
+  needs: 'red', monitoring: 'cyan', paused: 'amber', planning: 'blue', working: 'amber', reviewing: 'purple',
   landable: 'green', queued: 'cyan', merged: 'purple', done: 'green', closed: 'grey',
 };
 

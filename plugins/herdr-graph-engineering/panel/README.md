@@ -93,7 +93,8 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | v | graph tab: the map or the boxes of the lane graph (from the activity or info tab: the graph tab's boxes); report tab: `mermaid` diagrams drawn or as their source; see "Mermaid diagrams" |
 | m | the overview strip above the list (every lane): on (default) or off |
 | M | the stats popup (every lane, today); M, Esc or Enter closes it. One lane's numbers: tab 5 |
-| x | NEEDS YOU title row: dismiss it at once · move a DONE lane to CLOSED, clear a CLOSED lane (asks first; Enter or y confirms) |
+| x | NEEDS YOU title row: dismiss it at once · move a DONE lane to CLOSED, clear a CLOSED lane (asks first; Enter or y confirms) · a monitor lane (MONITORING or DONE, also under NEEDS YOU): moves it to CLOSED (its detail button `[x move to closed]`); asks first, naming the open questions the close withdraws (the findings file stays), then runs `monitor.sh close --yes` itself |
+| S | a MONITORING lane: stop → done (`monitor.sh stop`; its detail button reads `[S stop → done]`): its agent writes its final report, then the lane is DONE; open questions stay under NEEDS YOU. A click on the `S` of its row does the same |
 | / | filter by name, repository, branch or pattern |
 | Esc | back, close a popup, clear the filter |
 | ? | key help (the footer chips `[? keys] [/ filter] [n next]` and the popup buttons `[Enter yes] [Esc no]`, `[Enter send] [Esc cancel]` are clickable; a click outside help or the problems list closes it) |
@@ -209,6 +210,10 @@ Rules:
 What is exact: the token counts. What is an estimate: every $ figure. The price table holds list prices; a subscription or a discount bills differently. The orchestrator split is a rule, not a measurement.
 
 The price table has no OpenAI model. A Codex run shows its tokens and `?` for its cost until you add its model to `references/prices.json`. A check: for a Claude Code session, the sum agrees with the `totalCostUSD` that Claude Code itself writes in the transcript (`cost-state`).
+
+## MONITORING
+
+A monitor lane (pattern `monitor`) has its own group, MONITORING, right under NEEDS YOU: monitors run for hours. Under the header a dim row holds the column titles; each monitor is one line, cut to the width: `▸ ◉ name  check  find  until  S x`. `check` is the time of its last check line, `find` its open findings (the findings file, `view.json` `monitor.findings_open`; never a count of questions), `until` the time left when a `time` condition ends the watch, else the condition's words. Enter unfolds the line (`└ watching: <targets>` and `└ last: <its last line>`) and folds it again. `S` stops it (to DONE), `x` moves it to closed after a confirm; both have a click target on their mark. In its detail the buttons read `[S stop → done]` (MONITORING only) and `[x move to closed]`. The strip counts `N monitoring`. A monitor with an open request is under NEEDS YOU, with its request rows and one `◉ watching: … · check … · N findings · until …` line, and goes back to MONITORING (or DONE) once answered. A monitor never moves to any other group: it is never merged.
 
 ## NEEDS YOU
 

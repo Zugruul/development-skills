@@ -19,7 +19,8 @@
 # Prints REPORTED <lane> <node> <result>, then the tick's lines for the lane, but its DO lines: those
 # are the orchestrator's (each one raises its own event), never the node agent's to act on.
 # Exit codes: 0 reported (or kept late), 2 usage or a word the role does not allow, 6 no such lane or
-# node, or the node is not running and its result is the recorded one.
+# node, the node is not running and its result is the recorded one, or --run names a run that ended
+# before a restart of its monitor lane (NOT CURRENT: lane.sh restart and restore close the old run).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
@@ -62,6 +63,11 @@ role="$(NODE="$node" yq -r '.graph[strenv(NODE)].agent // ""' "$file")"
 # would be recorded as a failed node, not routed back as changes
 words="$(role_words "$role")"
 [ -z "$words" ] || case "|$words|" in *"|$result|"*) ;; *) die "NOT ALLOWED: node $node ($role) ends with $words, not $result" 2 ;; esac
+# a run that ended before a restart of its monitor lane (lane.sh restart, restore): never recorded for
+# the new run, never kept as a late result
+if [ -n "$run" ] && read_json "$file" | jq -e --arg r "$run" --arg n "$node" '(.nodes[$n].closed_runs // []) | index($r) != null' >/dev/null 2>&1; then
+    die "NOT CURRENT: run $run of node $node ended before a restart of lane $lane" 6
+fi
 if [ "$st" != running ]; then
     [ -n "$st" ] || die "NOT RUNNING: node $node of lane $lane is not in the lane" 6
     # the same result again is no news; a new one (a follow-up after the node ended, or after the
