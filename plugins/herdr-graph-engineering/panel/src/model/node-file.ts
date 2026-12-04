@@ -3,7 +3,7 @@
 import type {Lane} from './types.js';
 
 export interface NodeFile {
-  /** The key that opens it, an upper-case letter: P plan md, H plan html, R report, J result, U summary, T posting, L gate log. */
+  /** The key that opens it, an upper-case letter: P plan md, H plan html, R report, J result, U summary, F findings, T posting, L gate log. */
   readonly key: string;
   readonly label: string;
   /** The absolute path. */

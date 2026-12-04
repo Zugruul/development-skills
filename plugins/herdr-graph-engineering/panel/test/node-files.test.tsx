@@ -1,5 +1,5 @@
 // The graph tab's "Node:" box lists the selected node's files (report, result, summary, posting,
-// gate log; a plan node also its Markdown and HTML views), each with a key (P H R J U T L) and its
+// gate log; a plan node also its Markdown and HTML views), each with a key (P H R J U F T L) and its
 // short path. A key or a click opens the file. A node picked in the wide preview opens the detail,
 // so the box scrolls to its last line.
 import assert from 'node:assert/strict';
@@ -38,7 +38,7 @@ function fixture(): {dir: string; lane: Lane; reports: string; gates: string} {
   mkdirSync(reports, {recursive: true});
   mkdirSync(gates, {recursive: true});
   for (const f of ['L-plan-20261204T100000.md', 'L-plan-20261204T110000.md', 'L-plan-20261204T110000.md.result.json', 'L-plan-20261204T110000-preview.html',
-    'L-impl-review-20261204T120000.md', 'L-impl-review-20261204T120000.md.summary.md', 'L-impl-review-20261204T120000.md.posting.md']) writeFileSync(join(reports, f), 'x');
+    'L-impl-review-20261204T120000.md', 'L-impl-review-20261204T120000.md.summary.md', 'L-impl-review-20261204T120000.md.summary.json', 'L-impl-review-20261204T120000.md.posting.md']) writeFileSync(join(reports, f), 'x');
   writeFileSync(join(gates, 'tests.123.log'), 'ok');
   const lane: Lane = {...base, lane: 'L', repo: dir, root: dir, questions: [],
     nodes: [node('plan', join(reports, 'L-plan-20261204T110000.md')), node('impl'), node('impl-review'), node('tests')]};
@@ -53,7 +53,7 @@ test('nodeFiles: the newest report with its round count, its result, the plan HT
     assert.equal(plan[0]?.path, join(reports, 'L-plan-20261204T110000.md'), 'the newest round');
     assert.equal(plan[0]?.note, 'newest of 2 rounds');
     assert.equal(plan[1]?.path, join(reports, 'L-plan-20261204T110000-preview.html'));
-    assert.deepEqual(nodeFiles(lane, 'impl-review').map((f) => f.key), ['R', 'U', 'T']);
+    assert.deepEqual(nodeFiles(lane, 'impl-review').map((f) => f.key), ['R', 'U', 'F', 'T']);
     assert.deepEqual(nodeFiles(lane, 'impl'), [], 'impl does not take the files of impl-review');
     assert.deepEqual(nodeFiles(lane, 'tests').map((f) => [f.key, f.path]), [['L', join(gates, 'tests.123.log')]]);
     // with a plan approval question: its plan file and the HTML beside it come first
@@ -95,8 +95,8 @@ function ctxFor(state: PanelState, nodeFilesOf: readonly NodeFile[] = FILES): Co
     layout: panelLayout(100, 40, state.mode, 0, state.zoom), columns: 100, now: FIXTURE.now, peers: FIXTURE.lanes, nodeFiles: nodeFilesOf};
 }
 
-test('keys: P H R J U T L open the file with that key; a missing key says so; outside the graph tab they say where they act', () => {
-  for (const k of ['P', 'H', 'R', 'J', 'U', 'T', 'L']) assert.deepEqual(keyToIntent(k, {} as Key, 'list'), {type: 'nodeFile', key: k});
+test('keys: P H R J U F T L open the file with that key; a missing key says so; outside the graph tab they say where they act', () => {
+  for (const k of ['P', 'H', 'R', 'J', 'U', 'F', 'T', 'L']) assert.deepEqual(keyToIntent(k, {} as Key, 'list'), {type: 'nodeFile', key: k});
   const at: PanelState = {...INITIAL, cursorId: `L${laneKey(base)}`, mode: 'detail', tab: 'graph'};
   const [, html] = update(at, {type: 'nodeFile', key: 'H'}, ctxFor(at));
   assert.deepEqual(html, {type: 'openUrl', url: '/r/L-plan-1-preview.html', missing: 'plan html: /r/L-plan-1-preview.html is gone'});

@@ -73,6 +73,7 @@ export function nodeFiles(lane: Lane, node: string): NodeFile[] {
     }
     if (has(`${base}.md.result.json`)) add('J', 'result', join(reports, `${base}.md.result.json`));
     if (has(`${base}.md.summary.md`)) add('U', 'summary', join(reports, `${base}.md.summary.md`));
+    if (has(`${base}.md.summary.json`)) add('F', 'findings', join(reports, `${base}.md.summary.json`));
     if (has(`${base}.md.posting.md`)) add('T', 'posting', join(reports, `${base}.md.posting.md`));
   } else {
     // a report outside the reports folder: the node's ref when it is a file that is there

@@ -144,7 +144,7 @@ export interface Context {
   readonly real?: ReadonlyMap<string, string>;
   /** The lanes shown (the graph tab's slow-node median): a click on the graph tab draws the same lines. */
   readonly peers?: readonly Lane[];
-  /** The graph tab: the files of the node the detail shows (source/node-files.ts), for P H R J U T L. */
+  /** The graph tab: the files of the node the detail shows (source/node-files.ts), for P H R J U F T L. */
   readonly nodeFiles?: readonly NodeFile[];
 }
 
@@ -493,9 +493,9 @@ function nodePick(state: PanelState, intent: Extract<Intent, {type: 'nodeStep' |
   return {...state, ...open, graphNode: {lane: laneKey(lane), node: next.node}, message: ''};
 }
 
-/** P H R J U T L: the selected node's file with that key opens with the system opener, as a click on it does. */
+/** P H R J U F T L: the selected node's file with that key opens with the system opener, as a click on it does. */
 function nodeFile(state: PanelState, key: string, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
-  if (!lane || state.tab !== 'graph') return [{...state, message: 'P H R J U T L open a node\'s files in the graph tab (1)'}, null];
+  if (!lane || state.tab !== 'graph') return [{...state, message: 'P H R J U F T L open a node\'s files in the graph tab (1)'}, null];
   const file = (ctx.nodeFiles ?? []).find((f) => f.key === key);
   const node = selectedNode(lane, chosenNode(state, lane))?.node ?? '';
   if (!file) return [{...state, message: `${key}: ${node} has no such file`}, null];
