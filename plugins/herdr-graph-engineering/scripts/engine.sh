@@ -44,8 +44,16 @@
 #       Every tick starts it (loop --ensure) when its pid is dead and an open lane has a pull
 #       request or a branch: the loop is the only fetcher, and it ends by itself (30 min idle, 3 failed
 #       `herdr agent list`). HERDR_GRAPH_NO_LOOP_ENSURE=1 turns this off (the test suite).
-#       One loop per user: the lock folder loop.lock in the state folder. A child that cannot start
-#       (exit 126) makes it back off (5 s doubled up to 300 s; one line in loop.log). --stop writes
+#       One loop per user: the lock folder loop.lock in the state folder. The newest copy of the
+#       plugin runs it: every tick records its scripts folder in the state folder's `copies`, and a
+#       loop whose copy was removed, or that a newer copy's tick or --ensure asks to (loop.restart,
+#       naming that copy), hands over to the newest copy known, or ends and frees the lock when none
+#       is left. loop.log says which copy started and who asked. Each child runs under a watchdog
+#       (no timeout(1) on macOS): herdr agent list HERDR_GRAPH_LOOP_HERDR_LIMIT s (10), ghfacts.sh
+#       HERDR_GRAPH_LOOP_GH_LIMIT s (60), a tick its budget plus the lane budget plus 30 s
+#       (HERDR_GRAPH_LOOP_TICK_LIMIT); past it the child and its processes are stopped, one line in
+#       loop.log. A child that cannot start (exit 126, or 127: its script is missing) makes it back
+#       off (5 s doubled up to 300 s; one line in loop.log). --stop writes
 #       loop.stop (no fork): every loop ends at its next step and --ensure starts none; --start removes
 #       it and starts the loop.
 #   engine.sh facts [--refresh] [--repo DIR] [--lane L]   the GitHub facts cache: its status, or with
@@ -206,6 +214,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/ticklock.sh"
 # shellcheck source=src/startwhen.sh
 . "$HERE/src/startwhen.sh"
+# shellcheck source=src/proc.sh
+. "$HERE/src/proc.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -1545,13 +1555,6 @@ lane_tick() {
     rm -f "$o" "$o.late"
 }
 
-# kill_tree PID: stop a process and every process under it (pgrep -P; without pgrep only the process)
-kill_tree() {
-    local c
-    for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
-    kill "$1" 2>/dev/null
-}
-
 # E.9 The timer, one process per user: a tick every HERDR_GRAPH_TICK_EVERY seconds (60). It ends
 # when `herdr agent list` fails 3 times in a row, after 30 min with no open lane, or on loop.stop
 # (engine.sh loop --stop). One loop per user by the lock folder loop.lock (mkdir, its pid inside; the
@@ -1575,16 +1578,118 @@ loop_lock() {
     if ! { printf '%s\n' "$$" >"$l/pid.$$" && mv "$l/pid.$$" "$l/pid"; }; then rm -rf "${l:?}"; return 1; fi
 }
 
-# loop_restart PIDFILE: self-update.sh asked for it (loop.restart): the loop hands over to the newest
-# installed copy (its own engine.sh loop --ensure) and ends, so a loop never keeps running old code
-loop_restart() {
-    local pidf="$1" s
-    rm -f "$(dirname "$pidf")/loop.restart"
-    s="$(newest_scripts)"
-    [ "$(cat "$pidf" 2>/dev/null)" != "$$" ] || rm -f "$pidf"
+# The copies of the plugin a user has (a checkout, Herdr's install, each client's plugin cache) do
+# not sit side by side, so newest_scripts alone cannot compare them. Every tick and every loop
+# records its scripts folder in the state folder's file `copies` (one line each, builtins), and the
+# loop runs the newest of them (loop_newest): a loop of an older copy, or of a copy that was removed,
+# hands over. Equal versions keep the running loop.
+LOOP_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
+
+# copies_note: record this copy's scripts folder in the state folder's `copies`, once
+copies_note() {
+    local f="$LOOP_STATE_DIR/copies" l
+    [ -d "$LOOP_STATE_DIR" ] || mkdir -p "$LOOP_STATE_DIR" 2>/dev/null || return 0
+    if [ -f "$f" ]; then
+        while IFS= read -r l; do [ "$l" != "$HERE" ] || return 0; done <"$f"
+    fi
+    printf '%s\n' "$HERE" >>"$f" 2>/dev/null
+    return 0
+}
+
+# copy_version SCRIPTS-DIR: the version of the copy whose scripts folder that is, empty when unreadable
+copy_version() { jq -r '.version // ""' "$1/../.claude-plugin/plugin.json" 2>/dev/null; }
+
+# loop_newest [SCRIPTS-DIR]...: the scripts folder of the newest copy known: the ones given first
+# (a copy that asked), this one, the copies in `copies`, and each one's newest sibling
+# (newest_scripts: a client's cache keeps one folder per version). The first of equal versions wins.
+# A copy without engine.sh does not count; with none left, it prints nothing. Missing copies are
+# dropped from `copies`.
+loop_newest() {
+    local best="" bestv="" c n v seen=$'\n' gone=0
+    while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        if [ ! -f "$c/engine.sh" ]; then gone=1; continue; fi
+        n="$(HERE="$c" newest_scripts 2>/dev/null)"
+        for c in "$c" "$n"; do
+            case "$seen" in *$'\n'"$c"$'\n'*) continue ;; esac
+            seen="$seen$c"$'\n'
+            [ -f "$c/engine.sh" ] || continue
+            v="$(copy_version "$c")"
+            [ -n "$v" ] || continue
+            if [ -z "$best" ] || version_gt "$v" "$bestv"; then best="$c" bestv="$v"; fi
+        done
+    done < <(printf '%s\n' "$@" "$HERE"; cat "$LOOP_STATE_DIR/copies" 2>/dev/null)
+    if [ "$gone" -eq 1 ] && [ -f "$LOOP_STATE_DIR/copies" ]; then
+        while IFS= read -r c; do [ ! -f "$c/engine.sh" ] || printf '%s\n' "$c"; done <"$LOOP_STATE_DIR/copies" >"$LOOP_STATE_DIR/copies.$$" 2>/dev/null &&
+            mv "$LOOP_STATE_DIR/copies.$$" "$LOOP_STATE_DIR/copies" 2>/dev/null
+        rm -f "$LOOP_STATE_DIR/copies.$$"
+    fi
+    printf '%s' "$best"
+    [ -z "$best" ] || printf '\n'
+}
+
+# loop_log TEXT: one time-stamped line in the timer's log
+loop_log() { printf '%s loop: %s\n' "$(now 2>/dev/null)" "$1" >>"$LOOP_STATE_DIR/loop.log" 2>/dev/null; }
+
+# loop_start SCRIPTS-DIR WHO: start a loop of that copy in the background; WHO goes to its start line
+loop_start() {
+    (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL HERDR_GRAPH_LOOP_STARTER="$2" bash "$1/engine.sh" loop </dev/null >/dev/null 2>&1 &)
+}
+
+# loop_end PIDFILE: this loop ends: its pid file and test mark go (the EXIT trap frees loop.lock)
+loop_end() {
+    [ "$(cat "$1" 2>/dev/null)" != "$$" ] || rm -f "$1"
     [ -z "${LOOP_MARK:-}" ] || rm -f "$LOOP_MARK"
-    loop_unlock "$(dirname "$pidf")"
-    (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL bash "$s/engine.sh" loop </dev/null >/dev/null 2>&1 &)
+}
+
+# loop_restart PIDFILE [SCRIPTS-DIR]: the loop hands over to the newest copy known (loop_newest; the
+# copy named in loop.restart, or given, wins a tie) and ends, so a loop never keeps running old code.
+# self-update.sh and a newer copy's --ensure ask for it (loop.restart, with the asking copy's scripts
+# folder in it). With no copy left (its own was removed), the loop ends and frees loop.lock: the next
+# loop --ensure starts one.
+loop_restart() {
+    local pidf="$1" want="${2:-}" s
+    if [ -z "$want" ] && [ -f "$LOOP_STATE_DIR/loop.restart" ]; then { read -r want <"$LOOP_STATE_DIR/loop.restart"; } 2>/dev/null; fi
+    rm -f "$LOOP_STATE_DIR/loop.restart"
+    s="$(loop_newest ${want:+"$want"})"
+    loop_end "$pidf"
+    loop_unlock "$LOOP_STATE_DIR"
+    if [ -z "$s" ]; then
+        loop_log "its copy is gone ($HERE) and no other copy is known; the loop ends (the next loop --ensure starts one)"
+        return 0
+    fi
+    [ -f "$HERE/engine.sh" ] || loop_log "its copy is gone ($HERE); hand over to $s"
+    loop_start "$s" "loop restart from $HERE"
+}
+
+# loop_owner_ok: 0 while this loop's copy is still the one to run: its engine.sh is there and, at most
+# every HERDR_GRAPH_LOOP_OWNER_EVERY seconds (300), no known copy is newer. Else LOOP_HANDOVER names
+# the copy to hand over to (empty: none; the loop ends).
+loop_owner_ok() {
+    local t
+    LOOP_HANDOVER=""
+    [ -f "$HERE/engine.sh" ] || return 1
+    [ "$SECONDS" -ge "${LOOP_OWNER_NEXT:-0}" ] || return 0
+    LOOP_OWNER_NEXT=$((SECONDS + LOOP_OWNER_EVERY))
+    t="$(loop_newest)"
+    if [ -n "$t" ] && [ "$t" != "$HERE" ] && version_gt "$(copy_version "$t")" "$LOOP_V"; then
+        loop_log "a newer copy is known ($t, version $(copy_version "$t")); hand over"
+        LOOP_HANDOVER="$t"
+        return 1
+    fi
+    return 0
+}
+
+# loop_handover_ask: a tick of a newer copy than the running loop's (loop.version) asks the loop to
+# hand over (loop.restart with this copy's scripts folder): builtins and one jq
+loop_handover_ask() {
+    local lv="" mine
+    { read -r lv <"$LOOP_STATE_DIR/loop.version"; } 2>/dev/null
+    [ -n "$lv" ] && [ ! -e "$LOOP_STATE_DIR/loop.restart" ] || return 0
+    mine="$(copy_version "$HERE")"
+    [ -n "$mine" ] && version_gt "$mine" "$lv" || return 0
+    printf '%s\n' "$HERE" >"$LOOP_STATE_DIR/loop.restart" 2>/dev/null
+    return 0
 }
 
 # loop_gone PIDFILE: a loop of a test run (HERDR_GRAPH_TEST_RUN, its scratch folder) whose scratch
@@ -1611,7 +1716,7 @@ loop_pid_live() {
 loop_ensure_for_facts() {
     local r f
     [ "${HERDR_GRAPH_NO_LOOP_ENSURE:-0}" != 1 ] || return 0
-    ! loop_pid_live || return 0
+    if loop_pid_live; then loop_handover_ask; return 0; fi
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         for f in "$(lane_dir "$r")"/*.yaml; do
@@ -1634,11 +1739,25 @@ real_home() {
     printf '%s\n' "$h"
 }
 
-# loop_run CMD...: run one child of the loop; 1 when it could not start (126: what bash and env give
-# for a command they cannot fork or run), so the loop starts no more children and backs off
+# loop_limit NAME DEFAULT: a loop child's time limit in seconds, from the variable NAME (a whole number)
+loop_limit() {
+    local v
+    eval "v=\"\${$1:-}\""
+    case "$v" in '' | *[!0-9]* | 0) v="$2" ;; esac
+    printf '%s\n' "$v"
+}
+
+# loop_run LIMIT LABEL CMD...: run one child of the loop under a watchdog (run_limit: no timeout(1) on
+# macOS); past LIMIT seconds it and its children are stopped, with one line in loop.log, and the loop
+# goes on. 1 when it could not start (126: what bash and env give for a command they cannot fork or
+# run; 127: its script is missing), so the loop starts no more children and backs off.
 loop_run() {
-    "$@" >/dev/null 2>&1
-    [ $? -ne 126 ]
+    local lim="$1" label="$2" rc
+    shift 2
+    run_limit "$lim" "$@" >/dev/null 2>&1
+    rc=$?
+    [ "$rc" -ne 124 ] || loop_log "$label ran past $lim s and was stopped"
+    [ "$rc" -ne 126 ] && [ "$rc" -ne 127 ]
 }
 
 # loop_backoff: the wait after a child could not start: 5 s, doubled each time up to 300 s, in steps
@@ -1659,7 +1778,8 @@ loop_backoff() {
 }
 
 loop() {
-    local pidf every fails=0 idle=0 ensure="$1" waited step rh costs_every costs_next=0 p=""
+    local pidf every fails=0 idle=0 ensure="$1" waited step rh costs_every costs_next=0 p="" target code tv
+    local hlim glim tlim
     pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
     # a test's loop (a test run, or a stub herdr) never runs against the real home: a leaked one did,
     # with the stub herdr on PATH (item 27). Refused before anything is written.
@@ -1671,10 +1791,24 @@ loop() {
     if [ "$ensure" = start ]; then rm -f "$LOOP_STATE/loop.stop"; ensure=1; fi
     if [ "$ensure" = 1 ]; then
         if [ -e "$LOOP_STATE/loop.stop" ]; then echo "LOOP STOPPED: engine.sh loop --start starts it again"; return 0; fi
+        copies_note
+        # the newest copy known runs the loop, whichever copy asks (a checkout, Herdr's install, a
+        # client's cache)
+        target="$(loop_newest)"
+        [ -n "$target" ] || target="$HERE"
         # a held lock, or one this check cannot read: no new loop. Only a free or stale lock starts one;
-        # the new loop takes the lock itself, so of many concurrent callers one loop runs.
+        # the new loop takes the lock itself, so of many concurrent callers one loop runs. A loop of an
+        # older copy, or of a removed one, is asked to hand over (loop.restart with the newest copy).
         if [ -e "$LOOP_STATE/loop.lock" ] && ! lock_reap "$LOOP_STATE/loop.lock"; then
             { read -r p <"$LOOP_STATE/loop.lock/pid"; } 2>/dev/null
+            code=""
+            { read -r code <"$LOOP_STATE/loop.code"; } 2>/dev/null
+            tv="$(copy_version "$target")"
+            if [ -n "$code" ] && [ "$code" != "$target" ] && { [ ! -f "$code/engine.sh" ] || { [ -n "$tv" ] && version_gt "$tv" "$(copy_version "$code")"; }; }; then
+                printf '%s\n' "$target" >"$LOOP_STATE/loop.restart"
+                echo "LOOP RUNNING ${p:-?}: asked it to hand over to $target (version $tv)"
+                return 0
+            fi
             echo "LOOP RUNNING ${p:-?}"
             return 0
         fi
@@ -1683,7 +1817,7 @@ loop() {
             echo "LOOP RUNNING $p"
             return 0
         fi
-        (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL bash "$HERE/engine.sh" loop </dev/null >/dev/null 2>&1 &)
+        loop_start "$target" "$(ps -o args= -p "$PPID" 2>/dev/null | cut -c1-200)"
         echo "LOOP STARTED"
         return 0
     fi
@@ -1695,6 +1829,11 @@ loop() {
     trap 'exit 143' TERM
     printf '%s\n' "$$" >"$pidf"
     printf '%s\n' "$HERE" >"$LOOP_STATE/loop.code"
+    LOOP_V="$(copy_version "$HERE")"
+    printf '%s\n' "$LOOP_V" >"$LOOP_STATE/loop.version"
+    copies_note
+    loop_log "loop started from $HERE (version ${LOOP_V:-?}), pid $$; asked by: ${HERDR_GRAPH_LOOP_STARTER:-?}"
+    unset HERDR_GRAPH_LOOP_STARTER
     LOOP_MARK=""
     if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] && [ -d "$HERDR_GRAPH_TEST_RUN" ] && : >"$HERDR_GRAPH_TEST_RUN/.engine-loop.$$" 2>/dev/null; then
         LOOP_MARK="$HERDR_GRAPH_TEST_RUN/.engine-loop.$$"
@@ -1704,19 +1843,34 @@ loop() {
     costs_every="${HERDR_GRAPH_COSTS_EVERY:-300}"
     case "$costs_every" in '' | *[!0-9]*) costs_every=300 ;; esac
     [ "$costs_every" -ge 60 ] || costs_every=60
+    LOOP_OWNER_EVERY="$(loop_limit HERDR_GRAPH_LOOP_OWNER_EVERY 300)" LOOP_OWNER_NEXT=$((SECONDS + 1))
+    # the watchdog of each child: herdr agent list 10 s, ghfacts.sh 60 s, a tick its budget, the last
+    # lane's budget and 30 s
+    hlim="$(loop_limit HERDR_GRAPH_LOOP_HERDR_LIMIT 10)"
+    glim="$(loop_limit HERDR_GRAPH_LOOP_GH_LIMIT 60)"
+    tlim="$(loop_limit HERDR_GRAPH_TICK_BUDGET 60)"
+    tlim="$(loop_limit HERDR_GRAPH_LOOP_TICK_LIMIT $((tlim + $(loop_limit HERDR_GRAPH_LANE_BUDGET 45) + 30)))"
     while :; do
         ! loop_gone "$pidf" || return 0
         # a storage this release does not know (src/epoch.sh): the loop ends, its ticks act on nothing
         epoch_ok || break
         [ ! -e "$LOOP_STATE/loop.stop" ] || break
-        if hx agent list >/dev/null 2>&1; then fails=0; else fails=$((fails + 1)); fi
+        # its copy removed, or a newer copy known: hand over (or end, with no copy left)
+        loop_owner_ok || { loop_restart "$pidf" "$LOOP_HANDOVER"; return 0; }
+        if [ -f "$LOOP_STATE/loop.restart" ]; then loop_restart "$pidf"; return 0; fi
+        run_limit "$hlim" hx agent list >/dev/null 2>&1
+        case $? in
+            0) fails=0 ;;
+            124) loop_log "herdr agent list ran past $hlim s and was stopped"; fails=$((fails + 1)) ;;
+            *) fails=$((fails + 1)) ;;
+        esac
         [ "$fails" -lt 3 ] || break
         # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
-        loop_run env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch || { loop_backoff; continue; }
+        loop_run "$glim" "ghfacts.sh fetch" env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch || { loop_backoff; continue; }
         # a test run's loop whose scratch folder went away during the fetch or the tick ends now,
         # not after one more step
         ! loop_gone "$pidf" || return 0
-        loop_run env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act || { loop_backoff; continue; }
+        loop_run "$tlim" "engine.sh tick" env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act || { loop_backoff; continue; }
         LOOP_BACKOFF=0
         ! loop_gone "$pidf" || return 0
         if [ -z "$(view_read < <(lane_repos) | jq -r '.[] | select(.section != "closed") | .lane' 2>/dev/null)" ]; then
@@ -1739,15 +1893,15 @@ loop() {
             ! loop_gone "$pidf" || return 0
             [ ! -e "$LOOP_STATE/loop.stop" ] || break 2
             waited="$(awk -v w="$waited" -v s="$step" 'BEGIN { print w + s }')"
-            if [ -f "$(dirname "$pidf")/loop.restart" ]; then loop_restart "$pidf"; return 0; fi
-            if [ -f "$(dirname "$pidf")/gh/refresh.request" ]; then
-                env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" refresh >/dev/null 2>&1
-                env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act >/dev/null 2>&1
+            [ -f "$HERE/engine.sh" ] || { loop_restart "$pidf"; return 0; }
+            if [ -f "$LOOP_STATE/loop.restart" ]; then loop_restart "$pidf"; return 0; fi
+            if [ -f "$LOOP_STATE/gh/refresh.request" ]; then
+                loop_run "$glim" "ghfacts.sh refresh" env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" refresh
+                loop_run "$tlim" "engine.sh tick" env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act
             fi
         done
     done
-    [ "$(cat "$pidf" 2>/dev/null)" != "$$" ] || rm -f "$pidf"
-    [ -z "${LOOP_MARK:-}" ] || rm -f "$LOOP_MARK"
+    loop_end "$pidf"
 }
 
 # ---- E.5 starts ------------------------------------------------------------------------------
@@ -2893,6 +3047,8 @@ tick)
     fi
     # ready and land (gh pr ready, gh pr merge) only in the loop's tick or from a command (--act)
     [ "$act" -eq 1 ] || no_gh=1
+    # this copy is known to the timer, so a loop of an older copy hands over (loop_newest)
+    copies_note
     loop_ensure_for_facts
     tick ;;
 loop) loop "$(case "$text" in ensure) echo 1 ;; start) echo start ;; *) echo 0 ;; esac)" ;;

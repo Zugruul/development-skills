@@ -26,10 +26,13 @@ loe() {
     (cd "$LO_REPO" && env -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK PATH="${LO_PATH:-$FIX/stub-herdr}:$PATH" HERDR_STUB_DIR="$LO_TMP" \
         HERDR_GRAPH_TEST_RUN="$run" XDG_STATE_HOME="$st" HERDR_GRAPH_TICK_EVERY=1 HERDR_GRAPH_LOOP_OWNER_EVERY=1 GRAPH_GH=/nonexistent bash "$sc/engine.sh" "$@" </dev/null 2>&1)
 }
-lowait() { # seconds command...: until the command succeeds (bounded)
+lowait() { # seconds command... | seconds 'CODE': until the command (or the code, run again each round) succeeds (bounded)
     local end=$((SECONDS + $1))
     shift
-    while [ "$SECONDS" -lt "$end" ]; do "$@" && return 0; sleep 0.2; done
+    while [ "$SECONDS" -lt "$end" ]; do
+        if [ $# -eq 1 ]; then eval "$1" && return 0; else "$@" && return 0; fi
+        sleep 0.2
+    done
     return 1
 }
 lolive() { # state: the live pid of its loop, or nothing
@@ -51,16 +54,16 @@ locopy "$A" 0.1.0
 R1="$LO_TMP/run1" S1="$LO_TMP/st1"
 mkdir -p "$R1" "$S1"
 loe "$R1" "$S1" "$A/scripts" loop --ensure >/dev/null
-lowait 30 test -n "$(lolive "$S1")"
+lowait 30 'test -n "$(lolive "$S1")"'
 p1="$(lolive "$S1")"
 check "the loop of copy a runs" "$A/scripts" "$(locode "$S1")"
 rm -rf "${A:?}"
-lowait 30 test -z "$(lolive "$S1")"
+lowait 30 'test -z "$(lolive "$S1")"'
 check "its copy removed: the loop ends" "gone" "$(kill -0 "${p1:-0}" 2>/dev/null && echo alive || echo gone)"
 check "and frees loop.lock" "free" "$([ -d "$S1/herdr-graph/loop.lock" ] && echo held || echo free)"
 check "and says why in loop.log" "its copy is gone" "$(cat "$S1/herdr-graph/loop.log" 2>/dev/null)"
 check "a new --ensure starts a loop" "LOOP STARTED" "$(loe "$R1" "$S1" "$PLUGIN/scripts" loop --ensure)"
-lowait 30 test -n "$(lolive "$S1")"
+lowait 30 'test -n "$(lolive "$S1")"'
 check "from the copy that asked" "$PLUGIN/scripts" "$(locode "$S1")"
 lokill "$R1"
 
@@ -74,12 +77,12 @@ mkdir -p "$R2" "$S2"
 HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R2" "$S2" "$B/scripts" tick --no-gh >/dev/null
 check "a tick records its copy in the state folder" "$B/scripts" "$(cat "$S2/herdr-graph/copies" 2>/dev/null)"
 loe "$R2" "$S2" "$A/scripts" loop --ensure >/dev/null
-lowait 30 test "$(locode "$S2")" = "$A/scripts"
+lowait 30 'test "$(locode "$S2")" = "$A/scripts"'
 check "the loop of copy a runs (equal versions: no hand-over)" "$A/scripts" "$(locode "$S2")"
 rm -rf "${A:?}"
-lowait 30 test "$(locode "$S2")" = "$B/scripts"
+lowait 30 'test "$(locode "$S2")" = "$B/scripts"'
 check "copy a removed: the loop runs from copy b" "$B/scripts" "$(locode "$S2")"
-lowait 30 test -n "$(lolive "$S2")"
+lowait 30 'test -n "$(lolive "$S2")"'
 check "and one loop is alive" "alive" "$([ -n "$(lolive "$S2")" ] && echo alive || echo gone)"
 lokill "$R2"
 
@@ -90,14 +93,14 @@ locopy "$N" 0.2.0
 R3="$LO_TMP/run3" S3="$LO_TMP/st3"
 mkdir -p "$R3" "$S3"
 loe "$R3" "$S3" "$O/scripts" loop --ensure >/dev/null
-lowait 30 test "$(locode "$S3")" = "$O/scripts"
+lowait 30 'test "$(locode "$S3")" = "$O/scripts"'
 po="$(lolive "$S3")"
 out="$(loe "$R3" "$S3" "$N/scripts" loop --ensure)"
 check "--ensure of the newer copy sees the old loop" "LOOP RUNNING" "$out"
 check "and asks it to hand over" "hand over to $N/scripts" "$out"
-lowait 30 test "$(locode "$S3")" = "$N/scripts"
+lowait 30 'test "$(locode "$S3")" = "$N/scripts"'
 check "the loop runs from the newer copy" "$N/scripts" "$(locode "$S3")"
-lowait 30 test "$(kill -0 "${po:-0}" 2>/dev/null && echo alive || echo gone)" = gone
+lowait 30 'test "$(kill -0 "${po:-0}" 2>/dev/null && echo alive || echo gone)" = gone'
 check "the old loop has ended" "gone" "$(kill -0 "${po:-0}" 2>/dev/null && echo alive || echo gone)"
 check "an older copy's --ensure asks for no hand-over" "LOOP RUNNING" "$(loe "$R3" "$S3" "$O/scripts" loop --ensure)"
 sleep 3
@@ -108,9 +111,9 @@ echo "== loopowner: a newer copy that only ran a tick takes the loop over =="
 R4="$LO_TMP/run4" S4="$LO_TMP/st4"
 mkdir -p "$R4" "$S4"
 loe "$R4" "$S4" "$O/scripts" loop --ensure >/dev/null
-lowait 30 test "$(locode "$S4")" = "$O/scripts"
+lowait 30 'test "$(locode "$S4")" = "$O/scripts"'
 HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R4" "$S4" "$N/scripts" tick --no-gh >/dev/null
-lowait 30 test "$(locode "$S4")" = "$N/scripts"
+lowait 30 'test "$(locode "$S4")" = "$N/scripts"'
 check "the loop runs from the newer copy within its owner check" "$N/scripts" "$(locode "$S4")"
 lokill "$R4"
 
@@ -120,9 +123,9 @@ locopy "$C" 0.3.0
 R5="$LO_TMP/run5" S5="$LO_TMP/st5"
 mkdir -p "$R5" "$S5"
 loe "$R5" "$S5" "$O/scripts" loop --ensure >/dev/null
-lowait 30 test "$(locode "$S5")" = "$O/scripts"
+lowait 30 'test "$(locode "$S5")" = "$O/scripts"'
 printf '%s\n' "$C/scripts" >"$S5/herdr-graph/loop.restart"
-lowait 30 test "$(locode "$S5")" = "$C/scripts"
+lowait 30 'test "$(locode "$S5")" = "$C/scripts"'
 check "loop.restart names copy c: the loop runs from it" "$C/scripts" "$(locode "$S5")"
 lokill "$R5"
 
@@ -146,7 +149,7 @@ mkdir -p "$R7" "$S7"
 (export HERDR_GRAPH_LOOP_GH_LIMIT=2; loe "$R7" "$S7" "$E/scripts" loop --ensure >/dev/null)
 lowait 40 grep -qs "ghfacts.sh fetch ran past 2 s" "$S7/herdr-graph/loop.log"
 check "the loop log names the stopped child" "ghfacts.sh fetch ran past 2 s and was stopped" "$(cat "$S7/herdr-graph/loop.log" 2>/dev/null)"
-lowait 10 test "$(kill -0 "$(cat "$LO_TMP/gh-sleep.pid" 2>/dev/null || echo 0)" 2>/dev/null && echo alive || echo gone)" = gone
+lowait 10 'test "$(kill -0 "$(cat "$LO_TMP/gh-sleep.pid" 2>/dev/null || echo 0)" 2>/dev/null && echo alive || echo gone)" = gone'
 check "and its child process too" "gone" "$(kill -0 "$(cat "$LO_TMP/gh-sleep.pid" 2>/dev/null || echo 0)" 2>/dev/null && echo alive || echo gone)"
 check "the loop is still alive" "alive" "$([ -n "$(lolive "$S7")" ] && echo alive || echo gone)"
 lokill "$R7"
@@ -160,7 +163,7 @@ mkdir -p "$R8" "$S8"
 (export HERDR_GRAPH_LOOP_HERDR_LIMIT=2 LO_PATH="$LO_TMP/hangbin:$FIX/stub-herdr"; loe "$R8" "$S8" "$PLUGIN/scripts" loop --ensure >/dev/null)
 lowait 40 grep -qs "herdr agent list ran past 2 s" "$S8/herdr-graph/loop.log"
 check "the loop log names the stopped herdr call" "herdr agent list ran past 2 s and was stopped" "$(cat "$S8/herdr-graph/loop.log" 2>/dev/null)"
-lowait 40 test -z "$(lolive "$S8")"
+lowait 40 'test -z "$(lolive "$S8")"'
 check "three stopped calls count as failed: the loop ends" "gone" "$([ -n "$(lolive "$S8")" ] && echo alive || echo gone)"
 lokill "$R8"
 

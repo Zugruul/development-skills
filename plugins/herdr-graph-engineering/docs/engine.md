@@ -23,6 +23,8 @@ One tick reads the facts: the lane's own pull request, Herdr and the gates. Then
 
 The tick runs after every event and on a one-minute timer (`engine.sh loop`). Herdr and the session start of every client start the timer. After a self-update changes a plugin, the timer hands over to the newest installed copy within 5 s. Thus it never keeps old code running.
 
+The timer runs only the newest copy of the plugin. Each copy (a checkout, the Herdr install, the cache of each client) records itself in the state file `copies` when it ticks. A timer of an older copy, or of a removed copy, hands over to the newest copy that it knows. When no copy is left, it ends and frees its lock. `loop.log` names the copy that started the timer and the command that asked for it. A watchdog stops a loop child that hangs: `herdr agent list` after 10 s, `ghfacts.sh fetch` after 60 s, a tick after its budget plus 75 s.
+
 The engine writes `view.json`. The readers (`status.sh`, the panel, `resume.sh`) read it. `engine.sh replaces` the scripts that an orchestrator kept outside the repository to land, bump, merge or loop over lanes. You need none of them.
 
 Old plugin versions are sunset: update every client. Auto-update updates all four: Claude Code, Herdr, Codex and OpenCode. `engine.sh migrate` converts each old lane file one time.
