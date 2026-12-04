@@ -275,11 +275,17 @@ M_OUT="$(cd "$M_REPO" && PATH="$M_YQ:$PATH" HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/
 check_rc "a move whose state changed before the lock is refused" 6 "$M_RC"
 check "it names the change" "CHANGED: lane mo2 is done now, not monitoring" "$M_OUT"
 
+# mraise MONITOR ID SYMPTOM [user]: a finding as the monitor raises it (an event); with user, the
+# orchestrator routes it to the user: one NEEDS YOU question of kind finding
+mraise() {
+    ms monitor finding raise --repo "$M_REPO" --monitor "$1" --id "$2" --symptom "$3" --evidence "a check line" --action "none" --tier user --confidence high --undo "none" >/dev/null 2>&1
+    [ "${4:-}" != user ] || ms monitor finding route --repo "$M_REPO" --monitor "$1" --id "$2" --to user --note "$3: your call" >/dev/null 2>&1
+}
 echo "== monitoring: STOP moves it to DONE with its final report; open questions stay =="
 mlane mst monitor --input targets="mt1"
 ms engine start --repo "$M_REPO" --lane mst --node monitor >/dev/null 2>&1
 M_AG2="$(ml mst .nodes.monitor.agent)"
-ms monitor finding raise --repo "$M_REPO" --monitor mst --id F9 --text "mt1 waits" >/dev/null 2>&1
+mraise mst F9 "mt1 waits" user
 mw ask --lane mst --kind stuck --text "stuck in monitoring 61 min: monitor monitor wrote no check line"
 M_OUT="$(ms monitor stop --repo "$M_REPO" --monitor mst 2>&1)"
 check "stop says what stays" "STOPPED mst (1 open questions stay under NEEDS YOU)" "$M_OUT"
@@ -311,7 +317,7 @@ check "DONE" "done" "$(ml mna .state)"
 check "the script wrote the report" "final report written by monitor.sh stop" "$(cat "$(ml mna .nodes.monitor.ref)")"
 
 echo "== monitoring: the findings count reads the findings file =="
-ms monitor finding raise --repo "$M_REPO" --monitor mst --id F10 --text "second" >/dev/null 2>&1
+mraise mst F10 "second"
 ms monitor finding clear --repo "$M_REPO" --monitor mst --id F10 --reason gone >/dev/null 2>&1
 check_eq "RAISED minus CLEARED" "1" "$(ms monitor findings --repo "$M_REPO" --monitor mst --count 2>&1)"
 check_eq "a monitor with no findings file" "0" "$(ms monitor findings --repo "$M_REPO" --monitor mna --count 2>&1)"
@@ -362,7 +368,7 @@ echo "== monitoring: CLOSE from MONITORING and from DONE; RESTORE back to MONITO
 mlane mcl monitor --input targets="mt1"
 rm -rf "${M_TMP:?}/co-mcl"  # its checkout is gone: the close finds it absent
 ms engine start --repo "$M_REPO" --lane mcl --node monitor >/dev/null 2>&1
-ms monitor finding raise --repo "$M_REPO" --monitor mcl --id F1 --text "x" >/dev/null 2>&1
+mraise mcl F1 "x" user
 check_rc "close needs --yes" 6 "$(ms monitor close --repo "$M_REPO" --monitor mcl >/dev/null 2>&1; echo $?)"
 M_OUT="$(ms engine close --repo "$M_REPO" --lane mcl 2>&1)"
 check "engine.sh close names the monitor close" "monitor.sh close --monitor mcl --yes" "$M_OUT"
@@ -388,9 +394,12 @@ check "its monitor node waits for a new run" "waiting" "$(ml mcd .nodes.monitor.
 check "its old run is closed" "1-1" "$(ml mcd '.nodes.monitor.closed_runs[]')"
 
 echo "== monitoring: natural completion with an open finding: DONE, the finding stays under NEEDS YOU =="
+# the agents of the blocks above are no longer needed: each holds its long prompt, and the stub's
+# agent list must stay under the 128 KiB limit of one argument
+mstub '.agents |= with_entries(select(.key == "graph"))'
 mlane mnf monitor --input targets="mt1" --input until="time 2000-01-01T00:00:00Z"
 ms engine start --repo "$M_REPO" --lane mnf --node monitor >/dev/null 2>&1
-ms monitor finding raise --repo "$M_REPO" --monitor mnf --id F3 --text "mt1 waits" >/dev/null 2>&1
+mraise mnf F3 "mt1 waits" user
 M_REP3="$M_DIR/reports/mnf-final.md"
 printf '# Monitor\n\nevery until met.\n' >"$M_REP3"
 ms report --repo "$M_REPO" --lane mnf --node monitor --run "$(ml mnf .nodes.monitor.run)" --result pass --ref "$M_REP3" >/dev/null 2>&1
@@ -402,6 +411,9 @@ check_rc "the finding question stays open" 1 "$(ml mnf '[.questions[] | select(.
 check "the lane shows under NEEDS YOU" "needs" "$(jq -r '.[] | select(.lane == "mnf") | .section' "$M_DIR/view.json")"
 
 echo "== monitoring: a refused close never stops the monitor =="
+# the agents of the blocks above are no longer needed: each holds its long prompt, and the stub's
+# agent list must stay under the 128 KiB limit of one argument
+mstub '.agents |= with_entries(select(.key == "graph"))'
 for M_EP in engine monitor; do
     # a paused monitor: refused before anything changes
     mlane "mp$M_EP" monitor --input targets="mt1"
@@ -436,6 +448,9 @@ for M_EP in engine monitor; do
 done
 
 echo "== monitoring: RESTORE of a paused monitor that was abandoned watches again =="
+# the agents of the blocks above are no longer needed: each holds its long prompt, and the stub's
+# agent list must stay under the 128 KiB limit of one argument
+mstub '.agents |= with_entries(select(.key == "graph"))'
 mlane mpa monitor --input targets="mt1"
 rm -rf "${M_TMP:?}/co-mpa"
 ms engine start --repo "$M_REPO" --lane mpa --node monitor >/dev/null 2>&1
@@ -452,6 +467,9 @@ check "its next run can start" "DO mpa start monitor" "$M_OUT"
 check "its monitor node waits for it" "waiting" "$(ml mpa .nodes.monitor.status)"
 
 echo "== monitoring: the user's done (engine.sh done) ends a queued or an old monitor, never a merge =="
+# the agents of the blocks above are no longer needed: each holds its long prompt, and the stub's
+# agent list must stay under the 128 KiB limit of one argument
+mstub '.agents |= with_entries(select(.key == "graph"))'
 mlane mqd monitor --input targets="mt1"
 yq -i '.state = "queued"' "$M_DIR/mqd.yaml"
 M_OUT="$(ms engine done --repo "$M_REPO" --lane mqd --yes --text "turned off" 2>&1)"
