@@ -11,7 +11,7 @@ import {render} from 'ink-testing-library';
 import type {Effects} from '../src/source/effects.js';
 import {slowNode, statsLines} from '../src/model/stats.js';
 import {FileSource} from '../src/source/file-source.js';
-import {App} from '../src/ui/App.js';
+import {App, WANT_REST_MS} from '../src/ui/App.js';
 import {OK} from './ok.js';
 
 const quiet: Effects = {run: async () => OK};
@@ -142,7 +142,7 @@ test('the panel draws the CLOSED rows from the summaries and opens one in full',
     open.stdin.write('\r');
     await wait(20);
     open.stdin.write('4');
-    await wait(40);
+    await wait(WANT_REST_MS + 60); // the source reads the full record once the cursor rests
     frame = strip(open.lastFrame());
     assert.match(frame, /ENDMARK/, `the info tab shows the full idea, from view.json:\n${frame}`);
     assert.equal(second.current().lanes.find((l) => l.lane === 'old-199')?.slim, undefined, 'the open lane is whole in the source');

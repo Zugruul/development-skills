@@ -23,7 +23,7 @@ jq -cn '
      branch: "feat/old-\(.)", owner: "graph", idea: ("an idea " * 40), why: ("closed: the reason " * 30), question: "", question_live: false,
      questions: [{id: 1, node: "plan", kind: "approval", answer: "yes", text: ("q " * 50)}], attention: [], recent: [range(0; 20) | "2026-12-01T10:00:00Z a recent line"],
      closed: "2026-12-01T12:00:00Z", lane_file: "/r/.git/herdr-graph/closed/old-\(.).yaml", prs: [pr],
-     nodes: [node("plan"), node("impl"; 12), node("review"), node("gate")], audit: audit, history: 69,
+     nodes: [node("plan"), node("impl"; (if . == 3 then 12 else 3 end)), node("review"), node("gate")], audit: audit, history: 69,
      decisions: [range(0; 10) | {id: ., at: "2026-12-01T10:00:00Z", tier: 2, class: "merge", node: "impl", what: "a decision", why: "its reason, a sentence long"}],
      decisions_total: 10, flow: {states: [range(0; 20) | {state: "working", since: "2026-12-01T10:00:00Z", until: null}], post: {pr: null, events: [], checks: []}},
      stats_window: {day_start: 1, hour_start: 2, hours: 12}, runs_hourly: [0,0,0,0,0,0,0,0,0,0,0,1],

@@ -46,8 +46,11 @@ interface FileState {
   full: Map<string, {sig: string; lane: Lane}>;
 }
 
-/** A summary's identity: a new summary of the lane reads its full record again. */
-const sig = (l: Lane): string => JSON.stringify(l);
+/**
+ * A summary's identity: a new summary of the lane reads its full record again. Its gh (the
+ * facts fetch times) is left out: a fetch changes it on every lane and the record stays good.
+ */
+const sig = ({gh: _gh, ...rest}: Lane): string => JSON.stringify(rest);
 
 export class FileSource implements ViewSource {
   private readonly files = new Map<string, FileState>();

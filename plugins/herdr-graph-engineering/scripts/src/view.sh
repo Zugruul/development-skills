@@ -751,20 +751,30 @@ MONITOR_STATUS_JQ='map(. as $l | ([$mf[] | select(.root == $l.root and .s.monito
 # The panel's slim view (engine.sh write_view writes it to view-panel.json beside view.json): every
 # lane, an open one as view.json has it, a CLOSED one as a summary marked "slim": true. The summary
 # holds what the CLOSED row, the panel's counts and stats and the slow-node mark read: name, pattern,
-# repository, state, closed time, branch, lane file, the pull requests without their checks, a short
-# idea and reason (200 characters), the last recent line, the questions still open, the run times of
-# each node's newest 5 runs, the stats fields and the cost totals. Its audit lines, decisions, flow, history and node
+# repository, state, closed time, branch, lane file, the pull requests with only the checks the stats
+# popup counts (a roll-up string as it is; of a list, the checks that do not pass, each with name,
+# context, status, conclusion and state), a short idea and reason (200 characters), the last recent
+# line, the questions still open, the run times of each node's newest 10 runs (as the panel keeps from
+# view.json, for the slow mark), the stats fields and the cost totals. Its audit lines, decisions, flow, history and node
 # details stay in view.json: the panel reads them from there only while the user has the lane open.
 # Every script reads view.json, never this file.
 # shellcheck disable=SC2016
 VIEW_SLIM_JQ='def cut: if type == "string" then .[0:200] else . end;
+  # a check that adds nothing to the failed or pending count (panel/src/model/stats.ts checkVerdict)
+  def up: (. // "") | ascii_upcase;
+  def pass: if has("status") or has("conclusion") then (.status | up) == "COMPLETED" and ((.conclusion | up) | IN("SUCCESS", "NEUTRAL", "SKIPPED"))
+    else (.state | up) == "SUCCESS" end;
   map(if .section != "closed" then . else
     {view_version, slim: true, lane, repo, root, pattern, pattern_name, section, base_section, state, status, branch, owner,
      idea: (.idea | cut), why: (.why | cut), question: (.question | cut), question_live,
      questions: [(.questions // [])[] | select(.answer == null)], asks, attention,
      recent: ((.recent // [])[-1:]), closed, state_since, finished, manual, queue, lane_file, waiting_merge, next_step, gh,
-     prs: [(.prs // [])[] | {number, url, state, isDraft, reviewDecision, mergedAt} + (if .error then {error} else {} end)],
-     nodes: [(.nodes // [])[] | {node, status, runs_total, runs: [(.runs // [])[0:5][] | select(.s != null and .e != null) | {s, e, result}]}],
+     prs: [(.prs // [])[] | {number, url, state, isDraft, reviewDecision, mergedAt} + (if .error then {error} else {} end)
+       + (if (.checks | type) == "string" then {checks}
+          elif (.checks | type) == "array" then {checks: [.checks[] | select(type == "object" and (pass | not))
+            | {name, context, status, conclusion, state} | with_entries(select(.value != null))]}
+          else {} end)],
+     nodes: [(.nodes // [])[] | {node, status, runs_total, runs: [(.runs // [])[0:10][] | select(.s != null and .e != null) | {s, e, result}]}],
      stats_window, runs_hourly, answer_stats, entered_today,
      costs: (if (.costs | type) == "object" then .costs | {schema, at, until, total} else null end)}
     | with_entries(select(.value != null)) end)'
