@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.89.2 — 2026-12-04
+
+- fix(herdr-graph-engineering): main is green again after #777 and #779 (#782) (`8d892eb5`)
+
 ### v0.89.1 — 2026-12-04
 
 - fix(herdr-graph-engineering): engine hardening for every portability finding (F1–F17) (#779) (`297c8612`)

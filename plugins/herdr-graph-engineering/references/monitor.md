@@ -89,6 +89,14 @@ The monitor never writes to NEEDS YOU. **The orchestrator alone decides whether 
 4. At its next check the monitor tests whether the action worked. It clears the finding (`monitor.sh finding clear`, which withdraws an open question of it) or raises it again with the new evidence: a new round, a new event.
 5. Under AFK the same routing applies with the AFK tiers; a user-tier finding goes to NEEDS YOU, never to a dialog.
 
+Which route, when:
+
+| Route | When |
+| --- | --- |
+| `act` | tier `safe`, the evidence holds, and the action is one you may take now: a retry, a rerun of a gate, a prompt to the lane's own agent, a follow-up brief. Under AFK pass `--class` (the decide.sh class of the action; it is recorded with `decide.sh`); an action outside the AFK tiers is no `act` |
+| `user` | tier `user`, anything that changes a system outside the lanes (a deploy, a rollback, a merge, a cluster), low confidence with a costly action, or a refused or `NEEDS APPROVAL` probe (the user approves that exact command once: `monitor.sh allow --cmd "..." --words "<their words>"`). Write the note in your own words, TL;DR first, with your recommendation |
+| `dismiss` | the evidence does not hold, or the symptom is normal (an idle agent while its gate runs); the note says why |
+
 Every step is appended to `<git common dir>/herdr-graph/reports/M-findings.md`. A fix lane can take that file as its brief.
 
 No finding holds the lane out of DONE. When every target met its until and the final report passed, the lane moves to DONE, as after a STOP (below). A finding question the orchestrator routed to the user stays open and shows the lane under NEEDS YOU until the user resolves it. The row count of the panel (`find`) is the number of findings the file raised and did not clear: `monitor.sh findings --monitor M --count`.
