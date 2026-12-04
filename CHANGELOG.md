@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.91.7 — 2026-12-04
+
+- fix(herdr-graph-engineering): the panel list scroll stays in range when the content shrinks (#791) (`c658367b`)
+
 ### v0.91.6 — 2026-12-04
 
 - fix(herdr-graph-engineering): no engine tick holds the tick lock past its budget (#790) (`b3bec527`)
