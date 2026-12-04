@@ -190,5 +190,32 @@ check "the migrated entry left the session file" "ids:2,3." "$(yq -r '"ids:" + (
 out="$(qs session migrate-queued --pattern solo --gate true 2>&1)"
 check "a second run moves nothing new" "MIGRATED 0" "$out"
 
+echo "== queued: test_queued_fresh_base =="
+# merge.sh merges on GitHub and never moves the local main: a new lane must start at origin/main,
+# not at the stale local main of the primary checkout
+git init -q --bare -b main "$Q_TMP/origin.git"
+git -C "$Q_REPO" remote add origin "$Q_TMP/origin.git"
+git -C "$Q_REPO" push -q origin main
+git clone -q -b main "$Q_TMP/origin.git" "$Q_TMP/other"
+git -C "$Q_TMP/other" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "merged on the remote"
+git -C "$Q_TMP/other" push -q origin main
+stale="$(git -C "$Q_REPO" rev-parse main)" fresh="$(git -C "$Q_TMP/other" rev-parse main)"
+check "the local main is behind origin/main" "behind" "$([ "$stale" != "$fresh" ] && echo behind)"
+qst '{}'
+qs lane new --repo "$Q_REPO" --lane f1 --pattern solo --idea x --gate true --branch feat/f1 --queued --after now --base main --path "$Q_TMP/wt-f1" >/dev/null 2>&1
+qs engine tick --repo "$Q_REPO" >/dev/null 2>&1
+check "a new lane branch is made from the fetched origin/main" "worktree create --cwd $Q_REPO --branch feat/f1 --base origin/main --path $Q_TMP/wt-f1" "$(cat "$Q_TMP/calls.log")"
+check "the lane records origin/main's commit as its base, not the stale local main" "$fresh" "$(ql f1 '.base_commit // ""')"
+check "the local main is not touched" "$stale" "$(git -C "$Q_REPO" rev-parse main)"
+qst '{}'
+qs lane new --repo "$Q_REPO" --lane f2 --pattern solo --idea x --gate true --branch feat/f2 --queued --after now --path "$Q_TMP/wt-f2" >/dev/null 2>&1
+qs engine tick --repo "$Q_REPO" >/dev/null 2>&1
+check "without --base, the primary checkout's branch on the remote" "worktree create --cwd $Q_REPO --branch feat/f2 --base origin/main --path $Q_TMP/wt-f2" "$(cat "$Q_TMP/calls.log")"
+qbranch feat/f3
+qst '{}'
+qs lane new --repo "$Q_REPO" --lane f3 --pattern solo --idea x --gate true --branch feat/f3 --queued --after now --base main --path "$Q_TMP/wt-f3" >/dev/null 2>&1
+qs engine tick --repo "$Q_REPO" >/dev/null 2>&1
+check "a branch that exists already keeps its own commits" "worktree create --cwd $Q_REPO --branch feat/f3 --base main --path $Q_TMP/wt-f3" "$(cat "$Q_TMP/calls.log")"
+
 rm -rf "$Q_TMP"
 unset -f qs ql qst qbranch
