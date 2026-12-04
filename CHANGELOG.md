@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.91.6 — 2026-12-04
+
+- fix(herdr-graph-engineering): no engine tick holds the tick lock past its budget (#790) (`b3bec527`)
+
+### v0.91.5 — 2026-12-04
+
+- fix(herdr-graph-engineering): monitor lanes are named monitor-<slug> (#789) (`bcf38112`)
+
 ### v0.91.4 — 2026-12-04
 
 - fix(herdr-graph-engineering): the monitor row's stop mark reads [stop] (#788) (`6ad9dd1a`)
