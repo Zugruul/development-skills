@@ -196,3 +196,23 @@ bash "../../scripts/merge.sh" sweep --repo R --lane L1 --lane L2 --bypass-checks
 | `post-reply.sh --pr URL --comment ID --body-file FILE` | the poster's one way to post a reply: reads every page of the review comments first and posts nothing when its own reply with that text is in the thread already (`REPLY EXISTS`, else `REPLY POSTED`), so a poster that runs again never posts a round's replies twice |
 | `post-check.sh --lane L --node N --review ID --summary FILE --posting FILE [--reply ID]...` | verifies a post step's review round against its posting file through the API, read-only, every page, and records its URLs on the node (`lane.sh posted`) |
 | `feedback.sh state / add / due / lesson / lessons / proposed / used / reopen / show / sanitize` | the feedback loop (section "Feedback loop"): raw notes outside every repository, and the sanitiser that refuses task details in anything bound for a repository |
+
+## Orchestrator start
+
+Detail the orchestrate skill points to.
+
+**Clients.** Without a question tool, the details file is the one of "Question dialogs". Only AskUserQuestion has an option `preview`; in the other clients the detail goes to that file.
+
+**The resume block.** `resume.sh` prints every open lane of every repository with lanes (nodes, agents live or gone, what a finished agent printed as its RESULT line, open question, pull requests, done checks and the extra ones, notes) with its `next:` action (for a finished agent: check it, then the `lane.sh` command to record). Then come the queued lanes (state QUEUED, with their start conditions), and the standing answers, renames, notes and files of your session file.
+
+**Panel keys.** On `KEYS MISSING` or `KEYS UNLABELED` from `install-keys.sh --check`, offer once what its `Fix:` line says. It edits the user's Herdr config, so run it only after the user says yes, then `herdr server reload-config`. Never hold a lane for the answer.
+
+**Session monitor.** The orchestrate skill asks once whether to start it. Do not ask when the setting answers it: while it is on, `start.sh` and `resume.sh` already start it. After a compaction the `SETTINGS` lines of the resume block hold it.
+
+**Plan revisions.** The approval question reads the newest plan revision, `<lane>-plan-r<N>.md`. The planner writes each revision once, with its "Changes since revision <n>" section.
+
+**Plain-text asks.** An agent that settles asking in plain text (a `NEED <WHAT>:` line, or a last line that is a question) shows as `asks:` under NEEDS YOU in `status.sh` and the panel, also on another orchestrator's lane.
+
+**Resume hooks.** The hooks bring the resume block after a compaction (Codex: once trusted with `/hooks`; OpenCode: `opencode/herdr-graph.js`).
+
+**Queued lanes.** Start a lane queued `--after user`: `lane.sh set --lane <lane> --key after --value now`. Old session entries of queued work: `session.sh migrate-queued`.
