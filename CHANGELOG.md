@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.88.1 — 2026-12-03
+
+- fix(herdr-graph-engineering): run-tests.sh caps its jobs and shares them with other runs on the host (#778) (`906a088d`)
+
 ### v0.88.0 — 2026-12-03
 
 - feat(herdr-graph-engineering): the session monitor, offered at orchestrator start (#775) (`1f31bdd6`)
