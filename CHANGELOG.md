@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.92.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): the panel reads CLOSED lanes as summaries (#797) (`e5b3167c`)
+
+### v0.91.13 — 2026-12-04
+
+- fix(herdr-graph-engineering): kind.sh refuses a session YAML file and session.sh keeps a broken one (#799) (`8e165963`)
+
 ### v0.91.12 — 2026-12-04
 
 - perf(herdr-graph-engineering): the panel draws no Ink frame for an unchanged screen (#796) (`dcff04a9`)

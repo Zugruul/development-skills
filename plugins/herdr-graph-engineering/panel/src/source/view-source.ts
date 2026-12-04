@@ -11,6 +11,8 @@ export interface ViewSource {
   subscribe(onChange: (snap: ViewSnapshot) => void): () => void;
   /** Calls `onPoll` on each poll of the source (the report tab stats its file then); returns the unsubscribe. */
   onPoll?(onPoll: () => void): () => void;
+  /** The lanes the user has open (lane keys): a summary among them gets its full record (FileSource). */
+  want?(keys: readonly string[]): void;
 }
 
 export class MockSource implements ViewSource {
