@@ -302,6 +302,67 @@ check "not paused" "null" "$(ml mcd .paused)"
 check "its monitor node waits for a new run" "waiting" "$(ml mcd .nodes.monitor.status)"
 check "its old run is closed" "1-1" "$(ml mcd '.nodes.monitor.closed_runs[]')"
 
+echo "== monitoring: natural completion with an open finding: DONE, the finding stays under NEEDS YOU =="
+mlane mnf monitor --input targets="mt1" --input until="time 2000-01-01T00:00:00Z"
+ms engine start --repo "$M_REPO" --lane mnf --node monitor >/dev/null 2>&1
+ms monitor finding raise --repo "$M_REPO" --monitor mnf --id F3 --text "mt1 waits" >/dev/null 2>&1
+M_REP3="$M_DIR/reports/mnf-final.md"
+printf '# Monitor\n\nevery until met.\n' >"$M_REP3"
+ms report --repo "$M_REPO" --lane mnf --node monitor --run "$(ml mnf .nodes.monitor.run)" --result pass --ref "$M_REP3" >/dev/null 2>&1
+mstub ".agents[\"$(ml mnf .nodes.monitor.agent)\"].agent_status = \"idle\""
+ms engine tick --repo "$M_REPO" --lane mnf --wait >/dev/null 2>&1
+check "a passed final report with an open finding: DONE" "done" "$(ml mnf .state)"
+check "the reason is the met until" "every target met its until" "$(ml mnf .state_reason)"
+check_rc "the finding question stays open" 1 "$(ml mnf '[.questions[] | select(.kind == "finding" and .answer == null)] | length')"
+check "the lane shows under NEEDS YOU" "needs" "$(jq -r '.[] | select(.lane == "mnf") | .section' "$M_DIR/view.json")"
+
+echo "== monitoring: a refused close never stops the monitor =="
+for M_EP in engine monitor; do
+    # a paused monitor: refused before anything changes
+    mlane "mp$M_EP" monitor --input targets="mt1"
+    rm -rf "${M_TMP:?}/co-mp$M_EP"
+    ms engine start --repo "$M_REPO" --lane "mp$M_EP" --node monitor >/dev/null 2>&1
+    ms engine pause --repo "$M_REPO" --lane "mp$M_EP" --text "hold it" >/dev/null 2>&1
+    M_RUNP="$(ml "mp$M_EP" .nodes.monitor.run)"
+    if [ "$M_EP" = engine ]; then M_OUT="$(ms engine close --repo "$M_REPO" --lane "mp$M_EP" --yes 2>&1)"; M_RC=$?
+    else M_OUT="$(ms monitor close --repo "$M_REPO" --monitor "mp$M_EP" --yes 2>&1)"; M_RC=$?; fi
+    check_rc "$M_EP close of a paused monitor is refused" 6 "$M_RC"
+    check "$M_EP close: it says paused" "is paused" "$M_OUT"
+    check "$M_EP close: still MONITORING" "monitoring" "$(ml "mp$M_EP" .state)"
+    check "$M_EP close: no stop recorded" "null" "$(ml "mp$M_EP" .stop)"
+    check "$M_EP close: its run goes on" "running $M_RUNP" "$(ml "mp$M_EP" '"\(.nodes.monitor.status) \(.nodes.monitor.run)"')"
+    # a resource that fails to release: the close fails after its preparation; the monitor watches again
+    mlane "mr$M_EP" monitor --input targets="mt1"
+    ms engine start --repo "$M_REPO" --lane "mr$M_EP" --node monitor >/dev/null 2>&1
+    M_RUNR="$(ml "mr$M_EP" .nodes.monitor.run)"
+    mstub '.workspace_list = "fail"'
+    if [ "$M_EP" = engine ]; then M_OUT="$(ms engine close --repo "$M_REPO" --lane "mr$M_EP" --yes 2>&1)"; M_RC=$?
+    else M_OUT="$(ms monitor close --repo "$M_REPO" --monitor "mr$M_EP" --yes 2>&1)"; M_RC=$?; fi
+    mstub 'del(.workspace_list)'
+    check_rc "$M_EP close with a failed release is refused" 6 "$M_RC"
+    check "$M_EP close: it says the close failed" "NOT CLOSED" "$M_OUT"
+    check "$M_EP close: it says the monitor watches again" "watches again" "$M_OUT"
+    check "$M_EP close: the lane stays open" "yes" "$([ -f "$M_DIR/mr$M_EP.yaml" ] && echo yes)"
+    check "$M_EP close: MONITORING again" "monitoring" "$(ml "mr$M_EP" .state)"
+    check "$M_EP close: no stop left" "null" "$(ml "mr$M_EP" .stop)"
+    check "$M_EP close: the prepared run is closed" "$M_RUNR" "$(ml "mr$M_EP" '.nodes.monitor.closed_runs[]')"
+    ms engine tick --repo "$M_REPO" --lane "mr$M_EP" --wait >/dev/null 2>&1
+    check "$M_EP close: a new run starts" "running" "$(ml "mr$M_EP" .nodes.monitor.status)"
+done
+
+echo "== monitoring: RESTORE of a paused monitor that was abandoned watches again =="
+mlane mpa monitor --input targets="mt1"
+rm -rf "${M_TMP:?}/co-mpa"
+ms engine start --repo "$M_REPO" --lane mpa --node monitor >/dev/null 2>&1
+ms engine pause --repo "$M_REPO" --lane mpa --text "hold it" >/dev/null 2>&1
+ms engine close --repo "$M_REPO" --lane mpa --abandon --yes --text "not now" >/dev/null 2>&1
+check "the paused monitor is closed" "yes" "$([ -f "$M_DIR/closed/mpa.yaml" ] && echo yes)"
+ms restore --repo "$M_REPO" --lane mpa >/dev/null 2>&1
+check "the restored monitor is not paused" "null" "$(ml mpa .paused)"
+ms engine tick --repo "$M_REPO" --lane mpa --wait >/dev/null 2>&1
+check "the restored monitor is MONITORING" "monitoring" "$(ml mpa .state)"
+check "its next run starts" "running" "$(ml mpa .nodes.monitor.status)"
+
 echo "== monitoring: the view and the text status =="
 ms lane new --repo "$M_REPO" --lane mtt --pattern monitor --idea x --owner graph --input targets="mt1" --input until="mt1=time 2999-01-01T00:00:00Z" >/dev/null 2>&1
 ms engine tick --repo "$M_REPO" --wait >/dev/null 2>&1
