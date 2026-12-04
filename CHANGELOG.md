@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.93.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): the graph tab's Node box lists and opens the node's files (#800) (`a947b7d5`)
+
 ### v0.92.0 — 2026-12-04
 
 - feat(herdr-graph-engineering): the panel reads CLOSED lanes as summaries (#797) (`e5b3167c`)
