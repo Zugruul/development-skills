@@ -6,6 +6,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr
 
+### v0.11.3 — 2026-12-03
+
+- fix(herdr): find the herdr binary on Windows (Git Bash), WSL, Linux and macOS in one place (#774) (`43e9771d`)
+
 ### v0.11.2 — 2026-11-27
 
 - feat(herdr,herdr-graph-engineering,herdr-simple-orchestrate,ui-design): every kept plugin works with Claude Code, Codex and OpenCode (#617) (`5e2f1657`)
@@ -57,8 +61,17 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-03
+### v0.88.1 — 2026-12-03
 
+- fix(herdr-graph-engineering): run-tests.sh caps its jobs and shares them with other runs on the host (#778) (`906a088d`)
+
+### v0.88.0 — 2026-12-03
+
+- feat(herdr-graph-engineering): the session monitor, offered at orchestrator start (#775) (`1f31bdd6`)
+
+### v0.87.4 — 2026-12-03
+
+- fix(herdr): find the herdr binary on Windows (Git Bash), WSL, Linux and macOS in one place (#774) (`43e9771d`)
 - fix(herdr-graph-engineering): section-bypass.sh silences SC2030/SC2031 for its subshell runners (#773) (`6c6c5d48`)
 
 ### v0.87.3 — 2026-12-03

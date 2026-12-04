@@ -66,7 +66,9 @@ The tests are hermetic. They use throwaway repositories and a stub `herdr`. They
 
 - Each `section-*.sh` runs in its own process.
 - The largest sections run first.
-- As many sections run at a time as the machine has CPUs (`--jobs N`, `HERDR_GRAPH_TEST_JOBS`).
+- At most N sections run at a time. N is `--jobs N`, else `HERDR_GRAPH_TEST_JOBS`, else max(2, CPUs / 2).
+- Runs on one host share N. Each run writes a pid file in `${XDG_RUNTIME_DIR:-/tmp}/herdr-graph-tests-<uid>/` (`HERDR_GRAPH_TEST_LOCKS`). A new run takes max(1, N / (other runs + 1)) jobs. A dead pid does not count.
+- The first line of a run names its job count.
 - Each section has a hard time limit (`--timeout S`, `HERDR_GRAPH_TEST_TIMEOUT`, default 900 s). A section that passes the limit ends in one FAIL line.
 - To run only some sections, name them: `run-tests.sh gate e2e-code`.
 - Each section prints a `SECTION <name> <seconds>s` line. The run ends with the 10 slowest sections.

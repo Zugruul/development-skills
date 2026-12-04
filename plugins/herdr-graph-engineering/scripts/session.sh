@@ -42,7 +42,7 @@
 #                                         turns the default off
 #   session.sh setting NAME on|off|status|clear [--repo DIR [--lane L]]
 #                                         the one command for every setting: afk, auto-ask, auto-merge, auto-done,
-#                                         auto-close, close-on-merge, prune, auto-update, feedback, ignore-ci, ci-local, gates (the toggle
+#                                         auto-close, close-on-merge, prune, auto-update, feedback, session-monitor, ignore-ci, ci-local, gates (the toggle
 #                                         commands are its aliases). Below every session level, the committed
 #                                         <checkout>/.herdr-graph/settings.yaml gives ignore-ci (and gate);
 #                                         any other key there is ignored and said (repo_setting)
@@ -55,6 +55,10 @@
 #                                         the lane type; the committed settings.yaml may hold gate-policy.
 #                                         status prints one row per lane type and lane, with where it comes from;
 #                                         a plain clear clears every scope
+#   session.sh setting session-monitor on|off|status|clear
+#                                         the session monitor (off by default; session scope only): one
+#                                         monitor lane per session, session-monitor-<session>, that watches
+#                                         every open lane and the host health (session-monitor.sh)
 #   session.sh autoask on|off|status       auto-ask (ON by default; session scope only): while AFK is off,
 #                                         each new NEEDS YOU item is an event that says to ask the user
 #                                         at once (references/auto-ask.md); HERDR_GRAPH_AUTO_ASK=off turns
@@ -103,7 +107,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="session.sh set|add|del|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
@@ -148,7 +152,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    afk | autoask | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    afk | autoask | sessionmonitor | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -292,9 +296,20 @@ setting)
         auto-merge | auto-done | auto-close | close-on-merge | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" "${rest[@]}" ;;
         afk) exec bash "$0" afk "$value" "${rest[@]}" ;;
         auto-ask) exec bash "$0" autoask "$value" "${rest[@]}" ;;
+        session-monitor) exec bash "$0" sessionmonitor "$value" "${rest[@]}" ;;
         feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" "${rest[@]}" ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
         prune | ignore-ci | ci-local | gates | gate-policy) exec bash "$0" "$name" "$value" "${rest[@]}" ;;
-        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|ignore-ci|ci-local|gates|gate-policy on|off|status [--repo DIR [--lane L]] (gate-policy: a preset, custom --text T, status or clear; --pattern TYPE)" ;;
+        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy on|off|status [--repo DIR [--lane L]] (gate-policy: a preset, custom --text T, status or clear; --pattern TYPE)" ;;
+    esac ;;
+sessionmonitor)
+    # the session monitor (off by default; session scope only): one monitor lane per session that
+    # watches every open lane and the host health (session-monitor.sh, the session-monitor skill)
+    [ -z "$repo$lane" ] || die "session-monitor has the session scope only: no --repo or --lane" 2
+    case "$sub" in
+        on | off) update '.sessionmonitor = $v' --arg v "$sub"; printf 'SESSION-MONITOR %s for this session\n' "$sub" ;;
+        clear) update 'del(.sessionmonitor)'; echo "SESSION-MONITOR cleared for this session: off (default)" ;;
+        status) printf 'SESSION-MONITOR %s\n' "$(sessionmonitor_state "$session")" ;;
+        *) usage "session.sh setting session-monitor on|off|status|clear" ;;
     esac ;;
 autoask)
     [ -z "$repo$lane" ] || die "auto-ask has the session scope only: no --repo or --lane" 2
