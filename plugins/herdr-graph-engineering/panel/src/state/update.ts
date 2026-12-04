@@ -247,9 +247,9 @@ export function selectedLane(state: PanelState, ctx: Context): Lane | null {
   return key ? ctx.lanes.get(key) ?? null : null;
 }
 
+// No blank rows under the last row while rows are hidden above it.
 function clampScroll(scroll: number, rows: number, height: number): number {
-  const room = Math.ceil(height * 0.3); // blank room under the last row, as today
-  return Math.max(0, Math.min(scroll, rows + room - height));
+  return Math.max(0, Math.min(scroll, rows - height));
 }
 
 function keepVisible(scroll: number, index: number, height: number): number {
