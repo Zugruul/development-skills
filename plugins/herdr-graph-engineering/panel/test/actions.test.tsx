@@ -8,7 +8,7 @@ import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {panelLayout} from '../src/model/layout.js';
 import {buildRows} from '../src/model/rows.js';
-import {actionButtons, targetAt} from '../src/model/targets.js';
+import {actionButtons, popupButtons, targetAt} from '../src/model/targets.js';
 import type {Lane} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
 import type {Effects, Outcome} from '../src/source/effects.js';
@@ -30,9 +30,15 @@ function ctxFor(state: PanelState, columns: number, height = 30): Context {
 test('buttons that apply, and only those: answer with a question, focus with a live agent, PR with a PR, close when DONE or CLOSED, zoom when narrow', () => {
   assert.deepEqual(actionButtons(lane('checkout-retry'), true, none, none).map((b) => b.text), ['[a answer]', '[f focus]', '[o PR]', '[z zoom]']);
   assert.deepEqual(actionButtons(lane('checkout-retry'), false, none, none).map((b) => b.text), ['[a answer]', '[f focus]', '[o PR]']);
-  assert.deepEqual(actionButtons(lane('sync-timeouts'), false, none, none).map((b) => b.text), ['[x close]']);
-  assert.deepEqual(actionButtons(lane('old-a'), false, none, none).map((b) => b.text), ['[o PR]', '[x close]']);
+  assert.deepEqual(actionButtons(lane('sync-timeouts'), false, none, none).map((b) => b.text), ['[x move to closed]']);
+  assert.deepEqual(actionButtons(lane('old-a'), false, none, none).map((b) => b.text), ['[o PR]', '[x move to closed]']);
   assert.deepEqual(actionButtons(lane('dark-mode-tokens'), false, none, none).map((b) => b.text), []);
+});
+
+test('x reads as moving the lane to CLOSED, never as closing the detail; the rounds popup over it says Esc back', () => {
+  const texts = actionButtons(lane('sync-timeouts'), false, none, none).map((b) => b.text);
+  assert.ok(!texts.includes('[x close]'));
+  assert.deepEqual(popupButtons({kind: 'rounds', key: laneKey(lane('sync-timeouts')), station: 0, scroll: 0}).map((b) => b.text), ['[Enter open lane history]', '[Esc back]']);
 });
 
 test('a button shows its effect: … while it runs, then ✓ or ✗', () => {

@@ -55,7 +55,7 @@ test('answer: the popup takes text and sends it as an effect', () => {
 test('x on an open lane only explains; on a closed lane it asks first', () => {
   const open = run(INITIAL, {type: 'nextNeeds'}, {type: 'close'});
   assert.equal(open.popup, null);
-  assert.match(open.message, /DONE or CLOSED/);
+  assert.match(open.message, /^x moves a DONE lane to CLOSED$/);
   const closed = run(INITIAL, {type: 'edge', to: 'last'}, {type: 'move', delta: -1}, {type: 'close'});
   assert.equal(closed.popup?.kind, 'confirm');
 });
