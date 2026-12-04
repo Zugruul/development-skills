@@ -164,5 +164,39 @@ i=0; while [ "$i" -lt 100 ] && [ -e "$W_DIR/.tick-again" ]; do sleep 0.1; i=$((i
 check "the request left after it is run by a detached tick (no event lost)" "gone" "$([ -e "$W_DIR/.tick-again" ] && echo left || echo gone)"
 i=0; while [ "$i" -lt 50 ] && [ -d "$W_DIR/.tick" ]; do sleep 0.1; i=$((i + 1)); done
 
+echo "== tick lock: no tick holds the lock past its budget =="
+# a lane whose every herdr call for its workspace hangs (120 s, its own output closed); a tick
+# budget of 2 s; a test session and state folder of its own
+B_TMP="$K_TMP/budget" B_REPO="$K_TMP/budget/repo"
+mkdir -p "$B_TMP/hang" "$B_TMP/co"
+git init -q -b main "$B_REPO" && git -C "$B_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+printf '{"agents": {"graph": {"name": "graph", "pane_id": "w1:p1", "agent": "claude", "agent_status": "working", "cwd": "/o"}}}' >"$B_TMP/state.json"
+printf '#!/usr/bin/env bash\ncase " $* " in *w-sl*) exec sleep 120 </dev/null >/dev/null 2>&1 ;; esac\nexec %q "$@"\n' "$FIX/stub-herdr/herdr" >"$B_TMP/hang/herdr" && chmod +x "$B_TMP/hang/herdr"
+wb() { (cd "$B_REPO" && env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_PANE_ID ${B_SET:+HERDR_GRAPH_IN_TICK=1} XDG_STATE_HOME="$B_TMP/state" XDG_CONFIG_HOME="$B_TMP/config" HERDR_SESSION=ticklock-test HERDR_GRAPH_SESSION=ticklock-test HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_TICK_BUDGET=2 GRAPH_GH=/nonexistent PATH="${B_HANG-$B_TMP/hang:}$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$B_TMP" bash "$PLUGIN/scripts/$1.sh" "${@:2}"); }
+# the setup runs no tick (HERDR_GRAPH_IN_TICK=1) and no hang, so the first tick below runs the step
+B_SET=1 B_HANG= wb lane new --repo "$B_REPO" --lane sl --pattern solo --idea x --gate true --branch feat/sl --owner graph >/dev/null 2>&1
+B_SET=1 B_HANG= wb lane own --lane sl --kind worktree --id x --workspace w-sl --path "$B_TMP/co" --repo "$B_REPO" >/dev/null 2>&1
+B_DIR="$B_REPO/.git/herdr-graph"
+t0=$SECONDS
+B_OUT="$(wb engine tick --repo "$B_REPO" --no-gh 2>&1)"
+took=$((SECONDS - t0))
+check "a slow lane step is stopped at the tick budget (at least 5 s), not the lane budget of 45 s" "ran past the lane budget of 5s" "$B_OUT"
+check "the tick ends near its budget" "yes" "$([ "$took" -lt 15 ] && echo yes || echo "no: ${took}s")"
+check "and releases the lock" "free" "$([ -d "$B_DIR/.tick" ] && echo held || echo free)"
+# drift.sh and the hooks ask for a tick every few seconds: before, the status.sh tick ran again
+# for each request and held the lock until they stopped
+rm -f "$K_TMP/stop"
+( end=$((SECONDS + 30)); while [ "$SECONDS" -lt "$end" ] && [ ! -e "$K_TMP/stop" ]; do : >"$B_DIR/.tick-again"; sleep 0.2; done ) &
+streamer=$!
+t0=$SECONDS
+wb status --json --no-gh --repo "$B_REPO" >/dev/null 2>&1
+took=$((SECONDS - t0))
+touch "$K_TMP/stop"; wait "$streamer" 2>/dev/null
+check "status.sh --json --no-gh under a stream of requests ends near the budget, not when they stop" "yes" "$([ "$took" -lt 15 ] && echo yes || echo "no: ${took}s")"
+i=0; while [ "$i" -lt 300 ] && { [ -d "$B_DIR/.tick" ] || [ -e "$B_DIR/.tick-again" ]; }; do sleep 0.1; i=$((i + 1)); done
+check "the requests it left are run by a detached tick (no event lost)" "gone" "$([ -e "$B_DIR/.tick-again" ] && echo left || echo gone)"
+check "and the lock is free at the end" "free" "$([ -d "$B_DIR/.tick" ] && echo held || echo free)"
+unset -f wb
+
 rm -rf "$K_TMP"
 unset -f kl ticker lp wr

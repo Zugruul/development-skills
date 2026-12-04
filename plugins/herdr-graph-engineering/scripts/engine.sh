@@ -21,10 +21,12 @@
 #       made during its run goes to a detached tick that does not wait); the holder
 #       hands the lock to it at its end instead of running again. With HERDR_GRAPH_EVENT set (an
 #       event or the panel: signal.sh, notify.sh) --wait is ignored: an event never waits.
-#       A tick acts on lanes for at most HERDR_GRAPH_TICK_BUDGET seconds (60), so the lock stays
-#       short: past it the lanes left get WAIT <lane> tick budget of Ns spent, the again flag is set
-#       and the next run (after a waiting reader) takes only them (<lane folder>/.tick-next);
-#       view.json is written either way.
+#       A tick run acts on lanes for at most HERDR_GRAPH_TICK_BUDGET seconds (60) from its start, so the
+#       lock stays short: a lane step never runs past it (at least 5 s), the lanes left get WAIT <lane>
+#       tick budget of Ns spent, the again flag is set and the next run takes only them (<lane
+#       folder>/.tick-next); view.json is written either way. One process runs again for the requests
+#       made during its runs for at most that budget in all: past it the lock is released and the
+#       again flag goes to a waiting reader, else to a detached tick (status.sh and the timer alike).
 #       A lane whose inputs did not change since its last full run (its lane file, the view, the
 #       GitHub facts cache, the HERDR_GRAPH_* settings, and no watched file newer than the last
 #       tick: the lane folder's other files, the git refs, the state and config folders) is skipped
@@ -108,7 +110,7 @@
 #       adds "; why: ..."). Every DO line of a tick wakes the orchestrator too: one event per lane and
 #       action (notify.sh do, reason do-<action>), kept while the tick says it again, dropped once it
 #       does not. The engine never stops for a lane: each open lane's step runs in a subshell (an
-#       error ends only that step) for at most HERDR_GRAPH_LANE_BUDGET seconds (45); past it the step
+#       error ends only that step) for at most HERDR_GRAPH_LANE_BUDGET seconds (45, and never past the tick budget); past it the step
 #       and what it started are stopped, DO <lane> look says why, and the next lanes go on. On DONE, the lines of
 #       the investigator report's "## Action items" section are handled once (lane.sh set --key
 #       actions): an [agent] item becomes a queued lane, the others one grouped session need per lane
@@ -1483,8 +1485,15 @@ build() { # repo: $VIEW for it
     [ -n "$VIEW" ] || VIEW="[]"
 }
 
+tick_hand() { # repo: a detached tick that does not wait (an event) takes the again flag left
+    local hand=(tick --repo "$1")
+    [ -z "$lane" ] || hand+=(--lane "$lane")
+    [ "$no_gh" -eq 0 ] || hand+=(--no-gh)
+    (HERDR_GRAPH_EVENT=1 nohup bash "$HERE/engine.sh" ${hand[@]+"${hand[@]}"} >/dev/null 2>&1 &)
+}
+
 tick() {
-    local r d
+    local r d held
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         memo_repo "$r"
@@ -1494,18 +1503,17 @@ tick() {
         if ! tick_request "$d"; then
             { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ] && tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}"; } || continue
         fi
+        held=$SECONDS
         while :; do
             tick_run "$d"
             tick_repo "$r" "$d"
             # a reader runs once: a request made during its run goes to a detached tick that does
-            # not wait (an event), so a steady stream of requests never holds the reader
-            if [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; then
-                if tick_release "$d"; then
-                    local hand=(tick --repo "$r")
-                    [ -z "$lane" ] || hand+=(--lane "$lane")
-                    [ "$no_gh" -eq 0 ] || hand+=(--no-gh)
-                    (HERDR_GRAPH_EVENT=1 nohup bash "$HERE/engine.sh" ${hand[@]+"${hand[@]}"} >/dev/null 2>&1 &)
-                fi
+            # not wait (an event), so a steady stream of requests never holds the reader. Any other
+            # holder runs again for the requests made during its run, for at most the tick budget
+            # in all: past it the lock is released and the again flag goes to a waiting reader, else
+            # to a detached tick, so no process holds the lock run after run (status.sh, the timer)
+            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget "$held"; then
+                ! tick_release "$d" || tick_waiter "$d" || tick_hand "$r"
                 break
             fi
             tick_finish "$d" || break
@@ -1513,8 +1521,10 @@ tick() {
     done < <(repo_list)
 }
 
-# over_budget: 0 once this tick run has acted for HERDR_GRAPH_TICK_BUDGET seconds (60, at least 1)
-over_budget() { [ $((SECONDS - ${TICK_T0:-$SECONDS})) -ge "$(( ${HERDR_GRAPH_TICK_BUDGET:-60} > 0 ? ${HERDR_GRAPH_TICK_BUDGET:-60} : 1 ))" ]; }
+# over_budget [T0]: 0 once HERDR_GRAPH_TICK_BUDGET seconds (60, at least 1) passed since T0 (default:
+# the start of this tick run, TICK_T0)
+over_budget() { [ $((SECONDS - ${1:-${TICK_T0:-$SECONDS}})) -ge "$(tick_budget)" ]; }
+tick_budget() { echo "$(( ${HERDR_GRAPH_TICK_BUDGET:-60} > 0 ? ${HERDR_GRAPH_TICK_BUDGET:-60} : 1 ))"; }
 
 # A tick's temporary files (.tick-out.*, .lane-tick.*) go when the tick ends, also on a signal: an
 # EXIT trap (only when the process has none of its own) removes the ones it made and stops a lane
@@ -1551,6 +1561,8 @@ tick_repo() { # repo dir
     [ "$out" = /dev/stdout ] || tick_tmp "$out"
     # what the last tick saw: a lane whose inputs did not change is skipped (src/tickskip.sh)
     skip_init "$d"
+    # the budget counts from the run's start: the steps before and after the lanes take their share
+    TICK_T0=$SECONDS
     {
         migrate_dir "$d" "$r" >/dev/null
         old_resources "$r" "$d"
@@ -1574,7 +1586,7 @@ tick_repo() { # repo dir
         fi
         rm -f "$d/.tick-next"
         # at least one lane each run, so the runs always end
-        TICK_T0=$SECONDS acted=0
+        acted=0
         while IFS= read -r f; do
             [ -n "$f" ] && [ -f "$f" ] || continue
             # a lane whose inputs did not change: its last run's lines again, no budget spent
@@ -1649,6 +1661,10 @@ lane_tick() {
     n="$(basename "$f" .yaml)"
     lim="${HERDR_GRAPH_LANE_BUDGET:-45}"
     case "$lim" in '' | *[!0-9]* | 0) lim=45 ;; esac
+    # and never past the run's tick budget (at least 5 s, so the run's first lane makes progress)
+    pre=$(($(tick_budget) - (SECONDS - ${TICK_T0:-$SECONDS})))
+    [ "$pre" -ge 5 ] || pre=5
+    [ "$lim" -le "$pre" ] || lim=$pre
     o="$(mktemp "$d/.lane-tick.XXXXXX" 2>/dev/null)" || { reconcile "$r" "$d" "$f" 0; return 0; }
     tick_tmp "$o"
     rm -f "$o.late"
