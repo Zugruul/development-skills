@@ -497,6 +497,15 @@ check "one monitor_allow rule of kind panel" "panel:" "$(yq -r '.monitor_allow[]
 check "approved: the panel is read" "PANEL F" "$(pp | jq -r .evidence)"
 p_panes w8:p6K
 check "after a restart (a new pane id) the new panel is read, with no new rule" "PANEL K" "$(pp | jq -r .evidence)"
+# a tall panel: 88 rows, and a bare herdr pane read gives only the last 79, as real herdr does
+jq -c '.pane_list[0].viewport_rows = 88 | .panes["w8:p6K"] = {bare_lines: 79, lines: (["PANEL TOP ROW"] + [range(2; 89) | "row \(.)"])}' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
+: >"$P_TMP/calls.log"
+check "a tall panel is read whole: its first row is there" "true" "$(ps_ monitor probe --repo "$P_REPO" --read panel: --parse "text:PANEL TOP ROW" 2>&1 | jq -r .value)"
+check "the read asks for the pane's viewport_rows" "pane read w8:p6K --lines 88" "$(cat "$P_TMP/calls.log")"
+jq -c 'del(.pane_list[0].viewport_rows)' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
+: >"$P_TMP/calls.log"
+pp >/dev/null
+check "no viewport_rows in pane list: the read asks for 200 lines" "pane read w8:p6K --lines 200" "$(cat "$P_TMP/calls.log")"
 check_absent "never the agent pane with the panel's title" "AGENT SECRET" "$(pp)"
 check_absent "never the shell pane with the panel's title" "SHELL" "$(pp)"
 p_panes ""

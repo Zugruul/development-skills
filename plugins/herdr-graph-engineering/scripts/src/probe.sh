@@ -520,6 +520,15 @@ probe_panel_pane() {
         | .pane_id // empty] | .[0] // empty' 2>/dev/null
 }
 
+# probe_panel_rows PANE: stdin a herdr pane list answer; prints PANE's viewport_rows, else 200. A bare
+# herdr pane read returns only the last part of a tall pane, so the probe reads --lines this many.
+probe_panel_rows() {
+    local n
+    n="$(jq -r --arg p "$1" '[(.result.panes // [])[]? | select(.pane_id == $p) | .viewport_rows // empty] | .[0] // empty' 2>/dev/null)"
+    case "$n" in "" | *[!0-9]* | 0) n=200 ;; esac
+    printf '%s' "$n"
+}
+
 # probe_guard CMD REPO [no-approvals]: the verdict, printed with secrets masked; exit 0 ALLOWED, 6 REFUSED,
 # 7 NEEDS APPROVAL
 probe_guard() {
