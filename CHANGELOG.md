@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.91.1 — 2026-12-04
+
+- fix(herdr-graph-engineering): new lanes branch from the fresh remote base (#785) (`59bcb24c`)
+
+### v0.91.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): a panel: read kind that finds the graph panel at read time (#784) (`0c195be0`)
+
 ### v0.90.1 — 2026-12-04
 
 - fix(herdr-graph-engineering): facts are not marked stale by closed lanes (#783) (`4b10330a`)
