@@ -1,6 +1,6 @@
 ---
 name: settings
-description: Turns a graph engineering setting on or off, or shows it - afk, auto-ask, auto-merge, auto-done, auto-close, prune, auto-update, auto-compact, feedback, ignore-ci, ci-local, gate-policy - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
+description: Turns a graph engineering setting on or off, or shows it - afk, auto-ask, auto-merge, auto-done, auto-close, prune, auto-update, auto-compact, feedback, session-monitor, ignore-ci, ci-local, gate-policy - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
 allowed-tools: Bash, AskUserQuestion
 ---
 
@@ -27,6 +27,7 @@ Every setting is **off by default**, except `auto-ask`, `close-on-merge` and `pr
 | `auto-update` | on, off, status | off | session, repository | no | updates the installed plugins when a pull request merges in their repository |
 | `auto-compact` | on [percentage], off, status | off; 40% recommended for the orchestrator | the folder the orchestrator starts in (its `.claude/settings.local.json`, never the global one) | no | nothing: the client compacts the orchestrator's chat by itself; set with the `auto-compact` skill (`autocompact.sh on|off|status`), not `session.sh`; lane agents keep the default |
 | `feedback` | on, off | off | session | no | collects notes on the flow before a lane is cleaned up |
+| `session-monitor` | on, off, status, clear | off | session | no | one monitor lane per session (`session-monitor-<session>`) watches every open lane (its watched set follows the lanes; each tick runs `session-monitor.sh sync`) and the host health (`session-monitor.sh health`, read-only); while on, `start.sh` and `resume.sh` start it when it is missing, never a second one; off: STOP -> DONE. Set with the `session-monitor` skill |
 | `ignore-ci` | on, off, status, clear | off | session, repository, lane | yes | a GitHub check that did not pass counts as skipped (`src/ci.sh`); GitHub's own rules still apply |
 | `gates` | on, off, status, clear | **on** | session, repository, lane | no | off: the engine records each ready gate node skipped by the setting ("gates off") instead of starting it; `merge.sh` counts that skip as passed and says `(gates off)` in its MERGED line and the `decide.sh` record; every other merge check stays; on again reruns no past skip |
 | `browser-forbid` | host globs (a list, or one string split at spaces or commas) | none | repository file | yes | the browser check never opens a matching host (`url_forbidden` in `src/common.sh`); a restriction only |

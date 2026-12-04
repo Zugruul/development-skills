@@ -222,6 +222,7 @@ Scripts decide what is ready and record results in one lane file per lane. The o
 | `ignore-ci-gates` | While on, a failed or running GitHub CI check does not stop auto-merge |
 | `gate-policy` | Sets what must pass locally and on GitHub before a lane is done or landable |
 | `feedback-loop` | While on (off by default), lanes' lessons become improvement pull requests, never with task details |
+| `session-monitor` | While on (off by default), one monitor lane per orchestrator session watches every open lane and the host health |
 
 ### ui-design
 
