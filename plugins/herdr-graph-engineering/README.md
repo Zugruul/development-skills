@@ -11,7 +11,8 @@ You give many ideas to one chat. Each idea becomes a **lane**: its own Herdr wor
 - A Herdr pane. The orchestrator and every lane agent run inside Herdr.
 - One or more clients: Claude Code, Codex or OpenCode.
 - The `herdr` plugin from this marketplace.
-- `bash` 3.2 or later (the macOS default; WSL on Windows), `jq`, `yq` ([mikefarah/yq](https://github.com/mikefarah/yq) v4) and `git`.
+- The `herdr` binary of the Herdr TUI. The Herdr desktop app (`herdr-app`, on herdr-core) is a separate product with no `herdr` CLI, agents or worktrees: the plugin does not run in it yet. How the scripts find the binary: [troubleshooting](docs/troubleshooting.md#install-and-start).
+- `bash` 3.2 or later (the macOS default; WSL or Git Bash on Windows), `jq`, `yq` ([mikefarah/yq](https://github.com/mikefarah/yq) v4) and `git`.
 - `gh`, logged in, for pull requests.
 - Node.js 20 or later, for the side panel only.
 

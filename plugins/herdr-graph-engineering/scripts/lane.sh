@@ -340,7 +340,7 @@ QJQ='
 # The names of the live agents, or "unknown" when herdr does not say.
 live_agents() {
     local out
-    command -v herdr >/dev/null 2>&1 && out="$(hx agent list 2>/dev/null)" &&
+    herdr_bin && out="$(hx agent list 2>/dev/null)" &&
         jq -ce '.result.agents | arrays | [.[] | .name // empty]' <<<"$out" 2>/dev/null && return 0
     echo '"unknown"'
 }
@@ -349,7 +349,7 @@ live_agents() {
 # folder, as Herdr shows them now. What was recorded before stays when Herdr no longer says it.
 record_agents() {
     local list found
-    command -v herdr >/dev/null 2>&1 && list="$(hx agent list 2>/dev/null)" || return 0
+    herdr_bin && list="$(hx agent list 2>/dev/null)" || return 0
     found="$(read_json "$file" | jq -c --argjson l "$list" '
         . as $f | [(.nodes // {}) | to_entries[] | select((.value.agent // "") != "") | {node: .key, name: .value.agent}] as $mine
         | reduce $mine[] as $m ({}; ([$l.result.agents[]? | select(.name == $m.name)][0]) as $a
@@ -794,7 +794,7 @@ node)
         printf 'RUN %s\n' "$(yq -r ".nodes[\"$node\"].run" "$file")"
         # where this node's agent lives, so its hooks and Herdr events find the node (src/panes.sh)
         a="$(yq -r ".nodes[\"$node\"].agent // \"\"" "$file")"
-        if [ -n "$a" ] && command -v herdr >/dev/null 2>&1; then
+        if [ -n "$a" ] && herdr_bin; then
             p="$(hx agent get "$a" 2>/dev/null | jq -r '.result.agent.pane_id // ""' 2>/dev/null)"
             [ -z "$p" ] || pane_lane_set "$p" "$repo" "$lane" "$node" "$a"
             # the agent the node started is the lane's own, by its name and pane (engine.sh close and

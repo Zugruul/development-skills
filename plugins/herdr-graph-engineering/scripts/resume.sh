@@ -115,7 +115,7 @@ if [ -n "$hook" ]; then
     deadline=$((SECONDS + ${HERDR_GRAPH_HOOK_WAIT:-2}))
     if ! name="$(bash "$HERE/session.sh" find --pane "$HERDR_PANE_ID" 2>/dev/null)"; then
         # an orchestrator whose session file was never written still gets the picture
-        [ "$hook" = session-start ] && command -v herdr >/dev/null 2>&1 &&
+        [ "$hook" = session-start ] && herdr_bin &&
             hx agent list 2>/dev/null | jq -e --arg p "$HERDR_PANE_ID" \
                 'any(.result.agents[]?; .pane_id == $p and ((.name // "") | test("^graph(-[0-9]+)?$")))' >/dev/null 2>&1 || exit 0
         mkdir -p "$(session_dir)" 2>/dev/null
@@ -161,7 +161,7 @@ if [ "$fetch" -eq 1 ]; then
     bash "$HERE/engine.sh" tick --act "${rargs[@]}" >/dev/null 2>&1
 fi
 # what finished agents printed as their RESULT line (drift.sh writes only its cache)
-command -v herdr >/dev/null 2>&1 && bash "$HERE/drift.sh" --quiet "${rargs[@]}" >/dev/null 2>&1
+herdr_bin && bash "$HERE/drift.sh" --quiet "${rargs[@]}" >/dev/null 2>&1
 view="$(bash "$HERE/status.sh" --json "${rargs[@]}" 2>/dev/null)" || view="[]"
 [ -n "$view" ] || view="[]"
 

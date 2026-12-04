@@ -47,7 +47,7 @@ br="$(jq -r '.branch // ""' <<<"$lj")"
 record_only() { printf 'RECORD ONLY: %s\n' "$1"; exit 0; }
 [ "$(jq -r '.adopted // false' <<<"$lj")" != true ] || record_only "an adopted lane's checkout was never the graph's"
 if [ -z "$br" ] || ! git -C "$repo" rev-parse --verify -q "refs/heads/$br" >/dev/null; then record_only "no kept branch"; fi
-command -v herdr >/dev/null 2>&1 || record_only "herdr is not available"
+herdr_bin || record_only "herdr is not available"
 
 # Removes git's record of one missing checkout, which would stop the worktree from being made
 # again. Never `git worktree prune`: that also deletes record folders holding another tool's files.

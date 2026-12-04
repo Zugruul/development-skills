@@ -148,7 +148,7 @@ orchestrator_sessions() {
     local panes list kept="$UDIR/orchestrators.json" now_ids
     panes="$(for f in "$(session_dir)"/*.yaml; do [ -f "$f" ] && read_json "$f" | jq -r '.pane // empty' 2>/dev/null; done | sort -u)"
     now_ids='[]'
-    if [ -n "$panes" ] && command -v herdr >/dev/null 2>&1 && list="$(hx agent list 2>/dev/null)"; then
+    if [ -n "$panes" ] && herdr_bin && list="$(hx agent list 2>/dev/null)"; then
         now_ids="$(jq -c --arg p "$panes" '($p | split("\n")) as $ps
             | [.result.agents[]? | select((.pane_id // .pane // "") as $x | $ps | index($x))
                | {kind: (.agent // ""), session: (.agent_session.value // "")} | select(.session != "")]' <<<"$list" 2>/dev/null)" || now_ids='[]'

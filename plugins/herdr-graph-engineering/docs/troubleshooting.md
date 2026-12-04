@@ -10,7 +10,8 @@ Run `bash scripts/drift.sh` first for most problems. It prints each place where 
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| The orchestrator stops with `HERDR UNAVAILABLE`. | The client does not run inside a Herdr pane. | Start Herdr. Start the client in a Herdr pane. |
+| The orchestrator stops with `HERDR UNAVAILABLE`: `this agent is not running inside a Herdr pane`. | The client does not run inside a pane of the Herdr TUI. The Herdr desktop app (`herdr-app`, on herdr-core) is a separate product: the plugin does not run in it yet. | Start the Herdr TUI. Start the client in a Herdr pane. |
+| The orchestrator stops with `HERDR UNAVAILABLE: no herdr binary found`. | No herdr binary in `HERDR_BIN`, on `PATH` (`herdr`, `herdr.exe`), in `HERDR_BIN_PATH`, in `~/.local/bin`, or on Windows in `%LOCALAPPDATA%\Programs\Herdr\bin` or the newest `%USERPROFILE%\.herdr\packages\standalone\releases` folder. The message names each place. | Install the Herdr TUI: `curl -fsSL https://herdr.dev/install.sh \| sh` (Linux, macOS, WSL) or `powershell -ExecutionPolicy Bypass -c "irm https://herdr.dev/install.ps1 \| iex"` (Windows). Or set `HERDR_BIN` to the binary. A Windows path works in Git Bash. |
 | The orchestrator stops with `MISSING TOOLS`. | `jq`, `yq` or `git` is not on `PATH`. | Install the missing tool. `yq` must be [mikefarah/yq](https://github.com/mikefarah/yq) v4. |
 | In Codex, the `herdr:` skills are missing. | Codex does not install a plugin's dependencies. | Run `codex plugin add herdr@development-skills`. |
 | In Codex, no hook runs. | Codex runs plugin hooks only after you trust them. | Open `/hooks` and trust this plugin's hooks. Do it again after each update. |

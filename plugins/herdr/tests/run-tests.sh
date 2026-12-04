@@ -12,6 +12,13 @@ PLUGIN="$(cd "$HERE/.." && pwd)"
 # shellcheck disable=SC2034  # FIX is used by the section-*.sh files
 FIX="$HERE/fixtures"
 fails=0
+# No herdr of the user's is found off PATH (herdr_bin in scripts/src/herdr.sh): not the binary
+# Herdr passes to its panes, not an explicit HERDR_BIN, not a Windows install folder, and not
+# ~/.local/bin (HOME is a scratch folder, removed on exit).
+RT_HOME="$(mktemp -d "${TMPDIR:-/tmp}/herdr-tests-home.XXXXXX")"
+trap 'rm -rf "${RT_HOME:?}"' EXIT
+export HOME="$RT_HOME"
+unset HERDR_BIN HERDR_BIN_PATH LOCALAPPDATA USERPROFILE
 
 # shellcheck source=plugins/herdr/tests/_lib.sh
 source "$HERE/_lib.sh"

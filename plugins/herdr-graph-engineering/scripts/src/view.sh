@@ -101,7 +101,7 @@ view_automerge() {
 view_build() {
     local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs=""
     agents="[]" have_agents=0
-    if command -v herdr >/dev/null 2>&1; then
+    if herdr_bin; then
         a="$(hx agent list 2>/dev/null)" &&
             agents="$(printf '%s' "$a" | jq -ce '[.result.agents[] | {name: (.name // ""), status: (.agent_status // "unknown"), pane: (.pane_id // ""), seq: (.state_change_seq // null)}]' 2>/dev/null)" &&
             have_agents=1 || agents="[]"
