@@ -1,16 +1,17 @@
 # Monitor lanes
 
-A monitor lane watches something and reports to the orchestrator what happened. It changes nothing. Pattern `patterns/monitor.yaml`, role `roles/monitor.md`, facts and writes `scripts/monitor.sh`.
+A monitor lane watches anything that can be read and reports to the orchestrator what happened. It only reads, and the read-only guard enforces that in code. Pattern `patterns/monitor.yaml`, role `roles/monitor.md`, facts and writes `scripts/monitor.sh`, guard and mask `scripts/src/probe.sh`.
 
 ## When to offer it
 
-The user asks to watch, monitor or keep an eye on something: other lanes, a pull request, a deploy, a process. `references/router.md` names it.
+The user asks to watch, monitor or keep an eye on something: other lanes, a pull request, a deploy, a process, a URL, a log, a cluster. `references/router.md` names it.
 
 ## Inputs
 
 | Input | What it holds | Default |
 | --- | --- | --- |
 | `targets` | lane names, pull request URLs, or `cmd: <read command>` (a deploy or process), separated by `;` or `,` | required |
+| `probes` | the probes file the orchestrator writes (below) | `<git common dir>/herdr-graph/reports/<lane>-probes.yaml` |
 | `interval` | the wait between checks | `5m` |
 | `until` | one condition for every target, or `TARGET=COND` pairs separated by `;`. COND: `merged`, `closed`, `merged-or-closed` (a DONE lane counts), `node NAME passed`, `time ISO-8601`. A `cmd:` target ends only by `time` | `merged-or-closed` |
 | `report` | a second path for the report copy | none |
@@ -20,23 +21,79 @@ lane.sh new --lane watch-e2e --pattern monitor --idea "Keep an eye on e2e-tests 
     --input targets="e2e-tests, flow-hotfix-2" --input until="flow-hotfix-2=node assert passed"
 ```
 
+## Probes: watch anything
+
+The user describes the target in plain words. The orchestrator writes the probes and shows them to the user once, at lane approval. A probe has three parts:
+
+1. **read**: what to read. `cmd: <command>`, `http: [GET|HEAD] <url>`, `file: <path>`, `lane: <name>`, `pr: <url>` (the facts cache), `mcp: <server.tool>` and `page: <url>` (the agent reads them and passes what it saw).
+2. **parse**: how to get a value. `exit` (the exit code), `regex:<RE>` (the first group, else the match), `jq:<path>`, `json:<$.path>`, `text:<string>` (true or false), `judge` (the agent's verdict, with its evidence). Default: the output, the HTTP status, or the lane or pull request state.
+3. **test**: the condition. `== V`, `!= V`, `< N`, `> N`, `<= N`, `>= N`, `contains S`, `matches RE`, `exists`, `count OP N` (matching lines, or the length of a jq array).
+
+```yaml
+probes:
+  - name: health
+    read: "http: https://staging.example.org/health"
+    test: "== 200"
+    stage: rollout
+  - name: errors
+    read: "cmd: kubectl logs deploy/api -n staging --since 10m | grep -c ERROR"
+    test: "< 1"
+    stage: app
+    every: 120        # seconds between runs; never under 10
+    limit: 30         # seconds; at most 60
+  - name: prod-health
+    read: "http: https://api.example.com/health"
+    production: true
+    production_ok: "yes, read the prod health endpoint"   # the user's words
+```
+
+`monitor.sh probe --monitor M` runs every probe of the file, or one (`--name`), and prints one JSON line per probe: `{probe, read, value, state, evidence, time, stage, test}`. State `ok`, `fail`, `error` (it could not read, or it timed out; a command that failed is an error, also with a test, unless `parse: exit` makes its exit code the value; `grep` with no match and a filter that stopped reading, such as `head`, are no failure), `refused` or `needs-approval`. A probe that ran within its interval is not run again: its last line comes back with `"cached": true`. `--read R --parse P --test T` runs one probe that no file declares. Exit 0 every probe ok, 1 one failed or erred, 6 one refused or needs approval.
+
+## Read only, enforced (the guard)
+
+Every probe runs through `monitor.sh probe`, and every read passes the guard first. `monitor.sh guard --cmd "..."` shows the verdict without running anything.
+
+| Layer | Rule |
+| --- | --- |
+| Known tools | only read verbs pass: `kubectl get/describe/logs/top/rollout status`, `aws ... describe*/list*/get*` (never secrets, never `--with-decryption`), `gh ... view/list/status/checks/diff` and `gh api` with GET only, `curl`/`wget` GET or HEAD to stdout, `docker ps/inspect/logs`, `git log/show/status/diff/rev-parse`, `ps`, `df`, `free`, `uptime`, `cat`/`head`/`tail`/`grep`/`jq` on files. Write verbs are refused: `apply`, `delete`, `patch`, `scale`, `edit`, `rollout restart`, `put*`, `create*`, `update*`, POST/PUT/PATCH/DELETE, `push`, `rm`, `mv`, `kill`, ... |
+| Command names | a known tool is named alone, in every pipe segment: a path (`/tmp/cat`, `./jq`) runs whatever file is there and is refused. A path to an unknown command needs approval like any unknown command |
+| Options | an option of an accepted command never writes a file, runs a helper or reads a config: `curl` and `wget` take only an allow list of options (`-o /dev/null` at most, no `-w %output`, no `-e`/`--execute`, `--config`, log or input files) and only http(s) URLs; `git` refuses `--ext-diff`, `--textconv`, `--filters`, `--upload-pack`, `--exec-path`, `-c` and `transport::` addresses; `awk` takes only `-F` and `-v` and no `@load`; `sort` no `--compress-program`; `grep` is never recursive; `gh` runs only its own commands (an extension is a program), never `auth status --show-token` or `api graphql`; `aws` refuses an output file word; `kubectl` refuses `config view --raw` and `cluster-info dump`, and `--kubeconfig` needs approval |
+| Git config | `git` also runs helpers that its config names, with no option on the command line. The guard reads the config of the repository the command reads (its `-C`, `--git-dir` and `--work-tree`, with includes), resolved as git resolves them: each relative `-C` from the `-C` before it, a relative `--git-dir` or `--work-tree` from the last `-C`. A `-C` folder that is not there passes (git stops before it reads); a missing `--git-dir` or `--work-tree` still has its config read, the global one included. A file a git command names is checked for secret names and links from its `-C` folder too and refuses the command when it sets `diff.external`, a `diff.<driver>.command` or `textconv`, a `filter.<driver>` `clean`, `smudge` or `process`, `core.fsmonitor` (unless false), `log.showSignature` or a `pretty.<name>` with `%G`. For `ls-remote` it also refuses `core.sshCommand`, `core.askPass`, `core.gitProxy`, a credential helper, `remote.<name>.uploadpack` and `protocol.*allow`. A config it cannot read is refused. `--show-signature` and a `%G` format are refused (gpg runs). A `cmd:` probe runs without the helper variables of the environment (`GIT_EXTERNAL_DIFF`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_PROXY_COMMAND`, `GIT_EDITOR`), with `GIT_PAGER=cat`, `GIT_TERMINAL_PROMPT=0` and `GIT_OPTIONAL_LOCKS=0`, so `git status` writes no index |
+| Shell shape | one line; no redirection, no `;`, `&&`, `\|\|`, `&`, backticks, `$`, globs or braces outside single quotes; a pipe only into read filters (`jq`, `grep`, `head`, `tail`, `wc`, `sort`, `cut`, `uniq`, `tr`, `awk` without `system`, `getline` or `print >`). Command runners (`sh`, `env`, `sudo`, `xargs`, ...) are refused. One bash command passes: the session monitor's own health target, `bash "<this plugin>/scripts/session-monitor.sh" health [--repo DIR]`, from the plugin's own folder only |
+| Unknown commands | `NEEDS APPROVAL`: the user approves that exact command once, and `monitor.sh allow --cmd "..." --words "<their words>"` stores it as a `monitor_allow` rule in `<checkout>/.herdr-graph/settings.yaml`. A refused command or shape is never approved, also not by a rule written by hand |
+| HTTP and MCP | `http:` GET or HEAD only; `mcp:` tools with a read verb in their name pass, a write verb is refused, any other needs approval (`--cmd "mcp: server.tool"`) |
+| Production | a probe with `production: true`, or a host on the repository's `browser-forbid` list, needs `production_ok`, the user's words (`--production-ok` for one probe) |
+| Time | each probe stops at its limit (60 s at most) with a bash watchdog, never `timeout(1)`; a minimum interval between runs (`every`, never under `HERDR_GRAPH_PROBE_MIN`, 10 s) |
+| Secrets | masked in every output, finding, event and message: secret-named environment values, private keys, Authorization and cookie headers, bearer tokens, known token shapes, `password=`-like pairs, passwords in URLs. The probe name, the read and the test are masked too, in the JSON line, the status file and every guard verdict. `monitor.sh mask` masks any text. A file that looks like a secret is never read, by any reader: by its name, the value of `--opt=value`, a revision path (`git show HEAD:.env`) or the file a link resolves to; `kubectl get` refuses any secret resource (`secrets,pods` too) |
+
+A `cmd:` target of `monitor.sh check` passes the same guard.
+
 ## What each check reports
 
-`monitor.sh check --monitor M --repo R` prints one block per target, within a hard time limit (`--limit`, 60 s; `TIMEOUT` and exit 124 past it). It never takes the tick lock and never runs a tick: it reads the lane file, `view.json`, `gh-facts.json`, `engine.sh why` and Herdr. A block holds: state and reason, the nodes, who works now (agent, gate, or nobody), progress, the last history lines, the panel line and its symptoms, each agent's Herdr status with its last pane lines, and the pull request with its CI checks.
+`monitor.sh check --monitor M --repo R` prints the orchestrator's unread messages, then one block per target, then the lane's probes, within a hard time limit (`--limit`, 60 s; `TIMEOUT` and exit 124 past it). It never takes the tick lock and never runs a tick: it reads the lane file, `view.json`, `gh-facts.json`, `engine.sh why` and Herdr. A block holds: state and reason, the nodes, who works now (agent, gate, or nobody), progress, the last history lines, the panel line and its symptoms, each agent's Herdr status with its last pane lines, and the pull request with its CI checks.
 
 The monitor writes per target: who works now, then `moving`, `waiting on <named thing>`, or `STUCK`, with evidence. An idle agent of a finished node is normal while a gate works.
 
 `monitor.sh sweep --monitor M --repo R` lists every open lane outside the watched set with a panel symptom (stopped without a RESULT line, a gone agent or gate, manual intervention, stuck N rounds or too old): `OUTSIDE <lane> ...`. The monitor runs it at least once per run.
 
-## Findings
+## Findings: events, routes, tell and ack
 
-The monitor reports symptoms with evidence and the rule, script or role step it suspects. It does not steer and gives no workaround: the orchestrator checks each finding and starts a fix lane.
+The monitor never writes to NEEDS YOU. **The orchestrator alone decides whether a finding reaches the user.**
 
-- `monitor.sh finding raise --monitor M --id F3 --text "..."`: one question of kind `finding` under NEEDS YOU, raised once per id (`lane.sh ask --kind finding --source F3`; a second raise prints `ALREADY`).
-- `monitor.sh finding clear --monitor M --id F3 --reason "..."`: the monitor withdraws its own finding when it no longer holds.
-- Both append to `<git common dir>/herdr-graph/reports/M-findings.md`. A fix lane can take that file as its brief.
+1. The monitor raises a finding: `monitor.sh finding raise --monitor M --id F3 --symptom "..." --evidence "..." --action "..." --tier safe|user --confidence low|medium|high --undo "..."`. It is an event `monitor-finding F3` (`notify.sh monitor-finding`) that wakes the orchestrator; its message carries the lane, the reason and the id, never the monitor's text. A second raise prints `ALREADY` until the finding is routed.
+2. The orchestrator reads it (`monitor.sh status --monitor M`), checks the evidence and routes it, which also ends the event: `monitor.sh finding route --monitor M --id F3 --to act|user|dismiss --note "..."`.
+   - `act`: a safe-tier finding only. Under AFK it is recorded with `decide.sh` (`--class` names the decide.sh class; a tier-2 class needs `--second-opinion`); with AFK off the user is here, and the route is recorded in the findings file.
+   - `user`: one NEEDS YOU question in the orchestrator's words with its recommendation, followed by the monitor's finding (`lane.sh ask --kind finding`; a later round gets its own question).
+   - `dismiss`: the note, which the monitor reads.
+3. The orchestrator tells the monitor what it did, `monitor.sh finding ack --monitor M --id F3 --did "..."`, or tells it anything, `monitor.sh tell --monitor M --text "..." [--now]`. The monitor reads both at its next check (`monitor.sh inbox`), or at once with `--now` (report-now).
+4. At its next check the monitor tests whether the action worked. It clears the finding (`monitor.sh finding clear`, which withdraws an open question of it) or raises it again with the new evidence: a new round, a new event.
+5. Under AFK the same routing applies with the AFK tiers; a user-tier finding goes to NEEDS YOU, never to a dialog.
 
-An open finding holds the lane out of DONE until the user resolves it, as any question.
+Every step is appended to `<git common dir>/herdr-graph/reports/M-findings.md`. A fix lane can take that file as its brief.
+
+## The status file
+
+`<git common dir>/herdr-graph/M-status.json` holds, per probe, its last value, state, time and stage; each finding with its round, tier, route, note and what was done; and the inbox of messages. `monitor.sh status --monitor M` prints it. `view.json` carries a summary in the lane's `monitor` field (probes by state, stages, open findings), and the panel's watching line shows it: `watching: <targets> · probes 2 ok, 1 fail · 1 open finding`.
 
 ## Watched set and report on demand
 
@@ -61,5 +118,6 @@ Never a foreground sleep loop.
 
 ## Not in this lane
 
+- A state spec with stages, all-of, any-of and stable-for (`monitor.sh eval`), and presets for common systems: later phases.
 - A per-node last-progress time recorded by the engine.
 - A comparison of the rendered side panel with `view.json`.
