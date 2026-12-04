@@ -59,7 +59,7 @@
 #       the orchestrator says what it did; the monitor tests at its next check whether it worked
 #   monitor.sh finding clear --monitor M --id ID --reason WHY
 #       the monitor ends its own finding (it no longer holds), with the reason; an open question of
-#       it is withdrawn
+#       it is withdrawn. A finding only in the findings file (an older monitor) clears there too
 #   monitor.sh tell --monitor M --text TEXT [--now]
 #       a message from the orchestrator to the monitor; --now: report-now after it
 #   monitor.sh inbox --monitor M    the unread messages (tell, route, ack), then marked read
@@ -69,8 +69,10 @@
 #       (the engine, once every target met its until or the user stopped it; once per run, never while
 #       the agent works). On a DONE lane it restarts the lane: the new run's first check is the report
 #   monitor.sh findings --monitor M --count
-#       the open findings: the ids the findings file raised and did not clear (the row count of the
-#       panel, view.json monitor.findings_open). It reads the file, never the lane's questions
+#       the open findings (findings_open_count in src/common.sh): each id of the findings file whose
+#       last RAISED line has no CLEARED line, no ROUTED ... to dismiss line and no answered or
+#       withdrawn finding question since. The one count of the panel, status.sh and view.json
+#       (monitor.findings_open and monitor.open_findings)
 #   monitor.sh stop --monitor M
 #       the user's STOP of a MONITORING lane: .stop (lane.sh set --key stop, NOT WATCHING on any other
 #       state), then the final report prompt; the engine moves the lane to DONE once the report is
@@ -752,16 +754,22 @@ Finding $id (monitor $mon, round $round): $(jq -r '"\(.symptom) | evidence: \(.e
         printf 'ACKED %s: the monitor tests at its next check whether it worked\n' "$id" ;;
     clear)
         [ -n "$reason" ] || usage "monitor.sh finding clear --monitor M --id ID --reason WHY"
-        [ -n "$f" ] || die "NOT OPEN: finding $id was never raised in lane $mon" 6
-        [ "$(jq -r .state <<<"$f")" != cleared ] || die "NOT OPEN: finding $id is cleared already" 6
+        # an older monitor's finding is only in the findings file: it clears there
+        round="$(file_round "$id")"
+        if [ -z "$f" ]; then
+            [ -n "$round" ] || die "NOT OPEN: finding $id was never raised in lane $mon" 6
+        else
+            [ "$(jq -r .state <<<"$f")" != cleared ] || die "NOT OPEN: finding $id is cleared already" 6
+            round="$(jq -r .round <<<"$f")"
+        fi
         # an open question of it (routed to the user) is withdrawn: it no longer holds
         while IFS= read -r q; do
             [ -n "$q" ] || continue
             bash "$HERE/lane.sh" withdraw --repo "$repo" --lane "$mon" --id "$q" --reason "cleared by the monitor: $reason" >/dev/null 2>&1 || true
         done < <(read_json "$mf" | jq -r --arg s "$id" '(.questions // [])[] | select(.kind == "finding" and (.source == $s or (.source | startswith($s + "-r"))) and .answer == null) | .id')
-        status_update '.findings[$i] += {state: "cleared", cleared: $now, reason: $r}' --arg i "$id" --arg r "$(mask_text "$reason")"
+        [ -z "$f" ] || status_update '.findings[$i] += {state: "cleared", cleared: $now, reason: $r}' --arg i "$id" --arg r "$(mask_text "$reason")"
         finding_append "- $(now) CLEARED $id: $(mask_text "$reason" | tr '\n' ' ')"
-        notify_finding "$(jq -r .round <<<"$f")" close "cleared"
+        notify_finding "$round" close "cleared"
         printf 'CLEARED %s\n' "$id" ;;
     *) usage "monitor.sh finding raise|route|ack|clear --monitor M --id ID ..." ;;
     esac
@@ -828,13 +836,18 @@ do_report_now() {
     printf 'ASKED %s %s\n' "$agent" "$([ "$final" -eq 1 ] && echo "for the final report" || echo "for a report now")"
 }
 
-# findings_open: the ids the findings file raised and did not clear since (one number)
-findings_open() {
+# findings_open: the one open-findings count (findings_open_count in src/common.sh)
+findings_open() { findings_open_count "$(findings_file)" "$(read_json "$mf" 2>/dev/null)"; }
+
+# file_round ID: the round of ID's last RAISED line in the findings file, empty when that line is
+# not still open there (no RAISED line, or a CLEARED line after it)
+file_round() {
     local ff
     ff="$(findings_file)"
-    [ -f "$ff" ] || { printf '0\n'; return 0; }
-    awk '$1 == "-" && ($3 == "RAISED" || $3 == "CLEARED") { k = $4; sub(/:$/, "", k); last[k] = $3 }
-         END { n = 0; for (k in last) if (last[k] == "RAISED") n++; print n }' "$ff"
+    [ -f "$ff" ] || return 0
+    awk -v id="$1" '$1 == "-" && ($3 == "RAISED" || $3 == "CLEARED") { k = $4; sub(/:$/, "", k); if (k != id) next
+             last = $3; r = 1; if ($5 == "round") { r = $6; sub(/:$/, "", r) } }
+         END { if (last == "RAISED") print r }' "$ff"
 }
 
 # tick_lane: one engine tick for the monitor lane, as a user's write requests it
