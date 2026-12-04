@@ -11,7 +11,7 @@ interface Props {
   readonly width: number;
 }
 
-/** A monitor's line in the MONITORING group (model/monitor.ts): the table cells, then S (stop) and x (close). */
+/** A monitor's line in the MONITORING group (model/monitor.ts): the table cells, then [stop] and x (close). */
 export const MonitorRow = memo(function MonitorRow({lane, folded, selected, width}: Props) {
   const line = monitorLine(lane, folded, width, '');
   const body = line.text.slice(0, line.stop);
@@ -24,7 +24,7 @@ export const MonitorRow = memo(function MonitorRow({lane, folded, selected, widt
         <Text color={sectionColor.monitoring}>{body.slice(0, 4)}</Text>
         <Text bold color={theme.fg}>{body.slice(4, name)}</Text>
         <Text color={findings ? theme.amber : theme.grey}>{body.slice(name)}</Text>
-        <Text bold color={theme.amber}>S</Text>
+        <Text bold color={theme.amber}>[stop]</Text>
         <Text> </Text>
         <Text bold color={theme.red}>x</Text>
       </Text>
