@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.90.1 — 2026-12-04
+
+- fix(herdr-graph-engineering): facts are not marked stale by closed lanes (#783) (`4b10330a`)
+
 ### v0.90.0 — 2026-12-04
 
 - feat(herdr-graph-engineering): MONITORING, the state and panel group of a monitor lane (#776) (`4b4f7292`)
