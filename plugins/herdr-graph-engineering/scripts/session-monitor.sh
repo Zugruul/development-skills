@@ -111,7 +111,7 @@ ensure)
     hit="$(find_lane)"
     if [ -n "$hit" ]; then
         r="${hit%%$'\t'*}" st="${hit#*$'\t'}"
-        if [ "$st" = done ]; then
+        if [ "$st" = "done" ]; then
             printf 'SESSION MONITOR DONE %s in %s: close it first (engine.sh close --lane %s --repo %s), then ensure again\n' "$name" "$r" "$name" "$r"
             exit 1
         fi
@@ -131,9 +131,9 @@ stop)
     require_tools jq yq git
     hit="$(find_lane)"
     st="${hit#*$'\t'}"
-    if [ -z "$hit" ] || [ "$st" = done ]; then printf 'SESSION MONITOR NONE %s: nothing to stop\n' "$name"; exit 0; fi
+    if [ -z "$hit" ] || [ "$st" = "done" ]; then printf 'SESSION MONITOR NONE %s: nothing to stop\n' "$name"; exit 0; fi
     r="${hit%%$'\t'*}"
-    out="$(bash "$HERE/engine.sh" done --repo "$r" --lane "$name" --yes --text "session monitor turned off" 2>&1)" || die "SESSION MONITOR NOT STOPPED: $(tail -1 <<<"$out")" 1
+    out="$(bash "$HERE/engine.sh" "done" --repo "$r" --lane "$name" --yes --text "session monitor turned off" 2>&1)" || die "SESSION MONITOR NOT STOPPED: $(tail -1 <<<"$out")" 1
     if [ "$st" != queued ]; then
         out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$name" --yes --session "$session" 2>&1)" ||
             printf 'AGENT STAYS %s: %s (the lane close releases it)\n' "$name" "$(tail -1 <<<"$out")"
