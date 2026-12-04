@@ -114,7 +114,7 @@ event_log_rotate() { # log, max bytes
     if ! mkdir "$l" 2>/dev/null; then
         lock_reap "$l" && mkdir "$l" 2>/dev/null || return 0
     fi
-    printf '%s\n' "$$" >"$l/pid"
+    lock_pid_write "$l"
     size="$(wc -c <"$1" 2>/dev/null | tr -d ' ')"
     [ "${size:-0}" -lt "$2" ] || mv -f "$1" "$1.1" 2>/dev/null
     rm -rf "${l:?}"
@@ -251,22 +251,20 @@ CONDITIONS_JQ='
           ( select(.cleanup == "confirmed") | $at + {node: "", run: "", rev: 0, ref: "", reason: "cleanup-confirmed", deliver: true} ) ) ]'
 
 reconcile() { # session, full
-    local s="$1" full="$2" sdir rescan lock pid n=0
+    local s="$1" full="$2" sdir rescan lock n=0
     sdir="$(session_dir)"
     rescan="$sdir/$s.rescan" lock="$sdir/$s.scan"
     mkdir -p "$sdir"
     # one scan at a time; a signal that arrives during one is not lost: the scan runs again
+    # a holder that is gone (or a pid of another process), or that has run for 10 min, is taken
+    # over (lock_reap, src/lockid.sh); else its scan runs again for this signal
     if ! mkdir "$lock" 2>/dev/null; then
-        pid="$(cat "$lock/pid" 2>/dev/null)"
-        if [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null; then
-            [ -z "$(find "$lock" -maxdepth 0 -mmin +10 2>/dev/null)" ] || rm -rf "$lock"
+        if ! { lock_reap "$lock" 600 && mkdir "$lock" 2>/dev/null; }; then
             : >"$rescan"
             return 0
         fi
-        rm -rf "$lock"
-        mkdir "$lock" 2>/dev/null || return 0
     fi
-    printf '%s\n' "$$" >"$lock/pid"
+    lock_pid_write "$lock"
     while [ "$n" -lt 3 ]; do
         rm -f "$rescan"
         scan "$s" "$full"
