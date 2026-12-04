@@ -122,7 +122,8 @@ event_log_rotate() { # log, max bytes
 
 # The registered hooks (events.sh hook add) whose filter matches a line: each runs detached, in
 # its own hook-run.sh, which stops it after its timeout and logs a failure. Nothing here waits
-# for a hook.
+# for a hook. At most HERDR_GRAPH_HOOK_RUNNERS (4) runners of one hook live at a time (hook_start):
+# a later event waits in the hook's queue, which a runner takes before it ends.
 event_hooks() { # event JSON lines
     local dir name line
     dir="$(event_hooks_dir)"
@@ -130,11 +131,44 @@ event_hooks() { # event JSON lines
     [ -f "${2:-}" ] || return 0
     while IFS= read -r name && IFS= read -r line; do
         [ -n "$name" ] || continue
-        nohup bash "$HERE/hook-run.sh" "$name" "$line" </dev/null >/dev/null 2>&1 &
+        hook_start "$dir" "$name" "$line"
     done < <(jq -rn --rawfile lines <(printf '%s\n' "$1") "$EVENT_MATCH_JQ"'
         [inputs | objects | select((.name // "") | test("^[A-Za-z0-9._-]+$"))] as $hooks
         | $lines | split("\n")[] | select(. != "") | . as $raw | fromjson? | objects | . as $e
         | $hooks[] | select(. as $h | $e | event_match($h.filter // {})) | .name, $raw' "${@:2}" 2>/dev/null)
+}
+
+# hook_live DIR NAME: the count of live runners of a hook (their .run.<name>.<pid> files; a dead
+# one's file is removed), builtins only
+hook_live() { # dir name
+    local f n=0
+    for f in "$1"/.run."$2".*; do
+        [ -e "$f" ] || continue
+        if kill -0 "${f##*.}" 2>/dev/null; then n=$((n + 1)); else rm -f "$f"; fi
+    done
+    printf '%s\n' "$n"
+}
+
+# hook_start DIR NAME LINE: a runner for this event, while the hook has fewer than
+# HERDR_GRAPH_HOOK_RUNNERS live ones; else the event goes to the hook's queue, and a runner starts
+# only when none is left to take it. The starter writes the runner's file itself, so a burst counts
+# each runner at once.
+hook_start() { # dir name line
+    local cap p
+    cap="${HERDR_GRAPH_HOOK_RUNNERS:-4}"
+    case "$cap" in '' | *[!0-9]* | 0) cap=4 ;; esac
+    if [ "$(hook_live "$1" "$2")" -lt "$cap" ]; then
+        nohup bash "$HERE/hook-run.sh" "$2" "$3" </dev/null >/dev/null 2>&1 &
+        p=$!
+        : >"$1/.run.$2.$p" 2>/dev/null
+        return 0
+    fi
+    printf '%s\n' "$3" >>"$1/.queue.$2" 2>/dev/null
+    [ "$(hook_live "$1" "$2")" -eq 0 ] || return 0
+    nohup bash "$HERE/hook-run.sh" "$2" --drain </dev/null >/dev/null 2>&1 &
+    p=$!
+    : >"$1/.run.$2.$p" 2>/dev/null
+    return 0
 }
 state_change() { # session, jq program, jq args...
     local s="$1" prog="$2" out

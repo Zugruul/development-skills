@@ -16,6 +16,8 @@
 #                   event's JSON line on stdin and its fields in HERDR_GRAPH_EVENT_* variables,
 #                   stopped after S seconds (30). A failure is logged, never an error of the
 #                   engine. The same NAME again replaces the hook. NAME: letters, digits, . _ -
+#                   At most HERDR_GRAPH_HOOK_RUNNERS (4) runners of one hook live at a time; a
+#                   later event waits in the hook's queue and a runner takes it before it ends.
 #   events.sh hook list                 the hooks, one line each: NAME FILTERS -> CMD
 #   events.sh hook remove --name NAME   (exit 1: no such hook)
 #   events.sh hook log [--last N]       the hooks' failures (hooks.log)

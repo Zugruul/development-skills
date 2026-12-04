@@ -5,13 +5,13 @@
 // --mock (or --big, --live) shows the fixture instead.
 
 import {render} from 'ink';
-import {execFile} from 'node:child_process';
 import {writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {bigFixture, FIXTURE} from './model/fixture.js';
 import {mockEffects, realEffects} from './source/effects.js';
+import {runGroup} from './source/proc.js';
 import {FILE_SOURCE_DEFAULTS} from './source/file-source.js';
 import {LiveSource} from './source/live-source.js';
 import {MockSource, type ViewSource} from './source/view-source.js';
@@ -26,14 +26,15 @@ function flag(name: string): string | undefined {
 }
 const has = (name: string): boolean => process.argv.includes(name);
 
-/** Runs a command without a shell; resolves with its stdout. */
-function run(cmd: string, args: readonly string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(cmd, args, {maxBuffer: 16 * 1024 * 1024, timeout: 30_000}, (err, stdout, stderr) => {
-      if (err) reject(new Error(String(stderr).trim().split('\n')[0] || err.message));
-      else resolve(stdout);
-    });
-  });
+/**
+ * Runs a command without a shell, in a process group of its own (F16: past 30 s, or past 16 MiB of
+ * output, the whole group stops); resolves with its stdout, rejects with the first line of stderr.
+ */
+async function run(cmd: string, args: readonly string[]): Promise<string> {
+  const r = await runGroup(cmd, args, {timeoutMs: 30_000, maxBuffer: 16 * 1024 * 1024});
+  if (r.code === 0 && !r.timedOut && !r.overflow) return r.out;
+  const why = r.timedOut ? `${cmd}: timed out after 30 s` : r.overflow ? `${cmd}: more output than 16 MiB` : `${cmd}: exit ${r.code}`;
+  throw new Error(r.err.trim().split('\n')[0] || why);
 }
 
 const big = Number(flag('--big') ?? 0);

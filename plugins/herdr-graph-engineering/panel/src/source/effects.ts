@@ -13,6 +13,7 @@ import {shellWord, type StartItem} from '../model/start-message.js';
 import type {Lane} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
+import {runGroup} from './proc.js';
 import {epochOk, uiStatePath, writeGraphView, writeMapLayout} from './ui-state.js';
 
 /** What an effect did: ok only when its command exited 0 (the outcome rule); the line for the footer. */
@@ -150,16 +151,15 @@ export function realEffects(opt: RealEffectsOptions): Effects {
   /** D7: a failed write of panel-ui.json is said once; the choice still holds in memory. */
   let saveFailed = false;
 
-  /** Runs a command without a shell, after the current frame; resolves with its exit code and output. */
+  /**
+   * Runs a command without a shell, after the current frame, in a process group of its own (F16:
+   * past the time limit the whole group stops, so no child of the script outlives it); resolves
+   * with its exit code and output.
+   */
   const run = (cmd: string, args: readonly string[]): Promise<RunResult> =>
     new Promise((resolve) => {
       setTimeout(() => {
-        let out = '';
-        const child = spawn(cmd, args, {env, stdio: ['ignore', 'pipe', 'pipe'], timeout: TIMEOUT_MS});
-        child.stdout.on('data', (d: Buffer) => { out += d.toString(); });
-        child.stderr.on('data', (d: Buffer) => { out += d.toString(); });
-        child.on('error', (err) => resolve({code: 127, out: err.message}));
-        child.on('close', (code) => resolve({code: code ?? 1, out}));
+        void runGroup(cmd, args, {env, timeoutMs: TIMEOUT_MS}).then((r) => resolve({code: r.code, out: r.all}));
       }, 0);
     });
 

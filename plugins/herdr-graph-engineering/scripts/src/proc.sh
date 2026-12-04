@@ -2,11 +2,25 @@
 # src/proc.sh -- process helpers, sourced: kill_tree and run_limit, a watchdog that needs no
 # timeout(1) (macOS has none). Bash 3.2.
 
-# kill_tree PID: stop a process and every process under it (pgrep -P; without pgrep only the process)
+# kill_tree PID: stop a process and every process under it: its children from pgrep -P, else (Git
+# Bash, a minimal Linux without procps) from one `ps -A -o pid=,ppid=` read
 kill_tree() {
     local c
-    for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
+    if command -v pgrep >/dev/null 2>&1; then
+        for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
+        kill "$1" 2>/dev/null
+        return 0
+    fi
+    # the whole tree from one process list, collected before any process is stopped
+    for c in $(ps -A -o pid=,ppid= 2>/dev/null | awk -v top="$1" '
+        { kid[$2] = kid[$2] " " $1 }
+        END { n = split(top, q, " "); out = ""
+              while (n > 0) { p = q[n]; n--; out = out " " p; m = split(kid[p], k, " "); for (i = 1; i <= m; i++) { n++; q[n] = k[i] } }
+              print out }'); do
+        kill "$c" 2>/dev/null
+    done
     kill "$1" 2>/dev/null
+    return 0
 }
 
 # run_limit SECONDS CMD...: run CMD (a command or a shell function) with its own exit code, for at
