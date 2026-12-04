@@ -14,7 +14,7 @@ US="$(printf '\037')" # unit separator: a field delimiter that is never whitespa
 require_herdr() {
     local here matches reason pane tab ws
     command -v jq >/dev/null 2>&1 || die "HERDR UNAVAILABLE: jq is not on PATH. These scripts need jq." 2
-    command -v herdr >/dev/null 2>&1 || die "HERDR UNAVAILABLE: the herdr binary is not on PATH." 2
+    herdr_bin || die "$HERDR_BIN_ERROR" 2
     [ "${HERDR_ENV:-}" = "1" ] && return 0
     if [ -n "${CODEX_SESSION_ID:-}" ]; then
         herdr_call agent list
@@ -43,7 +43,7 @@ EOT
         fi
         reason="no unique live Herdr Codex agent matches this checkout"
     else
-        reason="this agent is not running inside a Herdr pane (HERDR_ENV is not 1)"
+        reason="this agent is not running inside a Herdr pane (HERDR_ENV is not 1). Start the client in a pane of the Herdr TUI; the Herdr desktop app (herdr-app, on herdr-core) is a separate product and these plugins do not run in it yet"
     fi
     die "HERDR UNAVAILABLE: $reason. Do not control Herdr from outside it." 2
 }

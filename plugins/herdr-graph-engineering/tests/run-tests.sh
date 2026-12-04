@@ -306,6 +306,9 @@ SUITE_PATH="$SUITE_PATH:$TEST_STATE/agents"
 export PATH="$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
 mkdir -p "$HERDR_STUB_DIR"
 unset HERDR_SOCKET_PATH
+# nor a herdr found off PATH (herdr_bin in src/herdr.sh): the binary Herdr passes to its panes, an
+# explicit HERDR_BIN or a Windows install folder. HOME is the scratch one, so ~/.local/bin holds none.
+unset HERDR_BIN HERDR_BIN_PATH LOCALAPPDATA USERPROFILE
 # nor the real gh: the engine reads pull requests through GRAPH_GH; a section that wants gh
 # answers points it (or PATH) at the stub with its own GH_STUB_DIR
 export GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="$TEST_STATE/gh-stub"
