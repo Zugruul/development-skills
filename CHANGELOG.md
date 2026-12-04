@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.91.2 — 2026-12-04
+
+- fix(herdr-graph-engineering): engine ticks no longer pile up behind the tick lock (#786) (`7c0f5e51`)
+
 ### v0.91.1 — 2026-12-04
 
 - fix(herdr-graph-engineering): new lanes branch from the fresh remote base (#785) (`59bcb24c`)
