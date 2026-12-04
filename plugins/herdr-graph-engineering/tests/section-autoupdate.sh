@@ -53,7 +53,8 @@ cat >"$U_BIN/herdr" <<'STUB'
 #!/usr/bin/env bash
 d="$U_STUB"; echo "herdr $*" >>"$d/log"
 case "$*" in
-"plugin list --json") jq -cn --arg v "$(cat "$d/herdr.ver")" '{result: {plugins: [{plugin_id: "demo.graph", version: $v, source: {kind: "github", owner: "o", repo: "mkt"}}]}}' ;;
+"plugin list --json") jq -cn --arg v "$(cat "$d/herdr.ver")" --arg m "$(cat "$d/herdr.managed" 2>/dev/null)" \
+    '{result: {plugins: [{plugin_id: "demo.graph", version: $v, source: ({kind: "github", owner: "o", repo: "mkt"} + (if $m != "" then {managed_path: $m} else {} end))}]}}' ;;
 "plugin update demo.graph --yes")
     if [ -f "$d/herdr-flaky" ]; then rm "$d/herdr-flaky"; echo "fetch failed" >&2; exit 1; fi
     git -C "$U_STUB_UP" show main:plugins/demo/herdr-plugin.toml | sed -n 's/^version = "\(.*\)"/\1/p' >"$d/herdr.ver" ;;
@@ -217,4 +218,53 @@ u engine tick --repo "$U_REPO" --lane z >/dev/null 2>&1
 check_absent "once" "claude plugin" "$(ulog)"
 
 check "the skill sets only this toggle" "session.sh\" setting" "$(cat "$PLUGIN/skills/settings/SKILL.md" 2>/dev/null)"
+
+echo "-- old herdr copies are pruned: the live one, the 5 newest others and copies in use stay"
+U_BASE="$XDG_CONFIG_HOME/herdr/plugins/github-installations/demo.graph-abc"
+ucopies() { # make copies 1-0 .. 10-0, older by number (10-0 newest); the live copy is 3-0
+    rm -rf "${U_BASE:?}"
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        mkdir -p "$U_BASE/$i-0/checkout"
+        touch -t "2023010112$(printf %02d "$i")" "$U_BASE/$i-0"
+    done
+    printf '%s\n' "$U_BASE/3-0/checkout" >"$U_TMP/herdr.managed"
+}
+uleft() { (cd "$U_BASE" && ls -d -- *-0 | sort -n | tr '\n' ' '); }
+ucopies
+out="$(u self-update prune --plugin demo.graph --dry-run 2>&1)"
+check "dry-run: names what it would remove" "WOULD REMOVE $U_BASE/1-0" "$out"
+check "dry-run: keeps the live copy" "KEEP $U_BASE/3-0 (live)" "$out"
+check "dry-run: removes nothing" "1-0 2-0 3-0 4-0 5-0 6-0 7-0 8-0 9-0 10-0 " "$(uleft)"
+out="$(u self-update prune --plugin demo.graph 2>&1)"; rc=$?
+check_rc "prune: exit 0" 0 "$rc"
+check "10 copies: the live one and the 5 newest stay" "3-0 6-0 7-0 8-0 9-0 10-0 " "$(uleft)"
+check "says how many went" "PRUNED demo.graph: 4 old copies removed" "$out"
+ucopies
+(cd "$U_BASE/2-0/checkout" && exec sleep 300) &
+U_PID1=$!
+bash -c 'trap "kill \$! 2>/dev/null; exit 0" TERM; sleep 300 & wait' "$U_BASE/1-0/checkout/x" &
+U_PID2=$!
+u self-update prune --plugin demo.graph >/dev/null 2>&1
+check "copies in use (cwd, command line) stay" "1-0 2-0 3-0 6-0 7-0 8-0 9-0 10-0 " "$(uleft)"
+kill "$U_PID1" "$U_PID2" 2>/dev/null; wait "$U_PID1" "$U_PID2" 2>/dev/null
+ucopies
+mkdir -p "$U_TMP/outside/7-0/checkout" "$U_TMP/outside/1-0"
+printf '%s\n' "$U_TMP/outside/7-0/checkout" >"$U_TMP/herdr.managed"
+out="$(u self-update prune --plugin demo.graph 2>&1)"; rc=$?
+check_rc "a live copy outside the plugins folder: refused" 1 "$rc"
+check "says why" "PRUNE REFUSED demo.graph" "$out"
+check "nothing outside is removed" "present" "$([ -d "$U_TMP/outside/1-0" ] && echo present || echo absent)"
+ucopies
+echo 1.1.0 >"$U_TMP/herdr.ver"; urelease 1.9.0
+out="$(u self-update run --repo "$U_REPO" 2>&1)"
+check "a herdr update prunes old copies" "PRUNED demo.graph: 4 old copies removed" "$out"
+check "after the update: the live one and the 5 newest stay" "3-0 6-0 7-0 8-0 9-0 10-0 " "$(uleft)"
+ucopies
+printf '%s\n' "$U_TMP/outside/7-0/checkout" >"$U_TMP/herdr.managed"
+echo 1.1.0 >"$U_TMP/herdr.ver"
+out="$(u self-update run --repo "$U_REPO" 2>&1)"
+check "a failed prune is said" "PRUNE FAILED demo.graph (the update stands)" "$out"
+check "a failed prune does not fail the update" "UPDATED herdr demo.graph 1.1.0 -> 1.9.0" "$out"
+rm -f "$U_TMP/herdr.managed"
 rm -rf "$U_TMP"
