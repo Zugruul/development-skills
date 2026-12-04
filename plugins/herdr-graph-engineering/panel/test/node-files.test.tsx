@@ -147,3 +147,24 @@ test('scroll: a node picked in the wide preview opens the detail, and G reaches 
     app.unmount();
   }
 });
+
+test('mounted: the node files are looked up once per snapshot and node, never on each key', async () => {
+  const calls: string[] = [];
+  const app = render(<App source={src} effects={NO_EFFECTS} size={{columns: 140, rows: 40}} mouse={false} filesOf={(l, n) => { calls.push(`${l.lane}/${n}`); return FILES; }} />);
+  try {
+    await sleep(40);
+    for (const k of ['n', '\r', '1']) { app.stdin.write(k); await sleep(25); }
+    const before = calls.length;
+    assert.ok(before > 0, 'the graph tab looked up its node files');
+    for (let i = 0; i < 10; i++) { app.stdin.write(i % 2 ? 'k' : 'j'); await sleep(10); }
+    app.stdin.write('G');
+    await sleep(40);
+    assert.equal(calls.length, before, `no lookup on a key: ${calls.slice(before).join(', ')}`);
+    app.stdin.write('>');
+    await sleep(40);
+    assert.equal(calls.length, before + 1, `a new node: one lookup: ${calls.join(', ')}`);
+    assert.equal(calls[calls.length - 1], 'checkout-retry/tests');
+  } finally {
+    app.unmount();
+  }
+});

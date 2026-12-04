@@ -86,16 +86,18 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   // What the store needs on every intent, kept current without a render.
   const rowsFor = useMemo(() => createRowsCache(), []);
   const lanes = useMemo(() => new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), [snap]);
-  // the graph tab's node files: the same array while they stay the same, so the detail's lines stay cached
-  const filesCache = useRef(new Map<string, readonly NodeFile[]>());
+  // the graph tab's node files: looked up once per snapshot and node, never on each key (a stat on a slow
+  // disk costs); the same array while they stay the same, so the detail's lines stay cached
+  const filesCache = useRef(new Map<string, {snap: ViewSnapshot; files: readonly NodeFile[]}>());
   const filesOf = useCallback((l: Lane, node: string): readonly NodeFile[] => {
-    const found = (givenFilesOf ?? nodeFiles)(l, node);
     const k = `${laneKey(l)}\n${node}`;
     const prev = filesCache.current.get(k);
-    if (prev && JSON.stringify(prev) === JSON.stringify(found)) return prev;
-    filesCache.current.set(k, found);
-    return found;
-  }, [givenFilesOf]);
+    if (prev && prev.snap === snap) return prev.files;
+    const found = (givenFilesOf ?? nodeFiles)(l, node);
+    const files = prev && JSON.stringify(prev.files) === JSON.stringify(found) ? prev.files : found;
+    filesCache.current.set(k, {snap, files});
+    return files;
+  }, [givenFilesOf, snap]);
   const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor, report, real, events: eventLog, filesOf};
   const live = useRef(inputs);
   live.current = inputs;
