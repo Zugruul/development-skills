@@ -1,0 +1,15 @@
+# Every text file is stored and checked out with LF line ends, also in a clone made with
+# core.autocrlf=true (the Git for Windows default): a script with CRLF fails in bash
+# ($'\r': command not found). Git finds binary files by itself; the common ones are named too.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.gz binary
+*.zip binary

@@ -157,12 +157,12 @@ EOF
 
 if [ "$fetch" -eq 1 ]; then
     # the tick reads only the cache: refresh it first (15 s gap per repository, never in backoff)
-    bash "$HERE/ghfacts.sh" refresh "${rargs[@]}" >/dev/null 2>&1
-    bash "$HERE/engine.sh" tick --act "${rargs[@]}" >/dev/null 2>&1
+    bash "$HERE/ghfacts.sh" refresh ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
+    bash "$HERE/engine.sh" tick --act ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
 fi
 # what finished agents printed as their RESULT line (drift.sh writes only its cache)
-herdr_bin && bash "$HERE/drift.sh" --quiet "${rargs[@]}" >/dev/null 2>&1
-view="$(bash "$HERE/status.sh" --json "${rargs[@]}" 2>/dev/null)" || view="[]"
+herdr_bin && bash "$HERE/drift.sh" --quiet ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
+view="$(bash "$HERE/status.sh" --json ${rargs[@]+"${rargs[@]}"} 2>/dev/null)" || view="[]"
 [ -n "$view" ] || view="[]"
 
 # Add each open lane's own facts that status.sh leaves out: done checks, extra ones, notes.

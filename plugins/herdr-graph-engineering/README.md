@@ -16,6 +16,8 @@ You give many ideas to one chat. Each idea becomes a **lane**: its own Herdr wor
 - `gh`, logged in, for pull requests.
 - Node.js 20 or later, for the side panel only.
 
+On WSL, keep your repositories on the Linux file system (for example `~/src`), not under `/mnt/c` or another Windows drive. The lane files, the locks and the temporary files live in the `.git` folder of the repository. On a Windows drive (`/mnt/*`, the 9p file system) each file operation is slower: a `cat` of a lane file takes about 2.5 times as long as on ext4. The engine also depends on `mkdir` and `rename` for its locks, and these were not tested on 9p.
+
 ## Clients
 
 The orchestrator and every lane agent can each be Claude Code, Codex or OpenCode. Install the plugin for each client you use.

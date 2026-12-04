@@ -64,8 +64,8 @@ fi
 if [ "$cached" -eq 0 ]; then
     rargs=()
     while IFS= read -r r; do [ -z "$r" ] || rargs+=(--repo "$r"); done <<<"$repos"
-    [ ${#rargs[@]} -eq 0 ] || [ -n "$nogh" ] || bash "$HERE/ghfacts.sh" fetch "${rargs[@]}" >/dev/null 2>&1 || true
-    [ ${#rargs[@]} -eq 0 ] || bash "$HERE/engine.sh" tick ${wait:+"$wait"} --no-gh "${rargs[@]}" >/dev/null 2>&1 || true
+    [ ${#rargs[@]} -eq 0 ] || [ -n "$nogh" ] || bash "$HERE/ghfacts.sh" fetch ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1 || true
+    [ ${#rargs[@]} -eq 0 ] || bash "$HERE/engine.sh" tick ${wait:+"$wait"} --no-gh ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1 || true
 fi
 view="$(view_read <<<"$repos")"
 agents="[]"

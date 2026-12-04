@@ -132,7 +132,7 @@ wait_s="${HERDR_GRAPH_RESTORE_WAIT:-30}"
 case "$wait_s" in '' | *[!0-9]*) wait_s=30 ;; esac
 deadline=$((SECONDS + wait_s))
 intent agent --id "$name"
-until err="$(hx -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" -- "${args[@]}" 2>&1 >/dev/null)"; do
+until err="$(hx -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" -- ${args[@]+"${args[@]}"} 2>&1 >/dev/null)"; do
     if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
         not_made agent "$err"
         no_agent "herdr agent start $name failed (kind $kind, session id $sid; read pane $pane): $err"

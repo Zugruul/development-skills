@@ -263,7 +263,9 @@ done <<<"$links"
 if [ "$changed" -eq 1 ]; then
     # the engine's timer runs the code it started with: it hands over to the new copy at its next step
     loopd="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
-    mkdir -p "$loopd" && : >"$loopd/loop.restart" && say "LOOP restart requested: the engine's timer restarts on the new code within 5 s"
+    # the request names the newest copy this one sees (a client cache keeps one folder per version):
+    # the loop restarts from it, or from a newer copy it knows (engine.sh loop_newest)
+    mkdir -p "$loopd" && printf '%s\n' "$(newest_scripts 2>/dev/null)" >"$loopd/loop.restart" && say "LOOP restart requested: the engine's timer restarts on the new code within 5 s"
     say "RESTART: start a new orchestrator chat to load new skills and hooks (Claude Code can use /reload-plugins; Codex also asks you to trust changed hooks)."
 fi
 notable=1

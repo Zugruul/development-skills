@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016  # single quotes: code that lowait evaluates each round
+# section-loopowner.sh -- sourced by run-tests.sh; do not run standalone.
+# The engine's timer runs only the newest copy of the plugin it knows (engine.sh loop):
+# - a loop whose own copy was removed hands over to another known copy, or ends and frees loop.lock;
+# - a loop of an older copy hands over when a newer copy asks (loop --ensure) or ran a tick;
+# - a restart request (loop.restart) that names a copy restarts the loop from that copy;
+# - a child that exits 127 (its script is missing) makes the loop back off, as 126 does;
+# - every loop child (herdr agent list, ghfacts.sh fetch, the tick) runs under a watchdog (no
+#   `timeout` on macOS): one that hangs is stopped, with its children, and the loop goes on;
+# - loop.log says which copy started and who asked for it.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+LO_TMP="$(cd "$(mktemp -d)" && pwd -P)"
+LO_REPO="$LO_TMP/repo"
+git init -q -b main "$LO_REPO" && git -C "$LO_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+printf '{}' >"$LO_TMP/state.json"
+locopy() { # dir version: a copy of the plugin, as a client installs it
+    mkdir -p "$1"
+    cp -R "$PLUGIN/scripts" "$PLUGIN/patterns" "$PLUGIN/roles" "$PLUGIN/references" "$PLUGIN/.claude-plugin" "$1/"
+    jq --arg v "$2" '.version = $v' "$PLUGIN/.claude-plugin/plugin.json" >"$1/.claude-plugin/plugin.json"
+}
+# loe RUN STATE SCRIPTS ARGS...: an engine command with its own test-run mark folder and state folder
+loe() {
+    local run="$1" st="$2" sc="$3"
+    shift 3
+    (cd "$LO_REPO" && env -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK PATH="${LO_PATH:-$FIX/stub-herdr}:$PATH" HERDR_STUB_DIR="$LO_TMP" \
+        HERDR_GRAPH_TEST_RUN="$run" XDG_STATE_HOME="$st" HERDR_GRAPH_TICK_EVERY=1 HERDR_GRAPH_LOOP_OWNER_EVERY=1 GRAPH_GH=/nonexistent bash "$sc/engine.sh" "$@" </dev/null 2>&1)
+}
+lowait() { # seconds command... | seconds 'CODE': until the command (or the code, run again each round) succeeds (bounded)
+    local end=$((SECONDS + $1))
+    shift
+    while [ "$SECONDS" -lt "$end" ]; do
+        if [ $# -eq 1 ]; then eval "$1" && return 0; else "$@" && return 0; fi
+        sleep 0.2
+    done
+    return 1
+}
+lolive() { # state: the live pid of its loop, or nothing
+    local p=""
+    { read -r p <"$1/herdr-graph/loop.pid"; } 2>/dev/null
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "$p"
+    return 0
+}
+locode() { cat "$1/herdr-graph/loop.code" 2>/dev/null; }
+lokill() { # run: end its loops
+    local f
+    for f in "$1"/.engine-loop.*; do [ -e "$f" ] && kill "${f##*.}" 2>/dev/null; done
+    return 0
+}
+
+echo "== loopowner: a loop whose copy was removed frees loop.lock, and a new --ensure starts a loop =="
+A="$LO_TMP/a/herdr-graph-engineering"
+locopy "$A" 0.1.0
+R1="$LO_TMP/run1" S1="$LO_TMP/st1"
+mkdir -p "$R1" "$S1"
+loe "$R1" "$S1" "$A/scripts" loop --ensure >/dev/null
+lowait 30 'test -n "$(lolive "$S1")"'
+p1="$(lolive "$S1")"
+check "the loop of copy a runs" "$A/scripts" "$(locode "$S1")"
+rm -rf "${A:?}"
+lowait 30 'test -z "$(lolive "$S1")"'
+check "its copy removed: the loop ends" "gone" "$(kill -0 "${p1:-0}" 2>/dev/null && echo alive || echo gone)"
+check "and frees loop.lock" "free" "$([ -d "$S1/herdr-graph/loop.lock" ] && echo held || echo free)"
+check "and says why in loop.log" "its copy is gone" "$(cat "$S1/herdr-graph/loop.log" 2>/dev/null)"
+check "a new --ensure starts a loop" "LOOP STARTED" "$(loe "$R1" "$S1" "$PLUGIN/scripts" loop --ensure)"
+lowait 30 'test -n "$(lolive "$S1")"'
+check "from the copy that asked" "$PLUGIN/scripts" "$(locode "$S1")"
+lokill "$R1"
+
+echo "== loopowner: a loop whose copy was removed hands over to another known copy =="
+A="$LO_TMP/a/herdr-graph-engineering" B="$LO_TMP/b/herdr-graph-engineering"
+locopy "$A" 0.1.0
+locopy "$B" 0.1.0
+R2="$LO_TMP/run2" S2="$LO_TMP/st2"
+mkdir -p "$R2" "$S2"
+# copy b ran a tick, so the state folder knows it
+HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R2" "$S2" "$B/scripts" tick --no-gh >/dev/null
+check "a tick records its copy in the state folder" "$B/scripts" "$(cat "$S2/herdr-graph/copies" 2>/dev/null)"
+loe "$R2" "$S2" "$A/scripts" loop --ensure >/dev/null
+lowait 30 'test "$(locode "$S2")" = "$A/scripts"'
+check "the loop of copy a runs (equal versions: no hand-over)" "$A/scripts" "$(locode "$S2")"
+rm -rf "${A:?}"
+lowait 30 'test "$(locode "$S2")" = "$B/scripts"'
+check "copy a removed: the loop runs from copy b" "$B/scripts" "$(locode "$S2")"
+lowait 30 'test -n "$(lolive "$S2")"'
+check "and one loop is alive" "alive" "$([ -n "$(lolive "$S2")" ] && echo alive || echo gone)"
+lokill "$R2"
+
+echo "== loopowner: a newer copy's --ensure makes an older copy's loop hand over =="
+O="$LO_TMP/old/herdr-graph-engineering" N="$LO_TMP/new/herdr-graph-engineering"
+locopy "$O" 0.1.0
+locopy "$N" 0.2.0
+R3="$LO_TMP/run3" S3="$LO_TMP/st3"
+mkdir -p "$R3" "$S3"
+loe "$R3" "$S3" "$O/scripts" loop --ensure >/dev/null
+lowait 30 'test "$(locode "$S3")" = "$O/scripts"'
+po="$(lolive "$S3")"
+out="$(loe "$R3" "$S3" "$N/scripts" loop --ensure)"
+check "--ensure of the newer copy sees the old loop" "LOOP RUNNING" "$out"
+check "and asks it to hand over" "hand over to $N/scripts" "$out"
+lowait 30 'test "$(locode "$S3")" = "$N/scripts"'
+check "the loop runs from the newer copy" "$N/scripts" "$(locode "$S3")"
+lowait 30 'test "$(kill -0 "${po:-0}" 2>/dev/null && echo alive || echo gone)" = gone'
+check "the old loop has ended" "gone" "$(kill -0 "${po:-0}" 2>/dev/null && echo alive || echo gone)"
+check "an older copy's --ensure asks for no hand-over" "LOOP RUNNING" "$(loe "$R3" "$S3" "$O/scripts" loop --ensure)"
+sleep 3
+check "and the newer loop stays" "$N/scripts" "$(locode "$S3")"
+lokill "$R3"
+
+echo "== loopowner: a newer copy that only ran a tick takes the loop over =="
+R4="$LO_TMP/run4" S4="$LO_TMP/st4"
+mkdir -p "$R4" "$S4"
+loe "$R4" "$S4" "$O/scripts" loop --ensure >/dev/null
+lowait 30 'test "$(locode "$S4")" = "$O/scripts"'
+HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R4" "$S4" "$N/scripts" tick --no-gh >/dev/null
+lowait 30 'test "$(locode "$S4")" = "$N/scripts"'
+check "the loop runs from the newer copy within its owner check" "$N/scripts" "$(locode "$S4")"
+lokill "$R4"
+
+echo "== loopowner: a restart request that names a copy restarts the loop from that copy (F17) =="
+C="$LO_TMP/c/herdr-graph-engineering"
+locopy "$C" 0.3.0
+R5="$LO_TMP/run5" S5="$LO_TMP/st5"
+mkdir -p "$R5" "$S5"
+loe "$R5" "$S5" "$O/scripts" loop --ensure >/dev/null
+lowait 30 'test "$(locode "$S5")" = "$O/scripts"'
+printf '%s\n' "$C/scripts" >"$S5/herdr-graph/loop.restart"
+lowait 30 'test "$(locode "$S5")" = "$C/scripts"'
+check "loop.restart names copy c: the loop runs from it" "$C/scripts" "$(locode "$S5")"
+lokill "$R5"
+
+echo "== loopowner: a child that exits 127 makes the loop back off =="
+D="$LO_TMP/d/herdr-graph-engineering"
+locopy "$D" 0.1.0
+rm -f "$D/scripts/ghfacts.sh"
+R6="$LO_TMP/run6" S6="$LO_TMP/st6"
+mkdir -p "$R6" "$S6"
+loe "$R6" "$S6" "$D/scripts" loop --ensure >/dev/null
+lowait 30 grep -qs "could not start a child" "$S6/herdr-graph/loop.log"
+check "a missing ghfacts.sh (exit 127): the loop backs off" "could not start a child" "$(cat "$S6/herdr-graph/loop.log" 2>/dev/null)"
+lokill "$R6"
+
+echo "== loopowner: a hanging ghfacts.sh fetch is stopped by the watchdog, and the loop goes on =="
+E="$LO_TMP/e/herdr-graph-engineering"
+locopy "$E" 0.1.0
+printf '#!/usr/bin/env bash\nsleep 300 &\necho $! >"%s/gh-sleep.pid"\nwait\n' "$LO_TMP" >"$E/scripts/ghfacts.sh"
+R7="$LO_TMP/run7" S7="$LO_TMP/st7"
+mkdir -p "$R7" "$S7"
+(export HERDR_GRAPH_LOOP_GH_LIMIT=2; loe "$R7" "$S7" "$E/scripts" loop --ensure >/dev/null)
+lowait 40 grep -qs "ghfacts.sh fetch ran past 2 s" "$S7/herdr-graph/loop.log"
+check "the loop log names the stopped child" "ghfacts.sh fetch ran past 2 s and was stopped" "$(cat "$S7/herdr-graph/loop.log" 2>/dev/null)"
+lowait 10 'test "$(kill -0 "$(cat "$LO_TMP/gh-sleep.pid" 2>/dev/null || echo 0)" 2>/dev/null && echo alive || echo gone)" = gone'
+check "and its child process too" "gone" "$(kill -0 "$(cat "$LO_TMP/gh-sleep.pid" 2>/dev/null || echo 0)" 2>/dev/null && echo alive || echo gone)"
+check "the loop is still alive" "alive" "$([ -n "$(lolive "$S7")" ] && echo alive || echo gone)"
+lokill "$R7"
+
+echo "== loopowner: a hanging herdr agent list is stopped by the watchdog =="
+mkdir -p "$LO_TMP/hangbin"
+printf '#!/usr/bin/env bash\nif [ "$1 $2" = "agent list" ]; then sleep 300; fi\nexec "%s/stub-herdr/herdr" "$@"\n' "$FIX" >"$LO_TMP/hangbin/herdr"
+chmod +x "$LO_TMP/hangbin/herdr"
+R8="$LO_TMP/run8" S8="$LO_TMP/st8"
+mkdir -p "$R8" "$S8"
+(export HERDR_GRAPH_LOOP_HERDR_LIMIT=2 LO_PATH="$LO_TMP/hangbin:$FIX/stub-herdr"; loe "$R8" "$S8" "$PLUGIN/scripts" loop --ensure >/dev/null)
+lowait 40 grep -qs "herdr agent list ran past 2 s" "$S8/herdr-graph/loop.log"
+check "the loop log names the stopped herdr call" "herdr agent list ran past 2 s and was stopped" "$(cat "$S8/herdr-graph/loop.log" 2>/dev/null)"
+lowait 40 'test -z "$(lolive "$S8")"'
+check "three stopped calls count as failed: the loop ends" "gone" "$([ -n "$(lolive "$S8")" ] && echo alive || echo gone)"
+lokill "$R8"
+
+echo "== loopowner: loop.log says which copy started the loop and who asked =="
+check "a start line with the copy and its version" "loop started from $PLUGIN/scripts (version $(jq -r .version "$PLUGIN/.claude-plugin/plugin.json"))" "$(cat "$S1/herdr-graph/loop.log" 2>/dev/null)"
+check "and the command that asked for it" "asked by: " "$(cat "$S1/herdr-graph/loop.log" 2>/dev/null)"
+
+echo "== loopowner: run_limit, the portable watchdog (src/proc.sh) =="
+# shellcheck source=/dev/null
+lorl() { (. "$PLUGIN/scripts/src/proc.sh"; run_limit "$@"); }
+t0=$SECONDS
+lorl 1 sleep 30; rc=$?
+check_rc "a command past its limit: exit 124" 124 "$rc"
+check "stopped near the limit" "yes" "$([ $((SECONDS - t0)) -lt 10 ] && echo yes || echo "no: $((SECONDS - t0))s")"
+lorl 5 true; rc=$?
+check_rc "a command within its limit: its own exit" 0 "$rc"
+lorl 5 bash -c 'exit 3'; rc=$?
+check_rc "its own exit code" 3 "$rc"
+check_absent "no script uses timeout(1) for a loop child (macOS has none)" "timeout " "$(sed -n '/^loop() {/,/^}/p' "$PLUGIN/scripts/engine.sh")"
+
+for r in "$LO_TMP"/run*; do lokill "$r"; done
+rm -rf "${LO_TMP:?}"
+unset -f locopy loe lowait lolive locode lokill lorl

@@ -119,11 +119,11 @@ while :; do
         printf 'BASELINE CACHED %s %s FAIL: %s\n' "$sha" "$(count)" "$base.fails"; exit 0
     fi
     if mkdir "$base.lock" 2>/dev/null; then
-        printf '%s\n' "$$" >"$base.lock/pid"; held="$base.lock"; break
+        lock_pid_write "$base.lock"; held="$base.lock"; break
     fi
     pid="$(cat "$base.lock/pid" 2>/dev/null)"
     # a lock whose run is gone is taken over
-    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then rm -rf "$base.lock"; continue; fi
+    lock_reap "$base.lock" && continue
     [ "$SECONDS" -lt "$end" ] || die "TIMEOUT: another run of this baseline (pid ${pid:-?}) did not finish in ${timeout}s" 5
     sleep 1
 done

@@ -139,7 +139,7 @@ session_rows() { # kind session-id
     while IFS= read -r f; do
         rows+=("$(usage_update "$1" "$f")")
     done <<<"$files"
-    cat "${rows[@]}" | jq -cs '.'
+    cat ${rows[@]+"${rows[@]}"} | jq -cs '.'
 }
 
 # The orchestrator session ids: the panes of the session files, matched in `herdr agent list`; each
@@ -296,7 +296,7 @@ collect_lane() {
             jq -cn --arg s "$sid" --arg at "$at" --argjson rows "${rows:-null}" \
                 '{name: "codex (found by folder)", node: "", kind: "codex", session: $s, start: $at, via: "folder", rows: $rows}' >>"$list"
         done < <(jq -r '[(.owned // [])[] | select(.kind == "worktree") | .path // empty] + [(.agents // {})[] | .cwd // empty] | unique | .[]' <<<"$lj" |
-            { mapfile_dirs=(); while IFS= read -r d; do mapfile_dirs+=("$d"); done; [ ${#mapfile_dirs[@]} -eq 0 ] || codex_by_folder "$day" "${mapfile_dirs[@]}"; })
+            { mapfile_dirs=(); while IFS= read -r d; do mapfile_dirs+=("$d"); done; [ ${#mapfile_dirs[@]} -eq 0 ] || codex_by_folder "$day" ${mapfile_dirs[@]+"${mapfile_dirs[@]}"}; })
     fi
     if out="$(jq -n --argjson l "$lj" --slurpfile a "$list" --slurpfile o "$ORCH" --argjson P "$PRICE_JSON" \
         --arg now "$(now)" --argjson osessions "$ORCH_N" '$a as $a | $o as $o | '"$ATTR_JQ" 2>&1)"; then
@@ -376,7 +376,7 @@ case "$cmd" in
         [ "$(($(date +%s) - last))" -ge "$every" ] || { echo "SKIP not due"; exit 0; }
         busy="$(dirname "$stamp")/costs.lock"
         mkdir "$busy" 2>/dev/null || { lock_reap "$busy" && mkdir "$busy" 2>/dev/null; } || { echo BUSY; exit 5; }
-        printf '%s\n' "$$" >"$busy/pid"
+        lock_pid_write "$busy"
         trap 'rm -rf "${busy:?}"' EXIT
         date +%s >"$stamp"
         while IFS= read -r r; do

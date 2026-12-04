@@ -38,7 +38,7 @@ if [ -z "$pages" ]; then
     top="$(git rev-parse --show-toplevel 2>/dev/null)" || top="$(pwd)"
     pages="$top/docs/ui-options"
 fi
-for f in "${reports[@]}"; do [ -f "$f" ] || die "no such file: $f" 2; done
+for f in ${reports[@]+"${reports[@]}"}; do [ -f "$f" ] || die "no such file: $f" 2; done
 
 # the design-meta block of a page, or nothing
 meta_of() {
@@ -79,7 +79,7 @@ markers() {
 bad=0
 problem() { printf '%s\n' "$1"; bad=1; }
 first="" first_file="" count=0 screens=0
-for f in "${reports[@]}"; do
+for f in ${reports[@]+"${reports[@]}"}; do
     rows="$(markers "$f")"
     if [ -z "$rows" ]; then
         problem "NO OPTIONS: $f"

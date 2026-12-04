@@ -55,7 +55,7 @@ view_lane_facts() {
     # the AFK tiers that decide this lane's human nodes, [] when none do
     ht="[]"
     [ "${f%/*}" != "$d" ] || ! jq -e 'any(.questions[]?; .answer == null and .kind == "human")' >/dev/null <<<"$lj" ||
-        ht="$(human_tiers "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")"
+        ht="$(human_tiers "$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")" "$r" "$n")"
     cf=0; [ "${f%/*}" = "$d" ] || cf=1
 }
 

@@ -55,19 +55,15 @@ forget() { # pane id
 # restore) cannot both see no panel and open two. A lock whose process is gone is taken over.
 LOCK="$STATE_DIR/toggle.lock"
 take_lock() {
-    local tries=0 max="${HERDR_GRAPH_LOCK_TRIES:-30}" pid
+    local tries=0 max="${HERDR_GRAPH_LOCK_TRIES:-30}"
     mkdir -p "$STATE_DIR"
     while ! mkdir "$LOCK" 2>/dev/null; do
-        pid="$(cat "$LOCK/pid" 2>/dev/null)"
-        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-            rm -rf "$LOCK"
-            continue
-        fi
+        lock_reap "$LOCK" && continue
         tries=$((tries + 1))
         [ "$tries" -lt "$max" ] || die "another graph panel toggle is running; try again" 1
         sleep 0.1
     done
-    echo $$ >"$LOCK/pid"
+    lock_pid_write "$LOCK"
     trap 'rm -rf "$LOCK"' EXIT
 }
 
@@ -89,7 +85,7 @@ open_panel() { # target pane
     local args=(plugin pane open --plugin "$PLUGIN_ID" --entrypoint panel --placement split --direction right --no-focus)
     local out pane
     [ -n "$1" ] && args+=(--target-pane "$1")
-    if ! out="$(hx "${args[@]}" 2>&1)"; then
+    if ! out="$(hx ${args[@]+"${args[@]}"} 2>&1)"; then
         # An action's output is not on screen: say it where the user looks.
         hx notification show "Graph panel did not open" --body "Is the herdr-graph-engineering plugin linked and enabled? herdr plugin list" >/dev/null 2>&1
         die "could not open the graph panel (is the plugin linked and enabled?): $out"
