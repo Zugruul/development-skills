@@ -36,7 +36,7 @@ The monitor reports symptoms with evidence and the rule, script or role step it 
 - `monitor.sh finding clear --monitor M --id F3 --reason "..."`: the monitor withdraws its own finding when it no longer holds.
 - Both append to `<git common dir>/herdr-graph/reports/M-findings.md`. A fix lane can take that file as its brief.
 
-An open finding holds the lane out of DONE until the user resolves it, as any question: the automatic move to DONE (every target met its until) waits for it. A STOP does not wait (below). The row count of the panel (`find`) is the number of findings the file raised and did not clear: `monitor.sh findings --monitor M --count`. It reads the file, never the lane's questions. The later lane `monitor-core` sends each finding to the orchestrator first, as an event; only that function changes then.
+An open finding does not hold the lane out of DONE. When every target met its until and the final report passed, the lane moves to DONE, as after a STOP (below). The finding stays open and shows the lane under NEEDS YOU until the user resolves it. The row count of the panel (`find`) is the number of findings the file raised and did not clear: `monitor.sh findings --monitor M --count`. It reads the file, never the lane's questions. The later lane `monitor-core` sends each finding to the orchestrator first, as an event; only that function changes then.
 
 ## Watched set and report on demand
 
@@ -52,7 +52,7 @@ A monitor lane has one open state, `monitoring` (the panel's MONITORING group, r
 | Move | Trigger | Command |
 | --- | --- | --- |
 | queued -> MONITORING | the start condition holds; `lane.sh new` gives a monitor lane `monitoring` at once | the engine |
-| MONITORING -> DONE | every target met its until, the final report is recorded, no open user question | the engine |
+| MONITORING -> DONE | every target met its until, the final report is recorded; an open user question stays open, under NEEDS YOU | the engine |
 | MONITORING -> DONE | the user stops it (STOP), the final report is recorded | `monitor.sh stop --monitor M` (panel: `S`) |
 | DONE -> MONITORING | the user restarts it, or sets new targets or a new until, or asks for a report | `monitor.sh restart --monitor M [--targets LIST] [--until COND]`; `targets --set`, `until --set`, `report-now` |
 | MONITORING -> CLOSED | the user closes it (CLOSE) | `monitor.sh close --monitor M --yes` (panel: `x`, after a confirm); `engine.sh close --lane M --yes` does the same |

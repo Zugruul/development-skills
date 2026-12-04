@@ -512,8 +512,8 @@ settle_merged() { # repo file: settle, then auto-update for a merge done here or
 #   every node finished but the lane's own pull request conflicts with its base -> working
 #   else the state of the node facts
 #   a monitor lane (src/state.sh monitor_lane) is never merged and never planning to landable:
-#     monitoring: the user stopped it and its final report is recorded (stop_done), or its report
-#                 check is met (report_done)                       -> done
+#     monitoring: its final report passed (monitor_done: a stop, or every until met); an open
+#                 finding stays open and shows it under NEEDS YOU   -> done
 #     done, queued: no move (only lane.sh restart and engine.sh close leave done)
 #     closed in the open folder (restored)                          -> monitoring
 #     an old lane in planning to merged (made before monitoring)    -> monitoring
@@ -522,7 +522,7 @@ target() {
         . as $l | (.state // "") as $s | def_end as $end
         | (if $closed == 1 then "closed"
           elif monitor_lane then
-              (if $s == "monitoring" then (if stop_done or report_done then "done" else "" end)
+              (if $s == "monitoring" then (if monitor_done then "done" else "" end)
                elif $s == "closed" then (if (.restored // null) != null then "monitoring" else "" end)
                elif $s | IN("planning", "working", "reviewing", "landable", "merged") then "monitoring"
                else "" end)
@@ -989,7 +989,7 @@ nudge_stopped() {
 # monitor_final REPO FILE: a monitor lane whose every target met its until (monitor.sh until), or that
 # the user stopped (.stop, monitor.sh stop), gets one prompt per run for its final report (monitor.sh
 # report-now --final, noted "final report asked"); its RESULT pass with the report is then recorded
-# like a report and the lane moves to DONE (report_done, or stop_done for a stop)
+# like a report and the lane moves to DONE (monitor_done), its open findings kept
 monitor_final() {
     local r="$1" f="$2" n out why="every target met its until"
     [ "$(yq -r '.pattern // ""' "$f" 2>/dev/null)" = monitor ] || return 0

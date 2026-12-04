@@ -26,6 +26,8 @@ LANE_STATES="queued planning working reviewing landable merged done closed monit
 #   allowed($a; $b)  the table (plan table D): may a lane move from $a to $b
 #   stop_done        a monitor lane the user stopped (.stop) whose final report is recorded: the
 #                    engine moves it to done; it reads no questions (open ones stay open)
+#   monitor_done     a monitor lane whose final report passed: stop_done, or its report check met
+#                    with nothing of the definition unmet; it reads no questions either
 #   open_user_qs     the open questions of the user's (the retry-clock advice, cleanup and
 #                    merged-early questions hold nothing)
 #   needs            open_user_qs is not empty
@@ -164,6 +166,10 @@ STATE_JQ='
     def report_done: report_lane and current == null and (needs | not) and report_evidence
         and ([(.done_extra // [])[] | select(.met != true and .superseded == null and ((.dropped // false) | not))] | length) == 0;
     def stop_done: monitor_lane and (.stop // null) != null and current == null and report_evidence;
+    # a monitor lane whose final report passed (every until met, or a stop): done. Like stop_done it
+    # reads no questions: an open finding stays open and shows the lane under NEEDS YOU
+    def monitor_done: stop_done or (monitor_lane and current == null and report_evidence
+        and ([(.done_extra // [])[] | select(.met != true and .superseded == null and ((.dropped // false) | not))] | length) == 0);
     def shown: (.state // "working") as $s
         | if monitor_lane then
               (if $s == "closed" then $s elif needs then "needs" elif $s == "done" then $s
