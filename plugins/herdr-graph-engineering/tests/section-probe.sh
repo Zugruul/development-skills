@@ -269,4 +269,128 @@ P_OUT="$(ps_ monitor probe --repo "$P_REPO" --monitor pmon --name health 2>&1)"
 check "a probe run again inside its interval is not run again" "true" "$(jq -r .cached <<<"$P_OUT")"
 check_rc "curl ran once" 1 "$(wc -l <"$P_TMP/curl.log" | tr -d ' ')"
 check "the minimum interval has a floor" "PROBE_MIN" "$(cat "$PLUGIN/scripts/monitor.sh")"
+
+echo "== probe: a path never impersonates a known tool, in any pipe segment =="
+while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    check "path refused: $c" "REFUSED" "$(pg "$c")"
+done <<'EOF'
+/tmp/cat anything
+./cat app.log
+bin/grep x app.log
+/usr/bin/kubectl get pods
+kubectl get pods | /tmp/jq .
+cat app.log | ./wc -l
+EOF
+check "a path to an unknown tool still needs approval" "NEEDS APPROVAL" "$(pg './bin/health --env staging')"
+mkdir -p "$P_TMP/fake"
+printf '#!/bin/sh\n: >"%s/fake-ran"\n' "$P_TMP" >"$P_TMP/fake/cat" && chmod +x "$P_TMP/fake/cat"
+check "an impersonating cat is a refused probe" "refused" "$(ps_ monitor probe --repo "$P_REPO" --read "cmd: $P_TMP/fake/cat app.log" 2>&1 | jq -r .state)"
+check_rc "and it never ran" 1 "$([ -e "$P_TMP/fake-ran" ] && echo 0 || echo 1)"
+
+echo "== probe: options of a read tool never write a file or run a helper =="
+while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    check "option refused: $c" "REFUSED" "$(pg "$c")"
+done <<'EOF'
+wget -O - --execute=logfile=/tmp/probe-review https://staging.example.org/
+wget -qO- -e logfile=x https://staging.example.org/
+wget -qO- --config=x https://staging.example.org/
+wget -qO- -ologfile https://staging.example.org/
+wget -qO- ftp://staging.example.org/x
+git diff --ext-diff
+git log -p --textconv
+git show --ext-diff HEAD
+git cat-file --filters HEAD:app.log
+git cat-file --textconv HEAD:app.log
+git ls-remote --upload-pack=touch origin
+git ls-remote ext::sh origin
+git --exec-path=/tmp log
+curl -s -w '%output{/tmp/x}' https://staging.example.org/
+curl -s file:///etc/passwd
+curl -s dict://staging.example.org/x
+curl -u alice:pw https://staging.example.org/
+curl -s --unix-socket /var/run/docker.sock https://staging.example.org/
+awk -f prog.awk app.log
+awk -o out '{print}' app.log
+awk --dump-variables=x '{print}' app.log
+awk -l lib '{print}' app.log
+awk '@load "x"; {print}' app.log
+sort --compress-program=sh app.log
+sort -S 1M --compress-program sh app.log
+grep -r token .
+grep -R x /etc
+grep -rn x .
+grep --recursive x .
+grep -d recurse x .
+kubectl cluster-info dump --output-directory=x
+kubectl config view --raw
+gh myext list
+gh auth status --show-token
+gh auth status -t
+gh api graphql
+aws s3api get-object-torrent --bucket b --key k out
+aws apigateway get-export --rest-api-id a --stage-name s --export-type swagger out.json
+aws glacier get-job-output --vault-name v --job-id j out
+EOF
+while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    check "option allowed: $c" "ALLOWED" "$(pg "$c")"
+done <<'EOF'
+wget -q -O - https://staging.example.org/
+wget --spider -T 5 https://staging.example.org/
+curl -sSfL --max-time 5 -H 'Accept: application/json' https://staging.example.org/
+curl -s -o /dev/null -w '%{http_code}' https://staging.example.org/
+awk -F, '{print $1}' app.log
+git show HEAD:README.md
+git log -p -- README.md
+gh pr checks 12
+EOF
+check "a kubeconfig of its own needs approval" "NEEDS APPROVAL" "$(pg 'kubectl --kubeconfig /tmp/k get pods')"
+printf '#!/bin/sh\n: >"%s/helper-ran"\n' "$P_TMP" >"$P_TMP/helper.sh" && chmod +x "$P_TMP/helper.sh"
+git -C "$P_REPO" config diff.external "$P_TMP/helper.sh"
+check "an external diff helper is a refused probe" "refused" "$(ps_ monitor probe --repo "$P_REPO" --read "cmd: git diff --ext-diff" 2>&1 | jq -r .state)"
+check "a wget that would write its log is a refused probe" "refused" "$(ps_ monitor probe --repo "$P_REPO" --read "cmd: wget -O - --execute=logfile=$P_TMP/wget.log https://staging.example.org/" 2>&1 | jq -r .state)"
+check_rc "no helper ran, no file was written" 1 "$([ -e "$P_TMP/helper-ran" ] || [ -e "$P_TMP/wget.log" ] && echo 0 || echo 1)"
+
+echo "== probe: no secret in probe metadata, no secret file through any reader =="
+P_OUT="$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: rm token=exampleSecretValue' 2>&1)"
+check "the probe is refused" "refused" "$(jq -r .state <<<"$P_OUT")"
+check_absent "the read is masked" "exampleSecretValue" "$(jq -r .read <<<"$P_OUT")"
+check_absent "the generated name is masked" "exampleSecretValue" "$(jq -r .probe <<<"$P_OUT")"
+check_absent "nothing of the line holds it" "exampleSecretValue" "$P_OUT"
+check_absent "the guard's verdict is masked" "exampleSecretValue" "$(pg 'rm token=exampleSecretValue')"
+check_absent "a NEEDS APPROVAL verdict is masked" "exampleSecretValue" "$(pg 'mytool --password=exampleSecretValue')"
+check_absent "a named probe and its test are masked" "exampleSecretValue" "$(ps_ monitor probe --repo "$P_REPO" --name 'token=exampleSecretValue' --read 'cmd: uptime' --test 'contains password=exampleSecretValue' 2>&1)"
+while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    check "secret read refused: $c" "REFUSED" "$(pg "$c")"
+done <<'EOF'
+git show HEAD:.env
+git cat-file -p HEAD:config/.env
+git log -p -- .env
+git diff HEAD -- secrets.yaml
+git blame id_rsa
+jq --rawfile x .env -n '$x'
+grep --file=.env x app.log
+kubectl get secrets,pods
+kubectl get secret.v1 db
+kubectl get pods,Secrets
+EOF
+printf 'TOKEN=exampleSecretValue\n' >"$P_REPO/.env"
+ln -s .env "$P_REPO/notes.txt"
+check "a link to a secret file is refused" "REFUSED" "$(pg 'cat notes.txt')"
+check "a file read of a link to a secret file is refused" "refused" "$(ps_ monitor probe --repo "$P_REPO" --read "file: notes.txt" 2>&1 | jq -r .state)"
+check_absent "and it is never read" "exampleSecretValue" "$(ps_ monitor probe --repo "$P_REPO" --read "file: notes.txt" 2>&1)"
+rm -f "$P_REPO/notes.txt" "$P_REPO/.env"
+
+echo "== probe: a failed read is an error, unless its exit code is the value =="
+P_OUT="$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: cat /nonexistent-monitor-review' --test 'contains No such file' 2>&1)"; P_RC=$?
+check "a failed command with a test is an error" "error" "$(jq -r .state <<<"$P_OUT")"
+check_rc "and exits 1" 1 "$P_RC"
+check "a failed read inside a pipe is an error" "error" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: cat /nonexistent-monitor-review | wc -l' --test '== 0' 2>&1 | jq -r .state)"
+check "grep that cannot read its file is an error" "error" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: grep -c x /nonexistent-monitor-review' --test '== 0' 2>&1 | jq -r .state)"
+check "parse exit tests the exit code on purpose" "ok" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: cat /nonexistent-monitor-review' --parse exit --test '!= 0' 2>&1 | jq -r .state)"
+check "grep with no match is no failure" "ok" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: grep -c NOPE app.log' --test '== 0' 2>&1 | jq -r .state)"
+check "grep with no match inside a pipe is no failure" "ok" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: cat app.log | grep NOPE | wc -l' --test '== 0' 2>&1 | jq -r .state)"
 rm -rf "${P_TMP:?}"
