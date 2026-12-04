@@ -359,7 +359,13 @@ probe_words_verdict() {
         *" $base "*)
             for w in "$@"; do
                 ! probe_secret_word "$w" || { PROBE_V=refuse PROBE_WHY="$w looks like a secret or credential file"; return; }
-            done ;;
+            done
+            # git opens a relative path from its -C folder: check each word from there too
+            if [ "$base" = git ] && m="$(probe_git_cwd "$@")" && [ "$m" != "$(pwd -P)" ]; then
+                for w in "$@"; do
+                    ! (cd -- "$m" && probe_secret_word "$w") || { PROBE_V=refuse PROBE_WHY="$w looks like a secret or credential file"; return; }
+                done
+            fi ;;
     esac
     [ -z "$needs" ] || { PROBE_V=approve PROBE_WHY="$needs"; }
 }
@@ -370,8 +376,34 @@ probe_words_verdict() {
 PROBE_GIT_HELPERS='^(diff\.external|diff\..+\.(command|textconv)|filter\..+\.(clean|smudge|process)|core\.fsmonitor|log\.showsignature|pretty\..+)$'
 PROBE_GIT_TRANSPORT='^(core\.(sshcommand|askpass|gitproxy)|credential\.(.+\.)?helper|remote\..+\.uploadpack|protocol\.(.+\.)?allow)$'
 
-# probe_git_config VERB GIT-ARG...: PROBE_V refuse when the config of the repository the command reads
-# (its -C, --git-dir and --work-tree, from the probe's folder) names a helper that verb can run.
+# probe_git_cwd GIT-ARG...: prints the folder git works in after its -C options, in their order: a
+# relative -C is resolved from the -C before it, an empty -C changes nothing. Fails when one is not
+# there (git then stops before it reads anything).
+probe_git_cwd() {
+    (
+        CDPATH=
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                -C)
+                    [ $# -ge 2 ] || exit 1
+                    case "$2" in
+                        '') ;;
+                        /*) cd -P -- "$2" 2>/dev/null || exit 1 ;;
+                        *) cd -P -- "./$2" 2>/dev/null || exit 1 ;;
+                    esac
+                    shift 2 ;;
+                --git-dir | --work-tree | --namespace) shift 2 || exit 1 ;;
+                -*) shift ;;
+                *) break ;;
+            esac
+        done
+        pwd -P
+    )
+}
+
+# probe_git_config VERB GIT-ARG...: PROBE_V refuse when the config git would read for this command
+# names a helper that verb can run. git config gets the same -C, --git-dir and --work-tree options in
+# the same order, so it resolves them as the command would; a config it cannot read refuses.
 # git config only reads the config; it runs nothing.
 probe_git_config() {
     local verb="$1" g=() w k v re="$PROBE_GIT_HELPERS" out rc
@@ -386,11 +418,9 @@ probe_git_config() {
         esac
     done
     [ "$verb" != ls-remote ] || re="$re|$PROBE_GIT_TRANSPORT"
-    # a folder that is not there: the read fails, and no helper runs
-    for w in ${g[@]+"${g[@]}"}; do
-        case "$w" in -C | --git-dir | --work-tree | --bare) continue ;; esac
-        [ -e "${w#--*=}" ] || return 0
-    done
+    # a -C folder that is not there: git stops there, and no helper runs. A --git-dir or --work-tree
+    # that is not there is no such stop: git config still reads the global config, and must.
+    probe_git_cwd ${g[@]+"${g[@]}"} >/dev/null || return 0
     # one "key value" line per entry; a value with a newline only adds lines that refuse
     out="$(git ${g[@]+"${g[@]}"} config --includes --get-regexp "$re" 2>/dev/null)"; rc=$?
     case "$rc" in
