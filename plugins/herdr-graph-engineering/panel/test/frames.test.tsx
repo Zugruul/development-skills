@@ -27,9 +27,10 @@ class PushSource implements ViewSource {
   push(s: ViewSnapshot): void { this.snap = s; for (const l of this.listeners) l(s); }
 }
 
-function mount(source: ViewSource, size = {columns: 90, rows: 30}) {
+function mount(source: ViewSource) {
+  const size = {columns: 90, rows: 30};
   const app = render(<App source={source} effects={quiet} size={size} mouse={false} />);
-  return {app, rerender: (s = size) => app.rerender(<App source={source} effects={quiet} size={s} mouse={false} />)};
+  return {app, rerender: () => app.rerender(<App source={source} effects={quiet} size={size} mouse={false} />)};
 }
 
 test('no frame when the state is unchanged: a rerender, a snapshot equal to the shown one', async () => {
@@ -62,9 +63,9 @@ test('a clock tick that does not change the text draws no frame; one that does, 
   app.unmount();
 });
 
-test('a key, a new snapshot and a resize still draw', async () => {
+test('a key and a new snapshot still draw (the resize: next test)', async () => {
   const source = new PushSource(FIXTURE);
-  const {app, rerender} = mount(source);
+  const {app} = mount(source);
   await tick();
   let n = app.frames.length;
   app.stdin.write('j');
@@ -76,10 +77,6 @@ test('a key, a new snapshot and a resize still draw', async () => {
   source.push({...FIXTURE, lanes: [{...lane, idea: `${lane.idea} (changed)`}, ...FIXTURE.lanes.slice(1)], writtenAt: later(FIXTURE.writtenAt, 60_000)});
   await tick();
   assert.ok(app.frames.length > n, 'a new snapshot draws');
-  n = app.frames.length;
-  rerender({columns: 70, rows: 24});
-  await tick();
-  assert.ok(app.frames.length > n, 'a new size draws');
   app.unmount();
 });
 
