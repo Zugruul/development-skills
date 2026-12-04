@@ -14,6 +14,8 @@
 #   so a rule that waits for time (a stuck timer, a grace) still fires, at most that much later;
 # - that run moved nothing, recorded nothing, was not stopped, did not fail, and did not change its
 #   lane file.
+# - the lane is settled (skip_settled): no running or starting node, no start claim, no owned
+#   entry, no node output file changed. A lane with live parts runs every tick.
 # Each entry is <lane folder>/.tick-skip/<lane>.<step>: the key, the time of the run, its lines.
 
 # skip_init DIR: once per tick of a lane folder, before anything reads it: SKIP_SAME is 1 when no
@@ -40,6 +42,8 @@ skip_init() {
             SKIP_SAME=1
         fi
     fi
+    # the last tick's stamp stays as stamp.prev, for the node output files (skip_settled)
+    if [ -f "$s" ]; then mv -f "$s" "$s.prev" 2>/dev/null || SKIP_SAME=0; fi
     : >"$s" 2>/dev/null || SKIP_MAX=0
     # the HERDR_GRAPH_* settings in the environment (a test's clock too), builtins only
     for n in ${!HERDR_GRAPH_@}; do
@@ -88,3 +92,22 @@ skip_store() {
 
 # skip_drop NAME: no entry for NAME (its run moved, recorded, failed or wrote its lane file)
 skip_drop() { [ "$SKIP_MAX" -gt 0 ] && rm -f "$SKIP_DIR/$1"; return 0; }
+
+# skip_settled FILE: 0 when nothing live is part of the lane, so its tick reads only its file, the
+# view and the watched files: no node is running or starting, no node holds a start claim (a pid),
+# no entry is owned (an agent, a pane, a worktree: their tick reads Herdr and the checkout, and
+# compares times to the second), and no node's output file or its .result.json changed since the
+# last tick's start. grep and find only, no jq.
+skip_settled() {
+    local p outs=""
+    grep -qE '^[[:space:]-]*(status:[[:space:]]*["'\'']?(running|starting|owned)["'\'']?[[:space:]]*$|claim:)' "$1" 2>/dev/null && return 1
+    [ -f "$SKIP_DIR/stamp.prev" ] || return 1
+    while IFS= read -r p; do
+        p="${p#\"}" p="${p%\"}" p="${p#\'}" p="${p%\'}"
+        [ -n "$p" ] || continue
+        outs="$outs$p"$'\n'"$p.result.json"$'\n'
+    done < <(sed -n 's/^[[:space:]-]*output:[[:space:]]*//p' "$1" 2>/dev/null)
+    [ -n "$outs" ] || return 0
+    # a new, written or touched file is newer than the last tick's start
+    [ -z "$(printf '%s' "$outs" | while IFS= read -r p; do [ -e "$p" ] && find "$p" -newer "$SKIP_DIR/stamp.prev" -print 2>/dev/null; done | head -1)" ]
+}

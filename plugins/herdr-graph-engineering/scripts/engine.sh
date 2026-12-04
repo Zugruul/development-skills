@@ -1566,6 +1566,7 @@ tick_repo() { # repo dir
 lane_skip() {
     local n="${1##*/}"
     [ "${SKIP_MAX:-0}" -gt 0 ] && [ "${SKIP_SAME:-0}" -eq 1 ] && [ -n "$SKIP_G" ] || return 1
+    skip_settled "$1" || return 1
     skip_hit "${n%.yaml}.tick" "$SKIP_G.$(skip_sum "$1")"
 }
 
