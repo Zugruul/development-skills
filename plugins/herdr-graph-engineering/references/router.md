@@ -63,7 +63,7 @@ About the inputs of a `design-report` lane. Ask them when the lane is about to s
 
 ## 3. Lane name
 
-A lowercase slug of at most 24 characters, saying what the lane is about: `task-rate-limit`, `why-sync-slow`. Unique among the repository's open lanes (`lane.sh list`).
+A lowercase slug of at most 24 characters, saying what the lane is about: `task-rate-limit`, `why-sync-slow`. Unique among the repository's open lanes (`lane.sh list`). A lane of the `monitor` pattern is named `monitor-<slug>`: `monitor-deploy`, `monitor-pr-42` (`lane.sh new` warns about another name, and keeps it).
 
 ## 4. Gate command (patterns with a `{gate}` node)
 
