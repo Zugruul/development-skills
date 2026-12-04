@@ -46,6 +46,10 @@
 #                                      acknowledged or the lane closes
 #   notify.sh feedback --repo R --lane L [--note DUE]  (engine.sh tick) auto-done is refused because
 #                                      feedback is due: one feedback-due event for the lane
+#   notify.sh monitor-finding --repo R --lane L --id F --round N [--close] [--note T]
+#                                      (monitor.sh finding) a monitor raised finding F (round N): one
+#                                      monitor-finding event for the lane's owner, open until the
+#                                      orchestrator routes or acks it or the monitor clears it (--close)
 #   notify.sh do --repo R              (engine.sh tick) each DO line of the tick, as lines LANE TAB ACTION
 #                                      on stdin (ACTION without its "; why: ..."): one event per lane and
 #                                      action (reason do-<first word>; none for record, merge-base and
@@ -60,6 +64,9 @@
 #                     it unasked
 #   pr-conflicts      the lane's own open pull request conflicts with its base: merge origin/<base>
 #                     into the lane branch and push (the lane stays out of landable until then)
+#   monitor-finding   a monitor lane raised a finding (its id follows): read it (monitor.sh status),
+#                     route it (monitor.sh finding route --to act|user|dismiss); the orchestrate
+#                     skill, "Monitor findings"
 #   feedback-due      write the lane's feedback note (the orchestrate skill, "Feedback loop"); each scan
 #                     reads it for every merged lane (feedback.sh due), with or without the engine's event
 # An event that closed while its cause still holds is opened again (reraised: true, reraise_why), and
@@ -101,10 +108,10 @@ epoch_guard
 # call (src/gh.sh). The other commands (prompt, ack, answered, gate, ...) are no event: their
 # children may call gh.
 
-USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|do|feedback [options] (see the header of notify.sh)"
+USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|do|feedback|monitor-finding [options] (see the header of notify.sh)"
 cmd="${1:-}"
-case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded | do | feedback) shift ;; *) usage "$USAGE" ;; esac
-session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0
+case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded | do | feedback | monitor-finding) shift ;; *) usage "$USAGE" ;; esac
+session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0 round="" close=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -118,6 +125,8 @@ while [ $# -gt 0 ]; do
         --id) need_value "$1" $#; id="$2"; shift 2 ;;
         --index) need_value "$1" $#; index="$2"; shift 2 ;;
         --note) need_value "$1" $#; note="$2"; shift 2 ;;
+        --round) need_value "$1" $#; round="$2"; shift 2 ;;
+        --close) close=1; shift ;;
         *) usage "$USAGE" ;;
     esac
 done
@@ -180,4 +189,9 @@ do)
 feedback)
     if [ -z "$repo" ] || [ -z "$lane" ]; then usage "notify.sh feedback --repo R --lane L [--note DUE]"; fi
     feedback_event "$repo" "$lane" "$note" ;;
+monitor-finding)
+    if [ -z "$repo" ] || [ -z "$lane" ] || [ -z "$id" ]; then usage "notify.sh monitor-finding --repo R --lane L --id F --round N [--close] [--note T]"; fi
+    case "$id" in *[!A-Za-z0-9_-]*) die "--id must be a finding id (letters, digits, - or _)" 2 ;; esac
+    case "$round" in "" | *[!0-9]*) [ "$close" -eq 1 ] || die "--round must be a number" 2; round=0 ;; esac
+    if [ "$close" -eq 1 ]; then monitor_event "$repo" "$lane" "$id" "$round" close "$note"; else monitor_event "$repo" "$lane" "$id" "$round"; fi ;;
 esac

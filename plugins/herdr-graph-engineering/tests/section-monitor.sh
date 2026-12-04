@@ -31,7 +31,7 @@ ms session set --key orchestrator --value graph >/dev/null
 
 echo "== monitor: the pattern, its lane type and its role =="
 check "check-pattern passes" "PATTERN OK" "$(ms check-pattern --name monitor 2>&1)"
-check "a reading lane type, listed after investigate" "monitor	monitor	plugin	Watch lanes" "$(ms lane-types --recommend investigate --repo "$M_REPO" 2>&1)"
+check "a reading lane type, listed after investigate" "monitor	monitor	plugin	Watch anything" "$(ms lane-types --recommend investigate --repo "$M_REPO" 2>&1)"
 check_absent "never atomic for it" "atomic" "$(ms lane-types --recommend monitor --repo "$M_REPO" 2>&1 | head -2)"
 M_ROLE="$(cat "$PLUGIN/roles/monitor.md")"
 check "the role is read only" "Do not commit, push, merge, or post on GitHub" "$M_ROLE"
