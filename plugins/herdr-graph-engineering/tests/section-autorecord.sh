@@ -128,8 +128,10 @@ mkdir -p "$A_TMP/slow"
 printf '#!/usr/bin/env bash\nsleep 0.03\nexec %q "$@"\n' "$(command -v yq)" >"$A_TMP/slow/yq" && chmod +x "$A_TMP/slow/yq"
 A_OUT="$(cd "$A_REPO" && env -u HERDR_PANE_ID -u HERDR_PLUGIN_ID PATH="$A_TMP/slow:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$A_TMP" HERDR_ENV=1 NO_COLOR=1 XDG_CONFIG_HOME="$A_TMP/config" HERDR_GRAPH_TICK_BUDGET=1 HERDR_GRAPH_EVENT=1 bash "$PLUGIN/scripts/engine.sh" tick --repo "$A_REPO" --no-gh 2>&1)"
 check "the lanes left wait for the next run" "tick budget of 1s spent; next: the next run" "$A_OUT"
-check "every lane is acted on, over the runs of one tick" "OK pv " "$A_OUT"
-check "no lane is left over at the end" "no" "$([ -s "$A_DIR/.tick-next" ] && echo yes || echo no)"
+# one process holds the lock for at most the budget: the lanes left go to detached ticks, run after run
+i=0; while [ "$i" -lt 300 ] && { [ -s "$A_DIR/.tick-next" ] || [ -d "$A_DIR/.tick" ]; }; do sleep 0.1; i=$((i + 1)); done
+check "no lane is left over at the end (the detached ticks took them)" "no" "$([ -s "$A_DIR/.tick-next" ] && echo yes || echo no)"
+check "and the lock is free" "free" "$([ -d "$A_DIR/.tick" ] && echo held || echo free)"
 check "view.json is written" "pv" "$(jq -r '.[].lane' "$A_DIR/view.json")"
 
 git -C "$A_REPO" worktree prune 2>/dev/null
