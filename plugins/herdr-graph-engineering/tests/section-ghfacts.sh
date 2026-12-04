@@ -308,6 +308,21 @@ check_absent "done.yaml is not read as a lane file" "lane file done.yaml could n
 check "the query is still sent" "pullRequest(number: 7)" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
 rm -f "$G_DIR/done.yaml"
 
+echo "== ghfacts: a repository with only closed lanes loses its stale mark (nothing to fetch is no failure) =="
+C_REPO="$G_TMP/closedonly"
+git init -q -b main "$C_REPO" && git -C "$C_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$C_REPO" remote add origin https://github.com/o/c.git
+gq new --repo "$C_REPO" --lane gone --pattern pair --idea x --gate true --branch feat/gone >/dev/null
+gq set --repo "$C_REPO" --lane gone --key pr --value "https://github.com/o/c/pull/3" >/dev/null
+yq -i '.state = "closed"' "$C_REPO/.git/herdr-graph/gone.yaml"
+printf '%s\n' '{"schema":1,"repo":"o/c","fetched_at":"2000-01-01T00:00:00Z","stale_since":"2000-01-01T00:00:00Z","backoff_until":"2000-01-01T00:01:00Z","error":"rate limited","prs":{},"branches":{},"foreign":{}}' >"$C_REPO/.git/herdr-graph/gh-facts.json"
+rm -rf "$G_TMP/state" "$G_TMP/gh.log"
+out="$(gf ghfacts fetch --repo "$C_REPO" 2>&1)"
+check "the repository is skipped as without open lanes" "no open lane with a pull request or branch" "$out"
+check "its stale mark is cleared" "null" "$(jq -r '.stale_since' "$C_REPO/.git/herdr-graph/gh-facts.json")"
+check "and its old error with it" "null" "$(jq -r '.error' "$C_REPO/.git/herdr-graph/gh-facts.json")"
+check_absent "no gh call is made" "graphql" "$(cat "$G_TMP/gh.log" 2>/dev/null)"
+
 echo "== ghfacts: a review lane reads the pull request it reviews (input pr) =="
 U12="https://github.com/o/r/pull/12"
 gq new --repo "$G_REPO" --lane rv --pattern review --idea "review 12" --input pr="$U12" >/dev/null
