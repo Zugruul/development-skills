@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # single quotes: literal SKILL.md text
 # section-sessionmonitor.sh -- sourced by run-tests.sh; do not run standalone.
-# The session monitor: one monitor lane per orchestrator session (session-monitor-<session>) that
+# The session monitor: one monitor lane per orchestrator session (monitor-session-<session>; one
+# with the old name session-monitor-<session> is still found) that
 # watches every open lane and the host's health. The setting session-monitor (off by default,
 # session scope), its skill, the startup offer, the auto-start of start.sh and resume.sh while it is
 # on, one per session, a watched set that follows the lanes, read-only health probes.
@@ -14,10 +15,10 @@ for r in "$M_REPO" "$M_REPO2"; do
 done
 mkdir -p "$M_TMP/bin"
 M_STATE_OLD="$XDG_STATE_HOME"; export XDG_STATE_HOME="$M_TMP/state"
-ms() { local s="$1"; shift; (cd "${M_CWD:-$M_REPO}" && env PATH="$M_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$M_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+ms() { local s="$1"; shift; (cd "${M_CWD:-$M_REPO}" && env HERDR_GRAPH_SESSION=graph PATH="$M_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$M_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 mdir() { git -C "$1" rev-parse --path-format=absolute --git-common-dir; }
 mlane() { printf '%s/herdr-graph/%s.yaml' "$(mdir "$1")" "$2"; }
-mcount() { find "$(mdir "$M_REPO")/herdr-graph" "$(mdir "$M_REPO2")/herdr-graph" -maxdepth 1 -name 'session-monitor-*.yaml' 2>/dev/null | wc -l | tr -d ' '; }
+mcount() { find "$(mdir "$M_REPO")/herdr-graph" "$(mdir "$M_REPO2")/herdr-graph" -maxdepth 1 \( -name 'monitor-session-*.yaml' -o -name 'session-monitor-*.yaml' \) 2>/dev/null | wc -l | tr -d ' '; }
 printf '%s' '{"agents": {"o": {"name": "graph", "pane_id": "w1:p1", "agent": "claude", "agent_status": "idle"}}}' >"$M_TMP/state.json"
 ms session set --key pane --value w1:p1 >/dev/null
 ms session set --key orchestrator --value graph >/dev/null
@@ -66,39 +67,39 @@ check_eq "resume.sh with it off: no monitor lane" "0" "$(mcount)"
 echo "== session monitor: on starts one, one per session =="
 ms session setting session-monitor on >/dev/null
 out="$(HERDR_PANE_ID=w1:p1 ms start --session graph 2>&1)"
-check "start.sh with it on starts it" "SESSION MONITOR STARTED session-monitor-graph" "$out"
-f="$(mlane "$M_REPO" session-monitor-graph)"
+check "start.sh with it on starts it" "SESSION MONITOR STARTED monitor-session-graph" "$out"
+f="$(mlane "$M_REPO" monitor-session-graph)"
 check "a monitor lane with the session's fixed name" "monitor" "$(yq -r .pattern "$f" 2>/dev/null)"
 check "queued: the engine starts it at its next tick" "now" "$(yq -r .queue.after "$f" 2>/dev/null)"
-check "on a read-only branch" "look/session-monitor-graph" "$(yq -r .branch "$f" 2>/dev/null)"
+check "on a read-only branch" "look/monitor-session-graph" "$(yq -r .branch "$f" 2>/dev/null)"
 check "owned by the orchestrator" "graph" "$(yq -r .owner "$f" 2>/dev/null)"
 tg="$(yq -r .inputs.targets "$f" 2>/dev/null)"
 check "it watches the open lanes" "alpha" "$tg"
 check "and the host's health" "session-monitor.sh\" health" "$tg"
-check_absent "never itself" "session-monitor-graph," "$tg"
-check "ensure again: the same one" "SESSION MONITOR RUNNING session-monitor-graph" "$(ms session-monitor ensure --session graph)"
-check "resume.sh: the same one" "SESSION MONITOR RUNNING session-monitor-graph" "$(ms resume --session graph 2>&1)"
-check "from another repository: the same one" "SESSION MONITOR RUNNING session-monitor-graph" "$(ms session-monitor ensure --session graph --repo "$M_REPO2")"
+check_absent "never itself" "monitor-session-graph," "$tg"
+check "ensure again: the same one" "SESSION MONITOR RUNNING monitor-session-graph" "$(ms session-monitor ensure --session graph)"
+check "resume.sh: the same one" "SESSION MONITOR RUNNING monitor-session-graph" "$(ms resume --session graph 2>&1)"
+check "from another repository: the same one" "SESSION MONITOR RUNNING monitor-session-graph" "$(ms session-monitor ensure --session graph --repo "$M_REPO2")"
 check_eq "never a second one" "1" "$(mcount)"
-check "status names it" "SESSION MONITOR RUNNING session-monitor-graph" "$(ms session-monitor status --session graph)"
-check "another session gets its own name" "session-monitor-graph-2" "$(ms session-monitor name --session graph-2)"
+check "status names it" "SESSION MONITOR RUNNING monitor-session-graph" "$(ms session-monitor status --session graph)"
+check "another session gets its own name" "monitor-session-graph-2" "$(ms session-monitor name --session graph-2)"
 
 echo "== session monitor: the watched set follows the lanes =="
 ms lane new --repo "$M_REPO" --lane beta --pattern investigate --idea y --owner graph >/dev/null
 ms session-monitor sync --repo "$M_REPO" >/dev/null; rc=$?
 check_rc "sync: a new lane joins (the tick that lane.sh new asks for may sync it first)" 0 "$rc"
-check "beta is watched" "beta" "$(ms monitor targets --repo "$M_REPO" --monitor session-monitor-graph)"
+check "beta is watched" "beta" "$(ms monitor targets --repo "$M_REPO" --monitor monitor-session-graph)"
 check "sync with no change: nothing" "" "$(ms session-monitor sync --repo "$M_REPO")"
 lane_close_fixture ms "$M_REPO" alpha >/dev/null 2>&1
 ms session-monitor sync --repo "$M_REPO" >/dev/null
-tg="$(ms monitor targets --repo "$M_REPO" --monitor session-monitor-graph)"
+tg="$(ms monitor targets --repo "$M_REPO" --monitor monitor-session-graph)"
 check_absent "a closed lane leaves" "lane alpha" "$tg"
 check "the health target stays" "session-monitor.sh\" health" "$tg"
 # the engine's tick keeps it current (the monitor stays queued here: no worktree in this test)
-ms lane set --repo "$M_REPO" --lane session-monitor-graph --key after --value user >/dev/null
+ms lane set --repo "$M_REPO" --lane monitor-session-graph --key after --value user >/dev/null
 ms lane new --repo "$M_REPO" --lane gamma --pattern investigate --idea z --owner graph >/dev/null
 ms engine tick --repo "$M_REPO" --no-gh >/dev/null 2>&1
-check "the engine's tick adds a new lane" "gamma" "$(ms monitor targets --repo "$M_REPO" --monitor session-monitor-graph)"
+check "the engine's tick adds a new lane" "gamma" "$(ms monitor targets --repo "$M_REPO" --monitor monitor-session-graph)"
 
 echo "== session monitor: host health, read-only =="
 cat >"$M_TMP/bin/ps" <<'EOF'
@@ -136,14 +137,49 @@ rm -f "$M_TMP/bin/gh"
 out="$(PATH="$M_TMP/bin:$FIX/stub-herdr:/usr/bin:/bin" ms session-monitor health --repo "$M_REPO")"
 check "no gh: main's CI is unknown, never a failure" "main CI: unknown" "$out"
 
+echo "== session monitor: a lane with the old name is still the session's monitor =="
+ms monitor finding raise --repo "$M_REPO" --monitor monitor-session-graph --id F1 --symptom "gamma waits" --evidence "history line 2" --action none --tier safe --confidence high --undo none >/dev/null 2>&1
+ms monitor tell --repo "$M_REPO" --monitor monitor-session-graph --text "also watch delta" >/dev/null 2>&1
+M_GD="$(mdir "$M_REPO")/herdr-graph"
+printf 'probes:\n  - name: up\n    read: "cmd: true"\n' >"$M_GD/reports/monitor-session-graph-probes.yaml"
+check "rename to the old name" "RENAMED monitor-session-graph session-monitor-graph" "$(ms lane rename --repo "$M_REPO" --lane monitor-session-graph --to session-monitor-graph 2>&1)"
+check "ensure finds the old name: no second one" "SESSION MONITOR RUNNING session-monitor-graph" "$(ms session-monitor ensure --session graph)"
+check "resume.sh finds the old name" "SESSION MONITOR RUNNING session-monitor-graph" "$(ms resume --session graph 2>&1)"
+check "status finds the old name" "SESSION MONITOR RUNNING session-monitor-graph" "$(ms session-monitor status --session graph)"
+check_eq "never a second one beside the old name" "1" "$(mcount)"
+ms lane new --repo "$M_REPO" --lane delta --pattern investigate --idea d --owner graph >/dev/null
+ms session-monitor sync --repo "$M_REPO" >/dev/null
+check "sync keeps the old name's watched set current" "delta" "$(ms monitor targets --repo "$M_REPO" --monitor session-monitor-graph)"
+
+echo "== lane.sh rename: a monitor keeps its findings, inbox and probes =="
+check_absent "the status file left the new name" "x" "$([ -e "$M_GD/monitor-session-graph-status.json" ] && echo x)"
+check "the status file has the old name" "session-monitor-graph" "$(jq -r .monitor "$M_GD/session-monitor-graph-status.json" 2>/dev/null)"
+check "its finding moved" "gamma waits" "$(ms monitor status --repo "$M_REPO" --monitor session-monitor-graph 2>&1)"
+check "its findings file moved" "gamma waits" "$(cat "$M_GD/reports/session-monitor-graph-findings.md" 2>/dev/null)"
+check "its probes file moved" "name: up" "$(cat "$M_GD/reports/session-monitor-graph-probes.yaml" 2>/dev/null)"
+check "its inbox moved" "also watch delta" "$(ms monitor inbox --repo "$M_REPO" --monitor session-monitor-graph 2>&1)"
+check "its targets moved" "delta" "$(ms monitor targets --repo "$M_REPO" --monitor session-monitor-graph)"
+check "and back to the new name" "RENAMED session-monitor-graph monitor-session-graph" "$(ms lane rename --repo "$M_REPO" --lane session-monitor-graph --to monitor-session-graph 2>&1)"
+check "the finding follows again" "gamma waits" "$(ms monitor status --repo "$M_REPO" --monitor monitor-session-graph 2>&1)"
+check "the probes file follows again" "name: up" "$(cat "$M_GD/reports/monitor-session-graph-probes.yaml" 2>/dev/null)"
+check_absent "nothing stays under the old name" "session-monitor-graph" "$(ls "$M_GD" "$M_GD/reports")"
+ms monitor finding clear --repo "$M_REPO" --monitor monitor-session-graph --id F1 --reason "test end" >/dev/null 2>&1
+
 echo "== session monitor: off stops it =="
 ms session setting session-monitor off >/dev/null
 out="$(ms session-monitor stop --session graph 2>&1)"
-check "stop: STOP -> DONE" "SESSION MONITOR STOPPED session-monitor-graph" "$out"
-check "the lane is done" "done" "$(yq -r .state "$(mlane "$M_REPO" session-monitor-graph)" 2>/dev/null)"
-check "on the user's word" "session monitor turned off" "$(yq -r .user_done "$(mlane "$M_REPO" session-monitor-graph)" 2>/dev/null)"
+check "stop: STOP -> DONE" "SESSION MONITOR STOPPED monitor-session-graph" "$out"
+check "the lane is done" "done" "$(yq -r .state "$(mlane "$M_REPO" monitor-session-graph)" 2>/dev/null)"
+check "on the user's word" "session monitor turned off" "$(yq -r .user_done "$(mlane "$M_REPO" monitor-session-graph)" 2>/dev/null)"
 check "stop again: nothing to stop" "SESSION MONITOR NONE" "$(ms session-monitor stop --session graph 2>&1)"
 check "ensure with it off starts nothing" "SESSION MONITOR off" "$(ms session-monitor ensure --session graph)"
+
+echo "== lane.sh new: a monitor lane is named monitor-<slug> =="
+out="$(ms lane new --repo "$M_REPO2" --lane ci-monitor --pattern monitor --idea w --input targets=alpha 2>&1)"
+check "another name: a warning that names the form" "WARNING: LANE NAME: a monitor lane is named monitor-<slug>, for example monitor-ci" "$out"
+check "the lane is made all the same" "monitor" "$(yq -r .pattern "$(mlane "$M_REPO2" ci-monitor)" 2>/dev/null)"
+check_absent "monitor-<slug>: no warning" "WARNING: LANE NAME" "$(ms lane new --repo "$M_REPO2" --lane monitor-ci --pattern monitor --idea w --input targets=alpha 2>&1)"
+check_absent "another pattern: no warning" "WARNING: LANE NAME" "$(ms lane new --repo "$M_REPO2" --lane ci-look --pattern investigate --idea w 2>&1)"
 
 rm -rf "${M_TMP:?}"
 export XDG_STATE_HOME="$M_STATE_OLD"

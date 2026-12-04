@@ -159,10 +159,11 @@
 #                                                 state done; engine.sh close then closes it. NOT WATCHING (6) else
 #   lane.sh rename --lane L --to NEW [--closed]    give a lane a new name (a lowercase slug no other lane, open
 #                                                 or closed, has): its file, .lane, its merge verdict, claims and
-#                                                 gate folders, its session settings, and the other lanes'
-#                                                 paused --until and queued --after that name it. Refused while a
-#                                                 node is starting. Agents, tabs, worktree and branch keep their
-#                                                 exact names (the lane owns them by id).
+#                                                 gate folders, its session settings, a monitor lane's status,
+#                                                 findings and probes files, and the other lanes' paused --until
+#                                                 and queued --after that name it. Refused while a node is starting.
+#                                                 Agents, tabs, worktree and branch keep their exact names (the lane
+#                                                 owns them by id).
 #   lane.sh transition --lane L --to STATE --reason TEXT [--closed] [--if-after COND]   (the same STATE: only its reason, from the engine)
 #                                                 move the lane's state (src/state.sh, plan table D). Refused (BAD
 #                                                 MOVE, exit 6) outside the engine (no HERDR_GRAPH_IN_TICK), when the
@@ -554,6 +555,12 @@ new)
     pjson="$(yq -o=json '.' "$pfile")" || die "PROBLEM: $pfile is not valid YAML" 6
     problems="$(pattern_problems "$pjson" "$repo")"
     [ -z "$problems" ] || die "$(printf '%s\n' "$problems" | sed 's/^/PROBLEM: /')" 6
+    # a monitor lane is named monitor-<slug> (references/router.md, "3. Lane name"); another name is
+    # the user's choice, so it is only warned about
+    case "$pattern:$lane" in
+        monitor:monitor-*) ;;
+        monitor:*) printf 'WARNING: LANE NAME: a monitor lane is named monitor-<slug>, for example %s; %s is kept\n' "$(slug "monitor-${lane%-monitor}")" "$lane" >&2 ;;
+    esac
     # every declared input must be given (idea is always given)
     missing="$(jq -rn --argjson p "$pjson" --argjson i "$inputs" '[($p.inputs // [])[] | . as $n | select($n != "idea" and ($i | has($n) | not))] | join(", ")')" || die "could not read the pattern's inputs"
     [ -z "$missing" ] || die "MISSING INPUT: $missing (pass --input KEY=VALUE)" 2
@@ -1185,6 +1192,20 @@ rename)
     mv "$file" "${file%/*}/$to.yaml" || { unlock; die "NOT RENAMED: could not move $file" 1; }
     [ ! -e "$dir/merge/$lane.json" ] || mv "$dir/merge/$lane.json" "$dir/merge/$to.json"
     for sub in claims gates; do [ ! -d "$dir/$sub/$lane" ] || mv "$dir/$sub/$lane" "$dir/$sub/$to"; done
+    # a monitor lane's own files, which monitor.sh finds by the lane name: its status file (probes,
+    # findings, inbox; its .monitor field too), findings file and default probes file. Its dated
+    # reports (report-now, final) keep their paths: the lane and its events name them by path.
+    if [ -f "$dir/$lane-status.json" ]; then
+        if jq -c --arg n "$to" 'objects | .monitor = $n' "$dir/$lane-status.json" >"$dir/$to-status.json.tmp" 2>/dev/null; then
+            mv "$dir/$to-status.json.tmp" "$dir/$to-status.json" && rm -f "$dir/$lane-status.json"
+        else
+            rm -f "$dir/$to-status.json.tmp"
+            mv "$dir/$lane-status.json" "$dir/$to-status.json"
+        fi
+    fi
+    for f in findings.md probes.yaml; do
+        [ ! -e "$dir/reports/$lane-$f" ] || mv "$dir/reports/$lane-$f" "$dir/reports/$to-$f"
+    done
     # the other lanes that wait for it by name
     for f in "$dir"/*.yaml; do
         [ -f "$f" ] && [ "$f" != "$dir/$to.yaml" ] || continue

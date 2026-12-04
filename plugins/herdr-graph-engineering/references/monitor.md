@@ -6,6 +6,10 @@ A monitor lane watches anything that can be read and reports to the orchestrator
 
 The user asks to watch, monitor or keep an eye on something: other lanes, a pull request, a deploy, a process, a URL, a log, a cluster. `references/router.md` names it.
 
+## Its name
+
+A monitor lane is named `monitor-<slug>`, for example `monitor-deploy` (`references/router.md`, "3. Lane name"). `lane.sh new --pattern monitor` warns about another name and keeps it: the user may choose. The session monitor is `monitor-session-<session>`. `lane.sh rename` moves a monitor lane's own files with it: the status file (probes, findings, inbox), the findings file and the default probes file. Its targets, until and session settings move with the lane file and the session file.
+
 ## Inputs
 
 | Input | What it holds | Default |
