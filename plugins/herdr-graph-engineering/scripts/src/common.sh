@@ -589,3 +589,14 @@ newest_scripts() {
     done
     printf '%s\n' "$best"
 }
+
+# lane_fields LANE-JSON: the scalar fields a tick step reads again and again (.lane, .state // "",
+# .owner // ""), in one jq, kept in LF_LANE, LF_STATE and LF_OWNER while the text is the same (call
+# it in the shell that reads them: a command substitution keeps nothing). The values are what
+# `jq -r` gives for each field alone.
+LF_TEXT="" LF_LANE="" LF_STATE="" LF_OWNER=""
+lane_fields() {
+    [ "$1" != "$LF_TEXT" ] || [ -z "$1" ] || return 0
+    IFS=$'\x1f' read -r LF_LANE LF_STATE LF_OWNER < <(jq -r '[(.lane | if type == "string" then . else tojson end), (.state // "" | if type == "string" then . else tojson end), (.owner // "" | if type == "string" then . else tojson end)] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$1" 2>/dev/null)
+    LF_TEXT="$1"
+}

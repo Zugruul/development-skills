@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# src/tickskip.sh -- sourced by engine.sh: a tick skips the work of a lane whose inputs did not
+# change since its last full run, and prints that run's lines again. Bash 3.2.
+#
+# A lane's step (own_pr before the view, lane_tick after it) is skipped only when all of these hold:
+# - no file the step may read changed since the start of the last tick of the folder (its stamp
+#   <lane folder>/.tick-skip/stamp): the folder's other files and folders (claims, gates, late,
+#   busy.json, ...), the git common dir (refs, HEAD, index, worktrees: a commit or a push), the state
+#   folder (sessions, settings) and the config folder (user patterns). The lane files themselves,
+#   view.json, gh-facts.json and the logs do not count here;
+# - the view (every lane's entry, the agents), the GitHub facts cache, the HERDR_GRAPH_* settings in
+#   the environment and the lane file's own text are what they were (a key of their checksums);
+# - its last full run is at most HERDR_GRAPH_TICK_SKIP_MAX seconds old (300; 0 turns skipping off),
+#   so a rule that waits for time (a stuck timer, a grace) still fires, at most that much later;
+# - that run moved nothing, recorded nothing, was not stopped, did not fail, and did not change its
+#   lane file.
+# Each entry is <lane folder>/.tick-skip/<lane>.<step>: the key, the time of the run, its lines.
+
+# skip_init DIR: once per tick of a lane folder, before anything reads it: SKIP_SAME is 1 when no
+# watched file changed since the last tick's start; the stamp is then moved to now
+skip_init() {
+    local d="$1" s common st cfg n v envs=""
+    SKIP_SAME=0 SKIP_DIR="$d/.tick-skip" SKIP_G="" SKIP_GH=""
+    SKIP_MAX="${HERDR_GRAPH_TICK_SKIP_MAX:-300}"
+    case "$SKIP_MAX" in '' | *[!0-9]*) SKIP_MAX=300 ;; esac
+    [ "$SKIP_MAX" -gt 0 ] || return 0
+    mkdir -p "$SKIP_DIR" 2>/dev/null || { SKIP_MAX=0; return 0; }
+    SKIP_NOW="$(date +%s)"
+    s="$SKIP_DIR/stamp"
+    common="${d%/*}"
+    st="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
+    cfg="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph"
+    if [ -f "$s" ]; then
+        # the first file newer than the stamp, if any: nothing found means nothing changed
+        if [ -z "$( { find "$d" -mindepth 1 \( -name '.tick*' -o -name '.lane-tick*' -o -name 'view.json*' -o -name 'gh-facts.json' -o -name '*.log' -o -name 'events.jsonl' -o -name '.lock' -o -name '*.reap' -o -name 'reports' \) -prune -o -type f ! -path "$d/*.yaml" -newer "$s" -print 2>/dev/null
+                find "$common" -mindepth 1 \( -name objects -o -name herdr-graph -o -name lfs -o -name modules -o -name index -o -name '*.lock' \) -prune -o -type f -newer "$s" -print 2>/dev/null
+                [ ! -d "$st" ] || find "$st" -mindepth 1 \( -name '*.log' -o -name '*.jsonl' -o -name '*.events.json' -o -name 'loop.*' -o -name 'coalesce' -o -name 'gh' -o -name 'costs*' -o -name '*.stamp' -o -name 'panel-*' -o -name 'copies*' \) -prune -o -type f -newer "$s" -print 2>/dev/null
+                [ ! -d "$cfg" ] || find "$cfg" -type f -newer "$s" -print 2>/dev/null
+            } | head -1)" ]; then
+            SKIP_SAME=1
+        fi
+    fi
+    : >"$s" 2>/dev/null || SKIP_MAX=0
+    # the HERDR_GRAPH_* settings in the environment (a test's clock too), builtins only
+    for n in ${!HERDR_GRAPH_@}; do
+        case "$n" in HERDR_GRAPH_IN_TICK | HERDR_GRAPH_EVENT | HERDR_GRAPH_NEWEST | HERDR_GRAPH_SCRIPTS) continue ;; esac
+        eval "v=\"\${$n}\""
+        envs="$envs$n=$v"$'\n'
+    done
+    SKIP_ENV="$envs"
+    return 0
+}
+
+# skip_keys: after GH_CACHE is loaded (SKIP_GH) and again after the view is built (SKIP_G)
+skip_key_gh() {
+    [ "$SKIP_MAX" -gt 0 ] || return 0
+    SKIP_GH="$(printf '%s\n%s' "$SKIP_ENV" "${GH_CACHE:-}" | cksum | tr ' ' .)"
+}
+skip_key_view() {
+    [ "$SKIP_MAX" -gt 0 ] || return 0
+    SKIP_G="$SKIP_GH.$(printf '%s' "$VIEW" | cksum | tr ' ' .)"
+}
+
+# skip_sum FILE: the checksum of a lane file's text
+skip_sum() { cksum <"$1" 2>/dev/null | tr ' ' .; }
+
+# skip_hit NAME KEY: 0 when the entry NAME holds KEY, is fresh and nothing watched changed; it prints
+# the entry's lines (builtins)
+skip_hit() {
+    local e="$SKIP_DIR/$1" k="" t="" l
+    [ "$SKIP_MAX" -gt 0 ] && [ "$SKIP_SAME" -eq 1 ] && [ -f "$e" ] || return 1
+    {
+        read -r k && read -r t || return 1
+        [ "$k" = "$2" ] || return 1
+        case "$t" in '' | *[!0-9]*) return 1 ;; esac
+        [ $((SKIP_NOW - t)) -lt "$SKIP_MAX" ] || return 1
+        while IFS= read -r l || [ -n "$l" ]; do printf '%s\n' "$l"; done
+    } <"$e"
+}
+
+# skip_store NAME KEY [LINES-FILE]: keep this run's lines for NAME under KEY (no file: no lines)
+skip_store() {
+    [ "$SKIP_MAX" -gt 0 ] || return 0
+    { printf '%s\n%s\n' "$2" "$SKIP_NOW"; [ -z "${3:-}" ] || cat "$3"; } >"$SKIP_DIR/$1.$$" 2>/dev/null &&
+        mv "$SKIP_DIR/$1.$$" "$SKIP_DIR/$1" 2>/dev/null
+    rm -f "$SKIP_DIR/$1.$$"
+}
+
+# skip_drop NAME: no entry for NAME (its run moved, recorded, failed or wrote its lane file)
+skip_drop() { [ "$SKIP_MAX" -gt 0 ] && rm -f "$SKIP_DIR/$1"; return 0; }

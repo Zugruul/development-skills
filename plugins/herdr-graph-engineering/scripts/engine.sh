@@ -25,6 +25,11 @@
 #       short: past it the lanes left get WAIT <lane> tick budget of Ns spent, the again flag is set
 #       and the next run (after a waiting reader) takes only them (<lane folder>/.tick-next);
 #       view.json is written either way.
+#       A lane whose inputs did not change since its last full run (its lane file, the view, the
+#       GitHub facts cache, the HERDR_GRAPH_* settings, and no watched file newer than the last
+#       tick: the lane folder's other files, the git refs, the state and config folders) is skipped
+#       and its last lines are printed again, for at most HERDR_GRAPH_TICK_SKIP_MAX seconds (300;
+#       0 turns it off): a rule that waits for time fires at most that much later (src/tickskip.sh).
 #       The pull request facts come from the cache <lane folder>/gh-facts.json (ghfacts.sh); the
 #       tick reads no pull request with gh. While the cache is stale (the fetcher backs off) the
 #       facts are marked unknown, so nothing moves on them. view.json entries carry .gh: the
@@ -216,6 +221,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/startwhen.sh"
 # shellcheck source=src/proc.sh
 . "$HERE/src/proc.sh"
+# shellcheck source=src/tickskip.sh
+. "$HERE/src/tickskip.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -437,7 +444,7 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
 mentioned() { # repo file: each pull request URL the lane holds that is not its own, read by itself
     local r="$1" f="$2" lj n own urls u out facts="[]" old
     lj="$(read_json "$f")" || return 0
-    n="$(jq -r .lane <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE"
     own="$(jq -r '.facts.pr.url // ""' <<<"$lj")"
     [ -n "$own" ] || own="$(jq -r "$PR_JQ" <<<"$lj")"
     urls="$(jq -r --arg own "$own" '[.. | strings | scan("https?://github\\.com/[^/ ]+/[^/ ]+/pull/[0-9]+")] | unique_by(ascii_downcase) | map(select(ascii_downcase != ($own | ascii_downcase))) | .[]' <<<"$lj" 2>/dev/null)"
@@ -469,7 +476,7 @@ old_resources() { # repo dir: the question, once
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
         lj="$(read_json "$f" 2>/dev/null)" || continue
-        n="$(jq -r .lane <<<"$lj")"
+        lane_fields "$lj"; n="$LF_LANE"
         c=""; [ "${f%/*}" = "$d" ] || c=--closed
         while IFS=$'\t' read -r ent kind; do
             [ -n "$ent" ] || continue
@@ -568,7 +575,7 @@ forwards() {
         while IFS= read -r p; do
             [ -n "$p" ] || continue
             (cd "$r" 2>/dev/null && bash "$HERE/review-owner.sh" --pr "$p" 2>/dev/null) | while IFS= read -r line; do
-                case "$line" in "OWNER "*) printf 'FORWARD %s %s %s\n' "$(jq -r .lane <<<"$lj")" "$p" "${line#OWNER }" ;; esac
+                case "$line" in "OWNER "*) printf 'FORWARD %s %s %s\n' "$(lane_fields "$lj"; printf '%s' "$LF_LANE")" "$p" "${line#OWNER }" ;; esac
             done
         done
 }
@@ -602,7 +609,7 @@ dispose_held() {
 close_on_merge() {
     local r="$1" f="$2" sess="$3" lj n planned url out by num
     lj="$(read_json "$f" 2>/dev/null)" || return 1
-    n="$(jq -r .lane <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE"
     case "$(closeonmerge_state "$sess" "$r" "$n")" in "on "*) ;; *) return 1 ;; esac
     planned="$(jq -r "$STATE_JQ$DONE_JQ"' after_merge_lines | join("; ")' <<<"$lj")"
     if [ -n "$planned" ]; then printf 'WAIT %s planned after the merge: %s\n' "$n" "$planned"; return 1; fi
@@ -637,7 +644,7 @@ start_queued() {
     local r="$1" f="$2" lj n cond err live chk why br co kind ent out ws first base qpath cur
     local cargs=()
     lj="$(read_json "$f" 2>/dev/null)" || return 1
-    n="$(jq -r .lane <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE"
     cond="$(jq -r '.queue.after // "user"' <<<"$lj")"
     err="$(jq -r '.queue.error // ""' <<<"$lj")"
     if [ -n "$err" ]; then
@@ -729,9 +736,9 @@ owned_gone() {
 act() { # repo file
     local r="$1" f="$2" n lj st sess out pend
     lj="$(read_json "$f" 2>/dev/null)" || return 0
-    n="$(jq -r .lane <<<"$lj")" st="$(jq -r '.state // ""' <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE" st="$LF_STATE"
     case "$st" in queued | closed | "") ;; *) owned_gone "$r" "$n" "$lj"; late_results "$r" "$n" "$lj" ;; esac
-    sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
+    sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
     case "$st" in
     queued)
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
@@ -857,8 +864,8 @@ late_results() {
 auto_record() {
     local r="$1" f="$2" n lj ve node kind ref role src moved=1 to sess url why prn
     lj="$(read_json "$f" 2>/dev/null)" || return 1
-    n="$(jq -r .lane <<<"$lj")"
-    sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
+    lane_fields "$lj"; n="$LF_LANE"
+    sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
     ve="$(jq -c --arg l "$n" '[.[] | select(.lane == $l)][0] // {}' <<<"$VIEW")"
     while IFS=$'\x1f' read -r node kind ref role src; do
         [ -n "$node" ] || continue
@@ -940,7 +947,7 @@ post_check_do() {
 nudge_stopped() {
     local r="$1" f="$2" lj n ve node agent run pane tf out
     lj="$(read_json "$f" 2>/dev/null)" || return 0
-    n="$(jq -r .lane <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE"
     ve="$(jq -c --arg l "$n" '[.[] | select(.lane == $l)][0] // {}' <<<"$VIEW")"
     while IFS=$'\x1f' read -r node agent run; do
         [ -n "$node" ] && [ -n "$agent" ] && [ -n "$run" ] || continue
@@ -1132,8 +1139,8 @@ action_items() {
     local pargs=()
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     [ "$(jq -r '.actions // ""' <<<"$lj")" = "" ] || return 0
-    n="$(jq -r .lane <<<"$lj")"
-    own="$(jq -r '.owner // ""' <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE"
+    own="$(lane_fields "$lj"; printf '%s' "$LF_OWNER")"
     rep="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.agent == "investigator") | ($l.nodes[.key].ref // "") | select(. != "")] | last // ""' <<<"$lj")"
     [ -n "$rep" ] && [ -f "$rep" ] || return 0
     while IFS=$'\t' read -r who pat kind title why tl; do
@@ -1165,7 +1172,7 @@ action_items() {
 # lines after it are the detail: one line per entry, the kept branch, the build output.
 close_question() {
     local lj="$1" n k sum wt detail
-    n="$(jq -r .lane <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE"
     k="$(jq '[(.owned // [])[] | select(.status == "owned")] | length' <<<"$lj")"
     sum="$(jq -r '[(.owned // [])[] | select(.status == "owned")] as $o
         | def c($k; $one; $many): ([$o[] | select(.kind == $k)] | length) as $x
@@ -1197,9 +1204,9 @@ ci_hold() {
     local r="$1" lj="$2" pj sess repo="$1" tag
     jq -e "$STATE_JQ"' (. as $l | all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) or ($l | over($n)))) and (.facts.pr.state // "") == "OPEN" and (.facts.pr.error // "") == ""' >/dev/null 2>&1 <<<"$lj" || return 0
     pj="$(jq -c '.facts.pr + {statusCheckRollup: ((.facts.pr.checks // []) as $c | if ($c | length) > 0 then $c else (.facts.pr.statusCheckRollup // []) end)}' <<<"$lj")"
-    sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
+    sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
     CI_NO_GH=""; [ "$no_gh" -eq 0 ] || CI_NO_GH=1
-    ci_verdict "$pj" "$sess" "$repo" "$(jq -r .lane <<<"$lj")" 2>/dev/null || return 0
+    ci_verdict "$pj" "$sess" "$repo" "$(lane_fields "$lj"; printf '%s' "$LF_LANE")" 2>/dev/null || return 0
     [ -n "$CI_FAILED" ] || return 0
     [ "$CI_RUNNING" -eq 0 ] || [ "$(jq -r '.pattern // ""' <<<"$lj")" != hotfix ] || return 0
     tag="(PR #$(jq -r '.facts.pr.number // "?"' <<<"$lj"), head $(jq -r '.facts.pr.headRefOid // "?" | .[0:7]' <<<"$lj"))"
@@ -1213,7 +1220,7 @@ ci_hold() {
 # stale (item 3): one DO line per tick, and its heartbeat's "stale" names the newer head for the view
 gate_stale() {
     local r="$1" lj="$2" n prh node hbf gh
-    n="$(jq -r .lane <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE"
     prh="$(jq -r 'if (.facts.pr.state // "") == "OPEN" then .facts.pr.headRefOid // "" else "" end' <<<"$lj")"
     for node in $(jq -r '. as $l | (.graph // {}) | to_entries[] | select((.value.gate // "") != "" and ($l.nodes[.key].status // "") == "running") | .key' <<<"$lj"); do
         hbf="$(gate_dir "$r" "$n")/$node.json"
@@ -1312,7 +1319,7 @@ reconcile() {
     fi
     while [ "$moves" -lt 6 ]; do
         lj="$(read_json "$f" 2>/dev/null)" || return 0
-        from="$(jq -r '.state // ""' <<<"$lj")"
+        lane_fields "$lj"; from="$LF_STATE"
         to="$(target "$lj" "$c" "$ve")"
         [ -n "$to" ] && [ "$to" != "$from" ] || break
         if [ "$c" -eq 1 ]; then
@@ -1461,18 +1468,22 @@ over_budget() { [ $((SECONDS - ${TICK_T0:-$SECONDS})) -ge "$(( ${HERDR_GRAPH_TIC
 tick_repo() { # repo dir
     local r="$1" d="$2" f x all lanes left="" acted=0 out ticked=""
     out="$(mktemp "$d/.tick-out.XXXXXX" 2>/dev/null)" || out=/dev/stdout
+    # what the last tick saw: a lane whose inputs did not change is skipped (src/tickskip.sh)
+    skip_init "$d"
     {
         migrate_dir "$d" "$r" >/dev/null
         old_resources "$r" "$d"
         MOVED=0 RECORDED=""
         # the pull request facts from the cache (ghfacts.sh): no gh call, so every tick reads them
         gh_cache_load "$r"
+        skip_key_gh
         # the queue order once: a pull request fact changes no priority, queued_at or created
         all="$(ordered "$d")"
         while IFS= read -r f; do
-            [ -n "$f" ] && [ -f "$f" ] && own_pr "$r" "$f"
+            [ -n "$f" ] && [ -f "$f" ] && own_pr_step "$r" "$f"
         done <<<"$all"
         build "$r"
+        skip_key_view
         # a time budget per run: the next run, which the again flag starts, takes only the lanes it left
         lanes="$all"
         if [ -s "$d/.tick-next" ]; then
@@ -1483,6 +1494,8 @@ tick_repo() { # repo dir
         TICK_T0=$SECONDS acted=0
         while IFS= read -r f; do
             [ -n "$f" ] && [ -f "$f" ] || continue
+            # a lane whose inputs did not change: its last run's lines again, no budget spent
+            if lane_skip "$f"; then ticked="$ticked$(basename "$f" .yaml)"$'\n'; continue; fi
             read_json "$f" 2>/dev/null | jq -e '.state' >/dev/null 2>&1 || continue
             if [ "$acted" -gt 0 ] && over_budget; then left="$left$f"$'\n'; continue; fi
             acted=1
@@ -1518,17 +1531,42 @@ tick_repo() { # repo dir
     rm -f "$out"
 }
 
+# lane_skip FILE: 0 when the lane's tick step may be skipped (src/tickskip.sh): its last run's lines
+# are printed again
+lane_skip() {
+    local n="${1##*/}"
+    [ "${SKIP_MAX:-0}" -gt 0 ] && [ "${SKIP_SAME:-0}" -eq 1 ] && [ -n "$SKIP_G" ] || return 1
+    skip_hit "${n%.yaml}.tick" "$SKIP_G.$(skip_sum "$1")"
+}
+
+# own_pr_step REPO FILE: own_pr, skipped while the lane file, the GitHub facts cache and every watched
+# file are what they were at its last run that wrote nothing (src/tickskip.sh)
+own_pr_step() {
+    local f="$2" n k pre o
+    n="${f##*/}" n="${n%.yaml}"
+    if [ "${SKIP_MAX:-0}" -le 0 ] || [ -z "$SKIP_GH" ]; then own_pr "$@"; return 0; fi
+    pre="$(skip_sum "$f")"
+    k="$SKIP_GH.$pre"
+    skip_hit "$n.pr" "$k" && return 0
+    o="$(mktemp "${2%/*}/.lane-tick.XXXXXX" 2>/dev/null)" || { own_pr "$@"; return 0; }
+    own_pr "$@" >"$o"
+    cat "$o"
+    if [ "$(skip_sum "$f")" = "$pre" ]; then skip_store "$n.pr" "$k" "$o"; else skip_drop "$n.pr"; fi
+    rm -f "$o"
+}
+
 # lane_tick REPO DIR FILE: one open lane's reconcile, so that the engine never stops for a lane: it
 # runs in a subshell (an error in it ends that lane's step, never the tick) for at most
 # HERDR_GRAPH_LANE_BUDGET seconds (45); past it the step and what it started are stopped, and a DO
 # line (an event, notify.sh do) says why. The next lanes go on in the same tick either way.
 lane_tick() {
-    local r="$1" d="$2" f="$3" n o rc pid dog lim
+    local r="$1" d="$2" f="$3" n o rc pid dog lim pre
     n="$(basename "$f" .yaml)"
     lim="${HERDR_GRAPH_LANE_BUDGET:-45}"
     case "$lim" in '' | *[!0-9]* | 0) lim=45 ;; esac
     o="$(mktemp "$d/.lane-tick.XXXXXX" 2>/dev/null)" || { reconcile "$r" "$d" "$f" 0; return 0; }
     rm -f "$o.late"
+    pre="$(skip_sum "$f")"
     # the step's own MOVED and RECORDED come back through its output: a subshell keeps none of them
     # shellcheck disable=SC2030
     ( MOVED=0 RECORDED=""
@@ -1542,7 +1580,8 @@ lane_tick() {
     wait "$pid"; rc=$?
     kill_tree "$dog"
     wait "$dog" 2>/dev/null
-    grep -v $'^\037' "$o"
+    grep -v $'^\037' "$o" >"$o.lines"
+    cat "$o.lines"
     ! grep -q $'^\037MOVED 1' "$o" || MOVED=1
     # shellcheck disable=SC2031
     RECORDED="$RECORDED $(grep $'^\037RECORDED ' "$o" | cut -d' ' -f2-)"
@@ -1552,7 +1591,15 @@ lane_tick() {
     elif ! grep -q $'^\037MOVED' "$o"; then
         printf 'DO %s look; why: its tick step failed (exit %s); the other lanes went on (engine.sh why --lane %s)\n' "$n" "$rc" "$n"
     fi
-    rm -f "$o" "$o.late"
+    # a step that moved nothing, recorded nothing, ended in time and left its lane file as it was:
+    # the next tick may print its lines again while nothing it reads changes (src/tickskip.sh)
+    if [ ! -f "$o.late" ] && grep -q $'^\037MOVED 0' "$o" && [ -z "$(grep $'^\037RECORDED ' "$o" | cut -d' ' -f2- | tr -d ' ')" ] &&
+        [ "$(skip_sum "$f")" = "$pre" ]; then
+        skip_store "$n.tick" "$SKIP_G.$pre" "$o.lines"
+    else
+        skip_drop "$n.tick"
+    fi
+    rm -f "$o" "$o.late" "$o.lines"
 }
 
 # E.9 The timer, one process per user: a tick every HERDR_GRAPH_TICK_EVERY seconds (60). It ends
@@ -2259,7 +2306,7 @@ env_url() {
 start_ready() {
     local r="$1" f="$2" n lj line node type rest sess pid again=0 pane out gponly
     lj="$(read_json "$f" 2>/dev/null)" || return 0
-    n="$(jq -r .lane <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE"
     # a claim whose starter died is cleared (the stale rule of E.9)
     # (pid 0 or none names no process: kill -0 0 signals the whole group and always succeeds)
     for node in $(jq -r '.nodes | to_entries[] | select(.value.status == "starting") | .key' <<<"$lj"); do
@@ -2312,7 +2359,7 @@ start_ready() {
         # skipped by the setting at the moment it would start (item 21)
         if [ "$type" = gate ] || { [ "$type" = agent ] && jq -e --arg n "$node" "$STATE_JQ"' (.graph[$n].agent // "") as $a
                 | ($a | IN("reviewer", "pr-reviewer")) or ($a == "poster" and post_of($n) != null)' >/dev/null 2>&1 <<<"$lj"; }; then
-            if [ -z "${sess:-}" ]; then sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"; fi
+            if [ -z "${sess:-}" ]; then sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"; fi
             if gp_none "$sess" "$r" "$n"; then
                 if lane_sh node --repo "$r" --lane "$n" --node "$node" --status skipped --by setting --text "gate-policy none" >/dev/null 2>&1; then
                     printf 'DID %s %s %s skipped (gate-policy none)\n' "$n" "$type" "$node"; MOVED=1 again=1
@@ -2340,7 +2387,7 @@ start_ready() {
         gate)
             # the gates setting is off for the lane (src/afk.sh gates_state): skipped by the setting,
             # never started; merge.sh counts that skip as passed and says "(gates off)"
-            if [ -z "${sess:-}" ]; then sess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"; fi
+            if [ -z "${sess:-}" ]; then sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"; fi
             case "$(gates_state "$sess" "$r" "$n")" in off*)
                 if lane_sh node --repo "$r" --lane "$n" --node "$node" --status skipped --by setting --text "gates off" >/dev/null 2>&1; then
                     printf 'DID %s gate %s skipped (gates off)\n' "$n" "$node"; MOVED=1 again=1
@@ -2407,7 +2454,7 @@ gate_tab() {
 fail_route() {
     local r="$1" f="$2" lj n node to rev agent ref other edge
     lj="$(read_json "$f" 2>/dev/null)" || return 0
-    n="$(jq -r .lane <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE"
     while IFS=$'\x1f' read -r node to rev agent ref other; do
         [ -n "$node" ] || continue
         edge="has no retry edge"
@@ -2495,7 +2542,7 @@ land() {
 # moves time forward without a real sleep (default 0).
 steer() { # REPO LANE-JSON STATE: the safe action for a known cause, or nothing
     local r="$1" lj="$2" st="$3" n e g gf log code dir cmd vs
-    n="$(jq -r .lane <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE"
     case "$st" in landable | merged)
         e="$(jq -r '.facts.pr.error // ""' <<<"$lj")"
         [ -z "$e" ] || { printf 'refresh the GitHub facts: engine.sh facts --refresh --lane %s (PR facts unknown: %s)' "$n" "$e"; return 0; } ;;
@@ -2519,7 +2566,7 @@ agent_status_of() { # agent name -> its Herdr status (working, idle, done, block
 stuck() {
     local r="$1" f="$2" st="$3" n lj lim plan ast
     lj="$(read_json "$f" 2>/dev/null)" || return 0
-    n="$(jq -r .lane <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE"
     lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600, monitor: 3600, feedback: 1800}
         + ($e | split(",") | map(select(contains("=")) | split("=") | {(.[0]): (.[1] | tonumber)}) | add // {})')"
     # a monitor node is watching: its agent waits between checks (Herdr may show it done or working),
@@ -2544,7 +2591,7 @@ stuck() {
     # recorded, so auto-done goes on without a question.
     if [ "$st" = merged ]; then
         local fsess fsince fleft
-        fsess="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")"
+        fsess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
         if bash "$HERE/feedback.sh" due --lane "$n" --session "$fsess" >/dev/null 2>&1; then
             fsince="$(jq -r '.state_since // "" | try fromdate catch 0' <<<"$lj")"
             fleft=$(( $(jq -r '.feedback' <<<"$lim") - ($(date +%s) + skew - ${fsince:-0}) ))
@@ -2650,7 +2697,7 @@ stuck() {
 stuck_monitor() {
     local r="$1" lj="$2" st="$3" lim="$4" n node agent out mt=0 skew="${HERDR_GRAPH_TEST_SKEW:-0}" kind a
     case "$skew" in "" | *[!0-9]*) skew=0 ;; esac
-    n="$(jq -r .lane <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE"
     node="$(jq -r '. as $l | [(.graph // {}) | keys_unsorted[] | select(($l.nodes[.].status // "") == "running")][0] // ""' <<<"$lj")"
     [ -n "$node" ] || return 0
     agent="$(jq -r --arg n "$node" '.nodes[$n].agent // ""' <<<"$lj")"
@@ -2686,7 +2733,7 @@ stuck_monitor() {
 hold_release() {
     local r="$1" d="$2" f="$3" lj n ul up met="" xf
     lj="$(read_json "$f" 2>/dev/null)" || return 0
-    n="$(jq -r .lane <<<"$lj")"
+    lane_fields "$lj"; n="$LF_LANE"
     ul="$(jq -r '.paused.until.lane // ""' <<<"$lj")" up="$(jq -r '.paused.until.pr // ""' <<<"$lj")"
     [ -n "$ul$up" ] || return 0
     ! jq -e 'any((.questions // [])[]; .kind == "hold-release" and .answer == null)' >/dev/null <<<"$lj" || return 0
@@ -2723,7 +2770,7 @@ worktree_kept() { # repo lane-json path -> a reason, or nothing
         n="$(git -C "$wt" rev-list --count HEAD --not --exclude="$br" --branches --remotes 2>/dev/null || echo 0)"
     fi
     [ "${n:-0}" -eq 0 ] || { echo "$n commit(s) not pushed"; return; }
-    other="$(for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] || continue; [ "$(basename "$f" .yaml)" != "$(jq -r .lane <<<"$lj")" ] || continue
+    other="$(for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] || continue; [ "$(basename "$f" .yaml)" != "$(lane_fields "$lj"; printf '%s' "$LF_LANE")" ] || continue
         P="$wt" yq -e '(.owned // [])[] | select(.path == strenv(P) and .status == "owned")' "$f" >/dev/null 2>&1 && basename "$f" .yaml; done | head -1)"
     [ -z "$other" ] || echo "lane $other records the same checkout"
 }
@@ -2970,7 +3017,7 @@ close_lane() {
     elif [ "${CLOSE_PERM:-}" = "close-on-merge on" ]; then
         perm="$CLOSE_PERM"; lane_sh note --repo "$r" --lane "$n" --text "close: close-on-merge on (the PR merged, nothing planned after it)" >/dev/null
     else
-        case "$(toggle_state autoclose "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$n")" in
+        case "$(toggle_state autoclose "$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")" "$r" "$n")" in
             "on "*) perm="auto-close on"; lane_sh note --repo "$r" --lane "$n" --text "close: auto-close on" >/dev/null ;;
             *) die "NOT CLOSED: auto-close is off for lane $n; ask the user, then engine.sh close --yes" 6 ;;
         esac

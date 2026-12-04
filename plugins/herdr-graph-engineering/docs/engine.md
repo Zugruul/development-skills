@@ -25,6 +25,8 @@ The tick runs after every event and on a one-minute timer (`engine.sh loop`). He
 
 The timer runs only the newest copy of the plugin. Each copy (a checkout, the Herdr install, the cache of each client) records itself in the state file `copies` when it ticks. A timer of an older copy, or of a removed copy, hands over to the newest copy that it knows. When no copy is left, it ends and frees its lock. `loop.log` names the copy that started the timer and the command that asked for it. A watchdog stops a loop child that hangs: `herdr agent list` after 10 s, `ghfacts.sh fetch` after 60 s, a tick after its budget plus 75 s.
 
+A tick skips a lane whose inputs did not change since its last full run, and prints the lines of that run again. The inputs are the lane file, the view, the GitHub facts cache, the `HERDR_GRAPH_*` settings and the watched files (the other files of the lane folder, the git refs, the state folder and the config folder). A lane runs fully again at least every `HERDR_GRAPH_TICK_SKIP_MAX` seconds (300). Thus a rule that waits for time fires at most 300 s later. `HERDR_GRAPH_TICK_SKIP_MAX=0` turns the skip off. A tick of 50 unchanged lanes takes about 2 s and 4 `jq` starts per lane (before: about 18 s and 66 `jq` starts per lane).
+
 The engine writes `view.json`. The readers (`status.sh`, the panel, `resume.sh`) read it. `engine.sh replaces` the scripts that an orchestrator kept outside the repository to land, bump, merge or loop over lanes. You need none of them.
 
 Old plugin versions are sunset: update every client. Auto-update updates all four: Claude Code, Herdr, Codex and OpenCode. `engine.sh migrate` converts each old lane file one time.
