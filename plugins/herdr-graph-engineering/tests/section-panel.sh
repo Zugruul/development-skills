@@ -78,6 +78,36 @@ pst '{"agents":{"g":{"name":"graph","pane_id":"w1:p1","tab_id":"w1:t1","workspac
 pg panel-action restore >/dev/null
 check "restore reopens the panel next to the orchestrator" "panel w1:p1" "$(sj '"\(.opened[0].entrypoint) \(.opened[0].target)"')"
 
+echo "== panel: a stale panel shell after a Herdr restart =="
+# Herdr restores the panel pane as a plain shell: label Graph, the plugin folder as cwd, no title
+P_ROOT="$(cd "$PLUGIN" && pwd)"
+STALE="{\"pane_id\":\"w1:p2\",\"tab_id\":\"w1:t1\",\"label\":\"Graph\",\"cwd\":\"$P_ROOT\",\"terminal_id\":\"term_new\"}"
+pst "{\"agents\":{\"g\":{\"name\":\"graph\",\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\",\"agent\":\"claude\",\"agent_status\":\"idle\"}},\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},$STALE]}"
+out="$(P_TAB=w1:t1 pg panel-action toggle)"
+check "toggle with a stale panel shell opens the panel" "PANEL OPEN" "$out"
+check "toggle replaces the stale shell in place: one panel, split from it" '["w1:p2"]' "$(jq -c '[.opened[].target]' "$P_TMP/state.json")"
+check "toggle closes the stale shell" '["w1:p2"]' "$(jq -c .panes_closed "$P_TMP/state.json")"
+# the orchestrator came back without its name (Herdr 0.9.5): restore still replaces the stale shell
+pst "{\"agents\":{\"g\":{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\",\"agent\":\"claude\",\"agent_status\":\"idle\"}},\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},$STALE]}"
+pg panel-action restore >/dev/null
+check "restore replaces a stale shell without a named orchestrator" '["w1:p2"]' "$(jq -c '[.opened[].target]' "$P_TMP/state.json")"
+check "restore closes the stale shell" '["w1:p2"]' "$(jq -c .panes_closed "$P_TMP/state.json")"
+pst "{\"agents\":{\"g\":{\"name\":\"graph\",\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\",\"agent\":\"claude\",\"agent_status\":\"idle\"}},\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},$STALE]}"
+pg panel-action restore >/dev/null
+check "restore with the orchestrator named: the stale shell becomes the one panel" '["w1:p2"]' "$(jq -c '[.opened[].target]' "$P_TMP/state.json")"
+# a user shell with the label alone or the cwd alone, and a live panel, are never closed
+USERS="{\"pane_id\":\"w1:p3\",\"tab_id\":\"w1:t1\",\"label\":\"Graph\",\"cwd\":\"/home/u\"},{\"pane_id\":\"w1:p4\",\"tab_id\":\"w1:t1\",\"cwd\":\"$P_ROOT\"}"
+pst "{\"agents\":{\"g\":{\"name\":\"graph\",\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\",\"agent\":\"claude\",\"agent_status\":\"idle\"}},\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},$USERS]}"
+pg panel-action restore >/dev/null
+check "restore never closes a user shell with only the label or only the cwd" "null" "$(jq -c .panes_closed "$P_TMP/state.json")"
+check "and opens the panel next to the orchestrator" '["w1:p1"]' "$(jq -c '[.opened[].target]' "$P_TMP/state.json")"
+pst "{\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},$USERS]}"
+P_TAB=w1:t1 pg panel-action toggle >/dev/null
+check "toggle never closes a user shell with only the label or only the cwd" "null" "$(jq -c .panes_closed "$P_TMP/state.json")"
+pst "{\"pane_list\":[{\"pane_id\":\"w1:p5\",\"tab_id\":\"w1:t1\",\"label\":\"Graph\",\"cwd\":\"$P_ROOT\",\"terminal_title_stripped\":\"herdr-graph-panel\"}]}"
+pg panel-action restore >/dev/null
+check "a live panel (its title) is not taken for a stale shell" "null null" "$(jq -c '[.panes_closed, .opened] | map(tostring) | join(" ")' -r "$P_TMP/state.json")"
+
 echo "== panel: actions read the cached view, never run a tick =="
 # a copy of the scripts whose engine.sh marks every tick, then runs the real one
 P_SC="$P_TMP/scripts-copy"
