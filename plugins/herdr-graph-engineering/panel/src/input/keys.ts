@@ -112,7 +112,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['o', 'open the pull request'],
   ['r', 'refresh now'],
   ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you; [send]: type its prompt (no Enter)'],
-  ['x', 'dismiss a NEEDS YOU title · close a DONE / clear a CLOSED lane · move a monitor to closed (MONITORING or DONE; its button [x move to closed]), after a yes'],
+  ['x', 'dismiss a NEEDS YOU title · move a DONE lane to closed / clear a CLOSED lane · move a monitor to closed (MONITORING or DONE; its button [x move to closed]), after a yes'],
   ['S', 'stop → done: a MONITORING lane writes its final report, then moves to DONE (open questions stay); a click on its S or its [S stop → done] button too'],
   ['z', 'narrow pane: the detail takes the whole pane, or gives the list back'],
   ['t', 'graph tab: the lane flow map or the time view (run bars, lane states and post-PR steps on one axis, │ now), remembered · report tab: the outline · observability tab: the timeline sub-tab'],

@@ -672,7 +672,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
         return [{...state, popup: {kind: 'confirm', key: laneKey(lane), verb: 'close-monitor', questions: openRequests(lane).length}}, null];
       }
       if (!lane || !(lane.section === 'done' || lane.section === 'closed')) {
-        return [{...state, message: 'x closes a DONE or CLOSED lane'}, null];
+        return [{...state, message: 'x moves a DONE lane to CLOSED'}, null];
       }
       return [{...state, popup: {kind: 'confirm', key: laneKey(lane), verb: lane.section === 'closed' ? 'clear' : 'close'}}, null];
     case 'help': return [{...state, popup: {kind: 'help', scroll: 0}}, null];

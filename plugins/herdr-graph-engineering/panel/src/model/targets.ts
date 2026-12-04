@@ -171,12 +171,11 @@ function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outco
   if (focusTarget(lane)) out.push({text: marked('f focus', [`focus:${key}`], pending, outcomes), intent: {type: 'goTo'}});
   const pr = lane.prs[0];
   if (pr) out.push({text: marked('o PR', [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}});
-  // a monitor moves between MONITORING, DONE and CLOSED: its buttons name the move, never "close"
-  // (which reads like closing the view); x works from MONITORING, DONE and NEEDS YOU
+  // a monitor moves between MONITORING, DONE and CLOSED: S names its move; x moves it (from MONITORING,
+  // DONE or NEEDS YOU) or a DONE or CLOSED lane to closed. No button reads like closing the view
   const monitor = closableMonitor(lane);
   if (monitor && lane.state === 'monitoring') out.push({text: marked('S stop → done', [`stop:${key}`], pending, outcomes), intent: {type: 'stopMonitor'}});
-  if (monitor) out.push({text: marked('x move to closed', [`close:${key}`], pending, outcomes), intent: {type: 'close'}});
-  else if (lane.section === 'done' || lane.section === 'closed') out.push({text: marked('x close', [`close:${key}`], pending, outcomes), intent: {type: 'close'}});
+  if (monitor || lane.section === 'done' || lane.section === 'closed') out.push({text: marked('x move to closed', [`close:${key}`], pending, outcomes), intent: {type: 'close'}});
   if (narrow) out.push({text: form === 'long' ? '[z zoom]' : form === 'short' ? '[z]' : 'z', intent: {type: 'zoom'}});
   return out;
 }
@@ -377,7 +376,7 @@ export function popupButtons(popup: Popup): Button[] {
     case 'answer': return popup.sending ? [{text: '[Esc hide]', intent: {type: 'back'}}] : [{text: '[Enter send]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'pick': return [{text: '[Enter answer]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'outline': return [{text: '[Enter jump]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
-    case 'rounds': return [{text: '[Enter open lane history]', intent: {type: 'submit'}}, {text: '[Esc close]', intent: {type: 'back'}}];
+    case 'rounds': return [{text: '[Enter open lane history]', intent: {type: 'submit'}}, {text: '[Esc back]', intent: {type: 'back'}}];
     default: return [];
   }
 }
