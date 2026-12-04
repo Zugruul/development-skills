@@ -273,17 +273,18 @@ for e in "targets --set mt1,w2" "until --set merged" "report-now"; do
 done
 echo "== monitoring: restart of a paused DONE monitor clears the pause, so a new run starts =="
 for e in "restart" "targets --set mt1,w2" "until --set merged" "report-now"; do
-    mlane mpd monitor --input targets="mt1"
-    mfix_done mpd
-    ms engine pause --repo "$M_REPO" --lane mpd --text "hold it" >/dev/null 2>&1
-    check "the DONE monitor is paused (fixture)" "hold it" "$(ml mpd .paused.text)"
+    M_I=$((${M_I:-0} + 1)); M_PD="mpd$M_I"
+    mlane "$M_PD" monitor --input targets="mt1"
+    mfix_done "$M_PD"
+    ms engine pause --repo "$M_REPO" --lane "$M_PD" --text "hold it" >/dev/null 2>&1
+    check "the DONE monitor is paused (fixture)" "hold it" "$(ml "$M_PD" .paused.text)"
     # shellcheck disable=SC2086
-    ms monitor $e --repo "$M_REPO" --monitor mpd >/dev/null 2>&1
-    check "monitor.sh ${e%% *} on a paused DONE lane: MONITORING" "monitoring" "$(ml mpd .state)"
-    check "monitor.sh ${e%% *} on a paused DONE lane: not paused" "null" "$(ml mpd .paused)"
-    ms engine tick --repo "$M_REPO" --lane mpd --wait >/dev/null 2>&1
-    check "monitor.sh ${e%% *} on a paused DONE lane: a new run starts" "running" "$(ml mpd .nodes.monitor.status)"
-    rm -f "$M_DIR/mpd.yaml"
+    ms monitor $e --repo "$M_REPO" --monitor "$M_PD" >/dev/null 2>&1
+    check "monitor.sh ${e%% *} on a paused DONE lane: MONITORING" "monitoring" "$(ml "$M_PD" .state)"
+    check "monitor.sh ${e%% *} on a paused DONE lane: not paused" "null" "$(ml "$M_PD" .paused)"
+    ms engine tick --repo "$M_REPO" --lane "$M_PD" --wait >/dev/null 2>&1
+    check "monitor.sh ${e%% *} on a paused DONE lane: a new run starts" "running" "$(ml "$M_PD" .nodes.monitor.status)"
+    rm -f "$M_DIR/$M_PD.yaml"
 done
 check "until --set sets the condition" "UNTIL mtm merged" "$(ms monitor until --repo "$M_REPO" --monitor mtm --set merged 2>&1)"
 

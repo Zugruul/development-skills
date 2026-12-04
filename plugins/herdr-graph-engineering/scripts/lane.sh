@@ -1250,7 +1250,7 @@ restore)
 restart)
     # monitor.sh restart, targets --set, until --set, report-now on a DONE monitor lane: DONE ->
     # MONITORING in one update under the lane lock (no marker, no order of two writes): the new
-    # targets or until, the stop cleared, the monitor node waiting with its old run closed (a late
+    # targets or until, the stop and any pause cleared, the monitor node waiting with its old run closed (a late
     # result of it is refused: report.sh NOT CURRENT), the open close question withdrawn, the state.
     # The engine then starts a new run (start_ready). Only monitor.sh calls it, inside a tick.
     need_lane
@@ -1268,7 +1268,8 @@ restart)
               | (if $ot != "" then .graph |= map_values(if ((.brief // null) | type) == "string" then .brief |= (split($ot) | join($t)) else . end) else . end) else . end)
         | (if $u != "" then .inputs.until = $u
               | .graph |= map_values(if ((.brief // null) | type) == "string" then .brief |= (if $ou != "" and contains("Until: " + $ou) then (split("Until: " + $ou) | join("Until: " + $u)) else (split("Until: none") | join("Until: " + $u)) end) else . end) else . end)
-        | del(.stop)
+        # a restart by the user is an order to watch again: a pause (also one set while DONE) ends
+        | del(.stop) | del(.paused)
         | . as $l | .nodes |= with_entries(if ($l.graph[.key].agent // "") == "monitor" then
               .value |= ((if (.run // "") != "" then .closed_runs = (((.closed_runs // []) + [.run]) | unique) else . end)
                   | .status = "waiting" | del(.result, .ref, .exit, .claim)) else . end)
