@@ -141,6 +141,9 @@ for s in 'cmd ${args[@]+"${args[@]}"}' 'echo "${#a[@]}" "${!a[@]}" "$@"' '# "${a
 done
 found="$(find "$PLUGIN/scripts" -type f -name '*.sh' -print0 | while IFS= read -r -d '' f; do unguarded /dev/null "$f"; done)"
 check_eq "no unguarded array expansion in the scripts (bash 3.2 with set -u)" "" "$found"
+# the panel's node test checks the same limit (review-r4.test.tsx); this one runs without node
+orch_bytes="$(wc -c <"$PLUGIN/skills/orchestrate/SKILL.md" | tr -d ' ')"
+check_rc "orchestrate SKILL.md is under 25000 bytes (it is $orch_bytes)" 0 "$([ "$orch_bytes" -lt 25000 ] && echo 0 || echo 1)"
 # F15: bash 3.2 has no BASHPID; self_pid (src/lockid.sh) gives a subshell's own pid there too
 # shellcheck disable=SC2016
 check_eq "BASHPID is read only by self_pid" "" "$(grep -rn 'BASHPID' "$PLUGIN/scripts" | grep -v '^[^:]*src/lockid.sh:' | grep -vE ':[0-9]+:[[:space:]]*#')"
