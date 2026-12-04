@@ -381,6 +381,42 @@ M_OUT="$(ms engine tick --repo "$M_REPO" --lane mpa --wait 2>&1)"
 check "its next run can start" "DO mpa start monitor" "$M_OUT"
 check "its monitor node waits for it" "waiting" "$(ml mpa .nodes.monitor.status)"
 
+echo "== monitoring: the user's done (engine.sh done) ends a queued or an old monitor, never a merge =="
+mlane mqd monitor --input targets="mt1"
+yq -i '.state = "queued"' "$M_DIR/mqd.yaml"
+M_OUT="$(ms engine done --repo "$M_REPO" --lane mqd --yes --text "turned off" 2>&1)"
+check "a queued monitor: DONE on the user's word" "DONE mqd" "$M_OUT"
+check "it is done" "done" "$(ml mqd .state)"
+mlane mwd monitor --input targets="mt1"
+yq -i '.state = "working"' "$M_DIR/mwd.yaml"
+ms engine done --repo "$M_REPO" --lane mwd --yes --text "not needed" >/dev/null 2>&1
+check "an old working monitor: DONE on the user's word" "done" "$(ml mwd .state)"
+mlane mmd monitor --input targets="mt1"
+mw set --lane mmd --key user_done --value "x"
+check_rc "the user's done never opens a move to merged" 6 "$(mt transition --lane mmd --to merged --reason x >/dev/null; echo $?)"
+check_rc "nor to working" 6 "$(mt transition --lane mmd --to working --reason x >/dev/null; echo $?)"
+# a move refused under the lock (the state changed after the read): no user_done is left behind
+M_YQ2="$M_TMP/yqbin2" && mkdir -p "$M_YQ2"
+cat >"$M_YQ2/yq" <<EOF
+#!/bin/sh
+# the second read of .state while the count file exists: another writer moves the lane right after it
+if [ "\$1" = -r ] && [ "\$2" = '.state // ""' ] && [ -f "$M_TMP/count" ]; then
+    n="\$(cat "$M_TMP/count")"
+    if [ "\$n" = 2 ]; then "$M_REALYQ" "\$@"; rm -f "$M_TMP/count"; "$M_REALYQ" -i '.state = "monitoring"' "\$3"; exit 0; fi
+    echo 2 >"$M_TMP/count"
+fi
+exec "$M_REALYQ" "\$@"
+EOF
+chmod +x "$M_YQ2/yq"
+mlane mrd monitor --input targets="mt1"
+yq -i '.state = "queued"' "$M_DIR/mrd.yaml"
+echo 1 >"$M_TMP/count"
+M_OUT="$(cd "$M_REPO" && env -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$M_TMP/config" PATH="$M_YQ2:$FIX/stub-herdr:$M_BIN:$PATH" HERDR_STUB_DIR="$M_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_ENV=1 bash "$PLUGIN/scripts/engine.sh" done --repo "$M_REPO" --lane mrd --yes --text "off" 2>&1)"; M_RC=$?
+rm -f "$M_TMP/count"
+check_rc "a done refused under the lock fails" 6 "$M_RC"
+check "it says the state changed" "CHANGED" "$M_OUT"
+check_eq "no partial user_done is left" "" "$(ml mrd '.user_done // ""')"
+
 echo "== monitoring: the view and the text status =="
 ms lane new --repo "$M_REPO" --lane mtt --pattern monitor --idea x --owner graph --input targets="mt1" --input until="mt1=time 2999-01-01T00:00:00Z" >/dev/null 2>&1
 ms engine tick --repo "$M_REPO" --wait >/dev/null 2>&1
