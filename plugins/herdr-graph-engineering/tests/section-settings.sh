@@ -18,7 +18,7 @@ for row in afk auto-merge auto-done auto-close auto-update auto-compact feedback
     check "the table has a row for $row" "| \`$row\` |" "$(cat "$ST")"
 done
 # the "repository file: yes" rows equal REPO_SETTING_KEYS (test 12, table check)
-yes="$(grep -E '^\| `[a-z-]+` \|' "$ST" | awk -F'|' '{gsub(/[ `]/, "", $2); gsub(/ /, "", $6); if ($6 == "yes") print $2}' | sort | tr '\n' ' ')"
+yes="$(grep -E '^\| `[a-z_-]+` \|' "$ST" | awk -F'|' '{gsub(/[ `]/, "", $2); gsub(/ /, "", $6); if ($6 == "yes") print $2}' | sort | tr '\n' ' ')"
 keys="$(sed -n 's/^REPO_SETTING_KEYS="\(.*\)"$/\1/p' "$PLUGIN/scripts/src/common.sh" | tr ' ' '\n' | sort | tr '\n' ' ')"
 check "the repository-file column equals REPO_SETTING_KEYS" "[$keys]" "[$yes]"
 check "every setting is set through one command" 'session.sh" setting' "$(cat "$ST")"
