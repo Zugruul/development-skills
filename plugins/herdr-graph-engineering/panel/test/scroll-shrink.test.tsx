@@ -98,3 +98,29 @@ test('mounted: scrolled to the bottom, [collapse] of every group (-) never draws
     app.unmount();
   }
 });
+
+test('content shrinks under an offset near the end: the offset clamps, no blank rows under hidden rows', () => {
+  const H = 20;
+  const big = ctxFor(INITIAL, FIXTURE, H);
+  const [bottom] = update(INITIAL, {type: 'wheel', lines: 999}, big);
+  assert.equal(bottom.scroll, big.rows.length - H, 'the wheel stops at the last row: no blank room');
+  // short content that fits: the first row on screen is the first content row
+  const short = ctxFor(bottom, {...FIXTURE, lanes: FIXTURE.lanes.slice(0, 1)}, H);
+  assert.ok(short.rows.length <= H, `${short.rows.length} rows fit in ${H}`);
+  assert.equal(listScroll(bottom, short), 0);
+  // shorter content that still overflows: the window stays full
+  const mid = ctxFor(bottom, {...FIXTURE, lanes: FIXTURE.lanes.slice(0, 6)}, H);
+  assert.ok(mid.rows.length > H && mid.rows.length < bottom.scroll, `${mid.rows.length} rows still overflow, and end above the old offset`);
+  const top = listScroll(bottom, mid);
+  assert.equal(top, mid.rows.length - H);
+  assert.equal(mid.rows.slice(top, top + H).length, H, 'no blank row under the last row');
+});
+
+test('the viewport grows under an offset near the end: the offset clamps, no blank rows under hidden rows', () => {
+  const small = ctxFor(INITIAL, FIXTURE, 8);
+  const [bottom] = update(INITIAL, {type: 'wheel', lines: 999}, small);
+  const total = small.rows.length;
+  assert.equal(listScroll(bottom, ctxFor(bottom, FIXTURE, total + 10)), 0, 'all rows fit: the first content row is first');
+  const taller = ctxFor(bottom, FIXTURE, total - 2);
+  assert.equal(listScroll(bottom, taller), 2, 'the window ends at the last row');
+});

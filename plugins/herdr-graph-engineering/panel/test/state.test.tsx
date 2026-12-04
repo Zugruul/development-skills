@@ -67,12 +67,12 @@ test('fold keeps the cursor on the lane head when its child row goes away', () =
   assert.equal(b.cursorId, 'L/work/example-app#checkout-retry', 'the cursor is on the lane head');
 });
 
-test('the wheel scrolls three lines a notch and stops at the end room', () => {
+test('the wheel scrolls three lines a notch and stops at the last row', () => {
   const s = run(INITIAL, {type: 'wheel', lines: 2});
   assert.equal(s.scroll, 6);
   const far = run(INITIAL, {type: 'wheel', lines: 1000});
   const ctx = ctxFor(far);
-  assert.equal(far.scroll, ctx.rows.length + Math.ceil(ctx.listHeight * 0.3) - ctx.listHeight);
+  assert.equal(far.scroll, ctx.rows.length - ctx.listHeight);
 });
 
 test('keys: letters act in the list, but are text in a field', () => {
