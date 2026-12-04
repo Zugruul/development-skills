@@ -2,7 +2,7 @@
 // intents, and draws. Data arrives from the ViewSource; nothing here spawns
 // a process or reads a file in the render path.
 
-import {Box, Text, useInput, useStdin, useStdout} from 'ink';
+import {Box, Text, useInput, useStdin, useStdout, type DOMElement} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {applyAddressed} from '../model/addressed.js';
 import {laneKey, laneSignatures} from '../model/derive.js';
@@ -33,6 +33,7 @@ import {linkHint} from '../model/lines.js';
 import {Footer} from './Footer.js';
 import {ListView} from './ListView.js';
 import {Popup} from './Popup.js';
+import {gateFrames} from './frame-gate.js';
 import {noteCause, noteFrame} from './render-log.js';
 import {color, theme} from './theme.js';
 import {useTermSize, type Size} from './useTermSize.js';
@@ -168,8 +169,16 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const needCount = view.snap.lanes.filter((l) => l.section === 'needs').length + view.snap.needs.length;
   const facts = useMemo(() => factsStatus(snap.lanes, snap.now), [snap.lanes, snap.now]);
 
+  // A commit that leaves the screen as it is draws no Ink frame (ui/frame-gate.ts): a clock tick
+  // that moves no duration, a rewrite with the same lanes. Keys, new snapshots and resizes draw.
+  const rootBox = useRef<DOMElement>(null);
+  useLayoutEffect(() => {
+    const gate = rootBox.current ? gateFrames(rootBox.current) : null;
+    return () => gate?.remove();
+  }, []);
+
   return (
-    <Box flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
+    <Box ref={rootBox} flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
       <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} />
       <Footer width={size.columns - 2} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing}
