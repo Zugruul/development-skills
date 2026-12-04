@@ -89,10 +89,12 @@ line)
     jq -r '
         (map(select(.section == "needs"))) as $n
         | (map(select(.section | IN("planning", "working", "reviewing", "merged", "paused"))) | length) as $w
+        | (map(select(.section == "monitoring")) | length) as $mo
         | (map(select(.section == "done")) | length) as $d
         | (map(select(.section == "landable")) | length) as $m
         | if length == 0 then "graph: no lanes"
           else [ (if ($n | length) > 0 then "🔴 \($n | length) \($n[0].lane)" else empty end),
+                 (if $mo > 0 then "◉ \($mo) monitoring" else empty end),
                  (if $w > 0 then "🟡 \($w)" else empty end), (if $m > 0 then "🔵 \($m)" else empty end),
                  (if $d > 0 then "🟢 \($d)" else empty end) ] | join("  ") end' <<<"$open_view" ;;
 text)
@@ -112,7 +114,15 @@ text)
                 " · checks " + ([.checks[] | "\(.name // .context // "?")" + (((.conclusion // "") | if . == "" then null else . end) // ((.status // "") | if . == "" then null else . end) // (.state // "")
                     | ascii_downcase | if . != "" then " " + . else "" end)] | join(", "))
             else "" end;
-        def row: "  \(.lane)  \(.pattern)  \(chain)" + goalline
+        # a monitor lane (view.json monitor): what it watches, its last check, its open findings (the
+        # findings file), its until and the time left
+        def left: if . >= 86400 then "\(. / 86400 | floor)d \((. % 86400) / 3600 | floor)h" elif . >= 3600 then "\(. / 3600 | floor)h \((. % 3600) / 60 | floor)m" else "\(. / 60 | floor)m" end;
+        def monline: if .monitor == null then "" else .monitor as $m
+            | "\n    watching: \($m.targets) · check \(($m.last_check // "none") | sub("^[0-9-]+T"; "") | sub(":[0-9]+Z$"; ""))"
+              + " · \($m.findings_open) finding\(if $m.findings_open == 1 then "" else "s" end) · until \($m.until.text)"
+              + (if $m.until.left_s != null then " (\($m.until.left_s | left) left)" else "" end)
+              + (if $m.stopped then " · stopped by the user" else "" end) end;
+        def row: "  \(.lane)  \(.pattern)  \(chain)" + monline + goalline
                  + (if .queue != "" then "\n    \(.queue)" else "" end)
                  + (if (.waiting_merge // "") != "" then "\n    waiting to merge: \(.waiting_merge)" else "" end)
                  + (if (.error // "") != "" then "\n    \(.error)" else "" end)
@@ -126,7 +136,7 @@ text)
                  + "\n    last: \(.last)"
                  + (.prs | map("\n    pr: #\(.number) \(prword)\(checkword) \(.url)") | join(""));
         (if length == 0 then "No lanes. Give the orchestrator an idea to start one." else
-        ([["needs", "NEEDS YOU"], ["paused", "PAUSED"], ["planning", "PLANNING"], ["working", "WORKING"], ["reviewing", "REVIEWING"],
+        ([["needs", "NEEDS YOU"], ["monitoring", "MONITORING"], ["paused", "PAUSED"], ["planning", "PLANNING"], ["working", "WORKING"], ["reviewing", "REVIEWING"],
           ["landable", "LANDABLE"], ["merged", "MERGED"], ["done", "DONE"], ["not migrated", "NOT MIGRATED"]][] as [$k, $t]
          | [.[] | select(.section == $k)] | select(length > 0)
          | "\($t) (\(length))", (.[] | row))

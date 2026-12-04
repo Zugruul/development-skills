@@ -175,7 +175,7 @@ check "a new monitor lane is monitoring" "monitoring" "$(ml mo .state)"
 for s in planning working reviewing landable merged; do
     check_rc "a monitor lane never moves to $s" 6 "$(mt transition --lane mo --to "$s" --reason x >/dev/null; echo $?)"
 done
-check "it moves to done by the table" "STATE mo monitoring -> done" "$(mt transition --lane mo --to done --reason x)"
+check "it moves to done by the table" "STATE mo monitoring -> done" "$(mt transition --lane mo --to "done" --reason x)"
 check_rc "done -> monitoring is not a transition: only lane.sh restart makes it" 6 "$(mt transition --lane mo --to monitoring --reason x >/dev/null; echo $?)"
 yq -i '.state = "working"' "$M_DIR/mo.yaml"
 ms engine tick --repo "$M_REPO" --lane mo --wait >/dev/null 2>&1
@@ -201,7 +201,7 @@ EOF
 chmod +x "$M_YQ/yq"
 mlane mo2 monitor --input targets="mt1"
 : >"$M_TMP/flip"
-M_OUT="$(cd "$M_REPO" && PATH="$M_YQ:$PATH" HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" transition --lane mo2 --to done --reason x --repo "$M_REPO" 2>&1)"; M_RC=$?
+M_OUT="$(cd "$M_REPO" && PATH="$M_YQ:$PATH" HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" transition --lane mo2 --to "done" --reason x --repo "$M_REPO" 2>&1)"; M_RC=$?
 check_rc "a move whose state changed before the lock is refused" 6 "$M_RC"
 check "it names the change" "CHANGED: lane mo2 is done now, not monitoring" "$M_OUT"
 
@@ -220,6 +220,8 @@ M_REP2="$M_DIR/reports/mst-final.md"
 printf '# Monitor\n\nstopped.\n' >"$M_REP2"
 M_RUN2="$(ml mst .nodes.monitor.run)"
 ms report --repo "$M_REPO" --lane mst --node monitor --run "$M_RUN2" --result pass --ref "$M_REP2" >/dev/null 2>&1
+# the agent that reported is idle
+mstub ".agents[\"$M_AG2\"].agent_status = \"idle\""
 ms engine tick --repo "$M_REPO" --lane mst --wait >/dev/null 2>&1
 check "STOP with an open user question: DONE" "done" "$(ml mst .state)"
 check_rc "the finding question stays open" 1 "$(ml mst '[.questions[] | select(.kind == "finding" and .answer == null)] | length')"
@@ -273,6 +275,7 @@ check "until --set sets the condition" "UNTIL mtm merged" "$(ms monitor until --
 
 echo "== monitoring: CLOSE from MONITORING and from DONE; RESTORE back to MONITORING =="
 mlane mcl monitor --input targets="mt1"
+rm -rf "${M_TMP:?}/co-mcl"  # its checkout is gone: the close finds it absent
 ms engine start --repo "$M_REPO" --lane mcl --node monitor >/dev/null 2>&1
 ms monitor finding raise --repo "$M_REPO" --monitor mcl --id F1 --text "x" >/dev/null 2>&1
 check_rc "close needs --yes" 6 "$(ms monitor close --repo "$M_REPO" --monitor mcl >/dev/null 2>&1; echo $?)"
@@ -284,25 +287,30 @@ check "the script wrote the final report" "final report written by monitor.sh cl
 check "the findings file stays" "RAISED F1" "$(cat "$M_DIR/reports/mcl-findings.md")"
 check_rc "the close withdrew the open questions" 0 "$(yq -r '[.questions[] | select(.answer == null)] | length' "$M_DIR/closed/mcl.yaml")"
 mlane mcd monitor --input targets="mt1"
+rm -rf "${M_TMP:?}/co-mcd"  # its checkout is gone: the close finds it absent
 mfix_done mcd
 ms engine close --repo "$M_REPO" --lane mcd --yes >/dev/null 2>&1
 check "engine.sh close --yes closes a DONE monitor" "yes" "$([ -f "$M_DIR/closed/mcd.yaml" ] && echo yes)"
 mlane mcm monitor --input targets="mt1"
+rm -rf "${M_TMP:?}/co-mcm"  # its checkout is gone: the close finds it absent
 ms engine close --repo "$M_REPO" --lane mcm --yes >/dev/null 2>&1
 check "engine.sh close --yes closes a MONITORING monitor" "yes" "$([ -f "$M_DIR/closed/mcm.yaml" ] && echo yes)"
 ms restore --repo "$M_REPO" --lane mcd >/dev/null 2>&1
 ms engine tick --repo "$M_REPO" --lane mcd --wait >/dev/null 2>&1
 check "a restored monitor is MONITORING" "monitoring" "$(ml mcd .state)"
 check "not paused" "null" "$(ml mcd .paused)"
-check "its monitor node runs again" "running" "$(ml mcd .nodes.monitor.status)"
+check "its monitor node waits for a new run" "waiting" "$(ml mcd .nodes.monitor.status)"
+check "its old run is closed" "1-1" "$(ml mcd '.nodes.monitor.closed_runs[]')"
 
 echo "== monitoring: the view and the text status =="
+ms lane new --repo "$M_REPO" --lane mtt --pattern monitor --idea x --owner graph --input targets="mt1" --input until="mt1=time 2999-01-01T00:00:00Z" >/dev/null 2>&1
 ms engine tick --repo "$M_REPO" --wait >/dev/null 2>&1
 M_VIEW="$(jq -c '.[] | select(.lane == "mo")' "$M_DIR/view.json")"
 check "the view has the monitor's targets" "mt1" "$(jq -r '.monitor.targets' <<<"$M_VIEW")"
 check "its until" "merged-or-closed" "$(jq -r '.monitor.until.text' <<<"$M_VIEW")"
 check "its findings count" "1" "$(jq -r '.[] | select(.lane == "mst") | .monitor.findings_open' "$M_DIR/view.json")"
-check "a time until has its end" "2000-01-01T00:00:00Z" "$(jq -r '.[] | select(.lane == "mtm") | .monitor.until.ends_at' "$M_DIR/view.json")"
+check "a time until has its end" "2999-01-01T00:00:00Z" "$(jq -r '.[] | select(.lane == "mtt") | .monitor.until.ends_at' "$M_DIR/view.json")"
+check_rc "and the seconds left" 1 "$(jq -r '.[] | select(.lane == "mtt") | if .monitor.until.left_s > 0 then 1 else 0 end' "$M_DIR/view.json")"
 M_OUT="$(ms status --text --cached --repo "$M_REPO" 2>&1)"
 check "the text status has a MONITORING block" "MONITORING (" "$M_OUT"
 check "a monitor row says what it watches" "watching: mt1" "$M_OUT"

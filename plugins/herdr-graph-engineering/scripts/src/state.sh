@@ -2,13 +2,16 @@
 # src/state.sh -- sourced by the scripts one level up; not run by itself.
 # The lane states and the one transition table. engine.sh decides a move; lane.sh transition
 # checks it against this table and writes it. No other code writes .state.
-#   States: queued, planning, working, reviewing, landable, merged, done, closed.
+#   States: queued, planning, working, reviewing, landable, merged, done, closed, monitoring.
+#   monitoring: the open state of a monitor lane (pattern monitor), its only one. A monitor lane
+#           moves only between monitoring, done and closed: never planning to merged, never merged.
 #   paused: a stored user order (engine.sh pause|resume), not a state.
 #   needs:  derived, never stored: true while a question of the user's is open.
-#   shown:  closed > done > merged > needs > paused > state.
+#   shown:  closed > done > merged > needs > paused > state; a monitor lane: closed > needs > done >
+#           paused > monitoring (an open user request shows under NEEDS YOU, also when it is done).
 # shellcheck disable=SC2016,SC2034
 
-LANE_STATES="queued planning working reviewing landable merged done closed"
+LANE_STATES="queued planning working reviewing landable merged done closed monitoring"
 
 # STATE_JQ defines, for a lane file as `.`:
 #   isplan($n)       a plan or planner node, and the reviews and approvals of only that plan
@@ -17,8 +20,12 @@ LANE_STATES="queued planning working reviewing landable merged done closed"
 #   report_lane      a lane whose definition ends with a report or a posted review
 #   finished         every node done or skipped
 #   conflicting      the lane's own open pull request conflicts with its base: never landable
+#   monitor_lane     a lane of pattern monitor: its open state is monitoring
 #   node_state       the state the node facts prove: planning, working, reviewing, landable or done
+#                    (a monitor lane: monitoring or done)
 #   allowed($a; $b)  the table (plan table D): may a lane move from $a to $b
+#   stop_done        a monitor lane the user stopped (.stop) whose final report is recorded: the
+#                    engine moves it to done; it reads no questions (open ones stay open)
 #   open_user_qs     the open questions of the user's (the retry-clock advice, cleanup and
 #                    merged-early questions hold nothing)
 #   needs            open_user_qs is not empty
@@ -96,17 +103,28 @@ STATE_JQ='
     def stage_of($n): . as $l
         | if ($l.graph[$n].human != null) and (($l | deps($n)) | length) > 0 then $l | stage_of(deps($n)[0])
           elif isplan($n) then "planning" elif review_lane or isreview($n) then "reviewing" else "working" end;
+    def monitor_lane: (.pattern // "") == "monitor";
     def node_state:
         current as $cur
-        | if $cur != null then stage_of($cur)
+        | if monitor_lane then (if $cur != null then "monitoring" else "done" end)
+          elif $cur != null then stage_of($cur)
           elif report_lane then "done"
           else "landable" end;
     # queued -> the first state only through engine.sh start_queued (its start condition held)
     # plan table D. done -> closed only through engine.sh close (lane.sh transition --closed, the
     # file in closed/); closed -> a state only through a restore (.restored); done leaves by neither
     # a fact nor a reopen
+    # a monitor lane: queued -> monitoring; an old lane (planning to merged) -> monitoring once;
+    # monitoring -> done; closed -> monitoring through a restore. done -> monitoring is no move of
+    # this table: only lane.sh restart makes it, under the lane lock, as only a restore leaves closed
     def allowed($a; $b): . as $l
-        | if $a == "closed" then
+        | if monitor_lane then
+              (if $b == "monitoring" then
+                   ($a | IN("queued", "planning", "working", "reviewing", "landable", "merged"))
+                   or ($a == "closed" and ($l.restored // null) != null)
+               elif $b == "done" then $a == "monitoring"
+               else false end)
+          elif $a == "closed" then
               (if $l.restored == "done" then $b == "done"
                elif $l.restored == "open" then ($b | IN("planning", "working", "reviewing", "landable"))
                else false end)
@@ -145,8 +163,12 @@ STATE_JQ='
     # nothing of the user open (a question of theirs, an unmet extra criterion)
     def report_done: report_lane and current == null and (needs | not) and report_evidence
         and ([(.done_extra // [])[] | select(.met != true and .superseded == null and ((.dropped // false) | not))] | length) == 0;
+    def stop_done: monitor_lane and (.stop // null) != null and current == null and report_evidence;
     def shown: (.state // "working") as $s
-        | if $s == "closed" or $s == "done" or $s == "merged" then $s
+        | if monitor_lane then
+              (if $s == "closed" then $s elif needs then "needs" elif $s == "done" then $s
+               elif (.paused // null) != null then "paused" else $s end)
+          elif $s == "closed" or $s == "done" or $s == "merged" then $s
           elif (.paused // null) != null then
               (if any((.questions // [])[]; .kind == "hold-release" and .answer == null) then "needs" else "paused" end)
           elif needs then "needs" else $s end;'

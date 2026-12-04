@@ -511,10 +511,21 @@ settle_merged() { # repo file: settle, then auto-update for a merge done here or
 #   closed in the open folder (restored)                           -> done when restored done, else the facts
 #   every node finished but the lane's own pull request conflicts with its base -> working
 #   else the state of the node facts
+#   a monitor lane (src/state.sh monitor_lane) is never merged and never planning to landable:
+#     monitoring: the user stopped it and its final report is recorded (stop_done), or its report
+#                 check is met (report_done)                       -> done
+#     done, queued: no move (only lane.sh restart and engine.sh close leave done)
+#     closed in the open folder (restored)                          -> monitoring
+#     an old lane in planning to merged (made before monitoring)    -> monitoring
 target() {
     jq -r --argjson closed "$2" --argjson v "${3:-null}" "$STATE_JQ$DONE_JQ"'
         . as $l | (.state // "") as $s | def_end as $end
         | (if $closed == 1 then "closed"
+          elif monitor_lane then
+              (if $s == "monitoring" then (if stop_done or report_done then "done" else "" end)
+               elif $s == "closed" then (if (.restored // null) != null then "monitoring" else "" end)
+               elif $s | IN("planning", "working", "reviewing", "landable", "merged") then "monitoring"
+               else "" end)
           elif $s == "done" then ""
           elif $s == "queued" then ""
           elif $s == "closed" then (if .restored == "done" then "done" else node_state | if . == "done" then "landable" else . end end)
@@ -532,7 +543,11 @@ target() {
 # reason_for LANE-JSON STATE VIEW-ENTRY: one line, the fact that proves the move
 reason_for() {
     jq -r --arg to "$2" --argjson v "${3:-null}" "$STATE_JQ$DONE_JQ"'
-        if $to == "merged" then "PR #\(.facts.pr.number) merged"
+        if monitor_lane and $to == "monitoring" then
+            (if .restored != null then "restored by the user" else "a monitor lane watches its targets (MONITORING)" end)
+        elif monitor_lane and $to == "done" and (.stop // null) != null then "stopped by the user; its final report is recorded"
+        elif monitor_lane and $to == "done" then "every target met its until; its final report is recorded"
+        elif $to == "merged" then "PR #\(.facts.pr.number) merged"
         elif $to == "done" and complete then "the definition ends before the merge (pr: \(def_end)) and it is complete"
         elif .restored != null then "restored by the user"
         elif $to == "working" and conflicting then "PR conflicts with \(.facts.pr.baseRefName // "main") (PR #\(.facts.pr.number))"
@@ -680,7 +695,7 @@ start_queued() {
         lane_sh own --repo "$r" --lane "$n" --kind workspace --entry "$ent" --workspace "$ws" >/dev/null
     fi
     lane_sh set --repo "$r" --lane "$n" --key workspace --value "$ws" >/dev/null
-    first="$(jq -r "$STATE_JQ"' node_state | if IN("planning", "working", "reviewing") then . else "working" end' <<<"$lj")"
+    first="$(jq -r "$STATE_JQ"' if monitor_lane then "monitoring" else node_state | if IN("planning", "working", "reviewing") then . else "working" end end' <<<"$lj")"
     if ! out="$(lane_sh transition --repo "$r" --lane "$n" --to "$first" --reason "start condition holds: $why" --if-after "$cond" 2>&1)"; then
         # the condition changed after this tick read it: the worktree stays owned, the next tick
         # reads the new condition (and opens that worktree when it holds)
@@ -756,6 +771,17 @@ act() { # repo file
                    lane_sh withdraw --repo "$r" --lane "$n" --kind advice >/dev/null 2>&1 ;;
             esac
         else stuck "$r" "$f" "$st"; fi ;;
+    monitoring)
+        # a monitor lane watches: only what a monitor needs. Never a ready step, a merge-base line, an
+        # auto-merge branch or the generic stuck rule: it is never merged
+        [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
+        if auto_record "$r" "$f"; then if over_budget; then : >"$(lane_dir "$r")/.tick-again"; else act "$r" "$f"; fi; return 0; fi
+        monitor_final "$r" "$f"
+        start_ready "$r" "$f"
+        case "$(prune_state "$sess" "$r" "$n")" in
+            "on "*) bash "$HERE/prune.sh" --repo "$r" --lane "$n" --session "$sess" 2>/dev/null | sed -n 's/^PRUNED \([^ ]*\) /DID \1 pruned /p; s/^NOT PRUNED \([^ ]*\) /WAIT \1 not pruned: /p' ;;
+        esac
+        stuck "$r" "$f" "$st" ;;
     merged)
         # a node marked after_merge (hotfix's assert) runs first: started here, its fail asks the user
         # (fail_route); no auto-done, close or stuck release while it is not over
@@ -783,6 +809,9 @@ act() { # repo file
                printf 'WAIT %s merged; its agents stay until the user marks it done; next: dispose.sh --repo %s --lane %s, or auto-done on\n' "$n" "$r" "$n" ;;
         esac ;;
     done)
+        # a done monitor lane: a stuck question belongs to the watch, which ended (nothing is written
+        # when none is open); every other question stays open, under NEEDS YOU
+        [ "$(jq -r '.pattern // ""' <<<"$lj")" != monitor ] || lane_sh withdraw --repo "$r" --lane "$n" --kind stuck >/dev/null 2>&1 || true
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || return 0
         action_items "$r" "$f" "$sess"
         out="$(forwards "$(jq -c --arg r "$r" '.root = $r' <<<"$lj")")"
@@ -957,18 +986,20 @@ nudge_stopped() {
         | [.node, ($s[.node].agent // ""), ($s[.node].run // "")] | join("\u001f")' <<<"$ve")
 }
 
-# monitor_final REPO FILE: a monitor lane whose every target met its until (monitor.sh until) gets one
-# prompt per run for its final report (monitor.sh report-now --final, noted "final report asked");
-# its RESULT pass with the report is then recorded like a report and the lane moves to DONE
+# monitor_final REPO FILE: a monitor lane whose every target met its until (monitor.sh until), or that
+# the user stopped (.stop, monitor.sh stop), gets one prompt per run for its final report (monitor.sh
+# report-now --final, noted "final report asked"); its RESULT pass with the report is then recorded
+# like a report and the lane moves to DONE (report_done, or stop_done for a stop)
 monitor_final() {
-    local r="$1" f="$2" n out
+    local r="$1" f="$2" n out why="every target met its until"
     [ "$(yq -r '.pattern // ""' "$f" 2>/dev/null)" = monitor ] || return 0
     n="$(basename "$f" .yaml)"
-    bash "$HERE/monitor.sh" until --repo "$r" --monitor "$n" >/dev/null 2>&1 || return 0
+    if [ "$(yq -r '.stop // null' "$f" 2>/dev/null)" != null ]; then why="the user stopped it"
+    else bash "$HERE/monitor.sh" until --repo "$r" --monitor "$n" >/dev/null 2>&1 || return 0; fi
     if out="$(bash "$HERE/monitor.sh" report-now --final --repo "$r" --monitor "$n" 2>&1)"; then
-        case "$out" in ALREADY*) ;; *) printf 'DID %s every target met its until: %s\n' "$n" "$out" ;; esac
+        case "$out" in ALREADY*) ;; *) printf 'DID %s %s: %s\n' "$n" "$why" "$out" ;; esac
     else
-        printf 'WAIT %s every target met its until; the final report prompt failed: %s\n' "$n" "$(head -1 <<<"$out")"
+        printf 'WAIT %s %s; the final report prompt failed: %s\n' "$n" "$why" "$(head -1 <<<"$out")"
     fi
 }
 
@@ -2366,11 +2397,11 @@ stuck() {
     local r="$1" f="$2" st="$3" n lj lim plan ast
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(jq -r .lane <<<"$lj")"
-    lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600, monitor: 3600, feedback: 1800}
+    lim="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600, monitoring: 3600, monitor: 3600, feedback: 1800}
         + ($e | split(",") | map(select(contains("=")) | split("=") | {(.[0]): (.[1] | tonumber)}) | add // {})')"
     # a monitor node is watching: its agent waits between checks (Herdr may show it done or working),
     # so its clock is its last check line (its report written, a STEP line), never the lane's age
-    case "$st" in planning | working | reviewing)
+    case "$st" in planning | working | reviewing | monitoring)
         if jq -e '.pattern == "monitor" or (. as $l | any((.graph // {}) | to_entries[]; .value.agent == "monitor" and ($l.nodes[.key].status // "") == "running"))' >/dev/null 2>&1 <<<"$lj"; then
             stuck_monitor "$r" "$lj" "$st" "$lim"
             return 0
@@ -2795,6 +2826,16 @@ close_lane() {
         [ "$force" -eq 0 ] || [ "$yes" -eq 1 ] || die "NOT CLOSED: --force closes lane $n ($st) only on the user's explicit word; ask the user, then engine.sh close --lane $n --force --yes --text WORDS" 6
         [ "$yes" -eq 1 ] || die "NOT CLOSED: --abandon ends lane $n ($st) only on the user's word; ask the user, then engine.sh close --lane $n --abandon --yes [--text WHY]" 6
     else
+        # a monitor lane closes from MONITORING too, on the user's yes: monitor.sh close --prepare writes
+        # its final report when the agent wrote none and moves it to done in one locked update
+        if [ "$st" = monitoring ] && [ "$(jq -r '.pattern // ""' <<<"$lj")" = monitor ]; then
+            [ "$yes" -eq 1 ] || die "NOT CLOSED: lane $n is a monitor that watches; ask the user, then monitor.sh close --monitor $n --yes" 6
+            out="$(bash "$HERE/monitor.sh" close --prepare --yes --repo "$r" --monitor "$n" 2>&1)" || die "NOT CLOSED: $(head -1 <<<"$out")" 6
+            lj="$(read_json "$f")" st="$(jq -r '.state // ""' <<<"$lj")"
+        fi
+        # a monitor agent works while it watches (it waits between checks): the user's yes to close a
+        # monitor lane disposes of it even then (dispose.sh --force)
+        if [ "$yes" -eq 1 ] && [ "$(jq -r '.pattern // ""' <<<"$lj")" = monitor ]; then fopt=--force; fi
         [ "$st" = "done" ] || die "NOT CLOSED: lane $n is $st; only a done lane closes (to end an unfinished lane on the user's word: engine.sh close --lane $n --abandon --yes --text WHY)" 6
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $n is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
     fi
