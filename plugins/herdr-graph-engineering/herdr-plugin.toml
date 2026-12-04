@@ -38,6 +38,12 @@ contexts = ["pane", "workspace"]
 command = ["bash", "scripts/panel-action.sh", "toggle"]
 
 [[actions]]
+id = "restart"
+title = "Graph: restart panel"
+contexts = ["pane", "workspace"]
+command = ["bash", "scripts/panel-action.sh", "restart"]
+
+[[actions]]
 id = "refresh"
 title = "Graph: refresh"
 contexts = ["pane", "workspace"]
