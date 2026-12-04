@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.93.2 — 2026-12-04
+
+- fix(herdr-graph-engineering): the engine loop never runs from a lane worktree, and a plugin update keeps the panel open (#803) (`7c7e79a9`)
+
 ### v0.93.1 — 2026-12-04
 
 - fix(herdr-graph-engineering): the orchestrator never runs tests or long checks in a lane checkout (#802) (`74e7ca40`)
