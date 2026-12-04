@@ -46,6 +46,7 @@ for w in "loop_lock:engine.sh" "lock_take:ghfacts.sh" "costs.lock:costs.sh" "sta
     check "${w%%:*} (${w#*:}) writes it by lock_pid_write" "lock_pid_write" "$(grep -n 'lock_pid_write' "$PLUGIN/scripts/${w#*:}")"
 done
 check_absent "no lock folder is judged by kill -0 alone in those scripts" "! kill -0 \"\$pid\"" "$(cat "$PLUGIN/scripts/src/coalesce.sh" "$PLUGIN/scripts/src/gh.sh" "$PLUGIN/scripts/src/events.sh" "$PLUGIN/scripts/baseline.sh" "$PLUGIN/scripts/panel-action.sh")"
+check_eq "no script writes a lock pid without its identity (only lock_pid_write and the .reap guard do)" "" "$(grep -n '"\$\$" >"[^"]*/pid"' "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh | grep -v '\.reap/pid')"
 
 echo "== lockid: coalesce takes a lock with a reused pid, and never a young live holder after a clock jump =="
 C="$LI_TMP/cst2/herdr-graph/coalesce"
