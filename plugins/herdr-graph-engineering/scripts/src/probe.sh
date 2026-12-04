@@ -17,6 +17,8 @@
 # Verdicts: ALLOWED (exit 0), REFUSED (6), NEEDS APPROVAL (7); PROBE_WHY says why.
 # shellcheck disable=SC2016
 
+# the plugin's scripts folder (this file sits in scripts/src)
+PROBE_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROBE_FILTERS=" jq grep egrep fgrep head tail wc sort cut uniq tr awk "
 # commands that run other commands, write, or change state: never a probe, never approved
 PROBE_NEVER=" sh bash zsh dash ksh fish csh tcsh env sudo su doas xargs eval exec source . nohup timeout gtimeout watch nice ionice command builtin time
@@ -140,6 +142,12 @@ probe_words_verdict() {
     PROBE_V=ok PROBE_WHY=""
     cmd="$1" base="${1##*/}"
     case "$cmd" in *=*) PROBE_V=refuse PROBE_WHY="no environment assignment before the command"; return ;; esac
+    # the one bash command that passes: this plugin's own read-only host health report, the
+    # session monitor's cmd target (session-monitor.sh health [--repo DIR]), from this folder only
+    if [ "$idx" -eq 0 ] && [ "$cmd" = bash ] && [ "${3:-}" = health ] && { [ $# -eq 3 ] || { [ $# -eq 5 ] && [ "$4" = --repo ]; }; } \
+        && [ "$(probe_resolve "${2:-}")" = "$(probe_resolve "$PROBE_SCRIPTS/session-monitor.sh")" ]; then
+        return
+    fi
     case "$PROBE_NEVER" in *" $base "*) PROBE_V=refuse PROBE_WHY="$base runs other commands or changes state"; return ;; esac
     # a path runs whatever file is there: it is never the known tool its name copies
     case "$cmd" in */*)
