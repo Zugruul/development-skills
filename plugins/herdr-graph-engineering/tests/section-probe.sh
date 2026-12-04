@@ -393,4 +393,12 @@ check "grep that cannot read its file is an error" "error" "$(ps_ monitor probe 
 check "parse exit tests the exit code on purpose" "ok" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: cat /nonexistent-monitor-review' --parse exit --test '!= 0' 2>&1 | jq -r .state)"
 check "grep with no match is no failure" "ok" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: grep -c NOPE app.log' --test '== 0' 2>&1 | jq -r .state)"
 check "grep with no match inside a pipe is no failure" "ok" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: cat app.log | grep NOPE | wc -l' --test '== 0' 2>&1 | jq -r .state)"
+
+echo "== probe: the session monitor's own health target passes the guard, nothing else of bash =="
+check "the health target is allowed" "ALLOWED" "$(pg "bash \"$PLUGIN/scripts/session-monitor.sh\" health --repo \"$P_REPO\"")"
+check "the health target without --repo is allowed" "ALLOWED" "$(pg "bash \"$PLUGIN/scripts/session-monitor.sh\" health")"
+check "another verb of session-monitor.sh is refused" "REFUSED" "$(pg "bash \"$PLUGIN/scripts/session-monitor.sh\" stop")"
+check "more words after health are refused" "REFUSED" "$(pg "bash \"$PLUGIN/scripts/session-monitor.sh\" health --repo \"$P_REPO\" --session x")"
+check "a session-monitor.sh of another folder is refused" "REFUSED" "$(pg "bash \"$P_TMP/session-monitor.sh\" health")"
+check "bash with any other script is refused" "REFUSED" "$(pg "bash \"$PLUGIN/scripts/lane.sh\" list")"
 rm -rf "${P_TMP:?}"
