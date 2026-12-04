@@ -26,4 +26,9 @@ major="${version#v}"; major="${major%%.*}"
 case "$major" in '' | *[!0-9]*) major=0 ;; esac
 [ "$major" -ge 20 ] || fail "Node 20 or later needed (found ${version:-no version})"
 [ -f "$bundle" ] || fail "panel bundle missing: $bundle"
-exec node "$bundle"
+# V8 young generation cap: new space grows to 128 MB under frame and view.json bursts and RSS keeps
+# that high-water mark (live heap 18-22 MB). 4 MB semi-spaces cut the RSS plateau from 298 MB to
+# 176 MB for +17 % CPU, same worst GC pause. HERDR_GRAPH_PANEL_NODE_OPTS replaces these flags (empty: none).
+node_opts="${HERDR_GRAPH_PANEL_NODE_OPTS---max-semi-space-size=4}"
+# shellcheck disable=SC2086  # the flags split on purpose
+exec node $node_opts "$bundle"
