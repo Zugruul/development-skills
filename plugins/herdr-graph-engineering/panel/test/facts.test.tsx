@@ -30,11 +30,24 @@ test('factsStatus: the age of the newest fetch', () => {
 
 test('factsStatus: stale facts and a backoff are named', () => {
   const stale = [withGh(facts({fetched_at: '2026-11-30T21:00:00Z', stale_since: '2026-11-30T21:10:00Z'}))];
-  assert.equal(factsStatus(stale, NOW), 'facts 50m (stale)', 'stale_since marks the facts stale');
+  assert.equal(factsStatus(stale, NOW), 'facts 50m (stale: example-app)', 'stale_since marks the facts stale and names the repository');
   const backoff = [withGh(facts({fetched_at: '2026-11-30T21:45:00Z', backoff_until: '2026-11-30T22:00:00Z'}))];
   assert.equal(factsStatus(backoff, NOW), 'facts 5m (GitHub backoff)', 'a backoff that has not ended is named');
   const ended = [withGh(facts({fetched_at: '2026-11-30T21:45:00Z', backoff_until: '2026-11-30T21:46:00Z'}))];
   assert.equal(factsStatus(ended, NOW), 'facts 5m', 'an ended backoff is not named');
+});
+
+test('factsStatus: stale facts of closed and done lanes do not mark the facts stale', () => {
+  const old = facts({fetched_at: '2026-11-30T21:00:00Z', stale_since: '2026-11-30T21:10:00Z'});
+  const fresh = facts({fetched_at: '2026-11-30T21:47:00Z'});
+  const lanes = [
+    {...withGh(old), repo: '/work/rpg', section: 'closed' as const, closed: '2026-11-30T10:00:00Z'},
+    {...withGh(old), repo: '/work/site', section: 'done' as const},
+    withGh(fresh),
+  ];
+  assert.equal(factsStatus(lanes, NOW), 'facts 3m', 'only the open lane counts, for the stale mark and for the age');
+  const openStale = [...lanes, {...withGh(old), repo: '/work/rpg/'}];
+  assert.equal(factsStatus(openStale, NOW), 'facts 3m (stale: rpg)', 'a stale open lane names its repository');
 });
 
 test('parseView keeps the gh block of an entry, and null when it is missing', () => {

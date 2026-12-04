@@ -45,7 +45,8 @@
 # for a rate-limit answer (403/429 or "rate limit" in the answer) and 10 min for any other error.
 # Every repository of the cycle gets stale_since and backoff_until in its cache, also the ones the
 # cycle had not reached when it stopped, and so does a cycle that starts during a backoff.
-# It never retries in the same cycle. A success clears stale_since.
+# It never retries in the same cycle. A success clears stale_since, and so does a cycle that finds
+# a repository with no open lane that wants facts (nothing to fetch is no failure).
 # ETag gate (fetch only, not refresh; OFF unless HERDR_GRAPH_GH_ETAG=1): before the GraphQL query, one conditional REST request
 # `GET repos/O/R/pulls?state=all&sort=updated&direction=desc&per_page=50` with If-None-Match and the
 # ETag stored in the cache (.etag). A 304 (no pull request of the repository changed: a push, a
@@ -381,7 +382,14 @@ cycle() {
             rm -f "$GHDIR/wants.$$"; rc=1; continue
         fi
         w="$(cat "$GHDIR/wants.$$")"; rm -f "$GHDIR/wants.$$"
-        if [ "$(jq '(.urls | length) + (.branches | length)' <<<"$w")" -eq 0 ]; then printf 'SKIP %s no open lane with a pull request or branch\n' "$r"; continue; fi
+        if [ "$(jq '(.urls | length) + (.branches | length)' <<<"$w")" -eq 0 ]; then
+            # nothing to fetch is no failure: a stale mark left from an earlier failure clears, else
+            # it never would (no query runs here again until a lane wants facts)
+            if [ "$(jq -r '.stale_since // ""' <<<"$c")" != "" ]; then
+                cache_write "$r" "$(jq -c '.stale_since = null | .backoff_until = null | .error = null' <<<"$c")"
+            fi
+            printf 'SKIP %s no open lane with a pull request or branch\n' "$r"; continue
+        fi
         # no wanted pull request OPEN (or not yet read): only branches waiting for one, IDLE_EVERY
         if [ "$force" -eq 0 ] && [ $((now - last)) -lt "$IDLE_EVERY" ] && ! jq -e --argjson w "$w" '
             (.prs // {}) as $p | (.foreign // {}) as $f | (.branches // {}) as $b
