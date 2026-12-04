@@ -554,7 +554,8 @@ printf "%s" "${PIPESTATUS[*]}" >"$1"' probe "$tmp.rc"; rc=$?
             pl="$(hx pane list 2>&1)" || { rm -f "$tmp"; probe_line "$s" "" error "herdr pane list failed: $(printf '%s' "$pl" | head -c 300)"; return; }
             pid="$(printf '%s' "$pl" | probe_panel_pane)"
             [ -n "$pid" ] || { rm -f "$tmp"; probe_line "$s" "" error "no graph panel runs: herdr pane list has no pane titled $PROBE_PANEL_TITLE in this plugin's folder"; return; }
-            probe_limited "$lim" "$tmp" hx pane read "$pid"; rc=$?
+            # the whole screen: a bare herdr pane read gives only the last part of a tall pane
+            probe_limited "$lim" "$tmp" hx pane read "$pid" --lines "$(printf '%s' "$pl" | probe_panel_rows "$pid")"; rc=$?
             txt="$(cat "$tmp")"
             [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ] || { rm -f "$tmp"; probe_line "$s" "" error "herdr pane read $pid failed (exit $rc): $(printf '%s' "$txt" | tail -n 3)"; return; } ;;
         *) rm -f "$tmp"; probe_line "$s" "" error "unknown read kind $kind: write cmd:, http:, file:, lane:, pr:, mcp:, page: or panel:"; return ;;

@@ -137,8 +137,10 @@ case "$cmd" in
         fi
         ok '{"type":"pane_run"}' ;;
     "pane read")
+        # state.panes[p].bare_lines: how many lines a read without --lines gives (real herdr gives only
+        # the last part of a tall pane); default 1000
         pane="$3"
-        { st | jq -r --arg p "$pane" '.panes[$p].lines // [] | .[]'; cat "$d/pane-${pane//[^A-Za-z0-9]/_}.out" 2>/dev/null; } | tail -n "$(opt --lines "$@" || echo 1000)"
+        { st | jq -r --arg p "$pane" '.panes[$p].lines // [] | .[]'; cat "$d/pane-${pane//[^A-Za-z0-9]/_}.out" 2>/dev/null; } | tail -n "$(opt --lines "$@" || st | jq -r --arg p "$pane" '.panes[$p].bare_lines // 1000')"
         exit 0 ;;
     "pane wait-output")
         pane="$3" re="$(opt --regex "$@")"
