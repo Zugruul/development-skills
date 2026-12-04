@@ -84,7 +84,11 @@ herdr_bin() {
     [ -z "${LOCALAPPDATA:-}" ] || la="$(herdr_posix_path "$LOCALAPPDATA")"
     [ -z "${USERPROFILE:-}" ] || up="$(herdr_posix_path "$USERPROFILE")"
     rel=""
-    [ -z "$up" ] || rel="$(ls -td "$up"/.herdr/packages/standalone/releases/*/herdr.exe "$up"/.herdr/packages/standalone/releases/*/bin/herdr.exe 2>/dev/null | head -1)"
+    if [ -n "$up" ]; then # the newest release folder, by the time of its herdr.exe
+        for c in "$up"/.herdr/packages/standalone/releases/*/herdr.exe "$up"/.herdr/packages/standalone/releases/*/bin/herdr.exe; do
+            herdr_exe "$c" && { [ -z "$rel" ] || [ "$c" -nt "$rel" ]; } && rel="$c"
+        done
+    fi
     for c in "$HOME/.local/bin/herdr" "$HOME/.local/bin/herdr.exe" \
         ${la:+"$la/Programs/Herdr/bin/herdr.exe"} ${la:+"$la/Programs/Herdr/bin/herdr"} \
         ${rel:+"$rel"} ${up:+"$up/.local/bin/herdr.exe"}; do
