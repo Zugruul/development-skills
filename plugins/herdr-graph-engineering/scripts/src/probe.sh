@@ -10,7 +10,9 @@
 #   2. Known tools: only read verbs pass (kubectl, aws, gh, curl, wget, docker, git, and the plain
 #      read tools), named alone (a path is never the tool its name copies), with options that never
 #      write a file, run a helper or read a config; never a secret file by name, --opt=value,
-#      revision path or link. A write verb of a known tool, a command runner (sh, env, sudo, xargs,
+#      revision path or link; never a git read whose config names a helper git would run (an
+#      external diff, a text conversion, a filter, an fsmonitor hook, gpg; for ls-remote also ssh,
+#      credential and askpass helpers). A write verb of a known tool, a command runner (sh, env, sudo, xargs,
 #      ...) and a writing tool (rm, mv, tee, kill, ...) are REFUSED. No approval lets them pass.
 #   3. Any other command: NEEDS APPROVAL, until the user approves that exact command once (monitor.sh
 #      allow: a monitor_allow rule in the repository settings file).
@@ -297,6 +299,7 @@ probe_words_verdict() {
                     --ext-diff | --textconv | --filters | --upload-pack | --upload-pack=* | --exec | --exec=* | --open-files-in-pager* | --receive-pack*)
                         PROBE_V=refuse PROBE_WHY="git $w runs a helper program"; return ;;
                     *::*) PROBE_V=refuse PROBE_WHY="git $w: a transport:: address runs a remote helper"; return ;;
+                    --show-signature | --format=*%G* | --pretty=*%G*) PROBE_V=refuse PROBE_WHY="git $w runs gpg to check signatures"; return ;;
                 esac
             done
             p1="$(probe_pos "-C --git-dir --work-tree --namespace" "$@" | sed -n 1p)"
@@ -304,7 +307,8 @@ probe_words_verdict() {
                 log | show | status | diff | rev-parse | describe | ls-files | cat-file | blame | shortlog) ;;
                 ls-remote) for w in "$@"; do case "$w" in -u) PROBE_V=refuse PROBE_WHY="git ls-remote -u runs a helper program"; return ;; esac; done ;;
                 *) PROBE_V=refuse PROBE_WHY="git ${p1:-?} is no read verb (log, show, status, diff, rev-parse, ...)" ;;
-            esac ;;
+            esac
+            [ "$PROBE_V" != ok ] || probe_git_config "$p1" "$@" ;;
         sort)
             for w in "$@"; do case "$w" in -o | -o* | --output* | --compress-program*) PROBE_V=refuse PROBE_WHY="sort $w writes a file or runs a program"; return ;; esac; done ;;
         uniq)
@@ -358,6 +362,54 @@ probe_words_verdict() {
             done ;;
     esac
     [ -z "$needs" ] || { PROBE_V=approve PROBE_WHY="$needs"; }
+}
+
+# git runs a helper program that its config names, with no option on the command line: an external
+# diff (diff.external, diff.<driver>.command), a text conversion, a clean or smudge filter, an
+# fsmonitor hook, gpg; a transport (ls-remote) also its ssh command, credential and askpass helpers.
+PROBE_GIT_HELPERS='^(diff\.external|diff\..+\.(command|textconv)|filter\..+\.(clean|smudge|process)|core\.fsmonitor|log\.showsignature|pretty\..+)$'
+PROBE_GIT_TRANSPORT='^(core\.(sshcommand|askpass|gitproxy)|credential\.(.+\.)?helper|remote\..+\.uploadpack|protocol\.(.+\.)?allow)$'
+
+# probe_git_config VERB GIT-ARG...: PROBE_V refuse when the config of the repository the command reads
+# (its -C, --git-dir and --work-tree, from the probe's folder) names a helper that verb can run.
+# git config only reads the config; it runs nothing.
+probe_git_config() {
+    local verb="$1" g=() w k v re="$PROBE_GIT_HELPERS" out rc
+    shift
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -C | --git-dir | --work-tree) g+=("$1" "${2:-}"); shift 2 || break ;;
+            --git-dir=* | --work-tree=* | --bare) g+=("$1"); shift ;;
+            --namespace) shift 2 || break ;;
+            -*) shift ;;
+            *) break ;;
+        esac
+    done
+    [ "$verb" != ls-remote ] || re="$re|$PROBE_GIT_TRANSPORT"
+    # a folder that is not there: the read fails, and no helper runs
+    for w in "${g[@]}"; do
+        case "$w" in -C | --git-dir | --work-tree | --bare) continue ;; esac
+        [ -e "${w#--*=}" ] || return 0
+    done
+    # one "key value" line per entry; a value with a newline only adds lines that refuse
+    out="$(git "${g[@]}" config --includes --get-regexp "$re" 2>/dev/null)"; rc=$?
+    case "$rc" in
+        0) ;;
+        1) return 0 ;;
+        *) PROBE_V=refuse PROBE_WHY="git: its config cannot be read here (exit $rc), so its helpers are unknown"; return ;;
+    esac
+    while IFS= read -r w; do
+        [ -n "$w" ] || continue
+        k="${w%% *}" v=""
+        [ "$k" = "$w" ] || v="${w#* }"
+        case "$k" in
+            core.fsmonitor | log.showsignature)
+                case "$(printf '%s' "$v" | tr '[:upper:]' '[:lower:]')" in false | no | off | 0 | '') continue ;; esac ;;
+            pretty.*) case "$v" in *%G*) ;; *) continue ;; esac ;;
+        esac
+        PROBE_V=refuse PROBE_WHY="git $verb: the config sets $k, a helper program git would run"
+        return
+    done <<<"$out"
 }
 
 # probe_curl_value OPTION VALUE: 0 when the value of a curl option is a read; else PROBE_V refuse

@@ -468,8 +468,10 @@ probe_one() {
                 6) rm -f "$tmp"; probe_line "$s" "" refused "$out"; return ;;
                 7) rm -f "$tmp"; probe_line "$s" "" needs-approval "$out"; return ;;
             esac
-            # the exit code of each pipe segment, written after the guarded command, to $1
-            probe_limited "$lim" "$tmp" bash -c "$arg"'
+            # the exit code of each pipe segment, written after the guarded command, to $1. git runs
+            # no helper of the environment (external diff, ssh, askpass, pager) and writes no index.
+            probe_limited "$lim" "$tmp" env -u GIT_EXTERNAL_DIFF -u GIT_SSH -u GIT_SSH_COMMAND -u GIT_ASKPASS -u SSH_ASKPASS \
+                -u GIT_PROXY_COMMAND -u GIT_EDITOR GIT_PAGER=cat PAGER=cat GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 bash -c "$arg"'
 printf "%s" "${PIPESTATUS[*]}" >"$1"' probe "$tmp.rc"; rc=$?
             if [ "$rc" -ne 124 ] && [ -s "$tmp.rc" ]; then
                 read -r -a codes <"$tmp.rc"
