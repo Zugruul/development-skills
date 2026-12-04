@@ -11,7 +11,8 @@ You give many ideas to one chat. Each idea becomes a **lane**: its own Herdr wor
 - A Herdr pane. The orchestrator and every lane agent run inside Herdr.
 - One or more clients: Claude Code, Codex or OpenCode.
 - The `herdr` plugin from this marketplace.
-- `bash` 3.2 or later (the macOS default; WSL on Windows), `jq`, `yq` ([mikefarah/yq](https://github.com/mikefarah/yq) v4) and `git`.
+- The `herdr` binary of the Herdr TUI. The Herdr desktop app (`herdr-app`, on herdr-core) is a separate product with no `herdr` CLI, agents or worktrees: the plugin does not run in it yet. How the scripts find the binary: [troubleshooting](docs/troubleshooting.md#install-and-start).
+- `bash` 3.2 or later (the macOS default; WSL or Git Bash on Windows), `jq`, `yq` ([mikefarah/yq](https://github.com/mikefarah/yq) v4) and `git`.
 - `gh`, logged in, for pull requests.
 - Node.js 20 or later, for the side panel only.
 
@@ -160,6 +161,7 @@ Every setting is off by default unless the table says so.
 | `auto-update` | A merge in the plugins' source repository updates the installed plugins. |
 | `auto-compact` | The orchestrator's chat compacts at a share of its context (40% recommended). Off by default, opt-in: it writes only on your command, in `<folder>/.claude/settings.local.json`. |
 | `feedback-loop` | Lessons from lanes become improvement pull requests, never with task details. |
+| `session-monitor` | One monitor lane per orchestrator session watches every open lane and the host health (engine loop count, tick lock age, load, engine memory, main's CI). While on, `start.sh` and `resume.sh` start it when it is missing. |
 | `ignore-ci-gates` | A failed or running GitHub CI check does not stop auto-merge. |
 | `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`, `none`) or your text. Each lane type has a default. |
 | `settings gates` | On by default. While off, the engine skips each ready gate node, and `merge.sh` counts the skip as passed. |
@@ -190,5 +192,7 @@ bash plugins/herdr-graph-engineering/tests/run-tests.sh
 ```
 
 The tests are hermetic: throwaway repositories and a stub `herdr`, no live session.
+
+A run uses at most max(2, CPUs / 2) jobs (`HERDR_GRAPH_TEST_JOBS` sets N). Runs on one host share that number.
 
 To run only some sections, name them: `bash plugins/herdr-graph-engineering/tests/run-tests.sh gate e2e-code`. More: [Scripts](docs/scripts.md#tests).

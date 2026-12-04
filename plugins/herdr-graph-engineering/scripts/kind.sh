@@ -55,7 +55,7 @@ kinds="$(printf '%s' "$front" | jq -r '(.kind // ["claude"]) | if type == "array
 
 # The kinds herdr supports, from `herdr agent start --help` ("[possible values: a, b, c]").
 supported=""
-if command -v herdr >/dev/null 2>&1; then
+if herdr_bin; then
     supported="$(hx agent start --help 2>/dev/null | sed -n 's/.*possible values: \([^]]*\)].*/\1/p' | head -1 | tr -d ' ' | tr ',' ' ')"
 fi
 note=""

@@ -470,7 +470,7 @@ old_resources() { # repo dir: the question, once
     local r="$1" d="$2" al wl f n lj live lines="" ent kind
     ls "$d"/*.yaml "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
     grep -l 'status: unconfirmed' "$d"/*.yaml "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
-    command -v herdr >/dev/null 2>&1 || return 0
+    herdr_bin || return 0
     al="$(hx agent list 2>/dev/null)" && jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al" || return 0
     wl="$(hx workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || return 0
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
@@ -657,7 +657,7 @@ start_queued() {
     fi
     chk="$(start_cond_check "$r" "$cond" "$live")"
     case "$chk" in "met "*) why="${chk#met }" ;; *) printf 'WAIT %s queued: %s\n' "$n" "${chk#wait }"; return 1 ;; esac
-    command -v herdr >/dev/null 2>&1 || { printf 'WAIT %s queued: %s, but herdr is not available\n' "$n" "$why"; return 1; }
+    herdr_bin || { printf 'WAIT %s queued: %s, but herdr is not available\n' "$n" "$why"; return 1; }
     # the condition read again just before the worktree: a lane.sh set --key after since this
     # tick's read wins (the move below checks it once more, under the lane lock)
     cur="$(read_json "$f" 2>/dev/null | jq -r '.queue.after // "user"')"
@@ -1503,6 +1503,8 @@ tick_repo() { # repo dir
     {
         migrate_dir "$d" "$r" >/dev/null
         old_resources "$r" "$d"
+        # a session monitor's watched set follows the lanes as they open and close (session-monitor.sh)
+        if compgen -G "$d/session-monitor-*.yaml" >/dev/null; then bash "$HERE/session-monitor.sh" sync --repo "$r" >/dev/null 2>&1 || true; fi
         MOVED=0 RECORDED=""
         # the pull request facts from the cache (ghfacts.sh): no gh call, so every tick reads them
         gh_cache_load "$r"
@@ -2469,7 +2471,7 @@ gate_tab() {
     ws="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.workspace // "") != "")][-1].workspace // ""' <<<"$lj")"
     co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "")][-1].path // ""' <<<"$lj")"
     [ -n "$ws" ] || { echo "the lane owns no workspace to open the gate tab in"; return 1; }
-    command -v herdr >/dev/null 2>&1 || { echo "herdr is not available to open the gate tab"; return 1; }
+    herdr_bin || { echo "herdr is not available to open the gate tab"; return 1; }
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent | awk '/^ENTRY/ {print $2}')"
     if ! out="$(hx tab create --workspace "$ws" ${co:+--cwd "$co"} --label "gate $node" --no-focus 2>&1)"; then
         [ -z "$entry" ] || lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$entry" --failed "$(head -1 <<<"$out")" >/dev/null
@@ -2858,7 +2860,7 @@ space_close() {
 # by hand, or a workspace kept open at the close). Never one an open lane owns.
 sweep_spaces() {
     local d="$1" f o wl ws n out mine
-    command -v herdr >/dev/null 2>&1 || return 0
+    herdr_bin || return 0
     ls "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
     wl="$(hx workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || return 0
     while IFS=$'\t' read -r n ws; do

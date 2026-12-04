@@ -105,7 +105,7 @@ checks_line() { # PR json -> "name: result, ..."
 
 AGENTS="[]"
 agents_load() {
-    command -v herdr >/dev/null 2>&1 || return 0
+    herdr_bin || return 0
     AGENTS="$(hx agent list 2>/dev/null | jq -c '[(.result.agents // [])[]? | {name: (.name // ""), status: (.agent_status // "?"), pane: (.pane_id // "")}]' 2>/dev/null)" || AGENTS="[]"
     [ -n "$AGENTS" ] || AGENTS="[]"
 }

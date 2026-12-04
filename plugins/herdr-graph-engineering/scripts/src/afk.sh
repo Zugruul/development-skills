@@ -173,3 +173,14 @@ autoask_active() { # session
 # gate-policy: what must pass locally and on GitHub (src/gatepolicy.sh)
 # shellcheck source-path=SCRIPTDIR source=gatepolicy.sh
 . "$(dirname "${BASH_SOURCE[0]}")/gatepolicy.sh"
+
+# the session monitor (off by default; session scope only): one monitor lane per orchestrator
+# session that watches every open lane and the host health (session-monitor.sh). "on (session)" or
+# "off (session)" from the user's command, else "off (default)".
+sessionmonitor_state() { # session
+    case "$(session_json "$1" | jq -r '.sessionmonitor // ""')" in
+        on) echo "on (session)" ;;
+        off) echo "off (session)" ;;
+        *) echo "off (default)" ;;
+    esac
+}

@@ -90,7 +90,7 @@ fresh_or_stale() {
 settings_block() { # session
     local n
     echo "SETTINGS (/herdr-graph-engineering:settings; kept in the session file across sessions and compactions)"
-    for n in afk auto-ask auto-merge auto-done auto-close close-on-merge prune auto-update ignore-ci ci-local gates gate-policy; do
+    for n in afk auto-ask auto-merge auto-done auto-close close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy; do
         bash "$HERE/session.sh" setting "$n" status --session "$1" 2>/dev/null | sed 's/^/  /'
     done
     bash "$HERE/autocompact.sh" status 2>/dev/null | sed 's/^/  /'
@@ -115,7 +115,7 @@ if [ -n "$hook" ]; then
     deadline=$((SECONDS + ${HERDR_GRAPH_HOOK_WAIT:-2}))
     if ! name="$(bash "$HERE/session.sh" find --pane "$HERDR_PANE_ID" 2>/dev/null)"; then
         # an orchestrator whose session file was never written still gets the picture
-        [ "$hook" = session-start ] && command -v herdr >/dev/null 2>&1 &&
+        [ "$hook" = session-start ] && herdr_bin &&
             hx agent list 2>/dev/null | jq -e --arg p "$HERDR_PANE_ID" \
                 'any(.result.agents[]?; .pane_id == $p and ((.name // "") | test("^graph(-[0-9]+)?$")))' >/dev/null 2>&1 || exit 0
         mkdir -p "$(session_dir)" 2>/dev/null
@@ -161,7 +161,7 @@ if [ "$fetch" -eq 1 ]; then
     bash "$HERE/engine.sh" tick --act ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
 fi
 # what finished agents printed as their RESULT line (drift.sh writes only its cache)
-command -v herdr >/dev/null 2>&1 && bash "$HERE/drift.sh" --quiet ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
+herdr_bin && bash "$HERE/drift.sh" --quiet ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
 view="$(bash "$HERE/status.sh" --json ${rargs[@]+"${rargs[@]}"} 2>/dev/null)" || view="[]"
 [ -n "$view" ] || view="[]"
 
@@ -328,7 +328,10 @@ render() {
     echo "END RESUME"
 }
 
+# the session monitor: while its setting is on, its lane exists, once per session (session-monitor.sh)
+smline="$(bash "$HERE/session-monitor.sh" ensure --session "${session:-graph}" 2>&1 | grep -v "^SESSION MONITOR off" | head -1)"
 text="$(render)"
+[ -z "$smline" ] || text="$(printf '%s\n%s\n' "$text" "$smline")"
 if [ -n "$out" ]; then
     write_file "$out" "$text" || die "could not write $out"
 fi

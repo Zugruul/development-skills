@@ -54,7 +54,7 @@ head="$(jq -r '.headRefName // ""' <<<"$pj" 2>/dev/null)"
 [ -n "$head" ] || { printf 'UNKNOWN %s (no head branch in the answer)\n' "$url"; exit 1; }
 
 live="[]"
-if command -v herdr >/dev/null 2>&1; then
+if herdr_bin; then
     live="$(hx agent list 2>/dev/null | jq -c '[.result.agents[]?.name // empty]' 2>/dev/null)" || live="[]"
     [ -n "$live" ] || live="[]"
 fi

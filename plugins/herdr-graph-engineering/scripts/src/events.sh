@@ -31,7 +31,7 @@ orchestrator_name() { # session
 orchestrator_agent() { # session -> the agent's JSON
     local pane name list
     pane="$(session_json "$1" | jq -r '.pane // ""')" name="$(orchestrator_name "$1")"
-    [ -n "$pane" ] && command -v herdr >/dev/null 2>&1 || return 1
+    [ -n "$pane" ] && herdr_bin || return 1
     list="$(hx agent list 2>/dev/null)" || return 1
     jq -ce --arg p "$pane" --arg n "$name" '[.result.agents[]? | select(.pane_id == $p and .name == $n)][0] // empty' <<<"$list" 2>/dev/null
 }
@@ -182,7 +182,7 @@ state_change() { # session, jq program, jq args...
 # default): that is remembered and said.
 user_notify() { # session, title, body
     local out
-    command -v herdr >/dev/null 2>&1 || return 0
+    herdr_bin || return 0
     out="$(hx notification show "$2" --body "$3" --sound request 2>/dev/null)" || out=""
     if [ "$(jq -r '.result.shown // empty | tostring' <<<"$out" 2>/dev/null)" = true ]; then
         state_change "$1" '.notifications = "on"'
@@ -436,7 +436,7 @@ scan() { # session, full
     state_unlock
     remind_user "$s"
     # the panel redraws after a real change
-    if [ "$(jq -c '.open | keys' <<<"$before")" != "$(jq -c '.open | keys' <<<"$added")" ] && command -v herdr >/dev/null 2>&1; then
+    if [ "$(jq -c '.open | keys' <<<"$before")" != "$(jq -c '.open | keys' <<<"$added")" ] && herdr_bin; then
         bash "$HERE/panel-action.sh" refresh >/dev/null 2>&1 || true
     fi
 }

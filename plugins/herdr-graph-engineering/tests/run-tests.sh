@@ -5,8 +5,11 @@
 #       Runs every section-*.sh, the largest first (or only the SECTIONs named: "gate", "section-gate" or a path);
 #       a section marked "# run-tests: alone" (a timing bench) runs last, by itself; --shard I/N runs
 #       only every Nth section of that order, from the Ith (CI splits the suite over N machines);
-#       each in its own process with its own scratch folder, at most N at a time (default: the
-#       CPU count; HERDR_GRAPH_TEST_JOBS). Each section has a hard time limit of S seconds
+#       each in its own process with its own scratch folder, at most J at a time: N is --jobs, else
+#       HERDR_GRAPH_TEST_JOBS, else max(2, CPUs / 2); J = max(1, N / (K + 1)), with K the other
+#       run-tests.sh runs alive on the host (pid files in ${XDG_RUNTIME_DIR:-/tmp}/herdr-graph-tests-UID,
+#       HERDR_GRAPH_TEST_LOCKS; a dead pid is ignored). The first line names J, N and K.
+#       Each section has a hard time limit of S seconds
 #       (default 900; HERDR_GRAPH_TEST_TIMEOUT): past it, its processes are stopped and it is one
 #       FAIL line ("FAIL <section>: timed out after S s"). Each section's output is printed whole
 #       when it ends, then one line "SECTION <name> <seconds>s <ok|N FAIL>"; at the end the 10
@@ -116,11 +119,10 @@ if [ "${1:-}" != --one ]; then
             --jobs) jobs="${2:?--jobs needs a number}"; shift 2 ;;
             --timeout) limit="${2:?--timeout needs seconds}"; shift 2 ;;
             --shard) shard="${2:?--shard needs I/N}"; shift 2 ;;
-            -h | --help) sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
+            -h | --help) sed -n '2,22p' "${BASH_SOURCE[0]}"; exit 0 ;;
             *) want+=("$1"); shift ;;
         esac
     done
-    [ -n "$jobs" ] || jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
     sections=()
     if [ "${#want[@]}" -eq 0 ]; then
         # the largest first: the long sections start at once, the short ones fill the gaps
@@ -152,6 +154,36 @@ if [ "${1:-}" != --one ]; then
     done
     sections=(${shared[@]+"${shared[@]}"} ${alone[@]+"${alone[@]}"})
     first_alone="${#shared[@]}"
+    # the job count: N (--jobs, HERDR_GRAPH_TEST_JOBS, else max(2, CPUs / 2)), shared with the other
+    # run-tests.sh runs alive on this host (lane gates next to a full run), so together they stay
+    # near N: each new run takes max(1, N / (others + 1)). A pid file per run; a dead pid is ignored.
+    if [ -z "$jobs" ]; then
+        cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+        case "$cpus" in '' | *[!0-9]*) cpus=4 ;; esac
+        jobs=$((cpus / 2)); [ "$jobs" -ge 2 ] || jobs=2
+    fi
+    case "$jobs" in '' | *[!0-9]* | 0) echo "FAIL --jobs $jobs: give a number of 1 or more"; exit 2 ;; esac
+    cap="$jobs" others=0
+    LOCKS="${HERDR_GRAPH_TEST_LOCKS:-${XDG_RUNTIME_DIR:-/tmp}/herdr-graph-tests-$(id -u)}"
+    if mkdir -p "$LOCKS" 2>/dev/null; then
+        for f in "$LOCKS"/*; do
+            [ -f "$f" ] || continue
+            p="${f##*/}"
+            case "$p" in '' | *[!0-9]*) continue ;; esac
+            [ "$p" != "$$" ] || continue
+            # alive and still a run-tests.sh (not a reused pid): it counts; else the file is stale
+            if kill -0 "$p" 2>/dev/null && ps -p "$p" -o args= 2>/dev/null | grep -q 'run-tests\.sh'; then
+                others=$((others + 1))
+            else
+                rm -f "$f"
+            fi
+        done
+        jobs=$((cap / (others + 1))); [ "$jobs" -ge 1 ] || jobs=1
+        : >"$LOCKS/$$" 2>/dev/null || LOCKS=""
+    else
+        LOCKS=""
+    fi
+    echo "run-tests: ${#sections[@]} sections, $jobs at a time (cap $cap, $others other run(s) on this host)"
     RUN="$(mktemp -d)"
     pids=() names=() starts=() marks=() groups=()
     # shellcheck disable=SC2329  # the EXIT trap calls it
@@ -162,6 +194,7 @@ if [ "${1:-}" != --one ]; then
             kill "${pids[$i]}" 2>/dev/null; kill_marked "${marks[$i]}" "${pids[$i]}"
         done
         rm -rf "${RUN:?}"
+        [ -z "$LOCKS" ] || rm -f "$LOCKS/$$"
     }
     trap runner_exit EXIT
     trap 'exit 130' INT
@@ -306,6 +339,9 @@ SUITE_PATH="$SUITE_PATH:$TEST_STATE/agents"
 export PATH="$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
 mkdir -p "$HERDR_STUB_DIR"
 unset HERDR_SOCKET_PATH
+# nor a herdr found off PATH (herdr_bin in src/herdr.sh): the binary Herdr passes to its panes, an
+# explicit HERDR_BIN or a Windows install folder. HOME is the scratch one, so ~/.local/bin holds none.
+unset HERDR_BIN HERDR_BIN_PATH LOCALAPPDATA USERPROFILE
 # nor the real gh: the engine reads pull requests through GRAPH_GH; a section that wants gh
 # answers points it (or PATH) at the stub with its own GH_STUB_DIR
 export GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="$TEST_STATE/gh-stub"
