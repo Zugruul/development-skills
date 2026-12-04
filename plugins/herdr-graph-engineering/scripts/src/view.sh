@@ -3,7 +3,8 @@
 # src/state.sh and src/queue.sh); not run by itself.
 # view_build: the picture of every lane of the repositories in $repos (one primary checkout per
 # line), as one JSON array on stdout, one object per lane, open or closed. engine.sh writes it to
-# each repository's view.json; status.sh, the panel, resume.sh and the events only read that file.
+# each repository's view.json; status.sh, resume.sh and the events only read that file, the panel its slim
+# form view-panel.json (view_slim, at the end of this file).
 # Each lane's "section" is the engine's shown state (src/state.sh: closed > done > merged > needs >
 # paused > state); a question its agent asks or a blocked node shows needs too. Nothing here moves
 # a lane: the facts (agents, gate heartbeats, hook claims, drift.sh's reads) only explain it.
@@ -746,3 +747,29 @@ MONITOR_STATUS_JQ='map(. as $l | ([$mf[] | select(.root == $l.root and .s.monito
               + (if $sum.open_findings > 0 then " · \($sum.open_findings) open finding" + (if $sum.open_findings > 1 then "s" else "" end) else "" end)
             else . end)
       end)'
+
+# The panel's slim view (engine.sh write_view writes it to view-panel.json beside view.json): every
+# lane, an open one as view.json has it, a CLOSED one as a summary marked "slim": true. The summary
+# holds what the CLOSED row, the panel's counts and stats and the slow-node mark read: name, pattern,
+# repository, state, closed time, branch, lane file, the pull requests without their checks, a short
+# idea and reason (200 characters), the last recent line, the questions still open, the run times of
+# each node's newest 5 runs, the stats fields and the cost totals. Its audit lines, decisions, flow, history and node
+# details stay in view.json: the panel reads them from there only while the user has the lane open.
+# Every script reads view.json, never this file.
+# shellcheck disable=SC2016
+VIEW_SLIM_JQ='def cut: if type == "string" then .[0:200] else . end;
+  map(if .section != "closed" then . else
+    {view_version, slim: true, lane, repo, root, pattern, pattern_name, section, base_section, state, status, branch, owner,
+     idea: (.idea | cut), why: (.why | cut), question: (.question | cut), question_live,
+     questions: [(.questions // [])[] | select(.answer == null)], asks, attention,
+     recent: ((.recent // [])[-1:]), closed, state_since, finished, manual, queue, lane_file, waiting_merge, next_step, gh,
+     prs: [(.prs // [])[] | {number, url, state, isDraft, reviewDecision, mergedAt} + (if .error then {error} else {} end)],
+     nodes: [(.nodes // [])[] | {node, status, runs_total, runs: [(.runs // [])[0:5][] | select(.s != null and .e != null) | {s, e, result}]}],
+     stats_window, runs_hourly, answer_stats, entered_today,
+     costs: (if (.costs | type) == "object" then .costs | {schema, at, until, total} else null end)}
+    | with_entries(select(.value != null)) end)'
+
+# view_slim FILE: the slim view of the view.json FILE on stdout; fails (1) when FILE is not a JSON array
+view_slim() {
+    jq -ce 'if type == "array" then . else error("not an array") end | '"$VIEW_SLIM_JQ" "$1" 2>/dev/null || return 1
+}

@@ -11,6 +11,8 @@ It shows your real lanes (`src/source/live-source.ts`):
 | GitHub stale line | the facts fetcher's `$XDG_STATE_HOME/herdr-graph/gh/status.json`, as `ghfacts.sh stale-line` words it; an alert line in the footer | when the file changes |
 | Durations | a clock that moves "now" every 30 s | no file, no spawn |
 
+The engine also writes `view-panel.json` beside `view.json` (`scripts/src/view.sh` `view_slim`): every lane, a CLOSED lane only as its summary (name, pattern, repository, closed time, pull requests without their checks, a short idea and reason, node run times, stats fields and cost totals). The panel reads that file while it is there and at most 30 s older than `view.json`; else it reads `view.json`. A CLOSED lane you open (the cursor on it, or unfolded) gets its full record from `view.json`, read once and kept while it stays open; the scripts read only `view.json`.
+
 While nothing changes it starts no process. A missing or bad `view.json` keeps its last good lanes, and an alert line says why. A `view.json` with a newer `view_version` than 1 asks you to update the plugin.
 
 This is the only graph panel: the old bash panel is removed. `scripts/panel-ink.sh` starts it for the Herdr pane. Without Node 20 or without `dist/panel.mjs` the launcher prints a clear error that names what is missing and how to fix it, and exits 1.

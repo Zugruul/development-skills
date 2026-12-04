@@ -159,6 +159,11 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   const cursor = cursorIndex(state, rows);
   const lane = selectedLane(state, ctx);
+  // the closed lanes the user has open (the selected one, the unfolded ones): the source gives them
+  // their full record, the rest stay summaries (view-panel.json)
+  const openClosed = [...new Set([...(lane?.section === 'closed' ? [laneKey(lane)] : []),
+    ...rows.flatMap((r) => (r.kind === 'lane' && !r.folded && r.lane.section === 'closed' ? [r.key] : []))])].join('\n');
+  useEffect(() => source.want?.(openClosed ? openClosed.split('\n') : []), [source, openClosed]);
   const files = state.tab === 'report' && lane ? reportFiles(lane) : [];
   const wanted = files[Math.max(0, Math.min(state.fileCursor, files.length - 1))]?.path ?? null;
   useEffect(() => reports.want(wanted), [reports, wanted]);
