@@ -59,6 +59,15 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ### Unreleased — 2026-12-03
 
+- fix(herdr-graph-engineering): section-bypass.sh silences SC2030/SC2031 for its subshell runners (#773) (`6c6c5d48`)
+
+### v0.87.3 — 2026-12-03
+
+- fix(herdr-graph-engineering): auto-compact is opt-in and never changes a shared settings file (#772) (`9947e0ce`)
+
+### v0.87.2 — 2026-12-03
+
+- fix(herdr-graph-engineering): no bump or push after GitHub merged the PR, no stuck question while a merged lane waits for feedback (#771) (`94bbd692`)
 - fix(herdr-graph-engineering): brief.sh loads src/epoch.sh before epoch_guard (#769) (`a3e1c106`)
 
 ### v0.87.1 — 2026-12-03

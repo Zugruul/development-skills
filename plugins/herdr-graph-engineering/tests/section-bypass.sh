@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2030,SC2031  # bd and brace set PATH and XDG_CONFIG_HOME for their own subshell only
 # section-bypass.sh -- sourced by run-tests.sh; do not run standalone.
 # merge.sh run --bypass-checks --text WORDS: the user's explicit "merge now". It skips the gate,
 # review, CI, queue and auto-merge checks, but still needs the recorded pull request, a clean

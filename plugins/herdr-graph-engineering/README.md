@@ -60,7 +60,7 @@ What differs per client (hooks, the waiter, questions, compaction) and what was 
    - OpenCode names a skill without its plugin: ask for the skill `orchestrate`.
    - In any client, `start the graph` also starts it.
 4. The orchestrator checks Herdr and the tools, then runs `start.sh`. It names itself `graph`.
-5. It asks once whether to compact its chat at 40% of its context. "Compact at 40% (Recommended)" is the first option.
+5. It asks once whether to compact its chat at 40% of its context. "Compact at 40% (Recommended)" is the first option. Auto-compact is opt-in: only your yes writes it. No answer, a timeout or AFK writes nothing. On yes it writes `.claude/settings.local.json` in the folder the orchestrator starts in, never ~/.claude/settings.json. Lane agents keep the default.
 6. It asks once whether to turn on the feedback loop (off by default).
 7. It checks the panel shortcut and offers to add it.
 
@@ -157,7 +157,7 @@ Every setting is off by default unless the table says so.
 | `auto-done` | A finished lane's agent is disposed of without asking. |
 | `auto-close` | A DONE lane's worktree is removed without asking. |
 | `auto-update` | A merge in the plugins' source repository updates the installed plugins. |
-| `auto-compact` | The orchestrator's chat compacts at a share of its context (40% recommended). |
+| `auto-compact` | The orchestrator's chat compacts at a share of its context (40% recommended). Off by default, opt-in: it writes only on your command, in `<folder>/.claude/settings.local.json`. |
 | `feedback-loop` | Lessons from lanes become improvement pull requests, never with task details. |
 | `ignore-ci-gates` | A failed or running GitHub CI check does not stop auto-merge. |
 | `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`, `none`) or your text. Each lane type has a default. |
