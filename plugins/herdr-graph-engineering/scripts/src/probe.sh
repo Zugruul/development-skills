@@ -135,7 +135,7 @@ probe_secret_word() {
 }
 
 # the names the guard knows: a path to one of them is never that tool
-PROBE_KNOWN=" kubectl aws gh curl wget docker git "
+PROBE_KNOWN=" kubectl aws gh curl wget docker git herdr "
 
 # probe_words_verdict SEGMENT-INDEX WORD...: sets PROBE_V (ok|refuse|approve) and PROBE_WHY
 probe_words_verdict() {
@@ -309,6 +309,19 @@ probe_words_verdict() {
                 *) PROBE_V=refuse PROBE_WHY="git ${p1:-?} is no read verb (log, show, status, diff, rev-parse, ...)" ;;
             esac
             [ "$PROBE_V" != ok ] || probe_git_config "$p1" "$@" ;;
+        herdr)
+            # only herdr's read verbs, and each needs the user's approval (a pane read shows what
+            # another pane holds); any other verb runs, types into or changes a pane, an agent or a
+            # workspace. A selector reaches another server. The graph panel has its own kind: panel:
+            for w in "$@"; do case "$w" in --session | --session=* | --remote | --remote=* | --machine | --machine=*)
+                PROBE_V=refuse PROBE_WHY="herdr $w reaches another server"; return ;; esac; done
+            p1="$(probe_pos "" "$@" | sed -n 1p)"
+            p2="$(probe_pos "" "$@" | sed -n 2p)"
+            case "$p1 $p2" in
+                "pane read" | "pane list" | "pane get" | "agent list" | "agent get" | "workspace list" | "tab list")
+                    PROBE_V=approve PROBE_WHY="herdr $p1 $p2 reads another pane (for the graph panel use the read kind panel:, one approval for every pane id)"; return ;;
+                *) PROBE_V=refuse PROBE_WHY="herdr ${p1:-?} ${p2:-?} is no read verb (pane read, pane list, agent list, ...)"; return ;;
+            esac ;;
         sort)
             for w in "$@"; do case "$w" in -o | -o* | --output* | --compress-program*) PROBE_V=refuse PROBE_WHY="sort $w writes a file or runs a program"; return ;; esac; done ;;
         uniq)
@@ -472,6 +485,39 @@ probe_allow_rules() {
     f="$top/.herdr-graph/settings.yaml"
     [ -f "$f" ] || return 0
     yq -r '.monitor_allow // [] | .[] | tostring' "$f" 2>/dev/null
+}
+
+# The read kind panel: reads the graph panel's screen. Herdr gives the panel a new pane id at every
+# restart (an update, /reload-plugins, a toggle), so the pane is found at read time and one approval
+# ("panel:" in monitor_allow) holds for every pane id. Only the graph panel: its title, no agent in
+# it, and its folder this plugin's folder.
+PROBE_PANEL_ID="herdr-graph-engineering.graph"
+PROBE_PANEL_TITLE="herdr-graph-panel"
+
+# probe_panel_kind ARG: 0 when ARG names the graph panel (empty, or its plugin id); else PROBE_WHY
+probe_panel_kind() {
+    case "$1" in "" | "$PROBE_PANEL_ID") return 0 ;; esac
+    PROBE_WHY="panel: $1: only the graph panel ($PROBE_PANEL_ID) can be read"
+    return 1
+}
+
+# probe_panel_approved REPO: 0 when a monitor_allow rule approves panel: ("panel:" or "panel: <the
+# plugin id>"). An older rule "herdr pane read <pane id>", approved for the graph panel, counts too.
+probe_panel_approved() {
+    local rule re='^herdr pane read [A-Za-z0-9:_.-]+$'
+    while IFS= read -r rule; do
+        case "$rule" in "panel:" | "panel: $PROBE_PANEL_ID" | "panel:$PROBE_PANEL_ID") return 0 ;; esac
+        [[ ! "$rule" =~ $re ]] || return 0
+    done < <(probe_allow_rules "$1")
+    return 1
+}
+
+# probe_panel_pane: stdin a herdr pane list answer; prints the graph panel's pane id, else nothing
+probe_panel_pane() {
+    jq -r --arg t "$PROBE_PANEL_TITLE" '[(.result.panes // [])[]?
+        | select((.terminal_title_stripped // .terminal_title // "") == $t and (.agent // "") == ""
+            and ((.cwd // "") | test("/herdr-graph-engineering/?$")))
+        | .pane_id // empty] | .[0] // empty' 2>/dev/null
 }
 
 # probe_guard CMD REPO [no-approvals]: the verdict, printed with secrets masked; exit 0 ALLOWED, 6 REFUSED,
