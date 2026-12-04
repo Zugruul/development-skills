@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.91.8 — 2026-12-04
+
+- fix(herdr-graph-engineering): the panel: probe reads the whole panel screen (#792) (`a2eea565`)
+
 ### v0.91.7 — 2026-12-04
 
 - fix(herdr-graph-engineering): the panel list scroll stays in range when the content shrinks (#791) (`c658367b`)
