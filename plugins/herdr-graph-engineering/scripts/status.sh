@@ -10,8 +10,9 @@
 # Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--fetch] [--no-gh] [--wait | --no-wait]
 # Without --repo: every repository that may hold lanes (lane_repos in src/common.sh). --repo:
 # those, plus the current one. It first runs `engine.sh tick --no-gh` on them (while another tick
-# runs --json and --tokens wait for it; --text and --line, or --no-wait, only ask for a tick and
-# read the files; --wait makes them wait too), so the file is current; --cached reads the files as they
+# runs --tokens waits for it; --text, --line and --json, or --no-wait, only ask for a tick and
+# read the files: a busy lock leaves the again flag for its holder; --wait makes them wait too, at
+# most one waiter per lane folder), so the file is current; --cached reads the files as they
 # are. It never calls gh by default: the pull request facts are the cache's (ghfacts.sh, filled by
 # the timer, engine.sh loop). --fetch first runs `ghfacts.sh fetch` (its own interval and backoff),
 # for the display skill only; on the event, panel and hook paths src/gh.sh refuses gh even then.
@@ -52,8 +53,9 @@ $2"; shift 2 ;;
 done
 require_tools jq yq git
 # --text and --line are for a person reading: they ask for a tick but never wait on another tick's
-# lock (that held a reader for minutes); --json (drift.sh, the events) waits, unless told otherwise
-[ "$waitset" -eq 1 ] || case "$mode" in text | line) wait="" ;; esac
+# lock (that held a reader for minutes); --json neither (drift.sh, hook.sh and the panel poll it, and
+# their waiting ticks piled up behind the lock): a caller that needs the current view passes --wait
+[ "$waitset" -eq 1 ] || case "$mode" in text | line | json) wait="" ;; esac
 
 if [ -z "$repos" ]; then
     repos="$(lane_repos)"

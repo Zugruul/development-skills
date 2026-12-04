@@ -7,7 +7,8 @@
 #                      On failure the stale rule runs, and it returns 1.
 #   tick_run DIR       the holder, before it reads facts: removes the flag
 #   tick_wait DIR S    a reader (engine.sh tick --wait): waits up to S seconds for the lock, with
-#                      a mark (.tick-waiter.<pid>) so the holder hands the lock over
+#                      a mark (.tick-waiter.<pid>) so the holder hands the lock over; one waiter
+#                      per folder (the .tick-wait slot): a second one returns 1 at once
 #   tick_release DIR   a reader after its one run: releases the lock and never runs again; the
 #                      flag left goes to a tick that does not wait
 #   tick_finish DIR    the holder: releases the lock first (pid file, then the folder), then checks
@@ -53,17 +54,30 @@ tick_request() { # dir
 
 # tick_wait DIR SECONDS: a reader that needs the current view waits for the holder (or the stale
 # rule) and takes the lock itself; 0 when it holds the lock, 1 after SECONDS.
+# At most one waiter per lane folder: the slot .tick-wait (mkdir, with the waiter's pid) is taken
+# first. A slot whose pid is dead is taken over. A live waiter in it: return 1 at once; the again
+# flag the caller's tick_request wrote is run by the waiter, whose tick_run comes after it.
 tick_wait() {
-    local d="$1" end=$((SECONDS + $2)) l mark rc=1
+    local d="$1" end=$((SECONDS + $2)) l mark slot rc=1 p
     self_pid
-    l="$(tick_lock_dir "$d")" mark="$1/.tick-waiter.$SELF_PID"
+    l="$(tick_lock_dir "$d")" mark="$1/.tick-waiter.$SELF_PID" slot="$1/.tick-wait"
+    if ! mkdir "$slot" 2>/dev/null; then
+        p="$(cat "$slot/pid" 2>/dev/null)"
+        if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then return 1; fi
+        # a slot with no pid yet: its waiter is between mkdir and the write
+        [ -n "$p" ] || [ -z "$(find "$slot" -maxdepth 0 -mmin -1 2>/dev/null)" ] || return 1
+        rm -f "$slot/pid"; rmdir "$slot" 2>/dev/null
+        mkdir "$slot" 2>/dev/null || return 1
+    fi
+    printf '%s\n' "$SELF_PID" >"$slot/pid"
     : >"$mark"
     while [ "$SECONDS" -lt "$end" ]; do
         sleep 0.1
         tick_take "$d" && { rc=0; break; }
         if lock_reap "$l"; then tick_take "$d" && { rc=0; break; }; fi
     done
-    rm -f "$mark"
+    rm -f "$mark" "$slot/pid"
+    rmdir "$slot" 2>/dev/null
     return "$rc"
 }
 
