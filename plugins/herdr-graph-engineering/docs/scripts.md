@@ -23,7 +23,7 @@ merge.sh check|run --lane L | sweep                     the only way the orchest
 bump-at-merge.sh [--repo CHECKOUT] [--base REF] [--plugin NAME] [--exclude REF]   set plugin versions from the base, right before a merge (--plugin: that one only; --exclude: leave the commits REF has out of the step)
 commit-check.sh [--lane L --repo R] [--commit SHA]      atomic: the quick command passes at each commit alone (no --commit: the commits gate)
 findings-check.sh --commit SHA --open IDS | --lane L --repo R --require IDS   atomic: one review finding, one commit
-monitor.sh check|sweep|until|targets|finding raise|finding clear|report-now --monitor M   a monitor lane: its facts per target (never the tick lock), lanes with symptoms outside the watch, its until, watched set, findings, a report now
+monitor.sh check|sweep|until|targets|finding raise|finding clear|report-now|findings|stop|restart|close --monitor M   a monitor lane: its facts per target (never the tick lock), lanes with symptoms outside the watch, its until (--set), watched set, findings, a report now, the open findings count, STOP (MONITORING -> DONE), restart (DONE -> MONITORING), CLOSE (--yes)
 self-update.sh run|merged --pr URL|report               update the installed plugins from their marketplace repository (auto-update)
 resume.sh [--fetch] [--out FILE]                        everything the orchestrator needs after a compaction, one block
 autocompact.sh [print|check|on|off|status] [--pct N] [--write]          compact the orchestrator at 40% of its context: how, per client; is it on

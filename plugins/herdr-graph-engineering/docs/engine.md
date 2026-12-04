@@ -9,6 +9,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 `scripts/engine.sh` moves every lane. It has one writer. Each lane has one stored state:
 
 - queued, planning, working, reviewing, landable, merged, done, closed.
+- monitoring: the one open state of a monitor lane. It moves only between monitoring, done and closed, and it is never merged. See [`references/monitor.md`](../references/monitor.md).
 - A queued lane starts when its start condition holds. See [Queued lanes](lane-types.md#queued-lanes).
 
 One tick reads the facts: the lane's own pull request, Herdr and the gates. Then the tick does these steps:
