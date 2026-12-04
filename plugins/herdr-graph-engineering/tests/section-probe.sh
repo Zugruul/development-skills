@@ -25,7 +25,7 @@ case "$u" in
 esac
 EOF
 chmod +x "$P_BIN/curl"
-ps_() { (cd "$P_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID XDG_CONFIG_HOME="$P_TMP/config" PATH="$P_BIN:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" P_CURL_LOG="$P_TMP/curl.log" GRAPH_GH=/nonexistent NO_COLOR=1 bash "$PLUGIN/scripts/$1.sh" "${@:2}"); }
+ps_() { (cd "${P_CWD:-$P_REPO}" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID XDG_CONFIG_HOME="$P_TMP/config" PATH="$P_BIN:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" P_CURL_LOG="$P_TMP/curl.log" GRAPH_GH=/nonexistent NO_COLOR=1 bash "$PLUGIN/scripts/$1.sh" "${@:2}"); }
 pg() { ps_ monitor guard --repo "$P_REPO" --cmd "$1" 2>&1; }
 pg_rc() { ps_ monitor guard --repo "$P_REPO" --cmd "$1" >/dev/null 2>&1; echo $?; }
 printf '{"agents": {}}' >"$P_TMP/state.json"
@@ -352,6 +352,58 @@ git -C "$P_REPO" config diff.external "$P_TMP/helper.sh"
 check "an external diff helper is a refused probe" "refused" "$(ps_ monitor probe --repo "$P_REPO" --read "cmd: git diff --ext-diff" 2>&1 | jq -r .state)"
 check "a wget that would write its log is a refused probe" "refused" "$(ps_ monitor probe --repo "$P_REPO" --read "cmd: wget -O - --execute=logfile=$P_TMP/wget.log https://staging.example.org/" 2>&1 | jq -r .state)"
 check_rc "no helper ran, no file was written" 1 "$([ -e "$P_TMP/helper-ran" ] || [ -e "$P_TMP/wget.log" ] && echo 0 || echo 1)"
+
+git -C "$P_REPO" config --unset diff.external
+echo "== probe: a git read never runs a helper that git's config or environment sets =="
+# a repository whose config names helpers; each helper writes a mark when it runs
+P_G="$P_TMP/grepo"
+git init -q -b main "$P_G"
+printf 'one\n' >"$P_G/a.txt" && printf 'x\n' >"$P_G/b.bin" && printf '*.bin diff=hx filter=hx\n' >"$P_G/.gitattributes"
+git -C "$P_G" add -A && git -C "$P_G" -c user.name=t -c user.email=t@t commit -q -m init
+printf 'two\n' >"$P_G/a.txt" && printf 'y\n' >"$P_G/b.bin"
+for h in ext textconv clean fsmon ssh; do printf '#!/bin/sh\n: >"%s/ran-%s"\ncat\n' "$P_TMP" "$h" >"$P_TMP/h-$h.sh" && chmod +x "$P_TMP/h-$h.sh"; done
+pgg() { P_CWD="$P_G" pg "$1"; }
+pgg_with() { git -C "$P_G" config "$1" "$2"; pgg "$3"; git -C "$P_G" config --unset "$1"; }
+check "diff.external refuses git diff, even without --ext-diff" "REFUSED" "$(pgg_with diff.external "$P_TMP/h-ext.sh" 'git diff')"
+check "the verdict names the config key" "diff.external" "$(pgg_with diff.external "$P_TMP/h-ext.sh" 'git diff')"
+check "diff.external refuses git show" "REFUSED" "$(pgg_with diff.external "$P_TMP/h-ext.sh" 'git show HEAD')"
+check "a textconv driver refuses git log -p" "REFUSED" "$(pgg_with diff.hx.textconv "$P_TMP/h-textconv.sh" 'git log -p')"
+check "a textconv driver refuses git blame" "REFUSED" "$(pgg_with diff.hx.textconv "$P_TMP/h-textconv.sh" 'git blame b.bin')"
+check "an external diff driver refuses git diff" "REFUSED" "$(pgg_with diff.hx.command "$P_TMP/h-ext.sh" 'git diff')"
+check "a clean filter refuses git status" "REFUSED" "$(pgg_with filter.hx.clean "$P_TMP/h-clean.sh" 'git status --short')"
+check "a filter process refuses git diff" "REFUSED" "$(pgg_with filter.hx.process "$P_TMP/h-clean.sh" 'git diff --stat')"
+check "an fsmonitor hook refuses git status" "REFUSED" "$(pgg_with core.fsmonitor "$P_TMP/h-fsmon.sh" 'git status')"
+check "core.fsmonitor false is allowed" "ALLOWED" "$(pgg_with core.fsmonitor false 'git status')"
+check "log.showSignature refuses git log (gpg runs)" "REFUSED" "$(pgg_with log.showSignature true 'git log -1')"
+check "a pretty format with %G refuses git log" "REFUSED" "$(pgg_with pretty.sig '%G?' 'git log --format=sig')"
+check "--show-signature is refused" "REFUSED" "$(pgg 'git log --show-signature')"
+check "a %G format is refused" "REFUSED" "$(pgg "git log --format='%h %G?'")"
+check "core.sshCommand refuses git ls-remote" "REFUSED" "$(pgg_with core.sshCommand "$P_TMP/h-ssh.sh" 'git ls-remote origin')"
+check "a credential helper refuses git ls-remote" "REFUSED" "$(pgg_with credential.helper "$P_TMP/h-ssh.sh" 'git ls-remote origin')"
+check "-C reads the config of the repository it names" "REFUSED" "$(git -C "$P_G" config diff.external "$P_TMP/h-ext.sh"; pg "git -C $P_G diff"; git -C "$P_G" config --unset diff.external)"
+check "an unreadable git config is refused" "REFUSED" "$(pg "git -C $P_TMP/no-such-repo diff")"
+check "a plain git diff with no helper is allowed" "ALLOWED" "$(pgg 'git diff')"
+# the probe itself: refused, and no helper ran
+git -C "$P_G" config diff.external "$P_TMP/h-ext.sh"
+check "a probe of git diff with diff.external is refused" "refused" "$(P_CWD="$P_G" ps_ monitor probe --repo "$P_G" --read 'cmd: git diff' 2>&1 | jq -r .state)"
+git -C "$P_G" config --unset diff.external
+git -C "$P_G" config diff.hx.textconv "$P_TMP/h-textconv.sh"
+check "a probe of git log -p with a textconv driver is refused" "refused" "$(P_CWD="$P_G" ps_ monitor probe --repo "$P_G" --read 'cmd: git log -p' 2>&1 | jq -r .state)"
+git -C "$P_G" config --unset diff.hx.textconv
+git -C "$P_G" config filter.hx.clean "$P_TMP/h-clean.sh"
+check "a probe of git status with a clean filter is refused" "refused" "$(P_CWD="$P_G" ps_ monitor probe --repo "$P_G" --read 'cmd: git status --short' 2>&1 | jq -r .state)"
+git -C "$P_G" config --unset filter.hx.clean
+# an environment helper never reaches a probe
+P_OUT="$(P_CWD="$P_G" GIT_EXTERNAL_DIFF="$P_TMP/h-ext.sh" ps_ monitor probe --repo "$P_G" --read 'cmd: git diff' 2>&1)"
+check "a probe of git diff runs with GIT_EXTERNAL_DIFF in the environment" "ok" "$(jq -r .state <<<"$P_OUT")"
+check "and git's own diff ran" "+two" "$(jq -r .evidence <<<"$P_OUT")"
+# git status writes no index (no optional locks)
+# a new time on a file with no change: git status would write the refreshed index
+touch -t 200101010000 "$P_G/.gitattributes"
+P_IDX="$(cksum <"$P_G/.git/index")"
+check "a probe of git status runs" "ok" "$(P_CWD="$P_G" ps_ monitor probe --repo "$P_G" --read 'cmd: git status --short' 2>&1 | jq -r .state)"
+check "and leaves the index as it was" "$P_IDX" "$(cksum <"$P_G/.git/index")"
+check_rc "no git helper ran" 1 "$(ls "$P_TMP"/ran-* >/dev/null 2>&1 && echo 0 || echo 1)"
 
 echo "== probe: no secret in probe metadata, no secret file through any reader =="
 P_OUT="$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: rm token=exampleSecretValue' 2>&1)"
