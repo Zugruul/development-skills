@@ -33,14 +33,21 @@ tick_take() { # dir: mkdir the lock and write the pid; 0 on success
 }
 
 tick_request() { # dir
-    local d="$1" l pid
+    local d="$1" l pid held=""
     mkdir -p "$d"
     : >"$d/.tick-again"
     tick_take "$d" && return 0
     l="$(tick_lock_dir "$d")"
     if lock_reap "$l"; then tick_take "$d" && return 0; fi
     pid="$(cat "$l/pid" 2>/dev/null)"
-    printf '%s tick lock held by %s since %s\n' "$(now)" "${pid:-?}" "$(date -u -r "$l" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo '?')" >>"$d/loop.log" 2>/dev/null
+    # one line per holder, not one per request (.tick-held names the holder last logged); the log
+    # keeps its last 1000 lines (log_trim)
+    { read -r held <"$d/.tick-held"; } 2>/dev/null
+    if [ "${pid:-?}" != "$held" ]; then
+        printf '%s tick lock held by %s since %s\n' "$(now)" "${pid:-?}" "$(date -u -r "$l" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo '?')" >>"$d/loop.log" 2>/dev/null
+        printf '%s\n' "${pid:-?}" >"$d/.tick-held" 2>/dev/null
+        log_trim "$d/loop.log"
+    fi
     return 1
 }
 

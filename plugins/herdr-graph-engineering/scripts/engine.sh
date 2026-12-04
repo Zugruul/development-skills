@@ -1465,9 +1465,39 @@ tick() {
 # over_budget: 0 once this tick run has acted for HERDR_GRAPH_TICK_BUDGET seconds (60, at least 1)
 over_budget() { [ $((SECONDS - ${TICK_T0:-$SECONDS})) -ge "$(( ${HERDR_GRAPH_TICK_BUDGET:-60} > 0 ? ${HERDR_GRAPH_TICK_BUDGET:-60} : 1 ))" ]; }
 
+# A tick's temporary files (.tick-out.*, .lane-tick.*) go when the tick ends, also on a signal: an
+# EXIT trap (only when the process has none of its own) removes the ones it made and stops a lane
+# step still running. A tick killed with SIGKILL runs no trap: every tick removes such files older
+# than 1 h (tick_sweep).
+TICK_TMPS="" TICK_STEP=""
+tick_tmp() { TICK_TMPS="$TICK_TMPS$1"$'\n'; }
+tick_tmp_clean() {
+    local f p
+    for p in $TICK_STEP; do kill_tree "$p"; done
+    while IFS= read -r f; do [ -z "$f" ] || rm -f "$f" "$f.late" "$f.lines"; done <<<"$TICK_TMPS"
+    return 0
+}
+tick_trap() {
+    [ -z "${TICK_TRAPPED:-}" ] || return 0
+    TICK_TRAPPED=1
+    [ -z "$(trap -p EXIT)" ] || return 0
+    trap 'tick_tmp_clean' EXIT
+    [ -n "$(trap -p TERM)" ] || trap 'exit 143' TERM
+    [ -n "$(trap -p HUP)" ] || trap 'exit 129' HUP
+    [ -n "$(trap -p INT)" ] || trap 'exit 130' INT
+}
+tick_sweep() { # dir
+    find "$1" -maxdepth 1 -type f \( -name '.tick-out.*' -o -name '.lane-tick.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null
+    [ ! -d "$1/.tick-skip" ] || find "$1/.tick-skip" -type f \( -name '*.tick.*' -o -name '*.pr.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null
+    return 0
+}
+
 tick_repo() { # repo dir
     local r="$1" d="$2" f x all lanes left="" acted=0 out ticked=""
+    tick_trap
+    tick_sweep "$d"
     out="$(mktemp "$d/.tick-out.XXXXXX" 2>/dev/null)" || out=/dev/stdout
+    [ "$out" = /dev/stdout ] || tick_tmp "$out"
     # what the last tick saw: a lane whose inputs did not change is skipped (src/tickskip.sh)
     skip_init "$d"
     {
@@ -1549,6 +1579,7 @@ own_pr_step() {
     k="$SKIP_GH.$pre"
     skip_hit "$n.pr" "$k" && return 0
     o="$(mktemp "${2%/*}/.lane-tick.XXXXXX" 2>/dev/null)" || { own_pr "$@"; return 0; }
+    tick_tmp "$o"
     own_pr "$@" >"$o"
     cat "$o"
     if [ "$(skip_sum "$f")" = "$pre" ]; then skip_store "$n.pr" "$k" "$o"; else skip_drop "$n.pr"; fi
@@ -1565,6 +1596,7 @@ lane_tick() {
     lim="${HERDR_GRAPH_LANE_BUDGET:-45}"
     case "$lim" in '' | *[!0-9]* | 0) lim=45 ;; esac
     o="$(mktemp "$d/.lane-tick.XXXXXX" 2>/dev/null)" || { reconcile "$r" "$d" "$f" 0; return 0; }
+    tick_tmp "$o"
     rm -f "$o.late"
     pre="$(skip_sum "$f")"
     # the step's own MOVED and RECORDED come back through its output: a subshell keeps none of them
@@ -1577,9 +1609,11 @@ lane_tick() {
     # loaded machine can run the watchdog's next command between the two
     ( sleep "$lim" && { : >"$o.late"; kill_tree "$pid"; } ) &
     dog=$!
+    TICK_STEP="$pid $dog"
     wait "$pid"; rc=$?
     kill_tree "$dog"
     wait "$dog" 2>/dev/null
+    TICK_STEP=""
     grep -v $'^\037' "$o" >"$o.lines"
     cat "$o.lines"
     ! grep -q $'^\037MOVED 1' "$o" || MOVED=1
@@ -1676,7 +1710,10 @@ loop_newest() {
 }
 
 # loop_log TEXT: one time-stamped line in the timer's log
-loop_log() { printf '%s loop: %s\n' "$(now 2>/dev/null)" "$1" >>"$LOOP_STATE_DIR/loop.log" 2>/dev/null; }
+loop_log() {
+    printf '%s loop: %s\n' "$(now 2>/dev/null)" "$1" >>"$LOOP_STATE_DIR/loop.log" 2>/dev/null
+    log_trim "$LOOP_STATE_DIR/loop.log"
+}
 
 # loop_start SCRIPTS-DIR WHO: start a loop of that copy in the background; WHO goes to its start line
 loop_start() {
@@ -1814,6 +1851,7 @@ loop_backoff() {
     if [ "$LOOP_BACKOFF" -eq 0 ]; then
         LOOP_BACKOFF=5
         printf '%s loop: could not start a child (fork or exec failed); back off from 5 s up to 300 s\n' "$(now 2>/dev/null)" >>"$LOOP_STATE/loop.log" 2>/dev/null
+        log_trim "$LOOP_STATE/loop.log"
     else
         LOOP_BACKOFF=$((LOOP_BACKOFF * 2))
         [ "$LOOP_BACKOFF" -le 300 ] || LOOP_BACKOFF=300

@@ -600,3 +600,16 @@ lane_fields() {
     IFS=$'\x1f' read -r LF_LANE LF_STATE LF_OWNER < <(jq -r '[(.lane | if type == "string" then . else tojson end), (.state // "" | if type == "string" then . else tojson end), (.owner // "" | if type == "string" then . else tojson end)] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$1" 2>/dev/null)
     LF_TEXT="$1"
 }
+
+# log_trim FILE [LINES]: keep only the last LINES lines (1000) of a log file, so it never grows
+# without a limit (a lane folder's loop.log, the timer's loop.log)
+log_trim() {
+    local f="$1" max="${2:-1000}" n
+    [ -f "$f" ] || return 0
+    n="$(wc -l <"$f" 2>/dev/null | tr -d ' ')"
+    case "$n" in '' | *[!0-9]*) return 0 ;; esac
+    [ "$n" -gt "$max" ] || return 0
+    tail -n "$max" "$f" >"$f.$$" 2>/dev/null && mv -f "$f.$$" "$f" 2>/dev/null
+    rm -f "$f.$$"
+    return 0
+}
