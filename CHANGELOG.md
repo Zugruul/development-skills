@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.88.3 — 2026-12-04
+
+- fix(herdr-graph-engineering): the orchestrate skill is under its 25000-byte limit again (#781) (`76f3bed2`)
+
+### v0.88.2 — 2026-12-04
+
+- fix(herdr-graph-engineering): the detail's x button reads [x move to closed], the rounds popup [Esc back] (#780) (`e737ebe5`)
+
 ### v0.88.1 — 2026-12-03
 
 - fix(herdr-graph-engineering): run-tests.sh caps its jobs and shares them with other runs on the host (#778) (`906a088d`)
