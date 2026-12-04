@@ -99,6 +99,21 @@ check "it names the afk off command instead" "/herdr-graph-engineering:afk off" 
 check "as added context" "UserPromptSubmit" "$(jq -r .hookSpecificOutput.hookEventName <<<"$out")"
 check "the watcher's own message is not the user" "[]" "[$(hook w1:p1 prompt '{"prompt":"graph: a/b blocked, c/- merged-early (reminder 1)"}')]"
 check "the user's own words that start the same way are the user's" "AFK is on" "$(hook w1:p1 prompt '{"prompt":"graph: show me the lanes"}')"
+# a click in the graph panel while AFK: the user is here for that one item
+for msg in 'Start NEEDS YOU item v1\nitem: lane-question\nid: 1' 'Answer for lane q, recorded question 1 (node impl, \"merge order?\"): a first' 'Clean up lane q (/r): the user pressed close on it in the graph panel.'; do
+    out="$(hook w1:p1 prompt "{\"prompt\":\"$msg\"}")"
+    check "a panel click while AFK allows one dialog: ${msg%% (*}" "Open ONE question dialog" "$out"
+    check "with previews" "preview" "$out"
+    check "and AFK stays on" "AFK stays on" "$out"
+    check_absent "never 'open no question dialog' for it" "Open no question dialog" "$out"
+    check_absent "never asks if the user is still away" "still away" "$out"
+done
+check "as added context" "UserPromptSubmit" "$(jq -r .hookSpecificOutput.hookEventName <<<"$out")"
+out="$(hook w1:p1 prompt '{"prompt":"please Start NEEDS YOU item 3"}')"
+check "the panel's words inside a message are no click" "Open no question dialog" "$out"
+hs session afk off >/dev/null
+check "AFK off: no reminder for a panel click either" "[]" "[$(hook w1:p1 prompt '{"prompt":"Start NEEDS YOU item v1"}')]"
+hs session afk on >/dev/null
 hs session afk off >/dev/null
 check "AFK off: no reminder" "[]" "[$(hook w1:p1 prompt '{"prompt":"hi"}')]"
 hs lane asked --repo "$H_REPO" --lane q --id 1 >/dev/null

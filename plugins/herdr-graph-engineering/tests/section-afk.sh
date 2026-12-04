@@ -46,6 +46,12 @@ a session afk on >/dev/null
 dec() { a decide add --lane x --what "w" --why "because" --reversible no --undo none "$@" 2>&1; }
 check "tier 1 is recorded" "DECIDED 1" "$(dec --tier 1 --class retry)"
 check "so is the rerun of a stale gate" "rerun-stale-gate" "$(dec --tier 1 --class rerun-stale-gate)"
+# simple, non-destructive situations the orchestrator resolves itself under AFK
+for c in withdraw-stale advice startup-answer merge-main dismiss-duplicate; do
+    check "tier 1 resolves it alone: $c" "DECIDED" "$(dec --tier 1 --class "$c")"
+done
+out="$(dec --tier 2 --class merge-main)"; rc=$?
+check_rc "a tier 1 situation is tier 1 only" 6 "$rc"
 for c in merge approve force-push mark-ready post-comment delete cleanup-remove clear secrets install spend adopt widen-scope something-else; do
     out="$(dec --tier 1 --class "$c")"; rc=$?
     check_rc "tier 3 is refused: $c" 6 "$rc"

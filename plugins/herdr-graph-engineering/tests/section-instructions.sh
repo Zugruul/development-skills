@@ -105,3 +105,28 @@ check "a live ask is checked with lane.sh item, no tick (review round 4)" "A \`l
 check "a live ask is answered to its own agent, then noted on its node" "lane.sh note --repo <root> --lane <lane> --node <node>" "$(cat "$SI" 2>&1)"
 check "an answer from the panel is recorded before any other step" "before any other step" "$(cat "$OR")"
 check "a session need is removed in the same step as the action" "in the same step as the action" "$(cat "$OR")"
+
+echo "== instructions: AFK resolves the simple things itself; a panel click gets one dialog =="
+ST="$PLUGIN/skills/settings/SKILL.md"
+st="$(cat "$ST")"
+check "settings: a tier 1 table for the simple, non-destructive situations" "Tier 1: simple, non-destructive situations, resolved alone" "$st"
+for c in withdraw-stale advice startup-answer merge-main record-result retry dismiss-duplicate; do
+    check "settings: the situation table names class $c" "(\`$c\`)" "$(sed -n '/^| Tier 1: simple, non-destructive situations/,/^$/p' "$ST")"
+done
+for s in "a stale question or advice item" "the retry clock's advice" "a startup dialog with a standing answer" "a merge-main follow-up" \
+    "a missed result" "a review or gate that did not record itself" "the engine's review round limit" "a late result" "a duplicate monitor finding"; do
+    check "settings: it resolves $s" "$s" "$st"
+done
+check "settings: NEEDS YOU gets only what AFK cannot resolve" "NEEDS YOU gets only what you cannot resolve" "$st"
+for s in "destructive" "approvals the user reserved" "spending, installs, secrets" "a real choice that no recorded word settles"; do
+    check "settings: what waits: $s" "$s" "$st"
+done
+check "settings: tier 3 still always waits" "**Tier 3 always waits**" "$st"
+check "settings: a panel click while AFK gets one dialog" "A click in the graph panel while AFK is on" "$st"
+check "settings: AFK stays on after it" "AFK stays on" "$st"
+SI="$PLUGIN/references/start-item.md"
+check "start-item: a [start] click under AFK opens one dialog" "While AFK is on, the click is the user's: open one dialog" "$(cat "$SI")"
+check_absent "start-item: no longer asks nothing under AFK" "While AFK is on, ask nothing" "$(cat "$SI")"
+check "auto-ask: the panel click is the one exception" "A click in the graph panel" "$(cat "$PLUGIN/references/auto-ask.md")"
+check "orchestrator-needs: under AFK resolve it first" "While AFK is on, resolve it yourself" "$(cat "$PLUGIN/references/orchestrator-needs.md")"
+check "orchestrate: a panel click under AFK gets one dialog" "a panel click gets one dialog" "$(cat "$OR")"
