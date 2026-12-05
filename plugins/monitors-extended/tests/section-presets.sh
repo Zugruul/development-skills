@@ -236,6 +236,9 @@ ps_table() { # READ -> the stub ps file
         printf '401\t400\tS\t02:00\t0.0\t0.5\t9000\tnode /opt/p/herdr-graph-engineering/panel/dist/panel.mjs\n'
         printf '800\t200\tS\t00:01\t0.5\t0.1\t600\tbash /opt/p/herdr-graph-engineering/scripts/gate.sh --exec --repo /r --lane a --node tests\n'
         printf '810\t4242\tS\t03:00\t0.5\t0.1\t600\tbash /opt/p/herdr-graph-engineering/scripts/gate.sh --repo /r --lane gone --node tests --detach\n'
+        printf '520\t1\tS\t04:00\t0.0\t0.1\t500\t-zsh\n'
+        printf '521\t520\tS\t00:01\t0.5\t0.1\t600\tbash %s close --lane x --yes\n' "$ENG"
+        printf '522\t520\tS\t00:01\t0.5\t0.1\t600\tbash %s loop --ensure\n' "$ENG"
         printf '500\t100\tZ\t00:00\t0.0\t0.0\t0\t[sleep] <defunct>\n'
         printf '900\t899\tS\t00:00\t0.0\t0.0\t100\tbash -c %s\n' "$r"
         while IFS= read -r seg; do printf '%s\t900\tS\t00:00\t0.0\t0.0\t100\t%s\n' "$((RANDOM + 1000))" "$seg"; done < <(sed 's/ | /\n/g' <<<"$r")
@@ -260,10 +263,13 @@ for n in engine-loop-lines orphans panel-rss; do
     check_absent "P1: $n lists no own awk line" "awk '" "$out"
 done
 o="$(run_read "$(read_of "$jh" orphans | sed "s/^cmd: //")")"
-check_absent "orphans: the healthy loop at ppid 1 is no orphan" " loop" "$o"
+check_rc "orphans: the healthy loop at ppid 1 is no orphan" 0 "$(grep -c " loop$" <<<"$o")"
 check_absent "orphans: a top-level tick is no orphan" " tick " "$o"
 check_absent "orphans: a gate under a tick is no orphan" "--lane a " "$o"
 check "orphans: a gate whose parent is no engine process is listed" "--lane gone --node tests --detach" "$o"
+check_absent "orphans: an engine command an agent shell runs is no orphan (close)" "close --lane x" "$o"
+check_absent "orphans: an engine command an agent shell runs is no orphan (loop --ensure)" "loop --ensure" "$o"
+check "orphans: the checks text raises only after two checks in a row" "two checks in a row" "$(jq -r .idea <<<"$jh")"
 check_rc "orphans: no test on the probe" 0 "$(probes_of "$jh" | jq '[.[] | select(.name == "orphans" and .test != null)] | length')"
 check "P1: panel-rss lists the panel" "163016" "$(run_read "$(read_of "$jh" panel-rss | sed 's/^cmd: //')")"
 check "P1: zombies counts the zombie" "1" "$(run_read "$(read_of "$jh" zombies | sed 's/^cmd: //')")"
@@ -274,7 +280,7 @@ for n in procs-cpu procs-rss proc-counts; do
 done
 check "P1: procs-cpu sorts by CPU" "200 1 00:05 60.0" "$(run_read "$(read_of "$jp" procs-cpu | sed 's/^cmd: //')" | head -n 1)"
 check "P1: procs-rss sorts by RSS" "400 1 02:00 5.0 1.0 163016" "$(run_read "$(read_of "$jp" procs-rss | sed 's/^cmd: //')" | head -n 1)"
-check "P1: proc-counts counts by script name" "7 engine.sh" "$(run_read "$(read_of "$jp" proc-counts | sed 's/^cmd: //')")"
+check "P1: proc-counts counts by script name" "9 engine.sh" "$(run_read "$(read_of "$jp" proc-counts | sed 's/^cmd: //')")"
 
 echo "== presets: paths, values, broken files, OS reads, the repository name, streams =="
 # a repository path with a space: every path placeholder is single-quoted, and the reads run
