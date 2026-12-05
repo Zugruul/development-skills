@@ -317,3 +317,11 @@ vhash="$(jq -r '.[] | select(.section == "closed") | [.root, .lane, .close_id] |
 out="$(kcc --every-repo --all --expect-snapshot "$vhash" 2>&1)"; rc=$?
 check_rc "the view of now: the request clears" 0 "$rc"
 check "every CLOSED lane is cleared" "0" "$(kcount)"
+
+echo "== closedremove: the panel's slim view keeps what the CLOSED header reads =="
+kclose "$KA" sl1 2026-11-07T10:00:00Z
+kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
+pick='[.[] | select(.section == "closed") | {lane, close_id, orchestrators, closed_keep}] | sort_by(.lane)'
+check_eq "a slim CLOSED entry keeps close_id, orchestrators and closed_keep" \
+    "$(jq -c "$pick" "$KDA/view.json")" "$(jq -c "$pick" "$KDA/view-panel.json" 2>&1)"
+check_eq "and its close id is set" "0" "$(jq '[.[] | select(.section == "closed" and ((.close_id // "") == ""))] | length' "$KDA/view-panel.json" 2>&1)"
