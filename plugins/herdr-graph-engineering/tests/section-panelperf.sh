@@ -82,6 +82,6 @@ pf_reset
 check "drift.sh for an event (not the panel) reads a current view: its events follow the live agents" "0" "$(grep -c -- "--cached" "$PF_TMP/status.log")"
 pf_reset
 pf drift --quiet >/dev/null 2>&1
-check "drift.sh --quiet elsewhere still reads a current view, twice (no third read)" "2" "$(wc -l <"$PF_TMP/status.log" | tr -d ' ')"
+check "drift.sh --quiet elsewhere still reads a current view, once: nothing changed and nothing judged (no second read)" "1" "$(wc -l <"$PF_TMP/status.log" | tr -d ' ')"
 
 rm -rf "$PF_TMP"

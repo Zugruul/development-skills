@@ -35,6 +35,7 @@ tlkill() { # run: end its loops
     sleep 0.5
 }
 ticks() { if [ -f "$TL_TMP/ticks.log" ]; then wc -l <"$TL_TMP/ticks.log" | tr -d ' '; else echo 0; fi; }
+# shellcheck disable=SC2329  # called through tlwait
 has_ticks() { [ "$(ticks)" -ge "$1" ]; }
 tlwait() { # seconds command...: until the command succeeds (bounded)
     local end=$((SECONDS + $1))

@@ -815,7 +815,7 @@ notify_finding() { # round [close note]: the event that wakes the orchestrator, 
 }
 
 do_finding() {
-    local f round st q out qtext src afk dtier rc
+    local f round st q out qtext src afk dtier rc def='{}'
     mon_file
     case "$id" in '' | *[!A-Za-z0-9_-]*) die "--id must be a short id (letters, digits, - or _)" 2 ;; esac
     f="$(finding_get)"
@@ -826,9 +826,9 @@ do_finding() {
         fi
         case "$tier" in safe | user) ;; *) die "--tier must be safe or user" 2 ;; esac
         case "$confidence" in low | medium | high) ;; *) die "--confidence must be low, medium or high" 2 ;; esac
-        st="$(jq -r '.state // ""' <<<"${f:-{\}}")"
+        st="$(jq -r '.state // ""' <<<"${f:-$def}")"
         if [ "$st" = open ]; then printf 'ALREADY %s round %s: it waits for the orchestrator'"'"'s route\n' "$id" "$(jq -r .round <<<"$f")"; return 0; fi
-        round=$(( $(jq -r '.round // 0' <<<"${f:-{\}}") + 1 ))
+        round=$(( $(jq -r '.round // 0' <<<"${f:-$def}") + 1 ))
         status_update '.findings[$i] = {state: "open", round: $r, symptom: $s, evidence: $e, action: $a, tier: $t, confidence: $c, undo: $u, raised: $now, route: null, note: null, did: null}' \
             --arg i "$id" --argjson r "$round" --arg s "$(mask_text "$symptom")" --arg e "$(mask_text "$pevidence")" --arg a "$(mask_text "$action")" \
             --arg t "$tier" --arg c "$confidence" --arg u "$(mask_text "$undo")"
@@ -852,7 +852,7 @@ Finding $id (monitor $mon, round $round): $(jq -r '"\(.symptom) | evidence: \(.e
             act)
                 [ "$(jq -r .tier <<<"$f")" != user ] || die "USER TIER: finding $id is tier user: route it --to user" 6
                 afk="$(afk_json "${HERDR_GRAPH_SESSION:-$(default_session)}" 2>/dev/null)"
-                if [ "$(jq -r '.state // "off"' <<<"${afk:-{\}}")" = on ]; then
+                if [ "$(jq -r '.state // "off"' <<<"${afk:-$def}")" = on ]; then
                     [ -n "$class" ] || die "AFK: an action under AFK is recorded with decide.sh: pass --class (its decide.sh class)" 2
                     dtier=1
                     case "$class" in choice | replace-agent | rerun-gate | human-node) dtier=2 ;; esac

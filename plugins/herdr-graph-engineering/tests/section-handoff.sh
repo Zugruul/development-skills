@@ -190,6 +190,9 @@ unset HERDR_GRAPH_REVIEW_ROUNDS
 echo "== handoff: an agent that stopped with no RESULT line is nudged once =="
 hlane n1 solo
 hs engine start --repo "$H_REPO" --lane n1 --node impl >/dev/null 2>&1
+# the ticks the steps above asked for end first: drift.sh reads status.sh --json, which never waits
+# on a held tick lock, so with one in flight it would judge a view without n1
+hs engine tick --repo "$H_REPO" --wait >/dev/null 2>&1
 jq -c '.agents["claude-n1-impl"].agent_status = "idle" | .agents["claude-n1-impl"].state_change_seq += 1 | .agents["claude-n1-impl"].screen = "I will wait for the test run."' "$H_TMP/state.json" >"$H_TMP/s.json" && mv "$H_TMP/s.json" "$H_TMP/state.json"
 hs drift --repo "$H_REPO" >/dev/null 2>&1
 : >"$H_TMP/calls.log"

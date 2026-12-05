@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.100.1 — 2026-12-05
+
+- fix(herdr-graph-engineering): main CI is green again (lint, probe, handoff, streams, stale tests) (#823) (`ebfac443`)
+
+### v0.100.0 — 2026-12-05
+
+- feat(herdr-graph-engineering): charts in the data pane (data pane S3) (#821) (`b1f799f7`)
+
 ### v0.99.0 — 2026-12-05
 
 - feat: read kind graph: health for monitor probes; health and panel-truth presets use it (#817) (`9be9122b`)
@@ -881,6 +889,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
 ## monitors-extended
+
+### v0.2.1 — 2026-12-05
+
+- fix(herdr-graph-engineering): main CI is green again (lint, probe, handoff, streams, stale tests) (#823) (`ebfac443`)
 
 ### v0.2.0 — 2026-12-05
 

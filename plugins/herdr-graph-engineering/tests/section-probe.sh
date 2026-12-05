@@ -8,6 +8,9 @@
 # shellcheck disable=SC2016  # single quotes: literal commands for the guard
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
+# the git config of the host stays out: a runner with git-lfs sets filter.lfs.clean in its system or
+# global config, and the guard then refuses every git read (each case below sets its own config)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 P_TMP="$(mktemp -d)"
 P_REPO="$P_TMP/repo"
 git init -q -b main "$P_REPO" && git -C "$P_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
@@ -524,3 +527,4 @@ check "herdr with another server is refused" "REFUSED" "$(pg 'herdr --session ot
 check_rc "a refused herdr verb is never approved" 6 "$(ps_ monitor allow --repo "$P_REPO" --cmd 'herdr pane send-text w8:p1 x' --words yes >/dev/null 2>&1; echo $?)"
 printf '{"agents": {}}' >"$P_TMP/state.json"
 rm -rf "${P_TMP:?}"
+unset GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM
