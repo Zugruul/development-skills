@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-05
+
+- feat(monitors-extended)!: a monitor-system-metrics preset, and plugin- names for the 3 presets (#822) (`cee7ed8f`)
+
+### v0.101.1 — 2026-12-05
+
+- fix(herdr-graph-engineering): shellcheck is green again (SC2015 in monitor.sh, SC2329 in section-watchdog.sh) (#824) (`4ec8ee17`)
+
 ### v0.101.0 — 2026-12-05
 
 - feat(herdr-graph-engineering, monitors-extended): probe save writes the whole masked read to a file; panel-truth reads the screen once; quiet watchdogs (#818) (`94a69594`)
@@ -893,6 +901,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
 ## monitors-extended
+
+### v0.4.0 — 2026-12-05
+
+- feat(monitors-extended)!: a monitor-system-metrics preset, and plugin- names for the 3 presets (#822) (`cee7ed8f`)
 
 ### v0.3.0 — 2026-12-05
 
