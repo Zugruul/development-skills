@@ -160,7 +160,9 @@
 #                                                 and holds them from the hash to the last move. --expect-snapshot:
 #                                                 another hash prints SNAPSHOT DIFFERS and the counts now (6), a
 #                                                 selected lane with no close id NO CLOSE ID <repo> <lane> (6); nothing
-#                                                 is cleared. --reason: the history line of each cleared file
+#                                                 is cleared. --reason: the history line of each cleared file. A lane
+#                                                 whose history line or move fails stays: NOT CLEARED <repo> <lane>:
+#                                                 <reason>, and exit 1 after the others
 #   lane.sh clear-closed (--repo R | --every-repo) --list   read only: <closed_at or -> <repo> <lane> <close_id or ->
 #                                                 <pattern> <branch>, tab-separated, oldest first
 #   lane.sh restore --lane L                      a closed lane: move its file back to the open lanes with its last
@@ -517,12 +519,13 @@ clear_move() {
 
 # cc_records DIR ROOT: one line per readable closed lane file of the lane folder DIR (repository
 # ROOT): closed_at, root, lane, close_id, pattern, branch and the file, tab-separated. The lane name is
-# the file's .lane, as view.json gives it, else the file name.
+# the file's .lane, as view.json gives it, else the file name. Each field as it is (tabs and newlines
+# made spaces): not @tsv, which doubles a backslash of a path.
 cc_records() {
     local d="$1" r="$2" f j prog out
     prog="$CLOSED_AT_JQ"' select((.j | type) == "object") | .f as $f | .r as $r | .j
         | [closed_at, $r, (.lane // ($f | split("/")[-1] | rtrimstr(".yaml"))), (.close_id // ""), (.pattern // ""), (.branch // ""), $f]
-        | map(tostring | gsub("[\t\n]"; " ")) | @tsv'
+        | map(tostring | gsub("[\t\n]"; " ")) | join("\t")'
     if out="$(for f in "$d"/closed/*.yaml; do
             [ -f "$f" ] || continue
             j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ] || continue
@@ -566,7 +569,8 @@ clear_closed() {
         local lockdirs=()
         while IFS=$'\t' read -r d _; do [ -z "$d" ] || lockdirs+=("$d"); done <<<"$dirs"
         if ! lock_all ${lockdirs[@]+"${lockdirs[@]}"}; then
-            printf 'LOCK BUSY %s\n' "$(printf '%s\n' "$dirs" | awk -F'\t' -v d="$LOCK_BUSY" '$1 == d {print $2}')"
+            # a path reaches awk through the environment: awk -v would read its backslashes as escapes
+            printf 'LOCK BUSY %s\n' "$(printf '%s\n' "$dirs" | D="$LOCK_BUSY" awk -F'\t' '$1 == ENVIRON["D"] {print $2}')"
             exit 6
         fi
         trap 'unlock_all; exit_hook' EXIT
@@ -599,7 +603,7 @@ clear_closed() {
     cc_counts() { # the REPO and TOTAL lines of $1
         while IFS=$'\t' read -r d r; do
             [ -n "$d" ] || continue
-            printf 'REPO %s %s\n' "$r" "$(printf '%s\n' "$1" | awk -F'\t' -v r="$r" 'NF && $2 == r' | grep -c .)"
+            printf 'REPO %s %s\n' "$r" "$(printf '%s\n' "$1" | R="$r" awk -F'\t' 'NF && $2 == ENVIRON["R"]' | grep -c .)"
         done <<<"$dirs"
         printf 'TOTAL %s SNAPSHOT %s\n' "$(printf '%s\n' "$1" | grep -c .)" "$2"
     }
@@ -615,19 +619,34 @@ clear_closed() {
         fi
     fi
     t="$(now)"
+    local failed=0 err errf=/dev/null
+    [ "$dry" -eq 1 ] || errf="$(mktemp "${TMPDIR:-/tmp}/clear-closed.XXXXXX")" || errf=/dev/null
     # read with a separator that is no blank: a tab run would join empty fields (no close id, no branch)
     while IFS=$'\037' read -r _ root ln _ _ _ f; do
         [ -n "$f" ] || continue
         if [ "$dry" -eq 1 ]; then printf 'WOULD CLEAR %s %s\n' "$root" "$ln"; continue; fi
-        d="$(printf '%s\n' "$dirs" | awk -F'\t' -v r="$root" '$2 == r {print $1}')"
-        if out="$(read_json "$f" | jq -c --arg m "$t ${reason:-cleared by clear-closed} $t" '.history += [$m]')" && [ -n "$out" ]; then
-            printf '%s' "$out" | write_yaml "$f"
-        else printf 'WARN %s %s: its history line was not written\n' "$root" "$ln" >&2; fi
+        # the lane folder from the file itself (<folder>/closed/<lane>.yaml)
+        d="${f%/closed/*}"
+        # a lane is CLEARED only when its history line is written and its file moved; else it stays
+        if ! out="$(read_json "$f" | jq -c --arg m "$t ${reason:-cleared by clear-closed} $t" '.history += [$m]')" || [ -z "$out" ] \
+            || ! printf '%s' "$out" | write_yaml "$f" 2>/dev/null; then
+            printf 'NOT CLEARED %s %s: its history line was not written\n' "$root" "$ln"
+            failed=$((failed + 1))
+            continue
+        fi
         k="${f##*/}"
-        clear_move "$f" "$d" "${k%.yaml}"
+        # not in a subshell: clear_move sets $dest; its error goes to a file
+        if ! clear_move "$f" "$d" "${k%.yaml}" 2>"$errf"; then
+            err="$(tail -1 "$errf" 2>/dev/null)"
+            printf 'NOT CLEARED %s %s: %s\n' "$root" "$ln" "${err:-the move failed}"
+            failed=$((failed + 1))
+            continue
+        fi
         printf 'CLEARED %s %s %s\n' "$root" "$ln" "$dest"
     done < <(printf '%s\n' "$sel" | tr '\t' '\037')
+    [ "$errf" = /dev/null ] || rm -f "$errf"
     cc_counts "$sel" "$hash"
+    [ "$failed" -eq 0 ] || exit 1
     return 0
 }
 

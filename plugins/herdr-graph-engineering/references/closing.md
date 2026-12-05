@@ -106,7 +106,7 @@ Treat it as the user's own request. The scripts are in `../../scripts/`.
 
 **Counts.** Every count you show comes from a `--dry-run` of the exact command the option runs: its `REPO <repo> <count>` lines and `TOTAL <count> SNAPSHOT <hash>`. Do no arithmetic of your own. Run the chosen option with `--expect-snapshot <that hash>`, so it removes exactly the lanes you showed. `SNAPSHOT DIFFERS` (it prints the counts now), `NO CLOSE ID <repo> <lane>` and `LOCK BUSY <repo>` exit 6 and clear nothing.
 
-**`remove-all`.** The user confirmed twice in the panel: run the `all` command of the message as it is, with no new question. On exit 6, nothing was cleared: run `lane.sh clear-closed --every-repo --all --dry-run`, show the panel's total and the count per repository now, and ask: "Remove the lanes there are now, or cancel?". A yes runs `--all --expect-snapshot <the new dry run's hash>`.
+**`remove-all`.** The user confirmed twice in the panel: run the `all` command of the message as it is, with no new question. On exit 6, nothing was cleared: run `lane.sh clear-closed --every-repo --all --dry-run`, show the panel's total and the count per repository now, and ask: "Remove the lanes there are now, or cancel?". A yes runs `--all --expect-snapshot <the new dry run's hash>`. On exit 1, each `NOT CLEARED <repo> <lane>: <reason>` lane stays in CLOSED: tell the user which ones and why; only the `CLEARED` lines were removed.
 
 **`remove-some`.** Run the `list` command, then one dry run per option, then ask one question:
 

@@ -404,6 +404,6 @@ chmod a-w "$KDBS/closed/cleared"
 out="$(kcc --repo "$KBS" --lanes b4 2>&1)"; rc=$?
 chmod u+w "$KDBS/closed/cleared"
 check "a failed move: a nonzero exit" "nonzero" "$([ "$rc" -ne 0 ] && echo nonzero || echo "exit $rc")"
-check_absent "no CLEARED line" "CLEARED $KBS b4" "$out"
+check_eq "no CLEARED line" "0" "$(printf '%s\n' "$out" | grep -c '^CLEARED ')"
 check "NOT CLEARED with the reason" "NOT CLEARED $KBS b4: " "$out"
 check_eq "the file stays in closed/" "b3 b4" "$(knames "$KDBS")"

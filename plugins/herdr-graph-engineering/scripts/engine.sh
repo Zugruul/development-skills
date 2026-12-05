@@ -1650,13 +1650,14 @@ closed_keep_step() {
     [ "$v" != all ] || return 0
     n="$(find "$d/closed" -maxdepth 1 -name '*.yaml' 2>/dev/null | wc -l | tr -d ' ')"
     [ "${n:-0}" -gt "$v" ] || return 0
-    if out="$(lane_sh clear-closed --repo "$r" --keep "$v" --reason "cleared by closed-keep $v (from $from)" 2>&1)"; then
-        # "CLEARED <root> <lane> <file>": the lane is the word after the root, which may hold spaces
-        printf '%s\n' "$out" | awk -v v="$v" -v f="$from" -v p="CLEARED $r " 'index($0, p) == 1 { rest = substr($0, length(p) + 1); sub(/ .*/, "", rest); print "CLEARED " rest " (closed-keep " v ", from " f ")" }'
-        MOVED=1
-    else
-        printf 'WARN closed-keep: %s\n' "$(printf '%s\n' "$out" | grep -v '^REPO \|^TOTAL ' | tail -1)"
-    fi
+    local rc=0 cl
+    out="$(lane_sh clear-closed --repo "$r" --keep "$v" --reason "cleared by closed-keep $v (from $from)" 2>&1)" || rc=$?
+    # "CLEARED <root> <lane> <file>": the lane is the word after the root, which may hold spaces; the
+    # root reaches awk through the environment (awk -v would read its backslashes as escapes). A run
+    # that cleared some lanes and failed on others reports both
+    cl="$(printf '%s\n' "$out" | P="CLEARED $r " awk -v v="$v" -v f="$from" 'index($0, ENVIRON["P"]) == 1 { rest = substr($0, length(ENVIRON["P"]) + 1); sub(/ .*/, "", rest); print "CLEARED " rest " (closed-keep " v ", from " f ")" }')"
+    if [ -n "$cl" ]; then printf '%s\n' "$cl"; MOVED=1; fi
+    [ "$rc" -eq 0 ] || printf 'WARN closed-keep: %s\n' "$(printf '%s\n' "$out" | grep -v '^REPO \|^TOTAL ' | tail -1)"
 }
 
 # lane_skip FILE: 0 when the lane's tick step may be skipped (src/tickskip.sh): its last run's lines
