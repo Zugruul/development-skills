@@ -215,6 +215,7 @@ stream_evict_all() {
 # --- repair, eviction ---
 # stream_repair LANEFOLDER [STREAM]: remove temporary files of dead writers (<name>.<pid>.tmp);
 # end a cut active.jsonl with a newline (the stream given, else every stream). Under the lane lock.
+# 1 when a newline could not be written (a record appended then would join the cut line).
 stream_repair() {
     local ld="$1" f b p s
     while IFS= read -r f; do
@@ -227,8 +228,9 @@ stream_repair() {
     for s in ${2:-$(stream_list "$ld")}; do
         f="$ld/s/$s/active.jsonl"
         [ -s "$f" ] || continue
-        [ "$(tail -c 1 "$f" | wc -l | tr -d ' ')" -eq 1 ] || printf '\n' >>"$f"
+        [ "$(tail -c 1 "$f" | wc -l | tr -d ' ')" -eq 1 ] || stream_io repair printf '\n' >>"$f" || return 1
     done
+    return 0
 }
 
 # stream_evict LANEFOLDER BUDGET [EXTRA]: while the folder's bytes + EXTRA pass BUDGET, delete one
@@ -800,7 +802,7 @@ stream_push() {
         [ "$n_app" -gt 0 ] || [ -s "$sf" ] || [ -s "$mf" ] || stream_push_nothing
     fi
     b="$(stream_budget "$root")"
-    stream_repair "$ld" "$sid"
+    stream_repair "$ld" "$sid" || stream_push_fail "repair (the cut last line of active.jsonl could not be ended)"
     STREAM_EVICTED=""
     # the stream cap: a new stream evicts the stream idle longest, when idle for 1 h
     if [ ! -d "$sd" ] && [ "$(stream_list "$ld" | wc -l | tr -d ' ')" -ge "$STREAM_COUNT_MAX" ]; then
