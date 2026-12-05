@@ -325,3 +325,26 @@ pick='[.[] | select(.section == "closed") | {lane, close_id, orchestrators, clos
 check_eq "a slim CLOSED entry keeps close_id, orchestrators and closed_keep" \
     "$(jq -c "$pick" "$KDA/view.json")" "$(jq -c "$pick" "$KDA/view-panel.json" 2>&1)"
 check_eq "and its close id is set" "0" "$(jq '[.[] | select(.section == "closed" and ((.close_id // "") == ""))] | length' "$KDA/view-panel.json" 2>&1)"
+
+echo "== closedremove: a repository path with a space: its real lane folder is locked =="
+KS="$K_TMP/repo space"
+git init -q -b main "$KS" && git -C "$KS" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+KDS="$(kdir "$KS")"
+kclose "$KS" sp1 2026-11-08T10:00:00Z
+kclose "$KS" sp2 2026-11-08T11:00:00Z
+sleep 60 & kholder=$!
+mkdir "$KDS/.lock" && printf '%s\n' "$kholder" >"$KDS/.lock/pid"
+out="$(HERDR_GRAPH_CLEAR_LOCK_WAIT=1 kcc --repo "$KS" --all 2>&1)"; rc=$?
+check_rc "the held lock of a folder with a space: exit 6" 6 "$rc"
+check "it names the repository" "LOCK BUSY $KS" "$out"
+check_eq "nothing is cleared" "sp1 sp2" "$(knames "$KDS")"
+check_eq "no folder is made from a part of the path" "absent" "$([ -e "$K_TMP/repo" ] || [ -e "$PWD/space" ] || [ -e "$KA/space" ] && echo made || echo absent)"
+kg session setting closed-keep 1 --repo "$KS" >/dev/null
+HERDR_GRAPH_CLEAR_LOCK_WAIT=1 kg engine tick --repo "$KS" --no-gh >/dev/null 2>&1
+check_eq "the engine's closed-keep run waits for the same lock: nothing is cleared" "sp1 sp2" "$(knames "$KDS")"
+kill "$kholder" 2>/dev/null; wait "$kholder" 2>/dev/null
+rm -rf "${KDS:?}/.lock"
+out="$(kcc --repo "$KS" --keep 1 2>&1)"; rc=$?
+check_rc "the lock free: the clear runs" 0 "$rc"
+check_eq "the oldest is cleared" "sp2" "$(knames "$KDS")"
+kg session setting closed-keep clear --repo "$KS" >/dev/null
