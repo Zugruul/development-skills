@@ -146,8 +146,8 @@ signal)
     # fold into its pending run and end at once
     signal_pass() { sleep "$delay"; for s in $(sessions); do reconcile "$s" 0; push "$s"; done; }
     # a steady stream of agent events runs one pass per HERDR_GRAPH_SIGNAL_GAP seconds (5), not back
-    # to back: the events of the wait fold into the next pass (src/coalesce.sh COALESCE_GAP)
-    COALESCE_GAP="${HERDR_GRAPH_SIGNAL_GAP:-5}" coalesce notify-signal signal_pass ;;
+    # to back: the events of the wait fold into the next pass (src/coalesce.sh --gap)
+    coalesce --gap "${HERDR_GRAPH_SIGNAL_GAP:-5}" notify-signal signal_pass ;;
 tick)
     export HERDR_GRAPH_EVENT=1
     # the panel calls this on every refresh: a screen read is reused for 10 s, never repeated sooner

@@ -53,7 +53,7 @@ if [ -n "$pane" ] && [ -f "$state/panes/$key.orch" ]; then
     session="$(cat "$state/panes/$key.orch")"
     case "$ev" in
         *'"agent_status":"idle"'* | *'"agent_status":"done"'*) coalesce "flush-$session" orch_flush "$session" ;;
-        *) COALESCE_GAP="${HERDR_GRAPH_SIGNAL_GAP:-5}" coalesce "look-$session" bash "$HERE/notify.sh" reconcile --session "$session" ;;
+        *) coalesce --gap "${HERDR_GRAPH_SIGNAL_GAP:-5}" "look-$session" bash "$HERE/notify.sh" reconcile --session "$session" ;;
     esac
     exit 0
 fi
