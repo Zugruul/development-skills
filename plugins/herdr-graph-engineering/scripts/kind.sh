@@ -3,6 +3,7 @@
 # kind.sh -- which agent kinds can run a role on this machine, and the arguments a kind needs.
 # Usage: kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write]
 #                [--session FILE] [--list | --kind KIND | --remember KIND]
+#                [--lane L] [--scenario S] [--graph-session NAME] [--same-kind-ok]
 # --session FILE is the plain kinds file, <scratch>/graph-kinds (<role> <kind> lines; resume.sh prints
 # it under STANDING KINDS), never the session YAML file: a file with any other line is refused
 # (NOT A KINDS FILE, exit 2) and not touched.
@@ -17,6 +18,16 @@
 #   --kind KIND      the user's choice; otherwise the standing choice, otherwise the recommended.
 # Without --list or --remember it prints KIND, ARGS (for herdr agent start after --), ROLE and,
 # for read access, GUARD; SAME-KIND when the kind is the --not kind.
+# The preferred-agents setting (session.sh setting preferred-agents, src/prefs.sh) limits every pick:
+# the candidates, --kind, --remember and the standing kind. It is read from the orchestrator
+# session (--graph-session, else HERDR_GRAPH_SESSION, else the lane owner's, else this chat's) for
+# the repository and --lane (whose lane type it also reads); --scenario names the scenario instead of
+# the role (second-opinion). It prints PREFERRED <kinds> (<scope>, <entry>) when it applies, a
+# WARNING for a listed kind that is not installed (ignored), and DIVERSITY-OFF when it leaves the
+# --not kind as the only one: a fresh agent of that kind runs it, and the lane notes it.
+# --kind equal to --not is refused (SAME KIND, exit 6) while another allowed kind is installed: a
+# review is never by the implementer's kind then. --same-kind-ok accepts it: only for the user's own
+# pick of the same-kind candidate the list offered (the engine never passes it).
 # Read access: no kind gets a CLI read-only mode. Each kind's mode either blocks writing the
 # report or draft outside the checkout, or blocks running tests (claude --disallowedTools Write,
 # opencode --agent plan, codex --sandbox read-only), which the read roles require. The kind runs
@@ -26,11 +37,15 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/afk.sh
+. "$HERE/src/afk.sh"
+# shellcheck source=src/prefs.sh
+. "$HERE/src/prefs.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write] [--session FILE] [--list | --kind KIND | --remember KIND]"
-role="" repo="" not="" access="" without=" " session="" mode=pick choice=""
+USAGE="kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write] [--session FILE] [--list | --kind KIND | --remember KIND] [--lane L] [--scenario S] [--graph-session NAME] [--same-kind-ok]"
+role="" repo="" not="" access="" without=" " session="" mode=pick choice="" lane="" scenario="" gsession="" sameok=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --role) need_value "$1" $#; role="$2"; shift 2 ;;
@@ -39,6 +54,10 @@ while [ $# -gt 0 ]; do
         --without) need_value "$1" $#; without="$without$2 "; shift 2 ;;
         --access) need_value "$1" $#; access="$2"; shift 2 ;;
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
+        --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+        --scenario) need_value "$1" $#; scenario="$2"; shift 2 ;;
+        --graph-session) need_value "$1" $#; gsession="$2"; shift 2 ;;
+        --same-kind-ok) sameok=1; shift ;;
         --list) mode=list; shift ;;
         --kind) need_value "$1" $#; choice="$2"; shift 2 ;;
         --remember) need_value "$1" $#; mode=remember; choice="$2"; shift 2 ;;
@@ -70,12 +89,54 @@ fi
 note=""
 [ -n "$supported" ] || note="NOTE herdr did not list its supported kinds; only the role's kinds ($(printf '%s' "$kinds" | tr '\n' ' ' | sed 's/ $//')) were checked"
 
-installed() { # kind -> 0 when herdr supports it (or herdr gave no list) and it is on PATH
+present() { # kind -> 0 when herdr supports it (or herdr gave no list) and it is on PATH
     case "$without" in *" $1 "*) return 1 ;; esac
     if [ -n "$supported" ]; then
         case " $supported " in *" $1 "*) ;; *) return 1 ;; esac
     fi
     command -v "$1" >/dev/null 2>&1
+}
+
+# The preferred-agents setting: allowed = the kinds it allows for this pick ("" = every kind).
+root="" pattern="" lfile=""
+if [ -n "$repo" ]; then e="$(repo_entry "$repo" 2>/dev/null)" && root="${e#*$'\t'}"; fi
+[ -z "$lane" ] || [ -z "$root" ] || { lfile="$(lane_file "$root" "$lane")"; [ -f "$lfile" ] || lfile=""; }
+[ -z "$lfile" ] || pattern="$(yq -r '.pattern // ""' "$lfile" 2>/dev/null)"
+psess="${gsession:-${HERDR_GRAPH_SESSION:-}}"
+if [ -z "$psess" ]; then
+    if [ -n "$lfile" ]; then psess="$(lane_session "" "$(yq -r '.owner // ""' "$lfile" 2>/dev/null)")"; else psess="$(default_session)"; fi
+fi
+pstate="$(prefs_state "$psess" "$root" "$lane")"
+ppick="$(prefs_pick "$pstate" "$role" "$scenario" "$pattern")"
+pscope="$(jq -r '.scope' <<<"$pstate")" pkey="$(jq -r '.key' <<<"$ppick")"
+pval="$(jq -r '.val | if type == "array" then "list" else . end' <<<"$ppick")"
+allowed="" pnotes=""
+case "$pval" in
+    list)
+        for k in $(jq -r '.val[]' <<<"$ppick"); do
+            if present "$k"; then allowed="$allowed $k"
+            else pnotes="$pnotes${pnotes:+$'\n'}WARNING $k is not installed; ignored (preferred-agents, $pscope)"; fi
+        done
+        [ -n "$allowed" ] || die "NO KIND: preferred-agents ($pscope: $(jq -r '.text' <<<"$pstate")) allows only $(jq -r '.val | join(", ")' <<<"$ppick") for $pkey, and none of them is installed" 6 ;;
+    other)
+        # any installed kind outside the default list; none: the default list itself
+        defs=" $(jq -r '.default | if type == "array" then join(" ") else "" end' <<<"$ppick") "
+        for k in $kinds $supported; do
+            case "$defs$allowed " in *" $k "*) continue ;; esac
+            present "$k" && allowed="$allowed $k"
+        done
+        if [ -z "$allowed" ]; then
+            for k in $defs; do present "$k" && allowed="$allowed $k"; done
+            pnotes="NOTE preferred-agents: no kind outside the default list is installed for $pkey; the default list runs it"
+        fi ;;
+esac
+allowed="${allowed# }"
+installed() { # kind -> 0 when it is present and the preference allows it
+    present "$1" || return 1
+    [ -z "$allowed" ] || case " $allowed " in *" $1 "*) ;; *) return 1 ;; esac
+}
+not_preferred() { # kind -> the refusal for a present kind the preference leaves out
+    die "NOT PREFERRED: $1 is outside preferred-agents ($pscope: $(jq -r '.text' <<<"$pstate")); it allows $allowed for $pkey" 6
 }
 
 # Candidates, recommended first: role kinds that differ from --not, then other installed kinds
@@ -89,6 +150,9 @@ candidates() {
         if [ -z "$rec" ] && [ "$tag" != same-kind ]; then rec="$1"; tag="recommended"; fi
         printf '%s\t%s\t%s\n' "$1" "$tag" "$3"
     }
+    for k in $(jq -r '.val | if type == "array" then .[] else empty end' <<<"$ppick"); do
+        [ "$k" != "$not" ] && installed "$k" && add "$k" "" "first in preferred-agents ($pscope)${not:+, differs from the implementer ($not)}"
+    done
     for k in $kinds; do
         [ "$k" != "$not" ] && installed "$k" && add "$k" "" "in the role's kind list${not:+, differs from the implementer ($not)}"
     done
@@ -110,6 +174,15 @@ standing() { # -> the session's standing kind for the role, or nothing
 }
 
 list="$(candidates)"
+diversity=""
+if [ -n "$not" ] && [ -n "$allowed" ] && [ "$allowed" = "$not" ] && installed "$not"; then
+    diversity="DIVERSITY-OFF: preferred-agents ($pscope: $(jq -r '.text' <<<"$pstate")) allows only $not for $pkey; a fresh $not agent runs this $role, so kind diversity is off"
+fi
+prefs_lines() {
+    [ "$pkey" = none ] || printf 'PREFERRED %s (%s, %s)\n' "${allowed:-any}" "$pscope" "$pkey"
+    [ -z "$pnotes" ] || printf '%s\n' "$pnotes"
+    [ -z "$diversity" ] || printf '%s\n' "$diversity"
+}
 if [ -z "$list" ]; then
     others="" left=""
     [ -z "$supported" ] || others=" nor any other kind herdr supports"
@@ -122,7 +195,9 @@ case "$mode" in
         printf '%s\n' "$list" | awk -F '\t' '{printf "CANDIDATE %s%s: %s\n", $1, ($2 == "" ? "" : " " $2), $3}'
         s="$(standing)"
         if [ -n "$s" ]; then
-            if ! installed "$s"; then
+            if present "$s" && ! installed "$s"; then
+                echo "STANDING-UNAVAILABLE $s: outside preferred-agents ($pscope); ask again"
+            elif ! installed "$s"; then
                 echo "STANDING-UNAVAILABLE $s: not installed or left out; ask again"
             elif [ "$s" = "$not" ]; then
                 echo "STANDING-UNAVAILABLE $s: the implementer's kind; ask again"
@@ -131,8 +206,10 @@ case "$mode" in
             fi
         fi
         [ -z "$note" ] || echo "$note"
+        prefs_lines
         exit 0 ;;
     remember)
+        ! present "$choice" || installed "$choice" || not_preferred "$choice"
         installed "$choice" || die "NOT INSTALLED: $choice is not an installed kind herdr supports" 6
         mkdir -p "$(dirname "$session")"
         tmp="$(mktemp "$session.XXXXXX")" || die "could not write next to $session"
@@ -142,7 +219,12 @@ case "$mode" in
 esac
 
 if [ -n "$choice" ]; then
+    ! present "$choice" || installed "$choice" || not_preferred "$choice"
     installed "$choice" || die "NOT INSTALLED: $choice is not an installed kind herdr supports" 6
+    if [ -n "$not" ] && [ "$choice" = "$not" ] && [ "$sameok" -eq 0 ]; then
+        other="$(printf '%s\n' "$list" | awk -F '\t' '$2 != "same-kind" {print $1; exit}')"
+        [ -z "$other" ] || die "SAME KIND: $choice is the implementer's kind and $other is allowed; a review is never by the implementer's kind while another kind is allowed (pick another kind; the user's own same-model pick: --same-kind-ok)" 6
+    fi
     pick="$choice"
 else
     s="$(standing)"
@@ -152,6 +234,7 @@ else
         pick="$(printf '%s\n' "$list" | head -1 | cut -f1)"
     fi
 fi
+prefs_lines
 [ -z "$not" ] || [ "$pick" != "$not" ] || echo "SAME-KIND: $pick is also the implementer's kind; the report must say this review was same-model"
 
 args=""

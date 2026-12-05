@@ -90,7 +90,7 @@ fresh_or_stale() {
 settings_block() { # session
     local n
     echo "SETTINGS (/herdr-graph-engineering:settings; kept in the session file across sessions and compactions)"
-    for n in afk auto-ask auto-merge auto-done auto-close close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy; do
+    for n in afk auto-ask auto-merge auto-done auto-close close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy preferred-agents; do
         bash "$HERE/session.sh" setting "$n" status --session "$1" 2>/dev/null | sed 's/^/  /'
     done
     bash "$HERE/autocompact.sh" status 2>/dev/null | sed 's/^/  /'

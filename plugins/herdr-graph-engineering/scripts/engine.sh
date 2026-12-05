@@ -2301,17 +2301,31 @@ start_node() {
         release_claim "agent cap $cap reached"; printf 'WAIT %s agent cap %s reached\n' "$n" "$cap"; return 0
     fi
     want="${want:-$(jq -r --arg n "$node" '.graph[$n].kind // ""' <<<"$lj")}"
-    local kargs=(--role "$role" --repo "$r")
+    # the preferred-agents setting of the lane's session limits the kind (kind.sh, src/prefs.sh)
+    # (the owner's session; a lane with no owner: kind.sh takes HERDR_GRAPH_SESSION, else this chat's)
+    local kowner kargs=(--role "$role" --repo "$r" --lane "$n")
+    kowner="$(lane_fields "$lj"; printf '%s' "$LF_OWNER")"
+    [ -z "$kowner" ] || kargs+=(--graph-session "$(lane_session "" "$kowner")")
     [ -z "$want" ] || kargs+=(--kind "$want")
     local rule tgt
     rule="$(jq -r --arg n "$node" '.graph[$n].kind_rule // ""' <<<"$lj")"
     tgt="$(jq -r --arg n "$node" '.nodes[.graph[$n].retry.to // ""].kind // ""' <<<"$lj")"
-    [ "$rule" != other ] || [ -z "$tgt" ] || kargs+=(--not "$tgt")
+    # a review is never by the implementer's kind while another kind is allowed: a definition's
+    # kind_rule other, and every reviewing role whose retry goes to a node that ran
+    if [ -n "$tgt" ] && { [ "$rule" = other ] || [[ "$role" == *review* ]]; }; then kargs+=(--not "$tgt"); fi
     out="$(bash "$HERE/kind.sh" ${kargs[@]+"${kargs[@]}"} 2>&1)" || { fail_start "kind.sh: $(head -1 <<<"$out")"; return 1; }
     kind="$(awk '$1 == "KIND" {print $2; exit}' <<<"$out")"
     args="$(sed -n 's/^ARGS //p' <<<"$out" | head -1)"
     [ -n "$kind" ] || { fail_start "no agent kind can run $role"; return 1; }
-    [ "$rule" != other ] || ! grep -q '^SAME-KIND' <<<"$out" || { fail_start "only the implementer's kind can run this review (the definition asks for another kind)"; return 1; }
+    if grep -q '^DIVERSITY-OFF' <<<"$out"; then
+        # preferred-agents allows only the implementer's kind: a fresh agent of it runs the review
+        # (its own name, kind-lane-node), and the lane says that kind diversity was off
+        lane_sh note --repo "$r" --lane "$n" --node "$node" --text "kind diversity off: $(sed -n 's/^DIVERSITY-OFF: //p' <<<"$out" | head -1)" >/dev/null 2>&1
+    elif grep -q '^SAME-KIND' <<<"$out"; then
+        [ "$rule" != other ] || { fail_start "only the implementer's kind can run this review (the definition asks for another kind)"; return 1; }
+        # kind.sh refuses a chosen or pinned same kind while another is allowed: no other kind is installed
+        lane_sh note --repo "$r" --lane "$n" --node "$node" --text "same-model review: $kind is also the implementer's kind and no other allowed kind is installed" >/dev/null 2>&1
+    fi
     name="$(agent_name "$kind" "$n" "$node")"
     # a node that runs again (a retry): the lane's live, finished agent of that name gets the new brief
     # in its pane (a working or blocked one is a WAIT); Herdr refuses a second agent with the same name (agent_name_taken)
