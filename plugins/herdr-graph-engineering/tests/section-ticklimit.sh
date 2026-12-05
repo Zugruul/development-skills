@@ -48,22 +48,22 @@ rm -f "$TL_TMP/ticks.log" "$TL_TMP/refresh.log"
 R1="$TL_TMP/run1" S1="$TL_TMP/st1"
 tlloop "$R1" "$S1" HERDR_GRAPH_TICK_EVERY=600 HERDR_GRAPH_EXTRA_TICK_GAP=9
 tlwait 20 has_ticks 1
-check "the loop's first tick" "1" "$(ticks)"
+check_eq "the loop's first tick" "1" "$(ticks)"
 mkdir -p "$S1/herdr-graph/gh" && date +%s >"$S1/herdr-graph/gh/refresh.request"
 tlwait 12 test -s "$TL_TMP/refresh.log"
-check "the refresh fetches at its next step (within 5 s)" "yes" "$([ -s "$TL_TMP/refresh.log" ] && echo yes || echo no)"
-check "but its tick waits: the last tick is less than the gap old" "1" "$(ticks)"
+check_eq "the refresh fetches at its next step (within 5 s)" "yes" "$([ -s "$TL_TMP/refresh.log" ] && echo yes || echo no)"
+check_eq "but its tick waits: the last tick is less than the gap old" "1" "$(ticks)"
 tlwait 15 has_ticks 2
-check "the tick comes once the gap has passed (deferred, not dropped)" "2" "$(ticks)"
-check "9 s or more after the first tick" "yes" "$([ $(($(sed -n 2p "$TL_TMP/ticks.log") - $(sed -n 1p "$TL_TMP/ticks.log"))) -ge 9 ] && echo yes || echo no)"
+check_eq "the tick comes once the gap has passed (deferred, not dropped)" "2" "$(ticks)"
+check_eq "9 s or more after the first tick" "yes" "$([ $(($(sed -n 2p "$TL_TMP/ticks.log") - $(sed -n 1p "$TL_TMP/ticks.log"))) -ge 9 ] && echo yes || echo no)"
 # two requests within the gap: one tick for both
 date +%s >"$S1/herdr-graph/gh/refresh.request"
 sleep 6
 date +%s >"$S1/herdr-graph/gh/refresh.request"
 tlwait 15 has_ticks 3
 sleep 6
-check "two requests within the gap: one more tick" "3" "$(ticks)"
-check "the loop records when its last tick ended" "yes" "$([ -s "$S1/herdr-graph/loop.tick-at" ] && echo yes || echo no)"
+check_eq "two requests within the gap: one more tick" "3" "$(ticks)"
+check_eq "the loop records when its last tick ended" "yes" "$([ -s "$S1/herdr-graph/loop.tick-at" ] && echo yes || echo no)"
 tlkill "$R1"
 
 echo "== ticklimit: a loop that starts again skips a tick that ran less than HERDR_GRAPH_TICK_EVERY ago =="
@@ -73,23 +73,23 @@ mkdir -p "$S2/herdr-graph" && date +%s >"$S2/herdr-graph/loop.tick-at"
 tlloop "$R2" "$S2" HERDR_GRAPH_TICK_EVERY=8
 tlwait 10 test -s "$S2/herdr-graph/loop.pid"
 sleep 3
-check "a loop tick 3 s ago: the new loop does not tick at once" "0" "$(ticks)"
+check_eq "a loop tick 3 s ago: the new loop does not tick at once" "0" "$(ticks)"
 tlwait 15 has_ticks 1
-check "it ticks when the interval since the last tick is up" "1" "$(ticks)"
+check_eq "it ticks when the interval since the last tick is up" "1" "$(ticks)"
 tlkill "$R2"
 rm -f "$TL_TMP/ticks.log"
 R3="$TL_TMP/run3" S3="$TL_TMP/st3"
 mkdir -p "$S3/herdr-graph" && echo $(($(date +%s) - 700)) >"$S3/herdr-graph/loop.tick-at"
 tlloop "$R3" "$S3" HERDR_GRAPH_TICK_EVERY=600
 tlwait 10 has_ticks 1
-check "a last loop tick older than the interval: the new loop ticks at once" "1" "$(ticks)"
+check_eq "a last loop tick older than the interval: the new loop ticks at once" "1" "$(ticks)"
 tlkill "$R3"
 rm -f "$TL_TMP/ticks.log"
 R4="$TL_TMP/run4" S4="$TL_TMP/st4"
 mkdir -p "$S4/herdr-graph" && echo $(($(date +%s) + 3600)) >"$S4/herdr-graph/loop.tick-at"
 tlloop "$R4" "$S4" HERDR_GRAPH_TICK_EVERY=600
 tlwait 10 has_ticks 1
-check "a last loop tick in the future (a clock jump): the new loop ticks at once" "1" "$(ticks)"
+check_eq "a last loop tick in the future (a clock jump): the new loop ticks at once" "1" "$(ticks)"
 tlkill "$R4"
 
 echo "== ticklimit: a decimal interval still works (tenths of a second) =="
@@ -97,7 +97,7 @@ rm -f "$TL_TMP/ticks.log"
 R5="$TL_TMP/run5" S5="$TL_TMP/st5"
 tlloop "$R5" "$S5" HERDR_GRAPH_TICK_EVERY=0.5
 tlwait 10 has_ticks 3
-check "HERDR_GRAPH_TICK_EVERY=0.5: several ticks within a few seconds" "yes" "$([ "$(ticks)" -ge 3 ] && echo yes || echo no)"
+check_eq "HERDR_GRAPH_TICK_EVERY=0.5: several ticks within a few seconds" "yes" "$([ "$(ticks)" -ge 3 ] && echo yes || echo no)"
 tlkill "$R5"
 
 rm -rf "${TL_TMP:?}"

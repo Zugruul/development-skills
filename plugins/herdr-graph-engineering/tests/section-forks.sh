@@ -8,6 +8,13 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 echo "== forks: the sourced helpers find their folder without a process =="
 # shellcheck disable=SC2016  # the text searched for
 out="$(grep -n 'dirname "${BASH_SOURCE\[0\]}"' "$PLUGIN"/scripts/src/*.sh | sed "s#^$PLUGIN/##")"
-check "no \$(dirname \"\${BASH_SOURCE[0]}\") in scripts/src" "[]" "[$out]"
+check_eq "no \$(dirname \"\${BASH_SOURCE[0]}\") in scripts/src" "[]" "[$out]"
 out="$( (cd "$PLUGIN/scripts" && bash -c '. src/common.sh && printf "%s\n" "$PLUGIN_ROOT"') 2>&1)"
-check "a relative source path still finds the plugin root" "$(cd "$PLUGIN" && pwd)" "$out"
+check_eq "a relative source path still finds the plugin root" "$(cd "$PLUGIN" && pwd)" "$out"
+
+echo "== forks: a lane's JSON never goes on a command line (Linux: 128 KiB per argument) =="
+# a long-running lane's notes and history pass 128 KiB: jq --argjson with it fails with E2BIG and
+# the step silently does nothing; give it on stdin or with --slurpfile <(printf ...)
+# shellcheck disable=SC2016  # the text searched for
+out="$(grep -nE -- '--argjson [A-Za-z_]+ "\$(lj|l)"' "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh | sed "s#^$PLUGIN/##")"
+check_eq "no --argjson with a lane's JSON (\$lj, \$l)" "[]" "[$out]"

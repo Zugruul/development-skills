@@ -60,6 +60,17 @@ check "the lane is DONE" "done" "$(jq -r .state <<<"$I_LANE")"
 check "not closed under auto-close: the lane file stays open" "yes" "$([ -f "$I_DIR/inv.yaml" ] && echo yes)"
 check_absent "no close ran" "under auto-close" "$I_OUT"
 
+echo "== investigate done: a lane file above 128 KiB (long notes) is recorded too =="
+# Linux refuses one exec argument above 128 KiB: the lane JSON never goes on a command line
+ix lane new --repo "$I_REPO" --lane big --pattern investigate --idea "a long lane" --owner graph >/dev/null
+ix lane node --repo "$I_REPO" --lane big --node investigate --status running --goal "find it" --agent claude-gone --output "$I_REPORT" >/dev/null
+# (from a file: an argument or an environment string has the same 128 KiB limit)
+jq -cn --arg p "$(printf 'padding %.0s' $(seq 1 120))" '[range(0; 220) | {at: "2026-01-01T00:00:00Z", text: $p}]' >"$I_TMP/pad.json"
+P="$I_TMP/pad.json" yq -i '.notes = ((.notes // []) + load(strenv(P)))' "$I_DIR/big.yaml"
+check "the lane file is above 200 KB" "yes" "$([ "$(wc -c <"$I_DIR/big.yaml")" -gt 200000 ] && echo yes || echo no)"
+iclaim big investigate "$I_REPORT"
+check "the engine records the big lane's pass" "DID big recorded investigate pass $I_REPORT" "$(ix engine tick --repo "$I_REPO" --lane big --no-gh 2>&1)"
+
 echo "== investigate done: the user items are one grouped session need, added once =="
 I_NEEDS="$(ix session show --json | jq -c '[.needs[] | select(.lane == "inv")]')"
 check_rc "one NEEDS YOU entry for the lane" 1 "$(jq length <<<"$I_NEEDS")"

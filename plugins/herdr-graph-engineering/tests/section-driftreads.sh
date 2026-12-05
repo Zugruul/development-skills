@@ -32,24 +32,25 @@ agents() { # status of a, status of b
 echo "== driftreads: every agent working: one view read, one tick =="
 agents working working
 drift_quiet
-check "the live cache is written" "yes" "$([ -s "$DR_DIR/live.json" ] && echo yes || echo no)"
-check "one view read (no second tick for an empty cache)" "1" "$(reads)"
+check_eq "the live cache is written" "yes" "$([ -s "$DR_DIR/live.json" ] && echo yes || echo no)"
+check_eq "one view read (no second tick for an empty cache)" "1" "$(reads)"
 drift_quiet
-check "again: one view read" "1" "$(reads)"
+check_eq "again: one view read" "1" "$(reads)"
 
 echo "== driftreads: an agent idle on a running node: the view is read again after the cache =="
 agents idle working
 drift_quiet
 # the first read, the read after the cache, and the read with the busy verdict of the idle agent
-check "three view reads: the second one after the cache stays" "3" "$(reads)"
-check "and the view has the agent's claim" "finished" "$(drx status --json --no-gh --cached --repo "$DR_REPO" 2>/dev/null | jq -r '.[] | select(.lane == "a") | .shown // .section // ""' | head -1; jq -r '.agents | keys[]' "$DR_DIR/live.json" | sed 's/claude-a/finished/')"
+check_eq "three view reads: the second one after the cache stays" "3" "$(reads)"
+check_eq "the live cache holds the agent's claim" "pass 1a2b3c4" "$(jq -r '.agents["claude-a"] | "\(.result) \(.ref)"' "$DR_DIR/live.json")"
+check_eq "and the view (read after the cache) shows it" "true" "$(drx status --json --no-gh --cached --repo "$DR_REPO" 2>/dev/null | jq -r '[.[] | select(.lane == "a") | .attention[]? | test("investigate finished: pass 1a2b3c4")] | any')"
 
 echo "== driftreads: the agent works again: the cache empties, so the view is read again once =="
 agents working working
 drift_quiet
-check "two view reads (the cache had a claim)" "2" "$(reads)"
+check_eq "two view reads (the cache had a claim)" "2" "$(reads)"
 drift_quiet
-check "then one view read" "1" "$(reads)"
+check_eq "then one view read" "1" "$(reads)"
 
 rm -rf "${DR_TMP:?}"
 unset -f drx reads drift_quiet agents
