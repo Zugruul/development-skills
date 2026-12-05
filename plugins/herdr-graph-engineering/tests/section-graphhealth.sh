@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # single quotes: literal Markdown and jq text
 # section-graphhealth.sh -- sourced by run-tests.sh; do not run standalone.
 # The read kind graph: health of monitor.sh probe: one stable JSON object (version 1) with the
 # engine loop count, the tick lock (held, age, pid), the last loop tick, the view age, the load,
