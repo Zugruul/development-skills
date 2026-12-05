@@ -145,6 +145,26 @@
 #                                                 own PR merged or closed; after engine.sh release of every owned
 #                                                 entry (refused when one fails or is not confirmed)
 #   lane.sh clear --lane L                        a closed lane: move its file to closed/cleared/ (kept, off the panel)
+#   lane.sh clear-closed (--repo R | --every-repo) (--all | --oldest N | --keep N | --lanes a,b | --older-than DAYS)
+#               [--expect-snapshot HASH] [--dry-run] [--reason TEXT]   clear many closed lanes as clear does.
+#                                                 --every-repo: every repository of lane_repos. --oldest N: the N
+#                                                 oldest of one list over all of them (closed_at, "" first, then root,
+#                                                 lane); --keep N: per repository, all but its N newest (closed-keep);
+#                                                 --older-than DAYS: closed before then ("" counts as older); --lanes
+#                                                 (with --repo): those names, SKIP L not closed for another. Prints
+#                                                 WOULD CLEAR (--dry-run) or CLEARED <repo> <lane> [<dest>], REPO <repo>
+#                                                 <count> per repository, TOTAL <count> SNAPSHOT <hash> (src/common.sh
+#                                                 snapshot_hash of root, lane, close_id; "none (N lanes have no close
+#                                                 id)" when one has none). A change takes every repository lock in one
+#                                                 order (src/common.sh lock_all; LOCK BUSY <repo>, 6, nothing cleared)
+#                                                 and holds them from the hash to the last move. --expect-snapshot:
+#                                                 another hash prints SNAPSHOT DIFFERS and the counts now (6), a
+#                                                 selected lane with no close id NO CLOSE ID <repo> <lane> (6); nothing
+#                                                 is cleared. --reason: the history line of each cleared file. A lane
+#                                                 whose history line or move fails stays: NOT CLEARED <repo> <lane>:
+#                                                 <reason>, and exit 1 after the others
+#   lane.sh clear-closed (--repo R | --every-repo) --list   read only: <closed_at or -> <repo> <lane> <close_id or ->
+#                                                 <pattern> <branch>, tab-separated, oldest first
 #   lane.sh restore --lane L                      a closed lane: move its file back to the open lanes with its last
 #                                                 status (open or done); the record only, never a worktree or branch.
 #                                                 A monitor lane comes back open (MONITORING), not paused, its monitor
@@ -227,17 +247,26 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|restore|restart|stop-close|own|facts|settle|supersede|pause|transition|migrate [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|clear-closed|restore|restart|stop-close|own|facts|settle|supersede|pause|transition|migrate [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0
 review="" urls="[]"
+repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
 to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+        --repo) need_value "$1" $#; repo="$2"; repo_given=1; shift 2 ;;
+        --every-repo) every=1; shift ;;
+        --oldest) need_value "$1" $#; oldest="$2"; shift 2 ;;
+        --keep) need_value "$1" $#; keep="$2"; shift 2 ;;
+        --lanes) need_value "$1" $#; lanes_sel="$2"; shift 2 ;;
+        --older-than) need_value "$1" $#; older="$2"; shift 2 ;;
+        --expect-snapshot) need_value "$1" $#; expect="$2"; shift 2 ;;
+        --list) ccl=1; shift ;;
+        --dry-run) dry=1; shift ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --pattern) need_value "$1" $#; pattern="$2"; shift 2 ;;
         --pattern-file) need_value "$1" $#; pattern_file="$2"; shift 2 ;;
@@ -478,6 +507,149 @@ update_locked() { # the same, for a caller that holds the lock already
     shift 2
     out="$(read_json "$file" | jq -c --arg now "$(now)" --arg msg "$msg" "$@" "$prog | .history += [\"\(\$now) \(\$msg)\"]")" || die "could not update $file"
     printf '%s' "$out" | write_yaml "$file"
+}
+
+# clear_move SRC DIR LANE: a closed lane's file to DIR/closed/cleared/LANE.yaml, or LANE.N.yaml when
+# that name is taken (lane.sh clear and clear-closed); sets $dest. The caller holds the folder's lock.
+clear_move() {
+    local n=2
+    mkdir -p "$2/closed/cleared"
+    dest="$2/closed/cleared/$3.yaml"
+    while [ -e "$dest" ]; do dest="$2/closed/cleared/$3.$n.yaml" n=$((n + 1)); done
+    mv "$1" "$dest"
+}
+
+# cc_records DIR ROOT: one line per readable closed lane file of the lane folder DIR (repository
+# ROOT): closed_at, root, lane, close_id, pattern, branch and the file, tab-separated. The lane name is
+# the file's .lane, as view.json gives it, else the file name. Each field as it is (tabs and newlines
+# made spaces): not @tsv, which doubles a backslash of a path.
+cc_records() {
+    local d="$1" r="$2" f j prog out
+    prog="$CLOSED_AT_JQ"' select((.j | type) == "object") | .f as $f | .r as $r | .j
+        | [closed_at, $r, (.lane // ($f | split("/")[-1] | rtrimstr(".yaml"))), (.close_id // ""), (.pattern // ""), (.branch // ""), $f]
+        | map(tostring | gsub("[\t\n]"; " ")) | join("\t")'
+    if out="$(for f in "$d"/closed/*.yaml; do
+            [ -f "$f" ] || continue
+            j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ] || continue
+            printf '{"f":%s,"r":%s,"j":%s}\n' "$(json_text "$f")" "$(json_text "$r")" "$j"
+        done | jq -r "$prog" 2>/dev/null)"; then
+        [ -z "$out" ] || printf '%s\n' "$out"
+        return 0
+    fi
+    # a stream jq could not read to its end (a file of two YAML documents): one jq per file
+    for f in "$d"/closed/*.yaml; do
+        [ -f "$f" ] || continue
+        j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ] || continue
+        printf '{"f":%s,"r":%s,"j":%s}\n' "$(json_text "$f")" "$(json_text "$r")" "$j" | jq -r "$prog" 2>/dev/null | head -1
+    done
+}
+
+# clear_closed: lane.sh clear-closed (the header). The selection and its hash are read again under
+# every lock, so what is compared is what moves.
+clear_closed() {
+    local roots="" dirs="" r e d recs sel n t cut hash noid line root ln f k
+    [ "$every" -eq 1 ] || [ "$repo_given" -eq 1 ] || usage "lane.sh clear-closed (--repo R | --every-repo) ..."
+    [ "$every" -eq 0 ] || [ "$repo_given" -eq 0 ] || usage "lane.sh clear-closed: --repo or --every-repo, not both"
+    n=0
+    for k in "$all" "${oldest:+1}" "${keep:+1}" "${lanes_sel:+1}" "${older:+1}"; do [ "$k" != 1 ] || n=$((n + 1)); done
+    if [ "$ccl" -eq 1 ]; then [ "$n" -eq 0 ] || usage "lane.sh clear-closed --list takes no selector"
+    else [ "$n" -eq 1 ] || usage "lane.sh clear-closed: one of --all, --oldest N, --keep N, --lanes a,b, --older-than DAYS"; fi
+    for k in "$oldest" "$keep" "$older"; do case "$k" in *[!0-9]*) die "--oldest, --keep and --older-than take a whole number" 2 ;; esac; done
+    [ -z "$lanes_sel" ] || [ "$repo_given" -eq 1 ] || usage "lane.sh clear-closed --lanes a,b needs --repo R"
+    # the repositories, each by its primary checkout (view.json's root) and lane folder
+    if [ "$every" -eq 1 ]; then roots="$(lane_repos)"; else roots="$repo"; fi
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        e="$(repo_entry "$r")" || continue
+        d="${e%%$'\t'*}/herdr-graph" r="${e#*$'\t'}"
+        case "$dirs" in *"$d"$'\t'*) continue ;; esac
+        dirs="$dirs$d"$'\t'"$r"$'\n'
+    done <<<"$roots"
+    dirs="$(printf '%s' "$dirs" | LC_ALL=C sort)"
+    if [ "$ccl" -eq 0 ] && [ "$dry" -eq 0 ]; then
+        # each lane folder whole, as one argument: a path may hold spaces (lock_all sorts them)
+        local lockdirs=()
+        while IFS=$'\t' read -r d _; do [ -z "$d" ] || lockdirs+=("$d"); done <<<"$dirs"
+        if ! lock_all ${lockdirs[@]+"${lockdirs[@]}"}; then
+            # a path reaches awk through the environment: awk -v would read its backslashes as escapes
+            printf 'LOCK BUSY %s\n' "$(printf '%s\n' "$dirs" | D="$LOCK_BUSY" awk -F'\t' '$1 == ENVIRON["D"] {print $2}')"
+            exit 6
+        fi
+        trap 'unlock_all; exit_hook' EXIT
+    fi
+    # every closed lane, oldest first: closed_at ("" first), root, lane
+    recs="$(while IFS=$'\t' read -r d r; do [ -z "$d" ] || cc_records "$d" "$r"; done <<<"$dirs" | LC_ALL=C sort -t $'\t' -k1,1 -k2,2 -k3,3)"
+    if [ "$ccl" -eq 1 ]; then
+        [ -z "$recs" ] || printf '%s\n' "$recs" | awk -F'\t' -v OFS='\t' '{print ($1 == "" ? "-" : $1), $2, $3, ($4 == "" ? "-" : $4), $5, $6}'
+        return 0
+    fi
+    if [ -n "$oldest" ]; then sel="$(printf '%s\n' "$recs" | awk 'NF' | head -n "$oldest")"
+    elif [ -n "$keep" ]; then
+        # per repository: drop its N newest (the last N of its oldest-first lines)
+        sel="$(printf '%s\n' "$recs" | awk -F'\t' -v k="$keep" 'NF { n[$2]++; line[NR] = $0; root[NR] = $2 }
+            END { for (i = 1; i <= NR; i++) if (i in line) { seen[root[i]]++; if (seen[root[i]] <= n[root[i]] - k) print line[i] } }')"
+    elif [ -n "$older" ]; then
+        cut="$(jq -rn --argjson d "$older" --argjson now "${HERDR_GRAPH_CLOCK:-$(date +%s)}" '($now - $d * 86400) | todate')"
+        sel="$(printf '%s\n' "$recs" | awk -F'\t' -v c="$cut" 'NF && $1 < c')"
+    elif [ -n "$lanes_sel" ]; then
+        sel=""
+        for ln in $(printf '%s' "$lanes_sel" | tr ',' ' '); do
+            line="$(printf '%s\n' "$recs" | awk -F'\t' -v l="$ln" 'NF && $3 == l' | head -1)"
+            if [ -n "$line" ]; then sel="$sel$line"$'\n'; else printf 'SKIP %s not closed\n' "$ln"; fi
+        done
+        sel="$(printf '%s' "$sel" | LC_ALL=C sort -t $'\t' -k1,1 -k2,2 -k3,3 -u)"
+    else sel="$(printf '%s\n' "$recs" | awk 'NF')"; fi
+    noid="$(printf '%s\n' "$sel" | awk -F'\t' 'NF && $4 == ""' | grep -c .)"
+    hash="$(printf '%s\n' "$sel" | awk -F'\t' -v OFS='\t' 'NF {print $2, $3, $4}' | snapshot_hash)"
+    [ "$noid" -eq 0 ] || hash="none ($noid lanes have no close id)"
+    cc_counts() { # the REPO and TOTAL lines of $1
+        while IFS=$'\t' read -r d r; do
+            [ -n "$d" ] || continue
+            printf 'REPO %s %s\n' "$r" "$(printf '%s\n' "$1" | R="$r" awk -F'\t' 'NF && $2 == ENVIRON["R"]' | grep -c .)"
+        done <<<"$dirs"
+        printf 'TOTAL %s SNAPSHOT %s\n' "$(printf '%s\n' "$1" | grep -c .)" "$2"
+    }
+    if [ -n "$expect" ]; then
+        if [ "$noid" -gt 0 ]; then
+            printf '%s\n' "$sel" | awk -F'\t' 'NF && $4 == "" {print "NO CLOSE ID " $2 " " $3}'
+            exit 6
+        fi
+        if [ "$hash" != "$expect" ]; then
+            printf 'SNAPSHOT DIFFERS\n'
+            cc_counts "$sel" "$hash"
+            exit 6
+        fi
+    fi
+    t="$(now)"
+    local failed=0 err errf=/dev/null
+    [ "$dry" -eq 1 ] || errf="$(mktemp "${TMPDIR:-/tmp}/clear-closed.XXXXXX")" || errf=/dev/null
+    # read with a separator that is no blank: a tab run would join empty fields (no close id, no branch)
+    while IFS=$'\037' read -r _ root ln _ _ _ f; do
+        [ -n "$f" ] || continue
+        if [ "$dry" -eq 1 ]; then printf 'WOULD CLEAR %s %s\n' "$root" "$ln"; continue; fi
+        # the lane folder from the file itself (<folder>/closed/<lane>.yaml)
+        d="${f%/closed/*}"
+        # a lane is CLEARED only when its history line is written and its file moved; else it stays
+        if ! out="$(read_json "$f" | jq -c --arg m "$t ${reason:-cleared by clear-closed} $t" '.history += [$m]')" || [ -z "$out" ] \
+            || ! printf '%s' "$out" | write_yaml "$f" 2>/dev/null; then
+            printf 'NOT CLEARED %s %s: its history line was not written\n' "$root" "$ln"
+            failed=$((failed + 1))
+            continue
+        fi
+        k="${f##*/}"
+        # not in a subshell: clear_move sets $dest; its error goes to a file
+        if ! clear_move "$f" "$d" "${k%.yaml}" 2>"$errf"; then
+            err="$(tail -1 "$errf" 2>/dev/null)"
+            printf 'NOT CLEARED %s %s: %s\n' "$root" "$ln" "${err:-the move failed}"
+            failed=$((failed + 1))
+            continue
+        fi
+        printf 'CLEARED %s %s %s\n' "$root" "$ln" "$dest"
+    done < <(printf '%s\n' "$sel" | tr '\t' '\037')
+    [ "$errf" = /dev/null ] || rm -f "$errf"
+    cc_counts "$sel" "$hash"
+    [ "$failed" -eq 0 ] || exit 1
+    return 0
 }
 
 # Sets $id to an open question of the lane: the given --id, else the only open one.
@@ -1166,14 +1338,17 @@ close)
         out="$(bash "$HERE/engine.sh" release --repo "$repo" --lane "$lane" 2>&1)" || die "NOT CLOSED: ${out#NOT RELEASED: }" 6
     fi
     # the permission is recorded only now, every check passed, in the update before the move; every
-    # open question of the lane is withdrawn (a closed lane waits for no answer: Item 3)
+    # open question of the lane is withdrawn (a closed lane waits for no answer: Item 3). The close id
+    # (new_close_id, the identity of this close for the CLOSED snapshot of lane.sh clear-closed) is set
+    # in this same update, so the file reaches closed/ with it: the move after it is a second lock
     update "$QJQ$GOAL_JQ"'migrate
+        | .close_id = $cid
         | (.questions[] | select(.answer == null)) |= (.answer = "(withdrawn: the lane closed)" | .withdrawn = true | .withdrawn_reason = "the lane closed" | .answered_at = $now)
         | sync
         |
         (if $p == "" then . else .close_permission = {by: (if $p == "auto-close on" then "auto-close" elif ($p | startswith("close-on-merge")) then "close-on-merge" else "user" end), text: $p, at: $now} end)
         | reduce [goals[] | select(.ended == null) | .node][] as $n (.;
-              open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed${permission:+ (close permission: $permission)}" --arg p "$permission" --argjson sums "$(goal_sums "$file")"
+              open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed${permission:+ (close permission: $permission)}" --arg p "$permission" --arg cid "$(new_close_id)" --argjson sums "$(goal_sums "$file")"
     mkdir -p "$dir/closed"
     lock "$repo"
     mv "$file" "$dir/closed/$lane.yaml"
@@ -1236,12 +1411,15 @@ clear)
     src="$dir/closed/$lane.yaml"
     [ -f "$src" ] || die "NOT CLOSED: $lane (no $src); only a closed lane is cleared" 6
     lock "$repo"
-    mkdir -p "$dir/closed/cleared"
-    dest="$dir/closed/cleared/$lane.yaml" n=2
-    while [ -e "$dest" ]; do dest="$dir/closed/cleared/$lane.$n.yaml" n=$((n + 1)); done
-    mv "$src" "$dest"
+    # no CLEARED unless the file moved (the panel's [x] trusts the exit code)
+    if ! clear_move "$src" "$dir" "$lane"; then
+        unlock
+        die "NOT CLEARED: $lane: its file could not move to $dir/closed/cleared/" 1
+    fi
     unlock
     printf 'CLEARED %s %s\n' "$lane" "$dest" ;;
+clear-closed)
+    clear_closed ;;
 restore)
     # Only a closed lane, and only when no open lane has its name. It comes back done when it
     # was done before the close (its history: "state done -> closed"), else open, and the engine
@@ -1265,8 +1443,9 @@ restore)
         | (if $mon then . as $l | .nodes |= with_entries(if ($l.graph[.key].agent // "") == "monitor" then
               .value |= ((if (.run // "") != "" then .closed_runs = (((.closed_runs // []) + [.run]) | unique) else . end)
                   | .status = "waiting" | del(.result, .ref, .exit, .claim)) else . end) | del(.stop) | del(.paused) else . end)
-        # a close permission held for that close only: a restored lane closes on a new yes
-        | del(.close_permission)
+        # a close permission held for that close only: a restored lane closes on a new yes; its close
+        # id too (the next close writes a new one)
+        | del(.close_permission, .close_id)
         | (if $s == "done" then .paused = {by: "user", text: "restored by the user", at: $now} else . end)
         # the goals the close closed are open again
         | (if .goals == null then . else .goals |= map(if .closed_with_lane == true then
@@ -1512,6 +1691,16 @@ transition)
 migrate)
     need_lane
     if [ -n "$(yq -r '.state // ""' "$file")" ]; then
+        # a closed lane with no close id (closed before lane.sh close wrote one): one now, under the
+        # lock (//=: a second writer that read "no id" too keeps the first id), before the old-keys
+        # step, which exits early
+        if [ "$closed" -eq 1 ] && [ -z "$(yq -r '.close_id // ""' "$file")" ]; then
+            # (a subshell: update dies on a failed write; the engine log keeps the WARN line)
+            if ! (update 'if (.close_id // "") == "" then .close_id = $cid else . end' "migrated: close id given" --arg cid "$(new_close_id)"); then
+                printf 'WARN close_id %s %s: could not write %s\n' "$repo" "$lane" "$file" >&2; exit 1
+            fi
+            mig=1
+        fi
         # an agent node stored done with result fail (PR #651): a failed node, as lane.sh node now stores it
         if yq -e "$OLD_FAIL_YQ" "$file" >/dev/null 2>&1; then  # migrated once
             update '.graph as $g | .nodes |= with_entries(if .value.status == "done" and .value.result == "fail" and ($g[.key].agent // null) != null then .value.status = "failed" else . end)' \
@@ -1531,6 +1720,7 @@ migrate)
         (if $closed == 1 or .status == "closed" then "closed" elif .status == "done" then "done"
          else node_state | if . == "done" then "landable" else . end end) as $s
         | .state = $s | .state_since = $now | .state_reason = "migrated"
+        | (if $s == "closed" and (.close_id // "") == "" then .close_id = $cid else . end)
         | (if .cleanup == "confirmed" then .close_permission = {by: "migrated", text: "cleanup confirmed by the user", at: $now} else . end)
         | (if .cleanup == "declined" then .paused = {by: "user", text: "kept by the user", at: $now} else . end)
         | del(.merged_early, .status)
@@ -1539,7 +1729,7 @@ migrate)
            + [(.nodes // {})[] | .tab // empty | select(. != "") | {kind: "tab", tab: .}]
            + ([(.nodes // {})[] | .agent // empty] + ((.agents // {}) | keys) | map(select(. != "")) | unique | map({kind: "agent", name: .}))) as $old
         | .owned = ((.owned // []) + [$old | to_entries[] | .value + {n: (.key + 1), status: "unconfirmed", at: $now}])
-        | .history += ["\($now) state migrated: \(.status // "open") -> \($s)"]' "lane file migrated" --argjson closed "$closed"
+        | .history += ["\($now) state migrated: \(.status // "open") -> \($s)"]' "lane file migrated" --argjson closed "$closed" --arg cid "$(new_close_id)"
     printf 'MIGRATED %s %s\n' "$lane" "$(yq -r '.state' "$file")" ;;
 *) usage "$USAGE" ;;
 esac

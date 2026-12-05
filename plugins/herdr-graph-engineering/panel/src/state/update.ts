@@ -5,7 +5,9 @@
 import {laneKey} from '../model/derive.js';
 import {closableMonitor, monitorLine} from '../model/monitor.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
-import {CARET_COLS, DISMISS_MARK, SEND_COLS, groupButtons, prLinkCols, ID_SEP, isSelectable, rowLaneKey, type Dismiss, type Row} from '../model/rows.js';
+import {CARET_COLS, DISMISS_MARK, SEND_COLS, closedAvailable, closedHeaderParts, groupButtons, prLinkCols, ID_SEP, isSelectable, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/rows.js';
+import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
+import {closedTargets} from '../model/closed-target.js';
 import type {PanelLayout} from '../model/layout.js';
 import type {Line} from '../model/lines.js';
 import {graphHead, mapHeight, selectedNode, type GraphView} from '../model/detail-lines.js';
@@ -18,7 +20,7 @@ import {approvalBanners, approvalOf, isRequestChanges} from '../model/approval.j
 import {itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
-import type {Lane, OrchestratorNeed, Section} from '../model/types.js';
+import type {Lane, OrchestratorNeed, RepoFacts, Section} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
@@ -95,6 +97,10 @@ export interface PanelState {
   /** The observability tab's sub-tab (← → , . or a click), and the audit sub-tab's filter (< > or a click). In memory only. */
   readonly obsTab: ObsTab;
   readonly auditFilter: AuditFilter;
+  /** The armed CLOSED header button ([confirm?]) and its arm number (the store's 5 s timer names it), or null. In memory only. */
+  readonly armed: {readonly button: ClosedButton; readonly seq: number} | null;
+  /** The last arm number given. */
+  readonly armSeq: number;
 }
 
 export type Effect =
@@ -116,7 +122,10 @@ export type Effect =
   /** t: keep the graph tab's view across restarts (source/ui-state.ts, an atomic write). */
   | {readonly type: 'saveView'; readonly view: 'map' | 'time'}
   /** A click on the map layout control: keep the layout across restarts (source/ui-state.ts). */
-  | {readonly type: 'saveLayout'; readonly layout: MapLayout};
+  | {readonly type: 'saveLayout'; readonly layout: MapLayout}
+  /** The CLOSED header's request: one message to the first live orchestrator of targets (model/closed-target.ts);
+   * the next only when Herdr says the one before does not exist. what: the status line's words. */
+  | {readonly type: 'closedRequest'; readonly button: ClosedButton; readonly request: ClosedRequest; readonly targets: readonly string[]; readonly message: string; readonly what: string};
 
 /** What update needs besides the state: the rows on screen and the list's height. */
 export interface Context {
@@ -144,6 +153,10 @@ export interface Context {
   readonly real?: ReadonlyMap<string, string>;
   /** The lanes shown (the graph tab's slow-node median): a click on the graph tab draws the same lines. */
   readonly peers?: readonly Lane[];
+  /** The panel pane's own Herdr tab (HERDR_TAB_ID): its orchestrator gets a CLOSED request first. */
+  readonly panelTab?: string;
+  /** The repository facts (view-repos.json): closed-keep and orchestrators, also with no lane. */
+  readonly repos?: RepoFacts;
   /** The graph tab: the files of the node the detail shows (source/node-files.ts), for P H R J U F T L. */
   readonly nodeFiles?: readonly NodeFile[];
 }
@@ -188,7 +201,59 @@ export const INITIAL: PanelState = {
   strip: true,
   obsTab: 'metrics',
   auditFilter: 'all',
+  armed: null,
+  armSeq: 0,
 };
+
+/** How long a CLOSED button stays armed with no second press (the store's timer). */
+export const ARM_MS = 5000;
+/** The status lines of a CLOSED request that is not sent. */
+export const NO_ORCHESTRATOR = 'no live orchestrator; start one, or ask in its chat';
+export const NO_CLOSE_ID = 'some CLOSED lanes have no close id; the engine adds them each tick; if this stays, see the engine log (WARN close_id)';
+const REQUEST_OF: Readonly<Record<ClosedButton, ClosedRequest>> = {all: 'remove-all', some: 'remove-some', configure: 'configure'};
+
+/** The CLOSED buttons' marks of a state: the armed one, and each one's running or last outcome. */
+export function closedMarksOf(state: PanelState): ClosedMarks {
+  return {
+    armed: state.armed?.button ?? null,
+    state: (b) => (state.pending.has(`closed:${b}`) ? 'pending' : ((o) => (o ? (o.ok ? 'ok' : 'fail') : null))(state.outcomes.get(`closed:${b}`))),
+  };
+}
+
+/** The CLOSED header button at a list click, or null. */
+function closedButtonAt(state: PanelState, line: number, col: number, ctx: Context): ClosedButton | null {
+  if (state.popup) return null;
+  const {listTop, listRows, listWidth, detail: d} = ctx.layout;
+  if (d && line >= d.top && col >= d.left) return null;
+  const r = line - listTop;
+  if (r < 0 || r >= listRows || col >= listWidth) return null;
+  const target = ctx.rows[listScroll(state, ctx) + r];
+  if (target?.kind !== 'header' || target.section !== 'closed') return null;
+  const b = closedHeaderParts(target, listWidth, closedMarksOf(state)).right.find((p) => col >= p.from && col < p.to);
+  return b && (b.id === 'all' || b.id === 'some' || b.id === 'configure') ? b.id : null;
+}
+
+/**
+ * A CLOSED button: the first press arms it; the second press sends one request (remove-all and
+ * remove-some only while every CLOSED lane in view has a close id), to the live orchestrators in order.
+ */
+function closedButton(state: PanelState, button: ClosedButton, ctx: Context): [PanelState, Effect | null] {
+  const lanes = [...ctx.lanes.values()];
+  const facts = ctx.repos;
+  if (!closedAvailable(lanes, button, facts)) return [{...state, armed: null, message: button === 'configure' ? 'no CLOSED group' : 'no CLOSED lane to remove'}, null];
+  if (state.armed?.button !== button) {
+    const seq = state.armSeq + 1;
+    return [{...state, armed: {button, seq}, armSeq: seq, message: `${button === 'configure' ? 'C' : button === 'all' ? 'X' : 'K'} again or a click on [confirm?] sends it; Esc cancels`}, null];
+  }
+  const done = {...state, armed: null};
+  const request = REQUEST_OF[button];
+  if (request !== 'configure' && missingCloseId(lanes) > 0) return [{...done, message: NO_CLOSE_ID}, null];
+  const targets = closedTargets(lanes, ctx.panelTab ?? '', facts);
+  if (!targets.length) return [{...done, message: NO_ORCHESTRATOR}, null];
+  const message = closedMessage(request, ctx.now ?? new Date().toISOString(), lanes, facts);
+  if (Buffer.byteLength(message, 'utf8') > MESSAGE_MAX) return [{...done, message: 'request too large; not sent'}, null];
+  return [{...done, message: ''}, {type: 'closedRequest', button, request, targets, message, what: closedWhat(request, lanes, facts)}];
+}
 
 /** The one thing an effect acts on: two effects with the same target never run at once. */
 export function effectTarget(e: Effect): string {
@@ -204,6 +269,7 @@ export function effectTarget(e: Effect): string {
     case 'startItem': return e.item.kind === 'lane-needs' ? `start:lane-needs:${laneKey(e.item.lane)}` : `start:${itemKey(e.item)}`;
     case 'saveView': return 'save-view';
     case 'saveLayout': return 'save-layout';
+    case 'closedRequest': return `closed:${e.button}`;
   }
 }
 
@@ -521,6 +587,22 @@ function observeKey(state: PanelState, intent: Intent): PanelState | null {
 
 /** One intent → the next state and, at most, one effect to run. */
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
+  // an armed CLOSED button: its timer, its own second press or click and the mouse moving keep it;
+  // Esc only disarms; any other key or click disarms it and then acts
+  if (intent.type === 'disarm') return [state.armed?.seq === intent.seq ? {...state, armed: null, message: ''} : state, null];
+  if (state.armed) {
+    const keeps = intent.type === 'hover' || intent.type === 'wheel'
+      || (intent.type === 'closedButton' && intent.button === state.armed.button)
+      || (intent.type === 'click' && closedButtonAt(state, intent.line, intent.col, ctx) === state.armed.button);
+    if (!keeps) {
+      const off = {...state, armed: null, message: ''};
+      // a click on another CLOSED button, found where it is drawn now (beside [confirm?]), arms that one
+      const other = intent.type === 'click' ? closedButtonAt(state, intent.line, intent.col, ctx) : null;
+      if (other) return closedButton(off, other, ctx);
+      return intent.type === 'back' ? [off, null] : update(off, intent, ctx);
+    }
+  }
+  if (intent.type === 'closedButton') return closedButton(state, intent.button, ctx);
   const lane = selectedLane(state, ctx);
   const row = ctx.rows[cursorIndex(state, ctx.rows)];
 
@@ -747,9 +829,12 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
     const b = choiceRowButtons(ctx.lanes.get(target.key), target, listWidth, state.pending, state.outcomes).find((x) => col >= x.from && col < x.to);
     return b ? () => update(state, b.intent, ctx) : null;
   }
-  // a section header's [collapse] [expand] fold or unfold every lane card of that section
+  // a section header's [collapse] [expand] fold or unfold every lane card of that section; CLOSED's
+  // [remove some] [remove all] [configure] arm, then send
   if (target?.kind === 'header') {
-    const b = groupButtons(target, listWidth).find((g) => col >= g.from && col < g.to);
+    const cb = closedButtonAt(state, line, col, ctx);
+    if (cb) return () => closedButton(state, cb, ctx);
+    const b = groupButtons(target, listWidth, closedMarksOf(state)).find((g) => col >= g.from && col < g.to);
     return b ? () => foldGroup(state, target.section, b.open, ctx) : null;
   }
   if (!target || !isSelectable(target)) return null;

@@ -299,8 +299,9 @@ migrate_dir() {
         fs+=("$f")
     done
     [ ${#fs[@]} -gt 0 ] || return 0
-    # no state yet, the old status writer's keys (OLD_KEYS_YQ), or an agent node stored done with
-    # result fail in an open lane (PR #651): migrated once. One line per file: m (migrate) or -.
+    # no state yet, the old status writer's keys (OLD_KEYS_YQ), an agent node stored done with
+    # result fail in an open lane (PR #651), or a closed lane with no close id (lane.sh migrate
+    # --closed gives it one): migrated once. One line per file: m (migrate) or -.
     # The records go straight to jq (a string that grew by each lane was quadratic)
     verdicts="$(for f in ${fs[@]+"${fs[@]}"}; do
             o=0; [ "${f%/*}" != "$d" ] || o=1
@@ -308,12 +309,12 @@ migrate_dir() {
             if j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ]; then printf '{"o":%s,"j":%s}\n' "$o" "$j"
             else printf '{"bad":true}\n'; fi
         done | jq -r "try (if .bad then \"m\" else .o as \$open | .j
-        | if type != \"object\" or (.state // \"\") == \"\" or ($OLD_KEYS_YQ) or (\$open == 1 and ($OLD_FAIL_YQ)) then \"m\" else \"-\" end end) catch \"-\"" 2>/dev/null)"
+        | if type != \"object\" or (.state // \"\") == \"\" or ($OLD_KEYS_YQ) or (\$open == 1 and ($OLD_FAIL_YQ)) or (\$open == 0 and ((.close_id // \"\") == \"\")) then \"m\" else \"-\" end end) catch \"-\"" 2>/dev/null)"
     # a stream jq could not read to its end (a file of two YAML documents): one jq per file
     if [ "$(printf '%s\n' "$verdicts" | grep -c .)" -ne ${#fs[@]} ]; then
         verdicts="$(for f in ${fs[@]+"${fs[@]}"}; do
             o=0; [ "${f%/*}" != "$d" ] || o=1
-            v="$(read_json "$f" 2>/dev/null | jq -r --argjson open "$o" "if type != \"object\" or (.state // \"\") == \"\" or ($OLD_KEYS_YQ) or (\$open == 1 and ($OLD_FAIL_YQ)) then \"m\" else \"-\" end" 2>/dev/null | head -1)"
+            v="$(read_json "$f" 2>/dev/null | jq -r --argjson open "$o" "if type != \"object\" or (.state // \"\") == \"\" or ($OLD_KEYS_YQ) or (\$open == 1 and ($OLD_FAIL_YQ)) or (\$open == 0 and ((.close_id // \"\") == \"\")) then \"m\" else \"-\" end" 2>/dev/null | head -1)"
             echo "${v:-m}"
         done)"
     fi
@@ -1425,7 +1426,8 @@ reconcile() {
 
 # write_view DIR REPO: $VIEW to the folder's view.json, atomically. A lane file that cannot be
 # read is an entry {lane, root, section: "not migrated", error}. Then the panel's slim view of it to
-# view-panel.json (src/view.sh view_slim), also atomically.
+# view-panel.json (src/view.sh view_slim), also atomically. Before them, $VIEW_REPOS (build) to
+# view-repos.json: each repository's closed-keep and the live orchestrators, also with no lane.
 write_view() {
     local d="$1" r="$2" f e bad="" tmp
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
@@ -1437,6 +1439,9 @@ write_view() {
             '{view_version: 1, lane: $l, root: $root, section: "not migrated", error: "not migrated: \($err)", nodes: [], attention: [], prs: []}')"
         bad="$bad$e"$'\n'
     done
+    # the repository facts first (view-repos.json; the panel reads it when view.json changes)
+    tmp="$(mktemp "$d/view-repos.json.XXXXXX")" || return 0
+    if printf '%s\n' "${VIEW_REPOS:-}" | jq -ce 'objects' >"$tmp" 2>/dev/null; then mv "$tmp" "$d/view-repos.json"; else rm -f "$tmp"; fi
     tmp="$(mktemp "$d/view.json.XXXXXX")" || return 0
     if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | jq -cs --argjson g "$(jq -c '{ok_at, fetched_at, stale_since, backoff_until, error}' <<<"$GH_CACHE" 2>/dev/null || echo null)" \
         '(.[0] + .[1:]) | map(. + {gh: $g})' >"$tmp"; then mv "$tmp" "$d/view.json"; else rm -f "$tmp"; return 0; fi
@@ -1491,9 +1496,12 @@ closed_unsettled() {
     [ -z "$out" ] || printf '%s\n' "$out"
 }
 
-build() { # repo: $VIEW for it
-    VIEW="$(repos="$1" view_build 2>/dev/null)" || VIEW="[]"
+build() { # repo: $VIEW for it (view_build's line 1) and $VIEW_REPOS, its repository facts (line 2)
+    local out
+    out="$(repos="$1" view_build 2>/dev/null)" || out=""
+    VIEW="$(printf '%s\n' "$out" | sed -n 1p)" VIEW_REPOS="$(printf '%s\n' "$out" | sed -n 2p)"
     [ -n "$VIEW" ] || VIEW="[]"
+    [ -n "$VIEW_REPOS" ] || VIEW_REPOS='{"view_version":1,"orchestrators":[],"repos":[]}'
 }
 
 tick_hand() { # repo: a detached tick that does not wait (an event) takes the again flag left
@@ -1617,6 +1625,7 @@ tick_repo() { # repo dir
             [ -n "$f" ] && [ -f "$f" ] || continue
             reconcile "$r" "$d" "$f" 1
         done < <(closed_unsettled "$d")
+        closed_keep_step "$r" "$d"
         sweep_spaces "$d"
         # the monitors' data streams: repair, age, eviction to the lane budget, closed lanes after
         # their grace; inside the tick budget, a busy lane at the next tick (src/stream.sh)
@@ -1638,6 +1647,26 @@ tick_repo() { # repo dir
       printf '%s' "$ticked" | awk 'NF { print $0 "\t" }'; } |
         bash "$HERE/notify.sh" "do" --repo "$r" >/dev/null 2>&1 || true
     rm -f "$out"
+}
+
+# closed_keep_step REPO DIR: with closed-keep a number N for the repository (src/afk.sh closedkeep_state,
+# the same two files for every session), its closed lanes past the N newest are cleared (lane.sh
+# clear-closed --keep N, after this tick's closes). A failure warns and the tick goes on.
+closed_keep_step() {
+    local r="$1" d="$2" kv v from n out
+    kv="$(closedkeep_state "$r")"
+    v="${kv%%$'\t'*}" from="${kv#*$'\t'}"
+    [ "$v" != all ] || return 0
+    n="$(find "$d/closed" -maxdepth 1 -name '*.yaml' 2>/dev/null | wc -l | tr -d ' ')"
+    [ "${n:-0}" -gt "$v" ] || return 0
+    local rc=0 cl
+    out="$(lane_sh clear-closed --repo "$r" --keep "$v" --reason "cleared by closed-keep $v (from $from)" 2>&1)" || rc=$?
+    # "CLEARED <root> <lane> <file>": the lane is the word after the root, which may hold spaces; the
+    # root reaches awk through the environment (awk -v would read its backslashes as escapes). A run
+    # that cleared some lanes and failed on others reports both
+    cl="$(printf '%s\n' "$out" | P="CLEARED $r " awk -v v="$v" -v f="$from" 'index($0, ENVIRON["P"]) == 1 { rest = substr($0, length(ENVIRON["P"]) + 1); sub(/ .*/, "", rest); print "CLEARED " rest " (closed-keep " v ", from " f ")" }')"
+    if [ -n "$cl" ]; then printf '%s\n' "$cl"; MOVED=1; fi
+    [ "$rc" -eq 0 ] || printf 'WARN closed-keep: %s\n' "$(printf '%s\n' "$out" | grep -v '^REPO \|^TOTAL ' | tail -1)"
 }
 
 # lane_skip FILE: 0 when the lane's tick step may be skipped (src/tickskip.sh): its last run's lines

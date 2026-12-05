@@ -67,6 +67,7 @@ function mockLine(effect: Effect): string {
       case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
       case 'saveView': return `mock: graph tab view ${effect.view} (not saved in --mock)`;
       case 'saveLayout': return `mock: map layout ${effect.layout} (not saved in --mock)`;
+      case 'closedRequest': return `mock: herdr agent prompt ${effect.targets[0] ?? ''} "${effect.message.split('\n')[0]} …" (${effect.what})`;
     }
 }
 
@@ -298,6 +299,20 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await script('lane.sh', ['withdraw', '--repo', lane.root, '--lane', lane.lane, '--id', String(target.id), '--reason', DISMISS_REASON]);
           return code === 0 ? ok(`question ${target.id} of ${lane.lane} withdrawn: ${DISMISS_REASON}`)
             : bad(`could not withdraw question ${target.id} (exit ${code})${tail(out)}`);
+        }
+        case 'closedRequest': {
+          // one message (references/closing.md, "Closed lanes request"): the next orchestrator only when
+          // Herdr says this one does not exist, so nothing was delivered; any other failure may have
+          // delivered it, so nothing is sent again
+          const gone: string[] = [];
+          const said = (): string => gone.map((g) => `${g} is gone; `).join('');
+          for (const name of effect.targets) {
+            const {code, out} = await herdr(['agent', 'prompt', name, effect.message]);
+            if (code === 0) return ok(`${said()}asked ${name} to ${effect.what}`);
+            if (/agent_not_found/.test(out)) { gone.push(name); continue; }
+            return bad(`${said()}could not reach ${name} (exit ${code})${fenced(code, out)}; not sent again; ask in its chat`);
+          }
+          return bad(`no live orchestrator${gone.length ? ` (${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} gone)` : ''}; start one, or ask in its chat`);
         }
         case 'startItem': {
           // one message to the orchestrator; it checks the item and asks the user (references/start-item.md)

@@ -6,7 +6,8 @@ import {chainText, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_OR
 import {CHOICES_LEFT, optionLines} from './approval.js';
 import {laneReason, openRequests, refKey, requestLine, type RequestRef} from './requests.js';
 import {monitorHead, monitorSummary} from './monitor.js';
-import type {Lane, Section, ViewSnapshot} from './types.js';
+import {keepSeen} from './closed-message.js';
+import type {Lane, RepoFacts, Section, ViewSnapshot} from './types.js';
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
 
@@ -37,18 +38,89 @@ export function prLinkCols(label: string): {readonly from: number; readonly to: 
   return {from: 6, to: 6 + (cut < 0 ? label.length : cut)};
 }
 
-/** The left text of a section header: "WORKING (2)", and CLOSED's hint. */
+/** The left text of a section header: "WORKING (2)" (CLOSED: closedHeaderParts). */
 export function headerLeft(row: Extract<Row, {kind: 'header'}>): string {
-  return `${row.title} (${row.count})${row.section === 'closed' ? '  x clears one' : ''}`;
+  return `${row.title} (${row.count})`;
+}
+
+/** The CLOSED header's buttons: [remove all] (X), [remove some] (K), [configure] (C). */
+export type ClosedButton = 'all' | 'some' | 'configure';
+export const CLOSED_BUTTON_TEXT: Readonly<Record<ClosedButton, string>> = {some: '[remove some]', all: '[remove all]', configure: '[configure]'};
+/** An armed button: the first click; the second click on it sends (10 columns, shorter than each button). */
+export const CONFIRM_MARK = '[confirm?]';
+/** The marks of the CLOSED buttons: the armed one, and each one's running or last outcome. */
+export interface ClosedMarks {
+  readonly armed: ClosedButton | null;
+  readonly state: (b: ClosedButton) => 'pending' | 'ok' | 'fail' | null;
+}
+export const NO_CLOSED_MARKS: ClosedMarks = {armed: null, state: () => null};
+export interface HeaderPart {
+  readonly id: ClosedButton | 'collapse' | 'expand';
+  readonly text: string;
+  readonly from: number;
+  readonly to: number;
+}
+
+/** Whether a CLOSED button acts on the lanes in view: remove needs a CLOSED lane, configure a CLOSED header. */
+export function closedAvailable(lanes: readonly Lane[], b: ClosedButton, repos?: RepoFacts): boolean {
+  if (lanes.some((l) => l.section === 'closed')) return true;
+  return b === 'configure' && keepSeen(lanes, repos).hint !== null;
+}
+
+/**
+ * The CLOSED header: its left text and its buttons with their columns, as drawn. One part drops at a
+ * time while the line is too wide, first to go first: " · keep N", "  x clears one", [configure],
+ * [remove some], [remove all], then [collapse]/[expand]; the title never drops. Shown left to right:
+ * [remove some][remove all][configure][collapse][expand], at the right end.
+ */
+export function closedHeaderParts(row: Extract<Row, {kind: 'header'}>, width: number, marks: ClosedMarks = NO_CLOSED_MARKS): {readonly left: string; readonly right: readonly HeaderPart[]} {
+  const label = (b: ClosedButton): string => {
+    if (marks.armed === b) return CONFIRM_MARK;
+    const st = marks.state(b);
+    const t = CLOSED_BUTTON_TEXT[b];
+    return st === 'pending' ? t.replace(']', '…]') : st === 'ok' ? t.replace(']', '✓]') : st === 'fail' ? t.replace(']', '✗]') : t;
+  };
+  const c = row.closed;
+  type Part = {readonly id: 'keep' | 'hint' | HeaderPart['id']; readonly left: boolean; readonly text: string};
+  const parts: Part[] = [
+    ...(c?.keep ? [{id: 'keep' as const, left: true, text: ` · keep ${c.keep}`}] : []),
+    ...(row.count > 0 ? [{id: 'hint' as const, left: true, text: '  x clears one'}] : []),
+    {id: 'configure', left: false, text: label('configure')},
+    ...(c?.remove ? [{id: 'some' as const, left: false, text: label('some')}, {id: 'all' as const, left: false, text: label('all')}] : []),
+    ...(row.collapse ? [{id: 'collapse' as const, left: false, text: COLLAPSE_MARK}] : []),
+    ...(row.expand ? [{id: 'expand' as const, left: false, text: EXPAND_MARK}] : []),
+  ];
+  const title = headerLeft(row);
+  const sum = (ps: readonly Part[], left: boolean): number => ps.filter((p) => p.left === left).reduce((n, p) => n + p.text.length, 0);
+  let shown = parts;
+  // [collapse] and [expand] drop together, as the last part
+  const fits = (ps: readonly Part[]): boolean => title.length + sum(ps, true) + (sum(ps, false) ? 1 + sum(ps, false) : 0) <= width;
+  while (shown.length && !fits(shown)) {
+    const first = shown[0] as Part;
+    shown = first.id === 'collapse' ? shown.filter((p) => p.id !== 'collapse' && p.id !== 'expand') : shown.slice(1);
+  }
+  const left = title + ['hint', 'keep'].map((id) => shown.find((p) => p.id === id)?.text ?? '').join('');
+  const order: HeaderPart['id'][] = ['some', 'all', 'configure', 'collapse', 'expand'];
+  const right = order.flatMap((id) => shown.filter((p) => p.id === id));
+  let at = width - sum(right, false);
+  return {left, right: right.map((p) => {
+    const from = at;
+    at += p.text.length;
+    return {id: p.id as HeaderPart['id'], text: p.text, from, to: at};
+  })};
 }
 
 /** The [collapse] [expand] labels of a header that show, with their columns; none when they do not fit. */
-export function groupButtons(row: Extract<Row, {kind: 'header'}>, width: number): {readonly open: boolean; readonly text: string; readonly from: number; readonly to: number}[] {
-  const marks = [...(row.collapse ? [{open: false, text: COLLAPSE_MARK}] : []), ...(row.expand ? [{open: true, text: EXPAND_MARK}] : [])];
-  const len = marks.reduce((n, m) => n + m.text.length, 0);
+export function groupButtons(row: Extract<Row, {kind: 'header'}>, width: number, marks: ClosedMarks = NO_CLOSED_MARKS): {readonly open: boolean; readonly text: string; readonly from: number; readonly to: number}[] {
+  if (row.section === 'closed') {
+    return closedHeaderParts(row, width, marks).right.filter((p) => p.id === 'collapse' || p.id === 'expand')
+      .map((p) => ({open: p.id === 'expand', text: p.text, from: p.from, to: p.to}));
+  }
+  const marks2 = [...(row.collapse ? [{open: false, text: COLLAPSE_MARK}] : []), ...(row.expand ? [{open: true, text: EXPAND_MARK}] : [])];
+  const len = marks2.reduce((n, m) => n + m.text.length, 0);
   if (!len || headerLeft(row).length + 1 + len > width) return [];
   let at = width - len;
-  return marks.map((m) => {
+  return marks2.map((m) => {
     const from = at;
     at += m.text.length;
     return {...m, from, to: at};
@@ -62,7 +134,9 @@ export function defaultFolded(section: Section): boolean {
 
 export type Row =
   /** collapse/expand: the group has an unfolded / a folded lane card, so its [collapse] / [expand] shows. */
-  | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean}
+  /** closed (CLOSED only): the "keep N" hint (the smallest closed-keep number in view, else null), and remove: a CLOSED lane is in view. */
+  | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean;
+     readonly closed?: {readonly keep: string | null; readonly remove: boolean}}
   /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
   /** prompt: an orchestrator need's first prompt, which the user sends: the title shows [send], not [start]. */
   /** fold: a grouped orchestrator need (OrchestratorNeed.group): its flip key and whether it is folded; Enter folds or unfolds it. */
@@ -195,16 +269,20 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     list.push(l);
     bySection.set(l.section, list);
   }
+  const keep = keepSeen(snap.lanes, snap.repos).hint;
   for (const section of SECTION_ORDER) {
     const lanes = bySection.get(section) ?? [];
     const needs = section === 'needs' && !opt.filter ? snap.needs : [];
-    if (!lanes.length && !needs.length) continue;
+    // CLOSED with no lane still shows its header (keep N, [configure]) while a repository keeps a number
+    const keepOnly = section === 'closed' && !lanes.length && keep !== null && !opt.filter;
+    if (!lanes.length && !needs.length && !keepOnly) continue;
     const sorted = section === 'closed' ? [...lanes].sort((a, b) => (b.closed ?? '').localeCompare(a.closed ?? '')) : lanes;
     const shown = section === 'closed' && !opt.allClosed ? sorted.slice(0, CLOSED_SHOWN) : sorted;
     const folds = shown.map((l) => (opt.flipped.has(laneKey(l)) ? !defaultFolded(section) : defaultFolded(section)));
     if (rows.length) rows.push({kind: 'gap', id: `gap-${section}`});
     rows.push({kind: 'header', id: `H${section}`, section, title: SECTION_TITLE[section], count: lanes.length + needs.length,
-      collapse: folds.some((f) => !f), expand: folds.some((f) => f)});
+      collapse: folds.some((f) => !f), expand: folds.some((f) => f),
+      ...(section === 'closed' ? {closed: {keep, remove: snap.lanes.some((l) => l.section === 'closed')}} : {})});
     if (section === 'monitoring') rows.push({kind: 'cols', id: 'Hmonitoring-cols', text: monitorHead(opt.width)});
     for (const n of needs) {
       // a grouped need (a lane's action items) is one title, folded by default; unfolded, its text

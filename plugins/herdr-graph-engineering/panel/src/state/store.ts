@@ -8,11 +8,14 @@ import {laneSignature} from '../model/derive.js';
 import type {ViewSnapshot} from '../model/types.js';
 import type {Effects} from '../source/effects.js';
 import type {Intent} from './intent.js';
-import {effectTarget, settle, update, type Context, type Effect, type PanelState} from './update.js';
+import {ARM_MS, effectTarget, settle, update, type Context, type Effect, type PanelState} from './update.js';
+import {closedAvailable} from '../model/rows.js';
 
 export interface StoreOptions {
   /** How long a ✓ mark stays (2 s). */
   readonly markMs?: number;
+  /** How long a CLOSED button stays armed with no second press (ARM_MS, 5 s). */
+  readonly armMs?: number;
 }
 
 export interface Store {
@@ -41,7 +44,11 @@ export function createStore(
 
   const set = (next: PanelState): void => {
     if (next === state) return;
+    const was = state.armed;
     state = next;
+    // a new arm: its timer disarms it after ARM_MS unless a second press or another key came first
+    const armed = next.armed;
+    if (armed && armed !== was) setTimeout(() => store.dispatch({type: 'disarm', seq: armed.seq}), options.armMs ?? ARM_MS).unref?.();
     for (const l of listeners) l();
   };
 
@@ -77,7 +84,7 @@ export function createStore(
   // a line that comes later, without a key (a waiting prompt typed at last)
   effects.listen?.((message) => set({...state, message}));
 
-  return {
+  const store: Store = {
     getState: () => state,
     subscribe(listener) {
       listeners.add(listener);
@@ -98,6 +105,9 @@ export function createStore(
     reconcile(snap) {
       const kept = reconcile(state.addressed, snap);
       if (kept !== state.addressed) set({...state, addressed: kept});
+      // a refresh keeps an armed CLOSED button while it still acts (whatever the lane count), else disarms it
+      if (state.armed && !closedAvailable(snap.lanes, state.armed.button, snap.repos)) set({...state, armed: null});
     },
   };
+  return store;
 }

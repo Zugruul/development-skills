@@ -31,3 +31,14 @@ C_ORCH="$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 check_absent "orchestrate: no compaction key that OpenCode 1.19.4 drops" "compaction.buffer" "$C_ORCH"
 check "orchestrate: the OpenCode plugin wakes the chat and brings the block back" "opencode/herdr-graph.js" "$C_ORCH"
 check_absent "orchestrate: Codex is not said to lack the compaction hooks" "in Claude Code the hooks bring the block back; elsewhere" "$C_ORCH"
+
+# the CLOSED group's request (panel [remove all], [remove some], [configure]): the orchestrator asks
+# with each client's own question tool
+C_CLOSED="$(awk '/^## Closed lanes request/ { on = 1; print; next } on && /^## / { exit } on' "$PLUGIN/references/closing.md")"
+check "closing.md: a Closed lanes request section" "Closed lanes request v1" "$C_CLOSED"
+check "closing.md: Claude Code asks with AskUserQuestion" "AskUserQuestion" "$C_CLOSED"
+check "closing.md: Codex asks with request_user_input or plain text" "request_user_input" "$C_CLOSED"
+check "closing.md: OpenCode asks with question" '`question` (OpenCode)' "$C_CLOSED"
+check "orchestrate: points to the Closed lanes request" "Closed lanes request" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check_absent "closing.md: no buttons of the removed bash panel" "[clear all reviews]" "$(cat "$PLUGIN/references/closing.md")"
+check "settings: the table has closed-keep" '| `closed-keep` |' "$(cat "$PLUGIN/skills/settings/SKILL.md")"
