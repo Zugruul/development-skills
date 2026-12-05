@@ -99,6 +99,23 @@ view_automerge() {
         | [.root, .lane, "=\(.owner // "")"] | @tsv' 2>/dev/null)
 }
 
+# view_decisions SESSION-FILE: its decide.sh records with a lane, as one JSON array (the panel's
+# audit); from the cache while the file's checksum is the one the cache holds
+view_decisions() {
+    local f="$1" c k key="" out n="${1##*/}"
+    c="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/view-cache/decisions-${n%.yaml}.json"
+    k="$(cksum <"$f" 2>/dev/null | tr ' ' .)" || k=""
+    if [ -n "$k" ] && [ -f "$c" ]; then
+        { read -r key && [ "$key" = "$k" ] && read -r out && printf '%s\n' "$out"; } <"$c" && return 0
+    fi
+    out="$(yq -o=json -I=0 '[.decisions // [] | .[] | select(.lane != null) | {"id": .id, "at": (.at // ""), "tier": ((.tier // "") | tostring), "class": (.class // ""), "lane": .lane, "repo": (.repo // ""), "node": (.node // ""), "what": (.what // ""), "why": (.why // ""), "source": (.source // "")}]' "$f" 2>/dev/null)" || return 0
+    printf '%s\n' "$out"
+    [ -n "$k" ] && [ -n "$out" ] || return 0
+    mkdir -p "${c%/*}" 2>/dev/null && printf '%s\n%s\n' "$k" "$out" >"$c.$$" 2>/dev/null && mv -f "$c.$$" "$c" 2>/dev/null
+    rm -f "$c.$$" 2>/dev/null
+    return 0
+}
+
 view_build() {
     local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat="" mons lf ff fo mt m out
     agents="[]" have_agents=0
@@ -637,8 +654,11 @@ view_build() {
     # the decide.sh records of each lane (the session files: AFK decisions, and the merge, close,
     # record and dispose records of merge.sh, engine.sh and dispose.sh), for the panel's audit:
     # the last 50 by time, with the total
+    # A session file holds hundreds of records: its parse is kept in
+    # <state>/herdr-graph/view-cache/decisions-<session>.json (line 1: the file's checksum), so a
+    # build parses only a file that changed since the last one
     decs="$(for f in "$(session_dir)"/*.yaml; do
-        [ -f "$f" ] && yq -o=json -I=0 '[.decisions // [] | .[] | select(.lane != null) | {"id": .id, "at": (.at // ""), "tier": ((.tier // "") | tostring), "class": (.class // ""), "lane": .lane, "repo": (.repo // ""), "node": (.node // ""), "what": (.what // ""), "why": (.why // ""), "source": (.source // "")}]' "$f" 2>/dev/null
+        [ -f "$f" ] && view_decisions "$f"
     done | jq -cs 'add // []' 2>/dev/null)" || decs='[]'
     if v2="$(jq -c --slurpfile df <(printf '%s' "${decs:-[]}") '$df[0] as $d | map(. as $l | ([$d[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root))] | sort_by(.at)) as $m
         | .decisions = $m[-50:] | .decisions_total = ($m | length))' <<<"$view")"; then view="$v2"; fi

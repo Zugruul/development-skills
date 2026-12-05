@@ -43,4 +43,17 @@ check_eq "decisions: 56 of this lane and repository" "56" "$(oview obs '.decisio
 check_eq "decisions: the last 50 by time, the merge last" "50 merge merge" "$(oview obs '"\(.decisions | length) \(.decisions[-1].class) \(.decisions[-1].tier)"' | tr -d '"')"
 check_eq "decisions: the source is kept" '"the user said yes"' "$(oview obs '.decisions[0].source')"
 
+echo "== observe: a session file's decisions are parsed once per change of the file =="
+ocache="$XDG_STATE_HOME/herdr-graph/view-cache/decisions-s1.json"
+check_eq "the parsed decisions are kept, by the file's checksum" "yes" "$([ -s "$ocache" ] && echo yes || echo no)"
+# a cache whose key still matches is read as it is: no yq of the session file
+{ head -1 "$ocache"; echo '[{"id": 99, "at": "2026-06-15T12:00:00Z", "tier": "1", "class": "answer", "lane": "obs", "repo": "", "node": "", "what": "from the cache", "why": "", "source": ""}]'; } >"$ocache.new" && mv "$ocache.new" "$ocache"
+on engine tick --repo "$O_REPO" >/dev/null 2>&1
+check_eq "an unchanged session file: its decisions come from the cache" '"from the cache"' "$(oview obs '.decisions[-1].what')"
+printf '  - {id: 59, at: "2026-06-15T13:00:00Z", tier: 1, class: answer, lane: obs, repo: "", what: "new one"}\n' >>"$sdir/s1.yaml"
+on engine tick --repo "$O_REPO" >/dev/null 2>&1
+check_eq "a changed session file is parsed again" '"new one"' "$(oview obs '.decisions[-1].what')"
+check_eq "with every decision of it" "57" "$(oview obs '.decisions_total')"
+# that the tick skip does not watch view-cache is tested by behaviour in section-tickcost.sh
+
 rm -rf "${O_TMP:?}"

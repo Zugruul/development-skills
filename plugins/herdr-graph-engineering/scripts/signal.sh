@@ -10,6 +10,8 @@
 # (HERDR_GRAPH_PUSH_GRACE, 5) so its own waiter can take it first.
 # A burst of events coalesces (src/coalesce.sh): one pass runs and one waits, every other event
 # leaves at once; on this path no engine.sh tick waits for the tick lock (HERDR_GRAPH_EVENT).
+# A steady stream of events runs a pass at most once per HERDR_GRAPH_SIGNAL_GAP seconds (5; 0 turns
+# it off): the events of the wait fold into the next pass. The idle flush keeps its own grace.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "${1:-}" = herdr ] || { echo "usage: signal.sh herdr" >&2; exit 2; }
 # the storage epoch fence: a hook acts on nothing in a storage this release does not know
@@ -51,7 +53,7 @@ if [ -n "$pane" ] && [ -f "$state/panes/$key.orch" ]; then
     session="$(cat "$state/panes/$key.orch")"
     case "$ev" in
         *'"agent_status":"idle"'* | *'"agent_status":"done"'*) coalesce "flush-$session" orch_flush "$session" ;;
-        *) coalesce "look-$session" bash "$HERE/notify.sh" reconcile --session "$session" ;;
+        *) coalesce --gap "${HERDR_GRAPH_SIGNAL_GAP:-5}" "look-$session" bash "$HERE/notify.sh" reconcile --session "$session" ;;
     esac
     exit 0
 fi

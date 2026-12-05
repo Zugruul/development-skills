@@ -358,6 +358,9 @@ export HERDR_GRAPH_PRUNE=off
 # auto-ask is on by default too; the sections written before it expect a question to only wait: off
 # here, on again in section-autoask.sh
 export HERDR_GRAPH_AUTO_ASK=off
+# the Herdr event chain waits HERDR_GRAPH_SIGNAL_GAP (5 s) between passes: off here, so the sections
+# that send events one after another do not wait; section-coalesce.sh tests it
+export HERDR_GRAPH_SIGNAL_GAP=0
 # a tick starts the timer loop when none runs (engine.sh loop_ensure_for_facts): a loop of its own
 # would tick the sections' lanes behind their backs; section-ticklock.sh tests it
 export HERDR_GRAPH_NO_LOOP_ENSURE=1
