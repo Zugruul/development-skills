@@ -1402,7 +1402,11 @@ clear)
     src="$dir/closed/$lane.yaml"
     [ -f "$src" ] || die "NOT CLOSED: $lane (no $src); only a closed lane is cleared" 6
     lock "$repo"
-    clear_move "$src" "$dir" "$lane"
+    # no CLEARED unless the file moved (the panel's [x] trusts the exit code)
+    if ! clear_move "$src" "$dir" "$lane"; then
+        unlock
+        die "NOT CLEARED: $lane: its file could not move to $dir/closed/cleared/" 1
+    fi
     unlock
     printf 'CLEARED %s %s\n' "$lane" "$dest" ;;
 clear-closed)
