@@ -734,6 +734,12 @@ check_rc "a failed truncation write: exit 1" 1 "$rc"
 check "it says FAILED: truncate" "FAILED: truncate" "$out"
 check_eq "no stream is made from a failed truncation" "no" "$(st_yes "$IC/s/tr")"
 check_eq "the lane lock is free after a failed copy" "no" "$(st_yes "$IC/.lock")"
+printf '{"t":"pt","y":7' >>"$IC/s/x/active.jsonl"
+out="$(HERDR_GRAPH_STREAM_FAIL_AT=repair push --monitor ic --stream x --value 8 2>&1)"; rc=$?
+check_rc "a cut line whose ending newline cannot be written: exit 1" 1 "$rc"
+check "it says FAILED: repair" "FAILED: repair" "$out"
+check_absent "no record is joined to the cut line" '"y":8' "$(cat "$IC/s/x/active.jsonl")"
+check_eq "the lane lock is free after a failed repair" "no" "$(st_yes "$IC/.lock")"
 
 echo "== streams: meta size before the records =="
 rm -rf "${ST_ROOT:?}"
