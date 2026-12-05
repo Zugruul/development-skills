@@ -30,7 +30,7 @@ jq -cn '
      answer_stats: {answered_user: 1, answered_afk: 0, answered_unknown: 0, withdrawn: 0, wait_s_user: [30]}, entered_today: [],
      costs: {schema: 1, at: "2026-12-01T12:00:00Z", until: null, total: {cost: 1.5, tokens: {input: 1}}, runs: [range(0; 8) | {node: "impl", n: ., cost: 0.1}]}}]
   + [range(0; 3) | {view_version: 1, lane: "open-\(.)", repo: "/r", root: "/r", pattern_name: "pair", section: "working", audit: audit, nodes: [node("impl")]}]' >"$VS_TMP/view.json"
-# shellcheck source=plugins/herdr-graph-engineering/scripts/src/view.sh
+# shellcheck source=/dev/null  # read in a subshell: what it sets stays there
 out="$( (source "$SC/src/view.sh" && view_slim "$VS_TMP/view.json") 2>&1)"
 printf '%s' "$out" >"$VS_TMP/view-panel.json"
 full_b="$(wc -c <"$VS_TMP/view.json" | tr -d ' ')"
@@ -49,7 +49,7 @@ check_eq "its PR: number, link, state and only the checks that do not pass (1 fa
     "$(jq -c '.[] | select(.lane == "old-3") | .prs[0]' <<<"$out" 2>&1)"
 # the stats popup's failed checks: a roll-up string stays; a status context keeps its state, never a null status
 printf '%s' '[{"lane":"c","section":"closed","prs":[{"number":1,"checks":"fail"},{"number":2,"checks":[{"context":"ci/x","state":"ERROR","targetUrl":"u"},{"context":"ci/y","state":"SUCCESS"},{"name":"p","status":"IN_PROGRESS","conclusion":null},{"name":"n","status":"COMPLETED","conclusion":"NEUTRAL"},{"name":"k","status":"COMPLETED","conclusion":"SKIPPED"}]}]}]' >"$VS_TMP/checks.json"
-# shellcheck source=plugins/herdr-graph-engineering/scripts/src/view.sh
+# shellcheck source=/dev/null  # read in a subshell: what it sets stays there
 check_eq "its PR checks: the roll-up stays, a failed context and a pending run stay, the passing ones go" '["fail",[{"context":"ci/x","state":"ERROR"},{"name":"p","status":"IN_PROGRESS"}]]' \
     "$( (source "$SC/src/view.sh" && view_slim "$VS_TMP/checks.json") 2>&1 | jq -c '[.[0].prs[].checks]' 2>&1)"
 check_eq "its reason and idea are short (200 characters)" "200 200" "$(jq -r '.[] | select(.lane == "old-3") | "\(.why | length) \(.idea | length)"' <<<"$out" 2>&1)"
@@ -61,7 +61,7 @@ check_eq "its stats fields stay" '[{"day_start":1,"hour_start":2,"hours":12},12,
     "$(jq -c '.[] | select(.lane == "old-3") | [.stats_window, (.runs_hourly | length), .answer_stats.wait_s_user, .entered_today]' <<<"$out" 2>&1)"
 check_eq "its costs keep the totals only" '{"schema":1,"at":"2026-12-01T12:00:00Z","until":null,"total":{"cost":1.5,"tokens":{"input":1}}}' \
     "$(jq -c '.[] | select(.lane == "old-3") | .costs' <<<"$out" 2>&1)"
-# shellcheck source=plugins/herdr-graph-engineering/scripts/src/view.sh
+# shellcheck source=/dev/null  # read in a subshell: what it sets stays there
 check_rc "a file that is not a JSON array: view_slim fails" 1 "$(printf '{' >"$VS_TMP/bad.json"; (source "$SC/src/view.sh" && view_slim "$VS_TMP/bad.json") >/dev/null 2>&1; echo $?)"
 
 echo "== viewslim: a tick writes both files =="

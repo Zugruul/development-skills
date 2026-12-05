@@ -491,12 +491,12 @@ echo "== monitoring: the user's done (engine.sh done) ends a queued or an old mo
 mstub '.agents |= with_entries(select(.key == "graph"))'
 mlane mqd monitor --input targets="mt1"
 yq -i '.state = "queued"' "$M_DIR/mqd.yaml"
-M_OUT="$(ms engine done --repo "$M_REPO" --lane mqd --yes --text "turned off" 2>&1)"
+M_OUT="$(ms engine "done" --repo "$M_REPO" --lane mqd --yes --text "turned off" 2>&1)"
 check "a queued monitor: DONE on the user's word" "DONE mqd" "$M_OUT"
 check "it is done" "done" "$(ml mqd .state)"
 mlane mwd monitor --input targets="mt1"
 yq -i '.state = "working"' "$M_DIR/mwd.yaml"
-ms engine done --repo "$M_REPO" --lane mwd --yes --text "not needed" >/dev/null 2>&1
+ms engine "done" --repo "$M_REPO" --lane mwd --yes --text "not needed" >/dev/null 2>&1
 check "an old working monitor: DONE on the user's word" "done" "$(ml mwd .state)"
 mlane mmd monitor --input targets="mt1"
 mw set --lane mmd --key user_done --value "x"
@@ -518,7 +518,7 @@ chmod +x "$M_YQ2/yq"
 mlane mrd monitor --input targets="mt1"
 yq -i '.state = "queued"' "$M_DIR/mrd.yaml"
 echo 1 >"$M_TMP/count"
-M_OUT="$(cd "$M_REPO" && env -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$M_TMP/config" PATH="$M_YQ2:$FIX/stub-herdr:$M_BIN:$PATH" HERDR_STUB_DIR="$M_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_ENV=1 bash "$PLUGIN/scripts/engine.sh" done --repo "$M_REPO" --lane mrd --yes --text "off" 2>&1)"; M_RC=$?
+M_OUT="$(cd "$M_REPO" && env -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$M_TMP/config" PATH="$M_YQ2:$FIX/stub-herdr:$M_BIN:$PATH" HERDR_STUB_DIR="$M_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_ENV=1 bash "$PLUGIN/scripts/engine.sh" "done" --repo "$M_REPO" --lane mrd --yes --text "off" 2>&1)"; M_RC=$?
 rm -f "$M_TMP/count"
 check_rc "a done refused under the lock fails" 6 "$M_RC"
 check "it says the state changed" "CHANGED" "$M_OUT"
@@ -539,6 +539,7 @@ check "the text status has a MONITORING block" "MONITORING (" "$M_OUT"
 check "a monitor row says what it watches" "watching: mt1" "$M_OUT"
 echo "== monitor: AFK dismisses a duplicate finding with the settings skill's command (review round 2) =="
 # the command is read from the settings skill's tier 1 table and run as written
+# shellcheck disable=SC2016  # literal backticks
 M_DCMD="$(sed -n '/^| Tier 1: simple, non-destructive situations/,/^$/p' "$PLUGIN/skills/settings/SKILL.md" | grep -F 'a duplicate monitor finding' | grep -o '`monitor.sh finding route [^`]*`' | head -1 | tr -d '`')"
 check "the dismissal names the monitor lane" "--monitor <monitor lane>" "$M_DCMD"
 check "and the duplicate finding" "--id <duplicate id>" "$M_DCMD"

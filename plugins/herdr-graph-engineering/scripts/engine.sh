@@ -1840,6 +1840,7 @@ loop_newest() {
         for c in "$c" "$n"; do
             case "$seen" in *$'\n'"$c"$'\n'*) continue ;; esac
             seen="$seen$c"$'\n'
+            # shellcheck disable=SC2015  # on purpose: continue unless a plugin copy that copy_linked refuses
             [ -f "$c/engine.sh" ] && ! copy_linked "$c" || continue
             v="$(copy_version "$c")"
             [ -n "$v" ] || continue

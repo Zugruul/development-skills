@@ -45,6 +45,7 @@ for os in linux macos; do
         all="$(jq -r '[.inputs.targets, .probes, .idea] | join("\n")' <<<"$j")"
         left="$(grep -oE '\{[a-z_]+\}' <<<"$all" | sort -u | tr '\n' ' ')"
         check_rc "render $p ($os): no placeholder is left ($left)" 0 "${#left}"
+        # shellcheck disable=SC2016  # a literal ${
         check_absent "render $p ($os): no shell variable is left" '${' "$all"
         check_absent "render $p ($os): no path of the test machine's home" "$REAL_HOME/" "$all"
         check_absent "render $p ($os): no pane id" "pane read" "$all"
@@ -248,6 +249,7 @@ ps_table() { # READ -> the stub ps file
         printf '522\t520\tS\t00:01\t0.5\t0.1\t600\tbash %s loop --ensure\n' "$ENG"
         printf '500\t100\tZ\t00:00\t0.0\t0.0\t0\t[sleep] <defunct>\n'
         printf '900\t899\tS\t00:00\t0.0\t0.0\t100\tbash -c %s\n' "$r"
+        # shellcheck disable=SC2001  # sed puts a newline in
         while IFS= read -r seg; do printf '%s\t900\tS\t00:00\t0.0\t0.0\t100\t%s\n' "$((RANDOM + 1000))" "$seg"; done < <(sed 's/ | /\n/g' <<<"$r")
     } >"$f"
     printf '%s' "$f"

@@ -185,6 +185,7 @@ check "data-toggle while a popup is open says how to close it" "a data popup is 
 # the popup gets no keys in Herdr 0.9.5 (the scratch run): D in the graph panel closes it. panel-ink.sh
 # records the popup's pid; data-toggle ends that process, only while it runs the data pane bundle
 PFB="$P_TMP/fakebin"; mkdir -p "$PFB"
+# shellcheck disable=SC2016  # the stub's own text
 printf '#!/bin/bash\n[ "${1:-}" = --version ] && { echo v24.0.0; exit 0; }\necho "pid $$"\n' >"$PFB/node"; chmod +x "$PFB/node"
 out="$(PATH="$PFB:$PATH" HERDR_PLUGIN_ENTRYPOINT_ID=data-popup HERDR_PLUGIN_STATE_DIR="$PD" bash "$SC/panel-ink.sh" --data)"
 check "panel-ink.sh records the data popup's pid (exec keeps it)" "$(sed -n 's/^pid //p' <<<"$out")" "$(cut -f1 "$PD/data-popup.pid" 2>/dev/null)"
@@ -227,6 +228,7 @@ check "the graph toggle does not take the data pane for the graph panel" "PANEL 
 dlay 260 0.7692308
 printf '{}' >"$PSEL/w1:p2.json"; printf '{}' >"$PSEL/w5:p1.json"; printf 'x' >"$PSEL/notes.txt"
 P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null
+# shellcheck disable=SC2012  # the file names are plain
 check "data-toggle deletes the selection files of closed panes only" "notes.txt w1:p2.json" "$(cd "$PSEL" && ls | tr '\n' ' ' | sed 's/ $//')"
 pst '{"pane_list_fail": true}'
 printf '{}' >"$PSEL/w5:p1.json"
@@ -376,24 +378,30 @@ dlay 260 0.7692308
 check "data-toggle without HERDR_PLUGIN_STATE_DIR records in Herdr's plugin state folder" "1" "$(grep -c . "$PH/data-panes" 2>/dev/null || echo 0)"
 dstale 260 '{"pane_list": [{"pane_id": "w1:p1", "tab_id": "w1:t1"}, {"pane_id": "w1:p2", "tab_id": "w1:t1", "terminal_title_stripped": "herdr-graph-panel"},
     {"pane_id": "w1:p7", "tab_id": "w1:t1", "label": "Data", "terminal_id": "term_new"}]}'
+# shellcheck disable=SC2030  # PD only for this call
 (PD="$PH"; pgd panel-action restore >/dev/null 2>&1)
 check "the startup restore (HERDR_PLUGIN_STATE_DIR set) reads that record" '["w1:p7"]' "$(dclosed)"
 rm -rf "${PH:?}"
 # the data pane gets its tab too: the selection file key without a pane id is the tab
+# shellcheck disable=SC2031  # PD is set again for each call
 rm -f "$PD/data-panes"
 dlay 260 0.7692308
 P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null
 check "the data pane gets its tab (DATA_TAB, the selection key without a pane id)" "w1:t1" "$(sj '[.opened[] | select(.entrypoint == "data")][0].env.DATA_TAB')"
 # the Herdr action runs in the plugin folder (the scratch Herdr run): without --repo the repository is
 # the focused pane's cwd from HERDR_PLUGIN_CONTEXT_JSON, else the workspace cwd
+# shellcheck disable=SC2031  # PD is set again for each call
 rm -f "$PD/data-panes"
 dlay 260 0.7692308
+# shellcheck disable=SC2031  # PD is set again for each call
 out="$(cd "$PD" && P_TAB=w1:t1 PGD_CWD="$PD" HERDR_PLUGIN_CONTEXT_JSON="{\"workspace_cwd\":\"/nowhere\",\"focused_pane_cwd\":\"$PREPO\"}" pgd panel-action data-toggle --source w1:p2 2>&1)"
 check "the Herdr action (no --repo, run in the plugin folder) takes the focused pane's repository" "DATA OPEN split" "$out"
 check "its DATA_REPO is that git common dir" "$PCOMMON" "$(sj '[.opened[] | select(.entrypoint == "data")][0].env.DATA_REPO')"
 unset HERDR_GRAPH_DATA_RESTORE_POLL HERDR_GRAPH_DATA_RESTORE_WAIT
 check "restore takes the data-toggle lock for its data part" "yes" "$(grep -q 'take_data_lock' "$SC/panel-action.sh" && echo yes || echo no)"
+# shellcheck disable=SC2016  # a literal command
 check "the README names the data pane, its key and its action" "D" "$(grep -o 'data-toggle' "$PLUGIN/README.md" >/dev/null && grep -o '`D`' "$PLUGIN/README.md" | head -1 | tr -d '`')"
+# shellcheck disable=SC2031  # PD is set again for each call
 rm -f "$PD/data-panes"
 
 echo "== panel: one state folder for the startup restore and the hook restore =="
@@ -413,6 +421,7 @@ rm -rf "${P_HS:?}/toggle.lock"
 pst "$P_ORCH"
 pgh panel-action restore >/dev/null 2>&1
 check "the hook restore records its panel in Herdr's plugin state folder" "1" "$(grep -c . "$P_HS/panels" 2>/dev/null)"
+# shellcheck disable=SC2010  # the folder names are plain
 check "the hook restore uses no other state folder" "none" "$(ls "$P_XS" | grep -vx herdr || echo none)"
 pst "$(jq -c --arg p "$(cut -f1 "$P_HS/panels")" '.pane_list += [{pane_id: $p, tab_id: "w1:t1"}]' <<<"$P_ORCH")"
 HERDR_PLUGIN_STATE_DIR="$P_HS" pgs panel-action restore >/dev/null 2>&1
