@@ -111,6 +111,8 @@ klines() { # the canonical lines of the closed lanes named: repo:lane ...
     for x in "$@"; do printf '%s\t%s\t%s\n' "${x%%:*}" "${x#*:}" "$(kid "${x%%:*}" "${x#*:}")"; done
 }
 kcc() { kg lane clear-closed "$@"; }
+kcount() { find "$KDA/closed" "$KDB/closed" -maxdepth 1 -name '*.yaml' 2>/dev/null | wc -l | tr -d ' '; }
+knames() { find "$1/closed" -maxdepth 1 -name '*.yaml' -exec basename {} .yaml \; | sort | tr '\n' ' ' | sed 's/ $//'; }
 out="$(kcc --every-repo --list)"
 check_eq "--list: every closed lane, oldest first, with its close id" \
     "$(printf '2026-11-01T10:00:00Z\t%s\tc1\t%s\tinvestigate\t\n2026-11-01T12:00:00Z\t%s\td1\t%s\tinvestigate\t\n2026-11-02T10:00:00Z\t%s\tc2\t%s\tinvestigate\t\n2026-11-03T10:00:00Z\t%s\tc3\t%s\tinvestigate\t' "$KA" "$(kid "$KA" c1)" "$KB" "$(kid "$KB" d1)" "$KA" "$(kid "$KA" c2)" "$KA" "$(kid "$KA" c3)")" "$out"
@@ -121,7 +123,7 @@ check "a dry run names each lane" "WOULD CLEAR $KA c1" "$out"
 check "per repository" "REPO $KA 3" "$out"
 check "and the other one" "REPO $KB 1" "$out"
 check "the total and the hash of the selection" "TOTAL 4 SNAPSHOT $hall" "$out"
-check "a dry run moves nothing" "4" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml | wc -l | tr -d ' ')"
+check "a dry run moves nothing" "4" "$(kcount)"
 out="$(kcc --every-repo --oldest 2 --dry-run)"
 check "--oldest N: one list over all repositories" "TOTAL 2 SNAPSHOT $(klines "$KA:c1" "$KB:d1" | khash)" "$out"
 out="$(kcc --every-repo --keep 1 --dry-run)"
@@ -146,7 +148,7 @@ out="$(kcc --every-repo --all --expect-snapshot 0000 2>&1)"; rc=$?
 check_rc "another hash: exit 6" 6 "$rc"
 check "it says so, with the counts now" "SNAPSHOT DIFFERS" "$out"
 check "and the total now" "TOTAL 4 SNAPSHOT $hall" "$out"
-check "nothing was cleared" "4" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml | wc -l | tr -d ' ')"
+check "nothing was cleared" "4" "$(kcount)"
 check "no lock is left" "none" "$(ls -d "$KDA/.lock" "$KDB/.lock" 2>/dev/null || echo none)"
 # a lane with no close id: a hash cannot bind it
 yq -i 'del(.close_id)' "$KDB/closed/d1.yaml"
@@ -155,7 +157,7 @@ check "a dry run says the hash cannot be built" "SNAPSHOT none (1 lanes have no 
 out="$(kcc --every-repo --all --expect-snapshot "$hall" 2>&1)"; rc=$?
 check_rc "--expect-snapshot with a lane with no close id: exit 6" 6 "$rc"
 check "it names the lane" "NO CLOSE ID $KB d1" "$out"
-check "nothing was cleared" "4" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml | wc -l | tr -d ' ')"
+check "nothing was cleared" "4" "$(kcount)"
 out="$(kcc --repo "$KB" --keep 5 --dry-run)"
 check "a run with no hash (the engine's keep) needs no id" "TOTAL 0" "$out"
 kg lane migrate --repo "$KB" --lane d1 --closed >/dev/null
@@ -174,7 +176,7 @@ kclose "$KB" d2 2026-11-04T10:00:00Z
 out="$(kcc --every-repo --all --expect-snapshot "$hall" 2>&1)"; rc=$?
 check_rc "equal counts, other lanes: exit 6" 6 "$rc"
 check "the total is the same, the hash is not" "TOTAL 4 SNAPSHOT $(klines "$KA:c1" "$KA:c2" "$KB:d1" "$KB:d2" | khash)" "$out"
-check "nothing was cleared" "4" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml | wc -l | tr -d ' ')"
+check "nothing was cleared" "4" "$(kcount)"
 
 # a lock that is busy: nothing cleared, every lock taken is given back
 hnow="$(klines "$KA:c1" "$KA:c2" "$KB:d1" "$KB:d2" | khash)"
@@ -184,7 +186,7 @@ first="$(printf '%s\n%s\n' "$KDA" "$KDB" | LC_ALL=C sort | head -1)"
 out="$(HERDR_GRAPH_CLEAR_LOCK_WAIT=1 kcc --every-repo --all --expect-snapshot "$hnow" 2>&1)"; rc=$?
 check_rc "a lock held past the wait: exit 6" 6 "$rc"
 check "it names the repository" "LOCK BUSY $KB" "$out"
-check "nothing was cleared" "4" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml | wc -l | tr -d ' ')"
+check "nothing was cleared" "4" "$(kcount)"
 [ "$first" = "$KDA" ] && check "the lock it took is given back" "none" "$(ls -d "$KDA/.lock" 2>/dev/null || echo none)"
 kill "$kholder" 2>/dev/null; wait "$kholder" 2>/dev/null
 rm -rf "${KDB:?}/.lock"
@@ -194,11 +196,11 @@ out="$(kcc --every-repo --all --expect-snapshot "$hnow")"; rc=$?
 check_rc "the same hash: exit 0" 0 "$rc"
 check "each lane is cleared" "CLEARED $KB d2 $KDB/closed/cleared/d2.yaml" "$out"
 check "the total" "TOTAL 4 SNAPSHOT $hnow" "$out"
-check "closed/ is empty" "0" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml 2>/dev/null | wc -l | tr -d ' ')"
+check "closed/ is empty" "0" "$(kcount)"
 check "a cleared file says how" "cleared by clear-closed" "$(yq -r '.history[-1]' "$KDB/closed/cleared/d2.yaml")"
 check "and keeps its close id" "ok" "$([ -n "$(yq -r '.close_id // ""' "$KDB/closed/cleared/d2.yaml")" ] && echo ok || echo none)"
 check "the open lane stays" "1" "$([ -f "$KDA/live.yaml" ] && echo 1 || echo 0)"
-check "a name cleared before gets the next number" "1" "$(ls "$KDA"/closed/cleared/c3*.yaml | wc -l | tr -d ' ')"
+check "a name cleared before gets the next number" "1" "$(find "$KDA/closed/cleared" -maxdepth 1 -name 'c3*.yaml' | wc -l | tr -d ' ')"
 
 # two runs at once on the same repositories: both finish, one after the other
 kclose "$KA" e1 2026-11-01T10:00:00Z; kclose "$KA" e2 2026-11-02T10:00:00Z; kclose "$KA" e3 2026-11-03T10:00:00Z
@@ -207,7 +209,7 @@ kcc --every-repo --keep 1 >"$K_TMP/run1" 2>&1 & k1=$!
 kcc --every-repo --keep 1 >"$K_TMP/run2" 2>&1 & k2=$!
 wait "$k1"; r1=$?; wait "$k2"; r2=$?
 check "two runs at once both finish" "0 0" "$r1 $r2"
-check "each repository keeps its newest" "e3 f2" "$(cd "$KDA/closed" && ls *.yaml | sed 's/.yaml//') $(cd "$KDB/closed" && ls *.yaml | sed 's/.yaml//')"
+check "each repository keeps its newest" "e3 f2" "$(knames "$KDA") $(knames "$KDB")"
 check "three lanes were cleared in all" "3" "$(cat "$K_TMP/run1" "$K_TMP/run2" | grep -c '^CLEARED')"
 
 # the counts of one list over all repositories and of a limit per repository
@@ -228,4 +230,4 @@ check "201 and 1: keep 25 per repository" "TOTAL 176 " "$out"
 dry="$(printf '%s\n' "$out" | grep -E '^(REPO|TOTAL)')"
 out="$(kcc --every-repo --keep 25)"
 check_eq "the real clear prints the dry run's counts" "$dry" "$(printf '%s\n' "$out" | grep -E '^(REPO|TOTAL)')"
-check "26 stay" "26" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml | wc -l | tr -d ' ')"
+check "26 stay" "26" "$(kcount)"
