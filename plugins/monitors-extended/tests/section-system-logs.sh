@@ -68,7 +68,7 @@ check "check: the plugin preset $SL passes the schema" "PRESET OK $SL" "$(sl "$S
 for tp in "$SL_TOOLS" "$SL_NOJ" "$SL_NONE"; do
     case "$tp" in "$SL_NOJ") tl="no journalctl" ;; "$SL_NONE") tl="no tools" ;; *) tl=tools ;; esac
     for os in linux macos wsl windows; do
-        for inv in "" "since=2026-12-01T13:50:00Z"; do
+        for inv in "" "since=2026-11-30T13:50:00Z"; do
             l="$os, $tl${inv:+, $inv}"
             j="$(sl "$tp" "$SL_ROOT" render "$SL" --os "$os" ${inv:+--set "$inv"} 2>&1)"
             check_rc "render ($l): one JSON object" 0 "$(jq -e 'type == "object"' <<<"$j" >/dev/null 2>&1; echo $?)"
@@ -212,6 +212,7 @@ check "level debug on Windows reads level 0 too" "Level = 0,1,2,3,4,5;" "$(sl_re
 j="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os wsl --set 'provider= Application Error , .NET Runtime ' --set 'channel=System, Application')"
 check "names: the spaces around commas and at the ends are dropped" '"Application Error,.NET Runtime".Split(",")' "$(sl_read "$j" winevent)"
 check "names: the same for the channel" '"System,Application".Split(",")' "$(sl_read "$j" winevent)"
+check "ids: the spaces around commas are dropped too" '[int[]]"1000,1026".Split(",")' "$(sl_read "$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os wsl --set 'event_id= 1000, 1026 ')" winevent)"
 j="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os wsl --set windows_host=false)"
 check_absent "wsl: windows_host=false drops the host read" "winevent" "$(sl_names "$j")"
 check_absent "wsl: and its approval" "powershell" "$(jq -c '.approvals' <<<"$j")"
@@ -281,7 +282,7 @@ sl_refused "a text with a grep word mark that jq reads as a literal" 'text=\<cra
 sl_refused "an empty name between two commas" 'provider=a,,b' "provider"
 sl_refused "a name list that ends in a comma" 'provider=a,' "provider"
 sl_refused "a to without since" "to=2026-11-30T00:00:00Z" "to needs since"
-out="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os linux --set since=2026-12-01T13:50:00Z --set to=2026-12-01T13:00:00Z 2>&1)"
+out="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os linux --set since=2026-11-30T13:50:00Z --set to=2026-11-30T13:00:00Z 2>&1)"
 check_rc "refused: to before since" 2 $?
 check "refused: to before since names the rule" "after since" "$out"
 check_rc "an empty filter is no filter" 0 "$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os linux --set provider= --set text= --set event_id= >/dev/null 2>&1; echo $?)"
