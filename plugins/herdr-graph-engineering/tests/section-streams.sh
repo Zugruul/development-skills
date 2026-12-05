@@ -741,6 +741,22 @@ check "it says FAILED: repair" "FAILED: repair" "$out"
 check_absent "no record is joined to the cut line" '"y":8' "$(cat "$IC/s/x/active.jsonl")"
 check_eq "the lane lock is free after a failed repair" "no" "$(st_yes "$IC/.lock")"
 
+echo "== streams: a cut extraction of the batch writes nothing =="
+st_lanefile ex
+EX="$ST_ROOT/lanes/ex/s/x"
+printf '{"t":"kv","items":{"a":0}}\n{"t":"alert","text":"a0"}\n' | push --monitor ex --stream x --title "t0" >/dev/null 2>&1
+ex_before="$(cat "$EX/meta.json" "$EX/state.json" "$EX/active.jsonl" | cksum)"
+# a: the appended records, s: the state, m: the meta; failing: a part, then exit 1; quiet: a part, exit 0
+for c in a s m; do
+    for how in "" -quiet; do
+        out="$(printf '{"t":"kv","items":{"a":1}}\n{"t":"alert","text":"a1"}\n' | HERDR_GRAPH_STREAM_FAIL_AT="extract-$c$how" push --monitor ex --stream x --title "t1" 2>&1)"; rc=$?
+        check_rc "a cut extraction of the $c lines$how: exit 1" 1 "$rc"
+        check "it says FAILED and nothing written ($c$how)" "FAILED: the batch's temporary files could not be written; written before it: nothing" "$out"
+        check_eq "the stream files are unchanged ($c$how)" "$ex_before" "$(cat "$EX/meta.json" "$EX/state.json" "$EX/active.jsonl" | cksum)"
+    done
+done
+check_rc "without a failure the same push writes" 0 "$(printf '{"t":"kv","items":{"a":1}}\n{"t":"alert","text":"a1"}\n' | push --monitor ex --stream x --title "t1" >/dev/null 2>&1; echo $?)"
+
 echo "== streams: meta size before the records =="
 rm -rf "${ST_ROOT:?}"
 st_lanefile ms
