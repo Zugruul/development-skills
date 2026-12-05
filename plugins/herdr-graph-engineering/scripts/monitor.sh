@@ -521,7 +521,7 @@ sha256_of() { # file -> its sha256 in hex, or "unknown"
 probe_save() {
     local nm mn rd="$dir/reads" ld f tmp all bytes sha total old x
     PROBE_SAVED="" PROBE_SAVED_EV=""
-    [[ "$mon" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] && [[ "$mon" != *..* ]] || { PROBE_SAVED_EV="no reads folder for the lane name $mon"; return 1; }
+    if ! [[ "$mon" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || [[ "$mon" == *..* ]]; then PROBE_SAVED_EV="no reads folder for the lane name $mon"; return 1; fi
     mn="$(printf '%s' "$1" | probe_mask)"
     nm="$(printf '%s' "$mn" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sed -e 's/[^a-z0-9_-][^a-z0-9_-]*/-/g' -e 's/^[-_]*//' | cut -c1-64 | LC_ALL=C sed -e 's/-*$//')"
     nm="${nm:-read}"
@@ -538,7 +538,9 @@ probe_save() {
     printf '%s\n' "$2" | probe_mask >"$tmp" || { rm -f "$tmp"; PROBE_SAVED_EV="the read could not be written to $ld"; return 1; }
     all="$(wc -c <"$tmp" | tr -d ' ')"
     if [ "$all" -gt "$PROBE_SAVE_FILE_MAX" ]; then
-        head -c "$PROBE_SAVE_FILE_MAX" "$tmp" >"$tmp.cut" && mv -f "$tmp.cut" "$tmp" || { rm -f "$tmp" "$tmp.cut"; PROBE_SAVED_EV="the read could not be cut in $ld"; return 1; }
+        if ! { head -c "$PROBE_SAVE_FILE_MAX" "$tmp" >"$tmp.cut" && mv -f "$tmp.cut" "$tmp"; }; then
+            rm -f "$tmp" "$tmp.cut"; PROBE_SAVED_EV="the read could not be cut in $ld"; return 1
+        fi
     fi
     # one older copy; a link at either place is replaced, never followed
     if [ -L "$f" ]; then rm -f "$f"
@@ -550,7 +552,7 @@ probe_save() {
     while [ "${total:-0}" -gt "$PROBE_SAVE_DIR_MAX" ]; do
         old=""
         while IFS= read -r x; do
-            [ -f "$ld/$x" ] && [ ! -L "$ld/$x" ] && [ "$ld/$x" != "$f" ] || continue
+            if [ ! -f "$ld/$x" ] || [ -L "$ld/$x" ] || [ "$ld/$x" = "$f" ]; then continue; fi
             old="$ld/$x"; break
         done < <(ls -1Atr "$ld" 2>/dev/null)
         [ -n "$old" ] || break
