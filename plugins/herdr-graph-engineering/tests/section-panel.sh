@@ -182,6 +182,28 @@ check "a popup is not recorded (no pane id to close or restore)" "0" "$(grep -c 
 check "the popup takes the focus: its keys (x, D, Ctrl+C) end it, which closes it" "yes" "$(sj 'if [.opened[] | select(.entrypoint == "data-popup")][0].focus == "focus" then "yes" else "no" end')"
 out="$(P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 2>&1)"
 check "data-toggle while a popup is open says how to close it" "a data popup is already open" "$out"
+# the popup gets no keys in Herdr 0.9.5 (the scratch run): D in the graph panel closes it. panel-ink.sh
+# records the popup's pid; data-toggle ends that process, only while it runs the data pane bundle
+PFB="$P_TMP/fakebin"; mkdir -p "$PFB"
+printf '#!/bin/bash\n[ "${1:-}" = --version ] && { echo v24.0.0; exit 0; }\necho "pid $$"\n' >"$PFB/node"; chmod +x "$PFB/node"
+out="$(PATH="$PFB:$PATH" HERDR_PLUGIN_ENTRYPOINT_ID=data-popup HERDR_PLUGIN_STATE_DIR="$PD" bash "$SC/panel-ink.sh" --data)"
+check "panel-ink.sh records the data popup's pid (exec keeps it)" "$(sed -n 's/^pid //p' <<<"$out")" "$(cut -f1 "$PD/data-popup.pid" 2>/dev/null)"
+rm -f "$PD/data-popup.pid"
+PATH="$PFB:$PATH" HERDR_PLUGIN_ENTRYPOINT_ID=data HERDR_PLUGIN_STATE_DIR="$PD" bash "$SC/panel-ink.sh" --data >/dev/null
+check "the split data pane records no popup pid" "none" "$([ -e "$PD/data-popup.pid" ] && echo kept || echo none)"
+(exec -a "node $PLUGIN/panel/dist/panel.mjs --data" sleep 30) & ppid_fake=$!
+printf '%s\n' "$ppid_fake" >"$PD/data-popup.pid"
+out="$(P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 2>&1)"
+check "data-toggle closes an open data popup by ending its process" "DATA CLOSED" "$out"
+check "the popup process is gone" "gone" "$(kill -0 "$ppid_fake" 2>/dev/null && echo alive || echo gone)"
+check "its pid file is gone" "gone" "$([ -e "$PD/data-popup.pid" ] && echo kept || echo gone)"
+(exec -a "sleep-not-ours" sleep 30) & pother=$!
+printf '%s\n' "$pother" >"$PD/data-popup.pid"
+pst '{"lay": null}'
+P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null 2>&1
+check "a pid file naming another process: that process is never ended" "alive" "$(kill -0 "$pother" 2>/dev/null && echo alive || echo gone)"
+kill "$pother" 2>/dev/null; wait "$pother" 2>/dev/null
+rm -f "$PD/data-popup.pid"
 # a resize that misses its target: close the split, give the widths back, open the popup, say why
 dlay 260 0.7692308 '{"resize_frozen": true}'
 out="$(P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2)"
