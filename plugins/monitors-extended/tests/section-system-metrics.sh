@@ -67,6 +67,7 @@ for tp in "$SM_TOOLS" "$SM_NONE"; do
         all="$(jq -r '[.inputs.targets, .probes, .idea] | join("\n")' <<<"$j")"
         left="$(grep -oE '\{[a-z_]+\}' <<<"$all" | sort -u | tr '\n' ' ')"
         check_rc "render ($l): no placeholder is left ($left)" 0 "${#left}"
+        # shellcheck disable=SC2016  # the literal text ${, not an expansion
         check_absent "render ($l): no shell variable is left" '${' "$(jq -r '.inputs.targets' <<<"$j")"
         n="$(sm_probes "$j" | jq 'length')"
         check_rc "render ($l): probe names are unique" "$n" "$(sm_probes "$j" | jq '[.[].name] | unique | length')"
@@ -224,9 +225,7 @@ check_rc "--os: an unknown OS is refused" 2 "$rc"
 check "--os: the message names the four" "linux, macos, wsl or windows" "$out"
 
 # --- a preset with Linux variants keeps its Linux reads in WSL ---
-for p in plugin-perf; do
-    check "$p (wsl): keeps the Linux load read" "cmd: cat /proc/loadavg" "$(sm "$SM_TOOLS" "$SM_ROOT" render "$p" --os wsl | jq -r '.probes')"
-done
+check "plugin-perf (wsl): keeps the Linux load read" "cmd: cat /proc/loadavg" "$(sm "$SM_TOOLS" "$SM_ROOT" render plugin-perf --os wsl | jq -r '.probes')"
 
 # --- the schema of the new probe keys ---
 bad="$SM_TMP/bad.yaml"

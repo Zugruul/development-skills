@@ -273,9 +273,9 @@ render)
             read -r -a pats <<<"$globs"
             for pat in "${pats[@]}"; do
                 while IFS= read -r f; do
-                    [ -f "$f" ] && [ -r "$f" ] && head -c 1 "$f" >/dev/null 2>&1 || continue
+                    if ! { [ -f "$f" ] && [ -r "$f" ] && head -c 1 "$f" >/dev/null 2>&1; }; then continue; fi
                     [ -z "$(unsafe "$f")" ] || continue
-                    case "$f" in *'"'* | *'\'*) continue ;; esac
+                    case "$f" in *'"'* | *\\*) continue ;; esac
                     [ "$n" -lt 40 ] || break
                     list="${list:+$list }'$f'" n=$((n + 1))
                 done < <(compgen -G "$root$pat" 2>/dev/null)
