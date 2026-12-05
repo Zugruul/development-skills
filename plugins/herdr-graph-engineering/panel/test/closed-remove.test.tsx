@@ -2,7 +2,7 @@
 // the two-click arm, the target orchestrator, the fixed-size message with its snapshot hash (the same
 // hash as lane.sh clear-closed: tests/fixtures/closed-snapshot), and the view fields they read.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync, realpathSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
@@ -19,7 +19,8 @@ import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} 
 import {createStore} from '../src/state/store.js';
 import {SectionHeader} from '../src/ui/SectionHeader.js';
 
-const SNAP_DIR = fileURLToPath(new URL('../../tests/fixtures/closed-snapshot/', import.meta.url));
+// the plugin folder: through node_modules, which a copied panel (tests/section-panel-ink.sh) links to the real one
+const SNAP_DIR = fileURLToPath(new URL('../../tests/fixtures/closed-snapshot/', `file://${realpathSync(new URL('../node_modules', import.meta.url))}/`));
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 const ORCH: readonly Orchestrator[] = [
   {name: 'graph', session: 'graph', status: 'idle', pane: 'w1:p1', tab: 'w1:t1'},
