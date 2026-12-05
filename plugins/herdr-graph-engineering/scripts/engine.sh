@@ -964,7 +964,7 @@ auto_record() {
             printf 'DO %s record %s %s %s\n' "$n" "$node" "$kind" "${ref:--}"
         fi
     # the lane file decides "still running": the view (VIEW) was built before this tick recorded anything
-    done < <(jq -r --argjson l "$lj" '($l.graph // {}) as $g | ($l.nodes // {}) as $s | (.nodes // [])[]
+    done < <(jq -r --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | ($l.graph // {}) as $g | ($l.nodes // {}) as $s | (.nodes // [])[]
         | select(.status == "running" and ($s[.node].status // "") == "running" and ((.drift.kind // "") | IN("pass", "changes", "fail")))
         | [.node, .drift.kind, (.drift.ref // "" | gsub("[\t\n\u001f]"; " ")), ($g[.node].agent // ""), (.drift.source // "")] | join("\u001f")' <<<"$ve")
     [ "$moved" -eq 0 ] || return 1
@@ -1025,7 +1025,7 @@ nudge_stopped() {
         else
             printf 'WAIT %s %s stopped with no RESULT line; the nudge failed: %s\n' "$n" "$node" "$(head -1 <<<"$out")"
         fi
-    done < <(jq -r --argjson l "$lj" '($l.graph // {}) as $g | ($l.nodes // {}) as $s | (.nodes // [])[]
+    done < <(jq -r --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | ($l.graph // {}) as $g | ($l.nodes // {}) as $s | (.nodes // [])[]
         | select(.status == "running" and ($s[.node].status // "") == "running" and ($g[.node].agent // "") != "" and (.drift.kind // "") == "stopped")
         | [.node, ($s[.node].agent // ""), ($s[.node].run // "")] | join("\u001f")' <<<"$ve")
 }

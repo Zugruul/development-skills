@@ -42,6 +42,7 @@ jq -cn --arg p "$(printf 'padding %.0s' $(seq 1 120))" '[range(0; 220) | {at: "2
 P="$E_TMP/pad.json" yq -i '.notes = ((.notes // []) + load(strenv(P)))' "$E_DIR/x-big.yaml"
 check "the lane file is above 200 KB" "yes" "$([ "$(wc -c <"$E_DIR/x-big.yaml")" -gt 200000 ] && echo yes || echo no)"
 e2e_stop x-big impl
+check "big lane: drift sees it" "DRIFT x-big/impl stopped" "$(e2e drift --repo "$E_REPO" 2>&1)"
 e2e_tick x-big >/dev/null
 check "big lane: the engine nudges it once" "nudged impl run" "$(e2e_l x-big '.notes[-1].text')"
 check "big lane: with what to do" "Your turn ended without the RESULT line of node impl" "$(jq -r '.agents["claude-x-big-impl"].last_prompt // ""' "$E_TMP/state.json")"
