@@ -81,8 +81,8 @@ for tp in "$SL_TOOLS" "$SL_NOJ" "$SL_NONE"; do
             check_rc "render ($l): no preset-only key reaches the probes file" 0 \
                 "$(sl_probes "$j" | jq '[.[] | keys[] | select(IN("os", "when", "unless", "requires", "absent", "files", "approve"))] | length')"
             check_absent "render ($l): P3 no judge" "judge" "$(sl_probes "$j" | jq -c '[.[].parse]')"
-            check_rc "render ($l): every reader saves its whole read (save: true) or prints one n/a line" 0 \
-                "$(sl_probes "$j" | jq '[.[] | select(.save != true and ((.read | startswith("cmd: awk \u0027BEGIN {print \"n/a: ")) | not))] | length')"
+            check_rc "render ($l): every reader saves its whole read (save: true) or prints one n/a line (journal-access: a count)" 0 \
+                "$(sl_probes "$j" | jq '[.[] | select(.name != "journal-access" and .save != true and ((.read | startswith("cmd: awk \u0027BEGIN {print \"n/a: ")) | not))] | length')"
             check_rc "render ($l): an n/a read does not save" 0 \
                 "$(sl_probes "$j" | jq '[.[] | select((.read | startswith("cmd: awk \u0027BEGIN {print \"n/a: ")) and .save == true)] | length')"
             s="$(jq -c '.streams' <<<"$j")"
@@ -105,7 +105,7 @@ done
 
 # --- linux: journald ---
 j="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os linux)"
-check "linux: one reader, journald" '["journal"]' "$(sl_names "$j")"
+check "linux: one reader, journald, and its access check" '["journal","journal-access"]' "$(sl_names "$j")"
 r="$(sl_read "$j" journal)"
 check "linux: journalctl reads JSON" "journalctl --no-pager -q -o json" "$r"
 check "default: error and critical on journald (-p err)" " -p err " "$r"
@@ -117,7 +117,7 @@ out="$(sl_run "$r")"
 check "linux: journald gives one JSON record per event" '"level":"critical","src":"app.service"' "$out"
 check "linux: the record holds the message" '"msg":"app crashed: segfault at 0 password=hunter22"' "$out"
 check "linux: and its channel and id" '"channel":"journal","id":"fc2e22bc6ee647b6b90729ab34a250b1"' "$out"
-check "linux: the time is ISO-8601 UTC" '"time":"2026-12-01T15:05:00Z"' "$out"
+check "linux: the time is ISO-8601 UTC" '"time":"2026-12-01T15:05:00.000000Z"' "$out"
 check "linux: a binary message is named, not dropped" '"msg":"(binary message)"' "$out"
 check_absent "linux: a line that is no JSON is dropped" "not json" "$out"
 check_rc "linux: three events" 3 "$(grep -c '^{' <<<"$out")"
@@ -145,6 +145,10 @@ r="$(sl_read "$j" syslog)"
 check "syslog: reads the files found at render time" "'$SL_ROOT/var/log/syslog'" "$r"
 out="$(PATH="$SL_TOOLS:$PATH" bash -c "${r#cmd: }" 2>&1)"
 check "syslog: keeps the error lines" "fatal error: out of memory" "$out"
+check "syslog: a line becomes a JSON record with its program as src" '"src":"app","channel":"syslog"' "$out"
+check "syslog: the record keeps the line's time" '"time":"Dec  1 14:05:00"' "$out"
+check "syslog: the level comes from the words" '"level":"critical"' "$out"
+check "syslog: an error line is error" '"level":"error","src":"sshd"' "$out"
 check_absent "syslog: drops the lines below error" "job done" "$out"
 out="$(PATH="$SL_TOOLS:$PATH" bash -c "$(sl_read "$(sl "$SL_NOJ" "$SL_ROOT" render "$SL" --os linux --set provider=sshd)" syslog | sed 's/^cmd: //')" 2>&1)"
 check "syslog: the provider filter keeps its program" "auth failed" "$out"
@@ -191,7 +195,7 @@ out="$(sl_run "$r")"
 check "windows: level 1 is critical" '"level":"critical","src":"Microsoft-Windows-Kernel-Power"' "$out"
 check "windows: the channel and the event id" '"channel":"System","id":"41"' "$out"
 check_absent "windows: no carriage return" $'\r' "$out"
-check_rc "wsl: an approval for journald and one for the host" 2 "$(jq '.approvals | length' <<<"$j")"
+check_rc "wsl: an approval for journald, its access check and the host" 3 "$(jq '.approvals | length' <<<"$j")"
 j="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os wsl --set 'provider=Application Error,.NET Runtime' --set event_id=1000,1026 --set 'channel=Application' --set level=warning --set text=app.exe)"
 r="$(sl_read "$j" winevent)"
 check "filters: the provider reaches Get-WinEvent" '"Application Error,.NET Runtime".Split(",")' "$r"
@@ -203,6 +207,11 @@ out="$(sl_run "$r")"
 check "filters: the text match keeps the event" '"src":"Application Error"' "$out"
 check_absent "filters: and drops the others" "Kernel-Power" "$out"
 check "level critical on Windows" "Level = 1;" "$(sl_read "$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os wsl --set level=critical)" winevent)"
+check "level info on Windows reads level 0 (LogAlways) too" "Level = 0,1,2,3,4;" "$(sl_read "$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os wsl --set level=info)" winevent)"
+check "level debug on Windows reads level 0 too" "Level = 0,1,2,3,4,5;" "$(sl_read "$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os wsl --set level=debug)" winevent)"
+j="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os wsl --set 'provider= Application Error , .NET Runtime ' --set 'channel=System, Application')"
+check "names: the spaces around commas and at the ends are dropped" '"Application Error,.NET Runtime".Split(",")' "$(sl_read "$j" winevent)"
+check "names: the same for the channel" '"System,Application".Split(",")' "$(sl_read "$j" winevent)"
 j="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os wsl --set windows_host=false)"
 check_absent "wsl: windows_host=false drops the host read" "winevent" "$(sl_names "$j")"
 check_absent "wsl: and its approval" "powershell" "$(jq -c '.approvals' <<<"$j")"
@@ -244,6 +253,10 @@ j="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os linux --set since=16:00)"
 check "investigate: an HH:MM later than now is yesterday" "--since @1796054400" "$(sl_read "$j" journal-investigate)"
 j="$(sl "$SL_NOJ" "$SL_ROOT" render "$SL" --os linux --set since=-1h)"
 check "investigate: the syslog fallback has an investigate read" '"syslog-investigate"' "$(sl_names "$j")"
+# the skill's own example, asked at 14:10: a to later than now stays today
+SL_AT=1796134200
+j="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os linux --set since=13:50 --set to=14:20 2>&1)"
+check "investigate: since=13:50 to=14:20 asked at 14:10 renders" "--since @1796133000 --until @1796134800" "$(sl_read "$j" journal-investigate)"
 SL_AT=$SL_NOW
 check_absent "no window: no investigate probe" "investigate" "$(sl_names "$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os wsl)")"
 
@@ -262,6 +275,11 @@ sl_refused "a channel with a backtick" 'channel=a`b' "names"
 sl_refused "an event id that is no number" event_id=12a "ids"
 sl_refused "a text that is no regex" 'text=a(' "a regex"
 sl_refused "a since that is no time" since=yesterday "since"
+sl_refused "a since in the future" since=2030-01-01T00:00:00Z "in the past"
+sl_refused "a text that jq does not accept" 'text=*crash' "text"
+sl_refused "a text with a grep word mark that jq reads as a literal" 'text=\<crash\>' "text"
+sl_refused "an empty name between two commas" 'provider=a,,b' "provider"
+sl_refused "a name list that ends in a comma" 'provider=a,' "provider"
 sl_refused "a to without since" "to=2026-11-30T00:00:00Z" "to needs since"
 out="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os linux --set since=2026-12-01T13:50:00Z --set to=2026-12-01T13:00:00Z 2>&1)"
 check_rc "refused: to before since" 2 $?
@@ -289,6 +307,27 @@ check "README: the example" "the app crashed around 14:05" "$(cat "$PLUGIN/READM
 check "SKILL.md: the investigate use" "## Investigate with monitor-system-logs" "$(cat "$PLUGIN/skills/monitors/SKILL.md")"
 check "SKILL.md: the example" "the app crashed around 14:05" "$(cat "$PLUGIN/skills/monitors/SKILL.md")"
 check "SKILL.md: the preset in the table" "| \`monitor-system-logs\` |" "$(cat "$PLUGIN/skills/monitors/SKILL.md")"
+
+# --- a journal that holds no system events (no systemd in WSL, or no access): n/a, not 0 events ---
+j="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os linux)"
+r="$(sl_read "$j" journal-access)"
+check "journal-access: counts the system journal's own entries (PID 1)" "_PID=1" "$r"
+check "journal-access: the count is 1 or more" '"test":">= 1"' "$(sl_probe "$j" journal-access)"
+check "journal-access: needs an approval" "${r#cmd: }" "$(jq -r '.approvals[]' <<<"$j")"
+mkdir -p "$SL_TMP/emptyj" && printf '#!/bin/sh\nexit 0\n' >"$SL_TMP/emptyj/journalctl" && chmod +x "$SL_TMP/emptyj/journalctl"
+check "journal-access: a journal with no system entries reads 0" "0" "$(PATH="$SL_TMP/emptyj:$PATH" bash -c "${r#cmd: }" 2>&1 | tr -d ' ')"
+check "journal-access: the brief names the n/a for 0" "n/a: journal: the system journal is not readable" "$(jq -r '.idea' <<<"$j")"
+check_absent "journal-access: the brief no longer says journald off is a probe error" "is then an error" "$(jq -r '.idea' <<<"$j")"
+check "journal-access: no access check without journalctl" "n/a: journalctl is not installed" "$(sl_read "$(sl "$SL_NOJ" "$SL_ROOT" render "$SL" --os linux)" journal-access)"
+
+# --- the brief: syslog windows, dedupe within one second ---
+idea="$(jq -r '.idea' <<<"$(sl "$SL_NOJ" "$SL_ROOT" render "$SL" --os linux --set since=-1h)")"
+check "brief: syslog records carry the line's local time and the agent keeps the window" "syslog-investigate keeps only the records from" "$idea"
+check "brief: a record at the newest pushed time is dropped only when it equals a pushed record" "same time, src and msg" "$idea"
+
+# --- the lists of presets ---
+check "codex: the short description names the system logs" "system logs" "$(jq -r '.interface.shortDescription' "$PLUGIN/.codex-plugin/plugin.json")"
+check "codex: a default prompt for the logs" "system logs" "$(jq -r '.interface.defaultPrompt[]' "$PLUGIN/.codex-plugin/plugin.json")"
 
 unset SL_AT
 rm -rf "${SL_TMP:?}"
