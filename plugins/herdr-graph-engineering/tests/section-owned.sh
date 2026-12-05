@@ -242,9 +242,10 @@ check_absent "that workspace is kept" "workspace close w-wa" "$(cat "$W_TMP/call
 check "the entry says why" "worktree removed; workspace kept open: agent claude-other" "$(wl wa '.owned[] | select(.kind == "worktree") | .how')"
 
 echo "== owned: a tick closes the empty workspaces that closed lanes left open =="
-wclosed() { # lane: a lane closed by hand, its workspace entry still owned
+wclosed() { # lane: a lane closed by hand, its workspace entry still owned, with the close id a close writes
+    # (without one, the engine's migration gives it one: a write this check is not about)
     wsl "$1"; ow lane node --repo "$W_REPO" --lane "$1" --node investigate --status "done" >/dev/null 2>&1
-    yq -i '.state = "closed"' "$W_DIR/$1.yaml" && mv "$W_DIR/$1.yaml" "$W_DIR/closed/$1.yaml"
+    yq -i '.state = "closed" | .close_id = "2026-01-01T00:00:00Z-00000000000000aa"' "$W_DIR/$1.yaml" && mv "$W_DIR/$1.yaml" "$W_DIR/closed/$1.yaml"
 }
 wclosed sw; wclosed sk
 wst "$(jq -cn '{workspaces: [{workspace_id: "w-sw"}, {workspace_id: "w-sk"}],
