@@ -26,6 +26,7 @@
 # The OS: --os, else found here: Darwin is macos; MINGW, MSYS and CYGWIN are windows (Git Bash);
 # Linux whose kernel release names microsoft is wsl; else linux. A probe with os: linux is kept on
 # wsl too (WSL is Linux); os may be one name or a list.
+# when: BOOL-OPTION keeps a probe only when the option is true, unless: BOOL-OPTION only when it is false.
 # A probe's requires: lists tools; when one is not installed at render time, the probe renders as a
 # read that prints "n/a: TOOL is not installed" (no parse, no test, no approval). A probe's files:
 # holds globs found at render time; the readable files fill {files}, single-quoted, and with none
@@ -104,6 +105,7 @@ check_json() {
           ((.probes // [])[]? | select(.approve != null and (.approve | type) != "boolean") | "probes: \(.name): approve is true or false"),
           ((.probes // [])[]? | select(.each != null and $types[.each] != "path-list") | "probes: \(.name): each names no path-list option"),
           ((.probes // [])[]? | select(.when != null and $types[.when] != "bool") | "probes: \(.name): when names no bool option"),
+          ((.probes // [])[]? | select(.unless != null and $types[.unless] != "bool") | "probes: \(.name): unless names no bool option"),
           ((.streams // []) | if length > 32 then "streams: at most 32" else empty end),
           ((.streams // [])[]? | select((.id // "" | test("^[a-z0-9][a-z0-9_-]{0,63}$")) | not) | "streams: a bad id: \(.id)"),
           ((.streams // [])[]? | select(.kind | among(["line","bar","spark","scatter","heatmap","gauge","log","trace","table","kv","md","progress","alert","frame"]) | not) | "streams: \(.id): an unknown kind \(.kind)"),
@@ -293,14 +295,14 @@ render)
       def timeval: if startswith("+") then (.[1:] | tonumber | todate) else . end;
       ($v + {user: $user, gcd: $gcd, repo: $repo, ps: $ps} | .until |= (if . then timeval else . end)) as $m
       | def osok: if .os == null then true else ([.os] | flatten | any(.[]; . == $os or (. == "linux" and $os == "wsl"))) end;
-      def keep: osok and (if .when then $m[.when] == "true" else true end);
+      def keep: osok and (if .when then $m[.when] == "true" else true end) and (if .unless then $m[.unless] != "true" else true end);
       [ .probes | to_entries[] | ($pre[.key | tostring] // {}) as $x | .value | select(keep)
         | if $x.na then (.read = $x.na | del(.parse, .test, .approve, .files)) else . end
         | ._ap = (.approve == true)
         | if .each then (. as $p | $paths | to_entries[] | . as $e | $p | del(.each)
             | with_entries(if (.value | type) == "string" then .value |= fill({n: ($e.key + 1 | tostring), path: $e.value}) else . end))
           else . end
-        | del(.os, .when, .requires, .approve)
+        | del(.os, .when, .unless, .requires, .approve)
         | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
         | if .files then (.read |= fill({files: $x.files}) | del(.files)) else . end ] as $all
       | [ $all[] | del(._ap) ] as $probes
@@ -309,7 +311,7 @@ render)
          | reduce .[] as $a ([]; if any(.[]; . == $a) then . else . + [$a] end)) as $approvals
       | [ (.streams // [])[] | select(keep)
           | select(if .needs then (.needs as $n | any($probes[]; .name == $n)) else true end)
-          | del(.os, .when, .needs) | with_entries(.value |= (tostring | fill($m))) ] as $streams
+          | del(.os, .when, .unless, .needs) | with_entries(.value |= (tostring | fill($m))) ] as $streams
       | ((.checks // "") | fill($m)) as $checks
       | ((.findings // "") | fill($m)) as $findings
       | {

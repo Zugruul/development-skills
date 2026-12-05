@@ -55,6 +55,7 @@ done
 for os in linux macos wsl windows; do
     x_guard "monitor-system-metrics ($os)" "$(xp render monitor-system-metrics --os "$os")"
     x_guard "monitor-system-metrics ($os, edges)" "$(xp render monitor-system-metrics --os "$os" --set 'skip_fs=a\b"c|x y' --set interval=45m)"
+    x_guard "monitor-system-metrics ($os, windows_host=false)" "$(xp render monitor-system-metrics --os "$os" --set windows_host=false)"
 done
 
 # P4: each rendered probes file, whole, through monitor.sh probe on a scratch monitor lane, in a

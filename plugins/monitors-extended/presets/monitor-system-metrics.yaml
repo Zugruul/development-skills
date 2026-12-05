@@ -16,7 +16,7 @@ options:
   - {key: disk_pct, default: "90", type: int, help: disk used bar in percent, per mount or drive}
   - {key: temp_c, default: "85", type: int, help: temperature bar in degrees C}
   - {key: skip_fs, default: "^(tmpfs|devtmpfs|overlay|none|udev|shm|devfs|map|rootfs|squashfs|snapfuse|drivers|cgroup|efivarfs|/dev/loop)", type: regex, help: "df lines to skip (pseudo file systems); an ERE without a single quote"}
-  - {key: windows_host, default: "true", type: bool, help: "WSL and Windows: read the Windows host through powershell.exe (each read needs your approval once)"}
+  - {key: windows_host, default: "true", type: bool, help: "WSL and Windows: read the Windows host through powershell.exe (each read needs your approval once); false on Windows gives n/a for CPU, memory and temperatures, and df for the disks"}
 targets:
   - "cmd: df -P -k | head -n 20 | cut -c1-300"
 probes:
@@ -83,6 +83,32 @@ probes:
     read: |-
       cmd: df -P -k | grep -v -E -e '{skip_fs}' | awk 'NR > 1 {m = $6; for (i = 7; i <= NF; i++) m = m " " $i; print m, $5, $3 " KB used of", $2 " KB"}' | head -n 20 | cut -c1-300
     stage: disk
+  # --- Windows (Git Bash) with windows_host=false: df gives the mounts (with the host read, win-disk
+  # gives the drives, so a drive is read once), and the host metrics are n/a ---
+  - name: disk
+    os: windows
+    unless: windows_host
+    read: |-
+      cmd: df -P -k | grep -v -E -e '{skip_fs}' | awk 'NR > 1 {m = $6; for (i = 7; i <= NF; i++) m = m " " $i; print m, $5, $3 " KB used of", $2 " KB"}' | head -n 20 | cut -c1-300
+    stage: disk
+  - name: win-cpu
+    os: windows
+    unless: windows_host
+    read: |-
+      cmd: awk 'BEGIN {print "n/a: windows_host=false: the Windows host is not read"}'
+    stage: windows
+  - name: win-mem
+    os: windows
+    unless: windows_host
+    read: |-
+      cmd: awk 'BEGIN {print "n/a: windows_host=false: the Windows host is not read"}'
+    stage: windows
+  - name: win-temps
+    os: windows
+    unless: windows_host
+    read: |-
+      cmd: awk 'BEGIN {print "n/a: windows_host=false: the Windows host is not read"}'
+    stage: windows
   # --- Windows (Git Bash): no load average ---
   - name: load1
     os: windows
@@ -126,20 +152,20 @@ checks: |
   Run monitor.sh probe on the probes file at each check. A metric that cannot be read is "n/a: <why>": a read that prints a line starting with n/a:, or a probe in state error, refused or needs-approval. Push n/a: <why> for that metric to its stream and to the log stream; an n/a never fails the check and is never a finding.
   - cpu-stat (Linux, WSL): the first line of /proc/stat, counters since boot. CPU busy % = 100 - (the change of idle + iowait, fields 5 and 6) * 100 / (the change of the sum of fields 2 to 9) since the last check; the first check has no last value: n/a: first sample. cpu-busy (macOS): the CPU sum of all processes over {cpus} CPUs. win-cpu: the Windows host's Win32_Processor LoadPercentage. Busy above {cpu_pct} % for {cpu_checks} checks in a row is a finding.
   - mem-used, win-mem: memory used in percent (Linux: MemTotal - MemAvailable; macOS: active + wired + compressed pages; Windows: TotalVisibleMemorySize - FreePhysicalMemory). Above {mem_pct} % is a finding.
-  - disk: mount, used %, KB used and size, one line a mount (pseudo file systems skipped). win-disk: each fixed drive of the Windows host. A mount or drive above {disk_pct} % is a finding.
+  - disk: mount, used %, KB used and size, one line a mount (pseudo file systems skipped). win-disk: each fixed drive of the Windows host. On WSL a /mnt/X mount and the win-disk drive X: are one drive: one table row and at most one finding, from win-disk when it gave a value, else from the mount. On Windows, disk (df) runs only with windows_host=false. A mount or drive above {disk_pct} % is a finding.
   - load1: the 1-minute load, below {cpus}; a finding only after {cpu_checks} checks in a row above it. Windows has no load average (n/a).
   - temps (Linux): one line a thermal zone or hwmon chip, each sensor in degrees C; the files were found at render time (render again after a change of hardware or kernel). sensors: lm-sensors temperature lines. therm (macOS): pmset -g therm, the thermal and performance warning levels; macOS gives no temperature without root, so powermetrics is skipped (it needs sudo). win-temps: MSAcpi_ThermalZoneTemperature of the Windows host in degrees C; most hosts answer only to an administrator: n/a then. A sensor above {temp_c} C, or a thermal warning level from pmset, is a finding.
   - Each check: push one line to the log stream with every value, and the n/a: why of each metric that cannot be read.
 findings: |
   - CPU busy above {cpu_pct} % for {cpu_checks} checks in a row (tier user).
   - Memory used above {mem_pct} % (tier user).
-  - A mount or drive above {disk_pct} % used (tier user).
+  - A mount or drive above {disk_pct} % used; on WSL one finding for a /mnt/X mount and its win-disk drive X: (tier user).
   - Load above {cpus} for {cpu_checks} checks in a row (tier user).
   - A temperature above {temp_c} C, or a thermal warning level on macOS (tier user).
 streams:
   - {id: cpu, kind: line, title: CPU busy, unit: "%", from: "cpu-stat (the busy share of the change since the last check), cpu-busy, and win-cpu as the Windows host series"}
   - {id: mem, kind: line, title: Memory used, unit: "%", from: "mem-used, and win-mem as the Windows host series"}
-  - {id: disk, kind: table, title: Disk used per mount, unit: "", from: "disk and win-disk as a table: mount or drive, used %, size"}
+  - {id: disk, kind: table, title: Disk used per mount, unit: "", from: "disk and win-disk as a table: mount or drive, used %, size; on WSL one row for a /mnt/X mount and its win-disk drive X: (win-disk when it gave a value)"}
   - {id: load, kind: line, title: Load and CPUs, unit: load, from: load1 and cpus as two series}
   - {id: temps, kind: table, title: Temperatures, unit: C, from: "temps, sensors, therm and win-temps as a table: sensor, degrees C or the n/a line"}
   - {id: log, kind: log, title: Checks, unit: "", from: "each check: one line with load1 and every other value, and n/a: why for each metric that cannot be read"}
