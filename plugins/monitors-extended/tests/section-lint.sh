@@ -57,3 +57,8 @@ check "README: Codex installs the dependency by hand" "Codex" "$rd"
 pub="$(grep -nE '\b[A-Z]?F[0-9]+\b|/home/|/Users/|20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]' "$PLUGIN"/presets/*.yaml "$PLUGIN/README.md" "$PLUGIN/skills/monitors/SKILL.md" 2>/dev/null || true)"
 check_rc "public text: no finding id, home path or date" 0 "${#pub}"
 [[ -n "$pub" ]] && echo "$pub" | head -5 | sed 's/^/     /'
+
+# the stub ps must be executable in git, or a checkout on a file system with real modes runs the real ps
+if git -C "$PLUGIN" rev-parse --git-dir >/dev/null 2>&1; then
+    check "stub ps is committed executable (mode 100755)" "100755 " "$(git -C "$PLUGIN" ls-files -s tests/fixtures/stub-ps/ps)"
+fi
