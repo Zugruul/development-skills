@@ -93,7 +93,8 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
   const focus = Math.max(0, Math.min(view.focus, shown.length - 1));
   const v: DataViewState = {...view, tab, focus};
   const now = Date.now();
-  const bodyH = Math.max(3, size.rows - 3);
+  const tabRows = tabBar(tabs, tab, lanes, size.columns);
+  const bodyH = Math.max(3, size.rows - 2 - tabRows.length);
 
   const move = (to: number): void => setView((s) => ({...s, focus: Math.max(0, Math.min(to, shown.length - 1)), rowScroll: 0}));
   const stepTab = (d: number): void => {
@@ -172,7 +173,7 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
 
   return (
     <Box flexDirection="column" width={size.columns} height={size.rows}>
-      <Text wrap="truncate-end">{tabBar(tabs, tab, lanes, size.columns).map((s, i) => <SegText key={i} s={s} />)}</Text>
+      {tabRows.map((r, j) => <Text key={j} wrap="truncate-end">{r.map((s, i) => <SegText key={i} s={s} />)}</Text>)}
       <Text wrap="truncate-end">{head.map((s, i) => <SegText key={i} s={s} />)}</Text>
       <Box flexDirection="column" height={bodyH}>
         <Lines lines={body} />
