@@ -317,12 +317,12 @@ done < <(jq -r '.[] | [.id, .kind] | @tsv' <<<"$herdr_had")
 if [ "$herdr_had" != '[]' ]; then
     after="$(herdr_list)"
     report_changes herdr "$herdr_had" "$after"
-    # a changed graph plugin: two toggles restart its panel and leave it open or closed as it was
+    # a changed graph plugin: one restart action replaces its open panels in place and leaves none
+    # open when none was (two toggles raced: the call returns before the action ran, and the second
+    # toggle could close the panel again or fail to open it)
     while IFS= read -r id; do
         [ -n "$id" ] || continue
-        for _ in 1 2; do
-            out="$(hx plugin action invoke toggle --plugin "$id" 2>&1)" || { fail "restart of the panel of $id" "$out"; break; }
-        done
+        out="$(hx plugin action invoke restart --plugin "$id" 2>&1)" || fail "restart of the panel of $id" "$out"
     done < <(jq -r --argjson a "${after:-[]}" '.[] | . as $b | select(.id | endswith(".graph")) | $a[] | select(.id == $b.id and .version != $b.version) | .id' <<<"$herdr_had")
 fi
 # install-skills.sh installs (OpenCode's way): run the installer again for new skills and plugins

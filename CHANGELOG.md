@@ -61,6 +61,54 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.95.1 — 2026-12-04
+
+- fix(herdr-graph-engineering): no stuck text for a finished lane, and the tick reruns a stale gate or review (#807) (`9535061c`)
+
+### v0.95.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): a preferred-agents setting limits the agent kinds (#801) (`1bfb9681`)
+
+### v0.94.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): AFK resolves simple situations itself and a panel click gets one dialog (#804) (`f0e48ed7`)
+
+### v0.93.3 — 2026-12-04
+
+- perf(herdr-graph-engineering): overlapping test runs share one host-wide job pool (#805) (`e61eac62`)
+
+### v0.93.2 — 2026-12-04
+
+- fix(herdr-graph-engineering): the engine loop never runs from a lane worktree, and a plugin update keeps the panel open (#803) (`7c7e79a9`)
+
+### v0.93.1 — 2026-12-04
+
+- fix(herdr-graph-engineering): the orchestrator never runs tests or long checks in a lane checkout (#802) (`74e7ca40`)
+
+### v0.93.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): the graph tab's Node box lists and opens the node's files (#800) (`a947b7d5`)
+
+### v0.92.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): the panel reads CLOSED lanes as summaries (#797) (`e5b3167c`)
+
+### v0.91.13 — 2026-12-04
+
+- fix(herdr-graph-engineering): kind.sh refuses a session YAML file and session.sh keeps a broken one (#799) (`8e165963`)
+
+### v0.91.12 — 2026-12-04
+
+- perf(herdr-graph-engineering): the panel draws no Ink frame for an unchanged screen (#796) (`dcff04a9`)
+
+### v0.91.11 — 2026-12-04
+
+- fix(herdr-graph-engineering): one working graph panel after a Herdr restart (#795) (`6d906aa5`)
+
+### v0.91.10 — 2026-12-04
+
+- fix(herdr-graph-engineering): cap the graph panel's V8 young generation (#794) (`726cc22b`)
+
 ### v0.91.9 — 2026-12-04
 
 - fix(herdr-graph-engineering): one open-findings count for a monitor (#793) (`db67c2d3`)

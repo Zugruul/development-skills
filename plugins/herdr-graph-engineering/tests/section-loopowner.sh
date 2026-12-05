@@ -130,6 +130,46 @@ lowait 30 'test "$(locode "$S5")" = "$C/scripts"'
 check "loop.restart names copy c: the loop runs from it" "$C/scripts" "$(locode "$S5")"
 lokill "$R5"
 
+echo "== loopowner: a copy in a linked worktree (a lane's checkout) is never recorded or chosen =="
+# a lane worktree whose branch bumped the version: newer than the installed copy, still never chosen
+git -C "$LO_REPO" worktree add -q -b lane "$LO_TMP/wt" 2>/dev/null
+W="$LO_TMP/wt/herdr-graph-engineering" I="$LO_TMP/inst/herdr-graph-engineering"
+locopy "$W" 0.9.0
+locopy "$I" 0.1.0
+check "the copy sits in a linked worktree" "gitdir:" "$(cat "$LO_TMP/wt/.git")"
+R9="$LO_TMP/run9" S9="$LO_TMP/st9"
+mkdir -p "$R9" "$S9"
+HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R9" "$S9" "$W/scripts" tick --no-gh >/dev/null
+check_absent "a tick of the worktree copy records no copy" "$W" "$(cat "$S9/herdr-graph/copies" 2>/dev/null)"
+HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R9" "$S9" "$I/scripts" tick --no-gh >/dev/null
+loe "$R9" "$S9" "$W/scripts" loop --ensure >/dev/null
+lowait 30 'test "$(locode "$S9")" = "$I/scripts"'
+check "the worktree copy's --ensure starts the loop of the installed copy" "$I/scripts" "$(locode "$S9")"
+# the incident: a merge in the lane worktree asked for a restart that names the worktree copy
+printf '%s\n' "$W/scripts" >"$S9/herdr-graph/loop.restart"
+lowait 30 'test ! -e "$S9/herdr-graph/loop.restart" && test -n "$(lolive "$S9")"'
+sleep 2
+check "a restart request that names the worktree copy keeps the installed copy" "$I/scripts" "$(locode "$S9")"
+check "and a loop is alive" "alive" "$([ -n "$(lolive "$S9")" ] && echo alive || echo gone)"
+lokill "$R9"
+
+echo "== loopowner: a loop that runs from a linked worktree hands over at the next --ensure =="
+R10="$LO_TMP/run10" S10="$LO_TMP/st10"
+mkdir -p "$R10" "$S10"
+# no allowed copy known: the worktree copy's own loop runs (an older engine started it so)
+loe "$R10" "$S10" "$W/scripts" loop --ensure >/dev/null
+lowait 30 'test "$(locode "$S10")" = "$W/scripts"'
+pw="$(lolive "$S10")"
+check "the loop runs from the worktree copy" "$W/scripts" "$(locode "$S10")"
+out="$(loe "$R10" "$S10" "$I/scripts" loop --ensure)"
+check "an installed copy's --ensure asks it to hand over (its version is older)" "hand over to $I/scripts" "$out"
+lowait 30 'test "$(locode "$S10")" = "$I/scripts"'
+check "the loop runs from the installed copy" "$I/scripts" "$(locode "$S10")"
+lowait 30 'test "$(kill -0 "${pw:-0}" 2>/dev/null && echo alive || echo gone)" = gone'
+check "the worktree copy's loop has ended" "gone" "$(kill -0 "${pw:-0}" 2>/dev/null && echo alive || echo gone)"
+lokill "$R10"
+git -C "$LO_REPO" worktree remove --force "$LO_TMP/wt" 2>/dev/null
+
 echo "== loopowner: a child that exits 127 makes the loop back off =="
 D="$LO_TMP/d/herdr-graph-engineering"
 locopy "$D" 0.1.0

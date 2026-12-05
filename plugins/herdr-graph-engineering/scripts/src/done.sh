@@ -26,10 +26,12 @@ DONE_JQ='
     def is_gate($n): (.graph[$n].gate // "") != "";
     def is_code_review($n): ((.graph[$n].agent // "") | test("review")) and (isplan($n) | not);
     # a definition review with kind_rule "other" counts only when its kind differs from the kind of
-    # the node its retry goes to; a named rule only with that kind
+    # the node its retry goes to (or the lane notes kind diversity off for it); a named rule only with that kind
     def kind_ok($n): (.graph[$n].kind_rule // "") as $rule | (.nodes[$n].kind // "") as $k
         | if $rule == "" then true
-          elif $rule == "other" then ((.nodes[.graph[$n].retry.to // ""].kind // "") as $t | $k != "" and $k != $t)
+          elif $rule == "other" then ((.nodes[.graph[$n].retry.to // ""].kind // "") as $t | $k != "" and ($k != $t
+              # preferred-agents allowed only that kind: a fresh agent of it ran the review (engine.sh)
+              or any((.notes // [])[]; (.node // "") == $n and (.text | startswith("kind diversity off")))))
           else $k == $rule end;
     def node_ok($n): (.nodes[$n] // {}) as $s
         | ($s.status == "done" and (($s.result // "pass") == "pass") and kind_ok($n))

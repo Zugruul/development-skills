@@ -23,7 +23,9 @@ chmod +x "$K_TMP/bin/node"
 # kl [env...]: run the launcher of the scratch plugin with the stub node first on PATH; prints rc=N
 kl() { env HERDR_PLUGIN_CONFIG_DIR="$K_TMP/cfg" PATH="$K_TMP/bin:$PATH" "$@" bash "$K_PLUG/scripts/panel-ink.sh" 2>&1 </dev/null; echo "rc=$?"; }
 
-check "launcher: starts the Ink panel" "ink-panel $K_PLUG/panel/dist/panel.mjs" "$(kl)"
+check "launcher: starts the Ink panel with a 4 MB V8 semi-space cap" "ink-panel --max-semi-space-size=4 $K_PLUG/panel/dist/panel.mjs" "$(kl)"
+check "launcher: HERDR_GRAPH_PANEL_NODE_OPTS replaces the node flags" "ink-panel --max-semi-space-size=8 --trace-gc $K_PLUG/panel/dist/panel.mjs" "$(kl HERDR_GRAPH_PANEL_NODE_OPTS="--max-semi-space-size=8 --trace-gc")"
+check "launcher: an empty HERDR_GRAPH_PANEL_NODE_OPTS starts node without flags" "ink-panel $K_PLUG/panel/dist/panel.mjs" "$(kl HERDR_GRAPH_PANEL_NODE_OPTS=)"
 check_absent "launcher: there is no bash panel to start" "panel.sh" "$(cat "$PLUGIN/scripts/panel-ink.sh")"
 check_rc "launcher: the bash panel is removed" 1 "$([ -e "$PLUGIN/scripts/panel.sh" ] && echo 0 || echo 1)"
 printf 'panel=bash\n' >"$K_TMP/cfg/config"

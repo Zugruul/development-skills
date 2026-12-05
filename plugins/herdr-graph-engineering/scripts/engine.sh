@@ -55,7 +55,8 @@
 #       plugin runs it: every tick records its scripts folder in the state folder's `copies`, and a
 #       loop whose copy was removed, or that a newer copy's tick or --ensure asks to (loop.restart,
 #       naming that copy), hands over to the newest copy known, or ends and frees the lock when none
-#       is left. loop.log says which copy started and who asked. Each child runs under a watchdog
+#       is left. A copy in a linked git worktree (a lane's checkout) is never recorded or chosen, and a
+#       loop that runs from one hands over at the next --ensure, tick or owner check. loop.log says which copy started and who asked. Each child runs under a watchdog
 #       (no timeout(1) on macOS): herdr agent list HERDR_GRAPH_LOOP_HERDR_LIMIT s (10), ghfacts.sh
 #       HERDR_GRAPH_LOOP_GH_LIMIT s (60), a tick its budget plus the lane budget plus 30 s
 #       (HERDR_GRAPH_LOOP_TICK_LIMIT); past it the child and its processes are stopped, one line in
@@ -1419,7 +1420,8 @@ reconcile() {
 }
 
 # write_view DIR REPO: $VIEW to the folder's view.json, atomically. A lane file that cannot be
-# read is an entry {lane, root, section: "not migrated", error}.
+# read is an entry {lane, root, section: "not migrated", error}. Then the panel's slim view of it to
+# view-panel.json (src/view.sh view_slim), also atomically.
 write_view() {
     local d="$1" r="$2" f e bad="" tmp
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
@@ -1433,7 +1435,10 @@ write_view() {
     done
     tmp="$(mktemp "$d/view.json.XXXXXX")" || return 0
     if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | jq -cs --argjson g "$(jq -c '{ok_at, fetched_at, stale_since, backoff_until, error}' <<<"$GH_CACHE" 2>/dev/null || echo null)" \
-        '(.[0] + .[1:]) | map(. + {gh: $g})' >"$tmp"; then mv "$tmp" "$d/view.json"; else rm -f "$tmp"; fi
+        '(.[0] + .[1:]) | map(. + {gh: $g})' >"$tmp"; then mv "$tmp" "$d/view.json"; else rm -f "$tmp"; return 0; fi
+    # the panel's slim view (src/view.sh view_slim), from the file just written; the scripts read view.json
+    tmp="$(mktemp "$d/view-panel.json.XXXXXX")" || return 0
+    if view_slim "$d/view.json" >"$tmp"; then mv "$tmp" "$d/view-panel.json"; else rm -f "$tmp"; fi
 }
 
 # the open lanes of a folder in queue order: priority, then queued_at (else created), then name
@@ -1738,12 +1743,33 @@ loop_lock() {
 # not sit side by side, so newest_scripts alone cannot compare them. Every tick and every loop
 # records its scripts folder in the state folder's file `copies` (one line each, builtins), and the
 # loop runs the newest of them (loop_newest): a loop of an older copy, or of a copy that was removed,
-# hands over. Equal versions keep the running loop.
+# hands over. Equal versions keep the running loop. A copy in a linked git worktree (a lane's
+# checkout: its .git is a file that names a worktrees folder) is never recorded or chosen: its
+# branch may hold a bumped version or code not merged yet (copy_linked). Only an installed copy and
+# the primary checkout count.
 LOOP_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
 
-# copies_note: record this copy's scripts folder in the state folder's `copies`, once
+# copy_linked DIR: 0 when DIR is inside a linked git worktree: the nearest .git above it is a file
+# whose gitdir names a worktrees folder (builtins only; a submodule's .git file names modules)
+copy_linked() {
+    local d="$1" l=""
+    while [ -n "$d" ] && [ "$d" != / ]; do
+        if [ -f "$d/.git" ]; then
+            { read -r l <"$d/.git"; } 2>/dev/null
+            case "$l" in gitdir:*/worktrees/*) return 0 ;; esac
+            return 1
+        fi
+        [ ! -e "$d/.git" ] || return 1
+        d="${d%/*}"
+    done
+    return 1
+}
+
+# copies_note: record this copy's scripts folder in the state folder's `copies`, once (never a
+# linked worktree's)
 copies_note() {
     local f="$LOOP_STATE_DIR/copies" l
+    ! copy_linked "$HERE" || return 0
     [ -d "$LOOP_STATE_DIR" ] || mkdir -p "$LOOP_STATE_DIR" 2>/dev/null || return 0
     if [ -f "$f" ]; then
         while IFS= read -r l; do [ "$l" != "$HERE" ] || return 0; done <"$f"
@@ -1758,8 +1784,8 @@ copy_version() { jq -r '.version // ""' "$1/../.claude-plugin/plugin.json" 2>/de
 # loop_newest [SCRIPTS-DIR]...: the scripts folder of the newest copy known: the ones given first
 # (a copy that asked), this one, the copies in `copies`, and each one's newest sibling
 # (newest_scripts: a client's cache keeps one folder per version). The first of equal versions wins.
-# A copy without engine.sh does not count; with none left, it prints nothing. Missing copies are
-# dropped from `copies`.
+# A copy in a linked worktree (copy_linked) and a copy without engine.sh do not count; with none
+# left, it prints nothing. Missing copies are dropped from `copies`.
 loop_newest() {
     local best="" bestv="" c n v seen=$'\n' gone=0
     while IFS= read -r c; do
@@ -1769,7 +1795,7 @@ loop_newest() {
         for c in "$c" "$n"; do
             case "$seen" in *$'\n'"$c"$'\n'*) continue ;; esac
             seen="$seen$c"$'\n'
-            [ -f "$c/engine.sh" ] || continue
+            [ -f "$c/engine.sh" ] && ! copy_linked "$c" || continue
             v="$(copy_version "$c")"
             [ -n "$v" ] || continue
             if [ -z "$best" ] || version_gt "$v" "$bestv"; then best="$c" bestv="$v"; fi
@@ -1811,6 +1837,8 @@ loop_restart() {
     if [ -z "$want" ] && [ -f "$LOOP_STATE_DIR/loop.restart" ]; then { read -r want <"$LOOP_STATE_DIR/loop.restart"; } 2>/dev/null; fi
     rm -f "$LOOP_STATE_DIR/loop.restart"
     s="$(loop_newest ${want:+"$want"})"
+    # no other copy to run, but its own is still there (a linked worktree's loop): it starts again
+    [ -n "$s" ] || [ ! -f "$HERE/engine.sh" ] || s="$HERE"
     loop_end "$pidf"
     loop_unlock "$LOOP_STATE_DIR"
     if [ -z "$s" ]; then
@@ -1831,6 +1859,11 @@ loop_owner_ok() {
     [ "$SECONDS" -ge "${LOOP_OWNER_NEXT:-0}" ] || return 0
     LOOP_OWNER_NEXT=$((SECONDS + LOOP_OWNER_EVERY))
     t="$(loop_newest)"
+    if [ -n "$t" ] && [ "$t" != "$HERE" ] && copy_linked "$HERE"; then
+        loop_log "it runs from a linked worktree ($HERE); hand over to $t"
+        LOOP_HANDOVER="$t"
+        return 1
+    fi
     if [ -n "$t" ] && [ "$t" != "$HERE" ] && version_gt "$(copy_version "$t")" "$LOOP_V"; then
         loop_log "a newer copy is known ($t, version $(copy_version "$t")); hand over"
         LOOP_HANDOVER="$t"
@@ -1842,7 +1875,14 @@ loop_owner_ok() {
 # loop_handover_ask: a tick of a newer copy than the running loop's (loop.version) asks the loop to
 # hand over (loop.restart with this copy's scripts folder): builtins and one jq
 loop_handover_ask() {
-    local lv="" mine
+    local lv="" mine code=""
+    ! copy_linked "$HERE" || return 0
+    # a loop that runs from a linked worktree hands over to any allowed copy
+    { read -r code <"$LOOP_STATE_DIR/loop.code"; } 2>/dev/null
+    if [ -n "$code" ] && [ "$code" != "$HERE" ] && [ ! -e "$LOOP_STATE_DIR/loop.restart" ] && copy_linked "$code"; then
+        printf "%s\n" "$HERE" >"$LOOP_STATE_DIR/loop.restart" 2>/dev/null
+        return 0
+    fi
     { read -r lv <"$LOOP_STATE_DIR/loop.version"; } 2>/dev/null
     [ -n "$lv" ] && [ ! -e "$LOOP_STATE_DIR/loop.restart" ] || return 0
     mine="$(copy_version "$HERE")"
@@ -1964,7 +2004,7 @@ loop() {
             code=""
             { read -r code <"$LOOP_STATE/loop.code"; } 2>/dev/null
             tv="$(copy_version "$target")"
-            if [ -n "$code" ] && [ "$code" != "$target" ] && { [ ! -f "$code/engine.sh" ] || { [ -n "$tv" ] && version_gt "$tv" "$(copy_version "$code")"; }; }; then
+            if [ -n "$code" ] && [ "$code" != "$target" ] && { [ ! -f "$code/engine.sh" ] || { copy_linked "$code" && ! copy_linked "$target"; } || { [ -n "$tv" ] && version_gt "$tv" "$(copy_version "$code")"; }; }; then
                 printf '%s\n' "$target" >"$LOOP_STATE/loop.restart"
                 echo "LOOP RUNNING ${p:-?}: asked it to hand over to $target (version $tv)"
                 return 0
@@ -2266,17 +2306,31 @@ start_node() {
         release_claim "agent cap $cap reached"; printf 'WAIT %s agent cap %s reached\n' "$n" "$cap"; return 0
     fi
     want="${want:-$(jq -r --arg n "$node" '.graph[$n].kind // ""' <<<"$lj")}"
-    local kargs=(--role "$role" --repo "$r")
+    # the preferred-agents setting of the lane's session limits the kind (kind.sh, src/prefs.sh)
+    # (the owner's session; a lane with no owner: kind.sh takes HERDR_GRAPH_SESSION, else this chat's)
+    local kowner kargs=(--role "$role" --repo "$r" --lane "$n")
+    kowner="$(lane_fields "$lj"; printf '%s' "$LF_OWNER")"
+    [ -z "$kowner" ] || kargs+=(--graph-session "$(lane_session "" "$kowner")")
     [ -z "$want" ] || kargs+=(--kind "$want")
     local rule tgt
     rule="$(jq -r --arg n "$node" '.graph[$n].kind_rule // ""' <<<"$lj")"
     tgt="$(jq -r --arg n "$node" '.nodes[.graph[$n].retry.to // ""].kind // ""' <<<"$lj")"
-    [ "$rule" != other ] || [ -z "$tgt" ] || kargs+=(--not "$tgt")
+    # a review is never by the implementer's kind while another kind is allowed: a definition's
+    # kind_rule other, and every reviewing role whose retry goes to a node that ran
+    if [ -n "$tgt" ] && { [ "$rule" = other ] || [[ "$role" == *review* ]]; }; then kargs+=(--not "$tgt"); fi
     out="$(bash "$HERE/kind.sh" ${kargs[@]+"${kargs[@]}"} 2>&1)" || { fail_start "kind.sh: $(head -1 <<<"$out")"; return 1; }
     kind="$(awk '$1 == "KIND" {print $2; exit}' <<<"$out")"
     args="$(sed -n 's/^ARGS //p' <<<"$out" | head -1)"
     [ -n "$kind" ] || { fail_start "no agent kind can run $role"; return 1; }
-    [ "$rule" != other ] || ! grep -q '^SAME-KIND' <<<"$out" || { fail_start "only the implementer's kind can run this review (the definition asks for another kind)"; return 1; }
+    if grep -q '^DIVERSITY-OFF' <<<"$out"; then
+        # preferred-agents allows only the implementer's kind: a fresh agent of it runs the review
+        # (its own name, kind-lane-node), and the lane says that kind diversity was off
+        lane_sh note --repo "$r" --lane "$n" --node "$node" --text "kind diversity off: $(sed -n 's/^DIVERSITY-OFF: //p' <<<"$out" | head -1)" >/dev/null 2>&1
+    elif grep -q '^SAME-KIND' <<<"$out"; then
+        [ "$rule" != other ] || { fail_start "only the implementer's kind can run this review (the definition asks for another kind)"; return 1; }
+        # kind.sh refuses a chosen or pinned same kind while another is allowed: no other kind is installed
+        lane_sh note --repo "$r" --lane "$n" --node "$node" --text "same-model review: $kind is also the implementer's kind and no other allowed kind is installed" >/dev/null 2>&1
+    fi
     name="$(agent_name "$kind" "$n" "$node")"
     # a node that runs again (a retry): the lane's live, finished agent of that name gets the new brief
     # in its pane (a working or blocked one is a WAIT); Herdr refuses a second agent with the same name (agent_name_taken)
@@ -2598,7 +2652,8 @@ fail_route() {
 # land REPO DIR: the landable lanes with auto-merge on, in the merge queue's order (merge.sh sweep,
 # the only merge path): a version that is not above the base is bumped in the lane's worktree and
 # pushed (never forced), a conflict that is not in the version lines only goes back to the
-# implementer, everything else is merge.sh's own verdict.
+# implementer, everything else is merge.sh's own verdict. A gate or review that passed on an older head
+# whose own diff changed is rerun by the tick itself (rerun_stale).
 land() {
     local r="$1" d="$2" f any=0 line ln wt out br url pre s
     for f in "$d"/*.yaml; do
@@ -2629,9 +2684,28 @@ land() {
             else printf 'DO %s bump; why: %s\n' "$ln" "$(grep -m1 . <<<"$out")"; fi ;;
         WAIT\ *conflict*)
             printf 'DO %s start impl; why: %s; follow-up: merge origin/%s, resolve, push\n' "$ln" "${line#WAIT "$ln" }" "$(git -C "$r" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || echo main)" ;;
+        # a gate or review that passed on an older head whose own diff changed: the tick reruns it
+        # itself (the node back to waiting, recorded), then starts what is ready (a gate: gate.sh --detach)
+        WAIT\ *"passed on an older commit than the branch head"*"; next: rerun "*) rerun_stale "$r" "$d" "$ln" "$line" ;;
         WAIT\ *) printf '%s\n' "$line" ;;
         esac
     done < <(bash "$HERE/merge.sh" sweep --repo "$r" 2>&1)
+}
+
+# rerun_stale REPO DIR LANE LINE: the merge sweep's "rerun gate N on H, rerun review N on H" for a
+# landable lane: each named node goes back to waiting with a note (DID <lane> rerun <node>: ...),
+# then start_ready starts what is ready in the same tick. A node it cannot reset is a DO line.
+rerun_stale() {
+    local r="$1" d="$2" ln="$3" line="$4" item kind node head any=0
+    while IFS= read -r item; do
+        [[ "$item" =~ ^rerun\ (gate|review)\ ([a-z][a-z0-9-]*)\ on\ ([0-9a-f]+)$ ]] || continue
+        kind="${BASH_REMATCH[1]}" node="${BASH_REMATCH[2]}" head="${BASH_REMATCH[3]}"
+        if lane_sh node --repo "$r" --lane "$ln" --node "$node" --status waiting \
+            --note "rerun by the engine: its pass is on an older commit than the head $head, and the lane's own diff changed" >/dev/null 2>&1; then
+            printf 'DID %s rerun %s %s: passed on an older commit than the head %s\n' "$ln" "$kind" "$node" "$head"; MOVED=1 any=1
+        else printf 'DO %s rerun %s %s on %s; why: setting it back to waiting failed\n' "$ln" "$kind" "$node" "$head"; fi
+    done < <(sed -n 's/.*; next: //p' <<<"$line" | tr ',' '\n' | sed 's/^ *//; s/ *$//')
+    [ "$any" -eq 0 ] || [ ! -f "$d/$ln.yaml" ] || start_ready "$r" "$d/$ln.yaml"
 }
 
 # ---- E.10 stuck ------------------------------------------------------------------------------

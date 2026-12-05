@@ -46,6 +46,12 @@ a session afk on >/dev/null
 dec() { a decide add --lane x --what "w" --why "because" --reversible no --undo none "$@" 2>&1; }
 check "tier 1 is recorded" "DECIDED 1" "$(dec --tier 1 --class retry)"
 check "so is the rerun of a stale gate" "rerun-stale-gate" "$(dec --tier 1 --class rerun-stale-gate)"
+# simple, non-destructive situations the orchestrator resolves itself under AFK
+for c in withdraw-stale advice startup-answer merge-main dismiss-duplicate; do
+    check "tier 1 resolves it alone: $c" "DECIDED" "$(dec --tier 1 --class "$c")"
+done
+out="$(dec --tier 2 --class merge-main)"; rc=$?
+check_rc "a tier 1 situation is tier 1 only" 6 "$rc"
 for c in merge approve force-push mark-ready post-comment delete cleanup-remove clear secrets install spend adopt widen-scope something-else; do
     out="$(dec --tier 1 --class "$c")"; rc=$?
     check_rc "tier 3 is refused: $c" 6 "$rc"
@@ -193,6 +199,19 @@ gnode="$(al m '[.graph | to_entries | .[] | select(.value.gate) | .key] | .[0]')
 check "and name the gate to rerun, on which commit" "rerun gate $gnode on $(ag rev-parse --short=7 HEAD)" "$out"
 check "the sweep says what the lane waits for" "WAIT m " "$(a merge sweep --repo "$A_REPO")"
 check "with the next action" "; next: rerun" "$(a merge sweep --repo "$A_REPO")"
+# the tick reruns a stale gate and review itself, recorded, and starts the gate (its "true" passes at once)
+a session automerge on --repo "$A_REPO" --lane m >/dev/null
+yq -i '.state = "landable"' "$A_REPO/.git/herdr-graph/m.yaml"
+out="$(a engine tick --act --repo "$A_REPO" 2>&1)"
+check "the tick reruns the stale gate, recorded" "DID m rerun gate $gnode: passed on an older commit than the head $(ag rev-parse --short=7 HEAD)" "$out"
+check "and the stale review" "DID m rerun review " "$out"
+check "and starts the gate at once" "DID m gate $gnode passed at once" "$out"
+check "the history says why" "rerun by the engine: its pass is on an older commit" "$(al m '.history | join("\n")')"
+anodes m
+# a gate the orchestrator set back to waiting on a landable lane: the tick starts it
+a lane node --repo "$A_REPO" --lane m --node "$gnode" --status waiting >/dev/null
+a engine tick --repo "$A_REPO" --no-gh >/dev/null 2>&1
+check "a waiting gate on a landable lane is started and passes again" "done" "$(al m ".nodes.$gnode.status")"
 anodes m
 agh "$(apr m 1 OPEN '.statusCheckRollup[0].conclusion = "FAILURE"')"
 a merge sweep --repo "$A_REPO" >/dev/null
@@ -295,6 +314,42 @@ check "no fetch, no merge" "could not fetch main from origin" "$(a merge run --l
 check_absent "remote base: nothing merged" "pr merge" "$(cat "$A_TMP/gh.log")"
 git -C "$A_REPO" remote remove origin
 check "run merges the redone bump" "MERGED u https://github.com/o/r/pull/5" "$(a merge run --lane u --repo "$A_REPO" 2>&1)"
+
+echo "== afk: the tier 1 commands of the settings skill name the question (review round 1) =="
+# the commands are read from the settings skill's tier 1 table and run as written
+A_ST="$PLUGIN/skills/settings/SKILL.md"
+arow() { sed -n '/^| Tier 1: simple, non-destructive situations/,/^$/p' "$A_ST" | grep -F "$1"; }
+acmd() { arow "$1" | grep -o "\`lane.sh $2 [^\`]*\`" | head -1 | tr -d '\`'; }
+arun() { # documented command, question id: run it on lane st
+    local c="$1"
+    c="${c//<root>/\"$A_REPO\"}"; c="${c//<lane>/st}"; c="${c//<n>/$2}"; c="${c//<why>/its cause is gone}"
+    eval "a lane ${c#lane.sh }" 2>&1
+}
+A_WCMD="$(acmd 'a stale question or advice item' withdraw)"
+A_ACMD="$(acmd "the retry clock's advice" answer)"
+check "stale: the withdraw names one question" "--id <n>" "$A_WCMD"
+check "advice: the answer names one question" "--id <n>" "$A_ACMD"
+A_AJQ='select(.kind == "advice" and .answer == null)'
+check "advice: its id is read fresh from the lane" "$A_AJQ" "$(arow "the retry clock's advice")"
+a lane new --repo "$A_REPO" --lane st --pattern solo --idea x --gate true --branch feat/st >/dev/null
+a lane ask --repo "$A_REPO" --lane st --node impl --kind agent --text "Which port?" >/dev/null
+a lane ask --repo "$A_REPO" --lane st --kind advice --text "retried 3 times in 90 min: x" >/dev/null
+out="$(a lane answer --repo "$A_REPO" --lane st --by afk --text "keep going" 2>&1)"; rc=$?
+check_rc "without --id, two open questions refuse an answer" 2 "$rc"
+A_AID="$(a lane show --repo "$A_REPO" --lane st --json | jq -r "[.questions[] | $A_AJQ | .id][0]")"
+out="$(arun "$A_ACMD" "$A_AID")"; rc=$?
+check_rc "advice: the documented answer runs" 0 "$rc"
+check "advice: only the advice question is answered" "keep going afk" "$(al st "(.questions[] | select(.id == $A_AID)) | .answer + \" \" + .answered_by")"
+check "advice: the agent's question stays open" "null" "$(al st '.questions[] | select(.kind == "agent") | .answer')"
+out="$(arun "$A_ACMD" "$A_AID")"; rc=$?
+check_rc "stale advice: the answer is refused" 6 "$rc"
+check "stale advice: no other question is answered" "null" "$(al st '.questions[] | select(.kind == "agent") | .answer')"
+out="$(a lane withdraw --repo "$A_REPO" --lane st --reason "stale: x" 2>&1)"; rc=$?
+check_rc "a withdraw without --id or --kind is refused" 2 "$rc"
+A_QID="$(al st '.questions[] | select(.kind == "agent") | .id')"
+out="$(arun "$A_WCMD" "$A_QID")"; rc=$?
+check_rc "stale: the documented withdraw runs" 0 "$rc"
+check "stale: the question is withdrawn with its reason" "true stale: its cause is gone" "$(al st "(.questions[] | select(.id == $A_QID)) | (.withdrawn | tostring) + \" \" + .withdrawn_reason")"
 
 echo "== afk: AFK never closes a lane by itself =="
 check "engine.sh close takes only auto-close or the user's yes" "auto-close on" "$(grep -o 'auto-close on' "$PLUGIN/scripts/engine.sh" | head -1)"
