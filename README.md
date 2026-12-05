@@ -10,7 +10,7 @@ Claude Code and Codex install them from a marketplace; OpenCode installs them wi
 | --- | --- | --- |
 | [`herdr`](plugins/herdr/README.md) | Worktrees, agents, prompts, listening and status in Herdr | `herdr`, `bash`, `jq`, `git` |
 | [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md) | One orchestrator chat; each idea is a lane that runs a small graph to its definition of done | `herdr` plugin, `jq`, `yq`, `git`; `gh` for pull requests |
-| [`monitors-extended`](plugins/monitors-extended/README.md) | Ready-made monitor lanes: engine health, the graph panel against its state, host and process performance, host system metrics | `herdr-graph-engineering` plugin, `jq`, `yq`, `git` |
+| [`monitors-extended`](plugins/monitors-extended/README.md) | Ready-made monitor lanes: engine health, the graph panel against its state, host and process performance, host system metrics, system log errors and critical events | `herdr-graph-engineering` plugin, `jq`, `yq`, `git` |
 | [`ui-design`](plugins/ui-design/README.md) | Mocks UI options and lets the human decide | `bash`, `jq`, `git`, `socat` (else `node` or `python3`) |
 
 ## Client support

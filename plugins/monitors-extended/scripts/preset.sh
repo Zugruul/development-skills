@@ -247,14 +247,29 @@ render)
                     elif printf '%s' "$v" | grep -Eq '^(0|[1-9][0-9]*)[dh]$'; then
                         case "$v" in *d) v="+$((now + ${v%d} * 86400))" ;; *h) v="+$((now + ${v%h} * 3600))" ;; esac
                     else bad="a time: ISO-8601 UTC (2027-01-31T00:00:00Z) or days or hours from the start (7d, 12h)"; fi ;;
-                names) [ -z "$v" ] || printf '%s' "$v" | LC_ALL=C grep -Eq '^[A-Za-z0-9 ,._/:@()+-]*$' || bad="names separated by commas, of letters, digits, spaces and . _ / : @ ( ) + - (no quote, dollar sign or backtick), or empty" ;;
-                ids) [ -z "$v" ] || printf '%s' "$v" | grep -Eq '^([0-9]+(,[0-9]+)*)?$' || bad="ids, whole numbers separated by commas, or empty" ;;
-                match) if [ -n "$v" ]; then grep -E -e "$v" </dev/null >/dev/null 2>&1; [ "$?" -ne 2 ] || bad="a regex that grep -E accepts, or empty"; fi ;;
+                names)
+                    if [ -n "$v" ]; then
+                        if printf '%s' "$v" | LC_ALL=C grep -Eq '^[A-Za-z0-9 ,._/:@()+-]*$'; then
+                            # the spaces around a comma and at both ends are no part of a name
+                            v="$(printf '%s' "$v" | sed -E 's/ *, */,/g; s/^ +//; s/ +$//')"
+                            case ",$v," in *,,*) bad="names with no empty name between two commas, or at either end" ;; esac
+                        else bad="names separated by commas, of letters, digits, spaces and . _ / : @ ( ) + - (no quote, dollar sign or backtick), or empty"; fi
+                    fi ;;
+                ids)
+                    v="$(printf '%s' "$v" | sed -E 's/ *, */,/g; s/^ +//; s/ +$//')"
+                    [ -z "$v" ] || printf '%s' "$v" | grep -Eq '^([0-9]+(,[0-9]+)*)?$' || bad="ids, whole numbers separated by commas, or empty" ;;
+                match)
+                    if [ -n "$v" ]; then
+                        grep -E -e "$v" </dev/null >/dev/null 2>&1; [ "$?" -ne 2 ] || bad="a regex that grep -E accepts, or empty"
+                        # the readers match it with jq (Oniguruma), a different dialect
+                        [ -n "$bad" ] || jq -en --arg t "$v" '"" | test($t; "i") | true' >/dev/null 2>&1 || bad="a regex that both grep -E and jq accept (the readers match it with jq), or empty"
+                        case "$v" in *'\<'* | *'\>'*) bad="a regex with no \\< or \\> (grep word marks that jq reads as a literal < or >: write \\b), or empty" ;; esac
+                    fi ;;
                 choice)
                     jq -e --arg k "$k" --arg v "$v" '.options[] | select(.key == $k) | .choices | has($v)' >/dev/null <<<"$j" ||
                         bad="one of $(jq -r --arg k "$k" '[.options[] | select(.key == $k) | .choices | keys_unsorted[]] | if length > 1 then (.[:-1] | join(", ")) + " or " + .[-1] else .[0] end' <<<"$j")" ;;
                 stamp)
-                    e=""
+                    e="" aft="$(jq -r --arg k "$k" '.options[] | select(.key == $k) | .after // empty' <<<"$j")"
                     if [ -z "$v" ]; then :
                     elif printf '%s' "$v" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'; then
                         jq -en --arg t "$v" '($t | fromdate | todate) == $t' >/dev/null 2>&1 && e="$(jq -rn --arg t "$v" '$t | fromdate')"
@@ -262,14 +277,19 @@ render)
                         n="${v#-}" n="${n%?}"
                         case "$v" in *m) e=$((now - n * 60)) ;; *h) e=$((now - n * 3600)) ;; *d) e=$((now - n * 86400)) ;; esac
                     elif printf '%s' "$v" | grep -Eq '^([01][0-9]|2[0-3]):[0-5][0-9]$'; then
-                        # today at HH:MM, local time; a time later than now is yesterday
+                        # today at HH:MM, local time; a time later than now is yesterday, except for the end
+                        # of a window (after:), which may be later than now
                         sod="$(date -d "@$now" +%H:%M:%S 2>/dev/null || date -r "$now" +%H:%M:%S 2>/dev/null)"
                         IFS=: read -r hh mm ss <<<"$sod"
                         hm="${v%%:*}" mn="${v#*:}"
                         e=$((now - 10#$hh * 3600 - 10#$mm * 60 - 10#$ss + 10#$hm * 3600 + 10#$mn * 60))
-                        [ "$e" -le "$now" ] || e=$((e - 86400))
+                        [ "$e" -le "$now" ] || [ -n "$aft" ] || e=$((e - 86400))
                     fi
-                    if [ -n "$v" ] && [ -z "$e" ]; then
+                    if [ -n "$e" ] && [ "$e" -gt "$now" ] && [ -z "$aft" ]; then
+                        bad="a stamp in the past (it is later than the start)" e=""
+                    fi
+                    if [ -n "$bad" ]; then :
+                    elif [ -n "$v" ] && [ -z "$e" ]; then
                         bad="a stamp: ISO-8601 UTC (2027-01-31T13:50:00Z), a time before the start (-30m, -2h, -1d), today's local HH:MM (13:50), or empty"
                     elif [ -n "$e" ]; then
                         v="$(jq -rn --argjson e "$e" '$e | todate')"
@@ -297,6 +317,7 @@ render)
         e="$(jq -r --arg k "$k" '.[$k] // ""' <<<"$stamps")" o="$(jq -r --arg k "$after" '.[$k] // ""' <<<"$stamps")"
         if [ -n "$e" ] && [ -z "$o" ]; then die "REFUSED $k: $k needs $after" 2; fi
         if [ -n "$e" ] && [ "$e" -le "$o" ]; then die "REFUSED $k: $k must be after $after" 2; fi
+        if [ -z "$e" ] && [ -n "$o" ] && [ "$((now + 86400))" -le "$o" ]; then die "REFUSED $k: $after is a day or more after the start, so the end of the window is not after it" 2; fi
         if [ -z "$e" ] && [ -n "$o" ]; then
             stamps="$(jq -c --arg k "$k" --argjson e "$((now + 86400))" '.[$k] = $e' <<<"$stamps")"
             vals="$(jq -c --arg k "$k" --argjson e "$((now + 86400))" '.[$k] = ($e | todate)' <<<"$vals")"

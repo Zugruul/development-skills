@@ -21,8 +21,8 @@ options:
       critical: {journal: crit, win: "1", mac: "messageType == 17", macflags: "", syslog: "emerg|alert|crit|panic|fatal"}
       error: {journal: err, win: "1,2", mac: "messageType >= 16", macflags: "", syslog: "emerg|alert|crit|panic|fatal|err|fail"}
       warning: {journal: warning, win: "1,2,3", mac: "messageType >= 16", macflags: "", syslog: "emerg|alert|crit|panic|fatal|err|fail|warn"}
-      info: {journal: info, win: "1,2,3,4", mac: "messageType <= 1 OR messageType >= 16", macflags: "--info", syslog: "."}
-      debug: {journal: debug, win: "1,2,3,4,5", mac: "messageType >= 0", macflags: "--info --debug", syslog: "."}
+      info: {journal: info, win: "0,1,2,3,4", mac: "messageType <= 1 OR messageType >= 16", macflags: "--info", syslog: "."}
+      debug: {journal: debug, win: "0,1,2,3,4,5", mac: "messageType >= 0", macflags: "--info --debug", syslog: "."}
   - {key: channel, default: "System,Application", type: names, help: "Windows Event Log names (LogName), separated by commas; Linux and macOS have one log each"}
   - {key: provider, default: "", type: names, help: "sources, separated by commas: a Windows provider (ProviderName), a systemd unit or syslog identifier (Linux), a subsystem or process (macOS); empty is every source"}
   - {key: event_id, default: "", type: ids, help: "Windows event ids, separated by commas; Linux and macOS have no event id; empty is every id"}
@@ -41,7 +41,15 @@ probes:
     approve: true
     save: true
     read: |-
-      cmd: journalctl --no-pager -q -o json -p {level_journal} --since -{window_s}s | jq -R -r --arg p '{provider}' --arg t '{text}' 'fromjson? | ((._SYSTEMD_UNIT // .SYSLOG_IDENTIFIER // ._COMM // "") | tostring) as $s | ((.SYSLOG_IDENTIFIER // "") | tostring) as $i | (if (.MESSAGE | type) == "string" then .MESSAGE else "(binary message)" end) as $m | select($p == "" or any(($p | split(","))[]; . == $s or . == $i)) | select($t == "" or ($m | test($t; "i"))) | ((.PRIORITY // "6") | tonumber) as $pr | {time: ((.__REALTIME_TIMESTAMP // "0") | tonumber / 1000000 | floor | todate), level: (if $pr <= 2 then "critical" elif $pr == 3 then "error" elif $pr == 4 then "warning" elif $pr <= 6 then "info" else "debug" end), src: $s, channel: "journal", id: ((.MESSAGE_ID // "") | tostring), msg: ($m | gsub("\\s+"; " ") | .[0:300])} | tojson' | tail -n {max_events}
+      cmd: journalctl --no-pager -q -o json -p {level_journal} --since -{window_s}s | jq -R -r --arg p '{provider}' --arg t '{text}' 'fromjson? | ((._SYSTEMD_UNIT // .SYSLOG_IDENTIFIER // ._COMM // "") | tostring) as $s | ((.SYSLOG_IDENTIFIER // "") | tostring) as $i | (if (.MESSAGE | type) == "string" then .MESSAGE else "(binary message)" end) as $m | select($p == "" or any(($p | split(","))[]; . == $s or . == $i)) | select($t == "" or ($m | test($t; "i"))) | ((.PRIORITY // "6") | tonumber) as $pr | {time: (("0000000" + ((.__REALTIME_TIMESTAMP // "0") | tostring)) as $u | ($u[0:-6] | tonumber | strftime("%Y-%m-%dT%H:%M:%S")) + "." + $u[-6:] + "Z"), level: (if $pr <= 2 then "critical" elif $pr == 3 then "error" elif $pr == 4 then "warning" elif $pr <= 6 then "info" else "debug" end), src: $s, channel: "journal", id: ((.MESSAGE_ID // "") | tostring), msg: ($m | gsub("\\s+"; " ") | .[0:300])} | tojson' | tail -n {max_events}
+    stage: logs
+  - name: journal-access
+    os: linux
+    requires: [journalctl]
+    approve: true
+    read: "cmd: journalctl --no-pager -q -n 1 -o cat _PID=1 | wc -l"
+    parse: 'regex:([0-9]+)'
+    test: ">= 1"
     stage: logs
   - name: journal-investigate
     os: linux
@@ -51,7 +59,7 @@ probes:
     save: true
     every: 3600
     read: |-
-      cmd: journalctl --no-pager -q -o json -p {level_journal} --since @{since_epoch} --until @{to_epoch} | jq -R -r --arg p '{provider}' --arg t '{text}' 'fromjson? | ((._SYSTEMD_UNIT // .SYSLOG_IDENTIFIER // ._COMM // "") | tostring) as $s | ((.SYSLOG_IDENTIFIER // "") | tostring) as $i | (if (.MESSAGE | type) == "string" then .MESSAGE else "(binary message)" end) as $m | select($p == "" or any(($p | split(","))[]; . == $s or . == $i)) | select($t == "" or ($m | test($t; "i"))) | ((.PRIORITY // "6") | tonumber) as $pr | {time: ((.__REALTIME_TIMESTAMP // "0") | tonumber / 1000000 | floor | todate), level: (if $pr <= 2 then "critical" elif $pr == 3 then "error" elif $pr == 4 then "warning" elif $pr <= 6 then "info" else "debug" end), src: $s, channel: "journal", id: ((.MESSAGE_ID // "") | tostring), msg: ($m | gsub("\\s+"; " ") | .[0:300])} | tojson' | tail -n {max_events}
+      cmd: journalctl --no-pager -q -o json -p {level_journal} --since @{since_epoch} --until @{to_epoch} | jq -R -r --arg p '{provider}' --arg t '{text}' 'fromjson? | ((._SYSTEMD_UNIT // .SYSLOG_IDENTIFIER // ._COMM // "") | tostring) as $s | ((.SYSLOG_IDENTIFIER // "") | tostring) as $i | (if (.MESSAGE | type) == "string" then .MESSAGE else "(binary message)" end) as $m | select($p == "" or any(($p | split(","))[]; . == $s or . == $i)) | select($t == "" or ($m | test($t; "i"))) | ((.PRIORITY // "6") | tonumber) as $pr | {time: (("0000000" + ((.__REALTIME_TIMESTAMP // "0") | tostring)) as $u | ($u[0:-6] | tonumber | strftime("%Y-%m-%dT%H:%M:%S")) + "." + $u[-6:] + "Z"), level: (if $pr <= 2 then "critical" elif $pr == 3 then "error" elif $pr == 4 then "warning" elif $pr <= 6 then "info" else "debug" end), src: $s, channel: "journal", id: ((.MESSAGE_ID // "") | tostring), msg: ($m | gsub("\\s+"; " ") | .[0:300])} | tojson' | tail -n {max_events}
     stage: investigate
   # --- Linux with no journalctl: the syslog files (plain lines, no level field: the level words) ---
   - name: syslog
@@ -60,7 +68,7 @@ probes:
     files: "/var/log/syslog /var/log/messages"
     save: true
     read: |-
-      cmd: tail -q -n 5000 {files} | grep -i -E -e '{level_syslog}' | grep -i -E -e '{text}' | awk -v p='{provider}' 'BEGIN {n = split(p, l, ",")} n == 0 {print; next} {for (i = 1; i <= n; i++) if (index($0, " " l[i] "[") || index($0, " " l[i] ":")) {print; next}}' | tail -n {max_events} | cut -c1-400
+      cmd: tail -q -n 5000 {files} | grep -i -E -e '{level_syslog}' | jq -R -r --arg p '{provider}' --arg t '{text}' '. as $l | (capture("^(?<time>[A-Z][a-z]{2} +[0-9]+ [0-9:]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+) +(?<host>[^ ]+) +(?<src>[^\\[: ]+)(\\[[0-9]+\\])?: *(?<msg>.*)$") // {time: "", src: "", msg: $l}) as $r | select($p == "" or any(($p | split(","))[]; . == $r.src)) | select($t == "" or ($r.msg | test($t; "i"))) | ($r.msg | ascii_downcase) as $lm | {time: $r.time, level: (if ($lm | test("emerg|alert|crit|panic|fatal")) then "critical" elif ($lm | test("err|fail")) then "error" elif ($lm | test("warn")) then "warning" else "info" end), src: $r.src, channel: "syslog", id: "", msg: ($r.msg | gsub("\\s+"; " ") | .[0:300])} | tojson' | tail -n {max_events}
     stage: logs
   - name: syslog-investigate
     os: linux
@@ -70,7 +78,7 @@ probes:
     save: true
     every: 3600
     read: |-
-      cmd: tail -q -n 50000 {files} | grep -i -E -e '{level_syslog}' | grep -i -E -e '{text}' | awk -v p='{provider}' 'BEGIN {n = split(p, l, ",")} n == 0 {print; next} {for (i = 1; i <= n; i++) if (index($0, " " l[i] "[") || index($0, " " l[i] ":")) {print; next}}' | tail -n 2000 | cut -c1-400
+      cmd: tail -q -n 50000 {files} | grep -i -E -e '{level_syslog}' | jq -R -r --arg p '{provider}' --arg t '{text}' '. as $l | (capture("^(?<time>[A-Z][a-z]{2} +[0-9]+ [0-9:]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+) +(?<host>[^ ]+) +(?<src>[^\\[: ]+)(\\[[0-9]+\\])?: *(?<msg>.*)$") // {time: "", src: "", msg: $l}) as $r | select($p == "" or any(($p | split(","))[]; . == $r.src)) | select($t == "" or ($r.msg | test($t; "i"))) | ($r.msg | ascii_downcase) as $lm | {time: $r.time, level: (if ($lm | test("emerg|alert|crit|panic|fatal")) then "critical" elif ($lm | test("err|fail")) then "error" elif ($lm | test("warn")) then "warning" else "info" end), src: $r.src, channel: "syslog", id: "", msg: ($r.msg | gsub("\\s+"; " ") | .[0:300])} | tojson' | tail -n 2000
     stage: investigate
   # --- macOS: the unified log (log show; log stream is not used) ---
   - name: unified-log
@@ -122,10 +130,11 @@ probes:
 checks: |
   Run monitor.sh probe on the probes file at each check. Every read is read-only. A reader saves its whole masked read (save: true): read the saved file once a check. Each line of it is one JSON record of one event (time, level, src, channel, id, msg) or a line that starts with n/a:. A source that cannot be read is "n/a: <why>": a line that starts with n/a:, or a probe in state error, refused or needs-approval (the evidence says why). Push n/a: <why> for that source to the log stream; an n/a never fails the check and is never a finding.
   - Filters: level {level} and more severe, channel {channel} (Windows), provider "{provider}", event id "{event_id}" (Windows), text "{text}" (case ignored); an empty filter keeps everything.
-  - journal (Linux, WSL: the Linux VM), syslog (Linux with no journalctl; plain lines, the level from its words), unified-log (macOS), winevent (WSL: the Windows host; Windows): each reads the window since the last check, the interval plus 60 s. Drop a record whose time is at or before the newest record pushed from that source at the last check: the windows overlap by 60 s.
+  - journal (Linux, WSL: the Linux VM), syslog (Linux with no journalctl; the level from the words of each line), unified-log (macOS), winevent (WSL: the Windows host; Windows): each reads the window since the last check, the interval plus 60 s. The windows overlap by 60 s: drop a record whose time is before the newest record pushed from that source, and a record at that time that equals a pushed record (same time, src and msg); keep the other records of that same time. syslog reads the last lines of the files, not a window: its record's time is the line's own local time (no year in the classic format) or empty when the line has none; keep only the records in the window since the last check.
   - For each new record push one record to the log stream: level, src (provider or unit), msg, with the labels channel and id. Push one line to the events stream: the count of new records of each reader this check (0 when none). Push the counts table: count by provider and level of this check's new records.
-  - Investigate: since "{since}" to "{to}" (empty: no window). journal-investigate, syslog-investigate, unified-log-investigate and winevent-investigate read that window with the same filters, at most once an hour. At the first check where one is ok, push its records to the log stream and a counts table by provider and level of the whole window, then write a short summary: the first and last event, the top providers, the critical events. After that, push only its records that are new. A probe that waits for its approval: after the user approves it, run it once at once with monitor.sh probe --monitor LANE --name NAME-now --read "<its read>" --save, so the window is not left for an hour.
-  - On WSL the journal is the Linux VM and winevent the Windows host: name the reader in each record's labels. journald is often off in WSL (no systemd): its probe is then an error, n/a.
+  - Investigate: since "{since}" to "{to}" (empty: no window). journal-investigate, syslog-investigate, unified-log-investigate and winevent-investigate read that window with the same filters, at most once an hour. At the first check where one is ok, push its records to the log stream and a counts table by provider and level of the whole window, then write a short summary: the first and last event, the top providers, the critical events. syslog-investigate keeps only the records from {since} to {to} (local time of the line), as it reads the last lines of the files, not a window. After that, push only its records that are new. A probe that waits for its approval: after the user approves it, run it once at once with monitor.sh probe --monitor LANE --name NAME-now --read "<its read>" --save, so the window is not left for an hour.
+  - On WSL the journal is the Linux VM and winevent the Windows host: name the reader in each record's labels.
+  - journal-access (Linux, WSL): the count of the system journal's own entries (PID 1). journalctl prints nothing and exits 0 when it has no system journal (no systemd, often in WSL) or the user may not read it (not in adm or systemd-journal): when journal-access reads 0 or fails, push n/a: journal: the system journal is not readable (no systemd, or the user is not in adm or systemd-journal) for journal and journal-investigate, and never count their 0 events as a quiet log. A failed journal-access is that n/a, never a finding.
 findings: |
   - A critical event: one finding for each new critical event, with its time, src, id and message (tier user).
   - A burst: 10 or more new error or critical events of one provider in one check (tier user); raise it again only when a later check passes the last raised count plus 10.

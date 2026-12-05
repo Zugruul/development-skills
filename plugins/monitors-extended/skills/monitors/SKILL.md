@@ -46,7 +46,7 @@ bash "../../scripts/preset.sh" show NAME --repo "$(git rev-parse --show-toplevel
 
 When the user has a problem (an app or the system crashed, a service failed), `start monitor-system-logs` takes the problem window and a focus:
 
-- `since` and `to`: the window. ISO-8601 UTC, a time before now (`-2h`), or today's local `HH:MM`. Turn the user's words into these: "the app crashed around 14:05" gives `since=13:50 to=14:20`. An empty `to` reads up to a day after the start.
+- `since` and `to`: the window. ISO-8601 UTC, a time before now (`-2h`), or today's local `HH:MM`. Turn the user's words into these: "the app crashed around 14:05" gives `since=13:50 to=14:20`. A `to` given as `HH:MM` stays today, also when it is later than now; `since` is always in the past (an ISO `since` later than now is refused). An empty `to` reads up to a day after the start.
 - The focus: `provider` (a systemd unit or syslog identifier on Linux, a subsystem or process on macOS, a Windows provider), `text` (a regex the message matches, case ignored), `event_id` (Windows), `channel` (Windows log names), `level` (default `error`: error and critical).
 
 For example: `start monitor-system-logs since=13:50 to=14:20 provider=app.service text=crash`. On Windows or WSL: `start monitor-system-logs since=-1h provider="Application Error" event_id=1000`. The first check reads that window once (the `-investigate` probes) and pushes it: the events to the log stream and a counts table by provider and level, with a short summary. Then the lane keeps monitoring with the same focused filter. Without `since` the lane only monitors, with the default of error and critical events. Each reader needs the user's approval once (step 8); a log that cannot be read gives `n/a: <why>`.
