@@ -41,8 +41,8 @@
 #       <lane folder>/reads/M/<name>.txt (the one before it kept as <name>.1.txt; a file at most
 #       256 KiB, its top kept; the folder at most 4 MiB, the oldest files go first); the line then
 #       carries saved {path, bytes, sha256[, cut, read_bytes]} and the evidence only names the file.
-#       With no parse the value of a cmd:, file: or panel: read is the sha256; http:, lane: and pr:
-#       keep their status or state. <name> is the probe name as a slug, with the checksum of the name
+#       With no parse the value of a cmd:, file: or panel: read is the sha256; http:, lane:, pr: and graph:
+#       keep their own value (status, state, the health object). <name> is the probe name as a slug, with the checksum of the name
 #       added when the name is not its own slug. Exit 0 every probe ok, 1 one failed or erred, 6 one
 #       refused or needs approval.
 #   monitor.sh guard --cmd CMD      the read-only guard's verdict on a command, never run: ALLOWED
