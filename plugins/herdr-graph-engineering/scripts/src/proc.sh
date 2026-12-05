@@ -34,8 +34,9 @@ run_limit() {
     "$@" &
     pid=$!
     # exit 9 only when the sleep ran out and the watchdog stopped CMD: a watchdog stopped by the
-    # caller exits by its signal
-    ( sleep "$lim" && kill_tree "$pid" && exit 9 ) &
+    # caller exits by its signal. Its stderr goes nowhere: a stopped sleep is reported there
+    # ("Terminated") when the subshell runs between kill_tree's two kills
+    ( sleep "$lim" && kill_tree "$pid" && exit 9 ) 2>/dev/null &
     dog=$!
     wait "$pid"; rc=$?
     kill_tree "$dog"
