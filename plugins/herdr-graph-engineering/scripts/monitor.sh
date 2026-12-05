@@ -29,7 +29,8 @@
 #       cached]}; state ok, fail, error, refused or needs-approval. --monitor M without --read: the
 #       probes of M's probes file (input probes, else <lane folder>/reports/M-probes.yaml), each
 #       recorded in M's status file. A probe = read (cmd:, http: [GET|HEAD], file:, lane:, pr:, mcp:,
-#       page:, panel: the graph panel's screen, its pane found at read time), parse (exit, regex:RE, jq:PATH, json:PATH, text:STR, judge; default the output, the
+#       page:, panel: the graph panel's screen, its pane found at read time, graph: health the
+#       engine's health as one stable JSON object, version 1: references/monitor.md), parse (exit, regex:RE, jq:PATH, json:PATH, text:STR, judge; default the output, the
 #       HTTP status, the lane or PR state), test (== != < > <= >= contains matches exists, count OP N).
 #       Every read passes the read-only guard first (src/probe.sh); a production target (production:
 #       true, or a host on browser-forbid) needs production_ok, the user's words. Each probe stops at
@@ -118,6 +119,8 @@ epoch_guard
 . "$HERE/src/afk.sh"
 # shellcheck source=src/stream.sh
 . "$HERE/src/stream.sh"
+# shellcheck source=src/health.sh
+. "$HERE/src/health.sh"
 
 USAGE="monitor.sh check|sweep|until|targets|probe|guard|allow|mask|push|streams|finding raise|route|ack|clear|tell|inbox|status|report-now|findings|stop|restart|close [--repo DIR] [--monitor M] ..."
 cmd="${1:-}"
@@ -500,7 +503,7 @@ probe_one() {
     case "$every" in '' | *[!0-9]*) every=30 ;; esac
     [ "$every" -ge "${HERDR_GRAPH_PROBE_MIN:-10}" ] || every="${HERDR_GRAPH_PROBE_MIN:-10}"
     kind="${pr%%:*}" arg="$(printf '%s' "${pr#*:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-    [ "$kind" != "$pr" ] || { probe_line "$s" "" error "no read kind: write cmd:, http:, file:, lane:, pr:, mcp:, page: or panel:"; return; }
+    [ "$kind" != "$pr" ] || { probe_line "$s" "" error "no read kind: write cmd:, http:, file:, lane:, pr:, mcp:, page:, panel: or graph: health"; return; }
     # a production target needs the user's words (production: true, or a host on browser-forbid)
     url="$(url_of "$arg")"
     why=""
@@ -587,7 +590,12 @@ printf "%s" "${PIPESTATUS[*]}" >"$1"' probe "$tmp.rc"; rc=$?
             probe_limited "$lim" "$tmp" hx pane read "$pid" --lines "$(printf '%s' "$pl" | probe_panel_rows "$pid")"; rc=$?
             txt="$(cat "$tmp")"
             [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ] || { rm -f "$tmp"; probe_line "$s" "" error "herdr pane read $pid failed (exit $rc): $(printf '%s' "$txt" | tail -n 3)"; return; } ;;
-        *) rm -f "$tmp"; probe_line "$s" "" error "unknown read kind $kind: write cmd:, http:, file:, lane:, pr:, mcp:, page: or panel:"; return ;;
+        graph)
+            # the engine's health as one stable JSON object (src/health.sh): no path, no command
+            probe_graph_kind "$arg" || { rm -f "$tmp"; probe_line "$s" "" refused "REFUSED $pr: $PROBE_WHY"; return; }
+            txt="$(graph_health_json "$repo")" || { rm -f "$tmp"; probe_line "$s" "" error "graph: health could not be read for $repo"; return; }
+            val="$txt" ;;
+        *) rm -f "$tmp"; probe_line "$s" "" error "unknown read kind $kind: write cmd:, http:, file:, lane:, pr:, mcp:, page:, panel: or graph: health"; return ;;
     esac
     if [ "$mustrun" -eq 0 ]; then
         if [ -n "$observed" ]; then txt="$(head -c 1000000 "$observed" 2>/dev/null)" || { rm -f "$tmp"; die "no such file: --observed $observed" 2; }; fi
@@ -673,6 +681,13 @@ do_probe() {
 
 do_guard() {
     [ "${#cmds[@]}" -eq 1 ] || usage "monitor.sh guard --cmd CMD [--repo DIR]"
+    case "${cmds[0]}" in
+        graph:*)
+            local g
+            g="$(printf '%s' "${cmds[0]#graph:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+            if probe_graph_kind "$g"; then printf 'ALLOWED graph: %s\n' "$g"; return 0; fi
+            printf 'REFUSED %s: %s\n' "$(mask_text "${cmds[0]}")" "$PROBE_WHY"; return 6 ;;
+    esac
     probe_guard "${cmds[0]}" "$repo"
 }
 
@@ -689,6 +704,10 @@ do_allow() {
         panel:*)
             probe_panel_kind "$(printf '%s' "${c#panel:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" || die "$(mask_text "REFUSED $c: $PROBE_WHY"); never approved" 6
             c="panel:" ;;
+        graph:*)
+            c="$(printf '%s' "${c#graph:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+            probe_graph_kind "$c" || die "$(mask_text "REFUSED graph: $c: $PROBE_WHY"); never approved" 6
+            printf 'ALLOWED graph: %s: a read of the engine health needs no rule\n' "$c"; return 0 ;;
         *)
             out="$(probe_guard "$c" "$repo" no-approvals)"; ec=$?
             [ "$ec" -ne 6 ] || die "$out; a refused command is never approved" 6
