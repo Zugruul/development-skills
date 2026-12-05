@@ -152,22 +152,71 @@ case "$cmd" in
             open)
                 ep="$(opt --entrypoint "$@")" target="$(opt --target-pane "$@")"
                 [ "$(st | jq -r '.plugin_open // "ok"')" = "fail" ] && fail plugin_pane_open_failed
-                # The new pane joins pane_list in the target's tab, untitled (its title comes later).
-                save "$(st | jq -c --arg e "$ep" --arg t "$target" '
+                # every --env NAME=VALUE of the call, as an object (the data pane's DATA_* values)
+                envs="$(a=("$@"); for ((i = 0; i < ${#a[@]}; i++)); do [ "${a[i]}" = --env ] && printf '%s\n' "${a[i + 1]:-}"; done |
+                    jq -Rsc 'split("\n") | map(select(. != "") | capture("^(?<k>[^=]*)=(?<v>.*)$")) | map({(.k): .v}) | add // {}')"
+                # The new pane joins pane_list in the target's tab, untitled (its title comes later). The
+                # data pane (entrypoint data, a split) and its popup (data-popup) get their own ids
+                # (state.data_pane_id, state.popup_pane_id) and terminal ids, labelled "Data"; the data
+                # split also splits the graph pane's area 50/50 in state.lay (see "pane layout").
+                save "$(st | jq -c --arg e "$ep" --arg t "$target" --argjson env "$envs" '
                     ([(.pane_list // [])[] | select(.pane_id == $t)][0].tab_id // ([(.agents // {})[] | select(.pane_id == $t)][0].tab_id) // "w1:t1") as $tab
-                    | .opened += [{entrypoint: $e, target: $t}]
-                    | if $e == "panel" then .pane_list = ((.pane_list // []) + [{pane_id: "w9:p9", tab_id: $tab}]) else . end')"
-                ok "$(jq -cn --arg e "$ep" '{type: "plugin_pane_opened", plugin_pane: {entrypoint: $e, pane: {pane_id: "w9:p9"}}}')" ;;
+                    | ((.data_opens // 0) + 1) as $n | .data_opens = (if $e == "data" or $e == "data-popup" then $n else (.data_opens // 0) end)
+                    | .opened += [{entrypoint: $e, target: $t, env: $env}]
+                    | if $e == "panel" then .pane_list = ((.pane_list // []) + [{pane_id: "w9:p9", tab_id: $tab}])
+                      elif $e == "data" then .pane_list = ((.pane_list // []) + [{pane_id: (.data_pane_id // "w1:p7"), tab_id: $tab, label: "Data", terminal_id: "term_d\($n)"}])
+                        | (if .lay != null then .lay.r1 = 0.5 | .lay.data = (.data_pane_id // "w1:p7") else . end)
+                      elif $e == "data-popup" then .pane_list = ((.pane_list // []) + [{pane_id: (.popup_pane_id // "w1:p8"), tab_id: $tab, label: "Data", terminal_id: "term_d\($n)"}])
+                      else . end')"
+                ok "$(st | jq -c --arg e "$ep" '
+                    if $e == "data" then {pane_id: (.data_pane_id // "w1:p7"), terminal_id: "term_d\(.data_opens)", label: "Data"}
+                    elif $e == "data-popup" then {pane_id: (.popup_pane_id // "w1:p8"), terminal_id: "term_d\(.data_opens)", label: "Data"}
+                    else {pane_id: "w9:p9"} end
+                    | {type: "plugin_pane_opened", plugin_pane: {entrypoint: $e, pane: .}}')" ;;
             close)
-                save "$(st | jq -c --arg p "${4:-}" '.closed += [$p] | .pane_list |= map(select(.pane_id != $p))')"
+                # state.plugin_close_fail lists panes that are no plugin pane any more (a restored shell)
+                st | jq -e --arg p "${4:-}" 'any((.plugin_close_fail // [])[]; . == $p)' >/dev/null && fail plugin_pane_not_found "plugin pane not found"
+                save "$(st | jq -c --arg p "${4:-}" '.closed += [$p] | .pane_list |= map(select(.pane_id != $p))
+                    | if .lay != null and .lay.data == $p then .lay.r1 = null | .lay.data = null else . end')"
                 ok '{"type":"plugin_pane_closed"}' ;;
         esac ;;
     "pane close")
         # closes the pane with the agent in it. state.pane_close = "fail" refuses.
         [ "$(st | jq -r '.pane_close // "ok"')" = ok ] || fail pane_close_failed "refused"
-        save "$(st | jq -c --arg p "${3:-}" '.panes_closed += [$p] | .agents |= with_entries(select(.value.pane_id != $p))')"
+        # a pane labelled "Data" (a stale data pane shell) also leaves pane_list
+        save "$(st | jq -c --arg p "${3:-}" '.panes_closed += [$p] | .agents |= with_entries(select(.value.pane_id != $p))
+            | .pane_list = [(.pane_list // [])[] | select(.pane_id != $p or (.label // "") != "Data")]
+            | if .lay != null and .lay.data == $p then .lay.r1 = null | .lay.data = null else . end')"
         ok '{"type":"pane_closed"}' ;;
-    "pane list") ok "$(st | jq -c '{panes: (.pane_list // [])}')" ;;
+    "pane list")
+        [ "$(st | jq -r '.pane_list_fail // false')" != true ] || fail pane_list_failed "refused"
+        # state.late_panes join the list from epoch second state.late_at on (panes Herdr restores late)
+        ok "$(st | jq -c --argjson now "$(date +%s)" '{panes: ((.pane_list // []) + (if (.late_at // 0) <= $now then (.late_panes // []) else [] end))}')" ;;
+    "pane layout")
+        # state.lay = {W, r0, r1, work, graph, data}: one row work | graph [| data]; the outer split
+        # (split_0_root, ratio r0) over W columns, the inner split (split_1_1, ratio r1) over the
+        # graph's area while a data pane is open. Widths round half up, as Herdr's layout does.
+        st | jq -e '.lay != null' >/dev/null || fail layout_unavailable "no layout"
+        ok "$(st | jq -c 'def r: . + 0.5 | floor; .lay as $l | ($l.W * $l.r0 | r) as $wk | ($l.W - $wk) as $g
+            | (if $l.r1 == null then $g else ($g * $l.r1 | r) end) as $gw
+            | {type: "pane_layout", layout: {area: {x: 0, y: 0, width: $l.W, height: 59}, tab_id: "w1:t1", zoomed: false,
+                panes: ([{pane_id: $l.work, rect: {x: 0, y: 0, width: $wk, height: 59}}, {pane_id: $l.graph, rect: {x: $wk, y: 0, width: $gw, height: 59}}]
+                    + (if $l.r1 == null then [] else [{pane_id: $l.data, rect: {x: ($wk + $gw), y: 0, width: ($g - $gw), height: 59}}] end)),
+                splits: ([{id: "split_0_root", direction: "right", ratio: $l.r0, rect: {x: 0, y: 0, width: $l.W, height: 59}}]
+                    + (if $l.r1 == null then [] else [{id: "split_1_1", direction: "right", ratio: $l.r1, rect: {x: $wk, y: 0, width: $g, height: 59}}] end))}}')" ;;
+    "pane resize")
+        # The divider on --direction's side of --pane moves (else the one on its other side), by
+        # --amount (sign ignored, at most 0.5, default 0.05), the ratio kept in [0.1, 0.9]; left
+        # lowers the ratio, right raises it (the spike's table). state.resize_frozen: nothing moves.
+        p="$(opt --pane "$@")" dir="$(opt --direction "$@")" amt="$(opt --amount "$@" || echo 0.05)"
+        save "$(st | jq -c --arg p "$p" --arg d "$dir" --arg a "$amt" '.resizes += [{pane: $p, direction: $d, amount: ($a | tonumber)}]')"
+        st | jq -c --arg p "$p" --arg d "$dir" --argjson a "$amt" '
+            .lay as $l | (if $p == $l.data then "r1" elif $p == $l.graph and $d == "right" and $l.r1 != null then "r1" else "r0" end) as $k
+            | ([($a | fabs), 0.5] | min) as $m | ($l[$k] + (if $d == "left" then -$m else $m end)) as $v
+            | ([[$v, 0.1] | max, 0.9] | min) as $n | ((.resize_frozen // false) or $n == $l[$k]) as $same
+            | {k: $k, n: (if $same then $l[$k] else $n end), changed: ($same | not)}' >"$d/resize.json"
+        save "$(st | jq -c --slurpfile r "$d/resize.json" '.lay[$r[0].k] = $r[0].n')"
+        ok "$(jq -c --argjson c "$(jq -c '.changed' "$d/resize.json")" '{type: "pane_resized", resize: {changed: $c, layout: .result.layout}}' <<<"$("$0" pane layout)")" ;;
     "pane get")
         # state.panes_gone lists panes that answer pane_not_found
         st | jq -e --arg p "$3" 'any((.panes_gone // [])[]; . == $p)' >/dev/null && fail pane_not_found "pane $3 not found"

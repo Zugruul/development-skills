@@ -1,0 +1,121 @@
+// The data pane's selection (plan section 1, "Selection: each data pane follows its own graph panel"):
+// each graph panel writes data-select/<its pane id>.json; each data pane follows only its own file.
+import assert from 'node:assert/strict';
+import {existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {test} from 'node:test';
+import {readSelection, selectDir, SelectionWriter, SelectSource, writeSelection, type Selection} from '../src/source/select-source.js';
+import {uiStatePath, writeGraphView, writeMapLayout} from '../src/source/ui-state.js';
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const scratch = (): string => mkdtempSync(join(tmpdir(), 'data-select-'));
+
+async function until<T>(get: () => T, ok: (v: T) => boolean, ms: number): Promise<T> {
+  const t0 = Date.now();
+  for (;;) {
+    const v = get();
+    if (ok(v)) return v;
+    if (Date.now() - t0 > ms) throw new Error(`not within ${ms} ms: ${JSON.stringify(v)}`);
+    await sleep(20);
+  }
+}
+
+test('the selection folder is under the state folder; a file holds repository, lane, time and the lane order', () => {
+  const base = scratch();
+  try {
+    const dir = selectDir({XDG_STATE_HOME: base});
+    assert.equal(dir, join(base, 'herdr-graph', 'data-select'));
+    writeSelection(dir, 'w1:p2', {repo: '/r/a/.git', lane: 'mon', lanes: ['mon', 'mon-b']});
+    const s = readSelection(join(dir, 'w1:p2.json'));
+    assert.equal(s?.repo, '/r/a/.git');
+    assert.equal(s?.lane, 'mon');
+    assert.deepEqual(s?.lanes, ['mon', 'mon-b']);
+    assert.match(s?.at ?? '', /^\d{4}-\d\d-\d\dT/);
+    assert.equal(readSelection(join(dir, 'missing.json')), null, 'a missing file: no selection');
+    writeFileSync(join(dir, 'bad.json'), '{"repo": 1');
+    assert.equal(readSelection(join(dir, 'bad.json')), null, 'a broken file: no selection');
+    writeFileSync(join(dir, 'big.json'), JSON.stringify({repo: '/r', lane: 'x'.repeat(5000)}));
+    assert.equal(readSelection(join(dir, 'big.json')), null, 'over 4 KiB: no selection');
+  } finally { rmSync(base, {recursive: true, force: true}); }
+});
+
+for (const watch of [true, false]) {
+  test(`two graph panels in two tabs write two files; each data pane follows only its own (${watch ? 'watching' : 'poll only'})`, async () => {
+    const dir = join(scratch(), 'data-select');
+    const a = new SelectSource(dir, 'w1:p2', {watch, pollMs: 200});
+    const b = new SelectSource(dir, 'w2:p2', {watch, pollMs: 200});
+    const seenA: Selection[] = [];
+    const seenB: Selection[] = [];
+    a.start((s) => { if (s) seenA.push(s); });
+    b.start((s) => { if (s) seenB.push(s); });
+    try {
+      writeSelection(dir, 'w1:p2', {repo: '/r/a/.git', lane: 'mon-a'});
+      await until(() => seenA.length, (n) => n === 1, 1500);
+      assert.equal(seenB.length, 0, 'the other data pane does not move');
+      writeSelection(dir, 'w2:p2', {repo: '/r/b/.git', lane: 'mon-a'});
+      await until(() => seenB.length, (n) => n === 1, 1500);
+      assert.equal(seenA.length, 1);
+      assert.deepEqual([seenA[0]?.repo, seenB[0]?.repo], ['/r/a/.git', '/r/b/.git'], 'two repositories with the same lane name stay apart');
+      writeSelection(dir, 'w1:p2', {repo: '/r/a/.git', lane: 'mon-c'});
+      await until(() => a.current()?.lane, (l) => l === 'mon-c', 1500);
+      assert.equal(b.current()?.lane, 'mon-a');
+    } finally {
+      a.stop();
+      b.stop();
+      rmSync(join(dir, '..'), {recursive: true, force: true});
+    }
+  });
+}
+
+test('the graph panel writes only when the selected row changes to a monitor lane, at most once in 200 ms', async () => {
+  const dir = join(scratch(), 'data-select');
+  const w = new SelectionWriter(dir, 'w1:p2', 200);
+  const file = join(dir, 'w1:p2.json');
+  try {
+    w.select(null);
+    assert.equal(existsSync(file), false, 'no monitor lane: no file');
+    w.select({repo: '/r/a/.git', lane: 'mon'});
+    assert.equal(readSelection(file)?.lane, 'mon', 'the first change is written at once');
+    const first = statSync(file).mtimeMs;
+    w.select({repo: '/r/a/.git', lane: 'mon'});
+    w.select(null);
+    assert.equal(statSync(file).mtimeMs, first, 'the same lane, or a row that is no monitor: no write');
+    w.select({repo: '/r/a/.git', lane: 'mon-b'});
+    w.select({repo: '/r/a/.git', lane: 'mon-c'});
+    assert.equal(readSelection(file)?.lane, 'mon', 'two changes within 200 ms: not written yet');
+    await sleep(300);
+    assert.equal(readSelection(file)?.lane, 'mon-c', 'then the last one is written once');
+  } finally {
+    w.stop();
+    rmSync(join(dir, '..'), {recursive: true, force: true});
+  }
+});
+
+test('a graph panel without a pane id writes no selection file', () => {
+  const dir = join(scratch(), 'data-select');
+  try {
+    const w = new SelectionWriter(dir, '', 200);
+    w.select({repo: '/r/a/.git', lane: 'mon'});
+    assert.equal(existsSync(dir), false);
+    w.stop();
+  } finally { rmSync(join(dir, '..'), {recursive: true, force: true}); }
+});
+
+test('the graph view (t) and the map layout leave the selection as it was; the selection never touches panel-ui.json', () => {
+  const base = scratch();
+  try {
+    const env = {XDG_STATE_HOME: base};
+    const dir = selectDir(env);
+    const ui = uiStatePath(env);
+    writeSelection(dir, 'w1:p2', {repo: '/r/a/.git', lane: 'mon'});
+    assert.equal(existsSync(ui), false, 'a selection write creates no panel-ui.json');
+    const sel = readFileSync(join(dir, 'w1:p2.json'), 'utf8');
+    writeGraphView(ui, 'time');
+    writeMapLayout(ui, 'wide');
+    assert.equal(readFileSync(join(dir, 'w1:p2.json'), 'utf8'), sel, 'the selection file is unchanged');
+    const before = readFileSync(ui, 'utf8');
+    writeSelection(dir, 'w1:p2', {repo: '/r/a/.git', lane: 'mon-b'});
+    assert.equal(readFileSync(ui, 'utf8'), before, 'panel-ui.json is unchanged');
+  } finally { rmSync(base, {recursive: true, force: true}); }
+});
