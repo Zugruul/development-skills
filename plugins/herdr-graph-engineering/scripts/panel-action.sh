@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # panel-action.sh -- the Herdr plugin's actions and hooks (see herdr-plugin.toml).
-# Usage: panel-action.sh toggle | refresh | next-needs-me | open-link | restore | worktree-removed
+# Usage: panel-action.sh toggle | restart | refresh | next-needs-me | open-link | restore | worktree-removed
 #   toggle           close the graph panel in this tab, or open it to the right of the orchestrator
+#   restart          (after a plugin update) replace each open panel with a new one in its place: the
+#                    new panel opens split from the old one, then the old one closes; no panel open
+#                    stays none, and an old panel stays when the new one cannot open. One locked run:
+#                    two toggles race, as the action call returns before the action ran
 #   refresh          ask the engine loop for new facts and a tick (ghfacts.sh request, honoured within
 #                    5 s); it sends no key to a panel pane: the Ink panel watches view.json
 #   next-needs-me    focus the next agent that waits on the user
@@ -151,6 +155,16 @@ toggle)
         open_panel "$target"
         echo "PANEL OPEN"
     fi ;;
+restart)
+    take_lock
+    n=0
+    for p in $(panels); do
+        (open_panel "$p") >&2 || continue # it dies when the open fails: the old panel stays
+        hx plugin pane close "$p" >/dev/null 2>&1
+        forget "$p"
+        n=$((n + 1))
+    done
+    echo "PANEL RESTARTED $n" ;;
 refresh)
     # a refresh request for the loop: within 5 s it refreshes the GitHub facts (15 s gap, never in
     # backoff) and runs a tick; the panel watches view.json and redraws by itself, so no key is sent

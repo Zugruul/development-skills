@@ -28,7 +28,7 @@ for e in answer viewer; do
     check "the $e popup is a popup" "popup" "$(jq -r --arg e "$e" '.panes[] | select(.id == $e) | .placement' <<<"$mj")"
 done
 check "the popups: no detail popup, the view replaced it" "answer panel viewer" "$(jq -r '[.panes[].id] | sort | join(" ")' <<<"$mj")"
-check "the actions" "next-needs-me open-link refresh toggle" "$(jq -r '[.actions[].id] | sort | join(" ")' <<<"$mj")"
+check "the actions" "next-needs-me open-link refresh restart toggle" "$(jq -r '[.actions[].id] | sort | join(" ")' <<<"$mj")"
 check "restore runs at startup" "restore" "$(jq -r '.startup[0].command | join(" ")' <<<"$mj")"
 check "a removed worktree closes its lane" "worktree.removed" "$(jq -r '.events[0].on' <<<"$mj")"
 check "the manifest version matches the plugin" "$(jq -r .version "$PLUGIN/.claude-plugin/plugin.json")" "$(jq -r .version <<<"$mj")"
@@ -55,6 +55,18 @@ pst '{"pane_list":[{"pane_id":"w1:p5","tab_id":"w1:t1","terminal_title_stripped"
 out="$(P_TAB=w1:t1 pg panel-action toggle)"
 check "toggle closes the panel in this tab" "PANEL CLOSED" "$out"
 check "only this tab's panel is closed" '["w1:p5"]' "$(jq -c .closed "$P_TMP/state.json")"
+# restart (after a plugin update): the panel stays open, in its place; no panel stays none
+pst '{"pane_list":[{"pane_id":"w1:p5","tab_id":"w1:t1","terminal_title_stripped":"herdr-graph-panel"}]}'
+out="$(pg panel-action restart 2>&1)"
+check "restart replaces the open panel" "PANEL RESTARTED 1" "$out"
+check "the new panel opens split from the old one" '["w1:p5"]' "$(jq -c '[.opened[].target]' "$P_TMP/state.json")"
+check "then the old one closes" '["w1:p5"]' "$(jq -c .closed "$P_TMP/state.json")"
+pst '{"plugin_open":"fail","pane_list":[{"pane_id":"w1:p5","tab_id":"w1:t1","terminal_title_stripped":"herdr-graph-panel"}]}'
+pg panel-action restart >/dev/null 2>&1
+check "a new panel that cannot open: the old one stays open" "null" "$(jq -c .closed "$P_TMP/state.json")"
+pst '{"pane_list":[{"pane_id":"w1:p2","tab_id":"w1:t1","terminal_title_stripped":"zsh"}]}'
+check "restart with no panel open opens none" "PANEL RESTARTED 0" "$(pg panel-action restart 2>&1)"
+check "and closes nothing" "null null" "$(jq -c '.opened, .closed' "$P_TMP/state.json" | tr '\n' ' ' | sed 's/ $//')"
 pst '{"pane_list":[{"pane_id":"w1:p5","tab_id":"w1:t1","terminal_title_stripped":"herdr-graph-panel"},{"pane_id":"w1:p2","tab_id":"w1:t1","terminal_title_stripped":"zsh"}]}'
 pg panel-action refresh >/dev/null
 check "refresh sends no key to a panel pane (the Ink panel watches view.json)" "null" "$(jq -c .sent "$P_TMP/state.json")"

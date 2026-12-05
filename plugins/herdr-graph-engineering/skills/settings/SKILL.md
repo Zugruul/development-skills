@@ -77,7 +77,7 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 | Tier 1: alone, recorded | Condition (class) |
 | --- | --- |
 | Start a ready node | a gate too (`gate.sh --detach`, the approved command), at once; for an agent the standing kind, else the recommended one, both within `preferred-agents`; a review never by the implementer's kind while another kind is allowed. A new worktree only under a standing worktree approval (`start-node`) |
-| Retry | only through `lane.sh retry`, within its maximum (`retry`) |
+| Retry | only through `lane.sh retry`, within its maximum (`retry`). A failure that looks flaky is a retry of the gate node too: never run tests, gates, builds or package managers in a lane checkout yourself (the orchestrate skill, rule 9) |
 | Check and record a result | only after the evidence checks of the orchestrate skill pass (`record-result`) |
 | Answer a lane agent's question | only when the answer follows directly from the user's recorded words (idea, note, answer) or a standing answer; quote them in `--source` (`answer`). No quote: it waits |
 | Prompt a stopped agent to finish | once per run (`prompt-finish`) |

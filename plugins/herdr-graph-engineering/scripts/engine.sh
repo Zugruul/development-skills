@@ -55,7 +55,8 @@
 #       plugin runs it: every tick records its scripts folder in the state folder's `copies`, and a
 #       loop whose copy was removed, or that a newer copy's tick or --ensure asks to (loop.restart,
 #       naming that copy), hands over to the newest copy known, or ends and frees the lock when none
-#       is left. loop.log says which copy started and who asked. Each child runs under a watchdog
+#       is left. A copy in a linked git worktree (a lane's checkout) is never recorded or chosen, and a
+#       loop that runs from one hands over at the next --ensure, tick or owner check. loop.log says which copy started and who asked. Each child runs under a watchdog
 #       (no timeout(1) on macOS): herdr agent list HERDR_GRAPH_LOOP_HERDR_LIMIT s (10), ghfacts.sh
 #       HERDR_GRAPH_LOOP_GH_LIMIT s (60), a tick its budget plus the lane budget plus 30 s
 #       (HERDR_GRAPH_LOOP_TICK_LIMIT); past it the child and its processes are stopped, one line in
@@ -1737,12 +1738,33 @@ loop_lock() {
 # not sit side by side, so newest_scripts alone cannot compare them. Every tick and every loop
 # records its scripts folder in the state folder's file `copies` (one line each, builtins), and the
 # loop runs the newest of them (loop_newest): a loop of an older copy, or of a copy that was removed,
-# hands over. Equal versions keep the running loop.
+# hands over. Equal versions keep the running loop. A copy in a linked git worktree (a lane's
+# checkout: its .git is a file that names a worktrees folder) is never recorded or chosen: its
+# branch may hold a bumped version or code not merged yet (copy_linked). Only an installed copy and
+# the primary checkout count.
 LOOP_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
 
-# copies_note: record this copy's scripts folder in the state folder's `copies`, once
+# copy_linked DIR: 0 when DIR is inside a linked git worktree: the nearest .git above it is a file
+# whose gitdir names a worktrees folder (builtins only; a submodule's .git file names modules)
+copy_linked() {
+    local d="$1" l=""
+    while [ -n "$d" ] && [ "$d" != / ]; do
+        if [ -f "$d/.git" ]; then
+            { read -r l <"$d/.git"; } 2>/dev/null
+            case "$l" in gitdir:*/worktrees/*) return 0 ;; esac
+            return 1
+        fi
+        [ ! -e "$d/.git" ] || return 1
+        d="${d%/*}"
+    done
+    return 1
+}
+
+# copies_note: record this copy's scripts folder in the state folder's `copies`, once (never a
+# linked worktree's)
 copies_note() {
     local f="$LOOP_STATE_DIR/copies" l
+    ! copy_linked "$HERE" || return 0
     [ -d "$LOOP_STATE_DIR" ] || mkdir -p "$LOOP_STATE_DIR" 2>/dev/null || return 0
     if [ -f "$f" ]; then
         while IFS= read -r l; do [ "$l" != "$HERE" ] || return 0; done <"$f"
@@ -1757,8 +1779,8 @@ copy_version() { jq -r '.version // ""' "$1/../.claude-plugin/plugin.json" 2>/de
 # loop_newest [SCRIPTS-DIR]...: the scripts folder of the newest copy known: the ones given first
 # (a copy that asked), this one, the copies in `copies`, and each one's newest sibling
 # (newest_scripts: a client's cache keeps one folder per version). The first of equal versions wins.
-# A copy without engine.sh does not count; with none left, it prints nothing. Missing copies are
-# dropped from `copies`.
+# A copy in a linked worktree (copy_linked) and a copy without engine.sh do not count; with none
+# left, it prints nothing. Missing copies are dropped from `copies`.
 loop_newest() {
     local best="" bestv="" c n v seen=$'\n' gone=0
     while IFS= read -r c; do
@@ -1768,7 +1790,7 @@ loop_newest() {
         for c in "$c" "$n"; do
             case "$seen" in *$'\n'"$c"$'\n'*) continue ;; esac
             seen="$seen$c"$'\n'
-            [ -f "$c/engine.sh" ] || continue
+            [ -f "$c/engine.sh" ] && ! copy_linked "$c" || continue
             v="$(copy_version "$c")"
             [ -n "$v" ] || continue
             if [ -z "$best" ] || version_gt "$v" "$bestv"; then best="$c" bestv="$v"; fi
@@ -1810,6 +1832,8 @@ loop_restart() {
     if [ -z "$want" ] && [ -f "$LOOP_STATE_DIR/loop.restart" ]; then { read -r want <"$LOOP_STATE_DIR/loop.restart"; } 2>/dev/null; fi
     rm -f "$LOOP_STATE_DIR/loop.restart"
     s="$(loop_newest ${want:+"$want"})"
+    # no other copy to run, but its own is still there (a linked worktree's loop): it starts again
+    [ -n "$s" ] || [ ! -f "$HERE/engine.sh" ] || s="$HERE"
     loop_end "$pidf"
     loop_unlock "$LOOP_STATE_DIR"
     if [ -z "$s" ]; then
@@ -1830,6 +1854,11 @@ loop_owner_ok() {
     [ "$SECONDS" -ge "${LOOP_OWNER_NEXT:-0}" ] || return 0
     LOOP_OWNER_NEXT=$((SECONDS + LOOP_OWNER_EVERY))
     t="$(loop_newest)"
+    if [ -n "$t" ] && [ "$t" != "$HERE" ] && copy_linked "$HERE"; then
+        loop_log "it runs from a linked worktree ($HERE); hand over to $t"
+        LOOP_HANDOVER="$t"
+        return 1
+    fi
     if [ -n "$t" ] && [ "$t" != "$HERE" ] && version_gt "$(copy_version "$t")" "$LOOP_V"; then
         loop_log "a newer copy is known ($t, version $(copy_version "$t")); hand over"
         LOOP_HANDOVER="$t"
@@ -1841,7 +1870,14 @@ loop_owner_ok() {
 # loop_handover_ask: a tick of a newer copy than the running loop's (loop.version) asks the loop to
 # hand over (loop.restart with this copy's scripts folder): builtins and one jq
 loop_handover_ask() {
-    local lv="" mine
+    local lv="" mine code=""
+    ! copy_linked "$HERE" || return 0
+    # a loop that runs from a linked worktree hands over to any allowed copy
+    { read -r code <"$LOOP_STATE_DIR/loop.code"; } 2>/dev/null
+    if [ -n "$code" ] && [ "$code" != "$HERE" ] && [ ! -e "$LOOP_STATE_DIR/loop.restart" ] && copy_linked "$code"; then
+        printf "%s\n" "$HERE" >"$LOOP_STATE_DIR/loop.restart" 2>/dev/null
+        return 0
+    fi
     { read -r lv <"$LOOP_STATE_DIR/loop.version"; } 2>/dev/null
     [ -n "$lv" ] && [ ! -e "$LOOP_STATE_DIR/loop.restart" ] || return 0
     mine="$(copy_version "$HERE")"
@@ -1963,7 +1999,7 @@ loop() {
             code=""
             { read -r code <"$LOOP_STATE/loop.code"; } 2>/dev/null
             tv="$(copy_version "$target")"
-            if [ -n "$code" ] && [ "$code" != "$target" ] && { [ ! -f "$code/engine.sh" ] || { [ -n "$tv" ] && version_gt "$tv" "$(copy_version "$code")"; }; }; then
+            if [ -n "$code" ] && [ "$code" != "$target" ] && { [ ! -f "$code/engine.sh" ] || { copy_linked "$code" && ! copy_linked "$target"; } || { [ -n "$tv" ] && version_gt "$tv" "$(copy_version "$code")"; }; }; then
                 printf '%s\n' "$target" >"$LOOP_STATE/loop.restart"
                 echo "LOOP RUNNING ${p:-?}: asked it to hand over to $target (version $tv)"
                 return 0

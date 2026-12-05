@@ -22,6 +22,8 @@ import {MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
 import {createPointer, pointerEnabled, type Pointer} from '../input/pointer.js';
 import type {Effects} from '../source/effects.js';
 import {resolveRealPaths} from '../source/real-paths.js';
+import {nodeFiles} from '../source/node-files.js';
+import type {NodeFile} from '../model/node-file.js';
 import type {ViewSource} from '../source/view-source.js';
 import type {Intent} from '../state/intent.js';
 import {contextFor, stripRows, type Inputs} from '../state/context.js';
@@ -56,9 +58,11 @@ export interface AppProps {
   readonly eventsPath?: string | null;
   /** Its reader (its last bytes); one is made when not given. */
   readonly eventsReader?: ReportReader;
+  /** The files of a graph node (tests mock it); default source/node-files.ts. */
+  readonly filesOf?: (lane: Lane, node: string) => readonly NodeFile[];
 }
 
-export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports, eventsPath = null, eventsReader: givenEvents}: AppProps) {
+export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports, eventsPath = null, eventsReader: givenEvents, filesOf: givenFilesOf}: AppProps) {
   const size = useTermSize(fixedSize);
   const [snap, setSnap] = useState<ViewSnapshot>(() => source.current());
   useEffect(() => source.subscribe((s) => { noteCause('snapshot'); setSnap(s); }), [source]);
@@ -82,7 +86,19 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   // What the store needs on every intent, kept current without a render.
   const rowsFor = useMemo(() => createRowsCache(), []);
   const lanes = useMemo(() => new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), [snap]);
-  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor, report, real, events: eventLog};
+  // the graph tab's node files: looked up once per snapshot and node, never on each key (a stat on a slow
+  // disk costs); the same array while they stay the same, so the detail's lines stay cached
+  const filesCache = useRef(new Map<string, {snap: ViewSnapshot; files: readonly NodeFile[]}>());
+  const filesOf = useCallback((l: Lane, node: string): readonly NodeFile[] => {
+    const k = `${laneKey(l)}\n${node}`;
+    const prev = filesCache.current.get(k);
+    if (prev && prev.snap === snap) return prev.files;
+    const found = (givenFilesOf ?? nodeFiles)(l, node);
+    const files = prev && JSON.stringify(prev.files) === JSON.stringify(found) ? prev.files : found;
+    filesCache.current.set(k, {snap, files});
+    return files;
+  }, [givenFilesOf, snap]);
+  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor, report, real, events: eventLog, filesOf};
   const live = useRef(inputs);
   live.current = inputs;
 
@@ -192,7 +208,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   return (
     <Box ref={rootBox} flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
-      <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} />
+      <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} />
       <Footer width={size.columns - 2} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
         layoutMs={showTimings ? layoutMs : null} />
@@ -260,6 +276,7 @@ interface ListAreaProps {
   readonly peers: readonly Lane[];
   readonly report: ReportDoc | null;
   readonly events: ReportDoc | null;
+  readonly files?: readonly NodeFile[];
 }
 
 /**
@@ -267,7 +284,7 @@ interface ListAreaProps {
  * preview) on the right. A narrow pane in the detail: the list on top, a
  * divider, the detail below, so the lanes stay in view.
  */
-function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, listHeight, peers, report, events}: ListAreaProps) {
+function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, listHeight, peers, report, events, files}: ListAreaProps) {
   const d = layout.detail;
   const open = state.mode === 'detail';
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
@@ -277,7 +294,7 @@ function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, 
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} mapLayout={state.mapLayout} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} real={real}
-    obsTab={state.obsTab} auditFilter={state.auditFilter} events={events} hoverLink={state.hoverLink} />;
+    obsTab={state.obsTab} auditFilter={state.auditFilter} events={events} hoverLink={state.hoverLink} {...(files ? {files} : {})} />;
   if (d && d.left > 0) {
     return (
       <Box flexDirection="row" height={listHeight}>
