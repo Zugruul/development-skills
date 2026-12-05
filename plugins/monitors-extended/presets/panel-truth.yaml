@@ -38,13 +38,10 @@ probes:
   - name: view-monitors
     read: "cmd: jq -r '.[] | select(.pattern == \"monitor\" and (.status // \"open\") == \"open\") | \"\\(.lane) open_findings=\\(.monitor.open_findings // 0)\"' '{gcd}/herdr-graph/view.json' | head -n 20 | cut -c1-300"
     stage: view
+  # graph: health (herdr-graph-engineering) gives the view age: no file layout in the probe
   - name: view-age
-    os: linux
-    read: "cmd: ls -la --time-style=+%s '{gcd}/herdr-graph' | grep -E ' view\\.json$'"
-    stage: view
-  - name: view-age
-    os: macos
-    read: "cmd: stat -f '%m %N' '{gcd}/herdr-graph/view.json'"
+    read: "graph: health"
+    parse: "jq:.view_age_s"
     stage: view
 checks: |
   Run monitor.sh probe on the probes file at each check. A probe line keeps only the last 20 lines of a read, so each panel: probe takes one fact with regex:.
@@ -54,7 +51,7 @@ checks: |
   - view-lanes: the open lanes (status open), with state, stuck mark and attention. For each one run one ad-hoc probe: monitor.sh probe --monitor THIS-LANE --name panel-lane-LANE --read "panel:" --parse "regex:(LANE[^[:cntrl:]]*)". A lane name is a slug and needs no escape. Give each ad-hoc probe its own --name: probes with one name share one cached line within its interval. When view-lanes prints 20 lines there may be more: read the rest with the same jq read and | tail -n +21 | head -n 20 as an ad-hoc probe.
   - view-nodes: each open lane's node chain with statuses. view-prs: each open lane's pull requests with number and state. view-monitors: each open monitor lane's open finding count.
   - view-groups: the lane count in each state, for the group headers.
-  - view-age: age = date -u +%s minus the epoch field of view.json (on macOS stat prints the epoch first); older than {view_max_min} min while the engine ticks is a finding.
+  - view-age: the view age in s (null when there is no view yet); older than {view_max_min} min while the engine ticks is a finding.
   Compare: every open lane appears once and in the right group; group counts and the header strip (view-groups); the NEEDS YOU count and items (attention of view-lanes); node chain and statuses (view-nodes); pull request number and state (view-prs); the MONITORING finding counts (view-monitors); the view and facts age (panel-age, view-age).
   Never run bash status.sh: the guard refuses it.
 findings: |
