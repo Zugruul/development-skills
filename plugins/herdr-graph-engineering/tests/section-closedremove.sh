@@ -297,3 +297,23 @@ printf '%s' '{"agents":{},"workspaces":[]}' >"$K_TMP/state.json"
 kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
 check_eq "no live orchestrator: an empty list" "[]" "$(jq -c '[.[] | select(.lane == "k4")][0].orchestrators' "$KDA/view.json")"
 printf '%s' "$KWS" >"$K_TMP/state.json"
+
+echo "== closedremove: the view's snapshot binds clear-closed =="
+ks clear --repo "$KA" >/dev/null
+kclose "$KA" v1 2026-11-06T10:00:00Z
+kclose "$KB" v2 2026-11-06T11:00:00Z
+kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
+kg engine tick --repo "$KB" --no-gh >/dev/null 2>&1
+# the panel's lines: every CLOSED lane of the views, root, lane and close id as view.json gives them
+vhash="$(jq -r '.[] | select(.section == "closed") | [.root, .lane, .close_id] | @tsv' "$KDA/view.json" "$KDB/view.json" | khash)"
+check "the view's hash is the script's hash" "TOTAL $(jq -s '[.[][] | select(.section == "closed")] | length' "$KDA/view.json" "$KDB/view.json") SNAPSHOT $vhash" "$(kcc --every-repo --all --dry-run)"
+# a lane that closes after the view, in the same second: not in the panel's hash
+kclose "$KB" v3 2026-11-06T11:00:00Z
+out="$(kcc --every-repo --all --expect-snapshot "$vhash" 2>&1)"; rc=$?
+check_rc "a lane closed after the view: exit 6" 6 "$rc"
+check "SNAPSHOT DIFFERS" "SNAPSHOT DIFFERS" "$out"
+kg engine tick --repo "$KB" --no-gh >/dev/null 2>&1
+vhash="$(jq -r '.[] | select(.section == "closed") | [.root, .lane, .close_id] | @tsv' "$KDA/view.json" "$KDB/view.json" | khash)"
+out="$(kcc --every-repo --all --expect-snapshot "$vhash" 2>&1)"; rc=$?
+check_rc "the view of now: the request clears" 0 "$rc"
+check "every CLOSED lane is cleared" "0" "$(kcount)"
