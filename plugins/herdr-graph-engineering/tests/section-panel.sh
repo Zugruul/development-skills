@@ -116,6 +116,18 @@ check "and opens the panel next to the orchestrator" '["w1:p1"]' "$(jq -c '[.ope
 pst "{\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},$USERS]}"
 P_TAB=w1:t1 pg panel-action toggle >/dev/null
 check "toggle never closes a user shell with only the label or only the cwd" "null" "$(jq -c .panes_closed "$P_TMP/state.json")"
+# case 6: the stale shell sits in an older copy of the plugin (an earlier update; a pruned copy
+# that no longer exists): it is still replaced, never left beside a second panel
+for OLD in "/h/.config/herdr/plugins/github-installations/herdr-graph-engineering.graph-0a1b/12-0/checkout/plugins/herdr-graph-engineering" "$P_TMP/pruned/99-0/checkout/plugins/herdr-graph-engineering/"; do
+    case "$OLD" in /h/*) W="an older update" ;; *) W="a pruned copy that is gone" ;; esac
+    OLDS="{\"pane_id\":\"w1:p6\",\"tab_id\":\"w1:t1\",\"label\":\"Graph\",\"cwd\":\"$OLD\",\"terminal_id\":\"term_new\"}"
+    pst "{\"agents\":{\"g\":{\"name\":\"graph\",\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\",\"agent\":\"claude\",\"agent_status\":\"idle\"}},\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},$OLDS]}"
+    pg panel-action restore >/dev/null
+    check "restore replaces a stale shell in an older plugin copy ($W)" '["w1:p6"] ["w1:p6"]' "$(jq -c '[.opened[].target], .panes_closed' "$P_TMP/state.json" | paste -sd" " -)"
+    pst "{\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},$OLDS]}"
+    P_TAB=w1:t1 pg panel-action toggle >/dev/null
+    check "toggle replaces a stale shell in an older plugin copy ($W): no second panel" '["w1:p6"] ["w1:p6"]' "$(jq -c '[.opened[].target], .panes_closed' "$P_TMP/state.json" | paste -sd" " -)"
+done
 pst "{\"pane_list\":[{\"pane_id\":\"w1:p5\",\"tab_id\":\"w1:t1\",\"label\":\"Graph\",\"cwd\":\"$P_ROOT\",\"terminal_title_stripped\":\"herdr-graph-panel\"}]}"
 pg panel-action restore >/dev/null
 check "a live panel (its title) is not taken for a stale shell" "null null" "$(jq -c '[.panes_closed, .opened] | map(tostring) | join(" ")' -r "$P_TMP/state.json")"
