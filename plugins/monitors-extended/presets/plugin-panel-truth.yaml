@@ -1,8 +1,8 @@
-# panel-truth: compares the graph panel's screen with the engine's view. Placeholders in braces are
+# plugin-panel-truth: compares the graph panel's screen with the engine's view. Placeholders in braces are
 # filled by preset.sh render: {user} {gcd} {repo} and every option key.
-name: panel-truth
+name: plugin-panel-truth
 summary: The graph panel against the internal state - every open lane once, in the right group, with true counts and a fresh view.
-lane: monitor-panel-truth
+lane: monitor-plugin-panel
 options:
   - {key: interval, default: 30m, type: duration, help: wait between checks (at most 45m)}
   - {key: until, default: auto, type: time, help: end time; auto is 7 days from the start}

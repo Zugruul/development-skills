@@ -1,9 +1,9 @@
-# health: the herdr-graph engine of this repository - loops, ticks, the tick lock, the view age,
+# plugin-health: the herdr-graph engine of this repository - loops, ticks, the tick lock, the view age,
 # the load, orphans, zombies and the graph panel's memory. Placeholders in braces are filled by
 # preset.sh render: {user} {gcd} {repo} and every option key.
-name: health
+name: plugin-health
 summary: Engine health - one loop, few ticks, a short tick lock, a fresh view, load, orphans, zombies, panel memory.
-lane: monitor-health
+lane: monitor-plugin-health
 options:
   - {key: interval, default: 15m, type: duration, help: wait between checks (at most 45m)}
   - {key: until, default: auto, type: time, help: end time; auto is 7 days from the start}

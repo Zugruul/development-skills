@@ -8,7 +8,7 @@
 #                                                SOURCE is repo, user or plugin
 #   preset.sh show NAME [--repo DIR]             SOURCE <source> <path>, then the file
 #   preset.sh check FILE                         PRESET OK <name>, or PRESET BAD lines (exit 2)
-#   preset.sh render NAME [--repo DIR] [--lane L] [--os linux|macos] [--set KEY=VALUE ...]
+#   preset.sh render NAME [--repo DIR] [--lane L] [--os linux|macos|wsl|windows] [--set KEY=VALUE ...]
 #                                                one JSON object: lane, idea, inputs (targets,
 #                                                interval, until), probes (YAML text), probes_file,
 #                                                streams, approvals, source
@@ -22,8 +22,19 @@
 # of the wrong type, a value with a single quote, a newline or another control character (probe
 # reads keep option values inside single quotes), a --lane that is no lowercase slug of at most 24
 # characters, and an interval over 45m (the monitor stuck rule pings at 60 min without a check line).
+#
+# The OS: --os, else found here: Darwin is macos; MINGW, MSYS and CYGWIN are windows (Git Bash);
+# Linux whose kernel release names microsoft is wsl; else linux. A probe with os: linux is kept on
+# wsl too (WSL is Linux); os may be one name or a list.
+# when: BOOL-OPTION keeps a probe only when the option is true, unless: BOOL-OPTION only when it is false.
+# A probe's requires: lists tools; when one is not installed at render time, the probe renders as a
+# read that prints "n/a: TOOL is not installed" (no parse, no test, no approval). A probe's files:
+# holds globs found at render time; the readable files fill {files}, single-quoted, and with none
+# the probe renders as "n/a: no file matches ...". approve: true adds the probe's read to approvals.
 # Exit codes: 0 done, 2 usage or refused, 3 no such preset.
-# Environment: HERDR_PRESET_NOW (epoch seconds) fixes the clock for until.
+# Environment: HERDR_PRESET_NOW (epoch seconds) fixes the clock for until. HERDR_PRESET_TOOL_PATH
+# (default PATH) is where requires: looks for tools, and HERDR_PRESET_ROOT (default /) is the root
+# of the files: globs and of the WSL check: tests set both.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/.." && pwd)"
@@ -87,9 +98,14 @@ check_json() {
           ((.probes // [])[]? | select(((.name // "") | length) == 0) | "probes: a probe with no name"),
           ((.probes // [])[]? | select(kind | among(["cmd","http","file","lane","pr","mcp","page","panel","graph"]) | not) | "probes: \(.name): the read needs a read kind (cmd:, file:, panel:, ...)"),
           ((.probes // [])[]? | select((.parse // "") == "judge" and (kind | among(["cmd","file","panel","graph"]))) | "probes: \(.name): judge on a \(kind): read (monitor.sh runs that read and never gives it to the agent: use no parse and no test)"),
-          ((.probes // [])[]? | select(.os != null and (.os | among(["linux","macos"]) | not)) | "probes: \(.name): os is linux or macos"),
+          ((.probes // [])[]? | select(.os != null and ([.os] | flatten | length == 0 or any(.[]; among(["linux","macos","wsl","windows"]) | not))) | "probes: \(.name): os is linux, macos, wsl or windows, or a list of them"),
+          ((.probes // [])[]? | select(.requires != null and ([.requires] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "probes: \(.name): requires lists tool names"),
+          ((.probes // [])[]? | select(.files != null and ((.files | type) != "string" or ((.read // "") | contains("{files}") | not))) | "probes: \(.name): files is a string of globs, and the read holds {files}"),
+          ((.probes // [])[]? | select(.files != null and (.files | type) == "string" and (.files | contains("\u0027") or test("[\"\\\\]"))) | "probes: \(.name): files holds no quote or backslash"),
+          ((.probes // [])[]? | select(.approve != null and (.approve | type) != "boolean") | "probes: \(.name): approve is true or false"),
           ((.probes // [])[]? | select(.each != null and $types[.each] != "path-list") | "probes: \(.name): each names no path-list option"),
           ((.probes // [])[]? | select(.when != null and $types[.when] != "bool") | "probes: \(.name): when names no bool option"),
+          ((.probes // [])[]? | select(.unless != null and $types[.unless] != "bool") | "probes: \(.name): unless names no bool option"),
           ((.probes // [])[]? | select(has("save") and (.save | type) != "boolean") | "probes: \(.name): save is true or false (monitor.sh writes the read to the reads folder of the lane, never to a path)"),
           ((.streams // []) | if length > 32 then "streams: at most 32" else empty end),
           ((.streams // [])[]? | select((.id // "" | test("^[a-z0-9][a-z0-9_-]{0,63}$")) | not) | "streams: a bad id: \(.id)"),
@@ -163,10 +179,16 @@ render)
         [ -z "$why" ] || die "REFUSED the repository path $pth: $why (probe reads keep paths inside quotes)" 2
     done
     me="$(id -un)"
+    root="${HERDR_PRESET_ROOT:-}"
     case "$os" in
-        "") if [ "$(uname -s)" = Darwin ]; then os=macos; else os=linux; fi ;;
-        linux | macos) ;;
-        *) die "--os is linux or macos (got: $os)" 2 ;;
+        "")
+            case "$(uname -s)" in
+                Darwin) os=macos ;;
+                MINGW* | MSYS* | CYGWIN*) os=windows ;;
+                *) if grep -qi microsoft "$root/proc/sys/kernel/osrelease" 2>/dev/null; then os=wsl; else os=linux; fi ;;
+            esac ;;
+        linux | macos | wsl | windows) ;;
+        *) die "--os is linux, macos, wsl or windows (got: $os)" 2 ;;
     esac
     if [ -n "$lane" ]; then
         is_slug "$lane" || die "REFUSED --lane $lane: a lane name is a lowercase slug of at most 24 characters (letters, digits, single dashes)" 2
@@ -231,24 +253,67 @@ render)
         vals="$(jq -c --arg k "$k" --arg v "$v" '.[$k] = $v' <<<"$vals")"
     done < <(jq -r '.options[] | [.key, .type, (.default | tostring)] | @tsv' <<<"$j")
 
+    # requires: and files:, per probe index: {na: the n/a read} or {files: the quoted file list}
+    tool_path="${HERDR_PRESET_TOOL_PATH-$PATH}"
+    has_tool() {
+        local d rest="$tool_path:"
+        while [ -n "$rest" ]; do
+            d="${rest%%:*}" rest="${rest#*:}"
+            [ -n "$d" ] && [ -f "$d/$1" ] && [ -x "$d/$1" ] && return 0
+        done
+        return 1
+    }
+    na_read() { jq -rn --arg w "$1" '"cmd: awk '\''BEGIN {print \"n/a: \($w)\"}'\''"'; }
+    pre="{}"
+    while IFS=$'\037' read -r i reqs globs; do
+        na="" list=""
+        for t in $reqs; do has_tool "$t" || { na="$t is not installed"; break; }; done
+        if [ -z "$na" ] && [ -n "$globs" ]; then
+            n=0
+            read -r -a pats <<<"$globs"
+            for pat in "${pats[@]}"; do
+                while IFS= read -r f; do
+                    if ! { [ -f "$f" ] && [ -r "$f" ] && head -c 1 "$f" >/dev/null 2>&1; }; then continue; fi
+                    [ -z "$(unsafe "$f")" ] || continue
+                    case "$f" in *'"'* | *\\*) continue ;; esac
+                    [ "$n" -lt 40 ] || break
+                    list="${list:+$list }'$f'" n=$((n + 1))
+                done < <(compgen -G "$root$pat" 2>/dev/null)
+            done
+            [ -n "$list" ] || na="no file matches $globs"
+        fi
+        if [ -n "$na" ]; then
+            pre="$(jq -c --arg i "$i" --arg r "$(na_read "$na")" '.[$i] = {na: $r}' <<<"$pre")"
+        elif [ -n "$list" ]; then
+            pre="$(jq -c --arg i "$i" --arg l "$list" '.[$i] = {files: $l}' <<<"$pre")"
+        fi
+    done < <(jq -r '.probes | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), (.value.files // "")] | join("\u001f")' <<<"$j")
+
     ps_scope="-u $me"
     [ "$(jq -r '.all_users // "false"' <<<"$vals")" = true ] && ps_scope="-e"
     out="$(jq -c --argjson v "$vals" --argjson paths "$paths" --arg os "$os" --arg lane "$lane" \
-        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$path" '
+        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$path" --argjson pre "$pre" '
       def fill($m): reduce ($m | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value));
       def timeval: if startswith("+") then (.[1:] | tonumber | todate) else . end;
       ($v + {user: $user, gcd: $gcd, repo: $repo, ps: $ps} | .until |= (if . then timeval else . end)) as $m
-      | def keep: (.os // $os) == $os and (if .when then $m[.when] == "true" else true end);
-      [ .probes[] | select(keep)
+      | def osok: if .os == null then true else ([.os] | flatten | any(.[]; . == $os or (. == "linux" and $os == "wsl"))) end;
+      def keep: osok and (if .when then $m[.when] == "true" else true end) and (if .unless then $m[.unless] != "true" else true end);
+      [ .probes | to_entries[] | ($pre[.key | tostring] // {}) as $x | .value | select(keep)
+        | if $x.na then (.read = $x.na | del(.parse, .test, .approve, .files)) else . end
+        | ._ap = (.approve == true)
         | if .each then (. as $p | $paths | to_entries[] | . as $e | $p | del(.each)
             | with_entries(if (.value | type) == "string" then .value |= fill({n: ($e.key + 1 | tostring), path: $e.value}) else . end))
           else . end
-        | del(.os, .when)
-        | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end) ] as $probes
-      | [ (.approvals // [])[] | if type == "string" then {cmd: .} else . end | select(keep) | .cmd ] as $approvals
+        | del(.os, .when, .unless, .requires, .approve)
+        | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
+        | if .files then (.read |= fill({files: $x.files}) | del(.files)) else . end ] as $all
+      | [ $all[] | del(._ap) ] as $probes
+      | ([ (.approvals // [])[] | if type == "string" then {cmd: .} else . end | select(keep) | .cmd ]
+         + [ $all[] | select(._ap) | .read | sub("^cmd: "; "") ]
+         | reduce .[] as $a ([]; if any(.[]; . == $a) then . else . + [$a] end)) as $approvals
       | [ (.streams // [])[] | select(keep)
           | select(if .needs then (.needs as $n | any($probes[]; .name == $n)) else true end)
-          | del(.os, .when, .needs) | with_entries(.value |= (tostring | fill($m))) ] as $streams
+          | del(.os, .when, .unless, .needs) | with_entries(.value |= (tostring | fill($m))) ] as $streams
       | ((.checks // "") | fill($m)) as $checks
       | ((.findings // "") | fill($m)) as $findings
       | {
