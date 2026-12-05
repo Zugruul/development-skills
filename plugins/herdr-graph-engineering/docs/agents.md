@@ -8,7 +8,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 
 A role lists kinds in order of preference (`kind: [claude, codex, opencode]`). The orchestrator never picks a kind silently. Before each agent node:
 
-1. It runs `kind.sh --role R --list`.
+1. It runs `kind.sh --role R --repo <repo> --lane <lane> --list`. Every pick for the node carries the same `--repo` and `--lane`: they choose the `preferred-agents` scope.
 2. It asks you, and offers every kind that is installed. A kind is installed when `herdr agent start --help` supports it and its executable is on PATH.
 3. It puts the recommended kind first, with the reason.
 
