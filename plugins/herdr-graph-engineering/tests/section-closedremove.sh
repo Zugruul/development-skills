@@ -305,7 +305,7 @@ kclose "$KB" v2 2026-11-06T11:00:00Z
 kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
 kg engine tick --repo "$KB" --no-gh >/dev/null 2>&1
 # the panel's lines: every CLOSED lane of the views, root, lane and close id as view.json gives them
-vhash="$(jq -r '.[] | select(.section == "closed") | [.root, .lane, .close_id] | @tsv' "$KDA/view.json" "$KDB/view.json" | khash)"
+vhash="$(jq -r '.[] | select(.section == "closed") | [.root, .lane, .close_id] | join("\t")' "$KDA/view.json" "$KDB/view.json" | khash)"
 check "the view's hash is the script's hash" "TOTAL $(jq -s '[.[][] | select(.section == "closed")] | length' "$KDA/view.json" "$KDB/view.json") SNAPSHOT $vhash" "$(kcc --every-repo --all --dry-run)"
 # a lane that closes after the view, in the same second: not in the panel's hash
 kclose "$KB" v3 2026-11-06T11:00:00Z
@@ -313,7 +313,7 @@ out="$(kcc --every-repo --all --expect-snapshot "$vhash" 2>&1)"; rc=$?
 check_rc "a lane closed after the view: exit 6" 6 "$rc"
 check "SNAPSHOT DIFFERS" "SNAPSHOT DIFFERS" "$out"
 kg engine tick --repo "$KB" --no-gh >/dev/null 2>&1
-vhash="$(jq -r '.[] | select(.section == "closed") | [.root, .lane, .close_id] | @tsv' "$KDA/view.json" "$KDB/view.json" | khash)"
+vhash="$(jq -r '.[] | select(.section == "closed") | [.root, .lane, .close_id] | join("\t")' "$KDA/view.json" "$KDB/view.json" | khash)"
 out="$(kcc --every-repo --all --expect-snapshot "$vhash" 2>&1)"; rc=$?
 check_rc "the view of now: the request clears" 0 "$rc"
 check "every CLOSED lane is cleared" "0" "$(kcount)"
@@ -365,3 +365,45 @@ check_eq "view-repos.json keeps the repository's number" '{"value":"25","from":"
     "$(jq -c --arg r "$KE" '.repos[] | select(.root == $r) | .closed_keep' "$KDE/view-repos.json" 2>&1)"
 check_eq "and the live orchestrators" "graph graph-2" "$(jq -r '[.orchestrators[].name] | join(" ")' "$KDE/view-repos.json" 2>&1)"
 check_eq "with the view version" "1" "$(jq '.view_version' "$KDE/view-repos.json" 2>&1)"
+
+echo "== closedremove: a repository path with a backslash: the real root, the real file =="
+KBS="$K_TMP/repo\\back"
+git init -q -b main "$KBS" && git -C "$KBS" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+KDBS="$(kdir "$KBS")"
+kclose "$KBS" b1 2026-11-09T10:00:00Z
+check_eq "--list prints the real root" "$KBS" "$(kcc --repo "$KBS" --list 2>&1 | cut -f2)"
+bline="$(printf '%s\t%s\t%s' "$KBS" b1 "$(kid "$KBS" b1)")"
+check "--dry-run's snapshot is the hash of the real line" "TOTAL 1 SNAPSHOT $(printf '%s\n' "$bline" | khash)" "$(kcc --repo "$KBS" --all --dry-run 2>&1)"
+check "and it counts the lane in its repository" "REPO $KBS 1" "$(kcc --repo "$KBS" --all --dry-run 2>&1)"
+sleep 60 & kholder=$!
+mkdir "$KDBS/.lock" && printf '%s\n' "$kholder" >"$KDBS/.lock/pid"
+out="$(HERDR_GRAPH_CLEAR_LOCK_WAIT=1 kcc --repo "$KBS" --all 2>&1)"; rc=$?
+kill "$kholder" 2>/dev/null; wait "$kholder" 2>/dev/null
+rm -rf "${KDBS:?}/.lock"
+check_rc "a held lock: exit 6" 6 "$rc"
+check_eq "LOCK BUSY names the real root" "LOCK BUSY $KBS" "$out"
+out="$(kcc --repo "$KBS" --all --expect-snapshot "$(printf '%s\n' "$bline" | khash)" 2>&1)"; rc=$?
+check_rc "the panel's hash of the real root clears" 0 "$rc"
+check_eq "the file moved" "" "$(knames "$KDBS")"
+check "into cleared/" "CLEARED $KBS b1 $KDBS/closed/cleared/b1.yaml" "$out"
+check "with its reason" "cleared by clear-closed" "$(yq -r '.history[-1]' "$KDBS/closed/cleared/b1.yaml")"
+check "counted in its repository" "REPO $KBS 1" "$out"
+check_absent "no warning" "WARN" "$out"
+kg session setting closed-keep all --repo "$KBS" >/dev/null
+kclose "$KBS" b2 2026-11-09T11:00:00Z
+kclose "$KBS" b3 2026-11-09T12:00:00Z
+kg session setting closed-keep 1 --repo "$KBS" >/dev/null
+out="$(kg engine tick --repo "$KBS" --no-gh 2>&1)"
+check "the engine's closed-keep line names the lane" "CLEARED b2 (closed-keep 1, from repository)" "$out"
+check_eq "and the oldest moved" "b3" "$(knames "$KDBS")"
+kg session setting closed-keep clear --repo "$KBS" >/dev/null
+
+echo "== closedremove: a move that fails is not reported as cleared =="
+kclose "$KBS" b4 2026-11-09T13:00:00Z
+chmod a-w "$KDBS/closed/cleared"
+out="$(kcc --repo "$KBS" --lanes b4 2>&1)"; rc=$?
+chmod u+w "$KDBS/closed/cleared"
+check "a failed move: a nonzero exit" "nonzero" "$([ "$rc" -ne 0 ] && echo nonzero || echo "exit $rc")"
+check_absent "no CLEARED line" "CLEARED $KBS b4" "$out"
+check "NOT CLEARED with the reason" "NOT CLEARED $KBS b4: " "$out"
+check_eq "the file stays in closed/" "b3 b4" "$(knames "$KDBS")"
