@@ -99,12 +99,26 @@ view_automerge() {
 }
 
 view_build() {
-    local kv keeps agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat="" mons lf ff fo mt m out
+    local kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat="" mons lf ff fo mt m out
     agents="[]" have_agents=0
     if herdr_bin; then
         a="$(hx agent list 2>/dev/null)" &&
             agents="$(printf '%s' "$a" | jq -ce '[.result.agents[] | {name: (.name // ""), status: (.agent_status // "unknown"), pane: (.pane_id // ""), seq: (.state_change_seq // null)}]' 2>/dev/null)" &&
             have_agents=1 || agents="[]"
+    fi
+    # the live orchestrators (the rule of panel-action.sh: an agent named graph or graph-N), by name,
+    # each with the session whose file names it as its orchestrator (else its own name): the panel
+    # sends a CLOSED request to one of them
+    orchs="[]"
+    if [ "$have_agents" -eq 1 ]; then
+        smap="$(for f in "$(session_dir)"/*.yaml; do
+                [ -f "$f" ] || continue
+                read_json "$f" 2>/dev/null | jq -c --arg s "$(basename "$f" .yaml)" 'objects | select((.orchestrator // "") != "") | {(.orchestrator): $s}' 2>/dev/null
+            done | jq -cs 'add // {}' 2>/dev/null)" || smap="{}"
+        [ -n "$smap" ] || smap="{}"
+        orchs="$(printf '%s' "$a" | jq -c --argjson m "$smap" '[.result.agents[]? | select((.name // "") | test("^graph(-[0-9]+)?$"))
+            | {name, session: ($m[.name] // .name), status: (.agent_status // "unknown"), pane: (.pane_id // ""), tab: (.tab_id // "")}] | sort_by(.name)' 2>/dev/null)" || orchs="[]"
+        [ -n "$orchs" ] || orchs="[]"
     fi
 
     stall="${HERDR_GRAPH_GATE_STALL:-10}"
@@ -664,8 +678,8 @@ view_build() {
         | .action_items = $k
         | if $k > 0 and $l.section == "done" then .attention += ["\($k) action item\(if $k == 1 then "" else "s" end) open"] else . end)' <<<"$view")"; then view="$v2"; fi
 
-    # each lane's repository closed-keep, {value, from} (a missing field: all)
-    if v2="$(jq -c --argjson k "$keeps" 'map(. + {closed_keep: ($k[.root] // {value: "all", from: "default"})})' <<<"$view")"; then view="$v2"; fi
+    # each lane's repository closed-keep, {value, from} (a missing field: all), and the live orchestrators
+    if v2="$(jq -c --argjson k "$keeps" --argjson o "$orchs" 'map(. + {closed_keep: ($k[.root] // {value: "all", from: "default"}), orchestrators: $o})' <<<"$view")"; then view="$v2"; fi
 
     # each lane's place in its repository's merge queue (computed above)
     view="$(jq -c --argjson q "${places:-[]}" 'map(. as $l | . + {queue: ([$q[] | select(.root == $l.root and .lane == $l.lane and $l.section != "closed")
