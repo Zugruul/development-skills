@@ -90,12 +90,12 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 
 | Tier 1: simple, non-destructive situations, resolved alone | What you do (class) |
 | --- | --- |
-| a stale question or advice item (its lane closed or merged, its question answered, its cause gone) | `lane.sh withdraw --reason "stale: <why>"`, or `session.sh del --list needs` for a need (`withdraw-stale`) |
-| the retry clock's advice while the lane still moves (a new commit, a new run since the last move back) | answer it with `lane.sh answer --by afk --text "keep going"`; a lane that does not move: retry it, or send its agent a follow-up (`advice`) |
+| a stale question or advice item (its lane closed or merged, its question answered, its cause gone) | read its id fresh from `lane.sh show --repo <root> --lane <lane> --json` (`.questions`, open ones only), then `lane.sh withdraw --repo <root> --lane <lane> --id <n> --reason "stale: <why>"`; for a need `session.sh del --list needs --id <n>`. Never withdraw without `--id`: one id, one question (`withdraw-stale`) |
+| the retry clock's advice while the lane still moves (a new commit, a new run since the last move back) | read the open advice question's id fresh from `lane.sh show --repo <root> --lane <lane> --json`, `[.questions[] \| select(.kind == "advice" and .answer == null) \| .id]`, then answer that one: `lane.sh answer --repo <root> --lane <lane> --id <n> --by afk --text "keep going"`. No open advice question, or `NO QUESTION`: answer nothing, never another question (it could release an agent without the user's word). A lane that does not move: retry it, or send its agent a follow-up (`advice`) |
 | a startup dialog with a standing answer | give that answer, exactly (`startup-answer`) |
 | a merge-main follow-up for a pull request conflict | send the lane's agent the follow-up to merge `origin/main` (a merge commit, never a rebase), then rerun its gate (`merge-main`) |
 | a missed result, a review or gate that did not record itself, a late result | check its evidence as the orchestrate skill says, then record it (`record-result`) |
-| a review at the engine's review round limit with findings left | retry the round through `lane.sh retry` while the round cap the user set allows it; past that cap it waits (`retry`) |
+| a review at the engine's review round limit with findings left | the engine counted the round as passed, the change lands, and the findings became a follow-up need. Never retry it past the limit. Queue the follow-up lane with the findings file as its brief (`lane.sh new ... --queued --brief <findings file>`) and remove the need, only as "Start a queued idea" above allows; else the need waits (`start-queued`) |
 | a duplicate monitor finding | `monitor.sh finding route --to dismiss --note "duplicate of <id>"` (`dismiss-duplicate`) |
 
 | Tier 2: only with a second opinion | Class |
