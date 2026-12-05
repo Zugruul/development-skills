@@ -300,3 +300,77 @@ test('--mock-streams: a fixture with every chart kind, the braille style include
   const feed = new MockStreams(NOW);
   assert.equal(feed.current().lanes.length, lanes.length);
 });
+
+// ---- review round 1 ----
+
+const AXIS = /[┤┼│]/;
+const plotRows = (lines: readonly Line[]): string[] => lines.map(lineText).filter((l) => AXIS.test(l));
+
+test('review 1: every y label of an axis has one width and one format, so the plot rows stay aligned (asciichart and braille)', () => {
+  const recs = Array.from({length: 60}, (_, i) => ({t: 'pt', ts: T0 + i * 5000, y: -12000 + i * 400}));
+  for (const line of ['asciichart', 'braille']) {
+    const h = historyFrom('wide', {t: 'meta', kind: 'line', title: 'Wide', style: {line}}, null, recs);
+    const rows = plotRows(chartLines(h, {width: 60, rows: 12, windowMs: ALL, nowMs: T0 + 300_000}));
+    assert.ok(rows.length >= 5, `${line}: plot rows:\n${rows.join('\n')}`);
+    const cols = new Set(rows.map((r) => r.search(AXIS)));
+    assert.equal(cols.size, 1, `${line}: the axis in one column:\n${rows.join('\n')}`);
+    const labels = rows.map((r) => r.slice(0, r.search(AXIS)).trim()).filter(Boolean);
+    const si = labels.filter((l) => /[kMGT]$/.test(l));
+    assert.ok(si.length === 0 || si.length === labels.length, `${line}: all SI or all fixed: ${labels.join(' ')}`);
+  }
+});
+
+// 30 points 5 s apart, each up to 0.9 s early or late: no point is missing
+const jitter = (s: string): object[] => Array.from({length: 30}, (_, i) => ({t: 'pt', ts: T0 + i * 5000 + (((i * 7919) % 19) - 9) * 100, s, y: wave(i * 3)}));
+/** The plot columns (after the axis) from the first drawn to the last drawn that hold no character in any row. */
+function emptyColumns(rows: readonly string[]): number[] {
+  const at = rows[0]?.search(AXIS) ?? 0;
+  const cells = rows.map((r) => [...r.slice(at + 1)]);
+  const w = Math.max(...cells.map((c) => c.length));
+  const used = Array.from({length: w}, (_, c) => cells.some((r) => (r[c] ?? ' ') !== ' '));
+  const first = used.indexOf(true);
+  const last = used.lastIndexOf(true);
+  return used.map((u, c) => (!u && c > first && c < last ? c : -1)).filter((c) => c >= 0);
+}
+
+test('review 2: jittered points draw one joined line: no false gap in asciichart, braille or spark', () => {
+  for (const line of ['asciichart', 'braille']) {
+    const h = historyFrom('j', {t: 'meta', kind: 'line', title: 'Jitter', style: {line}}, null, jitter('v'));
+    const rows = plotRows(chartLines(h, {width: 60, rows: 10, windowMs: ALL, nowMs: T0 + 150_000}));
+    assert.deepEqual(emptyColumns(rows), [], `${line}: no empty column inside the line:\n${rows.join('\n')}`);
+  }
+  const sp = historyFrom('j', {t: 'meta', kind: 'spark', title: 'Jitter'}, null, jitter('v'));
+  const row = lineText(chartLines(sp, {width: 60, rows: 2, windowMs: ALL, nowMs: T0 + 150_000})[0] ?? []);
+  assert.match(row, /^v [▁▂▃▄▅▆▇█]+ \S+$/, `spark: no blank inside: ${row}`);
+});
+
+test('review 2: a real gap (no points for 10 minutes) stays a gap', () => {
+  const recs = [...Array.from({length: 20}, (_, i) => ({t: 'pt', ts: T0 + i * 1000, y: i})), ...Array.from({length: 20}, (_, i) => ({t: 'pt', ts: T0 + 600_000 + i * 1000, y: 20 - i}))];
+  for (const line of ['asciichart', 'braille']) {
+    const h = historyFrom('gap', {t: 'meta', kind: 'line', title: 'Gap', style: {line}}, null, recs);
+    const rows = plotRows(chartLines(h, {width: 60, rows: 8, windowMs: ALL, nowMs: T0 + 620_000}));
+    assert.ok(emptyColumns(rows).length > 5, `${line}: the gap is empty columns:\n${rows.join('\n')}`);
+  }
+});
+
+test('review 3: a short window has no two equal labels on its time axis', () => {
+  const h = historyFrom('short', {t: 'meta', kind: 'line', title: 'Short'}, null, Array.from({length: 60}, (_, i) => ({t: 'pt', ts: T0 + i * 1000, y: i % 7})));
+  const lines = chartLines(h, {width: 80, rows: 12, windowMs: ALL, nowMs: T0 + 60_000}).map(lineText);
+  const axis = lines[lines.length - 1] ?? '';
+  const labels = axis.trim().split(/\s+/);
+  assert.ok(labels.length >= 2, `labels: ${axis}`);
+  assert.equal(new Set(labels).size, labels.length, `no repeated label: ${axis}`);
+});
+
+test('review 4: a heatmap of 16 keys × 2,000 cells renders in under 10 ms (median of 5)', () => {
+  const recs = Array.from({length: 16}, (_, k) => Array.from({length: 2000}, (_, i) => ({t: 'cell', ts: T0 + i * 1000, x: `x${i}`, yk: `key-${k}`, v: (i * (k + 1)) % 10}))).flat();
+  const h = historyFrom('big', {t: 'meta', kind: 'heatmap', title: 'Big'}, null, recs);
+  const times: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    const t = performance.now();
+    chartLines(h, {width: 70, rows: 18, windowMs: ALL, nowMs: T0 + 2_000_000});
+    times.push(performance.now() - t);
+  }
+  times.sort((a, b) => a - b);
+  assert.ok((times[2] ?? 0) < 10, `median ${times[2]?.toFixed(1)} ms`);
+});
