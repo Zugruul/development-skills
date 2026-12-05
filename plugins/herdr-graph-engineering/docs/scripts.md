@@ -28,7 +28,7 @@ self-update.sh run|merged --pr URL|report               update the installed plu
 resume.sh [--fetch] [--out FILE]                        everything the orchestrator needs after a compaction, one block
 autocompact.sh [print|check|on|off|status] [--pct N] [--write]          compact the orchestrator at 40% of its context: how, per client; is it on
 ready.sh --lane L                                       which nodes can start now
-kind.sh --role R [--not K] [--without K] --list|--kind K|--remember K   the installed kinds (recommended first), the chosen one's arguments, standing choices
+kind.sh --role R [--not K] [--without K] [--lane L] [--scenario S] --list|--kind K|--remember K   the installed kinds preferred-agents allows (recommended first), the chosen one's arguments, standing choices
 gate.sh --lane L --node N --pane P [--detach]           run a gate in a visible tab; the tab records its own result
 gate.sh --wait | --collect --lane L --node N            block until a gate finishes; record a finished one after the fact
 brief.sh send --agent A [--pane P] --file F [--steer]    send a brief or follow-up as the file's raw text, submitted once (never as a path to read)
