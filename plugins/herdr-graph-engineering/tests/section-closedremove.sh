@@ -407,3 +407,14 @@ check "a failed move: a nonzero exit" "nonzero" "$([ "$rc" -ne 0 ] && echo nonze
 check_eq "no CLEARED line" "0" "$(printf '%s\n' "$out" | grep -c '^CLEARED ')"
 check "NOT CLEARED with the reason" "NOT CLEARED $KBS b4: " "$out"
 check_eq "the file stays in closed/" "b3 b4" "$(knames "$KDBS")"
+# lane.sh clear (the panel's [x] on a CLOSED lane) has the same rule
+chmod a-w "$KDBS/closed/cleared"
+out="$(kg lane clear --repo "$KBS" --lane b4 2>&1)"; rc=$?
+chmod u+w "$KDBS/closed/cleared"
+check "lane.sh clear, a failed move: a nonzero exit" "nonzero" "$([ "$rc" -ne 0 ] && echo nonzero || echo "exit $rc")"
+check_eq "and no CLEARED line" "0" "$(printf '%s\n' "$out" | grep -c '^CLEARED ')"
+check_eq "the file stays" "b3 b4" "$(knames "$KDBS")"
+check "the lock is let go" "absent" "$([ -e "$KDBS/.lock" ] && echo held || echo absent)"
+out="$(kg lane clear --repo "$KBS" --lane b4 2>&1)"; rc=$?
+check_rc "then a clear with the folder writable works" 0 "$rc"
+check "CLEARED" "CLEARED b4 " "$out"
