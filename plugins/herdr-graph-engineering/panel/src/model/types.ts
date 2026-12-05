@@ -6,6 +6,8 @@
 export type Section =
   | 'needs'
   | 'monitoring'
+  /** An ingest lane in its open state (view.json section monitoring, pattern ingest): the panel's own group. */
+  | 'ingestion'
   | 'paused'
   | 'planning'
   | 'working'
@@ -153,6 +155,27 @@ export interface MonitorFacts {
   readonly until: {readonly text: string; readonly ends_at: string | null; readonly left_s: number | null};
   /** Its data streams (src/stream.sh stream_list), for the row's "▤ N streams"; missing in an older view. */
   readonly streams?: number;
+}
+
+/** An ingest lane's row facts (view.json ingest, src/view.sh from its status.json, references/ingest.md). */
+export interface IngestFacts {
+  readonly source: string;
+  readonly preset: string;
+  readonly instance: string;
+  readonly scope: string;
+  readonly query: string;
+  readonly mode: string;
+  readonly stopped: boolean;
+  readonly buffer: {readonly count: number; readonly size: number; readonly refill_below: number};
+  /** Items consumed today (UTC day). */
+  readonly today: number;
+  /** The lanes it fed that still hold their item in consumed/. */
+  readonly fed: readonly {readonly lane: string; readonly id: string}[];
+  /** The open proposal (mode propose), or null. */
+  readonly proposal: {readonly id: string; readonly title: string; readonly question: number} | null;
+  readonly last_fetch: string | null;
+  readonly next_fetch: string | null;
+  readonly error: {readonly text: string; readonly fails: number} | null;
 }
 
 /** One run of a node: a "<node> running" history line and the end line after it (src/view.sh). */
@@ -341,6 +364,10 @@ export interface Lane {
   readonly state?: string;
   /** A monitor lane's row facts (view.json monitor, src/view.sh); absent for every other lane. */
   readonly monitor?: MonitorFacts;
+  /** An ingest lane's row facts (view.json ingest); absent for every other lane. */
+  readonly ingest?: IngestFacts;
+  /** The ingest lane and item a lane was fed from (view.json ingest_from); absent for every other lane. */
+  readonly ingest_from?: {readonly lane: string; readonly id: string};
   /** The line engine.sh why prints, as the engine computed it. */
   readonly why?: string;
   /** The first unmet step on the way to MERGED. kind: "node", a graph node, or "post", a step after the pull request (a node may be named pr); absent from an older engine. */

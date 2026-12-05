@@ -33,6 +33,8 @@
 #   ingest.sh skip --lane L --item ID --reason WHY  the user's skip of a buffered item: SKIPPED L ID: WHY
 #   ingest.sh stop --lane L                         the user's stop: the lane DONE, its open proposal
 #       withdrawn; its files stay. It never ends or closes by itself
+#   ingest.sh close --lane L --yes                  the user's close (the panel's x, after a yes): stop
+#       when open, then engine.sh close; the lane CLOSED, its files stay
 #   ingest.sh status --lane L [--json]              the lane's status (status.json)
 #   ingest.sh items --lane L [--stage buffered|consumed|archived]   one line each: id TAB title (TAB lane)
 #   ingest.sh list                                  every ingest lane: lane TAB source/instance TAB state TAB buffer
@@ -46,7 +48,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 USAGE="ingest.sh new|set|fetch|tick|start|skip|stop|status|items|list|slug-check [options] (see the header of ingest.sh)"
 cmd="${1:-}"; [ $# -eq 0 ] || shift
-repo="$(pwd)" lane="" source="" preset="" instance="" scope="" query="" command="" gate="" key="" value="" itemid="" reason="" stage="" json=0
+repo="$(pwd)" lane="" source="" preset="" instance="" scope="" query="" command="" gate="" key="" value="" itemid="" reason="" stage="" json=0 yes=0
 sets=()
 pos=()
 while [ $# -gt 0 ]; do
@@ -67,6 +69,7 @@ while [ $# -gt 0 ]; do
         --reason) need_value "$1" $#; reason="$2"; shift 2 ;;
         --stage) need_value "$1" $#; stage="$2"; shift 2 ;;
         --json) json=1; shift ;;
+        --yes) yes=1; shift ;;
         --) shift; pos+=("$@"); break ;;
         -*) usage "$USAGE" ;;
         *) pos+=("$1"); shift ;;
@@ -670,6 +673,18 @@ do_stop() {
     printf 'STOPPED %s: DONE; its files stay in %s\n' "$lane" "$IDIR"
 }
 
+do_close() {
+    [ -n "$lane" ] || usage "ingest.sh close --lane L --yes"
+    [ "$yes" -eq 1 ] || die "NOT CLOSED: ingest.sh close --lane $lane needs --yes, the user's yes" 2
+    ing_open "$lane"
+    case "$LSTATE" in
+        monitoring) do_stop ;;
+        done) ;;
+        *) die "NOT CLOSED: lane $lane is $LSTATE; an ingest lane closes from monitoring or done" 6 ;;
+    esac
+    env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" close --repo "$repo" --lane "$lane" --yes
+}
+
 do_status() {
     [ -n "$lane" ] || usage "ingest.sh status --lane L [--json]"
     ing_open "$lane"
@@ -721,6 +736,7 @@ case "$cmd" in
     start) do_start ;;
     skip) do_skip ;;
     stop) do_stop ;;
+    close) do_close ;;
     status) do_status ;;
     items) do_items ;;
     list) do_list ;;

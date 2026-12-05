@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {cleanText} from '../model/markdown.js';
 import {focusTarget} from '../model/targets.js';
 import {closableMonitor} from '../model/monitor.js';
+import {closableIngest} from '../model/ingest.js';
 import {shellWord, type StartItem} from '../model/start-message.js';
 import type {Lane} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
@@ -56,10 +57,12 @@ function mockLine(effect: Effect): string {
         return effect.target.kind === 'orch'
           ? `mock: session.sh del --session ${effect.target.session} --list needs --id ${effect.target.id}`
           : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
-      case 'stopMonitor': return `mock: monitor.sh stop --monitor ${effect.lane.lane}`;
+      case 'stopMonitor': return closableIngest(effect.lane) ? `mock: ingest.sh stop --lane ${effect.lane.lane}` : `mock: monitor.sh stop --monitor ${effect.lane.lane}`;
+      case 'startIngest': return `mock: ingest.sh start --lane ${effect.lane.lane}`;
       case 'dataToggle': return `mock: panel-action.sh data-toggle --lane ${effect.lane.lane} --repo ${effect.lane.root}`;
       case 'closeLane':
         if (effect.lane.section !== 'closed' && closableMonitor(effect.lane)) return `mock: monitor.sh close --monitor ${effect.lane.lane} --yes`;
+        if (effect.lane.section !== 'closed' && closableIngest(effect.lane)) return `mock: ingest.sh close --lane ${effect.lane.lane} --yes`;
         return effect.lane.section === 'closed'
           ? `mock: lane.sh clear --lane ${effect.lane.lane}`
           : `mock: asked ${effect.lane.owner} to clean up ${effect.lane.lane}`;
@@ -266,8 +269,17 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         }
         case 'stopMonitor': {
           const {lane, root} = effect.lane;
+          if (closableIngest(effect.lane)) {
+            const {code, out} = await script('ingest.sh', ['stop', '--repo', root, '--lane', lane]);
+            return code === 0 ? ok(`stopped ${lane}: DONE, its files stay`) : bad(`could not stop ${lane}: ${firstLine(out) || `exit ${code}`}`);
+          }
           const {code, out} = await script('monitor.sh', ['stop', '--repo', root, '--monitor', lane]);
           return code === 0 ? ok(`stopped ${lane}: its final report, then DONE`) : bad(`could not stop ${lane}: ${firstLine(out) || `exit ${code}`}`);
+        }
+        case 'startIngest': {
+          const {lane, root} = effect.lane;
+          const {code, out} = await script('ingest.sh', ['start', '--repo', root, '--lane', lane]);
+          return code === 0 ? ok(lastLine(out) || `started the next item of ${lane}`) : bad(`could not start an item of ${lane}: ${firstLine(out) || `exit ${code}`}`);
         }
         case 'dataToggle': {
           // this panel's own pane id: the data pane follows this panel's selection and opens right of it
@@ -287,6 +299,11 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           // a monitor lane: the user said yes in the confirm; monitor.sh close stops and closes it
           if (closableMonitor(effect.lane)) {
             const {code, out} = await script('monitor.sh', ['close', '--repo', root, '--monitor', lane, '--yes']);
+            return code === 0 ? ok(`closed ${lane}`) : bad(`could not close ${lane}: ${firstLine(out) || `exit ${code}`}`);
+          }
+          // an ingest lane: the user said yes in the confirm; ingest.sh close stops and closes it
+          if (closableIngest(effect.lane)) {
+            const {code, out} = await script('ingest.sh', ['close', '--repo', root, '--lane', lane, '--yes']);
             return code === 0 ? ok(`closed ${lane}`) : bad(`could not close ${lane}: ${firstLine(out) || `exit ${code}`}`);
           }
           if (!effect.lane.finished) return bad(`${lane} is still finishing; close it later`);
