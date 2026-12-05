@@ -132,6 +132,35 @@ pst "{\"pane_list\":[{\"pane_id\":\"w1:p5\",\"tab_id\":\"w1:t1\",\"label\":\"Gra
 pg panel-action restore >/dev/null
 check "a live panel (its title) is not taken for a stale shell" "null null" "$(jq -c '[.panes_closed, .opened] | map(tostring) | join(" ")' -r "$P_TMP/state.json")"
 
+echo "== panel: one state folder for the startup restore and the hook restore =="
+# Herdr's startup entry sets HERDR_PLUGIN_STATE_DIR; the SessionStart hook's detached restore
+# (resume.sh) runs without it: both must take the same toggle lock and the same panels file
+P_XS="$P_TMP/xs"
+P_HS="$P_XS/herdr/plugins/herdr-graph-engineering.graph"
+pgs() { XDG_STATE_HOME="$P_XS" HERDR_GRAPH_LOCK_TRIES=2 pg "$@"; }
+pgh() { (unset HERDR_PLUGIN_STATE_DIR; XDG_STATE_HOME="$P_XS" HERDR_GRAPH_LOCK_TRIES=2 pg "$@"); }
+P_ORCH='{"agents":{"g":{"name":"graph","pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1","agent":"claude","agent_status":"idle"}},"pane_list":[{"pane_id":"w1:p1","tab_id":"w1:t1"}]}'
+mkdir -p "$P_HS/toggle.lock" && printf '%s\n' "$$" >"$P_HS/toggle.lock/pid"
+pst "$P_ORCH"
+out="$(pgh panel-action restore 2>&1)"
+check "the hook restore waits on the lock the startup restore holds" "another graph panel toggle is running" "$out"
+check "and opens no second panel" "null" "$(sj .opened)"
+rm -rf "${P_HS:?}/toggle.lock"
+pst "$P_ORCH"
+pgh panel-action restore >/dev/null 2>&1
+check "the hook restore records its panel in Herdr's plugin state folder" "1" "$(grep -c . "$P_HS/panels" 2>/dev/null)"
+check "the hook restore uses no other state folder" "none" "$(ls "$P_XS" | grep -vx herdr || echo none)"
+pst "$(jq -c --arg p "$(cut -f1 "$P_HS/panels")" '.pane_list += [{pane_id: $p, tab_id: "w1:t1"}]' <<<"$P_ORCH")"
+HERDR_PLUGIN_STATE_DIR="$P_HS" pgs panel-action restore >/dev/null 2>&1
+check "the startup restore sees the hook's panel: no second one" "null" "$(sj .opened)"
+# a record in the old fallback folder of earlier releases joins the shared panels file once
+mkdir -p "$P_XS/herdr-graph-engineering" && printf 'w1:p9\tterm_old\n' >"$P_XS/herdr-graph-engineering/panels"
+pst "$(jq -c '.pane_list += [{pane_id: "w1:p9", tab_id: "w1:t1", terminal_id: "term_old"}]' <<<"$P_ORCH")"
+pgh panel-action restore >/dev/null 2>&1
+check "an old fallback record is kept as a panel: no second one" "null" "$(sj .opened)"
+check "the old record joins the shared panels file" "1" "$(grep -c '^w1:p9' "$P_HS/panels")"
+check "the old panels file is gone" "gone" "$([ -e "$P_XS/herdr-graph-engineering/panels" ] && echo kept || echo gone)"
+
 echo "== panel: actions read the cached view, never run a tick =="
 # a copy of the scripts whose engine.sh marks every tick, then runs the real one
 P_SC="$P_TMP/scripts-copy"
