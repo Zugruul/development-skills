@@ -8,7 +8,7 @@ options:
   - {key: interval, default: 15m, type: duration, help: wait between checks (at most 45m)}
   - {key: until, default: auto, type: time, help: end time; auto is 7 days from the start}
   - {key: cpus, default: auto, type: int, help: load bar; auto is the CPU count}
-  - {key: ticks_max, default: "3", type: int, help: top-level ticks of this repository at once}
+  - {key: ticks_max, default: "3", type: int, help: top-level ticks of this repository and the engine loop at once}
   - {key: lock_max_s, default: "120", type: int, help: longest tick lock hold in seconds}
   - {key: load_checks, default: "3", type: int, help: checks in a row above cpus before a finding}
   - {key: panel_rss_mb, default: "500", type: mb, help: graph panel memory bar}
@@ -26,7 +26,7 @@ probes:
     read: "cmd: ps -u {user} -o pid=,ppid=,args= | awk '$NF == \"loop\" && $(NF-1) ~ /engine\\.sh$/' | head -n 10 | cut -c1-300"
     stage: engine
   - name: engine-ticks
-    read: "cmd: ps -u {user} -o pid=,ppid=,args= | grep -F -e '--repo {repo}' | awk '{for (i = 3; i < NF; i++) if ($i ~ /engine\\.sh$/ && $(i+1) == \"tick\") {p[$1] = $2; break}} END {for (k in p) if (!(p[k] in p)) n++} END {print n+0}'"
+    read: "cmd: ps -u {user} -o pid=,ppid=,args= | awk '{for (i = 3; i < NF; i++) if ($i ~ /engine\\.sh$/ && $(i+1) == \"tick\" && (index($0 \" \", \"--repo {repo} \") + !index($0, \"--repo\"))) {p[$1] = $2; break}} END {for (k in p) if (!(p[k] in p)) n++} END {print n+0}'"
     test: "<= {ticks_max}"
     stage: engine
   - name: tick-lock
@@ -71,7 +71,7 @@ probes:
 checks: |
   Run monitor.sh probe on the probes file at each check. Probes with no test give their output; apply the option named here.
   - engine-loops must be 1. engine-loop-lines: fold a child line (same args, its ppid a listed pid) into its parent, then check the script path of each top-level loop; a loop that runs from a lane worktree is a finding.
-  - engine-ticks: top-level ticks of this repository, at most {ticks_max}.
+  - engine-ticks: top-level ticks of this repository and of the engine loop (a tick with no --repo), at most {ticks_max}.
   - tick-lock: an empty value means the lock is free. Else age = date -u +%s minus the time field of the line; over {lock_max_s} s is a finding.
   - view-age: age = date -u +%s minus the time field of view.json; older than {no_tick_min} min while lanes are open is a finding.
   - load1 below {cpus}; a finding only after {load_checks} checks in a row above it while fewer than 2 gates run.
@@ -79,7 +79,7 @@ checks: |
   - panel-rss: fold child lines into the top-level panel process, take its RSS (KB) in MB, compare with {panel_rss_mb}.
 findings: |
   - The engine loop count is not 1, or a loop runs from a lane worktree (tier user).
-  - More than {ticks_max} top-level ticks of this repository at once (tier safe).
+  - More than {ticks_max} top-level ticks of this repository and the engine loop at once (tier safe).
   - The tick lock is held past {lock_max_s} s (tier safe; confidence low when it ended by itself).
   - Load above {cpus} for {load_checks} checks in a row while fewer than 2 gates run (tier user).
   - Graph panel memory above {panel_rss_mb} MB; raise it again only past the last raised value plus {panel_rise_mb} MB (tier user).
