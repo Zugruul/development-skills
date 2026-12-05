@@ -220,6 +220,23 @@ check "wsl: no powershell.exe gives n/a" "n/a: powershell.exe is not installed" 
 printf '#!/bin/sh\nprintf "n/a: Get-WinEvent: Attempted to perform an unauthorized operation.\\r\\n"\n' >"$SL_TMP/ps-denied" && chmod +x "$SL_TMP/ps-denied"
 out="$(mkdir -p "$SL_TMP/den" && cp "$SL_TMP/ps-denied" "$SL_TMP/den/powershell.exe" && PATH="$SL_TMP/den:$PATH" bash -c "$(sl_read "$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os wsl)" winevent | sed 's/^cmd: //')" 2>&1)"
 check "windows: a log that is not readable prints its n/a line through the filter" "n/a: Get-WinEvent: Attempted to perform an unauthorized operation." "$out"
+# an empty window: Windows PowerShell 5.1 exits 1 after a caught NoMatchingEventsFound unless the
+# script ends with an explicit exit 0; a real failure (no access, a bad channel) keeps exit 1 and n/a
+mkdir -p "$SL_TMP/ps-empty" "$SL_TMP/ps-bad"
+sl_stub "$SL_TMP/ps-empty/powershell.exe" "case \"\$*\" in *'NoMatchingEventsFound'*'}; exit 0') exit 0 ;; *) exit 1 ;; esac"
+sl_stub "$SL_TMP/ps-bad/powershell.exe" "printf 'n/a: Get-WinEvent: There is not an event log on the localhost computer that matches \"Nope\".\r\n'; exit 1"
+j="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os wsl --set since=-1h)"
+for n in winevent winevent-investigate; do
+    r="$(sl_read "$j" "$n" | sed 's/^cmd: //')"
+    check "$n: a real failure exits 1 after its n/a line" '.Message; exit 1 } }; exit 0' "$r"
+    out="$(PATH="$SL_TMP/ps-empty:$PATH" bash -c "set -o pipefail; $r" 2>&1)"
+    check_rc "$n: an empty window exits 0 (ok, 0 events)" 0 $?
+    check_rc "$n: an empty window prints no line (no log or n/a record)" 0 "${#out}"
+    out="$(PATH="$SL_TMP/ps-bad:$PATH" bash -c "set -o pipefail; $r" 2>&1)"
+    check_rc "$n: a bad channel exits non-zero" 1 $?
+    check "$n: a bad channel is n/a with its reason" 'n/a: Get-WinEvent: There is not an event log on the localhost computer that matches "Nope".' "$out"
+done
+check "checks: a quiet window is only a last-status note" "winevent ok, 0 events, last read at TIME" "$(jq -r '.idea' <<<"$j")"
 
 # --- Windows (Git Bash): the same Get-WinEvent ---
 j="$(sl "$SL_TOOLS" "$SL_ROOT" render "$SL" --os windows)"
