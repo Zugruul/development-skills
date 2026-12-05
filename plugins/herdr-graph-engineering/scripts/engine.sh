@@ -2647,7 +2647,8 @@ fail_route() {
 # land REPO DIR: the landable lanes with auto-merge on, in the merge queue's order (merge.sh sweep,
 # the only merge path): a version that is not above the base is bumped in the lane's worktree and
 # pushed (never forced), a conflict that is not in the version lines only goes back to the
-# implementer, everything else is merge.sh's own verdict.
+# implementer, everything else is merge.sh's own verdict. A gate or review that passed on an older head
+# whose own diff changed is rerun by the tick itself (rerun_stale).
 land() {
     local r="$1" d="$2" f any=0 line ln wt out br url pre s
     for f in "$d"/*.yaml; do
@@ -2678,9 +2679,28 @@ land() {
             else printf 'DO %s bump; why: %s\n' "$ln" "$(grep -m1 . <<<"$out")"; fi ;;
         WAIT\ *conflict*)
             printf 'DO %s start impl; why: %s; follow-up: merge origin/%s, resolve, push\n' "$ln" "${line#WAIT "$ln" }" "$(git -C "$r" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || echo main)" ;;
+        # a gate or review that passed on an older head whose own diff changed: the tick reruns it
+        # itself (the node back to waiting, recorded), then starts what is ready (a gate: gate.sh --detach)
+        WAIT\ *"passed on an older commit than the branch head"*"; next: rerun "*) rerun_stale "$r" "$d" "$ln" "$line" ;;
         WAIT\ *) printf '%s\n' "$line" ;;
         esac
     done < <(bash "$HERE/merge.sh" sweep --repo "$r" 2>&1)
+}
+
+# rerun_stale REPO DIR LANE LINE: the merge sweep's "rerun gate N on H, rerun review N on H" for a
+# landable lane: each named node goes back to waiting with a note (DID <lane> rerun <node>: ...),
+# then start_ready starts what is ready in the same tick. A node it cannot reset is a DO line.
+rerun_stale() {
+    local r="$1" d="$2" ln="$3" line="$4" item kind node head any=0
+    while IFS= read -r item; do
+        [[ "$item" =~ ^rerun\ (gate|review)\ ([a-z][a-z0-9-]*)\ on\ ([0-9a-f]+)$ ]] || continue
+        kind="${BASH_REMATCH[1]}" node="${BASH_REMATCH[2]}" head="${BASH_REMATCH[3]}"
+        if lane_sh node --repo "$r" --lane "$ln" --node "$node" --status waiting \
+            --note "rerun by the engine: its pass is on an older commit than the head $head, and the lane's own diff changed" >/dev/null 2>&1; then
+            printf 'DID %s rerun %s %s: passed on an older commit than the head %s\n' "$ln" "$kind" "$node" "$head"; MOVED=1 any=1
+        else printf 'DO %s rerun %s %s on %s; why: setting it back to waiting failed\n' "$ln" "$kind" "$node" "$head"; fi
+    done < <(sed -n 's/.*; next: //p' <<<"$line" | tr ',' '\n' | sed 's/^ *//; s/ *$//')
+    [ "$any" -eq 0 ] || [ ! -f "$d/$ln.yaml" ] || start_ready "$r" "$d/$ln.yaml"
 }
 
 # ---- E.10 stuck ------------------------------------------------------------------------------
