@@ -350,7 +350,6 @@ for os in linux macos; do
     check "$os: panel-truth view-age from graph: health" '{"read":"graph: health","parse":"jq:.view_age_s"}' "$(probes_of "$(pr render panel-truth --os $os)" | jq -c '.[] | select(.name == "view-age") | {read, parse}')"
 done
 check_absent "macOS: the checks text needs no date conversion" "date -j -f" "$(jq -r '.idea' <<<"$(pr render health --os macos)")"
-check "macOS: panel-truth view-age reads the epoch" "cmd: stat -f '%m %N'" "$(read_of "$(pr render panel-truth --os macos)" view-age)"
 
 # the repository is named by its primary checkout, as herdr-graph-engineering names it
 git -C "$ME_REPO" worktree add -q "$ME_TMP/wt" -b wt-branch 2>/dev/null
