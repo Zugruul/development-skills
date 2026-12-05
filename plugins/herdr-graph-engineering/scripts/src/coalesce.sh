@@ -10,19 +10,26 @@
 # etime, so a jump of the wall clock after a sleep takes no live holder): a live holder that hangs
 # blocks no later event past that age. A holder releases only a lock that still names its pid, so
 # a hung holder that wakes after a takeover leaves the new holder's lock alone.
-# Folder: <state>/herdr-graph/coalesce/NAME.{run,again}; the lock holds `pid` and `since` (epoch s).
+# COALESCE_GAP=S (whole seconds, default 0): at least S seconds between the end of one run of NAME
+# and the start of the next, whichever process holds the lock (NAME.last holds the end of the last
+# run, epoch s). The holder waits with the lock held, so every event of the wait folds into that one
+# run: a steady stream of events runs CMD once per gap, not back to back. A last time in the future
+# (a wall-clock jump) waits no more than S.
+# Folder: <state>/herdr-graph/coalesce/NAME.{run,again,last}; the lock holds `pid` and `since` (epoch s).
 # shellcheck source-path=SCRIPTDIR source=testguard.sh
 . "$(dirname "${BASH_SOURCE[0]}")/testguard.sh"
 # shellcheck source=lockid.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lockid.sh"
 coalesce() { # name cmd...
-    local dir name="$1" lock flag pid me max
+    local dir name="$1" lock flag pid me max gap last="" p
     shift
     dir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/coalesce"
     mkdir -p "$dir" || { "$@"; return; }
-    lock="$dir/${name//[^A-Za-z0-9_.-]/_}.run" flag="$dir/${name//[^A-Za-z0-9_.-]/_}.again"
+    lock="$dir/${name//[^A-Za-z0-9_.-]/_}.run" flag="$dir/${name//[^A-Za-z0-9_.-]/_}.again" last="$dir/${name//[^A-Za-z0-9_.-]/_}.last"
     max="${HERDR_GRAPH_COALESCE_MAX:-600}"
     case "$max" in '' | *[!0-9]*) max=600 ;; esac
+    gap="${COALESCE_GAP:-0}"
+    case "$gap" in "" | *[!0-9]*) gap=0 ;; esac
     self_pid; me="$SELF_PID"
     : >"$flag"
     while :; do
@@ -33,8 +40,13 @@ coalesce() { # name cmd...
         lock_pid_write "$lock" "$me"
         date +%s >"$lock/since"
         while [ -e "$flag" ]; do
+            coalesce_wait "$last" "$gap"
+            # taken over during the run or the wait (past the maximum age): that holder runs on
+            p=""; { read -r p <"$lock/pid"; } 2>/dev/null
+            [ "$p" = "$me" ] || return 0
             rm -f "$flag"
             "$@"
+            [ "$gap" -eq 0 ] || date +%s >"$last" 2>/dev/null
         done
         # taken over while CMD ran (past the maximum age): that holder runs the pending flag
         [ "$(cat "$lock/pid" 2>/dev/null)" = "$me" ] || return 0
@@ -43,4 +55,16 @@ coalesce() { # name cmd...
         # a caller that came between the last check and the release: its run is ours to make
         [ -e "$flag" ] || return 0
     done
+}
+
+# coalesce_wait LAST GAP: sleep until GAP seconds after the time in LAST (at most GAP; none when GAP
+# is 0 or LAST is missing). Builtins and one date.
+coalesce_wait() {
+    local t="" w
+    [ "$2" -gt 0 ] || return 0
+    { read -r t <"$1"; } 2>/dev/null
+    case "$t" in '' | *[!0-9]*) return 0 ;; esac
+    w=$((t + $2 - $(date +%s)))
+    [ "$w" -le "$2" ] || w="$2"
+    [ "$w" -le 0 ] || sleep "$w"
 }

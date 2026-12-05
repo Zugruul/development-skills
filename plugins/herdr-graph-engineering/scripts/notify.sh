@@ -82,7 +82,8 @@
 # lane and node names and a reason code, never any text of an agent: a pushed message looks like
 # typing, so agent text in it could pass as the user's words.
 # Times (seconds): HERDR_GRAPH_STOP_HOLD 30, HERDR_GRAPH_REARM 60, HERDR_GRAPH_REMIND_1 300,
-# HERDR_GRAPH_REMIND_2 900, HERDR_GRAPH_SWEEP 300, HERDR_GRAPH_PUSH_GAP 60.
+# HERDR_GRAPH_REMIND_2 900, HERDR_GRAPH_SWEEP 300, HERDR_GRAPH_PUSH_GAP 60, HERDR_GRAPH_SIGNAL_GAP 5 (the
+# least time between two passes of the Herdr event chain: notify.sh signal and the orchestrator's look).
 # Exit codes: 0 ok, 1 nothing, 2 usage.
 # shellcheck disable=SC2016
 set -uo pipefail
@@ -144,7 +145,9 @@ signal)
     # the delay inside the coalesced pass: a burst of signals leaves one waiting process, the others
     # fold into its pending run and end at once
     signal_pass() { sleep "$delay"; for s in $(sessions); do reconcile "$s" 0; push "$s"; done; }
-    coalesce notify-signal signal_pass ;;
+    # a steady stream of agent events runs one pass per HERDR_GRAPH_SIGNAL_GAP seconds (5), not back
+    # to back: the events of the wait fold into the next pass (src/coalesce.sh COALESCE_GAP)
+    COALESCE_GAP="${HERDR_GRAPH_SIGNAL_GAP:-5}" coalesce notify-signal signal_pass ;;
 tick)
     export HERDR_GRAPH_EVENT=1
     # the panel calls this on every refresh: a screen read is reused for 10 s, never repeated sooner
