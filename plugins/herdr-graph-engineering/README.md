@@ -58,9 +58,11 @@ The data pane shows the streams. It is a Herdr pane, as the graph panel is, so i
 
 - Press `D` on a monitor row of the graph panel to open or close it. The Herdr action `Graph: toggle data pane` (`data-toggle`) does the same. A monitor row shows `▤ N streams`.
 - It opens right of the graph panel. The work pane keeps at least 80 columns, the graph panel keeps its width (at least 48), and the data pane gets at least 60. A tab narrower than 197 columns gets a popup (90% × 80%) instead.
+- The popup takes no keys in Herdr 0.9.5. Press `D` in the graph panel again, or run the action again, to close it. One popup can be open at a time.
+- The Herdr action uses the repository of the focused pane, else of the workspace.
 - It has an `All` tab, then one tab per monitor with data. It opens on the monitor selected in the graph panel and follows that selection.
 - Its keys: `j` `k` focus a stream, `Enter` zooms it, `Tab` and `0` change the tab, `/` `L` `F` filter a log, `?` shows all keys, `D` or `x` closes the pane.
-- After a Herdr restart, Herdr restores the pane as a plain shell labelled "Data". The startup hook closes that shell and opens the data pane again, but only a shell whose pane id and tab this plugin recorded. It never closes any other pane.
+- After a Herdr restart, Herdr restores the pane as a plain shell labelled "Data". The startup hook closes that shell and opens the data pane again, but only a shell whose pane id and tab this plugin recorded. It never closes any other pane. If the tab is now too narrow, it opens no popup (a popup shows over the tab on screen, which can be another tab); press `D` in that tab. A popup is not restored.
 - This version draws text streams (kv, table, log, md, progress, alert). Chart streams show their last values.
 
 ## Start the orchestrator
