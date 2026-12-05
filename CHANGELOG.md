@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.100.0 — 2026-12-05
+
+- feat(herdr-graph-engineering): charts in the data pane (data pane S3) (#821) (`b1f799f7`)
+
 ### v0.99.0 — 2026-12-05
 
 - feat: read kind graph: health for monitor probes; health and panel-truth presets use it (#817) (`9be9122b`)
