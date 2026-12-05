@@ -80,9 +80,9 @@ reset
 check "the late flag's run is made: two runs" "2" "$(runs)"
 check "the lock is released at the end" "no" "$([ -d "$C_LOCK" ] && echo yes || echo no)"
 
-echo "== coalesce: a minimum gap between runs (COALESCE_GAP), kept across holders =="
+echo "== coalesce: a minimum gap between runs (coalesce --gap S), kept across holders =="
 # each run's start time, to the tenth of a second (the gap is whole seconds)
-grun() { (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; COALESCE_GAP="$1" coalesce t bash -c 'date +%s.%N | cut -c1-12 >>"$1"' _ "$C_RUNS"); }
+grun() { (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce --gap "$1" t bash -c 'date +%s.%N | cut -c1-12 >>"$1"' _ "$C_RUNS"); }
 gapof() { awk 'NR == 1 {a = $1} NR == 2 {b = $1} END {printf "%d\n", (b - a) * 10}' "$C_RUNS"; }
 C_LAST="$C_TMP/herdr-graph/coalesce/t.last"
 reset
@@ -98,7 +98,10 @@ check_eq "a last run older than the gap: no wait" "yes" "$([ $((SECONDS - t0)) -
 reset
 date +%s >"$C_LAST"
 t0=$SECONDS; crun
-check_eq "no COALESCE_GAP: no wait, as before" "yes" "$([ $((SECONDS - t0)) -le 1 ] && echo yes || echo no)"
+check_eq "no --gap: no wait, as before" "yes" "$([ $((SECONDS - t0)) -le 1 ] && echo yes || echo no)"
+rm -f "$C_RUNS"
+(export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce --gap 1 t bash -c 'echo "${COALESCE_GAP:-none}" >>"$1"' _ "$C_RUNS")
+check_eq "the gap is an argument: it does not reach the command's environment" "none" "$(cat "$C_RUNS")"
 reset
 date +%s >"$C_LAST"
 grun 3 & C_G=$!
@@ -117,7 +120,7 @@ C_SC="$C_TMP/scripts-copy"
 cp -R "$PLUGIN/scripts" "$C_SC"
 # a spy for notify.sh: each call, its time
 # shellcheck disable=SC2016  # the spy expands it when it runs
-printf '#!/usr/bin/env bash\ndate +%%s.%%N | cut -c1-12 >>"%s"\n' "$C_RUNS" >"$C_SC/notify.sh"
+printf '#!/usr/bin/env bash\ndate +%%s.%%N | cut -c1-12 >>"%s"\necho "${COALESCE_GAP:-none}" >"%s"\n' "$C_RUNS" "$C_TMP/spy.env" >"$C_SC/notify.sh"
 mkdir -p "$C_TMP/herdr-graph/sessions" "$C_TMP/herdr-graph/panes"
 printf 'pane: w1:p1\n' >"$C_TMP/herdr-graph/sessions/graph.yaml"
 echo graph >"$C_TMP/herdr-graph/panes/w1_p1.orch"
@@ -129,6 +132,7 @@ rm -f "$C_RUNS"; rm -rf "${C_TMP:?}/herdr-graph/coalesce"
 sig w1:p1 2; sig w1:p1 2
 check_eq "the orchestrator's look: two passes" "2" "$(runs)"
 check_eq "the second 2 s or more after the first (HERDR_GRAPH_SIGNAL_GAP=2)" "yes" "$([ "$(gapof)" -ge 19 ] && echo yes || echo no)"
+check_eq "the look's command gets no COALESCE_GAP in its environment" "none" "$(cat "$C_TMP/spy.env" 2>/dev/null)"
 rm -f "$C_RUNS"; rm -rf "${C_TMP:?}/herdr-graph/coalesce"
 t0=$SECONDS; sig w1:p1; sig w1:p1
 check_eq "the default gap is a few seconds (5): the second look waits" "yes" "$([ $((SECONDS - t0)) -ge 4 ] && [ $((SECONDS - t0)) -le 7 ] && echo yes || echo no)"
