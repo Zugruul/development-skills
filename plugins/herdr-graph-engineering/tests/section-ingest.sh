@@ -394,6 +394,25 @@ check "another lane takes the stopped lane's buffer and the skipped item" "FETCH
 check "a consumed item stays claimed" "claimed by ingest-ca" "$(cat "$I_ING"/github/cb/archive/*/*.json)"
 check "the skipped item is buffered" "1-claim-one.json" "$(inames github cb buffer)"
 
+echo "== ingest: the pick checks the claims (a restored lane) =="
+{ item 1 "Restore one" 1 x ', "qualified_id": "github:o/r#9"'; item 2 "Restore two" 2 x ', "qualified_id": "github:o/r#10"'; } >"$I_TMP/items-ra.jsonl"
+cp "$I_TMP/items-ra.jsonl" "$I_TMP/items-rb.jsonl"
+is ingest new --repo "$I_REPO" --source github --instance ra --command "$I_CMD" --gate "$I_GATE" --set poll-every=1d --set refill-below=0 "${I_FREE[@]}" >/dev/null 2>&1
+HERDR_GRAPH_INGEST_NO_PICK=1 itick --lane ingest-ra >/dev/null
+is ingest close --repo "$I_REPO" --lane ingest-ra --yes >/dev/null 2>&1
+is ingest new --repo "$I_REPO" --source github --instance rb --command "$I_CMD" --gate "$I_GATE" --set mode=auto --set poll-every=1d --set refill-below=0 "${I_FREE[@]}" >/dev/null 2>&1
+check "B starts the item A held" "DID ingest-rb queued lane restore-one for github:o/r#9" "$(itick --lane ingest-rb)"
+is restore --repo "$I_REPO" --lane ingest-ra >/dev/null 2>&1
+check "A is restored" "monitoring" "$(il ingest-ra .state)"
+is ingest set --repo "$I_REPO" --lane ingest-ra --key mode --value auto >/dev/null 2>&1
+check "the user's start refuses an item another lane holds" "CLAIMED: github:o/r#9 is claimed by ingest-rb" "$(is ingest start --repo "$I_REPO" --lane ingest-ra --item "github:o/r#9" 2>&1)"
+I_OUT="$(itick --lane ingest-ra)"
+check "A drops the item B holds" "DID ingest-ra dropped github:o/r#9: claimed by ingest-rb" "$I_OUT"
+check_absent "A queues no second lane for it" "queued lane restore-one-2" "$I_OUT"
+check "A takes its next item" "DID ingest-ra queued lane restore-two for github:o/r#10" "$I_OUT"
+check "the dropped file says why" "claimed by ingest-rb" "$(cat "$I_ING"/github/ra/archive/*/*.json)"
+check "one lane only for the item" "1" "$(grep -c '"id":"github:o/r#9","lane":"[a-z-]*","action":"consume"' "$I_ING/index.jsonl")"
+
 echo "== ingest: a slow fetch runs outside the engine's lane step =="
 { item 1 "Slow one" 1; } >"$I_TMP/items-slow.jsonl"
 is ingest new --repo "$I_REPO" --source github --instance slow --command "sleep 6; sh $I_TMP/adapter.sh" --gate "$I_GATE" --set fetch-timeout=2s >/dev/null 2>&1
