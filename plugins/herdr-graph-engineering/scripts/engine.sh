@@ -1731,8 +1731,9 @@ lane_tick() {
       printf '\037MOVED %s\n\037RECORDED %s\n' "$MOVED" "$RECORDED" ) >"$o" &
     pid=$!
     # late only when the sleep ran out: kill_tree stops the sleep before the watchdog itself, and a
-    # loaded machine can run the watchdog's next command between the two
-    ( sleep "$lim" && { : >"$o.late"; kill_tree "$pid"; } ) &
+    # loaded machine can run the watchdog's next command between the two. Its stderr goes nowhere:
+    # there bash reports the stopped sleep ("Terminated"), which would land in the tick's output
+    ( sleep "$lim" && { : >"$o.late"; kill_tree "$pid"; } ) 2>/dev/null &
     dog=$!
     TICK_STEP="$pid $dog"
     wait "$pid"; rc=$?
