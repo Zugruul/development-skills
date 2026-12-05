@@ -153,6 +153,28 @@ check "the hook restore uses no other state folder" "none" "$(ls "$P_XS" | grep 
 pst "$(jq -c --arg p "$(cut -f1 "$P_HS/panels")" '.pane_list += [{pane_id: $p, tab_id: "w1:t1"}]' <<<"$P_ORCH")"
 HERDR_PLUGIN_STATE_DIR="$P_HS" pgs panel-action restore >/dev/null 2>&1
 check "the startup restore sees the hook's panel: no second one" "null" "$(sj .opened)"
+# the race: the first restore's new panel has no title yet (the stub lists it untitled) when the
+# second restore runs; the panels record alone makes it a panel, in either order and at once
+for P_ORDER in hook-first startup-first; do
+    rm -f "${P_HS:?}/panels"
+    pst "$P_ORCH"
+    if [ "$P_ORDER" = hook-first ]; then
+        pgh panel-action restore >/dev/null 2>&1
+        HERDR_PLUGIN_STATE_DIR="$P_HS" pgs panel-action restore >/dev/null 2>&1
+    else
+        HERDR_PLUGIN_STATE_DIR="$P_HS" pgs panel-action restore >/dev/null 2>&1
+        pgh panel-action restore >/dev/null 2>&1
+    fi
+    check "restore race ($P_ORDER), the new panel still untitled: one panel" "1 null" "$(sj '"\(.opened | length) \([.pane_list[] | select(.pane_id == "w9:p9") | .terminal_title // empty][0])"')"
+done
+rm -f "${P_HS:?}/panels"
+pst "$P_ORCH"
+(unset HERDR_PLUGIN_STATE_DIR; XDG_STATE_HOME="$P_XS" pg panel-action restore >/dev/null 2>&1) &
+P_PID1=$!
+(XDG_STATE_HOME="$P_XS" HERDR_PLUGIN_STATE_DIR="$P_HS" pg panel-action restore >/dev/null 2>&1) &
+P_PID2=$!
+wait "$P_PID1" "$P_PID2"
+check "restore race, both restores at once: one panel" "1" "$(sj '.opened | length')"
 # a record in the old fallback folder of earlier releases joins the shared panels file once
 mkdir -p "$P_XS/herdr-graph-engineering" && printf 'w1:p9\tterm_old\n' >"$P_XS/herdr-graph-engineering/panels"
 pst "$(jq -c '.pane_list += [{pane_id: "w1:p9", tab_id: "w1:t1", terminal_id: "term_old"}]' <<<"$P_ORCH")"
