@@ -124,6 +124,7 @@ check_absent "settings: no retry at the round limit" "retry the round" "$A_RL"
 check_absent "settings doc: no retry at the round limit" "retry a review at the engine's round limit" "$(cat "$PLUGIN/docs/settings.md")"
 check "settings: a missing advice item answers nothing" "answer nothing" "$(grep -F "the retry clock's advice" "$ST")"
 check "settings: never a withdraw without --id" "Never withdraw without \`--id\`" "$st"
+check "settings: an AFK answer on a human node names its question" "answer that question with \`lane.sh answer --repo <root> --lane L --id <n> --by afk\`" "$st"
 check "settings: NEEDS YOU gets only what AFK cannot resolve" "NEEDS YOU gets only what you cannot resolve" "$st"
 for s in "destructive" "approvals the user reserved" "spending, installs, secrets" "a real choice that no recorded word settles"; do
     check "settings: what waits: $s" "$s" "$st"
