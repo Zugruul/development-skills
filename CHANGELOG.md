@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.95.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): a preferred-agents setting limits the agent kinds (#801) (`1bfb9681`)
+
 ### v0.94.0 — 2026-12-04
 
 - feat(herdr-graph-engineering): AFK resolves simple situations itself and a panel click gets one dialog (#804) (`f0e48ed7`)
