@@ -196,6 +196,28 @@ check "status.sh --json --no-gh under a stream of requests ends near the budget,
 i=0; while [ "$i" -lt 300 ] && { [ -d "$B_DIR/.tick" ] || [ -e "$B_DIR/.tick-again" ]; }; do sleep 0.1; i=$((i + 1)); done
 check "the requests it left are run by a detached tick (no event lost)" "gone" "$([ -e "$B_DIR/.tick-again" ] && echo left || echo gone)"
 check "and the lock is free at the end" "free" "$([ -d "$B_DIR/.tick" ] && echo held || echo free)"
+
+echo "== tick lock: the budget covers a tick of four repositories =="
+# status.sh --json --no-gh ticks every repository in one run: before, each repository (and each run
+# again) had a budget of its own, so the run, and a lock, went on for several budgets
+M_ARGS=(--repo "$B_REPO") M_LAST=""
+for i in 2 3 4; do
+    M_LAST="$B_TMP/repo$i"
+    git init -q -b main "$M_LAST" && git -C "$M_LAST" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+    B_SET=1 B_HANG= wb lane new --repo "$M_LAST" --lane sl --pattern solo --idea x --gate true --branch feat/sl --owner graph >/dev/null 2>&1
+    B_SET=1 B_HANG= wb lane own --lane sl --kind worktree --id x --workspace w-sl --path "$B_TMP/co" --repo "$M_LAST" >/dev/null 2>&1
+    M_ARGS+=(--repo "$M_LAST")
+done
+i=0; while [ "$i" -lt 300 ] && [ -d "$B_DIR/.tick" ]; do sleep 0.1; i=$((i + 1)); done
+: >"$B_TMP/m-start"
+t0=$SECONDS
+wb engine tick --no-gh "${M_ARGS[@]}" >/dev/null 2>&1
+took=$((SECONDS - t0))
+check "a tick of 4 repositories, each with a slow lane step, ends near its budget and one step (not 4 steps)" "yes" "$([ "$took" -lt 12 ] && echo yes || echo "no: ${took}s")"
+M_LD="$M_LAST/.git/herdr-graph"
+i=0; while [ "$i" -lt 600 ] && { [ ! "$M_LD/view.json" -nt "$B_TMP/m-start" ] || [ -d "$M_LD/.tick" ]; }; do sleep 0.1; i=$((i + 1)); done
+check "the repositories it did not start are ticked by a detached tick" "ticked" "$([ "$M_LD/view.json" -nt "$B_TMP/m-start" ] && echo ticked || echo "not ticked")"
+check "and that tick frees the last lock" "free" "$([ -d "$M_LD/.tick" ] && echo held || echo free)"
 unset -f wb
 
 rm -rf "$K_TMP"
