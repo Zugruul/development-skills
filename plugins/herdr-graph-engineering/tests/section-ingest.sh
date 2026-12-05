@@ -364,6 +364,9 @@ check "direction characters are removed" "clean" "$(grep -q "$(printf '\342\200\
 check "the brief names the item file" "consumed/" "$I_B"
 I_FED="$(jq -r '.lane' "$I_ING"/github/fence/consumed/*.json)"
 check "the idea has no control character" "clean" "$(il "$I_FED" .idea | LC_ALL=C grep -q "$(printf '[\001-\010\013-\037\177]')" && echo dirty || echo clean)"
+check "items prints the title with no control character" "clean" "$(is ingest items --repo "$I_REPO" --lane ingest-fence --stage consumed 2>&1 | LC_ALL=C grep -q "$(printf '[\001-\010\013-\037\177]')" && echo dirty || echo clean)"
+check "items prints the title" "Fence [31mme" "$(is ingest items --repo "$I_REPO" --lane ingest-fence --stage consumed 2>&1)"
+check "the fed lane's note has no control character" "clean" "$(yq -o=json '.' "$I_DIR/$I_FED.yaml" | jq -r '[.. | strings | select(test("from ingest lane"))] | join(" ")' | LC_ALL=C grep -q "$(printf '[\001-\010\013-\037\177]')" && echo dirty || echo clean)"
 
 echo "== ingest: stop withdraws the fetch-error question =="
 echo 1 >"$I_TMP/rc-err"
