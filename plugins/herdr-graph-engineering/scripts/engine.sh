@@ -1644,7 +1644,8 @@ closed_keep_step() {
     n="$(find "$d/closed" -maxdepth 1 -name '*.yaml' 2>/dev/null | wc -l | tr -d ' ')"
     [ "${n:-0}" -gt "$v" ] || return 0
     if out="$(lane_sh clear-closed --repo "$r" --keep "$v" --reason "cleared by closed-keep $v (from $from)" 2>&1)"; then
-        printf '%s\n' "$out" | awk -v v="$v" -v f="$from" '$1 == "CLEARED" { print "CLEARED " $3 " (closed-keep " v ", from " f ")" }'
+        # "CLEARED <root> <lane> <file>": the lane is the word after the root, which may hold spaces
+        printf '%s\n' "$out" | awk -v v="$v" -v f="$from" -v p="CLEARED $r " 'index($0, p) == 1 { rest = substr($0, length(p) + 1); sub(/ .*/, "", rest); print "CLEARED " rest " (closed-keep " v ", from " f ")" }'
         MOVED=1
     else
         printf 'WARN closed-keep: %s\n' "$(printf '%s\n' "$out" | grep -v '^REPO \|^TOTAL ' | tail -1)"
