@@ -35,6 +35,19 @@ export function selectDir(env: Readonly<Record<string, string | undefined>> = pr
 /** A pane id as a file name: Herdr's ids are like w1:p2; anything with a slash or a dot start is refused. */
 export const paneFileOk = (id: string): boolean => /^[A-Za-z0-9:_-]{1,64}$/.test(id);
 
+/**
+ * The graph panel's selection file key (plan section 1, "Selection"): its pane id, else its tab id as
+ * "tab-<id>", else none (no file). Herdr 0.9.5 sets both HERDR_PANE_ID and HERDR_TAB_ID in a plugin
+ * pane; the tab key is the fallback for a Herdr that sets only the tab. The data pane reads its graph
+ * panel's pane file (DATA_SOURCE), else the tab file (DATA_TAB).
+ */
+export function selectionKey(env: Readonly<Record<string, string | undefined>>): string {
+  const pane = env['HERDR_PANE_ID'] ?? '';
+  if (paneFileOk(pane)) return pane;
+  const tab = env['HERDR_TAB_ID'] ?? '';
+  return tab && paneFileOk(`tab-${tab}`) ? `tab-${tab}` : '';
+}
+
 export function writeSelection(dir: string, paneId: string, sel: {readonly repo: string; readonly lane: string; readonly lanes?: readonly string[]}): void {
   if (!paneFileOk(paneId)) return;
   mkdirSync(dir, {recursive: true});
@@ -71,15 +84,17 @@ export interface SelectFeed {
 }
 
 export class SelectSource implements SelectFeed {
-  private readonly file: string;
+  /** The files it follows, the first that exists wins: the pane file, then the tab file. */
+  private readonly files: readonly string[];
+  private file = '';
   private stamp = '';
   private sel: Selection | null = null;
   private timer: NodeJS.Timeout | null = null;
   private watcher: FSWatcher | null = null;
   private cb: ((s: Selection | null) => void) | null = null;
 
-  constructor(private readonly dir: string, paneId: string, private readonly opt: {readonly watch: boolean; readonly pollMs: number}) {
-    this.file = join(dir, `${paneId}.json`);
+  constructor(private readonly dir: string, keys: string | readonly string[], private readonly opt: {readonly watch: boolean; readonly pollMs: number}) {
+    this.files = (typeof keys === 'string' ? [keys] : keys).filter(paneFileOk).map((k) => join(dir, `${k}.json`));
     this.check(false);
   }
 
@@ -102,9 +117,9 @@ export class SelectSource implements SelectFeed {
 
   private watchDir(): void {
     if (!this.opt.watch || this.watcher) return;
-    const name = this.file.slice(this.dir.length + 1);
+    const names = this.files.map((f) => f.slice(this.dir.length + 1));
     try {
-      const w = fsWatch(this.dir, {persistent: false}, (_e, f) => { if (f === null || String(f) === name) this.check(true); });
+      const w = fsWatch(this.dir, {persistent: false}, (_e, f) => { if (f === null || names.includes(String(f))) this.check(true); });
       w.on('error', () => { w.close(); this.watcher = null; });
       this.watcher = w;
     } catch {
@@ -112,19 +127,27 @@ export class SelectSource implements SelectFeed {
     }
   }
 
-  /** One stat; a changed stamp reads the file (at most 4 KiB). A selection that did not change is no event. */
+  /** One stat a file; a changed stamp reads the file (at most 4 KiB). A selection that did not change is no event. */
   private check(notify: boolean): void {
     let stamp = '';
-    try { stamp = stampOf(statSync(this.file)); } catch { stamp = ''; }
+    for (const f of this.files) {
+      try { stamp = stampOf(statSync(f)); } catch { stamp = ''; }
+      if (stamp) { this.file = f; break; }
+    }
+    stamp = stamp ? `${this.file}|${stamp}` : '';
     if (stamp === this.stamp) return;
     this.stamp = stamp;
     const next = stamp ? readSelection(this.file) : null;
     if (!next) return; // a missing or broken file keeps the current lane
-    if (this.sel && next.repo === this.sel.repo && next.lane === this.sel.lane && next.at === this.sel.at) return;
+    if (this.sel && next.repo === this.sel.repo && next.lane === this.sel.lane && next.at === this.sel.at
+      && (next.lanes ?? []).join('\t') === (this.sel.lanes ?? []).join('\t')) return;
     this.sel = next;
     if (notify) this.cb?.(next);
   }
 }
+
+const keyOf = (s: {readonly repo: string; readonly lane: string; readonly lanes?: readonly string[]}): string =>
+  `${s.repo}\t${s.lane}\t${(s.lanes ?? []).join(',')}`;
 
 /**
  * The graph panel's side: write the selection when the selected row changes to a monitor lane, at once
@@ -140,8 +163,9 @@ export class SelectionWriter {
 
   select(sel: {readonly repo: string; readonly lane: string; readonly lanes?: readonly string[]} | null): void {
     if (!sel || !paneFileOk(this.paneId)) return;
-    const key = `${sel.repo}\t${sel.lane}`;
-    if (key === (this.pending ? `${this.pending.repo}\t${this.pending.lane}` : this.last)) return;
+    // the lane order is part of the key: a new monitor in the graph panel's list reaches the data pane
+    const key = keyOf(sel);
+    if (key === (this.pending ? keyOf(this.pending) : this.last)) return;
     this.pending = {...sel};
     const wait = this.gapMs - (Date.now() - this.lastAt);
     if (wait <= 0 && !this.timer) { this.flush(); return; }
@@ -160,7 +184,7 @@ export class SelectionWriter {
     const p = this.pending;
     this.pending = null;
     if (!p) return;
-    const key = `${p.repo}\t${p.lane}`;
+    const key = keyOf(p);
     if (key === this.last) return;
     try {
       writeSelection(this.dir, this.paneId, p);

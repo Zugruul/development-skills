@@ -26,6 +26,8 @@ export interface DataFeed {
   stop(): void;
   /** The graph panel's lane order (the selection file's lanes); lanes it does not name follow by name. */
   setOrder(lanes: readonly string[]): void;
+  /** The lanes the pane shows (null: all); a lane not shown whose poll is slow polls every 2 s. */
+  setShown?(lanes: readonly string[] | null): void;
 }
 
 export interface RepoStreamsOptions {
@@ -56,6 +58,7 @@ export class RepoStreams implements DataFeed {
   private gate: RedrawGate;
   private snap: DataSnapshot = {lanes: []};
   private started = false;
+  private shown: ReadonlySet<string> | null = null;
 
   constructor(readonly repo: string, private readonly opt: RepoStreamsOptions) {
     this.lanesDir = join(repo, 'herdr-graph', 'streams', 'lanes');
@@ -141,6 +144,16 @@ export class RepoStreams implements DataFeed {
     }
   }
 
+  setShown(lanes: readonly string[] | null): void {
+    this.shown = lanes ? new Set(lanes) : null;
+    for (const [lane, s] of this.sources) s.setShown(!this.shown || this.shown.has(lane));
+  }
+
+  /** Each lane source and whether it counts as shown (the tests read it). */
+  shownLanes(): Record<string, boolean> {
+    return Object.fromEntries([...this.sources.keys()].map((l) => [l, !this.shown || this.shown.has(l)]));
+  }
+
   private scan(): void {
     if (!this.started) return;
     const names = listLanes(this.lanesDir);
@@ -151,6 +164,7 @@ export class RepoStreams implements DataFeed {
       if (this.sources.has(lane)) continue;
       const s = new StreamSource(join(this.lanesDir, lane), lane, {watch: this.opt.watch, pollMs: this.opt.pollMs, ...(this.opt.watchFn ? {watchFn: this.opt.watchFn} : {})}, this.changed);
       this.sources.set(lane, s);
+      s.setShown(!this.shown || this.shown.has(lane));
       s.start();
       changed = true;
     }

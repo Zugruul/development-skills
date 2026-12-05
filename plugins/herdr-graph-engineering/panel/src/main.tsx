@@ -21,7 +21,7 @@ import {yamlToJson} from './source/yq.js';
 import {App} from './ui/App.js';
 import {readGraphView, readMapLayout, uiStatePath} from './source/ui-state.js';
 import {startRenderLog} from './ui/render-log.js';
-import {SelectionWriter, selectDir} from './source/select-source.js';
+import {SelectionWriter, selectDir, selectionKey} from './source/select-source.js';
 
 function flag(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -60,8 +60,10 @@ async function runData(): Promise<void> {
   };
   let repo = process.env['DATA_REPO'] ?? '';
   try { if (repo) repo = realpathSync(repo); } catch { /* shown as no data */ }
+  // its graph panel's selection file: the pane file (DATA_SOURCE), else the tab file (DATA_TAB)
   const source = process.env['DATA_SOURCE'] ?? '';
-  const select = source ? new SelectSource(selectDir(), source, {watch, pollMs: 1000}) : null;
+  const keys = [source, process.env['DATA_TAB'] ? `tab-${process.env['DATA_TAB']}` : ''].filter(Boolean);
+  const select = keys.length ? new SelectSource(selectDir(), keys, {watch, pollMs: 1000}) : null;
   const scripts = fileURLToPath(new URL('../../scripts/', import.meta.url));
   const close = (): void => {
     // the toggle closes this pane, keeps the record right and gives the widths back
@@ -123,7 +125,7 @@ const logRender = renderLogFile ? startRenderLog(renderLogFile, process.stdout) 
 const app = render(
   <App source={source} effects={effects} size={w && h ? {columns: w, rows: h} : undefined} initial={{graphView: saved, savedView: saved, mapLayout: savedLayout}} eventsPath={mock ? null : join(state, 'events.jsonl')}
     mouse={!process.argv.includes('--no-mouse')} showTimings={process.argv.includes('--timings')}
-    selection={mock ? null : new SelectionWriter(selectDir(), process.env['HERDR_PANE_ID'] ?? '')} />,
+    selection={mock ? null : new SelectionWriter(selectDir(), selectionKey(process.env))} />,
   {
     // Not Ink 6.8's incremental mode: with a frame shorter than the pane it moves up one
     // line less than it drew, so each render left the frame's top line behind as a ghost.

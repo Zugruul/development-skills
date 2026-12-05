@@ -198,7 +198,7 @@ export function streamBody(h: StreamHistory, v: DataViewState, nowMs: number, wi
         if (last) lines.push(cutLine([seg(`${series} `, 'grey'), seg(`${Number(last.y.toPrecision(6))}${h.unit ? ` ${h.unit}` : ''}`, 'fg', true), seg(` · ${raw.length} points`, 'dim')], width));
       }
   }
-  if (!lines.length) lines.push([seg('no records yet', 'dim')]);
+  if (!lines.length) lines.push([seg(h.loading ? 'reading its files' : 'no records yet', 'dim')]);
   return lines;
 }
 
@@ -209,7 +209,8 @@ export function streamLabel(h: StreamHistory, v: DataViewState, nowMs: number, c
       : h.points.size ? pointLabel(h, v.windowMs, nowMs)
         : h.kind === 'alert' ? `${h.alertTotal} alert${h.alertTotal === 1 ? '' : 's'}` : '';
   const del = deletedLabel(h, counts?.[h.id]);
-  return [h.kind === 'unknown' ? '' : h.kind, cover, del, h.skipped ? `${h.skipped} bad lines skipped` : ''].filter(Boolean).join(' · ');
+  // the open scan of a large stream takes a moment: the card says so while it runs (plan section 3)
+  return [h.loading ? `loading ${h.id}…` : '', h.kind === 'unknown' ? '' : h.kind, cover, del, h.skipped ? `${h.skipped} bad lines skipped` : ''].filter(Boolean).join(' · ');
 }
 
 /** One stream as a card of `height` lines: the title line, then its body (the overflow said in the last line). */
@@ -233,6 +234,35 @@ export interface GridView {
   readonly lines: Line[];
   /** The first and last line of each shown stream, by its index in shownStreams. */
   readonly spans: ReadonlyArray<readonly [number, number]>;
+  /** The lines a scroll may start at, ascending: 0, each card row's first line (a section's first row: its header line). */
+  readonly rows: readonly number[];
+}
+
+/**
+ * The first body line to show so the focused span is in view, scrolled by whole rows (addendum: "The
+ * sections scroll by whole rows"): the last row start at or above the span when it is above, else the
+ * first row start that shows the span's end; never past the last row start that fills the body.
+ */
+export function rowScroll(grid: GridView, focus: number, current: number, height: number): number {
+  const rows = grid.rows.length ? grid.rows : [0];
+  const atOrBelow = (n: number): number => rows.filter((r) => r <= n).at(-1) ?? 0;
+  const maxTop = atOrBelow(Math.max(0, grid.lines.length - height));
+  let top = atOrBelow(Math.min(current, maxTop));
+  const span = grid.spans[focus];
+  if (span) {
+    if (span[0] < top) top = atOrBelow(span[0]);
+    else if (span[1] >= top + height) top = rows.find((r) => r <= span[0] && span[1] < r + height) ?? atOrBelow(span[0]);
+  }
+  return top;
+}
+
+/** A copy of the lanes whose histories no later record changes (pause: the reader changes them in place). */
+export function freezeLanes(lanes: readonly LaneData[]): LaneData[] {
+  const copyMap = <T,>(m: Map<string, T[]>): Map<string, T[]> => new Map([...m].map(([k, v]) => [k, v.map((x) => (typeof x === 'object' && x !== null ? {...x} : x))]));
+  return lanes.map((l) => ({...l, streams: l.streams.map((h) => ({
+    ...h, state: h.state ? {...h.state} : null, meta: h.meta ? {...h.meta} : null,
+    points: copyMap(h.points), summary: copyMap(h.summary), logs: [...h.logs], alerts: [...h.alerts],
+  }))}));
 }
 
 /** The grid of the tab: All gets a header line per monitor; the cards sit one or two a row. */
@@ -242,14 +272,16 @@ export function gridLines(lanes: readonly LaneData[], v: DataViewState, nowMs: n
   const colW = cols === 2 ? Math.floor((width - 2) / 2) : width;
   const lines: Line[] = [];
   const spans: Array<[number, number]> = [];
+  const rows: number[] = [0];
   if (width < 60) lines.push([seg('pane narrow: Enter zooms a stream', 'amber')]);
   const shownLanes = lanes.filter((l) => t === 'all' || l.lane === t);
   if (!shownLanes.length) {
     lines.push([seg('no data yet: a monitor pushes with monitor.sh push (references/monitor.md, "Data streams")', 'grey')]);
-    return {lines, spans};
+    return {lines, spans, rows};
   }
   let index = 0;
   for (const lane of shownLanes) {
+    const sectionTop = lines.length;
     if (t === 'all') lines.push(cutLine([seg(`── ${laneHeader(lane)} ──`, lane.closed || lane.gone ? 'dim' : 'cyan', true)], width));
     const streams = order(lane.streams);
     if (!streams.length) lines.push([seg('  no streams yet', 'dim')]);
@@ -260,6 +292,7 @@ export function gridLines(lanes: readonly LaneData[], v: DataViewState, nowMs: n
       const cards = row.map((s, k) => card({lane, stream: s}, v.focus === index + k, v, nowMs, colW, h));
       const rowH = Math.max(...cards.map((c) => c.length));
       const top = lines.length;
+      rows.push(i === 0 ? sectionTop : top);
       for (let r = 0; r < rowH; r++) {
         lines.push(cols === 2 ? [...pad(cards[0]?.[r] ?? [], colW), seg('  '), ...cutLine(cards[1]?.[r] ?? [], colW)] : cutLine(cards[0]?.[r] ?? [], width));
       }
@@ -268,7 +301,7 @@ export function gridLines(lanes: readonly LaneData[], v: DataViewState, nowMs: n
       lines.push([]);
     }
   }
-  return {lines, spans};
+  return {lines, spans, rows: [...new Set(rows)].sort((a, b) => a - b)};
 }
 
 /** The focused stream over the whole body: its title, then as many body lines as fit (g G move a log or table). */

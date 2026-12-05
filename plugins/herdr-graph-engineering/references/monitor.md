@@ -258,7 +258,8 @@ At write, for every text value and key: whole escape sequences are removed (CSI,
 - The pane finds streams by listing the folders (no index): an `fs.watch` and a poll every 1 s on `streams/lanes/`, on each lane's `s/` and on each stream folder. A change is on screen within 1 s, also with the poll only (`--poll-only`, or a file system without watch).
 - It reads `meta.json`, `state.json`, then `old.jsonl` and `active.jsonl`, and afterwards only the appended bytes (by inode and offset, so a rotation repeats no line). It keeps the last 2,000 raw points a series and a 1-minute summary (24 h), the last 2,000 log lines and the last 50 alerts. A deleted file keeps what was read, labelled `older data deleted (lane cap)` or `(age)`.
 - Text kinds are drawn: `kv`, `table`, `log` (filter, lowest level, follow), `md`, `progress`, `alert`. Chart kinds show their last values until the charts slice.
-- Each graph panel writes its selection to `${XDG_STATE_HOME}/herdr-graph/data-select/<its pane id>.json` (`HERDR_PANE_ID`); its data pane follows only that file. Without a pane id the data pane keeps the lane it opened with.
+- Each graph panel writes its selection to `${XDG_STATE_HOME}/herdr-graph/data-select/<its pane id>.json` (`HERDR_PANE_ID`), else to `tab-<its tab id>.json` (`HERDR_TAB_ID`). Herdr 0.9.5 sets both in a plugin pane. Its data pane follows only that file: the pane file (`DATA_SOURCE`), else the tab file (`DATA_TAB`). It opens on the monitor that file names, so the Herdr action (no lane) opens on the selected monitor too. With neither id, the data pane keeps the lane it opened with.
+- The grid scrolls by whole rows. A stream whose files are still being read shows `loading <stream>…`. `p` freezes the picture: records still arrive, and they are drawn when `p` is pressed again.
 
 ## Waiting, per client
 

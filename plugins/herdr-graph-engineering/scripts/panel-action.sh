@@ -87,6 +87,12 @@ lock_take() { # lock folder, message when it stays busy
     trap release_locks EXIT
 }
 take_lock() { lock_take "$LOCK" "another graph panel toggle is running; try again"; }
+lock_drop() { # lock folder: released before the process ends (restore's long data wait holds no toggle lock)
+    local l keep=()
+    rm -rf "${1:?}"
+    for l in ${HELD_LOCKS[@]+"${HELD_LOCKS[@]}"}; do [ "$l" = "$1" ] || keep+=("$l"); done
+    HELD_LOCKS=(${keep[@]+"${keep[@]}"})
+}
 
 orchestrator_pane() { # the pane of the live graph orchestrator, if any
     hx agent list 2>/dev/null | jq -r '[.result.agents[]? | select((.name // "") | test("^graph(-[0-9]+)?$"))][0].pane_id // empty'
@@ -150,6 +156,8 @@ sweep_stale() { # [tab] -> replaces the stale panels in that tab, in every tab w
 # $DATA_REC: tab, pane, terminal, placement (split or popup), graph panel, repository (git common
 # dir), lane, outer ratio before the open, outer and inner ratios after the resize. A close by the
 # user deletes the line; a Herdr stop leaves it, so after a restart the line means "it was open".
+# A field may be empty (no lane, a popup's ratios): every read of a tab-separated line turns the tabs
+# into \x1f first, because bash joins consecutive tabs (IFS white space) and would shift the fields.
 DATA_TITLE="herdr-graph-data"
 DATA_REC="$STATE_DIR/data-panes"
 DATA_LOG="$STATE_DIR/data-pane.log"
@@ -229,11 +237,11 @@ data_rec_after() { # pane id, outer ratio after, inner ratio after: completes it
 
 data_popup() { # tab graph repo lane why: opens the popup (the narrow fallback), records it
     local out pane term
-    if ! out="$(hx plugin pane open --plugin "$PLUGIN_ID" --entrypoint data-popup --no-focus --env "DATA_SOURCE=$2" --env "DATA_REPO=$3" --env "DATA_LANE=$4" 2>&1)"; then
+    if ! out="$(hx plugin pane open --plugin "$PLUGIN_ID" --entrypoint data-popup --no-focus --env "DATA_SOURCE=$2" --env "DATA_TAB=$1" --env "DATA_REPO=$3" --env "DATA_LANE=$4" 2>&1)"; then
         hx notification show "Data pane did not open" --body "Is the herdr-graph-engineering plugin linked and enabled? herdr plugin list" >/dev/null 2>&1
         die "could not open the data pane: $out"
     fi
-    IFS=$'\t' read -r pane term < <(jq -r '.result.plugin_pane.pane | "\(.pane_id // "")\t\(.terminal_id // "")"' <<<"$out" 2>/dev/null)
+    IFS=$'\x1f' read -r pane term < <(jq -r '.result.plugin_pane.pane | "\(.pane_id // "")\u001f\(.terminal_id // "")"' <<<"$out" 2>/dev/null)
     [ -z "$pane" ] || data_rec_add "$1" "$pane" "$term" popup "$2" "$3" "$4" "" "" ""
     echo "DATA OPEN popup ($5)"
 }
@@ -244,18 +252,18 @@ data_open() {
     lay="$(data_layout "$g")"
     geom=""
     [ -z "$lay" ] || geom="$(jq -r --arg g "$g" "$DATA_GEOM" <<<"$lay" 2>/dev/null)"
-    IFS=$'\t' read -r S r0 oid wid G <<<"$geom"
+    IFS=$'\x1f' read -r S r0 oid wid G <<<"${geom//$'\t'/$'\x1f'}"
     S="${S%.*}" G="${G%.*}"
     gt="${G:-0}"; [ "$gt" -ge "$DATA_W_GRAPH" ] 2>/dev/null || gt="$DATA_W_GRAPH"
     need=$((DATA_W_WORK + gt + DATA_W_DATA))
     if [ -z "$oid" ]; then data_popup "$tab" "$g" "$repo" "$lane" "no layout to split"; return; fi
     if [ "${S:-0}" -lt "$need" ] 2>/dev/null; then data_popup "$tab" "$g" "$repo" "$lane" "narrow: $S < $need columns"; return; fi
     if ! out="$(hx plugin pane open --plugin "$PLUGIN_ID" --entrypoint data --placement split --target-pane "$g" --direction right --no-focus \
-        --env "DATA_SOURCE=$g" --env "DATA_REPO=$repo" --env "DATA_LANE=$lane" 2>&1)"; then
+        --env "DATA_SOURCE=$g" --env "DATA_TAB=$tab" --env "DATA_REPO=$repo" --env "DATA_LANE=$lane" 2>&1)"; then
         hx notification show "Data pane did not open" --body "Is the herdr-graph-engineering plugin linked and enabled? herdr plugin list" >/dev/null 2>&1
         die "could not open the data pane: $out"
     fi
-    IFS=$'\t' read -r pane term < <(jq -r '.result.plugin_pane.pane | "\(.pane_id // "")\t\(.terminal_id // "")"' <<<"$out" 2>/dev/null)
+    IFS=$'\x1f' read -r pane term < <(jq -r '.result.plugin_pane.pane | "\(.pane_id // "")\u001f\(.terminal_id // "")"' <<<"$out" 2>/dev/null)
     [ -n "$pane" ] || die "the data pane opened, but Herdr gave no pane id: $out"
     # the record first, before any resize: a pane is never on screen long without its record
     data_rec_add "$tab" "$pane" "$term" split "$g" "$repo" "$lane" "${5:-$r0}" "" ""
@@ -318,7 +326,7 @@ data_close() {
 }
 
 data_toggle() { # [--lane L] [--repo DIR] [--source GRAPH PANE]
-    local lane="${DATA_LANE:-}" repo="" src="${DATA_SOURCE:-}" tab list known="" live common p pl r0 g
+    local lane="${DATA_LANE:-}" repo="" src="${DATA_SOURCE:-}" tab list known="" live common row p pl r0 g
     while [ $# -gt 0 ]; do
         case "$1" in
             --lane) need_value "$1" "$#"; lane="$2"; shift 2 ;;
@@ -338,7 +346,8 @@ data_toggle() { # [--lane L] [--repo DIR] [--source GRAPH PANE]
     [ -s "$DATA_REC" ] && known="$(cat "$DATA_REC")"
     live="$(jq -r --arg k "$known" --arg tab "$tab" --arg title "$DATA_TITLE" "$DATA_LIVE" <<<"$list" 2>/dev/null)"
     if [ -n "$live" ]; then
-        while IFS=$'\t' read -r p pl r0 g; do
+        while IFS= read -r row; do
+            IFS=$'\x1f' read -r p pl r0 g <<<"${row//$'\t'/$'\x1f'}"
             [ -n "$p" ] || continue
             data_close "$p" "$pl" "$r0" "$g"
         done <<<"$live"
@@ -365,7 +374,7 @@ data_toggle() { # [--lane L] [--repo DIR] [--source GRAPH PANE]
 # with the recorded repository, lane and ratios. Any other pane is never closed. A record line whose
 # tab is gone is deleted. It waits (polling) at most DATA_RESTORE_WAIT s for the recorded panes.
 data_restore() {
-    local i n list snap tab pane term pl g repo lane r0b r0a r1a row label title tt stale ids orch
+    local i n list snap line tab pane term pl g repo lane r0b r0a r1a row label title tt stale ids orch
     [ -s "$DATA_REC" ] || return 0
     take_data_lock
     n="$(awk -v w="$DATA_RESTORE_WAIT" -v p="$DATA_RESTORE_POLL" 'BEGIN { printf "%d", (p > 0 ? w / p : 0) }')"
@@ -388,7 +397,8 @@ data_restore() {
                 [ -n "$p" ] && printf '%s unknown pane %s labelled Data left open\n' "$(now)" "$p" >>"$DATA_LOG"
             done
     done < <(awk -F '\t' '{a[$1] = a[$1] (a[$1] == "" ? "" : " ") $2} END {for (t in a) print t "\t" a[t]}' <<<"$snap")
-    while IFS=$'\t' read -r tab pane term pl g repo lane r0b r0a r1a; do
+    while IFS= read -r line; do
+        IFS=$'\x1f' read -r tab pane term pl g repo lane r0b r0a r1a <<<"${line//$'\t'/$'\x1f'}"
         [ -n "$tab" ] || continue
         if ! jq -e --arg t "$tab" 'any(.result.panes[]; .tab_id == $t)' <<<"$list" >/dev/null 2>&1; then
             data_rec_del "$pane" # its tab is gone
@@ -414,7 +424,8 @@ data_restore() {
             orch="$(orchestrator_pane)"
             [ -n "$orch" ] && [ "$(hx pane get "$orch" 2>/dev/null | jq -r '.result.pane.tab_id // empty')" = "$tab" ] ||
                 orch="$(jq -r --arg t "$tab" '[.result.panes[] | select(.tab_id == $t) | .pane_id][0] // empty' <<<"$list")"
-            [ -z "$orch" ] || open_panel "$orch" >&2
+            # the graph toggle lock only around the open (restore released it before its data wait)
+            [ -z "$orch" ] || (HELD_LOCKS=(); take_lock; open_panel "$orch") >&2
             g="$(panels "$tab" | head -1)"
         fi
         [ -n "$g" ] || continue
@@ -498,10 +509,13 @@ restore)
         tab="$(hx pane get "$target" 2>/dev/null | jq -r '.result.pane.tab_id // empty')"
         [ -n "$(panels "$tab")" ] || open_panel "$target"
     fi
-    # then the data panes that were open before the restart (their record lines)
-    data_restore
+    # the graph panel part is done: the data part waits up to DATA_RESTORE_WAIT s without this lock,
+    # so a graph toggle in that time is not refused
+    lock_drop "$LOCK"
     # the cached view: the engine loop writes view.json; an action never runs a tick
-    bash "$HERE/status.sh" --tokens --cached ;;
+    bash "$HERE/status.sh" --tokens --cached
+    # then the data panes that were open before the restart (their record lines), under data-toggle.lock
+    data_restore ;;
 worktree-removed)
     ev="${HERDR_PLUGIN_EVENT_JSON:-}"
     [ -n "$ev" ] || ev='{}'

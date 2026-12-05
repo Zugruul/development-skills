@@ -59,6 +59,8 @@ export interface StreamHistory {
   updated: number | null;
   /** Bumped on every change, so a view can tell an old history from a new one. */
   version: number;
+  /** Its open scan has not finished yet: the card says "loading <id>…" (plan section 3). */
+  loading?: boolean;
 }
 
 export function emptyHistory(id: string): StreamHistory {

@@ -55,7 +55,8 @@ export class StreamReader {
   private chain: Promise<unknown> = Promise.resolve();
 
   constructor(readonly dir: string, readonly id: string) {
-    this.history = emptyHistory(id);
+    // loading until open() has read the files: the pane shows the stream at once, as "loading <id>…"
+    this.history = {...emptyHistory(id), loading: true};
   }
 
   /** The four files' stamps (4 stats): the poll compares them to see a change without reading. */
@@ -68,7 +69,7 @@ export class StreamReader {
   /** Rebuilds the history from the files (open, lane switch). */
   open(): Promise<void> {
     return this.queue(async () => {
-      this.history = emptyHistory(this.id);
+      this.history = {...emptyHistory(this.id), loading: true};
       this.active = null;
       this.old = null;
       this.stamps = {meta: '', state: ''};
@@ -85,6 +86,8 @@ export class StreamReader {
         this.active = track(sa.ino);
         await this.readFrom('active.jsonl', this.active, false);
       }
+      this.history.loading = false;
+      this.history.version++;
       return true;
     }).then(() => undefined);
   }

@@ -6,7 +6,7 @@
 import {Box, Text, useApp, useInput} from 'ink';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {
-  effectiveTab, flagsText, gridLines, helpLines, laneHeader, LEVELS, shownStreams, tabBar, tabNames, zoomLines,
+  effectiveTab, flagsText, freezeLanes, gridLines, helpLines, laneHeader, LEVELS, rowScroll, shownStreams, tabBar, tabNames, zoomLines,
   type DataViewState, type Level,
 } from '../model/data-view.js';
 import {seg, type Line} from '../model/lines.js';
@@ -46,8 +46,11 @@ function Lines({lines}: {readonly lines: readonly Line[]}) {
 export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fixedSize, onClose}: DataAppProps) {
   const size = useTermSize(fixedSize);
   const {exit} = useApp();
-  const [repo, setRepo] = useState(firstRepo);
-  const [view, setView] = useState<DataViewState>({...INITIAL_VIEW, tab: initialLane ?? 'all'});
+  // the first repository and tab: the graph panel's selection file when it names a monitor (the Herdr
+  // action passes no lane), else DATA_LANE, else All
+  const [opened] = useState(() => select?.current() ?? null);
+  const [repo, setRepo] = useState(opened?.repo || firstRepo);
+  const [view, setView] = useState<DataViewState>({...INITIAL_VIEW, tab: opened?.lane || initialLane || 'all'});
   const [paused, setPaused] = useState(false);
   const [help, setHelp] = useState(false);
   const [typing, setTyping] = useState(false);
@@ -65,7 +68,9 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
     feed.start();
     return () => { off(); feed.stop(); };
   }, [feed]);
-  useEffect(() => { if (!paused) setSnap(feed.current()); }, [paused, feed]);
+  // pause draws a frozen copy: the reader changes its histories in place, so the live snapshot would
+  // show new records on any key press
+  useEffect(() => { setSnap(paused ? {lanes: freezeLanes(feed.current().lanes)} : feed.current()); }, [paused, feed]);
 
   // the graph panel's selection: its monitor's tab, also in another repository; the lane order
   useEffect(() => {
@@ -143,19 +148,24 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
     : [seg(lane ? laneHeader(lane) : '', lane?.closed || lane?.gone ? 'dim' : 'grey')];
 
   let body: Line[];
+  // the lanes on screen: a slow lane that is not polls every 2 s (StreamSource.setShown); null: no change
+  let visible: string[] | null = null;
   if (help) body = helpLines(size.columns);
-  else if (v.zoom && shown[focus]) body = zoomLines(shown[focus], v, now, size.columns, bodyH);
-  else {
+  else if (v.zoom && shown[focus]) {
+    body = zoomLines(shown[focus], v, now, size.columns, bodyH);
+    visible = [shown[focus].lane.lane];
+  } else {
     const grid = gridLines(lanes, v, now, size.columns, bodyH);
-    const span = grid.spans[focus];
-    let scroll = Math.min(scrollRef.current, Math.max(0, grid.lines.length - bodyH));
-    if (span) {
-      if (span[0] < scroll) scroll = span[0];
-      else if (span[1] >= scroll + bodyH) scroll = Math.max(0, span[1] - bodyH + 1);
-    }
+    const scroll = rowScroll(grid, focus, scrollRef.current, bodyH);
     scrollRef.current = scroll;
     body = grid.lines.slice(scroll, scroll + bodyH);
+    visible = tab !== 'all' ? [tab]
+      : [...new Set(shown.filter((_, i) => { const sp = grid.spans[i]; return sp !== undefined && sp[1] >= scroll && sp[0] < scroll + bodyH; }).map((x) => x.lane.lane))];
   }
+  const visibleKey = visible ? visible.join('\t') : null;
+  useEffect(() => {
+    if (visibleKey !== null) feed.setShown?.(visibleKey ? visibleKey.split('\t') : []);
+  }, [feed, visibleKey]);
   const footer = typing
     ? `/ ${view.filter}▏  (Enter keeps it, Esc clears)`
     : `${flagsText(v, paused)} │ ${message || 'j k focus · Enter zoom · Tab monitor · / filter · ? keys · D close'}`;

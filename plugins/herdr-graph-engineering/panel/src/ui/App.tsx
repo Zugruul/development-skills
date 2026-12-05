@@ -182,13 +182,16 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   const cursor = cursorIndex(state, rows);
   const lane = selectedLane(state, ctx);
-  // the data pane follows this panel's selected monitor (its repository, its name, a rename too)
-  const monitorSel = lane?.monitor ? `${commonDirOf(lane)}\t${lane.lane}` : '';
+  // the data pane follows this panel's selected monitor (its repository, its name, a rename too) and
+  // the order of the monitors of that repository (a new monitor in the list is written too)
+  const monitorOrder = lane?.monitor
+    ? [...new Set(rows.flatMap((r) => (r.kind === 'lane' && r.lane.monitor && r.lane.root === lane.root ? [r.lane.lane] : [])))]
+    : [];
+  const monitorSel = lane?.monitor ? `${commonDirOf(lane)}\t${lane.lane}\t${monitorOrder.join(',')}` : '';
   useEffect(() => {
     if (!selection || !monitorSel || !lane) return;
-    const order = rows.flatMap((r) => (r.kind === 'lane' && r.lane.monitor && r.lane.root === lane.root ? [r.lane.lane] : []));
-    selection.select({repo: commonDirOf(lane), lane: lane.lane, lanes: [...new Set(order)]});
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the selected monitor writes
+    selection.select({repo: commonDirOf(lane), lane: lane.lane, lanes: monitorOrder});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the selected monitor or of the order writes
   }, [selection, monitorSel]);
   // the closed lanes the user has open (the selected one, the unfolded ones): the source gives them
   // their full record, the rest stay summaries (view-panel.json)

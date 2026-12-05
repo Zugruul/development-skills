@@ -18,6 +18,11 @@ import type {StreamCounts, StreamHistory} from '../model/stream-history.js';
 
 export const STREAM_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export const STREAMS_MAX = 32;
+/**
+ * The addendum's limit: a lane whose poll costs more than this (ms) polls every 2 s while the pane does
+ * not show it. The S2 bench measured 0.5 ms a lane on ext4 and 237 ms on drvfs (/mnt/f), 8 x 32 streams.
+ */
+export const SLOW_POLL_MS = 5;
 
 export type WatchFn = (path: string, listener: (event: string, name: string | Buffer | null) => void) => FSWatcher;
 export const defaultWatch: WatchFn = (path, listener) => fsWatch(path, {persistent: false}, listener);
@@ -27,6 +32,8 @@ export interface StreamSourceOptions {
   readonly pollMs: number;
   /** Replaces fs.watch (a test makes it fail). */
   readonly watchFn?: WatchFn;
+  /** Replaces SLOW_POLL_MS (a test sets 0). */
+  readonly slowPollMs?: number;
 }
 
 /** A lane's data as the pane draws it. */
@@ -65,6 +72,10 @@ export class StreamSource {
   private started = false;
   /** The cost of the last poll: stats made and milliseconds taken. */
   lastPoll = {stats: 0, ms: 0};
+  /** Polls made (the bench and the tests count them). */
+  polls = 0;
+  private shown = true;
+  private skipped = false;
 
   constructor(readonly laneDir: string, readonly lane: string, private readonly opt: StreamSourceOptions, private readonly onChange: () => void) {}
 
@@ -74,7 +85,7 @@ export class StreamSource {
     if (this.started) return;
     this.started = true;
     void this.scan();
-    this.timer = setInterval(() => void this.poll(), this.opt.pollMs);
+    this.timer = setInterval(() => this.tick(), this.opt.pollMs);
     this.timer.unref?.();
   }
 
@@ -84,6 +95,16 @@ export class StreamSource {
     this.timer = null;
     for (const w of this.watchers.values()) w.close();
     this.watchers.clear();
+  }
+
+  /** The pane shows this lane (its tab, or its section in view in All); a hidden slow lane polls half as often. */
+  setShown(shown: boolean): void { this.shown = shown; }
+
+  private tick(): void {
+    const slow = this.lastPoll.ms > (this.opt.slowPollMs ?? SLOW_POLL_MS);
+    if (!this.shown && slow && !this.skipped) { this.skipped = true; return; }
+    this.skipped = false;
+    void this.poll();
   }
 
   data(): LaneData {
@@ -157,7 +178,13 @@ export class StreamSource {
       changed = true;
     }
     changed = this.readCounts(cost) || changed;
-    await Promise.all(opened);
+    if (opened.length) {
+      // the new streams show at once, as "loading <id>…", and again when their open scan is done
+      this.onChange();
+      await Promise.all(opened);
+      this.onChange();
+      return;
+    }
     if (changed) this.onChange();
   }
 
@@ -205,6 +232,7 @@ export class StreamSource {
   /** The always-on poll: readdir of s/, then four stamps of each tracked stream. */
   async poll(): Promise<void> {
     const t0 = performance.now();
+    this.polls++;
     const cost = {stats: 0};
     await this.scan(cost);
     for (const [id, r] of this.readers) {
