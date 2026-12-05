@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.95.1 — 2026-12-04
+
+- fix(herdr-graph-engineering): no stuck text for a finished lane, and the tick reruns a stale gate or review (#807) (`9535061c`)
+
 ### v0.95.0 — 2026-12-04
 
 - feat(herdr-graph-engineering): a preferred-agents setting limits the agent kinds (#801) (`1bfb9681`)
