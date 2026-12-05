@@ -231,3 +231,57 @@ dry="$(printf '%s\n' "$out" | grep -E '^(REPO|TOTAL)')"
 out="$(kcc --every-repo --keep 25)"
 check_eq "the real clear prints the dry run's counts" "$dry" "$(printf '%s\n' "$out" | grep -E '^(REPO|TOTAL)')"
 check "26 stay" "26" "$(kcount)"
+
+echo "== closedremove: the closed-keep setting =="
+for r in "$KA" "$KB"; do rm -rf "${r:?}/.git/herdr-graph"; done
+ks() { kg session setting closed-keep "$@"; }
+check "the default keeps every lane" "$KA all (default)" "$(ks status --repo "$KA")"
+out="$(ks 50 --repo "$KA")"
+check "a value for one repository" "CLOSED-KEEP 50 for $KA" "$out"
+check "is kept in the lane folder" "50" "$(cat "$KDA/closed-keep")"
+out="$(ks 100)"
+check "a user default" "CLOSED-KEEP 100 as the user default" "$out"
+check "is kept in the user's state folder" "100" "$(cat "$K_TMP/state/herdr-graph/closed-keep")"
+out="$(ks status)"
+check "status: the repository value wins" "$KA 50 (repository)" "$out"
+check "status: the user default for the other" "$KB 100 (user default)" "$out"
+check "status names the user default" "user default 100" "$out"
+for v in 0 10001 x -3 ""; do
+    check_rc "closed-keep '$v' is refused" 2 "$(ks "$v" --repo "$KA" >/dev/null 2>&1; echo $?)"
+done
+check "a refused value changes nothing" "50" "$(cat "$KDA/closed-keep")"
+out="$(ks all --repo "$KB")"
+check "all is a value too" "CLOSED-KEEP all for $KB" "$out"
+check "and wins over the user default" "$KB all (repository)" "$(ks status --repo "$KB")"
+ks clear --repo "$KB" >/dev/null
+check "clear --repo: the user default again" "$KB 100 (user default)" "$(ks status --repo "$KB")"
+ks clear >/dev/null
+check "clear: the default again" "$KB all (default)" "$(ks status --repo "$KB")"
+check "no temporary file is left" "" "$(find "$KDA" "$K_TMP/state/herdr-graph" -maxdepth 1 -name 'closed-keep.*')"
+
+echo "== closedremove: the engine keeps at most closed-keep closed lanes =="
+for i in 1 2 3 4 5; do kclose "$KA" "k$i" "2026-11-0${i}T10:00:00Z"; done
+ks all --repo "$KA" >/dev/null
+out="$(kg engine tick --repo "$KA" --no-gh 2>&1)"
+check "all: the engine clears nothing" "5" "$(find "$KDA/closed" -maxdepth 1 -name '*.yaml' | wc -l | tr -d ' ')"
+check "the view says all, from where" '{"value":"all","from":"repository"}' "$(jq -c '[.[] | select(.lane == "k1")][0].closed_keep' "$KDA/view.json")"
+ks 2 --repo "$KA" >/dev/null
+# a held lock: the engine warns and goes on
+sleep 60 & kholder=$!
+mkdir "$KDA/.lock" && printf '%s\n' "$kholder" >"$KDA/.lock/pid"
+out="$(HERDR_GRAPH_CLEAR_LOCK_WAIT=1 HERDR_GRAPH_TICK_WAIT=1 kg engine tick --repo "$KA" --no-gh 2>&1)"
+kill "$kholder" 2>/dev/null; wait "$kholder" 2>/dev/null
+rm -rf "${KDA:?}/.lock"
+check "a failed run warns" "WARN closed-keep:" "$out"
+check "and clears nothing" "5" "$(find "$KDA/closed" -maxdepth 1 -name '*.yaml' | wc -l | tr -d ' ')"
+out="$(kg engine tick --repo "$KA" --no-gh 2>&1)"
+check "2 with 5 closed: the 3 oldest go" "k4 k5" "$(knames "$KDA")"
+check "the tick says which and why" "CLEARED k1 (closed-keep 2, from repository)" "$out"
+check "the cleared file says why" "cleared by closed-keep 2 (from repository)" "$(yq -r '.history[-1]' "$KDA/closed/cleared/k1.yaml")"
+check "the view of that tick has the lanes that stay" "k4 k5" "$(jq -r '[.[] | select(.section == "closed") | .lane] | sort | join(" ")' "$KDA/view.json")"
+check "and the limit" '{"value":"2","from":"repository"}' "$(jq -c '[.[] | select(.lane == "k4")][0].closed_keep' "$KDA/view.json")"
+# the limit stays: clearing a lane never changes it, and a tick of another session reads the same files
+kg lane clear --repo "$KA" --lane k5 >/dev/null
+check "clearing a lane keeps the limit" "$KA 2 (repository)" "$(ks status --repo "$KA")"
+kg engine tick --repo "$KA" --no-gh --session other >/dev/null 2>&1 || kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
+check "another session's tick keeps the same lanes" "k4" "$(knames "$KDA")"
