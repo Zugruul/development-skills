@@ -6,6 +6,8 @@
 #
 # Storage, under the lane folder D = <git common dir>/herdr-graph:
 #   D/streams/.admit.lock/            the admission lock: every change to the set of open lanes
+#   D/streams/.pending/<lane>         a lane being admitted or restored: it counts as open while
+#                                     the admission lock holder evicts; any holder clears a stale one
 #   D/streams/lanes/<lane>/           one folder per lane with data
 #       .lock/                        the lane lock (mkdir, holder pid, lock_reap)
 #       .closed                       the close time (epoch seconds): the lane is closed, read only
@@ -47,18 +49,29 @@ stream_kind_ok() { case " $STREAM_KINDS " in *" $1 "*) [ -n "$1" ] ;; *) return 
 stream_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
 stream_size() { local s; s="$(wc -c <"$1" 2>/dev/null)" || s=0; printf '%s' "$((${s:-0} + 0))"; }
 
-# stream_open_lanes ROOT: the open lanes with data, one name a line. The one count of every check
-# (admission, the writer's budget, the engine): real folders of streams/lanes/ (not links), named
-# like a lane, with no .closed marker. A lock, a temporary file or a stray name never counts.
+# stream_open_lanes ROOT: the open lanes with data, one name a line, sorted, each once. The one count
+# of every check (admission, the writer's budget, the engine): real folders of streams/lanes/ (not
+# links), named like a lane, with no .closed marker, and the lanes of streams/.pending/ (a lane being
+# admitted or restored counts before its folder or its marker changes, so a writer that takes a
+# lane lock after the eviction already reads the new budget). A lock, a temporary file or a stray
+# name never counts.
 stream_open_lanes() {
     local d n
-    for d in "$1"/lanes/*; do
-        [ -d "$d" ] && [ ! -L "$d" ] || continue
-        n="${d##*/}"
-        stream_lane_ok "$n" || continue
-        [ ! -e "$d/.closed" ] || continue
-        printf '%s\n' "$n"
-    done
+    {
+        for d in "$1"/lanes/*; do
+            [ -d "$d" ] && [ ! -L "$d" ] || continue
+            n="${d##*/}"
+            stream_lane_ok "$n" || continue
+            [ ! -e "$d/.closed" ] || continue
+            printf '%s\n' "$n"
+        done
+        for d in "$1"/.pending/*; do
+            [ -f "$d" ] && [ ! -L "$d" ] || continue
+            n="${d##*/}"
+            stream_lane_ok "$n" || continue
+            printf '%s\n' "$n"
+        done
+    } | LC_ALL=C sort -u
 }
 stream_open_count() { stream_open_lanes "$1" | wc -l | tr -d ' '; }
 
@@ -132,7 +145,15 @@ stream_admit_take() { # root [wait]
     mkdir -p "$1/lanes" 2>/dev/null
     stream_lock_take "$1/.admit.lock" "${2:-}" || return $?
     STREAM_ADMIT_HELD="$1/.admit.lock"
+    # only a holder of this lock writes .pending/: one found now is of a dead holder
+    rm -rf "${1:?}/.pending"
 }
+# stream_pending_add ROOT LANE / stream_pending_rm ROOT LANE: under the admission lock, LANE counts
+# as open (add, 1 when it could not be written) or no longer by .pending/ (rm)
+stream_pending_add() {
+    stream_io pending mkdir -p "$1/.pending" && stream_io pending touch "$1/.pending/$2" && [ -f "$1/.pending/$2" ]
+}
+stream_pending_rm() { rm -f "${1:?}/.pending/$2"; rmdir "$1/.pending" 2>/dev/null; return 0; }
 stream_admit_drop() { [ -z "$STREAM_ADMIT_HELD" ] || rm -rf "${STREAM_ADMIT_HELD:?}"; STREAM_ADMIT_HELD=""; }
 stream_lane_take() { # lane folder [wait]
     stream_lock_take "$1/.lock" "${2:-}" || return $?
@@ -142,9 +163,11 @@ stream_lane_drop() { [ -z "$STREAM_LANE_HELD" ] || rm -rf "${STREAM_LANE_HELD:?}
 stream_drop_all() { stream_lane_drop; stream_admit_drop; }
 
 # stream_admit ROOT LANE: the lane folder exists after it (0), or the lane limit refuses (6), or
-# the admission lock or a lane lock stays busy (4), or an eviction fails (1). Count, mkdir and the
-# eviction of every open lane to the new budget happen under the admission lock, as one step: no
-# record of the new lane is written before the open lanes fit 128 MiB together.
+# the admission lock or a lane lock stays busy (4), or an eviction or the mkdir fails (1). Under
+# the admission lock, as one step: the count; LANE in .pending/, so every writer that takes a lane
+# lock from now on reads the new budget; the eviction of every open lane to it; then the folder.
+# No push sees the folder before the open lanes fit 128 MiB together: a second first push waits on
+# the admission lock. A failed admission leaves no folder and no .pending entry.
 stream_admit() {
     local root="$1" lane="$2" rc n
     stream_admit_take "$root" || { rc=$?; [ "$rc" -ne 5 ] || rc=4; return "$rc"; }
@@ -152,26 +175,27 @@ stream_admit() {
     if [ -d "$root/lanes/$lane" ]; then stream_admit_drop; return 0; fi
     n="$(stream_open_count "$root")"
     if [ "$n" -ge "$STREAM_LANES_MAX" ]; then stream_admit_drop; return 6; fi
-    mkdir "$root/lanes/$lane" 2>/dev/null
-    stream_stop_at admit-mkdir
+    stream_pending_add "$root" "$lane" || { stream_pending_rm "$root" "$lane"; stream_admit_drop; return 1; }
     stream_stop_at admit-evict
-    if [ -d "$root/lanes/$lane" ]; then
-        stream_evict_all "$root" ""; rc=$?
-        # the open lanes could not all be made to fit: the new lane is not admitted
-        [ "$rc" -eq 0 ] || { rmdir "$root/lanes/$lane" 2>/dev/null; stream_admit_drop; return "$rc"; }
+    stream_evict_all "$root"; rc=$?
+    if [ "$rc" -eq 0 ]; then
+        mkdir "$root/lanes/$lane" 2>/dev/null
+        stream_stop_at admit-mkdir
+        [ -d "$root/lanes/$lane" ] || rc=1
     fi
+    stream_pending_rm "$root" "$lane"
     stream_admit_drop
-    [ -d "$root/lanes/$lane" ] || return 4
+    return "$rc"
 }
 
-# stream_evict_all ROOT [LANE]: under the admission lock, after a change that adds an open lane:
-# every open lane (and LANE, a lane about to open) is evicted to the budget of the new open count,
-# each under its lane lock. 0 done, 4 a lane lock stayed busy, 1 an eviction failed.
+# stream_evict_all ROOT: under the admission lock, after a change that adds an open lane (in
+# .pending/ already): every open lane, the pending one too, is evicted to the budget of the open
+# count, each under its lane lock; a lane with no folder yet is skipped. 0 done, 4 a lane lock
+# stayed busy, 1 an eviction failed.
 stream_evict_all() {
     local root="$1" b l ld rc
     b="$(stream_budget "$root")"
-    if [ -n "$2" ]; then b=$(( STREAM_ALL_MAX / ($(stream_open_count "$root") + 1) )); [ "$b" -le "$STREAM_LANE_MAX" ] || b="$STREAM_LANE_MAX"; fi
-    for l in $(stream_open_lanes "$root") $2; do
+    for l in $(stream_open_lanes "$root"); do
         ld="$root/lanes/$l"
         # every lane lock, also of a lane within the budget now: a push that holds it may have read
         # the old budget, and its write ends before this lock is taken
@@ -306,8 +330,11 @@ stream_mark_closed() {
 
 # stream_reopen DIR LANE [WAIT] [QUIET]: a restored lane's streams are open again, while fewer than
 # 64 lanes are open, after every open lane and this one are evicted to the budget of the new count.
-# The marker goes only with the admission lock and the lane lock held. Prints one line when they
-# stay read only (not with QUIET); the engine's retention pass tries again at a later tick.
+# The lane is in .pending/ from before the eviction until its marker is gone, so a writer of an
+# open lane that resumes after its eviction already reads the new budget. The marker goes only with
+# the admission lock and the lane lock held. Prints one line when they stay read only (not with
+# QUIET); the engine's retention pass tries again at a later tick. A failed reopen leaves the marker
+# and no .pending entry.
 stream_reopen() {
     local root ld rc q="${4:-}"
     root="$(stream_root "$1")" ld="$root/lanes/$2"
@@ -318,24 +345,29 @@ stream_reopen() {
         [ -n "$q" ] || printf 'STREAMS READ ONLY: %s lanes hold data already; the streams of %s stay closed until fewer do, or go at the end of their grace\n' "$STREAM_LANES_MAX" "$2"
         return 6
     fi
-    # the restored lane's own lock, then the eviction of every open lane to the new budget
-    stream_lane_take "$ld" "${3:-}"; rc=$?
-    [ "$rc" -ne 5 ] || { stream_admit_drop; return 0; }
-    if [ "$rc" -eq 0 ]; then
-        stream_lane_drop
-        if [ -n "${3:-}" ]; then STREAM_LOCK_WAIT="$3" stream_evict_all "$root" "$2"; else stream_evict_all "$root" "$2"; fi
-        rc=$?
+    if ! stream_pending_add "$root" "$2"; then
+        stream_pending_rm "$root" "$2"; stream_admit_drop
+        [ -n "$q" ] || printf 'STREAMS READ ONLY: %s/.pending could not be written; the streams of %s stay closed; the engine opens them at a later tick\n' "$root" "$2"
+        return 1
     fi
+    stream_stop_at reopen-pending
+    # every open lane, this one too (it is pending), evicted to the new budget; then its own lock
+    if [ -n "${3:-}" ]; then STREAM_LOCK_WAIT="$3" stream_evict_all "$root"; else stream_evict_all "$root"; fi
+    rc=$?
     if [ "$rc" -eq 0 ]; then
         stream_lane_take "$ld" "${3:-}"; rc=$?
+        # the folder went meanwhile: nothing to open
+        [ "$rc" -ne 5 ] || { stream_pending_rm "$root" "$2"; stream_admit_drop; return 0; }
     fi
     if [ "$rc" -ne 0 ]; then
+        stream_pending_rm "$root" "$2"
         stream_admit_drop
         [ -n "$q" ] || printf 'STREAMS READ ONLY: the lane lock of %s or of another open lane is busy; the streams of %s stay closed; the engine opens them at a later tick\n' "$2" "$2"
         return 4
     fi
     rm -f "$ld/.closed"
     stream_lane_drop
+    stream_pending_rm "$root" "$2"
     stream_admit_drop
 }
 
@@ -414,6 +446,8 @@ stream_retention() {
     root="$(stream_root "$d")"
     [ -d "$root/lanes" ] || return 0
     nowt="$(date +%s)"
+    # a .pending entry of a dead admitter lowers every budget: the admission lock clears it
+    if [ -d "$root/.pending" ] && stream_admit_take "$root" 0 2>/dev/null; then stream_admit_drop; fi
     for ld in "$root"/lanes/*; do
         [ -d "$ld" ] && [ ! -L "$ld" ] || continue
         if declare -F over_budget >/dev/null && over_budget; then return 0; fi
@@ -677,6 +711,16 @@ stream_push_fail() {
     die "FAILED: $1; written before it: ${wrote:-nothing}; push again" 1
 }
 
+# stream_push_input FILE: stdin, at most one byte past the batch cap, to FILE; 1 when the copy
+# fails. HERDR_GRAPH_STREAM_FAIL_AT=input copies a part and then fails, as a cut copy would (only
+# while HERDR_GRAPH_TEST_RUN is set).
+stream_push_input() {
+    if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] && [ "${HERDR_GRAPH_STREAM_FAIL_AT:-}" = input ]; then head -c 64 >"$1"; return 1; fi
+    head -c $((STREAM_BATCH_BYTES + 1)) >"$1"
+}
+# stream_push_in_fail STEP: a copy of the batch failed before any lock: exits 1, nothing written
+stream_push_in_fail() { die "FAILED: $1; written before it: nothing; push again" 1; }
+
 # stream_push: monitor.sh push. Globals from monitor.sh: dir mon sid skind stitle sunit sfmt slevel
 # pvalue sseries sage (set by monitor.sh, hence SC2154). Prints the answer; exits 0 all written,
 # 3 some dropped, 2 usage, 4 busy, 6 refused, 1 a storage step failed (FAILED names it).
@@ -695,17 +739,23 @@ stream_push() {
     out="$in.out" af="$in.a" sf="$in.s" mf="$in.m"
     trap 'stream_drop_all; rm -f "$in" "$out" "$af" "$sf" "$mf"' EXIT
     drops0=""
+    # every copy of the batch is checked before the batch is read: a cut copy (a read error, a full
+    # temporary folder) must not pass as a whole batch
     if [ -n "$pvalue" ]; then
         case "${skind:-line}" in
-            gauge) sfmt=json; jq -nc --arg v "$pvalue" '{t: "gauge", v: ($v | tonumber? // null)}' >"$in" ;;
-            line | spark | scatter) sfmt=lines; printf '%s\n' "$pvalue" >"$in"; [ -n "$skind" ] || skind=line ;;
+            gauge) sfmt=json; stream_io value jq -nc --arg v "$pvalue" '{t: "gauge", v: ($v | tonumber? // null)}' >"$in" || stream_push_in_fail "value (the --value record)" ;;
+            line | spark | scatter) sfmt=lines; stream_io value printf '%s\n' "$pvalue" >"$in" || stream_push_in_fail "value (the --value record)"; [ -n "$skind" ] || skind=line ;;
             *) usage "monitor.sh push: --value is for a line, spark, scatter or gauge stream" ;;
         esac
     else
-        head -c $((STREAM_BATCH_BYTES + 1)) >"$in"
+        stream_push_input "$in" || stream_push_in_fail "input (stdin could not be read whole)"
         if [ "$(stream_size "$in")" -gt "$STREAM_BATCH_BYTES" ]; then
-            head -c "$STREAM_BATCH_BYTES" "$in" >"$out" && mv -f "$out" "$in"
-            [ "$(tail -c 1 "$in" | wc -l | tr -d ' ')" -eq 1 ] || { sed '$d' "$in" >"$out" && mv -f "$out" "$in"; }
+            { stream_io truncate head -c "$STREAM_BATCH_BYTES" "$in" >"$out" && stream_io truncate mv -f "$out" "$in"; } ||
+                stream_push_in_fail "truncate (the batch cut to $STREAM_BATCH_BYTES bytes)"
+            if [ "$(tail -c 1 "$in" | wc -l | tr -d ' ')" -ne 1 ]; then
+                { stream_io truncate sed '$d' "$in" >"$out" && stream_io truncate mv -f "$out" "$in"; } ||
+                    stream_push_in_fail "truncate (the batch cut at its last whole line)"
+            fi
             drops0="batch"$'\n'
         fi
     fi
@@ -724,7 +774,7 @@ stream_push() {
             case "$rc" in
                 0) ;;
                 6) die "REFUSED: lane limit: $STREAM_LANES_MAX lanes hold data (monitor.sh streams --drop S on another lane, or wait for a closed lane's grace)" 6 ;;
-                1) die "FAILED: evict (an open lane could not be made to fit the new budget); written before it: nothing; push again" 1 ;;
+                1) die "FAILED: admission (an open lane could not be made to fit the new budget, or the lane folder could not be made); written before it: nothing; push again" 1 ;;
                 *) die "BUSY: the admission lock or a lane lock stays busy; nothing written, push again" 4 ;;
             esac
         fi

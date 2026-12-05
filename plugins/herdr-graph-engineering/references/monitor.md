@@ -160,7 +160,7 @@ A monitor may push the numbers, logs and tables it reads to **data streams**. Th
 | `active.jsonl` | Appended records, one a line | One append a push |
 | `old.jsonl` | The one rotated file | `active.jsonl` is renamed at 1 MiB |
 
-The lane folder also holds `counts.json` (display counters: dropped, evicted, deleted by age), `.lock/` (the lane lock) and `.closed` (the close time). `streams/.admit.lock/` is the admission lock. The files are the only truth: no file holds a copy of another file or a size.
+The lane folder also holds `counts.json` (display counters: dropped, evicted, deleted by age), `.lock/` (the lane lock) and `.closed` (the close time). `streams/.admit.lock/` is the admission lock. `streams/.pending/<lane>` marks a lane being admitted or restored: it counts as open while the admission runs. The files are the only truth: no file holds a copy of another file or a size.
 
 ### Push
 
@@ -175,7 +175,7 @@ monitor.sh streams --monitor M --drop S
 
 - stdin holds one record a line. `--format lines` reads plain text: a log stream makes each line a log record (`--level`); a chart stream reads `V` or `series=V series=V`. `--value` pushes one point with no stdin.
 - The answer: `PUSHED n DROPPED m EVICTED k (why: n, ...) stream S, lane <bytes> of <budget> bytes`.
-- Exit codes: 0 all written, 3 some records dropped, 2 usage (also a `--title` over 128 characters or a `--unit` over 16), 4 a lock stayed busy for 10 s (nothing written; push again), 6 refused, 1 a storage step failed: `FAILED: <step>; written before it: <what>; push again` (a full disk; the push removes its temporary files, and a cut line is ended by the next push or the engine).
+- Exit codes: 0 all written, 3 some records dropped, 2 usage (also a `--title` over 128 characters or a `--unit` over 16), 4 a lock stayed busy for 10 s (nothing written; push again), 6 refused, 1 a storage step failed: `FAILED: <step>; written before it: <what>; push again` (a full disk; the push removes its temporary files, and a cut line is ended by the next push or the engine). A copy of the batch that fails before the write (`input`, `value`, `truncate`: a read error, a full temporary folder) writes nothing: a part of a batch never passes as the whole.
 - Refused (exit 6): a lane that is no monitor lane, a closed or renamed lane, a bad stream id, a 33rd stream when no stream was idle for 1 h, a 65th lane with data.
 - Only a monitor lane pushes. A push writes no lane file, takes no tick lock and runs no tick.
 
@@ -229,7 +229,7 @@ One JSON object a line. `t` is the type. `ts` is epoch milliseconds or RFC 3339 
 
 **Eviction.** Under the lane lock, the writer measures the whole lane folder from disk. While its bytes, the batch and a 32 KiB reserve pass `B`, it deletes one JSONL file of the stream with the most JSONL bytes (`old.jsonl` first). The evicted records are counted in `counts.json`.
 
-**Admission.** A lane's first push takes `streams/.admit.lock/`, counts the open lanes and makes the lane folder as one step. Under the same lock every open lane is evicted, under its lane lock, to the budget of the new count, before the new lane writes: the open lanes never pass 128 MiB together. A restore does the same before it opens a lane again. The lock order is the admission lock, then a lane lock; nobody takes the admission lock while holding a lane lock.
+**Admission.** A lane's first push takes `streams/.admit.lock/` and counts the open lanes. Under the same lock it writes `streams/.pending/<lane>`, so the new lane counts at once: a writer that takes a lane lock from then on reads the new budget. Then every open lane is evicted, under its lane lock, to the budget of the new count. Only then is the lane folder made: a second first push waits on the admission lock and never writes before the eviction ends. The open lanes never pass 128 MiB together. A failed admission leaves no lane folder and no `.pending` entry. A restore does the same before it deletes `.closed`. A `.pending` entry of a stopped writer is cleared by the next holder of the admission lock, at the latest the engine's next pass. The lock order is the admission lock, then a lane lock; nobody takes the admission lock while holding a lane lock.
 
 **The meta under the lock.** The writer reads `meta.json` again under the lane lock and checks the batch against it, so two pushes never set two kinds or lose a meta change. A new stream whose meta would pass 4 KiB writes nothing: no stream exists without its kind.
 
