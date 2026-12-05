@@ -776,7 +776,8 @@ MONITOR_STATUS_JQ='map(. as $l | ([$mf[] | select(.root == $l.root and .s.monito
 # repository, state, closed time, branch, lane file, the pull requests with only the checks the stats
 # popup counts (a roll-up string as it is; of a list, the checks that do not pass, each with name,
 # context, status, conclusion and state), a short idea and reason (200 characters), the last recent
-# line, the questions still open, the run times of each node's newest 10 runs (as the panel keeps from
+# line, the questions still open, the close id, the live orchestrators and closed-keep (the CLOSED header's
+# request and its snapshot hash), the run times of each node's newest 10 runs (as the panel keeps from
 # view.json, for the slow mark), the stats fields and the cost totals. Its audit lines, decisions, flow, history and node
 # details stay in view.json: the panel reads them from there only while the user has the lane open.
 # Every script reads view.json, never this file.
@@ -790,7 +791,7 @@ VIEW_SLIM_JQ='def cut: if type == "string" then .[0:200] else . end;
     {view_version, slim: true, lane, repo, root, pattern, pattern_name, section, base_section, state, status, branch, owner,
      idea: (.idea | cut), why: (.why | cut), question: (.question | cut), question_live,
      questions: [(.questions // [])[] | select(.answer == null)], asks, attention,
-     recent: ((.recent // [])[-1:]), closed, state_since, finished, manual, queue, lane_file, waiting_merge, next_step, gh,
+     recent: ((.recent // [])[-1:]), closed, close_id, orchestrators, closed_keep, state_since, finished, manual, queue, lane_file, waiting_merge, next_step, gh,
      prs: [(.prs // [])[] | {number, url, state, isDraft, reviewDecision, mergedAt} + (if .error then {error} else {} end)
        + (if (.checks | type) == "string" then {checks}
           elif (.checks | type) == "array" then {checks: [.checks[] | select(type == "object" and (pass | not))
