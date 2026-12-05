@@ -65,12 +65,13 @@ for os in linux macos; do
             elif [[ "$r" =~ (wc\ -l|cat\ /proc/loadavg|free\ -m|vm_stat|uptime|cut\ -f1|print\ n\+0\}\'|grep\ -c\ \'\^Z\'|grep\ -E\ \'\ [^\']*\$\')$ ]]; then ok=0
             elif [[ "$r" =~ ^cmd:\ jq\ -r\ \'\[\.\[\]\.state\] ]]; then ok=0 # one line a state, at most 12
             elif [[ "$r" =~ ^cmd:\ stat\ -f\ \'%m\ %N\'\ \'[^\']*\'$ ]]; then ok=0 # one line: one file
-            elif [ "$r" = "panel:" ]; then ok=0 # panel-top: the last 20 rows on purpose
             fi
             check_rc "render $p ($os): P5 fits in its probe line: ${r:0:60}" 0 "$ok"
-        done < <(probes_of "$j" | jq -r '.[] | select((.parse // "") == "") | .read')
-        check_rc "render $p ($os): P5 every panel: probe but panel-top has a regex: or text: parse" 0 \
-            "$(probes_of "$j" | jq '[.[] | select(.read == "panel:" and .name != "panel-top" and ((.parse // "") | test("^(regex|text):") | not))] | length')"
+        done < <(probes_of "$j" | jq -r '.[] | select((.parse // "") == "" and .save != true) | .read')
+        check_rc "render $p ($os): P5 every panel: probe saves its whole read or has a regex: or text: parse" 0 \
+            "$(probes_of "$j" | jq '[.[] | select(.read == "panel:" and .save != true and ((.parse // "") | test("^(regex|text):") | not))] | length')"
+        check "render $p ($os): save stays a boolean in the probes file" "[]" \
+            "$(probes_of "$j" | jq -c '[.[] | select(has("save") and (.save | type) != "boolean") | .name]')"
         s="$(jq -c '.streams' <<<"$j")"
         check_rc "render $p ($os): at most 7 streams" 0 "$(jq 'length > 7 | if . then 1 else 0 end' <<<"$s")"
         check_rc "render $p ($os): stream ids and kinds the data streams accept" 0 \
@@ -97,7 +98,11 @@ check "health: the same load read on macOS" "graph: health" "$(read_of "$j" load
 check_absent "health: no ls or stat on macOS" "stat -f" "$(probes_of "$j")"
 j="$(pr render panel-truth --os linux)"
 check "panel-truth: the panel: approval" '["panel:"]' "$(jq -c '.approvals' <<<"$j")"
-check "panel-truth: the brief gives the per-lane ad-hoc probe with its own name" '--name panel-lane-LANE --read "panel:" --parse "regex:(LANE[^[:cntrl:]]*)"' "$(jq -r '.idea' <<<"$j")"
+check "panel-truth: one full-screen panel: read a check" "1" "$(probes_of "$j" | jq '[.[] | select(.read == "panel:")] | length')"
+check "panel-truth: it saves the whole screen" "true" "$(probes_of "$j" | jq -r '.[] | select(.read == "panel:") | .save')"
+check "panel-truth: the brief reads the saved screen file" "saved.path" "$(jq -r '.idea' <<<"$j")"
+check_absent "panel-truth: no ad-hoc probe per lane" "panel-lane-LANE" "$(jq -r '.idea' <<<"$j")"
+check_absent "panel-truth: no ad-hoc probe per group" "panel-group-GROUP" "$(jq -r '.idea' <<<"$j")"
 j="$(pr render perf --os macos)"
 check_absent "perf: no vm_stat on macOS without macos_mem" "vm_stat" "$(jq -c '[.probes, .approvals]' <<<"$j")"
 j="$(pr render perf --os macos --set macos_mem=true)"
@@ -204,6 +209,12 @@ pr check "$bad" >/dev/null 2>&1
 check_rc "P3: judge on a file: read is refused" 2 $?
 yq '.probes[0].read = "mcp: s.get_x" | .probes[0].parse = "judge" | del(.probes[0].test)' "$PLUGIN/presets/health.yaml" >"$bad"
 check "P3: judge on an mcp: read passes" "PRESET OK" "$(pr check "$bad" 2>&1)"
+yq '.probes[0].save = "/tmp/x"' "$PLUGIN/presets/health.yaml" >"$bad"
+out="$(pr check "$bad" 2>&1)"; rc=$?
+check_rc "save: a path is refused" 2 "$rc"
+check "save: the message says true or false" "save is true or false" "$out"
+yq '.probes[0].save = true' "$PLUGIN/presets/health.yaml" >"$bad"
+check "save: true passes" "PRESET OK" "$(pr check "$bad" 2>&1)"
 yq 'del(.targets)' "$PLUGIN/presets/health.yaml" >"$bad"
 out="$(pr check "$bad" 2>&1)"; rc=$?
 check_rc "schema: no targets is refused" 2 "$rc"

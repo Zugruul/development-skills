@@ -92,19 +92,23 @@ x_p4() { # REPO PRESET...
                 o="$(xh monitor probe --monitor "$lane" --repo "$r" --name orphans-adhoc --read "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "orphans") | .read')" 2>&1)"
                 check "P4 health: a gate whose parent is no engine process is listed" "--lane gone" "$o" ;;
             panel-truth)
-                check "P4 panel-truth: an unapproved panel: probe needs approval" '"state":"needs-approval"' "$(grep '"probe":"panel-age"' <<<"$out")"
+                check "P4 panel-truth: an unapproved panel: probe needs approval" '"state":"needs-approval"' "$(grep '"probe":"panel-screen"' <<<"$out")"
                 check "P4 panel-truth: the probes after it still run" '"probe":"view-age"' "$out"
                 check "P4 panel-truth: view-lanes lists an open lane with its stuck mark" 'monitor-health monitoring stuck=' "$(grep '"probe":"view-lanes"' <<<"$out")"
                 [ "$r" = "$X_REPO" ] || continue
-                # approved: the whole screen of a tall panel, read with regex:
+                # approved: the whole screen of a tall panel, saved to the lane's reads folder in one read
                 jq -cn '{agents: {}, pane_list: [{pane_id: "w8:p6", tab_id: "w8:t1", cwd: "/x/plugins/herdr-graph-engineering", terminal_title_stripped: "herdr-graph-panel", viewport_rows: 88}],
                     panes: {"w8:p6": {bare_lines: 79, lines: (["view 10:05 · facts 2m", "MONITORING 3"] + [range(3; 89) | "row \(.)"])}}}' >"$X_TMP/state.json"
                 xh monitor allow --repo "$r" --cmd "panel:" --words "yes, read the graph panel" >/dev/null 2>&1
-                # ad hoc, as the checks text says: the preset's own parse, each with its own --name (one name shares one cached line)
-                out="$(xh monitor probe --monitor "$lane" --repo "$r" --name panel-age-adhoc --read "panel:" --parse "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "panel-age") | .parse')" 2>&1)"
-                check "P4 panel-truth: approved, panel-age reads the top row of a tall panel" '"value":"view 10:05 · facts 2m"' "$out"
-                out="$(xh monitor probe --monitor "$lane" --repo "$r" --name panel-group-monitoring --read "panel:" --parse "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "panel-groups") | .parse')" 2>&1)"
-                check "P4 panel-truth: approved, panel-groups reads a group header" '"value":"MONITORING 3"' "$out" ;;
+                # the preset's own probe under another name: the unapproved run above holds a cached line for its interval
+                check "P4 panel-truth: the preset's panel-screen saves" "true" "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "panel-screen") | .save')"
+                out="$(xh monitor probe --monitor "$lane" --repo "$r" --name panel-screen-2 --read "panel:" --save 2>&1)"
+                check "P4 panel-truth: approved, panel-screen is ok" '"state":"ok"' "$out"
+                sf="$(jq -r '.saved.path // ""' <<<"$out")"
+                check "P4 panel-truth: the saved screen holds the top row of a tall panel" "view 10:05 · facts 2m" "$(cat "$sf" 2>/dev/null)"
+                check "P4 panel-truth: and a group header" "MONITORING 3" "$(cat "$sf" 2>/dev/null)"
+                check "P4 panel-truth: and the last row" "row 88" "$(cat "$sf" 2>/dev/null)"
+                check_absent "P4 panel-truth: the probe line holds no screen row" "row 88" "$out" ;;
             perf)
                 check "P4 perf: the disk probe runs" '"probe":"disk-1"' "$out"
                 check "P4 perf: procs-cpu lists the processes" "panel.mjs" "$(grep '"probe":"procs-cpu"' <<<"$out")" ;;

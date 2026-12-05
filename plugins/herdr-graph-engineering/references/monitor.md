@@ -8,7 +8,7 @@ The user asks to watch, monitor or keep an eye on something: other lanes, a pull
 
 ## Its name
 
-A monitor lane is named `monitor-<slug>`, for example `monitor-deploy` (`references/router.md`, "3. Lane name"). `lane.sh new --pattern monitor` warns about another name and keeps it: the user may choose. The session monitor is `monitor-session-<session>`. `lane.sh rename` moves a monitor lane's own files with it: the status file (probes, findings, inbox), the findings file and the default probes file. Its targets, until and session settings move with the lane file and the session file.
+A monitor lane is named `monitor-<slug>`, for example `monitor-deploy` (`references/router.md`, "3. Lane name"). `lane.sh new --pattern monitor` warns about another name and keeps it: the user may choose. The session monitor is `monitor-session-<session>`. `lane.sh rename` moves a monitor lane's own files with it: the status file (probes, findings, inbox), the findings file, the default probes file and the reads folder (`reads/<lane>/`, below). Its targets, until and session settings move with the lane file and the session file.
 
 ## Inputs
 
@@ -52,6 +52,8 @@ probes:
 ```
 
 `monitor.sh probe --monitor M` runs every probe of the file, or one (`--name`), and prints one JSON line per probe: `{probe, read, value, state, evidence, time, stage, test}`. State `ok`, `fail`, `error` (it could not read, or it timed out; a command that failed is an error, also with a test, unless `parse: exit` makes its exit code the value; `grep` with no match and a filter that stopped reading, such as `head`, are no failure), `refused` or `needs-approval`. A probe that ran within its interval is not run again: its last line comes back with `"cached": true`. `--read R --parse P --test T` runs one probe that no file declares. Exit 0 every probe ok, 1 one failed or erred, 6 one refused or needs approval.
+
+**The whole read in a file.** A probe line keeps only the last 20 lines of a read (400 characters a line, 500 bytes of value). A probe with `save: true` (`--save` for one probe, with `--monitor M`) also writes the whole read, masked and after the guard, to the monitor lane's own reads folder: `<git common dir>/herdr-graph/reads/<lane>/<file name>.txt`. The file name is the probe name as a slug (lower case, other characters as `-`). When the name is not its own slug (`a.b`, `Panel Screen`), the checksum of the name is added (`a-b-<checksum>`), so two probe names never share a file. The read before it stays as `<file name>.1.txt`; there is no third copy. A file holds at most 256 KiB (the top of the read is kept, and the line says `cut: true` with `read_bytes`). The folder holds at most 4 MiB: the oldest files go first, hidden ones too (a temporary file that a killed run left), never the new one. The line stays short: `saved: {path, bytes, sha256}`, the evidence only names the file, and with no `parse` the value of a `cmd:`, `file:` or `panel:` read is the sha256 (so `!=` on it shows a change). An `http:`, `lane:`, `pr:` or `graph:` read keeps its own value (the status, the state, the health object): use `saved.sha256` in the line for a change in the body. A parse still sees the whole read. `save` is `true` or `false`, never a path: a read is written only there, and never through a link (a reads folder that is a link is a probe `error`; a link at a file's place is replaced). A refused or unapproved read saves nothing. Read the file with your own file tool: one read of the whole graph panel instead of one probe per lane.
 
 ## The read kind graph: health
 

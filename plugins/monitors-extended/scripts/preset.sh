@@ -90,6 +90,7 @@ check_json() {
           ((.probes // [])[]? | select(.os != null and (.os | among(["linux","macos"]) | not)) | "probes: \(.name): os is linux or macos"),
           ((.probes // [])[]? | select(.each != null and $types[.each] != "path-list") | "probes: \(.name): each names no path-list option"),
           ((.probes // [])[]? | select(.when != null and $types[.when] != "bool") | "probes: \(.name): when names no bool option"),
+          ((.probes // [])[]? | select(has("save") and (.save | type) != "boolean") | "probes: \(.name): save is true or false (monitor.sh writes the read to the reads folder of the lane, never to a path)"),
           ((.streams // []) | if length > 32 then "streams: at most 32" else empty end),
           ((.streams // [])[]? | select((.id // "" | test("^[a-z0-9][a-z0-9_-]{0,63}$")) | not) | "streams: a bad id: \(.id)"),
           ((.streams // [])[]? | select(.kind | among(["line","bar","spark","scatter","heatmap","gauge","log","trace","table","kv","md","progress","alert","frame"]) | not) | "streams: \(.id): an unknown kind \(.kind)"),

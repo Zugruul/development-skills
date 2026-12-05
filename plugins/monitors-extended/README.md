@@ -83,7 +83,7 @@ approvals: []
 - **P2. Every read passes the guard** (`monitor.sh guard --cmd "..."` prints `ALLOWED`), or is listed in `approvals`.
 - **P3. No `judge` on a read that `monitor.sh` runs** (`cmd:`, `file:`, `panel:`): it never runs such a read and stops the probes after it. An age, a difference or a growth that the agent computes uses a probe with no `parse` and no `test`. A test never does time arithmetic.
 - **P4. A read that may find nothing is no error.** Read the parent folder of a path that may be missing and filter it.
-- **P5. A read fits in its probe line**: 20 lines of evidence, 400 characters a line, 500 bytes of value. End a long read in `head -n N` (N at most 20), sorted first when the order matters, and `cut -c1-300`. A read that needs the whole text (the panel screen) uses `regex:` or `text:`, which see the whole text.
+- **P5. A read fits in its probe line**: 20 lines of evidence, 400 characters a line, 500 bytes of value. End a long read in `head -n N` (N at most 20), sorted first when the order matters, and `cut -c1-300`. A read that needs the whole text (the panel screen) sets `save: true`: `monitor.sh` writes the whole masked read to the lane's reads folder and the probe line gives only its path, size and sha256; the agent reads the file once a check. `save` is `true` or `false`, never a path. A `regex:` or `text:` parse also sees the whole text, for one fact. `save` needs a herdr-graph-engineering release with `monitor.sh probe --save`.
 
 Re-raise bars: a routed finding is raised again only when its value passes the last raised value plus the preset's bar, never for small rises.
 
