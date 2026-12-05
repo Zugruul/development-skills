@@ -172,7 +172,7 @@ autoask_active() { # session
 
 # gate-policy: what must pass locally and on GitHub (src/gatepolicy.sh)
 # shellcheck source-path=SCRIPTDIR source=gatepolicy.sh
-. "$(dirname "${BASH_SOURCE[0]}")/gatepolicy.sh"
+. "${BASH_SOURCE[0]%/*}/gatepolicy.sh"
 
 # the session monitor (off by default; session scope only): one monitor lane per orchestrator
 # session that watches every open lane and the host health (session-monitor.sh). "on (session)" or
@@ -183,4 +183,26 @@ sessionmonitor_state() { # session
         off) echo "off (session)" ;;
         *) echo "off (default)" ;;
     esac
+}
+
+# closed-keep: at most N CLOSED lanes per repository; the engine clears the oldest (lane.sh
+# clear-closed --keep N). Two stable files, no session and no lane owner, so every tick, view and
+# status reads the same value: the repository's (<lane folder>/closed-keep), else the user default
+# (${XDG_STATE_HOME:-~/.local/state}/herdr-graph/closed-keep), else all (the default: nothing cleared).
+# A value is all or a whole number from 1 to 10000; anything else in a file is not read.
+closedkeep_user_file() { printf '%s/herdr-graph/closed-keep\n' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
+closedkeep_valid() { # value: 0 for all or 1..10000
+    case "$1" in
+        all) return 0 ;;
+        '' | *[!0-9]* | 0*) return 1 ;;
+    esac
+    [ "${#1}" -le 5 ] && [ "$1" -ge 1 ] && [ "$1" -le 10000 ]
+}
+closedkeep_state() { # repo root -> "<value>\t<from>": from is repository, user default or default
+    local d v
+    d="$(lane_dir "$1" 2>/dev/null)" && { read -r v <"$d/closed-keep"; } 2>/dev/null && closedkeep_valid "$v" &&
+        { printf '%s\trepository\n' "$v"; return 0; }
+    { read -r v <"$(closedkeep_user_file)"; } 2>/dev/null && closedkeep_valid "$v" &&
+        { printf '%s\tuser default\n' "$v"; return 0; }
+    printf 'all\tdefault\n'
 }

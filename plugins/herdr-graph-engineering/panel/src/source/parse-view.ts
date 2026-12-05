@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {AnswerStats, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, Lane, Loop, MonitorFacts, PostEvent, Question, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import type {AnswerStats, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, Lane, Loop, MonitorFacts, Orchestrator, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -22,6 +22,30 @@ export interface Parsed {
 }
 
 /** Throws only for text that is not JSON or not an array; the caller keeps the last good lanes. */
+/** An orchestrator entry of view.json or view-repos.json, or null when it has no name. */
+function parseOrchestrator(o: Record<string, unknown>): Orchestrator | null {
+  if (typeof o['name'] !== 'string' || o['name'] === '') return null;
+  return {name: o['name'], session: str(o['session'], o['name']), status: str(o['status']), pane: str(o['pane']), tab: str(o['tab'])};
+}
+
+/** view-repos.json text → the repository facts; null when it is not an object (an older engine has no file). */
+export function parseRepos(text: string): RepoFacts | null {
+  let data: unknown;
+  try { data = JSON.parse(text); } catch { return null; }
+  if (!isObject(data)) return null;
+  const orchestrators = (Array.isArray(data['orchestrators']) ? data['orchestrators'] : []).filter(isObject)
+    .map(parseOrchestrator).filter((o): o is Orchestrator => o !== null);
+  const keeps = (Array.isArray(data['repos']) ? data['repos'] : []).filter(isObject)
+    .filter((r) => typeof r['root'] === 'string' && r['root'] !== '')
+    .map((r) => {
+      const k = isObject(r['closed_keep']) ? r['closed_keep'] : {};
+      return typeof k['value'] === 'string'
+        ? {root: str(r['root']), value: k['value'], from: str(k['from'])}
+        : {root: str(r['root']), value: 'all', from: 'default'};
+    });
+  return {orchestrators, keeps};
+}
+
 export function parseView(text: string): Parsed {
   const data: unknown = JSON.parse(text);
   if (!Array.isArray(data)) throw new Error('view.json is not an array');
@@ -318,6 +342,10 @@ function toLane(raw: unknown): Lane | null {
     goal: isObject(raw['goal']) ? (raw['goal'] as unknown as Lane['goal']) : null,
     state_since: typeof raw['state_since'] === 'string' ? raw['state_since'] : null,
     closed: typeof raw['closed'] === 'string' ? raw['closed'] : null,
+    ...(typeof raw['close_id'] === 'string' ? {close_id: raw['close_id']} : {}),
+    ...(Array.isArray(raw['orchestrators']) ? {orchestrators: raw['orchestrators'].filter(isObject).map(parseOrchestrator).filter((o): o is Orchestrator => o !== null)} : {}),
+    ...(isObject(raw['closed_keep']) && typeof raw['closed_keep']['value'] === 'string'
+      ? {closed_keep: {value: raw['closed_keep']['value'], from: str(raw['closed_keep']['from'])}} : {}),
     ...(raw['slim'] === true ? {slim: true} : {}),
     finished: raw['finished'] === true,
     manual: raw['manual'] === true,

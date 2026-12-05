@@ -6,14 +6,14 @@
 # shellcheck disable=SC2034
 
 # shellcheck source-path=SCRIPTDIR source=testguard.sh
-. "$(dirname "${BASH_SOURCE[0]}")/testguard.sh"
+. "${BASH_SOURCE[0]%/*}/testguard.sh"
 # The Herdr adapter (hx): every script that loads this file runs Herdr through it.
 # shellcheck source=herdr.sh
-. "$(dirname "${BASH_SOURCE[0]}")/herdr.sh"
+. "${BASH_SOURCE[0]%/*}/herdr.sh"
 # The storage epoch fence (epoch_guard): every script that writes or acts calls it.
 # shellcheck source=epoch.sh
-. "$(dirname "${BASH_SOURCE[0]}")/epoch.sh"
-PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+. "${BASH_SOURCE[0]%/*}/epoch.sh"
+PLUGIN_ROOT="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
 INTERVAL="${HERDR_GRAPH_INTERVAL:-2}"
 # The settings a lane agent of kind claude starts and resumes with (claude --settings): no idle
 # compaction (it drops a brief sent while the agent is idle) and no autocompact override, whatever
@@ -136,7 +136,7 @@ lane_file() { # repo dir, lane
 
 # The lock folders' owner rules (pid, identity, the stale rule): src/lockid.sh
 # shellcheck source-path=SCRIPTDIR source=lockid.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lockid.sh"
+. "${BASH_SOURCE[0]%/*}/lockid.sh"
 
 lock() { # repo dir
     lock_in "$(lane_dir "$1")"
@@ -174,6 +174,54 @@ unlock() {
     fi
     [ -n "$LOCK_DIR" ] && rm -rf "$LOCK_DIR"
     LOCK_DIR=""
+}
+
+# lock_all DIR...: the lock of each lane folder, taken in bytewise order of the paths, for one change
+# that spans repositories (lane.sh clear-closed). Each wait ends after HERDR_GRAPH_CLEAR_LOCK_WAIT
+# seconds (10): then every lock taken is given back in reverse order, LOCK_BUSY names the folder, and
+# it returns 1. A holder of one lock waits on no other, so two lock_all runs never deadlock. It keeps
+# its own list (LOCKS_HELD), never the one LOCK_DIR of lock; unlock_all gives them all back.
+LOCKS_HELD="" LOCK_BUSY=""
+lock_all() {
+    local wait="${HERDR_GRAPH_CLEAR_LOCK_WAIT:-10}" d l end
+    case "$wait" in '' | *[!0-9]*) wait=10 ;; esac
+    LOCK_BUSY=""
+    while IFS= read -r d; do
+        [ -n "$d" ] || continue
+        mkdir -p "$d"
+        l="$d/.lock" end=$(($(date +%s) + wait))
+        while ! mkdir "$l" 2>/dev/null; do
+            lock_reap "$l" && continue
+            if [ "$(date +%s)" -ge "$end" ]; then
+                LOCK_BUSY="$d"
+                unlock_all
+                return 1
+            fi
+            sleep 0.1
+        done
+        lock_pid_write "$l"
+        LOCKS_HELD="$l"$'\n'"$LOCKS_HELD"
+    done < <(printf '%s\n' "$@" | LC_ALL=C sort -u)
+    return 0
+}
+unlock_all() { # newest first: the reverse of the order lock_all took them in
+    local l
+    while IFS= read -r l; do
+        [ -n "$l" ] && rm -rf "$l"
+    done <<<"$LOCKS_HELD"
+    LOCKS_HELD=""
+}
+
+# snapshot_hash: the CLOSED snapshot identity of the lines "<root>\t<lane>\t<close_id>" on stdin
+# (references/closing.md, "Closed lanes request"): the lines sorted bytewise, then the SHA-256 of
+# them, each with its newline, as lower-case hex. The empty set has the hash of the empty string.
+# The panel builds the same hash (panel/src/model/closed-message.ts); tests/fixtures/closed-snapshot
+# holds lines and their hash for both.
+snapshot_hash() {
+    local h
+    if command -v sha256sum >/dev/null 2>&1; then h="$(LC_ALL=C sort | sha256sum)"
+    else h="$(LC_ALL=C sort | shasum -a 256)"; fi
+    printf '%s\n' "${h%% *}"
 }
 
 # Write JSON on stdin to a YAML file atomically: temporary file, then rename.
@@ -514,6 +562,15 @@ OLD_FAIL_YQ='.graph as $g | [(.nodes // {}) | to_entries[] | select(.value.statu
 # A lane file with the old status writer's keys (yq -e; read only by the migration: engine.sh
 # migrate_dir and lane.sh migrate drop them, once).
 OLD_KEYS_YQ='has("recorded_done") or has("reopen")'  # migration selector only
+# closed_at: when a closed lane closed, the first field of the last history line "<time> lane closed"
+# (also with its " (close permission: ...)" note), else "". view.sh (the panel's CLOSED order) and
+# lane.sh clear-closed (oldest first) read this one rule.
+CLOSED_AT_JQ='def closed_at: ([(.history // [])[] | strings | select(test(" lane closed( \\(.*\\))?$"))][-1] // "" | split(" ")[0] // "");'
+# new_close_id: the identity of one close, written once by lane.sh close (and by lane.sh migrate for an
+# older closed lane): "<UTC time>-<16 hex digits>". Two closes never share one, also in one second.
+new_close_id() {
+    printf '%s-%s\n' "$(now)" "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+}
 LSTATUS_JQ='def lstatus: if .state == "closed" then "closed" elif .state == "done" then "done" else "open" end;'
 # The short title of a NEEDS YOU entry (an orchestrator entry, a lane question): its own title,
 # else the first 5 words of its text's first line, with … when words were left out. The Ink panel

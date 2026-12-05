@@ -4,6 +4,7 @@
 
 import type {Section} from '../model/types.js';
 import type {AuditFilter, ObsTab} from '../model/observe.js';
+import type {ClosedButton} from '../model/rows.js';
 
 export type DetailTab = 'graph' | 'report' | 'activity' | 'info' | 'observe';
 export const DETAIL_TABS: readonly DetailTab[] = ['graph', 'report', 'activity', 'info', 'observe'];
@@ -83,4 +84,8 @@ export type Intent =
   /** The observability tab: show this sub-tab (a click on its name in the row under the tab bar). */
   | {readonly type: 'obsTab'; readonly tab: ObsTab}
   /** The audit sub-tab: show only these entries (a click on a filter chip; < > step the filter). */
-  | {readonly type: 'auditFilter'; readonly filter: AuditFilter};
+  | {readonly type: 'auditFilter'; readonly filter: AuditFilter}
+  /** X, K, C or a click on a CLOSED header button: the first press arms it ([confirm?]), the second sends. */
+  | {readonly type: 'closedButton'; readonly button: ClosedButton}
+  /** The arm's timer (5 s, the store): clears the arm `seq` if it still holds. */
+  | {readonly type: 'disarm'; readonly seq: number};

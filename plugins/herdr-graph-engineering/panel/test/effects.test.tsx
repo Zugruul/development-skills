@@ -34,6 +34,7 @@ function stub(path: string, name: string, body = ''): void {
 stub(join(bin, 'herdr'), 'herdr', [
   `[ -z "\${HERDR_SOCKET_PATH:-}" ] || printf 'socket %s\\n' "$HERDR_SOCKET_PATH" >>"${calls}"`,
   `[ -z "\${HERDR_SLEEP:-}" ] || sleep "$HERDR_SLEEP"`,
+  `[ ! -f "${root}/notfound-\${3:-}" ] || { echo '{"id":"stub","error":{"code":"agent_not_found","message":"no agent"}}' >&2; exit 1; }`,
   `[ ! -f "${root}/herdr-fail" ]`,
 ].join('\n'));
 // hx.sh: the plugin's real one (the panel's one way to run herdr: the epoch fence, then hx)
@@ -68,7 +69,7 @@ const lane = (name: string): Lane => {
 };
 const reset = (): void => {
   writeFileSync(calls, '');
-  for (const f of ['herdr-fail', 'backoff', 'ghfacts-fail', 'notify-out', 'notify-rc', 'monitor-fail']) rmSync(join(root, f), {force: true});
+  for (const f of ['herdr-fail', 'backoff', 'ghfacts-fail', 'notify-out', 'notify-rc', 'monitor-fail', 'notfound-graph', 'notfound-graph-2']) rmSync(join(root, f), {force: true});
 };
 const recorded = (): string[] => readFileSync(calls, 'utf8').split('\n').filter((l) => l !== '');
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -332,4 +333,25 @@ test('pinned endpoint: HERDR_GRAPH_SOCKET is the socket of every panel Herdr cal
   const pane = realEffects({scriptsDir: scripts, sessionDir: sessions, env: {...env, HERDR_SOCKET_PATH: '/run/pane.sock'}});
   await pane.run({type: 'startItem', item: {kind: 'session-need', id: 3, session: 'graph', title: 'Reload', text: 't', since: null}, owner: 'graph', message: 'm'});
   assert.deepEqual(recorded(), ['herdr agent prompt graph m', 'socket /run/pane.sock']);
+});
+
+test('closed request: an orchestrator Herdr does not know is skipped, the next one gets it, one message in all; another failure sends no second', async () => {
+  const req = {type: 'closedRequest', button: 'all', request: 'remove-all', targets: ['graph-2', 'graph'], message: 'Closed lanes request v1\nrequest: remove-all', what: 'remove all CLOSED lanes (3 in 1 repositories)'} as const;
+  const prompts = (): string[] => recorded().filter((l) => l.startsWith('herdr agent prompt '));
+  reset();
+  assert.deepEqual(await fx.run(req), ok('asked graph-2 to remove all CLOSED lanes (3 in 1 repositories)'));
+  assert.equal(prompts().length, 1);
+  assert.ok(prompts()[0]?.startsWith('herdr agent prompt graph-2 Closed lanes request v1'));
+  reset();
+  writeFileSync(join(root, 'notfound-graph-2'), '');
+  assert.deepEqual(await fx.run(req), ok('graph-2 is gone; asked graph to remove all CLOSED lanes (3 in 1 repositories)'));
+  assert.deepEqual(prompts().map((l) => l.split(' ')[3]), ['graph-2', 'graph'], 'the gone one, then the live one: delivered once');
+  reset();
+  writeFileSync(join(root, 'herdr-fail'), '');
+  assert.deepEqual(await fx.run(req), bad('could not reach graph-2 (exit 1); not sent again; ask in its chat'));
+  assert.equal(prompts().length, 1, 'no second send after a failure that may have delivered it');
+  reset();
+  writeFileSync(join(root, 'notfound-graph-2'), '');
+  writeFileSync(join(root, 'notfound-graph'), '');
+  assert.deepEqual(await fx.run(req), bad('no live orchestrator (graph-2, graph are gone); start one, or ask in its chat'));
 });

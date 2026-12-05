@@ -128,7 +128,7 @@ if [ "$cmd" = sweep ] && [ -n "$bypass" ]; then
     d="$(lane_dir "$repo")" all="[]"
     for lane in $lanes; do
         if l="$(read_json "$d/$lane.yaml" 2>/dev/null)"; then
-            all="$(jq -c --argjson l "$l" --arg n "$lane" '. + [$l + {lane: $n}]' <<<"$all")"
+            all="$(jq -c --slurpfile lf <(printf '%s' "$l") --arg n "$lane" '$lf[0] as $l | . + [$l + {lane: $n}]' <<<"$all")"
         else
             printf 'WAIT %s no such lane; next: tell the user\n' "$lane"
         fi
@@ -160,8 +160,8 @@ if [ "$cmd" = sweep ]; then
         l="$(read_json "$f")" || continue
         mc="$(jq -ce objects "$d/merge/${files[${#files[@]} - 1]}.json" 2>/dev/null)" || mc=null
         prs="$(jq -c --arg n "${files[${#files[@]} - 1]}" ".lanes[\$n] // []" "$d/prs.json" 2>/dev/null)" || prs="[]"
-        all="$(jq -c --argjson l "$l" --argjson m "$mc" --argjson p "${prs:-[]}" --arg r "$repo" --arg n "${files[${#files[@]} - 1]}" \
-            ". + [\$l + {lane: \$n, root: \$r, mergecheck: \$m, prs: \$p}]" <<<"$all")"
+        all="$(jq -c --slurpfile lf <(printf '%s' "$l") --argjson m "$mc" --argjson p "${prs:-[]}" --arg r "$repo" --arg n "${files[${#files[@]} - 1]}" \
+            "\$lf[0] as \$l | . + [\$l + {lane: \$n, root: \$r, mergecheck: \$m, prs: \$p}]" <<<"$all")"
     done
     queue=" $(queue_json "$session" "$me" <<<"$all" | jq -r "map(.lane) | join(\" \")") "
     # the queue in its order, then every other lane (a merged one still gets its next step)

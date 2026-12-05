@@ -107,8 +107,10 @@ open_panel() { # target pane
 }
 
 # A stale panel: after a Herdr restart the panel pane comes back as a plain shell, with the
-# label "Graph", this plugin's folder as its cwd, a new terminal id and no title. It is not a
-# panel by title or record, so it is replaced in place: a new panel opens split from it (it takes
+# label "Graph", a folder of this plugin as its cwd, a new terminal id and no title. The folder
+# is the current one or any other copy of this plugin (an older installed update, a link, a
+# pruned copy that no longer exists), matched by its path alone. It is not a panel by title or
+# record, so it is replaced in place: a new panel opens split from it (it takes
 # the stale pane's spot and width), then the stale pane closes. A pane that fails either check
 # (label and cwd) is never closed. Prints how many it replaced.
 ROOT_REAL="$(cd "$PLUGIN_ROOT" 2>/dev/null && pwd -P)"
@@ -117,7 +119,7 @@ sweep_stale() { # [tab] -> replaces the stale panels in that tab, in every tab w
     list="$(hx pane list 2>/dev/null)" || { echo 0; return 0; }
     [ -s "$OPENED" ] && known="$(cat "$OPENED")"
     stale="$(jq -r --arg tab "${1:-}" --arg t "$PANEL_TITLE" --arg k "$known" --arg r "$PLUGIN_ROOT" --arg rr "$ROOT_REAL" "$LIVE_OPENED"' as $mine
-        | .result.panes[]? | select((.label // "") == "Graph" and ((.cwd // "") as $c | $c != "" and ($c == $r or $c == $rr)))
+        | .result.panes[]? | select((.label // "") == "Graph" and ((.cwd // "") as $c | $c != "" and ($c == $r or $c == $rr or ($c | test("(^|/)plugins/herdr-graph-engineering/?$")))))
         | select((.terminal_title_stripped // .terminal_title // "") != $t)
         | .pane_id as $p | select(any($mine[]; .pane_id == $p) | not)
         | select($tab == "" or .tab_id == $tab) | .pane_id' <<<"$list" 2>/dev/null)"

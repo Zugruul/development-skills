@@ -274,6 +274,21 @@ export interface StartWhen {
   readonly error: string;
 }
 
+/** A live orchestrator (an agent named graph or graph-N), with the session that names it, its pane and tab. */
+export interface Orchestrator {
+  readonly name: string;
+  readonly session: string;
+  readonly status: string;
+  readonly pane: string;
+  readonly tab: string;
+}
+
+/** view-repos.json (engine.sh write_view): the live orchestrators and each repository's closed-keep, with or without lanes. */
+export interface RepoFacts {
+  readonly orchestrators: readonly Orchestrator[];
+  readonly keeps: readonly {readonly root: string; readonly value: string; readonly from: string}[];
+}
+
 export interface Lane {
   readonly lane: string;
   readonly repo: string;
@@ -299,6 +314,12 @@ export interface Lane {
   /** Panel only (model/addressed.ts): "answer sent 12s ago" until the engine agrees. */
   readonly addressedNote?: string;
   readonly closed: string | null;
+  /** The id of the lane's last close (view.json close_id; lane.sh close writes it): the CLOSED snapshot hash. */
+  readonly close_id?: string;
+  /** The live orchestrators (view.json orchestrators, the same list on every entry); missing in an older view. */
+  readonly orchestrators?: readonly Orchestrator[];
+  /** The repository's closed-keep, {value: all or N, from}; missing in an older view: all. */
+  readonly closed_keep?: {readonly value: string; readonly from: string};
   /** A CLOSED lane read from view-panel.json: its summary only (src/view.sh view_slim); FileSource.want loads the full record. */
   readonly slim?: boolean;
   readonly finished?: boolean;
@@ -464,4 +485,6 @@ export interface ViewSnapshot {
   readonly problems?: readonly string[];
   /** "GitHub facts stale since ..." while the facts fetcher is stale, else empty or missing. */
   readonly ghStale?: string;
+  /** The repository facts of every lane folder (view-repos.json); missing from an older engine: the lanes' copies. */
+  readonly repos?: RepoFacts;
 }

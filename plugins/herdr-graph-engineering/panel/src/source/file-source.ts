@@ -17,8 +17,8 @@ import {statSync, watch, type FSWatcher} from 'node:fs';
 import {readBoundedSync} from './bounded-read.js';
 import {basename, join} from 'node:path';
 import {laneKey} from '../model/derive.js';
-import type {Lane, ViewSnapshot} from '../model/types.js';
-import {parseView} from './parse-view.js';
+import type {Lane, Orchestrator, RepoFacts, ViewSnapshot} from '../model/types.js';
+import {parseRepos, parseView} from './parse-view.js';
 import type {ViewSource} from './view-source.js';
 
 export interface FileSourceOptions {
@@ -33,6 +33,9 @@ export const VIEW_MAX = 8 * 1024 * 1024;
 /** The panel's slim view beside view.json, and how much older than view.json it may be and still be read. */
 export const SLIM_FILE = 'view-panel.json';
 export const SLIM_LAG_MS = 30_000;
+/** The repository facts beside view.json (engine.sh write_view writes it just before view.json). */
+export const REPOS_FILE = 'view-repos.json';
+const REPOS_MAX = 1024 * 1024;
 
 export const FILE_SOURCE_DEFAULTS: FileSourceOptions = {debounceMs: 20, pollMs: 1000, watch: true};
 
@@ -44,6 +47,8 @@ interface FileState {
   watcher: FSWatcher | null;
   /** The full records of the open summaries, by lane key, with the summary they were read for. */
   full: Map<string, {sig: string; lane: Lane}>;
+  /** view-repos.json as last read with the view; null when it is missing or bad (an older engine). */
+  repos: RepoFacts | null;
 }
 
 /**
@@ -210,6 +215,9 @@ export class FileSource implements ViewSource {
         st.problem = st.lanes.length ? `view missing (last good view kept): ${path}` : `no view yet: ${path}`;
         continue;
       }
+      // the repository facts, written just before the view: read with each new view
+      const facts = readBoundedSync(join(dir, REPOS_FILE), REPOS_MAX);
+      st.repos = facts.ok && !facts.cut ? parseRepos(facts.text) : null;
       const read = readBoundedSync(path, VIEW_MAX);
       if (!read.ok || read.cut) {
         // a FIFO, a folder or a file over the limit is never parsed: the last good lanes stay
@@ -240,12 +248,26 @@ export class FileSource implements ViewSource {
       writtenAt: new Date(newest || Date.now()).toISOString(),
       now: new Date().toISOString(),
       problems: states.map((s) => s.problem).filter(Boolean),
+      ...mergeRepos(states.map((s) => s.repos)),
     };
   }
 }
 
+/** The repository facts of every folder: each orchestrator and each repository once (the first folder's copy); none when no folder has the file. */
+function mergeRepos(all: readonly (RepoFacts | null)[]): {repos?: RepoFacts} {
+  const have = all.filter((r): r is RepoFacts => r !== null);
+  if (!have.length) return {};
+  const orch = new Map<string, Orchestrator>();
+  const keeps = new Map<string, RepoFacts['keeps'][number]>();
+  for (const r of have) {
+    for (const o of r.orchestrators) if (!orch.has(o.name)) orch.set(o.name, o);
+    for (const k of r.keeps) if (!keeps.has(k.root)) keeps.set(k.root, k);
+  }
+  return {repos: {orchestrators: [...orch.values()], keeps: [...keeps.values()]}};
+}
+
 function newState(): FileState {
-  return {stamp: '', lanes: [], problem: '', mtimeMs: 0, watcher: null, full: new Map()};
+  return {stamp: '', lanes: [], problem: '', mtimeMs: 0, watcher: null, full: new Map(), repos: null};
 }
 
 /** The file to read in a lane folder: view-panel.json when it is there and current, else view.json; its stamp. */

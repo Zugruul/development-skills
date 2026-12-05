@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.97.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): CLOSED group [remove all], [remove some] and [configure] (#806) (`e6f635b0`)
+
+### v0.96.1 — 2026-12-04
+
+- perf(herdr-graph-engineering): fewer event passes, ticks and process starts in the engine (#808) (`c8e6e0e2`)
+
 ### v0.96.0 — 2026-12-04
 
 - feat(herdr-graph-engineering): monitors push data streams (data pane S1) (#798) (`42755d8b`)
