@@ -59,8 +59,8 @@
         {
             "name": "monitors-extended",
             "source": "./plugins/monitors-extended",
-            "description": "Ready-made monitor lanes for herdr-graph-engineering: plugin-health (the engine), plugin-panel-truth (the graph panel against its state), plugin-perf (host and process performance) and monitor-system-metrics (host CPU, memory, disk, load and temperatures on Linux, macOS, WSL and Windows). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
-            "version": "0.4.0",
+            "description": "Ready-made monitor lanes for herdr-graph-engineering: plugin-health (the engine), plugin-panel-truth (the graph panel against its state), plugin-perf (host and process performance), monitor-system-metrics (host CPU, memory, disk, load and temperatures on Linux, macOS, WSL and Windows) and monitor-system-logs (system log errors and critical events on Linux, macOS, WSL and Windows, with any filter and an investigate window). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
+            "version": "0.5.0",
             "author": {
                 "name": "event-sorcerer"
             },

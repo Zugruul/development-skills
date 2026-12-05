@@ -21,7 +21,7 @@ chmod +x "$X_BIN/free" "$X_BIN/uptime"
 # the tools the monitor-system-metrics reads need, found only here (HERDR_PRESET_TOOL_PATH), and the
 # files of its temperature glob (HERDR_PRESET_ROOT)
 mkdir -p "$X_TMP/tools" "$X_TMP/root/sys/class/thermal/thermal_zone0"
-for k in sensors vm_stat pmset powershell.exe; do printf '#!/bin/sh\necho 1\n' >"$X_TMP/tools/$k"; chmod +x "$X_TMP/tools/$k"; done
+for k in sensors vm_stat pmset powershell.exe journalctl log; do printf '#!/bin/sh\necho 1\n' >"$X_TMP/tools/$k"; chmod +x "$X_TMP/tools/$k"; done
 printf 'acpitz\n' >"$X_TMP/root/sys/class/thermal/thermal_zone0/type"
 printf '42000\n' >"$X_TMP/root/sys/class/thermal/thermal_zone0/temp"
 X_ENV=(env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK HOME="$X_TMP/home" XDG_CONFIG_HOME="$X_TMP/config"
@@ -56,6 +56,11 @@ for os in linux macos wsl windows; do
     x_guard "monitor-system-metrics ($os)" "$(xp render monitor-system-metrics --os "$os")"
     x_guard "monitor-system-metrics ($os, edges)" "$(xp render monitor-system-metrics --os "$os" --set 'skip_fs=a\b"c|x y' --set interval=45m)"
     x_guard "monitor-system-metrics ($os, windows_host=false)" "$(xp render monitor-system-metrics --os "$os" --set windows_host=false)"
+done
+for os in linux macos wsl windows; do
+    x_guard "monitor-system-logs ($os)" "$(xp render monitor-system-logs --os "$os")"
+    x_guard "monitor-system-logs ($os, edges)" "$(xp render monitor-system-logs --os "$os" --set 'text=a\b"c|x y' --set 'provider=Application Error,.NET Runtime' --set event_id=1000,41 --set level=debug --set interval=45m)"
+    x_guard "monitor-system-logs ($os, investigate)" "$(xp render monitor-system-logs --os "$os" --set since=-2h --set to=-1h --set provider=app.service)"
 done
 
 # P4: each rendered probes file, whole, through monitor.sh probe on a scratch monitor lane, in a
@@ -129,11 +134,30 @@ x_p4() { # REPO PRESET...
                 check "P4 monitor-system-metrics: temps reads the thermal zone" "thermal_zone0 acpitz temp=42" "$(grep '"probe":"temps"' <<<"$out")"
                 check "P4 monitor-system-metrics: sensors waits for its approval" '"state":"needs-approval"' "$(grep '"probe":"sensors"' <<<"$out")"
                 check "P4 monitor-system-metrics: disk lists a mount with its used share" ' KB used of ' "$(grep '"probe":"disk"' <<<"$out")" ;;
+            monitor-system-logs)
+                check "P4 monitor-system-logs: journald waits for its approval" '"state":"needs-approval"' "$(grep '"probe":"journal"' <<<"$out")"
+                [ "$r" = "$X_REPO" ] || continue
+                # approved: a message with secrets is masked in the saved read
+                jr="$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "journal") | .read')"
+                check "P4 monitor-system-logs: the journal read saves" "true" "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "journal") | .save')"
+                cat >"$X_BIN/journalctl" <<'EOF'
+#!/bin/sh
+echo '{"__REALTIME_TIMESTAMP":"1796137500000000","PRIORITY":"2","_SYSTEMD_UNIT":"app.service","MESSAGE":"login failed password=hunter22 token ghp_abcdefghijklmnopqrstuvwx"}'
+EOF
+                chmod +x "$X_BIN/journalctl"
+                xh monitor allow --repo "$r" --cmd "${jr#cmd: }" --words "yes, read the journal" >/dev/null 2>&1
+                out="$(xh monitor probe --monitor "$lane" --repo "$r" --name journal-2 --read "$jr" --save 2>&1)"
+                check "P4 monitor-system-logs: approved, the journal read is ok" '"state":"ok"' "$out"
+                sf="$(jq -r '.saved.path // ""' <<<"$out")"
+                check "P4 monitor-system-logs: the saved read holds the event" '"src":"app.service"' "$(cat "$sf" 2>/dev/null)"
+                check_absent "P4 monitor-system-logs: a password in a message is masked" "hunter22" "$(cat "$sf" 2>/dev/null)"
+                check_absent "P4 monitor-system-logs: a token in a message is masked" "ghp_abcdefghijklmnopqrstuvwx" "$(cat "$sf" 2>/dev/null)"
+                check_absent "P4 monitor-system-logs: the probe line holds no secret" "hunter22" "$out" ;;
         esac
     done
 }
 if [ "$(uname -s)" = Linux ]; then
-    x_p4 "$X_REPO" plugin-health plugin-panel-truth plugin-perf monitor-system-metrics
+    x_p4 "$X_REPO" plugin-health plugin-panel-truth plugin-perf monitor-system-metrics monitor-system-logs
     X_SP="$X_TMP/my repo"
     git init -q -b main "$X_SP" && git -C "$X_SP" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
     x_p4 "$X_SP" plugin-health plugin-panel-truth

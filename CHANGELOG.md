@@ -902,6 +902,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## monitors-extended
 
+### v0.5.0 — 2026-12-05
+
+- feat(monitors-extended): a monitor-system-logs preset - journald or syslog, the unified log and the Windows Event Log, with filters and an investigate window (#825) (`3aadd45b`)
+
 ### v0.4.0 — 2026-12-05
 
 - feat(monitors-extended)!: a monitor-system-metrics preset, and plugin- names for the 3 presets (#822) (`cee7ed8f`)
