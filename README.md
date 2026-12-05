@@ -237,6 +237,7 @@ Ready-made monitor lanes for the `monitor` pattern of herdr-graph-engineering. A
 | `plugin-panel-truth` | the graph panel against `view.json`: every open lane once, in the right group, true counts |
 | `plugin-perf` | CPU, memory, process counts, load and disk growth of the processes you name |
 | `monitor-system-metrics` | host CPU, memory, disk per mount, load and temperatures on Linux, macOS, WSL (with its Windows host) and Windows; n/a where a platform has no such metric |
+| `monitor-system-logs` | system log errors and critical events on Linux (journald or syslog), macOS (the unified log), WSL and Windows (the Windows Event Log), with any filter and an investigate window for a problem; n/a where a log cannot be read |
 
 Add your own preset in `.herdr-graph/monitor-presets/` of a repository, or in `~/.config/herdr-graph/monitor-presets/`. See [monitors-extended](plugins/monitors-extended/README.md).
 

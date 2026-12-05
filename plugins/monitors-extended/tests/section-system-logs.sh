@@ -282,5 +282,12 @@ yq '.probes[0].when = ["windows_host", "nope"]' "$PLUGIN/presets/$SL.yaml" >"$ba
 sl "$SL_TOOLS" "$SL_ROOT" check "$bad" >/dev/null 2>&1
 check_rc "schema: when names options" 2 $?
 
+# --- the docs: the investigate use with an example ---
+check "README: the investigate use" "**Investigate.**" "$(cat "$PLUGIN/README.md")"
+check "README: the example" "the app crashed around 14:05" "$(cat "$PLUGIN/README.md")"
+check "SKILL.md: the investigate use" "## Investigate with monitor-system-logs" "$(cat "$PLUGIN/skills/monitors/SKILL.md")"
+check "SKILL.md: the example" "the app crashed around 14:05" "$(cat "$PLUGIN/skills/monitors/SKILL.md")"
+check "SKILL.md: the preset in the table" "| \`monitor-system-logs\` |" "$(cat "$PLUGIN/skills/monitors/SKILL.md")"
+
 unset SL_AT
 rm -rf "${SL_TMP:?}"

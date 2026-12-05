@@ -19,7 +19,7 @@ Specs and history in `docs/` and `SPEC*.md` also name plugins that were removed:
 | --- | --- | --- |
 | [`herdr`](plugins/herdr/README.md) | Teaches an agent to use [Herdr](https://herdr.dev): worktrees, agents, prompts, listening, status. Only Herdr, no workflow of its own, no knowledge of other plugins. | `herdr`, `bash`, `jq`, `git` |
 | [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md) | Graph engineering on `herdr`: one orchestrator chat, each idea a lane running a small graph from a pattern until its definition of done. | `herdr` plugin, `jq`, `yq`, `git`; `gh` for pull requests |
-| [`monitors-extended`](plugins/monitors-extended/README.md) | Ready-made monitor lanes (presets) for the `monitor` pattern of herdr-graph-engineering: `plugin-health`, `plugin-panel-truth`, `plugin-perf`, `monitor-system-metrics`. Renders a preset for this machine; the orchestrator starts the lane. | `herdr-graph-engineering` plugin, `jq`, `yq`, `git` |
+| [`monitors-extended`](plugins/monitors-extended/README.md) | Ready-made monitor lanes (presets) for the `monitor` pattern of herdr-graph-engineering: `plugin-health`, `plugin-panel-truth`, `plugin-perf`, `monitor-system-metrics`, `monitor-system-logs`. Renders a preset for this machine; the orchestrator starts the lane. | `herdr-graph-engineering` plugin, `jq`, `yq`, `git` |
 | [`ui-design`](plugins/ui-design/README.md) | Mocks UI options before implementation and lets the human decide on a local hub; accessibility in both themes, test ids, i18n. No workflow, no knowledge of other plugins. | `bash`, `jq`, `git`, `socat` (else `node` or `python3`) |
 
 ## Three clients: Claude Code, Codex and OpenCode

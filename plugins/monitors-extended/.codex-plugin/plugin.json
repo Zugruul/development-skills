@@ -1,7 +1,7 @@
 {
     "name": "monitors-extended",
     "version": "0.4.0",
-    "description": "Ready-made monitor lanes for herdr-graph-engineering: plugin-health (the engine), plugin-panel-truth (the graph panel against its state), plugin-perf (host and process performance) and monitor-system-metrics (host CPU, memory, disk, load and temperatures on Linux, macOS, WSL and Windows). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
+    "description": "Ready-made monitor lanes for herdr-graph-engineering: plugin-health (the engine), plugin-panel-truth (the graph panel against its state), plugin-perf (host and process performance), monitor-system-metrics (host CPU, memory, disk, load and temperatures on Linux, macOS, WSL and Windows) and monitor-system-logs (system log errors and critical events on Linux, macOS, WSL and Windows, with any filter and an investigate window). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
     "author": {
         "name": "event-sorcerer",
         "url": "https://github.com/event-sorcerer"
@@ -17,7 +17,7 @@
     "interface": {
         "displayName": "Monitors Extended",
         "shortDescription": "Ready-made monitor lanes: engine health, panel truth, performance, system metrics.",
-        "longDescription": "Ready-made monitor lanes for herdr-graph-engineering: plugin-health (the engine), plugin-panel-truth (the graph panel against its state), plugin-perf (host and process performance) and monitor-system-metrics (host CPU, memory, disk, load and temperatures on Linux, macOS, WSL and Windows). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
+        "longDescription": "Ready-made monitor lanes for herdr-graph-engineering: plugin-health (the engine), plugin-panel-truth (the graph panel against its state), plugin-perf (host and process performance), monitor-system-metrics (host CPU, memory, disk, load and temperatures on Linux, macOS, WSL and Windows) and monitor-system-logs (system log errors and critical events on Linux, macOS, WSL and Windows, with any filter and an investigate window). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
         "developerName": "event-sorcerer",
         "category": "Developer Tools",
         "capabilities": [

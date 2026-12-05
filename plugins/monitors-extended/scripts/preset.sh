@@ -31,6 +31,12 @@
 # read that prints "n/a: TOOL is not installed" (no parse, no test, no approval). A probe's files:
 # holds globs found at render time; the readable files fill {files}, single-quoted, and with none
 # the probe renders as "n/a: no file matches ...". approve: true adds the probe's read to approvals.
+# when: may be a list, and may name any option (a bool holds when true, another when not empty).
+# absent: lists tools; the probe is kept only when none of them is installed (a fallback reader).
+# Option types beyond the first seven: names, ids and match (each may be empty: no filter), choice
+# (with choices: VALUE -> {FIELD: TEXT}, filling {KEY_FIELD}) and stamp (a past time; fills
+# {KEY_epoch} and {KEY_utc}; after: OTHER makes it later than OTHER, a day past the start when
+# empty). {window_s} and {window_m} are the interval plus 60 s.
 # Exit codes: 0 done, 2 usage or refused, 3 no such preset.
 # Environment: HERDR_PRESET_NOW (epoch seconds) fixes the clock for until. HERDR_PRESET_TOOL_PATH
 # (default PATH) is where requires: looks for tools, and HERDR_PRESET_ROOT (default /) is the root
@@ -89,8 +95,12 @@ check_json() {
           (if (.lane | slug) then empty else "lane: a lowercase slug of at most 24 characters" end),
           ($o | if type == "array" then empty else "options: a list" end),
           ($o[]? | select((.key // "" | tostring | test("^[a-z][a-z0-9_]*$")) | not) | "options: a bad key: \(.key)"),
-          ($o[]? | select(.type | among(["duration","int","mb","regex","path-list","time","bool"]) | not) | "options: \(.key): an unknown type \(.type)"),
+          ($o[]? | select(.type | among(["duration","int","mb","regex","path-list","time","bool","names","ids","match","choice","stamp"]) | not) | "options: \(.key): an unknown type \(.type)"),
           ($o[]? | select(.default == null) | "options: \(.key): no default"),
+          ($o[]? | select(.type == "choice" and ((.choices | type) != "object" or (.choices | length) == 0)) | "options: \(.key): a choice needs choices, a map of each value to its fields"),
+          ($o[]? | select(.type == "choice" and (.choices | type) == "object" and ((.default | tostring) as $d | .choices | has($d) | not)) | "options: \(.key): the default is one of its choices"),
+          ($o[]? | select(.type == "choice" and (.choices | type) == "object") | .key as $k | .choices | to_entries[] | select((.value | type) != "object" or any(.value | to_entries[]; (.key | test("^[a-z][a-z0-9_]*$") | not) or ((.value | type) != "string"))) | "options: \($k): choice \(.key): a map of field names to strings"),
+          ($o[]? | select(.after != null and (.type != "stamp" or ($types[.after] != "stamp"))) | "options: \(.key): after names another stamp option, on a stamp option"),
           (if ((.targets // []) | type == "array" and length > 0) then empty else "targets: one or more cmd: reads are required (the monitor pattern needs targets)" end),
           ((.targets // [])[]? | select((type == "string" and startswith("cmd: ")) | not) | "targets: not a cmd: read: \(.)"),
           ((.targets // [])[]? | select(type == "string" and contains(";")) | "targets: a ; splits a target (monitor.sh splits targets on it): \(.)"),
@@ -104,7 +114,8 @@ check_json() {
           ((.probes // [])[]? | select(.files != null and (.files | type) == "string" and (.files | contains("\u0027") or test("[\"\\\\]"))) | "probes: \(.name): files holds no quote or backslash"),
           ((.probes // [])[]? | select(.approve != null and (.approve | type) != "boolean") | "probes: \(.name): approve is true or false"),
           ((.probes // [])[]? | select(.each != null and $types[.each] != "path-list") | "probes: \(.name): each names no path-list option"),
-          ((.probes // [])[]? | select(.when != null and $types[.when] != "bool") | "probes: \(.name): when names no bool option"),
+          ((.probes // [])[]? | select(.when != null and ([.when] | flatten | length == 0 or any(.[]; type != "string" or ($types[.] == null)))) | "probes: \(.name): when names an option, or a list of options (a bool is kept when true, another option when it is not empty)"),
+          ((.probes // [])[]? | select(.absent != null and ([.absent] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "probes: \(.name): absent lists tool names"),
           ((.probes // [])[]? | select(.unless != null and $types[.unless] != "bool") | "probes: \(.name): unless names no bool option"),
           ((.probes // [])[]? | select(has("save") and (.save | type) != "boolean") | "probes: \(.name): save is true or false (monitor.sh writes the read to the reads folder of the lane, never to a path)"),
           ((.streams // []) | if length > 32 then "streams: at most 32" else empty end),
@@ -207,7 +218,7 @@ render)
     done
 
     now="${HERDR_PRESET_NOW:-$(date -u +%s)}"
-    paths="[]"
+    paths="[]" stamps="{}"
     while IFS=$'\t' read -r k type def; do
         v="$(jq -r --arg k "$k" '.[$k]' <<<"$vals")"
         why="$(unsafe "$v")"
@@ -236,6 +247,34 @@ render)
                     elif printf '%s' "$v" | grep -Eq '^(0|[1-9][0-9]*)[dh]$'; then
                         case "$v" in *d) v="+$((now + ${v%d} * 86400))" ;; *h) v="+$((now + ${v%h} * 3600))" ;; esac
                     else bad="a time: ISO-8601 UTC (2027-01-31T00:00:00Z) or days or hours from the start (7d, 12h)"; fi ;;
+                names) [ -z "$v" ] || printf '%s' "$v" | LC_ALL=C grep -Eq '^[A-Za-z0-9 ,._/:@()+-]*$' || bad="names separated by commas, of letters, digits, spaces and . _ / : @ ( ) + - (no quote, dollar sign or backtick), or empty" ;;
+                ids) [ -z "$v" ] || printf '%s' "$v" | grep -Eq '^([0-9]+(,[0-9]+)*)?$' || bad="ids, whole numbers separated by commas, or empty" ;;
+                match) if [ -n "$v" ]; then grep -E -e "$v" </dev/null >/dev/null 2>&1; [ "$?" -ne 2 ] || bad="a regex that grep -E accepts, or empty"; fi ;;
+                choice)
+                    jq -e --arg k "$k" --arg v "$v" '.options[] | select(.key == $k) | .choices | has($v)' >/dev/null <<<"$j" ||
+                        bad="one of $(jq -r --arg k "$k" '[.options[] | select(.key == $k) | .choices | keys_unsorted[]] | if length > 1 then (.[:-1] | join(", ")) + " or " + .[-1] else .[0] end' <<<"$j")" ;;
+                stamp)
+                    e=""
+                    if [ -z "$v" ]; then :
+                    elif printf '%s' "$v" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'; then
+                        jq -en --arg t "$v" '($t | fromdate | todate) == $t' >/dev/null 2>&1 && e="$(jq -rn --arg t "$v" '$t | fromdate')"
+                    elif printf '%s' "$v" | grep -Eq '^-(0|[1-9][0-9]*)[mhd]$'; then
+                        n="${v#-}" n="${n%?}"
+                        case "$v" in *m) e=$((now - n * 60)) ;; *h) e=$((now - n * 3600)) ;; *d) e=$((now - n * 86400)) ;; esac
+                    elif printf '%s' "$v" | grep -Eq '^([01][0-9]|2[0-3]):[0-5][0-9]$'; then
+                        # today at HH:MM, local time; a time later than now is yesterday
+                        sod="$(date -d "@$now" +%H:%M:%S 2>/dev/null || date -r "$now" +%H:%M:%S 2>/dev/null)"
+                        IFS=: read -r hh mm ss <<<"$sod"
+                        hm="${v%%:*}" mn="${v#*:}"
+                        e=$((now - 10#$hh * 3600 - 10#$mm * 60 - 10#$ss + 10#$hm * 3600 + 10#$mn * 60))
+                        [ "$e" -le "$now" ] || e=$((e - 86400))
+                    fi
+                    if [ -n "$v" ] && [ -z "$e" ]; then
+                        bad="a stamp: ISO-8601 UTC (2027-01-31T13:50:00Z), a time before the start (-30m, -2h, -1d), today's local HH:MM (13:50), or empty"
+                    elif [ -n "$e" ]; then
+                        v="$(jq -rn --argjson e "$e" '$e | todate')"
+                        stamps="$(jq -c --arg k "$k" --argjson e "$e" '.[$k] = $e' <<<"$stamps")"
+                    fi ;;
             esac
         fi
         [ -z "$bad" ] || die "REFUSED $k=$v: $type: $bad" 2
@@ -253,6 +292,31 @@ render)
         vals="$(jq -c --arg k "$k" --arg v "$v" '.[$k] = $v' <<<"$vals")"
     done < <(jq -r '.options[] | [.key, .type, (.default | tostring)] | @tsv' <<<"$j")
 
+    # a stamp with after: OTHER needs OTHER, is later than it, and is a day past the start when empty
+    while IFS=$'\t' read -r k after; do
+        e="$(jq -r --arg k "$k" '.[$k] // ""' <<<"$stamps")" o="$(jq -r --arg k "$after" '.[$k] // ""' <<<"$stamps")"
+        if [ -n "$e" ] && [ -z "$o" ]; then die "REFUSED $k: $k needs $after" 2; fi
+        if [ -n "$e" ] && [ "$e" -le "$o" ]; then die "REFUSED $k: $k must be after $after" 2; fi
+        if [ -z "$e" ] && [ -n "$o" ]; then
+            stamps="$(jq -c --arg k "$k" --argjson e "$((now + 86400))" '.[$k] = $e' <<<"$stamps")"
+            vals="$(jq -c --arg k "$k" --argjson e "$((now + 86400))" '.[$k] = ($e | todate)' <<<"$vals")"
+        fi
+    done < <(jq -r '.options[] | select(.after != null) | [.key, .after] | @tsv' <<<"$j")
+    # derived placeholders: {KEY_FIELD} of a choice, {KEY_epoch} and {KEY_utc} of a stamp (empty when
+    # the stamp is), and {window_s} {window_m}: the interval plus 60 s, for a read of the window
+    # since the last check
+    der="$(jq -c --argjson s "$stamps" --argjson v "$vals" '
+        [ (.options[] | select(.type == "choice") | .key as $k | .choices[$v[$k]] | to_entries[] | {("\($k)_\(.key)"): .value}),
+          (.options[] | select(.type == "stamp") | .key as $k | $s[$k] as $e
+            | {("\($k)_epoch"): (if $e then ($e | tostring) else "" end), ("\($k)_utc"): (if $e then ($e | strftime("%Y-%m-%d %H:%M:%S+0000")) else "" end)}) ]
+        | add // {}' <<<"$j")" || die "render failed: the derived placeholders" 1
+    iv="$(jq -r '.interval // ""' <<<"$vals")"
+    if [ -n "$iv" ]; then
+        n="${iv%?}"
+        case "$iv" in *s) s=$n ;; *m) s=$((n * 60)) ;; *h) s=$((n * 3600)) ;; *d) s=$((n * 86400)) ;; esac
+        der="$(jq -c --arg ws "$((s + 60))" --arg wm "$(((s + 60 + 59) / 60))" '. + {window_s: $ws, window_m: $wm}' <<<"$der")"
+    fi
+
     # requires: and files:, per probe index: {na: the n/a read} or {files: the quoted file list}
     tool_path="${HERDR_PRESET_TOOL_PATH-$PATH}"
     has_tool() {
@@ -265,8 +329,10 @@ render)
     }
     na_read() { jq -rn --arg w "$1" '"cmd: awk '\''BEGIN {print \"n/a: \($w)\"}'\''"'; }
     pre="{}"
-    while IFS=$'\037' read -r i reqs globs; do
+    while IFS=$'\037' read -r i reqs globs abs; do
         na="" list=""
+        # absent: the probe is kept only when none of its tools is installed (a fallback reader)
+        for t in $abs; do has_tool "$t" && { pre="$(jq -c --arg i "$i" '.[$i] = {drop: true}' <<<"$pre")"; continue 2; }; done
         for t in $reqs; do has_tool "$t" || { na="$t is not installed"; break; }; done
         if [ -z "$na" ] && [ -n "$globs" ]; then
             n=0
@@ -287,24 +353,24 @@ render)
         elif [ -n "$list" ]; then
             pre="$(jq -c --arg i "$i" --arg l "$list" '.[$i] = {files: $l}' <<<"$pre")"
         fi
-    done < <(jq -r '.probes | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), (.value.files // "")] | join("\u001f")' <<<"$j")
+    done < <(jq -r '.probes | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), (.value.files // ""), ([.value.absent // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
 
     ps_scope="-u $me"
     [ "$(jq -r '.all_users // "false"' <<<"$vals")" = true ] && ps_scope="-e"
     out="$(jq -c --argjson v "$vals" --argjson paths "$paths" --arg os "$os" --arg lane "$lane" \
-        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$path" --argjson pre "$pre" '
+        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$path" --argjson pre "$pre" --argjson der "$der" '
       def fill($m): reduce ($m | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value));
       def timeval: if startswith("+") then (.[1:] | tonumber | todate) else . end;
-      ($v + {user: $user, gcd: $gcd, repo: $repo, ps: $ps} | .until |= (if . then timeval else . end)) as $m
+      ($v + $der + {user: $user, gcd: $gcd, repo: $repo, ps: $ps} | .until |= (if . then timeval else . end)) as $m
       | def osok: if .os == null then true else ([.os] | flatten | any(.[]; . == $os or (. == "linux" and $os == "wsl"))) end;
-      def keep: osok and (if .when then $m[.when] == "true" else true end) and (if .unless then $m[.unless] != "true" else true end);
-      [ .probes | to_entries[] | ($pre[.key | tostring] // {}) as $x | .value | select(keep)
-        | if $x.na then (.read = $x.na | del(.parse, .test, .approve, .files)) else . end
+      def keep: osok and (if .when then ([.when] | flatten | all(.[]; ($m[.] // "") as $w | $w != "" and $w != "false")) else true end) and (if .unless then $m[.unless] != "true" else true end);
+      [ .probes | to_entries[] | ($pre[.key | tostring] // {}) as $x | select($x.drop | not) | .value | select(keep)
+        | if $x.na then (.read = $x.na | del(.parse, .test, .approve, .files, .save, .every)) else . end
         | ._ap = (.approve == true)
         | if .each then (. as $p | $paths | to_entries[] | . as $e | $p | del(.each)
             | with_entries(if (.value | type) == "string" then .value |= fill({n: ($e.key + 1 | tostring), path: $e.value}) else . end))
           else . end
-        | del(.os, .when, .unless, .requires, .approve)
+        | del(.os, .when, .unless, .requires, .absent, .approve)
         | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
         | if .files then (.read |= fill({files: $x.files}) | del(.files)) else . end ] as $all
       | [ $all[] | del(._ap) ] as $probes

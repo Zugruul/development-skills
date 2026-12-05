@@ -1,0 +1,139 @@
+# monitor-system-logs: the system logs of Linux (journald, else the syslog files), macOS (the unified
+# log), WSL (journald of the Linux VM and the Windows Event Log of its host) and Windows (Git Bash:
+# the Windows Event Log). Read-only. Each check reads the window since the last check (the interval
+# plus 60 s); with since (and to) the first check also reads that problem window once: the
+# investigate use. A reader that is not installed, not readable or not allowed prints
+# "n/a: <why>". Every reader writes one JSON record a line (time, level, src, channel, id, msg) and
+# saves its whole read (save: true), so the agent counts and pushes the events of a check.
+# Placeholders in braces are filled by preset.sh render: {files}, every option key, {KEY_FIELD} of
+# the level choice, {since_epoch} {since_utc} {to_epoch} {to_utc}, and {window_s} {window_m}.
+name: monitor-system-logs
+summary: System logs - journald or syslog (Linux), the unified log (macOS), the Windows Event Log (WSL host and Windows); errors and critical events by default, any filter, and an investigate window.
+lane: monitor-system-logs
+options:
+  - {key: interval, default: 5m, type: duration, help: "wait between checks (at most 45m); each check reads the interval plus 60 s"}
+  - {key: until, default: auto, type: time, help: end time of the lane; auto is 7 days from the start}
+  - key: level
+    default: error
+    type: choice
+    help: "the least severe level to read: critical, error (error and critical, the default), warning, info or debug"
+    choices:
+      critical: {journal: crit, win: "1", mac: "messageType == 17", macflags: "", syslog: "emerg|alert|crit|panic|fatal"}
+      error: {journal: err, win: "1,2", mac: "messageType >= 16", macflags: "", syslog: "emerg|alert|crit|panic|fatal|err|fail"}
+      warning: {journal: warning, win: "1,2,3", mac: "messageType >= 16", macflags: "", syslog: "emerg|alert|crit|panic|fatal|err|fail|warn"}
+      info: {journal: info, win: "1,2,3,4", mac: "messageType <= 1 OR messageType >= 16", macflags: "--info", syslog: "."}
+      debug: {journal: debug, win: "1,2,3,4,5", mac: "messageType >= 0", macflags: "--info --debug", syslog: "."}
+  - {key: channel, default: "System,Application", type: names, help: "Windows Event Log names (LogName), separated by commas; Linux and macOS have one log each"}
+  - {key: provider, default: "", type: names, help: "sources, separated by commas: a Windows provider (ProviderName), a systemd unit or syslog identifier (Linux), a subsystem or process (macOS); empty is every source"}
+  - {key: event_id, default: "", type: ids, help: "Windows event ids, separated by commas; Linux and macOS have no event id; empty is every id"}
+  - {key: text, default: "", type: match, help: "a regex the message matches, case ignored; empty is every message"}
+  - {key: since, default: "", type: stamp, help: "investigate: the start of a problem window, read once at the first check (ISO-8601 UTC, -30m, -2h, or today's local HH:MM); empty is no window"}
+  - {key: to, default: "", type: stamp, after: since, help: "investigate: the end of the problem window; empty is a day after the start"}
+  - {key: max_events, default: "200", type: int, help: the most events one read keeps (the newest)}
+  - {key: windows_host, default: "true", type: bool, help: "WSL and Windows: read the Windows Event Log of the host through powershell.exe (each read needs your approval once)"}
+targets:
+  - "cmd: uname -a"
+probes:
+  # --- Linux (WSL too: the Linux VM): journald ---
+  - name: journal
+    os: linux
+    requires: [journalctl]
+    approve: true
+    save: true
+    read: |-
+      cmd: journalctl --no-pager -q -o json -p {level_journal} --since -{window_s}s | jq -R -r --arg p '{provider}' --arg t '{text}' 'fromjson? | ((._SYSTEMD_UNIT // .SYSLOG_IDENTIFIER // ._COMM // "") | tostring) as $s | ((.SYSLOG_IDENTIFIER // "") | tostring) as $i | (if (.MESSAGE | type) == "string" then .MESSAGE else "(binary message)" end) as $m | select($p == "" or any(($p | split(","))[]; . == $s or . == $i)) | select($t == "" or ($m | test($t; "i"))) | ((.PRIORITY // "6") | tonumber) as $pr | {time: ((.__REALTIME_TIMESTAMP // "0") | tonumber / 1000000 | floor | todate), level: (if $pr <= 2 then "critical" elif $pr == 3 then "error" elif $pr == 4 then "warning" elif $pr <= 6 then "info" else "debug" end), src: $s, channel: "journal", id: ((.MESSAGE_ID // "") | tostring), msg: ($m | gsub("\\s+"; " ") | .[0:300])} | tojson' | tail -n {max_events}
+    stage: logs
+  - name: journal-investigate
+    os: linux
+    when: since
+    requires: [journalctl]
+    approve: true
+    save: true
+    every: 3600
+    read: |-
+      cmd: journalctl --no-pager -q -o json -p {level_journal} --since @{since_epoch} --until @{to_epoch} | jq -R -r --arg p '{provider}' --arg t '{text}' 'fromjson? | ((._SYSTEMD_UNIT // .SYSLOG_IDENTIFIER // ._COMM // "") | tostring) as $s | ((.SYSLOG_IDENTIFIER // "") | tostring) as $i | (if (.MESSAGE | type) == "string" then .MESSAGE else "(binary message)" end) as $m | select($p == "" or any(($p | split(","))[]; . == $s or . == $i)) | select($t == "" or ($m | test($t; "i"))) | ((.PRIORITY // "6") | tonumber) as $pr | {time: ((.__REALTIME_TIMESTAMP // "0") | tonumber / 1000000 | floor | todate), level: (if $pr <= 2 then "critical" elif $pr == 3 then "error" elif $pr == 4 then "warning" elif $pr <= 6 then "info" else "debug" end), src: $s, channel: "journal", id: ((.MESSAGE_ID // "") | tostring), msg: ($m | gsub("\\s+"; " ") | .[0:300])} | tojson' | tail -n {max_events}
+    stage: investigate
+  # --- Linux with no journalctl: the syslog files (plain lines, no level field: the level words) ---
+  - name: syslog
+    os: linux
+    absent: [journalctl]
+    files: "/var/log/syslog /var/log/messages"
+    save: true
+    read: |-
+      cmd: tail -q -n 5000 {files} | grep -i -E -e '{level_syslog}' | grep -i -E -e '{text}' | awk -v p='{provider}' 'BEGIN {n = split(p, l, ",")} n == 0 {print; next} {for (i = 1; i <= n; i++) if (index($0, " " l[i] "[") || index($0, " " l[i] ":")) {print; next}}' | tail -n {max_events} | cut -c1-400
+    stage: logs
+  - name: syslog-investigate
+    os: linux
+    when: since
+    absent: [journalctl]
+    files: "/var/log/syslog /var/log/messages"
+    save: true
+    every: 3600
+    read: |-
+      cmd: tail -q -n 50000 {files} | grep -i -E -e '{level_syslog}' | grep -i -E -e '{text}' | awk -v p='{provider}' 'BEGIN {n = split(p, l, ",")} n == 0 {print; next} {for (i = 1; i <= n; i++) if (index($0, " " l[i] "[") || index($0, " " l[i] ":")) {print; next}}' | tail -n 2000 | cut -c1-400
+    stage: investigate
+  # --- macOS: the unified log (log show; log stream is not used) ---
+  - name: unified-log
+    os: macos
+    requires: [log]
+    approve: true
+    save: true
+    read: |-
+      cmd: log show --style ndjson {level_macflags} --last {window_m}m --predicate '{level_mac}' | jq -R -r --arg p '{provider}' --arg t '{text}' 'fromjson? | select(has("eventMessage")) | ((.subsystem // "") | tostring) as $sub | ((.processImagePath // "") | tostring | split("/") | last) as $proc | ((.eventMessage // "") | tostring) as $m | select($p == "" or any(($p | split(","))[]; . == $sub or . == $proc)) | select($t == "" or ($m | test($t; "i"))) | (.messageType // "") as $ty | {time: (.timestamp // ""), level: (if $ty == "Fault" then "critical" elif $ty == "Error" then "error" elif $ty == "Debug" then "debug" else "info" end), src: (if $sub != "" then $sub else $proc end), channel: ((.category // "") | tostring), id: "", msg: ($m | gsub("\\s+"; " ") | .[0:300])} | tojson' | tail -n {max_events}
+    stage: logs
+  - name: unified-log-investigate
+    os: macos
+    when: since
+    requires: [log]
+    approve: true
+    save: true
+    every: 3600
+    read: |-
+      cmd: log show --style ndjson {level_macflags} --start '{since_utc}' --end '{to_utc}' --predicate '{level_mac}' | jq -R -r --arg p '{provider}' --arg t '{text}' 'fromjson? | select(has("eventMessage")) | ((.subsystem // "") | tostring) as $sub | ((.processImagePath // "") | tostring | split("/") | last) as $proc | ((.eventMessage // "") | tostring) as $m | select($p == "" or any(($p | split(","))[]; . == $sub or . == $proc)) | select($t == "" or ($m | test($t; "i"))) | (.messageType // "") as $ty | {time: (.timestamp // ""), level: (if $ty == "Fault" then "critical" elif $ty == "Error" then "error" elif $ty == "Debug" then "debug" else "info" end), src: (if $sub != "" then $sub else $proc end), channel: ((.category // "") | tostring), id: "", msg: ($m | gsub("\\s+"; " ") | .[0:300])} | tojson' | tail -n {max_events}
+    stage: investigate
+  # --- WSL and Windows: the Windows Event Log of the host (Get-WinEvent); the text match runs in jq,
+  # outside PowerShell, and a failed read prints n/a itself ---
+  - name: winevent
+    os: [wsl, windows]
+    when: windows_host
+    requires: [powershell.exe]
+    approve: true
+    save: true
+    read: |-
+      cmd: powershell.exe -NoProfile -NonInteractive -Command '$h = @{LogName = "{channel}".Split(","); Level = {level_win}; StartTime = (Get-Date).AddSeconds(-{window_s})}; if ("{provider}") { $h.ProviderName = "{provider}".Split(",") }; if ("{event_id}") { $h.Id = [int[]]"{event_id}".Split(",") }; try { Get-WinEvent -FilterHashtable $h -MaxEvents 2000 -ErrorAction Stop | Sort-Object TimeCreated | ForEach-Object { $m = ([string]$_.Message) -replace "\s+", " "; if ($m.Length -gt 300) { $m = $m.Substring(0, 300) }; [pscustomobject]@{time = $_.TimeCreated.ToUniversalTime().ToString("o"); level = [int]$_.Level; src = $_.ProviderName; channel = $_.LogName; id = $_.Id; msg = $m} | ConvertTo-Json -Compress } } catch { if ($_.FullyQualifiedErrorId -notmatch "NoMatchingEventsFound") { "n/a: Get-WinEvent: " + $_.Exception.Message } }' | tr -d '\r' | jq -R -r --arg t '{text}' '. as $l | (fromjson? // null) | if . == null then (if ($l | startswith("n/a: ")) then $l else empty end) else (select($t == "" or ((.msg // "") | test($t; "i"))) | {time: .time, level: (if .level == 1 then "critical" elif .level == 2 then "error" elif .level == 3 then "warning" elif .level == 5 then "debug" else "info" end), src: ((.src // "") | tostring), channel: ((.channel // "") | tostring), id: ((.id // "") | tostring), msg: ((.msg // "") | tostring)} | tojson) end' | tail -n {max_events}
+    stage: windows
+  - name: winevent-investigate
+    os: [wsl, windows]
+    when: [windows_host, since]
+    requires: [powershell.exe]
+    approve: true
+    save: true
+    every: 3600
+    read: |-
+      cmd: powershell.exe -NoProfile -NonInteractive -Command '$h = @{LogName = "{channel}".Split(","); Level = {level_win}; StartTime = [DateTimeOffset]::FromUnixTimeSeconds({since_epoch}).LocalDateTime; EndTime = [DateTimeOffset]::FromUnixTimeSeconds({to_epoch}).LocalDateTime}; if ("{provider}") { $h.ProviderName = "{provider}".Split(",") }; if ("{event_id}") { $h.Id = [int[]]"{event_id}".Split(",") }; try { Get-WinEvent -FilterHashtable $h -MaxEvents 2000 -ErrorAction Stop | Sort-Object TimeCreated | ForEach-Object { $m = ([string]$_.Message) -replace "\s+", " "; if ($m.Length -gt 300) { $m = $m.Substring(0, 300) }; [pscustomobject]@{time = $_.TimeCreated.ToUniversalTime().ToString("o"); level = [int]$_.Level; src = $_.ProviderName; channel = $_.LogName; id = $_.Id; msg = $m} | ConvertTo-Json -Compress } } catch { if ($_.FullyQualifiedErrorId -notmatch "NoMatchingEventsFound") { "n/a: Get-WinEvent: " + $_.Exception.Message } }' | tr -d '\r' | jq -R -r --arg t '{text}' '. as $l | (fromjson? // null) | if . == null then (if ($l | startswith("n/a: ")) then $l else empty end) else (select($t == "" or ((.msg // "") | test($t; "i"))) | {time: .time, level: (if .level == 1 then "critical" elif .level == 2 then "error" elif .level == 3 then "warning" elif .level == 5 then "debug" else "info" end), src: ((.src // "") | tostring), channel: ((.channel // "") | tostring), id: ((.id // "") | tostring), msg: ((.msg // "") | tostring)} | tojson) end' | tail -n {max_events}
+    stage: investigate
+  # --- Windows (Git Bash) with windows_host=false: no reader ---
+  - name: winevent
+    os: windows
+    unless: windows_host
+    read: |-
+      cmd: awk 'BEGIN {print "n/a: windows_host=false: the Windows Event Log is not read"}'
+    stage: windows
+checks: |
+  Run monitor.sh probe on the probes file at each check. Every read is read-only. A reader saves its whole masked read (save: true): read the saved file once a check. Each line of it is one JSON record of one event (time, level, src, channel, id, msg) or a line that starts with n/a:. A source that cannot be read is "n/a: <why>": a line that starts with n/a:, or a probe in state error, refused or needs-approval (the evidence says why). Push n/a: <why> for that source to the log stream; an n/a never fails the check and is never a finding.
+  - Filters: level {level} and more severe, channel {channel} (Windows), provider "{provider}", event id "{event_id}" (Windows), text "{text}" (case ignored); an empty filter keeps everything.
+  - journal (Linux, WSL: the Linux VM), syslog (Linux with no journalctl; plain lines, the level from its words), unified-log (macOS), winevent (WSL: the Windows host; Windows): each reads the window since the last check, the interval plus 60 s. Drop a record whose time is at or before the newest record pushed from that source at the last check: the windows overlap by 60 s.
+  - For each new record push one record to the log stream: level, src (provider or unit), msg, with the labels channel and id. Push one line to the events stream: the count of new records of each reader this check (0 when none). Push the counts table: count by provider and level of this check's new records.
+  - Investigate: since "{since}" to "{to}" (empty: no window). journal-investigate, syslog-investigate, unified-log-investigate and winevent-investigate read that window with the same filters, at most once an hour. At the first check where one is ok, push its records to the log stream and a counts table by provider and level of the whole window, then write a short summary: the first and last event, the top providers, the critical events. After that, push only its records that are new. A probe that waits for its approval: after the user approves it, run it once at once with monitor.sh probe --monitor LANE --name NAME-now --read "<its read>" --save, so the window is not left for an hour.
+  - On WSL the journal is the Linux VM and winevent the Windows host: name the reader in each record's labels. journald is often off in WSL (no systemd): its probe is then an error, n/a.
+findings: |
+  - A critical event: one finding for each new critical event, with its time, src, id and message (tier user).
+  - A burst: 10 or more new error or critical events of one provider in one check (tier user); raise it again only when a later check passes the last raised count plus 10.
+  - In the investigate window: one finding that sums it up, the top providers with their counts and the critical events (tier user).
+  - A reader that was ok and now is n/a (tier safe).
+streams:
+  - {id: log, kind: log, title: System log events, unit: "", from: "journal, syslog, unified-log, winevent and their -investigate reads: one record per event: level, src=provider or unit, msg, labels channel and id"}
+  - {id: counts, kind: table, title: Events by provider and level, unit: "", from: "journal, syslog, unified-log, winevent: counts by provider and level of each check's new events, and of the investigate window at its first read"}
+  - {id: events, kind: line, title: Events per check, unit: events, from: "journal, syslog, unified-log, winevent: the new records of each check, one series per reader"}
+  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding}
+approvals: []
