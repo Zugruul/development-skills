@@ -154,6 +154,7 @@ stream_admit() {
     if [ "$n" -ge "$STREAM_LANES_MAX" ]; then stream_admit_drop; return 6; fi
     mkdir "$root/lanes/$lane" 2>/dev/null
     stream_stop_at admit-mkdir
+    stream_stop_at admit-evict
     if [ -d "$root/lanes/$lane" ]; then
         stream_evict_all "$root" ""; rc=$?
         # the open lanes could not all be made to fit: the new lane is not admitted

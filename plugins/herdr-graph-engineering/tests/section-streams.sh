@@ -665,6 +665,76 @@ stlib stream_reopen "$ST_DIR" gr >/dev/null 2>&1
 check_eq "fixture: the restored lane is open" "no" "$(st_yes "$ST_ROOT/lanes/gr/.closed")"
 check_eq "a restore to nine open lanes: streams/ is within 128 MiB before a tick" "1" "$(( $(st_sum "$ST_ROOT") <= 134217728 ? 1 : 0 ))"
 
+echo "== streams: a restore and a push at once =="
+# the restore waits on the lane lock of g8 (held) after it evicted g1..g7; a push to g1 meanwhile
+# reads the budget of nine open lanes, not of eight
+for i in $(seq 1 8); do st_pad "$ST_ROOT/lanes/g$i" $((16777216 - 4096)); done
+lane_close_fixture st "$ST_REPO" gr >/dev/null 2>&1
+check_eq "fixture: gr is closed again" "yes" "$(st_yes "$ST_ROOT/lanes/gr/.closed")"
+st_hold "$ST_ROOT/lanes/g8/.lock"
+(stlib stream_reopen "$ST_DIR" gr >"$ST_TMP/ro.out" 2>&1; echo "rc=$?" >>"$ST_TMP/ro.out") & pro=$!
+n=0; while [ "$(st_sum "$ST_ROOT/lanes/g7")" -gt 14913080 ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+check_eq "fixture: the restore evicted g7 and waits on g8" "1 yes" "$(( $(st_sum "$ST_ROOT/lanes/g7") <= 14913080 )) $(st_yes "$ST_ROOT/lanes/gr/.closed")"
+for _ in $(seq 1 12); do awk -v l="$ST_LINE" 'BEGIN {for (i = 0; i < 500; i++) print l}' | push --monitor g1 --stream s1 >/dev/null 2>&1; done
+check_eq "a push during the restore keeps its lane within 128 MiB / 9" "1" "$(( $(st_sum "$ST_ROOT/lanes/g1") <= 134217728 / 9 ))"
+st_release "$ST_ROOT/lanes/g8/.lock"
+wait "$pro"
+check "the restore ends" "rc=0" "$(cat "$ST_TMP/ro.out")"
+check_eq "the restored lane is open" "no" "$(st_yes "$ST_ROOT/lanes/gr/.closed")"
+check_eq "a restore and a push at once: streams/ is within 128 MiB before a tick" "1" "$(( $(st_sum "$ST_ROOT") <= 134217728 ))"
+check_eq "and no admission is left pending" "" "$(st_ls "$ST_ROOT/.pending" 2>/dev/null)"
+
+echo "== streams: no push enters an unfinished admission =="
+rm -rf "${ST_ROOT:?}"
+st_lanefile nb; st_lanefile na
+push --monitor nb --stream x --value 1 >/dev/null 2>&1
+st_hold "$ST_ROOT/lanes/nb/.lock"
+rm -f "$ST_TMP/pause" "$ST_TMP/pause.reached"; : >"$ST_TMP/pause"
+(HERDR_GRAPH_STREAM_LOCK_WAIT=1 HERDR_GRAPH_STREAM_PAUSE_AT=admit-evict HERDR_GRAPH_STREAM_PAUSE_FILE="$ST_TMP/pause" push --monitor na --stream x --value 1 >"$ST_TMP/na1.out" 2>&1; echo "rc=$?" >>"$ST_TMP/na1.out") & pa=$!
+n=0; while [ ! -e "$ST_TMP/pause.reached" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+check_eq "fixture: the first push is paused in its admission" "yes" "$(st_yes "$ST_TMP/pause.reached")"
+out="$(HERDR_GRAPH_STREAM_LOCK_WAIT=1 push --monitor na --stream x --value 2 2>&1)"; rc=$?
+check_rc "a second push during the admission waits and stays busy (exit 4)" 4 "$rc"
+check_absent "it writes nothing" "PUSHED" "$out"
+rm -f "$ST_TMP/pause"; wait "$pa"
+check "the first push's eviction finds a busy lane: busy, nothing written" "rc=4" "$(cat "$ST_TMP/na1.out")"
+check_eq "a failed admission leaves no lane folder" "no" "$(st_yes "$ST_ROOT/lanes/na")"
+check_eq "and no admission pending" "" "$(st_ls "$ST_ROOT/.pending" 2>/dev/null)"
+check_eq "the open count is 1" "1" "$(stlib stream_open_count "$ST_ROOT")"
+st_release "$ST_ROOT/lanes/nb/.lock"
+check_rc "with the lane lock free a push to the new lane writes" 0 "$(push --monitor na --stream x --value 3 >/dev/null 2>&1; echo $?)"
+# a stopped admitter leaves a pending admission: it lowers budgets only until the next holder of the
+# admission lock, here the engine's pass, clears it
+st_lanefile nc
+HERDR_GRAPH_STREAM_STOP_AT=admit-evict push --monitor nc --stream x --value 1 >/dev/null 2>&1
+check_eq "fixture: a stopped admitter leaves its pending admission" "nc" "$(st_ls "$ST_ROOT/.pending")"
+check_eq "it counts while pending" "3" "$(stlib stream_open_count "$ST_ROOT")"
+stlib stream_retention "$ST_DIR"
+check_eq "the engine's pass clears a pending admission of a dead admitter" "" "$(st_ls "$ST_ROOT/.pending")"
+check_eq "the open count is 2 again" "2" "$(stlib stream_open_count "$ST_ROOT")"
+
+echo "== streams: a failed input copy writes nothing =="
+st_lanefile ic
+IC="$ST_ROOT/lanes/ic"
+push --monitor ic --stream x --value 1 >/dev/null 2>&1
+out="$(printf '%s\n' '{"t":"pt","y":2}' '{"t":"pt","y":3}' '{"t":"pt","y":4}' '{"t":"pt","y":5}' | HERDR_GRAPH_STREAM_FAIL_AT=input push --monitor ic --stream x 2>&1)"; rc=$?
+check_rc "stdin copied in part, then the copy fails: exit 1" 1 "$rc"
+check "it says FAILED: input and that nothing was written" "FAILED: input" "$out"
+check "nothing written" "nothing" "$out"
+check_absent "no PUSHED for a cut batch" "PUSHED" "$out"
+check_eq "no record of the cut batch is written" "1" "$(wc -l <"$IC/s/x/active.jsonl" | tr -d ' ')"
+out="$(HERDR_GRAPH_STREAM_FAIL_AT=value push --monitor ic --stream x --value 9 2>&1)"; rc=$?
+check_rc "a failed --value write: exit 1" 1 "$rc"
+check "it says FAILED: value" "FAILED: value" "$out"
+out="$(HERDR_GRAPH_STREAM_FAIL_AT=value push --monitor ic --stream g --kind gauge --value 9 2>&1)"; rc=$?
+check_rc "a failed --value write of a gauge: exit 1" 1 "$rc"
+check_eq "no gauge stream is made" "no" "$(st_yes "$IC/s/g")"
+out="$(awk 'BEGIN {for (i = 0; i < 1100; i++) printf "{\"t\":\"log\",\"msg\":\"%0250d\"}\n", i}' | HERDR_GRAPH_STREAM_FAIL_AT=truncate push --monitor ic --stream tr 2>&1)"; rc=$?
+check_rc "a failed truncation write: exit 1" 1 "$rc"
+check "it says FAILED: truncate" "FAILED: truncate" "$out"
+check_eq "no stream is made from a failed truncation" "no" "$(st_yes "$IC/s/tr")"
+check_eq "the lane lock is free after a failed copy" "no" "$(st_yes "$IC/.lock")"
+
 echo "== streams: meta size before the records =="
 rm -rf "${ST_ROOT:?}"
 st_lanefile ms
