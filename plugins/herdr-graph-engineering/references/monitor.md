@@ -145,6 +145,112 @@ A monitor lane has one open state, `monitoring` (the panel's MONITORING group, r
 - It is never closed by itself, even with auto-close on: the user closes it.
 - In MONITORING the engine runs only what a monitor needs: records results, asks for the final report, starts its node, prunes, and the monitor stuck rule. Never a ready step, a merge-base line, auto-merge or the generic stuck rule.
 
+## Data streams (the data pane)
+
+A monitor may push the numbers, logs and tables it reads to **data streams**. The data pane (a Herdr pane beside the graph panel, in a later slice) shows them. Until the pane exists, `monitor.sh streams` lists and shows them. The writer and its rules are in `scripts/src/stream.sh`.
+
+### Storage
+
+`<git common dir>/herdr-graph/streams/lanes/<lane>/s/<stream>/`, one folder per stream:
+
+| File | Holds | Written by |
+| --- | --- | --- |
+| `meta.json` | The stream's meta record: kind, title, unit, series, style, retention, `created` | A temporary file and a rename |
+| `state.json` | The latest state record | A temporary file and a rename |
+| `active.jsonl` | Appended records, one a line | One append a push |
+| `old.jsonl` | The one rotated file | `active.jsonl` is renamed at 1 MiB |
+
+The lane folder also holds `counts.json` (display counters: dropped, evicted, deleted by age), `.lock/` (the lane lock) and `.closed` (the close time). `streams/.admit.lock/` is the admission lock. `streams/.pending/<lane>` marks a lane being admitted or restored: it counts as open while the admission runs. The files are the only truth: no file holds a copy of another file or a size.
+
+### Push
+
+```
+monitor.sh push --monitor M --stream S [--kind K] [--title T] [--unit U]
+                [--format json|lines] [--level L] [--value V [--series ID]]
+                [--retention-age Nh|Nd] [--repo DIR]
+monitor.sh streams --monitor M [--json]
+monitor.sh streams --monitor M --show S [--tail N]
+monitor.sh streams --monitor M --drop S
+```
+
+- stdin holds one record a line. `--format lines` reads plain text: a log stream makes each line a log record (`--level`); a chart stream reads `V` or `series=V series=V`. `--value` pushes one point with no stdin.
+- The answer: `PUSHED n DROPPED m EVICTED k (why: n, ...) stream S, lane <bytes> of <budget> bytes`.
+- Exit codes: 0 all written, 3 some records dropped, 2 usage (also a `--title` over 128 characters or a `--unit` over 16), 4 a lock stayed busy for 10 s (nothing written; push again), 6 refused, 1 a storage step failed: `FAILED: <step>; written before it: <what>; push again` (a full disk; the push removes its temporary files, and a cut line is ended by the next push or the engine). A copy of the batch that fails before the write (`input`, `value`, `truncate`, or the checked records, state and meta split into temporary files, each checked against its byte count: a read error, a full temporary folder) writes nothing: a part of a batch never passes as the whole.
+- Refused (exit 6): a lane that is no monitor lane, a closed or renamed lane, a bad stream id, a 33rd stream when no stream was idle for 1 h, a 65th lane with data.
+- Only a monitor lane pushes. A push writes no lane file, takes no tick lock and runs no tick.
+
+### Record classes
+
+| Class | Types | Where |
+| --- | --- | --- |
+| Appended | `pt`, `pts`, `cell`, `log`, `span`, `alert` | A line in `active.jsonl` |
+| State (the last wins) | `table`, `kv`, `bar`, `gauge`, `progress`, `md`, `frame` | `state.json` |
+| Meta | `meta` | `meta.json` |
+
+### Schema v1
+
+One JSON object a line. `t` is the type. `ts` is epoch milliseconds or RFC 3339 UTC (`2026-12-04T10:00:00.250Z`); the writer stamps a missing `ts`. A time more than 1 day ahead is dropped. Numbers must be finite. The writer keeps only the known fields of each type.
+
+```jsonc
+{"t":"meta","kind":"line","title":"API p95 latency","unit":"ms","series":[{"id":"p95","label":"p95","color":"cyan"}],
+ "y":{"min":0},"retention":{"age":"24h"},"thresholds":[{"gte":500,"tone":"amber"}],"style":{"height":6,"format":"si"}}
+{"t":"pt","ts":1796400000000,"s":"p95","y":412.5}                      // line, spark, scatter
+{"t":"pts","y":{"p95":412.5,"p50":120}}                                  // several series at one time
+{"t":"cell","x":"10:05","yk":"pod-a","v":0.7}                            // heatmap
+{"t":"bar","cats":{"2xx":9120,"4xx":31}}                                 // bar (state)
+{"t":"gauge","v":0.62,"max":1,"label":"disk /"}                          // gauge (state)
+{"t":"log","level":"error","src":"api","msg":"upstream timeout","labels":{"pod":"api-7f"}}
+{"t":"span","trace":"a1","span":"c3","parent":"b2","name":"GET /orders","start":1796400000000,"end":1796400000120,"status":"ok"}
+{"t":"table","cols":["pod","cpu"],"rows":[["api-1","120m"]]}            // state
+{"t":"kv","items":{"version":"1.4.2","replicas":"3/3"}}                 // state
+{"t":"md","text":"## Rollout\n3 of 3 pods ready"}                       // state
+{"t":"progress","done":42,"total":100,"label":"migration"}              // state
+{"t":"alert","tone":"red","text":"5xx above 1% for 5m"}                 // any stream
+{"t":"frame","text":"<a pre-drawn picture, SGR colours only>"}          // state; see the note
+```
+
+- `kind` is one of `line`, `bar`, `spark`, `scatter`, `heatmap`, `gauge`, `log`, `trace`, `table`, `kv`, `md`, `progress`, `alert`, `frame`. Without `--kind` or a meta record, the first record type sets it. A record type that does not fit the kind is dropped (`kind`).
+- Tones: `cyan`, `amber`, `red`, `green`, `grey`. `meta.style` keeps only known keys (`height`, `padding`, `format`, `line`, `colors`, `box`, `title_pos`, `unit_pos`, `spark`, `bar`, `gauge`, `heatmap`, `decimals`), finite numbers and text of at most 16 characters.
+- `frame` is accepted by the writer. Whether the pane shows it is decided when the pane's renderers are built; if a frame cannot really be shown there, the writer will refuse frame records.
+
+### Caps
+
+| Cap | Value | Over the cap |
+| --- | --- | --- |
+| One record line, `meta.json`, `state.json` | 4 KiB | Dropped (`size`) |
+| One push | 500 records, 256 KiB of stdin | The rest dropped (`batch`) |
+| Labels, series | 16 labels of 128 characters, 32 series | Dropped |
+| Stream id | `^[a-z0-9][a-z0-9_-]{0,63}$` | Refused (no dot, no slash) |
+| Streams a lane | 32 | A new stream evicts the stream idle longest, when idle for 1 h; else refused |
+| `active.jsonl` | 1 MiB | Rotated to `old.jsonl`: at most 2 MiB of JSONL a stream |
+| A lane folder (every regular file) | `B = min(16 MiB, 128 MiB / L)`, `L` the open lanes with data | Eviction before the write, never a refusal |
+| Every lane (`streams/`) | 128 MiB | Open lanes hold at most `L × B`; past it, closed lanes go before their grace, oldest close first |
+| Open lanes with data | 64 | The 65th lane's first push is refused (`lane limit`) |
+
+**Eviction.** Under the lane lock, the writer measures the whole lane folder from disk. While its bytes, the batch and a 32 KiB reserve pass `B`, it deletes one JSONL file of the stream with the most JSONL bytes (`old.jsonl` first). The evicted records are counted in `counts.json`.
+
+**Admission.** A lane's first push takes `streams/.admit.lock/` and counts the open lanes. Under the same lock it writes `streams/.pending/<lane>`, so the new lane counts at once: a writer that takes a lane lock from then on reads the new budget. Then every open lane is evicted, under its lane lock, to the budget of the new count. Only then is the lane folder made: a second first push waits on the admission lock and never writes before the eviction ends. The open lanes never pass 128 MiB together. A failed admission leaves no lane folder and no `.pending` entry. A restore does the same before it deletes `.closed`. A `.pending` entry of a stopped writer is cleared by the next holder of the admission lock, at the latest the engine's next pass. The lock order is the admission lock, then a lane lock; nobody takes the admission lock while holding a lane lock.
+
+**The meta under the lock.** The writer reads `meta.json` again under the lane lock and checks the batch against it, so two pushes never set two kinds or lose a meta change. A new stream whose meta would pass 4 KiB writes nothing: no stream exists without its kind.
+
+**Stopped writers.** Every write is one atomic step: an append, or a temporary file and a rename. The next push repairs what a stopped writer left: it removes temporary files of dead writers and ends a cut line with a newline (the pane skips that line).
+
+### Retention
+
+The engine runs one pass a tick, inside the tick budget, under each lane's lock (a busy lane waits for the next tick):
+
+- It repairs the lane, as a push does.
+- An `old.jsonl` older than the stream's age is deleted. A stream whose newest file is older than its age is deleted. The age is `meta.retention.age` (read as decimal: `08h` is 8 hours), else 24 h, or 7 d for `log` and `trace`.
+- Each open lane is evicted to its budget `B`.
+- A DONE lane keeps its streams.
+- At the close, the lane's folder gets `.closed`: its streams are read only and leave the open count. The folder goes 24 h after the close, sooner when `streams/` passes 128 MiB. The marker is written and deleted only with the admission lock and the lane lock held. A lock busy past 10 s leaves the streams as they were and prints one line (`STREAMS OPEN`, `STREAMS READ ONLY`); the engine's pass tries again each tick. `restore.sh` deletes `.closed` while fewer than 64 lanes hold data; past that, the engine opens them when fewer do, or they go at the end of their grace.
+- `lane.sh rename` moves the folder; it refuses when a folder of the new name exists.
+- An open lane folder with no stream for 1 h, and a folder of no lane after 24 h, are deleted.
+
+### Sanitizing
+
+At write, for every text value and key: whole escape sequences are removed (CSI, OSC, DCS, SOS, PM, APC, two-character `ESC x`; a sequence cut at the end is removed to the end), then C0 and C1 controls and DEL (`\n` stays only in `md` and `frame` text; a tab becomes 4 spaces), then bidi controls and zero-width characters. Then secrets are masked (the mask of `monitor.sh mask`), and the 4 KiB cap is checked on the result. The one exception: a `frame` keeps SGR sequences (`ESC [` digits and `;`, at most 32, then `m`). OSC 8 links, OSC 52 clipboard writes, title changes, cursor moves and their fragments never reach the disk.
+
 ## Waiting, per client
 
 Never a foreground sleep loop.

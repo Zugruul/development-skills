@@ -33,5 +33,19 @@ check "stopped: with what to do" "Your turn ended without the RESULT line of nod
 t="$(e2e_drive x-stop)"
 e2e_happy x-stop "$t" squash
 
+echo "== e2e fail: a lane file above 128 KiB (long notes): the stopped agent is still nudged =="
+# Linux refuses one exec argument above 128 KiB: the lane JSON never goes on a command line
+e2e_lane x-big solo >/dev/null
+e2e_tick x-big >/dev/null
+# (from a file: an argument or an environment string has the same 128 KiB limit)
+jq -cn --arg p "$(printf 'padding %.0s' $(seq 1 120))" '[range(0; 220) | {at: "2026-01-01T00:00:00Z", text: $p}]' >"$E_TMP/pad.json"
+P="$E_TMP/pad.json" yq -i '.notes = ((.notes // []) + load(strenv(P)))' "$E_DIR/x-big.yaml"
+check "the lane file is above 200 KB" "yes" "$([ "$(wc -c <"$E_DIR/x-big.yaml")" -gt 200000 ] && echo yes || echo no)"
+e2e_stop x-big impl
+check "big lane: drift sees it" "DRIFT x-big/impl stopped" "$(e2e drift --repo "$E_REPO" 2>&1)"
+e2e_tick x-big >/dev/null
+check "big lane: the engine nudges it once" "nudged impl run" "$(e2e_l x-big '.notes[-1].text')"
+check "big lane: with what to do" "Your turn ended without the RESULT line of node impl" "$(jq -r '.agents["claude-x-big-impl"].last_prompt // ""' "$E_TMP/state.json")"
+
 e2e_done
 unset t out

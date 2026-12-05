@@ -67,6 +67,14 @@ TC_SHIM=1 tick >/dev/null
 n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
 check "a session file written: every lane runs again (many jq: $n)" "full" "$([ "$n" -gt $((TC_N * 20)) ] && echo full || echo "skipped: $n jq")"
 
+echo "== tickcost: the view's own parse cache (view-cache) is no watched file =="
+tick >/dev/null
+mkdir -p "$XDG_STATE_HOME/herdr-graph/view-cache" && echo x >"$XDG_STATE_HOME/herdr-graph/view-cache/decisions-x.json"
+: >"$TC_TMP/jq.count"
+TC_SHIM=1 tick >/dev/null
+n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
+check_eq "a view-cache write: the next tick is still skipped" "skipped" "$([ "$n" -le $((TC_N * 20)) ] && echo skipped || echo "full: $n jq")"
+
 echo "== tickcost: an entry older than HERDR_GRAPH_TICK_SKIP_MAX runs again =="
 tick >/dev/null
 sleep 2

@@ -242,6 +242,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/afk.sh"
 # shellcheck source=src/startwhen.sh
 . "$HERE/src/startwhen.sh"
+# shellcheck source=src/stream.sh
+. "$HERE/src/stream.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -1351,6 +1353,8 @@ close)
     lock "$repo"
     mv "$file" "$dir/closed/$lane.yaml"
     unlock
+    # its data streams become read only (.closed): out of the open count, deleted after the grace
+    stream_mark_closed "$dir" "$lane"
     printf 'CLOSED %s %s\n' "$lane" "$dir/closed/$lane.yaml" ;;
 rename)
     need_lane
@@ -1362,11 +1366,16 @@ rename)
     done
     [ -z "$(read_json "$file" | jq -r '[(.nodes // {})[] | select(.status == "starting")] | .[0] // empty')" ] ||
         die "NOT RENAMED: a node of lane $lane is starting; rename it after the start" 6
+    # its data streams move with it: refused onto a streams folder of that name; both stream locks
+    # are held from here to the move, so no push writes or admits in between (src/stream.sh)
+    stream_rename_ok "$dir" "$to" || die "NOT RENAMED: a streams folder for $to exists ($(stream_root "$dir")/lanes/$to)" 6
+    stream_rename_lock "$dir" "$lane" || die "NOT RENAMED: the data streams of $lane stay locked by a push; try again" 4
     update '.lane = $n' "renamed from $lane to $to" --arg n "$to"
     lock "$repo"
     mv "$file" "${file%/*}/$to.yaml" || { unlock; die "NOT RENAMED: could not move $file" 1; }
     [ ! -e "$dir/merge/$lane.json" ] || mv "$dir/merge/$lane.json" "$dir/merge/$to.json"
     for sub in claims gates; do [ ! -d "$dir/$sub/$lane" ] || mv "$dir/$sub/$lane" "$dir/$sub/$to"; done
+    stream_rename_move "$dir" "$lane" "$to"
     # a monitor lane's own files, which monitor.sh finds by the lane name: its status file (probes,
     # findings, inbox; its .monitor field too), findings file and default probes file. Its dated
     # reports (report-now, final) keep their paths: the lane and its events name them by path.
@@ -1445,6 +1454,8 @@ restore)
     printf '%s' "$out" | write_yaml "$file"
     rm -f "$src"
     unlock
+    # its data streams are open again, while fewer than 64 lanes hold data (else one line says so)
+    stream_reopen "$dir" "$lane"
     register_repo "$repo"
     printf 'RESTORED %s %s %s\n' "$lane" "$(jq -r .restored <<<"$out")" "$file" ;;
 restart)

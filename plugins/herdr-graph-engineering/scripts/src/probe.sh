@@ -20,7 +20,7 @@
 # shellcheck disable=SC2016
 
 # the plugin's scripts folder (this file sits in scripts/src)
-PROBE_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROBE_SCRIPTS="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)"
 PROBE_FILTERS=" jq grep egrep fgrep head tail wc sort cut uniq tr awk "
 # commands that run other commands, write, or change state: never a probe, never approved
 PROBE_NEVER=" sh bash zsh dash ksh fish csh tcsh env sudo su doas xargs eval exec source . nohup timeout gtimeout watch nice ionice command builtin time

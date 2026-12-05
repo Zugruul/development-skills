@@ -199,6 +199,19 @@ gnode="$(al m '[.graph | to_entries | .[] | select(.value.gate) | .key] | .[0]')
 check "and name the gate to rerun, on which commit" "rerun gate $gnode on $(ag rev-parse --short=7 HEAD)" "$out"
 check "the sweep says what the lane waits for" "WAIT m " "$(a merge sweep --repo "$A_REPO")"
 check "with the next action" "; next: rerun" "$(a merge sweep --repo "$A_REPO")"
+# the tick reruns a stale gate and review itself, recorded, and starts the gate (its "true" passes at once)
+a session automerge on --repo "$A_REPO" --lane m >/dev/null
+yq -i '.state = "landable"' "$A_REPO/.git/herdr-graph/m.yaml"
+out="$(a engine tick --act --repo "$A_REPO" 2>&1)"
+check "the tick reruns the stale gate, recorded" "DID m rerun gate $gnode: passed on an older commit than the head $(ag rev-parse --short=7 HEAD)" "$out"
+check "and the stale review" "DID m rerun review " "$out"
+check "and starts the gate at once" "DID m gate $gnode passed at once" "$out"
+check "the history says why" "rerun by the engine: its pass is on an older commit" "$(al m '.history | join("\n")')"
+anodes m
+# a gate the orchestrator set back to waiting on a landable lane: the tick starts it
+a lane node --repo "$A_REPO" --lane m --node "$gnode" --status waiting >/dev/null
+a engine tick --repo "$A_REPO" --no-gh >/dev/null 2>&1
+check "a waiting gate on a landable lane is started and passes again" "done" "$(al m ".nodes.$gnode.status")"
 anodes m
 agh "$(apr m 1 OPEN '.statusCheckRollup[0].conclusion = "FAILURE"')"
 a merge sweep --repo "$A_REPO" >/dev/null

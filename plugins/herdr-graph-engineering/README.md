@@ -52,6 +52,8 @@ The plugin folder is also a Herdr plugin: events, the push that wakes the orches
 
 What differs per client (hooks, the waiter, questions, compaction) and what was tested: [Clients and requirements](docs/clients.md).
 
+Data streams: a monitor lane pushes numbers, logs and tables with `monitor.sh push`, a bash command. Monitors in Claude Code, Codex and OpenCode use it the same way. `monitor.sh streams` lists the data. See [Data streams](references/monitor.md#data-streams-the-data-pane).
+
 ## Start the orchestrator
 
 1. Open a Herdr pane in a repository.
@@ -126,6 +128,8 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Get the state back after a compaction | `bash scripts/resume.sh` |
 | Find where lane files, agents and gates disagree | `bash scripts/drift.sh` |
 | See how the lanes went | `bash scripts/measure.sh` |
+| Push a monitor's numbers to a data stream | `bash scripts/monitor.sh push --monitor <lane> --stream <name> --value <n>` |
+| List a monitor's data streams | `bash scripts/monitor.sh streams --monitor <lane>` |
 
 ## Stop the engine timer
 

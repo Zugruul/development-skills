@@ -48,6 +48,10 @@
 #   engine.sh loop [--ensure|--stop|--start]   the timer (E.9): a tick every HERDR_GRAPH_TICK_EVERY s (60);
 #       before each tick `ghfacts.sh fetch` (one batched GraphQL query per repository, at most every
 #       HERDR_GRAPH_GH_EVERY s, 60; backoff on failure); a refresh request is honoured within 5 s
+#       (the fetch at once; its tick at least HERDR_GRAPH_EXTRA_TICK_GAP s, 15, after the last tick, so
+#       requests close together give one tick). Each loop tick writes its end time to loop.tick-at; a
+#       loop that starts again (a hand-over, a self-update) whose last tick ended less than
+#       HERDR_GRAPH_TICK_EVERY s ago waits the rest of that interval before its first tick.
 #       Every tick starts it (loop --ensure) when its pid is dead and an open lane has a pull
 #       request or a branch: the loop is the only fetcher, and it ends by itself (30 min idle, 3 failed
 #       `herdr agent list`). HERDR_GRAPH_NO_LOOP_ENSURE=1 turns this off (the test suite).
@@ -218,6 +222,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/lost.sh"
 # shellcheck source=src/owndiff.sh
 . "$HERE/src/owndiff.sh"
+# shellcheck source=src/stream.sh
+. "$HERE/src/stream.sh"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
 # shellcheck source=src/startwhen.sh
@@ -961,7 +967,7 @@ auto_record() {
             printf 'DO %s record %s %s %s\n' "$n" "$node" "$kind" "${ref:--}"
         fi
     # the lane file decides "still running": the view (VIEW) was built before this tick recorded anything
-    done < <(jq -r --argjson g "$(jq -c '.graph // {}' <<<"$lj")" --argjson s "$(jq -c '.nodes // {}' <<<"$lj")" '(.nodes // [])[]
+    done < <(jq -r --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | ($l.graph // {}) as $g | ($l.nodes // {}) as $s | (.nodes // [])[]
         | select(.status == "running" and ($s[.node].status // "") == "running" and ((.drift.kind // "") | IN("pass", "changes", "fail")))
         | [.node, .drift.kind, (.drift.ref // "" | gsub("[\t\n\u001f]"; " ")), ($g[.node].agent // ""), (.drift.source // "")] | join("\u001f")' <<<"$ve")
     [ "$moved" -eq 0 ] || return 1
@@ -1022,7 +1028,7 @@ nudge_stopped() {
         else
             printf 'WAIT %s %s stopped with no RESULT line; the nudge failed: %s\n' "$n" "$node" "$(head -1 <<<"$out")"
         fi
-    done < <(jq -r --argjson s "$(jq -c '.nodes // {}' <<<"$lj")" --argjson g "$(jq -c '.graph // {}' <<<"$lj")" '(.nodes // [])[]
+    done < <(jq -r --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | ($l.graph // {}) as $g | ($l.nodes // {}) as $s | (.nodes // [])[]
         | select(.status == "running" and ($s[.node].status // "") == "running" and ($g[.node].agent // "") != "" and (.drift.kind // "") == "stopped")
         | [.node, ($s[.node].agent // ""), ($s[.node].run // "")] | join("\u001f")' <<<"$ve")
 }
@@ -1621,6 +1627,9 @@ tick_repo() { # repo dir
         done < <(closed_unsettled "$d")
         closed_keep_step "$r" "$d"
         sweep_spaces "$d"
+        # the monitors' data streams: repair, age, eviction to the lane budget, closed lanes after
+        # their grace; inside the tick budget, a busy lane at the next tick (src/stream.sh)
+        stream_retention "$d" 2>/dev/null || true
         [ "$no_gh" -eq 1 ] || land "$r" "$d"
         [ "$MOVED" -eq 0 ] || build "$r"
         write_view "$d" "$r"
@@ -1970,6 +1979,24 @@ loop_limit() {
     printf '%s\n' "$v"
 }
 
+# loop_tenths S: S seconds (whole, or with a decimal part) in tenths of a second, at least 1; builtins
+loop_tenths() {
+    local i="${1%%.*}" f=0
+    case "$1" in *.*) f="${1#*.}" f="${f:0:1}" ;; esac
+    case "$i" in '' | *[!0-9]*) i=0 ;; esac
+    case "$f" in '' | *[!0-9]*) f=0 ;; esac
+    i=$((10#$i * 10 + f))
+    [ "$i" -ge 1 ] || i=1
+    printf '%s\n' "$i"
+}
+
+# loop_ticked: a loop tick ended: its time by this loop's clock (LOOP_TICK_S) and in loop.tick-at
+# (epoch s), which a loop that starts again reads
+loop_ticked() {
+    LOOP_TICK_S=$SECONDS
+    date +%s >"$LOOP_STATE/loop.tick-at" 2>/dev/null
+}
+
 # loop_run LIMIT LABEL CMD...: run one child of the loop under a watchdog (run_limit: no timeout(1) on
 # macOS); past LIMIT seconds it and its children are stopped, with one line in loop.log, and the loop
 # goes on. 1 when it could not start (126: what bash and env give for a command they cannot fork or
@@ -2003,7 +2030,7 @@ loop_backoff() {
 
 loop() {
     local pidf every fails=0 idle=0 ensure="$1" waited step rh costs_every costs_next=0 p="" target code tv
-    local hlim glim tlim
+    local hlim glim tlim et wt gap skip=0 due=0 last="" now
     pidf="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"
     # a test's loop (a test run, or a stub herdr) never runs against the real home: a leaked one did,
     # with the stub herdr on PATH (item 27). Refused before anything is written.
@@ -2064,6 +2091,21 @@ loop() {
     fi
     every="${HERDR_GRAPH_TICK_EVERY:-60}"
     case "$every" in '' | *[!0-9.]*) every=60 ;; esac
+    # the interval in tenths of a second, by builtins (a decimal interval is a test's)
+    et="$(loop_tenths "$every")"
+    gap="$(loop_limit HERDR_GRAPH_EXTRA_TICK_GAP 15)"
+    LOOP_TICK_S=-100000
+    # a loop that starts again (a hand-over, a self-update) skips its first tick when the last loop
+    # tick ended less than the interval ago: it waits the rest of the interval instead
+    { read -r last <"$LOOP_STATE/loop.tick-at"; } 2>/dev/null
+    case "$last" in '' | *[!0-9]*) ;; *)
+        now="$(date +%s)"
+        if [ "$now" -ge "$last" ] && [ $(((now - last) * 10)) -lt "$et" ]; then
+            skip=$((et - (now - last) * 10))
+            LOOP_TICK_S=$((SECONDS - (now - last)))
+            loop_log "loop: the last tick ended $((now - last)) s ago; the first tick waits $(((skip + 9) / 10)) s"
+        fi ;;
+    esac
     costs_every="${HERDR_GRAPH_COSTS_EVERY:-300}"
     case "$costs_every" in '' | *[!0-9]*) costs_every=300 ;; esac
     [ "$costs_every" -ge 60 ] || costs_every=60
@@ -2089,39 +2131,54 @@ loop() {
             *) fails=$((fails + 1)) ;;
         esac
         [ "$fails" -lt 3 ] || break
-        # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
-        loop_run "$glim" "ghfacts.sh fetch" env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch || { loop_backoff; continue; }
-        # a test run's loop whose scratch folder went away during the fetch or the tick ends now,
-        # not after one more step
-        ! loop_gone "$pidf" || return 0
-        loop_run "$tlim" "engine.sh tick" env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act || { loop_backoff; continue; }
-        LOOP_BACKOFF=0
-        ! loop_gone "$pidf" || return 0
-        if [ -z "$(view_read < <(lane_repos) | jq -r '.[] | select(.section != "closed") | .lane' 2>/dev/null)" ]; then
-            idle=$((idle + 1))
-        else idle=0; fi
-        # the lanes' cost caches (costs.sh fetch): only while a lane is open, at most every
-        # HERDR_GRAPH_COSTS_EVERY seconds by this loop's own clock (no process at all while fresh),
-        # in the background with its input and output closed: never in the tick's way, never waited on
-        if [ "$idle" -eq 0 ] && [ "$SECONDS" -ge "$costs_next" ]; then
-            costs_next=$((SECONDS + costs_every))
-            (env -u HERDR_GRAPH_IN_TICK bash "$HERE/costs.sh" fetch </dev/null >/dev/null 2>&1 &)
-        fi
-        awk -v i="$idle" -v e="$every" 'BEGIN { exit !(i * e >= 1800) }' && break
+        # a loop that started again with a recent tick: no tick now, the rest of the interval first
+        if [ "$skip" -eq 0 ]; then
+            # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
+            loop_run "$glim" "ghfacts.sh fetch" env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch || { loop_backoff; continue; }
+            # a test run's loop whose scratch folder went away during the fetch or the tick ends now,
+            # not after one more step
+            ! loop_gone "$pidf" || return 0
+            loop_run "$tlim" "engine.sh tick" env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act || { loop_backoff; continue; }
+            # a refresh tick still waiting for its gap: this tick is it
+            loop_ticked
+            due=0
+            LOOP_BACKOFF=0
+            ! loop_gone "$pidf" || return 0
+            if [ -z "$(view_read < <(lane_repos) | jq -r '.[] | select(.section != "closed") | .lane' 2>/dev/null)" ]; then
+                idle=$((idle + 1))
+            else idle=0; fi
+            # the lanes' cost caches (costs.sh fetch): only while a lane is open, at most every
+            # HERDR_GRAPH_COSTS_EVERY seconds by this loop's own clock (no process at all while fresh),
+            # in the background with its input and output closed: never in the tick's way, never waited on
+            if [ "$idle" -eq 0 ] && [ "$SECONDS" -ge "$costs_next" ]; then
+                costs_next=$((SECONDS + costs_every))
+                (env -u HERDR_GRAPH_IN_TICK bash "$HERE/costs.sh" fetch </dev/null >/dev/null 2>&1 &)
+            fi
+            [ $((idle * et)) -lt 18000 ] || break
+            wt="$et"
+        else wt="$skip" skip=0; fi
         # the wait in steps of at most 5 s: a refresh request (the panel's refresh key, ghfacts.sh
         # request) is honoured at the next step, with ghfacts.sh's 15 s gap and its backoff
         waited=0
-        while awk -v w="$waited" -v e="$every" 'BEGIN { exit !(w < e) }'; do
-            step="$(awk -v w="$waited" -v e="$every" 'BEGIN { s = e - w; print (s > 5 ? 5 : s) }')"
-            sleep "$step"
+        while [ "$waited" -lt "$wt" ]; do
+            step=$((wt - waited))
+            [ "$step" -le 50 ] || step=50
+            sleep "$((step / 10)).$((step % 10))"
             ! loop_gone "$pidf" || return 0
             [ ! -e "$LOOP_STATE/loop.stop" ] || break 2
-            waited="$(awk -v w="$waited" -v s="$step" 'BEGIN { print w + s }')"
+            waited=$((waited + step))
             [ -f "$HERE/engine.sh" ] || { loop_restart "$pidf"; return 0; }
             if [ -f "$LOOP_STATE/loop.restart" ]; then loop_restart "$pidf"; return 0; fi
+            # a refresh request fetches now; its tick waits until HERDR_GRAPH_EXTRA_TICK_GAP seconds
+            # (15) after the last tick, so requests close together give one tick, not one each
             if [ -f "$LOOP_STATE/gh/refresh.request" ]; then
                 loop_run "$glim" "ghfacts.sh refresh" env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" refresh
+                due=1
+            fi
+            if [ "$due" -eq 1 ] && [ $((SECONDS - LOOP_TICK_S)) -ge "$gap" ]; then
+                due=0
                 loop_run "$tlim" "engine.sh tick" env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" tick --act
+                loop_ticked
             fi
         done
     done
@@ -2676,7 +2733,8 @@ fail_route() {
 # land REPO DIR: the landable lanes with auto-merge on, in the merge queue's order (merge.sh sweep,
 # the only merge path): a version that is not above the base is bumped in the lane's worktree and
 # pushed (never forced), a conflict that is not in the version lines only goes back to the
-# implementer, everything else is merge.sh's own verdict.
+# implementer, everything else is merge.sh's own verdict. A gate or review that passed on an older head
+# whose own diff changed is rerun by the tick itself (rerun_stale).
 land() {
     local r="$1" d="$2" f any=0 line ln wt out br url pre s
     for f in "$d"/*.yaml; do
@@ -2707,9 +2765,28 @@ land() {
             else printf 'DO %s bump; why: %s\n' "$ln" "$(grep -m1 . <<<"$out")"; fi ;;
         WAIT\ *conflict*)
             printf 'DO %s start impl; why: %s; follow-up: merge origin/%s, resolve, push\n' "$ln" "${line#WAIT "$ln" }" "$(git -C "$r" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || echo main)" ;;
+        # a gate or review that passed on an older head whose own diff changed: the tick reruns it
+        # itself (the node back to waiting, recorded), then starts what is ready (a gate: gate.sh --detach)
+        WAIT\ *"passed on an older commit than the branch head"*"; next: rerun "*) rerun_stale "$r" "$d" "$ln" "$line" ;;
         WAIT\ *) printf '%s\n' "$line" ;;
         esac
     done < <(bash "$HERE/merge.sh" sweep --repo "$r" 2>&1)
+}
+
+# rerun_stale REPO DIR LANE LINE: the merge sweep's "rerun gate N on H, rerun review N on H" for a
+# landable lane: each named node goes back to waiting with a note (DID <lane> rerun <node>: ...),
+# then start_ready starts what is ready in the same tick. A node it cannot reset is a DO line.
+rerun_stale() {
+    local r="$1" d="$2" ln="$3" line="$4" item kind node head any=0
+    while IFS= read -r item; do
+        [[ "$item" =~ ^rerun\ (gate|review)\ ([a-z][a-z0-9-]*)\ on\ ([0-9a-f]+)$ ]] || continue
+        kind="${BASH_REMATCH[1]}" node="${BASH_REMATCH[2]}" head="${BASH_REMATCH[3]}"
+        if lane_sh node --repo "$r" --lane "$ln" --node "$node" --status waiting \
+            --note "rerun by the engine: its pass is on an older commit than the head $head, and the lane's own diff changed" >/dev/null 2>&1; then
+            printf 'DID %s rerun %s %s: passed on an older commit than the head %s\n' "$ln" "$kind" "$node" "$head"; MOVED=1 any=1
+        else printf 'DO %s rerun %s %s on %s; why: setting it back to waiting failed\n' "$ln" "$kind" "$node" "$head"; fi
+    done < <(sed -n 's/.*; next: //p' <<<"$line" | tr ',' '\n' | sed 's/^ *//; s/ *$//')
+    [ "$any" -eq 0 ] || [ ! -f "$d/$ln.yaml" ] || start_ready "$r" "$d/$ln.yaml"
 }
 
 # ---- E.10 stuck ------------------------------------------------------------------------------

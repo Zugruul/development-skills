@@ -298,8 +298,8 @@ collect_lane() {
         done < <(jq -r '[(.owned // [])[] | select(.kind == "worktree") | .path // empty] + [(.agents // {})[] | .cwd // empty] | unique | .[]' <<<"$lj" |
             { mapfile_dirs=(); while IFS= read -r d; do mapfile_dirs+=("$d"); done; [ ${#mapfile_dirs[@]} -eq 0 ] || codex_by_folder "$day" ${mapfile_dirs[@]+"${mapfile_dirs[@]}"}; })
     fi
-    if out="$(jq -n --argjson l "$lj" --slurpfile a "$list" --slurpfile o "$ORCH" --argjson P "$PRICE_JSON" \
-        --arg now "$(now)" --argjson osessions "$ORCH_N" '$a as $a | $o as $o | '"$ATTR_JQ" 2>&1)"; then
+    if out="$(jq -n --slurpfile lf <(printf '%s' "$lj") --slurpfile a "$list" --slurpfile o "$ORCH" --argjson P "$PRICE_JSON" \
+        --arg now "$(now)" --argjson osessions "$ORCH_N" '$lf[0] as $l | $a as $a | $o as $o | '"$ATTR_JQ" 2>&1)"; then
         printf '%s\n' "$out" >"$CDIR/$lane.json.new" && mv "$CDIR/$lane.json.new" "$CDIR/$lane.json"
         printf 'COSTS %s %s\n' "$lane" "$(jq -r 'if .total.unknown then "at least " else "" end + "$\(.total.cost * 100 | round / 100)"' <<<"$out")"
     else
