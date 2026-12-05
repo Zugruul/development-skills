@@ -152,6 +152,10 @@ case "$cmd" in
             open)
                 ep="$(opt --entrypoint "$@")" target="$(opt --target-pane "$@")"
                 [ "$(st | jq -r '.plugin_open // "ok"')" = "fail" ] && fail plugin_pane_open_failed
+                # Herdr 0.9.5 (the scratch Herdr run): one popup at a time; a popup is in no pane list
+                # and its open answer has no pane id ({"type":"ok"})
+                if [ "$ep" = data-popup ] && [ "$(st | jq -r '.popup_open // false')" = true ]; then fail ui_busy "a popup pane is already open"; fi
+                nf=false; for a in "$@"; do [ "$a" = --no-focus ] && nf=true; done
                 # every --env NAME=VALUE of the call, as an object (the data pane's DATA_* values)
                 envs="$(a=("$@"); for ((i = 0; i < ${#a[@]}; i++)); do [ "${a[i]}" = --env ] && printf '%s\n' "${a[i + 1]:-}"; done |
                     jq -Rsc 'split("\n") | map(select(. != "") | capture("^(?<k>[^=]*)=(?<v>.*)$")) | map({(.k): .v}) | add // {}')"
@@ -159,15 +163,16 @@ case "$cmd" in
                 # data pane (entrypoint data, a split) and its popup (data-popup) get their own ids
                 # (state.data_pane_id, state.popup_pane_id) and terminal ids, labelled "Data"; the data
                 # split also splits the graph pane's area 50/50 in state.lay (see "pane layout").
-                save "$(st | jq -c --arg e "$ep" --arg t "$target" --argjson env "$envs" '
+                save "$(st | jq -c --arg e "$ep" --arg t "$target" --argjson env "$envs" --argjson nf "$nf" '
                     ([(.pane_list // [])[] | select(.pane_id == $t)][0].tab_id // ([(.agents // {})[] | select(.pane_id == $t)][0].tab_id) // "w1:t1") as $tab
                     | ((.data_opens // 0) + 1) as $n | .data_opens = (if $e == "data" or $e == "data-popup" then $n else (.data_opens // 0) end)
-                    | .opened += [{entrypoint: $e, target: $t, env: $env}]
+                    | .opened += [{entrypoint: $e, target: $t, env: $env, focus: (if $nf then "no-focus" else "focus" end)}]
                     | if $e == "panel" then .pane_list = ((.pane_list // []) + [{pane_id: "w9:p9", tab_id: $tab}])
                       elif $e == "data" then .pane_list = ((.pane_list // []) + [{pane_id: (.data_pane_id // "w1:p7"), tab_id: $tab, label: "Data", terminal_id: "term_d\($n)"}])
                         | (if .lay != null then .lay.r1 = 0.5 | .lay.data = (.data_pane_id // "w1:p7") else . end)
-                      elif $e == "data-popup" then .pane_list = ((.pane_list // []) + [{pane_id: (.popup_pane_id // "w1:p8"), tab_id: $tab, label: "Data", terminal_id: "term_d\($n)"}])
+                      elif $e == "data-popup" then .popup_open = true
                       else . end')"
+                [ "$ep" = data-popup ] && ok '{"type":"ok"}'
                 ok "$(st | jq -c --arg e "$ep" '
                     if $e == "data" then {pane_id: (.data_pane_id // "w1:p7"), terminal_id: "term_d\(.data_opens)", label: "Data"}
                     elif $e == "data-popup" then {pane_id: (.popup_pane_id // "w1:p8"), terminal_id: "term_d\(.data_opens)", label: "Data"}

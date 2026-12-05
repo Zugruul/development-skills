@@ -5,7 +5,7 @@ import {existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} 
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {readSelection, selectDir, selectionKey, SelectionWriter, SelectSource, writeSelection, type Selection} from '../src/source/select-source.js';
+import {dataCloseMode, readSelection, selectDir, selectionKey, SelectionWriter, SelectSource, writeSelection, type Selection} from '../src/source/select-source.js';
 import {uiStatePath, writeGraphView, writeMapLayout} from '../src/source/ui-state.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -156,4 +156,10 @@ test('the data pane follows its graph panel\'s pane file, else its tab file', as
     assert.equal(src.current()?.lane, 'from-pane', 'the pane file wins');
     src.stop();
   } finally { rmSync(join(dir, '..'), {recursive: true, force: true}); }
+});
+
+test('the data pane in a popup closes by ending itself (Herdr gives a popup no pane id); the split by data-toggle', () => {
+  assert.equal(dataCloseMode({HERDR_PLUGIN_ENTRYPOINT_ID: 'data-popup'}), 'exit');
+  assert.equal(dataCloseMode({HERDR_PLUGIN_ENTRYPOINT_ID: 'data'}), 'toggle');
+  assert.equal(dataCloseMode({}), 'toggle');
 });
