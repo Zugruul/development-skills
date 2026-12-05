@@ -1,5 +1,7 @@
 // Entry: node dist/panel.mjs [--mock] [--big N] [--live] [--timings] [--no-mouse] [--width W --height H]
 //        [--view-dir DIR]... [--poll-only] [--poll-ms N] [--dump-fixture FILE] [--probe] [--exit-after MS]
+//        node dist/panel.mjs --data [--poll-only] [--width W --height H] [--exit-after MS]: the data pane
+//        (ui/DataApp.tsx), from DATA_REPO (git common dir), DATA_LANE and DATA_SOURCE (its graph panel)
 // Real data by default (LiveSource): the lane folders from scripts/panel-sources.sh,
 // or the given --view-dir folders; the session needs; the GitHub stale line.
 // --mock (or --big, --live) shows the fixture instead.
@@ -19,6 +21,7 @@ import {yamlToJson} from './source/yq.js';
 import {App} from './ui/App.js';
 import {readGraphView, readMapLayout, uiStatePath} from './source/ui-state.js';
 import {startRenderLog} from './ui/render-log.js';
+import {SelectionWriter, selectDir, selectionKey} from './source/select-source.js';
 
 function flag(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -35,6 +38,50 @@ async function run(cmd: string, args: readonly string[]): Promise<string> {
   if (r.code === 0 && !r.timedOut && !r.overflow) return r.out;
   const why = r.timedOut ? `${cmd}: timed out after 30 s` : r.overflow ? `${cmd}: more output than 16 MiB` : `${cmd}: exit ${r.code}`;
   throw new Error(r.err.trim().split('\n')[0] || why);
+}
+
+if (has('--data')) {
+  await runData();
+  process.exit(0);
+}
+
+/** The data pane: its own process, its own terminal title (never the graph panel's), no tick, no gh. */
+async function runData(): Promise<void> {
+  const {DataApp} = await import('./ui/DataApp.js');
+  const {RepoStreams} = await import('./source/repo-streams.js');
+  const {SelectSource, selectDir, dataCloseMode} = await import('./source/select-source.js');
+  const {realpathSync} = await import('node:fs');
+  const watch = !has('--poll-only');
+  const feeds = new Map<string, InstanceType<typeof RepoStreams>>();
+  const feedFor = (repo: string): InstanceType<typeof RepoStreams> => {
+    let f = feeds.get(repo);
+    if (!f) { f = new RepoStreams(repo, {watch, pollMs: 1000}); feeds.set(repo, f); }
+    return f;
+  };
+  let repo = process.env['DATA_REPO'] ?? '';
+  try { if (repo) repo = realpathSync(repo); } catch { /* shown as no data */ }
+  // its graph panel's selection file: the pane file (DATA_SOURCE), else the tab file (DATA_TAB)
+  const source = process.env['DATA_SOURCE'] ?? '';
+  const keys = [source, process.env['DATA_TAB'] ? `tab-${process.env['DATA_TAB']}` : ''].filter(Boolean);
+  const select = keys.length ? new SelectSource(selectDir(), keys, {watch, pollMs: 1000}) : null;
+  const scripts = fileURLToPath(new URL('../../scripts/', import.meta.url));
+  const close = (): void => {
+    // a popup ends itself (Herdr closes it with its process); a split asks the toggle, which closes
+    // it, keeps the record right and gives the widths back
+    if (dataCloseMode(process.env) === 'exit') { app.unmount(); setTimeout(() => process.exit(0), 300).unref(); return; }
+    void runGroup('bash', [join(scripts, 'panel-action.sh'), 'data-toggle', ...(source ? ['--source', source] : [])], {timeoutMs: 30_000, maxBuffer: 1024 * 1024});
+  };
+  const w = Number(flag('--width') ?? 0);
+  const h = Number(flag('--height') ?? 0);
+  process.stdout.write('\x1b]0;herdr-graph-data\x07'); // never the graph panel's title (toggle and restore look for that one)
+  const app = render(
+    <DataApp repo={repo} feedFor={feedFor} select={select} initialLane={process.env['DATA_LANE'] || null}
+      size={w && h ? {columns: w, rows: h} : undefined} onClose={close} />,
+    {incrementalRendering: false, maxFps: 30, patchConsole: false},
+  );
+  const exitAfter = Number(flag('--exit-after') ?? 0);
+  if (exitAfter > 0) setTimeout(() => app.unmount(), exitAfter);
+  await app.waitUntilExit();
 }
 
 const big = Number(flag('--big') ?? 0);
@@ -79,7 +126,8 @@ const renderLogFile = process.env['HERDR_GRAPH_PANEL_RENDER_LOG'];
 const logRender = renderLogFile ? startRenderLog(renderLogFile, process.stdout) : null;
 const app = render(
   <App source={source} effects={effects} size={w && h ? {columns: w, rows: h} : undefined} initial={{graphView: saved, savedView: saved, mapLayout: savedLayout}} eventsPath={mock ? null : join(state, 'events.jsonl')}
-    mouse={!process.argv.includes('--no-mouse')} showTimings={process.argv.includes('--timings')} />,
+    mouse={!process.argv.includes('--no-mouse')} showTimings={process.argv.includes('--timings')}
+    selection={mock ? null : new SelectionWriter(selectDir(), selectionKey(process.env))} />,
   {
     // Not Ink 6.8's incremental mode: with a frame shorter than the pane it moves up one
     // line less than it drew, so each render left the frame's top line behind as a ghost.

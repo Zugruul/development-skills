@@ -61,8 +61,17 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-05
+### v0.98.2 — 2026-12-05
 
+- fix(herdr-graph-engineering): the tick budget covers a whole multi-repo tick (#816) (`20db896f`)
+
+### v0.98.1 — 2026-12-05
+
+- fix(herdr-graph-engineering): the data pane tab row wraps instead of truncating (#820) (`dd26ecb4`)
+
+### v0.98.0 — 2026-12-05
+
+- feat(herdr-graph-engineering): the monitor data pane (data pane S2) (#810) (`a9e4be1d`)
 - test(herdr-graph-engineering): one panel when a restore's new panel has no title yet (#814) (`d3cd57a3`)
 
 ### v0.97.4 — 2026-12-05
@@ -866,6 +875,16 @@ One section per plugin of the marketplace. Each version lists the commits merged
 ### v0.1.0 — 2026-11-25
 
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
+
+## monitors-extended
+
+### Unreleased — 2026-12-05
+
+- fix(monitors-extended): commit the stub ps executable, so the process reads use it (#819) (`8c5119cc`)
+
+### v0.1.0 — 2026-12-05
+
+- feat(monitors-extended): new plugin with generic monitor presets health, panel-truth and perf (#815) (`acb2f4c5`)
 
 ## ui-design
 

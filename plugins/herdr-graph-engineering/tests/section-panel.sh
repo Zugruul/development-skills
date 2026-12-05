@@ -27,8 +27,8 @@ check "the panel is a split pane" "split" "$(jq -r '.panes[] | select(.id == "pa
 for e in answer viewer; do
     check "the $e popup is a popup" "popup" "$(jq -r --arg e "$e" '.panes[] | select(.id == $e) | .placement' <<<"$mj")"
 done
-check "the popups: no detail popup, the view replaced it" "answer panel viewer" "$(jq -r '[.panes[].id] | sort | join(" ")' <<<"$mj")"
-check "the actions" "next-needs-me open-link refresh restart toggle" "$(jq -r '[.actions[].id] | sort | join(" ")' <<<"$mj")"
+check "the popups: no detail popup, the view replaced it" "answer data data-popup panel viewer" "$(jq -r '[.panes[].id] | sort | join(" ")' <<<"$mj")"
+check "the actions" "data-toggle next-needs-me open-link refresh restart toggle" "$(jq -r '[.actions[].id] | sort | join(" ")' <<<"$mj")"
 check "restore runs at startup" "restore" "$(jq -r '.startup[0].command | join(" ")' <<<"$mj")"
 check "a removed worktree closes its lane" "worktree.removed" "$(jq -r '.events[0].on' <<<"$mj")"
 check "the manifest version matches the plugin" "$(jq -r .version "$PLUGIN/.claude-plugin/plugin.json")" "$(jq -r .version <<<"$mj")"
@@ -131,6 +131,270 @@ done
 pst "{\"pane_list\":[{\"pane_id\":\"w1:p5\",\"tab_id\":\"w1:t1\",\"label\":\"Graph\",\"cwd\":\"$P_ROOT\",\"terminal_title_stripped\":\"herdr-graph-panel\"}]}"
 pg panel-action restore >/dev/null
 check "a live panel (its title) is not taken for a stale shell" "null null" "$(jq -c '[.panes_closed, .opened] | map(tostring) | join(" ")' -r "$P_TMP/state.json")"
+
+echo "== panel: the data pane (data-toggle) =="
+# its own state folders: the opened-pane record (data-panes) and the selection files (data-select/)
+PD="$P_TMP/dstate" PX="$P_TMP/xstate"
+PSEL="$PX/herdr-graph/data-select"
+mkdir -p "$PD" "$PSEL"
+pgd() { local s="$1"; shift; (cd "${PGD_CWD:-$PREPO}" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID ${P_TAB:+HERDR_TAB_ID=$P_TAB} PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" HERDR_ENV=1 NO_COLOR=1 XDG_CONFIG_HOME="$P_TMP/config" HERDR_PLUGIN_STATE_DIR="$PD" XDG_STATE_HOME="$PX" bash "$SC/$s.sh" "$@"); }
+PCOMMON="$(git -C "$PREPO" rev-parse --path-format=absolute --git-common-dir)"
+# work w1:p1 | graph panel w1:p2 in one tab of W columns; the graph panel at ratio R0 of the outer split
+dlay() { # W R0 [extra state json]
+    pst "$(jq -cn --argjson w "$1" --argjson r "$2" --argjson x "${3:-{\}}" '{lay: {W: $w, r0: $r, r1: null, work: "w1:p1", graph: "w1:p2", data: null},
+        pane_list: [{pane_id: "w1:p1", tab_id: "w1:t1"}, {pane_id: "w1:p2", tab_id: "w1:t1", terminal_title_stripped: "herdr-graph-panel"}]} * $x')"
+}
+widths() { HERDR_STUB_DIR="$P_TMP" "$FIX/stub-herdr/herdr" pane layout | jq -c '[.result.layout.panes[].rect.width]'; }
+rm -f "$PD/data-panes"
+check "the manifest has the data pane: a split running the panel bundle with --data" "split bash scripts/panel-ink.sh --data" "$(jq -r '.panes[] | select(.id == "data") | "\(.placement) \(.command | join(" "))"' <<<"$mj")"
+check "the split data pane has no width (Herdr refuses one on a split)" "null" "$(jq -c '.panes[] | select(.id == "data") | .width' <<<"$mj")"
+check "the narrow fallback is a 90% x 80% popup" "popup 90% 80%" "$(jq -r '.panes[] | select(.id == "data-popup") | "\(.placement) \(.width) \(.height)"' <<<"$mj")"
+check "the data-toggle action" "Graph: toggle data pane" "$(jq -r '.actions[] | select(.id == "data-toggle") | .title' <<<"$mj")"
+# 260 columns, work 200 | graph 60: the work pane keeps half of what the graph panel leaves (100),
+# the data pane gets the other 100, the graph panel keeps its 60
+dlay 260 0.7692308
+out="$(P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2)"
+check "data-toggle opens the data pane when none is open" "DATA OPEN split" "$out"
+check "it splits the graph panel to the right" "data w1:p2" "$(sj '"\(.opened[0].entrypoint) \(.opened[0].target)"')"
+check "the pane gets its graph panel, the repository (git common dir) and the lane" "w1:p2 $PCOMMON mon" "$(sj '"\(.opened[0].env.DATA_SOURCE) \(.opened[0].env.DATA_REPO) \(.opened[0].env.DATA_LANE)"')"
+check "the widths reach their targets: work 100, graph 60, data 100" "[100,60,100]" "$(widths)"
+check "one resize call a split when the change is at most 0.5" "2" "$(sj '.resizes | length')"
+check "the outer split moves from the graph panel, the inner from the data pane" "w1:p2 left|w1:p7 left" "$(sj '[.resizes[] | "\(.pane) \(.direction)"] | join("|")')"
+check "the record holds tab, pane, terminal, placement, graph panel, repository, lane and ratios" "w1:t1 w1:p7 term_d1 split w1:p2 $PCOMMON mon 0.7692308" "$(cut -f1-8 "$PD/data-panes" | tr '\t' ' ')"
+out="$(P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2)"
+check "data-toggle closes the open data pane" "DATA CLOSED" "$out"
+check "the close is the plugin pane close" '["w1:p7"]' "$(jq -c .closed "$P_TMP/state.json")"
+check "the close gives work and graph panel their old widths back" "[200,60]" "$(widths)"
+check "the close deletes the record line" "0" "$(grep -c . "$PD/data-panes" 2>/dev/null || echo 0)"
+# 240 columns, work 216 | graph 24: the outer change is 0.508, so it takes 2 calls; the graph panel grows to 51
+dlay 240 0.9
+P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null
+check "a change over 0.5 takes 2 calls on that split" "w1:p2 0.5|w1:p2" "$(sj '[.resizes[] | select(.pane == "w1:p2") | "\(.pane) \(.amount)"] | .[0] + "|" + (.[1] | split(" ")[0])')"
+check "a graph panel under 51 columns grows to 51; the data pane gets at least 63" "[94,51,95]" "$(widths)"
+# under 83 + 51 + 63 = 197 columns: the popup, no split, no resize
+dlay 190 0.7
+out="$(P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2)"
+check "a tab under 197 columns opens the popup" "DATA OPEN popup" "$out"
+check "the popup entrypoint, no split" "data-popup" "$(sj '[.opened[].entrypoint] | join(" ")')"
+check "and no resize" "0" "$(sj '.resizes | length')"
+# the scratch Herdr run: a popup open answers {"type":"ok"} (no pane id) and no pane list has it
+check "a popup is not recorded (no pane id to close or restore)" "0" "$(grep -c . "$PD/data-panes" 2>/dev/null || echo 0)"
+check "the popup takes the focus: its keys (x, D, Ctrl+C) end it, which closes it" "yes" "$(sj 'if [.opened[] | select(.entrypoint == "data-popup")][0].focus == "focus" then "yes" else "no" end')"
+out="$(P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 2>&1)"
+check "data-toggle while a popup is open says how to close it" "a data popup is already open" "$out"
+# the popup gets no keys in Herdr 0.9.5 (the scratch run): D in the graph panel closes it. panel-ink.sh
+# records the popup's pid; data-toggle ends that process, only while it runs the data pane bundle
+PFB="$P_TMP/fakebin"; mkdir -p "$PFB"
+printf '#!/bin/bash\n[ "${1:-}" = --version ] && { echo v24.0.0; exit 0; }\necho "pid $$"\n' >"$PFB/node"; chmod +x "$PFB/node"
+out="$(PATH="$PFB:$PATH" HERDR_PLUGIN_ENTRYPOINT_ID=data-popup HERDR_PLUGIN_STATE_DIR="$PD" bash "$SC/panel-ink.sh" --data)"
+check "panel-ink.sh records the data popup's pid (exec keeps it)" "$(sed -n 's/^pid //p' <<<"$out")" "$(cut -f1 "$PD/data-popup.pid" 2>/dev/null)"
+rm -f "$PD/data-popup.pid"
+PATH="$PFB:$PATH" HERDR_PLUGIN_ENTRYPOINT_ID=data HERDR_PLUGIN_STATE_DIR="$PD" bash "$SC/panel-ink.sh" --data >/dev/null
+check "the split data pane records no popup pid" "none" "$([ -e "$PD/data-popup.pid" ] && echo kept || echo none)"
+(exec -a "node $PLUGIN/panel/dist/panel.mjs --data" sleep 30) & ppid_fake=$!
+printf '%s\n' "$ppid_fake" >"$PD/data-popup.pid"
+out="$(P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 2>&1)"
+check "data-toggle closes an open data popup by ending its process" "DATA CLOSED" "$out"
+check "the popup process is gone" "gone" "$(kill -0 "$ppid_fake" 2>/dev/null && echo alive || echo gone)"
+check "its pid file is gone" "gone" "$([ -e "$PD/data-popup.pid" ] && echo kept || echo gone)"
+(exec -a "sleep-not-ours" sleep 30) & pother=$!
+printf '%s\n' "$pother" >"$PD/data-popup.pid"
+pst '{"lay": null}'
+P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null 2>&1
+check "a pid file naming another process: that process is never ended" "alive" "$(kill -0 "$pother" 2>/dev/null && echo alive || echo gone)"
+kill "$pother" 2>/dev/null; wait "$pother" 2>/dev/null
+rm -f "$PD/data-popup.pid"
+# a resize that misses its target: close the split, give the widths back, open the popup, say why
+dlay 260 0.7692308 '{"resize_frozen": true}'
+out="$(P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2)"
+check "a resize that misses its target falls back to the popup" "DATA OPEN popup" "$out"
+check "the split is closed first" '["w1:p7"]' "$(jq -c .closed "$P_TMP/state.json")"
+check "and a notification says why" "Data pane opened as a popup" "$(sj '.notified | join(" ")')"
+check "the split's record line is gone; the popup has none" "0" "$(grep -c . "$PD/data-panes" 2>/dev/null || echo 0)"
+rm -f "$PD/data-panes"
+# its own lock: two presses at the same moment never open two panes
+dlay 260 0.7692308
+(P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null 2>&1) &
+(P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null 2>&1) &
+wait
+check "two presses at once open one data pane at most" "1" "$(sj '[.opened[] | select(.entrypoint == "data" or .entrypoint == "data-popup")] | length')"
+check "data-toggle has a lock of its own, never the graph toggle's" "data-toggle.lock" "$(grep -o 'data-toggle\.lock' "$SC/panel-action.sh" | head -1)"
+rm -f "$PD/data-panes"
+# the data pane's title is never taken for the graph panel: the graph toggle opens a graph panel
+pst '{"pane_list":[{"pane_id":"w1:p7","tab_id":"w1:t1","terminal_title_stripped":"herdr-graph-data"}]}'
+check "the graph toggle does not take the data pane for the graph panel" "PANEL OPEN" "$(P_TAB=w1:t1 pgd panel-action toggle)"
+# selection files of panes Herdr no longer lists are deleted; nothing else in the folder is touched
+dlay 260 0.7692308
+printf '{}' >"$PSEL/w1:p2.json"; printf '{}' >"$PSEL/w5:p1.json"; printf 'x' >"$PSEL/notes.txt"
+P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null
+check "data-toggle deletes the selection files of closed panes only" "notes.txt w1:p2.json" "$(cd "$PSEL" && ls | tr '\n' ' ' | sed 's/ $//')"
+pst '{"pane_list_fail": true}'
+printf '{}' >"$PSEL/w5:p1.json"
+P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null 2>&1
+check "with no pane list, no selection file is deleted" "yes" "$([ -f "$PSEL/w5:p1.json" ] && echo yes || echo no)"
+rm -f "$PD/data-panes" "$PSEL"/*
+
+echo "== panel: the data pane after a Herdr restart (restore) =="
+# Herdr restored the data split as a /bin/sh labelled "Data", same pane id, a new terminal id; its
+# ratios came back. plugin pane close fails on it (plugin_pane_not_found); pane close works.
+drec() { # lines of: tab pane terminal placement graph lane
+    : >"$PD/data-panes"
+    while read -r t p term pl g l; do
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$p" "$term" "$pl" "$g" "$PCOMMON" "$l" 0.7692308 0.3846154 0.375 >>"$PD/data-panes"
+    done
+}
+dstale() { # W [extra state json]: the restored layout with a stale Data shell w1:p7
+    pst "$(jq -cn --argjson w "$1" --argjson x "${2:-{\}}" '{lay: {W: $w, r0: 0.3846154, r1: 0.375, work: "w1:p1", graph: "w1:p2", data: "w1:p7"},
+        data_pane_id: "w1:p6", plugin_close_fail: ["w1:p7"],
+        agents: {g: {name: "graph", pane_id: "w1:p1", tab_id: "w1:t1", workspace_id: "w1", agent: "claude", agent_status: "idle"}},
+        pane_list: [{pane_id: "w1:p1", tab_id: "w1:t1"}, {pane_id: "w1:p2", tab_id: "w1:t1", terminal_title_stripped: "herdr-graph-panel"},
+                    {pane_id: "w1:p7", tab_id: "w1:t1", label: "Data", terminal_id: "term_new"}]} * $x')"
+}
+dclosed() { jq -c '[.panes_closed // [] | .[]]' "$P_TMP/state.json"; }
+dopened() { jq -c '[.opened // [] | .[] | select(.entrypoint == "data" or .entrypoint == "data-popup") | "\(.entrypoint) \(.env.DATA_LANE)"]' "$P_TMP/state.json"; }
+export HERDR_GRAPH_DATA_RESTORE_POLL=0.2 HERDR_GRAPH_DATA_RESTORE_WAIT=1
+printf 'w1:t1 w1:p7 term_old split w1:p2 mon\n' | drec
+dstale 260
+pgd panel-action restore >/dev/null 2>&1
+check "restore closes the recorded stale Data shell with pane close" '["w1:p7"]' "$(dclosed)"
+check "never with plugin pane close (it fails on a restored shell)" "0" "$(grep -c 'plugin pane close w1:p7' "$P_TMP/calls.log")"
+check "and opens the data pane again with its lane" '["data mon"]' "$(dopened)"
+check "with its repository" "$PCOMMON" "$(sj '[.opened[] | select(.entrypoint == "data")][0].env.DATA_REPO')"
+check "the new record keeps the ratio from before the first open" "w1:p6 0.7692308" "$(cut -f2,8 "$PD/data-panes" | tr '\t' ' ')"
+check "the widths are set again: work 100, graph 60, data 100" "[100,60,100]" "$(widths)"
+# never closed: a pane no record names, in any form
+for case in norecord emptyrecord; do
+    rm -f "$PD/data-panes"; [ "$case" = emptyrecord ] && : >"$PD/data-panes"
+    dstale 260
+    pgd panel-action restore >/dev/null 2>&1
+    check "no record ($case): no pane is closed" "[]" "$(dclosed)"
+    check "no record ($case): no data pane opens" "[]" "$(dopened)"
+done
+printf 'w1:t1 w1:p7 term_old split w1:p2 mon\n' | drec
+dstale 260 '{"pane_list": [{"pane_id": "w1:p1", "tab_id": "w1:t1"}, {"pane_id": "w1:p2", "tab_id": "w1:t1", "terminal_title_stripped": "herdr-graph-panel"},
+    {"pane_id": "w1:p5", "tab_id": "w1:t1", "label": "Data", "terminal_id": "term_user"}]}'
+rm -f "$PD/data-pane.log"
+pgd panel-action restore >/dev/null 2>&1
+check "a pane labelled Data whose pane id is not recorded (a user's or another plugin's) stays" "[]" "$(dclosed)"
+check "and the log says it was left" "unknown pane w1:p5 labelled Data left open" "$(cat "$PD/data-pane.log" 2>/dev/null)"
+printf 'w1:t1 w1:p7 term_old split w1:p2 mon\n' | drec
+dstale 260 '{"pane_list": [{"pane_id": "w1:p1", "tab_id": "w1:t1"}, {"pane_id": "w1:p2", "tab_id": "w1:t1", "terminal_title_stripped": "herdr-graph-panel"},
+    {"pane_id": "w1:p7", "tab_id": "w2:t1", "label": "Data", "terminal_id": "term_new"}]}'
+pgd panel-action restore >/dev/null 2>&1
+check "a recorded pane id in another tab stays" "[]" "$(dclosed)"
+printf 'w1:t1 w1:p7 term_old split w1:p2 mon\n' | drec
+dstale 260 '{"pane_list": [{"pane_id": "w1:p1", "tab_id": "w1:t1"}, {"pane_id": "w1:p2", "tab_id": "w1:t1", "terminal_title_stripped": "herdr-graph-panel"},
+    {"pane_id": "w1:p7", "tab_id": "w1:t1", "label": "Notes", "terminal_id": "term_new"}]}'
+pgd panel-action restore >/dev/null 2>&1
+check "a recorded pane whose label changed stays" "[]" "$(dclosed)"
+printf 'w1:t1 w1:p7 term_old split w1:p2 mon\n' | drec
+dstale 260 '{"pane_list": [{"pane_id": "w1:p1", "tab_id": "w1:t1"}, {"pane_id": "w1:p2", "tab_id": "w1:t1", "terminal_title_stripped": "herdr-graph-panel"},
+    {"pane_id": "w1:p7", "tab_id": "w1:t1", "label": "Data", "terminal_id": "term_old"}]}'
+pgd panel-action restore >/dev/null 2>&1
+check "a recorded pane that still runs the data pane (its terminal id) stays" "[]" "$(dclosed)"
+check "and is not opened a second time" "[]" "$(dopened)"
+printf 'w1:t1 w1:p7 term_old split w1:p2 mon\n' | drec
+dstale 260 '{"pane_list": [{"pane_id": "w1:p1", "tab_id": "w1:t1"}, {"pane_id": "w1:p2", "tab_id": "w1:t1", "terminal_title_stripped": "herdr-graph-panel"},
+    {"pane_id": "w1:p7", "tab_id": "w1:t1", "label": "Data", "terminal_id": "term_new", "terminal_title_stripped": "herdr-graph-data"}]}'
+pgd panel-action restore >/dev/null 2>&1
+check "a recorded pane that still runs the data pane (its title) stays" "[]" "$(dclosed)"
+# two tabs keep their own record lines: each is closed and opened again with its own lane
+printf 'w1:t1 w1:p7 term_old split w1:p2 mon\nw2:t1 w2:p7 term_old2 split w2:p2 mon-b\n' | drec
+dstale 260 '{"pane_list": [{"pane_id": "w1:p1", "tab_id": "w1:t1"}, {"pane_id": "w1:p2", "tab_id": "w1:t1", "terminal_title_stripped": "herdr-graph-panel"},
+    {"pane_id": "w1:p7", "tab_id": "w1:t1", "label": "Data", "terminal_id": "term_new"},
+    {"pane_id": "w2:p2", "tab_id": "w2:t1", "terminal_title_stripped": "herdr-graph-panel"}, {"pane_id": "w2:p7", "tab_id": "w2:t1", "label": "Data", "terminal_id": "term_new2"}]}'
+pgd panel-action restore >/dev/null 2>&1
+check "two tabs: both stale shells are closed" '["w1:p7","w2:p7"]' "$(dclosed)"
+check "two tabs: each tab with room opens again with its own lane; no popup" '["data mon"]' "$(dopened)"
+# a tab too narrow after the restart: no popup (Herdr shows a popup over the tab on screen, which
+# may be another tab), and the log says why
+printf 'w1:t1 w1:p7 term_old split w1:p2 mon\n' | drec
+dstale 180
+rm -f "$PD/data-pane.log"
+pgd panel-action restore >/dev/null 2>&1
+check "a narrow tab after the restart opens no popup" '[]' "$(dopened)"
+check "and the log says why" "not reopened" "$(cat "$PD/data-pane.log" 2>/dev/null)"
+# a record whose tab is gone is deleted, and nothing opens for it
+printf 'w3:t1 w3:p7 term_old split w3:p2 mon\n' | drec
+dstale 260
+pgd panel-action restore >/dev/null 2>&1
+check "a record whose tab is gone opens nothing" "[]" "$(dopened)"
+check "and its line is deleted" "0" "$(grep -c . "$PD/data-panes")"
+# panes that Herdr lists 3 s after the hook started are still found
+printf 'w1:t1 w1:p7 term_old split w1:p2 mon\n' | drec
+dstale 260 "$(jq -cn --argjson at "$(( $(date +%s) + 3 ))" '{late_at: $at, late_panes: [{pane_id: "w1:p7", tab_id: "w1:t1", label: "Data", terminal_id: "term_new"}],
+    pane_list: [{pane_id: "w1:p1", tab_id: "w1:t1"}, {pane_id: "w1:p2", tab_id: "w1:t1", terminal_title_stripped: "herdr-graph-panel"}]}')"
+HERDR_GRAPH_DATA_RESTORE_WAIT=10 pgd panel-action restore >/dev/null 2>&1
+check "a stale shell listed 3 s after the hook starts is still closed" '["w1:p7"]' "$(dclosed)"
+# nothing waits past the limit (10 s; a test sets 2 s): a recorded pane that never comes back
+printf 'w1:t1 w1:p7 term_old split w1:p2 mon\n' | drec
+dstale 260 '{"lay": {"r0": 0.7692308, "r1": null, "data": null}, "pane_list": [{"pane_id": "w1:p1", "tab_id": "w1:t1"}, {"pane_id": "w1:p2", "tab_id": "w1:t1", "terminal_title_stripped": "herdr-graph-panel"}]}'
+t0="$(ms)"
+HERDR_GRAPH_DATA_RESTORE_WAIT=2 pgd panel-action restore >/dev/null 2>&1
+t1="$(ms)"
+check "the wait for restored panes ends at its limit" "bounded" "$( [ $((t1 - t0)) -lt 5000 ] && echo bounded || echo "waited $((t1 - t0)) ms")"
+check "the limit is 10 s" "DATA_RESTORE_WAIT=10" "$(grep -o 'DATA_RESTORE_WAIT=10' "$SC/panel-action.sh" | head -1)"
+check "a recorded pane that never came back: the data pane opens again in its tab" '["data mon"]' "$(dopened)"
+# an empty field (the Herdr action passes no --lane) keeps its place: a tab is IFS white space, so a
+# plain read joins two tabs and moves every later field one place left
+rm -f "$PD/data-panes"
+dlay 260 0.7692308
+P_TAB=w1:t1 pgd panel-action data-toggle --repo "$PREPO" --source w1:p2 >/dev/null
+check "an open without --lane records an empty lane" "w1:p7|split||0.7692308" "$(cut -f2,4,7,8 "$PD/data-panes" | tr '\t' '|')"
+dstale 260 '{"pane_list": [{"pane_id": "w1:p1", "tab_id": "w1:t1"}, {"pane_id": "w1:p2", "tab_id": "w1:t1", "terminal_title_stripped": "herdr-graph-panel"},
+    {"pane_id": "w1:p7", "tab_id": "w1:t1", "label": "Data", "terminal_id": "term_new"}]}'
+pgd panel-action restore >/dev/null 2>&1
+check "restore of a record with an empty lane: the split again, not the popup" '["data "]' "$(dopened)"
+check "with its widths: work 100, graph 60, data 100" "[100,60,100]" "$(widths)"
+check "the new record keeps the empty lane and the ratio from before the first open" "w1:p6|split||0.7692308" "$(cut -f2,4,7,8 "$PD/data-panes" | tr '\t' '|')"
+P_TAB=w1:t1 pgd panel-action data-toggle --source w1:p2 >/dev/null 2>&1
+check "its close gives the widths from before the first open back" "[200,60]" "$(widths)"
+# the geometry read keeps an empty field too: no pane left of the graph panel
+rm -f "$PD/data-panes"
+dlay 260 0.7692308 '{"lay": {"work": null}}'
+out="$(P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2)"
+check "no pane left of the graph panel: the split still opens" "DATA OPEN split" "$out"
+check "and the graph panel keeps its 60 columns" "60" "$(widths | jq '.[1]')"
+rm -f "$PD/data-panes"
+# restore waits for recorded panes without the graph toggle lock: a toggle in that time works
+printf 'w1:t1 w1:p7 term_old split w1:p2 mon\n' | drec
+dstale 260 '{"lay": {"r0": 0.7692308, "r1": null, "data": null}, "pane_list": [{"pane_id": "w1:p1", "tab_id": "w1:t1"}, {"pane_id": "w1:p2", "tab_id": "w1:t1", "terminal_title_stripped": "herdr-graph-panel"}]}'
+(HERDR_GRAPH_DATA_RESTORE_WAIT=2 pgd panel-action restore >/dev/null 2>&1) &
+rpid=$!
+sleep 0.8
+out="$(P_TAB=w1:t1 HERDR_GRAPH_LOCK_TRIES=2 pgd panel-action toggle 2>&1)"
+wait "$rpid"
+check "a graph toggle while restore waits for data panes is not refused" "PANEL" "$out"
+check "restore prints the sidebar tokens before its data wait" "yes" "$(awk '/^restore\)/,/;;/' "$SC/panel-action.sh" | awk '/status\.sh/ {s = NR} /data_restore/ {d = NR} END {print (s && d && s < d) ? "yes" : "no"}')"
+rm -f "$PD/data-panes"
+# one state folder: a data-toggle without HERDR_PLUGIN_STATE_DIR (D runs it from the graph panel's
+# process) records where the startup restore (Herdr sets the folder) reads it
+PH="$PX/herdr/plugins/herdr-graph-engineering.graph"
+rm -f "$PH/data-panes"
+dlay 260 0.7692308
+(PD=; P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null)
+check "data-toggle without HERDR_PLUGIN_STATE_DIR records in Herdr's plugin state folder" "1" "$(grep -c . "$PH/data-panes" 2>/dev/null || echo 0)"
+dstale 260 '{"pane_list": [{"pane_id": "w1:p1", "tab_id": "w1:t1"}, {"pane_id": "w1:p2", "tab_id": "w1:t1", "terminal_title_stripped": "herdr-graph-panel"},
+    {"pane_id": "w1:p7", "tab_id": "w1:t1", "label": "Data", "terminal_id": "term_new"}]}'
+(PD="$PH"; pgd panel-action restore >/dev/null 2>&1)
+check "the startup restore (HERDR_PLUGIN_STATE_DIR set) reads that record" '["w1:p7"]' "$(dclosed)"
+rm -rf "${PH:?}"
+# the data pane gets its tab too: the selection file key without a pane id is the tab
+rm -f "$PD/data-panes"
+dlay 260 0.7692308
+P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null
+check "the data pane gets its tab (DATA_TAB, the selection key without a pane id)" "w1:t1" "$(sj '[.opened[] | select(.entrypoint == "data")][0].env.DATA_TAB')"
+# the Herdr action runs in the plugin folder (the scratch Herdr run): without --repo the repository is
+# the focused pane's cwd from HERDR_PLUGIN_CONTEXT_JSON, else the workspace cwd
+rm -f "$PD/data-panes"
+dlay 260 0.7692308
+out="$(cd "$PD" && P_TAB=w1:t1 PGD_CWD="$PD" HERDR_PLUGIN_CONTEXT_JSON="{\"workspace_cwd\":\"/nowhere\",\"focused_pane_cwd\":\"$PREPO\"}" pgd panel-action data-toggle --source w1:p2 2>&1)"
+check "the Herdr action (no --repo, run in the plugin folder) takes the focused pane's repository" "DATA OPEN split" "$out"
+check "its DATA_REPO is that git common dir" "$PCOMMON" "$(sj '[.opened[] | select(.entrypoint == "data")][0].env.DATA_REPO')"
+unset HERDR_GRAPH_DATA_RESTORE_POLL HERDR_GRAPH_DATA_RESTORE_WAIT
+check "restore takes the data-toggle lock for its data part" "yes" "$(grep -q 'take_data_lock' "$SC/panel-action.sh" && echo yes || echo no)"
+check "the README names the data pane, its key and its action" "D" "$(grep -o 'data-toggle' "$PLUGIN/README.md" >/dev/null && grep -o '`D`' "$PLUGIN/README.md" | head -1 | tr -d '`')"
+rm -f "$PD/data-panes"
 
 echo "== panel: one state folder for the startup restore and the hook restore =="
 # Herdr's startup entry sets HERDR_PLUGIN_STATE_DIR; the SessionStart hook's detached restore

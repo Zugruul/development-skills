@@ -57,6 +57,7 @@ function mockLine(effect: Effect): string {
           ? `mock: session.sh del --session ${effect.target.session} --list needs --id ${effect.target.id}`
           : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
       case 'stopMonitor': return `mock: monitor.sh stop --monitor ${effect.lane.lane}`;
+      case 'dataToggle': return `mock: panel-action.sh data-toggle --lane ${effect.lane.lane} --repo ${effect.lane.root}`;
       case 'closeLane':
         if (effect.lane.section !== 'closed' && closableMonitor(effect.lane)) return `mock: monitor.sh close --monitor ${effect.lane.lane} --yes`;
         return effect.lane.section === 'closed'
@@ -267,6 +268,15 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {lane, root} = effect.lane;
           const {code, out} = await script('monitor.sh', ['stop', '--repo', root, '--monitor', lane]);
           return code === 0 ? ok(`stopped ${lane}: its final report, then DONE`) : bad(`could not stop ${lane}: ${firstLine(out) || `exit ${code}`}`);
+        }
+        case 'dataToggle': {
+          // this panel's own pane id: the data pane follows this panel's selection and opens right of it
+          const {lane, root} = effect.lane;
+          const pane = env['HERDR_PANE_ID'];
+          const {code, out} = await script('panel-action.sh', ['data-toggle', '--lane', lane, '--repo', root, ...(pane ? ['--source', pane] : [])]);
+          const line = lastLine(out);
+          return code === 0 ? ok(line.startsWith('DATA CLOSED') ? 'data pane closed' : `data pane for ${lane}: ${line.replace(/^DATA OPEN /, '') || 'open'}`)
+            : bad(`could not toggle the data pane: ${firstLine(out) || `exit ${code}`}`);
         }
         case 'closeLane': {
           const {lane, root, owner} = effect.lane;

@@ -718,13 +718,16 @@ view_build() {
         while IFS=$'\t' read -r r l lf; do
             [ -f "$lf" ] || continue
             ff="$(dirname "$lf")/reports/$l-findings.md" fo=0 mt=0
+            # its streams (src/stream.sh stream_list: the one rule of every stream count), for the row's "▤ N streams"
+            sn=0
+            ! declare -F stream_list >/dev/null || sn="$(stream_list "$(dirname "$lf")/streams/lanes/$l" | wc -l | tr -d ' ')"
             fo="$(findings_open_count "$ff" "$(read_json "$lf" 2>/dev/null)")"
-            read_json "$lf" 2>/dev/null | jq -c --arg r "$r" --arg l "$l" --argjson fo "${fo:-0}" --argjson now "${HERDR_GRAPH_CLOCK:-$(date +%s)}" '
+            read_json "$lf" 2>/dev/null | jq -c --arg r "$r" --arg l "$l" --argjson fo "${fo:-0}" --argjson sn "${sn:-0}" --argjson now "${HERDR_GRAPH_CLOCK:-$(date +%s)}" '
                 . as $f | [(.graph // {}) | to_entries[] | select(.value.agent == "monitor") | .key][0] as $n
                 | {r: $r, l: $l, out: (.nodes[$n].output // ""), run: (.nodes[$n].run // ""),
                    steps: [(.nodes[$n].steps // [])[] | .at // "" | (try fromdate catch empty)],
                    targets: (.inputs.targets // ""), until: (if (.inputs.until // "") | IN("", "none") then "merged-or-closed" else .inputs.until end),
-                   stopped: ((.stop // null) != null), fo: $fo, now: $now}' 2>/dev/null
+                   stopped: ((.stop // null) != null), fo: $fo, sn: $sn, now: $now}' 2>/dev/null
         done | while IFS= read -r m; do
             out="$(jq -r '.out' <<<"$m")" mt=0
             [ -z "$out" ] || [ ! -f "$out" ] || mt="$(stat -c %Y "$out" 2>/dev/null || stat -f %m "$out" 2>/dev/null || echo 0)"
@@ -732,7 +735,7 @@ view_build() {
                 ([(.run | split("-")[0] | tonumber? // empty), (if $mt > 0 then $mt else empty end), .steps[]] | max) as $last
                 | ([.until | split(";")[] | sub("^\\s+"; "") | sub("\\s+$"; "") | (if test("=") then sub("^[^=]*=\\s*"; "") else . end)
                     | select(startswith("time ")) | ltrimstr("time ") | (try fromdate catch empty)] | min) as $end
-                | {root: .r, lane: .l, m: {targets: .targets, findings_open: .fo, stopped: .stopped,
+                | {root: .r, lane: .l, m: {targets: .targets, findings_open: .fo, stopped: .stopped, streams: .sn,
                     last_check: (if $last == null then null else ($last | todate) end),
                     until: {text: .until, ends_at: (if $end == null then null else ($end | todate) end),
                             left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}}' <<<"$m" 2>/dev/null

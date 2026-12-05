@@ -29,6 +29,8 @@ export type Intent =
   | {readonly type: 'close'}
   /** S: stop the selected MONITORING lane (monitor.sh stop): its final report, then DONE. */
   | {readonly type: 'stopMonitor'}
+  /** D: open or close the data pane of the selected monitor (panel-action.sh data-toggle). */
+  | {readonly type: 'dataPane'}
   | {readonly type: 'help'}
   | {readonly type: 'alerts'}
   | {readonly type: 'filterStart'}

@@ -192,3 +192,29 @@ test('the help says what the monitor buttons do: S stop → done, x move to clos
   assert.match(help.get('x') ?? '', /move a monitor to closed/);
   assert.doesNotMatch(help.get('x') ?? '', /close a monitor/);
 });
+
+// data pane S2: D on a monitor row opens or closes the data pane; a monitor row counts its streams
+test('D on a monitor row runs data-toggle; on another row it shows the hint', async () => {
+  assert.deepEqual(keyToIntent('D', {} as Key, 'list'), {type: 'dataPane'});
+  const snap = snapOf([MON, WORK]);
+  const s = select(snap, 'watch-staging');
+  const [, toggle] = update(s, {type: 'dataPane'}, ctxFor(s, snap));
+  assert.equal(toggle?.type, 'dataToggle');
+  assert.equal(toggle?.type === 'dataToggle' ? toggle.lane.lane : '', 'watch-staging');
+  const w = select(snap, 'engine-hardening');
+  const [hint, none] = update(w, {type: 'dataPane'}, ctxFor(w, snap));
+  assert.equal(none, null);
+  assert.match(hint.message, /D: select a monitor lane/);
+  assert.ok(KEY_HELP.some(([k, what]) => k === 'D' && /data pane/.test(what)), 'the ? help names D');
+  const out = await mockEffects.run({type: 'dataToggle', lane: snap.lanes[0] as Lane});
+  assert.match(out.message, /panel-action\.sh data-toggle --lane watch-staging --repo \/r\/app/);
+});
+
+test('a monitor row shows its stream count (view.json monitor.streams)', () => {
+  const {lanes} = parseView(JSON.stringify([{...MON, monitor: {...MON.monitor, streams: 3}}]));
+  assert.equal(lanes[0]?.monitor?.streams, 3);
+  const line = monitorLine(lanes[0] as Lane, true, 100, NOW);
+  assert.match(line.text, /▤ 3 streams/);
+  const none = monitorLine(parseView(JSON.stringify([MON])).lanes[0] as Lane, true, 100, NOW);
+  assert.doesNotMatch(none.text, /▤/, 'no streams: no count');
+});

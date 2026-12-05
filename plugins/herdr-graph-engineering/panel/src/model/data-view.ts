@@ -1,0 +1,349 @@
+// The data pane as lines (plan section 1, "Layout of several streams"; addendum for S2: an All tab and
+// one tab per monitor). Pure: a snapshot of the lanes and the pane state in, coloured lines out.
+//   - the tab bar: All, then one tab per monitor lane with data; a closed monitor's tab is dimmed "(closed)"
+//   - the header: monitor, streams, last update, records dropped
+//   - the grid: two streams a row at 120 columns or more, one at 60-119; under 60 one a row and the
+//     line "pane narrow: Enter zooms a stream"; log streams go last and are taller
+//   - All: one section per monitor, its header line, then its streams; the focus crosses sections
+// Text kinds (kv, table, log, md, progress, alert) are drawn here; the chart kinds show their last values.
+
+import {renderMarkdown} from './markdown.js';
+import {seg, type ColorName, type Line, type Seg} from './lines.js';
+import {deletedLabel, hhmm, logLabel, pointLabel, stateLabel, stripEscapes, TEXT_KINDS, WINDOWS, type LogEntry, type StreamHistory} from './stream-history.js';
+import {cleanText} from './clean.js';
+import type {LaneData} from '../source/stream-source.js';
+
+export const CARD_H = 8;
+export const LOG_H = 10;
+export const LEVELS = ['debug', 'info', 'warn', 'error'] as const;
+export type Level = (typeof LEVELS)[number];
+
+export interface DataViewState {
+  /** 'all' or a lane name. */
+  readonly tab: string;
+  readonly focus: number;
+  readonly zoom: boolean;
+  readonly windowMs: number;
+  readonly filter: string;
+  readonly minLevel: Level;
+  readonly follow: boolean;
+  /** Zoomed log or table: the first row shown when follow is off (g G). */
+  readonly rowScroll: number;
+}
+
+export interface Shown {
+  readonly lane: LaneData;
+  readonly stream: StreamHistory;
+}
+
+/** The tab the pane shows: the chosen one while that monitor has data, else All. */
+export function effectiveTab(tab: string, lanes: readonly LaneData[]): string {
+  return tab !== 'all' && lanes.some((l) => l.lane === tab) ? tab : 'all';
+}
+
+export function tabNames(lanes: readonly LaneData[]): string[] {
+  return ['all', ...lanes.map((l) => l.lane)];
+}
+
+/** The streams of the tab, in order: one lane's, or every lane's, section after section. */
+export function shownStreams(tab: string, lanes: readonly LaneData[]): Shown[] {
+  const t = effectiveTab(tab, lanes);
+  return lanes.filter((l) => t === 'all' || l.lane === t).flatMap((lane) => order(lane.streams).map((stream) => ({lane, stream})));
+}
+
+/** Text kinds first by creation, then the rest, log and trace last (they take the rows that are left). */
+function order(streams: readonly StreamHistory[]): StreamHistory[] {
+  const tall = (s: StreamHistory): number => (s.kind === 'log' || s.kind === 'trace' ? 1 : 0);
+  return [...streams].sort((a, b) => tall(a) - tall(b));
+}
+
+const fitText = (s: string, w: number): string => (s.length <= w ? s : w <= 1 ? s.slice(0, w) : `${s.slice(0, w - 1)}…`);
+const lineWidth = (l: Line): number => l.reduce((n, s) => n + s.text.length, 0);
+
+/** Cuts a line to a width, keeping colours. */
+export function cutLine(l: Line, w: number): Line {
+  const out: Seg[] = [];
+  let left = w;
+  for (const s of l) {
+    if (left <= 0) break;
+    if (s.text.length <= left) { out.push(s); left -= s.text.length; continue; }
+    out.push({...s, text: fitText(s.text, left)});
+    left = 0;
+  }
+  return out;
+}
+
+const pad = (l: Line, w: number): Line => {
+  const c = cutLine(l, w);
+  const n = lineWidth(c);
+  return n < w ? [...c, seg(' '.repeat(w - n))] : c;
+};
+
+const updatedText = (ms: number | null): string => (ms === null ? 'no update yet' : `updated ${hhmm(ms)}`);
+
+/** "mon · 6 streams · updated 15:51 · 2 dropped" (and the lane's state). */
+export function laneHeader(l: LaneData): string {
+  const n = l.streams.length;
+  const parts = [l.lane, `${n} stream${n === 1 ? '' : 's'}`, updatedText(l.updated)];
+  if (l.dropped > 0) parts.push(`${l.dropped} dropped`);
+  if (l.gone) parts.push(`no data folder for ${l.lane} (closed or renamed)`);
+  else if (l.closed) parts.push('lane closed');
+  return parts.join(' · ');
+}
+
+/** The tab rows: tabs packed onto as many rows as the width needs, never split; a tab wider than the width is cut alone on its row. */
+export function tabBar(tabs: readonly string[], active: string, lanes: readonly LaneData[], width: number): Line[] {
+  const rows: Line[] = [];
+  let row: Seg[] = [];
+  for (const t of tabs) {
+    const lane = lanes.find((l) => l.lane === t);
+    const name = t === 'all' ? 'All' : `${t}${lane?.closed || lane?.gone ? ' (closed)' : ''}`;
+    const tab: Seg = t === active ? {text: `[${name}]`, color: 'cyan', bold: true} : seg(` ${name} `, lane?.closed || lane?.gone ? 'dim' : 'grey');
+    if (row.length && lineWidth(row) + 1 + tab.text.length > width) { rows.push(row); row = []; }
+    if (row.length) row.push(seg(' '));
+    row.push(tab);
+  }
+  if (row.length) rows.push(row);
+  return rows.map((r) => cutLine(r, width));
+}
+
+const LEVEL_COLOR: Readonly<Record<string, ColorName>> = {error: 'red', fatal: 'red', warn: 'amber', warning: 'amber', info: 'fg', debug: 'grey', trace: 'grey'};
+const TONE_COLOR: Readonly<Record<string, ColorName>> = {red: 'red', amber: 'amber', green: 'green', cyan: 'cyan', grey: 'grey', blue: 'blue'};
+
+export const levelRank = (level: string): number => {
+  const i = (LEVELS as readonly string[]).indexOf(level === 'warning' ? 'warn' : level === 'fatal' ? 'error' : level === 'trace' ? 'debug' : level);
+  return i < 0 ? 1 : i;
+};
+
+const clock = (ms: number): string => new Date(ms).toTimeString().slice(0, 8);
+
+/** The log lines that pass the filter, the lowest level and the time window. */
+export function logRows(h: StreamHistory, v: DataViewState, nowMs: number): LogEntry[] {
+  const q = v.filter.toLowerCase();
+  const from = nowMs - v.windowMs;
+  const min = levelRank(v.minLevel);
+  return h.logs.filter((e) => levelRank(e.level) >= min && (!Number.isFinite(from) || e.ts >= from)
+    && (!q || e.msg.toLowerCase().includes(q) || e.src.toLowerCase().includes(q) || e.level.includes(q)));
+}
+
+function logLines(h: StreamHistory, v: DataViewState, nowMs: number, width: number): Line[] {
+  return logRows(h, v, nowMs).map((e) => cutLine([
+    seg(`${clock(e.ts)} `, 'dim'), seg(e.level.padEnd(5), LEVEL_COLOR[e.level] ?? 'fg'), seg(' '),
+    ...(e.src ? [seg(`${e.src} `, 'grey')] : []), seg(e.msg),
+  ], width));
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const text = (v: unknown, max = 256): string => (typeof v === 'string' ? cleanText(stripEscapes(v)).replace(/\n/g, ' ').slice(0, max)
+  : typeof v === 'number' && Number.isFinite(v) ? String(v) : typeof v === 'boolean' ? String(v) : '');
+
+function kvLines(items: Record<string, unknown>, width: number): Line[] {
+  const keys = Object.keys(items).slice(0, 64);
+  const kw = Math.min(24, Math.max(0, ...keys.map((k) => text(k, 64).length)));
+  return keys.map((k) => cutLine([seg(text(k, 64).padEnd(kw), 'grey'), seg('  '), seg(text(items[k]))], width));
+}
+
+function tableLines(cols: readonly unknown[], rows: readonly unknown[], width: number): Line[] {
+  const head = cols.slice(0, 16).map((c) => text(c, 64));
+  const body = rows.slice(0, 500).filter(Array.isArray).map((r) => (r as unknown[]).slice(0, head.length || 16).map((c) => text(c, 128)));
+  const n = Math.max(head.length, ...body.map((r) => r.length));
+  const w = Array.from({length: n}, (_, i) => Math.min(32, Math.max((head[i] ?? '').length, ...body.map((r) => (r[i] ?? '').length))));
+  const row = (cells: readonly string[]): string => cells.map((c, i) => c.padEnd(w[i] ?? 0)).join('  ').trimEnd();
+  return [...(head.length ? [cutLine([{text: row(head), bold: true, color: 'fg'}], width)] : []), ...body.map((r) => cutLine([seg(row(r))], width))];
+}
+
+function meter(label: string, v: number, max: number, width: number): Line {
+  const share = max > 0 ? Math.max(0, Math.min(1, v / max)) : 0;
+  const pct = `${Math.round(share * 100)}%`;
+  const cells = Math.max(4, Math.min(30, width - label.length - pct.length - 3));
+  const on = Math.round(share * cells);
+  return cutLine([seg(label ? `${label} ` : '', 'grey'), seg('█'.repeat(on), share >= 1 ? 'green' : 'cyan'), seg('░'.repeat(cells - on), 'dim'), seg(` ${pct}`)], width);
+}
+
+/** The body of one stream: its kind's lines (the last alert first, in its tone). */
+export function streamBody(h: StreamHistory, v: DataViewState, nowMs: number, width: number): Line[] {
+  const s = h.state;
+  const lines: Line[] = [];
+  const lastAlert = h.alerts[h.alerts.length - 1];
+  if (lastAlert && h.kind !== 'alert') lines.push(cutLine([seg(`! ${lastAlert.text}`, TONE_COLOR[lastAlert.tone] ?? 'amber', true)], width));
+  switch (h.kind) {
+    case 'kv':
+      if (s && isObj(s['items'])) lines.push(...kvLines(s['items'], width));
+      break;
+    case 'bar':
+      if (s && isObj(s['cats'])) lines.push(...kvLines(s['cats'], width));
+      break;
+    case 'table':
+      if (s && Array.isArray(s['cols']) && Array.isArray(s['rows'])) lines.push(...tableLines(s['cols'], s['rows'], width));
+      break;
+    case 'md':
+      if (s && typeof s['text'] === 'string') lines.push(...renderMarkdown(stripEscapes(s['text']).slice(0, 4096), Math.max(8, width)).lines.map((l) => cutLine(l, width)));
+      break;
+    case 'progress':
+    case 'gauge': {
+      const done = typeof s?.['done'] === 'number' ? s['done'] : typeof s?.['v'] === 'number' ? s['v'] : 0;
+      const total = typeof s?.['total'] === 'number' ? s['total'] : typeof s?.['max'] === 'number' ? s['max'] : 1;
+      if (s) lines.push(meter(text(s['label'], 32), done, total, width));
+      break;
+    }
+    case 'alert':
+      for (const a of h.alerts.slice(-20).reverse()) lines.push(cutLine([seg(`${hhmm(a.ts)} `, 'dim'), seg(`● ${a.text}`, TONE_COLOR[a.tone] ?? 'amber')], width));
+      break;
+    case 'log':
+    case 'trace':
+      lines.push(...logLines(h, v, nowMs, width));
+      break;
+    case 'frame':
+      lines.push([seg('a pre-drawn picture: not drawn in this version', 'grey')]);
+      break;
+    default:
+      for (const [series, raw] of h.points) {
+        const last = raw[raw.length - 1];
+        if (last) lines.push(cutLine([seg(`${series} `, 'grey'), seg(`${Number(last.y.toPrecision(6))}${h.unit ? ` ${h.unit}` : ''}`, 'fg', true), seg(` · ${raw.length} points`, 'dim')], width));
+      }
+  }
+  if (!lines.length) lines.push([seg(h.loading ? 'reading its files' : 'no records yet', 'dim')]);
+  return lines;
+}
+
+/** The dim label after a stream's title: its kind and its cover. */
+export function streamLabel(h: StreamHistory, v: DataViewState, nowMs: number, counts?: Readonly<Record<string, {dropped?: number; evicted?: number; deleted_by_age?: number}>>): string {
+  const cover = h.kind === 'log' || h.kind === 'trace' ? logLabel(h)
+    : h.state ? stateLabel(h)
+      : h.points.size ? pointLabel(h, v.windowMs, nowMs)
+        : h.kind === 'alert' ? `${h.alertTotal} alert${h.alertTotal === 1 ? '' : 's'}` : '';
+  const del = deletedLabel(h, counts?.[h.id]);
+  // the open scan of a large stream takes a moment: the card says so while it runs (plan section 3)
+  return [h.loading ? `loading ${h.id}…` : '', h.kind === 'unknown' ? '' : h.kind, cover, del, h.skipped ? `${h.skipped} bad lines skipped` : ''].filter(Boolean).join(' · ');
+}
+
+/** One stream as a card of `height` lines: the title line, then its body (the overflow said in the last line). */
+export function card(x: Shown, focused: boolean, v: DataViewState, nowMs: number, width: number, height: number): Line[] {
+  const h = x.stream;
+  const title: Line = cutLine([
+    seg(focused ? '▸ ' : '  ', 'cyan', true), {text: h.title, bold: true, color: h.gone ? 'dim' : 'fg'},
+    seg(`  ${streamLabel(h, v, nowMs, x.lane.counts)}`, 'dim'),
+  ], width);
+  const all = streamBody(h, v, nowMs, width - 2);
+  // a log keeps its newest lines in view while follow is on
+  const room = height - 1;
+  let body = h.kind === 'log' || h.kind === 'trace' ? (v.follow ? all.slice(-room) : all.slice(0, room)) : all.slice(0, room);
+  if (all.length > room && h.kind !== 'log' && h.kind !== 'trace') body = [...all.slice(0, room - 1), [seg(`… ${all.length - room + 1} more · Enter zooms`, 'dim')]];
+  return [title, ...body.map((l) => [seg('  '), ...l])];
+}
+
+export const gridCols = (width: number): 1 | 2 => (width >= 120 ? 2 : 1);
+
+export interface GridView {
+  readonly lines: Line[];
+  /** The first and last line of each shown stream, by its index in shownStreams. */
+  readonly spans: ReadonlyArray<readonly [number, number]>;
+  /** The lines a scroll may start at, ascending: 0, each card row's first line (a section's first row: its header line). */
+  readonly rows: readonly number[];
+}
+
+/**
+ * The first body line to show so the focused span is in view, scrolled by whole rows (addendum: "The
+ * sections scroll by whole rows"): the last row start at or above the span when it is above, else the
+ * first row start that shows the span's end; never past the last row start that fills the body.
+ */
+export function rowScroll(grid: GridView, focus: number, current: number, height: number): number {
+  const rows = grid.rows.length ? grid.rows : [0];
+  const atOrBelow = (n: number): number => rows.filter((r) => r <= n).at(-1) ?? 0;
+  const maxTop = atOrBelow(Math.max(0, grid.lines.length - height));
+  let top = atOrBelow(Math.min(current, maxTop));
+  const span = grid.spans[focus];
+  if (span) {
+    if (span[0] < top) top = atOrBelow(span[0]);
+    else if (span[1] >= top + height) top = rows.find((r) => r <= span[0] && span[1] < r + height) ?? atOrBelow(span[0]);
+  }
+  return top;
+}
+
+/** A copy of the lanes whose histories no later record changes (pause: the reader changes them in place). */
+export function freezeLanes(lanes: readonly LaneData[]): LaneData[] {
+  const copyMap = <T,>(m: Map<string, T[]>): Map<string, T[]> => new Map([...m].map(([k, v]) => [k, v.map((x) => (typeof x === 'object' && x !== null ? {...x} : x))]));
+  return lanes.map((l) => ({...l, streams: l.streams.map((h) => ({
+    ...h, state: h.state ? {...h.state} : null, meta: h.meta ? {...h.meta} : null,
+    points: copyMap(h.points), summary: copyMap(h.summary), logs: [...h.logs], alerts: [...h.alerts],
+  }))}));
+}
+
+/** The grid of the tab: All gets a header line per monitor; the cards sit one or two a row. */
+export function gridLines(lanes: readonly LaneData[], v: DataViewState, nowMs: number, width: number, height: number): GridView {
+  const t = effectiveTab(v.tab, lanes);
+  const cols = gridCols(width);
+  const colW = cols === 2 ? Math.floor((width - 2) / 2) : width;
+  const lines: Line[] = [];
+  const spans: Array<[number, number]> = [];
+  const rows: number[] = [0];
+  if (width < 60) lines.push([seg('pane narrow: Enter zooms a stream', 'amber')]);
+  const shownLanes = lanes.filter((l) => t === 'all' || l.lane === t);
+  if (!shownLanes.length) {
+    lines.push([seg('no data yet: a monitor pushes with monitor.sh push (references/monitor.md, "Data streams")', 'grey')]);
+    return {lines, spans, rows};
+  }
+  let index = 0;
+  for (const lane of shownLanes) {
+    const sectionTop = lines.length;
+    if (t === 'all') lines.push(cutLine([seg(`── ${laneHeader(lane)} ──`, lane.closed || lane.gone ? 'dim' : 'cyan', true)], width));
+    const streams = order(lane.streams);
+    if (!streams.length) lines.push([seg('  no streams yet', 'dim')]);
+    for (let i = 0; i < streams.length; i += cols) {
+      const row = streams.slice(i, i + cols);
+      const tall = row.some((s) => s.kind === 'log' || s.kind === 'trace');
+      const h = tall ? Math.max(6, Math.min(LOG_H, height - 2)) : CARD_H;
+      const cards = row.map((s, k) => card({lane, stream: s}, v.focus === index + k, v, nowMs, colW, h));
+      const rowH = Math.max(...cards.map((c) => c.length));
+      const top = lines.length;
+      rows.push(i === 0 ? sectionTop : top);
+      for (let r = 0; r < rowH; r++) {
+        lines.push(cols === 2 ? [...pad(cards[0]?.[r] ?? [], colW), seg('  '), ...cutLine(cards[1]?.[r] ?? [], colW)] : cutLine(cards[0]?.[r] ?? [], width));
+      }
+      row.forEach((s, k) => spans[index + k] = [top, top + (cards[k]?.length ?? 1) - 1]);
+      index += row.length;
+      lines.push([]);
+    }
+  }
+  return {lines, spans, rows: [...new Set(rows)].sort((a, b) => a - b)};
+}
+
+/** The focused stream over the whole body: its title, then as many body lines as fit (g G move a log or table). */
+export function zoomLines(x: Shown, v: DataViewState, nowMs: number, width: number, height: number): Line[] {
+  const h = x.stream;
+  const all = streamBody(h, v, nowMs, width - 2);
+  const room = Math.max(1, height - 2);
+  const max = Math.max(0, all.length - room);
+  const first = v.follow && (h.kind === 'log' || h.kind === 'trace') ? max : Math.min(v.rowScroll, max);
+  const title = cutLine([seg('▸ ', 'cyan', true), {text: h.title, bold: true, color: 'fg'}, seg(`  ${streamLabel(h, v, nowMs, x.lane.counts)}`, 'dim')], width);
+  const tail = all.length > room ? [cutLine([seg(`lines ${first + 1}–${first + Math.min(room, all.length)} of ${all.length} · g G first, last · Esc back`, 'dim')], width)] : [cutLine([seg('Esc back', 'dim')], width)];
+  return [title, ...all.slice(first, first + room).map((l) => [seg('  '), ...l]), ...tail];
+}
+
+export const windowLabel = (ms: number): string => WINDOWS.find((w) => w.ms === ms)?.label ?? 'all';
+
+/** The status flags: window, level, follow, paused. */
+export function flagsText(v: DataViewState, paused: boolean): string {
+  return [`window ${windowLabel(v.windowMs)}`, `level ≥ ${v.minLevel}`, `follow ${v.follow ? 'on' : 'off'}`, ...(paused ? ['paused'] : []), ...(v.filter ? [`/ ${v.filter}`] : [])].join(' · ');
+}
+
+export const DATA_KEYS: readonly (readonly [string, string])[] = [
+  ['j k ↑ ↓', 'focus the next or previous stream'],
+  ['1-9', 'focus stream N (in All, over every monitor)'],
+  ['Tab Shift+Tab [ ]', 'the next or previous tab (All, then one tab per monitor)'],
+  ['0', 'the All tab'],
+  ['Enter / Esc', 'zoom the focused stream / back to the grid'],
+  ['w', 'time window: 5m, 1h, 24h, all in memory'],
+  ['p', 'pause redraws (records still arrive)'],
+  ['/ L F', 'log: filter text, lowest level, follow on or off'],
+  ['g G', 'zoomed log or table: first or last row'],
+  ['D x', 'close the pane'],
+  ['?', 'this help'],
+];
+
+export function helpLines(width: number): Line[] {
+  const kw = Math.max(...DATA_KEYS.map(([k]) => k.length));
+  return [[seg('Keys of the data pane', 'fg', true)], [], ...DATA_KEYS.map(([k, what]) => cutLine([seg(k.padEnd(kw), 'cyan'), seg('  '), seg(what)], width)), [], [seg('? or Esc: back', 'dim')]];
+}
+
+export const TEXT_KIND_SET = new Set<string>(TEXT_KINDS);
