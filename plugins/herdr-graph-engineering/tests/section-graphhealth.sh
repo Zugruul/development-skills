@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# section-graphhealth.sh -- sourced by run-tests.sh; do not run standalone.
+# The read kind graph: health of monitor.sh probe: one stable JSON object (version 1) with the
+# engine loop count, the tick lock (held, age, pid), the last loop tick, the view age, the load,
+# the CPU count and the engine's memory. Read-only, through the guard, no file layout in the probe.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+GH_TMP="$(mktemp -d)"
+GH_REPO="$GH_TMP/repo"
+git init -q -b main "$GH_REPO" && git -C "$GH_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+GH_DIR="$GH_REPO/.git/herdr-graph"
+mkdir -p "$GH_DIR" "$GH_TMP/bin" "$GH_TMP/state/herdr-graph"
+# a stub ps: pid, ppid, resident KB, args. One top-level loop (101) with a child (105), a tick, a
+# loop of another user's shape is not here; vim is no engine process.
+cat >"$GH_TMP/bin/ps" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' " 101 1 2048 bash /p/scripts/engine.sh loop" " 105 101 1024 bash /p/scripts/engine.sh loop" \
+    " 102 1 3072 bash /p/scripts/engine.sh tick --act" " 103 1 500 vim notes"
+[ -z "${GH_TWO_LOOPS:-}" ] || printf '%s\n' " 104 1 2048 bash /q/scripts/engine.sh loop"
+EOF
+chmod +x "$GH_TMP/bin/ps"
+gh_mon() { (cd "$GH_REPO" && env -u HERDR_PANE_ID XDG_CONFIG_HOME="$GH_TMP/config" XDG_STATE_HOME="$GH_TMP/state" PATH="$GH_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$GH_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/monitor.sh" "$@"); }
+gh_val() { gh_mon probe --repo "$GH_REPO" --read "graph: health" 2>/dev/null | jq -c '.value | fromjson? // .'; }
+printf '{"agents": {}}' >"$GH_TMP/state.json"
+
+echo "== graph: health: the guard =="
+check "the guard allows it" "ALLOWED graph: health" "$(gh_mon guard --repo "$GH_REPO" --cmd "graph: health" 2>&1)"
+out="$(gh_mon guard --repo "$GH_REPO" --cmd "graph: lanes" 2>&1)"; rc=$?
+check_rc "another graph: read is refused" 6 "$rc"
+check "the refusal names the one kind" "graph: health" "$out"
+check "allow needs no rule for it" "ALLOWED graph: health" "$(gh_mon allow --repo "$GH_REPO" --cmd "graph: health" --words "yes" 2>&1)"
+check_absent "allow wrote no rule" "graph:" "$(cat "$GH_REPO/.herdr-graph/settings.yaml" 2>/dev/null)"
+line="$(gh_mon probe --repo "$GH_REPO" --read "graph: other" 2>/dev/null)"
+check "a probe of another graph: read is refused" '"state":"refused"' "$line"
+
+echo "== graph: health: nothing running, nothing written =="
+before="$(find "$GH_DIR" "$GH_TMP/state" -exec cksum {} + 2>/dev/null | sort)"
+v="$(gh_val)"
+check "a JSON object" "object" "$(jq -r type <<<"$v")"
+check "version 1" '"version":1' "$v"
+check "one top-level loop (its child is no loop of its own)" '"loops":1' "$v"
+check "the lock is free" '"tick_lock_held":false' "$v"
+check "a free lock has no age" '"lock_age_s":null' "$v"
+check "no loop tick yet" '"last_tick":null' "$v"
+check "no view yet" '"view_age_s":null' "$v"
+check "the engine's memory in MB (6144 KB)" '"engine_rss_mb":6' "$v"
+check "the engine's processes" '"engine_procs":3' "$v"
+check "load1 is a number" "number" "$(jq -r '.load1 | type' <<<"$v")"
+check "load5 and load15 too" "number number" "$(jq -r '"\(.load5 | type) \(.load15 | type)"' <<<"$v")"
+check "the CPU count" "number" "$(jq -r '.cpus | type' <<<"$v")"
+check "every key of the contract" '["cpus","engine_procs","engine_rss_mb","last_tick","last_tick_epoch","load1","load15","load5","lock_age_s","lock_pid","loops","tick_lock_held","time","version","view_age_s"]' "$(jq -c 'keys' <<<"$v")"
+check_eq "the read writes nothing" "$before" "$(find "$GH_DIR" "$GH_TMP/state" -exec cksum {} + 2>/dev/null | sort)"
+
+echo "== graph: health: a held lock, a view, a loop tick =="
+now="$(date +%s)"
+mkdir -p "$GH_DIR/.tick" && echo 4242 >"$GH_DIR/.tick/pid"
+touch -d "@$((now - 300))" "$GH_DIR/.tick"
+printf '[]' >"$GH_DIR/view.json" && touch -d "@$((now - 120))" "$GH_DIR/view.json"
+echo "$((now - 60))" >"$GH_TMP/state/herdr-graph/loop.tick-at"
+v="$(gh_val)"
+check "the lock is held" '"tick_lock_held":true' "$v"
+check "by its pid" '"lock_pid":4242' "$v"
+check "for its age (300 s)" "true" "$(jq -r '.lock_age_s >= 300 and .lock_age_s < 330' <<<"$v")"
+check "the view's age (120 s)" "true" "$(jq -r '.view_age_s >= 120 and .view_age_s < 150' <<<"$v")"
+check "the last loop tick in epoch s" "\"last_tick_epoch\":$((now - 60))" "$v"
+check "and in UTC" "$(date -u -d "@$((now - 60))" +%Y-%m-%dT%H:%M:%SZ)" "$(jq -r .last_tick <<<"$v")"
+check "two loops are counted" '"loops":2' "$(GH_TWO_LOOPS=1 gh_val)"
+
+echo "== graph: health: a parse and a test on it =="
+line="$(gh_mon probe --repo "$GH_REPO" --name lock --read "graph: health" --parse 'jq:.lock_age_s // 0' --test '<= 120' 2>/dev/null)"
+check "a lock held past the bar fails" '"state":"fail"' "$line"
+line="$(gh_mon probe --repo "$GH_REPO" --name loops --read "graph: health" --parse 'jq:.loops' --test '== 1' 2>/dev/null)"
+check "one loop passes" '"state":"ok"' "$line"
+rm -rf "${GH_DIR:?}/.tick"
+line="$(gh_mon probe --repo "$GH_REPO" --name lock2 --read "graph: health" --parse 'jq:.lock_age_s // 0' --test '<= 120' 2>/dev/null)"
+check "a free lock passes as 0" '"value":"0"' "$line"
+
+echo "== graph: health: documented as a stable contract =="
+M_DOC="$(cat "$PLUGIN/references/monitor.md")"
+check "monitor.md names the read kind" '`graph: health`' "$M_DOC"
+check "monitor.md gives the contract's version" '"version": 1' "$M_DOC"
+check "monitor.md says it is stable" "stable contract" "$M_DOC"
+check "monitor.sh usage names it" "graph: health" "$(sed -n 1,60p "$PLUGIN/scripts/monitor.sh")"
+
+rm -rf "${GH_TMP:?}"
