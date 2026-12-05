@@ -11,16 +11,11 @@ targets:
   # the view is readable; its lane count
   - "cmd: jq -c 'length' '{gcd}/herdr-graph/view.json'"
 probes:
-  - name: panel-age
+  # the whole screen, masked, in one read: monitor.sh writes it to this lane's reads folder and the
+  # probe line gives saved.path, bytes and sha256 (the value: a changed sha256 is a changed screen)
+  - name: panel-screen
     read: "panel:"
-    parse: 'regex:(view [0-9:]+[^[:cntrl:]]*)'
-    stage: panel
-  - name: panel-groups
-    read: "panel:"
-    parse: 'regex:((NEEDS YOU|MONITORING|WORKING|REVIEWING|QUEUED|MERGED|DONE|CLOSED)[^[:cntrl:]]*)'
-    stage: panel
-  - name: panel-top
-    read: "panel:"
+    save: true
     stage: panel
   - name: view-groups
     read: "cmd: jq -r '[.[].state] | group_by(.) | map(\"\\(.[0]) \\(length)\") | .[]' '{gcd}/herdr-graph/view.json'"
@@ -47,15 +42,14 @@ probes:
     read: "cmd: stat -f '%m %N' '{gcd}/herdr-graph/view.json'"
     stage: view
 checks: |
-  Run monitor.sh probe on the probes file at each check. A probe line keeps only the last 20 lines of a read, so each panel: probe takes one fact with regex:.
-  - panel-age: the "view HH:MM · facts Nm" text of the panel.
-  - panel-groups: the first group header with its count. For each other group name run one ad-hoc probe of the same form: monitor.sh probe --monitor THIS-LANE --name panel-group-GROUP --read "panel:" --parse "regex:(GROUP[^[:cntrl:]]*)".
-  - panel-top: the last 20 rows. Check for blank rows below the content and a first row that is no top header.
-  - view-lanes: the open lanes (status open), with state, stuck mark and attention. For each one run one ad-hoc probe: monitor.sh probe --monitor THIS-LANE --name panel-lane-LANE --read "panel:" --parse "regex:(LANE[^[:cntrl:]]*)". A lane name is a slug and needs no escape. Give each ad-hoc probe its own --name: probes with one name share one cached line within its interval. When view-lanes prints 20 lines there may be more: read the rest with the same jq read and | tail -n +21 | head -n 20 as an ad-hoc probe.
+  Run monitor.sh probe on the probes file at each check.
+  - panel-screen: one read of the whole panel screen, saved (save: true). Its probe line gives saved.path, bytes and sha256; read that file with your own file tool, once a check, and take every panel fact from it. Run no other panel: probe. The previous screen is the same name with .1.txt: compare the two when a fact changed. A line with saved.cut true holds only the top of the screen: say so in the report.
+  - From the screen file: the "view HH:MM · facts Nm" text; each group header with its count; each lane row with its group; blank rows below the content and a first row that is no top header.
+  - view-lanes: the open lanes (status open), with state, stuck mark and attention. Find each one in the screen file. When view-lanes prints 20 lines there may be more: read the rest with the same jq read and | tail -n +21 | head -n 20 as an ad-hoc probe.
   - view-nodes: each open lane's node chain with statuses. view-prs: each open lane's pull requests with number and state. view-monitors: each open monitor lane's open finding count.
   - view-groups: the lane count in each state, for the group headers.
   - view-age: age = date -u +%s minus the epoch field of view.json (on macOS stat prints the epoch first); older than {view_max_min} min while the engine ticks is a finding.
-  Compare: every open lane appears once and in the right group; group counts and the header strip (view-groups); the NEEDS YOU count and items (attention of view-lanes); node chain and statuses (view-nodes); pull request number and state (view-prs); the MONITORING finding counts (view-monitors); the view and facts age (panel-age, view-age).
+  Compare: every open lane appears once and in the right group; group counts and the header strip (view-groups); the NEEDS YOU count and items (attention of view-lanes); node chain and statuses (view-nodes); pull request number and state (view-prs); the MONITORING finding counts (view-monitors); the view and facts age (the screen file, view-age).
   Never run bash status.sh: the guard refuses it.
 findings: |
   One finding for each mismatch; group repeats.
