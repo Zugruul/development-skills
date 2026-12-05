@@ -5,7 +5,7 @@ import {existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} 
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {readSelection, selectDir, SelectionWriter, SelectSource, writeSelection, type Selection} from '../src/source/select-source.js';
+import {readSelection, selectDir, selectionKey, SelectionWriter, SelectSource, writeSelection, type Selection} from '../src/source/select-source.js';
 import {uiStatePath, writeGraphView, writeMapLayout} from '../src/source/ui-state.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -118,4 +118,42 @@ test('the graph view (t) and the map layout leave the selection as it was; the s
     writeSelection(dir, 'w1:p2', {repo: '/r/a/.git', lane: 'mon-b'});
     assert.equal(readFileSync(ui, 'utf8'), before, 'panel-ui.json is unchanged');
   } finally { rmSync(base, {recursive: true, force: true}); }
+});
+
+// ---- review round 1 ----
+
+test('a changed lane order of the same selected monitor is written (a new monitor in the list)', async () => {
+  const dir = join(scratch(), 'data-select');
+  const w = new SelectionWriter(dir, 'w1:p2', 0);
+  const file = join(dir, 'w1:p2.json');
+  try {
+    w.select({repo: '/r/a/.git', lane: 'mon', lanes: ['mon']});
+    w.select({repo: '/r/a/.git', lane: 'mon', lanes: ['mon', 'mon-new']});
+    await until(() => readSelection(file)?.lanes, (l) => l?.length === 2, 1000);
+  } finally {
+    w.stop();
+    rmSync(join(dir, '..'), {recursive: true, force: true});
+  }
+});
+
+test('the selection key: the pane id, else the tab id (Herdr sets HERDR_TAB_ID in a plugin pane), else none', () => {
+  assert.equal(selectionKey({HERDR_PANE_ID: 'w1:p2', HERDR_TAB_ID: 'w1:t1'}), 'w1:p2');
+  assert.equal(selectionKey({HERDR_TAB_ID: 'w1:t1'}), 'tab-w1:t1');
+  assert.equal(selectionKey({HERDR_PANE_ID: '../x', HERDR_TAB_ID: 'w1:t1'}), 'tab-w1:t1');
+  assert.equal(selectionKey({}), '');
+});
+
+test('the data pane follows its graph panel\'s pane file, else its tab file', async () => {
+  const dir = join(scratch(), 'data-select');
+  try {
+    writeSelection(dir, 'tab-w1:t1', {repo: '/r/a/.git', lane: 'from-tab'});
+    const src = new SelectSource(dir, ['w1:p2', 'tab-w1:t1'], {watch: false, pollMs: 50});
+    assert.equal(src.current()?.lane, 'from-tab', 'no pane file: the tab file');
+    const seen: string[] = [];
+    src.start((s) => { if (s) seen.push(s.lane); });
+    writeSelection(dir, 'w1:p2', {repo: '/r/a/.git', lane: 'from-pane'});
+    await until(() => seen, (s) => s.includes('from-pane'), 1000);
+    assert.equal(src.current()?.lane, 'from-pane', 'the pane file wins');
+    src.stop();
+  } finally { rmSync(join(dir, '..'), {recursive: true, force: true}); }
 });

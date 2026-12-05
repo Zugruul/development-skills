@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {RedrawGate} from '../src/source/redraw-gate.js';
 import {RepoStreams, type DataSnapshot} from '../src/source/repo-streams.js';
+import {StreamSource} from '../src/source/stream-source.js';
 
 const T0 = Date.UTC(2026, 11, 4, 15, 0, 0);
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -158,5 +159,30 @@ test('the poll costs at most 129 stats a second for a lane of 32 streams (the ti
   } finally {
     feed.stop();
     rmSync(common, {recursive: true, force: true});
+  }
+});
+
+// ---- review round 1 ----
+
+test('the open scan shows a stream at once, marked loading, before its files are read', async () => {
+  const {lanes} = repo();
+  const dir = join(lanes, 'mon', 's', 'big');
+  mkdirSync(dir, {recursive: true});
+  const line = `${JSON.stringify({t: 'log', ts: T0, level: 'info', msg: 'x'.repeat(200)})}\n`;
+  writeFileSync(join(dir, 'active.jsonl'), line.repeat(8000));
+  const seen: boolean[] = [];
+  const src = new StreamSource(join(lanes, 'mon'), 'mon', {watch: false, pollMs: 60_000}, () => {
+    const s = src.data().streams.find((x) => x.id === 'big');
+    if (s) seen.push(Boolean(s.loading));
+  });
+  try {
+    src.start();
+    for (let i = 0; i < 100 && !(seen.length && seen[seen.length - 1] === false); i++) await sleep(20);
+    assert.equal(seen[0], true, `the first change shows the stream loading: ${JSON.stringify(seen)}`);
+    assert.equal(seen[seen.length - 1], false, 'then it is read');
+    assert.equal(src.data().streams[0]?.logTotal, 8000);
+  } finally {
+    src.stop();
+    rmSync(join(lanes, '..', '..', '..'), {recursive: true, force: true});
   }
 });

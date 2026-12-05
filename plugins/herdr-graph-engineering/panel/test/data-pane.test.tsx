@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
-import {historyFrom, type StreamHistory} from '../src/model/stream-history.js';
+import {applyLine, historyFrom, type StreamHistory} from '../src/model/stream-history.js';
 import type {DataFeed, DataSnapshot, LaneData} from '../src/source/repo-streams.js';
 import type {Selection} from '../src/source/select-source.js';
 import {DataApp} from '../src/ui/DataApp.js';
@@ -270,4 +270,69 @@ test('the header names the monitor, its streams, the last update and the dropped
   await sleep(50);
   assert.match(frame(e).join('\n'), /no data yet: a monitor pushes with monitor\.sh push/);
   e.unmount();
+});
+
+// ---- review round 1 ----
+
+test('the pane opens on the monitor in its graph panel\'s selection file (the Herdr action gives no lane)', async () => {
+  const sel = new FakeSelect({repo: '/r/a/.git', lane: 'mon-b', at: '2026-12-04T15:00:00Z'});
+  const r = app({lane: null, select: sel});
+  await sleep(50);
+  assert.match(frame(r)[0] ?? '', /\[mon-b\]/, `the selected monitor's tab: ${frame(r)[0]}`);
+  r.unmount();
+});
+
+test('a selection in another repository at open: the pane opens that repository\'s feed', async () => {
+  const sel = new FakeSelect({repo: '/r/b/.git', lane: 'mon', at: '2026-12-04T15:00:00Z'});
+  const feeds = {'/r/a/.git': new FakeFeed(SNAP), '/r/b/.git': new FakeFeed({lanes: [lane('mon', [kvStream('only-in-b')])]})};
+  const r = app({lane: null, select: sel, feeds, columns: 90});
+  await sleep(50);
+  const all = frame(r).join('\n');
+  assert.match(all, /only-in-b/);
+  assert.doesNotMatch(all, /Pods/);
+  r.unmount();
+});
+
+test('p freezes the view: records that change a history in place are not drawn on a key press while paused', async () => {
+  const h = logStream('api', 2);
+  const feed = new FakeFeed({lanes: [lane('mon', [kvStream('facts'), h])]});
+  const r = app({feeds: {'/r/a/.git': feed}, columns: 90, rows: 60});
+  await sleep(50);
+  r.stdin.write('p');
+  await sleep(50);
+  // the reader changes its history objects in place (stream-reader.ts), the snapshot stays the same object
+  applyLine(h, JSON.stringify({t: 'log', ts: T0 + 9000, level: 'info', msg: 'arrived while paused'}));
+  r.stdin.write('j');
+  await sleep(50);
+  r.stdin.write('k');
+  await sleep(50);
+  assert.doesNotMatch(frame(r).join('\n'), /arrived while paused/, 'paused: a key press draws the frozen view');
+  r.stdin.write('p');
+  await sleep(50);
+  assert.match(frame(r).join('\n'), /arrived while paused/, 'unpaused: it is drawn');
+  r.unmount();
+});
+
+test('the grid scrolls by whole rows: the first body line is a card\'s first line', async () => {
+  const items = Object.fromEntries(Array.from({length: 6}, (_, i) => [`item${i}`, `v${i}`]));
+  const big = (id: string, k: number): StreamHistory => historyFrom(id, {kind: 'kv', title: `${id} facts`, created: T0 + k}, {t: 'kv', ts: T0, items}, []);
+  const feed = new FakeFeed({lanes: [lane('mon', [big('s0', 0), big('s1', 1), big('s2', 2), big('s3', 3), big('s4', 4)])]});
+  const r = app({feeds: {'/r/a/.git': feed}, columns: 90, rows: 20});
+  await sleep(50);
+  for (const k of ['j', 'j', 'j', 'j', 'k']) {
+    r.stdin.write(k);
+    await sleep(40);
+    const first = frame(r)[2] ?? '';
+    assert.match(first, /s\d facts/, `after ${k}: the body starts at a card's title, not inside a card: "${first}"`);
+  }
+  r.unmount();
+});
+
+test('a stream whose open scan has not finished says "loading <stream>…"', async () => {
+  const h = kvStream('facts');
+  h.loading = true;
+  const r = app({feeds: {'/r/a/.git': new FakeFeed({lanes: [lane('mon', [h])]})}, columns: 90});
+  await sleep(50);
+  assert.match(frame(r).join('\n'), /loading facts…/);
+  r.unmount();
 });
