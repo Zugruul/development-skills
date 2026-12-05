@@ -94,16 +94,20 @@ export function laneHeader(l: LaneData): string {
   return parts.join(' · ');
 }
 
-export function tabBar(tabs: readonly string[], active: string, lanes: readonly LaneData[], width: number): Line {
-  const out: Seg[] = [];
+/** The tab rows: tabs packed onto as many rows as the width needs, never split; a tab wider than the width is cut alone on its row. */
+export function tabBar(tabs: readonly string[], active: string, lanes: readonly LaneData[], width: number): Line[] {
+  const rows: Line[] = [];
+  let row: Seg[] = [];
   for (const t of tabs) {
     const lane = lanes.find((l) => l.lane === t);
     const name = t === 'all' ? 'All' : `${t}${lane?.closed || lane?.gone ? ' (closed)' : ''}`;
-    if (out.length) out.push(seg(' '));
-    if (t === active) out.push({text: `[${name}]`, color: 'cyan', bold: true});
-    else out.push(seg(` ${name} `, lane?.closed || lane?.gone ? 'dim' : 'grey'));
+    const tab: Seg = t === active ? {text: `[${name}]`, color: 'cyan', bold: true} : seg(` ${name} `, lane?.closed || lane?.gone ? 'dim' : 'grey');
+    if (row.length && lineWidth(row) + 1 + tab.text.length > width) { rows.push(row); row = []; }
+    if (row.length) row.push(seg(' '));
+    row.push(tab);
   }
-  return cutLine(out, width);
+  if (row.length) rows.push(row);
+  return rows.map((r) => cutLine(r, width));
 }
 
 const LEVEL_COLOR: Readonly<Record<string, ColorName>> = {error: 'red', fatal: 'red', warn: 'amber', warning: 'amber', info: 'fg', debug: 'grey', trace: 'grey'};
