@@ -651,3 +651,11 @@ probe_test() {
         *) return 2 ;;
     esac
 }
+
+# The read kind graph: reads the engine's own health (src/health.sh), a fixed read with no path and
+# no command of the probe's: only "graph: health". probe_graph_kind ARG: 0 for it, else 1 with PROBE_WHY.
+probe_graph_kind() {
+    [ "$1" = health ] && return 0
+    PROBE_WHY="graph: $1: the read kind graph: has one read, graph: health"
+    return 1
+}

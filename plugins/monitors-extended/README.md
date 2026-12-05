@@ -12,6 +12,8 @@ The plugin never copies the monitor pattern, its role or `monitor.sh`, and never
 
 Needs: `herdr-graph-engineering`, `bash`, `jq`, `yq`, `git`.
 
+The presets `health` and `panel-truth` read the tick lock, the view age and the load through the read kind `graph: health` of herdr-graph-engineering (one stable JSON object, version 1), never through its file layout. An older herdr-graph-engineering without that read kind gives those probes an `error` (unknown read kind): update it.
+
 ## Use
 
 `/monitors-extended:monitors list`, `show NAME`, or `start NAME [--lane L] [KEY=VALUE ...]`. For example `start perf process_regex=node cpu_pct=80`. The skill checks the options, proposes a free lane name (`monitor-perf-2` when `monitor-perf` is open), shows everything once to confirm, and hands the start to the orchestrator in the same chat. Outside the orchestrator chat it writes a request file for it.

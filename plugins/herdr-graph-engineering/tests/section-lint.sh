@@ -18,7 +18,7 @@ done
 check_rc "every skill directory is covered above" 17 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
 check "orchestrate: checks it is inside Herdr first" 'bash "../../scripts/check.sh"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
-py="$(find "$PLUGIN" -name '*.py' | sed "s#^$PLUGIN/##")"
+py="$(find "$PLUGIN" -name '*.py' -not -path '*/node_modules/*' | sed "s#^$PLUGIN/##")"  # panel/node_modules is never committed (the bundle is); a package there may carry Python
 check_rc "no Python files in the plugin" 0 "${#py}"
 while IFS= read -r ref; do
     ok=0; [[ -f "$PLUGIN/scripts/$ref" ]] || ok=1

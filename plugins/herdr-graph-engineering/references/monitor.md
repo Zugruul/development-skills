@@ -29,7 +29,7 @@ lane.sh new --lane watch-e2e --pattern monitor --idea "Keep an eye on e2e-tests 
 
 The user describes the target in plain words. The orchestrator writes the probes and shows them to the user once, at lane approval. A probe has three parts:
 
-1. **read**: what to read. `cmd: <command>`, `http: [GET|HEAD] <url>`, `file: <path>`, `lane: <name>`, `pr: <url>` (the facts cache), `mcp: <server.tool>` and `page: <url>` (the agent reads them and passes what it saw), and `panel:` (the graph panel's screen: see the table below).
+1. **read**: what to read. `cmd: <command>`, `http: [GET|HEAD] <url>`, `file: <path>`, `lane: <name>`, `pr: <url>` (the facts cache), `mcp: <server.tool>` and `page: <url>` (the agent reads them and passes what it saw), `panel:` (the graph panel's screen: see the table below), and `graph: health` (the engine's health as one JSON object: see "The read kind graph: health" below).
 2. **parse**: how to get a value. `exit` (the exit code), `regex:<RE>` (the first group, else the match), `jq:<path>`, `json:<$.path>`, `text:<string>` (true or false), `judge` (the agent's verdict, with its evidence). Default: the output, the HTTP status, or the lane or pull request state.
 3. **test**: the condition. `== V`, `!= V`, `< N`, `> N`, `<= N`, `>= N`, `contains S`, `matches RE`, `exists`, `count OP N` (matching lines, or the length of a jq array).
 
@@ -55,6 +55,34 @@ probes:
 
 **The whole read in a file.** A probe line keeps only the last 20 lines of a read (400 characters a line, 500 bytes of value). A probe with `save: true` (`--save` for one probe, with `--monitor M`) also writes the whole read, masked and after the guard, to the monitor lane's own reads folder: `<git common dir>/herdr-graph/reads/<lane>/<file name>.txt`. The file name is the probe name as a slug (lower case, other characters as `-`). When the name is not its own slug (`a.b`, `Panel Screen`), the checksum of the name is added (`a-b-<checksum>`), so two probe names never share a file. The read before it stays as `<file name>.1.txt`; there is no third copy. A file holds at most 256 KiB (the top of the read is kept, and the line says `cut: true` with `read_bytes`). The folder holds at most 4 MiB: the oldest files go first, hidden ones too (a temporary file that a killed run left), never the new one. The line stays short: `saved: {path, bytes, sha256}`, the evidence only names the file, and with no `parse` the value of a `cmd:`, `file:` or `panel:` read is the sha256 (so `!=` on it shows a change). An `http:`, `lane:` or `pr:` read keeps its status or state as the value: use `saved.sha256` in the line for a change in the body. A parse still sees the whole read. `save` is `true` or `false`, never a path: a read is written only there, and never through a link (a reads folder that is a link is a probe `error`; a link at a file's place is replaced). A refused or unapproved read saves nothing. Read the file with your own file tool: one read of the whole graph panel instead of one probe per lane.
 
+## The read kind graph: health
+
+`graph: health` reads the health of the herdr-graph engine for the monitor lane's repository (`--repo`), so a probe needs no file layout (the tick lock folder, `view.json`, the loop state). It prints one JSON object, its value. It is read-only: it writes nothing, takes no lock and runs no tick.
+
+It is a **stable contract**: `version` names it. A later version may add keys; a key never changes its meaning or goes away without a new `version`. A probe parses it with `jq:`, for example `parse: "jq:.lock_age_s // 0"` and `test: "<= 120"`.
+
+```json
+{"version": 1, "time": "2026-12-05T04:30:00Z", "loops": 1, "tick_lock_held": true, "lock_pid": 4242,
+ "lock_age_s": 12, "last_tick": "2026-12-05T04:29:40Z", "last_tick_epoch": 1796444980, "view_age_s": 20,
+ "load1": 0.8, "load5": 0.6, "load15": 0.5, "cpus": 8, "engine_rss_mb": 42, "engine_procs": 3}
+```
+
+| Key | Value |
+| --- | --- |
+| `version` | `1` |
+| `time` | the time of the read, UTC ISO-8601 |
+| `loops` | top-level engine loops of this user (`engine.sh loop` whose parent is no loop); 1 is healthy |
+| `tick_lock_held` | `true` while the repository's tick lock holds a pid |
+| `lock_pid` | that pid, else `null` |
+| `lock_age_s` | seconds since the lock was taken, else `null` |
+| `last_tick` | the end of the engine loop's last tick, UTC ISO-8601, else `null` |
+| `last_tick_epoch` | the same in epoch seconds, else `null` |
+| `view_age_s` | seconds since the repository's `view.json` was written, else `null` |
+| `load1`, `load5`, `load15` | the load averages, else `null` |
+| `cpus` | the CPU count, else `null` |
+| `engine_rss_mb` | resident memory of this user's `engine.sh` processes, MB, rounded |
+| `engine_procs` | how many `engine.sh` processes that is |
+
 ## Read only, enforced (the guard)
 
 Every probe runs through `monitor.sh probe`, and every read passes the guard first. `monitor.sh guard --cmd "..."` shows the verdict without running anything.
@@ -69,6 +97,7 @@ Every probe runs through `monitor.sh probe`, and every read passes the guard fir
 | Unknown commands | `NEEDS APPROVAL`: the user approves that exact command once, and `monitor.sh allow --cmd "..." --words "<their words>"` stores it as a `monitor_allow` rule in `<checkout>/.herdr-graph/settings.yaml`. A refused command or shape is never approved, also not by a rule written by hand |
 | HTTP and MCP | `http:` GET or HEAD only; `mcp:` tools with a read verb in their name pass, a write verb is refused, any other needs approval (`--cmd "mcp: server.tool"`) |
 | The graph panel | `panel:` (or `panel: herdr-graph-engineering.graph`) reads the graph panel's screen. Herdr gives the panel a new pane id at every restart (an update, `/reload-plugins`, a toggle), so the probe finds the pane at read time in `herdr pane list` (title `herdr-graph-panel`, no agent in it, its folder this plugin's folder) and runs `herdr pane read <that id> --lines <its viewport_rows>` (200 when `pane list` gives none), so it reads the whole viewport. A bare `herdr pane read` returns only the last part of a tall pane (79 of 88 rows, its top rows missing): a monitor agent that reads a pane itself passes `--lines <viewport_rows>` too. No other pane can be read through it. One approval holds for every pane id: `monitor.sh allow --cmd "panel:" --words "<their words>"` stores the rule `panel:`. Migration: an older rule `herdr pane read <pane id>`, approved for the graph panel, counts as approval of `panel:`. No panel running is a probe `error`, never a new approval. Any other `herdr` verb in `cmd:` is refused; `herdr pane read`, `pane list` and the other list verbs need approval of the exact command |
+| The engine's health | `graph: health` runs no command and takes no path of the probe's: `monitor.sh` reads the engine's health itself (`scripts/src/health.sh`). It is always `ALLOWED` and needs no rule; any other `graph:` read is refused |
 | Production | a probe with `production: true`, or a host on the repository's `browser-forbid` list, needs `production_ok`, the user's words (`--production-ok` for one probe) |
 | Time | each probe stops at its limit (60 s at most) with a bash watchdog, never `timeout(1)`; a minimum interval between runs (`every`, never under `HERDR_GRAPH_PROBE_MIN`, 10 s) |
 | Secrets | masked in every output, finding, event and message: secret-named environment values, private keys, Authorization and cookie headers, bearer tokens, known token shapes, `password=`-like pairs, passwords in URLs. The probe name, the read and the test are masked too, in the JSON line, the status file and every guard verdict. `monitor.sh mask` masks any text. A file that looks like a secret is never read, by any reader: by its name, the value of `--opt=value`, a revision path (`git show HEAD:.env`) or the file a link resolves to; `kubectl get` refuses any secret resource (`secrets,pods` too) |
@@ -259,7 +288,9 @@ At write, for every text value and key: whole escape sequences are removed (CSI,
 - Tabs: `All` (one section per monitor: its name, stream count, last update and dropped records, then its streams), then one tab per monitor with a folder in `streams/lanes/`. A closed monitor whose data is in its grace shows `(closed)`. The pane opens on the monitor selected in the graph panel, else on `All`.
 - The pane finds streams by listing the folders (no index): an `fs.watch` and a poll every 1 s on `streams/lanes/`, on each lane's `s/` and on each stream folder. A change is on screen within 1 s, also with the poll only (`--poll-only`, or a file system without watch).
 - It reads `meta.json`, `state.json`, then `old.jsonl` and `active.jsonl`, and afterwards only the appended bytes (by inode and offset, so a rotation repeats no line). It keeps the last 2,000 raw points a series and a 1-minute summary (24 h), the last 2,000 log lines and the last 50 alerts. A deleted file keeps what was read, labelled `older data deleted (lane cap)` or `(age)`.
-- Text kinds are drawn: `kv`, `table`, `log` (filter, lowest level, follow), `md`, `progress`, `alert`. Chart kinds show their last values until the charts slice.
+- Text kinds are drawn: `kv`, `table`, `log` (filter, lowest level, follow), `md`, `progress`, `alert`.
+- Chart kinds are drawn too: `line` (on `asciichart`, at most 4 series with a legend, y labels, the time axis below; or `"style":{"line":"braille"}`), `spark` (one row a series), `bar`, `gauge` (its tone from `thresholds`), `heatmap` (a row per `yk`, a column per `x`), `scatter` (braille dots). A chart draws the window's raw points where they cover it, else the 1-minute summary, downsampled to its width with the min and the max of each column, so a spike stays visible. `w` changes the window. A chart card is as tall as its `style.height` asks (8 by default); `Enter` zooms it to the whole pane.
+- The look of every chart is in `panel/src/model/chart-style.ts`; `meta.style` overrides its names per stream (`height`, `padding`, `format` `auto` `fixed` `si`, `decimals`, `colors`, `line` `asciichart` `braille`, `box`, `title_pos` `top` `bottom`, `unit_pos` `title` `label` `none`, `spark`, `bar`, `gauge`, `heatmap`). The pane ignores any other key or value. `node panel/dist/panel.mjs --data --mock-streams` draws every chart kind from a fixture, with no repository, to see a look change.
 - Each graph panel writes its selection to `${XDG_STATE_HOME}/herdr-graph/data-select/<its pane id>.json` (`HERDR_PANE_ID`), else to `tab-<its tab id>.json` (`HERDR_TAB_ID`). Herdr 0.9.5 sets both in a plugin pane. Its data pane follows only that file: the pane file (`DATA_SOURCE`), else the tab file (`DATA_TAB`). It opens on the monitor that file names, so the Herdr action (no lane) opens on the selected monitor too. With neither id, the data pane keeps the lane it opened with.
 - A popup (a tab under 197 columns): Herdr 0.9.5 gives it no pane id, lists it in no pane list, gives it no keys and allows one at a time. `panel-ink.sh` records its pid in `data-popup.pid`, and `data-toggle` (`D`, the action) ends that process, only while it runs the data pane bundle; Herdr then closes the popup. The popup shows over the tab on screen, so `restore` never opens one: it logs `not reopened as a popup` in `data-pane.log`.
 - The grid scrolls by whole rows. A stream whose files are still being read shows `loading <stream>…`. `p` freezes the picture: records still arrive, and they are drawn when `p` is pressed again.

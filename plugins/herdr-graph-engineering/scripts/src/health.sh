@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# health.sh -- sourced, never run. graph_health_json REPO prints the read kind graph: health of
+# monitor.sh probe: one JSON object, a stable contract (version 1; a new key may come, a key never
+# changes its meaning or goes without a new version). Read-only: it writes nothing, takes no lock
+# and runs no tick. Needs lane_dir (src/common.sh) and jq.
+#
+#   version          1
+#   time             now, UTC ISO-8601
+#   loops            top-level engine loops of this user (engine.sh loop whose parent is no loop)
+#   tick_lock_held   true while the tick lock of REPO's lane folder has a pid
+#   lock_pid         that pid, else null
+#   lock_age_s       seconds since the lock was taken, else null
+#   last_tick        the end of the engine loop's last tick, UTC ISO-8601, else null
+#   last_tick_epoch  the same in epoch seconds, else null
+#   view_age_s       seconds since REPO's view.json was written, else null
+#   load1 load5 load15  the load averages, else null
+#   cpus             the CPU count, else null
+#   engine_rss_mb    resident memory of this user's engine.sh processes, MB (rounded)
+#   engine_procs     how many engine.sh processes that is
+
+# graph_mtime PATH: the epoch modification time, or nothing
+graph_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
+
+graph_epoch_iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null; }
+
+graph_health_json() {
+    local r="$1" d now procs loops rss nprocs held=false lpid="" lage="" m tick="" tiso="" vage="" ld="" l1="" l5="" l15="" cpus
+    d="$(lane_dir "$r")" || return 1
+    now="$(date +%s)"
+    # this user's engine processes: pid, ppid, resident KB, args
+    procs="$(ps -u "$(id -u)" -o pid=,ppid=,rss=,args= 2>/dev/null | awk '{for (i = 4; i <= NF; i++) if ($i ~ /engine\.sh$/) {print; next}}')"
+    loops="$(awk '$NF == "loop" && $(NF-1) ~ /engine\.sh$/ {p[$1] = $2} END {for (k in p) if (!(p[k] in p)) n++; print n + 0}' <<<"$procs")"
+    rss="$(awk '{s += $3} END {printf "%d", (s + 512) / 1024}' <<<"$procs")"
+    nprocs="$(grep -c . <<<"$procs")"
+    # the tick lock: a pid in <lane folder>/.tick, its age from the folder's time
+    if [ -f "$d/.tick/pid" ]; then
+        held=true
+        lpid="$(head -c 20 "$d/.tick/pid" 2>/dev/null | tr -cd 0-9)"
+        m="$(graph_mtime "$d/.tick")"
+        [ -z "$m" ] || lage=$((now - m))
+    fi
+    # the engine loop's last tick (engine.sh loop_ticked writes it)
+    { read -r tick <"${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.tick-at"; } 2>/dev/null
+    case "$tick" in '' | *[!0-9]*) tick="" ;; *) tiso="$(graph_epoch_iso "$tick")" ;; esac
+    m="$(graph_mtime "$d/view.json")"
+    [ -z "$m" ] || vage=$((now - m))
+    if [ -r /proc/loadavg ]; then ld="$(cut -d' ' -f1-3 /proc/loadavg)"
+    else ld="$(uptime 2>/dev/null | sed -n 's/.*load averages*: *//p' | tr -d ',')"; fi
+    read -r l1 l5 l15 _ <<<"$ld"
+    cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)"
+    jq -cn --arg time "$(graph_epoch_iso "$now")" --arg loops "$loops" --argjson held "$held" --arg lpid "$lpid" \
+        --arg lage "$lage" --arg tick "$tick" --arg tiso "$tiso" --arg vage "$vage" \
+        --arg l1 "$l1" --arg l5 "$l5" --arg l15 "$l15" --arg cpus "$cpus" --arg rss "$rss" --arg np "$nprocs" '
+        def num: tonumber? // null;
+        {version: 1, time: $time, loops: ($loops | num), tick_lock_held: $held, lock_pid: ($lpid | num),
+         lock_age_s: ($lage | num), last_tick: (if $tiso == "" then null else $tiso end), last_tick_epoch: ($tick | num),
+         view_age_s: ($vage | num), load1: ($l1 | num), load5: ($l5 | num), load15: ($l15 | num), cpus: ($cpus | num),
+         engine_rss_mb: ($rss | num), engine_procs: ($np | num)}'
+}

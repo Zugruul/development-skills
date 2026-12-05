@@ -16,7 +16,7 @@ export const LINE_MAX = 4096;
 
 export const KINDS = ['line', 'bar', 'spark', 'scatter', 'heatmap', 'gauge', 'log', 'trace', 'table', 'kv', 'md', 'progress', 'alert', 'frame'] as const;
 export type StreamKind = (typeof KINDS)[number];
-/** The kinds this pane draws as text (slice S2); the others show a short summary. */
+/** The kinds this pane draws as text (slice S2); the chart kinds are drawn by model/charts.ts (S3). */
 export const TEXT_KINDS: readonly StreamKind[] = ['kv', 'table', 'log', 'md', 'progress', 'alert'];
 
 const STATE_TYPES = new Set(['table', 'kv', 'bar', 'gauge', 'progress', 'md', 'frame']);
@@ -25,7 +25,8 @@ const KIND_OF_TYPE: Readonly<Record<string, StreamKind>> = {
   table: 'table', kv: 'kv', bar: 'bar', gauge: 'gauge', progress: 'progress', md: 'md', frame: 'frame',
 };
 
-export interface Point { readonly ts: number; readonly y: number }
+/** A raw point; a heatmap cell keeps its column label x. */
+export interface Point { readonly ts: number; readonly y: number; readonly x?: string }
 export interface Bucket { readonly minute: number; min: number; max: number; last: number }
 export interface LogEntry { readonly ts: number; readonly level: string; readonly src: string; readonly msg: string }
 export interface AlertEntry { readonly ts: number; readonly tone: string; readonly text: string }
@@ -115,10 +116,10 @@ export function applyState(h: StreamHistory, s: Record<string, unknown>): void {
   h.version++;
 }
 
-function addPoint(h: StreamHistory, series: string, ts: number, y: number): void {
+function addPoint(h: StreamHistory, series: string, ts: number, y: number, x?: string): void {
   let raw = h.points.get(series);
   if (!raw) { raw = []; h.points.set(series, raw); }
-  raw.push({ts, y});
+  raw.push(x === undefined ? {ts, y} : {ts, y, x});
   if (raw.length > RAW_MAX) raw.splice(0, raw.length - RAW_MAX);
   let sum = h.summary.get(series);
   if (!sum) { sum = []; h.summary.set(series, sum); }
@@ -155,7 +156,7 @@ export function applyRecord(h: StreamHistory, r: Record<string, unknown>): void 
     }
     case 'cell': {
       const v = num(r['v']);
-      if (v !== null) addPoint(h, `${str(r['yk'], 64)}`, ts, v);
+      if (v !== null) addPoint(h, `${str(r['yk'], 64)}`, ts, v, str(r['x'], 128));
       break;
     }
     case 'log':
@@ -231,6 +232,17 @@ export const WINDOWS: readonly {readonly label: string; readonly ms: number}[] =
 ];
 const windowName = (ms: number): string => WINDOWS.find((w) => w.ms === ms)?.label ?? `${Math.round(ms / 60_000)}m`;
 
+/**
+ * Raw points cover a time window when nothing older than the oldest raw point was dropped from it: the
+ * window starts after the oldest raw point, or no point was dropped at all. The label and the charts
+ * (model/charts.ts) both use this rule, so a chart draws what its label names.
+ */
+export function rawCovers(h: StreamHistory, windowMs: number, nowMs: number): boolean {
+  let rawFrom = Number.POSITIVE_INFINITY;
+  for (const raw of h.points.values()) rawFrom = Math.min(rawFrom, raw[0]?.ts ?? Number.POSITIVE_INFINITY);
+  return nowMs - windowMs >= rawFrom || h.pointTotal <= RAW_MAX * Math.max(1, h.points.size);
+}
+
 /** A chart stream's cover for a time window: raw points where they cover it, else the 1-minute summary. */
 export function pointLabel(h: StreamHistory, windowMs: number, nowMs: number): string {
   let rawFrom = Number.POSITIVE_INFINITY;
@@ -239,8 +251,6 @@ export function pointLabel(h: StreamHistory, windowMs: number, nowMs: number): s
   for (const sum of h.summary.values()) sumFrom = Math.min(sumFrom, (sum[0]?.minute ?? Number.POSITIVE_INFINITY) * 60_000);
   const name = windowName(windowMs);
   if (!Number.isFinite(rawFrom)) return `${name} · no points`;
-  const from = nowMs - windowMs;
-  // raw covers the window when nothing older than the oldest raw point was dropped from it
-  if (from >= rawFrom || h.pointTotal <= RAW_MAX * Math.max(1, h.points.size)) return `${name} · raw`;
+  if (rawCovers(h, windowMs, nowMs)) return `${name} · raw`;
   return `${name} · 1-min summary from ${hhmm(sumFrom)}`;
 }
