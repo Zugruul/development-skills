@@ -1,7 +1,7 @@
 {
     "name": "monitors-extended",
     "description": "Ready-made monitor lanes for herdr-graph-engineering: health (the engine), panel-truth (the graph panel against its state) and perf (host and process performance). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "author": {
         "name": "event-sorcerer",
         "url": "https://github.com/event-sorcerer"
