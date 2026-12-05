@@ -29,32 +29,20 @@ probes:
     read: "cmd: ps -u {user} -o pid=,ppid=,args= | awk '{for (i = 3; i < NF; i++) if ($i ~ /engine\\.sh$/ && $(i+1) == \"tick\" && (index($0 \" \", \"--repo {repo} \") + !index($0, \"--repo\"))) {p[$1] = $2; break}} END {for (k in p) if (!(p[k] in p)) n++} END {print n+0}'"
     test: "<= {ticks_max}"
     stage: engine
+  # graph: health (herdr-graph-engineering) gives the tick lock, the view age and the load as one
+  # stable JSON object: no file layout in the probes
   - name: tick-lock
-    os: linux
-    read: "cmd: ls -la --time-style=+%s '{gcd}/herdr-graph' | grep -E ' \\.tick$'"
-    stage: engine
-  - name: tick-lock
-    os: macos
-    read: "cmd: ls -laT '{gcd}/herdr-graph' | grep -E ' \\.tick$'"
+    read: "graph: health"
+    parse: "jq:.lock_age_s // 0"
+    test: "<= {lock_max_s}"
     stage: engine
   - name: view-age
-    os: linux
-    read: "cmd: ls -la --time-style=+%s '{gcd}/herdr-graph' | grep -E ' view\\.json$'"
-    stage: engine
-  - name: view-age
-    os: macos
-    read: "cmd: stat -f '%m %N' '{gcd}/herdr-graph/view.json'"
+    read: "graph: health"
+    parse: "jq:.view_age_s"
     stage: engine
   - name: load1
-    os: linux
-    read: "cmd: cat /proc/loadavg"
-    parse: 'regex:^(\S+)'
-    test: "< {cpus}"
-    stage: host
-  - name: load1
-    os: macos
-    read: "cmd: uptime"
-    parse: 'regex:averages?: *([0-9.]+)'
+    read: "graph: health"
+    parse: "jq:.load1"
     test: "< {cpus}"
     stage: host
   - name: orphans
@@ -75,8 +63,8 @@ checks: |
   Run monitor.sh probe on the probes file at each check. Probes with no test give their output; apply the option named here.
   - engine-loops must be 1. engine-loop-lines: fold a child line (same args, its ppid a listed pid) into its parent, then check the script path of each top-level loop; a loop that runs from a lane worktree is a finding.
   - engine-ticks: top-level ticks of this repository and of the engine loop (a tick with no --repo), at most {ticks_max}.
-  - tick-lock: an empty value means the lock is free. Else age = date -u +%s minus the time field of the line; over {lock_max_s} s is a finding. On macOS the line gives a local date (ls -laT): convert it with date -j -f '%b %e %T %Y' 'MON DAY HH:MM:SS YEAR' +%s first.
-  - view-age: age = date -u +%s minus the epoch field of view.json (on macOS stat prints the epoch first); older than {no_tick_min} min while lanes are open is a finding.
+  - tick-lock: the lock age in s (0 when free), at most {lock_max_s}.
+  - view-age: the view age in s (null when there is no view yet); older than {no_tick_min} min while lanes are open is a finding.
   - load1 below {cpus}; a finding only after {load_checks} checks in a row above it while fewer than 2 gates run.
   - orphans: engine and gate processes whose parent is no process of this user (the parent is gone, so init or a reaper took the process), other than the loop and top-level ticks. An engine command that an agent shell or a script runs (close, loop --ensure, why, start, release) has a live parent and is not listed. A line is an orphan only when the same pid is listed at two checks in a row: raise the finding then, never at the first check.
   - zombies: none expected.

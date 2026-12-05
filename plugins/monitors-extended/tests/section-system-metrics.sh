@@ -206,8 +206,8 @@ out="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os beos 2>&1)"; rc=$?
 check_rc "--os: an unknown OS is refused" 2 "$rc"
 check "--os: the message names the four" "linux, macos, wsl or windows" "$out"
 
-# --- the existing presets keep their Linux reads in WSL ---
-for p in plugin-health plugin-perf; do
+# --- a preset with Linux variants keeps its Linux reads in WSL ---
+for p in plugin-perf; do
     check "$p (wsl): keeps the Linux load read" "cmd: cat /proc/loadavg" "$(sm "$SM_TOOLS" "$SM_ROOT" render "$p" --os wsl | jq -r '.probes')"
 done
 

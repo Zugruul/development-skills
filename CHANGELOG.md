@@ -61,6 +61,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.99.0 — 2026-12-05
+
+- feat: read kind graph: health for monitor probes; health and panel-truth presets use it (#817) (`9be9122b`)
+
+### v0.98.2 — 2026-12-05
+
+- fix(herdr-graph-engineering): the tick budget covers a whole multi-repo tick (#816) (`20db896f`)
+
+### v0.98.1 — 2026-12-05
+
+- fix(herdr-graph-engineering): the data pane tab row wraps instead of truncating (#820) (`dd26ecb4`)
+
 ### v0.98.0 — 2026-12-05
 
 - feat(herdr-graph-engineering): the monitor data pane (data pane S2) (#810) (`a9e4be1d`)
@@ -870,8 +882,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## monitors-extended
 
-### Unreleased — 2026-12-05
+### v0.2.0 — 2026-12-05
 
+- feat: read kind graph: health for monitor probes; health and panel-truth presets use it (#817) (`9be9122b`)
 - fix(monitors-extended): commit the stub ps executable, so the process reads use it (#819) (`8c5119cc`)
 
 ### v0.1.0 — 2026-12-05
