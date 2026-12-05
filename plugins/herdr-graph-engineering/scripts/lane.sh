@@ -562,8 +562,10 @@ clear_closed() {
     done <<<"$roots"
     dirs="$(printf '%s' "$dirs" | LC_ALL=C sort)"
     if [ "$ccl" -eq 0 ] && [ "$dry" -eq 0 ]; then
-        # shellcheck disable=SC2046  # one lane folder per line, no spaces in a git common dir path
-        if ! lock_all $(printf '%s\n' "$dirs" | cut -f1); then
+        # each lane folder whole, as one argument: a path may hold spaces (lock_all sorts them)
+        local lockdirs=()
+        while IFS=$'\t' read -r d _; do [ -z "$d" ] || lockdirs+=("$d"); done <<<"$dirs"
+        if ! lock_all ${lockdirs[@]+"${lockdirs[@]}"}; then
             printf 'LOCK BUSY %s\n' "$(printf '%s\n' "$dirs" | awk -F'\t' -v d="$LOCK_BUSY" '$1 == d {print $2}')"
             exit 6
         fi
