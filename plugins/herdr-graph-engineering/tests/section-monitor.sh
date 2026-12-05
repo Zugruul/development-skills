@@ -199,14 +199,16 @@ check "the lock stays the holder's" "$M_HOLD" "$(cat "$M_DIR/.tick/pid")"
 check_rc "it did not wait" 1 "$([ $(($(date +%s) - M_T0)) -lt 15 ] && echo 1 || echo 0)"
 rm -rf "${M_DIR:?}/.tick"
 kill "$M_HOLD" 2>/dev/null; wait "$M_HOLD" 2>/dev/null
-# a cmd target passes the guard: the user approved this command
-mkdir -p "$M_REPO/.herdr-graph" && printf 'monitor_allow:\n  - "sleep 30"\n' >"$M_REPO/.herdr-graph/settings.yaml"
+# a cmd target passes the guard: the user approved this command. Its sleep value is this run's own
+# (from the shell's pid), so the pgrep below counts no sleep of another test run on the host
+M_SLP=$((1000 + $$ % 9000))
+mkdir -p "$M_REPO/.herdr-graph" && printf 'monitor_allow:\n  - "sleep %s"\n' "$M_SLP" >"$M_REPO/.herdr-graph/settings.yaml"
 M_T0="$(date +%s)"
-M_OUT="$(ms monitor check --repo "$M_REPO" --cmd "sleep 30" --limit 2 2>&1)"; M_RC=$?
+M_OUT="$(ms monitor check --repo "$M_REPO" --cmd "sleep $M_SLP" --limit 2 2>&1)"; M_RC=$?
 check_rc "a slow target: exit 124" 124 "$M_RC"
 check "it says it stopped" "TIMEOUT: monitor.sh check stopped after 2s" "$M_OUT"
 check_rc "at the limit" 1 "$([ $(($(date +%s) - M_T0)) -lt 10 ] && echo 1 || echo 0)"
-check_rc "the slow command is stopped" 0 "$(pgrep -f '^sleep 30$' | wc -l | tr -d ' ')"
+check_rc "the slow command is stopped" 0 "$(pgrep -f "^sleep $M_SLP\$" | wc -l | tr -d ' ')"
 check "a cmd target never runs past the guard" "REFUSED rm -rf x" "$(ms monitor check --repo "$M_REPO" --cmd "rm -rf x" --limit 20 2>&1)"
 
 echo "== monitor: sweep names lanes with symptoms outside the watch =="
