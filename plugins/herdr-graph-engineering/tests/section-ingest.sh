@@ -396,7 +396,7 @@ check "the skipped item is buffered" "1-claim-one.json" "$(inames github cb buff
 
 echo "== ingest: the pick checks the claims (a restored lane) =="
 { item 1 "Restore one" 1 x ', "qualified_id": "github:o/r#9"'; item 2 "Restore two" 2 x ', "qualified_id": "github:o/r#10"'; } >"$I_TMP/items-ra.jsonl"
-cp "$I_TMP/items-ra.jsonl" "$I_TMP/items-rb.jsonl"
+head -1 "$I_TMP/items-ra.jsonl" >"$I_TMP/items-rb.jsonl"
 is ingest new --repo "$I_REPO" --source github --instance ra --command "$I_CMD" --gate "$I_GATE" --set poll-every=1d --set refill-below=0 "${I_FREE[@]}" >/dev/null 2>&1
 HERDR_GRAPH_INGEST_NO_PICK=1 itick --lane ingest-ra >/dev/null
 is ingest close --repo "$I_REPO" --lane ingest-ra --yes >/dev/null 2>&1

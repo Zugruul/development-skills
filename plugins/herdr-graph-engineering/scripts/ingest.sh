@@ -131,6 +131,30 @@ claims_map() {
             else . end)
         | with_entries(select(.value.hard or (.value.lane | IN($live[])))) | map_values(.lane)' "$f" 2>/dev/null || echo '{}'
 }
+# claim_owner ID: the other lane that holds ID, or nothing (this lane, or no claim)
+claim_owner() {
+    claims_map | jq -r --arg id "$1" --arg l "$lane" '(.[$id] // "") | if . == $l then "" else . end'
+}
+
+# drop_claimed: before any item leaves the buffer (the pick, a proposal, the user's start), each
+# buffered item another open lane holds is dropped ("claimed by L"): a stale buffer, as after a
+# restore, never starts an item twice. An unclaimed buffered item is claimed again for this lane.
+drop_claimed() {
+    local c it id ow
+    c="$(claims_map)"
+    while IFS= read -r it; do
+        [ -n "$it" ] || continue
+        id="$(jq -r '.id' <<<"$it")"
+        ow="$(jq -r --arg id "$id" '.[$id] // ""' <<<"$c")"
+        if [ -z "$ow" ]; then claim claim "$id"
+        elif [ "$ow" != "$lane" ]; then
+            archive_item "$(jq -r '.path' <<<"$it")" dropped "claimed by $ow"
+            ev dropped "$(jq -cn --arg id "$id" --arg r "claimed by $ow" '{id: $id, reason: $r}')"
+            printf 'DID %s dropped %s: claimed by %s\n' "$lane" "$id" "$ow"
+        fi
+    done < <(items_of buffer | jq -c '.[]')
+}
+
 claim() { # action id
     jq -cn --arg at "$(ingest_iso "$NOW")" --arg id "$2" --arg l "$lane" --arg a "$1" '{at: $at, id: $id, lane: $l, action: $a}' >>"$(ingest_root "$repo")/index.jsonl"
 }
@@ -589,6 +613,10 @@ start_item() {
     local it="$1" d base fed n=1 brief p id title out g idea
     d="$(lane_dir "$repo")"
     id="$(jq -r '.id' <<<"$it")" title="$(jq -r '.title' <<<"$it")" p="$(jq -r '.path' <<<"$it")"
+    # the claim first: an item another open lane holds never becomes a second lane
+    out="$(claim_owner "$id")"
+    if [ -n "$out" ]; then START_ERR="$id is claimed by $out"; return 1; fi
+    claim claim "$id"
     base="$(slug "$title")"; [ -n "$base" ] || base="$(slug "item-$(jq -r '.aid // "x"' <<<"$it")")"
     fed="$base"
     while [ -f "$d/$fed.yaml" ] || [ -f "$d/closed/$fed.yaml" ]; do
@@ -700,6 +728,7 @@ do_tick() {
     [ -f "$IDIR/status.json" ] || write_status
     reconcile
     if [ "$LSTATE" != monitoring ]; then write_status; printf 'WAIT %s stopped (%s)\n' "$lane" "$LSTATE"; return 0; fi
+    drop_claimed
     # the answered proposal
     if proposal_read; then
         case "$PROP_STATE" in
@@ -761,7 +790,7 @@ do_tick() {
 }
 
 do_start() {
-    local it
+    local it ow
     [ -n "$lane" ] || usage "ingest.sh start --lane L [--item ID]"
     ing_open "$lane"; NOW="$(ingest_now)"
     [ "$LSTATE" = monitoring ] || die "STOPPED: lane $lane is $LSTATE" 6
@@ -773,6 +802,8 @@ do_start() {
         it="$(next_item "$itemid")"
     fi
     [ -n "$it" ] || die "NOTHING BUFFERED: ${itemid:-no item} in the buffer of $lane" 6
+    ow="$(claim_owner "$(jq -r '.id' <<<"$it")")"
+    [ -z "$ow" ] || die "CLAIMED: $(jq -r '.id' <<<"$it") is claimed by $ow; it stays in the buffer until a fetch drops it" 6
     start_item "$it" || die "NOT STARTED: $START_ERR" 6
     write_status
     printf 'STARTED %s %s for %s\n' "$lane" "$STARTED_LANE" "$(jq -r '.id' <<<"$it")"
