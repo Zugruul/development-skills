@@ -21,6 +21,8 @@ class FakeFeed implements DataFeed {
   start(): void {}
   stop(): void {}
   setOrder(lanes: readonly string[]): void { this.order = [...lanes]; }
+  shown: (readonly string[] | null)[] = [];
+  setShown(lanes: readonly string[] | null): void { this.shown.push(lanes); }
   set(snap: DataSnapshot): void { this.snap = snap; for (const s of this.subs) s(); }
 }
 class FakeSelect {
@@ -335,4 +337,20 @@ test('a stream whose open scan has not finished says "loading <stream>…"', asy
   await sleep(50);
   assert.match(frame(r).join('\n'), /loading facts…/);
   r.unmount();
+});
+
+test('the pane tells its feed which lanes it shows: a monitor tab its lane, All the sections in view', async () => {
+  const feed = new FakeFeed(SNAP);
+  const r = app({feeds: {'/r/a/.git': feed}, columns: 90, rows: 80});
+  await sleep(50);
+  assert.deepEqual(feed.shown.at(-1), ['mon'], 'the mon tab shows mon only');
+  r.stdin.write('0');
+  await sleep(50);
+  assert.deepEqual(feed.shown.at(-1), ['mon', 'mon-b'], 'All, both sections in view');
+  r.unmount();
+  const feed2 = new FakeFeed(SNAP);
+  const r2 = app({feeds: {'/r/a/.git': feed2}, columns: 90, rows: 12, lane: null});
+  await sleep(50);
+  assert.deepEqual(feed2.shown.at(-1), ['mon'], 'All on a short pane: only the section in view');
+  r2.unmount();
 });

@@ -186,3 +186,49 @@ test('the open scan shows a stream at once, marked loading, before its files are
     rmSync(join(lanes, '..', '..', '..'), {recursive: true, force: true});
   }
 });
+
+test('a lane the pane does not show polls every 2 s once its poll costs more than 5 ms (addendum: the bench at 8 monitors)', async () => {
+  const {lanes} = repo();
+  push(lanes, 'mon', 'api', {t: 'log', ts: T0, level: 'info', msg: 'a'});
+  // slowPollMs 0: every poll counts as slow here (the bench measured 237 ms a lane poll on drvfs)
+  const src = new StreamSource(join(lanes, 'mon'), 'mon', {watch: false, pollMs: 40, slowPollMs: 0}, () => {});
+  try {
+    src.start();
+    await sleep(200);
+    let p0 = src.polls;
+    await sleep(800);
+    const shown = src.polls - p0;
+    src.setShown(false);
+    p0 = src.polls;
+    await sleep(800);
+    const hidden = src.polls - p0;
+    assert.ok(shown >= 10, `shown: one poll every 40 ms (${shown})`);
+    assert.ok(hidden <= Math.ceil(shown * 0.6), `not shown and slow: every other poll (${hidden} vs ${shown})`);
+    src.setShown(true);
+    p0 = src.polls;
+    await sleep(800);
+    assert.ok(src.polls - p0 >= shown - 3, 'shown again: every poll');
+  } finally {
+    src.stop();
+    rmSync(join(lanes, '..', '..', '..'), {recursive: true, force: true});
+  }
+});
+
+test('RepoStreams.setShown reaches every lane source, also one that starts later', async () => {
+  const {common, lanes} = repo();
+  push(lanes, 'mon', 'api', {t: 'log', ts: T0, level: 'info', msg: 'a'});
+  const feed = new RepoStreams(common, {watch: false, pollMs: 50});
+  try {
+    feed.setShown(['mon']);
+    feed.start();
+    await until(feed, (s) => s.lanes.length === 1, 2000);
+    push(lanes, 'mon-b', 'api', {t: 'log', ts: T0, level: 'info', msg: 'b'});
+    await until(feed, (s) => s.lanes.length === 2, 2000);
+    assert.deepEqual(feed.shownLanes(), {mon: true, 'mon-b': false});
+    feed.setShown(null);
+    assert.deepEqual(feed.shownLanes(), {mon: true, 'mon-b': true});
+  } finally {
+    feed.stop();
+    rmSync(common, {recursive: true, force: true});
+  }
+});
