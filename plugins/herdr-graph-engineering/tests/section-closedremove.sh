@@ -353,3 +353,15 @@ kg session setting closed-keep 1 --repo "$KS" >/dev/null
 out="$(kg engine tick --repo "$KS" --no-gh 2>&1)"
 check "the tick names the lane, not a part of the path" "CLEARED sp2 (closed-keep 1, from repository)" "$out"
 kg session setting closed-keep clear --repo "$KS" >/dev/null
+
+echo "== closedremove: a repository with a keep number and no lane file: view-repos.json =="
+KE="$K_TMP/repo-empty"
+git init -q -b main "$KE" && git -C "$KE" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+KDE="$(kdir "$KE")"
+kg session setting closed-keep 25 --repo "$KE" >/dev/null
+kg engine tick --repo "$KE" --no-gh >/dev/null 2>&1
+check_eq "the view has no lane" "0" "$(jq 'length' "$KDE/view.json" 2>&1)"
+check_eq "view-repos.json keeps the repository's number" '{"value":"25","from":"repository"}' \
+    "$(jq -c --arg r "$KE" '.repos[] | select(.root == $r) | .closed_keep' "$KDE/view-repos.json" 2>&1)"
+check_eq "and the live orchestrators" "graph graph-2" "$(jq -r '[.orchestrators[].name] | join(" ")' "$KDE/view-repos.json" 2>&1)"
+check_eq "with the view version" "1" "$(jq '.view_version' "$KDE/view-repos.json" 2>&1)"
