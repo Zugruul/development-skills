@@ -1420,7 +1420,8 @@ reconcile() {
 
 # write_view DIR REPO: $VIEW to the folder's view.json, atomically. A lane file that cannot be
 # read is an entry {lane, root, section: "not migrated", error}. Then the panel's slim view of it to
-# view-panel.json (src/view.sh view_slim), also atomically.
+# view-panel.json (src/view.sh view_slim), also atomically. Before them, $VIEW_REPOS (build) to
+# view-repos.json: each repository's closed-keep and the live orchestrators, also with no lane.
 write_view() {
     local d="$1" r="$2" f e bad="" tmp
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
@@ -1432,6 +1433,9 @@ write_view() {
             '{view_version: 1, lane: $l, root: $root, section: "not migrated", error: "not migrated: \($err)", nodes: [], attention: [], prs: []}')"
         bad="$bad$e"$'\n'
     done
+    # the repository facts first (view-repos.json; the panel reads it when view.json changes)
+    tmp="$(mktemp "$d/view-repos.json.XXXXXX")" || return 0
+    if printf '%s\n' "${VIEW_REPOS:-}" | jq -ce 'objects' >"$tmp" 2>/dev/null; then mv "$tmp" "$d/view-repos.json"; else rm -f "$tmp"; fi
     tmp="$(mktemp "$d/view.json.XXXXXX")" || return 0
     if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | jq -cs --argjson g "$(jq -c '{ok_at, fetched_at, stale_since, backoff_until, error}' <<<"$GH_CACHE" 2>/dev/null || echo null)" \
         '(.[0] + .[1:]) | map(. + {gh: $g})' >"$tmp"; then mv "$tmp" "$d/view.json"; else rm -f "$tmp"; return 0; fi
@@ -1486,9 +1490,12 @@ closed_unsettled() {
     [ -z "$out" ] || printf '%s\n' "$out"
 }
 
-build() { # repo: $VIEW for it
-    VIEW="$(repos="$1" view_build 2>/dev/null)" || VIEW="[]"
+build() { # repo: $VIEW for it (view_build's line 1) and $VIEW_REPOS, its repository facts (line 2)
+    local out
+    out="$(repos="$1" view_build 2>/dev/null)" || out=""
+    VIEW="$(printf '%s\n' "$out" | sed -n 1p)" VIEW_REPOS="$(printf '%s\n' "$out" | sed -n 2p)"
     [ -n "$VIEW" ] || VIEW="[]"
+    [ -n "$VIEW_REPOS" ] || VIEW_REPOS='{"view_version":1,"orchestrators":[],"repos":[]}'
 }
 
 tick_hand() { # repo: a detached tick that does not wait (an event) takes the again flag left

@@ -66,7 +66,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts) - strip);
   // the list (and the detail beside or under it) starts below the strip: clicks follow listTop
   const layout = panelLayout(inp.columns, listHeight, state.mode, strip, state.zoom);
-  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout, panelTab: PANEL_TAB};
+  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout, panelTab: PANEL_TAB, ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
   const lane = selectedLane(state, base);
   // the graph tab (detail or wide preview): the selected node's files, for its Node box and P H R J U F T L
   const shownNode = lane && state.tab === 'graph' && layout.detail ? selectedNode(lane, chosenNode(state, lane))?.node : undefined;

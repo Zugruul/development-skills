@@ -7,7 +7,7 @@ import {CHOICES_LEFT, optionLines} from './approval.js';
 import {laneReason, openRequests, refKey, requestLine, type RequestRef} from './requests.js';
 import {monitorHead, monitorSummary} from './monitor.js';
 import {keepSeen} from './closed-message.js';
-import type {Lane, Section, ViewSnapshot} from './types.js';
+import type {Lane, RepoFacts, Section, ViewSnapshot} from './types.js';
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
 
@@ -62,9 +62,9 @@ export interface HeaderPart {
 }
 
 /** Whether a CLOSED button acts on the lanes in view: remove needs a CLOSED lane, configure a CLOSED header. */
-export function closedAvailable(lanes: readonly Lane[], b: ClosedButton): boolean {
+export function closedAvailable(lanes: readonly Lane[], b: ClosedButton, repos?: RepoFacts): boolean {
   if (lanes.some((l) => l.section === 'closed')) return true;
-  return b === 'configure' && keepSeen(lanes).hint !== null;
+  return b === 'configure' && keepSeen(lanes, repos).hint !== null;
 }
 
 /**
@@ -269,7 +269,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     list.push(l);
     bySection.set(l.section, list);
   }
-  const keep = keepSeen(snap.lanes).hint;
+  const keep = keepSeen(snap.lanes, snap.repos).hint;
   for (const section of SECTION_ORDER) {
     const lanes = bySection.get(section) ?? [];
     const needs = section === 'needs' && !opt.filter ? snap.needs : [];

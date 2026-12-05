@@ -746,6 +746,10 @@ view_build() {
         | .review = ([$rv[] | select(.root == $l.root and .lane == $l.lane) | .s][0] // null))' <<<"$view")"; then view="$v2"; fi
 
     printf '%s\n' "$view"
+    # line 2: the repository facts apart from the lanes (engine.sh write_view: view-repos.json), so a
+    # repository with no lane file keeps its closed-keep and the panel still has its orchestrators
+    jq -cn --argjson k "$keeps" --argjson o "$orchs" '{view_version: 1, orchestrators: $o,
+        repos: [$k | to_entries[] | {root: .key, closed_keep: .value}] | sort_by(.root)}'
 }
 
 # the summary of a monitor lane's status file in view.json (view_build): .monitor {ok, fail, error,

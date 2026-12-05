@@ -20,7 +20,7 @@ import {approvalBanners, approvalOf, isRequestChanges} from '../model/approval.j
 import {itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
-import type {Lane, OrchestratorNeed, Section} from '../model/types.js';
+import type {Lane, OrchestratorNeed, RepoFacts, Section} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
@@ -155,6 +155,8 @@ export interface Context {
   readonly peers?: readonly Lane[];
   /** The panel pane's own Herdr tab (HERDR_TAB_ID): its orchestrator gets a CLOSED request first. */
   readonly panelTab?: string;
+  /** The repository facts (view-repos.json): closed-keep and orchestrators, also with no lane. */
+  readonly repos?: RepoFacts;
   /** The graph tab: the files of the node the detail shows (source/node-files.ts), for P H R J U F T L. */
   readonly nodeFiles?: readonly NodeFile[];
 }
@@ -237,7 +239,8 @@ function closedButtonAt(state: PanelState, line: number, col: number, ctx: Conte
  */
 function closedButton(state: PanelState, button: ClosedButton, ctx: Context): [PanelState, Effect | null] {
   const lanes = [...ctx.lanes.values()];
-  if (!closedAvailable(lanes, button)) return [{...state, armed: null, message: button === 'configure' ? 'no CLOSED group' : 'no CLOSED lane to remove'}, null];
+  const facts = ctx.repos;
+  if (!closedAvailable(lanes, button, facts)) return [{...state, armed: null, message: button === 'configure' ? 'no CLOSED group' : 'no CLOSED lane to remove'}, null];
   if (state.armed?.button !== button) {
     const seq = state.armSeq + 1;
     return [{...state, armed: {button, seq}, armSeq: seq, message: `${button === 'configure' ? 'C' : button === 'all' ? 'X' : 'K'} again or a click on [confirm?] sends it; Esc cancels`}, null];
@@ -245,11 +248,11 @@ function closedButton(state: PanelState, button: ClosedButton, ctx: Context): [P
   const done = {...state, armed: null};
   const request = REQUEST_OF[button];
   if (request !== 'configure' && missingCloseId(lanes) > 0) return [{...done, message: NO_CLOSE_ID}, null];
-  const targets = closedTargets(lanes, ctx.panelTab ?? '');
+  const targets = closedTargets(lanes, ctx.panelTab ?? '', facts);
   if (!targets.length) return [{...done, message: NO_ORCHESTRATOR}, null];
-  const message = closedMessage(request, ctx.now ?? new Date().toISOString(), lanes);
+  const message = closedMessage(request, ctx.now ?? new Date().toISOString(), lanes, facts);
   if (Buffer.byteLength(message, 'utf8') > MESSAGE_MAX) return [{...done, message: 'request too large; not sent'}, null];
-  return [{...done, message: ''}, {type: 'closedRequest', button, request, targets, message, what: closedWhat(request, lanes)}];
+  return [{...done, message: ''}, {type: 'closedRequest', button, request, targets, message, what: closedWhat(request, lanes, facts)}];
 }
 
 /** The one thing an effect acts on: two effects with the same target never run at once. */

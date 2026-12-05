@@ -281,6 +281,12 @@ export interface Orchestrator {
   readonly tab: string;
 }
 
+/** view-repos.json (engine.sh write_view): the live orchestrators and each repository's closed-keep, with or without lanes. */
+export interface RepoFacts {
+  readonly orchestrators: readonly Orchestrator[];
+  readonly keeps: readonly {readonly root: string; readonly value: string; readonly from: string}[];
+}
+
 export interface Lane {
   readonly lane: string;
   readonly repo: string;
@@ -477,4 +483,6 @@ export interface ViewSnapshot {
   readonly problems?: readonly string[];
   /** "GitHub facts stale since ..." while the facts fetcher is stale, else empty or missing. */
   readonly ghStale?: string;
+  /** The repository facts of every lane folder (view-repos.json); missing from an older engine: the lanes' copies. */
+  readonly repos?: RepoFacts;
 }

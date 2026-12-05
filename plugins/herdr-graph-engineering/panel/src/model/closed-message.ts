@@ -5,7 +5,7 @@
 // two differ (tests/fixtures/closed-snapshot holds lines and their hash for both sides).
 
 import {createHash} from 'node:crypto';
-import type {Lane} from './types.js';
+import type {Lane, RepoFacts} from './types.js';
 
 export type ClosedRequest = 'remove-all' | 'remove-some' | 'configure';
 
@@ -34,9 +34,14 @@ export function missingCloseId(lanes: readonly Lane[]): number {
   return lanes.filter((l) => l.section === 'closed' && !l.close_id).length;
 }
 
-/** The closed-keep values of the repositories in view: the smallest and largest, and the "keep N" hint (the smallest number, else null). */
-export function keepSeen(lanes: readonly Lane[]): {readonly smallest: string; readonly largest: string; readonly hint: string | null} {
+/**
+ * The closed-keep values of the repositories in view: the smallest and largest, and the "keep N" hint
+ * (the smallest number, else null). view-repos.json's repositories first (also those with no lane),
+ * then the copy on the lanes of any other repository (an older engine).
+ */
+export function keepSeen(lanes: readonly Lane[], repos?: RepoFacts): {readonly smallest: string; readonly largest: string; readonly hint: string | null} {
   const byRoot = new Map<string, string>();
+  for (const k of repos?.keeps ?? []) if (!byRoot.has(k.root)) byRoot.set(k.root, k.value);
   for (const l of lanes) if (!byRoot.has(l.root)) byRoot.set(l.root, l.closed_keep?.value ?? 'all');
   const values = [...byRoot.values()];
   const nums = values.filter((v) => /^[0-9]+$/.test(v)).map(Number);
@@ -52,17 +57,17 @@ export function closedSummary(lanes: readonly Lane[]): {readonly lanes: number; 
 }
 
 /** What the status line says the request asks for. */
-export function closedWhat(request: ClosedRequest, lanes: readonly Lane[]): string {
+export function closedWhat(request: ClosedRequest, lanes: readonly Lane[], facts?: RepoFacts): string {
   const {lanes: n, repos} = closedSummary(lanes);
-  if (request === 'configure') return `set the CLOSED limit (keep ${keepSeen(lanes).hint ?? 'all'} now)`;
+  if (request === 'configure') return `set the CLOSED limit (keep ${keepSeen(lanes, facts).hint ?? 'all'} now)`;
   return `remove ${request === 'remove-all' ? 'all' : 'some'} CLOSED lanes (${n} in ${repos} repositories)`;
 }
 
 /** The message: request, the click time (information only), the snapshot and the commands. */
-export function closedMessage(request: ClosedRequest, at: string, lanes: readonly Lane[]): string {
+export function closedMessage(request: ClosedRequest, at: string, lanes: readonly Lane[], facts?: RepoFacts): string {
   const hash = snapshotHash(snapshotLines(lanes));
   const {lanes: n, repos} = closedSummary(lanes);
-  const keep = keepSeen(lanes);
+  const keep = keepSeen(lanes, facts);
   return [
     'Closed lanes request v1',
     `request: ${request}`,

@@ -2,14 +2,16 @@
 // or graph-N that were live when the engine wrote the view), never from the CLOSED lanes, so it works
 // with 0 CLOSED lanes and skips a stopped orchestrator.
 
-import type {Lane, Orchestrator} from './types.js';
+import type {Lane, Orchestrator, RepoFacts} from './types.js';
 
 /**
  * The candidates in order: the orchestrator in the panel's own Herdr tab, then the owner of the
  * newest CLOSED lane (when it is live), then the others by name. Each name once.
  */
-export function closedTargets(lanes: readonly Lane[], panelTab: string): readonly string[] {
+export function closedTargets(lanes: readonly Lane[], panelTab: string, repos?: RepoFacts): readonly string[] {
+  // view-repos.json's list (also with no lane), then the copy on the lanes (an older engine)
   const live = new Map<string, Orchestrator>();
+  for (const o of repos?.orchestrators ?? []) if (!live.has(o.name)) live.set(o.name, o);
   for (const l of lanes) for (const o of l.orchestrators ?? []) if (!live.has(o.name)) live.set(o.name, o);
   const out: string[] = [];
   const add = (name: string | undefined): void => {

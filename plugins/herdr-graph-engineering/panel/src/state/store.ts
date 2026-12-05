@@ -106,7 +106,7 @@ export function createStore(
       const kept = reconcile(state.addressed, snap);
       if (kept !== state.addressed) set({...state, addressed: kept});
       // a refresh keeps an armed CLOSED button while it still acts (whatever the lane count), else disarms it
-      if (state.armed && !closedAvailable(snap.lanes, state.armed.button)) set({...state, armed: null});
+      if (state.armed && !closedAvailable(snap.lanes, state.armed.button, snap.repos)) set({...state, armed: null});
     },
   };
   return store;
