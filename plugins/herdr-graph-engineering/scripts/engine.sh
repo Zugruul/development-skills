@@ -27,6 +27,8 @@
 #       folder>/.tick-next); view.json is written either way. One process runs again for the requests
 #       made during its runs for at most that budget in all: past it the lock is released and the
 #       again flag goes to a waiting reader, else to a detached tick (status.sh and the timer alike).
+#       The budget covers the whole run across its repositories (a wait for a lock spends none):
+#       past it no repository step starts, and the repositories left go to one detached tick.
 #       A lane whose inputs did not change since its last full run (its lane file, the view, the
 #       GitHub facts cache, the HERDR_GRAPH_* settings, and no watched file newer than the last
 #       tick: the lane folder's other files, the git refs, the state and config folders) is skipped
@@ -1504,40 +1506,49 @@ build() { # repo: $VIEW for it (view_build's line 1) and $VIEW_REPOS, its reposi
     [ -n "$VIEW_REPOS" ] || VIEW_REPOS='{"view_version":1,"orchestrators":[],"repos":[]}'
 }
 
-tick_hand() { # repo: a detached tick that does not wait (an event) takes the again flag left
-    local hand=(tick --repo "$1")
+tick_hand() { # repo...: a detached tick that does not wait (an event) takes the again flag left, or
+    # the repositories a tick past its budget did not start
+    local hand=(tick) x
+    for x in "$@"; do hand+=(--repo "$x"); done
     [ -z "$lane" ] || hand+=(--lane "$lane")
     [ "$no_gh" -eq 0 ] || hand+=(--no-gh)
     (HERDR_GRAPH_EVENT=1 nohup bash "$HERE/engine.sh" ${hand[@]+"${hand[@]}"} >/dev/null 2>&1 &)
 }
 
 tick() {
-    local r d held
+    local r d w rest=()
+    # the budget covers the whole run, across its repositories and its runs again (TICK_T0)
+    TICK_T0=$SECONDS
     while IFS= read -r r; do
         [ -n "$r" ] || continue
+        # past the budget no repository step starts: the ones left go to one detached tick
+        if [ ${#rest[@]} -gt 0 ] || over_budget; then rest+=("$r"); continue; fi
         memo_repo "$r"
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
         # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
         if ! tick_request "$d"; then
+            w=$SECONDS
             { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ] && tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}"; } || continue
+            # the wait held no lock: it spends none of the budget
+            TICK_T0=$((TICK_T0 + SECONDS - w))
         fi
-        held=$SECONDS
         while :; do
             tick_run "$d"
             tick_repo "$r" "$d"
             # a reader runs once: a request made during its run goes to a detached tick that does
             # not wait (an event), so a steady stream of requests never holds the reader. Any other
-            # holder runs again for the requests made during its run, for at most the tick budget
-            # in all: past it the lock is released and the again flag goes to a waiting reader, else
+            # holder runs again for the requests made during its run, while the run's tick budget
+            # lasts: past it the lock is released and the again flag goes to a waiting reader, else
             # to a detached tick, so no process holds the lock run after run (status.sh, the timer)
-            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget "$held"; then
+            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget; then
                 ! tick_release "$d" || tick_waiter "$d" || tick_hand "$r"
                 break
             fi
             tick_finish "$d" || break
         done
     done < <(repo_list)
+    [ ${#rest[@]} -eq 0 ] || tick_hand "${rest[@]}"
 }
 
 # over_budget [T0]: 0 once HERDR_GRAPH_TICK_BUDGET seconds (60, at least 1) passed since T0 (default:
@@ -1580,8 +1591,9 @@ tick_repo() { # repo dir
     [ "$out" = /dev/stdout ] || tick_tmp "$out"
     # what the last tick saw: a lane whose inputs did not change is skipped (src/tickskip.sh)
     skip_init "$d"
-    # the budget counts from the run's start: the steps before and after the lanes take their share
-    TICK_T0=$SECONDS
+    # the budget counts from the run's start (tick): the steps before and after the lanes, and the
+    # repositories and runs before this one, take their share
+    : "${TICK_T0:=$SECONDS}"
     {
         migrate_dir "$d" "$r" >/dev/null
         old_resources "$r" "$d"
