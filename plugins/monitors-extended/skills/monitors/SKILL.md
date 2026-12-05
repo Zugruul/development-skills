@@ -1,0 +1,53 @@
+---
+name: monitors
+description: Ready-made monitor lanes for herdr-graph-engineering - health (the engine), panel-truth (the graph panel against its state) and perf (host and process performance). Lists the presets, shows one, and starts one with options. Use for '/monitors-extended:monitors', 'list the monitor presets', 'start the perf monitor', 'watch engine health', 'check the panel against the state'. Requires herdr-graph-engineering, jq, yq and git.
+---
+
+# Monitor presets
+
+A preset is a ready-made monitor lane: its targets, interval, until, probes, checks, finding rules and data streams. This skill never starts a lane itself. It renders a preset into a start request, and the orchestrator skill `herdr-graph-engineering:orchestrate` starts the lane with its own scripts. OpenCode names a skill without its plugin: there the orchestrator skill is `orchestrate`.
+
+Paths: `../../` is this plugin's folder. If this skill folder is a symlink (`install-skills.sh` links it), take `../../` from the real folder of the link, not from the link.
+
+## The argument
+
+The argument is `list`, `show NAME` or `start NAME [--lane L] [KEY=VALUE ...]`. Claude Code puts it in `$ARGUMENTS`. A client other than Claude Code leaves that placeholder as it is: then read the argument from the user's message. No argument: run `list`.
+
+## list and show
+
+```bash
+bash "../../scripts/preset.sh" list --repo "$(git rev-parse --show-toplevel)"
+bash "../../scripts/preset.sh" show NAME --repo "$(git rev-parse --show-toplevel)"
+```
+
+`list` prints one preset a line: name, source (`repo`, `user` or `plugin`) and summary. `show` prints where the file comes from and the file, with its options and their defaults. Both work without herdr-graph-engineering.
+
+## start
+
+1. **Dependencies.** Check `jq`, `yq` and `git`. Check that the orchestrator skill is in your skill list (`herdr-graph-engineering:orchestrate`; OpenCode: `orchestrate`). Look at the skill list, never at a folder path. When it is missing, print the install command and stop:
+   - Claude Code: `claude plugin install herdr-graph-engineering@development-skills` (it is installed with this plugin; a missing one means the install failed).
+   - Codex: `codex plugin add herdr-graph-engineering@development-skills`, then start a new chat.
+   - OpenCode: `./install-skills.sh opencode` in the marketplace checkout.
+2. **Render.** Pass each option as `--set KEY=VALUE`:
+
+   ```bash
+   bash "../../scripts/preset.sh" render NAME --repo "$(git rev-parse --show-toplevel)" [--lane L] [--set KEY=VALUE ...]
+   ```
+
+   It prints one JSON object: `lane`, `idea`, `inputs` (`targets`, `interval`, `until`), `probes` (the probes file text), `probes_file`, `streams` and `approvals`. A `REFUSED` line names the key and the rule (exit 2): show it to the user and ask for a new value. An interval is at most 45m.
+3. **The lane name.** Ask the orchestrator for its lane list (in the orchestrator chat: its lane list command; never run its scripts by path from here). When a lane that is not CLOSED has the name, propose the next free name `monitor-NAME-2`, `monitor-NAME-3`, ..., and let the user choose it or their own. Render again with `--lane` and the chosen name.
+4. **Health and the session monitor.** For `health`, when the session monitor of herdr-graph-engineering is on, warn the user: it reads the loop count, the lock age and the load too. Go on when the user wants both.
+5. **Confirm.** Show the user the lane name, targets, interval, until, every probe, the finding rules, the streams and the approvals. Ask once to confirm. Use AskUserQuestion in Claude Code, `request_user_input` in Codex where offered, `question` in OpenCode. Without a question tool, ask in plain text and wait for the answer.
+6. **Hand off.** First write the `probes` text to `probes_file`, the default probes file of the lane, so the probes exist before the first check. A path into this plugin's versioned folder breaks after an update. Then use `herdr-graph-engineering:orchestrate` (OpenCode: `orchestrate`) in this chat to start a monitor lane with `--pattern monitor` itself, never a pattern of its own (the engine knows a monitor lane only by the pattern monitor): the rendered `lane`, `idea` as the idea, and the inputs `targets`, `interval` and `until`.
+7. **Not the orchestrator chat.** Write the rendered JSON to a request file in the system temporary folder (`${TMPDIR:-/tmp}/monitor-preset-LANE.json`). Tell the user to start the orchestrator (`/herdr-graph-engineering:orchestrate`) and to give it that request file.
+8. **Approvals.** The orchestrator asks the user for each command in `approvals` and stores the user's words with `monitor.sh allow --cmd "COMMAND" --words "THEIR WORDS"` (for example `panel:`). This plugin never stores an approval itself. An unapproved probe has state `needs-approval` and does not stop the other probes.
+
+## The presets
+
+| Preset | Watches | Main options |
+| --- | --- | --- |
+| `health` | the herdr-graph engine of this repository: one loop, top-level ticks, the tick lock, the view age, load, orphans, zombies, the panel's memory | `interval` 15m, `ticks_max`, `lock_max_s`, `panel_rss_mb`, `panel_rise_mb` |
+| `panel-truth` | the graph panel's screen against `view.json`: every open lane once, in the right group, true counts, a fresh view | `interval` 30m, `view_max_min`; approval `panel:` |
+| `perf` | host and process performance of the processes you name: CPU, RSS, counts, load, memory, disk growth | `interval` 5m, `process_regex`, `all_users`, `cpu_pct`, `rss_mb`, `disk_paths` |
+
+Every option, its type and its default: `preset.sh show NAME`. A user adds a preset with a file in `<repo>/.herdr-graph/monitor-presets/` (the team's) or `${XDG_CONFIG_HOME:-~/.config}/herdr-graph/monitor-presets/` (their own); the README of this plugin gives the schema.

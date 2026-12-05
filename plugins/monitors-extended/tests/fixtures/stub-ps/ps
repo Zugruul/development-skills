@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# stub ps: prints the records of $PS_STUB_FILE (tab-separated: pid ppid stat etime pcpu pmem rss args)
+# in the columns that `-o a=,b=,...` asks for, in that order; every other option is ignored.
+cols=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in -o) cols="$2"; shift 2 ;; *) shift ;; esac
+done
+cols="$(printf '%s' "$cols" | tr -d '=')"
+[ -n "$cols" ] || cols="pid,ppid,stat,etime,pcpu,pmem,rss,args"
+while IFS=$'\t' read -r pid ppid stat etime pcpu pmem rss args; do
+    out=""
+    IFS=, read -r -a want <<<"$cols"
+    for c in "${want[@]}"; do
+        case "$c" in
+            pid) v="$pid" ;; ppid) v="$ppid" ;; stat) v="$stat" ;; etime) v="$etime" ;;
+            pcpu) v="$pcpu" ;; pmem) v="$pmem" ;; rss) v="$rss" ;; args) v="$args" ;; *) v="?" ;;
+        esac
+        out="${out:+$out }$v"
+    done
+    printf '%s\n' "$out"
+done <"${PS_STUB_FILE:?}"

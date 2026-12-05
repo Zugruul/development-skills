@@ -1,0 +1,106 @@
+# monitors-extended
+
+Ready-made monitor lanes for the `monitor` pattern of `herdr-graph-engineering`. A **preset** holds a monitor lane's targets, interval, until, probes, checks, finding rules and data streams. The first three presets:
+
+| Preset | Watches | Default interval |
+| --- | --- | --- |
+| `health` | the herdr-graph engine of this repository: one loop, top-level ticks, the tick lock, the view age, load, orphans, zombies, the graph panel's memory | 15m |
+| `panel-truth` | the graph panel's screen against `view.json`: every open lane once, in the right group, true counts, a fresh view | 30m |
+| `perf` | host and process performance of the processes you name: CPU, RSS, process counts, load, memory, zombies, disk growth | 5m |
+
+The plugin never copies the monitor pattern, its role or `monitor.sh`, and never calls a script of herdr-graph-engineering by path. Its skill renders a preset into a start request, and the orchestrator (`herdr-graph-engineering:orchestrate`) starts the lane with its own scripts. Every read still passes the read-only guard of `monitor.sh`.
+
+Needs: `herdr-graph-engineering`, `bash`, `jq`, `yq`, `git`.
+
+## Use
+
+`/monitors-extended:monitors list`, `show NAME`, or `start NAME [--lane L] [KEY=VALUE ...]`. For example `start perf process_regex=node cpu_pct=80`. The skill checks the options, proposes a free lane name (`monitor-perf-2` when `monitor-perf` is open), shows everything once to confirm, and hands the start to the orchestrator in the same chat. Outside the orchestrator chat it writes a request file for it.
+
+Nothing is tied to one machine: paths, the user name, the OS and the CPU count are filled in at render time, the panel is found at read time (`panel:`), and every threshold is an option.
+
+## Options
+
+`bash scripts/preset.sh show NAME` prints every option with its type, default and help. Types: `duration` (`30s`, `15m`, `2h`), `int`, `mb`, `regex` (an extended regular expression), `path-list` (paths separated by `:`), `time` (ISO-8601 UTC such as `YYYY-MM-DDTHH:MM:SSZ`, or `7d`, `12h` from the start), `bool`. A default `auto` is found at render time: the CPU count, 7 days from the start, herdr's plugin folder.
+
+`render` refuses, with a message that names the key and the rule:
+
+- an unknown key, or a value of the wrong type;
+- a value with a single quote, a newline or another control character (probe reads keep option values inside single quotes);
+- a `--lane` that is no lowercase slug of at most 24 characters;
+- an interval over 45m: the monitor stuck rule pings a monitor whose last check line is older than 60 min.
+
+`perf` notes: `all_users=true` reads every user's processes (`ps -e`); the default is the user who runs the lane. The own-line filter (`grep -v -e grep -e 'bash -c'`) also hides a watched process whose own command line starts with `bash -c`. On macOS the memory probe reads `vm_stat` only with `macos_mem=true` and the user's approval.
+
+## Add your own preset
+
+Put a file `NAME.yaml` in one of these folders. The first match wins:
+
+1. `<repo>/.herdr-graph/monitor-presets/` (the team's presets, committed)
+2. `${XDG_CONFIG_HOME:-~/.config}/herdr-graph/monitor-presets/` (your own)
+3. this plugin's `presets/`
+
+`preset.sh list` marks a preset that overrides a plugin preset. `preset.sh check FILE` checks the schema.
+
+| Field | What it holds |
+| --- | --- |
+| `name`, `lane` | the preset id and the default lane name (`monitor-NAME`), lowercase slugs |
+| `summary` | one line for `list` |
+| `options` | `key`, `default`, `type`, `help` |
+| `targets` | one or more `cmd:` reads, with no `;` (the monitor splits targets on it) |
+| `probes` | the monitor probe format (`name`, `read`, `parse`, `test`, `stage`, `every`, `limit`), plus `os: linux` or `os: macos` for a variant, `when: BOOL-OPTION` and `each: PATH-LIST-OPTION` (with `{n}` and `{path}`) |
+| `checks`, `findings` | the text the monitor agent follows at each check, and the finding rules in general words |
+| `streams` | `id`, `kind`, `title`, `unit`, `from`: the data streams the agent pushes (`monitor.sh push`) |
+| `approvals` | reads that need the user's approval once, as exact commands (a string, or `cmd` with `os` and `when`) |
+
+Placeholders in braces are filled at render time: `{user}`, `{gcd}` (the git common dir), `{repo}`, `{ps}` (`-u USER`, or `-e` with `all_users=true`) and every option key. Write a path placeholder inside single quotes (`'{gcd}/herdr-graph'`), so a path with a space stays one word. render refuses a repository path with a quote, a backslash or a control character.
+
+```yaml
+name: disk
+summary: The size of the build folder.
+lane: monitor-disk
+options:
+  - {key: interval, default: 15m, type: duration, help: wait between checks}
+  - {key: until, default: auto, type: time, help: end time}
+targets:
+  - "cmd: du -sk '{repo}/build' | cut -f1"
+probes:
+  - {name: build-size, read: "cmd: du -sk '{repo}/build' | cut -f1", stage: disk}
+checks: |
+  - build-size: the size in KB; growth of more than 1 GB a day is a finding.
+findings: |
+  - The build folder grows more than 1 GB a day (tier user).
+streams:
+  - {id: size, kind: line, title: Build folder, unit: KB, from: build-size}
+  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert for each finding}
+approvals: []
+```
+
+### Probe rules
+
+- **P1. A process read counts each real process once.** A `cmd:` read runs as `bash -c "<read>"`, so the `bash -c` line and each `grep` or `awk` of the pipe hold the read's own text. Use a field test in `awk` on the `args` fields, or `grep -v -e grep -e 'bash -c'`. A bash script forks subshells with its own `args`: a count keeps only top-level processes (in `awk`, keep `p[pid] = ppid` and count each pid whose ppid is not in `p`).
+- **P2. Every read passes the guard** (`monitor.sh guard --cmd "..."` prints `ALLOWED`), or is listed in `approvals`.
+- **P3. No `judge` on a read that `monitor.sh` runs** (`cmd:`, `file:`, `panel:`): it never runs such a read and stops the probes after it. An age, a difference or a growth that the agent computes uses a probe with no `parse` and no `test`. A test never does time arithmetic.
+- **P4. A read that may find nothing is no error.** Read the parent folder of a path that may be missing and filter it.
+- **P5. A read fits in its probe line**: 20 lines of evidence, 400 characters a line, 500 bytes of value. End a long read in `head -n N` (N at most 20), sorted first when the order matters, and `cut -c1-300`. A read that needs the whole text (the panel screen) uses `regex:` or `text:`, which see the whole text.
+
+Re-raise bars: a routed finding is raised again only when its value passes the last raised value plus the preset's bar, never for small rises.
+
+## Clients
+
+| | Claude Code | Codex | OpenCode |
+| --- | --- | --- | --- |
+| Install | `claude plugin install monitors-extended@development-skills`; it installs herdr-graph-engineering with it | `codex plugin add herdr-graph-engineering@development-skills`, then `codex plugin add monitors-extended@development-skills`: Codex does not install dependencies | a clone, then `./install-skills.sh opencode --global` (it links every plugin) |
+| Skill name | `monitors-extended:monitors` | `monitors-extended:monitors` | `monitors` |
+| Orchestrator skill | `herdr-graph-engineering:orchestrate` | the same | `orchestrate` |
+| Argument | `$ARGUMENTS` | read from the user's message | the same as Codex |
+| Question | AskUserQuestion | `request_user_input` where offered, else plain text | `question` |
+
+The plugin has no hooks, so it has no OpenCode plugin. When herdr-graph-engineering is missing, `list` and `show` still work; `start` prints the install command and stops.
+
+**Tested**: `tests/run-tests.sh` (hermetic: scratch HOME and XDG folders, a stub `ps`) and the repository's `.github/tests` section, which runs every rendered read through `monitor.sh guard` and each probes file whole through `monitor.sh probe` on a scratch monitor lane with a stub `herdr`. Not run: a real start from Claude Code, Codex or OpenCode.
+
+## Scripts
+
+| Script | What it does |
+| --- | --- |
+| `scripts/preset.sh list\|show\|check\|render` | Finds presets (repo, user, plugin), checks the schema, checks the options and renders the start request as JSON. Bash 3.2, `jq`, `yq`, `git`. |

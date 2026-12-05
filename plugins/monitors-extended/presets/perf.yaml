@@ -1,0 +1,91 @@
+# perf: host and process performance - CPU, memory, process counts, load and disk growth of the
+# processes you name. Placeholders in braces are filled by preset.sh render: {user} {gcd} {repo},
+# {ps} (-u USER, or -e with all_users=true) and every option key.
+name: perf
+summary: Host and process performance - CPU, RSS, process counts, load, memory, zombies and disk growth.
+lane: monitor-perf
+options:
+  - {key: interval, default: 5m, type: duration, help: wait between checks (at most 45m)}
+  - {key: until, default: auto, type: time, help: end time; auto is 7 days from the start}
+  - {key: process_regex, default: "herdr-graph-engineering|herdr ", type: regex, help: "which processes to watch; any ERE without a single quote"}
+  - {key: all_users, default: "false", type: bool, help: "true reads every user's processes (ps -e)"}
+  - {key: cpus, default: auto, type: int, help: load bar; auto is the CPU count}
+  - {key: cpu_pct, default: "50", type: int, help: per process CPU bar}
+  - {key: cpu_checks, default: "3", type: int, help: checks in a row above cpu_pct before a finding}
+  - {key: rss_mb, default: "500", type: mb, help: per process memory bar}
+  - {key: rss_rise_mb, default: "50", type: mb, help: re-raise bar for memory}
+  - {key: growth_checks, default: "6", type: int, help: checks in a row of growth before a finding}
+  - {key: user_procs_jump, default: "100", type: int, help: rise of user processes between two checks}
+  - {key: disk_paths, default: auto, type: path-list, help: "folders to track, separated by a colon; auto is herdr's plugin folder when it exists"}
+  - {key: disk_growth_mb_day, default: "500", type: mb, help: disk growth bar a day}
+  - {key: macos_mem, default: "false", type: bool, help: "macOS only: read vm_stat (needs your approval once)"}
+targets:
+  - "cmd: ps {ps} -o pid=,ppid=,etime=,pcpu=,pmem=,rss=,args= | grep -E -e '{process_regex}' | grep -v -e grep -e 'bash -c' | sort -k4 -nr | head -n 15 | cut -c1-300"
+probes:
+  - name: procs-cpu
+    read: "cmd: ps {ps} -o pid=,ppid=,etime=,pcpu=,pmem=,rss=,args= | grep -E -e '{process_regex}' | grep -v -e grep -e 'bash -c' | sort -k4 -nr | head -n 15 | cut -c1-300"
+    stage: procs
+  - name: procs-rss
+    read: "cmd: ps {ps} -o pid=,ppid=,etime=,pcpu=,pmem=,rss=,args= | grep -E -e '{process_regex}' | grep -v -e grep -e 'bash -c' | sort -k6 -nr | head -n 15 | cut -c1-300"
+    stage: procs
+  - name: proc-counts
+    read: "cmd: ps {ps} -o args= | grep -E -e '{process_regex}' | grep -v -e grep -e 'bash -c' | grep -oE '[A-Za-z0-9_.-]+[.](sh|mjs)( |$)' | sort | uniq -c | sort -nr | head -n 20"
+    stage: procs
+  - name: load1
+    os: linux
+    read: "cmd: cat /proc/loadavg"
+    parse: 'regex:^(\S+)'
+    test: "< {cpus}"
+    stage: host
+  - name: load1
+    os: macos
+    read: "cmd: uptime"
+    parse: 'regex:averages?: *([0-9.]+)'
+    test: "< {cpus}"
+    stage: host
+  - name: mem
+    os: linux
+    read: "cmd: free -m"
+    stage: host
+  - name: mem
+    os: macos
+    when: macos_mem
+    read: "cmd: vm_stat"
+    stage: host
+  - name: zombies
+    read: "cmd: ps -u {user} -o stat= | grep -c '^Z'"
+    test: "== 0"
+    stage: host
+  - name: user-procs
+    read: "cmd: ps -u {user} -o pid= | wc -l"
+    stage: host
+  - name: "disk-{n}"
+    each: disk_paths
+    read: "cmd: du -sk '{path}' | cut -f1"
+    stage: disk
+checks: |
+  Run monitor.sh probe on the probes file at each check. Probes with no test give their output; apply the option named here.
+  - procs-cpu: the 15 top CPU processes. Fold a child line (same args, its ppid a listed pid) into its parent first. A process above {cpu_pct} % for {cpu_checks} checks in a row is a finding.
+  - procs-rss: the 15 top RSS processes, folded the same way. RSS (KB) above {rss_mb} MB, or growing {growth_checks} checks in a row, is a finding.
+  - proc-counts: processes per script name. The counts hold subshells: compare trends, not absolute numbers. A count that grows {growth_checks} checks in a row is a finding.
+  - load1 below {cpus}; a finding only after 3 checks in a row above it while fewer than 2 gates run.
+  - user-procs: a rise of {user_procs_jump} or more since the last check is a finding.
+  - disk-N: the size in KB of each tracked folder; growth faster than {disk_growth_mb_day} MB a day is a finding.
+  - A process whose own command line starts with bash -c is hidden by the own-line filter.
+findings: |
+  - A process above {cpu_pct} % CPU for {cpu_checks} checks (tier user).
+  - RSS above {rss_mb} MB or growing {growth_checks} checks; raise it again only past the last raised value plus {rss_rise_mb} MB (tier user).
+  - Load above {cpus} for 3 checks while fewer than 2 gates run (tier user).
+  - The process count of one command growing, or zombies (tier safe).
+  - User processes up by {user_procs_jump} between two checks (tier user).
+  - A tracked folder growing faster than {disk_growth_mb_day} MB a day (tier user).
+streams:
+  - {id: rss, kind: line, title: Process memory, unit: MB, from: procs-rss; one series for each top process}
+  - {id: cpu, kind: line, title: Process CPU, unit: "%", from: procs-cpu; one series for each top process}
+  - {id: load, kind: line, title: Load and CPUs, unit: load, from: load1 and cpus as two series}
+  - {id: mem, kind: gauge, title: Host memory used, unit: MB, from: mem, needs: mem}
+  - {id: disk, kind: line, title: Folder sizes, unit: MB, from: disk-N; one series for each folder, needs: disk-1}
+  - {id: top-procs, kind: table, title: Top processes, unit: "", from: "procs-cpu as a table: pid, cpu, rss, command"}
+  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding}
+approvals:
+  - {cmd: vm_stat, os: macos, when: macos_mem}
