@@ -6,7 +6,7 @@
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 echo "== lint: frontmatter / scripts / patterns / roles / standalone =="
 
-for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-done auto-close force-close-lane auto-update auto-compact ignore-ci-gates settings definition-of-lane-done gate-policy session-monitor preferred-agents; do
+for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-done auto-close force-close-lane auto-update auto-compact ignore-ci-gates settings definition-of-lane-done gate-policy session-monitor preferred-agents ingest; do
     f="$PLUGIN/skills/$skill/SKILL.md"
     head="$(sed -n '2,/^---$/p' "$f" 2>/dev/null)"
     check "$skill: frontmatter name matches its directory" "name: $skill" "$head"
@@ -15,7 +15,16 @@ for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-d
     check_absent "$skill: description has no angle brackets (Codex rejects them)" "<" "$desc"
     check_absent "$skill: description has no closing angle brackets" ">" "$desc"
 done
-check_rc "every skill directory is covered above" 17 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
+check_rc "every skill directory is covered above" 18 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
+ig="$(cat "$PLUGIN/skills/ingest/SKILL.md" 2>/dev/null)"
+check "ingest: starts a lane through ingest.sh new" 'bash "../../scripts/ingest.sh" new' "$ig"
+check "ingest: renders a preset of monitors-extended when it is installed" "preset.sh ingest-render" "$ig"
+check "ingest: asks once to confirm before it starts a lane" "Ask once to confirm" "$ig"
+check "ingest: the gate is the user's approved command" "approved gate" "$ig"
+check "ingest: credentials only from the environment or a connector" "never in a file" "$ig"
+check "ingest: writeback stays off" "writeback" "$ig"
+check "ingest: mode propose by default" "mode propose" "$ig"
+check "ingest: the panel's INGESTION section" "INGESTION" "$ig"
 check "orchestrate: checks it is inside Herdr first" 'bash "../../scripts/check.sh"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
 py="$(find "$PLUGIN" -name '*.py' -not -path '*/node_modules/*' | sed "s#^$PLUGIN/##")"  # panel/node_modules is never committed (the bundle is); a package there may carry Python
