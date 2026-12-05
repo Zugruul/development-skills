@@ -18,9 +18,16 @@ for k in claude codex; do printf '#!/bin/sh\nexit 0\n' >"$X_BIN/$k"; chmod +x "$
 printf '#!/bin/sh\necho "              total        used        free"\necho "Mem:          15000        6000        9000"\n' >"$X_BIN/free"
 printf '#!/bin/sh\necho "10:00  up 1 day, load averages: 1.50 1.40 1.30"\n' >"$X_BIN/uptime"
 chmod +x "$X_BIN/free" "$X_BIN/uptime"
+# the tools the monitor-system-metrics reads need, found only here (HERDR_PRESET_TOOL_PATH), and the
+# files of its temperature glob (HERDR_PRESET_ROOT)
+mkdir -p "$X_TMP/tools" "$X_TMP/root/sys/class/thermal/thermal_zone0"
+for k in sensors vm_stat pmset powershell.exe; do printf '#!/bin/sh\necho 1\n' >"$X_TMP/tools/$k"; chmod +x "$X_TMP/tools/$k"; done
+printf 'acpitz\n' >"$X_TMP/root/sys/class/thermal/thermal_zone0/type"
+printf '42000\n' >"$X_TMP/root/sys/class/thermal/thermal_zone0/temp"
 X_ENV=(env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK HOME="$X_TMP/home" XDG_CONFIG_HOME="$X_TMP/config"
     XDG_STATE_HOME="$X_TMP/state" XDG_CACHE_HOME="$X_TMP/cache" PATH="$X_BIN:$X_HG/tests/fixtures/stub-herdr:$PATH"
-    HERDR_STUB_DIR="$X_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_PRESET_NOW=1796083200)
+    HERDR_STUB_DIR="$X_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_PRESET_NOW=1796083200
+    HERDR_PRESET_TOOL_PATH="$X_TMP/tools" HERDR_PRESET_ROOT="$X_TMP/root")
 xp() { (cd "$X_REPO" && "${X_ENV[@]}" bash "$X_ME/scripts/preset.sh" "$@"); }
 xh() { local s="$1"; shift; (cd "$X_REPO" && "${X_ENV[@]}" PS_STUB_FILE="$X_TMP/ps.tsv" bash "$X_HG/scripts/$s.sh" "$@"); }
 printf '{"agents": {}}' >"$X_TMP/state.json"
@@ -41,9 +48,14 @@ x_guard() { # LABEL RENDER-JSON
     done < <(jq -r '.inputs.targets' <<<"$j"; jq -r '.probes' <<<"$j" | yq -r '.probes[].read')
 }
 for os in linux macos; do
-    for p in health panel-truth perf; do x_guard "$p ($os)" "$(xp render "$p" --os "$os")"; done
-    x_guard "perf ($os, edges)" "$(xp render perf --os "$os" --set 'process_regex=a\b"c|x y' --set all_users=true --set interval=45m --set macos_mem=true --set "disk_paths=$X_TMP/a b")"
-    x_guard "perf ($os, a regex that starts with -)" "$(xp render perf --os "$os" --set 'process_regex=-x')"
+    for p in plugin-health plugin-panel-truth plugin-perf; do x_guard "$p ($os)" "$(xp render "$p" --os "$os")"; done
+    x_guard "plugin-perf ($os, edges)" "$(xp render plugin-perf --os "$os" --set 'process_regex=a\b"c|x y' --set all_users=true --set interval=45m --set macos_mem=true --set "disk_paths=$X_TMP/a b")"
+    x_guard "plugin-perf ($os, a regex that starts with -)" "$(xp render plugin-perf --os "$os" --set 'process_regex=-x')"
+done
+for os in linux macos wsl windows; do
+    x_guard "monitor-system-metrics ($os)" "$(xp render monitor-system-metrics --os "$os")"
+    x_guard "monitor-system-metrics ($os, edges)" "$(xp render monitor-system-metrics --os "$os" --set 'skip_fs=a\b"c|x y' --set interval=45m)"
+    x_guard "monitor-system-metrics ($os, windows_host=false)" "$(xp render monitor-system-metrics --os "$os" --set windows_host=false)"
 done
 
 # P4: each rendered probes file, whole, through monitor.sh probe on a scratch monitor lane, in a
@@ -63,8 +75,9 @@ x_p4() { # REPO PRESET...
     mkdir -p "$top/.git/herdr-graph" && printf '[{"lane": "a", "state": "monitoring", "status": "open", "attention": []}]' >"$top/.git/herdr-graph/view.json"
     for p in "$@"; do
         case "$p" in
-            health) args=(--set cpus=1000) ;;
-            perf) args=(--set cpus=1000 --set "disk_paths=$X_TMP/a b") ;;
+            plugin-health) args=(--set cpus=1000) ;;
+            plugin-perf) args=(--set cpus=1000 --set "disk_paths=$X_TMP/a b") ;;
+            monitor-system-metrics) args=(--set cpus=1000 --set mem_pct=101) ;;
             *) args=() ;;
         esac
         j="$( (cd "$r" && "${X_ENV[@]}" bash "$X_ME/scripts/preset.sh" render "$p" --os linux ${args[@]+"${args[@]}"}) )"
@@ -83,18 +96,18 @@ x_p4() { # REPO PRESET...
         check_rc "P4 $p ($r): no probe with a test fails on a healthy host" 0 "$(grep '"test"' <<<"$out" | grep -c '"state":"fail"')"
         [ "$rc" = 2 ] && check_rc "P4 $p ($r): no exit 2" 0 "$rc"
         case "$p" in
-            health)
-                check "P4 health: a free tick lock is ok and empty" '"state":"ok"' "$(grep '"probe":"tick-lock"' <<<"$out")"
-                check "P4 health: one top-level loop" '"value":"1"' "$(grep '"probe":"engine-loops"' <<<"$out")"
-                check "P4 health: one tick of this repository" '"value":"1"' "$(grep '"probe":"engine-ticks"' <<<"$out")"
-                check "P4 health: the healthy loop is no orphan" '"value":""' "$(grep '"probe":"orphans"' <<<"$out")"
+            plugin-health)
+                check "P4 plugin-health: a free tick lock is ok and empty" '"state":"ok"' "$(grep '"probe":"tick-lock"' <<<"$out")"
+                check "P4 plugin-health: one top-level loop" '"value":"1"' "$(grep '"probe":"engine-loops"' <<<"$out")"
+                check "P4 plugin-health: one tick of this repository" '"value":"1"' "$(grep '"probe":"engine-ticks"' <<<"$out")"
+                check "P4 plugin-health: the healthy loop is no orphan" '"value":""' "$(grep '"probe":"orphans"' <<<"$out")"
                 printf '810\t4242\tS\t03:00\t0.5\t0.1\t600\tbash /opt/p/herdr-graph-engineering/scripts/gate.sh --repo /r --lane gone --node tests --detach\n' >>"$X_TMP/ps.tsv"
                 o="$(xh monitor probe --monitor "$lane" --repo "$r" --name orphans-adhoc --read "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "orphans") | .read')" 2>&1)"
-                check "P4 health: a gate whose parent is no engine process is listed" "--lane gone" "$o" ;;
-            panel-truth)
-                check "P4 panel-truth: an unapproved panel: probe needs approval" '"state":"needs-approval"' "$(grep '"probe":"panel-age"' <<<"$out")"
-                check "P4 panel-truth: the probes after it still run" '"probe":"view-age"' "$out"
-                check "P4 panel-truth: view-lanes lists an open lane with its stuck mark" 'monitor-health monitoring stuck=' "$(grep '"probe":"view-lanes"' <<<"$out")"
+                check "P4 plugin-health: a gate whose parent is no engine process is listed" "--lane gone" "$o" ;;
+            plugin-panel-truth)
+                check "P4 plugin-panel-truth: an unapproved panel: probe needs approval" '"state":"needs-approval"' "$(grep '"probe":"panel-age"' <<<"$out")"
+                check "P4 plugin-panel-truth: the probes after it still run" '"probe":"view-age"' "$out"
+                check "P4 plugin-panel-truth: view-lanes lists an open lane with its stuck mark" 'monitor-plugin-health monitoring stuck=' "$(grep '"probe":"view-lanes"' <<<"$out")"
                 [ "$r" = "$X_REPO" ] || continue
                 # approved: the whole screen of a tall panel, read with regex:
                 jq -cn '{agents: {}, pane_list: [{pane_id: "w8:p6", tab_id: "w8:t1", cwd: "/x/plugins/herdr-graph-engineering", terminal_title_stripped: "herdr-graph-panel", viewport_rows: 88}],
@@ -102,20 +115,24 @@ x_p4() { # REPO PRESET...
                 xh monitor allow --repo "$r" --cmd "panel:" --words "yes, read the graph panel" >/dev/null 2>&1
                 # ad hoc, as the checks text says: the preset's own parse, each with its own --name (one name shares one cached line)
                 out="$(xh monitor probe --monitor "$lane" --repo "$r" --name panel-age-adhoc --read "panel:" --parse "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "panel-age") | .parse')" 2>&1)"
-                check "P4 panel-truth: approved, panel-age reads the top row of a tall panel" '"value":"view 10:05 · facts 2m"' "$out"
+                check "P4 plugin-panel-truth: approved, panel-age reads the top row of a tall panel" '"value":"view 10:05 · facts 2m"' "$out"
                 out="$(xh monitor probe --monitor "$lane" --repo "$r" --name panel-group-monitoring --read "panel:" --parse "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "panel-groups") | .parse')" 2>&1)"
-                check "P4 panel-truth: approved, panel-groups reads a group header" '"value":"MONITORING 3"' "$out" ;;
-            perf)
-                check "P4 perf: the disk probe runs" '"probe":"disk-1"' "$out"
-                check "P4 perf: procs-cpu lists the processes" "panel.mjs" "$(grep '"probe":"procs-cpu"' <<<"$out")" ;;
+                check "P4 plugin-panel-truth: approved, panel-groups reads a group header" '"value":"MONITORING 3"' "$out" ;;
+            plugin-perf)
+                check "P4 plugin-perf: the disk probe runs" '"probe":"disk-1"' "$out"
+                check "P4 plugin-perf: procs-cpu lists the processes" "panel.mjs" "$(grep '"probe":"procs-cpu"' <<<"$out")" ;;
+            monitor-system-metrics)
+                check "P4 monitor-system-metrics: temps reads the thermal zone" "thermal_zone0 acpitz temp=42" "$(grep '"probe":"temps"' <<<"$out")"
+                check "P4 monitor-system-metrics: sensors waits for its approval" '"state":"needs-approval"' "$(grep '"probe":"sensors"' <<<"$out")"
+                check "P4 monitor-system-metrics: disk lists a mount with its used share" ' KB used of ' "$(grep '"probe":"disk"' <<<"$out")" ;;
         esac
     done
 }
 if [ "$(uname -s)" = Linux ]; then
-    x_p4 "$X_REPO" health panel-truth perf
+    x_p4 "$X_REPO" plugin-health plugin-panel-truth plugin-perf monitor-system-metrics
     X_SP="$X_TMP/my repo"
     git init -q -b main "$X_SP" && git -C "$X_SP" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-    x_p4 "$X_SP" health panel-truth
+    x_p4 "$X_SP" plugin-health plugin-panel-truth
 else
     echo "skip P4 whole-file runs: they read /proc and GNU ls (Linux only)"
 fi

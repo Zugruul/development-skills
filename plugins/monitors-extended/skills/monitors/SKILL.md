@@ -1,6 +1,6 @@
 ---
 name: monitors
-description: Ready-made monitor lanes for herdr-graph-engineering - health (the engine), panel-truth (the graph panel against its state) and perf (host and process performance). Lists the presets, shows one, and starts one with options. Use for '/monitors-extended:monitors', 'list the monitor presets', 'start the perf monitor', 'watch engine health', 'check the panel against the state'. Requires herdr-graph-engineering, jq, yq and git.
+description: Ready-made monitor lanes for herdr-graph-engineering - plugin-health (the engine), plugin-panel-truth (the graph panel against its state), plugin-perf (host and process performance) and monitor-system-metrics (host CPU, memory, disk, load and temperatures on Linux, macOS, WSL and Windows). Lists the presets, shows one, and starts one with options. Use for '/monitors-extended:monitors', 'list the monitor presets', 'start the plugin-perf monitor', 'watch engine health', 'check the panel against the state', 'watch the system metrics'. Requires herdr-graph-engineering, jq, yq and git.
 ---
 
 # Monitor presets
@@ -36,7 +36,7 @@ bash "../../scripts/preset.sh" show NAME --repo "$(git rev-parse --show-toplevel
 
    It prints one JSON object: `lane`, `idea`, `inputs` (`targets`, `interval`, `until`), `probes` (the probes file text), `probes_file`, `streams` and `approvals`. A `REFUSED` line names the key and the rule (exit 2): show it to the user and ask for a new value. An interval is at most 45m.
 3. **The lane name.** Ask the orchestrator for its lane list (in the orchestrator chat: its lane list command; never run its scripts by path from here). When a lane that is not CLOSED has the name, propose the next free name `monitor-NAME-2`, `monitor-NAME-3`, ..., and let the user choose it or their own. Render again with `--lane` and the chosen name.
-4. **Health and the session monitor.** For `health`, when the session monitor of herdr-graph-engineering is on, warn the user: it reads the loop count, the lock age and the load too. Go on when the user wants both.
+4. **Health and the session monitor.** For `plugin-health`, when the session monitor of herdr-graph-engineering is on, warn the user: it reads the loop count, the lock age and the load too. Go on when the user wants both.
 5. **Confirm.** Show the user the lane name, targets, interval, until, every probe, the finding rules, the streams and the approvals. Ask once to confirm. Use AskUserQuestion in Claude Code, `request_user_input` in Codex where offered, `question` in OpenCode. Without a question tool, ask in plain text and wait for the answer.
 6. **Hand off.** First write the `probes` text to `probes_file`, the default probes file of the lane, so the probes exist before the first check. A path into this plugin's versioned folder breaks after an update. Then use `herdr-graph-engineering:orchestrate` (OpenCode: `orchestrate`) in this chat to start a monitor lane with `--pattern monitor` itself, never a pattern of its own (the engine knows a monitor lane only by the pattern monitor): the rendered `lane`, `idea` as the idea, and the inputs `targets`, `interval` and `until`.
 7. **Not the orchestrator chat.** Write the rendered JSON to a request file in the system temporary folder (`${TMPDIR:-/tmp}/monitor-preset-LANE.json`). Tell the user to start the orchestrator (`/herdr-graph-engineering:orchestrate`) and to give it that request file.
@@ -46,8 +46,9 @@ bash "../../scripts/preset.sh" show NAME --repo "$(git rev-parse --show-toplevel
 
 | Preset | Watches | Main options |
 | --- | --- | --- |
-| `health` | the herdr-graph engine of this repository: one loop, top-level ticks, the tick lock, the view age, load, orphans, zombies, the panel's memory | `interval` 15m, `ticks_max`, `lock_max_s`, `panel_rss_mb`, `panel_rise_mb` |
-| `panel-truth` | the graph panel's screen against `view.json`: every open lane once, in the right group, true counts, a fresh view | `interval` 30m, `view_max_min`; approval `panel:` |
-| `perf` | host and process performance of the processes you name: CPU, RSS, counts, load, memory, disk growth | `interval` 5m, `process_regex`, `all_users`, `cpu_pct`, `rss_mb`, `disk_paths` |
+| `plugin-health` | the herdr-graph engine of this repository: one loop, top-level ticks, the tick lock, the view age, load, orphans, zombies, the panel's memory | `interval` 15m, `ticks_max`, `lock_max_s`, `panel_rss_mb`, `panel_rise_mb` |
+| `plugin-panel-truth` | the graph panel's screen against `view.json`: every open lane once, in the right group, true counts, a fresh view | `interval` 30m, `view_max_min`; approval `panel:` |
+| `plugin-perf` | host and process performance of the processes you name: CPU, RSS, counts, load, memory, disk growth | `interval` 5m, `process_regex`, `all_users`, `cpu_pct`, `rss_mb`, `disk_paths` |
+| `monitor-system-metrics` | host metrics on Linux, macOS, WSL (with its Windows host) and Windows: CPU, memory, disk per mount, load, temperatures; n/a where a platform has no such metric | `interval` 5m, `cpu_pct`, `mem_pct`, `disk_pct`, `temp_c`, `windows_host`; approvals for `sensors`, `vm_stat`, `pmset` and the `powershell.exe` reads, only for the tools that are installed |
 
 Every option, its type and its default: `preset.sh show NAME`. A user adds a preset with a file in `<repo>/.herdr-graph/monitor-presets/` (the team's) or `${XDG_CONFIG_HOME:-~/.config}/herdr-graph/monitor-presets/` (their own); the README of this plugin gives the schema.
