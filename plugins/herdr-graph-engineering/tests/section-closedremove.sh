@@ -90,3 +90,142 @@ check "restored and closed again: the last close" "2026-11-05T10:00:00Z" "$(jq -
 yq -i '.history |= map(select(test(" lane closed") | not))' "$KDA/closed/when.yaml"
 kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
 check "no close line: an empty close time" '""' "$(jq -c '.[] | select(.lane == "when") | .closed' "$KDA/view.json")"
+
+echo "== closedremove: the snapshot hash =="
+SNAP="$FIX/closed-snapshot"
+khash() { bash -c '. "$1/src/common.sh"; snapshot_hash' _ "$SC"; }
+check_eq "the shared fixture gives its hash" "$(cat "$SNAP/hash.txt")" "$(khash <"$SNAP/lines.txt")"
+check_eq "the lines are sorted bytewise first" "$(cat "$SNAP/hash.txt")" "$(LC_ALL=C sort -r "$SNAP/lines.txt" | khash)"
+check_eq "the empty set has the hash of the empty string" "$(cat "$SNAP/empty.txt")" "$(khash </dev/null)"
+
+echo "== closedremove: lane.sh clear-closed =="
+# a fresh pair of repositories: repo A c1 (oldest) c2 c3, repo B d1, and an open lane in A
+for r in "$KA" "$KB"; do rm -rf "${r:?}/.git/herdr-graph"; done
+kclose "$KA" c2 2026-11-02T10:00:00Z
+kclose "$KA" c1 2026-11-01T10:00:00Z
+kclose "$KA" c3 2026-11-03T10:00:00Z
+kclose "$KB" d1 2026-11-01T12:00:00Z
+kg lane new --repo "$KA" --lane live --pattern investigate --idea open >/dev/null
+klines() { # the canonical lines of the closed lanes named: repo:lane ...
+    local x
+    for x in "$@"; do printf '%s\t%s\t%s\n' "${x%%:*}" "${x#*:}" "$(kid "${x%%:*}" "${x#*:}")"; done
+}
+kcc() { kg lane clear-closed "$@"; }
+out="$(kcc --every-repo --list)"
+check_eq "--list: every closed lane, oldest first, with its close id" \
+    "$(printf '2026-11-01T10:00:00Z\t%s\tc1\t%s\tinvestigate\t\n2026-11-01T12:00:00Z\t%s\td1\t%s\tinvestigate\t\n2026-11-02T10:00:00Z\t%s\tc2\t%s\tinvestigate\t\n2026-11-03T10:00:00Z\t%s\tc3\t%s\tinvestigate\t' "$KA" "$(kid "$KA" c1)" "$KB" "$(kid "$KB" d1)" "$KA" "$(kid "$KA" c2)" "$KA" "$(kid "$KA" c3)")" "$out"
+check_absent "--list never names an open lane" "live" "$out"
+hall="$(klines "$KA:c1" "$KA:c2" "$KA:c3" "$KB:d1" | khash)"
+out="$(kcc --every-repo --all --dry-run)"
+check "a dry run names each lane" "WOULD CLEAR $KA c1" "$out"
+check "per repository" "REPO $KA 3" "$out"
+check "and the other one" "REPO $KB 1" "$out"
+check "the total and the hash of the selection" "TOTAL 4 SNAPSHOT $hall" "$out"
+check "a dry run moves nothing" "4" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml | wc -l | tr -d ' ')"
+out="$(kcc --every-repo --oldest 2 --dry-run)"
+check "--oldest N: one list over all repositories" "TOTAL 2 SNAPSHOT $(klines "$KA:c1" "$KB:d1" | khash)" "$out"
+out="$(kcc --every-repo --keep 1 --dry-run)"
+check "--keep N: per repository, all but its N newest" "TOTAL 2 SNAPSHOT $(klines "$KA:c1" "$KA:c2" | khash)" "$out"
+check "--keep: a repository at the limit loses none" "REPO $KB 0" "$out"
+out="$(kcc --repo "$KA" --oldest 1 --dry-run)"
+check "--repo R --oldest N: of that repository" "TOTAL 1 SNAPSHOT $(klines "$KA:c1" | khash)" "$out"
+yq -i '(.history[] | select(test(" lane closed"))) |= sub("^[^ ]+"; "'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'")' "$KDA/closed/c3.yaml"
+out="$(kcc --every-repo --older-than 7 --dry-run)"
+check "--older-than DAYS: by the close time" "TOTAL 3 SNAPSHOT $(klines "$KA:c1" "$KA:c2" "$KB:d1" | khash)" "$out"
+out="$(kcc --repo "$KA" --lanes c2,live,nope --dry-run)"
+check "--lanes: a lane that is not closed is skipped" "SKIP live not closed" "$out"
+check "and one that does not exist" "SKIP nope not closed" "$out"
+check "the closed one is selected" "TOTAL 1 SNAPSHOT $(klines "$KA:c2" | khash)" "$out"
+check_rc "--lanes needs --repo" 2 "$(kcc --every-repo --lanes c2 --dry-run >/dev/null 2>&1; echo $?)"
+check_rc "a selector is needed" 2 "$(kcc --every-repo --dry-run >/dev/null 2>&1; echo $?)"
+check_rc "--repo or --every-repo is needed" 2 "$(kcc --all --dry-run >/dev/null 2>&1; echo $?)"
+check_rc "a count must be a number" 2 "$(kcc --every-repo --oldest x --dry-run >/dev/null 2>&1; echo $?)"
+
+# a wrong hash: nothing moves, the counts now are printed
+out="$(kcc --every-repo --all --expect-snapshot 0000 2>&1)"; rc=$?
+check_rc "another hash: exit 6" 6 "$rc"
+check "it says so, with the counts now" "SNAPSHOT DIFFERS" "$out"
+check "and the total now" "TOTAL 4 SNAPSHOT $hall" "$out"
+check "nothing was cleared" "4" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml | wc -l | tr -d ' ')"
+check "no lock is left" "none" "$(ls -d "$KDA/.lock" "$KDB/.lock" 2>/dev/null || echo none)"
+# a lane with no close id: a hash cannot bind it
+yq -i 'del(.close_id)' "$KDB/closed/d1.yaml"
+out="$(kcc --every-repo --all --dry-run)"
+check "a dry run says the hash cannot be built" "SNAPSHOT none (1 lanes have no close id)" "$out"
+out="$(kcc --every-repo --all --expect-snapshot "$hall" 2>&1)"; rc=$?
+check_rc "--expect-snapshot with a lane with no close id: exit 6" 6 "$rc"
+check "it names the lane" "NO CLOSE ID $KB d1" "$out"
+check "nothing was cleared" "4" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml | wc -l | tr -d ' ')"
+out="$(kcc --repo "$KB" --keep 5 --dry-run)"
+check "a run with no hash (the engine's keep) needs no id" "TOTAL 0" "$out"
+kg lane migrate --repo "$KB" --lane d1 --closed >/dev/null
+hall="$(klines "$KA:c1" "$KA:c2" "$KA:c3" "$KB:d1" | khash)"
+
+# a lane replaced by a file of the same name and the same close second: a new close id, another hash
+cp "$KDA/closed/c2.yaml" "$K_TMP/c2.keep"
+yq -i '.close_id = "2026-11-02T10:00:00Z-ffffffffffffffff"' "$KDA/closed/c2.yaml"
+check_rc "a replaced lane with the same close time: another hash" 6 "$(kcc --every-repo --all --expect-snapshot "$hall" >/dev/null 2>&1; echo $?)"
+yq -i '.history |= map(select(test(" lane closed") | not))' "$KDA/closed/c2.yaml"
+check_rc "and with an empty close time" 6 "$(kcc --every-repo --all --expect-snapshot "$hall" >/dev/null 2>&1; echo $?)"
+cp "$K_TMP/c2.keep" "$KDA/closed/c2.yaml"
+# equal counts, other lanes: A loses c3, B gains d2
+kg lane clear --repo "$KA" --lane c3 >/dev/null
+kclose "$KB" d2 2026-11-04T10:00:00Z
+out="$(kcc --every-repo --all --expect-snapshot "$hall" 2>&1)"; rc=$?
+check_rc "equal counts, other lanes: exit 6" 6 "$rc"
+check "the total is the same, the hash is not" "TOTAL 4 SNAPSHOT $(klines "$KA:c1" "$KA:c2" "$KB:d1" "$KB:d2" | khash)" "$out"
+check "nothing was cleared" "4" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml | wc -l | tr -d ' ')"
+
+# a lock that is busy: nothing cleared, every lock taken is given back
+hnow="$(klines "$KA:c1" "$KA:c2" "$KB:d1" "$KB:d2" | khash)"
+sleep 60 & kholder=$!
+mkdir "$KDB/.lock" && printf '%s\n' "$kholder" >"$KDB/.lock/pid"
+first="$(printf '%s\n%s\n' "$KDA" "$KDB" | LC_ALL=C sort | head -1)"
+out="$(HERDR_GRAPH_CLEAR_LOCK_WAIT=1 kcc --every-repo --all --expect-snapshot "$hnow" 2>&1)"; rc=$?
+check_rc "a lock held past the wait: exit 6" 6 "$rc"
+check "it names the repository" "LOCK BUSY $KB" "$out"
+check "nothing was cleared" "4" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml | wc -l | tr -d ' ')"
+[ "$first" = "$KDA" ] && check "the lock it took is given back" "none" "$(ls -d "$KDA/.lock" 2>/dev/null || echo none)"
+kill "$kholder" 2>/dev/null; wait "$kholder" 2>/dev/null
+rm -rf "${KDB:?}/.lock"
+
+# the same hash: exactly those lanes are cleared
+out="$(kcc --every-repo --all --expect-snapshot "$hnow")"; rc=$?
+check_rc "the same hash: exit 0" 0 "$rc"
+check "each lane is cleared" "CLEARED $KB d2 $KDB/closed/cleared/d2.yaml" "$out"
+check "the total" "TOTAL 4 SNAPSHOT $hnow" "$out"
+check "closed/ is empty" "0" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml 2>/dev/null | wc -l | tr -d ' ')"
+check "a cleared file says how" "cleared by clear-closed" "$(yq -r '.history[-1]' "$KDB/closed/cleared/d2.yaml")"
+check "and keeps its close id" "ok" "$([ -n "$(yq -r '.close_id // ""' "$KDB/closed/cleared/d2.yaml")" ] && echo ok || echo none)"
+check "the open lane stays" "1" "$([ -f "$KDA/live.yaml" ] && echo 1 || echo 0)"
+check "a name cleared before gets the next number" "1" "$(ls "$KDA"/closed/cleared/c3*.yaml | wc -l | tr -d ' ')"
+
+# two runs at once on the same repositories: both finish, one after the other
+kclose "$KA" e1 2026-11-01T10:00:00Z; kclose "$KA" e2 2026-11-02T10:00:00Z; kclose "$KA" e3 2026-11-03T10:00:00Z
+kclose "$KB" f1 2026-11-01T10:00:00Z; kclose "$KB" f2 2026-11-02T10:00:00Z
+kcc --every-repo --keep 1 >"$K_TMP/run1" 2>&1 & k1=$!
+kcc --every-repo --keep 1 >"$K_TMP/run2" 2>&1 & k2=$!
+wait "$k1"; r1=$?; wait "$k2"; r2=$?
+check "two runs at once both finish" "0 0" "$r1 $r2"
+check "each repository keeps its newest" "e3 f2" "$(cd "$KDA/closed" && ls *.yaml | sed 's/.yaml//') $(cd "$KDB/closed" && ls *.yaml | sed 's/.yaml//')"
+check "three lanes were cleared in all" "3" "$(cat "$K_TMP/run1" "$K_TMP/run2" | grep -c '^CLEARED')"
+
+# the counts of one list over all repositories and of a limit per repository
+for r in "$KA" "$KB"; do rm -rf "${r:?}/.git/herdr-graph/closed"; done
+kclose "$KA" tpl 2026-01-01T00:00:00Z
+kclose "$KB" b1 2026-06-01T00:00:00Z
+for i in $(seq 1 201); do
+    t="$(printf '2026-0%d-%02dT00:00:%02dZ' $((i / 60 % 5 + 1)) $((i % 28 + 1)) $((i % 60)))"
+    yq ".lane = \"m$i\" | .close_id = \"$t-$(printf '%016x' "$i")\" | (.history[] | select(test(\" lane closed\"))) |= sub(\"^[^ ]+\"; \"$t\")" "$KDA/closed/tpl.yaml" >"$KDA/closed/m$i.yaml"
+done
+rm -f "$KDA/closed/tpl.yaml"
+out="$(kcc --every-repo --oldest 177 --dry-run)"
+check "201 and 1: the oldest 177 of all" "TOTAL 177 " "$out"
+check "all from A" "REPO $KA 177" "$out"
+check "none from B" "REPO $KB 0" "$out"
+out="$(kcc --every-repo --keep 25 --dry-run)"
+check "201 and 1: keep 25 per repository" "TOTAL 176 " "$out"
+dry="$(printf '%s\n' "$out" | grep -E '^(REPO|TOTAL)')"
+out="$(kcc --every-repo --keep 25)"
+check_eq "the real clear prints the dry run's counts" "$dry" "$(printf '%s\n' "$out" | grep -E '^(REPO|TOTAL)')"
+check "26 stay" "26" "$(ls "$KDA"/closed/*.yaml "$KDB"/closed/*.yaml | wc -l | tr -d ' ')"
