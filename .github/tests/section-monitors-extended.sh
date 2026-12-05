@@ -94,7 +94,7 @@ x_p4() { # REPO PRESET...
             panel-truth)
                 check "P4 panel-truth: an unapproved panel: probe needs approval" '"state":"needs-approval"' "$(grep '"probe":"panel-age"' <<<"$out")"
                 check "P4 panel-truth: the probes after it still run" '"probe":"view-age"' "$out"
-                check "P4 panel-truth: view-lanes lists the open lane" '"value":"a monitoring stuck= "' "$(grep '"probe":"view-lanes"' <<<"$out")"
+                check "P4 panel-truth: view-lanes lists an open lane with its stuck mark" 'monitor-health monitoring stuck=' "$(grep '"probe":"view-lanes"' <<<"$out")"
                 [ "$r" = "$X_REPO" ] || continue
                 # approved: the whole screen of a tall panel, read with regex:
                 jq -cn '{agents: {}, pane_list: [{pane_id: "w8:p6", tab_id: "w8:t1", cwd: "/x/plugins/herdr-graph-engineering", terminal_title_stripped: "herdr-graph-panel", viewport_rows: 88}],

@@ -20,16 +20,16 @@ options:
   - {key: disk_growth_mb_day, default: "500", type: mb, help: disk growth bar a day}
   - {key: macos_mem, default: "false", type: bool, help: "macOS only: read vm_stat (needs your approval once)"}
 targets:
-  - "cmd: ps {ps} -o pid=,ppid=,etime=,pcpu=,pmem=,rss=,args= | grep -E '{process_regex}' | grep -v -e grep -e 'bash -c' | sort -k4 -nr | head -n 15 | cut -c1-300"
+  - "cmd: ps {ps} -o pid=,ppid=,etime=,pcpu=,pmem=,rss=,args= | grep -E -e '{process_regex}' | grep -v -e grep -e 'bash -c' | sort -k4 -nr | head -n 15 | cut -c1-300"
 probes:
   - name: procs-cpu
-    read: "cmd: ps {ps} -o pid=,ppid=,etime=,pcpu=,pmem=,rss=,args= | grep -E '{process_regex}' | grep -v -e grep -e 'bash -c' | sort -k4 -nr | head -n 15 | cut -c1-300"
+    read: "cmd: ps {ps} -o pid=,ppid=,etime=,pcpu=,pmem=,rss=,args= | grep -E -e '{process_regex}' | grep -v -e grep -e 'bash -c' | sort -k4 -nr | head -n 15 | cut -c1-300"
     stage: procs
   - name: procs-rss
-    read: "cmd: ps {ps} -o pid=,ppid=,etime=,pcpu=,pmem=,rss=,args= | grep -E '{process_regex}' | grep -v -e grep -e 'bash -c' | sort -k6 -nr | head -n 15 | cut -c1-300"
+    read: "cmd: ps {ps} -o pid=,ppid=,etime=,pcpu=,pmem=,rss=,args= | grep -E -e '{process_regex}' | grep -v -e grep -e 'bash -c' | sort -k6 -nr | head -n 15 | cut -c1-300"
     stage: procs
   - name: proc-counts
-    read: "cmd: ps {ps} -o args= | grep -E '{process_regex}' | grep -v -e grep -e 'bash -c' | grep -oE '[A-Za-z0-9_.-]+[.](sh|mjs)( |$)' | sort | uniq -c | sort -nr | head -n 20"
+    read: "cmd: ps {ps} -o args= | grep -E -e '{process_regex}' | grep -v -e grep -e 'bash -c' | grep -oE '[A-Za-z0-9_.-]+[.](sh|mjs)( |$)' | sort | uniq -c | sort -nr | head -n 20"
     stage: procs
   - name: load1
     os: linux
@@ -76,15 +76,15 @@ findings: |
   - A process above {cpu_pct} % CPU for {cpu_checks} checks (tier user).
   - RSS above {rss_mb} MB or growing {growth_checks} checks; raise it again only past the last raised value plus {rss_rise_mb} MB (tier user).
   - Load above {cpus} for 3 checks while fewer than 2 gates run (tier user).
-  - The process count of one command growing, orphans, zombies (tier safe).
+  - The process count of one command growing, or zombies (tier safe).
   - User processes up by {user_procs_jump} between two checks (tier user).
   - A tracked folder growing faster than {disk_growth_mb_day} MB a day (tier user).
 streams:
   - {id: rss, kind: line, title: Process memory, unit: MB, from: procs-rss; one series for each top process}
   - {id: cpu, kind: line, title: Process CPU, unit: "%", from: procs-cpu; one series for each top process}
   - {id: load, kind: line, title: Load and CPUs, unit: load, from: load1 and cpus as two series}
-  - {id: mem, kind: gauge, title: Host memory used, unit: MB, from: mem}
-  - {id: disk, kind: line, title: Folder sizes, unit: MB, from: disk-N; one series for each folder}
+  - {id: mem, kind: gauge, title: Host memory used, unit: MB, from: mem, needs: mem}
+  - {id: disk, kind: line, title: Folder sizes, unit: MB, from: disk-N; one series for each folder, needs: disk-1}
   - {id: top-procs, kind: table, title: Top processes, unit: "", from: "procs-cpu as a table: pid, cpu, rss, command"}
   - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding}
 approvals:

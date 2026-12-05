@@ -63,6 +63,7 @@ for os in linux macos; do
             if [[ "$r" =~ \|\ head\ -n\ ([0-9]+)(\ \|\ cut\ -c1-300)?$ ]]; then [ "${BASH_REMATCH[1]}" -le 20 ] && ok=0
             elif [[ "$r" =~ (wc\ -l|cat\ /proc/loadavg|free\ -m|vm_stat|uptime|cut\ -f1|print\ n\+0\}\'|grep\ -c\ \'\^Z\'|grep\ -E\ \'\ [^\']*\$\')$ ]]; then ok=0
             elif [[ "$r" =~ ^cmd:\ jq\ -r\ \'\[\.\[\]\.state\] ]]; then ok=0 # one line a state, at most 12
+            elif [[ "$r" =~ ^cmd:\ stat\ -f\ \'%m\ %N\'\ \'[^\']*\'$ ]]; then ok=0 # one line: one file
             elif [ "$r" = "panel:" ]; then ok=0 # panel-top: the last 20 rows on purpose
             fi
             check_rc "render $p ($os): P5 fits in its probe line: ${r:0:60}" 0 "$ok"
@@ -80,13 +81,13 @@ done
 j="$(pr render health --os linux)"
 check "health: the loop test" '"test":"== 1"' "$(probes_of "$j" | jq -c '.[] | select(.name == "engine-loops")')"
 check "health: the tick read filters this repository" "index(\$0 \" \", \"--repo $ME_TOP \")" "$(read_of "$j" engine-ticks)"
-check "health: the tick lock read on Linux" "ls -la --time-style=+%s $ME_TOP/.git/herdr-graph | grep -E ' \\.tick\$'" "$(read_of "$j" tick-lock)"
+check "health: the tick lock read on Linux" "ls -la --time-style=+%s '$ME_TOP/.git/herdr-graph' | grep -E ' \\.tick\$'" "$(read_of "$j" tick-lock)"
 check "health: the reads use this user's processes" "ps -u $(id -un) " "$(read_of "$j" engine-loops)"
 check "health: the brief names the checks" "engine-ticks: top-level ticks of this repository and of the engine loop (a tick with no --repo), at most 3." "$(jq -r '.idea' <<<"$j")"
 check "health: the brief names the re-raise bar" "plus 50 MB" "$(jq -r '.idea' <<<"$j")"
 check "health: no approval on Linux" "[]" "$(jq -c '.approvals' <<<"$j")"
 j="$(pr render health --os macos)"
-check "health: the tick lock read on macOS" "ls -laT $ME_TOP/.git/herdr-graph | grep -E ' \\.tick\$'" "$(read_of "$j" tick-lock)"
+check "health: the tick lock read on macOS" "ls -laT '$ME_TOP/.git/herdr-graph' | grep -E ' \\.tick\$'" "$(read_of "$j" tick-lock)"
 check "health: load from uptime on macOS" "cmd: uptime" "$(read_of "$j" load1)"
 j="$(pr render panel-truth --os linux)"
 check "panel-truth: the panel: approval" '["panel:"]' "$(jq -c '.approvals' <<<"$j")"
@@ -126,7 +127,7 @@ check_rc "refused: a newline in a text value" 2 $?
 pr render perf --os linux --set "process_regex=a$(printf '\001')b" >/dev/null 2>&1
 check_rc "refused: a control character in a text value" 2 $?
 j="$(pr render perf --os linux --set 'process_regex=a\b"c')"
-check "edge: a backslash and a double quote stay inside the quotes" "grep -E 'a\\b\"c'" "$(read_of "$j" procs-cpu)"
+check "edge: a backslash and a double quote stay inside the quotes" "grep -E -e 'a\\b\"c'" "$(read_of "$j" procs-cpu)"
 # R1
 pr render health --os linux --set interval=45m >/dev/null 2>&1
 check_rc "R1: interval=45m passes" 0 $?

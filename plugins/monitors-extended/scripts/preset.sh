@@ -96,7 +96,20 @@ check_json() {
           ((.approvals // [])[]? | select((type == "string") or (type == "object" and .cmd != null) | not) | "approvals: a command, or an object with cmd")
         ] | .[]' <<<"$1"
 }
-preset_json() { yq -o=json -I=0 '.' "$1" 2>/dev/null || die "PRESET BAD: $1: not YAML" 2; }
+# preset_json FILE: the preset as one JSON object; fails (no output) when it is no YAML object
+preset_json() {
+    local pj
+    pj="$(yq -o=json -I=0 '.' "$1" 2>/dev/null)" || return 1
+    jq -e 'type == "object"' >/dev/null 2>&1 <<<"$pj" || return 1
+    printf '%s' "$pj"
+}
+# unsafe TEXT: why TEXT cannot go into a probe read (a single quote, a newline, a control character),
+# else nothing
+unsafe() {
+    case "$1" in *"'"*) printf 'a single quote'; return ;; esac
+    case "$1" in *$'\n'*) printf 'a newline'; return ;; esac
+    if printf '%s' "$1" | LC_ALL=C grep -q '[[:cntrl:]]'; then printf 'a control character'; fi
+}
 
 case "$cmd" in
 list)
@@ -108,7 +121,7 @@ list)
             n="$(basename "$f" .yaml)"
             case "$seen" in *" $n "*) continue ;; esac
             seen="$seen$n "
-            s="$(yq -r '.summary // ""' "$f" 2>/dev/null)"
+            if pj="$(preset_json "$f")"; then s="$(jq -r '.summary // ""' <<<"$pj")"; else s="PRESET BAD: not a YAML object"; fi
             if [ "$src" != plugin ] && [ -f "$PLUGIN/presets/$n.yaml" ]; then s="$s (overrides plugin)"; fi
             printf '%s\t%s\t%s\n' "$n" "$src" "$s"
         done
@@ -122,7 +135,7 @@ show)
     ;;
 check)
     [ -n "$file" ] && [ -f "$file" ] || die "usage: preset.sh check FILE" 2
-    j="$(preset_json "$file")"
+    j="$(preset_json "$file")" || die "PRESET BAD: $file: not YAML, or no YAML object" 2
     errs="$(check_json "$j")" || die "PRESET BAD: $file: the schema check failed" 2
     if [ -n "$errs" ]; then
         printf '%s\n' "$errs" | sed "s#^#PRESET BAD: $file: #" >&2
@@ -134,11 +147,19 @@ render)
     [ -n "$name" ] || die "usage: preset.sh render NAME [--repo DIR] [--lane L] [--os linux|macos] [--set KEY=VALUE ...]" 2
     hit="$(find_preset "$name")" || die "NO PRESET: $name (preset.sh list shows the presets)" 3
     src="${hit%%	*}" path="${hit#*	}"
-    j="$(preset_json "$path")"
+    j="$(preset_json "$path")" || die "PRESET BAD: $path: not YAML, or no YAML object" 2
     errs="$(check_json "$j")"
     [ -z "$errs" ] || die "PRESET BAD: $path: $(printf '%s' "$errs" | head -n 1)" 2
     [ -n "$top" ] || die "NOT A REPOSITORY: ${repo:-$(pwd)} (a preset reads this repository's herdr-graph folder)" 2
     gcd="$(cd "$top" && cd -P "$(git rev-parse --git-common-dir)" && pwd -P)" || die "no git common dir in $top" 2
+    # the repository's name in herdr-graph-engineering: its primary checkout (the common dir without
+    # /.git), as the engine passes it to --repo, also when this is a linked worktree
+    case "$gcd" in */.git) primary="${gcd%/.git}" ;; *) primary="$top" ;; esac
+    for pth in "$top" "$gcd" "$primary"; do
+        why="$(unsafe "$pth")"
+        case "$pth" in *'"'* | *'\'*) why="${why:-a double quote or a backslash}" ;; esac
+        [ -z "$why" ] || die "REFUSED the repository path $pth: $why (probe reads keep paths inside quotes)" 2
+    done
     me="$(id -un)"
     case "$os" in
         "") if [ "$(uname -s)" = Darwin ]; then os=macos; else os=linux; fi ;;
@@ -165,9 +186,8 @@ render)
     paths="[]"
     while IFS=$'\t' read -r k type def; do
         v="$(jq -r --arg k "$k" '.[$k]' <<<"$vals")"
-        case "$v" in *"'"*) die "REFUSED $k: a single quote in the value (probe reads keep values inside single quotes)" 2 ;; esac
-        case "$v" in *$'\n'*) die "REFUSED $k: a newline in the value" 2 ;; esac
-        if printf '%s' "$v" | LC_ALL=C grep -q '[[:cntrl:]]'; then die "REFUSED $k: a control character in the value" 2; fi
+        why="$(unsafe "$v")"
+        [ -z "$why" ] || die "REFUSED $k: $why in the value (probe reads keep values inside single quotes)" 2
         bad=""
         if [ "$v" = auto ]; then
             [ "$def" = auto ] || bad="auto is not a value of $k"
@@ -178,20 +198,25 @@ render)
             esac
         else
             case "$type" in
-                duration) printf '%s' "$v" | grep -Eq '^[0-9]+[smhd]$' || bad="a duration such as 30s, 15m, 2h" ;;
-                int | mb) printf '%s' "$v" | grep -Eq '^[0-9]+$' || bad="an int, a whole number" ;;
+                duration) printf '%s' "$v" | grep -Eq '^(0|[1-9][0-9]*)[smhd]$' || bad="a duration such as 30s, 15m, 2h" ;;
+                int | mb) printf '%s' "$v" | grep -Eq '^(0|[1-9][0-9]*)$' || bad="an int, a whole number with no leading zero" ;;
                 bool) case "$v" in true | false) ;; *) bad="a bool, true or false" ;; esac ;;
-                regex) [ -n "$v" ] || bad="a regex, not empty" ;;
+                regex)
+                    if [ -z "$v" ]; then bad="a regex, not empty"
+                    else grep -E -e "$v" </dev/null >/dev/null 2>&1; [ "$?" -ne 2 ] || bad="a regex that grep -E accepts"; fi ;;
                 path-list) [ -n "$v" ] || bad="a path-list, paths separated by a colon" ;;
                 time)
                     v="${v#time }"
-                    if printf '%s' "$v" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'; then :
-                    elif printf '%s' "$v" | grep -Eq '^[0-9]+[dh]$'; then
+                    if printf '%s' "$v" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'; then
+                        jq -en --arg t "$v" '($t | fromdate | todate) == $t' >/dev/null 2>&1 || bad="a time that is a real date and time"
+                    elif printf '%s' "$v" | grep -Eq '^(0|[1-9][0-9]*)[dh]$'; then
                         case "$v" in *d) v="+$((now + ${v%d} * 86400))" ;; *h) v="+$((now + ${v%h} * 3600))" ;; esac
                     else bad="a time: ISO-8601 UTC (2027-01-31T00:00:00Z) or days or hours from the start (7d, 12h)"; fi ;;
             esac
         fi
         [ -z "$bad" ] || die "REFUSED $k=$v: $type: $bad" 2
+        why="$(unsafe "$v")"
+        [ -z "$why" ] || die "REFUSED $k=$v: $why in the value found for auto" 2
         if [ "$k" = interval ]; then
             n="${v%?}"
             case "$v" in *s) s=$n ;; *m) s=$((n * 60)) ;; *h) s=$((n * 3600)) ;; *d) s=$((n * 86400)) ;; esac
@@ -207,7 +232,7 @@ render)
     ps_scope="-u $me"
     [ "$(jq -r '.all_users // "false"' <<<"$vals")" = true ] && ps_scope="-e"
     out="$(jq -c --argjson v "$vals" --argjson paths "$paths" --arg os "$os" --arg lane "$lane" \
-        --arg user "$me" --arg gcd "$gcd" --arg repo "$top" --arg ps "$ps_scope" --arg src "$src" --arg path "$path" '
+        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$path" '
       def fill($m): reduce ($m | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value));
       def timeval: if startswith("+") then (.[1:] | tonumber | todate) else . end;
       ($v + {user: $user, gcd: $gcd, repo: $repo, ps: $ps} | .until |= (if . then timeval else . end)) as $m
@@ -219,7 +244,9 @@ render)
         | del(.os, .when)
         | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end) ] as $probes
       | [ (.approvals // [])[] | if type == "string" then {cmd: .} else . end | select(keep) | .cmd ] as $approvals
-      | [ (.streams // [])[] | with_entries(.value |= (tostring | fill($m))) ] as $streams
+      | [ (.streams // [])[] | select(keep)
+          | select(if .needs then (.needs as $n | any($probes[]; .name == $n)) else true end)
+          | del(.os, .when, .needs) | with_entries(.value |= (tostring | fill($m))) ] as $streams
       | ((.checks // "") | fill($m)) as $checks
       | ((.findings // "") | fill($m)) as $findings
       | {

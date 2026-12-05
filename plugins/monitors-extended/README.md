@@ -52,7 +52,7 @@ Put a file `NAME.yaml` in one of these folders. The first match wins:
 | `streams` | `id`, `kind`, `title`, `unit`, `from`: the data streams the agent pushes (`monitor.sh push`) |
 | `approvals` | reads that need the user's approval once, as exact commands (a string, or `cmd` with `os` and `when`) |
 
-Placeholders in braces are filled at render time: `{user}`, `{gcd}` (the git common dir), `{repo}`, `{ps}` (`-u USER`, or `-e` with `all_users=true`) and every option key.
+Placeholders in braces are filled at render time: `{user}`, `{gcd}` (the git common dir), `{repo}`, `{ps}` (`-u USER`, or `-e` with `all_users=true`) and every option key. Write a path placeholder inside single quotes (`'{gcd}/herdr-graph'`), so a path with a space stays one word. render refuses a repository path with a quote, a backslash or a control character.
 
 ```yaml
 name: disk

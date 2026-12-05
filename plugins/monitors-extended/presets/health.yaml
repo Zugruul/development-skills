@@ -31,19 +31,19 @@ probes:
     stage: engine
   - name: tick-lock
     os: linux
-    read: "cmd: ls -la --time-style=+%s {gcd}/herdr-graph | grep -E ' \\.tick$'"
+    read: "cmd: ls -la --time-style=+%s '{gcd}/herdr-graph' | grep -E ' \\.tick$'"
     stage: engine
   - name: tick-lock
     os: macos
-    read: "cmd: ls -laT {gcd}/herdr-graph | grep -E ' \\.tick$'"
+    read: "cmd: ls -laT '{gcd}/herdr-graph' | grep -E ' \\.tick$'"
     stage: engine
   - name: view-age
     os: linux
-    read: "cmd: ls -la --time-style=+%s {gcd}/herdr-graph | grep -E ' view\\.json$'"
+    read: "cmd: ls -la --time-style=+%s '{gcd}/herdr-graph' | grep -E ' view\\.json$'"
     stage: engine
   - name: view-age
     os: macos
-    read: "cmd: ls -laT {gcd}/herdr-graph | grep -E ' view\\.json$'"
+    read: "cmd: stat -f '%m %N' '{gcd}/herdr-graph/view.json'"
     stage: engine
   - name: load1
     os: linux
@@ -58,8 +58,9 @@ probes:
     test: "< {cpus}"
     stage: host
   - name: orphans
-    read: "cmd: ps -u {user} -o ppid=,args= | awk '$1 == 1' | grep -E 'engine\\.sh|gate\\.sh' | head -n 20 | cut -c1-300"
-    test: "count == 0"
+    # engine and gate processes whose parent is no engine or gate process, other than the loop and
+    # top-level ticks (the engine starts both detached on purpose); no test: the agent judges each line
+    read: "cmd: ps -u {user} -o pid=,ppid=,args= | awk '{for (i = 3; i <= NF; i++) if (($i ~ /engine\\.sh$/) + ($i ~ /gate\\.sh$/)) {a[$1] = $0; p[$1] = $2; break}} END {for (k in a) if (!(p[k] in a) && a[k] !~ / loop$/ && (a[k] \" \") !~ / tick /) print a[k]}' | head -n 20 | cut -c1-300"
     stage: host
   - name: zombies
     read: "cmd: ps -u {user} -o stat= | grep -c '^Z'"
@@ -72,10 +73,11 @@ checks: |
   Run monitor.sh probe on the probes file at each check. Probes with no test give their output; apply the option named here.
   - engine-loops must be 1. engine-loop-lines: fold a child line (same args, its ppid a listed pid) into its parent, then check the script path of each top-level loop; a loop that runs from a lane worktree is a finding.
   - engine-ticks: top-level ticks of this repository and of the engine loop (a tick with no --repo), at most {ticks_max}.
-  - tick-lock: an empty value means the lock is free. Else age = date -u +%s minus the time field of the line; over {lock_max_s} s is a finding.
-  - view-age: age = date -u +%s minus the time field of view.json; older than {no_tick_min} min while lanes are open is a finding.
+  - tick-lock: an empty value means the lock is free. Else age = date -u +%s minus the time field of the line; over {lock_max_s} s is a finding. On macOS the line gives a local date (ls -laT): convert it with date -j -f '%b %e %T %Y' 'MON DAY HH:MM:SS YEAR' +%s first.
+  - view-age: age = date -u +%s minus the epoch field of view.json (on macOS stat prints the epoch first); older than {no_tick_min} min while lanes are open is a finding.
   - load1 below {cpus}; a finding only after {load_checks} checks in a row above it while fewer than 2 gates run.
-  - orphans and zombies: none expected.
+  - orphans: engine and gate processes whose parent is no engine or gate process, other than the loop and top-level ticks. A gate.sh --exec runs in its lane's gate pane while that lane's gate node runs: compare with the lane state, and any other line is an orphan.
+  - zombies: none expected.
   - panel-rss: fold child lines into the top-level panel process, take its RSS (KB) in MB, compare with {panel_rss_mb}.
 findings: |
   - The engine loop count is not 1, or a loop runs from a lane worktree (tier user).
@@ -84,8 +86,7 @@ findings: |
   - Load above {cpus} for {load_checks} checks in a row while fewer than 2 gates run (tier user).
   - Graph panel memory above {panel_rss_mb} MB; raise it again only past the last raised value plus {panel_rise_mb} MB (tier user).
   - The view is older than {no_tick_min} min while lanes are open (tier safe).
-  - Orphan engine or gate processes, or zombies (tier safe).
-  - Events for lanes that do not exist (tier safe).
+  - Orphan engine or gate processes (a gate of a lane whose gate node does not run, or any other orphans line), or zombies (tier safe).
 streams:
   - {id: load, kind: line, title: Load and CPUs, unit: load, from: load1 and cpus as two series}
   - {id: engine-procs, kind: line, title: Engine processes, unit: procs, from: engine-loops and engine-ticks as two series}
