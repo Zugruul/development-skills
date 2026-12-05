@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-05
+
+- test(herdr-graph-engineering): one panel when a restore's new panel has no title yet (#814) (`d3cd57a3`)
+
 ### v0.97.4 — 2026-12-05
 
 - fix(herdr-graph-engineering): a tick skips unchanged lanes again; view-repos.json is no watched file (#813) (`28ad642f`)
