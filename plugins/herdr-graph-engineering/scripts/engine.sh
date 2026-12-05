@@ -1548,7 +1548,7 @@ tick() {
             tick_finish "$d" || break
         done
     done < <(repo_list)
-    [ ${#rest[@]} -eq 0 ] || tick_hand "${rest[@]}"
+    [ ${#rest[@]} -eq 0 ] || tick_hand ${rest[@]+"${rest[@]}"}
 }
 
 # over_budget [T0]: 0 once HERDR_GRAPH_TICK_BUDGET seconds (60, at least 1) passed since T0 (default:
