@@ -24,6 +24,7 @@ Read every available pattern's `when:` line (the repository's `.herdr-graph/patt
 | asks for an atomic **lane**, **atomic commits** or **commit-by-commit review**, or a draft pull request from the start that grows | `atomic` |
 | asks why, how, where, what, whether; asks to investigate, find out, explain, compare, check | `investigate` |
 | asks to watch, monitor or keep an eye on something (lanes, a pull request, a deploy, a process, a URL, a log, a cluster) and report back | `monitor`, with `--input targets=<lanes, PR URLs or cmd: <read command>>`; optional `probes` (a probes file you write from the user's words: anything that can be read, shown once at approval), `interval`, `until`, `report` (see `monitor.md`) |
+| asks to feed work from a source as ongoing work runs out (GitHub issues, Jira tickets, ClickUp tasks, an epic, any command that prints JSON lines) | `ingest`, started with `ingest.sh new` (not `lane.sh new`): `--source`, `--scope`, `--query`, `--command` (the adapter), `--gate` (the gate the user approved for the lanes it feeds); mode `propose` by default, writeback off (see `ingest.md`) |
 | names one pull request to review | `review`, with `--input pr=<url>` |
 | names two or more related pull requests to review together | a stack: `make-review-stack.sh --pr <url> --pr <url> ... --out <scratch>/<lane>.yaml`, then `--pattern-file` |
 | explicitly asks to take over or adopt agents that already run outside the graph | the orchestrate skill's "Adopting an agent": `adopt.sh` for one still at work, the `adopt` pattern for one already finished; never otherwise |
@@ -63,7 +64,7 @@ About the inputs of a `design-report` lane. Ask them when the lane is about to s
 
 ## 3. Lane name
 
-A lowercase slug of at most 24 characters, saying what the lane is about: `task-rate-limit`, `why-sync-slow`. Unique among the repository's open lanes (`lane.sh list`). A lane of the `monitor` pattern is named `monitor-<slug>`: `monitor-deploy`, `monitor-pr-42` (`lane.sh new` warns about another name, and keeps it).
+A lowercase slug of at most 24 characters, saying what the lane is about: `task-rate-limit`, `why-sync-slow`. Unique among the repository's open lanes (`lane.sh list`). A lane of the `monitor` pattern is named `monitor-<slug>`: `monitor-deploy`, `monitor-pr-42` (`lane.sh new` warns about another name, and keeps it). An ingest lane is named `ingest-<instance>` by `ingest.sh new` (override with `--lane`); it has no branch and no checkout.
 
 ## 4. Gate command (patterns with a `{gate}` node)
 

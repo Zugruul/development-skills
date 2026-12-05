@@ -59,9 +59,11 @@
 #   lane.sh tab-closed --lane L --node N          record that the node's tab was closed (by close-done.sh)
 #   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit, or when
 #                                                  the edge's on (fail or changes) is not N's result
-#   lane.sh ask --lane L --text Q [--title T] [--node N] [--kind agent|human|cleanup|merged-early|failed|finding] [--source TEXT]
+#   lane.sh ask --lane L --text Q [--title T] [--node N] [--kind agent|human|cleanup|merged-early|failed|finding|proposal|ingest-error] [--source TEXT]
 #                                                 --kind finding (monitor.sh finding raise) needs --source, the finding id:
 #                                                 raised once; a second ask with that id prints QUESTION <id> (already raised)
+#                                                 --kind proposal and --kind ingest-error (ingest.sh) need --source, the item id or
+#                                                 "fetch": one open question per source; a second ask prints QUESTION <id> (already raised)
 #                                                 add an open question (a lane keeps every one); prints QUESTION <id>.
 #                                                 .question holds the open texts, joined with " | "
 #                                                 --title: a few words the panel shows as the title (one line);
@@ -1079,11 +1081,16 @@ retry)
 ask)
     need_lane
     [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
-    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release | failed | finding) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, failed, finding, cleanup or merged-early" 2 ;; esac
-    # a finding (monitor.sh finding raise) is raised once: its --source (the finding id) names it for good
+    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release | failed | finding | proposal | ingest-error) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, failed, finding, proposal, ingest-error, cleanup or merged-early" 2 ;; esac
+    # a finding (monitor.sh finding raise) is raised once: its --source (the finding id) names it for good;
+    # an ingest proposal or fetch error (ingest.sh) is open once per --source (the item id, "fetch")
     if [ "$kind" = finding ]; then
         [ -n "$source" ] || die "--kind finding needs --source (the finding id)" 2
         had="$(read_json "$file" | jq -r --arg s "$source" '[(.questions // [])[] | select(.kind == "finding" and .source == $s) | .id][0] // ""')"
+        [ -z "$had" ] || { printf 'QUESTION %s (already raised)\n' "$had"; exit 0; }
+    elif [ "$kind" = proposal ] || [ "$kind" = ingest-error ]; then
+        [ -n "$source" ] || die "--kind $kind needs --source (the item id, or fetch)" 2
+        had="$(read_json "$file" | jq -r --arg k "$kind" --arg s "$source" '[(.questions // [])[] | select(.kind == $k and .source == $s and .answer == null) | .id][0] // ""')"
         [ -z "$had" ] || { printf 'QUESTION %s (already raised)\n' "$had"; exit 0; }
     fi
     # --option: the answer options the panel may offer as buttons, one line each

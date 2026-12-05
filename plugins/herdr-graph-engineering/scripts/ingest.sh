@@ -1,0 +1,729 @@
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck disable=SC2016  # jq programs in single quotes
+# ingest.sh -- the ingest lane (patterns/ingest.yaml, references/ingest.md): a persistent lane that
+# keeps a buffer of upcoming items from one source and feeds the orchestrator a regular lane for the
+# next item when ongoing work runs out. No agent: the engine tick runs `ingest.sh tick` for each
+# MONITORING ingest lane. Its files: <git common dir>/herdr-graph/ingest/ (never committed):
+#   index.jsonl                         the claims of every lane: {at, id, lane, action claim|release}
+#   <source-slug>/<instance-slug>/      lane.yaml, events.jsonl, status.json, proposal.json, briefs/,
+#                                       buffer/, consumed/, archive/YYYY-MM/, archive/index.jsonl
+# An item file is <utc-ts>-<id-slug>-<title-slug>.json, <utc-ts> its fetch time; a move keeps the name.
+#
+# Usage (every command takes --repo DIR, default: the current directory):
+#   ingest.sh new --source SLUG [--preset NAME] [--instance SLUG] [--scope TEXT] [--query Q]
+#                 --command CMD [--gate CMD] [--lane NAME] [--set KEY=VALUE]...
+#       a new ingest lane: its folder, lane.yaml (the spec defaults, then each --set) and its lane file
+#       (pattern ingest, MONITORING). The instance defaults to a slug of the scope, the lane name to
+#       ingest-<instance> trimmed to 24 characters; a clash asks for --lane (NAME CLASH, 6). CMD is
+#       the adapter: any command that prints one JSON object per line (references/ingest.md,
+#       "Adapters"); it gets INGEST_SOURCE, INGEST_INSTANCE, INGEST_SCOPE, INGEST_QUERY, INGEST_LANE
+#       and INGEST_LIMIT in its environment. Credentials come from the environment or a connector,
+#       never from these files: a value that looks like a secret is refused (SECRET, 2). --gate: the
+#       gate command the user approved for every lane this one feeds (lane.sh new --gate); needed
+#       when lane-pattern (pair) has a gate node (MISSING GATE, 2).
+#   ingest.sh set --lane L --key KEY --value V      one setting, checked (BAD VALUE, UNKNOWN SETTING: 2);
+#       KEY may also be query, scope, command or gate
+#   ingest.sh fetch --lane L                        fetch now: FETCHED L n new, r refreshed, d dropped, s skipped
+#   ingest.sh tick --lane L                         the engine's step (inside a tick): reconcile the
+#       consumed items with their lanes (DONE or closed: archived), the answered proposal, the fetch
+#       when due, retention, then the idle pick (at most one start or proposal per tick). DID/WAIT lines.
+#   ingest.sh start --lane L [--item ID]            the user's start: the open proposal, else the given
+#       or the next buffered item, now (no idle trigger, no caps): STARTED L <lane> for <id>
+#   ingest.sh skip --lane L --item ID --reason WHY  the user's skip of a buffered item: SKIPPED L ID: WHY
+#   ingest.sh stop --lane L                         the user's stop: the lane DONE, its open proposal
+#       withdrawn; its files stay. It never ends or closes by itself
+#   ingest.sh status --lane L [--json]              the lane's status (status.json)
+#   ingest.sh items --lane L [--stage buffered|consumed|archived]   one line each: id TAB title (TAB lane)
+#   ingest.sh list                                  every ingest lane: lane TAB source/instance TAB state TAB buffer
+#   ingest.sh slug-check NAME                       SLUG OK NAME, or BAD SLUG NAME: why (2)
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=src/common.sh
+. "$HERE/src/common.sh"
+# shellcheck source=src/ingest.sh
+. "$HERE/src/ingest.sh"
+
+USAGE="ingest.sh new|set|fetch|tick|start|skip|stop|status|items|list|slug-check [options] (see the header of ingest.sh)"
+cmd="${1:-}"; [ $# -eq 0 ] || shift
+repo="$(pwd)" lane="" source="" preset="" instance="" scope="" query="" command="" gate="" key="" value="" itemid="" reason="" stage="" json=0
+sets=()
+pos=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+        --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+        --source) need_value "$1" $#; source="$2"; shift 2 ;;
+        --preset) need_value "$1" $#; preset="$2"; shift 2 ;;
+        --instance) need_value "$1" $#; instance="$2"; shift 2 ;;
+        --scope) need_value "$1" $#; scope="$2"; shift 2 ;;
+        --query) need_value "$1" $#; query="$2"; shift 2 ;;
+        --command) need_value "$1" $#; command="$2"; shift 2 ;;
+        --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
+        --set) need_value "$1" $#; sets+=("$2"); shift 2 ;;
+        --key) need_value "$1" $#; key="$2"; shift 2 ;;
+        --value) need_value "$1" $#; value="$2"; shift 2 ;;
+        --item) need_value "$1" $#; itemid="$2"; shift 2 ;;
+        --reason) need_value "$1" $#; reason="$2"; shift 2 ;;
+        --stage) need_value "$1" $#; stage="$2"; shift 2 ;;
+        --json) json=1; shift ;;
+        --) shift; pos+=("$@"); break ;;
+        -*) usage "$USAGE" ;;
+        *) pos+=("$1"); shift ;;
+    esac
+done
+require_tools jq yq git
+# the storage epoch fence (src/epoch.sh): every command but slug-check writes or acts
+[ "$cmd" = slug-check ] || epoch_guard
+
+lsh() { HERDR_GRAPH_IN_TICK=1 bash "$HERE/lane.sh" "$@" --repo "$repo"; }
+
+# --- the lane's folder and settings ----------------------------------------------------------
+
+# ing_open LANE: sets LF (the lane file), IDIR, ISRC, IINST, LY (lane.yaml) and S (the settings JSON)
+ing_open() {
+    local d lj
+    d="$(lane_dir "$repo")"
+    LF="$d/$1.yaml"
+    [ -f "$LF" ] || LF="$d/closed/$1.yaml"
+    [ -f "$LF" ] || die "NO LANE: $1" 6
+    lj="$(read_json "$LF")" || die "could not read $LF"
+    [ "$(jq -r '.pattern // ""' <<<"$lj")" = ingest ] || die "NOT INGEST: lane $1 is no ingest lane" 6
+    ISRC="$(jq -r '.inputs.source // ""' <<<"$lj")" IINST="$(jq -r '.inputs.instance // ""' <<<"$lj")"
+    LSTATE="$(jq -r '.state // ""' <<<"$lj")"
+    IDIR="$(ingest_root "$repo")/$ISRC/$IINST"
+    LY="$IDIR/lane.yaml"
+    [ -f "$LY" ] || die "NO INGEST FOLDER: $IDIR/lane.yaml is missing" 6
+    S="$(jq -c --argjson d "$INGEST_DEFAULTS" '$d + (.settings // {})' <(yq -o=json '.' "$LY"))"
+}
+setting() { jq -r --arg k "$1" '.[$k] | tostring' <<<"$S"; }
+
+ev() { # event [jq object of more fields]
+    local x="${2:-}"; [ -n "$x" ] || x="{}"
+    jq -cn --arg at "$(ingest_iso "$NOW")" --arg e "$1" --argjson x "$x" '{at: $at, event: $e} + $x' >>"$IDIR/events.jsonl"
+}
+
+write_json() { # path: JSON on stdin, written through a temporary file
+    local tmp="$1.tmp.$$"
+    cat >"$tmp" && mv -f "$tmp" "$1"
+}
+
+# the claims of every lane as one object: id -> lane
+claims_map() {
+    local f
+    f="$(ingest_root "$repo")/index.jsonl"
+    [ -s "$f" ] || { echo '{}'; return 0; }
+    jq -sc 'reduce .[] as $l ({}; if $l.action == "claim" then .[$l.id] = $l.lane else del(.[$l.id]) end)' "$f" 2>/dev/null || echo '{}'
+}
+claim() { # action id
+    jq -cn --arg at "$(ingest_iso "$NOW")" --arg id "$2" --arg l "$lane" --arg a "$1" '{at: $at, id: $id, lane: $l, action: $a}' >>"$(ingest_root "$repo")/index.jsonl"
+}
+
+# the items of a folder (buffer, consumed, archive) as one JSON array, each with its file name (and path)
+items_of() {
+    local sub="$1" f
+    {
+        if [ "$sub" = archive ]; then
+            for f in "$IDIR"/archive/*/*.json; do [ -f "$f" ] && jq -c --arg f "${f##*/}" --arg p "$f" '. + {file: $f, path: $p}' "$f" 2>/dev/null; done
+        else
+            for f in "$IDIR/$sub"/*.json; do [ -f "$f" ] && jq -c --arg f "${f##*/}" --arg p "$f" '. + {file: $f, path: $p}' "$f" 2>/dev/null; done
+        fi
+    } | jq -sc '.'
+}
+
+# every id this lane already knows (any stage, or a compacted summary): never buffered again
+known_ids() {
+    {
+        cat "$IDIR"/buffer/*.json "$IDIR"/consumed/*.json "$IDIR"/archive/*/*.json 2>/dev/null | jq -c '.id' 2>/dev/null
+        [ ! -f "$IDIR/archive/index.jsonl" ] || jq -c '.id' "$IDIR/archive/index.jsonl" 2>/dev/null
+    } | jq -sc 'unique'
+}
+
+# archive_item PATH STAGE [REASON] [EXTRA-JSON]: the item to archive/YYYY-MM/ with its stage
+archive_item() {
+    local p="$1" st="$2" why="${3:-}" x="${4:-}" m
+    [ -n "$x" ] || x="{}"
+    m="$(jq -rn --argjson t "$NOW" '$t | strftime("%Y-%m")')"
+    mkdir -p "$IDIR/archive/$m"
+    jq --arg st "$st" --arg why "$why" --arg at "$(ingest_iso "$NOW")" --argjson x "$x" '
+        del(.file, .path) | .stage = $st | .archived_at = $at
+        | (if $why != "" then .reason = $why else . end) | . + $x' "$p" | write_json "$IDIR/archive/$m/${p##*/}" && rm -f "$p"
+}
+
+# --- status ----------------------------------------------------------------------------------
+
+st_get() { jq -r "$1" "$IDIR/status.json" 2>/dev/null; }
+# nbuf: the number of buffered items
+nbuf() { set -- "$IDIR"/buffer/*.json; if [ -e "$1" ]; then echo "$#"; else echo 0; fi; }
+
+# write_status: status.json, the facts the view, the panel and status read
+write_status() {
+    local buf fed today prop old day
+    buf="$(nbuf)"
+    fed="$(items_of consumed | jq -c '[.[] | {lane, id}]')"
+    day="$(jq -rn --argjson t "$NOW" '$t | strftime("%Y-%m-%d")')"
+    today="$( [ -f "$IDIR/events.jsonl" ] && jq -s --arg d "$day" '[.[] | select(.event == "consumed" and (.at | startswith($d)))] | length' "$IDIR/events.jsonl" 2>/dev/null || echo 0)"
+    prop="null"; [ ! -f "$IDIR/proposal.json" ] || prop="$(jq -c '{id, title, question}' "$IDIR/proposal.json")"
+    old="$(cat "$IDIR/status.json" 2>/dev/null)"; [ -n "$old" ] || old='{}'
+    jq -n --argjson o "$old" --argjson s "$S" --arg lane "$lane" --arg src "$ISRC" --arg inst "$IINST" \
+        --argjson ly "$(yq -o=json '.' "$LY")" --argjson buf "${buf:-0}" --argjson fed "$fed" --argjson today "${today:-0}" \
+        --argjson prop "$prop" --arg state "$LSTATE" --arg now "$(ingest_iso "$NOW")" --argjson poll "$(ingest_secs "$(setting poll-every)")" '
+        $o + {lane: $lane, source: $src, preset: ($ly.preset // ""), instance: $inst, scope: ($ly.scope // ""), query: ($ly.query // ""),
+              mode: $s.mode, state: $state, stopped: ($state != "monitoring"),
+              buffer: {count: $buf, size: $s["buffer-size"], refill_below: $s["refill-below"]},
+              today: $today, fed: $fed, proposal: $prop, updated: $now,
+              next_fetch: (if ($o.last_try // "") == "" then $now else (($o.last_try | fromdate) + $poll | todate) end)}
+        | .error = ($o.error // null) | .fails = ($o.fails // 0)' | write_json "$IDIR/status.json"
+}
+
+# --- new and set -----------------------------------------------------------------------------
+
+# pattern_gated NAME: 0 when pattern NAME has a gate node (its lanes need an approved gate command)
+pattern_gated() {
+    local found
+    found="$(resolve patterns "$1" "$repo")" || die "NO PATTERN: $1 (lane-pattern)" 2
+    [ "$(yq -r '[.nodes[] | select(has("gate"))] | length' "${found%%	*}" 2>/dev/null)" != 0 ]
+}
+
+check_set() { # KEY VALUE: dies on a bad one
+    local p
+    p="$(ingest_value_problem "$1" "$2")"
+    [ "$p" != UNKNOWN ] || die "UNKNOWN SETTING $1: one of $INGEST_KEYS" 2
+    [ -z "$p" ] || die "BAD VALUE $1=$2: $p" 2
+}
+
+do_new() {
+    local p kv k v s d lname root ldir clash
+    [ -n "$source" ] && [ -n "$command" ] || usage "ingest.sh new --source SLUG --command CMD [--instance SLUG] [--scope TEXT] [--query Q] [--preset NAME] [--lane NAME] [--set KEY=VALUE]..."
+    p="$(ingest_slug_problem "$source")"; [ -z "$p" ] || die "BAD SLUG $source: $p" 2
+    [ -n "$instance" ] || instance="$(ingest_slug "$scope")"
+    [ -n "$instance" ] || die "no instance: give --instance, or --scope to derive it from" 2
+    p="$(ingest_slug_problem "$instance")"; [ -z "$p" ] || die "BAD SLUG $instance: $p" 2
+    if [ -z "$preset" ]; then
+        case "$source" in github) preset=plugin-ingest-github-issues ;; jira) preset=plugin-ingest-jira ;; clickup) preset=plugin-ingest-clickup ;; *) preset=plugin-ingest-command ;; esac
+    fi
+    case " $INGEST_PRESETS " in *" $preset "*) ;; *) die "BAD PRESET $preset: one of $INGEST_PRESETS" 2 ;; esac
+    for v in "$command" "$scope" "$query" "$gate"; do ! looks_secret "$v" || die "SECRET: that looks like a token, key or password; credentials come from the environment or a connector, never from ingest files" 2; done
+    s='{}'
+    for kv in ${sets[@]+"${sets[@]}"}; do
+        case "$kv" in *=*) ;; *) die "--set needs KEY=VALUE: $kv" 2 ;; esac
+        k="${kv%%=*}" v="${kv#*=}"
+        ! looks_secret "$kv" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+        check_set "$k" "$v"
+        s="$(jq -c --arg k "$k" --arg v "$v" '.[$k] = ($v | tonumber? // $v)' <<<"$s")"
+    done
+    s="$(jq -c --argjson d "$INGEST_DEFAULTS" '$d + .' <<<"$s")"
+    [ -n "$gate" ] || ! pattern_gated "$(jq -r '."lane-pattern"' <<<"$s")" ||
+        die "MISSING GATE: lane-pattern $(jq -r '."lane-pattern"' <<<"$s") runs a gate; pass --gate CMD, the gate command the user approved for the lanes this one feeds" 2
+    d="$(lane_dir "$repo")"
+    root="$(ingest_root "$repo")"
+    ldir="$root/$source/$instance"
+    [ ! -f "$ldir/lane.yaml" ] || die "EXISTS: $source/$instance has an ingest lane ($(yq -r '.lane' "$ldir/lane.yaml"))" 6
+    if [ -n "$lane" ]; then
+        [ "$(slug "$lane")" = "$lane" ] || die "BAD LANE NAME $lane: lowercase kebab-case, at most 24 characters" 2
+        lname="$lane"
+    else
+        lname="$(slug "ingest-$instance")"
+    fi
+    if [ -f "$d/$lname.yaml" ] || [ -f "$d/closed/$lname.yaml" ]; then
+        clash="$(for f in "$root"/*/*/lane.yaml; do [ -f "$f" ] && [ "$(yq -r '.lane' "$f")" = "$lname" ] && printf '%s' "${f%/lane.yaml}" | sed "s|^$root/||"; done)"
+        die "NAME CLASH: $lname is taken${clash:+ (by $clash)}; give another lane name with --lane" 6
+    fi
+    lane="$lname"
+    mkdir -p "$ldir/buffer" "$ldir/consumed" "$ldir/archive" "$ldir/briefs"
+    jq -n --arg l "$lname" --arg src "$source" --arg pr "$preset" --arg i "$instance" --arg sc "$scope" --arg q "$query" --arg c "$command" --arg g "$gate" --argjson s "$s" \
+        '{lane: $l, source: $src, preset: $pr, instance: $i, scope: $sc, query: $q, command: $c, gate: $g, settings: $s}' | yq -P '.' >"$ldir/lane.yaml.tmp" &&
+        mv -f "$ldir/lane.yaml.tmp" "$ldir/lane.yaml"
+    if ! out="$(lsh new --lane "$lname" --pattern ingest \
+        --idea "Ingest $source/$instance${scope:+: $scope}" --input "source=$source" --input "instance=$instance" ${scope:+--input "scope=$scope"} 2>&1)"; then
+        rm -rf "${ldir:?}"
+        die "NOT CREATED: $(grep -v '^NOT REGISTERED' <<<"$out" | head -1)" 6
+    fi
+    ing_open "$lname"
+    NOW="$(ingest_now)"
+    ev created "$(jq -cn --arg c "$command" '{command: $c}')"
+    write_status
+    printf 'INGEST %s %s/%s\n' "$lname" "$source" "$instance"
+}
+
+do_set() {
+    [ -n "$lane" ] && [ -n "$key" ] || usage "ingest.sh set --lane L --key KEY --value V"
+    ing_open "$lane"
+    ! looks_secret "$value" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+    case "$key" in
+        query | scope | command | gate) V="$value" yq -i ".$key = strenv(V)" "$LY" ;;
+        *) check_set "$key" "$value"
+           [ "$key" != lane-pattern ] || [ -n "$(yq -r '.gate // ""' "$LY")" ] || ! pattern_gated "$value" ||
+               die "MISSING GATE: lane-pattern $value runs a gate; set the approved gate first (ingest.sh set --key gate)" 2
+           V="$value" K="$key" yq -i '.settings[strenv(K)] = (strenv(V) | from_yaml)' "$LY" ;;
+    esac
+    printf 'SET %s %s=%s\n' "$lane" "$key" "$value"
+}
+
+# --- fetch -----------------------------------------------------------------------------------
+
+# fetch: run the adapter, then drop, refresh, skip-claimed and buffer. FETCH_LINE: what it did.
+# Returns 1 on a failed fetch (FETCH_ERR: why).
+fetch() {
+    local out err rc tmo cmdline F B known claims plan act p name idslug tslug ts nn=0 nr=0 nd=0 ns=0 fails q
+    cmdline="$(yq -r '.command // ""' "$LY")"
+    out="$IDIR/.fetch.out.$$" err="$IDIR/.fetch.err.$$"
+    tmo="$(ingest_secs "$(setting fetch-timeout)")"
+    if command -v timeout >/dev/null 2>&1; then
+        INGEST_SOURCE="$ISRC" INGEST_INSTANCE="$IINST" INGEST_SCOPE="$(yq -r '.scope // ""' "$LY")" INGEST_QUERY="$(yq -r '.query // ""' "$LY")" \
+            INGEST_LANE="$lane" INGEST_LIMIT=200 timeout "$tmo" bash -c "$cmdline" >"$out" 2>"$err" </dev/null
+    else
+        INGEST_SOURCE="$ISRC" INGEST_INSTANCE="$IINST" INGEST_SCOPE="$(yq -r '.scope // ""' "$LY")" INGEST_QUERY="$(yq -r '.query // ""' "$LY")" \
+            INGEST_LANE="$lane" INGEST_LIMIT=200 bash -c "$cmdline" >"$out" 2>"$err" </dev/null
+    fi
+    rc=$?
+    FETCH_ERR=""
+    if [ "$rc" -ne 0 ]; then
+        FETCH_ERR="$(grep -v "^[[:space:]]*\$" "$err" | head -1 | cut -c1-200 | bash "$HERE/monitor.sh" mask 2>/dev/null)"
+        [ "$rc" -ne 124 ] || FETCH_ERR="timed out after ${tmo}s"
+        [ -n "$FETCH_ERR" ] || FETCH_ERR="the adapter exited $rc"
+    elif [ -s "$out" ] && ! jq -cR 'fromjson? // empty | objects | select(.id != null and .title != null)' "$out" 2>/dev/null | grep -q .; then
+        FETCH_ERR="the adapter printed no valid item line (one JSON object with id and title each line)"
+    fi
+    if [ -n "$FETCH_ERR" ]; then
+        rm -f "$out" "$err"
+        fails=$(( $(st_get '.fails // 0') + 1 ))
+        jq --arg t "$FETCH_ERR" --argjson n "$fails" --arg now "$(ingest_iso "$NOW")" \
+            '.fails = $n | .last_try = $now | .error = {text: $t, fails: $n, since: (.error.since // $now), question: (.error.question // null)}' \
+            "$IDIR/status.json" | write_json "$IDIR/status.json"
+        ev fetch-error "$(jq -cn --arg t "$FETCH_ERR" --argjson n "$fails" '{text: $t, fails: $n}')"
+        # after error-ask-after failures in a row, one question until a fetch works again
+        if [ "$fails" -ge "$(setting error-ask-after)" ] && [ "$(st_get '.error.question // ""')" = "" ]; then
+            q="$(lsh ask --lane "$lane" --kind ingest-error --source fetch --title "$lane: the fetch fails" \
+                --text "Ingest lane $lane cannot fetch from $ISRC/$IINST ($fails failures in a row): $FETCH_ERR. Fix the credentials (environment or connector) or the command (ingest.sh set --key command), or stop the lane (ingest.sh stop)." 2>/dev/null | awk '/^QUESTION/ {print $2; exit}')"
+            [ -z "$q" ] || jq --argjson q "$q" '.error.question = $q' "$IDIR/status.json" | write_json "$IDIR/status.json"
+        fi
+        return 1
+    fi
+    F="$(jq -cR 'fromjson? // empty | objects | select(.id != null and .title != null)' "$out" | jq -sc --arg s "$ISRC" --arg i "$IINST" --arg e "$(setting epic-expand)" '
+        def qid: .qualified_id // "\($s)/\($i):\(.id | tostring)";
+        def norm($p): {id: qid, title: (.title | tostring), url: (.url // ""), body: (.body // ""),
+            priority: (if (.priority | type) == "number" then .priority else null end), labels: (.labels // []), source: $s,
+            updated_at: (.updated_at // ""), state: (.state // "open"), aid: (.id | tostring)} + (if $p != null then {parent: $p} else {} end);
+        [.[] | if $e == "on" and ((.children // []) | length) > 0 then qid as $pid | .children[] | select(.id != null and .title != null) | norm($pid) else norm(null) end]
+        | to_entries | map(.value + {rank: .key})
+        | reduce .[] as $x ([]; if any(.[]; .id == $x.id) then . else . + [$x] end)')"
+    rm -f "$out" "$err"
+    B="$(items_of buffer)"
+    known="$(known_ids)"
+    claims="$(claims_map)"
+    plan="$(jq -nc --argjson F "$F" --argjson B "$B" --argjson k "$known" --argjson c "$claims" --arg l "$lane" --arg o "$(setting order)" \
+        --argjson size "$(setting buffer-size)" "$ITEM_ORDER_JQ"'
+        ($F | map({key: .id, value: .}) | from_entries) as $fm
+        | [$B[] | . as $b | $fm[$b.id] as $f
+            | if $f == null then {act: "drop", path: $b.path, id: $b.id, reason: "no longer matches the query"}
+              elif $f.state == "closed" then {act: "drop", path: $b.path, id: $b.id, reason: "closed upstream"}
+              elif [$f.title, $f.url, $f.body, $f.priority, $f.labels, $f.updated_at] != [$b.title, $b.url, $b.body, $b.priority, $b.labels, $b.updated_at]
+                then {act: "refresh", path: $b.path, id: $b.id, item: $f}
+              else empty end] as $old
+        | ($size - (($B | length) - ([$old[] | select(.act == "drop")] | length))) as $free
+        | ([$F[] | select(.state != "closed" and (.id | IN($k[]) | not))] | item_order($o)) as $cand
+        | reduce $cand[] as $x ({free: $free, out: []};
+            ($c[$x.id] // "") as $owner
+            | if $owner != "" and $owner != $l then .out += [{act: "skip", item: $x, reason: "claimed by \($owner)"}]
+              elif .free > 0 then .free -= 1 | .out += [{act: "buffer", item: $x}]
+              else . end) as $new
+        | ($old + $new.out)[]')"
+    ts="$(ingest_ts "$NOW")"
+    while IFS= read -r act; do
+        [ -n "$act" ] || continue
+        case "$(jq -r '.act' <<<"$act")" in
+            drop)
+                p="$(jq -r '.path' <<<"$act")"
+                archive_item "$p" dropped "$(jq -r '.reason' <<<"$act")"
+                claim release "$(jq -r '.id' <<<"$act")"
+                ev dropped "$(jq -c '{id, reason}' <<<"$act")"; nd=$((nd + 1)) ;;
+            refresh)
+                p="$(jq -r '.path' <<<"$act")"
+                jq --argjson f "$(jq -c '.item' <<<"$act")" --arg now "$(ingest_iso "$NOW")" \
+                    'del(.file, .path) | .title = $f.title | .url = $f.url | .body = $f.body | .priority = $f.priority | .labels = $f.labels
+                     | .updated_at = $f.updated_at | .refreshed_at = $now' "$p" | write_json "$p"
+                ev refreshed "$(jq -c '{id}' <<<"$act")"; nr=$((nr + 1)) ;;
+            skip | buffer)
+                idslug="$(ingest_slug "$(jq -r '.item.aid' <<<"$act")" 24)"; [ -n "$idslug" ] || idslug=item
+                tslug="$(ingest_slug "$(jq -r '.item.title' <<<"$act")" 40)"; [ -n "$tslug" ] || tslug=untitled
+                name="$ts-$idslug-$tslug.json"
+                if [ "$(jq -r '.act' <<<"$act")" = buffer ]; then
+                    jq '.item | {id, title, url, body, priority, labels, source, updated_at, stage: "buffered", fetched_at: $now}
+                        + (if .parent then {parent} else {} end) + {rank, aid}' --arg now "$(ingest_iso "$NOW")" <<<"$act" | write_json "$IDIR/buffer/$name"
+                    claim claim "$(jq -r '.item.id' <<<"$act")"
+                    ev buffered "$(jq -c '{id: .item.id}' <<<"$act")"; nn=$((nn + 1))
+                else
+                    jq '.item | {id, title, url, body, priority, labels, source, updated_at, stage: "buffered", fetched_at: $now}
+                        + (if .parent then {parent} else {} end) + {rank, aid}' --arg now "$(ingest_iso "$NOW")" <<<"$act" >"$IDIR/buffer/.$name.tmp"
+                    archive_item "$IDIR/buffer/.$name.tmp" skipped "$(jq -r '.reason' <<<"$act")"
+                    m="$(jq -rn --argjson t "$NOW" '$t | strftime("%Y-%m")')"
+                    mv -f "$IDIR/archive/$m/.$name.tmp" "$IDIR/archive/$m/$name"
+                    ev skipped "$(jq -c '{id: .item.id, reason}' <<<"$act")"; ns=$((ns + 1))
+                fi ;;
+        esac
+    done <<<"$plan"
+    # a good fetch clears the error and withdraws its question
+    q="$(st_get '.error.question // ""')"
+    [ -z "$q" ] || lsh withdraw --lane "$lane" --id "$q" --reason "the fetch works again" >/dev/null 2>&1 || true
+    jq --arg now "$(ingest_iso "$NOW")" '.fails = 0 | .error = null | .last_try = $now | .last_fetch = $now' "$IDIR/status.json" | write_json "$IDIR/status.json"
+    ev fetch-ok "$(jq -cn --argjson n "$nn" --argjson r "$nr" --argjson d "$nd" --argjson s "$ns" '{new: $n, refreshed: $r, dropped: $d, skipped: $s}')"
+    FETCH_LINE="$nn new, $nr refreshed, $nd dropped, $ns skipped"
+    return 0
+}
+
+# --- the moves after the fetch -------------------------------------------------------------------
+
+# reconcile: each consumed item whose lane is DONE or closed goes to the archive (stage archived)
+reconcile() {
+    local d it p fl lj st outc pr closed
+    d="$(lane_dir "$repo")"
+    while IFS= read -r it; do
+        [ -n "$it" ] || continue
+        p="$(jq -r '.path' <<<"$it")" fl="$(jq -r '.lane // ""' <<<"$it")"
+        closed=0
+        if [ -f "$d/$fl.yaml" ]; then lj="$(read_json "$d/$fl.yaml" 2>/dev/null)"
+        elif [ -f "$d/closed/$fl.yaml" ]; then lj="$(read_json "$d/closed/$fl.yaml" 2>/dev/null)"; closed=1
+        else lj='{"state": "gone"}'; closed=1; fi
+        st="$(jq -r '.state // ""' <<<"$lj")"
+        [ "$st" = "done" ] || [ "$closed" -eq 1 ] || [ "$st" = closed ] || continue
+        # merged: the lane's own pull request merged; done: it reached DONE; closed: closed before DONE
+        outc="$(jq -r '((.facts.pr.state // "") == "MERGED" or (.settled // null) != null) as $m
+            | (.state == "done" or any((.history // [])[]; test(" -> done: "))) as $d
+            | if $m then "merged" elif $d then "done" elif .state == "gone" then "gone" else "closed" end' <<<"$lj")"
+        pr="$(jq -r '.pr // .facts.pr.url // ""' <<<"$lj")"
+        jq --arg o "$outc" --arg pr "$pr" --arg now "$(ingest_iso "$NOW")" \
+            'del(.file, .path) | .outcome = $o | .pr = (if $pr == "" then null else $pr end) | (if $o == "done" or $o == "merged" then .done_at = $now else . end)' \
+            "$p" | write_json "$p"
+        archive_item "$p" archived
+        ev archived "$(jq -cn --arg id "$(jq -r '.id' <<<"$it")" --arg l "$fl" --arg o "$outc" '{id: $id, lane: $l, outcome: $o}')"
+        printf 'DID %s archived %s (%s)\n' "$lane" "$(jq -r '.id' <<<"$it")" "$outc"
+    done < <(items_of consumed | jq -c '.[]')
+}
+
+# retention: archived items past archive-retain (days, or a count kept) leave their file; with
+# archive-compact on, each keeps one summary line in archive/index.jsonl
+retention() {
+    local keep A n=0 it
+    keep="$(setting archive-retain)"
+    A="$(items_of archive)"
+    while IFS= read -r it; do
+        [ -n "$it" ] || continue
+        if [ "$(setting archive-compact)" = on ]; then
+            jq -c '{id, title, stage, outcome: (.outcome // null), lane: (.lane // null), pr: (.pr // null), reason: (.reason // null), archived_at}' <<<"$it" >>"$IDIR/archive/index.jsonl"
+        fi
+        rm -f "$(jq -r '.path' <<<"$it")"
+        n=$((n + 1))
+    done < <(jq -c --arg k "$keep" --argjson now "$NOW" '
+        sort_by(.archived_at // "") | reverse
+        | if ($k | endswith("d")) then .[] | select(((.archived_at // "1970-01-01T00:00:00Z") | fromdate) < $now - (($k | rtrimstr("d") | tonumber) * 86400))
+          else .[($k | tonumber):][] end' <<<"$A")
+    rmdir "$IDIR"/archive/*/ 2>/dev/null || true
+    [ "$n" -eq 0 ] || { ev compacted "$(jq -cn --argjson n "$n" '{count: $n}')"; printf 'DID %s compacted %s archived item%s\n' "$lane" "$n" "$( [ "$n" -eq 1 ] || echo s)"; }
+}
+
+# the idle trigger: IDLE_WHY says why it holds or not; returns 0 when it holds
+idle_holds() {
+    local d trig lanes n names
+    d="$(lane_dir "$repo")"
+    trig="$(setting idle-trigger)"
+    lanes="$(for f in "$d"/*.yaml; do [ -f "$f" ] && read_json "$f" 2>/dev/null | jq -c '{lane, state: (.state // ""), pattern: (.pattern // ""), paused: (.paused // null)}'; done | jq -sc '[.[] | select((.pattern | IN("monitor", "ingest") | not) and .paused == null)]')"
+    if [ "$trig" = idle ]; then
+        names="$(jq -r '[.[] | select(.state | IN("queued", "planning", "working")) | .lane] | join(", ")' <<<"$lanes")"
+        n="$(jq -r '[.[] | select(.state | IN("queued", "planning", "working"))] | length' <<<"$lanes")"
+        if [ "$n" -gt 0 ]; then IDLE_WHY="not idle: $n lane$( [ "$n" -eq 1 ] || echo s) queued, planning or working ($names)"; return 1; fi
+        IDLE_WHY="idle: no lane queued, planning or working"
+    else
+        n="$(jq -r '[.[] | select(.state | IN("queued", "planning", "working", "reviewing"))] | length' <<<"$lanes")"
+        if [ "$n" -ge "${trig#below }" ]; then IDLE_WHY="not idle: $n active lanes, not ${trig}"; return 1; fi
+        IDLE_WHY="idle: $n active lanes, ${trig}"
+    fi
+    return 0
+}
+
+# open_fed: the lanes this ingest lane (or, with SOURCE, every lane of that source) fed that are open
+open_fed() {
+    local d root f fl st
+    d="$(lane_dir "$repo")" root="$(ingest_root "$repo")"
+    for f in "$IDIR"/consumed/*.json ${1:+"$root/$1"/*/consumed/*.json}; do
+        [ -f "$f" ] || continue
+        fl="$(jq -r '.lane // ""' "$f")"
+        [ -f "$d/$fl.yaml" ] || continue
+        st="$(yq -r '.state // ""' "$d/$fl.yaml")"
+        case "$st" in done | closed) ;; *) printf '%s\n' "$fl" ;; esac
+    done | sort -u
+}
+
+# caps_hold: CAP_WHY when a cap holds the next start
+caps_hold() {
+    local n max names hour
+    max="$(setting max-active)"
+    names="$(open_fed | tr '\n' ' ' | sed 's/ $//; s/ /, /g')"
+    n="$(open_fed | grep -c .)"
+    if [ "$n" -ge "$max" ]; then CAP_WHY="max-active $max reached ($names)"; return 0; fi
+    max="$(setting max-active-per-source)"
+    if [ "$max" != off ]; then
+        n="$(open_fed "$ISRC" | grep -c .)"
+        if [ "$n" -ge "$max" ]; then CAP_WHY="max-active-per-source $max reached ($n open lanes from $ISRC)"; return 0; fi
+    fi
+    max="$(setting max-starts-per-hour)"
+    hour="$(ingest_iso $((NOW - 3600)))"
+    n="$( [ -f "$IDIR/events.jsonl" ] && jq -s --arg h "$hour" '[.[] | select(.event == "consumed" and .at > $h)] | length' "$IDIR/events.jsonl" || echo 0)"
+    if [ "$n" -ge "$max" ]; then CAP_WHY="max-starts-per-hour $max reached"; return 0; fi
+    return 1
+}
+
+# next_item [ID]: the buffered item to pick (the given id, else the first in order), as JSON
+next_item() {
+    items_of buffer | jq -c --arg id "${1:-}" --arg o "$(setting order)" "$ITEM_ORDER_JQ"'
+        if $id != "" then [.[] | select(.id == $id)][0] // empty else item_order($o)[0] // empty end'
+}
+
+# start_item ITEM-JSON: queue a regular lane for the item (lane.sh new --queued --after slot), then
+# move its file to consumed/. STARTED_LANE: the new lane
+start_item() {
+    local it="$1" d base fed n=1 brief p id title out g
+    d="$(lane_dir "$repo")"
+    id="$(jq -r '.id' <<<"$it")" title="$(jq -r '.title' <<<"$it")" p="$(jq -r '.path' <<<"$it")"
+    base="$(slug "$title")"; [ -n "$base" ] || base="$(slug "item-$(jq -r '.aid // "x"' <<<"$it")")"
+    fed="$base"
+    while [ -f "$d/$fed.yaml" ] || [ -f "$d/closed/$fed.yaml" ]; do
+        n=$((n + 1))
+        fed="$(printf '%s' "$base" | cut -c1-$((23 - ${#n})) | sed 's/-*$//')-$n"
+    done
+    mkdir -p "$IDIR/briefs"
+    brief="$IDIR/briefs/$fed.md"
+    jq -r --arg l "$lane" '"# \(.title)\n\nItem \(.id), fed by ingest lane \($l).\(if (.url // "") != "" then "\nSource: \(.url)" else "" end)\(if .parent then "\nPart of: \(.parent)" else "" end)\(if (.labels // []) | length > 0 then "\nLabels: \(.labels | join(", "))" else "" end)\n\n\(.body // "")\n"' <<<"$it" >"$brief"
+    g="$(yq -r '.gate // ""' "$LY")"
+    if ! out="$(lsh new --lane "$fed" --pattern "$(setting lane-pattern)" --idea "$title ($id)" --queued --after slot \
+        --branch "ingest/$fed" --brief "$brief" ${g:+--gate "$g"} 2>&1)"; then
+        START_ERR="$(grep -v '^NOT REGISTERED' <<<"$out" | head -1)"
+        ev start-error "$(jq -cn --arg id "$id" --arg t "$START_ERR" '{id: $id, text: $t}')"
+        return 1
+    fi
+    lsh note --lane "$fed" --text "from ingest lane $lane · $id" >/dev/null 2>&1 || true
+    jq --arg l "$fed" --arg now "$(ingest_iso "$NOW")" 'del(.file, .path) | .stage = "consumed" | .consumed_at = $now | .lane = $l | .pr = null | .outcome = null' \
+        "$p" | write_json "$IDIR/consumed/${p##*/}" && rm -f "$p"
+    ev consumed "$(jq -cn --arg id "$id" --arg l "$fed" '{id: $id, lane: $l}')"
+    STARTED_LANE="$fed"
+    return 0
+}
+
+# skip_item ITEM-JSON REASON
+skip_item() {
+    archive_item "$(jq -r '.path' <<<"$1")" skipped "$2"
+    ev skipped "$(jq -cn --arg id "$(jq -r '.id' <<<"$1")" --arg r "$2" '{id: $id, reason: $r}')"
+}
+
+# propose ITEM-JSON: one question on this lane (kind proposal); proposal.json keeps it
+propose() {
+    local it="$1" id title q
+    id="$(jq -r '.id' <<<"$it")" title="$(jq -r '.title' <<<"$it")"
+    q="$(lsh ask --lane "$lane" --kind proposal --source "$id" --title "$lane proposes $id" \
+        --text "Ingest lane $lane proposes a lane for $id \"$title\"$(jq -r 'if .parent then " (child of \(.parent))" else "" end' <<<"$it"). Answer start to queue it, or skip with a reason (skip: why)." \
+        --option start --option skip 2>&1 | awk '/^QUESTION/ {print $2; exit}')"
+    [ -n "$q" ] || return 1
+    jq -n --arg id "$id" --arg t "$title" --argjson q "$q" --arg at "$(ingest_iso "$NOW")" '{id: $id, title: $t, question: $q, at: $at}' | write_json "$IDIR/proposal.json"
+    ev proposed "$(jq -cn --arg id "$id" --argjson q "$q" '{id: $id, question: $q}')"
+}
+
+# the open proposal: its question answered start, skip or withdrawn. PROP_STATE: open, start,
+# skip, gone (the item left the buffer); PROP_WHY: the skip reason
+proposal_read() {
+    local q qj ans
+    PROP_STATE="" PROP_WHY="" PROP_ITEM=""
+    [ -f "$IDIR/proposal.json" ] || return 1
+    PROP_ID="$(jq -r '.id' "$IDIR/proposal.json")" q="$(jq -r '.question' "$IDIR/proposal.json")"
+    PROP_Q="$q"
+    PROP_ITEM="$(next_item "$PROP_ID")"
+    qj="$(read_json "$LF" | jq -c --argjson q "$q" '[(.questions // [])[] | select(.id == $q)][0] // null')"
+    if [ -z "$PROP_ITEM" ]; then PROP_STATE=gone
+    elif [ "$qj" = null ]; then PROP_STATE=skip PROP_WHY="its question is gone"
+    elif [ "$(jq -r '.answer // ""' <<<"$qj")" = "" ]; then PROP_STATE=open
+    elif [ "$(jq -r '.withdrawn // false' <<<"$qj")" = true ]; then PROP_STATE=skip PROP_WHY="$(jq -r '.withdrawn_reason // "withdrawn"' <<<"$qj")"
+    else
+        ans="$(jq -r '.answer' <<<"$qj")"
+        case "$(printf '%s' "$ans" | tr '[:upper:]' '[:lower:]')" in
+            start*) PROP_STATE=start ;;
+            *) PROP_STATE=skip
+               PROP_WHY="$(printf '%s' "$ans" | sed -E 's/^[Ss][Kk][Ii][Pp][[:space:]]*:?[[:space:]]*//')"
+               [ -n "$PROP_WHY" ] || PROP_WHY="skipped by the user" ;;
+        esac
+    fi
+    return 0
+}
+
+# --- commands --------------------------------------------------------------------------------
+
+do_fetch() {
+    [ -n "$lane" ] || usage "ingest.sh fetch --lane L"
+    ing_open "$lane"; NOW="$(ingest_now)"
+    lock_in "$(ingest_root "$repo")"
+    if fetch; then write_status; printf 'FETCHED %s %s\n' "$lane" "$FETCH_LINE"
+    else write_status; printf 'FETCH FAILED %s (%s in a row): %s\n' "$lane" "$(st_get .fails)" "$FETCH_ERR"; exit 1; fi
+}
+
+do_tick() {
+    local acted=0 count last poll minr it
+    [ -n "$lane" ] || usage "ingest.sh tick --lane L"
+    ing_open "$lane"; NOW="$(ingest_now)"
+    lock_in "$(ingest_root "$repo")"
+    [ -f "$IDIR/status.json" ] || write_status
+    reconcile
+    if [ "$LSTATE" != monitoring ]; then write_status; printf 'WAIT %s stopped (%s)\n' "$lane" "$LSTATE"; return 0; fi
+    # the answered proposal
+    if proposal_read; then
+        case "$PROP_STATE" in
+            open) printf 'WAIT %s proposal %s waits for the user\n' "$lane" "$PROP_ID"; acted=1 ;;
+            start)
+                if start_item "$PROP_ITEM"; then printf 'DID %s queued lane %s for %s\n' "$lane" "$STARTED_LANE" "$PROP_ID"
+                else printf 'DO %s start %s; why: %s\n' "$lane" "$PROP_ID" "$START_ERR"; fi
+                rm -f "$IDIR/proposal.json"; acted=1 ;;
+            skip) skip_item "$PROP_ITEM" "$PROP_WHY"; rm -f "$IDIR/proposal.json"
+                printf 'DID %s skipped %s: %s\n' "$lane" "$PROP_ID" "$PROP_WHY"; acted=1 ;;
+            gone) lsh withdraw --lane "$lane" --id "$PROP_Q" --reason "the item left the buffer" >/dev/null 2>&1 || true
+                rm -f "$IDIR/proposal.json" ;;
+        esac
+    fi
+    # the fetch: every poll-every, or at once below refill-below (at most every MIN_REFILL seconds)
+    poll="$(ingest_secs "$(setting poll-every)")" minr="${HERDR_GRAPH_INGEST_MIN_REFILL:-60}"
+    fetch_due() {
+        last="$(st_get '.last_try // ""')"
+        [ -n "$last" ] || return 0
+        last="$(jq -rn --arg l "$last" '$l | fromdate')"
+        [ "$NOW" -lt $((last + poll)) ] || return 0
+        count="$(nbuf)"
+        [ "$(st_get '.error // null')" = null ] && [ "$count" -lt "$(setting refill-below)" ] && [ "$NOW" -ge $((last + minr)) ]
+    }
+    if fetch_due; then
+        if fetch; then printf 'DID %s fetched %s\n' "$lane" "$FETCH_LINE"
+        else printf 'WAIT %s fetch failed (%s in a row): %s\n' "$lane" "$(st_get .fails)" "$FETCH_ERR"; fi
+    fi
+    retention
+    # the idle pick: at most one start or proposal per tick
+    if [ "$acted" -eq 0 ] && [ -z "${HERDR_GRAPH_INGEST_NO_PICK:-}" ]; then
+        it="$(next_item)"
+        if [ -z "$it" ]; then :
+        elif ! idle_holds; then printf 'WAIT %s %s\n' "$lane" "$IDLE_WHY"
+        elif caps_hold; then printf 'WAIT %s %s\n' "$lane" "$CAP_WHY"
+        elif [ "$(setting mode)" = auto ]; then
+            if start_item "$it"; then printf 'DID %s queued lane %s for %s\n' "$lane" "$STARTED_LANE" "$(jq -r '.id' <<<"$it")"
+                # the refill: below refill-below after the start, fetch now
+                if fetch_due; then if fetch; then printf 'DID %s fetched %s\n' "$lane" "$FETCH_LINE"; fi; fi
+            else printf 'DO %s start %s; why: %s\n' "$lane" "$(jq -r '.id' <<<"$it")" "$START_ERR"; fi
+        else
+            if propose "$it"; then printf 'DID %s proposed %s\n' "$lane" "$(jq -r '.id' <<<"$it")"
+            else printf 'DO %s propose %s; why: the question could not be written\n' "$lane" "$(jq -r '.id' <<<"$it")"; fi
+        fi
+    fi
+    write_status
+}
+
+do_start() {
+    local it
+    [ -n "$lane" ] || usage "ingest.sh start --lane L [--item ID]"
+    ing_open "$lane"; NOW="$(ingest_now)"
+    [ "$LSTATE" = monitoring ] || die "STOPPED: lane $lane is $LSTATE" 6
+    lock_in "$(ingest_root "$repo")"
+    if proposal_read && [ "$PROP_STATE" = open ] && { [ -z "$itemid" ] || [ "$itemid" = "$PROP_ID" ]; }; then
+        lsh answer --lane "$lane" --id "$PROP_Q" --text "start" >/dev/null 2>&1 || true
+        it="$PROP_ITEM"; rm -f "$IDIR/proposal.json"
+    else
+        it="$(next_item "$itemid")"
+    fi
+    [ -n "$it" ] || die "NOTHING BUFFERED: ${itemid:-no item} in the buffer of $lane" 6
+    start_item "$it" || die "NOT STARTED: $START_ERR" 6
+    write_status
+    printf 'STARTED %s %s for %s\n' "$lane" "$STARTED_LANE" "$(jq -r '.id' <<<"$it")"
+}
+
+do_skip() {
+    local it
+    [ -n "$lane" ] && [ -n "$itemid" ] && [ -n "$reason" ] || usage "ingest.sh skip --lane L --item ID --reason WHY"
+    ing_open "$lane"; NOW="$(ingest_now)"
+    lock_in "$(ingest_root "$repo")"
+    it="$(next_item "$itemid")"
+    [ -n "$it" ] || die "NOT BUFFERED: $itemid is not in the buffer of $lane" 6
+    if proposal_read && [ "$PROP_ID" = "$itemid" ]; then
+        lsh withdraw --lane "$lane" --id "$PROP_Q" --reason "skipped: $reason" >/dev/null 2>&1 || true
+        rm -f "$IDIR/proposal.json"
+    fi
+    skip_item "$it" "$reason"
+    write_status
+    printf 'SKIPPED %s %s: %s\n' "$lane" "$itemid" "$reason"
+}
+
+do_stop() {
+    local out
+    [ -n "$lane" ] || usage "ingest.sh stop --lane L"
+    ing_open "$lane"; NOW="$(ingest_now)"
+    [ "$LSTATE" = monitoring ] || die "NOT RUNNING: lane $lane is $LSTATE" 6
+    lock_in "$(ingest_root "$repo")"
+    if [ -f "$IDIR/proposal.json" ]; then
+        lsh withdraw --lane "$lane" --id "$(jq -r '.question' "$IDIR/proposal.json")" --reason "the ingest lane stopped" >/dev/null 2>&1 || true
+        rm -f "$IDIR/proposal.json"
+    fi
+    out="$(lsh transition --lane "$lane" --to "done" --reason "stopped by the user (ingest.sh stop)" 2>&1)" || die "NOT STOPPED: $(head -1 <<<"$out")" 6
+    LSTATE="done"
+    ev stopped
+    write_status
+    printf 'STOPPED %s: DONE; its files stay in %s\n' "$lane" "$IDIR"
+}
+
+do_status() {
+    [ -n "$lane" ] || usage "ingest.sh status --lane L [--json]"
+    ing_open "$lane"
+    [ -f "$IDIR/status.json" ] || { NOW="$(ingest_now)"; write_status; }
+    if [ "$json" -eq 1 ]; then cat "$IDIR/status.json"; return 0; fi
+    jq -r '"\(.lane) \(.source)/\(.instance) \(.state) buffer \(.buffer.count)/\(.buffer.size) today \(.today) mode \(.mode)"
+        + (if (.fed | length) > 0 then "\nfed: \([.fed[] | "\(.lane) (\(.id))"] | join(", "))" else "" end)
+        + (if .proposal then "\nproposal: \(.proposal.id) waits for the user (question \(.proposal.question))" else "" end)
+        + "\nlast fetch: \(.last_fetch // "never")  next: \(.next_fetch // "-")"
+        + (if .error then "\nERROR (\(.error.fails) in a row): \(.error.text)" else "" end)' "$IDIR/status.json"
+}
+
+do_items() {
+    [ -n "$lane" ] || usage "ingest.sh items --lane L [--stage buffered|consumed|archived]"
+    ing_open "$lane"
+    case "${stage:-buffered}" in
+        buffered) items_of buffer | jq -r --arg o "$(setting order)" "$ITEM_ORDER_JQ"' item_order($o)[] | "\(.id)\t\(.title)"' ;;
+        consumed) items_of consumed | jq -r '.[] | "\(.id)\t\(.title)\t\(.lane)"' ;;
+        archived) items_of archive | jq -r 'sort_by(.archived_at) | .[] | "\(.id)\t\(.title)\t\(.stage)\t\(.outcome // .reason // "")"' ;;
+        *) usage "ingest.sh items --lane L [--stage buffered|consumed|archived]" ;;
+    esac
+}
+
+do_list() {
+    local root f l d st
+    root="$(ingest_root "$repo")" d="$(lane_dir "$repo")"
+    for f in "$root"/*/*/lane.yaml; do
+        [ -f "$f" ] || continue
+        l="$(yq -r '.lane' "$f")"
+        st="closed"; [ ! -f "$d/$l.yaml" ] || st="$(yq -r '.state // ""' "$d/$l.yaml")"
+        printf '%s\t%s\t%s\t%s\n' "$l" "$(yq -r '.source + "/" + .instance' "$f")" "$st" \
+            "$(jq -r '"\(.buffer.count)/\(.buffer.size)"' "${f%/lane.yaml}/status.json" 2>/dev/null || echo "-")"
+    done
+}
+
+do_slug_check() {
+    local n="${pos[0]:-}" p
+    [ ${#pos[@]} -eq 1 ] || usage "ingest.sh slug-check NAME"
+    p="$(ingest_slug_problem "$n")"
+    [ -z "$p" ] || { printf 'BAD SLUG %s: %s\n' "$n" "$p"; exit 2; }
+    printf 'SLUG OK %s\n' "$n"
+}
+
+case "$cmd" in
+    new) do_new ;;
+    set) do_set ;;
+    fetch) do_fetch ;;
+    tick) do_tick ;;
+    start) do_start ;;
+    skip) do_skip ;;
+    stop) do_stop ;;
+    status) do_status ;;
+    items) do_items ;;
+    list) do_list ;;
+    slug-check) do_slug_check ;;
+    *) usage "$USAGE" ;;
+esac

@@ -28,13 +28,15 @@ cat "$d/items-$INGEST_INSTANCE.jsonl" 2>/dev/null
 exit 0
 EOF
 I_CMD="sh $I_TMP/adapter.sh"
+I_GATE="bash tests/run.sh"
 is() { local s="$1"; shift; (cd "$I_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$I_TMP/config" PATH="$FIX/stub-herdr:$I_BIN:$PATH" HERDR_STUB_DIR="$I_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_ENV=1 HERDR_GRAPH_INGEST_MIN_REFILL=0 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 # a tick of one ingest lane, as the engine runs it
 itick() { (cd "$I_REPO" && env -u HERDR_PANE_ID XDG_CONFIG_HOME="$I_TMP/config" PATH="$FIX/stub-herdr:$I_BIN:$PATH" HERDR_STUB_DIR="$I_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_IN_TICK=1 HERDR_GRAPH_INGEST_MIN_REFILL=0 bash "$PLUGIN/scripts/ingest.sh" tick --repo "$I_REPO" "$@" 2>&1); }
 iw() { (cd "$I_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" "$@" --repo "$I_REPO" >/dev/null 2>&1); }
 il() { yq -r "$2" "$I_DIR/$1.yaml"; }
 item() { printf '{"id": "%s", "title": "%s", "priority": %s, "updated_at": "%s"%s}\n' "$1" "$2" "${3:-null}" "${4:-2026-12-01T00:00:00Z}" "${5:-}"; }
-inames() { (cd "$I_ING/$1/$2" 2>/dev/null && ls "$3" 2>/dev/null | sed 's/^[0-9]\{8\}t[0-9]\{6\}z-//' | sort | tr '\n' ' '); }
+inames() { find "$I_ING/$1/$2/$3" -maxdepth 1 -name '*.json' 2>/dev/null | sed 's|.*/||; s/^[0-9]\{8\}t[0-9]\{6\}z-//' | sort | tr '\n' ' '; }
+icount() { find "$@" -name '*.json' 2>/dev/null | wc -l | tr -d ' '; }
 
 echo "== ingest: the pattern and its lane type =="
 check "check-pattern passes" "PATTERN OK" "$(is check-pattern --name ingest 2>&1)"
@@ -57,7 +59,7 @@ done
 is ingest slug-check Bad >/dev/null 2>&1; check_rc "a bad slug exits 2" 2 $?
 
 echo "== ingest: a new ingest lane with the spec defaults =="
-I_OUT="$(is ingest new --repo "$I_REPO" --source github --preset plugin-ingest-github-issues --instance devskills-bugs --scope "zugruul/development-skills" --query "is:open label:bug" --command "$I_CMD" 2>&1)"
+I_OUT="$(is ingest new --repo "$I_REPO" --source github --preset plugin-ingest-github-issues --instance devskills-bugs --scope "zugruul/development-skills" --query "is:open label:bug" --command "$I_CMD" --gate "$I_GATE" 2>&1)"
 check "new names the lane" "INGEST ingest-devskills-bugs github/devskills-bugs" "$I_OUT"
 check "the lane file has pattern ingest" "ingest" "$(il ingest-devskills-bugs .pattern)"
 check "its open state is monitoring" "monitoring" "$(il ingest-devskills-bugs .state)"
@@ -68,17 +70,19 @@ check_eq "the spec defaults" '10 3 15m priority 1 2 off idle propose on 30d on o
 for sub in buffer consumed archive; do
     check "folder $sub exists" "yes" "$([ -d "$I_ING/github/devskills-bugs/$sub" ] && echo yes)"
 done
-check "a second lane on the same instance is refused" "EXISTS" "$(is ingest new --repo "$I_REPO" --source github --instance devskills-bugs --command "$I_CMD" 2>&1)"
-check "a bad source slug is refused" "BAD SLUG GitHub" "$(is ingest new --repo "$I_REPO" --source GitHub --instance x --command "$I_CMD" 2>&1)"
-check "the instance defaults to a slug of the scope" "INGEST ingest-example-org-storefront github/example-org-storefront-web" \
-    "$(is ingest new --repo "$I_REPO" --source github --scope "Example-Org/storefront-web" --command "$I_CMD" 2>&1)"
-check "a lane name clash after the trim asks for an override" "NAME CLASH: ingest-q1-checkout-pay" \
-    "$( is ingest new --repo "$I_REPO" --source jira --instance q1-checkout-payments --command "$I_CMD" >/dev/null 2>&1
-        is ingest new --repo "$I_REPO" --source jira --instance q1-checkout-payouts --command "$I_CMD" 2>&1)"
-check "an override passes" "INGEST ingest-q1-payouts jira/q1-checkout-payouts" "$(is ingest new --repo "$I_REPO" --source jira --instance q1-checkout-payouts --lane ingest-q1-payouts --command "$I_CMD" 2>&1)"
-check "writeback on is refused" "writeback stays off" "$(is ingest new --repo "$I_REPO" --source x --instance wb --command "$I_CMD" --set writeback=on 2>&1)"
-check "an unknown setting is refused" "UNKNOWN SETTING colour" "$(is ingest new --repo "$I_REPO" --source x --instance us --command "$I_CMD" --set colour=red 2>&1)"
-check "a bad value is refused" "BAD VALUE mode" "$(is ingest new --repo "$I_REPO" --source x --instance bv --command "$I_CMD" --set mode=sometimes 2>&1)"
+check "a second lane on the same instance is refused" "EXISTS" "$(is ingest new --repo "$I_REPO" --source github --instance devskills-bugs --command "$I_CMD" --gate "$I_GATE" 2>&1)"
+check "a bad source slug is refused" "BAD SLUG GitHub" "$(is ingest new --repo "$I_REPO" --source GitHub --instance x --command "$I_CMD" --gate "$I_GATE" 2>&1)"
+check "the instance defaults to a slug of the scope" "INGEST ingest-example-org-store github/example-org-storefront-web" \
+    "$(is ingest new --repo "$I_REPO" --source github --scope "Example-Org/storefront-web" --command "$I_CMD" --gate "$I_GATE" 2>&1)"
+check "a lane name clash after the trim asks for an override" "NAME CLASH: ingest-q1-checkout-payme is taken (by jira/q1-checkout-payments-eu)" \
+    "$( is ingest new --repo "$I_REPO" --source jira --instance q1-checkout-payments-eu --command "$I_CMD" --gate "$I_GATE" >/dev/null 2>&1
+        is ingest new --repo "$I_REPO" --source jira --instance q1-checkout-payments-us --command "$I_CMD" --gate "$I_GATE" 2>&1)"
+check "an override passes" "INGEST ingest-q1-pay-us jira/q1-checkout-payments-us" "$(is ingest new --repo "$I_REPO" --source jira --instance q1-checkout-payments-us --lane ingest-q1-pay-us --command "$I_CMD" --gate "$I_GATE" 2>&1)"
+check "a gated lane-pattern needs the approved gate" "MISSING GATE: lane-pattern pair runs a gate" "$(is ingest new --repo "$I_REPO" --source x --instance ng --command "$I_CMD" 2>&1)"
+check "a pattern with no gate needs none" "INGEST ingest-no-gate y/no-gate" "$(is ingest new --repo "$I_REPO" --source y --instance no-gate --command "$I_CMD" --set lane-pattern=investigate 2>&1)"
+check "writeback on is refused" "writeback stays off" "$(is ingest new --repo "$I_REPO" --source x --instance wb --command "$I_CMD" --gate "$I_GATE" --set writeback=on 2>&1)"
+check "an unknown setting is refused" "UNKNOWN SETTING colour" "$(is ingest new --repo "$I_REPO" --source x --instance us --command "$I_CMD" --gate "$I_GATE" --set colour=red 2>&1)"
+check "a bad value is refused" "BAD VALUE mode" "$(is ingest new --repo "$I_REPO" --source x --instance bv --command "$I_CMD" --gate "$I_GATE" --set mode=sometimes 2>&1)"
 check "a secret in the command is refused" "SECRET" "$(is ingest new --repo "$I_REPO" --source x --instance sc --command "TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123 $I_CMD" 2>&1)"
 check_absent "no lane.yaml for a refused lane" "lane.yaml" "$(ls "$I_ING"/x/*/ 2>/dev/null)"
 
@@ -96,7 +100,7 @@ I_OUT="$(is ingest fetch --repo "$I_REPO" --lane ingest-devskills-bugs 2>&1)"
 check "fetch says what it did" "FETCHED ingest-devskills-bugs 4 new" "$I_OUT"
 check "the adapter gets source, instance, scope and query" "github|devskills-bugs|zugruul/development-skills|is:open label:bug" "$(cat "$I_TMP/adapter-calls.log")"
 check_eq "file names: <utc-ts>-<id-slug>-<title-slug>.json, one per id" "905-list-wraps-long-lane-names.json 907-panel-cuts-long-lane-names.json 908-gate-log-loses-last-line.json 909-auto-close-ignores-lane-setting.json " "$(inames github devskills-bugs buffer)"
-check "the time part is sortable UTC" "yes" "$(ls "$I_ING/github/devskills-bugs/buffer" | grep -qE '^[0-9]{8}t[0-9]{6}z-905-' && echo yes)"
+check "the time part is sortable UTC" "yes" "$(find "$I_ING/github/devskills-bugs/buffer" -name '*.json' | grep -qE '/[0-9]{8}t[0-9]{6}z-905-' && echo yes)"
 I_F905="$(ls "$I_ING/github/devskills-bugs/buffer/"*-905-*)"
 check "the fallback qualified id" '"github/devskills-bugs:905"' "$(jq .id "$I_F905")"
 check "the adapter's qualified id" '"github:zugruul/development-skills#909"' "$(jq .id "$I_ING"/github/devskills-bugs/buffer/*-909-*)"
@@ -108,7 +112,7 @@ I_OUT="$(is ingest fetch --repo "$I_REPO" --lane ingest-devskills-bugs 2>&1)"
 check "dedup: a second fetch adds nothing" "FETCHED ingest-devskills-bugs 0 new" "$I_OUT"
 check "dedup: still 4 claims" "4" "$(grep -c '"action":"claim"' "$I_ING/index.jsonl")"
 # a second lane on the same items: the first claim wins
-is ingest new --repo "$I_REPO" --source github --instance devskills-dupes --scope "zugruul/development-skills" --command "$I_CMD" >/dev/null 2>&1
+is ingest new --repo "$I_REPO" --source github --instance devskills-dupes --scope "zugruul/development-skills" --command "$I_CMD" --gate "$I_GATE" >/dev/null 2>&1
 { item 909 "Auto close ignores lane setting" 3 2026-11-01T00:00:00Z ', "qualified_id": "github:zugruul/development-skills#909"'
   item 950 "Only here" 2; } >"$I_TMP/items-devskills-dupes.jsonl"
 I_OUT="$(is ingest fetch --repo "$I_REPO" --lane ingest-devskills-dupes 2>&1)"
@@ -116,7 +120,7 @@ check "the other lane buffers only its own" "1 new" "$I_OUT"
 check "the taken id is skipped: claimed by the first lane" '"claimed by ingest-devskills-bugs"' "$(jq .reason "$I_ING"/github/devskills-dupes/archive/*/*-909-*.json 2>&1)"
 check "the skipped item is archived with stage skipped" '"skipped"' "$(jq .stage "$I_ING"/github/devskills-dupes/archive/*/*-909-*.json 2>&1)"
 I_OUT="$(is ingest fetch --repo "$I_REPO" --lane ingest-devskills-dupes 2>&1)"
-check "a skipped item is not skipped again" "1" "$(ls "$I_ING"/github/devskills-dupes/archive/*/ | grep -c -- -909-)"
+check "a skipped item is not skipped again" "1" "$(icount "$I_ING"/github/devskills-dupes/archive/*/*-909-*)"
 
 echo "== ingest: refresh and drop =="
 { item 905 "List wraps long lane names" 2 2026-12-05T08:51:10Z
@@ -133,24 +137,24 @@ check "an item gone from the query is dropped" "no longer matches the query" "$(
 check "a dropped item's claim is released" '"action":"release"' "$(grep '#909' "$I_ING/index.jsonl")"
 
 echo "== ingest: epic-expand =="
-is ingest new --repo "$I_REPO" --source jira --instance q1-checkout-epic --scope "epic PAY-120" --command "$I_CMD" >/dev/null 2>&1
+is ingest new --repo "$I_REPO" --source jira --instance q1-checkout-epic --scope "epic PAY-120" --command "$I_CMD" --gate "$I_GATE" >/dev/null 2>&1
 printf '%s\n' '{"id": "PAY-120", "qualified_id": "jira:acme:PAY-120", "title": "Checkout epic", "children": [{"id": "PAY-131", "qualified_id": "jira:acme:PAY-131", "title": "Retry declined cards once", "priority": 1}, {"id": "PAY-132", "qualified_id": "jira:acme:PAY-132", "title": "Show 3DS challenge inline", "priority": 2}]}' >"$I_TMP/items-q1-checkout-epic.jsonl"
 is ingest fetch --repo "$I_REPO" --lane ingest-q1-checkout-epic >/dev/null 2>&1
 check_eq "an epic becomes one item per child" "pay-131-retry-declined-cards-once.json pay-132-show-3ds-challenge-inline.json " "$(inames jira q1-checkout-epic buffer)"
 check "a child records its parent" '"jira:acme:PAY-120"' "$(jq .parent "$I_ING"/jira/q1-checkout-epic/buffer/*-pay-131-*)"
-is ingest new --repo "$I_REPO" --source jira --instance whole-epic --command "$I_CMD" --set epic-expand=off >/dev/null 2>&1
+is ingest new --repo "$I_REPO" --source jira --instance whole-epic --command "$I_CMD" --gate "$I_GATE" --set epic-expand=off >/dev/null 2>&1
 cp "$I_TMP/items-q1-checkout-epic.jsonl" "$I_TMP/items-whole-epic.jsonl"
 is ingest fetch --repo "$I_REPO" --lane ingest-whole-epic >/dev/null 2>&1
 check_eq "epic-expand off: the epic is one item" "pay-120-checkout-epic.json " "$(inames jira whole-epic buffer)"
 
 echo "== ingest: buffer size and refill =="
-is ingest new --repo "$I_REPO" --source sentry-errors --instance prod-api --scope "command: sentry-top.sh" --command "$I_CMD" \
+is ingest new --repo "$I_REPO" --source sentry-errors --instance prod-api --scope "command: sentry-top.sh" --command "$I_CMD" --gate "$I_GATE" \
     --set buffer-size=2 --set refill-below=2 --set poll-every=1h --set mode=auto --set "idle-trigger=below 99" --set max-active=9 --set max-starts-per-hour=9 >/dev/null 2>&1
 { item a1 "First error" 1; item a2 "Second error" 2; item a3 "Third error" 3; } >"$I_TMP/items-prod-api.jsonl"
 : >"$I_TMP/adapter-calls.log"
 I_OUT="$(itick --lane ingest-prod-api)"
-check "the first tick fetches" "1" "$(grep -c '|prod-api|' "$I_TMP/adapter-calls.log")"
-check "the buffer holds buffer-size items" "2" "$(ls "$I_ING/sentry-errors/prod-api/buffer" | wc -l | tr -d ' ')"
+check "the first tick fetches" "DID ingest-prod-api fetched 2 new" "$I_OUT"
+check "the buffer holds buffer-size items" "2" "$(icount "$I_ING/sentry-errors/prod-api/buffer")"
 check "the tick starts a lane for the first item" "DID ingest-prod-api queued lane first-error for sentry-errors/prod-api:a1" "$I_OUT"
 check "the refill fetches at once below refill-below" "2" "$(grep -c '|prod-api|' "$I_TMP/adapter-calls.log")"
 check "the refill tops the buffer up" "a2-second-error.json a3-third-error.json " "$(inames sentry-errors prod-api buffer)"
@@ -210,7 +214,7 @@ I_OUT="$(HERDR_GRAPH_INGEST_NO_PICK=1 itick --lane ingest-prod-api)"
 check "a closed lane archives its item as closed" "DID ingest-prod-api archived sentry-errors/prod-api:a2 (closed)" "$I_OUT"
 
 echo "== ingest: propose mode =="
-is ingest new --repo "$I_REPO" --source github --instance prop --command "$I_CMD" --set "idle-trigger=below 99" >/dev/null 2>&1
+is ingest new --repo "$I_REPO" --source github --instance prop --command "$I_CMD" --gate "$I_GATE" --set "idle-trigger=below 99" --set max-active=9 --set max-starts-per-hour=9 >/dev/null 2>&1
 { item 1 "Proposed one" 1; item 2 "Proposed two" 2; } >"$I_TMP/items-prop.jsonl"
 I_OUT="$(itick --lane ingest-prop)"
 check "propose mode asks first" "DID ingest-prop proposed github/prop:1" "$I_OUT"
@@ -257,11 +261,11 @@ I_OUT="$(is ingest fetch --repo "$I_REPO" --lane ingest-prop 2>&1)"
 check_absent "a compacted id never comes back" "-2-proposed-two" "$(inames github prop buffer)"
 is ingest set --repo "$I_REPO" --lane ingest-prop --key archive-retain --value 1 >/dev/null 2>&1
 I_OUT="$(HERDR_GRAPH_INGEST_NO_PICK=1 itick --lane ingest-prop)"
-check "a count keeps only the newest N" "1" "$(ls "$I_A"/*/*.json 2>/dev/null | wc -l | tr -d ' ')"
+check "a count keeps only the newest N" "1" "$(icount "$I_A"/*/)"
 check "a count of 0 is refused" "BAD VALUE archive-retain" "$(is ingest set --repo "$I_REPO" --lane ingest-prop --key archive-retain --value 0 2>&1)"
 
 echo "== ingest: the error state =="
-is ingest new --repo "$I_REPO" --source clickup --instance design-q1 --command "$I_CMD" --set poll-every=1s >/dev/null 2>&1
+is ingest new --repo "$I_REPO" --source clickup --instance design-q1 --command "$I_CMD" --gate "$I_GATE" --set poll-every=1s >/dev/null 2>&1
 echo 1 >"$I_TMP/rc-design-q1"
 I_OUT="$(itick --lane ingest-design-q1)"
 check "a failed fetch is an error, never a crash" "WAIT ingest-design-q1 fetch failed (1 in a row): 401 Unauthorized: token expired" "$I_OUT"
@@ -277,14 +281,18 @@ check "a good fetch clears the error" "null" "$(jq -r .error "$I_ING/clickup/des
 check "and withdraws the question" "0" "$(il ingest-design-q1 '[.questions[] | select(.answer == null)] | length')"
 
 echo "== ingest: the engine tick and the view =="
+echo 1 >"$I_TMP/rc-design-q1"; sleep 1
+{ item 6 "Proposed six" 1; } >>"$I_TMP/items-prop.jsonl"
 : >"$I_TMP/calls.log"
-I_OUT="$(is engine tick --repo "$I_REPO" --no-gh --wait 2>&1)"
+I_OUT="$(is engine tick --repo "$I_REPO" --lane ingest-design-q1 --no-gh --wait 2>&1; is engine tick --repo "$I_REPO" --lane ingest-prop --no-gh --wait 2>&1)"
+check "the engine runs the ingest step" "DID ingest-prop proposed github/prop:6" "$I_OUT"
+I_OUT="$I_OUT$(is engine tick --repo "$I_REPO" --lane ingest-prop --no-gh --wait 2>&1)"
 check_absent "no second-opinion line for the ingest node" "second-opinion ingest" "$I_OUT"
 check_absent "no agent started for an ingest lane" "agent start" "$(cat "$I_TMP/calls.log" 2>/dev/null)"
 I_V="$I_DIR/view.json"
 check "the view's ingest block: buffer" '"size":2' "$(jq -c '.[] | select(.lane == "ingest-prod-api") | .ingest.buffer' "$I_V")"
 check "the view's ingest block: source and scope" '"source":"sentry-errors"' "$(jq -c '.[] | select(.lane == "ingest-prod-api") | .ingest' "$I_V")"
-check "the view's ingest block: the error" "401" "$(jq -c '.[] | select(.lane == "ingest-design-q1") | .ingest' "$I_V"; echo 1 >"$I_TMP/rc-design-q1")"
+check "the view's ingest block: the error" "401" "$(jq -c '.[] | select(.lane == "ingest-design-q1") | .ingest' "$I_V")"
 check "a fed lane shows where it came from" '"lane":"ingest-prop"' "$(jq -c '.[] | select(.lane == "proposed-one") | .ingest_from' "$I_V")"
 check "a proposal shows the ingest lane under NEEDS YOU" "needs" "$(jq -r '.[] | select(.lane == "ingest-prop") | .section' "$I_V")"
 check "the panel view keeps the block" '"ingest"' "$(jq -c '.[] | select(.lane == "ingest-prod-api") | keys' "$I_DIR/view-panel.json")"
@@ -294,11 +302,11 @@ I_OUT="$(is ingest stop --repo "$I_REPO" --lane ingest-prop 2>&1)"
 check "stop moves the lane to done" "STOPPED ingest-prop" "$I_OUT"
 check "its state is done" "done" "$(il ingest-prop .state)"
 check "an open proposal is withdrawn" "0" "$(il ingest-prop '[.questions[] | select(.answer == null)] | length')"
-I_N="$(ls "$I_ING/github/prop/buffer" | wc -l | tr -d ' ')"
+I_N="$(icount "$I_ING/github/prop/buffer")"
 I_OUT="$(itick --lane ingest-prop)"
 check "a stopped lane fetches and picks nothing" "WAIT ingest-prop stopped" "$I_OUT"
-check "its buffer stays on disk" "$I_N" "$(ls "$I_ING/github/prop/buffer" | wc -l | tr -d ' ')"
-I_OUT="$(is auto-close on --repo "$I_REPO" 2>&1; is engine tick --repo "$I_REPO" --no-gh --wait 2>&1)"
+check "its buffer stays on disk" "$I_N" "$(icount "$I_ING/github/prop/buffer")"
+I_OUT="$(is session autoclose on --repo "$I_REPO" 2>&1; is engine tick --repo "$I_REPO" --no-gh --wait 2>&1)"
 check "never closed by auto-close" "done" "$(il ingest-prop .state)"
 check "status lists the lanes" "ingest-prop" "$(is ingest list --repo "$I_REPO" 2>&1)"
 

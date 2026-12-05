@@ -117,7 +117,7 @@ view_decisions() {
 }
 
 view_build() {
-    local kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat="" mons lf ff fo mt m out
+    local kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out
     agents="[]" have_agents=0
     if herdr_bin; then
         a="$(hx agent list 2>/dev/null)" &&
@@ -205,6 +205,10 @@ view_build() {
         # YAML documents) takes the old way, one lane at a time
         rl="$(view_records | jq -cs --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" "$VIEW_LANE_JQ" 2>/dev/null)" &&
             [ -n "$rl" ] || rl="$(view_lanes_one_by_one)"
+        # each ingest lane's status file (ingest.sh, <lane folder>/ingest/<source>/<instance>/status.json), applied below
+        if ls "$d"/ingest/*/*/status.json >/dev/null 2>&1; then
+            istat="$istat$(jq -c --arg r "$r" 'objects | select((.lane // "") != "") | {root: $r, s: .}' "$d"/ingest/*/*/status.json 2>/dev/null)"$'\n'
+        fi
         # each monitor lane's status file (monitor.sh, <lane folder>/<monitor>-status.json), applied below
         if ls "$d"/*-status.json >/dev/null 2>&1; then
             mstat="$mstat$(jq -c --arg r "$r" 'objects | select((.monitor // "") != "") | {root: $r, s: .}' "$d"/*-status.json 2>/dev/null)"$'\n'
@@ -488,7 +492,7 @@ view_build() {
              else [] end) as $merge_att
           # a queued or paused lane runs nothing by design, and a landable or merged lane, or one with every
           # node finished, has nothing left to run: never stuck
-          | (if ($l | lstatus) == "open" and ($is_merged | not) and ($finished | not) and ($l.pattern // "") != "monitor"
+          | (if ($l | lstatus) == "open" and ($is_merged | not) and ($finished | not) and (($l.pattern // "") | IN("monitor", "ingest") | not)
                 and (($l.state // "") | IN("queued", "paused", "landable", "merged", "done", "closed") | not) and ($l.paused // null) == null
                 and any($l.nodes[]?; (.status // "waiting") | IN("done", "skipped") | not)
              then stuck($l; $nodes) else "" end) as $stuck
@@ -527,7 +531,7 @@ view_build() {
           | ($l.state // "working") as $st
           | (if $l.closed_file or $st == "closed" then "closed"
              # a done monitor lane with an open user request shows under NEEDS YOU (src/state.sh shown)
-             elif $st == "done" and ($l.pattern // "") == "monitor" and ($asked or ($asks | length) > 0) then "needs"
+             elif $st == "done" and (($l.pattern // "") | IN("monitor", "ingest")) and ($asked or ($asks | length) > 0) then "needs"
              elif $st == "done" or $st == "merged" then $st
              elif $asked or ($asks | length) > 0 or any($nodes[]; .status == "blocked") then "needs"
              elif ($l.paused // null) != null then "paused" else $st end) as $sec
@@ -690,6 +694,11 @@ view_build() {
     # its watching line (the panel shows that line)
     if [ -n "$mstat" ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$mstat") "$MONITOR_STATUS_JQ" <<<"$view")"; then view="$v2"; fi
 
+    # an ingest lane's status in .ingest (the INGESTION rows: source, scope, buffer fill, today, the
+    # lanes it fed, the open proposal, the last fetch, the error), and on each lane it fed
+    # .ingest_from {lane, id} (references/ingest.md, "The view")
+    if [ -n "$istat" ] && v2="$(jq -c --slurpfile isf <(printf '%s' "$istat") "$INGEST_STATUS_JQ" <<<"$view")"; then view="$v2"; fi
+
     # the action items of a lane's report the user has not resolved yet: the session needs the engine
     # added for it (engine.sh action_items: --lane, --ref a report of the lane). A DONE lane says
     # "N action items open" until all are resolved; a grouped need (--group) counts its prompts
@@ -776,6 +785,17 @@ view_build() {
     jq -cn --argjson k "$keeps" --argjson o "$orchs" '{view_version: 1, orchestrators: $o,
         repos: [$k | to_entries[] | {root: .key, closed_keep: .value}] | sort_by(.root)}'
 }
+
+# INGEST_STATUS_JQ: the ingest status files ($isf, {root, s}) on the view: .ingest on the ingest lane,
+# .ingest_from on each lane it fed
+INGEST_STATUS_JQ='map(. as $l
+    | ([$isf[] | select(.root == $l.root and .s.lane == $l.lane) | .s][0]) as $st
+    | ([$isf[] | select(.root == $l.root) | .s as $s | ($s.fed // [])[] | select(.lane == $l.lane) | {lane: $s.lane, id}][0]) as $from
+    | (if $st != null and (($l.pattern_name // $l.pattern // "") == "ingest")
+       then .ingest = ($st | {source, preset, instance, scope, query, mode, stopped, buffer, today, fed, proposal,
+                              last_fetch: (.last_fetch // null), next_fetch: (.next_fetch // null), error: (.error // null)})
+       else . end)
+    | (if $from != null then .ingest_from = $from else . end))'
 
 # the summary of a monitor lane's status file in view.json (view_build): .monitor {ok, fail, error,
 # stages, open_findings, routed, updated}, and the watching line's probe and finding counts. The monitor
