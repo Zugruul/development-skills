@@ -5,6 +5,8 @@ A gate policy says what must pass before a lane is finished. It has two parts:
 - **local**: what must pass in the lane's checkout before its agent pushes and reports done (no gate, focused test sections, the full suite, shellcheck).
 - **remote**: what must hold on GitHub before `merge.sh` calls the lane landable (CI checks or none, a passed code review, no conflict).
 
+The lane's agent and its gate node run the local part, never the orchestrator. The orchestrator never runs tests, gates, builds or package managers in a lane checkout. A gate failure goes back through `lane.sh retry`. A gate that misses a test section gets it with `lane.sh set --key gate`, and the gate node runs it. A failure that looks flaky is a retry of the gate node, never a manual run (`running.md`, "A node failed").
+
 Set it with `/herdr-graph-engineering:gate-policy` or the `settings` skill: `bash "../scripts/session.sh" setting gate-policy <value> [scope] --session <session>`. The script is `src/gatepolicy.sh`.
 
 ## Values

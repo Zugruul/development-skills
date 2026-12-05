@@ -9,6 +9,9 @@
 #       outside its scope, and every class that is not tier 1 or tier 2 (tier 3 always waits).
 #       tier 1: start-node retry record-result answer prompt-finish close-tab push-branch draft-pr
 #               rerun-stale-gate (a pass merge.sh calls stale, the same approved command) start-queued
+#               withdraw-stale (a stale question, need or advice item) advice (the retry clock's advice:
+#               the lane moves on) startup-answer (a startup dialog a standing answer covers) merge-main
+#               (a merge-main follow-up for a pull request conflict) dismiss-duplicate (a duplicate monitor finding)
 #                           (answer needs --source: the user's words it follows from)
 #       tier 2: choice replace-agent rerun-gate human-node   (needs --second-opinion: a file with the
 #               opinion of a fresh read-only agent of another kind that agrees)
@@ -84,7 +87,8 @@ add)
         ! looks_secret "$t" || die "SECRET: that looks like a token, key or password; it is never stored" 2
     done
     case "$class" in
-        start-node | retry | record-result | answer | prompt-finish | close-tab | push-branch | draft-pr | rerun-stale-gate | start-queued | no-post) need=1 ;;
+        start-node | retry | record-result | answer | prompt-finish | close-tab | push-branch | draft-pr | rerun-stale-gate | start-queued | no-post | \
+            withdraw-stale | advice | startup-answer | merge-main | dismiss-duplicate) need=1 ;;
         choice | replace-agent | rerun-gate | human-node) need=2 ;;
         merge | lane-close | agent-dispose | auto-record)
             want=merge
@@ -102,7 +106,7 @@ add)
         jq -e --arg l "$lane" '(.lanes | length) == 0 or (.lanes | index($l)) != null' >/dev/null <<<"$afk" || die "NOT DECIDED: lane $lane is not in the AFK scope" 6
         [ "$class" != start-queued ] || [ "$(jq -r .queued <<<"$afk")" = true ] || die "NOT DECIDED: queued ideas are not in the AFK scope" 6
         [ "$class" != answer ] || [ -n "$source" ] || die "NOT DECIDED: an answer must follow from the user's recorded words or a standing answer: quote them with --source" 6
-        [ "$need" -ne 2 ] || [ -s "$opinion" ] || die "NOT DECIDED: tier 2 needs the second opinion, from a fresh read-only agent of another kind, as a file (--second-opinion)" 6
+        [ "$need" -ne 2 ] || [ -s "$opinion" ] || die "NOT DECIDED: tier 2 needs the second opinion, from a fresh read-only agent of another kind (of the same kind when preferred-agents allows only it), as a file (--second-opinion)" 6
     else
         tier="$class"
     fi

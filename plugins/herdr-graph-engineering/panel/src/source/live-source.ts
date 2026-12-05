@@ -121,6 +121,10 @@ export class LiveSource implements ViewSource {
     return () => { this.listeners.delete(onChange); };
   }
 
+  want(keys: readonly string[]): void {
+    this.files.want(keys);
+  }
+
   onPoll(onPoll: () => void): () => void {
     this.pollers.add(onPoll);
     return () => { this.pollers.delete(onPoll); };

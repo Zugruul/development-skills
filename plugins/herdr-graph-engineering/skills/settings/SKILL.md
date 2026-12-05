@@ -1,6 +1,6 @@
 ---
 name: settings
-description: Turns a graph engineering setting on or off, or shows it - afk, auto-ask, auto-merge, auto-done, auto-close, prune, auto-update, auto-compact, feedback, session-monitor, ignore-ci, ci-local, gate-policy, closed-keep - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'what settings are on'. Requires jq, yq and git.
+description: Turns a graph engineering setting on or off, or shows it - afk, auto-ask, auto-merge, auto-done, auto-close, prune, auto-update, auto-compact, feedback, session-monitor, ignore-ci, ci-local, gate-policy, preferred-agents, closed-keep - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'only use claude', 'what settings are on'. Requires jq, yq and git.
 allowed-tools: Bash, AskUserQuestion
 ---
 
@@ -31,6 +31,7 @@ Every setting is **off by default**, except `auto-ask`, `close-on-merge` and `pr
 | `closed-keep` | a number from 1 to 10000, `all`, status, clear | `all` | repository, user default (no session) | no | each tick clears the oldest CLOSED lanes past N of each repository (`lane.sh clear-closed --keep N`; the files move to `closed/cleared/`); the panel shows `keep N` on the CLOSED header and its `[configure]` asks for it (`references/closing.md`, "Closed lanes request"). Set with `session.sh setting closed-keep <N\|all\|clear\|status> [--repo <dir>]` |
 | `ignore-ci` | on, off, status, clear | off | session, repository, lane | yes | a GitHub check that did not pass counts as skipped (`src/ci.sh`); GitHub's own rules still apply |
 | `gates` | on, off, status, clear | **on** | session, repository, lane | no | off: the engine records each ready gate node skipped by the setting ("gates off") instead of starting it; `merge.sh` counts that skip as passed and says `(gates off)` in its MERGED line and the `decide.sh` record; every other merge check stays; on again reruns no past skip |
+| `preferred-agents` | directives: a default list of kinds and overrides per scenario (`claude only`, `claude except review`, `claude; review: codex`, `claude; second-opinion: any other`), status, clear | every installed kind | session, repository, lane (the narrowest that holds one wins, whole) | no | every agent kind pick obeys it (`kind.sh`, `src/prefs.sh`): the engine's agent nodes and retries, a review, a monitor, a replaced agent, an AFK second opinion, `--kind`, the standing kind. Never a kind outside it; a listed kind that is not installed is ignored with a warning. When it leaves a review or a second opinion no kind but the implementer's (or yours), a fresh agent of that kind runs it and the lane notes `kind diversity off`. The `preferred-agents` skill is its alias; section below |
 | `browser-forbid` | host globs (a list, or one string split at spaces or commas) | none | repository file | yes | the browser check never opens a matching host (`url_forbidden` in `src/common.sh`); a restriction only |
 | `monitor_allow` | exact commands (a list), or `mcp: server.tool` | none | repository file | yes | a monitor probe the read-only guard calls NEEDS APPROVAL runs only when that exact command is here (`monitor.sh allow --words`, after the user approved it once); a refused command never runs (`../../references/monitor.md`) |
 | `gate` | a command | none | repository file | yes | the gate the lane-type question proposes (and ci-local takes) |
@@ -72,12 +73,14 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 ### While AFK is on
 
 - **Record before you act**: `bash "../../scripts/decide.sh" add --tier N --class C --lane L [--node N] --what "..." --why "..." [--source "..."] [--second-opinion FILE] --reversible yes|no|partly --undo "..."`. If it refuses, the thing waits. Be honest about undo: a sent answer or a started agent cannot be unsent.
-- For anything that waits, **do not open a question dialog** (it would freeze every lane). First check "Human nodes while AFK and auto-merge are on". Record the question so it shows under NEEDS YOU (`lane.sh ask`; a human node under that rule: with `--kind human --source afk-waits`; a question of no lane you own, auto-ask items and `[start]` items included: `session.sh add --list needs`), send `herdr notification show "<lane> needs you" --body "<question>" --sound request`, and keep the other lanes moving.
+- **Resolve it yourself first.** Every simple, non-destructive situation of the next table is yours: decide it, record it, act, and keep the lanes moving. Never queue it under NEEDS YOU, and never block on it yourself: send work to the lane's agent or to a new agent (a temporary lane).
+- **NEEDS YOU gets only what you cannot resolve**: a destructive action (closing a lane, deleting a branch or a file, a force-push, killing a process, stopping a monitor); an approval the user keeps for themselves (plan approvals the user reserved, and the other approvals the user reserved); spending, installs, secrets and logins; a real choice that no recorded word settles; and all of tier 3.
+- For anything that waits, **do not open a question dialog** (it would freeze every lane). The one exception: a click in the graph panel ("When the user is back"). First check "Human nodes while AFK and auto-merge are on". Record the question so it shows under NEEDS YOU (`lane.sh ask`; a human node under that rule: with `--kind human --source afk-waits`; a question of no lane you own, auto-ask items and `[start]` items included: `session.sh add --list needs`), send `herdr notification show "<lane> needs you" --body "<question>" --sound request`, and keep the other lanes moving.
 
 | Tier 1: alone, recorded | Condition (class) |
 | --- | --- |
-| Start a ready node | a gate too (`gate.sh --detach`, the approved command), at once; for an agent the standing kind, else the recommended one; a review never by the implementer's kind. A new worktree only under a standing worktree approval (`start-node`) |
-| Retry | only through `lane.sh retry`, within its maximum (`retry`) |
+| Start a ready node | a gate too (`gate.sh --detach`, the approved command), at once; for an agent the standing kind, else the recommended one, both within `preferred-agents`; a review never by the implementer's kind while another kind is allowed. A new worktree only under a standing worktree approval (`start-node`) |
+| Retry | only through `lane.sh retry`, within its maximum (`retry`). A failure that looks flaky is a retry of the gate node too: never run tests, gates, builds or package managers in a lane checkout yourself (the orchestrate skill, rule 9) |
 | Check and record a result | only after the evidence checks of the orchestrate skill pass (`record-result`) |
 | Answer a lane agent's question | only when the answer follows directly from the user's recorded words (idea, note, answer) or a standing answer; quote them in `--source` (`answer`). No quote: it waits |
 | Prompt a stopped agent to finish | once per run (`prompt-finish`) |
@@ -87,14 +90,24 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 | Decline to post at a human node a poster needs; auto-merge on for the lane (below) | `no-post` |
 | Start a queued idea: queue it as a lane (`lane.sh new ... --queued`), or start a queued `user` lane (`lane.sh set --lane L --key after --value now`). A queued lane whose start condition holds is started by the engine, not by you | only if the scope includes queued ideas and a standing worktree approval covers it (`start-queued`) |
 
+| Tier 1: simple, non-destructive situations, resolved alone | What you do (class) |
+| --- | --- |
+| a stale question or advice item (its lane closed or merged, its question answered, its cause gone) | read its id fresh from `lane.sh show --repo <root> --lane <lane> --json` (`.questions`, open ones only), then `lane.sh withdraw --repo <root> --lane <lane> --id <n> --reason "stale: <why>"`; for a need `session.sh del --list needs --id <n>`. Never withdraw without `--id`: one id, one question (`withdraw-stale`) |
+| the retry clock's advice while the lane still moves (a new commit, a new run since the last move back) | read the open advice question's id fresh from `lane.sh show --repo <root> --lane <lane> --json`, `[.questions[] \| select(.kind == "advice" and .answer == null) \| .id]`, then answer that one: `lane.sh answer --repo <root> --lane <lane> --id <n> --by afk --text "keep going"`. No open advice question, or `NO QUESTION`: answer nothing, never another question (it could release an agent without the user's word). A lane that does not move: retry it, or send its agent a follow-up (`advice`) |
+| a startup dialog with a standing answer | give that answer, exactly (`startup-answer`) |
+| a merge-main follow-up for a pull request conflict | send the lane's agent the follow-up to merge `origin/main` (a merge commit, never a rebase), then rerun its gate (`merge-main`) |
+| a missed result, a review or gate that did not record itself, a late result | check its evidence as the orchestrate skill says, then record it (`record-result`) |
+| a review at the engine's review round limit with findings left | the engine counted the round as passed, the change lands, and the findings became a follow-up need. Never retry it past the limit. Queue the follow-up lane with the findings file as its brief (`lane.sh new ... --queued --brief <findings file>`) and remove the need, only as "Start a queued idea" above allows; else the need waits (`start-queued`) |
+| a duplicate monitor finding | read both ids from `monitor.sh status --monitor <monitor lane>`, then `monitor.sh finding route --repo <root> --monitor <monitor lane> --id <duplicate id> --to dismiss --note "duplicate of <first id>"`; the first finding stays as it is (`dismiss-duplicate`) |
+
 | Tier 2: only with a second opinion | Class |
 | --- | --- |
 | A choice inside the lane checkout that the user's words do not settle and a commit can undo | `choice` |
-| Replace a failed or gone agent with another kind; never while the old one may still write | `replace-agent` |
+| Replace a failed or gone agent with another kind that `preferred-agents` allows (`kind.sh --without <the failed kind> --repo R --lane L`); never while the old one may still write | `replace-agent` |
 | Rerun a lost gate, or stop a stalled one; the same approved command only | `rerun-gate` |
 | Decide a human node that does not post; auto-merge on for the lane (below) | `human-node` |
 
-**The second opinion**: start a fresh read-only agent of another kind. Give it the question, the options and the sources, **not** your preference. Act only if it agrees with you, and save its answer to a file for `--second-opinion`. If you disagree, or no other kind is installed, it waits.
+**The second opinion**: start a fresh read-only agent of another kind, the one `kind.sh --role reviewer --scenario second-opinion --not <your own kind> --repo R --lane L` picks (it obeys `preferred-agents`; never a kind outside it). Give it the question, the options and the sources, **not** your preference. Act only if it agrees with you, and save its answer to a file for `--second-opinion`. On `DIVERSITY-OFF` (preferred-agents allows only your kind), a fresh agent of your kind gives it, and the `decide.sh` record says kind diversity was off. If you disagree, or no allowed kind is installed, it waits.
 
 **Tier 3 always waits**, whatever the scope: approve, request changes, mark ready, merge (the one exception is auto-merge, below), force-push; posting or editing anything on a pull request or issue, forwarding review findings, every `human` node and `{human:}` done check (the one exception is the next section, with auto-merge on); deleting or removing a worktree, branch, file or lane (the one exception is the removal below), `lane.sh clear` and `lane.sh clear-closed` (a `Closed lanes request v1` from the panel is the user's own two clicks), discarding changes; anything outside a lane checkout except your own state, scratch and the draft pull request above; secrets, logins, spending, installs, settings; a startup dialog or tool permission prompt with no matching standing answer, and any "always allow"; a new repository, an unseen gate command, running a planner's graph; going past a retry limit, dropping a check, widening scope or AFK's scope, changing a done criterion; adopting an agent; starting an improvement lane; `lane.sh dismiss`.
 
@@ -107,10 +120,10 @@ While AFK is on and auto-merge is on for the lane, **no human node and no `{huma
 | **Posting**: a `poster` needs it (a review or a review stack) | do not post; route each finding to a fix lane. Ask nobody, and take no second opinion | `decide.sh add --tier 1 --class no-post --lane L --node N --reversible yes ...` |
 | Any other node, or a `{human:}` done check (no `--node`), whose decision can be undone or does no harm | a second opinion, as below: give it the question, the options and the sources, never your preference | `decide.sh add --tier 2 --class human-node --lane L [--node N] --second-opinion FILE --reversible yes ...` |
 
-Then record the node: yes is `lane.sh node --lane L --node N --status done --result pass`, no is `--result fail`. A question already open on it: answer it with `lane.sh answer --by afk` first (the panel's stats count it as an AFK answer, not yours).
+Then record the node: yes is `lane.sh node --lane L --node N --status done --result pass`, no is `--result fail`. A question already open on it: answer that question with `lane.sh answer --repo <root> --lane L --id <n> --by afk` first, its id read fresh from `lane.sh show --repo <root> --lane L --json` (the panel's stats count it as an AFK answer, not yours).
 
 - **Do not post**: a human node a poster needs (a review lane): record the node `--result fail`, so its posts are skipped. A post step itself (a lane's own review round): record it skipped, `lane.sh node --lane L --node N --status skipped --by setting --text no-post`, never `--result fail`: `merge.sh` counts that skip, and a failed post step would hold the round and the merge. Send each finding to the agent that owns the reviewed pull request (`review-owner.sh --pr <url>`), as the orchestrate skill's "Reviews" step 8 does after a yes, without asking. With no live owner, start a fix lane with the findings file as its brief when the scope has queued ideas and a standing worktree approval covers it; else queue it as a lane (`lane.sh new ... --queued --after user --brief <findings file>`). Record `forwarded` for what was sent. The review lane then finishes and its tabs close.
-- **It still waits** when the second opinion disagrees, no other kind is installed, the decision cannot be undone, it needs something that stays tier 3 (posting or editing anything on a pull request or issue is never decided this way), or tier 2 is outside the scope. Say so: `lane.sh ask --lane L --node N --kind human --source afk-waits --text "<question, and why it waits>"`. The lane then shows under NEEDS YOU. Until then, `status.sh` and the panel show it as moving.
+- **It still waits** when the second opinion disagrees, no allowed kind is installed, the decision cannot be undone, it needs something that stays tier 3 (posting or editing anything on a pull request or issue is never decided this way), or tier 2 is outside the scope. Say so: `lane.sh ask --lane L --node N --kind human --source afk-waits --text "<question, and why it waits>"`. The lane then shows under NEEDS YOU. Until then, `status.sh` and the panel show it as moving.
 - `close-done.sh` closes the reviewer tabs as soon as each draft is recorded as a file (`--ref <path>`): the second opinion and the fix lane read the files.
 
 **Merged lanes.** Auto-merge is separate from AFK (the `settings` skill, `auto-merge`): when it is on for a lane, `bash "../../scripts/merge.sh" run --lane L --repo R` merges after its own checks and records it; run its sweep as that skill says. When the scope has worktree removal and a cleanup question is waiting, `bash "../../scripts/cleanup.sh" run --afk --lane L --repo R` removes the worktree only if all of its nine checks hold, and records it; on `AFK WAIT` the lane waits for the user.
@@ -121,10 +134,11 @@ These are written rules: no hook blocks a command. Follow them exactly.
 
 A message that is really theirs while AFK is on (the hook adds a reminder; the watcher's `graph:` messages, agents' output and other sessions never count; a panel answer is theirs):
 
-1. Open no question dialog, also not "still away?". Do what the message asks, and stay AFK.
+1. Open no question dialog, also not "still away?" (the one exception: a panel click, step 4). Do what the message asks, and stay AFK.
 2. You may show `bash "../../scripts/decide.sh" digest --session <session>` first, short.
 3. When something waits for them, say in one line: "AFK is on; run `/herdr-graph-engineering:afk off` to answer what waits." Never ask it.
-4. On `/herdr-graph-engineering:afk off`: `session.sh afk off`, show the digest if not shown, `decide.sh seen`, then ask what waited, as the orchestrate skill's "When an event arrives" says.
+4. **A click in the graph panel while AFK is on** (a message that starts `Start NEEDS YOU item`, `Answer for lane` or `Clean up lane`: the panel's `[start]`, an answer, a close) means the user is here for that one item. Open **one** question dialog for it (AskUserQuestion, or the client's question tool), with a preview for each option, recommended first; an answer typed in the panel is already the answer, so ask only when it does not settle the item. Record the answer at once and act on it. AFK stays on: no `afk off`, no "still away?", and no other dialog. The hook says the same for such a message.
+5. On `/herdr-graph-engineering:afk off`: `session.sh afk off`, show the digest if not shown, `decide.sh seen`, then ask what waited, as the orchestrate skill's "When an event arrives" says.
 
 ## `auto-ask`: Auto-ask
 
@@ -228,6 +242,29 @@ The `orchestrate` skill holds the steps (its section "Feedback loop"). In short:
 - **Lessons keep their support**: each names the notes and lanes behind it, and counts as used only after its pull request merged.
 
 Turning it off stops collecting; notes and lessons already written stay in the state folder (`feedback.sh show`).
+
+## `preferred-agents`: Preferred agents
+
+Which agent kinds run which scenario. The argument is `$ARGUMENTS`: the directives, `status` or `clear`, and a scope (`session`, `repo` or a repository path, `lane <name>`). Without a scope it is the session. Run `bash "../../scripts/session.sh" setting preferred-agents "<directives>" [--repo <dir> [--lane <lane>]] --session <session>` (status: `... setting preferred-agents status`; `clear` clears that scope, so the next wider one applies; with no scope set, every installed kind). It prints the setting in its canonical form: say that line. A refused line (`PREFERRED-AGENTS NOT SET: ...`) says what to write instead: show it and ask again.
+
+The directives read as a sentence. Case and extra spaces do not matter.
+
+| The user types | Stored as | Meaning |
+| --- | --- | --- |
+| `claude only` (or `claude`) | `claude only` | every role claude |
+| `claude, codex` | `claude, codex only` | every role claude or codex, in that order of preference |
+| `claude except review` | `claude only; review: any other` | every role claude; a review any other installed kind |
+| `claude; review: codex`, `claude, review=codex`, `claude, review only codex` | `claude only; review: codex` | every role claude; a review only codex |
+| `claude; second opinion: any other` | `claude only; second-opinion: any other` | every role claude; an AFK second opinion another kind |
+| `claude; hotfix lanes: codex` | `claude only; hotfix lanes: codex` | the agents of a hotfix lane codex, the rest claude |
+| `any` (or `all`), `clear` | `any` / nothing | every installed kind (today's default) |
+
+- **Grammar.** Directives are separated by `;` (a `,` also starts one when the next part names a scenario). A directive is `[scenario:] kinds [except scenario ...]` or `scenario only kinds`; `=` works as `:`. Kinds are a list (`claude, codex`, optional `only`), `any`, or `any other` (an installed kind outside the default list).
+- **Scenarios.** A role group: `impl` (implementer, fast-, hotfix-, atomic-implementer), `review` (reviewer, pr-reviewer), `plan`, `investigate`, `monitor`; `second-opinion` (the AFK second opinion, `kind.sh --scenario second-opinion`); a role's exact name (`pr-reviewer`, `browser-checker`); `<lane type> lanes` (`hotfix lanes`).
+- **Which entry wins.** For one pick: the role's exact name, then its group, then the lane's type, then the default list. A second opinion: its own entry, the lane's type, then the default list. A scenario with no entry and no default list: every installed kind.
+- **Never a kind outside it.** `kind.sh` offers and picks only allowed kinds; `--kind`, `--remember` and a pattern's pinned kind outside it are refused (`NOT PREFERRED`); pass the lane's `--repo R --lane L` to every call (list, remember, pick), else another scope decides; a standing kind outside it is `STANDING-UNAVAILABLE`. A listed kind that is not installed is ignored with a `WARNING`; none installed is `NO KIND`.
+- **A review choice of the implementer's kind** (`--kind`, or a pattern's pinned kind) is refused (`SAME KIND`) while another allowed kind is installed; only the user's own pick of the `same-kind` candidate passes, with `--same-kind-ok` (the engine never passes it).
+- **No other kind left.** When the allowed kinds of a review (or a second opinion) hold only the implementer's kind (or yours), `kind.sh` prints `DIVERSITY-OFF`: a fresh agent of that kind runs it, never the implementer's own agent, and the record says kind diversity was off (the engine notes it in the lane; a definition review with kind `other` then still counts). For a second opinion, put the same words in the `decide.sh` record.
 
 ## `gate-policy`: Gate policy
 

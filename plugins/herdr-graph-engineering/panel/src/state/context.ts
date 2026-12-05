@@ -4,7 +4,7 @@
 // list height and scroll extents.
 
 import {alertLines, alertsFor} from '../model/alerts.js';
-import {detailLines, reportView} from '../model/detail-lines.js';
+import {detailLines, reportView, selectedNode} from '../model/detail-lines.js';
 import type {Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth} from '../model/layout.js';
@@ -14,6 +14,7 @@ import {statsLines} from '../model/stats.js';
 import {footerChips, popupChoiceRows} from '../model/targets.js';
 import {roundsPopup, whyLines} from '../model/flow.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
+import {NO_FILES, type NodeFile} from '../model/node-file.js';
 import {chosenNode, NO_EXTENT, selectedLane, type Context, type Extent, type PanelState} from './update.js';
 
 export interface Inputs {
@@ -29,6 +30,8 @@ export interface Inputs {
   readonly real?: ReadonlyMap<string, string>;
   /** The notification log as read (the observability tab's events sub-tab; source/report-reader.ts readTail). */
   readonly events?: ReportDoc | null;
+  /** The files of a graph node (source/node-files.ts); none without it. */
+  readonly filesOf?: (lane: Lane, node: string) => readonly NodeFile[];
 }
 
 export interface FullContext extends Context {
@@ -65,6 +68,9 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const layout = panelLayout(inp.columns, listHeight, state.mode, strip, state.zoom);
   const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout, panelTab: PANEL_TAB};
   const lane = selectedLane(state, base);
+  // the graph tab (detail or wide preview): the selected node's files, for its Node box and P H R J U F T L
+  const shownNode = lane && state.tab === 'graph' && layout.detail ? selectedNode(lane, chosenNode(state, lane))?.node : undefined;
+  const nodeFiles = lane && shownNode && inp.filesOf ? inp.filesOf(lane, shownNode) : NO_FILES;
   let detail: Extent = NO_EXTENT;
   let headings: readonly Heading[] = [];
   const report = inp.report ?? null;
@@ -78,7 +84,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     } else {
       detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, mapLayout: state.mapLayout, peers: inp.snap.lanes,
         real, pending: state.pending, outcomes: state.outcomes, height: detailBodyRows(d.height), station: state.station, graphNode: chosenNode(state, lane),
-        obsTab: state.obsTab, auditFilter: state.auditFilter, events: inp.events ?? null}).length, rows: detailBodyRows(d.height)};
+        obsTab: state.obsTab, auditFilter: state.auditFilter, events: inp.events ?? null, files: nodeFiles}).length, rows: detailBodyRows(d.height)};
     }
   }
   let popup: Extent = NO_EXTENT;
@@ -111,6 +117,6 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   }
   const statusLine = inp.paneRows - 1;
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
-  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})};
+  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})};
 }
 

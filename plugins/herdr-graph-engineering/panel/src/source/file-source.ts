@@ -1,4 +1,9 @@
-// The real data path: each lane folder's view.json, read when it changes.
+// The real data path: each lane folder's view, read when it changes. The engine
+// writes view-panel.json beside view.json (src/view.sh view_slim): every lane,
+// a CLOSED one as a summary. That file is read when it is there and not over
+// SLIM_LAG older than view.json (an engine that stopped writing it); else
+// view.json. A closed lane the user opens (want) gets its full record from
+// view.json, read once and kept while it is open and its summary is the same.
 // Two ways to learn of a change, both cheap:
 //   watch  fs.watch on the folder (the engine writes view.json with mv, so the
 //          folder sees a rename); a short debounce joins a burst of events.
@@ -10,7 +15,8 @@
 
 import {statSync, watch, type FSWatcher} from 'node:fs';
 import {readBoundedSync} from './bounded-read.js';
-import {join} from 'node:path';
+import {basename, join} from 'node:path';
+import {laneKey} from '../model/derive.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {parseView} from './parse-view.js';
 import type {ViewSource} from './view-source.js';
@@ -24,6 +30,10 @@ export interface FileSourceOptions {
 /** At most this much of a view.json is read (readBounded); a larger file is a file problem. */
 export const VIEW_MAX = 8 * 1024 * 1024;
 
+/** The panel's slim view beside view.json, and how much older than view.json it may be and still be read. */
+export const SLIM_FILE = 'view-panel.json';
+export const SLIM_LAG_MS = 30_000;
+
 export const FILE_SOURCE_DEFAULTS: FileSourceOptions = {debounceMs: 20, pollMs: 1000, watch: true};
 
 interface FileState {
@@ -32,7 +42,15 @@ interface FileState {
   problem: string;
   mtimeMs: number;
   watcher: FSWatcher | null;
+  /** The full records of the open summaries, by lane key, with the summary they were read for. */
+  full: Map<string, {sig: string; lane: Lane}>;
 }
+
+/**
+ * A summary's identity: a new summary of the lane reads its full record again. Its gh (the
+ * facts fetch times) is left out: a fetch changes it on every lane and the record stays good.
+ */
+const sig = ({gh: _gh, ...rest}: Lane): string => JSON.stringify(rest);
 
 export class FileSource implements ViewSource {
   private readonly files = new Map<string, FileState>();
@@ -40,6 +58,7 @@ export class FileSource implements ViewSource {
   private snap: ViewSnapshot;
   private poll: NodeJS.Timeout | null = null;
   private debounce: NodeJS.Timeout | null = null;
+  private wanted: ReadonlySet<string> = new Set();
 
   constructor(dirs: readonly string[], private readonly opt: FileSourceOptions = FILE_SOURCE_DEFAULTS) {
     for (const dir of dirs) this.files.set(dir, newState());
@@ -107,7 +126,7 @@ export class FileSource implements ViewSource {
     if (!this.opt.watch || st.watcher) return;
     try {
       st.watcher = watch(dir, (_event, name) => {
-        if (name !== null && String(name) !== 'view.json') return;
+        if (name !== null && String(name) !== 'view.json' && String(name) !== SLIM_FILE) return;
         if (this.debounce) clearTimeout(this.debounce);
         this.debounce = setTimeout(() => this.check(), this.opt.debounceMs);
       });
@@ -123,7 +142,51 @@ export class FileSource implements ViewSource {
   }
 
   private check(): void {
-    if (this.reload()) this.emit();
+    if (this.reload()) {
+      this.loadWanted();
+      this.emit();
+    }
+  }
+
+  /**
+   * The lanes the user has open (lane keys): each summary among them is shown
+   * with its full record from view.json; a summary no longer open drops it.
+   */
+  want(keys: readonly string[]): void {
+    this.wanted = new Set(keys);
+    if (this.loadWanted()) this.emit();
+  }
+
+  /** Reads the full records the open summaries lack, drops the ones no longer open; true when any changed. */
+  private loadWanted(): boolean {
+    let changed = false;
+    for (const [dir, st] of this.files) {
+      const open = new Map<string, Lane>();
+      for (const l of st.lanes) if (l.slim && this.wanted.has(laneKey(l))) open.set(laneKey(l), l);
+      for (const key of [...st.full.keys()]) {
+        const l = open.get(key);
+        if (l && st.full.get(key)?.sig === sig(l)) continue;
+        st.full.delete(key);
+        changed = true;
+      }
+      const missing = [...open.keys()].filter((k) => !st.full.has(k));
+      if (!missing.length) continue;
+      const read = readBoundedSync(join(dir, 'view.json'), VIEW_MAX);
+      if (!read.ok || read.cut) continue;
+      try {
+        const byKey = new Map(parseView(read.text).lanes.map((l) => [laneKey(l), l]));
+        for (const key of missing) {
+          const full = byKey.get(key);
+          const summary = open.get(key);
+          if (!full || !summary) continue;
+          st.full.set(key, {sig: sig(summary), lane: full});
+          changed = true;
+        }
+      } catch {
+        // a bad view.json: the summaries stay
+      }
+    }
+    return changed;
   }
 
   private emit(): void {
@@ -135,16 +198,7 @@ export class FileSource implements ViewSource {
   private reload(): boolean {
     let any = false;
     for (const [dir, st] of this.files) {
-      const path = join(dir, 'view.json');
-      let stamp = '';
-      let mtimeMs = 0;
-      try {
-        const s = statSync(path);
-        stamp = `${s.mtimeMs}:${s.size}:${s.ino}`;
-        mtimeMs = s.mtimeMs;
-      } catch {
-        stamp = 'missing';
-      }
+      const {path, stamp, mtimeMs} = pick(dir);
       if (stamp === st.stamp) continue;
       any = true;
       st.stamp = stamp;
@@ -159,7 +213,7 @@ export class FileSource implements ViewSource {
       const read = readBoundedSync(path, VIEW_MAX);
       if (!read.ok || read.cut) {
         // a FIFO, a folder or a file over the limit is never parsed: the last good lanes stay
-        st.problem = `${read.ok ? 'view.json over 8 MiB' : `view.json ${read.reason}`} (last good view kept): ${path}`;
+        st.problem = `${read.ok ? `${basename(path)} over 8 MiB` : `${basename(path)} ${read.reason}`} (last good view kept): ${path}`;
         continue;
       }
       try {
@@ -181,7 +235,7 @@ export class FileSource implements ViewSource {
     const states = [...this.files.values()];
     const newest = Math.max(0, ...states.map((s) => s.mtimeMs));
     return {
-      lanes: states.flatMap((s) => s.lanes),
+      lanes: states.flatMap((s) => (s.full.size ? s.lanes.map((l) => (l.slim ? s.full.get(laneKey(l))?.lane ?? l : l)) : s.lanes)),
       needs: [],
       writtenAt: new Date(newest || Date.now()).toISOString(),
       now: new Date().toISOString(),
@@ -191,5 +245,22 @@ export class FileSource implements ViewSource {
 }
 
 function newState(): FileState {
-  return {stamp: '', lanes: [], problem: '', mtimeMs: 0, watcher: null};
+  return {stamp: '', lanes: [], problem: '', mtimeMs: 0, watcher: null, full: new Map()};
+}
+
+/** The file to read in a lane folder: view-panel.json when it is there and current, else view.json; its stamp. */
+function pick(dir: string): {path: string; stamp: string; mtimeMs: number} {
+  const at = (name: string): {path: string; stamp: string; mtimeMs: number} | null => {
+    const path = join(dir, name);
+    try {
+      const s = statSync(path);
+      return {path, stamp: `${name}:${s.mtimeMs}:${s.size}:${s.ino}`, mtimeMs: s.mtimeMs};
+    } catch {
+      return null;
+    }
+  };
+  const full = at('view.json');
+  const slim = at(SLIM_FILE);
+  if (slim && (!full || slim.mtimeMs + SLIM_LAG_MS >= full.mtimeMs)) return slim;
+  return full ?? {path: join(dir, 'view.json'), stamp: 'missing', mtimeMs: 0};
 }

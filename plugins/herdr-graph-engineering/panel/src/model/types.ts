@@ -312,6 +312,8 @@ export interface Lane {
   readonly orchestrators?: readonly Orchestrator[];
   /** The repository's closed-keep, {value: all or N, from}; missing in an older view: all. */
   readonly closed_keep?: {readonly value: string; readonly from: string};
+  /** A CLOSED lane read from view-panel.json: its summary only (src/view.sh view_slim); FileSource.want loads the full record. */
+  readonly slim?: boolean;
   readonly finished?: boolean;
   readonly manual?: boolean;
   readonly queue?: { readonly place: number; readonly of: number } | null;

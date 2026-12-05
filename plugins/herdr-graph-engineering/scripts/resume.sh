@@ -90,7 +90,7 @@ fresh_or_stale() {
 settings_block() { # session
     local n
     echo "SETTINGS (/herdr-graph-engineering:settings; kept in the session file across sessions and compactions)"
-    for n in afk auto-ask auto-merge auto-done auto-close close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy; do
+    for n in afk auto-ask auto-merge auto-done auto-close close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy preferred-agents; do
         bash "$HERE/session.sh" setting "$n" status --session "$1" 2>/dev/null | sed 's/^/  /'
     done
     bash "$HERE/autocompact.sh" status 2>/dev/null | sed 's/^/  /'
@@ -123,6 +123,16 @@ if [ -n "$hook" ]; then
 $(fresh_or_stale "$(session_dir)/pane-$(printf '%s' "$HERDR_PANE_ID" | tr -c 'A-Za-z0-9' '-').resume.md" "$deadline")"
         jq -n --arg c "$text" --arg m "$(settings_block graph)" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
         exit 0
+    fi
+    # Herdr drops an agent's name at a restart: a resumed orchestrator with no name gets its
+    # session's name back (as start.sh names it), then the panel restore runs, detached, which
+    # replaces the stale panel shell the restart left (panel-action.sh restore)
+    if herdr_bin && hx agent list 2>/dev/null | jq -e --arg p "$HERDR_PANE_ID" \
+        'any(.result.agents[]?; .pane_id == $p and (.name // "") == "")' >/dev/null 2>&1; then
+        orch="$(read_json "$(session_dir)/$name.yaml" 2>/dev/null | jq -r '.orchestrator // empty' 2>/dev/null)"
+        if hx agent rename "$HERDR_PANE_ID" "${orch:-$name}" >/dev/null 2>&1; then
+            (bash "$HERE/panel-action.sh" restore) </dev/null >/dev/null 2>&1 &
+        fi
     fi
     snap="$(session_dir)/$name.resume.md"
     text="$(fresh_or_stale "$snap" "$deadline" --session "${name:-graph}")"

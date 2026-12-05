@@ -9,7 +9,8 @@
 # Facts about one lane go in its lane file instead (lane.sh note / done-extra).
 # One file per orchestrator, per user (it spans repositories):
 #   ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/sessions/<session>.yaml
-# Every write takes the folder's lock, writes a temporary file and renames it.
+# Every write takes the folder's lock, writes a temporary file and renames it. A session file that
+# does not parse is refused (SESSION FILE DOES NOT PARSE, exit 1) and kept: never started afresh.
 # Text that looks like a token, key or password is refused: never store secrets here.
 #
 # Usage (every command takes --session NAME, default graph):
@@ -63,6 +64,12 @@
 #                                         ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/closed-keep (src/afk.sh
 #                                         closedkeep_state). status: one row per repository of lane_repos (or
 #                                         the --repo one) with its value and where it comes from
+#   session.sh setting preferred-agents "DIRECTIVES"|status|clear [--repo DIR [--lane L]]   (alias: session.sh preferredagents)
+#                                         which agent kinds run which scenario (src/prefs.sh): a default list
+#                                         and overrides per role group, role, second-opinion or lane type, e.g.
+#                                         "claude only", "claude except review", "claude; review: codex". Default:
+#                                         every installed kind. Scopes: lane > repository > session, whole; a plain
+#                                         clear clears the session scope only
 #   session.sh setting session-monitor on|off|status|clear
 #                                         the session monitor (off by default; session scope only): one
 #                                         monitor lane per session, monitor-session-<session>, that watches
@@ -112,10 +119,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/panes.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/prefs.sh
+. "$HERE/src/prefs.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="session.sh set|add|del|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
@@ -160,7 +169,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    afk | autoask | sessionmonitor | closedkeep | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    afk | autoask | sessionmonitor | closedkeep | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -184,7 +193,11 @@ update() { # jq program, extra jq args...
     local prog="$1" out cur='{}'
     shift
     lock_in "$dir"
-    [ -f "$file" ] && cur="$(read_json "$file")"
+    # a session file that does not parse is never replaced by a fresh one: refuse, keep it as is
+    if [ -f "$file" ] && ! cur="$(read_json "$file")"; then
+        unlock
+        die "SESSION FILE DOES NOT PARSE: $file (the parse error is above); it is kept as is and nothing was written. Repair it, then run the command again" 1
+    fi
     [ -n "$cur" ] && [ "$cur" != null ] || cur='{}'
     out="$(jq -c --arg now "$(now)" --arg s "$session" --arg pv "$(plugin_version)" "$@" \
         '{session: $s, orchestrator: "", pane: "", scratch: "", feedback: "off", next_id: 1, needs: [], standing: [], queued: [], renames: [], notes: [], files: []} + .
@@ -308,7 +321,8 @@ setting)
         closed-keep) exec bash "$0" closedkeep "$value" ${rest[@]+"${rest[@]}"} ;;
         feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" ${rest[@]+"${rest[@]}"} ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
         prune | ignore-ci | ci-local | gates | gate-policy) exec bash "$0" "$name" "$value" ${rest[@]+"${rest[@]}"} ;;
-        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy on|off|status [--repo DIR [--lane L]] (gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR])" ;;
+        preferred-agents) exec bash "$0" preferredagents "$value" ${rest[@]+"${rest[@]}"} ;;
+        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy|preferred-agents on|off|status [--repo DIR [--lane L]] (preferred-agents: directives, status or clear; gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR])" ;;
     esac ;;
 closedkeep)
     # closed-keep (src/afk.sh closedkeep_state): a repository value or the user default, never a session's
@@ -395,6 +409,37 @@ automerge | autodone | autoclose | closeonmerge | prune | ignore-ci | ci-local |
                     (($a.lanes // {}) | to_entries[] | "  lane \(.key | split("|") | "\(.[1]) of \(.[0])"): \(.value)")'
             fi ;;
         *) usage "session.sh $cmd on|off|status [--repo DIR [--lane L]]" ;;
+    esac ;;
+preferredagents)
+    # which agent kinds run which scenario (src/prefs.sh): a default list and per-scenario
+    # overrides, for the session, one repository or one lane; the narrowest scope wins whole
+    root=""
+    if [ -n "$repo" ] || [ -n "$lane" ]; then
+        entry="$(repo_entry "${repo:-$(pwd)}")" || die "${repo:-$(pwd)} is not in a git repository" 2
+        root="${entry#*$'\t'}"
+    fi
+    if [ -n "$lane" ]; then ppath='.preferredagents.lanes[$r + "|" + $l]' where="lane $lane of $root"
+    elif [ -n "$root" ]; then ppath='.preferredagents.repos[$r]' where="$root"
+    else ppath='.preferredagents.session' where="this session"; fi
+    case "$sub" in
+        status)
+            st="$(prefs_state "$session" "$root" "$lane")"
+            jq -r 'if .scope == "default" then "PREFERRED-AGENTS any (default)" else "PREFERRED-AGENTS \(.text) (\(.scope))" end' <<<"$st"
+            [ -n "$root" ] || session_json "$session" | jq -r '(.preferredagents // {}) as $p | (($p.repos // {}) | to_entries[] | "  repository \(.key): \(.value.text)"),
+                (($p.lanes // {}) | to_entries[] | "  lane \(.key | split("|") | "\(.[1]) of \(.[0])"): \(.value.text)")' ;;
+        clear)
+            # only the named scope: a session clear keeps the repository and lane entries
+            update "del($ppath)" --arg r "$root" --arg l "$lane"
+            printf 'PREFERRED-AGENTS cleared for %s\n' "$where" ;;
+        *)
+            no_secret "$sub"
+            spec="$(prefs_parse "$sub")" || exit 2
+            ptext="$(prefs_text "$spec")"
+            update "$ppath = {text: \$t, spec: \$sp}" --arg r "$root" --arg l "$lane" --arg t "$ptext" --argjson sp "$spec"
+            printf 'PREFERRED-AGENTS %s for %s\n' "$ptext" "$where"
+            for k in $(jq -r '[.default, (.scenarios // {})[]] | map(select(type == "array")) | add // [] | unique | .[]' <<<"$spec"); do
+                command -v "$k" >/dev/null 2>&1 || printf 'NOTE %s is not installed here: kind.sh ignores it, with a warning, until it is\n' "$k"
+            done ;;
     esac ;;
 gate-policy)
     root=""

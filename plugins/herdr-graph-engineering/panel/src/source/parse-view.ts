@@ -322,6 +322,7 @@ function toLane(raw: unknown): Lane | null {
       .map((o) => ({name: str(o['name']), session: str(o['session'], str(o['name'])), status: str(o['status']), pane: str(o['pane']), tab: str(o['tab'])}))} : {}),
     ...(isObject(raw['closed_keep']) && typeof raw['closed_keep']['value'] === 'string'
       ? {closed_keep: {value: raw['closed_keep']['value'], from: str(raw['closed_keep']['from'])}} : {}),
+    ...(raw['slim'] === true ? {slim: true} : {}),
     finished: raw['finished'] === true,
     manual: raw['manual'] === true,
     queue: toQueue(raw['queue']),

@@ -298,6 +298,17 @@ check_rc "and injects nothing" 0 "${#out}"
 out="$(printf '{}' | PATH="/usr/bin:/bin" HERDR_PANE_ID=w1:p1 XDG_STATE_HOME="$R_STATE" bash "$RSC/resume.sh" --hook session-start 2>&1)"; rc=$?
 check_rc "a hook never fails the chat, even without its tools" 0 "$rc"
 
+# Herdr 0.9.5 drops the orchestrator's name at a restart: the hook names it back and restores the panel
+R_ROOT="$(cd "$PLUGIN" && pwd)"
+rst "{\"agents\":{\"g\":{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\",\"agent\":\"claude\",\"agent_status\":\"idle\"}},\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},{\"pane_id\":\"w1:p2\",\"tab_id\":\"w1:t1\",\"label\":\"Graph\",\"cwd\":\"$R_ROOT\"}]}"
+printf '{"hook_event_name":"SessionStart","source":"resume"}' | r resume --hook session-start >/dev/null 2>&1
+check "a resumed orchestrator with no name gets its session's name back" "graph" "$(jq -r '.agents.g.name // "none"' "$R_TMP/state.json")"
+i=0; while [ "$i" -lt 100 ] && [ "$(jq -c '.panes_closed // null' "$R_TMP/state.json")" = null ]; do sleep 0.1; i=$((i + 1)); done
+i=0; while [ "$i" -lt 100 ] && [ -d "$R_STATE/herdr-graph-engineering/toggle.lock" ]; do sleep 0.1; i=$((i + 1)); done
+check "then the panel restore replaces the stale panel shell" '["w1:p2"]' "$(jq -c .panes_closed "$R_TMP/state.json")"
+check "and opens one panel, in its place" '["w1:p2"]' "$(jq -c '[.opened[]?.target]' "$R_TMP/state.json")"
+rst '{}'
+
 HJ="$PLUGIN/hooks/hooks.json"
 check "the plugin ships Claude Code hooks" "PreCompact" "$(jq -r '.hooks | keys | join(" ")' "$HJ" 2>&1)"
 check "the session-start hook fires at startup, resume and after a compaction" "startup|resume|compact" "$(jq -r '.hooks.SessionStart[0].matcher' "$HJ" 2>&1)"

@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # panel-action.sh -- the Herdr plugin's actions and hooks (see herdr-plugin.toml).
-# Usage: panel-action.sh toggle | refresh | next-needs-me | open-link | restore | worktree-removed
+# Usage: panel-action.sh toggle | restart | refresh | next-needs-me | open-link | restore | worktree-removed
 #   toggle           close the graph panel in this tab, or open it to the right of the orchestrator
+#   restart          (after a plugin update) replace each open panel with a new one in its place: the
+#                    new panel opens split from the old one, then the old one closes; no panel open
+#                    stays none, and an old panel stays when the new one cannot open. One locked run:
+#                    two toggles race, as the action call returns before the action ran
 #   refresh          ask the engine loop for new facts and a tick (ghfacts.sh request, honoured within
 #                    5 s); it sends no key to a panel pane: the Ink panel watches view.json
 #   next-needs-me    focus the next agent that waits on the user
 #   open-link        (a link handler) open a clicked report path or pull request in a popup
-#   restore          (startup hook) reopen the panel next to the orchestrator, rewrite the sidebar tokens
+#   restore          (startup hook) replace stale panel shells in place, reopen the panel next to the
+#                    orchestrator, rewrite the sidebar tokens
 #   worktree-removed (event hook) close the lanes whose worktree was removed by hand
 # A panel is a pane whose terminal title is the panel's, or a pane this plugin opened as the
 # panel entrypoint (its pane id is kept in the plugin state folder, and forgotten once Herdr
@@ -95,6 +100,30 @@ open_panel() { # target pane
     return 0
 }
 
+# A stale panel: after a Herdr restart the panel pane comes back as a plain shell, with the
+# label "Graph", this plugin's folder as its cwd, a new terminal id and no title. It is not a
+# panel by title or record, so it is replaced in place: a new panel opens split from it (it takes
+# the stale pane's spot and width), then the stale pane closes. A pane that fails either check
+# (label and cwd) is never closed. Prints how many it replaced.
+ROOT_REAL="$(cd "$PLUGIN_ROOT" 2>/dev/null && pwd -P)"
+sweep_stale() { # [tab] -> replaces the stale panels in that tab, in every tab when none is given
+    local list known="" stale p n=0
+    list="$(hx pane list 2>/dev/null)" || { echo 0; return 0; }
+    [ -s "$OPENED" ] && known="$(cat "$OPENED")"
+    stale="$(jq -r --arg tab "${1:-}" --arg t "$PANEL_TITLE" --arg k "$known" --arg r "$PLUGIN_ROOT" --arg rr "$ROOT_REAL" "$LIVE_OPENED"' as $mine
+        | .result.panes[]? | select((.label // "") == "Graph" and ((.cwd // "") as $c | $c != "" and ($c == $r or $c == $rr)))
+        | select((.terminal_title_stripped // .terminal_title // "") != $t)
+        | .pane_id as $p | select(any($mine[]; .pane_id == $p) | not)
+        | select($tab == "" or .tab_id == $tab) | .pane_id' <<<"$list" 2>/dev/null)"
+    for p in $stale; do
+        open_panel "$p" >&2
+        hx pane close "$p" >/dev/null 2>&1
+        forget "$p"
+        n=$((n + 1))
+    done
+    echo "$n"
+}
+
 # the panel's actions never call gh (src/gh.sh refuses it on this path). Not worktree-removed: its
 # checked close (engine.sh close) reads the lane's pull request once, as the user's own action.
 [ "${1:-}" = worktree-removed ] || export HERDR_GRAPH_PANEL=1
@@ -109,6 +138,12 @@ toggle)
     fi
     [ -n "$tab" ] || die "no tab to toggle the panel in: run this from a Herdr pane, or start the orchestrator first" 2
     take_lock
+    # a stale panel shell in this tab becomes the panel: never a second one beside it
+    swept="$(sweep_stale "$tab")"
+    if [ "${swept:-0}" -gt 0 ] 2>/dev/null; then
+        echo "PANEL OPEN"
+        exit 0
+    fi
     open="$(panels "$tab")"
     if [ -n "$open" ]; then
         for p in $open; do
@@ -120,6 +155,16 @@ toggle)
         open_panel "$target"
         echo "PANEL OPEN"
     fi ;;
+restart)
+    take_lock
+    n=0
+    for p in $(panels); do
+        (open_panel "$p") >&2 || continue # it dies when the open fails: the old panel stays
+        hx plugin pane close "$p" >/dev/null 2>&1
+        forget "$p"
+        n=$((n + 1))
+    done
+    echo "PANEL RESTARTED $n" ;;
 refresh)
     # a refresh request for the loop: within 5 s it refreshes the GitHub facts (15 s gap, never in
     # backoff) and runs a tick; the panel watches view.json and redraws by itself, so no key is sent
@@ -141,9 +186,11 @@ open-link)
     hx plugin pane open --plugin "$PLUGIN_ID" --entrypoint viewer --env "GRAPH_URL=$url" >/dev/null 2>&1 ||
         die "could not open the viewer" ;;
 restore)
+    # first the stale panel shells of every tab: a restart leaves one even with no named orchestrator
+    take_lock
+    sweep_stale >/dev/null
     target="$(orchestrator_pane)"
     if [ -n "$target" ]; then
-        take_lock
         tab="$(hx pane get "$target" 2>/dev/null | jq -r '.result.pane.tab_id // empty')"
         [ -n "$(panels "$tab")" ] || open_panel "$target"
     fi

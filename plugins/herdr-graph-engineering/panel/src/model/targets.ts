@@ -17,6 +17,7 @@ import type {MapLayout} from '../source/ui-state.js';
 import {switchAt} from './flow.js';
 import {obsSegments, observeLines, type AuditFilter, type ObsTab} from './observe.js';
 import type {ReportDoc} from './report-doc.js';
+import type {NodeFile} from './node-file.js';
 import {approvalBanners, bannerLines, CHOICES_LEFT, optionButtons, optionLines, placeButtons, type PlacedButton} from './approval.js';
 
 /** One clickable span of a pane line: columns from (inclusive) to (exclusive). */
@@ -214,7 +215,7 @@ export interface TargetState {
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
 
 /** The target under a pane line and column, or null: a tab, a step arrow, a report file, a button. */
-export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null; readonly report?: ReportDoc | null; readonly real?: ReadonlyMap<string, string>; readonly now?: string; readonly peers?: readonly Lane[]; readonly events?: ReportDoc | null}, line: number, col: number): Target | null {
+export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null; readonly report?: ReportDoc | null; readonly real?: ReadonlyMap<string, string>; readonly now?: string; readonly peers?: readonly Lane[]; readonly events?: ReportDoc | null; readonly nodeFiles?: readonly NodeFile[]}, line: number, col: number): Target | null {
   const d = ctx.layout.detail;
   if (!d || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
   if (line === d.top + d.height - 1 && ctx.lane) {
@@ -276,7 +277,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
     const rows = detailBodyRows(d.height);
     if (line - bodyTop >= rows) return null;
     const lines = detailLines(ctx.lane, 'graph', ctx.now ?? new Date().toISOString(), d.width, 0, {graphView: state.graphView ?? 'map', mapLayout: state.mapLayout ?? 'auto', peers: ctx.peers ?? [],
-      height: rows, station: state.mode === 'detail' ? state.station ?? -1 : -1, graphNode: state.boxNode ?? null});
+      height: rows, station: state.mode === 'detail' ? state.station ?? -1 : -1, graphNode: state.boxNode ?? null, files: ctx.nodeFiles ?? []});
     let x = d.left;
     for (const s of lines[scroll + line - bodyTop] ?? []) {
       const to = x + s.text.length;

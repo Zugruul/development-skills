@@ -23,6 +23,7 @@ import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, Section} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
+import type {NodeFile} from '../model/node-file.js';
 
 /** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
 export type PointerShape = 'pointer' | 'default';
@@ -154,6 +155,8 @@ export interface Context {
   readonly peers?: readonly Lane[];
   /** The panel pane's own Herdr tab (HERDR_TAB_ID): its orchestrator gets a CLOSED request first. */
   readonly panelTab?: string;
+  /** The graph tab: the files of the node the detail shows (source/node-files.ts), for P H R J U F T L. */
+  readonly nodeFiles?: readonly NodeFile[];
 }
 
 export interface Extent {
@@ -544,11 +547,22 @@ export function chosenNode(state: PanelState, lane: Lane | null): string | null 
 /** < > and a click on a box: select a node of the graph tab's boxes. */
 function nodePick(state: PanelState, intent: Extract<Intent, {type: 'nodeStep' | 'nodeSelect'}>, lane: Lane | null): PanelState {
   if (!lane || !lane.nodes.length || state.tab !== 'graph' || !['map', 'time'].includes(state.graphView)) return {...state, message: '< > select a node in the graph tab (1)'};
-  if (intent.type === 'nodeSelect') return {...state, graphNode: {lane: laneKey(lane), node: intent.node}, message: ''};
+  // a pick in the wide preview opens the detail: the preview never scrolls, the detail does (to the Node box's last line)
+  const open = state.mode === 'detail' ? {} : {mode: 'detail' as const, detailScroll: 0};
+  if (intent.type === 'nodeSelect') return {...state, ...open, graphNode: {lane: laneKey(lane), node: intent.node}, message: ''};
   const at = lane.nodes.findIndex((n) => n.node === selectedNode(lane, chosenNode(state, lane))?.node);
   const n = lane.nodes.length;
   const next = lane.nodes[((at < 0 ? 0 : at + intent.delta) % n + n) % n] as Lane['nodes'][number];
-  return {...state, graphNode: {lane: laneKey(lane), node: next.node}, message: ''};
+  return {...state, ...open, graphNode: {lane: laneKey(lane), node: next.node}, message: ''};
+}
+
+/** P H R J U F T L: the selected node's file with that key opens with the system opener, as a click on it does. */
+function nodeFile(state: PanelState, key: string, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
+  if (!lane || state.tab !== 'graph') return [{...state, message: 'P H R J U F T L open a node\'s files in the graph tab (1)'}, null];
+  const file = (ctx.nodeFiles ?? []).find((f) => f.key === key);
+  const node = selectedNode(lane, chosenNode(state, lane))?.node ?? '';
+  if (!file) return [{...state, message: `${key}: ${node} has no such file`}, null];
+  return [state, {type: 'openUrl', url: file.path, missing: `${file.label}: ${file.path} is gone`}];
 }
 
 /** The observability tab's own keys: ← → , . step the sub-tab (wrapping), t shows the timeline, < > step the audit filter. */
@@ -618,6 +632,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (intent.type === 'mapLayout') return state.mapLayout === intent.layout ? [state, null] : [{...state, mapLayout: intent.layout, detailScroll: 0, message: ''}, {type: 'saveLayout', layout: intent.layout}];
   if (intent.type === 'boxes') return [boxesView(state), null];
   if (intent.type === 'nodeStep' || intent.type === 'nodeSelect') return [nodePick(state, intent, lane), null];
+  if (intent.type === 'nodeFile') return nodeFile(state, intent.key, lane, ctx);
   // w and l act in the graph tab only (keys are per tab)
   if (intent.type === 'why' || intent.type === 'rounds') {
     if (!lane) return [{...state, message: 'select a lane first'}, null];
@@ -797,7 +812,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   if (d && line >= d.top && col >= d.left) {
     // the detail (or the wide preview): only its targets act (model/targets.ts)
     const lane = selectedLane(state, ctx);
-    const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {})}, line, col);
+    const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {}), ...(ctx.nodeFiles ? {nodeFiles: ctx.nodeFiles} : {})}, line, col);
     if (!target || !lane) return null;
     if (target.intent.type === 'tabTo' && state.mode === 'detail' && target.intent.tab === state.tab) return null;
     return () => update(state, target.intent, ctx);
@@ -876,7 +891,7 @@ function linkAt(state: PanelState, line: number, col: number, ctx: Context): str
   if (!d || line < d.top || col < d.left) return null;
   const lane = selectedLane(state, ctx);
   if (!lane) return null;
-  const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {})}, line, col);
+  const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {}), ...(ctx.nodeFiles ? {nodeFiles: ctx.nodeFiles} : {})}, line, col);
   return target?.intent.type === 'open' ? target.intent.url : null;
 }
 

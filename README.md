@@ -223,6 +223,7 @@ Scripts decide what is ready and record results in one lane file per lane. The o
 | `gate-policy` | Sets what must pass locally and on GitHub before a lane is done or landable |
 | `feedback-loop` | While on (off by default), lanes' lessons become improvement pull requests, never with task details |
 | `session-monitor` | While on (off by default), one monitor lane per orchestrator session watches every open lane and the host health |
+| `preferred-agents` | Limits which agent kinds run which scenario (`claude only`, `claude except review`, `claude; review: codex`); every installed kind by default |
 
 ### ui-design
 
