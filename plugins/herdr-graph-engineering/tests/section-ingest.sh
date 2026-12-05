@@ -409,7 +409,7 @@ check_absent "no new fetch before poll-every" "fetching" "$I_OUT"
 
 echo "== ingest: a quiet tick leaves status.json as it is =="
 { item 1 "Quiet one" 1; } >"$I_TMP/items-quiet.jsonl"
-is ingest new --repo "$I_REPO" --source github --instance quiet --command "$I_CMD" --gate "$I_GATE" >/dev/null 2>&1
+is ingest new --repo "$I_REPO" --source github --instance quiet --command "$I_CMD" --gate "$I_GATE" --set refill-below=1 >/dev/null 2>&1
 HERDR_GRAPH_INGEST_NO_PICK=1 itick --lane ingest-quiet >/dev/null
 HERDR_GRAPH_INGEST_NO_PICK=1 itick --lane ingest-quiet >/dev/null
 touch "$I_TMP/quiet.mark"; sleep 1
