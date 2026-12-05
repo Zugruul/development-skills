@@ -138,7 +138,7 @@ test('downsampling keeps the min and the max of each bucket, so a spike and a di
 });
 
 test('downsampling: an empty bucket is a gap (NaN), never a made-up value; fewer points than columns stay as they are', () => {
-  const cols: Col[] = [{ts: T0, min: 1, max: 1, last: 1}, {ts: T0 + 1000, min: 2, max: 2, last: 2}, {ts: T0 + 60_000, min: 3, max: 3, last: 3}];
+  const cols: Col[] = [{ts: T0, min: 1, max: 1, last: 1}, {ts: T0 + 10_000, min: 2, max: 2, last: 2}, {ts: T0 + 60_000, min: 3, max: 3, last: 3}];
   const out = downsample(cols, 30, T0, T0 + 60_000);
   assert.ok(out.some((c) => Number.isNaN(c.last)), 'a gap');
   assert.deepEqual(out.filter((c) => !Number.isNaN(c.last)).map((c) => c.last), [1, 2, 3]);

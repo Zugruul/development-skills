@@ -5,8 +5,11 @@
 //   - the grid: two streams a row at 120 columns or more, one at 60-119; under 60 one a row and the
 //     line "pane narrow: Enter zooms a stream"; log streams go last and are taller
 //   - All: one section per monitor, its header line, then its streams; the focus crosses sections
-// Text kinds (kv, table, log, md, progress, alert) are drawn here; the chart kinds show their last values.
+// Text kinds (kv, table, log, md, progress, alert) are drawn here; the chart kinds (line, spark, bar, gauge,
+// heatmap, scatter) by model/charts.ts, in cards as tall as their style asks (slice S3).
 
+import {chartBodyRows, chartLines, CHART_KINDS, gaugeLine} from './charts.js';
+import {styleOf} from './chart-style.js';
 import {renderMarkdown} from './markdown.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
 import {deletedLabel, hhmm, logLabel, pointLabel, stateLabel, stripEscapes, TEXT_KINDS, WINDOWS, type LogEntry, type StreamHistory} from './stream-history.js';
@@ -148,16 +151,11 @@ function tableLines(cols: readonly unknown[], rows: readonly unknown[], width: n
   return [...(head.length ? [cutLine([{text: row(head), bold: true, color: 'fg'}], width)] : []), ...body.map((r) => cutLine([seg(row(r))], width))];
 }
 
-function meter(label: string, v: number, max: number, width: number): Line {
-  const share = max > 0 ? Math.max(0, Math.min(1, v / max)) : 0;
-  const pct = `${Math.round(share * 100)}%`;
-  const cells = Math.max(4, Math.min(30, width - label.length - pct.length - 3));
-  const on = Math.round(share * cells);
-  return cutLine([seg(label ? `${label} ` : '', 'grey'), seg('█'.repeat(on), share >= 1 ? 'green' : 'cyan'), seg('░'.repeat(cells - on), 'dim'), seg(` ${pct}`)], width);
-}
-
-/** The body of one stream: its kind's lines (the last alert first, in its tone). */
-export function streamBody(h: StreamHistory, v: DataViewState, nowMs: number, width: number): Line[] {
+/**
+ * The body of one stream: its kind's lines (the last alert first, in its tone). A chart takes at most
+ * `rows` lines (a card's room); `grow` lets it fill them past its style's height (zoom).
+ */
+export function streamBody(h: StreamHistory, v: DataViewState, nowMs: number, width: number, rows = CARD_H - 1, grow = false): Line[] {
   const s = h.state;
   const lines: Line[] = [];
   const lastAlert = h.alerts[h.alerts.length - 1];
@@ -166,20 +164,16 @@ export function streamBody(h: StreamHistory, v: DataViewState, nowMs: number, wi
     case 'kv':
       if (s && isObj(s['items'])) lines.push(...kvLines(s['items'], width));
       break;
-    case 'bar':
-      if (s && isObj(s['cats'])) lines.push(...kvLines(s['cats'], width));
-      break;
     case 'table':
       if (s && Array.isArray(s['cols']) && Array.isArray(s['rows'])) lines.push(...tableLines(s['cols'], s['rows'], width));
       break;
     case 'md':
       if (s && typeof s['text'] === 'string') lines.push(...renderMarkdown(stripEscapes(s['text']).slice(0, 4096), Math.max(8, width)).lines.map((l) => cutLine(l, width)));
       break;
-    case 'progress':
-    case 'gauge': {
-      const done = typeof s?.['done'] === 'number' ? s['done'] : typeof s?.['v'] === 'number' ? s['v'] : 0;
-      const total = typeof s?.['total'] === 'number' ? s['total'] : typeof s?.['max'] === 'number' ? s['max'] : 1;
-      if (s) lines.push(meter(text(s['label'], 32), done, total, width));
+    case 'progress': {
+      const done = typeof s?.['done'] === 'number' ? s['done'] : 0;
+      const total = typeof s?.['total'] === 'number' ? s['total'] : 1;
+      if (s) lines.push(gaugeLine(text(s['label'], 32), done, total, width, styleOf(h.meta), null, 'green'));
       break;
     }
     case 'alert':
@@ -193,9 +187,12 @@ export function streamBody(h: StreamHistory, v: DataViewState, nowMs: number, wi
       lines.push([seg('a pre-drawn picture: not drawn in this version', 'grey')]);
       break;
     default:
-      for (const [series, raw] of h.points) {
-        const last = raw[raw.length - 1];
-        if (last) lines.push(cutLine([seg(`${series} `, 'grey'), seg(`${Number(last.y.toPrecision(6))}${h.unit ? ` ${h.unit}` : ''}`, 'fg', true), seg(` · ${raw.length} points`, 'dim')], width));
+      if (CHART_KINDS.has(h.kind)) lines.push(...chartLines(h, {width, rows: Math.max(1, rows - lines.length), windowMs: v.windowMs, nowMs, grow}));
+      else {
+        for (const [series, raw] of h.points) {
+          const last = raw[raw.length - 1];
+          if (last) lines.push(cutLine([seg(`${series} `, 'grey'), seg(`${Number(last.y.toPrecision(6))}${h.unit ? ` ${h.unit}` : ''}`, 'fg', true), seg(` · ${raw.length} points`, 'dim')], width));
+        }
       }
   }
   if (!lines.length) lines.push([seg(h.loading ? 'reading its files' : 'no records yet', 'dim')]);
@@ -213,19 +210,33 @@ export function streamLabel(h: StreamHistory, v: DataViewState, nowMs: number, c
   return [h.loading ? `loading ${h.id}…` : '', h.kind === 'unknown' ? '' : h.kind, cover, del, h.skipped ? `${h.skipped} bad lines skipped` : ''].filter(Boolean).join(' · ');
 }
 
+const isChart = (h: StreamHistory): boolean => CHART_KINDS.has(h.kind);
+
+/** A stream's title: a chart's unit after it when its style puts the unit in the title. */
+export function streamTitle(h: StreamHistory): string {
+  return isChart(h) && h.unit && styleOf(h.meta).unit_pos === 'title' ? `${h.title} (${h.unit})` : h.title;
+}
+
+/** The lines a card of this stream wants: the title, then its body (a chart: as tall as its style asks). */
+export function cardHeight(h: StreamHistory): number {
+  if (h.kind === 'log' || h.kind === 'trace') return LOG_H;
+  return isChart(h) ? Math.max(CARD_H, 1 + chartBodyRows(h) + (h.alerts.length ? 1 : 0)) : CARD_H;
+}
+
 /** One stream as a card of `height` lines: the title line, then its body (the overflow said in the last line). */
 export function card(x: Shown, focused: boolean, v: DataViewState, nowMs: number, width: number, height: number): Line[] {
   const h = x.stream;
   const title: Line = cutLine([
-    seg(focused ? '▸ ' : '  ', 'cyan', true), {text: h.title, bold: true, color: h.gone ? 'dim' : 'fg'},
+    seg(focused ? '▸ ' : '  ', 'cyan', true), {text: streamTitle(h), bold: true, color: h.gone ? 'dim' : 'fg'},
     seg(`  ${streamLabel(h, v, nowMs, x.lane.counts)}`, 'dim'),
   ], width);
-  const all = streamBody(h, v, nowMs, width - 2);
+  const all = streamBody(h, v, nowMs, width - 2, height - 1);
   // a log keeps its newest lines in view while follow is on
   const room = height - 1;
   let body = h.kind === 'log' || h.kind === 'trace' ? (v.follow ? all.slice(-room) : all.slice(0, room)) : all.slice(0, room);
   if (all.length > room && h.kind !== 'log' && h.kind !== 'trace') body = [...all.slice(0, room - 1), [seg(`… ${all.length - room + 1} more · Enter zooms`, 'dim')]];
-  return [title, ...body.map((l) => [seg('  '), ...l])];
+  const lines = body.map((l): Line => [seg('  '), ...l]);
+  return isChart(h) && styleOf(h.meta).title_pos === 'bottom' ? [...lines, title] : [title, ...lines];
 }
 
 export const gridCols = (width: number): 1 | 2 => (width >= 120 ? 2 : 1);
@@ -288,7 +299,7 @@ export function gridLines(lanes: readonly LaneData[], v: DataViewState, nowMs: n
     for (let i = 0; i < streams.length; i += cols) {
       const row = streams.slice(i, i + cols);
       const tall = row.some((s) => s.kind === 'log' || s.kind === 'trace');
-      const h = tall ? Math.max(6, Math.min(LOG_H, height - 2)) : CARD_H;
+      const h = tall ? Math.max(6, Math.min(LOG_H, height - 2)) : Math.min(Math.max(...row.map(cardHeight)), Math.max(CARD_H, height - 2));
       const cards = row.map((s, k) => card({lane, stream: s}, v.focus === index + k, v, nowMs, colW, h));
       const rowH = Math.max(...cards.map((c) => c.length));
       const top = lines.length;
@@ -307,11 +318,11 @@ export function gridLines(lanes: readonly LaneData[], v: DataViewState, nowMs: n
 /** The focused stream over the whole body: its title, then as many body lines as fit (g G move a log or table). */
 export function zoomLines(x: Shown, v: DataViewState, nowMs: number, width: number, height: number): Line[] {
   const h = x.stream;
-  const all = streamBody(h, v, nowMs, width - 2);
   const room = Math.max(1, height - 2);
+  const all = streamBody(h, v, nowMs, width - 2, room, true);
   const max = Math.max(0, all.length - room);
   const first = v.follow && (h.kind === 'log' || h.kind === 'trace') ? max : Math.min(v.rowScroll, max);
-  const title = cutLine([seg('▸ ', 'cyan', true), {text: h.title, bold: true, color: 'fg'}, seg(`  ${streamLabel(h, v, nowMs, x.lane.counts)}`, 'dim')], width);
+  const title = cutLine([seg('▸ ', 'cyan', true), {text: streamTitle(h), bold: true, color: 'fg'}, seg(`  ${streamLabel(h, v, nowMs, x.lane.counts)}`, 'dim')], width);
   const tail = all.length > room ? [cutLine([seg(`lines ${first + 1}–${first + Math.min(room, all.length)} of ${all.length} · g G first, last · Esc back`, 'dim')], width)] : [cutLine([seg('Esc back', 'dim')], width)];
   return [title, ...all.slice(first, first + room).map((l) => [seg('  '), ...l]), ...tail];
 }

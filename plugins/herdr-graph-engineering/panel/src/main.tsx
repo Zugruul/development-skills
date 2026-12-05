@@ -1,7 +1,8 @@
 // Entry: node dist/panel.mjs [--mock] [--big N] [--live] [--timings] [--no-mouse] [--width W --height H]
 //        [--view-dir DIR]... [--poll-only] [--poll-ms N] [--dump-fixture FILE] [--probe] [--exit-after MS]
 //        node dist/panel.mjs --data [--poll-only] [--width W --height H] [--exit-after MS]: the data pane
-//        (ui/DataApp.tsx), from DATA_REPO (git common dir), DATA_LANE and DATA_SOURCE (its graph panel)
+//        (ui/DataApp.tsx), from DATA_REPO (git common dir), DATA_LANE and DATA_SOURCE (its graph panel);
+//        with --mock-streams it draws every chart kind from a fixture (source/mock-streams.ts), no repository
 // Real data by default (LiveSource): the lane folders from scripts/panel-sources.sh,
 // or the given --view-dir folders; the session needs; the GitHub stale line.
 // --mock (or --big, --live) shows the fixture instead.
@@ -52,10 +53,12 @@ async function runData(): Promise<void> {
   const {SelectSource, selectDir, dataCloseMode} = await import('./source/select-source.js');
   const {realpathSync} = await import('node:fs');
   const watch = !has('--poll-only');
-  const feeds = new Map<string, InstanceType<typeof RepoStreams>>();
-  const feedFor = (repo: string): InstanceType<typeof RepoStreams> => {
+  const mockStreams = has('--mock-streams');
+  const {MockStreams} = await import('./source/mock-streams.js');
+  const feeds = new Map<string, InstanceType<typeof RepoStreams> | InstanceType<typeof MockStreams>>();
+  const feedFor = (repo: string): InstanceType<typeof RepoStreams> | InstanceType<typeof MockStreams> => {
     let f = feeds.get(repo);
-    if (!f) { f = new RepoStreams(repo, {watch, pollMs: 1000}); feeds.set(repo, f); }
+    if (!f) { f = mockStreams ? new MockStreams() : new RepoStreams(repo, {watch, pollMs: 1000}); feeds.set(repo, f); }
     return f;
   };
   let repo = process.env['DATA_REPO'] ?? '';
@@ -63,19 +66,19 @@ async function runData(): Promise<void> {
   // its graph panel's selection file: the pane file (DATA_SOURCE), else the tab file (DATA_TAB)
   const source = process.env['DATA_SOURCE'] ?? '';
   const keys = [source, process.env['DATA_TAB'] ? `tab-${process.env['DATA_TAB']}` : ''].filter(Boolean);
-  const select = keys.length ? new SelectSource(selectDir(), keys, {watch, pollMs: 1000}) : null;
+  const select = keys.length && !mockStreams ? new SelectSource(selectDir(), keys, {watch, pollMs: 1000}) : null;
   const scripts = fileURLToPath(new URL('../../scripts/', import.meta.url));
   const close = (): void => {
     // a popup ends itself (Herdr closes it with its process); a split asks the toggle, which closes
     // it, keeps the record right and gives the widths back
-    if (dataCloseMode(process.env) === 'exit') { app.unmount(); setTimeout(() => process.exit(0), 300).unref(); return; }
+    if (mockStreams || dataCloseMode(process.env) === 'exit') { app.unmount(); setTimeout(() => process.exit(0), 300).unref(); return; }
     void runGroup('bash', [join(scripts, 'panel-action.sh'), 'data-toggle', ...(source ? ['--source', source] : [])], {timeoutMs: 30_000, maxBuffer: 1024 * 1024});
   };
   const w = Number(flag('--width') ?? 0);
   const h = Number(flag('--height') ?? 0);
   process.stdout.write('\x1b]0;herdr-graph-data\x07'); // never the graph panel's title (toggle and restore look for that one)
   const app = render(
-    <DataApp repo={repo} feedFor={feedFor} select={select} initialLane={process.env['DATA_LANE'] || null}
+    <DataApp repo={repo} feedFor={feedFor} select={select} initialLane={mockStreams ? 'mock-monitor' : process.env['DATA_LANE'] || null}
       size={w && h ? {columns: w, rows: h} : undefined} onClose={close} />,
     {incrementalRendering: false, maxFps: 30, patchConsole: false},
   );
