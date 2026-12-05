@@ -71,7 +71,7 @@ for tp in "$SM_TOOLS" "$SM_NONE"; do
         n="$(sm_probes "$j" | jq 'length')"
         check_rc "render ($l): probe names are unique" "$n" "$(sm_probes "$j" | jq '[.[].name] | unique | length')"
         check_rc "render ($l): no os, when, requires, files or approve key reaches the probes file" 0 \
-            "$(sm_probes "$j" | jq '[.[] | keys[] | select(. == "os" or . == "when" or . == "requires" or . == "files" or . == "approve")] | length')"
+            "$(sm_probes "$j" | jq '[.[] | keys[] | select(. == "os" or . == "when" or . == "requires" or . == "files" or . == "approve" or . == "unless")] | length')"
         check_absent "render ($l): P3 no judge" "judge" "$(sm_probes "$j" | jq -c '[.[].parse]')"
         while IFS= read -r r; do
             ok=1
@@ -169,12 +169,29 @@ check_absent "wsl: no double quote reaches the shell outside single quotes" '-Co
 j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os wsl --set windows_host=false)"
 check_absent "wsl: windows_host=false drops the host reads" "win-" "$(sm_names "$j")"
 check_absent "wsl: and their approvals" "powershell" "$(jq -c '.approvals' <<<"$j")"
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os wsl)"
+check "wsl: a /mnt/X mount and the win-disk drive X: are one drive in the checks" "a /mnt/X mount and the win-disk drive X: are one drive" "$(jq -r '.idea' <<<"$j")"
+check "wsl: and in the finding rule" "one finding for a /mnt/X mount and its win-disk drive X:" "$(jq -r '.idea' <<<"$j" | sed -n '/^Findings/,/^Re-raise/p')"
+check "wsl: and in the disk stream" "one row for a /mnt/X mount and its win-disk drive X:" "$(jq -c '.streams[] | select(.id == "disk") | .from' <<<"$j")"
 
 # --- windows (Git Bash): the same CIM reads, no load average ---
 j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os windows)"
 for n in win-cpu win-mem win-disk win-temps load1; do check "windows: a $n probe" "\"$n\"" "$(sm_names "$j")"; done
 check_absent "windows: no /proc read" "/proc/" "$(jq -r '.probes' <<<"$j")"
 check "windows: load1 is n/a" "n/a: Windows has no load average" "$(sm_run "$(sm_read "$j" load1)")"
+check_absent "windows: no df disk probe beside win-disk (one read a drive)" '"disk"' "$(sm_names "$j")"
+# windows_host=false: every metric still has a probe; the host ones print n/a, disk comes from df
+for tp in "$SM_TOOLS" "$SM_NONE"; do
+    j="$(sm "$tp" "$SM_ROOT" render "$SM" --os windows --set windows_host=false)"
+    for n in win-cpu win-mem disk load1 win-temps; do check "windows, windows_host=false: a $n probe" "\"$n\"" "$(sm_names "$j")"; done
+    for n in win-cpu win-mem win-temps; do
+        check "windows, windows_host=false: $n prints n/a" "n/a: windows_host=false: the Windows host is not read" "$(sm_run "$(sm_read "$j" "$n")")"
+    done
+    check_absent "windows, windows_host=false: no win-disk" '"win-disk"' "$(sm_names "$j")"
+    check_absent "windows, windows_host=false: no powershell read" "powershell" "$(jq -r '.probes' <<<"$j")"
+    check "windows, windows_host=false: no approval" "[]" "$(jq -c '.approvals' <<<"$j")"
+done
+check "windows, windows_host=false: disk lists the Git Bash mounts with df" "/ 42%" "$(sm_run "$(sm_read "$j" disk)")"
 
 # --- macos ---
 j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os macos --set cpus=4)"
@@ -229,5 +246,8 @@ check "schema: the message names files" "files" "$out"
 yq '.probes[0].approve = "yes"' "$PLUGIN/presets/$SM.yaml" >"$bad"
 sm "$SM_TOOLS" "$SM_ROOT" check "$bad" >/dev/null 2>&1
 check_rc "schema: approve is a bool" 2 $?
+yq '.probes[0].unless = "cpus"' "$PLUGIN/presets/$SM.yaml" >"$bad"
+sm "$SM_TOOLS" "$SM_ROOT" check "$bad" >/dev/null 2>&1
+check_rc "schema: unless names a bool option" 2 $?
 
 rm -rf "${SM_TMP:?}"
