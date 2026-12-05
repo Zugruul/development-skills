@@ -399,6 +399,7 @@ data_toggle() { # [--lane L] [--repo DIR] [--source GRAPH PANE]
     fi
     # record lines of this tab whose pane Herdr no longer lists (closed by Herdr's own keys) go
     if [ -s "$DATA_REC" ] && jq -e '.result.panes | type == "array"' <<<"$list" >/dev/null 2>&1; then
+        # shellcheck disable=SC2013  # pane ids hold no spaces
         for p in $(awk -F '\t' -v t="$tab" '$1 == t {print $2}' "$DATA_REC"); do
             jq -e --arg p "$p" 'any(.result.panes[]; .pane_id == $p)' <<<"$list" >/dev/null 2>&1 || data_rec_del "$p"
         done
@@ -453,6 +454,7 @@ data_restore() {
                 [ -n "$p" ] && printf '%s unknown pane %s labelled Data left open\n' "$(now)" "$p" >>"$DATA_LOG"
             done
     done < <(awk -F '\t' '{a[$1] = a[$1] (a[$1] == "" ? "" : " ") $2} END {for (t in a) print t "\t" a[t]}' <<<"$snap")
+    # shellcheck disable=SC2034  # r0a and r1a hold the fields read past
     while IFS= read -r line; do
         IFS=$'\x1f' read -r tab pane term pl g repo lane r0b r0a r1a <<<"${line//$'\t'/$'\x1f'}"
         [ -n "$tab" ] || continue

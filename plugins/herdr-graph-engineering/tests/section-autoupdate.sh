@@ -231,6 +231,7 @@ ucopies() { # make copies 1-0 .. 10-0, older by number (10-0 newest); the live c
     done
     printf '%s\n' "$U_BASE/3-0/checkout" >"$U_TMP/herdr.managed"
 }
+# shellcheck disable=SC2012  # the names are digits
 uleft() { (cd "$U_BASE" && ls -d -- *-0 | sort -n | tr '\n' ' '); }
 ucopies
 out="$(u self-update prune --plugin demo.graph --dry-run 2>&1)"

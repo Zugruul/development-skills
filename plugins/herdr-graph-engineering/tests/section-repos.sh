@@ -24,7 +24,7 @@ nst '{}'
 nr lane new --repo "$N_LINKED" --lane lane-linked --pattern investigate --idea x >/dev/null
 nr lane new --repo "$N_CLONE" --lane lane-clone --pattern investigate --idea x >/dev/null
 check "lane new registers its repository in the state folder" "1" "$(ncount "$N_CLONE")"
-check_absent "the registry is not inside a repository" "repos" "$(ls "$N_CLONE/.git/herdr-graph")"
+check_absent "the registry is not inside a repository" "repos" "$([ ! -e "$N_CLONE/.git/herdr-graph/repos" ] || echo repos)"
 # a lane started from a linked worktree registers the primary checkout, which outlives it
 git -C "$N_CLONE" worktree add -q -b side "$N_TMP/side" main
 nr lane new --repo "$N_TMP/side" --lane lane-side --pattern investigate --idea x >/dev/null

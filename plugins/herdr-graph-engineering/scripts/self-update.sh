@@ -110,6 +110,7 @@ prune_copies() {
         if rm -rf -- "${base:?}/${name:?}"; then removed=$((removed + 1)); else err=1; echo "PRUNE FAILED $id: could not remove $d"; fi
     done < <(for d in "$base"/*; do
         name="${d##*/}"
+        # shellcheck disable=SC2015  # on purpose: continue when any test fails
         [ -d "$d" ] && [ ! -L "$d" ] && printf '%s\n' "$name" | grep -Eqx '[0-9]+-0' || continue
         printf '%s\t%s\n' "$(mtime_of "$d")" "$d"
     done | sort -t"$(printf '\t')" -k1,1nr | cut -f2-)

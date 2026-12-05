@@ -174,8 +174,8 @@ printf '{"agents": {"graph": {"name": "graph", "pane_id": "w1:p1", "agent": "cla
 printf '#!/usr/bin/env bash\ncase " $* " in *w-sl*) exec sleep 120 </dev/null >/dev/null 2>&1 ;; esac\nexec %q "$@"\n' "$FIX/stub-herdr/herdr" >"$B_TMP/hang/herdr" && chmod +x "$B_TMP/hang/herdr"
 wb() { (cd "$B_REPO" && env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_PANE_ID ${B_SET:+HERDR_GRAPH_IN_TICK=1} XDG_STATE_HOME="$B_TMP/state" XDG_CONFIG_HOME="$B_TMP/config" HERDR_SESSION=ticklock-test HERDR_GRAPH_SESSION=ticklock-test HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_TICK_BUDGET=2 GRAPH_GH=/nonexistent PATH="${B_HANG-$B_TMP/hang:}$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$B_TMP" bash "$PLUGIN/scripts/$1.sh" "${@:2}"); }
 # the setup runs no tick (HERDR_GRAPH_IN_TICK=1) and no hang, so the first tick below runs the step
-B_SET=1 B_HANG= wb lane new --repo "$B_REPO" --lane sl --pattern solo --idea x --gate true --branch feat/sl --owner graph >/dev/null 2>&1
-B_SET=1 B_HANG= wb lane own --lane sl --kind worktree --id x --workspace w-sl --path "$B_TMP/co" --repo "$B_REPO" >/dev/null 2>&1
+B_SET=1 B_HANG='' wb lane new --repo "$B_REPO" --lane sl --pattern solo --idea x --gate true --branch feat/sl --owner graph >/dev/null 2>&1
+B_SET=1 B_HANG='' wb lane own --lane sl --kind worktree --id x --workspace w-sl --path "$B_TMP/co" --repo "$B_REPO" >/dev/null 2>&1
 B_DIR="$B_REPO/.git/herdr-graph"
 t0=$SECONDS
 B_OUT="$(wb engine tick --repo "$B_REPO" --no-gh 2>&1)"
@@ -204,8 +204,8 @@ M_ARGS=(--repo "$B_REPO") M_LAST=""
 for i in 2 3 4; do
     M_LAST="$B_TMP/repo$i"
     git init -q -b main "$M_LAST" && git -C "$M_LAST" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-    B_SET=1 B_HANG= wb lane new --repo "$M_LAST" --lane sl --pattern solo --idea x --gate true --branch feat/sl --owner graph >/dev/null 2>&1
-    B_SET=1 B_HANG= wb lane own --lane sl --kind worktree --id x --workspace w-sl --path "$B_TMP/co" --repo "$M_LAST" >/dev/null 2>&1
+    B_SET=1 B_HANG='' wb lane new --repo "$M_LAST" --lane sl --pattern solo --idea x --gate true --branch feat/sl --owner graph >/dev/null 2>&1
+    B_SET=1 B_HANG='' wb lane own --lane sl --kind worktree --id x --workspace w-sl --path "$B_TMP/co" --repo "$M_LAST" >/dev/null 2>&1
     M_ARGS+=(--repo "$M_LAST")
 done
 i=0; while [ "$i" -lt 300 ] && [ -d "$B_DIR/.tick" ]; do sleep 0.1; i=$((i + 1)); done

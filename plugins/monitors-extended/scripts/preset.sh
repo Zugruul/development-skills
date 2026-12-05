@@ -157,6 +157,7 @@ render)
     case "$gcd" in */.git) primary="${gcd%/.git}" ;; *) primary="$top" ;; esac
     for pth in "$top" "$gcd" "$primary"; do
         why="$(unsafe "$pth")"
+        # shellcheck disable=SC1003  # the pattern is one backslash
         case "$pth" in *'"'* | *'\'*) why="${why:-a double quote or a backslash}" ;; esac
         [ -z "$why" ] || die "REFUSED the repository path $pth: $why (probe reads keep paths inside quotes)" 2
     done

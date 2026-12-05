@@ -283,6 +283,7 @@ stream_counts() {
         | with_entries(select(.key as $k | $ids | index($k)))
         | map_values({dropped: (.dropped // 0), evicted: (.evicted // 0), evicted_bytes: (.evicted_bytes // 0), deleted_by_age: (.deleted_by_age // 0)})')" || return 1
     stream_stop_at counts-tmp
+    # shellcheck disable=SC2015  # on purpose: the || part runs when either step fails
     stream_io counts printf '%s\n' "$new" >"$cf.$$.tmp" && stream_io counts mv -f "$cf.$$.tmp" "$cf" || { rm -f "$cf.$$.tmp"; return 1; }
 }
 
@@ -505,6 +506,7 @@ stream_retention() {
     total="$(stream_measure "$root")"
     [ "$total" -gt "$STREAM_ALL_MAX" ] || return 0
     # closed lanes, oldest close first, until streams/ is within the cap
+    # shellcheck disable=SC2030  # the ld of the listing stays in its subshell
     while IFS= read -r cl; do
         [ -n "$cl" ] || continue
         stream_delete_lane "$root" "${cl#* }" || continue
@@ -711,6 +713,7 @@ stream_push_eval() {
     if grep -q '^e	' "$out"; then usage "monitor.sh push: $(grep -m1 '^e	' "$out" | cut -f2-)"; fi
     # a temporary file that could not be written whole (a full disk) loses records or cuts the state
     # or the meta: nothing is written
+    # shellcheck disable=SC2015  # on purpose: the || part runs when any step fails
     stream_extract a "$af" && stream_extract s "$sf" last && stream_extract m "$mf" last ||
         die "FAILED: the batch's temporary files could not be written; written before it: nothing; push again" 1
     n_app="$(wc -l <"$af" | tr -d ' ')"
@@ -730,6 +733,7 @@ stream_push_nothing() {
 # stream_push_fail STEP: a storage step failed under the lane lock. Removes this push's temporary
 # files, frees the lock and exits 1, naming the step and what was written before it.
 stream_push_fail() {
+    # shellcheck disable=SC2031  # ld is the lane folder of the push, not the loop's
     rm -f "$sd/meta.json.$$.tmp" "$sd/state.json.$$.tmp" "$ld/counts.json.$$.tmp"
     stream_lane_drop
     die "FAILED: $1; written before it: ${wrote:-nothing}; push again" 1
@@ -850,6 +854,7 @@ stream_push() {
     stream_evict "$ld" "$b" $((abytes + grow + STREAM_RESERVE)) || stream_push_fail "evict (the lane folder stays over its budget of $b bytes)"
     # rotation
     if [ -f "$sd/active.jsonl" ] && [ $(( $(stream_size "$sd/active.jsonl") + abytes )) -gt "$STREAM_FILE_MAX" ]; then
+        # shellcheck disable=SC2015  # on purpose: the || part runs when either step fails
         stream_io rotate rm -f "$sd/old.jsonl" && stream_io rotate mv -f "$sd/active.jsonl" "$sd/old.jsonl" ||
             stream_push_fail "rotate (active.jsonl to old.jsonl)"
         stream_stop_at rotate
