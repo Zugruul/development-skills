@@ -58,9 +58,10 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # to dismiss line, or the answer or withdrawal of its finding question (kind finding, source ID or
 # ID-rN, of the lane JSON) at or after that RAISED line: older monitors ended findings that way
 findings_open_count() {
+    local def='{}'
     [ -f "$1" ] || { printf '0\n'; return 0; }
     jq -r '(.questions // [])[] | select(.kind == "finding" and .answer != null and (.source // "") != "")
-        | "\(.source | sub("-r[0-9]+$"; "")) \(.answered_at // "")"' <<<"${2:-{\}}" 2>/dev/null |
+        | "\(.source | sub("-r[0-9]+$"; "")) \(.answered_at // "")"' <<<"${2:-$def}" 2>/dev/null |
     awk 'part == 1 { if ($2 > ended[$1]) ended[$1] = $2; next }
          $1 != "-" { next }
          $3 == "RAISED" || $3 == "CLEARED" { k = $4; sub(/:$/, "", k); last[k] = $3; at[k] = $2; next }
