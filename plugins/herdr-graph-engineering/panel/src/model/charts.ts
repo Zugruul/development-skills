@@ -10,7 +10,7 @@
 // chart width with min and max per bucket, so a spike stays visible.
 
 import asciichart from 'asciichart';
-import {formatTime, formatY, seriesColor, styleOf, thresholdTone, type ChartStyle} from './chart-style.js';
+import {axisFormat, formatTime, formatY, seriesColor, styleOf, thresholdTone, type ChartStyle} from './chart-style.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
 import {rawCovers, type StreamHistory, type StreamKind} from './stream-history.js';
 
@@ -84,6 +84,44 @@ export function linePick(cols: readonly Col[]): number[] {
   });
 }
 
+/** The median time between two neighbouring points of the columns (0 for fewer than 2). */
+export function medianStep(cols: readonly Col[]): number {
+  const steps: number[] = [];
+  for (let i = 1; i < cols.length; i++) { const d = (cols[i]?.ts ?? 0) - (cols[i - 1]?.ts ?? 0); if (d > 0) steps.push(d); }
+  steps.sort((a, b) => a - b);
+  return steps[Math.floor(steps.length / 2)] ?? 0;
+}
+
+/**
+ * Tells a real gap from an empty column: points do not arrive on an exact clock, so equal time columns
+ * leave some empty while their neighbours hold two. An empty run between two filled columns that spans
+ * no more than 2 × the series' median step is bridged (its value runs straight from one neighbour to the
+ * other); a longer run stays a gap (NaN). Leading and trailing empty columns stay empty.
+ */
+export function bridge(buckets: readonly Col[], t0: number, t1: number, step: number): Col[] {
+  const out = [...buckets];
+  const w = buckets.length ? (t1 - t0) / buckets.length : 0;
+  let i = 0;
+  while (i < out.length) {
+    if (!Number.isNaN(out[i]?.last ?? Number.NaN)) { i++; continue; }
+    let j = i;
+    while (j < out.length && Number.isNaN(out[j]?.last ?? Number.NaN)) j++;
+    const left = out[i - 1];
+    const right = out[j];
+    if (left && right && (j - i) * w <= 2 * step) {
+      for (let k = i; k < j; k++) {
+        const v = left.last + ((right.last - left.last) * (k - i + 1)) / (j - i + 1);
+        out[k] = {ts: out[k]?.ts ?? 0, min: v, max: v, last: v};
+      }
+    }
+    i = j;
+  }
+  return out;
+}
+
+/** downsample, then bridge the empty columns that are no real gap (line, braille line, spark). */
+const joined = (cols: readonly Col[], n: number, t0: number, t1: number): Col[] => bridge(downsample(cols, n, t0, t1), t0, t1, medianStep(cols));
+
 interface Series { readonly id: string; readonly name: string; readonly color: ColorName; readonly cols: Col[] }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -141,12 +179,21 @@ function timeAxis(t0: number, t1: number, n: number, indent: number, style: Char
   const row = Array.from({length: n}, () => ' ');
   const at = (c: number): number => (n <= 1 ? t0 : t0 + ((t1 - t0) * c) / (n - 1));
   const put = (c: number, text: string): void => { for (let i = 0; i < text.length && c + i < n; i++) row[c + i] = text[i] ?? ' '; };
-  const len = formatTime(t0, style).length;
+  // the label format from the time between two labels (auto: seconds under a minute); a label equal
+  // to the one before it says nothing, so it is left out
+  const step = n > 1 ? ((t1 - t0) / (n - 1)) * Math.max(style.time_spacing, 9) : Number.POSITIVE_INFINITY;
+  const fmt = (ms: number): string => formatTime(ms, style, step);
+  const len = fmt(t0).length;
   if (n < len) return [];
   const last = n - len;
   const spacing = Math.max(len + 1, style.time_spacing);
-  for (let c = 0; c <= last; c += spacing) if (c === 0 || last - c > len) put(c, formatTime(at(c), style));
-  if (last > len && t1 > t0) put(last, formatTime(at(n - 1), style));
+  let prev = '';
+  for (let c = 0; c <= last; c += spacing) {
+    const text = fmt(at(c));
+    if ((c === 0 || last - c > len) && text !== prev) { put(c, text); prev = text; }
+  }
+  const end = fmt(at(n - 1));
+  if (last > len && t1 > t0 && end !== prev) put(last, end);
   return [seg(' '.repeat(indent)), seg(row.join('').trimEnd(), style.label)];
 }
 
@@ -167,12 +214,20 @@ function plan(rows: number, wantLegend: boolean, style: ChartStyle, grow: boolea
   return {legend: legendOn, axis, plotRows: Math.max(1, grow ? room : Math.min(room, style.height + 1))};
 }
 
-/** y labels of a fixed width: the formatted value, the unit beside it when unit_pos is label. */
-function labeller(lo: number, hi: number, h: StreamHistory, style: ChartStyle): {w: number; fmt: (v: number) => string} {
+/**
+ * y labels of one width and one format: the width is measured over every value the chart prints
+ * (`printed`), the format is chosen once for the axis lo..hi (chart-style.ts axisFormat), the unit sits
+ * beside it when unit_pos is label. A label is padded or cut to exactly that width, so no row shifts.
+ */
+function labeller(printed: readonly number[], lo: number, hi: number, h: StreamHistory, style: ChartStyle): {w: number; fmt: (v: number) => string} {
   const unit = style.unit_pos === 'label' && h.unit ? ` ${h.unit}` : '';
-  const w = Math.max(2, style.padding, ...[lo, hi, (lo + hi) / 2].map((v) => formatY(v, style).length + unit.length));
-  return {w, fmt: (v) => `${formatY(v, style)}${unit}`.padStart(w)};
+  const f = axisFormat(lo, hi, style);
+  const w = Math.max(2, style.padding, ...printed.map((v) => f(v).length + unit.length));
+  return {w, fmt: (v) => `${f(v)}${unit}`.padStart(w).slice(0, w)};
 }
+
+/** The values asciichart prints beside its rows: hi - r × (hi - lo) / height, r = 0..height. */
+const asciiRowValues = (lo: number, hi: number, height: number): number[] => Array.from({length: height + 1}, (_, r) => hi - (r * (hi - lo)) / height);
 
 /** A line chart drawn by asciichart: each series in its colour, gaps left empty, the time axis below. */
 function asciiLine(h: StreamHistory, data: WindowData, style: ChartStyle, fit: Fit): Line[] {
@@ -181,12 +236,13 @@ function asciiLine(h: StreamHistory, data: WindowData, style: ChartStyle, fit: F
   const p = plan(fit.rows, shown.length > 1, style, fit.grow);
   const maxCols = Math.max(...shown.map((s) => s.cols.length));
   const [lo0, hi0] = yRange(shown.flatMap((s) => s.cols.flatMap((c) => [c.min, c.max])), h);
-  const lab0 = labeller(lo0, hi0, h, style);
+  const height = Math.max(1, p.plotRows - 1);
+  const lab0 = labeller(asciiRowValues(lo0, hi0, height), lo0, hi0, h, style);
   const n = Math.min(maxCols, fit.w - lab0.w - 1);
   if (n < 2) return lastValues(h, all, style, fit);
-  const picked = shown.map((s) => linePick(downsample(s.cols, n, data.t0, data.t1)));
+  const picked = shown.map((s) => linePick(joined(s.cols, n, data.t0, data.t1)));
   const [lo, hi] = yRange(picked.flat(), h);
-  const lab = labeller(lo, hi, h, style);
+  const lab = labeller(asciiRowValues(lo, hi, height), lo, hi, h, style);
   const cols = Math.min(n, fit.w - lab.w - 1);
   const values = picked.map((v) => v.slice(0, cols));
   // asciichart takes no NaN: a gap is filled with the value before it, then its cells are emptied below
@@ -196,7 +252,7 @@ function asciiLine(h: StreamHistory, data: WindowData, style: ChartStyle, fit: F
     return v.map((x) => (Number.isFinite(x) ? (prev = x) : prev));
   });
   const markers = shown.map((_, j) => `\x1b[${90 + j}m`);
-  const out = asciichart.plot(filled, {height: Math.max(1, p.plotRows - 1), min: lo, max: hi, offset: 2, colors: markers, symbols: style.symbols, format: lab.fmt});
+  const out = asciichart.plot(filled, {height, min: lo, max: hi, offset: 2, colors: markers, symbols: style.symbols, format: lab.fmt});
   // each row: the label, then cells; a cell drawn by series j carries its marker
   const grid = out.split('\n').map((row) => {
     const label = row.slice(0, lab.w);
@@ -235,12 +291,16 @@ function braille(h: StreamHistory, data: WindowData, style: ChartStyle, fit: Fit
   const shown = mode === 'line' ? all.slice(0, LINE_SERIES_MAX) : all.slice(0, 8);
   const p = plan(fit.rows, shown.length > 1, style, fit.grow);
   const [lo, hi] = yRange(shown.flatMap((s) => s.cols.flatMap((c) => [c.min, c.max])), h);
-  const lab = labeller(lo, hi, h, style);
+  const rows = p.plotRows;
+  const dh = rows * 4;
+  // the labels it prints: the top, the bottom, and the middle row's centre from 5 rows up
+  const labelRows = new Map<number, number>([[0, hi], [rows - 1, lo]]);
+  const mid = Math.floor((rows - 1) / 2);
+  if (rows >= 5) labelRows.set(mid, hi - ((mid * 4 + 1.5) / (dh - 1)) * (hi - lo));
+  const lab = labeller([...labelRows.values()], lo, hi, h, style);
   const cw = fit.w - lab.w - 1;
   if (cw < 2) return lastValues(h, all, style, fit);
-  const rows = p.plotRows;
   const dw = cw * 2;
-  const dh = rows * 4;
   const bits = Array.from({length: rows}, () => new Array<number>(cw).fill(0));
   const color = Array.from({length: rows}, () => new Array<ColorName | undefined>(cw).fill(undefined));
   const dy = (v: number): number => Math.max(0, Math.min(dh - 1, Math.round(((hi - v) / (hi - lo)) * (dh - 1))));
@@ -254,7 +314,8 @@ function braille(h: StreamHistory, data: WindowData, style: ChartStyle, fit: Fit
     if (crow) crow[cx] = c;
   };
   for (const s of shown) {
-    const cols = downsample(s.cols, dw, data.t0, data.t1);
+    // a line bridges the empty columns that are no real gap; scatter draws only the points it has
+    const cols = mode === 'line' ? joined(s.cols, dw, data.t0, data.t1) : downsample(s.cols, dw, data.t0, data.t1);
     let prev: number | null = null;
     cols.forEach((c, x) => {
       if (Number.isNaN(c.last)) { prev = null; return; }
@@ -266,9 +327,6 @@ function braille(h: StreamHistory, data: WindowData, style: ChartStyle, fit: Fit
       prev = dy(c.last);
     });
   }
-  const labelRows = new Map<number, number>([[0, hi], [rows - 1, lo]]);
-  const mid = Math.floor((rows - 1) / 2);
-  if (rows >= 5) labelRows.set(mid, hi - ((mid * 4 + 1.5) / (dh - 1)) * (hi - lo));
   const lines: Line[] = [];
   if (p.legend) lines.push(legend(shown, all.length - shown.length, style, fit.w));
   for (let r = 0; r < rows; r++) {
@@ -303,7 +361,7 @@ function spark(h: StreamHistory, data: WindowData, style: ChartStyle, fit: Fit):
     const last = lastOf(s);
     const value = `${formatY(last, style)}${h.unit ? ` ${h.unit}` : ''}`;
     if (n < 1) return cut([seg(`${s.name.slice(0, nameW).padEnd(nameW)} `, style.label), seg(value, s.color, true)], fit.w);
-    const v = linePick(downsample(s.cols, n, data.t0, data.t1));
+    const v = linePick(joined(s.cols, n, data.t0, data.t1));
     const [lo, hi] = yRange(v, h);
     const blocks = v.map((x) => (Number.isFinite(x) ? chars[Math.max(0, Math.min(chars.length - 1, Math.round(((x - lo) / (hi - lo)) * (chars.length - 1))))] ?? ' ' : ' ')).join('');
     return cut([seg(`${s.name.slice(0, nameW).padEnd(nameW)} `, style.label), seg(blocks, s.color), seg(` ${value}`, thresholdTone(last, h.meta?.['thresholds']) ?? 'fg', true)], fit.w);
@@ -353,28 +411,37 @@ function gauge(h: StreamHistory, style: ChartStyle, fit: Fit): Line[] {
 function heatmap(h: StreamHistory, windowMs: number, nowMs: number, style: ChartStyle, fit: Fit): Line[] {
   const from = nowMs - windowMs;
   const keys = [...h.points.keys()];
-  const xs: string[] = [];
-  const cell = new Map<string, number>();
-  const pts = keys.flatMap((k) => (h.points.get(k) ?? []).filter((p) => !(p.ts < from)).map((p) => ({k, p}))).sort((a, b) => a.p.ts - b.p.ts);
-  for (const {k, p} of pts) {
-    const x = p.x || formatTime(p.ts, style);
-    if (!xs.includes(x)) xs.push(x);
-    cell.set(`${k}\t${x}`, p.y);
+  // one pass over the points, no sort of them: each x's first time (its column order) and each key's
+  // cells; only the x labels (at most the raw cap) are sorted
+  const firstTs = new Map<string, number>();
+  const cells = new Map<string, Map<string, number>>();
+  for (const k of keys) {
+    const row = new Map<string, number>();
+    for (const p of h.points.get(k) ?? []) {
+      if (p.ts < from) continue;
+      const x = p.x || formatTime(p.ts, style);
+      const t = firstTs.get(x);
+      if (t === undefined || p.ts < t) firstTs.set(x, p.ts);
+      row.set(x, p.y);
+    }
+    if (row.size) cells.set(k, row);
   }
-  if (!pts.length) return noPoints();
-  const shownKeys = keys.filter((k) => pts.some((e) => e.k === k));
+  if (!cells.size) return noPoints();
+  const xs = [...firstTs.keys()].sort((a, b) => (firstTs.get(a) ?? 0) - (firstTs.get(b) ?? 0));
+  const seenKeys = new Set(cells.keys());
+  const shownKeys = keys.filter((k) => seenKeys.has(k));
   const extra = fit.rows - shownKeys.length;
   const rowsShown = shownKeys.slice(0, Math.max(1, Math.min(shownKeys.length, fit.rows - (extra >= 2 ? 2 : extra >= 1 ? 1 : 0))));
   const keyW = Math.min(16, Math.max(...rowsShown.map((k) => k.length)));
   const n = Math.max(1, Math.min(xs.length, fit.w - keyW - 1));
   const cols = xs.slice(-n);
-  const values = rowsShown.flatMap((k) => cols.map((x) => cell.get(`${k}\t${x}`)).filter((v): v is number => v !== undefined));
+  const values = rowsShown.flatMap((k) => cols.map((x) => cells.get(k)?.get(x)).filter((v): v is number => v !== undefined));
   const [lo, hi] = yRange(values, {...h, meta: null});
   const shades = [...style.heatmap];
   const shade = (v: number): string => shades[Math.max(0, Math.min(shades.length - 1, Math.round(((v - lo) / (hi - lo)) * (shades.length - 1))))] ?? ' ';
   const lines: Line[] = rowsShown.map((k) => [seg(`${k.slice(0, keyW).padEnd(keyW)} `, style.label),
     ...cellsLine(cols.map((x) => {
-      const v = cell.get(`${k}\t${x}`);
+      const v = cells.get(k)?.get(x);
       return v === undefined ? {ch: ' '} : {ch: shade(v), color: thresholdTone(v, h.meta?.['thresholds']) ?? style.colors[0]};
     }))]);
   if (fit.rows - rowsShown.length >= 1) {
@@ -384,8 +451,9 @@ function heatmap(h: StreamHistory, windowMs: number, nowMs: number, style: Chart
     lines.push([seg(' '.repeat(keyW + 1)), seg(row.join('').trimEnd(), style.label)]);
   }
   if (fit.rows - rowsShown.length >= 2) {
-    const low = formatY(Math.min(...values), style);
-    const high = formatY(Math.max(...values), style);
+    const f = axisFormat(Math.min(...values), Math.max(...values), style);
+    const low = f(Math.min(...values));
+    const high = f(Math.max(...values));
     lines.push([seg(' '.repeat(keyW + 1)), seg(`${low} `, style.label), seg(style.heatmap, style.colors[0]), seg(` ${high}`, style.label)]);
   }
   return lines;

@@ -23,8 +23,8 @@ export interface ChartStyle {
   /** The series colour order (a series' meta colour comes first). */
   readonly colors: readonly ColorName[];
   readonly line: LineStyle;
-  /** The time axis: the label format and the least columns between two labels. */
-  readonly time_format: 'hh:mm' | 'hh:mm:ss';
+  /** The time axis: the label format (auto: hh:mm:ss when two labels are under a minute apart) and the least columns between two labels. */
+  readonly time_format: 'auto' | 'hh:mm' | 'hh:mm:ss';
   readonly time_spacing: number;
   /** A frame around the chart. */
   readonly box: boolean;
@@ -55,7 +55,7 @@ export const DEFAULT_STYLE: ChartStyle = {
   symbols: ['┼', '┤', '╶', '╴', '─', '╰', '╭', '╮', '╯', '│'],
   colors: ['cyan', 'amber', 'green', 'purple', 'red', 'blue'],
   line: 'asciichart',
-  time_format: 'hh:mm',
+  time_format: 'auto',
   time_spacing: 12,
   box: false,
   title_pos: 'top',
@@ -104,24 +104,32 @@ export function styleOf(meta: Record<string, unknown> | null | undefined, base: 
 const SI: readonly (readonly [number, string])[] = [[1e12, 'T'], [1e9, 'G'], [1e6, 'M'], [1e3, 'k']];
 const trim = (s: string): string => (s.includes('.') ? s.replace(/\.?0+$/, '') : s);
 
-/** A y label: fixed decimals, or SI (12.3k, 2.5M) with format si, or auto (SI from 10,000 up). */
+/** A value: fixed decimals, or SI (12.3k, 2.5M) with format si, or auto (SI from 10,000 up). */
 export function formatY(v: number, style: ChartStyle): string {
-  if (!Number.isFinite(v)) return '';
-  const si = style.format === 'si' || (style.format === 'auto' && Math.abs(v) >= 10_000);
-  if (si) {
-    for (const [n, suffix] of SI) {
-      if (Math.abs(v) >= n) return `${trim((v / n).toFixed(Math.max(1, style.decimals)))}${suffix}`;
-    }
-    return trim(v.toFixed(style.decimals));
-  }
-  const s = v.toFixed(style.decimals);
-  return s === `-${(0).toFixed(style.decimals)}` ? s.slice(1) : s;
+  return axisFormat(v, v, style)(v);
 }
 
-/** A time on the axis, in the local time zone. */
-export function formatTime(ms: number, style: ChartStyle): string {
+/**
+ * One format for every label of an axis from lo to hi: SI for all of them with format si, or with auto
+ * when the larger end reaches 10,000; else fixed decimals for all. So one axis never mixes 11.6k and 9050.0.
+ */
+export function axisFormat(lo: number, hi: number, style: ChartStyle): (v: number) => string {
+  const top = Math.max(Math.abs(lo), Math.abs(hi));
+  const si = style.format === 'si' || (style.format === 'auto' && top >= 10_000);
+  if (!si) return (v) => fixed(v, style.decimals);
+  // one SI scale for the whole axis, from its larger end: -200 on a 12k axis is -0.2k
+  const [n, suffix] = SI.find(([k]) => top >= k) ?? [1, ''];
+  return (v) => (Number.isFinite(v) ? `${noNegZero(trim((v / n).toFixed(suffix ? Math.max(1, style.decimals) : style.decimals)))}${suffix}` : '');
+}
+
+const noNegZero = (s: string): string => (/^-0(\.0*)?$/.test(s) ? s.slice(1) : s);
+const fixed = (v: number, decimals: number): string => (Number.isFinite(v) ? noNegZero(v.toFixed(decimals)) : '');
+
+/** A time on the axis, in the local time zone; `stepMs` (the time between two labels) decides auto. */
+export function formatTime(ms: number, style: ChartStyle, stepMs = Number.POSITIVE_INFINITY): string {
   const t = new Date(ms).toTimeString();
-  return style.time_format === 'hh:mm:ss' ? t.slice(0, 8) : t.slice(0, 5);
+  const seconds = style.time_format === 'hh:mm:ss' || (style.time_format === 'auto' && stepMs < 60_000);
+  return seconds ? t.slice(0, 8) : t.slice(0, 5);
 }
 
 /** The colour of series i: its meta colour, else the style's order. */

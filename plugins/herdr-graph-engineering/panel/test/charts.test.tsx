@@ -362,15 +362,19 @@ test('review 3: a short window has no two equal labels on its time axis', () => 
   assert.equal(new Set(labels).size, labels.length, `no repeated label: ${axis}`);
 });
 
-test('review 4: a heatmap of 16 keys × 2,000 cells renders in under 10 ms (median of 5)', () => {
-  const recs = Array.from({length: 16}, (_, k) => Array.from({length: 2000}, (_, i) => ({t: 'cell', ts: T0 + i * 1000, x: `x${i}`, yk: `key-${k}`, v: (i * (k + 1)) % 10}))).flat();
-  const h = historyFrom('big', {t: 'meta', kind: 'heatmap', title: 'Big'}, null, recs);
-  const times: number[] = [];
-  for (let i = 0; i < 5; i++) {
-    const t = performance.now();
-    chartLines(h, {width: 70, rows: 18, windowMs: ALL, nowMs: T0 + 2_000_000});
-    times.push(performance.now() - t);
-  }
-  times.sort((a, b) => a - b);
-  assert.ok((times[2] ?? 0) < 10, `median ${times[2]?.toFixed(1)} ms`);
+test('review 4: a heatmap cost does not grow with its column labels: 16 keys × 2,000 cells with 2,000 labels cost under 15× those with 20 labels (median of 7, interleaved)', () => {
+  // about 3× from the larger rows and the sort of 2,000 labels; the old code scanned every label for each
+  // point (O(points × labels)): about 50×
+  const make = (labels: number): StreamHistory => historyFrom('big', {t: 'meta', kind: 'heatmap', title: 'Big'}, null,
+    Array.from({length: 16}, (_, k) => Array.from({length: 2000}, (_, i) => ({t: 'cell', ts: T0 + i * 1000, x: `x${i % labels}`, yk: `key-${k}`, v: (i * (k + 1)) % 10}))).flat());
+  const many = make(2000);
+  const few = make(20);
+  const time = (h: StreamHistory): number => { const t = performance.now(); chartLines(h, {width: 70, rows: 18, windowMs: ALL, nowMs: T0 + 2_000_000}); return performance.now() - t; };
+  const a: number[] = [];
+  const b: number[] = [];
+  for (let i = 0; i < 7; i++) { a.push(time(many)); b.push(time(few)); }
+  a.sort((x, y) => x - y);
+  b.sort((x, y) => x - y);
+  const ratio = (a[3] ?? 0) / Math.max(0.05, b[3] ?? 0);
+  assert.ok(ratio < 15, `2,000 labels ${a[3]?.toFixed(2)} ms, 20 labels ${b[3]?.toFixed(2)} ms: ratio ${ratio.toFixed(1)}`);
 });
