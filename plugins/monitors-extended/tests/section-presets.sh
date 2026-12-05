@@ -233,6 +233,8 @@ ps_table() { # READ -> the stub ps file
         printf '700\t1\tS\t00:01\t0.5\t0.1\t600\tbash %s tick --repo %s2\n' "$ENG" "$ME_TOP"
         printf '400\t1\tS\t02:00\t5.0\t1.0\t163016\tnode /opt/p/herdr-graph-engineering/panel/dist/panel.mjs\n'
         printf '401\t400\tS\t02:00\t0.0\t0.5\t9000\tnode /opt/p/herdr-graph-engineering/panel/dist/panel.mjs\n'
+        printf '800\t200\tS\t00:01\t0.5\t0.1\t600\tbash /opt/p/herdr-graph-engineering/scripts/gate.sh --exec --repo /r --lane a --node tests\n'
+        printf '810\t4242\tS\t03:00\t0.5\t0.1\t600\tbash /opt/p/herdr-graph-engineering/scripts/gate.sh --repo /r --lane gone --node tests --detach\n'
         printf '500\t100\tZ\t00:00\t0.0\t0.0\t0\t[sleep] <defunct>\n'
         printf '900\t899\tS\t00:00\t0.0\t0.0\t100\tbash -c %s\n' "$r"
         while IFS= read -r seg; do printf '%s\t900\tS\t00:00\t0.0\t0.0\t100\t%s\n' "$((RANDOM + 1000))" "$seg"; done < <(sed 's/ | /\n/g' <<<"$r")
@@ -256,7 +258,12 @@ for n in engine-loop-lines orphans panel-rss; do
     check_absent "P1: $n lists no own grep line" "grep -" "$out"
     check_absent "P1: $n lists no own awk line" "awk '" "$out"
 done
-check "P1: orphans lists the ppid-1 engine processes" "tick --repo /tmp/other" "$(run_read "$(read_of "$jh" orphans | sed 's/^cmd: //')")"
+o="$(run_read "$(read_of "$jh" orphans | sed "s/^cmd: //")")"
+check_absent "orphans: the healthy loop at ppid 1 is no orphan" " loop" "$o"
+check_absent "orphans: a top-level tick is no orphan" " tick " "$o"
+check_absent "orphans: a gate under a tick is no orphan" "--lane a " "$o"
+check "orphans: a gate whose parent is no engine process is listed" "--lane gone --node tests --detach" "$o"
+check_rc "orphans: no test on the probe" 0 "$(probes_of "$jh" | jq '[.[] | select(.name == "orphans" and .test != null)] | length')"
 check "P1: panel-rss lists the panel" "163016" "$(run_read "$(read_of "$jh" panel-rss | sed 's/^cmd: //')")"
 check "P1: zombies counts the zombie" "1" "$(run_read "$(read_of "$jh" zombies | sed 's/^cmd: //')")"
 for n in procs-cpu procs-rss proc-counts; do
@@ -268,4 +275,111 @@ check "P1: procs-cpu sorts by CPU" "200 1 00:05 60.0" "$(run_read "$(read_of "$j
 check "P1: procs-rss sorts by RSS" "400 1 02:00 5.0 1.0 163016" "$(run_read "$(read_of "$jp" procs-rss | sed 's/^cmd: //')" | head -n 1)"
 check "P1: proc-counts counts by script name" "7 engine.sh" "$(run_read "$(read_of "$jp" proc-counts | sed 's/^cmd: //')")"
 
+echo "== presets: paths, values, broken files, OS reads, the repository name, streams =="
+# a repository path with a space: every path placeholder is single-quoted, and the reads run
+SP="$ME_TMP/my repo"
+git_repo "$SP"
+SP_TOP="$(git -C "$SP" rev-parse --show-toplevel)"
+mkdir -p "$SP_TOP/.git/herdr-graph" && printf '[]' >"$SP_TOP/.git/herdr-graph/view.json"
+prs() { (cd "$SP" && env HOME="$ME_TMP/home" XDG_CONFIG_HOME="$ME_TMP/config" HERDR_PRESET_NOW=1796083200 PATH="$ME_BIN:$PATH" bash "$PLUGIN/scripts/preset.sh" "$@"); }
+for os in linux macos; do
+    for p in health panel-truth; do
+        j="$(prs render "$p" --os "$os")"
+        all="$(jq -r '[.inputs.targets, .probes] | join("\n")' <<<"$j")"
+        bare="$(grep -F "$SP_TOP/.git" <<<"$all" | grep -vF "'$SP_TOP/.git" | head -n 1)"
+        check_rc "space in the path: every gcd path of $p ($os) is single-quoted ${bare:0:40}" 0 "${#bare}"
+    done
+done
+j="$(prs render panel-truth --os linux)"
+t="$(jq -r '.inputs.targets' <<<"$j")"
+check "space in the path: the panel-truth target runs" "0" "$(bash -c "${t#cmd: }" 2>&1)"
+check_absent "space in the path: view-age runs" "cannot access" "$(bash -c "$(read_of "$(prs render health --os linux)" view-age | sed 's/^cmd: //')" 2>&1)"
+for bad in "it's" 'a"b' 'a\b'; do
+    git_repo "$ME_TMP/$bad"
+    out="$( (cd "$ME_TMP/$bad" && env HOME="$ME_TMP/home" XDG_CONFIG_HOME="$ME_TMP/config" bash "$PLUGIN/scripts/preset.sh" render health --os linux) 2>&1)"; rc=$?
+    check_rc "refused: a repository path with $bad" 2 "$rc"
+    check "refused: the message names the path" "REFUSED" "$out"
+done
+mkdir -p "$ME_TMP/it's/herdr/plugins"
+(cd "$ME_REPO" && env HOME="$ME_TMP/home" XDG_CONFIG_HOME="$ME_TMP/it's" bash "$PLUGIN/scripts/preset.sh" render perf --os linux >/dev/null 2>&1)
+check_rc "refused: an auto path with a single quote is checked too" 2 $?
+
+# option values: leading zeros, dates, regexes
+for kv in interval=08m until=09d ticks_max=07; do
+    out="$(pr render health --os linux --set "$kv" 2>&1)"; rc=$?
+    check_rc "refused: a leading zero, $kv" 2 "$rc"
+    check "refused: the message names the key of $kv" "REFUSED ${kv%%=*}" "$out"
+done
+check "a zero alone is a value" '"test":"<= 0"' "$(probes_of "$(pr render health --os linux --set ticks_max=0)" | jq -c '.[] | select(.name == "engine-ticks")')"
+out="$(pr render health --os linux --set until=2027-13-45T99:00:00Z 2>&1)"; rc=$?
+check_rc "refused: a date that is no date" 2 "$rc"
+check "refused: the message names until" "REFUSED until" "$out"
+out="$(pr render perf --os linux --set 'process_regex=(' 2>&1)"; rc=$?
+check_rc "refused: a regex grep -E rejects" 2 "$rc"
+check "refused: the message names process_regex" "REFUSED process_regex" "$out"
+j="$(pr render perf --os linux --set 'process_regex=-x')"
+check "a regex that starts with - is no option: grep -E -e" "grep -E -e '-x'" "$(read_of "$j" procs-cpu)"
+
+# a broken preset file
+printf 'name: [unclosed\n' >"$ME_TMP/broken.yaml"
+out="$(pr check "$ME_TMP/broken.yaml" 2>&1)"; rc=$?
+check_rc "check: a file that is not YAML is exit 2" 2 "$rc"
+check_absent "check: no PRESET OK for it" "PRESET OK" "$out"
+printf 'just text\n' >"$ME_TMP/scalar.yaml"
+pr check "$ME_TMP/scalar.yaml" >/dev/null 2>&1
+check_rc "check: a YAML file that is no object is exit 2" 2 $?
+mkdir -p "$ME_REPO/.herdr-graph/monitor-presets" && cp "$ME_TMP/broken.yaml" "$ME_REPO/.herdr-graph/monitor-presets/perf.yaml"
+out="$(pr render perf --os linux 2>&1)"; rc=$?
+check_rc "render: a broken repository override is exit 2" 2 "$rc"
+check "render: it says PRESET BAD" "PRESET BAD" "$out"
+rm -rf "${ME_REPO:?}/.herdr-graph"
+
+# macOS: an epoch for view-age, and the checks text says how to read the lock's local date
+j="$(pr render health --os macos)"
+check "macOS: view-age reads the epoch with stat" "cmd: stat -f '%m %N' '$ME_TOP/.git/herdr-graph/view.json'" "$(read_of "$j" view-age)"
+check "macOS: the checks text converts the lock's local date" "date -j -f" "$(jq -r '.idea' <<<"$j")"
+check "macOS: panel-truth view-age reads the epoch" "cmd: stat -f '%m %N'" "$(read_of "$(pr render panel-truth --os macos)" view-age)"
+
+# the repository is named by its primary checkout, as herdr-graph-engineering names it
+git -C "$ME_REPO" worktree add -q "$ME_TMP/wt" -b wt-branch 2>/dev/null
+j="$( (cd "$ME_TMP/wt" && env HOME="$ME_TMP/home" XDG_CONFIG_HOME="$ME_TMP/config" bash "$PLUGIN/scripts/preset.sh" render health --os linux) )"
+check "worktree: engine-ticks filters the primary checkout" "\"--repo $ME_TOP \"" "$(read_of "$j" engine-ticks)"
+
+# every finding rule and stream has a probe that gives its data
+jh="$(pr render health --os linux)"
+check_absent "health: no rule on events (no probe reads them)" "Events for lanes" "$(jq -r '.idea' <<<"$jh")"
+check_absent "perf: no orphan rule (no orphan probe)" "orphans" "$(jq -r '.idea' <<<"$(pr render perf --os linux)" | sed -n '/^Findings/,/^Re-raise/p')"
+jt="$(pr render panel-truth --os linux)"
+for n in view-nodes view-prs view-monitors; do
+    check "panel-truth: a $n probe" "\"$n\"" "$(probes_of "$jt" | jq -c '[.[].name]')"
+done
+check_absent "panel-truth: no queue rule (no probe reads it)" "queue N/M" "$(jq -r '.idea' <<<"$jt")"
+check_absent "perf (macOS, no macos_mem): no mem stream" '"mem"' "$(pr render perf --os macos | jq -c '[.streams[].id]')"
+check "perf (macOS, macos_mem): the mem stream" '"mem"' "$(pr render perf --os macos --set macos_mem=true | jq -c '[.streams[].id]')"
+check_absent "perf (no disk path): no disk stream" '"disk"' "$(pr render perf --os linux --set "disk_paths=$ME_TMP/none" | jq -c '[.streams[].id]')"
+for os in linux macos; do
+    for p in health panel-truth perf; do
+        j="$(pr render "$p" --os "$os")"
+        names="$(probes_of "$j" | jq -r '.[].name | sub("-[0-9]+$"; "-N")')"
+        while IFS=$'\t' read -r id from; do
+            ok=1
+            case "$from" in *finding*) ok=0 ;; esac
+            while IFS= read -r n; do case " $from " in *"$n"*) ok=0 ;; esac; done <<<"$names"
+            check_rc "$p ($os): stream $id comes from a rendered probe" 0 "$ok"
+        done < <(jq -r '.streams[] | [.id, .from] | @tsv' <<<"$j")
+        check_absent "$p ($os): no needs key reaches the streams" '"needs"' "$(jq -c '.streams' <<<"$j")"
+    done
+done
+
+# view-lanes: open lanes only, attention joined
+VJ="$ME_TMP/vj/herdr-graph" && mkdir -p "$VJ"
+printf '%s' '[{"lane":"a","state":"working","status":"open","section":"working","attention":["PR #1 conflicts","stale"],"stuck":""},
+ {"lane":"b","state":"done","status":"done","section":"done","attention":[]},
+ {"lane":"c","state":"closed","status":"closed","section":"closed","attention":[]}]' >"$VJ/view.json"
+r="$(read_of "$jt" view-lanes | sed 's/^cmd: //')"
+r="${r//$ME_TOP\/.git/$ME_TMP/vj}"
+out="$(bash -c "$r" 2>&1)"
+check "view-lanes: an open lane with its attention joined" "a working stuck= PR #1 conflicts; stale" "$out"
+check_absent "view-lanes: no done lane" "b done" "$out"
+check_absent "view-lanes: no JSON array" "[" "$out"
 rm -rf "${ME_TMP:?}"

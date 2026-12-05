@@ -43,57 +43,79 @@ x_guard() { # LABEL RENDER-JSON
 for os in linux macos; do
     for p in health panel-truth perf; do x_guard "$p ($os)" "$(xp render "$p" --os "$os")"; done
     x_guard "perf ($os, edges)" "$(xp render perf --os "$os" --set 'process_regex=a\b"c|x y' --set all_users=true --set interval=45m --set macos_mem=true --set "disk_paths=$X_TMP/a b")"
+    x_guard "perf ($os, a regex that starts with -)" "$(xp render perf --os "$os" --set 'process_regex=-x')"
 done
 
-# P4: each rendered probes file, whole, through monitor.sh probe on a scratch monitor lane
+# P4: each rendered probes file, whole, through monitor.sh probe on a scratch monitor lane, in a
+# repository and in one whose path holds a space; on a healthy process table no probe with a test fails
 ENG=/opt/p/herdr-graph-engineering/scripts/engine.sh
-X_TOP="$(git -C "$X_REPO" rev-parse --show-toplevel)"
-{
-    printf '100\t1\tS\t01:00\t1.0\t0.1\t1000\tbash %s loop\n' "$ENG"
-    printf '101\t100\tS\t00:10\t0.0\t0.1\t900\tbash %s loop\n' "$ENG"
-    printf '200\t1\tS\t00:05\t3.0\t0.2\t2000\tbash %s tick --repo %s\n' "$ENG" "$X_TOP"
-    printf '400\t1\tS\t02:00\t5.0\t1.0\t163016\tnode /opt/p/herdr-graph-engineering/panel/dist/panel.mjs\n'
-} >"$X_TMP/ps.tsv"
 cp "$REPO/plugins/monitors-extended/tests/fixtures/stub-ps/ps" "$X_BIN/ps" && chmod +x "$X_BIN/ps"
-if [ "$(uname -s)" = Linux ]; then
-    mkdir -p "$X_REPO/.git/herdr-graph" && printf '[{"lane": "a", "state": "monitoring"}]' >"$X_REPO/.git/herdr-graph/view.json"
-    for p in health panel-truth perf; do
-        j="$(xp render "$p" --os linux --set "disk_paths=$X_TMP/a b" 2>/dev/null || xp render "$p" --os linux)"
+x_p4() { # REPO PRESET...
+    local r="$1" top p j lane pf out rc n o args
+    shift
+    top="$(git -C "$r" rev-parse --show-toplevel)"
+    {
+        printf '100\t1\tS\t01:00\t1.0\t0.1\t1000\tbash %s loop\n' "$ENG"
+        printf '101\t100\tS\t00:10\t0.0\t0.1\t900\tbash %s loop\n' "$ENG"
+        printf '200\t1\tS\t00:05\t3.0\t0.2\t2000\tbash %s tick --repo %s\n' "$ENG" "$top"
+        printf '400\t1\tS\t02:00\t5.0\t1.0\t163016\tnode /opt/p/herdr-graph-engineering/panel/dist/panel.mjs\n'
+    } >"$X_TMP/ps.tsv"
+    mkdir -p "$top/.git/herdr-graph" && printf '[{"lane": "a", "state": "monitoring", "status": "open", "attention": []}]' >"$top/.git/herdr-graph/view.json"
+    for p in "$@"; do
+        case "$p" in
+            health) args=(--set cpus=1000) ;;
+            perf) args=(--set cpus=1000 --set "disk_paths=$X_TMP/a b") ;;
+            *) args=() ;;
+        esac
+        j="$( (cd "$r" && "${X_ENV[@]}" bash "$X_ME/scripts/preset.sh" render "$p" --os linux ${args[@]+"${args[@]}"}) )"
         lane="$(jq -r '.lane' <<<"$j")"
-        xh lane new --repo "$X_REPO" --lane "$lane" --pattern monitor --idea "$(jq -r '.idea' <<<"$j")" --owner graph \
+        pf="$(jq -r '.probes_file' <<<"$j")"
+        check "P4 $p ($r): the probes file is the lane's default" "$top/.git/herdr-graph/reports/$lane-probes.yaml" "$pf"
+        mkdir -p "$(dirname "$pf")" && jq -r '.probes' <<<"$j" >"$pf"
+        xh lane new --repo "$r" --lane "$lane" --pattern monitor --idea "$(jq -r '.idea' <<<"$j")" --owner graph \
             --input targets="$(jq -r '.inputs.targets' <<<"$j")" --input interval="$(jq -r '.inputs.interval' <<<"$j")" \
             --input until="$(jq -r '.inputs.until' <<<"$j")" >/dev/null 2>&1
-        check "P4 $p: the monitor lane exists" "monitor" "$(yq -r '.pattern' "$X_REPO/.git/herdr-graph/$lane.yaml" 2>&1)"
-        pf="$(jq -r '.probes_file' <<<"$j")"
-        check "P4 $p: the probes file is the lane's default" "$X_REPO/.git/herdr-graph/reports/$lane-probes.yaml" "$pf"
-        mkdir -p "$(dirname "$pf")" && jq -r '.probes' <<<"$j" >"$pf"
-        out="$(xh monitor probe --monitor "$lane" --repo "$X_REPO" 2>&1)"; rc=$?
+        check "P4 $p ($r): the monitor lane exists" "monitor" "$(yq -r '.pattern' "$top/.git/herdr-graph/$lane.yaml" 2>&1)"
+        out="$(xh monitor probe --monitor "$lane" --repo "$r" 2>&1)"; rc=$?
         n="$(jq -r '.probes' <<<"$j" | yq '.probes | length')"
-        check_rc "P4 $p: one line per probe ($n)" "$n" "$(grep -c '^{' <<<"$out")"
-        check_absent "P4 $p: no probe in state error" '"state":"error"' "$out"
-        [ "$rc" = 2 ] && check_rc "P4 $p: no exit 2" 0 "$rc"
+        check_rc "P4 $p ($r): one line per probe ($n)" "$n" "$(grep -c '^{' <<<"$out")"
+        check_absent "P4 $p ($r): no probe in state error" '"state":"error"' "$out"
+        check_rc "P4 $p ($r): no probe with a test fails on a healthy host" 0 "$(grep '"test"' <<<"$out" | grep -c '"state":"fail"')"
+        [ "$rc" = 2 ] && check_rc "P4 $p ($r): no exit 2" 0 "$rc"
         case "$p" in
             health)
                 check "P4 health: a free tick lock is ok and empty" '"state":"ok"' "$(grep '"probe":"tick-lock"' <<<"$out")"
                 check "P4 health: one top-level loop" '"value":"1"' "$(grep '"probe":"engine-loops"' <<<"$out")"
-                check "P4 health: one tick of this repository" '"value":"1"' "$(grep '"probe":"engine-ticks"' <<<"$out")" ;;
+                check "P4 health: one tick of this repository" '"value":"1"' "$(grep '"probe":"engine-ticks"' <<<"$out")"
+                check "P4 health: the healthy loop is no orphan" '"value":""' "$(grep '"probe":"orphans"' <<<"$out")"
+                printf '810\t4242\tS\t03:00\t0.5\t0.1\t600\tbash /opt/p/herdr-graph-engineering/scripts/gate.sh --repo /r --lane gone --node tests --detach\n' >>"$X_TMP/ps.tsv"
+                o="$(xh monitor probe --monitor "$lane" --repo "$r" --name orphans-adhoc --read "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "orphans") | .read')" 2>&1)"
+                check "P4 health: a gate whose parent is no engine process is listed" "--lane gone" "$o" ;;
             panel-truth)
                 check "P4 panel-truth: an unapproved panel: probe needs approval" '"state":"needs-approval"' "$(grep '"probe":"panel-age"' <<<"$out")"
                 check "P4 panel-truth: the probes after it still run" '"probe":"view-age"' "$out"
+                check "P4 panel-truth: view-lanes lists the open lane" '"value":"a monitoring stuck= "' "$(grep '"probe":"view-lanes"' <<<"$out")"
+                [ "$r" = "$X_REPO" ] || continue
                 # approved: the whole screen of a tall panel, read with regex:
                 jq -cn '{agents: {}, pane_list: [{pane_id: "w8:p6", tab_id: "w8:t1", cwd: "/x/plugins/herdr-graph-engineering", terminal_title_stripped: "herdr-graph-panel", viewport_rows: 88}],
                     panes: {"w8:p6": {bare_lines: 79, lines: (["view 10:05 · facts 2m", "MONITORING 3"] + [range(3; 89) | "row \(.)"])}}}' >"$X_TMP/state.json"
-                xh monitor allow --repo "$X_REPO" --cmd "panel:" --words "yes, read the graph panel" >/dev/null 2>&1
+                xh monitor allow --repo "$r" --cmd "panel:" --words "yes, read the graph panel" >/dev/null 2>&1
                 # ad hoc, as the checks text says: the preset's own parse, each with its own --name (one name shares one cached line)
-                out="$(xh monitor probe --monitor "$lane" --repo "$X_REPO" --name panel-age-adhoc --read "panel:" --parse "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "panel-age") | .parse')" 2>&1)"
+                out="$(xh monitor probe --monitor "$lane" --repo "$r" --name panel-age-adhoc --read "panel:" --parse "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "panel-age") | .parse')" 2>&1)"
                 check "P4 panel-truth: approved, panel-age reads the top row of a tall panel" '"value":"view 10:05 · facts 2m"' "$out"
-                out="$(xh monitor probe --monitor "$lane" --repo "$X_REPO" --name panel-group-monitoring --read "panel:" --parse "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "panel-groups") | .parse')" 2>&1)"
+                out="$(xh monitor probe --monitor "$lane" --repo "$r" --name panel-group-monitoring --read "panel:" --parse "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "panel-groups") | .parse')" 2>&1)"
                 check "P4 panel-truth: approved, panel-groups reads a group header" '"value":"MONITORING 3"' "$out" ;;
             perf)
                 check "P4 perf: the disk probe runs" '"probe":"disk-1"' "$out"
                 check "P4 perf: procs-cpu lists the processes" "panel.mjs" "$(grep '"probe":"procs-cpu"' <<<"$out")" ;;
         esac
     done
+}
+if [ "$(uname -s)" = Linux ]; then
+    x_p4 "$X_REPO" health panel-truth perf
+    X_SP="$X_TMP/my repo"
+    git init -q -b main "$X_SP" && git -C "$X_SP" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+    x_p4 "$X_SP" health panel-truth
 else
     echo "skip P4 whole-file runs: they read /proc and GNU ls (Linux only)"
 fi
