@@ -110,13 +110,20 @@ echo "== instructions: AFK resolves the simple things itself; a panel click gets
 ST="$PLUGIN/skills/settings/SKILL.md"
 st="$(cat "$ST")"
 check "settings: a tier 1 table for the simple, non-destructive situations" "Tier 1: simple, non-destructive situations, resolved alone" "$st"
-for c in withdraw-stale advice startup-answer merge-main record-result retry dismiss-duplicate; do
+for c in withdraw-stale advice startup-answer merge-main record-result start-queued dismiss-duplicate; do
     check "settings: the situation table names class $c" "(\`$c\`)" "$(sed -n '/^| Tier 1: simple, non-destructive situations/,/^$/p' "$ST")"
 done
 for s in "a stale question or advice item" "the retry clock's advice" "a startup dialog with a standing answer" "a merge-main follow-up" \
     "a missed result" "a review or gate that did not record itself" "the engine's review round limit" "a late result" "a duplicate monitor finding"; do
     check "settings: it resolves $s" "$s" "$st"
 done
+A_RL="$(grep -F "the engine's review round limit" "$ST")"
+check "settings: at the round limit AFK follows the engine's pass" "the engine counted the round as passed" "$A_RL"
+check "settings: at the round limit AFK never retries" "Never retry it" "$A_RL"
+check_absent "settings: no retry at the round limit" "retry the round" "$A_RL"
+check_absent "settings doc: no retry at the round limit" "retry a review at the engine's round limit" "$(cat "$PLUGIN/docs/settings.md")"
+check "settings: a missing advice item answers nothing" "answer nothing" "$(grep -F "the retry clock's advice" "$ST")"
+check "settings: never a withdraw without --id" "Never withdraw without \`--id\`" "$st"
 check "settings: NEEDS YOU gets only what AFK cannot resolve" "NEEDS YOU gets only what you cannot resolve" "$st"
 for s in "destructive" "approvals the user reserved" "spending, installs, secrets" "a real choice that no recorded word settles"; do
     check "settings: what waits: $s" "$s" "$st"

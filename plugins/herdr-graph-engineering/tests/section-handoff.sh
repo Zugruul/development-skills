@@ -168,6 +168,25 @@ check "the decision is recorded" "counted review round 1 as passed" "$(hs decide
 check "the reviewer is told the limit" "**A review has a round limit.**" "$(cat "$PLUGIN/roles/reviewer.md")"
 unset HERDR_GRAPH_REVIEW_ROUNDS
 
+echo "== handoff: AFK changes nothing at the review round limit =="
+export HERDR_GRAPH_REVIEW_ROUNDS=1
+# AFK changes nothing here: the engine still lands the change and makes the follow-up need (settings skill, afk)
+hs session afk on >/dev/null 2>&1
+hlane p6 pair
+hs engine start --repo "$H_REPO" --lane p6 --node impl >/dev/null 2>&1
+hw node --lane p6 --node impl --status "done" --result pass
+hs engine tick --repo "$H_REPO" --lane p6 --wait >/dev/null 2>&1
+H_REP="$(hreport p6 review "finding: z is wrong")"
+hs report --repo "$H_REPO" --lane p6 --node review --run "$(hl p6 .nodes.review.run)" --result changes --ref "$H_REP" >/dev/null 2>&1
+check "AFK: at the round limit the review counts as passed" "done pass" "$(hl p6 '.nodes.review.status + " " + .nodes.review.result')"
+check "AFK: no retry past the limit" "0" "$(hl p6 '.nodes.impl.retries // 0')"
+check "AFK: the findings become one follow-up need" "follow-up: findings of p6/review (round 1)" "$(hs session show 2>&1)"
+hs session afk off >/dev/null 2>&1
+# the later checks count lanes and agents: p6 leaves no trace
+rm -f "${H_DIR:?}/p6.yaml"
+jq -c 'del(.agents["claude-p6-impl"], .agents["codex-p6-review"])' "$H_TMP/state.json" >"$H_TMP/s.json" && mv "$H_TMP/s.json" "$H_TMP/state.json"
+unset HERDR_GRAPH_REVIEW_ROUNDS
+
 echo "== handoff: an agent that stopped with no RESULT line is nudged once =="
 hlane n1 solo
 hs engine start --repo "$H_REPO" --lane n1 --node impl >/dev/null 2>&1
