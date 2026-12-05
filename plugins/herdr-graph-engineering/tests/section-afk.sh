@@ -46,6 +46,12 @@ a session afk on >/dev/null
 dec() { a decide add --lane x --what "w" --why "because" --reversible no --undo none "$@" 2>&1; }
 check "tier 1 is recorded" "DECIDED 1" "$(dec --tier 1 --class retry)"
 check "so is the rerun of a stale gate" "rerun-stale-gate" "$(dec --tier 1 --class rerun-stale-gate)"
+# simple, non-destructive situations the orchestrator resolves itself under AFK
+for c in withdraw-stale advice startup-answer merge-main dismiss-duplicate; do
+    check "tier 1 resolves it alone: $c" "DECIDED" "$(dec --tier 1 --class "$c")"
+done
+out="$(dec --tier 2 --class merge-main)"; rc=$?
+check_rc "a tier 1 situation is tier 1 only" 6 "$rc"
 for c in merge approve force-push mark-ready post-comment delete cleanup-remove clear secrets install spend adopt widen-scope something-else; do
     out="$(dec --tier 1 --class "$c")"; rc=$?
     check_rc "tier 3 is refused: $c" 6 "$rc"
@@ -295,6 +301,42 @@ check "no fetch, no merge" "could not fetch main from origin" "$(a merge run --l
 check_absent "remote base: nothing merged" "pr merge" "$(cat "$A_TMP/gh.log")"
 git -C "$A_REPO" remote remove origin
 check "run merges the redone bump" "MERGED u https://github.com/o/r/pull/5" "$(a merge run --lane u --repo "$A_REPO" 2>&1)"
+
+echo "== afk: the tier 1 commands of the settings skill name the question (review round 1) =="
+# the commands are read from the settings skill's tier 1 table and run as written
+A_ST="$PLUGIN/skills/settings/SKILL.md"
+arow() { sed -n '/^| Tier 1: simple, non-destructive situations/,/^$/p' "$A_ST" | grep -F "$1"; }
+acmd() { arow "$1" | grep -o "\`lane.sh $2 [^\`]*\`" | head -1 | tr -d '\`'; }
+arun() { # documented command, question id: run it on lane st
+    local c="$1"
+    c="${c//<root>/\"$A_REPO\"}"; c="${c//<lane>/st}"; c="${c//<n>/$2}"; c="${c//<why>/its cause is gone}"
+    eval "a lane ${c#lane.sh }" 2>&1
+}
+A_WCMD="$(acmd 'a stale question or advice item' withdraw)"
+A_ACMD="$(acmd "the retry clock's advice" answer)"
+check "stale: the withdraw names one question" "--id <n>" "$A_WCMD"
+check "advice: the answer names one question" "--id <n>" "$A_ACMD"
+A_AJQ='select(.kind == "advice" and .answer == null)'
+check "advice: its id is read fresh from the lane" "$A_AJQ" "$(arow "the retry clock's advice")"
+a lane new --repo "$A_REPO" --lane st --pattern solo --idea x --gate true --branch feat/st >/dev/null
+a lane ask --repo "$A_REPO" --lane st --node impl --kind agent --text "Which port?" >/dev/null
+a lane ask --repo "$A_REPO" --lane st --kind advice --text "retried 3 times in 90 min: x" >/dev/null
+out="$(a lane answer --repo "$A_REPO" --lane st --by afk --text "keep going" 2>&1)"; rc=$?
+check_rc "without --id, two open questions refuse an answer" 2 "$rc"
+A_AID="$(a lane show --repo "$A_REPO" --lane st --json | jq -r "[.questions[] | $A_AJQ | .id][0]")"
+out="$(arun "$A_ACMD" "$A_AID")"; rc=$?
+check_rc "advice: the documented answer runs" 0 "$rc"
+check "advice: only the advice question is answered" "keep going afk" "$(al st "(.questions[] | select(.id == $A_AID)) | .answer + \" \" + .answered_by")"
+check "advice: the agent's question stays open" "null" "$(al st '.questions[] | select(.kind == "agent") | .answer')"
+out="$(arun "$A_ACMD" "$A_AID")"; rc=$?
+check_rc "stale advice: the answer is refused" 6 "$rc"
+check "stale advice: no other question is answered" "null" "$(al st '.questions[] | select(.kind == "agent") | .answer')"
+out="$(a lane withdraw --repo "$A_REPO" --lane st --reason "stale: x" 2>&1)"; rc=$?
+check_rc "a withdraw without --id or --kind is refused" 2 "$rc"
+A_QID="$(al st '.questions[] | select(.kind == "agent") | .id')"
+out="$(arun "$A_WCMD" "$A_QID")"; rc=$?
+check_rc "stale: the documented withdraw runs" 0 "$rc"
+check "stale: the question is withdrawn with its reason" "true stale: its cause is gone" "$(al st "(.questions[] | select(.id == $A_QID)) | (.withdrawn | tostring) + \" \" + .withdrawn_reason")"
 
 echo "== afk: AFK never closes a lane by itself =="
 check "engine.sh close takes only auto-close or the user's yes" "auto-close on" "$(grep -o 'auto-close on' "$PLUGIN/scripts/engine.sh" | head -1)"

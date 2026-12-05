@@ -72,7 +72,9 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 ### While AFK is on
 
 - **Record before you act**: `bash "../../scripts/decide.sh" add --tier N --class C --lane L [--node N] --what "..." --why "..." [--source "..."] [--second-opinion FILE] --reversible yes|no|partly --undo "..."`. If it refuses, the thing waits. Be honest about undo: a sent answer or a started agent cannot be unsent.
-- For anything that waits, **do not open a question dialog** (it would freeze every lane). First check "Human nodes while AFK and auto-merge are on". Record the question so it shows under NEEDS YOU (`lane.sh ask`; a human node under that rule: with `--kind human --source afk-waits`; a question of no lane you own, auto-ask items and `[start]` items included: `session.sh add --list needs`), send `herdr notification show "<lane> needs you" --body "<question>" --sound request`, and keep the other lanes moving.
+- **Resolve it yourself first.** Every simple, non-destructive situation of the next table is yours: decide it, record it, act, and keep the lanes moving. Never queue it under NEEDS YOU, and never block on it yourself: send work to the lane's agent or to a new agent (a temporary lane).
+- **NEEDS YOU gets only what you cannot resolve**: a destructive action (closing a lane, deleting a branch or a file, a force-push, killing a process, stopping a monitor); an approval the user keeps for themselves (plan approvals the user reserved, and the other approvals the user reserved); spending, installs, secrets and logins; a real choice that no recorded word settles; and all of tier 3.
+- For anything that waits, **do not open a question dialog** (it would freeze every lane). The one exception: a click in the graph panel ("When the user is back"). First check "Human nodes while AFK and auto-merge are on". Record the question so it shows under NEEDS YOU (`lane.sh ask`; a human node under that rule: with `--kind human --source afk-waits`; a question of no lane you own, auto-ask items and `[start]` items included: `session.sh add --list needs`), send `herdr notification show "<lane> needs you" --body "<question>" --sound request`, and keep the other lanes moving.
 
 | Tier 1: alone, recorded | Condition (class) |
 | --- | --- |
@@ -86,6 +88,16 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 | Push the lane branch; check and record the **draft** pull request the lane's implementer opened or updated | a plain push only (`push-branch`, `draft-pr`) |
 | Decline to post at a human node a poster needs; auto-merge on for the lane (below) | `no-post` |
 | Start a queued idea: queue it as a lane (`lane.sh new ... --queued`), or start a queued `user` lane (`lane.sh set --lane L --key after --value now`). A queued lane whose start condition holds is started by the engine, not by you | only if the scope includes queued ideas and a standing worktree approval covers it (`start-queued`) |
+
+| Tier 1: simple, non-destructive situations, resolved alone | What you do (class) |
+| --- | --- |
+| a stale question or advice item (its lane closed or merged, its question answered, its cause gone) | read its id fresh from `lane.sh show --repo <root> --lane <lane> --json` (`.questions`, open ones only), then `lane.sh withdraw --repo <root> --lane <lane> --id <n> --reason "stale: <why>"`; for a need `session.sh del --list needs --id <n>`. Never withdraw without `--id`: one id, one question (`withdraw-stale`) |
+| the retry clock's advice while the lane still moves (a new commit, a new run since the last move back) | read the open advice question's id fresh from `lane.sh show --repo <root> --lane <lane> --json`, `[.questions[] \| select(.kind == "advice" and .answer == null) \| .id]`, then answer that one: `lane.sh answer --repo <root> --lane <lane> --id <n> --by afk --text "keep going"`. No open advice question, or `NO QUESTION`: answer nothing, never another question (it could release an agent without the user's word). A lane that does not move: retry it, or send its agent a follow-up (`advice`) |
+| a startup dialog with a standing answer | give that answer, exactly (`startup-answer`) |
+| a merge-main follow-up for a pull request conflict | send the lane's agent the follow-up to merge `origin/main` (a merge commit, never a rebase), then rerun its gate (`merge-main`) |
+| a missed result, a review or gate that did not record itself, a late result | check its evidence as the orchestrate skill says, then record it (`record-result`) |
+| a review at the engine's review round limit with findings left | the engine counted the round as passed, the change lands, and the findings became a follow-up need. Never retry it past the limit. Queue the follow-up lane with the findings file as its brief (`lane.sh new ... --queued --brief <findings file>`) and remove the need, only as "Start a queued idea" above allows; else the need waits (`start-queued`) |
+| a duplicate monitor finding | read both ids from `monitor.sh status --monitor <monitor lane>`, then `monitor.sh finding route --repo <root> --monitor <monitor lane> --id <duplicate id> --to dismiss --note "duplicate of <first id>"`; the first finding stays as it is (`dismiss-duplicate`) |
 
 | Tier 2: only with a second opinion | Class |
 | --- | --- |
@@ -107,7 +119,7 @@ While AFK is on and auto-merge is on for the lane, **no human node and no `{huma
 | **Posting**: a `poster` needs it (a review or a review stack) | do not post; route each finding to a fix lane. Ask nobody, and take no second opinion | `decide.sh add --tier 1 --class no-post --lane L --node N --reversible yes ...` |
 | Any other node, or a `{human:}` done check (no `--node`), whose decision can be undone or does no harm | a second opinion, as below: give it the question, the options and the sources, never your preference | `decide.sh add --tier 2 --class human-node --lane L [--node N] --second-opinion FILE --reversible yes ...` |
 
-Then record the node: yes is `lane.sh node --lane L --node N --status done --result pass`, no is `--result fail`. A question already open on it: answer it with `lane.sh answer --by afk` first (the panel's stats count it as an AFK answer, not yours).
+Then record the node: yes is `lane.sh node --lane L --node N --status done --result pass`, no is `--result fail`. A question already open on it: answer that question with `lane.sh answer --repo <root> --lane L --id <n> --by afk` first, its id read fresh from `lane.sh show --repo <root> --lane L --json` (the panel's stats count it as an AFK answer, not yours).
 
 - **Do not post**: a human node a poster needs (a review lane): record the node `--result fail`, so its posts are skipped. A post step itself (a lane's own review round): record it skipped, `lane.sh node --lane L --node N --status skipped --by setting --text no-post`, never `--result fail`: `merge.sh` counts that skip, and a failed post step would hold the round and the merge. Send each finding to the agent that owns the reviewed pull request (`review-owner.sh --pr <url>`), as the orchestrate skill's "Reviews" step 8 does after a yes, without asking. With no live owner, start a fix lane with the findings file as its brief when the scope has queued ideas and a standing worktree approval covers it; else queue it as a lane (`lane.sh new ... --queued --after user --brief <findings file>`). Record `forwarded` for what was sent. The review lane then finishes and its tabs close.
 - **It still waits** when the second opinion disagrees, no allowed kind is installed, the decision cannot be undone, it needs something that stays tier 3 (posting or editing anything on a pull request or issue is never decided this way), or tier 2 is outside the scope. Say so: `lane.sh ask --lane L --node N --kind human --source afk-waits --text "<question, and why it waits>"`. The lane then shows under NEEDS YOU. Until then, `status.sh` and the panel show it as moving.
@@ -121,10 +133,11 @@ These are written rules: no hook blocks a command. Follow them exactly.
 
 A message that is really theirs while AFK is on (the hook adds a reminder; the watcher's `graph:` messages, agents' output and other sessions never count; a panel answer is theirs):
 
-1. Open no question dialog, also not "still away?". Do what the message asks, and stay AFK.
+1. Open no question dialog, also not "still away?" (the one exception: a panel click, step 4). Do what the message asks, and stay AFK.
 2. You may show `bash "../../scripts/decide.sh" digest --session <session>` first, short.
 3. When something waits for them, say in one line: "AFK is on; run `/herdr-graph-engineering:afk off` to answer what waits." Never ask it.
-4. On `/herdr-graph-engineering:afk off`: `session.sh afk off`, show the digest if not shown, `decide.sh seen`, then ask what waited, as the orchestrate skill's "When an event arrives" says.
+4. **A click in the graph panel while AFK is on** (a message that starts `Start NEEDS YOU item`, `Answer for lane` or `Clean up lane`: the panel's `[start]`, an answer, a close) means the user is here for that one item. Open **one** question dialog for it (AskUserQuestion, or the client's question tool), with a preview for each option, recommended first; an answer typed in the panel is already the answer, so ask only when it does not settle the item. Record the answer at once and act on it. AFK stays on: no `afk off`, no "still away?", and no other dialog. The hook says the same for such a message.
+5. On `/herdr-graph-engineering:afk off`: `session.sh afk off`, show the digest if not shown, `decide.sh seen`, then ask what waited, as the orchestrate skill's "When an event arrives" says.
 
 ## `auto-ask`: Auto-ask
 

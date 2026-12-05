@@ -9,6 +9,9 @@
 #       outside its scope, and every class that is not tier 1 or tier 2 (tier 3 always waits).
 #       tier 1: start-node retry record-result answer prompt-finish close-tab push-branch draft-pr
 #               rerun-stale-gate (a pass merge.sh calls stale, the same approved command) start-queued
+#               withdraw-stale (a stale question, need or advice item) advice (the retry clock's advice:
+#               the lane moves on) startup-answer (a startup dialog a standing answer covers) merge-main
+#               (a merge-main follow-up for a pull request conflict) dismiss-duplicate (a duplicate monitor finding)
 #                           (answer needs --source: the user's words it follows from)
 #       tier 2: choice replace-agent rerun-gate human-node   (needs --second-opinion: a file with the
 #               opinion of a fresh read-only agent of another kind that agrees)
@@ -84,7 +87,8 @@ add)
         ! looks_secret "$t" || die "SECRET: that looks like a token, key or password; it is never stored" 2
     done
     case "$class" in
-        start-node | retry | record-result | answer | prompt-finish | close-tab | push-branch | draft-pr | rerun-stale-gate | start-queued | no-post) need=1 ;;
+        start-node | retry | record-result | answer | prompt-finish | close-tab | push-branch | draft-pr | rerun-stale-gate | start-queued | no-post | \
+            withdraw-stale | advice | startup-answer | merge-main | dismiss-duplicate) need=1 ;;
         choice | replace-agent | rerun-gate | human-node) need=2 ;;
         merge | lane-close | agent-dispose | auto-record)
             want=merge

@@ -537,4 +537,18 @@ check_rc "and the seconds left" 1 "$(jq -r '.[] | select(.lane == "mtt") | if .m
 M_OUT="$(ms status --text --cached --repo "$M_REPO" 2>&1)"
 check "the text status has a MONITORING block" "MONITORING (" "$M_OUT"
 check "a monitor row says what it watches" "watching: mt1" "$M_OUT"
+echo "== monitor: AFK dismisses a duplicate finding with the settings skill's command (review round 2) =="
+# the command is read from the settings skill's tier 1 table and run as written
+M_DCMD="$(sed -n '/^| Tier 1: simple, non-destructive situations/,/^$/p' "$PLUGIN/skills/settings/SKILL.md" | grep -F 'a duplicate monitor finding' | grep -o '`monitor.sh finding route [^`]*`' | head -1 | tr -d '`')"
+check "the dismissal names the monitor lane" "--monitor <monitor lane>" "$M_DCMD"
+check "and the duplicate finding" "--id <duplicate id>" "$M_DCMD"
+mf_raise F7 safe >/dev/null; mf_raise F8 safe >/dev/null
+M_DCMD="${M_DCMD//<root>/\"$M_REPO\"}"; M_DCMD="${M_DCMD//<monitor lane>/mon}"; M_DCMD="${M_DCMD//<duplicate id>/F8}"; M_DCMD="${M_DCMD//<first id>/F7}"
+M_OUT="$(eval "ms monitor ${M_DCMD#monitor.sh }" 2>&1)"; M_RC=$?
+check_rc "the documented dismissal runs" 0 "$M_RC"
+check "it dismisses the duplicate" "ROUTED F8 to dismiss" "$M_OUT"
+check "its note names the first finding" "dismissed duplicate of F7" "$(jq -r '.findings.F8 | "\(.state) \(.note)"' "$M_SF")"
+check "the first finding stays open" "open" "$(jq -r '.findings.F7.state' "$M_SF")"
+ms monitor finding clear --repo "$M_REPO" --monitor mon --id F7 --reason "test end" >/dev/null 2>&1
+
 rm -rf "${M_TMP:?}"
