@@ -86,7 +86,7 @@ screen_of() { # agent [source] [lines]
 # What a settled agent finished with, in this order: its hook's claim (status.sh reads that
 # itself, so the screen is not touched), its result file, then a strict screen line.
 refresh() { # repo root, lane folder, its running nodes whose agents are idle or done (JSON)
-    local d="$2" lock cache now fetched entries name node status seq run output hook found source lane words printed
+    local d="$2" lock cache now fetched entries name node status seq run output hook found source lane words printed old
     lock="$d/live.lock" cache="$d/live.json"
     now="$(date +%s)"
     if [ "$max_age" -gt 0 ] && [ -f "$cache" ]; then
@@ -128,6 +128,10 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
         entries="$(jq -c --arg n "$name" --arg s "$status" --argjson q "$seq" --argjson f "$found" --arg src "$source" --arg run "$run" --arg at "$(now)" \
             '. + {($n): ($f + {status: $s, seq: $q, run: $run, source: $src, seen_at: $at})}' <<<"$entries")"
     done < <(jq -r '.[] | [.agent, .node, .live, (.seq | tojson), .run, .output, (.claim.kind // ""), (.lane // "")] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$3")
+    # the view can change only when a claim is there now or was there at the last read (builtins)
+    old=""
+    { read -r old <"$cache"; } 2>/dev/null
+    case "$entries/$old" in "{}/" | "{}/"*'"agents":{}}') ;; *) LIVE_CHANGED=1 ;; esac
     jq -cn --argjson t "$now" --argjson a "$entries" '{fetched: $t, agents: $a}' >"$cache.tmp" && mv "$cache.tmp" "$cache"
     rmdir "$lock" 2>/dev/null
     return 0
@@ -171,7 +175,7 @@ judge_busy() { # lane folder, its finished nodes whose agents are idle or done (
         mv "$file.$$" "$file"
 }
 
-v="$(view)" judged=0
+v="$(view)" judged=0 LIVE_CHANGED=0
 if herdr_bin; then
     AGENT_LIST="$(hx agent list 2>/dev/null)" || AGENT_LIST='{}'
     while IFS="	" read -r root; do
@@ -181,8 +185,9 @@ if herdr_bin; then
         refresh "$root" "$d" "$(jq -c --arg r "$root" '[.[] | select(.root == $r and .section != "closed") | .lane as $l | .nodes[]
             | select(.status == "running" and .agent != "" and (.live == "idle" or .live == "done")) | . + {lane: $l}]' <<<"$v")"
     done < <(jq -r '[.[].root] | unique | .[]' <<<"$v")
-    # read again only where a read can change: a cached read is view.json as it was
-    [ ${#cached[@]} -gt 0 ] || v="$(view)"
+    # read again only where a read can change: a cached read is view.json as it was, and a live cache
+    # with no claim before or now changes nothing the view shows (one tick, not two, per event pass)
+    [ ${#cached[@]} -gt 0 ] || [ "$LIVE_CHANGED" -eq 0 ] || v="$(view)"
     while IFS="	" read -r root; do
         [ -n "$root" ] || continue
         d="$(lane_dir "$root" 2>/dev/null)" || continue
