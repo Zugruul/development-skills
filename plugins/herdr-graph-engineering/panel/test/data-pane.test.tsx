@@ -6,6 +6,7 @@ import {render} from 'ink-testing-library';
 import {applyLine, historyFrom, type StreamHistory} from '../src/model/stream-history.js';
 import type {DataFeed, DataSnapshot, LaneData} from '../src/source/repo-streams.js';
 import type {Selection} from '../src/source/select-source.js';
+import {tabBar, tabNames} from '../src/model/data-view.js';
 import {DataApp} from '../src/ui/DataApp.js';
 
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
@@ -353,4 +354,49 @@ test('the pane tells its feed which lanes it shows: a monitor tab its lane, All 
   await sleep(50);
   assert.deepEqual(feed2.shown.at(-1), ['mon'], 'All on a short pane: only the section in view');
   r2.unmount();
+});
+
+test('the tab row wraps: 1, 10 and 40 monitors at 40 to 200 columns show every tab once, the active one marked', async () => {
+  for (const n of [1, 10, 40]) {
+    const lanes = Array.from({length: n}, (_, i) => lane(`mon-${String(i).padStart(2, '0')}`, [kvStream('f')], {closed: i === 0 && n > 1}));
+    const tabs = tabNames(lanes);
+    const active = tabs[tabs.length - 1] as string;
+    for (const width of [40, 60, 90, 200]) {
+      const rows = tabBar(tabs, active, lanes, width);
+      const texts = rows.map((r) => r.map((s) => s.text).join(''));
+      for (const t of texts) assert.ok(t.length <= width, `${n} monitors, ${width} columns: a row is ${t.length} wide: ${t}`);
+      const names = texts.join(' ').split(/\s+/).filter((w) => w && w !== '(closed)').map((w) => w.replace(/^\[|\]$/g, ''));
+      assert.deepEqual(names, tabs.map((t) => (t === 'all' ? 'All' : t)), `${n} monitors, ${width} columns: every tab once, in order`);
+      const marked = rows.flat().filter((s) => s.text.startsWith('['));
+      assert.equal(marked.length, 1);
+      assert.equal(marked[0]?.text, `[${active}]`);
+      assert.equal(marked[0]?.color, 'cyan');
+      assert.equal(marked[0]?.bold, true);
+      if (n > 1) assert.ok(rows.flat().some((s) => s.text === ' mon-00 (closed) ' && s.color === 'dim'), 'a closed tab stays dim with (closed)');
+      if (n === 40 && width < 200) assert.ok(rows.length > 1, `40 monitors at ${width} columns take more than one row`);
+      if (n === 1) assert.equal(rows.length, 1);
+    }
+  }
+  const long = 'x'.repeat(50);
+  const cut = tabBar(['all', long, 'b'], 'all', [lane(long, []), lane('b', [])], 40).map((r) => r.map((s) => s.text).join(''));
+  assert.equal(cut.length, 3, `a tab wider than the width sits alone on its row: ${cut.join(' | ')}`);
+  assert.equal(cut[1]?.length, 40);
+  assert.ok(cut[1]?.endsWith('…'));
+});
+
+test('the pane draws every tab row and gives the grid the rows that are left', async () => {
+  for (const width of [40, 60, 90]) {
+    const lanes = Array.from({length: 40}, (_, i) => lane(`mon-${String(i).padStart(2, '0')}`, [logStream(`s${i}`, 30)]));
+    const n = tabBar(tabNames(lanes), 'mon-39', lanes, width).length;
+    const r = app({feeds: {'/r/a/.git': new FakeFeed({lanes})}, lane: 'mon-39', columns: width, rows: 20});
+    await sleep(50);
+    const lines = frame(r);
+    assert.equal(lines.length, 20, `${width} columns: the pane keeps its 20 rows:\n${lines.join('\n')}`);
+    const tabText = lines.slice(0, n).join(' ');
+    for (const l of lanes) assert.match(tabText, new RegExp(`\\b${l.lane}\\b`), `${width} columns: tab ${l.lane} shows`);
+    assert.match(tabText, /\[mon-39\]/);
+    assert.match(lines[n] ?? '', /^mon-39 · 1 stream/, `${width} columns: the header follows the ${n} tab rows`);
+    assert.match(lines[19] ?? '', /^window /, 'the footer is the last row');
+    r.unmount();
+  }
 });
