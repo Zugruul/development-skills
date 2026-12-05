@@ -29,7 +29,7 @@ lane.sh new --lane watch-e2e --pattern monitor --idea "Keep an eye on e2e-tests 
 
 The user describes the target in plain words. The orchestrator writes the probes and shows them to the user once, at lane approval. A probe has three parts:
 
-1. **read**: what to read. `cmd: <command>`, `http: [GET|HEAD] <url>`, `file: <path>`, `lane: <name>`, `pr: <url>` (the facts cache), `mcp: <server.tool>` and `page: <url>` (the agent reads them and passes what it saw), and `panel:` (the graph panel's screen: see the table below).
+1. **read**: what to read. `cmd: <command>`, `http: [GET|HEAD] <url>`, `file: <path>`, `lane: <name>`, `pr: <url>` (the facts cache), `mcp: <server.tool>` and `page: <url>` (the agent reads them and passes what it saw), `panel:` (the graph panel's screen: see the table below), and `graph: health` (the engine's health as one JSON object: see "The read kind graph: health" below).
 2. **parse**: how to get a value. `exit` (the exit code), `regex:<RE>` (the first group, else the match), `jq:<path>`, `json:<$.path>`, `text:<string>` (true or false), `judge` (the agent's verdict, with its evidence). Default: the output, the HTTP status, or the lane or pull request state.
 3. **test**: the condition. `== V`, `!= V`, `< N`, `> N`, `<= N`, `>= N`, `contains S`, `matches RE`, `exists`, `count OP N` (matching lines, or the length of a jq array).
 
@@ -53,6 +53,34 @@ probes:
 
 `monitor.sh probe --monitor M` runs every probe of the file, or one (`--name`), and prints one JSON line per probe: `{probe, read, value, state, evidence, time, stage, test}`. State `ok`, `fail`, `error` (it could not read, or it timed out; a command that failed is an error, also with a test, unless `parse: exit` makes its exit code the value; `grep` with no match and a filter that stopped reading, such as `head`, are no failure), `refused` or `needs-approval`. A probe that ran within its interval is not run again: its last line comes back with `"cached": true`. `--read R --parse P --test T` runs one probe that no file declares. Exit 0 every probe ok, 1 one failed or erred, 6 one refused or needs approval.
 
+## The read kind graph: health
+
+`graph: health` reads the health of the herdr-graph engine for the monitor lane's repository (`--repo`), so a probe needs no file layout (the tick lock folder, `view.json`, the loop state). It prints one JSON object, its value. It is read-only: it writes nothing, takes no lock and runs no tick.
+
+It is a **stable contract**: `version` names it. A later version may add keys; a key never changes its meaning or goes away without a new `version`. A probe parses it with `jq:`, for example `parse: "jq:.lock_age_s // 0"` and `test: "<= 120"`.
+
+```json
+{"version": 1, "time": "2026-12-05T04:30:00Z", "loops": 1, "tick_lock_held": true, "lock_pid": 4242,
+ "lock_age_s": 12, "last_tick": "2026-12-05T04:29:40Z", "last_tick_epoch": 1796445000, "view_age_s": 20,
+ "load1": 0.8, "load5": 0.6, "load15": 0.5, "cpus": 8, "engine_rss_mb": 42, "engine_procs": 3}
+```
+
+| Key | Value |
+| --- | --- |
+| `version` | `1` |
+| `time` | the time of the read, UTC ISO-8601 |
+| `loops` | top-level engine loops of this user (`engine.sh loop` whose parent is no loop); 1 is healthy |
+| `tick_lock_held` | `true` while the repository's tick lock holds a pid |
+| `lock_pid` | that pid, else `null` |
+| `lock_age_s` | seconds since the lock was taken, else `null` |
+| `last_tick` | the end of the engine loop's last tick, UTC ISO-8601, else `null` |
+| `last_tick_epoch` | the same in epoch seconds, else `null` |
+| `view_age_s` | seconds since the repository's `view.json` was written, else `null` |
+| `load1`, `load5`, `load15` | the load averages, else `null` |
+| `cpus` | the CPU count, else `null` |
+| `engine_rss_mb` | resident memory of this user's `engine.sh` processes, MB, rounded |
+| `engine_procs` | how many `engine.sh` processes that is |
+
 ## Read only, enforced (the guard)
 
 Every probe runs through `monitor.sh probe`, and every read passes the guard first. `monitor.sh guard --cmd "..."` shows the verdict without running anything.
@@ -67,6 +95,7 @@ Every probe runs through `monitor.sh probe`, and every read passes the guard fir
 | Unknown commands | `NEEDS APPROVAL`: the user approves that exact command once, and `monitor.sh allow --cmd "..." --words "<their words>"` stores it as a `monitor_allow` rule in `<checkout>/.herdr-graph/settings.yaml`. A refused command or shape is never approved, also not by a rule written by hand |
 | HTTP and MCP | `http:` GET or HEAD only; `mcp:` tools with a read verb in their name pass, a write verb is refused, any other needs approval (`--cmd "mcp: server.tool"`) |
 | The graph panel | `panel:` (or `panel: herdr-graph-engineering.graph`) reads the graph panel's screen. Herdr gives the panel a new pane id at every restart (an update, `/reload-plugins`, a toggle), so the probe finds the pane at read time in `herdr pane list` (title `herdr-graph-panel`, no agent in it, its folder this plugin's folder) and runs `herdr pane read <that id> --lines <its viewport_rows>` (200 when `pane list` gives none), so it reads the whole viewport. A bare `herdr pane read` returns only the last part of a tall pane (79 of 88 rows, its top rows missing): a monitor agent that reads a pane itself passes `--lines <viewport_rows>` too. No other pane can be read through it. One approval holds for every pane id: `monitor.sh allow --cmd "panel:" --words "<their words>"` stores the rule `panel:`. Migration: an older rule `herdr pane read <pane id>`, approved for the graph panel, counts as approval of `panel:`. No panel running is a probe `error`, never a new approval. Any other `herdr` verb in `cmd:` is refused; `herdr pane read`, `pane list` and the other list verbs need approval of the exact command |
+| The engine's health | `graph: health` runs no command and takes no path of the probe's: `monitor.sh` reads the engine's health itself (`scripts/src/health.sh`). It is always `ALLOWED` and needs no rule; any other `graph:` read is refused |
 | Production | a probe with `production: true`, or a host on the repository's `browser-forbid` list, needs `production_ok`, the user's words (`--production-ok` for one probe) |
 | Time | each probe stops at its limit (60 s at most) with a bash watchdog, never `timeout(1)`; a minimum interval between runs (`every`, never under `HERDR_GRAPH_PROBE_MIN`, 10 s) |
 | Secrets | masked in every output, finding, event and message: secret-named environment values, private keys, Authorization and cookie headers, bearer tokens, known token shapes, `password=`-like pairs, passwords in URLs. The probe name, the read and the test are masked too, in the JSON line, the status file and every guard verdict. `monitor.sh mask` masks any text. A file that looks like a secret is never read, by any reader: by its name, the value of `--opt=value`, a revision path (`git show HEAD:.env`) or the file a link resolves to; `kubectl get` refuses any secret resource (`secrets,pods` too) |
