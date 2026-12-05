@@ -6,14 +6,14 @@
 # shellcheck disable=SC2034
 
 # shellcheck source-path=SCRIPTDIR source=testguard.sh
-. "$(dirname "${BASH_SOURCE[0]}")/testguard.sh"
+. "${BASH_SOURCE[0]%/*}/testguard.sh"
 # The Herdr adapter (hx): every script that loads this file runs Herdr through it.
 # shellcheck source=herdr.sh
-. "$(dirname "${BASH_SOURCE[0]}")/herdr.sh"
+. "${BASH_SOURCE[0]%/*}/herdr.sh"
 # The storage epoch fence (epoch_guard): every script that writes or acts calls it.
 # shellcheck source=epoch.sh
-. "$(dirname "${BASH_SOURCE[0]}")/epoch.sh"
-PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+. "${BASH_SOURCE[0]%/*}/epoch.sh"
+PLUGIN_ROOT="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
 INTERVAL="${HERDR_GRAPH_INTERVAL:-2}"
 # The settings a lane agent of kind claude starts and resumes with (claude --settings): no idle
 # compaction (it drops a brief sent while the agent is idle) and no autocompact override, whatever
@@ -136,7 +136,7 @@ lane_file() { # repo dir, lane
 
 # The lock folders' owner rules (pid, identity, the stale rule): src/lockid.sh
 # shellcheck source-path=SCRIPTDIR source=lockid.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lockid.sh"
+. "${BASH_SOURCE[0]%/*}/lockid.sh"
 
 lock() { # repo dir
     lock_in "$(lane_dir "$1")"

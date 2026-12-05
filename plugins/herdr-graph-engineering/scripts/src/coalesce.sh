@@ -17,9 +17,9 @@
 # (a wall-clock jump) waits no more than S.
 # Folder: <state>/herdr-graph/coalesce/NAME.{run,again,last}; the lock holds `pid` and `since` (epoch s).
 # shellcheck source-path=SCRIPTDIR source=testguard.sh
-. "$(dirname "${BASH_SOURCE[0]}")/testguard.sh"
+. "${BASH_SOURCE[0]%/*}/testguard.sh"
 # shellcheck source=lockid.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lockid.sh"
+. "${BASH_SOURCE[0]%/*}/lockid.sh"
 coalesce() { # name cmd...
     local dir name="$1" lock flag pid me max gap last="" p
     shift

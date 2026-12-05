@@ -31,7 +31,7 @@
 
 # lock_reap and lock_pid_write for the budget lock (a script may source this file alone)
 # shellcheck source-path=SCRIPTDIR source=lockid.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lockid.sh"
+. "${BASH_SOURCE[0]%/*}/lockid.sh"
 GH_REFUSED_EXIT=75
 GH_DEFER_EXIT=76
 GH_DEFER_WHY=""
