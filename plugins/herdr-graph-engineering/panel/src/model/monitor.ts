@@ -51,7 +51,9 @@ export function untilText(l: Lane): string {
 export function monitorLine(l: Lane, folded: boolean, width: number, _now: string): {readonly text: string; readonly stop: number; readonly stopTo: number; readonly close: number} {
   const c = monitorCols(width);
   const m = l.monitor;
-  const body = `${folded ? '▸' : '▾'} ◉ ` + cell(l.lane, c.name) + cell(checkText(m?.last_check ?? null), c.check)
+  // its data streams after the name (D opens the data pane): "watch-staging ▤ 3 streams"
+  const streams = m?.streams ? ` ▤ ${m.streams} stream${m.streams === 1 ? '' : 's'}` : '';
+  const body = `${folded ? '▸' : '▾'} ◉ ` + cell(l.lane + streams, c.name) + cell(checkText(m?.last_check ?? null), c.check)
     + cell(String(m?.findings_open ?? 0), c.find) + cell(untilText(l), c.until);
   const room = Math.max(0, width - MARKS.length);
   const text = fit(body.trimEnd(), room).padEnd(room) + MARKS;

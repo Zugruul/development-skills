@@ -1,0 +1,73 @@
+// The data pane through a real PTY (`script`) and the VT screen (test/vt.ts): the bundle with --data
+// reads a repository's streams (DATA_REPO, DATA_LANE), sets its own terminal title, and takes its keys.
+// Skipped where `script` is missing.
+import assert from 'node:assert/strict';
+import {spawn, spawnSync} from 'node:child_process';
+import {appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {test} from 'node:test';
+import {Screen} from './vt.js';
+import {PTY_STATE} from './pty-state.js';
+
+const BUNDLE = fileURLToPath(new URL('../dist/panel.mjs', import.meta.url));
+const hasScript = spawnSync('script', ['--version'], {stdio: 'ignore'}).status === 0;
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const COLS = 100;
+const ROWS = 40;
+const T0 = Date.UTC(2026, 11, 4, 15, 0, 0);
+
+test('PTY: --data shows the tabs and the streams, sets its title, and takes Tab, 0, Enter, Esc and new records', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
+  const common = mkdtempSync(join(tmpdir(), 'pty-data-'));
+  const lanes = join(common, 'herdr-graph', 'streams', 'lanes');
+  const put = (lane: string, stream: string, file: string, recs: readonly object[]): void => {
+    const dir = join(lanes, lane, 's', stream);
+    mkdirSync(dir, {recursive: true});
+    appendFileSync(join(dir, file), recs.map((r) => `${JSON.stringify(r)}\n`).join(''));
+  };
+  put('mon', 'facts', 'meta.json', [{t: 'meta', v: 1, kind: 'kv', title: 'Facts', created: T0}]);
+  writeFileSync(join(lanes, 'mon', 's', 'facts', 'state.json'), JSON.stringify({t: 'kv', ts: T0, items: {version: '1.4.2'}}));
+  put('mon', 'api', 'active.jsonl', [{t: 'log', ts: T0, level: 'info', msg: 'request served'}]);
+  put('mon-b', 'other', 'active.jsonl', [{t: 'log', ts: T0, level: 'error', msg: 'disk full on b'}]);
+  const env = `XDG_STATE_HOME=${PTY_STATE} DATA_REPO=${common} DATA_LANE=mon DATA_SOURCE=w1:p2`;
+  const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec env ${env} node ${BUNDLE} --data --no-mouse`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
+  let out = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (d: string) => { out += d; });
+  const screen = (): string[] => { const s = new Screen(ROWS, COLS); s.write(out); return s.lines(); };
+  const until = async (ok: (lines: string[]) => boolean): Promise<string[]> => {
+    for (let i = 0; i < 60; i++) {
+      const lines = screen();
+      if (ok(lines)) return lines;
+      await sleep(100);
+    }
+    return screen();
+  };
+  const key = async (k: string): Promise<void> => { child.stdin.write(k); await sleep(150); };
+  try {
+    let lines = await until((l) => l.some((x) => /request served/.test(x)));
+    assert.match(lines[0] ?? '', /\[mon\]/, `the selected monitor's tab:\n${lines.join('\n')}`);
+    assert.ok(out.includes('\x1b]0;herdr-graph-data\x07'), 'the data pane\'s own terminal title, never the graph panel\'s');
+    await key('\t');
+    lines = await until((l) => l.some((x) => /disk full on b/.test(x)));
+    assert.match(lines[0] ?? '', /\[mon-b\]/, `Tab: the next monitor:\n${lines.join('\n')}`);
+    await key('0');
+    lines = await until((l) => /\[All\]/.test(l[0] ?? ''));
+    assert.ok(lines.some((x) => /── mon ·/.test(x)) && lines.some((x) => /── mon-b ·/.test(x)), `0: All, a section per monitor:\n${lines.join('\n')}`);
+    await key('1');
+    await key('\r');
+    lines = await until((l) => !l.some((x) => /disk full on b/.test(x)));
+    assert.ok(lines.some((x) => /Facts/.test(x)), `Enter: the focused stream zoomed:\n${lines.join('\n')}`);
+    await key('\x1b');
+    lines = await until((l) => l.some((x) => /disk full on b/.test(x)));
+    put('mon', 'api', 'active.jsonl', [{t: 'log', ts: T0 + 1000, level: 'warn', msg: 'a new record arrives'}]);
+    lines = await until((l) => l.some((x) => /a new record arrives/.test(x)));
+    assert.ok(lines.some((x) => /a new record arrives/.test(x)), `a new record is drawn:\n${lines.join('\n')}`);
+  } finally {
+    child.stdin.write('\x03');
+    await sleep(100);
+    child.kill('SIGKILL');
+    rmSync(common, {recursive: true, force: true});
+  }
+});

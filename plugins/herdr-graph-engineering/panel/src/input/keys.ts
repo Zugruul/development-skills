@@ -41,6 +41,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 'z': return {type: 'zoom'};
     case 's': return {type: 'start'};
     case 'S': return {type: 'stopMonitor'};
+    case 'D': return {type: 'dataPane'};
     case 't': return {type: 'timeView'};
     case 'v': return {type: 'boxes'};
     case 'w': return {type: 'why'};
@@ -117,6 +118,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['r', 'refresh now'],
   ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you; [send]: type its prompt (no Enter)'],
   ['x', 'dismiss a NEEDS YOU title · move a DONE lane to closed / clear a CLOSED lane · move a monitor to closed (MONITORING or DONE; its button [x move to closed]), after a yes'],
+  ['D', 'a monitor row: open or close its data pane (the monitors\' data streams, beside this panel)'],
   ['X K C', 'CLOSED header: [remove all], [remove some], [configure]; press twice (the first shows a red [confirm?]): the request goes to a live orchestrator, which asks you how many or the keep limit'],
   ['S', 'stop → done: a MONITORING lane writes its final report, then moves to DONE (open questions stay); a click on its [stop] or its [S stop → done] button too'],
   ['z', 'narrow pane: the detail takes the whole pane, or gives the list back'],
