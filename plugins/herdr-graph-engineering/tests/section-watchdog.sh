@@ -12,6 +12,7 @@ wd_run() {
     (
         # shellcheck source=/dev/null
         . "$PLUGIN/scripts/src/proc.sh"
+        # shellcheck disable=SC2329  # run_limit calls it
         kill_tree() {
             local c
             for c in $(pgrep -P "$1" 2>/dev/null); do kill "$c" 2>/dev/null; done

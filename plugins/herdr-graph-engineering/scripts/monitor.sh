@@ -538,7 +538,9 @@ probe_save() {
     printf '%s\n' "$2" | probe_mask >"$tmp" || { rm -f "$tmp"; PROBE_SAVED_EV="the read could not be written to $ld"; return 1; }
     all="$(wc -c <"$tmp" | tr -d ' ')"
     if [ "$all" -gt "$PROBE_SAVE_FILE_MAX" ]; then
-        head -c "$PROBE_SAVE_FILE_MAX" "$tmp" >"$tmp.cut" && mv -f "$tmp.cut" "$tmp" || { rm -f "$tmp" "$tmp.cut"; PROBE_SAVED_EV="the read could not be cut in $ld"; return 1; }
+        if ! { head -c "$PROBE_SAVE_FILE_MAX" "$tmp" >"$tmp.cut" && mv -f "$tmp.cut" "$tmp"; }; then
+            rm -f "$tmp" "$tmp.cut"; PROBE_SAVED_EV="the read could not be cut in $ld"; return 1
+        fi
     fi
     # one older copy; a link at either place is replaced, never followed
     if [ -L "$f" ]; then rm -f "$f"
