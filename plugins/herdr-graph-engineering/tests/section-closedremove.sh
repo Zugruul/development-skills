@@ -285,3 +285,15 @@ kg lane clear --repo "$KA" --lane k5 >/dev/null
 check "clearing a lane keeps the limit" "$KA 2 (repository)" "$(ks status --repo "$KA")"
 kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
 check_eq "the next tick keeps the same lanes (no session takes part)" "k4" "$(knames "$KDA")"
+
+echo "== closedremove: the live orchestrators in the view =="
+kg session set --key orchestrator --value graph-2 --session two >/dev/null
+kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
+check_eq "only graph and graph-N agents, by name, with their session" \
+    '[{"name":"graph","session":"graph","status":"idle","pane":"w1:p1","tab":""},{"name":"graph-2","session":"two","status":"working","pane":"w1:p4","tab":""}]' \
+    "$(jq -c '[.[] | select(.lane == "k4")][0].orchestrators' "$KDA/view.json")"
+check "every lane entry carries the same list" "1" "$(jq '[.[] | .orchestrators] | unique | length' "$KDA/view.json")"
+printf '%s' '{"agents":{},"workspaces":[]}' >"$K_TMP/state.json"
+kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
+check_eq "no live orchestrator: an empty list" "[]" "$(jq -c '[.[] | select(.lane == "k4")][0].orchestrators' "$KDA/view.json")"
+printf '%s' "$KWS" >"$K_TMP/state.json"
