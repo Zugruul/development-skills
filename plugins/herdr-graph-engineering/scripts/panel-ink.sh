@@ -33,5 +33,11 @@ node_opts="${HERDR_GRAPH_PANEL_NODE_OPTS---max-semi-space-size=4}"
 # --data: the data pane (herdr-plugin.toml "data" and "data-popup"), the same bundle in its own process
 mode=()
 [ "${1:-}" != --data ] || mode=(--data)
+# the data popup: Herdr 0.9.5 gives a popup no pane id and no keys, so data-toggle (D in the graph
+# panel) ends it by this pid; exec keeps the pid
+if [ "${1:-}" = --data ] && [ "${HERDR_PLUGIN_ENTRYPOINT_ID:-}" = data-popup ]; then
+    sd="${HERDR_PLUGIN_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/herdr/plugins/herdr-graph-engineering.graph}"
+    mkdir -p "$sd" 2>/dev/null && printf '%s\n' "$$" >"$sd/data-popup.pid"
+fi
 # shellcheck disable=SC2086  # the flags split on purpose
 exec node $node_opts "$bundle" ${mode[@]+"${mode[@]}"}

@@ -18,6 +18,15 @@ export function commonDirOf(lane: {readonly lane_file?: string; readonly root: s
   return i > 0 ? f.slice(0, i) : `${lane.root.replace(/\/+$/, '')}/.git`;
 }
 
+/**
+ * How the data pane closes itself (D or x): in a popup it ends (Herdr 0.9.5 gives a popup no pane id
+ * and lists it nowhere, so data-toggle cannot close it; its process ending closes it); a split runs
+ * panel-action.sh data-toggle, which closes it and gives the widths back.
+ */
+export function dataCloseMode(env: Readonly<Record<string, string | undefined>>): 'exit' | 'toggle' {
+  return env['HERDR_PLUGIN_ENTRYPOINT_ID'] === 'data-popup' ? 'exit' : 'toggle';
+}
+
 export interface Selection {
   readonly repo: string;
   readonly lane: string;

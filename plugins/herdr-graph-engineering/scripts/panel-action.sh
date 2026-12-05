@@ -162,6 +162,7 @@ DATA_TITLE="herdr-graph-data"
 DATA_REC="$STATE_DIR/data-panes"
 DATA_LOG="$STATE_DIR/data-pane.log"
 DATA_LOCK="$STATE_DIR/data-toggle.lock"
+DATA_POPUP_PID="$STATE_DIR/data-popup.pid" # written by panel-ink.sh in the popup
 DATA_SELECT="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/data-select"
 # targets as pane rect widths (the terminal inside a pane is rect width - 3 columns): work pane
 # >= 80 inner columns, graph panel >= 48 (and never narrower than before), data pane >= 60
@@ -235,18 +236,55 @@ data_rec_after() { # pane id, outer ratio after, inner ratio after: completes it
     awk -F '\t' -v OFS='\t' -v p="$1" -v a="$2" -v b="$3" '$2 == p {$9 = a; $10 = b} {print}' "$DATA_REC" >"$DATA_REC.$$.tmp" && mv "$DATA_REC.$$.tmp" "$DATA_REC"
 }
 
-data_popup() { # tab graph repo lane why: opens the popup (the narrow fallback), records it
-    local out pane term
-    if ! out="$(hx plugin pane open --plugin "$PLUGIN_ID" --entrypoint data-popup --no-focus --env "DATA_SOURCE=$2" --env "DATA_TAB=$1" --env "DATA_REPO=$3" --env "DATA_LANE=$4" 2>&1)"; then
+# data_popup TAB GRAPH REPO LANE WHY: opens the popup (the narrow fallback). Herdr 0.9.5 (a scratch
+# Herdr run): its open answer is {"type":"ok"} with no pane id, no pane list shows a popup, and one
+# popup at a time is allowed (ui_busy). So a popup is not recorded and data-toggle cannot close it:
+# it takes the focus, and its own keys (x, D, Ctrl+C) end the pane, which closes the popup.
+data_popup() {
+    local out
+    if ! out="$(hx plugin pane open --plugin "$PLUGIN_ID" --entrypoint data-popup --env "DATA_SOURCE=$2" --env "DATA_TAB=$1" --env "DATA_REPO=$3" --env "DATA_LANE=$4" 2>&1)"; then
+        case "$out" in
+            *ui_busy*) die "a data popup is already open: press D in its graph panel (or x in it) to close it" 1 ;;
+        esac
         hx notification show "Data pane did not open" --body "Is the herdr-graph-engineering plugin linked and enabled? herdr plugin list" >/dev/null 2>&1
         die "could not open the data pane: $out"
     fi
-    IFS=$'\x1f' read -r pane term < <(jq -r '.result.plugin_pane.pane | "\(.pane_id // "")\u001f\(.terminal_id // "")"' <<<"$out" 2>/dev/null)
-    [ -z "$pane" ] || data_rec_add "$1" "$pane" "$term" popup "$2" "$3" "$4" "" "" ""
     echo "DATA OPEN popup ($5)"
 }
 
-# data_open TAB GRAPH REPO LANE [OUTER RATIO BEFORE]: the split with its widths, else the popup
+# data_popup_close: ends the open data popup by the pid panel-ink.sh recorded (the popup gets no keys
+# in Herdr 0.9.5), only while that pid runs the data pane bundle; a stale file goes. 0: it closed one.
+data_popup_close() {
+    local pid args i
+    [ -s "$DATA_POPUP_PID" ] || return 1
+    pid="$(head -1 "$DATA_POPUP_PID")"
+    rm -f "$DATA_POPUP_PID"
+    case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+    args="$(ps -o args= -p "$pid" 2>/dev/null)"
+    case "$args" in
+        *panel.mjs*--data*) kill "$pid" 2>/dev/null || return 1 ;;
+        *) return 1 ;;
+    esac
+    # Herdr closes the popup when its process ends: wait for it (at most 2 s), so a next open is free
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    return 0
+}
+
+# data_fallback TAB GRAPH REPO LANE WHY MODE: the popup, except in restore (MODE nopopup): a popup shows
+# over the tab on screen, which may be another tab, so restore logs it and opens nothing
+data_fallback() {
+    if [ "${6:-}" = nopopup ]; then
+        printf '%s tab %s: data pane not reopened as a popup (%s); D in its graph panel opens it\n' "$(now)" "$1" "$5" >>"$DATA_LOG"
+        echo "DATA NOT REOPENED ($5)"
+        return 0
+    fi
+    data_popup "$1" "$2" "$3" "$4" "$5"
+}
+
+# data_open TAB GRAPH REPO LANE [OUTER RATIO BEFORE] [nopopup]: the split with its widths, else the popup
 data_open() {
     local tab="$1" g="$2" repo="$3" lane="$4" lay geom S r0 oid wid G gt need out pane term keep r0t r1t iid ww gw dw why=""
     lay="$(data_layout "$g")"
@@ -256,8 +294,8 @@ data_open() {
     S="${S%.*}" G="${G%.*}"
     gt="${G:-0}"; [ "$gt" -ge "$DATA_W_GRAPH" ] 2>/dev/null || gt="$DATA_W_GRAPH"
     need=$((DATA_W_WORK + gt + DATA_W_DATA))
-    if [ -z "$oid" ]; then data_popup "$tab" "$g" "$repo" "$lane" "no layout to split"; return; fi
-    if [ "${S:-0}" -lt "$need" ] 2>/dev/null; then data_popup "$tab" "$g" "$repo" "$lane" "narrow: $S < $need columns"; return; fi
+    if [ -z "$oid" ]; then data_fallback "$tab" "$g" "$repo" "$lane" "no layout to split" "${6:-}"; return; fi
+    if [ "${S:-0}" -lt "$need" ] 2>/dev/null; then data_fallback "$tab" "$g" "$repo" "$lane" "narrow: $S < $need columns" "${6:-}"; return; fi
     if ! out="$(hx plugin pane open --plugin "$PLUGIN_ID" --entrypoint data --placement split --target-pane "$g" --direction right --no-focus \
         --env "DATA_SOURCE=$g" --env "DATA_TAB=$tab" --env "DATA_REPO=$repo" --env "DATA_LANE=$lane" 2>&1)"; then
         hx notification show "Data pane did not open" --body "Is the herdr-graph-engineering plugin linked and enabled? herdr plugin list" >/dev/null 2>&1
@@ -286,8 +324,8 @@ data_open() {
         hx plugin pane close "$pane" >/dev/null 2>&1
         data_rec_del "$pane"
         data_outer_to "$g" "$r0"
-        hx notification show "Data pane opened as a popup" --body "The widths did not fit: $why." >/dev/null 2>&1
-        data_popup "$tab" "$g" "$repo" "$lane" "$why"
+        [ "${6:-}" = nopopup ] || hx notification show "Data pane opened as a popup" --body "The widths did not fit: $why." >/dev/null 2>&1
+        data_fallback "$tab" "$g" "$repo" "$lane" "$why" "${6:-}"
         return
     fi
     data_rec_after "$pane" "$(jq -r --arg id "$oid" '[.result.layout.splits[]? | select(.id == $id) | .ratio][0] // ""' <<<"$lay")" \
@@ -326,7 +364,7 @@ data_close() {
 }
 
 data_toggle() { # [--lane L] [--repo DIR] [--source GRAPH PANE]
-    local lane="${DATA_LANE:-}" repo="" src="${DATA_SOURCE:-}" tab list known="" live common row p pl r0 g
+    local lane="${DATA_LANE:-}" repo="" src="${DATA_SOURCE:-}" tab list known="" live common row p pl r0 g ctx
     while [ $# -gt 0 ]; do
         case "$1" in
             --lane) need_value "$1" "$#"; lane="$2"; shift 2 ;;
@@ -341,6 +379,11 @@ data_toggle() { # [--lane L] [--repo DIR] [--source GRAPH PANE]
     fi
     [ -n "$tab" ] || die "no tab for the data pane: run this from a Herdr pane, or from the graph panel" 2
     take_data_lock
+    # an open data popup (in no pane list) closes first: D toggles it too
+    if data_popup_close; then
+        echo "DATA CLOSED"
+        return 0
+    fi
     list="$(hx pane list 2>/dev/null)" || list='{}'
     data_select_sweep "$list"
     [ -s "$DATA_REC" ] && known="$(cat "$DATA_REC")"
@@ -362,7 +405,20 @@ data_toggle() { # [--lane L] [--repo DIR] [--source GRAPH PANE]
     fi
     [ -n "$src" ] || src="$(panels "$tab" | head -1)"
     [ -n "$src" ] || die "no graph panel in this tab: open the graph panel first (Graph: toggle panel)" 2
-    common="$(git_common_dir "${repo:-$PWD}")" || common=""
+    # the Herdr action runs in the plugin folder: without --repo, the focused pane's cwd, else the
+    # workspace cwd (HERDR_PLUGIN_CONTEXT_JSON), else this folder
+    common=""
+    if [ -n "$repo" ]; then
+        common="$(git_common_dir "$repo")" || common=""
+    else
+        ctx="${HERDR_PLUGIN_CONTEXT_JSON:-}"
+        [ -n "$ctx" ] || ctx='{}'
+        while IFS= read -r repo; do
+            [ -n "$repo" ] || continue
+            common="$(git_common_dir "$repo")" && [ -n "$common" ] && break
+            common=""
+        done < <(jq -r '.focused_pane_cwd // empty, .workspace_cwd // empty' <<<"$ctx" 2>/dev/null; printf '%s\n' "$PWD")
+    fi
     [ -n "$common" ] || die "${repo:-$PWD} is not in a git repository: give --repo" 2
     data_open "$tab" "$src" "$common" "$lane"
 }
@@ -431,7 +487,7 @@ data_restore() {
         [ -n "$g" ] || continue
         # the widths from before the first open come back, then the open sets them again
         [ -z "$r0b" ] || data_outer_to "$g" "$r0b"
-        (data_open "$tab" "$g" "$repo" "$lane" "$r0b") >&2
+        (data_open "$tab" "$g" "$repo" "$lane" "$r0b" nopopup) >&2
     done <<<"$snap"
 }
 

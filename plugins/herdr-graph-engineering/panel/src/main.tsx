@@ -49,7 +49,7 @@ if (has('--data')) {
 async function runData(): Promise<void> {
   const {DataApp} = await import('./ui/DataApp.js');
   const {RepoStreams} = await import('./source/repo-streams.js');
-  const {SelectSource, selectDir} = await import('./source/select-source.js');
+  const {SelectSource, selectDir, dataCloseMode} = await import('./source/select-source.js');
   const {realpathSync} = await import('node:fs');
   const watch = !has('--poll-only');
   const feeds = new Map<string, InstanceType<typeof RepoStreams>>();
@@ -66,7 +66,9 @@ async function runData(): Promise<void> {
   const select = keys.length ? new SelectSource(selectDir(), keys, {watch, pollMs: 1000}) : null;
   const scripts = fileURLToPath(new URL('../../scripts/', import.meta.url));
   const close = (): void => {
-    // the toggle closes this pane, keeps the record right and gives the widths back
+    // a popup ends itself (Herdr closes it with its process); a split asks the toggle, which closes
+    // it, keeps the record right and gives the widths back
+    if (dataCloseMode(process.env) === 'exit') { app.unmount(); setTimeout(() => process.exit(0), 300).unref(); return; }
     void runGroup('bash', [join(scripts, 'panel-action.sh'), 'data-toggle', ...(source ? ['--source', source] : [])], {timeoutMs: 30_000, maxBuffer: 1024 * 1024});
   };
   const w = Number(flag('--width') ?? 0);
