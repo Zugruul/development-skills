@@ -55,6 +55,14 @@
 #                                         the lane type; the committed settings.yaml may hold gate-policy.
 #                                         status prints one row per lane type and lane, with where it comes from;
 #                                         a plain clear clears every scope
+#   session.sh setting closed-keep N|all|clear|status [--repo DIR]   (alias: session.sh closedkeep)
+#                                         at most N CLOSED lanes per repository (1 to 10000; all, the default,
+#                                         keeps every one): each tick clears the oldest past N (lane.sh
+#                                         clear-closed --keep N). No session takes part: --repo writes
+#                                         <lane folder>/closed-keep, without it the user default
+#                                         ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/closed-keep (src/afk.sh
+#                                         closedkeep_state). status: one row per repository of lane_repos (or
+#                                         the --repo one) with its value and where it comes from
 #   session.sh setting session-monitor on|off|status|clear
 #                                         the session monitor (off by default; session scope only): one
 #                                         monitor lane per session, monitor-session-<session>, that watches
@@ -107,7 +115,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="session.sh set|add|del|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
@@ -152,7 +160,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    afk | autoask | sessionmonitor | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    afk | autoask | sessionmonitor | closedkeep | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -297,9 +305,47 @@ setting)
         afk) exec bash "$0" afk "$value" ${rest[@]+"${rest[@]}"} ;;
         auto-ask) exec bash "$0" autoask "$value" ${rest[@]+"${rest[@]}"} ;;
         session-monitor) exec bash "$0" sessionmonitor "$value" ${rest[@]+"${rest[@]}"} ;;
+        closed-keep) exec bash "$0" closedkeep "$value" ${rest[@]+"${rest[@]}"} ;;
         feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" ${rest[@]+"${rest[@]}"} ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
         prune | ignore-ci | ci-local | gates | gate-policy) exec bash "$0" "$name" "$value" ${rest[@]+"${rest[@]}"} ;;
-        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy on|off|status [--repo DIR [--lane L]] (gate-policy: a preset, custom --text T, status or clear; --pattern TYPE)" ;;
+        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy on|off|status [--repo DIR [--lane L]] (gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR])" ;;
+    esac ;;
+closedkeep)
+    # closed-keep (src/afk.sh closedkeep_state): a repository value or the user default, never a session's
+    [ -z "$lane" ] || die "closed-keep has no lane scope: --repo DIR or the user default" 2
+    kroot="" kfile="$(closedkeep_user_file)"
+    if [ -n "$repo" ]; then
+        entry="$(repo_entry "$repo")" || die "$repo is not in a git repository" 2
+        kroot="${entry#*$'\t'}" kfile="${entry%%$'\t'*}/herdr-graph/closed-keep"
+    fi
+    case "$sub" in
+        status)
+            if [ -n "$kroot" ]; then roots="$kroot"; else roots="$(lane_repos)"; fi
+            while IFS= read -r r; do
+                [ -n "$r" ] || continue
+                kv="$(closedkeep_state "$r")"
+                printf 'CLOSED-KEEP %s %s (%s)\n' "$r" "${kv%%$'\t'*}" "${kv#*$'\t'}"
+            done <<<"$roots"
+            if [ -z "$kroot" ]; then
+                kv=""; { read -r kv <"$kfile"; } 2>/dev/null
+                closedkeep_valid "$kv" || kv="none"
+                printf 'CLOSED-KEEP user default %s\n' "$kv"
+            fi ;;
+        clear)
+            lock_in "${kfile%/*}"
+            rm -f "$kfile"
+            unlock
+            if [ -n "$kroot" ]; then printf 'CLOSED-KEEP cleared for %s: %s\n' "$kroot" "$(closedkeep_state "$kroot" | tr '\t' ' ')"
+            else echo "CLOSED-KEEP user default cleared"; fi ;;
+        *)
+            closedkeep_valid "$sub" || die "closed-keep takes all or a whole number from 1 to 10000 (or clear, status)" 2
+            # a temporary file and a rename, under the folder's lock
+            lock_in "${kfile%/*}"
+            tmp="$(mktemp "$kfile.XXXXXX")" || { unlock; die "could not write $kfile"; }
+            if ! { printf '%s\n' "$sub" >"$tmp" && mv -f "$tmp" "$kfile"; }; then rm -f "$tmp"; unlock; die "could not write $kfile"; fi
+            unlock
+            if [ -n "$kroot" ]; then printf 'CLOSED-KEEP %s for %s\n' "$sub" "$kroot"
+            else printf 'CLOSED-KEEP %s as the user default\n' "$sub"; fi ;;
     esac ;;
 sessionmonitor)
     # the session monitor (off by default; session scope only): one monitor lane per session that

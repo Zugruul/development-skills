@@ -275,13 +275,13 @@ rm -rf "${KDA:?}/.lock"
 check "a failed run warns" "WARN closed-keep:" "$out"
 check "and clears nothing" "5" "$(find "$KDA/closed" -maxdepth 1 -name '*.yaml' | wc -l | tr -d ' ')"
 out="$(kg engine tick --repo "$KA" --no-gh 2>&1)"
-check "2 with 5 closed: the 3 oldest go" "k4 k5" "$(knames "$KDA")"
+check_eq "2 with 5 closed: the 3 oldest go" "k4 k5" "$(knames "$KDA")"
 check "the tick says which and why" "CLEARED k1 (closed-keep 2, from repository)" "$out"
 check "the cleared file says why" "cleared by closed-keep 2 (from repository)" "$(yq -r '.history[-1]' "$KDA/closed/cleared/k1.yaml")"
-check "the view of that tick has the lanes that stay" "k4 k5" "$(jq -r '[.[] | select(.section == "closed") | .lane] | sort | join(" ")' "$KDA/view.json")"
+check_eq "the view of that tick has the lanes that stay" "k4 k5" "$(jq -r '[.[] | select(.section == "closed") | .lane] | sort | join(" ")' "$KDA/view.json")"
 check "and the limit" '{"value":"2","from":"repository"}' "$(jq -c '[.[] | select(.lane == "k4")][0].closed_keep' "$KDA/view.json")"
 # the limit stays: clearing a lane never changes it, and a tick of another session reads the same files
 kg lane clear --repo "$KA" --lane k5 >/dev/null
 check "clearing a lane keeps the limit" "$KA 2 (repository)" "$(ks status --repo "$KA")"
-kg engine tick --repo "$KA" --no-gh --session other >/dev/null 2>&1 || kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
-check "another session's tick keeps the same lanes" "k4" "$(knames "$KDA")"
+kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
+check_eq "the next tick keeps the same lanes (no session takes part)" "k4" "$(knames "$KDA")"

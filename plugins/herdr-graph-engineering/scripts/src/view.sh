@@ -99,7 +99,7 @@ view_automerge() {
 }
 
 view_build() {
-    local agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat="" mons lf ff fo mt m out
+    local kv keeps agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat="" mons lf ff fo mt m out
     agents="[]" have_agents=0
     if herdr_bin; then
         a="$(hx agent list 2>/dev/null)" &&
@@ -114,12 +114,15 @@ view_build() {
     case "$stuck_age" in '' | *[!0-9]*) stuck_age=7200 ;; esac
 
     # one JSON object per lane, open or closed, each repository's lane folder read once
-    lanes="[]" seen="" amap="" gxs=""
+    lanes="[]" seen="" amap="" gxs="" keeps="{}"
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         case "$seen" in *"|$d|"*) continue ;; esac
         seen="$seen|$d|"
+        # the repository's closed-keep (src/afk.sh closedkeep_state): the panel's "keep N" hint
+        kv="$(closedkeep_state "$r")"
+        keeps="$(jq -c --arg r "$r" --arg v "${kv%%$'\t'*}" --arg f "${kv#*$'\t'}" '.[$r] = {value: $v, from: $f}' <<<"$keeps")"
         # the cost caches of the lanes (costs.sh), one jq for the folder
         for g in "$d"/costs/*.json; do
             [ -f "$g" ] || continue
@@ -660,6 +663,9 @@ view_build() {
         | ([$a[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root) and (.ref | IN($refs[]))) | if .group == true then .p else 1 end] | add // 0) as $k
         | .action_items = $k
         | if $k > 0 and $l.section == "done" then .attention += ["\($k) action item\(if $k == 1 then "" else "s" end) open"] else . end)' <<<"$view")"; then view="$v2"; fi
+
+    # each lane's repository closed-keep, {value, from} (a missing field: all)
+    if v2="$(jq -c --argjson k "$keeps" 'map(. + {closed_keep: ($k[.root] // {value: "all", from: "default"})})' <<<"$view")"; then view="$v2"; fi
 
     # each lane's place in its repository's merge queue (computed above)
     view="$(jq -c --argjson q "${places:-[]}" 'map(. as $l | . + {queue: ([$q[] | select(.root == $l.root and .lane == $l.lane and $l.section != "closed")

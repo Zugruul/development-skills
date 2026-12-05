@@ -1607,6 +1607,7 @@ tick_repo() { # repo dir
             [ -n "$f" ] && [ -f "$f" ] || continue
             reconcile "$r" "$d" "$f" 1
         done < <(closed_unsettled "$d")
+        closed_keep_step "$r" "$d"
         sweep_spaces "$d"
         [ "$no_gh" -eq 1 ] || land "$r" "$d"
         [ "$MOVED" -eq 0 ] || build "$r"
@@ -1625,6 +1626,24 @@ tick_repo() { # repo dir
       printf '%s' "$ticked" | awk 'NF { print $0 "\t" }'; } |
         bash "$HERE/notify.sh" "do" --repo "$r" >/dev/null 2>&1 || true
     rm -f "$out"
+}
+
+# closed_keep_step REPO DIR: with closed-keep a number N for the repository (src/afk.sh closedkeep_state,
+# the same two files for every session), its closed lanes past the N newest are cleared (lane.sh
+# clear-closed --keep N, after this tick's closes). A failure warns and the tick goes on.
+closed_keep_step() {
+    local r="$1" d="$2" kv v from n out
+    kv="$(closedkeep_state "$r")"
+    v="${kv%%$'\t'*}" from="${kv#*$'\t'}"
+    [ "$v" != all ] || return 0
+    n="$(find "$d/closed" -maxdepth 1 -name '*.yaml' 2>/dev/null | wc -l | tr -d ' ')"
+    [ "${n:-0}" -gt "$v" ] || return 0
+    if out="$(lane_sh clear-closed --repo "$r" --keep "$v" --reason "cleared by closed-keep $v (from $from)" 2>&1)"; then
+        printf '%s\n' "$out" | awk -v v="$v" -v f="$from" '$1 == "CLEARED" { print "CLEARED " $3 " (closed-keep " v ", from " f ")" }'
+        MOVED=1
+    else
+        printf 'WARN closed-keep: %s\n' "$(printf '%s\n' "$out" | grep -v '^REPO \|^TOTAL ' | tail -1)"
+    fi
 }
 
 # lane_skip FILE: 0 when the lane's tick step may be skipped (src/tickskip.sh): its last run's lines
