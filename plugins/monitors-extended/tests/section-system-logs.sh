@@ -256,6 +256,7 @@ sl_refused() { # LABEL KEY=VALUE TEXT
 }
 sl_refused "an unknown level" level=loud "critical, error, warning, info or debug"
 sl_refused "a provider with a double quote" 'provider=a"b' "names"
+# shellcheck disable=SC2016  # the literal text $env:x, a PowerShell variable the names type refuses
 sl_refused "a provider with a dollar sign" 'provider=$env:x' "names"
 sl_refused "a channel with a backtick" 'channel=a`b' "names"
 sl_refused "an event id that is no number" event_id=12a "ids"
