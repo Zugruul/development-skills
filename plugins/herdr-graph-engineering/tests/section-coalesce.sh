@@ -80,6 +80,69 @@ reset
 check "the late flag's run is made: two runs" "2" "$(runs)"
 check "the lock is released at the end" "no" "$([ -d "$C_LOCK" ] && echo yes || echo no)"
 
+echo "== coalesce: a minimum gap between runs (COALESCE_GAP), kept across holders =="
+# each run's start time, to the tenth of a second (the gap is whole seconds)
+grun() { (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; COALESCE_GAP="$1" coalesce t bash -c 'date +%s.%N | cut -c1-12 >>"$1"' _ "$C_RUNS"); }
+gapof() { awk 'NR == 1 {a = $1} NR == 2 {b = $1} END {printf "%d\n", (b - a) * 10}' "$C_RUNS"; }
+C_LAST="$C_TMP/herdr-graph/coalesce/t.last"
+reset
+grun 2
+check "a run records when it ended" "yes" "$([ -s "$C_LAST" ] && echo yes || echo no)"
+grun 2
+check "two runs" "2" "$(runs)"
+check "the next holder waits for the gap: 2 s or more between the runs" "yes" "$([ "$(gapof)" -ge 19 ] && echo yes || echo no)"
+reset
+echo $(($(date +%s) - 60)) >"$C_LAST"
+t0=$SECONDS; grun 2
+check "a last run older than the gap: no wait" "yes" "$([ $((SECONDS - t0)) -le 1 ] && echo yes || echo no)"
+reset
+date +%s >"$C_LAST"
+t0=$SECONDS; crun
+check "no COALESCE_GAP: no wait, as before" "yes" "$([ $((SECONDS - t0)) -le 1 ] && echo yes || echo no)"
+reset
+date +%s >"$C_LAST"
+grun 3 & C_G=$!
+sleep 0.5
+t0=$SECONDS; grun 3; grun 3
+check "events during the wait leave at once" "yes" "$([ $((SECONDS - t0)) -le 1 ] && echo yes || echo no)"
+wait "$C_G"
+check "and fold into the waiting run: one run for three events" "1" "$(runs)"
+reset
+echo "$(($(date +%s) + 3600))" >"$C_LAST"
+t0=$SECONDS; grun 2
+check "a last time in the future (a clock jump) waits no more than the gap" "yes" "$([ $((SECONDS - t0)) -le 3 ] && echo yes || echo no)"
+
+echo "== the Herdr event chain waits HERDR_GRAPH_SIGNAL_GAP between its passes =="
+C_SC="$C_TMP/scripts-copy"
+cp -R "$PLUGIN/scripts" "$C_SC"
+# a spy for notify.sh: each call, its time
+# shellcheck disable=SC2016  # the spy expands it when it runs
+printf '#!/usr/bin/env bash\ndate +%%s.%%N | cut -c1-12 >>"%s"\n' "$C_RUNS" >"$C_SC/notify.sh"
+mkdir -p "$C_TMP/herdr-graph/sessions" "$C_TMP/herdr-graph/panes"
+printf 'pane: w1:p1\n' >"$C_TMP/herdr-graph/sessions/graph.yaml"
+echo graph >"$C_TMP/herdr-graph/panes/w1_p1.orch"
+echo lane >"$C_TMP/herdr-graph/panes/w2_p1.lane"
+sig() { (export XDG_STATE_HOME="$C_TMP" HERDR_GRAPH_NO_SIGNAL=1 HERDR_PLUGIN_EVENT_JSON="{\"event\":\"pane.agent_status_changed\",\"data\":{\"pane_id\":\"$1\",\"agent_status\":\"working\"}}"
+    unset HERDR_GRAPH_SIGNAL_GAP; [ -z "${2:-}" ] || export HERDR_GRAPH_SIGNAL_GAP="$2"
+    bash "$C_SC/signal.sh" herdr >/dev/null 2>&1); }
+rm -f "$C_RUNS"; rm -rf "${C_TMP:?}/herdr-graph/coalesce"
+sig w1:p1 2; sig w1:p1 2
+check "the orchestrator's look: two passes" "2" "$(runs)"
+check "the second 2 s or more after the first (HERDR_GRAPH_SIGNAL_GAP=2)" "yes" "$([ "$(gapof)" -ge 19 ] && echo yes || echo no)"
+rm -f "$C_RUNS"; rm -rf "${C_TMP:?}/herdr-graph/coalesce"
+t0=$SECONDS; sig w1:p1; sig w1:p1
+check "the default gap is a few seconds (5): the second look waits" "yes" "$([ $((SECONDS - t0)) -ge 4 ] && [ $((SECONDS - t0)) -le 7 ] && echo yes || echo no)"
+rm -f "$C_RUNS"; rm -rf "${C_TMP:?}/herdr-graph/coalesce"
+t0=$SECONDS; sig w1:p1 0; sig w1:p1 0
+check "HERDR_GRAPH_SIGNAL_GAP=0: no wait" "yes" "$([ $((SECONDS - t0)) -le 1 ] && echo yes || echo no)"
+# notify.sh signal itself: the lanes' pass (a session with no pane: the pass reads nothing)
+rm -rf "${C_TMP:?}/herdr-graph/coalesce"
+nsig() { (export XDG_STATE_HOME="$C_TMP/ns" HERDR_GRAPH_SIGNAL_GAP=2; mkdir -p "$C_TMP/ns"; bash "$PLUGIN/scripts/notify.sh" signal >/dev/null 2>&1); }
+nsig
+t0=$SECONDS; nsig
+check "notify.sh signal: the next pass waits the gap" "yes" "$([ $((SECONDS - t0)) -ge 1 ] && echo yes || echo no)"
+check "notify.sh signal records its last pass" "yes" "$([ -s "$C_TMP/ns/herdr-graph/coalesce/notify-signal.last" ] && echo yes || echo no)"
+
 echo "== tick_finish: the hand-off to a waiting reader =="
 T_DIR="$C_TMP/lanes"
 tfin() { # run tick_finish in a subshell; prints its exit code, then whether the lock is held
