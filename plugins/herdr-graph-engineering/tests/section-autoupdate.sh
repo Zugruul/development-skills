@@ -58,7 +58,7 @@ case "$*" in
 "plugin update demo.graph --yes")
     if [ -f "$d/herdr-flaky" ]; then rm "$d/herdr-flaky"; echo "fetch failed" >&2; exit 1; fi
     git -C "$U_STUB_UP" show main:plugins/demo/herdr-plugin.toml | sed -n 's/^version = "\(.*\)"/\1/p' >"$d/herdr.ver" ;;
-"plugin action invoke toggle --plugin demo.graph") ;;
+"plugin action invoke restart --plugin demo.graph") ;;
 "notification show"*) echo '{"result":{"shown":true}}' ;;
 *) echo '{"result":{}}' ;;
 esac
@@ -102,7 +102,8 @@ check "opencode: its installer ran again" "OK opencode install-skills.sh" "$out"
 check "a change asks the engine's loop to restart on the new code" "LOOP restart requested" "$out"
 check "the request is left for the loop" "present" "$([ -e "$XDG_STATE_HOME/herdr-graph/loop.restart" ] && echo present || echo absent)"
 rm -f "$XDG_STATE_HOME/herdr-graph/loop.restart"
-check "the graph panel restarts by two toggles" "2" "$(grep -c 'herdr plugin action invoke toggle --plugin demo.graph' "$U_TMP/log")"
+check "the graph panel restarts by one restart action (two toggles raced)" "1" "$(grep -c 'herdr plugin action invoke restart --plugin demo.graph' "$U_TMP/log")"
+check_absent "no toggle: a second toggle could close the panel again" "action invoke toggle" "$(ulog)"
 check "says a restart is needed" "RESTART:" "$out"
 
 echo "-- twice is safe"

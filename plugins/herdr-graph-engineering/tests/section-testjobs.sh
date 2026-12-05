@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # section-testjobs.sh -- sourced by run-tests.sh; do not run standalone.
-# run-tests.sh runs at most J sections at once: N is --jobs, HERDR_GRAPH_TEST_JOBS or max(2, CPUs / 2),
-# and a run shares N with the other run-tests.sh runs alive on the host (J = max(1, N / (K + 1))).
+# run-tests.sh runs at most N sections at once: N is --jobs, HERDR_GRAPH_TEST_JOBS or max(2, CPUs / 2),
+# and N is one token pool for the whole host: runs that overlap share it, and a run that dies (kill,
+# INT, TERM, a section timeout) frees its tokens.
 # Proof: a copy of the runner with fake sections that count how many of them run at once.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 TJ_TMP="$(mktemp -d)"
-TJ_P="$TJ_TMP/plugin" TJ_LOCKS="$TJ_TMP/locks" TJ_CNT="$TJ_TMP/count"
+TJ_P="$TJ_TMP/plugin" TJ_POOL="$TJ_TMP/pool" TJ_CNT="$TJ_TMP/count"
 mkdir -p "$TJ_P/tests" "$TJ_CNT"
 for d in scripts patterns roles skills references hooks opencode herdr-plugin.toml; do [ -e "$PLUGIN/$d" ] && ln -s "$PLUGIN/$d" "$TJ_P/$d"; done
 ln -s "$FIX" "$TJ_P/tests/fixtures"
@@ -22,64 +23,99 @@ rm -f "$TJ_CNT/run.$$"
 check "fake section ran" "ok" "ok"
 FAKE
 done
-# tj_run [VAR=VALUE ...] -- [ARGS]: the copy of the runner, with its own lock folder and no inherited job count
-tj_run() { env -u HERDR_GRAPH_TEST_JOBS TJ_CNT="$TJ_CNT" HERDR_GRAPH_TEST_LOCKS="$TJ_LOCKS" "$@"; }
+# tj_run [VAR=VALUE ...] -- [ARGS]: the copy of the runner, with its own pool folder and no inherited job count
+tj_run() { env -u HERDR_GRAPH_TEST_JOBS TJ_CNT="$TJ_CNT" HERDR_GRAPH_TEST_POOL="$TJ_POOL" "$@"; }
 tj_max() { cat "$TJ_CNT"/seen.* 2>/dev/null | sort -n | tail -1; }
-tj_left() { [ -n "$(ls "$TJ_LOCKS" 2>/dev/null)" ] && ls "$TJ_LOCKS" || echo none; }
+tj_left() { [ -n "$(ls "$TJ_POOL" 2>/dev/null)" ] && ls "$TJ_POOL" || echo none; }
+# tj_wait [-gone] PATH: until PATH exists (with -gone: is gone), 30 s at most, polled every 0.1 s
+tj_wait() { local i=0 g=""; [ "$1" != -gone ] || { g=1; shift; }; while [ "$i" -lt 300 ]; do if [ -n "$g" ]; then [ -e "$1" ] || [ -L "$1" ] || return 0; else [ -e "$1" ] && return 0; fi; sleep 0.1; i=$((i + 1)); done; return 1; }
 
 # 1. the cap is applied: 6 sections, 2 at a time, never more than 2 running
 out="$(tj_run bash "$TJ_P/tests/run-tests.sh" --jobs 2 2>&1)"
-check "the first line names the job count" "run-tests: 6 sections, 2 at a time (cap 2, 0 other run(s) on this host)" "$(head -1 <<<"$out")"
+check "the first line names the job count" "run-tests: 6 sections, up to 2 at a time (host pool of 2, 0 held by other runs)" "$(head -1 <<<"$out")"
 check "the capped run passes" "ALL PASS" "$out"
-check "at most 2 sections ran at once" "2" "$(tj_max)"
+check "a run alone uses all of its jobs, never more" "2" "$(tj_max)"
 
 # 2. the env override, and the default max(2, CPUs / 2)
 rm -f "$TJ_CNT"/*
 out="$(tj_run HERDR_GRAPH_TEST_JOBS=3 bash "$TJ_P/tests/run-tests.sh" 2>&1)"
-check "HERDR_GRAPH_TEST_JOBS sets the job count" "6 sections, 3 at a time (cap 3," "$(head -1 <<<"$out")"
+check "HERDR_GRAPH_TEST_JOBS sets the job count" "6 sections, up to 3 at a time (host pool of 3," "$(head -1 <<<"$out")"
 check "at most 3 sections ran at once" "3" "$(tj_max)"
 tj_cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 tj_def=$((tj_cpus / 2)); [ "$tj_def" -ge 2 ] || tj_def=2
 out="$(tj_run bash "$TJ_P/tests/run-tests.sh" fake1 2>&1)"
-check "the default is max(2, CPUs / 2)" "1 sections, $tj_def at a time (cap $tj_def," "$(head -1 <<<"$out")"
-check "a finished run leaves no pid file" "none" "$(tj_left)"
+check "the default is max(2, CPUs / 2)" "1 sections, up to $tj_def at a time (host pool of $tj_def," "$(head -1 <<<"$out")"
+check "a finished run gives back every token" "none" "$(tj_left)"
 
-# 3. a second concurrent run halves its jobs: run A waits in its section until it is released
+# a section that waits until it is released (30 s at most)
 cat >"$TJ_P/tests/section-hold.sh" <<'HOLD'
 touch "$TJ_CNT/held"
 i=0; while [ ! -e "$TJ_CNT/release" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 check "held section released" "ok" "ok"
 HOLD
+# 3. two runs at once share the pool: together they never run more than its 3 sections
 rm -f "$TJ_CNT"/*
-tj_run HERDR_GRAPH_TEST_JOBS=4 bash "$TJ_P/tests/run-tests.sh" hold >"$TJ_TMP/a.out" 2>&1 &
+tj_run HERDR_GRAPH_TEST_JOBS=3 bash "$TJ_P/tests/run-tests.sh" fake1 fake2 fake3 fake4 fake5 fake6 >"$TJ_TMP/a.out" 2>&1 &
 tj_a=$!
-bash "$PLUGIN/scripts/wait.sh" --timeout 30 --file "$TJ_CNT/held" >/dev/null 2>&1
-out="$(tj_run HERDR_GRAPH_TEST_JOBS=4 bash "$TJ_P/tests/run-tests.sh" fake1 fake2 2>&1)"
-check "a second run while one is running takes half the jobs" "2 sections, 2 at a time (cap 4, 1 other run(s) on this host)" "$(head -1 <<<"$out")"
+tj_run HERDR_GRAPH_TEST_JOBS=3 bash "$TJ_P/tests/run-tests.sh" fake1 fake2 fake3 fake4 fake5 fake6 >"$TJ_TMP/b.out" 2>&1
+wait "$tj_a"
+check "the first of two runs at once passes" "ALL PASS" "$(cat "$TJ_TMP/a.out")"
+check "the second of two runs at once passes" "ALL PASS" "$(cat "$TJ_TMP/b.out")"
+check "two runs at once never run more sections than the pool holds" "3" "$(tj_max)"
+check "two finished runs leave no token" "none" "$(tj_left)"
+# a run that starts while another holds a token says so
+rm -f "$TJ_CNT"/*
+tj_run HERDR_GRAPH_TEST_JOBS=2 bash "$TJ_P/tests/run-tests.sh" hold >"$TJ_TMP/a.out" 2>&1 &
+tj_a=$!
+tj_wait "$TJ_CNT/held"
+out="$(tj_run HERDR_GRAPH_TEST_JOBS=2 bash "$TJ_P/tests/run-tests.sh" fake1 2>&1)"
+check "a second run names the tokens the other run holds" "1 sections, up to 2 at a time (host pool of 2, 1 held by other runs)" "$(head -1 <<<"$out")"
 touch "$TJ_CNT/release"
 wait "$tj_a"
-check "the first run took all the jobs" "1 sections, 4 at a time (cap 4, 0 other run(s) on this host)" "$(head -1 "$TJ_TMP/a.out")"
-check "with 1 job and one other run, a run still gets 1 job" "1 at a time (cap 1, 1 other run(s)" "$(
+
+# 4. a killed run frees its tokens: kill -9 leaves a stale token, the next run removes it
+rm -f "$TJ_CNT"/*
+tj_run HERDR_GRAPH_TEST_JOBS=1 bash "$TJ_P/tests/run-tests.sh" hold >/dev/null 2>&1 &
+tj_a=$!
+tj_wait "$TJ_CNT/held"
+tj_owner="$(readlink "$TJ_POOL/slot.1")"
+kill -9 "$tj_owner" 2>/dev/null
+touch "$TJ_CNT/release"
+wait "$tj_a" 2>/dev/null
+check "kill -9 leaves the run's token" "slot.1" "$(tj_left)"
+out="$(tj_run HERDR_GRAPH_TEST_JOBS=1 timeout 60 bash "$TJ_P/tests/run-tests.sh" fake1 2>&1)"
+check "the next run removes the token of the killed run" "1 sections, up to 1 at a time (host pool of 1, 0 held by other runs)" "$(head -1 <<<"$out")"
+check "the next run gets the freed token and passes" "ALL PASS" "$out"
+# TERM (and INT) end the run through its EXIT trap, which gives the tokens back
+for tj_sig in TERM INT; do
     rm -f "$TJ_CNT"/*
     tj_run HERDR_GRAPH_TEST_JOBS=1 bash "$TJ_P/tests/run-tests.sh" hold >/dev/null 2>&1 &
-    b=$!
-    bash "$PLUGIN/scripts/wait.sh" --timeout 30 --file "$TJ_CNT/held" >/dev/null 2>&1
-    tj_run HERDR_GRAPH_TEST_JOBS=1 bash "$TJ_P/tests/run-tests.sh" fake1 2>&1 | head -1
+    tj_a=$!
+    tj_wait "$TJ_CNT/held"
+    kill -"$tj_sig" "$(readlink "$TJ_POOL/slot.1")" 2>/dev/null
+    tj_wait -gone "$TJ_POOL/slot.1"
     touch "$TJ_CNT/release"
-    wait "$b"
-)"
+    wait "$tj_a" 2>/dev/null
+    check "a run stopped by $tj_sig gives back its token" "none" "$(tj_left)"
+done
+# a section that times out gives its token back at once: with 1 token the next section still runs
+rm -f "$TJ_CNT"/*
+out="$(tj_run HERDR_GRAPH_TEST_JOBS=1 timeout 60 bash "$TJ_P/tests/run-tests.sh" --timeout 1 hold fake1 2>&1)"
+check "a timed-out section frees its token for the next one" "SECTION fake1" "$out"
+check "the timed-out section is one FAIL line" "FAIL hold: timed out after 1 s" "$out"
+check "the run with a timeout leaves no token" "none" "$(tj_left)"
 
-# 4. a stale pid file (a dead pid) is ignored and removed
+# 5. a stale token (a dead pid, or a live pid that is no run-tests.sh: a reused pid) is removed
 rm -f "$TJ_CNT"/*
 sh -c 'exit 0' & tj_dead=$!; wait "$tj_dead"
-: >"$TJ_LOCKS/$tj_dead"
-# a live pid that is not a run-tests.sh (a reused pid) is ignored too
+ln -s "$tj_dead" "$TJ_POOL/slot.1"
 sleep 30 & tj_other=$!
-: >"$TJ_LOCKS/$tj_other"
-out="$(tj_run HERDR_GRAPH_TEST_JOBS=4 bash "$TJ_P/tests/run-tests.sh" fake1 2>&1)"
+ln -s "$tj_other" "$TJ_POOL/slot.2"
+out="$(tj_run HERDR_GRAPH_TEST_JOBS=2 bash "$TJ_P/tests/run-tests.sh" fake1 fake2 2>&1)"
 kill "$tj_other" 2>/dev/null; wait "$tj_other" 2>/dev/null
-check "a dead pid and a reused pid do not count as runs" "1 sections, 4 at a time (cap 4, 0 other run(s) on this host)" "$(head -1 <<<"$out")"
-check "their pid files are removed" "none" "$(tj_left)"
+check "a dead pid and a reused pid hold no token" "2 sections, up to 2 at a time (host pool of 2, 0 held by other runs)" "$(head -1 <<<"$out")"
+check "both sections ran at once on the freed tokens" "2" "$(tj_max)"
+check "their tokens are removed" "none" "$(tj_left)"
 
 rm -rf "${TJ_TMP:?}"
-unset -f tj_run tj_max tj_left
+unset -f tj_run tj_max tj_left tj_wait

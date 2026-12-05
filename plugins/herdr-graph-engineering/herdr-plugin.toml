@@ -4,7 +4,7 @@
 # or, from a checkout: herdr plugin link plugins/herdr-graph-engineering
 id = "herdr-graph-engineering.graph"
 name = "Graph"
-version = "0.93.1"
+version = "0.93.3"
 min_herdr_version = "0.9.5"
 description = "The graph engineering panel: lanes that need you, are working or are done, with refresh, an interval toggle, jump, answer and detail."
 platforms = ["linux", "macos"]
@@ -36,6 +36,12 @@ id = "toggle"
 title = "Graph: toggle panel"
 contexts = ["pane", "workspace"]
 command = ["bash", "scripts/panel-action.sh", "toggle"]
+
+[[actions]]
+id = "restart"
+title = "Graph: restart panel"
+contexts = ["pane", "workspace"]
+command = ["bash", "scripts/panel-action.sh", "restart"]
 
 [[actions]]
 id = "refresh"
