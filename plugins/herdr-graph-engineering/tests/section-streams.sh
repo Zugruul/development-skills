@@ -808,6 +808,14 @@ t1="$(ms)"
 check "one push of 500 records takes under 1 s" "fast" "$( [ $((t1 - t0)) -lt 1000 ] && echo fast || echo "slow $((t1 - t0)) ms")"
 check "one push runs at most 4 jq processes" "few" "$( [ "$(wc -l <"$ST_TMP/jq.calls")" -le 4 ] && echo few || echo "$(wc -l <"$ST_TMP/jq.calls") jq calls")"
 
+echo "== streams: the stream count in view.json (data pane S2) =="
+mkdir -p "$ST_ROOT/lanes/mon/s/Bad.x" "$ST_ROOT/lanes/mon/s/.hidden"
+: >"$ST_ROOT/lanes/mon/s/stray-file"
+st engine tick --repo "$ST_REPO" --no-gh >/dev/null 2>&1
+ST_VIEW="$(git -C "$ST_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/view.json"
+check_eq "a monitor row counts its streams by the stream id rule (stray entries do not count)" "1" "$(jq -r '.[] | select(.lane == "mon") | .monitor.streams' "$ST_VIEW")"
+check_eq "a lane that is no monitor has no stream count" "null" "$(jq -r '.[] | select(.lane == "work") | .monitor.streams // null' "$ST_VIEW")"
+
 echo "== streams: the docs =="
 ST_REF="$(cat "$PLUGIN/references/monitor.md")"
 check "the reference has the data streams section" "## Data streams (the data pane)" "$ST_REF"
