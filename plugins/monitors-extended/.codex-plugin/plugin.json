@@ -1,0 +1,34 @@
+{
+    "name": "monitors-extended",
+    "version": "0.1.0",
+    "description": "Ready-made monitor lanes for herdr-graph-engineering: health (the engine), panel-truth (the graph panel against its state) and perf (host and process performance). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
+    "author": {
+        "name": "event-sorcerer",
+        "url": "https://github.com/event-sorcerer"
+    },
+    "skills": "./skills/",
+    "keywords": [
+        "herdr",
+        "monitor",
+        "health",
+        "performance",
+        "presets"
+    ],
+    "interface": {
+        "displayName": "Monitors Extended",
+        "shortDescription": "Ready-made monitor lanes: engine health, panel truth, performance.",
+        "longDescription": "Ready-made monitor lanes for herdr-graph-engineering: health (the engine), panel-truth (the graph panel against its state) and perf (host and process performance). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
+        "developerName": "event-sorcerer",
+        "category": "Developer Tools",
+        "capabilities": [
+            "Interactive",
+            "Read files",
+            "Run shell scripts"
+        ],
+        "defaultPrompt": [
+            "List the monitor presets.",
+            "Start the perf monitor for node processes.",
+            "Watch the engine health."
+        ]
+    }
+}

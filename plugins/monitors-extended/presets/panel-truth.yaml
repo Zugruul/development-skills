@@ -1,0 +1,61 @@
+# panel-truth: compares the graph panel's screen with the engine's view. Placeholders in braces are
+# filled by preset.sh render: {user} {gcd} {repo} and every option key.
+name: panel-truth
+summary: The graph panel against the internal state - every open lane once, in the right group, with true counts and a fresh view.
+lane: monitor-panel-truth
+options:
+  - {key: interval, default: 30m, type: duration, help: wait between checks (at most 45m)}
+  - {key: until, default: auto, type: time, help: end time; auto is 7 days from the start}
+  - {key: view_max_min, default: "5", type: int, help: a view older than this while the engine ticks is a finding}
+targets:
+  # the view is readable; its lane count
+  - "cmd: jq -c 'length' {gcd}/herdr-graph/view.json"
+probes:
+  - name: panel-age
+    read: "panel:"
+    parse: 'regex:(view [0-9:]+[^[:cntrl:]]*)'
+    stage: panel
+  - name: panel-groups
+    read: "panel:"
+    parse: 'regex:((NEEDS YOU|MONITORING|WORKING|REVIEWING|QUEUED|MERGED|DONE|CLOSED)[^[:cntrl:]]*)'
+    stage: panel
+  - name: panel-top
+    read: "panel:"
+    stage: panel
+  - name: view-groups
+    read: "cmd: jq -r '[.[].state] | group_by(.) | map(\"\\(.[0]) \\(length)\") | .[]' {gcd}/herdr-graph/view.json"
+    stage: view
+  - name: view-lanes
+    read: "cmd: jq -r '.[] | select(.state != \"closed\") | \"\\(.lane) \\(.state) \\(.attention // \"\")\"' {gcd}/herdr-graph/view.json | head -n 20 | cut -c1-300"
+    stage: view
+  - name: view-age
+    os: linux
+    read: "cmd: ls -la --time-style=+%s {gcd}/herdr-graph | grep -E ' view\\.json$'"
+    stage: view
+  - name: view-age
+    os: macos
+    read: "cmd: ls -laT {gcd}/herdr-graph | grep -E ' view\\.json$'"
+    stage: view
+checks: |
+  Run monitor.sh probe on the probes file at each check. A probe line keeps only the last 20 lines of a read, so each panel: probe takes one fact with regex:.
+  - panel-age: the "view HH:MM · facts Nm" text of the panel.
+  - panel-groups: the first group header with its count. For each other group name run one ad-hoc probe of the same form: monitor.sh probe --monitor THIS-LANE --name panel-group-GROUP --read "panel:" --parse "regex:(GROUP[^[:cntrl:]]*)".
+  - panel-top: the last 20 rows. Check for blank rows below the content and a first row that is no top header.
+  - For each open lane of view-lanes run one ad-hoc probe: monitor.sh probe --monitor THIS-LANE --name panel-lane-LANE --read "panel:" --parse "regex:(LANE[^[:cntrl:]]*)". A lane name is a slug and needs no escape. Give each ad-hoc probe its own --name: probes with one name share one cached line within its interval. When view-lanes prints 20 lines there may be more: read the rest with the same jq read and | tail -n +21 | head -n 20 as an ad-hoc probe.
+  - view-age: age = date -u +%s minus the time field of view.json; older than {view_max_min} min while the engine ticks is a finding.
+  Compare: every open lane appears once and in the right group; group counts and the header strip; the NEEDS YOU count and items; node chain and statuses; pull request number and state; queue N/M; the view and facts age.
+  Never run bash status.sh: the guard refuses it.
+findings: |
+  One finding for each mismatch; group repeats.
+  - A stuck mark on a lane whose nodes all finished (tier safe).
+  - A stale facts mark that comes only from closed lanes (tier safe).
+  - The panel scrolled past its top with blank rows below (tier safe).
+  - MONITORING finding counts that disagree with the status files (tier safe).
+  - A pull request line with an empty number or state (tier safe).
+  - A view older than {view_max_min} min while the engine ticks (tier safe).
+streams:
+  - {id: panel-diff, kind: table, title: Panel against state, unit: "", from: "a table: lane, field, state says, panel shows"}
+  - {id: mismatches, kind: line, title: Mismatches a check, unit: count, from: the mismatch count of each check}
+  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding}
+approvals:
+  - "panel:"

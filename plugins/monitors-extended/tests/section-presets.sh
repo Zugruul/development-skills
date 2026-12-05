@@ -90,7 +90,7 @@ check "health: the tick lock read on macOS" "ls -laT $ME_TOP/.git/herdr-graph | 
 check "health: load from uptime on macOS" "cmd: uptime" "$(read_of "$j" load1)"
 j="$(pr render panel-truth --os linux)"
 check "panel-truth: the panel: approval" '["panel:"]' "$(jq -c '.approvals' <<<"$j")"
-check "panel-truth: the brief gives the per-lane ad-hoc probe" '--read "panel:" --parse "regex:(LANE[^[:cntrl:]]*)"' "$(jq -r '.idea' <<<"$j")"
+check "panel-truth: the brief gives the per-lane ad-hoc probe with its own name" '--name panel-lane-LANE --read "panel:" --parse "regex:(LANE[^[:cntrl:]]*)"' "$(jq -r '.idea' <<<"$j")"
 j="$(pr render perf --os macos)"
 check_absent "perf: no vm_stat on macOS without macos_mem" "vm_stat" "$(jq -c '[.probes, .approvals]' <<<"$j")"
 j="$(pr render perf --os macos --set macos_mem=true)"

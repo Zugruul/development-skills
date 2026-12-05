@@ -4,7 +4,7 @@
         "name": "event-sorcerer",
         "url": "https://github.com/event-sorcerer"
     },
-    "description": "Marketplace of plugins for coding agents: Herdr, graph engineering on Herdr, and UI design.",
+    "description": "Marketplace of plugins for coding agents: Herdr, graph engineering on Herdr, monitor presets, and UI design.",
     "version": "1.0.0",
     "plugins": [
         {
@@ -54,6 +54,22 @@
                 "accessibility",
                 "i18n",
                 "testability"
+            ]
+        },
+        {
+            "name": "monitors-extended",
+            "source": "./plugins/monitors-extended",
+            "description": "Ready-made monitor lanes for herdr-graph-engineering: health (the engine), panel-truth (the graph panel against its state) and perf (host and process performance). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
+            "version": "0.1.0",
+            "author": {
+                "name": "event-sorcerer"
+            },
+            "keywords": [
+                "herdr",
+                "monitor",
+                "health",
+                "performance",
+                "presets"
             ]
         }
     ]

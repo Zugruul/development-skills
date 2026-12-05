@@ -84,9 +84,10 @@ if [ "$(uname -s)" = Linux ]; then
                 jq -cn '{agents: {}, pane_list: [{pane_id: "w8:p6", tab_id: "w8:t1", cwd: "/x/plugins/herdr-graph-engineering", terminal_title_stripped: "herdr-graph-panel", viewport_rows: 88}],
                     panes: {"w8:p6": {bare_lines: 79, lines: (["view 10:05 · facts 2m", "MONITORING 3"] + [range(3; 89) | "row \(.)"])}}}' >"$X_TMP/state.json"
                 xh monitor allow --repo "$X_REPO" --cmd "panel:" --words "yes, read the graph panel" >/dev/null 2>&1
-                out="$(xh monitor probe --monitor "$lane" --repo "$X_REPO" --name panel-age 2>&1)"
+                # ad hoc, as the checks text says: the preset's own parse, each with its own --name (one name shares one cached line)
+                out="$(xh monitor probe --monitor "$lane" --repo "$X_REPO" --name panel-age-adhoc --read "panel:" --parse "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "panel-age") | .parse')" 2>&1)"
                 check "P4 panel-truth: approved, panel-age reads the top row of a tall panel" '"value":"view 10:05 · facts 2m"' "$out"
-                out="$(xh monitor probe --monitor "$lane" --repo "$X_REPO" --name panel-groups 2>&1)"
+                out="$(xh monitor probe --monitor "$lane" --repo "$X_REPO" --name panel-group-monitoring --read "panel:" --parse "$(jq -r .probes <<<"$j" | yq -r '.probes[] | select(.name == "panel-groups") | .parse')" 2>&1)"
                 check "P4 panel-truth: approved, panel-groups reads a group header" '"value":"MONITORING 3"' "$out" ;;
             perf)
                 check "P4 perf: the disk probe runs" '"probe":"disk-1"' "$out"

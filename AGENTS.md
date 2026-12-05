@@ -19,6 +19,7 @@ Specs and history in `docs/` and `SPEC*.md` also name plugins that were removed:
 | --- | --- | --- |
 | [`herdr`](plugins/herdr/README.md) | Teaches an agent to use [Herdr](https://herdr.dev): worktrees, agents, prompts, listening, status. Only Herdr, no workflow of its own, no knowledge of other plugins. | `herdr`, `bash`, `jq`, `git` |
 | [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md) | Graph engineering on `herdr`: one orchestrator chat, each idea a lane running a small graph from a pattern until its definition of done. | `herdr` plugin, `jq`, `yq`, `git`; `gh` for pull requests |
+| [`monitors-extended`](plugins/monitors-extended/README.md) | Ready-made monitor lanes (presets) for the `monitor` pattern of herdr-graph-engineering: `health`, `panel-truth`, `perf`. Renders a preset for this machine; the orchestrator starts the lane. | `herdr-graph-engineering` plugin, `jq`, `yq`, `git` |
 | [`ui-design`](plugins/ui-design/README.md) | Mocks UI options before implementation and lets the human decide on a local hub; accessibility in both themes, test ids, i18n. No workflow, no knowledge of other plugins. | `bash`, `jq`, `git`, `socat` (else `node` or `python3`) |
 
 ## Three clients: Claude Code, Codex and OpenCode
@@ -60,13 +61,15 @@ Run the checks of every plugin you touched, green, before calling the work done:
 ```bash
 bash plugins/herdr/tests/run-tests.sh
 bash plugins/herdr-graph-engineering/tests/run-tests.sh
+bash plugins/monitors-extended/tests/run-tests.sh
 bash plugins/ui-design/tests/run-tests.sh
 bash .github/tests/run-tests.sh
 shellcheck -x .github/scripts/*.sh .github/tests/*.sh install-skills.sh
 shellcheck -x plugins/herdr/scripts/*.sh plugins/herdr/scripts/src/*.sh plugins/herdr/tests/*.sh plugins/herdr/tests/fixtures/stub-herdr/herdr
 shellcheck -x plugins/herdr-graph-engineering/scripts/*.sh plugins/herdr-graph-engineering/scripts/src/*.sh plugins/herdr-graph-engineering/tests/*.sh plugins/herdr-graph-engineering/tests/fixtures/stub-herdr/herdr
+shellcheck -x plugins/monitors-extended/scripts/*.sh plugins/monitors-extended/tests/*.sh plugins/monitors-extended/tests/fixtures/stub-ps/ps
 shellcheck -x plugins/ui-design/scripts/*.sh plugins/ui-design/scripts/src/*.sh plugins/ui-design/tests/*.sh plugins/ui-design/tests/fixtures/stub-socat/socat plugins/ui-design/tests/fixtures/stub-server/server
-claude plugin validate . && claude plugin validate plugins/herdr && claude plugin validate plugins/herdr-graph-engineering && claude plugin validate plugins/ui-design
+claude plugin validate . && claude plugin validate plugins/herdr && claude plugin validate plugins/herdr-graph-engineering && claude plugin validate plugins/monitors-extended && claude plugin validate plugins/ui-design
 bash .github/scripts/check-marketplaces.sh
 ```
 

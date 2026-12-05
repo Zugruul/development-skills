@@ -1,6 +1,6 @@
 # development-skills
 
-Plugins that teach coding agents to work in [Herdr](https://herdr.dev) and to design UIs.
+Plugins that teach coding agents to work in [Herdr](https://herdr.dev), to watch it with ready-made monitors, and to design UIs.
 They work in [Claude Code](https://docs.claude.com/en/docs/claude-code/plugin-marketplaces), Codex and [OpenCode](https://opencode.ai).
 Claude Code and Codex install them from a marketplace; OpenCode installs them with a script.
 
@@ -10,6 +10,7 @@ Claude Code and Codex install them from a marketplace; OpenCode installs them wi
 | --- | --- | --- |
 | [`herdr`](plugins/herdr/README.md) | Worktrees, agents, prompts, listening and status in Herdr | `herdr`, `bash`, `jq`, `git` |
 | [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md) | One orchestrator chat; each idea is a lane that runs a small graph to its definition of done | `herdr` plugin, `jq`, `yq`, `git`; `gh` for pull requests |
+| [`monitors-extended`](plugins/monitors-extended/README.md) | Ready-made monitor lanes: engine health, the graph panel against its state, host and process performance | `herdr-graph-engineering` plugin, `jq`, `yq`, `git` |
 | [`ui-design`](plugins/ui-design/README.md) | Mocks UI options and lets the human decide | `bash`, `jq`, `git`, `socat` (else `node` or `python3`) |
 
 ## Client support
@@ -18,6 +19,7 @@ Claude Code and Codex install them from a marketplace; OpenCode installs them wi
 | --- | --- | --- | --- |
 | `herdr` | full | full | full (skill names without the plugin prefix) |
 | `herdr-graph-engineering` | full | works; no hook for the client's own error (screen instead), no waiter (the Herdr plugin wakes it), hooks need your trust | full, through the plugin's OpenCode plugin |
+| `monitors-extended` | full | works; install herdr-graph-engineering first (Codex installs no dependencies) | full (skill name `monitors`) |
 | `ui-design` | full | works; the agent does not wake by itself on your pick | works; the same as Codex, and no resume command on the page |
 
 "Full" means that every feature has a way to work in that client. No client was run against a live Herdr. Each plugin's README has a `## Clients` section with the detail and what was tested. Versions used: Claude Code 2.1.332, Codex 0.165.0, OpenCode 1.19.4.
@@ -225,6 +227,22 @@ Scripts decide what is ready and record results in one lane file per lane. The o
 | `session-monitor` | While on (off by default), one monitor lane per orchestrator session watches every open lane and the host health |
 | `preferred-agents` | Limits which agent kinds run which scenario (`claude only`, `claude except review`, `claude; review: codex`); every installed kind by default |
 
+### monitors-extended
+
+Ready-made monitor lanes for the `monitor` pattern of herdr-graph-engineering. A preset holds the targets, interval, until, probes, checks, finding rules and data streams of a monitor lane. Options set the thresholds; paths, the user and the CPU count are filled in for your machine. The orchestrator starts the lane.
+
+| Preset | Watches |
+| --- | --- |
+| `health` | the engine of this repository: one loop, ticks, the tick lock, the view age, load, orphans, zombies, panel memory |
+| `panel-truth` | the graph panel against `view.json`: every open lane once, in the right group, true counts |
+| `perf` | CPU, memory, process counts, load and disk growth of the processes you name |
+
+Add your own preset in `.herdr-graph/monitor-presets/` of a repository, or in `~/.config/herdr-graph/monitor-presets/`. See [monitors-extended](plugins/monitors-extended/README.md).
+
+| Skill | Purpose |
+| --- | --- |
+| `monitors` | List, show and start a monitor preset |
+
 ### ui-design
 
 ![](./docs/ui-mode-example.png)
@@ -253,6 +271,7 @@ See [ui-design](plugins/ui-design/README.md).
    ```bash
    bash plugins/herdr/tests/run-tests.sh                    # hermetic: runs against a stub herdr, no Herdr install needed
    bash plugins/herdr-graph-engineering/tests/run-tests.sh
+   bash plugins/monitors-extended/tests/run-tests.sh       # hermetic: scratch HOME and XDG folders, a stub ps
    bash plugins/ui-design/tests/run-tests.sh                # hermetic: stub socat, the hub handler driven on stdin
    bash .github/tests/run-tests.sh                          # install-skills.sh, check-marketplaces.sh and the release scripts
    bash .github/scripts/check-marketplaces.sh               # the marketplace: manifests, sources, the three clients
