@@ -59,6 +59,30 @@ test('parseView keeps the gh block of an entry, and null when it is missing', ()
   assert.equal(r.lanes[1]?.gh ?? null, null, 'a missing gh block is null');
 });
 
+test('parseView: an open lane with closed "" is not closed, and its facts count', () => {
+  const gh = {fetched_at: '2026-11-30T21:47:00Z', ok_at: null, stale_since: null, backoff_until: null, error: null};
+  const r = parseView(JSON.stringify([
+    {lane: 'a', section: 'working', closed: '', gh},
+    {lane: 'b', section: 'working', closed: '  ', gh},
+    {lane: 'c', section: 'closed', closed: '2026-11-30T10:00:00Z', gh},
+  ]));
+  assert.equal(r.lanes[0]?.closed, null, 'an empty close time is null');
+  assert.equal(r.lanes[1]?.closed, null, 'a blank close time is null');
+  assert.equal(r.lanes[2]?.closed, '2026-11-30T10:00:00Z', 'a real close time is kept');
+  assert.equal(factsStatus(r.lanes.slice(0, 2), NOW), 'facts 3m', 'open lanes with closed "" give the facts age');
+});
+
+test('mounted: an open lane with closed "" is not in the CLOSED group', () => {
+  const quiet: Effects = {run: async () => OK};
+  const gh = {fetched_at: '2026-11-30T21:47:00Z', ok_at: null, stale_since: null, backoff_until: null, error: null};
+  const view = parseView(JSON.stringify([{lane: 'open-one', section: 'working', closed: '', gh}]));
+  const app = render(<App source={new MockSource({...FIXTURE, lanes: view.lanes})} effects={quiet} size={{columns: 140, rows: 30}} mouse={false} />);
+  const frame = strip(app.lastFrame());
+  assert.doesNotMatch(frame, /CLOSED/, 'no CLOSED group');
+  assert.doesNotMatch(frame, /facts: none yet/, 'the facts are not none');
+  app.unmount();
+});
+
 test('mounted: the status line shows the facts age', () => {
   const quiet: Effects = {run: async () => OK};
   const app = render(<App source={new MockSource(FIXTURE)} effects={quiet} size={{columns: 140, rows: 30}} mouse={false} />);
