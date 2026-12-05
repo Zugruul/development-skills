@@ -39,8 +39,10 @@
 #       (--save, with --monitor M) writes the whole masked read, after the guard, to
 #       <lane folder>/reads/M/<name>.txt (the one before it kept as <name>.1.txt; a file at most
 #       256 KiB, its top kept; the folder at most 4 MiB, the oldest files go first); the line then
-#       carries saved {path, bytes, sha256[, cut, read_bytes]}, the evidence only names the file, and
-#       with no parse the value is the sha256. Exit 0 every probe ok, 1 one failed or erred, 6 one
+#       carries saved {path, bytes, sha256[, cut, read_bytes]} and the evidence only names the file.
+#       With no parse the value of a cmd:, file: or panel: read is the sha256; http:, lane: and pr:
+#       keep their status or state. <name> is the probe name as a slug, with the checksum of the name
+#       added when the name is not its own slug. Exit 0 every probe ok, 1 one failed or erred, 6 one
 #       refused or needs approval.
 #   monitor.sh guard --cmd CMD      the read-only guard's verdict on a command, never run: ALLOWED
 #                                   (exit 0), REFUSED (6), NEEDS APPROVAL (7)
@@ -495,7 +497,8 @@ cmd_failed() {
 
 url_of() { printf '%s' "$1" | grep -Eo 'https?://[^[:space:]"'"'"']+' | head -1; }
 
-# probe_save NAME TEXT: the whole masked read to <lane folder>/reads/<monitor>/<name>.txt, the file
+# probe_save NAME TEXT: the whole masked read to <lane folder>/reads/<monitor>/<slug>.txt (the slug of
+# the masked name, plus its checksum when the name is not its own slug), the file
 # before it kept as <name>.1.txt; the file capped at PROBE_SAVE_FILE_MAX bytes (its top kept), the
 # folder at PROBE_SAVE_DIR_MAX (the oldest files go first, never the new one). Never through a link:
 # a reads folder that is a link is refused, a link at a file's place is replaced. Sets PROBE_SAVED
@@ -513,11 +516,14 @@ sha256_of() { # file -> its sha256 in hex, or "unknown"
     printf '%s' "${h:-unknown}"
 }
 probe_save() {
-    local nm rd="$dir/reads" ld f tmp all bytes sha total old x
+    local nm mn rd="$dir/reads" ld f tmp all bytes sha total old x
     PROBE_SAVED="" PROBE_SAVED_EV=""
     [[ "$mon" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] && [[ "$mon" != *..* ]] || { PROBE_SAVED_EV="no reads folder for the lane name $mon"; return 1; }
-    nm="$(printf '%s' "$1" | probe_mask | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sed -e 's/[^a-z0-9_-][^a-z0-9_-]*/-/g' -e 's/^[-_]*//' | cut -c1-64 | LC_ALL=C sed -e 's/-*$//')"
+    mn="$(printf '%s' "$1" | probe_mask)"
+    nm="$(printf '%s' "$mn" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sed -e 's/[^a-z0-9_-][^a-z0-9_-]*/-/g' -e 's/^[-_]*//' | cut -c1-64 | LC_ALL=C sed -e 's/-*$//')"
     nm="${nm:-read}"
+    # a name that is not its own slug gets the checksum of the name: two names never share a file
+    [ "$nm" = "$mn" ] || nm="$nm-$(printf '%s' "$mn" | cksum | cut -d' ' -f1)"
     ld="$rd/$mon"
     for x in "$rd" "$ld"; do
         if [ -L "$x" ]; then PROBE_SAVED_EV="$x is a link: a read is never written through it"; return 1; fi
@@ -525,7 +531,7 @@ probe_save() {
         [ ! -L "$x" ] || { PROBE_SAVED_EV="$x is a link: a read is never written through it"; return 1; }
     done
     f="$ld/$nm.txt"
-    tmp="$(mktemp "$ld/.$nm.XXXXXX.tmp")" || { PROBE_SAVED_EV="no temporary file in $ld"; return 1; }
+    tmp="$(mktemp "$ld/.$nm.tmp.XXXXXX")" || { PROBE_SAVED_EV="no temporary file in $ld"; return 1; }
     printf '%s\n' "$2" | probe_mask >"$tmp" || { rm -f "$tmp"; PROBE_SAVED_EV="the read could not be written to $ld"; return 1; }
     all="$(wc -c <"$tmp" | tr -d ' ')"
     if [ "$all" -gt "$PROBE_SAVE_FILE_MAX" ]; then
@@ -535,14 +541,15 @@ probe_save() {
     if [ -L "$f" ]; then rm -f "$f"
     elif [ -f "$f" ]; then mv -f "$f" "$ld/$nm.1.txt"; fi
     mv -f "$tmp" "$f" || { rm -f "$tmp"; PROBE_SAVED_EV="the read could not be moved to $f"; return 1; }
-    # the folder cap: the oldest regular files go first, never the new one
+    # the folder cap: the oldest regular files go first, hidden ones too (a temporary file a killed
+    # run left behind), never the new one
     total="$(find "$ld" -type f -exec wc -c {} + 2>/dev/null | awk '$2 != "total" {s += $1} END {printf "%d", s}')"
     while [ "${total:-0}" -gt "$PROBE_SAVE_DIR_MAX" ]; do
         old=""
         while IFS= read -r x; do
             [ -f "$ld/$x" ] && [ ! -L "$ld/$x" ] && [ "$ld/$x" != "$f" ] || continue
             old="$ld/$x"; break
-        done < <(ls -1tr "$ld" 2>/dev/null)
+        done < <(ls -1Atr "$ld" 2>/dev/null)
         [ -n "$old" ] || break
         total=$((total - $(wc -c <"$old" | tr -d ' ')))
         rm -f "$old"
