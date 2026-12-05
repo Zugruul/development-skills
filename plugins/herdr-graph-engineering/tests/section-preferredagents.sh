@@ -138,6 +138,15 @@ run_md="$(sed -n '/Ask which kind runs it/,/On `GUARD brief`/p' "$PLUGIN/referen
 check "running.md: the remember call carries the lane" "--remember <kind> --repo <repo> --lane <lane>" "$run_md"
 check "running.md: the final pick carries the lane" "--kind <kind> --repo <repo> --lane <lane>" "$run_md"
 check "running.md: the replacement list carries the lane" "--without <the failed kind> --repo <repo> --lane <lane>" "$(cat "$PLUGIN/references/running.md")"
+# review round 2: the browser replacement list (another kind for a blocked browser node)
+out="$(kind --role browser-validator --repo "$PA_REPO" --lane sx --list)"
+check "browser list with the lane: offers the lane's kind" "CANDIDATE claude" "$out"
+check_absent "browser list with the lane: not the session's kind" "CANDIDATE codex" "$out"
+check "running.md: the browser replacement list carries the lane" "kind.sh --role browser-validator --repo R --lane L --list" "$(sed -n '/^## Browser check/,/^## /p' "$PLUGIN/references/running.md")"
+check "agents.md: the list call carries the repository and lane" "kind.sh --role R --repo <repo> --lane <lane> --list" "$(cat "$PLUGIN/docs/agents.md")"
+# the class: every documented kind.sh call that picks or lists a kind carries --lane
+pa_unscoped="$(grep -rhoE '`kind\.sh --role [^`]*`' "$PLUGIN/references" "$PLUGIN/docs" "$PLUGIN/skills" "$PLUGIN/README.md" 2>/dev/null | grep -E -- '--(list|kind|remember)' | grep -v -- '--lane' || true)"
+check_eq "every documented kind.sh pick or list carries --lane" "" "$pa_unscoped"
 pset clear --repo "$PA_REPO" --lane sx >/dev/null
 pset clear >/dev/null
 pset "claude; hotfix lanes: codex" >/dev/null
