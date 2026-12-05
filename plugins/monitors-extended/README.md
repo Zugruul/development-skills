@@ -92,6 +92,26 @@ approvals: []
 
 Re-raise bars: a routed finding is raised again only when its value passes the last raised value plus the preset's bar, never for small rises.
 
+## Ingest presets
+
+Ingest presets feed an ingest lane of herdr-graph-engineering (its `references/ingest.md` and its skill `herdr-graph-engineering:ingest`): a persistent lane that keeps a buffer of upcoming items from one source and feeds the orchestrator a regular lane for the next item when ongoing work runs out.
+
+| Preset | Source | Scope | Query | Environment |
+| --- | --- | --- | --- | --- |
+| `plugin-ingest-github-issues` | open GitHub issues through `gh issue list` | `OWNER/REPO` | a gh search, like `is:open label:bug` | `gh auth login` |
+| `plugin-ingest-jira` | open Jira Cloud issues through the REST search; an epic prints one line with its children | `project KEY` or `epic KEY-N` | JQL added with AND | `JIRA_SITE`, `JIRA_EMAIL`, `JIRA_API_TOKEN` |
+| `plugin-ingest-clickup` | open ClickUp tasks of one list | `list ID` | extra list API parameters, like `tags[]=agent` | `CLICKUP_TOKEN` |
+| `plugin-ingest-command` | any command that prints one JSON item a line | free text | free text | what the command needs |
+
+`bash scripts/preset.sh ingest-render NAME --scope S [--query Q] [--instance I] [--lane L] [--set KEY=VALUE]...` prints one JSON object. Its `new` array holds the arguments of `ingest.sh new`; the orchestrator adds `--repo` and the approved `--gate`. Its `env` names the variables the adapter reads, and `requires` the tools.
+
+- The rendered command holds no value of the user: it reads `INGEST_SCOPE`, `INGEST_QUERY` and `INGEST_LIMIT` at run time, so no value is ever run as code.
+- Credentials come from the environment or a connector, never from a file. A value that looks like a token, key or password is refused.
+- Ids are qualified and lowercase where the source ignores case: `github:owner/repo#905`, `jira:<site>:PAY-131`, `clickup:<list>:<task>`.
+- Priority is a number, lowest first: a GitHub label `P1` or `priority:1`, the Jira priority id, the ClickUp priority (1 urgent to 4 low).
+- `writeback` stays off: nothing is posted upstream.
+- Your own ingest presets go in `<repo>/.herdr-graph/ingest-presets/` or `${XDG_CONFIG_HOME:-~/.config}/herdr-graph/ingest-presets/`: `name`, `summary`, `source`, `scope`, `scope_pattern` (an extended regular expression), `query`, `requires`, `env` and `command`.
+
 ## Clients
 
 | | Claude Code | Codex | OpenCode |
@@ -104,10 +124,11 @@ Re-raise bars: a routed finding is raised again only when its value passes the l
 
 The plugin has no hooks, so it has no OpenCode plugin. When herdr-graph-engineering is missing, `list` and `show` still work; `start` prints the install command and stops.
 
-**Tested**: `tests/run-tests.sh` (hermetic: scratch HOME and XDG folders, a stub `ps`, stub tools and fixture `/proc` and `/sys` files for `monitor-system-metrics`; `HERDR_PRESET_TOOL_PATH` and `HERDR_PRESET_ROOT` point its tool and file lookups at them) and the repository's `.github/tests` section, which runs every rendered read through `monitor.sh guard` and each probes file whole through `monitor.sh probe` on a scratch monitor lane with a stub `herdr`. Not run: a real start from Claude Code, Codex or OpenCode.
+**Tested**: `tests/run-tests.sh` (hermetic: scratch HOME and XDG folders, a stub `ps`, stub tools and fixture `/proc` and `/sys` files for `monitor-system-metrics`; stub `gh` and `curl` for the ingest adapters, no network; `HERDR_PRESET_TOOL_PATH` and `HERDR_PRESET_ROOT` point its tool and file lookups at them) and the repository's `.github/tests` section, which runs every rendered read through `monitor.sh guard` and each probes file whole through `monitor.sh probe` on a scratch monitor lane with a stub `herdr`. Not run: a real start from Claude Code, Codex or OpenCode.
 
 ## Scripts
 
 | Script | What it does |
 | --- | --- |
 | `scripts/preset.sh list\|show\|check\|render` | Finds presets (repo, user, plugin), checks the schema, checks the options and renders the start request as JSON. Bash 3.2, `jq`, `yq`, `git`. |
+| `scripts/preset.sh ingest-list\|ingest-show\|ingest-render` | The same for the ingest presets: renders the arguments of `ingest.sh new`. |

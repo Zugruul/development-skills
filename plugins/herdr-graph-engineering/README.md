@@ -142,7 +142,8 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Push a monitor's numbers to a data stream | `bash scripts/monitor.sh push --monitor <lane> --stream <name> --value <n>` |
 | List a monitor's data streams | `bash scripts/monitor.sh streams --monitor <lane>` |
 | Feed work from a source as ongoing work runs out (an ingest lane) | `bash scripts/ingest.sh new --source <slug> --scope <scope> --command <adapter> --gate <approved gate>` ([Ingest lanes](references/ingest.md)) |
-| See an ingest lane's buffer, or start, skip or stop | `bash scripts/ingest.sh status\|items\|start\|skip\|stop --lane <lane>` |
+| See an ingest lane's buffer, or start, skip, stop or close | `bash scripts/ingest.sh status\|items\|start\|skip\|stop\|close --lane <lane>`, or `/herdr-graph-engineering:ingest` |
+| Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |
 
 ## Stop the engine timer
 

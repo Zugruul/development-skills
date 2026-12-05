@@ -51,4 +51,8 @@ bash "../../scripts/preset.sh" show NAME --repo "$(git rev-parse --show-toplevel
 | `plugin-perf` | host and process performance of the processes you name: CPU, RSS, counts, load, memory, disk growth | `interval` 5m, `process_regex`, `all_users`, `cpu_pct`, `rss_mb`, `disk_paths` |
 | `monitor-system-metrics` | host metrics on Linux, macOS, WSL (with its Windows host) and Windows: CPU, memory, disk per mount, load, temperatures; n/a where a platform has no such metric | `interval` 5m, `cpu_pct`, `mem_pct`, `disk_pct`, `temp_c`, `windows_host`; approvals for `sensors`, `vm_stat`, `pmset` and the `powershell.exe` reads, only for the tools that are installed |
 
+## Ingest presets
+
+This plugin also holds ingest presets for the ingest lanes of herdr-graph-engineering: `plugin-ingest-github-issues`, `plugin-ingest-jira`, `plugin-ingest-clickup` and `plugin-ingest-command` (`bash "../../scripts/preset.sh" ingest-list`). They start through `herdr-graph-engineering:ingest` (OpenCode: `ingest`), never through `start` here: that skill renders one with `preset.sh ingest-render` and asks the user once.
+
 Every option, its type and its default: `preset.sh show NAME`. A user adds a preset with a file in `<repo>/.herdr-graph/monitor-presets/` (the team's) or `${XDG_CONFIG_HOME:-~/.config}/herdr-graph/monitor-presets/` (their own); the README of this plugin gives the schema.

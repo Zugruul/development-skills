@@ -87,7 +87,7 @@ Each line is one item. `id` and `title` are required; a line without them is ign
 
 Print every open item that matches the query. An item in the buffer that a fetch does not print is dropped ("no longer matches the query"). A command that exits nonzero, or prints lines but no valid item, is a failed fetch; the buffer stays as it is.
 
-The presets of PR "ingest-sources" render this command for GitHub (`gh`), Jira and ClickUp. `plugin-ingest-command` takes the command as written.
+The `monitors-extended` plugin renders this command for GitHub (`gh`), Jira and ClickUp: `preset.sh ingest-render NAME --scope S [--query Q]`, with the arguments of `ingest.sh new` in its `new` array. `plugin-ingest-command` takes the command as written. The skill `ingest` (`skills/ingest/SKILL.md`) walks the user through a start.
 
 ### The item shape
 
@@ -143,6 +143,7 @@ Starting an item queues a regular lane: `lane.sh new --queued --after slot --bra
 | `ingest.sh skip --lane L --item ID --reason WHY` | Archives a buffered item as skipped, and withdraws its proposal. |
 | `ingest.sh fetch --lane L` | Fetches now. |
 | `ingest.sh stop --lane L` | Moves the lane to DONE and withdraws its open proposal. Its files stay. |
+| `ingest.sh close --lane L --yes` | The user's close (the panel's x, after a yes): stops an open lane, then `engine.sh close`. Its files stay. |
 | `ingest.sh status --lane L [--json]`, `items --lane L [--stage S]`, `list` | Read only. |
 
 Answering the proposal question works the same: `lane.sh answer --lane L --id N --text start`, or `--text "skip: why"`. Under AFK a proposal is never answered by the orchestrator: it waits for the user.
@@ -155,7 +156,7 @@ A failed fetch never stops the lane. `status.json` holds `error {text, fails, si
 
 `view.json` gives each ingest lane `.ingest` from its `status.json`: `source`, `preset`, `instance`, `scope`, `query`, `mode`, `stopped`, `buffer {count, size, refill_below}`, `today` (items consumed today, UTC day), `fed [{lane, id}]`, `proposal {id, title, question}`, `last_fetch`, `next_fetch`, `error`. Each lane it fed gets `.ingest_from {lane, id}`. `view-panel.json` keeps both.
 
-Until the panel's INGESTION section exists (PR "ingest-panel"), an ingest lane shows in the MONITORING section, and a proposal shows the lane under NEEDS YOU.
+The panel shows each MONITORING ingest lane in its own INGESTION section, right under MONITORING, grouped by source (`github`, `jira`, `clickup`, then custom slugs, each with its count). Columns: name, buffer fill (amber below `refill-below`, red while the fetch fails), items consumed today, the lane it fed (or "1 waits in NEEDS"), the last fetch (`!` after it when it failed); then `[stop]` and `x`. A scope line is always shown, and a red error line while the fetch fails. Enter unfolds the source, the mode, the buffer, the next fetch and the lanes it fed. Keys: `s` starts the next item (`ingest.sh start`), `S` stops (`ingest.sh stop`), `x` closes after a yes (`ingest.sh close --yes`). A proposal shows the ingest lane under NEEDS YOU; a fed lane shows "⇠ from L · id".
 
 ## Clients
 

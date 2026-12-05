@@ -226,6 +226,7 @@ Scripts decide what is ready and record results in one lane file per lane. The o
 | `feedback-loop` | While on (off by default), lanes' lessons become improvement pull requests, never with task details |
 | `session-monitor` | While on (off by default), one monitor lane per orchestrator session watches every open lane and the host health |
 | `preferred-agents` | Limits which agent kinds run which scenario (`claude only`, `claude except review`, `claude; review: codex`); every installed kind by default |
+| `ingest` | Starts, shows, steers and stops ingest lanes: a buffer of items from GitHub, Jira, ClickUp or any command feeds a lane when work runs out; each item waits for you by default |
 
 ### monitors-extended
 
@@ -239,6 +240,16 @@ Ready-made monitor lanes for the `monitor` pattern of herdr-graph-engineering. A
 | `monitor-system-metrics` | host CPU, memory, disk per mount, load and temperatures on Linux, macOS, WSL (with its Windows host) and Windows; n/a where a platform has no such metric |
 
 Add your own preset in `.herdr-graph/monitor-presets/` of a repository, or in `~/.config/herdr-graph/monitor-presets/`. See [monitors-extended](plugins/monitors-extended/README.md).
+
+It also holds the ingest presets for the ingest lanes of herdr-graph-engineering (skill `ingest`):
+
+| Preset | Source | Scope | Query | Environment |
+| --- | --- | --- | --- | --- |
+| `plugin-ingest-github-issues` | open GitHub issues through `gh issue list` | `OWNER/REPO` | a gh search, like `is:open label:bug` | `gh auth login` |
+| `plugin-ingest-jira` | open Jira Cloud issues through the REST search; an epic prints one line with its children | `project KEY` or `epic KEY-N` | JQL added with AND | `JIRA_SITE`, `JIRA_EMAIL`, `JIRA_API_TOKEN` |
+| `plugin-ingest-clickup` | open ClickUp tasks of one list | `list ID` | extra list API parameters, like `tags[]=agent` | `CLICKUP_TOKEN` |
+| `plugin-ingest-command` | any command that prints one JSON item a line | free text | free text | what the command needs |
+
 
 | Skill | Purpose |
 | --- | --- |
