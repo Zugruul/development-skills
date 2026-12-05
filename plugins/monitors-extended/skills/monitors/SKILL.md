@@ -1,6 +1,6 @@
 ---
 name: monitors
-description: Ready-made monitor lanes for herdr-graph-engineering - plugin-health (the engine), plugin-panel-truth (the graph panel against its state), plugin-perf (host and process performance) and monitor-system-metrics (host CPU, memory, disk, load and temperatures on Linux, macOS, WSL and Windows). Lists the presets, shows one, and starts one with options. Use for '/monitors-extended:monitors', 'list the monitor presets', 'start the plugin-perf monitor', 'watch engine health', 'check the panel against the state', 'watch the system metrics'. Requires herdr-graph-engineering, jq, yq and git.
+description: Ready-made monitor lanes for herdr-graph-engineering - plugin-health (the engine), plugin-panel-truth (the graph panel against its state), plugin-perf (host and process performance), monitor-system-metrics (host CPU, memory, disk, load and temperatures on Linux, macOS, WSL and Windows) and monitor-system-logs (system log errors and critical events on Linux, macOS, WSL and Windows, with any filter and an investigate window). Lists the presets, shows one, and starts one with options. Use for '/monitors-extended:monitors', 'list the monitor presets', 'start the plugin-perf monitor', 'watch engine health', 'check the panel against the state', 'watch the system metrics', 'watch the system logs', 'the app crashed around 14:05, look at the logs'. Requires herdr-graph-engineering, jq, yq and git.
 ---
 
 # Monitor presets
@@ -42,6 +42,15 @@ bash "../../scripts/preset.sh" show NAME --repo "$(git rev-parse --show-toplevel
 7. **Not the orchestrator chat.** Write the rendered JSON to a request file in the system temporary folder (`${TMPDIR:-/tmp}/monitor-preset-LANE.json`). Tell the user to start the orchestrator (`/herdr-graph-engineering:orchestrate`) and to give it that request file.
 8. **Approvals.** The orchestrator asks the user for each command in `approvals` and stores the user's words with `monitor.sh allow --cmd "COMMAND" --words "THEIR WORDS"` (for example `panel:`). This plugin never stores an approval itself. An unapproved probe has state `needs-approval` and does not stop the other probes.
 
+## Investigate with monitor-system-logs
+
+When the user has a problem (an app or the system crashed, a service failed), `start monitor-system-logs` takes the problem window and a focus:
+
+- `since` and `to`: the window. ISO-8601 UTC, a time before now (`-2h`), or today's local `HH:MM`. Turn the user's words into these: "the app crashed around 14:05" gives `since=13:50 to=14:20`. A `to` given as `HH:MM` stays today, also when it is later than now; `since` is always in the past (an ISO `since` later than now is refused). An empty `to` reads up to a day after the start.
+- The focus: `provider` (a systemd unit or syslog identifier on Linux, a subsystem or process on macOS, a Windows provider), `text` (a regex the message matches, case ignored), `event_id` (Windows), `channel` (Windows log names), `level` (default `error`: error and critical).
+
+For example: `start monitor-system-logs since=13:50 to=14:20 provider=app.service text=crash`. On Windows or WSL: `start monitor-system-logs since=-1h provider="Application Error" event_id=1000`. The first check reads that window once (the `-investigate` probes) and pushes it: the events to the log stream and a counts table by provider and level, with a short summary. Then the lane keeps monitoring with the same focused filter. Without `since` the lane only monitors, with the default of error and critical events. Each reader needs the user's approval once (step 8); a log that cannot be read gives `n/a: <why>`.
+
 ## The presets
 
 | Preset | Watches | Main options |
@@ -50,5 +59,6 @@ bash "../../scripts/preset.sh" show NAME --repo "$(git rev-parse --show-toplevel
 | `plugin-panel-truth` | the graph panel's screen against `view.json`: every open lane once, in the right group, true counts, a fresh view | `interval` 30m, `view_max_min`; approval `panel:` |
 | `plugin-perf` | host and process performance of the processes you name: CPU, RSS, counts, load, memory, disk growth | `interval` 5m, `process_regex`, `all_users`, `cpu_pct`, `rss_mb`, `disk_paths` |
 | `monitor-system-metrics` | host metrics on Linux, macOS, WSL (with its Windows host) and Windows: CPU, memory, disk per mount, load, temperatures; n/a where a platform has no such metric | `interval` 5m, `cpu_pct`, `mem_pct`, `disk_pct`, `temp_c`, `windows_host`; approvals for `sensors`, `vm_stat`, `pmset` and the `powershell.exe` reads, only for the tools that are installed |
+| `monitor-system-logs` | system logs: journald or syslog (Linux), the unified log (macOS), the Windows Event Log (WSL host, Windows); errors and critical events by default; an investigate window | `interval` 5m, `level`, `channel`, `provider`, `event_id`, `text`, `since`, `to`, `max_events`, `windows_host`; approvals for `journalctl`, `log` and the `powershell.exe` reads |
 
 Every option, its type and its default: `preset.sh show NAME`. A user adds a preset with a file in `<repo>/.herdr-graph/monitor-presets/` (the team's) or `${XDG_CONFIG_HOME:-~/.config}/herdr-graph/monitor-presets/` (their own); the README of this plugin gives the schema.
