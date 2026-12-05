@@ -71,3 +71,61 @@ test('PTY: --data shows the tabs and the streams, sets its title, and takes Tab,
     rmSync(common, {recursive: true, force: true});
   }
 });
+
+test('PTY: a line stream on disk is drawn as a chart, and a new point redraws it (slice S3)', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
+  const common = mkdtempSync(join(tmpdir(), 'pty-chart-'));
+  const dir = join(common, 'herdr-graph', 'streams', 'lanes', 'mon', 's', 'lat');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(join(dir, 'meta.json'), JSON.stringify({t: 'meta', v: 1, kind: 'line', title: 'Latency', unit: 'ms', created: T0}));
+  appendFileSync(join(dir, 'active.jsonl'), Array.from({length: 40}, (_, i) => `${JSON.stringify({t: 'pt', ts: T0 + i * 5000, s: 'p95', y: 100 + (i % 9) * 10})}\n`).join(''));
+  const env = `XDG_STATE_HOME=${PTY_STATE} DATA_REPO=${common} DATA_LANE=mon`;
+  const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec env ${env} node ${BUNDLE} --data --no-mouse`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
+  let out = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (d: string) => { out += d; });
+  const screen = (): string[] => { const s = new Screen(ROWS, COLS); s.write(out); return s.lines(); };
+  const until = async (ok: (lines: string[]) => boolean): Promise<string[]> => {
+    for (let i = 0; i < 60; i++) {
+      const lines = screen();
+      if (ok(lines)) return lines;
+      await sleep(100);
+    }
+    return screen();
+  };
+  try {
+    let lines = await until((l) => l.some((x) => /┤/.test(x)));
+    assert.ok(lines.some((x) => /Latency \(ms\)/.test(x)), `the chart card:\n${lines.join('\n')}`);
+    assert.ok(lines.some((x) => /180\.0/.test(x)), `the y labels:\n${lines.join('\n')}`);
+    appendFileSync(join(dir, 'active.jsonl'), `${JSON.stringify({t: 'pt', ts: T0 + 41 * 5000, s: 'p95', y: 777})}\n`);
+    lines = await until((l) => l.some((x) => /777\.0/.test(x)));
+    assert.ok(lines.some((x) => /777\.0/.test(x)), `a new point redraws the chart:\n${lines.join('\n')}`);
+  } finally {
+    child.stdin.write('\x03');
+    await sleep(100);
+    child.kill('SIGKILL');
+    rmSync(common, {recursive: true, force: true});
+  }
+});
+
+test('PTY: --data --mock-streams draws every chart kind from a fixture, without a repository', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
+  const child = spawn('script', ['-qfc', `stty cols 140 rows 80; exec env XDG_STATE_HOME=${PTY_STATE} node ${BUNDLE} --data --mock-streams --no-mouse`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
+  let out = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (d: string) => { out += d; });
+  const screen = (): string[] => { const s = new Screen(80, 140); s.write(out); return s.lines(); };
+  try {
+    let lines: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      lines = screen();
+      if (lines.some((x) => /┤/.test(x)) && lines.some((x) => /[⠁-⣿]/.test(x))) break;
+      await sleep(100);
+    }
+    assert.ok(lines.some((x) => /┤/.test(x)), `an asciichart line:\n${lines.join('\n')}`);
+    assert.ok(lines.some((x) => /[⠁-⣿]/.test(x)), `braille dots:\n${lines.join('\n')}`);
+    assert.ok(lines.some((x) => /[▁▂▃▄▅▆▇]/.test(x)), `a spark:\n${lines.join('\n')}`);
+  } finally {
+    child.stdin.write('\x03');
+    await sleep(100);
+    child.kill('SIGKILL');
+  }
+});
