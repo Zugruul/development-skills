@@ -97,7 +97,7 @@ for tp in "$SM_TOOLS" "$SM_NONE"; do
         check "render ($l): the brief says n/a never fails the check" "n/a: " "$(jq -r '.idea' <<<"$j")"
         # every n/a read has no parse and no test
         check_rc "render ($l): an n/a read has no parse and no test" 0 \
-            "$(sm_probes "$j" | jq '[.[] | select((.read | contains("print \"n/a: ")) and (.parse != null or .test != null))] | length')"
+            "$(sm_probes "$j" | jq '[.[] | select((.read | startswith("cmd: awk \u0027BEGIN {print \"n/a: ")) and (.parse != null or .test != null))] | length')"
         # every approval is the exact read of a rendered probe
         while IFS= read -r a; do
             [ -n "$a" ] || continue
@@ -136,6 +136,8 @@ r="$(sm_read "$j" sensors)"
 check "missing tool: sensors renders an n/a read" "cmd: awk 'BEGIN {print \"n/a: sensors is not installed\"}'" "$r"
 check "missing tool: the n/a read prints n/a and exits 0" "n/a: sensors is not installed|0" "$(sm_run "$r")|$?"
 check "missing tool: no approval for a tool that is not there" "[]" "$(jq -c '.approvals' <<<"$j")"
+SM_NOTEMP="$SM_TMP/notemp" && mkdir -p "$SM_NOTEMP/sys/class/hwmon/hwmon0" && printf 'AC1\n' >"$SM_NOTEMP/sys/class/hwmon/hwmon0/name"
+check "no temperature: a chip with a name and no temperature file gives n/a" "n/a: the thermal files hold no temperature" "$(sm_run "$(sm_read "$(sm "$SM_NONE" "$SM_NOTEMP" render "$SM" --os linux)" temps)")"
 r="$(sm_read "$j" temps)"
 check "no file: temps renders an n/a read" "n/a: no file matches" "$r"
 check "no file: the n/a read runs" "n/a: no file matches" "$(sm_run "$r")"

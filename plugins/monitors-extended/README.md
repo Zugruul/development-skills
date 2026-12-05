@@ -1,12 +1,13 @@
 # monitors-extended
 
-Ready-made monitor lanes for the `monitor` pattern of `herdr-graph-engineering`. A **preset** holds a monitor lane's targets, interval, until, probes, checks, finding rules and data streams. The first three presets:
+Ready-made monitor lanes for the `monitor` pattern of `herdr-graph-engineering`. A **preset** holds a monitor lane's targets, interval, until, probes, checks, finding rules and data streams. The presets:
 
 | Preset | Watches | Default interval |
 | --- | --- | --- |
 | `health` | the herdr-graph engine of this repository: one loop, top-level ticks, the tick lock, the view age, load, orphans, zombies, the graph panel's memory | 15m |
 | `panel-truth` | the graph panel's screen against `view.json`: every open lane once, in the right group, true counts, a fresh view | 30m |
 | `perf` | host and process performance of the processes you name: CPU, RSS, process counts, load, memory, zombies, disk growth | 5m |
+| `monitor-system-metrics` | host metrics on Linux, macOS, WSL (the Linux VM and its Windows host) and Windows (Git Bash): CPU, memory, disk per mount, load, temperatures; n/a where a platform has no such metric | 5m |
 
 The plugin never copies the monitor pattern, its role or `monitor.sh`, and never calls a script of herdr-graph-engineering by path. Its skill renders a preset into a start request, and the orchestrator (`herdr-graph-engineering:orchestrate`) starts the lane with its own scripts. Every read still passes the read-only guard of `monitor.sh`.
 
@@ -31,6 +32,8 @@ Nothing is tied to one machine: paths, the user name, the OS and the CPU count a
 
 `perf` notes: `all_users=true` reads every user's processes (`ps -e`); the default is the user who runs the lane. The own-line filter (`grep -v -e grep -e 'bash -c'`) also hides a watched process whose own command line starts with `bash -c`. On macOS the memory probe reads `vm_stat` only with `macos_mem=true` and the user's approval.
 
+`monitor-system-metrics` notes: the OS variant is found at render time (`--os linux|macos|wsl|windows` sets it). A metric that cannot be read gives `n/a: <why>` and never fails the check: a tool that is not installed renders its probe as a read that prints that line, and so do temperature files that do not exist. Render again after you install a tool. The reads that need your approval once: `sensors` (Linux), `vm_stat` and `pmset -g therm` (macOS), and the four `powershell.exe` CIM reads of the Windows host (WSL and Windows; `windows_host=false` drops them). CPU on Linux is the change of `/proc/stat` since the last check, so the first check gives `n/a: first sample`. macOS gives no temperature without root: `powermetrics` needs sudo and is skipped, and `pmset -g therm` gives the thermal warning levels. `MSAcpi_ThermalZoneTemperature` answers on most Windows hosts only to an administrator: n/a then. `wmic` is not used: current Windows releases remove it.
+
 ## Add your own preset
 
 Put a file `NAME.yaml` in one of these folders. The first match wins:
@@ -47,12 +50,12 @@ Put a file `NAME.yaml` in one of these folders. The first match wins:
 | `summary` | one line for `list` |
 | `options` | `key`, `default`, `type`, `help` |
 | `targets` | one or more `cmd:` reads, with no `;` (the monitor splits targets on it) |
-| `probes` | the monitor probe format (`name`, `read`, `parse`, `test`, `stage`, `every`, `limit`), plus `os: linux` or `os: macos` for a variant, `when: BOOL-OPTION` and `each: PATH-LIST-OPTION` (with `{n}` and `{path}`) |
+| `probes` | the monitor probe format (`name`, `read`, `parse`, `test`, `stage`, `every`, `limit`), plus `os` for a variant (`linux`, `macos`, `wsl`, `windows`, or a list; `linux` is kept on `wsl` too), `when: BOOL-OPTION`, `each: PATH-LIST-OPTION` (with `{n}` and `{path}`), `requires: [TOOL, ...]` (a tool that is not installed renders the probe as `n/a: TOOL is not installed`), `files: "GLOB ..."` (the readable files found at render time fill `{files}`, single-quoted; none gives `n/a: no file matches ...`) and `approve: true` (the rendered read joins `approvals`) |
 | `checks`, `findings` | the text the monitor agent follows at each check, and the finding rules in general words |
 | `streams` | `id`, `kind`, `title`, `unit`, `from`: the data streams the agent pushes (`monitor.sh push`) |
 | `approvals` | reads that need the user's approval once, as exact commands (a string, or `cmd` with `os` and `when`) |
 
-Placeholders in braces are filled at render time: `{user}`, `{gcd}` (the git common dir), `{repo}`, `{ps}` (`-u USER`, or `-e` with `all_users=true`) and every option key. Write a path placeholder inside single quotes (`'{gcd}/herdr-graph'`), so a path with a space stays one word. render refuses a repository path with a quote, a backslash or a control character.
+Placeholders in braces are filled at render time: `{user}`, `{gcd}` (the git common dir), `{repo}`, `{ps}` (`-u USER`, or `-e` with `all_users=true`), `{files}` (with `files:`) and every option key. Write a path placeholder inside single quotes (`'{gcd}/herdr-graph'`), so a path with a space stays one word. render refuses a repository path with a quote, a backslash or a control character.
 
 ```yaml
 name: disk
@@ -97,7 +100,7 @@ Re-raise bars: a routed finding is raised again only when its value passes the l
 
 The plugin has no hooks, so it has no OpenCode plugin. When herdr-graph-engineering is missing, `list` and `show` still work; `start` prints the install command and stops.
 
-**Tested**: `tests/run-tests.sh` (hermetic: scratch HOME and XDG folders, a stub `ps`) and the repository's `.github/tests` section, which runs every rendered read through `monitor.sh guard` and each probes file whole through `monitor.sh probe` on a scratch monitor lane with a stub `herdr`. Not run: a real start from Claude Code, Codex or OpenCode.
+**Tested**: `tests/run-tests.sh` (hermetic: scratch HOME and XDG folders, a stub `ps`, stub tools and fixture `/proc` and `/sys` files for `monitor-system-metrics`; `HERDR_PRESET_TOOL_PATH` and `HERDR_PRESET_ROOT` point its tool and file lookups at them) and the repository's `.github/tests` section, which runs every rendered read through `monitor.sh guard` and each probes file whole through `monitor.sh probe` on a scratch monitor lane with a stub `herdr`. Not run: a real start from Claude Code, Codex or OpenCode.
 
 ## Scripts
 

@@ -1,6 +1,6 @@
 ---
 name: monitors
-description: Ready-made monitor lanes for herdr-graph-engineering - health (the engine), panel-truth (the graph panel against its state) and perf (host and process performance). Lists the presets, shows one, and starts one with options. Use for '/monitors-extended:monitors', 'list the monitor presets', 'start the perf monitor', 'watch engine health', 'check the panel against the state'. Requires herdr-graph-engineering, jq, yq and git.
+description: Ready-made monitor lanes for herdr-graph-engineering - health (the engine), panel-truth (the graph panel against its state) and perf (host and process performance), and monitor-system-metrics (host CPU, memory, disk, load and temperatures on Linux, macOS, WSL and Windows). Lists the presets, shows one, and starts one with options. Use for '/monitors-extended:monitors', 'list the monitor presets', 'start the perf monitor', 'watch engine health', 'check the panel against the state', 'watch the system metrics'. Requires herdr-graph-engineering, jq, yq and git.
 ---
 
 # Monitor presets
@@ -49,5 +49,6 @@ bash "../../scripts/preset.sh" show NAME --repo "$(git rev-parse --show-toplevel
 | `health` | the herdr-graph engine of this repository: one loop, top-level ticks, the tick lock, the view age, load, orphans, zombies, the panel's memory | `interval` 15m, `ticks_max`, `lock_max_s`, `panel_rss_mb`, `panel_rise_mb` |
 | `panel-truth` | the graph panel's screen against `view.json`: every open lane once, in the right group, true counts, a fresh view | `interval` 30m, `view_max_min`; approval `panel:` |
 | `perf` | host and process performance of the processes you name: CPU, RSS, counts, load, memory, disk growth | `interval` 5m, `process_regex`, `all_users`, `cpu_pct`, `rss_mb`, `disk_paths` |
+| `monitor-system-metrics` | host metrics on Linux, macOS, WSL (with its Windows host) and Windows: CPU, memory, disk per mount, load, temperatures; n/a where a platform has no such metric | `interval` 5m, `cpu_pct`, `mem_pct`, `disk_pct`, `temp_c`, `windows_host`; approvals for `sensors`, `vm_stat`, `pmset` and the `powershell.exe` reads, only for the tools that are installed |
 
 Every option, its type and its default: `preset.sh show NAME`. A user adds a preset with a file in `<repo>/.herdr-graph/monitor-presets/` (the team's) or `${XDG_CONFIG_HOME:-~/.config}/herdr-graph/monitor-presets/` (their own); the README of this plugin gives the schema.

@@ -18,9 +18,16 @@ for k in claude codex; do printf '#!/bin/sh\nexit 0\n' >"$X_BIN/$k"; chmod +x "$
 printf '#!/bin/sh\necho "              total        used        free"\necho "Mem:          15000        6000        9000"\n' >"$X_BIN/free"
 printf '#!/bin/sh\necho "10:00  up 1 day, load averages: 1.50 1.40 1.30"\n' >"$X_BIN/uptime"
 chmod +x "$X_BIN/free" "$X_BIN/uptime"
+# the tools the monitor-system-metrics reads need, found only here (HERDR_PRESET_TOOL_PATH), and the
+# files of its temperature glob (HERDR_PRESET_ROOT)
+mkdir -p "$X_TMP/tools" "$X_TMP/root/sys/class/thermal/thermal_zone0"
+for k in sensors vm_stat pmset powershell.exe; do printf '#!/bin/sh\necho 1\n' >"$X_TMP/tools/$k"; chmod +x "$X_TMP/tools/$k"; done
+printf 'acpitz\n' >"$X_TMP/root/sys/class/thermal/thermal_zone0/type"
+printf '42000\n' >"$X_TMP/root/sys/class/thermal/thermal_zone0/temp"
 X_ENV=(env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK HOME="$X_TMP/home" XDG_CONFIG_HOME="$X_TMP/config"
     XDG_STATE_HOME="$X_TMP/state" XDG_CACHE_HOME="$X_TMP/cache" PATH="$X_BIN:$X_HG/tests/fixtures/stub-herdr:$PATH"
-    HERDR_STUB_DIR="$X_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_PRESET_NOW=1796083200)
+    HERDR_STUB_DIR="$X_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_PRESET_NOW=1796083200
+    HERDR_PRESET_TOOL_PATH="$X_TMP/tools" HERDR_PRESET_ROOT="$X_TMP/root")
 xp() { (cd "$X_REPO" && "${X_ENV[@]}" bash "$X_ME/scripts/preset.sh" "$@"); }
 xh() { local s="$1"; shift; (cd "$X_REPO" && "${X_ENV[@]}" PS_STUB_FILE="$X_TMP/ps.tsv" bash "$X_HG/scripts/$s.sh" "$@"); }
 printf '{"agents": {}}' >"$X_TMP/state.json"
@@ -45,6 +52,10 @@ for os in linux macos; do
     x_guard "perf ($os, edges)" "$(xp render perf --os "$os" --set 'process_regex=a\b"c|x y' --set all_users=true --set interval=45m --set macos_mem=true --set "disk_paths=$X_TMP/a b")"
     x_guard "perf ($os, a regex that starts with -)" "$(xp render perf --os "$os" --set 'process_regex=-x')"
 done
+for os in linux macos wsl windows; do
+    x_guard "monitor-system-metrics ($os)" "$(xp render monitor-system-metrics --os "$os")"
+    x_guard "monitor-system-metrics ($os, edges)" "$(xp render monitor-system-metrics --os "$os" --set 'skip_fs=a\b"c|x y' --set interval=45m)"
+done
 
 # P4: each rendered probes file, whole, through monitor.sh probe on a scratch monitor lane, in a
 # repository and in one whose path holds a space; on a healthy process table no probe with a test fails
@@ -65,6 +76,7 @@ x_p4() { # REPO PRESET...
         case "$p" in
             health) args=(--set cpus=1000) ;;
             perf) args=(--set cpus=1000 --set "disk_paths=$X_TMP/a b") ;;
+            monitor-system-metrics) args=(--set cpus=1000 --set mem_pct=101) ;;
             *) args=() ;;
         esac
         j="$( (cd "$r" && "${X_ENV[@]}" bash "$X_ME/scripts/preset.sh" render "$p" --os linux ${args[@]+"${args[@]}"}) )"
@@ -108,11 +120,15 @@ x_p4() { # REPO PRESET...
             perf)
                 check "P4 perf: the disk probe runs" '"probe":"disk-1"' "$out"
                 check "P4 perf: procs-cpu lists the processes" "panel.mjs" "$(grep '"probe":"procs-cpu"' <<<"$out")" ;;
+            monitor-system-metrics)
+                check "P4 monitor-system-metrics: temps reads the thermal zone" "thermal_zone0 acpitz temp=42" "$(grep '"probe":"temps"' <<<"$out")"
+                check "P4 monitor-system-metrics: sensors waits for its approval" '"state":"needs-approval"' "$(grep '"probe":"sensors"' <<<"$out")"
+                check "P4 monitor-system-metrics: disk lists a mount with its used share" ' KB used of ' "$(grep '"probe":"disk"' <<<"$out")" ;;
         esac
     done
 }
 if [ "$(uname -s)" = Linux ]; then
-    x_p4 "$X_REPO" health panel-truth perf
+    x_p4 "$X_REPO" health panel-truth perf monitor-system-metrics
     X_SP="$X_TMP/my repo"
     git init -q -b main "$X_SP" && git -C "$X_SP" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
     x_p4 "$X_SP" health panel-truth
