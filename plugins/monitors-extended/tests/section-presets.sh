@@ -79,10 +79,10 @@ done
 
 j="$(pr render health --os linux)"
 check "health: the loop test" '"test":"== 1"' "$(probes_of "$j" | jq -c '.[] | select(.name == "engine-loops")')"
-check "health: the tick read filters this repository" "--repo $ME_TOP'" "$(read_of "$j" engine-ticks)"
+check "health: the tick read filters this repository" "index(\$0 \" \", \"--repo $ME_TOP \")" "$(read_of "$j" engine-ticks)"
 check "health: the tick lock read on Linux" "ls -la --time-style=+%s $ME_TOP/.git/herdr-graph | grep -E ' \\.tick\$'" "$(read_of "$j" tick-lock)"
 check "health: the reads use this user's processes" "ps -u $(id -un) " "$(read_of "$j" engine-loops)"
-check "health: the brief names the checks" "engine-ticks: top-level ticks of this repository, at most 3." "$(jq -r '.idea' <<<"$j")"
+check "health: the brief names the checks" "engine-ticks: top-level ticks of this repository and of the engine loop (a tick with no --repo), at most 3." "$(jq -r '.idea' <<<"$j")"
 check "health: the brief names the re-raise bar" "plus 50 MB" "$(jq -r '.idea' <<<"$j")"
 check "health: no approval on Linux" "[]" "$(jq -c '.approvals' <<<"$j")"
 j="$(pr render health --os macos)"
@@ -229,6 +229,8 @@ ps_table() { # READ -> the stub ps file
         printf '200\t1\tS\t00:05\t60.0\t0.2\t2000\tbash %s tick --repo %s --no-gh\n' "$ENG" "$ME_TOP"
         printf '201\t200\tS\t00:01\t0.0\t0.1\t800\tbash %s tick --repo %s --no-gh\n' "$ENG" "$ME_TOP"
         printf '300\t1\tS\t00:02\t2.0\t0.1\t700\tbash %s tick --repo /tmp/other\n' "$ENG"
+        printf '600\t1\tS\t00:01\t0.5\t0.1\t600\tbash %s tick --act\n' "$ENG"
+        printf '700\t1\tS\t00:01\t0.5\t0.1\t600\tbash %s tick --repo %s2\n' "$ENG" "$ME_TOP"
         printf '400\t1\tS\t02:00\t5.0\t1.0\t163016\tnode /opt/p/herdr-graph-engineering/panel/dist/panel.mjs\n'
         printf '401\t400\tS\t02:00\t0.0\t0.5\t9000\tnode /opt/p/herdr-graph-engineering/panel/dist/panel.mjs\n'
         printf '500\t100\tZ\t00:00\t0.0\t0.0\t0\t[sleep] <defunct>\n'
@@ -247,7 +249,7 @@ check "P1: engine-loops counts one loop (a child and own lines folded)" "1" "$(r
 t="$(jq -r '.inputs.targets' <<<"$jh")"
 check "P1: the health target counts one loop" "1" "$(run_read "${t#cmd: }")"
 r="$(read_of "$jh" engine-ticks)"
-check "P1: engine-ticks counts one tick of this repository" "1" "$(run_read "${r#cmd: }")"
+check "P1: engine-ticks counts the tick of this repository and the loop tick with no --repo, not a repository whose path only starts the same" "2" "$(run_read "${r#cmd: }")"
 for n in engine-loop-lines orphans panel-rss; do
     out="$(run_read "$(read_of "$jh" "$n" | sed 's/^cmd: //')")"
     check_absent "P1: $n lists no own bash -c line" "bash -c" "$out"
@@ -264,6 +266,6 @@ for n in procs-cpu procs-rss proc-counts; do
 done
 check "P1: procs-cpu sorts by CPU" "200 1 00:05 60.0" "$(run_read "$(read_of "$jp" procs-cpu | sed 's/^cmd: //')" | head -n 1)"
 check "P1: procs-rss sorts by RSS" "400 1 02:00 5.0 1.0 163016" "$(run_read "$(read_of "$jp" procs-rss | sed 's/^cmd: //')" | head -n 1)"
-check "P1: proc-counts counts by script name" "5 engine.sh" "$(run_read "$(read_of "$jp" proc-counts | sed 's/^cmd: //')")"
+check "P1: proc-counts counts by script name" "7 engine.sh" "$(run_read "$(read_of "$jp" proc-counts | sed 's/^cmd: //')")"
 
 rm -rf "${ME_TMP:?}"
