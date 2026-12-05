@@ -469,9 +469,11 @@ view_build() {
              elif $merged == null then []
              elif ($l.state // "") == "merged" then ["PR #\($merged.number) merged; the engine releases its agents, then the lane is done"]
              else [] end) as $merge_att
-          # a queued or paused lane runs nothing by design: never stuck
+          # a queued or paused lane runs nothing by design, and a landable or merged lane, or one with every
+          # node finished, has nothing left to run: never stuck
           | (if ($l | lstatus) == "open" and ($is_merged | not) and ($finished | not) and ($l.pattern // "") != "monitor"
-                and (($l.state // "") | IN("queued", "paused", "done", "closed") | not) and ($l.paused // null) == null
+                and (($l.state // "") | IN("queued", "paused", "landable", "merged", "done", "closed") | not) and ($l.paused // null) == null
+                and any($l.nodes[]?; (.status // "waiting") | IN("done", "skipped") | not)
              then stuck($l; $nodes) else "" end) as $stuck
           # a ready gate with no gate pane: the tick opens its tab, and says in a DO line when it cannot
           | (if ($l | lstatus) != "open" or ($l.paused // null) != null or $q != "" or ($l.gate_pane // "") != ""

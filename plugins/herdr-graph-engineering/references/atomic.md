@@ -43,7 +43,7 @@ Open ids are this round's ids that have no commit yet, without waived and duplic
 
 ### Review rounds
 
-The reviewer runs after `impl` and both gates passed: `kind.sh --role reviewer --not <the implementer's kind>`, the user picks the kind as usual. The same kind only when no other is available; the report then says `same-model`. Rounds go on until `pass`, within the retry budget.
+The reviewer runs after `impl` and both gates passed: `kind.sh --role reviewer --not <the implementer's kind> --repo <repo> --lane <lane>`, the user picks the kind as usual. The same kind only when no other is available; the report then says `same-model`. Rounds go on until `pass`, within the retry budget.
 
 | Finding class | Meaning | Verdict | Where it goes |
 | --- | --- | --- | --- |

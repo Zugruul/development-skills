@@ -8,15 +8,33 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 
 A role lists kinds in order of preference (`kind: [claude, codex, opencode]`). The orchestrator never picks a kind silently. Before each agent node:
 
-1. It runs `kind.sh --role R --list`.
+1. It runs `kind.sh --role R --repo <repo> --lane <lane> --list`. Every pick for the node carries the same `--repo` and `--lane`: they choose the `preferred-agents` scope.
 2. It asks you, and offers every kind that is installed. A kind is installed when `herdr agent start --help` supports it and its executable is on PATH.
 3. It puts the recommended kind first, with the reason.
 
 Rules for the choice:
 
-- For a reviewing role, the recommended kind is different from the implementer's kind (`--not`). The implementer's kind is still offered, marked same-model.
+- For a reviewing role, the recommended kind is different from the implementer's kind (`--not`). The implementer's kind is still offered, marked same-model. A pick of it runs only when you chose it (`--same-kind-ok`); the engine refuses a chosen or pinned same kind while another kind is allowed (`SAME KIND`).
 - You can make a choice **standing** for the session, for example "use opencode for reviews from now on". `kind.sh --remember` records it. Later lanes use it and do not ask, unless that kind is gone.
 - An agent can fail to start or to work, for example with an expired provider login or a dialog it cannot pass. Then you get every other installed kind (`--without` the failed one).
+
+### Preferred agents
+
+`/herdr-graph-engineering:preferred-agents` (the `preferred-agents` setting) limits which kinds run which scenario, for the session, one repository or one lane (the narrowest wins). By default every installed kind may run. Examples:
+
+| Command | Effect |
+| --- | --- |
+| `/herdr-graph-engineering:preferred-agents claude only` | every role claude |
+| `/herdr-graph-engineering:preferred-agents claude except review` | every role claude; a review any other installed kind |
+| `/herdr-graph-engineering:preferred-agents claude; review: codex` | every role claude; a review only codex |
+| `/herdr-graph-engineering:preferred-agents claude; second-opinion: any other` | every role claude; an AFK second opinion another kind |
+| `/herdr-graph-engineering:preferred-agents status` / `clear` | show it / every installed kind again |
+
+Scenarios are the role groups `impl`, `review`, `plan`, `investigate`, `monitor`, plus `second-opinion`, a role's exact name and `<lane type> lanes`. The full grammar is in the `settings` skill.
+
+- `kind.sh` obeys it for every pick: the list it offers, the recommended kind, `--kind`, the standing kind (`STANDING-UNAVAILABLE` outside it) and `--remember` (`NOT PREFERRED`). The engine passes the lane, so lane and lane-type entries apply; the orchestrator passes `--repo` and `--lane` to every call (list, remember, pick, replacement). It prints `PREFERRED <kinds> (<scope>, <entry>)`.
+- A kind in the list that is not installed is ignored with a `WARNING`. When no listed kind is installed, `kind.sh` says `NO KIND` and nothing starts: never a kind outside the list.
+- When the list leaves a review only the implementer's kind (for example `claude only`), a fresh agent of that kind runs the review, never the implementer's own agent. `kind.sh` prints `DIVERSITY-OFF` and the engine notes `kind diversity off` in the lane.
 
 Read roles (`investigator`, `reviewer`, `pr-reviewer`, `planner`) run in the normal mode of each kind. The read-only modes of the CLIs stop two things these roles must do:
 

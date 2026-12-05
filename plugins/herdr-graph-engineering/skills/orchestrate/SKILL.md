@@ -41,7 +41,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | `plan-view.sh question / open md\|html / answer / render` | the approval question and the plan's two views (section 3) |
 | `dispose.sh --lane L --repo R [--yes]` | dispose of a finished lane's agents: only on the user's yes (`--yes`), while auto-done is on, or under close-on-merge (the engine's own call) |
 | `merge.sh sweep --repo R`, `check / run --lane L --repo R` | the only way you ever merge: while auto-merge is on, or on the user's explicit word with `--bypass-checks` (running.md, "Merge on the user's word") |
-| `kind.sh --role R [--not KIND] [--without KIND] --list / --kind K / --remember K` | the installed kinds for a role (recommended first), the arguments for the chosen one, the session's standing choice |
+| `kind.sh --role R [--not KIND] [--without KIND] [--lane L] --list / --kind K / --remember K` | a role's installed kinds that `preferred-agents` allows (recommended first), the chosen one's arguments, the standing choice |
 | `gate.sh --lane L --node N --pane P --repo R --detach` | start a gate command in a visible tab; the tab records its own result, with no pager and no terminal on stdin |
 | `status.sh --text` | the picture of every lane, for reports; it also reads the live agents, so a lane whose agent finished, is blocked or is gone shows an attention line (and one that asks or is blocked shows under NEEDS YOU) before you record anything |
 | `check-pattern.sh --name P --repo R` | validate a pattern |
@@ -60,7 +60,7 @@ For every Herdr step use the `herdr` plugin's skills: `herdr:worktree`, `herdr:a
 
 `start.sh` (above) records your pane, name and scratch folder in the session file. Keep the session and lane files current as section "Keep state outside the chat" says.
 
-**Never ask whether the user is AFK** and never ask about auto-merge at the start: both are off until the user runs `/herdr-graph-engineering:afk` or `/herdr-graph-engineering:auto-merge`.
+**Never ask whether the user is AFK** or about auto-merge at the start: both stay off until the user runs their command.
 
 **Auto-compact.** This chat should compact at **40%** of its context. Check once per session: `bash "../../scripts/autocompact.sh" check`. The check writes nothing. On `OFF` or `UNKNOWN` ask once with AskUserQuestion: "Compact this chat at 40% of its context?", **Compact at 40% (Recommended)** first, then "Keep the default". Only the orchestrator asks it. A write follows only the user's own yes in this chat: run `herdr-graph-engineering:auto-compact on 40`. No answer, a timeout, a dismissed dialog or AFK keep the default and write nothing (AFK: do not ask). Record it as a standing answer (`session.sh add --list standing`). A standing answer only skips the question, never writes. Do not ask it after a compaction, nor when a standing answer holds it.
 
@@ -156,7 +156,7 @@ Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never sto
 1. Patterns and roles decide the shape; scripts decide what is ready and what was recorded; you route, start, check and relay.
 2. Never trust "done" from an agent: check the evidence, then record it.
 3. Retry only through `lane.sh retry`. At the limit, ask.
-4. Every question from an agent and every decision goes to the user at once, labelled with lane and node, TL;DR first (`running.md`, "Question dialogs"): a short question; the agent's exact words and what is checked or only claimed in the preview or details file. Record each ask you relay as you relay it, so it shows under NEEDS YOU: `lane.sh ask --lane L --node N --text "<the ask>"` on a lane you own; for any other agent `session.sh add --list needs --text "<lane>/<node> (<agent>) asks: <the ask>"`, removed with `session.sh del --list needs --id <n>` in the same step as the action. The only exceptions: a standing answer or approval they gave, and what the `settings` skill (`afk`) lets you decide while AFK is on, recorded with `decide.sh` before you act.
+4. Every question from an agent and every decision goes to the user at once, labelled with lane and node, TL;DR first (`running.md`, "Question dialogs"): a short question; the agent's exact words and what is checked or only claimed in the preview or details file. Record each ask you relay as you relay it, so it shows under NEEDS YOU: `lane.sh ask --lane L --node N --text "<the ask>"` on a lane you own; for any other agent `session.sh add --list needs --text "<lane>/<node> (<agent>) asks: <the ask>"`, removed with `session.sh del --list needs --id <n>` in the same step as the action. The only exceptions: a standing answer or approval they gave, and what the `settings` skill (`afk`) lets you decide under AFK (simple, non-destructive things), recorded with `decide.sh` first; under AFK a panel click gets one dialog for its item, and AFK stays on.
    **Auto-ask** (on by default, AFK off): an `ask-user #N` or `ask-need #N` event is a new NEEDS YOU item: put it to the user at once with AskUserQuestion, as `../../references/auto-ask.md` says.
 5. Every lane-file write goes through `lane.sh`. Never edit a lane file by hand, never let a lane's agent touch it.
 6. One writer per lane: never start two agents with write access in the same lane checkout.

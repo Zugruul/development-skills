@@ -22,7 +22,9 @@
 #           to the user (lane.sh asked); once only, and never under AFK; with auto-ask on it names the
 #           AskUserQuestion form (references/auto-ask.md)
 #   prompt  under AFK, adds context to a message that is not the watcher's: open no question dialog
-#           (never "still away?"), do what it asks, and name the afk off command
+#           (never "still away?"), do what it asks, and name the afk off command. A click in the graph
+#           panel ([start], an answer, a close) is the user, there for that item: one question dialog
+#           with previews for it, and AFK stays on
 HERE="${BASH_SOURCE[0]%/*}"
 [ -n "${HERDR_PANE_ID:-}" ] || exit 0
 key="${HERDR_PANE_ID//[^A-Za-z0-9]/_}"
@@ -45,6 +47,8 @@ input="$(cat 2>/dev/null)"
 for t in jq yq git; do command -v "$t" >/dev/null 2>&1 || exit 0; done
 
 field() { jq -r "$1" <<<"$input" 2>/dev/null; }
+# the first words of the messages a click in the graph panel sends the orchestrator (panel/src/source/effects.ts)
+PANEL_CLICK_RE='^(Start NEEDS YOU item|Answer for lane |Clean up lane )'
 question_tool() { case "$(field '.tool_name // ""')" in AskUserQuestion | request_user_input | question) return 0 ;; *) return 1 ;; esac; }
 
 signal() { # repo, lane: look again, once herdr has caught up with the agent's state
@@ -122,6 +126,12 @@ orchestrator_hook() {
         prompt)
             [[ ! "$(field '.prompt // ""')" =~ $EVENT_MESSAGE_RE ]] || return 0
             [ "$(afk_json "$session" | jq -r .state)" = on ] || return 0
+            # a click in the graph panel ([start], an answer, a close): the user is here for that one item
+            if [[ "$(field '.prompt // ""')" =~ $PANEL_CLICK_RE ]]; then
+                jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
+                    "herdr-graph: AFK is on, and this message is a click in the graph panel: the user is here for this one item. Open ONE question dialog for it (AskUserQuestion, or the question tool of your client; without one, a numbered block), with a preview for each option, recommended first. An answer typed in the panel is already the answer: record it, and open the dialog only when it does not settle the item. Record the answer at once. AFK stays on: do not turn it off, and do not ask whether the user is away. Open no other dialog."}}'
+                return 0
+            fi
             jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
                 "herdr-graph: AFK is on. Open no question dialog: do what the message asks; a question waits under NEEDS YOU. If the message is from the user (not the watcher, an agent or another session), you may show decide.sh digest first, short. Only /herdr-graph-engineering:afk off turns AFK off: say that command in one line, never ask. After it, run decide.sh seen."}}' ;;
     esac

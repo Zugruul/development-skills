@@ -15,7 +15,7 @@ Run `pwd` and read the brief. Read the current watched set: `bash {scripts}/moni
 - Do not steer. Do not prompt, answer or message other agents, and never write to NEEDS YOU. You propose an action with each finding; the orchestrator alone decides whether to act, ask the user or dismiss it.
 - **Every read runs through `monitor.sh probe`** (or `monitor.sh check`), never directly. Its read-only guard refuses write verbs, a write-shaped shell line and an unknown command (`NEEDS APPROVAL`). Never work around a refusal: report it as a finding, and the orchestrator asks the user to approve that exact command. To read the graph panel's screen, use the read kind `panel:`, never `cmd: herdr pane read <id>`: the panel gets a new pane id at every restart, and `panel:` finds it at read time with one approval (an older `herdr pane read <id>` rule counts as that approval). No panel running is a probe error: report it, do not ask for a new approval.
 - Never run `engine.sh tick`, and never `status.sh` without `--cached`: they wait on the tick lock. `monitor.sh check` reads everything you need and never takes that lock.
-- Your agent runs in its normal mode, not a read-only one: these rules are the boundary. You may write `{output_path}`, the report copy the brief names, and the findings through `monitor.sh finding`.
+- Your agent runs in its normal mode, not a read-only one: these rules are the boundary. You may write `{output_path}`, the report copy the brief names, the findings through `monitor.sh finding`, and your data streams through `monitor.sh push`.
 - Never read secrets or credential files. Outputs of `monitor.sh` are masked; pipe any other text you write through `monitor.sh mask`.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
@@ -26,8 +26,9 @@ Run `pwd` and read the brief. Read the current watched set: `bash {scripts}/moni
 3. For each target, write one line: who works now (agent X, gate Y, or nobody), then `moving`, `waiting on <the named thing>`, or `STUCK`, with the evidence.
 4. An idle agent of a finished node is normal while a gate or another node works. Say so; it is not STUCK.
 5. For each probe, write its state and value. A probe the agent must judge (`mcp:`, `page:`, `parse: judge`) runs as `monitor.sh probe --monitor {lane} --repo {repo} --name <probe> --observed <file>` or `--value "<verdict>" --evidence "<what you saw>"`.
-6. Once per run at least, run `bash {scripts}/monitor.sh sweep --repo {repo} --monitor {lane}`. Report each lane it prints as "outside the watch".
-7. Add the check's lines to `{output_path}` under `## Check log`, with the UTC time.
+6. When a trend helps, push the numbers your probes read to a data stream, one point a probe: `bash {scripts}/monitor.sh push --monitor {lane} --repo {repo} --stream <probe> --value <number> [--unit ms]`. Push a table or log lines as JSON records on stdin (`references/monitor.md`, "Data streams"). Never push secrets: the writer masks them, but do not rely on it.
+7. Once per run at least, run `bash {scripts}/monitor.sh sweep --repo {repo} --monitor {lane}`. Report each lane it prints as "outside the watch".
+8. Add the check's lines to `{output_path}` under `## Check log`, with the UTC time.
 
 ## Findings
 A finding is a symptom with a proposal. Give it:

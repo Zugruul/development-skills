@@ -61,6 +61,26 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.96.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): monitors push data streams (data pane S1) (#798) (`42755d8b`)
+
+### v0.95.1 — 2026-12-04
+
+- fix(herdr-graph-engineering): no stuck text for a finished lane, and the tick reruns a stale gate or review (#807) (`9535061c`)
+
+### v0.95.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): a preferred-agents setting limits the agent kinds (#801) (`1bfb9681`)
+
+### v0.94.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): AFK resolves simple situations itself and a panel click gets one dialog (#804) (`f0e48ed7`)
+
+### v0.93.3 — 2026-12-04
+
+- perf(herdr-graph-engineering): overlapping test runs share one host-wide job pool (#805) (`e61eac62`)
+
 ### v0.93.2 — 2026-12-04
 
 - fix(herdr-graph-engineering): the engine loop never runs from a lane worktree, and a plugin update keeps the panel open (#803) (`7c7e79a9`)

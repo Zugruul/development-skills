@@ -37,7 +37,7 @@ Ask with your client's question tool:
 | OpenCode | the `question` tool |
 | none | a numbered plain-text block: the question, then one numbered option per line |
 
-While AFK is on, ask nothing: the item stays under NEEDS YOU. Say in one line that `/herdr-graph-engineering:afk off` lets you put it to the user. The `settings` skill (`afk`) decides it.
+While AFK is on, the click is the user's: open one dialog for this item only, as below, record the answer, and stay AFK. Never turn AFK off for it, never ask whether the user is still away, and open no dialog for any other item. The `settings` skill (`afk`, "When the user is back") holds this rule.
 
 Label the question with lane and node, TL;DR first, as "Question dialogs" in `running.md` says. The options, recommended first: the possible solutions, each with a preview of what it does, and "It is done" when the item may already be resolved. Say what you checked and what is only claimed.
 
@@ -63,3 +63,5 @@ The panel's answer popup (key `a`) sends the orchestrator one line. Its start na
 - `Answer for lane <lane>, legacy item` (an older view, with no question id and no agent): find the asking agent with `lane.sh item --repo <root> --lane <lane>`, send it the answer, then `lane.sh note --repo <root> --lane <lane> --text "<the answer>"`, and never `lane.sh answer`.
 
 The answer text is the user's words. A failed record or relay keeps the request; say why.
+
+While AFK is on, an answer typed in the panel is the user's too: record and relay it as above, and stay AFK. Open one dialog for that item only when the answer does not settle it.

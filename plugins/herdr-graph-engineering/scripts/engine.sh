@@ -222,6 +222,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/lost.sh"
 # shellcheck source=src/owndiff.sh
 . "$HERE/src/owndiff.sh"
+# shellcheck source=src/stream.sh
+. "$HERE/src/stream.sh"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
 # shellcheck source=src/startwhen.sh
@@ -1616,6 +1618,9 @@ tick_repo() { # repo dir
             reconcile "$r" "$d" "$f" 1
         done < <(closed_unsettled "$d")
         sweep_spaces "$d"
+        # the monitors' data streams: repair, age, eviction to the lane budget, closed lanes after
+        # their grace; inside the tick budget, a busy lane at the next tick (src/stream.sh)
+        stream_retention "$d" 2>/dev/null || true
         [ "$no_gh" -eq 1 ] || land "$r" "$d"
         [ "$MOVED" -eq 0 ] || build "$r"
         write_view "$d" "$r"
@@ -2353,17 +2358,31 @@ start_node() {
         release_claim "agent cap $cap reached"; printf 'WAIT %s agent cap %s reached\n' "$n" "$cap"; return 0
     fi
     want="${want:-$(jq -r --arg n "$node" '.graph[$n].kind // ""' <<<"$lj")}"
-    local kargs=(--role "$role" --repo "$r")
+    # the preferred-agents setting of the lane's session limits the kind (kind.sh, src/prefs.sh)
+    # (the owner's session; a lane with no owner: kind.sh takes HERDR_GRAPH_SESSION, else this chat's)
+    local kowner kargs=(--role "$role" --repo "$r" --lane "$n")
+    kowner="$(lane_fields "$lj"; printf '%s' "$LF_OWNER")"
+    [ -z "$kowner" ] || kargs+=(--graph-session "$(lane_session "" "$kowner")")
     [ -z "$want" ] || kargs+=(--kind "$want")
     local rule tgt
     rule="$(jq -r --arg n "$node" '.graph[$n].kind_rule // ""' <<<"$lj")"
     tgt="$(jq -r --arg n "$node" '.nodes[.graph[$n].retry.to // ""].kind // ""' <<<"$lj")"
-    [ "$rule" != other ] || [ -z "$tgt" ] || kargs+=(--not "$tgt")
+    # a review is never by the implementer's kind while another kind is allowed: a definition's
+    # kind_rule other, and every reviewing role whose retry goes to a node that ran
+    if [ -n "$tgt" ] && { [ "$rule" = other ] || [[ "$role" == *review* ]]; }; then kargs+=(--not "$tgt"); fi
     out="$(bash "$HERE/kind.sh" ${kargs[@]+"${kargs[@]}"} 2>&1)" || { fail_start "kind.sh: $(head -1 <<<"$out")"; return 1; }
     kind="$(awk '$1 == "KIND" {print $2; exit}' <<<"$out")"
     args="$(sed -n 's/^ARGS //p' <<<"$out" | head -1)"
     [ -n "$kind" ] || { fail_start "no agent kind can run $role"; return 1; }
-    [ "$rule" != other ] || ! grep -q '^SAME-KIND' <<<"$out" || { fail_start "only the implementer's kind can run this review (the definition asks for another kind)"; return 1; }
+    if grep -q '^DIVERSITY-OFF' <<<"$out"; then
+        # preferred-agents allows only the implementer's kind: a fresh agent of it runs the review
+        # (its own name, kind-lane-node), and the lane says that kind diversity was off
+        lane_sh note --repo "$r" --lane "$n" --node "$node" --text "kind diversity off: $(sed -n 's/^DIVERSITY-OFF: //p' <<<"$out" | head -1)" >/dev/null 2>&1
+    elif grep -q '^SAME-KIND' <<<"$out"; then
+        [ "$rule" != other ] || { fail_start "only the implementer's kind can run this review (the definition asks for another kind)"; return 1; }
+        # kind.sh refuses a chosen or pinned same kind while another is allowed: no other kind is installed
+        lane_sh note --repo "$r" --lane "$n" --node "$node" --text "same-model review: $kind is also the implementer's kind and no other allowed kind is installed" >/dev/null 2>&1
+    fi
     name="$(agent_name "$kind" "$n" "$node")"
     # a node that runs again (a retry): the lane's live, finished agent of that name gets the new brief
     # in its pane (a working or blocked one is a WAIT); Herdr refuses a second agent with the same name (agent_name_taken)
@@ -2685,7 +2704,8 @@ fail_route() {
 # land REPO DIR: the landable lanes with auto-merge on, in the merge queue's order (merge.sh sweep,
 # the only merge path): a version that is not above the base is bumped in the lane's worktree and
 # pushed (never forced), a conflict that is not in the version lines only goes back to the
-# implementer, everything else is merge.sh's own verdict.
+# implementer, everything else is merge.sh's own verdict. A gate or review that passed on an older head
+# whose own diff changed is rerun by the tick itself (rerun_stale).
 land() {
     local r="$1" d="$2" f any=0 line ln wt out br url pre s
     for f in "$d"/*.yaml; do
@@ -2716,9 +2736,28 @@ land() {
             else printf 'DO %s bump; why: %s\n' "$ln" "$(grep -m1 . <<<"$out")"; fi ;;
         WAIT\ *conflict*)
             printf 'DO %s start impl; why: %s; follow-up: merge origin/%s, resolve, push\n' "$ln" "${line#WAIT "$ln" }" "$(git -C "$r" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || echo main)" ;;
+        # a gate or review that passed on an older head whose own diff changed: the tick reruns it
+        # itself (the node back to waiting, recorded), then starts what is ready (a gate: gate.sh --detach)
+        WAIT\ *"passed on an older commit than the branch head"*"; next: rerun "*) rerun_stale "$r" "$d" "$ln" "$line" ;;
         WAIT\ *) printf '%s\n' "$line" ;;
         esac
     done < <(bash "$HERE/merge.sh" sweep --repo "$r" 2>&1)
+}
+
+# rerun_stale REPO DIR LANE LINE: the merge sweep's "rerun gate N on H, rerun review N on H" for a
+# landable lane: each named node goes back to waiting with a note (DID <lane> rerun <node>: ...),
+# then start_ready starts what is ready in the same tick. A node it cannot reset is a DO line.
+rerun_stale() {
+    local r="$1" d="$2" ln="$3" line="$4" item kind node head any=0
+    while IFS= read -r item; do
+        [[ "$item" =~ ^rerun\ (gate|review)\ ([a-z][a-z0-9-]*)\ on\ ([0-9a-f]+)$ ]] || continue
+        kind="${BASH_REMATCH[1]}" node="${BASH_REMATCH[2]}" head="${BASH_REMATCH[3]}"
+        if lane_sh node --repo "$r" --lane "$ln" --node "$node" --status waiting \
+            --note "rerun by the engine: its pass is on an older commit than the head $head, and the lane's own diff changed" >/dev/null 2>&1; then
+            printf 'DID %s rerun %s %s: passed on an older commit than the head %s\n' "$ln" "$kind" "$node" "$head"; MOVED=1 any=1
+        else printf 'DO %s rerun %s %s on %s; why: setting it back to waiting failed\n' "$ln" "$kind" "$node" "$head"; fi
+    done < <(sed -n 's/.*; next: //p' <<<"$line" | tr ',' '\n' | sed 's/^ *//; s/ *$//')
+    [ "$any" -eq 0 ] || [ ! -f "$d/$ln.yaml" ] || start_ready "$r" "$d/$ln.yaml"
 }
 
 # ---- E.10 stuck ------------------------------------------------------------------------------

@@ -5,10 +5,10 @@
 #       Runs every section-*.sh, the largest first (or only the SECTIONs named: "gate", "section-gate" or a path);
 #       a section marked "# run-tests: alone" (a timing bench) runs last, by itself; --shard I/N runs
 #       only every Nth section of that order, from the Ith (CI splits the suite over N machines);
-#       each in its own process with its own scratch folder, at most J at a time: N is --jobs, else
-#       HERDR_GRAPH_TEST_JOBS, else max(2, CPUs / 2); J = max(1, N / (K + 1)), with K the other
-#       run-tests.sh runs alive on the host (pid files in ${XDG_RUNTIME_DIR:-/tmp}/herdr-graph-tests-UID,
-#       HERDR_GRAPH_TEST_LOCKS; a dead pid is ignored). The first line names J, N and K.
+#       each in its own process with its own scratch folder, at most N at a time: N is --jobs, else
+#       HERDR_GRAPH_TEST_JOBS, else max(2, CPUs / 2). N is a pool for the whole host: each section
+#       takes a token first (${XDG_CACHE_HOME:-~/.cache}/herdr-graph/test-pool, HERDR_GRAPH_TEST_POOL),
+#       so runs that overlap share N; a dead run's tokens are freed. The first line names N.
 #       Each section has a hard time limit of S seconds
 #       (default 900; HERDR_GRAPH_TEST_TIMEOUT): past it, its processes are stopped and it is one
 #       FAIL line ("FAIL <section>: timed out after S s"). Each section's output is printed whole
@@ -154,38 +154,63 @@ if [ "${1:-}" != --one ]; then
     done
     sections=(${shared[@]+"${shared[@]}"} ${alone[@]+"${alone[@]}"})
     first_alone="${#shared[@]}"
-    # the job count: N (--jobs, HERDR_GRAPH_TEST_JOBS, else max(2, CPUs / 2)), shared with the other
-    # run-tests.sh runs alive on this host (lane gates next to a full run), so together they stay
-    # near N: each new run takes max(1, N / (others + 1)). A pid file per run; a dead pid is ignored.
+    # the job count: N (--jobs, HERDR_GRAPH_TEST_JOBS, else max(2, CPUs / 2)), a pool for the whole
+    # host: every run-tests.sh run takes a token before it starts a section and gives it back when the
+    # section ends (also on a timeout, and on INT/TERM through the EXIT trap). A token is a symlink
+    # slot.K -> PID in the pool folder (ln -s is atomic), K from 1 to the run's N, so the runs together
+    # never hold more than N. A token whose pid is dead or no longer a run-tests.sh (a killed run, a
+    # reused pid) is stale: a run removes it before it waits.
     if [ -z "$jobs" ]; then
         cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
         case "$cpus" in '' | *[!0-9]*) cpus=4 ;; esac
         jobs=$((cpus / 2)); [ "$jobs" -ge 2 ] || jobs=2
     fi
     case "$jobs" in '' | *[!0-9]* | 0) echo "FAIL --jobs $jobs: give a number of 1 or more"; exit 2 ;; esac
-    cap="$jobs" others=0
-    LOCKS="${HERDR_GRAPH_TEST_LOCKS:-${XDG_RUNTIME_DIR:-/tmp}/herdr-graph-tests-$(id -u)}"
-    if mkdir -p "$LOCKS" 2>/dev/null; then
-        for f in "$LOCKS"/*; do
-            [ -f "$f" ] || continue
-            p="${f##*/}"
-            case "$p" in '' | *[!0-9]*) continue ;; esac
-            [ "$p" != "$$" ] || continue
-            # alive and still a run-tests.sh (not a reused pid): it counts; else the file is stale
-            if kill -0 "$p" 2>/dev/null && ps -p "$p" -o args= 2>/dev/null | grep -q 'run-tests\.sh'; then
-                others=$((others + 1))
-            else
-                rm -f "$f"
-            fi
+    POOL="${HERDR_GRAPH_TEST_POOL:-${XDG_CACHE_HOME:-$HOME/.cache}/herdr-graph/test-pool}"
+    mkdir -p "$POOL" 2>/dev/null || POOL=""
+    slot=0
+    # pool_take: a free token into $slot (0 without a pool folder); fails when all N are held
+    pool_take() {
+        local k=1
+        slot=0
+        [ -n "$POOL" ] || return 0
+        while [ "$k" -le "$jobs" ]; do
+            # a test first (a builtin), so a run that waits forks no ln for the held tokens
+            if [ ! -L "$POOL/slot.$k" ] && ln -s "$$" "$POOL/slot.$k" 2>/dev/null; then slot=$k; return 0; fi
+            k=$((k + 1))
         done
-        jobs=$((cap / (others + 1))); [ "$jobs" -ge 1 ] || jobs=1
-        : >"$LOCKS/$$" 2>/dev/null || LOCKS=""
-    else
-        LOCKS=""
-    fi
-    echo "run-tests: ${#sections[@]} sections, $jobs at a time (cap $cap, $others other run(s) on this host)"
+        return 1
+    }
+    # pool_give K: gives token K back, only when this run holds it
+    pool_give() {
+        [ -n "$POOL" ] && [ "${1:-0}" -gt 0 ] || return 0
+        [ "$(readlink "$POOL/slot.$1" 2>/dev/null)" != "$$" ] || rm -f "$POOL/slot.$1"
+        return 0
+    }
+    # pool_sweep [own]: removes the stale tokens (with "own", this run's too: it holds none yet, so
+    # they are left by a dead run with the same pid); prints how many tokens other runs hold
+    pool_sweep() {
+        local f o held=0 gone
+        [ -n "$POOL" ] || { echo 0; return 0; }
+        for f in "$POOL"/slot.*; do
+            [ -L "$f" ] || continue
+            o="$(readlink "$f" 2>/dev/null)" || continue
+            if [ "$o" = "$$" ]; then
+                [ "${1:-}" = own ] || continue
+            elif kill -0 "$o" 2>/dev/null && ps -p "$o" -o args= 2>/dev/null | grep -q 'run-tests\.sh'; then
+                held=$((held + 1)); continue
+            fi
+            # rename first, so only one run removes it; a token taken again since the readlink goes back
+            gone="$POOL/stale.$$.${f##*/}"
+            mv "$f" "$gone" 2>/dev/null || continue
+            if [ "$(readlink "$gone" 2>/dev/null)" = "$o" ]; then rm -f "$gone"; else mv "$gone" "$f" 2>/dev/null || rm -f "$gone"; fi
+        done
+        echo "$held"
+    }
+    others="$(pool_sweep own)" swept="$(ms)"
+    echo "run-tests: ${#sections[@]} sections, up to $jobs at a time (host pool of $jobs, $others held by other runs)"
     RUN="$(mktemp -d)"
-    pids=() names=() starts=() marks=() groups=()
+    pids=() names=() starts=() marks=() groups=() slots=()
     # shellcheck disable=SC2329  # the EXIT trap calls it
     runner_exit() {
         local i
@@ -194,7 +219,8 @@ if [ "${1:-}" != --one ]; then
             kill "${pids[$i]}" 2>/dev/null; kill_marked "${marks[$i]}" "${pids[$i]}"
         done
         rm -rf "${RUN:?}"
-        [ -z "$LOCKS" ] || rm -f "$LOCKS/$$"
+        # every token this run still holds goes back to the pool
+        for i in "${!slots[@]}"; do pool_give "${slots[$i]}"; done
     }
     trap runner_exit EXIT
     trap 'exit 130' INT
@@ -217,6 +243,7 @@ if [ "${1:-}" != --one ]; then
         # whatever the section left behind (a timer loop, a detached gate) is stopped now
         kill_marked "${marks[$i]}" "${groups[$i]}"
         fails=$((fails + nf))
+        pool_give "${slots[$i]}"; slots[i]=0
         printf 'SECTION %s %d.%01ds %s\n' "$n" $((d / 1000)) $((d % 1000 / 100)) "$([ "$nf" -eq 0 ] && echo ok || echo "$nf FAIL")"
         printf '%d\t%s\n' "$d" "$n" >>"$RUN/times"
         pids[i]="" running=$((running - 1))
@@ -224,6 +251,13 @@ if [ "${1:-}" != --one ]; then
     while [ "$next" -lt "$total" ] || [ "$running" -gt 0 ]; do
         while [ "$running" -lt "$jobs" ] && [ "$next" -lt "$total" ]; do
             [ "$next" -lt "$first_alone" ] || [ "$running" -eq 0 ] || break
+            # a token of the host pool first: none free, then stale ones are swept (at most every 2 s) and
+            # the run waits for one
+            if ! pool_take; then
+                [ $(( $(ms) - swept )) -ge 2000 ] || break
+                pool_sweep >/dev/null; swept="$(ms)"
+                pool_take || break
+            fi
             s="${sections[$next]}" n="${sections[$next]##*/}"; n="${n%.sh}"; n="${n#section-}"
             mark="$RUN/$n"
             mkdir -p "$mark"
@@ -233,7 +267,7 @@ if [ "${1:-}" != --one ]; then
             HERDR_GRAPH_TEST_RUN="$mark" bash "$HERE/run-tests.sh" --one "$s" </dev/null >"$RUN/$n.log" 2>&1 &
             pids[next]=$! groups[next]=$!
             set +m
-            names[next]="$n" starts[next]="$(ms)" marks[next]="$mark"
+            names[next]="$n" starts[next]="$(ms)" marks[next]="$mark" slots[next]="$slot"
             next=$((next + 1)) running=$((running + 1))
         done
         now="$(ms)"

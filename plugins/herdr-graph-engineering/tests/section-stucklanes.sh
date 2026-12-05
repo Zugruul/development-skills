@@ -95,6 +95,23 @@ check "a working agent: not stuck" "[]" "$(kold)"
 kold_agent idle
 check "an idle agent past the limit: stuck" "[stuck: 0 rounds, 2h " "$(kold)"
 check "it says what the lane waits on" "waits on: impl (claude-old, idle)" "$(kold)"
+# a landable or merged lane, or one with every node finished, has nothing left to run (F3/F10)
+yq -i '.state = "merged"' "$K_OF"
+check "a merged lane: no stuck line" "[]" "$(kold)"
+check_absent "and no stuck attention item" "stuck:" "$(kx status --json --repo "$K_REPO" | jq -r '.[] | select(.lane == "old") | .attention | join("\n")')"
+yq -i '.state = "working"' "$K_OF"
+K_ON="$(yq -o=json '.nodes' "$K_OF")"
+yq -i '.nodes[] |= (.status = "done")' "$K_OF"
+check "every node finished: no stuck line" "[]" "$(kold)"
+K_ON="$K_ON" yq -i '.nodes = env(K_ON)' "$K_OF"
+check "a node unfinished again: stuck" "[stuck: 0 rounds, 2h " "$(kold)"
+# the lane of the finding: landable, every node finished, with stuck rounds recorded
+K_KF="$(find "$K_REPO/.git/herdr-graph" -name k.yaml | head -n 1)"
+K_KN="$(yq -o=json '.nodes' "$K_KF")"
+yq -i '.state = "landable" | .nodes[] |= (.status = "done")' "$K_KF"
+check "a landable lane with 4 stuck rounds recorded: no stuck line" "[]" "[$(klane .stuck)]"
+check_absent "and no stuck attention item" "stuck:" "$(klane '.attention | join("\n")')"
+K_KN="$K_KN" yq -i '.state = "working" | .nodes = env(K_KN)' "$K_KF"
 kx lane node --repo "$K_REPO" --lane old --node impl --status "done" --result pass >/dev/null 2>&1
 kx lane node --repo "$K_REPO" --lane old --node tests --status running >/dev/null 2>&1
 K_GD="$K_REPO/.git/herdr-graph/gates/old" && mkdir -p "$K_GD"
