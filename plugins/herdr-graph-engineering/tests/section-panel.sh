@@ -217,7 +217,7 @@ dstale() { # W [extra state json]: the restored layout with a stale Data shell w
 }
 dclosed() { jq -c '[.panes_closed // [] | .[]]' "$P_TMP/state.json"; }
 dopened() { jq -c '[.opened // [] | .[] | select(.entrypoint == "data" or .entrypoint == "data-popup") | "\(.entrypoint) \(.env.DATA_LANE)"]' "$P_TMP/state.json"; }
-export HERDR_GRAPH_DATA_RESTORE_POLL=0.2
+export HERDR_GRAPH_DATA_RESTORE_POLL=0.2 HERDR_GRAPH_DATA_RESTORE_WAIT=1
 printf 'w1:t1 w1:p7 term_old split w1:p2 mon\n' | drec
 dstale 260
 pgd panel-action restore >/dev/null 2>&1
@@ -286,7 +286,7 @@ check "and its line is deleted" "0" "$(grep -c . "$PD/data-panes")"
 printf 'w1:t1 w1:p7 term_old split w1:p2 mon\n' | drec
 dstale 260 "$(jq -cn --argjson at "$(( $(date +%s) + 3 ))" '{late_at: $at, late_panes: [{pane_id: "w1:p7", tab_id: "w1:t1", label: "Data", terminal_id: "term_new"}],
     pane_list: [{pane_id: "w1:p1", tab_id: "w1:t1"}, {pane_id: "w1:p2", tab_id: "w1:t1", terminal_title_stripped: "herdr-graph-panel"}]}')"
-pgd panel-action restore >/dev/null 2>&1
+HERDR_GRAPH_DATA_RESTORE_WAIT=10 pgd panel-action restore >/dev/null 2>&1
 check "a stale shell listed 3 s after the hook starts is still closed" '["w1:p7"]' "$(dclosed)"
 # nothing waits past the limit (10 s; a test sets 2 s): a recorded pane that never comes back
 printf 'w1:t1 w1:p7 term_old split w1:p2 mon\n' | drec
@@ -297,7 +297,7 @@ t1="$(ms)"
 check "the wait for restored panes ends at its limit" "bounded" "$( [ $((t1 - t0)) -lt 5000 ] && echo bounded || echo "waited $((t1 - t0)) ms")"
 check "the limit is 10 s" "DATA_RESTORE_WAIT=10" "$(grep -o 'DATA_RESTORE_WAIT=10' "$SC/panel-action.sh" | head -1)"
 check "a recorded pane that never came back: the data pane opens again in its tab" '["data mon"]' "$(dopened)"
-unset HERDR_GRAPH_DATA_RESTORE_POLL
+unset HERDR_GRAPH_DATA_RESTORE_POLL HERDR_GRAPH_DATA_RESTORE_WAIT
 check "restore takes the data-toggle lock for its data part" "yes" "$(grep -q 'take_data_lock' "$SC/panel-action.sh" && echo yes || echo no)"
 check "the README names the data pane, its key and its action" "D" "$(grep -o 'data-toggle' "$PLUGIN/README.md" >/dev/null && grep -o '`D`' "$PLUGIN/README.md" | head -1 | tr -d '`')"
 rm -f "$PD/data-panes"

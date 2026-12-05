@@ -150,6 +150,7 @@ test('Tab and Shift+Tab, [ and ] move between tabs; 0 selects All; in All the fo
   await sleep(50);
   assert.match(frame(r)[0] ?? '', /\[mon\]/, '[: the previous tab');
   r.stdin.write(']');
+  await sleep(50);
   r.stdin.write('\x1b[Z');
   await sleep(50);
   assert.match(frame(r)[0] ?? '', /\[mon\]/, '] then Shift+Tab: back');

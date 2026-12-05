@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # panel-ink.sh -- starts the graph side panel: the Ink panel (panel/dist/panel.mjs, Node 20 or
-# later). herdr-plugin.toml runs it for the "panel" pane. The Ink panel is the only panel (user
+# later). herdr-plugin.toml runs it for the "panel" pane, and with --data for the data pane. The Ink panel is the only panel (user
 # 2026-12-01: the bash panel is removed).
 # It checks that node is 20 or later and that the bundle exists. When a check fails it prints the
 # reason and how to fix it, and waits for a key, so the pane shows the error instead of closing.
@@ -30,5 +30,8 @@ case "$major" in '' | *[!0-9]*) major=0 ;; esac
 # that high-water mark (live heap 18-22 MB). 4 MB semi-spaces cut the RSS plateau from 298 MB to
 # 176 MB for +17 % CPU, same worst GC pause. HERDR_GRAPH_PANEL_NODE_OPTS replaces these flags (empty: none).
 node_opts="${HERDR_GRAPH_PANEL_NODE_OPTS---max-semi-space-size=4}"
+# --data: the data pane (herdr-plugin.toml "data" and "data-popup"), the same bundle in its own process
+mode=()
+[ "${1:-}" != --data ] || mode=(--data)
 # shellcheck disable=SC2086  # the flags split on purpose
-exec node $node_opts "$bundle"
+exec node $node_opts "$bundle" ${mode[@]+"${mode[@]}"}

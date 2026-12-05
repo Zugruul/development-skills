@@ -31,11 +31,32 @@ width = "90%"
 height = "80%"
 command = ["bash", "scripts/popup.sh", "viewer"]
 
+[[panes]]
+id = "data"
+title = "Data"
+placement = "split"
+command = ["bash", "scripts/panel-ink.sh", "--data"]
+
+# the data pane when the tab is too narrow for a split (panel-action.sh data-toggle)
+[[panes]]
+id = "data-popup"
+title = "Data"
+placement = "popup"
+width = "90%"
+height = "80%"
+command = ["bash", "scripts/panel-ink.sh", "--data"]
+
 [[actions]]
 id = "toggle"
 title = "Graph: toggle panel"
 contexts = ["pane", "workspace"]
 command = ["bash", "scripts/panel-action.sh", "toggle"]
+
+[[actions]]
+id = "data-toggle"
+title = "Graph: toggle data pane"
+contexts = ["pane", "workspace"]
+command = ["bash", "scripts/panel-action.sh", "data-toggle"]
 
 [[actions]]
 id = "restart"

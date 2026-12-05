@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # panel-action.sh -- the Herdr plugin's actions and hooks (see herdr-plugin.toml).
-# Usage: panel-action.sh toggle | restart | refresh | next-needs-me | open-link | restore | worktree-removed
+# Usage: panel-action.sh toggle | data-toggle | restart | refresh | next-needs-me | open-link | restore | worktree-removed
 #   toggle           close the graph panel in this tab, or open it to the right of the orchestrator
+#   data-toggle      [--lane L] [--repo DIR] [--source PANE]: close the data pane in this tab, or open it
+#                    right of the graph panel (a split with its widths set, else a popup); D in the panel
 #   restart          (after a plugin update) replace each open panel with a new one in its place: the
 #                    new panel opens split from the old one, then the old one closes; no panel open
 #                    stays none, and an old panel stays when the new one cannot open. One locked run:
@@ -12,7 +14,7 @@
 #   next-needs-me    focus the next agent that waits on the user
 #   open-link        (a link handler) open a clicked report path or pull request in a popup
 #   restore          (startup hook) replace stale panel shells in place, reopen the panel next to the
-#                    orchestrator, rewrite the sidebar tokens
+#                    orchestrator and the data panes that were open, rewrite the sidebar tokens
 #   worktree-removed (event hook) close the lanes whose worktree was removed by hand
 # A panel is a pane whose terminal title is the panel's, or a pane this plugin opened as the
 # panel entrypoint (its pane id is kept in the plugin state folder, and forgotten once Herdr
@@ -59,18 +61,22 @@ forget() { # pane id
 # Toggle and restore run one at a time, so two quick presses (or a press during the startup
 # restore) cannot both see no panel and open two. A lock whose process is gone is taken over.
 LOCK="$STATE_DIR/toggle.lock"
-take_lock() {
+HELD_LOCKS=()
+release_locks() { local l; for l in ${HELD_LOCKS[@]+"${HELD_LOCKS[@]}"}; do rm -rf "$l"; done; }
+lock_take() { # lock folder, message when it stays busy
     local tries=0 max="${HERDR_GRAPH_LOCK_TRIES:-30}"
     mkdir -p "$STATE_DIR"
-    while ! mkdir "$LOCK" 2>/dev/null; do
-        lock_reap "$LOCK" && continue
+    while ! mkdir "$1" 2>/dev/null; do
+        lock_reap "$1" && continue
         tries=$((tries + 1))
-        [ "$tries" -lt "$max" ] || die "another graph panel toggle is running; try again" 1
+        [ "$tries" -lt "$max" ] || die "$2" 1
         sleep 0.1
     done
-    lock_pid_write "$LOCK"
-    trap 'rm -rf "$LOCK"' EXIT
+    lock_pid_write "$1"
+    HELD_LOCKS+=("$1")
+    trap release_locks EXIT
 }
+take_lock() { lock_take "$LOCK" "another graph panel toggle is running; try again"; }
 
 orchestrator_pane() { # the pane of the live graph orchestrator, if any
     hx agent list 2>/dev/null | jq -r '[.result.agents[]? | select((.name // "") | test("^graph(-[0-9]+)?$"))][0].pane_id // empty'
@@ -124,6 +130,288 @@ sweep_stale() { # [tab] -> replaces the stale panels in that tab, in every tab w
     echo "$n"
 }
 
+# ---- the data pane (data-toggle, and the data part of restore) ----
+# A second plugin pane right of the graph panel that runs the same bundle with --data. It opens
+# 50/50 in the graph panel's area; then two ratio steps set the widths (pane resize, at most 0.5 a
+# call, at most 2 calls a split). A tab too narrow, or a resize that misses its target, gets the
+# popup instead. Every open is recorded at once from the open answer, one line a pane, in
+# $DATA_REC: tab, pane, terminal, placement (split or popup), graph panel, repository (git common
+# dir), lane, outer ratio before the open, outer and inner ratios after the resize. A close by the
+# user deletes the line; a Herdr stop leaves it, so after a restart the line means "it was open".
+DATA_TITLE="herdr-graph-data"
+DATA_REC="$STATE_DIR/data-panes"
+DATA_LOG="$STATE_DIR/data-pane.log"
+DATA_LOCK="$STATE_DIR/data-toggle.lock"
+DATA_SELECT="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/data-select"
+# targets as pane rect widths (the terminal inside a pane is rect width - 3 columns): work pane
+# >= 80 inner columns, graph panel >= 48 (and never narrower than before), data pane >= 60
+DATA_W_WORK=83 DATA_W_GRAPH=51 DATA_W_DATA=63
+# restore waits at most this long (seconds) for Herdr to list the panes it restores, polling
+DATA_RESTORE_WAIT=10 DATA_RESTORE_POLL=1
+if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ]; then
+    DATA_RESTORE_WAIT="${HERDR_GRAPH_DATA_RESTORE_WAIT:-$DATA_RESTORE_WAIT}"
+    DATA_RESTORE_POLL="${HERDR_GRAPH_DATA_RESTORE_POLL:-$DATA_RESTORE_POLL}"
+fi
+take_data_lock() { lock_take "$DATA_LOCK" "another data pane toggle is running; try again"; }
+
+# The graph panel's place in a layout: the outer split whose divider is its left edge, and the
+# pane left of it (the work pane). Prints "split width, ratio, split id, work pane, graph width";
+# nothing when the graph panel or its outer split is not in the layout.
+# shellcheck disable=SC2016  # a jq program, not shell
+DATA_GEOM='.result.layout as $L | ($L.panes[]? | select(.pane_id == $g) | .rect) as $gr
+    | [$L.splits[]? | select(.direction == "right") | select(((.rect.x + .rect.width * .ratio) - $gr.x | fabs) <= 1)
+        | select(.rect.y <= $gr.y and (.rect.y + .rect.height) >= ($gr.y + $gr.height))][0] as $o
+    | select($o != null)
+    | ([$L.panes[] | select(.pane_id != $g) | select(((.rect.x + .rect.width) - $gr.x | fabs) <= 1)
+        | select(.rect.y < ($gr.y + $gr.height) and (.rect.y + .rect.height) > $gr.y)][0].pane_id // "") as $w
+    | [$o.rect.width, $o.ratio, $o.id, $w, $gr.width] | @tsv'
+
+data_layout() { hx pane layout --pane "$1" 2>/dev/null; } # pane -> its tab's layout, or nothing
+data_width() { jq -r --arg p "$2" '[.result.layout.panes[]? | select(.pane_id == $p) | .rect.width][0] // 0' <<<"$1" 2>/dev/null; } # layout pane
+
+# step_split LAYOUT SPLIT TARGET NEG_PANE NEG_DIR POS_PANE POS_DIR: moves one split's ratio to TARGET,
+# at most 2 resize calls (each at most 0.5); the NEG pane and direction lower the ratio, the POS ones
+# raise it. Prints the layout after the last call (Herdr's answer carries it).
+step_split() {
+    local lay="$1" id="$2" target="$3" i cur way amt pane dir out
+    for i in 1 2; do
+        cur="$(jq -r --arg id "$id" '[.result.layout.splits[]? | select(.id == $id) | .ratio][0] // empty' <<<"$lay" 2>/dev/null)"
+        [ -n "$cur" ] || break
+        read -r way amt < <(awk -v c="$cur" -v t="$target" 'BEGIN { d = t - c; a = d < 0 ? -d : d; if (a > 0.5) a = 0.5
+            printf "%s %.7g\n", (d < -0.0005 ? "neg" : (d > 0.0005 ? "pos" : "none")), a }')
+        [ "$way" != none ] || break
+        if [ "$way" = neg ]; then pane="$4" dir="$5"; else pane="$6" dir="$7"; fi
+        [ -n "$pane" ] || break
+        out="$(hx pane resize --pane "$pane" --direction "$dir" --amount "$amt" 2>/dev/null)" || break
+        lay="$(jq -c '{result: {layout: .result.resize.layout}}' <<<"$out" 2>/dev/null)" || break
+        [ "$i" -lt 2 ] || break
+    done
+    printf '%s' "$lay"
+}
+
+# data_outer_to GRAPH RATIO: steps the graph panel's outer split back to RATIO (after a close, before
+# a reopen); the graph panel's left divider lowers it, its right side (no divider there) raises it
+data_outer_to() {
+    local lay geom oid
+    [ -n "$2" ] || return 0
+    lay="$(data_layout "$1")"
+    [ -n "$lay" ] || return 0
+    geom="$(jq -r --arg g "$1" "$DATA_GEOM" <<<"$lay" 2>/dev/null)"
+    oid="$(cut -f3 <<<"$geom")"
+    [ -n "$oid" ] || return 0
+    step_split "$lay" "$oid" "$2" "$1" left "$1" right >/dev/null
+}
+
+data_rec_add() { # fields... (one record line, tab-separated), written by a temporary file and a rename
+    mkdir -p "$STATE_DIR"
+    { [ ! -s "$DATA_REC" ] || cat "$DATA_REC"; (IFS=$'\t'; printf '%s\n' "$*"); } >"$DATA_REC.$$.tmp" && mv "$DATA_REC.$$.tmp" "$DATA_REC"
+}
+data_rec_del() { # pane id: deletes its record lines
+    [ -s "$DATA_REC" ] || return 0
+    awk -F '\t' -v p="$1" '$2 != p' "$DATA_REC" >"$DATA_REC.$$.tmp" && mv "$DATA_REC.$$.tmp" "$DATA_REC"
+}
+data_rec_after() { # pane id, outer ratio after, inner ratio after: completes its line
+    [ -s "$DATA_REC" ] || return 0
+    awk -F '\t' -v OFS='\t' -v p="$1" -v a="$2" -v b="$3" '$2 == p {$9 = a; $10 = b} {print}' "$DATA_REC" >"$DATA_REC.$$.tmp" && mv "$DATA_REC.$$.tmp" "$DATA_REC"
+}
+
+data_popup() { # tab graph repo lane why: opens the popup (the narrow fallback), records it
+    local out pane term
+    if ! out="$(hx plugin pane open --plugin "$PLUGIN_ID" --entrypoint data-popup --no-focus --env "DATA_SOURCE=$2" --env "DATA_REPO=$3" --env "DATA_LANE=$4" 2>&1)"; then
+        hx notification show "Data pane did not open" --body "Is the herdr-graph-engineering plugin linked and enabled? herdr plugin list" >/dev/null 2>&1
+        die "could not open the data pane: $out"
+    fi
+    IFS=$'\t' read -r pane term < <(jq -r '.result.plugin_pane.pane | "\(.pane_id // "")\t\(.terminal_id // "")"' <<<"$out" 2>/dev/null)
+    [ -z "$pane" ] || data_rec_add "$1" "$pane" "$term" popup "$2" "$3" "$4" "" "" ""
+    echo "DATA OPEN popup ($5)"
+}
+
+# data_open TAB GRAPH REPO LANE [OUTER RATIO BEFORE]: the split with its widths, else the popup
+data_open() {
+    local tab="$1" g="$2" repo="$3" lane="$4" lay geom S r0 oid wid G gt need out pane term keep r0t r1t iid ww gw dw why=""
+    lay="$(data_layout "$g")"
+    geom=""
+    [ -z "$lay" ] || geom="$(jq -r --arg g "$g" "$DATA_GEOM" <<<"$lay" 2>/dev/null)"
+    IFS=$'\t' read -r S r0 oid wid G <<<"$geom"
+    S="${S%.*}" G="${G%.*}"
+    gt="${G:-0}"; [ "$gt" -ge "$DATA_W_GRAPH" ] 2>/dev/null || gt="$DATA_W_GRAPH"
+    need=$((DATA_W_WORK + gt + DATA_W_DATA))
+    if [ -z "$oid" ]; then data_popup "$tab" "$g" "$repo" "$lane" "no layout to split"; return; fi
+    if [ "${S:-0}" -lt "$need" ] 2>/dev/null; then data_popup "$tab" "$g" "$repo" "$lane" "narrow: $S < $need columns"; return; fi
+    if ! out="$(hx plugin pane open --plugin "$PLUGIN_ID" --entrypoint data --placement split --target-pane "$g" --direction right --no-focus \
+        --env "DATA_SOURCE=$g" --env "DATA_REPO=$repo" --env "DATA_LANE=$lane" 2>&1)"; then
+        hx notification show "Data pane did not open" --body "Is the herdr-graph-engineering plugin linked and enabled? herdr plugin list" >/dev/null 2>&1
+        die "could not open the data pane: $out"
+    fi
+    IFS=$'\t' read -r pane term < <(jq -r '.result.plugin_pane.pane | "\(.pane_id // "")\t\(.terminal_id // "")"' <<<"$out" 2>/dev/null)
+    [ -n "$pane" ] || die "the data pane opened, but Herdr gave no pane id: $out"
+    # the record first, before any resize: a pane is never on screen long without its record
+    data_rec_add "$tab" "$pane" "$term" split "$g" "$repo" "$lane" "${5:-$r0}" "" ""
+    # the work pane keeps half of what the graph panel leaves (at least 83), the data pane the rest
+    keep=$(((S - gt) / 2)); [ "$keep" -ge "$DATA_W_WORK" ] || keep="$DATA_W_WORK"
+    r0t="$(awk -v k="$keep" -v s="$S" 'BEGIN { r = k / s; if (r < 0.1) r = 0.1; if (r > 0.9) r = 0.9; printf "%.7f", r }')"
+    r1t="$(awk -v g="$gt" -v t="$((S - keep))" 'BEGIN { r = g / t; if (r < 0.1) r = 0.1; if (r > 0.9) r = 0.9; printf "%.7f", r }')"
+    lay="$(data_layout "$g")"
+    lay="$(step_split "$lay" "$oid" "$r0t" "$g" left "$wid" right)"
+    iid="$(jq -r --arg d "$pane" '.result.layout as $L | ($L.panes[]? | select(.pane_id == $d) | .rect) as $dr
+        | [$L.splits[]? | select(.direction == "right") | select(((.rect.x + .rect.width * .ratio) - $dr.x | fabs) <= 1)][0].id // empty' <<<"$lay" 2>/dev/null)"
+    [ -z "$iid" ] || lay="$(step_split "$lay" "$iid" "$r1t" "$pane" left "$pane" right)"
+    lay="$(data_layout "$g")"
+    ww="$(data_width "$lay" "$wid")" gw="$(data_width "$lay" "$g")" dw="$(data_width "$lay" "$pane")"
+    # a rounding miss of one column is allowed
+    [ -z "$wid" ] || [ "${ww%.*}" -ge $((DATA_W_WORK - 1)) ] || why="the work pane would be $ww columns"
+    [ "${gw%.*}" -ge $((gt - 1)) ] || why="the graph panel would be $gw columns"
+    [ "${dw%.*}" -ge $((DATA_W_DATA - 1)) ] || why="the data pane would be $dw columns"
+    if [ -n "$why" ]; then
+        hx plugin pane close "$pane" >/dev/null 2>&1
+        data_rec_del "$pane"
+        data_outer_to "$g" "$r0"
+        hx notification show "Data pane opened as a popup" --body "The widths did not fit: $why." >/dev/null 2>&1
+        data_popup "$tab" "$g" "$repo" "$lane" "$why"
+        return
+    fi
+    data_rec_after "$pane" "$(jq -r --arg id "$oid" '[.result.layout.splits[]? | select(.id == $id) | .ratio][0] // ""' <<<"$lay")" \
+        "$(jq -r --arg id "$iid" '[.result.layout.splits[]? | select(.id == $id) | .ratio][0] // ""' <<<"$lay")"
+    echo "DATA OPEN split"
+}
+
+# The live data panes of a tab, from a pane list: a recorded pane still listed with its terminal id,
+# or a pane with the data pane's title. Prints "pane, placement, outer ratio before, graph panel".
+# shellcheck disable=SC2016  # a jq program, not shell
+DATA_LIVE='($k | split("\n") | map(select(. != "") | split("\t") | {tab: .[0], p: .[1], t: (.[2] // ""), pl: (.[3] // ""), g: (.[4] // ""), r0: (.[7] // "")})) as $k
+    | .result.panes[]? | select(.tab_id == $tab) | . as $x
+    | ([$k[] | select(.p == $x.pane_id and (.t == "" or .t == ($x.terminal_id // "")))][0]) as $r
+    | select($r != null or ((.terminal_title_stripped // .terminal_title // "") == $title))
+    | [.pane_id, ($r.pl // ""), ($r.r0 // ""), ($r.g // "")] | @tsv'
+
+# data_select_sweep LIST: deletes data-select/<pane id>.json of panes Herdr no longer lists; only
+# those files, and nothing when the list is not a pane list
+data_select_sweep() {
+    local ids f id
+    [ -d "$DATA_SELECT" ] || return 0
+    jq -e '.result.panes | type == "array"' <<<"$1" >/dev/null 2>&1 || return 0
+    ids="$(jq -r '.result.panes[].pane_id // empty' <<<"$1")"
+    for f in "$DATA_SELECT"/*.json; do
+        [ -f "$f" ] || continue
+        id="${f##*/}"; id="${id%.json}"
+        grep -qxF -- "$id" <<<"$ids" || rm -f "$f"
+    done
+}
+
+# data_close PANE PLACEMENT OUTER-RATIO-BEFORE GRAPH: closes a data pane, gives the widths back
+data_close() {
+    hx plugin pane close "$1" >/dev/null 2>&1
+    data_rec_del "$1"
+    [ "$2" != split ] || [ -z "$4" ] || data_outer_to "$4" "$3"
+}
+
+data_toggle() { # [--lane L] [--repo DIR] [--source GRAPH PANE]
+    local lane="${DATA_LANE:-}" repo="" src="${DATA_SOURCE:-}" tab list known="" live common p pl r0 g
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --lane) need_value "$1" "$#"; lane="$2"; shift 2 ;;
+            --repo) need_value "$1" "$#"; repo="$2"; shift 2 ;;
+            --source) need_value "$1" "$#"; src="$2"; shift 2 ;;
+            *) usage "panel-action.sh data-toggle [--lane L] [--repo DIR] [--source PANE]" ;;
+        esac
+    done
+    tab="${HERDR_TAB_ID:-}"
+    if [ -z "$tab" ] && [ -n "$src" ]; then
+        tab="$(hx pane get "$src" 2>/dev/null | jq -r '.result.pane.tab_id // empty')"
+    fi
+    [ -n "$tab" ] || die "no tab for the data pane: run this from a Herdr pane, or from the graph panel" 2
+    take_data_lock
+    list="$(hx pane list 2>/dev/null)" || list='{}'
+    data_select_sweep "$list"
+    [ -s "$DATA_REC" ] && known="$(cat "$DATA_REC")"
+    live="$(jq -r --arg k "$known" --arg tab "$tab" --arg title "$DATA_TITLE" "$DATA_LIVE" <<<"$list" 2>/dev/null)"
+    if [ -n "$live" ]; then
+        while IFS=$'\t' read -r p pl r0 g; do
+            [ -n "$p" ] || continue
+            data_close "$p" "$pl" "$r0" "$g"
+        done <<<"$live"
+        echo "DATA CLOSED"
+        return 0
+    fi
+    # record lines of this tab whose pane Herdr no longer lists (closed by Herdr's own keys) go
+    if [ -s "$DATA_REC" ] && jq -e '.result.panes | type == "array"' <<<"$list" >/dev/null 2>&1; then
+        for p in $(awk -F '\t' -v t="$tab" '$1 == t {print $2}' "$DATA_REC"); do
+            jq -e --arg p "$p" 'any(.result.panes[]; .pane_id == $p)' <<<"$list" >/dev/null 2>&1 || data_rec_del "$p"
+        done
+    fi
+    [ -n "$src" ] || src="$(panels "$tab" | head -1)"
+    [ -n "$src" ] || die "no graph panel in this tab: open the graph panel first (Graph: toggle panel)" 2
+    common="$(git_common_dir "${repo:-$PWD}")" || common=""
+    [ -n "$common" ] || die "${repo:-$PWD} is not in a git repository: give --repo" 2
+    data_open "$tab" "$src" "$common" "$lane"
+}
+
+# data_restore: the data part of the startup hook (plan section 1, "After a Herdr restart"). For each
+# record line: close the stale "Data" shell Herdr restored in its place (pane close: it is no plugin
+# pane any more), but only a pane whose pane id and tab are recorded, labelled "Data", that does not
+# run the data pane (another terminal id, not the data pane's title); then open the data pane again
+# with the recorded repository, lane and ratios. Any other pane is never closed. A record line whose
+# tab is gone is deleted. It waits (polling) at most DATA_RESTORE_WAIT s for the recorded panes.
+data_restore() {
+    local i n list snap tab pane term pl g repo lane r0b r0a r1a row label title tt stale ids orch
+    [ -s "$DATA_REC" ] || return 0
+    take_data_lock
+    n="$(awk -v w="$DATA_RESTORE_WAIT" -v p="$DATA_RESTORE_POLL" 'BEGIN { printf "%d", (p > 0 ? w / p : 0) }')"
+    for ((i = 0; ; i++)); do
+        list="$(hx pane list 2>/dev/null)" || list=""
+        if [ -n "$list" ] && [ "$(jq -r --arg k "$(cat "$DATA_REC")" '($k | split("\n") | map(select(. != "") | split("\t")[1])) as $want
+            | [.result.panes[]?.pane_id] as $have | [$want[] | select(. as $w | $have | index([$w]) | not)] | length' <<<"$list" 2>/dev/null)" = 0 ]; then
+            break
+        fi
+        [ "$i" -lt "$n" ] || break
+        sleep "$DATA_RESTORE_POLL"
+    done
+    jq -e '.result.panes | type == "array"' <<<"$list" >/dev/null 2>&1 || return 0
+    snap="$(cat "$DATA_REC")"
+    # unknown panes labelled "Data" in a tab with a record are left open, and the log says so
+    while IFS=$'\t' read -r tab ids; do
+        jq -r --arg tab "$tab" --arg ids "$ids" '($ids | split(" ")) as $mine | .result.panes[]
+            | select(.tab_id == $tab and (.label // "") == "Data") | select(.pane_id as $p | $mine | index([$p]) | not) | .pane_id' <<<"$list" |
+            while IFS= read -r p; do
+                [ -n "$p" ] && printf '%s unknown pane %s labelled Data left open\n' "$(now)" "$p" >>"$DATA_LOG"
+            done
+    done < <(awk -F '\t' '{a[$1] = a[$1] (a[$1] == "" ? "" : " ") $2} END {for (t in a) print t "\t" a[t]}' <<<"$snap")
+    while IFS=$'\t' read -r tab pane term pl g repo lane r0b r0a r1a; do
+        [ -n "$tab" ] || continue
+        if ! jq -e --arg t "$tab" 'any(.result.panes[]; .tab_id == $t)' <<<"$list" >/dev/null 2>&1; then
+            data_rec_del "$pane" # its tab is gone
+            continue
+        fi
+        row="$(jq -c --arg p "$pane" --arg t "$tab" '[.result.panes[] | select(.pane_id == $p and .tab_id == $t)][0] // empty' <<<"$list")"
+        stale=0
+        if [ -n "$row" ]; then
+            label="$(jq -r '.label // ""' <<<"$row")"
+            title="$(jq -r '.terminal_title_stripped // .terminal_title // ""' <<<"$row")"
+            tt="$(jq -r '.terminal_id // ""' <<<"$row")"
+            # it still runs the data pane: it stays, and it is not opened a second time
+            if [ "$tt" = "$term" ] || [ "$title" = "$DATA_TITLE" ]; then continue; fi
+            # its label changed: no longer provably ours; it stays and its line goes
+            if [ "$label" != Data ] || [ "$pl" != split ]; then data_rec_del "$pane"; continue; fi
+            hx pane close "$pane" >/dev/null 2>&1
+            stale=1
+        fi
+        data_rec_del "$pane"
+        # the graph panel of that tab, opened first when it is not open yet
+        g="$(panels "$tab" | head -1)"
+        if [ -z "$g" ]; then
+            orch="$(orchestrator_pane)"
+            [ -n "$orch" ] && [ "$(hx pane get "$orch" 2>/dev/null | jq -r '.result.pane.tab_id // empty')" = "$tab" ] ||
+                orch="$(jq -r --arg t "$tab" '[.result.panes[] | select(.tab_id == $t) | .pane_id][0] // empty' <<<"$list")"
+            [ -z "$orch" ] || open_panel "$orch" >&2
+            g="$(panels "$tab" | head -1)"
+        fi
+        [ -n "$g" ] || continue
+        # the widths from before the first open come back, then the open sets them again
+        [ -z "$r0b" ] || data_outer_to "$g" "$r0b"
+        (data_open "$tab" "$g" "$repo" "$lane" "$r0b") >&2
+    done <<<"$snap"
+}
+
 # the panel's actions never call gh (src/gh.sh refuses it on this path). Not worktree-removed: its
 # checked close (engine.sh close) reads the lane's pull request once, as the user's own action.
 [ "${1:-}" = worktree-removed ] || export HERDR_GRAPH_PANEL=1
@@ -165,6 +453,10 @@ restart)
         n=$((n + 1))
     done
     echo "PANEL RESTARTED $n" ;;
+data-toggle)
+    # D in the graph panel (on a monitor row), D or x in the data pane, or the Herdr action
+    shift
+    data_toggle "$@" ;;
 refresh)
     # a refresh request for the loop: within 5 s it refreshes the GitHub facts (15 s gap, never in
     # backoff) and runs a tick; the panel watches view.json and redraws by itself, so no key is sent
@@ -194,6 +486,8 @@ restore)
         tab="$(hx pane get "$target" 2>/dev/null | jq -r '.result.pane.tab_id // empty')"
         [ -n "$(panels "$tab")" ] || open_panel "$target"
     fi
+    # then the data panes that were open before the restart (their record lines)
+    data_restore
     # the cached view: the engine loop writes view.json; an action never runs a tick
     bash "$HERE/status.sh" --tokens --cached ;;
 worktree-removed)
@@ -211,5 +505,5 @@ worktree-removed)
             bash "$HERE/engine.sh" close --repo "$r" --lane "$lane"
         done
     done ;;
-*) usage "panel-action.sh toggle|refresh|next-needs-me|open-link|restore|worktree-removed" ;;
+*) usage "panel-action.sh toggle|data-toggle|refresh|next-needs-me|open-link|restore|worktree-removed" ;;
 esac

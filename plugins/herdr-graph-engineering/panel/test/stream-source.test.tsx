@@ -152,7 +152,8 @@ test('the poll costs at most 129 stats a second for a lane of 32 streams (the ti
   try {
     await until(feed, (s) => (s.lanes[0]?.streams.length ?? 0) === 32, 2000);
     const stats = feed.pollCost();
-    assert.ok(stats.stats <= 129 + 1, `${stats.stats} stats a poll`);
+    // 129: readdir of s/ and 4 stamps of each of 32 streams; then the .closed marker, counts.json and the readdir of lanes/
+    assert.ok(stats.stats <= 129 + 3, `${stats.stats} stats a poll`);
     assert.ok(stats.ms < 5 * 4, `${stats.ms.toFixed(1)} ms a poll`);
   } finally {
     feed.stop();

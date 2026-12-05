@@ -108,6 +108,8 @@ export type Effect =
   | {readonly type: 'closeLane'; readonly lane: Lane}
   /** S on a MONITORING lane: monitor.sh stop (the user's STOP). */
   | {readonly type: 'stopMonitor'; readonly lane: Lane}
+  /** D on a monitor row: panel-action.sh data-toggle (the data pane beside this panel). */
+  | {readonly type: 'dataToggle'; readonly lane: Lane}
   /** The [x] of a NEEDS YOU title: remove the orchestrator entry, or withdraw the lane question (never a yes). */
   | {readonly type: 'dismiss'; readonly target: Dismiss; readonly lane?: Lane; readonly title: string}
   | {readonly type: 'refresh'}
@@ -200,6 +202,7 @@ export function effectTarget(e: Effect): string {
     case 'typePrompt': return `prompt:${e.session}:${e.entry}:${e.index}`;
     case 'closeLane': return `close:${laneKey(e.lane)}`;
     case 'stopMonitor': return `stop:${laneKey(e.lane)}`;
+    case 'dataToggle': return 'data-toggle';
     case 'refresh': return 'refresh';
     case 'startItem': return e.item.kind === 'lane-needs' ? `start:lane-needs:${laneKey(e.item.lane)}` : `start:${itemKey(e.item)}`;
     case 'saveView': return 'save-view';
@@ -680,6 +683,9 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'stopMonitor':
       if (!lane || !lane.monitor || lane.state !== 'monitoring') return [{...state, message: 'S stops a MONITORING lane'}, null];
       return [state, {type: 'stopMonitor', lane}];
+    case 'dataPane':
+      if (!lane || !lane.monitor) return [{...state, message: 'D: select a monitor lane'}, null];
+      return [state, {type: 'dataToggle', lane}];
     case 'close':
       if (row?.kind === 'title' && state.mode === 'list') return dismissOf(state, row, ctx);
       // a monitor closes from MONITORING or DONE (also under NEEDS YOU), after a yes: monitor.sh close

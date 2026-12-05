@@ -147,7 +147,7 @@ A monitor lane has one open state, `monitoring` (the panel's MONITORING group, r
 
 ## Data streams (the data pane)
 
-A monitor may push the numbers, logs and tables it reads to **data streams**. The data pane (a Herdr pane beside the graph panel, in a later slice) shows them. Until the pane exists, `monitor.sh streams` lists and shows them. The writer and its rules are in `scripts/src/stream.sh`.
+A monitor may push the numbers, logs and tables it reads to **data streams**. The data pane (a Herdr pane beside the graph panel; `D` on a monitor row) shows them. `monitor.sh streams` lists and shows them too. The writer and its rules are in `scripts/src/stream.sh`.
 
 ### Storage
 
@@ -250,6 +250,15 @@ The engine runs one pass a tick, inside the tick budget, under each lane's lock 
 ### Sanitizing
 
 At write, for every text value and key: whole escape sequences are removed (CSI, OSC, DCS, SOS, PM, APC, two-character `ESC x`; a sequence cut at the end is removed to the end), then C0 and C1 controls and DEL (`\n` stays only in `md` and `frame` text; a tab becomes 4 spaces), then bidi controls and zero-width characters. Then secrets are masked (the mask of `monitor.sh mask`), and the 4 KiB cap is checked on the result. The one exception: a `frame` keeps SGR sequences (`ESC [` digits and `;`, at most 32, then `m`). OSC 8 links, OSC 52 clipboard writes, title changes, cursor moves and their fragments never reach the disk.
+
+### What the pane shows
+
+- `D` on a monitor row of the graph panel opens or closes the data pane (`panel-action.sh data-toggle`). It runs the panel bundle with `--data` in its own process and sets its own terminal title, `herdr-graph-data`.
+- Tabs: `All` (one section per monitor: its name, stream count, last update and dropped records, then its streams), then one tab per monitor with a folder in `streams/lanes/`. A closed monitor whose data is in its grace shows `(closed)`. The pane opens on the monitor selected in the graph panel, else on `All`.
+- The pane finds streams by listing the folders (no index): an `fs.watch` and a poll every 1 s on `streams/lanes/`, on each lane's `s/` and on each stream folder. A change is on screen within 1 s, also with the poll only (`--poll-only`, or a file system without watch).
+- It reads `meta.json`, `state.json`, then `old.jsonl` and `active.jsonl`, and afterwards only the appended bytes (by inode and offset, so a rotation repeats no line). It keeps the last 2,000 raw points a series and a 1-minute summary (24 h), the last 2,000 log lines and the last 50 alerts. A deleted file keeps what was read, labelled `older data deleted (lane cap)` or `(age)`.
+- Text kinds are drawn: `kv`, `table`, `log` (filter, lowest level, follow), `md`, `progress`, `alert`. Chart kinds show their last values until the charts slice.
+- Each graph panel writes its selection to `${XDG_STATE_HOME}/herdr-graph/data-select/<its pane id>.json` (`HERDR_PANE_ID`); its data pane follows only that file. Without a pane id the data pane keeps the lane it opened with.
 
 ## Waiting, per client
 
