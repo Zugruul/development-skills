@@ -1,0 +1,24 @@
+# The open tasks of one ClickUp list, for an ingest lane of herdr-graph-engineering. The token comes
+# only from the environment: CLICKUP_TOKEN (a ClickUp personal token). ClickUp priority 1 (urgent)
+# to 4 (low) is the item priority.
+name: plugin-ingest-clickup
+summary: open ClickUp tasks of one list, filtered by the list API's own parameters
+source: clickup
+scope: list ID (the number in the list's URL)
+scope_pattern: '^list [0-9A-Za-z_-]+$'
+query: 'extra list API parameters, like tags[]=agent&statuses[]=ready (empty: none)'
+requires: [curl, jq]
+env: [CLICKUP_TOKEN]
+command: |
+  set -euo pipefail
+  [ -n "${CLICKUP_TOKEN-}" ] || { echo "set CLICKUP_TOKEN in the environment (a ClickUp personal token)" >&2; exit 2; }
+  list="${INGEST_SCOPE#list }"
+  case "$list" in '' | *[!0-9A-Za-z_-]*) echo "scope: list ID (the number in the list's URL)" >&2; exit 2 ;; esac
+  url="https://api.clickup.com/api/v2/list/$list/task?include_closed=false&subtasks=true&page=0"
+  if [ -n "${INGEST_QUERY:-}" ]; then url="$url&$INGEST_QUERY"; fi
+  curl -sfS -g --max-time 60 -H "Authorization: $CLICKUP_TOKEN" "$url" |
+    jq -c --arg l "$list" --argjson n "${INGEST_LIMIT:-200}" '[.tasks[]?] | .[:$n][] | {id, qualified_id: "clickup:\($l):\(.id)",
+      title: .name, url, body: (.text_content // .description // ""),
+      priority: (.priority.id? // null | if . == null then null else tonumber end), labels: [.tags[]?.name],
+      updated_at: (.date_updated // null | if . == null then null else (tonumber / 1000 | floor | todate) end),
+      state: (if (.status.type? // "") == "closed" or (.status.type? // "") == "done" then "closed" else "open" end)}'

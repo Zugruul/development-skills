@@ -12,6 +12,22 @@
 #                                                one JSON object: lane, idea, inputs (targets,
 #                                                interval, until), probes (YAML text), probes_file,
 #                                                streams, approvals, source
+#   preset.sh ingest-list [--repo DIR]           the ingest presets: NAME<TAB>SOURCE<TAB>SUMMARY
+#   preset.sh ingest-show NAME [--repo DIR]      SOURCE <source> <path>, then the file
+#   preset.sh ingest-render NAME --scope S [--query Q] [--source SLUG] [--instance I] [--lane L]
+#             [--command CMD] [--set KEY=VALUE ...]
+#                                                one JSON object: preset, source, scope, query,
+#                                                command, requires, env, file, and new: the
+#                                                arguments of ingest.sh new of herdr-graph-engineering
+#                                                (the orchestrator adds --repo and the approved --gate)
+#
+# Ingest presets feed an ingest lane (herdr-graph-engineering references/ingest.md). Their lookup is
+# the same, with ingest-presets/ folders: <repo>/.herdr-graph/ingest-presets, then the user's
+# ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/ingest-presets, then <this plugin>/ingest-presets. The
+# rendered command holds no value of the user: it reads INGEST_SCOPE, INGEST_QUERY and INGEST_LIMIT,
+# and the credentials (JIRA_API_TOKEN, CLICKUP_TOKEN, gh's own login) from the environment at run
+# time. ingest-render refuses (exit 2) a scope that does not match the preset, a value that looks
+# like a token, key or password, writeback other than off, and a bad --lane or --instance slug.
 #
 # Lookup order (the same order herdr-graph-engineering uses for patterns):
 #   1. <repo>/.herdr-graph/monitor-presets/NAME.yaml           the team's presets, committed
@@ -44,7 +60,7 @@ for t in jq yq git; do command -v "$t" >/dev/null 2>&1 || die "MISSING TOOL: $t 
 
 cmd="${1:-}"
 [ "$#" -gt 0 ] && shift
-repo="" lane="" os="" sets=()
+repo="" lane="" os="" sets=() scope="" query="" isource="" instance="" icommand="" has_scope=0
 file=""
 name=""
 while [ "$#" -gt 0 ]; do
@@ -53,6 +69,11 @@ while [ "$#" -gt 0 ]; do
         --lane) lane="${2-}"; [ "$#" -ge 2 ] || die "--lane needs a value" 2; shift 2 ;;
         --os) os="${2:-}"; shift 2 ;;
         --set) [ "$#" -ge 2 ] || die "--set needs KEY=VALUE" 2; sets+=("$2"); shift 2 ;;
+        --scope) [ "$#" -ge 2 ] || die "--scope needs a value" 2; scope="$2"; has_scope=1; shift 2 ;;
+        --query) [ "$#" -ge 2 ] || die "--query needs a value" 2; query="$2"; shift 2 ;;
+        --source) [ "$#" -ge 2 ] || die "--source needs a value" 2; isource="$2"; shift 2 ;;
+        --instance) [ "$#" -ge 2 ] || die "--instance needs a value" 2; instance="$2"; shift 2 ;;
+        --command) [ "$#" -ge 2 ] || die "--command needs a value" 2; icommand="$2"; shift 2 ;;
         -h | --help) sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
         -*) die "unknown option: $1" 2 ;;
         *) if [ "$cmd" = check ]; then file="$1"; else name="$1"; fi; shift ;;
@@ -61,11 +82,24 @@ done
 
 top="$(git -C "${repo:-.}" rev-parse --show-toplevel 2>/dev/null)" || top=""
 user_dir="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/monitor-presets"
+kind="monitor"
+case "$cmd" in ingest-*) kind="ingest" ;; esac
 dirs() { # SOURCE<TAB>DIR, in lookup order
+    if [ "$kind" = ingest ]; then
+        [ -n "$top" ] && printf 'repo\t%s\n' "$top/.herdr-graph/ingest-presets"
+        printf 'user\t%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/ingest-presets"
+        printf 'plugin\t%s\n' "$PLUGIN/ingest-presets"
+        return 0
+    fi
     [ -n "$top" ] && printf 'repo\t%s\n' "$top/.herdr-graph/monitor-presets"
     printf 'user\t%s\n' "$user_dir"
     printf 'plugin\t%s\n' "$PLUGIN/presets"
 }
+# looks_secret TEXT: 0 when it looks like a token, key or password (the same rule as ingest.sh)
+looks_secret() {
+    printf '%s' "$1" | grep -qiE 'gh[pousr]_[A-Za-z0-9]{16,}|github_pat_|(^|[^a-z])sk-[A-Za-z0-9_-]{16,}|xox[abprs]-|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|bearer [A-Za-z0-9._~+/=-]{16,}|(password|passwd|secret|token|api[_-]?key)[[:space:]]*[=:][[:space:]]*[^[:space:]]+'
+}
+is_islug() { [ "${#1}" -le 48 ] && printf '%s' "$1" | LC_ALL=C grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'; }
 is_slug() { [ "${#1}" -le 24 ] && printf '%s' "$1" | LC_ALL=C grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'; }
 find_preset() { # NAME -> SOURCE<TAB>PATH of the first match
     local src d
@@ -339,5 +373,62 @@ render)
     probes_yaml="$(jq '.probes' <<<"$out" | yq -P '.' -)" || die "render failed: the probes YAML" 1
     jq -c --arg y "$probes_yaml" '.probes = $y' <<<"$out"
     ;;
-*) die "usage: preset.sh list | show NAME | check FILE | render NAME [--lane L] [--os linux|macos] [--set KEY=VALUE ...]" 2 ;;
+ingest-list)
+    seen=" "
+    while IFS=$'\t' read -r src d; do
+        for f in "$d"/*.yaml; do
+            [ -f "$f" ] || continue
+            n="$(basename "$f" .yaml)"
+            case "$seen" in *" $n "*) continue ;; esac
+            seen="$seen$n "
+            printf '%s\t%s\t%s\n' "$n" "$src" "$(yq -r '.summary // ""' "$f" 2>/dev/null)"
+        done
+    done < <(dirs)
+    ;;
+ingest-show)
+    [ -n "$name" ] || die "usage: preset.sh ingest-show NAME" 2
+    hit="$(find_preset "$name")" || die "NO INGEST PRESET: $name (preset.sh ingest-list names them)" 3
+    printf 'SOURCE %s %s\n' "${hit%%$'\t'*}" "${hit#*$'\t'}"
+    cat "${hit#*$'\t'}"
+    ;;
+ingest-render)
+    [ -n "$name" ] || die "usage: preset.sh ingest-render NAME --scope S [--query Q] [--source SLUG] [--instance I] [--lane L] [--command CMD] [--set KEY=VALUE ...]" 2
+    hit="$(find_preset "$name")" || die "NO INGEST PRESET: $name (preset.sh ingest-list names them)" 3
+    path="${hit#*$'\t'}"
+    j="$(yq -o=json -I=0 '.' "$path" 2>/dev/null)" || die "BAD PRESET: $path is no YAML object" 2
+    [ "$has_scope" -eq 1 ] || [ "$(jq -r '.scope_pattern // "."' <<<"$j")" != "." ] || die "REFUSED: --scope is required: $(jq -r '.scope' <<<"$j")" 2
+    pat="$(jq -r '.scope_pattern // "."' <<<"$j")"
+    [ "$has_scope" -eq 1 ] || printf '' | LC_ALL=C grep -Eq "$pat" || die "REFUSED: --scope is required: $(jq -r '.scope' <<<"$j")" 2
+    printf '%s' "$scope" | LC_ALL=C grep -Eq "$pat" || die "REFUSED: --scope '$scope' does not match the preset: $(jq -r '.scope' <<<"$j")" 2
+    src="${isource:-$(jq -r '.source // ""' <<<"$j")}"
+    [ -n "$src" ] || die "REFUSED: --source SLUG is required for $name (a name such as sentry-errors)" 2
+    is_islug "$src" || die "REFUSED: --source '$src': a lowercase slug of at most 48 characters" 2
+    [ -z "$instance" ] || is_islug "$instance" || die "REFUSED: --instance '$instance': a lowercase slug of at most 48 characters" 2
+    [ -z "$lane" ] || is_slug "$lane" || die "REFUSED: --lane '$lane': a lowercase slug of at most 24 characters" 2
+    command_text="$(jq -r '.command // ""' <<<"$j")"
+    if [ -z "$command_text" ]; then
+        [ -n "$icommand" ] || die "REFUSED: $name needs --command CMD, a command that prints one JSON item a line" 2
+        command_text="$icommand"
+    elif [ -n "$icommand" ]; then
+        die "REFUSED: $name renders its own command; use plugin-ingest-command for a command of your own" 2
+    fi
+    for v in "$scope" "$query" "$command_text" ${sets[@]+"${sets[@]}"}; do
+        ! looks_secret "$v" || die "REFUSED: that looks like a token, key or password; credentials come from the environment or a connector, never from a preset or a lane file" 2
+    done
+    new=(--source "$src" --preset "$name" --scope "$scope")
+    [ -z "$query" ] || new+=(--query "$query")
+    new+=(--command "$command_text")
+    [ -z "$instance" ] || new+=(--instance "$instance")
+    [ -z "$lane" ] || new+=(--lane "$lane")
+    for kv in ${sets[@]+"${sets[@]}"}; do
+        case "$kv" in *=*) ;; *) die "REFUSED: --set needs KEY=VALUE: $kv" 2 ;; esac
+        case "$kv" in writeback=*) [ "${kv#*=}" = off ] || die "REFUSED: writeback stays off: posting upstream is not built" 2 ;; esac
+        new+=(--set "$kv")
+    done
+    args_json="$(printf '%s\0' "${new[@]}" | jq -Rsc 'split("\u0000") | .[:-1]')"
+    jq -cn --arg preset "$name" --arg source "$src" --arg scope "$scope" --arg query "$query" --arg command "$command_text" \
+        --arg file "$path" --argjson p "$j" --argjson new "$args_json" '{preset: $preset, source: $source, scope: $scope, query: $query,
+          command: $command, requires: ($p.requires // []), env: ($p.env // []), file: $file, new: $new}'
+    ;;
+*) die "usage: preset.sh list | show NAME | check FILE | render NAME [--lane L] [--os linux|macos] [--set KEY=VALUE ...] | ingest-list | ingest-show NAME | ingest-render NAME --scope S ..." 2 ;;
 esac

@@ -13,10 +13,11 @@ IP_REPO="$IP_TMP/repo"
 git_repo "$IP_REPO"
 IP_BIN="$IP_TMP/bin" && mkdir -p "$IP_BIN" "$IP_TMP/home" "$IP_TMP/config"
 ip() { (cd "$IP_REPO" && env HOME="$IP_TMP/home" XDG_CONFIG_HOME="$IP_TMP/config" bash "$PLUGIN/scripts/preset.sh" "$@"); }
-# the stubs: each logs its arguments to $IP_TMP/<tool>.args and prints $IP_TMP/<tool>.out
+# the stubs: each logs its arguments to $IP_TMP/<tool>.args and prints $IP_TMP/<tool>.out; a Jira
+# issue read (an epic) logs to <tool>.issue.args and prints <tool>.issue.out
 for t in gh curl; do
-    printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done >"%s/%s.args"\nenv >"%s/%s.env"\ncat "%s/%s.out"\n' \
-        "$IP_TMP" "$t" "$IP_TMP" "$t" "$IP_TMP" "$t" >"$IP_BIN/$t"
+    printf '#!/bin/sh\nk=""\ncase "$*" in */rest/api/3/issue/*) k=".issue" ;; esac\nfor a in "$@"; do printf "%%s\\n" "$a"; done >"%s/%s$k.args"\ncat "%s/%s$k.out"\n' \
+        "$IP_TMP" "$t" "$IP_TMP" "$t" >"$IP_BIN/$t"
     chmod +x "$IP_BIN/$t"
 done
 # run_adapter JSON [VAR=VALUE...]: the rendered command with the env ingest.sh gives it, the stubs first on PATH
@@ -95,11 +96,14 @@ check "jira: basic auth from the environment" "me@example.com:stub-not-real" "$a
 check_absent "jira: the token is never in the command" "stub-not-real" "$(jq -r .command <<<"$jj")"
 out="$(run_adapter "$jj" JIRA_EMAIL=me@example.com JIRA_API_TOKEN=x 2>&1)"
 check "jira: a missing JIRA_SITE fails and says so" "JIRA_SITE" "$out"
+printf '%s' '{"key":"PAY-120","fields":{"summary":"Q1 checkout","updated":"2026-12-03T09:00:00.000+0000"}}' >"$IP_TMP/curl.issue.out"
 je="$(ip ingest-render plugin-ingest-jira --scope "epic PAY-120" 2>&1)"
 out="$(run_adapter "$je" JIRA_SITE=acme.atlassian.net JIRA_EMAIL=me@example.com JIRA_API_TOKEN=x 2>&1)"
 check "jira: an epic is one line" "1" "$(grep -c '^{' <<<"$out")"
 check "jira: the epic holds its children" '"children":[{' "$out"
 check "jira: the epic's id" '"qualified_id":"jira:acme:PAY-120"' "$out"
+check "jira: the epic's title" '"title":"Q1 checkout"' "$out"
+check "jira: reads the epic itself" "https://acme.atlassian.net/rest/api/3/issue/PAY-120" "$(cat "$IP_TMP/curl.issue.args")"
 check "jira: the children query" 'jql=parent = "PAY-120" AND statusCategory != Done' "$(cat "$IP_TMP/curl.args")"
 
 # --- ClickUp: the list tasks ---

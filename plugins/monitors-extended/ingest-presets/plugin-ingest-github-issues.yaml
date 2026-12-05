@@ -1,0 +1,21 @@
+# The open issues of one GitHub repository, for an ingest lane of herdr-graph-engineering.
+# The adapter reads every value from the environment that ingest.sh gives it (INGEST_SCOPE,
+# INGEST_QUERY, INGEST_LIMIT); gh keeps its own login (gh auth login), never a file of this lane.
+name: plugin-ingest-github-issues
+summary: open GitHub issues of one repository, filtered by a gh search query
+source: github
+scope: OWNER/REPO, like zugruul/development-skills
+scope_pattern: '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+query: 'a gh issue search, like is:open label:bug (empty: every open issue)'
+requires: [gh, jq]
+env: []
+command: |
+  set -euo pipefail
+  repo="$(printf '%s' "$INGEST_SCOPE" | tr '[:upper:]' '[:lower:]')"
+  q=()
+  [ -z "${INGEST_QUERY:-}" ] || q=(--search "$INGEST_QUERY")
+  gh issue list --repo "$repo" --state open --limit "${INGEST_LIMIT:-200}" ${q[@]+"${q[@]}"} \
+      --json number,title,url,body,labels,updatedAt |
+    jq -c --arg r "$repo" '.[] | {id: "#\(.number)", qualified_id: "github:\($r)#\(.number)", title, url,
+      body: (.body // ""), labels: [.labels[]?.name], updated_at: .updatedAt,
+      priority: ([.labels[]?.name | ascii_downcase | capture("^(p|priority[:/ -]?)(?<n>[0-9])$").n | tonumber] | first)}'
