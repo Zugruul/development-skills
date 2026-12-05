@@ -61,7 +61,7 @@ It is a **stable contract**: `version` names it. A later version may add keys; a
 
 ```json
 {"version": 1, "time": "2026-12-05T04:30:00Z", "loops": 1, "tick_lock_held": true, "lock_pid": 4242,
- "lock_age_s": 12, "last_tick": "2026-12-05T04:29:40Z", "last_tick_epoch": 1796445000, "view_age_s": 20,
+ "lock_age_s": 12, "last_tick": "2026-12-05T04:29:40Z", "last_tick_epoch": 1796444980, "view_age_s": 20,
  "load1": 0.8, "load5": 0.6, "load15": 0.5, "cpus": 8, "engine_rss_mb": 42, "engine_procs": 3}
 ```
 
