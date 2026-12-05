@@ -39,6 +39,9 @@ export interface FullContext extends Context {
   readonly alerts: readonly string[];
 }
 
+/** The panel pane's own Herdr tab (Herdr sets it in a pane): its orchestrator gets a CLOSED request first. */
+const PANEL_TAB = process.env['HERDR_TAB_ID'] ?? '';
+
 /** Footer rows: divider, alert lines, message, status. */
 export function footerRows(alerts: readonly string[]): number {
   return 3 + alerts.length;
@@ -60,7 +63,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts) - strip);
   // the list (and the detail beside or under it) starts below the strip: clicks follow listTop
   const layout = panelLayout(inp.columns, listHeight, state.mode, strip, state.zoom);
-  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout};
+  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout, panelTab: PANEL_TAB};
   const lane = selectedLane(state, base);
   let detail: Extent = NO_EXTENT;
   let headings: readonly Heading[] = [];

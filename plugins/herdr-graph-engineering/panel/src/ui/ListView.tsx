@@ -1,7 +1,7 @@
 import {Box} from 'ink';
 import {memo} from 'react';
 import {laneSignature} from '../model/derive.js';
-import type {Row} from '../model/rows.js';
+import type {ClosedMarks, Row} from '../model/rows.js';
 import type {PlacedButton} from '../model/approval.js';
 import {RowView, type RowMark} from './RowView.js';
 
@@ -20,10 +20,12 @@ interface Props {
   /** The option buttons of each choices row (a plan approval question), with their columns. */
   readonly choices?: ReadonlyMap<string, readonly PlacedButton[]>;
   readonly hoverId?: string | null;
+  /** The CLOSED header's button marks (armed, … ✓ ✗). */
+  readonly closed?: ClosedMarks;
 }
 
 /** The visible window of rows only: cost follows the pane height, not the lane count. */
-export const ListView = memo(function ListView({rows, scroll, height, cursor, width, marks, seen, starts, choices, hoverId = null}: Props) {
+export const ListView = memo(function ListView({rows, scroll, height, cursor, width, marks, seen, starts, choices, hoverId = null, closed}: Props) {
   const window = rows.slice(scroll, scroll + height);
   return (
     <Box flexDirection="column" height={height} overflow="hidden">
@@ -32,6 +34,7 @@ export const ListView = memo(function ListView({rows, scroll, height, cursor, wi
         // into a second line that would push the rows under it out of place
         <Box key={row.id} height={1} flexShrink={0} overflow="hidden">
           <RowView row={row} selected={scroll + i === cursor} width={width} mark={marks?.get(row.id)} start={starts?.get(row.id)} choices={choices?.get(row.id)} hovered={row.id === hoverId}
+            closed={row.kind === 'header' && row.section === 'closed' ? closed : undefined}
             changed={row.kind === 'lane' && seen ? seen.get(row.key) !== laneSignature(row.lane) : false} />
         </Box>
       ))}

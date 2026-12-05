@@ -317,6 +317,11 @@ function toLane(raw: unknown): Lane | null {
     goal: isObject(raw['goal']) ? (raw['goal'] as unknown as Lane['goal']) : null,
     state_since: typeof raw['state_since'] === 'string' ? raw['state_since'] : null,
     closed: typeof raw['closed'] === 'string' ? raw['closed'] : null,
+    ...(typeof raw['close_id'] === 'string' ? {close_id: raw['close_id']} : {}),
+    ...(Array.isArray(raw['orchestrators']) ? {orchestrators: raw['orchestrators'].filter(isObject).filter((o) => typeof o['name'] === 'string' && o['name'] !== '')
+      .map((o) => ({name: str(o['name']), session: str(o['session'], str(o['name'])), status: str(o['status']), pane: str(o['pane']), tab: str(o['tab'])}))} : {}),
+    ...(isObject(raw['closed_keep']) && typeof raw['closed_keep']['value'] === 'string'
+      ? {closed_keep: {value: raw['closed_keep']['value'], from: str(raw['closed_keep']['from'])}} : {}),
     finished: raw['finished'] === true,
     manual: raw['manual'] === true,
     queue: toQueue(raw['queue']),

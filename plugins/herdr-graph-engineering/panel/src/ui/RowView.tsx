@@ -1,7 +1,7 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
 import {fit} from '../model/derive.js';
-import {DISMISS_MARK, SEND_MARK, START_MARK, type Row} from '../model/rows.js';
+import {DISMISS_MARK, SEND_MARK, START_MARK, type ClosedMarks, type Row} from '../model/rows.js';
 import type {PlacedButton} from '../model/approval.js';
 import {LaneHead} from './LaneHead.js';
 import {MonitorRow} from './MonitorRow.js';
@@ -29,14 +29,16 @@ interface Props {
   readonly hovered?: boolean;
   /** A choices row's option buttons, with their columns (model/targets.ts choiceRowButtons). */
   readonly choices?: readonly PlacedButton[] | undefined;
+  /** The CLOSED header's button marks (only that row gets them). */
+  readonly closed?: ClosedMarks | undefined;
 }
 
 /** One list line. A pure function of its row: React.memo skips unchanged rows. */
-export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, choices, hovered = false}: Props) {
+export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, choices, hovered = false, closed}: Props) {
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
-    case 'header': return <SectionHeader row={row} width={width} />;
+    case 'header': return <SectionHeader row={row} width={width} {...(closed ? {closed} : {})} />;
     case 'cols': return <Text color={theme.dim} wrap="truncate-end">{row.text}</Text>;
     case 'lane': return row.lane.section === 'monitoring' && row.lane.monitor
       ? <MonitorRow lane={row.lane} folded={row.folded} selected={selected} width={width} />
