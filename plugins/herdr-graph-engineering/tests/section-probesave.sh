@@ -75,6 +75,31 @@ check_rc "the folder never passes its cap ($S_SUM bytes)" 0 "$([ "$S_SUM" -le 30
 check_rc "the newest read stays" 0 "$([ -f "$S_READS/cap-f.txt" ] && echo 0 || echo 1)"
 check_rc "the oldest read went first" 1 "$([ -e "$S_READS/cap-a.txt" ] && echo 0 || echo 1)"
 check_rc "no temporary file stays" 0 "$(find "$S_READS" -name '*.tmp*' | wc -l | tr -d ' ')"
+# a temporary file a killed run left behind (hidden, old) counts for the cap and goes first
+head -c 2500 "$S_REPO/long.log" >"$S_READS/.stale.tmp.ABCDEF"
+touch -t 202001010000 "$S_READS/.stale.tmp.ABCDEF"
+HERDR_GRAPH_PROBE_SAVE_FILE_MAX=1000 HERDR_GRAPH_PROBE_SAVE_DIR_MAX=3000 sp --name cap-g --read "file: long.log" --save >/dev/null
+S_SUM="$(find "$S_READS" -type f -exec cat {} + | wc -c | tr -d ' ')"
+check_rc "a stale hidden temporary file: the cap still holds ($S_SUM bytes)" 0 "$([ "$S_SUM" -le 3000 ] && echo 0 || echo 1)"
+check_rc "the stale temporary file went first" 1 "$([ -e "$S_READS/.stale.tmp.ABCDEF" ] && echo 0 || echo 1)"
+check_rc "the other probe's newest file stays" 0 "$([ -f "$S_READS/cap-f.txt" ] && echo 0 || echo 1)"
+check "the temporary name ends in its random part" 'mktemp "$ld/.$nm.tmp.XXXXXX"' "$(cat "$PLUGIN/scripts/monitor.sh")"
+
+echo "== probe save: two names that slug alike get two files =="
+printf 'read of a.b\n' >"$S_REPO/ab1.log"
+printf 'read of a b\n' >"$S_REPO/ab2.log"
+S_P1="$(sp --name "a.b" --read "file: ab1.log" --save | jq -r .saved.path)"
+S_P2="$(sp --name "a b" --read "file: ab2.log" --save | jq -r .saved.path)"
+check_rc "two different paths" 1 "$([ "$S_P1" = "$S_P2" ] && echo 0 || echo 1)"
+check "the first holds its own read" "read of a.b" "$(cat "$S_P1" 2>/dev/null)"
+check "the second holds its own read" "read of a b" "$(cat "$S_P2" 2>/dev/null)"
+check_rc "no older copy mixes them" 0 "$(find "$S_READS" -name 'a-b*.1.txt' | wc -l | tr -d ' ')"
+check "a name that is its own slug keeps its plain file" "$S_READS/cap-g.txt" "$(jq -r .probes['"cap-g"'].saved.path "$S_DIR/smon-status.json")"
+
+echo "== probe save: a lane: read keeps its state as the value =="
+S_OUT="$(sp --name lane-read --read "lane: smon" --save)"
+check "the value is the lane state, not the hash" "$(yq -r .state "$S_DIR/smon.yaml")" "$(jq -r .value <<<"$S_OUT")"
+check "saved.sha256 is the file's hash" "$(s_sha "$(jq -r .saved.path <<<"$S_OUT")")" "$(jq -r .saved.sha256 <<<"$S_OUT")"
 
 echo "== probe save: the guard still refuses, and nothing is written outside =="
 rm -rf "${S_READS:?}"
