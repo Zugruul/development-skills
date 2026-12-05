@@ -58,9 +58,11 @@ probes:
     test: "< {cpus}"
     stage: host
   - name: orphans
-    # engine and gate processes whose parent is no engine or gate process, other than the loop and
-    # top-level ticks (the engine starts both detached on purpose); no test: the agent judges each line
-    read: "cmd: ps -u {user} -o pid=,ppid=,args= | awk '{for (i = 3; i <= NF; i++) if (($i ~ /engine\\.sh$/) + ($i ~ /gate\\.sh$/)) {a[$1] = $0; p[$1] = $2; break}} END {for (k in a) if (!(p[k] in a) && a[k] !~ / loop$/ && (a[k] \" \") !~ / tick /) print a[k]}' | head -n 20 | cut -c1-300"
+    # engine and gate processes whose parent is no process of this user (gone, so init or a reaper
+    # took it), other than the loop and top-level ticks (the engine starts both detached on purpose).
+    # An engine command that an agent shell or a script runs has a live parent of this user: not listed.
+    # No test: the agent raises only when a pid is listed at two checks in a row.
+    read: "cmd: ps -u {user} -o pid=,ppid=,args= | awk '{u[$1] = 1} {for (i = 3; i <= NF; i++) if (($i ~ /engine\\.sh$/) + ($i ~ /gate\\.sh$/)) {a[$1] = $0; p[$1] = $2; break}} END {for (k in a) if (!(p[k] in u) && a[k] !~ / loop$/ && (a[k] \" \") !~ / tick /) print a[k]}' | head -n 20 | cut -c1-300"
     stage: host
   - name: zombies
     read: "cmd: ps -u {user} -o stat= | grep -c '^Z'"
@@ -76,7 +78,7 @@ checks: |
   - tick-lock: an empty value means the lock is free. Else age = date -u +%s minus the time field of the line; over {lock_max_s} s is a finding. On macOS the line gives a local date (ls -laT): convert it with date -j -f '%b %e %T %Y' 'MON DAY HH:MM:SS YEAR' +%s first.
   - view-age: age = date -u +%s minus the epoch field of view.json (on macOS stat prints the epoch first); older than {no_tick_min} min while lanes are open is a finding.
   - load1 below {cpus}; a finding only after {load_checks} checks in a row above it while fewer than 2 gates run.
-  - orphans: engine and gate processes whose parent is no engine or gate process, other than the loop and top-level ticks. A gate.sh --exec runs in its lane's gate pane while that lane's gate node runs: compare with the lane state, and any other line is an orphan.
+  - orphans: engine and gate processes whose parent is no process of this user (the parent is gone, so init or a reaper took the process), other than the loop and top-level ticks. An engine command that an agent shell or a script runs (close, loop --ensure, why, start, release) has a live parent and is not listed. A line is an orphan only when the same pid is listed at two checks in a row: raise the finding then, never at the first check.
   - zombies: none expected.
   - panel-rss: fold child lines into the top-level panel process, take its RSS (KB) in MB, compare with {panel_rss_mb}.
 findings: |
@@ -86,7 +88,7 @@ findings: |
   - Load above {cpus} for {load_checks} checks in a row while fewer than 2 gates run (tier user).
   - Graph panel memory above {panel_rss_mb} MB; raise it again only past the last raised value plus {panel_rise_mb} MB (tier user).
   - The view is older than {no_tick_min} min while lanes are open (tier safe).
-  - Orphan engine or gate processes (a gate of a lane whose gate node does not run, or any other orphans line), or zombies (tier safe).
+  - An orphan engine or gate process (the same pid in orphans at two checks in a row), or zombies (tier safe).
 streams:
   - {id: load, kind: line, title: Load and CPUs, unit: load, from: load1 and cpus as two series}
   - {id: engine-procs, kind: line, title: Engine processes, unit: procs, from: engine-loops and engine-ticks as two series}
