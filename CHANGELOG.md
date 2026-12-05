@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.96.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): monitors push data streams (data pane S1) (#798) (`42755d8b`)
+
 ### v0.95.1 — 2026-12-04
 
 - fix(herdr-graph-engineering): no stuck text for a finished lane, and the tick reruns a stale gate or review (#807) (`9535061c`)
