@@ -4,10 +4,12 @@ Ready-made monitor lanes for the `monitor` pattern of `herdr-graph-engineering`.
 
 | Preset | Watches | Default interval |
 | --- | --- | --- |
-| `health` | the herdr-graph engine of this repository: one loop, top-level ticks, the tick lock, the view age, load, orphans, zombies, the graph panel's memory | 15m |
-| `panel-truth` | the graph panel's screen against `view.json`: every open lane once, in the right group, true counts, a fresh view | 30m |
-| `perf` | host and process performance of the processes you name: CPU, RSS, process counts, load, memory, zombies, disk growth | 5m |
+| `plugin-health` | the herdr-graph engine of this repository: one loop, top-level ticks, the tick lock, the view age, load, orphans, zombies, the graph panel's memory | 15m |
+| `plugin-panel-truth` | the graph panel's screen against `view.json`: every open lane once, in the right group, true counts, a fresh view | 30m |
+| `plugin-perf` | host and process performance of the processes you name: CPU, RSS, process counts, load, memory, zombies, disk growth | 5m |
 | `monitor-system-metrics` | host metrics on Linux, macOS, WSL (the Linux VM and its Windows host) and Windows (Git Bash): CPU, memory, disk per mount, load, temperatures; n/a where a platform has no such metric | 5m |
+
+The default lane name is `monitor-NAME`, with 2 exceptions: `plugin-panel-truth` starts `monitor-plugin-panel` (a lane name has at most 24 characters), and `monitor-system-metrics` starts `monitor-system-metrics`.
 
 The plugin never copies the monitor pattern, its role or `monitor.sh`, and never calls a script of herdr-graph-engineering by path. Its skill renders a preset into a start request, and the orchestrator (`herdr-graph-engineering:orchestrate`) starts the lane with its own scripts. Every read still passes the read-only guard of `monitor.sh`.
 
@@ -15,7 +17,7 @@ Needs: `herdr-graph-engineering`, `bash`, `jq`, `yq`, `git`.
 
 ## Use
 
-`/monitors-extended:monitors list`, `show NAME`, or `start NAME [--lane L] [KEY=VALUE ...]`. For example `start perf process_regex=node cpu_pct=80`. The skill checks the options, proposes a free lane name (`monitor-perf-2` when `monitor-perf` is open), shows everything once to confirm, and hands the start to the orchestrator in the same chat. Outside the orchestrator chat it writes a request file for it.
+`/monitors-extended:monitors list`, `show NAME`, or `start NAME [--lane L] [KEY=VALUE ...]`. For example `start plugin-perf process_regex=node cpu_pct=80`. The skill checks the options, proposes a free lane name (`monitor-plugin-perf-2` when `monitor-plugin-perf` is open), shows everything once to confirm, and hands the start to the orchestrator in the same chat. Outside the orchestrator chat it writes a request file for it.
 
 Nothing is tied to one machine: paths, the user name, the OS and the CPU count are filled in at render time, the panel is found at read time (`panel:`), and every threshold is an option.
 
@@ -30,7 +32,7 @@ Nothing is tied to one machine: paths, the user name, the OS and the CPU count a
 - a `--lane` that is no lowercase slug of at most 24 characters;
 - an interval over 45m: the monitor stuck rule pings a monitor whose last check line is older than 60 min.
 
-`perf` notes: `all_users=true` reads every user's processes (`ps -e`); the default is the user who runs the lane. The own-line filter (`grep -v -e grep -e 'bash -c'`) also hides a watched process whose own command line starts with `bash -c`. On macOS the memory probe reads `vm_stat` only with `macos_mem=true` and the user's approval.
+`plugin-perf` notes: `all_users=true` reads every user's processes (`ps -e`); the default is the user who runs the lane. The own-line filter (`grep -v -e grep -e 'bash -c'`) also hides a watched process whose own command line starts with `bash -c`. On macOS the memory probe reads `vm_stat` only with `macos_mem=true` and the user's approval.
 
 `monitor-system-metrics` notes: the OS variant is found at render time (`--os linux|macos|wsl|windows` sets it). A metric that cannot be read gives `n/a: <why>` and never fails the check: a tool that is not installed renders its probe as a read that prints that line, and so do temperature files that do not exist. Render again after you install a tool. The reads that need your approval once: `sensors` (Linux), `vm_stat` and `pmset -g therm` (macOS), and the four `powershell.exe` CIM reads of the Windows host (WSL and Windows; `windows_host=false` drops them). CPU on Linux is the change of `/proc/stat` since the last check, so the first check gives `n/a: first sample`. macOS gives no temperature without root: `powermetrics` needs sudo and is skipped, and `pmset -g therm` gives the thermal warning levels. `MSAcpi_ThermalZoneTemperature` answers on most Windows hosts only to an administrator: n/a then. `wmic` is not used: current Windows releases remove it.
 

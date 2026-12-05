@@ -1,9 +1,9 @@
-# perf: host and process performance - CPU, memory, process counts, load and disk growth of the
+# plugin-perf: host and process performance - CPU, memory, process counts, load and disk growth of the
 # processes you name. Placeholders in braces are filled by preset.sh render: {user} {gcd} {repo},
 # {ps} (-u USER, or -e with all_users=true) and every option key.
-name: perf
+name: plugin-perf
 summary: Host and process performance - CPU, RSS, process counts, load, memory, zombies and disk growth.
-lane: monitor-perf
+lane: monitor-plugin-perf
 options:
   - {key: interval, default: 5m, type: duration, help: wait between checks (at most 45m)}
   - {key: until, default: auto, type: time, help: end time; auto is 7 days from the start}
