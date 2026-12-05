@@ -151,6 +151,8 @@ export interface MonitorFacts {
   readonly findings_open: number;
   readonly stopped: boolean;
   readonly until: {readonly text: string; readonly ends_at: string | null; readonly left_s: number | null};
+  /** Its data streams (src/stream.sh stream_list), for the row's "▤ N streams"; missing in an older view. */
+  readonly streams?: number;
 }
 
 /** One run of a node: a "<node> running" history line and the end line after it (src/view.sh). */

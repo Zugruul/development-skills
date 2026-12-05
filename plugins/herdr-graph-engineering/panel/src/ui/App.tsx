@@ -39,6 +39,7 @@ import {gateFrames} from './frame-gate.js';
 import {noteCause, noteFrame} from './render-log.js';
 import {color, theme} from './theme.js';
 import {useTermSize, type Size} from './useTermSize.js';
+import {commonDirOf, type SelectionWriter} from '../source/select-source.js';
 
 /** How long the open CLOSED lanes must stay the same before the source reads their full records. */
 export const WANT_REST_MS = 150;
@@ -60,9 +61,11 @@ export interface AppProps {
   readonly eventsReader?: ReportReader;
   /** The files of a graph node (tests mock it); default source/node-files.ts. */
   readonly filesOf?: (lane: Lane, node: string) => readonly NodeFile[];
+  /** Writes this panel's selection for its data pane (source/select-source.ts); none in --mock. */
+  readonly selection?: SelectionWriter | null;
 }
 
-export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports, eventsPath = null, eventsReader: givenEvents, filesOf: givenFilesOf}: AppProps) {
+export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports, eventsPath = null, eventsReader: givenEvents, filesOf: givenFilesOf, selection = null}: AppProps) {
   const size = useTermSize(fixedSize);
   const [snap, setSnap] = useState<ViewSnapshot>(() => source.current());
   useEffect(() => source.subscribe((s) => { noteCause('snapshot'); setSnap(s); }), [source]);
@@ -179,6 +182,17 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   const cursor = cursorIndex(state, rows);
   const lane = selectedLane(state, ctx);
+  // the data pane follows this panel's selected monitor (its repository, its name, a rename too) and
+  // the order of the monitors of that repository (a new monitor in the list is written too)
+  const monitorOrder = lane?.monitor
+    ? [...new Set(rows.flatMap((r) => (r.kind === 'lane' && r.lane.monitor && r.lane.root === lane.root ? [r.lane.lane] : [])))]
+    : [];
+  const monitorSel = lane?.monitor ? `${commonDirOf(lane)}\t${lane.lane}\t${monitorOrder.join(',')}` : '';
+  useEffect(() => {
+    if (!selection || !monitorSel || !lane) return;
+    selection.select({repo: commonDirOf(lane), lane: lane.lane, lanes: monitorOrder});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the selected monitor or of the order writes
+  }, [selection, monitorSel]);
   // the closed lanes the user has open (the selected one, the unfolded ones): the source gives them
   // their full record, the rest stay summaries (view-panel.json)
   const openClosed = [...new Set([...(lane?.section === 'closed' ? [laneKey(lane)] : []),

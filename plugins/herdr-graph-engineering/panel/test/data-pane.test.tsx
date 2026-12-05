@@ -1,0 +1,356 @@
+// The data pane (plan section 1, "Layout of several streams" and "Keys inside the pane"; addendum: an
+// All tab, then one tab per monitor). Text kinds: kv, table, log, md, progress, alert.
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {render} from 'ink-testing-library';
+import {applyLine, historyFrom, type StreamHistory} from '../src/model/stream-history.js';
+import type {DataFeed, DataSnapshot, LaneData} from '../src/source/repo-streams.js';
+import type {Selection} from '../src/source/select-source.js';
+import {DataApp} from '../src/ui/DataApp.js';
+
+const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const T0 = Date.UTC(2026, 11, 4, 15, 0, 0);
+
+class FakeFeed implements DataFeed {
+  private subs = new Set<() => void>();
+  order: string[] = [];
+  constructor(private snap: DataSnapshot) {}
+  current(): DataSnapshot { return this.snap; }
+  subscribe(cb: () => void): () => void { this.subs.add(cb); return () => this.subs.delete(cb); }
+  start(): void {}
+  stop(): void {}
+  setOrder(lanes: readonly string[]): void { this.order = [...lanes]; }
+  shown: (readonly string[] | null)[] = [];
+  setShown(lanes: readonly string[] | null): void { this.shown.push(lanes); }
+  set(snap: DataSnapshot): void { this.snap = snap; for (const s of this.subs) s(); }
+}
+class FakeSelect {
+  private cb: ((s: Selection | null) => void) | null = null;
+  constructor(private sel: Selection | null) {}
+  current(): Selection | null { return this.sel; }
+  start(cb: (s: Selection | null) => void): void { this.cb = cb; }
+  stop(): void {}
+  set(sel: Selection): void { this.sel = sel; this.cb?.(sel); }
+}
+
+const logStream = (id: string, n = 3, extra: readonly object[] = []): StreamHistory => historyFrom(id, {kind: 'log', title: `${id} log`, created: T0},
+  null, [...Array.from({length: n}, (_, i) => ({t: 'log', ts: T0 + i * 1000, level: i === 1 ? 'warn' : 'info', msg: i === 1 ? 'upstream timeout' : `request ${i} ok`})), ...extra]);
+const kvStream = (id: string, created = T0): StreamHistory => historyFrom(id, {kind: 'kv', title: `${id} facts`, created}, {t: 'kv', ts: T0, items: {version: '1.4.2', replicas: '3/3'}}, []);
+const tableStream = historyFrom('pods', {kind: 'table', title: 'Pods', created: T0 + 1}, {t: 'table', ts: T0, cols: ['pod', 'cpu'], rows: [['api-1', '120m'], ['api-2', '90m']]}, []);
+const mdStream = historyFrom('notes', {kind: 'md', title: 'Rollout', created: T0 + 2}, {t: 'md', ts: T0, text: '## Rollout\n3 of 3 pods ready'}, []);
+const progStream = historyFrom('mig', {kind: 'progress', title: 'Migration', created: T0 + 3}, {t: 'progress', ts: T0, done: 42, total: 100, label: 'migration'}, []);
+const alertStream = historyFrom('alarms', {kind: 'alert', title: 'Alarms', created: T0 + 4}, null, [{t: 'alert', ts: T0, tone: 'red', text: '5xx above 1% for 5m'}]);
+
+const lane = (name: string, streams: readonly StreamHistory[], extra: Partial<LaneData> = {}): LaneData =>
+  ({lane: name, closed: false, gone: false, streams, dropped: 0, updated: T0, ...extra});
+const SNAP: DataSnapshot = {lanes: [
+  lane('mon', [kvStream('facts'), tableStream, mdStream, progStream, alertStream, logStream('api')], {dropped: 2}),
+  lane('mon-b', [kvStream('b-facts')]),
+]};
+
+function app(opt: {columns?: number; rows?: number; lane?: string | null; select?: FakeSelect | null; feeds?: Record<string, FakeFeed>; onClose?: () => void} = {}) {
+  const feeds = opt.feeds ?? {'/r/a/.git': new FakeFeed(SNAP)};
+  return render(<DataApp repo="/r/a/.git" feedFor={(r) => feeds[r] ?? new FakeFeed({lanes: []})} select={opt.select ?? null}
+    initialLane={opt.lane === undefined ? 'mon' : opt.lane} size={{columns: opt.columns ?? 130, rows: opt.rows ?? 60}} onClose={opt.onClose ?? (() => {})} />);
+}
+const frame = (r: ReturnType<typeof app>): string[] => strip(r.lastFrame()).split('\n');
+const titleRow = (lines: readonly string[], title: string): number => lines.findIndex((l) => l.includes(title));
+
+test('the tab bar: All, then one tab per monitor; the pane opens on the selected monitor', async () => {
+  const r = app();
+  await sleep(50);
+  const top = frame(r)[0] ?? '';
+  assert.match(top, /All/);
+  assert.match(top, /\[mon\]/, `the selected monitor's tab is active: ${top}`);
+  assert.match(top, /mon-b/);
+  r.unmount();
+});
+
+test('no selected monitor: the pane opens on All, one section per monitor in lane order', async () => {
+  const r = app({lane: null});
+  await sleep(50);
+  const lines = frame(r);
+  assert.match(lines[0] ?? '', /\[All\]/);
+  const a = lines.findIndex((l) => /── mon ·/.test(l));
+  const b = lines.findIndex((l) => /── mon-b ·/.test(l));
+  assert.ok(a > 0 && b > a, `sections in lane order:\n${lines.join('\n')}`);
+  assert.match(lines[a] ?? '', /6 streams/);
+  assert.match(lines[a] ?? '', /2 dropped/);
+  r.unmount();
+});
+
+test('a lane that is not a monitor with data opens on All; a closed monitor\'s tab says (closed)', async () => {
+  const feeds = {'/r/a/.git': new FakeFeed({lanes: [SNAP.lanes[0] as LaneData, lane('mon-b', [kvStream('b')], {closed: true})]})};
+  const r = app({lane: 'work', feeds});
+  await sleep(50);
+  assert.match(frame(r)[0] ?? '', /\[All\]/);
+  assert.match(frame(r)[0] ?? '', /mon-b \(closed\)/);
+  r.unmount();
+});
+
+test('two streams a row at 120 columns or more, one at 60 to 119, and the narrow line under 60', async () => {
+  for (const [columns, sameRow, narrow] of [[130, true, false], [90, false, false], [50, false, true]] as const) {
+    const r = app({columns});
+    await sleep(50);
+    const lines = frame(r);
+    const kv = titleRow(lines, 'facts facts');
+    const table = titleRow(lines, 'Pods');
+    assert.ok(kv > 0 && table > 0, `${columns}: both titles:\n${lines.join('\n')}`);
+    assert.equal(kv === table, sameRow, `${columns} columns: the first two streams ${sameRow ? 'share' : 'do not share'} a row`);
+    assert.equal(lines.some((l) => l.includes('pane narrow: Enter zooms a stream')), narrow, `${columns}: the narrow line`);
+    r.unmount();
+  }
+});
+
+test('the text kinds: kv, table, md, progress, alert and log', async () => {
+  const r = app({columns: 130, rows: 80});
+  await sleep(50);
+  const all = frame(r).join('\n');
+  assert.match(all, /version\s+1\.4\.2/);
+  assert.match(all, /pod\s+cpu/);
+  assert.match(all, /api-1\s+120m/);
+  assert.match(all, /3 of 3 pods ready/);
+  assert.match(all, /migration\s+█+░+\s+42%/);
+  assert.match(all, /5xx above 1% for 5m/);
+  assert.match(all, /warn\s+upstream timeout/);
+  r.unmount();
+});
+
+test('j and k focus the next and previous stream, 1-9 focus stream N; Enter zooms it, Esc gives the grid back', async () => {
+  const r = app({columns: 90, rows: 80});
+  await sleep(50);
+  assert.match(frame(r)[titleRow(frame(r), 'facts facts')] ?? '', /▸/, 'the first stream has the focus');
+  r.stdin.write('j');
+  await sleep(50);
+  assert.match(frame(r)[titleRow(frame(r), 'Pods')] ?? '', /▸/, 'j: the second');
+  r.stdin.write('k');
+  await sleep(50);
+  assert.match(frame(r)[titleRow(frame(r), 'facts facts')] ?? '', /▸/, 'k: back to the first');
+  r.stdin.write('6');
+  await sleep(50);
+  assert.match(frame(r)[titleRow(frame(r), 'api log')] ?? '', /▸/, '6: the sixth');
+  r.stdin.write('\r');
+  await sleep(50);
+  let lines = frame(r);
+  assert.ok(lines.some((l) => l.includes('api log')), 'zoomed: the focused stream');
+  assert.ok(!lines.some((l) => l.includes('Pods')), `zoomed: no other stream:\n${lines.join('\n')}`);
+  r.stdin.write('\x1b');
+  await sleep(120);
+  lines = frame(r);
+  assert.ok(lines.some((l) => l.includes('Pods')), 'Esc: the grid');
+  r.unmount();
+});
+
+test('Tab and Shift+Tab, [ and ] move between tabs; 0 selects All; in All the focus crosses sections', async () => {
+  const r = app({columns: 90, rows: 80});
+  await sleep(50);
+  r.stdin.write('\t');
+  await sleep(50);
+  assert.match(frame(r)[0] ?? '', /\[mon-b\]/, 'Tab: the next tab');
+  r.stdin.write('[');
+  await sleep(50);
+  assert.match(frame(r)[0] ?? '', /\[mon\]/, '[: the previous tab');
+  r.stdin.write(']');
+  await sleep(50);
+  r.stdin.write('\x1b[Z');
+  await sleep(50);
+  assert.match(frame(r)[0] ?? '', /\[mon\]/, '] then Shift+Tab: back');
+  r.stdin.write('0');
+  await sleep(50);
+  assert.match(frame(r)[0] ?? '', /\[All\]/, '0: All');
+  r.stdin.write('7');
+  await sleep(50);
+  assert.match(frame(r)[titleRow(frame(r), 'b-facts facts')] ?? '', /▸/, 'in All, 7 focuses the first stream of the second monitor');
+  r.unmount();
+});
+
+test('log: / filters the text, L sets the lowest level, F turns follow off and on', async () => {
+  const r = app({columns: 90, rows: 40});
+  await sleep(50);
+  r.stdin.write('6');
+  r.stdin.write('\r');
+  await sleep(50);
+  r.stdin.write('/');
+  await sleep(30);
+  r.stdin.write('timeout');
+  await sleep(30);
+  r.stdin.write('\r');
+  await sleep(50);
+  let body = frame(r).join('\n');
+  assert.match(body, /upstream timeout/);
+  assert.doesNotMatch(body, /request 0 ok/, 'the filter hides other lines');
+  r.stdin.write('/');
+  await sleep(30);
+  r.stdin.write('\x1b');
+  await sleep(120);
+  r.stdin.write('L');
+  await sleep(30);
+  r.stdin.write('L');
+  await sleep(50);
+  body = frame(r).join('\n');
+  assert.match(body, /level ≥ warn/);
+  assert.match(body, /upstream timeout/);
+  assert.doesNotMatch(body, /request 2 ok/, 'info lines are under warn');
+  r.stdin.write('F');
+  await sleep(50);
+  assert.match(frame(r).join('\n'), /follow off/);
+  r.stdin.write('F');
+  await sleep(50);
+  assert.match(frame(r).join('\n'), /follow on/);
+  r.unmount();
+});
+
+test('p pauses redraws (records still arrive); w steps the time window', async () => {
+  const feed = new FakeFeed(SNAP);
+  const r = app({feeds: {'/r/a/.git': feed}, columns: 90, rows: 80});
+  await sleep(50);
+  r.stdin.write('p');
+  await sleep(50);
+  assert.match(frame(r).join('\n'), /paused/);
+  feed.set({lanes: [lane('mon', [kvStream('facts'), logStream('api', 3, [{t: 'log', ts: T0 + 9000, level: 'info', msg: 'arrived while paused'}])]), SNAP.lanes[1] as LaneData]});
+  await sleep(50);
+  assert.doesNotMatch(frame(r).join('\n'), /arrived while paused/);
+  r.stdin.write('p');
+  await sleep(50);
+  assert.match(frame(r).join('\n'), /arrived while paused/, 'unpaused: what arrived is drawn');
+  const w0 = /window (\S+)/.exec(frame(r).join('\n'))?.[1];
+  r.stdin.write('w');
+  await sleep(50);
+  const w1 = /window (\S+)/.exec(frame(r).join('\n'))?.[1];
+  assert.ok(w0 && w1 && w0 !== w1, `w steps the window: ${w0} → ${w1}`);
+  r.unmount();
+});
+
+test('a lane switch: the graph panel\'s selection moves the pane to that monitor\'s tab, also in another repository', async () => {
+  const sel = new FakeSelect({repo: '/r/a/.git', lane: 'mon', at: '2026-12-04T15:00:00Z'});
+  const feeds = {
+    '/r/a/.git': new FakeFeed(SNAP),
+    '/r/b/.git': new FakeFeed({lanes: [lane('mon', [kvStream('only-in-b')])]}),
+  };
+  const r = app({select: sel, feeds, columns: 90});
+  await sleep(50);
+  r.stdin.write('0');
+  await sleep(30);
+  sel.set({repo: '/r/a/.git', lane: 'mon-b', at: '2026-12-04T15:01:00Z'});
+  await sleep(50);
+  assert.match(frame(r)[0] ?? '', /\[mon-b\]/, 'the selection change moves the tab, also over a tab picked by hand');
+  sel.set({repo: '/r/b/.git', lane: 'mon', at: '2026-12-04T15:02:00Z'});
+  await sleep(50);
+  const all = frame(r).join('\n');
+  assert.match(all, /only-in-b/, 'the other repository\'s lane');
+  assert.doesNotMatch(all, /facts facts|Pods/, 'two repositories with the same lane name never mix');
+  r.unmount();
+});
+
+test('D and x close the pane; ? shows the keys', async () => {
+  let closed = 0;
+  const r = app({onClose: () => { closed++; }});
+  await sleep(50);
+  r.stdin.write('?');
+  await sleep(50);
+  const help = frame(r).join('\n');
+  assert.match(help, /Tab/);
+  assert.match(help, /Enter/);
+  assert.match(help, /close the pane/);
+  r.stdin.write('?');
+  await sleep(30);
+  r.stdin.write('D');
+  await sleep(30);
+  r.stdin.write('x');
+  await sleep(30);
+  assert.equal(closed, 2);
+  r.unmount();
+});
+
+test('the header names the monitor, its streams, the last update and the dropped records; no data says so', async () => {
+  const r = app({columns: 90});
+  await sleep(50);
+  assert.match(frame(r)[1] ?? '', /mon · 6 streams · updated \d\d:\d\d · 2 dropped/);
+  r.unmount();
+  const e = app({feeds: {'/r/a/.git': new FakeFeed({lanes: []})}, lane: null});
+  await sleep(50);
+  assert.match(frame(e).join('\n'), /no data yet: a monitor pushes with monitor\.sh push/);
+  e.unmount();
+});
+
+// ---- review round 1 ----
+
+test('the pane opens on the monitor in its graph panel\'s selection file (the Herdr action gives no lane)', async () => {
+  const sel = new FakeSelect({repo: '/r/a/.git', lane: 'mon-b', at: '2026-12-04T15:00:00Z'});
+  const r = app({lane: null, select: sel});
+  await sleep(50);
+  assert.match(frame(r)[0] ?? '', /\[mon-b\]/, `the selected monitor's tab: ${frame(r)[0]}`);
+  r.unmount();
+});
+
+test('a selection in another repository at open: the pane opens that repository\'s feed', async () => {
+  const sel = new FakeSelect({repo: '/r/b/.git', lane: 'mon', at: '2026-12-04T15:00:00Z'});
+  const feeds = {'/r/a/.git': new FakeFeed(SNAP), '/r/b/.git': new FakeFeed({lanes: [lane('mon', [kvStream('only-in-b')])]})};
+  const r = app({lane: null, select: sel, feeds, columns: 90});
+  await sleep(50);
+  const all = frame(r).join('\n');
+  assert.match(all, /only-in-b/);
+  assert.doesNotMatch(all, /Pods/);
+  r.unmount();
+});
+
+test('p freezes the view: records that change a history in place are not drawn on a key press while paused', async () => {
+  const h = logStream('api', 2);
+  const feed = new FakeFeed({lanes: [lane('mon', [kvStream('facts'), h])]});
+  const r = app({feeds: {'/r/a/.git': feed}, columns: 90, rows: 60});
+  await sleep(50);
+  r.stdin.write('p');
+  await sleep(50);
+  // the reader changes its history objects in place (stream-reader.ts), the snapshot stays the same object
+  applyLine(h, JSON.stringify({t: 'log', ts: T0 + 9000, level: 'info', msg: 'arrived while paused'}));
+  r.stdin.write('j');
+  await sleep(50);
+  r.stdin.write('k');
+  await sleep(50);
+  assert.doesNotMatch(frame(r).join('\n'), /arrived while paused/, 'paused: a key press draws the frozen view');
+  r.stdin.write('p');
+  await sleep(50);
+  assert.match(frame(r).join('\n'), /arrived while paused/, 'unpaused: it is drawn');
+  r.unmount();
+});
+
+test('the grid scrolls by whole rows: the first body line is a card\'s first line', async () => {
+  const items = Object.fromEntries(Array.from({length: 6}, (_, i) => [`item${i}`, `v${i}`]));
+  const big = (id: string, k: number): StreamHistory => historyFrom(id, {kind: 'kv', title: `${id} facts`, created: T0 + k}, {t: 'kv', ts: T0, items}, []);
+  const feed = new FakeFeed({lanes: [lane('mon', [big('s0', 0), big('s1', 1), big('s2', 2), big('s3', 3), big('s4', 4)])]});
+  const r = app({feeds: {'/r/a/.git': feed}, columns: 90, rows: 20});
+  await sleep(50);
+  for (const k of ['j', 'j', 'j', 'j', 'k']) {
+    r.stdin.write(k);
+    await sleep(40);
+    const first = frame(r)[2] ?? '';
+    assert.match(first, /s\d facts/, `after ${k}: the body starts at a card's title, not inside a card: "${first}"`);
+  }
+  r.unmount();
+});
+
+test('a stream whose open scan has not finished says "loading <stream>…"', async () => {
+  const h = kvStream('facts');
+  h.loading = true;
+  const r = app({feeds: {'/r/a/.git': new FakeFeed({lanes: [lane('mon', [h])]})}, columns: 90});
+  await sleep(50);
+  assert.match(frame(r).join('\n'), /loading facts…/);
+  r.unmount();
+});
+
+test('the pane tells its feed which lanes it shows: a monitor tab its lane, All the sections in view', async () => {
+  const feed = new FakeFeed(SNAP);
+  const r = app({feeds: {'/r/a/.git': feed}, columns: 90, rows: 80});
+  await sleep(50);
+  assert.deepEqual(feed.shown.at(-1), ['mon'], 'the mon tab shows mon only');
+  r.stdin.write('0');
+  await sleep(50);
+  assert.deepEqual(feed.shown.at(-1), ['mon', 'mon-b'], 'All, both sections in view');
+  r.unmount();
+  const feed2 = new FakeFeed(SNAP);
+  const r2 = app({feeds: {'/r/a/.git': feed2}, columns: 90, rows: 12, lane: null});
+  await sleep(50);
+  assert.deepEqual(feed2.shown.at(-1), ['mon'], 'All on a short pane: only the section in view');
+  r2.unmount();
+});
