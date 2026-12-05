@@ -96,7 +96,7 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 | a merge-main follow-up for a pull request conflict | send the lane's agent the follow-up to merge `origin/main` (a merge commit, never a rebase), then rerun its gate (`merge-main`) |
 | a missed result, a review or gate that did not record itself, a late result | check its evidence as the orchestrate skill says, then record it (`record-result`) |
 | a review at the engine's review round limit with findings left | the engine counted the round as passed, the change lands, and the findings became a follow-up need. Never retry it past the limit. Queue the follow-up lane with the findings file as its brief (`lane.sh new ... --queued --brief <findings file>`) and remove the need, only as "Start a queued idea" above allows; else the need waits (`start-queued`) |
-| a duplicate monitor finding | `monitor.sh finding route --to dismiss --note "duplicate of <id>"` (`dismiss-duplicate`) |
+| a duplicate monitor finding | read both ids from `monitor.sh status --monitor <monitor lane>`, then `monitor.sh finding route --repo <root> --monitor <monitor lane> --id <duplicate id> --to dismiss --note "duplicate of <first id>"`; the first finding stays as it is (`dismiss-duplicate`) |
 
 | Tier 2: only with a second opinion | Class |
 | --- | --- |
