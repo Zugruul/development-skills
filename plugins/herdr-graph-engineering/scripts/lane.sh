@@ -1164,14 +1164,17 @@ close)
         out="$(bash "$HERE/engine.sh" release --repo "$repo" --lane "$lane" 2>&1)" || die "NOT CLOSED: ${out#NOT RELEASED: }" 6
     fi
     # the permission is recorded only now, every check passed, in the update before the move; every
-    # open question of the lane is withdrawn (a closed lane waits for no answer: Item 3)
+    # open question of the lane is withdrawn (a closed lane waits for no answer: Item 3). The close id
+    # (new_close_id, the identity of this close for the CLOSED snapshot of lane.sh clear-closed) is set
+    # in this same update, so the file reaches closed/ with it: the move after it is a second lock
     update "$QJQ$GOAL_JQ"'migrate
+        | .close_id = $cid
         | (.questions[] | select(.answer == null)) |= (.answer = "(withdrawn: the lane closed)" | .withdrawn = true | .withdrawn_reason = "the lane closed" | .answered_at = $now)
         | sync
         |
         (if $p == "" then . else .close_permission = {by: (if $p == "auto-close on" then "auto-close" elif ($p | startswith("close-on-merge")) then "close-on-merge" else "user" end), text: $p, at: $now} end)
         | reduce [goals[] | select(.ended == null) | .node][] as $n (.;
-              open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed${permission:+ (close permission: $permission)}" --arg p "$permission" --argjson sums "$(goal_sums "$file")"
+              open_at($n) as $i | close_open($n; "closed"; $sums) | .goals[$i].closed_with_lane = true)' "lane closed${permission:+ (close permission: $permission)}" --arg p "$permission" --arg cid "$(new_close_id)" --argjson sums "$(goal_sums "$file")"
     mkdir -p "$dir/closed"
     lock "$repo"
     mv "$file" "$dir/closed/$lane.yaml"
@@ -1256,8 +1259,9 @@ restore)
         | (if $mon then . as $l | .nodes |= with_entries(if ($l.graph[.key].agent // "") == "monitor" then
               .value |= ((if (.run // "") != "" then .closed_runs = (((.closed_runs // []) + [.run]) | unique) else . end)
                   | .status = "waiting" | del(.result, .ref, .exit, .claim)) else . end) | del(.stop) | del(.paused) else . end)
-        # a close permission held for that close only: a restored lane closes on a new yes
-        | del(.close_permission)
+        # a close permission held for that close only: a restored lane closes on a new yes; its close
+        # id too (the next close writes a new one)
+        | del(.close_permission, .close_id)
         | (if $s == "done" then .paused = {by: "user", text: "restored by the user", at: $now} else . end)
         # the goals the close closed are open again
         | (if .goals == null then . else .goals |= map(if .closed_with_lane == true then
@@ -1501,6 +1505,16 @@ transition)
 migrate)
     need_lane
     if [ -n "$(yq -r '.state // ""' "$file")" ]; then
+        # a closed lane with no close id (closed before lane.sh close wrote one): one now, under the
+        # lock (//=: a second writer that read "no id" too keeps the first id), before the old-keys
+        # step, which exits early
+        if [ "$closed" -eq 1 ] && [ -z "$(yq -r '.close_id // ""' "$file")" ]; then
+            # (a subshell: update dies on a failed write; the engine log keeps the WARN line)
+            if ! (update 'if (.close_id // "") == "" then .close_id = $cid else . end' "migrated: close id given" --arg cid "$(new_close_id)"); then
+                printf 'WARN close_id %s %s: could not write %s\n' "$repo" "$lane" "$file" >&2; exit 1
+            fi
+            mig=1
+        fi
         # an agent node stored done with result fail (PR #651): a failed node, as lane.sh node now stores it
         if yq -e "$OLD_FAIL_YQ" "$file" >/dev/null 2>&1; then  # migrated once
             update '.graph as $g | .nodes |= with_entries(if .value.status == "done" and .value.result == "fail" and ($g[.key].agent // null) != null then .value.status = "failed" else . end)' \
@@ -1520,6 +1534,7 @@ migrate)
         (if $closed == 1 or .status == "closed" then "closed" elif .status == "done" then "done"
          else node_state | if . == "done" then "landable" else . end end) as $s
         | .state = $s | .state_since = $now | .state_reason = "migrated"
+        | (if $s == "closed" and (.close_id // "") == "" then .close_id = $cid else . end)
         | (if .cleanup == "confirmed" then .close_permission = {by: "migrated", text: "cleanup confirmed by the user", at: $now} else . end)
         | (if .cleanup == "declined" then .paused = {by: "user", text: "kept by the user", at: $now} else . end)
         | del(.merged_early, .status)
@@ -1528,7 +1543,7 @@ migrate)
            + [(.nodes // {})[] | .tab // empty | select(. != "") | {kind: "tab", tab: .}]
            + ([(.nodes // {})[] | .agent // empty] + ((.agents // {}) | keys) | map(select(. != "")) | unique | map({kind: "agent", name: .}))) as $old
         | .owned = ((.owned // []) + [$old | to_entries[] | .value + {n: (.key + 1), status: "unconfirmed", at: $now}])
-        | .history += ["\($now) state migrated: \(.status // "open") -> \($s)"]' "lane file migrated" --argjson closed "$closed"
+        | .history += ["\($now) state migrated: \(.status // "open") -> \($s)"]' "lane file migrated" --argjson closed "$closed" --arg cid "$(new_close_id)"
     printf 'MIGRATED %s %s\n' "$lane" "$(yq -r '.state' "$file")" ;;
 *) usage "$USAGE" ;;
 esac

@@ -188,7 +188,7 @@ view_build() {
 
     view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
         --argjson amap "$amap" --argjson places "${places:-[]}" --slurpfile gx <(printf '{}\n%s' "$gxs") \
-        "$STATE_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ"'
+        "$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -600,7 +600,9 @@ view_build() {
              asks: [$nodes[] | select(.drift.kind == "question") | (.drift.ask // .drift.ref // "") as $t
                  | {node, agent: (.agent // ""), text: $t, gen: ask_gen($t; .run; .seq)}],
              open_criteria: [($l.done_extra // [])[] | select(.met != true and .superseded == null) | .text | select($finished or $held or ($l | lstatus) == "closed")],
-             closed: ([($l.history // [])[] | select(endswith(" lane closed"))][-1] // "" | split(" ")[0]),
+             # when it closed (src/common.sh closed_at, the rule lane.sh clear-closed sorts by) and the id of
+             # that close (the CLOSED snapshot hash of the panel)
+             closed: ($l | closed_at), close_id: ($l.close_id // ""),
              nodes: $nodes, last: ($l.history[-1] // ""),
              held: $held_for,
              # the own open pull request of the lane conflicts with its base (src/state.sh conflicting): one event

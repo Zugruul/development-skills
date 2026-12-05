@@ -514,6 +514,15 @@ OLD_FAIL_YQ='.graph as $g | [(.nodes // {}) | to_entries[] | select(.value.statu
 # A lane file with the old status writer's keys (yq -e; read only by the migration: engine.sh
 # migrate_dir and lane.sh migrate drop them, once).
 OLD_KEYS_YQ='has("recorded_done") or has("reopen")'  # migration selector only
+# closed_at: when a closed lane closed, the first field of the last history line "<time> lane closed"
+# (also with its " (close permission: ...)" note), else "". view.sh (the panel's CLOSED order) and
+# lane.sh clear-closed (oldest first) read this one rule.
+CLOSED_AT_JQ='def closed_at: ([(.history // [])[] | strings | select(test(" lane closed( \\(.*\\))?$"))][-1] // "" | split(" ")[0] // "");'
+# new_close_id: the identity of one close, written once by lane.sh close (and by lane.sh migrate for an
+# older closed lane): "<UTC time>-<16 hex digits>". Two closes never share one, also in one second.
+new_close_id() {
+    printf '%s-%s\n' "$(now)" "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+}
 LSTATUS_JQ='def lstatus: if .state == "closed" then "closed" elif .state == "done" then "done" else "open" end;'
 # The short title of a NEEDS YOU entry (an orchestrator entry, a lane question): its own title,
 # else the first 5 words of its text's first line, with … when words were left out. The Ink panel

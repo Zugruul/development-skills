@@ -14,7 +14,9 @@ for r in "$KA" "$KB"; do
 done
 kg() { local s="$1"; shift; (cd "$KA" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$K_TMP" HERDR_ENV=1 NO_COLOR=1 XDG_CONFIG_HOME="$K_TMP/config" XDG_STATE_HOME="$K_TMP/state" bash "$SC/$s.sh" "$@"); }
 kdir() { printf '%s/herdr-graph' "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)"; }
-KDA="$(kdir "$KA")" KDB="$(kdir "$KB")"
+KDA="$(kdir "$KA")"
+# shellcheck disable=SC2034  # used by the clear-closed tests
+KDB="$(kdir "$KB")"
 KWS="{\"agents\":{\"g\":{\"name\":\"graph\",\"pane_id\":\"w1:p1\",\"agent_status\":\"idle\"},\"h\":{\"name\":\"graph-2\",\"pane_id\":\"w1:p4\",\"agent_status\":\"working\"},\"x\":{\"name\":\"claude-other\",\"pane_id\":\"w1:p5\",\"agent_status\":\"idle\"}},\"workspaces\":[{\"workspace_id\":\"w1\",\"worktree\":{\"repo_root\":\"$KA\"}},{\"workspace_id\":\"w2\",\"worktree\":{\"repo_root\":\"$KB\"}}]}"
 printf '%s' "$KWS" >"$K_TMP/state.json"
 # kclose REPO LANE [TIME]: a closed lane, its close line at TIME when given (the order of the tests)
@@ -61,8 +63,6 @@ check "and its state" "closed" "$(yq -r '.state' "$KDA/closed/mig.yaml")"
 echo "== closedremove: the engine gives each closed lane an id =="
 kclose "$KA" eng
 yq -i 'del(.close_id)' "$KDA/closed/eng.yaml"
-# a file of two YAML documents beside it: the per-file fallback filter judges each file
-printf 'lane: two\n---\nlane: docs\n' >"$KDA/closed/two.yaml"
 kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
 eid="$(kid "$KA" eng)"
 check "one tick gives a current closed lane its id" "ok" "$([ -n "$eid" ] && echo ok || echo none)"
@@ -70,6 +70,12 @@ check "the view of that tick exports it" "$eid" "$(jq -r '.[] | select(.lane == 
 kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
 check "a second tick keeps it" "$eid" "$(kid "$KA" eng)"
 check "one history line only" "1" "$(yq -r '[.history[] | select(test("close id given"))] | length' "$KDA/closed/eng.yaml")"
+# a file of two YAML documents beside it: the per-file fallback filter judges each file
+kclose "$KA" eng2
+yq -i 'del(.close_id)' "$KDA/closed/eng2.yaml"
+printf 'lane: two\n---\nlane: docs\n' >"$KDA/closed/two.yaml"
+kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
+check "the per-file fallback filter marks it too" "ok" "$([ -n "$(kid "$KA" eng2)" ] && echo ok || echo none)"
 rm -f "$KDA/closed/two.yaml"
 
 echo "== closedremove: one close time =="
