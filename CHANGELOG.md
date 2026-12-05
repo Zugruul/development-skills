@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.94.0 — 2026-12-04
+
+- feat(herdr-graph-engineering): AFK resolves simple situations itself and a panel click gets one dialog (#804) (`f0e48ed7`)
+
 ### v0.93.3 — 2026-12-04
 
 - perf(herdr-graph-engineering): overlapping test runs share one host-wide job pool (#805) (`e61eac62`)
