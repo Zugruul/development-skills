@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.97.2 — 2026-12-05
+
+- fix(herdr-graph-engineering): one panel state folder for the startup and hook restores (#811) (`a7d264e1`)
+
+### v0.97.1 — 2026-12-05
+
+- fix(herdr-graph-engineering): replace a stale panel shell from an older plugin copy (#809) (`9bb5f2a2`)
+
 ### v0.97.0 — 2026-12-04
 
 - feat(herdr-graph-engineering): CLOSED group [remove all], [remove some] and [configure] (#806) (`e6f635b0`)

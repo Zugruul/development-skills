@@ -6,7 +6,7 @@
 # lanes starts at most 20 jq per lane and ends within a time limit. A skipped tick prints what a
 # full one prints; a change to a lane, an agent or a watched file is seen at the next tick; an entry
 # older than HERDR_GRAPH_TICK_SKIP_MAX is run again. The lane's scalar fields come from one jq
-# (lane_fields). It runs alone (a timing bench).
+# (lane_fields). The engine's own view files (view-repos.json too) are no watched files. It runs alone (a timing bench).
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 TC_TMP="$(cd "$(mktemp -d)" && pwd -P)"
@@ -74,6 +74,15 @@ mkdir -p "$XDG_STATE_HOME/herdr-graph/view-cache" && echo x >"$XDG_STATE_HOME/he
 TC_SHIM=1 tick >/dev/null
 n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
 check_eq "a view-cache write: the next tick is still skipped" "skipped" "$([ "$n" -le $((TC_N * 20)) ] && echo skipped || echo "full: $n jq")"
+
+echo "== tickcost: the engine's own view-repos.json, written every tick, is no watched file =="
+tick >/dev/null
+check_eq "the tick writes view-repos.json" "yes" "$([ -f "$TC_DIR/view-repos.json" ] && echo yes || echo no)"
+touch "$TC_DIR/view-repos.json"
+: >"$TC_TMP/jq.count"
+TC_SHIM=1 tick >/dev/null
+n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
+check_eq "a view-repos.json write: the next tick is still skipped" "skipped" "$([ "$n" -le $((TC_N * 20)) ] && echo skipped || echo "full: $n jq")"
 
 echo "== tickcost: an entry older than HERDR_GRAPH_TICK_SKIP_MAX runs again =="
 tick >/dev/null

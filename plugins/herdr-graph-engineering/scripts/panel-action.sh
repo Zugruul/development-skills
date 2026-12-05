@@ -29,8 +29,18 @@ epoch_guard
 
 PANEL_TITLE="herdr-graph-panel"
 PLUGIN_ID="${HERDR_PLUGIN_ID:-herdr-graph-engineering.graph}"
-STATE_DIR="${HERDR_PLUGIN_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph-engineering}"
+# One state folder for every run: Herdr sets HERDR_PLUGIN_STATE_DIR for plugin actions and startup
+# entries only, so a run without it (the SessionStart hook's detached restore) takes Herdr's own
+# plugin state path, and shares the toggle lock and the panels file with them.
+STATE_DIR="${HERDR_PLUGIN_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/herdr/plugins/$PLUGIN_ID}"
 OPENED="$STATE_DIR/panels" # the panels this plugin opened: "pane id<TAB>terminal id" per line
+# The panels file of the old fallback folder (earlier releases) joins this one once, then goes.
+OLD_OPENED="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph-engineering/panels"
+if [ -s "$OLD_OPENED" ] && [ "$OLD_OPENED" != "$OPENED" ]; then
+    mkdir -p "$STATE_DIR" && { cat "$OPENED" 2>/dev/null; cat "$OLD_OPENED"; } | awk 'NF && !seen[$0]++' >"$OPENED.$$" &&
+        mv "$OPENED.$$" "$OPENED" && rm -f "$OLD_OPENED"
+    rm -f "$OPENED.$$"
+fi
 require_tools jq herdr
 
 # The recorded panes still listed by Herdr, as the same lines. A recorded terminal id must
