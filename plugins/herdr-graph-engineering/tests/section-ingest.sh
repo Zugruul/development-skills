@@ -310,4 +310,13 @@ I_OUT="$(is session autoclose on --repo "$I_REPO" 2>&1; is engine tick --repo "$
 check "never closed by auto-close" "done" "$(il ingest-prop .state)"
 check "status lists the lanes" "ingest-prop" "$(is ingest list --repo "$I_REPO" 2>&1)"
 
+echo "== ingest: close (the panel's x) =="
+I_OUT="$(is ingest close --repo "$I_REPO" --lane ingest-prod-api 2>&1)"
+check "close asks for --yes" "--yes" "$I_OUT"
+check "without --yes it stays open" "monitoring" "$(il ingest-prod-api .state)"
+I_OUT="$(is ingest close --repo "$I_REPO" --lane ingest-prod-api --yes 2>&1)"
+check "close stops an open lane first" "STOPPED ingest-prod-api" "$I_OUT"
+check "close moves the lane to closed" "closed" "$(is ingest list --repo "$I_REPO" 2>&1 | awk '$1 == "ingest-prod-api" {print $3}')"
+check "its files stay" "lane.yaml" "$(ls "$I_ING/sentry-errors/prod-api")"
+
 rm -rf "${I_TMP:?}"
