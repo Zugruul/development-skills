@@ -81,14 +81,19 @@ done
 j="$(pr render health --os linux)"
 check "health: the loop test" '"test":"== 1"' "$(probes_of "$j" | jq -c '.[] | select(.name == "engine-loops")')"
 check "health: the tick read filters this repository" "index(\$0 \" \", \"--repo $ME_TOP \")" "$(read_of "$j" engine-ticks)"
-check "health: the tick lock read on Linux" "ls -la --time-style=+%s '$ME_TOP/.git/herdr-graph' | grep -E ' \\.tick\$'" "$(read_of "$j" tick-lock)"
+check "health: the tick lock from graph: health" "graph: health" "$(read_of "$j" tick-lock)"
+check "health: the lock age with 0 when free, and its bar" '"parse":"jq:.lock_age_s // 0","test":"<= 120"' "$(probes_of "$j" | jq -c '.[] | select(.name == "tick-lock") | {parse, test}')"
+check "health: the view age from graph: health" '{"read":"graph: health","parse":"jq:.view_age_s"}' "$(probes_of "$j" | jq -c '.[] | select(.name == "view-age") | {read, parse}')"
+check "health: load1 from graph: health" '{"read":"graph: health","parse":"jq:.load1"}' "$(probes_of "$j" | jq -c '.[] | select(.name == "load1") | {read, parse}')"
+check_absent "health: no tick lock or view path in a probe" "herdr-graph'" "$(probes_of "$j")"
 check "health: the reads use this user's processes" "ps -u $(id -un) " "$(read_of "$j" engine-loops)"
 check "health: the brief names the checks" "engine-ticks: top-level ticks of this repository and of the engine loop (a tick with no --repo), at most 3." "$(jq -r '.idea' <<<"$j")"
 check "health: the brief names the re-raise bar" "plus 50 MB" "$(jq -r '.idea' <<<"$j")"
 check "health: no approval on Linux" "[]" "$(jq -c '.approvals' <<<"$j")"
 j="$(pr render health --os macos)"
-check "health: the tick lock read on macOS" "ls -laT '$ME_TOP/.git/herdr-graph' | grep -E ' \\.tick\$'" "$(read_of "$j" tick-lock)"
-check "health: load from uptime on macOS" "cmd: uptime" "$(read_of "$j" load1)"
+check "health: the same tick lock read on macOS" "graph: health" "$(read_of "$j" tick-lock)"
+check "health: the same load read on macOS" "graph: health" "$(read_of "$j" load1)"
+check_absent "health: no ls or stat on macOS" "stat -f" "$(probes_of "$j")"
 j="$(pr render panel-truth --os linux)"
 check "panel-truth: the panel: approval" '["panel:"]' "$(jq -c '.approvals' <<<"$j")"
 check "panel-truth: the brief gives the per-lane ad-hoc probe with its own name" '--name panel-lane-LANE --read "panel:" --parse "regex:(LANE[^[:cntrl:]]*)"' "$(jq -r '.idea' <<<"$j")"
@@ -155,9 +160,9 @@ check "all_users=false: ps -u in procs-cpu" "cmd: ps -u $(id -un) -o pid=" "$(re
 printf '#!/bin/sh\necho 7\n' >"$ME_BIN/nproc" && chmod +x "$ME_BIN/nproc"
 check "auto: cpus from nproc" '"test":"< 7"' "$(probes_of "$(pr render health --os linux)" | jq -c '.[] | select(.name == "load1")')"
 printf '#!/bin/sh\necho Darwin\n' >"$ME_BIN/uname" && chmod +x "$ME_BIN/uname"
-check "auto: the OS from uname (Darwin is macos)" "cmd: uptime" "$(read_of "$(pr render health)" load1)"
+check "auto: the OS from uname (Darwin is macos)" "cmd: uptime" "$(read_of "$(pr render perf)" load1)"
 rm -f "$ME_BIN/uname"
-check "auto: the OS from uname (Linux)" "cmd: cat /proc/loadavg" "$(read_of "$(pr render health)" load1)"
+check "auto: the OS from uname (Linux)" "cmd: cat /proc/loadavg" "$(read_of "$(pr render perf)" load1)"
 check "--set cpus overrides auto" '"test":"< 3"' "$(probes_of "$(pr render health --os linux --set cpus=3)" | jq -c '.[] | select(.name == "load1")')"
 j="$(pr render perf --os linux)"
 check_absent "auto: no disk probe without herdr's plugin folder" "disk-" "$(probes_of "$j" | jq -c '[.[].name]')"
@@ -300,7 +305,6 @@ done
 j="$(prs render panel-truth --os linux)"
 t="$(jq -r '.inputs.targets' <<<"$j")"
 check "space in the path: the panel-truth target runs" "0" "$(bash -c "${t#cmd: }" 2>&1)"
-check_absent "space in the path: view-age runs" "cannot access" "$(bash -c "$(read_of "$(prs render health --os linux)" view-age | sed 's/^cmd: //')" 2>&1)"
 for bad in "it's" 'a"b' 'a\b'; do
     git_repo "$ME_TMP/$bad"
     out="$( (cd "$ME_TMP/$bad" && env HOME="$ME_TMP/home" XDG_CONFIG_HOME="$ME_TMP/config" bash "$PLUGIN/scripts/preset.sh" render health --os linux) 2>&1)"; rc=$?
@@ -341,10 +345,11 @@ check_rc "render: a broken repository override is exit 2" 2 "$rc"
 check "render: it says PRESET BAD" "PRESET BAD" "$out"
 rm -rf "${ME_REPO:?}/.herdr-graph"
 
-# macOS: an epoch for view-age, and the checks text says how to read the lock's local date
-j="$(pr render health --os macos)"
-check "macOS: view-age reads the epoch with stat" "cmd: stat -f '%m %N' '$ME_TOP/.git/herdr-graph/view.json'" "$(read_of "$j" view-age)"
-check "macOS: the checks text converts the lock's local date" "date -j -f" "$(jq -r '.idea' <<<"$j")"
+# panel-truth: the view age from graph: health on both systems, no path
+for os in linux macos; do
+    check "$os: panel-truth view-age from graph: health" '{"read":"graph: health","parse":"jq:.view_age_s"}' "$(probes_of "$(pr render panel-truth --os $os)" | jq -c '.[] | select(.name == "view-age") | {read, parse}')"
+done
+check_absent "macOS: the checks text needs no date conversion" "date -j -f" "$(jq -r '.idea' <<<"$(pr render health --os macos)")"
 check "macOS: panel-truth view-age reads the epoch" "cmd: stat -f '%m %N'" "$(read_of "$(pr render panel-truth --os macos)" view-age)"
 
 # the repository is named by its primary checkout, as herdr-graph-engineering names it
