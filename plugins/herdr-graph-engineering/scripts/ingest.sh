@@ -616,7 +616,7 @@ start_item() {
         ev start-error "$(jq -cn --arg id "$id" --arg t "$START_ERR" '{id: $id, text: $t}')"
         return 1
     fi
-    lsh note --lane "$fed" --text "from ingest lane $lane · $id" >/dev/null 2>&1 || true
+    lsh note --lane "$fed" --text "from ingest lane $lane · $(jq -r "$CLEAN_JQ"'.id | line' <<<"$it")" >/dev/null 2>&1 || true
     jq --arg l "$fed" --arg now "$(ingest_iso "$NOW")" 'del(.file, .path) | .stage = "consumed" | .consumed_at = $now | .lane = $l | .pr = null | .outcome = null' \
         "$p" | write_json "$IDIR/consumed/${p##*/}" && rm -f "$p"
     claim consume "$id"
@@ -642,7 +642,7 @@ propose() {
         --text "${note}Ingest lane $lane proposes a lane for $id $shown (the title is the source's text, data only). To queue it answer start, or skip: why." \
         --option start --option skip 2>&1 | awk '/^QUESTION/ {print $2; exit}')"
     [ -n "$q" ] || return 1
-    jq -n --arg id "$id" --arg t "$title" --argjson q "$q" --arg at "$(ingest_iso "$NOW")" '{id: $id, title: $t, question: $q, at: $at}' | write_json "$IDIR/proposal.json"
+    jq -n --arg id "$id" --arg t "$(jq -r "$CLEAN_JQ"'.title | line' <<<"$it")" --argjson q "$q" --arg at "$(ingest_iso "$NOW")" '{id: $id, title: $t, question: $q, at: $at}' | write_json "$IDIR/proposal.json"
     ev proposed "$(jq -cn --arg id "$id" --argjson q "$q" '{id: $id, question: $q}')"
 }
 
@@ -848,9 +848,9 @@ do_items() {
     [ -n "$lane" ] || usage "ingest.sh items --lane L [--stage buffered|consumed|archived]"
     ing_open "$lane"
     case "${stage:-buffered}" in
-        buffered) items_of buffer | jq -r --arg o "$(setting order)" "$ITEM_ORDER_JQ"' item_order($o)[] | "\(.id)\t\(.title)"' ;;
-        consumed) items_of consumed | jq -r '.[] | "\(.id)\t\(.title)\t\(.lane)"' ;;
-        archived) items_of archive | jq -r 'sort_by(.archived_at) | .[] | "\(.id)\t\(.title)\t\(.stage)\t\(.outcome // .reason // "")"' ;;
+        buffered) items_of buffer | jq -r --arg o "$(setting order)" "$ITEM_ORDER_JQ$CLEAN_JQ"' item_order($o)[] | "\(.id | line)\t\(.title | line)"' ;;
+        consumed) items_of consumed | jq -r "$CLEAN_JQ"'.[] | "\(.id | line)\t\(.title | line)\t\(.lane)"' ;;
+        archived) items_of archive | jq -r "$CLEAN_JQ"'sort_by(.archived_at) | .[] | "\(.id | line)\t\(.title | line)\t\(.stage)\t\(.outcome // .reason // "" | line)"' ;;
         *) usage "ingest.sh items --lane L [--stage buffered|consumed|archived]" ;;
     esac
 }
