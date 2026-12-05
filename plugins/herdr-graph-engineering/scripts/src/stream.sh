@@ -675,6 +675,30 @@ def fromline($k):
     end
   end'
 
+# stream_extract CLASS FILE [last]: the CLASS lines of $out, without "CLASS<TAB>", to FILE (with
+# last: only the last one). One awk reads them and counts the bytes FILE must hold; 1 when the copy
+# fails or FILE holds another size (a cut copy). HERDR_GRAPH_STREAM_FAIL_AT=extract-CLASS leaves a
+# part and fails; extract-CLASS-quiet leaves a part with no failure (only while HERDR_GRAPH_TEST_RUN
+# is set).
+stream_extract() {
+    local want hook=""
+    [ -z "${HERDR_GRAPH_TEST_RUN:-}" ] || hook="${HERDR_GRAPH_STREAM_FAIL_AT:-}"
+    if [ "$hook" = "extract-$1" ]; then printf '{' >"$2"; return 1; fi
+    : >"$2" || return 1
+    want="$(LC_ALL=C awk -v c="$1	" -v last="${3:-}" -v f="$2" '
+        index($0, c) == 1 {
+            r = substr($0, length(c) + 1)
+            if (last == "") { print r > f; n += length(r) + 1 } else { k = r; seen = 1 }
+        }
+        END {
+            if (seen) { print k > f; n = length(k) + 1 }
+            if (close(f) < 0 && n > 0) exit 1
+            printf "%d", n
+        }' "$out")" || return 1
+    [ "$hook" != "extract-$1-quiet" ] || printf '{' >"$2"
+    [ "$(stream_size "$2")" -eq "${want:-0}" ]
+}
+
 # stream_push_eval OLDMETA: the one jq over the batch ($in) with that meta. Fills $af (appended),
 # $sf (the last state), $mf (the meta to write), n_app, n_drop and reasons. A usage error exits 2.
 # shellcheck disable=SC2154
@@ -685,13 +709,11 @@ stream_push_eval() {
         --argjson maxrecs "$STREAM_BATCH_RECS" --argjson kinds "[\"${STREAM_KINDS// /\",\"}\"]" \
         "$prog" <"$in" >"$out" || die "the batch could not be read (jq); nothing written" 1
     if grep -q '^e	' "$out"; then usage "monitor.sh push: $(grep -m1 '^e	' "$out" | cut -f2-)"; fi
-    grep '^a	' "$out" | cut -f2- >"$af"
-    grep '^s	' "$out" | tail -1 | cut -f2- >"$sf"
-    grep '^m	' "$out" | tail -1 | cut -f2- >"$mf"
-    n_app="$(wc -l <"$af" | tr -d ' ')"
-    # a temporary file that could not be written (a full disk) loses records: nothing is written
-    [ "$n_app" -eq "$(grep -c '^a	' "$out")" ] && { [ -s "$sf" ] || ! grep -q '^s	' "$out"; } && { [ -s "$mf" ] || ! grep -q '^m	' "$out"; } ||
+    # a temporary file that could not be written whole (a full disk) loses records or cuts the state
+    # or the meta: nothing is written
+    stream_extract a "$af" && stream_extract s "$sf" last && stream_extract m "$mf" last ||
         die "FAILED: the batch's temporary files could not be written; written before it: nothing; push again" 1
+    n_app="$(wc -l <"$af" | tr -d ' ')"
     drops="$drops0$(grep '^d	' "$out" | cut -f2-)"
     n_drop="$(printf '%s' "$drops" | grep -c . || true)"
     reasons="$(printf '%s\n' "$drops" | grep . | sort | uniq -c | awk '{printf "%s%s: %s", (NR > 1 ? ", " : ""), $2, $1}')"
