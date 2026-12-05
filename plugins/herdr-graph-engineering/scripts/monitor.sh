@@ -24,7 +24,7 @@
 #       the watched set, one line each (lane, pr or cmd); --set replaces it (lane.sh set --key targets);
 #       on a DONE lane it restarts the lane with the new set (restart)
 #   monitor.sh probe [--monitor M] [--name N] [--read R --parse P --test T --stage S --every SEC]
-#                    [--limit SEC] [--observed FILE] [--value V] [--evidence E] [--production-ok WORDS]
+#                    [--limit SEC] [--observed FILE] [--value V] [--evidence E] [--production-ok WORDS] [--save]
 #       runs probes, one JSON line each {probe, read, value, state, evidence, time[, stage, test,
 #       cached]}; state ok, fail, error, refused or needs-approval. --monitor M without --read: the
 #       probes of M's probes file (input probes, else <lane folder>/reports/M-probes.yaml), each
@@ -35,8 +35,13 @@
 #       true, or a host on browser-forbid) needs production_ok, the user's words. Each probe stops at
 #       --limit (default and most 60 s); a probe it ran itself runs again only after its interval
 #       (every, default 30 s, never under HERDR_GRAPH_PROBE_MIN, 10 s). mcp:, page: and judge carry
-#       what the agent saw (--observed FILE, --value with --evidence). Output masked. Exit 0 every
-#       probe ok, 1 one failed or erred, 6 one refused or needs approval.
+#       what the agent saw (--observed FILE, --value with --evidence). Output masked. save: true
+#       (--save, with --monitor M) writes the whole masked read, after the guard, to
+#       <lane folder>/reads/M/<name>.txt (the one before it kept as <name>.1.txt; a file at most
+#       256 KiB, its top kept; the folder at most 4 MiB, the oldest files go first); the line then
+#       carries saved {path, bytes, sha256[, cut, read_bytes]}, the evidence only names the file, and
+#       with no parse the value is the sha256. Exit 0 every probe ok, 1 one failed or erred, 6 one
+#       refused or needs approval.
 #   monitor.sh guard --cmd CMD      the read-only guard's verdict on a command, never run: ALLOWED
 #                                   (exit 0), REFUSED (6), NEEDS APPROVAL (7)
 #   monitor.sh allow --cmd CMD --words WORDS
@@ -128,7 +133,7 @@ if [ "$cmd" = finding ]; then sub="${1:-}"; shift || true; fi
 # the secret mask needs nothing else: stdin to stdout
 if [ "$cmd" = mask ]; then probe_mask; exit 0; fi
 repo="$(pwd)" mon="" limit="" set_to="" id="" text="" reason="" final=0 count=0 yes=0 prepare=0 new_targets="" new_until=""
-name="" pread="" pparse="" ptest="" pstage="" pevery="" observed="" pvalue="" pevidence="" prodok="" uwords=""
+psave=0 name="" pread="" pparse="" ptest="" pstage="" pevery="" observed="" pvalue="" pevidence="" prodok="" uwords=""
 symptom="" action="" tier="" confidence="" undo="" to="" note="" did="" class="" opinion="" now_too=0
 sid="" skind="" stitle="" sunit="" sfmt=json slevel=info sseries="" sage="" sshow="" stail=50 sdrop="" sjson=0
 lanes=() prs=() cmds=()
@@ -152,6 +157,7 @@ while [ $# -gt 0 ]; do
         --until) need_value "$1" $#; new_until="$2"; shift 2 ;;
         --name) need_value "$1" $#; name="$2"; shift 2 ;;
         --read) need_value "$1" $#; pread="$2"; shift 2 ;;
+        --save) psave=1; shift ;;
         --parse) need_value "$1" $#; pparse="$2"; shift 2 ;;
         --test) need_value "$1" $#; ptest="$2"; shift 2 ;;
         --stage) need_value "$1" $#; pstage="$2"; shift 2 ;;
@@ -460,10 +466,11 @@ probe_line() {
     for k in name read test stage; do
         ms="$(jq -c --arg k "$k" --arg m "$(jq -r --arg k "$k" '.[$k] // "" | tostring' <<<"$1" | probe_mask)" 'if (.[$k] // "") != "" then .[$k] = $m else . end' <<<"$ms")"
     done
-    jq -cn --argjson s "$ms" --arg v "$(mask_text "$2")" --arg st "$3" --arg e "$(mask_text "$4" | tail -n 20 | cut -c1-400)" --arg t "$(now)" --argjson ep "$(date +%s)" \
+    jq -cn --argjson s "$ms" --arg v "$(mask_text "$2")" --arg st "$3" --arg e "$(mask_text "$4" | tail -n 20 | cut -c1-400)" --arg t "$(now)" --argjson ep "$(date +%s)" --arg sv "${PROBE_SAVED:-}" \
         '{probe: $s.name, read: $s.read, value: $v, state: $st, evidence: $e, time: $t, epoch: $ep}
          + (if ($s.stage // "") != "" then {stage: $s.stage} else {} end)
-         + (if ($s.test // "") != "" then {test: $s.test} else {} end)'
+         + (if ($s.test // "") != "" then {test: $s.test} else {} end)
+         + (if $sv != "" then {saved: ($sv | fromjson)} else {} end)'
 }
 
 # cmd_failed CMD CODE...: why the read failed, from the exit code of each pipe segment; empty when
@@ -488,13 +495,76 @@ cmd_failed() {
 
 url_of() { printf '%s' "$1" | grep -Eo 'https?://[^[:space:]"'"'"']+' | head -1; }
 
+# probe_save NAME TEXT: the whole masked read to <lane folder>/reads/<monitor>/<name>.txt, the file
+# before it kept as <name>.1.txt; the file capped at PROBE_SAVE_FILE_MAX bytes (its top kept), the
+# folder at PROBE_SAVE_DIR_MAX (the oldest files go first, never the new one). Never through a link:
+# a reads folder that is a link is refused, a link at a file's place is replaced. Sets PROBE_SAVED
+# (the JSON {path, bytes, sha256[, cut, read_bytes]}) and PROBE_SAVED_EV (the short evidence); 1 with
+# PROBE_SAVED_EV the reason when it cannot save.
+PROBE_SAVE_FILE_MAX=262144 PROBE_SAVE_DIR_MAX=4194304
+[ -z "${HERDR_GRAPH_TEST_RUN:-}" ] || {
+    PROBE_SAVE_FILE_MAX="${HERDR_GRAPH_PROBE_SAVE_FILE_MAX:-$PROBE_SAVE_FILE_MAX}"
+    PROBE_SAVE_DIR_MAX="${HERDR_GRAPH_PROBE_SAVE_DIR_MAX:-$PROBE_SAVE_DIR_MAX}"
+}
+sha256_of() { # file -> its sha256 in hex, or "unknown"
+    local h=""
+    if command -v sha256sum >/dev/null 2>&1; then h="$(sha256sum "$1" 2>/dev/null | cut -d' ' -f1)"
+    elif command -v shasum >/dev/null 2>&1; then h="$(shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1)"; fi
+    printf '%s' "${h:-unknown}"
+}
+probe_save() {
+    local nm rd="$dir/reads" ld f tmp all bytes sha total old x
+    PROBE_SAVED="" PROBE_SAVED_EV=""
+    [[ "$mon" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] && [[ "$mon" != *..* ]] || { PROBE_SAVED_EV="no reads folder for the lane name $mon"; return 1; }
+    nm="$(printf '%s' "$1" | probe_mask | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sed -e 's/[^a-z0-9_-][^a-z0-9_-]*/-/g' -e 's/^[-_]*//' | cut -c1-64 | LC_ALL=C sed -e 's/-*$//')"
+    nm="${nm:-read}"
+    ld="$rd/$mon"
+    for x in "$rd" "$ld"; do
+        if [ -L "$x" ]; then PROBE_SAVED_EV="$x is a link: a read is never written through it"; return 1; fi
+        [ -d "$x" ] || mkdir "$x" 2>/dev/null || { PROBE_SAVED_EV="the reads folder $x could not be made"; return 1; }
+        [ ! -L "$x" ] || { PROBE_SAVED_EV="$x is a link: a read is never written through it"; return 1; }
+    done
+    f="$ld/$nm.txt"
+    tmp="$(mktemp "$ld/.$nm.XXXXXX.tmp")" || { PROBE_SAVED_EV="no temporary file in $ld"; return 1; }
+    printf '%s\n' "$2" | probe_mask >"$tmp" || { rm -f "$tmp"; PROBE_SAVED_EV="the read could not be written to $ld"; return 1; }
+    all="$(wc -c <"$tmp" | tr -d ' ')"
+    if [ "$all" -gt "$PROBE_SAVE_FILE_MAX" ]; then
+        head -c "$PROBE_SAVE_FILE_MAX" "$tmp" >"$tmp.cut" && mv -f "$tmp.cut" "$tmp" || { rm -f "$tmp" "$tmp.cut"; PROBE_SAVED_EV="the read could not be cut in $ld"; return 1; }
+    fi
+    # one older copy; a link at either place is replaced, never followed
+    if [ -L "$f" ]; then rm -f "$f"
+    elif [ -f "$f" ]; then mv -f "$f" "$ld/$nm.1.txt"; fi
+    mv -f "$tmp" "$f" || { rm -f "$tmp"; PROBE_SAVED_EV="the read could not be moved to $f"; return 1; }
+    # the folder cap: the oldest regular files go first, never the new one
+    total="$(find "$ld" -type f -exec wc -c {} + 2>/dev/null | awk '$2 != "total" {s += $1} END {printf "%d", s}')"
+    while [ "${total:-0}" -gt "$PROBE_SAVE_DIR_MAX" ]; do
+        old=""
+        while IFS= read -r x; do
+            [ -f "$ld/$x" ] && [ ! -L "$ld/$x" ] && [ "$ld/$x" != "$f" ] || continue
+            old="$ld/$x"; break
+        done < <(ls -1tr "$ld" 2>/dev/null)
+        [ -n "$old" ] || break
+        total=$((total - $(wc -c <"$old" | tr -d ' ')))
+        rm -f "$old"
+    done
+    bytes="$(wc -c <"$f" | tr -d ' ')" sha="$(sha256_of "$f")"
+    PROBE_SAVED="$(jq -cn --arg p "$f" --argjson b "$bytes" --arg h "$sha" --argjson a "$all" \
+        '{path: $p, bytes: $b, sha256: $h} + (if $a > $b then {cut: true, read_bytes: $a} else {} end)')"
+    PROBE_SAVED_EV="saved $f: $bytes bytes, sha256 $sha"
+    [ "$all" -le "$bytes" ] || PROBE_SAVED_EV="$PROBE_SAVED_EV (cut at $PROBE_SAVE_FILE_MAX of $all bytes)"
+}
+
 # probe_one SPEC-JSON: run one probe; prints its JSON line
 probe_one() {
-    local s="$1" pname pr kind arg parse test lim every prod pok url why out rc txt val cnt ec tmp last mustrun=1 v failed="" codes=()
+    local s="$1" pname pr kind arg parse test lim every prod pok url why out rc txt val cnt ec tmp last mustrun=1 v failed="" codes=() save ev
+    PROBE_SAVED=""
     pname="$(jq -r '.name // ""' <<<"$s")" pr="$(jq -r '.read // ""' <<<"$s")"
     parse="$(jq -r '.parse // ""' <<<"$s")" test="$(jq -r '.test // ""' <<<"$s")"
     lim="$(jq -r '.limit // 60' <<<"$s")" every="$(jq -r '.every // 30' <<<"$s")"
     prod="$(jq -r '.production // false' <<<"$s")" pok="$(jq -r '.production_ok // ""' <<<"$s")"
+    save="$(jq -r 'if has("save") then .save | tostring else "false" end' <<<"$s")"
+    case "$save" in true | false) ;; *) probe_line "$s" "" error "save is true or false, never a path: the read goes to the monitor lane's reads folder"; return ;; esac
+    [ "$save" = false ] || [ -n "$mon" ] || { probe_line "$s" "" error "save needs a monitor lane (--monitor M): the read goes to its reads folder"; return; }
     case "$lim" in '' | *[!0-9]* | 0) lim=60 ;; esac
     [ "$lim" -le 60 ] || lim=60
     case "$every" in '' | *[!0-9]*) every=30 ;; esac
@@ -598,6 +668,12 @@ printf "%s" "${PIPESTATUS[*]}" >"$1"' probe "$tmp.rc"; rc=$?
     fi
     rm -f "$tmp"
     if [ "$rc" -eq 124 ]; then probe_line "$s" "" error "TIMEOUT after ${lim}s; $(printf '%s' "$txt" | tail -n 5)"; return; fi
+    # save: the whole masked read to a file; the line keeps only its path, size and hash
+    ev="$txt"
+    if [ "$save" = true ]; then
+        probe_save "$pname" "$txt" || { probe_line "$s" "" error "save: $PROBE_SAVED_EV"; return; }
+        ev="$PROBE_SAVED_EV"
+    fi
     # parse: a value (and a count for count tests) from the text
     case "$parse" in
         exit) val="$rc" cnt=1 ;;
@@ -619,39 +695,43 @@ printf "%s" "${PIPESTATUS[*]}" >"$1"' probe "$tmp.rc"; rc=$?
 }$txt" ;;
         '' | raw)
             if [ -n "$pvalue" ]; then val="$pvalue"
+            elif [ -z "$val" ] && [ -n "$PROBE_SAVED" ]; then val="$(jq -r .sha256 <<<"$PROBE_SAVED")"
             elif [ -z "$val" ]; then val="$(printf '%s' "$txt" | sed -e 's/[[:space:]]*$//' | tail -c 500)"; fi
             cnt="$(printf '%s\n' "$txt" | grep -c .)" ;;
         *) probe_line "$s" "" error "unknown parse $parse: exit, regex:, jq:, json:, text: or judge"; return ;;
     esac
     # a command that failed is an error, with a test too, unless parse exit makes its exit code the value
-    if [ "$kind" = cmd ] && [ -n "$failed" ] && [ "$parse" != exit ]; then probe_line "$s" "$val" error "$failed; $txt"; return; fi
-    if [ "$kind" = http ] && [ "$rc" -ne 0 ]; then probe_line "$s" "$val" error "curl exit $rc; $txt"; return; fi
-    if [ -z "$test" ]; then probe_line "$s" "$val" ok "$txt"; return; fi
+    if [ "$kind" = cmd ] && [ -n "$failed" ] && [ "$parse" != exit ]; then probe_line "$s" "$val" error "$failed; $ev"; return; fi
+    if [ "$kind" = http ] && [ "$rc" -ne 0 ]; then probe_line "$s" "$val" error "curl exit $rc; $ev"; return; fi
+    if [ -z "$test" ]; then probe_line "$s" "$val" ok "$ev"; return; fi
     probe_test "$test" "$val" "${cnt:-0}"
     case "$?" in
-        0) probe_line "$s" "$val" ok "$txt" ;;
-        1) probe_line "$s" "$val" fail "$txt" ;;
-        *) probe_line "$s" "$val" error "the test \"$test\" cannot be read (== != < > <= >= contains matches exists, count OP N), or the value is no number; $txt" ;;
+        0) probe_line "$s" "$val" ok "$ev" ;;
+        1) probe_line "$s" "$val" fail "$ev" ;;
+        *) probe_line "$s" "$val" error "the test \"$test\" cannot be read (== != < > <= >= contains matches exists, count OP N), or the value is no number; $ev" ;;
     esac
 }
 
 do_probe() {
     local specs line worst=0 st n=0 pf
     [ -z "$mon" ] || mon_file
+    [ "$psave" -eq 0 ] || [ -n "$mon" ] || usage "monitor.sh probe --save needs --monitor M: the read goes to the monitor lane's reads folder"
     if [ -n "$pread" ]; then
-        specs="$(jq -cn --arg n "$name" --arg r "$pread" --arg mr "$(mask_text "$pread")" --arg p "$pparse" --arg t "$ptest" --arg st "$pstage" --arg e "$pevery" --arg l "$limit" --arg ok "$prodok" \
+        specs="$(jq -cn --arg n "$name" --arg r "$pread" --arg mr "$(mask_text "$pread")" --arg p "$pparse" --arg t "$ptest" --arg st "$pstage" --arg e "$pevery" --arg l "$limit" --arg ok "$prodok" --argjson sv "$psave" \
             '[{name: (if $n != "" then $n else ($mr | gsub("[^A-Za-z0-9]+"; "-") | .[0:40] | sub("^-|-$"; "")) end), read: $r}
               + (if $p != "" then {parse: $p} else {} end) + (if $t != "" then {test: $t} else {} end)
               + (if $st != "" then {stage: $st} else {} end) + (if $e != "" then {every: ($e | tonumber? // 30)} else {} end)
-              + {limit: ($l | tonumber)} + (if $ok != "" then {production_ok: $ok} else {} end)]')"
+              + {limit: ($l | tonumber)} + (if $ok != "" then {production_ok: $ok} else {} end)
+              + (if $sv == 1 then {save: true} else {} end)]')"
     else
         [ -n "$mon" ] || usage "monitor.sh probe --monitor M [--name N] | --read R [--parse P] [--test T] [--repo DIR]"
         pf="$(probes_file)"
         [ -f "$pf" ] || die "NO PROBES: $pf does not exist (the orchestrator writes it; lane input probes names another)" 6
         specs="$(yq -o=json -I=0 '(.probes // .) | if type == "!!seq" then . else [] end' "$pf" 2>/dev/null)" || die "PROBES UNREADABLE: $pf" 6
         jq -e 'type == "array"' >/dev/null 2>&1 <<<"$specs" || die "PROBES UNREADABLE: $pf (a list under probes:)" 6
-        specs="$(jq -c --arg n "$name" --arg l "$limit" --arg ok "$prodok" '[.[] | select($n == "" or .name == $n)
-            | .limit = ([(.limit // 60), ($l | tonumber)] | min) | if $ok != "" then .production_ok = $ok else . end]' <<<"$specs")"
+        specs="$(jq -c --arg n "$name" --arg l "$limit" --arg ok "$prodok" --argjson sv "$psave" '[.[] | select($n == "" or .name == $n)
+            | .limit = ([(.limit // 60), ($l | tonumber)] | min) | if $ok != "" then .production_ok = $ok else . end
+            | if $sv == 1 then .save = true else . end]' <<<"$specs")"
         [ "$(jq length <<<"$specs")" -gt 0 ] || die "NO PROBE${name:+ $name} in $pf" 6
     fi
     while IFS= read -r line; do

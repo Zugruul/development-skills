@@ -1377,7 +1377,7 @@ rename)
     for sub in claims gates; do [ ! -d "$dir/$sub/$lane" ] || mv "$dir/$sub/$lane" "$dir/$sub/$to"; done
     stream_rename_move "$dir" "$lane" "$to"
     # a monitor lane's own files, which monitor.sh finds by the lane name: its status file (probes,
-    # findings, inbox; its .monitor field too), findings file and default probes file. Its dated
+    # findings, inbox; its .monitor field too), findings file, default probes file and reads folder. Its dated
     # reports (report-now, final) keep their paths: the lane and its events name them by path.
     if [ -f "$dir/$lane-status.json" ]; then
         if jq -c --arg n "$to" 'objects | .monitor = $n' "$dir/$lane-status.json" >"$dir/$to-status.json.tmp" 2>/dev/null; then
@@ -1390,6 +1390,8 @@ rename)
     for f in findings.md probes.yaml; do
         [ ! -e "$dir/reports/$lane-$f" ] || mv "$dir/reports/$lane-$f" "$dir/reports/$to-$f"
     done
+    # its reads folder (monitor.sh probe --save): never a link, never onto another lane's folder
+    if [ -d "$dir/reads/$lane" ] && [ ! -L "$dir/reads/$lane" ] && [ ! -e "$dir/reads/$to" ]; then mv "$dir/reads/$lane" "$dir/reads/$to"; fi
     # the other lanes that wait for it by name
     for f in "$dir"/*.yaml; do
         [ -f "$f" ] && [ "$f" != "$dir/$to.yaml" ] || continue
