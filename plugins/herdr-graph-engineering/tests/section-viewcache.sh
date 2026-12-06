@@ -100,6 +100,20 @@ check_eq "its stats window is the new hour's" "true" \
 check_eq "its stats window in view-panel.json is the new one too" "$(jq -c '.[] | select(.lane == "old-c") | .stats_window' "$VD/view.json" 2>&1)" \
     "$(jq -c '.[] | select(.lane == "old-a") | .stats_window' "$VD/view-panel.json" 2>&1)"
 
+echo "== viewcache: the workspaces closed lanes left open =="
+# the sweep of empty workspaces (engine.sh sweep_spaces) reads a cached lane's workspaces from the index
+yq -i '.owned = [{"kind": "workspace", "workspace": "w-c", "status": "owned"}]' "$VD/closed/old-c.yaml"
+vc engine tick --repo "$VR" >/dev/null 2>&1
+check_eq "the index keeps the workspaces a cached lane recorded" "w-c" \
+    "$(F="$VD/closed/old-c.yaml" awk -F'\t' '$1 == ENVIRON["F"] { print $7 }' "$VD/view-closed.idx" 2>&1)"
+# the index, not the lane file, names the workspace now: the tick reads no cached lane file for it
+F="$VD/closed/old-c.yaml" awk -F'\t' -v OFS='\t' '$1 == ENVIRON["F"] { $7 = "w-cache" } { print }' "$VD/view-closed.idx" >"$VD/idx.t" && mv "$VD/idx.t" "$VD/view-closed.idx"
+printf '{"agents":{},"workspaces":[{"workspace_id":"w1","worktree":{"repo_root":"%s"}},{"workspace_id":"w-cache"}]}' "$VR" >"$VC_TMP/state.json"
+: >"$VC_TMP/calls.log"
+out="$(vc engine tick --repo "$VR" 2>&1)"
+check "the sweep closes the workspace the index names" "workspace close w-cache" "$(cat "$VC_TMP/calls.log" 2>&1)"
+check "and says so" "DID old-c closed workspace w-cache left open by the closed lane" "$out"
+
 echo "== viewcache: the tick's skip check =="
 # skip_init: a new cache file written after the stamp is the tick's own output, not a change
 check_eq "skip_init: a new closed-lane cache alone is no change" "1" \
