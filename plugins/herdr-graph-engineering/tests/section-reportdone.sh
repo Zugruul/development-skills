@@ -12,6 +12,8 @@ RD_DIR="$RD_REPO/.git/herdr-graph"
 rd() { local s="$1"; shift; (cd "$RD_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$RD_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 rdl() { yq -r "$2" "$RD_DIR/$1.yaml"; }
 rdn() { local l="$1" n="$2"; shift 2; rd lane node --repo "$RD_REPO" --lane "$l" --node "$n" "$@" >/dev/null 2>&1; }
+# a node write held from its own tick (lane.sh request_tick), so the next engine.sh tick shows the route
+rdh() { local l="$1" n="$2"; shift 2; (cd "$RD_REPO" && HERDR_GRAPH_IN_TICK=1 PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$RD_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 bash "$PLUGIN/scripts/lane.sh" node --repo "$RD_REPO" --lane "$l" --node "$n" "$@" >/dev/null 2>&1); }
 printf '{}' >"$RD_TMP/state.json"
 echo "the answer" >"$RD_TMP/report.md"
 
@@ -31,10 +33,31 @@ check "a second tick asks no second time" "1" "$(rdl fl '[.questions[] | select(
 check "the status shows the fail mark" "investigate ✗" "$(rd status --text --repo "$RD_REPO" 2>&1)"
 rd lane new --repo "$RD_REPO" --lane sr --pattern solo --idea x --gate true --branch feat/sr >/dev/null
 rdn sr impl --status "done" --result pass
-rdn sr tests --status failed --result fail
-check "a failed node with a retry edge: the tick routes it to its retry" "DO sr retry tests: lane.sh retry --lane sr --node tests" "$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
+echo "the failing test output" >"$RD_TMP/gate.log"
+rdh sr tests --status failed --result fail --exit 1 --ref "$RD_TMP/gate.log"
+out="$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
+check "a failed gate with a retry edge: the engine retries it itself" "DID sr retry impl: gate tests failed (RETRY sr impl 1)" "$out"
+check_absent "with no DO line for the orchestrator" "DO sr retry tests" "$out"
+check "the implementer reruns" "1" "$(rdl sr '.nodes.impl.retries')"
+check "the gate's log is the implementer's follow-up" "$RD_TMP/gate.log" "$(rdl sr '.nodes.impl.retry_from.ref')"
 check "and asks nothing" "0" "$(rdl sr '[(.questions // [])[] | select(.kind == "failed")] | length')"
-check "lane.sh retry reruns it" "RETRY sr impl 1" "$(rd lane retry --repo "$RD_REPO" --lane sr --node tests 2>&1)"
+cat >"$RD_TMP/max1.yaml" <<'YAML'
+when: "x"
+nodes:
+  impl: {agent: implementer, access: write, brief: "{idea}"}
+  tests: {gate: "{gate}", needs: [impl], retry: {to: impl, max: 1, on: fail}}
+done: [draft-pr, {gate: tests}]
+YAML
+rd lane new --repo "$RD_REPO" --lane sm --pattern-file "$RD_TMP/max1.yaml" --idea x --gate true --branch feat/sm >/dev/null
+rdn sm impl --status "done" --result pass
+rdh sm tests --status failed --result fail --exit 1
+check "the first fail retries (max 1)" "DID sm retry impl" "$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
+rdn sm impl --status "done" --result pass
+rdh sm tests --status failed --result fail --exit 1
+out="$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
+check "at the retry limit the DO line stays" "DO sm retry tests: lane.sh retry --lane sm --node tests (reruns impl)" "$out"
+check_absent "and the engine does not retry" "DID sm retry" "$out"
+check "the implementer is not reset" "1" "$(rdl sm '.nodes.impl.retries')"
 
 
 echo "== reportdone: a retry edge is taken only for the result it names (retry.on) =="
