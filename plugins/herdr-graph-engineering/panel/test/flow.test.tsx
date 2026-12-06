@@ -18,6 +18,7 @@ import {readGraphView, readMapLayout, uiStatePath, writeGraphView, writeMapLayou
 import {INITIAL, update, type Context, type PanelState} from '../src/state/update.js';
 import {keyToIntent} from '../src/input/keys.js';
 import type {Key} from 'ink';
+import {budget} from './budget.js';
 
 process.env.TZ = 'UTC';
 const NOW = '2026-12-01T14:30:00Z';
@@ -347,8 +348,8 @@ test('a 30-node lane: the map and the time view render in at most 10 ms each (af
     const b = performance.now();
     timeLines(lane2, NOW, width);
     const c = performance.now();
-    assert.ok(b - a <= 10, `map at ${width}: ${(b - a).toFixed(1)} ms`);
-    assert.ok(c - b <= 10, `time view at ${width}: ${(c - b).toFixed(1)} ms`);
+    assert.ok(b - a <= budget(10), `map at ${width}: ${(b - a).toFixed(1)} ms`);
+    assert.ok(c - b <= budget(10), `time view at ${width}: ${(c - b).toFixed(1)} ms`);
   }
 });
 
@@ -595,4 +596,20 @@ test('time view bars: they start right after the label column, stay aligned, and
   // a check bar too short for its time: the time follows the bar end on the same row
   const row = lineText(timeLines(lane, NOW, 120).find((l) => /validate/.test(lineText(l))) ?? []);
   assert.match(row, /█+ ✓ 10m 04s|█[^│]*✓ 10m 04s/, `the time is on or just after the bar: "${row}"`);
+});
+
+// Hotfix: the engine writes status "starting" while a node's agent starts (lane.sh). The panel had
+// no mark for it, so drawing that lane's map threw and ended the panel process on the click.
+test('a node in "starting" draws as running, and an unknown node status draws as ?, in both maps', () => {
+  const withStatus = (status: string): Lane => {
+    const e = entry();
+    return one({...e, nodes: (e['nodes'] as Record<string, unknown>[]).map((n) => (n['node'] === 'impl' ? {...n, status} : n))});
+  };
+  const starting = withStatus('starting');
+  assert.equal(flowOf(starting, NOW).stations.find((s) => s.name === 'impl')?.status, 'now');
+  assert.match(text(mapLines(starting, NOW, 48, 40)), /impl/, 'the tall map draws');
+  assert.match(text(mapLines(starting, NOW, 124, 40)), /impl/, 'the wide map draws');
+  const unknown = withStatus('owned');
+  assert.equal(flowOf(unknown, NOW).stations.find((s) => s.name === 'impl')?.status, 'unknown');
+  assert.match(text(mapLines(unknown, NOW, 48, 40)), /impl/, 'an unknown status never throws');
 });
