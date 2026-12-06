@@ -217,6 +217,32 @@ check_rc "--write refuses the data key used by another action" 1 "$?"
 check "it names the clash" "prefix+alt+d is already used" "$out"
 check "the config is untouched" "same" "$(cmp -s "$CFG" "$K_TMP/orig.toml" && echo same || echo differs)"
 
+# the panel key used by another action, the data key free: the free key is still written
+printf '[[keys.command]]\nkey = "prefix+alt+g"\ntype = "plugin_action"\ncommand = "x.y"\ndescription = "other"\n' >"$CFG"
+out="$(kg install-keys --write 2>&1)"
+check_rc "--write exits 1 when one key is refused" 1 "$?"
+check "it writes the free data key" "KEYS WRITTEN prefix+alt+d" "$out"
+check "it refuses the panel key" "REFUSED: prefix+alt+g" "$out"
+check "the config holds the data binding" "prefix+alt+d" "$(yq -p=toml -o=json '.' "$CFG" | jq -r --arg a "$DACT" '.keys.command[] | select(.command == $a) | .key')"
+check "the other action keeps prefix+alt+g" "x.y" "$(yq -p=toml -o=json '.' "$CFG" | jq -r '.keys.command[] | select(.key == "prefix+alt+g") | .command')"
+
+# both actions bound without a description: one run labels both
+printf '[[keys.command]]\nkey = "prefix+t"\ntype = "plugin_action"\ncommand = "herdr-graph-engineering.graph.toggle"\n\n[[keys.command]]\nkey = "prefix+u"\ntype = "plugin_action"\ncommand = "%s"\n' "$DACT" >"$CFG"
+out="$(kg install-keys --write 2>&1)"
+check "--write labels the panel binding" "KEYS LABELED prefix+t" "$out"
+check "and the data binding" "KEYS LABELED prefix+u" "$out"
+check "each with its own label" "Graph: toggle panel|Graph: toggle data pane" "$(yq -p=toml -o=json '.' "$CFG" | jq -r '[.keys.command[].description] | join("|")')"
+kg install-keys --check >/dev/null 2>&1
+check_rc "then --check passes with both labeled" 0 "$?"
+
+# the panel binding unlabeled, the data key missing: label, then append
+printf '[[keys.command]]\nkey = "prefix+t"\ntype = "plugin_action"\ncommand = "herdr-graph-engineering.graph.toggle"\n' >"$CFG"
+out="$(kg install-keys --write 2>&1)"
+check "--write labels the panel binding first" "KEYS LABELED prefix+t" "$out"
+check "then writes the data binding" "KEYS WRITTEN prefix+alt+d" "$out"
+kg install-keys --check >/dev/null 2>&1
+check_rc "then --check passes after label and append" 0 "$?"
+
 # an unlabeled data binding
 printf '[[keys.command]]\nkey = "prefix+alt+g"\ntype = "plugin_action"\ncommand = "herdr-graph-engineering.graph.toggle"\ndescription = "my panel"\n\n[[keys.command]]\nkey = "prefix+alt+d"\ntype = "plugin_action"\ncommand = "%s"\n' "$DACT" >"$CFG"
 out="$(kg install-keys --check 2>&1)"
@@ -235,4 +261,6 @@ check "README documents the data pane key" "PREFIX then Alt+D" "$(cat "$PLUGIN/R
 check "the panel README lists the data pane key" "PREFIX then Alt+D" "$(cat "$PLUGIN/panel/README.md")"
 check "the panel README lists the panel key" "PREFIX then Alt+G" "$(cat "$PLUGIN/panel/README.md")"
 check "the orchestrate start check covers both keys" "Alt+D" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN/references/running.md")"
+check_absent "running.md does not promise that --write adds both keys" "adds or labels both keys" "$(cat "$PLUGIN/references/running.md")"
+check "running.md says a used key is never written" "a key that something else already uses is never written" "$(cat "$PLUGIN/references/running.md")"
 rm -rf "$K_TMP"
