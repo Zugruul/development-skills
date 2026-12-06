@@ -3,12 +3,14 @@
 // It follows its graph panel's selection file (the selected monitor's tab; a repository change switches
 // the feed), and persists nothing of its own: focus, zoom, window and filter stay in memory.
 
-import {Box, Text, useApp, useInput} from 'ink';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {Box, Text, useApp, useInput, useStdin, useStdout} from 'ink';
+import {useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import {
-  effectiveTab, flagsText, freezeLanes, gridLines, helpLines, laneHeader, LEVELS, rowScroll, shownStreams, tabBar, tabNames, zoomLines,
-  type DataViewState, type Level,
+  cardAt, effectiveTab, flagsText, focusInView, freezeLanes, gridLines, helpLines, laneHeader, LEVELS, rowScroll, shownStreams, tabAt, tabBar,
+  tabNames, wheelScroll, zoomLines, zoomWindow, type DataViewState, type GridView, type Level,
 } from '../model/data-view.js';
+import {isMouseReport, MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
+import type {Intent} from '../state/intent.js';
 import {seg, type Line} from '../model/lines.js';
 import {WINDOWS} from '../model/stream-history.js';
 import type {DataFeed, DataSnapshot} from '../source/repo-streams.js';
@@ -29,6 +31,8 @@ export interface DataAppProps {
   readonly size?: Size;
   /** D or x: close the pane (panel-action.sh data-toggle). */
   readonly onClose: () => void;
+  /** SGR mouse reports: a click on a tab or a card, the wheel (default on; --no-mouse turns it off). */
+  readonly mouse?: boolean;
 }
 
 const INITIAL_VIEW: DataViewState = {tab: 'all', focus: 0, zoom: false, windowMs: Number.POSITIVE_INFINITY, filter: '', minLevel: 'debug', follow: true, rowScroll: 0};
@@ -43,7 +47,7 @@ function Lines({lines}: {readonly lines: readonly Line[]}) {
   );
 }
 
-export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fixedSize, onClose}: DataAppProps) {
+export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fixedSize, onClose, mouse = true}: DataAppProps) {
   const size = useTermSize(fixedSize);
   const {exit} = useApp();
   // the first repository and tab: the graph panel's selection file when it names a monitor (the Herdr
@@ -60,6 +64,28 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const scrollRef = useRef(0);
+  // the wheel moves scrollRef alone: a redraw without a state change
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  // the mouse handler of the last render: it reads that render's layout (tab rows, grid, body height)
+  const onMouse = useRef<(i: Intent) => void>(() => {});
+
+  // the mouse (as the graph panel, ui/App.tsx): SGR reports straight from stdin, one batch per chunk.
+  // Herdr passes them only to a pane app that asks for them, so the pane asks while it runs.
+  const {internal_eventEmitter: events, isRawModeSupported} = useStdin();
+  const {stdout} = useStdout();
+  useEffect(() => {
+    if (!mouse || isRawModeSupported !== true) return undefined;
+    const tty = stdout.isTTY === true;
+    if (tty) stdout.write(MOUSE_ON);
+    const onInput = (chunk: string): void => {
+      for (const i of mouseIntents(String(chunk), 1, 1)) onMouse.current(i);
+    };
+    events.on('input', onInput);
+    return () => {
+      events.off('input', onInput);
+      if (tty) stdout.write(MOUSE_OFF);
+    };
+  }, [mouse, isRawModeSupported, events, stdout]);
 
   // the feed of the repository shown: started here, stopped when the repository changes
   useEffect(() => {
@@ -104,6 +130,7 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
   };
 
   useInput((input, key) => {
+    if (isMouseReport(input)) return; // the mouse handler reads it; never a key, never filter text
     if (typing) {
       if (key.escape) { setTyping(false); setView((s) => ({...s, filter: ''})); return; }
       if (key.return) { setTyping(false); return; }
@@ -151,18 +178,56 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
   let body: Line[];
   // the lanes on screen: a slow lane that is not polls every 2 s (StreamSource.setShown); null: no change
   let visible: string[] | null = null;
+  let grid: GridView | null = null;
   if (help) body = helpLines(size.columns);
   else if (v.zoom && shown[focus]) {
     body = zoomLines(shown[focus], v, now, size.columns, bodyH);
     visible = [shown[focus].lane.lane];
   } else {
-    const grid = gridLines(lanes, v, now, size.columns, bodyH);
-    const scroll = rowScroll(grid, focus, scrollRef.current, bodyH);
+    const g = gridLines(lanes, v, now, size.columns, bodyH);
+    grid = g;
+    const scroll = rowScroll(g, focus, scrollRef.current, bodyH);
     scrollRef.current = scroll;
-    body = grid.lines.slice(scroll, scroll + bodyH);
+    body = g.lines.slice(scroll, scroll + bodyH);
     visible = tab !== 'all' ? [tab]
-      : [...new Set(shown.filter((_, i) => { const sp = grid.spans[i]; return sp !== undefined && sp[1] >= scroll && sp[0] < scroll + bodyH; }).map((x) => x.lane.lane))];
+      : [...new Set(shown.filter((_, i) => { const sp = g.spans[i]; return sp !== undefined && sp[1] >= scroll && sp[0] < scroll + bodyH; }).map((x) => x.lane.lane))];
   }
+
+  // the mouse, by screen line (0-based): the tab rows, the header, the body, the footer
+  const bodyTop = tabRows.length + 1;
+  onMouse.current = (i: Intent): void => {
+    if (typing || help) return;
+    if (i.type === 'click') {
+      if (i.line < tabRows.length) {
+        const to = tabAt(tabs, tab, lanes, size.columns, i.line, i.col);
+        if (to !== null) setView((s) => ({...s, tab: to, focus: 0, zoom: false, rowScroll: 0}));
+        return;
+      }
+      if (!grid || i.line < bodyTop || i.line >= bodyTop + bodyH) return;
+      const at = cardAt(grid, i.line - bodyTop + scrollRef.current, i.col, size.columns);
+      if (at < 0) return;
+      if (at === focus) setView((s) => ({...s, zoom: true, rowScroll: 0}));
+      else move(at);
+      return;
+    }
+    if (i.type !== 'wheel') return;
+    const zoomed = v.zoom ? shown[focus] : undefined;
+    if (zoomed) {
+      // a zoomed log or table: line by line, 3 a notch; up turns a log's follow off, the end turns it on again
+      const {first, max} = zoomWindow(zoomed, v, now, size.columns, bodyH);
+      const next = Math.max(0, Math.min(max, first + i.lines * 3));
+      const log = zoomed.stream.kind === 'log' || zoomed.stream.kind === 'trace';
+      setView((s) => ({...s, rowScroll: next, follow: log ? next >= max : s.follow}));
+      return;
+    }
+    if (!grid) return;
+    const top = wheelScroll(grid, scrollRef.current, bodyH, i.lines);
+    if (top === scrollRef.current) return;
+    scrollRef.current = top;
+    const f = focusInView(grid, focus, top, bodyH);
+    if (f !== focus) setView((s) => ({...s, focus: f}));
+    else redraw();
+  };
   const visibleKey = visible ? visible.join('\t') : null;
   useEffect(() => {
     if (visibleKey !== null) feed.setShown?.(visibleKey ? visibleKey.split('\t') : []);

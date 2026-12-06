@@ -1,6 +1,6 @@
 // Entry: node dist/panel.mjs [--mock] [--big N] [--live] [--timings] [--no-mouse] [--width W --height H]
 //        [--view-dir DIR]... [--poll-only] [--poll-ms N] [--dump-fixture FILE] [--probe] [--exit-after MS]
-//        node dist/panel.mjs --data [--poll-only] [--width W --height H] [--exit-after MS]: the data pane
+//        node dist/panel.mjs --data [--poll-only] [--no-mouse] [--width W --height H] [--exit-after MS]: the data pane
 //        (ui/DataApp.tsx), from DATA_REPO (git common dir), DATA_LANE and DATA_SOURCE (its graph panel);
 //        with --mock-streams it draws every chart kind from a fixture (source/mock-streams.ts), no repository
 // Real data by default (LiveSource): the lane folders from scripts/panel-sources.sh,
@@ -79,7 +79,7 @@ async function runData(): Promise<void> {
   process.stdout.write('\x1b]0;herdr-graph-data\x07'); // never the graph panel's title (toggle and restore look for that one)
   const app = render(
     <DataApp repo={repo} feedFor={feedFor} select={select} initialLane={mockStreams ? 'mock-monitor' : process.env['DATA_LANE'] || null}
-      size={w && h ? {columns: w, rows: h} : undefined} onClose={close} />,
+      size={w && h ? {columns: w, rows: h} : undefined} onClose={close} mouse={!has('--no-mouse')} />,
     {incrementalRendering: false, maxFps: 30, patchConsole: false},
   );
   const exitAfter = Number(flag('--exit-after') ?? 0);

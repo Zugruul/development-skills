@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.102.2 — 2026-12-06
+
+- fix(herdr-graph-engineering): auto-merge is not stopped by Claude Code's permission check (#833) (`7b2790ef`)
+
+### v0.102.1 — 2026-12-06
+
+- fix(herdr-graph-engineering): tab clicks and the wheel work in the data pane (#828) (`fbebc9a1`)
+
 ### v0.102.0 — 2026-12-06
 
 - feat: the ingest lane type: core, INGESTION panel section, GitHub, Jira and ClickUp presets, skill and docs (#826) (`a797ce0f`)
