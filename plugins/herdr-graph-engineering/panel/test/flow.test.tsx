@@ -596,3 +596,19 @@ test('time view bars: they start right after the label column, stay aligned, and
   const row = lineText(timeLines(lane, NOW, 120).find((l) => /validate/.test(lineText(l))) ?? []);
   assert.match(row, /█+ ✓ 10m 04s|█[^│]*✓ 10m 04s/, `the time is on or just after the bar: "${row}"`);
 });
+
+// Hotfix: the engine writes status "starting" while a node's agent starts (lane.sh). The panel had
+// no mark for it, so drawing that lane's map threw and ended the panel process on the click.
+test('a node in "starting" draws as running, and an unknown node status draws as ?, in both maps', () => {
+  const withStatus = (status: string): Lane => {
+    const e = entry();
+    return one({...e, nodes: (e['nodes'] as Record<string, unknown>[]).map((n) => (n['node'] === 'impl' ? {...n, status} : n))});
+  };
+  const starting = withStatus('starting');
+  assert.equal(flowOf(starting, NOW).stations.find((s) => s.name === 'impl')?.status, 'now');
+  assert.match(text(mapLines(starting, NOW, 48, 40)), /impl/, 'the tall map draws');
+  assert.match(text(mapLines(starting, NOW, 124, 40)), /impl/, 'the wide map draws');
+  const unknown = withStatus('owned');
+  assert.equal(flowOf(unknown, NOW).stations.find((s) => s.name === 'impl')?.status, 'unknown');
+  assert.match(text(mapLines(unknown, NOW, 48, 40)), /impl/, 'an unknown status never throws');
+});
