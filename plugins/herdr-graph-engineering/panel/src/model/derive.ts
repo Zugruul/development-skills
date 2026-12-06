@@ -64,6 +64,20 @@ export function chainText(lane: Lane, now: string): string {
     .join(' → ');
 }
 
+/**
+ * The "<node> failing" tag of a lane head: every node with status failed, in chain
+ * order ("tests, review failing"); when that is longer than max, the first one and
+ * +N ("tests +1 failing"). A retried node that runs again is running, not failed.
+ * Empty when no node failed.
+ */
+export function failingTag(lane: Lane, max: number): string {
+  const failed = lane.nodes.filter((n) => n.status === 'failed').map((n) => n.node);
+  if (failed.length === 0) return '';
+  const all = `${failed.join(', ')} failing`;
+  if (failed.length === 1 || all.length <= max) return all;
+  return `${failed[0]} +${failed.length - 1} failing`;
+}
+
 export type PrTone = 'draft' | 'open' | 'approved' | 'changes' | 'merged' | 'closed' | 'unknown';
 
 /** The colour class of a pull request, as the bash panel colours it. */
