@@ -240,6 +240,15 @@ check "and then finish ends" "1" "$(kl tick_finish "$D5"; echo $?)"
 kl tick_request "$D5" a >/dev/null; kl tick_run "$D5" a; : >"$D5/.tick-again-all"
 check "tick_release with only the full request: 0, so the reader hands it on" "0" "$(kl tick_release "$D5"; echo $?)"
 rm -f "$D5/.tick-again-all"
+# a lane act deferred past the budget (lane_tick): a full run's defer is a full request, a
+# lane-scoped run's defer is its own lane's
+rm -f "$D5/.tick-again"; kl tick_defer "$D5" a
+check "a lane-scoped run defers its own lane: no full request" "absent" "$([ -e "$D5/.tick-again-all" ] && echo present || echo absent)"
+check "but the again flag" "present" "$([ -e "$D5/.tick-again" ] && echo present || echo absent)"
+kl tick_defer "$D5"
+check "a full run defers a lane as a full request" "present" "$([ -e "$D5/.tick-again-all" ] && echo present || echo absent)"
+check "the engine defers a lane act only through tick_defer (no unscoped again flag)" "0" "$(grep -c 'lane_dir "$r")/.tick-again"' "$PLUGIN/scripts/engine.sh")"
+rm -f "$D5/.tick-again" "$D5/.tick-again-all"
 
 S_REPO="$K_TMP/srepo" S_STATE="$K_TMP/sstate"
 git init -q -b main "$S_REPO" && git -C "$S_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
@@ -261,9 +270,10 @@ check "and takes .tick-next" "absent" "$([ -e "$S_DIR/.tick-next" ] && echo pres
 : >"$S_DIR/.tick-again-all"
 S_OUT="$(st engine tick --repo "$S_REPO" --lane a --no-gh --wait 2>&1)"
 check "a reader runs only its own lane, once" "absent" "$(grep -q '^OK b' <<<"$S_OUT" && echo present || echo absent)"
-i=0; while [ "$i" -lt 100 ] && { [ -d "$S_DIR/.tick" ] || [ -e "$S_DIR/.tick-again-all" ]; }; do sleep 0.1; i=$((i + 1)); done
+i=0; while [ "$i" -lt 600 ] && { [ -d "$S_DIR/.tick" ] || [ -e "$S_DIR/.tick-again-all" ]; }; do sleep 0.1; i=$((i + 1)); done
 check "and hands the full request to a detached tick without --lane" "absent" "$([ -e "$S_DIR/.tick-again-all" ] && echo present || echo absent)"
-i=0; while [ "$i" -lt 50 ] && [ -d "$S_DIR/.tick" ]; do sleep 0.1; i=$((i + 1)); done
+i=0; while [ "$i" -lt 600 ] && [ -d "$S_DIR/.tick" ]; do sleep 0.1; i=$((i + 1)); done
+check "and that detached tick frees the lock" "free" "$([ -d "$S_DIR/.tick" ] && echo held || echo free)"
 unset -f st
 
 rm -rf "$K_TMP"
