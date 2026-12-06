@@ -529,3 +529,15 @@ test('a mouse report is never typed into the filter, and never acts as a key', a
   assert.match(frame(r).at(-1) ?? '', /^\/ ▏/, `the filter stays empty: ${frame(r).at(-1)}`);
   r.unmount();
 });
+
+test('with the mouse on, the arrow keys still focus the next and previous stream', async () => {
+  const r = app({columns: 90, rows: 80});
+  await sleep(50);
+  r.stdin.write('\x1b[B');
+  await sleep(50);
+  assert.match(frame(r)[titleRow(frame(r), 'Pods')] ?? '', /▸/, 'down: the second stream');
+  r.stdin.write('\x1b[A');
+  await sleep(50);
+  assert.match(frame(r)[titleRow(frame(r), 'facts facts')] ?? '', /▸/, 'up: the first stream');
+  r.unmount();
+});
