@@ -83,8 +83,8 @@ It is a **stable contract**: `version` names it. A later version may add keys; a
 | `cpus` | the CPU count, else `null` |
 | `engine_rss_mb` | resident memory of this user's `engine.sh` processes, MB, rounded |
 | `engine_procs` | how many `engine.sh` processes that is |
-| `panel_crash` | the last record of the graph panel's crash log, else `null`: its header line (`== panel crash <epoch> <UTC time> <panel or data> exit <code>`) and the last 60 lines of the panel's stderr. `scripts/panel-ink.sh` writes it to `$XDG_STATE_HOME/herdr-graph/panel-crash.log` when the panel exits with an error (not 0, hangup, interrupt or terminate) |
-| `panel_crash_epoch` | the time of that record in epoch seconds, else `null`; a new value means a new crash |
+| `panel_crash` | the newest entry of the graph panel's crash log, `$XDG_STATE_HOME/herdr-graph/panel-crash.log`, else `null`. An entry starts `=== <UTC time> ...` and ends at the next one, its blank lines left out. It is the panel's own uncaught error (`=== <time with ms> uncaughtException pid <pid> version <v> mode <panel or data>`, the last action and the stack) or `scripts/panel-ink.sh`'s non-zero node exit (`=== <time> panel-ink.sh: node exit <code or unknown> pid <pid> mode <panel or data>` and the last 50 lines of stderr). A closed pane (exit 129, 130 or 143) writes no entry |
+| `panel_crash_epoch` | the time of that entry in epoch seconds, else `null`; a new value means a new crash |
 
 ## Read only, enforced (the guard)
 
