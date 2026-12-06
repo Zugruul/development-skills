@@ -95,6 +95,19 @@ test('focus: herdr agent focus on the blocked agent; ok only on exit 0', async (
   assert.deepEqual(await fx.run({type: 'focusAgent', lane: lane('checkout-retry')}), bad('could not focus claude-checkout-retry-impl (exit 1)'));
 });
 
+test('pane [go to]: herdr agent focus on the pane id; no agent there → no such pane; the opener never runs', async () => {
+  reset();
+  assert.deepEqual(await fx.run({type: 'openUrl', url: 'herdr-pane:wKH:p2'}), ok('focused wKH:p2'));
+  assert.deepEqual(recorded(), ['herdr agent focus wKH:p2']);
+  reset();
+  writeFileSync(join(root, 'notfound-wKH:p2'), '');
+  const r = await fx.run({type: 'openUrl', url: 'herdr-pane:wKH:p2'});
+  assert.equal(r.ok, false);
+  assert.match(r.message, /^could not go to wKH:p2: no such pane/);
+  assert.deepEqual(recorded(), ['herdr agent focus wKH:p2', 'herdr pane get wKH:p2']);
+  rmSync(join(root, 'notfound-wKH:p2'), {force: true});
+});
+
 test('open URL: the opener exits 0 → done; missing → not found; exit 3 → failed; still running → done, detached', async () => {
   reset();
   const url = 'https://github.com/example/app/pull/795';
