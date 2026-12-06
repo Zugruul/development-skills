@@ -21,6 +21,11 @@
 #       made during its run goes to a detached tick that does not wait); the holder
 #       hands the lock to it at its end instead of running again. With HERDR_GRAPH_EVENT set (an
 #       event or the panel: signal.sh, notify.sh) --wait is ignored: an event never waits.
+#       A request has a scope: one without --lane (the timer, status.sh) also leaves the full
+#       flag (.tick-again-all). A lane-scoped holder that sees it runs its next round without
+#       its lane; a reader runs its own lane once and hands the full request to a detached tick
+#       without the lane. Only a full run reads and deletes .tick-next. So lane writes never
+#       starve the timer's full tick, and a queued lane starts within one loop interval.
 #       A tick run acts on lanes for at most HERDR_GRAPH_TICK_BUDGET seconds (60) from its start, so the
 #       lock stays short: a lane step never runs past it (at least 5 s), the lanes left get WAIT <lane>
 #       tick budget of Ns spent, the again flag is set and the next run takes only them (<lane
@@ -1530,25 +1535,31 @@ tick_hand() { # repo...: a detached tick that does not wait (an event) takes the
 }
 
 tick() {
-    local r d w rest=()
+    # the lane filter is this run's own copy (bash scope): a lane-scoped holder that sees a full
+    # request (.tick-again-all) drops it for this folder only, and every callee sees that
+    local r d w rest=() scope="$lane" lane="$lane"
     # the budget covers the whole run, across its repositories and its runs again (TICK_T0)
     TICK_T0=$SECONDS
     while IFS= read -r r; do
         [ -n "$r" ] || continue
+        lane="$scope"
         # past the budget no repository step starts: the ones left go to one detached tick
         if [ ${#rest[@]} -gt 0 ] || over_budget; then rest+=("$r"); continue; fi
         memo_repo "$r"
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
         # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
-        if ! tick_request "$d"; then
+        if ! tick_request "$d" "$lane"; then
             w=$SECONDS
             { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ] && tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}"; } || continue
             # the wait held no lock: it spends none of the budget
             TICK_T0=$((TICK_T0 + SECONDS - w))
         fi
         while :; do
-            tick_run "$d"
+            # a full request waits (the loop's tick found the lock busy): a holder that is not a
+            # reader runs this round without its lane, so lane writes never starve the full tick
+            if [ -n "$lane" ] && [ -e "$d/.tick-again-all" ] && { [ "$wait" -eq 0 ] || [ -n "${HERDR_GRAPH_EVENT:-}" ]; }; then lane=""; fi
+            tick_run "$d" "$lane"
             tick_repo "$r" "$d"
             # a reader runs once: a request made during its run goes to a detached tick that does
             # not wait (an event), so a steady stream of requests never holds the reader. Any other
@@ -1556,12 +1567,15 @@ tick() {
             # lasts: past it the lock is released and the again flag goes to a waiting reader, else
             # to a detached tick, so no process holds the lock run after run (status.sh, the timer)
             if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget; then
+                # a full request left goes to a detached tick without the lane
+                [ ! -e "$d/.tick-again-all" ] || lane=""
                 ! tick_release "$d" || tick_waiter "$d" || tick_hand "$r"
                 break
             fi
             tick_finish "$d" || break
         done
     done < <(repo_list)
+    lane="$scope"
     [ ${#rest[@]} -eq 0 ] || tick_hand ${rest[@]+"${rest[@]}"}
 }
 
@@ -1625,11 +1639,14 @@ tick_repo() { # repo dir
         build "$r"
         skip_key_view
         # a time budget per run: the next run, which the again flag starts, takes only the lanes it left
+        # (only a full run reads and takes .tick-next: a lane-scoped run never deletes it)
         lanes="$all"
-        if [ -s "$d/.tick-next" ]; then
-            lanes="$(grep -Fxf "$d/.tick-next" <<<"$lanes")" || lanes="$all"
+        if [ -z "$lane" ]; then
+            if [ -s "$d/.tick-next" ]; then
+                lanes="$(grep -Fxf "$d/.tick-next" <<<"$lanes")" || lanes="$all"
+            fi
+            rm -f "$d/.tick-next"
         fi
-        rm -f "$d/.tick-next"
         # at least one lane each run, so the runs always end
         acted=0
         while IFS= read -r f; do
@@ -1644,6 +1661,9 @@ tick_repo() { # repo dir
         done <<<"$lanes"
         if [ -n "$left" ]; then
             printf '%s' "$left" >"$d/.tick-next"
+            # the lanes left are a full request: a lane-scoped holder or reader that takes the lock
+            # next runs them, or hands them off, without its lane
+            [ -n "$lane" ] || : >"$d/.tick-again-all"
             : >"$d/.tick-again"
             while IFS= read -r f; do [ -z "$f" ] || printf 'WAIT %s tick budget of %ss spent; next: the next run\n' "$(basename "$f" .yaml)" "${HERDR_GRAPH_TICK_BUDGET:-60}"; done <<<"$left"
         fi

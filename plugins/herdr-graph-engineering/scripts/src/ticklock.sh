@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # src/ticklock.sh -- sourced by engine.sh; not run by itself.
 # One tick at a time per lane folder, and no event lost (plan E.9). Three steps:
-#   tick_request DIR   a caller: write the `again` flag, then try to take the lock (mkdir). On
+#   tick_request DIR [LANE]
+#                      a caller: write the `again` flag (with no LANE, a full request, also the full
+#                      flag .tick-again-all), then try to take the lock (mkdir). On
 #                      success it writes its pid through a temporary file renamed to `pid` (a reader
 #                      sees no pid file or a whole one) and returns 0: the caller runs the tick.
 #                      On failure the stale rule runs, and it returns 1.
-#   tick_run DIR       the holder, before it reads facts: removes the flag
+#   tick_run DIR [LANE]
+#                      the holder, before it reads facts: removes the flag; only a full run (no
+#                      LANE) removes the full flag. A lane-scoped holder that sees the full flag runs
+#                      its next round without its lane (engine.sh tick), and a reader hands it off
+#                      without its lane, so lane writes never starve the loop's full tick
 #   tick_wait DIR S    a reader (engine.sh tick --wait): waits up to S seconds for the lock, with
 #                      a mark (.tick-waiter.<pid>) so the holder hands the lock over; one waiter
 #                      per folder (the .tick-wait slot): a second one returns 1 at once
@@ -33,9 +39,12 @@ tick_take() { # dir: mkdir the lock and write the pid; 0 on success
     lock_pid_write "$l"
 }
 
-tick_request() { # dir
+tick_request() { # dir [lane]
     local d="$1" l pid held=""
     mkdir -p "$d"
+    # a full request (no lane) also writes the full flag, first: a lane-scoped holder that sees it
+    # runs its next round without its lane, or hands it off without its lane (engine.sh tick)
+    [ -n "${2:-}" ] || : >"$d/.tick-again-all"
     : >"$d/.tick-again"
     tick_take "$d" && return 0
     l="$(tick_lock_dir "$d")"
@@ -91,14 +100,20 @@ tick_waiter() { # dir: 0 when a live reader waits for the lock
     return 1
 }
 
-tick_run() { rm -f "$1/.tick-again"; }
+# tick_run DIR [LANE]: a lane-scoped run serves only lane-scoped requests: it keeps the full flag
+tick_run() {
+    [ -n "${2:-}" ] || rm -f "$1/.tick-again-all"
+    rm -f "$1/.tick-again"
+}
+
+tick_pending() { [ -e "$1/.tick-again" ] || [ -e "$1/.tick-again-all" ]; } # dir: 0 when a request waits
 
 tick_finish() { # dir
     local d="$1" l
     l="$(tick_lock_dir "$d")"
     rm -f "$l/ident" "$l/pid"
     rmdir "$l" 2>/dev/null
-    [ -e "$d/.tick-again" ] || return 1
+    tick_pending "$d" || return 1
     if tick_waiter "$d"; then
         # the reader takes the lock within its next polls; a reader that leaves at its deadline,
         # or never takes it, must not leave the flagged request for the next loop tick
@@ -109,7 +124,7 @@ tick_finish() { # dir
             tick_waiter "$d" || break
             i=$((i + 1))
         done
-        [ -e "$d/.tick-again" ] || return 1
+        tick_pending "$d" || return 1
     fi
     tick_take "$d"
 }
@@ -122,5 +137,5 @@ tick_release() {
     l="$(tick_lock_dir "$d")"
     rm -f "$l/ident" "$l/pid"
     rmdir "$l" 2>/dev/null
-    [ -e "$d/.tick-again" ]
+    tick_pending "$d"
 }
