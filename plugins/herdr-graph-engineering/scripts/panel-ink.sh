@@ -47,6 +47,11 @@ fi
 sd="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
 err="$sd/panel-stderr.$$"
 { mkdir -p "$sd" && : >"$err"; } 2>/dev/null || err=""
+# a closed pane hangs up bash too: the trap runs once node has ended, and the stderr file goes with it
+trap '[ -z "$err" ] || rm -f "$err"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 # shellcheck disable=SC2086  # the flags split on purpose
 node $node_opts "$bundle" ${mode[@]+"${mode[@]}"} 2>"${err:-/dev/stderr}"
 rc=$?
@@ -66,5 +71,4 @@ case "$rc" in
     ;;
 esac
 cat "$err" >&2
-rm -f "$err"
 exit "$rc"

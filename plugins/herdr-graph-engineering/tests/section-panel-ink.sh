@@ -17,6 +17,7 @@ cat >"$K_TMP/bin/node" <<'EON'
 #!/usr/bin/env bash
 if [ "${1:-}" = "--version" ]; then echo "${NODE_STUB_VERSION:-v20.11.0}"; exit 0; fi
 echo "ink-panel $*"
+[ -z "${NODE_STUB_HUP:-}" ] || { kill -HUP "$PPID"; exit 129; }
 [ -z "${NODE_STUB_RC:-}" ] || { echo "TypeError: boom" >&2; echo "    at render (panel.mjs:1:1)" >&2; exit "$NODE_STUB_RC"; }
 EON
 chmod +x "$K_TMP/bin/node"
@@ -39,6 +40,8 @@ check "launcher: the record holds the crash's stderr" "    at render (panel.mjs:
 kl NODE_STUB_RC=129 >/dev/null
 check_eq "launcher: a closed pane (hangup) adds no record" "1" "$(grep -c "^== panel crash " "$K_LOG")"
 check_eq "launcher: no stderr file is left" "" "$(ls "$K_TMP/state/herdr-graph" | grep -v "^panel-crash.log$")"
+kl NODE_STUB_HUP=1 >/dev/null
+check_eq "launcher: a hangup of the launcher itself leaves no stderr file" "" "$(ls "$K_TMP/state/herdr-graph" | grep -v "^panel-crash.log$")"
 check_absent "launcher: there is no bash panel to start" "panel.sh" "$(cat "$PLUGIN/scripts/panel-ink.sh")"
 check_rc "launcher: the bash panel is removed" 1 "$([ -e "$PLUGIN/scripts/panel.sh" ] && echo 0 || echo 1)"
 printf 'panel=bash\n' >"$K_TMP/cfg/config"
