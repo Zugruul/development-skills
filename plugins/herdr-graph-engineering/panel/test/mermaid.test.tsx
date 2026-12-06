@@ -17,6 +17,7 @@ import {buildRows} from '../src/model/rows.js';
 import type {Lane} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
 import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {budget} from './budget.js';
 
 const text = (lines: readonly Line[]): string[] => lines.map(lineText);
 const draw = (src: string, width = 80): string[] => text(mermaidLines(src, width));
@@ -338,7 +339,7 @@ test('performance: 30 nodes draw in 20 ms or less', () => {
     times.push(performance.now() - t0);
   }
   times.sort((a, b) => a - b);
-  assert.ok((times[4] ?? 99) <= 20, `median ${times[4]} ms`);
+  assert.ok((times[4] ?? 99) <= budget(20), `median ${times[4]} ms`);
 });
 
 test('report tab: a mermaid fence draws boxes; the source option shows the framed source', () => {
