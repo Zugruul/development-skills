@@ -59,8 +59,8 @@ probes:
   - name: panel-rss
     read: "cmd: ps -u {user} -o pid=,ppid=,rss=,args= | grep -F 'panel/dist/panel.mjs' | grep -v -e grep -e 'bash -c' | head -n 5 | cut -c1-300"
     stage: panel
-  # the graph panel's last crash record (panel-ink.sh keeps the stderr of a panel that exits with an
-  # error): the agent raises a new record, whole, as a finding
+  # the graph panel's newest crash entry (the panel's own uncaught error, or panel-ink.sh's non-zero
+  # node exit with its stderr): the agent raises a new entry, whole, as a finding
   - name: panel-crash
     read: "graph: health"
     parse: "jq:.panel_crash // \"none\""
@@ -75,14 +75,14 @@ checks: |
   - orphans: engine and gate processes whose parent is no process of this user (the parent is gone, so init or a reaper took the process), other than the loop and top-level ticks. An engine command that an agent shell or a script runs (close, loop --ensure, why, start, release) has a live parent and is not listed. A line is an orphan only when the same pid is listed at two checks in a row: raise the finding then, never at the first check.
   - zombies: none expected.
   - panel-rss: fold child lines into the top-level panel process, take its RSS (KB) in MB, compare with {panel_rss_mb}.
-  - panel-crash: "none", or the graph panel's last crash record: its header (epoch, UTC time, pane, exit code) and stderr. A header not seen at an earlier check is a new crash.
+  - panel-crash: "none", or the graph panel's newest crash entry: its header line ("=== <UTC time> uncaughtException ..." or "=== <UTC time> panel-ink.sh: node exit <code> ..."), then the stack or the stderr. A header not seen at an earlier check is a new crash.
 findings: |
   - The engine loop count is not 1, or a loop runs from a lane worktree (tier user).
   - More than {ticks_max} top-level ticks of this repository and the engine loop at once (tier safe).
   - The tick lock is held past {lock_max_s} s (tier safe; confidence low when it ended by itself).
   - Load above {cpus} for {load_checks} checks in a row while fewer than 2 gates run (tier user).
   - Graph panel memory above {panel_rss_mb} MB; raise it again only past the last raised value plus {panel_rise_mb} MB (tier user).
-  - The graph panel crashed: a new panel-crash record; put the record whole in the finding, its exit code and its stderr (tier user).
+  - The graph panel crashed: a new panel-crash entry; put the entry whole in the finding, its header and its stack or stderr (tier user).
   - The view is older than {no_tick_min} min while lanes are open (tier safe).
   - An orphan engine or gate process (the same pid in orphans at two checks in a row), or zombies (tier safe).
 streams:
