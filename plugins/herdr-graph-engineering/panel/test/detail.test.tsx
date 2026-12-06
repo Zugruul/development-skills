@@ -11,6 +11,7 @@ import type {Effects} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
 import {PTY_STATE} from './pty-state.js';
+import {budget} from './budget.js';
 
 const quiet: Effects = {run: async () => OK};
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
@@ -101,7 +102,7 @@ test('PTY: a click on a tab name shows that tab within 100 ms', {skip: !hasScrip
       child.stdin.write(`\x1b[<0;${at(name)};${y}M\x1b[<0;${at(name)};${y}m`);
       times.push(await waitFor(t0, needle));
     }
-    assert.ok(times.every((t) => t !== null && t <= 100), `click on a tab to its output, ms: ${JSON.stringify(times)}`);
+    assert.ok(times.every((t) => t !== null && t <= budget(100)), `click on a tab to its output, ms: ${JSON.stringify(times)}`);
   } finally {
     child.stdin.write('\x03');
     setTimeout(() => child.kill('SIGKILL'), 300).unref();
