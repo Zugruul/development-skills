@@ -22,6 +22,22 @@ session_json() { # session -> its file as JSON, {} when there is none
     { [ -f "$f" ] && read_json "$f" 2>/dev/null; } || echo '{}'
 }
 
+# A Herdr restart can move the orchestrator to another pane. When exactly one live agent has the
+# session's orchestrator name and no other session records its pane, that pane becomes the
+# session's, as start.sh records it (session.sh set --key pane, which moves the pane index too).
+session_rebind() { # session, herdr agent list JSON -> the agent's JSON
+    local name agent pane f
+    name="$(session_json "$1" | jq -r --arg s "$1" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
+    agent="$(jq -ce --arg n "$name" '[.result.agents[]? | select(.name == $n)] | if length == 1 then .[0] else empty end' <<<"$2" 2>/dev/null)" || return 1
+    pane="$(jq -r '.pane_id // ""' <<<"$agent")"
+    [ -n "$pane" ] || return 1
+    for f in "$(session_dir)"/*.yaml; do
+        [ -f "$f" ] && [ "$(basename "$f" .yaml)" != "$1" ] && [ "$(yq -r '.pane // ""' "$f" 2>/dev/null)" = "$pane" ] && return 1
+    done
+    bash "$HERE/session.sh" set --session "$1" --key pane --value "$pane" >/dev/null 2>&1 || return 1
+    printf '%s\n' "$agent"
+}
+
 # The AFK object while AFK is on and its time limit has not passed, else {"state":"off"}.
 afk_json() { # session
     session_json "$1" | jq -c --arg now "$(now)" '(.afk // {}) as $a

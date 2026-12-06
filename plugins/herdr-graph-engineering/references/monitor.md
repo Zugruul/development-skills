@@ -64,7 +64,8 @@ It is a **stable contract**: `version` names it. A later version may add keys; a
 ```json
 {"version": 1, "time": "2026-12-05T04:30:00Z", "loops": 1, "tick_lock_held": true, "lock_pid": 4242,
  "lock_age_s": 12, "last_tick": "2026-12-05T04:29:40Z", "last_tick_epoch": 1796444980, "view_age_s": 20,
- "load1": 0.8, "load5": 0.6, "load15": 0.5, "cpus": 8, "engine_rss_mb": 42, "engine_procs": 3}
+ "load1": 0.8, "load5": 0.6, "load15": 0.5, "cpus": 8, "engine_rss_mb": 42, "engine_procs": 3,
+ "panel_crash": null, "panel_crash_epoch": null}
 ```
 
 | Key | Value |
@@ -82,6 +83,8 @@ It is a **stable contract**: `version` names it. A later version may add keys; a
 | `cpus` | the CPU count, else `null` |
 | `engine_rss_mb` | resident memory of this user's `engine.sh` processes, MB, rounded |
 | `engine_procs` | how many `engine.sh` processes that is |
+| `panel_crash` | the last record of the graph panel's crash log, else `null`: its header line (`== panel crash <epoch> <UTC time> <panel or data> exit <code>`) and the last 60 lines of the panel's stderr. `scripts/panel-ink.sh` writes it to `$XDG_STATE_HOME/herdr-graph/panel-crash.log` when the panel exits with an error (not 0, hangup, interrupt or terminate) |
+| `panel_crash_epoch` | the time of that record in epoch seconds, else `null`; a new value means a new crash |
 
 ## Read only, enforced (the guard)
 

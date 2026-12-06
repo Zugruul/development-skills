@@ -98,12 +98,18 @@ check "autocompact.sh on writes the local settings of that folder" "40" "$(jq -r
 check "and nothing else: the global settings stay as they were" "$(grep "$G_HOME" <<<"$before")" "$(snap | grep "$G_HOME")"
 check "the committed settings of a repository stay as they were" "$(grep "$G_REPO" <<<"$before")" "$(snap | grep "$G_REPO")"
 check "the written file is not a change git would commit" "[]" "[$(git -C "$G_BARE" status --porcelain 2>&1)]"
+before="$(snap)"
+for a in "" print status; do
+    # shellcheck disable=SC2086  # the words are the arguments
+    G_CWD="$G_BARE" gs merge-permission $a --dir "$G_BARE" >/dev/null 2>&1
+    check "merge-permission.sh ${a:-(no argument)} writes nothing (only on writes)" "$before" "$(snap)"
+done
 
 echo "== settings guard: nothing outside autocompact.sh writes the variable or the settings files =="
 # every script that names a settings file or the variable, outside autocompact.sh, only reads it or
 # passes it on a lane agent's command line (--settings) or clears it (hx -u)
 w="$(grep -lE 'settings(\.local)?\.json|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|model_auto_compact_token_limit|"compaction"' "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh "$PLUGIN"/opencode/*.js 2>/dev/null | sed "s|$PLUGIN/||" | LC_ALL=C sort | tr '\n' ' ')"
-check "only these name them" "scripts/autocompact.sh scripts/engine.sh scripts/reopen.sh scripts/restore.sh scripts/src/common.sh " "$w"
+check "only these name them" "scripts/autocompact.sh scripts/engine.sh scripts/merge-permission.sh scripts/reopen.sh scripts/restore.sh scripts/src/common.sh " "$w"
 check_absent "the OpenCode adapter writes no file" "writeFile" "$(cat "$PLUGIN/opencode/herdr-graph.js")"
 for f in engine reopen restore; do
     check "scripts/$f.sh clears the override for the agent it starts" "hx -u" "$(grep -n CLAUDE_AUTOCOMPACT_PCT_OVERRIDE "$PLUGIN/scripts/$f.sh")"

@@ -17,6 +17,9 @@
 #   cpus             the CPU count, else null
 #   engine_rss_mb    resident memory of this user's engine.sh processes, MB (rounded)
 #   engine_procs     how many engine.sh processes that is
+#   panel_crash      the last record of the graph panel's crash log (scripts/panel-ink.sh writes it
+#                    when the panel exits with an error): its header line and stderr, else null
+#   panel_crash_epoch  the time of that record in epoch seconds, else null
 
 # graph_mtime PATH: the epoch modification time, or nothing
 graph_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
@@ -24,7 +27,7 @@ graph_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
 graph_epoch_iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null; }
 
 graph_health_json() {
-    local r="$1" d now procs loops rss nprocs held=false lpid="" lage="" m tick="" tiso="" vage="" ld="" l1="" l5="" l15="" cpus
+    local r="$1" d now procs loops rss nprocs held=false lpid="" lage="" m tick="" tiso="" vage="" ld="" l1="" l5="" l15="" cpus crash cepoch
     d="$(lane_dir "$r")" || return 1
     now="$(date +%s)"
     # this user's engine processes: pid, ppid, resident KB, args
@@ -48,12 +51,17 @@ graph_health_json() {
     else ld="$(uptime 2>/dev/null | sed -n 's/.*load averages*: *//p' | tr -d ',')"; fi
     read -r l1 l5 l15 _ <<<"$ld"
     cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)"
+    # the graph panel's last crash record (panel-ink.sh): from its last "== panel crash" line
+    crash="$(awk '/^== panel crash / {r = ""} {r = r $0 "\n"} END {printf "%s", r}' "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panel-crash.log" 2>/dev/null)"
+    cepoch="$(sed -n '1s/^== panel crash \([0-9]*\) .*/\1/p' <<<"$crash")"
     jq -cn --arg time "$(graph_epoch_iso "$now")" --arg loops "$loops" --argjson held "$held" --arg lpid "$lpid" \
         --arg lage "$lage" --arg tick "$tick" --arg tiso "$tiso" --arg vage "$vage" \
-        --arg l1 "$l1" --arg l5 "$l5" --arg l15 "$l15" --arg cpus "$cpus" --arg rss "$rss" --arg np "$nprocs" '
+        --arg l1 "$l1" --arg l5 "$l5" --arg l15 "$l15" --arg cpus "$cpus" --arg rss "$rss" --arg np "$nprocs" \
+        --arg crash "$crash" --arg cepoch "$cepoch" '
         def num: tonumber? // null;
         {version: 1, time: $time, loops: ($loops | num), tick_lock_held: $held, lock_pid: ($lpid | num),
          lock_age_s: ($lage | num), last_tick: (if $tiso == "" then null else $tiso end), last_tick_epoch: ($tick | num),
          view_age_s: ($vage | num), load1: ($l1 | num), load5: ($l5 | num), load15: ($l15 | num), cpus: ($cpus | num),
-         engine_rss_mb: ($rss | num), engine_procs: ($np | num)}'
+         engine_rss_mb: ($rss | num), engine_procs: ($np | num),
+         panel_crash: (if $crash == "" then null else $crash end), panel_crash_epoch: ($cepoch | num)}'
 }

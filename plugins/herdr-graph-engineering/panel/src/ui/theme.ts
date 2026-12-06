@@ -46,6 +46,7 @@ export const sectionColor: Readonly<Record<Section, string | undefined>> = {
 
 export const statusColor: Readonly<Record<NodeStatus, string | undefined>> = {
   done: theme.green,
+  starting: theme.amber,
   running: theme.amber,
   failed: theme.red,
   blocked: theme.red,
