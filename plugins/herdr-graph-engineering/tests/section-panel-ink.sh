@@ -17,15 +17,31 @@ cat >"$K_TMP/bin/node" <<'EON'
 #!/usr/bin/env bash
 if [ "${1:-}" = "--version" ]; then echo "${NODE_STUB_VERSION:-v20.11.0}"; exit 0; fi
 echo "ink-panel $*"
+[ -z "${NODE_STUB_HUP:-}" ] || { kill -HUP "$PPID"; exit 129; }
+[ -z "${NODE_STUB_RC:-}" ] || { echo "TypeError: boom" >&2; echo "    at render (panel.mjs:1:1)" >&2; exit "$NODE_STUB_RC"; }
 EON
 chmod +x "$K_TMP/bin/node"
 
 # kl [env...]: run the launcher of the scratch plugin with the stub node first on PATH; prints rc=N
-kl() { env HERDR_PLUGIN_CONFIG_DIR="$K_TMP/cfg" PATH="$K_TMP/bin:$PATH" "$@" bash "$K_PLUG/scripts/panel-ink.sh" 2>&1 </dev/null; echo "rc=$?"; }
+kl() { env HERDR_PLUGIN_CONFIG_DIR="$K_TMP/cfg" XDG_STATE_HOME="$K_TMP/state" PATH="$K_TMP/bin:$PATH" "$@" bash "$K_PLUG/scripts/panel-ink.sh" 2>&1 </dev/null; echo "rc=$?"; }
 
 check "launcher: starts the Ink panel with a 4 MB V8 semi-space cap" "ink-panel --max-semi-space-size=4 $K_PLUG/panel/dist/panel.mjs" "$(kl)"
 check "launcher: HERDR_GRAPH_PANEL_NODE_OPTS replaces the node flags" "ink-panel --max-semi-space-size=8 --trace-gc $K_PLUG/panel/dist/panel.mjs" "$(kl HERDR_GRAPH_PANEL_NODE_OPTS="--max-semi-space-size=8 --trace-gc")"
 check "launcher: an empty HERDR_GRAPH_PANEL_NODE_OPTS starts node without flags" "ink-panel $K_PLUG/panel/dist/panel.mjs" "$(kl HERDR_GRAPH_PANEL_NODE_OPTS=)"
+# a crash: the pane closes, so the launcher keeps a record of the exit code and stderr for graph: health
+K_LOG="$K_TMP/state/herdr-graph/panel-crash.log"
+kl >/dev/null
+check_rc "launcher: a clean exit leaves no crash record" 1 "$([ -s "$K_LOG" ] && echo 0 || echo 1)"
+out="$(kl NODE_STUB_RC=1)"
+check "launcher: a crash keeps its exit code" "rc=1" "$out"
+check "launcher: a crash still shows its stderr" "TypeError: boom" "$out"
+check "launcher: a crash leaves a record with its exit code" "panel exit 1" "$(sed -n 1p "$K_LOG" 2>&1)"
+check "launcher: the record holds the crash's stderr" "    at render (panel.mjs:1:1)" "$(cat "$K_LOG" 2>&1)"
+kl NODE_STUB_RC=129 >/dev/null
+check_eq "launcher: a closed pane (hangup) adds no record" "1" "$(grep -c "^== panel crash " "$K_LOG")"
+check_eq "launcher: no stderr file is left" "" "$(ls "$K_TMP/state/herdr-graph" | grep -v "^panel-crash.log$")"
+kl NODE_STUB_HUP=1 >/dev/null
+check_eq "launcher: a hangup of the launcher itself leaves no stderr file" "" "$(ls "$K_TMP/state/herdr-graph" | grep -v "^panel-crash.log$")"
 check_absent "launcher: there is no bash panel to start" "panel.sh" "$(cat "$PLUGIN/scripts/panel-ink.sh")"
 check_rc "launcher: the bash panel is removed" 1 "$([ -e "$PLUGIN/scripts/panel.sh" ] && echo 0 || echo 1)"
 printf 'panel=bash\n' >"$K_TMP/cfg/config"
