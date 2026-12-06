@@ -8,6 +8,7 @@
 # root, or sudo -n apt-get install -y (a password-free sudo). Never a password prompt, never an
 # interactive sudo. Else one NEEDS YOU item (session.sh add --list needs) with the exact command,
 # once per session.
+# Then one AUTOMERGE PERMISSION line (merge-permission.sh status): MISSING names the fix command.
 # Prints one line per tool: PREFLIGHT OK <tool> (<plugin>) | PREFLIGHT INSTALLED <tool> (<plugin>): <command>
 #   | PREFLIGHT NEEDS YOU <tool> (<plugin>): <command>
 # Exit codes: 0 (a missing tool never stops the start), 2 usage.
@@ -83,4 +84,6 @@ ensure_tool() { # tool plugin
 checked=0
 if plugin_installed ui-design; then ensure_tool socat ui-design; checked=1; fi
 [ "$checked" -eq 1 ] || echo "PREFLIGHT OK (no installed plugin needs an extra tool)"
+# while auto-merge is on: may the client run merge.sh without a permission stop (merge-permission.sh)
+bash "$HERE/merge-permission.sh" status --session "$session" 2>/dev/null
 exit 0
