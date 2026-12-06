@@ -318,6 +318,8 @@ render() {
         for t in automerge autodone autoclose; do
             printf '%s %s\n' "$(printf '%s' "$t" | tr '[:lower:]' '[:upper:]')" "$(jq -r --arg k "$t" '(.[$k] // {}) as $a | "session \($a.session // "" | if . == "" then "off" else . end)" + ([($a.repos // {}) | to_entries[] | ", repository \(.key) \(.value)"] + [($a.lanes // {}) | to_entries[] | ", lane \(.key) \(.value)"] | join(""))' <<<"$sess")"
         done
+        # while auto-merge is on: MISSING names the fix for a Claude Code permission stop of merge.sh
+        bash "$HERE/merge-permission.sh" status --session "$name" 2>/dev/null | grep -v '^AUTOMERGE PERMISSION NOT NEEDED'
         n="$(jq '[(.decisions // [])[] | select(.seen != true)] | length' <<<"$sess")"
         [ "$n" -eq 0 ] || echo "DECIDED AND NOT SHOWN: $n (decide.sh digest, then decide.sh seen)"
     fi
