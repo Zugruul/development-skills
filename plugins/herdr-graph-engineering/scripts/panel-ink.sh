@@ -40,4 +40,31 @@ if [ "${1:-}" = --data ] && [ "${HERDR_PLUGIN_ENTRYPOINT_ID:-}" = data-popup ]; 
     mkdir -p "$sd" 2>/dev/null && printf '%s\n' "$$" >"$sd/data-popup.pid"
 fi
 # shellcheck disable=SC2086  # the flags split on purpose
-exec node $node_opts "$bundle" ${mode[@]+"${mode[@]}"}
+[ "${1:-}" != --data ] || [ "${HERDR_PLUGIN_ENTRYPOINT_ID:-}" != data-popup ] || exec node $node_opts "$bundle" ${mode[@]+"${mode[@]}"}
+# a crash closes the pane, and its error with it: node's stderr goes to a file, and an exit that is
+# no close of the pane (0, hangup, interrupt, terminate) appends a record to panel-crash.log, which
+# graph: health (src/health.sh) gives as panel_crash for the plugin-health monitor
+sd="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
+err="$sd/panel-stderr.$$"
+{ mkdir -p "$sd" && : >"$err"; } 2>/dev/null || err=""
+# shellcheck disable=SC2086  # the flags split on purpose
+node $node_opts "$bundle" ${mode[@]+"${mode[@]}"} 2>"${err:-/dev/stderr}"
+rc=$?
+[ -n "$err" ] || exit "$rc"
+case "$rc" in
+0 | 129 | 130 | 143) ;;
+*)
+    pane=panel
+    [ "${1:-}" != --data ] || pane=data
+    log="$sd/panel-crash.log"
+    {
+        printf '== panel crash %s %s %s exit %s\n' "$(date +%s)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$pane" "$rc"
+        tail -n 60 "$err"
+    } >>"$log" 2>/dev/null
+    # the log keeps its last 2000 lines
+    [ "$(wc -l <"$log" 2>/dev/null || echo 0)" -le 2000 ] || { tail -n 2000 "$log" >"$log.$$" && mv -f "$log.$$" "$log"; }
+    ;;
+esac
+cat "$err" >&2
+rm -f "$err"
+exit "$rc"
