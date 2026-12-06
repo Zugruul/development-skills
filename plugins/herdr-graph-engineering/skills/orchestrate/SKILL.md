@@ -68,7 +68,7 @@ Then ask once whether to turn the **feedback loop** on for this session, as the 
 
 Then ask once whether to start the **session monitor** (the `herdr-graph-engineering:session-monitor` skill): one monitor lane that watches every open lane and the host health. Ask with AskUserQuestion: "Start the session monitor?", **Off** first (no answer, a timeout, a dismissed dialog or AFK is off), then **On**; a yes runs that skill with `on`. Record it as a standing answer (`session.sh add --list standing`). Do not ask when `bash "../../scripts/session.sh" setting session-monitor status` shows `on` or `off (session)`, when a standing answer holds it, nor after a compaction (`running.md`, "Orchestrator start").
 
-Check the graph panel and open it, as `running.md`, "Graph panel" says; installed, also run `bash "../../scripts/install-keys.sh" --check`.
+Check the graph panel and open it, as `running.md`, "Graph panel" says; installed, also run `bash "../../scripts/install-keys.sh" --check`: it checks PREFIX then Alt+G (the panel) and PREFIX then Alt+D (the data pane), one `KEYS` line each.
 
 Run `bash "../../scripts/status.sh" --text`. For every open lane whose `owner` is not a live agent (`herdr agent list`), take it over: `lane.sh set --lane L --repo R --key owner --value <your name>`. A lane whose owner is a live agent other than you belongs to that agent: leave it alone and tell the user. Report what you found (format: `../../references/report.md`), then say you are ready for ideas.
 

@@ -47,7 +47,7 @@ Use `--global`. A lane agent works in a new worktree, and a project install does
 The plugin folder is also a Herdr plugin: events, the push that wakes the orchestrator, and the panel. Install it for every client. It installs and updates apart from the client plugin.
 
 1. Install it: `herdr plugin install Zugruul/development-skills/plugins/herdr-graph-engineering`.
-2. Add the panel shortcut (PREFIX then Alt+G): `bash scripts/install-keys.sh --write`, then `herdr server reload-config`.
+2. Add the shortcuts, PREFIX then Alt+G (the graph panel) and PREFIX then Alt+D (the data pane): `bash scripts/install-keys.sh --write`, then `herdr server reload-config`. `install-keys.sh --check` prints one `KEYS` line per shortcut.
 3. For Herdr to read an agent's state natively, run `herdr integration install <kind>` once for each client.
 
 What differs per client (hooks, the waiter, questions, compaction) and what was tested: [Clients and requirements](docs/clients.md).
@@ -56,7 +56,7 @@ Data streams: a monitor lane pushes numbers, logs and tables with `monitor.sh pu
 
 The data pane shows the streams. It is a Herdr pane, as the graph panel is, so it works the same for Claude Code, Codex and OpenCode lanes:
 
-- Press `D` on a monitor row of the graph panel to open or close it. The Herdr action `Graph: toggle data pane` (`data-toggle`) does the same. A monitor row shows `▤ N streams`.
+- Press `D` on a monitor row of the graph panel to open or close it. The Herdr action `Graph: toggle data pane` (`data-toggle`) does the same, and so does PREFIX then Alt+D (set by `install-keys.sh --write`). A monitor row shows `▤ N streams`.
 - It opens right of the graph panel. The work pane keeps at least 80 columns, the graph panel keeps its width (at least 48), and the data pane gets at least 60. A tab narrower than 197 columns gets a popup (90% × 80%) instead.
 - The popup takes no keys in Herdr 0.9.5. Press `D` in the graph panel again, or run the action again, to close it. One popup can be open at a time.
 - The Herdr action uses the repository of the focused pane, else of the workspace.
