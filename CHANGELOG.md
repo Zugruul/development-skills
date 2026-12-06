@@ -61,6 +61,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.103.1 — 2026-12-06
+
+- fix(herdr-graph-engineering): events find an orchestrator that a Herdr restart moved to another pane (#836) (`2a08c2fc`)
+
+### v0.103.0 — 2026-12-06
+
+- fix(herdr-graph-engineering): a click on a lane with a starting node no longer ends the panel (#835) (`ec7432df`)
+
+### v0.102.2 — 2026-12-06
+
+- fix(herdr-graph-engineering): auto-merge is not stopped by Claude Code's permission check (#833) (`7b2790ef`)
+
 ### v0.102.1 — 2026-12-06
 
 - fix(herdr-graph-engineering): tab clicks and the wheel work in the data pane (#828) (`fbebc9a1`)

@@ -150,6 +150,8 @@ When you turn it on, also say what it allows, in these words: "I may merge this 
 
 Auto-merge is **off by default**. A setting persists across sessions and compactions. **Only this command changes it.** Never turn it on from other words, from AFK, or because a lane is waiting to merge.
 
+**No permission stop.** Auto-merge on is the user's standing approval for every merge that `merge.sh` passes; no merge needs a new yes in the chat. Right after turning it on, run `bash "../../scripts/merge-permission.sh" status`. On `AUTOMERGE PERMISSION MISSING` (Claude Code: auto mode's classifier may deny `merge.sh` when the chat holds no approval for that pull request), offer once to run `bash "../../scripts/merge-permission.sh" on`: it adds an allow rule for this plugin's `merge.sh` only, by its full path, to the orchestrator folder's `.claude/settings.local.json` (a backup first; never the global settings, a lane folder or a committed file). `start.sh` and `resume.sh` print the same line. The engine loop's own tick (`engine.sh loop`, `tick --act`) lands these lanes outside the chat too, so when the client stops a `merge.sh` call, never disguise or retry the command in another form: leave the lane to the loop's tick and show the user the `MISSING` line. Codex and OpenCode: `merge-permission.sh print`.
+
 
 ### What on means
 
