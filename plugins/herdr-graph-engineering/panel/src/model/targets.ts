@@ -4,6 +4,7 @@
 import {isAbsolute, join} from 'node:path';
 import {wrap} from './derive.js';
 import {closableMonitor} from './monitor.js';
+import {closableIngest} from './ingest.js';
 import {hasLiveRequest, openRequests} from './requests.js';
 import {factsStatus} from './facts.js';
 import {windowFor} from './scroll.js';
@@ -176,7 +177,12 @@ function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outco
   // DONE or NEEDS YOU) or a DONE or CLOSED lane to closed. No button reads like closing the view
   const monitor = closableMonitor(lane);
   if (monitor && lane.state === 'monitoring') out.push({text: marked('S stop → done', [`stop:${key}`], pending, outcomes), intent: {type: 'stopMonitor'}});
-  if (monitor || lane.section === 'done' || lane.section === 'closed') out.push({text: marked('x move to closed', [`close:${key}`], pending, outcomes), intent: {type: 'close'}});
+  const ingest = closableIngest(lane);
+  if (ingest && lane.state === 'monitoring') {
+    out.push({text: marked('s start next', [`start:ingest:${key}`], pending, outcomes), intent: {type: 'start'}});
+    out.push({text: marked('S stop → done', [`stop:${key}`], pending, outcomes), intent: {type: 'stopMonitor'}});
+  }
+  if (monitor || ingest || lane.section === 'done' || lane.section === 'closed') out.push({text: marked('x move to closed', [`close:${key}`], pending, outcomes), intent: {type: 'close'}});
   if (narrow) out.push({text: form === 'long' ? '[z zoom]' : form === 'short' ? '[z]' : 'z', intent: {type: 'zoom'}});
   return out;
 }
@@ -363,7 +369,10 @@ function linesRows(total: number, rows: number): number {
 }
 
 /** The confirm popup's explanation, as lines of the popup's text width. */
-export function confirmLines(verb: 'close' | 'clear' | 'close-monitor', width: number, questions = 0): string[] {
+export function confirmLines(verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest', width: number, questions = 0): string[] {
+  if (verb === 'close-ingest') {
+    return wrap(`Stops the ingest lane and closes it: ${questions} open question${questions === 1 ? ' is' : 's are'} withdrawn; its buffer and archive files stay.`, width);
+  }
   if (verb === 'close-monitor') {
     return wrap(`Stops the monitor and closes the lane: ${questions} open question${questions === 1 ? ' is' : 's are'} withdrawn; the findings file stays.`, width);
   }

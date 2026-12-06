@@ -824,6 +824,8 @@ act() { # repo file
         # a monitor lane watches: only what a monitor needs. Never a ready step, a merge-base line, an
         # auto-merge branch or the generic stuck rule: it is never merged
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
+        # an ingest lane runs no agent: ingest.sh tick does its step (fetch, claims, idle pick, moves)
+        if [ "$(jq -r '.pattern // ""' <<<"$lj")" = ingest ]; then ingest_act "$r" "$n"; return 0; fi
         if auto_record "$r" "$f"; then if over_budget; then : >"$(lane_dir "$r")/.tick-again"; else act "$r" "$f"; fi; return 0; fi
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
@@ -860,7 +862,7 @@ act() { # repo file
     done)
         # a done monitor lane: a stuck question belongs to the watch, which ended (nothing is written
         # when none is open); every other question stays open, under NEEDS YOU
-        [ "$(jq -r '.pattern // ""' <<<"$lj")" != monitor ] || lane_sh withdraw --repo "$r" --lane "$n" --kind stuck >/dev/null 2>&1 || true
+        case "$(jq -r '.pattern // ""' <<<"$lj")" in monitor | ingest) lane_sh withdraw --repo "$r" --lane "$n" --kind stuck >/dev/null 2>&1 || true ;; esac
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || return 0
         action_items "$r" "$f" "$sess"
         out="$(forwards "$(jq -c --arg r "$r" '.root = $r' <<<"$lj")")"
@@ -873,9 +875,9 @@ act() { # repo file
         [ -n "$why" ] || case "$(toggle_state autoclose "$sess" "$r" "$n")" in "on "*) why="auto-close" ;; esac
         # a lane whose only done check is its report, with no pull request (investigate, plan, a custom
         # plan-only pattern), never closes by itself: the rule follows the done check, not the pattern
-        # name (Item 4); a monitor lane neither. Its report and agent wait for the user's close.
+        # name (Item 4); a monitor or ingest lane neither. Its report and agent wait for the user's close.
         if jq -e '((.done // []) | length) > 0 and all((.done // [])[]; . == "report") and ((.pr // "") + (.facts.pr.url // "")) == ""' >/dev/null 2>&1 <<<"$lj"; then why=""; fi
-        case "$(jq -r '.pattern // ""' <<<"$lj")" in investigate | monitor) why="" ;; esac
+        case "$(jq -r '.pattern // ""' <<<"$lj")" in investigate | monitor | ingest) why="" ;; esac
         case "$why" in
         ?*)
             if out="$(IN_ACT=1 CLOSE_PERM="$why on" lane="$n" repos="$r" yes=0 close_lane 2>&1)"; then
@@ -1033,6 +1035,18 @@ nudge_stopped() {
     done < <(jq -r --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | ($l.graph // {}) as $g | ($l.nodes // {}) as $s | (.nodes // [])[]
         | select(.status == "running" and ($s[.node].status // "") == "running" and ($g[.node].agent // "") != "" and (.drift.kind // "") == "stopped")
         | [.node, ($s[.node].agent // ""), ($s[.node].run // "")] | join("\u001f")' <<<"$ve")
+}
+
+# ingest_act REPO LANE: one step of a MONITORING ingest lane (ingest.sh tick, references/ingest.md):
+# the consumed items of DONE or closed lanes archived, the answered proposal, the fetch when due,
+# retention, then the idle pick (a regular lane queued with --after slot, or one proposal under
+# NEEDS YOU). Its DID, WAIT and DO lines are the tick's own; a failed step is one DO line, never a stop.
+ingest_act() {
+    local out
+    out="$(HERDR_GRAPH_IN_TICK=1 bash "$HERE/ingest.sh" tick --repo "$1" --lane "$2" 2>&1)" ||
+        { printf 'DO %s ingest; why: ingest.sh tick failed: %s\n' "$2" "$(tail -1 <<<"$out")"; return 0; }
+    [ -z "$out" ] || printf '%s\n' "$out" | grep -E '^(DID|WAIT|DO) '
+    return 0
 }
 
 # monitor_final REPO FILE: a monitor lane whose every target met its until (monitor.sh until), or that

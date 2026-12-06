@@ -1,0 +1,198 @@
+// The INGESTION group (an ingest lane: view.json section monitoring, pattern ingest; references/ingest.md):
+// right under MONITORING, rows grouped by source (github, jira, clickup, then custom slugs) under
+// column titles (name / scope, buf, today, fed, fetch), each with its scope line and, when its fetch
+// fails, a red error line; [stop] and x as on a monitor row; s starts the next item, S stops, x
+// closes after a confirm. A proposal shows the ingest lane under NEEDS YOU with its start and skip
+// options; a lane it fed shows where it came from.
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {laneKey, SECTION_ORDER, SECTION_TITLE} from '../src/model/derive.js';
+import {bufferTone, fedText, ingestHead, ingestLine, ingestOrder} from '../src/model/ingest.js';
+import {buildRows, type Row} from '../src/model/rows.js';
+import {actionButtons, confirmLines} from '../src/model/targets.js';
+import type {Lane, ViewSnapshot} from '../src/model/types.js';
+import {mockEffects} from '../src/source/effects.js';
+import {parseView} from '../src/source/parse-view.js';
+import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+
+const NOW = '2026-12-05T15:05:00Z';
+const ING = (lane: string, source: string, more: Record<string, unknown> = {}, facts: Record<string, unknown> = {}) => ({
+  view_version: 1, lane, repo: '/r/app', root: '/r/app', pattern_name: 'ingest', section: 'monitoring', base_section: 'monitoring',
+  state: 'monitoring', branch: '', idea: `Ingest ${source}`, owner: 'graph', nodes: [{node: 'ingest', status: 'waiting'}],
+  ingest: {source, preset: `plugin-ingest-${source}`, instance: lane.replace(/^ingest-/, ''), scope: 'zugruul/development-skills', query: 'is:open label:bug',
+    mode: 'propose', stopped: false, buffer: {count: 7, size: 10, refill_below: 3}, today: 1, fed: [{lane: 'fix-panel-wrap', id: 'github:zugruul/development-skills#905'}],
+    proposal: null, last_fetch: '2026-12-05T15:02:00Z', next_fetch: '2026-12-05T15:17:00Z', error: null, ...facts},
+  ...more,
+});
+const BUGS = ING('ingest-devskills-bugs', 'github');
+const STORE = ING('ingest-storefront-ready', 'github', {}, {scope: 'example-org/storefront-web', query: 'label:ready-for-agent', buffer: {count: 2, size: 10, refill_below: 3}, fed: []});
+const EPIC = ING('ingest-q1-checkout-epic', 'jira', {}, {scope: 'epic PAY-120', query: '', fed: [], today: 0});
+const DESIGN = ING('ingest-design-q1', 'clickup', {}, {scope: 'list "Design Q1"', fed: [], today: 0, buffer: {count: 2, size: 10, refill_below: 3},
+  error: {text: '401 Unauthorized: CLICKUP_TOKEN expired', fails: 6}, last_fetch: '2026-12-05T13:45:00Z'});
+const SENTRY = ING('ingest-prod-api', 'sentry-errors', {}, {scope: 'command: sentry-top.sh --project api', query: '', fed: []});
+const PROPOSING = ING('ingest-proposing', 'jira', {section: 'needs', base_section: 'monitoring',
+  questions: [{id: 4, text: 'Ingest lane ingest-proposing proposes a lane for jira:acme:PAY-131 "Retry declined cards once".', title: 'ingest-proposing proposes jira:acme:PAY-131',
+    kind: 'proposal', options: ['start', 'skip'], answer: null, at: NOW}],
+  question: 'Ingest lane ingest-proposing proposes a lane for jira:acme:PAY-131'}, {proposal: {id: 'jira:acme:PAY-131', title: 'Retry declined cards once', question: 4}, fed: []});
+const FED = {view_version: 1, lane: 'fix-panel-wrap', repo: '/r/app', root: '/r/app', pattern_name: 'pair', section: 'working', nodes: [{node: 'impl', status: 'running'}],
+  ingest_from: {lane: 'ingest-devskills-bugs', id: 'github:zugruul/development-skills#905'}};
+const WIDTH = 74;
+
+function snapOf(entries: readonly unknown[]): ViewSnapshot {
+  const {lanes} = parseView(JSON.stringify(entries));
+  return {lanes, needs: [], writtenAt: NOW, now: NOW};
+}
+function ctxFor(state: PanelState, snap: ViewSnapshot): Context {
+  const rows = buildRows(snap, {flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: WIDTH});
+  return {rows, lanes: new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), listHeight: 60, detail: NO_EXTENT, popup: NO_EXTENT,
+    layout: {listTop: 0, listRows: 60, listWidth: WIDTH, detail: null}};
+}
+const opts = {flipped: new Set<string>(), allClosed: false, filter: '', width: WIDTH};
+const texts = (rows: readonly Row[]): string => rows.map((r) => ('text' in r ? r.text : '')).join('\n');
+/** The text of every row, wrapped pieces joined again with a space. */
+const flat = (rows: readonly Row[]): string => rows.map((r) => ('text' in r ? r.text : '')).join(' ').replace(/\s+/g, ' ');
+const laneLine = (rows: readonly Row[], name: string): number => rows.findIndex((r) => r.kind === 'lane' && r.lane.lane === name);
+const select = (snap: ViewSnapshot, name: string): PanelState => {
+  const rows = ctxFor(INITIAL, snap).rows;
+  return {...INITIAL, cursorId: rows[laneLine(rows, name)]?.id ?? null};
+};
+
+test('an ingest lane in monitoring is parsed into the INGESTION section with its facts', () => {
+  const {lanes, skipped} = parseView(JSON.stringify([BUGS, FED]));
+  assert.equal(skipped, 0);
+  assert.equal(lanes[0]?.section, 'ingestion');
+  assert.equal(lanes[0]?.base_section, 'ingestion');
+  assert.equal(lanes[0]?.ingest?.buffer.count, 7);
+  assert.equal(lanes[0]?.ingest?.fed[0]?.lane, 'fix-panel-wrap');
+  assert.equal(lanes[1]?.ingest_from?.lane, 'ingest-devskills-bugs');
+  assert.equal(lanes[1]?.section, 'working', 'a fed lane stays a regular lane');
+});
+
+test('INGESTION sits right under MONITORING', () => {
+  assert.equal(SECTION_ORDER.indexOf('ingestion'), SECTION_ORDER.indexOf('monitoring') + 1);
+  assert.equal(SECTION_TITLE.ingestion, 'INGESTION');
+  const mon = {...BUGS, lane: 'watch', pattern_name: 'monitor', ingest: undefined, monitor: {targets: 'x', last_check: null, findings_open: 0, stopped: false, until: {text: 'merged-or-closed', ends_at: null, left_s: null}}};
+  const rows = buildRows(snapOf([FED, BUGS, mon]), opts);
+  assert.deepEqual(rows.flatMap((r) => (r.kind === 'header' ? [r.section] : [])), ['monitoring', 'ingestion', 'working']);
+});
+
+test('rows are grouped by source: github, jira, clickup, then custom slugs, each with its count', () => {
+  const rows = buildRows(snapOf([SENTRY, DESIGN, EPIC, STORE, BUGS]), opts);
+  const labels = rows.flatMap((r) => (r.kind === 'cols' && r.id.startsWith('Hingestion-g-') ? [r.text.trim()] : []));
+  assert.deepEqual(labels, ['github (2)', 'jira (1)', 'clickup (1)', 'sentry-errors (1)']);
+  const names = rows.flatMap((r) => (r.kind === 'lane' ? [r.lane.lane] : []));
+  assert.deepEqual(names, ['ingest-devskills-bugs', 'ingest-storefront-ready', 'ingest-q1-checkout-epic', 'ingest-design-q1', 'ingest-prod-api']);
+  assert.deepEqual(ingestOrder(snapOf([SENTRY, BUGS]).lanes).map((l) => l.lane), ['ingest-devskills-bugs', 'ingest-prod-api']);
+});
+
+test('the column titles and one line per lane: name, buf, today, fed, fetch, then [stop] x', () => {
+  const rows = buildRows(snapOf([BUGS]), opts);
+  const cols = rows.find((r) => r.kind === 'cols' && r.id === 'Hingestion-cols');
+  assert.ok(cols && cols.kind === 'cols');
+  assert.match(cols.text, /name \/ scope\s+buf\s+today\s+fed\s+fetch/);
+  assert.equal(cols.text, ingestHead(WIDTH));
+  const head = rows[laneLine(rows, 'ingest-devskills-bugs')];
+  assert.ok(head?.kind === 'lane' && head.folded, 'an ingest lane starts folded');
+  const line = ingestLine(head.lane, true, WIDTH);
+  assert.equal(line.text.length, WIDTH);
+  assert.match(line.text, /^▸ ↓ ingest-devskills-bugs\s+7\/10\s+1\s+fix-panel-wrap\s+15:02\s+\[stop\] x$/);
+  assert.equal(line.text.slice(line.stop, line.stopTo), '[stop]');
+  assert.equal(line.text[line.close], 'x');
+});
+
+test('the scope line shows folded; an error adds a red line and marks the fetch time', () => {
+  const rows = buildRows(snapOf([DESIGN, BUGS]), opts);
+  const t = texts(rows);
+  assert.match(t, /│ zugruul\/development-skills · is:open label:bug/);
+  assert.match(t, /│ list "Design Q1"/);
+  const err = rows.find((r) => r.kind === 'attention');
+  assert.ok(err && err.kind === 'attention');
+  assert.match(err.text, /✗ 401 Unauthorized: CLICKUP_TOKEN expired · 6 fails · next 15:17/);
+  const design = snapOf([DESIGN]).lanes[0];
+  assert.ok(design);
+  assert.match(ingestLine(design, true, WIDTH).text, /13:45!/);
+  assert.equal(bufferTone(design), 'red');
+});
+
+test('the buffer is amber below refill-below; the fed cell names the lane, or the proposal', () => {
+  const store = snapOf([STORE]).lanes[0];
+  const bugs = snapOf([BUGS]).lanes[0];
+  const prop = snapOf([PROPOSING]).lanes[0];
+  assert.ok(store && bugs && prop);
+  assert.equal(bufferTone(store), 'amber');
+  assert.equal(bufferTone(bugs), 'normal');
+  assert.equal(fedText(store), '-');
+  assert.equal(fedText(bugs), 'fix-panel-wrap');
+  assert.equal(fedText(prop), '1 waits in NEEDS');
+});
+
+test('Enter unfolds the source, the mode, the buffer, the next fetch and the lanes it fed', () => {
+  const snap = snapOf([BUGS]);
+  const s = select(snap, 'ingest-devskills-bugs');
+  const [open] = update(s, {type: 'activate'}, ctxFor(s, snap));
+  const t = flat(ctxFor(open, snap).rows);
+  assert.match(t, /└ github\/devskills-bugs · mode propose · buffer 7\/10 \(refill below 3\) · next fetch 15:17/);
+  assert.match(t, /└ fed fix-panel-wrap · github:zugruul\/development-skills#905/);
+});
+
+test('a proposal shows the ingest lane under NEEDS YOU, a answers it, and its row facts show', () => {
+  const snap = snapOf([PROPOSING]);
+  const rows = buildRows(snap, opts);
+  const head = rows[laneLine(rows, 'ingest-proposing')];
+  assert.ok(head?.kind === 'lane' && head.lane.section === 'needs');
+  assert.ok(rows.some((r) => r.kind === 'title' && r.title.includes('proposes jira:acme:PAY-131')), 'a NEEDS YOU title');
+  const s = select(snap, 'ingest-proposing');
+  const [answering] = update(s, {type: 'answer'}, ctxFor(s, snap));
+  assert.ok(answering.popup, 'a answers the proposal (start, or skip: why)');
+  assert.match(flat(rows), /↓ ingesting jira\/proposing: buffer 7\/10 · today 1 · mode propose · proposes jira:acme:PAY-131/);
+});
+
+test('a lane an ingest lane fed shows where it came from', () => {
+  const snap = snapOf([FED]);
+  const s = select(snap, 'fix-panel-wrap');
+  const rows = ctxFor(s, snap).rows;
+  assert.match(flat(rows), /⇠ from ingest-devskills-bugs · github:zugruul\/development-skills#905/);
+});
+
+test('s starts the next item, S stops, x closes after a confirm; the buttons name them', () => {
+  const snap = snapOf([BUGS]);
+  const s = select(snap, 'ingest-devskills-bugs');
+  const [, start] = update(s, {type: 'start'}, ctxFor(s, snap));
+  assert.equal(start?.type, 'startIngest');
+  const [, stop] = update(s, {type: 'stopMonitor'}, ctxFor(s, snap));
+  assert.equal(stop?.type, 'stopMonitor');
+  const [asked] = update(s, {type: 'close'}, ctxFor(s, snap));
+  assert.ok(asked.popup?.kind === 'confirm' && asked.popup.verb === 'close-ingest');
+  assert.match(confirmLines('close-ingest', 60, 1).join(' '), /Stops the ingest lane and closes it: 1 open question is withdrawn/);
+  const [, close] = update(asked, {type: 'submit'}, ctxFor(asked, snap));
+  assert.equal(close?.type, 'closeLane');
+  const lane = snap.lanes[0];
+  assert.ok(lane);
+  const labels = actionButtons(lane, false, new Map(), new Map()).map((b) => b.text).join(' ');
+  assert.match(labels, /s start next/);
+  assert.match(labels, /S stop → done/);
+  assert.match(labels, /x move to closed/);
+});
+
+test('a click on [stop] stops and on x asks to close', () => {
+  const snap = snapOf([BUGS]);
+  const rows = ctxFor(INITIAL, snap).rows;
+  const line = laneLine(rows, 'ingest-devskills-bugs');
+  const head = rows[line];
+  assert.ok(head?.kind === 'lane');
+  const marks = ingestLine(head.lane, true, WIDTH);
+  for (let col = marks.stop; col < marks.stopTo; col++) {
+    const [, stop] = update(INITIAL, {type: 'click', line, col}, ctxFor(INITIAL, snap));
+    assert.equal(stop?.type, 'stopMonitor', `a click at column ${col} of [stop]`);
+  }
+  const [asked] = update(INITIAL, {type: 'click', line, col: marks.close}, ctxFor(INITIAL, snap));
+  assert.ok(asked.popup?.kind === 'confirm' && asked.popup.verb === 'close-ingest');
+});
+
+test('the effects: ingest.sh start, stop and close --yes', async () => {
+  const lane = snapOf([BUGS]).lanes[0];
+  assert.ok(lane);
+  assert.deepEqual(await mockEffects.run({type: 'startIngest', lane}), {ok: true, message: 'mock: ingest.sh start --lane ingest-devskills-bugs'});
+  assert.deepEqual(await mockEffects.run({type: 'stopMonitor', lane}), {ok: true, message: 'mock: ingest.sh stop --lane ingest-devskills-bugs'});
+  assert.deepEqual(await mockEffects.run({type: 'closeLane', lane}), {ok: true, message: 'mock: ingest.sh close --lane ingest-devskills-bugs --yes'});
+});

@@ -4,6 +4,7 @@
 
 import {laneKey} from '../model/derive.js';
 import {closableMonitor, monitorLine} from '../model/monitor.js';
+import {closableIngest, ingestLine} from '../model/ingest.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
 import {CARET_COLS, DISMISS_MARK, SEND_COLS, closedAvailable, closedHeaderParts, groupButtons, prLinkCols, ID_SEP, isSelectable, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/rows.js';
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
@@ -35,7 +36,7 @@ export type Popup =
   /** Which open request a answers, when a lane has more than one. */
   | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly RequestRef[]; readonly cursor: number}
   /** questions: the open questions a monitor close withdraws (close-monitor), for its text. */
-  | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear' | 'close-monitor'; readonly questions?: number}
+  | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest'; readonly questions?: number}
   | {readonly kind: 'help'; readonly scroll: number}
   | {readonly kind: 'alerts'; readonly scroll: number}
   /** The report tab's outline: the file's headings; Enter jumps to the one at the cursor. */
@@ -112,8 +113,10 @@ export type Effect =
   /** Type prompt `index` of the orchestrator's needs entry `entry`, without Enter (notify.sh prompt). */
   | {readonly type: 'typePrompt'; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
-  /** S on a MONITORING lane: monitor.sh stop (the user's STOP). */
+  /** S on a MONITORING lane: monitor.sh stop (the user's STOP); on an INGESTION lane: ingest.sh stop. */
   | {readonly type: 'stopMonitor'; readonly lane: Lane}
+  /** s on an INGESTION row: ingest.sh start, the open proposal or the next buffered item, now. */
+  | {readonly type: 'startIngest'; readonly lane: Lane}
   /** D on a monitor row: panel-action.sh data-toggle (the data pane beside this panel). */
   | {readonly type: 'dataToggle'; readonly lane: Lane}
   /** The [x] of a NEEDS YOU title: remove the orchestrator entry, or withdraw the lane question (never a yes). */
@@ -267,6 +270,7 @@ export function effectTarget(e: Effect): string {
     case 'typePrompt': return `prompt:${e.session}:${e.entry}:${e.index}`;
     case 'closeLane': return `close:${laneKey(e.lane)}`;
     case 'stopMonitor': return `stop:${laneKey(e.lane)}`;
+    case 'startIngest': return `start:ingest:${laneKey(e.lane)}`;
     case 'dataToggle': return 'data-toggle';
     case 'refresh': return 'refresh';
     case 'startItem': return e.item.kind === 'lane-needs' ? `start:lane-needs:${laneKey(e.item.lane)}` : `start:${itemKey(e.item)}`;
@@ -693,8 +697,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (!row) return [state, null];
       if (state.mode === 'detail') return [state, null];
       switch (row.kind) {
-        // a monitor row in its group unfolds (what it watches, its last line) and folds again
-        case 'lane': return row.lane.section === 'monitoring' && row.lane.monitor
+        // a monitor row in its group unfolds (what it watches, its last line) and folds again; an ingest row too
+        case 'lane': return (row.lane.section === 'monitoring' && row.lane.monitor) || (row.lane.section === 'ingestion' && row.lane.ingest)
           ? [{...state, flipped: withFlip(state.flipped, row.key), cursorId: row.id}, null]
           : [{...state, mode: 'detail', tab: 'graph', detailScroll: 0}, null];
         case 'pr': return [state, {type: 'openUrl', url: row.url}];
@@ -734,7 +738,10 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'open': return [state, {type: 'openUrl', url: intent.url}];
     case 'openPlan': return [state, {type: 'openUrl', url: intent.path, missing: intent.view === 'html' ? 'no HTML yet: plan-view.sh render' : 'no plan file'}];
     case 'choose': return choose(state, intent, ctx);
-    case 'start': return startOf(state, row, lane, ctx);
+    case 'start':
+      // s on an ingest lane's own row in INGESTION: start its open proposal or next buffered item
+      if (row?.kind === 'lane' && lane && lane.section === 'ingestion' && lane.ingest) return [state, {type: 'startIngest', lane}];
+      return startOf(state, row, lane, ctx);
     case 'zoom':
       if (state.zoom) return [{...state, zoom: false}, null];
       if (state.mode !== 'detail' || !ctx.layout.detail || ctx.layout.detail.left > 0) return [{...state, message: 'z zooms the detail in a narrow pane'}, null];
@@ -763,7 +770,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     }
     case 'refresh': return [state, {type: 'refresh'}];
     case 'stopMonitor':
-      if (!lane || !lane.monitor || lane.state !== 'monitoring') return [{...state, message: 'S stops a MONITORING lane'}, null];
+      if (!lane || !(lane.monitor || closableIngest(lane)) || lane.state !== 'monitoring') return [{...state, message: 'S stops a MONITORING lane or an INGESTION lane'}, null];
       return [state, {type: 'stopMonitor', lane}];
     case 'dataPane':
       if (!lane || !lane.monitor) return [{...state, message: 'D: select a monitor lane'}, null];
@@ -773,6 +780,10 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       // a monitor closes from MONITORING or DONE (also under NEEDS YOU), after a yes: monitor.sh close
       if (lane && closableMonitor(lane)) {
         return [{...state, popup: {kind: 'confirm', key: laneKey(lane), verb: 'close-monitor', questions: openRequests(lane).length}}, null];
+      }
+      // an ingest lane closes from INGESTION or DONE (also under NEEDS YOU), after a yes: ingest.sh close
+      if (lane && closableIngest(lane)) {
+        return [{...state, popup: {kind: 'confirm', key: laneKey(lane), verb: 'close-ingest', questions: openRequests(lane).length}}, null];
       }
       if (!lane || !(lane.section === 'done' || lane.section === 'closed')) {
         return [{...state, message: 'x moves a DONE lane to CLOSED'}, null];
@@ -856,6 +867,12 @@ function rowClick(state: PanelState, target: Row, idx: number, col: number, ctx:
   // the [stop] and x marks of a monitor row in its group: stop it, or ask to close it
   if (target.kind === 'lane' && target.lane.section === 'monitoring' && target.lane.monitor) {
     const marks = monitorLine(target.lane, target.folded, listWidth, '');
+    if (col >= marks.stop && col < marks.stopTo) return update(next, {type: 'stopMonitor'}, ctx);
+    if (col === marks.close) return update(next, {type: 'close'}, ctx);
+  }
+  // the [stop] and x marks of an ingest row in its group
+  if (target.kind === 'lane' && target.lane.section === 'ingestion' && target.lane.ingest) {
+    const marks = ingestLine(target.lane, target.folded, listWidth);
     if (col >= marks.stop && col < marks.stopTo) return update(next, {type: 'stopMonitor'}, ctx);
     if (col === marks.close) return update(next, {type: 'close'}, ctx);
   }

@@ -1,0 +1,18 @@
+# The ingest lane keeps a buffer of upcoming items from one source (an adapter command that prints
+# JSON lines) and feeds the orchestrator a regular lane for the next item when ongoing work runs out
+# (its idle trigger). It runs no agent: ingest.sh does each step, and the engine tick calls
+# `ingest.sh tick` for every MONITORING ingest lane (the fetch, the claims, the idle pick, the moves
+# buffer/ -> consumed/ -> archive/, retention). Its files live in <git common dir>/herdr-graph/ingest/
+# (references/ingest.md). Its open state is monitoring (src/state.sh), as a monitor lane's: it moves
+# only between MONITORING, DONE and CLOSED, never merged. It never ends by itself: the user stops it
+# (ingest.sh stop) and closes it. Its one node is a human node the engine never starts: it only
+# keeps the lane open. In mode propose (the default) each item first waits in NEEDS YOU as a question
+# on this lane; mode auto queues the lane at once. Writeback upstream is off and not built.
+when: "Feed the orchestrator work from one source (GitHub issues, Jira, ClickUp, any command that prints JSON lines) as ongoing work runs out. Persistent, like a monitor."
+inputs: [source, instance]
+optional: [scope]
+nodes:
+  ingest:
+    human: "This ingest lane feeds items of source {source} ({instance}); ingest.sh status shows its buffer. Nothing to answer here."
+done:
+  - report

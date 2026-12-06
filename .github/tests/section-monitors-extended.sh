@@ -164,4 +164,27 @@ if [ "$(uname -s)" = Linux ]; then
 else
     echo "skip P4 whole-file runs: they read /proc and GNU ls (Linux only)"
 fi
+
+# the ingest presets against the real ingest.sh: a rendered GitHub preset starts an ingest lane
+# (its command passes the secret check), and its fetch through a stub gh buffers the issues
+echo "== monitors-extended: ingest presets against ingest.sh =="
+printf '#!/bin/sh\necho "[{\\"number\\":7,\\"title\\":\\"Fix the wrap\\",\\"url\\":\\"u\\",\\"body\\":\\"b\\",\\"labels\\":[{\\"name\\":\\"P2\\"}],\\"updatedAt\\":\\"2026-12-04T10:00:00Z\\"}]"\n' >"$X_BIN/gh"
+chmod +x "$X_BIN/gh"
+x_ing="$(xp ingest-render plugin-ingest-github-issues --scope Example-Org/Store --query "label:ready" --instance store --set lane-pattern=investigate 2>&1)"
+x_new=()
+while IFS= read -r -d '' a; do x_new+=("$a"); done < <(jq -j '.new[] | ., "\u0000"' <<<"$x_ing")
+out="$(xh ingest new --repo "$X_REPO" "${x_new[@]}" 2>&1)"
+check "ingest presets: the rendered arguments start an ingest lane" "INGEST ingest-store github/store" "$out"
+out="$(xh ingest fetch --repo "$X_REPO" --lane ingest-store 2>&1)"
+check "ingest presets: the fetch through gh buffers the issue" "FETCHED ingest-store 1 new" "$out"
+x_item="$(cat "$X_REPO"/.git/herdr-graph/ingest/github/store/buffer/*.json 2>/dev/null)"
+check "ingest presets: the item holds the lowercase qualified id" '"github:example-org/store#7"' "$x_item"
+check "ingest presets: the label P2 is priority 2" '"priority": 2' "$x_item"
+for x_p in plugin-ingest-jira plugin-ingest-clickup; do
+    case "$x_p" in *jira) x_s="project PAY" ;; *) x_s="list 901" ;; esac
+    x_ing="$(xp ingest-render "$x_p" --scope "$x_s" --instance "${x_p#plugin-ingest-}-t" --set lane-pattern=investigate 2>&1)"
+    x_new=()
+    while IFS= read -r -d '' a; do x_new+=("$a"); done < <(jq -j '.new[] | ., "\u0000"' <<<"$x_ing")
+    check "ingest presets: $x_p passes the checks of ingest.sh new" "INGEST " "$(xh ingest new --repo "$X_REPO" "${x_new[@]}" 2>&1)"
+done
 rm -rf "${X_TMP:?}"

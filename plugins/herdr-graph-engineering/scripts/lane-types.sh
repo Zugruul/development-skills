@@ -31,7 +31,7 @@ resolve patterns "$rec" "$repo" >/dev/null || die "NO PATTERN: $rec (looked in t
 CHANGING="solo pair fast hotfix preview"
 # writes only docs: after the changing patterns, and atomic (a code change commit by commit) never fits it
 DESIGN="design-report"
-READING="investigate plan review monitor"
+READING="investigate plan review monitor ingest"
 SPECIAL="improve adopt"
 in_list() { case " $2 " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 

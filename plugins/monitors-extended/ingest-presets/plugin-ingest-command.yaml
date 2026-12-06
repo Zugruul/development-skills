@@ -1,0 +1,12 @@
+# Any command that prints one JSON item a line (references/ingest.md of herdr-graph-engineering, its
+# "Adapters" part), for an ingest lane: the command runs as written, with INGEST_SCOPE, INGEST_QUERY
+# and INGEST_LIMIT in its environment. Credentials come from the environment, never the command.
+name: plugin-ingest-command
+summary: any command that prints one JSON item a line (id and title, then url, body, priority, labels, state, children)
+source: ''
+scope: free text the command reads from INGEST_SCOPE
+scope_pattern: '.'
+query: free text the command reads from INGEST_QUERY
+requires: []
+env: []
+command: ''
