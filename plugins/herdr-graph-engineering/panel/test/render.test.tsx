@@ -8,6 +8,7 @@ import type {ViewSnapshot} from '../src/model/types.js';
 import type {Effects} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
+import {budget} from './budget.js';
 
 const quiet: Effects = {run: async () => OK};
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
@@ -113,7 +114,7 @@ test(`layout-level time per action stays within budget on 136 lanes ${JSON.strin
   const got = {first, move, page, detail, back, filter};
   console.log('timings ms', Object.fromEntries(Object.entries(got).map(([k, v]) => [k, Number(v.toFixed(2))])));
   for (const [k, v] of Object.entries(got)) {
-    assert.ok(v <= BUDGET_MS[k as keyof typeof BUDGET_MS], `${k} took ${v.toFixed(1)} ms, budget ${BUDGET_MS[k as keyof typeof BUDGET_MS]} ms`);
+    assert.ok(v <= budget(BUDGET_MS[k as keyof typeof BUDGET_MS]), `${k} took ${v.toFixed(1)} ms, budget ${budget(BUDGET_MS[k as keyof typeof BUDGET_MS])} ms`);
   }
   app.unmount();
 });

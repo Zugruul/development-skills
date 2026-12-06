@@ -9,6 +9,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {cutUtf8, readBounded, readBoundedSync, REPORT_MAX} from '../src/source/bounded-read.js';
+import {budget} from './budget.js';
 
 const folder = (): string => mkdtempSync(join(tmpdir(), 'panel-bounded-'));
 const hasMkfifo = spawnSync('mkfifo', ['--version']).status === 0;
@@ -55,7 +56,7 @@ test('a FIFO with no writer is refused at once (under 100 ms), also through a sy
     for (const p of [fifo, link]) {
       const t0 = performance.now();
       const r = await readBounded(p, REPORT_MAX);
-      assert.ok(performance.now() - t0 < 100, `${p} took ${performance.now() - t0} ms`);
+      assert.ok(performance.now() - t0 < budget(100), `${p} took ${performance.now() - t0} ms`);
       assert.deepEqual(r, {ok: false, reason: 'not a regular file'});
       const s = readBoundedSync(p, REPORT_MAX);
       assert.deepEqual(s, {ok: false, reason: 'not a regular file'});

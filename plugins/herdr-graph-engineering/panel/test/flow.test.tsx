@@ -18,6 +18,7 @@ import {readGraphView, readMapLayout, uiStatePath, writeGraphView, writeMapLayou
 import {INITIAL, update, type Context, type PanelState} from '../src/state/update.js';
 import {keyToIntent} from '../src/input/keys.js';
 import type {Key} from 'ink';
+import {budget} from './budget.js';
 
 process.env.TZ = 'UTC';
 const NOW = '2026-12-01T14:30:00Z';
@@ -347,8 +348,8 @@ test('a 30-node lane: the map and the time view render in at most 10 ms each (af
     const b = performance.now();
     timeLines(lane2, NOW, width);
     const c = performance.now();
-    assert.ok(b - a <= 10, `map at ${width}: ${(b - a).toFixed(1)} ms`);
-    assert.ok(c - b <= 10, `time view at ${width}: ${(c - b).toFixed(1)} ms`);
+    assert.ok(b - a <= budget(10), `map at ${width}: ${(b - a).toFixed(1)} ms`);
+    assert.ok(c - b <= budget(10), `time view at ${width}: ${(c - b).toFixed(1)} ms`);
   }
 });
 
