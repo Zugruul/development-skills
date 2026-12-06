@@ -13,6 +13,10 @@
 #         WAIT <lane> <reason>            nothing it may do now
 #       Last, it writes <lane folder>/view.json (src/view.sh view_build): one entry per lane, open
 #       or closed, with its stored state and its shown section; the only file the readers read.
+#       Only the open lanes and the closed lanes not in the closed-lane cache are built; the cache
+#       (<lane folder>/view-closed.json, view-closed-slim.json, view-closed.idx: src/view.sh) gives the
+#       others, and changes only when a closed lane file changes, a lane closes, the engine code changes
+#       or the stats window moves past a lane with history in it.
 #       A file it cannot parse is an entry {lane, root, section: "not migrated", error}.
 #       Without --repo: every repository that may hold lanes (lane_repos), or the current one
 #       with --lane. While another tick holds a folder's lock, the request leaves the again flag
@@ -293,11 +297,14 @@ repo_list() {
 # migrate_dir DIR REPO: every lane file without .state in DIR (open) and DIR/closed. Each file is
 # read through read_json's cache, and one jq judges them all (a folder holds many closed lanes).
 migrate_dir() {
-    local d="$1" r="$2" f n j o fs=() verdicts v k=0
+    local d="$1" r="$2" f n j o fs=() verdicts v k=0 same=""
+    # a closed lane the closed-lane cache holds unchanged needs no migration (src/view.sh view_cache_same)
+    [ -n "$lane" ] || same="$(view_cache_same "$d")"$'\n'
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
         n="${f##*/}"; n="${n%.yaml}"
         [ -z "$lane" ] || [ "$n" = "$lane" ] || continue
+        case "$same" in *$'\n'"$f"$'\n'*) continue ;; esac
         fs+=("$f")
     done
     [ ${#fs[@]} -gt 0 ] || return 0
@@ -1440,14 +1447,18 @@ reconcile() {
     elif [ "$c" -eq 0 ]; then printf 'OK %s %s\n' "$n" "$(jq -r '.section // "?"' <<<"$ve")"; fi
 }
 
-# write_view DIR REPO: $VIEW to the folder's view.json, atomically. A lane file that cannot be
-# read is an entry {lane, root, section: "not migrated", error}. Then the panel's slim view of it to
-# view-panel.json (src/view.sh view_slim), also atomically. Before them, $VIEW_REPOS (build) to
-# view-repos.json: each repository's closed-keep and the live orchestrators, also with no lane.
+# write_view DIR REPO: $VIEW with the folder's cached closed entries to its view.json, atomically
+# (src/view.sh view_cache_assemble). A lane file that cannot be read is an entry {lane, root, section:
+# "not migrated", error}. Then the panel's slim view of the same to view-panel.json (VIEW_SLIM_JQ, and
+# the cached slim entries), also atomically. Before them, $VIEW_REPOS (build) to view-repos.json: each
+# repository's closed-keep and the live orchestrators, also with no lane.
 write_view() {
-    local d="$1" r="$2" f e bad="" tmp
+    local d="$1" r="$2" f e bad="" tmp g cached=$'\n'
+    # a cached closed lane was read when it was cached and has not changed since (view_cache_plan)
+    [ ! -f "$d/view-closed.idx" ] || cached="$cached$(cut -f1 "$d/view-closed.idx")"$'\n'
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
+        case "$cached" in *$'\n'"$f"$'\n'*) continue ;; esac
         # a map (read_json's cache) is readable; anything else is asked of yq, as before
         case "$(read_json "$f" 2>/dev/null | head -c1)" in "{") continue ;; esac
         yq -e '.' "$f" >/dev/null 2>&1 && continue
@@ -1458,12 +1469,12 @@ write_view() {
     # the repository facts first (view-repos.json; the panel reads it when view.json changes)
     tmp="$(mktemp "$d/view-repos.json.XXXXXX")" || return 0
     if printf '%s\n' "${VIEW_REPOS:-}" | jq -ce 'objects' >"$tmp" 2>/dev/null; then mv "$tmp" "$d/view-repos.json"; else rm -f "$tmp"; fi
+    g="$(jq -c '{ok_at, fetched_at, stale_since, backoff_until, error}' <<<"$GH_CACHE" 2>/dev/null)" && [ -n "$g" ] || g=null
     tmp="$(mktemp "$d/view.json.XXXXXX")" || return 0
-    if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | jq -cs --argjson g "$(jq -c '{ok_at, fetched_at, stale_since, backoff_until, error}' <<<"$GH_CACHE" 2>/dev/null || echo null)" \
-        '(.[0] + .[1:]) | map(. + {gh: $g})' >"$tmp"; then mv "$tmp" "$d/view.json"; else rm -f "$tmp"; return 0; fi
-    # the panel's slim view (src/view.sh view_slim), from the file just written; the scripts read view.json
+    if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" full >"$tmp"; then mv "$tmp" "$d/view.json"; else rm -f "$tmp"; return 0; fi
+    # the panel's slim view of the same entries; the scripts read view.json
     tmp="$(mktemp "$d/view-panel.json.XXXXXX")" || return 0
-    if view_slim "$d/view.json" >"$tmp"; then mv "$tmp" "$d/view-panel.json"; else rm -f "$tmp"; fi
+    if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" slim >"$tmp"; then mv "$tmp" "$d/view-panel.json"; else rm -f "$tmp"; fi
 }
 
 # the open lanes of a folder in queue order: priority, then queued_at (else created), then name
@@ -1493,13 +1504,16 @@ ordered() {
 
 # closed_unsettled DIR: each lane file in DIR/closed whose state is not closed yet (one that cannot be
 # read too), in name order. A folder holds many closed lanes: read_json's cache and one jq for them all.
+# A lane the closed-lane cache holds unchanged is closed (src/view.sh view_cache_same).
 closed_unsettled() {
-    local d="$1" f n j out
+    local d="$1" f n j out same=""
     ls "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
+    [ -n "$lane" ] || same="$(view_cache_same "$d")"$'\n'
     out="$(for f in "$d"/closed/*.yaml; do
             [ -f "$f" ] || continue
             n="${f##*/}"
             [ -z "$lane" ] || [ "${n%.yaml}" = "$lane" ] || continue
+            case "$same" in *$'\n'"$f"$'\n'*) continue ;; esac
             if j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ]; then printf '{"f":%s,"j":%s}\n' "$(json_text "$f")" "$j"
             else printf '{"f":%s,"bad":true}\n' "$(json_text "$f")"; fi
         done | jq -r 'select(.bad or ((try (.j.state // "") catch "") | tostring) != "closed") | .f' 2>/dev/null)" ||
@@ -1512,10 +1526,12 @@ closed_unsettled() {
     [ -z "$out" ] || printf '%s\n' "$out"
 }
 
-build() { # repo: $VIEW for it (view_build's line 1) and $VIEW_REPOS, its repository facts (line 2)
+build() { # repo: $VIEW for it (view_build's line 1: the open lanes and the closed lanes the closed-lane
+    # cache does not hold), $VIEW_REPOS, its repository facts (line 2), and $VIEW_WIN, the stats window (line 3)
     local out
     out="$(repos="$1" view_build 2>/dev/null)" || out=""
-    VIEW="$(printf '%s\n' "$out" | sed -n 1p)" VIEW_REPOS="$(printf '%s\n' "$out" | sed -n 2p)"
+    VIEW="$(printf '%s\n' "$out" | sed -n 1p)" VIEW_REPOS="$(printf '%s\n' "$out" | sed -n 2p)" VIEW_WIN="$(printf '%s\n' "$out" | sed -n 3p)"
+    [ -n "$VIEW_WIN" ] || VIEW_WIN=null
     [ -n "$VIEW" ] || VIEW="[]"
     [ -n "$VIEW_REPOS" ] || VIEW_REPOS='{"view_version":1,"orchestrators":[],"repos":[]}'
 }
