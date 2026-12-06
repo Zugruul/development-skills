@@ -38,7 +38,8 @@ check "a node without a tab is never closed" "KEEP tests (no tab recorded)" "$ou
 
 echo "== close: a failed gate keeps its output =="
 cst "w2:t2 w2:t3"
-cnode --lane solo-1 --node tests --status failed --result fail --exit 1 --tab w2:t3
+# held from the tick: the engine would retry the failed gate at once (fail_route)
+HERDR_GRAPH_IN_TICK=1 cnode --lane solo-1 --node tests --status failed --result fail --exit 1 --tab w2:t3
 out="$(cd_ --lane solo-1)"
 check "a failed gate tab is kept" "KEEP tests" "$out"
 check "the reason says why" "gate failed" "$out"

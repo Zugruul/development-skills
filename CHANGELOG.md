@@ -61,6 +61,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.103.4 — 2026-12-06
+
+- fix(herdr-graph-engineering): post-check accepts a 0 findings summary without its Prompt block (#841) (`7fa5facd`)
+
+### v0.103.3 — 2026-12-06
+
+- fix(herdr-graph-engineering): the engine retries a failed gate with a retry edge itself (#834) (`0b69f115`)
+
+### v0.103.2 — 2026-12-06
+
+- fix(herdr-graph-engineering, monitors-extended): plugin-health raises a graph panel crash with its stderr (#837) (`062f74b8`)
+
 ### v0.103.1 — 2026-12-06
 
 - fix(herdr-graph-engineering): events find an orchestrator that a Herdr restart moved to another pane (#836) (`2a08c2fc`)
@@ -918,6 +930,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
 ## monitors-extended
+
+### v0.6.2 — 2026-12-06
+
+- fix(herdr-graph-engineering, monitors-extended): plugin-health raises a graph panel crash with its stderr (#837) (`062f74b8`)
 
 ### v0.6.1 — 2026-12-06
 
