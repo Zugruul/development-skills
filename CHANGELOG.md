@@ -61,8 +61,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-05
+### v0.102.0 — 2026-12-06
 
+- feat: the ingest lane type: core, INGESTION panel section, GitHub, Jira and ClickUp presets, skill and docs (#826) (`a797ce0f`)
 - feat(monitors-extended)!: a monitor-system-metrics preset, and plugin- names for the 3 presets (#822) (`cee7ed8f`)
 
 ### v0.101.1 — 2026-12-05
@@ -901,6 +902,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
 ## monitors-extended
+
+### v0.6.0 — 2026-12-06
+
+- feat: the ingest lane type: core, INGESTION panel section, GitHub, Jira and ClickUp presets, skill and docs (#826) (`a797ce0f`)
 
 ### v0.5.0 — 2026-12-05
 
