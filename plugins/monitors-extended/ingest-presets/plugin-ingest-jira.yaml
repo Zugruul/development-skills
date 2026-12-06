@@ -1,0 +1,38 @@
+# The open issues of a Jira Cloud project, or the children of one epic, for an ingest lane of
+# herdr-graph-engineering. Credentials come only from the environment: JIRA_SITE (like
+# acme.atlassian.net), JIRA_EMAIL and JIRA_API_TOKEN (an Atlassian API token). An epic scope prints
+# one line with its children, so epic-expand on makes one item per child.
+name: plugin-ingest-jira
+summary: open Jira issues of a project or an epic, filtered by JQL
+source: jira
+scope: project KEY, or epic KEY-N (empty with a JQL query)
+scope_pattern: '^((project [A-Z][A-Z0-9_]*)|(epic [A-Z][A-Z0-9_]*-[0-9]+))?$'
+query: 'JQL added with AND, like labels = agent (empty: none)'
+requires: [curl, jq]
+env: [JIRA_SITE, JIRA_EMAIL, JIRA_API_TOKEN]
+command: |
+  set -euo pipefail
+  for v in JIRA_SITE JIRA_EMAIL JIRA_API_TOKEN; do
+      [ -n "${!v:-}" ] || { echo "set $v in the environment (JIRA_SITE like acme.atlassian.net, JIRA_API_TOKEN an Atlassian API token)" >&2; exit 2; }
+  done
+  site="${JIRA_SITE#https://}"; site="${site%%/*}"
+  short="$(printf '%s' "${site%%.*}" | tr '[:upper:]' '[:lower:]')"
+  extra="${INGEST_QUERY:-}" epic=""
+  case "${INGEST_SCOPE:-}" in
+      "project "*) jql="project = \"${INGEST_SCOPE#project }\" AND statusCategory != Done" ;;
+      "epic "*) epic="${INGEST_SCOPE#epic }"; jql="parent = \"$epic\" AND statusCategory != Done" ;;
+      *) jql="" ;;
+  esac
+  if [ -n "$extra" ]; then jql="${jql:+$jql AND }($extra)"; fi
+  [ -n "$jql" ] || { echo "no JQL: give a scope (project KEY or epic KEY-N) or a query" >&2; exit 2; }
+  jira() { curl -sfS --max-time 60 -u "$JIRA_EMAIL:$JIRA_API_TOKEN" -H "Accept: application/json" -G "$@"; }
+  items="$(jira "https://$site/rest/api/3/search/jql" --data-urlencode "jql=$jql" \
+      --data-urlencode "maxResults=${INGEST_LIMIT:-200}" --data-urlencode "fields=summary,priority,labels,updated,status,description" |
+    jq -c --arg s "$short" --arg site "$site" '[.issues[]? | {id: .key, qualified_id: "jira:\($s):\(.key)", title: .fields.summary,
+      url: "https://\($site)/browse/\(.key)", body: ([.fields.description | .. | .text? // empty] | join(" ")),
+      priority: (.fields.priority.id? // null | if . == null then null else tonumber end), labels: (.fields.labels // []),
+      updated_at: .fields.updated, state: (if .fields.status.statusCategory.key? == "done" then "closed" else "open" end)}]')"
+  if [ -z "$epic" ]; then jq -c '.[]' <<<"$items"; exit 0; fi
+  jira "https://$site/rest/api/3/issue/$epic" --data-urlencode "fields=summary,updated" |
+    jq -c --arg s "$short" --arg site "$site" --arg e "$epic" --argjson c "$items" '(.key // $e) as $k | {id: $k,
+      qualified_id: "jira:\($s):\($k)", title: (.fields.summary? // $k), url: "https://\($site)/browse/\($k)", updated_at: .fields.updated?, children: $c}'

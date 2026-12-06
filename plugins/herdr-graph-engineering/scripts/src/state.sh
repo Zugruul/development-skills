@@ -3,7 +3,7 @@
 # The lane states and the one transition table. engine.sh decides a move; lane.sh transition
 # checks it against this table and writes it. No other code writes .state.
 #   States: queued, planning, working, reviewing, landable, merged, done, closed, monitoring.
-#   monitoring: the open state of a monitor lane (pattern monitor), its only one. A monitor lane
+#   monitoring: the open state of a monitor lane (pattern monitor or ingest), its only one. A monitor lane
 #           moves only between monitoring, done and closed: never planning to merged, never merged.
 #   paused: a stored user order (engine.sh pause|resume), not a state.
 #   needs:  derived, never stored: true while a question of the user's is open.
@@ -20,7 +20,9 @@ LANE_STATES="queued planning working reviewing landable merged done closed monit
 #   report_lane      a lane whose definition ends with a report or a posted review
 #   finished         every node done or skipped
 #   conflicting      the lane's own open pull request conflicts with its base: never landable
-#   monitor_lane     a lane of pattern monitor: its open state is monitoring
+#   monitor_lane     a lane of pattern monitor or ingest: its open state is monitoring (an ingest lane
+#                    runs no agent; ingest.sh tick does its step, references/ingest.md)
+#   ingest_lane      a lane of pattern ingest
 #   node_state       the state the node facts prove: planning, working, reviewing, landable or done
 #                    (a monitor lane: monitoring or done)
 #   allowed($a; $b)  the table (plan table D): may a lane move from $a to $b
@@ -105,7 +107,8 @@ STATE_JQ='
     def stage_of($n): . as $l
         | if ($l.graph[$n].human != null) and (($l | deps($n)) | length) > 0 then $l | stage_of(deps($n)[0])
           elif isplan($n) then "planning" elif review_lane or isreview($n) then "reviewing" else "working" end;
-    def monitor_lane: (.pattern // "") == "monitor";
+    def monitor_lane: (.pattern // "") | IN("monitor", "ingest");
+    def ingest_lane: (.pattern // "") == "ingest";
     def node_state:
         current as $cur
         | if monitor_lane then (if $cur != null then "monitoring" else "done" end)

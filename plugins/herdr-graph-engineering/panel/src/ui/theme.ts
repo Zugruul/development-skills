@@ -32,6 +32,7 @@ export const theme = {
 export const sectionColor: Readonly<Record<Section, string | undefined>> = {
   needs: theme.red,
   monitoring: theme.cyan,
+  ingestion: theme.blue,
   paused: theme.amber,
   planning: theme.blue,
   working: theme.amber,

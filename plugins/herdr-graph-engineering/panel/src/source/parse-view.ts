@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {AnswerStats, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, Lane, Loop, MonitorFacts, Orchestrator, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import type {AnswerStats, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorFacts, Orchestrator, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -116,6 +116,32 @@ function toMonitor(raw: unknown): MonitorFacts | undefined {
     until: {text: str(u['text']), ends_at: typeof u['ends_at'] === 'string' ? u['ends_at'] : null, left_s: n(u['left_s'])},
     ...((s) => (s !== null && s > 0 ? {streams: s} : {}))(n(raw['streams'])),
   };
+}
+
+/** An ingest lane's row facts (src/view.sh ingest), or undefined when the view has none. */
+function toIngest(raw: unknown): IngestFacts | undefined {
+  if (!isObject(raw)) return undefined;
+  const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : 0);
+  const b = isObject(raw['buffer']) ? raw['buffer'] : {};
+  const p = raw['proposal'];
+  const e = raw['error'];
+  return {
+    source: str(raw['source']), preset: str(raw['preset']), instance: str(raw['instance']),
+    scope: str(raw['scope']), query: str(raw['query']), mode: str(raw['mode'], 'propose'),
+    stopped: raw['stopped'] === true,
+    buffer: {count: n(b['count']), size: n(b['size']), refill_below: n(b['refill_below'])},
+    today: n(raw['today']),
+    fed: arr<unknown>(raw['fed']).filter(isObject).map((f) => ({lane: str(f['lane']), id: str(f['id'])})),
+    proposal: isObject(p) ? {id: str(p['id']), title: str(p['title']), question: n(p['question'])} : null,
+    last_fetch: typeof raw['last_fetch'] === 'string' ? raw['last_fetch'] : null,
+    next_fetch: typeof raw['next_fetch'] === 'string' ? raw['next_fetch'] : null,
+    error: isObject(e) ? {text: str(e['text']), fails: n(e['fails'])} : null,
+  };
+}
+
+/** An ingest lane in MONITORING shows in its own INGESTION group (references/ingest.md). */
+function ingestSection(s: Section, pattern: string): Section {
+  return s === 'monitoring' && pattern === 'ingest' ? 'ingestion' : s;
 }
 
 /** The lane's last review (src/view.sh "review"), checked field by field; a non-object gives null. */
@@ -311,9 +337,10 @@ function toNodeRuns(n: Raw): {runs?: readonly Run[]; runs_total?: number} {
 
 function toLane(raw: unknown): Lane | null {
   if (!isObject(raw) || typeof raw['lane'] !== 'string') return null;
-  const section = str(raw['section']) as Section;
-  if (!SECTION_ORDER.includes(section)) return null;
-  const baseSection = str(raw['base_section']) as Section;
+  const rawSection = str(raw['section']) as Section;
+  if (!SECTION_ORDER.includes(rawSection)) return null;
+  const section = ingestSection(rawSection, str(raw['pattern_name']));
+  const baseSection = ingestSection(str(raw['base_section']) as Section, str(raw['pattern_name']));
   return {
     ...(SECTION_ORDER.includes(baseSection) ? {base_section: baseSection} : {}),
     ...(Array.isArray(raw['asks']) ? {asks: raw['asks'].filter(isObject).map((a) => ({node: str(a['node']), agent: str(a['agent']), text: str(a['text'])}))} : {}),
@@ -353,6 +380,8 @@ function toLane(raw: unknown): Lane | null {
     queue: toQueue(raw['queue']),
     start: toStart(raw['start']),
     ...((m) => (m ? {monitor: m} : {}))(toMonitor(raw['monitor'])),
+    ...((g) => (g ? {ingest: g} : {}))(toIngest(raw['ingest'])),
+    ...(isObject(raw['ingest_from']) ? {ingest_from: {lane: str(raw['ingest_from']['lane']), id: str(raw['ingest_from']['id'])}} : {}),
     gh: toGhFacts(raw['gh']),
     review: toReview(raw['review']),
     ...toStats(raw),

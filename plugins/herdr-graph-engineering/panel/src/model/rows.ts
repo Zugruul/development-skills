@@ -6,6 +6,7 @@ import {chainText, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_OR
 import {CHOICES_LEFT, optionLines} from './approval.js';
 import {laneReason, openRequests, refKey, requestLine, type RequestRef} from './requests.js';
 import {monitorHead, monitorSummary} from './monitor.js';
+import {errorText, ingestHead, ingestOrder, ingestSummary, scopeText} from './ingest.js';
 import {keepSeen} from './closed-message.js';
 import type {Lane, RepoFacts, Section, ViewSnapshot} from './types.js';
 
@@ -127,9 +128,9 @@ export function groupButtons(row: Extract<Row, {kind: 'header'}>, width: number,
   });
 }
 
-/** Lanes of a section start folded: DONE and CLOSED, and MONITORING (one line per monitor). */
+/** Lanes of a section start folded: DONE and CLOSED, MONITORING (one line per monitor) and INGESTION. */
 export function defaultFolded(section: Section): boolean {
-  return section === 'closed' || section === 'done' || section === 'monitoring';
+  return section === 'closed' || section === 'done' || section === 'monitoring' || section === 'ingestion';
 }
 
 export type Row =
@@ -156,7 +157,8 @@ export type Row =
   | {readonly kind: 'pr'; readonly id: string; readonly key: string; readonly label: string; readonly tone: PrTone; readonly url: string}
   | {readonly kind: 'last'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
   | {readonly kind: 'more'; readonly id: string; readonly hidden: number}
-  /** The column titles under the MONITORING header (model/monitor.ts monitorHead). */
+  /** The column titles under the MONITORING or INGESTION header (model/monitor.ts monitorHead,
+   * model/ingest.ts ingestHead), and a source group's label in INGESTION ("  github (2)"). */
   | {readonly kind: 'cols'; readonly id: string; readonly text: string}
   | {readonly kind: 'gap'; readonly id: string};
 
@@ -200,6 +202,24 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     const text = `queued: ${l.start.text}` + (l.start.error ? `; its start failed: ${l.start.error}` : '');
     wrap(text, w - 2).forEach((piece, i) => rows.push({kind: 'last', id: `L${key}${ID_SEP}start${i ? `:${i}` : ''}`, key, text: piece, first: i === 0}));
   }
+  // an ingest lane in its group (model/ingest.ts): its scope, folded or not, and its error in red
+  if (l.section === 'ingestion' && l.ingest) {
+    rows.push({kind: 'last', id: `L${key}${ID_SEP}scope`, key, text: fit(`│ ${scopeText(l)}`, w), first: true});
+    const err = errorText(l);
+    if (err) wrap(err, w - 2).forEach((p, i) => rows.push({kind: 'attention', id: `L${key}${ID_SEP}err${i ? `:${i}` : ''}`, key, text: p, first: i === 0}));
+    if (folded) return rows;
+    const g = l.ingest;
+    const leaf = (id: string, text: string): void => {
+      wrap(text, w - 2).forEach((p, i) => rows.push({kind: 'last', id: i ? `${id}:${i}` : id, key, text: p, first: i === 0}));
+    };
+    leaf(`L${key}${ID_SEP}mode`, `└ ${g.source}/${g.instance} · mode ${g.mode} · buffer ${g.buffer.count}/${g.buffer.size} (refill below ${g.buffer.refill_below}) · next fetch ${g.next_fetch ? g.next_fetch.slice(11, 16) : '-'}`);
+    for (const f of g.fed) leaf(`L${key}${ID_SEP}fed${f.lane}`, `└ fed ${f.lane} · ${f.id}`);
+    for (const r of openRequests(l)) {
+      const rid = r.ref.kind === 'question' ? String(r.ref.id) : refKey(r.ref);
+      wrap(`? ${requestLine(r)}`, w - 2).forEach((p, i) => rows.push({kind: 'question', id: `L${key}${ID_SEP}q${rid}${i ? `:${i}` : ''}`, key, text: p, first: i === 0, ref: r.ref}));
+    }
+    return rows;
+  }
   if (folded) return rows;
   // a monitor in its group (one line, model/monitor.ts): unfolded, what it watches and its last line
   if (l.section === 'monitoring' && l.monitor) {
@@ -221,6 +241,9 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   if (l.nodes.length) wrapped('chain', `L${key}${ID_SEP}chain`, chainText(l, now));
   // a monitor outside its group (NEEDS YOU, DONE): its row facts on one line
   if (l.monitor) wrapped('last', `L${key}${ID_SEP}monitor`, monitorSummary(l));
+  // an ingest lane outside its group (NEEDS YOU, DONE), and a lane an ingest lane fed
+  if (l.ingest) wrapped('last', `L${key}${ID_SEP}ingest`, ingestSummary(l));
+  if (l.ingest_from) wrapped('last', `L${key}${ID_SEP}from`, `⇠ from ${l.ingest_from.lane} · ${l.ingest_from.id}`);
   const worker = nowText(l);
   if (worker) wrapped('last', `L${key}${ID_SEP}now`, worker);
   // every open request (model/requests.ts) on its own rows, with its identity: under NEEDS YOU a
@@ -276,7 +299,8 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     // CLOSED with no lane still shows its header (keep N, [configure]) while a repository keeps a number
     const keepOnly = section === 'closed' && !lanes.length && keep !== null && !opt.filter;
     if (!lanes.length && !needs.length && !keepOnly) continue;
-    const sorted = section === 'closed' ? [...lanes].sort((a, b) => (b.closed ?? '').localeCompare(a.closed ?? '')) : lanes;
+    const sorted = section === 'closed' ? [...lanes].sort((a, b) => (b.closed ?? '').localeCompare(a.closed ?? ''))
+      : section === 'ingestion' ? ingestOrder(lanes) : lanes;
     const shown = section === 'closed' && !opt.allClosed ? sorted.slice(0, CLOSED_SHOWN) : sorted;
     const folds = shown.map((l) => (opt.flipped.has(laneKey(l)) ? !defaultFolded(section) : defaultFolded(section)));
     if (rows.length) rows.push({kind: 'gap', id: `gap-${section}`});
@@ -284,6 +308,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       collapse: folds.some((f) => !f), expand: folds.some((f) => f),
       ...(section === 'closed' ? {closed: {keep, remove: snap.lanes.some((l) => l.section === 'closed')}} : {})});
     if (section === 'monitoring') rows.push({kind: 'cols', id: 'Hmonitoring-cols', text: monitorHead(opt.width)});
+    if (section === 'ingestion') rows.push({kind: 'cols', id: 'Hingestion-cols', text: ingestHead(opt.width)});
     for (const n of needs) {
       // a grouped need (a lane's action items) is one title, folded by default; unfolded, its text
       // (the report, once) and one line per item, each with its own [send]
@@ -309,7 +334,15 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       }
       n.prompts.forEach((p, i) => rows.push({kind: 'prompt', id: `O${n.session}:${n.id}:${i}`, session: n.session, entry: n.id, index: i, text: p}));
     }
-    shown.forEach((l, i) => rows.push(...laneRows(l, folds[i] ?? defaultFolded(section), opt.width, snap.now)));
+    shown.forEach((l, i) => {
+      // INGESTION: a label before each source group, with its count
+      const src = l.ingest?.source ?? '';
+      if (section === 'ingestion' && (i === 0 || (shown[i - 1]?.ingest?.source ?? '') !== src)) {
+        const n = shown.filter((o) => (o.ingest?.source ?? '') === src).length;
+        rows.push({kind: 'cols', id: `Hingestion-g-${src}`, text: `  ${src || 'other'} (${n})`});
+      }
+      rows.push(...laneRows(l, folds[i] ?? defaultFolded(section), opt.width, snap.now));
+    });
     if (shown.length < sorted.length) rows.push({kind: 'more', id: 'more-closed', hidden: sorted.length - shown.length});
   }
   return rows;
