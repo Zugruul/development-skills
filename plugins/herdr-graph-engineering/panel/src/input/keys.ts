@@ -119,7 +119,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you; [send]: type its prompt (no Enter); an INGESTION row: start its proposal or next item now (ingest.sh start)'],
   ['x', 'dismiss a NEEDS YOU title · move a DONE lane to closed / clear a CLOSED lane · move a monitor to closed, an ingest lane too (MONITORING, INGESTION or DONE; its button [x move to closed]), after a yes'],
   ['D', 'a monitor row: open or close its data pane (the monitors\' data streams, beside this panel)'],
-  ['X K C', 'CLOSED header: [remove all], [remove some], [configure]; press twice (the first shows a red [confirm?]): the request goes to a live orchestrator, which asks you how many or the keep limit'],
+  ['X K C', 'CLOSED (bottom right): [remove all], [remove some], [configure]; press twice (the first shows a red [confirm?]): the request goes to a live orchestrator, which asks you how many or the keep limit'],
   ['S', 'stop → done: a MONITORING lane writes its final report, then moves to DONE (open questions stay); an INGESTION lane moves to DONE, its files stay; a click on its [stop] or its [S stop → done] button too'],
   ['z', 'narrow pane: the detail takes the whole pane, or gives the list back'],
   ['t', 'graph tab: the lane flow map or the time view (run bars, lane states and post-PR steps on one axis, │ now), remembered · report tab: the outline · observability tab: the timeline sub-tab'],
