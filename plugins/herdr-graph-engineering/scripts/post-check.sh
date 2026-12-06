@@ -11,7 +11,8 @@
 #     and a comment body, every reply with a #discussion_r<id> URL and its text (the lines after its
 #     "Verdict: <word>" line; a one-line "Verdict: <text>" alone, more than a verdict word: that
 #     text), and a "Reviewed at
-#     <commit>" line equal to the reviewed head; the summary holds its "Prompt for AI Agents" block;
+#     <commit>" line equal to the reviewed head; the summary holds its "Prompt for AI Agents" block, unless
+#     it is a round of no findings ("**0 findings.**" alone, references/review-summary.md);
 #   - the pull request is still at the reviewed head (headRefOid): a moved head means a new round;
 #   - review ID is COMMENTED (never APPROVED or CHANGES_REQUESTED), at the head the review node ran on,
 #     and its body equals the summary file (references/review-summary.md);
@@ -106,8 +107,9 @@ pv="$(get pr view "$pr" --json state,isDraft,headRefOid)" || die "gh: could not 
 ph="$(jq -r '.headRefOid // ""' <<<"$pv")"
 if [ -z "$ph" ]; then fail "the pull request head is unknown"
 elif [ "$ph" != "${head:-$commit}" ]; then fail "the pull request head is at $ph, not the reviewed head ${head:-$commit}: a new review round must run"; fi
-# the summary holds the fix prompt the retry gives the implementer (references/review-summary.md)
-grep -q 'Prompt for AI Agents' "$summary" || fail 'the summary has no "Prompt for AI Agents" block'
+# the summary holds the fix prompt the retry gives the implementer (references/review-summary.md);
+# a round of no findings has none: its count line is "**0 findings.**" alone
+grep -qE '^\*\*0 findings\.\*\*[[:space:]]*$' "$summary" || grep -q 'Prompt for AI Agents' "$summary" || fail 'the summary has no "Prompt for AI Agents" block'
 
 cm="$(list "$api/$num/comments")" || die "gh: could not read the review comments: $(head -1 <<<"$cm")" 1
 rep="$(printf '%s\n' ${replies[@]+"${replies[@]}"} | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)')"

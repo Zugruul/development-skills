@@ -223,6 +223,13 @@ check "a posting file of another head is refused" "POST BAD: the posting file wa
 grep -v 'Prompt for AI Agents' "$RP_TMP/summary.md" >"$RP_TMP/summary3.md"
 rpapi COMMENTED "$RP_HEAD" "$(cat "$RP_TMP/summary3.md")"
 check "a summary without its fix prompt is refused" 'POST BAD: the summary has no "Prompt for AI Agents" block' "$(rp post-check --repo "$RP_REPO" --lane pc --node review-post --review 99 --summary "$RP_TMP/summary3.md" --posting "$RP_TMP/posting2.md" --reply 7)"
+# a round of no findings: "**0 findings.**" alone, with no Prompt block (references/review-summary.md)
+printf '## Review: x\n\n**0 findings.**\n' >"$RP_TMP/summary0.md"
+# an approval, so the check runs on but records nothing
+rpapi APPROVED "$RP_HEAD" "$(cat "$RP_TMP/summary0.md")"
+out="$(rp post-check --repo "$RP_REPO" --lane pc --node review-post --review 99 --summary "$RP_TMP/summary0.md" --posting "$RP_TMP/posting2.md" --reply 7)"
+check "a summary of 0 findings: the check runs" "POST BAD: review 99 is APPROVED, not COMMENTED" "$out"
+check_absent "a summary of 0 findings needs no fix prompt" 'Prompt for AI Agents' "$out"
 # the pull request's head moved since the review: a new round (round 2, class 4)
 rpapi COMMENTED "$RP_HEAD" "$summary"
 printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true, "headRefOid": "fffffff"}}' "$RP_PR" "$RP_PR" >"$RP_TMP/gh.json"

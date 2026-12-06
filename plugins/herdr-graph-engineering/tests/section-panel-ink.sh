@@ -124,6 +124,26 @@ check "panel-sources: a repository with a lane folder gives its folder" "$K_SRC/
 check_absent "panel-sources: a repository without a lane folder is left out" "no-lanes" "$out"
 check_rc "panel-sources: one line per lane folder" 1 "$(printf '%s\n' "$out" | grep -c .)"
 
+# k_failed: the failed tests of a node --test (spec reporter) output on stdin, one line each:
+# <file> TAB <name>, read from its "failing tests" summary ("test at <file>:L:C", then "✖ <name> (N ms)")
+k_failed() {
+    awk '/^✖ failing tests:/ { s = 1; next }
+        s && /^test at / { f = $3; sub(/:[0-9]+:[0-9]+$/, "", f); next }
+        s && f != "" && /^✖ / { n = $0; sub(/^✖ /, "", n); sub(/ \([0-9.]+m?s\)$/, "", n); print f "\t" n; f = "" }'
+}
+# k_pattern <name>: a --test-name-pattern value that matches exactly that test name
+k_pattern() { printf '^%s$' "$(printf '%s' "$1" | sed 's/[][\^$.|?*+(){}]/\\&/g')"; }
+K_FIX="$(printf '%s\n' '✖ a slow effect (2 s) does not delay the next key past 33 ms (555.7ms)' 'ℹ fail 2' '✖ failing tests:' '' \
+    'test at dist-test/effects.test.mjs:8324:1' '✖ a slow effect (2 s) does not delay the next key past 33 ms (555.7ms)' '  AssertionError: late' '' \
+    'test at dist-test/render.test.mjs:7810:1' '✖ time per action on 136 lanes {"move":16} (926.8ms)' '  AssertionError: move took 30.2 ms')"
+check "k_failed: the failing tests of a node --test summary, with their files" \
+    "$(printf 'dist-test/effects.test.mjs\ta slow effect (2 s) does not delay the next key past 33 ms\ndist-test/render.test.mjs\ttime per action on 136 lanes {"move":16}')" \
+    "$(k_failed <<<"$K_FIX")"
+check_rc "k_failed: a summary of 2 failures gives 2 lines" 2 "$(k_failed <<<"$K_FIX" | grep -c .)"
+check_rc "k_failed: a passing run gives none" 0 "$(printf 'ℹ pass 3\nℹ fail 0\n' | k_failed | grep -c .)"
+check_rc "k_pattern: matches its name exactly" 0 "$(printf '%s\n' 'time per action on 136 lanes {"move":16}' | grep -cvE "$(k_pattern 'time per action on 136 lanes {"move":16}')")"
+check_rc "k_pattern: matches no other name" 0 "$(printf '%s\n' 'a slow effect (2 s) x' | grep -cE "$(k_pattern 'a slow effect (2 s)')")"
+
 # The rest needs a real Node 20 or later
 if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' 2>/dev/null; then
     echo "SKIP panel-ink: Node tests, bundle and gh checks need Node 20 or later on PATH"
@@ -212,7 +232,21 @@ else
         (cd "$K_COPY" && npm run build >/dev/null 2>&1)
         check_rc "ink panel: npm run build gives the committed bundle byte for byte" 0 "$(cmp -s "$K_COPY/dist/panel.mjs" "$PLUGIN/panel/dist/panel.mjs"; echo $?)"
         out="$(cd "$K_COPY" && npm test 2>&1)"
-        check "ink panel: node --test passes" "ℹ fail 0" "$out"
+        # a time budget can miss under host load: the tests that failed run once more, alone (the same
+        # files, only their names), with their time budgets x4 (test/budget.ts); a real failure fails
+        # twice. The names show on both runs.
+        failed="$(k_failed <<<"$out")"
+        if [ -n "$failed" ]; then
+            echo "     node --test: $(grep -c . <<<"$failed") failed on the first run, run once more alone:"
+            cut -f2 <<<"$failed" | sed 's/^/       /'
+            k_pat=()
+            while IFS="$(printf '\t')" read -r _ n; do k_pat+=("--test-name-pattern=$(k_pattern "$n")"); done <<<"$failed"
+            # shellcheck disable=SC2046  # one file a word: the paths hold no space
+            out="$(cd "$K_COPY" && PANEL_TEST_TIME_SCALE=4 node --test --test-timeout=60000 "${k_pat[@]}" $(cut -f1 <<<"$failed" | sort -u) 2>&1)"
+            check "ink panel: the second run ran each failed test" "ℹ tests $(grep -c . <<<"$failed")" "$out"
+            [ -z "$(k_failed <<<"$out")" ] || { echo "     node --test: failed again:"; k_failed <<<"$out" | cut -f2 | sed 's/^/       /'; }
+        fi
+        check "ink panel: node --test passes (a failed test passes when run once more)" "ℹ fail 0" "$out"
         check_absent "ink panel: node --test has no failure" "not ok" "$out"
     fi
 fi

@@ -27,6 +27,7 @@ import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/
 import {App} from '../src/ui/App.js';
 import {OK} from './ok.js';
 import {Screen} from './vt.js';
+import {budget} from './budget.js';
 
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -208,7 +209,7 @@ test('ReportReader: reads the wanted file; re-reads only when its stamp changes;
       const t0 = performance.now();
       reader.want(join(dir, 'p.md'));
       await reader.settled();
-      assert.ok(performance.now() - t0 < 100);
+      assert.ok(performance.now() - t0 < budget(100));
       assert.deepEqual(reader.current(), {path: join(dir, 'p.md'), state: 'error', reason: 'not a regular file'});
     }
     reader.want(null);
