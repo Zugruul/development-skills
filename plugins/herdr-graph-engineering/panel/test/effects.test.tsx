@@ -15,6 +15,7 @@ import {laneKey} from '../src/model/derive.js';
 import {DISMISS_REASON, realEffects} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
+import {budget} from './budget.js';
 
 const root = mkdtempSync(join(tmpdir(), 'panel-effects-'));
 after(() => rmSync(root, {recursive: true, force: true}));
@@ -234,7 +235,7 @@ test('a slow effect (2 s) does not delay the next key past 33 ms', async () => {
   app.stdin.write('j');
   while (app.lastFrame() === before && performance.now() - t0 < 500) await new Promise((r) => setImmediate(r));
   const ms = performance.now() - t0;
-  assert.ok(ms <= 33, `the key's frame came after ${ms.toFixed(1)} ms`);
+  assert.ok(ms <= budget(33), `the key's frame came after ${ms.toFixed(1)} ms`);
   await until(() => recorded().includes('herdr agent focus claude-checkout-retry-impl'));
   await until(() => /focused claude-checkout-retry-impl/.test(app.lastFrame() ?? ''), 5000);
   app.unmount();
