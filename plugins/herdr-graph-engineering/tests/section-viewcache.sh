@@ -72,7 +72,7 @@ mkdir -p "$VD/costs" && printf '{"schema":1,"lane":"old-b","at":"2026-12-01T00:0
 vc engine tick --repo "$VR" >/dev/null 2>&1
 check_eq "a new cost file builds it again" "closed b 2" "$(jq -r '.[] | select(.lane == "old-b") | "\(.idea) \(.costs.total.cost)"' "$VD/view.json" 2>&1)"
 vc_set old-c idea "from the cache"
-awk -F'\t' -v OFS='\t' '{ $NF = "an-older-engine"; print }' "$VD/view-closed.idx" >"$VD/idx.t" && mv "$VD/idx.t" "$VD/view-closed.idx"
+awk -F'\t' -v OFS='\t' '{ $6 = "an-older-engine"; print }' "$VD/view-closed.idx" >"$VD/idx.t" && mv "$VD/idx.t" "$VD/view-closed.idx"
 vc engine tick --repo "$VR" >/dev/null 2>&1
 check_eq "a cache an older engine wrote is built again" "closed c" "$(vc_field old-c idea "$VD/view.json")"
 lane_close_fixture vc "$VR" live-one >/dev/null

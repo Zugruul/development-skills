@@ -3151,18 +3151,24 @@ sweep_spaces() {
 
 # closed_spaces DIR WORKSPACE-LIST: "lane TAB workspace" for each workspace a closed lane of DIR
 # recorded (workspace or worktree entry, owned or released) that the list still shows, in lane
-# name order. One jq for every closed lane (read_json's cache); a stream jq cannot read (a lane
-# file of two YAML documents) takes one yq per lane, as before.
-SPACES_JQ='[(.owned // [])[] | select((.kind == "workspace" or .kind == "worktree") and (.status == "owned" or .status == "released")) | .workspace // ""] | unique | .[]'
+# name order. One jq for every closed lane (read_json's cache); a lane the closed-lane cache holds
+# unchanged gives its workspaces from the cache index, unread (src/view.sh view_cache_same, SPACES_JQ). A
+# stream jq cannot read (a lane file of two YAML documents) takes one yq per lane, as before.
 closed_spaces() {
-    local d="$1" wl="$2" f n j out ws
+    local d="$1" wl="$2" f n j out ws same paths
     ls "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
-    if out="$(for f in "$d"/closed/*.yaml; do
-            [ -f "$f" ] || continue
-            n="${f##*/}"; n="${n%.yaml}"
-            j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ] || continue
-            printf '{"n":%s,"j":%s}\n' "$(json_text "$n")" "$j"
-        done | jq -r --slurpfile w <(printf '%s' "$wl") '.n as $n | (try (.j | '"$SPACES_JQ"') catch empty)
+    # "<lane file> TAB <workspace,...>" for each cached lane, and the set of those files
+    same="$(view_cache_same "$d" spaces)"
+    paths=$'\n'"$(printf '%s\n' "$same" | cut -f1)"$'\n'
+    if out="$( { printf '%s\n' "$same" | awk -F'\t' '$1 != "" { n = $1; sub(/.*\//, "", n); sub(/\.yaml$/, "", n); print n "\t" $2 }' |
+                jq -Rc 'split("\t") | {n: .[0], s: (.[1] // "")}'
+            for f in "$d"/closed/*.yaml; do
+                [ -f "$f" ] || continue
+                case "$paths" in *$'\n'"$f"$'\n'*) continue ;; esac
+                n="${f##*/}"; n="${n%.yaml}"
+                j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ] || continue
+                printf '{"n":%s,"j":%s}\n' "$(json_text "$n")" "$j"
+            done; } | jq -rs --slurpfile w <(printf '%s' "$wl") 'sort_by(.n) | .[] | .n as $n | (if has("s") then .s | split(",")[] else (try (.j | '"$SPACES_JQ"') catch empty) end)
         | select(. != "") | select(. as $ws | any($w[0].result.workspaces[]; .workspace_id == $ws)) | [$n, .] | @tsv' 2>/dev/null)"; then
         [ -z "$out" ] || printf '%s\n' "$out"
         return 0
