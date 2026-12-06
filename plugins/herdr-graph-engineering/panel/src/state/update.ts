@@ -876,15 +876,15 @@ function rowClick(state: PanelState, target: Row, idx: number, col: number, ctx:
     if (col >= marks.stop && col < marks.stopTo) return update(next, {type: 'stopMonitor'}, ctx);
     if (col === marks.close) return update(next, {type: 'close'}, ctx);
   }
-  // the PR number of a PR row is a link: one click (plain or Ctrl) opens it, also on an unselected row
+  // the PR number of a PR row is a link: one plain click opens it, also on an unselected row
   if (target.kind === 'pr') {
     const link = prLinkCols(target.label);
     if (col >= link.from && col < link.to) return update(next, {type: 'open', url: target.url}, ctx);
   }
   // the [send] of a grouped need's line types it at once
   if (target.kind === 'prompt' && target.send && col >= SEND_COLS.from && col < SEND_COLS.to) return update(next, {type: 'activate'}, ctx);
-  // the [x] of a NEEDS YOU title dismisses that entry at once; [start], left of it, starts it
-  if (target.kind === 'title' && state.mode === 'list' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
+  // the [x] of a NEEDS YOU title dismisses that entry at once, in the list and beside or above the detail; [start], left of it, starts it
+  if (target.kind === 'title' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
   if (target.kind === 'title') {
     const len = itemButtons(target, state.pending, state.outcomes)[0]?.text.length ?? 0;
     const end = listWidth - DISMISS_MARK.length - 1;
