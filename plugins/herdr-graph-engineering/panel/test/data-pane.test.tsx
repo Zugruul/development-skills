@@ -464,6 +464,28 @@ test('a click on a stream card focuses it; a click on the focused card zooms it'
   r.unmount();
 });
 
+test('a click in the left column below a short card focuses and zooms no card (review #828)', async () => {
+  const items = Object.fromEntries(Array.from({length: 6}, (_, i) => [`item${i}`, `v${i}`]));
+  const short = historyFrom('short', {kind: 'kv', title: 'short facts', created: T0}, {t: 'kv', ts: T0, items: {a: '1', b: '2'}}, []);
+  const tall = historyFrom('tall', {kind: 'kv', title: 'tall facts', created: T0 + 1}, {t: 'kv', ts: T0, items}, []);
+  const feeds = {'/r/a/.git': new FakeFeed({lanes: [lane('mon', [short, tall])]})};
+  const r = app({columns: 140, rows: 40, feeds});
+  await sleep(50);
+  const before = frame(r);
+  const title = titleRow(before, 'short facts');
+  assert.ok(title >= 0 && (before[title] ?? '').includes('tall facts'), `the two cards sit side by side:\n${before.join('\n')}`);
+  const below = title + 5; // the short card has a title and 2 lines; the tall one 6
+  assert.ok((before[below] ?? '').includes('item'), `line ${below} is in the tall card's span:\n${before.join('\n')}`);
+  for (let n = 0; n < 2; n++) {
+    r.stdin.write(click(5, below + 1));
+    await sleep(50);
+    const now = frame(r);
+    assert.ok(now.some((l) => l.includes('short facts')), `click ${n + 1} zoomed no card:\n${now.join('\n')}`);
+    assert.deepEqual(now, before, `click ${n + 1} changed nothing:\n${now.join('\n')}`);
+  }
+  r.unmount();
+});
+
 test('the wheel scrolls the grid by whole rows, in a monitor tab and in All', async () => {
   const items = Object.fromEntries(Array.from({length: 6}, (_, i) => [`item${i}`, `v${i}`]));
   const big = (id: string, k: number): StreamHistory => historyFrom(id, {kind: 'kv', title: `${id} facts`, created: T0 + k}, {t: 'kv', ts: T0, items}, []);
