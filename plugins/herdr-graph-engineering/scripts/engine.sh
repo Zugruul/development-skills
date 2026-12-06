@@ -299,7 +299,7 @@ repo_list() {
 migrate_dir() {
     local d="$1" r="$2" f n j o fs=() verdicts v k=0 same=""
     # a closed lane the closed-lane cache holds unchanged needs no migration (src/view.sh view_cache_same)
-    [ -n "$lane" ] || same="$(view_cache_same "$d")"$'\n'
+    [ -n "$lane" ] || same="$(tick_same "$d")"$'\n'
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
         n="${f##*/}"; n="${n%.yaml}"
@@ -1502,13 +1502,23 @@ ordered() {
     done | jq -rs 'sort_by([({emergency: 0, high: 1, low: 3}[.p] // 2), .q, .n]) | .[].f'
 }
 
+# tick_same DIR [spaces]: src/view.sh view_cache_same for the folder (with spaces: its spaces form), from
+# TICK_SAME when tick_repo read it for DIR at its start (one stat of the closed lanes for the run's
+# migrate, closed-lane and workspace steps), else read now. Without spaces each file follows a newline
+# (the caller adds the last one: a command substitution drops it), for a case match
+tick_same() {
+    local s
+    if [ "${TICK_SAME_D:-}" = "$1" ]; then s="$TICK_SAME"; else s="$(view_cache_same "$1" spaces)"; fi
+    if [ "${2:-}" = spaces ]; then printf '%s\n' "$s"; else printf '\n%s\n' "$(printf '%s\n' "$s" | cut -f1)"; fi
+}
+
 # closed_unsettled DIR: each lane file in DIR/closed whose state is not closed yet (one that cannot be
 # read too), in name order. A folder holds many closed lanes: read_json's cache and one jq for them all.
 # A lane the closed-lane cache holds unchanged is closed (src/view.sh view_cache_same).
 closed_unsettled() {
     local d="$1" f n j out same=""
     ls "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
-    [ -n "$lane" ] || same="$(view_cache_same "$d")"$'\n'
+    [ -n "$lane" ] || same="$(tick_same "$d")"$'\n'
     out="$(for f in "$d"/closed/*.yaml; do
             [ -f "$f" ] || continue
             n="${f##*/}"
@@ -1625,6 +1635,9 @@ tick_repo() { # repo dir
     # repositories and runs before this one, take their share
     : "${TICK_T0:=$SECONDS}"
     {
+        # the closed lanes the closed-lane cache holds unchanged, read once for the run's later steps (tick_same)
+        TICK_SAME_D="" TICK_SAME=""
+        if [ -z "$lane" ]; then TICK_SAME="$(view_cache_same "$d" spaces)"; TICK_SAME_D="$d"; fi
         migrate_dir "$d" "$r" >/dev/null
         old_resources "$r" "$d"
         # a session monitor's watched set follows the lanes as they open and close (session-monitor.sh)
@@ -3158,7 +3171,7 @@ closed_spaces() {
     local d="$1" wl="$2" f n j out ws same paths
     ls "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
     # "<lane file> TAB <workspace,...>" for each cached lane, and the set of those files
-    same="$(view_cache_same "$d" spaces)"
+    same="$(tick_same "$d" spaces)"
     paths=$'\n'"$(printf '%s\n' "$same" | cut -f1)"$'\n'
     if out="$( { printf '%s\n' "$same" | awk -F'\t' '$1 != "" { n = $1; sub(/.*\//, "", n); sub(/\.yaml$/, "", n); print n "\t" $2 }' |
                 jq -Rc 'split("\t") | {n: .[0], s: (.[1] // "")}'
