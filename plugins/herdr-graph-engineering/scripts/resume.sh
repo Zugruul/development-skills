@@ -113,7 +113,23 @@ if [ -n "$hook" ]; then
     # every client's session start keeps the engine's timer running (one process per user)
     [ "$hook" != session-start ] || bash "$HERE/engine.sh" loop --ensure >/dev/null 2>&1
     deadline=$((SECONDS + ${HERDR_GRAPH_HOOK_WAIT:-2}))
-    if ! name="$(bash "$HERE/session.sh" find --pane "$HERDR_PANE_ID" 2>/dev/null)"; then
+    # a Herdr restart moved this orchestrator to a new pane: the one session with its name gets
+    # this pane (session_rebind), so its events reach it again
+    rebind_here() {
+        local list me s f hit=""
+        herdr_bin && list="$(hx agent list 2>/dev/null)" || return 1
+        me="$(jq -r --arg p "$HERDR_PANE_ID" '[.result.agents[]? | select(.pane_id == $p) | .name // ""][0] // ""' <<<"$list")"
+        [[ "$me" =~ ^graph(-[0-9]+)?$ ]] || return 1
+        for f in "$(session_dir)"/*.yaml; do
+            [ -f "$f" ] || continue
+            s="$(basename "$f" .yaml)"
+            [ "$(session_json "$s" | jq -r --arg s "$s" 'if (.orchestrator // "") != "" then .orchestrator else $s end')" = "$me" ] || continue
+            [ -z "$hit" ] || return 1
+            hit="$s"
+        done
+        [ -n "$hit" ] && session_rebind "$hit" "$list" | jq -e --arg p "$HERDR_PANE_ID" '.pane_id == $p' >/dev/null 2>&1 && printf '%s\n' "$hit"
+    }
+    if ! name="$(bash "$HERE/session.sh" find --pane "$HERDR_PANE_ID" 2>/dev/null)" && ! name="$(rebind_here)"; then
         # an orchestrator whose session file was never written still gets the picture
         [ "$hook" = session-start ] && herdr_bin &&
             hx agent list 2>/dev/null | jq -e --arg p "$HERDR_PANE_ID" \

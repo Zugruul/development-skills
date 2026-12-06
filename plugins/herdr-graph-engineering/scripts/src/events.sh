@@ -28,12 +28,14 @@ orchestrator_name() { # session
 
 # The live agent that is this session's orchestrator: its pane AND its name still match, so a
 # message never reaches another agent that took the name, or whatever runs in the pane now.
+# No agent there: a Herdr restart moved it, and session_rebind records its pane by name.
 orchestrator_agent() { # session -> the agent's JSON
     local pane name list
     pane="$(session_json "$1" | jq -r '.pane // ""')" name="$(orchestrator_name "$1")"
     [ -n "$pane" ] && herdr_bin || return 1
     list="$(hx agent list 2>/dev/null)" || return 1
-    jq -ce --arg p "$pane" --arg n "$name" '[.result.agents[]? | select(.pane_id == $p and .name == $n)][0] // empty' <<<"$list" 2>/dev/null
+    jq -ce --arg p "$pane" --arg n "$name" '[.result.agents[]? | select(.pane_id == $p and .name == $n)][0] // empty' <<<"$list" 2>/dev/null ||
+        session_rebind "$1" "$list"
 }
 
 state_read() { # session
