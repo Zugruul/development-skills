@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # section-shortcut.sh -- sourced by run-tests.sh; do not run standalone.
-# The panel shortcut (install-keys.sh prints, and with --write appends, PREFIX then Alt+G bound
-# to the toggle action) and a robust toggle: the panel is found by the pane the plugin opened,
+# The panel shortcuts (install-keys.sh prints, and with --write appends, PREFIX then Alt+G bound
+# to the toggle action and PREFIX then Alt+D bound to the data-toggle action) and a robust toggle: the panel is found by the pane the plugin opened,
 # not only by its terminal title, a pane closed outside the plugin is forgotten, a tab never
 # gets a second panel, and a failed open is shown to the user.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
@@ -94,14 +94,14 @@ printf '[[keys.command]]\nkey = "prefix+t"\ntype = "plugin_action"\ncommand = "h
 cp "$CFG" "$K_TMP/orig.toml"
 out="$(kg install-keys --write 2>&1)"
 check "a toggle already bound to another key is reported" "ALREADY BOUND prefix+t" "$out"
-check "and left alone" "same" "$(cmp -s "$CFG" "$K_TMP/orig.toml" && echo same || echo differs)"
+check "and left alone" "prefix+t my panel 1" "$(yq -p=toml -o=json '.' "$CFG" | jq -r '"\(.keys.command[0].key) \(.keys.command[0].description) \([.keys.command[] | select(.command == "herdr-graph-engineering.graph.toggle")] | length)"')"
 
 printf '[keys]\ngoto = "prefix+alt+g"\n' >"$CFG"
 cp "$CFG" "$K_TMP/orig.toml"
 out="$(kg install-keys --write 2>&1)"
 check_rc "a key taken by something else is refused" 1 "$?"
 check "it names the clash" "prefix+alt+g is already used" "$out"
-check "the config is untouched" "same" "$(cmp -s "$CFG" "$K_TMP/orig.toml" && echo same || echo differs)"
+check "the clashing key is not bound to the toggle" "goto prefix+alt+g, toggle 0" "$(yq -p=toml -o=json '.' "$CFG" | jq -r '"goto \(.keys.goto), toggle \([.keys.command[]? | select(.command == "herdr-graph-engineering.graph.toggle")] | length)"')"
 
 printf '[ui]\nmouse_capture = true\n' >"$CFG"
 cp "$CFG" "$K_TMP/orig.toml"
@@ -157,7 +157,82 @@ check_rc "an empty description is not doubled" 1 "$?"
 check "it says to edit it by hand" "by hand" "$out"
 check "and changes nothing" "same" "$(cmp -s "$CFG" "$K_TMP/orig.toml" && echo same || echo differs)"
 
+echo "== shortcut: the data pane key (PREFIX then Alt+D) =="
+DACT="herdr-graph-engineering.graph.data-toggle"
+check "the data key is the manifest's data-toggle action" "$DACT" "$(jq -r '.id + "." + ([.actions[] | select(.id == "data-toggle")][0].id)' <<<"$mj")"
+# both keys missing
+rm -rf "$K_TMP/herdr" && mkdir -p "$K_TMP/herdr"
+kst '{}'
+out="$(kg install-keys 2>&1)"
+check "it prints the data binding" 'key = "prefix+alt+d"' "$out"
+check "bound to the data-toggle action" "command = \"$DACT\"" "$out"
+check "with the label Herdr lists" 'description = "Graph: toggle data pane"' "$out"
+out="$(kg install-keys --check 2>&1)"
+check_rc "--check fails with both keys missing" 1 "$?"
+check "it reports the panel key missing" "KEYS MISSING prefix+alt+g" "$out"
+check "it reports the data key missing" "KEYS MISSING prefix+alt+d -> $DACT" "$out"
+check "one KEYS line per binding" "2" "$(grep -c '^KEYS ' <<<"$out")"
+check "and gives the command that adds them" "install-keys.sh --write" "$out"
+out="$(kg install-keys --write 2>&1)"
+check "--write writes the data binding" "KEYS WRITTEN prefix+alt+d" "$out"
+check "and the panel binding" "KEYS WRITTEN prefix+alt+g" "$out"
+check "the data binding carries its label" "prefix+alt+d Graph: toggle data pane" "$(yq -p=toml -o=json '.' "$CFG" | jq -r --arg a "$DACT" '.keys.command[] | select(.command == $a) | "\(.key) \(.description)"')"
+out="$(kg install-keys --check 2>&1)"
+check_rc "--check passes with both written" 0 "$?"
+check "KEYS OK for the data key" "KEYS OK prefix+alt+d -> $DACT" "$out"
+check "KEYS OK for the panel key" "KEYS OK prefix+alt+g" "$out"
+
+# one present: the panel key bound and labeled, the data key missing
+printf '[[keys.command]]\nkey = "prefix+alt+g"\ntype = "plugin_action"\ncommand = "herdr-graph-engineering.graph.toggle"\ndescription = "Graph: toggle panel"\n' >"$CFG"
+out="$(kg install-keys --check 2>&1)"
+check_rc "--check fails with the data key missing" 1 "$?"
+check "the panel key is OK" "KEYS OK prefix+alt+g" "$out"
+check "the data key is missing" "KEYS MISSING prefix+alt+d" "$out"
+out="$(kg install-keys --write 2>&1)"
+check "--write keeps the panel binding" "ALREADY BOUND prefix+alt+g" "$out"
+check "and adds the data binding" "KEYS WRITTEN prefix+alt+d" "$out"
+check "the panel binding is not doubled" "1 1" "$(yq -p=toml -o=json '.' "$CFG" | jq -r --arg a "$DACT" '"\([.keys.command[] | select(.command == "herdr-graph-engineering.graph.toggle")] | length) \([.keys.command[] | select(.command == $a)] | length)"')"
+
+# both present (as a config with the data key added by hand)
+rm -rf "$K_TMP/herdr" && mkdir -p "$K_TMP/herdr"
+printf '[keys]\nprefix = "ctrl+b"\n\n[[keys.command]]\nkey = "prefix+alt+g"\ntype = "plugin_action"\ncommand = "herdr-graph-engineering.graph.toggle"\ndescription = "Graph: toggle panel"\n\n[[keys.command]]\nkey = "prefix+alt+d"\ntype = "plugin_action"\ncommand = "%s"\ndescription = "my data"\n' "$DACT" >"$CFG"
+cp "$CFG" "$K_TMP/orig.toml"
+out="$(kg install-keys --check 2>&1)"
+check_rc "--check passes with both keys present" 0 "$?"
+check "KEYS OK for the hand-made data binding" "KEYS OK prefix+alt+d" "$out"
+out="$(kg install-keys --write 2>&1)"
+check "--write reports the data key bound" "ALREADY BOUND prefix+alt+d" "$out"
+check "and changes nothing" "same" "$(cmp -s "$CFG" "$K_TMP/orig.toml" && echo same || echo differs)"
+check "no backup" "0" "$(find "$K_TMP/herdr" -name 'config.toml.bak.*' | wc -l | tr -d ' ')"
+
+# the data key used by another action
+printf '[[keys.command]]\nkey = "prefix+alt+g"\ntype = "plugin_action"\ncommand = "herdr-graph-engineering.graph.toggle"\ndescription = "Graph: toggle panel"\n\n[[keys.command]]\nkey = "prefix+alt+d"\ntype = "plugin_action"\ncommand = "other.thing"\ndescription = "other"\n' >"$CFG"
+cp "$CFG" "$K_TMP/orig.toml"
+out="$(kg install-keys --check 2>&1)"
+check_rc "--check fails when the data key is used by another action" 1 "$?"
+check "the data key is missing" "KEYS MISSING prefix+alt+d" "$out"
+check "the Fix line names the clash" "prefix+alt+d is already used (by keys.command other.thing)" "$out"
+out="$(kg install-keys --write 2>&1)"
+check_rc "--write refuses the data key used by another action" 1 "$?"
+check "it names the clash" "prefix+alt+d is already used" "$out"
+check "the config is untouched" "same" "$(cmp -s "$CFG" "$K_TMP/orig.toml" && echo same || echo differs)"
+
+# an unlabeled data binding
+printf '[[keys.command]]\nkey = "prefix+alt+g"\ntype = "plugin_action"\ncommand = "herdr-graph-engineering.graph.toggle"\ndescription = "my panel"\n\n[[keys.command]]\nkey = "prefix+alt+d"\ntype = "plugin_action"\ncommand = "%s"\n' "$DACT" >"$CFG"
+out="$(kg install-keys --check 2>&1)"
+check_rc "--check fails on an unlabeled data binding" 1 "$?"
+check "it reports it" "KEYS UNLABELED prefix+alt+d" "$out"
+check "the panel key stays OK" "KEYS OK prefix+alt+g" "$out"
+out="$(kg install-keys --write 2>&1)"
+check "--write labels the data binding" "KEYS LABELED prefix+alt+d" "$out"
+check "with its own label, the panel label kept" "my panel|Graph: toggle data pane" "$(yq -p=toml -o=json '.' "$CFG" | jq -r '[.keys.command[].description] | join("|")')"
+check "then --check passes" "KEYS OK prefix+alt+d" "$(kg install-keys --check 2>&1)"
+
 echo "== shortcut: the docs =="
 check "README documents --check" "install-keys.sh --check" "$(plugin_docs)"
 check "the orchestrate start check runs it" 'install-keys.sh" --check' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
+check "README documents the data pane key" "PREFIX then Alt+D" "$(cat "$PLUGIN/README.md")"
+check "the panel README lists the data pane key" "PREFIX then Alt+D" "$(cat "$PLUGIN/panel/README.md")"
+check "the panel README lists the panel key" "PREFIX then Alt+G" "$(cat "$PLUGIN/panel/README.md")"
+check "the orchestrate start check covers both keys" "Alt+D" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN/references/running.md")"
 rm -rf "$K_TMP"
