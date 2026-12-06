@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# section-viewcache.sh -- sourced by run-tests.sh; do not run standalone.
+# The closed-lane cache of the view (src/view.sh, engine.sh write_view): a tick builds only the open
+# lanes and the closed lanes whose entry changed; every other closed lane's entry comes from
+# <lane folder>/view-closed.json (and its slim form from view-closed-slim.json), so a folder of many
+# closed lanes does not make each tick, lane-scoped or full, rebuild them all. A closed lane is built
+# again when its lane file or its cost file changes, when it closes or is removed, when the engine
+# code changes, and when the stats window moves past a lane with history in it.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+VC_TMP="$(mktemp -d)"
+SC="$PLUGIN/scripts"
+VR="$VC_TMP/repo"
+git init -q -b main "$VR" && git -C "$VR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+VC_CLOCK="$(date +%s)"
+vc() { local s="$1"; shift; (cd "$VR" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$VC_TMP" HERDR_ENV=1 NO_COLOR=1 \
+    XDG_CONFIG_HOME="$VC_TMP/config" XDG_STATE_HOME="$VC_TMP/state" HERDR_GRAPH_CLOCK="${VC_AT:-$VC_CLOCK}" bash "$SC/$s.sh" "$@"); }
+printf '{"agents":{},"workspaces":[{"workspace_id":"w1","worktree":{"repo_root":"%s"}}]}' "$VR" >"$VC_TMP/state.json"
+VD="$(git -C "$VR" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
+# vc_set LANE FIELD VALUE: the cached entry of a closed lane, in both cache files, changed by hand: a
+# value only the cache holds shows whether the next tick took the entry from it
+vc_set() {
+    local f="$VD/closed/$1.yaml" x
+    for x in view-closed.json view-closed-slim.json; do
+        jq -c --arg f "$f" --arg k "$2" --arg v "$3" 'if has($f) then .[$f][$k] = $v else error("no entry for \($f)") end' "$VD/$x" >"$VD/$x.t" && mv "$VD/$x.t" "$VD/$x"
+    done
+}
+vc_field() { jq -r --arg l "$1" --arg k "$2" '[.[] | select(.lane == $l) | .[$k]] | if length == 1 then .[0] else "entries: \(length)" end' "$3" 2>&1; }
+
+echo "== viewcache: a tick caches the closed lanes =="
+vc lane new --repo "$VR" --lane live-one --pattern investigate --idea "open one" >/dev/null
+for x in a b c; do
+    vc lane new --repo "$VR" --lane "old-$x" --pattern investigate --idea "closed $x" >/dev/null
+    lane_close_fixture vc "$VR" "old-$x" >/dev/null
+done
+vc engine tick --repo "$VR" >/dev/null 2>&1
+check_eq "the cache holds the 3 closed lanes, no open one" "old-a old-b old-c" \
+    "$(jq -r '[keys[] | sub(".*/"; "") | sub("\\.yaml$"; "")] | join(" ")' "$VD/view-closed.json" 2>&1)"
+check_eq "the slim cache holds the same 3, as slim entries" "3 true" \
+    "$(jq -r '"\(length) \([.[] | .slim == true] | all)"' "$VD/view-closed-slim.json" 2>&1)"
+check_eq "its index: one line per cached lane" "3" "$(wc -l <"$VD/view-closed.idx" | tr -d ' ')"
+check_eq "view.json has all 4 lanes" "live-one old-a old-b old-c" "$(jq -r '[.[].lane] | sort | join(" ")' "$VD/view.json" 2>&1)"
+
+echo "== viewcache: the cache changes nothing in view.json or view-panel.json =="
+vc engine tick --repo "$VR" >/dev/null 2>&1
+cached_v="$(jq -cS 'sort_by(.lane)' "$VD/view.json" 2>&1)" cached_p="$(jq -cS 'sort_by(.lane)' "$VD/view-panel.json" 2>&1)"
+rm -f "$VD/view-closed.json" "$VD/view-closed-slim.json" "$VD/view-closed.idx"
+vc engine tick --repo "$VR" >/dev/null 2>&1
+check_eq "view.json from the cache is the one built in full" "$(jq -cS 'sort_by(.lane)' "$VD/view.json" 2>&1)" "$cached_v"
+check_eq "view-panel.json from the cache is the one built in full" "$(jq -cS 'sort_by(.lane)' "$VD/view-panel.json" 2>&1)" "$cached_p"
+check_eq "a cached closed entry has the live orchestrators and closed-keep of a fresh one" "true true" \
+    "$(jq -r '.[] | select(.lane == "old-a") | "\(has("orchestrators")) \(has("closed_keep"))"' "$VD/view.json" 2>&1)"
+
+echo "== viewcache: an unchanged closed lane comes from the cache =="
+vc_set old-a idea "from the cache"
+vc engine tick --repo "$VR" >/dev/null 2>&1
+check_eq "a full tick takes it from the cache (view.json)" "from the cache" "$(vc_field old-a idea "$VD/view.json")"
+check_eq "a full tick takes it from the cache (view-panel.json)" "from the cache" "$(vc_field old-a idea "$VD/view-panel.json")"
+vc engine tick --repo "$VR" --lane live-one >/dev/null 2>&1
+check_eq "a lane-scoped tick takes it from the cache too" "from the cache" "$(vc_field old-a idea "$VD/view.json")"
+check_eq "a lane-scoped tick keeps every lane in view.json" "live-one old-a old-b old-c" "$(jq -r '[.[].lane] | sort | join(" ")' "$VD/view.json" 2>&1)"
+check_eq "a lane-scoped tick keeps every lane in view-panel.json" "live-one old-a old-b old-c" "$(jq -r '[.[].lane] | sort | join(" ")' "$VD/view-panel.json" 2>&1)"
+check_eq "the open lane is built in full, never cached" "open one" "$(vc_field live-one idea "$VD/view.json")"
+
+echo "== viewcache: what builds a closed lane again =="
+yq -i '.idea = "changed in its file"' "$VD/closed/old-a.yaml"
+vc engine tick --repo "$VR" --lane live-one >/dev/null 2>&1
+check_eq "a changed lane file builds it again" "changed in its file" "$(vc_field old-a idea "$VD/view.json")"
+check_eq "the slim cache has the new entry too" "changed in its file" "$(vc_field old-a idea "$VD/view-panel.json")"
+vc_set old-b idea "from the cache"
+mkdir -p "$VD/costs" && printf '{"schema":1,"lane":"old-b","at":"2026-12-01T00:00:00Z","until":null,"total":{"cost":2}}\n' >"$VD/costs/old-b.json"
+vc engine tick --repo "$VR" >/dev/null 2>&1
+check_eq "a new cost file builds it again" "closed b 2" "$(jq -r '.[] | select(.lane == "old-b") | "\(.idea) \(.costs.total.cost)"' "$VD/view.json" 2>&1)"
+vc_set old-c idea "from the cache"
+awk -F'\t' -v OFS='\t' '{ $NF = "an-older-engine"; print }' "$VD/view-closed.idx" >"$VD/idx.t" && mv "$VD/idx.t" "$VD/view-closed.idx"
+vc engine tick --repo "$VR" >/dev/null 2>&1
+check_eq "a cache an older engine wrote is built again" "closed c" "$(vc_field old-c idea "$VD/view.json")"
+lane_close_fixture vc "$VR" live-one >/dev/null
+vc engine tick --repo "$VR" --lane live-one >/dev/null 2>&1
+check_eq "a lane that closes is closed in view.json" "closed" "$(vc_field live-one section "$VD/view.json")"
+check_eq "and enters the cache" "4" "$(jq -r 'length' "$VD/view-closed.json" 2>&1)"
+rm -f "$VD/closed/old-b.yaml"
+vc engine tick --repo "$VR" >/dev/null 2>&1
+check_eq "a removed closed lane leaves view.json" "live-one old-a old-c" "$(jq -r '[.[].lane] | sort | join(" ")' "$VD/view.json" 2>&1)"
+check_eq "and the cache" "false" "$(jq -r --arg f "$VD/closed/old-b.yaml" 'has($f)' "$VD/view-closed.json" 2>&1)"
+check_eq "and view-panel.json" "live-one old-a old-c" "$(jq -r '[.[].lane] | sort | join(" ")' "$VD/view-panel.json" 2>&1)"
+
+echo "== viewcache: the stats window =="
+# the next hour: old-a's history is inside the 12-hour window, so its entry is built again
+vc_set old-a idea "from the cache"
+VC_AT=$((VC_CLOCK + 3600)) vc engine tick --repo "$VR" >/dev/null 2>&1
+check_eq "a lane with history in the window is built again when the hour moves" "changed in its file" "$(vc_field old-a idea "$VD/view.json")"
+# two days later every lane is quiet (no history in the window, none today): the next hour keeps them
+VC_AT=$((VC_CLOCK + 172800)) vc engine tick --repo "$VR" >/dev/null 2>&1
+vc_set old-a idea "from the cache"
+VC_AT=$((VC_CLOCK + 172800 + 3600)) vc engine tick --repo "$VR" >/dev/null 2>&1
+check_eq "a quiet lane stays cached when the hour moves" "from the cache" "$(vc_field old-a idea "$VD/view.json")"
+check_eq "its stats window is the new hour's" "true" \
+    "$(jq -r --argjson t $((VC_CLOCK + 172800 + 3600)) '.[] | select(.lane == "old-a") | .stats_window | .hour_start <= $t and $t - .hour_start < 3600 and .hours == 12' "$VD/view.json" 2>&1)"
+check_eq "its stats window in view-panel.json is the new one too" "$(jq -c '.[] | select(.lane == "old-c") | .stats_window' "$VD/view.json" 2>&1)" \
+    "$(jq -c '.[] | select(.lane == "old-a") | .stats_window' "$VD/view-panel.json" 2>&1)"
+
+echo "== viewcache: the tick's skip check =="
+# skip_init: a new cache file written after the stamp is the tick's own output, not a change
+check_eq "skip_init: a new closed-lane cache alone is no change" "1" \
+    "$( (cd "$VR" && XDG_STATE_HOME="$VC_TMP/state" XDG_CONFIG_HOME="$VC_TMP/config" bash -c 'source "$1"; skip_init "$2"; sleep 1; touch "$2/view-closed.json" "$2/view-closed-slim.json" "$2/view-closed.idx"; skip_init "$2"; printf %s "$SKIP_SAME"' _ "$SC/src/tickskip.sh" "$VD") 2>&1)"
+
+rm -rf "${VC_TMP:?}"
