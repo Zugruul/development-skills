@@ -39,5 +39,41 @@ if [ "${1:-}" = --data ] && [ "${HERDR_PLUGIN_ENTRYPOINT_ID:-}" = data-popup ]; 
     sd="${HERDR_PLUGIN_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/herdr/plugins/herdr-graph-engineering.graph}"
     mkdir -p "$sd" 2>/dev/null && printf '%s\n' "$$" >"$sd/data-popup.pid"
 fi
+# The crash log ($XDG_STATE_HOME/herdr-graph/panel-crash.log, the file the panel writes its own
+# uncaught errors to): a non-zero node exit and the last 50 lines of its stderr. exec keeps the pid,
+# so the launcher cannot wait for node: the panel writes its exit code to HERDR_GRAPH_PANEL_STATUS,
+# and the stderr reader below logs once node's stderr closes. No status but some stderr (node killed
+# before it could write one) is logged as "exit unknown". Past 256 KiB the log moves to .1.
+crash_dir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
+crash_log="$crash_dir/panel-crash.log"
+crash_tmp=""
+if mkdir -p "$crash_dir" 2>/dev/null; then
+    crash_tmp="$(mktemp -d "$crash_dir/panel-ink.XXXXXX" 2>/dev/null)" || crash_tmp=""
+fi
+record_crash() { # stdin: node's stderr; passes it on, then logs a non-zero exit
+    trap '' HUP INT TERM # the pane closing must not stop the entry being written
+    local line rc entry size
+    while IFS= read -r line || [ -n "$line" ]; do
+        printf '%s\n' "$line" >&2 2>/dev/null
+        printf '%s\n' "$line" >>"$crash_tmp/stderr"
+    done
+    rc="$(head -n 1 "$crash_tmp/status" 2>/dev/null)"
+    if [ "${rc:-0}" != 0 ] || { [ -z "$rc" ] && [ -s "$crash_tmp/stderr" ]; }; then
+        entry="$(printf '=== %s panel-ink.sh: node exit %s pid %s mode %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${rc:-unknown}" "$$" "${mode_name}"
+            printf 'last 50 lines of stderr:\n'
+            tail -n 50 "$crash_tmp/stderr" 2>/dev/null)"
+        size="$(wc -c <"$crash_log" 2>/dev/null | tr -d ' ')"
+        [ "$(( ${size:-0} + ${#entry} ))" -le 262144 ] || mv -f "$crash_log" "$crash_log.1" 2>/dev/null
+        printf '%s\n\n' "$entry" >>"$crash_log" 2>/dev/null
+    fi
+    rm -rf "${crash_tmp:?}"
+}
+mode_name=panel
+[ "${1:-}" != --data ] || mode_name=data
+if [ -n "$crash_tmp" ]; then
+    export HERDR_GRAPH_PANEL_STATUS="$crash_tmp/status"
+    # shellcheck disable=SC2086  # the flags split on purpose
+    exec node $node_opts "$bundle" ${mode[@]+"${mode[@]}"} 2> >(record_crash)
+fi
 # shellcheck disable=SC2086  # the flags split on purpose
 exec node $node_opts "$bundle" ${mode[@]+"${mode[@]}"}
