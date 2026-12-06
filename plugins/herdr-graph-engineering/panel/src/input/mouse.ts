@@ -7,7 +7,10 @@ import type {Intent} from '../state/intent.js';
 export const MOUSE_ON = '\x1b[?1000h\x1b[?1003h\x1b[?1006h';
 export const MOUSE_OFF = '\x1b[?1003l\x1b[?1000l\x1b[?1006l';
 
-const REPORT = /\x1b?\[<(\d+);(\d+);(\d+)([mM])/g;
+/** True when Ink's input is SGR mouse reports (Ink drops the ESC): the mouse handler reads them, never a key handler. */
+export const isMouseReport = (input: string): boolean => /^\[<\d+;\d+;\d+[mM]/.test(input);
+
+const REPORT =/\x1b?\[<(\d+);(\d+);(\d+)([mM])/g;
 
 /**
  * Every intent in one chunk of stdin. `top` is the screen line of the list's first

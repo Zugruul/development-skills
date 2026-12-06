@@ -96,7 +96,25 @@ export function laneHeader(l: LaneData): string {
 
 /** The tab rows: tabs packed onto as many rows as the width needs, never split; a tab wider than the width is cut alone on its row. */
 export function tabBar(tabs: readonly string[], active: string, lanes: readonly LaneData[], width: number): Line[] {
+  return tabLayout(tabs, active, lanes, width).rows;
+}
+
+/** Where a tab sits on the tab rows: its row (0-based) and its columns [from, to), 0-based. */
+export interface TabHit {
+  readonly tab: string;
+  readonly row: number;
+  readonly from: number;
+  readonly to: number;
+}
+
+/** The tab under a 0-based tab row and column (a click), or null between tabs and past the last one. */
+export function tabAt(tabs: readonly string[], active: string, lanes: readonly LaneData[], width: number, row: number, col: number): string | null {
+  return tabLayout(tabs, active, lanes, width).hits.find((h) => h.row === row && col >= h.from && col < h.to)?.tab ?? null;
+}
+
+function tabLayout(tabs: readonly string[], active: string, lanes: readonly LaneData[], width: number): {rows: Line[]; hits: TabHit[]} {
   const rows: Line[] = [];
+  const hits: TabHit[] = [];
   let row: Seg[] = [];
   for (const t of tabs) {
     const lane = lanes.find((l) => l.lane === t);
@@ -104,10 +122,12 @@ export function tabBar(tabs: readonly string[], active: string, lanes: readonly 
     const tab: Seg = t === active ? {text: `[${name}]`, color: 'cyan', bold: true} : seg(` ${name} `, lane?.closed || lane?.gone ? 'dim' : 'grey');
     if (row.length && lineWidth(row) + 1 + tab.text.length > width) { rows.push(row); row = []; }
     if (row.length) row.push(seg(' '));
+    const from = lineWidth(row);
+    hits.push({tab: t, row: rows.length, from, to: Math.min(width, from + tab.text.length)});
     row.push(tab);
   }
   if (row.length) rows.push(row);
-  return rows.map((r) => cutLine(r, width));
+  return {rows: rows.map((r) => cutLine(r, width)), hits};
 }
 
 const LEVEL_COLOR: Readonly<Record<string, ColorName>> = {error: 'red', fatal: 'red', warn: 'amber', warning: 'amber', info: 'fg', debug: 'grey', trace: 'grey'};
@@ -271,6 +291,55 @@ export function rowScroll(grid: GridView, focus: number, current: number, height
   return top;
 }
 
+/**
+ * The first body line after `notches` wheel notches (+ down, - up) from `current`: by whole rows, as
+ * the keys scroll; never past the last row start that fills the body.
+ */
+export function wheelScroll(grid: GridView, current: number, height: number, notches: number): number {
+  const rows = grid.rows.length ? grid.rows : [0];
+  const maxTop = rows.filter((r) => r <= Math.max(0, grid.lines.length - height)).at(-1) ?? 0;
+  const last = Math.max(0, rows.indexOf(maxTop));
+  const at = Math.max(0, rows.filter((r) => r <= current).length - 1);
+  return rows[Math.max(0, Math.min(last, at + notches))] ?? 0;
+}
+
+/**
+ * The stream to focus so `rowScroll` keeps the body at `top`: the focused one when it is in view, else
+ * the first one that starts at or below `top` and ends in view, else the first one that starts there.
+ */
+export function focusInView(grid: GridView, focus: number, top: number, height: number): number {
+  const inView = (sp: readonly [number, number] | undefined): boolean => sp !== undefined && sp[0] >= top && sp[1] < top + height;
+  if (inView(grid.spans[focus])) return focus;
+  const fits = grid.spans.findIndex(inView);
+  if (fits >= 0) return fits;
+  const starts = grid.spans.findIndex((sp) => sp !== undefined && sp[0] >= top);
+  return starts >= 0 ? starts : focus;
+}
+
+/** The stream whose card is under a grid line and a 0-based column (a click), or -1. */
+export function cardAt(grid: GridView, line: number, col: number, width: number): number {
+  if (gridCols(width) === 1) return grid.spans.findIndex((sp) => sp !== undefined && line >= sp[0] && line <= sp[1]);
+  // two columns: the column from `col` first, then that column's card of the clicked row; the cards of
+  // one row share their first line, the left one first, and each keeps its own height (gridLines)
+  const colW = Math.floor((width - 2) / 2);
+  const k = col < colW ? 0 : col >= colW + 2 ? 1 : -1;
+  if (k < 0) return -1;
+  const start = Math.max(-1, ...grid.spans.map((sp) => (sp !== undefined && sp[0] <= line ? sp[0] : -1)));
+  if (start < 0) return -1;
+  const i = grid.spans.flatMap((sp, j) => (sp !== undefined && sp[0] === start ? [j] : []))[k];
+  const sp = i === undefined ? undefined : grid.spans[i];
+  return sp !== undefined && line <= sp[1] ? (i as number) : -1;
+}
+
+/** The zoomed body's first line and its last possible first line (the wheel and g G move between them). */
+export function zoomWindow(x: Shown, v: DataViewState, nowMs: number, width: number, height: number): {first: number; max: number} {
+  const h = x.stream;
+  const room = Math.max(1, height - 2);
+  const all = streamBody(h, v, nowMs, width - 2, room, true);
+  const max = Math.max(0, all.length - room);
+  return {first: v.follow && (h.kind === 'log' || h.kind === 'trace') ? max : Math.min(v.rowScroll, max), max};
+}
+
 /** A copy of the lanes whose histories no later record changes (pause: the reader changes them in place). */
 export function freezeLanes(lanes: readonly LaneData[]): LaneData[] {
   const copyMap = <T,>(m: Map<string, T[]>): Map<string, T[]> => new Map([...m].map(([k, v]) => [k, v.map((x) => (typeof x === 'object' && x !== null ? {...x} : x))]));
@@ -349,6 +418,8 @@ export const DATA_KEYS: readonly (readonly [string, string])[] = [
   ['/ L F', 'log: filter text, lowest level, follow on or off'],
   ['g G', 'zoomed log or table: first or last row'],
   ['D x', 'close the pane'],
+  ['click', 'a tab: show it; a stream: focus it, then zoom it'],
+  ['wheel', 'scroll the grid by rows, a zoomed log or table by lines'],
   ['?', 'this help'],
 ];
 
