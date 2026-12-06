@@ -318,10 +318,17 @@ export function focusInView(grid: GridView, focus: number, top: number, height: 
 
 /** The stream whose card is under a grid line and a 0-based column (a click), or -1. */
 export function cardAt(grid: GridView, line: number, col: number, width: number): number {
-  const under = grid.spans.flatMap((sp, i) => (sp !== undefined && line >= sp[0] && line <= sp[1] ? [i] : []));
-  if (under.length < 2) return under[0] ?? -1;
+  if (gridCols(width) === 1) return grid.spans.findIndex((sp) => sp !== undefined && line >= sp[0] && line <= sp[1]);
+  // two columns: the column from `col` first, then that column's card of the clicked row; the cards of
+  // one row share their first line, the left one first, and each keeps its own height (gridLines)
   const colW = Math.floor((width - 2) / 2);
-  return col < colW ? (under[0] as number) : col >= colW + 2 ? (under[1] as number) : -1;
+  const k = col < colW ? 0 : col >= colW + 2 ? 1 : -1;
+  if (k < 0) return -1;
+  const start = Math.max(-1, ...grid.spans.map((sp) => (sp !== undefined && sp[0] <= line ? sp[0] : -1)));
+  if (start < 0) return -1;
+  const i = grid.spans.flatMap((sp, j) => (sp !== undefined && sp[0] === start ? [j] : []))[k];
+  const sp = i === undefined ? undefined : grid.spans[i];
+  return sp !== undefined && line <= sp[1] ? (i as number) : -1;
 }
 
 /** The zoomed body's first line and its last possible first line (the wheel and g G move between them). */
