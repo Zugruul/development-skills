@@ -66,6 +66,46 @@ out="$(env PATH="$K_TMP/nonode" "$K_TMP/nonode/bash" "$K_PLUG/scripts/panel-ink.
 check "launcher: no node gives a clear error" "graph panel: Node 20 or later needed (no node on PATH)" "$out"
 check "launcher: no node exits 1" "rc=1" "$out"
 
+# the crash log: a non-zero node exit and the last 50 lines of its stderr go to
+# $XDG_STATE_HOME/herdr-graph/panel-crash.log; the panel writes its exit status to HERDR_GRAPH_PANEL_STATUS
+cat >"$K_TMP/bin/node" <<'EON'
+#!/usr/bin/env bash
+if [ "${1:-}" = "--version" ]; then echo "${NODE_STUB_VERSION:-v20.11.0}"; exit 0; fi
+echo "ink-panel $*"
+rc="${NODE_STUB_RC:-0}"
+if [ "$rc" != 0 ]; then
+    for i in $(seq 1 60); do echo "stderr line $i" >&2; done
+fi
+[ -z "${HERDR_GRAPH_PANEL_STATUS:-}" ] || printf '%s\n' "$rc" >"$HERDR_GRAPH_PANEL_STATUS"
+exit "$rc"
+EON
+K_STATE="$K_TMP/state"
+K_LOG="$K_STATE/herdr-graph/panel-crash.log"
+out="$(kl XDG_STATE_HOME="$K_STATE")"
+check "launcher: a clean exit writes no crash log" "rc=0" "$out"
+check_rc "launcher: no crash log after exit 0" 1 "$([ -e "$K_LOG" ] && echo 0 || echo 1)"
+out="$(kl XDG_STATE_HOME="$K_STATE" NODE_STUB_RC=3)"
+check "launcher: the node exit code comes back" "rc=3" "$out"
+check "launcher: stderr still reaches the pane" "stderr line 60" "$out"
+check "launcher: exec keeps the launcher's pid for node" "exec node" "$(cat "$PLUGIN/scripts/panel-ink.sh")"
+log="$(cat "$K_LOG" 2>/dev/null)"
+check "launcher: a non-zero exit is logged" "panel-ink.sh: node exit 3" "$log"
+check "launcher: the log entry names the mode" "mode panel" "$log"
+check "launcher: the log holds the last stderr line" "stderr line 60" "$log"
+check "launcher: the log holds the 50th line from the end" "stderr line 11" "$log"
+check_rc "launcher: the log keeps only the last 50 lines" 50 "$(grep -c "^stderr line" <<<"$log")"
+check_rc "launcher: no temporary file is left" 0 "$(find "$K_STATE/herdr-graph" -name 'panel-ink.*' | wc -l | tr -d ' ')"
+head -c 262100 /dev/zero | tr '\0' x >"$K_LOG"
+out="$(kl XDG_STATE_HOME="$K_STATE" NODE_STUB_RC=2)" # $(...) waits for the stderr reader
+check "launcher: past 256 KiB the log moves to .1" "xxxx" "$(head -c 4 "$K_LOG.1" 2>/dev/null)"
+check "launcher: the new log starts with the new entry" "node exit 2" "$(cat "$K_LOG")"
+rm -rf "${K_STATE:?}"
+cat >"$K_TMP/bin/node" <<'EON'
+#!/usr/bin/env bash
+if [ "${1:-}" = "--version" ]; then echo "${NODE_STUB_VERSION:-v20.11.0}"; exit 0; fi
+echo "ink-panel $*"
+EON
+
 check "plugin: the panel pane runs the launcher" 'command = ["bash", "scripts/panel-ink.sh"]' "$(cat "$PLUGIN/herdr-plugin.toml")"
 check "plugin: the Ink bundle is committed" "panel.mjs" "$(ls "$PLUGIN/panel/dist" 2>&1)"
 

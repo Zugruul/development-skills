@@ -40,6 +40,7 @@ import {noteCause, noteFrame} from './render-log.js';
 import {color, theme} from './theme.js';
 import {useTermSize, type Size} from './useTermSize.js';
 import {commonDirOf, type SelectionWriter} from '../source/select-source.js';
+import {actionText, noteAction} from '../source/crash-log.js';
 
 /** How long the open CLOSED lanes must stay the same before the source reads their full records. */
 export const WANT_REST_MS = 150;
@@ -144,6 +145,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     t0.current = performance.now();
     noteCause(intent.type === 'hover' ? 'hover' : 'intent');
     store.dispatch(intent);
+    if (intent.type !== 'hover') noteAction(actionText(intent, store.getState().cursorId));
   }, [store]);
 
   const mode: KeyMode = state.filterEditing || state.popup?.kind === 'answer' ? 'text' : state.popup ? 'popup' : 'list';
