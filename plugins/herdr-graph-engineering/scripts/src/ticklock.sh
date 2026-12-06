@@ -12,6 +12,9 @@
 #                      LANE) removes the full flag. A lane-scoped holder that sees the full flag runs
 #                      its next round without its lane (engine.sh tick), and a reader hands it off
 #                      without its lane, so lane writes never starve the loop's full tick
+#   tick_defer DIR [LANE]
+#                      a holder that defers a lane act past the budget: the again flag, and with no
+#                      LANE (a full run) the full flag too
 #   tick_wait DIR S    a reader (engine.sh tick --wait): waits up to S seconds for the lock, with
 #                      a mark (.tick-waiter.<pid>) so the holder hands the lock over; one waiter
 #                      per folder (the .tick-wait slot): a second one returns 1 at once
@@ -107,6 +110,14 @@ tick_run() {
 }
 
 tick_pending() { [ -e "$1/.tick-again" ] || [ -e "$1/.tick-again-all" ]; } # dir: 0 when a request waits
+
+# tick_defer DIR [LANE]: a lane act deferred past the budget (engine.sh lane_tick). A full run's defer
+# is a full request (the full flag too), so a lane-scoped holder or reader that takes the lock next
+# serves it or hands it off without its lane; a lane-scoped run defers its own lane
+tick_defer() {
+    [ -n "${2:-}" ] || : >"$1/.tick-again-all"
+    : >"$1/.tick-again"
+}
 
 tick_finish() { # dir
     local d="$1" l

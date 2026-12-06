@@ -799,7 +799,7 @@ act() { # repo file
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
         # a finished agent's RESULT line is recorded here or named as a DO line, never left to sit
         # past the tick budget the next run goes on (the again flag), so a lane that keeps moving ends
-        if auto_record "$r" "$f"; then if over_budget; then : >"$(lane_dir "$r")/.tick-again"; else act "$r" "$f"; fi; return 0; fi
+        if auto_record "$r" "$f"; then if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0; fi
         nudge_stopped "$r" "$f"
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
@@ -831,7 +831,7 @@ act() { # repo file
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
         # an ingest lane runs no agent: ingest.sh tick does its step (fetch, claims, idle pick, moves)
         if [ "$(jq -r '.pattern // ""' <<<"$lj")" = ingest ]; then ingest_act "$r" "$n"; return 0; fi
-        if auto_record "$r" "$f"; then if over_budget; then : >"$(lane_dir "$r")/.tick-again"; else act "$r" "$f"; fi; return 0; fi
+        if auto_record "$r" "$f"; then if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0; fi
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
         case "$(prune_state "$sess" "$r" "$n")" in
@@ -845,7 +845,7 @@ act() { # repo file
         if [ -n "$pend" ]; then
             # the after-merge node's RESULT (an assert) is recorded like any other, then act runs again
             if [ "$(jq -r '.paused // null' <<<"$lj")" = null ] && auto_record "$r" "$f"; then
-                if over_budget; then : >"$(lane_dir "$r")/.tick-again"; else act "$r" "$f"; fi; return 0
+                if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0
             fi
             [ "$(jq -r '.paused // null' <<<"$lj")" != null ] || start_ready "$r" "$f"
             printf 'WAIT %s after the merge: %s first\n' "$n" "$pend"
@@ -1663,8 +1663,7 @@ tick_repo() { # repo dir
             printf '%s' "$left" >"$d/.tick-next"
             # the lanes left are a full request: a lane-scoped holder or reader that takes the lock
             # next runs them, or hands them off, without its lane
-            [ -n "$lane" ] || : >"$d/.tick-again-all"
-            : >"$d/.tick-again"
+            tick_defer "$d" "$lane"
             while IFS= read -r f; do [ -z "$f" ] || printf 'WAIT %s tick budget of %ss spent; next: the next run\n' "$(basename "$f" .yaml)" "${HERDR_GRAPH_TICK_BUDGET:-60}"; done <<<"$left"
         fi
         while IFS= read -r f; do
