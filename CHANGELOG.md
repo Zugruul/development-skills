@@ -903,6 +903,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## monitors-extended
 
+### v0.6.1 — 2026-12-06
+
+- fix(monitors-extended): monitor-system-logs winevent reads exit 0 on an empty window (#827) (`1ebd4b07`)
+
 ### v0.6.0 — 2026-12-06
 
 - feat: the ingest lane type: core, INGESTION panel section, GitHub, Jira and ClickUp presets, skill and docs (#826) (`a797ce0f`)
