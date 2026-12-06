@@ -400,3 +400,166 @@ test('the pane draws every tab row and gives the grid the rows that are left', a
     r.unmount();
   }
 });
+
+// the mouse (user 2026-12-06: "I can't switch tabs, clicking over other tabs do not change to that tab";
+// "scrolling not working as well"): SGR reports, 1-based screen columns and lines
+const click = (col: number, line: number): string => `\x1b[<0;${col};${line}M\x1b[<0;${col};${line}m`;
+const wheel = (down: boolean, col = 5, line = 5): string => `\x1b[<${down ? 65 : 64};${col};${line}M`;
+/** The 1-based screen column of the middle of a tab's name on a tab row. */
+const tabCol = (row: string, name: string): number => {
+  const m = new RegExp(`(^|[\\s\\[])(${name.replace(/[-]/g, '\\-')})(?=[\\s\\]]|$)`).exec(row);
+  assert.ok(m, `tab ${name} on "${row}"`);
+  return m.index + m[1]!.length + Math.ceil(name.length / 2);
+};
+
+test('a click on a tab name shows that tab: every tab, from every tab', async () => {
+  const r = app({columns: 90, rows: 40});
+  await sleep(50);
+  for (const [name, active] of [['All', 'All'], ['mon-b', 'mon-b'], ['mon', 'mon'], ['All', 'All'], ['mon', 'mon']] as const) {
+    r.stdin.write(click(tabCol(frame(r)[0] ?? '', name), 1));
+    await sleep(50);
+    assert.match(frame(r)[0] ?? '', new RegExp(`\\[${active}\\]`), `a click on ${name}: ${frame(r)[0]}`);
+  }
+  r.unmount();
+});
+
+test('a click on a tab of a wrapped tab row (40 monitors at 40 columns) shows that tab', async () => {
+  const lanes = Array.from({length: 40}, (_, i) => lane(`mon-${String(i).padStart(2, '0')}`, [kvStream(`s${i}`)]));
+  const r = app({feeds: {'/r/a/.git': new FakeFeed({lanes})}, lane: 'mon-00', columns: 40, rows: 30});
+  await sleep(50);
+  for (const name of ['mon-17', 'mon-39', 'mon-03']) {
+    const lines = frame(r);
+    const row = lines.findIndex((l) => new RegExp(`(^|[\\s\\[])${name}([\\s\\]]|$)`).test(l));
+    assert.ok(row >= 0, `${name} on a tab row`);
+    r.stdin.write(click(tabCol(lines[row] ?? '', name), row + 1));
+    await sleep(50);
+    assert.ok(frame(r).some((l) => l.includes(`[${name}]`)), `a click on ${name}:\n${frame(r).slice(0, 8).join('\n')}`);
+  }
+  r.unmount();
+});
+
+test('a click between tabs, on the header, the body or the footer changes no tab', async () => {
+  const r = app({columns: 90, rows: 40});
+  await sleep(50);
+  const before = frame(r)[0] ?? '';
+  for (const [col, line] of [[89, 1], [5, 2], [5, 10], [5, 40]] as const) {
+    r.stdin.write(click(col, line));
+    await sleep(40);
+    assert.equal(frame(r)[0], before, `a click at ${col},${line}`);
+  }
+  r.unmount();
+});
+
+test('a click on a stream card focuses it; a click on the focused card zooms it', async () => {
+  const r = app({columns: 90, rows: 80});
+  await sleep(50);
+  const lines = frame(r);
+  const pods = titleRow(lines, 'Pods');
+  r.stdin.write(click(10, pods + 1));
+  await sleep(50);
+  assert.match(frame(r)[titleRow(frame(r), 'Pods')] ?? '', /▸/, 'the click focused Pods');
+  r.stdin.write(click(10, pods + 2));
+  await sleep(50);
+  assert.ok(!frame(r).some((l) => l.includes('facts facts')), `a second click zoomed Pods:\n${frame(r).join('\n')}`);
+  r.unmount();
+});
+
+test('a click in the left column below a short card focuses and zooms no card (review #828)', async () => {
+  const items = Object.fromEntries(Array.from({length: 6}, (_, i) => [`item${i}`, `v${i}`]));
+  const short = historyFrom('short', {kind: 'kv', title: 'short facts', created: T0}, {t: 'kv', ts: T0, items: {a: '1', b: '2'}}, []);
+  const tall = historyFrom('tall', {kind: 'kv', title: 'tall facts', created: T0 + 1}, {t: 'kv', ts: T0, items}, []);
+  const feeds = {'/r/a/.git': new FakeFeed({lanes: [lane('mon', [short, tall])]})};
+  const r = app({columns: 140, rows: 40, feeds});
+  await sleep(50);
+  const before = frame(r);
+  const title = titleRow(before, 'short facts');
+  assert.ok(title >= 0 && (before[title] ?? '').includes('tall facts'), `the two cards sit side by side:\n${before.join('\n')}`);
+  const below = title + 5; // the short card has a title and 2 lines; the tall one 6
+  assert.ok((before[below] ?? '').includes('item'), `line ${below} is in the tall card's span:\n${before.join('\n')}`);
+  for (let n = 0; n < 2; n++) {
+    r.stdin.write(click(5, below + 1));
+    await sleep(50);
+    const now = frame(r);
+    assert.ok(now.some((l) => l.includes('short facts')), `click ${n + 1} zoomed no card:\n${now.join('\n')}`);
+    assert.deepEqual(now, before, `click ${n + 1} changed nothing:\n${now.join('\n')}`);
+  }
+  r.unmount();
+});
+
+test('the wheel scrolls the grid by whole rows, in a monitor tab and in All', async () => {
+  const items = Object.fromEntries(Array.from({length: 6}, (_, i) => [`item${i}`, `v${i}`]));
+  const big = (id: string, k: number): StreamHistory => historyFrom(id, {kind: 'kv', title: `${id} facts`, created: T0 + k}, {t: 'kv', ts: T0, items}, []);
+  for (const tab of ['mon', 'all']) {
+    const feed = new FakeFeed({lanes: [lane('mon', [big('s0', 0), big('s1', 1), big('s2', 2), big('s3', 3), big('s4', 4)])]});
+    const r = app({feeds: {'/r/a/.git': feed}, lane: tab === 'all' ? null : 'mon', columns: 90, rows: 20});
+    await sleep(50);
+    const top = (): string => frame(r)[2] ?? '';
+    const first = top();
+    r.stdin.write(wheel(true));
+    await sleep(50);
+    const down = top();
+    assert.notEqual(down, first, `${tab}: the wheel scrolled down`);
+    assert.match(down, /s\d facts/, `${tab}: whole rows: "${down}"`);
+    r.stdin.write(wheel(true) + wheel(true) + wheel(true) + wheel(true) + wheel(true));
+    await sleep(50);
+    assert.match(frame(r).join('\n'), /s4 facts/, `${tab}: scrolled to the last card`);
+    for (let i = 0; i < 8; i++) r.stdin.write(wheel(false));
+    await sleep(80);
+    assert.equal(top(), first, `${tab}: the wheel up gives the top back`);
+    r.unmount();
+  }
+});
+
+test('the wheel scrolls a zoomed log and a zoomed table; up turns follow off', async () => {
+  const feed = new FakeFeed({lanes: [lane('mon', [logStream('api', 60)])]});
+  const r = app({feeds: {'/r/a/.git': feed}, columns: 90, rows: 20});
+  await sleep(50);
+  r.stdin.write('\r');
+  await sleep(50);
+  const range = (): string => frame(r).find((l) => /lines \d+–\d+ of 60/.test(l)) ?? '';
+  const last = range();
+  assert.match(last, /of 60/, `zoomed, follow on: the last lines:\n${frame(r).join('\n')}`);
+  r.stdin.write(wheel(false) + wheel(false));
+  await sleep(50);
+  assert.notEqual(range(), last, 'the wheel up scrolled the log');
+  assert.match(frame(r).at(-1) ?? '', /follow off/);
+  r.stdin.write(wheel(true) + wheel(true));
+  await sleep(50);
+  assert.equal(range(), last, 'the wheel down gives the last lines back');
+  r.unmount();
+  const rows = Array.from({length: 50}, (_, i) => [`pod-${i}`, `${i}m`]);
+  const table = historyFrom('pods', {kind: 'table', title: 'Pods', created: T0}, {t: 'table', ts: T0, cols: ['pod', 'cpu'], rows}, []);
+  const t = app({feeds: {'/r/a/.git': new FakeFeed({lanes: [lane('mon', [table])]})}, columns: 90, rows: 20});
+  await sleep(50);
+  t.stdin.write('\r');
+  await sleep(50);
+  const tRange = (): string => frame(t).find((l) => /lines \d+–\d+ of/.test(l)) ?? '';
+  assert.match(tRange(), /lines 1–/);
+  t.stdin.write(wheel(true));
+  await sleep(50);
+  assert.doesNotMatch(tRange(), /lines 1–/, `the wheel down scrolled the table: ${tRange()}`);
+  t.unmount();
+});
+
+test('a mouse report is never typed into the filter, and never acts as a key', async () => {
+  const r = app({columns: 90, rows: 40});
+  await sleep(50);
+  r.stdin.write('/');
+  await sleep(40);
+  r.stdin.write(wheel(true) + click(80, 30));
+  await sleep(50);
+  assert.match(frame(r).at(-1) ?? '', /^\/ ▏/, `the filter stays empty: ${frame(r).at(-1)}`);
+  r.unmount();
+});
+
+test('with the mouse on, the arrow keys still focus the next and previous stream', async () => {
+  const r = app({columns: 90, rows: 80});
+  await sleep(50);
+  r.stdin.write('\x1b[B');
+  await sleep(50);
+  assert.match(frame(r)[titleRow(frame(r), 'Pods')] ?? '', /▸/, 'down: the second stream');
+  r.stdin.write('\x1b[A');
+  await sleep(50);
+  assert.match(frame(r)[titleRow(frame(r), 'facts facts')] ?? '', /▸/, 'up: the first stream');
+  r.unmount();
+});
