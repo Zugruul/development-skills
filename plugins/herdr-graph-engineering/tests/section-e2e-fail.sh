@@ -17,9 +17,10 @@ e2e_finish x-gate impl pass >/dev/null
 e2e_gate_wait x-gate tests
 check "gate fail: recorded by the gate itself" "failed fail" "$(e2e_l x-gate '.nodes.tests.status + " " + .nodes.tests.result')"
 out="$(e2e_tick x-gate)"
-check "gate fail: the tick names the retry edge" "DO x-gate retry tests: lane.sh retry --lane x-gate --node tests (reruns impl)" "$out"
-check "gate fail: the retry reruns impl" "RETRY x-gate impl 1" "$(e2e lane retry --repo "$E_REPO" --lane x-gate --node tests 2>&1)"
+check_absent "gate fail: no DO retry line for the orchestrator" "DO x-gate retry tests" "$out"
+check "gate fail: the engine reran impl itself" "1" "$(e2e_l x-gate .nodes.impl.retries)"
 check "gate fail: impl runs again" "running" "$(e2e_l x-gate .nodes.impl.status)"
+check "gate fail: the same agent gets the gate's log" "This run is a retry: gate tests failed. Read its log" "$(jq -r '.agents["claude-x-gate-impl"].last_prompt // ""' "$E_TMP/state.json")"
 rm -f "$E_TMP/gate-fail-x-gate"
 t="$(e2e_drive x-gate)"
 check "gate fail: the second gate run passes and the lane lands" "step 1: impl ends pass" "$t"

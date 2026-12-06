@@ -58,6 +58,12 @@ The hover style needs mouse motion reports. The panel asks for them with mode 10
 
 The panel draws one row less than the pane. Ink clears the whole screen on every render of a frame as tall as the terminal, which shows as a flash; a shorter frame is redrawn line by line, and a render that changes nothing writes nothing.
 
+Crash log: `$XDG_STATE_HOME/herdr-graph/panel-crash.log` (`~/.local/state` when unset), for a monitor to send.
+
+- The panel and the data pane append each uncaught exception and unhandled rejection: a line `=== <time> <kind> pid <pid> version <copy version> mode <panel|data|mock>`, then `last action: <intent> [lane <name>]` (for example `click lane needs-x-click`), then the full stack. The process still prints the stack and exits 1.
+- `scripts/panel-ink.sh` appends a non-zero node exit, with the last 50 lines of stderr. It keeps `exec`, so node keeps the launcher's pid. The panel writes its exit code to `HERDR_GRAPH_PANEL_STATUS` for it. A node killed by a signal writes no code: then the launcher logs `exit unknown` only when there was stderr.
+- Past 256 KiB the file moves to `panel-crash.log.1`.
+
 Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends one line per render to `<file>`:
 
 ```text

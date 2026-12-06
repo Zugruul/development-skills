@@ -89,6 +89,8 @@ check "plugin-health: the tick lock from graph: health" "graph: health" "$(read_
 check "plugin-health: the lock age with 0 when free, and its bar" '"parse":"jq:.lock_age_s // 0","test":"<= 120"' "$(probes_of "$j" | jq -c '.[] | select(.name == "tick-lock") | {parse, test}')"
 check "plugin-health: the view age from graph: health" '{"read":"graph: health","parse":"jq:.view_age_s"}' "$(probes_of "$j" | jq -c '.[] | select(.name == "view-age") | {read, parse}')"
 check "plugin-health: load1 from graph: health" '{"read":"graph: health","parse":"jq:.load1"}' "$(probes_of "$j" | jq -c '.[] | select(.name == "load1") | {read, parse}')"
+check "plugin-health: the panel crash record from graph: health" '{"read":"graph: health","parse":"jq:.panel_crash // \"none\""}' "$(probes_of "$j" | jq -c '.[] | select(.name == "panel-crash") | {read, parse}')"
+check "plugin-health: a panel crash is a finding with its record" "The graph panel crashed" "$(jq -r '.idea' <<<"$j")"
 check_absent "plugin-health: no tick lock or view path in a probe" "herdr-graph'" "$(probes_of "$j")"
 check "plugin-health: the reads use this user's processes" "ps -u $(id -un) " "$(read_of "$j" engine-loops)"
 check "plugin-health: the brief names the checks" "engine-ticks: top-level ticks of this repository and of the engine loop (a tick with no --repo), at most 3." "$(jq -r '.idea' <<<"$j")"

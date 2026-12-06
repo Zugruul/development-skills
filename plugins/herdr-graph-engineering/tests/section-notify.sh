@@ -179,12 +179,25 @@ check "then the next" "d/investigate blocked" "$(push)"
 
 echo "== notify: a gone orchestrator keeps the events and never pushes to a namesake =="
 nlane e; nsm '.agents.e = {name: "claude-e", pane_id: "w6:p1", agent: "claude", agent_status: "blocked", state_change_seq: 1} | .agents.o.pane_id = "w9:p9"'
+ns session set --session graph-x --key pane --value w9:p9 >/dev/null
 N_CLOCK=1007000; nrec
 out="$(push)"
-check_absent "another pane named graph gets nothing" "agent prompt" "$out"
+check_absent "a namesake in another session's pane gets nothing" "agent prompt" "$out"
 check "the user is told" "notification show" "$out"
 check_absent "once" "notification show" "$(push)"
 check "the event is kept" "e/investigate blocked" "$(ns notify list --session graph)"
+check "the session keeps its pane" "w1:p1" "$(yq -r .pane "$XDG_STATE_HOME/herdr-graph/sessions/graph.yaml")"
+nsm '.agents.x = {name: "graph", pane_id: "w9:p8", agent: "claude", agent_status: "idle", state_change_seq: 1, screen: "x"}'
+rm -f "$XDG_STATE_HOME/herdr-graph/sessions/graph-x.yaml"
+check_absent "two agents with the name: nothing is pushed" "agent prompt" "$(push)"
+nsm 'del(.agents.x)'
+
+echo "== notify: an orchestrator that a Herdr restart moved is found again by its name =="
+nsm '.agents.o.agent_status = "idle"'
+check "push rebinds the session to the moved pane and delivers" "agent prompt graph" "$(push)"
+check "the session records the new pane" "w9:p9" "$(yq -r .pane "$XDG_STATE_HOME/herdr-graph/sessions/graph.yaml")"
+check "the pane index follows" "graph." "$(cat "$XDG_STATE_HOME/herdr-graph/panes/w9_p9.orch" 2>/dev/null)."
+ns session set --key pane --value w1:p1 >/dev/null
 nsm '.agents.o.pane_id = "w1:p1"'
 
 echo "== notify: herdr events: the plugin hook =="
