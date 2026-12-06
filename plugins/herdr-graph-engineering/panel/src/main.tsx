@@ -1,6 +1,6 @@
 // Entry: node dist/panel.mjs [--mock] [--big N] [--live] [--timings] [--no-mouse] [--width W --height H]
 //        [--view-dir DIR]... [--poll-only] [--poll-ms N] [--dump-fixture FILE] [--probe] [--exit-after MS]
-//        node dist/panel.mjs --data [--poll-only] [--width W --height H] [--exit-after MS]: the data pane
+//        node dist/panel.mjs --data [--poll-only] [--no-mouse] [--width W --height H] [--exit-after MS]: the data pane
 //        (ui/DataApp.tsx), from DATA_REPO (git common dir), DATA_LANE and DATA_SOURCE (its graph panel);
 //        with --mock-streams it draws every chart kind from a fixture (source/mock-streams.ts), no repository
 // Real data by default (LiveSource): the lane folders from scripts/panel-sources.sh,
@@ -8,7 +8,7 @@
 // --mock (or --big, --live) shows the fixture instead.
 
 import {render} from 'ink';
-import {writeFileSync} from 'node:fs';
+import {readFileSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -23,12 +23,23 @@ import {App} from './ui/App.js';
 import {readGraphView, readMapLayout, uiStatePath} from './source/ui-state.js';
 import {startRenderLog} from './ui/render-log.js';
 import {SelectionWriter, selectDir, selectionKey} from './source/select-source.js';
+import {crashLogPath, installCrashLog} from './source/crash-log.js';
 
 function flag(name: string): string | undefined {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 const has = (name: string): boolean => process.argv.includes(name);
+
+// the crash log (source/crash-log.ts): every uncaught error, with its stack, the copy version and mode
+function copyVersion(): string {
+  try {
+    return String(JSON.parse(readFileSync(new URL('../../.claude-plugin/plugin.json', import.meta.url), 'utf8')).version ?? '');
+  } catch {
+    return '';
+  }
+}
+installCrashLog({path: crashLogPath(), version: copyVersion(), mode: has('--data') ? 'data' : has('--mock') || has('--big') || has('--live') ? 'mock' : 'panel'});
 
 /**
  * Runs a command without a shell, in a process group of its own (F16: past 30 s, or past 16 MiB of
@@ -79,7 +90,7 @@ async function runData(): Promise<void> {
   process.stdout.write('\x1b]0;herdr-graph-data\x07'); // never the graph panel's title (toggle and restore look for that one)
   const app = render(
     <DataApp repo={repo} feedFor={feedFor} select={select} initialLane={mockStreams ? 'mock-monitor' : process.env['DATA_LANE'] || null}
-      size={w && h ? {columns: w, rows: h} : undefined} onClose={close} />,
+      size={w && h ? {columns: w, rows: h} : undefined} onClose={close} mouse={!has('--no-mouse')} />,
     {incrementalRendering: false, maxFps: 30, patchConsole: false},
   );
   const exitAfter = Number(flag('--exit-after') ?? 0);

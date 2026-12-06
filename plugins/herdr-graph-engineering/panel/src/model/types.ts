@@ -18,7 +18,8 @@ export type Section =
   | 'done'
   | 'closed';
 
-export type NodeStatus = 'waiting' | 'running' | 'done' | 'failed' | 'blocked' | 'skipped';
+/** 'starting': the engine claimed the node and its agent is starting (lane.sh); drawn as running. */
+export type NodeStatus = 'waiting' | 'starting' | 'running' | 'done' | 'failed' | 'blocked' | 'skipped';
 
 /**
  * A gate run as the panel shows it, from the engine's heartbeat (scripts/gate.sh,

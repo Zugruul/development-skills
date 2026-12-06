@@ -62,6 +62,7 @@ The data pane shows the streams. It is a Herdr pane, as the graph panel is, so i
 - The Herdr action uses the repository of the focused pane, else of the workspace.
 - It has an `All` tab, then one tab per monitor with data. It opens on the monitor selected in the graph panel and follows that selection.
 - Its keys: `j` `k` focus a stream, `Enter` zooms it, `Tab` and `0` change the tab, `/` `L` `F` filter a log, `?` shows all keys, `D` or `x` closes the pane.
+- The mouse: a click on a tab shows that tab. A click on a stream focuses it, a second click zooms it. The wheel scrolls the grid by whole rows, and a zoomed log or table by 3 lines a notch. The popup runs the same code, but Herdr passes it input only when Herdr gives a popup input.
 - After a Herdr restart, Herdr restores the pane as a plain shell labelled "Data". The startup hook closes that shell and opens the data pane again, but only a shell whose pane id and tab this plugin recorded. It never closes any other pane. If the tab is now too narrow, it opens no popup (a popup shows over the tab on screen, which can be another tab); press `D` in that tab. A popup is not restored.
 - It draws text streams (kv, table, log, md, progress, alert) and charts (line on `asciichart`, or braille; spark, bar, gauge, heatmap, scatter). A stream's `meta.style` adjusts its chart's look (`references/monitor.md`, "What the pane shows"). `node panel/dist/panel.mjs --data --mock-streams` previews every chart kind.
 
