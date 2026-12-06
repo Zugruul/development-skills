@@ -1,8 +1,8 @@
 # plugin-health: the herdr-graph engine of this repository - loops, ticks, the tick lock, the view age,
-# the load, orphans, zombies and the graph panel's memory. Placeholders in braces are filled by
+# the load, orphans, zombies and the graph panel's memory and crashes. Placeholders in braces are filled by
 # preset.sh render: {user} {gcd} {repo} and every option key.
 name: plugin-health
-summary: Engine health - one loop, few ticks, a short tick lock, a fresh view, load, orphans, zombies, panel memory.
+summary: Engine health - one loop, few ticks, a short tick lock, a fresh view, load, orphans, zombies, panel memory and crashes.
 lane: monitor-plugin-health
 options:
   - {key: interval, default: 15m, type: duration, help: wait between checks (at most 45m)}
@@ -59,6 +59,12 @@ probes:
   - name: panel-rss
     read: "cmd: ps -u {user} -o pid=,ppid=,rss=,args= | grep -F 'panel/dist/panel.mjs' | grep -v -e grep -e 'bash -c' | head -n 5 | cut -c1-300"
     stage: panel
+  # the graph panel's last crash record (panel-ink.sh keeps the stderr of a panel that exits with an
+  # error): the agent raises a new record, whole, as a finding
+  - name: panel-crash
+    read: "graph: health"
+    parse: "jq:.panel_crash // \"none\""
+    stage: panel
 checks: |
   Run monitor.sh probe on the probes file at each check. Probes with no test give their output; apply the option named here.
   - engine-loops must be 1. engine-loop-lines: fold a child line (same args, its ppid a listed pid) into its parent, then check the script path of each top-level loop; a loop that runs from a lane worktree is a finding.
@@ -69,12 +75,14 @@ checks: |
   - orphans: engine and gate processes whose parent is no process of this user (the parent is gone, so init or a reaper took the process), other than the loop and top-level ticks. An engine command that an agent shell or a script runs (close, loop --ensure, why, start, release) has a live parent and is not listed. A line is an orphan only when the same pid is listed at two checks in a row: raise the finding then, never at the first check.
   - zombies: none expected.
   - panel-rss: fold child lines into the top-level panel process, take its RSS (KB) in MB, compare with {panel_rss_mb}.
+  - panel-crash: "none", or the graph panel's last crash record: its header (epoch, UTC time, pane, exit code) and stderr. A header not seen at an earlier check is a new crash.
 findings: |
   - The engine loop count is not 1, or a loop runs from a lane worktree (tier user).
   - More than {ticks_max} top-level ticks of this repository and the engine loop at once (tier safe).
   - The tick lock is held past {lock_max_s} s (tier safe; confidence low when it ended by itself).
   - Load above {cpus} for {load_checks} checks in a row while fewer than 2 gates run (tier user).
   - Graph panel memory above {panel_rss_mb} MB; raise it again only past the last raised value plus {panel_rise_mb} MB (tier user).
+  - The graph panel crashed: a new panel-crash record; put the record whole in the finding, its exit code and its stderr (tier user).
   - The view is older than {no_tick_min} min while lanes are open (tier safe).
   - An orphan engine or gate process (the same pid in orphans at two checks in a row), or zombies (tier safe).
 streams:

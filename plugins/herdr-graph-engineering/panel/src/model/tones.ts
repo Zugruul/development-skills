@@ -10,7 +10,7 @@ export const SECTION_COLOR: Readonly<Record<Section, ColorName>> = {
 };
 
 export const STATUS_COLOR: Readonly<Record<NodeStatus, ColorName>> = {
-  done: 'green', running: 'amber', failed: 'red', blocked: 'red', skipped: 'dim', waiting: 'grey',
+  done: 'green', starting: 'amber', running: 'amber', failed: 'red', blocked: 'red', skipped: 'dim', waiting: 'grey',
 };
 
 export const PR_COLOR: Readonly<Record<PrTone, ColorName>> = {

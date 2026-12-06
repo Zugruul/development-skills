@@ -2389,6 +2389,12 @@ brief_findings() {
     from="$(jq -r --arg n "$node" '.nodes[$n].retry_from.node // ""' <<<"$lj")"
     [ -n "$from" ] || return 0
     ref="$(jq -r --arg n "$node" '.nodes[$n].retry_from.ref // ""' <<<"$lj")"
+    if [ "$(jq -r --arg f "$from" '.graph[$f].gate != null and (.graph[$f].agent // "") == ""' <<<"$lj")" = true ]; then
+        printf '\n## Findings\nThis run is a retry: gate %s failed. ' "$from"
+        if [ -n "$ref" ]; then printf 'Read its log, fix every failure in it, then end as before: %s\n' "$ref"
+        else printf 'Its log is not recorded: rerun the gate command yourself, fix every failure, then end as before.\n'; fi
+        return 0
+    fi
     printf '\n## Findings\nThis run is a retry: node %s asked for changes. ' "$from"
     if [ -n "$ref" ]; then printf 'Fix every finding in this file, then end as before: %s\n' "$ref"
     else printf 'Its findings name no file: read its output in the reports folder, fix every finding, then end as before.\n'; fi
@@ -2752,19 +2758,29 @@ gate_tab() {
 
 # fail_route REPO FILE: each failed node, and each done one that asks for changes, gets its route in
 # this tick: its retry edge, when the edge's on (fail or changes) is absent or names the node's result
-# (a DO line for lane.sh retry); else, for an agent node, one question to the
+# (a failed gate is retried by the engine itself, lane.sh retry, like a review's changes in
+# retry_changes: its implementer gets the gate's log as its findings; at the edge's max, or for any
+# other node, a DO line for lane.sh retry); else, for an agent node, one question to the
 # user per failure (kind failed, its source the node and its revision, so a later tick does not ask
 # again); else a DO ask line (a gate such as atomic's commits: its reference gives the choices).
 # A review round that its post step has not posted yet gets no route: the post goes first.
 fail_route() {
-    local r="$1" f="$2" lj n node to rev agent ref other edge
+    local r="$1" f="$2" lj n node to rev agent ref other edge gate atmax out retried=0
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     lane_fields "$lj"; n="$LF_LANE"
-    while IFS=$'\x1f' read -r node to rev agent ref other; do
+    while IFS=$'\x1f' read -r node to rev agent ref other gate atmax; do
         [ -n "$node" ] || continue
         edge="has no retry edge"
         [ -z "$other" ] || edge="has no retry edge for this result (its edge is on: $other)"
-        if [ -n "$to" ]; then
+        if [ -n "$to" ] && [ "$gate" = gate ] && [ "$atmax" = no ]; then
+            # a failed gate goes back to its retry target in this tick, without the orchestrator
+            if out="$(lane_sh retry --repo "$r" --lane "$n" --node "$node" 2>&1)"; then
+                printf 'DID %s retry %s: gate %s failed (%s)\n' "$n" "$to" "$node" "$(head -1 <<<"$out")"
+                MOVED=1 retried=1
+            else
+                printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s); why: %s\n' "$n" "$node" "$n" "$node" "$to" "$(head -1 <<<"$out")"
+            fi
+        elif [ -n "$to" ]; then
             printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s)\n' "$n" "$node" "$n" "$node" "$to"
         elif [ -z "$agent" ]; then
             printf 'DO %s ask %s: it failed and %s; ask the user what now\n' "$n" "$node" "$edge"
@@ -2783,7 +2799,14 @@ fail_route() {
         | ($l.graph[$k].retry // {}) as $rt
         | (if ($rt.on // $got) == $got then ($rt.to // "") else "" end) as $to
         | (if ($rt.to // "") != "" and $to == "" then $rt.on else "" end) as $other
-        | [$k, $to, $rev, ($l.graph[$k].agent // ""), ($s.ref // ""), $other] | join("\u001f")' <<<"$lj")
+        | (if $l.graph[$k].gate != null and ($l.graph[$k].agent // "") == "" and $s.status == "failed" then "gate" else "" end) as $gate
+        | (if ($rt.max // null) != null and ($l.nodes[$to].retries // 0) >= $rt.max then "yes" else "no" end) as $atmax
+        | [$k, $to, $rev, ($l.graph[$k].agent // ""), ($s.ref // ""), $other, $gate, $atmax] | join("\u001f")' <<<"$lj")
+    # the retry target is ready now: started in this same tick
+    if [ "$retried" -eq 1 ] && [ "${START_DEPTH:-0}" -lt 4 ]; then
+        START_DEPTH=$(( ${START_DEPTH:-0} + 1 )) start_ready "$r" "$f"
+    fi
+    return 0
 }
 
 # ---- E.6 landing -----------------------------------------------------------------------------

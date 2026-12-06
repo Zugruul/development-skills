@@ -163,11 +163,13 @@ function depthsOf(nodes: readonly GraphNode[]): Map<string, number> {
 
 function nodeStatus(n: GraphNode): StationStatus {
   switch (n.status) {
-    case 'running': case 'blocked': return 'now';
+    case 'starting': case 'running': case 'blocked': return 'now';
     case 'done': return n.result === 'changes' ? 'changes' : 'done';
     case 'failed': return 'failed';
     case 'skipped': return 'skipped';
     case 'waiting': return 'ahead';
+    // a status this panel does not know (a newer engine) draws as ?, never a crash
+    default: return 'unknown';
   }
 }
 

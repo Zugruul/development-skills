@@ -298,6 +298,18 @@ check_rc "and injects nothing" 0 "${#out}"
 out="$(printf '{}' | PATH="/usr/bin:/bin" HERDR_PANE_ID=w1:p1 XDG_STATE_HOME="$R_STATE" bash "$RSC/resume.sh" --hook session-start 2>&1)"; rc=$?
 check_rc "a hook never fails the chat, even without its tools" 0 "$rc"
 
+# a Herdr restart moved the orchestrator to another pane: the hook finds its session by name
+rst '{"agents":{"g":{"name":"graph","pane_id":"w7:p1","agent":"claude","agent_status":"idle"}}}'
+out="$(printf '{}' | R_PANE=w7:p1 r resume --hook session-start 2>&1)"; rc=$?
+check_rc "session-start in the moved pane succeeds" 0 "$rc"
+check "the session records the moved pane" "w7:p1" "$(yq -r .pane "$SESS")"
+check_absent "and the hook gives its picture, not the no-session note" "no session file" "$out"
+rst '{"agents":{"g":{"name":"graph","pane_id":"w7:p1","agent":"claude","agent_status":"idle"},"h":{"name":"graph","pane_id":"w7:p2","agent":"claude","agent_status":"idle"}}}'
+r session set --key pane --value w1:p1 >/dev/null
+out="$(printf '{}' | R_PANE=w7:p1 r resume --hook session-start 2>&1)"
+check "two agents with the name: the session keeps its pane" "w1:p1" "$(yq -r .pane "$SESS")"
+rst '{}'
+
 # Herdr 0.9.5 drops the orchestrator's name at a restart: the hook names it back and restores the panel
 R_ROOT="$(cd "$PLUGIN" && pwd)"
 rst "{\"agents\":{\"g\":{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\",\"agent\":\"claude\",\"agent_status\":\"idle\"}},\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},{\"pane_id\":\"w1:p2\",\"tab_id\":\"w1:t1\",\"label\":\"Graph\",\"cwd\":\"$R_ROOT\"}]}"

@@ -26,7 +26,7 @@ nodes:
 done: [draft-pr, {gate: tests}]
 YAML
 yr lane new --repo "$Y_REPO" --lane m2 --pattern-file "$Y_TMP/two.yaml" --idea x --gate true >/dev/null
-yfail() { yr lane node --repo "$Y_REPO" --lane "$1" --node impl --status "done" --result pass >/dev/null 2>&1; yr lane node --repo "$Y_REPO" --lane "$1" --node tests --status failed --result fail --exit 1 >/dev/null 2>&1; yr lane retry --repo "$Y_REPO" --lane "$1" --node tests 2>&1; }
+yfail() { yr lane node --repo "$Y_REPO" --lane "$1" --node impl --status "done" --result pass >/dev/null 2>&1; HERDR_GRAPH_IN_TICK=1 yr lane node --repo "$Y_REPO" --lane "$1" --node tests --status failed --result fail --exit 1 >/dev/null 2>&1; yr lane retry --repo "$Y_REPO" --lane "$1" --node tests 2>&1; }
 yfail m2 >/dev/null; yfail m2 >/dev/null
 check "a max of 2 stops at 2 and asks" "RETRY LIMIT m2" "$(yfail m2)"
 for _ in 1 2 3 4 5 6; do yfail p-solo >/dev/null; done
