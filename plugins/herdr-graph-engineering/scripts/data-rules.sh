@@ -24,12 +24,12 @@
 #       DECLARED <kind> K ... (exit 0) when the confirmed rule file has an entry K whose content hash
 #       is the hash of TEXT (the command or read it was confirmed for), else UNDECLARED SOURCE|PROBE|
 #       RELEASE K: <reason> (exit 6)
-#   data-rules.sh hash [--read TEXT]
-#       the canonical content hash of the rule file (sha256:<hex>; exit 3 when it is missing or
-#       invalid); with --read, the hex sha256 of TEXT, as a declaration stores it
+#   data-rules.sh hash --read TEXT
+#       the hex sha256 of TEXT, as a declaration stores it. No command prints the hash of the rule
+#       file: confirmed.hash is written only by the setup of a later phase (dr_content_hash).
 # The rule file is ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/data-rules.yaml (mode 600), per user and
 # per computer, never in a repository. There is no other path and no environment override.
-# Exit codes: 0 ok, 2 usage, 3 rules missing or unconfirmed (status, profiles, hash), 6 denied or
+# Exit codes: 0 ok, 2 usage, 3 rules missing or unconfirmed (status, profiles), 6 denied or
 # undeclared (check).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,7 +38,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/proc.sh
 . "$HERE/src/proc.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash [--read TEXT]"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT"
 require_tools jq yq
 
 # The tags a mark and a profile's may_handle use, in the order they print.
@@ -138,6 +138,10 @@ def okhash($k): (.[$k] // "") | type == "string" and test("^[0-9a-f]{64}$");
     | if ((.entry | type) == "object" and (.entry[$h] != null)) then "declared \(.kind) \(.key) is incomplete (\(if .kind == "releases" then "vendor, labels" else "reads" end) and a 64-digit \($h)): it never applies"
       else "declared \(.kind) \(.key) has no \($h): it never applies" end]'
 
+# dr_content_hash JSON -> sha256:<hex> of the canonical content (sorted keys, no confirmed block).
+# For the setup of a later phase, which writes confirmed.hash after the typed line; no command prints it.
+dr_content_hash() { printf "sha256:%s\n" "$(jq -S -c "del(.confirmed)" <<<"$1" | dr_sha)"; }
+
 # dr_load: sets DR_STATE, DR_REASON, DR_DOC (the file as JSON, "null" when missing or invalid),
 # DR_HASH (the canonical content hash, "" when missing or invalid) and DR_MODE (ls mode letters)
 dr_load() {
@@ -154,7 +158,7 @@ dr_load() {
     if [ -n "$problems" ]; then
         DR_DOC=null DR_STATE=missing DR_REASON="invalid: $(head -1 <<<"$problems")"; return 0
     fi
-    DR_HASH="sha256:$(jq -S -c 'del(.confirmed)' <<<"$DR_DOC" | dr_sha)"
+    DR_HASH="$(dr_content_hash "$DR_DOC")"
     stored="$(jq -r '.confirmed.hash // ""' <<<"$DR_DOC")"
     if [ -z "$stored" ]; then DR_STATE=unconfirmed DR_REASON="the rules were never confirmed"
     elif [ "$stored" != "$DR_HASH" ]; then DR_STATE=unconfirmed DR_REASON="the content is not the content that was confirmed"
@@ -275,15 +279,9 @@ cmd_check() {
     usage "$USAGE"
 }
 
-cmd_hash() {
-    if [ $# -gt 0 ]; then
-        [ "$1" = --read ] && [ $# -eq 2 ] || usage "$USAGE"
-        printf '%s' "$2" | dr_sha
-        return 0
-    fi
-    dr_load
-    [ -n "$DR_HASH" ] || { printf 'NO HASH: %s (state %s)\n' "$DR_REASON" "$DR_STATE"; return 3; }
-    printf '%s\n' "$DR_HASH"
+cmd_hash() { # hash --read TEXT only: a bare `hash` would print the value confirmed.hash must hold
+    [ $# -eq 2 ] && [ "$1" = --read ] || usage "$USAGE"
+    printf "%s" "$2" | dr_sha
 }
 
 # ---- profile detection ----

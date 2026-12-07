@@ -97,7 +97,11 @@ In `missing` and `unconfirmed`, each entry counts as a marked source and a marke
 
 ### The content hash
 
-`confirmed.hash` is `sha256:` and the hex SHA-256 of the canonical content: the file as JSON, without the `confirmed` block, with sorted keys, on one line, with its newline (`yq -o=json . FILE | jq -S -c 'del(.confirmed)'`). `data-rules.sh hash` prints it. Each `status` and `check` compares it. Any edit that the script did not confirm gives `unconfirmed`.
+`confirmed.hash` is `sha256:` and the hex SHA-256 of the canonical content: the file as JSON, without the `confirmed` block, with sorted keys, on one line, with its newline (`yq -o=json . FILE | jq -S -c 'del(.confirmed)'`). Each `status` and `check` compares it.
+
+- The hash detects a hand edit that did not compute the hash again: that edit gives `unconfirmed`.
+- The hash has no secret. A process of the same user can compute it again and write it, so the hash is no barrier against an agent. No command of the script prints it: only the setup of phase 2 writes it, after the typed line.
+- The barrier is the tool guard of phase 2: it denies every session a write to the rule file.
 
 ### Declarations are keyed by content
 
@@ -116,7 +120,7 @@ data-rules.sh profiles [--detect]
 data-rules.sh check --profile P --tags T
 data-rules.sh check --source NAME | --vendor NAME
 data-rules.sh check --declared sources|probes|releases --key K --read TEXT
-data-rules.sh hash [--read TEXT]
+data-rules.sh hash --read TEXT
 ```
 
 | Command | Prints | Exit |
@@ -128,8 +132,7 @@ data-rules.sh hash [--read TEXT]
 | `check --source NAME` | `MARK source NAME <tags or none>`. `slug/instance` adds the mark of `slug` | 0 |
 | `check --vendor NAME` | `MARK vendor NAME <tags or none>` | 0 |
 | `check --declared KIND --key K --read TEXT` | `DECLARED ...` or `UNDECLARED SOURCE/PROBE/RELEASE K: <reason>` | 0 declared, 6 undeclared |
-| `hash` | `sha256:<hex>` of the canonical content | 0, or 3 when the file is missing or invalid |
-| `hash --read TEXT` | the hex SHA-256 of `TEXT` | 0 |
+| `hash --read TEXT` | the hex SHA-256 of `TEXT`. `hash` with no `--read` is a usage error: no command prints the file hash | 0, or 2 with no `--read` |
 
 `status` warns when the file mode is not 600.
 
@@ -160,7 +163,7 @@ PROFILE opencode-amazon-bedrock | opencode | provider Amazon Bedrock | logged in
 
 The plan builds the data rules in small pull requests:
 
-1. **Rule file and status (read only).** This release: `status`, `profiles --detect`, `check`, `hash`, the four states, the content hash, the built-in list, declarations keyed by content.
+1. **Rule file and status (read only).** This release: `status`, `profiles --detect`, `check`, `hash --read`, the four states, the content hash, the built-in list, declarations keyed by content.
 2. **Setup with the typed confirmation.** `setup` (a terminal dialog, typed line), weakening changes, `declare` (it writes `cmd_sha256` or `read_sha256` of the command it declares), the skill, the state at orchestrator start, the block of ingest lanes and outside-vendor reads before setup, and the first rules of the tool guard.
 3. **Profiles at agent start.** `kind.sh --data`, the started agent verifies its own profile.
 4. **Ingest marks.** Marked sources, the `protected/` folder, no item title outside it.
