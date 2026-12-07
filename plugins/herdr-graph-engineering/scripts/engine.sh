@@ -1517,6 +1517,23 @@ reconcile() {
     elif [ "$c" -eq 0 ]; then printf 'OK %s %s\n' "$n" "$(jq -r '.section // "?"' <<<"$ve")"; fi
 }
 
+# view_empty_refused DIR NEW: true (0) when NEW is the empty view "[]", DIR/view.json is not empty, and
+# the folder still holds a lane file (open or closed). Then it logs this writer's pid, copy (the scripts
+# folder it runs from) and cwd to DIR/view-guard.log, so the caller keeps the view it has.
+view_empty_refused() {
+    local d="$1" new="$2" f
+    [ "$(wc -c <"$new" 2>/dev/null | tr -d ' ')" -le 4 ] && [ "$(tr -d ' \n' <"$new")" = "[]" ] || return 1
+    [ -s "$d/view.json" ] && [ "$(tr -d ' \n' <"$d/view.json" | head -c3)" != "[]" ] || return 1
+    for f in "$d"/*.yaml "$d"/closed/*.yaml; do
+        [ -f "$f" ] || continue
+        printf '%s refused an empty view over a non-empty one (lane files remain): pid %s copy %s cwd %s; build errors: %s\n' \
+            "$(now 2>/dev/null)" "$$" "$HERE" "$PWD" "${VIEW_ERR:-none}" >>"$d/view-guard.log" 2>/dev/null
+        log_trim "$d/view-guard.log"
+        return 0
+    done
+    return 1
+}
+
 # write_view DIR REPO: $VIEW with the folder's cached closed entries to its view.json, atomically
 # (src/view.sh view_cache_assemble). A lane file that cannot be read is an entry {lane, root, section:
 # "not migrated", error}. Then the panel's slim view of the same to view-panel.json (VIEW_SLIM_JQ, and
@@ -1541,7 +1558,11 @@ write_view() {
     if printf '%s\n' "${VIEW_REPOS:-}" | jq -ce 'objects' >"$tmp" 2>/dev/null; then mv "$tmp" "$d/view-repos.json"; else rm -f "$tmp"; fi
     g="$(jq -c '{ok_at, fetched_at, stale_since, backoff_until, error}' <<<"$GH_CACHE" 2>/dev/null)" && [ -n "$g" ] || g=null
     tmp="$(mktemp "$d/view.json.XXXXXX")" || return 0
-    if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" full >"$tmp"; then mv "$tmp" "$d/view.json"; else rm -f "$tmp"; return 0; fi
+    if ! { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" full >"$tmp"; then rm -f "$tmp"; return 0; fi
+    # an empty view never replaces a non-empty one while lane files are there: a failed build (build
+    # sets "[]" when view_build fails) is not "no lanes". Kept, and the writer logged to view-guard.log
+    if view_empty_refused "$d" "$tmp"; then rm -f "$tmp"; return 0; fi
+    mv "$tmp" "$d/view.json"
     # the panel's slim view of the same entries; the scripts read view.json
     tmp="$(mktemp "$d/view-panel.json.XXXXXX")" || return 0
     if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" slim >"$tmp"; then mv "$tmp" "$d/view-panel.json"; else rm -f "$tmp"; fi
@@ -1608,8 +1629,12 @@ closed_unsettled() {
 
 build() { # repo: $VIEW for it (view_build's line 1: the open lanes and the closed lanes the closed-lane
     # cache does not hold), $VIEW_REPOS, its repository facts (line 2), and $VIEW_WIN, the stats window (line 3)
-    local out
-    out="$(repos="$1" view_build 2>/dev/null)" || out=""
+    local out e
+    # its errors are kept for the log of a refused empty view (view_empty_refused): one line, the last 3
+    e="$(mktemp "${TMPDIR:-/tmp}/herdr-graph-view-err.XXXXXX" 2>/dev/null)" || e=/dev/null
+    out="$(repos="$1" view_build 2>"$e")" || out=""
+    VIEW_ERR=""
+    [ "$e" = /dev/null ] || { VIEW_ERR="$(grep -v "^$" "$e" 2>/dev/null | tail -3 | tr "\n" " ")"; rm -f "$e"; }
     VIEW="$(printf '%s\n' "$out" | sed -n 1p)" VIEW_REPOS="$(printf '%s\n' "$out" | sed -n 2p)" VIEW_WIN="$(printf '%s\n' "$out" | sed -n 3p)"
     [ -n "$VIEW_WIN" ] || VIEW_WIN=null
     [ -n "$VIEW" ] || VIEW="[]"

@@ -68,6 +68,12 @@ view_files() {
     [ -z "$VC_FRESH" ] || printf '%s' "$VC_FRESH"
 }
 
+# view_maps: the folder maps VIEW_LANE_JQ reads ($p prs, $v live, $bg busy, $gt gates, $cl claims) as one
+# JSON object on stdout, for jq --slurpfile m: a map can pass the 128 KiB limit of one argument (a folder
+# of many claim files did), and then jq does not start and the whole folder's view is lost
+view_maps() { printf '{"p":%s,"v":%s,"bg":%s,"gt":%s,"cl":%s}\n' "$prs" "$live" "$bg" "$gates" "$claims"; }
+VIEW_MAPS_JQ='$m[0] as {p: $p, v: $v, bg: $bg, gt: $gt, cl: $cl} | '
+
 # view_records: one JSON record {cf, mc, bh, ht, l} per readable lane file of folder $d (repository
 # $r) that view_files names, open ones first, for VIEW_LANE_JQ
 view_records() {
@@ -89,8 +95,8 @@ view_lanes_one_by_one() {
         # a whole lane can be larger than one argument may be: it goes through a file
         lj="$(read_json "$f" 2>/dev/null)" && [ -n "$lj" ] || continue
         view_lane_facts "$f" "$lj"
-        acc="$(jq -c --argjson cf "$cf" --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --slurpfile lf <(printf '%s' "$lj") --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" \
-            --arg f "$f" '. + ([{cf: $cf, f: $f, mc: $mc, bh: $bh, ht: $ht, l: $lf[0]}] | '"$VIEW_LANE_JQ"')' <<<"$acc")"
+        acc="$(jq -c --argjson cf "$cf" --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --slurpfile lf <(printf '%s' "$lj") --slurpfile m <(view_maps) --arg r "$r" \
+            --arg f "$f" "$VIEW_MAPS_JQ"'. + ([{cf: $cf, f: $f, mc: $mc, bh: $bh, ht: $ht, l: $lf[0]}] | '"$VIEW_LANE_JQ"')' <<<"$acc")"
     done < <(view_files)
     printf '%s\n' "$acc"
 }
@@ -419,7 +425,7 @@ view_build() {
         # adds the repository's facts to them all; a jq per lane that re-read every lane before it
         # was quadratic in a folder of many closed lanes. A stream jq cannot read (a lane file of two
         # YAML documents) takes the old way, one lane at a time
-        rl="$(view_records | jq -cs --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" "$VIEW_LANE_JQ" 2>/dev/null)" &&
+        rl="$(view_records | jq -cs --slurpfile m <(view_maps) --arg r "$r" "$VIEW_MAPS_JQ$VIEW_LANE_JQ" 2>/dev/null)" &&
             [ -n "$rl" ] || rl="$(view_lanes_one_by_one)"
         # each ingest lane's status file (ingest.sh, <lane folder>/ingest/<source>/<instance>/status.json), applied below
         if ls "$d"/ingest/*/*/status.json >/dev/null 2>&1; then
@@ -441,9 +447,10 @@ view_build() {
     # each lane's place in its repository's merge queue (the next step and the queue badge)
     places="$(queue_json "" "" "$amap" <<<"$lanes")"
 
-    view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
-        --argjson amap "$amap" --argjson places "${places:-[]}" --slurpfile gx <(printf '{}\n%s' "$gxs") \
-        "$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
+    # agents, amap and places go through a file: each can pass the 128 KiB limit of one argument
+    view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"places":%s}\n' "$agents" "$amap" "${places:-[]}") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
+        --slurpfile gx <(printf '{}\n%s' "$gxs") \
+        '$vm[0] as {agents: $agents, amap: $amap, places: $places} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;

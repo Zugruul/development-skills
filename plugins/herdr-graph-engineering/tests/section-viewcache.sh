@@ -134,4 +134,37 @@ echo "== viewcache: the tick's skip check =="
 check_eq "skip_init: a new closed-lane cache alone is no change" "1" \
     "$( (cd "$VR" && XDG_STATE_HOME="$VC_TMP/state" XDG_CONFIG_HOME="$VC_TMP/config" bash -c 'source "$1"; skip_init "$2"; sleep 1; touch "$2/view-closed.json" "$2/view-closed-slim.json" "$2/view-closed.idx"; skip_init "$2"; printf %s "$SKIP_SAME"' _ "$SC/src/tickskip.sh" "$VD") 2>&1)"
 
+echo "== viewcache: folder maps past the 128 KiB argument limit =="
+# a folder's claims map past 128 KiB (one argument's limit) stopped jq from starting: view.json was []
+vc lane new --repo "$VR" --lane big-claim --pattern investigate --idea "open, big claim" >/dev/null
+mkdir -p "$VD/claims/big-claim"
+# written without jq: a 140 KB jq argument fails the same way
+{ printf '{"node":"impl","state":"working","pad":"'; head -c 140000 /dev/zero | tr '\0' x; printf '"}\n'; } >"$VD/claims/big-claim/impl.json"
+check_eq "the claim file is past 128 KiB and valid JSON" "true" "$(jq -r '.pad | length > 131072' "$VD/claims/big-claim/impl.json" 2>&1)"
+# no view yet, so the empty-view guard cannot keep an old one
+rm -f "$VD/view.json" "$VD/view-panel.json"
+vc engine tick --repo "$VR" >/dev/null 2>&1
+check_eq "a claims map past 128 KiB still gives the open lane its entry" "1" "$(jq -r '[.[] | select(.lane == "big-claim")] | length' "$VD/view.json" 2>&1)"
+check_eq "the build passes the folder maps as a file, never as arguments" "0" "$(grep -cE -- '--argjson (cl|gt|p|v|bg|agents|amap|places) ' "$SC/src/view.sh" 2>&1)"
+rm -rf "${VD:?}/claims"
+
+echo "== viewcache: a failed build never empties a non-empty view =="
+# a copy whose view_build fails: build sets VIEW to "[]", as a read error did (view.json written as [])
+VC_BAD="$VC_TMP/bad" && mkdir -p "$VC_BAD" && cp -R "$SC" "$VC_BAD/"
+printf '\nview_build() { return 1; }\n' >>"$VC_BAD/scripts/src/view.sh"
+# no closed lane in the cache, so the failed build is the whole view
+rm -f "$VD/view-closed.json" "$VD/view-closed-slim.json" "$VD/view-closed.idx" "$VD/view-guard.log"
+vc engine tick --repo "$VR" >/dev/null 2>&1
+rm -f "$VD/view-closed.json" "$VD/view-closed-slim.json" "$VD/view-closed.idx"
+vc_before="$(cat "$VD/view.json" "$VD/view-panel.json" 2>&1 | cksum)"
+(cd "$VR" && SC="$VC_BAD/scripts" vc engine tick --repo "$VR") >/dev/null 2>&1
+check_eq "view.json and view-panel.json are kept, not written as []" "$vc_before" "$(cat "$VD/view.json" "$VD/view-panel.json" 2>&1 | cksum)"
+check_eq "view.json still has entries" "true" "$(jq -r 'length > 0' "$VD/view.json" 2>&1)"
+check_eq "the refusal logs the writer's pid, copy and cwd" "1" \
+    "$(grep -c "refused an empty view .*: pid [0-9][0-9]* copy $VC_BAD/scripts cwd .*; build errors: " "$VD/view-guard.log" 2>&1)"
+# the lane files really gone: the empty view is written
+rm -f "$VD"/*.yaml "$VD"/closed/*.yaml
+(cd "$VR" && SC="$VC_BAD/scripts" vc engine tick --repo "$VR") >/dev/null 2>&1
+check_eq "with no lane file left, the empty view is written" "[]" "$(jq -c . "$VD/view.json" 2>&1)"
+
 rm -rf "${VC_TMP:?}"
