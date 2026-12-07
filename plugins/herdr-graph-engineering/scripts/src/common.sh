@@ -106,13 +106,16 @@ version_gt() {
 # reports live in the state folder itself (lane_dir): ${XDG_STATE_HOME:-~/.local/state}/herdr-graph.
 state_root() { printf '%s/herdr-graph\n' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
 home_repo() { printf '%s/home\n' "$(state_root)"; }
-# The home, made once (git init and one empty commit, so worktrees can branch from it).
+# The home, made once: git init and one empty commit, so worktrees can branch from it. The commit
+# ignores the user's global signing and hooks (the engine cannot answer a pinentry or a hook), and a
+# home with .git but no commit (a run that failed halfway) is finished on the next call.
 ensure_home_repo() {
     local h
     h="$(home_repo)"
-    if [ ! -d "$h/.git" ]; then
-        if ! { mkdir -p "$h" && git init -q -b main "$h" &&
-            git -C "$h" -c user.name=herdr-graph -c user.email=herdr-graph@localhost commit -q --allow-empty -m "plain-folder lanes"; }; then
+    if ! { [ -d "$h/.git" ] && git --git-dir="$h/.git" rev-parse -q --verify HEAD >/dev/null 2>&1; }; then
+        if ! { mkdir -p "$h" 2>/dev/null && { [ -d "$h/.git" ] || git init -q -b main "$h"; } &&
+            git -C "$h" -c commit.gpgsign=false -c core.hooksPath=/dev/null -c user.name=herdr-graph -c user.email=herdr-graph@localhost \
+                commit -q --allow-empty --no-verify -m "plain-folder lanes"; }; then
             die "could not make the plain-folder home $h"
         fi
     fi

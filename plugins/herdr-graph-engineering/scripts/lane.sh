@@ -368,7 +368,7 @@ if [ "$(repo_or_home "$repo")" != "$repo" ]; then
     if [ "$cmd" = new ]; then
         jq -e 'has("target")' >/dev/null <<<"$inputs" || inputs="$(jq -c --arg t "$repo" '. + {target: $t}' <<<"$inputs")"
         printf 'PLAIN FOLDER: %s has no git repository; its lanes live in %s\n' "$repo" "$(state_root)"
-        repo="$(ensure_home_repo)"
+        repo="$(ensure_home_repo)" || exit 1
     else
         repo="$(home_repo)"
     fi
