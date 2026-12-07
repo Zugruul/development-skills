@@ -9,10 +9,10 @@ A step is a named node of any pattern. It does one action. The validator is `scr
 | Field | Value |
 |---|---|
 | `run` | `agent`, `command`, `wait` or `user`. |
-| `needs` | The nodes that come before it, as for every node. In a written graph, a step with no `needs` comes after `approve`. |
+| `needs` | The nodes that come before it, as for every node. In a written graph, a step with no `needs` comes after `approve`, and exactly one step (the root step) has no `needs`. |
 | `check` | A condition (see below). It is checked when the step is done. A fail makes the step `failed`, and its `retry` runs. The next nodes start only after the check passes. |
 | `retry` | `{to: <node>, max: N}`. A failed step (or a failed check) runs `to` again, up to `max` times. Then the lane asks you. |
-| `timeout` | Seconds, a whole number. A command step stops after it. A wait step fails after it (default 3600). |
+| `timeout` | Seconds, a whole number. A command step stops after it, with every process it started (`STEP <node>: timed out after N s`, exit 124; no `timeout` command is needed, so a stock macOS works). A wait step fails after it (default 3600). |
 
 Each run mode has its own fields:
 
@@ -31,9 +31,11 @@ A condition (`until`, `check`) is a map with exactly one of these keys:
 |---|---|---|
 | `file` | The file exists. | `size_min` (bytes), `sha256` (64 hex characters) |
 | `json` | The JSON file has `key` equal to `equals`. | `key`, `equals` (both required) |
-| `port` | A local TCP port accepts a connection. | |
-| `process_gone` | No process with that pid or exact name runs. | |
+| `port` | A TCP port (`N` on 127.0.0.1, or `"host:port"`) accepts a connection. | |
+| `process_gone` | No process with that pid or exact name runs. The system keeps a name cut to 15 characters (Linux) or 16 (macOS), so a longer name is matched by its first 15 or 16 characters: another process with the same start counts as running. For an exact match use a pid or a `cmd` condition. | |
 | `cmd` | The command exits 0 in the step folder. | `shell: bash \| powershell` |
+
+A condition runs inside the engine tick, so it must be quick. A `cmd` or `port` condition has a time limit of 10 s (`HERDR_GRAPH_COND_TIMEOUT`): past it, it is not met (`NOT MET ... took more than N s`), and a wait step past its own `timeout` fails. Put a long check in a command step.
 
 Check one by hand: `bash scripts/step.sh cond --json '{"file": "model.safetensors", "size_min": 1000000}' --dir FOLDER` prints `MET` or `NOT MET`.
 
@@ -55,10 +57,10 @@ The `task` pattern has a fixed start and a fixed end:
 2. When the survey passes, the engine checks that file and puts its steps between `approve` and `verify` (`lane.sh graph`). A problem goes back to the survey (`DO <lane> survey-graph: ...`).
 3. `approve`: you approve the graph once, as a plan approval, with its view.
 4. The engine runs the steps.
-5. `verify` (`task-checker`) checks the real outcome. `fail` runs the first written step again (up to 2).
+5. `verify` (`task-checker`) checks the real outcome. `fail` runs the root step again (the one step with no `needs`, wherever the file lists it), up to 2 times. Its brief names the survey report, each agent step's report, each command step's log and the snapshot report. `report` gets the same, and the verify report.
 6. `report` (`task-reporter`) writes what changed, the undo list and what you must still do.
 
-`lane.sh graph` refuses a graph with a node that is no step, a node named survey, approve, verify or report, a browser step on a URL that is not local, or a graph change after a written step started. `bash scripts/step.sh view --file GRAPH.yaml` makes the same checks and prints the chain and a mermaid block.
+`lane.sh graph` refuses a graph with a node that is no step, more than one root step, a node named survey, approve, verify or report, a browser step on a URL that is not local, or a graph change after a written step started. `bash scripts/step.sh view --file GRAPH.yaml` makes the same checks and prints the chain and a mermaid block.
 
 Example (a model install):
 
