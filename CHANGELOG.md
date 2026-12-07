@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.107.3 — 2026-12-07
+
+- docs(herdr-graph-engineering): screenshots of the chat, the graph panel and the data pane (#855) (`66728877`)
+
+### v0.107.2 — 2026-12-07
+
+- fix(herdr-graph-engineering): the engine loop counts open lane files as open and logs why it ends (#860) (`ff2afb87`)
+
 ### v0.107.1 — 2026-12-07
 
 - fix(herdr-graph-engineering): scope the coalesced tick request so lane-scoped ticks serve the loop's full tick (#838) (`5dfb9a38`)
@@ -1018,6 +1026,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
 ## monitors-extended
+
+### Unreleased — 2026-12-07
+
+- docs(herdr-graph-engineering): screenshots of the chat, the graph panel and the data pane (#855) (`66728877`)
 
 ### v0.7.0 — 2026-12-07
 
