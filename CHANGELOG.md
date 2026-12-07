@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.108.0 — 2026-12-07
+
+- feat(herdr-graph-engineering): feeder shells for monitor streams (#865) (`ae1e98d0`)
+
 ### v0.107.8 — 2026-12-07
 
 - fix(herdr-graph-engineering): session monitor sync prefers the current installed plugin copy (#863) (`877125b4`)
@@ -1047,8 +1051,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## monitors-extended
 
-### Unreleased — 2026-12-07
+### v0.8.0 — 2026-12-07
 
+- feat(herdr-graph-engineering): feeder shells for monitor streams (#865) (`ae1e98d0`)
 - docs(herdr-graph-engineering): screenshots of the chat, the graph panel and the data pane (#855) (`66728877`)
 
 ### v0.7.0 — 2026-12-07
