@@ -20,6 +20,12 @@
 #   panel_crash      the newest entry of the graph panel's crash log ("=== <UTC time> ..."): the
 #                    panel's own uncaught error or panel-ink.sh's non-zero exit, with its stderr, else null
 #   panel_crash_epoch  the time of that record in epoch seconds, else null
+#   tick_ms          the last tick run's total in ms (<lane folder>/ticktime.jsonl, src/ticktime.sh), else null
+#   tick_at          the end of that run, UTC ISO-8601, else null
+#   tick_scope       "full" or "lane", else null
+#   tick_wait_ms     its wait for the tick lock in ms, else null
+#   tick_phases      its phases {name: ms}, else null
+#   tick_slowest     its slowest phase {phase, ms}, else null
 
 # graph_mtime PATH: the epoch modification time, or nothing
 graph_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
@@ -27,7 +33,7 @@ graph_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
 graph_epoch_iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null; }
 
 graph_health_json() {
-    local r="$1" d now procs loops rss nprocs held=false lpid="" lage="" m tick="" tiso="" vage="" ld="" l1="" l5="" l15="" cpus crash cepoch
+    local r="$1" d tt now procs loops rss nprocs held=false lpid="" lage="" m tick="" tiso="" vage="" ld="" l1="" l5="" l15="" cpus crash cepoch
     d="$(lane_dir "$r")" || return 1
     now="$(date +%s)"
     # this user's engine processes: pid, ppid, resident KB, args
@@ -56,7 +62,10 @@ graph_health_json() {
     crash="$(awk '/^=== / {r = ""; b = ""} /^$/ {b = b "\n"; next} {r = r b $0 "\n"; b = ""} END {printf "%s", r}' "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panel-crash.log" 2>/dev/null)"
     case "$crash" in "=== "*) ;; *) crash="" ;; esac
     cepoch="$(sed -n '1s/^=== \([0-9-]*T[0-9:]*\)[.0-9]*Z .*/\1Z/p' <<<"$crash" | jq -Rr 'fromdateiso8601? // empty' 2>/dev/null)"
-    jq -cn --arg time "$(graph_epoch_iso "$now")" --arg loops "$loops" --argjson held "$held" --arg lpid "$lpid" \
+    # the last tick run's timings (src/ticktime.sh): the last line of ticktime.jsonl
+    tt="$(tail -n 1 "$d/ticktime.jsonl" 2>/dev/null | jq -c 'objects' 2>/dev/null)" || tt=""
+    [ -n "$tt" ] || tt=null
+    jq -cn --argjson tt "$tt" --arg time "$(graph_epoch_iso "$now")" --arg loops "$loops" --argjson held "$held" --arg lpid "$lpid" \
         --arg lage "$lage" --arg tick "$tick" --arg tiso "$tiso" --arg vage "$vage" \
         --arg l1 "$l1" --arg l5 "$l5" --arg l15 "$l15" --arg cpus "$cpus" --arg rss "$rss" --arg np "$nprocs" \
         --arg crash "$crash" --arg cepoch "$cepoch" '
@@ -65,5 +74,8 @@ graph_health_json() {
          lock_age_s: ($lage | num), last_tick: (if $tiso == "" then null else $tiso end), last_tick_epoch: ($tick | num),
          view_age_s: ($vage | num), load1: ($l1 | num), load5: ($l5 | num), load15: ($l15 | num), cpus: ($cpus | num),
          engine_rss_mb: ($rss | num), engine_procs: ($np | num),
-         panel_crash: (if $crash == "" then null else $crash end), panel_crash_epoch: ($cepoch | num)}'
+         panel_crash: (if $crash == "" then null else $crash end), panel_crash_epoch: ($cepoch | num),
+         tick_ms: ($tt.total_ms // null), tick_at: ($tt.end // null), tick_scope: ($tt.scope // null),
+         tick_wait_ms: ($tt.wait_ms // null), tick_phases: ($tt.phases // null),
+         tick_slowest: (($tt.phases // {}) | to_entries | max_by(.value) | if . == null then null else {phase: .key, ms: .value} end)}'
 }

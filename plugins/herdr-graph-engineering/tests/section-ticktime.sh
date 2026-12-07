@@ -41,7 +41,7 @@ fi
 check_eq "no temporary calls file is left" "" "$(find "$TT_DIR" -maxdepth 1 -name '.tick-calls.*' 2>/dev/null)"
 
 echo "== ticktime: a lane-scoped tick =="
-(cd "$TT_REPO" && ttc engine tick --lane tta --no-gh >/dev/null 2>&1)
+ttc engine tick --repo "$TT_REPO" --lane tta --no-gh >/dev/null 2>&1
 l="$(tail -1 "$TT_F" 2>/dev/null)"
 check_eq "scope lane, its lane" "lane tta" "$(jq -r '"\(.scope) \(.lane)"' <<<"$l" 2>/dev/null)"
 

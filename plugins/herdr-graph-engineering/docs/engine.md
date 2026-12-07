@@ -34,6 +34,20 @@ The engine writes `view.json`. The readers (`status.sh`, the panel, `resume.sh`)
 
 Old plugin versions are sunset: update every client. Auto-update updates all four: Claude Code, Herdr, Codex and OpenCode. `engine.sh migrate` converts each old lane file one time.
 
+## Tick timings
+
+Each tick run appends one JSON line to `<lane folder>/ticktime.jsonl` (`scripts/src/ticktime.sh`). The line holds:
+
+- `total_ms`, `wait_ms` (the wait for the tick lock), `scope` (`full` or `lane`), `lane` and `event`.
+- `phases`: the ms of each step: `sweep` (the skip check), `migrate`, `resources`, `monitors`, `gh_cache`, `own_pr`, `build`, `lanes`, `closed`, `closed_keep`, `spaces`, `streams`, `land`, `rebuild`, `view`, `recorded` and `notify`.
+- `lanes`: each open lane's step, with its ms and `skip` (the last run's lines printed again).
+- `calls`: each external tool (`git`, `yq`, `jq`, `gh`, `herdr`, and the plugin's own scripts as `bash:<name>`), with its call count and ms.
+- `top`: the 15 heaviest pairs of a phase or lane and a tool.
+
+The file keeps its last 500 lines. A call costs one appended line, and a clock read costs no process (`EPOCHREALTIME`). Bash 3.2 has no `EPOCHREALTIME`: there the phases count whole seconds and the calls are not timed. `HERDR_GRAPH_TICKTIME=0` turns it off.
+
+`engine.sh ticktime [--repo DIR] [--last N] [--json]` prints a summary of the last N runs (100): the total (p50, p90, max), each phase, each tool, the heaviest pairs and each lane. `graph: health` gives the last run (`tick_ms`, `tick_phases`, `tick_slowest`) to the `plugin-health` monitor, which charts it in the data pane.
+
 ## Phase goals
 
 A phase is a node of a lane's graph. A goal is one sentence for one piece of work on that node. It says what is true when the work ends. `lane.sh` keeps the goals in the `.goals` list of the lane file. It adds goals and closes them. It never removes a goal. `scripts/src/goals.sh` has the rules.
