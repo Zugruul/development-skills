@@ -101,6 +101,24 @@ ms lane set --repo "$M_REPO" --lane monitor-session-graph --key after --value us
 ms lane new --repo "$M_REPO" --lane gamma --pattern investigate --idea z --owner graph >/dev/null
 ms engine tick --repo "$M_REPO" --no-gh >/dev/null 2>&1
 check "the engine's tick adds a new lane" "gamma" "$(ms monitor targets --repo "$M_REPO" --monitor monitor-session-graph)"
+# one stable command path: a second copy of the plugin (the installed one beside a checkout) syncs
+# the same target, so the health command never flips between the two folders
+mkdir -p "$M_TMP/copy2" && cp -R "$PLUGIN/scripts" "$PLUGIN/.claude-plugin" "$M_TMP/copy2/"
+ms2() { local s="$1"; shift; (cd "$M_REPO" && env HERDR_GRAPH_SESSION=graph PATH="$M_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$M_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$M_TMP/copy2/scripts/$s.sh" "$@"); }
+f="$(mlane "$M_REPO" monitor-session-graph)"
+before="$(cksum <"$f")"
+check_eq "sync from another copy: nothing to change" "" "$(ms2 session-monitor sync --repo "$M_REPO" 2>&1)"
+check_eq "sync from another copy: the lane file stays the same (no history line)" "$before" "$(cksum <"$f")"
+ms lane new --repo "$M_REPO" --lane delta2 --pattern investigate --idea w --owner graph >/dev/null
+ms2 session-monitor sync --repo "$M_REPO" >/dev/null
+tg="$(yq -r .inputs.targets "$f" 2>/dev/null)"
+check "a lane change from another copy: the lane joins" "delta2" "$tg"
+check "a lane change from another copy: the health command keeps its first path" "bash \"$PLUGIN/scripts/session-monitor.sh\" health" "$tg"
+check_absent "a lane change from another copy: never the other copy's path" "copy2" "$tg"
+ms session-monitor sync --repo "$M_REPO" >/dev/null
+check_eq "sync again from the first copy: the lane file stays the same" "$(cksum <"$f")" "$(ms session-monitor sync --repo "$M_REPO" >/dev/null; cksum <"$f")"
+lane_close_fixture ms "$M_REPO" delta2 >/dev/null 2>&1
+ms session-monitor sync --repo "$M_REPO" >/dev/null
 
 echo "== session monitor: host health, read-only =="
 cat >"$M_TMP/bin/ps" <<'EOF'

@@ -86,22 +86,27 @@ found_lane() {
     st="${rest%%$'\t'*}" m="${rest#*$'\t'}"
 }
 
-# targets_for REPO MONITOR: every open lane of REPO but done lanes and monitor lanes, then the
-# health target (a cmd target ends only by time, so the monitor never finishes by itself)
+# targets_for REPO [SCRIPT]: every open lane of REPO but done lanes and monitor lanes, then the
+# health target (a cmd target ends only by time, so the monitor never finishes by itself) that runs
+# SCRIPT (default: this copy's session-monitor.sh)
 targets_for() {
-    local r="$1" d f lanes
+    local r="$1" s="${2:-$HERE/session-monitor.sh}" d f lanes
     d="$(lane_dir "$r")"
     lanes="$(for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
         read_json "$f" 2>/dev/null | jq -r 'select(.pattern != "monitor" and ((.state // "") | IN("done", "closed", "") | not)) | .lane' 2>/dev/null
     done | sort | paste -sd, - | sed 's/,/, /g')"
-    printf '%s%scmd: bash "%s/session-monitor.sh" health --repo "%s"' "$lanes" "${lanes:+; }" "$HERE" "$r"
+    printf '%s%scmd: bash "%s" health --repo "%s"' "$lanes" "${lanes:+; }" "$s" "$r"
 }
 
 sync_one() { # repo monitor-lane
-    local r="$1" m="$2" want have
-    want="$(targets_for "$r")"
+    local r="$1" m="$2" want have s
     have="$(yq -r '.inputs.targets // ""' "$(lane_dir "$r")/$m.yaml" 2>/dev/null)"
+    # one stable command path: the health target keeps the session-monitor.sh it already runs while
+    # that file exists, so two copies of the plugin (the installed one, a checkout) never flip it
+    s="$(sed -n 's/.*cmd: bash "\([^"]*\/session-monitor\.sh\)" health --repo .*/\1/p' <<<"$have")"
+    [ -n "$s" ] && [ -f "$s" ] || s=""
+    want="$(targets_for "$r" "$s")"
     [ "$want" != "$have" ] || return 0
     bash "$HERE/lane.sh" set --repo "$r" --lane "$m" --key targets --value "$want" >/dev/null || return 1
     printf 'SYNCED %s: %s\n' "$m" "$want"
