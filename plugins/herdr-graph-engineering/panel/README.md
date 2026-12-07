@@ -35,6 +35,8 @@ node dist/panel.mjs --probe    # prints time to first frame, then exits
 node dist/panel.mjs --exit-after 5000   # ends after 5 s
 ```
 
+A lane's head line (open or folded) shows its name, `<pattern> · <repository>` and, when a node of the lane has status failed, `<node> failing` in a faint red (the red with the dim attribute): `pair · development-skills · tests failing`. Several failed nodes are listed in chain order (`tests, review failing`); when the line has no room for the list, the first one and `+N` (`tests +1 failing`). A node that is retried and runs again is not failing.
+
 An open lane in the list shows its goal line (`◎ node: goal`; a MERGED lane only the goal of a node that still runs), its node chain, and a `now:` line that names each running node and who works on it: `now: tests (the gate runs; no agent works now)`, `now: impl (claude-impl working)`, `now: review (codex-review idle)`, `(… not live)` or `(no agent recorded)`, so an idle lane agent while the gate runs never reads as stuck.
 
 Make the terminal at least 110 columns wide to see the list and the lane preview side by side; the detail (Enter) opens in the preview's place. In a narrower pane, such as a side panel, the detail opens below the list: the list keeps about a third of the rows (at most 12), so the lanes stay in view. A click on a tab name (graph, goals, activity, info) shows that tab; a click on a list row shows that lane. A click on a lane's caret (`▸` `▾`) folds or unfolds it. Each group header has `[collapse]` and `[expand]` at its right end (grey, italic): a click folds or unfolds every lane of that group. `[expand]` hides when all its lanes are open, `[collapse]` when all are folded; a group with no lane shows neither.

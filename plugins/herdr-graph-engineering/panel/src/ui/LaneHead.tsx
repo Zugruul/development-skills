@@ -1,6 +1,7 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
 import type {Lane} from '../model/types.js';
+import {failingTag} from '../model/derive.js';
 import {laneBadges} from '../model/targets.js';
 import {StartButton} from './StartButton.js';
 import {NO_COLOR, sectionColor, theme} from './theme.js';
@@ -16,13 +17,16 @@ interface Props {
   readonly start?: string | undefined;
 }
 
-/** A lane's first line: chevron, name, pattern, repository, and badges on the right. */
+/** A lane's first line: chevron, name, pattern, repository, "<node> failing", and badges on the right. */
 export const LaneHead = memo(function LaneHead({lane, folded, selected, width, changed = false, start}: Props) {
   const right = laneBadges(lane);
   const repo = lane.repo.split('/').at(-1) ?? '';
   const note = lane.addressedNote ? ` · ${lane.addressedNote}` : '';
-  const left = `${folded ? '▸' : '▾'} ${changed ? '• ' : ''}${lane.lane}  ${lane.pattern_name} · ${repo}${note}`;
   const tail = (right ? right.length + 1 : 0) + (selected && NO_COLOR ? 2 : 0) + (start ? start.length + 1 : 0);
+  const base = `${folded ? '▸' : '▾'} ${changed ? '• ' : ''}${lane.lane}  ${lane.pattern_name} · ${repo}`;
+  const tag = failingTag(lane, width - base.length - note.length - tail - 4);
+  const failing = tag ? ` · ${tag}` : '';
+  const left = `${base}${failing}${note}`;
   const pad = Math.max(1, width - left.length - tail);
   // One line at any width: the name side is cut, the badges keep their place on the right.
   return (
@@ -33,6 +37,8 @@ export const LaneHead = memo(function LaneHead({lane, folded, selected, width, c
           {changed ? <Text color={theme.cyan}>• </Text> : null}
           <Text bold color={theme.fg}>{lane.lane}</Text>
           <Text color={theme.grey}>  {lane.pattern_name} · {repo}</Text>
+          {failing ? <Text color={theme.grey}> · </Text> : null}
+          {tag ? <Text color={theme.red} dimColor>{tag}</Text> : null}
           {note ? <Text color={theme.dim}>{note}</Text> : null}
           <Text>{' '.repeat(pad)}</Text>
         </Text>
