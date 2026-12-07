@@ -32,10 +32,12 @@ plugins="$(jq -r '.plugins[].name' "$repo/.claude-plugin/marketplace.json" | sor
 
 # 1. The first-parent commits, oldest first, with the plugins each one touched:
 #    "plugin<TAB>hash<TAB>date<TAB>subject"
+# the plugin list goes to awk through the environment: BSD awk (macOS) refuses a -v value with a
+# newline ("newline in string")
 touched="$(git -C "$repo" -c core.quotePath=false log --first-parent --reverse --diff-merges=first-parent \
     --name-only --format='@@%H%x09%cs%x09%s' HEAD |
-    awk -F'\t' -v list="$plugins" '
-        BEGIN { n = split(list, p, "\n"); for (i = 1; i <= n; i++) want[p[i]] = 1 }
+    PLUGIN_LIST="$plugins" awk -F'\t' '
+        BEGIN { n = split(ENVIRON["PLUGIN_LIST"], p, "\n"); for (i = 1; i <= n; i++) want[p[i]] = 1 }
         function flush(   k) { for (k in seen) print k "\t" head; delete seen }
         /^@@/ { flush(); head = substr($0, 3); skip = ($3 ~ /^chore\(changelog\):/); next }
         !skip && /^plugins\// { split($0, part, "/"); if (part[2] in want) seen[part[2]] = 1 }
@@ -59,8 +61,8 @@ versions="$(awk -F'\t' 'NF { print $2 ":plugins/" $1 "/.claude-plugin/plugin.jso
 # 3. One section per plugin: windows of commits up to each version change, newest first.
 render() {
     paste -d '\t' <(printf '%s\n' "$touched") <(printf '%s\n' "$versions") |
-        awk -F'\t' -v list="$plugins" '
-            BEGIN { n = split(list, order, "\n") }
+        PLUGIN_LIST="$plugins" awk -F'\t' '
+            BEGIN { n = split(ENVIRON["PLUGIN_LIST"], order, "\n") }
             NF >= 4 {
                 name = $1; hash = $2; date = $3; subject = $4; v = $5
                 k = ++count[name]; c_hash[name, k] = hash; c_date[name, k] = date; c_subj[name, k] = subject
