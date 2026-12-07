@@ -71,6 +71,23 @@
                 "performance",
                 "presets"
             ]
+        },
+        {
+            "name": "monitors-datadog",
+            "source": "./plugins/monitors-datadog",
+            "description": "Ready-made Datadog monitor lanes for herdr-graph-engineering: datadog-slo shows the selected SLOs by error budget left, with state, burn and links, and raises findings on new breaches, budget below a threshold or dropping fast, a burn match and NO DATA after a reporting check. Generic filters and thresholds, no organization or personal data, a pup and login preflight, then two bounded SLO reads through pup. Requires herdr-graph-engineering, pup, jq, yq and git.",
+            "version": "0.1.0",
+            "author": {
+                "name": "Leonardo Marcelino Vieira",
+                "url": "https://github.com/Zugruul/development-skills"
+            },
+            "keywords": [
+                "herdr",
+                "monitor",
+                "datadog",
+                "slo",
+                "presets"
+            ]
         }
     ]
 }

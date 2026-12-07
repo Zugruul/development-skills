@@ -11,6 +11,7 @@ Back to the [README](../README.md).
 | `herdr` | full | full | full (skill names without the plugin prefix) |
 | `herdr-graph-engineering` | full | works; no hook for the client's own error (screen instead), no waiter (the Herdr plugin wakes it), hooks need your trust | full, through the plugin's OpenCode plugin |
 | `monitors-extended` | full | works; install herdr-graph-engineering first (Codex installs no dependencies) | full (skill name `monitors`) |
+| `monitors-datadog` | full | works; install herdr-graph-engineering first (Codex installs no dependencies) | full (skill name `monitors-datadog`) |
 | `ui-design` | full | works; the agent does not wake by itself on your pick | works; the same as Codex, and no resume command on the page |
 
 "Full" means that every feature has a way to work in that client. No client was run against a live Herdr. Each plugin's README has a `## Clients` section with the detail and what was tested. Versions used: Claude Code 2.1.332, Codex 0.165.0, OpenCode 1.19.4.
@@ -248,6 +249,20 @@ It also holds the ingest presets for the ingest lanes of herdr-graph-engineering
 | --- | --- |
 | `monitors` | List, show and start a monitor preset |
 
+### monitors-datadog
+
+A ready-made Datadog monitor lane for the `monitor` pattern of herdr-graph-engineering. It reads only through `pup` with `--no-agent --read-only` and the user's existing login. A runtime preflight checks that pup is installed and authenticated before any SLO read; a missing pup or login raises a `pup-access` finding under NEEDS YOU, and no SLO read or empty stream is produced. When it passes, the check is one list read and one batched status read, never one status call per SLO. The probes project away the creator's name, email and handle before anything is saved or shown.
+
+| Preset | Watches |
+| --- | --- |
+| `datadog-slo` | the selected SLOs: state, error budget left, burn and links; a table by budget left, a breached gauge, and findings for a new breach, a low or fast-dropping budget, a burn match and NO DATA after a reporting check |
+
+The org session, site, query, tag filters, name regex, ids, service tag, thresholds, interval and top N are options with neutral defaults. See [monitors-datadog](../plugins/monitors-datadog/README.md).
+
+| Skill | Purpose |
+| --- | --- |
+| `monitors-datadog` | List, show and start the Datadog SLO monitor preset |
+
 ### ui-design
 
 ![](.././docs/ui-mode-example.png)
@@ -277,6 +292,7 @@ See [ui-design](../plugins/ui-design/README.md).
    bash plugins/herdr/tests/run-tests.sh                    # hermetic: runs against a stub herdr, no Herdr install needed
    bash plugins/herdr-graph-engineering/tests/run-tests.sh
    bash plugins/monitors-extended/tests/run-tests.sh       # hermetic: scratch HOME and XDG folders, a stub ps
+   bash plugins/monitors-datadog/tests/run-tests.sh         # hermetic: a synthetic fixture and a stub pup
    bash plugins/ui-design/tests/run-tests.sh                # hermetic: stub socat, the hub handler driven on stdin
    bash .github/tests/run-tests.sh                          # install-skills.sh, check-marketplaces.sh and the release scripts
    bash .github/scripts/check-marketplaces.sh               # the marketplace: manifests, sources, the three clients

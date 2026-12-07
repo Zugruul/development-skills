@@ -69,6 +69,7 @@ Then open a Herdr pane, start your client and type `/herdr-graph-engineering:orc
 | [`herdr`](plugins/herdr/README.md) | Worktrees, agents, prompts, listening and status in Herdr | `herdr`, `bash`, `jq`, `git` |
 | [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md) | One orchestrator chat; each idea is a lane that runs a small graph to its definition of done | `herdr` plugin, `jq`, `yq`, `git`; `gh` for pull requests |
 | [`monitors-extended`](plugins/monitors-extended/README.md) | Ready-made monitor lanes: engine health, the graph panel against its state, host and process performance, host system metrics, system log errors and critical events | `herdr-graph-engineering` plugin, `jq`, `yq`, `git` |
+| [`monitors-datadog`](plugins/monitors-datadog/README.md) | Ready-made Datadog SLO monitor lane: error budget left, state, burn and links, with generic filters and thresholds | `herdr-graph-engineering` plugin, `pup`, `jq`, `yq`, `git` |
 | [`ui-design`](plugins/ui-design/README.md) | Mocks UI options and lets the human decide | `bash`, `jq`, `git`, `socat` (else `node` or `python3`) |
 
 Client support per plugin, every skill, troubleshooting and how to work on this repository: [the full guide](docs/guide.md). Rules for agents and contributors: [`AGENTS.md`](AGENTS.md). Changes: [`CHANGELOG.md`](CHANGELOG.md).
