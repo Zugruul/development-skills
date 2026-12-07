@@ -7,7 +7,9 @@ import {test} from 'node:test';
 import type {Key} from 'ink';
 import {KEY_HELP, keyToIntent} from '../src/input/keys.js';
 import {laneKey, SECTION_ORDER, SECTION_TITLE} from '../src/model/derive.js';
-import {monitorCols, monitorHead, monitorLine} from '../src/model/monitor.js';
+import {monitorCols, monitorHead, monitorLine, winFileUrl} from '../src/model/monitor.js';
+import {detailLines} from '../src/model/detail-lines.js';
+import {linkUrl} from '../src/ui/LinesView.js';
 import {buildRows, type Row} from '../src/model/rows.js';
 import {overviewLine} from '../src/model/stats.js';
 import {actionButtons, confirmLines} from '../src/model/targets.js';
@@ -102,6 +104,37 @@ test('Enter unfolds what a monitor watches and its last line; again folds it', (
   assert.match(texts(rows), /└ last: rollout 2\/3 ready, 1 CrashLoop/);
   const [shut] = update(open, {type: 'activate'}, ctxFor(open, snap));
   assert.doesNotMatch(texts(ctxFor(shut, snap).rows), /└ watching/);
+});
+
+test('an unfolded monitor and its info tab name the file it is based on, as file links; none known: no line', () => {
+  const src = '/opt/dev/plugins/monitors-extended/presets/plugin-perf.yaml';
+  const win = 'F:\\Dev\\plugins\\monitors-extended\\presets\\plugin-perf.yaml';
+  const based = {...MON, monitor: {...MON.monitor, source: src, source_win: win}};
+  const snap = snapOf([based]);
+  assert.equal(snap.lanes[0]?.monitor?.source, src, 'the source is parsed');
+  const s = select(snap, 'watch-staging');
+  const [open] = update(s, {type: 'activate'}, ctxFor(s, snap));
+  const rows = ctxFor(open, snap).rows;
+  const from = rows.find((r) => r.kind === 'last' && r.text.startsWith('└ from: '));
+  assert.ok(from && from.kind === 'last', 'a from: row under watching:');
+  assert.match(from.text, /^└ from: \/opt\/dev\/plugins\/monitors-extended/);
+  assert.equal(from.open, src, 'it links the plain path');
+  const w = rows.find((r) => r.kind === 'last' && r.text.startsWith('  win: '));
+  assert.ok(w && w.kind === 'last', 'on WSL a win: row with the Windows form');
+  assert.equal(w.open, 'file:///F:/Dev/plugins/monitors-extended/presets/plugin-perf.yaml');
+  assert.equal(linkUrl(from.open ?? ''), `file://${src}`, 'the OSC 8 target is a file URL');
+  assert.equal(winFileUrl('\\\\wsl.localhost\\Ubuntu\\a b\\x.yaml'), 'file://wsl.localhost/Ubuntu/a%20b/x.yaml');
+  const info = detailLines(snap.lanes[0]!, 'info', NOW, 200).map((l) => l.map((g) => g.text).join(''));
+  assert.ok(info.some((t) => t.startsWith('from    ') && t.includes(src)), 'the info tab has from');
+  assert.ok(info.some((t) => t.startsWith('win     ') && t.includes(win)), 'the info tab has win');
+  const linked = detailLines(snap.lanes[0]!, 'info', NOW, 200).flat().find((g) => g.text === src);
+  assert.equal(linked?.open, src, 'the info tab path is a link');
+  // a monitor with no known base: no from: line, here or in the info tab
+  const plain = snapOf([MON]);
+  const p = select(plain, 'watch-staging');
+  const [po] = update(p, {type: 'activate'}, ctxFor(p, plain));
+  assert.doesNotMatch(texts(ctxFor(po, plain).rows), /from:|win:/);
+  assert.ok(!detailLines(plain.lanes[0]!, 'info', NOW, 200).some((l) => (l[0]?.text ?? '').startsWith('from ')));
 });
 
 test('the strip counts the monitors', () => {

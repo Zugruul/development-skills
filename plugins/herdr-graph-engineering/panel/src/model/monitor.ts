@@ -75,3 +75,20 @@ export function closableMonitor(l: Lane): boolean {
   const where = l.section === 'needs' ? (l.base_section ?? l.state ?? '') : l.section;
   return where === 'monitoring' || where === 'done';
 }
+
+/** The file URL of a Windows path (wslpath -w): F:\a\b as file:///F:/a/b, \\host\share\a as file://host/share/a. */
+export function winFileUrl(p: string): string {
+  const s = p.replace(/\\/g, '/');
+  if (/^[A-Za-z]:\//.test(s)) return `file:///${s.split('/').map((x, i) => (i ? encodeURIComponent(x) : x)).join('/')}`;
+  if (s.startsWith('//')) return `file://${s.slice(2).split('/').map((x, i) => (i ? encodeURIComponent(x) : x)).join('/')}`;
+  return '';
+}
+
+/**
+ * The "from:" lines of an unfolded monitor: the file it is based on (src/view.sh monitor_source),
+ * then on WSL its Windows form, each with its link target (an OSC 8 file link). None known: none.
+ */
+export function sourceLines(m: NonNullable<Lane['monitor']>): readonly {readonly label: string; readonly path: string; readonly open: string}[] {
+  if (!m.source) return [];
+  return [{label: 'from', path: m.source, open: m.source}, ...(m.source_win ? [{label: 'win', path: m.source_win, open: winFileUrl(m.source_win)}] : [])];
+}

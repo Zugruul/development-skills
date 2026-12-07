@@ -736,18 +736,23 @@ view_build() {
                 | {r: $r, l: $l, out: (.nodes[$n].output // ""), run: (.nodes[$n].run // ""),
                    steps: [(.nodes[$n].steps // [])[] | .at // "" | (try fromdate catch empty)],
                    targets: (.inputs.targets // ""), until: (if (.inputs.until // "") | IN("", "none") then "merged-or-closed" else .inputs.until end),
-                   stopped: ((.stop // null) != null), fo: $fo, sn: $sn, now: $now}' 2>/dev/null
+                   stopped: ((.stop // null) != null), fo: $fo, sn: $sn, now: $now, src: (.inputs.source // ""), pf: (.pattern_from // "")}' 2>/dev/null
         done | while IFS= read -r m; do
             out="$(jq -r '.out' <<<"$m")" mt=0
+            # the file it is based on (monitor_source) and, on WSL, its Windows form, for the panel's "from:" line
+            IFS=$'\037' read -r mr ml msrc mpf < <(jq -r '[.r, .l, .src, .pf] | join("\u001f")' <<<"$m")
+            src="$(monitor_source "$mr" "$ml" "$msrc" "$mpf")" srcw=""
+            [ -z "$src" ] || srcw="$(win_path "$src")"
             [ -z "$out" ] || [ ! -f "$out" ] || mt="$(stat -c %Y "$out" 2>/dev/null || stat -f %m "$out" 2>/dev/null || echo 0)"
-            jq -c --argjson mt "${mt:-0}" '
+            jq -c --argjson mt "${mt:-0}" --arg src "$src" --arg srcw "$srcw" '
                 ([(.run | split("-")[0] | tonumber? // empty), (if $mt > 0 then $mt else empty end), .steps[]] | max) as $last
                 | ([.until | split(";")[] | sub("^\\s+"; "") | sub("\\s+$"; "") | (if test("=") then sub("^[^=]*=\\s*"; "") else . end)
                     | select(startswith("time ")) | ltrimstr("time ") | (try fromdate catch empty)] | min) as $end
                 | {root: .r, lane: .l, m: {targets: .targets, findings_open: .fo, stopped: .stopped, streams: .sn,
                     last_check: (if $last == null then null else ($last | todate) end),
                     until: {text: .until, ends_at: (if $end == null then null else ($end | todate) end),
-                            left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}}' <<<"$m" 2>/dev/null
+                            left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}
+                    + (if $src != "" then {source: $src} else {} end) + (if $srcw != "" then {source_win: $srcw} else {} end)}' <<<"$m" 2>/dev/null
         done | jq -cs '.' 2>/dev/null)" || mons='[]'
     if [ "${mons:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$mons") '$mf[0] as $m | map(. as $l
         | ([$m[] | select(.root == $l.root and .lane == $l.lane) | .m][0]) as $x | if $x == null then . else .monitor = ((.monitor // {}) + $x) | .monitor.open_findings = $x.findings_open
@@ -796,6 +801,44 @@ INGEST_STATUS_JQ='map(. as $l
                               last_fetch: (.last_fetch // null), next_fetch: (.next_fetch // null), error: (.error // null)})
        else . end)
     | (if $from != null then .ingest_from = $from else . end))'
+
+# the scripts folder of this plugin, for monitor_source (view.sh is sourced from more than one script)
+VIEW_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# monitor_source ROOT LANE SOURCE PATTERN_FROM: the file a monitor lane is based on, as an absolute
+# path, for the panel's "from:" line; nothing when no base is known. In order: its recorded source
+# input (preset.sh render, session-monitor.sh), when the file exists; for a lane started before that
+# input: the session monitor (monitor-session-*) gives session-monitor.sh, a lane monitor-NAME[-N]
+# the preset NAME (the preset.sh folders: the repository's, the user's, then monitors-extended
+# beside this plugin, in a checkout or a versioned plugin cache); else the plugin's monitor pattern.
+monitor_source() {
+    local r="$1" l="$2" s="$3" pf="$4" n d f hit=""
+    if [ -n "$s" ] && [ "$s" != none ] && [ -f "$s" ]; then printf '%s' "$s"; return 0; fi
+    case "$l" in
+    monitor-session-* | session-monitor-*)
+        [ ! -f "$VIEW_SCRIPTS/session-monitor.sh" ] || { printf '%s' "$VIEW_SCRIPTS/session-monitor.sh"; return 0; } ;;
+    monitor-?*)
+        n="${l#monitor-}"
+        [[ ! "$n" =~ ^(.+)-[0-9]+$ ]] || n="${BASH_REMATCH[1]}"
+        for d in "$r/.herdr-graph/monitor-presets" "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/monitor-presets" \
+            "$VIEW_SCRIPTS/../../monitors-extended/presets" "$VIEW_SCRIPTS"/../../../monitors-extended/*/presets; do
+            [ -f "$d/$n.yaml" ] || continue
+            hit="$(cd "$d" && pwd -P)/$n.yaml"
+            case "$d" in */monitors-extended/*/presets) ;; *) break ;; esac
+        done
+        [ -z "$hit" ] || { printf '%s' "$hit"; return 0; } ;;
+    esac
+    f="$VIEW_SCRIPTS/../patterns/monitor.yaml"
+    [ "$pf" != plugin ] || [ ! -f "$f" ] || printf '%s' "$(cd "$(dirname "$f")" && pwd -P)/monitor.yaml"
+}
+
+# win_path PATH: on WSL, the Windows form of PATH (wslpath -w), so the user can open it from Windows;
+# elsewhere (Linux, macOS) nothing
+win_path() {
+    [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/version 2>/dev/null || return 0
+    command -v wslpath >/dev/null 2>&1 || return 0
+    wslpath -w "$1" 2>/dev/null
+}
 
 # the summary of a monitor lane's status file in view.json (view_build): .monitor {ok, fail, error,
 # stages, open_findings, routed, updated}, and the watching line's probe and finding counts. The monitor
