@@ -210,12 +210,13 @@ cmd_status() {
     case "$DR_STATE" in none | protected) return 0 ;; *) return 3 ;; esac
 }
 
-dr_parse_tags() { # text -> the tags as a JSON list; exit 2 on an unknown tag
+dr_parse_tags() { # text -> the tags as a JSON list; exit 2 on an unknown tag or a list with no tag
     local t out="[]"
     case "$1" in '' | none) printf '[]\n'; return 0 ;; esac
     for t in $(printf '%s' "$1" | tr ',' ' '); do
         case "$t" in phi | pii | baa) out="$(jq -c --arg t "$t" '. + [$t] | unique' <<<"$out")" ;; *) usage "$USAGE (unknown tag $t: the tags are phi, pii and baa)" ;; esac
     done
+    [ "$out" != "[]" ] || usage "$USAGE (the tag list '$1' gives no tag: give phi, pii, baa, or none)"
     printf '%s\n' "$out"
 }
 
@@ -251,6 +252,11 @@ cmd_check() {
         return
     fi
     if [ -n "$source" ] || [ -n "$vendor" ]; then
+        # a name not in the form of the file's names would get no mark: the open answer, so a usage error
+        local n re='^[a-z0-9][a-z0-9._/-]*$'
+        for n in ${source:+"$source"} ${vendor:+"$vendor"}; do
+            [[ "$n" =~ $re ]] || usage "$USAGE (the name '$n' is not lower-case letters, digits and . _ / -)"
+        done
         if [ -n "$source" ]; then
             jq -r --arg n "$source" --argjson tags "$DR_TAGS" '(.marks.sources) as $m
                 | ([($n | split("/")[0]), $n] | unique | map($m[.] // []) | add) as $all
