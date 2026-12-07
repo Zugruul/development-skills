@@ -272,3 +272,20 @@ test('the row facts win over the status summary when both are there', () => {
   assert.equal(lane.monitor?.findings_open, 1);
   assert.equal(lane.monitor?.last_check, '2026-12-04T00:12:00Z');
 });
+
+// F7: a monitor whose agent failed carries it in attention; its row in MONITORING shows it, folded
+// or not, as an ingest lane shows its error (a folded row with no mark hid three failed monitors)
+test('a folded monitor row shows its attention (an agent that failed)', () => {
+  const failed = {...MON, attention: ['monitor: claude-watch-monitor failed: server_error']};
+  const rows = ctxFor(INITIAL, snapOf([failed])).rows;
+  const at = laneLine(rows, 'watch-staging');
+  assert.equal((rows[at] as Extract<Row, {kind: 'lane'}>).folded, true, 'MONITORING starts folded');
+  const next = rows[at + 1];
+  assert.equal(next?.kind, 'attention', texts(rows));
+  assert.match('text' in (next ?? {}) ? (next as {text: string}).text : '', /claude-watch-monitor failed: server_error/);
+});
+
+test('a monitor with no attention has no attention row', () => {
+  const rows = ctxFor(INITIAL, snapOf([MON])).rows;
+  assert.equal(rows.some((r) => r.kind === 'attention'), false);
+});
