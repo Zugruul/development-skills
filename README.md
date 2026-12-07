@@ -227,6 +227,7 @@ Scripts decide what is ready and record results in one lane file per lane. The o
 | `session-monitor` | While on (off by default), one monitor lane per orchestrator session watches every open lane and the host health |
 | `preferred-agents` | Limits which agent kinds run which scenario (`claude only`, `claude except review`, `claude; review: codex`); every installed kind by default |
 | `ingest` | Starts, shows, steers and stops ingest lanes: a buffer of items from GitHub, Jira, ClickUp or any command feeds a lane when work runs out; each item waits for you by default |
+| `note` | Notes down your idea under a name, or adds to that note, and lists the notes; the panel shows them under NOTES, after CLOSED. A note starts nothing |
 
 ### monitors-extended
 
