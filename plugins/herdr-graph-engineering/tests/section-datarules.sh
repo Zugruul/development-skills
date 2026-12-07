@@ -217,6 +217,13 @@ check "unconfirmed: status says a profile is not allowed yet" "PROFILE claude-en
 check "unconfirmed: the hand-added tag is not allowed either" "PROFILE claude-default claude may handle phi,pii,baa in the file: not allowed until the rules are confirmed" "$out"
 check "unconfirmed: profiles says a profile is not allowed yet" "PROFILE claude-enterprise claude may handle phi,pii,baa in the file: not allowed until the rules are confirmed" "$(dr profiles)"
 check "unconfirmed: status says a declaration is not in force" "DECLARED sources ingest-notes reads none (not in force until the rules are confirmed)" "$out"
+check "unconfirmed: the answer is not in force" "ANSWER protected (in the file: not in force until the rules are confirmed)" "$out"
+check "unconfirmed: the orchestrator mode is not in force" "ORCHESTRATOR blind (in the file: not in force until the rules are confirmed)" "$out"
+check "unconfirmed: the confirmation was for other content" "CONFIRMED 2026-12-08T09:12:44Z via terminal (for other content: the rules changed since)" "$out"
+check "protected: the answer line has no note" "ANSWER protected
+ORCHESTRATOR blind
+CONFIRMED 2026-12-08T09:12:44Z via terminal
+PROFILE" "$(cp "$DR_FILE" "$DR_TMP/edited.yaml"; cp "$DR_TMP/confirmed.yaml" "$DR_FILE"; dr status; cp "$DR_TMP/edited.yaml" "$DR_FILE")"
 check "unconfirmed: status --json allows no profile" "false" "$(dr status --json | jq -r '[.profiles[].allowed] | unique | map(tostring) | join(",")')"
 check "unconfirmed: status --json allows no declaration" "false" "$(dr status --json | jq -r '[.declared[].allowed] | unique | map(tostring) | join(",")')"
 out="$(dr check --profile claude-default --tags baa)"; rc=$?
