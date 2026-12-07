@@ -12,7 +12,9 @@
 # A waiting node with `input: X` while the lane has no input X (or "none") is printed as SKIP <node>
 # (input X not given) at once, whatever its needs and a failed node: it can never run, so it never
 # holds the lane or its merge. engine.sh records it as a skip by when.
-# Prints one line per ready node: READY <node> <agent|gate|human|pr> <role, command, question or draft>
+# Prints one line per ready node: READY <node> <agent|gate|human|pr|step> <role, command, question,
+# draft or step mode (command, wait, user; a run: agent step is an agent node)>. A step with a check
+# satisfies the nodes that need it only once lane.sh checked recorded that check for its run.
 # or NOTHING READY (<why>), or ALL NODES DONE.
 # While AFK and auto-merge are on (src/afk.sh human_tiers), each human node that is ready, or
 # whose question is open, also gets "AFK <node>: decide now, do not wait: <how>".
@@ -82,13 +84,16 @@ jq -r --argjson tiers "$tiers" --arg pafk "$pafk" --arg bhead "$bhead" "$STATE_J
           | select($l.nodes[$n].status == "waiting")
           | select(($noin | index($n)) == null)
           | select(($g.after_merge // false) != true or ($l.state // "") == "merged")
-          | select(all(($g.needs // [])[]; $l.nodes[.].status == "done" or $l.nodes[.].status == "skipped"))
+          # a step with a check counts as done only once lane.sh checked recorded that check for its run
+          | select(all(($g.needs // [])[]; . as $x | $l.nodes[$x].status == "skipped"
+              or ($l.nodes[$x].status == "done" and (($l.graph[$x].check // null) == null or (($l.nodes[$x].check // null) != null and $l.nodes[$x].check.run == ($l.nodes[$x].run // ""))))))
           | select(($l | post_blocked($n)) | not)
           | if any(($g.needs // [])[]; $l.nodes[.].status == "skipped") then "SKIP \($n) (a node it needs was skipped)"
             elif ($g.when // null) != null and any(($g.needs // [])[]; $l.nodes[.].result != $g.when) then "SKIP \($n) (when \($g.when) does not hold)"
             elif $g.agent then "READY \($n) agent \($g.agent)"
             elif $g.gate then "READY \($n) gate \($g.gate)"
             elif $g.pr then "READY \($n) pr \($g.pr)"
+            elif $g.run then "READY \($n) step \($g.run)"
             else "READY \($n) human \($g.human)" end ] as $next
     | if ($l | lstatus) != "open" then "NOTHING READY (lane is \($l | lstatus))"
       elif ($l.paused // null) != null then "NOTHING READY (paused by the user: \($l.paused.text))"

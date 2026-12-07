@@ -25,6 +25,8 @@
 #               done:LANE (src/startwhen.sh). The engine starts it when COND holds: it makes the worktree
 #               (herdr worktree create on B, from REF, at DIR), moves the lane to its first state and starts
 #               its first agent node with FILE as the brief. Queue a lane only after the user approved it
+#               [--brief FILE] without --queued: the lane keeps a copy (<lane dir>/briefs/<lane>.md, as .brief)
+#               and its first agent node gets it as its brief; a missing FILE is refused (2)
 #   lane.sh show --lane L [--json]
 #   lane.sh item --repo DIR --lane L [--id N | --node N --agent A [--gen G]]  read-only, no tick: OPEN or
 #                                                 STALE for a NEEDS YOU item ([start]); a live ask (--node
@@ -55,6 +57,12 @@
 #                                                 urls, head, pr, summary, at}, also kept in .nodes[N].posts (the earlier rounds,
 #                                                 whose threads the next round replies in). N must be a post step
 #   lane.sh step --lane L --node N --name S --result pass|fail [--ref X]   a step of a node done; it stays running
+#   lane.sh graph --lane L --file GRAPH.yaml        a task lane's written graph (references/steps.md): its step nodes
+#                                                 go between approve and verify (verify needs the last ones, a verify fail
+#                                                 retries the first); prints GRAPH <lane> <n> steps; refused (6) with its
+#                                                 problems, or once a step started
+#   lane.sh checked --lane L --node N --result pass|fail [--text WHAT]   the check of a step node (references/steps.md)
+#                                                 for its run: pass lets the nodes that need it start; fail fails it (its retry runs)
 #   lane.sh reject --lane L --node N --ref R --text WHY      a claimed result that did not hold: never reported again
 #   lane.sh tab-closed --lane L --node N          record that the node's tab was closed (by close-done.sh)
 #   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit, or when
@@ -139,6 +147,9 @@
 #                                                 --release [--error T]: back to waiting;
 #                                                 --release --wait-reason T: back to waiting, T kept as the
 #                                                 node's .wait (one history line per new reason)
+#                                                 [--trust AGENT --pane P [--need ID]]: its new agent waits on the folder
+#                                                 trust dialog; kept as .trust (with the id of its NEEDS YOU
+#                                                 item), reused by the next start, which removes that item
 #   lane.sh close --lane L [--permission TEXT]    move the file to closed/. Only inside engine.sh close (its mark
 #                                                 HERDR_GRAPH_ENGINE_CLOSE=1), which checks the permission and reads
 #                                                 the PR again; refused (exit 6) otherwise. Only a
@@ -253,8 +264,8 @@ USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
-goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0
+repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
+goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile=""
 review="" urls="[]"
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
 to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
@@ -283,6 +294,8 @@ while [ $# -gt 0 ]; do
         --pid) need_value "$1" $#; cpid="$2"; shift 2 ;;
         --release) crelease=1; shift ;;
         --wait-reason) need_value "$1" $#; creason="$2"; shift 2 ;;
+        --trust) need_value "$1" $#; ctrust="$2"; shift 2 ;;
+        --need) need_value "$1" $#; cneed="$2"; shift 2 ;;
         --error) need_value "$1" $#; cerror="$2"; shift 2 ;;
         --branch) need_value "$1" $#; branch="$2"; shift 2 ;;
         --workspace) need_value "$1" $#; workspace="$2"; shift 2 ;;
@@ -321,6 +334,7 @@ while [ $# -gt 0 ]; do
             options="$(jq -cn --argjson o "$options" --arg v "$2" '$o + [$v]')"; shift 2 ;;
         --purpose) need_value "$1" $#; purpose="$2"; shift 2 ;;
         --path) need_value "$1" $#; path="$2"; shift 2 ;;
+        --file) need_value "$1" $#; gfile="$2"; shift 2 ;;
         --undo) undo=1; shift ;;
         --after-merge) after_merge=true; shift ;;
         --queued) queued=1; shift ;;
@@ -350,6 +364,17 @@ while [ $# -gt 0 ]; do
 done
 require_tools jq yq git
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
+# a plain folder (no git): its lanes belong to the plain-folder home (src/common.sh repo_or_home);
+# lane.sh new makes the home once and gives the lane the folder as its target input
+if [ "$(repo_or_home "$repo")" != "$repo" ]; then
+    if [ "$cmd" = new ]; then
+        jq -e 'has("target")' >/dev/null <<<"$inputs" || inputs="$(jq -c --arg t "$repo" '. + {target: $t}' <<<"$inputs")"
+        printf 'PLAIN FOLDER: %s has no git repository; its lanes live in %s\n' "$repo" "$(state_root)"
+        repo="$(ensure_home_repo)" || exit 1
+    else
+        repo="$(home_repo)"
+    fi
+fi
 dir="$(lane_dir "$repo")"
 
 need_lane() {
@@ -668,7 +693,8 @@ pick_question() {
 }
 
 # Closes question $id with an answer (the user's, or "(withdrawn)") and the extra fields given. A node
-# blocked by it returns to running while its agent is live (or liveness is unknown), else to waiting.
+# blocked by it returns to running while its agent is live (or liveness is unknown), or when it is a
+# step with no agent (user, wait, command; references/steps.md), else to waiting.
 # It acknowledges the node's question event (notify.sh answered).
 settle_question() { # answer, history text, extra fields (JSON object)
     local live qnode
@@ -685,7 +711,9 @@ settle_question() { # answer, history text, extra fields (JSON object)
         | reduce $ns[] as $n (.; .nodes[$n].rev = ((.nodes[$n].rev // 0) + 1)
             |
               if .nodes[$n].status != "blocked" or any(openq[]; .node == $n) then .
-              else .nodes[$n].status = (if live(.nodes[$n].agent // "") and (($q.was // "running") | IN("running", "blocked"))
+              # a step with no agent (a user step waits for this answer: step.sh tick records it) runs on
+              else .nodes[$n].status = (if (live(.nodes[$n].agent // "") or ((.graph[$n].run // "") | IN("user", "wait", "command")))
+                                            and (($q.was // "running") | IN("running", "blocked"))
                                         then "running" else "waiting" end)
                   # a human node keeps its goal until its result is recorded
                   | if .nodes[$n].status == "waiting" and .graph[$n].human == null then close_open($n; "stopped"; $sums) else . end
@@ -709,13 +737,14 @@ new)
         usage "lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT ..."
     fi
     [ "$(slug "$lane")" = "$lane" ] || die "LANE NAME: '$lane' must be a lowercase slug of at most 24 characters, for example $(slug "$lane")" 2
+    # a prepared brief (every lane): it must exist; the first agent node gets it as its brief
+    [ -z "$brief" ] || [ -f "$brief" ] || die "NO FILE: --brief $brief" 2
+    [ -z "$brief" ] || brief="$(cd "$(dirname "$brief")" && pwd)/$(basename "$brief")"
     # a queued lane (state queued): its start condition, its branch, and its prepared brief when given
     if [ "$queued" -eq 1 ]; then
         [ -n "$after" ] || die "a queued lane needs --after COND ($START_CONDS)" 2
         start_cond_valid "$after" || die "--after must be $START_CONDS (got: $after)" 2
         [ -n "$branch" ] || die "a queued lane needs --branch B: the engine makes its worktree on it" 2
-        [ -z "$brief" ] || [ -f "$brief" ] || die "NO FILE: --brief $brief" 2
-        [ -z "$brief" ] || brief="$(cd "$(dirname "$brief")" && pwd)/$(basename "$brief")"
         [ "$after" != "merged:$lane" ] && [ "$after" != "done:$lane" ] || die "a lane cannot wait for itself" 2
     else
         [ -z "$after$base" ] || die "--after and --base are only for a queued lane (--queued)" 2
@@ -786,20 +815,28 @@ new)
     fi
     lock "$repo"
     [ ! -e "$dir/$lane.yaml" ] || { unlock; die "LANE EXISTS: $lane ($dir/$lane.yaml); pick another name" 6; }
+    # a lane that starts now keeps a copy of its prepared brief: a removed or changed file cannot
+    # change what its first agent gets
+    pbrief=""
+    if [ -n "$brief" ] && [ "$queued" -ne 1 ]; then
+        pbrief="$dir/briefs/$lane.md"
+        if ! { mkdir -p "$dir/briefs" && cp "$brief" "$pbrief"; }; then unlock; die "could not keep the brief in $dir/briefs" 1; fi
+    fi
     jq -cn --argjson r "$dres" --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
         --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --arg np "$notprod" --argjson adopted "$adopted" --argjson baseline "$baseline" \
-        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" "$STATE_JQ"'
+        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg pbrief "$pbrief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" "$STATE_JQ$STEP_NORM_JQ"'
         (($p.optional // []) | map({(.): "none"}) | add // {}) as $unset
         | ($unset + ($i | with_entries(select(.value != "" or ($unset | has(.key) | not)))) + {idea: $idea, gate: $gate}) as $vals
         | def fill: if type == "string" then
               reduce ($vals | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value)) else . end;
         {lane: $lane, repo: $repo, idea: $idea, pattern: $pattern, pattern_from: $from,
          gate: $gate, branch: $branch, workspace: $ws, owner: $owner, inputs: $i, created: $now,
-         graph: ($p.nodes | map_values(walk(fill))), done: ($p.done // []),
+         graph: ($p.nodes | map_values(walk(fill) | step_norm)), done: ($p.done // []),
          nodes: ($p.nodes | map_values({status: (if $hmerge == "off" and (.after_merge // false) == true then "skipped" else "waiting" end), retries: 0})),
          question: "", questions: [], history: ["\($now) lane created from pattern \($pattern) (\($from))"]}
         + (if $np != "" then {not_production: $np} else {} end)
+        + (if $pbrief != "" then {brief: $pbrief} else {} end)
         + (if $adopted then {adopted: true} else {} end) + (if $baseline != null then {baseline: $baseline} else {} end)
         # a hotfix lane is never held in the merge queue (src/queue.sh)
         + (if $pattern == "hotfix" then {priority: "emergency"} else {} end)
@@ -969,7 +1006,8 @@ node)
         | (if $s == "done" and $head != "" then .nodes[$n].head = $head else . end)
         | .nodes[$n].rev = (($old.rev // 0) + 1)
         | (if $sum != "" then .nodes[$n].summary = $sum elif $ref != "" then del(.nodes[$n].summary) else . end)
-        | .nodes[$n] |= (del(.by, .words) + {status: $s}
+        # a node that runs is past any trust dialog of its agent (engine.sh start_node, .trust)
+        | .nodes[$n] |= ((if $s == "running" then del(.trust) else . end) | del(.by, .words) + {status: $s}
             + (if $r != "" then {result: $r} else {} end)
             + (if $ref != "" then {ref: $ref} else {} end)
             + (if $x != "" then {exit: ($x | tonumber)} else {} end)
@@ -1023,6 +1061,68 @@ step)
     yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
     update '.nodes[$n].steps = ((.nodes[$n].steps // []) + [{name: $s, result: $r, ref: $ref, at: $now}])' \
         "$node step $name $result${ref:+ $ref}" --arg n "$node" --arg s "$name" --arg r "$result" --arg ref "$ref" ;;
+graph)
+    # a task lane's written graph (references/steps.md): the survey's step nodes go between approve
+    # and verify. Only step nodes, checked like a pattern; no fixed node's name; a browser step only
+    # on a local URL. A graph whose steps (or verify, report) started is not replaced.
+    need_lane
+    [ -n "$gfile" ] || usage "lane.sh graph --lane L --file GRAPH.yaml"
+    [ -f "$gfile" ] || die "NO FILE: --file $gfile" 2
+    lj="$(read_json "$file")" || die "could not read lane $lane" 1
+    jq -e '(.graph.approve.human // null) != null and (.graph.verify // null) != null' >/dev/null <<<"$lj" ||
+        die "NOT A TASK GRAPH: lane $lane has no approve (human) and verify nodes to put steps between" 6
+    gjson="$(yq -o=json '.' "$gfile" 2>/dev/null)" || gjson=""
+    jq -e '(.nodes | type) == "object"' >/dev/null 2>&1 <<<"$gjson" || die "PROBLEM: $gfile is no YAML map with nodes" 6
+    gpat="$(jq -c --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | {when: "A task lane'"'"'s written graph.", inputs: (["idea"] + ($l.inputs // {} | keys) | unique), nodes: .nodes, done: ["report"]}' <<<"$gjson")"
+    problems="$(jq -r --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l |
+        ([$l.graph | to_entries[] | select(.value.written != true) | .key]) as $fixed
+        | (.nodes | to_entries[] | .key as $n | .value
+            | (if (type == "object" and (has("run") or has("preset"))) then empty else "node \($n): a written graph has only step nodes (run or preset)" end),
+              (if ($fixed | index($n)) != null then "step \($n) has the name of a fixed node" else empty end),
+              (if type == "object" and .run == "agent" and (.role // "") == "browser-validator"
+                  and ([(.brief // "") | scan("https?://[^/\\s\"]+")] | any(test("^https?://(localhost|127\\.[0-9.]+|\\[::1\\])(:[0-9]+)?$") | not))
+               then "step \($n): a browser step checks only a local URL (localhost, 127.0.0.1, ::1)" else empty end)),
+        ('"$ROOT_PROBLEM_JQ"')' <<<"$gjson")"
+    problems="$(printf '%s\n%s\n' "$problems" "$(pattern_problems "$gpat" "$repo")" | sed '/^$/d')"
+    [ -z "$problems" ] || die "$(printf '%s\n' "$problems" | sed 's/^/PROBLEM: /')" 6
+    started="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.written == true or .key == "verify" or .key == "report") | .key
+        | select(($l.nodes[.].status // "waiting") != "waiting") | "step \(.) is \($l.nodes[.].status)"][0] // ""' <<<"$lj")"
+    [ -z "$started" ] || die "NOT REPLACED: $started; the written graph changes only before its steps start" 6
+    count="$(jq '.nodes | length' <<<"$gjson")"
+    update "$STEP_NORM_JQ"'
+        ((.inputs // {}) + {idea: .idea, gate: (.gate // "")}) as $vals
+        | def fill: if type == "string" then reduce ($vals | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; ($e.value | tostring))) else . end;
+        ([.graph | to_entries[] | select(.value.written == true) | .key]) as $old
+        | [.graph | to_entries[] | select(.value.written != true)] as $fixed
+        | ($fixed | map(.key) | index("approve")) as $ai
+        | [$g.nodes | to_entries[] | .value |= (walk(fill) | step_norm | . + {written: true}
+            | if ((.needs // []) | length) == 0 then .needs = ["approve"] else . end)] as $w
+        | ($w | map(.key)) as $wk
+        | [$wk[] | . as $k | select(all($w[]; ((.value.needs // []) | index($k)) == null))] as $sinks
+        | .graph = ($fixed[0:($ai + 1)] + $w + $fixed[($ai + 1):] | from_entries)
+        | .graph.verify.needs = (if ($sinks | length) > 0 then $sinks else ["approve"] end)
+        # a verify fail runs the root step again (the one that needs only approve), not the first key of the file
+        | ([$w[] | select(.value.needs == ["approve"]) | .key][0] // $wk[0]) as $root
+        | (if ($wk | length) > 0 then .graph.verify.retry = {to: $root, on: "fail", max: 2} else del(.graph.verify.retry) end)
+        | .nodes = ((.nodes | with_entries(select(.key as $k | $old | index($k) | not)))
+            + ($wk | map({(.): {status: "waiting", retries: 0}}) | add // {}))' \
+        "graph written: $count steps from $gfile" --argjson g "$gjson"
+    printf 'GRAPH %s %s steps\n' "$lane" "$count" ;;
+
+checked)
+    # the check of a step node (references/steps.md), recorded for its run: pass lets the nodes that
+    # need it start (ready.sh); fail fails the step, so its retry edge runs (engine.sh fail_route)
+    need_lane
+    [ -n "$node" ] || usage "lane.sh checked --lane L --node N --result pass|fail [--text WHAT]"
+    case "$result" in pass | fail) ;; *) die "--result must be pass or fail" 2 ;; esac
+    read_json "$file" | jq -e --arg n "$node" '.graph | has($n)' >/dev/null || die "NO NODE: $node in lane $lane" 6
+    read_json "$file" | jq -e --arg n "$node" '(.graph[$n].check // null) != null' >/dev/null || die "NO CHECK: node $node has no check" 6
+    read_json "$file" | jq -e --arg n "$node" '(.nodes[$n].status // "") == "done" and (.nodes[$n].result // "pass") == "pass"' >/dev/null ||
+        die "NOT DONE: node $node is not done with pass; its check runs after it" 6
+    update '.nodes[$n].check = {result: $r, text: $t, run: (.nodes[$n].run // ""), at: $now}
+        | if $r == "fail" then .nodes[$n].status = "failed" | .nodes[$n].result = "fail" | .nodes[$n].rev = ((.nodes[$n].rev // 0) + 1) else . end' \
+        "$node check $result${text:+: $text}" --arg n "$node" --arg r "$result" --arg t "$text"
+    printf 'CHECKED %s %s %s\n' "$lane" "$node" "$result" ;;
 reject)
     need_lane
     [ -n "$node" ] && [ -n "$ref" ] && [ -n "$text" ] || usage "lane.sh reject --lane L --node N --ref R --text WHY"
@@ -1535,15 +1635,18 @@ claim)
     # the one claim both starters honour (engine.sh start, from the tick or the chat): a waiting
     # node becomes starting, in one locked update; any other status is refused
     need_lane
-    [ -n "$node" ] || usage "lane.sh claim --lane L --node N [--pid P] | --release [--error T | --wait-reason T]"
+    [ -n "$node" ] || usage "lane.sh claim --lane L --node N [--pid P] | --release [--error T | --wait-reason T [--trust AGENT --pane P [--need ID]]]"
     yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
     if [ "$crelease" -eq 1 ] && [ -n "$creason" ] && [ -z "$cerror" ]; then
         # back to waiting with why (engine.sh why, the panel): the same reason again writes no
         # history and takes back the "starting" line of this try, so a node that waits on its
         # agent's turn leaves one line, not two per tick
         lock "$repo"
-        out="$(read_json "$file" | jq -c --arg n "$node" --arg why "$creason" --arg now "$(now)" '
-            if (.nodes[$n].status // "") != "starting" then .
+        # --trust AGENT --pane P: the agent the start made waits on its client's folder trust dialog; the
+        # node keeps it (.trust), and its next start reuses that agent once it is past the dialog
+        out="$(read_json "$file" | jq -c --arg n "$node" --arg why "$creason" --arg now "$(now)" --arg tr "$ctrust" --arg tp "$pane" --arg nd "$cneed" '
+            (if $tr != "" and (.nodes[$n].status // "") == "starting" then .nodes[$n].trust = ({agent: $tr, pane: $tp, at: $now} + (if $nd != "" then {need: $nd} else {} end)) else . end)
+            | if (.nodes[$n].status // "") != "starting" then .
             elif (.nodes[$n].wait // "") == $why then
                 .nodes[$n] |= (.status = "waiting" | del(.claim))
                 | .history |= (if (.[-1] // "" | endswith(" \($n) starting")) then .[:-1] else . end)

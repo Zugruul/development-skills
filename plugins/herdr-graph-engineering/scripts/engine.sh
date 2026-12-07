@@ -123,10 +123,10 @@
 #       create in the lane's workspace, recorded with lane.sh own); DO <lane> gate only when it cannot;
 #       a ready human node is DO <lane> second-opinion while AFK and auto-merge are on (M3), else
 #       DO <lane> ask <node>: <question>. A running node whose agent finished with a RESULT line
-#       (pass, changes, fail) is recorded by the tick when it is an investigator's or planner's pass
-#       and its report file exists (DID <lane> recorded <node> pass <report>; the report check then
-#       moves the lane to DONE). An implementer's pass "<commit> <pull request url>" is recorded too
-#       when its evidence holds: the commit is the checkout's HEAD and origin/<branch>, the checkout
+#       (pass, changes, fail) is recorded by the tick when it is an investigator's, planner's,
+#       task-checker's, task-reporter's or step-agent's pass and its report file exists (DID <lane> recorded <node>
+#       pass <report>; the report check then moves the lane to DONE). An implementer's pass
+#       "<commit> <pull request url>" is recorded too when its evidence holds: the commit is the checkout's HEAD and origin/<branch>, the checkout
 #       is clean, and the URL is the lane's pull request (or, with none yet, a cached one of the lane
 #       branch); then the pr node that needs it, when its role opens the pull request, is recorded
 #       done with that URL (DID <lane> recorded pr pass <url>). Every other agent node (review,
@@ -143,7 +143,7 @@
 #       does not. The engine never stops for a lane: each open lane's step runs in a subshell (an
 #       error ends only that step) for at most HERDR_GRAPH_LANE_BUDGET seconds (45, and never past the tick budget); past it the step
 #       and what it started are stopped, DO <lane> look says why, and the next lanes go on. On DONE, the lines of
-#       the investigator report's "## Action items" section are handled once (lane.sh set --key
+#       the investigator (or task-reporter) report's "## Action items" section are handled once (lane.sh set --key
 #       actions): an [agent] item becomes a queued lane, the others one grouped session need per lane
 #       (--group, --lane, --ref the report); view.json counts the open ones (action_items) and a DONE
 #       lane's attention says "N action items open".
@@ -284,7 +284,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repos="$repos
-$2"; shift 2 ;;
+$(repo_or_home "$2")"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
         --until) need_value "$1" $#; huntil="$2"; shift 2 ;;
         --last) need_value "$1" $#; last="$2"; shift 2 ;;
@@ -828,6 +828,11 @@ act() { # repo file
         # a finished agent's RESULT line is recorded here or named as a DO line, never left to sit
         # past the tick budget the next run goes on (the again flag), so a lane that keeps moving ends
         if auto_record "$r" "$f"; then if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0; fi
+        # step nodes (references/steps.md): a met wait, a user's answer, a check, in this tick
+        if jq -e 'any(.graph[]; (.run // null) != null)' >/dev/null 2>&1 <<<"$lj"; then
+            out="$(bash "$HERE/step.sh" tick --repo "$r" --lane "$n" 2>/dev/null)"
+            [ -z "$out" ] || { printf '%s\n' "$out"; MOVED=1; }
+        fi
         nudge_stopped "$r" "$f"
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
@@ -969,11 +974,11 @@ late_results() {
 }
 
 # auto_record REPO FILE: a running node whose agent finished with a RESULT line (the view's drift:
-# pass, changes or fail; a question is shown under NEEDS YOU already) never sits. An investigator's
-# or planner's pass whose report file exists is recorded here (lane.sh node --status done --result
-# pass --ref REPORT); the report check then moves the lane to DONE, in this tick. An implementer's
-# pass whose evidence holds (impl_evidence) is recorded too, and with it the pr node that needs it
-# when its role opens the pull request. Each one: a history line (lane.sh node --note), a decision
+# pass, changes or fail; a question is shown under NEEDS YOU already) never sits. An investigator's,
+# planner's, task-checker's, task-reporter's or step-agent's pass whose report file exists is recorded here
+# (lane.sh node --status done --result pass --ref REPORT); the report check then moves the lane to
+# DONE, in this tick. An implementer's pass whose evidence holds (impl_evidence) is recorded too,
+# and with it the pr node that needs it when its role opens the pull request. Each one: a history line (lane.sh node --note), a decision
 # (decide.sh --class auto-record) and one event after the tick (RECORDED, tick_repo). Any other one
 # is a DO line: record <node> <result> <ref>. Returns 0 when it moved the lane, so act runs again.
 auto_record() {
@@ -986,7 +991,23 @@ auto_record() {
         [ -n "$node" ] || continue
         # a ref relative to the checkout counts too
         [ -z "$ref" ] || [ "${ref#/}" != "$ref" ] || [ ! -f "$r/$ref" ] || ref="$r/$ref"
-        if [ "$kind" = pass ] && { [ "$role" = investigator ] || [ "$role" = planner ]; } && [ -n "$ref" ] && [ -f "$ref" ] &&
+        if [ "$kind" = pass ] && [ "$role" = task-surveyor ] && [ -n "$ref" ] && [ -f "$ref" ]; then
+            # a task lane's survey: its graph file goes into the lane first (lane.sh graph), then the
+            # pass is recorded; a graph that is missing or does not pass the check is a DO line
+            if [ ! -f "$ref.graph.yaml" ]; then
+                printf 'DO %s survey-graph: the survey wrote no graph (%s.graph.yaml); send it back to write one\n' "$n" "$ref"
+            elif out="$(lane_sh graph --repo "$r" --lane "$n" --file "$ref.graph.yaml" 2>&1)"; then
+                printf 'DID %s graph: %s steps from %s\n' "$n" "$(awk '/^GRAPH/ {print $3}' <<<"$out")" "$ref.graph.yaml"
+                if record_node "$r" "$n" "$sess" "$node" "$ref" "its agent finished with its report and its graph"; then
+                    printf 'DID %s recorded %s pass %s\n' "$n" "$node" "$ref"
+                    MOVED=1 moved=0
+                fi
+            else
+                printf 'DO %s survey-graph: %s; send these problems back to the survey agent\n' "$n" "$(printf '%s\n' "$out" | sed 's/^PROBLEM: //' | paste -sd ';' - | sed 's/;/; /g')"
+            fi
+            continue
+        fi
+        if [ "$kind" = pass ] && { [ "$role" = investigator ] || [ "$role" = planner ] || [ "$role" = task-checker ] || [ "$role" = task-reporter ] || [ "$role" = step-agent ]; } && [ -n "$ref" ] && [ -f "$ref" ] &&
             record_node "$r" "$n" "$sess" "$node" "$ref" "its agent finished with its report"; then
             printf 'DID %s recorded %s pass %s\n' "$n" "$node" "$ref"
             MOVED=1 moved=0
@@ -1257,7 +1278,7 @@ queue_action() {
     fi
 }
 
-# action_items REPO FILE SESSION: once, on DONE, the action items of the lane's investigator report
+# action_items REPO FILE SESSION: once, on DONE, the action items of the lane's investigator (or task-reporter) report
 # (report_actions). An item the user already answered, or that a decision covers, is skipped
 # (action_covered). An agent item is queued as a lane (queue_action). The user items are one need
 # of the lane's session, never more (session.sh add --list needs --group --lane L --ref REPORT):
@@ -1270,7 +1291,7 @@ action_items() {
     [ "$(jq -r '.actions // ""' <<<"$lj")" = "" ] || return 0
     lane_fields "$lj"; n="$LF_LANE"
     own="$(lane_fields "$lj"; printf '%s' "$LF_OWNER")"
-    rep="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.agent == "investigator") | ($l.nodes[.key].ref // "") | select(. != "")] | last // ""' <<<"$lj")"
+    rep="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.agent == "investigator" or .value.agent == "task-reporter") | ($l.nodes[.key].ref // "") | select(. != "")] | last // ""' <<<"$lj")"
     [ -n "$rep" ] && [ -f "$rep" ] || return 0
     while IFS=$'\t' read -r who pat kind title why tl; do
         [ -n "$title" ] || continue
@@ -2438,8 +2459,34 @@ loop() {
 # brief_inputs REPO LANE NODE LANE-JSON: an "## Inputs" section naming the file of each node this
 # node needs: the need's recorded ref when it is a file, else its newest report in the lane's
 # reports folder. A review of a plan reads the plan, and never searches the checkout for it.
+# A task lane's verify (task-checker) and report (task-reporter) also get every earlier node: the
+# survey, each written step (an agent step's report, a command step's newest gate log) and the
+# snapshot report (<lane>-snapshot.md).
 brief_inputs() {
-    local r="$1" n="$2" node="$3" lj="$4" need ref lines="" todo seen=" "
+    local r="$1" n="$2" node="$3" lj="$4" need ref lines="" todo seen=" " role k snap
+    role="$(jq -r --arg n "$node" '.graph[$n].agent // ""' <<<"$lj")"
+    case "$role" in
+        task-checker | task-reporter)
+            # a task lane's verify and report read the whole run: the survey, then every written
+            # step in graph order (an agent step's report, a command step's newest log), and the
+            # snapshot report; then their direct needs below (the report's verify)
+            for k in $(jq -r --arg n "$node" '. as $l | [.graph | keys_unsorted[]] as $o | ($o | index($n)) as $i
+                | $o[0:$i][] | select(. == "survey" or ($l.graph[.].written == true))' <<<"$lj"); do
+                ref=""
+                if [ "$(jq -r --arg k "$k" '.graph[$k].run // ""' <<<"$lj")" = command ]; then
+                    ref="$(jq -r '.log // ""' "$(gate_dir "$r" "$n")/$k.json" 2>/dev/null)"
+                    # else the newest run log (a run id starts with its epoch seconds)
+                    [ -f "$ref" ] || ref="$(find "$(gate_dir "$r" "$n")" -maxdepth 1 -type f -name "$k.*.log" 2>/dev/null | LC_ALL=C sort | tail -1)"
+                else
+                    ref="$(jq -r --arg d "$k" '.nodes[$d].ref // ""' <<<"$lj")"
+                    [ -f "$ref" ] || ref="$(find "$(lane_dir "$r")/reports" -maxdepth 1 -type f -name "$n-$k-*.md" ! -name '*.brief.md' 2>/dev/null | LC_ALL=C sort | tail -1)"
+                fi
+                [ -z "$ref" ] || { lines="$lines- $k: $ref"$'\n'; seen="$seen$k "; }
+            done
+            snap="$(lane_dir "$r")/reports/$n-snapshot.md"
+            [ ! -f "$snap" ] || lines="$lines- snapshot: $snap"$'\n'
+            ;;
+    esac
     todo="$(jq -r --arg n "$node" '.graph[$n].needs // [] | .[]' <<<"$lj")"
     # a need that is no agent node and gives no file (a pr node, a gate without a log): its own
     # needs stand in for it, so an assert after the pr node reads the implementer's report
@@ -2670,6 +2717,14 @@ start_node() {
     local mine
     mine="$(jq -r --arg a "$name" --slurpfile lf <(printf '%s' "$lj") --arg n "$node" '$lf[0] as $l | [(.result.agents // .agents // [])[]? | select(.name == $a) | select(($l.nodes[$n].agent // "") == $a)
         | select(.pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and .status == "owned" and ((.pane // "") == "" or .pane == $p)))][0].pane_id // ""' <<<"$agents")"
+    # an agent this node started that waited on its client's folder trust dialog (.trust) is the
+    # node's own: reused once it is past the dialog, never a second start
+    if [ -z "$mine" ]; then
+        local trpane
+        trpane="$(jq -r --arg a "$name" --arg t "$(jq -r --arg n "$node" '.nodes[$n].trust.agent // ""' <<<"$lj")" \
+            'if $t == $a then [(.result.agents // .agents // [])[]? | select(.name == $a)][0].pane_id // "" else "" end' <<<"$agents")"
+        [ -z "$trpane" ] || mine="$trpane"
+    fi
     # an agent of that name the lane does not own (started or briefed outside engine.sh start): first
     # recorded as the lane's (lane.sh own), then adopted when it works in the lane checkout (else in
     # the lane's workspace) and is of the kind the node wants; else disposed of by the prune rules
@@ -2721,7 +2776,11 @@ start_node() {
         # a working or blocked one keeps its turn: the retry waits
         local ost
         ost="$(jq -r --arg a "$name" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent_status // "unknown"' <<<"$agents")"
-        case "$ost" in idle | done) ;; *) release_claim "its agent $name is $ost, on a turn the engine did not start; it starts when the agent is idle"; printf 'WAIT %s the previous agent %s is %s; next: the next tick\n' "$n" "$name" "$ost"; return 0 ;; esac
+        case "$ost" in idle | done) ;; *) if [ "$(jq -r --arg n "$node" '.nodes[$n].trust.agent // ""' <<<"$lj")" = "$name" ]; then
+                release_claim "its agent $name waits on the folder trust dialog in pane $mine"
+                printf 'WAIT %s %s waits on the folder trust dialog in pane %s; next: the user answers it there (NEEDS YOU)\n' "$n" "$name" "$mine"; return 0
+            fi
+            release_claim "its agent $name is $ost, on a turn the engine did not start; it starts when the agent is idle"; printf 'WAIT %s the previous agent %s is %s; next: the next tick\n' "$n" "$name" "$ost"; return 0 ;; esac
         pane="$mine"
         tab="$(hx pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""')"
         [ -n "$tab" ] || tab="$(jq -r --arg n "$node" '.nodes[$n].tab // ""' <<<"$lj")"
@@ -2741,6 +2800,20 @@ start_node() {
     local deadline=$((SECONDS + ${HERDR_GRAPH_START_WAIT:-30})) aargs=()
     [ -z "$args" ] || read -r -a aargs <<<"$args"
     until err="$(hx -u HERDR_GRAPH_IN_TICK -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" ${aargs[@]+-- ${aargs[@]+"${aargs[@]}"}} 2>&1 >/dev/null)"; do
+        if [[ "$err" == *agent_not_ready* ]]; then
+            # the agent started but waits on its client's folder trust dialog: it stays the lane's,
+            # the node keeps it and waits (not started), and the user gets one NEEDS YOU item with
+            # the pane; the next start sends the brief once the agent is past the dialog
+            lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" >/dev/null
+            # the item's id is kept with the node (.trust.need): the start past the dialog removes it
+            local trneed
+            trneed="$(bash "$HERE/session.sh" add --session "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" --list needs \
+                --title "Trust the folder: $name" --lane "$n" --repo "$r" \
+                --text "Agent $name (lane $n, node $node) waits on its folder trust dialog in pane $pane. Answer the trust dialog in that pane; the engine sends the brief once the agent is past it." 2>/dev/null | awk '/^ADDED/ {print $3}')" || true
+            lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --wait-reason "its agent $name waits on the folder trust dialog in pane $pane" --trust "$name" --pane "$pane" ${trneed:+--need "$trneed"} >/dev/null
+            printf 'WAIT %s %s waits on the folder trust dialog in pane %s; next: the user answers it there (NEEDS YOU)\n' "$n" "$name" "$pane"
+            return 0
+        fi
         if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
             lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --failed "$(head -1 <<<"$err")" >/dev/null
             fail_start "herdr agent start $name: $(head -1 <<<"$err")"; return 1
@@ -2755,6 +2828,12 @@ start_node() {
     mkdir -p "$(lane_dir "$r")/reports"
     bf="$(lane_dir "$r")/reports/$n-$node-$(date -u +%Y%m%dT%H%M%S)"
     run="$(lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --agent "$name" --tab "$tab" --kind "$kind" --output "$bf.md" 2>/dev/null | awk '/^RUN/ {print $2}')"
+    # the node runs, so its agent is past the folder trust dialog: that NEEDS YOU item is done (only
+    # that item, by its id: the lane's other needs stay)
+    local doneneed
+    doneneed="$(jq -r --arg n "$node" '.nodes[$n].trust.need // ""' <<<"$lj")"
+    [ -z "$run" ] || [ -z "$doneneed" ] || bash "$HERE/session.sh" del --session "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" \
+        --list needs --id "$doneneed" >/dev/null 2>&1 || true
     brief="$(resolve roles "$role" "$r" 2>/dev/null | cut -f1)"
     # {base}: the branch the lane's pull request goes into (else its definition's, else origin's
     # default, else main); {scratch}: a folder of this run outside every checkout
@@ -2775,8 +2854,8 @@ start_node() {
         brief_findings "$node" "$lj"
         brief_pr "$node" "$lj" "$brief"
         [ -z "${run:-}" ] || printf '\n## Run\nRun id: %s\n' "$run"
-        # a queued lane's prepared brief (lane.sh new --queued --brief) is the brief of its first agent node
-        qb="$(jq -r --arg n "$node" 'if (.queue.brief // "") != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then .queue.brief else "" end' <<<"$lj")"
+        # a prepared brief (lane.sh new --brief: .queue.brief of a queued lane, else the copy in .brief) is the brief of its first agent node
+        qb="$(jq -r --arg n "$node" '(if (.queue.brief // "") != "" then .queue.brief else (.brief // "") end) as $b | if $b != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then $b else "" end' <<<"$lj")"
         if [ -n "$qb" ] && [ -f "$qb" ]; then printf '\n## Brief\n%s\n' "$(cat "$qb")"
         else printf '\n## Brief\n%s\n' "$(jq -r --arg n "$node" '.graph[$n].brief // ""' <<<"$lj")"; fi
         # the environment await-env.sh found for the pull request head (read before the node ran:
@@ -2920,6 +2999,7 @@ start_ready() {
         human)
             if grep -qx "$node" <<<"$afk"; then printf 'DO %s second-opinion %s; why: AFK and auto-merge are on (M3)\n' "$n" "$node"
             else printf 'DO %s ask %s: %s\n' "$n" "$node" "$rest"; fi ;;
+        step) start_step "$r" "$n" "$node" "$rest" "$lj" && MOVED=1 ;;
         esac
     done <<<"$readyout"
     # a gate that passed at once makes its next node ready: started in this same tick
@@ -2953,6 +3033,45 @@ gate_tab() {
     printf '%s\n' "$pane"
 }
 
+# start_step REPO LANE NODE MODE LANE-JSON: start a step node (references/steps.md). command: gate.sh
+# runs step.sh run in the lane's gate pane (opened like a gate's); wait: the node runs, and step.sh tick
+# checks its until each tick; user: step.sh open opens its window, program or URL, the node runs,
+# and one question to the user (source step:<node>:<run>, options done and not done) waits for their
+# word; the engine never answers it. A run: agent step is an agent node (start_node). Returns 0 when
+# it started.
+start_step() {
+    local r="$1" n="$2" node="$3" mode="$4" lj="$5" pane out g d run what ask
+    g="$(jq -c --arg k "$node" '.graph[$k]' <<<"$lj")"
+    case "$mode" in
+    command)
+        pane="$(jq -r '.gate_pane // ""' <<<"$lj")"
+        [ -n "$pane" ] || pane="$(gate_tab "$r" "$n" "$node" "$lj")" || { printf 'DO %s step %s; why: %s\n' "$n" "$node" "$pane"; return 1; }
+        if out="$(env -u HERDR_GRAPH_IN_TICK bash "$HERE/gate.sh" --repo "$r" --lane "$n" --node "$node" --pane "$pane" --detach 2>&1)"; then
+            printf 'DID %s step %s started (command)\n' "$n" "$node"
+        else printf 'DO %s step %s; why: gate.sh: %s\n' "$n" "$node" "$(head -1 <<<"$out")"; return 1; fi ;;
+    wait)
+        if lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --goal "wait until $(jq -r '.until | tojson' <<<"$g")" \
+            --note "wait until $(jq -r '.until | tojson' <<<"$g")" >/dev/null 2>&1; then
+            printf 'DID %s step %s started (wait)\n' "$n" "$node"
+        else printf 'DO %s step %s; why: recording the start of the wait failed\n' "$n" "$node"; return 1; fi ;;
+    user)
+        d="$(bash "$HERE/step.sh" dir --repo "$r" --lane "$n" 2>/dev/null)"
+        what="$(jq -r '.open // ""' <<<"$g")" ask="$(jq -r '.ask // ""' <<<"$g")"
+        if [ -n "$what" ] && ! out="$(bash "$HERE/step.sh" open --what "$what" --dir "${d:-$r}" 2>&1)"; then
+            printf 'DO %s step %s; why: %s\n' "$n" "$node" "$(head -1 <<<"$out")"; return 1
+        fi
+        out="$(lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --goal "the user: ${ask:-$what}" 2>&1)" ||
+            { printf 'DO %s step %s; why: recording its start failed: %s\n' "$n" "$node" "$(head -1 <<<"$out")"; return 1; }
+        run="$(read_json "$(lane_file "$r" "$n")" | jq -r --arg k "$node" '.nodes[$k].run // ""')"
+        lane_sh ask --repo "$r" --lane "$n" --kind human --node "$node" --source "step:$node:$run" --title "$node" \
+            --text "${ask:-Do what the window asks.}${what:+ (opened: $what)} Never typed for you: answer done when it is done." \
+            --option "done" --option "not done" >/dev/null 2>&1 ||
+            { printf 'DO %s step %s; why: the question to the user could not be recorded\n' "$n" "$node"; return 1; }
+        printf 'DID %s step %s started (user)%s\n' "$n" "$node" "${what:+: opened $what}" ;;
+    *) printf 'DO %s step %s; why: unknown run mode %s\n' "$n" "$node" "$mode"; return 1 ;;
+    esac
+}
+
 # fail_route REPO FILE: each failed node, and each done one that asks for changes, gets its route in
 # this tick: its retry edge, when the edge's on (fail or changes) is absent or names the node's result
 # (a failed gate is retried by the engine itself, lane.sh retry, like a review's changes in
@@ -2977,7 +3096,7 @@ fail_route() {
             if [ -n "$why" ]; then
                 printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s); why: not retried by the engine: %s\n' "$n" "$node" "$n" "$node" "$to" "${why%%:*}"
             elif out="$(lane_sh retry --repo "$r" --lane "$n" --node "$node" 2>&1)"; then
-                printf 'DID %s retry %s: gate %s failed (%s)\n' "$n" "$to" "$node" "$(head -1 <<<"$out")"
+                printf 'DID %s retry %s: %s %s failed (%s)\n' "$n" "$to" "$(jq -r --arg k "$node" 'if (.graph[$k].run // null) != null then "step" else "gate" end' <<<"$lj")" "$node" "$(head -1 <<<"$out")"
                 MOVED=1 retried=1
             else
                 printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s); why: %s\n' "$n" "$node" "$n" "$node" "$to" "$(head -1 <<<"$out")"
@@ -3001,7 +3120,7 @@ fail_route() {
         | ($l.graph[$k].retry // {}) as $rt
         | (if ($rt.on // $got) == $got then ($rt.to // "") else "" end) as $to
         | (if ($rt.to // "") != "" and $to == "" then $rt.on else "" end) as $other
-        | (if $l.graph[$k].gate != null and ($l.graph[$k].agent // "") == "" and $s.status == "failed" then "gate" else "" end) as $gate
+        | (if (($l.graph[$k].gate != null and ($l.graph[$k].agent // "") == "") or ($l.graph[$k].run // null) != null) and $s.status == "failed" then "gate" else "" end) as $gate
         | (if ($rt.max // null) != null and ($l.nodes[$to].retries // 0) >= $rt.max then "yes" else "no" end) as $atmax
         | [$k, $to, $rev, ($l.graph[$k].agent // ""), ($s.ref // ""), $other, $gate, $atmax] | join("\u001f")' <<<"$lj")
     # the retry target is ready now: started in this same tick

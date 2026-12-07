@@ -162,7 +162,7 @@ export function nowText(l: Lane): string {
   if (l.section === 'done' || l.section === 'closed') return '';
   const who = (n: GraphNode): string => {
     if (n.gate) return 'the gate runs; no agent works now';
-    if (n.agent) return `${n.agent} ${n.live || 'not live'}`;
+    if (n.agent) return `${n.agent} ${n.background ? 'running (background)' : n.live || 'not live'}`;
     return 'no agent recorded';
   };
   const parts = l.nodes.filter((n) => n.status === 'running').map((n) => `${n.node} (${who(n)})`);

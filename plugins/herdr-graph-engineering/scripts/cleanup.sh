@@ -36,7 +36,7 @@ afk_checks() {
     afk_json "$sess" | jq -e --arg l "$n" '.state == "on" and (.cleanup // false) and ((.lanes // []) | length == 0 or index($l) != null)' >/dev/null 2>&1 ||
         { wait_on "1. AFK is on with worktree removal for this lane: it is not"; return 1; }
     # never a review or report lane; never a merged-early, blocked, kept or dismissed one
-    case "$(jq -r '.pattern // ""' <<<"$lj")" in investigate | plan | review | monitor | adopt)
+    case "$(jq -r '.pattern // ""' <<<"$lj")" in investigate | plan | review | monitor | adopt | task)
         wait_on "never for a review or report lane: AFK does not remove its worktree"; return 1 ;; esac
     if jq -e '((.cleanup // "") | tostring | test("^(blocked|kept|dismissed)")) or any((.questions // [])[]; .kind == "merged-early")' >/dev/null 2>&1 <<<"$lj"; then
         wait_on "never for a merged-early, blocked, kept or dismissed lane: AFK does not remove its worktree"; return 1
