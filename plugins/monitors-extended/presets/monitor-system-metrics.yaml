@@ -163,11 +163,35 @@ findings: |
   - Load above {cpus} for {cpu_checks} checks in a row (tier user).
   - A temperature above {temp_c} C, or a thermal warning level on macOS (tier user).
 streams:
-  - {id: cpu, kind: line, title: CPU busy, unit: "%", from: "cpu-stat (the busy share of the change since the last check), cpu-busy, and win-cpu as the Windows host series"}
-  - {id: mem, kind: line, title: Memory used, unit: "%", from: "mem-used, and win-mem as the Windows host series"}
-  - {id: disk, kind: table, title: Disk used per mount, unit: "", from: "disk and win-disk as a table: mount or drive, used %, size; on WSL one row for a /mnt/X mount and its win-disk drive X: (win-disk when it gave a value)"}
-  - {id: load, kind: line, title: Load and CPUs, unit: load, from: load1 and cpus as two series}
-  - {id: temps, kind: table, title: Temperatures, unit: C, from: "temps, sensors, therm and win-temps as a table: sensor, degrees C or the n/a line"}
-  - {id: log, kind: log, title: Checks, unit: "", from: "each check: one line with load1 and every other value, and n/a: why for each metric that cannot be read"}
-  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding}
+  - {id: cpu, kind: line, title: CPU busy, unit: "%", from: "cpu-stat (the busy share of the change since the last check), cpu-busy, and win-cpu as the Windows host series", writeback: summary}
+  - {id: mem, kind: line, title: Memory used, unit: "%", from: "mem-used (a feeder on Linux), and win-mem as the Windows host series (the agent)"}
+  - {id: disk, kind: table, title: Disk used per mount, unit: "", from: "disk and win-disk as a table: mount or drive, used %, size; on WSL one row for a /mnt/X mount and its win-disk drive X: (win-disk when it gave a value)", writeback: summary}
+  - {id: load, kind: line, title: Load and CPUs, unit: load, from: "load1 and cpus as two series (a feeder on Linux and macOS)"}
+  - {id: temps, kind: table, title: Temperatures, unit: C, from: "temps, sensors, therm and win-temps as a table: sensor, degrees C or the n/a line", writeback: summary}
+  - {id: log, kind: log, title: Checks, unit: "", from: "each check: one line with load1 and every other value, and n/a: why for each metric that cannot be read", writeback: summary}
+  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding, writeback: finding}
+# feeders: cheap numeric reads with no judgement, pushed every 10 s by a background process on Linux
+# (WSL too) and macOS. cpu stays with the agent: its Linux value is the change between two reads of
+# /proc/stat. disk and temps stay with it too: several readers merged into one table. On Windows
+# every stream stays with the agent (PowerShell reads need approval and start slowly).
+feeders:
+  - stream: load
+    os: linux
+    every: 10
+    as: lines
+    read: |-
+      cmd: cat '/proc/loadavg' | awk '{print "load1=" $1 " cpus={cpus}"}'
+  - stream: load
+    os: macos
+    every: 10
+    as: lines
+    read: |-
+      cmd: uptime | awk '{for (i = 1; i < NF; i++) if ($i ~ /^averages?:$/) {v = $(i + 1); sub(/,$/, "", v); print "load1=" v " cpus={cpus}"}}'
+  - stream: mem
+    os: linux
+    every: 10
+    parse: 'regex:^([0-9.]+)'
+    series: mem-used
+    read: |-
+      cmd: awk '/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} /^MemFree:/ {f = $2} /^Buffers:/ {b = $2} /^Cached:/ {c = $2} END {if (a == "") a = f + b + c; if (t > 0) printf "%.1f\n", (t - a) * 100 / t; else print "n/a: no MemTotal in /proc/meminfo"}' '/proc/meminfo'
 approvals: []
