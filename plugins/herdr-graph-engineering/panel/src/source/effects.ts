@@ -71,6 +71,7 @@ function mockLine(effect: Effect): string {
       case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
       case 'saveView': return `mock: graph tab view ${effect.view} (not saved in --mock)`;
       case 'saveLayout': return `mock: map layout ${effect.layout} (not saved in --mock)`;
+      case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
       case 'closedRequest': return `mock: herdr agent prompt ${effect.targets[0] ?? ''} "${effect.message.split('\n')[0]} …" (${effect.what})`;
     }
 }
@@ -336,6 +337,11 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await script('lane.sh', ['withdraw', '--repo', lane.root, '--lane', lane.lane, '--id', String(target.id), '--reason', DISMISS_REASON]);
           return code === 0 ? ok(`question ${target.id} of ${lane.lane} withdrawn: ${DISMISS_REASON}`)
             : bad(`could not withdraw question ${target.id} (exit ${code})${tail(out)}`);
+        }
+        case 'deleteNote': {
+          // the user's own note (the note skill): it leaves NOTES at once
+          const {code, out} = await script('session.sh', ['idea', 'del', '--session', effect.session, '--name', effect.name]);
+          return code === 0 ? ok(`deleted note "${effect.name}"`) : bad(`could not delete note "${effect.name}" (exit ${code})${tail(out)}`);
         }
         case 'closedRequest': {
           // one message (references/closing.md, "Closed lanes request"): the next orchestrator only when
