@@ -20,6 +20,7 @@ import {mapLines, viewSwitch} from './flow.js';
 import {REPORT_MAX} from '../source/bounded-read.js';
 import {MAP_LAYOUTS, type MapLayout} from '../source/ui-state.js';
 import {observeLines, type AuditFilter, type ObsTab} from './observe.js';
+import {sourceLines} from './monitor.js';
 import {shortPath, type NodeFile} from './node-file.js';
 
 /** The graph tab's view: the lane flow map (model/flow.ts, the default) or the time view (key t, model/time-lines.ts); the boxes and the selected node always follow it. */
@@ -362,6 +363,12 @@ function infoLines(lane: Lane, now: string, width: number): Line[] {
     ...fact('repo', lane.repo),
     ...fact('owner', lane.owner),
   ];
+  // a monitor's base file (src/view.sh monitor_source), and on WSL its Windows form: file links
+  if (lane.monitor) {
+    for (const s of sourceLines(lane.monitor)) {
+      out.push(...fitSegs([seg(s.label.padEnd(8), 'grey'), {...seg(s.path, 'blue'), ...(s.open ? {open: s.open} : {})}], width, 8));
+    }
+  }
   for (const p of lane.prs) out.push(...fact('PR', `${prLabel(p)}  ${p.url}${p.error ? `  (${p.error})` : ''}`, PR_COLOR[prTone(p)]));
   for (const a of lane.attention) out.push(...fact('!', a, 'amber'));
   out.push(...reviewLines(lane, width));
