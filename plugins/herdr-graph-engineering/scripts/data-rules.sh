@@ -119,7 +119,8 @@ def okhash($k): (.[$k] // "") | type == "string" and test("^[0-9a-f]{64}$");
     confirmed: (if $d.confirmed then {at: $d.confirmed.at, via: $d.confirmed.via} else null end),
     profiles: [($d.profiles // {}) | to_entries[] | {name: .key, kind: .value.kind,
         may_handle: order(.value.may_handle // []), check: .value.verify.check,
-        check_known: (.value.verify.check as $c | $checks | index($c) != null)}],
+        check_known: (.value.verify.check as $c | $checks | index($c) != null)}
+        | .allowed = ($state == "protected" and .check_known)],
     builtin: $unset,
     builtin_names: (if $unset then ($builtin | keys) else [] end),
     marks: {
@@ -131,7 +132,8 @@ def okhash($k): (.[$k] // "") | type == "string" and test("^[0-9a-f]{64}$");
     declared: [($d.declared // {}) | to_entries[] | .key as $k | (.value // {}) | to_entries[]
         | {kind: $k, key: .key, entry: .value,
            ok: (if $k == "releases" then (.value | type) == "object" and (.value | okhash("read_sha256")) and ((.value.vendor // null) | type) == "string" and ((.value.labels // null) | type) == "array"
-                else (.value | type) == "object" and (.value | okhash("cmd_sha256")) and ((.value.reads // null) | type) == "string" end)}],
+                else (.value | type) == "object" and (.value | okhash("cmd_sha256")) and ((.value.reads // null) | type) == "string" end)}
+        | .allowed = (.ok and ($state == "none" or $state == "protected"))],
   }
 | .warnings = [.declared[] | select(.ok | not)
     | (if .kind == "releases" then "read_sha256" else "cmd_sha256" end) as $h
@@ -175,6 +177,7 @@ dr_status_json() {
 # the PROFILE lines of a status JSON on stdin
 DR_PROFILE_LINES_JQ='.profiles[] | "PROFILE \(.name) \(.kind) "
     + if .check_known | not then "verify \(.check) unknown: never allowed"
+      elif $state == "missing" or $state == "unconfirmed" then "may handle \(if (.may_handle | length) == 0 then "nothing" else .may_handle | join(",") end) in the file: not allowed until the rules are confirmed"
       elif $state == "none" then "may handle nothing (answer none)"
       elif (.may_handle | length) == 0 then "may handle nothing"
       else "may handle \(.may_handle | join(","))" end'
@@ -198,8 +201,8 @@ cmd_status() {
             ('"$DR_PROFILE_LINES_JQ"'),
             (.builtin_names as $bn | .marks | (.sources | to_entries[] | "MARK source \(.key) \(.value | join(","))\(if (.key as $k | $bn | index($k)) then " (built-in, until the rules are set)" else "" end)"),
                 (.vendors | to_entries[] | "MARK vendor \(.key) \(.value | join(","))\(if (.key as $k | $bn | index($k)) then " (built-in, until the rules are set)" else "" end)")),
-            (.declared[] | select(.ok) | if .kind == "releases" then "DECLARED releases \(.key) vendor \(.entry.vendor) labels \(.entry.labels | join(","))"
-                else "DECLARED \(.kind) \(.key) reads \(.entry.reads)" end),
+            (.declared[] | select(.ok) | (if .kind == "releases" then "DECLARED releases \(.key) vendor \(.entry.vendor) labels \(.entry.labels | join(","))"
+                else "DECLARED \(.kind) \(.key) reads \(.entry.reads)" end) + (if .allowed then "" else " (not in force until the rules are confirmed)" end)),
             (.warnings[] | "WARNING \(.)"),
             (if .state == "missing" then "NEXT Set the data rules for this computer. Until then, no ingest lane and no read of an outside vendor starts (references/data-rules.md)."
              elif .state == "unconfirmed" then "NEXT The data rules changed. Confirm them again." else empty end)' <<<"$j"

@@ -125,8 +125,8 @@ data-rules.sh hash --read TEXT
 
 | Command | Prints | Exit |
 | --- | --- | --- |
-| `status` | `STATE`, `FILE`, `REASON`, `ANSWER`, `ORCHESTRATOR`, `CONFIRMED`, one `PROFILE` line each, one `MARK` line each, one `DECLARED` line each, `WARNING` lines, `NEXT` (what to do in `missing` and `unconfirmed`). `--json`: the same as one JSON object | 0, or 3 for `missing` and `unconfirmed` |
-| `profiles` | the profiles of the file, one `PROFILE` line each | 0, or 3 when the file is missing or invalid |
+| `status` | `STATE`, `FILE`, `REASON`, `ANSWER`, `ORCHESTRATOR`, `CONFIRMED`, one `PROFILE` line each, one `MARK` line each, one `DECLARED` line each, `WARNING` lines, `NEXT` (what to do in `missing` and `unconfirmed`). In `missing` and `unconfirmed`, a `PROFILE` line ends `in the file: not allowed until the rules are confirmed`, and a `DECLARED` line ends `(not in force until the rules are confirmed)`. `--json`: the same as one JSON object; each profile and each declaration has `allowed` (`true` only for a profile with a known verify check in `protected`, and for a complete declaration in `none` or `protected`) | 0, or 3 for `missing` and `unconfirmed` |
+| `profiles` | the profiles of the file, one `PROFILE` line each, in the words of `status` | 0, or 3 when the file is missing or invalid |
 | `profiles --detect` | the agent profiles found on this computer (next section) | 0 |
 | `check --profile P --tags T` | `ALLOWED P: ...` or `DENIED P: <reason>`. `T` is a list of `phi`, `pii`, `baa`, or `none` | 0 allowed, 6 denied, 2 for an unknown tag |
 | `check --source NAME` | `MARK source NAME <tags or none>`. `slug/instance` adds the mark of `slug` | 0 |
