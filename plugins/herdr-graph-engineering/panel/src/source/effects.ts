@@ -7,7 +7,7 @@ import {spawn} from 'node:child_process';
 import {existsSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {cleanText} from '../model/markdown.js';
+import {cleanText, PANE_LINK} from '../model/markdown.js';
 import {focusTarget} from '../model/targets.js';
 import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
@@ -240,6 +240,16 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'openUrl': {
           // a plan view: one stat; a missing file says so and starts no opener
           if (effect.missing !== undefined && !existsSync(effect.url)) return bad(effect.missing);
+          // a pane's [go to]: focus the agent in it, else the pane's tab
+          if (effect.url.startsWith(PANE_LINK)) {
+            const pane = effect.url.slice(PANE_LINK.length);
+            if ((await herdr(['agent', 'focus', pane])).code === 0) return ok(`focused ${pane}`);
+            const got = await herdr(['pane', 'get', pane]);
+            const tab = got.code === 0 ? /"tab_id"\s*:\s*"([^"]+)"/.exec(got.out)?.[1] : undefined;
+            if (!tab) return bad(`could not go to ${pane}: no such pane${fenced(got.code, got.out)}`);
+            const {code, out} = await herdr(['tab', 'focus', tab]);
+            return code === 0 ? ok(`focused ${pane}`) : bad(`could not go to ${pane} (exit ${code})${fenced(code, out)}`);
+          }
           // a file goes to the opener only when it is a regular file (never a FIFO, a device or a folder)
           // a ~/ path is in the home folder; the footer line shows the target cleaned, the opener gets it as written
           const target = expandHome(effect.url, env['HOME']);
