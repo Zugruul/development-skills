@@ -11,17 +11,17 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 | **Lane** | One idea. A lane has one Herdr workspace, with the lane name as its label, and one branch. |
 | **Pattern** | A small YAML graph. It has nodes, edges and `done` checks. See the list below this table. |
 | **Role** | The brief that an agent node gets. It is Markdown with frontmatter: `name`, `description`, `kind` (a preference list) and `access`. |
-| **Lane file** | `<git common dir>/herdr-graph/<lane>.yaml`. It holds only what Herdr and git cannot show. Only `lane.sh` writes it, under a lock. |
+| **Lane file** | `<git common dir>/herdr-graph/<lane>.yaml`; for a folder with no git, `~/.local/state/herdr-graph/<lane>.yaml` ([steps](../references/steps.md#a-lane-for-a-plain-folder)). It holds only what Herdr and git cannot show. Only `lane.sh` writes it, under a lock. |
 
 A pattern has these parts:
 
-- Nodes: `agent`, `gate`, `human` and `pr`.
+- Nodes: `agent`, `gate`, `human`, `pr` and `step` (a node with `run: agent | command | wait | user`, or a snapshot `preset`; see [steps](../references/steps.md)).
 - A `pr: draft` node: at that point, the lane's implementer has pushed its branch and opened or updated the draft pull request. The orchestrator checks this and records it.
 - Edges: `needs`, `when` and `retry`.
 - A `retry` edge has a `max` and an `on`. The `on` value is the result that the retry is for: `fail` or `changes`. Without `on`, the retry is for both.
 - `after_merge: true` on a node: the node runs only after the pull request merged. A node before the merge never needs this key.
 - `done` checks.
-- The format is frozen: no other keys, no expressions.
+- No other keys and no expressions. A step can also have a `check` (a condition) and a `retry` with `to` and `max`.
 
 The orchestrator sends a role to an agent node in this sequence:
 
