@@ -50,10 +50,10 @@ const SNAP: DataSnapshot = {lanes: [
   lane('mon-b', [kvStream('b-facts')]),
 ]};
 
-function app(opt: {columns?: number; rows?: number; lane?: string | null; select?: FakeSelect | null; feeds?: Record<string, FakeFeed>; onClose?: () => void} = {}) {
+function app(opt: {columns?: number; rows?: number; lane?: string | null; select?: FakeSelect | null; feeds?: Record<string, FakeFeed>; onClose?: () => void; onOpen?: (path: string) => Promise<string>} = {}) {
   const feeds = opt.feeds ?? {'/r/a/.git': new FakeFeed(SNAP)};
   return render(<DataApp repo="/r/a/.git" feedFor={(r) => feeds[r] ?? new FakeFeed({lanes: []})} select={opt.select ?? null}
-    initialLane={opt.lane === undefined ? 'mon' : opt.lane} size={{columns: opt.columns ?? 130, rows: opt.rows ?? 60}} onClose={opt.onClose ?? (() => {})} />);
+    initialLane={opt.lane === undefined ? 'mon' : opt.lane} size={{columns: opt.columns ?? 130, rows: opt.rows ?? 60}} onClose={opt.onClose ?? (() => {})} onOpen={opt.onOpen} />);
 }
 const frame = (r: ReturnType<typeof app>): string[] => strip(r.lastFrame()).split('\n');
 const titleRow = (lines: readonly string[], title: string): number => lines.findIndex((l) => l.includes(title));
@@ -483,6 +483,60 @@ test('a click in the left column below a short card focuses and zooms no card (r
     assert.ok(now.some((l) => l.includes('short facts')), `click ${n + 1} zoomed no card:\n${now.join('\n')}`);
     assert.deepEqual(now, before, `click ${n + 1} changed nothing:\n${now.join('\n')}`);
   }
+  r.unmount();
+});
+
+// user 2026-12-07: "clicking a log line should expand that specific line ... not show all log lines.
+// instead add a small button beside the data panel title for that section for [see all]"
+const LONG = `check 553: ok, engine loops 1, panel RSS 312 MB, load 4.1/24, 0 new findings; ${'detail '.repeat(20)}end-of-detail`;
+const longLog = (): StreamHistory => logStream('perf', 3, [{t: 'log', ts: T0 + 5000, level: 'info', msg: LONG}]);
+
+test('a click on a log line expands only that line, wrapped; a second click collapses it', async () => {
+  const r = app({feeds: {'/r/a/.git': new FakeFeed({lanes: [lane('mon', [longLog()])]})}, columns: 90, rows: 30});
+  await sleep(50);
+  const before = frame(r);
+  assert.ok(!before.some((l) => l.includes('end-of-detail')), `collapsed: the long line is cut:\n${before.join('\n')}`);
+  const row = before.findIndex((l) => l.includes('check 553'));
+  r.stdin.write(click(20, row + 1));
+  await sleep(50);
+  const open = frame(r);
+  assert.ok(open.some((l) => l.includes('end-of-detail')), `expanded: the whole line shows:\n${open.join('\n')}`);
+  assert.ok(open.filter((l) => l.includes('detail')).length >= 2, `expanded: wrapped over several rows:\n${open.join('\n')}`);
+  assert.ok(open.some((l) => l.includes('request 0 ok')) && open.some((l) => l.includes('upstream timeout')), `the other lines stay:\n${open.join('\n')}`);
+  assert.ok(!open.some((l) => l.includes('Esc back')), `no zoom:\n${open.join('\n')}`);
+  const again = open.findIndex((l) => l.includes('check 553'));
+  r.stdin.write(click(20, again + 1));
+  await sleep(50);
+  assert.ok(!frame(r).some((l) => l.includes('end-of-detail')), `collapsed again:\n${frame(r).join('\n')}`);
+  r.unmount();
+});
+
+test('[see all] beside a log card title zooms the log: every line', async () => {
+  const r = app({feeds: {'/r/a/.git': new FakeFeed({lanes: [lane('mon', [logStream('api', 30)])]})}, columns: 90, rows: 30});
+  await sleep(50);
+  const lines = frame(r);
+  const title = titleRow(lines, 'api log');
+  const col = (lines[title] ?? '').indexOf('[see all]');
+  assert.ok(col > 0, `the button beside the title:\n${lines.join('\n')}`);
+  r.stdin.write(click(col + 3, title + 1));
+  await sleep(50);
+  assert.ok(frame(r).some((l) => /lines \d+–\d+ of 30/.test(l)), `zoomed: all lines:\n${frame(r).join('\n')}`);
+  r.unmount();
+});
+
+test('a log line that names its report shows [report]; a click opens that file', async () => {
+  const opened: string[] = [];
+  const h = logStream('perf', 1, [{t: 'log', ts: T0 + 5000, level: 'info', msg: 'check 7: ok, load 1.2/8, 0 new findings · report: /r/a/reports/perf.md'}]);
+  const r = app({feeds: {'/r/a/.git': new FakeFeed({lanes: [lane('mon', [h])]})}, columns: 90, rows: 30, onOpen: async (p) => { opened.push(p); return `opened ${p}`; }});
+  await sleep(50);
+  // the button is a terminal hyperlink (OSC 8): its escape codes take no column
+  const lines = frame(r).map((l) => l.replace(/\x1b\]8;;[^\x07\x1b]*(\x07|\x1b\\)/g, ''));
+  const row = lines.findIndex((l) => l.includes('[report]'));
+  assert.ok(row >= 0, `the button:\n${lines.join('\n')}`);
+  r.stdin.write(click((lines[row] ?? '').indexOf('[report]') + 3, row + 1));
+  await sleep(50);
+  assert.deepEqual(opened, ["/r/a/reports/perf.md"], frame(r).join("\n"));
+  assert.ok(frame(r).some((l) => l.includes('opened /r/a/reports/perf.md')), `the footer says so:\n${frame(r).join('\n')}`);
   r.unmount();
 });
 

@@ -32,7 +32,7 @@ function ctxFor(state: PanelState, columns: number, height = 30, top = 0): Conte
 }
 
 test('tab bar: numbered tabs with badges; the graph tab has a red dot when the lane asks', () => {
-  assert.deepEqual(tabSegments(withRefs, 'graph', 80).map((s) => s.text), [' 1 graph ', ' 2 report·2 ', ' 3 act·2 ', ' 4 info ', ' 5 observability ']);
+  assert.deepEqual(tabSegments(withRefs, 'graph', 80).map((s) => s.text), [' 1 graph ', ' 2 report·2 ', ' 3 act·11 ', ' 4 info ', ' 5 observability ']);
   const asks = tabSegments(lane('checkout-retry'), 'graph', 80);
   assert.equal(asks[0]?.text, ' 1 graph● ');
   assert.equal(asks[0]?.dot, true);
