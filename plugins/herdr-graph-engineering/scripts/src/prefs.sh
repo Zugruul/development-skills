@@ -25,7 +25,7 @@
 
 # role -> its group, for the precedence above
 PREFS_GROUPS_JQ='def pgroup: {"implementer": "impl", "fast-implementer": "impl", "hotfix-implementer": "impl",
-    "atomic-implementer": "impl", "reviewer": "review", "pr-reviewer": "review", "planner": "plan",
+    "atomic-implementer": "impl", "task-doer": "impl", "reviewer": "review", "task-checker": "review", "pr-reviewer": "review", "planner": "plan",
     "investigator": "investigate", "monitor": "monitor"}[.] // null;'
 
 # the canonical text of a spec (it parses back to the same spec)

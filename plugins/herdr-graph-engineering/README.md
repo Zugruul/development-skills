@@ -96,6 +96,8 @@ The data pane shows the streams. It is a Herdr pane, as the graph panel is, so i
 
 To ask a question instead of a change, type `investigate why the nightly sync got slow`. The `investigate` pattern writes a read-only report.
 
+To do or fix something that is not a code change, type `task renew the expired TLS certificate of the test server`. The `task` pattern has a doer that does the work where it lives and leaves the checkout unchanged: it asks you before an action that is hard to undo or reaches other people. A read-only checker then confirms the outcome. No gate and no pull request: the lane is DONE with the two reports, and the steps only you can do show under NEEDS YOU.
+
 To explore UI options with your picks and no code, ask for a design report: `design report for the billing screen`. The `design-report` pattern researches the design system and prior art, asks you on the ui-design hub, and writes a report in `docs/` with only the options you approved. It needs the [`ui-design`](../ui-design/README.md) plugin: install it for each client, because this plugin does not install it. The hub wait differs per client: Claude Code waits in the background, Codex and OpenCode in the foreground (see the ui-design README).
 
 ## What you see in the panel

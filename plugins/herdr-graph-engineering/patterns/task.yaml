@@ -1,0 +1,22 @@
+# Non-programming work: do something or fix something that is not a code change. The task-doer
+# does it where the task lives (a machine, a service, an account, files outside the repository) and
+# leaves the checkout unchanged: its access is read for the checkout, so the lane opens no pull
+# request and has no gate. It asks the user before any action that is hard to undo or reaches
+# other people. A read-only task-checker then checks the outcome; fail sends it back (up to 2).
+# The engine records each pass whose report exists; the report check moves the lane to DONE, and
+# it never closes by itself. The doer report's "## Action items" are handled like an investigator's.
+when: "Do or fix something that is not a code change: set up or repair a tool, a machine, a service, an account or a configuration, sort or move files, prepare a document to send. No pull request; a checker confirms the outcome."
+inputs: [idea]
+nodes:
+  task:
+    agent: task-doer
+    access: read
+    brief: "{idea}"
+  check:
+    agent: task-checker
+    access: read
+    needs: [task]
+    brief: "Check that this task is done and works, from its outcome: {idea}"
+    retry: { to: task, on: fail, max: 2 }
+done:
+  - report
