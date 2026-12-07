@@ -97,7 +97,8 @@ qs lane new --repo "$Q_REPO" --lane r --pattern solo --idea x --gate true >/dev/
 yq -i '.graph.tests.retry.max = 3' "$(git -C "$Q_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/r.yaml"  # the lane sets the limit (G.7)
 qs lane ask --repo "$Q_REPO" --lane r --text "unrelated?" >/dev/null
 for _ in 1 2 3 4; do
-    qs lane node --repo "$Q_REPO" --lane r --node tests --status failed >/dev/null
+    # the tick held: since #834 each tick retries a failed gate itself (as #849)
+    HERDR_GRAPH_IN_TICK=1 qs lane node --repo "$Q_REPO" --lane r --node tests --status failed >/dev/null
     qs lane retry --repo "$Q_REPO" --lane r --node tests >/dev/null 2>&1 || break
 done
 check "the retry limit question is added" "Retry limit reached" "$(ql r .question)"

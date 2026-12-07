@@ -40,7 +40,8 @@ check "a refused record changes nothing" "waiting" "$(plf '.nodes.pr.status' fix
 pg lane node --repo "$P_REPO" --lane fix-x --node pr --status "done" --result pass --ref https://example.test/pull/1 >/dev/null
 check "the pr node records the implementer's pull request" "done https://example.test/pull/1" "$(plf '[.nodes.pr.status, .nodes.pr.ref] | join(" ")' fix-x)"
 check "the gate runs once the pull request is open" "READY tests gate npm test" "$(pg ready --repo "$P_REPO" --lane fix-x)"
-pg lane node --repo "$P_REPO" --lane fix-x --node tests --status failed --result fail --exit 1 >/dev/null
+# the tick held: since #834 each tick retries a failed gate itself (as #849)
+HERDR_GRAPH_IN_TICK=1 pg lane node --repo "$P_REPO" --lane fix-x --node tests --status failed --result fail --exit 1 >/dev/null
 check "a failing gate retries the implementer" "RETRY fix-x impl 1" "$(pg lane retry --repo "$P_REPO" --lane fix-x --node tests 2>&1)"
 check "the pr node runs again after the fix, so it reaches the open pull request" "waiting waiting waiting" "$(plf '[.nodes.impl.status, .nodes.pr.status, .nodes.tests.status] | join(" ")' fix-x)"
 

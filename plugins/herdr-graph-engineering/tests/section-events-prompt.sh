@@ -53,7 +53,8 @@ echo "== prompt: the inserted mark ends =="
 pinsert() { pstate idle; pg notify prompt --session graph --id 1 --index 0 >/dev/null 2>&1; }
 pinsert
 check "a click on an idle orchestrator is inserted" "inserted" "$(pmark)"
-pstate idle "$P_OURS" w9:p9
+# gone: no agent at all (since #836 the one agent with its name in another pane is the orchestrator, moved)
+pstate idle "$P_OURS"; printf '{"agents":{}}' >"$P_TMP/state.json"
 pg notify prompt --session graph --retry >/dev/null 2>&1
 check_rc "the orchestrator gone: the mark changed" 0 $?
 check "and is dropped" "none" "$(pmark)"
