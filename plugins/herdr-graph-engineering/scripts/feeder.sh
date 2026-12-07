@@ -30,7 +30,7 @@
 #       STOPPED S pid N for each feeder that ran, NO FEEDER RUNS when none did
 #   feeder.sh run --monitor M --stream S --repo DIR
 #       the feeder itself (start runs it in the background). It ends by itself when the lane is no
-#       longer monitoring (DONE, a STOP, closed or renamed), when its stream is no longer declared,
+#       longer monitoring (DONE, a STOP, paused, closed or renamed), when its stream is no longer declared,
 #       when a push is refused, after 3 failed pushes in a row, or when its read is refused
 #
 # The declaration, in the probes file next to probes: (references/monitor.md, "Feeders"):
@@ -126,18 +126,19 @@ specs() {
 spec_of() { specs | jq -c --arg s "$1" 'select(.ok.stream == $s) | .ok' | head -1; }
 spec_sum() { jq -cS . <<<"$1" | cksum | cut -d' ' -f1; }
 
-# lane_state: "monitoring" when the lane is an open monitor lane that watches and was not stopped,
-# else its state (closed when its file is not in the open folder)
+# lane_state: "monitoring" when the lane is an open monitor lane that watches and was neither
+# stopped nor paused, else its state (closed when its file is not in the open folder)
 lane_state() {
     local f="$dir/$mon.yaml"
     [ -f "$f" ] || { printf 'closed'; return; }
-    read_json "$f" 2>/dev/null | jq -r 'if .pattern != "monitor" then "no monitor lane" elif .stop != null then "stopped" else (.state // "") end' 2>/dev/null
+    read_json "$f" 2>/dev/null | jq -r 'if .pattern != "monitor" then "no monitor lane" elif .stop != null then "stopped" elif .paused != null then "paused" else (.state // "") end' 2>/dev/null
 }
 
 marker() { printf 'feeder.sh run --monitor %s --stream %s --repo %s' "$mon" "$1" "$repo"; }
 # live_pid STREAM: the pid of the feeder of that stream that runs, else nothing (exit 1). The pid
-# file first; else a feeder's command line in ps (a pid file lost); a subshell of a feeder, which
-# carries the same command line, is not counted
+# file first; else a feeder's command line in ps (a pid file lost, or a start under way); a subshell
+# of a feeder, which carries the same command line, is not counted. Of several feeders it names the
+# smallest pid, so feeders started at once agree on the one that stays
 live_pid() {
     local p m
     m="$(marker "$1")"
@@ -148,7 +149,8 @@ live_pid() {
         esac
     fi
     # the marker reaches awk through its environment: in its arguments, awk would find itself
-    p="$(ps -A -o pid=,ppid=,args= 2>/dev/null | FEEDER_M="$m" awk 'index($0, ENVIRON["FEEDER_M"]) {p[$1] = $2} END {for (k in p) if (!(p[k] in p)) {print k; exit}}')"
+    p="$(ps -A -o pid=,ppid=,args= 2>/dev/null | FEEDER_M="$m" awk 'index($0, ENVIRON["FEEDER_M"]) {p[$1] = $2}
+        END {for (k in p) if (!(p[k] in p) && (m == "" || k + 0 < m + 0)) m = k; if (m != "") print m}')"
     [ -n "$p" ] || return 1
     printf '%s' "$p"
 }
@@ -370,7 +372,7 @@ feed_end() {
 }
 
 do_run() {
-    local s sum every lim as parse r kind arg tmp txt val rc failed payload last="" fails=0 lmt="" m lst p
+    local s sum every lim as parse r kind arg tmp txt val rc failed payload readok=0 last="" fails=0 lmt="" m lst p
     [ -n "$sid" ] || usage "feeder.sh run --monitor M --stream S --repo DIR"
     # a feeder holds no file of its starter: an inherited pipe (a process substitution, a command
     # substitution of the engine) would keep that reader waiting while the feeder runs
@@ -405,7 +407,7 @@ do_run() {
         [ -f "$fdir/$sid.pid" ] && read -r p _ <"$fdir/$sid.pid" && [ "$p" = "$$" ] || break
         # the guard before every run: a rule the user removed stops the feeder
         if ! v="$(verdict "$s")"; then feed_err "$v"; break; fi
-        txt="" failed="" rc=0
+        txt="" failed="" rc=0 readok=0
         case "$kind" in
             cmd) probe_run_cmd "$lim" "$tmp" "$arg"; rc="$PROBE_RC" failed="$PROBE_FAILED"; txt="$(cat "$tmp")"
                  [ "$rc" -ne 124 ] || failed="TIMEOUT after ${lim}s" ;;
@@ -427,10 +429,10 @@ do_run() {
                 case "$as" in
                     value)
                         val="$(printf '%s' "$val" | sed -e 's/^[[:space:]]*//; s/[[:space:]]*$//; s/^"//; s/"$//')"
-                        if [[ "$val" =~ ^-?[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$ ]]; then payload="value $val"
-                        elif jq -e 'type == "object" and length > 0 and all(.[]; type == "number")' >/dev/null 2>&1 <<<"$val"; then payload="$(jq -c '{t: "pts", y: .}' <<<"$val")"
+                        if [[ "$val" =~ ^-?[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$ ]]; then payload="value $val" readok=1
+                        elif jq -e 'type == "object" and length > 0 and all(.[]; type == "number")' >/dev/null 2>&1 <<<"$val"; then payload="$(jq -c '{t: "pts", y: .}' <<<"$val")" readok=1
                         else feed_err "no number to push: $(printf '%s' "$val" | head -c 120)"; fi ;;
-                    lines | json) payload="$val" ;;
+                    lines | json) payload="$val" readok=1 ;;
                 esac
             fi
         fi
@@ -447,6 +449,10 @@ do_run() {
                 6) feed_err "push refused: $(head -1 "$tmp.push")"; break ;;
                 *) fails=$((fails + 1)); feed_err "push failed (exit $rc): $(head -1 "$tmp.push")"; [ "$fails" -lt 3 ] || break ;;
             esac
+        elif [ "$readok" -eq 1 ]; then
+            # a good read with nothing new to push (the same value of a changes-only feeder, an
+            # empty lines or json read) ends the last error too: the feeder works again
+            [ ! -e "$fdir/$sid.err" ] || rm -f "$fdir/$sid.err"
         fi
         sleep "$every" &
         wait $! 2>/dev/null
