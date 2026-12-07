@@ -488,7 +488,7 @@ check_rc "dispose.sh --force needs --yes and --entry" 2 "$rc"
 check "dispose.sh documents --force" "--force  with --yes and --entry" "$dsp"
 unset -f fcst
 
-git -C "$W_REPO" worktree prune 2>/dev/null
+scratch_prune "$W_REPO" 2>/dev/null
 rm -rf "$W_TMP"
 unset XDG_CONFIG_HOME
 unset -f ow wl wst wpr wgh wdone dlane wtl wsafe wrm wleft

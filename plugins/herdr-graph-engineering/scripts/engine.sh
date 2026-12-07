@@ -3707,6 +3707,30 @@ unsure_entries() {
         | if .status == "creating" then "creation not confirmed: \(.kind) started \(.at)" else "\(.kind) \(.name // .workspace // .tab // "?") not confirmed (old lane file, unconfirmed)" end] | join("; ")' <<<"$1"
 }
 
+# records_whole REPO: the names of git's worktree records (<common dir>/worktrees/<name>) that still
+# hold git's own gitdir and HEAD files, one per line
+records_whole() {
+    local c d
+    c="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+    for d in "$c"/worktrees/*; do [ -f "$d/gitdir" ] && [ -f "$d/HEAD" ] && printf '%s\n' "${d##*/}"; done
+    return 0
+}
+# records_harmed REPO LANE OWN BEFORE: after a worktree removal, every other record that held git's
+# files before it and lost them is said (stderr) and noted. Nothing is deleted or pruned here: such a
+# record may belong to a live worktree, and its leftover files (another tool's) are not ours.
+records_harmed() {
+    local r="$1" n="$2" own="$3" name now lost=""
+    now="$(records_whole "$r")"
+    while IFS= read -r name; do
+        [ -n "$name" ] && [ "$name" != "$own" ] || continue
+        grep -Fxq -- "$name" <<<"$now" || lost="$lost${lost:+, }$name"
+    done <<<"$4"
+    [ -n "$lost" ] || return 0
+    local msg="OTHER WORKTREE RECORD DAMAGED: $lost lost git's own files during the removal of this lane's worktree; this close deleted nothing there; never run git worktree prune (it deletes those records); to repair one, see docs/lane-end.md (a damaged worktree record)"
+    printf '%s\n' "$msg" >&2
+    lane_sh note --repo "$r" --lane "$n" --text "$msg" >/dev/null
+}
+
 # release_owned REPO LANE FILE: release every owned entry by its exact id, in order: agents, tabs,
 # workspace and worktree. Sets $fails ("" when every entry is released, not ours or found absent).
 release_owned() {
@@ -3768,7 +3792,11 @@ release_owned() {
 }KEPT $path: $why"; continue
                 fi
                 if [ -n "$why" ]; then fails="$fails${fails:+; }worktree kept: $why ($path)"; continue; fi
-                if ! out="$(hx worktree remove --workspace "$ws" 2>&1)"; then
+                own_rec="$(git -C "$path" rev-parse --path-format=absolute --git-dir 2>/dev/null)" own_rec="${own_rec##*/}"
+                recs="$(records_whole "$r")"
+                rm_rc=0; out="$(hx worktree remove --workspace "$ws" 2>&1)" || rm_rc=1
+                records_harmed "$r" "$n" "$own_rec" "$recs"
+                if [ "$rm_rc" -ne 0 ]; then
                     if [ -e "$path" ]; then fails="$fails${fails:+; }worktree $path: $(head -1 <<<"$out")"; continue; fi
                     # the checkout is gone; git could not delete .git/worktrees/<name> because another
                     # tool left files there. Those files are not ours: the folder is left as it is

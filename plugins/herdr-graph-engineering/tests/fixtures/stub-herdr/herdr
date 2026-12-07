@@ -255,8 +255,13 @@ case "$cmd" in
         case "$mode" in
             ok) ;;
             leftover | gone_listed | unlisted_kept)
-                co="$(st | jq -r --arg w "$(opt --workspace "$@")" '.checkouts[$w]')"
-                admin="$(git -C "$co" rev-parse --path-format=absolute --git-dir)"
+                co="$(st | jq -r --arg w "$(opt --workspace "$@")" '.checkouts[$w] // ""')"
+                # only a checkout inside the state folder: `git -C ""` is the current folder, and from a
+                # lane worktree that is the user's real record, which this mode empties
+                case "$co" in "$d"/?*) ;; *) fail worktree_not_found "stub: no checkout in $d for this workspace" ;; esac
+                [ -d "$co" ] || fail worktree_not_found "stub: $co is gone"
+                admin="$(git -C "$co" rev-parse --path-format=absolute --git-dir)" || fail worktree_not_found "stub: $co is no checkout"
+                case "$admin" in "$d"/*/.git/worktrees/?*) ;; *) fail worktree_not_found "stub: $admin is no record in $d" ;; esac
                 other="$(st | jq -r '.leftover // "reviewr"')"
                 mkdir -p "$admin/$other/index-1"
                 [ "$mode" = unlisted_kept ] || rm -rf "$co"
