@@ -1,0 +1,14 @@
+{"stream":"lat","rec":{"t":"meta","kind":"line","title":"API p95 latency","unit":"ms","series":[{"id":"p95","label":"p95","color":"cyan"},{"id":"p50","label":"p50","color":"green"}],"y":{"min":0},"retention":{"age":"24h"},"thresholds":[{"gte":500,"tone":"amber"}],"style":{"height":6,"format":"si"}}}
+{"stream":"lat","rec":{"t":"pt","ts":1796400000000,"s":"p95","y":412.5}}
+{"stream":"lat","rec":{"t":"pts","y":{"p95":412.5,"p50":120}}}
+{"stream":"heat","rec":{"t":"cell","x":"10:05","yk":"pod-a","v":0.7}}
+{"stream":"codes","rec":{"t":"bar","cats":{"2xx":9120,"4xx":31}}}
+{"stream":"disk","rec":{"t":"gauge","v":0.62,"max":1,"label":"disk /"}}
+{"stream":"api","rec":{"t":"log","level":"error","src":"api","msg":"upstream timeout","labels":{"pod":"api-7f"}}}
+{"stream":"spans","rec":{"t":"span","trace":"a1","span":"c3","parent":"b2","name":"GET /orders","start":1796400000000,"end":1796400000120,"status":"ok"}}
+{"stream":"pods","rec":{"t":"table","cols":["pod","cpu"],"rows":[["api-1","120m"]]}}
+{"stream":"info","rec":{"t":"kv","items":{"version":"1.4.2","replicas":"3/3"}}}
+{"stream":"notes","rec":{"t":"md","text":"## Rollout\n3 of 3 pods ready"}}
+{"stream":"migr","rec":{"t":"progress","done":42,"total":100,"label":"migration"}}
+{"stream":"alerts","rec":{"t":"alert","tone":"red","text":"5xx above 1% for 5m"}}
+{"stream":"pic","rec":{"t":"frame","text":"+--+\n|ok|\n+--+"}}
