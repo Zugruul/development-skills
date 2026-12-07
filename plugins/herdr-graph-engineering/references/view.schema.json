@@ -1,0 +1,653 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "herdr-graph-engineering/references/view.schema.json",
+  "title": "The view contract of herdr-graph-engineering, view_version 1",
+  "description": "The files the engine writes for a front end: view.json, view-panel.json, view-repos.json and the stream files of the data pane. references/view-contract.md is the text of the contract. Each object may hold more fields than are named here: a reader ignores a field it does not know. tests/view-schema.jq checks a file against one definition with jq alone.",
+  "$defs": {
+    "view": {
+      "description": "<lane dir>/view.json: one entry per lane of the folder, open and closed. Writer: engine.sh write_view (src/view.sh view_build, view_cache_assemble).",
+      "type": "array",
+      "items": {"anyOf": [{"$ref": "#/$defs/lane"}, {"$ref": "#/$defs/laneNotMigrated"}]}
+    },
+    "viewPanel": {
+      "description": "<lane dir>/view-panel.json: the same lanes as view.json; a CLOSED lane only as its summary (slim: true). Writer: engine.sh write_view (src/view.sh view_slim).",
+      "type": "array",
+      "items": {"anyOf": [{"$ref": "#/$defs/laneSlim"}, {"$ref": "#/$defs/lane"}, {"$ref": "#/$defs/laneNotMigrated"}]}
+    },
+    "viewRepos": {
+      "description": "<lane dir>/view-repos.json: the live orchestrators and the closed-keep of each repository, also of a repository with no lane file. Writer: engine.sh write_view, before view.json.",
+      "type": "object",
+      "required": ["view_version", "orchestrators", "repos"],
+      "properties": {
+        "view_version": {"const": 1},
+        "orchestrators": {"type": "array", "items": {"$ref": "#/$defs/orchestrator"}},
+        "repos": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["root", "closed_keep"],
+            "properties": {"root": {"type": "string"}, "closed_keep": {"$ref": "#/$defs/closedKeep"}}
+          }
+        }
+      }
+    },
+
+    "section": {
+      "description": "Where a front end shows the lane: the lane state, or needs (something waits for the user) or paused. A front end may make groups of its own (the Ink panel shows an open ingest lane as INGESTION).",
+      "enum": ["needs", "monitoring", "paused", "queued", "planning", "working", "reviewing", "landable", "merged", "done", "closed"]
+    },
+    "text": {"type": "string"},
+    "texts": {"type": "array", "items": {"type": "string"}},
+    "time": {"description": "An RFC 3339 UTC time, or null when it is not known.", "type": ["string", "null"]},
+    "count": {"type": "integer"},
+
+    "lane": {
+      "description": "One lane, open or closed, in full.",
+      "type": "object",
+      "required": [
+        "view_version", "lane", "pattern", "pattern_name", "repo", "question", "question_live", "attention", "stuck",
+        "pr_merged", "workspace", "owner", "idea", "cleanup", "branch", "gate", "gate_pane", "recent", "prs", "root",
+        "status", "history", "audit", "recorded_pr", "waiting_merge", "next", "stats_window", "runs_hourly",
+        "answer_stats", "entered_today", "questions", "asks", "open_criteria", "closed", "close_id", "nodes", "last",
+        "held", "conflict", "finished", "disposed", "state", "state_since", "state_reason", "paused", "own_merged",
+        "start", "section", "base_section", "lane_file", "flow", "why", "next_step", "goal"
+      ],
+      "properties": {
+        "view_version": {"description": "The format of the entry. A reader that knows a lower number asks the user to update the plugin.", "const": 1},
+        "lane": {"$ref": "#/$defs/text"},
+        "pattern": {"description": "The lane type (the pattern a custom graph is like).", "$ref": "#/$defs/text"},
+        "pattern_name": {"description": "The pattern of the lane file.", "type": ["string", "null"]},
+        "repo": {"type": ["string", "null"]},
+        "root": {"description": "The repository root: the key of view-repos.json repos and of the closed-keep.", "$ref": "#/$defs/text"},
+        "question": {"description": "The open question line of the lane, else the live asks of its agents, joined; empty when none.", "$ref": "#/$defs/text"},
+        "question_live": {"description": "question holds live asks only, no recorded question.", "type": "boolean"},
+        "attention": {"description": "Lines that need the user's eye.", "$ref": "#/$defs/texts"},
+        "stuck": {"$ref": "#/$defs/text"},
+        "pr_merged": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/prRef"}]},
+        "own_merged": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/prRef"}]},
+        "workspace": {"$ref": "#/$defs/text"},
+        "owner": {"description": "The orchestrator agent that owns the lane; empty when none.", "$ref": "#/$defs/text"},
+        "idea": {"$ref": "#/$defs/text"},
+        "cleanup": {"$ref": "#/$defs/text"},
+        "branch": {"$ref": "#/$defs/text"},
+        "gate": {"description": "The lane's gate command.", "$ref": "#/$defs/text"},
+        "gate_pane": {"$ref": "#/$defs/text"},
+        "recent": {"description": "The last 10 history lines.", "$ref": "#/$defs/texts"},
+        "audit": {"description": "The last 200 history lines, oldest first.", "$ref": "#/$defs/texts"},
+        "history": {"description": "The count of every history line of the lane file.", "$ref": "#/$defs/count"},
+        "last": {"description": "The last history line.", "$ref": "#/$defs/text"},
+        "prs": {"type": "array", "items": {"$ref": "#/$defs/pullRequest"}},
+        "status": {"description": "open or closed (the lane file's place); empty when unknown.", "$ref": "#/$defs/text"},
+        "recorded_pr": {"description": "The lane's pull request URL; empty when none.", "$ref": "#/$defs/text"},
+        "waiting_merge": {"description": "What the merge waits for (merge.sh's last check); empty when nothing.", "$ref": "#/$defs/text"},
+        "next": {"$ref": "#/$defs/text"},
+        "stats_window": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/statsWindow"}]},
+        "runs_hourly": {"description": "The runs started in each of the last 12 hours, oldest first.", "type": "array", "items": {"type": "integer"}},
+        "answer_stats": {"$ref": "#/$defs/answerStats"},
+        "entered_today": {"type": "array", "items": {"$ref": "#/$defs/entered"}},
+        "questions": {"description": "The open questions (no answer yet).", "type": "array", "items": {"$ref": "#/$defs/question"}},
+        "asks": {"description": "The live asks of agents, beside the recorded questions.", "type": "array", "items": {"$ref": "#/$defs/ask"}},
+        "open_criteria": {"$ref": "#/$defs/texts"},
+        "closed": {"description": "The close time; empty while the lane is open.", "$ref": "#/$defs/text"},
+        "close_id": {"description": "The id of the lane's last close (the CLOSED snapshot hash); empty when none.", "$ref": "#/$defs/text"},
+        "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+        "held": {"$ref": "#/$defs/text"},
+        "conflict": {"description": "The lane's own open pull request conflicts with its base.", "type": "boolean"},
+        "finished": {"type": "boolean"},
+        "disposed": {"type": "boolean"},
+        "manual": {"description": "Present and true when an event stayed unhandled after two reminders.", "type": "boolean"},
+        "state": {"description": "The stored lane state.", "$ref": "#/$defs/text"},
+        "state_since": {"$ref": "#/$defs/text"},
+        "state_reason": {"$ref": "#/$defs/text"},
+        "paused": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/paused"}]},
+        "start": {"description": "A queued lane's start condition; null for any other lane.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/start"}]},
+        "section": {"$ref": "#/$defs/section"},
+        "base_section": {"description": "The section without needs: where the lane goes once nothing waits for the user.", "$ref": "#/$defs/section"},
+        "lane_file": {"description": "The lane file's absolute path.", "$ref": "#/$defs/text"},
+        "flow": {"$ref": "#/$defs/flow"},
+        "why": {"description": "The line engine.sh why prints, at most 400 characters.", "$ref": "#/$defs/text"},
+        "next_step": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/nextStep"}]},
+        "goal": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/goal"}]},
+        "decisions": {"description": "The last 50 decide.sh records of the lane, by time.", "type": "array", "items": {"$ref": "#/$defs/decision"}},
+        "decisions_total": {"$ref": "#/$defs/count"},
+        "action_items": {"description": "The report action items the user has not resolved.", "$ref": "#/$defs/count"},
+        "closed_keep": {"$ref": "#/$defs/closedKeep"},
+        "orchestrators": {"description": "The live orchestrators: the same list on every entry and in view-repos.json.", "type": "array", "items": {"$ref": "#/$defs/orchestrator"}},
+        "queue": {"description": "The place in the merge queue, \"queue N/M\"; empty when none.", "$ref": "#/$defs/text"},
+        "gh": {"description": "The facts cache state; the same block on every entry of the folder.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/ghFacts"}]},
+        "costs": {"description": "Present when costs.sh collected the lane.", "$ref": "#/$defs/costs"},
+        "monitor": {"description": "Present on an open monitor lane.", "$ref": "#/$defs/monitorFacts"},
+        "ingest": {"description": "Present on an ingest lane with a status file.", "$ref": "#/$defs/ingestFacts"},
+        "ingest_from": {"description": "Present on a lane an ingest lane fed.", "type": "object", "required": ["lane", "id"], "properties": {"lane": {"type": "string"}, "id": {"type": "string"}}},
+        "review": {"description": "The newest review summary of an open lane; null or missing when none.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/review"}]}
+      }
+    },
+
+    "laneSlim": {
+      "description": "A CLOSED lane in view-panel.json: its summary only. A null field is left out. Read the lane's view.json entry for the rest.",
+      "type": "object",
+      "required": ["view_version", "slim", "lane", "root", "section"],
+      "properties": {
+        "view_version": {"const": 1},
+        "slim": {"const": true},
+        "lane": {"$ref": "#/$defs/text"},
+        "repo": {"type": "string"},
+        "root": {"$ref": "#/$defs/text"},
+        "pattern": {"$ref": "#/$defs/text"},
+        "pattern_name": {"$ref": "#/$defs/text"},
+        "section": {"const": "closed"},
+        "base_section": {"$ref": "#/$defs/section"},
+        "state": {"$ref": "#/$defs/text"},
+        "status": {"$ref": "#/$defs/text"},
+        "branch": {"$ref": "#/$defs/text"},
+        "owner": {"$ref": "#/$defs/text"},
+        "idea": {"description": "At most 200 characters.", "$ref": "#/$defs/text"},
+        "why": {"description": "At most 200 characters.", "$ref": "#/$defs/text"},
+        "question": {"description": "At most 200 characters.", "$ref": "#/$defs/text"},
+        "question_live": {"type": "boolean"},
+        "questions": {"type": "array", "items": {"$ref": "#/$defs/question"}},
+        "asks": {"type": "array", "items": {"$ref": "#/$defs/ask"}},
+        "attention": {"$ref": "#/$defs/texts"},
+        "recent": {"description": "The last history line only.", "$ref": "#/$defs/texts"},
+        "closed": {"$ref": "#/$defs/text"},
+        "close_id": {"$ref": "#/$defs/text"},
+        "orchestrators": {"type": "array", "items": {"$ref": "#/$defs/orchestrator"}},
+        "closed_keep": {"$ref": "#/$defs/closedKeep"},
+        "state_since": {"$ref": "#/$defs/text"},
+        "finished": {"type": "boolean"},
+        "manual": {"type": "boolean"},
+        "queue": {"$ref": "#/$defs/text"},
+        "lane_file": {"$ref": "#/$defs/text"},
+        "waiting_merge": {"$ref": "#/$defs/text"},
+        "next_step": {"$ref": "#/$defs/nextStep"},
+        "gh": {"$ref": "#/$defs/ghFacts"},
+        "prs": {"description": "Each pull request with only the checks that do not pass (a roll-up text as it is).", "type": "array", "items": {"$ref": "#/$defs/pullRequest"}},
+        "nodes": {
+          "description": "Each node with the times of its newest 10 finished runs.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["node", "status"],
+            "properties": {
+              "node": {"type": "string"},
+              "status": {"$ref": "#/$defs/nodeStatus"},
+              "runs_total": {"type": "integer"},
+              "runs": {"type": "array", "items": {"type": "object", "required": ["s", "e", "result"], "properties": {"s": {"type": "string"}, "e": {"type": "string"}, "result": {"type": "string"}}}}
+            }
+          }
+        },
+        "stats_window": {"$ref": "#/$defs/statsWindow"},
+        "runs_hourly": {"type": "array", "items": {"type": "integer"}},
+        "answer_stats": {"$ref": "#/$defs/answerStats"},
+        "entered_today": {"type": "array", "items": {"$ref": "#/$defs/entered"}},
+        "costs": {
+          "description": "The cost totals only.",
+          "type": "object",
+          "properties": {"schema": {"type": "integer"}, "at": {"type": "string"}, "until": {"$ref": "#/$defs/time"}, "total": {"type": "object"}}
+        }
+      }
+    },
+
+    "laneNotMigrated": {
+      "description": "A lane file the engine cannot read. Only these fields; a reader shows the error.",
+      "type": "object",
+      "required": ["view_version", "lane", "root", "section", "error", "nodes", "attention", "prs"],
+      "properties": {
+        "view_version": {"const": 1},
+        "lane": {"type": "string"},
+        "root": {"type": "string"},
+        "section": {"const": "not migrated"},
+        "error": {"type": "string"},
+        "nodes": {"type": "array", "maxItems": 0},
+        "attention": {"$ref": "#/$defs/texts"},
+        "prs": {"type": "array"},
+        "gh": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/ghFacts"}]}
+      }
+    },
+
+    "nodeStatus": {
+      "description": "starting: the engine claimed the node and its agent starts (a front end draws it as running).",
+      "enum": ["waiting", "starting", "running", "done", "failed", "blocked", "skipped"]
+    },
+    "node": {
+      "description": "One graph node of a lane, in graph order.",
+      "type": "object",
+      "required": [
+        "node", "status", "result", "retries", "needs", "when", "retry", "agent", "live", "seq", "drift", "bgkey",
+        "background", "run", "rev", "output", "claim", "max", "human", "ref", "summary", "gate", "started_at",
+        "ended_at", "runs", "runs_total", "loops", "role", "mode", "plan", "progress"
+      ],
+      "properties": {
+        "node": {"$ref": "#/$defs/text"},
+        "status": {"$ref": "#/$defs/nodeStatus"},
+        "result": {"description": "pass, fail, changes, ...; empty before the first result.", "$ref": "#/$defs/text"},
+        "retries": {"$ref": "#/$defs/count"},
+        "needs": {"description": "The nodes it waits for.", "type": ["array", "string"]},
+        "when": {"$ref": "#/$defs/text"},
+        "retry": {"description": "Its retry edge, {to, on, max?}, or null.", "anyOf": [{"type": "null"}, {"type": "object", "required": ["to", "on"], "properties": {"to": {"type": "string"}, "on": {"type": "string"}, "max": {"type": "integer"}}}]},
+        "agent": {"description": "The agent's name; empty when none.", "$ref": "#/$defs/text"},
+        "live": {"description": "The agent's Herdr status (working, idle, blocked, done, ...); empty when not seen.", "$ref": "#/$defs/text"},
+        "seq": {"description": "The agent's Herdr state change number, or null.", "type": ["integer", "null"]},
+        "drift": {"description": "What the agent said that the lane file does not hold yet (a result, a question, a failure), or null.", "anyOf": [{"type": "null"}, {"type": "object", "required": ["kind"], "properties": {"kind": {"type": "string"}, "ref": {"type": "string"}, "ask": {"type": "string"}, "stamp": {"type": "string"}, "source": {"type": "string"}}}]},
+        "bgkey": {"$ref": "#/$defs/text"},
+        "background": {"description": "The agent is idle or done, but a screen showed work of its own in the background.", "type": "boolean"},
+        "run": {"description": "The current run id; empty when none.", "$ref": "#/$defs/text"},
+        "rev": {"$ref": "#/$defs/count"},
+        "output": {"description": "The current run's report file; empty when none.", "$ref": "#/$defs/text"},
+        "claim": {"description": "What the agent claimed through its hooks, or null.", "type": ["object", "null"]},
+        "max": {"description": "The retry limit of the edges into this node; 0 when none.", "$ref": "#/$defs/count"},
+        "human": {"description": "The question of a human node, or null.", "type": ["string", "object", "null"]},
+        "ref": {"description": "The result's file or URL; a running gate's log.", "$ref": "#/$defs/text"},
+        "summary": {"$ref": "#/$defs/text"},
+        "gate": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/gateFacts"}]},
+        "started_at": {"$ref": "#/$defs/time"},
+        "ended_at": {"$ref": "#/$defs/time"},
+        "runs": {"description": "The last 10 runs, newest first.", "type": "array", "items": {"$ref": "#/$defs/run"}},
+        "runs_total": {"description": "Every run in the lane history.", "$ref": "#/$defs/count"},
+        "loops": {"description": "One entry per retry edge from this node.", "type": "array", "items": {"$ref": "#/$defs/loop"}},
+        "role": {"description": "The graph role: an agent role, gate, human, \"step <mode>\", or empty.", "$ref": "#/$defs/text"},
+        "mode": {"description": "A step node's run mode (agent, command, wait, user), else null.", "type": ["string", "null"]},
+        "plan": {"description": "A plan node (the PLANNING heading).", "type": "boolean"},
+        "progress": {"description": "One line of what it does now; empty when nothing.", "$ref": "#/$defs/text"}
+      }
+    },
+    "gateFacts": {
+      "description": "A gate run's heartbeat with its live facts (src/gatefile.sh gate_facts). A front end makes its own counts and times from it.",
+      "type": "object",
+      "properties": {
+        "finished": {"type": ["boolean", "string"]},
+        "exit": {"type": ["integer", "null"]},
+        "started": {"type": "number"},
+        "ended": {"type": "number"},
+        "ok": {"type": "integer"},
+        "fail": {"type": "integer"},
+        "last": {"type": "string"},
+        "log": {"type": "string"},
+        "pid": {"type": ["integer", "string"]},
+        "run": {"type": ["string", "number"]},
+        "alive": {"type": ["boolean", "null"]},
+        "elapsed": {"type": "number"},
+        "quiet": {"type": "number"},
+        "busy": {"type": "boolean"}
+      }
+    },
+    "run": {
+      "description": "One run of a node: its start and end, its result (pass, fail, changes, done, failed, skipped, running, or unknown).",
+      "type": "object",
+      "required": ["s", "e", "result"],
+      "properties": {
+        "s": {"$ref": "#/$defs/time"},
+        "e": {"$ref": "#/$defs/time"},
+        "result": {"type": "string"},
+        "n": {"description": "Its number in the node's whole history.", "type": "integer"},
+        "cause": {"description": "Its failure ref or the review's note; empty when none.", "type": "string"}
+      }
+    },
+    "loop": {
+      "description": "A retry edge from a node and what the history recorded.",
+      "type": "object",
+      "required": ["to", "on", "taken", "last_at", "pending", "stopped"],
+      "properties": {
+        "to": {"type": "string"},
+        "on": {"type": "string"},
+        "taken": {"type": "integer"},
+        "last_at": {"$ref": "#/$defs/time"},
+        "pending": {"type": "boolean"},
+        "stopped": {"anyOf": [{"type": "null"}, {"type": "object", "required": ["at", "max"], "properties": {"at": {"type": "string"}, "max": {"type": "integer"}}}]}
+      }
+    },
+    "question": {
+      "description": "An open recorded question of the lane.",
+      "type": "object",
+      "required": ["id", "node", "kind", "at", "asked_at", "title", "text", "afk", "waits"],
+      "properties": {
+        "id": {"type": "integer"},
+        "node": {"type": "string"},
+        "kind": {"type": "string"},
+        "at": {"description": "When it was recorded.", "$ref": "#/$defs/time"},
+        "asked_at": {"description": "When it was put to the user.", "$ref": "#/$defs/time"},
+        "title": {"description": "A few words for a title line.", "type": "string"},
+        "text": {"description": "The whole question: its first line is the question, the lines after it its detail.", "type": "string"},
+        "afk": {"description": "AFK decides it: it waits for nobody.", "type": "boolean"},
+        "waits": {"description": "It waits for the user (the engine's one rule).", "type": "boolean"},
+        "purpose": {"description": "plan-approval for the plan approval question; missing on any other.", "type": "string"},
+        "approval_ok": {"type": "boolean"},
+        "ref": {"description": "The file the question is about.", "type": "string"},
+        "options": {"description": "Its answer options, in order.", "type": "array", "items": {"type": "string"}}
+      }
+    },
+    "ask": {
+      "description": "A live ask of an agent (its screen or its Stop hook).",
+      "type": "object",
+      "required": ["node", "agent", "text", "gen"],
+      "properties": {
+        "node": {"type": "string"},
+        "agent": {"type": "string"},
+        "text": {"type": "string"},
+        "gen": {"description": "The ask's generation: a new ask of the same agent has a new one.", "type": "string"}
+      }
+    },
+    "goal": {
+      "description": "A short summary of the lane's current goal, or of its last one that did not pass.",
+      "type": "object",
+      "required": ["state", "node", "text"],
+      "properties": {
+        "state": {"enum": ["current", "last"]},
+        "node": {"type": "string"},
+        "text": {"type": "string"},
+        "started": {"$ref": "#/$defs/time"},
+        "result": {"type": "string"},
+        "retry": {"type": "integer"},
+        "max": {"type": "integer"},
+        "more": {"type": "integer"},
+        "answered": {"type": "boolean"}
+      }
+    },
+    "pullRequest": {
+      "description": "A pull request of the lane, from the facts cache. The panel never calls gh: these facts are the only source.",
+      "type": "object",
+      "required": ["number", "url"],
+      "properties": {
+        "number": {"type": "integer"},
+        "url": {"type": "string"},
+        "state": {"enum": ["OPEN", "MERGED", "CLOSED"]},
+        "isDraft": {"type": "boolean"},
+        "reviewDecision": {"type": ["string", "null"]},
+        "mergedAt": {"$ref": "#/$defs/time"},
+        "checks": {"description": "A roll-up text, the list of checks, or null.", "anyOf": [{"type": "null"}, {"type": "string"}, {"type": "array", "items": {"$ref": "#/$defs/check"}}]},
+        "error": {"type": "string"}
+      }
+    },
+    "check": {
+      "description": "One check: a CheckRun {name, status, conclusion} or a StatusContext {context, state}.",
+      "type": "object",
+      "properties": {
+        "name": {"type": "string"},
+        "context": {"type": "string"},
+        "status": {"type": "string"},
+        "conclusion": {"type": ["string", "null"]},
+        "state": {"type": "string"}
+      }
+    },
+    "prRef": {"type": "object", "required": ["number", "url"], "properties": {"number": {"type": "integer"}, "url": {"type": "string"}}},
+    "paused": {
+      "description": "The user's pause.",
+      "type": "object",
+      "properties": {"by": {"type": "string"}, "text": {"type": "string"}, "at": {"type": "string"}, "until": {"type": "string"}}
+    },
+    "start": {
+      "description": "A queued lane's start condition: its condition, as words, its brief, a failed start.",
+      "type": "object",
+      "required": ["after", "text", "brief", "error"],
+      "properties": {"after": {"type": "string"}, "text": {"type": "string"}, "brief": {"type": "string"}, "error": {"type": "string"}}
+    },
+    "nextStep": {
+      "description": "The first unmet step on the way to MERGED: a graph node (kind node) or a step after the pull request (kind post).",
+      "type": "object",
+      "required": ["station", "waits_for"],
+      "properties": {"station": {"type": "string"}, "kind": {"enum": ["node", "post"]}, "waits_for": {"type": "string"}}
+    },
+    "statsWindow": {
+      "description": "The engine's day and hour boundaries for the stats, epoch seconds.",
+      "type": "object",
+      "required": ["day_start", "hour_start", "hours"],
+      "properties": {"day_start": {"type": "integer"}, "hour_start": {"type": "integer"}, "hours": {"type": "integer"}}
+    },
+    "answerStats": {
+      "description": "Today's answers of the lane, counted over every question of the lane file.",
+      "type": "object",
+      "required": ["answered_user", "answered_afk", "answered_unknown", "withdrawn", "wait_s_user"],
+      "properties": {
+        "answered_user": {"type": "integer"},
+        "answered_afk": {"type": "integer"},
+        "answered_unknown": {"type": "integer"},
+        "withdrawn": {"type": "integer"},
+        "wait_s_user": {"description": "The waits of the user's answers in seconds, sorted, at most 500.", "type": "array", "items": {"type": "number"}},
+        "wait_total": {"description": "Present when wait_s_user holds fewer values than answers.", "type": "integer"}
+      }
+    },
+    "entered": {"description": "An end state the lane entered today.", "type": "object", "required": ["to", "at"], "properties": {"to": {"type": "string"}, "at": {"type": "string"}}},
+    "ghFacts": {
+      "description": "The GitHub facts cache state.",
+      "type": "object",
+      "required": ["ok_at", "fetched_at", "stale_since", "backoff_until", "error"],
+      "properties": {
+        "ok_at": {"$ref": "#/$defs/time"},
+        "fetched_at": {"$ref": "#/$defs/time"},
+        "stale_since": {"$ref": "#/$defs/time"},
+        "backoff_until": {"$ref": "#/$defs/time"},
+        "error": {"type": ["string", "null"]}
+      }
+    },
+    "closedKeep": {
+      "description": "The repository's closed-keep: all or a number, and where the value comes from.",
+      "type": "object",
+      "required": ["value", "from"],
+      "properties": {"value": {"type": "string"}, "from": {"type": "string"}}
+    },
+    "orchestrator": {
+      "description": "A live orchestrator (an agent named graph or graph-N), with the session that names it, its pane and tab.",
+      "type": "object",
+      "required": ["name", "session", "status", "pane", "tab"],
+      "properties": {"name": {"type": "string"}, "session": {"type": "string"}, "status": {"type": "string"}, "pane": {"type": "string"}, "tab": {"type": "string"}}
+    },
+    "decision": {
+      "description": "One decide.sh record: tier 1 or 2 is an AFK decision; the other classes are the engine's own records.",
+      "type": "object",
+      "required": ["id", "at", "tier", "class", "node", "what", "why", "source"],
+      "properties": {
+        "id": {"type": ["integer", "null"]},
+        "at": {"type": "string"},
+        "tier": {"type": "string"},
+        "class": {"type": "string"},
+        "lane": {"type": "string"},
+        "repo": {"type": "string"},
+        "node": {"type": "string"},
+        "what": {"type": "string"},
+        "why": {"type": "string"},
+        "source": {"description": "The user's recorded words the decision follows from.", "type": "string"}
+      }
+    },
+    "review": {
+      "description": "The lane's newest review summary (references/review-brief.md, Summary table).",
+      "type": "object",
+      "required": ["node", "round", "verdict", "pr", "file", "head", "counts", "findings", "earlier"],
+      "properties": {
+        "node": {"type": "string"},
+        "round": {"type": ["integer", "null"]},
+        "verdict": {"type": "string"},
+        "pr": {"type": "string"},
+        "file": {"type": "string"},
+        "head": {"type": "string"},
+        "counts": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"critical": {"type": "integer"}, "major": {"type": "integer"}, "minor": {"type": "integer"}}}]},
+        "findings": {"type": "array", "items": {"$ref": "#/$defs/reviewFinding"}},
+        "earlier": {"type": "array", "items": {"type": "object", "properties": {"n": {"type": ["integer", "null"]}, "title": {"type": "string"}, "verdict": {"type": "string"}}}}
+      }
+    },
+    "reviewFinding": {
+      "type": "object",
+      "required": ["n", "severity", "title"],
+      "properties": {"n": {"type": ["integer", "null"]}, "severity": {"type": "string"}, "title": {"type": "string"}}
+    },
+    "monitorFacts": {
+      "description": "An open monitor lane's row facts: what it watches, its last check, its open findings, its until, whether the user stopped it, its probes.",
+      "type": "object",
+      "properties": {
+        "targets": {"type": "string"},
+        "last_check": {"$ref": "#/$defs/time"},
+        "findings_open": {"type": "integer"},
+        "open_findings": {"type": "integer"},
+        "stopped": {"type": "boolean"},
+        "until": {
+          "type": "object",
+          "required": ["text", "ends_at", "left_s"],
+          "properties": {"text": {"type": "string"}, "ends_at": {"$ref": "#/$defs/time"}, "left_s": {"type": ["integer", "null"]}}
+        },
+        "streams": {"description": "Its data streams.", "type": "integer"},
+        "source": {"description": "The file it is based on: a preset, session-monitor.sh or the pattern.", "type": "string"},
+        "source_win": {"description": "On WSL, the Windows form of source.", "type": "string"},
+        "ok": {"type": "integer"},
+        "fail": {"type": "integer"},
+        "error": {"type": "integer"},
+        "stages": {"type": "object", "additionalProperties": {"type": "string"}},
+        "routed": {"type": "integer"},
+        "updated": {"type": "string"}
+      }
+    },
+    "ingestFacts": {
+      "description": "An ingest lane's row facts, from its status file (references/ingest.md).",
+      "type": "object",
+      "properties": {
+        "source": {"type": "string"},
+        "preset": {"type": "string"},
+        "instance": {"type": "string"},
+        "scope": {"type": "string"},
+        "query": {"type": "string"},
+        "mode": {"type": "string"},
+        "stopped": {"type": "boolean"},
+        "buffer": {"type": "object", "properties": {"count": {"type": "integer"}, "size": {"type": "integer"}, "refill_below": {"type": "integer"}}},
+        "today": {"type": "integer"},
+        "fed": {"type": "array", "items": {"type": "object", "properties": {"lane": {"type": "string"}, "id": {"type": "string"}}}},
+        "proposal": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "question": {"type": "integer"}}}]},
+        "last_fetch": {"$ref": "#/$defs/time"},
+        "next_fetch": {"$ref": "#/$defs/time"},
+        "error": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"text": {"type": "string"}, "fails": {"type": "integer"}}}]}
+      }
+    },
+    "costs": {
+      "description": "The cost cache of the lane (costs.sh, <lane dir>/costs/<lane>.json, schema 1). Every amount is an estimate in US dollars.",
+      "type": "object",
+      "required": ["schema", "lane", "at", "total"],
+      "properties": {
+        "schema": {"const": 1},
+        "lane": {"type": "string"},
+        "at": {"type": "string"},
+        "until": {"$ref": "#/$defs/time"},
+        "estimate": {"type": "boolean"},
+        "prices": {"type": "object", "properties": {"date": {"type": "string"}, "source": {"type": "string"}}},
+        "runs": {"type": "array", "items": {"type": "object"}},
+        "rest": {"type": "object"},
+        "loops": {"type": "array", "items": {"type": "object"}},
+        "missing": {"type": "array", "items": {"type": "object"}},
+        "after_done": {"type": "object"},
+        "orchestrator": {"type": "object"},
+        "total": {"type": "object"}
+      }
+    },
+    "flow": {
+      "description": "The lane flow: its state spans and the steps after the pull request.",
+      "type": "object",
+      "required": ["states", "states_total", "post"],
+      "properties": {
+        "states": {"type": "array", "items": {"$ref": "#/$defs/stateSpan"}},
+        "states_total": {"type": "integer"},
+        "post": {"$ref": "#/$defs/flowPost"}
+      }
+    },
+    "stateSpan": {
+      "type": "object",
+      "required": ["state", "since", "until"],
+      "properties": {"state": {"type": "string"}, "since": {"$ref": "#/$defs/time"}, "until": {"$ref": "#/$defs/time"}}
+    },
+    "flowPost": {
+      "description": "The steps after the pull request, each from the facts cache or the lane file, bounded with totals.",
+      "type": "object",
+      "required": ["pr", "error", "events", "events_total", "checks", "checks_total", "reviews", "threads", "ready", "queue", "bump", "merge"],
+      "properties": {
+        "pr": {"anyOf": [{"type": "null"}, {"type": "object", "required": ["number", "url"], "properties": {
+          "number": {"type": "integer"}, "url": {"type": "string"}, "draft": {"type": "boolean"}, "state": {"type": "string"},
+          "opened_at": {"$ref": "#/$defs/time"}, "merged_at": {"$ref": "#/$defs/time"}}}]},
+        "error": {"type": ["string", "null"]},
+        "events": {"type": "array", "items": {"$ref": "#/$defs/postEvent"}},
+        "events_total": {"type": "integer"},
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/flowCheck"}},
+        "checks_total": {"type": ["integer", "null"]},
+        "ci_state": {"type": ["string", "null"]},
+        "reviews": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {
+          "decision": {"type": "string"}, "by": {"type": "array"}, "events": {"type": "array"},
+          "reviewers_total": {"type": ["integer", "null"]}, "reviews_fetched": {"type": ["integer", "null"]}, "reviews_total": {"type": ["integer", "null"]}}}]},
+        "threads": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"unresolved": {"type": "integer"}, "total": {"type": "integer"}, "fetched": {"type": "integer"}}}]},
+        "ready": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"draft": {"type": ["boolean", "null"]}, "waits": {"type": "string"}}}]},
+        "queue": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"pos": {"type": "integer"}, "of": {"type": "integer"}}}]},
+        "bump": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"state": {"type": "string"}, "level": {"type": ["string", "null"]}}}]},
+        "merge": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"auto": {"type": "boolean"}, "waits": {"type": "string"}}}]},
+        "deploy": {"type": ["object", "null"]}
+      }
+    },
+    "flowCheck": {
+      "description": "A CI check of the pull request's head commit; a missing time is null.",
+      "type": "object",
+      "required": ["name", "state"],
+      "properties": {
+        "name": {"type": "string"},
+        "state": {"type": "string"},
+        "conclusion": {"type": ["string", "null"]},
+        "url": {"type": "string"},
+        "started_at": {"$ref": "#/$defs/time"},
+        "completed_at": {"$ref": "#/$defs/time"},
+        "created_at": {"$ref": "#/$defs/time"}
+      }
+    },
+    "postEvent": {
+      "description": "A change after the pull request that the engine saw: the time is when its facts read saw it.",
+      "type": "object",
+      "required": ["kind", "at", "detail"],
+      "properties": {"kind": {"type": "string"}, "at": {"type": "string"}, "detail": {"type": "string"}}
+    },
+
+    "tone": {"enum": ["cyan", "amber", "red", "green", "grey"]},
+    "ts": {"description": "Epoch milliseconds; the writer stamps every record.", "type": "number"},
+    "streamMeta": {
+      "description": "streams/lanes/<lane>/s/<stream>/meta.json: the stream's meta record as the writer stores it (no t field; v, stream and created added). references/monitor.md, Data streams, is the writer's contract.",
+      "type": "object",
+      "required": ["kind", "v", "stream", "created"],
+      "properties": {
+        "kind": {"enum": ["line", "bar", "spark", "scatter", "heatmap", "gauge", "log", "trace", "table", "kv", "md", "progress", "alert", "frame"]},
+        "v": {"const": 1},
+        "stream": {"type": "string"},
+        "created": {"type": "string"},
+        "title": {"type": "string"},
+        "unit": {"type": "string"},
+        "series": {"type": "array", "items": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}, "label": {"type": "string"}, "color": {"$ref": "#/$defs/tone"}}}},
+        "y": {"type": "object", "properties": {"min": {"type": "number"}, "max": {"type": "number"}}},
+        "retention": {"type": "object", "properties": {"age": {"type": "string"}}},
+        "thresholds": {"type": "array", "items": {"type": "object", "properties": {"gte": {"type": "number"}, "lte": {"type": "number"}, "tone": {"$ref": "#/$defs/tone"}}}},
+        "style": {"type": "object"}
+      }
+    },
+    "streamState": {
+      "description": "streams/lanes/<lane>/s/<stream>/state.json: the latest state record (the last wins).",
+      "anyOf": [
+        {"$ref": "#/$defs/recTable"}, {"$ref": "#/$defs/recKv"}, {"$ref": "#/$defs/recBar"}, {"$ref": "#/$defs/recGauge"},
+        {"$ref": "#/$defs/recProgress"}, {"$ref": "#/$defs/recMd"}, {"$ref": "#/$defs/recFrame"}
+      ]
+    },
+    "streamRecord": {
+      "description": "One line of streams/lanes/<lane>/s/<stream>/active.jsonl or old.jsonl: an appended record. A line cut by a stopped writer is no JSON: a reader skips it.",
+      "anyOf": [
+        {"$ref": "#/$defs/recPt"}, {"$ref": "#/$defs/recPts"}, {"$ref": "#/$defs/recCell"}, {"$ref": "#/$defs/recLog"},
+        {"$ref": "#/$defs/recSpan"}, {"$ref": "#/$defs/recAlert"}
+      ]
+    },
+    "recPt": {"type": "object", "required": ["t", "ts", "y"], "properties": {"t": {"const": "pt"}, "ts": {"$ref": "#/$defs/ts"}, "s": {"type": "string"}, "y": {"type": "number"}}},
+    "recPts": {"type": "object", "required": ["t", "ts", "y"], "properties": {"t": {"const": "pts"}, "ts": {"$ref": "#/$defs/ts"}, "y": {"type": "object", "additionalProperties": {"type": "number"}}}},
+    "recCell": {"type": "object", "required": ["t", "ts", "x", "yk", "v"], "properties": {"t": {"const": "cell"}, "ts": {"$ref": "#/$defs/ts"}, "x": {"type": "string"}, "yk": {"type": "string"}, "v": {"type": "number"}}},
+    "recLog": {"type": "object", "required": ["t", "ts", "level", "msg"], "properties": {
+      "t": {"const": "log"}, "ts": {"$ref": "#/$defs/ts"}, "level": {"enum": ["trace", "debug", "info", "warn", "error", "fatal"]},
+      "src": {"type": "string"}, "msg": {"type": "string"}, "labels": {"type": "object", "additionalProperties": {"type": "string"}}}},
+    "recSpan": {"type": "object", "required": ["t", "ts", "trace", "span", "name", "start"], "properties": {
+      "t": {"const": "span"}, "ts": {"$ref": "#/$defs/ts"}, "trace": {"type": "string"}, "span": {"type": "string"}, "parent": {"type": "string"},
+      "name": {"type": "string"}, "start": {"$ref": "#/$defs/ts"}, "end": {"$ref": "#/$defs/ts"}, "status": {"type": "string"},
+      "attrs": {"type": "object", "additionalProperties": {"type": "string"}}}},
+    "recAlert": {"type": "object", "required": ["t", "ts", "tone", "text"], "properties": {"t": {"const": "alert"}, "ts": {"$ref": "#/$defs/ts"}, "tone": {"$ref": "#/$defs/tone"}, "text": {"type": "string"}}},
+    "recTable": {"type": "object", "required": ["t", "ts", "cols", "rows"], "properties": {
+      "t": {"const": "table"}, "ts": {"$ref": "#/$defs/ts"}, "cols": {"type": "array", "items": {"type": "string"}},
+      "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number"]}}}}},
+    "recKv": {"type": "object", "required": ["t", "ts", "items"], "properties": {"t": {"const": "kv"}, "ts": {"$ref": "#/$defs/ts"}, "items": {"type": "object", "additionalProperties": {"type": ["string", "number"]}}}},
+    "recBar": {"type": "object", "required": ["t", "ts", "cats"], "properties": {"t": {"const": "bar"}, "ts": {"$ref": "#/$defs/ts"}, "cats": {"type": "object", "additionalProperties": {"type": "number"}}}},
+    "recGauge": {"type": "object", "required": ["t", "ts", "v"], "properties": {"t": {"const": "gauge"}, "ts": {"$ref": "#/$defs/ts"}, "v": {"type": "number"}, "max": {"type": "number"}, "label": {"type": "string"}}},
+    "recProgress": {"type": "object", "required": ["t", "ts", "done", "total"], "properties": {"t": {"const": "progress"}, "ts": {"$ref": "#/$defs/ts"}, "done": {"type": "number"}, "total": {"type": "number"}, "label": {"type": "string"}}},
+    "recMd": {"type": "object", "required": ["t", "ts", "text"], "properties": {"t": {"const": "md"}, "ts": {"$ref": "#/$defs/ts"}, "text": {"type": "string"}}},
+    "recFrame": {"type": "object", "required": ["t", "ts", "text"], "properties": {"t": {"const": "frame"}, "ts": {"$ref": "#/$defs/ts"}, "text": {"type": "string"}}}
+  }
+}
