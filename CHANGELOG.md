@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.107.1 — 2026-12-07
+
+- fix(herdr-graph-engineering): scope the coalesced tick request so lane-scoped ticks serve the loop's full tick (#838) (`5dfb9a38`)
+
 ### v0.107.0 — 2026-12-07
 
 - feat(herdr-graph-engineering): task lane type with generic step nodes (#844) (`e2efac11`)
