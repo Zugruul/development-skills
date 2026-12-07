@@ -437,9 +437,9 @@ do_run() {
         if [ -n "$payload" ] && { [ "$(jq -r .changes <<<"$s")" != true ] || [ "$payload" != "$last" ]; }; then
             case "$payload" in
                 "value "*) local sr; sr="$(jq -r .series <<<"$s")"
-                           "${push[@]}" --value "${payload#value }" ${sr:+--series "$sr"} >/dev/null 2>"$tmp.push"; rc=$? ;;
-                *) if [ "$as" = lines ]; then printf '%s\n' "$payload" | "${push[@]}" --format lines >/dev/null 2>"$tmp.push"; rc=$?
-                   else printf '%s\n' "$payload" | "${push[@]}" >/dev/null 2>"$tmp.push"; rc=$?; fi ;;
+                           ${push[@]+"${push[@]}"} --value "${payload#value }" ${sr:+--series "$sr"} >/dev/null 2>"$tmp.push"; rc=$? ;;
+                *) if [ "$as" = lines ]; then printf '%s\n' "$payload" | ${push[@]+"${push[@]}"} --format lines >/dev/null 2>"$tmp.push"; rc=$?
+                   else printf '%s\n' "$payload" | ${push[@]+"${push[@]}"} >/dev/null 2>"$tmp.push"; rc=$?; fi ;;
             esac
             case "$rc" in
                 0 | 3) last="$payload" fails=0; [ ! -e "$fdir/$sid.err" ] || rm -f "$fdir/$sid.err" ;;
