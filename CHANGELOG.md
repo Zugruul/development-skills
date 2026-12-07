@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.103.9 — 2026-12-06
+
+- fix(herdr-graph-engineering): install-keys.sh and the start check also set up PREFIX then Alt+D for the data pane (#829) (`2dfce653`)
+
+### v0.103.8 — 2026-12-06
+
+- fix(herdr-graph-engineering): the CLOSED buttons sit at the bottom right of the section (#831) (`b7118d84`)
+
 ### v0.103.7 — 2026-12-06
 
 - fix(herdr-graph-engineering): panel adds a [go to] button after a pane id in text (#843) (`b329d984`)

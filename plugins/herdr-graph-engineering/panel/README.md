@@ -48,8 +48,8 @@ Over anything a click acts on, the panel asks the terminal for the `pointer` mou
 
 - A link is underlined in its colour.
 - Under the mouse pointer, the link is also bold and inverse. A long path that wraps over two or more lines is one link: all its lines show this hover style, and each line opens the whole path.
-- The footer message line shows `click or Ctrl+click opens <target>`, with the full target, also when the link is cut.
-- A click opens the link with the system opener, as Enter does in the report tab. A Ctrl+click (SGR mouse button 16) opens it too, when the terminal sends it to the panel. Many terminals keep Ctrl+click for their own links, so a plain click always opens.
+- The footer message line shows `click opens <target>`, with the full target, also when the link is cut.
+- A plain click opens the link with the system opener, as Enter does in the report tab. A Ctrl+click (SGR mouse button 16) is not a click for the panel: Herdr opens pane links on Ctrl+click itself, and a click that both took acted twice.
 - Each link is also an OSC 8 hyperlink (a URL as it is, an absolute path as a `file://` URL with `#`, `?`, `%` and spaces escaped). A terminal with OSC 8 can open it with its own Ctrl+click. A `~/` path has no OSC 8 link.
 - A Herdr pane id in the text (such as `wKH:p2`) gets a `[go to]` button after it. A click focuses the agent in that pane (`herdr agent focus`), else the pane's tab (`herdr tab focus`).
 
@@ -112,7 +112,7 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | ? | key help (the footer chips `[? keys] [/ filter] [n next]` and the popup buttons `[Enter yes] [Esc no]`, `[Enter send] [Esc cancel]` are clickable; a click outside help or the problems list closes it) |
 | ! | every problem and the last message, in full |
 | in the detail view and popups | ↑↓ j k PgUp PgDn g G and the wheel scroll |
-| wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it; the detail's last row holds the buttons that apply (`[a answer] [f focus] [o PR] [x move to closed] [z zoom]`), each showing `…` while its command runs, then `✓` or `✗`; when they do not fit, each shows only its key (`[a] [f] [o] [x] [z]`), then the bare key with its mark (`a f… o x z`); when even that does not fit, the bar scrolls with `‹ ›` steps, so every action stays clickable |
+| wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it, also while a detail is open beside or below the list (a Ctrl+click is Herdr's link click, not a panel click); the detail's last row holds the buttons that apply (`[a answer] [f focus] [o PR] [x move to closed] [z zoom]`), each showing `…` while its command runs, then `✓` or `✗`; when they do not fit, each shows only its key (`[a] [f] [o] [x] [z]`), then the bare key with its mark (`a f… o x z`); when even that does not fit, the bar scrolls with `‹ ›` steps, so every action stays clickable |
 
 Herdr keys, outside the panel (`scripts/install-keys.sh --write` binds them in Herdr's config):
 
