@@ -10,7 +10,7 @@
 
 import {fit} from './derive.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
-import {viewSwitch, loopNote, PHASES, STATUS_MARK, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
+import {viewSwitch, loopNote, PHASES, STATUS_MARK, waitingText, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
 import {phaseName} from './flow-tall.js';
 import {SECTION_COLOR} from './tones.js';
 import type {Lane, Section} from './types.js';
@@ -191,6 +191,8 @@ export function wideLines(lane: Lane, f: FlowModel, now: string, width: number, 
   out.push([]);
   out.push([seg('NOW ', 'amber', true), seg(fit(f.now, width - 4), 'amber')]);
   out.push([seg('NEXT ', 'blue', true), seg(fit(f.next, width - 5), 'blue')]);
+  const waiting = waitingText(lane);
+  if (waiting) out.push([seg(fit(waiting, width), 'amber')]);
   // a running gate: its counts and up to 5 failing names, as the node list showed them
   for (const s of f.stations) {
     const g = s.status === 'now' ? s.node?.gate : null;
