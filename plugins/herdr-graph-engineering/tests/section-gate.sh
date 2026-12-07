@@ -68,7 +68,7 @@ check "and records nothing twice" "1" "$(tlf '[.history[] | select(test("tests d
 
 echo "== gate: a failing gate names its failures =="
 tlane red fail
-out="$(gt gate --repo "$T_REPO" --lane red --node tests --pane w1:p3 --timeout 10)"
+out="$(HERDR_GRAPH_IN_TICK=1 gt gate --repo "$T_REPO" --lane red --node tests --pane w1:p3 --timeout 10)"
 check "a failing gate reports its exit code" "GATE FAIL tests EXIT=1" "$out"
 check "with its counts" "1 ok, 2 FAIL" "$out"
 check "and the failing tests" "two — expected x" "$out"
@@ -152,7 +152,7 @@ gt lane node --repo "$T_REPO" --lane old --node tests --status running --note "r
 printf '{"pane_exec":true,"panes":{"w1:p8":{"lines":["GATE tests 7 EXIT=2"]}}}' >"$T_TMP/state.json"
 out="$(gt gate --repo "$T_REPO" --lane old --node tests --collect 2>&1)"; rc=$?
 check_rc "without a heartbeat or a pane there is nothing to read" 6 "$rc"
-out="$(gt gate --repo "$T_REPO" --lane old --node tests --collect --pane w1:p8)"
+out="$(HERDR_GRAPH_IN_TICK=1 gt gate --repo "$T_REPO" --lane old --node tests --collect --pane w1:p8)"
 check "--collect --pane reads the EXIT line from the tab" "GATE FAIL tests EXIT=2" "$out"
 check "and records it" "failed fail 2" "$(tlf '[.nodes.tests.status, .nodes.tests.result, .nodes.tests.exit] | join(" ")' old)"
 

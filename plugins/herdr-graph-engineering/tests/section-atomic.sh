@@ -72,7 +72,7 @@ at "a review that asks for changes retries impl" 0 "RETRY g impl 1" a_ lane retr
 check "after the retry only impl is ready" "READY impl agent atomic-implementer" "$(at_ready)"
 check_rc "and only impl" 1 "$(at_ready | grep -c .)"
 check "open stays done" "done" "$(at_lf g '.nodes.open.status')"
-at_fail() { a_ lane node --repo "$AT_REPO" --lane g --node "$1" --status failed --result fail --exit 1 >/dev/null; }
+at_fail() { HERDR_GRAPH_IN_TICK=1 a_ lane node --repo "$AT_REPO" --lane g --node "$1" --status failed --result fail --exit 1 >/dev/null; }
 for n in impl publish commits; do at_done "$n"; done
 at_fail tests
 at "one review retry and one gate retry share the count" 0 "RETRY g impl 2" a_ lane retry --repo "$AT_REPO" --lane g --node tests
