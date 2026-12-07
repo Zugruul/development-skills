@@ -164,6 +164,8 @@ check_json() {
           ((.feeders // [])[]? | select((.read // "") | (test("^(cmd|file): ") or test("^graph: health$")) | not) | "feeders: \(.stream): read is cmd:, file: or graph: health"),
           ((.feeders // [])[]? | select((.parse // "") | (. == "" or startswith("jq:") or startswith("regex:")) | not) | "feeders: \(.stream): parse is jq:PATH or regex:RE"),
           ((.feeders // [])[]? | select((.as // "value") | among(["value","lines","json"]) | not) | "feeders: \(.stream): as is value, lines or json"),
+          ((.feeders // [])[]? | select(.after != null and (.as // "value") != "json") | "feeders: \(.stream): after needs as: json (it keeps the key of the last pushed record)"),
+          ((.feeders // [])[]? | select(.after != null and ((.after | tostring | test("^(\\.[A-Za-z_][A-Za-z0-9_]*)+$")) | not)) | "feeders: \(.stream): after is a jq path (.key or .a.b)"),
           ((.feeders // [])[]? | select(((.every // 10) | type) != "number" or .every < 5 or .every > 3600) | "feeders: \(.stream): every is a number of seconds, 5 to 3600"),
           ((.feeders // [])[]? | select(.os != null and ([.os] | flatten | length == 0 or any(.[]; among(["linux","macos","wsl","windows"]) | not))) | "feeders: \(.stream): os is linux, macos, wsl or windows, or a list of them"),
           ((.feeders // [])[]? | select(.when != null and ([.when] | flatten | length == 0 or any(.[]; type != "string" or ($types[.] == null)))) | "feeders: \(.stream): when names an option, or a list of options"),
