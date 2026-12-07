@@ -14,6 +14,7 @@ import {renderMarkdown} from './markdown.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
 import {deletedLabel, hhmm, logLabel, pointLabel, stateLabel, stripEscapes, TEXT_KINDS, WINDOWS, type LogEntry, type StreamHistory} from './stream-history.js';
 import {cleanText} from './clean.js';
+import {clockText, spansDay} from './stats.js';
 import type {LaneData} from '../source/stream-source.js';
 
 export const CARD_H = 8;
@@ -140,7 +141,6 @@ export const levelRank = (level: string): number => {
   return i < 0 ? 1 : i;
 };
 
-const clock = (ms: number): string => new Date(ms).toTimeString().slice(0, 8);
 
 /** The log lines that pass the filter, the lowest level and the time window. */
 export function logRows(h: StreamHistory, v: DataViewState, nowMs: number): LogEntry[] {
@@ -191,11 +191,14 @@ function wrapLine(l: Line, width: number): Line[] {
 function logLines(h: StreamHistory, v: DataViewState, nowMs: number, width: number): {lines: Line[]; keys: string[]} {
   const lines: Line[] = [];
   const keys: string[] = [];
-  for (const e of logRows(h, v, nowMs)) {
+  const rows = logRows(h, v, nowMs);
+  // the shown log lines carry their date when they cover more than 24 h
+  const long = spansDay(rows.map((e) => e.ts));
+  for (const e of rows) {
     const key = logKey(h, e);
     const report = logReport(e.msg);
     const line: Line = [
-      seg(`${clock(e.ts)} `, 'dim'), seg(e.level.padEnd(5), LEVEL_COLOR[e.level] ?? 'fg'), seg(' '),
+      seg(`${clockText(e.ts, long, true)} `, 'dim'), seg(e.level.padEnd(5), LEVEL_COLOR[e.level] ?? 'fg'), seg(' '),
       ...(e.src ? [seg(`${e.src} `, 'grey')] : []), ...(report ? [{text: '[report]', color: 'blue' as const, open: report}, seg(' ')] : []), seg(e.msg),
     ];
     const rows = v.expanded?.includes(key) ? wrapLine(line, width) : [cutLine(line, width)];
@@ -253,9 +256,12 @@ function streamBodyKeys(h: StreamHistory, v: DataViewState, nowMs: number, width
       if (s) lines.push(gaugeLine(text(s['label'], 32), done, total, width, styleOf(h.meta), null, 'green'));
       break;
     }
-    case 'alert':
-      for (const a of h.alerts.slice(-20).reverse()) lines.push(cutLine([seg(`${hhmm(a.ts)} `, 'dim'), seg(`● ${a.text}`, TONE_COLOR[a.tone] ?? 'amber')], width));
+    case 'alert': {
+      const shown = h.alerts.slice(-20);
+      const long = spansDay(shown.map((x) => x.ts));
+      for (const a of [...shown].reverse()) lines.push(cutLine([seg(`${clockText(a.ts, long)} `, 'dim'), seg(`● ${a.text}`, TONE_COLOR[a.tone] ?? 'amber')], width));
       break;
+    }
     case 'log':
     case 'trace': {
       const log = logLines(h, v, nowMs, width);
