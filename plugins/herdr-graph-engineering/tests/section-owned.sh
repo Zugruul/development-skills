@@ -159,15 +159,51 @@ check "recorded as found absent" "found absent" "$(wl cr '.owned[] | select(.kin
 check_absent "no second remove" "worktree remove" "$(cat "$W_TMP/calls.log")"
 wtl cg
 git -C "$W_REPO" worktree add -q "$W_TMP/wt-cg" -b feat/cg-wt
-wst '{"workspaces": []}'
-out="$(ow engine close --repo "$W_REPO" --lane cg --yes 2>&1)"; rc=$?
-check_rc "workspace gone, worktree still listed: no close" 6 "$rc"
-check "and it says so" "still there without its workspace" "$out"
-check "nothing removed" "1" "$([ -d "$W_TMP/wt-cg" ] && echo 1 || echo 0)"
 wst '{"workspace_list": "fail"}'
 out="$(ow engine close --repo "$W_REPO" --lane cg --yes 2>&1)"
 check "a failed workspace list is UNKNOWN: no close" "READ FAILED" "$out"
 check "and nothing is recorded" "owned" "$(wl cg '.owned[] | select(.kind == "worktree") | .status')"
+wst '{"workspaces": []}'
+out="$(ow engine close --repo "$W_REPO" --lane cg --yes 2>&1)"; rc=$?
+check_rc "workspace gone, worktree still listed: the lane closes all the same" 0 "$rc"
+check "and it says the checkout is kept, and why" "KEPT $W_TMP/wt-cg: still there without its workspace" "$out"
+check "nothing removed" "1" "$([ -d "$W_TMP/wt-cg" ] && echo 1 || echo 0)"
+check_absent "the checkout is never removed" "worktree remove" "$(cat "$W_TMP/calls.log")"
+check "the kept checkout is the user's now" "transferred" "$(wl cg '.owned[] | select(.kind == "worktree") | .status')"
+
+echo "== owned: close settles an entry a stopped create left creating (done-close) =="
+# a tab whose workspace is gone, and a worktree intent a later entry superseded: both settle
+wtl zc
+yq -i '.owned += [{"n": 5, "kind": "tab", "status": "creating", "at": "2026-01-01T00:00:00Z", "workspace": "w-gone"},
+    {"n": 6, "kind": "worktree", "status": "creating", "at": "2026-01-01T00:00:00Z"}] | .owned[0].n = 7' "$W_DIR/zc.yaml"
+wst '{"workspaces": []}'
+out="$(ow engine close --repo "$W_REPO" --lane zc --yes 2>&1)"; rc=$?
+check_rc "stale creating entries no longer block the close" 0 "$rc"
+check_absent "no creation-not-confirmed refusal" "creation not confirmed" "$out"
+check "the tab whose workspace is gone is found absent" "found absent: its workspace w-gone is gone" "$(wl zc '.owned[] | select(.n == 5) | .error')"
+check "the superseded worktree intent is failed" "superseded by entry 7" "$(wl zc '.owned[] | select(.n == 6) | .error')"
+# a worktree intent whose checkout exists, with its workspace: adopted, then released
+wdone za --branch feat/za
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-za" -b feat/za 2>/dev/null || git -C "$W_REPO" worktree add -q "$W_TMP/wt-za" feat/za
+yq -i '.owned = [{"n": 1, "kind": "worktree", "status": "creating", "at": "2026-01-01T00:00:00Z"}]' "$W_DIR/za.yaml"
+wst "{\"workspaces\": [{\"workspace_id\": \"w-za\", \"worktree\": {\"checkout_path\": \"$W_TMP/wt-za\"}}]}"
+ow engine close --repo "$W_REPO" --lane za --yes >/dev/null 2>&1
+check "the worktree intent is adopted from the lane's branch" "w-za" "$(wl za '.owned[0].workspace')"
+check "and its path" "$W_TMP/wt-za" "$(wl za '.owned[0].path')"
+# a worktree intent with no checkout of the branch: found absent
+wdone zb --branch feat/zb
+yq -i '.owned = [{"n": 1, "kind": "worktree", "status": "creating", "at": "2026-01-01T00:00:00Z"}]' "$W_DIR/zb.yaml"
+wst '{"workspaces": []}'
+out="$(ow engine close --repo "$W_REPO" --lane zb --yes 2>&1)"
+check "no checkout of the branch: found absent, the lane closes" "CLOSED zb" "$out"
+check "recorded with the reason" "found absent: no checkout of feat/zb" "$(wl zb '.owned[0].error')"
+# a fresh intent (a create that may still run) still blocks, and so does an unknown read
+wdone zd --branch feat/zd
+ow lane own --repo "$W_REPO" --lane zd --kind tab --intent --workspace w1 >/dev/null
+check "the tab intent records its workspace" "w1" "$(wl zd '.owned[0].workspace')"
+check "a fresh creating entry still blocks the close" "creation not confirmed: tab" "$(ow engine close --repo "$W_REPO" --lane zd --yes 2>&1)"
+wst '{"workspace_list": "fail"}'
+check "a failed read settles nothing" "creation not confirmed: tab" "$(HERDR_GRAPH_CREATING_STALE=0 ow engine close --repo "$W_REPO" --lane zd --yes 2>&1)"
 
 echo "== owned: the workspace after the worktree removal (E.8 step 3) =="
 wrm() { # lane after-remove-json: a done lane whose real worktree herdr removes, then the state is after-remove
