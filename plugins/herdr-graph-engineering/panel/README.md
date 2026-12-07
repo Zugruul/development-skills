@@ -114,6 +114,13 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | in the detail view and popups | ↑↓ j k PgUp PgDn g G and the wheel scroll |
 | wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it; the detail's last row holds the buttons that apply (`[a answer] [f focus] [o PR] [x move to closed] [z zoom]`), each showing `…` while its command runs, then `✓` or `✗`; when they do not fit, each shows only its key (`[a] [f] [o] [x] [z]`), then the bare key with its mark (`a f… o x z`); when even that does not fit, the bar scrolls with `‹ ›` steps, so every action stays clickable |
 
+Herdr keys, outside the panel (`scripts/install-keys.sh --write` binds them in Herdr's config):
+
+| Key | Action |
+| --- | --- |
+| PREFIX then Alt+G | open or close the graph panel (`Graph: toggle panel`) |
+| PREFIX then Alt+D | open or close the data pane (`Graph: toggle data pane`) |
+
 A lane whose section or last activity line changed since your last key press shows `•` before its name (kept in memory only).
 
 ### Report tab

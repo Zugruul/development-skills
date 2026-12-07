@@ -26,7 +26,8 @@ Run `bash scripts/drift.sh` first for most problems. It prints each place where 
 | PREFIX then Alt+G does nothing. | The key binding is not in your Herdr `config.toml`. Installing the plugin does not add it. | Run `bash scripts/install-keys.sh --write`, then `herdr server reload-config`. |
 | PREFIX then Alt+G still does nothing. | Your terminal does not send Alt as Meta. | Set your terminal to send Alt as Meta. |
 | The key help shows `custom command` for the shortcut. | The binding has no `description`. | Run `bash scripts/install-keys.sh --write`. It adds the missing description. |
-| `install-keys.sh --write` refuses. | `prefix+alt+g` is bound to something else. | Bind `herdr-graph-engineering.graph.toggle` to a free key by hand. |
+| `install-keys.sh --write` refuses. | `prefix+alt+g` or `prefix+alt+d` is bound to something else. | Bind `herdr-graph-engineering.graph.toggle` (or `.data-toggle`) to a free key by hand. The other key is still written. |
+| PREFIX then Alt+D does nothing. | The data pane binding is not in your Herdr `config.toml`. | Run `bash scripts/install-keys.sh --write`, then `herdr server reload-config`. |
 | The panel shows `GitHub facts stale ...`. | GitHub returned a rate limit. Every `gh` call of the user waits. | Wait. Nothing retries in a loop. See [GitHub calls](github.md). |
 | A repository's lanes do not show. | The panel and the orchestrator see a different `XDG_STATE_HOME`. | Start both with the same `XDG_STATE_HOME`. See [Files and state](files-and-state.md#which-repositories-are-shown). |
 
