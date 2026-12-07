@@ -4,7 +4,7 @@ Ready-made monitor lanes for the `monitor` pattern of `herdr-graph-engineering`.
 
 | Preset | Watches | Default interval |
 | --- | --- | --- |
-| `plugin-health` | the herdr-graph engine of this repository: one loop, top-level ticks, the tick lock, the last tick run time and its phases, the view age, load, orphans, zombies, the graph panel's memory | 15m |
+| `plugin-health` | the herdr-graph engine of this repository: one loop, top-level ticks, the tick lock, the run time of each tick and the median of the last 15 min, the last tick's phases, the view age, load, orphans, zombies, the graph panel's memory | 15m |
 | `plugin-panel-truth` | the graph panel's screen against `view.json`: every open lane once, in the right group, true counts, a fresh view | 30m |
 | `plugin-perf` | host and process performance of the processes you name: CPU, RSS, process counts, load, memory, zombies, disk growth | 5m |
 | `monitor-system-metrics` | host metrics on Linux, macOS, WSL (the Linux VM and its Windows host) and Windows (Git Bash): CPU, memory, disk per mount, load, temperatures; n/a where a platform has no such metric | 5m |
@@ -16,7 +16,7 @@ The plugin never copies the monitor pattern, its role or `monitor.sh`, and never
 
 Needs: `herdr-graph-engineering`, `bash`, `jq`, `yq`, `git`.
 
-The presets `plugin-health` and `plugin-panel-truth` read the tick lock, the last tick run time and its phases, the view age and the load through the read kind `graph: health` of herdr-graph-engineering (one stable JSON object, version 1), never through its file layout. An older herdr-graph-engineering without that read kind gives those probes an `error` (unknown read kind): update it.
+The presets `plugin-health` and `plugin-panel-truth` read the tick lock, the last tick run time and its phases, the view age and the load through the read kind `graph: health` of herdr-graph-engineering (one stable JSON object, version 1), never through its file layout. One read is the exception: the tick time (the `tick-seconds` stream and the `tick-p50` probe) reads the engine's tick log, `<git common dir>/herdr-graph/ticktime.jsonl` (one JSON record a tick run, documented as "Tick timings" in herdr-graph-engineering), because a sample of the last tick misses ticks and repeats others. An older herdr-graph-engineering without that read kind gives those probes an `error` (unknown read kind): update it.
 
 ## Use
 
@@ -108,7 +108,7 @@ A stream has one of two feed modes, or both (**mixed**: a feeder pushes its seri
 
 | Preset | Feeder streams | Agent streams |
 | --- | --- | --- |
-| `plugin-health` | engine-rss, load, engine-procs (10 s), tick-lock (5 s), tick-time (10 s, on change), tick-phases (30 s, on change), all from `graph: health` | alerts |
+| `plugin-health` | engine-rss, load, engine-procs (10 s), tick-lock (5 s, a sampled lock age for a stuck lock), tick-phases (30 s, on change), all from `graph: health`; tick-seconds (10 s, each new full tick of `ticktime.jsonl` once, with `after: .ts`, at its own time, with its slowest phase) | alerts |
 | `plugin-panel-truth` | none | panel-diff, mismatches, alerts |
 | `plugin-perf` | rss, cpu, load (10 s), mem (30 s, Linux), top-procs (30 s) | disk (`du` is costly), alerts; mem on macOS |
 | `monitor-system-metrics` | load (10 s, Linux and macOS), mem (10 s, Linux; on WSL mixed: the agent pushes the Windows host series win-mem) | cpu (a change between two reads), disk, temps, log, alerts; every stream on Windows |

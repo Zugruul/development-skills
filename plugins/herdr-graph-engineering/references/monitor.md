@@ -299,8 +299,8 @@ The rule: a cheap, numeric, read-only reading with no judgement is a **feeder** 
 | plugin-health | engine-rss | feeder, 10 s | `graph: health` (ps, files), numeric; a spike is missed at a 15 min check | none |
 | plugin-health | load | feeder, 10 s | `graph: health` load1 and the CPU count | none |
 | plugin-health | engine-procs | feeder, 10 s | `graph: health` loops and engine processes: a second loop shows within 10 s | none |
-| plugin-health | tick-lock | feeder, 5 s | `graph: health` lock age: a long hold is missed at 15 min | none |
-| plugin-health | tick-time | feeder, 10 s, changes only | the last tick's run time: one point per new tick | none |
+| plugin-health | tick-lock | feeder, 5 s | `graph: health` lock age, sampled: a stuck lock stays high. It is no tick time: ticks run back to back, so a sample inside a tick is any value from 0 to its length | none |
+| plugin-health | tick-seconds | feeder, 10 s, `after: .ts` | `tail -n 50` of `ticktime.jsonl`: each full tick once, at its own time, in s, with its slowest phase as a second series (`slowest-<phase>`); a restart pushes no tick again | none |
 | plugin-health | tick-phases | feeder, 30 s, changes only | the last tick's phases, a bar | none |
 | plugin-health | alerts | agent | findings | finding |
 | plugin-panel-truth | panel-diff | agent | the panel's screen against `view.json`: a comparison | summary |
@@ -328,7 +328,7 @@ Per monitor, the write-backs it owes at each wake-up:
 
 | Monitor | Summary | Finding |
 | --- | --- | --- |
-| plugin-health | the check line: loops, ticks, lock age, tick ms, view age, load, panel RSS | a failed probe (a second loop, a long lock, a slow tick, a stale view, orphans, zombies, panel memory, a panel crash), a dead or silent feeder |
+| plugin-health | the check line: loops, ticks, lock age, tick median s, view age, load, panel RSS | a failed probe (a second loop, a stuck lock, a median full tick over its bar for 15 min (`tick-p50`; one slow tick is none), a stale view, orphans, zombies, panel memory, a panel crash), a dead or silent feeder |
 | plugin-panel-truth | the mismatch count and the panel-diff table | each mismatch of the panel against the state (a lane in the wrong group, a stuck or stale mark, counts, pull request lines, an old view) |
 | plugin-perf | the check line: top RSS and CPU, load, user processes, zombies; the disk stream | the CPU, RSS, load, process count, user process and disk bars; a dead or silent feeder |
 | monitor-system-metrics | the log line and the cpu, disk and temps streams | the CPU, memory, disk, load and temperature bars; a dead or silent feeder |
