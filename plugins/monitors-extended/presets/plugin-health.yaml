@@ -10,7 +10,8 @@ options:
   - {key: cpus, default: auto, type: int, help: load bar; auto is the CPU count}
   - {key: ticks_max, default: "3", type: int, help: top-level ticks of this repository and the engine loop at once}
   - {key: lock_max_s, default: "120", type: int, help: longest tick lock hold in seconds}
-  - {key: tick_max_ms, default: "20000", type: int, help: longest tick run in ms}
+  - {key: tick_p50_max_s, default: "45", type: int, help: bar in s for the median full tick of the tick window}
+  - {key: tick_window_min, default: "15", type: int, help: minutes of full ticks the median covers; at most about 60, the read takes the last 500 ticks}
   - {key: load_checks, default: "3", type: int, help: checks in a row above cpus before a finding}
   - {key: panel_rss_mb, default: "500", type: mb, help: graph panel memory bar}
   - {key: panel_rise_mb, default: "50", type: mb, help: re-raise bar for panel memory}
@@ -37,12 +38,15 @@ probes:
     parse: "jq:.lock_age_s // 0"
     test: "<= {lock_max_s}"
     stage: engine
-  # the last tick run's timings (ticktime.jsonl): its total and each phase in ms
-  - name: tick-time
-    read: "graph: health"
-    parse: "jq:.tick_ms // 0"
-    test: "<= {tick_max_ms}"
+  # the median run time in whole s of the full ticks (scope full, not engine.sh tick --lane) that ended in
+  # the last {tick_window_min} min, from ticktime.jsonl (one record a tick run); 0 with fewer than 2 such
+  # ticks. One slow tick does not move it: only slow ticks that stay do
+  - name: tick-p50
+    read: "cmd: tail -n 500 '{gcd}/herdr-graph/ticktime.jsonl' | jq -s '[.[] | select(.scope == \"full\" and .ts >= (now - {tick_window_min} * 60)) | .total_ms] | sort | if length < 2 then 0 else (.[length / 2 | floor] / 1000 | floor) end'"
+    parse: "jq:."
+    test: "<= {tick_p50_max_s}"
     stage: engine
+  # the last tick run's phases in ms (graph: health), to name the slowest one in a finding
   - name: tick-phases
     read: "graph: health"
     parse: "jq:.tick_phases // {}"
@@ -81,7 +85,8 @@ checks: |
   - engine-loops must be 1. engine-loop-lines: fold a child line (same args, its ppid a listed pid) into its parent, then check the script path of each top-level loop; a loop that runs from a lane worktree is a finding.
   - engine-ticks: top-level ticks of this repository and of the engine loop (a tick with no --repo), at most {ticks_max}.
   - tick-lock: the lock age in s (0 when free), at most {lock_max_s}.
-  - tick-time: the last tick run's total in ms, at most {tick_max_ms}. tick-phases: that run's phases in ms; name the slowest phase in a finding.
+  - tick-p50: the median run time in s of the full ticks that ended in the last {tick_window_min} min (0 with fewer than 2), at most {tick_p50_max_s}. One slow tick is no finding. tick-phases: the last run's phases in ms; name the slowest phase in a finding.
+  - tick-lock: a sampled lock age, not a tick time: ticks run back to back, so a sample inside a tick is any value from 0 to that tick's length. Only an age past {lock_max_s} (a stuck lock) counts.
   - view-age: the view age in s (null when there is no view yet); older than {no_tick_min} min while lanes are open is a finding.
   - load1 below {cpus}; a finding only after {load_checks} checks in a row above it while fewer than 2 gates run.
   - orphans: engine and gate processes whose parent is no process of this user (the parent is gone, so init or a reaper took the process), other than the loop and top-level ticks. An engine command that an agent shell or a script runs (close, loop --ensure, why, start, release) has a live parent and is not listed. A line is an orphan only when the same pid is listed at two checks in a row: raise the finding then, never at the first check.
@@ -92,7 +97,7 @@ findings: |
   - The engine loop count is not 1, or a loop runs from a lane worktree (tier user).
   - More than {ticks_max} top-level ticks of this repository and the engine loop at once (tier safe).
   - The tick lock is held past {lock_max_s} s (tier safe; confidence low when it ended by itself).
-  - The last tick run took more than {tick_max_ms} ms; name its slowest phase from tick-phases and `engine.sh ticktime` (tier safe).
+  - The median full tick of the last {tick_window_min} min took more than {tick_p50_max_s} s (tick-p50); name the slowest phase from tick-phases and `engine.sh ticktime` (tier safe). One slow tick, or a median at or under the bar, is no finding.
   - Load above {cpus} for {load_checks} checks in a row while fewer than 2 gates run (tier user).
   - Graph panel memory above {panel_rss_mb} MB; raise it again only past the last raised value plus {panel_rise_mb} MB (tier user).
   - The graph panel crashed: a new panel-crash entry; put the entry whole in the finding, its header and its stack or stderr (tier user).
@@ -104,8 +109,10 @@ streams:
   - {id: engine-rss, kind: line, title: Engine memory, unit: MB, from: "graph: health engine_rss_mb (the resident memory of the engine.sh processes)", writeback: none}
   - {id: load, kind: line, title: Load and CPUs, unit: load, from: load1 and cpus as two series, writeback: none}
   - {id: engine-procs, kind: line, title: Engine processes, unit: procs, from: "graph: health loops (top-level engine loops) and procs (every engine.sh process) as two series", writeback: none}
-  - {id: tick-lock, kind: gauge, title: Tick lock hold, unit: s, from: tick-lock age; 0 when free, writeback: none}
-  - {id: tick-time, kind: line, title: Tick run time, unit: ms, from: tick-time as one series; one point when it changes, writeback: none}
+  # tick-lock is a sample of the lock age every 5 s, kept for a stuck lock (a gauge past lock_max_s); it is no
+  # tick time. tick-seconds is the tick time: one point per full tick run, at the tick's own time
+  - {id: tick-lock, kind: gauge, title: Tick lock age (sampled), unit: s, from: "the tick lock age at each 5 s sample, 0 when free: a stuck lock stays high; no tick time", writeback: none}
+  - {id: tick-seconds, kind: line, title: Tick time, unit: s, from: "each full tick of ticktime.jsonl once, at its end: series tick (total_ms / 1000) and slowest-<phase> (its slowest phase)", writeback: none}
   - {id: tick-phases, kind: bar, title: Tick phases (last run), unit: ms, from: tick-phases as one bar per phase, writeback: none}
   - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding, writeback: finding}
 # feeders: plain readings of graph: health, which reads files and ps, takes no lock and runs no tick;
@@ -115,6 +122,8 @@ feeders:
   - {stream: load, read: "graph: health", parse: "jq:{load1: (.load1 // 0), cpus: {cpus}}", every: 10}
   - {stream: engine-procs, read: "graph: health", parse: "jq:{loops: (.loops // 0), procs: (.engine_procs // 0)}", every: 10}
   - {stream: tick-lock, read: "graph: health", parse: 'jq:{t: "gauge", v: (.lock_age_s // 0), max: {lock_max_s}, label: "tick lock"}', as: json, every: 5}
-  - {stream: tick-time, read: "graph: health", parse: "jq:.tick_ms // 0", series: tick, changes: true, every: 10}
+  # each new full tick record of ticktime.jsonl once (after: the cursor of the last pushed ts, also over a
+  # restart), at the tick's own time, in s, with its slowest phase as a second series
+  - {stream: tick-seconds, read: "cmd: tail -n 50 '{gcd}/herdr-graph/ticktime.jsonl'", parse: 'jq:select(.scope == "full" and (.total_ms | type) == "number") | {t: "pts", ts: (.ts * 1000), y: ({tick: (.total_ms / 100 | round / 10)} + ((.phases // {}) | to_entries | max_by(.value) | if . == null then {} else {("slowest-" + .key): (.value / 100 | round / 10)} end))}', as: json, after: .ts, every: 10}
   - {stream: tick-phases, read: "graph: health", parse: 'jq:select(.tick_phases != null) | {t: "bar", cats: .tick_phases}', as: json, changes: true, every: 30}
 approvals: []

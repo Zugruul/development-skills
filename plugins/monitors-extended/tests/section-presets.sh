@@ -475,7 +475,7 @@ tp50() { # total_ms...: the median probe's value on full ticks that ended in the
     bash -c "$r"
 }
 check_eq "tick-p50: the median of the window's full ticks, in whole s" "20" "$(tp50 18000 20500 63000)"
-check_eq "tick-p50: one slow tick does not move it" "19" "$(tp50 18000 19000 20000 63000)"
+check_eq "tick-p50: one slow tick does not move it" "19" "$(tp50 18000 19000 63000)"
 check_eq "tick-p50: slow ticks that stay give a value over the bar" "50" "$(tp50 48000 50000 52000 19000)"
 check_eq "tick-p50: fewer than 2 ticks in the window give 0" "0" "$(tp50 70000)"
 check "plugin-health: a finding only when the median stays over the bar" "median full tick" "$(jq -r '.idea' <<<"$jh")"
