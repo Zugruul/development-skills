@@ -207,6 +207,10 @@ Graph engineering on Herdr, kept thin. One orchestrator chat takes your ideas. E
 
 Scripts decide what is ready and record results in one lane file per lane. The orchestrator checks the evidence and records the draft pull request when a lane is done. It asks you only when a lane needs you. **It requires the `herdr` plugin**, `jq`, `yq` and `git`. See [herdr-graph-engineering](plugins/herdr-graph-engineering/README.md).
 
+What it looks like (the orchestrator chat, the graph panel and the data pane, from a real session; more screens in [What it looks like](plugins/herdr-graph-engineering/docs/screenshots.md)):
+
+![The orchestrator chat, the graph panel and the data pane side by side](plugins/herdr-graph-engineering/docs/images/overall.png)
+
 | Skill | Purpose |
 | --- | --- |
 | `orchestrate` | The one chat: route ideas into lanes and run them until their definition of done |

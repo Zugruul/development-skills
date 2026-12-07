@@ -24,6 +24,10 @@ The presets `plugin-health` and `plugin-panel-truth` read the tick lock, the vie
 
 Nothing is tied to one machine: paths, the user name, the OS and the CPU count are filled in at render time, the panel is found at read time (`panel:`), and every threshold is an option.
 
+A running preset shows as one line in the MONITORING group of the graph panel. Its data streams show in the data pane (`D` on its row). Here, the `plugin-perf` preset: host load, the graph panel's memory, the top processes and its log. More screens: [What it looks like](../herdr-graph-engineering/docs/screenshots.md).
+
+![The data pane on the tab of the plugin-perf monitor](../herdr-graph-engineering/docs/images/data-monitor-tab.png)
+
 ## Options
 
 `bash scripts/preset.sh show NAME` prints every option with its type, default and help. Types: `duration` (`30s`, `15m`, `2h`), `int`, `mb`, `regex` (an extended regular expression), `path-list` (paths separated by `:`), `time` (ISO-8601 UTC such as `YYYY-MM-DDTHH:MM:SSZ`, or `7d`, `12h` from the start), `bool`, `names` (names separated by commas, of letters, digits, spaces and `. _ / : @ ( ) + -`; no quote, dollar sign or backtick, so a name is safe inside a PowerShell string; the spaces around a comma and at both ends are dropped, and an empty name between two commas is refused; empty is no filter), `ids` (whole numbers separated by commas, the spaces around a comma dropped, or empty), `match` (a regular expression that both `grep -E` and `jq` accept, or empty: the readers match it with `jq` (Oniguruma), so write `\b` for a word edge; `\<` and `\>` are refused, as `jq` reads them as a literal `<` and `>`), `choice` (one of the option's `choices`) and `stamp` (a time in the past: ISO-8601 UTC, `-30m`, `-2h`, `-1d` before the start, today's local `HH:MM` (a time later than now is yesterday), or empty; an ISO time later than the start is refused. A stamp with `after:` is the end of a window: it may be later than now, and its `HH:MM` stays today, so `since=13:50 to=14:20` asked at 14:10 is today's window). A default `auto` is found at render time: the CPU count, 7 days from the start, herdr's plugin folder.

@@ -13,6 +13,7 @@ Back to the [quick start](../README.md).
 | [The engine](engine.md) | How lanes move: phase goals, gates, agent results, waking the orchestrator, the event log |
 | [GitHub calls](github.md) | How the plugin calls GitHub and stays inside its rate limits |
 | [The Herdr panel](panel.md) | How to install, open and use the panel |
+| [What it looks like](screenshots.md) | Screenshots of the chat, the graph panel (every tab and popup) and the data pane |
 | [Files and state](files-and-state.md) | Where state lives, which repositories show, compaction |
 | [How a lane ends](lane-end.md) | DONE, cleanup, CLOSED |
 | [Feedback loop](feedback-loop.md) | Lessons from lanes as improvement pull requests |
