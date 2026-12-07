@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.109.1 — 2026-12-07
+
+- fix(herdr-graph-engineering): a close says when another worktree's record lost git's files; tests never prune outside scratch (#868) (`1d27b82c`)
+
 ### v0.109.0 — 2026-12-07
 
 - feat: plugin-health charts the real tick time from ticktime.jsonl (#866) (`2d2f1d53`)
