@@ -42,6 +42,12 @@
 #       Ready and land run only in the loop's own tick (engine.sh loop passes --act) or from a
 #       command that asks for them: --act (the orchestrator's tick, resume.sh --fetch) and
 #       engine.sh facts --refresh. Any other tick (lane.sh, status.sh, the events) skips them.
+#   engine.sh merged --lane L [--repo DIR]   merge.sh, right after a merge it made: the lane moves
+#       to merged at once (facts from the cache merge.sh patched, then the settle of E.2) and the
+#       view is written, without the tick lock, so a busy tick or one past its budget never leaves
+#       it landable; the next tick does the post-merge work. A lane whose facts do not show the
+#       merge is left to the tick (NOT MERGED, exit 6). A merge by the user on GitHub keeps the
+#       fetcher-then-tick path.
 #   engine.sh migrate [--repo DIR]...  map every lane file without .state, open and closed,
 #       once; no gh, no herdr call (lane.sh migrate)
 #   engine.sh pause|resume --lane L [--repo DIR] [--text WHY] [--until LANE|PR-URL]   set or clear the user's hold
@@ -237,7 +243,7 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | done --lane L --yes --text WHY [--repo DIR] [--question ID] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"
+USAGE="engine.sh facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | merged --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | done --lane L --yes --text WHY [--repo DIR] [--question ID] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"
 # always the newest installed copy of the plugin: a fix that merged and was installed (self-update.sh)
 # applies to every running lane at once, also when the caller holds the path of an older copy
 if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then
@@ -3525,6 +3531,29 @@ release)
         die "NOT RELEASED: $fails" 6
     fi
     printf 'RELEASED %s\n' "$lane" ;;
+merged)
+    # merge.sh, right after its own merge: the lane moves to merged at once, without the tick lock
+    # (a busy tick or one past its budget would leave it landable). The facts come from the cache
+    # merge.sh just patched; the view is written; the next tick does the rest (act, close-on-merge)
+    [ -n "$lane" ] || usage "engine.sh merged --lane L [--repo DIR]"
+    r="$(repo_list | head -1)"
+    [ -n "$r" ] || die "no repository" 2
+    f="$(lane_file "$r" "$lane")"
+    [ -f "$f" ] || die "NO LANE: $lane" 6
+    gh_cache_load "$r"
+    own_pr "$r" "$f" >/dev/null
+    lj="$(read_json "$f")" || die "NOT MERGED: lane $lane cannot be read" 6
+    st="$(jq -r '.state // ""' <<<"$lj")"
+    case "$st" in merged | done | closed | "") printf 'SAME %s %s\n' "$lane" "${st:-not migrated}"; exit 0 ;; esac
+    jq -e "$STATE_JQ$DONE_JQ"' settled and (monitor_lane | not)' >/dev/null <<<"$lj" ||
+        die "NOT MERGED: lane $lane has no merged pull request in its facts; the next tick reads it" 6
+    out="$(lane_sh transition --repo "$r" --lane "$lane" --to merged --reason "PR #$(jq -r '.facts.pr.number // "?"' <<<"$lj") merged" 2>&1)" ||
+        die "${out:-NOT MERGED: lane.sh transition refused}" 6
+    # the settle of E.2 (settle_merged without its self-update: merge.sh runs that, shown)
+    lane_sh settle --repo "$r" --lane "$lane" >/dev/null || true
+    build "$r"
+    write_view "$(lane_dir "$r")" "$r"
+    printf '%s\n' "$out" ;;
 migrate)
     while IFS= read -r r; do
         [ -n "$r" ] || continue
