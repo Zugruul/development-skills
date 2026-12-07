@@ -79,7 +79,7 @@ echo "== lint: no git worktree prune outside a test's own scratch repository =="
 # a section prunes only through scratch_prune, which refuses any repository outside the temp folder.
 # prune_calls: the lines of stdin that run git worktree prune, in any form (with or without -C or -c,
 # after cd or &&): every `worktree prune` but in a comment line and in the warning "never run git worktree prune"
-prune_calls() { grep -hE '^[[:space:]]*git -C .*worktree prune'; }
+prune_calls() { grep -vE '^[[:space:]]*#' | sed -E 's/[Nn]ever run git worktree prune//g' | grep -E 'worktree prune'; }
 check_absent "no script runs git worktree prune" "worktree prune" "$(cat "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh | prune_calls)"
 # every section but this one, whose own lines only name the command
 check_absent "no section prunes but through scratch_prune" "worktree prune" "$(for f in "$PLUGIN"/tests/section-*.sh; do [ "${f##*/}" = section-lint.sh ] || cat "$f"; done | prune_calls)"
