@@ -2474,6 +2474,14 @@ start_node() {
     local mine
     mine="$(jq -r --arg a "$name" --slurpfile lf <(printf '%s' "$lj") --arg n "$node" '$lf[0] as $l | [(.result.agents // .agents // [])[]? | select(.name == $a) | select(($l.nodes[$n].agent // "") == $a)
         | select(.pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and .status == "owned" and ((.pane // "") == "" or .pane == $p)))][0].pane_id // ""' <<<"$agents")"
+    # an agent this node started that waited on its client's folder trust dialog (.trust) is the
+    # node's own: reused once it is past the dialog, never a second start
+    if [ -z "$mine" ]; then
+        local trpane
+        trpane="$(jq -r --arg a "$name" --arg t "$(jq -r --arg n "$node" '.nodes[$n].trust.agent // ""' <<<"$lj")" \
+            'if $t == $a then [(.result.agents // .agents // [])[]? | select(.name == $a)][0].pane_id // "" else "" end' <<<"$agents")"
+        [ -z "$trpane" ] || mine="$trpane"
+    fi
     # an agent of that name the lane does not own (started or briefed outside engine.sh start): first
     # recorded as the lane's (lane.sh own), then adopted when it works in the lane checkout (else in
     # the lane's workspace) and is of the kind the node wants; else disposed of by the prune rules
@@ -2525,7 +2533,11 @@ start_node() {
         # a working or blocked one keeps its turn: the retry waits
         local ost
         ost="$(jq -r --arg a "$name" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent_status // "unknown"' <<<"$agents")"
-        case "$ost" in idle | done) ;; *) release_claim "its agent $name is $ost, on a turn the engine did not start; it starts when the agent is idle"; printf 'WAIT %s the previous agent %s is %s; next: the next tick\n' "$n" "$name" "$ost"; return 0 ;; esac
+        case "$ost" in idle | done) ;; *) if [ "$(jq -r --arg n "$node" '.nodes[$n].trust.agent // ""' <<<"$lj")" = "$name" ]; then
+                release_claim "its agent $name waits on the folder trust dialog in pane $mine"
+                printf 'WAIT %s %s waits on the folder trust dialog in pane %s; next: the user answers it there (NEEDS YOU)\n' "$n" "$name" "$mine"; return 0
+            fi
+            release_claim "its agent $name is $ost, on a turn the engine did not start; it starts when the agent is idle"; printf 'WAIT %s the previous agent %s is %s; next: the next tick\n' "$n" "$name" "$ost"; return 0 ;; esac
         pane="$mine"
         tab="$(hx pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""')"
         [ -n "$tab" ] || tab="$(jq -r --arg n "$node" '.nodes[$n].tab // ""' <<<"$lj")"
@@ -2545,6 +2557,18 @@ start_node() {
     local deadline=$((SECONDS + ${HERDR_GRAPH_START_WAIT:-30})) aargs=()
     [ -z "$args" ] || read -r -a aargs <<<"$args"
     until err="$(hx -u HERDR_GRAPH_IN_TICK -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$kind" --pane "$pane" ${aargs[@]+-- ${aargs[@]+"${aargs[@]}"}} 2>&1 >/dev/null)"; do
+        if [[ "$err" == *agent_not_ready* ]]; then
+            # the agent started but waits on its client's folder trust dialog: it stays the lane's,
+            # the node keeps it and waits (not started), and the user gets one NEEDS YOU item with
+            # the pane; the next start sends the brief once the agent is past the dialog
+            lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" >/dev/null
+            bash "$HERE/session.sh" add --session "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" --list needs \
+                --title "Trust the folder: $name" --lane "$n" --repo "$r" \
+                --text "Agent $name (lane $n, node $node) waits on its folder trust dialog in pane $pane. Answer the trust dialog in that pane; the engine sends the brief once the agent is past it." >/dev/null 2>&1 || true
+            lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --wait-reason "its agent $name waits on the folder trust dialog in pane $pane" --trust "$name" --pane "$pane" >/dev/null
+            printf 'WAIT %s %s waits on the folder trust dialog in pane %s; next: the user answers it there (NEEDS YOU)\n' "$n" "$name" "$pane"
+            return 0
+        fi
         if [[ "$err" != *agent_pane_busy* ]] || [ "$SECONDS" -ge "$deadline" ]; then
             lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --failed "$(head -1 <<<"$err")" >/dev/null
             fail_start "herdr agent start $name: $(head -1 <<<"$err")"; return 1
