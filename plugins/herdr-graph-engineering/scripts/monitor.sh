@@ -860,7 +860,7 @@ Finding $id (monitor $mon, round $round): $(jq -r '"\(.symptom) | evidence: \(.e
                     case "$class" in choice | replace-agent | rerun-gate | human-node) dtier=2 ;; esac
                     out="$(bash "$HERE/decide.sh" add --repo "$repo" --tier "$dtier" --class "$class" --lane "$mon" \
                         --what "finding $id: $(jq -r .action <<<"$f")" --why "$note" --source "monitor $mon finding $id round $round" \
-                        --reversible "$(case "$(jq -r .undo <<<"$f")" in none | "") echo no ;; *) echo yes ;; esac)" --undo "$(jq -r '.undo // "none"' <<<"$f")" \
+                        --reversible "$(case "$(jq -r .undo <<<"$f")" in (none | "") echo no ;; (*) echo yes ;; esac)" --undo "$(jq -r '.undo // "none"' <<<"$f")" \
                         ${opinion:+--second-opinion "$opinion"} 2>&1)"; rc=$?
                     [ "$rc" -eq 0 ] || die "NOT ROUTED: $out" "$rc"
                     q="$(sed -n 's/^DECIDED \([0-9]*\).*/\1/p' <<<"$out")"
