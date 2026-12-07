@@ -285,6 +285,20 @@ test('the pane opens on the monitor in its graph panel\'s selection file (the He
   r.unmount();
 });
 
+test('a selection with no lane (no monitor selected in the graph panel): the pane opens on All with every monitor\'s data', async () => {
+  // the pane starts in another repository (the Herdr action's cwd); the selection names the monitors' one
+  const sel = new FakeSelect({repo: '/r/b/.git', lane: '', at: '2026-12-04T15:00:00Z'});
+  const feeds = {'/r/a/.git': new FakeFeed({lanes: []}), '/r/b/.git': new FakeFeed(SNAP)};
+  const r = app({lane: null, select: sel, feeds});
+  await sleep(50);
+  const lines = frame(r);
+  assert.match(lines[0] ?? '', /\[All\]/, `All is the tab: ${lines[0]}`);
+  assert.match(lines[0] ?? '', /mon-b/, `every monitor has its tab: ${lines[0]}`);
+  assert.ok(lines.some((l) => /── mon ·/.test(l)) && lines.some((l) => /── mon-b ·/.test(l)), 'All draws both monitors');
+  assert.match(lines.join('\n'), /b-facts/, 'with their data');
+  r.unmount();
+});
+
 test('a selection in another repository at open: the pane opens that repository\'s feed', async () => {
   const sel = new FakeSelect({repo: '/r/b/.git', lane: 'mon', at: '2026-12-04T15:00:00Z'});
   const feeds = {'/r/a/.git': new FakeFeed(SNAP), '/r/b/.git': new FakeFeed({lanes: [lane('mon', [kvStream('only-in-b')])]})};
