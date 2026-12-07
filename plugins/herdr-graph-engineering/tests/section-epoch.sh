@@ -82,7 +82,7 @@ out="$(env XDG_STATE_HOME="$P_STATE" HERDR_PLUGIN_EVENT_JSON='{"event":"pane_age
 check_rc "epoch 2: the Herdr event hook exits 0" 0 "$rc"
 check_eq "epoch 2: the Herdr event hook is quiet" "" "$out"
 check_eq "epoch 2: Herdr got no call" "" "$(cat "$P_TMP/calls.log")"
-check "engine.sh loop: each round checks the epoch, so a running loop ends" "epoch_ok || break" "$(sed -n '/^loop() {/,/^}/p' "$PLUGIN/scripts/engine.sh")"
+check "engine.sh loop: each round checks the epoch, so a running loop ends" "epoch_ok || { LOOP_WHY=" "$(sed -n '/^loop() {/,/^}/p' "$PLUGIN/scripts/engine.sh")"
 rm -f "$P_EPOCH"
 
 # plugin_version: start.sh writes the session through session.sh, which stamps it.
