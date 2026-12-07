@@ -61,6 +61,30 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.104.4 — 2026-12-07
+
+- fix(herdr-graph-engineering): tests hold the tick before lane.sh retry; a gate failing only on main is not rerun (#849) (`400fcd15`)
+
+### v0.104.3 — 2026-12-07
+
+- fix(herdr-graph-engineering): times of a lane older than 24 h show the date; node history reads the whole history the view sends (#847) (`e94d5370`)
+
+### v0.104.2 — 2026-12-06
+
+- fix(herdr-graph-engineering): a LANDABLE lane says what it waits for, in the list and the graph tab (#846) (`2e409a3b`)
+
+### v0.104.1 — 2026-12-06
+
+- fix(herdr-graph-engineering): a click on a log line expands that line; [see all] zooms the log; check log lines carry a summary and a [report] button (#845) (`6fd6e174`)
+
+### v0.104.0 — 2026-12-06
+
+- feat(herdr-graph-engineering): a lane with a failed node shows a faint red "<node> failing" tag (#830) (`a9a61b10`)
+
+### v0.103.10 — 2026-12-06
+
+- fix(herdr-graph-engineering): NEEDS YOU [x] acts beside the detail; a Ctrl+click is left to Herdr (#832) (`f326cbf3`)
+
 ### v0.103.9 — 2026-12-06
 
 - fix(herdr-graph-engineering): install-keys.sh and the start check also set up PREFIX then Alt+D for the data pane (#829) (`2dfce653`)
@@ -950,6 +974,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
 ## monitors-extended
+
+### v0.6.4 — 2026-12-06
+
+- fix(herdr-graph-engineering): a click on a log line expands that line; [see all] zooms the log; check log lines carry a summary and a [report] button (#845) (`6fd6e174`)
 
 ### v0.6.3 — 2026-12-06
 

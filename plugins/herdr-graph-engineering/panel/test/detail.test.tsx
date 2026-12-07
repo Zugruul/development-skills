@@ -58,7 +58,7 @@ test('PTY: a click on a tab name shows that tab within 100 ms', {skip: !hasScrip
   const y = lines.findIndex((l) => TABS.test(l)) + 1;
   const tabLine = lines[y - 1] ?? '';
   const at = (name: string): number => tabLine.indexOf(name) + 1;
-  const child = spawn('script', ['-qfc', `stty cols 60 rows 30; exec env XDG_STATE_HOME=${PTY_STATE} node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
+  const child = spawn('script', ['-qfc', `stty cols 60 rows 30; exec env TZ=UTC XDG_STATE_HOME=${PTY_STATE} node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
   const chunks: [number, string][] = [];
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (d: string) => chunks.push([performance.now(), d]));

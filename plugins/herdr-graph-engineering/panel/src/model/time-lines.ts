@@ -12,7 +12,7 @@ import {duration, fit, nodeMark, seconds} from './derive.js';
 import {checkTone, ciVerdict, flowFor, NO_TIME} from './flow.js';
 import {checkWords} from './flow-tall.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
-import {hhmm, slowNode, type Slow} from './stats.js';
+import {clockText, laneOverDay, slowNode, spansDay, type Slow} from './stats.js';
 import {STATUS_COLOR} from './tones.js';
 import type {GraphNode, Lane, Run} from './types.js';
 
@@ -172,7 +172,7 @@ export function timeLines(lane: Lane, now: string, width: number, peers: readonl
   const t1 = open ? nowMs : Math.max(t0, ...starts, ...ends, ...flowTimes);
   const span = Math.max(1000, t1 - t0);
   const head = all0.length
-    ? `span ${duration(new Date(t0).toISOString(), new Date(t1).toISOString()) || '<1m'} · from ${hhmm(new Date(t0).toISOString())}${open ? ' · │ now' : ''}`
+    ? `span ${duration(new Date(t0).toISOString(), new Date(t1).toISOString()) || '<1m'} · from ${clockText(t0, laneOverDay(lane, now) || spansDay([t0, t1]))}${open ? ' · │ now' : ''}`
     : 'span: no node has run yet';
   out.push(...fitSegs([seg(head, 'grey')], width, 2));
   if (lane.nodes.some((n) => n.runs === undefined)) {
@@ -306,6 +306,9 @@ function postRows(lane: Lane, now: string, a: Axis): Line[] {
   const f = lane.flow;
   if (!f) return [];
   const p = f.post;
+  // every time on these rows carries its date when the lane has lived over 24 h
+  const long = laneOverDay(lane, now);
+  const stamp = (t: string): string => clockText(t, long);
   const out: Line[] = [[]];
   const point = (iso: string | null | undefined, color: ColorName): Mark[] => {
     const t = ms(iso);
@@ -319,7 +322,7 @@ function postRows(lane: Lane, now: string, a: Axis): Line[] {
   } else {
     const pr = p.pr;
     out.push(...axisRow(a, 'PR', [...point(pr.opened_at, 'blue'), ...point(pr.merged_at, 'purple')],
-      `#${pr.number} ${pr.state.toLowerCase()}${pr.opened_at ? ` ${hhmm(pr.opened_at)}` : ` ${NO_TIME}`} · checks: head commit only`));
+      `#${pr.number} ${pr.state.toLowerCase()}${pr.opened_at ? ` ${stamp(pr.opened_at)}` : ` ${NO_TIME}`} · checks: head commit only`));
     // CI: one row a check; a narrow pane merges them into one row
     const total = p.checks_total ?? p.checks.length;
     const cut = p.checks_total !== null && p.checks_total > p.checks.length ? ` · checks ${p.checks.length} of ${p.checks_total}` : '';
@@ -371,7 +374,7 @@ function postRows(lane: Lane, now: string, a: Axis): Line[] {
       }
       if (rv.decision) {
         const at = event('review-decision');
-        out.push(...axisRow(a, 'decision', point(at, 'purple'), `${rv.decision.toLowerCase().replace(/_/g, ' ')}${at ? ` ${hhmm(at)} (seen)` : ` · ${NO_TIME}`}`, at ? 'grey' : 'dim'));
+        out.push(...axisRow(a, 'decision', point(at, 'purple'), `${rv.decision.toLowerCase().replace(/_/g, ' ')}${at ? ` ${stamp(at)} (seen)` : ` · ${NO_TIME}`}`, at ? 'grey' : 'dim'));
       }
       if (p.threads) out.push(...axisRow(a, 'threads', [], `${p.threads.total > p.threads.fetched ? '≥ ' : ''}${p.threads.unresolved} of ${p.threads.total} unresolved · now`, 'dim'));
     }
@@ -379,12 +382,12 @@ function postRows(lane: Lane, now: string, a: Axis): Line[] {
     const readyAt = event('ready');
     const draft = p.ready?.draft ?? pr.draft;
     out.push(...axisRow(a, 'ready', point(readyAt, 'green'),
-      readyAt ? `ready ${hhmm(readyAt)} (seen)` : draft ? `draft · waits for ${p.ready?.waits === 'engine' ? 'the engine' : p.ready?.waits === 'user' ? 'you' : 'nobody yet'} · now` : `ready · ${NO_TIME}`, readyAt ? 'grey' : 'dim'));
+      readyAt ? `ready ${stamp(readyAt)} (seen)` : draft ? `draft · waits for ${p.ready?.waits === 'engine' ? 'the engine' : p.ready?.waits === 'user' ? 'you' : 'nobody yet'} · now` : `ready · ${NO_TIME}`, readyAt ? 'grey' : 'dim'));
     // current states with no history: text with "now", never on the axis
-    out.push(...axisRow(a, 'queue', point(event('queued'), 'cyan'), p.queue ? `${p.queue.pos}/${p.queue.of} · now` : event('queued') ? `queued ${hhmm(event('queued') as string)} (seen)` : 'not queued · now', 'dim'));
+    out.push(...axisRow(a, 'queue', point(event('queued'), 'cyan'), p.queue ? `${p.queue.pos}/${p.queue.of} · now` : event('queued') ? `queued ${stamp(event('queued') as string)} (seen)` : 'not queued · now', 'dim'));
     out.push(...axisRow(a, 'bump', point(event('bumped'), 'green'), p.bump ? `${p.bump.state}${p.bump.level ? ` ${p.bump.level}` : ''} · now` : NO_TIME, 'dim'));
     out.push(...axisRow(a, 'merge', point(pr.merged_at ?? event('merged'), 'purple'),
-      pr.merged_at ? `merged ${hhmm(pr.merged_at)}` : `${p.merge?.auto ? 'auto-merge on' : 'waits for you'}${p.merge?.waits ? ` · ${p.merge.waits}` : ''}`, pr.merged_at ? 'grey' : 'dim'));
+      pr.merged_at ? `merged ${stamp(pr.merged_at)}` : `${p.merge?.auto ? 'auto-merge on' : 'waits for you'}${p.merge?.waits ? ` · ${p.merge.waits}` : ''}`, pr.merged_at ? 'grey' : 'dim'));
   }
   out.push(...axisRow(a, 'deployed', [], 'a later step: no source yet', 'dim'));
   const next = flowFor(lane, now).next;
