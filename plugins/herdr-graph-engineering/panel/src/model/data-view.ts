@@ -187,10 +187,14 @@ function wrapLine(l: Line, width: number): Line[] {
   return rows;
 }
 
-/** The log rows and, row by row, the key of the log line each one draws (an expanded line takes several). */
-function logLines(h: StreamHistory, v: DataViewState, nowMs: number, width: number): {lines: Line[]; keys: string[]} {
+/**
+ * The log rows and, row by row, the key of the log line each one draws (an expanded line takes several)
+ * and whether the row is the first row of its log line.
+ */
+function logLines(h: StreamHistory, v: DataViewState, nowMs: number, width: number): {lines: Line[]; keys: string[]; firsts: boolean[]} {
   const lines: Line[] = [];
   const keys: string[] = [];
+  const firsts: boolean[] = [];
   const rows = logRows(h, v, nowMs);
   // the shown log lines carry their date when they cover more than 24 h
   const long = spansDay(rows.map((e) => e.ts));
@@ -202,9 +206,9 @@ function logLines(h: StreamHistory, v: DataViewState, nowMs: number, width: numb
       ...(e.src ? [seg(`${e.src} `, 'grey')] : []), ...(report ? [{text: '[report]', color: 'blue' as const, open: report}, seg(' ')] : []), seg(e.msg),
     ];
     const rows = v.expanded?.includes(key) ? wrapLine(line, width) : [cutLine(line, width)];
-    for (const r of rows) { lines.push(r); keys.push(key); }
+    rows.forEach((r, i) => { lines.push(r); keys.push(key); firsts.push(i === 0); });
   }
-  return {lines, keys};
+  return {lines, keys, firsts};
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -234,8 +238,8 @@ export function streamBody(h: StreamHistory, v: DataViewState, nowMs: number, wi
   return streamBodyKeys(h, v, nowMs, width, rows, grow).lines;
 }
 
-/** streamBody, with the log line key of each body line (null: not a log line). */
-function streamBodyKeys(h: StreamHistory, v: DataViewState, nowMs: number, width: number, rows = CARD_H - 1, grow = false): {lines: Line[]; keys: (string | null)[]} {
+/** streamBody, with the log line key of each body line (null: not a log line) and whether it starts its entry. */
+function streamBodyKeys(h: StreamHistory, v: DataViewState, nowMs: number, width: number, rows = CARD_H - 1, grow = false): {lines: Line[]; keys: (string | null)[]; firsts: boolean[]} {
   const s = h.state;
   const lines: Line[] = [];
   const lastAlert = h.alerts[h.alerts.length - 1];
@@ -266,9 +270,11 @@ function streamBodyKeys(h: StreamHistory, v: DataViewState, nowMs: number, width
     case 'trace': {
       const log = logLines(h, v, nowMs, width);
       const keys: (string | null)[] = lines.map(() => null);
+      const firsts: boolean[] = lines.map(() => true);
       lines.push(...log.lines);
       keys.push(...log.keys);
-      if (lines.length) return {lines, keys};
+      firsts.push(...log.firsts);
+      if (lines.length) return {lines, keys, firsts};
       break;
     }
     case 'frame':
@@ -284,7 +290,7 @@ function streamBodyKeys(h: StreamHistory, v: DataViewState, nowMs: number, width
       }
   }
   if (!lines.length) lines.push([seg(h.loading ? 'reading its files' : 'no records yet', 'dim')]);
-  return {lines, keys: lines.map(() => null)};
+  return {lines, keys: lines.map(() => null), firsts: lines.map(() => true)};
 }
 
 /** The dim label after a stream's title: its kind and its cover. */
@@ -328,10 +334,17 @@ function cardBody(x: Shown, v: DataViewState, nowMs: number, width: number, heig
   // a log keeps its newest lines in view while follow is on
   const room = height - 1;
   const n = all.lines.length;
-  const from = isLog(h) && v.follow ? Math.max(0, n - room) : 0;
-  let lines = all.lines.slice(from, from + room);
-  const keys = all.keys.slice(from, from + room);
-  if (n > room && !isLog(h)) { lines = [...all.lines.slice(0, room - 1), [seg(`… ${n - room + 1} more · Enter zooms`, 'dim')]]; keys[room - 1] = null; }
+  if (isLog(h)) {
+    // a log shows `room` entries; an expanded entry adds its extra rows and the card grows, never drops an entry
+    const starts = all.firsts.flatMap((f, i) => (f ? [i] : []));
+    const first = v.follow ? Math.max(0, starts.length - room) : 0;
+    const from = starts[first] ?? 0;
+    const to = starts[first + room] ?? n;
+    return {lines: all.lines.slice(from, to), keys: all.keys.slice(from, to)};
+  }
+  let lines = all.lines.slice(0, room);
+  const keys = all.keys.slice(0, room);
+  if (n > room) { lines = [...all.lines.slice(0, room - 1), [seg(`… ${n - room + 1} more · Enter zooms`, 'dim')]]; keys[room - 1] = null; }
   return {lines, keys};
 }
 
@@ -362,9 +375,9 @@ export function zoomLogKeyAt(x: Shown, v: DataViewState, nowMs: number, width: n
   return streamBodyKeys(x.stream, v, nowMs, width - 2, room, true).keys[first + line - 1] ?? null;
 }
 
-/** DataViewState.expanded with `key` toggled. */
+/** DataViewState.expanded with `key` toggled: one line is expanded at a time, so expanding it collapses the others. */
 export const toggleExpanded = (expanded: readonly string[] | undefined, key: string): string[] =>
-  (expanded ?? []).includes(key) ? (expanded ?? []).filter((k) => k !== key) : [...(expanded ?? []), key];
+  (expanded ?? []).includes(key) ? [] : [key];
 
 export const gridCols = (width: number): 1 | 2 => (width >= 120 ? 2 : 1);
 

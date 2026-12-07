@@ -195,6 +195,17 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     selection.select({repo: commonDirOf(lane), lane: lane.lane, lanes: monitorOrder});
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the selected monitor or of the order writes
   }, [selection, monitorSel]);
+  // no monitor selected and no selection file yet: the first monitor's repository (the selected lane's
+  // when it has monitors) with no lane, so a data pane opened now reads that repository and shows All
+  const monitors = lane?.monitor ? [] : view.snap.lanes.filter((l) => l.monitor && l.section !== 'closed');
+  const home = monitors.find((l) => lane && l.root === lane.root) ?? monitors[0];
+  const homeOrder = home ? [...new Set(monitors.filter((l) => l.root === home.root).map((l) => l.lane))] : [];
+  const defaultSel = home ? `${commonDirOf(home)}\t${homeOrder.join(',')}` : '';
+  useEffect(() => {
+    if (!selection || !defaultSel || !home) return;
+    selection.selectDefault({repo: commonDirOf(home), lane: '', lanes: homeOrder});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the default repository or order writes
+  }, [selection, defaultSel]);
   // the closed lanes the user has open (the selected one, the unfolded ones): the source gives them
   // their full record, the rest stay summaries (view-panel.json)
   const openClosed = [...new Set([...(lane?.section === 'closed' ? [laneKey(lane)] : []),
