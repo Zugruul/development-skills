@@ -30,13 +30,16 @@ fd_wait() { # seconds command...: until the command succeeds, at most that many 
 }
 fd_lines() { cat "$FD_DIR/streams/lanes/$1/s/$2/active.jsonl" 2>/dev/null | grep -c . ; }
 fd_has() { [ "$(fd_lines "$1" "$2")" -ge "${3:-1}" ]; }
-fd_procs() { # monitor stream: how many feeder processes run for it
-    ps -A -o args= 2>/dev/null | grep -F -e "feeder.sh run --monitor $1 --stream $2 --repo $FD_REPO" | grep -cv -e grep
+fd_procs() { # monitor stream: how many feeder processes run for it (a subshell of one is not counted)
+    ps -A -o pid=,ppid=,args= 2>/dev/null | FD_M="feeder.sh run --monitor $1 --stream $2 --repo $FD_REPO" \
+        awk 'index($0, ENVIRON["FD_M"]) {p[$1] = $2} END {n = 0; for (k in p) if (!(p[k] in p)) n++; print n}'
 }
 fd_gone() { [ "$(fd_procs "$1" "$2")" -eq 0 ]; }
 
 fdx lane new --repo "$FD_REPO" --lane mon --pattern monitor --idea "watch" --owner graph --input targets="cmd: echo ok" --input until="closed" >/dev/null 2>&1
 mkdir -p "$FD_DIR/reports"
+# the reads: cat on files (echo and printf are no known read tools: the guard asks for approval)
+printf '7\n' >"$FD_TMP/seven"; printf '9\n' >"$FD_TMP/nine"; printf 'a\nb\n' >"$FD_TMP/ab"; printf '5\n' >"$FD_TMP/five"
 
 echo "== feeders: the declaration =="
 out="$(fd check --monitor mon 2>&1)"; rc=$?
@@ -84,13 +87,13 @@ check_eq "no feeder runs for a refused read" "0" "$(fd_procs mon bad)"
 check_eq "no feeder runs for an unapproved read" "0" "$(fd_procs mon ask)"
 
 echo "== feeders: start, one per stream, the push modes =="
-fd_probes mon <<'EOF'
+fd_probes mon <<EOF
 feeders:
-  - {stream: rss, read: "cmd: echo 7", every: 1, kind: line, unit: MB, series: engine}
+  - {stream: rss, read: "cmd: cat '$FD_TMP/seven'", every: 1, kind: line, unit: MB, series: engine}
   - {stream: two, read: "graph: health", parse: "jq:{load1: (.load1 // 0), procs: (.engine_procs // 0)}", every: 1, kind: line}
-  - {stream: log, read: "cmd: printf 'a\\nb\\n'", as: lines, every: 1, kind: log}
-  - {stream: tab, read: "cmd: echo x", parse: 'jq:{"t":"table","cols":["a"],"rows":[["1"]]}', as: json, every: 1}
-  - {stream: same, read: "cmd: echo 5", every: 1, changes: true}
+  - {stream: log, read: "file: $FD_TMP/ab", as: lines, every: 1, kind: log}
+  - {stream: tab, read: "cmd: cat '$FD_TMP/seven'", parse: 'jq:{"t":"table","cols":["a"],"rows":[["1"]]}', as: json, every: 1}
+  - {stream: same, read: "cmd: cat '$FD_TMP/five'", every: 1, changes: true}
 EOF
 out="$(fd start --monitor mon 2>&1)"; rc=$?
 check_rc "start exits 0" 0 "$rc"
@@ -105,7 +108,7 @@ out="$(FD_SCRIPTS="$FD_TMP/copy/scripts" fd start --monitor mon 2>&1)"
 check "another copy of the plugin finds it running" "RUNNING rss pid" "$out"
 check_eq "still one process for the stream" "1" "$(fd_procs mon rss)"
 fd_wait 8 fd_has mon rss 2
-check "a value is pushed as a point of its series" '"s":"engine","y":7' "$(cat "$FD_DIR/streams/lanes/mon/s/rss/active.jsonl" 2>/dev/null)"
+check "a value is pushed as a point of its series" '"y":7,"s":"engine"' "$(cat "$FD_DIR/streams/lanes/mon/s/rss/active.jsonl" 2>/dev/null)"
 check "the stream gets its kind and unit" '"unit":"MB"' "$(cat "$FD_DIR/streams/lanes/mon/s/rss/meta.json" 2>/dev/null)"
 fd_wait 8 fd_has mon two
 check "an object of numbers is one pts record" '"t":"pts"' "$(cat "$FD_DIR/streams/lanes/mon/s/two/active.jsonl" 2>/dev/null)"
@@ -152,15 +155,15 @@ check "stop names each feeder" "STOPPED quiet pid" "$out"
 fd_wait 5 fd_gone mon quiet
 check_eq "its process is gone" "0" "$(fd_procs mon quiet)"
 check_absent "its pid file is gone" "quiet.pid" "$(ls -A "$FD_DIR/feeders/mon" 2>/dev/null)"
-fd_probes mon <<'EOF'
+fd_probes mon <<EOF
 feeders:
-  - {stream: rss, read: "cmd: echo 7", every: 1}
+  - {stream: rss, read: "cmd: cat '$FD_TMP/seven'", every: 1}
 EOF
 fd start --monitor mon >/dev/null 2>&1
 pid1="$(cut -d' ' -f1 "$FD_DIR/feeders/mon/rss.pid")"
-fd_probes mon <<'EOF'
+fd_probes mon <<EOF
 feeders:
-  - {stream: rss, read: "cmd: echo 9", every: 1}
+  - {stream: rss, read: "cmd: cat '$FD_TMP/nine'", every: 1}
 EOF
 out="$(fd ensure --monitor mon 2>&1)"
 check "ensure restarts a feeder whose declaration changed" "RESTARTED rss pid" "$out"

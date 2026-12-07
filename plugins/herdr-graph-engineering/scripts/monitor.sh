@@ -478,26 +478,6 @@ probe_line() {
          + (if $sv != "" then {saved: ($sv | fromjson)} else {} end)'
 }
 
-# cmd_failed CMD CODE...: why the read failed, from the exit code of each pipe segment; empty when
-# it did not. grep's 1 is no match, not a failure; 141 before the last segment is a filter that
-# stopped reading (head).
-cmd_failed() {
-    local c="$1" i n base
-    shift
-    probe_split "$c" || { printf 'exit %s' "${!#}"; return; }
-    n=$#
-    for ((i = 0; i < n; i++)); do
-        base="${PROBE_SEGS[$i]%%$'\037'*}" base="${base##*/}"
-        case "$1" in
-            0) ;;
-            1) case "$base" in grep | egrep | fgrep) ;; *) printf 'exit 1 from %s' "$base"; return ;; esac ;;
-            141) [ "$i" -lt $((n - 1)) ] || { printf 'exit 141 from %s' "$base"; return; } ;;
-            *) printf 'exit %s from %s' "$1" "$base"; return ;;
-        esac
-        shift
-    done
-}
-
 url_of() { printf '%s' "$1" | grep -Eo 'https?://[^[:space:]"'"'"']+' | head -1; }
 
 # probe_save NAME TEXT: the whole masked read to <lane folder>/reads/<monitor>/<slug>.txt (the slug of
@@ -568,7 +548,7 @@ probe_save() {
 
 # probe_one SPEC-JSON: run one probe; prints its JSON line
 probe_one() {
-    local s="$1" pname pr kind arg parse test lim every prod pok url why out rc txt val cnt ec tmp last mustrun=1 v failed="" codes=() save ev
+    local s="$1" pname pr kind arg parse test lim every prod pok url why out rc txt val cnt ec tmp last mustrun=1 v failed="" save ev
     PROBE_SAVED=""
     pname="$(jq -r '.name // ""' <<<"$s")" pr="$(jq -r '.read // ""' <<<"$s")"
     parse="$(jq -r '.parse // ""' <<<"$s")" test="$(jq -r '.test // ""' <<<"$s")"
@@ -608,17 +588,7 @@ probe_one() {
                 6) rm -f "$tmp"; probe_line "$s" "" refused "$out"; return ;;
                 7) rm -f "$tmp"; probe_line "$s" "" needs-approval "$out"; return ;;
             esac
-            # the exit code of each pipe segment, written after the guarded command, to $1. git runs
-            # no helper of the environment (external diff, ssh, askpass, pager) and writes no index.
-            probe_limited "$lim" "$tmp" env -u GIT_EXTERNAL_DIFF -u GIT_SSH -u GIT_SSH_COMMAND -u GIT_ASKPASS -u SSH_ASKPASS \
-                -u GIT_PROXY_COMMAND -u GIT_EDITOR GIT_PAGER=cat PAGER=cat GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 bash -c "$arg"'
-printf "%s" "${PIPESTATUS[*]}" >"$1"' probe "$tmp.rc"; rc=$?
-            if [ "$rc" -ne 124 ] && [ -s "$tmp.rc" ]; then
-                read -r -a codes <"$tmp.rc"
-                rc="${codes[${#codes[@]}-1]}"
-                failed="$(cmd_failed "$arg" ${codes[@]+"${codes[@]}"})"
-            fi
-            rm -f "$tmp.rc"
+            probe_run_cmd "$lim" "$tmp" "$arg"; rc="$PROBE_RC" failed="$PROBE_FAILED"
             txt="$(cat "$tmp")" ;;
         http)
             local method=GET
@@ -1065,6 +1035,8 @@ do_close() {
     elif [ "$st" != "done" ]; then
         die "NOT CLOSED: lane $mon is $st; a monitor lane closes from monitoring or done" 6
     fi
+    # its stream feeders end with the watch (feeder.sh; a feeder also ends itself within one interval)
+    [ ! -d "$dir/feeders/$mon" ] || bash "$HERE/feeder.sh" stop --repo "$repo" --monitor "$mon" >/dev/null 2>&1 || true
     [ "$prepare" -eq 0 ] || return 0
     env -u HERDR_GRAPH_IN_TICK bash "$HERE/engine.sh" close --repo "$repo" --lane "$mon" --yes
 }

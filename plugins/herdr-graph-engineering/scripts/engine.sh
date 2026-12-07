@@ -865,6 +865,7 @@ act() { # repo file
         if auto_record "$r" "$f"; then if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0; fi
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
+        feeders_step "$r" "$n" "$lj"
         case "$(prune_state "$sess" "$r" "$n")" in "on "*) prune_step "$r" "$f" "$n" "$sess" ;; esac
         stuck "$r" "$f" "$st" ;;
     merged)
@@ -897,6 +898,8 @@ act() { # repo file
         # a done monitor lane: a stuck question belongs to the watch, which ended (nothing is written
         # when none is open); every other question stays open, under NEEDS YOU
         case "$(jq -r '.pattern // ""' <<<"$lj")" in monitor | ingest) lane_sh withdraw --repo "$r" --lane "$n" --kind stuck >/dev/null 2>&1 || true ;; esac
+        # its stream feeders end with the watch (a feeder also ends itself within one interval)
+        [ ! -d "$(lane_dir "$r")/feeders/$n" ] || bash "$HERE/feeder.sh" stop --repo "$r" --monitor "$n" >/dev/null 2>&1 || true
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || return 0
         action_items "$r" "$f" "$sess"
         out="$(forwards "$(jq -c --arg r "$r" '.root = $r' <<<"$lj")")"
@@ -1120,6 +1123,23 @@ ingest_act() {
         { printf 'DO %s ingest; why: ingest.sh tick failed: %s\n' "$2" "$(tail -1 <<<"$out")"; return 0; }
     [ -z "$out" ] || printf '%s\n' "$out" | grep -E '^(DID|WAIT|DO) '
     return 0
+}
+
+# feeders_step REPO LANE LANE-JSON: the stream feeders of a watching monitor lane (feeder.sh,
+# references/monitor.md "Feeders"). Only a lane whose probes file declares feeders:, or that has a
+# feeder folder (a feeder no longer declared is stopped), costs a call: feeder.sh ensure starts
+# what does not run and restarts a changed declaration, without waiting for the new process.
+feeders_step() {
+    local r="$1" n="$2" pf d top
+    d="$(lane_dir "$r")"
+    pf="$(jq -r '.inputs.probes // ""' <<<"$3")"
+    case "$pf" in
+        '' | none) pf="$d/reports/$n-probes.yaml" ;;
+        /*) ;;
+        *) top="$(git -C "$r" rev-parse --show-toplevel 2>/dev/null)"; pf="${top:-$r}/$pf" ;;
+    esac
+    { [ -f "$pf" ] && grep -q '^feeders:' "$pf" 2>/dev/null; } || [ -d "$d/feeders/$n" ] || return 0
+    bash "$HERE/feeder.sh" ensure --no-wait --repo "$r" --monitor "$n" >/dev/null 2>&1 || true
 }
 
 # monitor_final REPO FILE: a monitor lane whose every target met its until (monitor.sh until), or that
