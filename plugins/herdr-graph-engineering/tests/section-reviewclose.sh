@@ -46,6 +46,6 @@ check "orchestrate: the owner lookup is the script" "review-owner.sh --pr" "$orc
 check "readme: review lanes close without a merge" "review-owner.sh" "$(plugin_docs)"
 
 for w in "$R_TMP"/wt-*; do git -C "$RA" worktree remove --force "$w" 2>/dev/null; done
-git -C "$RA" worktree prune 2>/dev/null
+scratch_prune "$RA" 2>/dev/null
 rm -rf "$R_TMP"
 unset -f rk rst rlane
