@@ -69,13 +69,22 @@ check "and in UTC" "$(date -u -d "@$((now - 60))" +%Y-%m-%dT%H:%M:%SZ)" "$(jq -r
 check "two loops are counted" '"loops":2' "$(GH_TWO_LOOPS=1 gh_val)"
 
 echo "== graph: health: the graph panel's last crash record =="
-printf '%s\n' "== panel crash 1796000000 2026-11-30T00:53:20Z panel exit 1" "old error" \
-    "== panel crash 1796000100 2026-11-30T00:55:00Z data exit 134" "TypeError: x is not a function" "    at render (panel.mjs:9:1)" \
-    >"$GH_TMP/state/herdr-graph/panel-crash.log"
+# a real crash log (panel/src/source/crash-log.ts and panel-ink.sh record_crash): the panel's own
+# entry (ISO time with ms), then the launcher's; each entry ends with a blank line
+printf '%s\n' "=== 2026-11-30T00:50:00Z panel-ink.sh: node exit 1 pid 7 mode panel" "last 50 lines of stderr:" "old error" "" \
+    "=== 2026-11-30T00:53:20.123Z uncaughtException pid 8 version 1.2.3 mode data" "last action: click lane x" \
+    "TypeError: x is not a function" "    at render (panel.mjs:9:1)" "" \
+    "=== 2026-11-30T00:55:00Z panel-ink.sh: node exit 1 pid 8 mode data" "last 50 lines of stderr:" \
+    "TypeError: x is not a function" "    at render (panel.mjs:9:1)" "" >"$GH_TMP/state/herdr-graph/panel-crash.log"
 v="$(gh_val)"
-check "the last record's epoch" '"panel_crash_epoch":1796000100' "$v"
-check_eq "the last record whole: its header and stderr" "$(printf '%s\n' "== panel crash 1796000100 2026-11-30T00:55:00Z data exit 134" "TypeError: x is not a function" "    at render (panel.mjs:9:1)")" "$(jq -r .panel_crash <<<"$v")"
-check_absent "not the older record" "old error" "$(jq -r .panel_crash <<<"$v")"
+check "the newest record's time in epoch s" '"panel_crash_epoch":1796000100' "$v"
+check_eq "the newest record whole, without its blank line" "$(printf '%s\n' "=== 2026-11-30T00:55:00Z panel-ink.sh: node exit 1 pid 8 mode data" "last 50 lines of stderr:" "TypeError: x is not a function" "    at render (panel.mjs:9:1)")" "$(jq -r .panel_crash <<<"$v")"
+check_absent "not an older record" "old error" "$(jq -r .panel_crash <<<"$v")"
+# the panel's own entry is the newest when the launcher logs none (its time has milliseconds)
+head -n 9 "$GH_TMP/state/herdr-graph/panel-crash.log" >"$GH_TMP/pc" && mv -f "$GH_TMP/pc" "$GH_TMP/state/herdr-graph/panel-crash.log"
+v="$(gh_val)"
+check "the panel's own entry: its time without the milliseconds" '"panel_crash_epoch":1796000000' "$v"
+check "the panel's own entry: its stack" "uncaughtException pid 8" "$(jq -r .panel_crash <<<"$v")"
 rm -f "$GH_TMP/state/herdr-graph/panel-crash.log"
 
 echo "== graph: health: a parse and a test on it =="

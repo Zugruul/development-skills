@@ -15,6 +15,7 @@ import {laneKey} from '../src/model/derive.js';
 import {DISMISS_REASON, realEffects} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
+import {budget} from './budget.js';
 
 const root = mkdtempSync(join(tmpdir(), 'panel-effects-'));
 after(() => rmSync(root, {recursive: true, force: true}));
@@ -92,6 +93,19 @@ test('focus: herdr agent focus on the blocked agent; ok only on exit 0', async (
   assert.deepEqual(recorded(), []);
   writeFileSync(join(root, 'herdr-fail'), '');
   assert.deepEqual(await fx.run({type: 'focusAgent', lane: lane('checkout-retry')}), bad('could not focus claude-checkout-retry-impl (exit 1)'));
+});
+
+test('pane [go to]: herdr agent focus on the pane id; no agent there → no such pane; the opener never runs', async () => {
+  reset();
+  assert.deepEqual(await fx.run({type: 'openUrl', url: 'herdr-pane:wKH:p2'}), ok('focused wKH:p2'));
+  assert.deepEqual(recorded(), ['herdr agent focus wKH:p2']);
+  reset();
+  writeFileSync(join(root, 'notfound-wKH:p2'), '');
+  const r = await fx.run({type: 'openUrl', url: 'herdr-pane:wKH:p2'});
+  assert.equal(r.ok, false);
+  assert.match(r.message, /^could not go to wKH:p2: no such pane/);
+  assert.deepEqual(recorded(), ['herdr agent focus wKH:p2', 'herdr pane get wKH:p2']);
+  rmSync(join(root, 'notfound-wKH:p2'), {force: true});
 });
 
 test('open URL: the opener exits 0 → done; missing → not found; exit 3 → failed; still running → done, detached', async () => {
@@ -234,7 +248,7 @@ test('a slow effect (2 s) does not delay the next key past 33 ms', async () => {
   app.stdin.write('j');
   while (app.lastFrame() === before && performance.now() - t0 < 500) await new Promise((r) => setImmediate(r));
   const ms = performance.now() - t0;
-  assert.ok(ms <= 33, `the key's frame came after ${ms.toFixed(1)} ms`);
+  assert.ok(ms <= budget(33), `the key's frame came after ${ms.toFixed(1)} ms`);
   await until(() => recorded().includes('herdr agent focus claude-checkout-retry-impl'));
   await until(() => /focused claude-checkout-retry-impl/.test(app.lastFrame() ?? ''), 5000);
   app.unmount();

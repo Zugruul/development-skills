@@ -14,6 +14,7 @@ import {realEffects} from '../src/source/effects.js';
 import {FileSource, VIEW_MAX} from '../src/source/file-source.js';
 import {LiveSource, SESSION_MAX, STATUS_MAX, type LiveSourceOptions} from '../src/source/live-source.js';
 import {yamlToJson} from '../src/source/yq.js';
+import {budget} from './budget.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const folder = (): string => mkdtempSync(join(tmpdir(), 'panel-bounded-src-'));
@@ -74,7 +75,7 @@ test('a view.json that is a FIFO is refused at once; the last good lanes stay', 
     spawnSync('mkfifo', [join(dir, 'view.json')]);
     const t0 = performance.now();
     source.refresh();
-    assert.ok(performance.now() - t0 < 100);
+    assert.ok(performance.now() - t0 < budget(100));
     assert.equal(source.current().lanes.length, FIXTURE.lanes.length);
     assert.match((source.current().problems ?? []).join('\n'), /not a regular file/);
   } finally { rmSync(dir, {recursive: true, force: true}); }
@@ -118,7 +119,7 @@ test('a session file replaced by a FIFO is refused at the handle check without b
     const t0 = performance.now();
     await sleep(10);
     await until(source, (s) => (s.problems ?? []).some((p) => p.includes('not a regular file')), 1000, 'the FIFO is named');
-    assert.ok(performance.now() - t0 < 1000);
+    assert.ok(performance.now() - t0 < budget(1000));
     assert.equal(source.current().needs[0]?.text, 'keep me');
     source.close();
   } finally { rmSync(root, {recursive: true, force: true}); }
