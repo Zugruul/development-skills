@@ -168,6 +168,29 @@ check "the decision is recorded" "counted review round 1 as passed" "$(hs decide
 check "the reviewer is told the limit" "**A review has a round limit.**" "$(cat "$PLUGIN/roles/reviewer.md")"
 unset HERDR_GRAPH_REVIEW_ROUNDS
 
+echo "== handoff: gate retries of impl do not count as review rounds =="
+# a failing gate retried impl 2 times; the review's first changes verdict is round 1, not round 3
+export HERDR_GRAPH_REVIEW_ROUNDS=2
+hlane p7 pair
+hs engine start --repo "$H_REPO" --lane p7 --node impl >/dev/null 2>&1
+for _ in 1 2; do
+    hw node --lane p7 --node impl --status "done" --result pass
+    hw node --lane p7 --node tests --status failed --result fail --exit 1
+    hs engine tick --repo "$H_REPO" --lane p7 --wait >/dev/null 2>&1
+done
+check "the failing gate retried impl 2 times" "2" "$(hl p7 '.nodes.impl.retries // 0')"
+hw node --lane p7 --node impl --status "done" --result pass
+hs engine tick --repo "$H_REPO" --lane p7 --wait >/dev/null 2>&1
+H_REP="$(hreport p7 review "finding: w is wrong")"
+hs report --repo "$H_REPO" --lane p7 --node review --run "$(hl p7 .nodes.review.run)" --result changes --ref "$H_REP" >/dev/null 2>&1
+check "the first review's changes go back to impl" "review asked for changes, retry impl 3" "$(hl p7 '.history[]')"
+check_absent "the first review is not counted as the limit round" "review round limit 2 reached" "$(hl p7 '.history[]')"
+check "impl runs again" "3" "$(hl p7 '.nodes.impl.retries // 0')"
+# the later checks count lanes and agents: p7 leaves no trace
+rm -f "${H_DIR:?}/p7.yaml"
+jq -c 'del(.agents["claude-p7-impl"], .agents["codex-p7-review"])' "$H_TMP/state.json" >"$H_TMP/s.json" && mv "$H_TMP/s.json" "$H_TMP/state.json"
+unset HERDR_GRAPH_REVIEW_ROUNDS
+
 echo "== handoff: AFK changes nothing at the review round limit =="
 export HERDR_GRAPH_REVIEW_ROUNDS=1
 # AFK changes nothing here: the engine still lands the change and makes the follow-up need (settings skill, afk)
