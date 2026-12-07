@@ -436,8 +436,11 @@ view_build() {
                  started_at: $times.s, ended_at: (if ($s.status // "") | IN("done", "failed", "skipped") then $times.e else null end),
                  # the last 10 runs, newest first, for the time view bars only; runs_total counts every run
                  runs: ($allruns | reverse | .[0:10]), runs_total: ($allruns | length), loops: $loops,
-                 # the graph role (an agent role, gate or human) and the plan mark (src/state.sh isplan)
-                 role: (if ($g.agent // "") != "" then $g.agent elif ($g.gate // "") != "" then "gate" elif ($g.human // null) != null then "human" else "" end),
+                 # the graph role (an agent role, gate, human or "step <mode>") and the plan mark (src/state.sh isplan)
+                 role: (if ($g.agent // "") != "" then $g.agent elif ($g.gate // "") != "" then "gate" elif ($g.human // null) != null then "human"
+                        elif ($g.run // "") != "" then "step \($g.run)" else "" end),
+                 # the run mode of a step node (agent, command, wait, user; references/steps.md), else null
+                 mode: ($g.run // null),
                  plan: ($l | isplan($n)),
                  progress: (if $gt != null and ($gt.finished | not) then
                                 "running \($gt.elapsed | dur) · \($gt.ok) ok · \($gt.fail) FAIL"

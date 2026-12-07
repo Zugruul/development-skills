@@ -176,6 +176,8 @@ function nodeStatus(n: GraphNode): StationStatus {
 /** A node's short label: its running time, retries, a pending retry or a limit stop. */
 function nodeLabel(n: GraphNode, now: string): string {
   const parts: string[] = [];
+  // a step node: its run mode first (references/steps.md)
+  if (typeof n.mode === 'string' && n.mode) parts.push(n.mode);
   if (n.status === 'running' || n.status === 'blocked') parts.push(duration(n.started_at, now) || '<1m');
   if (n.status === 'blocked') parts.push('you');
   if (n.retries) parts.push(`↺${n.retries}`);
