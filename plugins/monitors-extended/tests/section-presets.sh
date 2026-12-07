@@ -511,6 +511,14 @@ check_rc "schema: a feeder with an http read is refused" 2 $?
 yq '.feeders[0].every = 2' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
 pr check "$fbad" >/dev/null 2>&1
 check_rc "schema: a feeder under 5 s is refused" 2 $?
+yq '.feeders[0].after = ".ts"' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
+out="$(pr check "$fbad" 2>&1)"; rc=$?
+check_rc "schema: after on a feeder that is not as: json is refused" 2 "$rc"
+check "schema: it says after needs as: json" "after needs as: json" "$out"
+yq '.feeders[0].after = "ts | halt" | .feeders[0].as = "json"' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
+out="$(pr check "$fbad" 2>&1)"; rc=$?
+check_rc "schema: an after that is no jq path is refused" 2 "$rc"
+check "schema: it says after is a jq path" "after is a jq path" "$out"
 yq '.streams[0].writeback = "often"' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
 pr check "$fbad" >/dev/null 2>&1
 check_rc "schema: an unknown writeback is refused" 2 $?
