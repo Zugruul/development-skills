@@ -47,5 +47,22 @@ check "the engine closes it" "yes" "$([ -f "$P_STATE/closed/pt.yaml" ] && echo y
 check "restore.sh takes the plain folder" "pt" "$(ps_ restore --repo "$P_DIR" --lane pt 2>&1)"
 check "the lane is open again" "yes" "$([ -f "$P_STATE/pt.yaml" ] && echo yes)"
 
+echo "== plain folder: the home is made with a commit under any global git config, and a half-made one is finished =="
+P2="$P_TMP/state2" && mkdir -p "$P2"
+printf '[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n[core]\n\thooksPath = %s/hooks\n' "$P_TMP" >"$P_TMP/gitconfig"
+mkdir -p "$P_TMP/hooks" && printf '#!/bin/sh\nexit 1\n' >"$P_TMP/hooks/pre-commit" && chmod +x "$P_TMP/hooks/pre-commit"
+p2() { (cd "$P_DIR" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK=1 GIT_CONFIG_GLOBAL="$P_TMP/gitconfig" XDG_CONFIG_HOME="$P_TMP/config" XDG_STATE_HOME="$1" PATH="$FIX/stub-herdr:$P_BIN:$PATH" HERDR_STUB_DIR="$P_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 bash "$PLUGIN/scripts/lane.sh" new --repo "$P_DIR" --lane "$2" --pattern task --idea x 2>&1); }
+check "a signing global config does not stop the home" "LANE g1" "$(p2 "$P2" g1)"
+check "the home has a commit" "yes" "$(git -C "$P2/herdr-graph/home" rev-parse -q --verify HEAD >/dev/null 2>&1 && echo yes || echo no)"
+P3="$P_TMP/state3" && mkdir -p "$P3/herdr-graph/home" && git init -q -b main "$P3/herdr-graph/home"
+check "a home with .git and no commit" "no" "$(git -C "$P3/herdr-graph/home" rev-parse -q --verify HEAD >/dev/null 2>&1 && echo yes || echo no)"
+p2 "$P3" g2 >/dev/null
+check "is finished by the next lane" "yes" "$(git -C "$P3/herdr-graph/home" rev-parse -q --verify HEAD >/dev/null 2>&1 && echo yes || echo no)"
+mkdir -p "$P_TMP/ro" && chmod 500 "$P_TMP/ro"
+out="$(p2 "$P_TMP/ro/state" g3; echo "EXIT=$?")"
+chmod 700 "$P_TMP/ro"
+check "a home that cannot be made stops lane.sh new" "could not make the plain-folder home" "$out"
+check_absent "with nothing after it" "PROBLEM repo" "$out"
+
 rm -rf "${P_TMP:?}"
 unset -f ps_

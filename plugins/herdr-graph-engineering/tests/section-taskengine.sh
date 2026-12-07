@@ -65,4 +65,38 @@ check "past the dialog the node starts with that agent" "STARTED tr impl claude-
 check "the brief is sent once" "the trust idea" "$(jq -r '.agents["claude-tr-impl"].last_prompt // ""' "$K_TMP/state.json")"
 check "the trust mark is gone" "null running" "$(ks lane show --repo "$K_REPO" --lane tr --json | jq -r '"\(.nodes.impl.trust) \(.nodes.impl.status)"')"
 
+check "the trust item is gone once the agent is past the dialog" "0" "$(ks session show --json | jq '[.needs[] | select(.lane == "tr")] | length')"
+
+echo "== the verify and report briefs name every earlier node's file =="
+kst '{}'
+ks lane new --repo "$K_REPO" --lane tk --pattern task --idea "the task idea" --input "target=$K_TMP" --owner graph >/dev/null 2>&1
+kown tk
+printf 'nodes:\n  stop:\n    run: command\n    cmd: "true"\n  fetch:\n    run: agent\n    brief: "Fetch it."\n    needs: [stop]\n  start:\n    run: command\n    cmd: "true"\n    needs: [fetch]\n' >"$K_TMP/tk.yaml"
+(cd "$K_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" graph --repo "$K_REPO" --lane tk --file "$K_TMP/tk.yaml" >/dev/null)
+K_LD="$K_REPO/.git/herdr-graph"
+mkdir -p "$K_LD/gates/tk" "$K_LD/reports"
+kn() { (cd "$K_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" node --repo "$K_REPO" --lane tk "$@" >/dev/null 2>&1); }
+for n in survey fetch; do printf '# %s\n' "$n" >"$K_TMP/$n.md"; done
+kn --node survey --status running; kn --node survey --status "done" --result pass --ref "$K_TMP/survey.md"
+kn --node approve --status "done" --result pass
+for n in stop start; do
+    kn --node "$n" --status running
+    printf 'ran %s\n' "$n" >"$K_LD/gates/tk/$n.1.log"
+    jq -cn --arg l "$K_LD/gates/tk/$n.1.log" '{finished: true, exit: 0, log: $l, started: 1, ended: 2}' >"$K_LD/gates/tk/$n.json"
+    [ "$n" = start ] || { kn --node stop --status "done" --result pass; kn --node fetch --status running; kn --node fetch --status "done" --result pass --ref "$K_TMP/fetch.md"; }
+done
+kn --node start --status "done" --result pass
+printf '# Snapshot\n' >"$K_LD/reports/tk-snapshot.md"
+ks engine start --repo "$K_REPO" --lane tk --node verify >/dev/null 2>&1
+vb="$(jq -r '[.agents[] | select(.name | test("tk-verify"))][0].last_prompt // ""' "$K_TMP/state.json")"
+for want in "- survey: $K_TMP/survey.md" "- stop: $K_LD/gates/tk/stop.1.log" "- fetch: $K_TMP/fetch.md" "- start: $K_LD/gates/tk/start.1.log" "- snapshot: $K_LD/reports/tk-snapshot.md"; do
+    check "the verify brief names ${want%%:*}" "$want" "$vb"
+done
+printf '# Verify\n' >"$K_TMP/verify.md"
+kn --node verify --status "done" --result pass --ref "$K_TMP/verify.md"
+ks engine start --repo "$K_REPO" --lane tk --node report >/dev/null 2>&1
+rb="$(jq -r '[.agents[] | select(.name | test("tk-report"))][0].last_prompt // ""' "$K_TMP/state.json")"
+for want in "- survey: $K_TMP/survey.md" "- stop: $K_LD/gates/tk/stop.1.log" "- fetch: $K_TMP/fetch.md" "- start: $K_LD/gates/tk/start.1.log" "- snapshot: $K_LD/reports/tk-snapshot.md" "- verify: $K_TMP/verify.md"; do
+    check "the report brief names ${want%%:*}" "$want" "$rb"
+done
 rm -rf "${K_TMP:?}"

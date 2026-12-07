@@ -125,6 +125,15 @@ out="$(wt --lane sv2)"
 check "an invalid survey graph is not recorded: a DO line with its problems" "DO sv2 survey-graph: node a: run must be agent, command, wait or user" "$out"
 check "the survey stays running" "running" "$(wj sv2 | jq -r '.nodes.survey.status')"
 
+echo "== task graph: a verify fail goes back to the root step, whatever the file order =="
+ws lane new --repo "$W_REPO" --lane order --pattern task --idea "x" --input "target=$W_TMP" >/dev/null
+printf 'nodes:\n  start-server:\n    run: command\n    cmd: "./start.sh"\n    needs: [download]\n  download:\n    run: command\n    cmd: "./get.sh"\n' >"$W_TMP/order.yaml"
+check "a graph that lists a later step first is put in" "GRAPH order 2 steps" "$(ws lane graph --repo "$W_REPO" --lane order --file "$W_TMP/order.yaml" 2>&1)"
+check "the retry goes to the root step" "download" "$(wj order | jq -r '.graph.verify.retry.to')"
+printf 'nodes:\n  a:\n    run: command\n    cmd: "true"\n  b:\n    run: command\n    cmd: "true"\n' >"$W_TMP/roots.yaml"
+check "a graph with two root steps is refused" "PROBLEM: steps a, b need nothing: a written graph has one root step" "$(ws lane graph --repo "$W_REPO" --lane order --file "$W_TMP/roots.yaml" 2>&1)"
+check "step.sh view refuses it the same way" "PROBLEM: steps a, b need nothing: a written graph has one root step" "$(bash "$PLUGIN/scripts/step.sh" view --file "$W_TMP/roots.yaml" 2>&1)"
+
 echo "== task graph: step.sh view =="
 v="$(bash "$PLUGIN/scripts/step.sh" view --file "$W_TMP/g.yaml" 2>&1)"
 check "a chain with each step's name and mode" "stop-server (command) -> accept-licence (user) -> download-models (wait) -> start-server (command) -> test-queue (agent)" "$v"

@@ -50,6 +50,17 @@ check "a running process" "NOT MET process $spid runs" "$(cond "{\"process_gone\
 kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
 check "a process that ended" "MET process $spid is gone" "$(cond "{\"process_gone\": $spid}")"
 check "a port nothing listens on" "NOT MET port 127.0.0.1:1 does not answer" "$(cond '{"port": 1}')"
+# a process name longer than the 15 characters the kernel keeps (comm): it still counts as running
+cp "$(command -v sleep)" "$R_TMP/a-very-long-downloader-name"
+"$R_TMP/a-very-long-downloader-name" 30 & lpid=$!
+check "a running process with a name longer than 15 characters" "NOT MET process a-very-long-downloader-name runs" "$(cond '{"process_gone": "a-very-long-downloader-name"}')"
+kill "$lpid" 2>/dev/null; wait "$lpid" 2>/dev/null
+check "and gone once it ended" "MET process a-very-long-downloader-name is gone" "$(cond '{"process_gone": "a-very-long-downloader-name"}')"
+# a condition has a time limit (HERDR_GRAPH_COND_TIMEOUT): a slow one is not met, it never holds the tick
+t0=$SECONDS
+out="$(HERDR_GRAPH_COND_TIMEOUT=1 bash "$PLUGIN/scripts/step.sh" cond --dir "$R_WORK" --json '{"cmd": "sleep 30"}' 2>&1)"
+check "a slow command condition is not met" "NOT MET command took more than 1 s: sleep 30" "$out"
+check "it ends at the limit, not with the command" "yes" "$([ $((SECONDS - t0)) -lt 10 ] && echo yes || echo "no: $((SECONDS - t0)) s")"
 
 echo "== step run: the user step's window and the snapshot preset =="
 check "open says what it opened" "OPENED https://example.org/licence" "$(HERDR_GRAPH_OPENER="$R_TMP/opener" bash "$PLUGIN/scripts/step.sh" open --what https://example.org/licence 2>&1)"
@@ -138,6 +149,49 @@ rsq lane answer --repo "$R_REPO" --lane usr --id "$(jq -r '.id' <<<"$q")" --text
 out="$(rs engine tick --repo "$R_REPO" --lane usr --no-gh 2>&1)"
 check "the user's done finishes it" "DID usr step accept done: the user said done" "$out"
 check "the step is done with pass" "done pass" "$(rl usr '.nodes.accept.status + " " + .nodes.accept.result')"
+
+echo "== step run: a command step's timeout holds with no timeout command (stock macOS) =="
+rlane ctm "$(rpat ctm '  slow:
+    run: command
+    cmd: "sleep 30"
+    timeout: 1')"
+R_NOTO="$R_TMP/notimeout" && mkdir -p "$R_NOTO"
+for pd in /usr/local/bin /usr/bin /bin "$(dirname "$(command -v jq)")" "$(dirname "$(command -v yq)")" "$(dirname "$(command -v git)")"; do
+    for f in "$pd"/*; do
+        b="${f##*/}"
+        [ "$b" != timeout ] && [ -x "$f" ] && [ ! -e "$R_NOTO/$b" ] && ln -s "$f" "$R_NOTO/$b" 2>/dev/null
+    done
+done
+check "the test PATH has no timeout" "none" "$(PATH="$R_NOTO" command -v timeout || echo none)"
+t0=$SECONDS
+out="$(cd "$R_REPO" && env PATH="$R_NOTO" XDG_CONFIG_HOME="$R_TMP/config" XDG_STATE_HOME="$R_TMP/state" bash "$PLUGIN/scripts/step.sh" run --repo "$R_REPO" --lane ctm --node slow 2>&1; echo "EXIT=$?")"
+check "past its timeout the step stops" "STEP slow: timed out after 1 s" "$out"
+check "with exit 124" "EXIT=124" "$out"
+check "within a few seconds" "yes" "$([ $((SECONDS - t0)) -lt 10 ] && echo yes || echo "no: $((SECONDS - t0)) s")"
+
+echo "== step run: a slow until condition never holds the tick; the wait step's timeout fails it =="
+rlane wcl "$(rpat wcl '  hang:
+    run: wait
+    until: { cmd: "sleep 30" }
+    timeout: 1')"
+HERDR_GRAPH_COND_TIMEOUT=2 rs engine tick --repo "$R_REPO" --lane wcl --no-gh >/dev/null 2>&1
+sleep 2
+t0=$SECONDS
+HERDR_GRAPH_COND_TIMEOUT=2 rs engine tick --repo "$R_REPO" --lane wcl --no-gh >/dev/null 2>&1
+check "the tick ends near the condition limit" "yes" "$([ $((SECONDS - t0)) -lt 20 ] && echo yes || echo "no: $((SECONDS - t0)) s")"
+check "the wait step failed on its timeout" "hang failed fail" "$(rl wcl '.history | join("\n")')"
+check "with why" "command took more than 2 s" "$(rl wcl '.history | join("\n")')"
+
+echo "== step run: a running command step is watched like a gate =="
+rlane lost "$(rpat lost '  dl:
+    run: command
+    cmd: "true"')"
+rsq lane node --repo "$R_REPO" --lane lost --node dl --status running >/dev/null 2>&1
+sleep 0 & dpid=$!; wait "$dpid" 2>/dev/null
+mkdir -p "$R_DIR/gates/lost"
+jq -cn --argjson p "$dpid" --argjson s "$(date +%s)" '{pid: $p, started: $s, log: ""}' >"$R_DIR/gates/lost/dl.json"
+rs engine tick --repo "$R_REPO" --no-gh >/dev/null 2>&1
+check "a command step whose runner died is gate-lost" "gate-lost" "$(jq -r '[.[] | select(.lane == "lost") | .nodes[] | select(.node == "dl") | .drift.kind // "none"] | first' "$R_DIR/view.json")"
 
 echo "== step run: the view and the status show each step's name and run mode =="
 rs engine tick --repo "$R_REPO" --no-gh >/dev/null 2>&1
