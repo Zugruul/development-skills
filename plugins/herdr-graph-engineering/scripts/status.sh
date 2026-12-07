@@ -47,7 +47,7 @@ while [ $# -gt 0 ]; do
         --no-wait) wait="" waitset=1; shift ;;
         --wait) wait=--wait waitset=1; shift ;;
         --repo) need_value "$1" $#; repos="$repos
-$2"; shift 2 ;;
+$(repo_or_home "$2")"; shift 2 ;;
         *) usage "status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--fetch] [--no-gh] [--wait | --no-wait]" ;;
     esac
 done

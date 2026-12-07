@@ -362,6 +362,17 @@ while [ $# -gt 0 ]; do
 done
 require_tools jq yq git
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
+# a plain folder (no git): its lanes belong to the plain-folder home (src/common.sh repo_or_home);
+# lane.sh new makes the home once and gives the lane the folder as its target input
+if [ "$(repo_or_home "$repo")" != "$repo" ]; then
+    if [ "$cmd" = new ]; then
+        jq -e 'has("target")' >/dev/null <<<"$inputs" || inputs="$(jq -c --arg t "$repo" '. + {target: $t}' <<<"$inputs")"
+        printf 'PLAIN FOLDER: %s has no git repository; its lanes live in %s\n' "$repo" "$(state_root)"
+        repo="$(ensure_home_repo)"
+    else
+        repo="$(home_repo)"
+    fi
+fi
 dir="$(lane_dir "$repo")"
 
 need_lane() {

@@ -254,7 +254,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repos="$repos
-$2"; shift 2 ;;
+$(repo_or_home "$2")"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
         --until) need_value "$1" $#; huntil="$2"; shift 2 ;;
         --no-gh) no_gh=1; shift ;;

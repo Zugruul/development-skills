@@ -42,7 +42,7 @@ check "the survey writes its report in the state folder" "$P_STATE/reports/pl-su
 check_absent "never in /tmp" "/tmp/herdr-graph" "$brief"
 
 echo "== plain folder: close and reopen =="
-out="$(ps_ engine close --repo "$P_DIR" --lane pt --yes 2>&1)"
+out="$(ps_ engine close --repo "$P_DIR" --lane pt --abandon --yes --text "the test ends it" 2>&1)"
 check "the engine closes it" "yes" "$([ -f "$P_STATE/closed/pt.yaml" ] && echo yes)"
 check "restore.sh takes the plain folder" "pt" "$(ps_ restore --repo "$P_DIR" --lane pt 2>&1)"
 check "the lane is open again" "yes" "$([ -f "$P_STATE/pt.yaml" ] && echo yes)"
