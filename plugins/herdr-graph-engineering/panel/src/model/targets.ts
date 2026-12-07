@@ -47,7 +47,7 @@ const TAB_NAME: Readonly<Record<DetailTab, string>> = {graph: 'graph', report: '
 /** A tab's badge: the report files, the activity lines; the graph tab shows a dot while the lane asks. */
 function badge(lane: Lane | null, tab: DetailTab): string {
   if (!lane) return '';
-  const n = tab === 'report' ? reportFiles(lane).length : tab === 'activity' ? lane.recent.length : 0;
+  const n = tab === 'report' ? reportFiles(lane).length : tab === 'activity' ? (lane.audit ?? lane.recent).length : 0;
   return n > 0 ? `·${n}` : '';
 }
 

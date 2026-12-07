@@ -6,7 +6,7 @@
 import {Box, Text, useApp, useInput, useStdin, useStdout} from 'ink';
 import {useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import {
-  cardAt, effectiveTab, flagsText, focusInView, freezeLanes, gridLines, helpLines, laneHeader, LEVELS, rowScroll, shownStreams, tabAt, tabBar,
+  cardAt, cardLogKeyAt, openAt, effectiveTab, gridCols, seeAllCols, toggleExpanded, zoomLogKeyAt, flagsText, focusInView, freezeLanes, gridLines, helpLines, laneHeader, LEVELS, rowScroll, shownStreams, tabAt, tabBar,
   tabNames, wheelScroll, zoomLines, zoomWindow, type DataViewState, type GridView, type Level,
 } from '../model/data-view.js';
 import {isMouseReport, MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
@@ -33,6 +33,8 @@ export interface DataAppProps {
   readonly onClose: () => void;
   /** SGR mouse reports: a click on a tab or a card, the wheel (default on; --no-mouse turns it off). */
   readonly mouse?: boolean;
+  /** A [report] button: open the file; resolves with the line the footer shows. */
+  readonly onOpen?: (path: string) => Promise<string>;
 }
 
 const INITIAL_VIEW: DataViewState = {tab: 'all', focus: 0, zoom: false, windowMs: Number.POSITIVE_INFINITY, filter: '', minLevel: 'debug', follow: true, rowScroll: 0};
@@ -47,7 +49,7 @@ function Lines({lines}: {readonly lines: readonly Line[]}) {
   );
 }
 
-export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fixedSize, onClose, mouse = true}: DataAppProps) {
+export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fixedSize, onClose, mouse = true, onOpen}: DataAppProps) {
   const size = useTermSize(fixedSize);
   const {exit} = useApp();
   // the first repository and tab: the graph panel's selection file when it names a monitor (the Herdr
@@ -203,9 +205,43 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
         if (to !== null) setView((s) => ({...s, tab: to, focus: 0, zoom: false, rowScroll: 0}));
         return;
       }
-      if (!grid || i.line < bodyTop || i.line >= bodyTop + bodyH) return;
-      const at = cardAt(grid, i.line - bodyTop + scrollRef.current, i.col, size.columns);
+      if (i.line < bodyTop || i.line >= bodyTop + bodyH) return;
+      // a [report] button on a log line opens its file
+      const file = openAt(grid ? grid.lines[i.line - bodyTop + scrollRef.current] : body[i.line - bodyTop], i.col);
+      if (file !== null) {
+        setMessage(`opening ${file}…`);
+        void onOpen?.(file).then((m) => setMessage(m));
+        return;
+      }
+      const zoomedLog = v.zoom ? shown[focus] : undefined;
+      if (zoomedLog) {
+        // a zoomed log: a click on a line expands or collapses it
+        const key = zoomLogKeyAt(zoomedLog, v, now, size.columns, bodyH, i.line - bodyTop);
+        if (key !== null) setView((s) => ({...s, expanded: toggleExpanded(s.expanded, key)}));
+        return;
+      }
+      if (!grid) return;
+      const gl = i.line - bodyTop + scrollRef.current;
+      const at = cardAt(grid, gl, i.col, size.columns);
       if (at < 0) return;
+      const x = shown[at];
+      const span = grid.spans[at];
+      if (x && span && seeAllCols(x.stream)) {
+        // a log card: [see all] zooms it, a click on a line expands or collapses only that line
+        const twoCols = gridCols(size.columns) === 2;
+        const colW = twoCols ? Math.floor((size.columns - 2) / 2) : size.columns;
+        const col = twoCols && i.col >= colW ? i.col - colW - 2 : i.col;
+        const btn = seeAllCols(x.stream);
+        if (gl === span[0]) {
+          if (btn && col >= btn.from && col < btn.to) setView((s) => ({...s, focus: at, zoom: true, rowScroll: 0}));
+          else if (at !== focus) move(at);
+          return;
+        }
+        const key = cardLogKeyAt(x, v, now, colW, grid.heights?.[at] ?? span[1] - span[0] + 1, gl - span[0] - 1);
+        if (key !== null) setView((s) => ({...s, focus: at, expanded: toggleExpanded(s.expanded, key)}));
+        else if (at !== focus) move(at);
+        return;
+      }
       if (at === focus) setView((s) => ({...s, zoom: true, rowScroll: 0}));
       else move(at);
       return;

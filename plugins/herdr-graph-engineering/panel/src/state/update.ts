@@ -6,7 +6,7 @@ import {laneKey} from '../model/derive.js';
 import {closableMonitor, monitorLine} from '../model/monitor.js';
 import {closableIngest, ingestLine} from '../model/ingest.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
-import {CARET_COLS, DISMISS_MARK, SEND_COLS, closedAvailable, closedHeaderParts, groupButtons, prLinkCols, ID_SEP, isSelectable, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/rows.js';
+import {CARET_COLS, DISMISS_MARK, SEND_COLS, closedAvailable, closedButtonParts, groupButtons, moreText, prLinkCols, ID_SEP, isSelectable, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/rows.js';
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
 import {closedTargets} from '../model/closed-target.js';
 import type {PanelLayout} from '../model/layout.js';
@@ -225,7 +225,7 @@ export function closedMarksOf(state: PanelState): ClosedMarks {
   };
 }
 
-/** The CLOSED header button at a list click, or null. */
+/** The CLOSED button at a list click (on the "more" line or the button line at the bottom of the section), or null. */
 function closedButtonAt(state: PanelState, line: number, col: number, ctx: Context): ClosedButton | null {
   if (state.popup) return null;
   const {listTop, listRows, listWidth, detail: d} = ctx.layout;
@@ -233,9 +233,9 @@ function closedButtonAt(state: PanelState, line: number, col: number, ctx: Conte
   const r = line - listTop;
   if (r < 0 || r >= listRows || col >= listWidth) return null;
   const target = ctx.rows[listScroll(state, ctx) + r];
-  if (target?.kind !== 'header' || target.section !== 'closed') return null;
-  const b = closedHeaderParts(target, listWidth, closedMarksOf(state)).right.find((p) => col >= p.from && col < p.to);
-  return b && (b.id === 'all' || b.id === 'some' || b.id === 'configure') ? b.id : null;
+  const parts = target?.kind === 'more' && target.buttons ? closedButtonParts(target.buttons.remove, listWidth, 1 + moreText(target.hidden).length, closedMarksOf(state))
+    : target?.kind === 'closedbar' ? closedButtonParts(target.remove, listWidth, 0, closedMarksOf(state)) : [];
+  return parts.find((p) => col >= p.from && col < p.to)?.id ?? null;
 }
 
 /**
@@ -846,12 +846,12 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
     const b = choiceRowButtons(ctx.lanes.get(target.key), target, listWidth, state.pending, state.outcomes).find((x) => col >= x.from && col < x.to);
     return b ? () => update(state, b.intent, ctx) : null;
   }
-  // a section header's [collapse] [expand] fold or unfold every lane card of that section; CLOSED's
-  // [remove some] [remove all] [configure] arm, then send
+  // CLOSED's [remove some] [remove all] [configure], at the bottom right of the section: arm, then send
+  const cb = closedButtonAt(state, line, col, ctx);
+  if (cb) return () => closedButton(state, cb, ctx);
+  // a section header's [collapse] [expand] fold or unfold every lane card of that section
   if (target?.kind === 'header') {
-    const cb = closedButtonAt(state, line, col, ctx);
-    if (cb) return () => closedButton(state, cb, ctx);
-    const b = groupButtons(target, listWidth, closedMarksOf(state)).find((g) => col >= g.from && col < g.to);
+    const b = groupButtons(target, listWidth).find((g) => col >= g.from && col < g.to);
     return b ? () => foldGroup(state, target.section, b.open, ctx) : null;
   }
   if (!target || !isSelectable(target)) return null;
@@ -876,15 +876,15 @@ function rowClick(state: PanelState, target: Row, idx: number, col: number, ctx:
     if (col >= marks.stop && col < marks.stopTo) return update(next, {type: 'stopMonitor'}, ctx);
     if (col === marks.close) return update(next, {type: 'close'}, ctx);
   }
-  // the PR number of a PR row is a link: one click (plain or Ctrl) opens it, also on an unselected row
+  // the PR number of a PR row is a link: one plain click opens it, also on an unselected row
   if (target.kind === 'pr') {
     const link = prLinkCols(target.label);
     if (col >= link.from && col < link.to) return update(next, {type: 'open', url: target.url}, ctx);
   }
   // the [send] of a grouped need's line types it at once
   if (target.kind === 'prompt' && target.send && col >= SEND_COLS.from && col < SEND_COLS.to) return update(next, {type: 'activate'}, ctx);
-  // the [x] of a NEEDS YOU title dismisses that entry at once; [start], left of it, starts it
-  if (target.kind === 'title' && state.mode === 'list' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
+  // the [x] of a NEEDS YOU title dismisses that entry at once, in the list and beside or above the detail; [start], left of it, starts it
+  if (target.kind === 'title' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
   if (target.kind === 'title') {
     const len = itemButtons(target, state.pending, state.outcomes)[0]?.text.length ?? 0;
     const end = listWidth - DISMISS_MARK.length - 1;

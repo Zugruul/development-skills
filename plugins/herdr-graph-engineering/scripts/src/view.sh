@@ -60,31 +60,228 @@ view_lane_facts() {
     cf=0; [ "${f%/*}" = "$d" ] || cf=1
 }
 
+# view_files: the lane files view_build builds for folder $d: every open one, then the closed ones the
+# closed-lane cache does not hold (VC_FRESH, view_cache_plan)
+view_files() {
+    local f
+    for f in "$d"/*.yaml; do [ -f "$f" ] && printf '%s\n' "$f"; done
+    [ -z "$VC_FRESH" ] || printf '%s' "$VC_FRESH"
+}
+
 # view_records: one JSON record {cf, mc, bh, ht, l} per readable lane file of folder $d (repository
-# $r), open ones first, for VIEW_LANE_JQ
+# $r) that view_files names, open ones first, for VIEW_LANE_JQ
 view_records() {
     local f lj mc bh ht cf
-    for f in "$d"/*.yaml "$d"/closed/*.yaml; do
+    while IFS= read -r f; do
         [ -f "$f" ] || continue
         lj="$(read_json "$f" 2>/dev/null)" && [ -n "$lj" ] || continue
         view_lane_facts "$f" "$lj"
         printf '{"cf":%s,"f":%s,"mc":%s,"bh":"%s","ht":%s,"l":%s}\n' "$cf" "$(json_text "$f")" "${mc:-null}" "$bh" "${ht:-[]}" "$lj"
-    done
+    done < <(view_files)
 }
 
 # view_lanes_one_by_one: the same entries as one JSON array, one jq per lane (a lane file jq cannot
 # read in a stream)
 view_lanes_one_by_one() {
     local f lj mc bh ht cf acc="[]"
-    for f in "$d"/*.yaml "$d"/closed/*.yaml; do
+    while IFS= read -r f; do
         [ -f "$f" ] || continue
         # a whole lane can be larger than one argument may be: it goes through a file
         lj="$(read_json "$f" 2>/dev/null)" && [ -n "$lj" ] || continue
         view_lane_facts "$f" "$lj"
         acc="$(jq -c --argjson cf "$cf" --argjson mc "$mc" --arg bh "$bh" --argjson ht "$ht" --slurpfile lf <(printf '%s' "$lj") --argjson p "$prs" --argjson v "$live" --argjson bg "$bg" --argjson gt "$gates" --argjson cl "$claims" --arg r "$r" \
             --arg f "$f" '. + ([{cf: $cf, f: $f, mc: $mc, bh: $bh, ht: $ht, l: $lf[0]}] | '"$VIEW_LANE_JQ"')' <<<"$acc")"
-    done
+    done < <(view_files)
     printf '%s\n' "$acc"
+}
+
+# The closed-lane cache. A lane folder holds many closed lanes; each one's entry costs as much to build
+# as an open one's, yet it changes only when the lane closes. view_build builds the open lanes and only
+# the closed lanes the cache does not hold, and keeps the closed entries it built; engine.sh write_view
+# adds the cached entries to view.json and view-panel.json (view_cache_assemble). So a tick, lane-scoped
+# or full, costs about what its open lanes cost. Three files in the lane folder, written by view_cache_save:
+#   view-closed.json        {lane file: its view.json entry, without orchestrators, closed_keep and gh}
+#   view-closed-slim.json   {lane file: its view-panel.json entry, without the same three}
+#   view-closed.idx         one line per cached lane: lane file, key, active, day_start, hour_start, code,
+#                           spaces
+# key: the inode, mtime and size of the lane file and of its cost file (costs/<lane>.json); active: the
+# newest time in its history and questions (epoch seconds); day_start and hour_start: the stats window
+# it was built in; code: a checksum of the engine's src/ scripts. spaces: the workspaces it recorded
+# (SPACES_JQ), for the sweep of open workspaces. An entry is used while its key and code
+# hold, and its window is the current one or the lane is quiet in both windows (active before the first
+# hour and the day of each): its counts of the window are then zero in both, and write_view gives it the
+# current stats_window, orchestrators and closed_keep. Only a lane in closed/ with state closed and no
+# node running, blocked or starting is cached; every other lane is built on each tick. Its decisions and
+# action items are the ones of its last build: a closed lane gets them at its close.
+# shellcheck disable=SC2034  # VC_* are read by view_build and view_files
+VIEW_WINDOW_JQ='def offset_at: floor as $t | ($t | localtime | .[5] |= floor | mktime) - $t;
+    def stats_win($clock): ($clock | localtime | .[5] |= floor) as $lt
+        | ([$lt[0], $lt[1], $lt[2], 0, 0, 0, 0, 0] | mktime) as $g
+        | ($g - ($clock | offset_at)) as $c1 | ($g - ($c1 | offset_at)) as $c2
+        | ([$c1, $c2] | map(select(localtime | .[0:5] == ($lt[0:3] + [0, 0]) and (.[5] | floor) == 0))
+           | if length > 0 then min else ([$c1, $c2] | max) end) as $midnight
+        | {day_start: $midnight, hour_start: ($clock - ($lt[4] * 60 + $lt[5])), hours: 12};'
+
+# SPACES_JQ: the workspaces a lane file recorded (its workspace and worktree entries, owned or released),
+# each once: engine.sh closed_spaces reads them, and the cache index keeps them for a cached lane
+SPACES_JQ='[(.owned // [])[] | select((.kind == "workspace" or .kind == "worktree") and (.status == "owned" or .status == "released")) | .workspace // ""] | unique | .[]'
+
+# view_cache_code: the checksum of scripts/src/*.sh, the scripts that build an entry. It covers the
+# rules by which engine.sh skips a cached lane too (MIGRATE_JQ in src/common.sh); engine.sh itself is
+# not in it, so a rule a cached lane skips belongs in src/
+view_cache_code() { cat "${BASH_SOURCE[0]%/*}"/*.sh 2>/dev/null | cksum | tr ' ' .; }
+
+# view_cache_drop DIR: the three cache files removed (a cache that cannot be read or kept)
+view_cache_drop() { rm -f "$1/view-closed.json" "$1/view-closed-slim.json" "$1/view-closed.idx"; }
+
+# view_cache_stats: "<key>\t<lane file>" for each closed lane file of folder $d; the key is the inode,
+# mtime and size of the file, then "+" the same of its cost file when it has one. One stat for them all
+view_cache_stats() {
+    local f files=()
+    for f in "$d"/closed/*.yaml "$d"/costs/*.json; do [ -f "$f" ] && files+=("$f"); done
+    [ ${#files[@]} -gt 0 ] || return 0
+    # GNU stat, else BSD stat (macOS); the folders reach awk through the environment (awk -v would
+    # read their backslashes as escapes)
+    { if stat -c %i "$d" >/dev/null 2>&1; then stat -c '%i.%Y.%s %n' ${files[@]+"${files[@]}"}
+      else stat -f '%i.%m.%z %N' ${files[@]+"${files[@]}"}; fi; } 2>/dev/null | C="$d/costs/" L="$d/closed/" awk '
+        { k = $1; p = substr($0, length($1) + 2) }
+        index(p, ENVIRON["C"]) == 1 { n = substr(p, length(ENVIRON["C"]) + 1); sub(/\.json$/, "", n); cost[n] = k; next }
+        index(p, ENVIRON["L"]) == 1 { n = substr(p, length(ENVIRON["L"]) + 1); sub(/\.yaml$/, "", n); key[n] = k; path[n] = p; order[++m] = n }
+        END { for (i = 1; i <= m; i++) { n = order[i]; printf "%s%s\t%s\n", key[n], ((n in cost) ? "+" cost[n] : ""), path[n] } }'
+}
+
+# view_cache_plan: for folder $d, VC_FRESH (the closed lane files to build, one per line), VC_KEEP (the
+# ones whose cached entry holds), VC_STATS (view_cache_stats) and VC_LANES ("|lane|lane|": the lanes
+# built, open and fresh closed). With VC_ON 0 (no window, no code) every closed lane is fresh and the
+# cache is dropped
+view_cache_plan() {
+    local f n out
+    VC_FRESH="" VC_KEEP="" VC_STATS="" VC_LANES="|"
+    for f in "$d"/*.yaml; do
+        [ -f "$f" ] || continue
+        n="${f##*/}"; VC_LANES="$VC_LANES${n%.yaml}|"
+    done
+    if [ "$VC_ON" -ne 1 ]; then
+        view_cache_drop "$d"
+        for f in "$d"/closed/*.yaml; do [ -f "$f" ] && VC_FRESH="$VC_FRESH$f"$'\n'; done
+    else
+        VC_STATS="$(view_cache_stats)"
+        # K (its cached entry holds) or F (build it), from the index (view-closed.idx)
+        out="$(printf '%s\n' "$VC_STATS" | IDX="$d/view-closed.idx" CODE="$VC_CODE" DAY="$VC_DAY" HOUR="$VC_HOUR" awk -F'\t' '
+            BEGIN {
+                day = ENVIRON["DAY"] + 0; hour = ENVIRON["HOUR"] + 0
+                while ((getline line < ENVIRON["IDX"]) > 0) {
+                    if (split(line, a, "\t") < 6) continue
+                    k[a[1]] = a[2]; act[a[1]] = a[3] + 0; d0[a[1]] = a[4] + 0; h0[a[1]] = a[5] + 0; cd[a[1]] = a[6]
+                }
+            }
+            NF >= 2 {
+                p = $2; ok = (p in k) && k[p] == $1 && cd[p] == ENVIRON["CODE"]
+                # another window: only a lane quiet in both (no history in their 12 hours, none in their day)
+                if (ok && !(d0[p] == day && h0[p] == hour)) {
+                    m = d0[p]
+                    if (h0[p] - 39600 < m) m = h0[p] - 39600
+                    if (day < m) m = day
+                    if (hour - 39600 < m) m = hour - 39600
+                    ok = act[p] < m
+                }
+                print (ok ? "K" : "F") "\t" p
+            }')"
+        VC_KEEP="$(printf '%s\n' "$out" | awk '/^K\t/ { print substr($0, 3) }')"
+        VC_FRESH="$(printf '%s\n' "$out" | awk '/^F\t/ { print substr($0, 3) }')"
+        [ -z "$VC_KEEP" ] || VC_KEEP="$VC_KEEP"$'\n'
+        [ -z "$VC_FRESH" ] || VC_FRESH="$VC_FRESH"$'\n'
+    fi
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        n="${f##*/}"; VC_LANES="$VC_LANES${n%.yaml}|"
+    done <<<"$VC_FRESH"
+    return 0
+}
+
+# view_cache_same DIR [spaces]: the closed lane files of DIR whose cached entry still holds for their
+# file (its key and the engine code), one per line, after a first empty line (for a match with a newline
+# on both sides). Each one is in closed/ with state closed and needs no migration, so the tick's migrate
+# step and its closed-lane step skip it (engine.sh migrate_dir, closed_unsettled). With spaces: no first
+# line, and each file followed by a tab and the workspaces it recorded, joined by commas (engine.sh
+# closed_spaces)
+view_cache_same() {
+    local d="$1"
+    [ -s "$d/view-closed.idx" ] || return 0
+    [ "${2:-}" = spaces ] || printf '\n'
+    view_cache_stats | IDX="$d/view-closed.idx" CODE="$(view_cache_code)" MODE="${2:-}" awk -F'\t' '
+        BEGIN { while ((getline line < ENVIRON["IDX"]) > 0) if (split(line, a, "\t") >= 6) { k[a[1]] = a[2]; cd[a[1]] = a[6]; sp[a[1]] = a[7] } }
+        NF >= 2 && ($2 in k) && k[$2] == $1 && cd[$2] == ENVIRON["CODE"] { if (ENVIRON["MODE"] == "spaces") print $2 "\t" sp[$2]; else print $2 }'
+}
+
+# view_cache_built LANE: 0 when view_build builds the lane this run (VC_LANES): only those need their
+# gate heartbeats, hook claims and cost files read
+view_cache_built() { case "$VC_LANES" in *"|$1|"*) return 0 ;; esac; return 1; }
+
+# view_cache_save PLAN: folder .d's cache (PLAN: {d, keep, keys}, view_cache_plan) after a build: the
+# kept entries and the closed entries just built in $view that may be cached. Writes nothing when
+# nothing changed; the index goes last, so a cache cut short only builds a lane again
+view_cache_save() {
+    local plan="$1" d new t idxn keepn
+    d="$(jq -r '.d' <<<"$plan")" || return 0
+    new="$(jq -c --arg c "$d/closed/" --slurpfile pp <(printf "%s\n" "$plan") '$pp[0] as $p | map(select((.lane_file // "") | startswith($c))
+        | select(.section == "closed" and $p.keys[.lane_file] != null and ._mig == false
+            and all(.nodes[]?; (.status // "") | IN("running", "blocked", "starting") | not)))' <<<"$view" 2>/dev/null)" || new="[]"
+    idxn="$(wc -l <"$d/view-closed.idx" 2>/dev/null | tr -d ' ')" keepn="$(jq -r '.keep | length' <<<"$plan")"
+    [ "$new" != "[]" ] || [ "${idxn:-0}" != "$keepn" ] || return 0
+    t="$(mktemp "$d/view-closed.json.XXXXXX")" || return 0
+    if ! jq -c --slurpfile pp <(printf "%s\n" "$plan") --slurpfile n <(printf "%s\n" "$new") --slurpfile old <(cat "$d/view-closed.json" 2>/dev/null || echo "{}") -n '
+        $pp[0] as $p | ($p.keep | map({key: ., value: true}) | from_entries) as $k
+        | (($old[0] // {}) | objects | with_entries(select($k[.key]))) + ($n[0] | map({key: .lane_file, value: del(._active, ._mig, ._spaces, .orchestrators, .closed_keep)}) | from_entries)' >"$t" 2>/dev/null ||
+        ! mv "$t" "$d/view-closed.json"; then
+        rm -f "$t"; view_cache_drop "$d"; return 0
+    fi
+    t="$(mktemp "$d/view-closed-slim.json.XXXXXX")" || { view_cache_drop "$d"; return 0; }
+    if ! jq -c --slurpfile pp <(printf "%s\n" "$plan") --slurpfile n <(printf "%s\n" "$new") --slurpfile old <(cat "$d/view-closed-slim.json" 2>/dev/null || echo "{}") -n '
+        $pp[0] as $p | ($p.keep | map({key: ., value: true}) | from_entries) as $k
+        | (($old[0] // {}) | objects | with_entries(select($k[.key])))
+          + ($n[0] | map(del(._active, ._mig, ._spaces)) | '"$VIEW_SLIM_JQ"' | map({key: .lane_file, value: del(.orchestrators, .closed_keep)}) | from_entries)' >"$t" 2>/dev/null ||
+        ! mv "$t" "$d/view-closed-slim.json"; then
+        rm -f "$t"; view_cache_drop "$d"; return 0
+    fi
+    t="$(mktemp "$d/view-closed.idx.XXXXXX")" || { view_cache_drop "$d"; return 0; }
+    if ! { [ "$keepn" -eq 0 ] || awk -F'\t' 'NR == FNR { k[$0] = 1; next } ($1 in k)' <(jq -r '.keep[]' <<<"$plan") "$d/view-closed.idx" 2>/dev/null
+           jq -r --slurpfile pp <(printf "%s\n" "$plan") --arg day "$VC_DAY" --arg hour "$VC_HOUR" --arg code "$VC_CODE" \
+               '$pp[0] as $p | .[] | [.lane_file, $p.keys[.lane_file], (._active // 0 | floor | tostring), $day, $hour, $code, ((._spaces // []) | map(select(. != "")) | join(","))] | join("\t")' <<<"$new"; } >"$t" ||
+        ! mv "$t" "$d/view-closed.idx"; then
+        rm -f "$t"; view_cache_drop "$d"
+    fi
+    return 0
+}
+
+# view_cache_assemble DIR GH-JSON full|slim: the built entries on stdin (view_build's $VIEW, then the
+# "not migrated" entries) with the cached closed entries of DIR (VIEW_REPOS and VIEW_WIN from build) as
+# view.json (full) or view-panel.json (slim): every entry gets .gh (a slim one only when it is not null).
+# Open entries first in their order, then the closed ones by lane file. A cache jq cannot read is
+# dropped and the built entries are written alone
+view_cache_assemble() {
+    local d="$1" g="$2" mode="$3" in c out
+    in="$(cat)"
+    c="$d/view-closed.json"; [ "$mode" = full ] || c="$d/view-closed-slim.json"
+    [ -f "$c" ] || c=/dev/null
+    # shellcheck disable=SC2016
+    out="$(printf '%s\n' "$in" | jq -cs --argjson g "$g" --argjson vr "${VIEW_REPOS:-null}" --argjson w "${VIEW_WIN:-null}" --arg mode "$mode" --slurpfile c "$c" \
+        '(.[0] + .[1:]) as $built
+        | (if $mode == "slim" then $built | map(. + {gh: $g}) | '"$VIEW_SLIM_JQ"' else $built | map(. + {gh: $g}) end) as $b
+        | (($vr.repos // []) | map({key: .root, value: .closed_keep}) | from_entries) as $k
+        | ([$built[] | .lane_file // empty] | map({key: ., value: true}) | from_entries) as $fresh
+        | [($c[0] // {}) | objects | to_entries[] | select($fresh[.key] | not) | .value
+            + {closed_keep: ($k[.value.root] // {value: "all", from: "default"}), orchestrators: ($vr.orchestrators // [])}
+            + (if $w != null then {stats_window: $w} else {} end)
+            + (if $mode == "full" then {gh: $g} elif $g != null then {gh: $g} else {} end)] as $cached
+        | ($b | map(select(.section != "closed"))) + (($b | map(select(.section == "closed"))) + $cached | sort_by(.lane_file // ""))' 2>/dev/null)" && [ -n "$out" ] && {
+        printf '%s\n' "$out"
+        return 0
+    }
+    [ "$c" = /dev/null ] && return 1
+    # a cache jq cannot read: dropped, so the next tick builds every closed lane again
+    view_cache_drop "$d"
+    printf '%s\n' "$in" | view_cache_assemble "$d" "$g" "$mode"
 }
 
 # view_automerge: the auto-merge toggle (toggle_state automerge, by the lane owner's session) of each
@@ -117,7 +314,13 @@ view_decisions() {
 }
 
 view_build() {
-    local kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out
+    local kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
+    # one clock for the stats window of every entry and of the closed-lane cache (view_cache_plan)
+    clock="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
+    VC_ON=0 VC_CODE="$(view_cache_code)" VC_DAY="" VC_HOUR="" VIEW_WIN=""
+    if out="$(jq -rn --argjson clock "$clock" "$VIEW_WINDOW_JQ"'stats_win($clock) | "\(.day_start)\t\(.hour_start)\t\(tojson)"' 2>/dev/null)" && [ -n "$out" ] && [ -n "$VC_CODE" ]; then
+        IFS=$'\t' read -r VC_DAY VC_HOUR VIEW_WIN <<<"$out" && [ -n "$VIEW_WIN" ] && VC_ON=1
+    fi
     agents="[]" have_agents=0
     if herdr_bin; then
         a="$(hx agent list 2>/dev/null)" &&
@@ -155,12 +358,21 @@ view_build() {
         # the repository's closed-keep (src/afk.sh closedkeep_state): the panel's "keep N" hint
         kv="$(closedkeep_state "$r")"
         keeps="$(jq -c --arg r "$r" --arg v "${kv%%$'\t'*}" --arg f "${kv#*$'\t'}" '.[$r] = {value: $v, from: $f}' <<<"$keeps")"
-        # the cost caches of the lanes (costs.sh), one jq for the folder
+        # the closed lanes to build, the ones the closed-lane cache holds (VC_FRESH, VC_KEEP), and the plan
+        # view_cache_save keeps for the folder
+        view_cache_plan
+        if [ "$VC_ON" -eq 1 ]; then
+            plan="$( { printf '%s\n' "$VC_STATS" | awk 'NF { print "S\t" $0 }'; printf '%s' "$VC_KEEP" | awk 'NF { print "K\t" $0 }'; } |
+                jq -Rcn --arg d "$d" '[inputs | select(. != "") | split("\t")] | {d: $d, keep: [.[] | select(.[0] == "K") | .[1]],
+                    keys: ([.[] | select(.[0] == "S") | {key: .[2], value: .[1]}] | from_entries)}' 2>/dev/null)" && vc_plans="$vc_plans$plan"$'\n'
+        fi
+        # the cost caches of the lanes built (costs.sh), one jq for the folder
+        files=()
         for g in "$d"/costs/*.json; do
             [ -f "$g" ] || continue
-            costs="$costs$(jq -c --arg r "$r" '{root: $r, c: .}' "$d"/costs/*.json 2>/dev/null)"$'\n'
-            break
+            n="${g##*/}"; ! view_cache_built "${n%.json}" || files+=("$g")
         done
+        [ ${#files[@]} -eq 0 ] || costs="$costs$(jq -c --arg r "$r" '{root: $r, c: .}' ${files[@]+"${files[@]}"} 2>/dev/null)"$'\n'
         prs="{}"
         # what drift.sh last read from each finished agent's screen
         live="$(jq -c '.agents // {}' "$d/live.json" 2>/dev/null)" || live="{}"
@@ -173,6 +385,7 @@ view_build() {
         gates="{}" recs=""
         for g in "$d"/gates/*/*.json; do
             [ -f "$g" ] || continue
+            n="${g%/*}"; view_cache_built "${n##*/}" || continue
             gf="$(gate_facts "$g")" || continue
             # a log that went quiet: the CPU says whether the run still works (src/gatefile.sh);
             # only a live run can be one (gate_facts writes "alive":true for it)
@@ -186,14 +399,17 @@ view_build() {
         # one jq for every claim file; a file jq cannot read, or one with more than one value, takes
         # the old way, one file at a time
         claims="{}"
-        if ls "$d"/claims/*/*.json >/dev/null 2>&1; then
+        files=()
+        for g in "$d"/claims/*/*.json; do
+            n="${g%/*}"; [ -f "$g" ] && view_cache_built "${n##*/}" && files+=("$g")
+        done
+        if [ ${#files[@]} -gt 0 ]; then
             claims="$(jq -cn 'reduce inputs as $c ({s: {}, c: {}}; input_filename as $fn
                 | if .s[$fn] then error("two values in \($fn)") else .s[$fn] = true end
                 | if ($c | type) == "object" then ($fn | split("/")) as $p | .c[$p[-2]][$p[-1] | sub("\\.json$"; "")] = $c else . end) | .c' \
-                "$d"/claims/*/*.json 2>/dev/null)" && [ -n "$claims" ] || {
+                ${files[@]+"${files[@]}"} 2>/dev/null)" && [ -n "$claims" ] || {
                 claims="{}"
-                for g in "$d"/claims/*/*.json; do
-                    [ -f "$g" ] || continue
+                for g in ${files[@]+"${files[@]}"}; do
                     cj="$(jq -ce 'objects' "$g" 2>/dev/null)" || continue
                     claims="$(jq -c --arg l "$(basename "$(dirname "$g")")" --arg n "$(basename "$g" .json)" --argjson c "$cj" '.[$l][$n] = $c' <<<"$claims")"
                 done
@@ -225,9 +441,9 @@ view_build() {
     # each lane's place in its repository's merge queue (the next step and the queue badge)
     places="$(queue_json "" "" "$amap" <<<"$lanes")"
 
-    view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "${HERDR_GRAPH_CLOCK:-$(date +%s)}" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
+    view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
         --argjson amap "$amap" --argjson places "${places:-[]}" --slurpfile gx <(printf '{}\n%s' "$gxs") \
-        "$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ"'
+        "$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -286,13 +502,8 @@ view_build() {
         # instant; the candidate that reads 00:00 today wins, else (no 00:00 that day) the later one
         # is the first instant of the day. The hour is the one the clock shows now: its 3600 s
         # buckets keep the offset of now, also in the 30 minutes after a change of 30 minutes.
-        def offset_at: floor as $t | ($t | localtime | .[5] |= floor | mktime) - $t;
-        ($clock | localtime | .[5] |= floor) as $lt
-        | ([$lt[0], $lt[1], $lt[2], 0, 0, 0, 0, 0] | mktime) as $g
-        | ($g - ($clock | offset_at)) as $c1 | ($g - ($c1 | offset_at)) as $c2
-        | ([$c1, $c2] | map(select(localtime | .[0:5] == ($lt[0:3] + [0, 0]) and (.[5] | floor) == 0))
-           | if length > 0 then min else ([$c1, $c2] | max) end) as $midnight
-        | {day_start: $midnight, hour_start: ($clock - ($lt[4] * 60 + $lt[5])), hours: 12} as $win
+        # (VIEW_WINDOW_JQ stats_win, which the closed-lane cache reads too)
+        stats_win($clock) as $win
         | ($win.hour_start - 11 * 3600) as $h0
         | def epoch: (tostring | fromdateiso8601?) // null;
         ($agents | map({(.name): .}) | add // {}) as $live
@@ -657,7 +868,16 @@ view_build() {
              start: (if ($l.state // "") == "queued" then {after: ($l.queue.after // "user"), text: (($l.queue.after // "user") | start_text),
                  brief: ($l.queue.brief // ""), error: ($l.queue.error // "")} else null end),
              section: $sec, base_section: $base_sec,
-             lane_file: ($l.lane_file // ""), flow: $flow, why: $why, next_step: $next_step}
+             lane_file: ($l.lane_file // ""), flow: $flow, why: $why, next_step: $next_step,
+             # the newest time in its history and questions (epoch seconds): the closed-lane cache keeps a
+             # quiet lane past a move of the stats window (view_cache_save drops it from the entry)
+             _active: ([$hist[] | split(" ")[0] | epoch] + [($l.questions // [])[] | (.answered_at, .asked_at, .at) | epoch]
+                 | map(select(. != null)) | max // 0),
+             # true when engine.sh migrate_dir would migrate the lane file or closed_unsettled would
+             # settle it (MIGRATE_JQ, the same rules): such a lane is never cached
+             _mig: ($l | (needs_migrate(0) or (settled | not))),
+             # the workspaces it recorded (SPACES_JQ): the cache index keeps them for engine.sh closed_spaces
+             _spaces: [$l | '"$SPACES_JQ"']}
           # only a small summary of one goal: the history stays in the lane file
           # a merged lane runs no node again: only a current goal (an after_merge node), never the
           # last goal of a node the merge stopped or skipped
@@ -739,18 +959,23 @@ view_build() {
                 | {r: $r, l: $l, out: (.nodes[$n].output // ""), run: (.nodes[$n].run // ""),
                    steps: [(.nodes[$n].steps // [])[] | .at // "" | (try fromdate catch empty)],
                    targets: (.inputs.targets // ""), until: (if (.inputs.until // "") | IN("", "none") then "merged-or-closed" else .inputs.until end),
-                   stopped: ((.stop // null) != null), fo: $fo, sn: $sn, now: $now}' 2>/dev/null
+                   stopped: ((.stop // null) != null), fo: $fo, sn: $sn, now: $now, src: (.inputs.source // ""), pf: (.pattern_from // "")}' 2>/dev/null
         done | while IFS= read -r m; do
             out="$(jq -r '.out' <<<"$m")" mt=0
+            # the file it is based on (monitor_source) and, on WSL, its Windows form, for the panel's "from:" line
+            IFS=$'\037' read -r mr ml msrc mpf < <(jq -r '[.r, .l, .src, .pf] | join("\u001f")' <<<"$m")
+            src="$(monitor_source "$mr" "$ml" "$msrc" "$mpf")" srcw=""
+            [ -z "$src" ] || srcw="$(win_path "$src")"
             [ -z "$out" ] || [ ! -f "$out" ] || mt="$(stat -c %Y "$out" 2>/dev/null || stat -f %m "$out" 2>/dev/null || echo 0)"
-            jq -c --argjson mt "${mt:-0}" '
+            jq -c --argjson mt "${mt:-0}" --arg src "$src" --arg srcw "$srcw" '
                 ([(.run | split("-")[0] | tonumber? // empty), (if $mt > 0 then $mt else empty end), .steps[]] | max) as $last
                 | ([.until | split(";")[] | sub("^\\s+"; "") | sub("\\s+$"; "") | (if test("=") then sub("^[^=]*=\\s*"; "") else . end)
                     | select(startswith("time ")) | ltrimstr("time ") | (try fromdate catch empty)] | min) as $end
                 | {root: .r, lane: .l, m: {targets: .targets, findings_open: .fo, stopped: .stopped, streams: .sn,
                     last_check: (if $last == null then null else ($last | todate) end),
                     until: {text: .until, ends_at: (if $end == null then null else ($end | todate) end),
-                            left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}}' <<<"$m" 2>/dev/null
+                            left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}
+                    + (if $src != "" then {source: $src} else {} end) + (if $srcw != "" then {source_win: $srcw} else {} end)}' <<<"$m" 2>/dev/null
         done | jq -cs '.' 2>/dev/null)" || mons='[]'
     if [ "${mons:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$mons") '$mf[0] as $m | map(. as $l
         | ([$m[] | select(.root == $l.root and .lane == $l.lane) | .m][0]) as $x | if $x == null then . else .monitor = ((.monitor // {}) + $x) | .monitor.open_findings = $x.findings_open
@@ -782,11 +1007,19 @@ view_build() {
     if [ "${reviews:-[]}" != '[]' ] && v2="$(jq -c --slurpfile rf <(printf '%s' "$reviews") '$rf[0] as $rv | map(. as $l
         | .review = ([$rv[] | select(.root == $l.root and .lane == $l.lane) | .s][0] // null))' <<<"$view")"; then view="$v2"; fi
 
+    # each folder's closed-lane cache: the closed entries just built that may be cached (view_cache_save)
+    while IFS= read -r plan; do
+        [ -z "$plan" ] || view_cache_save "$plan"
+    done <<<"$vc_plans"
+    if v2="$(jq -c 'map(del(._active, ._mig, ._spaces))' <<<"$view")"; then view="$v2"; fi
+
     printf '%s\n' "$view"
     # line 2: the repository facts apart from the lanes (engine.sh write_view: view-repos.json), so a
     # repository with no lane file keeps its closed-keep and the panel still has its orchestrators
     jq -cn --argjson k "$keeps" --argjson o "$orchs" '{view_version: 1, orchestrators: $o,
         repos: [$k | to_entries[] | {root: .key, closed_keep: .value}] | sort_by(.root)}'
+    # line 3: the stats window of the entries (write_view gives it to the cached closed entries)
+    printf '%s\n' "${VIEW_WIN:-null}"
 }
 
 # INGEST_STATUS_JQ: the ingest status files ($isf, {root, s}) on the view: .ingest on the ingest lane,
@@ -799,6 +1032,44 @@ INGEST_STATUS_JQ='map(. as $l
                               last_fetch: (.last_fetch // null), next_fetch: (.next_fetch // null), error: (.error // null)})
        else . end)
     | (if $from != null then .ingest_from = $from else . end))'
+
+# the scripts folder of this plugin, for monitor_source (view.sh is sourced from more than one script)
+VIEW_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# monitor_source ROOT LANE SOURCE PATTERN_FROM: the file a monitor lane is based on, as an absolute
+# path, for the panel's "from:" line; nothing when no base is known. In order: its recorded source
+# input (preset.sh render, session-monitor.sh), when the file exists; for a lane started before that
+# input: the session monitor (monitor-session-*) gives session-monitor.sh, a lane monitor-NAME[-N]
+# the preset NAME (the preset.sh folders: the repository's, the user's, then monitors-extended
+# beside this plugin, in a checkout or a versioned plugin cache); else the plugin's monitor pattern.
+monitor_source() {
+    local r="$1" l="$2" s="$3" pf="$4" n d f hit=""
+    if [ -n "$s" ] && [ "$s" != none ] && [ -f "$s" ]; then printf '%s' "$s"; return 0; fi
+    case "$l" in
+    monitor-session-* | session-monitor-*)
+        [ ! -f "$VIEW_SCRIPTS/session-monitor.sh" ] || { printf '%s' "$VIEW_SCRIPTS/session-monitor.sh"; return 0; } ;;
+    monitor-?*)
+        n="${l#monitor-}"
+        [[ ! "$n" =~ ^(.+)-[0-9]+$ ]] || n="${BASH_REMATCH[1]}"
+        for d in "$r/.herdr-graph/monitor-presets" "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/monitor-presets" \
+            "$VIEW_SCRIPTS/../../monitors-extended/presets" "$VIEW_SCRIPTS"/../../../monitors-extended/*/presets; do
+            [ -f "$d/$n.yaml" ] || continue
+            hit="$(cd "$d" && pwd -P)/$n.yaml"
+            case "$d" in */monitors-extended/*/presets) ;; *) break ;; esac
+        done
+        [ -z "$hit" ] || { printf '%s' "$hit"; return 0; } ;;
+    esac
+    f="$VIEW_SCRIPTS/../patterns/monitor.yaml"
+    [ "$pf" != plugin ] || [ ! -f "$f" ] || printf '%s' "$(cd "$(dirname "$f")" && pwd -P)/monitor.yaml"
+}
+
+# win_path PATH: on WSL, the Windows form of PATH (wslpath -w), so the user can open it from Windows;
+# elsewhere (Linux, macOS) nothing
+win_path() {
+    [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/version 2>/dev/null || return 0
+    command -v wslpath >/dev/null 2>&1 || return 0
+    wslpath -w "$1" 2>/dev/null
+}
 
 # the summary of a monitor lane's status file in view.json (view_build): .monitor {ok, fail, error,
 # stages, open_findings, routed, updated}, and the watching line's probe and finding counts. The monitor

@@ -113,11 +113,13 @@ j="$(pr render plugin-perf --os macos --set macos_mem=true)"
 check "plugin-perf: vm_stat with macos_mem=true" "cmd: vm_stat" "$(read_of "$j" mem)"
 check "plugin-perf: and its approval" '["vm_stat"]' "$(jq -c '.approvals' <<<"$j")"
 check "plugin-perf: the brief says the own-line filter hides a bash -c process" "starts with bash -c is hidden" "$(jq -r '.idea' <<<"$j")"
+check "plugin-perf: the check's log line gives the key numbers, findings and report path" "gives its state, then the top process RSS (MB) and CPU (%), load1/" "$(jq -r '.idea' <<<"$j")"
 
 # --- options ---
 j="$(pr render plugin-health --os linux --set ticks_max=5 --set interval=10m)"
 check "--set: an int option reaches the test" '"test":"<= 5"' "$(probes_of "$j" | jq -c '.[] | select(.name == "engine-ticks")')"
 check "--set: the interval input" '"10m"' "$(jq -c '.inputs.interval' <<<"$j")"
+check "render: the source input is the preset file (the panel's from:)" "/presets/plugin-health.yaml" "$(jq -r '.inputs.source' <<<"$j")"
 check "--set: until as a date" "time 2027-01-01T00:00:00Z" "$(pr render plugin-health --os linux --set until=2027-01-01T00:00:00Z | jq -r '.inputs.until')"
 check "--set: until as days from the start" "time 2026-12-03T00:00:00Z" "$(pr render plugin-health --os linux --set until=2d | jq -r '.inputs.until')"
 out="$(pr render plugin-health --os linux --set nope=1 2>&1)"; rc=$?

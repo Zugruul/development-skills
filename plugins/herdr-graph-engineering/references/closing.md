@@ -85,7 +85,7 @@ The graph panel's `[x]` on a DONE lane sends you "Clean up lane L": treat it as 
 
 ## Closed lanes request
 
-The CLOSED header of the graph panel has `[remove all]` (`X`), `[remove some]` (`K`) and `[configure]` (`C`). The first click shows a red `[confirm?]`; the second click sends one message to one live orchestrator (the one in the panel's own tab, else the owner of the newest CLOSED lane, else the others by name). The message has a fixed size, no repository path and no lane name:
+The CLOSED section of the graph panel has `[remove all]` (`X`), `[remove some]` (`K`) and `[configure]` (`C`) at its bottom right. The first click shows a red `[confirm?]`; the second click sends one message to one live orchestrator (the one in the panel's own tab, else the owner of the newest CLOSED lane, else the others by name). The message has a fixed size, no repository path and no lane name:
 
 ```
 Closed lanes request v1

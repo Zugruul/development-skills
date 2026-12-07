@@ -11,11 +11,12 @@
 # even with auto-close on: the user closes it.
 # targets: lane names, pull request URLs, or `cmd: <read command>`, separated by ";" or ",".
 # probes: the probes file the orchestrator writes (default <lane folder>/reports/<lane>-probes.yaml).
+# source: the file the monitor is based on (a monitors-extended preset, session-monitor.sh); the panel shows it as "from:".
 # until: one condition for all, or TARGET=COND pairs separated by ";". COND: merged, closed,
 # merged-or-closed (the default), "node NAME passed", "time ISO-8601".
 when: "Watch anything that can be read (lanes, a pull request, a deploy, a URL, a log, a process), read-only, and report what happened. Changes nothing."
 inputs: [targets]
-optional: [interval, until, report, probes]
+optional: [interval, until, report, probes, source]
 nodes:
   monitor:
     agent: monitor

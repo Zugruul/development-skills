@@ -77,9 +77,10 @@ qpr qb 12; qnode qb impl running
 out="$(merged_in)"
 check "its implementer runs: said on its line" "head qb skipped: its implementer is running (impl); next:" "$out"
 check "and the next ready lane merges" "MERGED qa https://github.com/o/r/pull/11" "$out"
-qnode qb impl "done"; qnode qb tests failed
+# held from the tick: the engine would retry the failed gate at once (#834), until qall clears it
+qnode qb impl "done"; HERDR_GRAPH_IN_TICK=1 qnode qb tests failed
 check "a failed gate" "head qb skipped: node tests failed" "$(merged_in)"
-qall qb; qpr qb 12 '[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"}]'
+HERDR_GRAPH_IN_TICK=1 qall qb; qpr qb 12 '[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"}]'
 out="$(merged_in)"
 check "failed CI" "head qb skipped: CI checks not passed: ci" "$out"
 check "lets the next one merge" "MERGED qa" "$out"

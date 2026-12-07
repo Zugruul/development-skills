@@ -1,14 +1,15 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
 import {fit} from '../model/derive.js';
-import {DISMISS_MARK, SEND_MARK, START_MARK, type ClosedMarks, type Row} from '../model/rows.js';
+import {closedButtonParts, DISMISS_MARK, moreText, NO_CLOSED_MARKS, SEND_MARK, START_MARK, type ClosedMarks, type Row} from '../model/rows.js';
 import type {PlacedButton} from '../model/approval.js';
 import {LaneHead} from './LaneHead.js';
 import {IngestRow} from './IngestRow.js';
 import {MonitorRow} from './MonitorRow.js';
 import {StartButton} from './StartButton.js';
-import {PrLink} from './PrLink.js';
-import {SectionHeader} from './SectionHeader.js';
+import {osc8, PrLink} from './PrLink.js';
+import {linkUrl} from './LinesView.js';
+import {ClosedButtons, SectionHeader} from './SectionHeader.js';
 import {theme} from './theme.js';
 
 /** The state of a row's action (the outcome rule): running, done (2 s), or failed with its error. */
@@ -30,7 +31,7 @@ interface Props {
   readonly hovered?: boolean;
   /** A choices row's option buttons, with their columns (model/targets.ts choiceRowButtons). */
   readonly choices?: readonly PlacedButton[] | undefined;
-  /** The CLOSED header's button marks (only that row gets them). */
+  /** The CLOSED buttons' marks (only the CLOSED "more" line and button line get them). */
   readonly closed?: ClosedMarks | undefined;
 }
 
@@ -39,7 +40,7 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
-    case 'header': return <SectionHeader row={row} width={width} {...(closed ? {closed} : {})} />;
+    case 'header': return <SectionHeader row={row} width={width} />;
     case 'cols': return <Text color={theme.dim} wrap="truncate-end">{row.text}</Text>;
     case 'lane': return row.lane.section === 'monitoring' && row.lane.monitor
       ? <MonitorRow lane={row.lane} folded={row.folded} selected={selected} width={width} />
@@ -49,8 +50,23 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
     case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} />;
     case 'choices': return <ChoicesRow buttons={choices ?? []} width={width} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
-    case 'more':
-      return <Text color={selected ? theme.fg : theme.grey}>{cursor} … {row.hidden} more (Enter shows all)</Text>;
+    case 'more': {
+      const text = <Text color={selected ? theme.fg : theme.grey}>{cursor}{moreText(row.hidden)}</Text>;
+      if (!row.buttons) return text;
+      const lead = 1 + moreText(row.hidden).length;
+      return (
+        <Box width={width} justifyContent="space-between">
+          {text}
+          <ClosedButtons parts={closedButtonParts(row.buttons.remove, width, lead, closed ?? NO_CLOSED_MARKS)} />
+        </Box>
+      );
+    }
+    case 'closedbar':
+      return (
+        <Box width={width} justifyContent="flex-end">
+          <ClosedButtons parts={closedButtonParts(row.remove, width, 0, closed ?? NO_CLOSED_MARKS)} />
+        </Box>
+      );
     default:
       return (
         <Box width={width}>
@@ -124,7 +140,9 @@ function Leaf({row, hovered}: {readonly row: Row; readonly hovered: boolean}) {
     case 'prompt': return row.send
       ? <Text color={theme.blue} wrap="truncate-end">▶ <Text color={theme.green}>{SEND_MARK}</Text> {row.text}</Text>
       : <Text color={theme.blue} wrap="truncate-end">▶ {row.text}  <Text color={theme.dim}>(Enter types it, no Enter sent)</Text></Text>;
-    case 'last': return <Text color={theme.grey} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
+    case 'last': return row.open
+      ? <Text color={theme.grey} wrap="truncate-end" underline bold={hovered}>{row.first ? '' : '  '}{osc8(linkUrl(row.open), row.text)}</Text>
+      : <Text color={theme.grey} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     default: return null;
   }
 }

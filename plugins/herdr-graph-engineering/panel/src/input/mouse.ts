@@ -28,8 +28,9 @@ export function mouseIntents(chunk: string, top: number, left = 2): Intent[] {
     if (button & 32) hover = {type: 'hover', line: y - top, col: x - left}; // the last motion of a chunk counts
     else if (button === 64) wheel -= 1;
     else if (button === 65) wheel += 1;
-    // 16 is the ctrl bit: Ctrl+click is a click too, when the terminal passes it on (many keep it for their own links)
-    else if ((button === 0 || button === 16) && press) out.push({type: 'click', line: y - top, col: x - left});
+    // a Ctrl+click (ctrl bit 16) is no click here: Herdr opens pane links on it, and a click the panel
+    // also took would act twice (a NEEDS YOU [x] withdrew the item and Herdr opened a link)
+    else if (button === 0 && press) out.push({type: 'click', line: y - top, col: x - left});
   }
   // A burst of wheel notches in one chunk is one scroll: one render, not one per notch.
   if (wheel !== 0) out.unshift({type: 'wheel', lines: wheel});

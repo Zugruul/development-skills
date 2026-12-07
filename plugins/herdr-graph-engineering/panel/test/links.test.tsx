@@ -1,6 +1,7 @@
 // Every link of the detail (a segment with `open`): underlined, an OSC 8 hyperlink,
 // bold + inverse under the mouse pointer (every piece of a wrapped link together),
-// a footer hint with the whole target, and a click or Ctrl+click opens it.
+// a footer hint with the whole target, and a click opens it. A Ctrl+click is Herdr's (its own link
+// click): the panel takes no intent from it, so one Ctrl+click never acts twice.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
@@ -54,9 +55,9 @@ test('linkUrl: a URL as it is, an absolute path as file://, a home path as none'
   assert.equal(linkUrl('~/notes.md'), '');
 });
 
-test('mouse: a plain click and a Ctrl+click (ctrl bit 16) are both clicks; shift and meta clicks are not', () => {
+test('mouse: a plain click is a click; a Ctrl+click (ctrl bit 16), shift and meta clicks are not', () => {
   assert.deepEqual(mouseIntents('\x1b[<0;5;3M', 1), [{type: 'click', line: 2, col: 3}]);
-  assert.deepEqual(mouseIntents('\x1b[<16;5;3M', 1), [{type: 'click', line: 2, col: 3}]);
+  assert.deepEqual(mouseIntents('\x1b[<16;5;3M', 1), [], 'a Ctrl+click is left to Herdr, which opens pane links on it');
   assert.deepEqual(mouseIntents('\x1b[<16;5;3m', 1), [], 'a release is no click');
   assert.deepEqual(mouseIntents('\x1b[<4;5;3M\x1b[<8;5;3M', 1), []);
 });
@@ -71,6 +72,14 @@ test('a wrapped path is one link: each piece opens the whole path, and both show
   const frame = (app.lastFrame() ?? '').split('\n');
   assert.ok(frame.filter((l) => l.includes('\x1b[7m')).length >= 2, 'both lines inverse');
   app.unmount();
+});
+
+test('a pane mentioned in text gets a [go to] button that opens herdr-pane:<id>', () => {
+  const segs = linkSegs('asked in wKH:p2, see `w1:p3`; not wKH:p2x or a/w1:p2');
+  assert.deepEqual(segs.filter((s) => s.open).map((s) => [s.text, s.open]), [[' [go to]', 'herdr-pane:wKH:p2'], [' [go to]', 'herdr-pane:w1:p3']]);
+  assert.match(segs.map((s) => s.text).join(''), /asked in wKH:p2 \[go to\], see w1:p3 \[go to\];/);
+  const md = renderMarkdown('The impl agent waits in wKH:p2.', 80, {dir: '/work'}).lines.flat();
+  assert.deepEqual(md.filter((s) => s.open).map((s) => s.open), ['herdr-pane:wKH:p2']);
 });
 
 test('each link kind carries its target: markdown link, bare URL, absolute path, history line, node report', () => {
@@ -89,7 +98,7 @@ test('each link kind carries its target: markdown link, bare URL, absolute path,
 });
 
 test('linkHint: the whole target, also of a cut path; none without a link', () => {
-  assert.equal(linkHint(LONG), `click or Ctrl+click opens ${LONG}`);
+  assert.equal(linkHint(LONG), `click opens ${LONG}`);
   assert.equal(linkHint(null), '');
 });
 
@@ -109,7 +118,7 @@ function ctxFor(state: PanelState): Context {
     detail: view && d ? {total: view.lines.length, rows: d.height - 4} : NO_EXTENT, popup: NO_EXTENT, layout, columns: 100, report: doc, headings: []};
 }
 
-test('update: hover on a report link sets hoverLink and the pointer; off it clears; a click and a Ctrl+click open it', () => {
+test('update: hover on a report link sets hoverLink and the pointer; off it clears; a click opens it, a Ctrl+click does nothing', () => {
   const state: PanelState = {...INITIAL, cursorId: `L${laneKey(withRefs)}`, mode: 'detail', tab: 'report'};
   const ctx = ctxFor(state);
   const d = ctx.layout.detail;
@@ -123,7 +132,8 @@ test('update: hover on a report link sets hoverLink and the pointer; off it clea
   assert.equal(on.pointer, 'pointer');
   assert.equal(update(on, {type: 'hover', line, col: col + 1}, ctx)[0], on, 'the same link: no new state');
   assert.equal(update(on, {type: 'hover', line: d.top + 3 + 2, col: d.left}, ctx)[0].hoverLink, null);
-  for (const chunk of ['\x1b[<0;1;1M', '\x1b[<16;1;1M']) {
+  assert.deepEqual(mouseIntents('\x1b[<16;1;1M', 1, 1), [], 'a Ctrl+click: no intent');
+    for (const chunk of ['\x1b[<0;1;1M']) {
     const [click] = mouseIntents(chunk, 1, 1).map((i) => (i.type === 'click' ? {...i, line, col} : i));
     assert.ok(click);
     assert.deepEqual(update(state, click, ctx)[1], {type: 'openUrl', url: URL});
@@ -141,7 +151,7 @@ test('linkUrl: a path with # ? % and spaces is escaped, and the URL decodes to t
   }
 });
 
-test('a PR number opens on one click, plain or Ctrl, on a selected and an unselected row; the rest of the row only selects', () => {
+test('a PR number opens on one plain click (a Ctrl+click does nothing), on a selected and an unselected row; the rest of the row only selects', () => {
   const width = 60;
   const rows = buildRows(FIXTURE, {width, flipped: new Set(), allClosed: false, filter: ''});
   const ctx: Context = {rows, lanes: new Map(FIXTURE.lanes.map((l) => [laneKey(l), l])), listHeight: rows.length,
@@ -153,7 +163,8 @@ test('a PR number opens on one click, plain or Ctrl, on a selected and an unsele
   assert.notEqual(unselected.cursorId, pr.id);
   const selected: PanelState = {...INITIAL, cursorId: pr.id};
   for (const state of [unselected, selected]) {
-    for (const chunk of ['\x1b[<0;7;1M', '\x1b[<16;7;1M']) {
+    assert.deepEqual(mouseIntents('\x1b[<16;7;1M', 1, 1), [], 'a Ctrl+click: no intent');
+    for (const chunk of ['\x1b[<0;7;1M']) {
       const [click] = mouseIntents(chunk, 1, 1).map((i) => (i.type === 'click' ? {...i, line} : i));
       assert.ok(click && click.type === 'click');
       assert.equal(click.col, 6, 'the first column of the number');
@@ -166,7 +177,7 @@ test('a PR number opens on one click, plain or Ctrl, on a selected and an unsele
   assert.equal(next.cursorId, pr.id);
 });
 
-test('the rounds popup link: a click and a Ctrl+click open the lane history, also scrolled; hover shows its style', () => {
+test('the rounds popup link: a click (not a Ctrl+click) opens the lane history, also scrolled; hover shows its style', () => {
   const lane = FIXTURE.lanes.find((l) => l.lane_file && roundsPopup(l, FIXTURE.now, 0, 60).lines.some((x) => x.some((s) => s.open))) as Lane;
   assert.ok(lane, 'a fixture lane with a lane file');
   const columns = 100;
@@ -184,7 +195,8 @@ test('the rounds popup link: a click and a Ctrl+click open the lane history, als
     assert.ok(box);
     const line = box.top + 2 + (at - scroll);
     const col = box.textLeft + 1;
-    for (const chunk of ['\x1b[<0;1;1M', '\x1b[<16;1;1M']) {
+    assert.deepEqual(mouseIntents('\x1b[<16;1;1M', 1, 1), [], 'a Ctrl+click: no intent');
+    for (const chunk of ['\x1b[<0;1;1M']) {
       const [click] = mouseIntents(chunk, 1, 1).map((i) => (i.type === 'click' ? {...i, line, col} : i));
       assert.ok(click);
       assert.deepEqual(update(state, click, ctx)[1], {type: 'openUrl', url: lane.lane_file}, `rows ${rows}`);

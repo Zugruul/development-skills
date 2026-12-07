@@ -10,7 +10,7 @@
 
 import {duration, fit, seconds} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
-import {viewSwitch, checkTone, ciVerdict, loopNote, OLD_ENGINE, PHASES, roundMark, STATUS_MARK, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
+import {viewSwitch, checkTone, ciVerdict, loopNote, OLD_ENGINE, PHASES, roundMark, STATUS_MARK, waitingText, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
 import {SECTION_COLOR} from './tones.js';
 import type {FlowCheck, Lane, Section, StateSpan} from './types.js';
 
@@ -139,6 +139,8 @@ function build(lane: Lane, f: FlowModel, now: string, width: number, cursor: num
   head.push([seg(fit(left, Math.max(1, width - 11)), SECTION_COLOR[lane.section], true), seg(' '.repeat(Math.max(1, width - Math.min(left.length, width - 11) - 10))), ...sw]);
   head.push([seg(fit(`▶ now ${f.now}`, width), 'amber')]);
   head.push([seg(fit(`▷ next ${f.next}`, width), 'blue')]);
+  const waiting = waitingText(lane);
+  if (waiting) head.push([seg(fit(waiting, width), 'amber')]);
   if (f.old) head.push(...fitSegs([seg(`${OLD_ENGINE} · no loop counts, no post-PR steps`, 'amber')], width));
 
   const rows: Row[] = [];
