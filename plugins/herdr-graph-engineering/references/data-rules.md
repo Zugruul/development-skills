@@ -12,8 +12,8 @@ The data rules of a computer say which agent profiles may handle protected data,
 
 - It is per user and per computer. It is never in a repository and never committed.
 - Claude Code, Codex and OpenCode run the same bash script, so all three read the same answer.
-- The only override is `XDG_CONFIG_HOME`, as for the other user files of the plugin. There is no other path and no other variable.
-- A client started with another `XDG_CONFIG_HOME` reads another rule file.
+- The rule file follows `XDG_CONFIG_HOME`, and `HOME` when `XDG_CONFIG_HOME` is not set, as for the other user files of the plugin. There is no other path and no other variable.
+- A client started with another `XDG_CONFIG_HOME`, or another `HOME`, reads another rule file.
 
 ```yaml
 version: 1
@@ -126,14 +126,16 @@ data-rules.sh hash --read TEXT
 
 | Command | Prints | Exit |
 | --- | --- | --- |
-| `status` | `STATE`, `FILE`, `REASON`, `ANSWER`, `ORCHESTRATOR`, `CONFIRMED`, one `PROFILE` line each, one `MARK` line each, one `DECLARED` line each, `WARNING` lines, `NEXT` (what to do in `missing` and `unconfirmed`). In `missing` and `unconfirmed`, a `PROFILE` line ends `in the file: not allowed until the rules are confirmed`, and a `DECLARED` line ends `(not in force until the rules are confirmed)`. In `unconfirmed`, `ANSWER` and `ORCHESTRATOR` end `(in the file: not in force until the rules are confirmed)`, and `CONFIRMED` ends `(for other content: the rules changed since)`. `--json`: the same as one JSON object; each profile and each declaration has `allowed` (`true` only for a profile with a known verify check in `protected`, and for a complete declaration in `none` or `protected`) | 0, or 3 for `missing` and `unconfirmed` |
+| `status` | `STATE`, `FILE`, `REASON`, `ANSWER`, `ORCHESTRATOR`, `CONFIRMED`, one `PROFILE` line each, one `MARK` line each, one `DECLARED` line each, `WARNING` lines, `NEXT` (what to do in `missing` and `unconfirmed`). In `missing` and `unconfirmed`, a `PROFILE` line ends `in the file: not allowed until the rules are confirmed`, and a `DECLARED` line ends `(not in force until the rules are confirmed)`. In `unconfirmed`, `ANSWER` and `ORCHESTRATOR` end `(in the file: not in force until the rules are confirmed)`, and `CONFIRMED` ends `(for other content: the rules changed since)` when `confirmed.hash` is for other content, or `(not confirmed: the file has no confirmed.hash)` when there is no `confirmed.hash`. `NEXT` says `The data rules changed. Confirm them again.` or, with no `confirmed.hash`, `The data rules were never confirmed. Confirm them.`. `--json`: the same as one JSON object; each profile and each declaration has `allowed` (`true` only for a profile with a known verify check in `protected`, and for a complete declaration in `none` or `protected`), and `reason_code` is `never` (no `confirmed.hash`) or `changed` (a hash of other content) in `unconfirmed`, else `null` | 0, or 3 for `missing` and `unconfirmed` |
 | `profiles` | the profiles of the file, one `PROFILE` line each, in the words of `status` | 0, or 3 when the file is missing or invalid |
 | `profiles --detect` | the agent profiles found on this computer (next section) | 0 |
 | `check --profile P --tags T` | `ALLOWED P: ...` or `DENIED P: <reason>`. `T` is a list of `phi`, `pii`, `baa`, or `none` | 0 allowed, 6 denied, 2 for an unknown tag or a list that gives no tag (for example `,`) |
-| `check --source NAME` | `MARK source NAME <tags or none>`. `slug/instance` adds the mark of `slug` | 0, or 2 when `NAME` is not lower-case letters, digits and `. _ / -` (the form of the file's names) |
-| `check --vendor NAME` | `MARK vendor NAME <tags or none>` | 0, or 2 for a bad `NAME`, as for `--source` |
+| `check --source NAME` | `MARK source NAME <tags or none>`. A name adds the marks of every name it is under: `a/b/c` adds the marks of `a` and `a/b` | 0, or 2 when `NAME` is not lower-case letters, digits and `. _ / -` (the form of the file's names) |
+| `check --vendor NAME` | `MARK vendor NAME <tags or none>`. A name adds the marks of every name it is under, as for `--source` | 0, or 2 for a bad `NAME`, as for `--source` |
 | `check --declared KIND --key K --read TEXT` | `DECLARED ...` or `UNDECLARED SOURCE/PROBE/RELEASE K: <reason>` | 0 declared, 6 undeclared |
 | `hash --read TEXT` | the hex SHA-256 of `TEXT`. `hash` with no `--read` is a usage error: no command prints the file hash | 0, or 2 with no `--read` |
+
+`check` answers one question per call. A flag given twice, the flags of two questions (`--profile`/`--tags`, `--source`, `--vendor`, `--declared`/`--key`/`--read`), or `--tags`, `--key` or `--read` without its question, exits 2 and prints no `ALLOWED`, `MARK` or `DECLARED` line.
 
 `status` warns when the file mode is not 600.
 
@@ -173,4 +175,4 @@ The plan builds the data rules in small pull requests:
 6. **Tool guard and leak guards.**
 7. **(Later) repository marks**, which can only add.
 
-The rule file follows `XDG_CONFIG_HOME`. So the engine (phase 3) starts agents with the engine's own `XDG_CONFIG_HOME`, and the tool guard (phase 2) reads the rule file of the engine's `XDG_CONFIG_HOME`, not the one of the calling process.
+The rule file follows `XDG_CONFIG_HOME`, and `HOME` when `XDG_CONFIG_HOME` is not set. So the engine (phase 3) starts agents with the engine's own `XDG_CONFIG_HOME` and `HOME`, and the tool guard (phase 2) reads the rule file of the engine's `XDG_CONFIG_HOME` and `HOME`, not the one of the calling process.

@@ -18,8 +18,9 @@
 #       ALLOWED P: ... (exit 0) when P may handle every tag of T (phi, pii, baa; "none" or "" for
 #       work with no mark), else DENIED P: <reason> (exit 6)
 #   data-rules.sh check --source NAME | --vendor NAME
-#       MARK source|vendor NAME <tags|none>: the mark in force. A source slug/instance adds the
-#       mark of its slug.
+#       MARK source|vendor NAME <tags|none>: the mark in force. A name adds the marks of every name
+#       it is under (a/b/c: a, a/b and a/b/c), for sources and vendors. One question per check: a
+#       repeated flag or the flags of two questions exit 2.
 #   data-rules.sh check --declared sources|probes|releases --key K --read TEXT
 #       DECLARED <kind> K ... (exit 0) when the confirmed rule file has an entry K whose content hash
 #       is the hash of TEXT (the command or read it was confirmed for), else UNDECLARED SOURCE|PROBE|
@@ -28,8 +29,10 @@
 #       the hex sha256 of TEXT, as a declaration stores it. No command prints the hash of the rule
 #       file: confirmed.hash is written only by the setup of a later phase (dr_content_hash).
 # The rule file is ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/data-rules.yaml (mode 600), per user and
-# per computer, never in a repository. The only override is XDG_CONFIG_HOME, as for the other user
-# files of the plugin: a client started with another XDG_CONFIG_HOME reads another rule file.
+# per computer, never in a repository. The rule file follows XDG_CONFIG_HOME, and HOME when
+# XDG_CONFIG_HOME is not set, as for the other user files of the plugin; there is no other path and
+# no other variable. A client started with another XDG_CONFIG_HOME, or another HOME, reads another
+# rule file.
 # Exit codes: 0 ok, 2 usage, 3 rules missing or unconfirmed (status, profiles), 6 denied or
 # undeclared (check).
 set -uo pipefail
@@ -106,7 +109,7 @@ else
     (to_entries[] | select(.value != null and (.value | type) != "object") | "declared.\(.key) is a map") end)
 end'
 
-# The status JSON of the rule file: jq with $state $reason $file $builtin $tags $checks, and the file
+# The status JSON of the rule file: jq with $state $reason $code $file $builtin $tags $checks, and the file
 # as input (null when it is missing or invalid).
 DR_STATUS_JQ='
 def order($t): [$tags[] | select(. as $x | $t | index($x))];
@@ -116,6 +119,7 @@ def okhash($k): (.[$k] // "") | type == "string" and test("^[0-9a-f]{64}$");
 | ($d.marks.sources // {}) as $fs | ($d.marks.vendors // {} | map_values(.tags // [])) as $fv
 | {
     state: $state, file: $file, reason: (if $reason == "" then null else $reason end),
+    reason_code: (if $code == "" then null else $code end),
     answer: $d.answer, orchestrator: (if $d then ($d.orchestrator // "blind") else null end),
     confirmed: (if $d.confirmed then {at: $d.confirmed.at, via: $d.confirmed.via} else null end),
     profiles: [($d.profiles // {}) | to_entries[] | {name: .key, kind: .value.kind,
@@ -146,11 +150,12 @@ def okhash($k): (.[$k] // "") | type == "string" and test("^[0-9a-f]{64}$");
 dr_content_hash() { printf "sha256:%s\n" "$(jq -S -c "del(.confirmed)" <<<"$1" | dr_sha)"; }
 
 # dr_load: sets DR_STATE, DR_REASON, DR_DOC (the file as JSON, "null" when missing or invalid),
-# DR_HASH (the canonical content hash, "" when missing or invalid) and DR_MODE (ls mode letters)
+# DR_HASH (the canonical content hash, "" when missing or invalid), DR_MODE (ls mode letters) and
+# DR_REASON_CODE (in unconfirmed: never = no confirmed.hash, changed = a hash of other content; else "")
 dr_load() {
     local f problems stored
     f="$(dr_file)"
-    DR_DOC=null DR_HASH="" DR_MODE="" DR_REASON=""
+    DR_DOC=null DR_HASH="" DR_MODE="" DR_REASON="" DR_REASON_CODE=""
     if [ ! -f "$f" ]; then DR_STATE=missing DR_REASON="no rule file"; return 0; fi
     # shellcheck disable=SC2012  # the mode letters of one file; find has no portable form for them
     DR_MODE="$(ls -ln "$f" 2>/dev/null | cut -c1-10)"
@@ -163,14 +168,14 @@ dr_load() {
     fi
     DR_HASH="$(dr_content_hash "$DR_DOC")"
     stored="$(jq -r '.confirmed.hash // ""' <<<"$DR_DOC")"
-    if [ -z "$stored" ]; then DR_STATE=unconfirmed DR_REASON="the rules were never confirmed"
-    elif [ "$stored" != "$DR_HASH" ]; then DR_STATE=unconfirmed DR_REASON="the content is not the content that was confirmed"
+    if [ -z "$stored" ]; then DR_STATE=unconfirmed DR_REASON_CODE=never DR_REASON="the rules were never confirmed"
+    elif [ "$stored" != "$DR_HASH" ]; then DR_STATE=unconfirmed DR_REASON_CODE=changed DR_REASON="the content is not the content that was confirmed"
     else DR_STATE="$(jq -r '.answer' <<<"$DR_DOC")"
     fi
 }
 
 dr_status_json() {
-    jq -c --arg state "$DR_STATE" --arg reason "$DR_REASON" --arg file "$(dr_tilde "$(dr_file)")" \
+    jq -c --arg state "$DR_STATE" --arg reason "$DR_REASON" --arg code "$DR_REASON_CODE" --arg file "$(dr_tilde "$(dr_file)")" \
         --argjson builtin "$BUILTIN_VENDORS" --argjson tags "$DR_TAGS" --argjson checks "$DR_CHECKS" \
         "$DR_STATUS_JQ" <<<"$DR_DOC"
 }
@@ -199,7 +204,8 @@ cmd_status() {
             (.reason // empty | "REASON \(.)"),
             (if .state == "unconfirmed" then " (in the file: not in force until the rules are confirmed)" else "" end) as $nf
             | (.answer // empty | "ANSWER \(.)\($nf)"), (.orchestrator // empty | "ORCHESTRATOR \(.)\($nf)"),
-            (.confirmed // empty | "CONFIRMED \(.at // "?") via \(.via // "?")\(if $state == "unconfirmed" then " (for other content: the rules changed since)" else "" end)"),
+            .reason_code as $rc
+            | (.confirmed // empty | "CONFIRMED \(.at // "?") via \(.via // "?")\(if $rc == "never" then " (not confirmed: the file has no confirmed.hash)" elif $rc == "changed" then " (for other content: the rules changed since)" else "" end)"),
             ('"$DR_PROFILE_LINES_JQ"'),
             (.builtin_names as $bn | .marks | (.sources | to_entries[] | "MARK source \(.key) \(.value | join(","))\(if (.key as $k | $bn | index($k)) then " (built-in, until the rules are set)" else "" end)"),
                 (.vendors | to_entries[] | "MARK vendor \(.key) \(.value | join(","))\(if (.key as $k | $bn | index($k)) then " (built-in, until the rules are set)" else "" end)")),
@@ -207,6 +213,7 @@ cmd_status() {
                 else "DECLARED \(.kind) \(.key) reads \(.entry.reads)" end) + (if .allowed then "" else " (not in force until the rules are confirmed)" end)),
             (.warnings[] | "WARNING \(.)"),
             (if .state == "missing" then "NEXT Set the data rules for this computer. Until then, no ingest lane and no read of an outside vendor starts (references/data-rules.md)."
+             elif .reason_code == "never" then "NEXT The data rules were never confirmed. Confirm them."
              elif .state == "unconfirmed" then "NEXT The data rules changed. Confirm them again." else empty end)' <<<"$j"
     fi
     case "$DR_STATE" in none | protected) return 0 ;; *) return 3 ;; esac
@@ -224,7 +231,17 @@ dr_parse_tags() { # text -> the tags as a JSON list; exit 2 on an unknown tag or
 
 cmd_check() {
     local profile="" tags="" tagsset=0 source="" vendor="" dkind="" key="" read="" readset=0 j
+    local seen=" " modes=" " mode
     while [ $# -gt 0 ]; do
+        # one question per call: a repeated flag, or the flags of two modes, is a usage error (an
+        # answer to one question would drop the other with no word)
+        case "$1" in
+            --profile | --tags) mode=profile ;; --source) mode=source ;; --vendor) mode=vendor ;;
+            --declared | --key | --read) mode=declared ;; *) usage "$USAGE" ;;
+        esac
+        case "$seen" in *" $1 "*) usage "$USAGE (one question per check: $1 is given twice)" ;; esac
+        seen="$seen$1 "
+        case "$modes" in *" $mode "*) ;; *) modes="$modes$mode " ;; esac
         case "$1" in
             --profile) need_value "$1" $#; profile="$2"; shift 2 ;;
             --tags) need_value "$1" $#; tags="$2"; tagsset=1; shift 2 ;;
@@ -236,10 +253,14 @@ cmd_check() {
             *) usage "$USAGE" ;;
         esac
     done
+    case "$modes" in " " | " profile " | " source " | " vendor " | " declared ") ;;
+        *) usage "$USAGE (one question per check: --profile/--tags, --source, --vendor or --declared/--key/--read)" ;; esac
+    case "$seen" in *" --tags "*) case "$seen" in *" --profile "*) ;; *) usage "$USAGE" ;; esac ;; esac
+    case "$modes" in " declared ") case "$seen" in *" --declared "*) ;; *) usage "$USAGE" ;; esac ;; esac
     dr_load
     j="$(dr_status_json)" || die "could not build the status" 1
-    if [ -n "$profile" ]; then
-        [ "$tagsset" = 1 ] || usage "$USAGE"
+    if [ "$modes" = " profile " ]; then
+        [ -n "$profile" ] && [ "$tagsset" = 1 ] || usage "$USAGE"
         tags="$(dr_parse_tags "$tags")" || exit 2
         jq -r --arg p "$profile" --argjson want "$tags" '
             def need: ($want - (.profiles[] | select(.name == $p) | .may_handle));
@@ -253,24 +274,21 @@ cmd_check() {
             { IFS= read -r line; printf '%s\n' "$line"; case "$line" in ALLOWED*) exit 0 ;; *) exit 6 ;; esac; }
         return
     fi
-    if [ -n "$source" ] || [ -n "$vendor" ]; then
+    if [ "$modes" = " source " ] || [ "$modes" = " vendor " ]; then
         # a name not in the form of the file's names would get no mark: the open answer, so a usage error
         local n re='^[a-z0-9][a-z0-9._/-]*$'
-        for n in ${source:+"$source"} ${vendor:+"$vendor"}; do
-            [[ "$n" =~ $re ]] || usage "$USAGE (the name '$n' is not lower-case letters, digits and . _ / -)"
-        done
-        if [ -n "$source" ]; then
-            jq -r --arg n "$source" --argjson tags "$DR_TAGS" '(.marks.sources) as $m
-                | ([($n | split("/")[0]), $n] | unique | map($m[.] // []) | add) as $all
-                | [$tags[] | select(. as $x | $all | index($x))] as $t
-                | "MARK source \($n) \(if ($t | length) == 0 then "none" else $t | join(",") end)"' <<<"$j"
-        else
-            jq -r --arg n "$vendor" '(.marks.vendors[$n] // []) as $t
-                | "MARK vendor \($n) \(if ($t | length) == 0 then "none" else $t | join(",") end)"' <<<"$j"
-        fi
+        local kind=source
+        n="$source"; [ "$modes" = " source " ] || { kind=vendor n="$vendor"; }
+        [[ "$n" =~ $re ]] || usage "$USAGE (the name '$n' is not lower-case letters, digits and . _ / -)"
+        # a name adds the marks of every name it is under: for a/b/c, the marks of a, a/b and a/b/c
+        jq -r --arg k "$kind" --arg n "$n" --argjson tags "$DR_TAGS" '(.marks[$k + "s"]) as $m
+            | ($n | split("/")) as $p
+            | ([range(1; ($p | length) + 1) as $i | $p[:$i] | join("/") | $m[.] // []] | add // []) as $all
+            | [$tags[] | select(. as $x | $all | index($x))] as $t
+            | "MARK \($k) \($n) \(if ($t | length) == 0 then "none" else $t | join(",") end)"' <<<"$j"
         return 0
     fi
-    if [ -n "$dkind" ]; then
+    if [ "$modes" = " declared " ]; then
         case "$dkind" in sources | probes | releases) ;; *) usage "$USAGE" ;; esac
         [ -n "$key" ] && [ "$readset" = 1 ] || usage "$USAGE"
         local word h
