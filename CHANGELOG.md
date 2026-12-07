@@ -1053,6 +1053,12 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
+## monitors-datadog
+
+### v0.1.0 — 2026-12-07
+
+- feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
+
 ## monitors-extended
 
 ### v0.9.0 — 2026-12-07
