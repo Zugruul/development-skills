@@ -197,8 +197,9 @@ cmd_status() {
         jq -r --arg state "$DR_STATE" '
             "STATE \(.state)", "FILE \(.file)",
             (.reason // empty | "REASON \(.)"),
-            (.answer // empty | "ANSWER \(.)"), (.orchestrator // empty | "ORCHESTRATOR \(.)"),
-            (.confirmed // empty | "CONFIRMED \(.at // "?") via \(.via // "?")"),
+            (if .state == "unconfirmed" then " (in the file: not in force until the rules are confirmed)" else "" end) as $nf
+            | (.answer // empty | "ANSWER \(.)\($nf)"), (.orchestrator // empty | "ORCHESTRATOR \(.)\($nf)"),
+            (.confirmed // empty | "CONFIRMED \(.at // "?") via \(.via // "?")\(if $state == "unconfirmed" then " (for other content: the rules changed since)" else "" end)"),
             ('"$DR_PROFILE_LINES_JQ"'),
             (.builtin_names as $bn | .marks | (.sources | to_entries[] | "MARK source \(.key) \(.value | join(","))\(if (.key as $k | $bn | index($k)) then " (built-in, until the rules are set)" else "" end)"),
                 (.vendors | to_entries[] | "MARK vendor \(.key) \(.value | join(","))\(if (.key as $k | $bn | index($k)) then " (built-in, until the rules are set)" else "" end)")),
