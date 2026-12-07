@@ -8,6 +8,8 @@
 #                                               {file: P, size_min: BYTES, sha256: HEX}, {port: N | "host:port"},
 #                                               {process_gone: NAME | PID}, {cmd: C, shell: bash|powershell},
 #                                               {json: P, key: a.b, equals: V}. Paths are relative to D.
+#                                               A cmd or port condition has a time limit,
+#                                               HERDR_GRAPH_COND_TIMEOUT seconds (10): past it, NOT MET.
 #   step.sh open --what X [--dir D]             opens a URL, a file or a folder for the user (wslview,
 #                                               explorer.exe, open, xdg-open; HERDR_GRAPH_OPENER overrides),
 #                                               or starts a program line detached in D; prints OPENED X
@@ -22,6 +24,7 @@
 #                                               mermaid block
 #   step.sh run --repo R --lane L --node N      runs a command step (what gate.sh runs for it): cmd in
 #                                               the step folder with its shell, within its timeout
+#                                               (past it: STEP N: timed out after S s, exit 124)
 #   step.sh dir --repo R --lane L               the step folder: the lane's target input, else its
 #                                               checkout, else the repository
 #   step.sh tick --repo R --lane L              the engine's step work in a tick: a running wait step
@@ -94,9 +97,41 @@ shell_run() { # shell command: runs it, bash or powershell (pwsh, else powershel
     esac
 }
 
+# run_limited SECS CMD...: runs the command within SECS seconds. Past them its whole process group
+# is stopped (TERM, then KILL after 1 s) and the exit is 124. Portable: it needs no timeout command
+# (a stock macOS has none). The command runs in a process group of its own (set -m), so a shell
+# line stops with every process it started.
+run_limited() {
+    local to="$1"
+    shift
+    (
+        set -m
+        "$@" &
+        pid=$! i=0 lim=$((to * 10))
+        while kill -0 "$pid" 2>/dev/null; do
+            if [ "$i" -ge "$lim" ]; then
+                kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+                sleep 1
+                kill -KILL -- "-$pid" 2>/dev/null
+                wait "$pid" 2>/dev/null
+                exit 124
+            fi
+            sleep 0.1
+            i=$((i + 1))
+        done
+        wait "$pid"
+    )
+}
+
+# the time limit of one condition (cmd, port): a condition runs inside the engine tick, so it must be quick
+cond_limit() {
+    case "${HERDR_GRAPH_COND_TIMEOUT:-}" in "" | *[!0-9]* | 0) echo 10 ;; *) echo "$HERDR_GRAPH_COND_TIMEOUT" ;; esac
+}
+
 # cond_check COND-JSON DIR -> exit 0 met; prints MET/NOT MET with what
 cond_check() {
-    local c="$1" d="$2" p v k e host port pid name sh
+    local c="$1" d="$2" p v k e host port pid name short sh lim
+    lim="$(cond_limit)"
     cd "$d" 2>/dev/null || { echo "NOT MET folder $d does not exist"; return 1; }
     if p="$(jq -er '.file // empty' <<<"$c")"; then
         [ -f "$p" ] || { echo "NOT MET file $p does not exist"; return 1; }
@@ -117,15 +152,26 @@ cond_check() {
     elif v="$(jq -er '.port // empty | tostring' <<<"$c")"; then
         host=127.0.0.1 port="$v"
         case "$v" in *:*) host="${v%:*}" port="${v##*:}" ;; esac
-        if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then echo "MET port $host:$port answers"; return 0; fi
+        # shellcheck disable=SC2016  # $1 and $2 are the inner shell's
+        run_limited "$lim" bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$host" "$port" 2>/dev/null </dev/null
+        case $? in
+            0) echo "MET port $host:$port answers"; return 0 ;;
+            124) echo "NOT MET port $host:$port took more than $lim s to answer"; return 1 ;;
+        esac
         echo "NOT MET port $host:$port does not answer"; return 1
     elif v="$(jq -er '.process_gone // empty | tostring' <<<"$c")"; then
         case "$v" in
             *[!0-9]*) name="$v"
+                # the system keeps a process name cut to 15 characters (Linux comm) or 16 (macOS
+                # p_comm), and pgrep -x matches nothing for a longer pattern: match the cut name
+                short="$name"
+                if [ "$(uname -s)" = Darwin ]; then short="${name:0:16}"; else short="${name:0:15}"; fi
                 # shellcheck disable=SC2009  # no pgrep here: ps is the fallback
                 if command -v pgrep >/dev/null 2>&1; then
-                    pgrep -x "$name" >/dev/null 2>&1 && { echo "NOT MET process $name runs"; return 1; }
-                elif ps -A -o comm= 2>/dev/null | grep -qx "$name"; then echo "NOT MET process $name runs"; return 1; fi
+                    pgrep -x "$short" >/dev/null 2>&1 && { echo "NOT MET process $name runs"; return 1; }
+                elif ps -A -o comm= 2>/dev/null | awk -v a="$name" -v b="$short" '{ sub(/.*\//, "") } $0 == a || $0 == b { f = 1 } END { exit !f }'; then
+                    echo "NOT MET process $name runs"; return 1
+                fi
                 echo "MET process $name is gone"; return 0 ;;
             *) pid="$v"
                 kill -0 "$pid" 2>/dev/null && { echo "NOT MET process $pid runs"; return 1; }
@@ -133,7 +179,11 @@ cond_check() {
         esac
     elif v="$(jq -er '.cmd // empty' <<<"$c")"; then
         sh="$(jq -r '.shell // "bash"' <<<"$c")"
-        if shell_run "$sh" "$v" >/dev/null 2>&1 </dev/null; then echo "MET command exits 0: $v"; return 0; fi
+        run_limited "$lim" shell_run "$sh" "$v" >/dev/null 2>&1 </dev/null
+        case $? in
+            0) echo "MET command exits 0: $v"; return 0 ;;
+            124) echo "NOT MET command took more than $lim s: $v"; return 1 ;;
+        esac
         echo "NOT MET command fails: $v"; return 1
     fi
     echo "NOT MET unknown condition: $c"; return 1
@@ -250,11 +300,11 @@ run)
     cd "$d" || die "no such folder: $d" 1
     c="$(jq -r '.cmd' <<<"$g")" sh="$(jq -r '.shell // "bash"' <<<"$g")" to="$(jq -r '.timeout // ""' <<<"$g")"
     printf 'STEP %s: %s (%s, in %s)\n' "$node" "$c" "$sh" "$d"
-    if [ -n "$to" ] && command -v timeout >/dev/null 2>&1; then
-        export -f shell_run
-        # shellcheck disable=SC2016  # $1 and $2 are the inner shell's
-        timeout "$to" bash -c 'shell_run "$1" "$2"' _ "$sh" "$c"
-    else shell_run "$sh" "$c"; fi ;;
+    [ -n "$to" ] || { shell_run "$sh" "$c"; exit $?; }
+    run_limited "$to" shell_run "$sh" "$c"
+    rc=$?
+    [ "$rc" -ne 124 ] || printf 'STEP %s: timed out after %s s\n' "$node" "$to"
+    exit "$rc" ;;
 tick)
     [ -n "$repo" ] && [ -n "$lane" ] || usage "$USAGE"
     repo="$(cd "$repo" && pwd)" || die "no such directory: $repo" 2

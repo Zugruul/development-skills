@@ -488,7 +488,7 @@ view_build() {
             | [$nodes[] | select(.status == "running" and (.live == "working" or .background
                 or (.gate != null and (.gate.finished | not) and ((.drift.kind // "") | IN("gate-stalled", "gate-lost") | not))))] as $working
             | [$nodes[] | select(.status == "running" or .status == "blocked")
-                | "\(.node)" + (if .agent != "" then " (\(.agent), \(if .live == "" then "not live" else .live end))" elif .gate != null then " (gate)" else "" end)] as $waits
+                | "\(.node)" + (if .agent != "" then " (\(.agent), \(if .live == "" then "not live" else .live end))" elif .gate != null then (if (.mode // "") == "command" then " (command)" else " (gate)" end) else "" end)] as $waits
             | if $worst.back < $stuck_rounds and ($age < $stuck_age or ($working | length) > 0) then ""
               else "stuck: \($worst.back) round\(if $worst.back == 1 then "" else "s" end)"
                    + (if $age >= $stuck_age then ", \($age | dur) in flight" else "" end)
@@ -575,8 +575,9 @@ view_build() {
                         stopped: (if $lp.stop != null and any(($l.questions // [])[]; .answer == null and .kind == "retry-limit" and (.node // "") == $n)
                                   then $lp.stop else null end)}] end) as $loops
               | ($s.agent // "") as $ag | $live[$ag] as $a | ($l.livecache[$ag] // null) as $c
-              # a gate run started by gate.sh: its heartbeat, while the node is recorded running
-              | (if ($g.gate // "") != "" and $s.status == "running" then ($l.gates[$n] // null) else null end) as $gt
+              # a gate run started by gate.sh (a gate node, or a command step that gate.sh runs the same
+              # way): its heartbeat, while the node is recorded running
+              | (if (($g.gate // "") != "" or ($g.run // "") == "command") and $s.status == "running" then ($l.gates[$n] // null) else null end) as $gt
               | (if $s.agent and ($a.status // "") == "blocked" then "blocked"
                  elif IN($n; $afknodes[]) then "running" else $s.status end) as $st
               # a hook claim counts only for the run it was made in
