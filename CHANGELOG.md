@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.109.0 — 2026-12-07
+
+- feat: plugin-health charts the real tick time from ticktime.jsonl (#866) (`2d2f1d53`)
+
 ### v0.108.0 — 2026-12-07
 
 - feat(herdr-graph-engineering): feeder shells for monitor streams (#865) (`ae1e98d0`)
@@ -1050,6 +1054,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
 ## monitors-extended
+
+### v0.9.0 — 2026-12-07
+
+- feat: plugin-health charts the real tick time from ticktime.jsonl (#866) (`2d2f1d53`)
 
 ### v0.8.0 — 2026-12-07
 
