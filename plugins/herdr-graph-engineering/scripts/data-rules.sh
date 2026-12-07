@@ -28,7 +28,8 @@
 #       the hex sha256 of TEXT, as a declaration stores it. No command prints the hash of the rule
 #       file: confirmed.hash is written only by the setup of a later phase (dr_content_hash).
 # The rule file is ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/data-rules.yaml (mode 600), per user and
-# per computer, never in a repository. There is no other path and no environment override.
+# per computer, never in a repository. The only override is XDG_CONFIG_HOME, as for the other user
+# files of the plugin: a client started with another XDG_CONFIG_HOME reads another rule file.
 # Exit codes: 0 ok, 2 usage, 3 rules missing or unconfirmed (status, profiles), 6 denied or
 # undeclared (check).
 set -uo pipefail

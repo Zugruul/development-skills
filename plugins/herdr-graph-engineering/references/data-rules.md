@@ -12,7 +12,8 @@ The data rules of a computer say which agent profiles may handle protected data,
 
 - It is per user and per computer. It is never in a repository and never committed.
 - Claude Code, Codex and OpenCode run the same bash script, so all three read the same answer.
-- There is no other path and no environment override.
+- The only override is `XDG_CONFIG_HOME`, as for the other user files of the plugin. There is no other path and no other variable.
+- A client started with another `XDG_CONFIG_HOME` reads another rule file.
 
 ```yaml
 version: 1
@@ -171,3 +172,5 @@ The plan builds the data rules in small pull requests:
 5. **Monitor marks.** Vendor match in probes and feeders, numbers releases with fixed labels.
 6. **Tool guard and leak guards.**
 7. **(Later) repository marks**, which can only add.
+
+The rule file follows `XDG_CONFIG_HOME`. So the engine (phase 3) starts agents with the engine's own `XDG_CONFIG_HOME`, and the tool guard (phase 2) reads the rule file of the engine's `XDG_CONFIG_HOME`, not the one of the calling process.
