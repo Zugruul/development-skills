@@ -38,7 +38,7 @@ LANE_STATES="queued planning working reviewing landable merged done closed monit
 #   shown            the state a reader shows
 STATE_JQ='
     def deps($n): .graph[$n].needs // [];
-    def isplan($n): . as $l | ($n | test("^(re)?plan($|-)")) or $l.graph[$n].agent == "planner"
+    def isplan($n): . as $l | ($n | test("^(re)?plan($|-)")) or ($l.graph[$n].agent | IN("planner", "task-surveyor"))
         or (($l.graph[$n].agent == "reviewer" or $l.graph[$n].human != null)
             and ($l | deps($n) | length) > 0 and all($l | deps($n)[]; . as $d | $l | isplan($d)));
     def isreview($n): ((.graph[$n].agent // "") | IN("reviewer", "pr-reviewer"))

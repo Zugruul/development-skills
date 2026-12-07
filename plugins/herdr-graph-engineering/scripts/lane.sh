@@ -57,6 +57,10 @@
 #                                                 urls, head, pr, summary, at}, also kept in .nodes[N].posts (the earlier rounds,
 #                                                 whose threads the next round replies in). N must be a post step
 #   lane.sh step --lane L --node N --name S --result pass|fail [--ref X]   a step of a node done; it stays running
+#   lane.sh graph --lane L --file GRAPH.yaml        a task lane's written graph (references/steps.md): its step nodes
+#                                                 go between approve and verify (verify needs the last ones, a verify fail
+#                                                 retries the first); prints GRAPH <lane> <n> steps; refused (6) with its
+#                                                 problems, or once a step started
 #   lane.sh checked --lane L --node N --result pass|fail [--text WHAT]   the check of a step node (references/steps.md)
 #                                                 for its run: pass lets the nodes that need it start; fail fails it (its retry runs)
 #   lane.sh reject --lane L --node N --ref R --text WHY      a claimed result that did not hold: never reported again
@@ -258,7 +262,7 @@ cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
-goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0
+goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile=""
 review="" urls="[]"
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
 to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
@@ -325,6 +329,7 @@ while [ $# -gt 0 ]; do
             options="$(jq -cn --argjson o "$options" --arg v "$2" '$o + [$v]')"; shift 2 ;;
         --purpose) need_value "$1" $#; purpose="$2"; shift 2 ;;
         --path) need_value "$1" $#; path="$2"; shift 2 ;;
+        --file) need_value "$1" $#; gfile="$2"; shift 2 ;;
         --undo) undo=1; shift ;;
         --after-merge) after_merge=true; shift ;;
         --queued) queued=1; shift ;;
@@ -1039,6 +1044,51 @@ step)
     yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
     update '.nodes[$n].steps = ((.nodes[$n].steps // []) + [{name: $s, result: $r, ref: $ref, at: $now}])' \
         "$node step $name $result${ref:+ $ref}" --arg n "$node" --arg s "$name" --arg r "$result" --arg ref "$ref" ;;
+graph)
+    # a task lane's written graph (references/steps.md): the survey's step nodes go between approve
+    # and verify. Only step nodes, checked like a pattern; no fixed node's name; a browser step only
+    # on a local URL. A graph whose steps (or verify, report) started is not replaced.
+    need_lane
+    [ -n "$gfile" ] || usage "lane.sh graph --lane L --file GRAPH.yaml"
+    [ -f "$gfile" ] || die "NO FILE: --file $gfile" 2
+    lj="$(read_json "$file")" || die "could not read lane $lane" 1
+    jq -e '(.graph.approve.human // null) != null and (.graph.verify // null) != null' >/dev/null <<<"$lj" ||
+        die "NOT A TASK GRAPH: lane $lane has no approve (human) and verify nodes to put steps between" 6
+    gjson="$(yq -o=json '.' "$gfile" 2>/dev/null)" || gjson=""
+    jq -e '(.nodes | type) == "object"' >/dev/null 2>&1 <<<"$gjson" || die "PROBLEM: $gfile is no YAML map with nodes" 6
+    gpat="$(jq -c --argjson l "$lj" '{when: "A task lane'"'"'s written graph.", inputs: (["idea"] + ($l.inputs // {} | keys) | unique), nodes: .nodes, done: ["report"]}' <<<"$gjson")"
+    problems="$(jq -r --argjson l "$lj" '
+        ([$l.graph | to_entries[] | select(.value.written != true) | .key]) as $fixed
+        | (.nodes | to_entries[] | .key as $n | .value
+            | (if (type == "object" and (has("run") or has("preset"))) then empty else "node \($n): a written graph has only step nodes (run or preset)" end),
+              (if ($fixed | index($n)) != null then "step \($n) has the name of a fixed node" else empty end),
+              (if type == "object" and .run == "agent" and (.role // "") == "browser-validator"
+                  and ([(.brief // "") | scan("https?://[^/\\s\"]+")] | any(test("^https?://(localhost|127\\.[0-9.]+|\\[::1\\])(:[0-9]+)?$") | not))
+               then "step \($n): a browser step checks only a local URL (localhost, 127.0.0.1, ::1)" else empty end))' <<<"$gjson")"
+    problems="$(printf '%s\n%s\n' "$problems" "$(pattern_problems "$gpat" "$repo")" | sed '/^$/d')"
+    [ -z "$problems" ] || die "$(printf '%s\n' "$problems" | sed 's/^/PROBLEM: /')" 6
+    started="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.written == true or .key == "verify" or .key == "report") | .key
+        | select(($l.nodes[.].status // "waiting") != "waiting") | "step \(.) is \($l.nodes[.].status)"][0] // ""' <<<"$lj")"
+    [ -z "$started" ] || die "NOT REPLACED: $started; the written graph changes only before its steps start" 6
+    count="$(jq '.nodes | length' <<<"$gjson")"
+    update "$STEP_NORM_JQ"'
+        ((.inputs // {}) + {idea: .idea, gate: (.gate // "")}) as $vals
+        | def fill: if type == "string" then reduce ($vals | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; ($e.value | tostring))) else . end;
+        ([.graph | to_entries[] | select(.value.written == true) | .key]) as $old
+        | [.graph | to_entries[] | select(.value.written != true)] as $fixed
+        | ($fixed | map(.key) | index("approve")) as $ai
+        | [$g.nodes | to_entries[] | .value |= (walk(fill) | step_norm | . + {written: true}
+            | if ((.needs // []) | length) == 0 then .needs = ["approve"] else . end)] as $w
+        | ($w | map(.key)) as $wk
+        | [$wk[] | . as $k | select(all($w[]; ((.value.needs // []) | index($k)) == null))] as $sinks
+        | .graph = ($fixed[0:($ai + 1)] + $w + $fixed[($ai + 1):] | from_entries)
+        | .graph.verify.needs = (if ($sinks | length) > 0 then $sinks else ["approve"] end)
+        | (if ($wk | length) > 0 then .graph.verify.retry = {to: $wk[0], on: "fail", max: 2} else del(.graph.verify.retry) end)
+        | .nodes = ((.nodes | with_entries(select(.key as $k | $old | index($k) | not)))
+            + ($wk | map({(.): {status: "waiting", retries: 0}}) | add // {}))' \
+        "graph written: $count steps from $gfile" --argjson g "$gjson"
+    printf 'GRAPH %s %s steps\n' "$lane" "$count" ;;
+
 checked)
     # the check of a step node (references/steps.md), recorded for its run: pass lets the nodes that
     # need it start (ready.sh); fail fails the step, so its retry edge runs (engine.sh fail_route)

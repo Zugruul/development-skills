@@ -36,7 +36,7 @@ good="$(spat good '  stop-server:
     retry: { to: download-models, max: 2 }
   fix-config:
     run: agent
-    role: task-doer
+    role: step-agent
     access: write
     brief: "Fix the config: {idea}"
     needs: [download-models]
@@ -104,7 +104,7 @@ check "an unknown role of an agent step is refused" "unknown role: nobody" "$(sc
 echo "== step: the lane graph at lane start =="
 ss lane new --repo "$S_REPO" --lane st --pattern-file "$good" --idea "set up trellis" >/dev/null 2>&1
 SL="$(ss lane show --repo "$S_REPO" --lane st --json)"
-check "a run: agent step is an agent node with its role" "agent task-doer write" "$(jq -r '.graph["fix-config"] | "\(.run) \(.agent) \(.access)"' <<<"$SL")"
+check "a run: agent step is an agent node with its role" "agent step-agent write" "$(jq -r '.graph["fix-config"] | "\(.run) \(.agent) \(.access)"' <<<"$SL")"
 check "its brief is filled" "Fix the config: set up trellis" "$(jq -r '.graph["fix-config"].brief' <<<"$SL")"
 check "a run: agent step without role runs step-agent" "step-agent" "$(ss lane new --repo "$S_REPO" --lane st2 --pattern-file "$(spat noroles '  a:
     run: agent
@@ -128,7 +128,7 @@ ss lane node --repo "$S_REPO" --lane st --node download-models --status "done" -
 check_absent "a step whose check is not evaluated yet does not satisfy its next node" "READY fix-config" "$(ss ready --repo "$S_REPO" --lane st)"
 out="$(ss lane checked --repo "$S_REPO" --lane st --node download-models --result pass --text "trellis is ready" 2>&1)"
 check "lane.sh checked records a met check" "CHECKED st download-models pass" "$out"
-check "then the next node is ready" "READY fix-config agent task-doer" "$(ss ready --repo "$S_REPO" --lane st)"
+check "then the next node is ready" "READY fix-config agent step-agent" "$(ss ready --repo "$S_REPO" --lane st)"
 check "the check is kept on the node with its run" "pass trellis is ready yes" "$(ss lane show --repo "$S_REPO" --lane st --json | jq -r '.nodes["download-models"] | "\(.check.result) \(.check.text) \(if .check.run == .run then "yes" else "no" end)"')"
 ss lane node --repo "$S_REPO" --lane st --node probe --status running >/dev/null
 ss lane node --repo "$S_REPO" --lane st --node probe --status "done" --result pass >/dev/null

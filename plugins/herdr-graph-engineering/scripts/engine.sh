@@ -100,7 +100,7 @@
 #       a ready human node is DO <lane> second-opinion while AFK and auto-merge are on (M3), else
 #       DO <lane> ask <node>: <question>. A running node whose agent finished with a RESULT line
 #       (pass, changes, fail) is recorded by the tick when it is an investigator's, planner's,
-#       task-doer's or task-checker's pass and its report file exists (DID <lane> recorded <node>
+#       task-checker's, task-reporter's or step-agent's pass and its report file exists (DID <lane> recorded <node>
 #       pass <report>; the report check then moves the lane to DONE). An implementer's pass
 #       "<commit> <pull request url>" is recorded too when its evidence holds: the commit is the checkout's HEAD and origin/<branch>, the checkout
 #       is clean, and the URL is the lane's pull request (or, with none yet, a cached one of the lane
@@ -119,7 +119,7 @@
 #       does not. The engine never stops for a lane: each open lane's step runs in a subshell (an
 #       error ends only that step) for at most HERDR_GRAPH_LANE_BUDGET seconds (45, and never past the tick budget); past it the step
 #       and what it started are stopped, DO <lane> look says why, and the next lanes go on. On DONE, the lines of
-#       the investigator (or task-doer) report's "## Action items" section are handled once (lane.sh set --key
+#       the investigator (or task-reporter) report's "## Action items" section are handled once (lane.sh set --key
 #       actions): an [agent] item becomes a queued lane, the others one grouped session need per lane
 #       (--group, --lane, --ref the report); view.json counts the open ones (action_items) and a DONE
 #       lane's attention says "N action items open".
@@ -923,7 +923,7 @@ late_results() {
 
 # auto_record REPO FILE: a running node whose agent finished with a RESULT line (the view's drift:
 # pass, changes or fail; a question is shown under NEEDS YOU already) never sits. An investigator's,
-# planner's, task-doer's or task-checker's pass whose report file exists is recorded here
+# planner's, task-checker's, task-reporter's or step-agent's pass whose report file exists is recorded here
 # (lane.sh node --status done --result pass --ref REPORT); the report check then moves the lane to
 # DONE, in this tick. An implementer's pass whose evidence holds (impl_evidence) is recorded too,
 # and with it the pr node that needs it when its role opens the pull request. Each one: a history line (lane.sh node --note), a decision
@@ -939,7 +939,23 @@ auto_record() {
         [ -n "$node" ] || continue
         # a ref relative to the checkout counts too
         [ -z "$ref" ] || [ "${ref#/}" != "$ref" ] || [ ! -f "$r/$ref" ] || ref="$r/$ref"
-        if [ "$kind" = pass ] && { [ "$role" = investigator ] || [ "$role" = planner ] || [ "$role" = task-doer ] || [ "$role" = task-checker ] || [ "$role" = step-agent ]; } && [ -n "$ref" ] && [ -f "$ref" ] &&
+        if [ "$kind" = pass ] && [ "$role" = task-surveyor ] && [ -n "$ref" ] && [ -f "$ref" ]; then
+            # a task lane's survey: its graph file goes into the lane first (lane.sh graph), then the
+            # pass is recorded; a graph that is missing or does not pass the check is a DO line
+            if [ ! -f "$ref.graph.yaml" ]; then
+                printf 'DO %s survey-graph: the survey wrote no graph (%s.graph.yaml); send it back to write one\n' "$n" "$ref"
+            elif out="$(lane_sh graph --repo "$r" --lane "$n" --file "$ref.graph.yaml" 2>&1)"; then
+                printf 'DID %s graph: %s steps from %s\n' "$n" "$(awk '/^GRAPH/ {print $3}' <<<"$out")" "$ref.graph.yaml"
+                if record_node "$r" "$n" "$sess" "$node" "$ref" "its agent finished with its report and its graph"; then
+                    printf 'DID %s recorded %s pass %s\n' "$n" "$node" "$ref"
+                    MOVED=1 moved=0
+                fi
+            else
+                printf 'DO %s survey-graph: %s; send these problems back to the survey agent\n' "$n" "$(printf '%s\n' "$out" | sed 's/^PROBLEM: //' | paste -sd ';' - | sed 's/;/; /g')"
+            fi
+            continue
+        fi
+        if [ "$kind" = pass ] && { [ "$role" = investigator ] || [ "$role" = planner ] || [ "$role" = task-checker ] || [ "$role" = task-reporter ] || [ "$role" = step-agent ]; } && [ -n "$ref" ] && [ -f "$ref" ] &&
             record_node "$r" "$n" "$sess" "$node" "$ref" "its agent finished with its report"; then
             printf 'DID %s recorded %s pass %s\n' "$n" "$node" "$ref"
             MOVED=1 moved=0
@@ -1210,7 +1226,7 @@ queue_action() {
     fi
 }
 
-# action_items REPO FILE SESSION: once, on DONE, the action items of the lane's investigator (or task-doer) report
+# action_items REPO FILE SESSION: once, on DONE, the action items of the lane's investigator (or task-reporter) report
 # (report_actions). An item the user already answered, or that a decision covers, is skipped
 # (action_covered). An agent item is queued as a lane (queue_action). The user items are one need
 # of the lane's session, never more (session.sh add --list needs --group --lane L --ref REPORT):
@@ -1223,7 +1239,7 @@ action_items() {
     [ "$(jq -r '.actions // ""' <<<"$lj")" = "" ] || return 0
     lane_fields "$lj"; n="$LF_LANE"
     own="$(lane_fields "$lj"; printf '%s' "$LF_OWNER")"
-    rep="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.agent == "investigator" or .value.agent == "task-doer") | ($l.nodes[.key].ref // "") | select(. != "")] | last // ""' <<<"$lj")"
+    rep="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.agent == "investigator" or .value.agent == "task-reporter") | ($l.nodes[.key].ref // "") | select(. != "")] | last // ""' <<<"$lj")"
     [ -n "$rep" ] && [ -f "$rep" ] || return 0
     while IFS=$'\t' read -r who pat kind title why tl; do
         [ -n "$title" ] || continue

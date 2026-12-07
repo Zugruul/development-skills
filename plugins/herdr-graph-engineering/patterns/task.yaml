@@ -1,22 +1,38 @@
-# Non-programming work: do something or fix something that is not a code change. The task-doer
-# does it where the task lives (a machine, a service, an account, files outside the repository) and
-# leaves the checkout unchanged: its access is read for the checkout, so the lane opens no pull
-# request and has no gate. It asks the user before any action that is hard to undo or reaches
-# other people. A read-only task-checker then checks the outcome; fail sends it back (up to 2).
-# The engine records each pass whose report exists; the report check moves the lane to DONE, and
-# it never closes by itself. The doer report's "## Action items" are handled like an investigator's.
-when: "Do or fix something that is not a code change: set up or repair a tool, a machine, a service, an account or a configuration, sort or move files, prepare a document to send. No pull request; a checker confirms the outcome."
+# Non-programming work: do something or fix something on the machine that is not a code change (a
+# tool, a model download, a server, a configuration). Tasks are mostly custom, so the lane writes its
+# own graph (references/steps.md):
+# - survey (task-surveyor, read-only) reads the task and writes the middle of the graph as named step
+#   nodes to <its report>.graph.yaml; in mode fix it finds the root cause with evidence first. When
+#   it passes, the engine checks that file and puts it in (lane.sh graph): its steps go between
+#   approve and verify.
+# - approve: the user approves that graph once, a plan approval with its graph view (the survey
+#   report); Request changes goes back to survey.
+# - the written steps run like any pattern's nodes (run: agent | command | wait | user, check, retry).
+# - verify (task-checker) checks the real outcome; a fail goes back to the first written step (up to 2).
+# - report (task-reporter): what changed, how to undo it, what the user must still do. Done = verify
+#   pass + report. No gate, no pull request; the lane never closes by itself.
+when: "Do or fix something that is not a code change: set up or repair a tool, a machine, a server, a model download, an account or a configuration. The survey writes the steps, you approve them once, a checker confirms the outcome; no pull request."
 inputs: [idea]
+optional: [mode, target, limit]
 nodes:
-  task:
-    agent: task-doer
+  survey:
+    agent: task-surveyor
     access: read
-    brief: "{idea}"
-  check:
+    brief: "Survey this task and write its graph: {idea}. Mode: {mode} (do or fix). Target folder: {target}. Download limit: {limit} GB."
+  approve:
+    human: "Approve the task graph that survey wrote: its steps, what each one changes, the downloads and the risks?"
+    needs: [survey]
+    retry: { to: survey, on: changes }
+  verify:
     agent: task-checker
     access: read
-    needs: [task]
-    brief: "Check that this task is done and works, from its outcome: {idea}"
-    retry: { to: task, on: fail, max: 2 }
+    needs: [approve]
+    brief: "Check the real outcome of this task, not the steps' reports: {idea}"
+  report:
+    agent: task-reporter
+    access: read
+    needs: [verify]
+    when: pass
+    brief: "Write the final report of this task: {idea}"
 done:
   - report

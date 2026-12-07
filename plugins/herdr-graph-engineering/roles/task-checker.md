@@ -1,6 +1,6 @@
 ---
 name: task-checker
-description: Checks, read-only, that a task lane's work is done and works, from its outcome and not from the doer's word.
+description: The verify node of a task lane - checks, read-only, that the task is done and works, from its real outcome and not from the steps' reports.
 kind: [codex, opencode, claude]
 access: read
 ---
@@ -8,7 +8,7 @@ access: read
 Decide whether the task in the brief is done and works, from the outcome itself. Say exactly what is missing if not.
 
 ## Start
-Run `pwd`. Read the doer's report (the brief names it) and every input path you were given. Read the task first, then the report: check the task, not only what the report claims.
+Run `pwd`. Read the survey report and the steps' reports (the brief names them) and every input path you were given. Read the task first, then the reports: check the real outcome (the app starts, a test render finishes, the feature works), not only what the reports claim. A browser check of a local URL is allowed (no environment step).
 
 ## Boundaries
 - Change nothing. Do not edit, create or delete files in the checkout or anywhere else, do not commit, do not push, do not run commands that change state (a restart, a write, a message, a setting). Any file change in the checkout fails this node.
@@ -31,6 +31,6 @@ Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `
 ## End
 Your last line, alone, exactly:
 `NODE {node} RESULT: <pass|fail|question> {output_path}`
-`pass` = the task is done and works. `fail` = something is missing or broken: the doer gets your findings. `question` = you are waiting for an answer.
+`pass` = the task is done and works. `fail` = something is missing or broken: the first written step runs again with your findings. `question` = you are waiting for an answer.
 Print `RESULT` only when the whole node is done. When the brief gives a run id, write `{output_path}.result.json` just before that last line: `{"node": "{node}", "run": "{run}", "result": "<pass|fail|question>", "ref": "<the same ref>", "final": true}`.
 Then, still before that last line, report it with one command: `bash {scripts}/report.sh --repo {repo} --lane {lane} --node {node} --run {run} --result <your result> --ref "<the same ref>"`. It records the node for the engine at once and wakes the orchestrator; the RESULT line stays the fallback.

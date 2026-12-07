@@ -17,6 +17,9 @@
 #                                               time); after: prints and writes the added, removed and
 #                                               changed files (<lane dir>/reports/<lane>-snapshot.md). Run
 #                                               by a command step (GRAPH_REPO, GRAPH_LANE from gate.sh).
+#   step.sh view --file GRAPH.yaml              a written graph (the task survey's): checked as lane.sh graph checks it
+#                                               (PROBLEM lines, exit 6), then its chain (name and mode of each step) and a
+#                                               mermaid block
 #   step.sh run --repo R --lane L --node N      runs a command step (what gate.sh runs for it): cmd in
 #                                               the step folder with its shell, within its timeout
 #   step.sh dir --repo R --lane L               the step folder: the lane's target input, else its
@@ -33,13 +36,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
 
-USAGE="step.sh cond --json COND [--dir D] | open --what X [--dir D] | snapshot before|after [--dir D] -- PATH... | run|dir|tick --repo R --lane L [--node N]"
+USAGE="step.sh cond --json COND [--dir D] | open --what X [--dir D] | snapshot before|after [--dir D] -- PATH... | view --file GRAPH.yaml | run|dir|tick --repo R --lane L [--node N]"
 sub="${1:-}"; [ -n "$sub" ] || usage "$USAGE"; shift
-json="" dir="" what="" repo="" lane="" node="" phase="" paths=()
+json="" dir="" what="" repo="" lane="" node="" phase="" gfile="" paths=()
 if [ "$sub" = snapshot ]; then phase="${1:-}"; shift || true; fi
 while [ $# -gt 0 ]; do
     case "$1" in
         --json) need_value "$1" $#; json="$2"; shift 2 ;;
+        --file) need_value "$1" $#; gfile="$2"; shift 2 ;;
         --dir) need_value "$1" $#; dir="$2"; shift 2 ;;
         --what) need_value "$1" $#; what="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -208,6 +212,28 @@ snapshot)
     [ -z "$removed" ] || printf '%s\n' "$removed" | sed 's/^/REMOVED /'
     [ -z "$changed" ] || printf '%s\n' "$changed" | sed 's/^/CHANGED /'
     exit 0 ;;
+view)
+    # a written graph file (the task survey's): checked as lane.sh graph checks it, then its view
+    [ -n "$gfile" ] || usage "$USAGE"
+    [ -f "$gfile" ] || die "NO FILE: $gfile" 2
+    # shellcheck source=src/pattern.sh
+    . "$HERE/src/pattern.sh"
+    g="$(yq -o=json '.' "$gfile" 2>/dev/null)" || g=""
+    jq -e '(.nodes | type) == "object" and (.nodes | length) > 0' >/dev/null 2>&1 <<<"$g" || die "PROBLEM: $gfile is no YAML map with nodes" 6
+    pat="$(jq -c '{when: "A task lane'"'"'s written graph.", inputs: (["idea"] + [.. | strings | scan("\\{([a-z_]+)\\}") | .[0]] | unique), nodes: .nodes, done: ["report"]}' <<<"$g")"
+    problems="$( { jq -r '.nodes | to_entries[] | select((.value | type) != "object" or ((.value | has("run")) or (.value | has("preset")) | not))
+        | "node \(.key): a written graph has only step nodes (run or preset)"' <<<"$g"; pattern_problems "$pat" "${repo:-$(pwd)}"; } | sed '/^$/d')"
+    [ -z "$problems" ] || die "$(printf '%s\n' "$problems" | sed 's/^/PROBLEM: /')" 6
+    jq -r '.nodes | to_entries | map("\(.key) (\(.value.run // "command"))") | join(" -> ")' <<<"$g"
+    echo
+    echo '```mermaid'
+    echo 'graph LR'
+    jq -r '.nodes | to_entries[] | .key as $k | (.value.run // "command") as $m
+        | "  \($k | gsub("-"; "_"))[\"\($k) (\($m))\"]",
+          (if ((.value.needs // []) | length) == 0 then "  approve --> \($k | gsub("-"; "_"))" else (.value.needs[] | "  \(gsub("-"; "_")) --> \($k | gsub("-"; "_"))") end),
+          (if .value.retry then "  \($k | gsub("-"; "_")) -. retry .-> \(.value.retry.to | gsub("-"; "_"))" else empty end)' <<<"$g"
+    echo '```' ;;
+
 dir)
     [ -n "$repo" ] && [ -n "$lane" ] || usage "$USAGE"
     repo="$(cd "$repo" && pwd)" || die "no such directory: $repo" 2
