@@ -11,7 +11,7 @@
 
 import {duration, fit} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
-import {hhmm} from './stats.js';
+import {clockText, hhmm, spansDay} from './stats.js';
 import type {FlowCheck, FlowPost, GraphNode, Lane, Run, StateSpan} from './types.js';
 import {tallLines} from './flow-tall.js';
 import {wideLines, wideFitsFlow, wideMinWidth} from './flow-wide.js';
@@ -410,17 +410,20 @@ export function roundsTitle(st: Station): string {
 export function roundsLines(lane: Lane, st: Station, width: number): Line[] {
   const out: Line[] = [];
   const total = Math.max(st.roundsTotal, st.rounds.length);
+  // the shown times carry their date when they cover more than 24 h
+  const long = spansDay([...st.rounds.map((r) => r.s), ...(st.node?.loops ?? []).flatMap((l) => [l.last_at, l.stopped?.at])]);
+  const stamp = (t: string): string => clockText(t, long);
   st.rounds.forEach((r, i) => {
     const n = r.n ?? total - st.rounds.length + i + 1;
     const m = roundMark(r);
-    out.push(...fitSegs([seg(`${m.mark} `, m.color), seg(`round ${n}, ${r.s ? hhmm(r.s) : '?'}: ${r.result}${r.cause ? ` ${r.cause}` : ''}`)], width, 2));
+    out.push(...fitSegs([seg(`${m.mark} `, m.color), seg(`round ${n}, ${r.s ? stamp(r.s) : '?'}: ${r.result}${r.cause ? ` ${r.cause}` : ''}`)], width, 2));
   });
   if (!st.rounds.length) out.push([seg('no rounds recorded for this station', 'grey')]);
   const loops = st.node?.loops;
   if (loops) {
     for (const l of loops) {
-      const words = `↺ ${st.name} → ${l.to}${l.on ? ` on ${l.on}` : ''}: ${l.taken} retr${l.taken === 1 ? 'y' : 'ies'} recorded${l.last_at ? `, the last ${hhmm(l.last_at)}` : ''}`
-        + (l.pending ? ' · retry pending' : '') + (l.stopped ? ` · limit ${l.stopped.max} reached ${hhmm(l.stopped.at)} · waits for you` : '');
+      const words = `↺ ${st.name} → ${l.to}${l.on ? ` on ${l.on}` : ''}: ${l.taken} retr${l.taken === 1 ? 'y' : 'ies'} recorded${l.last_at ? `, the last ${stamp(l.last_at)}` : ''}`
+        + (l.pending ? ' · retry pending' : '') + (l.stopped ? ` · limit ${l.stopped.max} reached ${stamp(l.stopped.at)} · waits for you` : '');
       out.push(...fitSegs([seg(words, l.stopped ? 'red' : 'grey')], width, 2));
     }
   } else if (st.node?.retry) {
