@@ -1,0 +1,135 @@
+# The view contract
+
+This file is the contract between the engine and a front end. A front end is a program that shows the lanes: the Ink side panel today, a GUI front end later. The contract names the files that the engine writes for a front end, their fields and their rules.
+
+- [`view.schema.json`](view.schema.json) gives the type of every field (JSON Schema, `$defs`).
+- This file gives the rules that a schema cannot give.
+- `view_version` 1 is the version of this contract.
+
+## Rules
+
+1. The engine writes the data files. It never calls, waits for or checks a front end.
+2. A front end reads the data files. It never writes a lane file, a session file, a view file or a stream file.
+3. A missing, old or stopped front end changes no engine result.
+4. The engine writes each file to a temporary file and renames it. A reader never sees half a file.
+5. A file can hold more fields than the schema names. A reader ignores a field that it does not know.
+6. A new field is optional. It comes in with no change of `view_version`.
+7. A change of the meaning or the type of a field, or a removed field, raises `view_version`.
+8. A reader that finds a `view_version` above the one it knows keeps its last good data and tells the user to update the plugin.
+
+## The files
+
+`<lane dir>` is `<git common dir>/herdr-graph` of a repository (`scripts/panel-sources.sh` lists them).
+
+| File | Holds | Writer | Schema |
+| --- | --- | --- | --- |
+| `<lane dir>/view.json` | One entry per lane, open and closed, in full | `engine.sh write_view` (`src/view.sh` `view_build`, `view_cache_assemble`), each tick | `view` |
+| `<lane dir>/view-panel.json` | The same lanes; a CLOSED lane only as its summary | `engine.sh write_view` (`src/view.sh` `view_slim`), right after `view.json` | `viewPanel` |
+| `<lane dir>/view-repos.json` | The live orchestrators and the closed-keep of each repository | `engine.sh write_view`, right before `view.json` | `viewRepos` |
+| `<lane dir>/streams/lanes/<lane>/s/<stream>/meta.json` | The meta record of a data stream | `monitor.sh push` (`src/stream.sh`) | `streamMeta` |
+| `<lane dir>/streams/lanes/<lane>/s/<stream>/state.json` | The latest state record of a data stream | `monitor.sh push` | `streamState` |
+| `<lane dir>/streams/lanes/<lane>/s/<stream>/active.jsonl`, `old.jsonl` | The appended records, one per line | `monitor.sh push` | `streamRecord`, each line |
+
+The engine also writes `view-closed.json`, `view-closed-slim.json` and `view-closed.idx` (the cache of the closed lanes, `docs/engine.md`). These files are for the engine only. A front end does not read them.
+
+A front end also reads files that are not in this contract: the session files (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`, NEEDS YOU and NOTES), the facts fetcher's `gh/status.json`, `panel-ui.json`, and a report file that a node names. `panel/README.md` names them.
+
+## view.json
+
+`view.json` is a JSON array. Each item is a lane entry or a bad-file entry.
+
+**A lane entry** (`$defs/lane`) has every field in its `required` list. These fields come only in some entries:
+
+| Field | Present when |
+| --- | --- |
+| `costs` | `costs.sh` collected the lane |
+| `monitor` | the lane is an open monitor lane |
+| `ingest` | the lane is an ingest lane with a status file |
+| `ingest_from` | an ingest lane fed the lane |
+| `review` | the lane is open and a review summary exists (it can also be null) |
+| `manual` | an event stayed unhandled after two reminders (then always `true`) |
+| `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue`, `gh` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
+
+Rules of a lane entry:
+
+- `section` is the place to show the lane: a lane state, or `needs` (something waits for the user), or `paused`. `base_section` is the section without `needs`.
+- `closed` is the close time. It is an empty text while the lane is open.
+- `queue` is the place in the merge queue as a text, `queue N/M`. It is an empty text when the lane has no place.
+- `history` is the count of all history lines. `audit` holds only the last 200 lines, and `recent` the last 10.
+- Every time is an RFC 3339 UTC text. An unknown time is `null`.
+- `orchestrators`, `closed_keep` and `gh` are the same on every entry of the folder.
+- `nodes` is in graph order. `nodes[].runs` holds the last 10 runs, newest first. `nodes[].runs_total` counts every run.
+- A node's `gate` is the raw heartbeat of its gate run (`src/gatefile.sh` `gate_facts`). A front end makes its own counts and times from it.
+- `prs` and `flow.post` come from the GitHub facts cache. A front end never calls `gh`. To get new facts, it runs `ghfacts.sh request`.
+
+**A bad-file entry** (`$defs/laneNotMigrated`) is the entry of a lane file that the engine cannot read. It has only `view_version`, `lane`, `root`, `section` (`not migrated`), `error`, `nodes` (empty), `attention`, `prs` and `gh`. A front end shows the error.
+
+## view-panel.json
+
+`view-panel.json` holds the same lanes as `view.json`, in the same order.
+
+- An open lane is as in `view.json`.
+- A CLOSED lane is its summary (`$defs/laneSlim`), with `slim: true`. The summary leaves out a field that is null. `idea`, `why` and `question` have at most 200 characters. `prs` keep only the checks that do not pass. `nodes` keep only `node`, `status`, `runs_total` and the times of the newest 10 finished runs. `costs` keep only their totals.
+- A front end reads `view-panel.json` while it exists and is at most 30 s older than `view.json`. Else it reads `view.json`.
+- For the full record of a CLOSED lane, a front end reads the lane's entry in `view.json`.
+- The scripts read only `view.json`.
+
+## view-repos.json
+
+`view-repos.json` is one object: `view_version`, `orchestrators` (the live orchestrators, by name) and `repos` (each repository root with its `closed_keep`). It also names a repository that has no lane file. The engine writes it before `view.json`, so a reader that reads it when `view.json` changes gets the facts of the same tick or a newer one.
+
+## Stream files
+
+The data streams of the data pane. [`monitor.md`](monitor.md), "Data streams", is the writer's contract: the push command, the caps, the retention and the sanitizing. This section gives what a reader finds on disk.
+
+| File | Holds | Records |
+| --- | --- | --- |
+| `meta.json` | One object | The meta record as stored: no `t` field; the writer adds `v` (1), `stream` and `created` |
+| `state.json` | One object | `table`, `kv`, `bar`, `gauge`, `progress`, `md`, `frame` (the last one wins) |
+| `active.jsonl` | One object per line | `pt`, `pts`, `cell`, `log`, `span`, `alert` |
+| `old.jsonl` | The same as `active.jsonl` | The one rotated file, older records |
+
+- The writer stamps every record with `ts`, in epoch milliseconds.
+- A line that a stopped writer cut is not JSON. A reader skips it.
+- `counts.json` (display counters), `.lock/` and `.closed` are in the lane's stream folder too. They are not records.
+
+## The panel's types
+
+`panel/src/model/types.ts` is the panel's typed copy of these files. The panel reads each file through `panel/src/source/parse-view.ts`, and some fields change on the way:
+
+| View file | The panel's model |
+| --- | --- |
+| `queue`, a text `queue N/M` | `queue`, `{place, of}` or null |
+| `closed`, empty while open | `closed`, null while open |
+| `history`, a count | `history_total` |
+| `costs`, the `costs.sh` cache with `snake_case` names | `LaneCosts`, with `camelCase` names |
+| a node's `gate`, the raw heartbeat | `GateView` |
+| `view-repos.json` | `RepoFacts` |
+
+`addressedNote` is the panel's own field ("answer sent 12s ago"). It is in no view file.
+
+`panel/test/view-contract.test.tsx` checks that every field of `types.ts` and of the panel's fixture (`src/model/fixture.ts`) has its name in the schema, with the changes above. A new interface in `types.ts` must be named there as a copy of a schema definition or as no copy.
+
+## Check a file
+
+`tests/view-schema.jq` checks JSON values against one schema definition, with jq alone:
+
+```bash
+jq -r --slurpfile s references/view.schema.json --arg def view -f tests/view-schema.jq <lane dir>/view.json
+```
+
+- `--arg def` takes `view`, `viewPanel`, `viewRepos`, `streamMeta`, `streamState` or `streamRecord`.
+- A JSONL file gives one value per line, and each line is checked.
+- Each problem is one line, `<path>: <what>`. No output means that the file matches.
+- The checker knows the keywords that the schema uses: `$ref`, `anyOf`, `type`, `const`, `enum`, `properties`, `required`, `additionalProperties` and `items`. It ignores other keywords.
+
+`tests/section-panel.sh` ("the view contract") makes lanes of each kind, a CLOSED lane and one stream for each record type of `tests/fixtures/view-contract/streams.jsonl`. It runs a tick and checks every file against the schema. It also fails when the engine writes a lane or node field that the schema does not name.
+
+## Change the contract
+
+1. Add the field to `view.schema.json`, with its type and a description. Add it to `required` only when every entry has it.
+2. Write it in the engine.
+3. Read it in the front end. If the front end changes its name or type, add a line to "The panel's types".
+4. Run `bash tests/run-tests.sh panel panel-ink`.
+
+A change that is not additive (rule 7) raises `view_version` in the engine, in the schema and in every front end, in one pull request.
