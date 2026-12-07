@@ -180,6 +180,8 @@ function nodeLabel(n: GraphNode, now: string): string {
   if (typeof n.mode === 'string' && n.mode) parts.push(n.mode);
   if (n.status === 'running' || n.status === 'blocked') parts.push(duration(n.started_at, now) || '<1m');
   if (n.status === 'blocked') parts.push('you');
+  // an agent that is done but runs a shell of its own (view.json background): it still works
+  if (n.background === true) parts.push('background');
   if (n.retries) parts.push(`↺${n.retries}`);
   return parts.join(' ');
 }
@@ -320,7 +322,7 @@ export function flowOf(lane: Lane, now: string): FlowModel {
   const postNow = stations.filter((s) => s.kind === 'post' && s.status === 'now');
   const nowText = lane.section === 'closed' ? 'closed'
     : lane.section === 'done' ? 'done'
-    : running.length ? running.map((n) => `${n.node}${n.agent ? ` (${n.agent}, ${n.live || 'gone'})` : ''} ${duration(n.started_at, now) || '<1m'}${n.progress ? ` · ${n.progress}` : ''}`).join('; ')
+    : running.length ? running.map((n) => `${n.node}${n.agent ? ` (${n.agent}, ${n.background ? 'running (background)' : n.live || 'gone'})` : ''} ${duration(n.started_at, now) || '<1m'}${n.progress ? ` · ${n.progress}` : ''}`).join('; ')
     : postNow.length ? postNow.map((s) => `${s.name} ${s.label}`).join('; ')
     : lane.section === 'queued' ? 'queued' : lane.section === 'merged' ? 'merged: the engine releases its agents' : `nothing runs · ${lane.section}`;
   const nextSt = stations.find((s) => s.status === 'next');

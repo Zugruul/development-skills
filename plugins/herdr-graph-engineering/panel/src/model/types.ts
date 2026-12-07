@@ -52,6 +52,8 @@ export interface GraphNode {
   readonly retry: { readonly to: string; readonly on: string } | null;
   readonly agent: string;
   readonly live: string;
+  /** the agent is idle or done, but a screen showed work of its own in the background (drift.sh judge_busy) */
+  readonly background?: boolean;
   readonly ref: string;
   readonly human: string | null;
   readonly gate: GateView | null;

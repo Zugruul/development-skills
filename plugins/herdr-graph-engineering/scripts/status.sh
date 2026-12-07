@@ -104,7 +104,7 @@ text)
         def mark: if .status == "done" and .result == "changes" then "✗" elif .status == "done" then "✓"
                   elif .status == "running" then "⟳" elif .status == "failed" then "✗"
                   elif .status == "blocked" then "?" elif .status == "skipped" then "–" else "·" end;
-        def chain: [.nodes[] | "\(.node)\(if (.mode // null) != null then " (\(.mode))" else "" end) \(mark)" + (retry_text(.retries; .max) | if . != "" then " " + . else "" end)] | join(" → ");
+        def chain: [.nodes[] | "\(.node)\(if (.mode // null) != null then " (\(.mode))" else "" end) \(mark)\(if .background == true then " (background)" else "" end)" + (retry_text(.retries; .max) | if . != "" then " " + . else "" end)] | join(" → ");
         def goalline: if .goal == null then ""
             elif .goal.state == "current" then "\n    goal: \(.goal.node): \(.goal.text)"
                 + (if .goal.answered then " (answered, not yet recorded)" else "" end)
