@@ -6,6 +6,11 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {dataCloseMode, readSelection, selectDir, selectionKey, SelectionWriter, SelectSource, writeSelection, type Selection} from '../src/source/select-source.js';
+import {render} from 'ink-testing-library';
+import {parseView} from '../src/source/parse-view.js';
+import {mockEffects} from '../src/source/effects.js';
+import {MockSource} from '../src/source/view-source.js';
+import {App} from '../src/ui/App.js';
 import {uiStatePath, writeGraphView, writeMapLayout} from '../src/source/ui-state.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -87,6 +92,44 @@ test('the graph panel writes only when the selected row changes to a monitor lan
     await sleep(300);
     assert.equal(readSelection(file)?.lane, 'mon-c', 'then the last one is written once');
   } finally {
+    w.stop();
+    rmSync(join(dir, '..'), {recursive: true, force: true});
+  }
+});
+
+test('no monitor selected: the default selection (repository, no lane) is written only while there is no file', () => {
+  const dir = join(scratch(), 'data-select');
+  const file = join(dir, 'w1:p2.json');
+  try {
+    const w = new SelectionWriter(dir, 'w1:p2', 0);
+    w.selectDefault({repo: '/r/a/.git', lane: '', lanes: ['mon', 'mon-b']});
+    assert.deepEqual([readSelection(file)?.repo, readSelection(file)?.lane], ['/r/a/.git', ''], 'no file yet: written');
+    w.select({repo: '/r/a/.git', lane: 'mon-b'});
+    w.selectDefault({repo: '/r/b/.git', lane: ''});
+    assert.equal(readSelection(file)?.lane, 'mon-b', 'after a monitor selection the default writes nothing');
+    const w2 = new SelectionWriter(dir, 'w1:p2', 0);
+    w2.selectDefault({repo: '/r/b/.git', lane: ''});
+    assert.equal(readSelection(file)?.lane, 'mon-b', 'a file that exists (a panel restart) is kept');
+  } finally { rmSync(join(dir, '..'), {recursive: true, force: true}); }
+});
+
+test('the graph panel with no monitor selected writes its monitors\' repository, so a data pane opened now has data', async () => {
+  const dir = join(scratch(), 'data-select');
+  const mon = (lane: string) => ({view_version: 1, lane, repo: '/r/app', root: '/r/app', lane_file: `/r/app/.git/herdr-graph/lanes/${lane}.yaml`,
+    pattern_name: 'monitor', section: 'monitoring', base_section: 'monitoring', state: 'monitoring', nodes: [{node: 'monitor', status: 'running'}],
+    monitor: {targets: 'ci', last_check: '2026-12-04T00:12:00Z', findings_open: 0, stopped: false, until: {text: 'merged-or-closed', ends_at: null, left_s: null}}});
+  const work = {view_version: 1, lane: 'engine-hardening', repo: '/r/app', root: '/r/app', pattern_name: 'pair', section: 'working', nodes: [{node: 'impl', status: 'running'}]};
+  const {lanes} = parseView(JSON.stringify([work, mon('mon'), mon('mon-b')]));
+  const w = new SelectionWriter(dir, 'w1:p2', 0);
+  const app = render(<App source={new MockSource({lanes, needs: [], writtenAt: '', now: '2026-12-04T00:20:00Z'})} effects={mockEffects}
+    size={{columns: 90, rows: 30}} mouse={false} selection={w} />);
+  try {
+    const s = await until(() => readSelection(join(dir, 'w1:p2.json')), (v) => v !== null, 1500);
+    assert.equal(s?.repo, '/r/app/.git', 'the monitors\' git common dir');
+    assert.equal(s?.lane, '', 'no lane: the data pane shows All');
+    assert.deepEqual([...(s?.lanes ?? [])].sort(), ['mon', 'mon-b']);
+  } finally {
+    app.unmount();
     w.stop();
     rmSync(join(dir, '..'), {recursive: true, force: true});
   }

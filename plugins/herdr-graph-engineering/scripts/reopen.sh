@@ -63,7 +63,7 @@ if [ -z "$pane" ]; then
     [ -n "$ws" ] || die "NOT REOPENED: lane $lane owns no workspace: pass --pane P" 6
     [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree")][-1].path // ""' <<<"$lj")"
     [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$repo"
-    entry="$(own --kind tab --intent | awk '/^ENTRY/ {print $2}')"
+    entry="$(own --kind tab --intent --workspace "$ws" | awk '/^ENTRY/ {print $2}')"
     [ -n "$entry" ] || die "the intent of a tab create could not be recorded; nothing was created"
     if ! out="$(hx tab create --workspace "$ws" --cwd "$cwd" --label "$name" --no-focus 2>&1)"; then
         own --kind tab --entry "$entry" --failed "$(head -1 <<<"$out")" >/dev/null

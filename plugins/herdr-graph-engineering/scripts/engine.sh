@@ -155,14 +155,18 @@
 #   engine.sh close --lane L [--repo DIR] [--yes] [--question ID]   DONE -> CLOSED (E.8), the only way:
 #       permission: --yes (the user said yes; --question names the question it answered), auto-close
 #       on for the lane, or close-on-merge (below); never while paused. Preconditions: no owned entry
-#       `creating` or `unconfirmed` (an unconfirmed one a successful Herdr read shows gone is released);
+#       `creating` or `unconfirmed` (an unconfirmed one a successful Herdr read shows gone is released;
+#       a `creating` one older than HERDR_GRAPH_CREATING_STALE seconds is settled first, resolve_creating);
 #       the lane's own pull request MERGED, CLOSED by the user, or none, read again now. Then it
 #       releases only the owned entries, each by its exact id: agents (dispose.sh --entry), tabs
 #       (herdr tab close while the tab is in its workspace), workspace and worktree as one step (the
 #       absence rule, the identity check, then today's worktree checks; herdr worktree remove, never
-#       --force). Already absent counts only when a successful read proves it. A failed step keeps
-#       the lane DONE and says why. The branch and the pull request are never touched. A done
-#       review lane prints FORWARD <lane> <pr url> <owner repo> <owner lane> <agent|-> <node|->
+#       --force). Already absent counts only when a successful read proves it. A worktree whose
+#       workspace is gone is kept (KEPT <path>: why), never removed, and the close goes on. A failed
+#       step keeps the lane DONE and says why; a tick asks the user once (a close question with the
+#       reason). A close question answered yes while the lane is done is acted on by the tick.
+#       The branch and the pull request are never touched. A done review lane prints
+#       FORWARD <lane> <pr url> <owner repo> <owner lane> <agent|-> <node|->
 #       (review-owner.sh) instead of the close question, and no close runs, until its findings were
 #       forwarded or declined (lane.sh set --key forwarded).
 #   engine.sh close --lane L --abandon --yes [--text WHY] [--question ID]   an unfinished lane (any open
@@ -897,6 +901,28 @@ act() { # repo file
         # name (Item 4); a monitor or ingest lane neither. Its report and agent wait for the user's close.
         if jq -e '((.done // []) | length) > 0 and all((.done // [])[]; . == "report") and ((.pr // "") + (.facts.pr.url // "")) == ""' >/dev/null 2>&1 <<<"$lj"; then why=""; fi
         case "$(jq -r '.pattern // ""' <<<"$lj")" in investigate | monitor | ingest) why="" ;; esac
+        # the last close question, answered yes (its answer starts with yes, ok, sure or close) while the
+        # lane is done (answered since it became done, so a restored lane never closes on an old yes): the
+        # engine closes on that answer, once; a close that stops asks again with the reason, so the
+        # answered question is never tried again silently. Words after the yes are kept as a lane note
+        # (the closed lane file holds it) and said as a DO line.
+        local cq cqid cqa
+        cq="$(jq -r '(.state_since // "") as $since | [(.questions // [])[] | select(.kind == "close" and (.withdrawn // false) != true)][-1] // {}
+            | select(.answer != null and (.answered_at // "") >= $since and ((.answer | tostring) | test("^\\s*(yes|y|ok|okay|sure|close)([^a-z]|$)"; "i"))) | "\(.id)\t\(.answer | tostring | gsub("[\t\n]"; " "))"' <<<"$lj")"
+        if [ -n "$cq" ]; then
+            cqid="${cq%%$'\t'*}" cqa="${cq#*$'\t'}"
+            case "$(sed -E 's/^[[:space:]]*(yes|y|ok|okay|sure|close)[^[:alpha:]]*//I' <<<"$cqa")" in
+                ?*) lane_sh note --repo "$r" --lane "$n" --text "the close answer also says: $cqa" >/dev/null
+                    printf 'DO %s the close answer also says: %s\n' "$n" "$cqa" ;;
+            esac
+            if out="$(IN_ACT=1 lane="$n" repos="$r" yes=1 qid="$cqid" close_lane 2>&1)"; then
+                printf 'DID %s %s on the user'"'"'s answer to question %s: %s\n' "$n" "$out" "$cqid" "$cqa"; MOVED=1
+            else
+                printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")"
+                lane_sh ask --repo "$r" --lane "$n" --kind close --text "Lane $n: the close you said yes to stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Close it after the fix, or keep it?" >/dev/null
+            fi
+            return 0
+        fi
         case "$why" in
         ?*)
             if out="$(IN_ACT=1 CLOSE_PERM="$why on" lane="$n" repos="$r" yes=0 close_lane 2>&1)"; then
@@ -906,9 +932,10 @@ act() { # repo file
                     --reversible partly --undo "restore.sh --lane $n --repo $r" >/dev/null 2>&1 || true
             else
                 printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")"
-                # close-on-merge: one question with the reason (a dirty checkout keeps only its removal)
-                [ "$why" != close-on-merge ] || jq -e 'any((.questions // [])[]; .kind == "close" and .answer == null)' >/dev/null <<<"$lj" ||
-                    lane_sh ask --repo "$r" --lane "$n" --kind close --text "Lane $n merged, but its close stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Close it after the fix, or keep it?" >/dev/null
+                # one question with the reason, under NEEDS YOU (a dirty checkout keeps only its removal);
+                # never a silent retry each tick
+                jq -e 'any((.questions // [])[]; .kind == "close" and .answer == null)' >/dev/null <<<"$lj" ||
+                    lane_sh ask --repo "$r" --lane "$n" --kind close --text "Lane $n $([ "$why" = close-on-merge ] && echo merged || echo "is done ($why on)"), but its close stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Close it after the fix, or keep it?" >/dev/null
             fi ;;
         *)
             # one close question; one the close withdrew (a restored lane) does not count (Item 3)
@@ -2676,7 +2703,7 @@ start_node() {
         [ -n "$tab" ] || tab="$(jq -r --arg n "$node" '.nodes[$n].tab // ""' <<<"$lj")"
     else
     # the tab, recorded around its create
-    entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent | awk '/^ENTRY/ {print $2}')"
+    entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent --workspace "$ws" | awk '/^ENTRY/ {print $2}')"
     if ! out="$(hx tab create --workspace "$ws" ${co:+--cwd "$co"} --label "$node" --no-focus 2>&1)"; then
         lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$entry" --failed "$(head -1 <<<"$out")" >/dev/null
         fail_start "herdr tab create: $(head -1 <<<"$out")"; return 1
@@ -2888,7 +2915,7 @@ gate_tab() {
     co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "")][-1].path // ""' <<<"$lj")"
     [ -n "$ws" ] || { echo "the lane owns no workspace to open the gate tab in"; return 1; }
     herdr_bin || { echo "herdr is not available to open the gate tab"; return 1; }
-    entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent | awk '/^ENTRY/ {print $2}')"
+    entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent --workspace "$ws" | awk '/^ENTRY/ {print $2}')"
     if ! out="$(hx tab create --workspace "$ws" ${co:+--cwd "$co"} --label "gate $node" --no-focus 2>&1)"; then
         [ -z "$entry" ] || lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$entry" --failed "$(head -1 <<<"$out")" >/dev/null
         echo "herdr tab create: $(head -1 <<<"$out")"; return 1
@@ -3401,6 +3428,66 @@ release_gone() {
     done < <(jq -r '(.owned // [])[] | select(.status == "unconfirmed") | [.n, .kind] | @tsv' <<<"$lj")
 }
 
+# resolve_creating REPO LANE FILE: each entry a create left `creating` for longer than
+# HERDR_GRAPH_CREATING_STALE seconds (default 300; a start that stopped between its intent and its
+# confirm) is settled from what a successful read shows, so it never blocks a close forever:
+#   agent: `herdr agent list` names it: adopted (its pane); does not: failed (found absent).
+#   tab: its workspace (the entry's, else the lane's) is not listed: failed (found absent); a tab a
+#     node recorded that no entry holds and `herdr tab get` finds: adopted; else, when the lane owns
+#     that workspace, failed (it closes with the lane's workspace).
+#   workspace/worktree: a later entry of these kinds: failed (superseded); the checkout of the lane's
+#     branch in `git worktree list`: adopted (its workspace when listed); none and no workspace on
+#     it: failed (found absent).
+# A failed read settles nothing: the entry stays and the close asks the user.
+resolve_creating() {
+    local r="$1" n="$2" f="$3" lj ent kind e al wl gl ws tab out co br later stale
+    stale="${HERDR_GRAPH_CREATING_STALE:-300}"
+    lj="$(read_json "$f")" || return 0
+    jq -e --argjson s "$stale" 'any((.owned // [])[]; .status == "creating" and (now - ((.at // "") | try fromdate catch 0)) >= $s)' >/dev/null <<<"$lj" || return 0
+    al="$(hx agent list 2>/dev/null)" && jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al" || al=""
+    wl="$(hx workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || wl=""
+    gl="$(git -C "$r" worktree list --porcelain 2>/dev/null)" || gl=""
+    br="$(jq -r '.branch // ""' <<<"$lj")"
+    while IFS=$'\t' read -r ent kind; do
+        [ -n "$ent" ] || continue
+        e="$(jq -c --argjson n "$ent" '.owned[] | select(.n == $n)' <<<"$lj")"
+        case "$kind" in
+        agent)
+            [ -n "$al" ] || continue
+            out="$(jq -r --arg a "$(jq -r '.name // ""' <<<"$e")" '[.result.agents[] | select(.name == $a)][0].pane_id // empty' <<<"$al")"
+            if [ -n "$out" ]; then lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$ent" --id "$(jq -r .name <<<"$e")" --pane "$out" >/dev/null
+            elif [ -n "$(jq -r '.name // ""' <<<"$e")" ]; then lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$ent" --failed "found absent: a start that stopped before its confirm" >/dev/null; fi ;;
+        tab)
+            [ -n "$wl" ] || continue
+            ws="$(jq -r --argjson e "$e" '$e.workspace // ([(.owned // [])[] | select(.status == "owned" and (.kind | IN("worktree", "workspace")) and (.workspace // "") != "")][-1].workspace) // .workspace // ""' <<<"$lj")"
+            if [ -z "$ws" ] || ! jq -e --arg w "$ws" 'any(.result.workspaces[]; .workspace_id == $w)' >/dev/null <<<"$wl"; then
+                lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$ent" --failed "found absent: its workspace ${ws:-?} is gone" >/dev/null; continue
+            fi
+            tab=""
+            for out in $(jq -r '[(.owned // [])[] | select(.kind == "tab") | (.tab // .name // empty)] as $held
+                | [(.nodes // {})[] | (.tab // "") | select(. != "" and (IN($held[]) | not))] | unique | .[]' <<<"$lj"); do
+                hx tab get "$out" >/dev/null 2>&1 && { tab="$out"; break; }
+            done
+            if [ -n "$tab" ]; then lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$ent" --id "$tab" --workspace "$ws" >/dev/null
+            elif jq -e --arg w "$ws" 'any((.owned // [])[]; .status == "owned" and (.kind | IN("worktree", "workspace")) and .workspace == $w)' >/dev/null <<<"$lj"; then
+                lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$ent" --failed "never confirmed: it closes with the lane's workspace $ws" >/dev/null
+            fi ;;
+        workspace | worktree)
+            later="$(jq -r --argjson n "$ent" '[(.owned // [])[] | select((.kind | IN("worktree", "workspace")) and .n > $n and .status != "creating") | .n][0] // empty' <<<"$lj")"
+            if [ -n "$later" ]; then
+                lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --failed "superseded by entry $later" >/dev/null; continue
+            fi
+            [ -n "$wl" ] && [ -n "$gl" ] && [ -n "$br" ] || continue
+            co="$(awk -v b="branch refs/heads/$br" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}' <<<"$gl")"
+            [ "$co" != "$r" ] || co=""
+            ws=""
+            [ -z "$co" ] || ws="$(jq -r --arg c "$co" '[.result.workspaces[] | select((.worktree.checkout_path // .checkout_path // "") == $c)][0].workspace_id // empty' <<<"$wl")"
+            if [ -n "$co" ]; then lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" ${ws:+--workspace "$ws"} --path "$co" >/dev/null
+            else lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --failed "found absent: no checkout of $br" >/dev/null; fi ;;
+        esac
+    done < <(jq -r --argjson s "$stale" '(.owned // [])[] | select(.status == "creating" and (now - ((.at // "") | try fromdate catch 0)) >= $s) | [.n, .kind] | @tsv' <<<"$lj")
+}
+
 # unsure_entries LANE-JSON: the owned entries that block any release ("" when none)
 unsure_entries() {
     jq -r '[(.owned // [])[] | select(.status | IN("creating", "unconfirmed"))
@@ -3447,7 +3534,13 @@ release_owned() {
             if [ -z "$listed" ] && [ "$inlist" -eq 0 ] && [ ! -e "$path" ]; then
                 lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --released "found absent" >/dev/null; continue
             fi
-            if [ -z "$listed" ]; then fails="$fails${fails:+; }worktree $path is still there without its workspace"; continue; fi
+            if [ -z "$listed" ]; then
+                # its workspace is gone (closed outside the engine): the checkout is never removed here;
+                # the user owns it now, and the close goes on (KEPT)
+                lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --transferred "kept: its workspace is gone" >/dev/null
+                kept="$kept${kept:+
+}KEPT $path: still there without its workspace; remove it with git worktree remove when it is not needed"; continue
+            fi
             if [ "$(jq -r '.worktree.checkout_path // .checkout_path // ""' <<<"$listed")" != "$path" ]; then
                 fails="$fails${fails:+; }workspace $ws is not the lane's any more"; continue
             fi
@@ -3563,6 +3656,7 @@ close_lane() {
     fi
     # preconditions
     release_gone "$r" "$n" "$f"
+    resolve_creating "$r" "$n" "$f"
     lj="$(read_json "$f")"
     why="$(unsure_entries "$lj")"
     if [ -n "$why" ] && [ "$force" -eq 1 ]; then
