@@ -795,6 +795,11 @@ act() { # repo file
         # a finished agent's RESULT line is recorded here or named as a DO line, never left to sit
         # past the tick budget the next run goes on (the again flag), so a lane that keeps moving ends
         if auto_record "$r" "$f"; then if over_budget; then : >"$(lane_dir "$r")/.tick-again"; else act "$r" "$f"; fi; return 0; fi
+        # step nodes (references/steps.md): a met wait, a user's answer, a check, in this tick
+        if jq -e 'any(.graph[]; (.run // null) != null)' >/dev/null 2>&1 <<<"$lj"; then
+            out="$(bash "$HERE/step.sh" tick --repo "$r" --lane "$n" 2>/dev/null)"
+            [ -z "$out" ] || { printf '%s\n' "$out"; MOVED=1; }
+        fi
         nudge_stopped "$r" "$f"
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
@@ -934,7 +939,7 @@ auto_record() {
         [ -n "$node" ] || continue
         # a ref relative to the checkout counts too
         [ -z "$ref" ] || [ "${ref#/}" != "$ref" ] || [ ! -f "$r/$ref" ] || ref="$r/$ref"
-        if [ "$kind" = pass ] && { [ "$role" = investigator ] || [ "$role" = planner ] || [ "$role" = task-doer ] || [ "$role" = task-checker ]; } && [ -n "$ref" ] && [ -f "$ref" ] &&
+        if [ "$kind" = pass ] && { [ "$role" = investigator ] || [ "$role" = planner ] || [ "$role" = task-doer ] || [ "$role" = task-checker ] || [ "$role" = step-agent ]; } && [ -n "$ref" ] && [ -f "$ref" ] &&
             record_node "$r" "$n" "$sess" "$node" "$ref" "its agent finished with its report"; then
             printf 'DID %s recorded %s pass %s\n' "$n" "$node" "$ref"
             MOVED=1 moved=0
@@ -2694,6 +2699,7 @@ start_ready() {
         human)
             if grep -qx "$node" <<<"$afk"; then printf 'DO %s second-opinion %s; why: AFK and auto-merge are on (M3)\n' "$n" "$node"
             else printf 'DO %s ask %s: %s\n' "$n" "$node" "$rest"; fi ;;
+        step) start_step "$r" "$n" "$node" "$rest" "$lj" && MOVED=1 ;;
         esac
     done <<<"$readyout"
     # a gate that passed at once makes its next node ready: started in this same tick
@@ -2727,6 +2733,45 @@ gate_tab() {
     printf '%s\n' "$pane"
 }
 
+# start_step REPO LANE NODE MODE LANE-JSON: start a step node (references/steps.md). command: gate.sh
+# runs step.sh run in the lane's gate pane (opened like a gate's); wait: the node runs, and step.sh tick
+# checks its until each tick; user: step.sh open opens its window, program or URL, the node runs,
+# and one question to the user (source step:<node>:<run>, options done and not done) waits for their
+# word; the engine never answers it. A run: agent step is an agent node (start_node). Returns 0 when
+# it started.
+start_step() {
+    local r="$1" n="$2" node="$3" mode="$4" lj="$5" pane out g d run what ask
+    g="$(jq -c --arg k "$node" '.graph[$k]' <<<"$lj")"
+    case "$mode" in
+    command)
+        pane="$(jq -r '.gate_pane // ""' <<<"$lj")"
+        [ -n "$pane" ] || pane="$(gate_tab "$r" "$n" "$node" "$lj")" || { printf 'DO %s step %s; why: %s\n' "$n" "$node" "$pane"; return 1; }
+        if out="$(env -u HERDR_GRAPH_IN_TICK bash "$HERE/gate.sh" --repo "$r" --lane "$n" --node "$node" --pane "$pane" --detach 2>&1)"; then
+            printf 'DID %s step %s started (command)\n' "$n" "$node"
+        else printf 'DO %s step %s; why: gate.sh: %s\n' "$n" "$node" "$(head -1 <<<"$out")"; return 1; fi ;;
+    wait)
+        if lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --goal "wait until $(jq -r '.until | tojson' <<<"$g")" \
+            --note "wait until $(jq -r '.until | tojson' <<<"$g")" >/dev/null 2>&1; then
+            printf 'DID %s step %s started (wait)\n' "$n" "$node"
+        else printf 'DO %s step %s; why: recording the start of the wait failed\n' "$n" "$node"; return 1; fi ;;
+    user)
+        d="$(bash "$HERE/step.sh" dir --repo "$r" --lane "$n" 2>/dev/null)"
+        what="$(jq -r '.open // ""' <<<"$g")" ask="$(jq -r '.ask // ""' <<<"$g")"
+        if [ -n "$what" ] && ! out="$(bash "$HERE/step.sh" open --what "$what" --dir "${d:-$r}" 2>&1)"; then
+            printf 'DO %s step %s; why: %s\n' "$n" "$node" "$(head -1 <<<"$out")"; return 1
+        fi
+        out="$(lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --goal "the user: ${ask:-$what}" 2>&1)" ||
+            { printf 'DO %s step %s; why: recording its start failed: %s\n' "$n" "$node" "$(head -1 <<<"$out")"; return 1; }
+        run="$(read_json "$(lane_file "$r" "$n")" | jq -r --arg k "$node" '.nodes[$k].run // ""')"
+        lane_sh ask --repo "$r" --lane "$n" --kind human --node "$node" --source "step:$node:$run" --title "$node" \
+            --text "${ask:-Do what the window asks.}${what:+ (opened: $what)} Never typed for you: answer done when it is done." \
+            --option "done" --option "not done" >/dev/null 2>&1 ||
+            { printf 'DO %s step %s; why: the question to the user could not be recorded\n' "$n" "$node"; return 1; }
+        printf 'DID %s step %s started (user)%s\n' "$n" "$node" "${what:+: opened $what}" ;;
+    *) printf 'DO %s step %s; why: unknown run mode %s\n' "$n" "$node" "$mode"; return 1 ;;
+    esac
+}
+
 # fail_route REPO FILE: each failed node, and each done one that asks for changes, gets its route in
 # this tick: its retry edge, when the edge's on (fail or changes) is absent or names the node's result
 # (a failed gate is retried by the engine itself, lane.sh retry, like a review's changes in
@@ -2746,7 +2791,7 @@ fail_route() {
         if [ -n "$to" ] && [ "$gate" = gate ] && [ "$atmax" = no ]; then
             # a failed gate goes back to its retry target in this tick, without the orchestrator
             if out="$(lane_sh retry --repo "$r" --lane "$n" --node "$node" 2>&1)"; then
-                printf 'DID %s retry %s: gate %s failed (%s)\n' "$n" "$to" "$node" "$(head -1 <<<"$out")"
+                printf 'DID %s retry %s: %s %s failed (%s)\n' "$n" "$to" "$(jq -r --arg k "$node" 'if (.graph[$k].run // null) != null then "step" else "gate" end' <<<"$lj")" "$node" "$(head -1 <<<"$out")"
                 MOVED=1 retried=1
             else
                 printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s); why: %s\n' "$n" "$node" "$n" "$node" "$to" "$(head -1 <<<"$out")"
@@ -2770,7 +2815,7 @@ fail_route() {
         | ($l.graph[$k].retry // {}) as $rt
         | (if ($rt.on // $got) == $got then ($rt.to // "") else "" end) as $to
         | (if ($rt.to // "") != "" and $to == "" then $rt.on else "" end) as $other
-        | (if $l.graph[$k].gate != null and ($l.graph[$k].agent // "") == "" and $s.status == "failed" then "gate" else "" end) as $gate
+        | (if (($l.graph[$k].gate != null and ($l.graph[$k].agent // "") == "") or ($l.graph[$k].run // null) != null) and $s.status == "failed" then "gate" else "" end) as $gate
         | (if ($rt.max // null) != null and ($l.nodes[$to].retries // 0) >= $rt.max then "yes" else "no" end) as $atmax
         | [$k, $to, $rev, ($l.graph[$k].agent // ""), ($s.ref // ""), $other, $gate, $atmax] | join("\u001f")' <<<"$lj")
     # the retry target is ready now: started in this same tick

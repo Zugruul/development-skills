@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # gate.sh -- run a gate node's command in a visible Herdr pane and record its result.
+# A command step (run: command, references/steps.md) runs through the same path: its command is
+# step.sh run, which does the step's cmd in the step folder with its shell.
 # Usage:
 #   gate.sh --lane L --node N --pane PANE [--repo DIR] [--timeout S] [--detach]
 #       start a run in the pane; wait for it (S seconds, default 1800) unless --detach
@@ -62,6 +64,10 @@ repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
 file="$(lane_file "$repo" "$lane")"
 [ -f "$file" ] || die "NO LANE: $lane" 6
 cmd="$(yq -r ".graph[\"$node\"].gate // \"\"" "$file")"
+# a command step (references/steps.md) runs the same way: step.sh run does its cmd in the step folder
+if [ -z "$cmd" ] && [ "$(yq -r ".graph[\"$node\"].run // \"\"" "$file")" = command ]; then
+    cmd="bash $(printf '%q' "$HERE/step.sh") run --repo $(printf '%q' "$repo") --lane $lane --node $node"
+fi
 [ -n "$cmd" ] || die "NOT A GATE: $node in lane $lane" 6
 gdir="$(gate_dir "$repo" "$lane")"
 hbf="$gdir/$node.json" log=""

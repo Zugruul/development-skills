@@ -672,7 +672,8 @@ pick_question() {
 }
 
 # Closes question $id with an answer (the user's, or "(withdrawn)") and the extra fields given. A node
-# blocked by it returns to running while its agent is live (or liveness is unknown), else to waiting.
+# blocked by it returns to running while its agent is live (or liveness is unknown), or when it is a
+# step with no agent (user, wait, command; references/steps.md), else to waiting.
 # It acknowledges the node's question event (notify.sh answered).
 settle_question() { # answer, history text, extra fields (JSON object)
     local live qnode
@@ -689,7 +690,9 @@ settle_question() { # answer, history text, extra fields (JSON object)
         | reduce $ns[] as $n (.; .nodes[$n].rev = ((.nodes[$n].rev // 0) + 1)
             |
               if .nodes[$n].status != "blocked" or any(openq[]; .node == $n) then .
-              else .nodes[$n].status = (if live(.nodes[$n].agent // "") and (($q.was // "running") | IN("running", "blocked"))
+              # a step with no agent (a user step waits for this answer: step.sh tick records it) runs on
+              else .nodes[$n].status = (if (live(.nodes[$n].agent // "") or ((.graph[$n].run // "") | IN("user", "wait", "command")))
+                                            and (($q.was // "running") | IN("running", "blocked"))
                                         then "running" else "waiting" end)
                   # a human node keeps its goal until its result is recorded
                   | if .nodes[$n].status == "waiting" and .graph[$n].human == null then close_open($n; "stopped"; $sums) else . end

@@ -9,7 +9,7 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 S_TMP="$(mktemp -d)"
 S_REPO="$S_TMP/repo"
 git init -q -b main "$S_REPO" && git -C "$S_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-ss() { local s="$1"; shift; (cd "$S_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$S_TMP/config" XDG_STATE_HOME="$S_TMP/state" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$S_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+ss() { local s="$1"; shift; (cd "$S_REPO" && env -u HERDR_PANE_ID HERDR_GRAPH_IN_TICK=1 XDG_CONFIG_HOME="$S_TMP/config" XDG_STATE_HOME="$S_TMP/state" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$S_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 printf '{}' >"$S_TMP/state.json"
 spat() { # name yaml-body: a pattern file with the given nodes
     printf 'when: "A step test."\ninputs: [idea]\nnodes:\n%s\ndone:\n  - report\n' "$2" >"$S_TMP/$1.yaml"
