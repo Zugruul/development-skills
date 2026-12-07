@@ -52,6 +52,8 @@ export interface GraphNode {
   readonly retry: { readonly to: string; readonly on: string } | null;
   readonly agent: string;
   readonly live: string;
+  /** the agent is idle or done, but a screen showed work of its own in the background (drift.sh judge_busy) */
+  readonly background?: boolean;
   readonly ref: string;
   readonly human: string | null;
   readonly gate: GateView | null;
@@ -65,6 +67,8 @@ export interface GraphNode {
   readonly runs_total?: number;
   /** The graph role (view.json, PR 6): implementer, reviewer, planner, gate, human, ...; missing in an older view. */
   readonly role?: string;
+  /** a step node's run mode (agent, command, wait, user; references/steps.md), else absent or null */
+  readonly mode?: string | null;
   /** A plan node (src/state.sh isplan), for the PLANNING heading; missing in an older view. */
   readonly plan?: boolean;
   /** One entry per retry edge from this node (view.json, PR 6); missing in an older view: "n/a: engine too old". */

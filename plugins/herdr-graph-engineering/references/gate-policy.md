@@ -34,7 +34,7 @@ When nothing is set, each lane type has a default. The defaults describe what th
 | `fast` | focused sections + shellcheck | CI, unless `ignore-ci` is on |
 | `solo` | full suite + shellcheck | CI, unless `ignore-ci` is on |
 | `pair`, `preview`, `atomic`, `improve` | full suite + shellcheck | CI (unless `ignore-ci` is on) and the code review passed |
-| `investigate`, `plan`, `review`, `adopt` | no gate | no pull request |
+| `investigate`, `plan`, `review`, `adopt`, `task` | no gate | no pull request |
 
 A lane type with no pull request keeps its default under a session or repository policy. Only its lane type scope or a lane scope changes it.
 

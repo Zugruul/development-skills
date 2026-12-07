@@ -25,7 +25,7 @@ You are now the **graph orchestrator**. The user gives you ideas in this chat; e
 | Piece | What it is | Where |
 | --- | --- | --- |
 | Lane | One idea. One workspace, one branch. | Herdr workspace labelled with the lane name |
-| Pattern | The graph a lane starts from: `agent`, `gate`, `human` and `pr` nodes, `needs`, `when` and `retry` edges, `done` checks | `patterns/*.yaml` (repository `.herdr-graph/`, then `~/.config/herdr-graph/`, then the plugin) |
+| Pattern | A lane's starting graph: `agent`, `gate`, `human`, `pr`, `step` nodes, `needs`, `when`, `retry` edges, `done` checks | `patterns/*.yaml` (repository `.herdr-graph/`, then `~/.config/herdr-graph/`, then the plugin) |
 | Role | The brief an agent node gets, its kinds and its access | `roles/*.md`, same lookup |
 | Node | One step of a lane: an agent in a tab, a gate command in a tab, or a question to the user | a tab labelled with the node name |
 | Lane file | The facts Herdr and git cannot show: idea, graph copy, gate command, results, retries, open question, owner, history | `<git common dir>/herdr-graph/<lane>.yaml`, written **only** by `lane.sh` |

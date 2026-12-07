@@ -96,6 +96,8 @@ The data pane shows the streams. It is a Herdr pane, as the graph panel is, so i
 
 To ask a question instead of a change, type `investigate why the nightly sync got slow`. The `investigate` pattern writes a read-only report.
 
+To do or fix something that is not a code change, type `task renew the expired TLS certificate of the test server`. In the `task` pattern, a read-only survey finds what the task needs (in mode `fix`, the root cause) and writes the lane's own graph of named steps: commands, waits for long jobs, agents, and the steps only you may do (a licence ACCEPT opens its window and waits for your "done"). You approve that graph once; the engine runs it. A checker then confirms the real outcome, and a report says what changed, how to undo it and what you must still do. No gate and no pull request. A folder with no git works too: its lane lives in `~/.local/state/herdr-graph/`. See [steps](references/steps.md).
+
 To explore UI options with your picks and no code, ask for a design report: `design report for the billing screen`. The `design-report` pattern researches the design system and prior art, asks you on the ui-design hub, and writes a report in `docs/` with only the options you approved. It needs the [`ui-design`](../ui-design/README.md) plugin: install it for each client, because this plugin does not install it. The hub wait differs per client: Claude Code waits in the background, Codex and OpenCode in the foreground (see the ui-design README).
 
 ## What you see in the panel
