@@ -239,10 +239,23 @@ check_absent "unconfirmed: the file's own mark is not called built-in" "MARK ven
 check "unconfirmed: sentry from the built-in list" "MARK vendor sentry phi,pii,baa" "$(dr check --vendor sentry)"
 cp "$DR_TMP/confirmed.yaml" "$DR_FILE"
 yq -i 'del(.confirmed)' "$DR_FILE"
-check "a file never confirmed: unconfirmed" "STATE unconfirmed" "$(dr status)"
+out="$(dr status)"
+check "a file never confirmed: unconfirmed" "STATE unconfirmed" "$out"
+check_absent "no confirmed block: status does not say the rules changed" "the rules changed" "$out"
+check_absent "no confirmed block: NEXT does not say the rules changed" "The data rules changed" "$out"
+check "no confirmed block: NEXT says to confirm them" "NEXT The data rules were never confirmed. Confirm them." "$out"
+check "no confirmed block: status --json reason_code never" "never" "$(dr status --json | jq -r '.reason_code')"
+yq -i '.confirmed = {"at": "2026-12-08T09:12:44Z", "via": "terminal"}' "$DR_FILE"
+out="$(dr status)"
+check_absent "a confirmed block without hash: status does not say the rules changed" "the rules changed" "$out"
+check "a confirmed block without hash: CONFIRMED says it has no hash" "CONFIRMED 2026-12-08T09:12:44Z via terminal (not confirmed: the file has no confirmed.hash)" "$out"
+check "a confirmed block without hash: NEXT says to confirm them" "NEXT The data rules were never confirmed. Confirm them." "$out"
 cp "$DR_TMP/confirmed.yaml" "$DR_FILE"
 yq -i '.confirmed.hash = "sha256:0000"' "$DR_FILE"
-check "a wrong hash: unconfirmed" "STATE unconfirmed" "$(dr status)"
+out="$(dr status)"
+check "a wrong hash: unconfirmed" "STATE unconfirmed" "$out"
+check "a wrong hash: NEXT says the rules changed" "NEXT The data rules changed. Confirm them again." "$out"
+check "a wrong hash: status --json reason_code changed" "changed" "$(dr status --json | jq -r '.reason_code')"
 
 echo "-- state none"
 printf 'version: 1\nanswer: none\norchestrator: blind\n' >"$DR_FILE"
@@ -319,5 +332,34 @@ check_absent "a tag list with no tag is not ALLOWED" "ALLOWED" "$out"
 out="$(dr check --profile p --tags ' ')"; rc=$?
 check_rc "a tag list of a space: usage, exit 2" 2 "$rc"
 check_rc "a source instance name still checks" 0 "$(dr check --source jira/acme >/dev/null; echo $?)"
+for args in "--source acme --vendor datadog" "--profile p --tags none --vendor datadog" "--profile p --tags phi --tags none" \
+    "--vendor datadog --vendor acme" "--source acme --key k" "--source acme --source b" "--declared sources --key k --key j --read x" \
+    "--declared sources --key k --read x --source acme" "--profile p --tags none --read x"; do
+    # shellcheck disable=SC2086  # the words of one test case
+    out="$(dr check $args)"; rc=$?
+    check_rc "check $args: two questions or a repeated flag: usage, exit 2" 2 "$rc"
+    check_absent "check $args: no ALLOWED line" "ALLOWED" "$out"
+    check_absent "check $args: no MARK line" "MARK" "$out"
+done
+
+echo "-- names under a marked name"
+cat >"$DR_FILE" <<'YAML'
+version: 1
+answer: protected
+orchestrator: blind
+marks:
+  sources:
+    jira/acme: [phi]
+  vendors:
+    acmelogs: {tags: [pii]}
+YAML
+dr_confirm
+check "protected: the file is confirmed" "STATE protected" "$(dr status)"
+check "protected: a source under a marked source gets its mark" "MARK source jira/acme/team phi" "$(dr check --source jira/acme/team)"
+check "protected: a vendor under a marked vendor gets its mark" "MARK vendor acmelogs/eu pii" "$(dr check --vendor acmelogs/eu)"
+check "protected: an unmarked source stays none" "MARK source jira/other none" "$(dr check --source jira/other)"
+rm -f "$DR_FILE"
+check "missing: a vendor under a built-in vendor gets its mark" "MARK vendor datadog/eu phi,pii,baa" "$(dr check --vendor datadog/eu)"
+check "missing: a deeper source under a built-in source gets its mark" "MARK source jira/acme/team phi,pii,baa" "$(dr check --source jira/acme/team)"
 
 rm -rf "${DR_TMP:?}"
