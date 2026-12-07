@@ -394,12 +394,14 @@ for os in linux macos; do
     for p in plugin-health plugin-panel-truth plugin-perf; do
         j="$(pr render "$p" --os "$os")"
         names="$(probes_of "$j" | jq -r '.[].name | sub("-[0-9]+$"; "-N")')"
-        while IFS=$'\t' read -r id from; do
+        while IFS=$'\t' read -r id from mode; do
             ok=1
             case "$from" in *finding*) ok=0 ;; esac
+            # a feeder stream comes from its feeder (herdr-graph-engineering feeder.sh)
+            [ "$mode" != feeder ] || ok=0
             while IFS= read -r n; do case " $from " in *"$n"*) ok=0 ;; esac; done <<<"$names"
             check_rc "$p ($os): stream $id comes from a rendered probe" 0 "$ok"
-        done < <(jq -r '.streams[] | [.id, .from] | @tsv' <<<"$j")
+        done < <(jq -r '.streams[] | [.id, .from, .mode] | @tsv' <<<"$j")
         check_absent "$p ($os): no needs key reaches the streams" '"needs"' "$(jq -c '.streams' <<<"$j")"
     done
 done
@@ -415,4 +417,60 @@ out="$(bash -c "$r" 2>&1)"
 check "view-lanes: an open lane with its attention joined" "a working stuck= PR #1 conflicts; stale" "$out"
 check_absent "view-lanes: no done lane" "b done" "$out"
 check_absent "view-lanes: no JSON array" "[" "$out"
+# --- feeders: background reads for cheap numeric streams (herdr-graph-engineering feeder.sh) ---
+feeders_of() { jq -r '.probes' <<<"$1" | yq -o=json -I=0 '.feeders // []'; }
+feeder_read() { feeders_of "$1" | jq -r --arg s "$2" '.[] | select(.stream == $s) | .read'; }
+mode_of() { jq -r --arg s "$2" '.streams[] | select(.id == $s) | "\(.mode) \(.writeback)"' <<<"$1"; }
+jp="$(pr render plugin-perf --os linux)"
+check "feeders: plugin-perf feeds rss, cpu, load, mem and top-procs (linux)" '["rss","cpu","load","mem","top-procs"]' "$(feeders_of "$jp" | jq -c '[.[].stream]')"
+check "feeders: the JSON lists the same feeders" '["rss","cpu","load","mem","top-procs"]' "$(jq -c '[.feeders[].stream]' <<<"$jp")"
+check "feeders: a feeder takes the kind and unit of its stream" '{"kind":"line","unit":"MB"}' "$(feeders_of "$jp" | jq -c '.[] | select(.stream == "rss") | {kind, unit}')"
+check_eq "feeders: rss is a feeder stream with no write-back" "feeder none" "$(mode_of "$jp" rss)"
+check_eq "feeders: disk stays with the agent (a costly read), a summary" "agent summary" "$(mode_of "$jp" disk)"
+check_eq "feeders: alerts stay with the agent, a finding" "agent finding" "$(mode_of "$jp" alerts)"
+check "feeders: the idea names the feeder check" "feeder.sh check --monitor monitor-plugin-perf" "$(jq -r .idea <<<"$jp")"
+check "feeders: the idea names each stream's mode" "mode feeder, every 10 s, write-back none" "$(jq -r .idea <<<"$jp")"
+check "feeders: the idea says a quiet check writes no narrative" "no narrative" "$(jq -r .idea <<<"$jp")"
+check_absent "feeders: no placeholder is left in a feeder" "{" "$(feeders_of "$jp" | jq -r '.[].stream')"
+check_absent "feeders: no option placeholder is left in a read" "{process_regex}" "$(feeders_of "$jp" | jq -r '.[].read')"
+jm="$(pr render plugin-perf --os macos)"
+check "feeders: macOS has no mem feeder (vm_stat needs approval)" '["rss","cpu","load","top-procs"]' "$(feeders_of "$jm" | jq -c '[.[].stream]')"
+check "feeders: macOS load reads uptime" "cmd: uptime" "$(feeder_read "$jm" load)"
+o="$(run_read "$(feeder_read "$jp" rss | sed 's/^cmd: //')")"
+check "feeders: rss sums the panel's processes per script name, in MB" "panel.mjs=168.0" "$o"
+check "feeders: rss gives the engine its own series" "engine.sh=" "$o"
+check_absent "feeders: rss counts no own bash -c line" "bash-c" "$o"
+o="$(run_read "$(feeder_read "$jp" top-procs | sed 's/^cmd: //')")"
+check "feeders: top-procs is one table record" '"t":"table"' "$o"
+check "feeders: top-procs gives rss in MB" '"159"' "$o"
+jh="$(pr render plugin-health --os linux)"
+check "feeders: plugin-health feeds its numeric streams from graph: health" '["engine-rss","load","engine-procs","tick-lock","tick-time","tick-phases"]' "$(feeders_of "$jh" | jq -c '[.[].stream]')"
+check "feeders: the tick lock gauge carries the lock bar" "max: 120" "$(feeders_of "$jh" | jq -r '.[] | select(.stream == "tick-lock") | .parse')"
+check "feeders: the load feeder carries the CPU count" "cpus: " "$(feeders_of "$jh" | jq -r '.[] | select(.stream == "load") | .parse')"
+jt="$(pr render plugin-panel-truth --os linux)"
+check_eq "feeders: plugin-panel-truth has no feeder (a comparison)" "0" "$(jq '.feeders | length' <<<"$jt")"
+check_absent "feeders: no feeders key in its probes file" "feeders" "$(jq -r .probes <<<"$jt")"
+check_eq "feeders: its mismatches are a summary" "agent summary" "$(mode_of "$jt" mismatches)"
+jl="$(pr render monitor-system-logs --os linux)"
+check_eq "feeders: system logs stay with the agent" "0" "$(jq '.feeders | length' <<<"$jl")"
+js="$(pr render monitor-system-metrics --os linux)"
+check "feeders: system metrics feeds load and mem on linux" '["load","mem"]' "$(feeders_of "$js" | jq -c '[.[].stream]')"
+check_eq "feeders: its cpu stays with the agent (a change between two reads)" "agent summary" "$(mode_of "$js" cpu)"
+jw="$(pr render monitor-system-metrics --os windows)"
+check_eq "feeders: no feeder on Windows" "0" "$(jq '.feeders | length' <<<"$jw")"
+check_eq "feeders: mem is the agent's on Windows, a summary" "agent summary" "$(mode_of "$jw" mem)"
+fbad="$ME_TMP/feeder-bad.yaml"
+yq '.feeders[0].stream = "nope"' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
+out="$(pr check "$fbad" 2>&1)"; rc=$?
+check_rc "schema: a feeder of no stream is refused" 2 "$rc"
+check "schema: it says why" "feeders: nope: no stream of that id" "$out"
+yq '.feeders[0].read = "http: https://example.org/"' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
+pr check "$fbad" >/dev/null 2>&1
+check_rc "schema: a feeder with an http read is refused" 2 $?
+yq '.feeders[0].every = 2' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
+pr check "$fbad" >/dev/null 2>&1
+check_rc "schema: a feeder under 5 s is refused" 2 $?
+yq '.streams[0].writeback = "often"' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
+pr check "$fbad" >/dev/null 2>&1
+check_rc "schema: an unknown writeback is refused" 2 $?
 rm -rf "${ME_TMP:?}"
