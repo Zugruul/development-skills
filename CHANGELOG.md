@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.107.6 — 2026-12-07
+
+- fix(herdr-graph-engineering): session monitor sync keeps one stable health command path (#861) (`bb74a324`)
+
 ### v0.107.5 — 2026-12-07
 
 - fix(herdr-graph-engineering): count only a review's own changes verdicts as its rounds (#859) (`53111768`)
