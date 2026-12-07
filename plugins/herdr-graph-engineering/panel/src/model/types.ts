@@ -501,10 +501,20 @@ export interface OrchestratorNeed {
   readonly orchestrator?: string;
 }
 
+/** A note of the user's (the note skill, session.sh idea): a name and its entries, oldest first. Not a lane. */
+export interface UserNote {
+  readonly session: string;
+  readonly name: string;
+  readonly at?: string;
+  readonly entries: readonly {readonly text: string; readonly at: string}[];
+}
+
 /** One read of every repository's view.json, plus the session needs. */
 export interface ViewSnapshot {
   readonly lanes: readonly Lane[];
   readonly needs: readonly OrchestratorNeed[];
+  /** The user's notes of every session file (`ideas`): the NOTES group, after CLOSED. */
+  readonly notes?: readonly UserNote[];
   /** When the engine wrote the newest view.json (ISO time). */
   readonly writtenAt: string;
   /** Mocked "now", so the fixture's durations stay stable in captures. */

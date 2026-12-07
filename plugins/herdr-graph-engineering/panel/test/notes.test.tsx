@@ -3,6 +3,7 @@
 // it into a red [confirm deletion?], a click on that deletes the note, and any other action cancels.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import chalk from 'chalk';
 import {render} from 'ink-testing-library';
 import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
@@ -12,6 +13,8 @@ import {sessionNotes} from '../src/source/live-source.js';
 import {effectTarget, INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/update.js';
 import {mockEffects} from '../src/source/effects.js';
 import {RowView} from '../src/ui/RowView.js';
+
+chalk.level = 3; // truecolor escapes in the fake terminal, as a real one gets them
 
 const WIDTH = 70;
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
@@ -65,6 +68,17 @@ test('Enter on a note unfolds it and shows its entries; Enter again folds it', (
   assert.equal(ctxFor(closed).rows.some((r) => r.kind === 'notetext'), false);
 });
 
+test('→ unfolds a note, ← folds it, Space toggles it', () => {
+  const s = selected('dark theme');
+  const [open] = act(s, {type: 'fold', open: true});
+  assert.equal(ctxFor(open).rows.filter((r) => r.kind === 'notetext').length, 1);
+  assert.equal(act(open, {type: 'fold', open: true})[0], open, '→ on an open note changes nothing');
+  const [closed] = act(open, {type: 'fold', open: false});
+  assert.equal(ctxFor(closed).rows.some((r) => r.kind === 'notetext'), false);
+  const [toggled] = act(closed, {type: 'fold', open: null});
+  assert.equal(ctxFor(toggled).rows.filter((r) => r.kind === 'notetext').length, 1);
+});
+
 test('[delete] shows only on the selected note', () => {
   const rows = ctxFor(INITIAL).rows;
   const row = rows[noteLine(rows, 'faster ci')] as Row;
@@ -92,7 +106,7 @@ test('a click on [delete] asks [confirm deletion?] in red; a click on that delet
   const frame = render(<RowView row={row} selected width={WIDTH} noteArmed />).lastFrame() ?? '';
   assert.ok(strip(frame).includes(NOTE_CONFIRM), 'the button reads [confirm deletion?]');
   assert.ok(!strip(frame).includes(NOTE_DELETE));
-  assert.match(frame, /\x1b\[(41|31|91)m/, 'drawn in red');
+  assert.ok(frame.includes('48;2;224;108;117'), 'drawn in red (the red of the theme behind it)');
   const b = noteButton(true, WIDTH);
   assert.equal(strip(frame).indexOf(NOTE_CONFIRM), b.from, 'drawn where a click is tested');
   const [done, e2] = click(armed, line, b.from);
