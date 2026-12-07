@@ -2558,8 +2558,8 @@ start_node() {
         brief_findings "$node" "$lj"
         brief_pr "$node" "$lj" "$brief"
         [ -z "${run:-}" ] || printf '\n## Run\nRun id: %s\n' "$run"
-        # a queued lane's prepared brief (lane.sh new --queued --brief) is the brief of its first agent node
-        qb="$(jq -r --arg n "$node" 'if (.queue.brief // "") != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then .queue.brief else "" end' <<<"$lj")"
+        # a prepared brief (lane.sh new --brief: .queue.brief of a queued lane, else the copy in .brief) is the brief of its first agent node
+        qb="$(jq -r --arg n "$node" '(if (.queue.brief // "") != "" then .queue.brief else (.brief // "") end) as $b | if $b != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then $b else "" end' <<<"$lj")"
         if [ -n "$qb" ] && [ -f "$qb" ]; then printf '\n## Brief\n%s\n' "$(cat "$qb")"
         else printf '\n## Brief\n%s\n' "$(jq -r --arg n "$node" '.graph[$n].brief // ""' <<<"$lj")"; fi
         # the environment await-env.sh found for the pull request head (read before the node ran:

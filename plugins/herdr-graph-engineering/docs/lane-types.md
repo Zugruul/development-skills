@@ -110,6 +110,8 @@ lane.sh new --lane export-csv --pattern solo --idea "add the CSV export" --gate 
 | `merged:LANE` | after lane `LANE` of the same repository merged |
 | `done:LANE` | after lane `LANE` of the same repository is DONE or CLOSED |
 
+A lane that starts at once takes `--brief <file>` too, with `--pattern` or `--pattern-file`. The lane keeps a copy in `<lane dir>/briefs/<lane>.md`, and its first agent node gets that copy as its brief, not the idea.
+
 When the condition is true and the lane is not paused, the tick does these steps:
 
 1. It makes the lane's worktree. It runs `herdr worktree create` on the lane's branch, with `--base` and `--path` when given. When the branch already has a checkout, it runs `herdr worktree open`. The tick records the create around the call (`owned`), so a close releases it.

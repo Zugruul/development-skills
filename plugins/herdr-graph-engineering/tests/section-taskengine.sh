@@ -7,7 +7,6 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 K_TMP="$(mktemp -d)"
 K_REPO="$K_TMP/repo"
 git init -q -b main "$K_REPO" && git -C "$K_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-K_DIR="$K_REPO/.git/herdr-graph"
 K_BIN="$K_TMP/bin" && mkdir -p "$K_BIN"
 for k in claude codex; do printf '#!/bin/sh\nexit 0\n' >"$K_BIN/$k"; chmod +x "$K_BIN/$k"; done
 ks() { local s="$1"; shift; (cd "$K_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$K_TMP/config" XDG_STATE_HOME="$K_TMP/state" PATH="$FIX/stub-herdr:$K_BIN:$PATH" HERDR_STUB_DIR="$K_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_RESTORE_WAIT=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }

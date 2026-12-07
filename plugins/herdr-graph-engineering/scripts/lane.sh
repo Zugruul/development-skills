@@ -25,6 +25,8 @@
 #               done:LANE (src/startwhen.sh). The engine starts it when COND holds: it makes the worktree
 #               (herdr worktree create on B, from REF, at DIR), moves the lane to its first state and starts
 #               its first agent node with FILE as the brief. Queue a lane only after the user approved it
+#               [--brief FILE] without --queued: the lane keeps a copy (<lane dir>/briefs/<lane>.md, as .brief)
+#               and its first agent node gets it as its brief; a missing FILE is refused (2)
 #   lane.sh show --lane L [--json]
 #   lane.sh item --repo DIR --lane L [--id N | --node N --agent A [--gen G]]  read-only, no tick: OPEN or
 #                                                 STALE for a NEEDS YOU item ([start]); a live ask (--node
@@ -709,13 +711,14 @@ new)
         usage "lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT ..."
     fi
     [ "$(slug "$lane")" = "$lane" ] || die "LANE NAME: '$lane' must be a lowercase slug of at most 24 characters, for example $(slug "$lane")" 2
+    # a prepared brief (every lane): it must exist; the first agent node gets it as its brief
+    [ -z "$brief" ] || [ -f "$brief" ] || die "NO FILE: --brief $brief" 2
+    [ -z "$brief" ] || brief="$(cd "$(dirname "$brief")" && pwd)/$(basename "$brief")"
     # a queued lane (state queued): its start condition, its branch, and its prepared brief when given
     if [ "$queued" -eq 1 ]; then
         [ -n "$after" ] || die "a queued lane needs --after COND ($START_CONDS)" 2
         start_cond_valid "$after" || die "--after must be $START_CONDS (got: $after)" 2
         [ -n "$branch" ] || die "a queued lane needs --branch B: the engine makes its worktree on it" 2
-        [ -z "$brief" ] || [ -f "$brief" ] || die "NO FILE: --brief $brief" 2
-        [ -z "$brief" ] || brief="$(cd "$(dirname "$brief")" && pwd)/$(basename "$brief")"
         [ "$after" != "merged:$lane" ] && [ "$after" != "done:$lane" ] || die "a lane cannot wait for itself" 2
     else
         [ -z "$after$base" ] || die "--after and --base are only for a queued lane (--queued)" 2
@@ -786,10 +789,17 @@ new)
     fi
     lock "$repo"
     [ ! -e "$dir/$lane.yaml" ] || { unlock; die "LANE EXISTS: $lane ($dir/$lane.yaml); pick another name" 6; }
+    # a lane that starts now keeps a copy of its prepared brief: a removed or changed file cannot
+    # change what its first agent gets
+    pbrief=""
+    if [ -n "$brief" ] && [ "$queued" -ne 1 ]; then
+        pbrief="$dir/briefs/$lane.md"
+        if ! { mkdir -p "$dir/briefs" && cp "$brief" "$pbrief"; }; then unlock; die "could not keep the brief in $dir/briefs" 1; fi
+    fi
     jq -cn --argjson r "$dres" --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
         --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --arg np "$notprod" --argjson adopted "$adopted" --argjson baseline "$baseline" \
-        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" "$STATE_JQ"'
+        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg pbrief "$pbrief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" "$STATE_JQ"'
         (($p.optional // []) | map({(.): "none"}) | add // {}) as $unset
         | ($unset + ($i | with_entries(select(.value != "" or ($unset | has(.key) | not)))) + {idea: $idea, gate: $gate}) as $vals
         | def fill: if type == "string" then
@@ -800,6 +810,7 @@ new)
          nodes: ($p.nodes | map_values({status: (if $hmerge == "off" and (.after_merge // false) == true then "skipped" else "waiting" end), retries: 0})),
          question: "", questions: [], history: ["\($now) lane created from pattern \($pattern) (\($from))"]}
         + (if $np != "" then {not_production: $np} else {} end)
+        + (if $pbrief != "" then {brief: $pbrief} else {} end)
         + (if $adopted then {adopted: true} else {} end) + (if $baseline != null then {baseline: $baseline} else {} end)
         # a hotfix lane is never held in the merge queue (src/queue.sh)
         + (if $pattern == "hotfix" then {priority: "emergency"} else {} end)
