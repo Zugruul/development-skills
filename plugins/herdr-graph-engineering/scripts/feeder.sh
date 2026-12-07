@@ -44,12 +44,15 @@
 #       limit: 10                   # seconds a read may take; default min(every, 30), at most 60
 #       stale: 3                    # silent past stale x every seconds with no point (2 to 20)
 #       changes: false              # true: push only when the read changed
+#       after: .ts                  # as: json only: push only records whose key is past the last one
+#                                   # pushed (<stream>.cursor; else the stream's last record)
 #       kind: line                  # the stream's kind, title, unit and series (monitor.sh push)
 #       unit: MB
 #       series: engine
 #
 # Files: <lane folder>/feeders/<lane>/<stream>.pid ("pid start-epoch checksum every stale", written by
 # the feeder, removed when it ends) and <stream>.err (its last error, removed at its next push).
+# <stream>.cursor: the after key of the last record pushed (kept after the feeder ends).
 # One feeder per stream: a feeder is found by its command line (feeder.sh run --monitor M --stream S
 # --repo DIR), never by the folder of the plugin, so two copies of the plugin (an installed one and
 # a checkout) never start a second one, and a start holds the stream's lock.
@@ -112,6 +115,8 @@ specs() {
               elif ($r | test("^(cmd|file):\\s*\\S") or test("^graph:\\s*health\\s*$")) | not then .out += [{bad: "BAD FEEDER \($s): read is cmd:, file: or graph: health"}]
               elif (($f.parse // "") | tostring | (. == "" or startswith("jq:") or startswith("regex:"))) | not then .out += [{bad: "BAD FEEDER \($s): parse is jq:PATH or regex:RE"}]
               elif (($f.as // "value") | IN("value", "lines", "json")) | not then .out += [{bad: "BAD FEEDER \($s): as is value, lines or json"}]
+              elif $f.after != null and (($f.as // "value") != "json") then .out += [{bad: "BAD FEEDER \($s): after needs as: json"}]
+              elif $f.after != null and (($f.after | tostring | test("^(\\.[A-Za-z_][A-Za-z0-9_]*)+$")) | not) then .out += [{bad: "BAD FEEDER \($s): after is a jq path (.key or .a.b)"}]
               else
                 (($f.every // 10) | num(10) | clamp($min; 3600)) as $e
                 | .seen += [$s]
@@ -120,7 +125,9 @@ specs() {
                     stale: (($f.stale // 3) | num(3) | clamp(2; 20)), changes: ($f.changes == true),
                     kind: (($f.kind // "") | tostring), title: (($f.title // "") | tostring), unit: (($f.unit // "") | tostring),
                     series: (($f.series // "") | tostring), production: ($f.production == true),
-                    production_ok: (($f.production_ok // "") | tostring)})}]
+                    production_ok: (($f.production_ok // "") | tostring)}
+                    # after only when declared: the checksum of every other feeder stays as it was
+                    + (if $f.after != null then {after: ($f.after | tostring)} else {} end))}]
               end) | .out[] end' <<<"$j"
 }
 spec_of() { specs | jq -c --arg s "$1" 'select(.ok.stream == $s) | .ok' | head -1; }
@@ -332,9 +339,10 @@ do_check() {
         age=$(( $(date +%s) - last ))
         bar=$((stale * every))
         [ "$bar" -ge $((every + lim)) ] || bar=$((every + lim))
-        if [ "$(jq -r .changes <<<"$s")" = true ]; then
-            # a changes-only feeder may stay quiet: only an error since its last push is silence
-            if [ -z "$err" ]; then printf 'FEEDER %s ok pid %s (changes only; last %ss, every %ss)\n' "$st" "$p" "$age" "$every"; continue; fi
+        if [ "$(jq -r '.changes or ((.after // "") != "")' <<<"$s")" = true ]; then
+            # a changes-only feeder, or one that pushes only new records (after), may stay quiet:
+            # only an error since its last push is silence
+            if [ -z "$err" ]; then printf 'FEEDER %s ok pid %s (%s; last %ss, every %ss)\n' "$st" "$p" "$(jq -r 'if (.after // "") != "" then "new records only" else "changes only" end' <<<"$s")" "$age" "$every"; continue; fi
         elif [ "$age" -le "$bar" ]; then
             printf 'FEEDER %s ok pid %s last %ss (every %ss)\n' "$st" "$p" "$age" "$every"; continue
         fi
@@ -371,8 +379,27 @@ feed_end() {
     rmdir "$fdir" 2>/dev/null
 }
 
+# the cursor of a feeder with after: the key of the last record it pushed, as JSON, in
+# <stream>.cursor. With no cursor file (a first start, a lost file) the stream's own last record gives it,
+# so a restart never pushes a record again; else null (every record of the read is new)
+cursor_load() { # after-path
+    local c f
+    c="$(head -c 200 "$fdir/$sid.cursor" 2>/dev/null)"
+    if [ -n "$c" ] && jq -e 'type == "number" or type == "string"' >/dev/null 2>&1 <<<"$c"; then printf '%s' "$c"; return; fi
+    for f in "$dir/streams/lanes/$mon/s/$sid/active.jsonl" "$dir/streams/lanes/$mon/s/$sid/old.jsonl"; do
+        [ -s "$f" ] || continue
+        c="$(tail -n 1 "$f" | jq -c "try ($1) catch null | select(type == \"number\" or type == \"string\")" 2>/dev/null)"
+        [ -z "$c" ] || { printf '%s' "$c"; return; }
+    done
+    printf 'null'
+}
+cursor_save() { # json-value
+    mkdir -p "$fdir" 2>/dev/null
+    printf '%s\n' "$1" >"$fdir/$sid.cursor.tmp" 2>/dev/null && mv -f "$fdir/$sid.cursor.tmp" "$fdir/$sid.cursor" 2>/dev/null
+}
+
 do_run() {
-    local s sum every lim as parse r kind arg tmp txt val rc failed payload readok=0 last="" fails=0 lmt="" m lst p
+    local s sum every lim as parse r kind arg tmp txt val rc failed payload readok=0 last="" fails=0 lmt="" m lst p after cur nc
     [ -n "$sid" ] || usage "feeder.sh run --monitor M --stream S --repo DIR"
     # a feeder holds no file of its starter: an inherited pipe (a process substitution, a command
     # substitution of the engine) would keep that reader waiting while the feeder runs
@@ -388,6 +415,8 @@ do_run() {
     unlock "$sid"
     trap 'feed_end; exit 0' TERM INT HUP
     as="$(jq -r .as <<<"$s")" parse="$(jq -r .parse <<<"$s")" r="$(jq -r .read <<<"$s")"
+    after="$(jq -r '.after // ""' <<<"$s")" cur=null
+    [ -z "$after" ] || cur="$(cursor_load "$after")"
     kind="${r%%:*}" arg="$(printf '%s' "${r#*:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
     local push=(bash "$HERE/monitor.sh" push --repo "$repo" --monitor "$mon" --stream "$sid")
     local v
@@ -432,7 +461,12 @@ do_run() {
                         if [[ "$val" =~ ^-?[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$ ]]; then payload="value $val" readok=1
                         elif jq -e 'type == "object" and length > 0 and all(.[]; type == "number")' >/dev/null 2>&1 <<<"$val"; then payload="$(jq -c '{t: "pts", y: .}' <<<"$val")" readok=1
                         else feed_err "no number to push: $(printf '%s' "$val" | head -c 120)"; fi ;;
-                    lines | json) payload="$val" readok=1 ;;
+                    lines) payload="$val" readok=1 ;;
+                    json)
+                        if [ -z "$after" ]; then payload="$val" readok=1
+                        # after: only the records whose key is past the cursor, oldest first
+                        elif payload="$(jq -c -s --argjson c "$cur" "map(select((try ($after) catch null) as \$k | (\$k | type) as \$t | (\$t == \"number\" or \$t == \"string\") and (\$c == null or \$k > \$c))) | sort_by($after) | .[]" <<<"$val" 2>&1)"; then readok=1
+                        else feed_err "after $after failed: $(head -1 <<<"$payload")"; payload=""; fi ;;
                 esac
             fi
         fi
@@ -444,7 +478,8 @@ do_run() {
                    else printf '%s\n' "$payload" | ${push[@]+"${push[@]}"} >/dev/null 2>"$tmp.push"; rc=$?; fi ;;
             esac
             case "$rc" in
-                0 | 3) last="$payload" fails=0; [ ! -e "$fdir/$sid.err" ] || rm -f "$fdir/$sid.err" ;;
+                0 | 3) last="$payload" fails=0; [ ! -e "$fdir/$sid.err" ] || rm -f "$fdir/$sid.err"
+                       if [ -n "$after" ] && nc="$(jq -c -s "map($after) | max" <<<"$payload" 2>/dev/null)" && [ -n "$nc" ] && [ "$nc" != null ]; then cur="$nc"; cursor_save "$cur"; fi ;;
                 4) feed_err "the stream lock stayed busy; next run" ;;
                 6) feed_err "push refused: $(head -1 "$tmp.push")"; break ;;
                 *) fails=$((fails + 1)); feed_err "push failed (exit $rc): $(head -1 "$tmp.push")"; [ "$fails" -lt 3 ] || break ;;
