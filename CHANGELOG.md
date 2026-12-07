@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.107.0 — 2026-12-07
+
+- feat(herdr-graph-engineering): task lane type with generic step nodes (#844) (`e2efac11`)
+
 ### v0.106.1 — 2026-12-07
 
 - fix(herdr-graph-engineering): the 18 checks failing on clean main pass; the stop hook trusts the lane file over a lagging view (#857) (`9330f0b4`)
