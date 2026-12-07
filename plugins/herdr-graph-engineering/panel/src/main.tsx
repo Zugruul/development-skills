@@ -90,7 +90,8 @@ async function runData(): Promise<void> {
   process.stdout.write('\x1b]0;herdr-graph-data\x07'); // never the graph panel's title (toggle and restore look for that one)
   const app = render(
     <DataApp repo={repo} feedFor={feedFor} select={select} initialLane={mockStreams ? 'mock-monitor' : process.env['DATA_LANE'] || null}
-      size={w && h ? {columns: w, rows: h} : undefined} onClose={close} mouse={!has('--no-mouse')} />,
+      size={w && h ? {columns: w, rows: h} : undefined} onClose={close} mouse={!has('--no-mouse')}
+      onOpen={(url) => (mockStreams ? mockEffects : realEffects({scriptsDir: scripts, sessionDir: join(process.env['XDG_STATE_HOME'] || join(homedir(), '.local', 'state'), 'herdr-graph', 'sessions')})).run({type: 'openUrl', url}).then((o) => o.message)} />,
     {incrementalRendering: false, maxFps: 30, patchConsole: false},
   );
   const exitAfter = Number(flag('--exit-after') ?? 0);
