@@ -975,15 +975,7 @@ view_build() {
             src="$(monitor_source "$mr" "$ml" "$msrc" "$mpf")" srcw=""
             [ -z "$src" ] || srcw="$(win_path "$src")"
             [ -z "$out" ] || [ ! -f "$out" ] || mt="$(stat -c %Y "$out" 2>/dev/null || stat -f %m "$out" 2>/dev/null || echo 0)"
-            jq -c --argjson mt "${mt:-0}" --arg src "$src" --arg srcw "$srcw" '
-                ([(.run | split("-")[0] | tonumber? // empty), (if $mt > 0 then $mt else empty end), .steps[]] | max) as $last
-                | ([.until | split(";")[] | sub("^\\s+"; "") | sub("\\s+$"; "") | (if test("=") then sub("^[^=]*=\\s*"; "") else . end)
-                    | select(startswith("time ")) | ltrimstr("time ") | (try fromdate catch empty)] | min) as $end
-                | {root: .r, lane: .l, m: {targets: .targets, findings_open: .fo, stopped: .stopped, streams: .sn,
-                    last_check: (if $last == null then null else ($last | todate) end),
-                    until: {text: .until, ends_at: (if $end == null then null else ($end | todate) end),
-                            left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}
-                    + (if $src != "" then {source: $src} else {} end) + (if $srcw != "" then {source_win: $srcw} else {} end)}' <<<"$m" 2>/dev/null
+            jq -c --argjson mt "${mt:-0}" --arg src "$src" --arg srcw "$srcw" "$MONITOR_ROW_JQ" <<<"$m" 2>/dev/null
         done | jq -cs '.' 2>/dev/null)" || mons='[]'
     if [ "${mons:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$mons") '$mf[0] as $m | map(. as $l
         | ([$m[] | select(.root == $l.root and .lane == $l.lane) | .m][0]) as $x | if $x == null then . else .monitor = ((.monitor // {}) + $x) | .monitor.open_findings = $x.findings_open
@@ -1078,6 +1070,21 @@ win_path() {
     command -v wslpath >/dev/null 2>&1 || return 0
     wslpath -w "$1" 2>/dev/null
 }
+
+# one monitor lane's row facts (the monitor block of view_build), from its lane facts on stdin
+# {r, l, run, steps, until, stopped, fo, sn, now} and --argjson mt (its output file's mtime, 0 when
+# none), --arg src, --arg srcw: {root, lane, m: {targets, findings_open, stopped, streams, last_check,
+# until, source?, source_win?}}. The value of m is in parentheses: jq 1.7 rejects `key: {...} + (...)`
+# in an object (jq 1.8 takes it), and a failed program leaves every MONITORING row at 0 and "-"
+# shellcheck disable=SC2016
+MONITOR_ROW_JQ='([(.run | split("-")[0] | tonumber? // empty), (if $mt > 0 then $mt else empty end), .steps[]] | max) as $last
+    | ([.until | split(";")[] | sub("^\\s+"; "") | sub("\\s+$"; "") | (if test("=") then sub("^[^=]*=\\s*"; "") else . end)
+        | select(startswith("time ")) | ltrimstr("time ") | (try fromdate catch empty)] | min) as $end
+    | {root: .r, lane: .l, m: ({targets: .targets, findings_open: .fo, stopped: .stopped, streams: .sn,
+        last_check: (if $last == null then null else ($last | todate) end),
+        until: {text: .until, ends_at: (if $end == null then null else ($end | todate) end),
+                left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}
+        + (if $src != "" then {source: $src} else {} end) + (if $srcw != "" then {source_win: $srcw} else {} end))}'
 
 # the summary of a monitor lane's status file in view.json (view_build): .monitor {ok, fail, error,
 # stages, open_findings, routed, updated}, and the watching line's probe and finding counts. The monitor
