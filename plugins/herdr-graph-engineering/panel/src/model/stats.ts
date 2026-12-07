@@ -18,11 +18,37 @@ export function median(values: readonly number[]): number | null {
   return v.length % 2 ? (v[mid] as number) : ((v[mid - 1] as number) + (v[mid] as number)) / 2;
 }
 
-/** A time as local hh:mm (the engine and the panel run on one machine, in one time zone). */
-export function hhmm(t: string | number): string {
-  const d = typeof t === 'number' ? new Date(t * 1000) : new Date(t);
+const DAY_MS = 86_400_000;
+const pad2 = (n: number): string => String(n).padStart(2, '0');
+const msOf = (t: string | number | null | undefined): number => (typeof t === 'number' ? t : t ? Date.parse(t) : NaN);
+
+/** The one format of every time the panel draws: local "HH:MM" ("HH:MM:SS" with secs), with the
+ * month and day first ("12-04 12:48") when `long` (a span over 24 h). A number is epoch ms; "?" for no time.
+ * The engine and the panel run on one machine, in one time zone. */
+export function clockText(t: string | number, long: boolean, secs = false): string {
+  const d = new Date(msOf(t));
   if (Number.isNaN(d.getTime())) return '?';
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}${secs ? `:${pad2(d.getSeconds())}` : ''}`;
+  return long ? `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${time}` : time;
+}
+
+/** True when the times (ISO text or epoch ms; the invalid ones left out) cover more than 24 h. */
+export function spansDay(times: readonly (string | number | null | undefined)[]): boolean {
+  const ms = times.map(msOf).filter(Number.isFinite);
+  return ms.length > 1 && Math.max(...ms) - Math.min(...ms) > DAY_MS;
+}
+
+/** True when the lane has lived more than 24 h: from its oldest known time (history, node starts,
+ * state spans, state since) to now. Every time drawn for such a lane carries its date (clockText). */
+export function laneOverDay(lane: Lane, now: string): boolean {
+  const lines = lane.audit ?? lane.recent;
+  const first = /^\d{4}-\d\d-\d\dT[\d:]+Z/.exec(lines[0] ?? '')?.[0];
+  return spansDay([now, first, lane.state_since, ...lane.nodes.map((n) => n.started_at), ...(lane.flow?.states ?? []).map((s) => s.since)]);
+}
+
+/** A time as local hh:mm; a number is epoch seconds. */
+export function hhmm(t: string | number): string {
+  return clockText(typeof t === 'number' ? t * 1000 : t, false);
 }
 
 const isoOf = (epochS: number): string => new Date(epochS * 1000).toISOString();

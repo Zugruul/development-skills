@@ -8,6 +8,7 @@ import {laneReason, openRequests, refKey, requestLine, type RequestRef} from './
 import {monitorHead, monitorSummary} from './monitor.js';
 import {errorText, ingestHead, ingestOrder, ingestSummary, scopeText} from './ingest.js';
 import {keepSeen} from './closed-message.js';
+import {clockText, laneOverDay} from './stats.js';
 import {waitingText} from './flow.js';
 import type {Lane, RepoFacts, Section, ViewSnapshot} from './types.js';
 
@@ -320,8 +321,8 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   }
   const last = l.recent.at(-1);
   if (last && l.section !== 'closed') {
-    const {time, text} = splitRecent(last);
-    wrapped('last', `L${key}${ID_SEP}last`, `last ${time}: ${text}`);
+    const {iso, text} = splitRecent(last);
+    wrapped('last', `L${key}${ID_SEP}last`, `last ${iso ? clockText(iso, laneOverDay(l, now)) : ''}: ${text}`);
   }
   return rows;
 }
