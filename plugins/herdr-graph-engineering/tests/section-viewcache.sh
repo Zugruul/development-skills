@@ -114,6 +114,21 @@ out="$(vc engine tick --repo "$VR" 2>&1)"
 check "the sweep closes the workspace the index names" "workspace close w-cache" "$(cat "$VC_TMP/calls.log" 2>&1)"
 check "and says so" "DID old-c closed workspace w-cache left open by the closed lane" "$out"
 
+echo "== viewcache: the rules a cached lane skips live in the checksummed scripts =="
+# migrate_dir and closed_unsettled skip a cached lane; their verdicts (needs_migrate, settled) have one
+# home, MIGRATE_JQ in src/common.sh, which view_cache_code covers: a change to them builds every lane again
+check_eq "MIGRATE_JQ is defined in src/common.sh" "1" "$(grep -c '^MIGRATE_JQ=' "$SC/src/common.sh" 2>&1)"
+check_eq "engine.sh keeps no own copy of the migrate rule" "0" "$(grep -c 'close_id // \\"\\"' "$SC/engine.sh" 2>&1)"
+check_eq "migrate_dir uses needs_migrate in both jq calls" "2" "$(sed -n '/^migrate_dir()/,/^}/p' "$SC/engine.sh" | grep -c 'needs_migrate(')"
+check_eq "closed_unsettled uses settled" "1" "$(sed -n '/^closed_unsettled()/,/^}/p' "$SC/engine.sh" | grep -c 'settled | not')"
+check_eq "view.sh caches only by the same rules" "1" "$(grep -c '_mig: (\$l | (needs_migrate(0) or (settled | not)))' "$SC/src/view.sh" 2>&1)"
+VC_CP="$VC_TMP/code" && mkdir -p "$VC_CP" && cp -R "$SC" "$VC_CP/"
+vc_code() { bash -c 'source "$1/scripts/src/view.sh" >/dev/null 2>&1; view_cache_code' _ "$VC_CP"; }
+code_a="$(vc_code)"
+sed 's/^MIGRATE_JQ=.def needs_migrate(\$open): /&false or /' "$VC_CP/scripts/src/common.sh" >"$VC_CP/c.t" && mv "$VC_CP/c.t" "$VC_CP/scripts/src/common.sh"
+check_eq "a change of the migrate rule changes view_cache_code" "changed" "$([ -n "$code_a" ] && [ "$code_a" != "$(vc_code)" ] && echo changed || echo same)"
+check_eq "the test edit hit the rule" "1" "$(grep -c 'needs_migrate(\$open): false or ' "$VC_CP/scripts/src/common.sh" 2>&1)"
+
 echo "== viewcache: the tick's skip check =="
 # skip_init: a new cache file written after the stamp is the tick's own output, not a change
 check_eq "skip_init: a new closed-lane cache alone is no change" "1" \
