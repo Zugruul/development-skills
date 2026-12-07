@@ -24,7 +24,8 @@
 #       A request has a scope: one without --lane (the timer, status.sh) also leaves the full
 #       flag (.tick-again-all). A lane-scoped holder that sees it runs its next round without
 #       its lane; a reader runs its own lane once and hands the full request to a detached tick
-#       without the lane. Only a full run reads and deletes .tick-next. So lane writes never
+#       without the lane. A widened run runs the lanes left (.tick-next) and its own lane.
+#       Only a full run reads and deletes .tick-next. So lane writes never
 #       starve the timer's full tick, and a queued lane starts within one loop interval.
 #       A tick run acts on lanes for at most HERDR_GRAPH_TICK_BUDGET seconds (60) from its start, so the
 #       lock stays short: a lane step never runs past it (at least 5 s), the lanes left get WAIT <lane>
@@ -1537,7 +1538,7 @@ tick_hand() { # repo...: a detached tick that does not wait (an event) takes the
 tick() {
     # the lane filter is this run's own copy (bash scope): a lane-scoped holder that sees a full
     # request (.tick-again-all) drops it for this folder only, and every callee sees that
-    local r d w rest=() scope="$lane" lane="$lane"
+    local r d w rest=() scope="$lane" lane="$lane" widened=""
     # the budget covers the whole run, across its repositories and its runs again (TICK_T0)
     TICK_T0=$SECONDS
     while IFS= read -r r; do
@@ -1558,9 +1559,10 @@ tick() {
         while :; do
             # a full request waits (the loop's tick found the lock busy): a holder that is not a
             # reader runs this round without its lane, so lane writes never starve the full tick
-            if [ -n "$lane" ] && [ -e "$d/.tick-again-all" ] && { [ "$wait" -eq 0 ] || [ -n "${HERDR_GRAPH_EVENT:-}" ]; }; then lane=""; fi
+            if [ -n "$lane" ] && [ -e "$d/.tick-again-all" ] && { [ "$wait" -eq 0 ] || [ -n "${HERDR_GRAPH_EVENT:-}" ]; }; then widened="$lane" lane=""; fi
             tick_run "$d" "$lane"
             tick_repo "$r" "$d"
+            widened=""
             # a reader runs once: a request made during its run goes to a detached tick that does
             # not wait (an event), so a steady stream of requests never holds the reader. Any other
             # holder runs again for the requests made during its run, while the run's tick budget
@@ -1639,11 +1641,14 @@ tick_repo() { # repo dir
         build "$r"
         skip_key_view
         # a time budget per run: the next run, which the again flag starts, takes only the lanes it left
-        # (only a full run reads and takes .tick-next: a lane-scoped run never deletes it)
+        # (only a full run reads and takes .tick-next: a lane-scoped run never deletes it). A run
+        # that widened for a full request (tick: $widened, its own lane, on that round only) also
+        # takes its own lane, whose request its tick_run consumed; .tick-next still shrinks run
+        # by run, so a chain of runs past the budget ends
         lanes="$all"
         if [ -z "$lane" ]; then
             if [ -s "$d/.tick-next" ]; then
-                lanes="$(grep -Fxf "$d/.tick-next" <<<"$lanes")" || lanes="$all"
+                lanes="$(grep -Fx -f "$d/.tick-next" ${widened:+-e "$d/$widened.yaml"} <<<"$lanes")" || lanes="$all"
             fi
             rm -f "$d/.tick-next"
         fi
