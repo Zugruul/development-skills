@@ -154,6 +154,7 @@ PROFILE opencode-amazon-bedrock | opencode | provider Amazon Bedrock | logged in
 | Codex | `CODEX_HOME` (default `~/.codex`); each `$CODEX_HOME/<name>.config.toml` (the form of the current `codex --profile`); each `[profiles.<name>]` of `config.toml` (older Codex) | `codex login status` with that `CODEX_HOME` |
 | OpenCode | each provider of `opencode providers list` | the provider list |
 
+- Each name is printed once, so a name tells one profile apart. A folder `~/.claude-<name>` whose name is a fixed one (`default`, `env`, `bedrock`, `vertex`) gets `claude-dir-<name>`. A name that was printed before gets `-2`, `-3` and so on (for example the folders `~/.claude-Work` and `~/.claude-work`, or two OpenCode providers with one slug).
 - It never prints a token. It masks emails (`a***@example.com`) and API keys (`sk-***`).
 - A client that is not on `PATH` gives no line.
 - Each status call has a time limit (20 s, OpenCode 30 s).

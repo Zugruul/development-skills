@@ -318,7 +318,15 @@ dr_codex_account() { # codex home -> the login text, never a key
     esac
 }
 
-dr_row() { printf 'PROFILE %s | %s | %s | %s\n' "$1" "$2" "$3" "$(printf '%s' "$4" | dr_mask)"; }
+# DR_SEEN: the profile names printed so far. A name printed before gets -2, -3, ... so that each
+# name tells one profile apart (setup writes the profile the user picks by name).
+DR_SEEN=" "
+dr_row() { # name kind selector account
+    local n="$1" i=2
+    while case "$DR_SEEN" in *" $n "*) true ;; *) false ;; esac; do n="$1-$i"; i=$((i + 1)); done
+    DR_SEEN="$DR_SEEN$n "
+    printf "PROFILE %s | %s | %s | %s\n" "$n" "$2" "$3" "$(printf "%s" "$4" | dr_mask)"
+}
 
 dr_detect_claude() {
     local d n sel
@@ -331,6 +339,8 @@ dr_detect_claude() {
         n="${d##*/.claude-}"
         case "$n" in '' | *[!A-Za-z0-9_-]*) continue ;; esac
         n="$(printf '%s' "$n" | tr 'A-Z_' 'a-z-')"
+        # the names of the normal login and the shell's env rows stay theirs: the folder gets claude-dir-
+        case "$n" in default | env | bedrock | vertex) n="dir-$n" ;; esac
         dr_row "claude-$n" claude "CLAUDE_CONFIG_DIR=$(dr_tilde "$d")" "$(run_limit 20 dr_claude_account CLAUDE_CONFIG_DIR="$d")"
     done
     if [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ -d "$CLAUDE_CONFIG_DIR" ]; then
