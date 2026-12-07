@@ -9,6 +9,7 @@ import {monitorHead, monitorSummary} from './monitor.js';
 import {errorText, ingestHead, ingestOrder, ingestSummary, scopeText} from './ingest.js';
 import {keepSeen} from './closed-message.js';
 import {clockText, laneOverDay} from './stats.js';
+import {waitingText} from './flow.js';
 import type {Lane, RepoFacts, Section, ViewSnapshot} from './types.js';
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
@@ -287,6 +288,9 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   if (l.ingest_from) wrapped('last', `L${key}${ID_SEP}from`, `⇠ from ${l.ingest_from.lane} · ${l.ingest_from.id}`);
   const worker = nowText(l);
   if (worker) wrapped('last', `L${key}${ID_SEP}now`, worker);
+  // a LANDABLE lane: why it has not merged yet, one line cut to the width (the engine's next step)
+  const waiting = waitingText(l);
+  if (waiting) rows.push({kind: 'last', id: `L${key}${ID_SEP}waiting`, key, text: fit(waiting, w), first: true});
   // every open request (model/requests.ts) on its own rows, with its identity: under NEEDS YOU a
   // title with [start] (and [x] where a command removes it), then its first line; elsewhere the line
   for (const r of openRequests(l)) {

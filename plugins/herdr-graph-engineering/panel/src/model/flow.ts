@@ -262,6 +262,14 @@ function nextName(ns: NonNullable<Lane['next_step']>): string {
   return ns.kind === 'post' ? (POST_NAME as Readonly<Record<string, string>>)[ns.station] ?? ns.station : ns.station;
 }
 
+/** Why a LANDABLE lane has not merged yet, in one line: "waiting: <step>: <what it waits for>", from the
+ *  engine's next step (view.json next_step), else the merge check's reason (waiting_merge). "" for any other lane. */
+export function waitingText(lane: Lane): string {
+  if (lane.section !== 'landable') return '';
+  if (lane.next_step?.waits_for) return `waiting: ${nextName(lane.next_step)}: ${lane.next_step.waits_for}`;
+  return lane.waiting_merge ? `waiting: ${lane.waiting_merge}` : '';
+}
+
 /** The lane flow of one view.json entry. */
 export function flowOf(lane: Lane, now: string): FlowModel {
   const order = needsOrder(lane.nodes);
