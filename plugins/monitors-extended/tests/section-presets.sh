@@ -15,7 +15,7 @@ ME_BIN="$ME_TMP/bin" && mkdir -p "$ME_BIN" "$ME_TMP/home" "$ME_TMP/config"
 REAL_HOME="$HOME"
 # pr ARGS...: preset.sh in the scratch repository, with a scratch HOME and XDG config folder and a
 # fixed clock (2026-12-01T00:00:00Z)
-pr() { (cd "$ME_REPO" && env HOME="$ME_TMP/home" XDG_CONFIG_HOME="$ME_TMP/config" HERDR_PRESET_NOW=1796083200 PATH="$ME_BIN:$PATH" bash "$PLUGIN/scripts/preset.sh" "$@"); }
+pr() { (cd "$ME_REPO" && env HOME="$ME_TMP/home" XDG_CONFIG_HOME="$ME_TMP/config" XDG_STATE_HOME="$ME_TMP/state" HERDR_PRESET_NOW=1796083200 PATH="$ME_BIN:$PATH" bash "$PLUGIN/scripts/preset.sh" "$@"); }
 # probes_of JSON: the rendered probes as one JSON array
 probes_of() { jq -r '.probes' <<<"$1" | yq -o=json -I=0 '.probes'; }
 # read_of JSON NAME: the read of one rendered probe
@@ -315,7 +315,7 @@ SP="$ME_TMP/my repo"
 git_repo "$SP"
 SP_TOP="$(git -C "$SP" rev-parse --show-toplevel)"
 mkdir -p "$SP_TOP/.git/herdr-graph" && printf '[]' >"$SP_TOP/.git/herdr-graph/view.json"
-prs() { (cd "$SP" && env HOME="$ME_TMP/home" XDG_CONFIG_HOME="$ME_TMP/config" HERDR_PRESET_NOW=1796083200 PATH="$ME_BIN:$PATH" bash "$PLUGIN/scripts/preset.sh" "$@"); }
+prs() { (cd "$SP" && env HOME="$ME_TMP/home" XDG_CONFIG_HOME="$ME_TMP/config" XDG_STATE_HOME="$ME_TMP/state" HERDR_PRESET_NOW=1796083200 PATH="$ME_BIN:$PATH" bash "$PLUGIN/scripts/preset.sh" "$@"); }
 for os in linux macos; do
     for p in plugin-health plugin-panel-truth; do
         j="$(prs render "$p" --os "$os")"
@@ -415,4 +415,25 @@ out="$(bash -c "$r" 2>&1)"
 check "view-lanes: an open lane with its attention joined" "a working stuck= PR #1 conflicts; stale" "$out"
 check_absent "view-lanes: no done lane" "b done" "$out"
 check_absent "view-lanes: no JSON array" "[" "$out"
+
+# panel-truth CLOSED: the panel shows every repository herdr-graph-engineering finds (its registry,
+# one primary checkout per line), so the CLOSED count is the sum over each one's view.json
+ME_RA="$ME_TMP/repo-a" ME_RB="$ME_TMP/repo b" ME_RN="$ME_TMP/repo-noview"
+git_repo "$ME_RA"; git_repo "$ME_RB"; git_repo "$ME_RN"
+mkdir -p "$ME_REPO/.git/herdr-graph" "$ME_RA/.git/herdr-graph" "$ME_RB/.git/herdr-graph" "$ME_TMP/state/herdr-graph"
+printf '%s' '[{"lane":"m1","section":"closed"},{"lane":"m2","section":"working"}]' >"$ME_REPO/.git/herdr-graph/view.json"
+printf '%s' '[{"lane":"a1","section":"closed"},{"lane":"a2","section":"closed"},{"lane":"a3","section":"closed"}]' >"$ME_RA/.git/herdr-graph/view.json"
+printf '%s' '[{"lane":"b1","section":"closed"},{"lane":"b2","section":"monitoring"}]' >"$ME_RB/.git/herdr-graph/view.json"
+printf '%s\n' "$ME_TOP" "$ME_RA" "$ME_RB" "$ME_RN" "$ME_TMP/gone" >"$ME_TMP/state/herdr-graph/repos"
+jc="$(pr render plugin-panel-truth --os linux)"
+r="$(read_of "$jc" view-closed-all)"
+check "view-closed-all: a probe of panel-truth" "cmd: jq" "$r"
+check "view-closed-all: CLOSED summed over every registered repository's view (1 + 3 + 1)" "5" "$(bash -c "${r#cmd: }" 2>&1)"
+check_absent "view-closed-all: a repository without a view is left out" "repo-noview" "$r"
+check_absent "view-closed-all: a gone path is left out" "/gone" "$r"
+check "panel-repos: the registry is read at each check" "$ME_TMP/state/herdr-graph/repos" "$(read_of "$jc" panel-repos)"
+check "panel-truth: CLOSED is compared with the sum over every repository" "view-closed-all" "$(jq -r '.idea' <<<"$jc" | grep -F 'CLOSED')"
+rm -f "$ME_TMP/state/herdr-graph/repos"
+r="$(read_of "$(pr render plugin-panel-truth --os linux)" view-closed-all)"
+check "view-closed-all: no registry: this repository's view alone" "1" "$(bash -c "${r#cmd: }" 2>&1)"
 rm -rf "${ME_TMP:?}"
