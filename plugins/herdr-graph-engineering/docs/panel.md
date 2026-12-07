@@ -12,12 +12,12 @@ The plugin folder is also a Herdr plugin (`herdr-plugin.toml`). It gives a graph
 herdr plugin install Zugruul/development-skills/plugins/herdr-graph-engineering   # or: herdr plugin link <this folder>
 ```
 
-The shortcut is PREFIX then Alt+G. It opens or closes the panel. Herdr plugins cannot declare keys. Thus, the binding goes in your Herdr `config.toml` (`$HERDR_CONFIG_PATH`, else `~/.config/herdr/config.toml`):
+The shortcuts are PREFIX then Alt+G, which opens or closes the panel, and PREFIX then Alt+D, which opens or closes the data pane. Herdr plugins cannot declare keys. Thus, the binding goes in your Herdr `config.toml` (`$HERDR_CONFIG_PATH`, else `~/.config/herdr/config.toml`):
 
 ```bash
-bash scripts/install-keys.sh           # prints the binding and where it goes; changes nothing
-bash scripts/install-keys.sh --check   # changes nothing; exit 1 on KEYS MISSING or KEYS UNLABELED
-bash scripts/install-keys.sh --write   # appends it, or adds the missing description (backup first), checks it with herdr config check, rolls back if the check fails
+bash scripts/install-keys.sh           # prints each missing binding and where it goes; changes nothing
+bash scripts/install-keys.sh --check   # changes nothing; one KEYS line per key; exit 1 on any KEYS MISSING or KEYS UNLABELED
+bash scripts/install-keys.sh --write   # appends each missing one, or adds the missing description (backup first), checks it with herdr config check, rolls back if the check fails
 herdr server reload-config             # load it without restarting
 ```
 
@@ -38,7 +38,7 @@ The panel is the Ink panel (`panel/`, TypeScript). It needs Node.js 20 or later 
 - Dismissing an entry removes an orchestrator entry (`session.sh del`) or withdraws a lane question (`lane.sh withdraw --id N --reason`). A dismissed entry never counts as a yes.
 - A prompt line types its prompt into the orchestrator's input box through `notify.sh prompt`, **without Enter**. You press Enter.
 - `/herdr-graph-engineering:display` opens or closes the panel. Without the Herdr plugin, `display` prints the same picture as text.
-- Actions to bind in your Herdr config (`[[keys.command]] type = "plugin_action"`): `herdr-graph-engineering.graph.toggle` (`install-keys.sh` binds it to PREFIX then Alt+G), `.refresh`, `.next-needs-me`.
+- Actions to bind in your Herdr config (`[[keys.command]] type = "plugin_action"`): `herdr-graph-engineering.graph.toggle` (`install-keys.sh` binds it to PREFIX then Alt+G), `.data-toggle` (PREFIX then Alt+D), `.refresh`, `.next-needs-me`.
 - Toggle finds the panel by the pane that it opened. It keeps that pane in the plugin state folder, `$HERDR_PLUGIN_STATE_DIR`. It also finds the panel by its terminal title. Thus, toggle closes a panel that is still starting or lost its title, and does not open a second one.
 - Toggle forgets a panel that you closed by hand. The next toggle opens a new one.
 - Toggles run one at a time. Two quick presses never open two panels in a tab.

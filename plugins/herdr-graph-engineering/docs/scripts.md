@@ -53,7 +53,7 @@ make-review-stack.sh --pr URL --pr URL ... --out FILE    the graph for reviewing
 review-owner.sh --pr URL                                the open lane (any repository) and live agent that own a reviewed pull request
 check.sh                                                inside Herdr?
 panel-ink.sh / panel-action.sh / popup.sh               the Herdr panel, its actions and popups
-install-keys.sh [--check | --write]                     the Herdr shortcut for the panel: PREFIX then Alt+G
+install-keys.sh [--check | --write]                     the Herdr shortcuts: PREFIX then Alt+G (panel), PREFIX then Alt+D (data pane)
 measure.sh [--json]                                     how the lanes went: outcome, minutes, retries, questions
 ```
 
