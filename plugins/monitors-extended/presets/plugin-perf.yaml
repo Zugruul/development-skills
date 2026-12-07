@@ -72,6 +72,7 @@ checks: |
   - user-procs: a rise of {user_procs_jump} or more since the last check is a finding.
   - disk-N: the size in KB of each tracked folder; growth faster than {disk_growth_mb_day} MB a day is a finding.
   - A process whose own command line starts with bash -c is hidden by the own-line filter.
+  - The check's log line (roles/monitor.md, "Each check") gives its state, then the top process RSS (MB) and CPU (%), load1/{cpus}, user processes, zombies and the new findings with their ids and symptoms, then the report path.
 findings: |
   - A process above {cpu_pct} % CPU for {cpu_checks} checks (tier user).
   - RSS above {rss_mb} MB or growing {growth_checks} checks; raise it again only past the last raised value plus {rss_rise_mb} MB (tier user).

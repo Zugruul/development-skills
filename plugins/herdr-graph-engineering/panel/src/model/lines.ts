@@ -83,5 +83,5 @@ export function lineText(l: Line): string {
 
 /** The footer hint for the link under the mouse pointer: its whole target, also when the link is cut or wrapped; '' for none. */
 export function linkHint(target: string | null): string {
-  return target ? `click or Ctrl+click opens ${target}` : '';
+  return target ? `click opens ${target}` : '';
 }

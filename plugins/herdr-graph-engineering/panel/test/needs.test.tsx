@@ -12,7 +12,7 @@ import {mockEffects, DISMISS_REASON} from '../src/source/effects.js';
 import {sessionNeeds} from '../src/source/live-source.js';
 import {MockSource} from '../src/source/view-source.js';
 import {INITIAL, NO_EXTENT, update, type Context, type Effect} from '../src/state/update.js';
-import {splitWidth} from '../src/model/layout.js';
+import {panelLayout, splitWidth} from '../src/model/layout.js';
 import {App} from '../src/ui/App.js';
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
@@ -249,4 +249,53 @@ test('mounted: an unfolded group draws [send] on each item line', async () => {
 test('sessionNeeds keeps the group flag', () => {
   const needs = sessionNeeds('graph', JSON.stringify({needs: [{id: 1, text: 't', group: true, prompts: ['a']}, {id: 2, text: 'u'}]}));
   assert.deepEqual(needs.map((n) => n.group ?? false), [true, false]);
+});
+
+// The [x] of a NEEDS YOU item opened VS Code (a user report): the panel's row buttons act in the
+// list and in the detail, and no click on a list row opens a link or a path but a PR number.
+const PATHS = 'Pick 1 of 10 Copilot mockups. Files: /home/u/work/mock/option-01.png and /home/u/work/README.md. Hub: http://127.0.0.1:4748/hub/session/abc then reply';
+const WITH_PATHS: ViewSnapshot = {...TITLED, lanes: TITLED.lanes.map((l) => (l.lane !== 'checkout-retry' ? l : {
+  ...l, question: PATHS, questions: [{id: 1, node: 'impl', kind: 'agent', asked_at: null, title: 'Pick 1 of 10 Copilot mockups', text: PATHS}]}))};
+
+function layoutCtx(columns: number, mode: 'list' | 'detail'): Context {
+  const layout = panelLayout(columns, 40, mode);
+  const rows = buildRows(WITH_PATHS, {...OPT, width: layout.listWidth});
+  return {rows, lanes: new Map(WITH_PATHS.lanes.map((l) => [laneKey(l), l])), listHeight: 40, detail: NO_EXTENT, popup: NO_EXTENT, layout, columns};
+}
+const laneState = (ctx: Context, mode: 'list' | 'detail') =>
+  ({...INITIAL, mode, cursorId: ctx.rows.find((r) => r.kind === 'lane' && r.lane.lane === 'checkout-retry')?.id ?? null});
+
+test('in the detail, [x] of a NEEDS YOU item withdraws it and [start] starts it, as in the list', () => {
+  for (const mode of ['list', 'detail'] as const) {
+    const ctx = layoutCtx(130, mode);
+    const w = ctx.layout.listWidth;
+    const line = ctx.rows.findIndex((r) => r.kind === 'title' && r.title.startsWith('Pick 1'));
+    assert.ok(line >= 0 && line < ctx.layout.listRows);
+    const state = laneState(ctx, mode);
+    for (const col of [w - 3, w - 2, w - 1]) {
+      const e = update(state, {type: 'click', line, col}, ctx)[1];
+      assert.equal(e?.type, 'dismiss', `${mode}: [x] at column ${col}`);
+      assert.equal(e?.type === 'dismiss' && e.target.kind === 'question' ? e.target.id : 0, 1);
+    }
+    for (const col of [w - 11, w - 5]) {
+      assert.equal(update(state, {type: 'click', line, col}, ctx)[1]?.type, 'startItem', `${mode}: [start] at column ${col}`);
+    }
+  }
+});
+
+test('no click on a list row opens a link or a path (only a PR number opens its pull request), in the list and the detail', () => {
+  for (const columns of [80, 130]) {
+    for (const mode of ['list', 'detail'] as const) {
+      const ctx = layoutCtx(columns, mode);
+      for (const state of [INITIAL, laneState(ctx, mode)]) {
+        for (let line = 0; line < Math.min(ctx.rows.length, ctx.layout.listRows); line++) {
+          if (ctx.rows[line]?.kind === 'pr') continue;
+          for (let col = 0; col < ctx.layout.listWidth; col++) {
+            const e = update(state, {type: 'click', line, col}, ctx)[1];
+            assert.notEqual(e?.type, 'openUrl', `${columns} ${mode} line ${line} (${ctx.rows[line]?.kind}) col ${col}: ${JSON.stringify(e)}`);
+          }
+        }
+      }
+    }
+  }
 });
