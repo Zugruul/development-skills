@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # section-ticktime.sh -- sourced by run-tests.sh; do not run standalone.
 # Where a tick spends its time (src/ticktime.sh): each tick run of a lane folder appends one JSON
-# line to <lane folder>/ticktime.jsonl with its total, its phases, each lane step and the external
-# calls (git, yq, jq, herdr, the plugin's own scripts), with the heaviest (where, tool) pairs. The
+# line to <lane folder>/ticktime.jsonl with its total, its phases and each lane step; with
+# HERDR_GRAPH_TICKTIME=calls also the external calls (git, yq, jq, herdr, the plugin's own scripts),
+# with the heaviest (where, tool) pairs (by default no tool is wrapped: calls {} and top []). The
 # file keeps its last 500 lines; HERDR_GRAPH_TICKTIME=0 writes none; the file is no watched file
 # of the skip check. engine.sh ticktime prints a summary of it; graph: health gives the last run.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
@@ -32,8 +33,11 @@ check_eq "the main phases" "true" "$(jq -r '.phases | has("migrate") and has("bu
 check_eq "the phases add up to the total, at most" "true" "$(jq -r '([.phases[]] | add) <= .total_ms + 5' <<<"$l" 2>/dev/null)"
 check_eq "one entry per lane step" "tta ttb" "$(jq -r '[.lanes[].lane] | sort | join(" ")' <<<"$l" 2>/dev/null)"
 check_eq "each lane step has its ms and skip flag" "true" "$(jq -r 'all(.lanes[]; (.ms | type) == "number" and (.skip | type) == "boolean")' <<<"$l" 2>/dev/null)"
+check_eq "by default no call is timed: calls and top are empty" "{} []" "$(jq -c '.calls, .top' <<<"$l" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
 if [ -n "${EPOCHREALTIME:-}" ]; then
-    check_eq "jq calls are counted" "true" "$(jq -r '(.calls.jq.n // 0) > 0' <<<"$l" 2>/dev/null)"
+    HERDR_GRAPH_TICKTIME=calls ttc engine tick --repo "$TT_REPO" --no-gh >/dev/null 2>&1
+    l="$(tail -1 "$TT_F" 2>/dev/null)"
+    check_eq "HERDR_GRAPH_TICKTIME=calls: jq calls are counted" "true" "$(jq -r '(.calls.jq.n // 0) > 0' <<<"$l" 2>/dev/null)"
     check_eq "herdr calls are counted" "true" "$(jq -r '(.calls.herdr.n // 0) > 0' <<<"$l" 2>/dev/null)"
     check_eq "the heaviest pairs name a phase or a lane" "true" "$(jq -r '(.top | length) > 0 and all(.top[]; (.where | type) == "string" and (.tool | type) == "string" and (.n | type) == "number")' <<<"$l" 2>/dev/null)"
     check_eq "a lane step's calls are noted under the lane" "true" "$(jq -r 'any(.top[]; .where == "tta" or .where == "ttb")' <<<"$l" 2>/dev/null)"
@@ -56,7 +60,7 @@ n0="$(wc -l <"$TT_F" | tr -d ' ')"
 HERDR_GRAPH_TICKTIME=0 ttc engine tick --repo "$TT_REPO" --no-gh >/dev/null 2>&1
 check_eq "HERDR_GRAPH_TICKTIME=0 writes no line" "$n0" "$(wc -l <"$TT_F" | tr -d ' ')"
 for i in $(seq 1 700); do printf '{"ts":%s,"total_ms":1,"phases":{},"lanes":[],"calls":{},"top":[]}\n' "$i"; done >"$TT_F"
-ttc engine tick --repo "$TT_REPO" --no-gh >/dev/null 2>&1
+HERDR_GRAPH_TICKTIME=calls ttc engine tick --repo "$TT_REPO" --no-gh >/dev/null 2>&1
 check_eq "past 600 lines the file keeps its last 500" "500" "$(wc -l <"$TT_F" | tr -d ' ')"
 check_eq "the newest line is the last" "full" "$(tail -1 "$TT_F" | jq -r '.scope')"
 
@@ -65,7 +69,7 @@ out="$(ttc engine ticktime --repo "$TT_REPO" 2>&1)"; rc=$?
 check_rc "it runs" 0 "$rc"
 check "a header with the run count" "RUNS" "$out"
 check "a line per phase" "PHASE build" "$out"
-check "a line per tool" "TOOL jq" "$out"
+if [ -n "${EPOCHREALTIME:-}" ]; then check "a line per tool (a run with call timing)" "TOOL jq" "$out"; fi
 out="$(ttc engine ticktime --repo "$TT_REPO" --json 2>&1)"
 check_eq "--json gives one object with phases, tools and lanes" "true" "$(jq -r 'has("runs") and has("phases") and has("tools") and has("lanes")' <<<"$out" 2>/dev/null)"
 rm -f "$TT_F"
