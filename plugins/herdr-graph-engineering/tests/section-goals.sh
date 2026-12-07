@@ -113,6 +113,9 @@ check "the newer one stays" "yes" "$([ -f "$O_DIR/gates/many/tests.102.log" ] &&
 echo "== goals: one open goal for each node, closed with its result =="
 ol() { og lane "$@" --repo "$O_REPO"; }
 onode() { ol node --lane "$1" --node "$2" --status "$3" "${@:4}"; }
+# a gate marked failed with the tick held: since #834 each tick retries a failed gate itself, and
+# these checks read the failed node, or call lane.sh retry on it, before any tick (as #849)
+ofail() { HERDR_GRAPH_IN_TICK=1 onode "$1" "$2" failed "${@:3}"; }
 # the goals of a node, then one jq program over them
 gq() { yq -o=json '.' "$O_DIR/$1.yaml" | jq -r --arg n "$2" "[(.goals // [])[] | select(.node == \$n)] | $3"; }
 ghash() { cksum <"$1" | tr -s ' ' | sed 's/^ //; s/ $//'; }
@@ -138,7 +141,7 @@ onode probe impl "done" --result pass --ref bbb222 >/dev/null
 check "a second done adds no entry and keeps the first ref" "1 aaa111" "$(gq probe impl '"\(length) \(.[0].ref)"')"
 onode probe tests running >/dev/null
 printf 'FAIL x\n' >"$O_TMP/log1"
-onode probe tests failed --result fail --exit 1 --ref "$O_TMP/log1" >/dev/null
+ofail probe tests --result fail --exit 1 --ref "$O_TMP/log1" >/dev/null
 check "a gate gets the default goal" "Gate passes: npm test|default" "$(gq probe tests '.[0] | "\(.text)|\(.source)"')"
 check "closed with the log, its checksum and the exit code" "fail $O_TMP/log1 1" "$(gq probe tests '.[0] | "\(.result) \(.ref) \(.exit)"')"
 check "the checksum of the ref is kept" "$(ghash "$O_TMP/log1")" "$(gq probe tests '.[0].ref_sum')"
@@ -164,11 +167,11 @@ onode life impl waiting >/dev/null
 check "waiting closes it as stopped" "stopped" "$(gq life impl '.[0].result')"
 onode life impl "done" >/dev/null
 check "done with no open goal after a stop adds one closed entry" "2 pass rerun true" "$(gq life impl '"\(length) \(.[1].result) \(.[1].why) \(.[1].started == null)"')"
-onode life tests failed >/dev/null
+ofail life tests >/dev/null
 check "failed with no result and no goal adds a fail entry" "fail default" "$(gq life tests '.[0] | "\(.result) \(.source)"')"
-onode life tests failed --exit 3 >/dev/null
+ofail life tests --exit 3 >/dev/null
 check "a second failed updates only what the call gives" "1 fail 3" "$(gq life tests '"\(length) \(.[0].result) \(.[0].exit)"')"
-onode life tests failed --ref "$O_TMP/log1" >/dev/null
+ofail life tests --ref "$O_TMP/log1" >/dev/null
 check "and fills an empty ref" "$O_TMP/log1" "$(gq life tests '.[0].ref')"
 onode life review skipped >/dev/null
 check "skipped adds no entry" "0" "$(gq life review length)"
@@ -278,10 +281,10 @@ printf '{}' >"$O_TMP/state.json"
 echo "== goals: retry =="
 onew rt pair
 onode rt impl "done" --ref a1 >/dev/null
-onode rt tests failed --ref "$O_TMP/log1" >/dev/null
+ofail rt tests --ref "$O_TMP/log1" >/dev/null
 ol retry --lane rt --node tests >/dev/null
 onode rt impl "done" >/dev/null
-onode rt tests failed >/dev/null
+ofail rt tests >/dev/null
 ol retry --lane rt --node tests >/dev/null
 check "a failure with no ref does not reuse an older ref" "[]" "[$(olf '.nodes.impl.retry_from.ref' rt)]"
 onode rt impl running --from /path/summary.md >/dev/null
@@ -298,7 +301,7 @@ onode rt2 impl running --goal "fix" --from "$O_TMP/report.md" >/dev/null
 check "--from equal to retry_from keeps its node" "review" "$(gq rt2 impl '.[-1].from.node')"
 onew rt3 pair
 onode rt3 impl "done" >/dev/null
-onode rt3 tests failed >/dev/null
+ofail rt3 tests >/dev/null
 onode rt3 review running --goal r >/dev/null
 ol retry --lane rt3 --node tests >/dev/null
 check "a running node that needs the target is reset" "reset" "$(gq rt3 review '.[0].result')"
@@ -307,8 +310,8 @@ onode rt3 impl "done" >/dev/null
 check "recording the target drops a pending retry_from, and keeps after in the added entry" "null tests" "$(olf .nodes.impl.retry_from rt3) $(gq rt3 impl '.[-1].after')"
 onew rt4 pair
 yq -i '.graph.tests.retry.max = 3' "$O_DIR/rt4.yaml"  # the lane sets a limit; no pattern does (G.7)
-for i in 1 2 3; do onode rt4 impl "done" >/dev/null; onode rt4 tests failed >/dev/null; ol retry --lane rt4 --node tests >/dev/null; done
-onode rt4 impl "done" >/dev/null; onode rt4 tests failed >/dev/null
+for i in 1 2 3; do onode rt4 impl "done" >/dev/null; ofail rt4 tests >/dev/null; ol retry --lane rt4 --node tests >/dev/null; done
+onode rt4 impl "done" >/dev/null; ofail rt4 tests >/dev/null
 before="$(yq -o=json '.goals' "$O_DIR/rt4.yaml")"
 ol retry --lane rt4 --node tests >/dev/null 2>&1; rc=$?
 check_rc "the limit refuses the retry" 7 "$rc"
@@ -340,7 +343,7 @@ check "nor a goal for each node" "false" "$(sj | jq 'any(.[].nodes[]; has("goal"
 onode v impl "done" >/dev/null
 check "between two good steps there is no line" "none" "$(line v)"
 onode v tests running >/dev/null
-onode v tests failed --ref "$O_TMP/log1" >/dev/null
+ofail v tests --ref "$O_TMP/log1" >/dev/null
 check "a failed node shows its last goal and result" "last tests Gate passes: npm test fail" "$(line v)"
 ol retry --lane v --node tests >/dev/null
 check "after retry, before the target runs, the failure stays visible" "last tests Gate passes: npm test fail" "$(line v)"
@@ -357,8 +360,8 @@ onode stop impl waiting >/dev/null
 check "a stopped goal shows as stopped" "last impl go on stopped" "$(line stop)"
 
 onew lim pair
-for i in 1 2 3; do onode lim impl "done" >/dev/null; onode lim tests failed >/dev/null; ol retry --lane lim --node tests >/dev/null; done
-onode lim impl "done" >/dev/null; onode lim tests failed >/dev/null; ol retry --lane lim --node tests >/dev/null 2>&1
+for i in 1 2 3; do onode lim impl "done" >/dev/null; ofail lim tests >/dev/null; ol retry --lane lim --node tests >/dev/null; done
+onode lim impl "done" >/dev/null; ofail lim tests >/dev/null; ol retry --lane lim --node tests >/dev/null 2>&1
 check "at the retry limit the failed goal shows" "last tests Gate passes: npm test fail" "$(line lim)"
 # a gate of "true" passes at once in a tick (engine.sh, #716), and status.sh ticks too: these lanes
 # run a real gate command, which the engine cannot start (the lanes own no workspace), and the
@@ -366,8 +369,8 @@ check "at the retry limit the failed goal shows" "last tests Gate passes: npm te
 export HERDR_GRAPH_IN_TICK=1
 printf 'when: "x"\nnodes:\n  a: {agent: implementer, brief: "{idea}"}\n  t: {gate: "{gate}", needs: [a], retry: {to: a, max: 1}}\n  b: {agent: implementer, brief: "{idea}"}\ndone: [report]\n' >"$O_TMP/par.yaml"
 og lane new --repo "$O_REPO" --lane par --pattern-file "$O_TMP/par.yaml" --idea x --gate "git status" >/dev/null
-onode par a "done" >/dev/null; onode par t failed >/dev/null; ol retry --lane par --node t >/dev/null
-onode par a "done" >/dev/null; onode par t failed >/dev/null; ol retry --lane par --node t >/dev/null 2>&1
+onode par a "done" >/dev/null; ofail par t >/dev/null; ol retry --lane par --node t >/dev/null
+onode par a "done" >/dev/null; ofail par t >/dev/null; ol retry --lane par --node t >/dev/null 2>&1
 onode par b running --goal "other branch" >/dev/null
 check "an open goal on another branch comes first" "current b other branch " "$(line par)"
 sleep 1
@@ -380,7 +383,7 @@ onode par2 a "done" >/dev/null
 onode par2 c running --goal "beside" >/dev/null
 onode par2 d running --goal "outside" >/dev/null
 check "two open goals: the first in graph order, plus one more" "current c beside  1" "$(line par2) $(sg par2 | jq .more)"
-onode par2 t failed >/dev/null
+ofail par2 t >/dev/null
 ol retry --lane par2 --node t >/dev/null
 check "a node outside the reset set keeps its goal" "current d outside " "$(line par2)"
 onode par2 d waiting >/dev/null
