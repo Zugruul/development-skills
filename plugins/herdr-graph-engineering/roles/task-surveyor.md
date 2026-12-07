@@ -24,7 +24,7 @@ Run `pwd`. Read the brief, the target folder and every input path you were given
 - A download above the limit input (GB), a licence, an install, a deletion or money: name it in the report, so the user sees it at the approval.
 
 ## The graph
-Write `{output_path}.graph.yaml`: a YAML map with `nodes:`, one named step per action, in order (`needs`). Each step is `run: agent | command | wait | user` (references/steps.md):
+Write `{output_path}.graph.yaml`: a YAML map with `nodes:`, one named step per action, in order (`needs`). Exactly one step, the root step, has no `needs`: every other step needs an earlier one. Each step is `run: agent | command | wait | user` (references/steps.md):
 - `command` for a known command (`cmd`, `shell: bash | powershell`, `timeout`), in the target folder.
 - `wait` for a long job (a download, an install) with `until` and a `timeout`; never an agent that waits.
 - `user` for a choice only the user may make: a licence ACCEPT, an installer prompt, a sign-in. It opens the window, program or URL (`open`) and asks (`ask`). It never types the user's decision, and no step passes an accept flag.

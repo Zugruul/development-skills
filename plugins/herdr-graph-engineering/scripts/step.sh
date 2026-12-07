@@ -274,7 +274,7 @@ view)
     jq -e '(.nodes | type) == "object" and (.nodes | length) > 0' >/dev/null 2>&1 <<<"$g" || die "PROBLEM: $gfile is no YAML map with nodes" 6
     pat="$(jq -c '{when: "A task lane'"'"'s written graph.", inputs: (["idea"] + [.. | strings | scan("\\{([a-z_]+)\\}") | .[0]] | unique), nodes: .nodes, done: ["report"]}' <<<"$g")"
     problems="$( { jq -r '.nodes | to_entries[] | select((.value | type) != "object" or ((.value | has("run")) or (.value | has("preset")) | not))
-        | "node \(.key): a written graph has only step nodes (run or preset)"' <<<"$g"; pattern_problems "$pat" "${repo:-$(pwd)}"; } | sed '/^$/d')"
+        | "node \(.key): a written graph has only step nodes (run or preset)"' <<<"$g"; jq -r "$ROOT_PROBLEM_JQ" <<<"$g"; pattern_problems "$pat" "${repo:-$(pwd)}"; } | sed '/^$/d')"
     [ -z "$problems" ] || die "$(printf '%s\n' "$problems" | sed 's/^/PROBLEM: /')" 6
     jq -r '.nodes | to_entries | map("\(.key) (\(.value.run // "command"))") | join(" -> ")' <<<"$g"
     echo

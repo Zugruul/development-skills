@@ -102,6 +102,13 @@ pattern_problems() { # pattern JSON, repo dir
     done
 }
 
+# jq, on a written graph (lane.sh graph, step.sh view): exactly one root step, a step that needs
+# nothing (or only approve). A verify fail runs the root step again, and with two roots one branch
+# would not run again.
+# shellcheck disable=SC2034  # used by lane.sh and step.sh
+ROOT_PROBLEM_JQ='([.nodes | to_entries[] | select((.value | type) == "object" and (((.value.needs // []) - ["approve"]) | length) == 0) | .key]) as $roots
+    | if ($roots | length) > 1 then "steps \($roots | join(", ")) need nothing: a written graph has one root step; give the others needs" else empty end'
+
 # jq: a step node as the lane keeps it (lane.sh new, lane.sh graph): a run: agent step is an agent
 # node of its role (step-agent when none), so every agent rule holds for it; a snapshot preset is a
 # command step that runs step.sh snapshot before|after on its paths (GRAPH_SCRIPTS: gate.sh sets it).

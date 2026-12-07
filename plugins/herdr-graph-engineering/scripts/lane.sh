@@ -1079,7 +1079,8 @@ graph)
               (if ($fixed | index($n)) != null then "step \($n) has the name of a fixed node" else empty end),
               (if type == "object" and .run == "agent" and (.role // "") == "browser-validator"
                   and ([(.brief // "") | scan("https?://[^/\\s\"]+")] | any(test("^https?://(localhost|127\\.[0-9.]+|\\[::1\\])(:[0-9]+)?$") | not))
-               then "step \($n): a browser step checks only a local URL (localhost, 127.0.0.1, ::1)" else empty end))' <<<"$gjson")"
+               then "step \($n): a browser step checks only a local URL (localhost, 127.0.0.1, ::1)" else empty end)),
+        ('"$ROOT_PROBLEM_JQ"')' <<<"$gjson")"
     problems="$(printf '%s\n%s\n' "$problems" "$(pattern_problems "$gpat" "$repo")" | sed '/^$/d')"
     [ -z "$problems" ] || die "$(printf '%s\n' "$problems" | sed 's/^/PROBLEM: /')" 6
     started="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.written == true or .key == "verify" or .key == "report") | .key
@@ -1098,7 +1099,9 @@ graph)
         | [$wk[] | . as $k | select(all($w[]; ((.value.needs // []) | index($k)) == null))] as $sinks
         | .graph = ($fixed[0:($ai + 1)] + $w + $fixed[($ai + 1):] | from_entries)
         | .graph.verify.needs = (if ($sinks | length) > 0 then $sinks else ["approve"] end)
-        | (if ($wk | length) > 0 then .graph.verify.retry = {to: $wk[0], on: "fail", max: 2} else del(.graph.verify.retry) end)
+        # a verify fail runs the root step again (the one that needs only approve), not the first key of the file
+        | ([$w[] | select(.value.needs == ["approve"]) | .key][0] // $wk[0]) as $root
+        | (if ($wk | length) > 0 then .graph.verify.retry = {to: $root, on: "fail", max: 2} else del(.graph.verify.retry) end)
         | .nodes = ((.nodes | with_entries(select(.key as $k | $old | index($k) | not)))
             + ($wk | map({(.): {status: "waiting", retries: 0}}) | add // {}))' \
         "graph written: $count steps from $gfile" --argjson g "$gjson"
