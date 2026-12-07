@@ -139,4 +139,11 @@ out="$(rs engine tick --repo "$R_REPO" --lane usr --no-gh 2>&1)"
 check "the user's done finishes it" "DID usr step accept done: the user said done" "$out"
 check "the step is done with pass" "done pass" "$(rl usr '.nodes.accept.status + " " + .nodes.accept.result')"
 
+echo "== step run: the view and the status show each step's name and run mode =="
+rs engine tick --repo "$R_REPO" --no-gh >/dev/null 2>&1
+vn="$(jq -c '[.[] | select(.lane == "cmd") | .nodes[] | {node, mode, role}]' "$R_DIR/view.json")"
+check "view.json gives a command step its mode" '{"node":"make","mode":"command","role":"step command"}' "$vn"
+check "and a wait step" '{"node":"after","mode":"wait","role":"step wait"}' "$vn"
+check "status shows the step name and its mode" "make (command)" "$(rs status --repo "$R_REPO" 2>&1)"
+
 rm -rf "${R_TMP:?}"

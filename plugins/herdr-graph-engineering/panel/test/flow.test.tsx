@@ -613,3 +613,15 @@ test('a node in "starting" draws as running, and an unknown node status draws as
   assert.equal(flowOf(unknown, NOW).stations.find((s) => s.name === 'impl')?.status, 'unknown');
   assert.match(text(mapLines(unknown, NOW, 48, 40)), /impl/, 'an unknown status never throws');
 });
+
+test('a step node shows its name and its run mode (task lanes, references/steps.md)', () => {
+  const lane = one(entry({pattern_name: 'task', prs: [], nodes: [
+    {node: 'survey', role: 'task-surveyor', plan: true, status: 'done', result: 'pass', needs: [], runs: [], runs_total: 0, loops: []},
+    {node: 'download-models', role: 'step wait', mode: 'wait', status: 'running', needs: ['survey'], started_at: t(13), runs: [], runs_total: 0, loops: []},
+    {node: 'test-queue', role: 'browser-validator', mode: 'agent', status: 'waiting', needs: ['download-models'], runs: [], runs_total: 0, loops: []}]}));
+  const st = flowOf(lane, NOW).stations;
+  assert.match(st.find((s) => s.id === 'download-models')?.label ?? '', /^wait\b/, 'the label starts with the run mode');
+  assert.match(st.find((s) => s.id === 'test-queue')?.label ?? '', /^agent\b/);
+  assert.equal(st.find((s) => s.id === 'survey')?.label ?? '', '', 'a node that is no step shows no mode');
+  assert.match(text(mapLines(lane, NOW, 124, 40)), /download-models/, 'the map shows the step name');
+});
