@@ -58,8 +58,8 @@ findings: |
   - A pull request line with an empty number or state, by view-prs (tier safe).
   - A view older than {view_max_min} min while the engine ticks (tier safe).
 streams:
-  - {id: panel-diff, kind: table, title: Panel against state, unit: "", from: "the panel probes against view-lanes, view-nodes, view-prs and view-monitors: a table of lane, field, state says, panel shows"}
-  - {id: mismatches, kind: line, title: Mismatches a check, unit: count, from: "the mismatch count of each check: the panel probes against view-lanes"}
-  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding}
+  - {id: panel-diff, kind: table, title: Panel against state, unit: "", from: "the panel probes against view-lanes, view-nodes, view-prs and view-monitors: a table of lane, field, state says, panel shows", writeback: summary}
+  - {id: mismatches, kind: line, title: Mismatches a check, unit: count, from: "the mismatch count of each check: the panel probes against view-lanes", writeback: summary}
+  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding, writeback: finding}
 approvals:
   - "panel:"

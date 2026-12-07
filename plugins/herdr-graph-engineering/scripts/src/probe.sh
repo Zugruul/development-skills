@@ -602,6 +602,46 @@ probe_limited() {
     return "$rc"
 }
 
+# cmd_failed CMD CODE...: why the read failed, from the exit code of each pipe segment; empty when
+# it did not. grep's 1 is no match, not a failure; 141 before the last segment is a filter that
+# stopped reading (head).
+cmd_failed() {
+    local c="$1" i n base
+    shift
+    probe_split "$c" || { printf 'exit %s' "${!#}"; return; }
+    n=$#
+    for ((i = 0; i < n; i++)); do
+        base="${PROBE_SEGS[$i]%%$'\037'*}" base="${base##*/}"
+        case "$1" in
+            0) ;;
+            1) case "$base" in grep | egrep | fgrep) ;; *) printf 'exit 1 from %s' "$base"; return ;; esac ;;
+            141) [ "$i" -lt $((n - 1)) ] || { printf 'exit 141 from %s' "$base"; return; } ;;
+            *) printf 'exit %s from %s' "$1" "$base"; return ;;
+        esac
+        shift
+    done
+}
+
+# probe_run_cmd SECONDS OUTFILE CMD: one guarded command line (probe_guard said ALLOWED), its output in
+# OUTFILE, stopped at the limit. The exit code of each pipe segment is written after the command, to
+# a side file. git runs no helper of the environment (external diff, ssh, askpass, pager) and writes
+# no index. Sets PROBE_RC (the last segment's code, 124 at the limit) and PROBE_FAILED (cmd_failed's
+# reason, empty when the read did not fail). monitor.sh probe and feeder.sh share it.
+probe_run_cmd() {
+    local lim="$1" out="$2" arg="$3" rc codes=()
+    PROBE_FAILED=""
+    probe_limited "$lim" "$out" env -u GIT_EXTERNAL_DIFF -u GIT_SSH -u GIT_SSH_COMMAND -u GIT_ASKPASS -u SSH_ASKPASS \
+        -u GIT_PROXY_COMMAND -u GIT_EDITOR GIT_PAGER=cat PAGER=cat GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 bash -c "$arg"'
+printf "%s" "${PIPESTATUS[*]}" >"$1"' probe "$out.rc"; rc=$?
+    if [ "$rc" -ne 124 ] && [ -s "$out.rc" ]; then
+        read -r -a codes <"$out.rc"
+        rc="${codes[${#codes[@]}-1]}"
+        PROBE_FAILED="$(cmd_failed "$arg" ${codes[@]+"${codes[@]}"})"
+    fi
+    rm -f "$out.rc"
+    PROBE_RC="$rc"
+}
+
 # probe_mask: stdin to stdout with secrets masked: values of secret-named environment variables,
 # private keys, Authorization and cookie headers, bearer tokens, known token shapes, key=value
 # secrets and passwords in URLs

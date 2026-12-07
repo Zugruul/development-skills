@@ -99,10 +99,22 @@ findings: |
   - The view is older than {no_tick_min} min while lanes are open (tier safe).
   - An orphan engine or gate process (the same pid in orphans at two checks in a row), or zombies (tier safe).
 streams:
-  - {id: load, kind: line, title: Load and CPUs, unit: load, from: load1 and cpus as two series}
-  - {id: engine-procs, kind: line, title: Engine processes, unit: procs, from: engine-loops and engine-ticks as two series}
-  - {id: tick-lock, kind: gauge, title: Tick lock hold, unit: s, from: tick-lock age; 0 when free}
-  - {id: tick-time, kind: line, title: Tick run time, unit: ms, from: tick-time as one series}
-  - {id: tick-phases, kind: bar, title: Tick phases (last run), unit: ms, from: tick-phases as one bar per phase}
-  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding}
+  # mode: a stream with a feeder below is pushed by a background feeder (herdr-graph-engineering
+  # feeder.sh); any other stream by the agent at each check. writeback: none, summary or finding
+  - {id: engine-rss, kind: line, title: Engine memory, unit: MB, from: "graph: health engine_rss_mb (the resident memory of the engine.sh processes)", writeback: none}
+  - {id: load, kind: line, title: Load and CPUs, unit: load, from: load1 and cpus as two series, writeback: none}
+  - {id: engine-procs, kind: line, title: Engine processes, unit: procs, from: "graph: health loops (top-level engine loops) and procs (every engine.sh process) as two series", writeback: none}
+  - {id: tick-lock, kind: gauge, title: Tick lock hold, unit: s, from: tick-lock age; 0 when free, writeback: none}
+  - {id: tick-time, kind: line, title: Tick run time, unit: ms, from: tick-time as one series; one point when it changes, writeback: none}
+  - {id: tick-phases, kind: bar, title: Tick phases (last run), unit: ms, from: tick-phases as one bar per phase, writeback: none}
+  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding, writeback: finding}
+# feeders: plain readings of graph: health, which reads files and ps, takes no lock and runs no tick;
+# the agent judges the same values with its probes at its own cadence
+feeders:
+  - {stream: engine-rss, read: "graph: health", parse: "jq:.engine_rss_mb // 0", series: engine, every: 10}
+  - {stream: load, read: "graph: health", parse: "jq:{load1: (.load1 // 0), cpus: {cpus}}", every: 10}
+  - {stream: engine-procs, read: "graph: health", parse: "jq:{loops: (.loops // 0), procs: (.engine_procs // 0)}", every: 10}
+  - {stream: tick-lock, read: "graph: health", parse: 'jq:{t: "gauge", v: (.lock_age_s // 0), max: {lock_max_s}, label: "tick lock"}', as: json, every: 5}
+  - {stream: tick-time, read: "graph: health", parse: "jq:.tick_ms // 0", series: tick, changes: true, every: 10}
+  - {stream: tick-phases, read: "graph: health", parse: 'jq:select(.tick_phases != null) | {t: "bar", cats: .tick_phases}', as: json, changes: true, every: 30}
 approvals: []

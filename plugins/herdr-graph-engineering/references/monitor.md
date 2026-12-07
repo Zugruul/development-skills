@@ -1,6 +1,6 @@
 # Monitor lanes
 
-A monitor lane watches anything that can be read and reports to the orchestrator what happened. It only reads, and the read-only guard enforces that in code. Pattern `patterns/monitor.yaml`, role `roles/monitor.md`, facts and writes `scripts/monitor.sh`, guard and mask `scripts/src/probe.sh`.
+A monitor lane watches anything that can be read and reports to the orchestrator what happened. It only reads, and the read-only guard enforces that in code. Pattern `patterns/monitor.yaml`, role `roles/monitor.md`, facts and writes `scripts/monitor.sh`, guard and mask `scripts/src/probe.sh`, stream feeders `scripts/feeder.sh`.
 
 ## When to offer it
 
@@ -221,6 +221,119 @@ monitor.sh streams --monitor M --drop S
 - Refused (exit 6): a lane that is no monitor lane, a closed or renamed lane, a bad stream id, a 33rd stream when no stream was idle for 1 h, a 65th lane with data.
 - Only a monitor lane pushes. A push writes no lane file, takes no tick lock and runs no tick.
 
+### Feeders: two feed modes
+
+A stream has one of two feed modes. Both are supported, and one lane may use both.
+
+| Mode | Who pushes | When |
+| --- | --- | --- |
+| **agent** | the monitor agent, with `monitor.sh push`, at each check | its interval (5 min to 45 min) |
+| **feeder** | a background process (`feeder.sh run`), not the agent | every `every` seconds (5 s to 1 h) |
+| **mixed** | a feeder pushes its series, and the agent pushes the other series it is told (a preset's `agent_series`) | both cadences |
+
+Use a feeder for a cheap, numeric, read-only reading with no judgement: memory (RSS), load, process counts, the tick lock age, a `ps` snapshot. A chart then moves in real time, and it keeps moving when the agent stops (an API error, a closed pane). Keep a stream with the agent when it compares, interprets or raises findings: a panel against `view.json`, a check's log line, alerts. The agent's probes still judge the values on its own cadence: a feeder only draws them.
+
+**The declaration.** The probes file declares feeders next to its probes:
+
+```yaml
+probes:
+  - {name: engine-rss, read: "graph: health", parse: "jq:.engine_rss_mb", test: "< 500"}
+feeders:
+  - stream: engine-rss          # one data stream id; one feeder per stream
+    read: "graph: health"       # cmd: <command>, file: <path> or graph: health
+    parse: "jq:.engine_rss_mb"  # jq:PATH or regex:RE; default the whole read
+    as: value                   # value, lines or json (below)
+    every: 10                   # seconds: at least HERDR_GRAPH_FEEDER_MIN (5), at most 3600
+    limit: 10                   # seconds a read may take: default min(every, 30), at most 60
+    stale: 3                    # silent past stale x every seconds with no point (2 to 20)
+    changes: false              # true: push only when the read changed
+    kind: line                  # the stream's meta, as monitor.sh push --kind --title --unit
+    unit: MB
+    series: engine              # the series of a value
+```
+
+- `as: value`: a number is one point (`--value`, in `series`); a JSON object of numbers is one `pts` record (one series per key).
+- `as: lines`: the read goes to `monitor.sh push --format lines` (a log line each, or `name=V name=V` for a chart).
+- `as: json`: each line of the read is one record (`{"t":"table",...}`, `{"t":"gauge",...}`).
+- `feeder.sh list --monitor M` prints each feeder with its defaults, and `BAD FEEDER <stream>: <why>` for a refused one: a bad stream id, a second feeder of one stream, a read that is no `cmd:`, `file:` or `graph: health`.
+
+**The guard.** A feeder's read passes the same guard as a probe: `probe_guard`, the user's `monitor_allow` rules, the secret file rules and `production_ok` for a production target. It is checked before the feeder starts (`REFUSED <stream>: ...`, `NEEDS APPROVAL <stream>: ...`, exit 6, nothing starts) and again before every run: a rule the user removed stops the feeder. A command runs as a probe's does (`probe_run_cmd`: the time limit, no git helper of the environment, the exit code of each pipe segment). There is no other way around the guard: an unknown command needs the user's approval of that exact command (`monitor.sh allow`), as for a probe.
+
+**Lifetime.** One feeder per stream, owned by the engine:
+
+| Event | What happens |
+| --- | --- |
+| The lane watches (MONITORING) | each tick runs `feeder.sh ensure --no-wait` for a lane whose probes file declares `feeders:` (or that has a feeder folder): it starts a feeder that does not run, restarts one whose declaration changed, and stops one no longer declared. The agent need not run |
+| A STOP, DONE, CLOSE, a rename | the engine's DONE step and `monitor.sh close` run `feeder.sh stop`. A feeder also ends itself within one interval when its lane is not open and watching (`.stop` set, DONE, moved to `closed/`, renamed) |
+| A pause | a paused lane does not watch: its feeders end themselves within one interval, `check` says `stopped (lane M is paused)` and `start` refuses. After the resume the next tick starts them again |
+| A plugin update, a second copy of the plugin | a feeder is found by its command line (`feeder.sh run --monitor M --stream S --repo DIR`), never by the plugin's folder: two copies (an installed one, a checkout) never start a second feeder of one stream, and never restart each other's. A feeder of a removed copy fails its pushes and ends after 3; the next tick starts one from the copy that is there |
+
+When no pid file exists yet (a start under way), feeders started at once agree on the smallest pid: the others end. A start holds the stream's lock (`<lane folder>/feeders/<lane>/<stream>.lock`). The feeder writes its pid file (`<stream>.pid`: pid, start time, the checksum of its declaration, every, stale) and removes it when it ends; its last error is in `<stream>.err` until its next push. A push is `monitor.sh push`: no tick lock, no lane file write; the stream's budget, caps and eviction stay as above.
+
+**The agent's wake-up.** `feeder.sh check --monitor M --repo R --restart` prints one line per feeder:
+
+| Line | Means | Exit |
+| --- | --- | --- |
+| `FEEDER S ok pid N last Ks (every Es)` | it runs and its stream got a point within the bar | 0 |
+| `FEEDER S ok pid N (changes only; ...)` | a changes-only feeder runs and its last read did not fail (a good read that pushes nothing new, the same value or an empty read, removes the last error) | 0 |
+| `FEEDER S silent pid N (no point for Ks, the bar Bs; last error: ...)` | it runs, but no point for `max(stale x every, every + limit)` seconds (a changes-only feeder: its last read failed) | 1 |
+| `FEEDER S dead (no feeder process)` | the lane watches and no feeder runs | 1 |
+| `FEEDER S refused: <verdict>` | its read no longer passes the guard | 1 |
+| `FEEDER S stopped (lane M is done)` | the lane does not watch (done, stopped, paused, closed): no feeder should run | 0 |
+| `NO FEEDERS declared for M` | nothing to check | 0 |
+
+`--restart` starts a dead feeder and restarts a silent one (`RESTARTED S pid N`). A silent, dead or refused feeder is a finding (tier `safe`), also after the restart: raise it with the line as evidence. While every feeder is ok, the check writes nothing about the feeder streams.
+
+### Which streams are fed, and what the agent writes back
+
+The rule: a cheap, numeric, read-only reading with no judgement is a **feeder** stream; anything that compares, interprets or raises findings stays with the **agent**'s timer. The write-back is what the agent writes for a stream at each wake-up:
+
+- **none**: a feeder stream. The agent only checks that its feeder is alive and fresh, and writes nothing unless it is not (then a finding).
+- **summary**: a value in the check's one summary line (`check <n>: ok, RSS 9-10 MB flat, ...`) or a table or log record, at the agent's cadence.
+- **finding**: a problem report when a threshold or a comparison fails: `monitor.sh finding raise` (an F<n> in `M-findings.md`), one alert record, and NEEDS YOU only when the orchestrator routes it to the user.
+
+| Monitor | Stream | Mode | Why | Write-back |
+| --- | --- | --- | --- | --- |
+| plugin-health | engine-rss | feeder, 10 s | `graph: health` (ps, files), numeric; a spike is missed at a 15 min check | none |
+| plugin-health | load | feeder, 10 s | `graph: health` load1 and the CPU count | none |
+| plugin-health | engine-procs | feeder, 10 s | `graph: health` loops and engine processes: a second loop shows within 10 s | none |
+| plugin-health | tick-lock | feeder, 5 s | `graph: health` lock age: a long hold is missed at 15 min | none |
+| plugin-health | tick-time | feeder, 10 s, changes only | the last tick's run time: one point per new tick | none |
+| plugin-health | tick-phases | feeder, 30 s, changes only | the last tick's phases, a bar | none |
+| plugin-health | alerts | agent | findings | finding |
+| plugin-panel-truth | panel-diff | agent | the panel's screen against `view.json`: a comparison | summary |
+| plugin-panel-truth | mismatches | agent | the count of that comparison | summary |
+| plugin-panel-truth | alerts | agent | findings | finding |
+| plugin-perf | rss | feeder, 10 s | `ps`, summed per script name | none |
+| plugin-perf | cpu | feeder, 10 s | `ps`, summed per script name | none |
+| plugin-perf | load | feeder, 10 s | `/proc/loadavg` or `uptime` | none |
+| plugin-perf | mem | feeder, 30 s (Linux); agent on macOS | `free -m`; macOS reads `vm_stat`, which needs the user's approval | none (macOS: summary) |
+| plugin-perf | top-procs | feeder, 30 s | a `ps` snapshot as a table | none |
+| plugin-perf | disk | agent | `du` is a costly read of a slow value (growth a day) | summary |
+| plugin-perf | alerts | agent | findings | finding |
+| monitor-system-metrics | load | feeder, 10 s (Linux, WSL, macOS); agent on Windows | `/proc/loadavg` or `uptime`; PowerShell needs approval and starts slowly | none (Windows: summary) |
+| monitor-system-metrics | mem | feeder, 10 s (Linux); mixed on WSL (the feeder pushes mem-used, the agent win-mem); agent on macOS and Windows | `/proc/meminfo`; the Windows host series needs PowerShell | none (WSL, macOS, Windows: summary) |
+| monitor-system-metrics | cpu | agent | the Linux value is the change between two reads of `/proc/stat` | summary |
+| monitor-system-metrics | disk, temps | agent | several readers merged into one table, with n/a lines | summary |
+| monitor-system-metrics | log | agent | the check's own line | summary |
+| monitor-system-metrics | alerts | agent | findings | finding |
+| monitor-system-logs | log | agent | each check reads the window since the last one; a follow read (`journalctl -f`, `tail -f`) runs for hours, past the guard's 60 s limit | summary |
+| monitor-system-logs | events, counts | agent | counts of each check's window | summary |
+| monitor-system-logs | alerts | agent | findings | finding |
+| session monitor | (no preset streams) | agent | its host health is one `cmd:` target the agent judges. Its probes file may declare feeders for engine memory and load1 from `graph: health` (10 s), as plugin-health does | summary, finding |
+
+Per monitor, the write-backs it owes at each wake-up:
+
+| Monitor | Summary | Finding |
+| --- | --- | --- |
+| plugin-health | the check line: loops, ticks, lock age, tick ms, view age, load, panel RSS | a failed probe (a second loop, a long lock, a slow tick, a stale view, orphans, zombies, panel memory, a panel crash), a dead or silent feeder |
+| plugin-panel-truth | the mismatch count and the panel-diff table | each mismatch of the panel against the state (a lane in the wrong group, a stuck or stale mark, counts, pull request lines, an old view) |
+| plugin-perf | the check line: top RSS and CPU, load, user processes, zombies; the disk stream | the CPU, RSS, load, process count, user process and disk bars; a dead or silent feeder |
+| monitor-system-metrics | the log line and the cpu, disk and temps streams | the CPU, memory, disk, load and temperature bars; a dead or silent feeder |
+| monitor-system-logs | the log, events and counts streams | a new critical event, a burst of one provider, the investigate window, a reader that turned n/a |
+
+**A quiet wake-up.** When every feeder is ok, every probe is ok, no message came and no finding is new, the check writes its one summary line (to the check log, and to its log stream when it has one) and no narrative: no paragraph per feeder stream, no repeat of unchanged target lines.
+
 ### Record classes
 
 | Class | Types | Where |
@@ -315,6 +428,8 @@ Never a foreground sleep loop.
 | Claude Code | the Monitor tool, or a background command (`run_in_background`) that wakes it when it ends |
 | Codex | one shell call per check with its own timeout (`sleep 300`), never a loop that holds the turn for hours |
 | OpenCode | the same as Codex |
+
+Feeders do not depend on the client: the engine starts them with bash, and `feeder.sh check` is one bash command in Claude Code, Codex and OpenCode alike.
 
 ## Not in this lane
 

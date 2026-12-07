@@ -75,7 +75,8 @@ Put a file `NAME.yaml` in one of these folders. The first match wins:
 | `targets` | one or more `cmd:` reads, with no `;` (the monitor splits targets on it) |
 | `probes` | the monitor probe format (`name`, `read`, `parse`, `test`, `stage`, `every`, `limit`), plus `os` for a variant (`linux`, `macos`, `wsl`, `windows`, or a list; `linux` is kept on `wsl` too), `when: OPTION` or a list of them (kept when every one holds: a bool is true, another option is not empty), `unless: BOOL-OPTION` (kept when it is false), `each: PATH-LIST-OPTION` (with `{n}` and `{path}`), `requires: [TOOL, ...]` (a tool that is not installed renders the probe as `n/a: TOOL is not installed`), `absent: [TOOL, ...]` (kept only when none of these tools is installed: a fallback reader), `files: "GLOB ..."` (the readable files found at render time fill `{files}`, single-quoted; none gives `n/a: no file matches ...`) and `approve: true` (the rendered read joins `approvals`) |
 | `checks`, `findings` | the text the monitor agent follows at each check, and the finding rules in general words |
-| `streams` | `id`, `kind`, `title`, `unit`, `from`: the data streams the agent pushes (`monitor.sh push`) |
+| `streams` | `id`, `kind`, `title`, `unit`, `from`: the data streams (`monitor.sh push`), and `writeback`: what the agent's check writes for the stream, `none` (a feeder stream), `summary` or `finding`; when it is left out, `none` for a feeder stream and `summary` for any other; and `agent_series`: the series the agent pushes to a stream a feeder also feeds (kept when their probe is rendered; the stream is then `mixed`, its write-back `summary`) |
+| `feeders` | background reads that push one stream each, every few seconds (herdr-graph-engineering `feeder.sh`): `stream` (an id of `streams`), `read` (`cmd:`, `file:` or `graph: health`), `parse` (`jq:` or `regex:`), `as` (`value`, `lines` or `json`), `every` (5 to 3600 s), `limit`, `stale`, `changes`, `series`, and `os`, `when` and `unless` as for probes. The feeder takes the kind, title and unit of its stream |
 | `approvals` | reads that need the user's approval once, as exact commands (a string, or `cmd` with `os` and `when`) |
 
 Placeholders in braces are filled at render time: `{user}`, `{gcd}` (the git common dir), `{repo}`, `{ps}` (`-u USER`, or `-e` with `all_users=true`), `{files}` (with `files:`), every option key, `{KEY_FIELD}` for each field of the chosen value of a `choice`, `{KEY_epoch}` and `{KEY_utc}` (`YYYY-MM-DD HH:MM:SS+0000`) of a `stamp` (empty when it is), and `{window_s}` and `{window_m}`: the interval plus 60 s, in seconds and in whole minutes, for a read of the window since the last check. Write a path placeholder inside single quotes (`'{gcd}/herdr-graph'`), so a path with a space stays one word. render refuses a repository path with a quote, a backslash or a control character.
@@ -101,10 +102,24 @@ streams:
 approvals: []
 ```
 
+### Feeders: which streams move in real time
+
+A stream has one of two feed modes, or both (**mixed**: a feeder pushes its series and the agent the series named in `agent_series`). **Feeder**: a background process runs one cheap read every few seconds and pushes its points, so the chart moves in real time and keeps moving when the agent stops. **Agent**: the monitor agent pushes the stream at each check. The rule: a cheap, numeric, read-only reading with no judgement is a feeder stream (memory, load, process counts, the tick lock, a `ps` snapshot); anything that compares, interprets or raises findings stays with the agent (the panel against the state, a check's log line, alerts). The agent's probes still judge every value on its own cadence: a feeder only draws it.
+
+| Preset | Feeder streams | Agent streams |
+| --- | --- | --- |
+| `plugin-health` | engine-rss, load, engine-procs (10 s), tick-lock (5 s), tick-time (10 s, on change), tick-phases (30 s, on change), all from `graph: health` | alerts |
+| `plugin-panel-truth` | none | panel-diff, mismatches, alerts |
+| `plugin-perf` | rss, cpu, load (10 s), mem (30 s, Linux), top-procs (30 s) | disk (`du` is costly), alerts; mem on macOS |
+| `monitor-system-metrics` | load (10 s, Linux and macOS), mem (10 s, Linux; on WSL mixed: the agent pushes the Windows host series win-mem) | cpu (a change between two reads), disk, temps, log, alerts; every stream on Windows |
+| `monitor-system-logs` | none | log, events, counts, alerts |
+
+`preset.sh render` writes the feeders into the probes file, next to the probes, and names each stream's mode and write-back in the idea. The engine starts the feeders while the lane watches and stops them at DONE or CLOSE; at each check the agent runs `feeder.sh check --restart`, and a dead or silent feeder is a finding. Each feeder read passes the same guard as a probe (P2). The full table, with the reasons and what the agent writes back per monitor, is in herdr-graph-engineering's `references/monitor.md`, "Which streams are fed, and what the agent writes back".
+
 ### Probe rules
 
 - **P1. A process read counts each real process once.** A `cmd:` read runs as `bash -c "<read>"`, so the `bash -c` line and each `grep` or `awk` of the pipe hold the read's own text. Use a field test in `awk` on the `args` fields, or `grep -v -e grep -e 'bash -c'`. A bash script forks subshells with its own `args`: a count keeps only top-level processes (in `awk`, keep `p[pid] = ppid` and count each pid whose ppid is not in `p`).
-- **P2. Every read passes the guard** (`monitor.sh guard --cmd "..."` prints `ALLOWED`), or is listed in `approvals`.
+- **P2. Every read passes the guard** (`monitor.sh guard --cmd "..."` prints `ALLOWED`), or is listed in `approvals`. A feeder's `cmd:` read too: inside `awk`, write `(a ~ /x/) + (a ~ /y/)` for "x or y", never a `|` (the guard reads it as a pipe).
 - **P3. No `judge` on a read that `monitor.sh` runs** (`cmd:`, `file:`, `panel:`): it never runs such a read and stops the probes after it. An age, a difference or a growth that the agent computes uses a probe with no `parse` and no `test`. A test never does time arithmetic.
 - **P4. A read that may find nothing is no error.** Read the parent folder of a path that may be missing and filter it.
 - **P5. A read fits in its probe line**: 20 lines of evidence, 400 characters a line, 500 bytes of value. End a long read in `head -n N` (N at most 20), sorted first when the order matters, and `cut -c1-300`. A read that needs the whole text (the panel screen) sets `save: true`: `monitor.sh` writes the whole masked read to the lane's reads folder and the probe line gives only its path, size and sha256; the agent reads the file once a check. `save` is `true` or `false`, never a path. A `regex:` or `text:` parse also sees the whole text, for one fact. `save` needs a herdr-graph-engineering release with `monitor.sh probe --save`.
@@ -143,7 +158,7 @@ Ingest presets feed an ingest lane of herdr-graph-engineering (its `references/i
 
 The plugin has no hooks, so it has no OpenCode plugin. When herdr-graph-engineering is missing, `list` and `show` still work; `start` prints the install command and stops.
 
-**Tested**: `tests/run-tests.sh` (hermetic: scratch HOME and XDG folders, a stub `ps`, stub tools and fixture `/proc` and `/sys` files for `monitor-system-metrics`, stub `journalctl`, `log` and `powershell.exe` and fixture syslog files for `monitor-system-logs`; stub `gh` and `curl` for the ingest adapters, no network; `HERDR_PRESET_TOOL_PATH` and `HERDR_PRESET_ROOT` point its tool and file lookups at them) and the repository's `.github/tests` section, which runs every rendered read through `monitor.sh guard` and each probes file whole through `monitor.sh probe` on a scratch monitor lane with a stub `herdr`. Not run: a real start from Claude Code, Codex or OpenCode.
+**Tested**: `tests/run-tests.sh` (hermetic: scratch HOME and XDG folders, a stub `ps`, stub tools and fixture `/proc` and `/sys` files for `monitor-system-metrics`, stub `journalctl`, `log` and `powershell.exe` and fixture syslog files for `monitor-system-logs`; stub `gh` and `curl` for the ingest adapters, no network; `HERDR_PRESET_TOOL_PATH` and `HERDR_PRESET_ROOT` point its tool and file lookups at them) and the repository's `.github/tests` section, which runs every rendered read and feeder read through `monitor.sh guard`, each probes file whole through `monitor.sh probe` and its feeders through `feeder.sh list` on a scratch monitor lane with a stub `herdr`. Not run: a real start from Claude Code, Codex or OpenCode.
 
 ## Scripts
 
