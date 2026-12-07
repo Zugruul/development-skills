@@ -45,5 +45,14 @@ check_rc "a secret is refused" 2 $?
 check "a note starts no lane and adds no NEEDS YOU item" '[0,0]' "$(ntj '[(.needs | length), (.queued | length)]')"
 check "list with no session file says so" "NO NOTES" "$(nt idea list --session empty)"
 
+echo "== note: the skill =="
+NT_SKILL="$PLUGIN/skills/note/SKILL.md"
+check "skill: the note skill exists" "name: note" "$(cat "$NT_SKILL" 2>/dev/null)"
+check "skill: adds or appends with session.sh idea add" "session.sh\" idea add" "$(cat "$NT_SKILL" 2>/dev/null)"
+check "skill: lists with session.sh idea list" "session.sh\" idea list" "$(cat "$NT_SKILL" 2>/dev/null)"
+check "skill: only the user writes notes" "Only the user" "$(cat "$NT_SKILL" 2>/dev/null)"
+check "skill: a note starts no lane" "starts nothing" "$(cat "$NT_SKILL" 2>/dev/null)"
+check "skill: the panel shows them after CLOSED" "after CLOSED" "$(cat "$NT_SKILL" 2>/dev/null)"
+
 [ -n "$NT_TMP" ] && [ -d "$NT_TMP" ] && rm -rf "$NT_TMP"
 unset -f nt ntj
