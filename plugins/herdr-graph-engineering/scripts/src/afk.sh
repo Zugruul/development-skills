@@ -10,7 +10,7 @@ default_session() {
     if [ -n "${HERDR_PANE_ID:-}" ]; then
         for f in "$(session_dir)"/*.yaml; do
             [ -f "$f" ] || continue
-            [ "$(yq -r '.pane // ""' "$f" 2>/dev/null)" != "$HERDR_PANE_ID" ] || { basename "$f" .yaml; return 0; }
+            [ "$(yq -r '.pane // ""' "$f" 2>/dev/null)" != "$HERDR_PANE_ID" ] || { path_base "$f" .yaml; return 0; }
         done
     fi
     echo graph
@@ -32,7 +32,7 @@ session_rebind() { # session, herdr agent list JSON -> the agent's JSON
     pane="$(jq -r '.pane_id // ""' <<<"$agent")"
     [ -n "$pane" ] || return 1
     for f in "$(session_dir)"/*.yaml; do
-        [ -f "$f" ] && [ "$(basename "$f" .yaml)" != "$1" ] && [ "$(yq -r '.pane // ""' "$f" 2>/dev/null)" = "$pane" ] && return 1
+        [ -f "$f" ] && [ "$(path_base "$f" .yaml)" != "$1" ] && [ "$(yq -r '.pane // ""' "$f" 2>/dev/null)" = "$pane" ] && return 1
     done
     bash "$HERE/session.sh" set --session "$1" --key pane --value "$pane" >/dev/null 2>&1 || return 1
     printf '%s\n' "$agent"
@@ -112,15 +112,42 @@ automerge_state() { # session, repo root, lane
 }
 
 # The session whose toggles govern a lane: the one given, else its owner's, else the default.
+# After lane_session_cache (a tick, once) it answers from memory, in this shell and its subshells.
 lane_session() { # session or "", lane owner
-    local f name
+    local f name rest
     [ -z "$1" ] || { printf '%s\n' "$1"; return 0; }
+    if [ -n "$LS_CACHE_DIR" ] && [ "$LS_CACHE_DIR" = "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/sessions" ]; then
+        case "$LS_CACHE" in
+            (*$'\n'"$2"$'\t'*) [ -z "$2" ] || { rest="${LS_CACHE#*$'\n'"$2"$'\t'}"; printf '%s\n' "${rest%%$'\n'*}"; return 0; } ;;
+        esac
+        printf '%s\n' "$LS_CACHE_DEF"
+        return 0
+    fi
     for f in "$(session_dir)"/*.yaml; do
         [ -n "$2" ] && [ -f "$f" ] || continue
-        name="$(basename "$f" .yaml)"
+        name="$(path_base "$f" .yaml)"
         [ "$(session_json "$name" | jq -r --arg s "$name" 'if (.orchestrator // "") != "" then .orchestrator else $s end')" != "$2" ] || { printf '%s\n' "$name"; return 0; }
     done
     default_session
+}
+
+# lane_session_cache: each session's orchestrator name, read once (a tick calls lane_session for
+# every lane, several times; before, each call read every session file with a jq of its own). Lines
+# "orchestrator TAB session" in file order, so the first match is lane_session's; the default too.
+# A name with a tab or a newline in it leaves the cache off (lane_session then reads the files).
+LS_CACHE="" LS_CACHE_DIR="" LS_CACHE_DEF=""
+lane_session_cache() {
+    local f name orch dir lines=$'\n'
+    LS_CACHE_DIR=""
+    dir="$(session_dir)"
+    for f in "$dir"/*.yaml; do
+        [ -f "$f" ] || continue
+        name="${f##*/}"; name="${name%.yaml}"
+        orch="$(session_json "$name" | jq -r --arg s "$name" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
+        case "$name$orch" in (*$'\t'* | *$'\n'*) return 0 ;; esac
+        lines="$lines$orch"$'\t'"$name"$'\n'
+    done
+    LS_CACHE="$lines" LS_CACHE_DEF="$(default_session)" LS_CACHE_DIR="$dir"
 }
 
 # auto-update, the same shape without lanes: "on (repository|session)", "off (repository)" or "off".
