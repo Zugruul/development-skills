@@ -53,6 +53,7 @@ Over anything a click acts on, the panel asks the terminal for the `pointer` mou
 - The footer message line shows `click or Ctrl+click opens <target>`, with the full target, also when the link is cut.
 - A click opens the link with the system opener, as Enter does in the report tab. A Ctrl+click (SGR mouse button 16) opens it too, when the terminal sends it to the panel. Many terminals keep Ctrl+click for their own links, so a plain click always opens.
 - Each link is also an OSC 8 hyperlink (a URL as it is, an absolute path as a `file://` URL with `#`, `?`, `%` and spaces escaped). A terminal with OSC 8 can open it with its own Ctrl+click. A `~/` path has no OSC 8 link.
+- A Herdr pane id in the text (such as `wKH:p2`) gets a `[go to]` button after it. A click focuses the agent in that pane (`herdr agent focus`), else the pane's tab (`herdr tab focus`).
 
 The hover style needs mouse motion reports. The panel asks for them with mode 1003 (any motion) and SGR mode 1006. A terminal or multiplexer that sends no motion reports shows no hover style; the click still opens the link.
 
