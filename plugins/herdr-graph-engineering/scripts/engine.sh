@@ -1526,8 +1526,8 @@ view_empty_refused() {
     [ -s "$d/view.json" ] && [ "$(tr -d ' \n' <"$d/view.json" | head -c3)" != "[]" ] || return 1
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
-        printf '%s refused an empty view over a non-empty one (lane files remain): pid %s copy %s cwd %s\n' \
-            "$(now 2>/dev/null)" "$$" "$HERE" "$PWD" >>"$d/view-guard.log" 2>/dev/null
+        printf '%s refused an empty view over a non-empty one (lane files remain): pid %s copy %s cwd %s; build errors: %s\n' \
+            "$(now 2>/dev/null)" "$$" "$HERE" "$PWD" "${VIEW_ERR:-none}" >>"$d/view-guard.log" 2>/dev/null
         log_trim "$d/view-guard.log"
         return 0
     done
@@ -1629,8 +1629,12 @@ closed_unsettled() {
 
 build() { # repo: $VIEW for it (view_build's line 1: the open lanes and the closed lanes the closed-lane
     # cache does not hold), $VIEW_REPOS, its repository facts (line 2), and $VIEW_WIN, the stats window (line 3)
-    local out
-    out="$(repos="$1" view_build 2>/dev/null)" || out=""
+    local out e
+    # its errors are kept for the log of a refused empty view (view_empty_refused): one line, the last 3
+    e="$(mktemp "${TMPDIR:-/tmp}/herdr-graph-view-err.XXXXXX" 2>/dev/null)" || e=/dev/null
+    out="$(repos="$1" view_build 2>"$e")" || out=""
+    VIEW_ERR=""
+    [ "$e" = /dev/null ] || { VIEW_ERR="$(grep -v "^$" "$e" 2>/dev/null | tail -3 | tr "\n" " ")"; rm -f "$e"; }
     VIEW="$(printf '%s\n' "$out" | sed -n 1p)" VIEW_REPOS="$(printf '%s\n' "$out" | sed -n 2p)" VIEW_WIN="$(printf '%s\n' "$out" | sed -n 3p)"
     [ -n "$VIEW_WIN" ] || VIEW_WIN=null
     [ -n "$VIEW" ] || VIEW="[]"
