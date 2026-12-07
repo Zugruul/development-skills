@@ -508,4 +508,79 @@ echo "== panel: popup styling =="
 out="$(printf '\n' | GRAPH_LANE=why-slow GRAPH_REPO="$PREPO" pgc popup answer 2>&1)"
 check "answer: the lane name is bold" "${E}[1mwhy-slow${E}[22m" "$out"
 check "answer: the question is red" "${RED}? Staging or production?${E}[39m" "$out"
+
+echo "== panel: the view contract =="
+# references/view-contract.md and view.schema.json: the files the engine writes for a front end.
+# tests/view-schema.jq checks a value against one schema definition with jq alone (no new tool).
+VC_SCHEMA="$PLUGIN/references/view.schema.json"
+vc() { jq -r --slurpfile s "$2" --arg def "$1" -f "$PLUGIN/tests/view-schema.jq" "${@:3}" 2>&1; }
+vcs() { local d="$1"; shift; vc "$d" "$VC_SCHEMA" "$@"; }
+check_rc "view contract: the document is there" 0 "$([ -f "$PLUGIN/references/view-contract.md" ]; echo $?)"
+check_rc "view contract: the schema parses and defines view, viewPanel, viewRepos and the stream files" 0 \
+    "$(jq -e '."$defs" | (.view and .viewPanel and .viewRepos and .streamMeta and .streamState and .streamRecord)' "$VC_SCHEMA" >/dev/null 2>&1; echo $?)"
+for f in view.json view-panel.json view-repos.json meta.json state.json active.jsonl view_version; do
+    check "view contract: the document names $f" "$f" "$(cat "$PLUGIN/references/view-contract.md" 2>/dev/null)"
+done
+# the checker itself, on a small schema of its own
+VC_T="$P_TMP/vc-check.json"
+printf '%s' '{"$defs":{"top":{"type":"object","required":["n","k"],"properties":{"n":{"type":"integer"},"k":{"enum":["a","b"]},
+  "c":{"const":1},"l":{"type":"array","items":{"$ref":"#/$defs/item"}},"o":{"anyOf":[{"type":"string"},{"type":"null"}]},
+  "x":{"type":"object","additionalProperties":false},"m":{"type":"object","additionalProperties":{"type":"number"}}}},
+  "item":{"type":["string","null"]}}}' >"$VC_T"
+check_eq "checker: a valid value gives no line" "" "$(jq -n '{n: 1, k: "a", c: 1, l: ["s", null], o: null, x: {}, m: {a: 1}, extra: true}' | vc top "$VC_T")"
+out="$(jq -n '{n: 1.5, c: 2, l: [3], o: 4, x: {y: 1}, m: {a: "s"}}' | vc top "$VC_T")"
+check "checker: a missing field" "top: missing field k" "$out"
+check "checker: a number that is not whole is no integer" "top.n: number is not integer" "$out"
+check "checker: const" "top.c: 2 is not 1" "$out"
+check "checker: items through \$ref" "top.l[0]: number is not string or null" "$out"
+check "checker: anyOf" "top.o: matches no choice" "$out"
+check "checker: additionalProperties false" "top.x: unknown field y" "$out"
+check "checker: additionalProperties as a schema" "top.m.a: string is not number" "$out"
+check "checker: enum" "top.k: \"c\" is not one of" "$(jq -n '{n: 1, k: "c"}' | vc top "$VC_T")"
+check "checker: an unknown definition fails" "no definition nope" "$(echo '{}' | vc nope "$VC_T")"
+
+# a real view: open lanes (a question with options, a paused lane), a CLOSED lane, a monitor lane with
+# one stream per record type of the fixture; the files are checked against the schema
+VC_REPO="$P_TMP/vc-repo"
+git init -q -b main "$VC_REPO" && git -C "$VC_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+VC_D="$(git -C "$VC_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
+pst '{}'
+pg lane new --repo "$VC_REPO" --lane vc-task --pattern solo --idea "contract" --gate "npm test" >/dev/null
+pg lane ask --repo "$VC_REPO" --lane vc-task --node impl --text "Which one?" --option yes --option no >/dev/null
+pg lane new --repo "$VC_REPO" --lane vc-held --pattern investigate --idea "held" >/dev/null
+pg lane pause --repo "$VC_REPO" --lane vc-held --value pause --text "held for the test" >/dev/null
+pg lane new --repo "$VC_REPO" --lane vc-old --pattern investigate --idea "old" >/dev/null
+lane_close_fixture pg "$VC_REPO" vc-old >/dev/null 2>&1
+pg lane new --repo "$VC_REPO" --lane vc-mon --pattern monitor --idea "watch" --owner graph --input targets="cmd: echo ok" --input until="closed" >/dev/null 2>&1
+while IFS= read -r line; do
+    printf '%s\n' "$(jq -c .rec <<<"$line")" | pg monitor push --repo "$VC_REPO" --monitor vc-mon --stream "$(jq -r .stream <<<"$line")" >/dev/null 2>&1
+done <"$FIX/view-contract/streams.jsonl"
+pg engine tick --repo "$VC_REPO" --no-gh >/dev/null 2>&1
+check_eq "view contract: view.json matches the schema" "" "$(vcs view "$VC_D/view.json")"
+check_eq "view contract: view-panel.json matches the schema" "" "$(vcs viewPanel "$VC_D/view-panel.json")"
+check_eq "view contract: view-repos.json matches the schema" "" "$(vcs viewRepos "$VC_D/view-repos.json")"
+check "view contract: the view has a CLOSED lane and its slim entry" "closed true" "$(jq -r '.[] | select(.lane == "vc-old") | "\(.section) \(.slim)"' "$VC_D/view-panel.json")"
+check "view contract: the view has the paused lane" "held for the test" "$(jq -r '.[] | select(.lane == "vc-held") | .paused.text' "$VC_D/view.json")"
+check "view contract: the view has the monitor lane's facts" "streams" "$(jq -c '.[] | select(.lane == "vc-mon") | .monitor' "$VC_D/view.json")"
+# every field the engine writes is named in the contract: a new field is added to the schema first
+vc_names() { jq -r --arg d "$1" '."$defs"[$d].properties | keys[]' "$VC_SCHEMA" 2>/dev/null | sort -u; }
+vc_extra() { comm -23 <(jq -r "$2" "$3" | sort -u) <(vc_names "$1") | tr '\n' ' '; }
+check_eq "view contract: every lane field of view.json is in the schema" "" "$(vc_extra lane '.[] | keys[]' "$VC_D/view.json")"
+check_eq "view contract: every node field of view.json is in the schema" "" "$(vc_extra node '.[].nodes[]? | keys[]' "$VC_D/view.json")"
+check_eq "view contract: every field of a slim entry is in the schema" "" "$(vc_extra laneSlim '.[] | select(.slim == true) | keys[]' "$VC_D/view-panel.json")"
+check_eq "view contract: every field of view-repos.json is in the schema" "" "$(vc_extra viewRepos 'keys[]' "$VC_D/view-repos.json")"
+# the stream files of the fixture records
+VC_S="$VC_D/streams/lanes/vc-mon/s"
+vc_files() { find "$VC_S" -name "$1" -type f | sort; }
+check_rc "view contract: every fixture stream has its folder" "$(jq -r .stream "$FIX/view-contract/streams.jsonl" | sort -u | wc -l | tr -d ' ')" "$(find "$VC_S" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+check_eq "view contract: every meta.json matches the schema" "" "$(vc_files meta.json | while IFS= read -r f; do vcs streamMeta "$f"; done)"
+check_eq "view contract: every state.json matches the schema" "" "$(vc_files state.json | while IFS= read -r f; do vcs streamState "$f"; done)"
+check_eq "view contract: every active.jsonl record matches the schema" "" "$(vc_files active.jsonl | while IFS= read -r f; do vcs streamRecord "$f"; done)"
+check_eq "view contract: every record type of the fixture is on disk" \
+    "$(jq -r '.rec.t | select(. != "meta")' "$FIX/view-contract/streams.jsonl" | sort -u | tr '\n' ' ')" \
+    "$(cat "$VC_S"/*/state.json "$VC_S"/*/active.jsonl 2>/dev/null | jq -r .t | sort -u | tr '\n' ' ')"
+check_eq "view contract: the bad view of a broken lane file matches the schema" "" \
+    "$(jq -n '[{view_version: 1, lane: "x", root: "/r", section: "not migrated", error: "not migrated: bad", nodes: [], attention: [], prs: []}]' | vcs view)"
+check "view contract: a lane with a wrong section fails" "matches no choice" "$(jq '.[0].section = "nowhere"' "$VC_D/view.json" | vcs view)"
+check "view contract: a newer view_version fails" "matches no choice" "$(jq '.[0].view_version = 2' "$VC_D/view.json" | vcs view)"
 rm -rf "$P_TMP"
