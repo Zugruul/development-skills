@@ -1,4 +1,5 @@
-// The CLOSED group's [remove all], [remove some] and [configure]: the header and its drop order,
+// The CLOSED group's [remove all], [remove some] and [configure]: their place at the bottom right of the
+// section (on the "… N more" line, else on a line of their own), the header and its drop order,
 // the two-click arm, the target orchestrator, the fixed-size message with its snapshot hash (the same
 // hash as lane.sh clear-closed: tests/fixtures/closed-snapshot), and the view fields they read.
 import assert from 'node:assert/strict';
@@ -9,7 +10,7 @@ import {render} from 'ink-testing-library';
 import type {Key} from 'ink';
 import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
-import {buildRows, closedAvailable, closedHeaderParts, CONFIRM_MARK, type Row} from '../src/model/rows.js';
+import {buildRows, closedAvailable, closedButtonParts, closedHeaderParts, CONFIRM_MARK, moreText, NO_CLOSED_MARKS, type ClosedMarks, type ClosedPart, type Row} from '../src/model/rows.js';
 import {closedMessage, keepSeen, MESSAGE_MAX, missingCloseId, snapshotHash, snapshotLines, sortBytes} from '../src/model/closed-message.js';
 import {closedTargets} from '../src/model/closed-target.js';
 import type {Lane, Orchestrator, ViewSnapshot} from '../src/model/types.js';
@@ -17,7 +18,7 @@ import {keyToIntent} from '../src/input/keys.js';
 import {parseView} from '../src/source/parse-view.js';
 import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/update.js';
 import {createStore} from '../src/state/store.js';
-import {SectionHeader} from '../src/ui/SectionHeader.js';
+import {RowView} from '../src/ui/RowView.js';
 
 // the plugin folder: through node_modules, which a copied panel (tests/section-panel-ink.sh) links to the real one
 const SNAP_DIR = fileURLToPath(new URL('../../tests/fixtures/closed-snapshot/', `file://${realpathSync(new URL('../node_modules', import.meta.url))}/`));
@@ -44,10 +45,19 @@ function ctxFor(state: PanelState, snap: ViewSnapshot, width = 90, panelTab = ''
 }
 type Header = Extract<Row, {kind: 'header'}>;
 const closedHeader = (rows: readonly Row[]): Header | undefined => rows.find((r): r is Header => r.kind === 'header' && r.section === 'closed');
-const texts = (row: Header, width: number, armed: PanelState['armed'] = null): string => {
-  const p = closedHeaderParts(row, width, {armed: armed?.button ?? null, state: () => null});
+const texts = (row: Header, width: number): string => {
+  const p = closedHeaderParts(row, width);
   return [p.left, ...p.right.map((b) => b.text)].join('|');
 };
+/** The line of the CLOSED buttons (the "more" line with them, or the button line), its index and its buttons as drawn. */
+function buttonLine(rows: readonly Row[], width: number, marks: ClosedMarks = NO_CLOSED_MARKS): {readonly line: number; readonly row: Row; readonly parts: readonly ClosedPart[]} {
+  const line = rows.findIndex((r) => (r.kind === 'more' && r.buttons) || r.kind === 'closedbar');
+  const row = rows[line] as Row;
+  const parts = row.kind === 'more' && row.buttons ? closedButtonParts(row.buttons.remove, width, 1 + moreText(row.hidden).length, marks)
+    : row.kind === 'closedbar' ? closedButtonParts(row.remove, width, 0, marks) : [];
+  return {line, row, parts};
+}
+const armedMarks = (armed: PanelState['armed']): ClosedMarks => ({armed: armed?.button ?? null, state: () => null});
 const key = (input: string, k: Partial<Key> = {}) => keyToIntent(input, k as Key, 'list');
 
 test('snapshot: the shared fixture gives the hash of lane.sh clear-closed; bytewise order; the empty set', () => {
@@ -114,25 +124,24 @@ test('the drop order of the CLOSED header (202 lanes, keep 50)', () => {
   const snap = snapOf(closedLanes(202));
   const h = closedHeader(ctxFor(INITIAL, snap).rows) as Header;
   assert.equal(h.count, 202);
-  const all = 'CLOSED (202)  x clears one · keep 50|[remove some]|[remove all]|[configure]|[expand]';
-  assert.equal(texts(h, 90), all);
-  assert.equal(texts(h, 81), all);
-  assert.equal(texts(h, 80), 'CLOSED (202)  x clears one|[remove some]|[remove all]|[configure]|[expand]');
-  assert.equal(texts(h, 60), 'CLOSED (202)|[remove some]|[remove all]|[configure]|[expand]');
-  assert.equal(texts(h, 45), 'CLOSED (202)|[remove all]|[expand]');
-  assert.equal(texts(h, 30), 'CLOSED (202)|[expand]');
+  const all = 'CLOSED (202)  x clears one · keep 50|[expand]';
+  assert.equal(texts(h, 90), all, 'no CLOSED button on the header');
+  assert.equal(texts(h, 45), all);
+  assert.equal(texts(h, 44), 'CLOSED (202)  x clears one|[expand]');
+  assert.equal(texts(h, 34), 'CLOSED (202)|[expand]');
   assert.equal(texts(h, 20), 'CLOSED (202)');
-  const parts = closedHeaderParts(h, 90, {armed: null, state: () => null});
-  assert.equal(parts.right.at(-1)?.to, 90, 'the buttons sit at the right end');
+  const parts = closedHeaderParts(h, 90);
+  assert.equal(parts.right.at(-1)?.to, 90, '[expand] sits at the right end');
   const noKeep = closedHeader(ctxFor(INITIAL, snapOf(closedLanes(202, '/r/a', {closed_keep: {value: 'all', from: 'default'}}))).rows) as Header;
-  assert.equal(texts(noKeep, 90), 'CLOSED (202)  x clears one|[remove some]|[remove all]|[configure]|[expand]', 'all: no keep hint');
+  assert.equal(texts(noKeep, 90), 'CLOSED (202)  x clears one|[expand]', 'all: no keep hint');
 });
 
 test('0 CLOSED lanes: the header with keep and [configure] only when a repository has a number; none with all', () => {
   const kept = snapOf([openLane({closed_keep: {value: '25', from: 'repository'}})]);
   const h = closedHeader(ctxFor(INITIAL, kept).rows) as Header;
   assert.ok(h, 'a CLOSED header');
-  assert.equal(texts(h, 60), 'CLOSED (0) · keep 25|[configure]');
+  assert.equal(texts(h, 60), 'CLOSED (0) · keep 25');
+  assert.deepEqual(buttonLine(ctxFor(INITIAL, kept, 60).rows, 60).parts.map((b) => b.text), ['[configure]'], '[configure] only, at the bottom right');
   assert.equal(closedAvailable(kept.lanes, 'configure'), true);
   assert.equal(closedAvailable(kept.lanes, 'all'), false);
   assert.equal(closedHeader(ctxFor(INITIAL, snapOf([openLane()])).rows), undefined, 'all everywhere: no CLOSED group');
@@ -144,7 +153,7 @@ test('arm: the first press shows a red [confirm?]; the second sends one request;
   const [armed, e1] = update(INITIAL, key('X') as never, ctx);
   assert.equal(e1, null, 'the first press sends nothing');
   assert.equal(armed.armed?.button, 'all');
-  assert.equal(texts(closedHeader(ctx.rows) as Header, 90, armed.armed), `CLOSED (3)  x clears one · keep 50|[remove some]|${CONFIRM_MARK}|[configure]|[expand]`);
+  assert.deepEqual(buttonLine(ctx.rows, 90, armedMarks(armed.armed)).parts.map((b) => b.text), ['[remove some]', CONFIRM_MARK, '[configure]']);
   const [sent, e2] = update(armed, key('X') as never, ctx);
   assert.equal(sent.armed, null);
   const req = e2 as Extract<Effect, {type: 'closedRequest'}>;
@@ -162,11 +171,77 @@ test('arm: the first press shows a red [confirm?]; the second sends one request;
   assert.equal(update(armed, {type: 'disarm', seq: armed.armed?.seq ?? 0}, ctx)[0].armed, null, 'its own timer (5 s) clears it');
 });
 
-test('a click on a header button arms it, and a click on [confirm?] sends', () => {
+test('the CLOSED buttons at the bottom right: on the more line, expanded, narrow; a click on each one at its place arms it', () => {
+  const W = 90;
+  const lineText = (rows: readonly Row[], line: number, width: number, marks: ClosedMarks = NO_CLOSED_MARKS): string =>
+    strip(render(<RowView row={rows[line] as Row} selected={false} width={width} closed={marks} />).lastFrame());
+  const clicks = (rows: readonly Row[], ctx: Context, width: number): void => {
+    const {line, parts} = buttonLine(rows, width);
+    for (const b of parts) {
+      for (const col of [b.from, b.to - 1]) {
+        const [armed] = update(INITIAL, {type: 'click', line, col}, ctx);
+        assert.equal(armed.armed?.button, b.id, `a click at column ${col} arms ${b.id}`);
+      }
+    }
+    assert.equal(update(INITIAL, {type: 'click', line, col: (parts[0]?.from ?? 1) - 1}, ctx)[0].armed, null, 'left of the buttons: no arm');
+    const header = rows.findIndex((r) => r.kind === 'header' && r.section === 'closed');
+    for (const col of [width - 30, width - 20, width - 10]) assert.equal(update(INITIAL, {type: 'click', line: header, col}, ctx)[0].armed, null, 'the header has no button');
+  };
+
+  // collapsed, 284 lanes: the buttons are right-aligned on the "… 279 more (Enter shows all)" line
+  const many = snapOf(closedLanes(284));
+  const ctx = ctxFor(INITIAL, many, W);
+  const {line, row, parts} = buttonLine(ctx.rows, W);
+  assert.equal(row.kind, 'more');
+  assert.equal(line, ctx.rows.length - 1, 'the last line of the section');
+  assert.deepEqual(parts.map((b) => b.text), ['[remove some]', '[remove all]', '[configure]']);
+  assert.equal(parts.at(-1)?.to, W, 'at the far right');
+  const more = lineText(ctx.rows, line, W);
+  assert.ok(more.startsWith('  … 279 more (Enter shows all)'), more);
+  assert.ok(more.endsWith('[remove some][remove all][configure]'), more);
+  assert.equal(more.indexOf('[remove some]'), parts[0]?.from, 'drawn where the click is tested');
+  assert.equal(strip(render(<RowView row={closedHeader(ctx.rows) as Header} selected={false} width={W} />).lastFrame()).trimEnd(),
+    `CLOSED (284)  x clears one · keep 50${' '.repeat(W - 36 - 8)}[expand]`, 'the header keeps x clears one and [expand] only');
+  assert.ok(!ctx.rows.some((r) => r.kind === 'closedbar'), 'no button line');
+  clicks(ctx.rows, ctx, W);
+
+  // expanded (Enter shows all): no more line; the buttons are on the last line of the section, at the far right
+  const open = {...INITIAL, allClosed: true};
+  const all = snapOf(closedLanes(8));
+  const octx = ctxFor(open, all, W);
+  assert.ok(!octx.rows.some((r) => r.kind === 'more'));
+  const ob = buttonLine(octx.rows, W);
+  assert.equal(ob.row.kind, 'closedbar');
+  assert.equal(ob.line, octx.rows.length - 1, 'the last line of the section');
+  assert.equal(ob.parts.at(-1)?.to, W);
+  const bar = lineText(octx.rows, ob.line, W);
+  assert.equal(bar, `${' '.repeat(W - 36)}[remove some][remove all][configure]`);
+  clicks(octx.rows, octx, W);
+
+  // narrow: the more line has no room, so the buttons go on their own line under it, right-aligned, not cut
+  const N = 60;
+  const nctx = ctxFor(INITIAL, many, N);
+  const nb = buttonLine(nctx.rows, N);
+  assert.equal(nb.row.kind, 'closedbar');
+  assert.equal(nctx.rows[nb.line - 1]?.kind, 'more', 'under the more line');
+  assert.equal(lineText(nctx.rows, nb.line - 1, N).trimEnd(), '  … 279 more (Enter shows all)', 'the more line alone');
+  assert.equal(lineText(nctx.rows, nb.line, N), `${' '.repeat(N - 36)}[remove some][remove all][configure]`);
+  clicks(nctx.rows, nctx, N);
+
+  // the room check counts the marks: a pending or failed button still fits on the more line
+  const marks: ClosedMarks = {armed: null, state: (b) => (b === 'all' ? 'pending' : b === 'some' ? 'fail' : 'ok')};
+  const wide = 1 + moreText(279).length + 1 + 39;
+  const wctx = ctxFor(INITIAL, many, wide);
+  assert.equal(buttonLine(wctx.rows, wide).row.kind, 'more');
+  assert.equal(lineText(wctx.rows, buttonLine(wctx.rows, wide).line, wide, marks), `  … 279 more (Enter shows all) [remove some✗][remove all…][configure✓]`);
+  assert.equal(buttonLine(ctxFor(INITIAL, many, wide - 1).rows, wide - 1).row.kind, 'closedbar', 'one column less: own line');
+});
+
+test('a click on a CLOSED button arms it, and a click on [confirm?] sends', () => {
   const snap = snapOf([...closedLanes(3), openLane()]);
   const ctx = ctxFor(INITIAL, snap);
-  const line = ctx.rows.findIndex((r) => r.kind === 'header' && r.section === 'closed');
-  const at = (s: PanelState, id: string) => closedHeaderParts(closedHeader(ctx.rows) as Header, 90, {armed: s.armed?.button ?? null, state: () => null}).right.find((b) => b.id === id);
+  const at = (s: PanelState, id: string) => buttonLine(ctx.rows, 90, armedMarks(s.armed)).parts.find((b) => b.id === id);
+  const {line} = buttonLine(ctx.rows, 90);
   const b = at(INITIAL, 'configure');
   const [armed] = update(INITIAL, {type: 'click', line, col: b?.from ?? 0}, ctx);
   assert.equal(armed.armed?.button, 'configure');
@@ -174,8 +249,7 @@ test('a click on a header button arms it, and a click on [confirm?] sends', () =
   assert.equal(c?.text, CONFIRM_MARK);
   const [, e] = update(armed, {type: 'click', line, col: c?.from ?? 0}, ctx);
   assert.equal((e as Extract<Effect, {type: 'closedRequest'}>).request, 'configure');
-  const exp = at(INITIAL, 'expand');
-  assert.ok(exp, 'the [expand] of the group stays');
+  assert.ok(closedHeaderParts(closedHeader(ctx.rows) as Header, 90).right.some((p) => p.id === 'expand'), 'the [expand] of the group stays');
 });
 
 test('no send: no live orchestrator; a CLOSED lane with no close id ([configure] still sends); too large', () => {
@@ -225,11 +299,12 @@ test('the 5 s timer of the store disarms', async () => {
 });
 
 test('render: [confirm?] red and bold; the keys are in the help', () => {
-  const h = closedHeader(ctxFor(INITIAL, snapOf(closedLanes(3))).rows) as Header;
-  const frame = render(<SectionHeader row={h} width={90} closed={{armed: 'all', state: () => null}} />).lastFrame() ?? '';
+  const rows = ctxFor(INITIAL, snapOf(closedLanes(3))).rows;
+  const {row} = buttonLine(rows, 90);
+  const frame = render(<RowView row={row} selected={false} width={90} closed={{armed: 'all', state: () => null}} />).lastFrame() ?? '';
   assert.ok(strip(frame).includes(`[remove some]${CONFIRM_MARK}[configure]`), strip(frame));
-  assert.ok(strip(frame).includes('CLOSED (3)  x clears one · keep 50'));
-  const pending = render(<SectionHeader row={h} width={90} closed={{armed: null, state: (b) => (b === 'all' ? 'pending' : b === 'some' ? 'fail' : null)}} />).lastFrame() ?? '';
+  assert.ok(strip(render(<RowView row={closedHeader(rows) as Header} selected={false} width={90} />).lastFrame()).includes('CLOSED (3)  x clears one · keep 50'));
+  const pending = render(<RowView row={row} selected={false} width={90} closed={{armed: null, state: (b) => (b === 'all' ? 'pending' : b === 'some' ? 'fail' : null)}} />).lastFrame() ?? '';
   assert.ok(strip(pending).includes('[remove some✗][remove all…]'), strip(pending));
   assert.deepEqual([key('X'), key('K'), key('C')], [{type: 'closedButton', button: 'all'}, {type: 'closedButton', button: 'some'}, {type: 'closedButton', button: 'configure'}]);
 });
