@@ -457,14 +457,15 @@ js="$(pr render monitor-system-metrics --os linux)"
 check "feeders: system metrics feeds load and mem on linux" '["load","mem"]' "$(feeders_of "$js" | jq -c '[.[].stream]')"
 check_eq "feeders: its cpu stays with the agent (a change between two reads)" "agent summary" "$(mode_of "$js" cpu)"
 jx="$(pr render monitor-system-metrics --os wsl)"
-check_eq "feeders: on WSL mem is the feeder's only" "feeder none" "$(mode_of "$jx" mem)"
-check_eq "feeders: on WSL the agent pushes the Windows host memory to its own stream" "agent summary" "$(mode_of "$jx" win-mem)"
-check_absent "feeders: on WSL the mem stream names no agent series" "win-mem" "$(jq -r '.streams[] | select(.id == "mem") | .from' <<<"$jx")"
-check_absent "feeders: on Linux no win-mem stream" '"win-mem"' "$(jq -c '[.streams[].id]' <<<"$js")"
+check_eq "feeders: on WSL mem is mixed (the feeder and the agent), a summary" "mixed summary" "$(mode_of "$jx" mem)"
+check "feeders: on WSL the idea says which series the feeder pushes" "mode mixed: a feeder pushes series mem-used every 10 s; you push series win-mem" "$(jq -r .idea <<<"$jx")"
+check_eq "feeders: on WSL the stream keeps its agent series" '["win-mem"]' "$(jq -c '.streams[] | select(.id == "mem") | .agent_series' <<<"$jx")"
+check_eq "feeders: on Linux mem is the feeder's only (no win-mem probe)" "feeder none" "$(mode_of "$js" mem)"
+check_absent "feeders: on Linux no agent series is left on mem" "agent_series" "$(jq -c '.streams[] | select(.id == "mem")' <<<"$js")"
 jw="$(pr render monitor-system-metrics --os windows)"
 check_eq "feeders: no feeder on Windows" "0" "$(jq '.feeders | length' <<<"$jw")"
 check_eq "feeders: mem is the agent's on Windows, a summary" "agent summary" "$(mode_of "$jw" mem)"
-check_absent "feeders: on Windows win-mem goes to mem: no win-mem stream" '"win-mem"' "$(jq -c '[.streams[].id]' <<<"$jw")"
+check_absent "feeders: on Windows (no feeder) mem names no mixed mode" "mode mixed" "$(jq -r .idea <<<"$jw")"
 fbad="$ME_TMP/feeder-bad.yaml"
 yq '.feeders[0].stream = "nope"' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
 out="$(pr check "$fbad" 2>&1)"; rc=$?
@@ -479,4 +480,7 @@ check_rc "schema: a feeder under 5 s is refused" 2 $?
 yq '.streams[0].writeback = "often"' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
 pr check "$fbad" >/dev/null 2>&1
 check_rc "schema: an unknown writeback is refused" 2 $?
+yq '.streams[0].agent_series = "x"' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
+pr check "$fbad" >/dev/null 2>&1
+check_rc "schema: agent_series that is no list of series ids is refused" 2 $?
 rm -rf "${ME_TMP:?}"
