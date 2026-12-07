@@ -13,6 +13,7 @@ import {timeLines} from '../src/model/time-lines.js';
 import {detailLines, mapLayoutLine} from '../src/model/detail-lines.js';
 import {lineText, type Line} from '../src/model/lines.js';
 import type {Lane} from '../src/model/types.js';
+import {nowText} from '../src/model/derive.js';
 import {parseView} from '../src/source/parse-view.js';
 import {readGraphView, readMapLayout, uiStatePath, writeGraphView, writeMapLayout} from '../src/source/ui-state.js';
 import {INITIAL, update, type Context, type PanelState} from '../src/state/update.js';
@@ -624,4 +625,14 @@ test('a step node shows its name and its run mode (task lanes, references/steps.
   assert.match(st.find((s) => s.id === 'test-queue')?.label ?? '', /^agent\b/);
   assert.equal(st.find((s) => s.id === 'survey')?.label ?? '', '', 'a node that is no step shows no mode');
   assert.match(text(mapLines(lane, NOW, 124, 40)), /download-models/, 'the map shows the step name');
+});
+
+test('a node whose agent is done but runs a background shell shows as running (background), not done', () => {
+  const lane = one(entry({nodes: [
+    {node: 'impl', role: 'implementer', status: 'running', needs: [], agent: 'claude-flow-impl', live: 'done', background: true, started_at: t(13), progress: 'working: background shell', runs: [], runs_total: 0, loops: []}]}));
+  const f = flowOf(lane, NOW);
+  assert.match(f.stations.find((s) => s.id === 'impl')?.label ?? '', /background/, 'the station says background');
+  assert.match(f.now, /claude-flow-impl, running \(background\)/, 'the map now line');
+  assert.doesNotMatch(f.now, /claude-flow-impl, done/);
+  assert.match(nowText(lane), /claude-flow-impl running \(background\)/, 'the row now line');
 });
