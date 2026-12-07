@@ -4,13 +4,15 @@
 // {place, of}); so this test compares names, not types. tests/section-panel.sh checks the types of a
 // real view.json, view-panel.json, view-repos.json and the stream files against the same schema.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync, realpathSync} from 'node:fs';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
 import {FIXTURE} from '../src/model/fixture.js';
 
-const SCHEMA_FILE = fileURLToPath(new URL('../../references/view.schema.json', import.meta.url));
+// through the node_modules link to the real panel folder: the gate runs the tests in a copy of panel/ that has no references/
+const PLUGIN_DIR = new URL('../../', `file://${realpathSync(new URL('../node_modules', import.meta.url))}/`);
+const SCHEMA_FILE = fileURLToPath(new URL('references/view.schema.json', PLUGIN_DIR));
 const TYPES_FILE = fileURLToPath(new URL('../src/model/types.ts', import.meta.url));
 
 interface Def {
