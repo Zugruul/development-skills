@@ -1,13 +1,14 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
 import {fit} from '../model/derive.js';
-import {closedButtonParts, DISMISS_MARK, moreText, NO_CLOSED_MARKS, SEND_MARK, START_MARK, type ClosedMarks, type Row} from '../model/rows.js';
+import {closedButtonParts, DISMISS_MARK, moreText, NO_CLOSED_MARKS, noteButton, noteText, SEND_MARK, START_MARK, type ClosedMarks, type Row} from '../model/rows.js';
 import type {PlacedButton} from '../model/approval.js';
 import {LaneHead} from './LaneHead.js';
 import {IngestRow} from './IngestRow.js';
 import {MonitorRow} from './MonitorRow.js';
 import {StartButton} from './StartButton.js';
-import {PrLink} from './PrLink.js';
+import {osc8, PrLink} from './PrLink.js';
+import {linkUrl} from './LinesView.js';
 import {ClosedButtons, SectionHeader} from './SectionHeader.js';
 import {theme} from './theme.js';
 
@@ -32,10 +33,12 @@ interface Props {
   readonly choices?: readonly PlacedButton[] | undefined;
   /** The CLOSED buttons' marks (only the CLOSED "more" line and button line get them). */
   readonly closed?: ClosedMarks | undefined;
+  /** A selected note whose [delete] was clicked: its button reads [confirm deletion?], in red. */
+  readonly noteArmed?: boolean;
 }
 
 /** One list line. A pure function of its row: React.memo skips unchanged rows. */
-export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, choices, hovered = false, closed}: Props) {
+export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, choices, hovered = false, closed, noteArmed = false}: Props) {
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
@@ -49,6 +52,9 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
     case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} />;
     case 'choices': return <ChoicesRow buttons={choices ?? []} width={width} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
+    case 'noteshead': return <Text bold color={theme.cyan}>NOTES ({row.count})</Text>;
+    case 'note': return <NoteRow row={row} selected={selected} width={width} armed={noteArmed} />;
+    case 'notetext': return <Text color={theme.grey} wrap="truncate-end">    │ {row.text}</Text>;
     case 'more': {
       const text = <Text color={selected ? theme.fg : theme.grey}>{cursor}{moreText(row.hidden)}</Text>;
       if (!row.buttons) return text;
@@ -103,6 +109,21 @@ function TitleRow({row, selected, width, mark, start}: {readonly row: Extract<Ro
   );
 }
 
+/** A note of the user's: "› ▸ name (2)"; the selected one shows [delete] at the right end, armed a red [confirm deletion?]. */
+function NoteRow({row, selected, width, armed}: {readonly row: Extract<Row, {kind: 'note'}>; readonly selected: boolean; readonly width: number; readonly armed: boolean}) {
+  const b = selected ? noteButton(armed, width) : null;
+  const text = fit(noteText(row, selected), Math.max(1, (b ? b.from - 1 : width)));
+  return (
+    <Box width={width} backgroundColor={selected ? theme.selectBg : undefined}>
+      <Text color={selected ? theme.fg : theme.grey}>{text}</Text>
+      {b && <Text>{' '.repeat(Math.max(1, b.from - text.length))}</Text>}
+      {b && (armed
+        ? <Text bold backgroundColor={theme.red} color={theme.startFg}>{b.text}</Text>
+        : <Text italic color={theme.grey}>{b.text}</Text>)}
+    </Box>
+  );
+}
+
 /** A plan approval question's option buttons under its title, at the columns a click is tested against. */
 function ChoicesRow({buttons, width}: {readonly buttons: readonly PlacedButton[]; readonly width: number}) {
   const LEAD = '  │ ';
@@ -139,7 +160,9 @@ function Leaf({row, hovered}: {readonly row: Row; readonly hovered: boolean}) {
     case 'prompt': return row.send
       ? <Text color={theme.blue} wrap="truncate-end">▶ <Text color={theme.green}>{SEND_MARK}</Text> {row.text}</Text>
       : <Text color={theme.blue} wrap="truncate-end">▶ {row.text}  <Text color={theme.dim}>(Enter types it, no Enter sent)</Text></Text>;
-    case 'last': return <Text color={theme.grey} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
+    case 'last': return row.open
+      ? <Text color={theme.grey} wrap="truncate-end" underline bold={hovered}>{row.first ? '' : '  '}{osc8(linkUrl(row.open), row.text)}</Text>
+      : <Text color={theme.grey} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     default: return null;
   }
 }

@@ -115,6 +115,8 @@ function toMonitor(raw: unknown): MonitorFacts | undefined {
     stopped: raw['stopped'] === true,
     until: {text: str(u['text']), ends_at: typeof u['ends_at'] === 'string' ? u['ends_at'] : null, left_s: n(u['left_s'])},
     ...((s) => (s !== null && s > 0 ? {streams: s} : {}))(n(raw['streams'])),
+    ...(str(raw['source']) ? {source: str(raw['source'])} : {}),
+    ...(str(raw['source_win']) ? {source_win: str(raw['source_win'])} : {}),
   };
 }
 

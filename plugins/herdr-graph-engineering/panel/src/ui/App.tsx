@@ -307,7 +307,7 @@ function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, 
   const closedMarks = useMemo(() => closedMarksOf(state), [state.armed, state.pending, state.outcomes]);
   const starts = useMemo(() => startTexts(rows, layout.listWidth, state.pending, state.outcomes), [rows, layout.listWidth, state.pending, state.outcomes]);
   const choices = useMemo(() => choiceTexts(rows, lanes, layout.listWidth, state.pending, state.outcomes), [rows, lanes, layout.listWidth, state.pending, state.outcomes]);
-  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} choices={choices} hoverId={state.hoverId} closed={closedMarks} />;
+  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} choices={choices} hoverId={state.hoverId} closed={closedMarks} noteArmed={state.noteArmed} />;
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} mapLayout={state.mapLayout} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} real={real}

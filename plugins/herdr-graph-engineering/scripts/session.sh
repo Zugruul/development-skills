@@ -101,6 +101,14 @@
 #                                         --group: one entry that groups items (an investigator's action
 #                                         items): the panel folds it, one line per prompt with [send]
 #   session.sh del --list LIST (--id N | --lane L)
+#   session.sh idea add --name NAME --text T   the user's own notes (the note skill, /note): a note named
+#                                         NAME gets one entry with its time; a new name starts a note.
+#                                         Only the user writes them: never the engine, an agent or the
+#                                         orchestrator on its own. A note is not a lane and starts nothing.
+#                                         The graph panel shows them under NOTES, after CLOSED
+#   session.sh idea list [--json] | show --name NAME | del --name NAME
+#                                         every note with its entry count; one note's entries; delete one
+#                                         (the panel's [delete], then [confirm deletion?])
 #   session.sh show [--json]
 #   session.sh path                       the session file's path
 #   session.sh rename-lane --repo R --lane OLD --to NEW   in every session file: the lane's settings
@@ -124,10 +132,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="session.sh set|add|del|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
-session="graph" key="" value="" list="" text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
+session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
 pattern="solo" pattern_given=0 gate="" mafter="user" to=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -136,6 +144,7 @@ while [ $# -gt 0 ]; do
         --value) need_value "$1" $#; value="$2"; shift 2 ;;
         --list) need_value "$1" $#; list="$2"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
+        --name) need_value "$1" $#; name="$2"; name_given=1; shift 2 ;;
         --title) need_value "$1" $#
             case "$2" in
                 *[[:cntrl:]]*) die "--title must be one line of text" 2 ;;
@@ -169,7 +178,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    afk | autoask | sessionmonitor | closedkeep | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    idea | afk | autoask | sessionmonitor | closedkeep | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -200,7 +209,7 @@ update() { # jq program, extra jq args...
     fi
     [ -n "$cur" ] && [ "$cur" != null ] || cur='{}'
     out="$(jq -c --arg now "$(now)" --arg s "$session" --arg pv "$(plugin_version)" "$@" \
-        '{session: $s, orchestrator: "", pane: "", scratch: "", feedback: "off", next_id: 1, needs: [], standing: [], queued: [], renames: [], notes: [], files: []} + .
+        '{session: $s, orchestrator: "", pane: "", scratch: "", feedback: "off", next_id: 1, needs: [], standing: [], queued: [], renames: [], notes: [], files: [], ideas: []} + .
          | '"$prog"' | .updated = $now | .plugin_version = $pv' <<<"$cur")" || die "could not update $file"
     printf '%s' "$out" | write_yaml "$file"
     unlock
@@ -246,6 +255,44 @@ del)
     update '.[$l] |= map(select(($id != "" and (.id | tostring) == $id) or ($lane != "" and .lane == $lane) | not))' \
         --arg l "$list" --arg id "$id" --arg lane "$lane"
     printf 'DELETED %s %s\n' "$list" "$hit" ;;
+idea)
+    # the user's own notes: ideas not yet a lane, each a name with its entries (the note skill)
+    case "$sub" in
+        add | show | del)
+            [ "$name_given" -eq 1 ] || usage "session.sh idea add --name NAME --text T | show --name NAME | del --name NAME"
+            case "$name" in
+                '' | *[[:cntrl:]]*) die "--name must be one line of text, not empty" 2 ;;
+            esac
+            [ "${#name}" -le 80 ] || die "--name is at most 80 characters" 2 ;;
+        list) ;;
+        *) usage "session.sh idea add|list|show|del [--name NAME] [--text T]" ;;
+    esac
+    case "$sub" in
+        add)
+            [ -n "$text" ] || usage "session.sh idea add --name NAME --text T"
+            no_secret "$name" "$text"
+            update 'if any(.ideas[]; .name == $n) then .ideas |= map(if .name == $n then .entries += [{text: $t, at: $now}] else . end)
+                    else .ideas += [{name: $n, at: $now, entries: [{text: $t, at: $now}]}] end' --arg n "$name" --arg t "$text"
+            count="$(read_json "$file" | jq -r --arg n "$name" '[.ideas[] | select(.name == $n)][0].entries | length')"
+            if [ "$count" -le 1 ]; then printf 'NOTE ADDED %s\n' "$name"; else printf 'NOTE APPENDED %s (%s)\n' "$name" "$count"; fi ;;
+        list)
+            ideas='[]'
+            [ ! -f "$file" ] || ideas="$(read_json "$file" | jq -c '.ideas // []')" || die "could not read $file"
+            if [ "$as_json" -eq 1 ]; then printf '%s\n' "$ideas"
+            elif [ "$(jq 'length' <<<"$ideas")" -eq 0 ]; then echo "NO NOTES"
+            else jq -r '.[] | "\(.name) (\(.entries | length))"' <<<"$ideas"; fi ;;
+        show | del)
+            [ -f "$file" ] || die "NO NOTE $name (no session $session)" 6
+            one="$(read_json "$file" | jq -c --arg n "$name" '[(.ideas // [])[] | select(.name == $n)][0] // empty')"
+            [ -n "$one" ] || die "NO NOTE $name" 6
+            if [ "$sub" = show ]; then
+                printf '%s\n' "$name"
+                jq -r '.entries[] | "  \(.at) \(.text)"' <<<"$one"
+            else
+                update '.ideas |= map(select(.name != $n))' --arg n "$name"
+                printf 'NOTE DELETED %s\n' "$name"
+            fi ;;
+    esac ;;
 show)
     [ -f "$file" ] || die "NO SESSION $session ($file)" 6
     if [ "$as_json" -eq 1 ]; then read_json "$file"; else cat "$file"; fi ;;

@@ -173,10 +173,10 @@ export function focusNode(l: Lane): GraphNode | null {
   return l.nodes.find((n) => n.status === 'blocked') ?? l.nodes.find((n) => n.status === 'running') ?? null;
 }
 
-/** Text after the ISO time of a "recent" line, and the time as HH:MM. */
-export function splitRecent(line: string): {time: string; text: string} {
-  const m = /^(\d{4}-\d\d-\d\dT(\d\d:\d\d):\d\dZ)\s+(.*)$/.exec(line);
-  return m ? {time: m[2] ?? '', text: m[3] ?? ''} : {time: '', text: line};
+/** Text after the ISO time of a "recent" line, and that time (ISO, "" when none): draw it with stats.ts clockText. */
+export function splitRecent(line: string): {iso: string; text: string} {
+  const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\s+(.*)$/.exec(line);
+  return m ? {iso: m[1] ?? '', text: m[2] ?? ''} : {iso: '', text: line};
 }
 
 /** Words to lines of at most `width` columns; a long word is cut. */

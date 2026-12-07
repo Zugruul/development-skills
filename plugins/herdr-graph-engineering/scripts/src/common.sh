@@ -563,6 +563,16 @@ OLD_FAIL_YQ='.graph as $g | [(.nodes // {}) | to_entries[] | select(.value.statu
 # A lane file with the old status writer's keys (yq -e; read only by the migration: engine.sh
 # migrate_dir and lane.sh migrate drop them, once).
 OLD_KEYS_YQ='has("recorded_done") or has("reopen")'  # migration selector only
+# MIGRATE_JQ: the verdicts the tick's migrate step and closed-lane step give a lane file, in one home.
+# needs_migrate($open): no state yet, the old status writer's keys (OLD_KEYS_YQ), an agent node stored
+# done with result fail in an open lane ($open == 1, PR #651), or a closed lane with no close id
+# ($open == 0; lane.sh migrate --closed gives it one). settled: its state is closed. engine.sh
+# migrate_dir and closed_unsettled apply them, and src/view.sh caches a closed lane only when both
+# hold (_mig): the closed-lane cache's checksum (view_cache_code) covers this file, so a change to a
+# rule here builds every cached lane again.
+# shellcheck disable=SC2016
+MIGRATE_JQ='def needs_migrate($open): type != "object" or (.state // "") == "" or ('"$OLD_KEYS_YQ"') or ($open == 1 and ('"$OLD_FAIL_YQ"')) or ($open == 0 and ((.close_id // "") == ""));
+def settled: ((try (.state // "") catch "") | tostring) == "closed";'
 # closed_at: when a closed lane closed, the first field of the last history line "<time> lane closed"
 # (also with its " (close permission: ...)" note), else "". view.sh (the panel's CLOSED order) and
 # lane.sh clear-closed (oldest first) read this one rule.

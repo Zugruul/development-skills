@@ -111,7 +111,7 @@ for l in task-f task-g task-h; do
     r lane node --repo "$R_REPO" --lane "$l" --node tests --status "done" --result pass --exit 0 >/dev/null
     lane_done "$R_REPO/.git/herdr-graph/$l.yaml"
 done
-r lane node --repo "$R_REPO" --lane task-i --node tests --status failed --result fail --exit 1 >/dev/null
+HERDR_GRAPH_IN_TICK=1 r lane node --repo "$R_REPO" --lane task-i --node tests --status failed --result fail --exit 1 >/dev/null
 r lane node --repo "$R_REPO2" --lane task-e --node impl --status "done" --result pass >/dev/null
 r lane node --repo "$R_REPO2" --lane task-e --node tests --status "done" --result pass >/dev/null
 r lane done-extra --repo "$R_REPO" --lane task-g --text "plugin reinstalled and panel restarted" >/dev/null
@@ -157,7 +157,8 @@ check "a gone agent is called gone" "opencode-task-c-impl (impl) gone" "$(lane_b
 check "a gone agent: check its work" "next: opencode-task-c-impl is gone" "$(lane_block task-c)"
 check "a lane not started: start its ready node" "next: start impl (agent implementer)" "$(lane_block task-d)"
 check "all nodes done without a pull request: open the draft" "next: have the implementer open the draft PR, then check and record it" "$(lane_block task-e)"
-check "a failed gate: retry it" "next: lane.sh retry --lane task-i --node tests" "$(lane_block task-i)"
+# resume.sh runs a tick first: the engine has retried the failed gate itself (#834)
+check "a failed gate: the tick of resume retried it" "nodes: impl waiting retry 1" "$(lane_block task-i)"
 check "the auto toggles are in the picture" "AUTOCLOSE session off" "$out"
 for t in automerge:AUTOMERGE autodone:AUTODONE autoclose:AUTOCLOSE; do
     check "session.sh ${t%:*} status names the toggle" "${t#*:} " "$(r session "${t%:*}" status 2>&1)"

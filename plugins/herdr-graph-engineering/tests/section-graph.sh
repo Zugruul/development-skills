@@ -57,7 +57,7 @@ check "only the first node is ready" "READY impl agent implementer" "$(g ready -
 check_absent "the gate waits for impl" "READY tests" "$(g ready --repo "$REPO" --lane task-x)"
 g lane node --repo "$REPO" --lane task-x --node impl --status "done" --result pass --ref a1b2c3 >/dev/null
 check "the gate is ready once impl is done" "READY tests gate npm test" "$(g ready --repo "$REPO" --lane task-x)"
-g lane node --repo "$REPO" --lane task-x --node tests --status failed --result fail --exit 1 >/dev/null
+HERDR_GRAPH_IN_TICK=1 g lane node --repo "$REPO" --lane task-x --node tests --status failed --result fail --exit 1 >/dev/null
 check "a failed node blocks the lane until it is retried" "NOTHING READY (failed, not retried: tests)" "$(g ready --repo "$REPO" --lane task-x)"
 out="$(g lane retry --repo "$REPO" --lane task-x --node tests 2>&1)"; rc=$?
 check_rc "the first retry is allowed" 0 "$rc"
@@ -66,11 +66,11 @@ check "retry resets the target and what follows it" "waiting waiting" "$(lf '[.n
 check "retry keeps the reference" "a1b2c3" "$(lf '.nodes.impl.ref' task-x)"
 for i in 2 3; do
     g lane node --repo "$REPO" --lane task-x --node impl --status "done" --result pass >/dev/null
-    g lane node --repo "$REPO" --lane task-x --node tests --status failed --result fail --exit 1 >/dev/null
+    HERDR_GRAPH_IN_TICK=1 g lane node --repo "$REPO" --lane task-x --node tests --status failed --result fail --exit 1 >/dev/null
     g lane retry --repo "$REPO" --lane task-x --node tests >/dev/null
 done
 g lane node --repo "$REPO" --lane task-x --node impl --status "done" --result pass >/dev/null
-g lane node --repo "$REPO" --lane task-x --node tests --status failed --result fail --exit 1 >/dev/null
+HERDR_GRAPH_IN_TICK=1 g lane node --repo "$REPO" --lane task-x --node tests --status failed --result fail --exit 1 >/dev/null
 out="$(g lane retry --repo "$REPO" --lane task-x --node tests 2>&1)"; rc=$?
 check_rc "the retry limit stops the loop" 7 "$rc"
 check "the limit is reported" "RETRY LIMIT task-x: impl retried 3/3" "$out"
@@ -231,7 +231,7 @@ check_rc "a node that passed is not retried" 6 "$rc"
 g lane node --repo "$REPO" --lane gated --node tests --status waiting >/dev/null
 g lane node --repo "$REPO" --lane gated --node impl --status "done" --result pass >/dev/null
 yq -i '.graph.tests.gate = "exit 3"' "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/gated.yaml"
-out="$(HERDR_GRAPH_INTERVAL=0.2 g gate --repo "$REPO" --lane gated --node tests --pane w2:p2 --timeout 10 2>&1)"
+out="$(HERDR_GRAPH_IN_TICK=1 HERDR_GRAPH_INTERVAL=0.2 g gate --repo "$REPO" --lane gated --node tests --pane w2:p2 --timeout 10 2>&1)"
 check "a failing gate reports its exit code" "GATE FAIL tests EXIT=3" "$out"
 check "the failure is recorded" "failed 3" "$(lf '[.nodes.tests.status, .nodes.tests.exit] | join(" ")' gated)"
 g lane retry --repo "$REPO" --lane gated --node tests >/dev/null 2>&1

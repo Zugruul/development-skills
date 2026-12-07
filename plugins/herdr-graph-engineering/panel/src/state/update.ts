@@ -6,7 +6,7 @@ import {laneKey} from '../model/derive.js';
 import {closableMonitor, monitorLine} from '../model/monitor.js';
 import {closableIngest, ingestLine} from '../model/ingest.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
-import {CARET_COLS, DISMISS_MARK, SEND_COLS, closedAvailable, closedButtonParts, groupButtons, moreText, prLinkCols, ID_SEP, isSelectable, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/rows.js';
+import {CARET_COLS, DISMISS_MARK, noteButton, SEND_COLS, closedAvailable, closedButtonParts, groupButtons, moreText, prLinkCols, ID_SEP, isSelectable, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/rows.js';
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
 import {closedTargets} from '../model/closed-target.js';
 import type {PanelLayout} from '../model/layout.js';
@@ -102,6 +102,8 @@ export interface PanelState {
   readonly armed: {readonly button: ClosedButton; readonly seq: number} | null;
   /** The last arm number given. */
   readonly armSeq: number;
+  /** The id of the note row whose [delete] was clicked: it shows [confirm deletion?] until any other action. In memory only. */
+  readonly noteArmed: string | null;
 }
 
 export type Effect =
@@ -130,6 +132,8 @@ export type Effect =
   | {readonly type: 'saveLayout'; readonly layout: MapLayout}
   /** The CLOSED header's request: one message to the first live orchestrator of targets (model/closed-target.ts);
    * the next only when Herdr says the one before does not exist. what: the status line's words. */
+  /** [confirm deletion?] of a note: session.sh idea del (the user's own note, the note skill). */
+  | {readonly type: 'deleteNote'; readonly session: string; readonly name: string}
   | {readonly type: 'closedRequest'; readonly button: ClosedButton; readonly request: ClosedRequest; readonly targets: readonly string[]; readonly message: string; readonly what: string};
 
 /** What update needs besides the state: the rows on screen and the list's height. */
@@ -208,6 +212,7 @@ export const INITIAL: PanelState = {
   auditFilter: 'all',
   armed: null,
   armSeq: 0,
+  noteArmed: null,
 };
 
 /** How long a CLOSED button stays armed with no second press (the store's timer). */
@@ -277,6 +282,7 @@ export function effectTarget(e: Effect): string {
     case 'saveView': return 'save-view';
     case 'saveLayout': return 'save-layout';
     case 'closedRequest': return `closed:${e.button}`;
+    case 'deleteNote': return `note:${e.session}:${e.name}`;
   }
 }
 
@@ -609,6 +615,18 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return intent.type === 'back' ? [off, null] : update(off, intent, ctx);
     }
   }
+  // a note asking [confirm deletion?]: a click on that button or x on that note deletes it; the mouse
+  // moving keeps it; any other key or click cancels it, and then acts (Esc only cancels)
+  if (state.noteArmed) {
+    const on = ctx.rows[cursorIndex(state, ctx.rows)];
+    const keeps = intent.type === 'hover' || intent.type === 'wheel'
+      || (intent.type === 'close' && on?.id === state.noteArmed)
+      || (intent.type === 'click' && noteButtonAt(state, intent.line, intent.col, ctx) === state.noteArmed);
+    if (!keeps) {
+      const off = {...state, noteArmed: null, message: ''};
+      return intent.type === 'back' ? [off, null] : update(off, intent, ctx);
+    }
+  }
   if (intent.type === 'closedButton') return closedButton(state, intent.button, ctx);
   const lane = selectedLane(state, ctx);
   const row = ctx.rows[cursorIndex(state, ctx.rows)];
@@ -704,6 +722,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
         case 'pr': return [state, {type: 'openUrl', url: row.url}];
         case 'prompt': return [state, {type: 'typePrompt', session: row.session, entry: row.entry, index: row.index, text: row.text}];
         case 'more': return [{...state, allClosed: true}, null];
+        // a note folds or unfolds: its entries show under it
+        case 'note': return [{...state, flipped: withFlip(state.flipped, row.id), cursorId: row.id}, null];
         case 'question': return lane && row.ref ? answerPopup(state, lane, row.ref) : [state, null];
         case 'title': {
           // a lane request opens the answer popup; an orchestrator entry types its first prompt
@@ -723,6 +743,11 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (state.filter) return [{...state, filter: '', scroll: 0, message: 'filter cleared'}, null];
       return [{...state, message: ''}, null];
     case 'fold': {
+      // a note: ← folds, → unfolds, Space toggles
+      if (row?.kind === 'note') {
+        if (intent.open === (!row.folded)) return [state, null];
+        return [{...state, flipped: withFlip(state.flipped, row.id), cursorId: row.id}, null];
+      }
       if (!lane || row?.kind === 'more') return [row?.kind === 'more' ? {...state, allClosed: intent.open !== false} : state, null];
       const key = laneKey(lane);
       const head = ctx.rows.find((r) => r.kind === 'lane' && r.key === key);
@@ -777,6 +802,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return [state, {type: 'dataToggle', lane}];
     case 'close':
       if (row?.kind === 'title' && state.mode === 'list') return dismissOf(state, row, ctx);
+      if (row?.kind === 'note' && state.mode === 'list') return noteDelete(state, row);
       // a monitor closes from MONITORING or DONE (also under NEEDS YOU), after a yes: monitor.sh close
       if (lane && closableMonitor(lane)) {
         return [{...state, popup: {kind: 'confirm', key: laneKey(lane), verb: 'close-monitor', questions: openRequests(lane).length}}, null];
@@ -855,11 +881,11 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
     return b ? () => foldGroup(state, target.section, b.open, ctx) : null;
   }
   if (!target || !isSelectable(target)) return null;
-  return () => rowClick(state, target, idx, col, ctx);
+  return () => rowClick(state, target, idx, line, col, ctx);
 }
 
 /** A click on a selectable list row: it selects the row; its caret, [start] and [x] act; a second click acts as Enter. */
-function rowClick(state: PanelState, target: Row, idx: number, col: number, ctx: Context): [PanelState, Effect | null] {
+function rowClick(state: PanelState, target: Row, idx: number, line: number, col: number, ctx: Context): [PanelState, Effect | null] {
   const {listWidth} = ctx.layout;
   const next = moveTo(state, ctx, idx);
   // the caret of a lane head folds or unfolds that lane
@@ -881,6 +907,8 @@ function rowClick(state: PanelState, target: Row, idx: number, col: number, ctx:
     const link = prLinkCols(target.label);
     if (col >= link.from && col < link.to) return update(next, {type: 'open', url: target.url}, ctx);
   }
+  // the selected note's [delete] asks [confirm deletion?]; a click on that deletes the note
+  if (target.kind === 'note' && state.cursorId === target.id && noteButtonAt(state, line, col, ctx) === target.id) return noteDelete(state, target);
   // the [send] of a grouped need's line types it at once
   if (target.kind === 'prompt' && target.send && col >= SEND_COLS.from && col < SEND_COLS.to) return update(next, {type: 'activate'}, ctx);
   // the [x] of a NEEDS YOU title dismisses that entry at once, in the list and beside or above the detail; [start], left of it, starts it
@@ -896,6 +924,25 @@ function rowClick(state: PanelState, target: Row, idx: number, col: number, ctx:
   }
   // A second click on the selected row acts on it, as Enter does.
   return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
+}
+
+/** The id of the selected note whose button ([delete], or armed [confirm deletion?]) is at a list click, or null. */
+function noteButtonAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
+  if (state.popup) return null;
+  const {listTop, listRows, listWidth, detail: d} = ctx.layout;
+  if (d && line >= d.top && col >= d.left) return null;
+  const r = line - listTop;
+  if (r < 0 || r >= listRows || col >= listWidth) return null;
+  const target = ctx.rows[listScroll(state, ctx) + r];
+  if (target?.kind !== 'note' || target.id !== state.cursorId) return null;
+  const b = noteButton(state.noteArmed === target.id, listWidth);
+  return col >= b.from && col < b.to ? target.id : null;
+}
+
+/** [delete] (or x) on a note: the first asks [confirm deletion?]; the second, on the same note, deletes it. */
+function noteDelete(state: PanelState, row: Extract<Row, {kind: 'note'}>): [PanelState, Effect | null] {
+  if (state.noteArmed !== row.id) return [{...state, noteArmed: row.id, cursorId: row.id, message: `delete note "${row.name}"? a click on [confirm deletion?] or x deletes it; anything else cancels`}, null];
+  return [{...state, noteArmed: null, message: ''}, {type: 'deleteNote', session: row.session, name: row.name}];
 }
 
 /** True when a click at a pane line and column acts on something: the pointer shape there is 'pointer'. */

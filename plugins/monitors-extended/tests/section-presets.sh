@@ -122,6 +122,7 @@ check "plugin-perf: the check's log line gives the key numbers, findings and rep
 j="$(pr render plugin-health --os linux --set ticks_max=5 --set interval=10m)"
 check "--set: an int option reaches the test" '"test":"<= 5"' "$(probes_of "$j" | jq -c '.[] | select(.name == "engine-ticks")')"
 check "--set: the interval input" '"10m"' "$(jq -c '.inputs.interval' <<<"$j")"
+check "render: the source input is the preset file (the panel's from:)" "/presets/plugin-health.yaml" "$(jq -r '.inputs.source' <<<"$j")"
 check "--set: until as a date" "time 2027-01-01T00:00:00Z" "$(pr render plugin-health --os linux --set until=2027-01-01T00:00:00Z | jq -r '.inputs.until')"
 check "--set: until as days from the start" "time 2026-12-03T00:00:00Z" "$(pr render plugin-health --os linux --set until=2d | jq -r '.inputs.until')"
 out="$(pr render plugin-health --os linux --set nope=1 2>&1)"; rc=$?
