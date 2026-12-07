@@ -282,9 +282,15 @@ case "$cmd" in
         case "$harm" in "$d"/*/.git/worktrees/?*)
             find "$harm" -mindepth 1 -maxdepth 1 ! -name reviewr -exec rm -rf {} + ;; esac
         # state.remove_also: another worktree (inside the state folder) that something else removes normally,
-        # record and checkout, during this removal
+        # record and checkout, during this removal; with state.remove_also_keeps = true its record folder stays
+        # with another tool's files (reviewr/index-1) in it, as when git cannot delete them
         also="$(st | jq -r '.remove_also // ""')"
-        case "$also" in "$d"/?*) [ -z "$root" ] || git -C "$root" worktree remove "$also" >/dev/null 2>&1 || true ;; esac
+        case "$also" in "$d"/?*) [ -z "$root" ] || {
+            arec="$(git -C "$also" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || arec=""
+            git -C "$root" worktree remove "$also" >/dev/null 2>&1 || true
+            case "$arec" in "$d"/*/.git/worktrees/?*)
+                [ "$(st | jq -r '.remove_also_keeps // false')" != true ] || mkdir -p "$arec/reviewr/index-1" ;; esac
+        } ;; esac
         # state.after_remove: fields that replace the state once the removal succeeded (a workspace herdr
         # left open, a list or a close that fails from then on)
         save "$(st | jq -c --arg w "$w" '.worktrees_removed += [$w] | .workspaces = [(.workspaces // [])[] | select(.workspace_id != $w)]

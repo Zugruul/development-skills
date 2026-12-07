@@ -362,6 +362,16 @@ check "a close during another normal removal finishes" "CLOSED nc" "$out"
 check "the other worktree was removed normally" "0" "$([ -e "$W_TMP/wt-nr" ] || [ -d "$W_REPO/.git/worktrees/wt-nr" ] && echo 1 || echo 0)"
 check_absent "a record removed with its checkout is no damage" "DAMAGED" "$out"
 check_absent "and the lane notes no damage" "DAMAGED" "$(wl nc '.history | join("\n")')"
+# the same, but git keeps that record folder with another tool's files (reviewr/): still no damage
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-nk" -b feat/nk-wt
+wtl nq
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-nq" -b "feat/nq-wt"
+wst "$(jq -cn --arg p "$W_TMP/wt-nq" --arg r "$W_REPO" --arg o "$W_TMP/wt-nk" '{workspaces: [{workspace_id: "w-nq", worktree: {checkout_path: $p, repo_root: $r}}], remove_also: $o, remove_also_keeps: true}')"
+out="$(ow engine close --repo "$W_REPO" --lane nq --yes 2>&1)"
+check "a close during another removal that keeps its record folder finishes" "CLOSED nq" "$out"
+check "the other checkout is gone, its record folder kept with the other tool's files" "1" "$([ ! -e "$W_TMP/wt-nk" ] && [ -d "$W_REPO/.git/worktrees/wt-nk/reviewr/index-1" ] && echo 1 || echo 0)"
+check_absent "a record whose checkout is gone is no damage, also with its folder kept" "DAMAGED" "$out"
+check_absent "and the lane notes no damage there" "DAMAGED" "$(wl nq '.history | join("\n")')"
 # the stub never acts on a checkout outside its own state folder (an empty one is the current folder)
 git -C "$W_REPO" worktree add -q "$W_TMP/wt-cw" -b feat/cw-wt
 CWR="$(git -C "$W_TMP/wt-cw" rev-parse --path-format=absolute --git-dir)"
