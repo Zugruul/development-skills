@@ -3720,9 +3720,10 @@ records_whole() {
     return 0
 }
 # records_harmed REPO LANE OWN BEFORE: after a worktree removal, every other record that held git's
-# files before it (BEFORE: records_whole), lost them and whose worktree is still there (its record folder
-# or its checkout) is said (stderr) and noted. A record gone with its checkout was removed normally (a
-# close of another lane at the same time, the user): nothing is said. Nothing is deleted or pruned here:
+# files before it (BEFORE: records_whole), lost them and whose checkout is still there (its record folder
+# when no checkout is known) is said (stderr) and noted. A record whose checkout is gone was removed
+# normally (a close of another lane at the same time, the user), also when its folder stays with another
+# tool's files: nothing is said. Nothing is deleted or pruned here:
 # such a record may belong to a live worktree, and its leftover files (another tool's) are not ours.
 records_harmed() {
     local r="$1" n="$2" own="$3" c name co now lost=""
@@ -3731,7 +3732,7 @@ records_harmed() {
     while IFS=$'\t' read -r name co; do
         [ -n "$name" ] && [ "$name" != "$own" ] || continue
         grep -Fxq -- "$name" <<<"$now" && continue
-        [ -d "$c/worktrees/$name" ] || { [ -n "$co" ] && [ -e "$co" ]; } || continue
+        if [ -n "$co" ]; then [ -e "$co" ] || continue; else [ -d "$c/worktrees/$name" ] || continue; fi
         lost="$lost${lost:+, }$name"
     done <<<"$4"
     [ -n "$lost" ] || return 0
