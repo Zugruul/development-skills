@@ -87,9 +87,11 @@ check "plugin-health: the loop test" '"test":"== 1"' "$(probes_of "$j" | jq -c '
 check "plugin-health: the tick read filters this repository" "index(\$0 \" \", \"--repo $ME_TOP \")" "$(read_of "$j" engine-ticks)"
 check "plugin-health: the tick lock from graph: health" "graph: health" "$(read_of "$j" tick-lock)"
 check "plugin-health: the lock age with 0 when free, and its bar" '"parse":"jq:.lock_age_s // 0","test":"<= 120"' "$(probes_of "$j" | jq -c '.[] | select(.name == "tick-lock") | {parse, test}')"
-check "plugin-health: the last tick run time from graph: health, and its bar" '{"read":"graph: health","parse":"jq:.tick_ms // 0","test":"<= 20000"}' "$(probes_of "$j" | jq -c '.[] | select(.name == "tick-time") | {read, parse, test}')"
+check_absent "plugin-health: no probe judges the last tick alone" '"name":"tick-time"' "$(probes_of "$j" | jq -c '.[]')"
+check "plugin-health: the median tick probe reads ticktime.jsonl" "/herdr-graph/ticktime.jsonl' | jq -s" "$(read_of "$j" tick-p50)"
+check "plugin-health: the median tick bar in s" '{"parse":"jq:.","test":"<= 45"}' "$(probes_of "$j" | jq -c '.[] | select(.name == "tick-p50") | {parse, test}')"
 check "plugin-health: the last tick run phases from graph: health" '{"read":"graph: health","parse":"jq:.tick_phases // {}"}' "$(probes_of "$j" | jq -c '.[] | select(.name == "tick-phases") | {read, parse}')"
-check "plugin-health: tick run time and phases streams" '["tick-time","tick-phases"]' "$(jq -c '[.streams[].id | select(startswith("tick-") and . != "tick-lock")]' <<<"$j")"
+check "plugin-health: tick run time and phases streams" '["tick-seconds","tick-phases"]' "$(jq -c '[.streams[].id | select(startswith("tick-") and . != "tick-lock")]' <<<"$j")"
 check "plugin-health: the view age from graph: health" '{"read":"graph: health","parse":"jq:.view_age_s"}' "$(probes_of "$j" | jq -c '.[] | select(.name == "view-age") | {read, parse}')"
 check "plugin-health: load1 from graph: health" '{"read":"graph: health","parse":"jq:.load1"}' "$(probes_of "$j" | jq -c '.[] | select(.name == "load1") | {read, parse}')"
 check "plugin-health: the panel crash record from graph: health" '{"read":"graph: health","parse":"jq:.panel_crash // \"none\""}' "$(probes_of "$j" | jq -c '.[] | select(.name == "panel-crash") | {read, parse}')"
@@ -444,9 +446,41 @@ o="$(run_read "$(feeder_read "$jp" top-procs | sed 's/^cmd: //')")"
 check "feeders: top-procs is one table record" '"t":"table"' "$o"
 check "feeders: top-procs gives rss in MB" '"159"' "$o"
 jh="$(pr render plugin-health --os linux)"
-check "feeders: plugin-health feeds its numeric streams from graph: health" '["engine-rss","load","engine-procs","tick-lock","tick-time","tick-phases"]' "$(feeders_of "$jh" | jq -c '[.[].stream]')"
+check "feeders: plugin-health feeds its numeric streams from graph: health" '["engine-rss","load","engine-procs","tick-lock","tick-seconds","tick-phases"]' "$(feeders_of "$jh" | jq -c '[.[].stream]')"
 check "feeders: the tick lock gauge carries the lock bar" "max: 120" "$(feeders_of "$jh" | jq -r '.[] | select(.stream == "tick-lock") | .parse')"
 check "feeders: the load feeder carries the CPU count" "cpus: " "$(feeders_of "$jh" | jq -r '.[] | select(.stream == "load") | .parse')"
+# the tick time: each full tick of ticktime.jsonl once, at its own time, with its slowest phase
+ME_GCD="$(cd "$ME_REPO" && cd -P "$(git rev-parse --git-common-dir)" && pwd -P)"
+tf="$(feeders_of "$jh" | jq -c '.[] | select(.stream == "tick-seconds")')"
+check_eq "feeders: the tick time reads the last ticktime.jsonl records" "cmd: tail -n 50 '$ME_GCD/herdr-graph/ticktime.jsonl'" "$(jq -r .read <<<"$tf")"
+check_eq "feeders: the tick time pushes each record once (after .ts, as json)" '{"as":"json","after":".ts"}' "$(jq -c '{as, after}' <<<"$tf")"
+check_eq "feeders: the tick time stream is in s" '{"kind":"line","unit":"s"}' "$(jq -c '{kind, unit}' <<<"$tf")"
+tt="$ME_TMP/ticktime.jsonl"
+printf '%s\n' '{"ts":1796674597,"scope":"full","total_ms":18486,"phases":{"sweep":2227,"lanes":6334,"build":2856}}' \
+    '{"ts":1796674600,"scope":"lane","total_ms":900,"phases":{"lanes":800}}' \
+    '{"ts":1796674614,"scope":"full","total_ms":61250,"phases":{"streams":40100,"lanes":5529}}' >"$tt"
+o="$(jq -c "$(jq -r '.parse | sub("^jq:"; "")' <<<"$tf")" "$tt")"
+check_eq "feeders: one pts record per full tick, in s, with its slowest phase, at the tick's time" \
+    '{"t":"pts","ts":1796674597000,"y":{"tick":18.5,"slowest-lanes":6.3}}
+{"t":"pts","ts":1796674614000,"y":{"tick":61.3,"slowest-streams":40.1}}' "$o"
+# the median probe on a ticktime.jsonl of recent ticks
+r="$(read_of "$jh" tick-p50)"; r="${r#cmd: }"; r="${r//$ME_GCD\/herdr-graph\/ticktime.jsonl/$tt}"
+nw="$(date +%s)"
+tp50() { # total_ms...: the median probe's value on full ticks that ended in the last minutes
+    local i=0 t
+    : >"$tt"
+    for t in "$@"; do i=$((i + 1)); printf '{"ts":%s,"scope":"full","total_ms":%s}\n' "$((nw - 60 * i))" "$t" >>"$tt"; done
+    printf '{"ts":%s,"scope":"full","total_ms":99000}\n' "$((nw - 3600))" >>"$tt"
+    printf '{"ts":%s,"scope":"lane","total_ms":99000}\n' "$((nw - 5))" >>"$tt"
+    bash -c "$r"
+}
+check_eq "tick-p50: the median of the window's full ticks, in whole s" "20" "$(tp50 18000 20500 63000)"
+check_eq "tick-p50: one slow tick does not move it" "19" "$(tp50 18000 19000 63000)"
+check_eq "tick-p50: slow ticks that stay give a value over the bar" "50" "$(tp50 48000 50000 52000 19000)"
+check_eq "tick-p50: fewer than 2 ticks in the window give 0" "0" "$(tp50 70000)"
+check "plugin-health: a finding only when the median stays over the bar" "median full tick" "$(jq -r '.idea' <<<"$jh")"
+check_absent "plugin-health: no finding for one slow tick" "The last tick run took more than" "$(jq -r '.idea' <<<"$jh")"
+check "plugin-health: the tick lock gauge says it is a sampled age" '"title":"Tick lock age (sampled)"' "$(jq -c '.streams[] | select(.id == "tick-lock")' <<<"$jh")"
 jt="$(pr render plugin-panel-truth --os linux)"
 check_eq "feeders: plugin-panel-truth has no feeder (a comparison)" "0" "$(jq '.feeders | length' <<<"$jt")"
 check_absent "feeders: no feeders key in its probes file" "feeders" "$(jq -r .probes <<<"$jt")"
@@ -477,6 +511,14 @@ check_rc "schema: a feeder with an http read is refused" 2 $?
 yq '.feeders[0].every = 2' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
 pr check "$fbad" >/dev/null 2>&1
 check_rc "schema: a feeder under 5 s is refused" 2 $?
+yq '.feeders[0].after = ".ts"' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
+out="$(pr check "$fbad" 2>&1)"; rc=$?
+check_rc "schema: after on a feeder that is not as: json is refused" 2 "$rc"
+check "schema: it says after needs as: json" "after needs as: json" "$out"
+yq '.feeders[0].after = "ts | halt" | .feeders[0].as = "json"' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
+out="$(pr check "$fbad" 2>&1)"; rc=$?
+check_rc "schema: an after that is no jq path is refused" 2 "$rc"
+check "schema: it says after is a jq path" "after is a jq path" "$out"
 yq '.streams[0].writeback = "often"' "$PLUGIN/presets/plugin-perf.yaml" >"$fbad"
 pr check "$fbad" >/dev/null 2>&1
 check_rc "schema: an unknown writeback is refused" 2 $?

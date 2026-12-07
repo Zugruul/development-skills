@@ -1,0 +1,116 @@
+# datadog-slo: every selected SLO with its state, error budget left, burn and link, through pup.
+# Placeholders in braces are filled by preset.sh render: {user} {gcd} {repo}, {window_s} {window_m}
+# and every option key. No organization, service or person is named here: the filters and thresholds
+# are options, and the probes project only the SLO fields the monitor keeps.
+name: datadog-slo
+summary: Datadog SLOs - a preflight for pup and its login, then a list read and one batched status read; error budget, state, burn and links.
+lane: monitor-datadog-slo
+options:
+  - {key: interval, default: 5m, type: duration, help: wait between checks (at most 45m)}
+  - {key: until, default: auto, type: time, help: end time; auto is 7 days from the start}
+  - {key: org, default: "", type: text, help: pup named org session (--org); empty uses the current pup login}
+  - {key: site, default: datadoghq.com, type: host, help: Datadog site for SLO links, such as datadoghq.com or us3.datadoghq.com}
+  - {key: query, default: "", type: text, help: optional Datadog search text sent to both reads; empty is no server-side search}
+  - {key: tag, default: "", type: text, help: one SLO tag filter sent to both reads and applied locally, such as env:prod; empty is no tag filter}
+  - {key: tags, default: "", type: text, help: comma-separated tags every selected SLO must carry, filtered locally; empty is no tag filter}
+  - {key: name_regex, default: "", type: match, help: extended regex the SLO name must match, case ignored; empty is every name}
+  - {key: slo_ids, default: "", type: id-list, help: comma-separated SLO ids to select; empty is every id}
+  - {key: service_tag, default: service, type: tag-key, help: tag key whose value is the service column; - when the SLO has no such tag}
+  - {key: budget_pct, default: "20", type: int, min: 0, max: 100, help: finding when error budget left is below this percent}
+  - {key: drop_pct, default: "10", type: int, min: 1, max: 100, help: finding when error budget left drops by at least this many points in one check}
+  - {key: burn, default: elevated, type: match, help: regex the burn rate level must match for a finding (Datadog levels include healthy, elevated, no_data); empty is no burn finding}
+  - {key: top, default: "10", type: int, min: 1, max: 100, help: rows in the error budget table}
+  - {key: list_limit, default: "100", type: int, min: 1, max: 1000, help: maximum SLOs in the list read}
+  - {key: status_limit, default: "100", type: int, min: 1, max: 1000, help: maximum statuses in the one batched status read}
+  - {key: max_findings, default: "5", type: int, min: 1, max: 20, help: most findings one check raises}
+targets:
+  # The preflight: it checks that pup is installed and authenticated. It runs before the probes in
+  # monitor.sh check, and the probes repeat the same check before their own SLO read.
+  - "cmd: {runtime} auth '{org}' '{site}'"
+probes:
+  # Each probe runs the runtime gate first. When pup is missing or not authenticated the gate exits
+  # 10/11/12 before the SLO endpoint is called; parse: exit makes that state visible and save keeps
+  # the projected JSON only when the read ran.
+  - name: slo-list
+    approve: true
+    save: true
+    parse: exit
+    test: "== 0"
+    read: >-
+      cmd: {runtime} list '{org}' '{site}' '{query}' '{tag}' '{name_regex}' '{slo_ids}' '{tags}' '{service_tag}' '{list_limit}'
+    stage: slos
+  # One batched status read: the SLO search endpoint returns overall_status and burn_rate for a page
+  # of SLOs, so there is no per-SLO status call. The gate applies the same tag, ids,
+  # name and local tag filters as the list read, and the projection keeps no creator fields.
+  - name: slo-status
+    approve: true
+    save: true
+    parse: exit
+    test: "== 0"
+    read: >-
+      cmd: {runtime} status '{org}' '{site}' '{query}' '{tag}' '{name_regex}' '{slo_ids}' '{tags}' '{service_tag}' '{status_limit}'
+    stage: slos
+checks: |
+  Run monitor.sh probe on the probes file at each check. First read the target: it runs the runtime
+  preflight, which checks that pup is on PATH and authenticated for this site/org before any SLO
+  read. Each probe runs the same preflight again before its own read. The preflight is
+  `pup --no-agent --read-only --org '{org}' auth status --site '{site}'`; its output is inspected
+  only for `.authenticated`, never printed, and no token or credential is read, printed or stored.
+  - Preflight failure: the target prints PUP_MISSING (exit 10), AUTH_ERROR (exit 11) or
+    AUTH_REQUIRED (exit 12), and each probe gate exits with the same code before its SLO endpoint is
+    called. Do not read or use any saved JSON, do not push the slos table, breached gauge or
+    budget-left line, and do not raise an SLO finding from a read that did not run. Raise one
+    `pup-access` finding (tier user, so it lands under NEEDS YOU) with the marker, the site and org,
+    and the action: PUP_MISSING -> install pup, then run the login command yourself;
+    AUTH_REQUIRED -> run `pup auth login --site {site}` (with `--org {org}` when it is set) yourself;
+    AUTH_ERROR -> run that auth status command yourself to see why, then log in if needed. Push one
+    log line `blocked: <marker>: <site> (<org or default session>)`. When a later check's preflight
+    passes, clear that finding: normal checks and streams resume by themselves.
+  - A probe with state error, refused or needs-approval is not an SLO finding: report it, push
+    n/a: <why> to the log, and leave that probe's data out. A probe whose value is 0 ran its read;
+    only then use its saved JSON file.
+  - slo-list: one JSON array of the selected SLOs (id, name, tags, type, target, timeframe, service).
+    The service comes from the value of the {service_tag} tag, or "-" when there is no such tag.
+    The list read sends query/tag to pup and also applies the ids, name regex, tag and all local tags.
+  - slo-status: one JSON array of the same selection with state, SLI, error budget left (%), budget
+    unit, burn level and timeframe, and the SLO link. It sends the same query and tag to the search
+    endpoint (query and tag joined by a space when both are set) and applies the same local filters,
+    so a status row outside the selection is not read. Join it to slo-list by id. State is OK,
+    WARNING, BREACHED or NO DATA. A listed SLO with no status row is NOT READ: never call it NO DATA
+    and raise no finding for it. Ignore a status row whose id is not in slo-list: it is outside the
+    selection, is not shown and is never a finding.
+  - The status_limit option caps the status read at one batched page of {status_limit} rows, and
+    list_limit caps the list read at {list_limit}. When the selection seems incomplete, narrow
+    query, tag, tags, name_regex or slo_ids, or raise the limits.
+  - Sort the table by error budget left, lowest first, NO DATA and NOT READ last; show at most {top}
+    rows: name, service, state, target/timeframe, budget left % and the SLO link. Push the table to
+    the slos stream. Push the count of BREACHED states to the breached gauge (0 is a value), and the
+    lowest numeric budget left to the budget-left line.
+  - Keep the previous check's state and budget left of every SLO in this lane's notes. New findings:
+    a state newly BREACHED (it was not BREACHED before), a budget left below {budget_pct} %, a budget
+    left that dropped by {drop_pct} points or more since the previous check, a burn level matching
+    {burn} (empty: no burn finding), or NO DATA after the previous check reported it (it had OK,
+    WARNING or BREACHED). A first check has no previous values: only a breached state, a budget below
+    the bar and a burn match are findings then.
+  - Raise at most {max_findings} SLO findings a check, most severe first (newly breached, then budget
+    below the bar, then NO DATA, then a fast drop, then burn). Give the SLO id, name, service, state,
+    SLI, target/timeframe, budget left, burn and link as evidence. Each normal check, push one line
+    to the log stream: selected count, read status count, breached count, lowest budget left, and
+    the n/a reason of any read that could not run.
+findings: |
+  - pup is missing or not authenticated: one `pup-access` finding (tier user, so it lands under
+    NEEDS YOU) with the target/probe marker, the site and org, and the exact install or login action;
+    clear it on the first check where the preflight passes, and never raise it twice for one check.
+  - An SLO is newly BREACHED (tier user).
+  - An SLO's error budget left is below {budget_pct} % (tier user).
+  - An SLO's error budget left dropped by {drop_pct} points or more since the previous check (tier user).
+  - An SLO's burn rate level matches {burn}; the text is empty when burn findings are off (tier user).
+  - An SLO reports NO DATA after it reported OK, WARNING or BREACHED at the previous check (tier user).
+streams:
+  - {id: slos, kind: table, title: SLOs by error budget left, unit: "%", from: "slo-list and slo-status joined by id: name, service, state, target/timeframe, budget left %, link; top {top} by budget left"}
+  - {id: breached, kind: gauge, title: Breached SLOs, unit: SLOs, from: "slo-status: count of state BREACHED"}
+  - {id: budget-left, kind: line, title: Lowest error budget left, unit: "%", from: "slo-status: the lowest numeric budget_left; n/a when no status has one"}
+  - {id: log, kind: log, title: Checks, unit: "", from: "each check: selected, read statuses, breached, lowest budget left, and the n/a reason of a read that could not run"}
+  - {id: alerts, kind: alert, title: Findings, unit: "", from: "one alert record for each raised finding"}
+approvals:
+  - "{runtime} auth '{org}' '{site}'"
