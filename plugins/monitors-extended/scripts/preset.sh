@@ -10,7 +10,7 @@
 #   preset.sh check FILE                         PRESET OK <name>, or PRESET BAD lines (exit 2)
 #   preset.sh render NAME [--repo DIR] [--lane L] [--os linux|macos|wsl|windows] [--set KEY=VALUE ...]
 #                                                one JSON object: lane, idea, inputs (targets,
-#                                                interval, until), probes (YAML text), probes_file,
+#                                                interval, until, source: the preset file), probes (YAML text), probes_file,
 #                                                streams, approvals, source
 #   preset.sh ingest-list [--repo DIR]           the ingest presets: NAME<TAB>SOURCE<TAB>SUMMARY
 #   preset.sh ingest-show NAME [--repo DIR]      SOURCE <source> <path>, then the file
@@ -443,7 +443,8 @@ render)
           inputs: {
             targets: ([.targets[] | fill($m)] | join("; ")),
             interval: $m.interval,
-            until: ("time " + $m.until)
+            until: ("time " + $m.until),
+            source: $path
           },
           probes_file: ($gcd + "/herdr-graph/reports/" + $lane + "-probes.yaml"),
           probes: {probes: $probes},

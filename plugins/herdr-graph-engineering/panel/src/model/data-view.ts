@@ -14,6 +14,7 @@ import {renderMarkdown} from './markdown.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
 import {deletedLabel, hhmm, logLabel, pointLabel, stateLabel, stripEscapes, TEXT_KINDS, WINDOWS, type LogEntry, type StreamHistory} from './stream-history.js';
 import {cleanText} from './clean.js';
+import {clockText, spansDay} from './stats.js';
 import type {LaneData} from '../source/stream-source.js';
 
 export const CARD_H = 8;
@@ -32,6 +33,8 @@ export interface DataViewState {
   readonly follow: boolean;
   /** Zoomed log or table: the first row shown when follow is off (g G). */
   readonly rowScroll: number;
+  /** The log lines a click expanded (logKey): each shows in full, wrapped over several rows. */
+  readonly expanded?: readonly string[];
 }
 
 export interface Shown {
@@ -138,7 +141,6 @@ export const levelRank = (level: string): number => {
   return i < 0 ? 1 : i;
 };
 
-const clock = (ms: number): string => new Date(ms).toTimeString().slice(0, 8);
 
 /** The log lines that pass the filter, the lowest level and the time window. */
 export function logRows(h: StreamHistory, v: DataViewState, nowMs: number): LogEntry[] {
@@ -149,11 +151,64 @@ export function logRows(h: StreamHistory, v: DataViewState, nowMs: number): LogE
     && (!q || e.msg.toLowerCase().includes(q) || e.src.toLowerCase().includes(q) || e.level.includes(q)));
 }
 
-function logLines(h: StreamHistory, v: DataViewState, nowMs: number, width: number): Line[] {
-  return logRows(h, v, nowMs).map((e) => cutLine([
-    seg(`${clock(e.ts)} `, 'dim'), seg(e.level.padEnd(5), LEVEL_COLOR[e.level] ?? 'fg'), seg(' '),
-    ...(e.src ? [seg(`${e.src} `, 'grey')] : []), seg(e.msg),
-  ], width));
+/** A log line's key in DataViewState.expanded. */
+export const logKey = (h: StreamHistory, e: LogEntry): string => `${h.id}\t${e.ts}\t${e.level}\t${e.src}\t${e.msg}`;
+
+/** The report a log line names at its end (" · report: <path>", roles/monitor.md "Each check"), or null. */
+export const logReport = (msg: string): string | null => /(?:^|\s)report: (\S+)\s*$/.exec(msg)?.[1] ?? null;
+
+/** The file a click at 0-based column `col` of a drawn line opens (a [report] button), or null. */
+export function openAt(l: Line | undefined, col: number): string | null {
+  let at = 0;
+  for (const s of l ?? []) {
+    if (col >= at && col < at + s.text.length) return s.open ?? null;
+    at += s.text.length;
+  }
+  return null;
+}
+
+/** A line over rows of `width` columns, keeping colours. */
+function wrapLine(l: Line, width: number): Line[] {
+  const w = Math.max(1, width);
+  const rows: Line[] = [];
+  let row: Seg[] = [];
+  let left = w;
+  for (const s of l) {
+    let t = s.text;
+    while (t.length) {
+      const part = t.slice(0, left);
+      row.push({...s, text: part});
+      t = t.slice(part.length);
+      left -= part.length;
+      if (left === 0) { rows.push(row); row = []; left = w; }
+    }
+  }
+  if (row.length || !rows.length) rows.push(row);
+  return rows;
+}
+
+/**
+ * The log rows and, row by row, the key of the log line each one draws (an expanded line takes several)
+ * and whether the row is the first row of its log line.
+ */
+function logLines(h: StreamHistory, v: DataViewState, nowMs: number, width: number): {lines: Line[]; keys: string[]; firsts: boolean[]} {
+  const lines: Line[] = [];
+  const keys: string[] = [];
+  const firsts: boolean[] = [];
+  const rows = logRows(h, v, nowMs);
+  // the shown log lines carry their date when they cover more than 24 h
+  const long = spansDay(rows.map((e) => e.ts));
+  for (const e of rows) {
+    const key = logKey(h, e);
+    const report = logReport(e.msg);
+    const line: Line = [
+      seg(`${clockText(e.ts, long, true)} `, 'dim'), seg(e.level.padEnd(5), LEVEL_COLOR[e.level] ?? 'fg'), seg(' '),
+      ...(e.src ? [seg(`${e.src} `, 'grey')] : []), ...(report ? [{text: '[report]', color: 'blue' as const, open: report}, seg(' ')] : []), seg(e.msg),
+    ];
+    const rows = v.expanded?.includes(key) ? wrapLine(line, width) : [cutLine(line, width)];
+    rows.forEach((r, i) => { lines.push(r); keys.push(key); firsts.push(i === 0); });
+  }
+  return {lines, keys, firsts};
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -180,6 +235,11 @@ function tableLines(cols: readonly unknown[], rows: readonly unknown[], width: n
  * `rows` lines (a card's room); `grow` lets it fill them past its style's height (zoom).
  */
 export function streamBody(h: StreamHistory, v: DataViewState, nowMs: number, width: number, rows = CARD_H - 1, grow = false): Line[] {
+  return streamBodyKeys(h, v, nowMs, width, rows, grow).lines;
+}
+
+/** streamBody, with the log line key of each body line (null: not a log line) and whether it starts its entry. */
+function streamBodyKeys(h: StreamHistory, v: DataViewState, nowMs: number, width: number, rows = CARD_H - 1, grow = false): {lines: Line[]; keys: (string | null)[]; firsts: boolean[]} {
   const s = h.state;
   const lines: Line[] = [];
   const lastAlert = h.alerts[h.alerts.length - 1];
@@ -200,13 +260,23 @@ export function streamBody(h: StreamHistory, v: DataViewState, nowMs: number, wi
       if (s) lines.push(gaugeLine(text(s['label'], 32), done, total, width, styleOf(h.meta), null, 'green'));
       break;
     }
-    case 'alert':
-      for (const a of h.alerts.slice(-20).reverse()) lines.push(cutLine([seg(`${hhmm(a.ts)} `, 'dim'), seg(`● ${a.text}`, TONE_COLOR[a.tone] ?? 'amber')], width));
+    case 'alert': {
+      const shown = h.alerts.slice(-20);
+      const long = spansDay(shown.map((x) => x.ts));
+      for (const a of [...shown].reverse()) lines.push(cutLine([seg(`${clockText(a.ts, long)} `, 'dim'), seg(`● ${a.text}`, TONE_COLOR[a.tone] ?? 'amber')], width));
       break;
+    }
     case 'log':
-    case 'trace':
-      lines.push(...logLines(h, v, nowMs, width));
+    case 'trace': {
+      const log = logLines(h, v, nowMs, width);
+      const keys: (string | null)[] = lines.map(() => null);
+      const firsts: boolean[] = lines.map(() => true);
+      lines.push(...log.lines);
+      keys.push(...log.keys);
+      firsts.push(...log.firsts);
+      if (lines.length) return {lines, keys, firsts};
       break;
+    }
     case 'frame':
       lines.push([seg('a pre-drawn picture: not drawn in this version', 'grey')]);
       break;
@@ -220,7 +290,7 @@ export function streamBody(h: StreamHistory, v: DataViewState, nowMs: number, wi
       }
   }
   if (!lines.length) lines.push([seg(h.loading ? 'reading its files' : 'no records yet', 'dim')]);
-  return lines;
+  return {lines, keys: lines.map(() => null), firsts: lines.map(() => true)};
 }
 
 /** The dim label after a stream's title: its kind and its cover. */
@@ -247,21 +317,67 @@ export function cardHeight(h: StreamHistory): number {
   return isChart(h) ? Math.max(CARD_H, 1 + chartBodyRows(h) + (h.alerts.length ? 1 : 0)) : CARD_H;
 }
 
+export const SEE_ALL = '[see all]';
+const isLog = (h: StreamHistory): boolean => h.kind === 'log' || h.kind === 'trace';
+
+/** The columns [from, to) of a log card's [see all] button on its title line, relative to the card. */
+export function seeAllCols(h: StreamHistory): {from: number; to: number} | null {
+  if (!isLog(h)) return null;
+  const from = 2 + streamTitle(h).length + 2;
+  return {from, to: from + SEE_ALL.length};
+}
+
+/** A card's body lines and the log line key of each (null: not a log line). */
+function cardBody(x: Shown, v: DataViewState, nowMs: number, width: number, height: number): {lines: Line[]; keys: (string | null)[]} {
+  const h = x.stream;
+  const all = streamBodyKeys(h, v, nowMs, width - 2, height - 1);
+  // a log keeps its newest lines in view while follow is on
+  const room = height - 1;
+  const n = all.lines.length;
+  if (isLog(h)) {
+    // a log shows `room` entries; an expanded entry adds its extra rows and the card grows, never drops an entry
+    const starts = all.firsts.flatMap((f, i) => (f ? [i] : []));
+    const first = v.follow ? Math.max(0, starts.length - room) : 0;
+    const from = starts[first] ?? 0;
+    const to = starts[first + room] ?? n;
+    return {lines: all.lines.slice(from, to), keys: all.keys.slice(from, to)};
+  }
+  let lines = all.lines.slice(0, room);
+  const keys = all.keys.slice(0, room);
+  if (n > room) { lines = [...all.lines.slice(0, room - 1), [seg(`… ${n - room + 1} more · Enter zooms`, 'dim')]]; keys[room - 1] = null; }
+  return {lines, keys};
+}
+
 /** One stream as a card of `height` lines: the title line, then its body (the overflow said in the last line). */
 export function card(x: Shown, focused: boolean, v: DataViewState, nowMs: number, width: number, height: number): Line[] {
   const h = x.stream;
   const title: Line = cutLine([
     seg(focused ? '▸ ' : '  ', 'cyan', true), {text: streamTitle(h), bold: true, color: h.gone ? 'dim' : 'fg'},
+    ...(isLog(h) ? [seg('  '), seg(SEE_ALL, 'cyan')] : []),
     seg(`  ${streamLabel(h, v, nowMs, x.lane.counts)}`, 'dim'),
   ], width);
-  const all = streamBody(h, v, nowMs, width - 2, height - 1);
-  // a log keeps its newest lines in view while follow is on
-  const room = height - 1;
-  let body = h.kind === 'log' || h.kind === 'trace' ? (v.follow ? all.slice(-room) : all.slice(0, room)) : all.slice(0, room);
-  if (all.length > room && h.kind !== 'log' && h.kind !== 'trace') body = [...all.slice(0, room - 1), [seg(`… ${all.length - room + 1} more · Enter zooms`, 'dim')]];
-  const lines = body.map((l): Line => [seg('  '), ...l]);
+  const lines = cardBody(x, v, nowMs, width, height).lines.map((l): Line => [seg('  '), ...l]);
   return isChart(h) && styleOf(h.meta).title_pos === 'bottom' ? [...lines, title] : [title, ...lines];
 }
+
+/** The key of the log line on row `row` of a card's body (0: the first line under the title), or null. */
+export function cardLogKeyAt(x: Shown, v: DataViewState, nowMs: number, width: number, height: number, row: number): string | null {
+  if (!isLog(x.stream) || row < 0) return null;
+  return cardBody(x, v, nowMs, width, height).keys[row] ?? null;
+}
+
+/** The key of the log line on zoomed body line `line` (0: the title line), or null. */
+export function zoomLogKeyAt(x: Shown, v: DataViewState, nowMs: number, width: number, height: number, line: number): string | null {
+  if (!isLog(x.stream) || line < 1) return null;
+  const room = Math.max(1, height - 2);
+  if (line > room) return null;
+  const {first} = zoomWindow(x, v, nowMs, width, height);
+  return streamBodyKeys(x.stream, v, nowMs, width - 2, room, true).keys[first + line - 1] ?? null;
+}
+
+/** DataViewState.expanded with `key` toggled: one line is expanded at a time, so expanding it collapses the others. */
+export const toggleExpanded = (expanded: readonly string[] | undefined, key: string): string[] =>
+  (expanded ?? []).includes(key) ? [] : [key];
 
 export const gridCols = (width: number): 1 | 2 => (width >= 120 ? 2 : 1);
 
@@ -271,6 +387,8 @@ export interface GridView {
   readonly spans: ReadonlyArray<readonly [number, number]>;
   /** The lines a scroll may start at, ascending: 0, each card row's first line (a section's first row: its header line). */
   readonly rows: readonly number[];
+  /** The card height of each shown stream, by its index in shownStreams (a click on a log line). */
+  readonly heights?: readonly number[];
 }
 
 /**
@@ -356,12 +474,13 @@ export function gridLines(lanes: readonly LaneData[], v: DataViewState, nowMs: n
   const colW = cols === 2 ? Math.floor((width - 2) / 2) : width;
   const lines: Line[] = [];
   const spans: Array<[number, number]> = [];
+  const heights: number[] = [];
   const rows: number[] = [0];
   if (width < 60) lines.push([seg('pane narrow: Enter zooms a stream', 'amber')]);
   const shownLanes = lanes.filter((l) => t === 'all' || l.lane === t);
   if (!shownLanes.length) {
     lines.push([seg('no data yet: a monitor pushes with monitor.sh push (references/monitor.md, "Data streams")', 'grey')]);
-    return {lines, spans, rows};
+    return {lines, spans, rows, heights};
   }
   let index = 0;
   for (const lane of shownLanes) {
@@ -380,12 +499,12 @@ export function gridLines(lanes: readonly LaneData[], v: DataViewState, nowMs: n
       for (let r = 0; r < rowH; r++) {
         lines.push(cols === 2 ? [...pad(cards[0]?.[r] ?? [], colW), seg('  '), ...cutLine(cards[1]?.[r] ?? [], colW)] : cutLine(cards[0]?.[r] ?? [], width));
       }
-      row.forEach((s, k) => spans[index + k] = [top, top + (cards[k]?.length ?? 1) - 1]);
+      row.forEach((s, k) => { spans[index + k] = [top, top + (cards[k]?.length ?? 1) - 1]; heights[index + k] = h; });
       index += row.length;
       lines.push([]);
     }
   }
-  return {lines, spans, rows: [...new Set(rows)].sort((a, b) => a - b)};
+  return {lines, spans, rows: [...new Set(rows)].sort((a, b) => a - b), heights};
 }
 
 /** The focused stream over the whole body: its title, then as many body lines as fit (g G move a log or table). */
@@ -412,13 +531,13 @@ export const DATA_KEYS: readonly (readonly [string, string])[] = [
   ['1-9', 'focus stream N (in All, over every monitor)'],
   ['Tab Shift+Tab [ ]', 'the next or previous tab (All, then one tab per monitor)'],
   ['0', 'the All tab'],
-  ['Enter / Esc', 'zoom the focused stream / back to the grid'],
+  ['Enter / Esc', 'zoom the focused stream (a log: [see all]) / back to the grid'],
   ['w', 'time window: 5m, 1h, 24h, all in memory'],
   ['p', 'pause redraws (records still arrive)'],
   ['/ L F', 'log: filter text, lowest level, follow on or off'],
   ['g G', 'zoomed log or table: first or last row'],
   ['D x', 'close the pane'],
-  ['click', 'a tab: show it; a stream: focus it, then zoom it'],
+  ['click', 'a tab: show it; a stream: focus it, then zoom it; a log line: expand or collapse it; [see all]: zoom the log; [report]: open the file'],
   ['wheel', 'scroll the grid by rows, a zoomed log or table by lines'],
   ['?', 'this help'],
 ];

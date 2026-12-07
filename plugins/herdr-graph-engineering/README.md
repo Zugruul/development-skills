@@ -62,7 +62,7 @@ The data pane shows the streams. It is a Herdr pane, as the graph panel is, so i
 - The Herdr action uses the repository of the focused pane, else of the workspace.
 - It has an `All` tab, then one tab per monitor with data. It opens on the monitor selected in the graph panel and follows that selection.
 - Its keys: `j` `k` focus a stream, `Enter` zooms it, `Tab` and `0` change the tab, `/` `L` `F` filter a log, `?` shows all keys, `D` or `x` closes the pane.
-- The mouse: a click on a tab shows that tab. A click on a stream focuses it, a second click zooms it. The wheel scrolls the grid by whole rows, and a zoomed log or table by 3 lines a notch. The popup runs the same code, but Herdr passes it input only when Herdr gives a popup input.
+- The mouse: a click on a tab shows that tab. A click on a stream focuses it, a second click zooms it. A log card is different: a click on a log line expands only that line (its whole text, wrapped over several rows), and a second click collapses it. The `[see all]` button beside a log card's title zooms the log (Enter does the same). A log line that ends with ` · report: <path>` shows a `[report]` button that opens that file. The wheel scrolls the grid by whole rows, and a zoomed log or table by 3 lines a notch. The popup runs the same code, but Herdr passes it input only when Herdr gives a popup input.
 - After a Herdr restart, Herdr restores the pane as a plain shell labelled "Data". The startup hook closes that shell and opens the data pane again, but only a shell whose pane id and tab this plugin recorded. It never closes any other pane. If the tab is now too narrow, it opens no popup (a popup shows over the tab on screen, which can be another tab); press `D` in that tab. A popup is not restored.
 - It draws text streams (kv, table, log, md, progress, alert) and charts (line on `asciichart`, or braille; spark, bar, gauge, heatmap, scatter). A stream's `meta.style` adjusts its chart's look (`references/monitor.md`, "What the pane shows"). `node panel/dist/panel.mjs --data --mock-streams` previews every chart kind.
 
@@ -113,6 +113,7 @@ WORKING (1)
 - **NEEDS YOU**: a lane waits for your answer. Press `a` to answer.
 - **WORKING**: a lane runs. The chain shows each node: `✓` passed, `⟳` running, with its retry count.
 - Other sections: `PLANNING`, `QUEUED`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED`.
+- **NOTES**: the last group, after `CLOSED`. It shows your own notes (`/herdr-graph-engineering:note`), one line each, collapsed. Enter unfolds a note. The selected note shows `[delete]`. A click on it shows a red `[confirm deletion?]`, and a click on that deletes the note. Any other action cancels.
 
 Press `?` in the panel for every key. Full detail: [The Herdr panel](docs/panel.md) and [`panel/README.md`](panel/README.md).
 
@@ -144,6 +145,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | List a monitor's data streams | `bash scripts/monitor.sh streams --monitor <lane>` |
 | Feed work from a source as ongoing work runs out (an ingest lane) | `bash scripts/ingest.sh new --source <slug> --scope <scope> --command <adapter> --gate <approved gate>` ([Ingest lanes](references/ingest.md)) |
 | See an ingest lane's buffer, or start, skip, stop or close | `bash scripts/ingest.sh status\|items\|start\|skip\|stop\|close --lane <lane>`, or `/herdr-graph-engineering:ingest` |
+| Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |
 
 ## Stop the engine timer

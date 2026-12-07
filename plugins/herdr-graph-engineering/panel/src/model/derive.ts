@@ -64,6 +64,20 @@ export function chainText(lane: Lane, now: string): string {
     .join(' → ');
 }
 
+/**
+ * The "<node> failing" tag of a lane head: every node with status failed, in chain
+ * order ("tests, review failing"); when that is longer than max, the first one and
+ * +N ("tests +1 failing"). A retried node that runs again is running, not failed.
+ * Empty when no node failed.
+ */
+export function failingTag(lane: Lane, max: number): string {
+  const failed = lane.nodes.filter((n) => n.status === 'failed').map((n) => n.node);
+  if (failed.length === 0) return '';
+  const all = `${failed.join(', ')} failing`;
+  if (failed.length === 1 || all.length <= max) return all;
+  return `${failed[0]} +${failed.length - 1} failing`;
+}
+
 export type PrTone = 'draft' | 'open' | 'approved' | 'changes' | 'merged' | 'closed' | 'unknown';
 
 /** The colour class of a pull request, as the bash panel colours it. */
@@ -159,10 +173,10 @@ export function focusNode(l: Lane): GraphNode | null {
   return l.nodes.find((n) => n.status === 'blocked') ?? l.nodes.find((n) => n.status === 'running') ?? null;
 }
 
-/** Text after the ISO time of a "recent" line, and the time as HH:MM. */
-export function splitRecent(line: string): {time: string; text: string} {
-  const m = /^(\d{4}-\d\d-\d\dT(\d\d:\d\d):\d\dZ)\s+(.*)$/.exec(line);
-  return m ? {time: m[2] ?? '', text: m[3] ?? ''} : {time: '', text: line};
+/** Text after the ISO time of a "recent" line, and that time (ISO, "" when none): draw it with stats.ts clockText. */
+export function splitRecent(line: string): {iso: string; text: string} {
+  const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\s+(.*)$/.exec(line);
+  return m ? {iso: m[1] ?? '', text: m[2] ?? ''} : {iso: '', text: line};
 }
 
 /** Words to lines of at most `width` columns; a long word is cut. */

@@ -10,7 +10,7 @@ K_TMP="$(mktemp -d)"
 K_REPO="$K_TMP/repo"
 git init -q -b main "$K_REPO" && git -C "$K_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 K_DIR="$K_REPO/.git/herdr-graph"
-ks() { local s="$1"; shift; (cd "$K_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$K_TMP/config" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$K_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_STUCK="planning=60,working=60,reviewing=60,landable=60,merged=60,done=60,monitor=60" HERDR_GRAPH_TEST_SKEW="$([ "$s" = engine ] && echo "$K_SKEW" || echo 0)" bash "$PLUGIN/scripts/$s.sh" "$@"); }
+ks() { local s="$1"; shift; (cd "$K_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK ${K_HOLD:+HERDR_GRAPH_IN_TICK=1} XDG_CONFIG_HOME="$K_TMP/config" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$K_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_STUCK="planning=60,working=60,reviewing=60,landable=60,merged=60,done=60,monitor=60" HERDR_GRAPH_TEST_SKEW="$([ "$s" = engine ] && echo "$K_SKEW" || echo 0)" bash "$PLUGIN/scripts/$s.sh" "$@"); }
 kl() { yq -r "$2" "$K_DIR/$1.yaml"; }
 # the stuck limits are 60 s; time moves on by the engine's test clock skew, never by a real sleep, so a
 # slow tick on a loaded machine cannot pass a limit by itself. Only the section's own engine calls
@@ -139,7 +139,7 @@ git -C "$K_REPO" add fail.sh && git -C "$K_REPO" -c user.name=t -c user.email=t@
 ks baseline run --repo "$K_REPO" --ref main --cmd "bash fail.sh" >/dev/null 2>&1
 ks lane new --repo "$K_REPO" --lane bl --pattern solo --idea x --gate "bash fail.sh" >/dev/null
 ks lane node --repo "$K_REPO" --lane bl --node impl --status "done" --result pass >/dev/null 2>&1
-ks lane node --repo "$K_REPO" --lane bl --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
+K_HOLD=1 ks lane node --repo "$K_REPO" --lane bl --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
 mkdir -p "$K_DIR/gates/bl"
 printf 'FAIL old thing\n' >"$K_DIR/gates/bl/tests.1.log"
 jq -n --arg l "$K_DIR/gates/bl/tests.1.log" --arg d "$K_REPO" '{lane: "bl", node: "tests", run: "1", log: $l, dir: $d, exit: 1}' >"$K_DIR/gates/bl/tests.json"
@@ -147,6 +147,8 @@ kwait
 out="$(ks engine tick --repo "$K_REPO" 2>&1)"
 check "a gate failing only on main's baseline: pause until main is fixed" "DO bl stuck in working" "$out"
 check "the action names the pause and the comparison" "pause until main is fixed: gate tests fails only on main's baseline (VS MAIN" "$out"
+check "the engine does not rerun impl on main's failures" "not retried by the engine: pause until main is fixed" "$out"
+check "and the gate stays failed" "failed" "$(kl bl .nodes.tests.status)"
 kwait
 check_absent "never a question" "ASK bl" "$(ks engine tick --repo "$K_REPO" 2>&1)"
 # a new failure is no known cause: the usual recovery, then the user
@@ -157,7 +159,7 @@ check_absent "a failure not on main is not steered" "pause until main is fixed" 
 echo "== stuck: test_retry_loop_asks (the retry clock) =="
 ks lane new --repo "$K_REPO" --lane rl --pattern solo --idea x --gate true >/dev/null
 ks lane node --repo "$K_REPO" --lane rl --node impl --status "done" --result pass >/dev/null 2>&1
-ks lane node --repo "$K_REPO" --lane rl --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
+K_HOLD=1 ks lane node --repo "$K_REPO" --lane rl --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
 ks lane retry --repo "$K_REPO" --lane rl --node tests >/dev/null 2>&1
 ks lane node --repo "$K_REPO" --lane rl --node impl --status running --agent claude-rl-impl >/dev/null 2>&1
 kwait 121
@@ -165,7 +167,7 @@ ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "a retry and the working plus reviewing limit: one advice question" "retried 1 times" "$(kl rl '[.questions[] | select(.kind == "advice" and .answer == null) | .text] | join(" ")')"
 check "it holds nothing (no needs)" "" "$(kl rl '.question')"
 ks lane node --repo "$K_REPO" --lane rl --node impl --status "done" --result pass >/dev/null 2>&1
-ks lane node --repo "$K_REPO" --lane rl --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
+K_HOLD=1 ks lane node --repo "$K_REPO" --lane rl --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
 check "the retries go on while it is open" "RETRY rl impl 2" "$(ks lane retry --repo "$K_REPO" --lane rl --node tests 2>&1)"
 ks engine tick --repo "$K_REPO" >/dev/null 2>&1
 check "still one advice question" "1" "$(kl rl '[.questions[] | select(.kind == "advice" and .answer == null)] | length')"
@@ -181,7 +183,7 @@ K_SKEW=0
 K_OLD="$(jq -rn '(now - 2000) | floor | todate')" K_START="$(jq -rn 'now | floor | todate')"
 K_OLD="$K_OLD" K_START="$K_START" yq -i '.history[0] |= sub("^[^ ]+"; strenv(K_OLD)) | .history += [strenv(K_START) + " state queued -> working: start condition holds: lane a merged"]' "$K_DIR/rq.yaml"
 ks lane node --repo "$K_REPO" --lane rq --node impl --status "done" --result pass >/dev/null 2>&1
-ks lane node --repo "$K_REPO" --lane rq --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
+K_HOLD=1 ks lane node --repo "$K_REPO" --lane rq --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
 ks lane retry --repo "$K_REPO" --lane rq --node tests >/dev/null 2>&1
 ks lane node --repo "$K_REPO" --lane rq --node impl --status running --agent claude-rq-impl >/dev/null 2>&1
 kwait 61

@@ -7,6 +7,7 @@
 //           file (<state>/herdr-graph/sessions/*.yaml), read with readBounded
 //           (1 MiB) once per changed file, and that text turned into JSON by
 //           `sessionToJson` (yq on standard input: it never gets the path).
+//   notes   the user's notes: `ideas` of the same session files (session.sh idea, the note skill).
 //   ghStale the GitHub facts stale line, from the fetcher's status.json.
 //   now     a clock for the durations; it reads no file and spawns nothing.
 // While nothing changes it spawns nothing: one stat per watched file per poll.
@@ -14,7 +15,7 @@
 import {readdirSync, statSync, watch, type FSWatcher} from 'node:fs';
 import {readBounded, readBoundedSync} from './bounded-read.js';
 import {basename, dirname, join} from 'node:path';
-import type {OrchestratorNeed, ViewSnapshot} from '../model/types.js';
+import type {OrchestratorNeed, UserNote, ViewSnapshot} from '../model/types.js';
 import {FileSource} from './file-source.js';
 import {staleLine} from './gh-stale.js';
 import type {ViewSource} from './view-source.js';
@@ -39,6 +40,7 @@ export interface LiveSourceOptions {
 interface SessionState {
   stamp: string;
   needs: readonly OrchestratorNeed[];
+  notes: readonly UserNote[];
   /** Why the last read was refused (a FIFO, over 1 MiB); the last needs stay. */
   problem: string;
 }
@@ -74,6 +76,22 @@ export function sessionNeeds(session: string, text: string): OrchestratorNeed[] 
       ...str('at', n['at']), ...str('lane', n['lane']), ...str('repo', n['repo']), ...str('orchestrator', data['orchestrator'])});
   }
   return needs;
+}
+
+/** The user's notes (`ideas`) of one session file's JSON; an entry without a name is skipped. */
+export function sessionNotes(session: string, text: string): UserNote[] {
+  const data: unknown = JSON.parse(text);
+  if (!isObject(data)) throw new Error('not a session object');
+  const raw = Array.isArray(data['ideas']) ? data['ideas'] : [];
+  const notes: UserNote[] = [];
+  for (const n of raw) {
+    if (!isObject(n) || typeof n['name'] !== 'string' || n['name'] === '') continue;
+    const entries = (Array.isArray(n['entries']) ? n['entries'] : [])
+      .filter(isObject)
+      .map((e) => ({text: typeof e['text'] === 'string' ? e['text'] : '', at: typeof e['at'] === 'string' ? e['at'] : ''}));
+    notes.push({session, name: n['name'], ...(typeof n['at'] === 'string' && n['at'] !== '' ? {at: n['at']} : {}), entries});
+  }
+  return notes;
 }
 
 export class LiveSource implements ViewSource {
@@ -204,7 +222,7 @@ export class LiveSource implements ViewSource {
     }
     for (const path of present) {
       const stamp = stampOf(path);
-      const st = this.sessions.get(path) ?? {stamp: '', needs: [], problem: ''};
+      const st = this.sessions.get(path) ?? {stamp: '', needs: [], notes: [], problem: ''};
       if (stamp === st.stamp) continue;
       st.stamp = stamp;
       this.sessions.set(path, st);
@@ -223,6 +241,7 @@ export class LiveSource implements ViewSource {
           if (!current()) return;
           try {
             st.needs = sessionNeeds(session, json);
+            st.notes = sessionNotes(session, json);
           } catch {
             return; // a session file that cannot be parsed keeps its last needs
           }
@@ -262,12 +281,13 @@ export class LiveSource implements ViewSource {
 
   private build(): ViewSnapshot {
     const lanes = this.files.current();
-    const needs = [...this.sessions.entries()]
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .flatMap(([, st]) => st.needs);
+    const sorted = [...this.sessions.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const needs = sorted.flatMap(([, st]) => st.needs);
+    const notes = sorted.flatMap(([, st]) => st.notes);
     return {
       ...lanes,
       needs,
+      notes,
       now: new Date().toISOString(),
       problems: [...(lanes.problems ?? []), ...(this.discoverProblem ? [this.discoverProblem] : []),
         ...[...this.sessions.values()].map((s) => s.problem).filter(Boolean)],

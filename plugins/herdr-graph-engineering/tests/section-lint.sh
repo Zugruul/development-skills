@@ -6,7 +6,7 @@
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 echo "== lint: frontmatter / scripts / patterns / roles / standalone =="
 
-for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-done auto-close force-close-lane auto-update auto-compact ignore-ci-gates settings definition-of-lane-done gate-policy session-monitor preferred-agents ingest; do
+for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-done auto-close force-close-lane auto-update auto-compact ignore-ci-gates settings definition-of-lane-done gate-policy session-monitor preferred-agents ingest note; do
     f="$PLUGIN/skills/$skill/SKILL.md"
     head="$(sed -n '2,/^---$/p' "$f" 2>/dev/null)"
     check "$skill: frontmatter name matches its directory" "name: $skill" "$head"
@@ -15,7 +15,7 @@ for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-d
     check_absent "$skill: description has no angle brackets (Codex rejects them)" "<" "$desc"
     check_absent "$skill: description has no closing angle brackets" ">" "$desc"
 done
-check_rc "every skill directory is covered above" 18 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
+check_rc "every skill directory is covered above" 19 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
 ig="$(cat "$PLUGIN/skills/ingest/SKILL.md" 2>/dev/null)"
 check "ingest: starts a lane through ingest.sh new" 'bash "../../scripts/ingest.sh" new' "$ig"
 check "ingest: renders a preset of monitors-extended when it is installed" "preset.sh ingest-render" "$ig"

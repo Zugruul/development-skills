@@ -24,7 +24,7 @@
 #       versions (bump-at-merge.sh in the lane's checkout, then a push, never forced) and waits
 #       until GitHub has the pushed head. Then as a verified merge: a draft is marked ready, the
 #       lane's method, --match-head-commit, the cache says MERGED, the lane gets the note "merged by
-#       the user's word, checks bypassed: WORDS", engine.sh tick settles it and writes the view.
+#       the user's word, checks bypassed: WORDS", engine.sh merged moves the lane and writes the view.
 #       The sweep form runs the named lanes in queue order (priority, then .queued_at).
 # A refusal reads "NOT MERGEABLE: <lane>: <reason>; next: <action>". The last verdict of each
 # lane is kept in <lane folder>/merge/<lane>.json, which status.sh shows as "waiting to merge".
@@ -383,6 +383,7 @@ if [ -n "$bypass" ]; then
         echo "NOT RECORDED: tell the user $url was merged" >&2
     bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --text "merged by the user's word, checks bypassed: $text" >/dev/null 2>&1 || true
     # the same settle step as a verified merge: the lane is merged at once, and the view is written
+    bash "$HERE/engine.sh" merged --repo "$repo" --lane "$lane" >/dev/null 2>&1 || true
     [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || bash "$HERE/engine.sh" tick --repo "$repo" --lane "$lane" >/dev/null 2>&1 || true
     printf 'MERGED %s %s (checks bypassed by the user)\n' "$lane" "$url"
     bash "$HERE/self-update.sh" merged --shown --repo "$repo" --session "$session" --pr "$url" ||
@@ -685,7 +686,9 @@ bash "$HERE/decide.sh" add --by merge --session "$session" --class merge --lane 
     --source "auto-merge $state" --reversible partly --undo "revert the merge with a new pull request" >/dev/null ||
     echo "NOT RECORDED: tell the user $url was merged" >&2
 bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --text "auto-merged $url at ${head:0:7}" >/dev/null 2>&1 || true
-# the engine reads the merged pull request and settles the lane (E.1, E.2)
+# the lane moves to merged at once (engine.sh merged: no wait for a busy tick or the fetcher), and
+# the view is written; the tick then does the post-merge work (E.1, E.2)
+bash "$HERE/engine.sh" merged --repo "$repo" --lane "$lane" >/dev/null 2>&1 || true
 [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || bash "$HERE/engine.sh" tick --repo "$repo" --lane "$lane" >/dev/null 2>&1 || true
 printf 'MERGED %s %s%s%s\n' "$lane" "$url" "$skipped" "$gatesoff"
 # the merge stands whatever the update does

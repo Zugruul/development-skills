@@ -28,11 +28,43 @@ The timer runs only the newest copy of the plugin. Each copy (a checkout, the He
 
 A tick skips a lane whose inputs did not change since its last full run, and prints the lines of that run again. The inputs are the lane file, the view, the GitHub facts cache, the `HERDR_GRAPH_*` settings and the watched files (the other files of the lane folder, the git refs, the state folder and the config folder). A lane runs fully again at least every `HERDR_GRAPH_TICK_SKIP_MAX` seconds (300). Thus a rule that waits for time fires at most 300 s later. `HERDR_GRAPH_TICK_SKIP_MAX=0` turns the skip off. A tick of 50 unchanged lanes takes about 2 s and 4 `jq` starts per lane (before: about 18 s and 66 `jq` starts per lane).
 
+A tick builds the `view.json` entries of the open lanes only. The entries of the closed lanes come from a cache in the lane folder: `view-closed.json`, `view-closed-slim.json` (the form for `view-panel.json`) and `view-closed.idx`. The tick builds the entry of a closed lane again in these cases:
+
+- Its lane file or its cost file changed, or the lane closed.
+- A script in `scripts/src/` changed. The checksum covers only `scripts/src/*.sh`, not `engine.sh`. The rules by which the migrate step and the closed-lane step skip a cached lane are in `scripts/src/common.sh` (`MIGRATE_JQ`), so a change to them builds every closed lane again.
+- The stats window moved to the next hour or day, and the lane has history in the old window or the new window.
+
+A lane-scoped tick (`--lane`) and a full tick both use the cache. The migrate step and the closed-lane step skip a cached lane too. In a lane folder with 247 closed lanes, a lane-scoped tick takes about 3 s on a local disk (before: about 11 s). Its view part takes about 2.5 s (before: about 10 s). A closed lane keeps the decisions and action items of its last build.
+
 Every lock folder holds the pid of its owner and the identity of that process (`ident`: the boot id and start time from `/proc`, else `ps -o lstart=`). A live process that reuses the pid of a dead owner does not hold the lock. One rule removes a stale lock (`lock_reap`, `src/lockid.sh`), with one remover at a time. The maximum age of a live coalesce holder counts by its own run time (`ps -o etime=`), so a jump of the wall clock after a sleep does not take its lock.
 
 The engine writes `view.json`. The readers (`status.sh`, the panel, `resume.sh`) read it. `engine.sh replaces` the scripts that an orchestrator kept outside the repository to land, bump, merge or loop over lanes. You need none of them.
 
 Old plugin versions are sunset: update every client. Auto-update updates all four: Claude Code, Herdr, Codex and OpenCode. `engine.sh migrate` converts each old lane file one time.
+
+## Tick timings
+
+Each tick run appends one JSON line to `<lane folder>/ticktime.jsonl` (`scripts/src/ticktime.sh`). The line holds:
+
+- `total_ms`, `wait_ms` (the wait for the tick lock), `scope` (`full` or `lane`), `lane` and `event`.
+- `phases`: the ms of each step: `sweep` (the temporary-file sweep, the skip check and the read of the closed-lane cache), `migrate`, `resources`, `monitors`, `gh_cache`, `own_pr`, `build`, `lanes`, `closed`, `closed_keep`, `spaces`, `streams`, `land`, `rebuild`, `view`, `recorded` and `notify`.
+- `lanes`: each open lane's step, with its ms and `skip` (the last run's lines printed again).
+- `calls`: each external tool (`git`, `yq`, `jq`, `gh`, `herdr`, and the plugin's own scripts as `bash:<name>`), with its call count and ms. Empty unless call timing is on.
+- `top`: the 15 heaviest pairs of a phase or lane and a tool. Empty unless call timing is on.
+
+The file keeps its last 500 lines. `HERDR_GRAPH_TICKTIME` sets what is timed:
+
+- `1` (the default): the phases and the lane steps. A clock read costs no process (`EPOCHREALTIME`), so this costs almost nothing.
+- `calls`: also each external call. The tools become shell functions, so each call costs one more fork of the engine process and one appended line, about 6% of a tick. Use it to investigate, then turn it back.
+- `0`: nothing.
+
+Bash 3.2 has no `EPOCHREALTIME`: there the phases count whole seconds and the calls are never timed.
+
+The lane steps keep time for the steps after them (closed lanes, spaces, streams, land, the second build, `view.json` and the events). A run starts no more lane steps when the time it used plus the least time those steps took in the last 3 full runs (at most half the budget) reaches the tick budget (60 s), so the tick lock ends within the budget. The lanes left go to the next run (`WAIT <lane> tick budget of 60s spent`).
+
+A tick also starts fewer processes per lane. `ready.sh` runs only for a lane with a node that can start (a waiting node whose needs are done or skipped, a node with an input, or a poster). `prune.sh` runs only for a lane that owns a live agent that is idle or done, and not again while its inputs (the lane file, its agents' live states, the session file) are what they were at its last run that pruned nothing (at most `HERDR_GRAPH_TICK_SKIP_MAX` seconds, 300). The watchdog of a lane step stops without `pgrep`. The call watch writes `calls/<agent>.json` only on a change, so the next tick can still skip unchanged lanes.
+
+`engine.sh ticktime [--repo DIR] [--last N] [--json]` prints a summary of the last N runs (100): the total (p50, p90, max), each phase, each tool, the heaviest pairs and each lane. `graph: health` gives the last run (`tick_ms`, `tick_phases`, `tick_slowest`) to the `plugin-health` monitor, which charts it in the data pane.
 
 ## Phase goals
 

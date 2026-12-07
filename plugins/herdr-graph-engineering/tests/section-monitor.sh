@@ -48,6 +48,8 @@ check "the role reads only through monitor.sh probe" "Every read runs through \`
 check "the role never works around a refusal" "Never work around a refusal" "$M_ROLE"
 check "the role proposes actions with tiers" "--tier safe|user --confidence low|medium|high" "$M_ROLE"
 check "the role reads the orchestrator's messages and tests the action" "test at this check whether the action worked" "$M_ROLE"
+check "the role's check log line is a summary, never only see report" 'check <n>: <ok|warn|fail>, <the key numbers with their units>, <k> new findings`, then `; F<n> <symptom>`' "$M_ROLE"
+check "the role's check log line ends with its report path for the [report] button" '` · report: <the full path of {output_path}>`' "$M_ROLE"
 M_ORCH="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the orchestrator alone decides what reaches the user" "you alone decide whether it reaches the user" "$M_ORCH"
 check "the orchestrator routes each finding" "monitor.sh finding route --monitor M --id F --to act|user|dismiss" "$M_ORCH"
@@ -536,6 +538,23 @@ check "its findings count" "1" "$(jq -r '.[] | select(.lane == "mst") | .monitor
 check_eq "the view's two counts agree" "1 1" "$(jq -r '.[] | select(.lane == "mst") | "\(.monitor.findings_open) \(.monitor.open_findings)"' "$M_DIR/view.json")"
 check "a time until has its end" "2999-01-01T00:00:00Z" "$(jq -r '.[] | select(.lane == "mtt") | .monitor.until.ends_at' "$M_DIR/view.json")"
 check_rc "and the seconds left" 1 "$(jq -r '.[] | select(.lane == "mtt") | if .monitor.until.left_s > 0 then 1 else 0 end' "$M_DIR/view.json")"
+# the file a monitor is based on (src/view.sh monitor_source), for the panel's "from:" line: its recorded
+# source input; else, for a lane started before that input, a preset by its lane name; else the pattern
+printf 'name: x\n' >"$M_TMP/my-preset.yaml"
+ms lane new --repo "$M_REPO" --lane msrc --pattern monitor --idea x --owner graph --input targets="mt1" --input source="$M_TMP/my-preset.yaml" >/dev/null 2>&1
+ms lane new --repo "$M_REPO" --lane monitor-plugin-perf-2 --pattern monitor --idea x --owner graph --input targets="mt1" >/dev/null 2>&1
+ms engine tick --repo "$M_REPO" --wait >/dev/null 2>&1
+check_eq "a recorded source is the monitor's from" "$M_TMP/my-preset.yaml" "$(jq -r '.[] | select(.lane == "msrc") | .monitor.source' "$M_DIR/view.json")"
+check_eq "no source recorded: the preset of its lane name (a -N suffix dropped)" "$(cd "$PLUGIN/../monitors-extended/presets" && pwd -P)/plugin-perf.yaml" "$(jq -r '.[] | select(.lane == "monitor-plugin-perf-2") | .monitor.source' "$M_DIR/view.json")"
+check_eq "no source and no preset: the plugin's monitor pattern" "$(cd "$PLUGIN/patterns" && pwd -P)/monitor.yaml" "$(jq -r '.[] | select(.lane == "mtt") | .monitor.source' "$M_DIR/view.json")"
+# on WSL, the Windows form too (wslpath -w); a stub stands in for wslpath
+mkdir -p "$M_TMP/wsl"
+cat >"$M_TMP/wsl/wslpath" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = -w ] && printf 'F:%s\n' "${2//\//\\}"
+EOF
+chmod +x "$M_TMP/wsl/wslpath"
+check_eq "win_path: on WSL the Windows form" 'F:\a\b.yaml' "$(env WSL_DISTRO_NAME=x PATH="$M_TMP/wsl:$PATH" bash -c '. "$1"; win_path /a/b.yaml' _ "$PLUGIN/scripts/src/view.sh")"
 M_OUT="$(ms status --text --cached --repo "$M_REPO" 2>&1)"
 check "the text status has a MONITORING block" "MONITORING (" "$M_OUT"
 check "a monitor row says what it watches" "watching: mt1" "$M_OUT"

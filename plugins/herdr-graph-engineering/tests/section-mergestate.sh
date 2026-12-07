@@ -106,7 +106,14 @@ vlane va 10 a.sh minor
 vlane vc 11 code.sh minor
 vlane vb 12 code.sh patch
 mpr vb 12 OPEN
+vbstate="$(yq -r .state "$M_REPO/.git/herdr-graph/vb.yaml")"
+# another tick holds the lock (a busy timer): merge.sh's own merge still moves the lane at once
+mkdir "$M_REPO/.git/herdr-graph/.tick" && printf '%s\n' "$$" >"$M_REPO/.git/herdr-graph/.tick/pid"
 check "lane B merges with its own bump" "MERGED vb" "$(vid ms merge run --repo "$M_REPO" --lane vb --session graph 2>&1)"
+check "the lane is merged in the same call, with no tick" "merged" "$(yq -r .state "$M_REPO/.git/herdr-graph/vb.yaml")"
+check "its history has the move" "state $vbstate -> merged: PR #12 merged" "$(yq -r '.history[]' "$M_REPO/.git/herdr-graph/vb.yaml")"
+check "the view shows it at once" "merged" "$(jq -r '.[] | select(.lane == "vb") | .state' "$M_REPO/.git/herdr-graph/view.json")"
+rm -rf "${M_REPO:?}/.git/herdr-graph/.tick"
 vgit merge -q --squash feat/vb && vgit commit -q -m "fix: vb" && vgit push -q origin main
 check "A is above main, and still conflicts with it" "0.4.0 0.3.1" "$(vver feat/va) $(vver main)"
 mpr va 10 OPEN; vconflict

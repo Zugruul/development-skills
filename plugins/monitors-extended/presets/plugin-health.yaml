@@ -10,6 +10,7 @@ options:
   - {key: cpus, default: auto, type: int, help: load bar; auto is the CPU count}
   - {key: ticks_max, default: "3", type: int, help: top-level ticks of this repository and the engine loop at once}
   - {key: lock_max_s, default: "120", type: int, help: longest tick lock hold in seconds}
+  - {key: tick_max_ms, default: "20000", type: int, help: longest tick run in ms}
   - {key: load_checks, default: "3", type: int, help: checks in a row above cpus before a finding}
   - {key: panel_rss_mb, default: "500", type: mb, help: graph panel memory bar}
   - {key: panel_rise_mb, default: "50", type: mb, help: re-raise bar for panel memory}
@@ -35,6 +36,16 @@ probes:
     read: "graph: health"
     parse: "jq:.lock_age_s // 0"
     test: "<= {lock_max_s}"
+    stage: engine
+  # the last tick run's timings (ticktime.jsonl): its total and each phase in ms
+  - name: tick-time
+    read: "graph: health"
+    parse: "jq:.tick_ms // 0"
+    test: "<= {tick_max_ms}"
+    stage: engine
+  - name: tick-phases
+    read: "graph: health"
+    parse: "jq:.tick_phases // {}"
     stage: engine
   - name: view-age
     read: "graph: health"
@@ -70,6 +81,7 @@ checks: |
   - engine-loops must be 1. engine-loop-lines: fold a child line (same args, its ppid a listed pid) into its parent, then check the script path of each top-level loop; a loop that runs from a lane worktree is a finding.
   - engine-ticks: top-level ticks of this repository and of the engine loop (a tick with no --repo), at most {ticks_max}.
   - tick-lock: the lock age in s (0 when free), at most {lock_max_s}.
+  - tick-time: the last tick run's total in ms, at most {tick_max_ms}. tick-phases: that run's phases in ms; name the slowest phase in a finding.
   - view-age: the view age in s (null when there is no view yet); older than {no_tick_min} min while lanes are open is a finding.
   - load1 below {cpus}; a finding only after {load_checks} checks in a row above it while fewer than 2 gates run.
   - orphans: engine and gate processes whose parent is no process of this user (the parent is gone, so init or a reaper took the process), other than the loop and top-level ticks. An engine command that an agent shell or a script runs (close, loop --ensure, why, start, release) has a live parent and is not listed. A line is an orphan only when the same pid is listed at two checks in a row: raise the finding then, never at the first check.
@@ -80,6 +92,7 @@ findings: |
   - The engine loop count is not 1, or a loop runs from a lane worktree (tier user).
   - More than {ticks_max} top-level ticks of this repository and the engine loop at once (tier safe).
   - The tick lock is held past {lock_max_s} s (tier safe; confidence low when it ended by itself).
+  - The last tick run took more than {tick_max_ms} ms; name its slowest phase from tick-phases and `engine.sh ticktime` (tier safe).
   - Load above {cpus} for {load_checks} checks in a row while fewer than 2 gates run (tier user).
   - Graph panel memory above {panel_rss_mb} MB; raise it again only past the last raised value plus {panel_rise_mb} MB (tier user).
   - The graph panel crashed: a new panel-crash entry; put the entry whole in the finding, its header and its stack or stderr (tier user).
@@ -89,5 +102,7 @@ streams:
   - {id: load, kind: line, title: Load and CPUs, unit: load, from: load1 and cpus as two series}
   - {id: engine-procs, kind: line, title: Engine processes, unit: procs, from: engine-loops and engine-ticks as two series}
   - {id: tick-lock, kind: gauge, title: Tick lock hold, unit: s, from: tick-lock age; 0 when free}
+  - {id: tick-time, kind: line, title: Tick run time, unit: ms, from: tick-time as one series}
+  - {id: tick-phases, kind: bar, title: Tick phases (last run), unit: ms, from: tick-phases as one bar per phase}
   - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding}
 approvals: []

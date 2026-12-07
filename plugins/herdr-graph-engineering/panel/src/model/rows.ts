@@ -5,9 +5,11 @@
 import {chainText, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap, type PrTone} from './derive.js';
 import {CHOICES_LEFT, optionLines} from './approval.js';
 import {laneReason, openRequests, refKey, requestLine, type RequestRef} from './requests.js';
-import {monitorHead, monitorSummary} from './monitor.js';
+import {monitorHead, monitorSummary, sourceLines} from './monitor.js';
 import {errorText, ingestHead, ingestOrder, ingestSummary, scopeText} from './ingest.js';
 import {keepSeen} from './closed-message.js';
+import {clockText, laneOverDay} from './stats.js';
+import {waitingText} from './flow.js';
 import type {Lane, RepoFacts, Section, ViewSnapshot} from './types.js';
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
@@ -164,6 +166,19 @@ export function groupButtons(row: Extract<Row, {kind: 'header'}>, width: number)
   });
 }
 
+/** The selected note's button at the right end of its line, and the same button armed (red: a click deletes). */
+export const NOTE_DELETE = '[delete]';
+export const NOTE_CONFIRM = '[confirm deletion?]';
+/** The columns of a selected note's [delete] (or, armed, [confirm deletion?]): right-aligned at `width`. */
+export function noteButton(armed: boolean, width: number): {readonly text: string; readonly from: number; readonly to: number} {
+  const text = armed ? NOTE_CONFIRM : NOTE_DELETE;
+  return {text, from: Math.max(0, width - text.length), to: width};
+}
+/** A note's line left of its button: "› ▸ name (2)". */
+export function noteText(row: Extract<Row, {kind: 'note'}>, selected: boolean): string {
+  return `${selected ? '›' : ' '} ${row.folded ? '▸' : '▾'} ${row.name} (${row.count})`;
+}
+
 /** Lanes of a section start folded: DONE and CLOSED, MONITORING (one line per monitor) and INGESTION. */
 export function defaultFolded(section: Section): boolean {
   return section === 'closed' || section === 'done' || section === 'monitoring' || section === 'ingestion';
@@ -191,7 +206,7 @@ export type Row =
   | {readonly kind: 'question'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean; readonly ref?: RequestRef}
   | {readonly kind: 'attention'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
   | {readonly kind: 'pr'; readonly id: string; readonly key: string; readonly label: string; readonly tone: PrTone; readonly url: string}
-  | {readonly kind: 'last'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
+  | {readonly kind: 'last'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean; readonly open?: string}
   /** buttons (CLOSED): the CLOSED buttons sit right-aligned on this line (closedButtonParts); remove: a CLOSED lane is in view. */
   | {readonly kind: 'more'; readonly id: string; readonly hidden: number; readonly buttons?: {readonly remove: boolean}}
   /** The CLOSED buttons on a line of their own, right-aligned, at the bottom of the section: all lanes
@@ -200,6 +215,12 @@ export type Row =
   /** The column titles under the MONITORING or INGESTION header (model/monitor.ts monitorHead,
    * model/ingest.ts ingestHead), and a source group's label in INGESTION ("  github (2)"). */
   | {readonly kind: 'cols'; readonly id: string; readonly text: string}
+  /** The NOTES header: the last group, after CLOSED (the user's notes, session.sh idea). */
+  | {readonly kind: 'noteshead'; readonly id: string; readonly count: number}
+  /** One note of the user's, folded by default (flipped: unfolded); the selected one shows [delete]. */
+  | {readonly kind: 'note'; readonly id: string; readonly session: string; readonly name: string; readonly folded: boolean; readonly count: number}
+  /** A line of an unfolded note's entry ("  10:00 text", wrapped). */
+  | {readonly kind: 'notetext'; readonly id: string; readonly text: string}
   | {readonly kind: 'gap'; readonly id: string};
 
 export interface RowOptions {
@@ -219,7 +240,7 @@ const INDENT = 4;
 
 /** Whether a row is a place the cursor can stop on. */
 export function isSelectable(r: Row): boolean {
-  return r.kind === 'title' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
+  return r.kind === 'title' || r.kind === 'note' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
 }
 
 /** The lane key a row belongs to, or null for headers and gaps. */
@@ -261,9 +282,10 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     return rows;
   }
   if (folded) return rows;
-  // a monitor in its group (one line, model/monitor.ts): unfolded, what it watches and its last line
+  // a monitor in its group (one line, model/monitor.ts): unfolded, what it watches, the file it is based on (a file link) and its last line
   if (l.section === 'monitoring' && l.monitor) {
     rows.push({kind: 'last', id: `L${key}${ID_SEP}watch`, key, text: fit(`└ watching: ${l.monitor.targets}`, w), first: true});
+    sourceLines(l.monitor).forEach((s, i) => rows.push({kind: 'last', id: `L${key}${ID_SEP}from${i ? `:${i}` : ''}`, key, text: fit(`${i ? ' ' : '└'} ${s.label}: ${s.path}`, w), first: true, ...(s.open ? {open: s.open} : {})}));
     const recent = l.recent.at(-1);
     if (recent) rows.push({kind: 'last', id: `L${key}${ID_SEP}last`, key, text: fit(`└ last: ${splitRecent(recent).text}`, w), first: true});
     for (const r of openRequests(l)) {
@@ -286,6 +308,9 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   if (l.ingest_from) wrapped('last', `L${key}${ID_SEP}from`, `⇠ from ${l.ingest_from.lane} · ${l.ingest_from.id}`);
   const worker = nowText(l);
   if (worker) wrapped('last', `L${key}${ID_SEP}now`, worker);
+  // a LANDABLE lane: why it has not merged yet, one line cut to the width (the engine's next step)
+  const waiting = waitingText(l);
+  if (waiting) rows.push({kind: 'last', id: `L${key}${ID_SEP}waiting`, key, text: fit(waiting, w), first: true});
   // every open request (model/requests.ts) on its own rows, with its identity: under NEEDS YOU a
   // title with [start] (and [x] where a command removes it), then its first line; elsewhere the line
   for (const r of openRequests(l)) {
@@ -316,8 +341,8 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   }
   const last = l.recent.at(-1);
   if (last && l.section !== 'closed') {
-    const {time, text} = splitRecent(last);
-    wrapped('last', `L${key}${ID_SEP}last`, `last ${time}: ${text}`);
+    const {iso, text} = splitRecent(last);
+    wrapped('last', `L${key}${ID_SEP}last`, `last ${iso ? clockText(iso, laneOverDay(l, now)) : ''}: ${text}`);
   }
   return rows;
 }
@@ -393,6 +418,27 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     const onMore = hidden > 0 && 1 + moreText(hidden).length + 1 + closedButtonsWidth(remove) <= opt.width;
     if (hidden > 0) rows.push({kind: 'more', id: 'more-closed', hidden, ...(onMore ? {buttons: {remove}} : {})});
     if (!onMore) rows.push({kind: 'closedbar', id: 'closed-bar', remove});
+  }
+  rows.push(...noteRows(snap, opt, rows.length > 0));
+  return rows;
+}
+
+/** The NOTES group, last: its header, then one folded line per note; an unfolded note adds its entries. */
+function noteRows(snap: ViewSnapshot, opt: RowOptions, gap: boolean): Row[] {
+  const f = opt.filter.toLowerCase();
+  const notes = (snap.notes ?? []).filter((n) => !f || n.name.toLowerCase().includes(f));
+  if (!notes.length) return [];
+  const rows: Row[] = [...(gap ? [{kind: 'gap' as const, id: 'gap-notes'}] : []), {kind: 'noteshead', id: 'Hnotes', count: notes.length}];
+  for (const n of notes) {
+    const id = `N${n.session}${ID_SEP}${n.name}`;
+    const folded = !opt.flipped.has(id);
+    rows.push({kind: 'note', id, session: n.session, name: n.name, folded, count: n.entries.length});
+    if (folded) continue;
+    n.entries.forEach((e, i) => {
+      const time = e.at.length >= 16 ? `${e.at.slice(0, 10)} ${e.at.slice(11, 16)}` : e.at;
+      wrap(`${time ? `${time} ` : ''}${e.text}`, Math.max(10, opt.width - 6))
+        .forEach((text, j) => rows.push({kind: 'notetext', id: `${id}${ID_SEP}${i}${j ? `:${j}` : ''}`, text: j ? `  ${text}` : text}));
+    });
   }
   return rows;
 }
