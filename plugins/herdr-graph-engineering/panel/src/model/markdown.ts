@@ -44,7 +44,12 @@ const INLINE = new RegExp([
   /(?<![\w*])\*(?=\S)(.+?)(?<=\S)\*(?![\w*])/.source, // 9: italic
   /(?<![\w_])_(?=\S)(.+?)(?<=\S)_(?![\w_])/.source, // 10: italic
   /(?<![\w.~/:-])((?:~\/|\/)[\p{L}\p{M}\p{N}_.~@+-]+(?:\/[\p{L}\p{M}\p{N}_.~@+-]+)+)/u.source, // 11: an absolute path
+  /(?<![\w.~/:-])(w[A-Za-z0-9]+:p\d+)(?![\w:])/.source, // 12: a Herdr pane id (w1:p2, wKH:p2)
 ].join('|'), 'gu');
+
+/** The link a pane's [go to] button opens: the opener focuses that pane (effects.ts). */
+export const PANE_LINK = 'herdr-pane:';
+const isPane = (s: string): boolean => /^w[A-Za-z0-9]+:p\d+$/.test(s);
 
 const trimPath = (p: string): string => p.replace(/[.,;:]+$/, '');
 const isUrl = (s: string): boolean => /^(?:https?|file):\/\//i.test(s);
@@ -71,6 +76,7 @@ function inline(src: string, base: Style, dir: string): Seg[] {
     if (m[2] !== undefined) {
       const code = m[2].trim();
       plain(code, {...base, color: 'amber'}, isUrl(code) ? code : isPath(code) ? trimPath(code) : undefined);
+      if (isPane(code)) plain(' [go to]', {...base, color: 'blue'}, PANE_LINK + code);
     } else if (m[3] !== undefined || m[4] !== undefined) {
       out.push(...inline(m[3] ?? m[4] ?? '', {...base, bold: true}, dir));
     } else if (m[5] !== undefined) {
@@ -86,6 +92,10 @@ function inline(src: string, base: Style, dir: string): Seg[] {
       const p = trimPath(m[11]);
       plain(p, {...base, color: 'blue'}, p);
       plain(m[11].slice(p.length));
+    } else if (m[12] !== undefined) {
+      // a pane mentioned in the text: its id, then a [go to] button that focuses it
+      plain(m[12]);
+      plain(' [go to]', {...base, color: 'blue'}, PANE_LINK + m[12]);
     }
   }
   plain(src.slice(at));

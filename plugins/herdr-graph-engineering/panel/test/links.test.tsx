@@ -74,6 +74,14 @@ test('a wrapped path is one link: each piece opens the whole path, and both show
   app.unmount();
 });
 
+test('a pane mentioned in text gets a [go to] button that opens herdr-pane:<id>', () => {
+  const segs = linkSegs('asked in wKH:p2, see `w1:p3`; not wKH:p2x or a/w1:p2');
+  assert.deepEqual(segs.filter((s) => s.open).map((s) => [s.text, s.open]), [[' [go to]', 'herdr-pane:wKH:p2'], [' [go to]', 'herdr-pane:w1:p3']]);
+  assert.match(segs.map((s) => s.text).join(''), /asked in wKH:p2 \[go to\], see w1:p3 \[go to\];/);
+  const md = renderMarkdown('The impl agent waits in wKH:p2.', 80, {dir: '/work'}).lines.flat();
+  assert.deepEqual(md.filter((s) => s.open).map((s) => s.open), ['herdr-pane:wKH:p2']);
+});
+
 test('each link kind carries its target: markdown link, bare URL, absolute path, history line, node report', () => {
   const md = renderMarkdown('See [the PR](https://github.com/o/r/pull/9), https://x.org/a and /work/notes/log.md.', 80, {dir: '/work'}).lines.flat();
   assert.deepEqual([...new Set(md.filter((s) => s.open).map((s) => s.open))], [URL, 'https://x.org/a', '/work/notes/log.md']);
