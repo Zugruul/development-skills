@@ -21,8 +21,9 @@
 #       user's word (engine.sh done --yes), then its agents are released (dispose.sh --yes); an agent
 #       that is busy stays, said. The skill's off.
 #   session-monitor.sh sync --repo DIR        the watched set of each open session monitor of DIR:
-#       every open lane but done and monitor lanes, plus the health target; replaced only when it
-#       changed (SYNCED). The engine's tick runs it for a repository with a session monitor.
+#       every open lane but done and monitor lanes, plus the health target (it runs the copy herdr
+#       serves now, when there is one); replaced only when it changed (SYNCED). The engine's tick
+#       runs it for a repository with a session monitor.
 #   session-monitor.sh health [--repo DIR]    read-only host health: engine loop count (exactly 1),
 #       the tick lock's age (warning past HERDR_GRAPH_SM_LOCK_MAX s, 600), the load, the memory of
 #       the engine's processes, main's last CI run (gh run list; unknown without gh). First line:
@@ -86,11 +87,32 @@ found_lane() {
     st="${rest%%$'\t'*}" m="${rest#*$'\t'}"
 }
 
+# installed_script: the session-monitor.sh of the copy of this plugin that herdr serves now (its
+# plugin_root in herdr plugin list), or nothing (no herdr, not installed: a checkout-only setup).
+# Herdr keeps old copies after an update, and the read-only probe guard trusts only the current one.
+# Sets INSTALLED_SCRIPT, asked once per run: call it in the shell that reads it (a command
+# substitution keeps nothing).
+INSTALLED_SCRIPT="" INSTALLED_ASKED=0
+installed_script() {
+    local id root
+    if [ "$INSTALLED_ASKED" -eq 0 ]; then
+        INSTALLED_ASKED=1
+        id="$(sed -n 's/^id *= *"\(.*\)"/\1/p' "$HERE/../herdr-plugin.toml" 2>/dev/null | head -1)"
+        if [ -n "$id" ]; then
+            root="$(hx plugin list --json 2>/dev/null | jq -r --arg i "$id" '[.result.plugins[]? | select(.plugin_id == $i)][0].plugin_root // ""' 2>/dev/null)"
+            [ -z "$root" ] || [ ! -f "$root/scripts/session-monitor.sh" ] || INSTALLED_SCRIPT="$root/scripts/session-monitor.sh"
+        fi
+    fi
+    return 0
+}
+
 # targets_for REPO [SCRIPT]: every open lane of REPO but done lanes and monitor lanes, then the
 # health target (a cmd target ends only by time, so the monitor never finishes by itself) that runs
-# SCRIPT (default: this copy's session-monitor.sh)
+# SCRIPT (default: the installed copy's session-monitor.sh, else this copy's)
 targets_for() {
-    local r="$1" s="${2:-$HERE/session-monitor.sh}" d f lanes
+    local r="$1" s="${2:-}" d f lanes
+    [ -n "$s" ] || { installed_script; s="$INSTALLED_SCRIPT"; }
+    [ -n "$s" ] || s="$HERE/session-monitor.sh"
     d="$(lane_dir "$r")"
     lanes="$(for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
@@ -102,10 +124,14 @@ targets_for() {
 sync_one() { # repo monitor-lane
     local r="$1" m="$2" want have s
     have="$(yq -r '.inputs.targets // ""' "$(lane_dir "$r")/$m.yaml" 2>/dev/null)"
-    # one stable command path: the health target keeps the session-monitor.sh it already runs while
-    # that file exists, so two copies of the plugin (the installed one, a checkout) never flip it
-    s="$(sed -n 's/.*cmd: bash "\([^"]*\/session-monitor\.sh\)" health --repo .*/\1/p' <<<"$have")"
-    [ -n "$s" ] && [ -f "$s" ] || s=""
+    # one stable command path: the current installed copy's session-monitor.sh (the one the probe
+    # guard trusts) when herdr serves one, whichever copy runs this; else the one the health target
+    # already runs while that file exists, so two copies of the plugin never flip it
+    installed_script; s="$INSTALLED_SCRIPT"
+    if [ -z "$s" ]; then
+        s="$(sed -n 's/.*cmd: bash "\([^"]*\/session-monitor\.sh\)" health --repo .*/\1/p' <<<"$have")"
+        [ -n "$s" ] && [ -f "$s" ] || s=""
+    fi
     want="$(targets_for "$r" "$s")"
     [ "$want" != "$have" ] || return 0
     bash "$HERE/lane.sh" set --repo "$r" --lane "$m" --key targets --value "$want" >/dev/null || return 1
