@@ -147,8 +147,9 @@
 #                                                 --release [--error T]: back to waiting;
 #                                                 --release --wait-reason T: back to waiting, T kept as the
 #                                                 node's .wait (one history line per new reason)
-#                                                 [--trust AGENT --pane P]: its new agent waits on the folder
-#                                                 trust dialog; kept as .trust, reused by the next start
+#                                                 [--trust AGENT --pane P [--need ID]]: its new agent waits on the folder
+#                                                 trust dialog; kept as .trust (with the id of its NEEDS YOU
+#                                                 item), reused by the next start, which removes that item
 #   lane.sh close --lane L [--permission TEXT]    move the file to closed/. Only inside engine.sh close (its mark
 #                                                 HERDR_GRAPH_ENGINE_CLOSE=1), which checks the permission and reads
 #                                                 the PR again; refused (exit 6) otherwise. Only a
@@ -263,7 +264,7 @@ USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
+repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile=""
 review="" urls="[]"
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
@@ -294,6 +295,7 @@ while [ $# -gt 0 ]; do
         --release) crelease=1; shift ;;
         --wait-reason) need_value "$1" $#; creason="$2"; shift 2 ;;
         --trust) need_value "$1" $#; ctrust="$2"; shift 2 ;;
+        --need) need_value "$1" $#; cneed="$2"; shift 2 ;;
         --error) need_value "$1" $#; cerror="$2"; shift 2 ;;
         --branch) need_value "$1" $#; branch="$2"; shift 2 ;;
         --workspace) need_value "$1" $#; workspace="$2"; shift 2 ;;
@@ -1633,7 +1635,7 @@ claim)
     # the one claim both starters honour (engine.sh start, from the tick or the chat): a waiting
     # node becomes starting, in one locked update; any other status is refused
     need_lane
-    [ -n "$node" ] || usage "lane.sh claim --lane L --node N [--pid P] | --release [--error T | --wait-reason T [--trust AGENT --pane P]]"
+    [ -n "$node" ] || usage "lane.sh claim --lane L --node N [--pid P] | --release [--error T | --wait-reason T [--trust AGENT --pane P [--need ID]]]"
     yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
     if [ "$crelease" -eq 1 ] && [ -n "$creason" ] && [ -z "$cerror" ]; then
         # back to waiting with why (engine.sh why, the panel): the same reason again writes no
@@ -1642,8 +1644,8 @@ claim)
         lock "$repo"
         # --trust AGENT --pane P: the agent the start made waits on its client's folder trust dialog; the
         # node keeps it (.trust), and its next start reuses that agent once it is past the dialog
-        out="$(read_json "$file" | jq -c --arg n "$node" --arg why "$creason" --arg now "$(now)" --arg tr "$ctrust" --arg tp "$pane" '
-            (if $tr != "" and (.nodes[$n].status // "") == "starting" then .nodes[$n].trust = {agent: $tr, pane: $tp, at: $now} else . end)
+        out="$(read_json "$file" | jq -c --arg n "$node" --arg why "$creason" --arg now "$(now)" --arg tr "$ctrust" --arg tp "$pane" --arg nd "$cneed" '
+            (if $tr != "" and (.nodes[$n].status // "") == "starting" then .nodes[$n].trust = ({agent: $tr, pane: $tp, at: $now} + (if $nd != "" then {need: $nd} else {} end)) else . end)
             | if (.nodes[$n].status // "") != "starting" then .
             elif (.nodes[$n].wait // "") == $why then
                 .nodes[$n] |= (.status = "waiting" | del(.claim))

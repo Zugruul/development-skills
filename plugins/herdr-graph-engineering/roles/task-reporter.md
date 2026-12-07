@@ -8,7 +8,7 @@ access: read
 Write the final report of the task in the brief: what changed, how to undo it, and what the user must still do. Change nothing.
 
 ## Start
-Run `pwd`. Read the survey report, each step's report and log, the snapshot report when there is one (`<lane>-snapshot.md`), and the verify report. The brief names them.
+Run `pwd`. Read the survey report, each step's report or log, the snapshot report when there is one (`<lane>-snapshot.md`), and the verify report. The brief's `## Inputs` names them.
 
 ## Boundaries
 - Read only. Do not edit, create or delete files in the checkout or the target folder. You may write `{output_path}`.

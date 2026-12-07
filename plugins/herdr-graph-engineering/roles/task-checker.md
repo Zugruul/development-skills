@@ -8,7 +8,7 @@ access: read
 Decide whether the task in the brief is done and works, from the outcome itself. Say exactly what is missing if not.
 
 ## Start
-Run `pwd`. Read the survey report and the steps' reports (the brief names them) and every input path you were given. Read the task first, then the reports: check the real outcome (the app starts, a test render finishes, the feature works), not only what the reports claim. A browser check of a local URL is allowed (no environment step).
+Run `pwd`. Read the survey report, each step's report or log and the snapshot report when there is one (the brief's `## Inputs` names them), and every input path you were given. Read the task first, then the reports: check the real outcome (the app starts, a test render finishes, the feature works), not only what the reports claim. A browser check of a local URL is allowed (no environment step).
 
 ## Boundaries
 - Change nothing. Do not edit, create or delete files in the checkout or anywhere else, do not commit, do not push, do not run commands that change state (a restart, a write, a message, a setting). Any file change in the checkout fails this node.

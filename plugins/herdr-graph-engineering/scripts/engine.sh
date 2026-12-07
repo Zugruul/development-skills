@@ -2435,8 +2435,34 @@ loop() {
 # brief_inputs REPO LANE NODE LANE-JSON: an "## Inputs" section naming the file of each node this
 # node needs: the need's recorded ref when it is a file, else its newest report in the lane's
 # reports folder. A review of a plan reads the plan, and never searches the checkout for it.
+# A task lane's verify (task-checker) and report (task-reporter) also get every earlier node: the
+# survey, each written step (an agent step's report, a command step's newest gate log) and the
+# snapshot report (<lane>-snapshot.md).
 brief_inputs() {
-    local r="$1" n="$2" node="$3" lj="$4" need ref lines="" todo seen=" "
+    local r="$1" n="$2" node="$3" lj="$4" need ref lines="" todo seen=" " role k snap
+    role="$(jq -r --arg n "$node" '.graph[$n].agent // ""' <<<"$lj")"
+    case "$role" in
+        task-checker | task-reporter)
+            # a task lane's verify and report read the whole run: the survey, then every written
+            # step in graph order (an agent step's report, a command step's newest log), and the
+            # snapshot report; then their direct needs below (the report's verify)
+            for k in $(jq -r --arg n "$node" '. as $l | [.graph | keys_unsorted[]] as $o | ($o | index($n)) as $i
+                | $o[0:$i][] | select(. == "survey" or ($l.graph[.].written == true))' <<<"$lj"); do
+                ref=""
+                if [ "$(jq -r --arg k "$k" '.graph[$k].run // ""' <<<"$lj")" = command ]; then
+                    ref="$(jq -r '.log // ""' "$(gate_dir "$r" "$n")/$k.json" 2>/dev/null)"
+                    # else the newest run log (a run id starts with its epoch seconds)
+                    [ -f "$ref" ] || ref="$(find "$(gate_dir "$r" "$n")" -maxdepth 1 -type f -name "$k.*.log" 2>/dev/null | LC_ALL=C sort | tail -1)"
+                else
+                    ref="$(jq -r --arg d "$k" '.nodes[$d].ref // ""' <<<"$lj")"
+                    [ -f "$ref" ] || ref="$(find "$(lane_dir "$r")/reports" -maxdepth 1 -type f -name "$n-$k-*.md" ! -name '*.brief.md' 2>/dev/null | LC_ALL=C sort | tail -1)"
+                fi
+                [ -z "$ref" ] || { lines="$lines- $k: $ref"$'\n'; seen="$seen$k "; }
+            done
+            snap="$(lane_dir "$r")/reports/$n-snapshot.md"
+            [ ! -f "$snap" ] || lines="$lines- snapshot: $snap"$'\n'
+            ;;
+    esac
     todo="$(jq -r --arg n "$node" '.graph[$n].needs // [] | .[]' <<<"$lj")"
     # a need that is no agent node and gives no file (a pr node, a gate without a log): its own
     # needs stand in for it, so an assert after the pr node reads the implementer's report
@@ -2755,10 +2781,12 @@ start_node() {
             # the node keeps it and waits (not started), and the user gets one NEEDS YOU item with
             # the pane; the next start sends the brief once the agent is past the dialog
             lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" >/dev/null
-            bash "$HERE/session.sh" add --session "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" --list needs \
+            # the item's id is kept with the node (.trust.need): the start past the dialog removes it
+            local trneed
+            trneed="$(bash "$HERE/session.sh" add --session "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" --list needs \
                 --title "Trust the folder: $name" --lane "$n" --repo "$r" \
-                --text "Agent $name (lane $n, node $node) waits on its folder trust dialog in pane $pane. Answer the trust dialog in that pane; the engine sends the brief once the agent is past it." >/dev/null 2>&1 || true
-            lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --wait-reason "its agent $name waits on the folder trust dialog in pane $pane" --trust "$name" --pane "$pane" >/dev/null
+                --text "Agent $name (lane $n, node $node) waits on its folder trust dialog in pane $pane. Answer the trust dialog in that pane; the engine sends the brief once the agent is past it." 2>/dev/null | awk '/^ADDED/ {print $3}')" || true
+            lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --wait-reason "its agent $name waits on the folder trust dialog in pane $pane" --trust "$name" --pane "$pane" ${trneed:+--need "$trneed"} >/dev/null
             printf 'WAIT %s %s waits on the folder trust dialog in pane %s; next: the user answers it there (NEEDS YOU)\n' "$n" "$name" "$pane"
             return 0
         fi
@@ -2776,6 +2804,12 @@ start_node() {
     mkdir -p "$(lane_dir "$r")/reports"
     bf="$(lane_dir "$r")/reports/$n-$node-$(date -u +%Y%m%dT%H%M%S)"
     run="$(lane_sh node --repo "$r" --lane "$n" --node "$node" --status running --agent "$name" --tab "$tab" --kind "$kind" --output "$bf.md" 2>/dev/null | awk '/^RUN/ {print $2}')"
+    # the node runs, so its agent is past the folder trust dialog: that NEEDS YOU item is done (only
+    # that item, by its id: the lane's other needs stay)
+    local doneneed
+    doneneed="$(jq -r --arg n "$node" '.nodes[$n].trust.need // ""' <<<"$lj")"
+    [ -z "$run" ] || [ -z "$doneneed" ] || bash "$HERE/session.sh" del --session "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" \
+        --list needs --id "$doneneed" >/dev/null 2>&1 || true
     brief="$(resolve roles "$role" "$r" 2>/dev/null | cut -f1)"
     # {base}: the branch the lane's pull request goes into (else its definition's, else origin's
     # default, else main); {scratch}: a folder of this run outside every checkout
