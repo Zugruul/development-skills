@@ -33,7 +33,7 @@
 #       again flag goes to a waiting reader, else to a detached tick (status.sh and the timer alike).
 #       The lane steps keep time for the steps after them (closed lanes, view.json, land, the
 #       events): they stop when the time used plus the least time those steps took in the last 3
-#       full runs (ticktime.jsonl) reaches the budget, so the lock ends within it.
+#       full runs (ticktime.jsonl), at most half the budget, reaches the budget, so the lock ends within it.
 #       The budget covers the whole run across its repositories (a wait for a lock spends none):
 #       past it no repository step starts, and the repositories left go to one detached tick.
 #       A lane whose inputs did not change since its last full run (its lane file, the view, the
@@ -50,7 +50,8 @@
 #       command that asks for them: --act (the orchestrator's tick, resume.sh --fetch) and
 #       engine.sh facts --refresh. Any other tick (lane.sh, status.sh, the events) skips them.
 #       Each tick run appends its timings to <lane folder>/ticktime.jsonl (src/ticktime.sh):
-#       its total, its phases, each lane step and its external calls; HERDR_GRAPH_TICKTIME=0 turns it off.
+#       its total, its phases and each lane step; HERDR_GRAPH_TICKTIME=calls also times each
+#       external call (one more fork per call), 0 turns it off.
 #   engine.sh ticktime [--repo DIR]... [--last N] [--json]   where the last N tick runs (100) spent
 #       their time: per phase, per tool, per (phase or lane, tool) and per lane. Reads only.
 #   engine.sh merged --lane L [--repo DIR]   merge.sh, right after a merge it made: the lane moves
@@ -1655,7 +1656,8 @@ ticktime_report() {
 over_budget() { [ $((SECONDS - ${1:-${TICK_T0:-$SECONDS}})) -ge "$(tick_budget)" ]; }
 # tick_tail DIR: TICK_TAIL_MS, the least time the steps after the lanes (closed lanes, spaces, streams,
 # land, the second build, view.json, the events) took in the last 3 full runs of the folder
-# (ticktime.jsonl), else 0. The lane steps stop early by that much, so the lock ends within the budget
+# (ticktime.jsonl), else 0, and at most half the tick budget. The lane steps stop early by that much,
+# so the lock ends within the budget
 tick_tail() {
     TICK_TAIL_MS=0
     [ -s "$1/ticktime.jsonl" ] || return 0
@@ -1663,6 +1665,9 @@ tick_tail() {
         | [.closed, .closed_keep, .spaces, .streams, .land, .rebuild, .view, .recorded, .notify] | map(numbers) | add // 0] | .[-3:]
         | if length == 0 then 0 else min | floor end' 2>/dev/null)"
     case "$TICK_TAIL_MS" in '' | *[!0-9]*) TICK_TAIL_MS=0 ;; esac
+    # at most half the budget: a few slow tails never cut the first lane step to 5 s or hold every
+    # other lane back run after run
+    [ "$TICK_TAIL_MS" -le $(($(tick_budget) * 500)) ] || TICK_TAIL_MS=$(($(tick_budget) * 500))
 }
 # over_budget_tail: over_budget, with the time the steps after the lanes need (tick_tail) kept
 over_budget_tail() { [ $((SECONDS - ${TICK_T0:-$SECONDS} + (${TICK_TAIL_MS:-0} + 999) / 1000)) -ge "$(tick_budget)" ]; }
@@ -1863,7 +1868,7 @@ prune_step() {
         if [ "${SKIP_MAX:-0}" -gt 0 ] && [ -n "${SKIP_DIR:-}" ]; then
             key="$( { printf '%s\n%s\n%s\n' "$lj" "$live" "${HERDR_PANE_ID:-}"; cat "$(session_dir)/$sess.yaml" 2>/dev/null; } | cksum | tr ' ' .)"
             e="$SKIP_DIR/$n.prune" k="" t=""
-            { read -r k && read -r t; } <"$e" 2>/dev/null
+            { read -r k && read -r t; } 2>/dev/null <"$e"
             case "$t" in '' | *[!0-9]*) t=0 ;; esac
             [ "$k" != "$key" ] || [ $((SKIP_NOW - t)) -ge "$SKIP_MAX" ] || return 0
         fi

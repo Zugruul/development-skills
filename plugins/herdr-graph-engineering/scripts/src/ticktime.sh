@@ -8,17 +8,22 @@
 #   event           true for a detached tick that does not wait (HERDR_GRAPH_EVENT)
 #   wait_ms         the wait for the tick lock before this run (tick --wait), else 0
 #   total_ms        the run, from its start to view.json written and the events sent
-#   phases          {name: ms}: migrate, resources, monitors, gh_cache, own_pr, build, lanes,
-#                   closed, closed_keep, spaces, streams, land, rebuild, view, recorded, notify
+#   phases          {name: ms}: sweep (the temporary-file sweep, the skip check and the read of
+#                   the closed-lane cache), migrate, resources, monitors, gh_cache, own_pr, build,
+#                   lanes, closed, closed_keep, spaces, streams, land, rebuild, view, recorded, notify
 #   lanes           [{lane, ms, skip}]: each open lane's step (skip: its last run's lines again)
 #   calls           {tool: {n, ms}}: external calls (git, yq, jq, gh, herdr, the plugin's own
-#                   bash scripts as bash:<name>), with the time they took, the lane steps' own included
-#   top             the 15 heaviest (where, tool) pairs: where is a phase name or a lane name
+#                   bash scripts as bash:<name>), with the time they took, the lane steps' own
+#                   included; {} unless call timing is on (HERDR_GRAPH_TICKTIME=calls)
+#   top             the 15 heaviest (where, tool) pairs: where is a phase name or a lane name; [] the same way
 # The file keeps its last TT_KEEP lines (500). engine.sh ticktime prints a summary of it, and
 # graph: health (src/health.sh) gives the last run's numbers to the plugin-health monitor.
-# Cheap: a clock read is the shell's EPOCHREALTIME (bash 5); a call costs one appended line to a
-# temporary file. Bash 3.2 has no EPOCHREALTIME: phases then count whole seconds and calls are not
-# timed. HERDR_GRAPH_TICKTIME=0 turns it off.
+# HERDR_GRAPH_TICKTIME: 1 (the default) times the phases and the lane steps, with builtins only (a
+# clock read is the shell's EPOCHREALTIME, bash 5): no process, no file but the line. "calls" also
+# times each external call: the tools become shell functions, so each call costs one more fork of
+# the engine process and one appended line (about 6% of a tick); turn it on to investigate only.
+# 0 turns it all off. Bash 3.2 has no EPOCHREALTIME: phases then count whole seconds and calls are
+# never timed.
 
 TT_KEEP=500
 TT_ON=0 TT_RT=0 TT_T0=0 TT_LAST=0 TT_PH="" TT_LANES="" TT_CALLS="" TT_WHERE="" TT_WAIT=0 TT_MS=0
@@ -33,12 +38,15 @@ tt_ms() {
     fi
 }
 
-# tt_init: once per tick process. Wraps the external tools in functions that time each call.
+# tt_init: once per tick process. With HERDR_GRAPH_TICKTIME=calls it wraps the external tools in
+# functions that time each call (TT_CW=1).
+TT_CW=0
 tt_init() {
     [ "${HERDR_GRAPH_TICKTIME:-1}" != 0 ] || return 0
     TT_ON=1
     [ -z "${EPOCHREALTIME:-}" ] || TT_RT=1
-    [ "$TT_RT" -eq 1 ] || return 0
+    [ "$TT_RT" -eq 1 ] && [ "${HERDR_GRAPH_TICKTIME:-1}" = calls ] || return 0
+    TT_CW=1
     # the wrapped tools; hx is the plugin's one herdr call (src/herdr.sh)
     git() { tt_call git git "$@"; }
     yq() { tt_call yq yq "$@"; }
@@ -79,7 +87,7 @@ tt_start() {
     tt_ms
     TT_T0=$TT_MS TT_LAST=$TT_MS TT_PH="" TT_LANES="" TT_WHERE=tick
     TT_CALLS=""
-    [ "$TT_RT" -eq 0 ] || TT_CALLS="$(mktemp "$1/.tick-calls.XXXXXX" 2>/dev/null)" || TT_CALLS=""
+    [ "$TT_CW" -eq 0 ] || TT_CALLS="$(mktemp "$1/.tick-calls.XXXXXX" 2>/dev/null)" || TT_CALLS=""
     [ -z "$TT_CALLS" ] || tick_tmp "$TT_CALLS"
 }
 
