@@ -115,6 +115,7 @@ WORKING (1)
 - **NEEDS YOU**: a lane waits for your answer. Press `a` to answer.
 - **WORKING**: a lane runs. The chain shows each node: `✓` passed, `⟳` running, with its retry count.
 - Other sections: `PLANNING`, `QUEUED`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED`.
+- **NOTES**: the last group, after `CLOSED`. It shows your own notes (`/herdr-graph-engineering:note`), one line each, collapsed. Enter unfolds a note. The selected note shows `[delete]`. A click on it shows a red `[confirm deletion?]`, and a click on that deletes the note. Any other action cancels.
 
 Press `?` in the panel for every key. Full detail: [The Herdr panel](docs/panel.md) and [`panel/README.md`](panel/README.md).
 
@@ -146,6 +147,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | List a monitor's data streams | `bash scripts/monitor.sh streams --monitor <lane>` |
 | Feed work from a source as ongoing work runs out (an ingest lane) | `bash scripts/ingest.sh new --source <slug> --scope <scope> --command <adapter> --gate <approved gate>` ([Ingest lanes](references/ingest.md)) |
 | See an ingest lane's buffer, or start, skip, stop or close | `bash scripts/ingest.sh status\|items\|start\|skip\|stop\|close --lane <lane>`, or `/herdr-graph-engineering:ingest` |
+| Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |
 
 ## Stop the engine timer

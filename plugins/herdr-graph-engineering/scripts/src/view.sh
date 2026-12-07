@@ -1034,7 +1034,7 @@ INGEST_STATUS_JQ='map(. as $l
     | (if $from != null then .ingest_from = $from else . end))'
 
 # the scripts folder of this plugin, for monitor_source (view.sh is sourced from more than one script)
-VIEW_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VIEW_SCRIPTS="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)"
 
 # monitor_source ROOT LANE SOURCE PATTERN_FROM: the file a monitor lane is based on, as an absolute
 # path, for the panel's "from:" line; nothing when no base is known. In order: its recorded source

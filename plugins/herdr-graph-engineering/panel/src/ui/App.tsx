@@ -195,6 +195,17 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     selection.select({repo: commonDirOf(lane), lane: lane.lane, lanes: monitorOrder});
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the selected monitor or of the order writes
   }, [selection, monitorSel]);
+  // no monitor selected and no selection file yet: the first monitor's repository (the selected lane's
+  // when it has monitors) with no lane, so a data pane opened now reads that repository and shows All
+  const monitors = lane?.monitor ? [] : view.snap.lanes.filter((l) => l.monitor && l.section !== 'closed');
+  const home = monitors.find((l) => lane && l.root === lane.root) ?? monitors[0];
+  const homeOrder = home ? [...new Set(monitors.filter((l) => l.root === home.root).map((l) => l.lane))] : [];
+  const defaultSel = home ? `${commonDirOf(home)}\t${homeOrder.join(',')}` : '';
+  useEffect(() => {
+    if (!selection || !defaultSel || !home) return;
+    selection.selectDefault({repo: commonDirOf(home), lane: '', lanes: homeOrder});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the default repository or order writes
+  }, [selection, defaultSel]);
   // the closed lanes the user has open (the selected one, the unfolded ones): the source gives them
   // their full record, the rest stay summaries (view-panel.json)
   const openClosed = [...new Set([...(lane?.section === 'closed' ? [laneKey(lane)] : []),
@@ -307,7 +318,7 @@ function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, 
   const closedMarks = useMemo(() => closedMarksOf(state), [state.armed, state.pending, state.outcomes]);
   const starts = useMemo(() => startTexts(rows, layout.listWidth, state.pending, state.outcomes), [rows, layout.listWidth, state.pending, state.outcomes]);
   const choices = useMemo(() => choiceTexts(rows, lanes, layout.listWidth, state.pending, state.outcomes), [rows, lanes, layout.listWidth, state.pending, state.outcomes]);
-  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} choices={choices} hoverId={state.hoverId} closed={closedMarks} />;
+  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} choices={choices} hoverId={state.hoverId} closed={closedMarks} noteArmed={state.noteArmed} />;
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} mapLayout={state.mapLayout} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} real={real}

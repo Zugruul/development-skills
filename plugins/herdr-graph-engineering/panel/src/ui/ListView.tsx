@@ -22,10 +22,12 @@ interface Props {
   readonly hoverId?: string | null;
   /** The CLOSED buttons' marks (armed, … ✓ ✗). */
   readonly closed?: ClosedMarks;
+  /** The note row whose [delete] was clicked: it shows [confirm deletion?]. */
+  readonly noteArmed?: string | null;
 }
 
 /** The visible window of rows only: cost follows the pane height, not the lane count. */
-export const ListView = memo(function ListView({rows, scroll, height, cursor, width, marks, seen, starts, choices, hoverId = null, closed}: Props) {
+export const ListView = memo(function ListView({rows, scroll, height, cursor, width, marks, seen, starts, choices, hoverId = null, closed, noteArmed = null}: Props) {
   const window = rows.slice(scroll, scroll + height);
   return (
     <Box flexDirection="column" height={height} overflow="hidden">
@@ -34,7 +36,7 @@ export const ListView = memo(function ListView({rows, scroll, height, cursor, wi
         // into a second line that would push the rows under it out of place
         <Box key={row.id} height={1} flexShrink={0} overflow="hidden">
           <RowView row={row} selected={scroll + i === cursor} width={width} mark={marks?.get(row.id)} start={starts?.get(row.id)} choices={choices?.get(row.id)} hovered={row.id === hoverId}
-            closed={row.kind === 'more' || row.kind === 'closedbar' ? closed : undefined}
+            closed={row.kind === 'more' || row.kind === 'closedbar' ? closed : undefined} noteArmed={row.id === noteArmed}
             changed={row.kind === 'lane' && seen ? seen.get(row.key) !== laneSignature(row.lane) : false} />
         </Box>
       ))}

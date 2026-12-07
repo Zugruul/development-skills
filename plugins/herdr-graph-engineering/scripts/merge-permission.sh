@@ -89,6 +89,7 @@ if [ "$cmd" = status ]; then
 fi
 
 # on: the same refusals as autocompact.sh --write
+epoch_guard
 home="$(cd "$HOME" 2>/dev/null && pwd -P)"
 real="$(cd "$dir" && pwd -P)"
 [ "$real" != "$home" ] || die "refusing $settings: in the home folder this is the global Claude Code settings; pick the folder the orchestrator starts in (--dir), nothing was changed"

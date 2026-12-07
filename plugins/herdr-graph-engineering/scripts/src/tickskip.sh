@@ -37,7 +37,7 @@ skip_init() {
     cfg="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph"
     if [ -f "$s" ]; then
         # the first file newer than the stamp, if any: nothing found means nothing changed
-        if [ -z "$( { find "$d" -mindepth 1 \( -name '.tick*' -o -name '.lane-tick*' -o -name 'view.json*' -o -name 'view-panel.json*' -o -name 'view-repos.json*' -o -name 'view-closed*' -o -name 'gh-facts.json' -o -name '*.log' -o -name 'events.jsonl' -o -name '.lock' -o -name '*.reap' -o -name 'reports' \) -prune -o -type f ! -path "$d/*.yaml" -newer "$s" -print 2>/dev/null
+        if [ -z "$( { find "$d" -mindepth 1 \( -name '.tick*' -o -name '.lane-tick*' -o -name 'view.json*' -o -name 'view-panel.json*' -o -name 'view-repos.json*' -o -name 'view-closed*' -o -name 'gh-facts.json' -o -name '*.log' -o -name 'events.jsonl' -o -name 'ticktime.jsonl*' -o -name '.lock' -o -name '*.reap' -o -name 'reports' \) -prune -o -type f ! -path "$d/*.yaml" -newer "$s" -print 2>/dev/null
                 find "$common" -mindepth 1 \( -name objects -o -name herdr-graph -o -name lfs -o -name modules -o -name index -o -name '*.lock' \) -prune -o -type f -newer "$s" -print 2>/dev/null
                 [ ! -d "$st" ] || find "$st" -mindepth 1 \( -name '*.log' -o -name '*.jsonl' -o -name '*.events.json' -o -name 'loop.*' -o -name 'coalesce' -o -name 'gh' -o -name 'costs*' -o -name '*.stamp' -o -name 'panel-*' -o -name 'copies*' -o -name 'view-cache' \) -prune -o -type f -newer "$s" -print 2>/dev/null
                 [ ! -d "$cfg" ] || find "$cfg" -type f -newer "$s" -print 2>/dev/null

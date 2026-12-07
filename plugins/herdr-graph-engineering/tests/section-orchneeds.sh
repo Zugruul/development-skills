@@ -59,9 +59,11 @@ for st in blocked unknown; do
     out="$(nprompt)"
     check "$st: nothing is sent" "0" "$(nsent | grep -c ' text ')"
 done
+# another session records that pane: it is not this orchestrator moved there (#836), so no rebind
+ng session set --session other --key pane --value w2:p2 >/dev/null
 nstate idle claude w2:p2
 out="$(nprompt)"
-check "the agent is in another pane: nothing is sent" "0" "$(nsent | grep -c .)"
+check "the agent is in a pane another session records: nothing is sent" "0" "$(nsent | grep -c .)"
 nstate idle claude w1:p1 "$DRAFT_BOX" ""
 out="$(nprompt)"
 check "a box that does not clear gets no text" "0" "$(nsent | grep -c ' text ')"
