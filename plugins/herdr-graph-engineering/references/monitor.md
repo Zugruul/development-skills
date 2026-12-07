@@ -247,6 +247,7 @@ feeders:
     limit: 10                   # seconds a read may take: default min(every, 30), at most 60
     stale: 3                    # silent past stale x every seconds with no point (2 to 20)
     changes: false              # true: push only when the read changed
+    after: .ts                  # as: json only: push only records past the last one pushed
     kind: line                  # the stream's meta, as monitor.sh push --kind --title --unit
     unit: MB
     series: engine              # the series of a value
@@ -255,6 +256,7 @@ feeders:
 - `as: value`: a number is one point (`--value`, in `series`); a JSON object of numbers is one `pts` record (one series per key).
 - `as: lines`: the read goes to `monitor.sh push --format lines` (a log line each, or `name=V name=V` for a chart).
 - `as: json`: each line of the read is one record (`{"t":"table",...}`, `{"t":"gauge",...}`).
+- `after: <jq path>` (with `as: json`): push only new records. The path (`.ts`, `.a.b`) gives each pushed record's key, a number or a string. The feeder pushes only records whose key is past the key of the last record it pushed, oldest first, and keeps that key in `<lane folder>/feeders/<lane>/<stream>.cursor`. With no cursor file (a first start, a lost file) the key of the stream's own last record is the cursor, so a restart never pushes a record again. Use it for an append-only file read with `tail -n N`: each record becomes one point at its own time (`ts`), never a sample. The check treats it as changes-only: no new record is no silence.
 - `feeder.sh list --monitor M` prints each feeder with its defaults, and `BAD FEEDER <stream>: <why>` for a refused one: a bad stream id, a second feeder of one stream, a read that is no `cmd:`, `file:` or `graph: health`.
 
 **The guard.** A feeder's read passes the same guard as a probe: `probe_guard`, the user's `monitor_allow` rules, the secret file rules and `production_ok` for a production target. It is checked before the feeder starts (`REFUSED <stream>: ...`, `NEEDS APPROVAL <stream>: ...`, exit 6, nothing starts) and again before every run: a rule the user removed stops the feeder. A command runs as a probe's does (`probe_run_cmd`: the time limit, no git helper of the environment, the exit code of each pipe segment). There is no other way around the guard: an unknown command needs the user's approval of that exact command (`monitor.sh allow`), as for a probe.
