@@ -188,4 +188,45 @@ fdx engine tick --repo "$FD_REPO" --lane mon --no-gh >/dev/null 2>&1
 fd_wait 8 fd_gone mon rss
 check_eq "a tick of a done lane stops them" "0" "$(fd_procs mon rss)"
 
+echo "== feeders: a changes-only feeder after one failed read =="
+yq -i '.state = "monitoring"' "$FD_DIR/mon.yaml"
+fd stop --monitor mon >/dev/null 2>&1
+fd_probes mon <<EOF
+feeders:
+  - {stream: once, read: "cmd: cat '$FD_TMP/five'", every: 1, changes: true}
+EOF
+fd start --monitor mon >/dev/null 2>&1
+fd_wait 8 fd_has mon once
+mv "$FD_TMP/five" "$FD_TMP/five.away"
+fd_wait 8 test -f "$FD_DIR/feeders/mon/once.err"
+check "a failed read writes the feeder's error" "exit 1 from cat" "$(cat "$FD_DIR/feeders/mon/once.err" 2>/dev/null)"
+mv "$FD_TMP/five.away" "$FD_TMP/five"
+fd_wait 8 test ! -f "$FD_DIR/feeders/mon/once.err"
+out="$(fd check --monitor mon 2>&1)"; rc=$?
+check_rc "the same value read again: the check exits 0" 0 "$rc"
+check "the changes-only feeder is ok again" "FEEDER once ok" "$out"
+check_eq "the unchanged value is not pushed again" "1" "$(fd_lines mon once)"
+
+echo "== feeders: a paused lane =="
+yq -i '.paused = {"text": "test pause", "at": "2026-12-07T00:00:00Z"}' "$FD_DIR/mon.yaml"
+fd_wait 8 fd_gone mon once
+check_eq "a paused lane's feeder ends itself" "0" "$(fd_procs mon once)"
+out="$(fd check --monitor mon 2>&1)"; rc=$?
+check_rc "the check of a paused lane exits 0" 0 "$rc"
+check "it names the feeder stopped" "FEEDER once stopped (lane mon is paused)" "$out"
+out="$(fd start --monitor mon 2>&1)"; rc=$?
+check_rc "no feeder starts on a paused lane" 6 "$rc"
+yq -i 'del(.paused)' "$FD_DIR/mon.yaml"
+
+echo "== feeders: two starters at once =="
+fd stop --monitor mon >/dev/null 2>&1
+rm -f "$FD_DIR/feeders/mon/once.pid"
+for i in 1 2 3; do
+    (cd "$FD_REPO" && exec env HERDR_GRAPH_FEEDER_MIN=1 setsid bash "$FD_SCRIPTS/feeder.sh" run --monitor mon --stream once --repo "$FD_REPO") </dev/null >/dev/null 2>&1 &
+done
+sleep 3
+check_eq "three feeders started at once leave exactly one" "1" "$(fd_procs mon once)"
+out="$(fd check --monitor mon 2>&1)"
+check "and it runs with its pid file" "FEEDER once ok pid" "$out"
+
 fd stop --monitor mon >/dev/null 2>&1
