@@ -1,0 +1,35 @@
+{
+  "data": [
+    {
+      "id": "slo-alpha-001",
+      "name": "edge availability",
+      "tags": ["env:test", "service:svc-a", "team:team-a"],
+      "type": "metric",
+      "target_threshold": 99.9,
+      "timeframe": "30d",
+      "thresholds": [{"target": 99.9, "timeframe": "30d"}],
+      "creator": {"name": "fixture-person-a", "email": "fixture-a@example.invalid", "handle": "fixture-a"}
+    },
+    {
+      "id": "slo-beta-002",
+      "name": "batch freshness",
+      "tags": ["env:test", "service:svc-b", "team:team-b"],
+      "type": "metric",
+      "target_threshold": 99.5,
+      "timeframe": "7d",
+      "thresholds": [{"target": 99.5, "timeframe": "7d"}],
+      "creator": {"name": "fixture-person-b", "email": "fixture-b@example.invalid", "handle": "fixture-b"}
+    },
+    {
+      "id": "slo-gamma-003",
+      "name": "queue latency",
+      "tags": ["env:test", "team:team-a"],
+      "type": "time_slice",
+      "target_threshold": 95.0,
+      "timeframe": "30d",
+      "thresholds": [{"target": 95.0, "timeframe": "30d"}],
+      "creator": {"name": "fixture-person-c", "email": "fixture-c@example.invalid", "handle": "fixture-c"}
+    }
+  ],
+  "metadata": {"page": {"total_count": 3, "total_filtered_count": 3}}
+}

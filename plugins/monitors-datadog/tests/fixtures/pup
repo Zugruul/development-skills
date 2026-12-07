@@ -1,0 +1,18 @@
+#!/bin/sh
+# stub pup for the monitors-datadog tests: logs its arguments and prints a synthetic fixture.
+# PUP_AUTH_STATE: ok (the default, authenticated), no (authenticated false), error (auth status fails).
+# PUP_FIXTURE_LIST / PUP_FIXTURE_SEARCH choose extra synthetic fixtures for the tag tests.
+if [ -n "${PUP_ARGS_FILE:-}" ]; then printf '%s\n' "$*" >>"$PUP_ARGS_FILE"; fi
+case " $* " in
+    *" auth status "*)
+        case "${PUP_AUTH_STATE:-ok}" in
+            ok) printf '{"authenticated":true,"status":"valid"}\n' ;;
+            no) printf '{"authenticated":false,"status":"no token"}\n' ;;
+            error) printf 'auth status failed\n' >&2; exit 2 ;;
+            *) printf '{"authenticated":false,"status":"unknown"}\n' ;;
+        esac
+        ;;
+    *" slos list "*) cat "${PUP_FIXTURE_LIST:-${PUP_FIXTURE_DIR:?}/list.json}" ;;
+    *" api v1/slo/search "*) cat "${PUP_FIXTURE_SEARCH:-${PUP_FIXTURE_DIR:?}/search.json}" ;;
+    *) printf 'unexpected pup arguments: %s\n' "$*" >&2; exit 2 ;;
+esac
