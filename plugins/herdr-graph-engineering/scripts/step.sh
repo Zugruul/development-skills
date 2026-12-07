@@ -35,6 +35,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="step.sh cond --json COND [--dir D] | open --what X [--dir D] | snapshot before|after [--dir D] -- PATH... | view --file GRAPH.yaml | run|dir|tick --repo R --lane L [--node N]"
 sub="${1:-}"; [ -n "$sub" ] || usage "$USAGE"; shift

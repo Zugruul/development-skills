@@ -1071,8 +1071,8 @@ graph)
         die "NOT A TASK GRAPH: lane $lane has no approve (human) and verify nodes to put steps between" 6
     gjson="$(yq -o=json '.' "$gfile" 2>/dev/null)" || gjson=""
     jq -e '(.nodes | type) == "object"' >/dev/null 2>&1 <<<"$gjson" || die "PROBLEM: $gfile is no YAML map with nodes" 6
-    gpat="$(jq -c --argjson l "$lj" '{when: "A task lane'"'"'s written graph.", inputs: (["idea"] + ($l.inputs // {} | keys) | unique), nodes: .nodes, done: ["report"]}' <<<"$gjson")"
-    problems="$(jq -r --argjson l "$lj" '
+    gpat="$(jq -c --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | {when: "A task lane'"'"'s written graph.", inputs: (["idea"] + ($l.inputs // {} | keys) | unique), nodes: .nodes, done: ["report"]}' <<<"$gjson")"
+    problems="$(jq -r --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l |
         ([$l.graph | to_entries[] | select(.value.written != true) | .key]) as $fixed
         | (.nodes | to_entries[] | .key as $n | .value
             | (if (type == "object" and (has("run") or has("preset"))) then empty else "node \($n): a written graph has only step nodes (run or preset)" end),
