@@ -352,6 +352,16 @@ check "it names the harmed record" "OTHER WORKTREE RECORD DAMAGED: wt-by" "$out"
 check "and says not to prune" "never run git worktree prune" "$out"
 check "the lane notes it" "OTHER WORKTREE RECORD DAMAGED: wt-by" "$(wl od '.history | join("\n")')"
 check "the other tool's folder there is kept" "1" "$([ -d "$BYR/reviewr/index-1" ] && echo 1 || echo 0)"
+# something else removes another worktree normally (record and checkout) during the close: no damage
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-nr" -b feat/nr-wt
+wtl nc
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-nc" -b "feat/nc-wt"
+wst "$(jq -cn --arg p "$W_TMP/wt-nc" --arg r "$W_REPO" --arg o "$W_TMP/wt-nr" '{workspaces: [{workspace_id: "w-nc", worktree: {checkout_path: $p, repo_root: $r}}], remove_also: $o}')"
+out="$(ow engine close --repo "$W_REPO" --lane nc --yes 2>&1)"
+check "a close during another normal removal finishes" "CLOSED nc" "$out"
+check "the other worktree was removed normally" "0" "$([ -e "$W_TMP/wt-nr" ] || [ -d "$W_REPO/.git/worktrees/wt-nr" ] && echo 1 || echo 0)"
+check_absent "a record removed with its checkout is no damage" "DAMAGED" "$out"
+check_absent "and the lane notes no damage" "DAMAGED" "$(wl nc '.history | join("\n")')"
 # the stub never acts on a checkout outside its own state folder (an empty one is the current folder)
 git -C "$W_REPO" worktree add -q "$W_TMP/wt-cw" -b feat/cw-wt
 CWR="$(git -C "$W_TMP/wt-cw" rev-parse --path-format=absolute --git-dir)"

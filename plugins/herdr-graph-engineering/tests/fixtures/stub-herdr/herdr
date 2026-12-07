@@ -281,6 +281,10 @@ case "$cmd" in
         harm="$(st | jq -r '.remove_harms // ""')"
         case "$harm" in "$d"/*/.git/worktrees/?*)
             find "$harm" -mindepth 1 -maxdepth 1 ! -name reviewr -exec rm -rf {} + ;; esac
+        # state.remove_also: another worktree (inside the state folder) that something else removes normally,
+        # record and checkout, during this removal
+        also="$(st | jq -r '.remove_also // ""')"
+        case "$also" in "$d"/?*) [ -z "$root" ] || git -C "$root" worktree remove "$also" >/dev/null 2>&1 || true ;; esac
         # state.after_remove: fields that replace the state once the removal succeeded (a workspace herdr
         # left open, a list or a close that fails from then on)
         save "$(st | jq -c --arg w "$w" '.worktrees_removed += [$w] | .workspaces = [(.workspaces // [])[] | select(.workspace_id != $w)]
