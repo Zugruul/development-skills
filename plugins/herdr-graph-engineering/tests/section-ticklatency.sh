@@ -55,7 +55,7 @@ if [ -n "${EPOCHREALTIME:-}" ]; then
     check_eq "its agent is idle: prune.sh runs" "yes" "$([ "$(tlcalls rs bash:prune.sh)" -gt 0 ] && echo yes || echo no)"
     tltick >/dev/null
     check_eq "nothing changed since its run that pruned nothing: no prune.sh" "0" "$(tlcalls rs bash:prune.sh)"
-    tlagent claude-rs-impl w1:p2 done
+    tlagent claude-rs-impl w1:p2 "done"
     tltick >/dev/null
     check_eq "its agent's state changed: prune.sh runs again" "yes" "$([ "$(tlcalls rs bash:prune.sh)" -gt 0 ] && echo yes || echo no)"
     tlagent claude-rs-impl w1:p2 working

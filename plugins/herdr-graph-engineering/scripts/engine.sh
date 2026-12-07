@@ -1661,7 +1661,7 @@ tick_trap() {
 }
 tick_sweep() { # dir
     find "$1" -maxdepth 1 -type f \( -name '.tick-out.*' -o -name '.lane-tick.*' -o -name '.tick-calls.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null
-    [ ! -d "$1/.tick-skip" ] || find "$1/.tick-skip" -type f \( -name '*.tick.*' -o -name '*.pr.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null
+    [ ! -d "$1/.tick-skip" ] || find "$1/.tick-skip" -type f \( -name '*.tick.*' -o -name '*.pr.*' -o -name '*.prune.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null
     return 0
 }
 
@@ -1813,18 +1813,37 @@ own_pr_step() {
     rm -f "$o"
 }
 
-# prune_step REPO FILE LANE SESSION: prune.sh for the lane, only when the lane owns a live agent (in
-# its recorded pane) that is idle or done, the only kind prune.sh disposes of: else prune.sh would
-# print nothing, and no process starts. A read that fails runs prune.sh as before.
+# prune_step REPO FILE LANE SESSION: prune.sh for the lane, only when it can dispose of an agent:
+# - the lane owns a live agent (in its recorded pane) that is idle or done, the only kind it disposes of;
+# - and its inputs changed since its last run that printed nothing: the lane file, its owned agents'
+#   live states, the session file and this pane (<lane folder>/.tick-skip/<lane>.prune keeps that
+#   run's key and time; at most HERDR_GRAPH_TICK_SKIP_MAX seconds old, 300; 0 turns it off).
+# Else prune.sh would print nothing, and no process starts. A read that fails runs prune.sh as before.
 prune_step() {
-    local r="$1" f="$2" n="$3" sess="$4" lj list rc=0
-    if lj="$(read_json "$f" 2>/dev/null)" && list="$(hx agent list 2>/dev/null)"; then
-        printf '%s' "$list" | jq -e --slurpfile f <(printf '%s' "$lj") '(.result.agents // []) as $a
-            | any(($f[0].owned // [])[]; .kind == "agent" and .status == "owned" and (. as $o
-                | any($a[]; .name == $o.name and (.pane_id // "") == ($o.pane // "") and ((.agent_status // "unknown") | IN("idle", "done")))))' >/dev/null 2>&1 || rc=$?
-        [ "$rc" -ne 1 ] || return 0
+    local r="$1" f="$2" n="$3" sess="$4" lj list live="" key="" e k t out
+    if lj="$(read_json "$f" 2>/dev/null)" && list="$(hx agent list 2>/dev/null)" &&
+        live="$(printf '%s' "$list" | jq -c --slurpfile f <(printf '%s' "$lj") '(.result.agents // []) as $a
+            | [($f[0].owned // [])[] | select(.kind == "agent" and .status == "owned") | . as $o
+               | ($a | map(select(.name == $o.name and (.pane_id // "") == ($o.pane // ""))) | .[0]) as $x
+               | select($x != null) | [$o.n, $o.name, ($x.agent_status // "unknown")]]' 2>/dev/null)" && [ -n "$live" ]; then
+        jq -e 'any(.[]; .[2] | IN("idle", "done"))' >/dev/null 2>&1 <<<"$live" || return 0
+        if [ "${SKIP_MAX:-0}" -gt 0 ] && [ -n "${SKIP_DIR:-}" ]; then
+            key="$( { printf '%s\n%s\n%s\n' "$lj" "$live" "${HERDR_PANE_ID:-}"; cat "$(session_dir)/$sess.yaml" 2>/dev/null; } | cksum | tr ' ' .)"
+            e="$SKIP_DIR/$n.prune" k="" t=""
+            { read -r k && read -r t; } <"$e" 2>/dev/null
+            case "$t" in '' | *[!0-9]*) t=0 ;; esac
+            [ "$k" != "$key" ] || [ $((SKIP_NOW - t)) -ge "$SKIP_MAX" ] || return 0
+        fi
     fi
-    bash "$HERE/prune.sh" --repo "$r" --lane "$n" --session "$sess" 2>/dev/null | sed -n 's/^PRUNED \([^ ]*\) /DID \1 pruned /p; s/^NOT PRUNED \([^ ]*\) /WAIT \1 not pruned: /p'
+    out="$(bash "$HERE/prune.sh" --repo "$r" --lane "$n" --session "$sess" 2>/dev/null)"
+    if [ -n "$out" ]; then
+        printf '%s\n' "$out" | sed -n 's/^PRUNED \([^ ]*\) /DID \1 pruned /p; s/^NOT PRUNED \([^ ]*\) /WAIT \1 not pruned: /p'
+        [ -z "$key" ] || rm -f "$SKIP_DIR/$n.prune"
+    elif [ -n "$key" ]; then
+        printf '%s\n%s\n' "$key" "$SKIP_NOW" >"$SKIP_DIR/$n.prune.$$" 2>/dev/null && mv -f "$SKIP_DIR/$n.prune.$$" "$SKIP_DIR/$n.prune" 2>/dev/null
+        rm -f "$SKIP_DIR/$n.prune.$$"
+    fi
+    return 0
 }
 
 # lane_tick REPO DIR FILE: one open lane's reconcile, so that the engine never stops for a lane: it
