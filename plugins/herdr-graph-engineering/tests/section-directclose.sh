@@ -136,5 +136,44 @@ check "auto-close on: its file stays open" "open" "$(dcopen pl)"
 check "the user is asked to close it" "Close lane pl?" "$(yq -r '[.questions[] | select(.kind == "close" and .answer == null) | .text] | join(" | ")' "$DC_DIR/pl.yaml" 2>/dev/null)"
 dc session autoclose off >/dev/null 2>&1
 
+echo "== directclose: a close question answered yes is acted on by the engine (done-close) =="
+dcdone qy
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+qid="$(yq -r '[.questions[] | select(.kind == "close" and .answer == null)][0].id' "$DC_DIR/qy.yaml")"
+dc lane answer --repo "$DC_REPO" --lane qy --id "$qid" --text "Close, remove the -api copies" >/dev/null 2>&1
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+check "the answered close question closes the lane" "moved" "$(dcopen qy)"
+check "the words after the yes are kept for the orchestrator" "the close answer also says: Close, remove the -api copies" "$(yq -r ".notes[].text" "$DC_DIR/closed/qy.yaml")"
+check "the permission names the question" "the user said yes (question $qid)" "$(yq -r .close_permission.text "$DC_DIR/closed/qy.yaml")"
+dcdone qn
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+qid="$(yq -r '[.questions[] | select(.kind == "close" and .answer == null)][0].id' "$DC_DIR/qn.yaml")"
+dc lane answer --repo "$DC_REPO" --lane qn --id "$qid" --text "keep it for now" >/dev/null 2>&1
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+check "an answer that is no yes closes nothing" "open" "$(dcopen qn)"
+# a yes whose close stops: one new question with the reason, never a silent retry
+dcdone qs
+dc lane own --repo "$DC_REPO" --lane qs --kind tab --intent --workspace w1 >/dev/null
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+qid="$(yq -r '[.questions[] | select(.kind == "close" and .answer == null)][0].id' "$DC_DIR/qs.yaml")"
+dc lane answer --repo "$DC_REPO" --lane qs --id "$qid" --text "yes" >/dev/null 2>&1
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+check "the stopped close stays open" "open" "$(dcopen qs)"
+check "the user is asked once, with the reason" "1|Lane qs: the close you said yes to stopped: creation not confirmed: tab" \
+    "$(yq -r '[.questions[] | select(.kind == "close" and .answer == null)] | "\(length)|\(.[0].text)"' "$DC_DIR/qs.yaml")"
+
+echo "== directclose: an auto-close that stops asks the user once, with the reason (done-close) =="
+dc lane new --repo "$DC_REPO" --lane ac --pattern adopt --idea x >/dev/null 2>&1
+dc lane own --repo "$DC_REPO" --lane ac --kind tab --intent --workspace w1 >/dev/null
+dc session autoclose on --repo "$DC_REPO" --lane ac >/dev/null 2>&1
+dc lane node --repo "$DC_REPO" --lane ac --node work --status "done" --result pass --ref "$DC_TMP/report.md" >/dev/null 2>&1
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+check "the lane stays done" "open" "$(dcopen ac)"
+check "one close question with the reason" "1|Lane ac is done (auto-close on), but its close stopped: creation not confirmed: tab" \
+    "$(yq -r '[.questions[] | select(.kind == "close" and .answer == null)] | "\(length)|\(.[0].text)"' "$DC_DIR/ac.yaml")"
+dc session autoclose off --repo "$DC_REPO" --lane ac >/dev/null 2>&1
+
 rm -rf "$DC_TMP"
 unset -f dc dcopen dcdone dcclose

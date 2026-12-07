@@ -47,7 +47,7 @@ while [ $# -gt 0 ]; do
         --no-wait) wait="" waitset=1; shift ;;
         --wait) wait=--wait waitset=1; shift ;;
         --repo) need_value "$1" $#; repos="$repos
-$2"; shift 2 ;;
+$(repo_or_home "$2")"; shift 2 ;;
         *) usage "status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--fetch] [--no-gh] [--wait | --no-wait]" ;;
     esac
 done
@@ -104,7 +104,7 @@ text)
         def mark: if .status == "done" and .result == "changes" then "✗" elif .status == "done" then "✓"
                   elif .status == "running" then "⟳" elif .status == "failed" then "✗"
                   elif .status == "blocked" then "?" elif .status == "skipped" then "–" else "·" end;
-        def chain: [.nodes[] | "\(.node) \(mark)" + (retry_text(.retries; .max) | if . != "" then " " + . else "" end)] | join(" → ");
+        def chain: [.nodes[] | "\(.node)\(if (.mode // null) != null then " (\(.mode))" else "" end) \(mark)\(if .background == true then " (background)" else "" end)" + (retry_text(.retries; .max) | if . != "" then " " + . else "" end)] | join(" → ");
         def goalline: if .goal == null then ""
             elif .goal.state == "current" then "\n    goal: \(.goal.node): \(.goal.text)"
                 + (if .goal.answered then " (answered, not yet recorded)" else "" end)

@@ -83,6 +83,8 @@ bagent "$B_BUSY" 20; B_CLOCK=$((B_CLOCK + 100))
 B_VNODE="$(jq -c '.[] | select(.lane == "bf") | .nodes[] | select(.node == "investigate") | {drift: (.drift.kind // null), background}' "$B_REPO/.git/herdr-graph/view.json")"
 check "the verdict was judged for this turn" '"busy":true' "$(jq -c 'to_entries[] | select(.key | contains("|20|")) | .value' "$B_REPO/.git/herdr-graph/busy.json" 2>/dev/null)"
 check_eq "view.json after the event: no stopped drift, the node works in the background" '{"drift":null,"background":true}' "$B_VNODE"
+check "status shows the node as running (background), not done" "investigate ⟳ (background)" "$(bx status --text --repo "$B_REPO")"
+check_absent "and raises no finished event for it" "bf/investigate finished-" "$(bx notify list --session graph)"
 
 echo "== busy finish: a hook's RESULT claim with a busy screen is seen at once =="
 B_RUN="$(bx lane show --repo "$B_REPO" --lane bf --json | jq -r .nodes.investigate.run)"

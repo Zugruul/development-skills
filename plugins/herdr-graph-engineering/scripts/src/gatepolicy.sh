@@ -5,7 +5,7 @@
 # landable. A value is a preset (hotfix, fast, strict, ci-only, none) or free text (custom, --text).
 # Scopes, the narrowest first: lane > lane type (pattern) > repository (session file, then the
 # committed .herdr-graph/settings.yaml) > session > the default of the lane type. A lane type
-# with no pull request (investigate, plan, review, adopt) keeps its default unless its lane type
+# with no pull request (investigate, plan, review, adopt, task) keeps its default unless its lane type
 # or the lane itself is set.
 # Stored in the session file: .gatepolicy = {session: V, repos: {root: V}, patterns: {type: V},
 # lanes: {"root|lane": V}}, V = {preset, text}.
@@ -19,10 +19,10 @@
 
 GP_PRESETS="hotfix fast strict ci-only none custom"
 # the lane types, in the order the status table shows them
-GP_TYPES="hotfix fast solo pair preview atomic improve investigate plan review adopt"
+GP_TYPES="hotfix fast solo pair preview atomic improve investigate plan review adopt task"
 
 gp_nogate() { # lane type -> 0 when it opens no pull request
-    case "$1" in investigate | plan | review | adopt) return 0 ;; esac
+    case "$1" in investigate | plan | review | adopt | task) return 0 ;; esac
     return 1
 }
 
@@ -42,7 +42,7 @@ gp_default_values() { # lane type -> "local<TAB>remote" used when nothing is set
         hotfix) printf 'none + self-review\tno CI wait\n' ;;
         fast) printf 'focused+shellcheck\tCI per ignore-ci\n' ;;
         pair | preview | atomic | improve) printf 'full + shellcheck\tCI + code review\n' ;;
-        investigate | plan | review | adopt) printf 'no gate\tno PR\n' ;;
+        investigate | plan | review | adopt | task) printf 'no gate\tno PR\n' ;;
         *) printf 'full + shellcheck\tCI per ignore-ci\n' ;;
     esac
 }

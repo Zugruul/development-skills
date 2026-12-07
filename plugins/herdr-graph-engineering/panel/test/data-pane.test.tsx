@@ -285,6 +285,20 @@ test('the pane opens on the monitor in its graph panel\'s selection file (the He
   r.unmount();
 });
 
+test('a selection with no lane (no monitor selected in the graph panel): the pane opens on All with every monitor\'s data', async () => {
+  // the pane starts in another repository (the Herdr action's cwd); the selection names the monitors' one
+  const sel = new FakeSelect({repo: '/r/b/.git', lane: '', at: '2026-12-04T15:00:00Z'});
+  const feeds = {'/r/a/.git': new FakeFeed({lanes: []}), '/r/b/.git': new FakeFeed(SNAP)};
+  const r = app({lane: null, select: sel, feeds});
+  await sleep(50);
+  const lines = frame(r);
+  assert.match(lines[0] ?? '', /\[All\]/, `All is the tab: ${lines[0]}`);
+  assert.match(lines[0] ?? '', /mon-b/, `every monitor has its tab: ${lines[0]}`);
+  assert.ok(lines.some((l) => /── mon ·/.test(l)) && lines.some((l) => /── mon-b ·/.test(l)), 'All draws both monitors');
+  assert.match(lines.join('\n'), /b-facts/, 'with their data');
+  r.unmount();
+});
+
 test('a selection in another repository at open: the pane opens that repository\'s feed', async () => {
   const sel = new FakeSelect({repo: '/r/b/.git', lane: 'mon', at: '2026-12-04T15:00:00Z'});
   const feeds = {'/r/a/.git': new FakeFeed(SNAP), '/r/b/.git': new FakeFeed({lanes: [lane('mon', [kvStream('only-in-b')])]})};
@@ -508,6 +522,41 @@ test('a click on a log line expands only that line, wrapped; a second click coll
   r.stdin.write(click(20, again + 1));
   await sleep(50);
   assert.ok(!frame(r).some((l) => l.includes('end-of-detail')), `collapsed again:\n${frame(r).join('\n')}`);
+  r.unmount();
+});
+
+// user 2026-12-07: "when clicking a log line to extend it the others should go back to collapse. When clicking
+// it it should not reduce number of logs shown"
+const LONG_B = `check 554: ok, second long line; ${'more '.repeat(25)}endmore`;
+const twoLongLogs = (n: number): StreamHistory => logStream('perf', n, [
+  {t: 'log', ts: T0 + 50_000, level: 'info', msg: LONG}, {t: 'log', ts: T0 + 51_000, level: 'info', msg: LONG_B}]);
+
+test('expanding a log line collapses the line expanded before', async () => {
+  const r = app({feeds: {'/r/a/.git': new FakeFeed({lanes: [lane('mon', [twoLongLogs(3)])]})}, columns: 90, rows: 40});
+  await sleep(50);
+  r.stdin.write(click(20, frame(r).findIndex((l) => l.includes('check 553')) + 1));
+  await sleep(50);
+  assert.ok(frame(r).some((l) => l.includes('end-of-detail')), `the first line expands:\n${frame(r).join('\n')}`);
+  r.stdin.write(click(20, frame(r).findIndex((l) => l.includes('check 554')) + 1));
+  await sleep(50);
+  const lines = frame(r);
+  assert.ok(lines.join('').replace(/\s/g, '').includes('moreendmore'), `the second line expands:\n${lines.join('\n')}`);
+  assert.ok(!lines.some((l) => l.includes('end-of-detail')), `the first line collapses:\n${lines.join('\n')}`);
+  r.unmount();
+});
+
+test('expanding a log line keeps every log entry of the card in view', async () => {
+  const r = app({feeds: {'/r/a/.git': new FakeFeed({lanes: [lane('mon', [twoLongLogs(20)])]})}, columns: 90, rows: 40});
+  await sleep(50);
+  const before = frame(r);
+  const entries = (ls: readonly string[]): string[] => ls.flatMap((l) => /(\d\d:\d\d:\d\d) (info|warn)/.exec(l)?.[1] ?? []);
+  const shown = entries(before);
+  assert.ok(shown.length >= 5, `the card shows several entries:\n${before.join('\n')}`);
+  r.stdin.write(click(20, before.findIndex((l) => l.includes('check 553')) + 1));
+  await sleep(50);
+  const after = frame(r);
+  assert.ok(after.some((l) => l.includes('end-of-detail')), `the line expands:\n${after.join('\n')}`);
+  assert.deepEqual(entries(after), shown, `the same entries show, none drop:\n${after.join('\n')}`);
   r.unmount();
 });
 

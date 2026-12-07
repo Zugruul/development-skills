@@ -101,12 +101,38 @@ version_gt() {
         exit 1 }'
 }
 
+# A plain folder (no git) has no repository of its own: its lanes belong to the plain-folder home,
+# a git repository the engine makes in the user's state folder, and their lane files, briefs and
+# reports live in the state folder itself (lane_dir): ${XDG_STATE_HOME:-~/.local/state}/herdr-graph.
+state_root() { printf '%s/herdr-graph\n' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
+home_repo() { printf '%s/home\n' "$(state_root)"; }
+# The home, made once: git init and one empty commit, so worktrees can branch from it. The commit
+# ignores the user's global signing and hooks (the engine cannot answer a pinentry or a hook), and a
+# home with .git but no commit (a run that failed halfway) is finished on the next call.
+ensure_home_repo() {
+    local h
+    h="$(home_repo)"
+    if ! { [ -d "$h/.git" ] && git --git-dir="$h/.git" rev-parse -q --verify HEAD >/dev/null 2>&1; }; then
+        if ! { mkdir -p "$h" 2>/dev/null && { [ -d "$h/.git" ] || git init -q -b main "$h"; } &&
+            git -C "$h" -c commit.gpgsign=false -c core.hooksPath=/dev/null -c user.name=herdr-graph -c user.email=herdr-graph@localhost \
+                commit -q --allow-empty --no-verify -m "plain-folder lanes"; }; then
+            die "could not make the plain-folder home $h"
+        fi
+    fi
+    printf '%s\n' "$h"
+}
+# The repository a --repo folder names: the folder, or the home when it is a plain folder (no git).
+repo_or_home() { # dir
+    if [ -d "$1" ] && ! git -C "$1" rev-parse --git-dir >/dev/null 2>&1; then home_repo; else printf '%s\n' "$1"; fi
+}
+
 # The folder that holds a repository's lane files: <git common dir>/herdr-graph.
 # Shared by every worktree of the repository, never committed.
+# The plain-folder home's lane files are in the state folder (state_root).
 lane_dir() { # repo dir
     local common
     common="$(git_common_dir "$1")" || die "$1 is not in a git repository"
-    printf '%s/herdr-graph\n' "$common"
+    if [ "$common" -ef "$(home_repo)/.git" ]; then state_root; else printf '%s/herdr-graph\n' "$common"; fi
 }
 
 # A folder's git common dir, and repo_entry's answer, kept per process once memo_repo DIR asked for

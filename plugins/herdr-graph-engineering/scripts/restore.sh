@@ -38,6 +38,7 @@ done
 [ -n "$lane" ] || usage "$USAGE"
 require_tools jq yq git
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
+repo="$(repo_or_home "$repo")"
 lane_sh() { bash "$HERE/lane.sh" "$@" --repo "$repo" --lane "$lane" >/dev/null; }
 
 bash "$HERE/lane.sh" restore --repo "$repo" --lane "$lane" || exit $?

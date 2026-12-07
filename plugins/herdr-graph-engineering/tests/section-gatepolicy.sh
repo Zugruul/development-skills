@@ -31,7 +31,8 @@ want="$HDR
   investigate local: no gate             remote: no PR            (default)
   plan        local: no gate             remote: no PR            (default)
   review      local: no gate             remote: no PR            (default)
-  adopt       local: no gate             remote: no PR            (default)"
+  adopt       local: no gate             remote: no PR            (default)
+  task        local: no gate             remote: no PR            (default)"
 out="$(gn setting gate-policy status 2>&1)"
 check_eq "nothing set: one row per lane type, from the defaults" "$want" "$out"
 check_eq "the alias prints the same" "$want" "$(gn gate-policy status 2>&1)"
@@ -60,6 +61,7 @@ want="$HDR
   plan        local: no gate             remote: no PR            (default)
   review      local: no gate             remote: no PR            (default)
   adopt       local: no gate             remote: no PR            (default)
+  task        local: no gate             remote: no PR            (default)
   panel-ux    local: custom, see below   remote: custom           (lane)
   custom (lane panel-ux): only the panel tests, then CI on GitHub"
 check_eq "repository over session, lane type over repository, a lane row, its text" "$want" "$(gc session setting gate-policy status --repo "$G_REPO" 2>&1)"
@@ -165,7 +167,7 @@ st="$(cat "$PLUGIN/skills/settings/SKILL.md")"
 check "the settings table has a gate-policy row" "| \`gate-policy\` |" "$st"
 check "the settings description names it" "gate-policy" "$(sed -n 3p "$PLUGIN/skills/settings/SKILL.md")"
 ref="$(cat "$PLUGIN/references/gate-policy.md" 2>/dev/null)"
-check "the reference holds the default per lane type" "| \`investigate\`, \`plan\`, \`review\`, \`adopt\` |" "$ref"
+check "the reference holds the default per lane type" "| \`investigate\`, \`plan\`, \`review\`, \`adopt\`, \`task\` |" "$ref"
 check "the reference holds the presets" "| \`ci-only\` |" "$ref"
 check "the reference says how it maps onto ignore-ci and ci-local" "ci-local" "$ref"
 check "the orchestrate skill points to the reference" "references/gate-policy.md" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
