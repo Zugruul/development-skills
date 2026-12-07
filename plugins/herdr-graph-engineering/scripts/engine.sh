@@ -1160,7 +1160,9 @@ record_node() {
 # finished agent of the node is reused; the brief's "## Findings" names the file), and the same
 # reviewer reviews again after it. Without a retry edge, or at the retry limit: fail_route asks.
 # A review never holds a lane forever: from round HERDR_GRAPH_REVIEW_ROUNDS (3) on (the round is the
-# retry target's retries so far, plus one), a changes verdict counts as passed (lane.sh node, the
+# changes verdicts this review node already sent back to its retry target, plus one: the lane history
+# lines "<node> asked for changes, retry <to> ..." of lane.sh retry; a gate failure that retried the
+# same target does not count), a changes verdict counts as passed (lane.sh node, the
 # reason in its note), its findings file becomes one need of the lane's session (a follow-up lane to
 # start from NEEDS YOU) and the change lands; the decision is recorded (decide.sh, class auto-record).
 retry_changes() {
@@ -1169,7 +1171,7 @@ retry_changes() {
     [ -n "$to" ] || return 0
     lim="${HERDR_GRAPH_REVIEW_ROUNDS:-3}"
     case "$lim" in '' | *[!0-9]* | 0) lim=3 ;; esac
-    done_r="$(jq -r --arg t "$to" '.nodes[$t].retries // 0' <<<"$lj")"
+    done_r="$(jq -r --arg k "$node" --arg t "$to" '[(.history // [])[] | select(contains(" \($k) asked for changes, retry \($t) "))] | length' <<<"$lj")"
     if [ $((done_r + 1)) -ge "$lim" ] &&
         lane_sh node --repo "$r" --lane "$n" --node "$node" --status "done" --result pass ${ref:+--ref "$ref"} \
             --note "review round limit $lim reached: its findings go to a follow-up lane, the change lands" >/dev/null 2>&1; then
