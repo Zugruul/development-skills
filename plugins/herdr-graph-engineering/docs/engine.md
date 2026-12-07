@@ -31,7 +31,7 @@ A tick skips a lane whose inputs did not change since its last full run, and pri
 A tick builds the `view.json` entries of the open lanes only. The entries of the closed lanes come from a cache in the lane folder: `view-closed.json`, `view-closed-slim.json` (the form for `view-panel.json`) and `view-closed.idx`. The tick builds the entry of a closed lane again in these cases:
 
 - Its lane file or its cost file changed, or the lane closed.
-- The engine code changed.
+- A script in `scripts/src/` changed. The checksum covers only `scripts/src/*.sh`, not `engine.sh`. The rules by which the migrate step and the closed-lane step skip a cached lane are in `scripts/src/common.sh` (`MIGRATE_JQ`), so a change to them builds every closed lane again.
 - The stats window moved to the next hour or day, and the lane has history in the old window or the new window.
 
 A lane-scoped tick (`--lane`) and a full tick both use the cache. The migrate step and the closed-lane step skip a cached lane too. In a lane folder with 247 closed lanes, a lane-scoped tick takes about 3 s on a local disk (before: about 11 s). Its view part takes about 2.5 s (before: about 10 s). A closed lane keeps the decisions and action items of its last build.

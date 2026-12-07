@@ -308,22 +308,20 @@ migrate_dir() {
         fs+=("$f")
     done
     [ ${#fs[@]} -gt 0 ] || return 0
-    # no state yet, the old status writer's keys (OLD_KEYS_YQ), an agent node stored done with
-    # result fail in an open lane (PR #651), or a closed lane with no close id (lane.sh migrate
-    # --closed gives it one): migrated once. One line per file: m (migrate) or -.
+    # needs_migrate (MIGRATE_JQ, src/common.sh): migrated once. One line per file: m (migrate) or -.
     # The records go straight to jq (a string that grew by each lane was quadratic)
     verdicts="$(for f in ${fs[@]+"${fs[@]}"}; do
             o=0; [ "${f%/*}" != "$d" ] || o=1
             # a file that cannot be read goes on to the check below
             if j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ]; then printf '{"o":%s,"j":%s}\n' "$o" "$j"
             else printf '{"bad":true}\n'; fi
-        done | jq -r "try (if .bad then \"m\" else .o as \$open | .j
-        | if type != \"object\" or (.state // \"\") == \"\" or ($OLD_KEYS_YQ) or (\$open == 1 and ($OLD_FAIL_YQ)) or (\$open == 0 and ((.close_id // \"\") == \"\")) then \"m\" else \"-\" end end) catch \"-\"" 2>/dev/null)"
+        done | jq -r "$MIGRATE_JQ"'try (if .bad then "m" else .o as $open | .j
+        | if needs_migrate($open) then "m" else "-" end end) catch "-"' 2>/dev/null)"
     # a stream jq could not read to its end (a file of two YAML documents): one jq per file
     if [ "$(printf '%s\n' "$verdicts" | grep -c .)" -ne ${#fs[@]} ]; then
         verdicts="$(for f in ${fs[@]+"${fs[@]}"}; do
             o=0; [ "${f%/*}" != "$d" ] || o=1
-            v="$(read_json "$f" 2>/dev/null | jq -r --argjson open "$o" "if type != \"object\" or (.state // \"\") == \"\" or ($OLD_KEYS_YQ) or (\$open == 1 and ($OLD_FAIL_YQ)) or (\$open == 0 and ((.close_id // \"\") == \"\")) then \"m\" else \"-\" end" 2>/dev/null | head -1)"
+            v="$(read_json "$f" 2>/dev/null | jq -r --argjson open "$o" "$MIGRATE_JQ"'if needs_migrate($open) then "m" else "-" end' 2>/dev/null | head -1)"
             echo "${v:-m}"
         done)"
     fi
@@ -1526,7 +1524,7 @@ closed_unsettled() {
             case "$same" in *$'\n'"$f"$'\n'*) continue ;; esac
             if j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ]; then printf '{"f":%s,"j":%s}\n' "$(json_text "$f")" "$j"
             else printf '{"f":%s,"bad":true}\n' "$(json_text "$f")"; fi
-        done | jq -r 'select(.bad or ((try (.j.state // "") catch "") | tostring) != "closed") | .f' 2>/dev/null)" ||
+        done | jq -r "$MIGRATE_JQ"'select(.bad or (.j | settled | not)) | .f' 2>/dev/null)" ||
         out="$(for f in "$d"/closed/*.yaml; do
             [ -f "$f" ] || continue
             [ -z "$lane" ] || [ "$(basename "$f" .yaml)" = "$lane" ] || continue

@@ -126,7 +126,9 @@ VIEW_WINDOW_JQ='def offset_at: floor as $t | ($t | localtime | .[5] |= floor | m
 # each once: engine.sh closed_spaces reads them, and the cache index keeps them for a cached lane
 SPACES_JQ='[(.owned // [])[] | select((.kind == "workspace" or .kind == "worktree") and (.status == "owned" or .status == "released")) | .workspace // ""] | unique | .[]'
 
-# view_cache_code: the checksum of the scripts that build an entry (this folder's *.sh)
+# view_cache_code: the checksum of scripts/src/*.sh, the scripts that build an entry. It covers the
+# rules by which engine.sh skips a cached lane too (MIGRATE_JQ in src/common.sh); engine.sh itself is
+# not in it, so a rule a cached lane skips belongs in src/
 view_cache_code() { cat "${BASH_SOURCE[0]%/*}"/*.sh 2>/dev/null | cksum | tr ' ' .; }
 
 # view_cache_drop DIR: the three cache files removed (a cache that cannot be read or kept)
@@ -223,7 +225,7 @@ view_cache_save() {
     local plan="$1" d new t idxn keepn
     d="$(jq -r '.d' <<<"$plan")" || return 0
     new="$(jq -c --arg c "$d/closed/" --slurpfile pp <(printf "%s\n" "$plan") '$pp[0] as $p | map(select((.lane_file // "") | startswith($c))
-        | select(.section == "closed" and .state == "closed" and $p.keys[.lane_file] != null and ._mig == false
+        | select(.section == "closed" and $p.keys[.lane_file] != null and ._mig == false
             and all(.nodes[]?; (.status // "") | IN("running", "blocked", "starting") | not)))' <<<"$view" 2>/dev/null)" || new="[]"
     idxn="$(wc -l <"$d/view-closed.idx" 2>/dev/null | tr -d ' ')" keepn="$(jq -r '.keep | length' <<<"$plan")"
     [ "$new" != "[]" ] || [ "${idxn:-0}" != "$keepn" ] || return 0
@@ -441,7 +443,7 @@ view_build() {
 
     view="$(jq -c --argjson agents "$agents" --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
         --argjson amap "$amap" --argjson places "${places:-[]}" --slurpfile gx <(printf '{}\n%s' "$gxs") \
-        "$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ"'
+        "$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -868,8 +870,9 @@ view_build() {
              # quiet lane past a move of the stats window (view_cache_save drops it from the entry)
              _active: ([$hist[] | split(" ")[0] | epoch] + [($l.questions // [])[] | (.answered_at, .asked_at, .at) | epoch]
                  | map(select(. != null)) | max // 0),
-             # true when engine.sh migrate_dir would migrate the lane file: such a lane is never cached
-             _mig: ((($l.state // "") == "") or ($l | '"$OLD_KEYS_YQ"') or (($l.close_id // "") == "")),
+             # true when engine.sh migrate_dir would migrate the lane file or closed_unsettled would
+             # settle it (MIGRATE_JQ, the same rules): such a lane is never cached
+             _mig: ($l | (needs_migrate(0) or (settled | not))),
              # the workspaces it recorded (SPACES_JQ): the cache index keeps them for engine.sh closed_spaces
              _spaces: [$l | '"$SPACES_JQ"']}
           # only a small summary of one goal: the history stays in the lane file
