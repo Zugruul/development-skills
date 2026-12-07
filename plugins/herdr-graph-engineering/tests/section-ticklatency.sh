@@ -31,7 +31,7 @@ tlagent() { # name pane status: the agent as herdr lists it
 }
 # calls N LANE TOOL: the calls of TOOL noted under LANE in the last tick run
 tlcalls() { tail -n 1 "$TLA_F" 2>/dev/null | jq -r --arg w "$1" --arg t "$2" '[.top[] | select(.where == $w and .tool == $t) | .n] | add // 0'; }
-tltick() { tla engine tick --repo "$TLA_REPO" --no-gh "$@"; }
+tltick() { tla engine tick --repo "$TLA_REPO" --no-gh; }
 
 # lane rs: impl runs (its agent works), its gate waits for it: nothing can start
 tla lane new --repo "$TLA_REPO" --lane rs --pattern solo --idea x --gate true --owner graph >/dev/null

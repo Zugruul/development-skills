@@ -46,6 +46,10 @@ Each tick run appends one JSON line to `<lane folder>/ticktime.jsonl` (`scripts/
 
 The file keeps its last 500 lines. A call costs one appended line, and a clock read costs no process (`EPOCHREALTIME`). Bash 3.2 has no `EPOCHREALTIME`: there the phases count whole seconds and the calls are not timed. `HERDR_GRAPH_TICKTIME=0` turns it off.
 
+The lane steps keep time for the steps after them (closed lanes, spaces, streams, land, the second build, `view.json` and the events). A run starts no more lane steps when the time it used plus the least time those steps took in the last 3 full runs reaches the tick budget (60 s), so the tick lock ends within the budget. The lanes left go to the next run (`WAIT <lane> tick budget of 60s spent`).
+
+A tick also starts fewer processes per lane. `ready.sh` runs only for a lane with a node that can start (a waiting node whose needs are done or skipped, a node with an input, or a poster). `prune.sh` runs only for a lane that owns a live agent that is idle or done. The watchdog of a lane step stops without `pgrep`. The call watch writes `calls/<agent>.json` only on a change, so the next tick can still skip unchanged lanes.
+
 `engine.sh ticktime [--repo DIR] [--last N] [--json]` prints a summary of the last N runs (100): the total (p50, p90, max), each phase, each tool, the heaviest pairs and each lane. `graph: health` gives the last run (`tick_ms`, `tick_phases`, `tick_slowest`) to the `plugin-health` monitor, which charts it in the data pane.
 
 ## Phase goals

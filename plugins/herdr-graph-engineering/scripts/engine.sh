@@ -27,6 +27,9 @@
 #       folder>/.tick-next); view.json is written either way. One process runs again for the requests
 #       made during its runs for at most that budget in all: past it the lock is released and the
 #       again flag goes to a waiting reader, else to a detached tick (status.sh and the timer alike).
+#       The lane steps keep time for the steps after them (closed lanes, view.json, land, the
+#       events): they stop when the time used plus the least time those steps took in the last 3
+#       full runs (ticktime.jsonl) reaches the budget, so the lock ends within it.
 #       The budget covers the whole run across its repositories (a wait for a lock spends none):
 #       past it no repository step starts, and the repositories left go to one detached tick.
 #       A lane whose inputs did not change since its last full run (its lane file, the view, the
@@ -807,9 +810,7 @@ act() { # repo file
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
         # prune: only the agents the lane still needs stay open (prune.sh; on by default)
-        case "$(prune_state "$sess" "$r" "$n")" in
-            "on "*) bash "$HERE/prune.sh" --repo "$r" --lane "$n" --session "$sess" 2>/dev/null | sed -n 's/^PRUNED \([^ ]*\) /DID \1 pruned /p; s/^NOT PRUNED \([^ ]*\) /WAIT \1 not pruned: /p' ;;
-        esac
+        case "$(prune_state "$sess" "$r" "$n")" in "on "*) prune_step "$r" "$f" "$n" "$sess" ;; esac
         # ready before bots (F.5): a draft is marked ready once all but the bots holds
         if [ "$no_gh" -eq 0 ] && jq -e "$STATE_JQ$DONE_JQ"' (def_end | IN("ready", "merged")) and pre_ready and (.facts.pr.isDraft // false)' >/dev/null <<<"$lj"; then
             out="$(bash "$HERE/done.sh" ready --repo "$r" --lane "$n" 2>&1)" && printf 'DID %s %s\n' "$n" "$out" || printf 'WAIT %s %s\n' "$n" "${out#WAIT }"
@@ -837,9 +838,7 @@ act() { # repo file
         if auto_record "$r" "$f"; then if over_budget; then : >"$(lane_dir "$r")/.tick-again"; else act "$r" "$f"; fi; return 0; fi
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
-        case "$(prune_state "$sess" "$r" "$n")" in
-            "on "*) bash "$HERE/prune.sh" --repo "$r" --lane "$n" --session "$sess" 2>/dev/null | sed -n 's/^PRUNED \([^ ]*\) /DID \1 pruned /p; s/^NOT PRUNED \([^ ]*\) /WAIT \1 not pruned: /p' ;;
-        esac
+        case "$(prune_state "$sess" "$r" "$n")" in "on "*) prune_step "$r" "$f" "$n" "$sess" ;; esac
         stuck "$r" "$f" "$st" ;;
     merged)
         # a node marked after_merge (hotfix's assert) runs first: started here, its fail asks the user
@@ -1382,8 +1381,12 @@ agent_watch() {
             /^[[:space:]]*(⏺|●|•)/ { cand = $0; sub(/^[[:space:]]*(⏺|●|•)[[:space:]]*/, "", cand); pend = 1; call = ""; next }
             /[^[:space:]]/ { pend = 0 }
             END { print call }')"
+        # written only on a change: a file of the lane folder written each tick would make every lane
+        # run in full at the next tick (src/tickskip.sh)
         if [ -z "$call" ] || [ "$call" != "$(jq -r .call <<<"$w")" ]; then
-            jq -c --arg c "$call" --argjson t "$now" '.call = $c | .call_at = (if $c == "" then null else $t end)' <<<"$w" >"$cf"
+            if [ -n "$call" ] || ! jq -e '.call == "" and .call_at == null' >/dev/null 2>&1 <<<"$w"; then
+                jq -c --arg c "$call" --argjson t "$now" '.call = $c | .call_at = (if $c == "" then null else $t end)' <<<"$w" >"$cf"
+            fi
             continue
         fi
         at="$(jq -r .call_at <<<"$w")"
@@ -1566,7 +1569,7 @@ tick() {
             # holder runs again for the requests made during its run, while the run's tick budget
             # lasts: past it the lock is released and the again flag goes to a waiting reader, else
             # to a detached tick, so no process holds the lock run after run (status.sh, the timer)
-            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget; then
+            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget_tail; then
                 ! tick_release "$d" || tick_waiter "$d" || tick_hand "$r"
                 break
             fi
@@ -1620,6 +1623,19 @@ ticktime_report() {
 # over_budget [T0]: 0 once HERDR_GRAPH_TICK_BUDGET seconds (60, at least 1) passed since T0 (default:
 # the start of this tick run, TICK_T0)
 over_budget() { [ $((SECONDS - ${1:-${TICK_T0:-$SECONDS}})) -ge "$(tick_budget)" ]; }
+# tick_tail DIR: TICK_TAIL_MS, the least time the steps after the lanes (closed lanes, spaces, streams,
+# land, the second build, view.json, the events) took in the last 3 full runs of the folder
+# (ticktime.jsonl), else 0. The lane steps stop early by that much, so the lock ends within the budget
+tick_tail() {
+    TICK_TAIL_MS=0
+    [ -s "$1/ticktime.jsonl" ] || return 0
+    TICK_TAIL_MS="$(tail -n 50 "$1/ticktime.jsonl" 2>/dev/null | command jq -s '[.[] | objects | select(.scope == "full") | (.phases // {})
+        | [.closed, .closed_keep, .spaces, .streams, .land, .rebuild, .view, .recorded, .notify] | map(numbers) | add // 0] | .[-3:]
+        | if length == 0 then 0 else min | floor end' 2>/dev/null)"
+    case "$TICK_TAIL_MS" in '' | *[!0-9]*) TICK_TAIL_MS=0 ;; esac
+}
+# over_budget_tail: over_budget, with the time the steps after the lanes need (tick_tail) kept
+over_budget_tail() { [ $((SECONDS - ${TICK_T0:-$SECONDS} + (${TICK_TAIL_MS:-0} + 999) / 1000)) -ge "$(tick_budget)" ]; }
 tick_budget() { echo "$(( ${HERDR_GRAPH_TICK_BUDGET:-60} > 0 ? ${HERDR_GRAPH_TICK_BUDGET:-60} : 1 ))"; }
 
 # A tick's temporary files (.tick-out.*, .lane-tick.*) go when the tick ends, also on a signal: an
@@ -1692,13 +1708,14 @@ tick_repo() { # repo dir
         rm -f "$d/.tick-next"
         # at least one lane each run, so the runs always end
         acted=0
+        tick_tail "$d"
         while IFS= read -r f; do
             [ -n "$f" ] && [ -f "$f" ] || continue
             # a lane whose inputs did not change: its last run's lines again, no budget spent
             tt_ms; lt=$TT_MS
             if lane_skip "$f"; then ticked="$ticked$(basename "$f" .yaml)"$'\n'; tt_ms; tt_lane "$(basename "$f" .yaml)" $((TT_MS - lt)) 1; continue; fi
             read_json "$f" 2>/dev/null | jq -e '.state' >/dev/null 2>&1 || continue
-            if [ "$acted" -gt 0 ] && over_budget; then left="$left$f"$'\n'; continue; fi
+            if [ "$acted" -gt 0 ] && over_budget_tail; then left="$left$f"$'\n'; continue; fi
             acted=1
             ticked="$ticked$(basename "$f" .yaml)"$'\n'
             TT_WHERE="$(basename "$f" .yaml)"
@@ -1796,6 +1813,20 @@ own_pr_step() {
     rm -f "$o"
 }
 
+# prune_step REPO FILE LANE SESSION: prune.sh for the lane, only when the lane owns a live agent (in
+# its recorded pane) that is idle or done, the only kind prune.sh disposes of: else prune.sh would
+# print nothing, and no process starts. A read that fails runs prune.sh as before.
+prune_step() {
+    local r="$1" f="$2" n="$3" sess="$4" lj list rc=0
+    if lj="$(read_json "$f" 2>/dev/null)" && list="$(hx agent list 2>/dev/null)"; then
+        printf '%s' "$list" | jq -e --slurpfile f <(printf '%s' "$lj") '(.result.agents // []) as $a
+            | any(($f[0].owned // [])[]; .kind == "agent" and .status == "owned" and (. as $o
+                | any($a[]; .name == $o.name and (.pane_id // "") == ($o.pane // "") and ((.agent_status // "unknown") | IN("idle", "done")))))' >/dev/null 2>&1 || rc=$?
+        [ "$rc" -ne 1 ] || return 0
+    fi
+    bash "$HERE/prune.sh" --repo "$r" --lane "$n" --session "$sess" 2>/dev/null | sed -n 's/^PRUNED \([^ ]*\) /DID \1 pruned /p; s/^NOT PRUNED \([^ ]*\) /WAIT \1 not pruned: /p'
+}
+
 # lane_tick REPO DIR FILE: one open lane's reconcile, so that the engine never stops for a lane: it
 # runs in a subshell (an error in it ends that lane's step, never the tick) for at most
 # HERDR_GRAPH_LANE_BUDGET seconds (45); past it the step and what it started are stopped, and a DO
@@ -1805,8 +1836,9 @@ lane_tick() {
     n="$(basename "$f" .yaml)"
     lim="${HERDR_GRAPH_LANE_BUDGET:-45}"
     case "$lim" in '' | *[!0-9]* | 0) lim=45 ;; esac
-    # and never past the run's tick budget (at least 5 s, so the run's first lane makes progress)
-    pre=$(($(tick_budget) - (SECONDS - ${TICK_T0:-$SECONDS})))
+    # and never past the run's tick budget, less the time kept for the steps after the lanes (at least
+    # 5 s, so the run's first lane makes progress)
+    pre=$(($(tick_budget) - (SECONDS - ${TICK_T0:-$SECONDS}) - (${TICK_TAIL_MS:-0} + 999) / 1000))
     [ "$pre" -ge 5 ] || pre=5
     [ "$lim" -le "$pre" ] || lim=$pre
     o="$(mktemp "$d/.lane-tick.XXXXXX" 2>/dev/null)" || { reconcile "$r" "$d" "$f" 0; return 0; }
@@ -1822,11 +1854,13 @@ lane_tick() {
     # late only when the sleep ran out: kill_tree stops the sleep before the watchdog itself, and a
     # loaded machine can run the watchdog's next command between the two. Its stderr goes nowhere:
     # there bash reports the stopped sleep ("Terminated"), which would land in the tick's output
-    ( sleep "$lim" && { : >"$o.late"; kill_tree "$pid"; } ) 2>/dev/null &
+    # It is stopped with TERM, whose trap stops its sleep: no pgrep (kill_tree) for a step that ends in
+    # time; a TERM before the sleep has a pid leaves a sleep that ends by itself
+    ( s=""; trap 'kill "$s" 2>/dev/null; exit 0' TERM; sleep "$lim" & s=$!; wait "$s" && { : >"$o.late"; kill_tree "$pid"; } ) 2>/dev/null &
     dog=$!
     TICK_STEP="$pid $dog"
     wait "$pid"; rc=$?
-    kill_tree "$dog"
+    kill "$dog" 2>/dev/null
     wait "$dog" 2>/dev/null
     TICK_STEP=""
     grep -v $'^\037' "$o" >"$o.lines"
@@ -2672,7 +2706,16 @@ start_ready() {
         lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --wait-reason "its start stopped (process ${pid:-none} is gone); it starts again" >/dev/null
     done
     lj="$(read_json "$f" 2>/dev/null)" || return 0
-    local readyout afk
+    local readyout afk rc=0
+    # ready.sh prints a line this step acts on (READY, SKIP, HOLD) only for a node that can start: a
+    # waiting node (no status counts as waiting) whose needs are done or skipped, one with an input,
+    # or a poster. A lane with none starts no ready.sh: it could only print NOTHING READY or ALL NODES
+    # DONE, which this step ignores (a jq error runs ready.sh as before)
+    jq -e '. as $l | any(($l.graph // {}) | to_entries[]; .key as $n | .value as $g
+        | (($l.nodes[$n].status // "waiting") == "waiting")
+          and ((($g.input // null) != null) or (($g.agent // "") == "poster")
+               or all(($g.needs // [])[]; (($l.nodes[.].status // "") | IN("done", "skipped")))))' >/dev/null 2>&1 <<<"$lj" || rc=$?
+    if [ "$rc" -eq 1 ]; then fail_route "$r" "$f"; return 0; fi
     readyout="$(bash "$HERE/ready.sh" --repo "$r" --lane "$n" 2>/dev/null)"
     afk="$(sed -n 's/^AFK \([^:]*\):.*/\1/p' <<<"$readyout")"
     while IFS= read -r line; do
