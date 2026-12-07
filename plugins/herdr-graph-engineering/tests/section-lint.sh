@@ -77,8 +77,18 @@ echo "== lint: no git worktree prune outside a test's own scratch repository =="
 # `git -C "" worktree prune` acts on the current folder's repository: from a lane worktree, the
 # user's real one. Prune deletes record folders that hold another tool's data. Scripts never prune;
 # a section prunes only through scratch_prune, which refuses any repository outside the temp folder.
-check_absent "no script runs git worktree prune" "worktree prune" "$(grep -hE '(^|[;&|(]|\$\()[[:space:]]*git( -C [^ ]+)? worktree prune' "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh)"
-check_absent "no section prunes but through scratch_prune" "worktree prune" "$(grep -hE '^[[:space:]]*git -C .*worktree prune' "$PLUGIN"/tests/section-*.sh)"
+# prune_calls: the lines of stdin that run git worktree prune, in any form (with or without -C or -c,
+# after cd or &&): every `worktree prune` but in a comment line and in the warning "never run git worktree prune"
+prune_calls() { grep -hE '^[[:space:]]*git -C .*worktree prune'; }
+check_absent "no script runs git worktree prune" "worktree prune" "$(cat "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh | prune_calls)"
+# every section but this one, whose own lines only name the command
+check_absent "no section prunes but through scratch_prune" "worktree prune" "$(for f in "$PLUGIN"/tests/section-*.sh; do [ "${f##*/}" = section-lint.sh ] || cat "$f"; done | prune_calls)"
+check "lint: finds a bare prune (the current folder's repository)" "git worktree prune" "$(printf '    git worktree prune\n' | prune_calls)"
+check "lint: finds a prune after cd" "git worktree prune" "$(printf 'cd "$X" && git worktree prune\n' | prune_calls)"
+check "lint: finds a prune with -c" "worktree prune" "$(printf 'git -c k=v worktree prune\n' | prune_calls)"
+check "lint: finds a prune with -C" "worktree prune" "$(printf '  git -C "$A" worktree prune\n' | prune_calls)"
+check_absent "lint: a comment line is no prune" "prune" "$(printf '  # never `git worktree prune` here\n' | prune_calls)"
+check_absent "lint: the warning text is no prune" "prune" "$(printf 'msg="... never run git worktree prune (it deletes them)"\n' | prune_calls)"
 LP_TMP="$(mktemp -d)"
 git init -q -b main "$LP_TMP/r" && git -C "$LP_TMP/r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i
 git -C "$LP_TMP/r" worktree add -q "$LP_TMP/w" -b w && rm -rf "${LP_TMP:?}/w"
