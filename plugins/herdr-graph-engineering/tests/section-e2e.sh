@@ -30,14 +30,13 @@ xdone() { # lane node [result]
     [ ! -f "$X_DIR/$1.yaml" ] || fixture_posted "$X_DIR/$1.yaml" "$2"
     xe lane node --repo "$X_REPO" --lane "$1" --node "$2" --status "done" --result "${3:-pass}" ${ref[@]+"${ref[@]}"} >/dev/null 2>&1
 }
-xrun() { # lane: tick until closed (at most 8), print the states seen
-    local seen=""
+xrun() { # lane: tick until closed (at most 8), print the states it moved through, from its history
+    # (one tick may pass more than one state: landable, then merged by auto-merge in the same tick)
     for _ in 1 2 3 4 5 6 7 8; do
         xe engine tick --repo "$X_REPO" >/dev/null 2>&1
-        seen="$seen $(xl "$1" .state)"
         [ "$(xl "$1" .state)" != closed ] || break
     done
-    printf '%s\n' "$seen"
+    xl "$1" '.history[]' | sed -n 's/.* state [a-z]* -> \([a-z]*\):.*/\1/p' | tr '\n' ' '
 }
 xlane() { # lane pattern number [lane.sh new args]: a code lane, its change pushed, its PR open, a tab it created
     local l="$1" p="$2" n="$3"

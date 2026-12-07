@@ -99,10 +99,17 @@ lane_hook() {
 
 # The open questions of this session's lanes that were never put to the user.
 unasked() { # session
-    local name
+    local name root lane id d list=""
     name="$(session_json "$1" | jq -r --arg s "$1" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
-    bash "$HERE/status.sh" --json --no-gh --cached 2>/dev/null |
-        jq -r --arg o "$name" '[.[] | select(.owner == $o and .section != "closed") | .lane as $l | (.questions // [])[] | select(.asked_at == null) | "\($l) #\(.id)"] | join(", ")'
+    # the view may still lag a lane.sh asked that just ran (its tick waits behind another tick's
+    # lock): each question it gives is checked in the lane file, which lane.sh writes at once
+    while IFS=$'\t' read -r root lane id; do
+        [ -n "$id" ] && d="$(lane_dir "$root" 2>/dev/null)" || continue
+        yq -e "(has(\"questions\") | not) or (.questions | any_c(.id == $id and .asked_at == null and .answer == null))" "$d/$lane.yaml" >/dev/null 2>&1 || continue
+        list="${list:+$list, }$lane #$id"
+    done < <(bash "$HERE/status.sh" --json --no-gh --cached 2>/dev/null |
+        jq -r --arg o "$name" '.[] | select(.owner == $o and .section != "closed") | .root as $r | .lane as $l | (.questions // [])[] | select(.asked_at == null) | [$r, $l, (.id | tostring)] | @tsv')
+    printf '%s\n' "$list"
 }
 
 orchestrator_hook() {
