@@ -9,7 +9,6 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 S_TMP="$(mktemp -d)"
 S_REPO="$S_TMP/repo"
 git init -q -b main "$S_REPO" && git -C "$S_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-S_DIR="$S_REPO/.git/herdr-graph"
 ss() { local s="$1"; shift; (cd "$S_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$S_TMP/config" XDG_STATE_HOME="$S_TMP/state" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$S_TMP" NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 printf '{}' >"$S_TMP/state.json"
 spat() { # name yaml-body: a pattern file with the given nodes
@@ -120,19 +119,19 @@ check "a ready command step" "READY stop-server step command" "$r"
 check "a ready wait step" "READY probe step wait" "$r"
 check "a ready snapshot step is a command" "READY snap step command" "$r"
 ss lane node --repo "$S_REPO" --lane st --node stop-server --status running >/dev/null
-ss lane node --repo "$S_REPO" --lane st --node stop-server --status done --result pass >/dev/null
+ss lane node --repo "$S_REPO" --lane st --node stop-server --status "done" --result pass >/dev/null
 check "a ready user step" "READY accept-licence step user" "$(ss ready --repo "$S_REPO" --lane st)"
 ss lane node --repo "$S_REPO" --lane st --node accept-licence --status running >/dev/null
-ss lane node --repo "$S_REPO" --lane st --node accept-licence --status done --result pass >/dev/null
+ss lane node --repo "$S_REPO" --lane st --node accept-licence --status "done" --result pass >/dev/null
 ss lane node --repo "$S_REPO" --lane st --node download-models --status running >/dev/null
-ss lane node --repo "$S_REPO" --lane st --node download-models --status done --result pass >/dev/null
+ss lane node --repo "$S_REPO" --lane st --node download-models --status "done" --result pass >/dev/null
 check_absent "a step whose check is not evaluated yet does not satisfy its next node" "READY fix-config" "$(ss ready --repo "$S_REPO" --lane st)"
 out="$(ss lane checked --repo "$S_REPO" --lane st --node download-models --result pass --text "trellis is ready" 2>&1)"
 check "lane.sh checked records a met check" "CHECKED st download-models pass" "$out"
 check "then the next node is ready" "READY fix-config agent task-doer" "$(ss ready --repo "$S_REPO" --lane st)"
 check "the check is kept on the node with its run" "pass trellis is ready yes" "$(ss lane show --repo "$S_REPO" --lane st --json | jq -r '.nodes["download-models"] | "\(.check.result) \(.check.text) \(if .check.run == .run then "yes" else "no" end)"')"
 ss lane node --repo "$S_REPO" --lane st --node probe --status running >/dev/null
-ss lane node --repo "$S_REPO" --lane st --node probe --status done --result pass >/dev/null
+ss lane node --repo "$S_REPO" --lane st --node probe --status "done" --result pass >/dev/null
 out="$(ss lane checked --repo "$S_REPO" --lane st --node probe --result fail --text "port 8188 did not answer" 2>&1)"
 check "a failed check fails the step" "failed fail" "$(ss lane show --repo "$S_REPO" --lane st --json | jq -r '.nodes.probe | "\(.status) \(.result)"')"
 check "lane.sh checked refuses a node with no check" "has no check" "$(ss lane checked --repo "$S_REPO" --lane st --node stop-server --result pass 2>&1)"

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # src/pattern.sh -- sourced after src/common.sh; not run by itself.
-# The pattern language, frozen: four node types (agent, gate, human, pr: draft) and three edge
-# kinds (needs, when, retry with an optional max; no default limit). No expressions. One condition
-# on the lane, not on a result: top-level `optional` lists inputs a lane may leave out (an unset
+# The pattern language: five node types (agent, gate, human, pr: draft, and the generic step:
+# run: agent | command | wait | user, with check, timeout, shell, open, ask and the snapshot
+# presets; references/steps.md) and three edge kinds (needs, when, retry with an optional max; no
+# default limit). No expressions. One condition on the lane, not on a result: top-level `optional` lists inputs a lane may leave out (an unset
 # one reads "none"), and a node with `input: <name>` runs only when the lane has that input
 # (ready.sh: SKIP <node> (input <name> not given); the engine records it as a skip by when). A node
 # may be marked after_merge: true: it starts only once the lane's pull request merged (hotfix's
@@ -18,6 +19,16 @@ PATTERN_JQ='
 | def nodes: ($p.nodes // {});
   def names: (nodes | if type == "object" then keys else [] end);
   def declared: [($p.inputs, $p.optional) | arrays | .[] | strings] + ["idea"];
+  def cond_problems($n; $w): if type != "object" then "node \($n): \($w): a condition is one of file, port, process_gone, cmd, json"
+      else ([("file", "port", "process_gone", "cmd", "json")] | map(select(. as $k | $p.nodes[$n][$w] | has($k))) | length) as $c
+      | if $c != 1 then "node \($n): \($w): a condition is one of file, port, process_gone, cmd, json"
+        else (keys - ["file", "port", "process_gone", "cmd", "json", "size_min", "sha256", "shell", "key", "equals"] | .[] | "node \($n): \($w): unknown key \(.)"),
+          (if has("json") and ((has("key") and has("equals")) | not) then "node \($n): \($w): json needs key and equals" else empty end),
+          (if has("size_min") and ((.size_min | type) != "number" or .size_min < 0) then "node \($n): \($w): size_min is a number of bytes" else empty end),
+          (if has("sha256") and ((.sha256 | type) != "string" or (.sha256 | test("^[0-9a-fA-F]{64}$") | not)) then "node \($n): \($w): sha256 is 64 hex digits" else empty end),
+          (if has("shell") and (.shell | IN("bash", "powershell") | not) then "node \($n): \($w): shell must be bash or powershell" else empty end)
+        end end;
+  def step_keys: ["run", "role", "brief", "access", "cmd", "shell", "until", "timeout", "open", "ask", "check", "preset", "paths", "kind", "kind_rule", "needs", "when", "retry", "input"];
 [
   (if (.when | type) != "string" or (.when | length) == 0 then "when: required, one sentence saying when the router picks this pattern" else empty end),
   (if has("inputs") and ((.inputs | type) != "array" or any(.inputs[]; type != "string")) then "inputs: must be a list of names" else empty end),
@@ -27,11 +38,30 @@ PATTERN_JQ='
   (nodes | to_entries[] | .key as $n | .value as $v |
     (if ($n | test("^[a-z][a-z0-9-]{0,15}$") | not) then "node \($n): name must match [a-z][a-z0-9-]{0,15}" else empty end),
     (if ($v | type) != "object" then "node \($n): must be a map" else
-      ([("agent", "gate", "human", "pr")] | map(select(. as $k | $v | has($k))) | length) as $types |
-      (if $types != 1 then "node \($n): needs exactly one of agent, gate, human, pr" else empty end),
+      ($v | has("preset") and ($v | has("run") | not)) as $pre |
+      ([("agent", "gate", "human", "pr", "run")] | map(select(. as $k | $v | has($k))) | length + (if $pre then 1 else 0 end)) as $types |
+      (if $types != 1 then "node \($n): needs exactly one of agent, gate, human, pr, run" else empty end),
       (if $v | has("pr") and $v.pr != "draft" then "node \($n): pr must be draft (only draft pull requests are opened, by the implementer of the lane)" else empty end),
-      (if $v | has("access") and ($v | has("agent") | not) then "node \($n): access is only for agent nodes" else empty end),
-      ($v | keys - ["agent", "gate", "human", "pr", "kind", "kind_rule", "brief", "needs", "when", "retry", "access", "input", "after_merge"] | .[] | "node \($n): unknown key \(.)"),
+      (if $v | has("access") and (($v | has("agent")) or $v.run == "agent" | not) then "node \($n): access is only for agent nodes and agent steps" else empty end),
+      (if ($v | has("run")) or $pre then
+        ($v | keys - step_keys | .[] | "node \($n): unknown key \(.)"),
+        (if $pre then empty elif ($v.run | IN("agent", "command", "wait", "user")) then empty else "node \($n): run must be agent, command, wait or user" end),
+        (if $v.run == "agent" and (($v.brief // "") | tostring | length) == 0 then "node \($n): an agent step needs a brief" else empty end),
+        (if $v.run == "command" and ($v | has("preset") | not) and (($v.cmd // "") | tostring | length) == 0 then "node \($n): a command step needs cmd" else empty end),
+        (if $v.run == "wait" and ($v | has("until") | not) then "node \($n): a wait step needs until (a condition)" else empty end),
+        (if $v.run == "user" and (($v | has("open")) or ($v | has("ask")) | not) then "node \($n): a user step needs open or ask" else empty end),
+        (if $v | has("shell") and ($v.shell | IN("bash", "powershell") | not) then "node \($n): shell must be bash or powershell" else empty end),
+        (if $v | has("timeout") and (($v.timeout | type) != "number" or $v.timeout < 1 or ($v.timeout | floor) != $v.timeout) then "node \($n): timeout is a whole number of seconds" else empty end),
+        (if $v | has("until") then $v.until | cond_problems($n; "until") else empty end),
+        (if $v | has("check") then $v.check | cond_problems($n; "check") else empty end),
+        (if $v | has("preset") then
+          (if $v.preset | IN("snapshot-before", "snapshot-after") then empty else "node \($n): preset must be snapshot-before or snapshot-after" end),
+          (if (($v.paths // null) | type) == "array" and ($v.paths | length) > 0 and all($v.paths[]; type == "string") then empty else "node \($n): a snapshot preset needs paths (a list)" end),
+          (if ($v.run // "command") != "command" then "node \($n): a snapshot preset is a command step" else empty end)
+        else empty end)
+      else
+        ($v | keys - ["agent", "gate", "human", "pr", "kind", "kind_rule", "brief", "needs", "when", "retry", "access", "input", "after_merge"] | .[] | "node \($n): unknown key \(.)")
+      end),
       (if $v | has("input") then (if ($v.input | type) == "string" and ($v.input | IN(declared[])) then empty
         else "node \($n): input \($v.input | tostring) is not in inputs or optional" end) else empty end),
       (if $v | has("kind_rule") then (if ($v.kind_rule | type) == "string" and ($v.kind_rule | test("^[a-z][a-z0-9-]*$")) then empty else "node \($n): kind_rule is other or a kind name" end) else empty end),
@@ -67,7 +97,19 @@ pattern_problems() { # pattern JSON, repo dir
     local json="$1" repo="$2" role out
     out="$(printf '%s' "$json" | jq -r "$PATTERN_JQ" 2>&1)" || { printf 'the pattern could not be read: %s\n' "$out"; return 0; }
     [ -n "$out" ] && printf '%s\n' "$out"
-    for role in $(printf '%s' "$json" | jq -r '.nodes // {} | .[] | objects | .agent // empty | strings'); do
+    for role in $(printf '%s' "$json" | jq -r '.nodes // {} | .[] | objects | (.agent // (if .run == "agent" then (.role // "step-agent") else empty end)) | strings'); do
         resolve roles "$role" "$repo" >/dev/null || printf 'unknown role: %s (no roles/%s.md in the repository, ~/.config/herdr-graph or the plugin)\n' "$role" "$role"
     done
 }
+
+# jq: a step node as the lane keeps it (lane.sh new, lane.sh graph): a run: agent step is an agent
+# node of its role (step-agent when none), so every agent rule holds for it; a snapshot preset is a
+# command step that runs step.sh snapshot before|after on its paths (GRAPH_SCRIPTS: gate.sh sets it).
+# shellcheck disable=SC2034  # used by lane.sh
+STEP_NORM_JQ='def step_norm:
+    if (.run // "") == "agent" then .agent = (.role // "step-agent") | del(.role)
+    elif (.preset // "") | IN("snapshot-before", "snapshot-after") then
+        .run = "command"
+        | .cmd = "bash \"$GRAPH_SCRIPTS/step.sh\" snapshot \(.preset | sub("^snapshot-"; "")) -- "
+            + (.paths | map(if test("^[A-Za-z0-9._/~-]+$") then . else @sh end) | join(" "))
+    else . end;'

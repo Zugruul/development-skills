@@ -57,6 +57,8 @@
 #                                                 urls, head, pr, summary, at}, also kept in .nodes[N].posts (the earlier rounds,
 #                                                 whose threads the next round replies in). N must be a post step
 #   lane.sh step --lane L --node N --name S --result pass|fail [--ref X]   a step of a node done; it stays running
+#   lane.sh checked --lane L --node N --result pass|fail [--text WHAT]   the check of a step node (references/steps.md)
+#                                                 for its run: pass lets the nodes that need it start; fail fails it (its retry runs)
 #   lane.sh reject --lane L --node N --ref R --text WHY      a claimed result that did not hold: never reported again
 #   lane.sh tab-closed --lane L --node N          record that the node's tab was closed (by close-done.sh)
 #   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit, or when
@@ -799,14 +801,14 @@ new)
     jq -cn --argjson r "$dres" --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
         --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --arg np "$notprod" --argjson adopted "$adopted" --argjson baseline "$baseline" \
-        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg pbrief "$pbrief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" "$STATE_JQ"'
+        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg pbrief "$pbrief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" "$STATE_JQ$STEP_NORM_JQ"'
         (($p.optional // []) | map({(.): "none"}) | add // {}) as $unset
         | ($unset + ($i | with_entries(select(.value != "" or ($unset | has(.key) | not)))) + {idea: $idea, gate: $gate}) as $vals
         | def fill: if type == "string" then
               reduce ($vals | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value)) else . end;
         {lane: $lane, repo: $repo, idea: $idea, pattern: $pattern, pattern_from: $from,
          gate: $gate, branch: $branch, workspace: $ws, owner: $owner, inputs: $i, created: $now,
-         graph: ($p.nodes | map_values(walk(fill))), done: ($p.done // []),
+         graph: ($p.nodes | map_values(walk(fill) | step_norm)), done: ($p.done // []),
          nodes: ($p.nodes | map_values({status: (if $hmerge == "off" and (.after_merge // false) == true then "skipped" else "waiting" end), retries: 0})),
          question: "", questions: [], history: ["\($now) lane created from pattern \($pattern) (\($from))"]}
         + (if $np != "" then {not_production: $np} else {} end)
@@ -1034,6 +1036,20 @@ step)
     yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
     update '.nodes[$n].steps = ((.nodes[$n].steps // []) + [{name: $s, result: $r, ref: $ref, at: $now}])' \
         "$node step $name $result${ref:+ $ref}" --arg n "$node" --arg s "$name" --arg r "$result" --arg ref "$ref" ;;
+checked)
+    # the check of a step node (references/steps.md), recorded for its run: pass lets the nodes that
+    # need it start (ready.sh); fail fails the step, so its retry edge runs (engine.sh fail_route)
+    need_lane
+    [ -n "$node" ] || usage "lane.sh checked --lane L --node N --result pass|fail [--text WHAT]"
+    case "$result" in pass | fail) ;; *) die "--result must be pass or fail" 2 ;; esac
+    read_json "$file" | jq -e --arg n "$node" '.graph | has($n)' >/dev/null || die "NO NODE: $node in lane $lane" 6
+    read_json "$file" | jq -e --arg n "$node" '(.graph[$n].check // null) != null' >/dev/null || die "NO CHECK: node $node has no check" 6
+    read_json "$file" | jq -e --arg n "$node" '(.nodes[$n].status // "") == "done" and (.nodes[$n].result // "pass") == "pass"' >/dev/null ||
+        die "NOT DONE: node $node is not done with pass; its check runs after it" 6
+    update '.nodes[$n].check = {result: $r, text: $t, run: (.nodes[$n].run // ""), at: $now}
+        | if $r == "fail" then .nodes[$n].status = "failed" | .nodes[$n].result = "fail" | .nodes[$n].rev = ((.nodes[$n].rev // 0) + 1) else . end' \
+        "$node check $result${text:+: $text}" --arg n "$node" --arg r "$result" --arg t "$text"
+    printf 'CHECKED %s %s %s\n' "$lane" "$node" "$result" ;;
 reject)
     need_lane
     [ -n "$node" ] && [ -n "$ref" ] && [ -n "$text" ] || usage "lane.sh reject --lane L --node N --ref R --text WHY"
