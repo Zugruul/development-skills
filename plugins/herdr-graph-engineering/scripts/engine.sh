@@ -25,6 +25,12 @@
 #       made during its run goes to a detached tick that does not wait); the holder
 #       hands the lock to it at its end instead of running again. With HERDR_GRAPH_EVENT set (an
 #       event or the panel: signal.sh, notify.sh) --wait is ignored: an event never waits.
+#       A request has a scope: one without --lane (the timer, status.sh) also leaves the full
+#       flag (.tick-again-all). A lane-scoped holder that sees it runs its next round without
+#       its lane; a reader runs its own lane once and hands the full request to a detached tick
+#       without the lane. A widened run runs the lanes left (.tick-next) and its own lane.
+#       Only a full run reads and deletes .tick-next. So lane writes never
+#       starve the timer's full tick, and a queued lane starts within one loop interval.
 #       A tick run acts on lanes for at most HERDR_GRAPH_TICK_BUDGET seconds (60) from its start, so the
 #       lock stays short: a lane step never runs past it (at least 5 s), the lanes left get WAIT <lane>
 #       tick budget of Ns spent, the again flag is set and the next run takes only them (<lane
@@ -821,7 +827,7 @@ act() { # repo file
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
         # a finished agent's RESULT line is recorded here or named as a DO line, never left to sit
         # past the tick budget the next run goes on (the again flag), so a lane that keeps moving ends
-        if auto_record "$r" "$f"; then if over_budget; then : >"$(lane_dir "$r")/.tick-again"; else act "$r" "$f"; fi; return 0; fi
+        if auto_record "$r" "$f"; then if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0; fi
         # step nodes (references/steps.md): a met wait, a user's answer, a check, in this tick
         if jq -e 'any(.graph[]; (.run // null) != null)' >/dev/null 2>&1 <<<"$lj"; then
             out="$(bash "$HERE/step.sh" tick --repo "$r" --lane "$n" 2>/dev/null)"
@@ -856,7 +862,7 @@ act() { # repo file
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
         # an ingest lane runs no agent: ingest.sh tick does its step (fetch, claims, idle pick, moves)
         if [ "$(jq -r '.pattern // ""' <<<"$lj")" = ingest ]; then ingest_act "$r" "$n"; return 0; fi
-        if auto_record "$r" "$f"; then if over_budget; then : >"$(lane_dir "$r")/.tick-again"; else act "$r" "$f"; fi; return 0; fi
+        if auto_record "$r" "$f"; then if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0; fi
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
         case "$(prune_state "$sess" "$r" "$n")" in "on "*) prune_step "$r" "$f" "$n" "$sess" ;; esac
@@ -868,7 +874,7 @@ act() { # repo file
         if [ -n "$pend" ]; then
             # the after-merge node's RESULT (an assert) is recorded like any other, then act runs again
             if [ "$(jq -r '.paused // null' <<<"$lj")" = null ] && auto_record "$r" "$f"; then
-                if over_budget; then : >"$(lane_dir "$r")/.tick-again"; else act "$r" "$f"; fi; return 0
+                if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0
             fi
             [ "$(jq -r '.paused // null' <<<"$lj")" != null ] || start_ready "$r" "$f"
             printf 'WAIT %s after the merge: %s first\n' "$n" "$pend"
@@ -1620,20 +1626,23 @@ tick_hand() { # repo...: a detached tick that does not wait (an event) takes the
 }
 
 tick() {
-    local r d w rest=()
+    # the lane filter is this run's own copy (bash scope): a lane-scoped holder that sees a full
+    # request (.tick-again-all) drops it for this folder only, and every callee sees that
+    local r d w rest=() scope="$lane" lane="$lane" widened=""
     # the budget covers the whole run, across its repositories and its runs again (TICK_T0)
     TICK_T0=$SECONDS
     # where each run spends its time: <lane folder>/ticktime.jsonl (src/ticktime.sh)
     tt_init
     while IFS= read -r r; do
         [ -n "$r" ] || continue
+        lane="$scope"
         # past the budget no repository step starts: the ones left go to one detached tick
         if [ ${#rest[@]} -gt 0 ] || over_budget; then rest+=("$r"); continue; fi
         memo_repo "$r"
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
         # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
-        if ! tick_request "$d"; then
+        if ! tick_request "$d" "$lane"; then
             w=$SECONDS
             { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ] && tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}"; } || continue
             # the wait held no lock: it spends none of the budget
@@ -1641,20 +1650,27 @@ tick() {
             TT_WAIT=$(((SECONDS - w) * 1000))
         fi
         while :; do
-            tick_run "$d"
+            # a full request waits (the loop's tick found the lock busy): a holder that is not a
+            # reader runs this round without its lane, so lane writes never starve the full tick
+            if [ -n "$lane" ] && [ -e "$d/.tick-again-all" ] && { [ "$wait" -eq 0 ] || [ -n "${HERDR_GRAPH_EVENT:-}" ]; }; then widened="$lane" lane=""; fi
+            tick_run "$d" "$lane"
             tick_repo "$r" "$d"
+            widened=""
             # a reader runs once: a request made during its run goes to a detached tick that does
             # not wait (an event), so a steady stream of requests never holds the reader. Any other
             # holder runs again for the requests made during its run, while the run's tick budget
             # lasts: past it the lock is released and the again flag goes to a waiting reader, else
             # to a detached tick, so no process holds the lock run after run (status.sh, the timer)
             if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget_tail; then
+                # a full request left goes to a detached tick without the lane
+                [ ! -e "$d/.tick-again-all" ] || lane=""
                 ! tick_release "$d" || tick_waiter "$d" || tick_hand "$r"
                 break
             fi
             tick_finish "$d" || break
         done
     done < <(repo_list)
+    lane="$scope"
     [ ${#rest[@]} -eq 0 ] || tick_hand ${rest[@]+"${rest[@]}"}
 }
 
@@ -1787,11 +1803,17 @@ tick_repo() { # repo dir
         skip_key_view
         tt_mark build lanes
         # a time budget per run: the next run, which the again flag starts, takes only the lanes it left
+        # (only a full run reads and takes .tick-next: a lane-scoped run never deletes it). A run
+        # that widened for a full request (tick: $widened, its own lane, on that round only) also
+        # takes its own lane, whose request its tick_run consumed; .tick-next still shrinks run
+        # by run, so a chain of runs past the budget ends
         lanes="$all"
-        if [ -s "$d/.tick-next" ]; then
-            lanes="$(grep -Fxf "$d/.tick-next" <<<"$lanes")" || lanes="$all"
+        if [ -z "$lane" ]; then
+            if [ -s "$d/.tick-next" ]; then
+                lanes="$(grep -Fx -f "$d/.tick-next" ${widened:+-e "$d/$widened.yaml"} <<<"$lanes")" || lanes="$all"
+            fi
+            rm -f "$d/.tick-next"
         fi
-        rm -f "$d/.tick-next"
         # at least one lane each run, so the runs always end
         acted=0
         tick_tail "$d"
@@ -1811,7 +1833,9 @@ tick_repo() { # repo dir
         done <<<"$lanes"
         if [ -n "$left" ]; then
             printf '%s' "$left" >"$d/.tick-next"
-            : >"$d/.tick-again"
+            # the lanes left are a full request: a lane-scoped holder or reader that takes the lock
+            # next runs them, or hands them off, without its lane
+            tick_defer "$d" "$lane"
             while IFS= read -r f; do [ -z "$f" ] || printf 'WAIT %s tick budget of %ss spent; next: the next run\n' "$(basename "$f" .yaml)" "${HERDR_GRAPH_TICK_BUDGET:-60}"; done <<<"$left"
         fi
         tt_mark lanes closed

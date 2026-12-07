@@ -220,5 +220,62 @@ check "the repositories it did not start are ticked by a detached tick" "ticked"
 check "and that tick frees the last lock" "free" "$([ -d "$M_LD/.tick" ] && echo held || echo free)"
 unset -f wb
 
+echo "== tick lock: the scope of a request (a lane-scoped holder serves a full request) =="
+# before, the again flag had no scope: a lane-scoped holder took the loop's full request, ran
+# only its own lane again, handed off with its --lane and deleted .tick-next, so the loop's full
+# tick never ran while lane writes kept coming
+D5="$K_TMP/d5"
+check "a lane-scoped request takes the lock" "0" "$(kl tick_request "$D5" a; echo $?)"
+check "and writes no full request" "absent" "$([ -e "$D5/.tick-again-all" ] && echo present || echo absent)"
+kl tick_run "$D5" a
+check "a full request while it is held does not take the lock" "1" "$(kl tick_request "$D5"; echo $?)"
+check "and writes the full request" "present" "$([ -e "$D5/.tick-again-all" ] && echo present || echo absent)"
+kl tick_run "$D5" a
+check "a lane-scoped run keeps the full request" "present" "$([ -e "$D5/.tick-again-all" ] && echo present || echo absent)"
+rm -f "$D5/.tick-again"
+check "finish with only the full request: the holder runs once more" "0" "$(kl tick_finish "$D5"; echo $?)"
+kl tick_run "$D5"
+check "a full run removes the full request" "absent" "$([ -e "$D5/.tick-again-all" ] && echo present || echo absent)"
+check "and then finish ends" "1" "$(kl tick_finish "$D5"; echo $?)"
+kl tick_request "$D5" a >/dev/null; kl tick_run "$D5" a; : >"$D5/.tick-again-all"
+check "tick_release with only the full request: 0, so the reader hands it on" "0" "$(kl tick_release "$D5"; echo $?)"
+rm -f "$D5/.tick-again-all"
+# a lane act deferred past the budget (lane_tick): a full run's defer is a full request, a
+# lane-scoped run's defer is its own lane's
+rm -f "$D5/.tick-again"; kl tick_defer "$D5" a
+check "a lane-scoped run defers its own lane: no full request" "absent" "$([ -e "$D5/.tick-again-all" ] && echo present || echo absent)"
+check "but the again flag" "present" "$([ -e "$D5/.tick-again" ] && echo present || echo absent)"
+kl tick_defer "$D5"
+check "a full run defers a lane as a full request" "present" "$([ -e "$D5/.tick-again-all" ] && echo present || echo absent)"
+check "the engine defers a lane act only through tick_defer (no unscoped again flag)" "0" "$(grep -c 'lane_dir "$r")/.tick-again"' "$PLUGIN/scripts/engine.sh")"
+rm -f "$D5/.tick-again" "$D5/.tick-again-all"
+
+S_REPO="$K_TMP/srepo" S_STATE="$K_TMP/sstate"
+git init -q -b main "$S_REPO" && git -C "$S_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+st() { (cd "$S_REPO" && env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT XDG_STATE_HOME="$S_STATE" HERDR_SESSION=ticklock-test HERDR_GRAPH_SESSION=ticklock-test HERDR_GRAPH_NO_LOOP_ENSURE=1 GRAPH_GH=/nonexistent PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$K_TMP" bash "$PLUGIN/scripts/$1.sh" "${@:2}"); }
+printf '{}' >"$K_TMP/state.json"
+st lane new --repo "$S_REPO" --lane a --pattern investigate --idea x >/dev/null 2>&1
+st lane new --repo "$S_REPO" --lane b --pattern investigate --idea y >/dev/null 2>&1
+S_DIR="$S_REPO/.git/herdr-graph"
+S_OUT="$(st engine tick --repo "$S_REPO" --lane a --no-gh 2>&1)"
+check "with no full request a lane-scoped tick runs only its lane" "absent" "$(grep -q '^OK b' <<<"$S_OUT" && echo present || echo absent)"
+printf '%s\n' "$S_DIR/b.yaml" >"$S_DIR/.tick-next"
+st engine tick --repo "$S_REPO" --lane a --no-gh >/dev/null 2>&1
+check "a lane-scoped run never deletes .tick-next" "$S_DIR/b.yaml" "$(cat "$S_DIR/.tick-next" 2>/dev/null)"
+: >"$S_DIR/.tick-again-all"
+S_OUT="$(st engine tick --repo "$S_REPO" --lane a --no-gh 2>&1)"
+check "a lane-scoped holder that sees the full request runs it without --lane (the lanes left)" "present" "$(grep -q "^OK b" <<<"$S_OUT" && echo present || echo absent)"
+check "and still runs its own lane, also when .tick-next names only other lanes" "present" "$(grep -q "^OK a" <<<"$S_OUT" && echo present || echo absent)"
+check "and the full run removes the full request" "absent" "$([ -e "$S_DIR/.tick-again-all" ] && echo present || echo absent)"
+check "and takes .tick-next" "absent" "$([ -e "$S_DIR/.tick-next" ] && echo present || echo absent)"
+: >"$S_DIR/.tick-again-all"
+S_OUT="$(st engine tick --repo "$S_REPO" --lane a --no-gh --wait 2>&1)"
+check "a reader runs only its own lane, once" "absent" "$(grep -q '^OK b' <<<"$S_OUT" && echo present || echo absent)"
+i=0; while [ "$i" -lt 600 ] && { [ -d "$S_DIR/.tick" ] || [ -e "$S_DIR/.tick-again-all" ]; }; do sleep 0.1; i=$((i + 1)); done
+check "and hands the full request to a detached tick without --lane" "absent" "$([ -e "$S_DIR/.tick-again-all" ] && echo present || echo absent)"
+i=0; while [ "$i" -lt 600 ] && [ -d "$S_DIR/.tick" ]; do sleep 0.1; i=$((i + 1)); done
+check "and that detached tick frees the lock" "free" "$([ -d "$S_DIR/.tick" ] && echo held || echo free)"
+unset -f st
+
 rm -rf "$K_TMP"
 unset -f kl ticker lp wr
