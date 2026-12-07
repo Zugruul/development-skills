@@ -13,13 +13,14 @@ import {cleanText, linkSegs, MAX_DOC_LINES, renderMarkdown, type Rendered} from 
 import type {ReportDoc} from './report-doc.js';
 import {reportFiles, type ReportFile} from './targets.js';
 import {bannerLines} from './approval.js';
-import {slowNode} from './stats.js';
+import {clockText, laneOverDay, slowNode} from './stats.js';
 import {timeLines} from './time-lines.js';
 import {laneBoxes} from './mermaid.js';
 import {mapLines, viewSwitch} from './flow.js';
 import {REPORT_MAX} from '../source/bounded-read.js';
 import {MAP_LAYOUTS, type MapLayout} from '../source/ui-state.js';
 import {observeLines, type AuditFilter, type ObsTab} from './observe.js';
+import {sourceLines} from './monitor.js';
 import {shortPath, type NodeFile} from './node-file.js';
 
 /** The graph tab's view: the lane flow map (model/flow.ts, the default) or the time view (key t, model/time-lines.ts); the boxes and the selected node always follow it. */
@@ -182,7 +183,7 @@ export function selectedNode(lane: Lane, chosen: string | null): GraphNode | nul
   return started[started.length - 1] ?? lane.nodes.find((n) => n.status !== 'waiting') ?? lane.nodes[0] ?? null;
 }
 
-const HISTORY_SHOWN = 5;
+const HISTORY_SHOWN = 10;
 
 /** "Node: impl": the selected node's facts, its links (a click opens them) and its last history lines. */
 function nodeDetail(lane: Lane, n: GraphNode, now: string, width: number, files: readonly NodeFile[] = []): Line[] {
@@ -217,14 +218,22 @@ function nodeDetail(lane: Lane, n: GraphNode, now: string, width: number, files:
       out.push(...fitSegs([seg(`  ${f.key} `, 'grey'), {...seg(shortPath(lane, f.path), 'blue'), open: f.path}, ...(f.note ? [seg(`  ${f.note}`, 'dim')] : [])], width, 4));
     }
   }
-  const mine = lane.recent.filter((l) => new RegExp(`(^|[^\\w-])${n.node.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w-]|$)`).test(l));
+  // the lane history the view sends (audit: the last 200 lines; an older view: the last 10), newest first
+  const lines = lane.audit ?? lane.recent;
+  const mine = lines.filter((l) => new RegExp(`(^|[^\\w-])${n.node.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w-]|$)`).test(l));
+  const long = laneOverDay(lane, now);
   if (mine.length) {
     out.push([seg('history', 'grey')]);
+    const blank = long ? '           ' : '     ';
     for (const line of mine.slice(-HISTORY_SHOWN).reverse()) {
-      const {time, text} = splitRecent(line);
-      out.push(...fitSegs([seg(`  ${time || '     '} `, 'dim'), ...linkSegs(text)], width, 8));
+      const {iso, text} = splitRecent(line);
+      out.push(...fitSegs([seg(`  ${iso ? clockText(iso, long) : blank} `, 'dim'), ...linkSegs(text)], width, long ? 14 : 8));
     }
+    const older = mine.length - HISTORY_SHOWN;
+    if (older > 0) out.push(...fitSegs([seg(`  … ${older} older line${older === 1 ? '' : 's'}: tab 3 activity`, 'dim')], width, 4));
   }
+  // a monitor's pushes and check results go to its data streams, never to the lane history
+  if (lane.monitor) out.push(...fitSegs([seg(`  pushes and check data: its data streams${lane.monitor.streams ? ` (${lane.monitor.streams})` : ''}, not this history · D on its row opens the data pane`, 'dim')], width, 4));
   return out;
 }
 
@@ -333,11 +342,14 @@ function fileView(lane: Lane, width: number, cursor: number, doc: ReportDoc | nu
   return {lines: [...head, ...body.lines], headings: body.headings.map((h) => ({...h, line: h.line + REPORT_HEAD}))};
 }
 
-function activityLines(lane: Lane, width: number): Line[] {
-  if (!lane.recent.length) return [[seg('No activity recorded.', 'grey')]];
-  return [...lane.recent].reverse().flatMap((line) => {
-    const {time, text} = splitRecent(line);
-    return fitSegs([seg(`${time || '     '} `, 'dim'), seg(text)], width, 6);
+function activityLines(lane: Lane, now: string, width: number): Line[] {
+  // the lane history the view sends (audit: the last 200 lines; an older view: the last 10), newest first
+  const lines = lane.audit ?? lane.recent;
+  if (!lines.length) return [[seg('No activity recorded.', 'grey')]];
+  const long = laneOverDay(lane, now);
+  return [...lines].reverse().flatMap((line) => {
+    const {iso, text} = splitRecent(line);
+    return fitSegs([seg(`${iso ? clockText(iso, long) : long ? '           ' : '     '} `, 'dim'), seg(text)], width, long ? 12 : 6);
   });
 }
 
@@ -351,6 +363,12 @@ function infoLines(lane: Lane, now: string, width: number): Line[] {
     ...fact('repo', lane.repo),
     ...fact('owner', lane.owner),
   ];
+  // a monitor's base file (src/view.sh monitor_source), and on WSL its Windows form: file links
+  if (lane.monitor) {
+    for (const s of sourceLines(lane.monitor)) {
+      out.push(...fitSegs([seg(s.label.padEnd(8), 'grey'), {...seg(s.path, 'blue'), ...(s.open ? {open: s.open} : {})}], width, 8));
+    }
+  }
   for (const p of lane.prs) out.push(...fact('PR', `${prLabel(p)}  ${p.url}${p.error ? `  (${p.error})` : ''}`, PR_COLOR[prTone(p)]));
   for (const a of lane.attention) out.push(...fact('!', a, 'amber'));
   out.push(...reviewLines(lane, width));
@@ -401,7 +419,7 @@ export function detailLines(lane: Lane, tab: DetailTab, now: string, width: numb
   switch (tab) {
     case 'graph': return graphLines(lane, now, width, opts);
     case 'report': return reportView(lane, width, fileCursor, opts.report ?? null, opts).lines as Line[];
-    case 'activity': return activityLines(lane, width);
+    case 'activity': return activityLines(lane, now, width);
     case 'info': return infoLines(lane, now, width);
     case 'observe': return observeLines(lane, now, width, {obsTab: opts.obsTab ?? 'metrics', auditFilter: opts.auditFilter ?? 'all', events: opts.events ?? null, peers: opts.peers ?? []});
   }

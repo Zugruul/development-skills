@@ -5,9 +5,11 @@
 import {chainText, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap, type PrTone} from './derive.js';
 import {CHOICES_LEFT, optionLines} from './approval.js';
 import {laneReason, openRequests, refKey, requestLine, type RequestRef} from './requests.js';
-import {monitorHead, monitorSummary} from './monitor.js';
+import {monitorHead, monitorSummary, sourceLines} from './monitor.js';
 import {errorText, ingestHead, ingestOrder, ingestSummary, scopeText} from './ingest.js';
 import {keepSeen} from './closed-message.js';
+import {clockText, laneOverDay} from './stats.js';
+import {waitingText} from './flow.js';
 import type {Lane, RepoFacts, Section, ViewSnapshot} from './types.js';
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
@@ -191,7 +193,7 @@ export type Row =
   | {readonly kind: 'question'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean; readonly ref?: RequestRef}
   | {readonly kind: 'attention'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
   | {readonly kind: 'pr'; readonly id: string; readonly key: string; readonly label: string; readonly tone: PrTone; readonly url: string}
-  | {readonly kind: 'last'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
+  | {readonly kind: 'last'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean; readonly open?: string}
   /** buttons (CLOSED): the CLOSED buttons sit right-aligned on this line (closedButtonParts); remove: a CLOSED lane is in view. */
   | {readonly kind: 'more'; readonly id: string; readonly hidden: number; readonly buttons?: {readonly remove: boolean}}
   /** The CLOSED buttons on a line of their own, right-aligned, at the bottom of the section: all lanes
@@ -261,9 +263,10 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     return rows;
   }
   if (folded) return rows;
-  // a monitor in its group (one line, model/monitor.ts): unfolded, what it watches and its last line
+  // a monitor in its group (one line, model/monitor.ts): unfolded, what it watches, the file it is based on (a file link) and its last line
   if (l.section === 'monitoring' && l.monitor) {
     rows.push({kind: 'last', id: `L${key}${ID_SEP}watch`, key, text: fit(`└ watching: ${l.monitor.targets}`, w), first: true});
+    sourceLines(l.monitor).forEach((s, i) => rows.push({kind: 'last', id: `L${key}${ID_SEP}from${i ? `:${i}` : ''}`, key, text: fit(`${i ? ' ' : '└'} ${s.label}: ${s.path}`, w), first: true, ...(s.open ? {open: s.open} : {})}));
     const recent = l.recent.at(-1);
     if (recent) rows.push({kind: 'last', id: `L${key}${ID_SEP}last`, key, text: fit(`└ last: ${splitRecent(recent).text}`, w), first: true});
     for (const r of openRequests(l)) {
@@ -286,6 +289,9 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   if (l.ingest_from) wrapped('last', `L${key}${ID_SEP}from`, `⇠ from ${l.ingest_from.lane} · ${l.ingest_from.id}`);
   const worker = nowText(l);
   if (worker) wrapped('last', `L${key}${ID_SEP}now`, worker);
+  // a LANDABLE lane: why it has not merged yet, one line cut to the width (the engine's next step)
+  const waiting = waitingText(l);
+  if (waiting) rows.push({kind: 'last', id: `L${key}${ID_SEP}waiting`, key, text: fit(waiting, w), first: true});
   // every open request (model/requests.ts) on its own rows, with its identity: under NEEDS YOU a
   // title with [start] (and [x] where a command removes it), then its first line; elsewhere the line
   for (const r of openRequests(l)) {
@@ -316,8 +322,8 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   }
   const last = l.recent.at(-1);
   if (last && l.section !== 'closed') {
-    const {time, text} = splitRecent(last);
-    wrapped('last', `L${key}${ID_SEP}last`, `last ${time}: ${text}`);
+    const {iso, text} = splitRecent(last);
+    wrapped('last', `L${key}${ID_SEP}last`, `last ${iso ? clockText(iso, laneOverDay(l, now)) : ''}: ${text}`);
   }
   return rows;
 }

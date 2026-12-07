@@ -6,7 +6,7 @@
 import {duration, seconds, waitsForUser} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import type {ReportDoc} from './report-doc.js';
-import {hhmm, median} from './stats.js';
+import {clockText, hhmm, median} from './stats.js';
 import {timeLines} from './time-lines.js';
 import {costsLines} from './costs.js';
 import type {Decision, GraphNode, Lane, Run} from './types.js';
@@ -246,7 +246,7 @@ const WHO_COLOR: Readonly<Record<string, ColorName>> = {user: 'green', AFK: 'pur
 function stamp(at: string): string {
   const d = new Date(at);
   if (!at || Number.isNaN(d.getTime())) return '           ';
-  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hhmm(at)}`;
+  return clockText(at, true);
 }
 
 function auditLines(lane: Lane, width: number, filter: AuditFilter): Line[] {
