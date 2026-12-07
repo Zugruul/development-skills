@@ -229,6 +229,7 @@ A stream has one of two feed modes. Both are supported, and one lane may use bot
 | --- | --- | --- |
 | **agent** | the monitor agent, with `monitor.sh push`, at each check | its interval (5 min to 45 min) |
 | **feeder** | a background process (`feeder.sh run`), not the agent | every `every` seconds (5 s to 1 h) |
+| **mixed** | a feeder pushes its series, and the agent pushes the other series it is told (a preset's `agent_series`) | both cadences |
 
 Use a feeder for a cheap, numeric, read-only reading with no judgement: memory (RSS), load, process counts, the tick lock age, a `ps` snapshot. A chart then moves in real time, and it keeps moving when the agent stops (an API error, a closed pane). Keep a stream with the agent when it compares, interprets or raises findings: a panel against `view.json`, a check's log line, alerts. The agent's probes still judge the values on its own cadence: a feeder only draws them.
 
@@ -264,20 +265,21 @@ feeders:
 | --- | --- |
 | The lane watches (MONITORING) | each tick runs `feeder.sh ensure --no-wait` for a lane whose probes file declares `feeders:` (or that has a feeder folder): it starts a feeder that does not run, restarts one whose declaration changed, and stops one no longer declared. The agent need not run |
 | A STOP, DONE, CLOSE, a rename | the engine's DONE step and `monitor.sh close` run `feeder.sh stop`. A feeder also ends itself within one interval when its lane is not open and watching (`.stop` set, DONE, moved to `closed/`, renamed) |
+| A pause | a paused lane does not watch: its feeders end themselves within one interval, `check` says `stopped (lane M is paused)` and `start` refuses. After the resume the next tick starts them again |
 | A plugin update, a second copy of the plugin | a feeder is found by its command line (`feeder.sh run --monitor M --stream S --repo DIR`), never by the plugin's folder: two copies (an installed one, a checkout) never start a second feeder of one stream, and never restart each other's. A feeder of a removed copy fails its pushes and ends after 3; the next tick starts one from the copy that is there |
 
-A start holds the stream's lock (`<lane folder>/feeders/<lane>/<stream>.lock`). The feeder writes its pid file (`<stream>.pid`: pid, start time, the checksum of its declaration, every, stale) and removes it when it ends; its last error is in `<stream>.err` until its next push. A push is `monitor.sh push`: no tick lock, no lane file write; the stream's budget, caps and eviction stay as above.
+When no pid file exists yet (a start under way), feeders started at once agree on the smallest pid: the others end. A start holds the stream's lock (`<lane folder>/feeders/<lane>/<stream>.lock`). The feeder writes its pid file (`<stream>.pid`: pid, start time, the checksum of its declaration, every, stale) and removes it when it ends; its last error is in `<stream>.err` until its next push. A push is `monitor.sh push`: no tick lock, no lane file write; the stream's budget, caps and eviction stay as above.
 
 **The agent's wake-up.** `feeder.sh check --monitor M --repo R --restart` prints one line per feeder:
 
 | Line | Means | Exit |
 | --- | --- | --- |
 | `FEEDER S ok pid N last Ks (every Es)` | it runs and its stream got a point within the bar | 0 |
-| `FEEDER S ok pid N (changes only; ...)` | a changes-only feeder runs and its last read did not fail | 0 |
+| `FEEDER S ok pid N (changes only; ...)` | a changes-only feeder runs and its last read did not fail (a good read that pushes nothing new, the same value or an empty read, removes the last error) | 0 |
 | `FEEDER S silent pid N (no point for Ks, the bar Bs; last error: ...)` | it runs, but no point for `max(stale x every, every + limit)` seconds (a changes-only feeder: its last read failed) | 1 |
 | `FEEDER S dead (no feeder process)` | the lane watches and no feeder runs | 1 |
 | `FEEDER S refused: <verdict>` | its read no longer passes the guard | 1 |
-| `FEEDER S stopped (lane M is done)` | the lane does not watch: no feeder should run | 0 |
+| `FEEDER S stopped (lane M is done)` | the lane does not watch (done, stopped, paused, closed): no feeder should run | 0 |
 | `NO FEEDERS declared for M` | nothing to check | 0 |
 
 `--restart` starts a dead feeder and restarts a silent one (`RESTARTED S pid N`). A silent, dead or refused feeder is a finding (tier `safe`), also after the restart: raise it with the line as evidence. While every feeder is ok, the check writes nothing about the feeder streams.
@@ -310,7 +312,7 @@ The rule: a cheap, numeric, read-only reading with no judgement is a **feeder** 
 | plugin-perf | disk | agent | `du` is a costly read of a slow value (growth a day) | summary |
 | plugin-perf | alerts | agent | findings | finding |
 | monitor-system-metrics | load | feeder, 10 s (Linux, WSL, macOS); agent on Windows | `/proc/loadavg` or `uptime`; PowerShell needs approval and starts slowly | none (Windows: summary) |
-| monitor-system-metrics | mem | feeder, 10 s (Linux, WSL); agent on macOS and Windows | `/proc/meminfo`; the agent pushes the Windows host series on WSL | none (else summary) |
+| monitor-system-metrics | mem | feeder, 10 s (Linux); mixed on WSL (the feeder pushes mem-used, the agent win-mem); agent on macOS and Windows | `/proc/meminfo`; the Windows host series needs PowerShell | none (WSL, macOS, Windows: summary) |
 | monitor-system-metrics | cpu | agent | the Linux value is the change between two reads of `/proc/stat` | summary |
 | monitor-system-metrics | disk, temps | agent | several readers merged into one table, with n/a lines | summary |
 | monitor-system-metrics | log | agent | the check's own line | summary |
