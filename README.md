@@ -1,13 +1,6 @@
 # development-skills
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="plugins/herdr-graph-engineering/docs/images/zebra-icon-dark.png" />
-    <img src="plugins/herdr-graph-engineering/docs/images/zebra-icon.png" alt="development-skills" width="100" />
-  </picture>
-</p>
-
-<p align="center">
   <a href="#install">install</a> · <a href="#plugins">plugins</a> · <a href="plugins/herdr-graph-engineering/docs/screenshots.md">screenshots</a> · <a href="docs/guide.md">full guide</a>
 </p>
 
