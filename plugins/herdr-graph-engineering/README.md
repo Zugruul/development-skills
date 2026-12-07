@@ -66,6 +66,8 @@ The data pane shows the streams. It is a Herdr pane, as the graph panel is, so i
 - After a Herdr restart, Herdr restores the pane as a plain shell labelled "Data". The startup hook closes that shell and opens the data pane again, but only a shell whose pane id and tab this plugin recorded. It never closes any other pane. If the tab is now too narrow, it opens no popup (a popup shows over the tab on screen, which can be another tab); press `D` in that tab. A popup is not restored.
 - It draws text streams (kv, table, log, md, progress, alert) and charts (line on `asciichart`, or braille; spark, bar, gauge, heatmap, scatter). A stream's `meta.style` adjusts its chart's look (`references/monitor.md`, "What the pane shows"). `node panel/dist/panel.mjs --data --mock-streams` previews every chart kind.
 
+![The All tab of the data pane: line charts, a table and a log](docs/images/data-all.png)
+
 ## Start the orchestrator
 
 1. Open a Herdr pane in a repository.
@@ -104,13 +106,11 @@ To explore UI options with your picks and no code, ask for a design report: `des
 
 Open the panel with `/herdr-graph-engineering:display` or PREFIX then Alt+G. Without the Herdr plugin, `display` prints the same picture as text.
 
-```text
-NEEDS YOU (1)
-  why-sync-slow  investigate  investigate ?
-    ? Which environment, staging or production?
-WORKING (1)
-  task-rate-limit  solo  impl ✓ → tests ⟳ retry 1/3
-```
+![The orchestrator chat, the graph panel and the data pane side by side](docs/images/overall.png)
+
+Left: the orchestrator chat. Middle: the graph panel, with the lanes by group and the detail of one lane. Right: the data pane, with the streams of the monitor lanes. Every screen, tab and popup: [What it looks like](docs/screenshots.md).
+
+![The lane list with the graph tab of a reviewing lane](docs/images/graph-graph.png)
 
 - **NEEDS YOU**: a lane waits for your answer. Press `a` to answer.
 - **WORKING**: a lane runs. The chain shows each node: `✓` passed, `⟳` running, with its retry count.
