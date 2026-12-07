@@ -61,6 +61,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.103.7 — 2026-12-06
+
+- fix(herdr-graph-engineering): panel adds a [go to] button after a pane id in text (#843) (`b329d984`)
+
+### v0.103.6 — 2026-12-06
+
+- fix(herdr-graph-engineering, monitors-extended): graph: health reads the panel crash log that the launcher and the panel write (#842) (`99ffb642`)
+
+### v0.103.5 — 2026-12-06
+
+- fix(herdr-graph-engineering): panel timing tests rerun once under load and print failing names (#840) (`d0d13339`)
+
 ### v0.103.4 — 2026-12-06
 
 - fix(herdr-graph-engineering): post-check accepts a 0 findings summary without its Prompt block (#841) (`7fa5facd`)
@@ -930,6 +942,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
 ## monitors-extended
+
+### v0.6.3 — 2026-12-06
+
+- fix(herdr-graph-engineering, monitors-extended): graph: health reads the panel crash log that the launcher and the panel write (#842) (`99ffb642`)
 
 ### v0.6.2 — 2026-12-06
 
