@@ -61,6 +61,30 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.106.0 — 2026-12-07
+
+- perf(herdr-graph-engineering): tick timings, and the lock kept inside the tick budget with fewer processes per lane (#852) (`a6452f33`)
+
+### v0.105.3 — 2026-12-07
+
+- fix(herdr-graph-engineering): a DONE lane under auto-close reaches CLOSED, or asks the user once why not (#856) (`0db1b8b9`)
+
+### v0.105.2 — 2026-12-07
+
+- fix(herdr-graph-engineering): one log line expands at a time; expanding keeps every entry of the card (#854) (`3c44a7bc`)
+
+### v0.105.1 — 2026-12-07
+
+- fix(herdr-graph-engineering): the data pane fills All and every monitor when opened with no monitor selected (#853) (`de7adce5`)
+
+### v0.105.0 — 2026-12-07
+
+- feat(herdr-graph-engineering): /note skill and a NOTES group in the panel (#850) (`a5fff0f1`)
+
+### v0.104.7 — 2026-12-07
+
+- fix(herdr-graph-engineering): a tick builds only the open lanes' view entries; closed ones come from a cache (#839) (`aa51b4db`)
+
 ### v0.104.6 — 2026-12-07
 
 - fix(herdr-graph-engineering): an unfolded monitor and its info tab show "from:" the file it is based on (#851) (`dd1d9af9`)
@@ -982,6 +1006,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
 ## monitors-extended
+
+### v0.7.0 — 2026-12-07
+
+- perf(herdr-graph-engineering): tick timings, and the lock kept inside the tick budget with fewer processes per lane (#852) (`a6452f33`)
 
 ### v0.6.5 — 2026-12-07
 
