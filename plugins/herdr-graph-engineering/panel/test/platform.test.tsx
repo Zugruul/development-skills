@@ -3,7 +3,7 @@
 // same bytes for every message the panel sends and the same path results.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync, realpathSync} from 'node:fs';
 import * as nodePath from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
@@ -17,7 +17,8 @@ import {modPlatform} from '../src/platform/mod.js';
 import {nodePlatform} from '../src/platform/node.js';
 import type {Platform} from '../src/platform/types.js';
 
-const SNAP_DIR = fileURLToPath(new URL('../../tests/fixtures/closed-snapshot/', import.meta.url));
+// the plugin's fixture, also from the scratch copy of tests/section-panel-ink.sh (its node_modules is a link)
+const SNAP_DIR = fileURLToPath(new URL('../../tests/fixtures/closed-snapshot/', `file://${realpathSync(new URL('../node_modules', import.meta.url))}/`));
 const MOD = modPlatform({timer: (ms, fn) => { setTimeout(fn, ms); }, props: {HERDR_TAB_ID: 'w1:t2'}});
 
 /** Runs fn with the platform p, then puts the one before back. */

@@ -135,11 +135,11 @@ check_rc "k_pattern: matches no other name" 0 "$(printf '%s\n' 'a slow effect (2
 
 # The platform lint (phase GP): the model and state code reach Node only through panel/src/platform/
 # (platform/node.ts holds the Node calls), so the Herdr app mod can bundle them with its own platform
-K_LINT="$(grep -rnE "from 'node:|require\('node:|Buffer\.|setTimeout\(|process\." "$PLUGIN/panel/src/model" "$PLUGIN/panel/src/state" 2>&1)"
+K_LINT="$(grep -rnE "from 'node:|require\('node:|Buffer\.|setTimeout\(|process\.[A-Za-z]" "$PLUGIN/panel/src/model" "$PLUGIN/panel/src/state" 2>&1)"
 [ -z "$K_LINT" ] || printf '%s\n' "$K_LINT" | sed 's/^/     /'
 check_rc "ink panel lint: no node: import, Buffer, setTimeout or process. in model/ and state/" 0 "$(grep -c . <<<"$K_LINT")"
 check "ink panel lint: platform/node.ts holds the Node calls" "from 'node:crypto'" "$(cat "$PLUGIN/panel/src/platform/node.ts" 2>&1)"
-check_absent "ink panel lint: the mod platform imports nothing from Node" "node:" "$(cat "$PLUGIN/panel/src/platform/mod.ts" "$PLUGIN/panel/src/platform/paths.ts" "$PLUGIN/panel/src/platform/utf8.ts" "$PLUGIN/panel/src/platform/sha256.ts" 2>&1)"
+check_absent "ink panel lint: the mod platform imports nothing from Node" "from 'node:" "$(cat "$PLUGIN/panel/src/platform/mod.ts" "$PLUGIN/panel/src/platform/paths.ts" "$PLUGIN/panel/src/platform/utf8.ts" "$PLUGIN/panel/src/platform/sha256.ts" 2>&1)"
 
 # The rest needs a real Node 20 or later
 if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' 2>/dev/null; then

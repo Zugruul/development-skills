@@ -49,7 +49,7 @@ const quantile = (xs, q) => { const s = [...xs].sort((a, b) => a - b); return s.
 
 async function pollCost(common) {
   const out = join(here, '..', 'dist-test', 'data-bench-streams.mjs');
-  buildSync({entryPoints: [join(here, '..', 'src', 'source', 'repo-streams.ts')], bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'error'});
+  buildSync({entryPoints: [join(here, '..', 'src', 'source', 'repo-streams.ts')], inject: [join(here, '..', 'src', 'platform', 'install-node.ts')], bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'error'});
   const {RepoStreams} = await import(out);
   const feed = new RepoStreams(common, {watch: false, pollMs: 1000});
   feed.start();

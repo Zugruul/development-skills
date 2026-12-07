@@ -252,6 +252,10 @@ Only the plan approval question gets answer buttons. That is the question the or
 - **No options.** An approval question recorded without `--option` keeps its banner and its open buttons, with no answer buttons: `a` gives the free text answer.
 - A button sends nothing when its question is no longer open, no longer an approval question, or its plan file changed. The footer says so. No new key: the buttons are clicks, and `a` still opens the free text answer.
 
+## Platform
+
+The model and state code (`src/model/`, `src/state/`) reach Node only through `src/platform/`: path helpers (`pathJoin`, `isAbsolute`, `basename`, `dirname`), `sha256Hex`, `utf8Bytes`, `later(ms, fn)` and `env(name)`. `platform/node.ts` holds today's Node calls; the Ink entry (`main.tsx`) sets it first, and the test and capture bundles inject it (`platform/install-node.ts`). `platform/mod.ts` is the same interface in pure JS for the Herdr app mod: it takes a timer and the pane's values from its host, and gives the same bytes for the CLOSED request (snapshot hash included) and the start message, and the results of `node:path` (`posix` for POSIX inputs, `win32` for Windows-form inputs). `test/platform.test.tsx` checks both; `tests/section-panel-ink.sh` fails on a `node:` import, `Buffer`, `setTimeout` or `process.` in `src/model/` or `src/state/`.
+
 ## Check
 
 ```bash

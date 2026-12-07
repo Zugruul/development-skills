@@ -5,7 +5,7 @@
 // fetched: a link only carries what a click would open. A construct this parser does not know
 // shows as plain text, never dropped.
 
-import {isAbsolute, join} from 'node:path';
+import {platform} from '../platform/index.js';
 import {lineText, seg, type ColorName, type Line, type Seg} from './lines.js';
 import {mermaidLines} from './mermaid.js';
 
@@ -81,7 +81,7 @@ function inline(src: string, base: Style, dir: string): Seg[] {
       out.push(...inline(m[3] ?? m[4] ?? '', {...base, bold: true}, dir));
     } else if (m[5] !== undefined) {
       const target = m[6] ?? '';
-      const open = isUrl(target) || isAbsolute(target) || target.startsWith('~/') ? target : target.startsWith('#') ? undefined : join(dir, target);
+      const open = isUrl(target) || platform().isAbsolute(target) || target.startsWith('~/') ? target : target.startsWith('#') ? undefined : platform().pathJoin(dir, target);
       for (const s of inline(m[5], {...base, color: 'blue'}, dir)) out.push(open ? {...s, open} : s);
     } else if (m[7] !== undefined || m[8] !== undefined) {
       const url = m[7] ?? m[8] ?? '';
