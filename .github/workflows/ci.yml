@@ -86,7 +86,10 @@ jobs:
   herdr-graph-macos:
     # the sections of the engine's process, lock and file helpers on macOS with its system bash
     # 3.2 (/bin/bash first on PATH, so every `bash` and `#!/usr/bin/env bash` is 3.2): bash 3.2
-    # has no BASHPID and stops at an empty "${a[@]}" under set -u, BSD ps and date differ
+    # has no BASHPID and stops at an empty "${a[@]}" under set -u, BSD ps and date differ;
+    # bash32 runs the first commands a user runs (lane-types.sh --recommend, a tick with a closed
+    # lane, engine.sh close, facts --refresh) and fails on a parse error: bash 3.2 parses a $( ... )
+    # only when it runs it, so a case pattern there passes bash -n and breaks at run time
     name: herdr-graph tests (macOS, bash 3.2)
     runs-on: macos-latest
     steps:
@@ -103,6 +106,7 @@ jobs:
           ln -s /bin/bash "$RUNNER_TEMP/bash32/bash"
           export PATH="$RUNNER_TEMP/bash32:$PATH"
           bash --version | head -1
+          bash -c '[ "${BASH_VERSINFO[0]}" -eq 3 ]' || { echo "bash on PATH is not 3.2" >&2; exit 1; }
           git config --global user.email ci@example.com
           git config --global user.name ci
-          bash plugins/herdr-graph-engineering/tests/run-tests.sh lint lockid coalesce ticklock filehygiene detached loopowner
+          bash plugins/herdr-graph-engineering/tests/run-tests.sh lint lockid coalesce ticklock filehygiene detached loopowner bash32 lanetypes

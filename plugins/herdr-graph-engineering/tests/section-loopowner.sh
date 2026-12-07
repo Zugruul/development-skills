@@ -63,7 +63,10 @@ lowait 30 'test -z "$(lolive "$S1")"'
 check "its copy removed: the loop ends" "gone" "$(kill -0 "${p1:-0}" 2>/dev/null && echo alive || echo gone)"
 check "and frees loop.lock" "free" "$([ -d "$S1/herdr-graph/loop.lock" ] && echo held || echo free)"
 check "and says why in loop.log" "its copy is gone" "$(cat "$S1/herdr-graph/loop.log" 2>/dev/null)"
-check "a new --ensure starts a loop" "LOOP STARTED" "$(loe "$R1" "$S1" "$PLUGIN/scripts" loop --ensure)"
+lo_out="$(loe "$R1" "$S1" "$PLUGIN/scripts" loop --ensure)"
+check "a new --ensure starts a loop" "LOOP STARTED" "$lo_out"
+# bash 3.2 parses the loop mode's $(case ...) only when it runs it (lint: bash32-scan.sh)
+check_absent "and --ensure parses under this bash" "syntax error" "$lo_out"
 lowait 30 'test -n "$(lolive "$S1")"'
 check "from the copy that asked" "$PLUGIN/scripts" "$(locode "$S1")"
 lokill "$R1"
