@@ -31,7 +31,7 @@ About the binding:
 - When something else uses `prefix+alt+g`, `--write` refuses.
 - Alt chords depend on your terminal. The terminal must send Alt as Meta.
 
-The panel is the Ink panel (`panel/`, TypeScript). It needs Node.js 20 or later on `PATH`. Its bundle `panel/dist/panel.mjs` is committed, so an install needs no `npm`. `scripts/panel-ink.sh` starts it. Without Node 20 or without the bundle, the pane shows a clear error. The error says what is missing and how to fix it. The pane closes on a key. The old bash panel is removed. Its lists, keys, mouse, detail view and data sources are in [`panel/README.md`](../panel/README.md).
+The panel is the Ink panel (`panel/`, TypeScript). It needs Node.js 20 or later on `PATH`. Its bundle `panel/dist/panel.mjs` is committed, so an install needs no `npm`. `scripts/panel-ink.sh` starts it. Without Node 20 or without the bundle, the pane shows a clear error. The error says what is missing and how to fix it. The pane closes on a key. The old bash panel is removed. Its lists, keys, mouse, detail view and data sources are in [`panel/README.md`](../panel/README.md). The files it reads from the engine (`view.json`, `view-panel.json`, `view-repos.json`, the stream files) and their fields are in [the view contract](../references/view-contract.md).
 
 - The orchestrator's own entry shows at the top of NEEDS YOU. It holds what only you can do for the orchestrator: a slash command such as `/reload-plugins` or `/compact`, a restart, or a decision about the session. The orchestrator records it with `session.sh add --list needs --title ... --text ... [--prompt ...]`.
 - Each NEEDS YOU entry has a title line of a few words. An entry written without `--title` shows the first 5 words of its text.

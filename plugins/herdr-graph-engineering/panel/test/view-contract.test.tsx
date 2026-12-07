@@ -67,6 +67,16 @@ const PANEL_ONLY: Record<string, readonly string[]> = {
   Lane: ['addressedNote'],
 };
 
+/** Fields parse-view.ts renames: the panel's name and the name in the view file. */
+const RENAMED: Record<string, Readonly<Record<string, string>>> = {
+  Lane: {history_total: 'history'},
+};
+
+/** The name of a panel field in the view file. */
+function rawName(iface: string, field: string): string {
+  return RENAMED[iface]?.[field] ?? field;
+}
+
 /** Every interface of types.ts with the names of its own fields (an `extends` adds the base's later). */
 function interfaces(): Map<string, string[]> {
   const src = ts.createSourceFile(TYPES_FILE, readFileSync(TYPES_FILE, 'utf8'), ts.ScriptTarget.Latest, true);
@@ -106,7 +116,7 @@ test('every field of a mapped interface is a field of its schema definition', ()
   for (const [name, defs] of Object.entries(MAPPED)) {
     const names = schemaNames(defs);
     const own = new Set(PANEL_ONLY[name] ?? []);
-    const missing = (all.get(name) ?? []).filter((f) => !names.has(f) && !own.has(f));
+    const missing = (all.get(name) ?? []).filter((f) => !names.has(rawName(name, f)) && !own.has(f));
     assert.deepEqual(missing, [], `types.ts ${name}: fields not in the schema (${defs.join(', ')})`);
   }
 });
@@ -126,7 +136,7 @@ test('every field of the fixture the Ink tests use is named in the schema', () =
   const own = new Set(PANEL_ONLY['Lane'] ?? []);
   const extra = new Set<string>();
   for (const l of FIXTURE.lanes) {
-    for (const k of Object.keys(l)) if (!lane.has(k) && !own.has(k)) extra.add(`lane.${k}`);
+    for (const k of Object.keys(l)) if (!lane.has(rawName('Lane', k)) && !own.has(k)) extra.add(`lane.${k}`);
     for (const n of l.nodes) for (const k of Object.keys(n)) if (!node.has(k)) extra.add(`node.${k}`);
     for (const q of l.questions) for (const k of Object.keys(q)) if (!question.has(k)) extra.add(`question.${k}`);
     for (const p of l.prs) for (const k of Object.keys(p)) if (!pr.has(k)) extra.add(`pr.${k}`);
