@@ -7,7 +7,8 @@ import {LaneHead} from './LaneHead.js';
 import {IngestRow} from './IngestRow.js';
 import {MonitorRow} from './MonitorRow.js';
 import {StartButton} from './StartButton.js';
-import {PrLink} from './PrLink.js';
+import {osc8, PrLink} from './PrLink.js';
+import {linkUrl} from './LinesView.js';
 import {ClosedButtons, SectionHeader} from './SectionHeader.js';
 import {theme} from './theme.js';
 
@@ -159,7 +160,9 @@ function Leaf({row, hovered}: {readonly row: Row; readonly hovered: boolean}) {
     case 'prompt': return row.send
       ? <Text color={theme.blue} wrap="truncate-end">▶ <Text color={theme.green}>{SEND_MARK}</Text> {row.text}</Text>
       : <Text color={theme.blue} wrap="truncate-end">▶ {row.text}  <Text color={theme.dim}>(Enter types it, no Enter sent)</Text></Text>;
-    case 'last': return <Text color={theme.grey} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
+    case 'last': return row.open
+      ? <Text color={theme.grey} wrap="truncate-end" underline bold={hovered}>{row.first ? '' : '  '}{osc8(linkUrl(row.open), row.text)}</Text>
+      : <Text color={theme.grey} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     default: return null;
   }
 }

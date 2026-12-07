@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.104.6 — 2026-12-07
+
+- fix(herdr-graph-engineering): an unfolded monitor and its info tab show "from:" the file it is based on (#851) (`dd1d9af9`)
+
+### v0.104.5 — 2026-12-07
+
+- fix(herdr-graph-engineering): a lane whose PR the plugin merges moves to merged at once (#848) (`2837e657`)
+
 ### v0.104.4 — 2026-12-07
 
 - fix(herdr-graph-engineering): tests hold the tick before lane.sh retry; a gate failing only on main is not rerun (#849) (`400fcd15`)
@@ -974,6 +982,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
 ## monitors-extended
+
+### v0.6.5 — 2026-12-07
+
+- fix(herdr-graph-engineering): an unfolded monitor and its info tab show "from:" the file it is based on (#851) (`dd1d9af9`)
 
 ### v0.6.4 — 2026-12-06
 

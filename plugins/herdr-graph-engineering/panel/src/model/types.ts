@@ -156,6 +156,10 @@ export interface MonitorFacts {
   readonly until: {readonly text: string; readonly ends_at: string | null; readonly left_s: number | null};
   /** Its data streams (src/stream.sh stream_list), for the row's "▤ N streams"; missing in an older view. */
   readonly streams?: number;
+  /** The file it is based on (src/view.sh monitor_source): a preset, session-monitor.sh or the pattern; missing when none is known. */
+  readonly source?: string;
+  /** On WSL, the Windows form of source (wslpath -w); missing elsewhere. */
+  readonly source_win?: string;
 }
 
 /** An ingest lane's row facts (view.json ingest, src/view.sh from its status.json, references/ingest.md). */

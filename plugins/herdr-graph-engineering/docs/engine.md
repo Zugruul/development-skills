@@ -28,6 +28,14 @@ The timer runs only the newest copy of the plugin. Each copy (a checkout, the He
 
 A tick skips a lane whose inputs did not change since its last full run, and prints the lines of that run again. The inputs are the lane file, the view, the GitHub facts cache, the `HERDR_GRAPH_*` settings and the watched files (the other files of the lane folder, the git refs, the state folder and the config folder). A lane runs fully again at least every `HERDR_GRAPH_TICK_SKIP_MAX` seconds (300). Thus a rule that waits for time fires at most 300 s later. `HERDR_GRAPH_TICK_SKIP_MAX=0` turns the skip off. A tick of 50 unchanged lanes takes about 2 s and 4 `jq` starts per lane (before: about 18 s and 66 `jq` starts per lane).
 
+A tick builds the `view.json` entries of the open lanes only. The entries of the closed lanes come from a cache in the lane folder: `view-closed.json`, `view-closed-slim.json` (the form for `view-panel.json`) and `view-closed.idx`. The tick builds the entry of a closed lane again in these cases:
+
+- Its lane file or its cost file changed, or the lane closed.
+- A script in `scripts/src/` changed. The checksum covers only `scripts/src/*.sh`, not `engine.sh`. The rules by which the migrate step and the closed-lane step skip a cached lane are in `scripts/src/common.sh` (`MIGRATE_JQ`), so a change to them builds every closed lane again.
+- The stats window moved to the next hour or day, and the lane has history in the old window or the new window.
+
+A lane-scoped tick (`--lane`) and a full tick both use the cache. The migrate step and the closed-lane step skip a cached lane too. In a lane folder with 247 closed lanes, a lane-scoped tick takes about 3 s on a local disk (before: about 11 s). Its view part takes about 2.5 s (before: about 10 s). A closed lane keeps the decisions and action items of its last build.
+
 Every lock folder holds the pid of its owner and the identity of that process (`ident`: the boot id and start time from `/proc`, else `ps -o lstart=`). A live process that reuses the pid of a dead owner does not hold the lock. One rule removes a stale lock (`lock_reap`, `src/lockid.sh`), with one remover at a time. The maximum age of a live coalesce holder counts by its own run time (`ps -o etime=`), so a jump of the wall clock after a sleep does not take its lock.
 
 The engine writes `view.json`. The readers (`status.sh`, the panel, `resume.sh`) read it. `engine.sh replaces` the scripts that an orchestrator kept outside the repository to land, bump, merge or loop over lanes. You need none of them.
