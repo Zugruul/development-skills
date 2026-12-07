@@ -164,7 +164,8 @@ findings: |
   - A temperature above {temp_c} C, or a thermal warning level on macOS (tier user).
 streams:
   - {id: cpu, kind: line, title: CPU busy, unit: "%", from: "cpu-stat (the busy share of the change since the last check), cpu-busy, and win-cpu as the Windows host series", writeback: summary}
-  - {id: mem, kind: line, title: Memory used, unit: "%", from: "mem-used (a feeder on Linux), and win-mem as the Windows host series (the agent)"}
+  # agent_series: on WSL the feeder pushes mem-used and the agent the Windows host series win-mem
+  - {id: mem, kind: line, title: Memory used, unit: "%", from: "mem-used (a feeder on Linux and WSL, the agent on macOS), and win-mem as the Windows host series (the agent)", agent_series: [win-mem]}
   - {id: disk, kind: table, title: Disk used per mount, unit: "", from: "disk and win-disk as a table: mount or drive, used %, size; on WSL one row for a /mnt/X mount and its win-disk drive X: (win-disk when it gave a value)", writeback: summary}
   - {id: load, kind: line, title: Load and CPUs, unit: load, from: "load1 and cpus as two series (a feeder on Linux and macOS)"}
   - {id: temps, kind: table, title: Temperatures, unit: C, from: "temps, sensors, therm and win-temps as a table: sensor, degrees C or the n/a line", writeback: summary}

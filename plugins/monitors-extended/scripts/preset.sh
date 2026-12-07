@@ -158,6 +158,7 @@ check_json() {
           ((.streams // [])[]? | select((.id // "" | test("^[a-z0-9][a-z0-9_-]{0,63}$")) | not) | "streams: a bad id: \(.id)"),
           ((.streams // [])[]? | select(.kind | among(["line","bar","spark","scatter","heatmap","gauge","log","trace","table","kv","md","progress","alert","frame"]) | not) | "streams: \(.id): an unknown kind \(.kind)"),
           ((.streams // [])[]? | select(.writeback != null and (.writeback | among(["none","summary","finding"]) | not)) | "streams: \(.id): writeback is none, summary or finding"),
+          ((.streams // [])[]? | select(.agent_series != null and ((.agent_series | type) != "array" or any(.agent_series[]; type != "string" or (test("^[A-Za-z0-9_.-]+$") | not)))) | "streams: \(.id): agent_series is a list of series ids (the probes whose series the agent pushes)"),
           ((.feeders // []) | if type == "array" then empty else "feeders: a list" end),
           ((.feeders // [])[]? | select((.stream // "") as $s | any($sids[]; . == $s) | not) | "feeders: \(.stream): no stream of that id (a feeder feeds one stream of streams:)"),
           ((.feeders // [])[]? | select((.read // "") | (test("^(cmd|file): ") or test("^graph: health$")) | not) | "feeders: \(.stream): read is cmd:, file: or graph: health"),
@@ -446,15 +447,22 @@ render)
          | reduce .[] as $a ([]; if any(.[]; . == $a) then . else . + [$a] end)) as $approvals
       | [ (.streams // [])[] | select(keep)
           | select(if .needs then (.needs as $n | any($probes[]; .name == $n)) else true end)
-          | del(.os, .when, .unless, .needs) | with_entries(.value |= (tostring | fill($m))) ] as $streams0
+          # agent_series: the series the agent pushes to a stream a feeder also feeds, kept only when
+          # their probe is rendered (win-mem exists on WSL and Windows)
+          | (if .agent_series then .agent_series |= [.[] | . as $a | select(any($probes[]; .name == $a))] else . end)
+          | (if (.agent_series // []) == [] then del(.agent_series) else . end)
+          | del(.os, .when, .unless, .needs) | with_entries(if .key == "agent_series" then . else .value |= (tostring | fill($m)) end) ] as $streams0
       # feeders (herdr-graph-engineering feeder.sh): a background read for one kept stream; the
       # kind, title and unit of the stream fill what the feeder leaves out
       | [ (.feeders // [])[] | select(keep) | del(.os, .when, .unless)
           | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
           | .stream as $s | ([$streams0[] | select(.id == $s)][0]) as $st | select($st != null)
           | ({kind: $st.kind, title: $st.title} + (if ($st.unit // "") != "" then {unit: $st.unit} else {} end)) + . ] as $feeders
-      | [ $streams0[] | .id as $id | (if any($feeders[]; .stream == $id) then "feeder" else "agent" end) as $mode
-          | .mode = $mode | .writeback = (.writeback // (if $mode == "feeder" then "none" else "summary" end)) ] as $streams
+      # mode: feeder (a feeder pushes every series), mixed (a feeder and the agent: agent_series), agent
+      | [ $streams0[] | .id as $id
+          | (if any($feeders[]; .stream == $id) then (if .agent_series then "mixed" else "feeder" end) else "agent" end) as $mode
+          | (if $mode == "agent" then del(.agent_series) else . end)
+          | .mode = $mode | .writeback = (if $mode == "mixed" then "summary" else (.writeback // (if $mode == "feeder" then "none" else "summary" end)) end) ] as $streams
       | ((.checks // "") | fill($m)) as $checks
       | ((.findings // "") | fill($m)) as $findings
       | {
@@ -475,10 +483,11 @@ render)
             + "Each check:\n\($checks)\n"
             + "Findings (each with the symptom, the evidence: ps lines, times from date -u, numbers; the suspected cause, the action, the tier, the confidence and the undo):\n\($findings)\n"
             + "Re-raise: a routed finding is raised again only when its value passes the last raised value plus its bar, never for small rises. A TELL from the orchestrator that says do not re-raise holds until the condition it names changes.\n\n"
-            + "Data streams (monitor.sh push --monitor \($lane) --stream ID --kind KIND); push one alert record to the alerts stream for each raised finding. Each stream names its mode (feeder: a background feeder pushes its series, never push them yourself; agent: you push it at each check) and its write-back (none, summary, finding):\n"
+            + "Data streams (monitor.sh push --monitor \($lane) --stream ID --kind KIND); push one alert record to the alerts stream for each raised finding. Each stream names its mode (feeder: a background feeder pushes its series, never push them yourself; mixed: a feeder pushes the series it names, you push only the series named for you; agent: you push it at each check) and its write-back (none, summary, finding):\n"
             + ([$streams[] | . as $x | ([$feeders[] | select(.stream == $x.id)][0]) as $f
                 | "- \(.id) (\(.kind)\(if (.unit // "") != "" then ", " + .unit else "" end)): \(.title), from \(.from); "
-                  + (if $f != null then "mode feeder, every \($f.every // 10) s" else "mode agent" end) + ", write-back \(.writeback)"] | join("\n"))
+                  + (if $x.mode == "mixed" then "mode mixed: a feeder pushes series \($f.series // "its series") every \($f.every // 10) s; you push series \($x.agent_series | join(", "))"
+                     elif $f != null then "mode feeder, every \($f.every // 10) s" else "mode agent" end) + ", write-back \(.writeback)"] | join("\n"))
             + (if ($feeders | length) > 0 then "\n\nFeeders: the engine starts them while the lane watches. At each check run feeder.sh check --monitor \($lane) --repo REPO --restart first: a dead, silent or refused feeder is a finding (tier safe); while every feeder is ok, write nothing about the feeder streams. A check where every feeder is ok, no probe failed and no finding is new writes its one summary line and no narrative." else "" end)
             + (if ($approvals | length) > 0 then "\n\nApprovals the user gives once: " + ($approvals | join(", ")) else "" end))
         }' <<<"$j")" || die "render failed for $path" 1
