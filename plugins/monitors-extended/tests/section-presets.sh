@@ -113,6 +113,7 @@ j="$(pr render plugin-perf --os macos --set macos_mem=true)"
 check "plugin-perf: vm_stat with macos_mem=true" "cmd: vm_stat" "$(read_of "$j" mem)"
 check "plugin-perf: and its approval" '["vm_stat"]' "$(jq -c '.approvals' <<<"$j")"
 check "plugin-perf: the brief says the own-line filter hides a bash -c process" "starts with bash -c is hidden" "$(jq -r '.idea' <<<"$j")"
+check "plugin-perf: the check's log line gives the key numbers, findings and report path" "gives its state, then the top process RSS (MB) and CPU (%), load1/" "$(jq -r '.idea' <<<"$j")"
 
 # --- options ---
 j="$(pr render plugin-health --os linux --set ticks_max=5 --set interval=10m)"

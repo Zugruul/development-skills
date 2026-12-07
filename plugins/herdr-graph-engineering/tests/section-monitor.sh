@@ -48,6 +48,8 @@ check "the role reads only through monitor.sh probe" "Every read runs through \`
 check "the role never works around a refusal" "Never work around a refusal" "$M_ROLE"
 check "the role proposes actions with tiers" "--tier safe|user --confidence low|medium|high" "$M_ROLE"
 check "the role reads the orchestrator's messages and tests the action" "test at this check whether the action worked" "$M_ROLE"
+check "the role's check log line is a summary, never only see report" 'check <n>: <ok|warn|fail>, <the key numbers with their units>, <k> new findings`, then `; F<n> <symptom>`' "$M_ROLE"
+check "the role's check log line ends with its report path for the [report] button" '` · report: <the full path of {output_path}>`' "$M_ROLE"
 M_ORCH="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the orchestrator alone decides what reaches the user" "you alone decide whether it reaches the user" "$M_ORCH"
 check "the orchestrator routes each finding" "monitor.sh finding route --monitor M --id F --to act|user|dismiss" "$M_ORCH"
