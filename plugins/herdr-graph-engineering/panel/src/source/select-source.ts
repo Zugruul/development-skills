@@ -184,6 +184,16 @@ export class SelectionWriter {
     }
   }
 
+  /**
+   * The selection when no monitor is selected: written only while this writer has written nothing and
+   * the file does not exist, so a data pane opened before any monitor click still reads the repository.
+   */
+  selectDefault(sel: {readonly repo: string; readonly lane: string; readonly lanes?: readonly string[]}): void {
+    if (this.last || this.pending || !paneFileOk(this.paneId)) return;
+    try { statSync(join(this.dir, `${this.paneId}.json`)); return; } catch { /* no file: write it */ }
+    this.select(sel);
+  }
+
   stop(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
