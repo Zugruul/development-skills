@@ -158,7 +158,14 @@ check "status says an unknown verify check is never allowed" "PROFILE odd-one cl
 check "status lists the confirmed marks" "MARK vendor datadog baa" "$out"
 check_absent "protected: the built-in list does not add marks" "MARK vendor sentry" "$out"
 check "status warns of a declaration with no content hash" "WARNING declared sources ingest-old has no cmd_sha256: it never applies" "$out"
-check "the hash command gives the confirmed hash" "$(yq -r '.confirmed.hash' "$DR_FILE")" "$(dr hash)"
+out="$(dr hash)"; rc=$?
+check_rc "hash with no --read: usage, exit 2 (no command prints the value confirmed.hash must hold)" 2 "$rc"
+check_absent "hash with no --read prints no file hash" "$(yq -r '.confirmed.hash' "$DR_FILE" | sed 's/^sha256://')" "$out"
+check_eq "hash --read gives the hex sha256 of the text" "$SRC_HASH" "$(dr hash --read 'bash notes.sh --since 1d')"
+check "status --json: a profile in force is allowed" "true" "$(dr status --json | jq -r '.profiles[] | select(.name == "claude-enterprise") | .allowed')"
+check "status --json: a profile with an unknown verify check is not allowed" "false" "$(dr status --json | jq -r '.profiles[] | select(.name == "odd-one") | .allowed')"
+check "status --json: a declaration in force is allowed" "true" "$(dr status --json | jq -r '.declared[] | select(.key == "ingest-notes") | .allowed')"
+check "status --json: a declaration with no hash is not allowed" "false" "$(dr status --json | jq -r '.declared[] | select(.key == "ingest-old") | .allowed')"
 out="$(dr check --profile claude-enterprise --tags phi,baa)"; rc=$?
 check "an allowed profile may handle its tags" "ALLOWED claude-enterprise" "$out"
 check_rc "allowed exits 0" 0 "$rc"
@@ -206,6 +213,12 @@ out="$(dr status)"; rc=$?
 check "a hand edit: state unconfirmed" "STATE unconfirmed" "$out"
 check_rc "unconfirmed: status exits 3" 3 "$rc"
 check "unconfirmed: says to confirm again" "The data rules changed. Confirm them again." "$out"
+check "unconfirmed: status says a profile is not allowed yet" "PROFILE claude-enterprise claude may handle phi,pii,baa in the file: not allowed until the rules are confirmed" "$out"
+check "unconfirmed: the hand-added tag is not allowed either" "PROFILE claude-default claude may handle phi,pii,baa in the file: not allowed until the rules are confirmed" "$out"
+check "unconfirmed: profiles says a profile is not allowed yet" "PROFILE claude-enterprise claude may handle phi,pii,baa in the file: not allowed until the rules are confirmed" "$(dr profiles)"
+check "unconfirmed: status says a declaration is not in force" "DECLARED sources ingest-notes reads none (not in force until the rules are confirmed)" "$out"
+check "unconfirmed: status --json allows no profile" "false" "$(dr status --json | jq -r '[.profiles[].allowed] | unique | map(tostring) | join(",")')"
+check "unconfirmed: status --json allows no declaration" "false" "$(dr status --json | jq -r '[.declared[].allowed] | unique | map(tostring) | join(",")')"
 out="$(dr check --profile claude-default --tags baa)"; rc=$?
 check "unconfirmed: the hand-added tag does not allow" "DENIED claude-default" "$out"
 check_rc "unconfirmed: denied exits 6" 6 "$rc"
@@ -267,10 +280,37 @@ mkdir -p "$DR_TMP/onlyjq"; ln -s "$(command -v jq)" "$DR_TMP/onlyjq/jq"; ln -s "
 out="$(env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$DR_HOME" XDG_CONFIG_HOME="$DR_XDG" PATH="$DR_TMP/onlyjq:/usr/bin:/bin" "$BASH" "$PLUGIN/scripts/data-rules.sh" profiles --detect 2>&1)"
 check_absent "detect: a client not on PATH is skipped" "PROFILE opencode" "$out"
 
+echo "-- profiles --detect: every name once"
+DR_HOME2="$DR_TMP/home2"
+mkdir -p "$DR_HOME2/.claude-bedrock" "$DR_HOME2/.claude-Work" "$DR_HOME2/.claude-work" "$DR_HOME2/.claude-default" "$DR_HOME2/.codex"
+for d in "" /.claude-bedrock /.claude-Work /.claude-work /.claude-default; do printf '{}\n' >"$DR_HOME2$d/.claude.json"; done
+printf 'model = "a"\n' >"$DR_HOME2/.codex/Work.config.toml"
+printf 'model = "b"\n' >"$DR_HOME2/.codex/work.config.toml"
+printf '\342\227\217  Amazon Bedrock \033[90mapi\n\342\227\217  amazon-bedrock \033[90mapi\n' >"$DR_STUB/opencode-providers.txt"
+out="$(env -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_BEDROCK=1 HOME="$DR_HOME2" XDG_CONFIG_HOME="$DR_HOME2/.config" DR_STUB="$DR_STUB" PATH="$DR_BIN:$PATH" bash "$PLUGIN/scripts/data-rules.sh" profiles --detect 2>&1)"
+check_eq "detect: no profile name is printed twice" "" "$(grep -o '^PROFILE [^ ]*' <<<"$out" | sort | uniq -d)"
+check "detect: a folder with a fixed name gets claude-dir-" "PROFILE claude-dir-bedrock | claude | CLAUDE_CONFIG_DIR=~/.claude-bedrock" "$out"
+check "detect: the shell's Bedrock keeps claude-bedrock" "PROFILE claude-bedrock | claude | CLAUDE_CODE_USE_BEDROCK=1" "$out"
+check "detect: the folder ~/.claude-default gets claude-dir-default" "PROFILE claude-dir-default | claude | CLAUDE_CONFIG_DIR=~/.claude-default" "$out"
+check "detect: two folders with one lower-case name: the second gets -2" "PROFILE claude-work-2 | claude" "$out"
+check "detect: two Codex profiles with one lower-case name: the second gets -2" "PROFILE codex-work-2 | codex" "$out"
+check "detect: two OpenCode providers with one slug: the second gets -2" "PROFILE opencode-amazon-bedrock-2 | opencode" "$out"
+
 echo "-- usage"
 out="$(dr nonsense)"; rc=$?
 check_rc "an unknown command: usage, exit 2" 2 "$rc"
 out="$(dr check --profile p --tags phi,pci)"; rc=$?
 check_rc "an unknown tag in a check: exit 2" 2 "$rc"
+out="$(dr check --source ClickUp)"; rc=$?
+check_rc "a source name with upper case: usage, exit 2 (not the open answer)" 2 "$rc"
+check_absent "a source name with upper case gives no MARK line" "MARK source" "$out"
+out="$(dr check --vendor ' datadog')"; rc=$?
+check_rc "a vendor name with a space: usage, exit 2" 2 "$rc"
+out="$(dr check --profile p --tags ',')"; rc=$?
+check_rc "a tag list with no tag: usage, exit 2 (not ALLOWED)" 2 "$rc"
+check_absent "a tag list with no tag is not ALLOWED" "ALLOWED" "$out"
+out="$(dr check --profile p --tags ' ')"; rc=$?
+check_rc "a tag list of a space: usage, exit 2" 2 "$rc"
+check_rc "a source instance name still checks" 0 "$(dr check --source jira/acme >/dev/null; echo $?)"
 
 rm -rf "${DR_TMP:?}"
