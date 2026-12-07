@@ -1,7 +1,10 @@
 # development-skills
 
 <p align="center">
-  <img src="plugins/herdr-graph-engineering/docs/images/zebra-icon.png" alt="development-skills" width="100" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="plugins/herdr-graph-engineering/docs/images/zebra-icon-dark.png" />
+    <img src="plugins/herdr-graph-engineering/docs/images/zebra-icon.png" alt="development-skills" width="100" />
+  </picture>
 </p>
 
 <p align="center">
