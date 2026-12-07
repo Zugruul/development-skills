@@ -57,7 +57,7 @@ Git keeps a record folder for each worktree: `<git common dir>/worktrees/<name>/
 
 ### A damaged worktree record
 
-A close checks the records of the other worktrees before and after its own removal. A record that loses git's own files (`gitdir`, `HEAD`) in that time is said in one `OTHER WORKTREE RECORD DAMAGED` line, on stderr and in the lane's notes. The close deletes and prunes nothing there: the record can belong to a live worktree, and the files left in it belong to a different tool.
+A close checks the records of the other worktrees before and after its own removal. A record that loses git's own files (`gitdir`, `HEAD`) in that time is said in one `OTHER WORKTREE RECORD DAMAGED` line, on stderr and in the lane's notes. A record that is gone together with its checkout was removed normally (by a close of another lane at the same time, or by you): it is not reported. The lane's own record is found by its checkout path. The close deletes and prunes nothing there: the record can belong to a live worktree, and the files left in it belong to a different tool.
 
 - In such a checkout, git says `fatal: gitfile does not point to a valid repository`.
 - Never run `git worktree prune` then: it deletes these records, also the record of a live worktree.
