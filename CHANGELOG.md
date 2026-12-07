@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.107.5 — 2026-12-07
+
+- fix(herdr-graph-engineering): count only a review's own changes verdicts as its rounds (#859) (`53111768`)
+
+### v0.107.4 — 2026-12-07
+
+- fix(herdr-graph-engineering): view.json written as [] (claims map past the 128 KiB argument limit) (#858) (`fe80e9a7`)
+
 ### v0.107.3 — 2026-12-07
 
 - docs(herdr-graph-engineering): screenshots of the chat, the graph panel and the data pane (#855) (`66728877`)
