@@ -3,7 +3,8 @@
 # What a tick does not spend (the tick latency fixes; ticktime.jsonl counts the calls per lane):
 # - ready.sh runs only for a lane with a node that can start: a waiting node whose needs are done or
 #   skipped, one with an input, or a poster. Else it can only print NOTHING READY or ALL NODES DONE.
-# - prune.sh runs only for a lane that owns a live agent that is idle or done: only such an agent goes.
+# - prune.sh runs only for a lane that owns a live agent that is idle or done (only such an agent
+#   goes), and not again while its inputs are what they were at its last run that pruned nothing.
 # - a lane step that ends in time is stopped without pgrep (its watchdog is stopped directly).
 # - the run keeps time for its steps after the lanes: it stops starting lane steps when the time
 #   used plus the least time those steps took in the last 3 full runs reaches the tick budget.
@@ -52,6 +53,11 @@ if [ -n "${EPOCHREALTIME:-}" ]; then
     tlagent claude-rs-impl w1:p2 idle
     tltick >/dev/null
     check_eq "its agent is idle: prune.sh runs" "yes" "$([ "$(tlcalls rs bash:prune.sh)" -gt 0 ] && echo yes || echo no)"
+    tltick >/dev/null
+    check_eq "nothing changed since its run that pruned nothing: no prune.sh" "0" "$(tlcalls rs bash:prune.sh)"
+    tlagent claude-rs-impl w1:p2 done
+    tltick >/dev/null
+    check_eq "its agent's state changed: prune.sh runs again" "yes" "$([ "$(tlcalls rs bash:prune.sh)" -gt 0 ] && echo yes || echo no)"
     tlagent claude-rs-impl w1:p2 working
 fi
 
