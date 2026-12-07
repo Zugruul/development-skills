@@ -229,4 +229,48 @@ check_eq "three feeders started at once leave exactly one" "1" "$(fd_procs mon o
 out="$(fd check --monitor mon 2>&1)"
 check "and it runs with its pid file" "FEEDER once ok pid" "$out"
 
+
+echo "== feeders: after, only new records (a cursor that survives a restart) =="
+fd stop --monitor mon >/dev/null 2>&1
+fd_probes mon <<EOF
+feeders:
+  - {stream: badafter, read: "cmd: cat '$FD_TMP/five'", after: .ts}
+  - {stream: badpath, read: "cmd: cat '$FD_TMP/five'", as: json, after: "ts; halt"}
+EOF
+out="$(fd list --monitor mon 2>&1)"; rc=$?
+check_rc "a bad after exits 6" 6 "$rc"
+check "after needs as: json" "BAD FEEDER badafter: after needs as: json" "$out"
+check "after is a jq path" "BAD FEEDER badpath: after is a jq path" "$out"
+printf '%s\n' '{"ts":1000,"total_ms":2000}' '{"ts":1010,"total_ms":3000}' >"$FD_TMP/tt.jsonl"
+fd_probes mon <<EOF
+feeders:
+  - {stream: tt, read: "cmd: tail -n 50 '$FD_TMP/tt.jsonl'", parse: 'jq:{t: "pts", ts: (.ts * 1000), y: {total: (.total_ms / 1000)}}', as: json, after: .ts, every: 1, kind: line}
+EOF
+out="$(fd list --monitor mon 2>&1)"
+check "list shows the after path" '"after":".ts"' "$out"
+fd start --monitor mon >/dev/null 2>&1
+fd_wait 8 fd_has mon tt 2
+sleep 3
+check_eq "each record is pushed once" "2" "$(fd_lines mon tt)"
+check "a record keeps its own time" '"ts":1010000' "$(cat "$FD_DIR/streams/lanes/mon/s/tt/active.jsonl" 2>/dev/null)"
+check_eq "the cursor holds the last pushed key" "1010000" "$(cat "$FD_DIR/feeders/mon/tt.cursor" 2>/dev/null)"
+out="$(fd check --monitor mon 2>&1)"; rc=$?
+check_rc "an after feeder with no new record is ok" 0 "$rc"
+check "the check names it ok" "FEEDER tt ok" "$out"
+printf '%s\n' '{"ts":1020,"total_ms":4000}' >>"$FD_TMP/tt.jsonl"
+fd_wait 8 fd_has mon tt 3
+check_eq "a new record is pushed alone" "3" "$(fd_lines mon tt)"
+fd stop --monitor mon >/dev/null 2>&1
+fd start --monitor mon >/dev/null 2>&1
+sleep 3
+check_eq "a restart pushes no record again" "3" "$(fd_lines mon tt)"
+fd stop --monitor mon >/dev/null 2>&1
+rm -f "$FD_DIR/feeders/mon/tt.cursor"
+fd start --monitor mon >/dev/null 2>&1
+sleep 3
+check_eq "with no cursor file the stream's last record is the cursor" "3" "$(fd_lines mon tt)"
+printf '%s\n' '{"ts":1030,"total_ms":5000}' >>"$FD_TMP/tt.jsonl"
+fd_wait 8 fd_has mon tt 4
+check_eq "and the next record is pushed" "4" "$(fd_lines mon tt)"
+
 fd stop --monitor mon >/dev/null 2>&1
