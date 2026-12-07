@@ -84,7 +84,7 @@ test('PTY: after expanding a done lane and several renders, no line shows twice 
     recent: ['2026-11-30T17:44:00Z question: Close lane panel-pointer (agent, gate and worktree, 1 tab); the branch stays']};
   writeFileSync(view, JSON.stringify([done]));
   const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec node ${BUNDLE} --view-dir ${dir} --poll-ms 250`, '/dev/null'],
-    {stdio: ['pipe', 'pipe', 'ignore'], env: {...process.env, XDG_STATE_HOME: join(dir, 'state')}});
+    {stdio: ['pipe', 'pipe', 'ignore'], env: {...process.env, TZ: 'UTC', XDG_STATE_HOME: join(dir, 'state')}});
   let out = '';
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (d: string) => { out += d; });
@@ -107,7 +107,7 @@ test('PTY: after expanding a done lane and several renders, no line shows twice 
     const lines = screen.lines();
     const shown = lines.join('\n');
     assert.equal(lines.filter((l) => l.includes('#730')).length, 1, `the PR line shows once:\n${shown}`);
-    assert.equal(lines.filter((l) => l.includes('last 17:44')).length, 1, `the last line shows once:\n${shown}`);
+    assert.equal(lines.filter((l) => /last (\d\d-\d\d )?17:44/.test(l)).length, 1, `the last line shows once:\n${shown}`);
     assert.equal(lines.filter((l) => /need you|view \d/.test(l)).length, 1, `the footer shows once:\n${shown}`);
     const text2 = lines.filter((l) => l.trim() !== '' && !/^[\s─│]*$/.test(l));
     assert.equal(new Set(text2).size, text2.length, `no line twice:\n${shown}`);
