@@ -27,8 +27,9 @@ Run `pwd` and read the brief. Read the current watched set: `bash {scripts}/moni
 4. An idle agent of a finished node is normal while a gate or another node works. Say so; it is not STUCK.
 5. For each probe, write its state and value. A probe the agent must judge (`mcp:`, `page:`, `parse: judge`) runs as `monitor.sh probe --monitor {lane} --repo {repo} --name <probe> --observed <file>` or `--value "<verdict>" --evidence "<what you saw>"`.
 6. When a trend helps, push the numbers your probes read to a data stream, one point a probe: `bash {scripts}/monitor.sh push --monitor {lane} --repo {repo} --stream <probe> --value <number> [--unit ms]`. Push a table or log lines as JSON records on stdin (`references/monitor.md`, "Data streams"). Never push secrets: the writer masks them, but do not rely on it.
-7. Once per run at least, run `bash {scripts}/monitor.sh sweep --repo {repo} --monitor {lane}`. Report each lane it prints as "outside the watch".
-8. Add the check's lines to `{output_path}` under `## Check log`, with the UTC time.
+7. When you push a log line for the check, make it say what the check found, never only "see report". Its first part is one summary line: `check <n>: <ok|warn|fail>, <the key numbers with their units>, <k> new findings`, then `; F<n> <symptom>` for each new finding. After it, the details a reader needs, in the same message: the data pane wraps a clicked line over several rows. End it with ` · report: <the full path of {output_path}>`: the data pane shows a [report] button that opens that file. Example: `check 553: ok, engine loops 1, panel RSS 312 MB, load 4.1/24, 0 new findings · report: /x/r.md`.
+8. Once per run at least, run `bash {scripts}/monitor.sh sweep --repo {repo} --monitor {lane}`. Report each lane it prints as "outside the watch".
+9. Add the check's lines to `{output_path}` under `## Check log`, with the UTC time.
 
 ## Findings
 A finding is a symptom with a proposal. Give it:
