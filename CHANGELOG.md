@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.107.8 — 2026-12-07
+
+- fix(herdr-graph-engineering): session monitor sync prefers the current installed plugin copy (#863) (`877125b4`)
+
+### v0.107.7 — 2026-12-07
+
+- docs(herdr-graph-engineering): the view contract (#862) (`50f37cdb`)
+
 ### v0.107.6 — 2026-12-07
 
 - fix(herdr-graph-engineering): session monitor sync keeps one stable health command path (#861) (`bb74a324`)

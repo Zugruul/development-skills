@@ -119,6 +119,34 @@ ms session-monitor sync --repo "$M_REPO" >/dev/null
 check_eq "sync again from the first copy: the lane file stays the same" "$(cksum <"$f")" "$(ms session-monitor sync --repo "$M_REPO" >/dev/null; cksum <"$f")"
 lane_close_fixture ms "$M_REPO" delta2 >/dev/null 2>&1
 ms session-monitor sync --repo "$M_REPO" >/dev/null
+# the current installed copy wins: herdr keeps the old copy after an update, and the probe guard
+# trusts only the copy herdr serves now, so the health target moves to it once, and stays
+mkdir -p "$M_TMP/inst/1-0" "$M_TMP/inst/2-0" "$M_TMP/bin3"
+cp -R "$PLUGIN/scripts" "$PLUGIN/.claude-plugin" "$PLUGIN/herdr-plugin.toml" "$M_TMP/inst/1-0/"
+cp -R "$PLUGIN/scripts" "$PLUGIN/.claude-plugin" "$PLUGIN/herdr-plugin.toml" "$M_TMP/inst/2-0/"
+cat >"$M_TMP/bin3/herdr" <<EOF
+#!/usr/bin/env bash
+if [ "\$*" = "plugin list --json" ]; then
+    printf '{"result":{"plugins":[{"plugin_id":"herdr-graph-engineering.graph","plugin_root":"%s"}]}}\n' "\$(cat "$M_TMP/inst.current")"
+    exit 0
+fi
+exec "$FIX/stub-herdr/herdr" "\$@"
+EOF
+chmod +x "$M_TMP/bin3/herdr"
+ms3() { local s="$1" c="$2"; shift 2; (cd "$M_REPO" && env HERDR_GRAPH_SESSION=graph PATH="$M_TMP/bin3:$M_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$M_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$c/scripts/$s.sh" "$@"); }
+printf '%s' "$M_TMP/inst/1-0" >"$M_TMP/inst.current"
+ms3 session-monitor "$PLUGIN" sync --repo "$M_REPO" >/dev/null
+check "installed copy: the health target moves from the checkout to it" "bash \"$M_TMP/inst/1-0/scripts/session-monitor.sh\" health" "$(yq -r .inputs.targets "$f" 2>/dev/null)"
+printf '%s' "$M_TMP/inst/2-0" >"$M_TMP/inst.current"
+ms3 session-monitor "$M_TMP/inst/1-0" sync --repo "$M_REPO" >/dev/null
+tg="$(yq -r .inputs.targets "$f" 2>/dev/null)"
+check "an update: the target moves to the current copy, also from the old copy" "bash \"$M_TMP/inst/2-0/scripts/session-monitor.sh\" health" "$tg"
+check_absent "an update: never the old copy that still exists" "inst/1-0" "$tg"
+before="$(cksum <"$f")"
+check_eq "an update, sync again (any copy): nothing to change" "" "$(ms3 session-monitor "$PLUGIN" sync --repo "$M_REPO" 2>&1; ms3 session-monitor "$M_TMP/inst/2-0" sync --repo "$M_REPO" 2>&1)"
+check_eq "an update, sync again: the lane file stays the same (no churn)" "$before" "$(cksum <"$f")"
+# back to the checkout's own path for the tests below (no installed copy found: the target stays)
+ms lane set --repo "$M_REPO" --lane monitor-session-graph --key targets --value "$(sed "s#$M_TMP/inst/2-0#$PLUGIN#" <<<"$tg")" >/dev/null
 
 echo "== session monitor: host health, read-only =="
 cat >"$M_TMP/bin/ps" <<'EOF'
