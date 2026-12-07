@@ -79,14 +79,14 @@
 #       loop that starts again (a hand-over, a self-update) whose last tick ended less than
 #       HERDR_GRAPH_TICK_EVERY s ago waits the rest of that interval before its first tick.
 #       Every tick starts it (loop --ensure) when its pid is dead and an open lane has a pull
-#       request or a branch: the loop is the only fetcher, and it ends by itself (30 min idle, 3 failed
+#       request or a branch: the loop is the only fetcher, and it ends by itself (30 min with no open lane in view.json or a lane file, 3 failed
 #       `herdr agent list`). HERDR_GRAPH_NO_LOOP_ENSURE=1 turns this off (the test suite).
 #       One loop per user: the lock folder loop.lock in the state folder. The newest copy of the
 #       plugin runs it: every tick records its scripts folder in the state folder's `copies`, and a
 #       loop whose copy was removed, or that a newer copy's tick or --ensure asks to (loop.restart,
 #       naming that copy), hands over to the newest copy known, or ends and frees the lock when none
 #       is left. A copy in a linked git worktree (a lane's checkout) is never recorded or chosen, and a
-#       loop that runs from one hands over at the next --ensure, tick or owner check. loop.log says which copy started and who asked. Each child runs under a watchdog
+#       loop that runs from one hands over at the next --ensure, tick or owner check. loop.log says which copy started and who asked, and why each loop ended (its reason and parent pid). Each child runs under a watchdog
 #       (no timeout(1) on macOS): herdr agent list HERDR_GRAPH_LOOP_HERDR_LIMIT s (10), ghfacts.sh
 #       HERDR_GRAPH_LOOP_GH_LIMIT s (60), a tick its budget plus the lane budget plus 30 s
 #       (HERDR_GRAPH_LOOP_TICK_LIMIT); past it the child and its processes are stopped, one line in
@@ -2120,6 +2120,26 @@ loop_start() {
     (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL HERDR_GRAPH_LOOP_STARTER="$2" bash "$1/engine.sh" loop </dev/null >/dev/null 2>&1 &)
 }
 
+# loop_exit_log RC: the EXIT trap's line in loop.log: why the loop ends (LOOP_WHY, set where it
+# breaks, hands over or takes a signal; else its exit status) and its parent, so no loop ends silently
+loop_exit_log() {
+    loop_log "loop pid $$ ends: ${LOOP_WHY:-exit status $1}; parent pid $PPID ($(ps -o args= -p "$PPID" 2>/dev/null | cut -c1-200))"
+}
+
+# loop_lanes_open: 0 when a repository has an open lane: its view.json lists a lane not closed, or
+# its lane folder holds a lane file (a closed lane's file moves to closed/). The files count too:
+# a view.json written as [] made the loop count every tick idle and end after 30 min (F25).
+loop_lanes_open() {
+    local r d f
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        d="$(lane_dir "$r" 2>/dev/null)" || continue
+        for f in "$d"/*.yaml; do [ ! -f "$f" ] || return 0; done
+        [ -z "$(printf '%s\n' "$r" | view_read | jq -r '.[] | select(.section != "closed") | .lane' 2>/dev/null)" ] || return 0
+    done < <(lane_repos)
+    return 1
+}
+
 # loop_end PIDFILE: this loop ends: its pid file and test mark go (the EXIT trap frees loop.lock)
 loop_end() {
     [ "$(cat "$1" 2>/dev/null)" != "$$" ] || rm -f "$1"
@@ -2139,6 +2159,7 @@ loop_restart() {
     # no other copy to run, but its own is still there (a linked worktree's loop): it starts again
     [ -n "$s" ] || [ ! -f "$HERE/engine.sh" ] || s="$HERE"
     loop_end "$pidf"
+    LOOP_WHY="hand over to ${s:-no copy}"
     loop_unlock "$LOOP_STATE_DIR"
     if [ -z "$s" ]; then
         loop_log "its copy is gone ($HERE) and no other copy is known; the loop ends (the next loop --ensure starts one)"
@@ -2197,7 +2218,8 @@ loop_handover_ask() {
 # made again has no mark.
 loop_gone() {
     [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] || return 1
-    [ ! -d "$HERDR_GRAPH_TEST_RUN" ] || [ ! -d "$(dirname "$1")" ] || { [ -n "${LOOP_MARK:-}" ] && [ ! -e "$LOOP_MARK" ]; }
+    [ ! -d "$HERDR_GRAPH_TEST_RUN" ] || [ ! -d "$(dirname "$1")" ] || { [ -n "${LOOP_MARK:-}" ] && [ ! -e "$LOOP_MARK" ]; } || return 1
+    LOOP_WHY="its test run's folder is gone"
 }
 
 # loop_pid_live: 0 when the loop's pid file names a live process
@@ -2340,10 +2362,11 @@ loop() {
     fi
     [ ! -e "$LOOP_STATE/loop.stop" ] || { echo "LOOP STOPPED: engine.sh loop --start starts it again"; return 0; }
     loop_lock "$LOOP_STATE" || { echo "LOOP RUNNING"; return 0; }
-    trap 'loop_unlock "$LOOP_STATE"' EXIT
-    trap 'exit 129' HUP
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
+    LOOP_WHY=""
+    trap 'loop_exit_log $?; loop_unlock "$LOOP_STATE"' EXIT
+    trap 'LOOP_WHY="signal HUP"; exit 129' HUP
+    trap 'LOOP_WHY="signal INT"; exit 130' INT
+    trap 'LOOP_WHY="signal TERM"; exit 143' TERM
     printf '%s\n' "$$" >"$pidf"
     printf '%s\n' "$HERE" >"$LOOP_STATE/loop.code"
     LOOP_V="$(copy_version "$HERE")"
@@ -2385,8 +2408,8 @@ loop() {
     while :; do
         ! loop_gone "$pidf" || return 0
         # a storage this release does not know (src/epoch.sh): the loop ends, its ticks act on nothing
-        epoch_ok || break
-        [ ! -e "$LOOP_STATE/loop.stop" ] || break
+        epoch_ok || { LOOP_WHY="its storage epoch is unknown to this release"; break; }
+        [ ! -e "$LOOP_STATE/loop.stop" ] || { LOOP_WHY="loop.stop (engine.sh loop --stop)"; break; }
         # its copy removed, or a newer copy known: hand over (or end, with no copy left)
         loop_owner_ok || { loop_restart "$pidf" "$LOOP_HANDOVER"; return 0; }
         if [ -f "$LOOP_STATE/loop.restart" ]; then loop_restart "$pidf"; return 0; fi
@@ -2396,7 +2419,7 @@ loop() {
             124) loop_log "herdr agent list ran past $hlim s and was stopped"; fails=$((fails + 1)) ;;
             *) fails=$((fails + 1)) ;;
         esac
-        [ "$fails" -lt 3 ] || break
+        [ "$fails" -lt 3 ] || { LOOP_WHY="herdr agent list failed 3 times in a row"; break; }
         # a loop that started again with a recent tick: no tick now, the rest of the interval first
         if [ "$skip" -eq 0 ]; then
             # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
@@ -2410,7 +2433,7 @@ loop() {
             due=0
             LOOP_BACKOFF=0
             ! loop_gone "$pidf" || return 0
-            if [ -z "$(view_read < <(lane_repos) | jq -r '.[] | select(.section != "closed") | .lane' 2>/dev/null)" ]; then
+            if ! loop_lanes_open; then
                 idle=$((idle + 1))
             else idle=0; fi
             # the lanes' cost caches (costs.sh fetch): only while a lane is open, at most every
@@ -2420,7 +2443,7 @@ loop() {
                 costs_next=$((SECONDS + costs_every))
                 (env -u HERDR_GRAPH_IN_TICK bash "$HERE/costs.sh" fetch </dev/null >/dev/null 2>&1 &)
             fi
-            [ $((idle * et)) -lt 18000 ] || break
+            [ $((idle * et)) -lt 18000 ] || { LOOP_WHY="no open lane for 30 min"; break; }
             wt="$et"
         else wt="$skip" skip=0; fi
         # the wait in steps of at most 5 s: a refresh request (the panel's refresh key, ghfacts.sh
@@ -2431,7 +2454,7 @@ loop() {
             [ "$step" -le 50 ] || step=50
             sleep "$((step / 10)).$((step % 10))"
             ! loop_gone "$pidf" || return 0
-            [ ! -e "$LOOP_STATE/loop.stop" ] || break 2
+            [ ! -e "$LOOP_STATE/loop.stop" ] || { LOOP_WHY="loop.stop (engine.sh loop --stop)"; break 2; }
             waited=$((waited + step))
             [ -f "$HERE/engine.sh" ] || { loop_restart "$pidf"; return 0; }
             if [ -f "$LOOP_STATE/loop.restart" ]; then loop_restart "$pidf"; return 0; fi
