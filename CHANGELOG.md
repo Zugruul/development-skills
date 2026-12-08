@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.109.3 — 2026-12-07
+
+- fix(herdr-graph-engineering): bash 3.2 parses the engine's case patterns, and a tick starts fewer processes (#870) (`779f42d1`)
+
 ### v0.109.2 — 2026-12-07
 
 - fix(herdr-graph-engineering): a record whose checkout is gone is no damage, also with another tool's files left in its folder (#872) (`b791212d`)
