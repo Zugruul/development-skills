@@ -56,5 +56,9 @@ check "the skill says the typed text goes to the script, not the chat" "never ty
 check "the skill shows the state" "data-rules.sh\" status" "$sk"
 check "the skill names the --words fallback for stricter changes" "--words" "$sk"
 check "the skill says --words never runs under AFK" "AFK" "$sk"
+check "the skill asks the setup question in the chat, TL;DR first" "May agents on this computer handle PHI, PII or BAA-only data?" "$sk"
+check "the skill offers None as the recommended answer" "None (Recommended)" "$sk"
+check "the skill offers the terminal setup for Some" "Some (terminal setup)" "$sk"
+check "the skill runs the chat setup of the answer none" "setup --none --words" "$sk"
 
 rm -rf "${T_TMP:?}"
