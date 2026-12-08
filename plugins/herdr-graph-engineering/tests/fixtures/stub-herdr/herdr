@@ -19,8 +19,8 @@ st() { jq -c '.agents //= {}' "$state"; }
 save() { # json
     printf '%s' "$1" >"$state.tmp" && mv "$state.tmp" "$state"
 }
-ok() { # result json
-    jq -cn --argjson r "$1" '{id: "stub", result: $r}'
+ok() { # result json (on stdin to jq: one argument holds at most 128 KiB on Linux, and many briefs exceed it)
+    printf '%s' "$1" | jq -c '{id: "stub", result: .}'
     exit 0
 }
 fail() { # code [message]
@@ -49,7 +49,8 @@ if [ "${1:-} ${2:-} ${3:-}" = "agent start --help" ]; then
 fi
 cmd="${1:-} ${2:-}"
 case "$cmd" in
-    "agent list") ok "$(st | jq -c '{agents: [.agents[]]}')" ;;
+    # without last_prompt (the stub's record of the brief, which real Herdr does not list)
+    "agent list") ok "$(st | jq -c '{agents: [.agents[] | del(.last_prompt)]}')" ;;
     "workspace list")
         # state.workspace_list = "fail" refuses
         [ "$(st | jq -r '.workspace_list // "ok"')" = ok ] || fail workspace_list_failed "refused"
