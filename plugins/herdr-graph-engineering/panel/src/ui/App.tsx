@@ -246,7 +246,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     </Box>
   );
 }
-/** The overview strip (m): the section counts and the oldest ask, one line above the list (model/stats.ts). */
+/** The overview strip (m): the section counts and the oldest ask, one line above the list (model/stats-cells.ts). */
 function Strip({snap, width}: {readonly snap: ViewSnapshot; readonly width: number}) {
   const line = useMemo(() => overviewLine(snap, width), [snap, width]);
   return (

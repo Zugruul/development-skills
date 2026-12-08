@@ -69,7 +69,7 @@ interface Props {
 
 const NO_PEERS: readonly Lane[] = [];
 
-/** The tab bar, from the same segments a click is tested against (model/targets.ts). */
+/** The tab bar, from the same segments a click is tested against (model/targets-cells.ts). */
 function Tabs({lane, tab, width}: {readonly lane: Lane; readonly tab: DetailTab; readonly width: number}) {
   return (
     <Text wrap="truncate-end">

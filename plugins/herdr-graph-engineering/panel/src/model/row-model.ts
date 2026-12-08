@@ -37,7 +37,7 @@ export type Row =
   /** fold: a grouped orchestrator need (OrchestratorNeed.group): its flip key and whether it is folded; Enter folds or unfolds it. */
   | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string; readonly fold?: {readonly key: string; readonly folded: boolean}}
   /** The answer options of a plan approval question (model/approval.ts), under its NEEDS YOU title: buttons
-   * only, line `line` of as many as the options need at the list's width (model/approval.ts optionLines). */
+   * only, line `line` of as many as the options need at the list's width (model/approval-cells.ts optionLines). */
   | {readonly kind: 'choices'; readonly id: string; readonly key: string; readonly qid: number; readonly line: number}
   | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string}
   /** send: a line of a grouped need, with its own [send] (SEND_COLS); a click there types it. */

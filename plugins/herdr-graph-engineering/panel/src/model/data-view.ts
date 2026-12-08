@@ -6,7 +6,7 @@
 //     line "pane narrow: Enter zooms a stream"; log streams go last and are taller
 //   - All: one section per monitor, its header line, then its streams; the focus crosses sections
 // Text kinds (kv, table, log, md, progress, alert) are drawn here; the chart kinds (line, spark, bar, gauge,
-// heatmap, scatter) by model/charts.ts, in cards as tall as their style asks (slice S3).
+// heatmap, scatter) by model/charts-cells.ts, in cards as tall as their style asks (slice S3).
 
 import {CHART_KINDS} from './charts.js';
 import {chartBodyRows, chartLines, gaugeLine} from './charts-cells.js';

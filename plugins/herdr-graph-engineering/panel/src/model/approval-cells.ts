@@ -78,7 +78,7 @@ export function optionLines(lane: Lane, id: number, width: number, left: number,
 /**
  * The report tab's banner lines, above its file list: per banner the question with its id, the plan
  * file, the option buttons with [open HTML] and [open MD], and a blank line. The view draws these lines
- * and a click is tested against the same buttons (model/targets.ts).
+ * and a click is tested against the same buttons (model/targets-cells.ts).
  */
 export function bannerLines(lane: Lane, width: number, real: ReadonlyMap<string, string>, pending: Marks, outcomes: Outcomes): BannerLine[] {
   const out: BannerLine[] = [];

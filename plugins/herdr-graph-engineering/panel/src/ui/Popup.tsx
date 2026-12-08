@@ -58,7 +58,7 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
   const tw = popupTextWidth(columns);
   const inner = popupInnerRows(listHeight);
   // a plan approval question's own options, on as many lines as they need above the draft
-  // (model/targets.ts popupBox tests clicks against the same lines)
+  // (model/targets-cells.ts popupBox tests clicks against the same lines)
   const choiceRows = lane ? popupChoiceRows(popup, new Map([[laneKey(lane), lane]]), real, columns) : [];
   return (
     <Box position="absolute" marginLeft={2} marginTop={2} width={popupWidth(columns)} flexDirection="column"

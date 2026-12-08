@@ -200,7 +200,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
     return null;
   }
   if (state.tab === 'report' && ctx.lane && line >= bodyTop) {
-    // the approval banners (model/approval.ts) sit above the file line; the report view draws the same lines
+    // the approval banners (model/approval.ts, drawn by model/approval-cells.ts) sit above the file line; the report view draws the same lines
     const marks = {real: ctx.real ?? NO_REAL, pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS, mermaidSource: state.mermaidSource ?? false};
     const banner = bannerLines(ctx.lane, d.width, marks.real, marks.pending, marks.outcomes);
     const lines = reportView(ctx.lane, d.width, state.fileCursor ?? 0, ctx.report ?? null, marks).lines;

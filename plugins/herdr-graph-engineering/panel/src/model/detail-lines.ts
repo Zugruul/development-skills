@@ -296,14 +296,14 @@ function fileLine(files: readonly ReportFile[], at: number, width: number): Line
  * the reader's doc, used only when it is the selected file's. Headings are in tab lines.
  */
 export function reportView(lane: Lane, width: number, cursor: number, doc: ReportDoc | null, opts: DetailOpts = {}): Rendered {
-  // the approval banners first (model/approval.ts): the same lines a click is tested against
+  // the approval banners first (model/approval.ts, drawn by model/approval-cells.ts): the same lines a click is tested against
   const banner = reportBanner(lane, width, opts);
   const view = fileView(lane, width, cursor, doc, opts.mermaidSource ?? false);
   if (!banner.length) return view;
   return {lines: [...banner, ...view.lines], headings: view.headings.map((h) => ({...h, line: h.line + banner.length}))};
 }
 
-/** The approval banners of the report tab as lines (model/approval.ts bannerLines). */
+/** The approval banners of the report tab as lines (model/approval-cells.ts bannerLines). */
 function reportBanner(lane: Lane, width: number, opts: DetailOpts): Line[] {
   return bannerLines(lane, width, opts.real ?? NO_REAL, opts.pending ?? NO_MARKS, opts.outcomes ?? NO_MARKS).map((b): Line => {
     if (!b.buttons) return b.text ? [seg(b.text, b.tone, b.bold)] : [];

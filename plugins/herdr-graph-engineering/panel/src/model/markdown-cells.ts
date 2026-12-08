@@ -249,7 +249,7 @@ function blocks(src: readonly string[], width: number, ctx: Ctx, prefix: readonl
       gap();
       const lang = cleanText(fence[2] ?? '');
       if (lang === 'mermaid' && ctx.mermaid !== 'source') {
-        // a diagram drawn as boxes (model/mermaid.ts); v shows its source
+        // a diagram drawn as boxes (model/mermaid-cells.ts); v shows its source
         const drawn = mermaidLines(body.join('\n'), inner());
         if (!lineText(drawn[0] ?? []).startsWith('┌─ mermaid')) push([seg('mermaid (v: source)', 'dim')]);
         for (const l of drawn) push(l);

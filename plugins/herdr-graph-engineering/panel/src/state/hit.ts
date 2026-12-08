@@ -126,7 +126,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   const chip = ctx.chips?.find((c) => c.line === line && col >= c.from && col < c.to);
   if (chip) return () => update(state, chip.intent, ctx);
   if (d && line >= d.top && col >= d.left) {
-    // the detail (or the wide preview): only its targets act (model/targets.ts)
+    // the detail (or the wide preview): only its targets act (model/targets-cells.ts)
     const lane = selectedLane(state, ctx);
     const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {}), ...(ctx.nodeFiles ? {nodeFiles: ctx.nodeFiles} : {})}, line, col);
     if (!target || !lane) return null;

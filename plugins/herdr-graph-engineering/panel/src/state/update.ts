@@ -45,9 +45,9 @@ export type Popup =
   | {readonly kind: 'outline'; readonly cursor: number; readonly scroll: number}
   /** M: the numbers of today, each with its source and coverage (model/stats.ts). */
   | {readonly kind: 'stats'; readonly scroll: number}
-  /** w: why the lane is where it is (model/flow.ts whyLines). */
+  /** w: why the lane is where it is (model/flow-cells.ts whyLines). */
   | {readonly kind: 'why'; readonly key: string; readonly scroll: number}
-  /** l: the kept rounds of one station (model/flow.ts roundsLines); Enter opens the lane file. */
+  /** l: the kept rounds of one station (model/flow-cells.ts roundsLines); Enter opens the lane file. */
   | {readonly kind: 'rounds'; readonly key: string; readonly station: number; readonly scroll: number};
 
 export interface PanelState {
