@@ -165,6 +165,10 @@ check "kind --data: the profile's args join ARGS" "amazon-bedrock/model-x" "$(se
 out="$(kd --role reviewer --data phi --not claude)"
 check "kind --data: a review takes another kind with an allowed profile" "KIND opencode" "$out"
 check "kind --data: with the other kind's profile" "PROFILE opencode-bedrock" "$out"
+out="$(kd --role reviewer --data pii --kind claude --not claude --same-kind-ok)"; rc=$?
+check_rc "kind --data: the user's own same-model pick on marked work: exit 0" 0 "$rc"
+check "kind --data: another kind is allowed, so SAME-KIND is noted" "SAME-KIND" "$out"
+check_absent "kind --data: and no DIVERSITY-OFF" "DIVERSITY-OFF" "$out"
 yq -i 'del(.profiles.opencode-bedrock)' "$DP_FILE"; dp_confirm
 out="$(kd --role reviewer --data phi --not claude)"; rc=$?
 check_rc "kind --data: one allowed profile for impl and review: the review runs" 0 "$rc"
