@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.109.2 — 2026-12-07
+
+- fix(herdr-graph-engineering): a record whose checkout is gone is no damage, also with another tool's files left in its folder (#872) (`b791212d`)
+
 ### v0.109.1 — 2026-12-07
 
 - fix(herdr-graph-engineering): a close says when another worktree's record lost git's files; tests never prune outside scratch (#868) (`1d27b82c`)
