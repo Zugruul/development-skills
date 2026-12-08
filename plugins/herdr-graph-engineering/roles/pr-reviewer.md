@@ -17,6 +17,7 @@ Run `pwd` and check the checkout is at the pull request's head commit. Read the 
 - Your agent runs in its normal mode, not a read-only one: these rules are the boundary, and the orchestrator checks afterwards that the checkout is unchanged. Write the draft to `{output_path}`, outside the checkout.
 - No personal data and no AI attribution in anything you write. Never read secrets or credential files.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
+- Write scratch files, test output and captures to a temporary folder (the system temporary directory, `$TMPDIR` or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Tools and sources

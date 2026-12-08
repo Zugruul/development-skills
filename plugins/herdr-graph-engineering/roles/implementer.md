@@ -22,6 +22,7 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions (`
 - When the brief names checks for a commit, run exactly those, then commit; any other check you choose runs after the commit.
 - When you fix or decline a finding that was posted as an inline review comment, reply in that comment's thread, under its review, once your commit is pushed: `Fixed in <short sha link>. Agreed: <why the finding holds>. <what changed, where>. <tests: updated first and failed; now N/N pass>.` A declined one: `Declined: <reason with evidence>.` Never a new pull request comment or a new review.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
+- Write scratch files, test output and captures to a temporary folder (the system temporary directory, `$TMPDIR` or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Tools and sources
