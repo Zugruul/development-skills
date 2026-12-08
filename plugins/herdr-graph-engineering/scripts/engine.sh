@@ -2771,15 +2771,25 @@ post_brief() {
              else "Earlier rounds (reply in their threads):\n" + ([$old[] | "- \(.review)" + ([(.urls // [])[] | "\n  - \(.)"] | join(""))] | join("\n")) + "\n" end)' <<<"$2"
 }
 
-# brief_pr NODE LANE-JSON ROLE-FILE: a "## Pull request" section when a pr node of the lane needs
-# this node and the role pushes only as that section says (fast: the implementer opens the draft
-# pull request, the pr node only checks it). Without it the agent never pushes and the pr node waits.
+# brief_pr NODE LANE-JSON ROLE-FILE: a "## Pull request" section when the role pushes only as that
+# section says (fast: the implementer opens the draft pull request, the pr node only checks it).
+# A pr node of the lane that needs this node: push and open the draft pull request. Else, when the
+# lane's pull request is open (lane_pr: .pr or the gh facts): push to update it, on every run and
+# retry. Without it the agent never pushes and the pr node or the review reads an old head.
 brief_pr() {
-    local node="$1" lj="$2" rf="$3" prn branch
+    local node="$1" lj="$2" rf="$3" prn branch url
     [ -n "$rf" ] && grep -q '`## Pull request` section' "$rf" 2>/dev/null || return 0
     prn="$(jq -r --arg n "$node" '[.graph | to_entries[] | select(.value.pr != null and ((.value.needs // []) | index($n))) | .key][0] // ""' <<<"$lj")"
-    [ -n "$prn" ] || return 0
     branch="$(jq -r '.branch // ""' <<<"$lj")"
+    if [ -z "$prn" ]; then
+        url="$(jq -r "$STATE_JQ"' if pr_open then lane_pr else "" end' <<<"$lj")"
+        [ -n "$url" ] || return 0
+        printf '\n## Pull request\nThe pull request of this branch is open: %s\n' "$url"
+        printf '1. Push this branch to update it: `git push -u origin HEAD%s`.\n' "${branch:+:refs/heads/$branch}"
+        printf '2. Do not open a new pull request.\n'
+        printf '3. End a `pass` with the pull request URL.\n'
+        return 0
+    fi
     printf '\n## Pull request\nYou open the draft pull request; the node %s only checks and records it.\n' "$prn"
     printf '1. Push this branch: `git push -u origin HEAD%s`.\n' "${branch:+:refs/heads/$branch}"
     printf '2. Open its draft pull request with `gh pr create --draft`, title and body by the repository'"'"'s rules. When one is open already, the push updates it.\n'

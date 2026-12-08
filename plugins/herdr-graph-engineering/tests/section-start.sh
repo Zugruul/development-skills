@@ -174,6 +174,24 @@ check "the new brief is sent to the agent" "agent prompt claude-r1-impl" "$(cat 
 check "one agent entry, still owned" "1" "$(el r1 '[.owned[] | select(.kind == "agent" and .status == "owned")] | length')"
 est '{}'
 
+echo "== start: a retry brief of a lane with an open pull request and no pr node says to push =="
+elane r2 solo
+es lane set --repo "$E_REPO" --lane r2 --key pr --value https://github.com/o/r/pull/7 >/dev/null 2>&1
+es engine start --repo "$E_REPO" --lane r2 --node impl >/dev/null 2>&1
+es lane node --repo "$E_REPO" --lane r2 --node impl --status "done" --result pass >/dev/null 2>&1
+jq -c '.agents["claude-r2-impl"].agent_status = "idle"' "$E_TMP/state.json" >"$E_TMP/s.json" && mv "$E_TMP/s.json" "$E_TMP/state.json"
+# the failure retries impl (its tick starts it, else engine.sh start does)
+es lane node --repo "$E_REPO" --lane r2 --node tests --status running >/dev/null 2>&1
+es lane node --repo "$E_REPO" --lane r2 --node tests --status failed --result fail --exit 1 >/dev/null 2>&1
+es engine start --repo "$E_REPO" --lane r2 --node impl >/dev/null 2>&1
+brief="$(jq -r '.agents["claude-r2-impl"].last_prompt' "$E_TMP/state.json")"
+check "the retry brief has findings" "## Findings" "$brief"
+check "and a pull request section with the open pull request" "## Pull request"$'\n'"The pull request of this branch is open: https://github.com/o/r/pull/7" "$brief"
+check "it pushes the lane branch" 'git push -u origin HEAD:refs/heads/feat/r2' "$brief"
+check "it opens no new pull request" "Do not open a new pull request." "$brief"
+check_absent "not the open-a-draft text" "gh pr create --draft" "$brief"
+est '{}'
+
 echo "== start: an older lane without a recorded checkout path =="
 eown() { # lane kind workspace: an owned workspace entry without a path (the engine's own write)
     es lane new --repo "$E_REPO" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" >/dev/null
