@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-08
+
+- fix(herdr-graph-engineering): main's CI red after #875 (steprun, coalesce, feeders, loopowner) (#881) (`d80f8857`)
+
 ### v0.110.7 — 2026-12-08
 
 - fix(herdr-graph-engineering): the engine loop hands over only to an installed Herdr copy, never a development checkout (#880) (`b8391225`)
