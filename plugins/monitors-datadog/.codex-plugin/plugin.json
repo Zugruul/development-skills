@@ -1,0 +1,35 @@
+{
+    "name": "monitors-datadog",
+    "version": "0.1.0",
+    "description": "Ready-made Datadog monitor lanes for herdr-graph-engineering: datadog-slo reads the selected SLOs through the user's own pup login, shows error budget left, state, burn and links, and raises findings on new breaches, low or fast-dropping budget and NO DATA. Generic filters and thresholds, no organization or personal data, a pup and login preflight, then two bounded SLO reads per check. Requires herdr-graph-engineering, pup, jq, yq and git.",
+    "author": {
+        "name": "Leonardo Marcelino Vieira",
+        "url": "https://github.com/Zugruul/development-skills"
+    },
+    "skills": "./skills/",
+    "keywords": [
+        "herdr",
+        "monitor",
+        "datadog",
+        "slo",
+        "presets"
+    ],
+    "interface": {
+        "displayName": "Monitors Datadog",
+        "shortDescription": "Ready-made Datadog SLO monitor lanes: error budget, state, burn and links.",
+        "longDescription": "Ready-made Datadog monitor lanes for herdr-graph-engineering. datadog-slo reads the selected SLOs through the user's existing pup login, projects only id, name, tags, type, target, timeframe and status/budget/burn fields, and renders a table by error budget left, a breached count and finding rules for new breaches, budget below a threshold or dropping fast, elevated burn, and NO DATA after a reporting check. Filters, thresholds, interval and top N are options with neutral defaults. Two bounded batched pup reads per check; no per-SLO status fan-out. Requires herdr-graph-engineering, pup, jq, yq and git.",
+        "developerName": "event-sorcerer",
+        "category": "Developer Tools",
+        "capabilities": [
+            "Interactive",
+            "Read files",
+            "Run shell scripts"
+        ],
+        "defaultPrompt": [
+            "List the Datadog monitor presets.",
+            "Start the datadog-slo monitor for the SLOs tagged env:prod.",
+            "Watch our SLO error budgets.",
+            "Show the datadog-slo preset options."
+        ]
+    }
+}

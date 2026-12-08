@@ -61,6 +61,22 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.109.3 — 2026-12-07
+
+- fix(herdr-graph-engineering): bash 3.2 parses the engine's case patterns, and a tick starts fewer processes (#870) (`779f42d1`)
+
+### v0.109.2 — 2026-12-07
+
+- fix(herdr-graph-engineering): a record whose checkout is gone is no damage, also with another tool's files left in its folder (#872) (`b791212d`)
+
+### v0.109.1 — 2026-12-07
+
+- fix(herdr-graph-engineering): a close says when another worktree's record lost git's files; tests never prune outside scratch (#868) (`1d27b82c`)
+
+### v0.109.0 — 2026-12-07
+
+- feat: plugin-health charts the real tick time from ticktime.jsonl (#866) (`2d2f1d53`)
+
 ### v0.108.0 — 2026-12-07
 
 - feat(herdr-graph-engineering): feeder shells for monitor streams (#865) (`ae1e98d0`)
@@ -1049,7 +1065,17 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 - feat(herdr-graph-engineering): graph engineering on Herdr, plus Phase 0 review fixes (#591) (`282487ea`)
 
+## monitors-datadog
+
+### v0.1.0 — 2026-12-07
+
+- feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
+
 ## monitors-extended
+
+### v0.9.0 — 2026-12-07
+
+- feat: plugin-health charts the real tick time from ticktime.jsonl (#866) (`2d2f1d53`)
 
 ### v0.8.0 — 2026-12-07
 

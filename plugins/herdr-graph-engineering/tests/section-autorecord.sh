@@ -134,6 +134,6 @@ check "no lane is left over at the end (the detached ticks took them)" "no" "$([
 check "and the lock is free" "free" "$([ -d "$A_DIR/.tick" ] && echo held || echo free)"
 check "view.json is written" "pv" "$(jq -r '.[].lane' "$A_DIR/view.json")"
 
-git -C "$A_REPO" worktree prune 2>/dev/null
+scratch_prune "$A_REPO" 2>/dev/null
 rm -rf "${A_TMP:?}"
 unset -f ax afacts alane aclaim ahead

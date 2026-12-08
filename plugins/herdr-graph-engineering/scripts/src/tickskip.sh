@@ -61,16 +61,21 @@ skip_init() {
 # skip_keys: after GH_CACHE is loaded (SKIP_GH) and again after the view is built (SKIP_G)
 skip_key_gh() {
     [ "$SKIP_MAX" -gt 0 ] || return 0
-    SKIP_GH="$(printf '%s\n%s' "$SKIP_ENV" "${GH_CACHE:-}" | cksum | tr ' ' .)"
+    SKIP_GH="$(printf '%s\n%s' "$SKIP_ENV" "${GH_CACHE:-}" | cksum_dot)"
 }
 # shellcheck disable=SC2034  # SKIP_G is read by engine.sh (lane_skip, lane_tick)
 skip_key_view() {
     [ "$SKIP_MAX" -gt 0 ] || return 0
-    SKIP_G="$SKIP_GH.$(printf '%s' "$VIEW" | cksum | tr ' ' .)"
+    SKIP_G="$SKIP_GH.$(printf '%s' "$VIEW" | cksum_dot)"
 }
 
 # skip_sum FILE: the checksum of a lane file's text
-skip_sum() { cksum <"$1" 2>/dev/null | tr ' ' .; }
+skip_sum() { cksum_dot <"$1" 2>/dev/null; }
+
+# skip_text FILE: SKIP_TEXT is the file's whole text, read by the shell (no process): a step compares
+# it before and after, where it once compared two skip_sum (empty when the file cannot be read)
+# shellcheck disable=SC2034  # SKIP_TEXT is read by engine.sh (own_pr_step, lane_tick)
+skip_text() { SKIP_TEXT=""; { IFS= read -r -d '' SKIP_TEXT <"$1"; } 2>/dev/null || :; }
 
 # skip_hit NAME KEY: 0 when the entry NAME holds KEY, is fresh and nothing watched changed; it prints
 # the entry's lines (builtins)

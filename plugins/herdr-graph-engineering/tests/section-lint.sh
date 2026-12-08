@@ -73,6 +73,32 @@ check "orchestrate: panel answers count as chat answers" "Answer for lane <lane>
 check "orchestrate: lane.sh answer only for a recorded question (review round 4)" 'A `recorded question <id>`: record it (`lane.sh answer --id <id>`)' "$orch"
 check "orchestrate: a live ask or a legacy item is never lane.sh answer" 'A `live ask` or a `legacy item` is no recorded question: never `lane.sh answer`' "$orch"
 
+echo "== lint: no git worktree prune outside a test's own scratch repository =="
+# `git -C "" worktree prune` acts on the current folder's repository: from a lane worktree, the
+# user's real one. Prune deletes record folders that hold another tool's data. Scripts never prune;
+# a section prunes only through scratch_prune, which refuses any repository outside the temp folder.
+# prune_calls: the lines of stdin that run git worktree prune, in any form (with or without -C or -c,
+# after cd or &&): every `worktree prune` but in a comment line and in the warning "never run git worktree prune"
+prune_calls() { grep -vE '^[[:space:]]*#' | sed -E 's/[Nn]ever run git worktree prune//g' | grep -E 'worktree prune'; }
+check_absent "no script runs git worktree prune" "worktree prune" "$(cat "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh | prune_calls)"
+# every section but this one, whose own lines only name the command
+check_absent "no section prunes but through scratch_prune" "worktree prune" "$(for f in "$PLUGIN"/tests/section-*.sh; do [ "${f##*/}" = section-lint.sh ] || cat "$f"; done | prune_calls)"
+check "lint: finds a bare prune (the current folder's repository)" "git worktree prune" "$(printf '    git worktree prune\n' | prune_calls)"
+check "lint: finds a prune after cd" "git worktree prune" "$(printf 'cd "$X" && git worktree prune\n' | prune_calls)"
+check "lint: finds a prune with -c" "worktree prune" "$(printf 'git -c k=v worktree prune\n' | prune_calls)"
+check "lint: finds a prune with -C" "worktree prune" "$(printf '  git -C "$A" worktree prune\n' | prune_calls)"
+check_absent "lint: a comment line is no prune" "prune" "$(printf '  # never `git worktree prune` here\n' | prune_calls)"
+check_absent "lint: the warning text is no prune" "prune" "$(printf 'msg="... never run git worktree prune (it deletes them)"\n' | prune_calls)"
+LP_TMP="$(mktemp -d)"
+git init -q -b main "$LP_TMP/r" && git -C "$LP_TMP/r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i
+git -C "$LP_TMP/r" worktree add -q "$LP_TMP/w" -b w && rm -rf "${LP_TMP:?}/w"
+check_rc "scratch_prune refuses an empty repository (it would be the current folder's)" 1 "$( (cd "$LP_TMP/r" && scratch_prune "") >/dev/null 2>&1; echo $?)"
+check "and pruned nothing" "w" "$(ls "$LP_TMP/r/.git/worktrees" 2>/dev/null)"
+check_rc "scratch_prune refuses a repository outside the temp folder" 1 "$(scratch_prune "$PLUGIN" >/dev/null 2>&1; echo $?)"
+check_rc "scratch_prune prunes a scratch repository in the temp folder" 0 "$(scratch_prune "$LP_TMP/r" >/dev/null 2>&1; echo $?)"
+check_eq "whose stale record goes" "" "$(ls "$LP_TMP/r/.git/worktrees" 2>/dev/null)"
+rm -rf "${LP_TMP:?}"
+
 echo "== lint: the worktree path follows the target repository =="
 rt="$(cat "$PLUGIN/references/router.md")"
 check "router: the target repository is the git toplevel of the checkout being changed" "git -C <target> rev-parse --show-toplevel" "$rt"
@@ -150,6 +176,27 @@ for s in 'cmd ${args[@]+"${args[@]}"}' 'echo "${#a[@]}" "${!a[@]}" "$@"' '# "${a
 done
 found="$(find "$PLUGIN/scripts" -type f -name '*.sh' -print0 | while IFS= read -r -d '' f; do unguarded /dev/null "$f"; done)"
 check_eq "no unguarded array expansion in the scripts (bash 3.2 with set -u)" "" "$found"
+# bash 3.2 matches the parentheses of $( ... ) before it parses the inside: a case pattern without
+# a leading ( closes it early (a syntax error at run time that bash -n never sees); so does a
+# parenthesis or quote in a here-document inside one. tests/bash32-scan.sh finds both.
+scan32() { bash "$HERE/bash32-scan.sh" "$@" 2>&1; }
+LINT32="$(mktemp -d)"
+# shellcheck disable=SC2016
+for s in 'x="$(case "$a" in b) echo 1 ;; esac)"' 'x=$(for n in a; do case $n in *[!a-z]*) continue ;; esac; done)' \
+    'cat <(case a in a) echo x ;; esac)' $'x="$(cat <<E\nit (is)\nE\n)"' 'x="$(echo "$(case a in a) :;; esac)")"'; do
+    printf '%s\n' "$s" >"$LINT32/bad.sh"
+    check_rc "the bash 3.2 scan refuses: $s" 1 "$(scan32 "$LINT32/bad.sh" >/dev/null; echo $?)"
+done
+# shellcheck disable=SC2016
+for s in 'x="$(case "$a" in (b) echo 1 ;; (*) echo 2 ;; esac)"' 'case $a in b) x="$(echo ")")" ;; esac' \
+    $'x=$(cat <<E\nplain\nE\n)' $'cat <<E\nit (is) fine\nE' 'x="$(echo "${a//)/}" $((1 + (2))) "#)" )" # it is a case a) b' \
+    'x="$(jq -r '"'"'.a | if . then "x)" else "y" end'"'"' <<<"$j")"'; do
+    printf '%s\n' "$s" >"$LINT32/good.sh"
+    check_rc "the bash 3.2 scan allows: $s" 0 "$(scan32 "$LINT32/good.sh" >/dev/null; echo $?)"
+done
+rm -rf "${LINT32:?}"
+found="$(find "$PLUGIN/scripts" "$PLUGIN/tests" -type f \( -name '*.sh' -o -name herdr \) -not -path '*/node_modules/*' -print0 | xargs -0 bash "$HERE/bash32-scan.sh" 2>&1)"
+check_eq "no case pattern or here-document that bash 3.2 cuts inside a command substitution" "" "$found"
 # the panel's node test checks the same limit (review-r4.test.tsx); this one runs without node
 orch_bytes="$(wc -c <"$PLUGIN/skills/orchestrate/SKILL.md" | tr -d ' ')"
 check_rc "orchestrate SKILL.md is under 25000 bytes (it is $orch_bytes)" 0 "$([ "$orch_bytes" -lt 25000 ] && echo 0 || echo 1)"

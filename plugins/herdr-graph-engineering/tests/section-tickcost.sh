@@ -97,6 +97,14 @@ echo "== tickcost: a full tick's cost per lane stays bounded =="
 HERDR_GRAPH_TICK_SKIP_MAX=0 TC_SHIM=1 tick >/dev/null
 n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
 check "a full tick: at most 90 jq starts per lane ($n for $TC_N lanes; 66 to 87 before lane_fields)" "bounded" "$([ "$n" -le $((TC_N * 90)) ] && echo bounded || echo "$n jq")"
+# a user has many sessions: the owner's session of each lane is read once per tick, not once per
+# lane and step and session file (lane_session_cache), and the lane's view entry, the step output
+# and the stuck limits take no jq or process of their own (macOS starts a process in ~7 ms)
+for s in s1 s2 s3 s4 s5 s6; do tc session set --session "$s" --key orchestrator --value "orch-$s" >/dev/null; done
+: >"$TC_TMP/jq.count"
+HERDR_GRAPH_TICK_SKIP_MAX=0 TC_SHIM=1 tick >/dev/null
+n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
+check "with 7 sessions, a full tick: at most 55 jq starts per lane ($n for $TC_N lanes; before the session cache, 60 a lane with one session)" "bounded" "$([ "$n" -le $((TC_N * 55)) ] && echo bounded || echo "$n jq")"
 
 echo "== tickcost: lane_fields reads the scalar fields in one jq, as jq -r gives each =="
 # shellcheck source=/dev/null
