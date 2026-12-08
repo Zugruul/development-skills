@@ -18,7 +18,7 @@ guard() {
     out="$(printf '%s' "$in" | env -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_VERIFY_FILE XDG_CONFIG_HOME="$G_CFG" HOME="$G_TMP" "$@" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1)"; rc=$?
     printf '%s\nrc=%s\n' "$out" "$rc"
 }
-cc() { jq -cn --arg t "$1" --argjson i "${2:-{\}}" '{session_id: "s1", hook_event_name: "PreToolUse", tool_name: $t, tool_input: $i}'; }
+cc() { local i="${2:-}"; [ -n "$i" ] || i="{}"; jq -cn --arg t "$1" --argjson i "$i" '{session_id: "s1", hook_event_name: "PreToolUse", tool_name: $t, tool_input: $i}'; }
 bash_call() { cc Bash "$(jq -cn --arg c "$1" '{command: $c}')"; }
 g_confirm() { # confirmed.hash for the file as it stands
     local h
