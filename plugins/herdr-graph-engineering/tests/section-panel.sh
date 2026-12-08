@@ -219,6 +219,8 @@ dlay 260 0.7692308
 (P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null 2>&1) &
 wait
 check "two presses at once open one data pane at most" "1" "$(sj '[.opened[] | select(.entrypoint == "data" or .entrypoint == "data-popup")] | length')"
+# on a failure, what each open was and the calls the two presses made
+[ "$(sj "[.opened[] | select(.entrypoint == \"data\" or .entrypoint == \"data-popup\")] | length")" -le 1 ] || { jq -c .opened "$P_TMP/state.json"; cat "$P_TMP/calls.log"; } | sed "s/^/     /"
 check "data-toggle has a lock of its own, never the graph toggle's" "data-toggle.lock" "$(grep -o 'data-toggle\.lock' "$SC/panel-action.sh" | head -1)"
 rm -f "$PD/data-panes"
 # the data pane's title is never taken for the graph panel: the graph toggle opens a graph panel
