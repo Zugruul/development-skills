@@ -5,8 +5,10 @@
 import {chainText, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap} from './derive.js';
 import {CHOICES_LEFT, optionLines} from './approval-cells.js';
 import {laneReason, openRequests, refKey, requestLine} from './requests.js';
-import {monitorHead, monitorSummary, sourceLines} from './monitor.js';
-import {errorText, ingestHead, ingestOrder, ingestSummary, scopeText} from './ingest.js';
+import {monitorSummary, sourceLines} from './monitor.js';
+import {monitorHead} from './monitor-cells.js';
+import {errorText, ingestOrder, ingestSummary, scopeText} from './ingest.js';
+import {ingestHead} from './ingest-cells.js';
 import {keepSeen} from './closed-message.js';
 import {clockText, laneOverDay} from './stats.js';
 import {waitingText} from './flow.js';

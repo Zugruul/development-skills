@@ -61,5 +61,7 @@ cell model/stats-cells.ts
 cell model/mermaid-cells.ts
 cell model/costs-cells.ts
 cell model/markdown-cells.ts
+cell model/monitor-cells.ts
+cell model/ingest-cells.ts
 cell state/context.ts
 cell state/hit.ts

@@ -6,8 +6,8 @@
 // cells sends the Intent of an element and runs state/update.ts update itself.
 
 import {DISMISS_MARK, CARET_COLS, SEND_COLS, closedButtonParts, groupButtons, moreText, noteButton, prLinkCols, isSelectable, type ClosedButton, type Row} from '../model/rows.js';
-import {monitorLine} from '../model/monitor.js';
-import {ingestLine} from '../model/ingest.js';
+import {monitorLine} from '../model/monitor-cells.js';
+import {ingestLine} from '../model/ingest-cells.js';
 import {graphHead, mapHeight} from '../model/detail-lines.js';
 import {stationLine, wideFits} from '../model/flow-cells.js';
 import {itemButtons} from '../model/targets.js';

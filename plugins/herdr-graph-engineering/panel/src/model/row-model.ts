@@ -55,8 +55,8 @@ export type Row =
   /** The CLOSED buttons on a line of their own, right-aligned, at the bottom of the section: all lanes
    * show (no "more" line), or the "more" line has no room for them. */
   | {readonly kind: 'closedbar'; readonly id: string; readonly remove: boolean}
-  /** The column titles under the MONITORING or INGESTION header (model/monitor.ts monitorHead,
-   * model/ingest.ts ingestHead), and a source group's label in INGESTION ("  github (2)"). */
+  /** The column titles under the MONITORING or INGESTION header (model/monitor-cells.ts monitorHead,
+   * model/ingest-cells.ts ingestHead), and a source group's label in INGESTION ("  github (2)"). */
   | {readonly kind: 'cols'; readonly id: string; readonly text: string}
   /** The NOTES header: the last group, after CLOSED (the user's notes, session.sh idea). */
   | {readonly kind: 'noteshead'; readonly id: string; readonly count: number}
