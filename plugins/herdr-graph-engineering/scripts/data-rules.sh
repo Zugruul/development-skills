@@ -1015,6 +1015,32 @@ dr_is_rule_file() { # path -> 0 when it is the rule file: by its name, also afte
     [ "$a" = "$(dr_resolve "$(dr_file)")" ]
 }
 
+# Rule 5 for a shell call that runs data-rules.sh (references/data-rules.md, "The tool guard"), on the
+# text without quotes and backslashes: under a pty wrapper it is denied in every case (a pty looks
+# like the user's terminal to the script, so it could type the line); setup anywhere after it is
+# denied; mark or declare anywhere after it is denied unless its own part of the call (split at
+# | ; & and $( ) carries --words after data-rules.
+dr_guard_writes() {
+    local norm seg rest seen=0 b='[^A-Za-z0-9_-]'
+    local dr='(^|[^A-Za-z0-9_.-])data-rules(\.sh)?($|[^A-Za-z0-9_.-])'
+    norm="$(printf '%s' "$1" | tr -d "'\"\\\\")"
+    [[ "$norm" =~ $dr ]] || return 0
+    if [[ "$norm" =~ (^|$b)(script|expect|unbuffer|empty|zpty|socat|pty|openpty|forkpty|ptyprocess|pexpect)($|$b) ]]; then
+        dr_deny "data-rules.sh under a pty wrapper may not run: a pty looks like the user's terminal, and only the user types the confirmation."
+    fi
+    if [[ "$norm" =~ data-rules(\.sh)?([^A-Za-z0-9_.-]|[^A-Za-z0-9_.-].*$b)setup($|$b) ]]; then
+        dr_deny "the setup of the data rules runs in the user's own terminal, never through an agent."
+    fi
+    while IFS= read -r seg; do
+        rest="$seg"
+        if [[ "$seg" =~ $dr ]]; then seen=1; rest="${seg#*data-rules}"; fi
+        [ "$seen" = 1 ] || continue
+        if [[ "$rest" =~ (^|$b)(mark|declare)($|$b) ]] && ! [[ "$rest" =~ (^|[[:space:]])--words([[:space:]]|=|$) ]]; then
+            dr_deny "an agent changes the data rules only with the user's own words (--words), and only to make them stricter."
+        fi
+    done < <(printf '%s\n' "$norm" | tr '|;&`()$' '\n\n\n\n\n\n\n')
+}
+
 cmd_guard() {
     local client=claude in c kind text tool j covers verdict who p msg
     while [ $# -gt 0 ]; do
@@ -1040,14 +1066,7 @@ cmd_guard() {
     elif [ "$kind" = shell ]; then
         case "$text" in *data-rules.yaml*) dr_deny "$msg" ;; esac
     fi
-    if [ "$kind" = shell ]; then
-        if [[ "$text" =~ data-rules(\.sh)?[\"\']?[[:space:]]+setup ]]; then
-            dr_deny "the setup of the data rules runs in the user's own terminal, never through an agent."
-        fi
-        if [[ "$text" =~ data-rules(\.sh)?[\"\']?[[:space:]]+(mark|declare)([[:space:]]|$) ]] && ! [[ "$text" =~ [[:space:]]--words([[:space:]]|=) ]]; then
-            dr_deny "an agent changes the data rules only with the user's own words (--words), and only to make them stricter."
-        fi
-    fi
+    [ "$kind" != shell ] || dr_guard_writes "$text"
     dr_load
     j="$(dr_status_json)" || dr_deny "the guard could not read the data rules."
     covers="$(dr_session_covers "$j")"
